@@ -185,6 +185,9 @@ Claude Design 과의 질의·회신 **규약은 [`design-protocol.md`](design/de
   - **디자인 → 구현**: 디자인이 **짧게 사는 URL**(`claudeusercontent.com` · ~1h·소수 회 열림)을 발급 →
     Master 가 URL 을 넘기면 `curl -sSL <url> -o <제자리>` 로 내려받아 쓴다(회신 조각을
     `design-context.md` 에 얹고 `*.dc.html` 을 덮어쓰고 **커밋**). **`outbox` 폴더는 저장소에 만들지 않는다.**
+- **마스터 지시로 바뀐 시안**은 구현 요청의 답이 아니라 `design-protocol.md` §3 **「🧭 마스터 요청」** 서식으로
+  `design-context.md` **맨 아래 새 항목**으로 온다(디자인 `outbox/master-changes.md` 누적본 · 붙여넣기 전용). 답할 항목이
+  없으니 읽고 계약 요청만 골라내면 닫는다(#187).
 - 아이콘 대응은 `icon-map.md` 가 SSOT — **표에 없는 이름을 추론하지 않는다.** 없으면 `design-context.md`
   에 물어서 표를 넓힌다. 계약 없는 칸 `*`·어휘·색만으로 뜻 금지(WCAG)·역할 4종 = `design-protocol.md` §6.
 - 시안 사본(`*.dc.html`)은 **레퍼런스이지 고칠 대상이 아니다**(#135 Master 종결). 커스텀 런타임

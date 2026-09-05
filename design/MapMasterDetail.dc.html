@@ -27,7 +27,7 @@
       </div>
       <div style="display:flex; align-items:center; gap:6px;">
         <button style="{{ importBtn }}" onClick="{{ onImport }}">{{ uploadIcon }}임포트</button>
-        <button style="{{ addBtn }}"><span style="font-size:15px; line-height:1;">+</span> 추가</button>
+        <button style="{{ addBtn }}" onClick="{{ openAdd }}"><span style="font-size:15px; line-height:1;">+</span> 추가</button>
       </div>
     </div>
 
@@ -126,6 +126,7 @@
           <div style="{{ vTableHead }}">
             <div style="{{ headCell }}">버전</div>
             <div style="{{ headCell }}">발행일</div>
+            <div style="{{ headCell }}">설명</div>
             <div style="{{ headCell }}">콘텐츠 해시</div>
             <div style="{{ headCell }}">상태</div>
           </div>
@@ -133,6 +134,7 @@
             <div style="{{ v._rowStyle }}">
               <div style="{{ v._verStyle }}">{{ v.ver }}</div>
               <div style="{{ vDateCell }}">{{ v.date }}</div>
+              <div style="{{ v._noteStyle }}" title="{{ v.note }}">{{ v.note }}</div>
               <div style="{{ hashText }}">{{ v.hash }}</div>
               <div><span style="{{ v._useStyle }}">{{ v.use }}</span></div>
             </div>
@@ -166,6 +168,110 @@
   </div>
 </div>
 
+
+  <sc-if value="{{ publishOpen }}" hint-placeholder-val="{{ false }}">
+    <div style="{{ dlgScrim }}" onClick="{{ closePublish }}">
+      <div style="{{ dlgCard }}" onClick="{{ stopClick }}">
+        <div style="{{ dlgHead }}">
+          <div style="{{ dlgTitle }}">새 버전 발행</div>
+          <div style="{{ dlgSub }}">{{ publishSub }}</div>
+        </div>
+        <div style="{{ dlgBody }}">
+          <div style="{{ fieldColD }}">
+            <label style="{{ fieldLabelD }}">설명 <span style="{{ reqStarD }}">필수</span></label>
+            <textarea style="{{ fieldArea }}" placeholder="이 버전에서 바뀐 것 — 예: 적재 랙 3열 증설 · 통로 폭 재측정" value="{{ publishNote }}" onChange="{{ onPublishNote }}"></textarea>
+          </div>
+          <div style="{{ fieldColD }}">
+            <label style="{{ fieldLabelD }}">원본 파일</label>
+            <input style="{{ fieldInputD }}" placeholder="{{ publishFileHint }}"></input>
+          </div>
+        </div>
+        <div style="{{ dlgFootD }}">
+          <span style="{{ dlgFootNoteD }}">{{ publishFoot }}</span>
+          <button style="{{ dlgCancelD }}" onClick="{{ closePublish }}">취소</button>
+          <button style="{{ dlgPrimaryD }}" onClick="{{ doPublish }}" disabled="{{ publishBlocked }}">발행</button>
+        </div>
+      </div>
+    </div>
+  </sc-if>
+
+  <sc-if value="{{ addOpen }}" hint-placeholder-val="{{ false }}">
+    <div style="{{ dlgScrim }}" onClick="{{ closeAdd }}">
+      <div style="{{ dlgCard }}" onClick="{{ stopClick }}">
+        <div style="{{ dlgHead }}">
+          <div style="{{ dlgTitle }}">배경 추가</div>
+        </div>
+        <div style="{{ dlgBody }}">
+          <div style="{{ dlgRowD }}">
+            <div style="{{ fieldColGrowD }}">
+              <label style="{{ fieldLabelD }}">이름 <span style="{{ reqStarD }}">필수</span></label>
+              <input style="{{ fieldInputD }}" placeholder="예: 3F 창고"></input>
+            </div>
+            <div style="{{ fieldColFloorD }}">
+              <label style="{{ fieldLabelD }}">층</label>
+              <input style="{{ fieldInputD }}" placeholder="3F"></input>
+            </div>
+          </div>
+          <div style="{{ fieldColD }}">
+            <label style="{{ fieldLabelD }}">조직</label>
+            <select style="{{ fieldSelectD }}">
+              <sc-for list="{{ addOrgOptions }}" as="ao" hint-placeholder-count="7">
+                <option value="{{ ao.value }}">{{ ao.label }}</option>
+              </sc-for>
+            </select>
+          </div>
+          <div style="{{ fieldColD }}">
+            <label style="{{ fieldLabelD }}">원본 파일</label>
+            <input style="{{ fieldInputD }}" placeholder="예: floor3-2026-09.dwg"></input>
+          </div>
+          <div style="{{ fieldColD }}">
+            <label style="{{ fieldLabelD }}">원점</label>
+            <div style="{{ dlgRowD }}">
+              <div style="{{ axisColD }}">
+                <div style="{{ unitWrapD }}">
+                  <span style="{{ axisTagD }}">X</span>
+                  <input style="{{ axisInputD }}" placeholder="0"></input>
+                  <span style="{{ unitTagD }}">m</span>
+                </div>
+              </div>
+              <div style="{{ axisColD }}">
+                <div style="{{ unitWrapD }}">
+                  <span style="{{ axisTagD }}">Y</span>
+                  <input style="{{ axisInputD }}" placeholder="0"></input>
+                  <span style="{{ unitTagD }}">m</span>
+                </div>
+              </div>
+            </div>
+          </div>
+          <div style="{{ fieldColD }}">
+            <label style="{{ fieldLabelD }}">스케일</label>
+            <div style="{{ scaleRowD }}">
+              <span style="{{ scaleFixedD }}">1 px =</span>
+              <div style="{{ axisColD }}">
+                <div style="{{ unitWrapD }}">
+                  <input style="{{ scaleInputD }}" placeholder="1"></input>
+                  <span style="{{ unitTagD }}">cm</span>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+        <div style="{{ dlgFootD }}">
+          <span style="{{ dlgFootNoteD }}">추가하면 v1 로 시작합니다</span>
+          <button style="{{ dlgCancelD }}" onClick="{{ closeAdd }}">취소</button>
+          <button style="{{ dlgPrimaryD }}" onClick="{{ closeAdd }}">추가</button>
+        </div>
+      </div>
+    </div>
+  </sc-if>
+
+  <sc-if value="{{ importOpen }}" hint-placeholder-val="{{ false }}">
+    <div style="{{ dlgScrim }}" onClick="{{ closeImport }}">
+      <div style="{{ wizardCard }}" onClick="{{ stopClick }}">
+        <dc-import name="BackgroundImportWizard" dark="{{ dark }}" hint-size="100%,720px" style="width:100%;"></dc-import>
+      </div>
+    </div>
+  </sc-if>
 </div>
 </x-dc>
 <script type="text/x-dc" data-dc-script>
@@ -193,9 +299,9 @@ class Component extends DCLogic {
       { id: "b0", name: "Zone-A 창고", floor: "1F", format: "CAD (DWG)", org: "그린로지스틱스",
         sourceFile: "zone-a-warehouse-2026-06.dwg", crs: "로컬 좌표계 · m", origin: "(0, 0)", scale: "1px = 1cm",
         versions: [
-          { ver: "v3", date: "2026-06-28", hash: "a1f9…c2e4", use: "현재 사용중", useKind: "current" },
-          { ver: "v2", date: "2026-05-12", hash: "7b3e…9d10", use: "이전 (일부 핀)", useKind: "prev" },
-          { ver: "v1", date: "2026-03-02", hash: "0c44…e7a9", use: "미사용", useKind: "none" },
+          { ver: "v3", date: "2026-06-28", hash: "a1f9…c2e4", note: "적재 랙 3열 증설 · 통로 폭 재측정", use: "현재 사용중", useKind: "current" },
+          { ver: "v2", date: "2026-05-12", hash: "7b3e…9d10", note: "충전 스테이션 2기 이동", use: "이전 (일부 핀)", useKind: "prev" },
+          { ver: "v1", date: "2026-03-02", hash: "0c44…e7a9", note: "초기 도면 임포트", use: "미사용", useKind: "none" },
         ],
         solutions: [
           { name: "Zone-A 피킹 라인", life: "Live", pin: "v3" },
@@ -205,8 +311,8 @@ class Component extends DCLogic {
       { id: "b1", name: "2공장 반송 라인", floor: "2F", format: "BIM (IFC)", org: "1공장 운영팀",
         sourceFile: "plant2-conveyor-2026-05.ifc", crs: "로컬 좌표계 · m", origin: "(120, 40)", scale: "1px = 2cm",
         versions: [
-          { ver: "v2", date: "2026-05-20", hash: "4d8e…1a33", use: "현재 사용중", useKind: "current" },
-          { ver: "v1", date: "2026-02-11", hash: "9f01…bb7c", use: "미사용", useKind: "none" },
+          { ver: "v2", date: "2026-05-20", hash: "4d8e…1a33", note: "컨베이어 분기 추가", use: "현재 사용중", useKind: "current" },
+          { ver: "v1", date: "2026-02-11", hash: "9f01…bb7c", note: "초기 도면 임포트", use: "미사용", useKind: "none" },
         ],
         solutions: [
           { name: "2공장 컨베이어 연동", life: "Live", pin: "v2" },
@@ -215,9 +321,9 @@ class Component extends DCLogic {
       { id: "b2", name: "델타 물류 A동", floor: "1F", format: "CAD (DXF)", org: "델타 물류센터",
         sourceFile: "delta-blockA-2026-04.dxf", crs: "로컬 좌표계 · m", origin: "(0, 0)", scale: "1px = 1.5cm",
         versions: [
-          { ver: "v4", date: "2026-04-30", hash: "2c77…5e19", use: "현재 사용중", useKind: "current" },
-          { ver: "v3", date: "2026-03-15", hash: "88aa…d402", use: "이전 (일부 핀)", useKind: "prev" },
-          { ver: "v2", date: "2026-01-20", hash: "f10b…9c3e", use: "미사용", useKind: "none" },
+          { ver: "v4", date: "2026-04-30", hash: "2c77…5e19", note: "A동 출하 도크 확장", use: "현재 사용중", useKind: "current" },
+          { ver: "v3", date: "2026-03-15", hash: "88aa…d402", note: "안전 펜스 구간 갱신", use: "이전 (일부 핀)", useKind: "prev" },
+          { ver: "v2", date: "2026-01-20", hash: "f10b…9c3e", note: "초기 도면 임포트", use: "미사용", useKind: "none" },
         ],
         solutions: [
           { name: "델타 A동 피킹", life: "Live", pin: "v4" },
@@ -227,7 +333,7 @@ class Component extends DCLogic {
       { id: "b3", name: "오션허브 T2 터미널", floor: "1F", format: "CAD (DWG)", org: "오션허브 터미널",
         sourceFile: "oceanhub-t2-2025-11.dwg", crs: "로컬 좌표계 · m", origin: "(50, 10)", scale: "1px = 1cm",
         versions: [
-          { ver: "v1", date: "2025-11-08", hash: "6b19…70fd", use: "현재 사용중", useKind: "current" },
+          { ver: "v1", date: "2025-11-08", hash: "6b19…70fd", note: "초기 도면 임포트", use: "현재 사용중", useKind: "current" },
         ],
         solutions: [
           { name: "오션허브 야간 정리", life: "Live", pin: "v1" },
@@ -235,8 +341,8 @@ class Component extends DCLogic {
       { id: "b4", name: "세종 유통센터 B1", floor: "B1", format: "BIM (IFC)", org: "",
         sourceFile: "sejong-b1-2025-09.ifc", crs: "로컬 좌표계 · m", origin: "(0, 0)", scale: "1px = 1cm",
         versions: [
-          { ver: "v2", date: "2025-09-22", hash: "d033…8a1f", use: "현재 사용중", useKind: "current" },
-          { ver: "v1", date: "2025-06-09", hash: "77cd…2b90", use: "미사용", useKind: "none" },
+          { ver: "v2", date: "2025-09-22", hash: "d033…8a1f", note: "B1 픽업 존 재배치", use: "현재 사용중", useKind: "current" },
+          { ver: "v1", date: "2025-06-09", hash: "77cd…2b90", note: "초기 도면 임포트", use: "미사용", useKind: "none" },
         ],
         solutions: [
           { name: "세종 B1 재고 이동", life: "Draft", pin: "v1" },
@@ -322,8 +428,9 @@ class Component extends DCLogic {
     let versions = [], solutions = [], solCount = 0;
     if (sel) {
       versions = sel.versions.map(v => ({
-        ver: v.ver, date: v.date, hash: v.hash, use: v.use,
-        _rowStyle: "display:grid; grid-template-columns:0.7fr 1fr 1.2fr 1.1fr; gap:8px; align-items:center; padding:11px 14px; border:1px solid " + t.border + "; border-top:none; background:" + (v.useKind === "current" ? (dark ? "rgba(66,165,245,.08)" : "rgba(21,101,192,.05)") : "transparent") + ";",
+        ver: v.ver, date: v.date, hash: v.hash, use: v.use, note: v.note || "설명 없음",
+        _noteStyle: "font-size:12.5px; color:" + (v.note ? t.textMute : t.textFaint) + "; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;" + (v.note ? "" : " font-style:italic;"),
+        _rowStyle: "display:grid; grid-template-columns:0.6fr 0.9fr 1.7fr 1fr 1fr; gap:8px; align-items:center; padding:11px 14px; border:1px solid " + t.border + "; border-top:none; background:" + (v.useKind === "current" ? (dark ? "rgba(66,165,245,.08)" : "rgba(21,101,192,.05)") : "transparent") + ";",
         _verStyle: "font-size:13.5px; font-weight:700; color:" + t.text + "; font-variant-numeric:tabular-nums;",
         _useStyle: v.useKind === "current" ? chipPrimary : chipDefault,
       }));
@@ -337,7 +444,7 @@ class Component extends DCLogic {
     const zoneStyle = "position:absolute; border:2px solid " + t.primary + "; border-radius:4px; display:flex; align-items:center; justify-content:center; background:" + (dark ? "rgba(66,165,245,.08)" : "rgba(21,101,192,.05)") + ";";
 
     return {
-      cWrap: "display:flex; flex-direction:column; height:100%; min-height:600px; background:" + t.paper + "; border-radius:10px; overflow:hidden; font-family:Pretendard, Roboto, 'Helvetica Neue', Arial, sans-serif; color:" + t.text + "; border:1px solid " + t.border + ";",
+      cWrap: "position:relative; display:flex; flex-direction:column; height:100%; min-height:600px; background:" + t.paper + "; border-radius:10px; overflow:hidden; font-family:Pretendard, Roboto, 'Helvetica Neue', Arial, sans-serif; color:" + t.text + "; border:1px solid " + t.border + ";",
       pageHdr: "display:flex; align-items:center; justify-content:space-between; gap:16px; padding:16px 20px; border-bottom:1px solid " + t.border + "; flex:none;",
       hdrLeft: "display:flex; align-items:center; gap:10px; min-width:0;",
       pageTitle: "font-size:16px; font-weight:600; color:" + t.text + ";",
@@ -351,7 +458,7 @@ class Component extends DCLogic {
       addBtn: "display:inline-flex; align-items:center; gap:5px; white-space:nowrap; background:" + t.primary + "; color:#fff; border:none; border-radius:4px; padding:6px 13px; font:inherit; font-size:13px; font-weight:600; cursor:pointer;",
       importBtn: "display:inline-flex; align-items:center; gap:5px; white-space:nowrap; background:transparent; color:" + t.textMute + "; border:1px solid " + t.border + "; border-radius:4px; padding:6px 12px; font:inherit; font-size:13px; font-weight:600; cursor:pointer;",
       uploadIcon: this.icon("upload", 13),
-      onImport: () => this.setState({ notice: "임포트 · CAD/BIM 원본 파일을 업로드하면 타일 및 CRS를 자동 추출합니다." }),
+      onImport: () => this.setState({ importOpen: true, notice: "" }), _onImportOld: () => this.setState({ notice: "임포트 · CAD/BIM 원본 파일을 업로드하면 타일 및 CRS를 자동 추출합니다." }),
 
       filterRow: "display:flex; align-items:center; gap:8px; padding:10px 16px 12px; border-bottom:1px solid " + t.borderSoft + ";",
       searchWrap: "position:relative; flex:1; min-width:0;",
@@ -414,7 +521,59 @@ class Component extends DCLogic {
       compareIcon: this.icon("compare", 14),
       publishIcon: this.icon("upload", 14),
       onCompare: () => this.setState({ notice: "버전 비교 · 이전 버전과의 차이를 시각화합니다." }),
-      onPublish: () => this.setState({ notice: "새 버전 발행 · 발행 전까지 어떤 솔루션에도 적용되지 않습니다." }),
+      onPublish: () => this.setState({ publishOpen: true, publishNote: "", notice: "" }),
+      publishOpen: !!s.publishOpen && !!sel,
+      closePublish: () => this.setState({ publishOpen: false }),
+      stopClick: (e) => e.stopPropagation(),
+      publishSub: sel ? sel.name + " · 현재 " + sel.versions[0].ver : "",
+      publishNote: s.publishNote || "",
+      onPublishNote: (e) => this.setState({ publishNote: e.target.value }),
+      publishBlocked: !(s.publishNote || "").trim(),
+      publishFoot: (s.publishNote || "").trim()
+        ? (sel ? "발행하면 v" + (parseInt(String(sel.versions[0].ver).slice(1), 10) + 1) + " 이 됩니다 — 발행 후에는 고칠 수 없습니다" : "")
+        : "설명을 적어야 발행할 수 있습니다",
+      publishFileHint: sel ? sel.sourceFile : "",
+      doPublish: () => {
+        if (!(s.publishNote || "").trim()) return;
+        this.setState({ publishOpen: false, notice: "새 버전이 발행되었습니다 — 핀한 솔루션은 「업데이트 가능」으로 표시됩니다." });
+      },
+
+      addOpen: !!s.addOpen,
+      openAdd: () => this.setState({ addOpen: true, notice: "" }),
+      closeAdd: () => this.setState({ addOpen: false }),
+      addOrgOptions: [{ value: "", label: "미지정" }].concat(this.activeOrgs ? this.activeOrgs().map(o => ({ value: o, label: o })) : []),
+
+      importOpen: !!s.importOpen,
+      closeImport: () => this.setState({ importOpen: false }),
+      wizardCard: "width:960px; max-width:100%; max-height:100%; overflow:auto; border-radius:10px; box-shadow:0 12px 36px rgba(0,0,0,.35);",
+
+      dlgScrim: "position:absolute; inset:0; z-index:20; display:flex; align-items:center; justify-content:center; padding:24px; background:" + (dark ? "rgba(0,0,0,.6)" : "rgba(33,33,33,.45)") + ";",
+      dlgCard: "width:460px; max-width:100%; max-height:100%; overflow:auto; display:flex; flex-direction:column; background:" + t.paper + "; border-radius:10px; box-shadow:0 12px 36px rgba(0,0,0,.3);",
+      dlgHead: "display:flex; flex-direction:column; gap:5px; padding:18px 20px 12px;",
+      dlgTitle: "font-size:16px; font-weight:700; color:" + t.text + ";",
+      dlgSub: "font-size:12.5px; font-weight:600; color:" + t.textFaint + ";",
+      dlgBody: "padding:0 20px 16px; display:flex; flex-direction:column; gap:12px;",
+      dlgRowD: "display:flex; align-items:flex-end; gap:10px; flex-wrap:wrap;",
+      fieldColD: "display:flex; flex-direction:column; gap:5px;",
+      fieldColGrowD: "flex:1; min-width:150px; display:flex; flex-direction:column; gap:5px;",
+      fieldColFloorD: "width:88px; flex:none; display:flex; flex-direction:column; gap:5px;",
+      axisColD: "flex:1; min-width:88px;",
+      fieldLabelD: "display:flex; align-items:center; gap:6px; font-size:11.5px; font-weight:700; color:" + t.textMute + ";",
+      reqStarD: "font-size:10px; font-weight:700; color:" + t.primary + "; border:1px solid " + t.primary + "; border-radius:3px; padding:0 4px;",
+      fieldInputD: "box-sizing:border-box; width:100%; height:34px; padding:0 10px; border-radius:5px; border:1px solid " + t.border + "; background:" + t.pageBg + "; color:" + t.text + "; font:inherit; font-size:13px; outline:none;",
+      fieldSelectD: "box-sizing:border-box; width:100%; height:34px; padding:0 10px; border-radius:5px; border:1px solid " + t.border + "; background:" + t.pageBg + "; color:" + t.text + "; font:inherit; font-size:13px; cursor:pointer;",
+      fieldArea: "box-sizing:border-box; width:100%; min-height:74px; padding:9px 10px; border-radius:5px; border:1px solid " + t.border + "; background:" + t.pageBg + "; color:" + t.text + "; font:inherit; font-size:13px; line-height:1.5; resize:vertical; outline:none;",
+      unitWrapD: "display:flex; align-items:stretch; min-width:0;",
+      axisTagD: "flex:none; display:flex; align-items:center; justify-content:center; min-width:26px; padding:0 6px; border:1px solid " + t.border + "; border-radius:5px 0 0 5px; background:" + t.headBg + "; color:" + t.textMute + "; font-size:12px; font-weight:700;",
+      unitTagD: "flex:none; display:flex; align-items:center; padding:0 8px; border:1px solid " + t.border + "; border-radius:0 5px 5px 0; background:" + t.headBg + "; color:" + t.textMute + "; font-size:11.5px; font-weight:700;",
+      axisInputD: "width:100%; min-width:0; box-sizing:border-box; height:34px; padding:0 8px; border-radius:0; border:1px solid " + t.border + "; border-left:none; border-right:none; background:" + t.pageBg + "; color:" + t.text + "; font:inherit; font-size:13px; text-align:right; font-variant-numeric:tabular-nums; outline:none;",
+      scaleInputD: "width:100%; min-width:0; box-sizing:border-box; height:34px; padding:0 8px; border-radius:5px 0 0 5px; border:1px solid " + t.border + "; border-right:none; background:" + t.pageBg + "; color:" + t.text + "; font:inherit; font-size:13px; text-align:right; font-variant-numeric:tabular-nums; outline:none;",
+      scaleRowD: "display:flex; align-items:center; gap:8px;",
+      scaleFixedD: "flex:none; font-size:13px; font-weight:600; color:" + t.textMute + ";",
+      dlgFootD: "display:flex; align-items:center; justify-content:flex-end; gap:8px; padding:13px 20px; border-top:1px solid " + t.borderSoft + "; background:" + t.headBg + ";",
+      dlgFootNoteD: "flex:1; min-width:0; margin-right:auto; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; font-size:11.5px; font-weight:600; color:" + t.textFaint + ";",
+      dlgCancelD: "flex:none; white-space:nowrap; background:transparent; color:" + t.textMute + "; border:1px solid " + t.border + "; border-radius:5px; padding:7px 14px; font:inherit; font-size:13px; font-weight:600; cursor:pointer;",
+      dlgPrimaryD: "flex:none; white-space:nowrap; background:" + t.primary + "; color:#fff; border:none; border-radius:5px; padding:7px 16px; font:inherit; font-size:13px; font-weight:700; cursor:pointer;",
       showNotice: !!s.notice, notice: s.notice,
       noticeBar: "padding:10px 20px; font-size:12.5px; font-weight:500; background:" + (dark ? "rgba(66,165,245,.12)" : "rgba(21,101,192,.07)") + "; color:" + t.primary + "; border-bottom:1px solid " + t.border + "; flex:none;",
 
@@ -441,7 +600,7 @@ class Component extends DCLogic {
       lockIcon: this.icon("lock", 12),
       vCaption: "font-size:12px; color:" + t.textFaint + "; margin-bottom:12px; line-height:1.5;",
       versions: versions,
-      vTableHead: "display:grid; grid-template-columns:0.7fr 1fr 1.2fr 1.1fr; gap:8px; padding:10px 14px; background:" + t.headBg + "; border:1px solid " + t.border + "; border-radius:6px 6px 0 0;",
+      vTableHead: "display:grid; grid-template-columns:0.6fr 0.9fr 1.7fr 1fr 1fr; gap:8px; padding:10px 14px; background:" + t.headBg + "; border:1px solid " + t.border + "; border-radius:6px 6px 0 0;",
       vDateCell: "font-size:13px; color:" + t.textMute + "; font-variant-numeric:tabular-nums;",
       hashText: "font-size:12.5px; color:" + t.textFaint + "; font-family:ui-monospace, SFMono-Regular, Menlo, monospace;",
 

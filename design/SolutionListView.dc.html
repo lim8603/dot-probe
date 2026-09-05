@@ -17,7 +17,7 @@
       <span style="{{ hdrTitle }}">솔루션</span>
       <span style="{{ countBadge }}">{{ total }}</span>
     </div>
-    <button style="{{ addBtn }}"><span style="font-size:15px; line-height:1;">+</span> 솔루션 추가</button>
+    <button style="{{ addBtn }}" onClick="{{ openAdd }}"><span style="font-size:15px; line-height:1;">+</span> 솔루션 추가</button>
   </div>
 
   <div style="{{ toolbarRow }}">
@@ -54,18 +54,17 @@
   <div style="{{ rowsBox }}">
     <sc-for list="{{ rows }}" as="r" hint-placeholder-count="6">
       <div style="{{ rowStyle }}">
-        <div style="{{ nameCell }}">{{ r.name }}</div>
+        <div style="{{ nameCell }}" onClick="{{ r._onOpen }}" title="상세 열기">{{ r.name }}</div>
         <div style="{{ r._orgStyle }}">{{ r.org }}</div>
         <div><span style="{{ r._lifeStyle }}"><span style="{{ r._lifeDot }}"></span>{{ r.lifeLabel }}</span></div>
         <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
           <span style="{{ mapRefCell }}">{{ r.mapRef }}</span>
           <sc-if value="{{ r.outdated }}" hint-placeholder-val="{{ false }}"><span style="{{ chipWarn }}">업데이트 가능</span></sc-if>
         </div>
-        <div style="{{ numCell }}">{{ r.robotCount }}</div>
+        <div style="{{ numCell }}">{{ r.robotLabel }}</div>
         <div><span style="{{ r._gateStyle }}">{{ r.gateLabel }}</span></div>
-        <div style="display:flex; gap:4px; justify-content:flex-end;">
-          <button style="{{ iconBtn }}" title="복사" onClick="{{ r._onCopy }}"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><rect x="9" y="9" width="13" height="13" rx="2"></rect><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path></svg></button>
-          <button style="{{ iconBtnPrimary }}" title="상세 열기" onClick="{{ r._onOpen }}"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M7 7h10v10"></path><path d="M7 17 17 7"></path></svg></button>
+        <div style="display:flex; gap:6px; justify-content:flex-end;">
+          <button style="{{ textBtn }}" onClick="{{ r._onCopy }}">복제</button>
         </div>
       </div>
     </sc-for>
@@ -83,6 +82,71 @@
       <button style="{{ pagerBtnNext }}" onClick="{{ nextPage }}">›</button>
     </div>
   </div>
+  <sc-if value="{{ addOpen }}" hint-placeholder-val="{{ false }}">
+    <div style="{{ dlgScrim }}" onClick="{{ closeAdd }}">
+      <div style="{{ dlgCard }}" onClick="{{ stopClick }}">
+        <div style="{{ dlgHead }}">
+          <div style="{{ dlgTitle }}">솔루션 추가</div>
+        </div>
+        <div style="{{ dlgBody }}">
+          <div style="{{ dlgField }}">
+            <label style="{{ dlgLabel }}">이름</label>
+            <input style="{{ dlgInput }}" placeholder="예: 1충 피킹" value="{{ addName }}" onChange="{{ onAddName }}"></input>
+          </div>
+          <div style="{{ dlgField }}">
+            <label style="{{ dlgLabel }}">조직 <span style="{{ reqMark }}">필수</span></label>
+            <select style="{{ dlgSelect }}" onChange="{{ onAddOrg }}">
+              <option value="" selected="{{ addOrgEmpty }}">조직 선택</option>
+              <sc-for list="{{ addOrgOptions }}" as="ao" hint-placeholder-count="7">
+                <option value="{{ ao.value }}" selected="{{ ao.sel }}">{{ ao.label }}</option>
+              </sc-for>
+            </select>
+          </div>
+          <div style="{{ dlgTwoCol }}">
+            <div style="{{ dlgFieldGrow }}">
+              <label style="{{ dlgLabel }}">핀할 배경</label>
+              <select style="{{ dlgSelect }}" onChange="{{ onAddMap }}">
+                <sc-for list="{{ addMapOptions }}" as="mo" hint-placeholder-count="4">
+                  <option value="{{ mo.value }}" selected="{{ mo.sel }}">{{ mo.label }}</option>
+                </sc-for>
+              </select>
+            </div>
+            <div style="{{ dlgFieldVer }}">
+              <label style="{{ dlgLabel }}">버전</label>
+              <select style="{{ dlgSelect }}" onChange="{{ onAddMapVer }}">
+                <sc-for list="{{ addVerOptions }}" as="vo" hint-placeholder-count="3">
+                  <option value="{{ vo.value }}" selected="{{ vo.sel }}">{{ vo.label }}</option>
+                </sc-for>
+              </select>
+            </div>
+          </div>
+          <div style="{{ dlgField }}">
+            <label style="{{ dlgLabel }}">출발점</label>
+            <div style="{{ dlgSeg }}">
+              <sc-for list="{{ addSeedOptions }}" as="so" hint-placeholder-count="2">
+                <div style="{{ so._style }}" onClick="{{ so._onClick }}">{{ so.label }}</div>
+              </sc-for>
+            </div>
+          </div>
+          <sc-if value="{{ addSeedIsCopy }}" hint-placeholder-val="{{ false }}">
+            <div style="{{ dlgField }}">
+              <label style="{{ dlgLabel }}">복제할 솔루션</label>
+              <select style="{{ dlgSelect }}" onChange="{{ onAddSeedSrc }}">
+                <sc-for list="{{ addSeedSrcOptions }}" as="ss" hint-placeholder-count="5">
+                  <option value="{{ ss.value }}" selected="{{ ss.sel }}">{{ ss.label }}</option>
+                </sc-for>
+              </select>
+            </div>
+          </sc-if>
+        </div>
+        <div style="{{ dlgFoot }}">
+          <span style="{{ dlgFootNote }}">{{ addFootNote }}</span>
+          <button style="{{ dlgCancel }}" onClick="{{ closeAdd }}">취소</button>
+          <button style="{{ dlgPrimary }}" onClick="{{ onCreate }}" disabled="{{ addBlocked }}">추가</button>
+        </div>
+      </div>
+    </div>
+  </sc-if>
 </div>
 
 </x-dc>
@@ -100,7 +164,18 @@ class Component extends DCLogic {
       { name: "3층 입고", org: "", life: "draft", mapRef: "3F 창고 @ v1", outdated: false, robotCount: 3, gate: "pending" },
       { name: "구 피킹 라인 v1", org: "물류사업부", life: "retired", mapRef: "1F 창고 @ v1", outdated: false, robotCount: 0, gate: "pass" },
     ];
-    this.state = { lifeFilter: "all", search: "", sortDir: "asc", page: 0, notice: "", orgFilter: "all" };
+    this.state = { lifeFilter: "all", search: "", sortDir: "asc", page: 0, notice: "", orgFilter: "all",
+      addOpen: false, addName: "", addOrg: "", addMap: "1F 창고", addMapVer: "v3", addSeed: "blank", addSeedSrc: "1장 피킹" };
+  }
+
+  maps() {
+    return [
+      { name: "1F 창고", vers: ["v3", "v2", "v1"] },
+      { name: "2F 창고", vers: ["v2", "v1"] },
+      { name: "B1 창고", vers: ["v4", "v3"] },
+      { name: "Zone-A 창고", vers: ["v3", "v2"] },
+      { name: "야드 CAD", vers: ["v1"] },
+    ];
   }
 
   activeOrgs() {
@@ -171,7 +246,7 @@ class Component extends DCLogic {
     const rows = pageItems.map(sol => {
       const lc = this.lifeChip(sol.life, t, dark);
       return {
-        name: sol.name, org: sol.org || "미지정", mapRef: sol.mapRef, outdated: sol.outdated, robotCount: sol.robotCount,
+        name: sol.name, org: sol.org || "미지정", mapRef: sol.mapRef, outdated: sol.outdated, robotCount: sol.robotCount, robotLabel: sol.robotCount + "대",
         _orgStyle: "font-size:13px; color:" + (sol.org ? t.textMute : t.textFaint) + "; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;",
         gateLabel: this.gateChip(sol.gate, t, dark).label,
         _gateStyle: gateStyle(sol.gate),
@@ -183,10 +258,14 @@ class Component extends DCLogic {
       };
     });
 
+    const curMapObj = this.maps().find(m => m.name === s.addMap);
+    const curMapVers = curMapObj ? curMapObj.vers : ["v1"];
+    const addBlocked = !s.addOrg;
+
     const headCell = "font-size:11.5px; font-weight:600; color:" + t.textFaint + "; text-transform:uppercase; letter-spacing:.03em;";
 
     return {
-      cWrap: "display:flex; flex-direction:column; height:100%; min-height:600px; background:" + t.paper + "; border:1px solid " + t.border + "; border-radius:10px; overflow:hidden; font-family:Pretendard, Roboto, 'Helvetica Neue', Arial, sans-serif; color:" + t.text + ";",
+      cWrap: "position:relative; display:flex; flex-direction:column; height:100%; min-height:600px; background:" + t.paper + "; border:1px solid " + t.border + "; border-radius:10px; overflow:hidden; font-family:Pretendard, Roboto, 'Helvetica Neue', Arial, sans-serif; color:" + t.text + ";",
       hdr: "display:flex; align-items:center; justify-content:space-between; padding:16px 20px; border-bottom:1px solid " + t.border + ";",
       hdrTitle: "font-size:16px; font-weight:600; color:" + t.text + ";",
       countBadge: "display:inline-flex; align-items:center; height:19px; padding:0 7px; border-radius:10px; font-size:11.5px; font-weight:600; background:" + (dark ? "rgba(66,165,245,.16)" : "rgba(21,101,192,.10)") + "; color:" + t.primary + ";",
@@ -221,13 +300,12 @@ class Component extends DCLogic {
       rowsBox: "flex:1; overflow:auto;",
       rows: rows,
       rowStyle: rowStyle,
-      nameCell: "font-size:13.5px; font-weight:600; color:" + t.text + ";",
+      nameCell: "font-size:13.5px; font-weight:600; color:" + t.primary + "; cursor:pointer; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;",
       orgCell: "font-size:13px; color:" + t.textMute + ";",
       mapRefCell: "font-size:13px; color:" + t.textMute + ";",
       chipWarn: "display:inline-flex; align-items:center; height:19px; padding:0 7px; border-radius:9px; font-size:10.5px; font-weight:700; background:#F57C00; color:#fff;",
       numCell: "font-size:13.5px; font-weight:600; text-align:right; color:" + t.text + "; font-variant-numeric:tabular-nums;",
-      iconBtn: "width:28px; height:28px; display:flex; align-items:center; justify-content:center; border:1px solid " + t.border + "; background:" + t.paper + "; color:" + t.textMute + "; border-radius:4px; cursor:pointer;",
-      iconBtnPrimary: "width:28px; height:28px; display:flex; align-items:center; justify-content:center; border:1px solid " + (dark ? "rgba(66,165,245,.5)" : "rgba(21,101,192,.5)") + "; background:" + t.paper + "; color:" + t.primary + "; border-radius:4px; cursor:pointer;",
+      textBtn: "border:1px solid " + t.border + "; background:" + t.paper + "; color:" + t.textMute + "; border-radius:4px; padding:5px 12px; font:inherit; font-size:12.5px; font-weight:600; cursor:pointer; white-space:nowrap;",
 
       showNotice: !!s.notice, notice: s.notice,
       noticeBar: "padding:10px 20px; font-size:12.5px; font-weight:500; background:" + (dark ? "rgba(66,165,245,.12)" : "rgba(21,101,192,.07)") + "; color:" + t.primary + "; border-top:1px solid " + t.border + ";",
@@ -239,6 +317,61 @@ class Component extends DCLogic {
       pagerBtnNext: "width:28px; height:28px; border-radius:4px; border:1px solid " + t.border + "; background:" + t.paper + "; color:" + (hasNext ? t.text : t.textFaint) + "; font-size:16px; line-height:1; cursor:" + (hasNext ? "pointer" : "default") + "; display:flex; align-items:center; justify-content:center;",
       prevPage: () => hasPrev && this.setState({ page: s.page - 1 }),
       nextPage: () => hasNext && this.setState({ page: s.page + 1 }),
+
+      addOpen: !!s.addOpen,
+      openAdd: () => this.setState({ addOpen: true, notice: "" }),
+      closeAdd: () => this.setState({ addOpen: false }),
+      stopClick: (e) => e.stopPropagation(),
+      dlgScrim: "position:absolute; inset:0; z-index:20; display:flex; align-items:center; justify-content:center; padding:24px; background:" + (dark ? "rgba(0,0,0,.6)" : "rgba(33,33,33,.45)") + ";",
+      dlgCard: "width:440px; max-width:100%; display:flex; flex-direction:column; background:" + t.paper + "; border-radius:10px; box-shadow:0 12px 36px rgba(0,0,0,.3); overflow:hidden;",
+      dlgHead: "display:flex; flex-direction:column; gap:5px; padding:18px 20px 12px;",
+      dlgTitle: "font-size:16px; font-weight:700; color:" + t.text + ";",
+      dlgBody: "padding:0 20px 16px; display:flex; flex-direction:column; gap:12px;",
+      dlgField: "display:flex; flex-direction:column; gap:5px;",
+      dlgFieldGrow: "flex:1; min-width:0; display:flex; flex-direction:column; gap:5px;",
+      dlgFieldVer: "width:96px; flex:none; display:flex; flex-direction:column; gap:5px;",
+      dlgTwoCol: "display:flex; gap:12px;",
+      dlgLabel: "display:flex; align-items:center; gap:6px; font-size:11.5px; font-weight:700; color:" + t.textMute + ";",
+      reqMark: "font-size:10px; font-weight:700; color:" + t.primary + "; border:1px solid " + t.primary + "; border-radius:3px; padding:0 4px;",
+      dlgInput: "box-sizing:border-box; width:100%; height:34px; padding:0 10px; border-radius:5px; border:1px solid " + t.border + "; background:" + t.pageBg + "; color:" + t.text + "; font:inherit; font-size:13px; outline:none;",
+      dlgSelect: "box-sizing:border-box; width:100%; height:34px; padding:0 10px; border-radius:5px; border:1px solid " + t.border + "; background:" + t.pageBg + "; color:" + t.text + "; font:inherit; font-size:13px; cursor:pointer;",
+      dlgSeg: "display:flex; gap:6px;",
+      dlgFoot: "display:flex; align-items:center; justify-content:flex-end; gap:8px; padding:13px 20px; border-top:1px solid " + t.borderSoft + "; background:" + t.headBg + ";",
+      dlgFootNote: "flex:1; min-width:0; margin-right:auto; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; font-size:11.5px; font-weight:600; color:" + t.textFaint + ";",
+      dlgCancel: "flex:none; white-space:nowrap; background:transparent; color:" + t.textMute + "; border:1px solid " + t.border + "; border-radius:5px; padding:7px 14px; font:inherit; font-size:13px; font-weight:600; cursor:pointer;",
+      dlgPrimary: "flex:none; white-space:nowrap; background:" + (addBlocked ? t.chipBg : t.primary) + "; color:" + (addBlocked ? t.textFaint : "#fff") + "; border:none; border-radius:5px; padding:7px 16px; font:inherit; font-size:13px; font-weight:700; cursor:" + (addBlocked ? "default" : "pointer") + ";",
+
+      addName: s.addName,
+      onAddName: (e) => this.setState({ addName: e.target.value }),
+      addOrgEmpty: !s.addOrg,
+      addOrgOptions: this.activeOrgs().map(o => ({ value: o, label: o, sel: s.addOrg === o })),
+      onAddOrg: (e) => this.setState({ addOrg: e.target.value }),
+      addMapOptions: this.maps().map(m => ({ value: m.name, label: m.name, sel: s.addMap === m.name })),
+      onAddMap: (e) => {
+        const m = this.maps().find(x => x.name === e.target.value);
+        this.setState({ addMap: e.target.value, addMapVer: m ? m.vers[0] : "v1" });
+      },
+      addVerOptions: curMapVers.map(v => ({ value: v, label: v, sel: s.addMapVer === v })),
+      onAddMapVer: (e) => this.setState({ addMapVer: e.target.value }),
+      addSeedOptions: [{ k: "blank", label: "빈 솔루션" }, { k: "copy", label: "기존 솔루션 복제" }].map(o => ({
+        label: o.label,
+        _onClick: () => this.setState({ addSeed: o.k }),
+        _style: "flex:1; text-align:center; padding:7px 10px; border-radius:5px; font-size:12.5px; font-weight:600; cursor:pointer; border:1px solid " +
+          (s.addSeed === o.k ? t.primary : t.border) + "; color:" + (s.addSeed === o.k ? t.primary : t.textMute) + "; background:" +
+          (s.addSeed === o.k ? (dark ? "rgba(66,165,245,.16)" : "rgba(21,101,192,.08)") : "transparent") + ";",
+      })),
+      addSeedIsCopy: s.addSeed === "copy",
+      addSeedSrcOptions: this.SOLUTIONS.map(x => ({ value: x.name, label: x.name, sel: s.addSeedSrc === x.name })),
+      onAddSeedSrc: (e) => this.setState({ addSeedSrc: e.target.value }),
+      addBlocked: addBlocked,
+      addFootNote: addBlocked ? "조직을 골라야 추가할 수 있습니다" : "만들면 상세로 열립니다",
+      onCreate: () => {
+        if (addBlocked) return;
+        const nm = (s.addName || "새 솔루션").trim();
+        this.setState({ addOpen: false, addName: "", notice: "" });
+        if (this.props.onOpenDetail) this.props.onOpenDetail(nm, "draft");
+        else this.setState({ notice: "\"" + nm + "\" 초안이 만들어져 상세로 이동합니다." });
+      },
     };
   }
 }

@@ -114,6 +114,37 @@
             </div>
           </sc-for>
         </div>
+
+        <div style="{{ actHeadRow }}">
+          <div style="{{ subHeadTitleTight }}">사용자 이력 <span style="{{ starMark }}">*</span></div>
+          <div style="{{ actChipRow }}">
+            <sc-for list="{{ actFilters }}" as="af" hint-placeholder-count="4">
+              <div style="{{ af._style }}" onClick="{{ af._onClick }}">{{ af.label }}</div>
+            </sc-for>
+          </div>
+        </div>
+        <div style="{{ actBox }}">
+          <div style="{{ actHead }}">
+            <div style="{{ actTh }}">시각</div>
+            <div style="{{ actTh }}">구분</div>
+            <div style="{{ actTh }}">행위</div>
+            <div style="{{ actTh }}">대상</div>
+            <div style="{{ actThR }}">결과</div>
+          </div>
+          <sc-for list="{{ activities }}" as="ac" hint-placeholder-count="5">
+            <div style="{{ actRow }}">
+              <span style="{{ actTime }}">{{ ac.time }}</span>
+              <span><span style="{{ ac._kindChip }}">{{ ac.kind }}</span></span>
+              <span style="{{ actWhat }}">{{ ac.what }}</span>
+              <span style="{{ actTarget }}">{{ ac.target }}</span>
+              <span style="{{ ac._resStyle }}">{{ ac.result }}</span>
+            </div>
+          </sc-for>
+          <sc-if value="{{ actEmpty }}" hint-placeholder-val="{{ false }}">
+            <div style="{{ actEmptyBox }}">해당 구분의 이력이 없습니다</div>
+          </sc-if>
+        </div>
+        <div style="{{ actLegend }}"><span style="{{ starMark }}">*</span> 계약 준비 중</div>
       </div>
     </sc-if>
   </div>
@@ -256,6 +287,31 @@ class Component extends DCLogic {
       selLockLabel = selIsLocked ? "잠금 해제" : "계정 잠금";
     }
 
+    const actGrid = "display:grid; grid-template-columns:96px 64px minmax(100px,1.1fr) minmax(150px,1.4fr) 48px; gap:8px; align-items:center; min-width:490px;";
+    const actKindColor = (k) => k === "로그인" ? t.primary : k === "권한" ? t.error : t.chipText;
+    const ACTS = [
+      { time: "2026-07-17 09:04", kind: "로그인", what: "로그인", target: "웹 콘솔 · 10.2.4.19", result: "성공" },
+      { time: "2026-07-17 09:11", kind: "조작", what: "솔루션 정지", target: "1층 피킹", result: "성공" },
+      { time: "2026-07-17 09:26", kind: "조작", what: "주문 재시도", target: "ORD-2026-0712", result: "성공" },
+      { time: "2026-07-16 18:40", kind: "권한", what: "역할 변경", target: "이서연 → operator", result: "성공" },
+      { time: "2026-07-16 14:02", kind: "조작", what: "배경 새 버전 발행", target: "1F 창고 v3", result: "성공" },
+      { time: "2026-07-15 22:58", kind: "로그인", what: "로그인 실패", target: "웹 콘솔 · 비밀번호 불일치", result: "실패" },
+    ];
+    const actFilterDefs = [{ k: "all", label: "전체" }, { k: "로그인", label: "로그인" }, { k: "조작", label: "조작" }, { k: "권한", label: "권한" }];
+    const actChipOff = "padding:4px 11px; border-radius:12px; font-size:11.5px; font-weight:600; cursor:pointer; white-space:nowrap; border:1px solid " + t.border + "; color:" + t.textMute + ";";
+    const actChipOn = "padding:4px 11px; border-radius:12px; font-size:11.5px; font-weight:600; cursor:pointer; white-space:nowrap; border:1px solid " + t.primary + "; color:" + t.primary + "; background:" + t.rowSel + ";";
+    const actFilters = actFilterDefs.map(f => ({
+      label: f.label, _onClick: () => this.setState({ actFilter: f.k }),
+      _style: (s.actFilter || "all") === f.k ? actChipOn : actChipOff,
+    }));
+    const activities = ACTS.filter(a => (s.actFilter || "all") === "all" || a.kind === s.actFilter)
+      .sort((a, b) => a.time < b.time ? 1 : -1)
+      .map(a => ({
+        time: a.time.slice(5), kind: a.kind, what: a.what, target: a.target, result: a.result,
+        _kindChip: "display:inline-flex; align-items:center; height:20px; padding:0 8px; border-radius:4px; font-size:11px; font-weight:700; white-space:nowrap; color:" + actKindColor(a.kind) + "; border:1px solid " + actKindColor(a.kind) + ";",
+        _resStyle: "font-size:12.5px; font-weight:700; text-align:right; color:" + (a.result === "실패" ? t.error : t.success) + ";",
+      }));
+
     return {
       cWrap: "display:flex; flex-direction:column; height:100%; min-height:560px; background:" + t.paper + "; border-radius:10px; overflow:hidden; font-family:Pretendard, Roboto, 'Helvetica Neue', Arial, sans-serif; color:" + t.text + "; border:1px solid " + t.border + ";",
       pageHdr: "display:flex; align-items:center; justify-content:space-between; gap:16px; padding:16px 20px; border-bottom:1px solid " + t.border + "; flex:none;",
@@ -354,6 +410,24 @@ class Component extends DCLogic {
       rbacRow: "display:flex; align-items:center; justify-content:space-between; gap:10px; padding:10px 14px; border:1px solid " + t.border + "; border-radius:8px; background:" + t.cardBg + ";",
       rbacLabel: "font-size:13px; color:" + t.text + ";",
       rbacRows: rbacRows,
+
+      subHeadTitleTight: "font-size:15px; font-weight:600; color:" + t.text + ";",
+      starMark: "color:" + t.primary + "; font-weight:700;",
+      actHeadRow: "display:flex; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap; margin:24px 0 10px;",
+      actChipRow: "display:flex; align-items:center; gap:6px; flex-wrap:wrap;",
+      actFilters: actFilters,
+      actBox: "display:flex; flex-direction:column; border:1px solid " + t.border + "; border-radius:8px; overflow:hidden; background:" + t.cardBg + ";",
+      actHead: actGrid + " padding:9px 14px; background:" + t.headBg + "; border-bottom:1px solid " + t.border + ";",
+      actRow: actGrid + " padding:10px 14px; border-bottom:1px solid " + t.borderSoft + ";",
+      actTh: "font-size:11px; font-weight:700; color:" + t.textFaint + "; text-transform:uppercase; letter-spacing:.04em;",
+      actThR: "font-size:11px; font-weight:700; color:" + t.textFaint + "; text-transform:uppercase; letter-spacing:.04em; text-align:right;",
+      actTime: "font-size:12.5px; font-weight:600; color:" + t.textMute + "; font-variant-numeric:tabular-nums;",
+      actWhat: "font-size:13px; font-weight:600; color:" + t.text + "; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;",
+      actTarget: "font-size:12.5px; color:" + t.textMute + "; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;",
+      activities: activities,
+      actEmpty: activities.length === 0,
+      actEmptyBox: "padding:24px 14px; text-align:center; font-size:12.5px; font-weight:600; color:" + t.textFaint + ";",
+      actLegend: "margin-top:8px; display:flex; align-items:center; gap:5px; font-size:11.5px; font-weight:600; color:" + t.textFaint + ";",
 
       selName: sel ? sel.name : "", selAccount: sel ? sel.account : "",
     };

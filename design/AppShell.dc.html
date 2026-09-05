@@ -77,7 +77,7 @@
         <div style="{{ crumb }}">
           <sc-for list="{{ crumbParts }}" as="cp" hint-placeholder-count="2">
             <sc-if value="{{ cp._sep }}" hint-placeholder-val="{{ false }}"><span style="{{ crumbSep }}">/</span></sc-if>
-            <span style="{{ cp._style }}">{{ cp.label }}</span>
+            <span style="{{ cp._style }}" onClick="{{ cp._onClick }}">{{ cp.label }}</span>
           </sc-for>
         </div>
 
@@ -533,12 +533,7 @@
             <dc-import name="SolutionListView" dark="{{ dark }}" on-open-detail="{{ onOpenSolutionDetail }}" hint-size="100%,700px" style="width:100%; height:100%;"></dc-import>
           </sc-if>
           <sc-if value="{{ isManageDetail }}" hint-placeholder-val="{{ false }}">
-            <div style="display:flex; flex-direction:column; height:100%; width:100%;">
-              <div style="flex:none; padding:9px 16px; border-bottom:1px solid rgba(128,128,128,.25);">
-                <span style="cursor:pointer; font-size:12.5px; font-weight:700;" onClick="{{ onBackToManageList }}">← 목록으로</span>
-              </div>
-              <dc-import name="SolutionDetailFrame" dark="{{ dark }}" solution-name="{{ manageDetailName }}" lifecycle="{{ manageDetailLife }}" hint-size="100%,700px" style="flex:1; min-height:0; min-width:0;"></dc-import>
-            </div>
+            <dc-import name="SolutionDetailFrame" dark="{{ dark }}" solution-name="{{ manageDetailName }}" lifecycle="{{ manageDetailLife }}" hint-size="100%,700px" style="width:100%; height:100%;"></dc-import>
           </sc-if>
           <sc-if value="{{ isCompare }}" hint-placeholder-val="{{ false }}">
             <dc-import name="CompareView" dark="{{ dark }}" hint-size="100%,800px" style="width:100%; height:100%;"></dc-import>
@@ -1947,14 +1942,22 @@ class Component extends DCLogic {
     }));
 
     // breadcrumb parts
-    const rawParts = [curGroup, curLabel];
-    const crumbParts = rawParts.map((label, i) => ({
-      label: label,
-      _sep: i > 0,
-      _style: (i === rawParts.length - 1)
-        ? "font-size:13px; font-weight:600; color:" + t.text + ";"
-        : "font-size:13px; color:" + t.textMute + ";",
-    }));
+    const detailCrumb = (s.view === "manage" && s.manageDetail) ? (s.manageDetail.name || "") : "";
+    const rawParts = detailCrumb ? [curGroup, curLabel, detailCrumb] : [curGroup, curLabel];
+    const crumbParts = rawParts.map((label, i) => {
+      const last = i === rawParts.length - 1;
+      const backable = !last && !!detailCrumb && i === 1;
+      return {
+        label: label,
+        _sep: i > 0,
+        _onClick: backable ? () => this.setState({ manageDetail: null }) : null,
+        _style: last
+          ? "font-size:13px; font-weight:600; color:" + t.text + ";"
+          : backable
+            ? "font-size:13px; font-weight:600; color:" + t.text + "; cursor:pointer; text-decoration:underline; text-underline-offset:3px;"
+            : "font-size:13px; color:" + t.textMute + ";",
+      };
+    });
 
     // ---- 주문 추가 다이얼로그 (SW 업데이트 모드) ----
     const ordKind = s.ordKind || "sw";

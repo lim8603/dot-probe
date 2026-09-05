@@ -208,7 +208,29 @@
           </div>
           <div style="{{ fieldCol }}">
             <label style="{{ fieldLabel }}">치수</label>
-            <input style="{{ fieldInput }}" placeholder="예: W250 x D250 x H400mm" value="{{ newTypeDim }}" onChange="{{ onNewTypeDim }}"></input>
+            <div style="{{ dimRow }}">
+              <div style="{{ dimCol }}">
+                <div style="{{ unitWrap }}">
+                  <span style="{{ axisTag }}">W</span>
+                  <input style="{{ dimInput }}" placeholder="250" value="{{ newTypeDimW }}" onChange="{{ onNewTypeDimW }}"></input>
+                  <span style="{{ unitTag }}">mm</span>
+                </div>
+              </div>
+              <div style="{{ dimCol }}">
+                <div style="{{ unitWrap }}">
+                  <span style="{{ axisTag }}">D</span>
+                  <input style="{{ dimInput }}" placeholder="250" value="{{ newTypeDimD }}" onChange="{{ onNewTypeDimD }}"></input>
+                  <span style="{{ unitTag }}">mm</span>
+                </div>
+              </div>
+              <div style="{{ dimCol }}">
+                <div style="{{ unitWrap }}">
+                  <span style="{{ axisTag }}">H</span>
+                  <input style="{{ dimInput }}" placeholder="400" value="{{ newTypeDimH }}" onChange="{{ onNewTypeDimH }}"></input>
+                  <span style="{{ unitTag }}">mm</span>
+                </div>
+              </div>
+            </div>
           </div>
         </div>
         <div style="{{ dlgFoot }}">
@@ -458,8 +480,18 @@ class Component extends DCLogic {
       onNewTypePower: (e) => this.setState({ newTypePower: e.target.value }),
       newTypeIface: s.newTypeIface || "",
       onNewTypeIface: (e) => this.setState({ newTypeIface: e.target.value }),
-      newTypeDim: s.newTypeDim || "",
-      onNewTypeDim: (e) => this.setState({ newTypeDim: e.target.value }),
+      newTypeDimW: s.newTypeDimW || "",
+      onNewTypeDimW: (e) => this.setState({ newTypeDimW: e.target.value.replace(/[^0-9.]/g, "") }),
+      newTypeDimD: s.newTypeDimD || "",
+      onNewTypeDimD: (e) => this.setState({ newTypeDimD: e.target.value.replace(/[^0-9.]/g, "") }),
+      newTypeDimH: s.newTypeDimH || "",
+      onNewTypeDimH: (e) => this.setState({ newTypeDimH: e.target.value.replace(/[^0-9.]/g, "") }),
+      dimRow: "display:flex; align-items:stretch; gap:8px;",
+      dimCol: "flex:1; min-width:0;",
+      unitWrap: "display:flex; align-items:stretch; min-width:0;",
+      axisTag: "flex:none; display:flex; align-items:center; justify-content:center; min-width:26px; padding:0 6px; border:1px solid " + t.border + "; border-radius:5px 0 0 5px; background:" + t.headBg + "; color:" + t.textMute + "; font-size:12px; font-weight:700;",
+      unitTag: "flex:none; display:flex; align-items:center; padding:0 8px; border:1px solid " + t.border + "; border-radius:0 5px 5px 0; background:" + t.headBg + "; color:" + t.textMute + "; font-size:11.5px; font-weight:700;",
+      dimInput: "width:100%; min-width:0; box-sizing:border-box; height:34px; padding:0 8px; border-radius:0; border:1px solid " + t.border + "; border-left:none; border-right:none; background:" + t.paper + "; color:" + t.text + "; font:inherit; font-size:13.5px; text-align:right; font-variant-numeric:tabular-nums; outline:none;",
       addBtn: "flex:none; display:inline-flex; align-items:center; gap:5px; white-space:nowrap; background:" + t.primary + "; color:#fff; border:none; border-radius:5px; padding:7px 14px; font:inherit; font-size:13px; font-weight:700; cursor:pointer;",
       plusGlyph: "font-size:15px; line-height:1;",
 
