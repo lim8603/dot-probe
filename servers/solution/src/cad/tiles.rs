@@ -15,7 +15,7 @@ use std::collections::BTreeMap;
 
 use tiny_skia::{LineCap, Paint, PathBuilder, Pixmap, Stroke, Transform};
 
-use super::{Extent, LayerSemantic};
+use super::{CrsParams, Extent, LayerSemantic};
 
 /// Tile edge in pixels (`ui_spec` §5.2).
 pub const TILE_SIZE: u32 = 256;
@@ -189,12 +189,19 @@ pub fn raster_max_zoom(extent: &Extent, image_width: u32, image_height: u32) -> 
 
 /// Rasterize the pyramid for an image background (ADR-028 §7 D2).
 ///
-/// The image is stretched across the whole extent — that is what the extent
-/// *is* for a raster: the image corners through the CRS. Tiles the image does
-/// not cover stay unrendered, so a non-square site still produces a sparse
+/// The picture is placed on the site plane **through the CRS** — scale, Y
+/// orientation, rotation (ADR-064 결정 3), origin — and each tile samples it
+/// bilinearly under that transform. `extent` is the bounding box of the placed
+/// picture (see `RasterImage::extent_for`); tiles the picture does not reach
+/// stay unrendered, so a rotated or non-square site still produces a sparse
 /// pyramid at its edges rather than bands of blank tiles.
 #[must_use]
-pub fn render_raster_pyramid(image: &Pixmap, extent: &Extent, max_zoom: u32) -> Pyramid {
+pub fn render_raster_pyramid(
+    image: &Pixmap,
+    extent: &Extent,
+    crs: &CrsParams,
+    max_zoom: u32,
+) -> Pyramid {
     let mut tiles = Vec::new();
     let mut max_zoom_rendered = 0;
 
@@ -215,7 +222,7 @@ pub fn render_raster_pyramid(image: &Pixmap, extent: &Extent, max_zoom: u32) -> 
 
         for tile_y in 0..rows {
             for tile_x in 0..cols {
-                if let Some(png) = render_raster_tile(image, extent, zoom, tile_x, tile_y) {
+                if let Some(png) = render_raster_tile(image, extent, crs, zoom, tile_x, tile_y) {
                     tiles.push(RenderedTile {
                         z: zoom,
                         x: tile_x,
@@ -234,34 +241,66 @@ pub fn render_raster_pyramid(image: &Pixmap, extent: &Extent, max_zoom: u32) -> 
     }
 }
 
-/// Render one raster tile, or `None` when the image does not reach it.
+/// Render one raster tile, or `None` when the picture does not reach it.
+///
+/// The affine that carries an image pixel `(u, v)` onto this tile's pixels is
+/// the CRS (source → site metres) composed with the tile's own metre → pixel
+/// mapping, so rotation and Y orientation fall out of one matrix instead of
+/// being special-cased per axis.
 fn render_raster_tile(
     image: &Pixmap,
     extent: &Extent,
+    crs: &CrsParams,
     zoom: u32,
     tile_x: u32,
     tile_y: u32,
 ) -> Option<Vec<u8>> {
     let resolution = resolution_at(extent, zoom);
-    let tile_pixels = f64::from(TILE_SIZE);
+    if !resolution.is_finite() || resolution <= 0.0 {
+        return None;
+    }
+    let span = resolution * f64::from(TILE_SIZE);
+    let tile_origin_x = extent.min_x + f64::from(tile_x) * span;
+    let tile_origin_y = extent.max_y - f64::from(tile_y) * span;
 
-    // The image spans the extent, so its scale in tile pixels follows from the
-    // level resolution; the tile's own offset is a whole number of tiles.
-    let scale_x = extent.width() / resolution / f64::from(image.width());
-    let scale_y = extent.height() / resolution / f64::from(image.height());
-    let offset_x = -f64::from(tile_x) * tile_pixels;
-    let offset_y = -f64::from(tile_y) * tile_pixels;
-    if !(scale_x.is_finite() && scale_y.is_finite()) || scale_x <= 0.0 || scale_y <= 0.0 {
+    // Site metres of an image pixel `(u, v)`:
+    //   x = img_col_to_x·u + img_row_to_x·v + origin_x,  y = img_col_to_y·u + img_row_to_y·v + origin_y.
+    let flip = if crs.y_axis_down { -1.0 } else { 1.0 };
+    let (sin, cos) = crs.rotation_deg.to_radians().sin_cos();
+    let img_col_to_x = crs.unit_scale * cos;
+    let img_row_to_x = -flip * crs.unit_scale * sin;
+    let img_col_to_y = crs.unit_scale * sin;
+    let img_row_to_y = flip * crs.unit_scale * cos;
+    // Tile pixels: px = (x - tile_origin_x) / res, py = (tile_origin_y - y) / res.
+    let sx = img_col_to_x / resolution;
+    let kx = img_row_to_x / resolution;
+    let tx = (crs.origin_x - tile_origin_x) / resolution;
+    let ky = -img_col_to_y / resolution;
+    let sy = -img_row_to_y / resolution;
+    let ty = (tile_origin_y - crs.origin_y) / resolution;
+    if ![sx, kx, tx, ky, sy, ty].iter().all(|v| v.is_finite()) {
         return None;
     }
 
-    // Where the image lands inside this tile, clipped to it. An empty
-    // intersection means the tile is off the image entirely.
-    let left = offset_x.max(0.0);
-    let top = offset_y.max(0.0);
-    let right = (offset_x + f64::from(image.width()) * scale_x).min(tile_pixels);
-    let bottom = (offset_y + f64::from(image.height()) * scale_y).min(tile_pixels);
-    if right <= left || bottom <= top {
+    // Where the picture lands in tile pixels — its four corners through the
+    // affine. No overlap with the tile means nothing to draw.
+    let (w, h) = (f64::from(image.width()), f64::from(image.height()));
+    let corners = [(0.0, 0.0), (w, 0.0), (w, h), (0.0, h)]
+        .map(|(u, v)| (sx * u + kx * v + tx, ky * u + sy * v + ty));
+    let (mut min_x, mut min_y, mut max_x, mut max_y) = (
+        f64::INFINITY,
+        f64::INFINITY,
+        f64::NEG_INFINITY,
+        f64::NEG_INFINITY,
+    );
+    for (x, y) in corners {
+        min_x = min_x.min(x);
+        min_y = min_y.min(y);
+        max_x = max_x.max(x);
+        max_y = max_y.max(y);
+    }
+    let tile_pixels = f64::from(TILE_SIZE);
+    if max_x <= 0.0 || max_y <= 0.0 || min_x >= tile_pixels || min_y >= tile_pixels {
         return None;
     }
 
@@ -271,24 +310,32 @@ fn render_raster_tile(
         reason = "tile-local pixel coordinates; f32 is the rasterizer's own precision"
     )]
     let transform = Transform::from_row(
-        scale_x as f32,
-        0.0,
-        0.0,
-        scale_y as f32,
-        offset_x as f32,
-        offset_y as f32,
+        sx as f32, ky as f32, kx as f32, sy as f32, tx as f32, ty as f32,
     );
+    // The picture's outline under the same transform — filling it (rather
+    // than the whole tile) keeps `SpreadMode::Pad` from smearing edge pixels
+    // across the empty part of a rotated tile.
+    let mut outline = PathBuilder::new();
     #[expect(
         clippy::cast_possible_truncation,
-        reason = "clipped to the tile, so the rect is within 0..=TILE_SIZE"
+        reason = "tile-local pixel coordinates; f32 is the rasterizer's own precision"
     )]
-    let rect = tiny_skia::Rect::from_ltrb(left as f32, top as f32, right as f32, bottom as f32)?;
+    {
+        outline.move_to(corners[0].0 as f32, corners[0].1 as f32);
+        for (x, y) in &corners[1..] {
+            outline.line_to(*x as f32, *y as f32);
+        }
+    }
+    outline.close();
+    let outline = outline.finish()?;
     let mut paint = Paint {
         shader: tiny_skia::Pattern::new(
             image.as_ref(),
             tiny_skia::SpreadMode::Pad,
             // Bilinear: a plan scaled down to a tile is otherwise a mess of
-            // dropped pixels — thin printed lines vanish entirely at z0.
+            // dropped pixels — thin printed lines vanish entirely at z0 — and
+            // a rotated plan needs the interpolation to stay legible at all
+            // (ADR-064 결정 3 「보간」).
             tiny_skia::FilterQuality::Bilinear,
             1.0,
             transform,
@@ -296,7 +343,13 @@ fn render_raster_tile(
         ..Paint::default()
     };
     paint.anti_alias = true;
-    pixmap.fill_rect(rect, &paint, Transform::identity(), None);
+    pixmap.fill_path(
+        &outline,
+        &paint,
+        tiny_skia::FillRule::Winding,
+        Transform::identity(),
+        None,
+    );
 
     if pixmap.pixels().iter().all(|pixel| pixel.alpha() == 0) {
         return None;

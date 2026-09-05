@@ -75,14 +75,28 @@ impl RasterImage {
     /// source it came from.
     #[must_use]
     pub fn extent_for(&self, crs: &CrsParams) -> Extent {
-        let (x0, y0) = crs.apply(0.0, 0.0);
-        let (x1, y1) = crs.apply(f64::from(self.width()), f64::from(self.height()));
-        Extent {
-            min_x: x0.min(x1),
-            min_y: y0.min(y1),
-            max_x: x0.max(x1),
-            max_y: y0.max(y1),
+        // All four corners: under rotation (ADR-064) the two diagonal corners
+        // no longer span the picture's bounding box.
+        let (w, h) = (f64::from(self.width()), f64::from(self.height()));
+        let corners = [
+            crs.apply(0.0, 0.0),
+            crs.apply(w, 0.0),
+            crs.apply(0.0, h),
+            crs.apply(w, h),
+        ];
+        let mut extent = Extent {
+            min_x: f64::INFINITY,
+            min_y: f64::INFINITY,
+            max_x: f64::NEG_INFINITY,
+            max_y: f64::NEG_INFINITY,
+        };
+        for (x, y) in corners {
+            extent.min_x = extent.min_x.min(x);
+            extent.min_y = extent.min_y.min(y);
+            extent.max_x = extent.max_x.max(x);
+            extent.max_y = extent.max_y.max(y);
         }
+        extent
     }
 }
 
@@ -142,9 +156,25 @@ mod tests {
             origin_x: 0.0,
             origin_y: 0.0,
             y_axis_down: true,
+            rotation_deg: 0.0,
         });
         assert!((extent.width() - 40.0).abs() < 1e-9);
         assert!((extent.height() - 30.0).abs() < 1e-9);
         assert!((image.source_bounds().max_x - 800.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn a_rotated_raster_extent_is_the_bounding_box_of_the_turned_picture() {
+        // 90°: the 40 m x 30 m picture stands on its side — 30 m wide, 40 m tall.
+        let image = decode_png(&png(800, 600)).expect("decode");
+        let extent = image.extent_for(&CrsParams {
+            unit_scale: 0.05,
+            origin_x: 0.0,
+            origin_y: 0.0,
+            y_axis_down: true,
+            rotation_deg: 90.0,
+        });
+        assert!((extent.width() - 30.0).abs() < 1e-9, "{extent:?}");
+        assert!((extent.height() - 40.0).abs() < 1e-9, "{extent:?}");
     }
 }

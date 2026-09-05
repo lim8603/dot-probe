@@ -1,0 +1,451 @@
+//! Master-data additions from the design 2nd revision (TASK-176 server
+//! contracts, ADR-066): robot model envelope · kind · payload slots and the
+//! field-value suggestions; batch instance creation for robots, equipment and
+//! tracked payloads (all-or-nothing); user contact · manual lock · password
+//! change · the account's activity lanes.
+//!
+//! Skips when `TEST_DATABASE_URL` is unset, like every other suite here.
+#![allow(clippy::expect_used, clippy::unwrap_used)]
+
+mod common;
+
+use axum::Router;
+use axum::http::StatusCode;
+use common::{Fixture, Opts};
+use serde_json::{Value, json};
+
+async fn create_model(app: &Router, body: Value) -> Value {
+    let (status, created) = common::send(app, "POST", "/api/v1/robot-models", Some(body)).await;
+    assert_eq!(status, StatusCode::CREATED, "{created}");
+    created
+}
+
+#[tokio::test]
+async fn robot_model_carries_envelope_kind_and_slots_and_suggests_field_values() {
+    let Some(Fixture { app, .. }) = common::fixture().await else {
+        return;
+    };
+    let battery = common::name("li-ion");
+    let created = create_model(
+        &app,
+        json!({
+            "name": common::name("model"),
+            "robot_type": "AMR",
+            "width_mm": 900, "depth_mm": 600, "height_mm": 350,
+            "max_payload_kg": 150.0,
+            "battery": format!("  {battery}  "),
+            "comm": "Wi-Fi 6",
+            "payload_slots": { "rows": 1, "cols": 2, "levels": 1,
+                "cells": [ { "id": "A1", "row": 0, "col": 0, "level": 0 },
+                           { "id": "A2", "row": 0, "col": 1, "level": 0 } ] }
+        }),
+    )
+    .await;
+    // Defaults and tidy-up: kind falls back to mobile, free text is trimmed.
+    assert_eq!(created["robot_kind"], "mobile");
+    assert_eq!(created["battery"], battery);
+    assert_eq!(
+        created["payload_slots"]["cells"].as_array().unwrap().len(),
+        2
+    );
+    assert_eq!(created["width_mm"], 900);
+
+    // A slot array whose cells leave the declared grid is a 422, as is a kind
+    // outside the list or a non-positive dimension.
+    for bad in [
+        json!({ "name": common::name("bad"), "robot_type": "AMR",
+                "payload_slots": { "rows": 1, "cols": 1, "levels": 1,
+                    "cells": [ { "id": "B1", "row": 1, "col": 0, "level": 0 } ] } }),
+        json!({ "name": common::name("bad"), "robot_type": "ARM", "robot_kind": "flying" }),
+        json!({ "name": common::name("bad"), "robot_type": "AMR", "width_mm": 0 }),
+    ] {
+        let (status, body) = common::send(&app, "POST", "/api/v1/robot-models", Some(bad)).await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+    }
+
+    // A fixed robot: no slots at all, and its kind filters.
+    let fixed = create_model(
+        &app,
+        json!({ "name": common::name("cobot"), "robot_type": "Cobot", "robot_kind": "fixed" }),
+    )
+    .await;
+    assert_eq!(fixed["payload_slots"]["cells"], json!([]));
+    let (status, page) = common::send(
+        &app,
+        "GET",
+        &format!(
+            "/api/v1/robot-models?filter[robot_kind]=fixed&filter[name]={}",
+            fixed["name"].as_str().unwrap()
+        ),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(page["total"], 1);
+
+    // The suggestion list is the distinct values the site has typed.
+    let (status, values) = common::send(
+        &app,
+        "GET",
+        "/api/v1/robot-models/field-values/battery",
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(
+        values
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|v| v == &json!(battery)),
+        "{values}"
+    );
+    let (status, _) =
+        common::send(&app, "GET", "/api/v1/robot-models/field-values/name", None).await;
+    assert_eq!(
+        status,
+        StatusCode::NOT_FOUND,
+        "only the free-vocabulary columns suggest"
+    );
+}
+
+#[tokio::test]
+async fn robot_instances_batch_is_all_or_nothing() {
+    let Some(Fixture { app, pool }) = common::fixture().await else {
+        return;
+    };
+    let model = create_model(
+        &app,
+        json!({ "name": common::name("batch-model"), "robot_type": "AMR" }),
+    )
+    .await;
+    let prefix = format!("{}-", common::name("amr"));
+
+    let (status, body) = common::send(
+        &app,
+        "POST",
+        "/api/v1/robot-instances/batch",
+        Some(
+            json!({ "model_id": model["id"], "serial_prefix": prefix, "start_no": 8,
+                     "count": 3, "digits": 3 }),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    let serials: Vec<&str> = body
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|r| r["serial_number"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        serials,
+        [
+            format!("{prefix}008"),
+            format!("{prefix}009"),
+            format!("{prefix}010")
+        ]
+    );
+
+    // Overlapping the existing run: 409 naming the taken serials, and the
+    // non-colliding ones are *not* created either.
+    let before: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM robot_instances WHERE model_id = $1::uuid")
+            .bind(model["id"].as_str().unwrap())
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    let (status, body) = common::send(
+        &app,
+        "POST",
+        "/api/v1/robot-instances/batch",
+        Some(
+            json!({ "model_id": model["id"], "serial_prefix": prefix, "start_no": 10,
+                     "count": 2, "digits": 3 }),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert!(
+        body["error"]
+            .as_str()
+            .unwrap_or_default()
+            .contains(&format!("{prefix}010")),
+        "{body}"
+    );
+    let after: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM robot_instances WHERE model_id = $1::uuid")
+            .bind(model["id"].as_str().unwrap())
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(before, after, "a refused batch creates nothing");
+
+    for bad in [
+        json!({ "model_id": model["id"], "serial_prefix": prefix, "start_no": 1, "count": 0 }),
+        json!({ "model_id": model["id"], "serial_prefix": "  ", "start_no": 1, "count": 1 }),
+        json!({ "model_id": uuid::Uuid::nil(), "serial_prefix": prefix, "start_no": 1, "count": 1 }),
+    ] {
+        let (status, body) =
+            common::send(&app, "POST", "/api/v1/robot-instances/batch", Some(bad)).await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+    }
+}
+
+#[tokio::test]
+async fn equipments_batch_names_units_from_a_prefix() {
+    let Some(Fixture { app, .. }) = common::fixture().await else {
+        return;
+    };
+    let (status, kind) = common::send(
+        &app,
+        "POST",
+        "/api/v1/equipment-types",
+        Some(
+            json!({ "name": common::name("conveyor-type"), "kind": "Conveyor",
+                     "ports": { "rows": 1, "cols": 2, "levels": 1,
+                        "cells": [ { "id": "A1", "row": 0, "col": 0, "level": 0 },
+                                   { "id": "A2", "row": 0, "col": 1, "level": 0 } ] } }),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{kind}");
+    assert_eq!(kind["ports"]["cells"].as_array().unwrap().len(), 2);
+
+    let prefix = format!("{}-", common::name("cv"));
+    let (status, body) = common::send(
+        &app,
+        "POST",
+        "/api/v1/equipments/batch",
+        Some(json!({ "type_id": kind["id"], "serial_prefix": prefix, "start_no": 1, "count": 2 })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    let rows = body.as_array().unwrap();
+    assert_eq!(rows.len(), 2);
+    assert_eq!(rows[0]["name"], format!("{prefix}1"));
+    assert_eq!(rows[1]["type_name"], kind["name"]);
+    assert_eq!(rows[1]["placed"], false);
+
+    let (status, body) = common::send(
+        &app,
+        "POST",
+        "/api/v1/equipments/batch",
+        Some(json!({ "type_id": kind["id"], "serial_prefix": prefix, "start_no": 2, "count": 1 })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+}
+
+#[tokio::test]
+async fn payload_instances_batch_requires_a_tracked_type() {
+    let Some(Fixture { app, .. }) = common::fixture().await else {
+        return;
+    };
+    let (status, untracked) = common::send(
+        &app,
+        "POST",
+        "/api/v1/payloads",
+        Some(json!({ "name": common::name("pallet"), "instance_tracking": false })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{untracked}");
+    let prefix = format!("{}-", common::name("plt"));
+    let (status, body) = common::send(
+        &app,
+        "POST",
+        "/api/v1/payload-instances/batch",
+        Some(json!({ "payload_id": untracked["id"], "serial_prefix": prefix, "start_no": 1, "count": 2 })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+
+    let (status, tracked) = common::send(
+        &app,
+        "POST",
+        "/api/v1/payloads",
+        Some(json!({ "name": common::name("foup"), "instance_tracking": true })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{tracked}");
+    let (status, body) = common::send(
+        &app,
+        "POST",
+        "/api/v1/payload-instances/batch",
+        Some(
+            json!({ "payload_id": tracked["id"], "serial_prefix": prefix, "start_no": 1,
+                     "count": 2, "max_usage": 500 }),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    let rows = body.as_array().unwrap();
+    assert_eq!(rows.len(), 2);
+    assert_eq!(rows[0]["state"], "Active");
+    assert_eq!(rows[0]["max_usage"], 500);
+}
+
+async fn login(app: &Router, username: &str, password: &str) -> common::Reply {
+    common::request(
+        app,
+        "POST",
+        "/api/v1/auth/login",
+        Some(json!({ "username": username, "password": password })),
+        Opts::default(),
+    )
+    .await
+}
+
+#[tokio::test]
+#[allow(clippy::too_many_lines)]
+async fn users_contact_lock_password_and_activity_lanes() {
+    let Some(Fixture { app, .. }) = common::fixture().await else {
+        return;
+    };
+    let username = common::name("op");
+    let (status, user) = common::send(
+        &app,
+        "POST",
+        "/api/v1/users",
+        Some(
+            json!({ "username": username, "password": "Op3rator!pass", "role": "Operator",
+                     "contact": " ext. 4021 " }),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{user}");
+    assert_eq!(user["contact"], "ext. 4021");
+    let id = user["id"].as_str().unwrap().to_owned();
+
+    // Login works, and lands in the account's own history as `login`.
+    assert_eq!(
+        login(&app, &username, "Op3rator!pass").await.status,
+        StatusCode::OK
+    );
+
+    // A manual lock refuses login; the unlock restores it.
+    let locked = common::admin_request(
+        &app,
+        "PUT",
+        &format!("/api/v1/users/{id}/lock"),
+        Some(json!({ "locked": true })),
+        None,
+    )
+    .await;
+    assert_eq!(locked.status, StatusCode::OK, "{:?}", locked.body);
+    assert!(locked.body["locked_until"].is_string());
+    assert_eq!(
+        login(&app, &username, "Op3rator!pass").await.status,
+        StatusCode::LOCKED
+    );
+    let unlocked = common::admin_request(
+        &app,
+        "PUT",
+        &format!("/api/v1/users/{id}/lock"),
+        Some(json!({ "locked": false })),
+        None,
+    )
+    .await;
+    assert_eq!(unlocked.status, StatusCode::OK);
+    assert!(unlocked.body["locked_until"].is_null());
+
+    // The administrator sets a new password — no mail involved.
+    let changed = common::admin_request(
+        &app,
+        "PUT",
+        &format!("/api/v1/users/{id}/password"),
+        Some(json!({ "password": "N3w!password-ok" })),
+        None,
+    )
+    .await;
+    assert_eq!(changed.status, StatusCode::NO_CONTENT, "{:?}", changed.body);
+    assert_eq!(
+        login(&app, &username, "Op3rator!pass").await.status,
+        StatusCode::UNAUTHORIZED
+    );
+    assert_eq!(
+        login(&app, &username, "N3w!password-ok").await.status,
+        StatusCode::OK
+    );
+
+    // A role change on the account is a `permission` row in *the admin's*
+    // history (the actor), and the plain update keeps `contact`.
+    let fetched =
+        common::admin_request(&app, "GET", &format!("/api/v1/users/{id}"), None, None).await;
+    let etag = fetched.headers["etag"].to_str().unwrap().to_owned();
+    let promoted = common::admin_request(
+        &app,
+        "PUT",
+        &format!("/api/v1/users/{id}"),
+        Some(json!({ "username": username, "role": "Manager", "contact": "ext. 4021" })),
+        Some(&etag),
+    )
+    .await;
+    assert_eq!(promoted.status, StatusCode::OK, "{:?}", promoted.body);
+    assert_eq!(promoted.body["contact"], "ext. 4021");
+
+    // The operator's own lanes: two logins (plus failed ones) — no actions.
+    let (status, page) = common::send(
+        &app,
+        "GET",
+        &format!("/api/v1/users/{id}/activities?kind=login"),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{page}");
+    assert!(page["total"].as_i64().unwrap() >= 3, "{page}");
+    assert!(
+        page["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|r| r["kind"] == "login")
+    );
+    let (_, actions) = common::send(
+        &app,
+        "GET",
+        &format!("/api/v1/users/{id}/activities?kind=action"),
+        None,
+    )
+    .await;
+    assert_eq!(actions["total"], 0, "{actions}");
+    let (status, _) = common::send(
+        &app,
+        "GET",
+        &format!("/api/v1/users/{id}/activities?kind=mail"),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+
+    // The administrator's history shows the promotion as a permission row.
+    let token = common::auth_token().await;
+    let me = common::request(
+        &app,
+        "GET",
+        "/api/v1/auth/me",
+        None,
+        Opts {
+            token: Some(&token),
+            ..Opts::default()
+        },
+    )
+    .await;
+    let admin_id = me.body["user_id"].as_str().unwrap().to_owned();
+    let (status, perms) = common::send(
+        &app,
+        "GET",
+        &format!("/api/v1/users/{admin_id}/activities?kind=permission&page_size=5"),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{perms}");
+    assert!(
+        perms["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|r| r["target_id"] == user["id"] && r["detail"]["role"] == "Manager"),
+        "{perms}"
+    );
+}

@@ -84,9 +84,19 @@ const SOURCE_FORMAT_DXF: &str = "DXF";
 /// server, which is a deployment decision rather than an import feature.
 const SOURCE_FORMAT_PNG: &str = "PNG";
 
+/// Authored vector set (ADR-064 결정 2): the background editor's document —
+/// layers with semantics plus straight segments in **source units** — stored
+/// as canonical JSON and treated exactly like a drawing downstream (extent,
+/// hash, tiles). Also what a blank background is made of (its frame).
+const SOURCE_FORMAT_VEC: &str = "probe-vec";
+
+/// What the editor may not work on: a picture has no segments to edit.
+const RASTER_HAS_NO_SOURCE: &str =
+    "a raster (PNG) background has no vector source — only its CRS can be corrected";
+
 /// Rejection for re-publishing an identical drawing + mapping + CRS into the
-/// same lineage. Shared by the synchronous pre-check and the unique-index race
-/// path so the operator reads the same sentence either way.
+/// same lineage (an application pre-check since 0046 — the schema allows the
+/// duplicate so that a *restore* can re-publish old content, ADR-065 결정 5).
 const DUPLICATE_PUBLISH: &str = "this background already has a version published from that exact \
                                  drawing, layer mapping and CRS";
 
@@ -125,6 +135,10 @@ pub struct MapVersion {
     /// never produced.
     pub tile_max_zoom: i32,
     pub tile_count: i32,
+    /// Release note (ADR-064 결정 1 · design ⑥). Required by the editor and
+    /// restore paths; the import wizard may still omit it until its publish
+    /// step grows the field (TASK-175 S1). `None` on pre-0046 rows.
+    pub description: Option<String>,
     pub created_by: Option<Uuid>,
     pub created_at: DateTime<Utc>,
 }
@@ -175,12 +189,81 @@ pub struct PublishMapVersion {
     #[serde(default)]
     pub layer_mapping: Vec<LayerAssignment>,
     pub crs: CrsParams,
+    /// Release note — optional on the wizard path for now (TASK-175 S1 makes
+    /// the wizard ask for it and flips this to required).
+    #[serde(default)]
+    pub description: Option<String>,
 }
 
 #[derive(Debug, Clone, Deserialize, ToSchema)]
 pub struct LayerAssignment {
     pub layer: String,
     pub semantic: LayerSemantic,
+}
+
+/// The editor's document: what `probe-vec` stores and what
+/// `GET /maps/{id}/versions/{v}/source` answers for any editable version.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ToSchema)]
+pub struct VectorSource {
+    pub layers: Vec<VectorLayer>,
+    pub segments: Vec<VectorSegment>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+pub struct VectorLayer {
+    pub name: String,
+    pub semantic: LayerSemantic,
+}
+
+/// A straight segment in source units; `layer` indexes [`VectorSource::layers`].
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, ToSchema)]
+pub struct VectorSegment {
+    pub layer: u32,
+    pub x1: f64,
+    pub y1: f64,
+    pub x2: f64,
+    pub y2: f64,
+}
+
+/// `POST /maps/{id}/versions/vector` — publish an authored vector set as the
+/// next version (ADR-064 결정 1·2). No staging: the document is the body.
+#[derive(Debug, Deserialize, ToSchema)]
+pub struct PublishVectorVersion {
+    pub source: VectorSource,
+    pub crs: CrsParams,
+    /// Release note — required.
+    pub description: String,
+    /// Display name for the version's source; defaults to `background.probe-vec`.
+    #[serde(default)]
+    pub source_filename: Option<String>,
+}
+
+/// `POST /maps/{id}/versions/blank` — a first version with nothing on it but
+/// its frame, sized by hand (design 2nd revision 3.2: a site with no drawing).
+#[derive(Debug, Deserialize, ToSchema)]
+pub struct PublishBlankVersion {
+    pub width_m: f64,
+    pub height_m: f64,
+    pub description: String,
+}
+
+/// `POST /maps/{id}/versions/{v}/restore` — re-publish an older version's
+/// content as the newest version (ADR-065 결정 5). The old row stays.
+#[derive(Debug, Deserialize, ToSchema)]
+pub struct RestoreMapVersion {
+    pub description: String,
+}
+
+/// What the editor opens: the version's vector document plus the CRS it was
+/// published with. DXF versions are parsed on demand; `probe-vec` is read back.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct MapVersionSource {
+    pub version_id: Uuid,
+    pub version_no: i32,
+    pub source_format: String,
+    pub source: VectorSource,
+    pub crs: CrsParams,
+    pub extent: Extent,
 }
 
 /// A background publish in flight (ADR-028 §7).
@@ -232,10 +315,20 @@ pub fn routes() -> Router<AppState> {
             "/maps/{map_id}/versions",
             get(list_for_map).post(publish_version),
         )
+        .route("/maps/{map_id}/versions/vector", post(publish_vector))
+        .route("/maps/{map_id}/versions/blank", post(publish_blank))
         .route("/maps/{map_id}/version-jobs/{job_id}", get(get_job))
         .route(
             "/maps/{map_id}/versions/{version_id}",
             get(get_one).delete(delete_version),
+        )
+        .route(
+            "/maps/{map_id}/versions/{version_id}/source",
+            get(get_source),
+        )
+        .route(
+            "/maps/{map_id}/versions/{version_id}/restore",
+            post(restore_version),
         )
         .route(
             "/maps/{map_id}/versions/{version_id}/tiles/{z}/{x}/{y}",
@@ -330,8 +423,16 @@ async fn get_import_preview(
     if is_png(&source) {
         let image = decode_png(&source).map_err(|err| ApiError::Validation(err.to_string()))?;
         let extent = image.source_bounds();
+        // Pixel space, top row at the top: the picture previews as itself.
+        let as_is = CrsParams {
+            unit_scale: 1.0,
+            origin_x: 0.0,
+            origin_y: extent.max_y,
+            y_axis_down: true,
+            rotation_deg: 0.0,
+        };
         let png = tokio::task::spawn_blocking(move || {
-            render_raster_pyramid(&image.pixmap, &extent, 0)
+            render_raster_pyramid(&image.pixmap, &extent, &as_is, 0)
                 .tiles
                 .into_iter()
                 .next()
@@ -351,6 +452,7 @@ async fn get_import_preview(
         origin_x: 0.0,
         origin_y: 0.0,
         y_axis_down: false,
+        rotation_deg: 0.0,
     };
     let all: Vec<LayerSemantic> = document
         .layers
@@ -399,14 +501,7 @@ async fn publish_version(
     user: AuthUser,
     Json(body): Json<PublishMapVersion>,
 ) -> ApiResult<(StatusCode, Json<MapVersionJob>)> {
-    let map_exists: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM maps WHERE id = $1)")
-        .bind(map_id)
-        .fetch_one(&state.pool)
-        .await?;
-    if !map_exists {
-        return Err(ApiError::NotFound);
-    }
-
+    require_map(&state, map_id).await?;
     body.crs.validate().map_err(ApiError::Validation)?;
 
     let staged = staging_path(&state, body.import_id);
@@ -418,24 +513,202 @@ async fn publish_version(
     })?;
 
     let prepared = prepare(&source, &body)?;
+    reject_duplicate(&state, map_id, &prepared.content_hash).await?;
 
-    // Answer the duplicate synchronously. The unique index is still the
-    // authority — it catches two publishes racing — but a caller that simply
-    // re-submits the same drawing deserves a 409 now, not a job it has to poll
-    // to find out it never had a chance.
+    let source_filename =
+        sanitize_filename(body.source_filename.as_deref().unwrap_or("drawing.dxf"));
+    let description = optional_description(body.description);
+    queue_publish(
+        &state,
+        &user,
+        map_id,
+        body.import_id,
+        Some(staged),
+        source,
+        source_filename,
+        body.crs,
+        description,
+        prepared,
+    )
+    .await
+}
+
+/// `POST /maps/{map_id}/versions/vector` — the editor's publish (ADR-064).
+///
+/// Same half-synchronous shape as the wizard's: everything decidable (map,
+/// CRS, document, duplicate) answers now; the render runs as a job.
+async fn publish_vector(
+    State(state): State<AppState>,
+    Path(map_id): Path<Uuid>,
+    user: AuthUser,
+    Json(body): Json<PublishVectorVersion>,
+) -> ApiResult<(StatusCode, Json<MapVersionJob>)> {
+    require_map(&state, map_id).await?;
+    body.crs.validate().map_err(ApiError::Validation)?;
+    let description = required_description(&body.description)?;
+    let (source, prepared) = prepare_vector(&body.source, &body.crs)?;
+    reject_duplicate(&state, map_id, &prepared.content_hash).await?;
+    let source_filename = sanitize_filename(
+        body.source_filename
+            .as_deref()
+            .unwrap_or("background.probe-vec"),
+    );
+    queue_publish(
+        &state,
+        &user,
+        map_id,
+        Uuid::new_v4(),
+        None,
+        source,
+        source_filename,
+        body.crs,
+        Some(description),
+        prepared,
+    )
+    .await
+}
+
+/// `POST /maps/{map_id}/versions/blank` — a sized, empty first version.
+///
+/// Made of a single `frame` layer (four drawing-class segments) so the extent
+/// derives the way every other version's does and the operator sees the site
+/// boundary. The editor takes it from there.
+async fn publish_blank(
+    State(state): State<AppState>,
+    Path(map_id): Path<Uuid>,
+    user: AuthUser,
+    Json(body): Json<PublishBlankVersion>,
+) -> ApiResult<(StatusCode, Json<MapVersionJob>)> {
+    require_map(&state, map_id).await?;
+    let description = required_description(&body.description)?;
+    let (w, h) = (body.width_m, body.height_m);
+    if !(w.is_finite() && h.is_finite()) || w <= 0.0 || h <= 0.0 {
+        return Err(ApiError::Validation(
+            "width_m and height_m must be positive finite metres".to_owned(),
+        ));
+    }
+    let document = VectorSource {
+        layers: vec![VectorLayer {
+            name: "frame".to_owned(),
+            semantic: LayerSemantic::Drawing,
+        }],
+        segments: vec![
+            VectorSegment {
+                layer: 0,
+                x1: 0.0,
+                y1: 0.0,
+                x2: w,
+                y2: 0.0,
+            },
+            VectorSegment {
+                layer: 0,
+                x1: w,
+                y1: 0.0,
+                x2: w,
+                y2: h,
+            },
+            VectorSegment {
+                layer: 0,
+                x1: w,
+                y1: h,
+                x2: 0.0,
+                y2: h,
+            },
+            VectorSegment {
+                layer: 0,
+                x1: 0.0,
+                y1: h,
+                x2: 0.0,
+                y2: 0.0,
+            },
+        ],
+    };
+    let crs = CrsParams {
+        unit_scale: 1.0,
+        origin_x: 0.0,
+        origin_y: 0.0,
+        y_axis_down: false,
+        rotation_deg: 0.0,
+    };
+    let (source, prepared) = prepare_vector(&document, &crs)?;
+    reject_duplicate(&state, map_id, &prepared.content_hash).await?;
+    queue_publish(
+        &state,
+        &user,
+        map_id,
+        Uuid::new_v4(),
+        None,
+        source,
+        "blank.probe-vec".to_owned(),
+        crs,
+        Some(description),
+        prepared,
+    )
+    .await
+}
+
+async fn require_map(state: &AppState, map_id: Uuid) -> ApiResult<()> {
+    let exists: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM maps WHERE id = $1)")
+        .bind(map_id)
+        .fetch_one(&state.pool)
+        .await?;
+    if exists {
+        Ok(())
+    } else {
+        Err(ApiError::NotFound)
+    }
+}
+
+/// Answer the duplicate synchronously. The wizard's "same drawing again" and
+/// the editor's "published with no change" both deserve a 409 now rather
+/// than a job to poll. (Restore is the one path that legitimately creates a
+/// second row with the same content — it does not come through here.)
+async fn reject_duplicate(state: &AppState, map_id: Uuid, content_hash: &str) -> ApiResult<()> {
     let duplicate: bool = sqlx::query_scalar(
         "SELECT EXISTS(SELECT 1 FROM map_versions WHERE map_id = $1 AND content_hash = $2)",
     )
     .bind(map_id)
-    .bind(&prepared.content_hash)
+    .bind(content_hash)
     .fetch_one(&state.pool)
     .await?;
     if duplicate {
         return Err(ApiError::Conflict(DUPLICATE_PUBLISH.to_owned()));
     }
+    Ok(())
+}
 
-    let source_filename =
-        sanitize_filename(body.source_filename.as_deref().unwrap_or("drawing.dxf"));
+fn required_description(raw: &str) -> ApiResult<String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Err(ApiError::Validation(
+            "description is required — say what changed in this version".to_owned(),
+        ));
+    }
+    Ok(trimmed.to_owned())
+}
+
+fn optional_description(raw: Option<String>) -> Option<String> {
+    raw.map(|text| text.trim().to_owned())
+        .filter(|text| !text.is_empty())
+}
+
+/// Record the job row and hand the render to the background half.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "one publish = one call; a builder here would only rename the arguments"
+)]
+async fn queue_publish(
+    state: &AppState,
+    user: &AuthUser,
+    map_id: Uuid,
+    import_id: Uuid,
+    staged: Option<PathBuf>,
+    source: Vec<u8>,
+    source_filename: String,
+    crs: CrsParams,
+    description: Option<String>,
+    prepared: Prepared,
+) -> ApiResult<(StatusCode, Json<MapVersionJob>)> {
     let job = sqlx::query_as::<_, MapVersionJob>(
         "INSERT INTO map_version_jobs
             (map_id, import_id, status, source_filename, content_hash, created_by)
@@ -443,7 +716,7 @@ async fn publish_version(
          RETURNING *",
     )
     .bind(map_id)
-    .bind(body.import_id)
+    .bind(import_id)
     .bind(JOB_RENDERING)
     .bind(&source_filename)
     .bind(&prepared.content_hash)
@@ -458,7 +731,8 @@ async fn publish_version(
         staged,
         source,
         source_filename,
-        crs: body.crs,
+        crs,
+        description,
         prepared,
         created_by: Some(user.user_id),
     };
@@ -489,10 +763,13 @@ struct PublishTask {
     state: AppState,
     job_id: Uuid,
     map_id: Uuid,
-    staged: PathBuf,
+    /// The staged upload to reclaim afterwards; `None` for body-borne
+    /// documents (vector publish · blank).
+    staged: Option<PathBuf>,
     source: Vec<u8>,
     source_filename: String,
     crs: CrsParams,
+    description: Option<String>,
     prepared: Prepared,
     created_by: Option<Uuid>,
 }
@@ -510,6 +787,7 @@ async fn run_publish(task: PublishTask) -> Result<(), String> {
         source,
         source_filename,
         crs,
+        description,
         prepared,
         created_by,
     } = task;
@@ -518,8 +796,8 @@ async fn run_publish(task: PublishTask) -> Result<(), String> {
         geometry,
         layer_mapping,
         content_hash,
+        source_format,
     } = prepared;
-    let source_format = geometry.source_format();
 
     // CPU-bound rasterization: keep it off the async worker so a large drawing
     // cannot stall unrelated requests on the same thread.
@@ -527,7 +805,7 @@ async fn run_publish(task: PublishTask) -> Result<(), String> {
         Geometry::Vector(placed) => render_pyramid(&placed, &extent, target_max_zoom(&extent)),
         Geometry::Raster(image) => {
             let depth = raster_max_zoom(&extent, image.width(), image.height());
-            render_raster_pyramid(&image.pixmap, &extent, depth)
+            render_raster_pyramid(&image.pixmap, &extent, &crs, depth)
         }
     })
     .await
@@ -535,8 +813,13 @@ async fn run_publish(task: PublishTask) -> Result<(), String> {
 
     set_job_status(&state, job_id, JOB_STORING).await;
 
+    // Assets are keyed by content hash, so a directory that already exists is
+    // this exact content published before (a restore, or a deleted-and-
+    // republished version) — writing it again would only churn the disk.
     let version_dir = version_dir(&state, map_id, &content_hash);
-    write_assets(&version_dir, source_format, &source, &pyramid).await?;
+    if !version_dir.join(source_file_name(source_format)).exists() {
+        write_assets(&version_dir, source_format, &source, &pyramid).await?;
+    }
 
     let version_no: i32 = sqlx::query_scalar(
         "SELECT COALESCE(MAX(version_no), 0) + 1 FROM map_versions WHERE map_id = $1",
@@ -550,8 +833,8 @@ async fn run_publish(task: PublishTask) -> Result<(), String> {
         "INSERT INTO map_versions
             (map_id, version_no, content_hash, source_format, source_filename,
              source_size_bytes, storage_path, layer_mapping, crs, extent,
-             tile_min_zoom, tile_max_zoom, tile_count, created_by)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
+             tile_min_zoom, tile_max_zoom, tile_count, created_by, description)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)
          RETURNING *",
     )
     .bind(map_id)
@@ -568,14 +851,10 @@ async fn run_publish(task: PublishTask) -> Result<(), String> {
     .bind(i32::try_from(pyramid.max_zoom).unwrap_or(0))
     .bind(i32::try_from(pyramid.tiles.len()).unwrap_or(i32::MAX))
     .bind(created_by)
+    .bind(&description)
     .fetch_one(&state.pool)
     .await
-    .map_err(|err| match &err {
-        sqlx::Error::Database(db) if db.code().as_deref() == Some("23505") => {
-            DUPLICATE_PUBLISH.to_owned()
-        }
-        _ => format!("cannot record the published version: {err}"),
-    })?;
+    .map_err(|err| format!("cannot record the published version: {err}"))?;
 
     // The catalog row mirrors the newest publish so the background list shows
     // what it is made of. `version` bumps because the row genuinely changed.
@@ -603,7 +882,9 @@ async fn run_publish(task: PublishTask) -> Result<(), String> {
     .map_err(|e| format!("cannot close the publish job: {e}"))?;
 
     // Staging has served its purpose.
-    let _ = tokio::fs::remove_file(&staged).await;
+    if let Some(staged) = staged {
+        let _ = tokio::fs::remove_file(&staged).await;
+    }
     Ok(())
 }
 
@@ -707,14 +988,162 @@ async fn delete_version(
         .await?;
 
     // Assets go after the row: a leftover directory is reclaimable, but a row
-    // pointing at deleted tiles is a background that renders blank.
-    if let Err(err) = tokio::fs::remove_dir_all(&version.storage_path).await
+    // pointing at deleted tiles is a background that renders blank. The
+    // directory is keyed by content hash and shared with any restored copy of
+    // this content (ADR-065 결정 5) — it goes only when no row points at it.
+    let still_referenced: bool =
+        sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM map_versions WHERE storage_path = $1)")
+            .bind(&version.storage_path)
+            .fetch_one(&state.pool)
+            .await?;
+    if !still_referenced
+        && let Err(err) = tokio::fs::remove_dir_all(&version.storage_path).await
         && err.kind() != std::io::ErrorKind::NotFound
     {
         tracing::warn!(path = %version.storage_path, %err, "could not reclaim version assets");
     }
 
     Ok(StatusCode::NO_CONTENT)
+}
+
+/// `POST /maps/{map_id}/versions/{version_id}/restore` — the newest version
+/// becomes a copy of this one (ADR-065 결정 5: rollback is a re-publish).
+///
+/// Synchronous: nothing is rendered. The content hash, CRS, layer mapping,
+/// extent and tile ladder are the old row's, and the asset directory is
+/// shared — the only new facts are the version number, the note and who did
+/// it. Solutions pinned to any version stay where they are.
+async fn restore_version(
+    State(state): State<AppState>,
+    Path((map_id, version_id)): Path<(Uuid, Uuid)>,
+    user: AuthUser,
+    Json(body): Json<RestoreMapVersion>,
+) -> ApiResult<(StatusCode, Json<MapVersion>)> {
+    let description = required_description(&body.description)?;
+    let from = fetch(&state, map_id, version_id).await?;
+
+    let newest: Option<Uuid> = sqlx::query_scalar(
+        "SELECT id FROM map_versions WHERE map_id = $1 ORDER BY version_no DESC LIMIT 1",
+    )
+    .bind(map_id)
+    .fetch_optional(&state.pool)
+    .await?;
+    if newest == Some(from.id) {
+        return Err(ApiError::Conflict(
+            "this is already the newest version — nothing to restore".to_owned(),
+        ));
+    }
+    if !FsPath::new(&from.storage_path).exists() {
+        return Err(ApiError::Conflict(
+            "this version's assets are missing on disk — it cannot be restored".to_owned(),
+        ));
+    }
+
+    let mut tx = state.pool.begin().await?;
+    let version_no: i32 = sqlx::query_scalar(
+        "SELECT COALESCE(MAX(version_no), 0) + 1 FROM map_versions WHERE map_id = $1",
+    )
+    .bind(map_id)
+    .fetch_one(&mut *tx)
+    .await?;
+    let row = sqlx::query_as::<_, MapVersion>(
+        "INSERT INTO map_versions
+            (map_id, version_no, content_hash, source_format, source_filename,
+             source_size_bytes, storage_path, layer_mapping, crs, extent,
+             tile_min_zoom, tile_max_zoom, tile_count, created_by, description)
+         SELECT map_id, $2, content_hash, source_format, source_filename,
+                source_size_bytes, storage_path, layer_mapping, crs, extent,
+                tile_min_zoom, tile_max_zoom, tile_count, $3, $4
+         FROM map_versions WHERE id = $1
+         RETURNING *",
+    )
+    .bind(from.id)
+    .bind(version_no)
+    .bind(user.user_id)
+    .bind(&description)
+    .fetch_one(&mut *tx)
+    .await?;
+    sqlx::query(
+        "UPDATE maps SET cad_source_type = $2, cad_source_filename = $3,
+                version = version + 1, updated_at = now()
+         WHERE id = $1",
+    )
+    .bind(map_id)
+    .bind(&row.source_format)
+    .bind(&row.source_filename)
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    Ok((StatusCode::CREATED, Json(row)))
+}
+
+/// `GET /maps/{map_id}/versions/{version_id}/source` — the editor's starting
+/// point (ADR-064 결과). A DXF version is parsed from its stored copy and its
+/// layer semantics re-attached from `layer_mapping`; a `probe-vec` version is
+/// read back as written; a raster has no vector source (422).
+async fn get_source(
+    State(state): State<AppState>,
+    Path((map_id, version_id)): Path<(Uuid, Uuid)>,
+) -> ApiResult<Json<MapVersionSource>> {
+    let version = fetch(&state, map_id, version_id).await?;
+    let path = FsPath::new(&version.storage_path).join(source_file_name(&version.source_format));
+    let source = match version.source_format.as_str() {
+        SOURCE_FORMAT_PNG => {
+            return Err(ApiError::Validation(RASTER_HAS_NO_SOURCE.to_owned()));
+        }
+        SOURCE_FORMAT_VEC => {
+            let bytes = tokio::fs::read(&path).await.map_err(|err| {
+                ApiError::Internal(format!("version source is missing on disk: {err}"))
+            })?;
+            serde_json::from_slice::<VectorSource>(&bytes).map_err(|err| {
+                ApiError::Internal(format!("stored vector source does not parse: {err}"))
+            })?
+        }
+        _ => {
+            let bytes = tokio::fs::read(&path).await.map_err(|err| {
+                ApiError::Internal(format!("version source is missing on disk: {err}"))
+            })?;
+            let document = parse_dxf(&bytes).map_err(|err| cad_error(&err))?;
+            let semantics: HashMap<&str, LayerSemantic> = version
+                .layer_mapping
+                .0
+                .iter()
+                .map(|m| (m.layer.as_str(), m.semantic))
+                .collect();
+            VectorSource {
+                layers: document
+                    .layers
+                    .iter()
+                    .map(|layer| VectorLayer {
+                        name: layer.name.clone(),
+                        semantic: semantics
+                            .get(layer.name.as_str())
+                            .copied()
+                            .unwrap_or_else(LayerSemantic::default_for_unmapped),
+                    })
+                    .collect(),
+                segments: document
+                    .segments
+                    .iter()
+                    .map(|seg| VectorSegment {
+                        layer: seg.layer,
+                        x1: seg.x1,
+                        y1: seg.y1,
+                        x2: seg.x2,
+                        y2: seg.y2,
+                    })
+                    .collect(),
+            }
+        }
+    };
+    Ok(Json(MapVersionSource {
+        version_id: version.id,
+        version_no: version.version_no,
+        source_format: version.source_format,
+        source,
+        crs: version.crs.0,
+        extent: version.extent.0,
+    }))
 }
 
 /// Close out jobs that a restart orphaned (ADR-028 §7, single instance).
@@ -830,6 +1259,7 @@ struct Prepared {
     geometry: Geometry,
     layer_mapping: Vec<LayerMapping>,
     content_hash: String,
+    source_format: &'static str,
 }
 
 /// What the pyramid gets rasterized from — the one place the two source formats
@@ -842,22 +1272,79 @@ enum Geometry {
     Raster(RasterImage),
 }
 
-impl Geometry {
-    const fn source_format(&self) -> &'static str {
-        match self {
-            Self::Vector(_) => SOURCE_FORMAT_DXF,
-            Self::Raster(_) => SOURCE_FORMAT_PNG,
-        }
+/// File name the published source copy is stored under.
+const fn source_file_name(format: &str) -> &'static str {
+    match format.as_bytes() {
+        b"PNG" => "source.png",
+        b"probe-vec" => "source.json",
+        _ => "source.dxf",
     }
 }
 
-/// File name the published source copy is stored under.
-const fn source_file_name(format: &str) -> &'static str {
-    if matches!(format.as_bytes(), b"PNG") {
-        "source.png"
-    } else {
-        "source.dxf"
-    }
+/// Validate and place an authored vector set (ADR-064 결정 2), answering the
+/// canonical bytes that become the version's source file and hash input.
+///
+/// Canonical = `serde_json` of the normalized document (trimmed layer names,
+/// declaration-order fields), so the same drawing hashes the same however the
+/// client happened to serialize it.
+fn prepare_vector(document: &VectorSource, crs: &CrsParams) -> ApiResult<(Vec<u8>, Prepared)> {
+    let layers = normalized_layers(&document.layers)?;
+    let counts = segment_counts(&document.segments, layers.len())?;
+    let normalized = VectorSource {
+        layers,
+        segments: document.segments.clone(),
+    };
+    let source = serde_json::to_vec(&normalized)
+        .map_err(|err| ApiError::Internal(format!("cannot serialize vector source: {err}")))?;
+
+    let placed: Vec<PlacedSegment> = normalized
+        .segments
+        .iter()
+        .filter_map(|segment| {
+            let semantic = normalized.layers.get(segment.layer as usize)?.semantic;
+            if !semantic.is_rendered() {
+                return None;
+            }
+            let (x1, y1) = crs.apply(segment.x1, segment.y1);
+            let (x2, y2) = crs.apply(segment.x2, segment.y2);
+            Some(PlacedSegment {
+                semantic,
+                x1,
+                y1,
+                x2,
+                y2,
+            })
+        })
+        .collect();
+    let extent = extent_of(&placed)
+        .ok_or_else(|| {
+            ApiError::Validation(
+                "no rendered geometry — at least one structure or drawing segment is needed"
+                    .to_owned(),
+            )
+        })?
+        .padded_to_min_span(1.0);
+    let layer_mapping: Vec<LayerMapping> = normalized
+        .layers
+        .iter()
+        .zip(&counts)
+        .map(|(layer, count)| LayerMapping {
+            layer: layer.name.clone(),
+            semantic: layer.semantic,
+            entity_count: *count,
+        })
+        .collect();
+    let content_hash = content_hash(&source, &layer_mapping, crs);
+    Ok((
+        source,
+        Prepared {
+            extent,
+            geometry: Geometry::Vector(placed),
+            layer_mapping,
+            content_hash,
+            source_format: SOURCE_FORMAT_VEC,
+        },
+    ))
 }
 
 /// Derive the publishable form of a staged source: classify layers, apply the
@@ -921,6 +1408,7 @@ fn prepare(source: &[u8], body: &PublishMapVersion) -> ApiResult<Prepared> {
         geometry: Geometry::Vector(placed),
         layer_mapping,
         content_hash,
+        source_format: SOURCE_FORMAT_DXF,
     })
 }
 
@@ -947,7 +1435,82 @@ fn prepare_raster(source: &[u8], body: &PublishMapVersion) -> ApiResult<Prepared
         geometry: Geometry::Raster(image),
         layer_mapping,
         content_hash,
+        source_format: SOURCE_FORMAT_PNG,
     })
+}
+
+/// Trimmed, non-empty, unique layer names — the editor's layer list as stored.
+fn normalized_layers(layers: &[VectorLayer]) -> ApiResult<Vec<VectorLayer>> {
+    if layers.is_empty() {
+        return Err(ApiError::Validation(
+            "a vector source needs at least one layer".to_owned(),
+        ));
+    }
+    let mut seen = HashSet::new();
+    layers
+        .iter()
+        .map(|layer| {
+            let name = layer.name.trim();
+            if name.is_empty() {
+                return Err(ApiError::Validation(
+                    "layer names must not be empty".to_owned(),
+                ));
+            }
+            if !seen.insert(name.to_owned()) {
+                return Err(ApiError::Validation(format!("duplicate layer '{name}'")));
+            }
+            Ok(VectorLayer {
+                name: name.to_owned(),
+                semantic: layer.semantic,
+            })
+        })
+        .collect()
+}
+
+/// Segments per layer, rejecting dangling layer indices and non-finite points.
+fn segment_counts(segments: &[VectorSegment], layer_count: usize) -> ApiResult<Vec<u32>> {
+    let mut counts = vec![0_u32; layer_count];
+    for segment in segments {
+        let Some(count) = counts.get_mut(segment.layer as usize) else {
+            return Err(ApiError::Validation(format!(
+                "segment refers to layer index {} but there are {layer_count} layers",
+                segment.layer
+            )));
+        };
+        if ![segment.x1, segment.y1, segment.x2, segment.y2]
+            .iter()
+            .all(|v| v.is_finite())
+        {
+            return Err(ApiError::Validation(
+                "segment coordinates must be finite numbers".to_owned(),
+            ));
+        }
+        *count += 1;
+    }
+    Ok(counts)
+}
+
+/// Bounding box of placed segments; `None` when there is nothing rendered.
+fn extent_of(placed: &[PlacedSegment]) -> Option<Extent> {
+    placed
+        .iter()
+        .flat_map(|s| [(s.x1, s.y1), (s.x2, s.y2)])
+        .fold(None, |acc: Option<Extent>, (x, y)| {
+            Some(match acc {
+                None => Extent {
+                    min_x: x,
+                    min_y: y,
+                    max_x: x,
+                    max_y: y,
+                },
+                Some(e) => Extent {
+                    min_x: e.min_x.min(x),
+                    min_y: e.min_y.min(y),
+                    max_x: e.max_x.max(x),
+                    max_y: e.max_y.max(y),
+                },
+            })
+        })
 }
 
 /// Align the operator's assignments to the parsed layer list.
@@ -1012,6 +1575,7 @@ fn source_bounds(document: &DxfDocument) -> Extent {
         origin_x: 0.0,
         origin_y: 0.0,
         y_axis_down: false,
+        rotation_deg: 0.0,
     };
     let all: Vec<LayerSemantic> = document
         .layers
@@ -1121,6 +1685,7 @@ mod tests {
             origin_x: 0.0,
             origin_y: 0.0,
             y_axis_down: false,
+            rotation_deg: 0.0,
         }
     }
 

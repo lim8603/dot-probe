@@ -52,9 +52,11 @@ impl LayerSemantic {
 /// Coordinate-reference parameters chosen in the import wizard, fixed to the
 /// published background version (ADR-028 §6).
 ///
-/// Application order is `scale, then flip, then offset`:
-/// `x_m = raw_x * unit_scale + origin_x`,
-/// `y_m = (if y_axis_down { -raw_y } else { raw_y }) * unit_scale + origin_y`.
+/// Application order is `scale, then flip, then rotate, then offset`
+/// (ADR-064 결정 3): the drawing is brought to metres, its Y axis oriented,
+/// turned by `rotation_deg` about the drawing origin (counter-clockwise
+/// positive, in the site plane), and finally shifted by the origin offset.
+/// With `rotation_deg = 0` this is exactly the pre-ADR-064 transform.
 ///
 /// The offset is expressed in **metres** (post-scale) because that is what the
 /// operator reads off the site plan; the wizard labels it `원점 오프셋 (m)`.
@@ -68,17 +70,31 @@ pub struct CrsParams {
     pub origin_y: f64,
     /// `true` when the source drawing's Y axis points down (screen convention).
     pub y_axis_down: bool,
+    /// Rotation applied after scale and flip, degrees counter-clockwise.
+    /// Absent on versions published before ADR-064 — read as `0`.
+    #[serde(default)]
+    pub rotation_deg: f64,
 }
 
 impl CrsParams {
     /// Transform one source point into site metres.
     #[must_use]
     pub fn apply(&self, x: f64, y: f64) -> (f64, f64) {
-        let flipped_y = if self.y_axis_down { -y } else { y };
+        let sx = x * self.unit_scale;
+        let sy = if self.y_axis_down { -y } else { y } * self.unit_scale;
+        let (sin, cos) = self.rotation_deg.to_radians().sin_cos();
         (
-            x.mul_add(self.unit_scale, self.origin_x),
-            flipped_y.mul_add(self.unit_scale, self.origin_y),
+            sx.mul_add(cos, -sy * sin) + self.origin_x,
+            sx.mul_add(sin, sy * cos) + self.origin_y,
         )
+    }
+
+    /// Whether the scale/flip/rotate part of the transform preserves axis
+    /// alignment (multiples of 90°). A raster's extent is exact then; otherwise
+    /// it is the bounding box of the rotated picture.
+    #[must_use]
+    pub fn is_axis_aligned(&self) -> bool {
+        (self.rotation_deg % 90.0).abs() < 1e-9
     }
 
     /// Reject parameters that would produce a degenerate or non-finite plane.
@@ -93,6 +109,9 @@ impl CrsParams {
         }
         if !self.origin_x.is_finite() || !self.origin_y.is_finite() {
             return Err("origin_x / origin_y must be finite numbers".to_owned());
+        }
+        if !self.rotation_deg.is_finite() {
+            return Err("rotation_deg must be a finite number".to_owned());
         }
         Ok(())
     }
@@ -161,6 +180,7 @@ mod tests {
             origin_x: 10.0,
             origin_y: -5.0,
             y_axis_down: false,
+            rotation_deg: 0.0,
         };
         assert_eq!(crs.apply(1000.0, 2000.0), (11.0, -3.0));
 
@@ -172,12 +192,47 @@ mod tests {
     }
 
     #[test]
+    fn rotation_turns_the_scaled_drawing_before_the_offset() {
+        // A quarter turn counter-clockwise sends +X to +Y; the offset is added
+        // afterwards, so the drawing pivots about its own origin, not the site's.
+        let crs = CrsParams {
+            unit_scale: 0.001,
+            origin_x: 10.0,
+            origin_y: 5.0,
+            y_axis_down: false,
+            rotation_deg: 90.0,
+        };
+        let (x, y) = crs.apply(1000.0, 0.0);
+        assert!(
+            (x - 10.0).abs() < 1e-9 && (y - 6.0).abs() < 1e-9,
+            "({x}, {y})"
+        );
+        assert!(crs.is_axis_aligned());
+        assert!(
+            !CrsParams {
+                rotation_deg: 30.0,
+                ..crs
+            }
+            .is_axis_aligned()
+        );
+        assert!(
+            CrsParams {
+                rotation_deg: f64::NAN,
+                ..crs
+            }
+            .validate()
+            .is_err()
+        );
+    }
+
+    #[test]
     fn crs_rejects_degenerate_scale() {
         let base = CrsParams {
             unit_scale: 1.0,
             origin_x: 0.0,
             origin_y: 0.0,
             y_axis_down: false,
+            rotation_deg: 0.0,
         };
         assert!(base.validate().is_ok());
         assert!(

@@ -17,7 +17,7 @@ use std::collections::HashMap;
 use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::Response;
-use axum::routing::get;
+use axum::routing::{get, post};
 use axum::{Json, Router};
 use chrono::{DateTime, Utc};
 use probe_fleet_interface::capability::Subject;
@@ -108,6 +108,7 @@ pub struct UpsertEquipment {
 pub fn routes() -> Router<AppState> {
     Router::new()
         .route("/equipments", get(list).post(create))
+        .route("/equipments/batch", post(create_batch))
         .route("/equipments/{id}", get(get_one).put(update).delete(delete))
 }
 
@@ -131,6 +132,69 @@ async fn list(
 async fn get_one(State(state): State<AppState>, Path(id): Path<Uuid>) -> ApiResult<Response> {
     let row = fetch(&state, id).await?.ok_or(ApiError::NotFound)?;
     Ok(json_with_etag(row.updated_at, row))
+}
+
+/// `POST /equipments/batch` — `count` units of one type, named
+/// `prefix + number` (design 5.5, the robot batch idiom). Names are unique
+/// per site by convention, so a taken name is a 409 like a taken serial.
+#[derive(Debug, Deserialize, ToSchema)]
+pub struct BatchEquipments {
+    pub type_id: Uuid,
+    pub organization_id: Option<Uuid>,
+    #[serde(default = "empty_object")]
+    pub properties: Value,
+    #[serde(default = "super::empty_array")]
+    pub capabilities: Value,
+    #[serde(flatten)]
+    pub names: super::batch::SerialSpec,
+}
+
+async fn create_batch(
+    State(state): State<AppState>,
+    Json(body): Json<BatchEquipments>,
+) -> ApiResult<(StatusCode, Json<Vec<Equipment>>)> {
+    super::capabilities::validate(&body.capabilities, Subject::Equipment)?;
+    let names = body.names.serials()?;
+    let mut tx = state.pool.begin().await?;
+    let type_exists: bool =
+        sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM equipment_types WHERE id = $1)")
+            .bind(body.type_id)
+            .fetch_one(&mut *tx)
+            .await?;
+    if !type_exists {
+        return Err(ApiError::Validation("unknown type_id".to_owned()));
+    }
+    let taken: Vec<String> =
+        sqlx::query_scalar("SELECT name FROM equipments WHERE name = ANY($1) ORDER BY 1")
+            .bind(&names)
+            .fetch_all(&mut *tx)
+            .await?;
+    if !taken.is_empty() {
+        return Err(super::batch::taken(&taken));
+    }
+    let mut ids = Vec::with_capacity(names.len());
+    for name in &names {
+        ids.push(
+            sqlx::query_scalar::<_, Uuid>(
+                "INSERT INTO equipments (name, type_id, properties, capabilities, organization_id)
+                 VALUES ($1, $2, $3, $4, $5)
+                 RETURNING id",
+            )
+            .bind(name)
+            .bind(body.type_id)
+            .bind(&body.properties)
+            .bind(&body.capabilities)
+            .bind(body.organization_id)
+            .fetch_one(&mut *tx)
+            .await?,
+        );
+    }
+    tx.commit().await?;
+    let mut rows = Vec::with_capacity(ids.len());
+    for id in ids {
+        rows.push(fetch(&state, id).await?.ok_or(ApiError::NotFound)?);
+    }
+    Ok((StatusCode::CREATED, Json(rows)))
 }
 
 async fn create(

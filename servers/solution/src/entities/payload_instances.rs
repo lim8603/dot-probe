@@ -9,7 +9,7 @@ use std::collections::HashMap;
 use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::Response;
-use axum::routing::get;
+use axum::routing::{get, post};
 use axum::{Json, Router};
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
@@ -82,6 +82,7 @@ fn default_active() -> String {
 pub fn routes() -> Router<AppState> {
     Router::new()
         .route("/payload-instances", get(list).post(create))
+        .route("/payload-instances/batch", post(create_batch))
         .route(
             "/payload-instances/{id}",
             get(get_one).put(update).delete(delete),
@@ -103,6 +104,70 @@ async fn get_one(State(state): State<AppState>, Path(id): Path<Uuid>) -> ApiResu
         .await?
         .ok_or(ApiError::NotFound)?;
     Ok(json_with_etag(row.updated_at, row))
+}
+
+/// `POST /payload-instances/batch` — `count` tracked carriers of one payload
+/// type (design 7.3). Only a type with `instance_tracking` has instances at
+/// all: a type run "by type only" answers 422 here, not an empty success.
+#[derive(Debug, Deserialize, ToSchema)]
+pub struct BatchPayloadInstances {
+    pub payload_id: Uuid,
+    pub organization_id: Option<Uuid>,
+    #[serde(default)]
+    pub max_usage: Option<i32>,
+    #[serde(flatten)]
+    pub serials: super::batch::SerialSpec,
+}
+
+async fn create_batch(
+    State(state): State<AppState>,
+    Json(body): Json<BatchPayloadInstances>,
+) -> ApiResult<(StatusCode, Json<Vec<PayloadInstance>>)> {
+    let serials = body.serials.serials()?;
+    let mut tx = state.pool.begin().await?;
+    let tracking: Option<bool> =
+        sqlx::query_scalar("SELECT instance_tracking FROM payloads WHERE id = $1")
+            .bind(body.payload_id)
+            .fetch_optional(&mut *tx)
+            .await?;
+    match tracking {
+        None => return Err(ApiError::Validation("unknown payload_id".to_owned())),
+        Some(false) => {
+            return Err(ApiError::Validation(
+                "this payload type is not instance-tracked — enable instance_tracking on the \
+                 type before registering carriers"
+                    .to_owned(),
+            ));
+        }
+        Some(true) => {}
+    }
+    let taken: Vec<String> = sqlx::query_scalar(
+        "SELECT serial_number FROM payload_instances WHERE serial_number = ANY($1) ORDER BY 1",
+    )
+    .bind(&serials)
+    .fetch_all(&mut *tx)
+    .await?;
+    if !taken.is_empty() {
+        return Err(super::batch::taken(&taken));
+    }
+    let mut rows = Vec::with_capacity(serials.len());
+    for serial in &serials {
+        rows.push(
+            sqlx::query_as::<_, PayloadInstance>(
+                "INSERT INTO payload_instances (payload_id, serial_number, max_usage, organization_id)
+                 VALUES ($1, $2, $3, $4)
+                 RETURNING *",
+            )
+            .bind(body.payload_id)
+            .bind(serial)
+            .bind(body.max_usage)
+            .bind(body.organization_id)
+            .fetch_one(&mut *tx)
+            .await?,
+        );
+    }
+    tx.commit().await?;
+    Ok((StatusCode::CREATED, Json(rows)))
 }
 
 async fn create(

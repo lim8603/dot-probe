@@ -59,6 +59,10 @@ pub struct EquipmentType {
     pub manufacturer_id: Option<Uuid>,
     /// Shared model spec, shaped by the kind's JSON Schema.
     pub spec: Value,
+    /// Port layout a placement is instantiated with — a `CellArray`
+    /// (ADR-066). Shown as 「n포트 · r×c」 on instance rows.
+    #[schema(value_type = Object)]
+    pub ports: Value,
     /// Seeded generic row: undeletable, kind is fixed.
     pub is_system: bool,
     /// Instances (`equipments`) pointing at this type.
@@ -75,6 +79,10 @@ pub struct UpsertEquipmentType {
     pub manufacturer_id: Option<Uuid>,
     #[serde(default = "empty_object")]
     pub spec: Value,
+    /// `CellArray`; omitted = no ports.
+    #[serde(default = "super::empty_cell_array")]
+    #[schema(value_type = Object)]
+    pub ports: Value,
 }
 
 /// `/equipment-types` CRUD routes.
@@ -96,6 +104,7 @@ fn validate(body: &UpsertEquipmentType) -> ApiResult<()> {
             "spec must be a JSON object".to_owned(),
         ));
     }
+    super::validate_cell_array(&body.ports, "ports")?;
     Ok(())
 }
 
@@ -127,14 +136,15 @@ async fn create(
 ) -> ApiResult<(StatusCode, Json<EquipmentType>)> {
     validate(&body)?;
     let id: Uuid = sqlx::query_scalar(
-        "INSERT INTO equipment_types (name, kind, manufacturer_id, spec)
-         VALUES ($1, $2, $3, $4)
+        "INSERT INTO equipment_types (name, kind, manufacturer_id, spec, ports)
+         VALUES ($1, $2, $3, $4, $5)
          RETURNING id",
     )
     .bind(&body.name)
     .bind(body.kind.trim())
     .bind(body.manufacturer_id)
     .bind(&body.spec)
+    .bind(&body.ports)
     .fetch_one(&state.pool)
     .await?;
     let row = fetch(&state, id).await?.ok_or(ApiError::NotFound)?;
@@ -159,7 +169,8 @@ async fn update(
     }
     let updated: Option<Uuid> = sqlx::query_scalar(
         "UPDATE equipment_types SET
-            name = $2, kind = $3, manufacturer_id = $4, spec = $5, updated_at = now()
+            name = $2, kind = $3, manufacturer_id = $4, spec = $5, ports = $7,
+            updated_at = now()
          WHERE id = $1 AND ($6::timestamptz IS NULL OR updated_at = $6)
          RETURNING id",
     )
@@ -169,6 +180,7 @@ async fn update(
     .bind(body.manufacturer_id)
     .bind(&body.spec)
     .bind(expected)
+    .bind(&body.ports)
     .fetch_optional(&state.pool)
     .await?;
     match updated {

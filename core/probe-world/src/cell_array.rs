@@ -1,0 +1,274 @@
+//! Cell array — the one primitive behind a robot model's payload slots and an
+//! equipment type's port layout (ADR-066).
+//!
+//! `rows × cols × levels` is the declaration; `cells` is that declaration
+//! unrolled into named positions. The two are kept together so the common case
+//! (a regular grid) is three integers, while an irregular rack (a blocked
+//! position, a custom name) is still expressible by editing `cells` directly —
+//! default plus override, not one or the other.
+//!
+//! A port stack already orders ports by [`Port::level`](crate::Port::level),
+//! low to high; a cell's `level` means the same thing, which is what lets a
+//! placement turn an equipment type's `ports` into real ports one-for-one.
+
+use serde::{Deserialize, Serialize};
+
+/// Regular-or-edited grid of named cells.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CellArray {
+    pub rows: u32,
+    pub cols: u32,
+    pub levels: u32,
+    /// Every cell, in row-major, level-minor order when generated. Edited
+    /// arrays may drop or rename cells but never invent positions outside
+    /// `rows × cols × levels`.
+    #[serde(default)]
+    pub cells: Vec<Cell>,
+}
+
+/// One named position.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Cell {
+    /// Stable id — the default naming is `A1`, `B3`, `A1-L2` (row letter +
+    /// column number, `-L{n}` only when there is more than one level).
+    pub id: String,
+    pub row: u32,
+    pub col: u32,
+    pub level: u32,
+    /// Optional display name when the id is not what the site calls it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
+}
+
+/// Why a [`CellArray`] was rejected.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[non_exhaustive]
+pub enum CellArrayError {
+    #[error("cell '{0}' lies outside rows × cols × levels")]
+    OutOfBounds(String),
+    #[error("cell id '{0}' is used more than once")]
+    DuplicateId(String),
+    #[error("cell ids must not be empty")]
+    EmptyId,
+    #[error("two cells occupy the same position (row {0}, col {1}, level {2})")]
+    DuplicatePosition(u32, u32, u32),
+    #[error("a cell array with no cells must declare 0 × 0 × 0")]
+    EmptyButDeclared,
+}
+
+impl CellArray {
+    /// No slots at all — a fixed robot, a door.
+    #[must_use]
+    pub const fn none() -> Self {
+        Self {
+            rows: 0,
+            cols: 0,
+            levels: 0,
+            cells: Vec::new(),
+        }
+    }
+
+    /// The regular grid, with default cell ids.
+    #[must_use]
+    pub fn from_dims(rows: u32, cols: u32, levels: u32) -> Self {
+        let mut cells = Vec::new();
+        if rows > 0 && cols > 0 && levels > 0 {
+            for row in 0..rows {
+                for col in 0..cols {
+                    for level in 0..levels {
+                        cells.push(Cell {
+                            id: Self::default_id(row, col, level, levels),
+                            row,
+                            col,
+                            level,
+                            label: None,
+                        });
+                    }
+                }
+            }
+        }
+        Self {
+            rows,
+            cols,
+            levels,
+            cells,
+        }
+    }
+
+    /// `A1`, `B3`, `A1-L2` — row letter, 1-based column, level suffix only
+    /// when the array is stacked.
+    #[must_use]
+    pub fn default_id(row: u32, col: u32, level: u32, levels: u32) -> String {
+        let letter = row_letters(row);
+        if levels > 1 {
+            format!("{letter}{}-L{}", col + 1, level + 1)
+        } else {
+            format!("{letter}{}", col + 1)
+        }
+    }
+
+    /// Number of usable positions.
+    #[must_use]
+    pub fn count(&self) -> usize {
+        self.cells.len()
+    }
+
+    /// `2포트 · 1×2` style summary input — `(count, rows, cols, levels)`.
+    #[must_use]
+    pub fn summary(&self) -> String {
+        if self.levels > 1 {
+            format!(
+                "{}/{}x{}x{}",
+                self.count(),
+                self.rows,
+                self.cols,
+                self.levels
+            )
+        } else {
+            format!("{}/{}x{}", self.count(), self.rows, self.cols)
+        }
+    }
+
+    /// Reject arrays whose cells disagree with their declared dimensions.
+    ///
+    /// # Errors
+    ///
+    /// See [`CellArrayError`].
+    pub fn validate(&self) -> Result<(), CellArrayError> {
+        if self.cells.is_empty() {
+            if self.rows == 0 && self.cols == 0 && self.levels == 0 {
+                return Ok(());
+            }
+            // A declared grid with no cells is a slip (the client sent the
+            // dims without unrolling) — not a legitimate empty array.
+            return Err(CellArrayError::EmptyButDeclared);
+        }
+        let mut ids = std::collections::BTreeSet::new();
+        let mut positions = std::collections::BTreeSet::new();
+        for cell in &self.cells {
+            if cell.id.trim().is_empty() {
+                return Err(CellArrayError::EmptyId);
+            }
+            if cell.row >= self.rows || cell.col >= self.cols || cell.level >= self.levels {
+                return Err(CellArrayError::OutOfBounds(cell.id.clone()));
+            }
+            if !ids.insert(cell.id.as_str()) {
+                return Err(CellArrayError::DuplicateId(cell.id.clone()));
+            }
+            if !positions.insert((cell.row, cell.col, cell.level)) {
+                return Err(CellArrayError::DuplicatePosition(
+                    cell.row, cell.col, cell.level,
+                ));
+            }
+        }
+        Ok(())
+    }
+}
+
+impl Default for CellArray {
+    fn default() -> Self {
+        Self::none()
+    }
+}
+
+/// `0 → A`, `25 → Z`, `26 → AA` — spreadsheet column lettering, applied to rows.
+fn row_letters(mut index: u32) -> String {
+    let mut out = Vec::new();
+    loop {
+        let rem = index % 26;
+        out.push(char::from(b'A' + u8::try_from(rem).unwrap_or(0)));
+        if index < 26 {
+            break;
+        }
+        index = index / 26 - 1;
+    }
+    out.iter().rev().collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Cell, CellArray, CellArrayError};
+
+    #[test]
+    fn a_regular_grid_unrolls_with_default_ids() {
+        let grid = CellArray::from_dims(2, 2, 1);
+        assert_eq!(grid.count(), 4);
+        let ids: Vec<&str> = grid.cells.iter().map(|c| c.id.as_str()).collect();
+        assert_eq!(ids, ["A1", "A2", "B1", "B2"]);
+        assert_eq!(grid.summary(), "4/2x2");
+        grid.validate().expect("generated grids are valid");
+    }
+
+    #[test]
+    fn stacked_grids_carry_the_level_in_the_id() {
+        let stack = CellArray::from_dims(1, 2, 2);
+        let ids: Vec<&str> = stack.cells.iter().map(|c| c.id.as_str()).collect();
+        assert_eq!(ids, ["A1-L1", "A1-L2", "A2-L1", "A2-L2"]);
+        assert_eq!(stack.summary(), "4/1x2x2");
+    }
+
+    #[test]
+    fn none_is_the_empty_array_and_round_trips() {
+        let none = CellArray::none();
+        assert_eq!(none.count(), 0);
+        none.validate().expect("empty is valid");
+        let json = serde_json::to_string(&none).unwrap();
+        let back: CellArray = serde_json::from_str(&json).unwrap();
+        assert_eq!(back, none);
+    }
+
+    #[test]
+    fn an_edited_array_may_drop_a_cell_but_not_leave_the_grid() {
+        let mut grid = CellArray::from_dims(2, 2, 1);
+        grid.cells.retain(|c| c.id != "B2");
+        grid.validate()
+            .expect("a blocked position is a legitimate override");
+        assert_eq!(grid.count(), 3);
+
+        grid.cells.push(Cell {
+            id: "C1".into(),
+            row: 2,
+            col: 0,
+            level: 0,
+            label: None,
+        });
+        assert_eq!(
+            grid.validate(),
+            Err(CellArrayError::OutOfBounds("C1".into()))
+        );
+    }
+
+    #[test]
+    fn duplicates_and_declared_but_empty_are_rejected() {
+        let mut grid = CellArray::from_dims(1, 2, 1);
+        grid.cells[1].id = "A1".into();
+        assert_eq!(
+            grid.validate(),
+            Err(CellArrayError::DuplicateId("A1".into()))
+        );
+
+        let mut grid = CellArray::from_dims(1, 2, 1);
+        grid.cells[1].col = 0;
+        grid.cells[1].id = "X".into();
+        assert_eq!(
+            grid.validate(),
+            Err(CellArrayError::DuplicatePosition(0, 0, 0))
+        );
+
+        let declared = CellArray {
+            rows: 1,
+            cols: 1,
+            levels: 1,
+            cells: Vec::new(),
+        };
+        assert_eq!(declared.validate(), Err(CellArrayError::EmptyButDeclared));
+    }
+
+    #[test]
+    fn row_lettering_wraps_like_a_spreadsheet() {
+        assert_eq!(super::row_letters(0), "A");
+        assert_eq!(super::row_letters(25), "Z");
+        assert_eq!(super::row_letters(26), "AA");
+        assert_eq!(super::row_letters(27), "AB");
+    }
+}

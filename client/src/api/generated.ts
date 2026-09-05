@@ -120,6 +120,48 @@ export interface components {
             user_id?: string | null;
         };
         /**
+         * @description `POST /equipments/batch` — `count` units of one type, named
+         *     `prefix + number` (design 5.5, the robot batch idiom). Names are unique
+         *     per site by convention, so a taken name is a 409 like a taken serial.
+         */
+        BatchEquipments: components["schemas"]["SerialSpec"] & {
+            capabilities?: unknown;
+            /** Format: uuid */
+            organization_id?: string | null;
+            properties?: unknown;
+            /** Format: uuid */
+            type_id: string;
+        };
+        /**
+         * @description `POST /payload-instances/batch` — `count` tracked carriers of one payload
+         *     type (design 7.3). Only a type with `instance_tracking` has instances at
+         *     all: a type run "by type only" answers 422 here, not an empty success.
+         */
+        BatchPayloadInstances: components["schemas"]["SerialSpec"] & {
+            /** Format: int32 */
+            max_usage?: number | null;
+            /** Format: uuid */
+            organization_id?: string | null;
+            /** Format: uuid */
+            payload_id: string;
+        };
+        /**
+         * @description `POST /robot-instances/batch` — `count` units of one model in one go
+         *     (design ③). All rows or none: a taken serial answers 409 with the list and
+         *     leaves nothing behind.
+         */
+        BatchRobotInstances: components["schemas"]["SerialSpec"] & {
+            /** Format: uuid */
+            model_id: string;
+            /**
+             * Format: uuid
+             * @description Organization label for every unit; `null` = none.
+             */
+            organization_id?: string | null;
+            /** @description Applied to every unit; `null` = 미지정. */
+            seed_pose?: unknown;
+        };
+        /**
          * @description 후보 호스트의 정체와 사양 — `HostInfo` 를 화면이 읽는 모양으로 옮긴 것
          *     (TASK-167 ③, B44).
          */
@@ -229,6 +271,7 @@ export interface components {
             world_pack_hash: string;
         };
         CreateUser: {
+            contact?: string | null;
             /**
              * Format: uuid
              * @description Organization label; optional on the wire (see [`User::organization_id`]).
@@ -242,9 +285,11 @@ export interface components {
          * @description Coordinate-reference parameters chosen in the import wizard, fixed to the
          *     published background version (ADR-028 §6).
          *
-         *     Application order is `scale, then flip, then offset`:
-         *     `x_m = raw_x * unit_scale + origin_x`,
-         *     `y_m = (if y_axis_down { -raw_y } else { raw_y }) * unit_scale + origin_y`.
+         *     Application order is `scale, then flip, then rotate, then offset`
+         *     (ADR-064 결정 3): the drawing is brought to metres, its Y axis oriented,
+         *     turned by `rotation_deg` about the drawing origin (counter-clockwise
+         *     positive, in the site plane), and finally shifted by the origin offset.
+         *     With `rotation_deg = 0` this is exactly the pre-ADR-064 transform.
          *
          *     The offset is expressed in **metres** (post-scale) because that is what the
          *     operator reads off the site plan; the wizard labels it `원점 오프셋 (m)`.
@@ -260,6 +305,12 @@ export interface components {
              * @description Northward shift applied after scaling, in metres.
              */
             origin_y: number;
+            /**
+             * Format: double
+             * @description Rotation applied after scale and flip, degrees counter-clockwise.
+             *     Absent on versions published before ADR-064 — read as `0`.
+             */
+            rotation_deg?: number;
             /**
              * Format: double
              * @description Drawing unit → metre factor (e.g. `0.001` for a millimetre drawing).
@@ -351,6 +402,11 @@ export interface components {
              */
             manufacturer_id?: string | null;
             name: string;
+            /**
+             * @description Port layout a placement is instantiated with — a `CellArray`
+             *     (ADR-066). Shown as 「n포트 · r×c」 on instance rows.
+             */
+            ports: Record<string, never>;
             /** @description Shared model spec, shaped by the kind's JSON Schema. */
             spec: unknown;
             /** Format: date-time */
@@ -520,6 +576,12 @@ export interface components {
             /** Format: uuid */
             created_by?: string | null;
             crs: components["schemas"]["CrsParams"];
+            /**
+             * @description Release note (ADR-064 결정 1 · design ⑥). Required by the editor and
+             *     restore paths; the import wizard may still omit it until its publish
+             *     step grows the field (TASK-175 S1). `None` on pre-0046 rows.
+             */
+            description?: string | null;
             extent: components["schemas"]["Extent"];
             /** Format: uuid */
             id: string;
@@ -581,6 +643,20 @@ export interface components {
             status: string;
             /** Format: date-time */
             updated_at: string;
+        };
+        /**
+         * @description What the editor opens: the version's vector document plus the CRS it was
+         *     published with. DXF versions are parsed on demand; `probe-vec` is read back.
+         */
+        MapVersionSource: {
+            crs: components["schemas"]["CrsParams"];
+            extent: components["schemas"]["Extent"];
+            source: components["schemas"]["VectorSource"];
+            source_format: string;
+            /** Format: uuid */
+            version_id: string;
+            /** Format: int32 */
+            version_no: number;
         };
         Organization: {
             code?: string | null;
@@ -810,9 +886,25 @@ export interface components {
             /** Format: int32 */
             version: number;
         };
+        /**
+         * @description `POST /maps/{id}/versions/blank` — a first version with nothing on it but
+         *     its frame, sized by hand (design 2nd revision 3.2: a site with no drawing).
+         */
+        PublishBlankVersion: {
+            description: string;
+            /** Format: double */
+            height_m: number;
+            /** Format: double */
+            width_m: number;
+        };
         /** @description Publish request: which staged upload, how its layers map, and the CRS. */
         PublishMapVersion: {
             crs: components["schemas"]["CrsParams"];
+            /**
+             * @description Release note — optional on the wizard path for now (TASK-175 S1 makes
+             *     the wizard ask for it and flips this to required).
+             */
+            description?: string | null;
             /** Format: uuid */
             import_id: string;
             /**
@@ -824,6 +916,18 @@ export interface components {
              * @description Original upload name, echoed back from the staging response. Metadata
              *     only — it is sanitized to a bare file name before storage.
              */
+            source_filename?: string | null;
+        };
+        /**
+         * @description `POST /maps/{id}/versions/vector` — publish an authored vector set as the
+         *     next version (ADR-064 결정 1·2). No staging: the document is the body.
+         */
+        PublishVectorVersion: {
+            crs: components["schemas"]["CrsParams"];
+            /** @description Release note — required. */
+            description: string;
+            source: components["schemas"]["VectorSource"];
+            /** @description Display name for the version's source; defaults to `background.probe-vec`. */
             source_filename?: string | null;
         };
         /** @description 재바인딩 요청 — *"이 후보는 원장의 **저 행**이다"*. */
@@ -861,6 +965,13 @@ export interface components {
          * @enum {string}
          */
         ReleaseOs: "linux" | "windows" | "macos";
+        /**
+         * @description `POST /maps/{id}/versions/{v}/restore` — re-publish an older version's
+         *     content as the newest version (ADR-065 결정 5). The old row stays.
+         */
+        RestoreMapVersion: {
+            description: string;
+        };
         RobotInstance: {
             capabilities_override?: unknown;
             capability_params_override?: unknown;
@@ -886,10 +997,16 @@ export interface components {
             updated_at: string;
         };
         RobotModel: {
+            battery?: string | null;
             capabilities: unknown;
             capability_params: unknown;
+            comm?: string | null;
             /** Format: date-time */
             created_at: string;
+            /** Format: int32 */
+            depth_mm?: number | null;
+            /** Format: int32 */
+            height_mm?: number | null;
             /** Format: uuid */
             id: string;
             kinematics_model?: string | null;
@@ -899,10 +1016,24 @@ export interface components {
              * @description 제조사 = 조직 (ADR-030 Amendment 1). 이름은 `organizations` 가 든다.
              */
             manufacturer_id?: string | null;
+            /**
+             * Format: double
+             * @description Total payload across all slots.
+             */
+            max_payload_kg?: number | null;
             name: string;
+            /** @description What the robot carries — a `CellArray` (ADR-066). */
+            payload_slots: Record<string, never>;
+            /** @description One of [`ROBOT_KINDS`]. */
+            robot_kind: string;
             robot_type: string;
             /** Format: date-time */
             updated_at: string;
+            /**
+             * Format: int32
+             * @description Physical envelope, millimetres (design ②: number + unit stored apart).
+             */
+            width_mm?: number | null;
         };
         /** @description 스캔 요청 — 비우면 환경 기본값으로 돈다. */
         ScanRequest: {
@@ -924,11 +1055,36 @@ export interface components {
             window_ms?: number | null;
         };
         /**
+         * @description How serials are generated. `digits` zero-pads the running number; when
+         *     omitted it is the width `start_no` was typed with (`start_no = 7, count = 3`
+         *     → `7, 8, 9`; the operator who wants `007` passes `digits: 3`).
+         */
+        SerialSpec: {
+            /** Format: int32 */
+            count: number;
+            /** Format: int32 */
+            digits?: number | null;
+            serial_prefix: string;
+            /** Format: int32 */
+            start_no: number;
+        };
+        /**
          * @description `PUT /solutions/{id}/robot-assignments` — the one field that stays writable
          *     on a live solution (operational instance mapping, not a pinned definition).
          */
         SetAssignments: {
             robot_assignments: unknown;
+        };
+        /** @description `PUT /users/{id}/lock` — lock or unlock an account by hand. */
+        SetLock: {
+            locked: boolean;
+        };
+        /**
+         * @description `PUT /users/{id}/password` — an administrator sets a new password. There
+         *     is no reset mail: sites are intranets (Master, design 2nd revision 2.4).
+         */
+        SetPassword: {
+            password: string;
         };
         SetProfile: {
             profile: string;
@@ -1376,6 +1532,8 @@ export interface components {
             world_pack_hash?: string | null;
         };
         UpdateUser: {
+            /** @description `null` clears it. */
+            contact?: string | null;
             /**
              * Format: uuid
              * @description Organization label; `null` clears it.
@@ -1407,6 +1565,8 @@ export interface components {
              */
             manufacturer_id?: string | null;
             name: string;
+            /** @description `CellArray`; omitted = no ports. */
+            ports?: Record<string, never>;
             spec?: unknown;
         };
         UpsertJobTemplate: {
@@ -1536,14 +1696,28 @@ export interface components {
             serial_number: string;
         };
         UpsertRobotModel: {
+            battery?: string | null;
             capabilities?: unknown;
             capability_params?: unknown;
+            comm?: string | null;
+            /** Format: int32 */
+            depth_mm?: number | null;
+            /** Format: int32 */
+            height_mm?: number | null;
             kinematics_model?: string | null;
             localization_strategy?: string | null;
             /** Format: uuid */
             manufacturer_id?: string | null;
+            /** Format: double */
+            max_payload_kg?: number | null;
             name: string;
+            /** @description `CellArray`; omitted = no slots. */
+            payload_slots?: Record<string, never>;
+            /** @description Defaults to `mobile` — every model before 0047 was one. */
+            robot_kind?: string;
             robot_type: string;
+            /** Format: int32 */
+            width_mm?: number | null;
         };
         UpsertSimulationReservation: {
             destination: string;
@@ -1623,13 +1797,19 @@ export interface components {
             target_device_type: components["schemas"]["TargetDeviceType"];
         };
         User: {
+            /** @description Free-text contact (extension, phone, mail) — design 2nd revision 2.2. */
+            contact?: string | null;
             /** Format: date-time */
             created_at: string;
             /** Format: int32 */
             failed_login_count: number;
             /** Format: uuid */
             id: string;
-            /** Format: date-time */
+            /**
+             * Format: date-time
+             * @description Auto-lock window after repeated failures (BR-SOL-06), or the
+             *     administrator's indefinite lock (`PUT /users/{id}/lock`, far future).
+             */
             locked_until?: string | null;
             /**
              * Format: uuid
@@ -1644,6 +1824,48 @@ export interface components {
             /** Format: date-time */
             updated_at: string;
             username: string;
+        };
+        /**
+         * @description One row of a user's history (`GET /users/{id}/activities`, design ⑤):
+         *     what this account did, newest first, with the lane the console filters by.
+         */
+        UserActivity: {
+            action: string;
+            /** Format: date-time */
+            created_at: string;
+            detail?: unknown;
+            /** Format: int64 */
+            id: number;
+            /** @description `login` (auth.*) · `permission` (a role change) · `action` (the rest). */
+            kind: string;
+            /** Format: uuid */
+            target_id?: string | null;
+            target_type: string;
+        };
+        VectorLayer: {
+            name: string;
+            semantic: components["schemas"]["LayerSemantic"];
+        };
+        /** @description A straight segment in source units; `layer` indexes [`VectorSource::layers`]. */
+        VectorSegment: {
+            /** Format: int32 */
+            layer: number;
+            /** Format: double */
+            x1: number;
+            /** Format: double */
+            x2: number;
+            /** Format: double */
+            y1: number;
+            /** Format: double */
+            y2: number;
+        };
+        /**
+         * @description The editor's document: what `probe-vec` stores and what
+         *     `GET /maps/{id}/versions/{v}/source` answers for any editable version.
+         */
+        VectorSource: {
+            layers: components["schemas"]["VectorLayer"][];
+            segments: components["schemas"]["VectorSegment"][];
         };
         WorkInstructionPack: {
             approval_state: string;

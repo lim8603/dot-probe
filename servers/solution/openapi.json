@@ -200,6 +200,100 @@
           }
         }
       },
+      "BatchEquipments": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/SerialSpec"
+          },
+          {
+            "type": "object",
+            "required": [
+              "type_id"
+            ],
+            "properties": {
+              "capabilities": {},
+              "organization_id": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "uuid"
+              },
+              "properties": {},
+              "type_id": {
+                "type": "string",
+                "format": "uuid"
+              }
+            }
+          }
+        ],
+        "description": "`POST /equipments/batch` — `count` units of one type, named\n`prefix + number` (design 5.5, the robot batch idiom). Names are unique\nper site by convention, so a taken name is a 409 like a taken serial."
+      },
+      "BatchPayloadInstances": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/SerialSpec"
+          },
+          {
+            "type": "object",
+            "required": [
+              "payload_id"
+            ],
+            "properties": {
+              "max_usage": {
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "format": "int32"
+              },
+              "organization_id": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "uuid"
+              },
+              "payload_id": {
+                "type": "string",
+                "format": "uuid"
+              }
+            }
+          }
+        ],
+        "description": "`POST /payload-instances/batch` — `count` tracked carriers of one payload\ntype (design 7.3). Only a type with `instance_tracking` has instances at\nall: a type run \"by type only\" answers 422 here, not an empty success."
+      },
+      "BatchRobotInstances": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/SerialSpec"
+          },
+          {
+            "type": "object",
+            "required": [
+              "model_id"
+            ],
+            "properties": {
+              "model_id": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "organization_id": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "uuid",
+                "description": "Organization label for every unit; `null` = none."
+              },
+              "seed_pose": {
+                "description": "Applied to every unit; `null` = 미지정."
+              }
+            }
+          }
+        ],
+        "description": "`POST /robot-instances/batch` — `count` units of one model in one go\n(design ③). All rows or none: a taken serial answers 409 with the list and\nleaves nothing behind."
+      },
       "CandidateHostInfo": {
         "type": "object",
         "description": "후보 호스트의 정체와 사양 — `HostInfo` 를 화면이 읽는 모양으로 옮긴 것\n(TASK-167 ③, B44).",
@@ -471,6 +565,12 @@
           "role"
         ],
         "properties": {
+          "contact": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "organization_id": {
             "type": [
               "string",
@@ -492,7 +592,7 @@
       },
       "CrsParams": {
         "type": "object",
-        "description": "Coordinate-reference parameters chosen in the import wizard, fixed to the\npublished background version (ADR-028 §6).\n\nApplication order is `scale, then flip, then offset`:\n`x_m = raw_x * unit_scale + origin_x`,\n`y_m = (if y_axis_down { -raw_y } else { raw_y }) * unit_scale + origin_y`.\n\nThe offset is expressed in **metres** (post-scale) because that is what the\noperator reads off the site plan; the wizard labels it `원점 오프셋 (m)`.",
+        "description": "Coordinate-reference parameters chosen in the import wizard, fixed to the\npublished background version (ADR-028 §6).\n\nApplication order is `scale, then flip, then rotate, then offset`\n(ADR-064 결정 3): the drawing is brought to metres, its Y axis oriented,\nturned by `rotation_deg` about the drawing origin (counter-clockwise\npositive, in the site plane), and finally shifted by the origin offset.\nWith `rotation_deg = 0` this is exactly the pre-ADR-064 transform.\n\nThe offset is expressed in **metres** (post-scale) because that is what the\noperator reads off the site plan; the wizard labels it `원점 오프셋 (m)`.",
         "required": [
           "unit_scale",
           "origin_x",
@@ -509,6 +609,11 @@
             "type": "number",
             "format": "double",
             "description": "Northward shift applied after scaling, in metres."
+          },
+          "rotation_deg": {
+            "type": "number",
+            "format": "double",
+            "description": "Rotation applied after scale and flip, degrees counter-clockwise.\nAbsent on versions published before ADR-064 — read as `0`."
           },
           "unit_scale": {
             "type": "number",
@@ -635,6 +740,7 @@
           "name",
           "kind",
           "spec",
+          "ports",
           "is_system",
           "instance_count",
           "created_at",
@@ -672,6 +778,10 @@
           },
           "name": {
             "type": "string"
+          },
+          "ports": {
+            "type": "object",
+            "description": "Port layout a placement is instantiated with — a `CellArray`\n(ADR-066). Shown as 「n포트 · r×c」 on instance rows."
           },
           "spec": {
             "description": "Shared model spec, shaped by the kind's JSON Schema."
@@ -1068,6 +1178,13 @@
           "crs": {
             "$ref": "#/components/schemas/CrsParams"
           },
+          "description": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Release note (ADR-064 결정 1 · design ⑥). Required by the editor and\nrestore paths; the import wizard may still omit it until its publish\nstep grows the field (TASK-175 S1). `None` on pre-0046 rows."
+          },
           "extent": {
             "$ref": "#/components/schemas/Extent"
           },
@@ -1184,6 +1301,40 @@
           "updated_at": {
             "type": "string",
             "format": "date-time"
+          }
+        }
+      },
+      "MapVersionSource": {
+        "type": "object",
+        "description": "What the editor opens: the version's vector document plus the CRS it was\npublished with. DXF versions are parsed on demand; `probe-vec` is read back.",
+        "required": [
+          "version_id",
+          "version_no",
+          "source_format",
+          "source",
+          "crs",
+          "extent"
+        ],
+        "properties": {
+          "crs": {
+            "$ref": "#/components/schemas/CrsParams"
+          },
+          "extent": {
+            "$ref": "#/components/schemas/Extent"
+          },
+          "source": {
+            "$ref": "#/components/schemas/VectorSource"
+          },
+          "source_format": {
+            "type": "string"
+          },
+          "version_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "version_no": {
+            "type": "integer",
+            "format": "int32"
           }
         }
       },
@@ -1728,6 +1879,28 @@
           }
         }
       },
+      "PublishBlankVersion": {
+        "type": "object",
+        "description": "`POST /maps/{id}/versions/blank` — a first version with nothing on it but\nits frame, sized by hand (design 2nd revision 3.2: a site with no drawing).",
+        "required": [
+          "width_m",
+          "height_m",
+          "description"
+        ],
+        "properties": {
+          "description": {
+            "type": "string"
+          },
+          "height_m": {
+            "type": "number",
+            "format": "double"
+          },
+          "width_m": {
+            "type": "number",
+            "format": "double"
+          }
+        }
+      },
       "PublishMapVersion": {
         "type": "object",
         "description": "Publish request: which staged upload, how its layers map, and the CRS.",
@@ -1738,6 +1911,13 @@
         "properties": {
           "crs": {
             "$ref": "#/components/schemas/CrsParams"
+          },
+          "description": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Release note — optional on the wizard path for now (TASK-175 S1 makes\nthe wizard ask for it and flips this to required)."
           },
           "import_id": {
             "type": "string",
@@ -1756,6 +1936,34 @@
               "null"
             ],
             "description": "Original upload name, echoed back from the staging response. Metadata\nonly — it is sanitized to a bare file name before storage."
+          }
+        }
+      },
+      "PublishVectorVersion": {
+        "type": "object",
+        "description": "`POST /maps/{id}/versions/vector` — publish an authored vector set as the\nnext version (ADR-064 결정 1·2). No staging: the document is the body.",
+        "required": [
+          "source",
+          "crs",
+          "description"
+        ],
+        "properties": {
+          "crs": {
+            "$ref": "#/components/schemas/CrsParams"
+          },
+          "description": {
+            "type": "string",
+            "description": "Release note — required."
+          },
+          "source": {
+            "$ref": "#/components/schemas/VectorSource"
+          },
+          "source_filename": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Display name for the version's source; defaults to `background.probe-vec`."
           }
         }
       },
@@ -1819,6 +2027,18 @@
           "macos"
         ]
       },
+      "RestoreMapVersion": {
+        "type": "object",
+        "description": "`POST /maps/{id}/versions/{v}/restore` — re-publish an older version's\ncontent as the newest version (ADR-065 결정 5). The old row stays.",
+        "required": [
+          "description"
+        ],
+        "properties": {
+          "description": {
+            "type": "string"
+          }
+        }
+      },
       "RobotInstance": {
         "type": "object",
         "required": [
@@ -1871,15 +2091,43 @@
           "robot_type",
           "capabilities",
           "capability_params",
+          "robot_kind",
+          "payload_slots",
           "created_at",
           "updated_at"
         ],
         "properties": {
+          "battery": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "capabilities": {},
           "capability_params": {},
+          "comm": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "created_at": {
             "type": "string",
             "format": "date-time"
+          },
+          "depth_mm": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32"
+          },
+          "height_mm": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32"
           },
           "id": {
             "type": "string",
@@ -1905,8 +2153,24 @@
             "format": "uuid",
             "description": "제조사 = 조직 (ADR-030 Amendment 1). 이름은 `organizations` 가 든다."
           },
+          "max_payload_kg": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double",
+            "description": "Total payload across all slots."
+          },
           "name": {
             "type": "string"
+          },
+          "payload_slots": {
+            "type": "object",
+            "description": "What the robot carries — a `CellArray` (ADR-066)."
+          },
+          "robot_kind": {
+            "type": "string",
+            "description": "One of [`ROBOT_KINDS`]."
           },
           "robot_type": {
             "type": "string"
@@ -1914,6 +2178,14 @@
           "updated_at": {
             "type": "string",
             "format": "date-time"
+          },
+          "width_mm": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "Physical envelope, millimetres (design ②: number + unit stored apart)."
           }
         }
       },
@@ -1951,6 +2223,38 @@
           }
         }
       },
+      "SerialSpec": {
+        "type": "object",
+        "description": "How serials are generated. `digits` zero-pads the running number; when\nomitted it is the width `start_no` was typed with (`start_no = 7, count = 3`\n→ `7, 8, 9`; the operator who wants `007` passes `digits: 3`).",
+        "required": [
+          "serial_prefix",
+          "start_no",
+          "count"
+        ],
+        "properties": {
+          "count": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "digits": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "minimum": 0
+          },
+          "serial_prefix": {
+            "type": "string"
+          },
+          "start_no": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          }
+        }
+      },
       "SetAssignments": {
         "type": "object",
         "description": "`PUT /solutions/{id}/robot-assignments` — the one field that stays writable\non a live solution (operational instance mapping, not a pinned definition).",
@@ -1959,6 +2263,30 @@
         ],
         "properties": {
           "robot_assignments": {}
+        }
+      },
+      "SetLock": {
+        "type": "object",
+        "description": "`PUT /users/{id}/lock` — lock or unlock an account by hand.",
+        "required": [
+          "locked"
+        ],
+        "properties": {
+          "locked": {
+            "type": "boolean"
+          }
+        }
+      },
+      "SetPassword": {
+        "type": "object",
+        "description": "`PUT /users/{id}/password` — an administrator sets a new password. There\nis no reset mail: sites are intranets (Master, design 2nd revision 2.4).",
+        "required": [
+          "password"
+        ],
+        "properties": {
+          "password": {
+            "type": "string"
+          }
         }
       },
       "SetProfile": {
@@ -2968,6 +3296,13 @@
           "role"
         ],
         "properties": {
+          "contact": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "`null` clears it."
+          },
           "organization_id": {
             "type": [
               "string",
@@ -3039,6 +3374,10 @@
           },
           "name": {
             "type": "string"
+          },
+          "ports": {
+            "type": "object",
+            "description": "`CellArray`; omitted = no ports."
           },
           "spec": {}
         }
@@ -3366,8 +3705,34 @@
           "robot_type"
         ],
         "properties": {
+          "battery": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "capabilities": {},
           "capability_params": {},
+          "comm": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "depth_mm": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32"
+          },
+          "height_mm": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32"
+          },
           "kinematics_model": {
             "type": [
               "string",
@@ -3387,11 +3752,33 @@
             ],
             "format": "uuid"
           },
+          "max_payload_kg": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double"
+          },
           "name": {
             "type": "string"
           },
+          "payload_slots": {
+            "type": "object",
+            "description": "`CellArray`; omitted = no slots."
+          },
+          "robot_kind": {
+            "type": "string",
+            "description": "Defaults to `mobile` — every model before 0047 was one."
+          },
           "robot_type": {
             "type": "string"
+          },
+          "width_mm": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32"
           }
         }
       },
@@ -3574,6 +3961,13 @@
           "updated_at"
         ],
         "properties": {
+          "contact": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Free-text contact (extension, phone, mail) — design 2nd revision 2.2."
+          },
           "created_at": {
             "type": "string",
             "format": "date-time"
@@ -3591,7 +3985,8 @@
               "string",
               "null"
             ],
-            "format": "date-time"
+            "format": "date-time",
+            "description": "Auto-lock window after repeated failures (BR-SOL-06), or the\nadministrator's indefinite lock (`PUT /users/{id}/lock`, far future)."
           },
           "organization_id": {
             "type": [
@@ -3613,6 +4008,116 @@
           },
           "username": {
             "type": "string"
+          }
+        }
+      },
+      "UserActivity": {
+        "type": "object",
+        "description": "One row of a user's history (`GET /users/{id}/activities`, design ⑤):\nwhat this account did, newest first, with the lane the console filters by.",
+        "required": [
+          "id",
+          "kind",
+          "action",
+          "target_type",
+          "created_at"
+        ],
+        "properties": {
+          "action": {
+            "type": "string"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "detail": {},
+          "id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "kind": {
+            "type": "string",
+            "description": "`login` (auth.*) · `permission` (a role change) · `action` (the rest)."
+          },
+          "target_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "target_type": {
+            "type": "string"
+          }
+        }
+      },
+      "VectorLayer": {
+        "type": "object",
+        "required": [
+          "name",
+          "semantic"
+        ],
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "semantic": {
+            "$ref": "#/components/schemas/LayerSemantic"
+          }
+        }
+      },
+      "VectorSegment": {
+        "type": "object",
+        "description": "A straight segment in source units; `layer` indexes [`VectorSource::layers`].",
+        "required": [
+          "layer",
+          "x1",
+          "y1",
+          "x2",
+          "y2"
+        ],
+        "properties": {
+          "layer": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "x1": {
+            "type": "number",
+            "format": "double"
+          },
+          "x2": {
+            "type": "number",
+            "format": "double"
+          },
+          "y1": {
+            "type": "number",
+            "format": "double"
+          },
+          "y2": {
+            "type": "number",
+            "format": "double"
+          }
+        }
+      },
+      "VectorSource": {
+        "type": "object",
+        "description": "The editor's document: what `probe-vec` stores and what\n`GET /maps/{id}/versions/{v}/source` answers for any editable version.",
+        "required": [
+          "layers",
+          "segments"
+        ],
+        "properties": {
+          "layers": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/VectorLayer"
+            }
+          },
+          "segments": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/VectorSegment"
+            }
           }
         }
       },

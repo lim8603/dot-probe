@@ -5,7 +5,7 @@ use std::collections::HashMap;
 use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::Response;
-use axum::routing::get;
+use axum::routing::{get, post};
 use axum::{Json, Router};
 use chrono::{DateTime, Utc};
 use probe_fleet_interface::capability::Subject;
@@ -79,6 +79,7 @@ fn validate_seed_pose(pose: Option<&Value>) -> ApiResult<()> {
 pub fn routes() -> Router<AppState> {
     Router::new()
         .route("/robot-instances", get(list).post(create))
+        .route("/robot-instances/batch", post(create_batch))
         .route(
             "/robot-instances/{id}",
             get(get_one).put(update).delete(delete),
@@ -100,6 +101,65 @@ async fn get_one(State(state): State<AppState>, Path(id): Path<Uuid>) -> ApiResu
         .await?
         .ok_or(ApiError::NotFound)?;
     Ok(json_with_etag(row.updated_at, row))
+}
+
+/// `POST /robot-instances/batch` — `count` units of one model in one go
+/// (design ③). All rows or none: a taken serial answers 409 with the list and
+/// leaves nothing behind.
+#[derive(Debug, Deserialize, ToSchema)]
+pub struct BatchRobotInstances {
+    pub model_id: Uuid,
+    /// Organization label for every unit; `null` = none.
+    pub organization_id: Option<Uuid>,
+    /// Applied to every unit; `null` = 미지정.
+    #[serde(default)]
+    pub seed_pose: Option<Value>,
+    #[serde(flatten)]
+    pub serials: super::batch::SerialSpec,
+}
+
+async fn create_batch(
+    State(state): State<AppState>,
+    Json(body): Json<BatchRobotInstances>,
+) -> ApiResult<(StatusCode, Json<Vec<RobotInstance>>)> {
+    validate_seed_pose(body.seed_pose.as_ref())?;
+    let serials = body.serials.serials()?;
+    let mut tx = state.pool.begin().await?;
+    let model_exists: bool =
+        sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM robot_models WHERE id = $1)")
+            .bind(body.model_id)
+            .fetch_one(&mut *tx)
+            .await?;
+    if !model_exists {
+        return Err(ApiError::Validation("unknown model_id".to_owned()));
+    }
+    let taken: Vec<String> = sqlx::query_scalar(
+        "SELECT serial_number FROM robot_instances WHERE serial_number = ANY($1) ORDER BY 1",
+    )
+    .bind(&serials)
+    .fetch_all(&mut *tx)
+    .await?;
+    if !taken.is_empty() {
+        return Err(super::batch::taken(&taken));
+    }
+    let mut rows = Vec::with_capacity(serials.len());
+    for serial in &serials {
+        rows.push(
+            sqlx::query_as::<_, RobotInstance>(
+                "INSERT INTO robot_instances (model_id, serial_number, seed_pose, organization_id)
+                 VALUES ($1, $2, $3, $4)
+                 RETURNING *",
+            )
+            .bind(body.model_id)
+            .bind(serial)
+            .bind(&body.seed_pose)
+            .bind(body.organization_id)
+            .fetch_one(&mut *tx)
+            .await?,
+        );
+    }
+    tx.commit().await?;
+    Ok((StatusCode::CREATED, Json(rows)))
 }
 
 async fn create(

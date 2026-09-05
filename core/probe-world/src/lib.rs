@@ -3,6 +3,7 @@
 //! This crate is a WASM build target — keep dependencies `no_std`-compatible
 //! where possible.
 
+pub mod cell_array;
 pub mod entity;
 pub mod error;
 pub mod layer;
@@ -14,6 +15,7 @@ pub mod world_pack;
 #[cfg(feature = "wasm")]
 pub mod wasm;
 
+pub use cell_array::{Cell, CellArray, CellArrayError};
 pub use entity::{
     Direction, Equipment, Port, RouteLink, RouteNode, Zone, equipment_type, node_constraint,
 };

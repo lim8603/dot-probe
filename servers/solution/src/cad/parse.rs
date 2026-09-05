@@ -540,6 +540,7 @@ mod tests {
             origin_x: 0.0,
             origin_y: 0.0,
             y_axis_down: false,
+            rotation_deg: 0.0,
         };
         // Everything in.
         let all: Vec<LayerSemantic> = doc

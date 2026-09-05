@@ -843,3 +843,391 @@ async fn import_requires_the_master_write_tier() {
     .await;
     assert_eq!(publish_anonymous.status, StatusCode::UNAUTHORIZED);
 }
+
+// --- ADR-064 / ADR-065 (#188): authored versions, source, restore ------------
+
+/// The editor's document: two layers, a 10 m × 6 m outline in metres plus one
+/// drawing-class reference line.
+fn vector_document() -> Value {
+    json!({
+        "layers": [
+            { "name": "walls", "semantic": "structure" },
+            { "name": "notes", "semantic": "drawing" }
+        ],
+        "segments": [
+            { "layer": 0, "x1": 0.0, "y1": 0.0, "x2": 10.0, "y2": 0.0 },
+            { "layer": 0, "x1": 10.0, "y1": 0.0, "x2": 10.0, "y2": 6.0 },
+            { "layer": 0, "x1": 10.0, "y1": 6.0, "x2": 0.0, "y2": 6.0 },
+            { "layer": 0, "x1": 0.0, "y1": 6.0, "x2": 0.0, "y2": 0.0 },
+            { "layer": 1, "x1": 2.0, "y1": 3.0, "x2": 8.0, "y2": 3.0 }
+        ]
+    })
+}
+
+/// Metres, origin unchanged, Y up.
+fn crs_m() -> Value {
+    json!({ "unit_scale": 1.0, "origin_x": 0.0, "origin_y": 0.0, "y_axis_down": false })
+}
+
+/// Poll a `202 + job` reply until it completes, then answer with the version.
+async fn wait_for_version(app: &Router, map_id: Uuid, accepted: common::Reply) -> common::Reply {
+    assert_eq!(accepted.status, StatusCode::ACCEPTED, "{:?}", accepted.body);
+    let job_id = accepted.body["id"].as_str().unwrap().to_owned();
+    for _ in 0..600 {
+        let job = common::admin_request(
+            app,
+            "GET",
+            &format!("/api/v1/maps/{map_id}/version-jobs/{job_id}"),
+            None,
+            None,
+        )
+        .await;
+        match job.body["status"].as_str().unwrap() {
+            "completed" => {
+                let version_id = job.body["map_version_id"].as_str().unwrap().to_owned();
+                return common::admin_request(
+                    app,
+                    "GET",
+                    &format!("/api/v1/maps/{map_id}/versions/{version_id}"),
+                    None,
+                    None,
+                )
+                .await;
+            }
+            "failed" => panic!("publish job failed: {}", job.body["error"]),
+            _ => tokio::time::sleep(std::time::Duration::from_millis(50)).await,
+        }
+    }
+    panic!("publish job never finished");
+}
+
+async fn publish_vector(app: &Router, map_id: Uuid, body: Value) -> common::Reply {
+    common::admin_request(
+        app,
+        "POST",
+        &format!("/api/v1/maps/{map_id}/versions/vector"),
+        Some(body),
+        None,
+    )
+    .await
+}
+
+#[tokio::test]
+async fn a_vector_publish_stores_probe_vec_with_its_note_and_answers_its_source() {
+    let Some(Fixture { app, pool }) = common::fixture().await else {
+        return;
+    };
+    let map_id = create_map(&app, "배경-벡터-발행").await;
+
+    // The note is required on the editor path.
+    let blank_note = publish_vector(
+        &app,
+        map_id,
+        json!({ "source": vector_document(), "crs": crs_m(), "description": "  " }),
+    )
+    .await;
+    assert_eq!(
+        blank_note.status,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "{:?}",
+        blank_note.body
+    );
+
+    let version = wait_for_version(
+        &app,
+        map_id,
+        publish_vector(
+            &app,
+            map_id,
+            json!({ "source": vector_document(), "crs": crs_m(),
+                    "description": "벽 4면 + 기준선" }),
+        )
+        .await,
+    )
+    .await;
+    assert_eq!(version.status, StatusCode::OK, "{:?}", version.body);
+    assert_eq!(version.body["version_no"], 1);
+    assert_eq!(version.body["source_format"], "probe-vec");
+    assert_eq!(version.body["description"], "벽 4면 + 기준선");
+    let extent = &version.body["extent"];
+    assert!(
+        (extent["max_x"].as_f64().unwrap() - 10.0).abs() < 1e-9,
+        "{extent}"
+    );
+    assert!(
+        (extent["max_y"].as_f64().unwrap() - 6.0).abs() < 1e-9,
+        "{extent}"
+    );
+    assert_eq!(version.body["layer_mapping"][0]["entity_count"], 4);
+    assert_eq!(version.body["layer_mapping"][1]["entity_count"], 1);
+    assert!(version.body["tile_count"].as_i64().unwrap() > 0);
+
+    // What the editor opens is exactly what it published.
+    let version_id = version.body["id"].as_str().unwrap();
+    let source = common::admin_request(
+        &app,
+        "GET",
+        &format!("/api/v1/maps/{map_id}/versions/{version_id}/source"),
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(source.status, StatusCode::OK, "{:?}", source.body);
+    assert_eq!(source.body["source"], vector_document());
+    assert_eq!(source.body["crs"]["rotation_deg"], 0.0);
+    assert_eq!(source.body["source_format"], "probe-vec");
+
+    // Publishing the same document again is "nothing changed" (409); a
+    // dangling layer index or a nameless layer is a 422.
+    let again = publish_vector(
+        &app,
+        map_id,
+        json!({ "source": vector_document(), "crs": crs_m(), "description": "again" }),
+    )
+    .await;
+    assert_eq!(again.status, StatusCode::CONFLICT, "{:?}", again.body);
+    let dangling = publish_vector(
+        &app,
+        map_id,
+        json!({ "source": { "layers": [{ "name": "a", "semantic": "drawing" }],
+                            "segments": [{ "layer": 3, "x1": 0.0, "y1": 0.0, "x2": 1.0, "y2": 1.0 }] },
+                "crs": crs_m(), "description": "bad" }),
+    )
+    .await;
+    assert_eq!(
+        dangling.status,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "{:?}",
+        dangling.body
+    );
+
+    let _ = tokio::fs::remove_dir_all(version.body["storage_path"].as_str().unwrap()).await;
+    cleanup(&pool, map_id).await;
+}
+
+#[tokio::test]
+async fn a_blank_background_is_a_frame_of_the_given_size() {
+    let Some(Fixture { app, pool }) = common::fixture().await else {
+        return;
+    };
+    let map_id = create_map(&app, "배경-빈-배경").await;
+
+    let rejected = common::admin_request(
+        &app,
+        "POST",
+        &format!("/api/v1/maps/{map_id}/versions/blank"),
+        Some(json!({ "width_m": 0.0, "height_m": 12.0, "description": "x" })),
+        None,
+    )
+    .await;
+    assert_eq!(
+        rejected.status,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "{:?}",
+        rejected.body
+    );
+
+    let version = wait_for_version(
+        &app,
+        map_id,
+        common::admin_request(
+            &app,
+            "POST",
+            &format!("/api/v1/maps/{map_id}/versions/blank"),
+            Some(json!({ "width_m": 24.0, "height_m": 12.0, "description": "도면 없는 현장" })),
+            None,
+        )
+        .await,
+    )
+    .await;
+    assert_eq!(version.status, StatusCode::OK, "{:?}", version.body);
+    assert_eq!(version.body["source_format"], "probe-vec");
+    let extent = &version.body["extent"];
+    assert!(
+        (extent["max_x"].as_f64().unwrap() - 24.0).abs() < 1e-9,
+        "{extent}"
+    );
+    assert!(
+        (extent["max_y"].as_f64().unwrap() - 12.0).abs() < 1e-9,
+        "{extent}"
+    );
+    assert_eq!(version.body["layer_mapping"][0]["layer"], "frame");
+    assert_eq!(version.body["layer_mapping"][0]["entity_count"], 4);
+
+    let _ = tokio::fs::remove_dir_all(version.body["storage_path"].as_str().unwrap()).await;
+    cleanup(&pool, map_id).await;
+}
+
+#[tokio::test]
+async fn restoring_an_older_version_republishes_it_as_the_newest_and_shares_its_assets() {
+    let Some(Fixture { app, pool }) = common::fixture().await else {
+        return;
+    };
+    let map_id = create_map(&app, "배경-되돌리기").await;
+
+    let v1 = wait_for_version(
+        &app,
+        map_id,
+        publish_vector(
+            &app,
+            map_id,
+            json!({ "source": vector_document(), "crs": crs_m(), "description": "v1" }),
+        )
+        .await,
+    )
+    .await;
+    let mut moved = vector_document();
+    moved["segments"][4]["y1"] = json!(4.0);
+    moved["segments"][4]["y2"] = json!(4.0);
+    let v2 = wait_for_version(
+        &app,
+        map_id,
+        publish_vector(
+            &app,
+            map_id,
+            json!({ "source": moved, "crs": crs_m(), "description": "v2 — 기준선 이동" }),
+        )
+        .await,
+    )
+    .await;
+    assert_eq!(v2.body["version_no"], 2);
+    let v1_id = v1.body["id"].as_str().unwrap();
+    let v2_id = v2.body["id"].as_str().unwrap();
+
+    // The newest cannot be "restored" — there is nothing to go back to.
+    let noop = common::admin_request(
+        &app,
+        "POST",
+        &format!("/api/v1/maps/{map_id}/versions/{v2_id}/restore"),
+        Some(json!({ "description": "x" })),
+        None,
+    )
+    .await;
+    assert_eq!(noop.status, StatusCode::CONFLICT, "{:?}", noop.body);
+
+    // Restore v1: a v3 with v1's content, and v1 · v2 untouched.
+    let v3 = common::admin_request(
+        &app,
+        "POST",
+        &format!("/api/v1/maps/{map_id}/versions/{v1_id}/restore"),
+        Some(json!({ "description": "v1 로 되돌림" })),
+        None,
+    )
+    .await;
+    assert_eq!(v3.status, StatusCode::CREATED, "{:?}", v3.body);
+    assert_eq!(v3.body["version_no"], 3);
+    assert_eq!(v3.body["content_hash"], v1.body["content_hash"]);
+    assert_eq!(v3.body["storage_path"], v1.body["storage_path"]);
+    assert_eq!(v3.body["description"], "v1 로 되돌림");
+    assert_ne!(v3.body["id"], v1.body["id"]);
+    let count: i64 = sqlx::query_scalar("SELECT count(*) FROM map_versions WHERE map_id = $1")
+        .bind(map_id)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(count, 3, "restore adds a row, it never rewrites one");
+
+    // Its source reads back as v1's document.
+    let v3_id = v3.body["id"].as_str().unwrap();
+    let source = common::admin_request(
+        &app,
+        "GET",
+        &format!("/api/v1/maps/{map_id}/versions/{v3_id}/source"),
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(source.body["source"], vector_document());
+
+    // Deleting v1 leaves the shared assets in place for v3.
+    let shared_dir = v1.body["storage_path"].as_str().unwrap().to_owned();
+    let removed = common::admin_request(
+        &app,
+        "DELETE",
+        &format!("/api/v1/maps/{map_id}/versions/{v1_id}"),
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(removed.status, StatusCode::NO_CONTENT, "{:?}", removed.body);
+    assert!(
+        std::path::Path::new(&shared_dir).exists(),
+        "assets shared with the restored copy must survive the older row"
+    );
+
+    for path in [
+        shared_dir.as_str(),
+        v2.body["storage_path"].as_str().unwrap(),
+    ] {
+        let _ = tokio::fs::remove_dir_all(path).await;
+    }
+    cleanup(&pool, map_id).await;
+}
+
+#[tokio::test]
+async fn a_dxf_version_answers_its_parsed_source_and_a_rotated_crs_turns_the_extent() {
+    let Some(Fixture { app, pool }) = common::fixture().await else {
+        return;
+    };
+    let map_id = create_map(&app, "배경-DXF-소스-회전").await;
+
+    let (_, staged) = stage(&app, "site-plan.dxf", &drawing(None)).await;
+    let version = publish_and_wait(
+        &app,
+        map_id,
+        json!({
+            "import_id": staged["import_id"],
+            "source_filename": "site-plan.dxf",
+            "layer_mapping": [{ "layer": "WALLS", "semantic": "structure" }],
+            "crs": { "unit_scale": 0.001, "origin_x": 0.0, "origin_y": 0.0,
+                     "y_axis_down": false, "rotation_deg": 90.0 },
+            "description": "회전 90°"
+        }),
+    )
+    .await;
+    assert_eq!(version.status, StatusCode::OK, "{:?}", version.body);
+    // 10 m × 6 m turned a quarter: 6 m wide, 10 m tall.
+    let extent = &version.body["extent"];
+    let width = extent["max_x"].as_f64().unwrap() - extent["min_x"].as_f64().unwrap();
+    let height = extent["max_y"].as_f64().unwrap() - extent["min_y"].as_f64().unwrap();
+    assert!(
+        (width - 6.0).abs() < 1e-6 && (height - 10.0).abs() < 1e-6,
+        "{extent}"
+    );
+    assert_eq!(version.body["crs"]["rotation_deg"], 90.0);
+    assert_eq!(version.body["description"], "회전 90°");
+
+    // The DXF's source is parsed on demand, layer semantics re-attached.
+    let version_id = version.body["id"].as_str().unwrap();
+    let source = common::admin_request(
+        &app,
+        "GET",
+        &format!("/api/v1/maps/{map_id}/versions/{version_id}/source"),
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(source.status, StatusCode::OK, "{:?}", source.body);
+    assert_eq!(source.body["source_format"], "DXF");
+    let layers = source.body["source"]["layers"].as_array().unwrap();
+    let walls = layers
+        .iter()
+        .find(|l| l["name"] == "WALLS")
+        .expect("WALLS layer");
+    assert_eq!(walls["semantic"], "structure");
+    let door = layers
+        .iter()
+        .find(|l| l["name"] == "A-DOOR")
+        .expect("A-DOOR layer");
+    assert_eq!(
+        door["semantic"], "drawing",
+        "unmapped layers read back as drawing"
+    );
+    assert_eq!(
+        source.body["source"]["segments"].as_array().unwrap().len(),
+        5
+    );
+
+    let _ = tokio::fs::remove_dir_all(version.body["storage_path"].as_str().unwrap()).await;
+    cleanup(&pool, map_id).await;
+}

@@ -11,7 +11,7 @@ use std::collections::HashMap;
 use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::Response;
-use axum::routing::get;
+use axum::routing::{get, put};
 use axum::{Json, Router};
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
@@ -73,7 +73,11 @@ pub struct User {
     /// schema invariant, and a NOT NULL here would force a sentinel
     /// organization onto every future import path.
     pub organization_id: Option<Uuid>,
+    /// Free-text contact (extension, phone, mail) — design 2nd revision 2.2.
+    pub contact: Option<String>,
     pub failed_login_count: i32,
+    /// Auto-lock window after repeated failures (BR-SOL-06), or the
+    /// administrator's indefinite lock (`PUT /users/{id}/lock`, far future).
     pub locked_until: Option<DateTime<Utc>>,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
@@ -86,6 +90,8 @@ pub struct CreateUser {
     pub role: String,
     /// Organization label; optional on the wire (see [`User::organization_id`]).
     pub organization_id: Option<Uuid>,
+    #[serde(default)]
+    pub contact: Option<String>,
 }
 
 #[derive(Debug, Deserialize, ToSchema)]
@@ -96,13 +102,207 @@ pub struct UpdateUser {
     pub password: Option<String>,
     /// Organization label; `null` clears it.
     pub organization_id: Option<Uuid>,
+    /// `null` clears it.
+    #[serde(default)]
+    pub contact: Option<String>,
 }
+
+/// `PUT /users/{id}/password` — an administrator sets a new password. There
+/// is no reset mail: sites are intranets (Master, design 2nd revision 2.4).
+#[derive(Debug, Deserialize, ToSchema)]
+pub struct SetPassword {
+    pub password: String,
+}
+
+/// `PUT /users/{id}/lock` — lock or unlock an account by hand.
+#[derive(Debug, Deserialize, ToSchema)]
+pub struct SetLock {
+    pub locked: bool,
+}
+
+/// One row of a user's history (`GET /users/{id}/activities`, design ⑤):
+/// what this account did, newest first, with the lane the console filters by.
+#[derive(Debug, Serialize, FromRow, ToSchema)]
+pub struct UserActivity {
+    pub id: i64,
+    /// `login` (auth.*) · `permission` (a role change) · `action` (the rest).
+    pub kind: String,
+    pub action: String,
+    pub target_type: String,
+    pub target_id: Option<Uuid>,
+    pub detail: Option<serde_json::Value>,
+    pub created_at: DateTime<Utc>,
+}
+
+/// The activity lanes the console filters by (`?kind=`).
+const ACTIVITY_KINDS: &[&str] = &["login", "action", "permission"];
+
+/// SQL deriving the lane from the audit row — one place, so the filter and the
+/// label a row carries cannot disagree.
+const ACTIVITY_LANE: &str = "CASE
+        WHEN action LIKE 'auth.%' THEN 'login'
+        WHEN action = 'user.update' AND COALESCE((detail->>'role_changed')::boolean, false)
+            THEN 'permission'
+        ELSE 'action'
+     END";
 
 /// `/users` CRUD routes.
 pub fn routes() -> Router<AppState> {
     Router::new()
         .route("/users", get(list).post(create))
         .route("/users/{id}", get(get_one).put(update).delete(delete))
+        .route("/users/{id}/password", put(set_password))
+        .route("/users/{id}/lock", put(set_lock))
+        .route("/users/{id}/activities", get(activities))
+}
+
+/// Far-future sentinel for an administrator's lock: the login path already
+/// honours `locked_until`, so a manual lock needs no second mechanism.
+fn indefinite_lock() -> DateTime<Utc> {
+    chrono::DateTime::<Utc>::MAX_UTC
+}
+
+fn tidy(value: Option<String>) -> Option<String> {
+    value.map(|s| s.trim().to_owned()).filter(|s| !s.is_empty())
+}
+
+async fn set_password(
+    State(state): State<AppState>,
+    user: AuthUser,
+    ip: ClientIp,
+    Path(id): Path<Uuid>,
+    Json(body): Json<SetPassword>,
+) -> ApiResult<StatusCode> {
+    require_user_admin(&user)?;
+    validate_password(&body.password)?;
+    let hash = hash_password(&body.password)?;
+    let mut tx = state.pool.begin().await?;
+    let updated = sqlx::query(
+        "UPDATE users SET password_hash = $2, updated_at = now()
+         WHERE id = $1 AND state <> 'Deleted'",
+    )
+    .bind(id)
+    .bind(&hash)
+    .execute(&mut *tx)
+    .await?;
+    if updated.rows_affected() == 0 {
+        tx.rollback().await?;
+        return Err(ApiError::NotFound);
+    }
+    audit::record(
+        &mut *tx,
+        user.user_id,
+        "user.password_change",
+        "user",
+        id,
+        serde_json::json!({ "by": user.user_id }),
+        ip.0.as_deref(),
+    )
+    .await?;
+    tx.commit().await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn set_lock(
+    State(state): State<AppState>,
+    user: AuthUser,
+    ip: ClientIp,
+    Path(id): Path<Uuid>,
+    Json(body): Json<SetLock>,
+) -> ApiResult<Response> {
+    require_user_admin(&user)?;
+    if body.locked && id == user.user_id {
+        return Err(ApiError::Conflict(
+            "cannot lock your own account".to_owned(),
+        ));
+    }
+    let mut tx = state.pool.begin().await?;
+    let row = sqlx::query_as::<_, User>(
+        "UPDATE users SET locked_until = $2, failed_login_count = 0, updated_at = now()
+         WHERE id = $1 AND state <> 'Deleted'
+         RETURNING *",
+    )
+    .bind(id)
+    .bind(body.locked.then(indefinite_lock))
+    .fetch_optional(&mut *tx)
+    .await?;
+    let Some(row) = row else {
+        tx.rollback().await?;
+        return Err(ApiError::NotFound);
+    };
+    audit::record(
+        &mut *tx,
+        user.user_id,
+        if body.locked {
+            "user.lock"
+        } else {
+            "user.unlock"
+        },
+        "user",
+        row.id,
+        serde_json::json!({ "username": row.username }),
+        ip.0.as_deref(),
+    )
+    .await?;
+    tx.commit().await?;
+    Ok(json_with_etag(row.updated_at, row))
+}
+
+/// `GET /users/{id}/activities?page&page_size&kind=` — the account's own
+/// trail from `audit_log` (`user_id` = actor; logins are recorded with the
+/// account as its own actor). Lane derivation lives in SQL so the filter and
+/// the label cannot disagree.
+async fn activities(
+    State(state): State<AppState>,
+    Path(id): Path<Uuid>,
+    Query(raw): Query<HashMap<String, String>>,
+) -> ApiResult<Json<Paged<UserActivity>>> {
+    let params = PageParams::from_query(&raw)?;
+    let kind = match raw.get("kind").map(String::as_str) {
+        None | Some("") => None,
+        Some(k) if ACTIVITY_KINDS.contains(&k) => Some(k.to_owned()),
+        Some(k) => {
+            return Err(ApiError::BadRequest(format!(
+                "unknown kind '{k}' — one of {}",
+                ACTIVITY_KINDS.join(", ")
+            )));
+        }
+    };
+    let exists: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM users WHERE id = $1)")
+        .bind(id)
+        .fetch_one(&state.pool)
+        .await?;
+    if !exists {
+        return Err(ApiError::NotFound);
+    }
+    let total: i64 = sqlx::query_scalar(&format!(
+        "SELECT count(*) FROM (SELECT {ACTIVITY_LANE} AS kind FROM audit_log WHERE user_id = $1) t
+         WHERE $2::text IS NULL OR kind = $2"
+    ))
+    .bind(id)
+    .bind(&kind)
+    .fetch_one(&state.pool)
+    .await?;
+    let items = sqlx::query_as::<_, UserActivity>(&format!(
+        "SELECT id, kind, action, target_type, target_id, detail, created_at FROM (
+            SELECT id, {ACTIVITY_LANE} AS kind, action, target_type, target_id, detail, created_at
+            FROM audit_log WHERE user_id = $1) t
+         WHERE $2::text IS NULL OR kind = $2
+         ORDER BY created_at DESC, id DESC
+         LIMIT $3 OFFSET $4"
+    ))
+    .bind(id)
+    .bind(&kind)
+    .bind(params.page_size)
+    .bind(params.page * params.page_size)
+    .fetch_all(&state.pool)
+    .await?;
+    Ok(Json(Paged {
+        items,
+        page: params.page,
+        page_size: params.page_size,
+        total,
+    }))
 }
 
 async fn list(
@@ -140,14 +340,15 @@ async fn create(
     // governance trail as solution lifecycle transitions.
     let mut tx = state.pool.begin().await?;
     let row = sqlx::query_as::<_, User>(
-        "INSERT INTO users (username, password_hash, role, organization_id)
-         VALUES ($1, $2, $3, $4)
+        "INSERT INTO users (username, password_hash, role, organization_id, contact)
+         VALUES ($1, $2, $3, $4, $5)
          RETURNING *",
     )
     .bind(&body.username)
     .bind(&password_hash)
     .bind(&body.role)
     .bind(body.organization_id)
+    .bind(tidy(body.contact.clone()))
     .fetch_one(&mut *tx)
     .await?;
     audit::record(
@@ -236,12 +437,20 @@ async fn update(
     let new_hash = body.password.as_deref().map(hash_password).transpose()?;
     let password_rotated = new_hash.is_some();
     let mut tx = state.pool.begin().await?;
+    // The role before the write, so the audit row can say whether this was a
+    // permission change (the 「권한」 lane of the user's history, design ⑤).
+    let previous_role: Option<String> =
+        sqlx::query_scalar("SELECT role FROM users WHERE id = $1 AND state <> 'Deleted'")
+            .bind(id)
+            .fetch_optional(&mut *tx)
+            .await?;
     let row = sqlx::query_as::<_, User>(
         "UPDATE users SET
             username = $2,
             role = $3,
             password_hash = COALESCE($4, password_hash),
             organization_id = $7,
+            contact = $8,
             updated_at = now()
          WHERE id = $1 AND state <> 'Deleted'
            AND ($5::timestamptz IS NULL OR updated_at = $5)
@@ -258,6 +467,7 @@ async fn update(
     .bind(expected)
     .bind(admin_roles())
     .bind(body.organization_id)
+    .bind(tidy(body.contact.clone()))
     .fetch_optional(&mut *tx)
     .await?;
     let Some(row) = row else {
@@ -283,6 +493,7 @@ async fn update(
         serde_json::json!({
             "username": row.username,
             "role": row.role,
+            "role_changed": previous_role.as_deref() != Some(row.role.as_str()),
             "password_rotated": password_rotated,
         }),
         ip.0.as_deref(),

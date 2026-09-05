@@ -3,6 +3,7 @@
 
 pub mod agent_discovery;
 pub mod audit;
+pub mod batch;
 pub mod capabilities;
 pub mod equipment_kinds;
 pub mod equipment_types;
@@ -51,6 +52,25 @@ pub(crate) fn validate_pose_value(
 }
 
 /// Default JSON value `[]` for optional JSONB array columns.
+/// Parse and validate a `CellArray` (ADR-066) arriving as JSON — a robot
+/// model's payload slots or an equipment type's port layout.
+pub(crate) fn validate_cell_array(
+    value: &serde_json::Value,
+    field: &str,
+) -> Result<probe_world::CellArray, crate::error::ApiError> {
+    let array: probe_world::CellArray = serde_json::from_value(value.clone())
+        .map_err(|err| crate::error::ApiError::Validation(format!("{field}: {err}")))?;
+    array
+        .validate()
+        .map_err(|err| crate::error::ApiError::Validation(format!("{field}: {err}")))?;
+    Ok(array)
+}
+
+/// The JSON of an empty `CellArray` — default for the two slot columns.
+pub(crate) fn empty_cell_array() -> serde_json::Value {
+    serde_json::to_value(probe_world::CellArray::none()).unwrap_or_default()
+}
+
 pub(crate) fn empty_array() -> serde_json::Value {
     serde_json::json!([])
 }

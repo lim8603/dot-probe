@@ -81,6 +81,10 @@ impl Tier {
 /// pairing.
 const EXPECTED: &[(&str, &str, Tier)] = &[
     ("POST", "/equipments", Tier::Administrator),
+    // 배치 생성 3종 (TASK-176 ③, #188) — 단건 생성과 같은 티어.
+    ("POST", "/equipments/batch", Tier::Administrator),
+    ("POST", "/robot-instances/batch", Tier::Administrator),
+    ("POST", "/payload-instances/batch", Tier::Administrator),
     ("PUT", "/equipments/{id}", Tier::Administrator),
     ("DELETE", "/equipments/{id}", Tier::Administrator),
     ("POST", "/equipment-types", Tier::Administrator),
@@ -101,6 +105,19 @@ const EXPECTED: &[(&str, &str, Tier)] = &[
     // 디스크에 남기므로 조회 티어에 두지 않는다.
     ("POST", "/map-imports", Tier::Administrator),
     ("POST", "/maps/{map_id}/versions", Tier::Administrator),
+    // 배경 에디터 발행 · 빈 배경 · 복원 발행 (ADR-064 · ADR-065, #188) — 위저드
+    // 발행과 같은 버전 표에 행을 만든다.
+    (
+        "POST",
+        "/maps/{map_id}/versions/vector",
+        Tier::Administrator,
+    ),
+    ("POST", "/maps/{map_id}/versions/blank", Tier::Administrator),
+    (
+        "POST",
+        "/maps/{map_id}/versions/{version_id}/restore",
+        Tier::Administrator,
+    ),
     // Reclaiming a published background's assets edits master data, and the
     // handler additionally refuses the newest version of a referenced
     // background (ADR-028 §7) — the tier is the outer gate, not the guard.
@@ -239,6 +256,9 @@ const EXPECTED: &[(&str, &str, Tier)] = &[
     ("POST", "/sw-releases/{id}/deploy", Tier::Administrator),
     ("POST", "/users", Tier::Administrator),
     ("PUT", "/users/{id}", Tier::Administrator),
+    // 관리자 잠금/해제 · 비밀번호 지정 (TASK-176 ⑤, #188) — 사용자 관리 권한.
+    ("PUT", "/users/{id}/lock", Tier::Administrator),
+    ("PUT", "/users/{id}/password", Tier::Administrator),
     ("DELETE", "/users/{id}", Tier::Administrator),
     ("POST", "/work-instructions", Tier::Administrator),
     ("PUT", "/work-instructions/{id}", Tier::Administrator),
@@ -407,6 +427,30 @@ fn probe_body(method: &str, path: &str) -> Option<Value> {
         })),
         ("PUT", "/users/{id}") => {
             Some(json!({ "username": "authz-sweep-none", "role": "Operator" }))
+        }
+        // 필수 칸이 있는 새 본문들 — `{}` 면 추출기가 게이트 **앞에서** 422 를 내므로
+        // 모양은 맞추고 대상은 없는 것을 가리켜 게이트 **뒤에서** 죽게 한다.
+        ("PUT", "/users/{id}/lock") => Some(json!({ "locked": true })),
+        ("PUT", "/users/{id}/password") => Some(json!({ "password": "authz-sweep-pw-long" })),
+        ("POST", "/robot-instances/batch") => Some(json!({
+            "model_id": Uuid::new_v4(), "serial_prefix": "authz-", "start_no": 1, "count": 1
+        })),
+        ("POST", "/equipments/batch") => Some(json!({
+            "type_id": Uuid::new_v4(), "serial_prefix": "authz-", "start_no": 1, "count": 1
+        })),
+        ("POST", "/payload-instances/batch") => Some(json!({
+            "payload_id": Uuid::new_v4(), "serial_prefix": "authz-", "start_no": 1, "count": 1
+        })),
+        ("POST", "/maps/{map_id}/versions/vector") => Some(json!({
+            "source": { "layers": [], "segments": [] },
+            "crs": { "unit_scale": 1.0, "origin_x": 0.0, "origin_y": 0.0, "y_axis_down": false },
+            "description": "authz-sweep",
+        })),
+        ("POST", "/maps/{map_id}/versions/blank") => {
+            Some(json!({ "width_m": 1.0, "height_m": 1.0, "description": "authz-sweep" }))
+        }
+        ("POST", "/maps/{map_id}/versions/{version_id}/restore") => {
+            Some(json!({ "description": "authz-sweep" }))
         }
         // 설치본은 필수 필드가 둘이라 `{}` 로는 **게이트 앞에서** `Json` 추출기가
         // 422 를 낸다 — 그러면 스윕이 인가가 아니라 역직렬화를 재고 있는 셈이다.
