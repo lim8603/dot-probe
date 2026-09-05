@@ -11,7 +11,7 @@
 Event Log 저장 파이프라인을 Append-only File(SSOT) + Redis Stream(버퍼/실시간) + TimescaleDB(영구 인덱스) 3계층으로 구성
 
 ## 상태
-`Accepted`
+`Accepted` · **Amendment 1 (2026-09-05 #186, Master)** — 아래 §Amendment 1. TimescaleDB 는 **관제 서버 인스턴스마다 1:1 전용**이고 솔루션 RDB 와 인스턴스를 **공유하지 않는다**. 본문 §배포 구성의 "기존 PostgreSQL 이미지 교체" 문구는 이 개정으로 대체된다.
 
 ## 날짜
 2026-04-03
@@ -167,7 +167,7 @@ volumes:
   redis_data:
 ```
 
-- TimescaleDB: 기존 CON-002 PostgreSQL 이미지를 `timescale/timescaledb`로 교체. SQL/드라이버 동일.
+- ~~TimescaleDB: 기존 CON-002 PostgreSQL 이미지를 `timescale/timescaledb`로 교체. SQL/드라이버 동일.~~ **→ Amendment 1 로 대체**: 관제 전용 `timescaledb` 서비스를 **따로** 둔다(위 스니펫이 이미 「관제 서버 인프라」다). 솔루션 RDB 는 `postgres:16` 그대로.
 - Redis: Alpine 이미지 (~30MB). 서비스 1개 추가.
 
 ### Rust 크레이트 의존성
@@ -214,3 +214,27 @@ volumes:
 | 기존 ADR | ADR-001 (RobotAdapter Trait), ADR-002 (Capability 모델) |
 | 개념설계 원안 | `imported_context/probe_concept_design.md` §16.7 |
 | 결정 세션 | `session_2026-04-03_001.md` |
+
+---
+
+## Amendment 1 — TimescaleDB 는 관제 인스턴스 전용, 솔루션 RDB 와 분리 (2026-09-05 #186, Master)
+
+**발견**: `deploy/docker-compose.yml` 이 원문 §배포 구성의 "기존 PostgreSQL 이미지를 `timescale/timescaledb` 로 교체" 문구를 따라
+**솔루션 서버 RDB 컨테이너(`probe-postgres`)를 timescale 이미지로** 세웠고, 그 이미지의 초기화 스크립트가 `probe_solution` DB 에
+`timescaledb` 확장을 설치해 두었다(주석: "같은 이미지가 솔루션 서버와 관제 서버를 함께 섬긴다"). 반면 `data_model.md` §3 은 관제 DB 를
+솔루션 DB 와 **별도 인스턴스**로 못박고 있었고, 관제 서버(Fleet)는 #186 현재 PostgreSQL 에 붙어 있지도 않다(Event Log 2차 저장 미구현 ·
+운영현황 이력은 ADR-056 SQLite 인덱스 + mcap).
+
+**Master 판단**: 관제는 **수평 확장되는 서비스**라 TimescaleDB 는 **관제 인스턴스마다 1:1** 로 붙어야 한다. 솔루션 RDB 와 인스턴스를
+공유하는 안이었다면 승인하지 않았을 것 — 원문 문구가 이 점을 흐렸다.
+
+**결정**
+1. 솔루션 RDB 는 **`postgres:16`**(순정). timescale 확장을 싣지 않는다.
+2. 관제 TimescaleDB 는 **관제 인스턴스 1:1 전용 서비스**(`probe-timescale`, 별도 볼륨·포트)로 둔다. 컨테이너·볼륨을 공유하지 않는다.
+3. 그 서비스는 **소비자가 생길 때**(관제 서버가 Event Log 2차 저장·하이퍼테이블을 구현하는 작업) 함께 세운다 — 지금은 선언만
+   하고 만들지 않는다([[abstraction-needs-a-second-consumer]] 와 같은 규율: 소비자 없는 컨테이너를 미리 두지 않는다).
+4. 3계층 파이프라인 자체(파일 SSOT · Redis Stream · TimescaleDB 인덱스)는 그대로다. 바뀐 것은 **어느 인스턴스에 사는가**뿐이다.
+
+**조치(#186)**: compose `postgres` → `postgres:16`(볼륨 유지 — 기존 볼륨의 `shared_preload_libraries = 'timescaledb'` 와 세 DB 의
+확장을 걷어낸 뒤 재기동) · `deploy/README.md` 표 · 이 ADR §배포 구성 문구 · `adr_registry` 비고. `data_model.md` §3 은 이미 맞다.
+

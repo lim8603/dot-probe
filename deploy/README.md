@@ -5,7 +5,7 @@ follow-up. Defined in [`docker-compose.yml`](./docker-compose.yml).
 
 | Service | Image | Port | Role | Ref |
 |---------|-------|------|------|-----|
-| `postgres` | `timescale/timescaledb:2.17.2-pg16` | 5432 | Solution-server RDBMS (+ TimescaleDB ext) | data_model.md §2 |
+| `postgres` | `postgres:16` | 5432 | Solution-server RDBMS (plain — the Fleet TimescaleDB is a separate per-instance service, ADR-003 Amendment 1, added with its first consumer) | data_model.md §2 |
 | `influxdb` | `influxdb:2.7.12` | 8086 | Robot/sim sensor time-series | data_model.md §5.2 |
 | `grafana` | `grafana/grafana:11.3.1` | 3000 | Dashboards | — |
 | `redis` | `redis:7.4.10-alpine` | 6379 | Fleet event fanout + Live Rewind buffer (ADR-003 layer 2) | data_model.md §4 |
@@ -570,3 +570,23 @@ node deploy/generate-sbom.mjs     # 부품표 → sbom/ (gitignore)
 docker compose down          # keep volumes
 docker compose down -v       # drop all data
 ```
+
+## Migrating a volume created before #186 (timescale image → `postgres:16`)
+
+Volumes initialised by the old `timescale/timescaledb` image carry
+`shared_preload_libraries = 'timescaledb'` in `postgresql.conf` and the
+`timescaledb` extension in `template1`, `probe_solution` and `probe_solution_test`.
+`postgres:16` refuses to start on such a volume (`could not access file "timescaledb"`).
+Either drop the volume (`docker compose down -v` — dev data is disposable) or, to keep
+the data, run **while the old container is still up**:
+
+```sh
+for db in template1 probe_solution probe_solution_test; do
+  docker exec probe-postgres psql -U probe -d "$db" -c 'DROP EXTENSION IF EXISTS timescaledb'
+done
+MSYS_NO_PATHCONV=1 docker exec probe-postgres sed -i \
+  -e "s/^shared_preload_libraries = 'timescaledb'/shared_preload_libraries = ''/" \
+  -e "s/^timescaledb\./#&/" /var/lib/postgresql/data/postgresql.conf
+docker compose up -d postgres   # recreates the container on the new image
+```
+

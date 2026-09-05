@@ -2,7 +2,7 @@
 #
 # Brings up the persistence backends the Solution server (and the MS-010 recording
 # follow-up) depend on:
-#   - postgres   : Solution-server RDBMS (PostgreSQL 16 + TimescaleDB ext). data_model.md §2
+#   - postgres   : Solution-server RDBMS (PostgreSQL 16, plain). data_model.md §2
 #   - influxdb   : Robot/sim sensor time-series (MS-010 Recording producer target). data_model.md §5.2
 #   - grafana    : Dashboards over influxdb + postgres
 #   - redis      : Fleet-server event pipeline (ADR-003 layer 2, MS-005 TASK-050). data_model.md §4
@@ -21,9 +21,12 @@ name: probe-data-tier
 
 services:
   postgres:
-    # TimescaleDB image bundles PostgreSQL 16 + the timescaledb extension, so the
-    # same image serves the Solution server now and the Fleet/control server later.
-    image: timescale/timescaledb:2.17.2-pg16
+    # Plain PostgreSQL. The control (Fleet) server's TimescaleDB is a **separate,
+    # per-instance** service (`probe-timescale`, ADR-003 Amendment 1) and is added
+    # when that server gains its first consumer — it never shares this instance.
+    # (Until #186 this was the timescale image; an existing volume from that era
+    # carries `shared_preload_libraries = 'timescaledb'` — see deploy/README.md.)
+    image: postgres:16
     container_name: probe-postgres
     restart: unless-stopped
     environment:
