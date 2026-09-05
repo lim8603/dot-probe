@@ -101,6 +101,14 @@ pub struct Port {
     /// only and no direct-communication target (ADR-061).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub equip_id: Option<String>,
+    /// The address a robot names this port by over a **wireless (RF)** direct
+    /// link — each port has its own sensor, so IN and OUT of one equipment
+    /// differ (ADR-061 결정 1: 통신 ID lives on the port). Meaningful only when
+    /// the owning equipment's protocol medium is RF; an IR link addresses by
+    /// line of sight and carries none. `None` on an RF port is a gap the
+    /// editor flags, not a value.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub comm_id: Option<String>,
     /// Workspace polygon around the port (optional).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub workspace: Option<Polygon>,
@@ -288,6 +296,7 @@ mod tests {
             pose: Some(Pose::new(5.0, 5.0, 0.0)),
             direction: PortDirection::In,
             equip_id: Some("E-RACK-1".into()),
+            comm_id: Some("STK02-A".into()),
             workspace: Some(Polygon::new(vec![
                 [4.0, 4.0],
                 [6.0, 4.0],
@@ -302,6 +311,7 @@ mod tests {
         assert_eq!(parsed.level, Some(1));
         assert_eq!(parsed.direction, PortDirection::In);
         assert_eq!(parsed.equip_id.as_deref(), Some("E-RACK-1"));
+        assert_eq!(parsed.comm_id.as_deref(), Some("STK02-A"));
         assert!(parsed.workspace.is_some());
     }
 

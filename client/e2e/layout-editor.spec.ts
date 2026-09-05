@@ -10,7 +10,7 @@
 import { expect, test } from '@playwright/test';
 import type { APIRequestContext, Page } from '@playwright/test';
 
-import { apiToken } from './helpers';
+import { apiToken, selectTool, waitForNodeHitTestable } from './helpers';
 import { forceDeletePath } from './fixtures';
 
 interface SeedZone {
@@ -380,58 +380,6 @@ test('레이아웃 편집기 — Undo/Redo 가 그리기를 되돌린다', async
 
 });
 
-/**
- * 도구를 누른 뒤 힌트 문구 전환까지 기다린다 — 존 도구와 같은 이유(부착 전
- * 클릭 유실 방지).
- */
-async function selectTool(page: Page, name: string, hint: string): Promise<void> {
-  await page.getByRole('button', { name, exact: true }).click();
-  await expect(page.getByText(hint)).toBeVisible();
-}
-
-/**
- * 그 화면 좌표에서 맵이 노드를 **히트테스트로 집을 수 있을 때까지** 기다린다.
- *
- * 레이어 카운트(`nodes-layer-count`)는 React 상태라 맵이 그 피처를 아직 한 번도
- * 그리지 않은 시점에 이미 올라간다. OL 의 `forEachFeatureAtPixel` 은 **렌더된
- * 프레임**을 읽으므로, 카운트만 보고 곧바로 클릭하면 사람은 절대 못 낼 속도로
- * 빈 프레임을 찍는다 — 포트 도구가 노드를 못 찾아 조용히 아무 일도 안 한다
- * (#132 실측). 사람의 손보다 빠른 것은 테스트뿐이므로 제품이 아니라 여기서 맞춘다.
- */
-async function waitForNodeHitTestable(page: Page, screen: [number, number]): Promise<void> {
-  const viewport = page.getByTestId('layout-canvas').locator('.ol-viewport').first();
-  const box = (await viewport.boundingBox())!;
-  const pixel = [screen[0] - box.x, screen[1] - box.y];
-  await expect
-    .poll(
-      () =>
-        page.evaluate((px) => {
-          const hook = (
-            window as unknown as {
-              __probeLayoutTest?: {
-                map: {
-                  forEachFeatureAtPixel(
-                    pixel: number[],
-                    cb: (f: { get(k: string): unknown }) => unknown,
-                    opts: { hitTolerance: number },
-                  ): unknown;
-                };
-              };
-            }
-          ).__probeLayoutTest;
-          if (!hook) return false;
-          return (
-            hook.map.forEachFeatureAtPixel(
-              px,
-              (f) => (f.get('featureKind') === 'node' ? true : undefined),
-              { hitTolerance: 6 },
-            ) === true
-          );
-        }, pixel),
-      { message: '맵이 그 좌표에서 노드를 집을 수 있어야 한다' },
-    )
-    .toBe(true);
-}
 
 test('레이아웃 편집기 — 노드 배치 → 링크 연결 → 저장 → 서버 반영 (TASK-059B)', async ({
   page,

@@ -105,6 +105,12 @@ export interface OverlayPort {
    * 물리만 있는 포트다 — 누락이 아니라 "직접 통신 대상이 아니다"라는 값(D2).
    */
   equip_id?: string;
+  /**
+   * 통신 ID — 로봇이 이 포트를 **무선(RF)** 으로 지목하는 주소 (ADR-061: 통신 ID 는
+   * 포트에 산다). 소유 설비의 규약 매체가 RF 일 때만 뜻이 있고, IR 은 마주봄이 주소라
+   * 없다. RF 포트에 비어 있으면 경고이지 저장 거부는 아니다.
+   */
+  comm_id?: string;
 }
 
 /**
@@ -314,6 +320,7 @@ function parsePort(raw: unknown): OverlayPort[] {
       ...(pose ? { pose } : {}),
       ...(isPortDirection(p.direction) ? { direction: p.direction } : {}),
       ...(typeof p.equip_id === 'string' && p.equip_id ? { equip_id: p.equip_id } : {}),
+      ...(typeof p.comm_id === 'string' && p.comm_id.trim() ? { comm_id: p.comm_id } : {}),
     },
   ];
 }

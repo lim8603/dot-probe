@@ -11,6 +11,7 @@ import { apiClient, buildPageQuery } from '../../api/client';
 import { type components, type Paged } from '../../api/types';
 
 export type Protocol = components['schemas']['Protocol'];
+export type ProtocolReference = components['schemas']['ProtocolReference'];
 export type ProtocolBody = components['schemas']['ProtocolBody'];
 export type ProtocolStage = components['schemas']['Stage'];
 export type ProtocolSignal = components['schemas']['Signal'];
@@ -82,4 +83,47 @@ export function useProtocolCatalog(organizationId: string | null | undefined): P
   }, [key]);
 
   return { protocols: state.protocols, loading: state.loadedFor !== key };
+}
+
+export interface ProtocolReferences {
+  references: ProtocolReference[];
+  loading: boolean;
+}
+
+/**
+ * `GET /protocols/{id}/pins` — 이 규약을 참조하는 솔루션(라이브 먼저). 상세 카드의
+ * 「참조 솔루션」 표와, 저장 시 버전 안내("라이브 n건이 v{head} 를 핀하고 있어 …")의
+ * 원천이다. `protocolId` 가 없으면 빈 목록.
+ */
+export function useProtocolReferences(protocolId: string | null | undefined): ProtocolReferences {
+  const key = protocolId ?? '';
+  const [state, setState] = useState<{ references: ProtocolReference[]; loadedFor: string | null }>({
+    references: [],
+    loadedFor: '',
+  });
+
+  useEffect(() => {
+    if (!key) return undefined;
+    let cancelled = false;
+    void apiClient
+      .get<ProtocolReference[]>(`/protocols/${key}/pins`)
+      .then((references) => {
+        if (!cancelled) setState({ references, loadedFor: key });
+      })
+      .catch(() => {
+        if (!cancelled) setState({ references: [], loadedFor: key });
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [key]);
+
+  // 키가 없으면 빈 목록(요청 없음) · 키가 바뀌면 이전 목록을 보이지 않는다.
+  const current = key !== '' && state.loadedFor === key;
+  return { references: current ? state.references : [], loading: key !== '' && !current };
+}
+
+/** 초안 아닌 솔루션이 `head` 를 핀한 수 — 이 값이 0 이 아니면 저장이 새 버전을 만든다. */
+export function headPinnedBy(references: ProtocolReference[], head: number): number {
+  return references.filter((r) => r.lifecycle !== 'draft' && r.version === head).length;
 }

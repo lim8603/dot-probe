@@ -639,6 +639,21 @@ async fn promotion_pins_referenced_protocols_at_head_version() {
     assert_eq!(status, StatusCode::OK);
     assert_eq!(draft["protocol_pins"], json!([]), "a draft has no pins yet");
 
+    // Before promotion the reference is a draft's: no pin, one placement.
+    let path = format!("/api/v1/protocols/{protocol_id}");
+    let (status, row) = send(app, "GET", &path, None, None).await;
+    assert_eq!(status, StatusCode::OK, "body = {row}");
+    assert_eq!(row["referenced_by_count"], 1);
+    assert_eq!(row["referenced_by"], json!({ "live": 0, "draft": 1 }));
+    let (status, refs) = send(app, "GET", &format!("{path}/pins"), None, None).await;
+    assert_eq!(status, StatusCode::OK, "body = {refs}");
+    assert_eq!(refs.as_array().unwrap().len(), 1);
+    assert_eq!(refs[0]["solution_id"], solution_id);
+    assert_eq!(refs[0]["lifecycle"], "draft");
+    assert!(refs[0]["version"].is_null(), "a draft pins nothing yet");
+    assert_eq!(refs[0]["placements"], 1);
+    assert_eq!(refs[0]["organization_id"], org);
+
     // Promote: the manifest pins v1.
     let (status, outcome) = send(
         app,
@@ -656,8 +671,28 @@ async fn promotion_pins_referenced_protocols_at_head_version() {
         json!([{ "protocol_id": protocol_id, "version": 1 }])
     );
 
+    // Now the reference is live and pinned at v1 — what the save-time notice
+    // reads ("1 live solution pins v1").
+    let (status, row) = send(app, "GET", &path, None, None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(row["referenced_by"], json!({ "live": 1, "draft": 0 }));
+    let (status, refs) = send(app, "GET", &format!("{path}/pins"), None, None).await;
+    assert_eq!(status, StatusCode::OK, "body = {refs}");
+    assert_eq!(refs.as_array().unwrap().len(), 1);
+    assert_eq!(refs[0]["lifecycle"], "live");
+    assert_eq!(refs[0]["version"], 1);
+    assert_eq!(refs[0]["placements"], 1);
+    let (status, _) = send(
+        app,
+        "GET",
+        &format!("/api/v1/protocols/{}/pins", Uuid::new_v4()),
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+
     // The live pin freezes v1: an edit becomes v2 and the pin stays on v1.
-    let path = format!("/api/v1/protocols/{protocol_id}");
     let mut edited = custom_body();
     edited["stages"][1]["timeout_s"] = json!(99);
     let (status, bumped) = send(

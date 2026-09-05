@@ -141,8 +141,39 @@ pub struct Protocol {
     /// Solutions that reference this protocol — a manifest pin (any version)
     /// or an overlay placement's `direct_comm` (migration 0043).
     pub referenced_by_count: i64,
+    /// The same solutions split by lifecycle (migration 0044).
+    #[sqlx(flatten)]
+    pub referenced_by: ReferencedBy,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
+}
+
+/// Who references a protocol: a **draft** does so from its overlay and pins at
+/// promotion; a **live or retired** solution holds a pin (retired keeps its
+/// pins for rollback). What the detail card needs before an edit — a head
+/// pinned by a non-draft solution moves to a new version.
+#[derive(Debug, Clone, Copy, Serialize, FromRow, ToSchema)]
+pub struct ReferencedBy {
+    #[sqlx(rename = "referenced_by_live")]
+    pub live: i64,
+    #[sqlx(rename = "referenced_by_draft")]
+    pub draft: i64,
+}
+
+/// One solution that references a protocol — `GET /protocols/{id}/pins`.
+#[derive(Debug, Serialize, FromRow, ToSchema)]
+pub struct ProtocolReference {
+    pub solution_id: Uuid,
+    pub solution_name: String,
+    /// `draft` | `live` | `retired`.
+    pub lifecycle: String,
+    pub organization_id: Option<Uuid>,
+    /// The pinned version; `null` for a draft, which pins the head at
+    /// promotion. Whether an edit bumps the head is exactly "some non-draft
+    /// row has `version == head`".
+    pub version: Option<i32>,
+    /// Equipment placements in the solution's overlay that talk this protocol.
+    pub placements: i64,
 }
 
 /// One frozen version of a protocol, as a manifest pin resolves it.
@@ -193,6 +224,7 @@ pub fn routes() -> Router<AppState> {
         .route("/protocols", get(list).post(create))
         .route("/protocols/{id}", get(get_one).put(update).delete(delete))
         .route("/protocols/{id}/clone", post(clone))
+        .route("/protocols/{id}/pins", get(list_references))
         .route("/protocols/{id}/versions", get(list_versions))
         .route("/protocols/{id}/versions/{version}", get(get_version))
 }
@@ -493,6 +525,45 @@ async fn clone(
     tx.commit().await?;
     let row = fetch(&state, new_id).await?.ok_or(ApiError::NotFound)?;
     Ok((StatusCode::CREATED, Json(row)))
+}
+
+/// `GET /protocols/{id}/pins` — every solution that references the protocol,
+/// live first: the "참조 솔루션" table, and the source of the save-time notice
+/// ("n live solutions pin v{head}, saving makes v{head+1}").
+async fn list_references(
+    State(state): State<AppState>,
+    Path(id): Path<Uuid>,
+) -> ApiResult<Json<Vec<ProtocolReference>>> {
+    fetch(&state, id).await?.ok_or(ApiError::NotFound)?;
+    // `jsonb_array_elements` raises on a non-array, so the overlay's
+    // `equipments` is guarded with CASE rather than a WHERE the planner may
+    // reorder.
+    let rows = sqlx::query_as::<_, ProtocolReference>(
+        "WITH placements AS (
+            SELECT o.solution_id, count(*) AS placements
+              FROM overlays o,
+                   jsonb_array_elements(CASE WHEN jsonb_typeof(o.data->'equipments') = 'array'
+                                             THEN o.data->'equipments' ELSE '[]'::jsonb END) e
+             WHERE e->'direct_comm'->>'protocol_id' = $1::text
+             GROUP BY o.solution_id
+         )
+         SELECT s.id AS solution_id,
+                s.name AS solution_name,
+                s.lifecycle,
+                s.organization_id,
+                (SELECT (pin->>'version')::int FROM jsonb_array_elements(s.protocol_pins) pin
+                  WHERE pin->>'protocol_id' = $1::text LIMIT 1) AS version,
+                coalesce(pl.placements, 0) AS placements
+           FROM solutions s
+           LEFT JOIN placements pl ON pl.solution_id = s.id
+          WHERE pl.solution_id IS NOT NULL
+             OR s.protocol_pins @> jsonb_build_array(jsonb_build_object('protocol_id', $1::text))
+          ORDER BY (s.lifecycle = 'live') DESC, (s.lifecycle = 'retired') DESC, s.name",
+    )
+    .bind(id)
+    .fetch_all(&state.pool)
+    .await?;
+    Ok(Json(rows))
 }
 
 async fn list_versions(

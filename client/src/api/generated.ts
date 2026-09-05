@@ -745,6 +745,8 @@ export interface components {
              * @description Owner organization; `null` only for system templates.
              */
             organization_id?: string | null;
+            /** @description The same solutions split by lifecycle (migration 0044). */
+            referenced_by: components["schemas"]["ReferencedBy"];
             /**
              * Format: int64
              * @description Solutions that reference this protocol — a manifest pin (any version)
@@ -765,6 +767,28 @@ export interface components {
         ProtocolBody: {
             signals: components["schemas"]["SignalMap"];
             stages: components["schemas"]["Stage"][];
+        };
+        /** @description One solution that references a protocol — `GET /protocols/{id}/pins`. */
+        ProtocolReference: {
+            /** @description `draft` | `live` | `retired`. */
+            lifecycle: string;
+            /** Format: uuid */
+            organization_id?: string | null;
+            /**
+             * Format: int64
+             * @description Equipment placements in the solution's overlay that talk this protocol.
+             */
+            placements: number;
+            /** Format: uuid */
+            solution_id: string;
+            solution_name: string;
+            /**
+             * Format: int32
+             * @description The pinned version; `null` for a draft, which pins the head at
+             *     promotion. Whether an edit bumps the head is exactly "some non-draft
+             *     row has `version == head`".
+             */
+            version?: number | null;
         };
         /** @description One frozen version of a protocol, as a manifest pin resolves it. */
         ProtocolVersion: {
@@ -812,6 +836,18 @@ export interface components {
             count: number;
             /** @description Entity key the console maps to a localized label. */
             entity: string;
+        };
+        /**
+         * @description Who references a protocol: a **draft** does so from its overlay and pins at
+         *     promotion; a **live or retired** solution holds a pin (retired keeps its
+         *     pins for rollback). What the detail card needs before an edit — a head
+         *     pinned by a non-draft solution moves to a new version.
+         */
+        ReferencedBy: {
+            /** Format: int64 */
+            draft: number;
+            /** Format: int64 */
+            live: number;
         };
         /**
          * @description 빌드가 나온 OS. 자유 텍스트면 오타가 **아무 설치도 고를 수 없는 빌드**를 만든다.

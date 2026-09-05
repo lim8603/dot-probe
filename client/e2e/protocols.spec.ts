@@ -1,5 +1,5 @@
 import { expect, test } from './fixtures';
-import { apiToken, rowByName } from './helpers';
+import { apiToken, rowByName, selectTool, waitForNodeHitTestable } from './helpers';
 
 /**
  * 규약 기준정보 실서버 E2E (ADR-063, TASK-174 ⑤).
@@ -67,6 +67,14 @@ test('규약 마스터-디테일 — 표준 템플릿 읽기 전용 · 템플릿
   await expect(rowByName(page, created)).toBeVisible();
   await page.getByRole('gridcell', { name: created, exact: true }).click();
   await expect(page.locator('[data-protocol-editor="readonly"] [data-protocol-stage="2"]')).toContainText('240s');
+  // 참조가 없는 조직 규약 — 상세는 「라이브 0 · 초안 0」, 편집 다이얼로그의 버전 안내는
+  // 「제자리 수정」이다(라이브 핀이 있어야 저장이 새 버전을 만든다).
+  await expect(page.getByText('라이브 0 · 초안 0')).toBeVisible();
+  await expect(page.getByTestId('protocol-references')).toContainText('참조하는 솔루션이 없습니다');
+  await rowByName(page, created).getByRole('button', { name: '편집' }).click();
+  await expect(dialog.getByTestId('protocol-version-notice')).toHaveText('핀한 라이브 솔루션이 없어 v1 제자리에서 수정됩니다');
+  await dialog.getByRole('button', { name: '취소' }).click();
+  await expect(dialog).toBeHidden();
 
   // ── 복제 (매체를 IR 로) ────────────────────────────────────────────────
   await page.locator('[data-protocol-action="clone"]').click();
@@ -143,20 +151,64 @@ test('편집기 설비 카드 규약 참조 → 저장 → 서버 반영 → 솔
   await expect(section.getByText('11단계')).toBeVisible();
   // 최빈 실패 단계(2 · 설비 준비)만 현장값으로 — 나머지는 규약 기본.
   await section.getByLabel('타임아웃(초) 2').fill('240');
+
+  // 포트 통신 ID(RF) — 통신 ID 는 포트에 산다(ADR-061). 노드에 포트를 만들고 소유를
+  // 이 설비로 정하면, 규약 매체가 RF 라 「통신 ID」 칸이 선다(정하기 전엔 칸 없음).
+  await page.waitForTimeout(300);
+  const nodeAt: [number, number] = [box.x + box.width * 0.25, box.y + box.height * 0.3];
+  await selectTool(page, '노드', '클릭으로 노드 배치, Esc 취소');
+  await page.mouse.click(...nodeAt);
+  await expect(page.getByTestId('nodes-layer-count')).toHaveText('1');
+  await page.waitForTimeout(300);
+  await selectTool(page, '포트', '노드를 클릭해 포트 추가, Esc 취소');
+  await waitForNodeHitTestable(page, nodeAt);
+  await page.mouse.click(...nodeAt);
+  await expect(page.getByTestId('ports-layer-count')).toHaveText('1');
+  const commId = page.getByTestId('port-comm-id');
+  await expect(commId).toHaveCount(0);
+  await page.getByLabel('소유 설비').click();
+  await page.getByRole('option', { name: `${unitName} · 포트 0개` }).click();
+  await expect(commId).toBeVisible();
+  await expect(page.getByText('RF 설비의 포트는 통신 ID 가 있어야 합니다')).toBeVisible();
+  await commId.fill('STK02-A');
+  await expect(page.getByText('RF 설비의 포트는 통신 ID 가 있어야 합니다')).toHaveCount(0);
+
   await page.getByRole('button', { name: '저장', exact: true }).click();
   await expect(page.getByText('저장됨', { exact: true })).toBeVisible();
 
   const saved = await request.get(`/api/v1/solutions/${solutionId}/overlay`, auth);
   const doc = (await saved.json()) as {
-    data: { equipments: { direct_comm?: { protocol_id: string; timeout_overrides?: Record<string, number>; protocol_name?: string; protocol_medium?: string } }[] };
+    data: {
+      equipments: { id: string; direct_comm?: { protocol_id: string; timeout_overrides?: Record<string, number>; protocol_name?: string; protocol_medium?: string } }[];
+      ports: { equip_id?: string; comm_id?: string }[];
+    };
   };
   expect(doc.data.equipments).toHaveLength(1);
   const dc = doc.data.equipments[0].direct_comm;
   expect(dc?.timeout_overrides).toEqual({ '2': 240 });
   expect(dc?.protocol_name).toBe('프로브 표준 이재 RF');
   expect(dc?.protocol_medium).toBe('RF');
+  expect(doc.data.ports).toHaveLength(1);
+  expect(doc.data.ports[0].equip_id).toBe(doc.data.equipments[0].id);
+  expect(doc.data.ports[0].comm_id).toBe('STK02-A');
+
+  // 규약 쪽 참조: `GET /protocols/{id}/pins` 가 이 초안을 든다 — 핀은 아직 없다.
+  const refsRes = await request.get(`/api/v1/protocols/${dc!.protocol_id}/pins`, auth);
+  expect(refsRes.ok()).toBeTruthy();
+  const refs = (await refsRes.json()) as { solution_id: string; lifecycle: string; version: number | null; placements: number }[];
+  const mine = refs.find((r) => r.solution_id === solutionId);
+  expect(mine).toMatchObject({ lifecycle: 'draft', version: null, placements: 1 });
 
   // 솔루션 상세(구성 탭): 초안은 "승격 시 핀할 규약"으로 참조를 보여 준다.
   await page.goto(`/solutions/${solutionId}`);
   await expect(page.locator('[data-protocol-pins="draft"]')).toContainText('프로브 표준 이재 RF');
+
+  // 규약 상세 「참조 솔루션」: 이 초안이 「예정」(점선) 으로 선다.
+  await page.goto('/master/protocols');
+  await page.getByPlaceholder('이름으로 검색…').fill('프로브 표준 이재 RF');
+  await page.getByRole('gridcell', { name: '프로브 표준 이재 RF', exact: true }).click();
+  const refRow = page.getByTestId('protocol-references').getByText(solutionName, { exact: true }).locator('..');
+  await expect(refRow).toBeVisible();
+  await expect(refRow).toContainText('예정');
+  await expect(refRow).toContainText('1대');
 });

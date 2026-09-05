@@ -546,6 +546,19 @@ fn validate_ports(
                 )));
             }
         }
+
+        // 통신 ID(RF 주소)는 있으면 비어 있지 않은 문자열 — 없으면 없는 것이다.
+        // RF 포트에 비어 있는 것은 저장 거부가 아니라 편집기 경고다(시안): 결선
+        // 전에 도면을 그리는 것이 정상이고, 실효는 실행 구동(ADR-061 범위 밖)에서.
+        match p.get("comm_id") {
+            None | Some(Value::Null) => {}
+            Some(Value::String(comm)) if !comm.trim().is_empty() => {}
+            Some(_) => {
+                return Err(ApiError::Validation(format!(
+                    "{ctx}.comm_id must be a non-empty string or null"
+                )));
+            }
+        }
     }
     Ok(())
 }
@@ -1072,5 +1085,32 @@ mod tests {
         assert!(
             super::validate_ports(wrong_shape.as_object().unwrap(), &nodes, &equipments).is_err()
         );
+    }
+
+    #[test]
+    fn a_port_comm_id_is_a_non_empty_string_or_absent() {
+        let nodes = vec!["N-100".to_owned()];
+        let equipments = vec!["E-1".to_owned()];
+        // An RF address, none, or an explicit null: all fine — a missing one
+        // on an RF port is the editor's warning, not a write refusal.
+        let ok = serde_json::json!({ "ports": [
+            { "id": "P-1", "node_id": "N-100", "equip_id": "E-1", "comm_id": "STK02-A" },
+            { "id": "P-2", "node_id": "N-100", "equip_id": "E-1" },
+            { "id": "P-3", "node_id": "N-100", "comm_id": null },
+        ]});
+        assert!(super::validate_ports(ok.as_object().unwrap(), &nodes, &equipments).is_ok());
+
+        for bad in [
+            serde_json::json!(""),
+            serde_json::json!("  "),
+            serde_json::json!(12),
+        ] {
+            let doc = serde_json::json!({ "ports": [
+                { "id": "P-4", "node_id": "N-100", "comm_id": bad },
+            ]});
+            let err = super::validate_ports(doc.as_object().unwrap(), &nodes, &equipments)
+                .expect_err("blank or non-string comm_id");
+            assert!(format!("{err:?}").contains("comm_id"), "{err:?}");
+        }
     }
 }

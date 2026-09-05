@@ -49,6 +49,8 @@ use crate::entities::{
         equipments::Equipment,
         equipments::UpsertEquipment,
         protocols::Protocol,
+        protocols::ReferencedBy,
+        protocols::ProtocolReference,
         protocols::ProtocolVersion,
         protocols::ProtocolBody,
         protocols::SignalMap,

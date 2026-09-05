@@ -208,6 +208,12 @@ export default function LayoutEditorView() {
   const selectedNode = selection?.kind === 'node' ? (selected as OverlayNode | null) : null;
   const selectedLink = selection?.kind === 'link' ? (selected as OverlayLink | null) : null;
   const selectedPort = selection?.kind === 'port' ? (selected as OverlayPort | null) : null;
+  /** 포트 소유 설비(편집 중 문서)가 참조하는 규약의 매체 — 카탈로그 우선, 없으면 GET 파생값. RF 만 통신 ID 를 쓴다. */
+  const portOwnerMedium = (port: OverlayPort): string | undefined => {
+    const dc = doc.equipments.find((e) => e.id === port.equip_id)?.direct_comm;
+    if (!dc) return undefined;
+    return protocolCatalog.protocols.find((p) => p.id === dc.protocol_id)?.medium ?? dc.protocol_medium;
+  };
   const selectedEquipment =
     selection?.kind === 'equipment' ? (selected as OverlayEquipment | null) : null;
 
@@ -1058,6 +1064,34 @@ export default function LayoutEditorView() {
                   </MenuItem>
                 ))}
               </TextField>
+              {/* 통신 ID = 로봇이 이 포트를 무선으로 지목하는 주소 (ADR-061: 포트에 산다).
+                  소유 설비의 규약 매체가 RF 일 때만 칸이 선다 — IR 은 마주봄이 주소라 칸
+                  자체가 없다(시안 `portCommIdShow`). 비어 있으면 경고이지 저장 거부가 아니다. */}
+              {portOwnerMedium(selectedPort) === 'RF' && (
+                <TextField
+                  size="small"
+                  label={t('layoutEditor.properties.portCommId')}
+                  value={selectedPort.comm_id ?? ''}
+                  disabled={readOnly}
+                  error={!selectedPort.comm_id}
+                  placeholder={t('layoutEditor.properties.portCommIdPlaceholder')}
+                  helperText={
+                    selectedPort.comm_id
+                      ? t('layoutEditor.properties.portCommIdHint')
+                      : t('layoutEditor.properties.portCommIdMissing')
+                  }
+                  inputProps={{ 'data-testid': 'port-comm-id' }}
+                  onChange={(event) =>
+                    history.run({
+                      kind: 'edit',
+                      collection: 'ports',
+                      id: selectedPort.id,
+                      before: { comm_id: selectedPort.comm_id },
+                      after: { comm_id: event.target.value.trim() || undefined },
+                    })
+                  }
+                />
+              )}
               {/* 접점 노드는 읽기값이다 — 옮기려면 그 노드를 눌러 새 포트를 만든다.
                   포트 좌표를 직접 편집하게 두면 노드와 어긋난 자리가 생긴다. */}
               <PropertyRow

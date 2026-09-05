@@ -55,6 +55,24 @@ describe('parseOverlay', () => {
     expect(byId.odd.equip_id).toBeUndefined();
   });
 
+  it('포트 통신 ID(comm_id)는 비어 있지 않은 문자열일 때만 싣고 저장 봉투에 그대로 남는다', () => {
+    const doc = parseOverlay({
+      nodes: [{ id: 'n1', position: pose(0, 0) }],
+      ports: [
+        { id: 'rf', node_id: 'n1', equip_id: 'e1', comm_id: 'STK02-A' },
+        { id: 'blank', node_id: 'n1', comm_id: '  ' },
+        { id: 'odd', node_id: 'n1', comm_id: 7 },
+      ],
+    });
+    const byId = Object.fromEntries(doc.ports.map((p) => [p.id, p]));
+    expect(byId.rf.comm_id).toBe('STK02-A');
+    expect(byId.blank.comm_id).toBeUndefined();
+    expect(byId.odd.comm_id).toBeUndefined();
+    const out = serializeOverlay(doc) as { ports: { id: string; comm_id?: string }[] };
+    expect(out.ports.find((p) => p.id === 'rf')?.comm_id).toBe('STK02-A');
+    expect(out.ports.find((p) => p.id === 'blank')).not.toHaveProperty('comm_id');
+  });
+
   it('끊어진 링크(없는 노드 참조)는 버린다 — 그릴 수 없는 데이터', () => {
     const doc = parseOverlay({
       nodes: [{ id: 'n1', position: pose(0, 0) }],

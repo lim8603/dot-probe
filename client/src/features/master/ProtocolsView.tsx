@@ -18,6 +18,7 @@ import {
   Typography,
 } from '@mui/material';
 import type { GridColDef } from '@mui/x-data-grid';
+import { Link as RouterLink } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import CrudTable from '../../components/CrudTable/CrudTable';
 import MasterDetailLayout from '../../components/CrudTable/MasterDetailLayout';
@@ -42,7 +43,9 @@ import {
   EMPTY_PROTOCOL_BODY,
   PROTOCOL_MEDIA,
   cloneBody,
+  headPinnedBy,
   useProtocolCatalog,
+  useProtocolReferences,
   type Protocol,
   type ProtocolBody,
 } from './useProtocols';
@@ -89,6 +92,8 @@ export default function ProtocolsView() {
   // 출발 템플릿 목록 = 표준 템플릿(조직 무관).
   const templates = useProtocolCatalog(null);
   const systemTemplates = useMemo(() => templates.protocols.filter((p) => p.is_system), [templates.protocols]);
+  // 「참조 솔루션」 표(상세) — 라이브 먼저. 편집 다이얼로그의 버전 안내도 같은 목록을 읽는다.
+  const references = useProtocolReferences(selectedId);
 
   const formSchema = useMemo(
     () =>
@@ -123,6 +128,11 @@ export default function ProtocolsView() {
     [form],
   );
   const edit = useCrudEditDialog<Protocol, UpsertProtocol>(crud, resetForm);
+  // 저장 시 버전 안내(시안 C): 되돌릴 수 없는 갈림을 알리는 유일한 자리. 편집 대상이
+  // 선택 행이 아닐 수도 있어(표 행 연필) 그 행의 참조를 따로 읽는다.
+  const editingId = edit.dialog === 'edit' ? edit.editing?.id : undefined;
+  const editingRefs = useProtocolReferences(editingId);
+  const editingHead = crud.items.find((p) => p.id === editingId)?.version;
 
   /** 생성 다이얼로그에서 출발 템플릿을 고르면 본문·방향·매체를 그 템플릿에서 가져온다. */
   const pickTemplate = (templateId: string) => {
@@ -325,7 +335,10 @@ export default function ProtocolsView() {
                 },
                 {
                   label: t('protocols.detail.references'),
-                  value: t('protocols.detail.referencesCount', { count: selected.referenced_by_count }),
+                  value: t('protocols.detail.referencesSplit', {
+                    live: selected.referenced_by.live,
+                    draft: selected.referenced_by.draft,
+                  }),
                 },
               ]}
               extra={
@@ -352,9 +365,52 @@ export default function ProtocolsView() {
                 ) : null
               }
             >
-              <Stack spacing={0.5}>
-                <Typography variant="subtitle2">{t('protocols.form.body')}</Typography>
-                <ProtocolBodyEditor key={`${selected.id}@${selected.version}`} body={selected.body} />
+              <Stack spacing={1.5}>
+                {/* 참조 솔루션 — 라이브는 핀한 버전, 초안은 「예정」(승격 시 head 핀). */}
+                <Stack spacing={0.5} data-testid="protocol-references">
+                  <Typography variant="subtitle2">{t('protocols.detail.references')}</Typography>
+                  {!references.loading && references.references.length === 0 && (
+                    <Typography variant="caption" color="text.disabled">
+                      {t('protocols.detail.referencesNone')}
+                    </Typography>
+                  )}
+                  {references.references.map((ref) => (
+                    <Stack key={ref.solution_id} direction="row" spacing={1} alignItems="center">
+                      <Typography
+                        variant="body2"
+                        component={RouterLink}
+                        to={`/solutions/${ref.solution_id}`}
+                        sx={{ flex: 1, minWidth: 0, color: 'inherit', textDecoration: 'none' }}
+                        noWrap
+                      >
+                        {ref.solution_name}
+                      </Typography>
+                      <Chip
+                        size="small"
+                        variant="outlined"
+                        label={t(`solutions.lifecycle.${ref.lifecycle}`, { defaultValue: ref.lifecycle })}
+                        sx={{ height: 20, fontSize: 11 }}
+                      />
+                      <Chip
+                        size="small"
+                        variant="outlined"
+                        label={
+                          ref.version === null || ref.version === undefined
+                            ? t('protocols.detail.referencePending')
+                            : `v${ref.version}`
+                        }
+                        sx={{ height: 20, fontSize: 11, ...(ref.version == null ? { borderStyle: 'dashed' } : {}) }}
+                      />
+                      <Typography variant="caption" color="text.secondary" sx={{ width: 40, textAlign: 'right' }}>
+                        {t('protocols.detail.referencePlacements', { count: ref.placements })}
+                      </Typography>
+                    </Stack>
+                  ))}
+                </Stack>
+                <Stack spacing={0.5}>
+                  <Typography variant="subtitle2">{t('protocols.form.body')}</Typography>
+                  <ProtocolBodyEditor key={`${selected.id}@${selected.version}`} body={selected.body} />
+                </Stack>
               </Stack>
             </MasterDetailShell>
           ) : null
@@ -431,6 +487,18 @@ export default function ProtocolsView() {
         </Stack>
         <Typography variant="subtitle2">{t('protocols.form.body')}</Typography>
         <ProtocolBodyEditor body={body} onChange={setBody} />
+        {/* 버전 안내(시안 C) — 초안 아닌 솔루션이 head 를 핀하고 있으면 저장은 새 버전이다. */}
+        {editingId && editingHead !== undefined && !editingRefs.loading && (
+          <Typography variant="caption" color="text.secondary" data-testid="protocol-version-notice">
+            {headPinnedBy(editingRefs.references, editingHead) > 0
+              ? t('protocols.form.versionBump', {
+                  count: headPinnedBy(editingRefs.references, editingHead),
+                  version: editingHead,
+                  next: editingHead + 1,
+                })
+              : t('protocols.form.versionInPlace', { version: editingHead })}
+          </Typography>
+        )}
       </CrudEditFormDialog>
 
       <CrudConfirmDeleteDialog edit={edit} />

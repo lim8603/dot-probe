@@ -1549,6 +1549,7 @@
           "version",
           "body",
           "referenced_by_count",
+          "referenced_by",
           "created_at",
           "updated_at"
         ],
@@ -1594,6 +1595,10 @@
             "format": "uuid",
             "description": "Owner organization; `null` only for system templates."
           },
+          "referenced_by": {
+            "$ref": "#/components/schemas/ReferencedBy",
+            "description": "The same solutions split by lifecycle (migration 0044)."
+          },
           "referenced_by_count": {
             "type": "integer",
             "format": "int64",
@@ -1630,6 +1635,49 @@
             "items": {
               "$ref": "#/components/schemas/Stage"
             }
+          }
+        }
+      },
+      "ProtocolReference": {
+        "type": "object",
+        "description": "One solution that references a protocol — `GET /protocols/{id}/pins`.",
+        "required": [
+          "solution_id",
+          "solution_name",
+          "lifecycle",
+          "placements"
+        ],
+        "properties": {
+          "lifecycle": {
+            "type": "string",
+            "description": "`draft` | `live` | `retired`."
+          },
+          "organization_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "placements": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Equipment placements in the solution's overlay that talk this protocol."
+          },
+          "solution_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "solution_name": {
+            "type": "string"
+          },
+          "version": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "The pinned version; `null` for a draft, which pins the head at\npromotion. Whether an edit bumps the head is exactly \"some non-draft\nrow has `version == head`\"."
           }
         }
       },
@@ -1733,6 +1781,24 @@
           "entity": {
             "type": "string",
             "description": "Entity key the console maps to a localized label."
+          }
+        }
+      },
+      "ReferencedBy": {
+        "type": "object",
+        "description": "Who references a protocol: a **draft** does so from its overlay and pins at\npromotion; a **live or retired** solution holds a pin (retired keeps its\npins for rollback). What the detail card needs before an edit — a head\npinned by a non-draft solution moves to a new version.",
+        "required": [
+          "live",
+          "draft"
+        ],
+        "properties": {
+          "draft": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "live": {
+            "type": "integer",
+            "format": "int64"
           }
         }
       },
