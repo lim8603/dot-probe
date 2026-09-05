@@ -6,8 +6,9 @@ import { apiToken, rowByName, selectTool, waitForNodeHitTestable } from './helpe
  * 전제/헬퍼 = ./helpers.ts.
  *
  * 커버 흐름: 표준 템플릿 6행이 목록에 있고 읽기 전용(편집 버튼 없음) → 표준 템플릿을
- * 출발점으로 조직 규약 생성(단계 격자가 11단계로 채워진다) → 선택 시 상세 격자 →
- * 복제 → 조직 규약 삭제. 표준 템플릿은 삭제할 수 없다(버튼 자체가 없다).
+ * 출발점으로 조직 규약 생성(다이얼로그는 이름·조직·매체·접점까지 — 만들면 상세 카드가
+ * 열린다) → **상세 카드에서 단계 저작 + 저장 막대(버전 안내)** → 복제 → 조직 규약 삭제.
+ * 표준 템플릿은 삭제할 수 없다(버튼 자체가 없다).
  *
  * 성공 판정은 토스트 대신 다이얼로그 닫힘 + 행 등장/소멸로 한다.
  */
@@ -49,27 +50,39 @@ test('규약 마스터-디테일 — 표준 템플릿 읽기 전용 · 템플릿
   await expect(page.locator('[data-protocol-action="clone"]')).toBeVisible();
   await expect(page.locator('[data-protocol-action="delete"]')).toHaveCount(0);
 
-  // ── 템플릿에서 생성: 출발 템플릿을 고르면 격자가 채워진다 ───────────────
+  // ── 템플릿에서 생성: 다이얼로그에는 격자가 없다(회신 A) — 만들면 상세 카드가 열린다 ──
   await page.getByRole('button', { name: '추가' }).click();
   await expect(dialog.getByText('규약 추가')).toBeVisible();
+  await expect(dialog.getByText('만들면 상세 카드가 열립니다')).toBeVisible();
   await dialog.getByLabel('출발 템플릿').click();
   await page.getByRole('option', { name: '프로브 표준 이재 RF' }).click();
-  await expect(dialog.locator('[data-protocol-stage="10"]')).toBeVisible();
+  await expect(dialog.locator('[data-protocol-stage]')).toHaveCount(0);
   await dialog.getByLabel('이름').fill(created);
   await dialog.getByLabel('조직').click();
   await page.getByRole('option', { name: org }).click();
-  // 최빈 실패 단계(2 · 설비 준비)의 타임아웃을 현장값으로.
-  await dialog.locator('[data-protocol-stage="2"]').getByLabel('타임아웃(초)').fill('240');
   await dialog.getByRole('button', { name: '저장' }).click();
   await expect(dialog).toBeHidden();
 
+  // 상세 카드가 열렸다 — 목록 필터('프로브 표준')에 없는 행인데도. 격자는 편집 가능하고
+  // 템플릿의 11단계를 그대로 들고 있다.
+  const authoring = page.locator('[data-protocol-editor="editable"]');
+  await expect(authoring).toBeVisible();
+  await expect(authoring.locator('[data-protocol-stage="10"]')).toBeVisible();
+  await expect(page.getByText('라이브 0 · 초안 0')).toBeVisible();
+  // 최빈 실패 단계(2 · 설비 준비)의 타임아웃을 현장값으로 → 저장 막대 + 버전 안내(제자리).
+  await authoring.locator('[data-protocol-stage="2"]').getByLabel('타임아웃(초)').fill('240');
+  const inlineNotice = page.getByTestId('protocol-inline-notice');
+  await expect(inlineNotice).toContainText('핀한 라이브 솔루션이 없어 v1 제자리에서 수정됩니다');
+  await page.getByTestId('protocol-inline-save').click();
+  await expect(inlineNotice).toHaveCount(0);
+
   await page.getByPlaceholder('이름으로 검색…').fill(created);
   await expect(rowByName(page, created)).toBeVisible();
-  await page.getByRole('gridcell', { name: created, exact: true }).click();
-  await expect(page.locator('[data-protocol-editor="readonly"] [data-protocol-stage="2"]')).toContainText('240s');
-  // 참조가 없는 조직 규약 — 상세는 「라이브 0 · 초안 0」, 편집 다이얼로그의 버전 안내는
-  // 「제자리 수정」이다(라이브 핀이 있어야 저장이 새 버전을 만든다).
-  await expect(page.getByText('라이브 0 · 초안 0')).toBeVisible();
+  await expect(rowByName(page, created)).toContainText('v1');
+  // 방금 만든 행은 이미 선택돼 있다(같은 행을 또 누르면 토글로 닫힌다) — 목록에 나타나면
+  // 목록 행(서버 최신)이 카드를 채우므로 저장된 240 이 격자에 보인다.
+  await expect(page.locator('[data-protocol-editor="editable"] [data-protocol-stage="2"]').getByLabel('타임아웃(초)')).toHaveValue('240');
+  // 참조가 없는 조직 규약 — 편집 다이얼로그(이름·조직)의 버전 안내도 「제자리 수정」이다.
   await expect(page.getByTestId('protocol-references')).toContainText('참조하는 솔루션이 없습니다');
   await rowByName(page, created).getByRole('button', { name: '편집' }).click();
   await expect(dialog.getByTestId('protocol-version-notice')).toHaveText('핀한 라이브 솔루션이 없어 v1 제자리에서 수정됩니다');
@@ -199,9 +212,12 @@ test('편집기 설비 카드 규약 참조 → 저장 → 서버 반영 → 솔
   const mine = refs.find((r) => r.solution_id === solutionId);
   expect(mine).toMatchObject({ lifecycle: 'draft', version: null, placements: 1 });
 
-  // 솔루션 상세(구성 탭): 초안은 "승격 시 핀할 규약"으로 참조를 보여 준다.
+  // 솔루션 상세(구성 탭): 초안은 점선 「예정」 칩 + 「승격 시 head 버전으로 핀합니다」(회신 B).
   await page.goto(`/solutions/${solutionId}`);
-  await expect(page.locator('[data-protocol-pins="draft"]')).toContainText('프로브 표준 이재 RF');
+  const draftPins = page.locator('[data-protocol-pins="draft"]');
+  await expect(draftPins).toContainText('프로브 표준 이재 RF');
+  await expect(draftPins).toContainText('예정');
+  await expect(draftPins).toContainText('승격 시 head 버전으로 핀합니다');
 
   // 규약 상세 「참조 솔루션」: 이 초안이 「예정」(점선) 으로 선다.
   await page.goto('/master/protocols');

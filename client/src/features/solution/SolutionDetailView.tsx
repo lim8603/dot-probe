@@ -715,25 +715,48 @@ function CompositionTab({
     },
     {
       label: t('detail.manifest.protocolPins'),
+      // 시안 B: 초안의 칩은 라이브와 같은 자리·크기로 서되 **점선 테두리 + 「예정」** 을
+      // 달고 행 끝에 「승격 시 head 버전으로 핀합니다」 — 미리보기이지 핀이 아니다.
+      // 색으로 가르지 않는다(WCAG). 라이브·은퇴는 실선 `이름@v{n}`.
       content:
         solution.lifecycle === 'draft' ? (
-          <Typography variant="body2" color={overlayProtocolRefs.length ? undefined : 'text.disabled'} data-protocol-pins="draft">
-            {overlayProtocolRefs.length
-              ? t('detail.manifest.protocolPinsDraft', {
-                  count: overlayProtocolRefs.length,
-                  names: overlayProtocolRefs.map(protocolName).join(', '),
-                })
-              : t('detail.manifest.protocolPinsDraftNone')}
-          </Typography>
+          <Stack direction="row" spacing={0.75} alignItems="center" flexWrap="wrap" useFlexGap data-protocol-pins="draft">
+            {overlayProtocolRefs.length === 0 && (
+              <Typography variant="body2" color="text.disabled">
+                {t('detail.manifest.protocolPinsDraftNone')}
+              </Typography>
+            )}
+            {overlayProtocolRefs.map((id) => (
+              <Chip
+                key={id}
+                size="small"
+                variant="outlined"
+                sx={{ borderStyle: 'dashed', color: 'text.secondary' }}
+                label={
+                  <>
+                    <Box component="span" sx={{ fontSize: 11, fontWeight: 700, mr: 0.5 }}>
+                      {t('detail.manifest.protocolPinsPlanned')}
+                    </Box>
+                    {protocolName(id)}
+                  </>
+                }
+              />
+            ))}
+            {overlayProtocolRefs.length > 0 && (
+              <Typography variant="caption" color="text.secondary" fontWeight={600}>
+                {t('detail.manifest.protocolPinsDraftNote')}
+              </Typography>
+            )}
+          </Stack>
         ) : (
-          <Stack direction="row" spacing={0.5} flexWrap="wrap" useFlexGap data-protocol-pins="pinned">
+          <Stack direction="row" spacing={0.75} alignItems="center" flexWrap="wrap" useFlexGap data-protocol-pins="pinned">
             {protocolPins.length === 0 && (
               <Typography variant="body2" color="text.disabled">
                 {t('detail.manifest.noProtocolPins')}
               </Typography>
             )}
             {protocolPins.map((pin) => (
-              <Chip key={`${pin.protocol_id}@${pin.version}`} size="small" label={`${protocolName(pin.protocol_id)} @v${pin.version}`} />
+              <Chip key={`${pin.protocol_id}@${pin.version}`} size="small" variant="outlined" label={`${protocolName(pin.protocol_id)}@v${pin.version}`} />
             ))}
           </Stack>
         ),

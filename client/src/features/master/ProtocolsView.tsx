@@ -3,6 +3,7 @@ import { Controller, useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { z } from 'zod';
 import {
+  Alert,
   Box,
   Button,
   Chip,
@@ -34,7 +35,7 @@ import { useMasterDetailSelection } from '../../hooks/useMasterDetailSelection';
 import { usePermission } from '../auth/usePermission';
 import { useAppDispatch } from '../../app/hooks';
 import { apiClient } from '../../api/client';
-import { type components } from '../../api/types';
+import { ApiError, type components } from '../../api/types';
 import { notificationEnqueued } from '../ui/uiSlice';
 import { OrganizationFilter, OrganizationSelect } from './OrganizationField';
 import { useOrganizationFilter } from './useOrganizationFilter';
@@ -48,6 +49,7 @@ import {
   useProtocolReferences,
   type Protocol,
   type ProtocolBody,
+  type ProtocolReference,
 } from './useProtocols';
 
 type UpsertProtocol = components['schemas']['UpsertProtocol'];
@@ -74,18 +76,28 @@ const EMPTY_FORM: FormValues = {
  * 규약 기준정보 뷰 (ADR-063 · 시안 `ProtocolMasterDetail`).
  *
  * 좌 = 이름 · 표준 템플릿 배지 · 매체 · 참조 · 버전, 필터 = 이름 · 조직 · 매체.
- * 우 = 헤더(이름 + 매체 + 배지 + 버전) → 속성 격자 → **단계 시퀀스 격자**.
+ * 우 = 헤더(이름 + 매체 + 배지 + 버전) → 속성 격자 → 참조 솔루션 → **단계 시퀀스 격자**.
  * 표준 템플릿은 읽기 전용 + 「복제」만; 조직 규약은 편집 · 복제 · 삭제(참조 중이면
- * 서버 409). 초안 아닌 솔루션이 핀한 규약을 고치면 서버가 새 버전을 만든다 —
- * 화면은 그 버전을 보여 줄 뿐 계보 규칙을 따로 들지 않는다.
+ * 서버 409).
+ *
+ * **단계 저작은 상세 카드가 정본이다**(디자인 회신 A). 「+ 추가」는 출발 템플릿 ·
+ * 이름 · 조직 · 매체 · 접점까지만 받고 만든 뒤 상세 카드를 연다 — 격자는 11단계 ×
+ * 8신호라 다이얼로그에 들어가지 않고, 저작은 여러 번 돌아오는 일이다. 카드의 격자를
+ * 고치면 저장 막대가 서고, 그 자리에 버전 안내(C)가 붙는다: 초안 아닌 솔루션이 head 를
+ * 핀하고 있으면 저장이 새 버전을 만든다(서버 규칙 — 화면은 알릴 뿐이다).
  */
 export default function ProtocolsView() {
   const { t } = useTranslation('solution');
+  const { t: tc } = useTranslation('common');
   const dispatch = useAppDispatch();
   const canWrite = usePermission('solution:write');
   const crud = useCrudResource<Protocol, UpsertProtocol>('protocols');
   const grid = useCrudGridModels(crud);
-  const { selected, selectedId, toggle: toggleSelected } = useMasterDetailSelection(crud.items);
+  const { selected: listSelected, selectedId, toggle: toggleSelected } = useMasterDetailSelection(crud.items);
+  // 「만들면 상세 카드가 열립니다」 — 방금 만든 행은 현재 필터·페이지에 없어도 카드를
+  // 연다. 목록에 나타나면 목록 행(최신)이 이긴다.
+  const [created, setCreated] = useState<Protocol | null>(null);
+  const selected = listSelected ?? (created && selectedId === created.id ? created : null);
   const organizations = useOrganizations();
   const orgLabel = useOrganizationLabel(organizations.byId);
   const orgFilter = useOrganizationFilter(crud);
@@ -133,6 +145,59 @@ export default function ProtocolsView() {
   const editingId = edit.dialog === 'edit' ? edit.editing?.id : undefined;
   const editingRefs = useProtocolReferences(editingId);
   const editingHead = crud.items.find((p) => p.id === editingId)?.version;
+  const versionNotice = (refs: ProtocolReference[], head: number) => {
+    const count = headPinnedBy(refs, head);
+    return count > 0
+      ? t('protocols.form.versionBump', { count, version: head, next: head + 1 })
+      : t('protocols.form.versionInPlace', { version: head });
+  };
+
+  // ── 상세 카드 인라인 저작(회신 A) — 격자 편집은 로컬 초안, 「저장」이 PUT ──
+  // 초안은 (id, version) 에 묶인다: 다른 행을 고르거나 서버가 버전을 올리면 저절로 버려진다.
+  const [draft, setDraft] = useState<{ id: string; version: number; body: ProtocolBody } | null>(null);
+  const [inlineSaving, setInlineSaving] = useState(false);
+  const canAuthor = canWrite && !!selected && !selected.is_system;
+  const inlineDirty = !!selected && draft?.id === selected.id && draft.version === selected.version;
+  const inlineBody = inlineDirty && draft ? draft.body : selected?.body;
+  const saveInline = async () => {
+    if (!selected || !inlineDirty || !draft || !selected.organization_id) return;
+    setInlineSaving(true);
+    try {
+      // 낙관적 잠금: 카드가 보여 준 행과 서버 행이 같을 때만 그 ETag 로 쓴다 — 그 사이
+      // 남이 고쳤으면 초안을 버리고 최신을 다시 읽는다(다이얼로그의 412 처리와 같은 뜻).
+      const { data, etag } = await crud.getForEdit(selected.id);
+      if (data.updated_at !== selected.updated_at) {
+        dispatch(notificationEnqueued(tc('crud.conflictTitle'), 'warning'));
+        setDraft(null);
+        crud.refresh();
+        return;
+      }
+      const row = await crud.update(
+        selected.id,
+        {
+          name: selected.name,
+          organization_id: selected.organization_id,
+          medium: selected.medium,
+          template: selected.template,
+          direction: selected.direction ?? null,
+          active_low: selected.active_low,
+          body: draft.body,
+        },
+        etag,
+      );
+      setDraft(null);
+      if (created?.id === row.id) setCreated(row);
+    } catch (error) {
+      if (error instanceof ApiError && error.status === 412) {
+        dispatch(notificationEnqueued(tc('crud.conflictTitle'), 'warning'));
+        setDraft(null);
+        crud.refresh();
+      }
+      // 그 외 실패 토스트는 useCrudResource 가 처리 — 초안은 유지한다.
+    } finally {
+      setInlineSaving(false);
+    }
+  };
 
   /** 생성 다이얼로그에서 출발 템플릿을 고르면 본문·방향·매체를 그 템플릿에서 가져온다. */
   const pickTemplate = (templateId: string) => {
@@ -159,6 +224,19 @@ export default function ProtocolsView() {
       active_low: values.active_low,
       body,
     };
+    if (edit.dialog === 'create') {
+      // 「만들면 상세 카드가 열립니다」 — 본문 저작은 카드에서.
+      try {
+        const row = await crud.create(payload);
+        edit.closeDialog();
+        setDraft(null);
+        setCreated(row);
+        if (selectedId !== row.id) toggleSelected(row.id);
+      } catch {
+        // 실패 토스트는 useCrudResource 가 처리 — 다이얼로그는 유지한다.
+      }
+      return;
+    }
     await edit.submit(payload);
   });
 
@@ -409,7 +487,43 @@ export default function ProtocolsView() {
                 </Stack>
                 <Stack spacing={0.5}>
                   <Typography variant="subtitle2">{t('protocols.form.body')}</Typography>
-                  <ProtocolBodyEditor key={`${selected.id}@${selected.version}`} body={selected.body} />
+                  {inlineDirty && (
+                    <Alert
+                      severity="warning"
+                      data-testid="protocol-inline-notice"
+                      sx={{ alignItems: 'center', py: 0 }}
+                      action={
+                        <Stack direction="row" spacing={0.5}>
+                          <Button size="small" color="inherit" sx={{ textTransform: 'none' }} disabled={inlineSaving} onClick={() => setDraft(null)}>
+                            {t('protocols.detail.revert')}
+                          </Button>
+                          <Button
+                            size="small"
+                            variant="contained"
+                            color="warning"
+                            sx={{ textTransform: 'none' }}
+                            data-testid="protocol-inline-save"
+                            disabled={inlineSaving}
+                            onClick={() => void saveInline()}
+                          >
+                            {t('protocols.detail.save')}
+                          </Button>
+                        </Stack>
+                      }
+                    >
+                      {versionNotice(references.references, selected.version)}
+                    </Alert>
+                  )}
+                  <ProtocolBodyEditor
+                    key={`${selected.id}@${selected.version}`}
+                    body={inlineBody ?? selected.body}
+                    onChange={canAuthor ? (next) => setDraft({ id: selected.id, version: selected.version, body: next }) : undefined}
+                  />
+                  {canAuthor && !inlineDirty && (
+                    <Typography variant="caption" color="text.disabled">
+                      {t('protocols.detail.authorHint')}
+                    </Typography>
+                  )}
                 </Stack>
               </Stack>
             </MasterDetailShell>
@@ -423,6 +537,11 @@ export default function ProtocolsView() {
         editTitle={t('protocols.form.editTitle')}
         onSubmit={(e) => void onSubmit(e)}
       >
+        {edit.dialog === 'create' && (
+          <Typography variant="body2" color="text.secondary">
+            {t('protocols.form.createSubtitle')}
+          </Typography>
+        )}
         {edit.dialog === 'create' && (
           <Controller
             name="template_id"
@@ -485,18 +604,15 @@ export default function ProtocolsView() {
             )}
           />
         </Stack>
-        <Typography variant="subtitle2">{t('protocols.form.body')}</Typography>
-        <ProtocolBodyEditor body={body} onChange={setBody} />
-        {/* 버전 안내(시안 C) — 초안 아닌 솔루션이 head 를 핀하고 있으면 저장은 새 버전이다. */}
+        {edit.dialog === 'create' && (
+          <Typography variant="caption" color="text.disabled">
+            {t('protocols.form.createFootnote')}
+          </Typography>
+        )}
+        {/* 버전 안내(시안 C) — 이름·조직 편집도 PUT 이라 같은 갈림이다. */}
         {editingId && editingHead !== undefined && !editingRefs.loading && (
           <Typography variant="caption" color="text.secondary" data-testid="protocol-version-notice">
-            {headPinnedBy(editingRefs.references, editingHead) > 0
-              ? t('protocols.form.versionBump', {
-                  count: headPinnedBy(editingRefs.references, editingHead),
-                  version: editingHead,
-                  next: editingHead + 1,
-                })
-              : t('protocols.form.versionInPlace', { version: editingHead })}
+            {versionNotice(editingRefs.references, editingHead)}
           </Typography>
         )}
       </CrudEditFormDialog>
