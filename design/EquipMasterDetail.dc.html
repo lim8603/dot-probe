@@ -14,6 +14,12 @@
   <div style="{{ pageHdr }}">
     <div style="{{ hdrLeft }}">
       <span style="{{ pageTitle }}">설비</span>
+      <span style="{{ guideWrap }}">
+        <button style="{{ guideBtn }}" style-hover="{{ guideBtnHover }}" onClick="{{ toggleGuide }}" title="페이지 안내">{{ guideIconEl }}</button>
+        <sc-if value="{{ guideUnread }}" hint-placeholder-val="{{ false }}">
+          <span style="{{ guideDot }}"></span>
+        </sc-if>
+      </span>
     </div>
   </div>
 
@@ -21,7 +27,7 @@
 
     <div style="{{ colTypes }}">
       <div style="{{ colHead }}">
-        <span style="{{ colTitle }}">설비 유형 목록</span>
+        <span style="{{ colTitle }}">설비 타입 목록</span>
         <span style="{{ countBadge }}">{{ typeCount }}</span>
         <button style="{{ addTypeBtn }}" onClick="{{ openAddType }}"><span style="{{ plusGlyph }}">+</span> 추가</button>
       </div>
@@ -62,9 +68,6 @@
           <button style="{{ typePagerPrev }}" onClick="{{ prevTypePage }}">‹</button>
           <button style="{{ typePagerNext }}" onClick="{{ nextTypePage }}">›</button>
         </div>
-      </div>
-      <div style="{{ colFoot }}">
-        <span style="{{ footNote }}">범용 타입은 삭제할 수 없습니다 — 벤더가 확정되면 개체에서 타입만 교체합니다</span>
       </div>
     </div>
 
@@ -146,6 +149,7 @@
             <div style="{{ detActions }}">
               <button style="{{ swapBtn }}" onClick="{{ openSwap }}">타입 교체</button>
               <button style="{{ editBtn }}">편집</button>
+              <button style="{{ swManageBtn }}" onClick="{{ onSw }}" title="{{ swManageTitle }}">{{ swManageIcon }}</button>
             </div>
           </div>
           <div style="{{ detGrid }}">
@@ -155,10 +159,6 @@
                 <div style="{{ sa._valStyle }}">{{ sa.v }}</div>
               </div>
             </sc-for>
-          </div>
-          <div style="{{ detFootRow }}">
-            <span style="{{ detFootNote }}">{{ swNote }}</span>
-            <span style="{{ swLink }}" onClick="{{ onSw }}">소프트웨어에서 관리</span>
           </div>
         </sc-if>
         <sc-if value="{{ noSel }}" hint-placeholder-val="{{ false }}">
@@ -196,15 +196,48 @@
           </div>
           <div style="{{ fieldCol }}">
             <label style="{{ fieldLabel }}">제조사 <span style="{{ reqStar }}">*</span></label>
-            <input style="{{ fieldInput }}" placeholder="예: 파워차지" value="{{ newTypeMaker }}" onChange="{{ onNewTypeMaker }}"></input>
+            <dc-import name="OrgCombo" value="{{ newTypeMaker }}" options="{{ orgAllList }}" all-label="제조사 검색" width="100%" dark="{{ dark }}" on-select="{{ onNewTypeMakerSelect }}" hint-size="100%,34px"></dc-import>
           </div>
           <div style="{{ fieldCol }}">
-            <label style="{{ fieldLabel }}">전원</label>
-            <input style="{{ fieldInput }}" placeholder="예: 230V AC 입력 · 3kW 출력" value="{{ newTypePower }}" onChange="{{ onNewTypePower }}"></input>
-          </div>
-          <div style="{{ fieldCol }}">
-            <label style="{{ fieldLabel }}">인터페이스 규격</label>
-            <input style="{{ fieldInput }}" placeholder="예: 이더넷" value="{{ newTypeIface }}" onChange="{{ onNewTypeIface }}"></input>
+            <label style="{{ fieldLabel }}">포트 배열</label>
+            <div style="{{ dimRow }}">
+              <div style="{{ dimCol }}">
+                <div style="{{ unitWrap }}">
+                  <span style="{{ axisTag }}">행</span>
+                  <input style="{{ dimInput }}" value="{{ portRows }}" onChange="{{ onPortRows }}"></input>
+                  <span style="{{ unitTag }}">행</span>
+                </div>
+              </div>
+              <div style="{{ dimCol }}">
+                <div style="{{ unitWrap }}">
+                  <span style="{{ axisTag }}">열</span>
+                  <input style="{{ dimInput }}" value="{{ portCols }}" onChange="{{ onPortCols }}"></input>
+                  <span style="{{ unitTag }}">열</span>
+                </div>
+              </div>
+              <div style="{{ dimCol }}">
+                <div style="{{ unitWrap }}">
+                  <span style="{{ axisTag }}">단</span>
+                  <input style="{{ dimInput }}" value="{{ portLevels }}" onChange="{{ onPortLevels }}"></input>
+                  <span style="{{ unitTag }}">단</span>
+                </div>
+              </div>
+            </div>
+            <div style="{{ previewBox }}">
+              <span style="{{ previewLabel }}">{{ portCountLabel }}</span>
+              <div style="{{ cellLevelRow }}">
+                <sc-for list="{{ portGrid }}" as="lv" hint-placeholder-count="1">
+                  <div style="{{ cellLevelBox }}">
+                    <div style="{{ cellLevelLabel }}">{{ lv.label }}</div>
+                    <div style="{{ lv._gridStyle }}">
+                      <sc-for list="{{ lv.cells }}" as="cl" hint-placeholder-count="2">
+                        <span style="{{ cellChip }}">{{ cl }}</span>
+                      </sc-for>
+                    </div>
+                  </div>
+                </sc-for>
+              </div>
+            </div>
           </div>
           <div style="{{ fieldCol }}">
             <label style="{{ fieldLabel }}">치수</label>
@@ -276,9 +309,30 @@
           <div style="{{ dlgSub }}">타입 아래에 개체를 등록합니다. 도면에 놓는 것은 레이아웃 편집기에서 합니다.</div>
         </div>
         <div style="{{ dlgBody }}">
-          <div style="{{ fieldCol }}">
-            <label style="{{ fieldLabel }}">자산번호 <span style="{{ reqStar }}">*</span></label>
-            <input style="{{ fieldInput }}" value="{{ newAsset }}" onChange="{{ onNewAsset }}" placeholder="예: EQ-2031"></input>
+          <div style="{{ dimRow }}">
+            <div style="{{ dimCol }}">
+              <label style="{{ fieldLabel }}">자산번호 접두어 <span style="{{ reqStar }}">*</span></label>
+              <input style="{{ fieldInput }}" value="{{ newAsset }}" onChange="{{ onNewAsset }}" placeholder="EQ-"></input>
+            </div>
+            <div style="{{ dimColNum }}">
+              <label style="{{ fieldLabel }}">시작 번호</label>
+              <input style="{{ fieldInputNum }}" value="{{ newStartNo }}" onChange="{{ onNewStartNo }}"></input>
+            </div>
+            <div style="{{ dimColNum }}">
+              <label style="{{ fieldLabel }}">수량</label>
+              <div style="{{ unitWrap }}">
+                <input style="{{ fieldInputNumL }}" value="{{ newQty }}" onChange="{{ onNewQty }}"></input>
+                <span style="{{ unitTag }}">대</span>
+              </div>
+            </div>
+          </div>
+          <div style="{{ previewBox }}">
+            <span style="{{ previewLabel }}">생성될 자산번호</span>
+            <div style="{{ cellLevelRow }}">
+              <sc-for list="{{ assetPreview }}" as="ap" hint-placeholder-count="4">
+                <span style="{{ cellChip }}">{{ ap.label }}</span>
+              </sc-for>
+            </div>
           </div>
           <div style="{{ fieldCol }}">
             <label style="{{ fieldLabel }}">타입</label>
@@ -290,7 +344,6 @@
               </select>
               <span style="{{ selectChevron }}">{{ chevronIconEl }}</span>
             </div>
-            <div style="{{ fieldHelp }}">어떤 설비인지 아직 모르면 범용 타입 아래에 등록하고, 벤더가 확정되면 타입만 교체합니다.</div>
           </div>
           <div style="{{ fieldCol }}">
             <label style="{{ fieldLabel }}">소유 조직</label>
@@ -312,26 +365,44 @@
       </div>
     </div>
   </sc-if>
+
+  <sc-if value="{{ showGuide }}" hint-placeholder-val="{{ false }}">
+    <div style="{{ guideScrim }}" onClick="{{ closeGuide }}"></div>
+    <div style="{{ guideDrawer }}">
+      <div style="{{ guideHead }}">
+        <span style="{{ guideHeadTitle }}">페이지 안내</span>
+        <button style="{{ guideCloseBtn }}" onClick="{{ closeGuide }}">✕</button>
+      </div>
+      <div style="{{ guideBody }}">
+        <sc-for list="{{ guideSections }}" as="g" hint-placeholder-count="3">
+          <div style="{{ guideSec }}">
+            <div style="{{ guideSecTitle }}">{{ g.title }}</div>
+            <div style="{{ guideSecBody }}">{{ g.body }}</div>
+          </div>
+        </sc-for>
+      </div>
+    </div>
+  </sc-if>
 </div>
 </x-dc>
-<script type="text/x-dc" data-dc-script data-props="{&quot;$preview&quot;:{&quot;width&quot;:1440,&quot;height&quot;:840},&quot;dark&quot;:{&quot;editor&quot;:&quot;boolean&quot;,&quot;default&quot;:false,&quot;tsType&quot;:&quot;boolean&quot;,&quot;section&quot;:&quot;표시&quot;},&quot;dense&quot;:{&quot;editor&quot;:&quot;boolean&quot;,&quot;default&quot;:false,&quot;tsType&quot;:&quot;boolean&quot;,&quot;section&quot;:&quot;표시&quot;},&quot;unplacedOnly&quot;:{&quot;editor&quot;:&quot;boolean&quot;,&quot;default&quot;:false,&quot;tsType&quot;:&quot;boolean&quot;,&quot;section&quot;:&quot;검수&quot;},&quot;preselect&quot;:{&quot;editor&quot;:&quot;boolean&quot;,&quot;default&quot;:true,&quot;tsType&quot;:&quot;boolean&quot;,&quot;section&quot;:&quot;검수&quot;}}">
+<script type="text/x-dc" data-dc-script data-props="{&quot;$preview&quot;:{&quot;width&quot;:1440,&quot;height&quot;:840},&quot;dark&quot;:{&quot;editor&quot;:&quot;boolean&quot;,&quot;default&quot;:false,&quot;tsType&quot;:&quot;boolean&quot;,&quot;section&quot;:&quot;표시&quot;},&quot;dense&quot;:{&quot;editor&quot;:&quot;boolean&quot;,&quot;default&quot;:false,&quot;tsType&quot;:&quot;boolean&quot;,&quot;section&quot;:&quot;표시&quot;},&quot;guide&quot;:{&quot;editor&quot;:&quot;boolean&quot;,&quot;default&quot;:false,&quot;tsType&quot;:&quot;boolean&quot;,&quot;section&quot;:&quot;검수&quot;},&quot;unplacedOnly&quot;:{&quot;editor&quot;:&quot;boolean&quot;,&quot;default&quot;:false,&quot;tsType&quot;:&quot;boolean&quot;,&quot;section&quot;:&quot;검수&quot;},&quot;preselect&quot;:{&quot;editor&quot;:&quot;boolean&quot;,&quot;default&quot;:true,&quot;tsType&quot;:&quot;boolean&quot;,&quot;section&quot;:&quot;검수&quot;}}">
 class Component extends DCLogic {
   constructor(props) {
     super(props);
     // 세 층 = 타입(레퍼런스) · 개체(인스턴스) · 배치(오버레이). 이 화면은 앞의 둘만 든다(ADR-062).
     this.TYPES = [
-      { id: "t_chg", name: "범용 충전기", generic: true, maker: null, kind: "충전기", power: "230V AC 입력", iface: "이더넷", dim: "W250 x D250 x H400mm" },
-      { id: "t_cv", name: "범용 컨베이어", generic: true, maker: null, kind: "컨베이어", power: "380V AC 3상", iface: "RS-485", dim: "L3000 x W600mm" },
-      { id: "t_door", name: "범용 도어", generic: true, maker: null, kind: "도어", power: "230V AC", iface: "RS-485", dim: "W1200 x H2100mm" },
-      { id: "t_sh", name: "범용 셔터", generic: true, maker: null, kind: "셔터", power: "230V AC", iface: "RS-485", dim: "W2400 x H2800mm" },
-      { id: "t_ex", name: "범용 교환소", generic: true, maker: null, kind: "교환소", power: "48V DC", iface: "이더넷", dim: "W900 x D700mm" },
-      { id: "t_el", name: "범용 엘리베이터", generic: true, maker: null, kind: "엘리베이터", power: "380V AC 3상", iface: "이더넷", dim: "W1600 x D1600mm" },
-      { id: "t_ws", name: "범용 워크스테이션", generic: true, maker: null, kind: "워크스테이션", power: "230V AC", iface: "Wi-Fi 6", dim: "W1200 x D800mm" },
-      { id: "t_pc2k", name: "파워차지 PC-2K", maker: "파워차지", kind: "충전기", power: "230V AC 입력 · 2kW 출력", iface: "Wi-Fi 6", dim: "W250 x D250 x H400mm" },
-      { id: "t_pc1k", name: "파워차지 PC-1K", maker: "파워차지", kind: "충전기", power: "230V AC 입력 · 1kW 출력", iface: "이더넷", dim: "W220 x D220 x H350mm" },
-      { id: "t_cv600", name: "프로브 CV600", maker: "프로브 시스템즈", kind: "컨베이어", power: "380V AC 3상", iface: "RS-485", dim: "L3000 x W600mm" },
-      { id: "t_d200", name: "프로브 도크 D200", maker: "프로브 시스템즈", kind: "도크", power: "48V DC · 500W", iface: "RS-485", dim: "W300 x D200 x H120mm" },
-      { id: "t_stk6", name: "STK 크레인 S6", maker: "비로보틱스", kind: "스토커", power: "380V AC 3상", iface: "이더넷", dim: "H6200mm · 6단" },
+      { id: "t_chg", name: "범용 충전기", generic: true, maker: null, kind: "충전기", ports: [1, 1, 1], dim: "W250 x D250 x H400mm" },
+      { id: "t_cv", name: "범용 컨베이어", generic: true, maker: null, kind: "컨베이어", ports: [1, 2, 1], dim: "L3000 x W600mm" },
+      { id: "t_door", name: "범용 도어", generic: true, maker: null, kind: "도어", ports: [1, 1, 1], dim: "W1200 x H2100mm" },
+      { id: "t_sh", name: "범용 셔터", generic: true, maker: null, kind: "셔터", ports: [1, 1, 1], dim: "W2400 x H2800mm" },
+      { id: "t_ex", name: "범용 교환소", generic: true, maker: null, kind: "교환소", ports: [2, 2, 1], dim: "W900 x D700mm" },
+      { id: "t_el", name: "범용 엘리베이터", generic: true, maker: null, kind: "엘리베이터", ports: [1, 1, 3], dim: "W1600 x D1600mm" },
+      { id: "t_ws", name: "범용 워크스테이션", generic: true, maker: null, kind: "워크스테이션", ports: [1, 2, 1], dim: "W1200 x D800mm" },
+      { id: "t_pc2k", name: "파워차지 PC-2K", maker: "파워차지", kind: "충전기", ports: [1, 1, 1], dim: "W250 x D250 x H400mm" },
+      { id: "t_pc1k", name: "파워차지 PC-1K", maker: "파워차지", kind: "충전기", ports: [1, 1, 1], dim: "W220 x D220 x H350mm" },
+      { id: "t_cv600", name: "프로브 CV600", maker: "프로브 시스템즈", kind: "컨베이어", ports: [1, 2, 1], dim: "L3000 x W600mm" },
+      { id: "t_d200", name: "프로브 도크 D200", maker: "프로브 시스템즈", kind: "도크", ports: [1, 1, 1], dim: "W300 x D200 x H120mm" },
+      { id: "t_stk6", name: "STK 크레인 S6", maker: "비로보틱스", kind: "스토커", ports: [1, 4, 6], dim: "H6200mm · 6단" },
     ];
     // [자산번호, 타입, 소유 조직, 배치(솔루션 · 맵) | null, 설치 SW]
     const raw = [
@@ -361,14 +432,25 @@ class Component extends DCLogic {
       selType: "all", selInst: props.preselect === false ? null : "i0",
       typeQuery: "", place: props.unplacedOnly ? "unplaced" : "all",
       swapOpen: false, swapPick: null, addOpen: false,
-      newAsset: "", newType: "t_chg", newOrg: "",
+      newAsset: "EQ-", newType: "t_chg", newOrg: "",
       typeOverrides: {},
+      guide: props.guide === true,
+      newStartNo: "2031", newQty: "1",
+      portRows: "1", portCols: "2", portLevels: "1",
     };
   }
 
   instName(typeId, asset) {
     const short = { t_d200: "도크", t_pc2k: "충전기", t_pc1k: "충전기", t_cv: "컨베이어", t_cv600: "컨베이어", t_stk6: "STK", t_sh: "셔터", t_door: "도어", t_el: "엘리베이터", t_ws: "워크스테이션", t_ex: "교환소", t_chg: "충전기" };
     return (short[typeId] || "설비") + " " + asset.replace("EQ-", "");
+  }
+
+  // 포트 배열 요약 — 「2포트 · 1×2」(ADR-066 · 로봇 「적재 자리」와 같은 조각)
+  portSummary(ty) {
+    if (!ty || !ty.ports) return null;
+    const p = ty.ports;
+    const n = p[0] * p[1] * p[2];
+    return n + "포트 · " + p[0] + "×" + p[1] + (p[2] > 1 ? " · " + p[2] + "단" : "");
   }
 
   palette() {
@@ -441,6 +523,19 @@ class Component extends DCLogic {
 
     const realTypes = selType ? this.TYPES.filter(ty => !ty.generic && ty.kind === selType.kind) : [];
 
+    // 셀 배열(ADR-066) 미리보기 — 격자 썸네일(판단 D)
+    const pR = Math.max(1, Math.min(8, parseInt(s.portRows || "1", 10) || 1));
+    const pC = Math.max(1, Math.min(8, parseInt(s.portCols || "1", 10) || 1));
+    const pL = Math.max(1, Math.min(6, parseInt(s.portLevels || "1", 10) || 1));
+    const portGrid = Array.from({ length: pL }).map((_, lv) => ({
+      label: (lv + 1) + "단",
+      cells: Array.from({ length: pR * pC }).map((__, i) =>
+        String.fromCharCode(65 + Math.floor(i / pC)) + ((i % pC) + 1)),
+      _gridStyle: "display:grid; grid-template-columns:repeat(" + pC + ", minmax(26px, 1fr)); gap:3px;",
+    }));
+    const addQty = Math.max(1, parseInt(s.newQty || "1", 10) || 1);
+    const addStart = Math.max(1, parseInt(s.newStartNo || "1", 10) || 1);
+
     return {
       cWrap: "position:relative; display:flex; flex-direction:column; height:100%; min-height:640px; background:" + t.paper + "; border:1px solid " + t.border + "; border-radius:10px; overflow:hidden; font-family:Pretendard, Roboto, 'Helvetica Neue', Arial, sans-serif; color:" + t.text + ";",
       pageHdr: "display:flex; align-items:center; justify-content:space-between; gap:16px; padding:16px 20px; border-bottom:1px solid " + t.border + "; flex:none;",
@@ -475,11 +570,60 @@ class Component extends DCLogic {
       newTypeKind: s.newTypeKind || "충전기",
       onNewTypeKind: (e) => this.setState({ newTypeKind: e.target.value }),
       newTypeMaker: s.newTypeMaker || "",
-      onNewTypeMaker: (e) => this.setState({ newTypeMaker: e.target.value }),
-      newTypePower: s.newTypePower || "",
-      onNewTypePower: (e) => this.setState({ newTypePower: e.target.value }),
-      newTypeIface: s.newTypeIface || "",
-      onNewTypeIface: (e) => this.setState({ newTypeIface: e.target.value }),
+      onNewTypeMakerSelect: (v) => this.setState({ newTypeMaker: v || "" }),
+      orgAllList: this.ORGS.concat(["비로보틱스", "파워차지", "프로브 시스템즈"]).sort(),
+      portRows: s.portRows, onPortRows: (e) => this.setState({ portRows: e.target.value.replace(/[^0-9]/g, "") }),
+      portCols: s.portCols, onPortCols: (e) => this.setState({ portCols: e.target.value.replace(/[^0-9]/g, "") }),
+      portLevels: s.portLevels, onPortLevels: (e) => this.setState({ portLevels: e.target.value.replace(/[^0-9]/g, "") }),
+      portCountLabel: (pR * pC * pL) + "포트 · " + pR + "×" + pC + (pL > 1 ? " · " + pL + "단" : ""),
+      portGrid: portGrid,
+      cellLevelRow: "display:flex; align-items:flex-start; gap:12px; flex-wrap:wrap;",
+      cellLevelBox: "display:flex; flex-direction:column; gap:4px;",
+      cellLevelLabel: "font-size:11px; font-weight:700; color:" + t.textFaint + ";",
+      cellChip: "display:flex; align-items:center; justify-content:center; height:22px; min-width:26px; padding:0 5px; border-radius:3px; font-size:11px; font-weight:700; background:" + t.paper + "; border:1px solid " + t.border + "; color:" + t.text + "; font-family:'SF Mono', 'Roboto Mono', Consolas, monospace;",
+      previewBox: "display:flex; flex-direction:column; gap:6px; padding:10px 12px; border:1px solid " + t.borderSoft + "; border-radius:6px; background:" + t.headBg + ";",
+      previewLabel: "font-size:11px; font-weight:700; color:" + t.textFaint + "; text-transform:uppercase; letter-spacing:.04em;",
+      dimColNum: "width:92px; flex:none;",
+      fieldInputNum: "width:100%; box-sizing:border-box; height:34px; padding:0 10px; border-radius:5px; border:1px solid " + t.border + "; background:" + t.paper + "; color:" + t.text + "; font:inherit; font-size:13.5px; text-align:right; font-variant-numeric:tabular-nums; outline:none;",
+      fieldInputNumL: "width:100%; min-width:0; box-sizing:border-box; height:34px; padding:0 10px; border-radius:5px 0 0 5px; border:1px solid " + t.border + "; border-right:none; background:" + t.paper + "; color:" + t.text + "; font:inherit; font-size:13.5px; text-align:right; font-variant-numeric:tabular-nums; outline:none;",
+      newStartNo: s.newStartNo, onNewStartNo: (e) => this.setState({ newStartNo: e.target.value.replace(/[^0-9]/g, "") }),
+      newQty: s.newQty, onNewQty: (e) => this.setState({ newQty: e.target.value.replace(/[^0-9]/g, "") }),
+      assetPreview: Array.from({ length: Math.min(addQty, 4) }).map((_, i) => ({
+        label: (s.newAsset || "EQ-") + String(addStart + i),
+      })).concat(addQty > 4 ? [{ label: "외 " + (addQty - 4) + "건" }] : []),
+      swManageBtn: "width:28px; height:28px; flex:none; display:flex; align-items:center; justify-content:center; border:1px solid " + t.border + "; background:" + t.paper + "; color:" + t.textMute + "; border-radius:5px; cursor:pointer;",
+      swManageTitle: "소프트웨어 화면 인스턴스 탭이 이 개체로 필터되어 열립니다",
+      swManageIcon: React.createElement("svg", { width: 15, height: 15, viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", strokeWidth: 2, strokeLinecap: "round", strokeLinejoin: "round" },
+        React.createElement("rect", { x: 3, y: 4, width: 18, height: 7, rx: 2 }),
+        React.createElement("rect", { x: 3, y: 13, width: 18, height: 7, rx: 2 }),
+        React.createElement("path", { d: "M7 7.5h.01" }), React.createElement("path", { d: "M7 16.5h.01" })),
+      guideWrap: "position:relative; display:flex; align-items:center; flex:none;",
+      guideBtn: "width:26px; height:26px; padding:0; display:flex; align-items:center; justify-content:center; border-radius:50%; border:1px solid " + t.border + "; background:" + t.paper + "; color:" + t.textMute + "; cursor:pointer;",
+      guideBtnHover: "border-color:" + t.primary + "; color:" + t.primary + ";",
+      guideIconEl: React.createElement("svg", { width: 14, height: 14, viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", strokeWidth: 2, strokeLinecap: "round", strokeLinejoin: "round" },
+        React.createElement("circle", { cx: 12, cy: 12, r: 10 }),
+        React.createElement("path", { d: "M9.1 9a3 3 0 0 1 5.8 1c0 2-3 3-3 3" }),
+        React.createElement("path", { d: "M12 17h.01" })),
+      guideDot: "position:absolute; top:-1px; right:-1px; width:7px; height:7px; border-radius:50%; background:" + t.primary + "; border:1.5px solid " + t.paper + ";",
+      guideUnread: false,
+      showGuide: !!s.guide,
+      toggleGuide: () => this.setState({ guide: !s.guide }),
+      closeGuide: () => this.setState({ guide: false }),
+      guideScrim: "position:absolute; inset:0; z-index:24; background:" + (dark ? "rgba(0,0,0,.6)" : "rgba(33,33,33,.45)") + ";",
+      guideDrawer: "position:absolute; top:0; right:0; bottom:0; z-index:25; width:380px; max-width:86%; display:flex; flex-direction:column; background:" + t.paper + "; border-left:1px solid " + t.border + "; box-shadow:-12px 0 32px rgba(0,0,0,.18);",
+      guideHead: "display:flex; align-items:center; justify-content:space-between; gap:10px; padding:15px 18px; border-bottom:1px solid " + t.border + "; flex:none;",
+      guideHeadTitle: "font-size:15px; font-weight:600; color:" + t.text + ";",
+      guideCloseBtn: "width:26px; height:26px; padding:0; display:flex; align-items:center; justify-content:center; border-radius:4px; border:1px solid " + t.border + "; background:" + t.paper + "; color:" + t.textMute + "; font-size:12px; cursor:pointer;",
+      guideBody: "flex:1; overflow:auto; padding:16px 18px 22px; display:flex; flex-direction:column; gap:18px;",
+      guideSec: "display:flex; flex-direction:column; gap:5px;",
+      guideSecTitle: "font-size:11.5px; font-weight:700; color:" + t.textFaint + "; text-transform:uppercase; letter-spacing:.03em;",
+      guideSecBody: "font-size:13px; color:" + t.textMute + "; line-height:1.7;",
+      guideSections: [
+        { title: "세 층", body: "타입은 카탈로그, 개체는 실물, 배치는 도면 위의 자리다. 이 화면은 앞의 둘을 든다 — 도면에 놓는 것은 레이아웃 편집기의 몫이다." },
+        { title: "범용 타입", body: "어떤 설비인지 아직 모르면 범용 타입 아래에 등록한다. 벤더가 확정되면 개체에서 타입만 교체하고, 배치 · 포트 · 직접통신은 그대로 남는다. 범용 타입은 삭제되지 않는다." },
+        { title: "포트 배열", body: "타입이 행 × 열 × 단으로 선언하면 배치할 때 포트가 그 배열대로 생긴다. 로봇 「적재 자리」와 같은 조각이다." },
+        { title: "전원과 매체", body: "전기 사양은 설치 도면이, 통신 매체는 규약이 든다. 이 화면은 둘 다 담지 않는다." },
+      ],
       newTypeDimW: s.newTypeDimW || "",
       onNewTypeDimW: (e) => this.setState({ newTypeDimW: e.target.value.replace(/[^0-9.]/g, "") }),
       newTypeDimD: s.newTypeDimD || "",
@@ -558,7 +702,7 @@ class Component extends DCLogic {
       typeAttrRow: "flex:none; display:grid; grid-template-columns:repeat(4, minmax(0,1fr)); gap:13px 18px; padding:16px 20px; border-bottom:1px solid " + t.borderSoft + ";",
       attrKey: attrKey,
       typeAttrs: (selTypeObj
-        ? [{ k: "제조사", v: selTypeObj.maker }, { k: "종류", v: selTypeObj.kind }, { k: "인터페이스 규격", v: selTypeObj.iface }, { k: "치수", v: selTypeObj.dim }]
+        ? [{ k: "제조사", v: selTypeObj.maker }, { k: "종류", v: selTypeObj.kind }, { k: "포트 배열", v: this.portSummary(selTypeObj) }, { k: "치수", v: selTypeObj.dim }]
         : [{ k: "타입", v: this.TYPES.length + "종" }, { k: "범용(시스템 제공)", v: this.TYPES.filter(x => x.generic).length + "종" }, { k: "배치된 개체", v: this.INSTANCES.filter(i => i.place).length + "대" }, { k: "미배치", v: this.INSTANCES.filter(i => !i.place).length + "대" }]
       ).map(a => ({ k: a.k, v: a.v || "없음", _valStyle: a.v ? attrVal : attrValFaint, _cell: "min-width:0;" })),
 
@@ -601,8 +745,7 @@ class Component extends DCLogic {
         { k: "제조사", v: selType.maker },
         { k: "소유 조직", v: sel.org },
         { k: "설치 위치", v: sel.place ? sel.place[0] + " · " + sel.place[1] : null },
-        { k: "인터페이스 규격", v: selType.iface },
-        { k: "전력", v: selType.power },
+        { k: "포트", v: this.portSummary(selType) },
         { k: "치수", v: selType.dim },
         { k: "설치 소프트웨어", v: sel.sw ? sel.sw + "건" : null },
       ] : []).map(a => ({ k: a.k, v: a.v || (a.k === "설치 위치" ? "미배치" : "없음"), _valStyle: a.v ? attrVal : attrValFaint })),

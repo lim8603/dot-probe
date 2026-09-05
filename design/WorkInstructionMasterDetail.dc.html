@@ -14,6 +14,12 @@
   <div style="{{ pageHdr }}">
     <div style="{{ hdrLeft }}">
       <span style="{{ pageTitle }}">작업지시서</span>
+      <span style="{{ guideWrap }}">
+        <button style="{{ guideBtn }}" style-hover="{{ guideBtnHover }}" onClick="{{ toggleGuide }}" title="페이지 안내">{{ guideIconEl }}</button>
+        <sc-if value="{{ guideUnread }}" hint-placeholder-val="{{ false }}">
+          <span style="{{ guideDot }}"></span>
+        </sc-if>
+      </span>
     </div>
   </div>
   <div style="{{ bodyRow }}">
@@ -25,10 +31,7 @@
         <span style="{{ hdrTitle }}">작업지시서 목록</span>
         <span style="{{ countBadge }}">{{ packTotal }}</span>
       </div>
-      <div style="display:flex; align-items:center; gap:6px;">
-        <button style="{{ importBtn }}" onClick="{{ onImport }}">{{ uploadIcon }}임포트</button>
-        <button style="{{ addBtn }}" onClick="{{ onNewPack }}"><span style="font-size:15px; line-height:1;">+</span> 추가</button>
-      </div>
+      <button style="{{ addBtn }}" onClick="{{ onNewPack }}"><span style="font-size:15px; line-height:1;">+</span> 추가</button>
     </div>
 
     <div style="{{ filterRow }}">
@@ -50,7 +53,7 @@
         <div style="{{ m._rowStyle }}" onClick="{{ m._onClick }}">
           <div>
             <div style="{{ mNameStyle }}">{{ m.name }}</div>
-            <div style="{{ mMetaStyle }}">{{ m.ver }} · {{ m.hash }}</div>
+            <div style="{{ mMetaStyle }}">{{ m.ver }}</div>
           </div>
           <div><span style="{{ m._statusStyle }}">{{ m.statusLabel }}</span></div>
           <div style="{{ mDateStyle }}">{{ m.updated }}</div>
@@ -74,7 +77,6 @@
       <div style="{{ phWrap }}">
         <div style="{{ phIcon }}">{{ phIconEl }}</div>
         <div style="{{ phTitle }}">작업지시서를 선택하세요</div>
-        <div style="{{ phSub }}">왼쪽 목록에서 작업지시서를 선택하면 스텝·필수 역량·승인 이력을 확인할 수 있습니다.</div>
       </div>
     </sc-if>
 
@@ -90,7 +92,7 @@
             <span style="{{ verBadge }}">{{ selVer }}</span>
             <span style="{{ selStatusStyle }}">{{ selStatusLabel }}</span>
           </div>
-          <div style="{{ detSub }}">콘텐츠 해시 {{ selHash }} · 수정일 {{ selUpdated }} · 버전은 불변 — 변경 사항은 새 버전으로 발행됩니다.</div>
+          <div style="{{ detSub }}">수정일 {{ selUpdated }}</div>
         </div>
         <div style="{{ detActions }}">
           <button style="{{ outlineBtn }}" onClick="{{ onNewVersion }}">새 버전</button>
@@ -139,6 +141,30 @@
 
         <div style="{{ subHead2 }}">
           <div style="display:flex; align-items:center; gap:8px;">
+            <span style="{{ subHeadTitle }}">참조 솔루션</span>
+            <span style="{{ countBadge }}">{{ refCountLabel }}</span>
+          </div>
+        </div>
+        <div style="{{ refTable }}">
+          <div style="{{ refHeadRow }}">
+            <span style="{{ refTh }}">솔루션</span>
+            <span style="{{ refThC }}">상태</span>
+            <span style="{{ refThR }}">핀 버전</span>
+          </div>
+          <sc-for list="{{ refRows }}" as="rf" hint-placeholder-count="2">
+            <div style="{{ refRow }}">
+              <span style="{{ rf._linkStyle }}" onClick="{{ rf._onClick }}">{{ rf.solution }}</span>
+              <span style="{{ rf._lifeStyle }}">{{ rf.life }}</span>
+              <span style="{{ rf._verStyle }}">{{ rf.version }}</span>
+            </div>
+          </sc-for>
+          <sc-if value="{{ refEmpty }}" hint-placeholder-val="{{ false }}">
+            <div style="{{ refEmptyBox }}">참조하는 솔루션이 없습니다</div>
+          </sc-if>
+        </div>
+
+        <div style="{{ subHead2 }}">
+          <div style="display:flex; align-items:center; gap:8px;">
             <span style="{{ subHeadTitle }}">승인 이력</span>
             <span style="{{ countBadge }}">{{ historyCount }}</span>
           </div>
@@ -162,9 +188,68 @@
   </div>
 </div>
 
+<sc-if value="{{ showAddDialog }}" hint-placeholder-val="{{ false }}">
+  <div style="{{ dlgScrim }}" onClick="{{ closeAddDialog }}">
+    <div style="{{ dlgCard }}" onClick="{{ stopClick }}">
+      <div style="{{ dlgHead }}">
+        <div style="{{ dlgTitle }}">작업지시서 추가</div>
+      </div>
+      <div style="{{ dlgBody }}">
+        <div style="{{ fieldCol }}">
+          <label style="{{ fieldLabel }}">원본</label>
+          <div style="{{ srcSeg }}">
+            <sc-for list="{{ srcOptions }}" as="so" hint-placeholder-count="2">
+              <div style="{{ so._style }}" onClick="{{ so._onClick }}">{{ so.label }}</div>
+            </sc-for>
+          </div>
+        </div>
+        <div style="{{ fieldCol }}">
+          <label style="{{ fieldLabel }}">이름 <span style="{{ reqStar }}">필수</span></label>
+          <input style="{{ fieldInput }}" placeholder="예: 피킹 표준 절차 B"></input>
+        </div>
+        <div style="{{ fieldCol }}">
+          <label style="{{ fieldLabel }}">조직</label>
+          <dc-import name="OrgCombo" value="{{ newOrgValue }}" options="{{ activeOrgsList }}" all-label="조직 선택" width="100%" dark="{{ dark }}" on-select="{{ onNewOrgSelect }}" hint-size="100%,34px"></dc-import>
+        </div>
+        <sc-if value="{{ srcIsFile }}" hint-placeholder-val="{{ true }}">
+          <div style="{{ fieldCol }}">
+            <label style="{{ fieldLabel }}">팩 파일 <span style="{{ reqStar }}">필수</span></label>
+            <div style="{{ fileRow }}">
+              <button style="{{ filePickBtn }}" onClick="{{ onPickFile }}">{{ uploadIcon }}파일 선택</button>
+              <span style="{{ fileNameStyle }}">{{ addFileName }}</span>
+            </div>
+          </div>
+        </sc-if>
+      </div>
+      <div style="{{ dlgFoot }}">
+        <span style="{{ dlgFootNote }}">{{ addFootNote }}</span>
+        <button style="{{ dlgCancelBtn }}" onClick="{{ closeAddDialog }}">취소</button>
+        <button style="{{ dlgPrimaryBtn }}" onClick="{{ closeAddDialog }}">추가</button>
+      </div>
+    </div>
+  </div>
+</sc-if>
+
+<sc-if value="{{ showGuide }}" hint-placeholder-val="{{ false }}">
+  <div style="{{ guideScrim }}" onClick="{{ closeGuide }}"></div>
+  <div style="{{ guideDrawer }}">
+    <div style="{{ guideHead }}">
+      <span style="{{ guideHeadTitle }}">페이지 안내</span>
+      <button style="{{ guideCloseBtn }}" onClick="{{ closeGuide }}">✕</button>
+    </div>
+    <div style="{{ guideBody }}">
+      <sc-for list="{{ guideSections }}" as="g" hint-placeholder-count="3">
+        <div style="{{ guideSec }}">
+          <div style="{{ guideSecTitle }}">{{ g.title }}</div>
+          <div style="{{ guideSecBody }}">{{ g.body }}</div>
+        </div>
+      </sc-for>
+    </div>
+  </div>
+</sc-if>
 </div>
 </x-dc>
-<script type="text/x-dc" data-dc-script data-props="{&quot;$preview&quot;:{&quot;width&quot;:1080,&quot;height&quot;:680},&quot;dark&quot;:{&quot;editor&quot;:&quot;boolean&quot;,&quot;default&quot;:false,&quot;tsType&quot;:&quot;boolean&quot;},&quot;preselect&quot;:{&quot;editor&quot;:&quot;boolean&quot;,&quot;default&quot;:true,&quot;tsType&quot;:&quot;boolean&quot;}}">
+<script type="text/x-dc" data-dc-script data-props="{&quot;$preview&quot;:{&quot;width&quot;:1080,&quot;height&quot;:680},&quot;guide&quot;:{&quot;editor&quot;:&quot;boolean&quot;,&quot;default&quot;:false,&quot;tsType&quot;:&quot;boolean&quot;,&quot;section&quot;:&quot;검수&quot;},&quot;dark&quot;:{&quot;editor&quot;:&quot;boolean&quot;,&quot;default&quot;:false,&quot;tsType&quot;:&quot;boolean&quot;},&quot;preselect&quot;:{&quot;editor&quot;:&quot;boolean&quot;,&quot;default&quot;:true,&quot;tsType&quot;:&quot;boolean&quot;}}">
 class Component extends DCLogic {
   constructor(props) {
     super(props);
@@ -174,6 +259,8 @@ class Component extends DCLogic {
       selected: props.preselect === false ? null : firstByDate.id,
       page: 0, sortKey: "date", sortDir: "desc", notice: "",
       orgFilter: "all",
+      guide: props.guide === true,
+      addOpen: false, addSrc: "file", addFile: "", newOrg: "",
     };
   }
 
@@ -194,6 +281,20 @@ class Component extends DCLogic {
     return raw.map((r, i) => ({
       id: "p" + i, name: r[0], ver: r[1], hash: r[2], status: r[3], updated: r[4], updatedRaw: r[4], caps: r[5], org: r[6],
     }));
+  }
+
+  // 참조 솔루션 — 이 지시서를 핀한 솔루션(판단 A · 넷 동일)
+  genPins(pack) {
+    const bank = [
+      [{ solution: "1층 피킹", life: "Live", pin: "v3" }, { solution: "야간 정리", life: "Draft", pin: "v3" }],
+      [{ solution: "2공장 반송", life: "Live", pin: "v2" }],
+      [],
+      [{ solution: "델타 A동 입고", life: "Live", pin: "v4" }],
+      [{ solution: "충전 순회", life: "Draft", pin: "v1" }],
+      [{ solution: "긴급 대응", life: "Live", pin: "v2" }, { solution: "출하 대기열", life: "Live", pin: "v1" }],
+      [],
+    ];
+    return bank[this.PACKS.indexOf(pack) % bank.length] || [];
   }
 
   genSteps(pack) {
@@ -330,8 +431,8 @@ class Component extends DCLogic {
       addBtn: "display:inline-flex; align-items:center; gap:5px; white-space:nowrap; background:" + t.primary + "; color:#fff; border:none; border-radius:4px; padding:6px 12px; font:inherit; font-size:12.5px; font-weight:600; cursor:pointer;",
       importBtn: "display:inline-flex; align-items:center; gap:5px; white-space:nowrap; background:transparent; color:" + t.textMute + "; border:1px solid " + t.border + "; border-radius:4px; padding:6px 12px; font:inherit; font-size:12.5px; font-weight:600; cursor:pointer;",
       uploadIcon: this.icon("upload", 12),
-      onImport: () => this.setState({ notice: "임포트 · 콘텐츠 파일을 업로드하면 시뮬레이션 입력으로 등록됩니다." }),
-      onNewPack: () => this.setState({ notice: "새 작업지시서 초안이 생성되었습니다." }),
+      _onImportOld: () => this.setState({ notice: "임포트 · 콘텐츠 파일을 업로드하면 시뮬레이션 입력으로 등록됩니다." }),
+      _onNewPackOld: () => this.setState({ notice: "새 작업지시서 초안이 생성되었습니다." }),
 
       filterRow: "display:flex; align-items:center; gap:8px; padding:10px 16px 12px; border-bottom:1px solid " + t.borderSoft + ";",
       searchWrap: "position:relative; flex:1; min-width:0;",
@@ -378,6 +479,86 @@ class Component extends DCLogic {
 
       pager: "display:flex; align-items:center; justify-content:space-between; padding:10px 16px; border-top:1px solid " + t.border + ";",
       pagerLabel: "font-size:12px; color:" + t.textMute + "; font-variant-numeric:tabular-nums;",
+      refTable: "flex:1; display:flex; flex-direction:column; min-height:120px; overflow-y:auto;",
+      refHeadRow: "display:grid; grid-template-columns:1fr 62px 58px; gap:8px; padding:8px 12px; background:" + t.headBg + "; border-bottom:1px solid " + t.border + "; flex:none;",
+      refTh: "font-size:10.5px; font-weight:700; color:" + t.textFaint + "; text-transform:uppercase; letter-spacing:.03em;",
+      refThC: "font-size:10.5px; font-weight:700; color:" + t.textFaint + "; text-transform:uppercase; letter-spacing:.03em; text-align:center;",
+      refThR: "font-size:10.5px; font-weight:700; color:" + t.textFaint + "; text-transform:uppercase; letter-spacing:.03em; text-align:right;",
+      refRow: "display:grid; grid-template-columns:1fr 62px 58px; gap:8px; align-items:center; padding:8px 12px; border-bottom:1px solid " + t.borderSoft + "; flex:none;",
+      refEmptyBox: "flex:1; display:flex; align-items:center; justify-content:center; padding:26px 12px; text-align:center; font-size:12.5px; font-weight:600; color:" + t.textFaint + ";",
+      refRows: (sel ? this.genPins(sel) : []).map(pn => {
+        const draft = pn.life === "Draft" || pn.life === "초안";
+        return {
+          solution: pn.solution, life: draft ? "초안" : "라이브",
+          version: draft ? "예정" : pn.pin,
+          _linkStyle: "font-size:12.5px; font-weight:600; color:" + t.primary + "; cursor:pointer; text-decoration:underline; text-underline-offset:2px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;",
+          _lifeStyle: "justify-self:center; display:inline-flex; align-items:center; height:19px; padding:0 7px; border-radius:10px; font-size:10.5px; font-weight:700; white-space:nowrap; background:" + (draft ? "transparent" : t.chipBg) + "; color:" + (draft ? t.textFaint : t.chipText) + "; border:1px " + (draft ? "dashed " + t.border : "solid transparent") + ";",
+          _verStyle: "text-align:right; font-size:12px; font-weight:700; color:" + t.textFaint + "; font-variant-numeric:tabular-nums;" + (draft ? " font-style:italic;" : ""),
+          _onClick: () => {},
+        };
+      }),
+      refEmpty: !!sel && this.genPins(sel).length === 0,
+      refCountLabel: sel ? this.genPins(sel).length : 0,
+
+      showAddDialog: !!s.addOpen,
+      onNewPack: () => this.setState({ addOpen: true, notice: "" }),
+      closeAddDialog: () => this.setState({ addOpen: false }),
+      stopClick: (e) => e.stopPropagation(),
+      srcSeg: "display:flex; align-items:center; gap:8px;",
+      srcOptions: [{ k: "file", label: "팩 파일 임포트" }, { k: "blank", label: "빈 초안" }].map(o => ({
+        label: o.label,
+        _onClick: () => this.setState({ addSrc: o.k }),
+        _style: "flex:1; text-align:center; padding:7px 12px; border-radius:5px; font-size:12.5px; font-weight:700; cursor:pointer; border:1px solid " +
+          ((s.addSrc || "file") === o.k ? t.primary : t.border) + "; color:" + ((s.addSrc || "file") === o.k ? "#fff" : t.textMute) + "; background:" + ((s.addSrc || "file") === o.k ? t.primary : "transparent") + ";",
+      })),
+      srcIsFile: (s.addSrc || "file") === "file",
+      newOrgValue: s.newOrg || "", onNewOrgSelect: (v) => this.setState({ newOrg: v || "" }),
+      fileRow: "display:flex; align-items:center; gap:10px; min-width:0;",
+      filePickBtn: "flex:none; display:inline-flex; align-items:center; gap:5px; background:transparent; color:" + t.primary + "; border:1px solid " + (dark ? "rgba(66,165,245,.5)" : "rgba(21,101,192,.5)") + "; border-radius:4px; padding:7px 13px; font:inherit; font-size:12.5px; font-weight:600; cursor:pointer;",
+      onPickFile: () => this.setState({ addFile: "picking-pack-2026-09.zip" }),
+      addFileName: s.addFile || "선택된 파일이 없습니다",
+      fileNameStyle: "font-size:12.5px; font-weight:600; color:" + (s.addFile ? t.text : t.textFaint) + "; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;" + (s.addFile ? "" : " font-style:italic;"),
+      addFootNote: (s.addSrc || "file") === "file" ? "임포트한 팩이 v1 로 섭니다" : "빈 초안이 v1 로 섭니다",
+      dlgScrim: "position:absolute; inset:0; z-index:26; display:flex; align-items:center; justify-content:center; padding:24px; background:" + (dark ? "rgba(0,0,0,.6)" : "rgba(33,33,33,.45)") + ";",
+      dlgCard: "width:440px; max-width:100%; display:flex; flex-direction:column; background:" + t.paper + "; border-radius:10px; box-shadow:0 12px 36px rgba(0,0,0,.3); overflow:hidden;",
+      dlgHead: "padding:18px 20px 12px;",
+      dlgTitle: "font-size:15.5px; font-weight:700; color:" + t.text + ";",
+      dlgBody: "padding:0 20px 16px; display:flex; flex-direction:column; gap:14px;",
+      fieldCol: "display:flex; flex-direction:column; gap:6px;",
+      fieldLabel: "font-size:12.5px; font-weight:600; color:" + t.textMute + ";",
+      reqStar: "color:#D32F2F; font-size:11px; font-weight:700;",
+      fieldInput: "width:100%; box-sizing:border-box; height:34px; padding:0 11px; border-radius:4px; border:1px solid " + t.border + "; background:" + t.paper + "; color:" + t.text + "; font:inherit; font-size:13px; outline:none;",
+      dlgFoot: "display:flex; align-items:center; justify-content:flex-end; gap:8px; padding:14px 20px; border-top:1px solid " + t.borderSoft + "; background:" + t.headBg + ";",
+      dlgFootNote: "flex:1; min-width:0; margin-right:auto; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; font-size:11.5px; font-weight:600; color:" + t.textFaint + ";",
+      dlgCancelBtn: "background:transparent; color:" + t.textMute + "; border:1px solid " + t.border + "; border-radius:4px; padding:7px 14px; font:inherit; font-size:13px; font-weight:600; cursor:pointer;",
+      dlgPrimaryBtn: "background:" + t.primary + "; color:#fff; border:none; border-radius:4px; padding:7px 16px; font:inherit; font-size:13px; font-weight:600; cursor:pointer;",
+      dark: dark,
+      guideWrap: "position:relative; display:flex; align-items:center; flex:none;",
+      guideBtn: "width:26px; height:26px; padding:0; display:flex; align-items:center; justify-content:center; border-radius:50%; border:1px solid " + t.border + "; background:" + t.paper + "; color:" + t.textMute + "; cursor:pointer;",
+      guideBtnHover: "border-color:" + t.primary + "; color:" + t.primary + ";",
+      guideIconEl: React.createElement("svg", { width: 14, height: 14, viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", strokeWidth: 2, strokeLinecap: "round", strokeLinejoin: "round" },
+        React.createElement("circle", { cx: 12, cy: 12, r: 10 }),
+        React.createElement("path", { d: "M9.1 9a3 3 0 0 1 5.8 1c0 2-3 3-3 3" }),
+        React.createElement("path", { d: "M12 17h.01" })),
+      guideDot: "position:absolute; top:-1px; right:-1px; width:7px; height:7px; border-radius:50%; background:" + t.primary + "; border:1.5px solid " + t.paper + ";",
+      guideUnread: false,
+      showGuide: !!s.guide,
+      toggleGuide: () => this.setState({ guide: !s.guide }),
+      closeGuide: () => this.setState({ guide: false }),
+      guideScrim: "position:absolute; inset:0; z-index:24; background:" + (dark ? "rgba(0,0,0,.6)" : "rgba(33,33,33,.45)") + ";",
+      guideDrawer: "position:absolute; top:0; right:0; bottom:0; z-index:25; width:380px; max-width:86%; display:flex; flex-direction:column; background:" + t.paper + "; border-left:1px solid " + t.border + "; box-shadow:-12px 0 32px rgba(0,0,0,.18);",
+      guideHead: "display:flex; align-items:center; justify-content:space-between; gap:10px; padding:15px 18px; border-bottom:1px solid " + t.border + "; flex:none;",
+      guideHeadTitle: "font-size:15px; font-weight:600; color:" + t.text + ";",
+      guideCloseBtn: "width:26px; height:26px; padding:0; display:flex; align-items:center; justify-content:center; border-radius:4px; border:1px solid " + t.border + "; background:" + t.paper + "; color:" + t.textMute + "; font-size:12px; cursor:pointer;",
+      guideBody: "flex:1; overflow:auto; padding:16px 18px 22px; display:flex; flex-direction:column; gap:18px;",
+      guideSec: "display:flex; flex-direction:column; gap:5px;",
+      guideSecTitle: "font-size:11.5px; font-weight:700; color:" + t.textFaint + "; text-transform:uppercase; letter-spacing:.03em;",
+      guideSecBody: "font-size:13px; color:" + t.textMute + "; line-height:1.7;",
+      guideSections: [
+        { title: "버전", body: "버전은 v{n} 하나로 말한다. 해시는 팩의 동일성을 재는 값이라 이력에만 남는다." },
+        { title: "추가", body: "팩 파일을 임포트하거나 빈 초안으로 시작한다. 어느 쪽이든 v1 로 선다." },
+        { title: "참조 솔루션", body: "이 지시서를 핀한 솔루션과 핀 버전이다. 초안 솔루션은 핀이 아직 서지 않아 「예정」으로 보인다." },
+      ],
       packRange: (sorted.length === 0 ? 0 : pStart + 1) + "–" + pEnd + " / " + sorted.length,
       pagerBtnPrev: pagerBtn(hasPrev), pagerBtnNext: pagerBtn(hasNext),
       prevPackPage: () => hasPrev && this.setState({ page: s.page - 1 }),

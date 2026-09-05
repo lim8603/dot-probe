@@ -14,6 +14,12 @@
   <div style="{{ pageHdr }}">
     <div style="{{ hdrLeft }}">
       <span style="{{ pageTitle }}">소프트웨어</span>
+      <span style="{{ guideWrap }}">
+        <button style="{{ guideBtn }}" style-hover="{{ guideBtnHover }}" onClick="{{ toggleGuide }}" title="페이지 안내">{{ guideIconEl }}</button>
+        <sc-if value="{{ guideUnread }}" hint-placeholder-val="{{ false }}">
+          <span style="{{ guideDot }}"></span>
+        </sc-if>
+      </span>
     </div>
     <div style="{{ tabsRow }}">
       <sc-for list="{{ tabs }}" as="tb" hint-placeholder-count="3">
@@ -686,9 +692,27 @@
       </div>
     </div>
   </sc-if>
+
+<sc-if value="{{ showGuide }}" hint-placeholder-val="{{ false }}">
+  <div style="{{ guideScrim }}" onClick="{{ closeGuide }}"></div>
+  <div style="{{ guideDrawer }}">
+    <div style="{{ guideHead }}">
+      <span style="{{ guideHeadTitle }}">페이지 안내</span>
+      <button style="{{ guideCloseBtn }}" onClick="{{ closeGuide }}">✕</button>
+    </div>
+    <div style="{{ guideBody }}">
+      <sc-for list="{{ guideSections }}" as="g" hint-placeholder-count="3">
+        <div style="{{ guideSec }}">
+          <div style="{{ guideSecTitle }}">{{ g.title }}</div>
+          <div style="{{ guideSecBody }}">{{ g.body }}</div>
+        </div>
+      </sc-for>
+    </div>
+  </div>
+</sc-if>
 </div>
 </x-dc>
-<script type="text/x-dc" data-dc-script data-props="{&quot;$preview&quot;:{&quot;width&quot;:1440,&quot;height&quot;:900},&quot;discovery&quot;:{&quot;editor&quot;:&quot;enum&quot;,&quot;default&quot;:&quot;found&quot;,&quot;options&quot;:[&quot;found&quot;,&quot;empty&quot;,&quot;many&quot;],&quot;tsType&quot;:&quot;string&quot;,&quot;section&quot;:&quot;발견&quot;},&quot;machineFilter&quot;:{&quot;editor&quot;:&quot;text&quot;,&quot;default&quot;:&quot;&quot;,&quot;tsType&quot;:&quot;string&quot;,&quot;section&quot;:&quot;진입 필터&quot;},&quot;dark&quot;:{&quot;editor&quot;:&quot;boolean&quot;,&quot;default&quot;:false,&quot;tsType&quot;:&quot;boolean&quot;,&quot;section&quot;:&quot;테마&quot;}}">
+<script type="text/x-dc" data-dc-script data-props="{&quot;$preview&quot;:{&quot;width&quot;:1440,&quot;height&quot;:900},&quot;guide&quot;:{&quot;editor&quot;:&quot;boolean&quot;,&quot;default&quot;:false,&quot;tsType&quot;:&quot;boolean&quot;,&quot;section&quot;:&quot;검수&quot;},&quot;discovery&quot;:{&quot;editor&quot;:&quot;enum&quot;,&quot;default&quot;:&quot;found&quot;,&quot;options&quot;:[&quot;found&quot;,&quot;empty&quot;,&quot;many&quot;],&quot;tsType&quot;:&quot;string&quot;,&quot;section&quot;:&quot;발견&quot;},&quot;machineFilter&quot;:{&quot;editor&quot;:&quot;text&quot;,&quot;default&quot;:&quot;&quot;,&quot;tsType&quot;:&quot;string&quot;,&quot;section&quot;:&quot;진입 필터&quot;},&quot;dark&quot;:{&quot;editor&quot;:&quot;boolean&quot;,&quot;default&quot;:false,&quot;tsType&quot;:&quot;boolean&quot;,&quot;section&quot;:&quot;테마&quot;}}">
 class Component extends DCLogic {
   constructor(props) {
     super(props);
@@ -700,6 +724,7 @@ class Component extends DCLogic {
       { host: "sfk-gw-02", addr: "172.16.4.90:8443", agent: "2.4.1" },
     ];
     this.state = {
+      guide: props.guide === true, guideSeen: false,
       tab: "pkg",
       selPkg: "p0", selRel: null, selInst: null,
       fPkg: null, fVer: null,
@@ -985,6 +1010,8 @@ class Component extends DCLogic {
   }
 
   renderVals() {
+    // 페이지 안내 = 우측 드로어(A 정합 · 판단 C) · 꼭 봐야 하는 안내가 있는 페이지는 「?」에 점이 붙는다
+
     const t = this.palette();
     const s = this.state;
     const dark = !!this.props.dark;
@@ -1547,6 +1574,32 @@ class Component extends DCLogic {
       opStop: () => this.setState({ notice: "정지 요청을 보냈습니다." }),
       opUpdate: () => this.setState({ notice: "최신 릴리즈로 업데이트를 요청했습니다." }),
       opsLegend: "display:flex; gap:6px; margin:24px 0 0; font-size:11.5px; color:" + t.textFaint + "; line-height:1.6; max-width:520px;",
+      guideWrap: "position:relative; display:flex; align-items:center; flex:none;",
+      guideBtn: "width:26px; height:26px; padding:0; display:flex; align-items:center; justify-content:center; border-radius:50%; border:1px solid " + t.border + "; background:" + t.paper + "; color:" + t.textMute + "; cursor:pointer;",
+      guideBtnHover: "border-color:" + t.primary + "; color:" + t.primary + ";",
+      guideIconEl: React.createElement("svg", { width: 14, height: 14, viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", strokeWidth: 2, strokeLinecap: "round", strokeLinejoin: "round" },
+        React.createElement("circle", { cx: 12, cy: 12, r: 10 }),
+        React.createElement("path", { d: "M9.1 9a3 3 0 0 1 5.8 1c0 2-3 3-3 3" }),
+        React.createElement("path", { d: "M12 17h.01" })),
+      guideDot: "position:absolute; top:-1px; right:-1px; width:7px; height:7px; border-radius:50%; background:" + t.primary + "; border:1.5px solid " + t.paper + ";",
+      guideUnread: !s.guideSeen,
+      showGuide: !!s.guide,
+      closeGuide: () => this.setState({ guide: false }),
+      guideScrim: "position:absolute; inset:0; z-index:24; background:" + (dark ? "rgba(0,0,0,.6)" : "rgba(33,33,33,.45)") + ";",
+      guideDrawer: "position:absolute; top:0; right:0; bottom:0; z-index:25; width:380px; max-width:86%; display:flex; flex-direction:column; background:" + t.paper + "; border-left:1px solid " + t.border + "; box-shadow:-12px 0 32px rgba(0,0,0,.18);",
+      guideHead: "display:flex; align-items:center; justify-content:space-between; gap:10px; padding:15px 18px; border-bottom:1px solid " + t.border + "; flex:none;",
+      guideHeadTitle: "font-size:15px; font-weight:600; color:" + t.text + ";",
+      guideCloseBtn: "width:26px; height:26px; padding:0; display:flex; align-items:center; justify-content:center; border-radius:4px; border:1px solid " + t.border + "; background:" + t.paper + "; color:" + t.textMute + "; font-size:12px; cursor:pointer;",
+      guideBody: "flex:1; overflow:auto; padding:16px 18px 22px; display:flex; flex-direction:column; gap:18px;",
+      guideSec: "display:flex; flex-direction:column; gap:5px;",
+      guideSecTitle: "font-size:11.5px; font-weight:700; color:" + t.textFaint + "; text-transform:uppercase; letter-spacing:.03em;",
+      guideSecBody: "font-size:13px; color:" + t.textMute + "; line-height:1.7;",
+      guideSections: [
+        { title: "세 층", body: "패키지는 계열, 릴리즈는 버전, 인스턴스는 그 호스트에 실제로 깔린 설치본이다. 설치 · 기동 · 정지 · 업데이트는 인스턴스 탭 한 곳에서만 한다." },
+        { title: "원격 조작", body: "버튼은 관측된 상태에 따라 열리고 닫힌다. 닫힌 버튼은 그 자리에서 사유를 말한다 — 강제 종료는 무응답일 때만 열린다." },
+        { title: "소유 조직", body: "조직은 그 호스트의 probe-agent 한 곳에서 정하고, 같은 호스트의 다른 설치본은 그것을 물려받는다." },
+      ],
+      toggleGuide: () => this.setState({ guide: !s.guide, guideSeen: true }),
       showNotice: !!s.notice, notice: s.notice,
       noticeBar: "padding:10px 20px; font-size:12.5px; font-weight:500; background:" + (dark ? "rgba(66,165,245,.12)" : "rgba(21,101,192,.07)") + "; color:" + t.primary + "; border-bottom:1px solid " + t.border + "; flex:none;",
 

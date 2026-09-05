@@ -21,6 +21,7 @@
 | ④ | 솔루션 로봇 배정 = 기준정보 로봇 인스턴스(확인 완료 — 같은 것) | `robot_assignments[{model_id, count}|{model_id, instances[]}]` 저장만 | ~~서버 검증(`instances` 존재 · 모델 일치 · 422)~~ **#187 Done**(`validate_assignments` · `tests/assignments.rs`) + 화면 실 목록 피커(`GET /robot-instances?filter[model_id]&filter[organization_id]`) — `*` 칸 해소 · 시안 = `SolutionDetailFrame` 피커(#187 회신) | 서버 Done · 화면 Planned |
 | ⑤ | 사용자 행위 이력 — `GET /users/{id}/activities`(시각 · 구분 · 행위 · 대상 · 결과) | `audit_log(user_id, action, target_type, target_id, detail, ip, created_at)` · 기록 = `user.*` · `solution.*` | 엔드포인트(페이지 · 구분 필터) + ~~**로그인 감사 기록**~~ **#187 Done**(`auth.login` · `auth.login_failed{reason, failures}` · 없는 사용자명은 미기록) + 구분 매핑(로그인 / 조작 / 권한 = `user.update` role 변경) + 사용자 상세 「사용자 이력」 절 | **서버 Done (#188)** — `GET /users/{id}/activities?kind=login|action|permission`(audit_log · user_id = 행위자 · 구분은 SQL CASE · `user.update` 에 `role_changed` 기록) + `contact` 컬럼 + `PUT /users/{id}/lock`(무기한 `locked_until`) + `PUT /users/{id}/password`(관리자 지정 · 메일 없음) · 화면 Planned |
 | ⑥ | 배경 버전 **설명**(발행 시 필수) | `map_versions` 에 설명 없음 | `map_versions.description` + `PublishMapVersion.description`(필수) + 위저드 발행 단계 · 버전 계열 「설명」 칸(옛 행 = 「설명 없음」) — **TASK-175 S0 와 같은 컬럼**(먼저 하는 쪽이 만든다) | **서버 Done (#188, TASK-175 S0)** — `map_versions.description` · 편집기/복원 필수 · 위저드는 S1 에서 필수 전환 · 위저드 발행 단계 칸 = 화면 Planned |
+| ⑧ | **운반물 타입 계약 + 고정 로봇 반경(A 회신 #188 에서 드러남)** | `payloads{material, weight_kg, volume_m3, handling_notes, instance_tracking}` · `robot_models` 에 반경 없음 | `payloads.length_mm/width_mm/height_mm · handling · label_rule` + `GET /payloads/field-values/{material|handling|label_rule}` · `robot_models.reach_mm`(고정 계열 「작업 반경」 = 모델 속성 · 「베이스 방향」 = `seed_pose.theta`) | Planned(운반물 · 로봇 화면과 같은 슬라이스) |
 | 공통 | 합성 입력 금지(축마다 한 칸) · 수치 입력 단위 태그 · 설비 타입 치수 W/D/H 세 칸 | `equipment_types` 치수 한 칸 문자열? (실사 필요) | 실사 뒤 결정 | Planned |
 
 ## 서버 계약 실물 (#188)
@@ -31,6 +32,12 @@
 - 인가 스윕 `tests/authz_sweep.rs` EXPECTED 에 7 라우트(배치 3 · 벡터/빈/복원 3 · 잠금/비밀번호 2 = 전부 Administrator) + 본문 매핑.
 - 테스트 `tests/master_batch.rs` 5건(모델 확장·검증 422·kind 필터·제안 목록 / 로봇 배치 all-or-nothing / 설비 배치 / 운반물 배치 = 추적 타입만 / 사용자 연락처·잠금 423·비밀번호 변경·이력 구분 3종).
 - **미룬 것** = 조직 `contact→location` · `notes→description` 의미 변경(화면 슬라이스와 함께 — 컬럼 rename 은 클라 동시 변경) · 설비 배치 시 포트 자동 생성(ADR-066 결정 4 — C 회신 뒤 편집기 배치 탭과 함께) · 운반물 인식 능력 카탈로그 항목.
+
+## 디자인 A 회신 (#188 반입)
+
+- 시안 10 + `icon-map.md` §12 도착 · 답 = 참조 솔루션 한 이름 「참조 솔루션」 · 로봇 종류 = 다이얼로그 하나(계열 칩 + 세부) · 인스턴스 칸은 모델 계열이 정함(이동 = X·Y·θ / 고정 = X·Y·베이스 방향·작업 반경) · 페이지 안내 = 우측 드로어 380 + 못 본 공지 점 · 셀 배열 = 격자 썸네일(단마다 나란히).
+- **갈린 곳 1** = 시안 RBAC 표가 매니저 > 개발자로 그려짐 → 코드 사다리(개발자 ⊃ 관리자 ⊃ 매니저 ⊃ 오퍼레이터)대로 되돌리라고 답함(다음 판).
+- 화면 구현 순서(권고) = 로봇(셀 배열 컴포넌트 · 종류 · 제안 입력 · 배치 다이얼로그) → 설비(포트 배열 · 배치) → 운반물(⑧ 서버 포함) → 사용자(연락처 · 잠금 · 비밀번호 · 이력) → 배경(추가 = 임포트 흡수 + 빈 배경) → 조직(컬럼 rename) → 작업지시서 · 작업양식 다이얼로그 → 페이지 안내 드로어(공통) · 참조 솔루션 공통 표.
 
 ## 메모
 

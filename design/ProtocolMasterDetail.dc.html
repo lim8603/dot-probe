@@ -15,6 +15,12 @@
   <div style="{{ pageHdr }}">
     <div style="{{ hdrLeft }}">
       <span style="{{ pageTitle }}">규약</span>
+      <span style="{{ guideWrap }}">
+        <button style="{{ guideBtn }}" style-hover="{{ guideBtnHover }}" onClick="{{ toggleGuide }}" title="페이지 안내">{{ guideIconEl }}</button>
+        <sc-if value="{{ guideUnread }}" hint-placeholder-val="{{ false }}">
+          <span style="{{ guideDot }}"></span>
+        </sc-if>
+      </span>
     </div>
   </div>
 
@@ -227,16 +233,21 @@
               <span style="{{ sectionTitle }}">참조 솔루션</span>
               <span style="{{ sectionMeta }}">{{ refText2 }}</span>
             </div>
-            <div style="{{ pinTable }}">
-              <sc-for list="{{ pinRows }}" as="pn" hint-placeholder-count="2">
-                <div style="{{ pn._row }}">
-                  <span style="{{ pn._solStyle }}">{{ pn.solution }}</span>
-                  <span style="{{ pn._lifeStyle }}">{{ pn.life }}</span>
-                  <span style="{{ pn._verStyle }}">{{ pn.version }}</span>
+            <div style="{{ refTable }}">
+              <div style="{{ refHeadRow }}">
+                <span style="{{ refTh }}">솔루션</span>
+                <span style="{{ refThC }}">상태</span>
+                <span style="{{ refThR }}">핀 버전</span>
+              </div>
+              <sc-for list="{{ refRows }}" as="rf" hint-placeholder-count="2">
+                <div style="{{ refRow }}">
+                  <span style="{{ rf._linkStyle }}" onClick="{{ rf._onClick }}">{{ rf.solution }}</span>
+                  <span style="{{ rf._lifeStyle }}">{{ rf.life }}</span>
+                  <span style="{{ rf._verStyle }}">{{ rf.version }}</span>
                 </div>
               </sc-for>
-              <sc-if value="{{ noPins }}" hint-placeholder-val="{{ false }}">
-                <span style="{{ hintText }}">참조하는 솔루션이 없습니다</span>
+              <sc-if value="{{ refEmpty }}" hint-placeholder-val="{{ false }}">
+                <div style="{{ refEmptyBox }}">참조하는 솔루션이 없습니다</div>
               </sc-if>
             </div>
           </div>
@@ -284,7 +295,6 @@
               </select>
               <span style="{{ selectChevron }}">{{ chevronIconEl }}</span>
             </div>
-            <span style="{{ dlgHint }}">규약은 고객사의 것입니다 — 조직 없는 전역 규약은 두지 않습니다</span>
           </div>
           <div style="{{ dlgTwoCol }}">
             <div style="{{ fieldCol }}">
@@ -355,10 +365,28 @@
       </div>
     </div>
   </sc-if>
+
+  <sc-if value="{{ showGuide }}" hint-placeholder-val="{{ false }}">
+    <div style="{{ guideScrim }}" onClick="{{ closeGuide }}"></div>
+    <div style="{{ guideDrawer }}">
+      <div style="{{ guideHead }}">
+        <span style="{{ guideHeadTitle }}">페이지 안내</span>
+        <button style="{{ guideCloseBtn }}" onClick="{{ closeGuide }}">✕</button>
+      </div>
+      <div style="{{ guideBody }}">
+        <sc-for list="{{ guideSections }}" as="g" hint-placeholder-count="3">
+          <div style="{{ guideSec }}">
+            <div style="{{ guideSecTitle }}">{{ g.title }}</div>
+            <div style="{{ guideSecBody }}">{{ g.body }}</div>
+          </div>
+        </sc-for>
+      </div>
+    </div>
+  </sc-if>
 </div>
 
 </x-dc>
-<script type="text/x-dc" data-dc-script data-props="{&quot;$preview&quot;:{&quot;width&quot;:1180,&quot;height&quot;:760},&quot;dark&quot;:{&quot;editor&quot;:&quot;boolean&quot;,&quot;default&quot;:false,&quot;tsType&quot;:&quot;boolean&quot;,&quot;section&quot;:&quot;테마&quot;}}">
+<script type="text/x-dc" data-dc-script data-props="{&quot;$preview&quot;:{&quot;width&quot;:1180,&quot;height&quot;:760},&quot;guide&quot;:{&quot;editor&quot;:&quot;boolean&quot;,&quot;default&quot;:false,&quot;tsType&quot;:&quot;boolean&quot;,&quot;section&quot;:&quot;검수&quot;},&quot;dark&quot;:{&quot;editor&quot;:&quot;boolean&quot;,&quot;default&quot;:false,&quot;tsType&quot;:&quot;boolean&quot;,&quot;section&quot;:&quot;테마&quot;}}">
 class Component extends DCLogic {
   constructor(props) {
     super(props);
@@ -717,6 +745,33 @@ class Component extends DCLogic {
         }),
       })),
       hintText: "font-size:11px; font-weight:600; color:" + t.textFaint + ";",
+      guideWrap: "position:relative; display:flex; align-items:center; flex:none;",
+      guideBtn: "width:26px; height:26px; padding:0; display:flex; align-items:center; justify-content:center; border-radius:50%; border:1px solid " + t.border + "; background:" + t.paper + "; color:" + t.textMute + "; cursor:pointer;",
+      guideBtnHover: "border-color:" + t.primary + "; color:" + t.primary + ";",
+      guideIconEl: React.createElement("svg", { width: 14, height: 14, viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", strokeWidth: 2, strokeLinecap: "round", strokeLinejoin: "round" },
+        React.createElement("circle", { cx: 12, cy: 12, r: 10 }),
+        React.createElement("path", { d: "M9.1 9a3 3 0 0 1 5.8 1c0 2-3 3-3 3" }),
+        React.createElement("path", { d: "M12 17h.01" })),
+      guideDot: "position:absolute; top:-1px; right:-1px; width:7px; height:7px; border-radius:50%; background:" + t.primary + "; border:1.5px solid " + t.paper + ";",
+      guideUnread: false,
+      showGuide: !!s.guide,
+      toggleGuide: () => this.setState({ guide: !s.guide }),
+      closeGuide: () => this.setState({ guide: false }),
+      guideScrim: "position:absolute; inset:0; z-index:24; background:" + (dark ? "rgba(0,0,0,.6)" : "rgba(33,33,33,.45)") + ";",
+      guideDrawer: "position:absolute; top:0; right:0; bottom:0; z-index:25; width:380px; max-width:86%; display:flex; flex-direction:column; background:" + t.paper + "; border-left:1px solid " + t.border + "; box-shadow:-12px 0 32px rgba(0,0,0,.18);",
+      guideHead: "display:flex; align-items:center; justify-content:space-between; gap:10px; padding:15px 18px; border-bottom:1px solid " + t.border + "; flex:none;",
+      guideHeadTitle: "font-size:15px; font-weight:600; color:" + t.text + ";",
+      guideCloseBtn: "width:26px; height:26px; padding:0; display:flex; align-items:center; justify-content:center; border-radius:4px; border:1px solid " + t.border + "; background:" + t.paper + "; color:" + t.textMute + "; font-size:12px; cursor:pointer;",
+      guideBody: "flex:1; overflow:auto; padding:16px 18px 22px; display:flex; flex-direction:column; gap:18px;",
+      guideSec: "display:flex; flex-direction:column; gap:5px;",
+      guideSecTitle: "font-size:11.5px; font-weight:700; color:" + t.textFaint + "; text-transform:uppercase; letter-spacing:.03em;",
+      guideSecBody: "font-size:13px; color:" + t.textMute + "; line-height:1.7;",
+      guideSections: [
+        { title: "규약은 고객사의 것", body: "조직 없는 전역 규약은 두지 않는다. 표준 템플릿은 시스템이 제공하고, 고객사 규약은 그것을 복제해 만든다." },
+        { title: "격자", body: "행은 신호, 열은 단계다. 칸을 눌러 그 단계에서 그 신호가 서는지 정한다." },
+        { title: "참조 솔루션", body: "이 규약을 핀한 솔루션과 그 핀 버전이다. 초안 솔루션은 아직 핀이 서지 않아 「예정」으로 보인다." },
+        { title: "삭제", body: "참조 중인 솔루션이 있으면 지워지지 않는다. 대신 복제해 새 규약을 만든다." },
+      ],
 
       stageListWrap: "flex:1; overflow-y:auto; display:flex; flex-direction:column;",
       stagesEmpty: curStages.length === 0,
@@ -792,15 +847,26 @@ class Component extends DCLogic {
       }),
 
       hasPins: !!(sel && (sel.pins || []).length),
-      pinTable: "flex:1; display:flex; flex-direction:column; overflow-y:auto;",
-      noPins: !(sel && (sel.pins || []).length),
-      pinRows: sel ? (sel.pins || []).map(pn => ({
-        solution: pn.solution, life: pn.life, version: pn.version,
-        _row: "display:flex; align-items:center; gap:10px; padding:8px 12px; border-bottom:1px solid " + t.borderSoft + "; font-size:12px;",
-        _solStyle: "flex:1; font-weight:600; color:" + t.text + ";",
-        _lifeStyle: "flex:none; width:70px; font-weight:700; color:" + t.textMute + ";",
-        _verStyle: "flex:none; width:50px; text-align:right; font-weight:700; color:" + t.textFaint + ";",
-      })) : [],
+      refTable: "flex:1; display:flex; flex-direction:column; min-height:120px; overflow-y:auto;",
+      refHeadRow: "display:grid; grid-template-columns:1fr 62px 58px; gap:8px; padding:8px 12px; background:" + t.headBg + "; border-bottom:1px solid " + t.border + "; flex:none;",
+      refTh: "font-size:10.5px; font-weight:700; color:" + t.textFaint + "; text-transform:uppercase; letter-spacing:.03em;",
+      refThC: "font-size:10.5px; font-weight:700; color:" + t.textFaint + "; text-transform:uppercase; letter-spacing:.03em; text-align:center;",
+      refThR: "font-size:10.5px; font-weight:700; color:" + t.textFaint + "; text-transform:uppercase; letter-spacing:.03em; text-align:right;",
+      refRow: "display:grid; grid-template-columns:1fr 62px 58px; gap:8px; align-items:center; padding:8px 12px; border-bottom:1px solid " + t.borderSoft + "; flex:none;",
+      refEmptyBox: "flex:1; display:flex; align-items:center; justify-content:center; padding:26px 12px; text-align:center; font-size:12.5px; font-weight:600; color:" + t.textFaint + ";",
+      refEmpty: !(sel && (sel.pins || []).length),
+      refCountLabel: sel ? ((sel.pins || []).length + "곳") : "",
+      refRows: sel ? (sel.pins || []).map(pn => {
+        const draft = pn.life === "초안" || pn.life === "Draft";
+        return {
+          solution: pn.solution, life: pn.life,
+          version: draft ? "예정" : pn.version,
+          _linkStyle: "font-size:12.5px; font-weight:600; color:" + t.primary + "; cursor:pointer; text-decoration:underline; text-underline-offset:2px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;",
+          _lifeStyle: "justify-self:center; display:inline-flex; align-items:center; height:19px; padding:0 7px; border-radius:10px; font-size:10.5px; font-weight:700; white-space:nowrap; background:" + (draft ? "transparent" : t.chipBg) + "; color:" + (draft ? t.textFaint : t.chipText) + "; border:1px " + (draft ? "dashed " + t.border : "solid transparent") + ";",
+          _verStyle: "text-align:right; font-size:12px; font-weight:700; color:" + t.textFaint + "; font-variant-numeric:tabular-nums;" + (draft ? " font-style:italic;" : ""),
+          _onClick: () => {},
+        };
+      }) : [],
 
       addOpen: !!s.addOpen,
       dlgScrim: "position:absolute; inset:0; z-index:20; display:flex; align-items:center; justify-content:center; padding:24px; background:" + (dark ? "rgba(0,0,0,.6)" : "rgba(33,33,33,.45)") + ";",
