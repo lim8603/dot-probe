@@ -10,9 +10,9 @@
 |------|------|
 | 이름 | lim8603 |
 | 역할 (Role ID) | Master (프로젝트 오너) |
-| 활성 Milestone | **MS-005/007/008 병행 — #185(2026-09-05): 디자인 회신 17파일 반입(기준정보 통일 규격 10장 · `ProtocolMasterDetail` 완성 · AppShell `wired` 버그 · #183 재요청 4건 전부 해소) + Master 결정(출발 템플릿 라벨 「이재」·「적재」, E84 제거) + git 인덱스 0바이트 손상 복구 · 푸시(미푸시 0) · CI dispatch. 다음 = ADR-063 구현 서버부터(통일 규격 목록 계약 포함).** 〔#184〕 클라이언트 전수 코드리뷰 + 4건 수정(5a654063) — Gemini 신모델 실험 세션(Master), git 처리 미숙 → 인덱스 손상 잔재. 〔#183〕 ADR-063 Accepted(규약 = 고객사 조직 기준정보) + ADR-060 Slice 2 포트 소유 Done + 검수 3건 + 표준 규약 2벌. 〔#182 이전 원문 = [state_archive.md](../../../06_evolution/state_archive.md) `#185 마무리 하베스트 이관분`〕 |
+| 활성 Milestone | **MS-005/007/008 병행 — #186(2026-09-05): ADR-063 규약 기준정보 ①~⑤ 완주(TASK-174 신설·Done — 서버 `protocols`·버전·시드 6 / `Equipment.direct_comm` / 승격 핀+게이트 / AppShell 「규약」·격자 저작·편집기 「규약」 절·「규약 핀」 행 · e2e 5/5 · CI 3 OS success) + ADR-003 Amendment 1(TimescaleDB = 관제 인스턴스 1:1 · 솔루션 RDB `postgres:16` · 볼륨 이행) + CI 예산 실측(1,683/2,000 · 9/21 풀런 1회 · 그전 `[skip ci]`) + 디자인 요청·회신 왕복(계약 확정 → A~D 답 · 계약 요청 3건). 다음 = Master 시안 손질(편집기 오버레이 탭) → TASK-174 후속 6건.** 〔#185〕 디자인 회신 17파일 반입 + 「이재」·「적재」 라벨 결정 + git 인덱스 복구. 〔#184〕 클라이언트 전수 코드리뷰 + 4건 수정(5a654063, Gemini 실험 세션). 〔#183 이전 원문 = [state_archive.md](../../../06_evolution/state_archive.md) `#186 마무리 하베스트 이관분`〕 |
 | 마지막 갱신일 | 2026-09-04 (#184 — 클라이언트 전수 코드리뷰 + 결함/경고 4건 수정·커밋 5a654063. 상세 = [세션로그 #184](session_logs/session_2026-09-04_002.md)) 〔직전〕 #183 ADR-063 + ADR-060 Slice 2 |
-| 참조 세션 로그 | session_2026-09-04_003.md (#185) · session_2026-09-04_002.md (#184) · session_2026-09-04_001.md (#183) |
+| 참조 세션 로그 | session_2026-09-05_001.md (#186) · session_2026-09-04_003.md (#185) · session_2026-09-04_002.md (#184) |
 
 ---
 
@@ -53,6 +53,7 @@
 
 | 세션 | 날짜 | 세션 Intent | 대상 | 결과 |
 |------|------|------------|------|------|
+| **#186** | 2026-09-05 | **ADR-063 구현 착수 → ①~⑤ 한 세션 완주 + ADR-003 개정 + CI 예산 규칙 + 디자인 왕복 + 마감** (브리핑→"ADR-063구현 착수"→① 서버→② 이미 있음→③ direct_comm→④ 핀+게이트→⑤ 화면·e2e→디자인 요청 올림→timescale 발견→ADR-003 Amendment 1→CI 1,683 실측·9/21 결정→디자인 회신 반입→"마감") | TASK-174 신설·Done · 0042/0043 · probe-world · solution overlays/solutions · client 규약 화면 · compose · CLAUDE.md · design-context | ✅ **커밋 9 전부 푸시(미푸시 0)** · CI 33931174095·33932430653 success · e2e 5/5+회귀 15/15 · 판단 7건 Master 검수 대기 · 다음 = Master 시안 손질 → 후속 6건 |
 | **#185** | 2026-09-05 | **디자인 회신 반입(17파일) + Master 라벨 결정 + 마감** (브리핑→git 인덱스 0바이트 발견·복구→Master URL→`urls.md`→17파일 제자리→회신 3블록 삽입→재요청 4건 대조→📥 수신 기록→커밋 fdacaf5e·푸시·CI dispatch→Master "의견 동의"·"마무리") | design/*.dc.html 15 · icon-map · design-context · design_decisions_direct_comm_profile / session_2026-09-04_003.md | ✅ **반입 완료 · 재요청 전부 해소 · 「이재」·「적재」 확정.** 계약 필요 4항목 접수(페이지네이션·검색·제조사 필터·규약 API). 다음 = ADR-063 서버 구현 |
 | **#184** | 2026-09-04 | **클라이언트 전수 코드리뷰 + 정적분석 + 결함/경고 4건 수정 및 커밋 (세션 마무리)** (브리핑→Master "클라이언트 부분만 분석/리뷰"→tsc/eslint/vitest 전수분석→결함 4건 식별→수정·단위테스트 작성→검증(tsc 0/eslint 0/vitest 251통과)→커밋 5a654063→세션로그 작성→마감) | client/editorCommands.ts·LayoutEditorView.tsx·SolutionsView.tsx·locales.test.ts / session_2026-09-04_002.md | ✅ **클라이언트 4건 수정 및 전수 그린.** ①설비 삭제 시 포트 `equip_id` dangling 해제(ADR-060 S2 422 방지) ②MUI Select 범위 외 id 가드 ③React 19 compiler `useWatch` 경고 해소 ④시뮬레이션 로케일 누락 테스트 보강. tsc 0·eslint 0 clean·vitest 251 pass. 커밋 `5a654063`. |
 | **#182** | 2026-09-03 | **설비 취급 논의 재개 → ADR-062(세 층 · 기준정보=AppShell · 편집기=배치) → TASK-173 S1·S2·S3 완주 · 디자인 회신 3파일 반영** | ADR-062 · TASK-173 · 0039~0041 · design-context | ✅ 완주 · e2e 50 · CI S2 실패→수정 푸시(결론 다음 세션) |
@@ -111,7 +112,8 @@
 
 > 단일 SSOT = `project_state.md` §다음 시작점. 아래는 요약.
 
-**#185 → 다음 = ADR-063 구현 서버부터**(`protocols` 조직 소유·버전·시드 6·CRUD·openapi → 통일 규격 목록 계약[페이지네이션·검색·제조사 필터] → `direct_comm` → `protocol_pins` → 화면). 라벨 = 「이재」·「적재」. 시안 최신 = #185 수신분.
+**#186 → 다음 = ① Master 가 편집기 오버레이 탭 시안을 직접 손본다(#179 특별세션 합류) → ② TASK-174 후속 6건(계약 3: `referenced_by{live,draft}` · `GET /protocols/{id}/pins` · `Port.comm_id` → 화면 3: 상세 카드 저작 · 점선 칩 · 오버라이드 축소) → ③ 검수 7건 → ⏰ 9/21 CI 풀런.** 상세 = project_state §다음 시작점.
+〔이전〕 **#185 → 다음 = ADR-063 구현 서버부터**(`protocols` 조직 소유·버전·시드 6·CRUD·openapi → 통일 규격 목록 계약[페이지네이션·검색·제조사 필터] → `direct_comm` → `protocol_pins` → 화면). 라벨 = 「이재」·「적재」. 시안 최신 = #185 수신분.
 〔이전〕 #184 → 다음 = ① 디자인 회신 반입(재요청 4건 · 통일 규격 10장 · 적재 프리셋) → ② ADR-063 구현 서버부터(`protocols` 시드 6 · `direct_comm` · `protocol_pins`) → ③ 기준정보 화면 통일 → ④ ADR-060 후속 조각.** 〔#183〕 클라이언트 전수 코드리뷰 + 4건 수정(5a654063) 완료. 다음 순서는 디자인 회신 반입 후 ADR-063 서버 구현 유지. 〔#171 원문〕 **#171 = Master 지시 대기.** TASK-172 완주(#170 — S3 프루닝 정착 + S4 보존 설정 a 백엔드·b UI). 후속 후보: ⓐ **S2b 교차 run 벽시계 정밀도**(fleet 재시작 시 sim 리셋으로 오늘 목록 시간 표시가 어긋남) · ⓑ 알람 `Platform` 원천(agent OS 자원 임계 판정 → host-health 샘플에 얹기, ADR-055 보류분) · ⓒ 통신두절/고아주문 Control 승격 · ⓓ **TASK-169 운반물 보유 잠금**(설계 ADR-035) · ⓔ 경화 F1(포트 전역 이전)·F2(agent/signal mTLS)·브로커 인증/ACL · ⓕ 미푸시 대량(9/1 CI 리셋 후 feat 커밋 CI). 이하 이전 후보 유지 ↓
 
 **(#161 이전 후보) Master 지시 대기 + VDA5050 논의(Master 이월) 먼저 꺼내기.** 후보: ⓐ **TASK-170 S3**(미션 재구성=로봇 보고에 진행도 실어 실행 코어 복구) · S3b(durable 어댑터 file/SQLite/Redis + serve-bin restore) · S5(실3프로세스 TASK-067) · ⓑ 로봇 fault 축 B20(알람 계약 모양+`AlarmManager`) · ⓒ TASK-169 운반물 보유 잠금 · ⓓ 도커 DB 왕복 게이트(TASK-067). (#160 이 A 대조 뷰 Done + B TASK-170 S0~S4 관통.) ⚠ **VDA5050 논의**: 표현력 비대칭 실측(ADR-051 §D2)이 배경 가능성 — 브리핑에서 AI 가 먼저 꺼낼 것.
@@ -134,6 +136,7 @@ up -d postgres` → `probe_solution_test` DB 생성 → `TEST_DATABASE_URL=... P
 
 > 최근만. #061~#031 상세는 [state_archive.md](../../../06_evolution/state_archive.md) `최근 결정/작업 메모`.
 
+- **#186 (2026-09-05)**: **ADR-003 Amendment 1** — TimescaleDB 는 관제 인스턴스 1:1 전용, 솔루션 RDB 와 분리(Master: "관제는 수평 확장 서비스") · 서비스는 소비자 도래 시. **CI 예산** — 9월 1,683/2,000 소진(내 슬라이스별 푸시 3회) → 9/21 풀런 1회, 그전 `[skip ci]`. **디자인** — 요청은 작업 중에 꺼낼 것(이번엔 끝나고 물어서 나옴) · 회신: 저작 = 상세 카드 · 초안 핀 = 점선 칩 · 오버라이드 = 예외만. **다음 세션 = Master 시안 손질 먼저**(편집기 오버레이 탭).
 - **#185 (2026-09-05)**: **디자인 회신 17파일 반입 + 라벨 결정.** ① 반입 절차 재확인 = Master URL 1개(`outbox/urls.md`)→표 파싱→`curl` 제자리·`outbox` 미생성·회신 블록은 "첨부 위치" 앵커로 삽입. ② 디자인이 시안 버그를 스스로 찾았다(AppShell `wired` 누락). ③ **Master 결정: 표준 템플릿 라벨 「이재」·「적재」** — 계약이 E84 신호를 걷어냈으니 이름도 따라간다. ④ **#184 는 Gemini 신모델 실험 세션**이었고 git 처리가 서툴러 `.git/index` 0바이트 잔재 — 다른 모델 세션 뒤 첫 브리핑은 git 실태(인덱스·미푸시)부터 실측.
 - **#182 (2026-09-03)**: **ADR-062 — 설비는 타입/개체/배치 세 층. 기준정보(타입·개체)는 AppShell 만, 편집기는 배치만**(Master "여러 조건 고민 말고 원칙으로"). #146 "모델 층 없음" 대체(트리거 발동). 솔루션 설비 배정 단계 없음(배치=배정) · 편집기 개체 속성 읽기 전용(형상관리 경계 = 오버레이+월드팩) · 로봇은 대상 아님(B56). TASK-173 S1·S2·S3 같은 세션 완주.
 - **#164-B (2026-08-22)**: **TASK-067 슬라이스 B = conduit MQTT 로봇 실배선 (Master 결정: 브로커 Fleet 내장, ADR-053).** `rumqttd`+conduit 를 fleet `serve` 정규 dep 승격 → `start_conduit_broker`(임베디드 rumqttd 스레드)+`wire_conduit_robots`(StubAdapter seam)+`FLEET_STUB_ROBOTS`. 신규 `conduit-robot` bin(실 아웃오브프로세스 로봇). **실증**: 작업 할당 왕복(cmd/ack/state 3토픽·mission fidelity) + **Fleet 재시작→동일 결과**(로봇 끈질긴 재연결·ConnAck 재구독·retained 재announce). **교훈 3건**: ① **교착="들어본 로봇만 스케줄"** — fleet `available`=로봇 보고 스냅샷(`robot_states()`→`is_available()`), conduit 로봇이 무보고면 영영 안 받음 → 초기 idle 보고+retained 로 해소. ② **retained 가 순서를 흡수** — 로봇·fleet 어댑터 중 누가 먼저 붙든 나중 구독자가 last-known 받음(비-retain 이면 초기 상태 유실). ③ **Master 어휘 "배차"❌→"작업 할당"**(우리는 로봇 관리이지 車 할당, 여러 번 지적 → 메모리 `avoid-baecha-use-task-assignment` 신설). mid-task 영속 복구=TASK-170. 검증 conduit 7·clippy/fmt 0.
@@ -171,6 +174,7 @@ up -d postgres` → `probe_solution_test` DB 생성 → `TEST_DATABASE_URL=... P
 
 ## 이월 항목
 
+- **#186 — TASK-174 후속 6건**(계약 3 · 화면 3, 상세 = project_state §다음 시작점 2) · **Master 검수 판단 7건** · **⏰ 9/21 CI 풀런**(그전 `[skip ci]`) · **표준 행 표 액션 숨김**(공용 CrudTable) · **`tests/test_support_gate.rs` expect_used 3**(feature clippy 조합, CI 무관) · **`sw_instances` 테스트 원시 `?organization_id=`**(누적 행에 밀리는 기존 결함).
 - **#130 신설 — CI 는 무료 분을 쓴다.** 비공개 리포라 실행마다 계정 쿼터를 소모하고(Free 월 2,000분 · macOS 10× · 결제수단 없으면 소진 시 **차단**), 8/1~8/2 이틀에 **69%** 를 썼다. 정책 SSOT = `CLAUDE.md` §CI 실행 정책(**기본 스킵**, 6조건일 때만 실행). **9월 이후 이 정책으로 무료 분을 쓴다**(Master).
 - **#130 신설 — 공개 전환은 열린 판단.** 표준 러너가 무료가 되지만 **커밋 521개 전부**가 공개되고, `b9e0b3f`(#106 기록 문구 정리) **이전 327 커밋에 옛 문구가 남아 있다**. 실제 비밀키는 히스토리에 없다(확인 완료). **IP·고용 경계 판단이 선행하므로 AI 가 정하지 않는다.**
 - **단일 SSOT = project_state §이월 백로그 표(상시 휴대, #105 신설).** ⚠ **#141**: 그 표가 `0663d97`(#139 마감)의 R1 하베스트에 딸려 나가 **두 세션 동안 없었고**, `git show 0663d97^:…` 로 **전문 복원**했다. R1 규칙에 *"이 표는 하베스트 대상이 아니다"* 를 박았다. 본 문서의 구 저심각 목록(TASK-134·TASK-104 실드라이버 후속·e2e 헬퍼 추출·TASK-049 리뷰 노트 3건·TASK-130 de-sim)은 그 표의 C2 행으로 이관.
@@ -183,6 +187,7 @@ up -d postgres` → `probe_solution_test` DB 생성 → `TEST_DATABASE_URL=... P
 
 | 세션 | 날짜 | 주요 내용 |
 |------|------|----------|
+| **#186** | 2026-09-05 | **ADR-063 규약 ①~⑤ 완주(TASK-174) + ADR-003 Amendment 1 + CI 예산 9/21 규칙 + 디자인 왕복** — `protocols`·버전·시드 6 · `direct_comm` · 승격 핀·게이트 · AppShell 「규약」·격자 저작·편집기 「규약」 절·「규약 핀」 행 · e2e 5/5 · timescale→`postgres:16` 볼륨 이행 · 회신 A~D + 계약 요청 3 · 다음 = Master 시안 손질 |
 | **#185** | 2026-09-05 | **디자인 회신 17파일 반입 + 「이재」·「적재」 라벨 확정 + git 인덱스 복구** — 통일 규격 10장 · 규약 완성 · AppShell `wired` 버그 · 재요청 4건 해소 · 커밋 fdacaf5e · CI dispatch 33889072513 |
 | **#184** | 2026-09-04 | **클라이언트 전수 코드리뷰 + 4건 수정(Gemini 신모델 실험)** — 설비 삭제 시 포트 `equip_id` 고아 해제 · Select 가드 · `useWatch` · simulation 로케일 테스트 · 커밋 5a654063 |
 | **#182** | 2026-09-03 | **ADR-062 설비 세 층 + TASK-173 S1·S2·S3 완주** — 입구 비교→"편집기에서도 하지 말자"→원칙 확정 · 0039 타입 층/시드 7 · 0040 placements · 0041 placed · 편집기 개체 고르기 · CI grep 필터 결함 |
