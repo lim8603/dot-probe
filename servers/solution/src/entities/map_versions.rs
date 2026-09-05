@@ -667,6 +667,19 @@ async fn delete_version(
 ) -> ApiResult<StatusCode> {
     let version = fetch(&state, map_id, version_id).await?;
 
+    // A pinned version is what some solution's layout is drawn on (0045) —
+    // deleting it would silently re-base that layout.
+    let pinned: bool =
+        sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM solutions WHERE map_version_id = $1)")
+            .bind(version.id)
+            .fetch_one(&state.pool)
+            .await?;
+    if pinned {
+        return Err(ApiError::Conflict(
+            "this background version is pinned by a solution — re-pin it first".to_owned(),
+        ));
+    }
+
     let latest: Option<Uuid> = sqlx::query_scalar(
         "SELECT id FROM map_versions WHERE map_id = $1 ORDER BY version_no DESC LIMIT 1",
     )

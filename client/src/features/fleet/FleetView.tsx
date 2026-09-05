@@ -765,6 +765,7 @@ export default function FleetView() {
           <FleetMap
             solutionId={live?.id ?? null}
             mapId={live?.mapId ?? null}
+            mapVersionId={live?.mapVersionId ?? null}
             robots={markers}
             selectedRobotId={selectedRobotId}
             selectedRobot={selectedRobot}

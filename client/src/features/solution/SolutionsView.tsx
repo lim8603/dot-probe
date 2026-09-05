@@ -23,6 +23,7 @@ import { useOrganizations } from '../master/useOrganizations';
 import { useOrganizationFilter } from '../master/useOrganizationFilter';
 import { formatWorldPackOption, isRunning, lifecycleChip, shortHash } from './solutionMeta';
 import { useWorldPacks } from './useWorldPacks';
+import { useMapVersions } from './useMapVersions';
 
 type Solution = components['schemas']['Solution'];
 type CreateSolution = components['schemas']['CreateSolution'];
@@ -32,10 +33,12 @@ interface FormValues {
   name: string;
   map_id: string;
   world_pack_hash: string;
+  /** 핀할 배경 버전(0045) — 발행 버전이 없는 배경이면 빈 값(서버 = 핀 없음). */
+  map_version_id: string;
   organization_id: string;
 }
 
-const EMPTY_FORM: FormValues = { name: '', map_id: '', world_pack_hash: '', organization_id: '' };
+const EMPTY_FORM: FormValues = { name: '', map_id: '', world_pack_hash: '', map_version_id: '', organization_id: '' };
 
 /**
  * 솔루션 목록 (TASK-058E, ui_spec §3.1.2 목록 행).
@@ -78,7 +81,9 @@ export default function SolutionsView() {
         name: z.string().trim().min(1, t('solutions.validation.required')),
         map_id: z.string().min(1, t('solutions.validation.required')),
         world_pack_hash: z.string().min(1, t('solutions.validation.required')),
-        organization_id: z.string(),
+        map_version_id: z.string(),
+        // 조직은 화면 규칙으로 필수다(마스터 1차 수정 시안) — 서버는 라벨이라 선택(ADR-030).
+        organization_id: z.string().min(1, t('solutions.validation.required')),
       }),
     [t],
   );
@@ -87,6 +92,12 @@ export default function SolutionsView() {
   // 생성 폼에서 선택한 배경의 월드팩(버전) 목록이 따라온다 — 배경 미선택이면 빈 목록.
   const mapIdValue = useWatch({ control: form.control, name: 'map_id' });
   const { packs, loading: packsLoading } = useWorldPacks(mapIdValue);
+  // 핀할 배경 버전 — 목록이 오면 최신을 기본으로 채운다(ADR-020 §4: 초안부터 핀).
+  const { versions, loading: versionsLoading } = useMapVersions(mapIdValue);
+  const mapVersionValue = useWatch({ control: form.control, name: 'map_version_id' });
+  useEffect(() => {
+    if (!mapVersionValue && versions.length > 0) form.setValue('map_version_id', versions[0].id);
+  }, [form, mapVersionValue, versions]);
 
   const resetForm = useCallback(
     (data: Solution | null) => {
@@ -96,6 +107,7 @@ export default function SolutionsView() {
               name: data.name,
               map_id: data.map_id,
               world_pack_hash: data.world_pack_hash,
+              map_version_id: data.map_version_id ?? '',
               organization_id: data.organization_id ?? '',
             }
           : EMPTY_FORM,
@@ -172,6 +184,7 @@ export default function SolutionsView() {
       name: values.name,
       map_id: values.map_id,
       world_pack_hash: values.world_pack_hash,
+      map_version_id: values.map_version_id || null,
       organization_id: values.organization_id || null,
     });
   });
@@ -229,11 +242,14 @@ export default function SolutionsView() {
         <Controller
           name="organization_id"
           control={form.control}
-          render={({ field }) => (
+          render={({ field, fieldState }) => (
             <OrganizationSelect
               organizations={orgs.organizations}
               value={field.value}
               onChange={(value) => field.onChange(value ?? '')}
+              required
+              error={!!fieldState.error}
+              helperText={fieldState.error?.message}
             />
           )}
         />
@@ -251,6 +267,7 @@ export default function SolutionsView() {
               onChange={(e) => {
                 field.onChange(e);
                 form.setValue('world_pack_hash', '');
+                form.setValue('map_version_id', '');
               }}
             >
               {maps.length === 0 && (
@@ -261,6 +278,31 @@ export default function SolutionsView() {
               {maps.map((l) => (
                 <MenuItem key={l.id} value={l.id}>
                   {l.name}
+                </MenuItem>
+              ))}
+            </TextField>
+          )}
+        />
+        <Controller
+          name="map_version_id"
+          control={form.control}
+          render={({ field }) => (
+            <TextField
+              {...field}
+              select
+              label={t('solutions.form.mapVersion')}
+              disabled={!mapIdValue || versionsLoading || versions.length === 0}
+              helperText={t('solutions.form.mapVersionHelp')}
+              inputProps={{ 'data-testid': 'solution-map-version' }}
+            >
+              {versions.length === 0 && (
+                <MenuItem value="" disabled>
+                  {versionsLoading ? t('solutions.form.worldPackLoading') : t('solutions.form.noMapVersions')}
+                </MenuItem>
+              )}
+              {versions.map((v) => (
+                <MenuItem key={v.id} value={v.id}>
+                  v{v.version_no} · {shortHash(v.content_hash)}
                 </MenuItem>
               ))}
             </TextField>

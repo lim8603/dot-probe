@@ -22,15 +22,19 @@ test('솔루션 생성→승격→클론→라이브 스위칭 + 이력', async 
   const cloneName = `${solName} (복사)`;
   // 라이브가 될 복사본이 이 spec 의 잔재 본체다. 배경은 솔루션이 사라진 뒤에야
   // 지워지므로 순서는 픽스처가 정한다(solutions → maps).
+  const orgName = 'e2e-sol-org';
   cleanup.track('solutions', solName);
   cleanup.track('solutions', cloneName);
   cleanup.track('maps', mapName);
+  cleanup.track('organizations', orgName);
   // 고정 이름이므로 이전 실행이 죽으며 남긴 행을 먼저 치운다 (#115, 이월 A9).
   await cleanup.reclaim();
 
-  // ── API 시드: 배경 + 월드팩 ───────────────────────────────────────────────
+  // ── API 시드: 조직 + 배경 + 월드팩 ────────────────────────────────────────
   const token = await apiToken(request);
   const auth = { headers: { Authorization: `Bearer ${token}` } };
+  const orgRes = await request.post('/api/v1/organizations', { ...auth, data: { name: orgName } });
+  expect(orgRes.ok(), `org seed (${orgRes.status()})`).toBeTruthy();
   const mapRes = await request.post('/api/v1/maps', {
     ...auth,
     data: { name: mapName },
@@ -51,9 +55,14 @@ test('솔루션 생성→승격→클론→라이브 스위칭 + 이력', async 
   await page.getByRole('button', { name: '추가' }).click();
   await expect(dialog.getByText('솔루션 생성')).toBeVisible();
   await dialog.getByLabel('이름').fill(solName);
+  // 조직은 화면 규칙으로 필수다(마스터 1차 수정 시안).
+  await dialog.getByLabel('조직').click();
+  await page.getByRole('option', { name: orgName }).click();
   // MUI Select 는 숨은 input 이 라벨을 받아 getByLabel 로는 안 잡힌다 — combobox role 로 연다.
   await dialog.getByRole('combobox', { name: '배경', exact: true }).click();
   await page.getByRole('option', { name: mapName }).click();
+  // 발행된 배경 버전이 없는 배경 — 버전 칸은 잠기고 핀 없이 만들어진다(발행 전 배경).
+  await expect(dialog.getByTestId('solution-map-version')).toBeDisabled();
   await dialog.getByRole('combobox', { name: '배경 버전(월드팩)' }).click();
   await page.getByRole('option').first().click();
   await dialog.getByRole('button', { name: '저장' }).click();

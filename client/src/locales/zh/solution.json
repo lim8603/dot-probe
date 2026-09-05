@@ -657,7 +657,10 @@
       "worldPack": "背景版本（World Pack）",
       "worldPackHelp": "自 Draft 起按哈希固定 — 不会自动传播",
       "worldPackLoading": "加载中…",
-      "noWorldPacks": "该背景没有已发布的 World Pack"
+      "noWorldPacks": "该背景没有已发布的 World Pack",
+      "mapVersion": "背景版本",
+      "mapVersionHelp": "自草稿起在此版本上绘制 — 发布新版本也不会移动",
+      "noMapVersions": "没有已发布的背景版本 — 请先导入并发布"
     }
   },
   "detail": {
@@ -747,7 +750,8 @@
     "repin": {
       "title": "更新背景（重新固定）",
       "caption": "显式重新固定到所选背景版本。晋级时将重新校验 Layout Integrity。",
-      "version": "背景版本",
+      "version": "World Pack",
+      "mapVersion": "背景版本",
       "current": "当前固定",
       "submit": "重新固定",
       "done": "背景已重新固定"

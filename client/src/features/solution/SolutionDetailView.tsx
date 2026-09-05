@@ -39,6 +39,7 @@ import PromotionGateDialog from './PromotionGateDialog';
 import VersionLineagePanel from './VersionLineagePanel';
 import { formatWorldPackOption, isRunning, lifecycleChip, shortHash } from './solutionMeta';
 import { useWorldPacks } from './useWorldPacks';
+import { useMapVersion, useMapVersions } from './useMapVersions';
 import { useOverlayDocument } from '../layout/useOverlayDocument';
 import { type Protocol } from '../master/useProtocols';
 
@@ -101,6 +102,8 @@ export default function SolutionDetailView() {
   const [solution, setSolution] = useState<Solution | null>(null);
   const [etag, setEtag] = useState<string | null>(null);
   const [map, setMap] = useState<BackgroundMap | null>(null);
+  // 핀한 배경 버전(0045) — 머리 줄과 매니페스트가 `v{n}` 으로 보인다.
+  const pinnedVersion = useMapVersion(solution?.map_id, solution?.map_version_id);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [tab, setTab] = useState<TabKey>('composition');
   const [busy, setBusy] = useState(false);
@@ -450,6 +453,7 @@ export default function SolutionDetailView() {
           <PushPinOutlinedIcon sx={{ fontSize: 15, color: 'text.secondary' }} />
           <Typography variant="body2" color="text.secondary">
             {t('detail.backgroundPin', { name: map?.name ?? '' })}{' '}
+            {pinnedVersion && <Box component="span" data-testid="solution-pinned-version">v{pinnedVersion.version_no} </Box>}
             <Box component="span" sx={{ fontFamily: 'monospace' }}>
               @{shortHash(solution.world_pack_hash)}
             </Box>
@@ -584,6 +588,7 @@ function CompositionTab({
   onOpenLineage: () => void;
 }) {
   const { t } = useTranslation('solution');
+  const pinnedVersion = useMapVersion(solution.map_id, solution.map_version_id);
 
   // 오버레이는 ADR-020 합성 5요소 중 **솔루션이 유일하게 소유하고 편집하는**
   // 부분인데 매니페스트에서 빠져 있었다(#111 시안 대조). 배경·정책·SW 핀만
@@ -629,6 +634,7 @@ function CompositionTab({
         <Stack direction="row" spacing={1} alignItems="center">
           <Typography variant="body2">
             {map?.name ?? ''}{' '}
+            {pinnedVersion && <Box component="span">v{pinnedVersion.version_no} </Box>}
             <Box component="span" sx={{ fontFamily: 'monospace', color: 'text.secondary' }}>
               @{shortHash(solution.world_pack_hash)}
             </Box>
@@ -1092,12 +1098,21 @@ function RepinDialog({
 }) {
   const { t, i18n } = useTranslation('solution');
   const { packs } = useWorldPacks(open ? solution.map_id : null);
+  const { versions } = useMapVersions(open ? solution.map_id : null);
   const [selected, setSelected] = useState('');
+  const [selectedVersion, setSelectedVersion] = useState('');
 
   // 성공했을 때만 닫는다 — 실패를 성공처럼 닫아 선택을 폐기하지 않는다(#092 리뷰).
+  // 두 축(배경 버전 · 월드팩) 중 고른 것만 보낸다 — 안 고른 축은 서버가 유지한다.
   const repin = () => {
-    if (!selected) return;
-    void saveDefinition({ world_pack_hash: selected }, t('detail.repin.done')).then((ok) => {
+    if (!selected && !selectedVersion) return;
+    void saveDefinition(
+      {
+        ...(selected ? { world_pack_hash: selected } : {}),
+        ...(selectedVersion ? { map_version_id: selectedVersion } : {}),
+      },
+      t('detail.repin.done'),
+    ).then((ok) => {
       if (ok) onClose();
     });
   };
@@ -1109,6 +1124,28 @@ function RepinDialog({
         <Typography variant="body2" color="text.secondary" sx={{ mb: 1.5 }}>
           {t('detail.repin.caption')}
         </Typography>
+        <TextField
+          select
+          fullWidth
+          size="small"
+          label={t('detail.repin.mapVersion')}
+          value={selectedVersion}
+          onChange={(e) => setSelectedVersion(e.target.value)}
+          sx={{ mb: 1.5 }}
+          inputProps={{ 'data-testid': 'repin-map-version' }}
+        >
+          {versions.length === 0 && (
+            <MenuItem value="" disabled>
+              {t('solutions.form.noMapVersions')}
+            </MenuItem>
+          )}
+          {versions.map((v) => (
+            <MenuItem key={v.id} value={v.id} disabled={v.id === solution.map_version_id}>
+              v{v.version_no} · {shortHash(v.content_hash)}
+              {v.id === solution.map_version_id ? ` (${t('detail.repin.current')})` : ''}
+            </MenuItem>
+          ))}
+        </TextField>
         <TextField
           select
           fullWidth
@@ -1127,7 +1164,7 @@ function RepinDialog({
       </DialogContent>
       <DialogActions>
         <Button onClick={onClose}>{t('gate.cancel')}</Button>
-        <Button variant="contained" disabled={!selected} onClick={repin}>
+        <Button variant="contained" disabled={!selected && !selectedVersion} onClick={repin}>
           {t('detail.repin.submit')}
         </Button>
       </DialogActions>

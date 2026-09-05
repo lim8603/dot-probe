@@ -21,6 +21,8 @@ export interface LiveSolution {
   name: string;
   /** 핀한 배경 — 관제 맵이 깔 타일의 출처. */
   mapId: string;
+  /** 핀한 배경 버전(0045) — 없으면 최신으로 폴백. */
+  mapVersionId: string | null;
 }
 
 export interface LiveSolutionsState {
@@ -60,7 +62,7 @@ export function useLiveSolutions(): LiveSolutionsState {
       setLives(
         paged.items
           .filter((s) => isRunning(String(s.state ?? '')))
-          .map((s) => ({ id: s.id, name: s.name, mapId: s.map_id })),
+          .map((s) => ({ id: s.id, name: s.name, mapId: s.map_id, mapVersionId: s.map_version_id ?? null })),
       );
       setError(null);
     } catch (err) {

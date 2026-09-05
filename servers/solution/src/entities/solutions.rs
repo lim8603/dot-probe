@@ -73,6 +73,11 @@ pub struct Solution {
     pub id: Uuid,
     pub name: String,
     pub map_id: Uuid,
+    /// The published background version this solution is built on (ADR-020
+    /// §4 `MapPin`, migration 0045) — the editor and the fleet view read tiles
+    /// and extent from *this* version, never from "the newest". `None` only
+    /// while the background has no published version.
+    pub map_version_id: Option<Uuid>,
     pub world_pack_hash: String,
     pub robot_assignments: Value,
     pub policy_json: Option<Value>,
@@ -98,6 +103,10 @@ pub struct Solution {
 pub struct CreateSolution {
     pub name: String,
     pub map_id: Uuid,
+    /// Background version to pin; must belong to `map_id`. Omitted = the
+    /// map's newest published version *at creation time* (still a pin —
+    /// later publishes do not move it).
+    pub map_version_id: Option<Uuid>,
     pub world_pack_hash: String,
     #[serde(default = "empty_array")]
     pub robot_assignments: Value,
@@ -119,6 +128,9 @@ pub struct UpdateSolution {
     /// ADR-020 "배경 업데이트" — explicit re-pin to another world pack of the
     /// same map (draft only, like every definition edit). Absent = keep.
     pub world_pack_hash: Option<String>,
+    /// ADR-020 "배경 업데이트" for the background version: re-pin to another
+    /// published version of the same map. Absent = keep.
+    pub map_version_id: Option<Uuid>,
     /// Organization label; `null` clears it.
     pub organization_id: Option<Uuid>,
 }
@@ -208,11 +220,18 @@ async fn create(
             body.environment_profile
         )));
     }
+    if let Some(version_id) = body.map_version_id {
+        check_map_version(&state, body.map_id, version_id).await?;
+    }
+    // No version given = pin the newest published one *now* (ADR-020 §4: a
+    // draft pins from day one; there is no "follow the latest" state).
     let row = sqlx::query_as::<_, Solution>(
         "INSERT INTO solutions
             (name, map_id, world_pack_hash, robot_assignments, policy_json,
-             sw_package_ids, environment_profile, organization_id)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+             sw_package_ids, environment_profile, organization_id, map_version_id)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8,
+                 COALESCE($9, (SELECT id FROM map_versions WHERE map_id = $2
+                                ORDER BY version_no DESC LIMIT 1)))
          RETURNING *",
     )
     .bind(&body.name)
@@ -223,9 +242,30 @@ async fn create(
     .bind(&body.sw_package_ids)
     .bind(&body.environment_profile)
     .bind(body.organization_id)
+    .bind(body.map_version_id)
     .fetch_one(&state.pool)
     .await?;
     Ok((StatusCode::CREATED, Json(row)))
+}
+
+/// A background-version pin must name a published version of *this* map —
+/// a cross-map pin would put the overlay on another site's coordinate system
+/// and only surface as a wrong drawing much later.
+async fn check_map_version(state: &AppState, map_id: Uuid, version_id: Uuid) -> ApiResult<()> {
+    let same_map: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM map_versions WHERE id = $1 AND map_id = $2)",
+    )
+    .bind(version_id)
+    .bind(map_id)
+    .fetch_one(&state.pool)
+    .await?;
+    if same_map {
+        Ok(())
+    } else {
+        Err(ApiError::Validation(
+            "map_version_id is not a published version of this solution's map".to_owned(),
+        ))
+    }
 }
 
 /// Update the definition — draft only (ADR-020: live/retired bundles are
@@ -260,11 +300,16 @@ async fn update(
             ));
         }
     }
+    if let Some(version_id) = body.map_version_id {
+        let current = fetch(&state, id).await?;
+        check_map_version(&state, current.map_id, version_id).await?;
+    }
     let row = sqlx::query_as::<_, Solution>(
         "UPDATE solutions SET
             name = $2, robot_assignments = $3, policy_json = $4, sw_package_ids = $5,
             world_pack_hash = COALESCE($7, world_pack_hash),
             organization_id = $8,
+            map_version_id = COALESCE($9, map_version_id),
             version = version + 1, updated_at = now()
          WHERE id = $1 AND ($6::integer IS NULL OR version = $6) AND lifecycle = 'draft'
          RETURNING *",
@@ -277,6 +322,7 @@ async fn update(
     .bind(expected)
     .bind(&body.world_pack_hash)
     .bind(body.organization_id)
+    .bind(body.map_version_id)
     .fetch_optional(&state.pool)
     .await?;
     match row {
@@ -671,8 +717,8 @@ async fn clone_solution(
     let row = sqlx::query_as::<_, Solution>(
         "INSERT INTO solutions
             (name, map_id, world_pack_hash, robot_assignments, policy_json,
-             sw_package_ids, environment_profile)
-         VALUES ($1, $2, $3, $4, $5, $6, 'SIMULATION')
+             sw_package_ids, environment_profile, map_version_id)
+         VALUES ($1, $2, $3, $4, $5, $6, 'SIMULATION', $7)
          RETURNING *",
     )
     .bind(&name)
@@ -681,6 +727,7 @@ async fn clone_solution(
     .bind(&source.robot_assignments)
     .bind(&source.policy_json)
     .bind(&source.sw_package_ids)
+    .bind(source.map_version_id)
     .fetch_one(&mut *tx)
     .await?;
     // ADR-020 축 2: clone = 배경 핀 유지 + **나머지 deep copy**, and the overlay

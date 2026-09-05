@@ -123,7 +123,7 @@ export default function LayoutEditorView() {
   const pin = useSolutionPin(id);
   // 설비 카드 「규약」 절의 선택지 — 표준 템플릿 + 이 솔루션 조직의 규약 (ADR-063).
   const protocolCatalog = useProtocolCatalog(pin.organizationId);
-  const background = useMapBackground(pin.mapId);
+  const background = useMapBackground(pin.mapId, pin.mapVersionId);
   // 배경 타일 기술자는 안정적인 정체성이어야 한다 — 인라인 객체 리터럴로 넘기면
   // 매 렌더(포인터 이동 시 `setPointer` 가 상위를 재렌더한다)마다 새 객체가 되어
   // 캔버스의 타일 effect(`[backgroundTiles, extent]`)가 재실행되고, 그때마다

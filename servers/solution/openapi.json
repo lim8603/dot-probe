@@ -436,6 +436,14 @@
             "type": "string",
             "format": "uuid"
           },
+          "map_version_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "Background version to pin; must belong to `map_id`. Omitted = the\nmap's newest published version *at creation time* (still a pin —\nlater publishes do not move it)."
+          },
           "name": {
             "type": "string"
           },
@@ -2194,6 +2202,14 @@
             "type": "string",
             "format": "uuid"
           },
+          "map_version_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "The published background version this solution is built on (ADR-020\n§4 `MapPin`, migration 0045) — the editor and the fleet view read tiles\nand extent from *this* version, never from \"the newest\". `None` only\nwhile the background has no published version."
+          },
           "name": {
             "type": "string"
           },
@@ -2914,6 +2930,14 @@
           "name"
         ],
         "properties": {
+          "map_version_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "ADR-020 \"배경 업데이트\" for the background version: re-pin to another\npublished version of the same map. Absent = keep."
+          },
           "name": {
             "type": "string"
           },

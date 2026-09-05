@@ -18,6 +18,8 @@ export interface SolutionPin {
   lifecycle: string | null;
   /** 핀한 배경의 id — 발행된 배경 버전(타일·extent)을 여는 키(ADR-028). */
   mapId: string | null;
+  /** 핀한 배경 **버전**(0045) — 편집기가 까는 타일·extent 는 이 버전이다. 없으면 발행 전 배경. */
+  mapVersionId: string | null;
   mapName: string;
   shortHash: string;
   /** 소유 조직 — 설비 카드의 규약 카탈로그(표준 + 이 조직)를 거르는 키 (ADR-063). */
@@ -29,6 +31,7 @@ const EMPTY: SolutionPin = {
   solutionName: '',
   lifecycle: null,
   mapId: null,
+  mapVersionId: null,
   mapName: '',
   shortHash: '',
   organizationId: null,
@@ -60,6 +63,7 @@ export function useSolutionPin(solutionId: string | undefined): SolutionPin {
           solutionName: solution.name,
           lifecycle: solution.lifecycle ?? null,
           mapId: solution.map_id,
+          mapVersionId: solution.map_version_id ?? null,
           mapName,
           shortHash: (solution.world_pack_hash ?? '').slice(0, 8),
           organizationId: solution.organization_id ?? null,

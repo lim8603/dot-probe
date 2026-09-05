@@ -54,6 +54,8 @@ export interface FleetMapProps {
   solutionId: string | null;
   /** 그 솔루션이 핀한 배경. */
   mapId: string | null;
+  /** 그 솔루션이 핀한 배경 버전 — 관제가 까는 타일은 이 버전이다(0045). */
+  mapVersionId: string | null;
   robots: RobotMarker[];
   selectedRobotId: string | null;
   /** 선택된 로봇의 전체 상태 — 팝업이 배터리·연결까지 보여 준다. */
@@ -161,6 +163,7 @@ function pointInPolygon(x: number, y: number, ring: number[][]): boolean {
 export default function FleetMap({
   solutionId,
   mapId,
+  mapVersionId,
   robots,
   selectedRobotId,
   selectedRobot,
@@ -179,7 +182,7 @@ export default function FleetMap({
 }: FleetMapProps) {
   const { t } = useTranslation('fleet');
   const theme = useTheme();
-  const { background } = useMapBackground(mapId);
+  const { background } = useMapBackground(mapId, mapVersionId);
   const { doc } = useOverlayDocument(solutionId ?? undefined);
   const [view, setView] = useState<MapViewApi | null>(null);
   const [visibility, setVisibility] = useState<Record<FleetLayerKey, boolean>>(ALL_VISIBLE);

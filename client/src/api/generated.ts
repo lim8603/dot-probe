@@ -210,6 +210,13 @@ export interface components {
             environment_profile?: string;
             /** Format: uuid */
             map_id: string;
+            /**
+             * Format: uuid
+             * @description Background version to pin; must belong to `map_id`. Omitted = the
+             *     map's newest published version *at creation time* (still a pin —
+             *     later publishes do not move it).
+             */
+            map_version_id?: string | null;
             name: string;
             /**
              * Format: uuid
@@ -1022,6 +1029,14 @@ export interface components {
             lifecycle: string;
             /** Format: uuid */
             map_id: string;
+            /**
+             * Format: uuid
+             * @description The published background version this solution is built on (ADR-020
+             *     §4 `MapPin`, migration 0045) — the editor and the fleet view read tiles
+             *     and extent from *this* version, never from "the newest". `None` only
+             *     while the background has no published version.
+             */
+            map_version_id?: string | null;
             name: string;
             /**
              * Format: uuid
@@ -1339,6 +1354,12 @@ export interface components {
             seed: number;
         };
         UpdateSolution: {
+            /**
+             * Format: uuid
+             * @description ADR-020 "배경 업데이트" for the background version: re-pin to another
+             *     published version of the same map. Absent = keep.
+             */
+            map_version_id?: string | null;
             name: string;
             /**
              * Format: uuid
