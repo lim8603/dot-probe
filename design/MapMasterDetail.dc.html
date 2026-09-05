@@ -129,6 +129,7 @@
             <div style="{{ headCell }}">설명</div>
             <div style="{{ headCell }}">콘텐츠 해시</div>
             <div style="{{ headCell }}">상태</div>
+            <div style="{{ headCellR }}">액션</div>
           </div>
           <sc-for list="{{ versions }}" as="v" hint-placeholder-count="3">
             <div style="{{ v._rowStyle }}">
@@ -137,6 +138,7 @@
               <div style="{{ v._noteStyle }}" title="{{ v.note }}">{{ v.note }}</div>
               <div style="{{ hashText }}">{{ v.hash }}</div>
               <div><span style="{{ v._useStyle }}">{{ v.use }}</span></div>
+              <div style="{{ vActionCell }}"><button style="{{ vEditBtn }}" onClick="{{ openEditor }}">편집</button></div>
             </div>
           </sc-for>
         </div>
@@ -261,6 +263,14 @@
           <button style="{{ dlgCancelD }}" onClick="{{ closeAdd }}">취소</button>
           <button style="{{ dlgPrimaryD }}" onClick="{{ closeAdd }}">추가</button>
         </div>
+      </div>
+    </div>
+  </sc-if>
+
+  <sc-if value="{{ editorOpen }}" hint-placeholder-val="{{ false }}">
+    <div style="{{ dlgScrim }}" onClick="{{ closeEditor }}">
+      <div style="{{ editorCard }}" onClick="{{ stopClick }}">
+        <dc-import name="BackgroundEditor" dark="{{ dark }}" map-name="{{ editorMapName }}" from-version="{{ editorFromVersion }}" hint-size="100%,100%" style="width:100%; height:100%;"></dc-import>
       </div>
     </div>
   </sc-if>
@@ -430,7 +440,7 @@ class Component extends DCLogic {
       versions = sel.versions.map(v => ({
         ver: v.ver, date: v.date, hash: v.hash, use: v.use, note: v.note || "설명 없음",
         _noteStyle: "font-size:12.5px; color:" + (v.note ? t.textMute : t.textFaint) + "; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;" + (v.note ? "" : " font-style:italic;"),
-        _rowStyle: "display:grid; grid-template-columns:0.6fr 0.9fr 1.7fr 1fr 1fr; gap:8px; align-items:center; padding:11px 14px; border:1px solid " + t.border + "; border-top:none; background:" + (v.useKind === "current" ? (dark ? "rgba(66,165,245,.08)" : "rgba(21,101,192,.05)") : "transparent") + ";",
+        _rowStyle: "display:grid; grid-template-columns:0.6fr 0.9fr 1.6fr 1fr 1fr 62px; gap:8px; align-items:center; padding:11px 14px; border:1px solid " + t.border + "; border-top:none; background:" + (v.useKind === "current" ? (dark ? "rgba(66,165,245,.08)" : "rgba(21,101,192,.05)") : "transparent") + ";",
         _verStyle: "font-size:13.5px; font-weight:700; color:" + t.text + "; font-variant-numeric:tabular-nums;",
         _useStyle: v.useKind === "current" ? chipPrimary : chipDefault,
       }));
@@ -543,6 +553,15 @@ class Component extends DCLogic {
       closeAdd: () => this.setState({ addOpen: false }),
       addOrgOptions: [{ value: "", label: "미지정" }].concat(this.activeOrgs ? this.activeOrgs().map(o => ({ value: o, label: o })) : []),
 
+      headCellR: headCell + " text-align:right;",
+      vActionCell: "text-align:right;",
+      vEditBtn: "white-space:nowrap; border:1px solid " + t.border + "; background:transparent; color:" + t.primary + "; border-radius:4px; padding:3px 9px; font:inherit; font-size:11.5px; font-weight:700; cursor:pointer;",
+      editorOpen: !!s.editorOpen,
+      openEditor: (e) => { if (e) e.stopPropagation(); this.setState({ editorOpen: true, notice: "" }); },
+      closeEditor: () => this.setState({ editorOpen: false }),
+      editorFromVersion: sel ? sel.versions[0].ver : "v1",
+      editorMapName: sel ? sel.name : "",
+      editorCard: "width:1100px; max-width:100%; height:100%; max-height:100%; display:flex; border-radius:10px; overflow:hidden; box-shadow:0 12px 36px rgba(0,0,0,.35);",
       importOpen: !!s.importOpen,
       closeImport: () => this.setState({ importOpen: false }),
       wizardCard: "width:960px; max-width:100%; max-height:100%; overflow:auto; border-radius:10px; box-shadow:0 12px 36px rgba(0,0,0,.35);",
@@ -600,7 +619,7 @@ class Component extends DCLogic {
       lockIcon: this.icon("lock", 12),
       vCaption: "font-size:12px; color:" + t.textFaint + "; margin-bottom:12px; line-height:1.5;",
       versions: versions,
-      vTableHead: "display:grid; grid-template-columns:0.6fr 0.9fr 1.7fr 1fr 1fr; gap:8px; padding:10px 14px; background:" + t.headBg + "; border:1px solid " + t.border + "; border-radius:6px 6px 0 0;",
+      vTableHead: "display:grid; grid-template-columns:0.6fr 0.9fr 1.6fr 1fr 1fr 62px; gap:8px; padding:10px 14px; background:" + t.headBg + "; border:1px solid " + t.border + "; border-radius:6px 6px 0 0;",
       vDateCell: "font-size:13px; color:" + t.textMute + "; font-variant-numeric:tabular-nums;",
       hashText: "font-size:12.5px; color:" + t.textFaint + "; font-family:ui-monospace, SFMono-Regular, Menlo, monospace;",
 

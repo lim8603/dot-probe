@@ -121,6 +121,14 @@
             </div>
           </div>
           <div style="{{ dlgField }}">
+            <label style="{{ dlgLabel }}">월드팩</label>
+            <select style="{{ dlgSelect }}" onChange="{{ onAddPack }}">
+              <sc-for list="{{ addPackOptions }}" as="po" hint-placeholder-count="3">
+                <option value="{{ po.value }}" selected="{{ po.sel }}">{{ po.label }}</option>
+              </sc-for>
+            </select>
+          </div>
+          <div style="{{ dlgField }}">
             <label style="{{ dlgLabel }}">출발점</label>
             <div style="{{ dlgSeg }}">
               <sc-for list="{{ addSeedOptions }}" as="so" hint-placeholder-count="2">
@@ -175,6 +183,7 @@ class Component extends DCLogic {
       { name: "B1 창고", vers: ["v4", "v3"] },
       { name: "Zone-A 창고", vers: ["v3", "v2"] },
       { name: "야드 CAD", vers: ["v1"] },
+      { name: "3F 창고", vers: [] },
     ];
   }
 
@@ -260,7 +269,8 @@ class Component extends DCLogic {
 
     const curMapObj = this.maps().find(m => m.name === s.addMap);
     const curMapVers = curMapObj ? curMapObj.vers : ["v1"];
-    const addBlocked = !s.addOrg;
+    const noVersion = curMapVers.length === 0;
+    const addBlocked = !s.addOrg || noVersion;
 
     const headCell = "font-size:11.5px; font-weight:600; color:" + t.textFaint + "; text-transform:uppercase; letter-spacing:.03em;";
 
@@ -351,7 +361,14 @@ class Component extends DCLogic {
         const m = this.maps().find(x => x.name === e.target.value);
         this.setState({ addMap: e.target.value, addMapVer: m ? m.vers[0] : "v1" });
       },
-      addVerOptions: curMapVers.map(v => ({ value: v, label: v, sel: s.addMapVer === v })),
+      addVerOptions: curMapVers.length
+        ? curMapVers.map((v, i) => ({ value: v, label: v + (i === 0 ? " (최신)" : ""), sel: s.addMapVer === v }))
+        : [{ value: "", label: "발행된 버전 없음", sel: true }],
+      addPackOptions: [
+        { value: "wp-2026-09-a", label: "wp-2026-09-a (최신)", sel: (s.addPack || "wp-2026-09-a") === "wp-2026-09-a" },
+        { value: "wp-2026-08-c", label: "wp-2026-08-c", sel: s.addPack === "wp-2026-08-c" },
+      ],
+      onAddPack: (e) => this.setState({ addPack: e.target.value }),
       onAddMapVer: (e) => this.setState({ addMapVer: e.target.value }),
       addSeedOptions: [{ k: "blank", label: "빈 솔루션" }, { k: "copy", label: "기존 솔루션 복제" }].map(o => ({
         label: o.label,
@@ -364,7 +381,9 @@ class Component extends DCLogic {
       addSeedSrcOptions: this.SOLUTIONS.map(x => ({ value: x.name, label: x.name, sel: s.addSeedSrc === x.name })),
       onAddSeedSrc: (e) => this.setState({ addSeedSrc: e.target.value }),
       addBlocked: addBlocked,
-      addFootNote: addBlocked ? "조직을 골라야 추가할 수 있습니다" : "만들면 상세로 열립니다",
+      addFootNote: noVersion ? "이 배경은 발행된 버전이 없어 핀할 수 없습니다"
+        : addBlocked ? "조직을 골라야 추가할 수 있습니다"
+        : "만들면 상세로 열립니다",
       onCreate: () => {
         if (addBlocked) return;
         const nm = (s.addName || "새 솔루션").trim();

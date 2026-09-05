@@ -36,7 +36,7 @@ a { color: #1565C0; text-decoration: none; } a:hover { color: #0D47A1; }
           <button style="{{ outlineBtn }}">레이아웃 편집</button>
         </sc-if>
         <sc-if value="{{ showBgUpdate }}" hint-placeholder-val="{{ true }}">
-          <button style="{{ outlineBtn }}">배경 업데이트</button>
+          <button style="{{ outlineBtn }}" onClick="{{ openRepin }}">배경 업데이트</button>
         </sc-if>
         <sc-if value="{{ showRunToggle }}" hint-placeholder-val="{{ false }}">
           <button style="{{ dangerOutlineBtn }}">정지</button>
@@ -146,16 +146,31 @@ a { color: #1565C0; text-decoration: none; } a:hover { color: #0D47A1; }
             </sc-if>
             <sc-if value="{{ isInstAssign }}" hint-placeholder-val="{{ false }}">
               <div style="{{ fieldColMd }}">
-                <label style="{{ smallLabel }}">인스턴스 <span style="{{ starMark }}">*</span></label>
-                <select style="{{ selectSm }}">
-                  <option>계약 준비 중</option>
-                </select>
+                <label style="{{ smallLabel }}">인스턴스</label>
+                <input style="{{ selectSm }}" placeholder="시리얼 검색" value="{{ instQuery }}" onChange="{{ onInstQuery }}"></input>
               </div>
             </sc-if>
             <button style="{{ primaryBtnSm }}">배정 추가</button>
           </div>
           <sc-if value="{{ isInstAssign }}" hint-placeholder-val="{{ false }}">
-            <div style="{{ legendRow }}"><span style="{{ starMark }}">*</span> 계약 준비 중</div>
+            <div style="{{ pickerBox }}">
+              <div style="{{ pickerHead }}">
+                <span style="{{ pickerHeadLabel }}">미배정 인스턴스</span>
+                <span style="{{ pickerCount }}">{{ pickedLabel }}</span>
+              </div>
+              <div style="{{ pickerList }}">
+                <sc-for list="{{ instOptions }}" as="io" hint-placeholder-count="5">
+                  <div style="{{ io._row }}" onClick="{{ io._onClick }}">
+                    <span style="{{ io._box }}">{{ io.mark }}</span>
+                    <span style="{{ io._serial }}">{{ io.serial }}</span>
+                    <span style="{{ io._org }}">{{ io.org }}</span>
+                  </div>
+                </sc-for>
+                <sc-if value="{{ instEmpty }}" hint-placeholder-val="{{ false }}">
+                  <div style="{{ emptyBox }}">조건에 맞는 인스턴스가 없습니다</div>
+                </sc-if>
+              </div>
+            </div>
           </sc-if>
         </div>
       </sc-if>
@@ -269,6 +284,44 @@ a { color: #1565C0; text-decoration: none; } a:hover { color: #0D47A1; }
     </sc-if>
 
   </div>
+
+  <sc-if value="{{ repinOpen }}" hint-placeholder-val="{{ false }}">
+    <div style="{{ dlgScrim }}" onClick="{{ closeRepin }}">
+      <div style="{{ dlgCard }}" onClick="{{ stopClick }}">
+        <div style="{{ dlgHead }}">
+          <div style="{{ dlgTitle }}">배경 업데이트</div>
+          <div style="{{ dlgSub }}">{{ repinSub }}</div>
+        </div>
+        <div style="{{ dlgBody }}">
+          <div style="{{ dlgField }}">
+            <label style="{{ dlgLabel }}">배경 버전</label>
+            <select style="{{ dlgSelect }}" onChange="{{ onRepinVer }}">
+              <sc-for list="{{ repinVerOptions }}" as="rv" hint-placeholder-count="3">
+                <option value="{{ rv.value }}" selected="{{ rv.sel }}">{{ rv.label }}</option>
+              </sc-for>
+            </select>
+          </div>
+          <div style="{{ dlgField }}">
+            <label style="{{ dlgLabel }}">월드팩</label>
+            <select style="{{ dlgSelect }}">
+              <sc-for list="{{ repinPackOptions }}" as="rp" hint-placeholder-count="2">
+                <option value="{{ rp.value }}" selected="{{ rp.sel }}">{{ rp.label }}</option>
+              </sc-for>
+            </select>
+          </div>
+          <div style="{{ repinDiffBox }}">
+            <span style="{{ repinDiffLabel }}">이 버전에서 바뀐 것</span>
+            <span style="{{ repinDiffText }}">{{ repinDiffNote }}</span>
+          </div>
+        </div>
+        <div style="{{ dlgFoot }}">
+          <span style="{{ dlgFootNote }}">{{ repinFoot }}</span>
+          <button style="{{ dlgCancel }}" onClick="{{ closeRepin }}">취소</button>
+          <button style="{{ dlgPrimary }}" onClick="{{ closeRepin }}">재핀</button>
+        </div>
+      </div>
+    </div>
+  </sc-if>
 </div>
 </x-dc>
 <script type="text/x-dc" data-dc-script data-props="{&quot;$preview&quot;:{&quot;width&quot;:1000,&quot;height&quot;:760},&quot;lifecycle&quot;:{&quot;editor&quot;:&quot;enum&quot;,&quot;default&quot;:&quot;draft&quot;,&quot;options&quot;:[&quot;draft&quot;,&quot;live&quot;,&quot;retired&quot;],&quot;tsType&quot;:&quot;string&quot;,&quot;section&quot;:&quot;상태&quot;},&quot;tab&quot;:{&quot;editor&quot;:&quot;enum&quot;,&quot;default&quot;:&quot;composition&quot;,&quot;options&quot;:[&quot;composition&quot;,&quot;robots&quot;,&quot;policies&quot;,&quot;history&quot;],&quot;tsType&quot;:&quot;string&quot;,&quot;section&quot;:&quot;상태&quot;},&quot;dark&quot;:{&quot;editor&quot;:&quot;boolean&quot;,&quot;default&quot;:false,&quot;tsType&quot;:&quot;boolean&quot;,&quot;section&quot;:&quot;테마&quot;}}">
@@ -398,7 +451,33 @@ class Component extends DCLogic {
       _switchThumb: "position:absolute; top:2px; left:" + (r.enabled ? "17px" : "2px") + "; width:15px; height:15px; border-radius:50%; background:#fff; box-shadow:0 1px 2px rgba(0,0,0,.3);",
     }));
 
-    const robotTotal = isDraft ? 9 : 9;
+    const robotTotal = 9;
+
+    // ④ 확정 — 여기 목록은 기준정보 `robot_instances` 다(GET /robot-instances?filter[model_id]&filter[organization_id])
+    const FREE_INSTANCES = [
+      { serial: "R-041", org: "물류사업부" },
+      { serial: "R-042", org: "물류사업부" },
+      { serial: "R-043", org: "1공장 운영팀" },
+      { serial: "R-047", org: "물류사업부" },
+      { serial: "R-052", org: "델타 물류센터" },
+      { serial: "R-058", org: "물류사업부" },
+    ];
+    const picked = s.picked || ["R-041", "R-042"];
+    const q = (s.instQuery || "").trim().toLowerCase();
+    const instOptions = FREE_INSTANCES.filter(i => !q || i.serial.toLowerCase().indexOf(q) >= 0).map(i => {
+      const on = picked.indexOf(i.serial) >= 0;
+      return {
+        serial: i.serial, org: i.org, mark: on ? "✓" : "",
+        _row: "display:grid; grid-template-columns:18px 82px minmax(0,1fr); gap:9px; align-items:center; padding:8px 12px; cursor:pointer; border-bottom:1px solid " + t.borderSoft + "; background:" + (on ? (dark ? "rgba(66,165,245,.12)" : "rgba(21,101,192,.06)") : "transparent") + ";",
+        _box: "width:16px; height:16px; display:flex; align-items:center; justify-content:center; border-radius:3px; font-size:11px; font-weight:700; border:1px solid " + (on ? t.primary : t.border) + "; background:" + (on ? t.primary : "transparent") + "; color:#fff;",
+        _serial: "font-size:12.5px; font-weight:700; color:" + t.text + "; font-family:'SF Mono', 'Roboto Mono', Consolas, monospace;",
+        _org: "font-size:12px; color:" + t.textMute + "; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;",
+        _onClick: () => this.setState(p => {
+          const cur = p.picked || ["R-041", "R-042"];
+          return { picked: cur.indexOf(i.serial) >= 0 ? cur.filter(x => x !== i.serial) : cur.concat([i.serial]) };
+        }),
+      };
+    });
 
     return {
       cWrap: "position:relative; display:flex; flex-direction:column; height:100%; min-height:600px; box-sizing:border-box; background:" + t.paper + "; border:1px solid " + t.border + "; border-radius:10px; overflow:hidden; font-family:Pretendard, Roboto, 'Helvetica Neue', Arial, sans-serif; color:" + t.text + ";",
@@ -497,7 +576,50 @@ class Component extends DCLogic {
       numInputSm: "box-sizing:border-box; width:100%; min-width:0; height:32px; padding:0 9px; border-radius:4px 0 0 4px; border:1px solid " + t.border + "; border-right:none; background:" + t.pageBg + "; color:" + t.text + "; font:inherit; font-size:13px; text-align:right; font-variant-numeric:tabular-nums;",
       unitTag: "flex:none; display:flex; align-items:center; padding:0 9px; border:1px solid " + t.border + "; border-radius:0 4px 4px 0; background:" + t.headBg + "; color:" + t.textMute + "; font-size:12px; font-weight:700;",
       primaryBtnSm: btnBase + " border:none; background:" + t.primary + "; color:#fff;",
-      legendRow: "display:flex; align-items:center; gap:5px; padding:0 16px 12px; font-size:11.5px; font-weight:600; color:" + t.textFaint + ";",
+      instQuery: s.instQuery || "",
+      onInstQuery: (e) => this.setState({ instQuery: e.target.value }),
+      pickerBox: "margin:0 16px 14px; display:flex; flex-direction:column; border:1px solid " + t.border + "; border-radius:6px; overflow:hidden;",
+      pickerHead: "display:flex; align-items:center; justify-content:space-between; gap:8px; padding:8px 12px; background:" + t.headBg + "; border-bottom:1px solid " + t.border + ";",
+      pickerHeadLabel: "font-size:11px; font-weight:700; color:" + t.textFaint + "; text-transform:uppercase; letter-spacing:.04em;",
+      pickerCount: "font-size:11.5px; font-weight:700; color:" + t.primary + ";",
+      pickedLabel: picked.length + "대 선택",
+      pickerList: "max-height:150px; overflow:auto; display:flex; flex-direction:column;",
+      instOptions: instOptions,
+      instEmpty: instOptions.length === 0,
+
+      repinOpen: !!s.repinOpen,
+      openRepin: () => this.setState({ repinOpen: true }),
+      closeRepin: () => this.setState({ repinOpen: false }),
+      stopClick: (e) => e.stopPropagation(),
+      repinSub: "B동-1층 · 현재 핀 v3",
+      repinVerOptions: [
+        { value: "v5", label: "v5 (최신) · 2026-09-02", sel: (s.repinVer || "v5") === "v5" },
+        { value: "v4", label: "v4 · 2026-08-11", sel: s.repinVer === "v4" },
+        { value: "v3", label: "v3 (현재 핀) · 2026-06-28", sel: s.repinVer === "v3" },
+      ],
+      onRepinVer: (e) => this.setState({ repinVer: e.target.value }),
+      repinPackOptions: [
+        { value: "wp-2026-09-a", label: "wp-2026-09-a (최신)", sel: true },
+        { value: "wp-2026-08-c", label: "wp-2026-08-c", sel: false },
+      ],
+      repinDiffBox: "display:flex; flex-direction:column; gap:4px; padding:10px 12px; border-radius:6px; background:" + t.headBg + ";",
+      repinDiffLabel: "font-size:11px; font-weight:700; color:" + t.textFaint + "; text-transform:uppercase; letter-spacing:.04em;",
+      repinDiffText: "font-size:12.5px; font-weight:500; color:" + t.text + "; line-height:1.5;",
+      repinDiffNote: (s.repinVer || "v5") === "v3" ? "현재 핀과 같은 버전이다" : "적재 랙 3열 증설 · 통로 폭 재측정",
+      repinFoot: (s.repinVer || "v5") === "v3" ? "현재 핀과 같아 바뀌는 것이 없습니다" : "",
+      dlgScrim: "position:absolute; inset:0; z-index:20; display:flex; align-items:center; justify-content:center; padding:24px; background:" + (dark ? "rgba(0,0,0,.6)" : "rgba(33,33,33,.45)") + ";",
+      dlgCard: "width:430px; max-width:100%; max-height:100%; overflow:auto; display:flex; flex-direction:column; background:" + t.paper + "; border-radius:10px; box-shadow:0 12px 36px rgba(0,0,0,.3);",
+      dlgHead: "display:flex; flex-direction:column; gap:5px; padding:18px 20px 12px;",
+      dlgTitle: "font-size:16px; font-weight:700; color:" + t.text + ";",
+      dlgSub: "font-size:12.5px; font-weight:600; color:" + t.textFaint + ";",
+      dlgBody: "padding:0 20px 16px; display:flex; flex-direction:column; gap:12px;",
+      dlgField: "display:flex; flex-direction:column; gap:5px;",
+      dlgLabel: "font-size:11.5px; font-weight:700; color:" + t.textMute + ";",
+      dlgSelect: "box-sizing:border-box; width:100%; height:34px; padding:0 10px; border-radius:5px; border:1px solid " + t.border + "; background:" + t.pageBg + "; color:" + t.text + "; font:inherit; font-size:13px; cursor:pointer;",
+      dlgFoot: "display:flex; align-items:center; justify-content:flex-end; gap:8px; padding:13px 20px; border-top:1px solid " + t.borderSoft + "; background:" + t.headBg + ";",
+      dlgFootNote: "flex:1; min-width:0; margin-right:auto; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:11.5px; font-weight:600; color:" + t.textFaint + ";",
+      dlgCancel: "flex:none; white-space:nowrap; background:transparent; color:" + t.textMute + "; border:1px solid " + t.border + "; border-radius:5px; padding:7px 14px; font:inherit; font-size:13px; font-weight:600; cursor:pointer;",
+      dlgPrimary: "flex:none; white-space:nowrap; background:" + t.primary + "; color:#fff; border:none; border-radius:5px; padding:7px 16px; font:inherit; font-size:13px; font-weight:700; cursor:pointer;",
 
       aHead: headBar(A_COLS),
       aRow: rowBar(A_COLS),
