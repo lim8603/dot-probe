@@ -1,0 +1,29 @@
+# TASK-176 — 기준정보 보강 (디자인 1차 수정 계약 ②③④⑤⑥)
+
+| 항목 | 값 |
+|---|---|
+| 상태 | **Planned (#187)** — Master 「권고대로」(②③⑤⑥ 한 TASK) · ①은 #187 Done(0045) · ⑦은 TASK-175 |
+| 담당 | Forge + Lux |
+| Milestone | MS-007 (Solution Client) |
+| Intent | INT-005 |
+| 선행 | 시안 = `design/` 마스터 1차 수정본(#187 반입: `RobotMasterDetail` · `UserMasterDetail` · `MapMasterDetail` · `SolutionDetailFrame` · `SolutionListView` · `EquipMasterDetail`) |
+| 후행 | 디자인 2차 요청(예정) |
+| 유래 | `design/design-context.md` §🧭 마스터 요청 — 1차 수정 「계약 요청(구현 몫)」 표 + §구현 답 확정 |
+
+---
+
+## 슬라이스
+
+| # | 계약 | 지금 있는 것 | 만들 것 | 상태 |
+|---|---|---|---|---|
+| ② | 로봇 모델 생성 — 치수 W/D/H(mm) · 최대 적재(kg) · 배터리 · 통신 | `robot_models{name, manufacturer_id, robot_type, capabilities, capability_params, kinematics_model, localization_strategy}` | 컬럼 신설(**수치 + 단위 분리 저장**: `width_mm`·`depth_mm`·`height_mm`·`max_payload_kg`·`battery`·`comm`) + `UpsertRobotModel` + 모델 추가 다이얼로그(시안) + 상세 편집/저장 토글 | Planned |
+| ③ | 인스턴스 **배치 생성** — 접두어 + 시작 번호 + 수량 → 시리얼 n건 | `POST /robot-instances` 한 건씩(`serial_number` UNIQUE) | `POST /robot-instances/batch {model_id, organization_id?, serial_prefix, start_no, count}` = 전건 성공 아니면 0건(트랜잭션 · 충돌 시 409 + 충돌 시리얼) + 다이얼로그(미리보기 4건 + 「외 n건」) · 초기 위치 X/Y/θ 세 칸 | Planned |
+| ④ | 솔루션 로봇 배정 = 기준정보 로봇 인스턴스(확인 완료 — 같은 것) | `robot_assignments[{model_id, count}|{model_id, instances[]}]` 저장만 | 서버 검증(`instances` 존재 · 모델 일치 · 422) + 화면 실 목록 피커(`GET /robot-instances?filter[model_id]&filter[organization_id]`) — `*` 칸 해소 | Planned |
+| ⑤ | 사용자 행위 이력 — `GET /users/{id}/activities`(시각 · 구분 · 행위 · 대상 · 결과) | `audit_log(user_id, action, target_type, target_id, detail, ip, created_at)` · 기록 = `user.*` · `solution.*` | 엔드포인트(페이지 · 구분 필터) + **로그인 감사 기록**(`auth.login` 성공/실패) + 구분 매핑(로그인 / 조작 / 권한 = `user.update` role 변경) + 사용자 상세 「사용자 이력」 절 | Planned |
+| ⑥ | 배경 버전 **설명**(발행 시 필수) | `map_versions` 에 설명 없음 | `map_versions.description` + `PublishMapVersion.description`(필수) + 위저드 발행 단계 · 버전 계열 「설명」 칸(옛 행 = 「설명 없음」) — **TASK-175 S0 와 같은 컬럼**(먼저 하는 쪽이 만든다) | Planned |
+| 공통 | 합성 입력 금지(축마다 한 칸) · 수치 입력 단위 태그 · 설비 타입 치수 W/D/H 세 칸 | `equipment_types` 치수 한 칸 문자열? (실사 필요) | 실사 뒤 결정 | Planned |
+
+## 메모
+
+- ① 솔루션 생성(조직 필수 화면 규칙 · 배경 버전 핀)은 **#187 Done**(dd95165e) — 이 TASK 범위 밖.
+- 디자인 2차 요청이 예정돼 있다(회신 문구). 2차가 오면 이 표에 합류.
