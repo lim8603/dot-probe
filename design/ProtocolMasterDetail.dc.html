@@ -133,6 +133,10 @@
           </div>
         </div>
 
+        <sc-if value="{{ showVerNote }}" hint-placeholder-val="{{ false }}">
+          <div style="{{ verNote }}">{{ verNoteText }}</div>
+        </sc-if>
+
         <div style="{{ bodyWrap }}">
         <div style="{{ twoCol }}">
           <div style="{{ colPane }}">
@@ -252,7 +256,7 @@
       <div style="{{ dlgCard }}" onClick="{{ stopClick }}">
         <div style="{{ dlgHead }}">
           <div style="{{ dlgTitle }}">규약 추가</div>
-          <div style="{{ dlgSub }}">출발 템플릿을 고르고 이름 · 매체를 정합니다. 상세에서 단계 · 신호를 이어 편집합니다.</div>
+          <div style="{{ dlgSub }}">출발 템플릿을 고르고 이름 · 조직 · 매체 · 접점을 정합니다. 단계 · 신호는 만든 뒤 <b>상세 카드에서 바로</b> 편집합니다.</div>
         </div>
         <div style="{{ dlgBody }}">
           <div style="{{ fieldCol }}">
@@ -271,17 +275,82 @@
             <input style="{{ fieldInput }}" placeholder="예: STK 벤더 이재 IR" value="{{ newName }}" onChange="{{ onNewName }}"></input>
           </div>
           <div style="{{ fieldCol }}">
-            <label style="{{ fieldLabel }}">매체</label>
-            <div style="{{ mediaSeg }}">
-              <sc-for list="{{ newMediaOptions }}" as="nm" hint-placeholder-count="2">
-                <div style="{{ nm._style }}" onClick="{{ nm._onClick }}">{{ nm.label }}</div>
-              </sc-for>
+            <label style="{{ fieldLabel }}">소유 조직 <span style="{{ reqStar }}">*</span></label>
+            <div style="{{ selectWrap }}">
+              <select style="{{ fieldSelect }}" value="{{ newOrg }}" onChange="{{ onNewOrg }}">
+                <sc-for list="{{ orgOptions }}" as="oo" hint-placeholder-count="3">
+                  <option value="{{ oo }}">{{ oo }}</option>
+                </sc-for>
+              </select>
+              <span style="{{ selectChevron }}">{{ chevronIconEl }}</span>
+            </div>
+            <span style="{{ dlgHint }}">규약은 고객사의 것입니다 — 조직 없는 전역 규약은 두지 않습니다</span>
+          </div>
+          <div style="{{ dlgTwoCol }}">
+            <div style="{{ fieldCol }}">
+              <label style="{{ fieldLabel }}">매체</label>
+              <div style="{{ mediaSeg }}">
+                <sc-for list="{{ newMediaOptions }}" as="nm" hint-placeholder-count="2">
+                  <div style="{{ nm._style }}" onClick="{{ nm._onClick }}">{{ nm.label }}</div>
+                </sc-for>
+              </div>
+            </div>
+            <div style="{{ fieldCol }}">
+              <label style="{{ fieldLabel }}">접점 레벨</label>
+              <div style="{{ mediaSeg }}">
+                <sc-for list="{{ newLevelOptions }}" as="nl" hint-placeholder-count="2">
+                  <div style="{{ nl._style }}" onClick="{{ nl._onClick }}">{{ nl.label }}</div>
+                </sc-for>
+              </div>
             </div>
           </div>
         </div>
         <div style="{{ dlgFoot }}">
+          <span style="{{ dlgFootNote }}">만들면 상세 카드가 열립니다</span>
           <button style="{{ dlgCancel }}" onClick="{{ closeAdd }}">취소</button>
           <button style="{{ dlgPrimary }}" onClick="{{ onCreate }}">추가</button>
+        </div>
+      </div>
+    </div>
+  </sc-if>
+
+  <sc-if value="{{ dupOpen }}" hint-placeholder-val="{{ false }}">
+    <div style="{{ dlgScrim }}" onClick="{{ closeDup }}">
+      <div style="{{ dlgCard }}" onClick="{{ stopClick }}">
+        <div style="{{ dlgHead }}">
+          <div style="{{ dlgTitle }}">규약 복제</div>
+          <div style="{{ dlgSub }}">{{ dupSub }}</div>
+        </div>
+        <div style="{{ dlgBody }}">
+          <div style="{{ fieldCol }}">
+            <label style="{{ fieldLabel }}">새 이름 <span style="{{ reqStar }}">*</span></label>
+            <input style="{{ fieldInput }}" value="{{ dupName }}" onChange="{{ onDupName }}"></input>
+          </div>
+          <div style="{{ fieldCol }}">
+            <label style="{{ fieldLabel }}">소유 조직 <span style="{{ reqStar }}">*</span></label>
+            <div style="{{ selectWrap }}">
+              <select style="{{ fieldSelect }}" value="{{ dupOrg }}" onChange="{{ onDupOrg }}">
+                <sc-for list="{{ orgOptions }}" as="do3" hint-placeholder-count="3">
+                  <option value="{{ do3 }}">{{ do3 }}</option>
+                </sc-for>
+              </select>
+              <span style="{{ selectChevron }}">{{ chevronIconEl }}</span>
+            </div>
+          </div>
+          <div style="{{ fieldCol }}">
+            <label style="{{ fieldLabel }}">매체</label>
+            <div style="{{ mediaSeg }}">
+              <sc-for list="{{ dupMediaOptions }}" as="dm" hint-placeholder-count="2">
+                <div style="{{ dm._style }}" onClick="{{ dm._onClick }}">{{ dm.label }}</div>
+              </sc-for>
+            </div>
+            <span style="{{ dlgHint }}">기본은 원본과 같습니다 · 단계 · 신호는 원본을 그대로 물려받습니다</span>
+          </div>
+        </div>
+        <div style="{{ dlgFoot }}">
+          <span style="{{ dlgFootNote }}">v1 로 시작합니다</span>
+          <button style="{{ dlgCancel }}" onClick="{{ closeDup }}">취소</button>
+          <button style="{{ dlgPrimary }}" onClick="{{ onCreateDup }}">복제</button>
         </div>
       </div>
     </div>
@@ -578,11 +647,7 @@ class Component extends DCLogic {
       dupBtn: "white-space:nowrap; background:transparent; color:" + t.primary + "; border:1px solid " + t.primary + "; border-radius:5px; padding:6px 13px; font:inherit; font-size:12.5px; font-weight:700; cursor:pointer;",
       onDuplicate: () => {
         if (!sel) return;
-        const eff = this.cloneProto(selEff);
-        const nid = "p_copy" + this._nextSeq();
-        eff.id = nid; eff.isSystem = false; eff.name = eff.name + " 복제"; eff.pins = []; eff.org = eff.org || "물류사업부";
-        this.PROTOCOLS.push(eff);
-        this.setState({ selId: nid });
+        this.setState({ dupOpen: true, dupName: selEff.name + " 사본", dupOrg: sel.org || this.ORGS[0], dupMedia: selEff.medium || "rf" });
       },
       showDelete: !isSystemSel,
       delBtn: "white-space:nowrap; background:transparent; color:" + t.error + "; border:1px solid " + (sel && (sel.pins || []).length ? t.border : t.error) + "; border-radius:5px; padding:6px 13px; font:inherit; font-size:12.5px; font-weight:700; cursor:" + (sel && (sel.pins || []).length ? "not-allowed" : "pointer") + ";",
@@ -745,8 +810,8 @@ class Component extends DCLogic {
       dlgSub: "font-size:12px; font-weight:600; color:" + t.textFaint + "; line-height:1.5;",
       dlgBody: "padding:0 20px 16px; display:flex; flex-direction:column; gap:12px;",
       dlgFoot: "display:flex; align-items:center; justify-content:flex-end; gap:8px; padding:13px 20px; border-top:1px solid " + t.borderSoft + "; background:" + t.headBg + ";",
-      dlgCancel: "background:transparent; color:" + t.textMute + "; border:1px solid " + t.border + "; border-radius:5px; padding:7px 14px; font:inherit; font-size:13px; font-weight:700; cursor:pointer;",
-      dlgPrimary: "background:" + t.primary + "; color:#fff; border:none; border-radius:5px; padding:7px 16px; font:inherit; font-size:13px; font-weight:700; cursor:pointer;",
+      dlgCancel: "flex:none; white-space:nowrap; background:transparent; color:" + t.textMute + "; border:1px solid " + t.border + "; border-radius:5px; padding:7px 14px; font:inherit; font-size:13px; font-weight:700; cursor:pointer;",
+      dlgPrimary: "flex:none; white-space:nowrap; background:" + t.primary + "; color:#fff; border:none; border-radius:5px; padding:7px 16px; font:inherit; font-size:13px; font-weight:700; cursor:pointer;",
       fieldCol: "display:flex; flex-direction:column; gap:6px;",
       fieldLabel: "font-size:12.5px; font-weight:700; color:" + t.textMute + ";",
       reqStar: "color:#D32F2F;",
@@ -764,12 +829,59 @@ class Component extends DCLogic {
         const on = (s.newMedia || "rf") === m.key;
         return { label: m.label, _style: "padding:5px 12px; text-align:center; font-size:12px; font-weight:700; border-radius:5px; cursor:pointer; " + (on ? "background:" + t.primary + "; color:#fff;" : "color:" + t.textMute + ";"), _onClick: () => this.setState({ newMedia: m.key }) };
       }),
+      orgOptions: this.ORGS,
+      newOrg: s.newOrg || this.ORGS[0],
+      onNewOrg: (e) => this.setState({ newOrg: e.target.value }),
+      newLevelOptions: [{ key: false, label: "Active High" }, { key: true, label: "Active Low" }].map(l => {
+        const on = !!s.newLow === l.key;
+        return { label: l.label, _style: "flex:1; padding:5px 10px; text-align:center; white-space:nowrap; font-size:12px; font-weight:700; border-radius:5px; cursor:pointer; " + (on ? "background:" + t.primary + "; color:#fff;" : "color:" + t.textMute + ";"), _onClick: () => this.setState({ newLow: l.key }) };
+      }),
+      dlgTwoCol: "display:flex; gap:12px; flex-wrap:wrap;",
+      dlgHint: "font-size:11px; font-weight:600; color:" + t.textFaint + "; line-height:1.5;",
+      dlgFootNote: "flex:1; min-width:0; margin-right:auto; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; font-size:11.5px; font-weight:600; color:" + t.textFaint + ";",
       onCreate: () => {
         const nid = "p_new" + this._nextSeq();
-        const pr = this.fromPreset(s.newTemplate || "transfer", s.newName || "새 규약", { id: nid, org: "물류사업부", medium: s.newMedia || "rf" });
+        const pr = this.fromPreset(s.newTemplate || "transfer", s.newName || "새 규약", { id: nid, org: s.newOrg || this.ORGS[0], medium: s.newMedia || "rf", low: !!s.newLow });
         this.PROTOCOLS.push(pr);
         this.setState({ addOpen: false, selId: nid });
       },
+
+      dupOpen: !!s.dupOpen,
+      closeDup: () => this.setState({ dupOpen: false }),
+      dupSub: isSystemSel
+        ? "표준 템플릿은 고칠 수 없습니다 — 사본을 만들어 조직 규약으로 씁니다."
+        : "본문을 그대로 물려받은 사본을 만듭니다. 원본은 그대로 남습니다.",
+      dupName: s.dupName || "",
+      onDupName: (e) => this.setState({ dupName: e.target.value }),
+      dupOrg: s.dupOrg || this.ORGS[0],
+      onDupOrg: (e) => this.setState({ dupOrg: e.target.value }),
+      dupMediaOptions: [{ key: "rf", label: "RF" }, { key: "ir", label: "IR" }].map(m => {
+        const on = (s.dupMedia || (selEff ? selEff.medium : "rf")) === m.key;
+        return { label: m.label, _style: "flex:1; padding:5px 12px; text-align:center; font-size:12px; font-weight:700; border-radius:5px; cursor:pointer; " + (on ? "background:" + t.primary + "; color:#fff;" : "color:" + t.textMute + ";"), _onClick: () => this.setState({ dupMedia: m.key }) };
+      }),
+      onCreateDup: () => {
+        if (!sel) return;
+        const eff = this.cloneProto(selEff);
+        const nid = "p_copy" + this._nextSeq();
+        eff.id = nid; eff.isSystem = false; eff.version = "v1"; eff.pins = [];
+        eff.name = (s.dupName || (selEff.name + " 사본"));
+        eff.org = s.dupOrg || this.ORGS[0];
+        eff.medium = s.dupMedia || selEff.medium || "rf";
+        this.PROTOCOLS.push(eff);
+        this.setState({ dupOpen: false, selId: nid });
+      },
+
+      // 저장 시 버전 안내 — 라이브가 head 를 핀하고 있으면 제자리 수정이 아니다
+      showVerNote: !!(sel && !isSystemSel && s.edits && s.edits[sel.id]),
+      verNote: "flex:none; display:flex; align-items:center; gap:8px; margin:0 20px; padding:9px 12px; border-radius:6px; font-size:12.5px; font-weight:600; border:1px solid " + t.warn + "; color:" + t.warn + "; background:" + (dark ? "rgba(255,183,77,.10)" : "rgba(239,108,0,.06)") + ";",
+      verNoteText: (function () {
+        if (!sel) return "";
+        const live = (sel.pins || []).filter(x => x.life === "Live").length;
+        const v = parseInt(String(selEff.version || "v1").replace("v", ""), 10) || 1;
+        return live
+          ? "라이브 " + live + "건이 " + selEff.version + " 를 핀하고 있어 저장하면 v" + (v + 1) + " 이 됩니다"
+          : "핀한 라이브 솔루션이 없어 " + selEff.version + " 제자리에서 수정됩니다";
+      })(),
     };
   }
 }

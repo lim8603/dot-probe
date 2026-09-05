@@ -422,55 +422,79 @@ a { color: #1565C0; } a:hover { color: #0D47A1; }
               <span style="{{ fieldLabel }}">θ</span>
               <div style="{{ fieldBoxLive }}">{{ eqRot }}</div>
             </div>
-            <div style="{{ fieldRow }}">
-              <span style="{{ fieldLabel }}">직접통신</span>
-              <div style="{{ commToggle }}" onClick="{{ onToggleComm }}" title="{{ commToggleTip }}">
-                <span style="{{ commKnob }}"></span>
-              </div>
+            <div style="{{ sectionHead }}">
+              <span style="{{ sectionTitle }}">규약</span>
+              <span style="{{ sectionMeta }}">{{ protoSectionMeta }}</span>
             </div>
-            <sc-if value="{{ commOn }}" hint-placeholder-val="{{ true }}">
-              <div style="{{ fieldCol }}">
-                <div style="{{ fieldRow }}">
-                  <span style="{{ fieldLabel }}">통신 매체</span>
-                  <sc-if value="{{ mediaInherit }}" hint-placeholder-val="{{ true }}">
-                    <div style="{{ mediaInheritBox }}">
-                      <span style="{{ mediaInheritVal }}">{{ mediaEffLabel }} · 상속</span>
-                      <span style="{{ instLink }}" onClick="{{ onMediaOverride }}">오버라이드</span>
+            <div style="{{ fieldCol }}">
+              <div style="{{ nodeSelect }}" onClick="{{ togglePioMenu }}">
+                <span style="{{ nodeText }}">{{ pioProfileLabel }}</span>
+                <sc-if value="{{ protoOn }}" hint-placeholder-val="{{ true }}">
+                  <span style="{{ protoMediaChip }}">{{ protoMediaShort }}</span>
+                </sc-if>
+                <span style="{{ chevronWrap }}">{{ chevronIcon }}</span>
+              </div>
+              <sc-if value="{{ pioMenuOpen }}" hint-placeholder-val="{{ false }}">
+                <div style="{{ ownerMenu }}">
+                  <sc-for list="{{ pioProfileOptions }}" as="po" hint-placeholder-count="4">
+                    <div style="{{ po._style }}" onClick="{{ po._onClick }}">
+                      <span style="{{ po._labelStyle }}">{{ po.label }}</span>
+                      <sc-if value="{{ po.medium }}" hint-placeholder-val="{{ true }}">
+                        <span style="{{ po._chipStyle }}">{{ po.medium }}</span>
+                      </sc-if>
+                      <sc-if value="{{ po.isSystem }}" hint-placeholder-val="{{ false }}">
+                        <span style="{{ po._sysStyle }}">표준</span>
+                      </sc-if>
+                      <span style="{{ po._usersStyle }}">{{ po.users }}</span>
                     </div>
-                  </sc-if>
-                  <sc-if value="{{ mediaOverridden }}" hint-placeholder-val="{{ false }}">
-                    <div style="{{ mediaSeg }}">
-                      <sc-for list="{{ pioMediaOptions }}" as="mo" hint-placeholder-count="3">
-                        <div style="{{ mo._style }}" onClick="{{ mo._onClick }}">{{ mo.label }}</div>
-                      </sc-for>
-                    </div>
-                  </sc-if>
+                  </sc-for>
                 </div>
-                <span style="{{ fieldHint }}">{{ mediaHint }}</span>
+              </sc-if>
+              <span style="{{ eqHintStyle }}">{{ pioSharedText }}</span>
+            </div>
+
+            <sc-if value="{{ protoOn }}" hint-placeholder-val="{{ true }}">
+              <div style="{{ protoSummary }}">
+                <span style="{{ protoSumVal }}">{{ protoSumText }}</span>
+                <sc-if value="{{ protoIsSystem }}" hint-placeholder-val="{{ false }}">
+                  <span style="{{ protoSysChip }}">표준 템플릿</span>
+                </sc-if>
+                <span style="{{ instLink }}" onClick="{{ onOpenProtocol }}">기준정보에서 열기</span>
               </div>
 
               <div style="{{ sectionHead }}">
-                <span style="{{ sectionTitle }}">규약</span>
-                <span style="{{ sectionMeta }}">{{ pioSpecLabel }}</span>
+                <span style="{{ sectionTitle }}">타임아웃 오버라이드</span>
+                <span style="{{ sectionMeta }}">{{ toOverMeta }}</span>
               </div>
-              <div style="{{ fieldCol }}">
-                <div style="{{ nodeSelect }}" onClick="{{ togglePioMenu }}">
-                  <span style="{{ nodeText }}">{{ pioProfileLabel }}</span>
-                  <span style="{{ chevronWrap }}">{{ chevronIcon }}</span>
-                </div>
-                <sc-if value="{{ pioMenuOpen }}" hint-placeholder-val="{{ false }}">
-                  <div style="{{ ownerMenu }}">
-                    <sc-for list="{{ pioProfileOptions }}" as="po" hint-placeholder-count="3">
-                      <div style="{{ po._style }}" onClick="{{ po._onClick }}">
-                        <span>{{ po.label }}</span>
-                        <span style="{{ po._usersStyle }}">{{ po.users }}</span>
+              <div style="{{ toListWrap }}">
+                <sc-for list="{{ toRows }}" as="tr2" hint-placeholder-count="2">
+                  <div style="{{ tr2._row }}">
+                    <span style="{{ tr2._numStyle }}">{{ tr2.n }}</span>
+                    <span style="{{ tr2._nameStyle }}" title="{{ tr2.tooltip }}">{{ tr2.name }}</span>
+                    <sc-if value="{{ tr2.risk }}" hint-placeholder-val="{{ false }}">
+                      <span style="{{ tr2._riskStyle }}">설비 응답</span>
+                    </sc-if>
+                    <input style="{{ tr2._input }}" value="{{ tr2.value }}" placeholder="{{ tr2.ph }}" onChange="{{ tr2._onChange }}" disabled="{{ isReadonly }}"></input>
+                    <span style="{{ tr2._unitStyle }}">s</span>
+                    <span style="{{ tr2._clearStyle }}" onClick="{{ tr2._onClear }}" title="규약 기본값으로">{{ trashIcon }}</span>
+                  </div>
+                </sc-for>
+                <sc-if value="{{ toMenuOpen }}" hint-placeholder-val="{{ false }}">
+                  <div style="{{ toMenuBox }}">
+                    <sc-for list="{{ toAddOptions }}" as="ta" hint-placeholder-count="4">
+                      <div style="{{ ta._style }}" onClick="{{ ta._onClick }}">
+                        <span style="{{ ta._labelStyle }}">{{ ta.label }}</span>
+                        <span style="{{ ta._defStyle }}">{{ ta.def }}</span>
                       </div>
                     </sc-for>
+                    <sc-if value="{{ toAddEmpty }}" hint-placeholder-val="{{ false }}">
+                      <span style="{{ eqHintStyle }}">모든 단계에 오버라이드가 걸려 있습니다</span>
+                    </sc-if>
                   </div>
                 </sc-if>
-                <span style="{{ eqHintStyle }}">{{ pioSharedText }}</span>
+                <span style="{{ toAddStyle }}" onClick="{{ toggleToMenu }}">＋ 단계 오버라이드</span>
               </div>
-              <span style="{{ instLink }}" onClick="{{ onOpenProtocol }}">기준정보에서 열기</span>
+              <span style="{{ eqHintStyle }}">{{ toHint }}</span>
             </sc-if>
 
             <div style="{{ sectionHead }}">
@@ -649,149 +673,6 @@ a { color: #1565C0; } a:hover { color: #0D47A1; }
         </sc-if>
       </sc-if>
 
-      <sc-if value="{{ isPioTab }}" hint-placeholder-val="{{ false }}">
-        <div style="{{ propHead }}">{{ pioListTitle }}</div>
-
-        <div style="{{ propCard }}">
-          <div style="{{ fieldRow }}">
-            <span style="{{ fieldLabel }}">공장 전역 매체</span>
-            <div style="{{ mediaSeg }}">
-              <sc-for list="{{ globalMediaOptions }}" as="gm" hint-placeholder-count="2">
-                <div style="{{ gm._style }}" onClick="{{ gm._onClick }}">{{ gm.label }}</div>
-              </sc-for>
-            </div>
-          </div>
-          <span style="{{ fieldHint }}">{{ globalMediaHint }}</span>
-        </div>
-
-        <div style="{{ propCard }}">
-          <div style="{{ fieldRow }}">
-            <span style="{{ fieldLabel }}">이름</span>
-            <input style="{{ pioNameInput }}" value="{{ pioSelName }}" onChange="{{ onPioNameChange }}" placeholder="자유 이름" disabled="{{ isReadonly }}"></input>
-          </div>
-          <div style="{{ fieldCol }}">
-            <div style="{{ fieldRow }}">
-              <span style="{{ fieldLabel }}">규격</span>
-              <div style="{{ pioSpecSelect }}" onClick="{{ togglePioSpecMenu }}">
-                <span style="{{ pioSpecText }}">{{ pioSelSpec }}</span>
-                <span style="{{ chevronWrap }}">{{ chevronIcon }}</span>
-              </div>
-            </div>
-            <sc-if value="{{ pioSpecMenuOpen }}" hint-placeholder-val="{{ false }}">
-              <div style="{{ ownerMenu }}">
-                <sc-for list="{{ pioSpecOptions }}" as="so" hint-placeholder-count="4">
-                  <div style="{{ so._style }}" onClick="{{ so._onClick }}">
-                    <span>{{ so.label }}</span>
-                    <span style="{{ so._draftStyle }}">{{ so.draft }}</span>
-                  </div>
-                </sc-for>
-              </div>
-            </sc-if>
-            <sc-if value="{{ presetDraft }}" hint-placeholder-val="{{ false }}">
-              <span style="{{ fieldHint }}">현장 검증 전 초안 단계표입니다 <span aria-hidden="true">*</span></span>
-            </sc-if>
-          </div>
-          <div style="{{ fieldRow }}">
-            <span style="{{ fieldLabel }}">접점 레벨</span>
-            <div style="{{ levelSeg }}">
-              <sc-for list="{{ pioLevelOptions }}" as="lo" hint-placeholder-count="2">
-                <div style="{{ lo._style }}" onClick="{{ lo._onClick }}">{{ lo.label }}</div>
-              </sc-for>
-            </div>
-          </div>
-
-          <div style="{{ sectionHead }}">
-            <span style="{{ sectionTitle }}">단계 시퀀스</span>
-            <span style="{{ sectionMeta }}">{{ stageMeta }}</span>
-          </div>
-          <div style="{{ pioSegRow }}">
-            <sc-for list="{{ pioDirOptions }}" as="pd2" hint-placeholder-count="2">
-              <div style="{{ pd2._style }}" onClick="{{ pd2._onClick }}">{{ pd2.label }}</div>
-            </sc-for>
-          </div>
-          <div style="{{ timingWrap }}">
-            <div style="{{ timingHeadRow }}">
-              <span style="{{ timingCorner }}">신호</span>
-              <sc-for list="{{ stageHeads }}" as="sh" hint-placeholder-count="8">
-                <span style="{{ sh._style }}" title="{{ sh.tooltip }}">{{ sh.n }}</span>
-              </sc-for>
-            </div>
-            <sc-for list="{{ timingRows }}" as="trw" hint-placeholder-count="5">
-              <div style="{{ trw._row }}">
-                <span style="{{ trw._nameStyle }}" title="{{ trw.tooltip }}">{{ trw.name }}</span>
-                <sc-for list="{{ trw.cells }}" as="cl" hint-placeholder-count="8">
-                  <span style="{{ cl._style }}" onClick="{{ cl._onClick }}" title="{{ cl.tooltip }}"></span>
-                </sc-for>
-              </div>
-            </sc-for>
-            <sc-if value="{{ timingEmpty }}" hint-placeholder-val="{{ false }}">
-              <span style="{{ fieldHint }}">이 방향의 신호가 없습니다 — 아래 「＋ 신호」로 더합니다</span>
-            </sc-if>
-          </div>
-          <span style="{{ fieldHint }}">칸을 누르면 그 단계에서 레벨이 켜지고, 이어지는 칸은 유지로 읽힙니다</span>
-
-          <div style="{{ stageListWrap }}">
-            <sc-for list="{{ stageRows }}" as="sr" hint-placeholder-count="8">
-              <div style="{{ sr._wrap }}">
-                <div style="{{ sr._row }}">
-                  <span style="{{ sr._numStyle }}">{{ sr.n }}</span>
-                  <input style="{{ sr._nameInput }}" value="{{ sr.name }}" onChange="{{ sr._onName }}" disabled="{{ isReadonly }}"></input>
-                  <input style="{{ sr._toInput }}" value="{{ sr.to }}" onChange="{{ sr._onTo }}" disabled="{{ isReadonly }}"></input>
-                  <span style="{{ sr._unitStyle }}">s</span>
-                  <span style="{{ sr._delStyle }}" onClick="{{ sr._onDel }}" title="단계 삭제">{{ trashIcon }}</span>
-                </div>
-                <span style="{{ sr._sigStyle }}">{{ sr.sigText }}</span>
-                <sc-if value="{{ sr.risk }}" hint-placeholder-val="{{ false }}">
-                  <span style="{{ sr._riskStyle }}">{{ sr.riskText }}</span>
-                </sc-if>
-              </div>
-            </sc-for>
-            <sc-if value="{{ stagesEmpty }}" hint-placeholder-val="{{ false }}">
-              <span style="{{ fieldHint }}">단계가 없습니다 — 「＋ 단계」로 시작합니다</span>
-            </sc-if>
-          </div>
-          <div style="{{ pioListBtnRow }}">
-            <span style="{{ addStageStyle }}" onClick="{{ onAddStage }}">＋ 단계</span>
-            <span style="{{ addSigStyle }}" onClick="{{ onAddSig }}">＋ 신호</span>
-          </div>
-
-          <div style="{{ sectionHead }}">
-            <span style="{{ sectionTitle }}">신호 · 비트 자리</span>
-            <span style="{{ sectionMeta }}">{{ pioDirLabel }}</span>
-          </div>
-          <div style="{{ sigListWrap }}">
-            <sc-for list="{{ sigRows }}" as="sg" hint-placeholder-count="5">
-              <div style="{{ sg._row }}">
-                <span style="{{ sg._bitInput }}">b{{ sg.bit }}</span>
-                <input style="{{ sg._nameInput }}" value="{{ sg.name }}" onChange="{{ sg._onName }}" placeholder="{{ sg._placeholder }}" disabled="{{ isReadonly }}"></input>
-                <span style="{{ sg._noteStyle }}">{{ sg.note }}</span>
-                <span style="{{ sg._delStyle }}" onClick="{{ sg._onDel }}" title="신호 제거">{{ trashIcon }}</span>
-              </div>
-            </sc-for>
-          </div>
-          <span style="{{ fieldHint }}">{{ pioTimeoutNote }}</span>
-          <div style="{{ pioListBtnRow }}">
-            <span style="{{ pioSaveStyle }}" onClick="{{ onSavePio }}">{{ pioSaveLabel }}</span>
-          </div>
-        </div>
-
-        <div style="{{ pioListScroll }}">
-          <sc-for list="{{ pioList }}" as="pl" hint-placeholder-count="3">
-            <div style="{{ pl._row }}" onClick="{{ pl._onClick }}">
-              <span style="{{ pl._nameStyle }}">{{ pl.label }}</span>
-              <span style="{{ pl._metaStyle }}">{{ pl.spec }} · {{ pl.users }}</span>
-            </div>
-          </sc-for>
-        </div>
-        <div style="{{ pioListBtnRow }}">
-          <span style="{{ addProfileStyle }}" onClick="{{ onAddProfile }}">＋ 프로파일 추가</span>
-          <span style="{{ delProfileStyle }}" onClick="{{ onDeleteProfile }}" title="{{ delProfileTip }}">삭제</span>
-        </div>
-        <sc-if value="{{ delBlocked }}" hint-placeholder-val="{{ false }}">
-          <span style="{{ fieldWarn }}">{{ delBlockedText }}</span>
-        </sc-if>
-      </sc-if>
-
       <sc-if value="{{ isTrafficTab }}" hint-placeholder-val="{{ false }}">
         <div style="{{ trafficCard }}">
           <div style="{{ trafficEyebrow }}">트래픽 알고리즘</div>
@@ -879,8 +760,8 @@ class Component extends DCLogic {
     ];
     // 배치(오버레이)는 개체를 가리키기만 한다 — 이름·타입·제조사는 기준정보에서 읽는다(ADR-062).
     this.EQUIPS = [
-      { id: "e1", name: "충전기 CH-01", asset: "EQ-2002", typeLabel: "파워차지 PC-2K", maker: "파워차지", nodeId: "1020", cell: false, x: 31, y: 76, rot: 0 },
-      { id: "e2", name: "STK-02", asset: "EQ-2021", typeLabel: "STK 크레인 S6", maker: "비로보틱스", nodeId: "1010", cell: false, x: 66, y: 33, rot: 90, comm: true, pioProfile: "pf1" },
+      { id: "e1", name: "충전기 CH-01", asset: "EQ-2002", typeLabel: "파워차지 PC-2K", maker: "파워차지", nodeId: "1020", cell: false, x: 31, y: 76, rot: 0, protocolId: "pf3" },
+      { id: "e2", name: "STK-02", asset: "EQ-2021", typeLabel: "STK 크레인 S6", maker: "비로보틱스", nodeId: "1010", cell: false, x: 66, y: 33, rot: 90, protocolId: "pf1", toOverrides: { "2": 240 } },
       { id: "e3", name: "컨베이어 CV-1", asset: "EQ-2004", typeLabel: "범용 컨베이어", maker: null, generic: true, nodeId: "1000", cell: false, x: 13, y: 44, rot: 270 },
     ];
     // 기준정보 개체 명부 — 편집기는 고르기만 한다
@@ -893,18 +774,37 @@ class Component extends DCLogic {
     ];
     // 프리셋 = 단계 시퀀스. 규격은 골격이고 편집은 파라미터화다(ADR-061).
     this.PRESETS = {
-      e84: { label: "이재 E84", sigs: {
-          a2p: [{ bit: 0, name: "VALID" }, { bit: 1, name: "CS_0" }, { bit: 3, name: "TR_REQ" }, { bit: 4, name: "BUSY" }, { bit: 5, name: "COMPT" }, { bit: 6, name: "CONT" }],
-          p2a: [{ bit: 0, name: "L_REQ" }, { bit: 1, name: "U_REQ" }, { bit: 2, name: "READY" }, { bit: 3, name: "HO_AVBL" }, { bit: 4, name: "ES" }] },
+      transfer: { label: "이재", sigs: {
+          a2p: [{ bit: 0, name: "PORT" }, { bit: 1, name: "VALID" }, { bit: 2, name: "TR_REQ" }, { bit: 3, name: "SEND" }, { bit: 4, name: "RCV" }, { bit: 5, name: "COMPT" }, { bit: 6, name: "PAUSE" }, { bit: 7, name: "ERROR" }],
+          p2a: [{ bit: 0, name: "L_REQ" }, { bit: 1, name: "U_REQ" }, { bit: 2, name: "SEND" }, { bit: 3, name: "RCV" }, { bit: 4, name: "MAT" }, { bit: 5, name: "PAUSE" }, { bit: 6, name: "ERROR" }] },
         stages: [
-          { name: "로봇 준비", a2p: ["VALID", "CS_0"], p2a: [], to: 60 },
-          { name: "설비 준비", a2p: ["VALID", "CS_0"], p2a: ["L_REQ"], to: 180, risk: true },
-          { name: "도킹", a2p: ["VALID", "CS_0", "TR_REQ"], p2a: ["L_REQ"], to: 300 },
-          { name: "이재 준비", a2p: ["VALID", "CS_0", "TR_REQ"], p2a: ["L_REQ", "READY"], to: 300 },
-          { name: "이재", a2p: ["VALID", "CS_0", "BUSY"], p2a: ["L_REQ", "READY"], to: 300 },
-          { name: "이재 완료", a2p: ["VALID", "CS_0", "BUSY"], p2a: ["READY"], to: 300 },
-          { name: "인계", a2p: ["VALID", "CS_0", "COMPT"], p2a: ["HO_AVBL"], to: 300 },
-          { name: "언도킹", a2p: ["COMPT"], p2a: [], to: 300 },
+          { name: "초기화", a2p: [], p2a: [], to: 10 },
+          { name: "로봇 준비", a2p: ["VALID"], p2a: [], to: 60 },
+          { name: "설비 준비", a2p: ["VALID"], p2a: ["U_REQ", "MAT"], to: 180, risk: true },
+          { name: "로봇 도킹", a2p: ["VALID", "TR_REQ"], p2a: ["U_REQ", "MAT"], to: 300 },
+          { name: "로봇 받기 준비", a2p: ["VALID", "TR_REQ", "RCV"], p2a: ["U_REQ", "MAT"], to: 60 },
+          { name: "설비 보내기", a2p: ["VALID", "TR_REQ", "RCV"], p2a: ["U_REQ", "MAT", "SEND"], to: 60 },
+          { name: "설비 보내기 완료", a2p: ["VALID", "TR_REQ", "RCV"], p2a: ["U_REQ"], to: 300 },
+          { name: "로봇 받기 완료", a2p: ["VALID"], p2a: ["U_REQ"], to: 60 },
+          { name: "로봇 언도킹", a2p: ["VALID", "COMPT"], p2a: ["U_REQ"], to: 300 },
+          { name: "설비 종료", a2p: ["VALID", "COMPT"], p2a: [], to: 10 },
+          { name: "로봇 종료", a2p: [], p2a: [], to: 10 },
+        ] },
+      load: { label: "적재", sigs: {
+          a2p: [{ bit: 0, name: "PORT" }, { bit: 1, name: "VALID" }, { bit: 2, name: "TR_REQ" }, { bit: 3, name: "SEND" }, { bit: 4, name: "RCV" }, { bit: 5, name: "COMPT" }, { bit: 6, name: "PAUSE" }, { bit: 7, name: "ERROR" }],
+          p2a: [{ bit: 0, name: "L_REQ" }, { bit: 1, name: "U_REQ" }, { bit: 2, name: "SEND" }, { bit: 3, name: "RCV" }, { bit: 4, name: "MAT" }, { bit: 5, name: "PAUSE" }, { bit: 6, name: "ERROR" }] },
+        stages: [
+          { name: "초기화", a2p: [], p2a: [], to: 10 },
+          { name: "로봇 준비", a2p: ["VALID"], p2a: [], to: 60 },
+          { name: "설비 준비", a2p: ["VALID"], p2a: ["L_REQ"], to: 180, risk: true },
+          { name: "로봇 도킹", a2p: ["VALID", "TR_REQ"], p2a: ["L_REQ"], to: 300 },
+          { name: "설비 받기 준비", a2p: ["VALID", "TR_REQ"], p2a: ["L_REQ", "RCV"], to: 60 },
+          { name: "로봇 놓기", a2p: ["VALID", "TR_REQ", "SEND"], p2a: ["L_REQ", "RCV"], to: 60 },
+          { name: "설비 받기 완료", a2p: ["VALID", "TR_REQ", "SEND"], p2a: ["L_REQ", "MAT"], to: 300 },
+          { name: "로봇 놓기 완료", a2p: ["VALID"], p2a: ["L_REQ", "MAT"], to: 60 },
+          { name: "로봇 언도킹", a2p: ["VALID", "COMPT"], p2a: ["L_REQ", "MAT"], to: 300 },
+          { name: "설비 종료", a2p: ["VALID", "COMPT"], p2a: ["MAT"], to: 10 },
+          { name: "로봇 종료", a2p: [], p2a: [], to: 10 },
         ] },
       door: { label: "도어", draft: true, sigs: {
           a2p: [{ bit: 0, name: "OPEN_REQ" }, { bit: 1, name: "PASS" }],
@@ -951,11 +851,13 @@ class Component extends DCLogic {
       selPortIds: ["p1"], portAnchorId: "p1",
       newPorts: [], removedPortIds: [], gridRowsAdd: 0, gridColsAdd: 0, portFilter: "all",
       jumpOpen: false, jumpQ: "", jumpKind: "node", jumpMiss: false, changesOpen: false,
-      pioDir: "a2p", pioMenu: false, pioSel: "pf1", globalMedia: "rf", instPicker: false, newEquips: [],
+      pioDir: "a2p", pioMenu: false, pioSel: "pf1", instPicker: false, newEquips: [], toMenu: false,
+      // 규약 명부 = 기준정보가 정본이다. 편집기는 고르기만 한다(ADR-063).
       profiles: [
-        this.fromPreset("e84", "프로브 표준 이재 RF", { key: "pf1" }),
-        this.fromPreset("charger", "충전소 CH", { key: "pf2" }),
-        this.fromPreset("custom", "STK 벤더 이재 IR", { key: "pf3", low: true }),
+        this.fromPreset("transfer", "프로브 표준 이재 RF", { key: "pf1", medium: "rf", isSystem: true, version: "v1", org: null }),
+        this.fromPreset("load", "프로브 표준 적재 RF", { key: "pf2", medium: "rf", isSystem: true, version: "v1", org: null }),
+        this.fromPreset("charger", "프로브 표준 충전기", { key: "pf3", medium: "rf", isSystem: true, version: "v1", org: null }),
+        this.fromPreset("transfer", "STK 벤더 이재 IR", { key: "pf4", medium: "ir", isSystem: false, version: "v3", org: "물류사업부", low: true }),
       ],
       equipEdits: {}, eqNodeMenu: false,
       hidden: {}, showHelp: false,
@@ -1365,57 +1267,36 @@ class Component extends DCLogic {
     });
     const levelOf = (pt) => levelMap[pt.id] || 1;
 
-    const commOf = (id) => {
-      const ed = (s.equipEdits || {})[id];
-      if (ed && ed.comm !== undefined) return !!ed.comm;
-      const e0 = equipById[id];
-      return !!(e0 && e0.comm);
+    // 규약 참조 = direct_comm{protocol_id}. 없으면 물리 배치만이다(ADR-063).
+    const protoRefOf = (id) => {
+      const ed = (s.equipEdits || {})[id] || {};
+      if (ed.protocolId !== undefined) return ed.protocolId;
+      return (equipById[id] || {}).protocolId || null;
     };
+    const commOf = (id) => !!protoRefOf(id);
     const PRESETS = this.PRESETS;
     const SIG_NOTE = this.SIG_NOTE;
-    const presetOf = (k) => PRESETS[k] || PRESETS.e84;
+    const presetOf = (k) => PRESETS[k] || PRESETS.transfer;
     const PROFILES = s.profiles;
     const profileByKey = {}; PROFILES.forEach(p => { profileByKey[p.key] = p; });
-    const curKey = profileByKey[s.pioSel] ? s.pioSel : PROFILES[0].key;
-    const cur = profileByKey[curKey];
-    const dirKey = s.pioDir || "a2p";
-    const curSigs = (cur.sigs || {})[dirKey] || [];
-    const curStages = cur.stages || [];
-    const cloneP = (pr) => Object.assign({}, pr, {
-      sigs: { a2p: (pr.sigs.a2p || []).map(x => Object.assign({}, x)), p2a: (pr.sigs.p2a || []).map(x => Object.assign({}, x)) },
-      stages: (pr.stages || []).map(st => Object.assign({}, st, { a2p: st.a2p.slice(), p2a: st.p2a.slice() })),
-    });
-    const patchProfile = (fn) => {
-      if (isReadonly) return;
-      this.setState(p => ({ profiles: p.profiles.map(pr => { if (pr.key !== curKey) return pr; const c = cloneP(pr); fn(c); return c; }), pioDirty: true }));
-    };
-    // 라벨 호환 — 설비 카드는 프로파일 이름·규격만 읽는다
-    const PIO_PROFILES = {};
-    PROFILES.forEach(p => { PIO_PROFILES[p.key] = { label: p.name, spec: presetOf(p.preset).label, low: !!p.low }; });
-    // 매체 = 표가 정본. 값은 공장 전역이고 설비는 예외만 든다.
+    // 매체 = 규약이 든다. 설비는 규약을 가리키기만 한다(ADR-063 · 전역 상속 폐지).
     const PIO_MEDIA_DEFS = [
       { key: "rf", label: "RF (무선)", needsId: true },
       { key: "ir", label: "IR (광)" },
     ];
     const PIO_MEDIA = {}; PIO_MEDIA_DEFS.forEach(m => { PIO_MEDIA[m.key] = m.label; });
     const mediaDef = (k) => PIO_MEDIA_DEFS.filter(m => m.key === k)[0] || PIO_MEDIA_DEFS[0];
-    const globalMedia = s.globalMedia || "rf";
-    const mediaOverrideOf = (id) => {
+    const protoOf = (id) => profileByKey[protoRefOf(id)] || null;
+    const mediaEffOf = (id) => { const p = protoOf(id); return p ? (p.medium || "rf") : null; };
+    const stagesOfProto = (p) => (p && p.stages) || [];
+    const toOverOf = (id) => {
       const ed = (s.equipEdits || {})[id] || {};
-      const v = ed.pioMedia !== undefined ? ed.pioMedia : (equipById[id] || {}).pioMedia;
-      return v || null;
+      if (ed.toOverrides !== undefined) return ed.toOverrides || {};
+      return (equipById[id] || {}).toOverrides || {};
     };
-    const mediaEffOf = (id) => mediaOverrideOf(id) || globalMedia;
-    const pioOf = (id) => {
-      const ed = (s.equipEdits || {})[id] || {};
-      const e0 = equipById[id] || {};
-      const pk = ed.pioProfile !== undefined ? ed.pioProfile : (e0.pioProfile || PROFILES[0].key);
-      return { profile: profileByKey[pk] ? pk : PROFILES[0].key, media: mediaEffOf(id) };
-    };
+    const pioOf = (id) => ({ profile: protoRefOf(id), media: mediaEffOf(id) });
     const instPicking = s.tool === "equipment" && !!s.instPicker;
     const commEquips = ALL_EQUIPS.filter(e => commOf(e.id));
-    const overrideCount = commEquips.filter(e => mediaOverrideOf(e.id)).length;
-    const inheritCount = commEquips.length - overrideCount;
     const portCommIdOf = (pt) => eff(pt).commId;
 
     const profileUsers = (key) => ALL_EQUIPS.filter(e => commOf(e.id) && pioOf(e.id).profile === key).length;
@@ -1630,8 +1511,8 @@ class Component extends DCLogic {
       if (!equipById[id]) return;
       if (ed.nodeId !== undefined) changeList.push({ kind: "수정", desc: equipById[id].name + " · 접점 " + ed.nodeId });
       if (ed.cell !== undefined) changeList.push({ kind: "수정", desc: equipById[id].name + " · 셀 구조 " + (ed.cell ? "켬" : "끔") });
-      if (ed.comm !== undefined) changeList.push({ kind: "수정", desc: equipById[id].name + " · 직접통신 " + (ed.comm ? "켬" : "끔") });
-      if (ed.pioMedia !== undefined) changeList.push({ kind: "수정", desc: equipById[id].name + " · 매체 " + (ed.pioMedia ? PIO_MEDIA[ed.pioMedia] + " 오버라이드" : "전역 상속") });
+      if (ed.protocolId !== undefined) changeList.push({ kind: "수정", desc: equipById[id].name + " · 규약 " + (ed.protocolId && profileByKey[ed.protocolId] ? profileByKey[ed.protocolId].name : "없음(물리만)") });
+      if (ed.toOverrides !== undefined) changeList.push({ kind: "수정", desc: equipById[id].name + " · 타임아웃 오버라이드 " + Object.keys(ed.toOverrides || {}).length + "건" });
     });
     s.newPorts.forEach(pt => changeList.push({ kind: "추가", desc: pt.label + " · " + (equipById[eff(pt).equipId] ? equipById[eff(pt).equipId].name : "설비 미지정") }));
     (s.removedPortIds || []).forEach(id => changeList.push({ kind: "제거", desc: "포트 " + id }));
@@ -1873,187 +1754,6 @@ class Component extends DCLogic {
       setTabTraffic: () => this.setState({ rightTab: "traffic" }),
       isOverlayTab: s.rightTab === "overlay",
       isTrafficTab: s.rightTab === "traffic",
-      isPioTab: s.rightTab === "pio",
-      segPioStyle: "flex:1; padding:6px 10px; text-align:center; font-size:12.5px; font-weight:600; border-radius:5px; cursor:pointer; " + (s.rightTab === "pio" ? "background:" + t.primary + "; color:#fff;" : "color:" + t.textMute + ";"),
-      setTabPio: () => this.setState({ rightTab: "pio" }),
-      pioListTitle: "통신",
-      globalMediaOptions: PIO_MEDIA_DEFS.map(m => ({
-        label: m.label,
-        _style: "flex:1; text-align:center; padding:6px 8px; font-size:12.5px; font-weight:600; border-radius:5px; cursor:" + (isReadonly ? "not-allowed" : "pointer") + "; " + (globalMedia === m.key ? "background:" + t.primary + "; color:#fff;" : "color:" + t.textMute + ";"),
-        _onClick: () => { if (!isReadonly) this.setState({ globalMedia: m.key }); },
-      })),
-      globalMediaHint: "직접통신 설비 " + inheritCount + "대가 이 값을 상속합니다" + (overrideCount ? " · " + overrideCount + "대는 설비에서 예외를 듭니다" : ""),
-      pioList: PROFILES.map(p => {
-        const on = p.key === curKey;
-        return {
-          label: p.name,
-          spec: presetOf(p.preset).label,
-          users: profileUsers(p.key) + "대 사용",
-          _row: "display:flex; flex-direction:column; gap:2px; padding:9px 11px; border-radius:7px; cursor:pointer; border:1px solid " + (on ? t.primary : t.border) + "; background:" + (on ? (dark ? "rgba(66,165,245,.12)" : "rgba(21,101,192,.06)") : t.paper) + ";",
-          _nameStyle: "font-size:12.5px; font-weight:700; color:" + (on ? t.primary : t.text) + ";",
-          _metaStyle: "display:flex; gap:8px; font-size:10.5px; color:" + t.textFaint + ";",
-          _onClick: () => this.setState({ pioSel: p.key }),
-        };
-      }),
-      pioSelName: cur.name,
-      pioSelSpec: presetOf(cur.preset).label,
-      presetDraft: !!presetOf(cur.preset).draft,
-      onPioNameChange: (ev) => { const v = ev.target.value; patchProfile(c => { c.name = v; }); },
-      pioSpecSelect: "flex:none; width:196px; box-sizing:border-box; height:33px; display:flex; align-items:center; gap:6px; padding:7px 9px; border:1px solid " + t.border + "; border-radius:7px; background:" + (isReadonly ? (dark ? "rgba(255,255,255,.04)" : "#f4f6f7") : t.paper) + "; cursor:" + (isReadonly ? "not-allowed" : "pointer") + ";",
-      pioSpecText: "flex:1; min-width:0; font-size:12.5px; font-weight:600; color:" + t.text + "; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;",
-      pioSpecMenuOpen: !!s.pioSpecMenu,
-      togglePioSpecMenu: () => { if (!isReadonly) this.setState(p => ({ pioSpecMenu: !p.pioSpecMenu })); },
-      pioSpecOptions: Object.keys(PRESETS).map(pk => ({
-        label: PRESETS[pk].label,
-        draft: PRESETS[pk].draft ? "초안 *" : "",
-        _draftStyle: "font-size:10px; font-weight:700; color:" + t.warn + ";",
-        _style: "display:flex; align-items:center; justify-content:space-between; gap:8px; padding:8px 10px; cursor:pointer; border-bottom:1px solid " + t.borderSoft + "; font-size:12.5px; font-weight:600; color:" + (cur.preset === pk ? t.primary : t.text) + ";",
-        _onClick: () => {
-          this.setState({ pioSpecMenu: false });
-          patchProfile(c => {
-            const src = PRESETS[pk];
-            c.preset = pk;
-            c.sigs = { a2p: src.sigs.a2p.map(x => Object.assign({}, x)), p2a: src.sigs.p2a.map(x => Object.assign({}, x)) };
-            c.stages = src.stages.map(st => Object.assign({}, st, { a2p: st.a2p.slice(), p2a: st.p2a.slice() }));
-          });
-        },
-      })),
-      pioLevelOptions: [{ key: false, label: "Active High" }, { key: true, label: "Active Low" }].map(o => {
-        const on = !!cur.low === o.key;
-        return {
-          label: o.label,
-          _style: "flex:1; text-align:center; padding:6px 8px; font-size:12px; font-weight:600; border-radius:5px; cursor:" + (isReadonly ? "not-allowed" : "pointer") + "; " + (on ? "background:" + t.primary + "; color:#fff;" : "color:" + t.textMute + ";"),
-          _onClick: () => patchProfile(c => { c.low = o.key; }),
-        };
-      }),
-      levelSeg: "flex:none; width:196px; box-sizing:border-box; display:flex; gap:3px; padding:3px; border-radius:7px; background:" + (dark ? "#262626" : "#eef0f2") + ";",
-      pioNameInput: "flex:none; width:196px; box-sizing:border-box; height:33px; padding:7px 9px; border:1px solid " + t.border + "; border-radius:7px; background:" + (isReadonly ? (dark ? "rgba(255,255,255,.04)" : "#f4f6f7") + "; color:" + t.textMute : t.paper + "; color:" + t.text) + "; font:inherit; font-size:12.5px; font-weight:600;",
-
-      stageMeta: curStages.length + "단계 · 신호 " + curSigs.length,
-      timingWrap: "display:flex; flex-direction:column; gap:3px; padding:8px; border:1px solid " + t.border + "; border-radius:7px; background:" + (dark ? "rgba(255,255,255,.02)" : "#fbfcfd") + "; overflow-x:auto;",
-      timingHeadRow: "display:flex; align-items:center; gap:2px;",
-      timingCorner: "flex:none; width:64px; font-size:10px; font-weight:700; color:" + t.textFaint + ";",
-      stageHeads: curStages.map((st, i) => ({
-        n: String(i + 1),
-        tooltip: (i + 1) + ". " + st.name + " · 타임아웃 " + st.to + "s",
-        _style: "flex:none; width:24px; text-align:center; font-size:10px; font-weight:700; color:" + (st.risk ? t.warn : t.textFaint) + "; font-variant-numeric:tabular-nums;",
-      })),
-      timingEmpty: curSigs.length === 0,
-      timingRows: curSigs.map(sg => ({
-        name: sg.name || "(이름 없음)",
-        tooltip: (sg.name || "") + " · b" + sg.bit + (SIG_NOTE[sg.name] ? " · " + SIG_NOTE[sg.name] : ""),
-        _row: "display:flex; align-items:center; gap:2px;",
-        _nameStyle: "flex:none; width:64px; font-size:10px; font-weight:700; color:" + t.text + "; font-family:ui-monospace, SFMono-Regular, Menlo, monospace; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;",
-        cells: curStages.map((st, i) => {
-          const on = st[dirKey].indexOf(sg.name) !== -1;
-          const prev = i > 0 && curStages[i - 1][dirKey].indexOf(sg.name) !== -1;
-          const rise = on && !prev;
-          return {
-            tooltip: (i + 1) + ". " + st.name + " · " + (on ? (rise ? "on" : "유지") : "off"),
-            _style: "flex:none; box-sizing:border-box; width:24px; height:18px; border-radius:3px; cursor:" + (isReadonly ? "not-allowed" : "pointer") + "; background:" + (on ? (rise ? t.primary : (dark ? "rgba(66,165,245,.4)" : "rgba(21,101,192,.3)")) : "transparent") + "; border:1px solid " + (on ? t.primary : t.borderSoft) + "; border-left:" + (rise ? "3px solid " + t.primary : "1px solid " + (on ? t.primary : t.borderSoft)) + ";",
-            _onClick: () => patchProfile(c => {
-              const arr = c.stages[i][dirKey];
-              const at = arr.indexOf(sg.name);
-              if (at === -1) arr.push(sg.name); else arr.splice(at, 1);
-            }),
-          };
-        }),
-      })),
-      stageListWrap: "display:flex; flex-direction:column; gap:6px;",
-      stagesEmpty: curStages.length === 0,
-      stageRows: curStages.map((st, i) => ({
-        n: String(i + 1), name: st.name, to: String(st.to), risk: !!st.risk,
-        riskText: "PLC 지연으로 가장 자주 걸리는 단계입니다 — 초과 시 PIO_TIMEOUT",
-        sigText: "로봇→설비 " + (st.a2p.length ? st.a2p.join(" · ") : "ALL_OFF") + "   설비→로봇 " + (st.p2a.length ? st.p2a.join(" · ") : "ALL_OFF"),
-        _wrap: "display:flex; flex-direction:column; gap:3px; padding:7px 8px; border-radius:6px; border:1px solid " + (st.risk ? t.warn : t.borderSoft) + "; background:" + (dark ? "rgba(255,255,255,.03)" : "#f7f9fa") + ";",
-        _row: "display:flex; align-items:center; gap:6px;",
-        _numStyle: "flex:none; width:14px; font-size:10.5px; font-weight:700; color:" + t.textFaint + "; font-variant-numeric:tabular-nums;",
-        _nameInput: "flex:1; min-width:0; box-sizing:border-box; padding:4px 6px; border:1px solid " + t.border + "; border-radius:4px; background:" + t.paper + "; font:inherit; font-size:11.5px; font-weight:700; color:" + t.text + ";",
-        _toInput: "flex:none; width:54px; box-sizing:border-box; text-align:right; padding:4px 6px; border:1px solid " + (st.risk ? t.warn : t.border) + "; border-radius:4px; background:" + t.paper + "; font:inherit; font-size:11.5px; font-weight:700; color:" + t.text + "; font-variant-numeric:tabular-nums;",
-        _unitStyle: "flex:none; font-size:10.5px; font-weight:700; color:" + t.textFaint + ";",
-        _delStyle: "flex:none; display:flex; cursor:" + (isReadonly ? "not-allowed" : "pointer") + "; color:" + t.textFaint + ";",
-        _sigStyle: "font-size:10px; font-weight:600; color:" + t.textFaint + "; font-family:ui-monospace, SFMono-Regular, Menlo, monospace; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;",
-        _riskStyle: "font-size:10px; font-weight:700; color:" + t.warn + ";",
-        _onName: (ev) => { const v = ev.target.value; patchProfile(c => { c.stages[i].name = v; }); },
-        _onTo: (ev) => { const v = parseInt(ev.target.value, 10); patchProfile(c => { c.stages[i].to = isNaN(v) ? 0 : v; }); },
-        _onDel: () => patchProfile(c => { c.stages.splice(i, 1); }),
-      })),
-      onAddStage: () => patchProfile(c => { c.stages.push({ name: "새 단계", to: 60, a2p: [], p2a: [] }); }),
-      onAddSig: () => patchProfile(c => {
-        const used = c.sigs[dirKey].map(x => x.bit);
-        let b = 0; while (used.indexOf(b) !== -1 && b < 7) b++;
-        c.sigs[dirKey].push({ bit: b, name: "SIG" + (c.sigs[dirKey].length + 1) });
-      }),
-      addStageStyle: "font-size:11px; font-weight:700; padding:6px 10px; border-radius:6px; cursor:" + (isReadonly ? "not-allowed" : "pointer") + "; border:1px dashed " + t.primary + "; color:" + t.primary + "; background:transparent;",
-      addSigStyle: "font-size:11px; font-weight:700; padding:6px 10px; border-radius:6px; cursor:" + (isReadonly ? "not-allowed" : "pointer") + "; border:1px dashed " + t.border + "; color:" + t.textMute + "; background:transparent;",
-      sigListWrap: "display:flex; flex-direction:column; gap:3px;",
-      sigRows: [0,1,2,3,4,5,6,7].map(b => {
-        const idx = curSigs.findIndex(sg => sg.bit === b);
-        const used = idx !== -1;
-        const sg = used ? curSigs[idx] : null;
-        const realIdx = used ? curSigs.indexOf(sg) : -1;
-        return {
-          bit: String(b), used: used,
-          name: used ? sg.name : "",
-          note: used ? (SIG_NOTE[sg.name] || "—") : "미사용",
-          _row: "display:flex; align-items:center; gap:6px; padding:3px 6px; border-radius:5px; background:" + (used ? (dark ? "rgba(255,255,255,.04)" : "#f7f9fa") : "transparent") + "; opacity:" + (used ? "1" : ".45") + ";",
-          _bitInput: "flex:none; width:22px; text-align:center; font-size:10.5px; font-weight:700; color:" + t.textFaint + "; font-variant-numeric:tabular-nums;",
-          _nameInput: "flex:none; width:96px; box-sizing:border-box; padding:4px 6px; border:1px solid " + (used ? t.border : t.borderSoft) + "; border-radius:4px; background:" + (used ? t.paper : t.headBg) + "; font:inherit; font-size:11.5px; font-weight:700; color:" + t.text + "; font-family:ui-monospace, SFMono-Regular, Menlo, monospace;",
-          _noteStyle: "flex:1; min-width:0; font-size:10.5px; font-weight:600; color:" + t.textFaint + "; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;" + (used ? "" : " font-style:italic;"),
-          _delStyle: "flex:none; display:flex; cursor:" + (isReadonly || !used ? "not-allowed" : "pointer") + "; color:" + t.textFaint + ";",
-          _placeholder: used ? "" : "이름 없음",
-          _onBit: () => {},
-          _onName: (ev) => {
-            const v = ev.target.value;
-            if (isReadonly) return;
-            patchProfile(c => {
-              if (used) {
-                const old = c.sigs[dirKey][realIdx].name;
-                c.sigs[dirKey][realIdx].name = v;
-                c.stages.forEach(st => { const at = st[dirKey].indexOf(old); if (at !== -1) st[dirKey][at] = v; });
-              } else if (v) {
-                c.sigs[dirKey].push({ bit: b, name: v });
-              }
-            });
-          },
-          _onDel: () => {
-            if (!used) return;
-            patchProfile(c => {
-              const nm = c.sigs[dirKey][realIdx].name;
-              c.sigs[dirKey].splice(realIdx, 1);
-              c.stages.forEach(st => { const at = st[dirKey].indexOf(nm); if (at !== -1) st[dirKey].splice(at, 1); });
-            });
-          },
-        };
-      }),
-      pioTimeoutNote: "단계 타임아웃 초과 = PIO_TIMEOUT (단계별)",
-      pioListScroll: "flex:none; height:220px; overflow-y:auto; display:flex; flex-direction:column; gap:5px; padding:6px; border:1px solid " + t.border + "; border-radius:7px; background:" + (dark ? "rgba(255,255,255,.02)" : "#fbfcfd") + ";",
-      pioListBtnRow: "display:flex; align-items:center; gap:6px;",
-      onAddProfile: () => {
-        if (isReadonly) return;
-        const k = "pf" + this._nextSeq();
-        this.setState(p => ({ profiles: p.profiles.concat([this.fromPreset("custom", "새 프로파일", { key: k })]), pioSel: k, pioDirty: true }));
-      },
-      addProfileStyle: "font-size:11px; font-weight:700; padding:6px 10px; border-radius:6px; cursor:" + (isReadonly ? "not-allowed" : "pointer") + "; border:1px dashed " + t.primary + "; color:" + t.primary + "; background:transparent;",
-      delProfileStyle: (function () {
-        const blocked = isReadonly || profileUsers(curKey) > 0 || PROFILES.length <= 1;
-        return "font-size:11px; font-weight:700; padding:6px 10px; border-radius:6px; cursor:" + (blocked ? "not-allowed" : "pointer") + "; border:1px solid " + (blocked ? t.border : t.error) + "; color:" + (blocked ? t.textFaint : t.error) + "; background:transparent;";
-      })(),
-      delProfileTip: profileUsers(curKey) > 0 ? "쓰는 설비가 있어 지울 수 없습니다" : "선택한 프로파일 삭제",
-      delBlocked: profileUsers(curKey) > 0,
-      delBlockedText: "설비 " + profileUsers(curKey) + "대가 이 프로파일을 씁니다 — 그 설비의 프로파일을 다른 것으로 바꾸면 지울 수 있습니다",
-      pioDirty: !!s.pioDirty,
-      pioSaveStyle: "flex:1; text-align:center; font-size:11px; font-weight:700; padding:6px 10px; border-radius:6px; cursor:" + (!s.pioDirty || isReadonly ? "not-allowed" : "pointer") + "; border:1px solid " + (!s.pioDirty || isReadonly ? t.border : t.primary) + "; background:" + (!s.pioDirty || isReadonly ? "transparent" : t.primary) + "; color:" + (!s.pioDirty || isReadonly ? t.textFaint : "#fff") + ";",
-      pioSaveLabel: s.pioDirty ? "프로파일 저장" : "프로파일 저장됨",
-      onSavePio: () => { if (isReadonly || !s.pioDirty) return; this.setState({ pioDirty: false }); },
-      onDeleteProfile: () => {
-        if (isReadonly || profileUsers(curKey) > 0 || PROFILES.length <= 1) return;
-        this.setState(p => {
-          const left = p.profiles.filter(pr => pr.key !== curKey);
-          return { profiles: left, pioSel: left[0].key, pioSpecMenu: false };
-        });
-      },
-
       propHead: "font-size:11px; font-weight:700; color:" + t.textFaint + "; text-transform:uppercase; letter-spacing:.04em;",
       rbacInlineCaption: "display:flex; align-items:center; gap:6px; font-size:12px; color:" + t.textFaint + "; background:" + t.headBg + "; border:1px solid " + t.border + "; border-radius:6px; padding:8px 10px;",
       propCard: "display:flex; flex-direction:column; gap:11px; padding:14px; border:1px solid " + t.border + "; border-radius:8px; background:" + t.cardBg + ";",
@@ -2131,65 +1831,145 @@ class Component extends DCLogic {
       sectionHead: "display:flex; align-items:center; gap:8px; margin-top:4px; padding-top:11px; border-top:1px solid " + t.borderSoft + ";",
       sectionTitle: "font-size:11.5px; font-weight:700; color:" + t.textFaint + "; text-transform:uppercase; letter-spacing:.04em;",
       sectionMeta: "margin-left:auto; font-size:11px; font-weight:600; color:" + t.textMute + ";",
-      pioProfileLabel: eqSel ? PIO_PROFILES[pioOf(eqSel.id).profile].label : "",
-      pioSpecLabel: eqSel ? PIO_PROFILES[pioOf(eqSel.id).profile].spec : "",
-      pioSharedText: eqSel ? ("이 프로파일을 쓰는 설비 " + profileUsers(pioOf(eqSel.id).profile) + "대 — 고치면 함께 바뀝니다") : "",
-      commNeeded: !!(eqSel && commOf(eqSel.id) && mediaDef(pioOf(eqSel.id).media).needsId),
-      pioMediaLabel: eqSel ? PIO_MEDIA[pioOf(eqSel.id).media] : "",
-      pioLevelLabel: eqSel ? ((profileByKey[pioOf(eqSel.id).profile] || {}).low ? "Active Low" : "Active High") : "",
-      pioDirLabel: (s.pioDir || "a2p") === "a2p" ? "로봇 → 설비" : "설비 → 로봇",
-      pioDirOptions: [
-        { key: "a2p", label: "로봇 → 설비" },
-        { key: "p2a", label: "설비 → 로봇" },
-      ].map(d => {
-        const on = (s.pioDir || "a2p") === d.key;
+      protoOn: !!(eqSel && protoRefOf(eqSel.id)),
+      protoSectionMeta: eqSel ? (protoRefOf(eqSel.id) ? "직접 통신" : "물리 배치만") : "",
+      pioProfileLabel: eqSel ? (protoOf(eqSel.id) ? protoOf(eqSel.id).name : "없음 (물리만)") : "",
+      protoMediaChip: "flex:none; font-size:10px; font-weight:700; padding:1px 6px; border-radius:8px; background:" + t.chipBg + "; color:" + t.chipText + ";",
+      protoMediaShort: eqSel && mediaEffOf(eqSel.id) ? mediaEffOf(eqSel.id).toUpperCase() : "",
+      pioSharedText: eqSel ? (protoRefOf(eqSel.id)
+        ? "이 규약을 쓰는 설비 " + profileUsers(protoRefOf(eqSel.id)) + "대 — 본문은 기준정보에서 고칩니다"
+        : "물리 배치만 — 설비와 신호를 주고받지 않습니다") : "",
+      commNeeded: !!(eqSel && commOf(eqSel.id) && mediaEffOf(eqSel.id) === "rf"),
+      pioMediaLabel: eqSel && mediaEffOf(eqSel.id) ? PIO_MEDIA[mediaEffOf(eqSel.id)] : "",
+      pioLevelLabel: eqSel && protoOf(eqSel.id) ? (protoOf(eqSel.id).low ? "Active Low" : "Active High") : "",
+      protoIsSystem: !!(eqSel && protoOf(eqSel.id) && protoOf(eqSel.id).isSystem),
+      protoSysChip: "flex:none; font-size:10px; font-weight:700; padding:1px 7px; border-radius:8px; border:1px dashed " + t.textFaint + "; color:" + t.textFaint + ";",
+      protoSummary: "display:flex; align-items:center; gap:8px; flex-wrap:wrap; padding:8px 10px; border:1px solid " + t.border + "; border-radius:6px; background:" + (dark ? "rgba(255,255,255,.03)" : "#f7f9fa") + ";",
+      protoSumVal: "flex:1; min-width:0; font-size:11.5px; font-weight:600; color:" + t.textMute + ";",
+      protoSumText: (function () {
+        const p = eqSel ? protoOf(eqSel.id) : null;
+        if (!p) return "";
+        return PIO_MEDIA[p.medium || "rf"] + " · " + (p.version || "v1") + " · " + stagesOfProto(p).length + "단계";
+      })(),
+      pioProfileOptions: [{ key: null, name: "없음 (물리만)", medium: null }].concat(PROFILES).map(p => {
+        const k = p.key;
+        const on = !!(eqSel && protoRefOf(eqSel.id) === k);
         return {
-          label: d.label,
-          _style: "flex:1; text-align:center; padding:5px 4px; border-radius:5px; font-size:11px; font-weight:700; cursor:pointer; " + (on
-            ? "background:" + t.primary + "; color:#fff; border:1px solid " + t.primary + ";"
-            : "background:transparent; color:" + t.textMute + "; border:1px solid " + t.border + ";"),
-          _onClick: () => this.setState({ pioDir: d.key }),
-        };
-      }),
-      pioProfileOptions: Object.keys(PIO_PROFILES).map(k => {
-        const on = eqSel && pioOf(eqSel.id).profile === k;
-        return {
-          label: PIO_PROFILES[k].label,
-          users: profileUsers(k) + "대",
-          _usersStyle: "font-size:10.5px; color:" + t.textFaint + ";",
-          _style: "display:flex; align-items:center; justify-content:space-between; padding:8px 10px; cursor:pointer; border-bottom:1px solid " + t.borderSoft + "; font-size:12.5px; font-weight:600; color:" + (on ? t.primary : t.text) + "; background:" + (on ? (dark ? "rgba(66,165,245,.12)" : "rgba(21,101,192,.06)") : "transparent") + ";",
-          _onClick: () => { if (!eqSel || isReadonly) return; const id = eqSel.id; this.setState(p => ({ equipEdits: Object.assign({}, p.equipEdits, { [id]: Object.assign({}, p.equipEdits[id], { pioProfile: k }) }), pioMenu: false })); },
-        };
-      }),
-      pioMenuOpen: !!s.pioMenu,
-      togglePioMenu: () => { if (!isReadonly) this.setState(p => ({ pioMenu: !p.pioMenu })); },
-      mediaInherit: !!(eqSel && !mediaOverrideOf(eqSel.id)),
-      mediaOverridden: !!(eqSel && mediaOverrideOf(eqSel.id)),
-      mediaEffLabel: eqSel ? PIO_MEDIA[mediaEffOf(eqSel.id)] : "",
-      mediaHint: eqSel && mediaOverrideOf(eqSel.id) ? "이 설비만 예외로 매체를 듭니다" : "공장 전역 설정을 상속합니다 — 값은 「통신」 탭에서 바꿉니다",
-      mediaInheritBox: "flex:1; max-width:186px; box-sizing:border-box; display:flex; align-items:center; gap:8px; padding:7px 9px; border:1px solid " + t.border + "; border-radius:5px; background:" + (dark ? "rgba(255,255,255,.03)" : "#f7f9fa") + ";",
-      mediaInheritVal: "flex:1; min-width:0; font-size:12.5px; font-weight:600; color:" + t.textMute + "; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;",
-      onMediaOverride: () => {
-        if (!eqSel || isReadonly) return;
-        const id = eqSel.id;
-        this.setState(p => ({ equipEdits: Object.assign({}, p.equipEdits, { [id]: Object.assign({}, p.equipEdits[id], { pioMedia: globalMedia }) }) }));
-      },
-      pioMediaOptions: [{ key: null, label: "상속" }].concat(PIO_MEDIA_DEFS).map(m => {
-        const on = !!(eqSel && mediaOverrideOf(eqSel.id) === m.key);
-        return {
-          label: m.label,
-          _style: "flex:1; text-align:center; padding:6px 6px; font-size:11.5px; font-weight:600; border-radius:5px; cursor:pointer; white-space:nowrap; " + (on ? "background:" + t.primary + "; color:#fff;" : "color:" + t.textMute + ";"),
+          label: p.name,
+          medium: p.medium ? p.medium.toUpperCase() : "",
+          isSystem: !!p.isSystem,
+          users: k ? profileUsers(k) + "대" : "",
+          _labelStyle: "flex:1; min-width:0; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;",
+          _chipStyle: "flex:none; font-size:10px; font-weight:700; padding:1px 6px; border-radius:8px; background:" + t.chipBg + "; color:" + t.chipText + ";",
+          _sysStyle: "flex:none; font-size:10px; font-weight:700; padding:1px 6px; border-radius:8px; border:1px dashed " + t.textFaint + "; color:" + t.textFaint + ";",
+          _usersStyle: "flex:none; font-size:10.5px; color:" + t.textFaint + ";",
+          _style: "display:flex; align-items:center; gap:6px; padding:8px 10px; cursor:pointer; border-bottom:1px solid " + t.borderSoft + "; font-size:12.5px; font-weight:600; color:" + (on ? t.primary : t.text) + "; background:" + (on ? (dark ? "rgba(66,165,245,.12)" : "rgba(21,101,192,.06)") : "transparent") + ";",
           _onClick: () => {
             if (!eqSel || isReadonly) return;
             const id = eqSel.id;
-            this.setState(p => ({ equipEdits: Object.assign({}, p.equipEdits, { [id]: Object.assign({}, p.equipEdits[id], { pioMedia: m.key }) }) }));
+            // 규약을 바꾸면 오버라이드는 비운다 — 인덱스가 다른 단계표를 가리킬 수 없다
+            this.setState(p2 => ({ equipEdits: Object.assign({}, p2.equipEdits, { [id]: Object.assign({}, p2.equipEdits[id], { protocolId: k, toOverrides: {} }) }), pioMenu: false, toMenu: false }));
           },
         };
       }),
-      mediaSeg: "flex:1; max-width:186px; display:flex; gap:3px; padding:3px; border-radius:7px; background:" + (dark ? "#262626" : "#eef0f2") + ";",
-      pioListWrap: "display:flex; flex-direction:column; gap:5px;",
-      pioNote: "단계 시퀀스 · 타임아웃 · 접점 레벨은 「통신」 탭에서 정합니다",
-      pioSegRow: "display:flex; gap:4px;",
+      pioMenuOpen: !!s.pioMenu,
+      togglePioMenu: () => { if (!isReadonly) this.setState(p2 => ({ pioMenu: !p2.pioMenu })); },
+
+      toOverMeta: (function () {
+        if (!eqSel) return "";
+        const n = Object.keys(toOverOf(eqSel.id)).length;
+        return n ? n + "건 · 규약 기본 대체" : "규약 기본 사용";
+      })(),
+      toHint: "비우면 규약 기본값으로 돌아갑니다 · 인덱스가 규약 단계 안이어야 저장됩니다",
+      toListWrap: "display:flex; flex-direction:column; gap:5px;",
+      toRows: (function (self) {
+        if (!eqSel) return [];
+        const p = protoOf(eqSel.id);
+        if (!p) return [];
+        const stages = stagesOfProto(p);
+        const ov = toOverOf(eqSel.id);
+        const id = eqSel.id;
+        const setOv = (i, v) => {
+          self.setState(p2 => {
+            const base = (p2.equipEdits[id] || {}).toOverrides !== undefined
+              ? (p2.equipEdits[id] || {}).toOverrides : ((equipById[id] || {}).toOverrides || {});
+            const next = Object.assign({}, base);
+            if (v === null) delete next[String(i)]; else next[String(i)] = v;
+            return { equipEdits: Object.assign({}, p2.equipEdits, { [id]: Object.assign({}, p2.equipEdits[id], { toOverrides: next }) }) };
+          });
+        };
+        // 오버라이드된 단계 + 설비 응답 단계는 걸리지 않아도 늘 보인다
+        return stages.map((st, i) => i).filter(i => !!stages[i].risk || ov[String(i)] !== undefined).map(i => {
+          const st = stages[i];
+          const has = ov[String(i)] !== undefined;
+          return {
+            n: String(i), name: st.name, risk: !!st.risk,
+            value: has ? String(ov[String(i)]) : "",
+            ph: String(st.to),
+            tooltip: i + ". " + st.name + " · 규약 기본 " + st.to + "s" + (st.risk ? " · 최빈 실패 단계" : ""),
+            _row: "display:flex; align-items:center; gap:6px;",
+            _numStyle: "flex:none; width:14px; text-align:center; font-size:10.5px; font-weight:700; color:" + t.textFaint + "; font-variant-numeric:tabular-nums;",
+            _nameStyle: "flex:1; min-width:0; font-size:11.5px; font-weight:600; color:" + t.text + "; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;",
+            _riskStyle: "flex:none; white-space:nowrap; font-size:9.5px; font-weight:700; padding:1px 5px; border-radius:8px; border:1px solid " + t.warn + "; color:" + t.warn + ";",
+            _input: "flex:none; width:52px; box-sizing:border-box; text-align:right; padding:5px 6px; border:1px solid " + (has ? t.primary : t.border) + "; border-radius:5px; background:" + (isReadonly ? t.headBg : t.paper) + "; font:inherit; font-size:11.5px; font-weight:700; color:" + t.text + "; font-variant-numeric:tabular-nums;",
+            _unitStyle: "flex:none; font-size:10.5px; font-weight:700; color:" + t.textFaint + ";",
+            _clearStyle: "flex:none; display:flex; cursor:" + (has && !isReadonly ? "pointer" : "not-allowed") + "; color:" + (has ? t.textMute : t.border) + ";",
+            _onChange: (ev) => { if (isReadonly) return; const v = parseInt(ev.target.value, 10); setOv(i, isNaN(v) ? null : v); },
+            _onClear: () => { if (isReadonly || !has) return; setOv(i, null); },
+          };
+        });
+      })(this),
+      toMenuOpen: !!s.toMenu,
+      toggleToMenu: () => { if (!isReadonly) this.setState(p2 => ({ toMenu: !p2.toMenu })); },
+      toAddStyle: "align-self:flex-start; font-size:10.5px; font-weight:700; padding:5px 9px; border-radius:6px; cursor:" + (isReadonly ? "not-allowed" : "pointer") + "; border:1px dashed " + t.primary + "; color:" + t.primary + "; background:transparent;",
+      toMenuBox: "display:flex; flex-direction:column; max-height:148px; overflow-y:auto; border:1px solid " + t.border + "; border-radius:6px; background:" + t.paper + ";",
+      toAddEmpty: (function () {
+        if (!eqSel) return false;
+        const p = protoOf(eqSel.id);
+        if (!p) return false;
+        const ov = toOverOf(eqSel.id);
+        return stagesOfProto(p).map((st, i) => i).filter(i => !stagesOfProto(p)[i].risk && ov[String(i)] === undefined).length === 0;
+      })(),
+      toAddOptions: (function (self) {
+        if (!eqSel) return [];
+        const p = protoOf(eqSel.id);
+        if (!p) return [];
+        const stages = stagesOfProto(p);
+        const ov = toOverOf(eqSel.id);
+        const id = eqSel.id;
+        return stages.map((st, i) => i).filter(i => !stages[i].risk && ov[String(i)] === undefined).map(i => ({
+          label: i + ". " + stages[i].name,
+          def: stages[i].to + "s",
+          _style: "display:flex; align-items:center; gap:8px; padding:7px 10px; cursor:pointer; border-bottom:1px solid " + t.borderSoft + "; font-size:11.5px; font-weight:600; color:" + t.text + ";",
+          _labelStyle: "flex:1; min-width:0; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;",
+          _defStyle: "flex:none; font-size:10.5px; font-weight:700; color:" + t.textFaint + ";",
+          _onClick: () => {
+            if (isReadonly) return;
+            self.setState(p2 => {
+              const base = (p2.equipEdits[id] || {}).toOverrides !== undefined
+                ? (p2.equipEdits[id] || {}).toOverrides : ((equipById[id] || {}).toOverrides || {});
+              const next = Object.assign({}, base);
+              next[String(i)] = stages[i].to;
+              return { equipEdits: Object.assign({}, p2.equipEdits, { [id]: Object.assign({}, p2.equipEdits[id], { toOverrides: next }) }), toMenu: false };
+            });
+          },
+        }));
+      })(this),
+
+      protoRefWrap: "display:flex; flex-direction:column; gap:6px;",
+      noProtoRefs: commEquips.length === 0,
+      protoRefs: PROFILES.filter(p => profileUsers(p.key) > 0).map(p => ({
+        name: p.name,
+        medium: (p.medium || "rf").toUpperCase(),
+        isSystem: !!p.isSystem,
+        meta: (p.version || "v1") + " · " + stagesOfProto(p).length + "단계 · 설비 " + profileUsers(p.key) + "대" + (p.org ? " · " + p.org : ""),
+        _row: "display:flex; flex-direction:column; gap:3px; padding:8px 10px; border:1px solid " + t.border + "; border-radius:6px; background:" + (dark ? "rgba(255,255,255,.03)" : "#f7f9fa") + ";",
+        _top: "display:flex; align-items:center; gap:6px;",
+        _nameStyle: "flex:1; min-width:0; font-size:12.5px; font-weight:700; color:" + t.text + "; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;",
+        _mediaChip: "flex:none; font-size:10px; font-weight:700; padding:1px 6px; border-radius:8px; background:" + t.chipBg + "; color:" + t.chipText + ";",
+        _sysChip: "flex:none; font-size:10px; font-weight:700; padding:1px 6px; border-radius:8px; border:1px dashed " + t.textFaint + "; color:" + t.textFaint + ";",
+        _metaStyle: "font-size:10.5px; font-weight:600; color:" + t.textFaint + ";",
+      })),
       eqPortsMeta: eqSel ? (eqList.length + "개" + (eqCellMode ? " · " + (eqLevels.length || 1) + "단 × " + eqCols + "열" : "")) : "",
       cellModeHint: eqSel && cellModeOf(eqSel.id) ? "포트를 단·열로 가리킵니다" : "포트를 하나씩 가리킵니다",
       onToggleCell: () => {

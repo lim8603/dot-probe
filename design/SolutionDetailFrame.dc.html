@@ -80,7 +80,24 @@ a { color: #1565C0; } a:hover { color: #0D47A1; }
           <div style="{{ manifestRow }}">
             <span style="{{ manifestPinIcon }}">{{ pinSmallIcon }}</span>
             <span style="{{ manifestLabel }}">{{ row.label }}</span>
-            <span style="{{ manifestValue }}">{{ row.value }}</span>
+            <sc-if value="{{ row.isPlain }}" hint-placeholder-val="{{ true }}">
+              <span style="{{ manifestValue }}">{{ row.value }}</span>
+            </sc-if>
+            <sc-if value="{{ row.isProtocol }}" hint-placeholder-val="{{ false }}">
+              <div style="{{ row._chipWrap }}">
+                <sc-for list="{{ row.chips }}" as="cp" hint-placeholder-count="2">
+                  <span style="{{ cp._style }}">
+                    <sc-if value="{{ cp.planned }}" hint-placeholder-val="{{ false }}">
+                      <span style="{{ cp._preStyle }}">예정</span>
+                    </sc-if>
+                    {{ cp.label }}
+                  </span>
+                </sc-for>
+                <sc-if value="{{ row.note }}" hint-placeholder-val="{{ false }}">
+                  <span style="{{ row._noteStyle }}">{{ row.note }}</span>
+                </sc-if>
+              </div>
+            </sc-if>
             <sc-if value="{{ row.hasLink }}" hint-placeholder-val="{{ false }}">
               <a href="#" style="{{ manifestLink }}">{{ row.linkText }} {{ chevronRightIcon }}</a>
             </sc-if>
@@ -226,7 +243,7 @@ class Component extends DCLogic {
     const manifest = [
       { label: "배경", value: "B동-1층 v3 @a1b2c3d4", hasLink: true, linkText: "버전 계보 보기" },
       { label: "오버레이", value: "온도 센서 오버레이 v2", hasLink: false },
-      { label: "규약 핀*", value: "계약 준비 중", hasLink: false },
+      { label: "규약 핀", kind: "protocol", value: "", hasLink: false },
       { label: "트래픽 정책", value: "교차로 우선순위 정책 v1", hasLink: false },
       { label: "규칙", value: "12건", hasLink: true, linkText: "규칙 보기" },
       { label: "SW 핀", value: "probe-nav 2.4.1 · probe-agent 1.8.0 · probe-safety 3.1.0", hasLink: false },
@@ -252,7 +269,10 @@ class Component extends DCLogic {
       { time: "2026-07-17 06:00", transition: "Stopped → Running", actor: "시스템 (예약 시작)" },
     ];
     if (lifecycle === "retired") history.push({ time: "2026-07-17 12:40", transition: "Live → Retired", actor: "최관리 (보관 처리)" });
-    return { manifest, rules, assignmentsDraft, assignmentsLive, history };
+    // 초안은 핀이 없다 — 오버레이가 참조하는 규약을 「승격 시 핀할 것」으로 미리 보인다
+    const protoPreview = ["프로브 표준 이재 RF", "STK 벤더 이재 IR"];
+    const protoPins = ["프로브 표준 이재 RF@v1", "STK 벤더 이재 IR@v3"];
+    return { manifest, rules, assignmentsDraft, assignmentsLive, history, protoPreview, protoPins };
   }
 
   renderVals() {
@@ -328,9 +348,27 @@ class Component extends DCLogic {
 
       manifestNote: "font-size:12px; color:" + t.textFaint + ";",
       manifestBox: "display:flex; flex-direction:column; border:1px solid " + t.border + "; border-radius:8px; overflow:hidden; background:" + t.paper + ";",
-      manifest: d.manifest.map((row, i) => ({
-        label: row.label, value: row.value, hasLink: row.hasLink, linkText: row.linkText || "",
-      })),
+      manifest: d.manifest.map(row => {
+        const isProto = row.kind === "protocol";
+        const list = !isProto ? [] : (isDraft ? d.protoPreview : d.protoPins);
+        return {
+          label: row.label, value: row.value, hasLink: row.hasLink, linkText: row.linkText || "",
+          isProtocol: isProto, isPlain: !isProto,
+          chips: list.map(nm => ({
+            label: nm, planned: isDraft,
+            _style: "display:inline-flex; align-items:center; gap:5px; height:23px; padding:0 10px; border-radius:12px; font-size:12.5px; font-weight:600; white-space:nowrap; " +
+              (isDraft
+                ? "border:1px dashed " + t.textMute + "; color:" + t.textMute + "; background:transparent;"
+                : "border:1px solid " + t.border + "; color:" + t.text + "; background:" + t.chipBg + ";"),
+            _preStyle: "font-size:11px; font-weight:700; color:" + t.textMute + ";",
+          })),
+          note: !isProto ? "" : (list.length === 0
+            ? (isDraft ? "오버레이가 참조하는 규약이 없습니다" : "핀된 규약 없음")
+            : (isDraft ? "승격 시 head 버전으로 핀합니다" : "")),
+          _chipWrap: "flex:1; min-width:0; display:flex; align-items:center; gap:6px; flex-wrap:wrap;",
+          _noteStyle: "font-size:12px; font-weight:600; color:" + t.textMute + ";",
+        };
+      }),
       manifestRow: "display:flex; align-items:center; gap:12px; padding:13px 16px; border-bottom:1px solid " + t.borderSoft + ";",
       manifestPinIcon: "display:flex; color:" + t.textFaint + "; flex:none;",
       pinSmallIcon: this.icon("pin", 13),
