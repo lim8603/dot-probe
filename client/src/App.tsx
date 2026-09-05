@@ -17,6 +17,7 @@ import LoginPage from './features/auth/LoginPage';
 import ProtectedRoute from './features/auth/ProtectedRoute';
 import FleetView from './features/fleet/FleetView';
 import EquipmentsView from './features/master/EquipmentsView';
+import ProtocolsView from './features/master/ProtocolsView';
 import UsersView from './features/master/UsersView';
 import SoftwareView from './features/master/SoftwareView';
 import RobotsView from './features/master/RobotsView';
@@ -158,6 +159,15 @@ function AppRoutes() {
                 element={
                   <ProtectedRoute permission="solution:read">
                     <EquipmentsView />
+                  </ProtectedRoute>
+                }
+              />
+              {/* 규약 (ADR-063) — 기준정보 쓰기 티어는 뷰 내부에서 solution:write 로 게이팅. */}
+              <Route
+                path="master/protocols"
+                element={
+                  <ProtectedRoute permission="solution:read">
+                    <ProtocolsView />
                   </ProtectedRoute>
                 }
               />

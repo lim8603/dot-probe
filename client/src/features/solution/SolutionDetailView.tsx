@@ -40,6 +40,7 @@ import VersionLineagePanel from './VersionLineagePanel';
 import { formatWorldPackOption, isRunning, lifecycleChip, shortHash } from './solutionMeta';
 import { useWorldPacks } from './useWorldPacks';
 import { useOverlayDocument } from '../layout/useOverlayDocument';
+import { type Protocol } from '../master/useProtocols';
 
 type Solution = components['schemas']['Solution'];
 type UpdateSolution = components['schemas']['UpdateSolution'];
@@ -156,6 +157,8 @@ export default function SolutionDetailView() {
   // 세션 내내 빈 사전으로 굳지 않게(구 per-tab 자가회복 보존, #093 Sage 리뷰).
   // 로봇 모델은 로봇 탭 전용이라 미방문 시 조회 자체가 없다.
   const [swPackages, setSwPackages] = useState<SwPackage[] | null>(null);
+  // 규약 사전 — 「규약 핀」 행이 id 를 이름으로 읽는다 (ADR-063). SW 사전과 같은 수명.
+  const [protocols, setProtocols] = useState<Protocol[] | null>(null);
   const [models, setModels] = useState<RobotModel[] | null>(null);
   useEffect(() => {
     if (tab !== 'composition' || swPackages !== null) return;
@@ -172,6 +175,21 @@ export default function SolutionDetailView() {
       cancelled = true;
     };
   }, [tab, swPackages]);
+  useEffect(() => {
+    if (tab !== 'composition' || protocols !== null) return;
+    let cancelled = false;
+    void apiClient
+      .get<Paged<Protocol>>(`/protocols${buildPageQuery({ page: 0, pageSize: 100, filters: {} })}`)
+      .then((paged) => {
+        if (!cancelled) setProtocols(paged.items);
+      })
+      .catch(() => {
+        /* 규약 사전 실패 시 id 로만 표기 — 탭 재진입 때 재시도 */
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [tab, protocols]);
   useEffect(() => {
     if (tab !== 'robots' || models !== null) return;
     let cancelled = false;
@@ -458,6 +476,7 @@ export default function SolutionDetailView() {
               solution={solution}
               map={map}
               swPackages={swPackages ?? []}
+              protocols={protocols ?? []}
               editable={isDraft && canWrite}
               busy={busy}
               saveDefinition={saveDefinition}
@@ -533,10 +552,23 @@ function updateBody(solution: Solution, patch: Partial<UpdateSolution>): UpdateS
 
 // ── 구성 탭 — Run Bundle 핀 매니페스트 (J5) ─────────────────────────────
 
+/** `solutions.protocol_pins` — 서버가 승격 때 쓰는 `[{ protocol_id, version }]`; 모양이 어긋난 항목은 버린다. */
+function parseProtocolPins(value: unknown): Array<{ protocol_id: string; version: number }> {
+  if (!Array.isArray(value)) return [];
+  return value.flatMap((item) => {
+    if (!item || typeof item !== 'object') return [];
+    const pin = item as Record<string, unknown>;
+    return typeof pin.protocol_id === 'string' && typeof pin.version === 'number'
+      ? [{ protocol_id: pin.protocol_id, version: pin.version }]
+      : [];
+  });
+}
+
 function CompositionTab({
   solution,
   map,
   swPackages,
+  protocols,
   editable,
   busy,
   saveDefinition,
@@ -545,6 +577,7 @@ function CompositionTab({
   solution: Solution;
   map: BackgroundMap | null;
   swPackages: SwPackage[];
+  protocols: Protocol[];
   editable: boolean;
   busy: boolean;
   saveDefinition: SaveDefinitionFn;
@@ -572,6 +605,13 @@ function CompositionTab({
     overlay.doc.equipments.length === 0;
 
   const pinnedIds = asStringArray(solution.sw_package_ids);
+  // 규약 핀 (ADR-063 결정 6): 초안은 승격 때 오버레이 참조를 핀하므로 참조 수만 보이고,
+  // 라이브·은퇴는 `{protocol_id, version}` 그대로 — 핀이 곧 스냅샷이다.
+  const protocolPins = parseProtocolPins(solution.protocol_pins);
+  const overlayProtocolRefs = [
+    ...new Set(overlay.doc.equipments.flatMap((e) => (e.direct_comm ? [e.direct_comm.protocol_id] : []))),
+  ];
+  const protocolName = (id: string) => protocols.find((p) => p.id === id)?.name ?? shortHash(id);
   const pinned = pinnedIds.map(
     (pid) => swPackages.find((p) => p.id === pid) ?? null,
   );
@@ -672,6 +712,31 @@ function CompositionTab({
           ))}
         </Stack>
       ),
+    },
+    {
+      label: t('detail.manifest.protocolPins'),
+      content:
+        solution.lifecycle === 'draft' ? (
+          <Typography variant="body2" color={overlayProtocolRefs.length ? undefined : 'text.disabled'} data-protocol-pins="draft">
+            {overlayProtocolRefs.length
+              ? t('detail.manifest.protocolPinsDraft', {
+                  count: overlayProtocolRefs.length,
+                  names: overlayProtocolRefs.map(protocolName).join(', '),
+                })
+              : t('detail.manifest.protocolPinsDraftNone')}
+          </Typography>
+        ) : (
+          <Stack direction="row" spacing={0.5} flexWrap="wrap" useFlexGap data-protocol-pins="pinned">
+            {protocolPins.length === 0 && (
+              <Typography variant="body2" color="text.disabled">
+                {t('detail.manifest.noProtocolPins')}
+              </Typography>
+            )}
+            {protocolPins.map((pin) => (
+              <Chip key={`${pin.protocol_id}@${pin.version}`} size="small" label={`${protocolName(pin.protocol_id)} @v${pin.version}`} />
+            ))}
+          </Stack>
+        ),
     },
   ];
 

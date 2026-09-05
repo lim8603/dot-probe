@@ -118,6 +118,21 @@ export interface OverlayPort {
  * 문자열이고 목록 밖 값도 원문 유지한다(058C 규칙). `properties` 는 파싱하지 않고
  * 원문을 들고 다닌다.
  */
+/**
+ * 설비 배치의 규약 참조 (ADR-063 결정 5). `protocol_*` 는 서버 GET 이 규약에서 채워
+ * 주는 파생값(읽기 전용) — 저장 봉투에는 싣지 않는다.
+ */
+export interface OverlayDirectComm {
+  protocol_id: string;
+  /** 단계 인덱스 → 초. 비우면 규약 기본값. */
+  timeout_overrides?: Record<string, number>;
+  protocol_name?: string;
+  protocol_medium?: string;
+  protocol_version?: number;
+  protocol_stage_count?: number;
+  protocol_is_system?: boolean;
+}
+
 export interface OverlayEquipment {
   id: string;
   /** 기준정보 개체 id (`equipments.id`). 없으면 옛 오버레이. */
@@ -130,6 +145,37 @@ export interface OverlayEquipment {
   type_name?: string;
   manufacturer_id?: string | null;
   type_is_system?: boolean;
+  /** 직접 통신 — 규약 참조 (ADR-063). 없으면 물리만. */
+  direct_comm?: OverlayDirectComm;
+}
+
+/** 서버가 규약에서 채우는 `direct_comm` 안의 파생 키 — 저장 봉투에는 싣지 않는다. */
+const DERIVED_PROTOCOL_KEYS = [
+  'protocol_name',
+  'protocol_medium',
+  'protocol_version',
+  'protocol_stage_count',
+  'protocol_is_system',
+] as const;
+
+function parseDirectComm(raw: unknown): { direct_comm?: OverlayDirectComm } {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
+  const dc = raw as Record<string, unknown>;
+  if (typeof dc.protocol_id !== 'string' || !dc.protocol_id) return {};
+  const out: OverlayDirectComm = { protocol_id: dc.protocol_id };
+  if (dc.timeout_overrides && typeof dc.timeout_overrides === 'object' && !Array.isArray(dc.timeout_overrides)) {
+    const overrides: Record<string, number> = {};
+    for (const [stage, seconds] of Object.entries(dc.timeout_overrides as Record<string, unknown>)) {
+      if (typeof seconds === 'number' && Number.isFinite(seconds)) overrides[stage] = seconds;
+    }
+    if (Object.keys(overrides).length) out.timeout_overrides = overrides;
+  }
+  if (typeof dc.protocol_name === 'string') out.protocol_name = dc.protocol_name;
+  if (typeof dc.protocol_medium === 'string') out.protocol_medium = dc.protocol_medium;
+  if (typeof dc.protocol_version === 'number') out.protocol_version = dc.protocol_version;
+  if (typeof dc.protocol_stage_count === 'number') out.protocol_stage_count = dc.protocol_stage_count;
+  if (typeof dc.protocol_is_system === 'boolean') out.protocol_is_system = dc.protocol_is_system;
+  return { direct_comm: out };
 }
 
 /** 서버가 개체·타입에서 채우는 파생 키 — 저장 봉투에는 싣지 않는다. */
@@ -295,15 +341,23 @@ function parseEquipment(raw: unknown): OverlayEquipment[] {
         ? { manufacturer_id: e.manufacturer_id }
         : {}),
       ...(typeof e.type_is_system === 'boolean' ? { type_is_system: e.type_is_system } : {}),
+      ...parseDirectComm(e.direct_comm),
     },
   ];
 }
 
 /** 저장 봉투용 설비 — 개체 참조 배치는 참조·포즈만 남기고 파생값을 벗긴다. */
 function serializeEquipment(equipment: OverlayEquipment): Record<string, unknown> {
-  if (!equipment.equipment_id) return { ...equipment };
   const out: Record<string, unknown> = { ...equipment };
-  for (const key of DERIVED_EQUIPMENT_KEYS) delete out[key];
+  if (equipment.equipment_id) for (const key of DERIVED_EQUIPMENT_KEYS) delete out[key];
+  // 규약 참조도 참조·오버라이드만 남긴다 — 편집기는 규약 본문을 못 고친다.
+  if (equipment.direct_comm) {
+    const dc: Record<string, unknown> = { ...equipment.direct_comm };
+    for (const key of DERIVED_PROTOCOL_KEYS) delete dc[key];
+    out.direct_comm = dc;
+  } else {
+    delete out.direct_comm;
+  }
   return out;
 }
 

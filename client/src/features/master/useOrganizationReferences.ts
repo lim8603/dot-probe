@@ -11,6 +11,7 @@ export const ORGANIZATION_ENTITIES = [
   'robot_instances',
   'payload_instances',
   'equipments',
+  'protocols',
   'work_instruction_packs',
   'job_templates',
   'solutions',
@@ -21,6 +22,7 @@ export type OrganizationEntity = (typeof ORGANIZATION_ENTITIES)[number];
 /** 조직 상세가 여는 목록 경로 — 카드/참조 행에서 그 화면으로 데려간다. */
 export const ORGANIZATION_ENTITY_ROUTE: Record<OrganizationEntity, string> = {
   users: '/master/users',
+  protocols: '/master/protocols',
   maps: '/master/backgrounds',
   robot_instances: '/master/robots',
   payload_instances: '/master/payloads',

@@ -763,8 +763,8 @@ export interface components {
         };
         /** @description The protocol body — the part a version snapshots. */
         ProtocolBody: {
-            signals?: components["schemas"]["SignalMap"];
-            stages?: components["schemas"]["Stage"][];
+            signals: components["schemas"]["SignalMap"];
+            stages: components["schemas"]["Stage"][];
         };
         /** @description One frozen version of a protocol, as a manifest pin resolves it. */
         ProtocolVersion: {
@@ -903,8 +903,8 @@ export interface components {
         };
         /** @description The two directions' signal maps — bit layouts differ per direction. */
         SignalMap: {
-            equipment_to_robot?: components["schemas"]["Signal"][];
-            robot_to_equipment?: components["schemas"]["Signal"][];
+            equipment_to_robot: components["schemas"]["Signal"][];
+            robot_to_equipment: components["schemas"]["Signal"][];
         };
         SimulationJob: {
             /** @description Exactly one job per solution may be active — the push target (TASK-158 ②). */
@@ -1017,10 +1017,10 @@ export interface components {
          */
         Stage: {
             /** @description Equipment→robot signals expected on (names from the signal map). */
-            expect?: string[];
+            expect: string[];
             name: string;
             /** @description Robot→equipment signals driven on (names from the signal map). */
-            output?: string[];
+            output: string[];
             /**
              * Format: int32
              * @description Seconds before the stage times out.

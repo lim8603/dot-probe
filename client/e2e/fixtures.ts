@@ -47,6 +47,7 @@ export type TrackableEntity =
   | 'payload-instances'
   | 'equipments'
   | 'equipment-types'
+  | 'protocols'
   | 'job-templates'
   | 'sw-packages'
   | 'work-instructions';
@@ -74,6 +75,8 @@ const ENTITIES: Record<TrackableEntity, EntityShape> = {
   maps: { nameField: 'name', order: 30 },
   'robot-models': { nameField: 'name', order: 40 },
   payloads: { nameField: 'name', order: 40 },
+  // 규약은 조직이 소유한다 (ADR-063 RESTRICT) — 조직보다 먼저.
+  protocols: { nameField: 'name', order: 60 },
   users: { nameField: 'username', order: 80 },
   organizations: { nameField: 'name', order: 90 },
 };

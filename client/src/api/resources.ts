@@ -16,6 +16,7 @@ export const CRUD_RESOURCES = [
   'organizations',
   'payload-instances',
   'payloads',
+  'protocols',
   'robot-instances',
   'robot-models',
   'solutions',

@@ -1617,6 +1617,10 @@
       "ProtocolBody": {
         "type": "object",
         "description": "The protocol body — the part a version snapshots.",
+        "required": [
+          "signals",
+          "stages"
+        ],
         "properties": {
           "signals": {
             "$ref": "#/components/schemas/SignalMap"
@@ -1921,6 +1925,10 @@
       "SignalMap": {
         "type": "object",
         "description": "The two directions' signal maps — bit layouts differ per direction.",
+        "required": [
+          "robot_to_equipment",
+          "equipment_to_robot"
+        ],
         "properties": {
           "equipment_to_robot": {
             "type": "array",
@@ -2158,6 +2166,8 @@
         "description": "One handshake stage: what the robot expects from the equipment, what it\noutputs, and how long it waits before `PIO_TIMEOUT`.",
         "required": [
           "name",
+          "expect",
+          "output",
           "timeout_s"
         ],
         "properties": {

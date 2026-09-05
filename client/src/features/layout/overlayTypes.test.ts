@@ -184,3 +184,44 @@ describe('설비 배치 = 개체 참조 (ADR-062 ③→②)', () => {
     expect(equipments[1]).toMatchObject({ id: 'legacy', equipment_type: 'charger', label: '옛 충전기' });
   });
 });
+
+describe('direct_comm (ADR-063)', () => {
+  it('규약 참조를 파싱하고 저장 시 서버 파생 키를 벗긴다', () => {
+    const doc = parseOverlay({
+      equipments: [
+        {
+          id: 'e1',
+          equipment_type: 'Door',
+          pose: pose(0, 0),
+          direct_comm: {
+            protocol_id: 'p-1',
+            timeout_overrides: { '2': 240 },
+            protocol_name: '프로브 표준 이재 RF',
+            protocol_medium: 'RF',
+            protocol_version: 1,
+            protocol_stage_count: 11,
+            protocol_is_system: true,
+          },
+        },
+      ],
+    });
+    expect(doc.equipments[0].direct_comm).toEqual({
+      protocol_id: 'p-1',
+      timeout_overrides: { '2': 240 },
+      protocol_name: '프로브 표준 이재 RF',
+      protocol_medium: 'RF',
+      protocol_version: 1,
+      protocol_stage_count: 11,
+      protocol_is_system: true,
+    });
+    const out = serializeOverlay(doc) as { equipments: Array<Record<string, unknown>> };
+    expect(out.equipments[0].direct_comm).toEqual({ protocol_id: 'p-1', timeout_overrides: { '2': 240 } });
+  });
+
+  it('없으면 물리만 — 저장 봉투에 키를 만들지 않는다', () => {
+    const doc = parseOverlay({ equipments: [{ id: 'e1', equipment_type: 'Door', pose: pose(0, 0) }] });
+    expect(doc.equipments[0].direct_comm).toBeUndefined();
+    const out = serializeOverlay(doc) as { equipments: Array<Record<string, unknown>> };
+    expect('direct_comm' in out.equipments[0]).toBe(false);
+  });
+});

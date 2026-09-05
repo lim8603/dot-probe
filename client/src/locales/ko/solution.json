@@ -138,7 +138,8 @@
       "equipments": "설비",
       "work_instruction_packs": "작업지시서",
       "job_templates": "작업양식",
-      "solutions": "솔루션"
+      "solutions": "솔루션",
+      "protocols": "규약"
     },
     "delete": {
       "blockedTitle": "이 조직을 참조하는 데이터가 있어 삭제할 수 없습니다",
@@ -471,6 +472,87 @@
       "seedUnset": "미지정"
     }
   },
+  "protocols": {
+    "title": "규약",
+    "filterPlaceholder": "이름으로 검색…",
+    "columns": {
+      "name": "이름",
+      "medium": "매체",
+      "version": "버전",
+      "references": "참조",
+      "direction": "방향"
+    },
+    "system": {
+      "badge": "표준 템플릿",
+      "caption": "시스템 제공 표준 템플릿 — 읽기 전용이며, 복제해서 조직의 규약으로 만듭니다"
+    },
+    "medium": {
+      "all": "매체 전체"
+    },
+    "direction": {
+      "equipment_to_robot": "설비 → 로봇",
+      "robot_to_equipment": "로봇 → 설비",
+      "none": "—"
+    },
+    "template": {
+      "transfer": "이재",
+      "load": "적재",
+      "door": "도어",
+      "charger": "충전기",
+      "custom": "사용자 정의"
+    },
+    "contact": {
+      "high": "Active High",
+      "low": "Active Low"
+    },
+    "detail": {
+      "medium": "매체",
+      "contact": "접점 레벨",
+      "template": "출발 템플릿",
+      "organization": "소유 조직",
+      "references": "참조 솔루션",
+      "referencesCount": "{{count}}건",
+      "placeholderTitle": "규약을 선택하세요",
+      "placeholderDescription": "왼쪽 목록에서 규약을 선택하면 단계 시퀀스와 신호 자리를 확인할 수 있습니다.",
+      "clone": "복제",
+      "delete": "삭제",
+      "referencedHint": "참조 중인 솔루션이 있어 삭제할 수 없습니다"
+    },
+    "form": {
+      "createTitle": "규약 추가",
+      "editTitle": "규약 편집",
+      "name": "이름",
+      "template": "출발 템플릿",
+      "medium": "매체",
+      "activeLow": "접점 Active Low",
+      "body": "단계 시퀀스"
+    },
+    "clone": {
+      "title": "규약 복제 — {{name}}",
+      "name": "새 이름",
+      "submit": "복제",
+      "cancel": "취소",
+      "done": "규약을 복제했습니다",
+      "failed": "복제 실패: {{detail}}"
+    },
+    "validation": {
+      "required": "필수 항목입니다"
+    },
+    "editor": {
+      "signal": "신호",
+      "stage": "단계",
+      "timeout": "타임아웃(초)",
+      "robotToEquipment": "로봇 → 설비 (출력)",
+      "equipmentToRobot": "설비 → 로봇 (기대)",
+      "bit": "비트",
+      "behavior": "거동",
+      "addStage": "단계 추가",
+      "removeStage": "마지막 단계 삭제",
+      "addSignal": "신호 추가",
+      "removeSignal": "신호 삭제",
+      "empty": "단계가 없습니다 — 출발 템플릿을 고르거나 단계를 추가하세요"
+    }
+  },
   "payloads": {
     "title": "운반물",
     "filterPlaceholder": "이름으로 검색…",
@@ -598,6 +680,10 @@
       "noPolicies": "설정된 정책이 없습니다",
       "swPins": "SW 핀",
       "noSwPins": "핀된 소프트웨어가 없습니다",
+      "protocolPins": "규약 핀",
+      "noProtocolPins": "핀된 규약이 없습니다",
+      "protocolPinsDraft": "승격 시 오버레이가 참조하는 규약 {{count}}건을 핀합니다 — {{names}}",
+      "protocolPinsDraftNone": "오버레이가 참조하는 규약이 없습니다",
       "swPlaceholder": "소프트웨어 선택",
       "swUpdated": "SW 핀을 갱신했습니다",
       "swPreserved": "목록에 없는 기존 핀 {{count}}건은 저장 시 유지됩니다",
@@ -1030,7 +1116,15 @@
       "empty": "객체를 선택하거나 도구를 선택해 그리기를 시작하세요",
       "instanceOpen": "기준정보에서 열기",
       "instanceHint": "이름 · 타입 · 속성은 기준정보에서 고칩니다",
-      "instanceGeneric": "범용 타입"
+      "instanceGeneric": "범용 타입",
+      "protocol": "규약",
+      "protocolSelect": "규약",
+      "protocolNone": "없음 (물리만)",
+      "protocolOpen": "기준정보에서 열기",
+      "protocolHint": "규약 본문은 기준정보에서 고칩니다 — 여기서는 참조와 타임아웃 오버라이드만",
+      "protocolStages": "{{count}}단계",
+      "protocolVersion": "v{{version}}",
+      "protocolOverrides": "타임아웃 오버라이드 (초 · 비우면 규약 기본)"
     },
     "direction": {
       "Forward": "정방향",

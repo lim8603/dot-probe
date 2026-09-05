@@ -18,6 +18,7 @@ import {
   RocketLaunch,
   SmartToy,
   VerifiedUser,
+  Protocol,
 } from '../icons';
 import type { SvgIconProps } from '@mui/material';
 import type { ComponentType } from 'react';
@@ -51,6 +52,7 @@ export type NavKey =
   | 'backgrounds'
   | 'robots'
   | 'equipments'
+  | 'protocols'
   | 'payloads'
   | 'workInstructions'
   | 'jobTemplates'
@@ -140,6 +142,8 @@ export const NAV_SECTIONS: NavSection[] = [
       // 여기는 **원장**(무엇을 등록했는지)이고 저기는 **맵에 놓는 액션 하나**라
       // 디자인이 의도적으로 갈랐다. 통일하지 말 것 (대응표 §1↔§4).
       { key: 'equipments', path: '/master/equipments', permission: 'solution:read', Icon: Build },
+      // 규약 (ADR-063) — 설비 다음 (design-context §규약 기준정보 · icon-map `protocol`).
+      { key: 'protocols', path: '/master/protocols', permission: 'solution:read', Icon: Protocol },
       { key: 'payloads', path: '/master/payloads', permission: 'solution:read', Icon: Inventory2 },
       {
         key: 'workInstructions',

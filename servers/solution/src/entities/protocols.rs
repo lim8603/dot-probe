@@ -83,8 +83,10 @@ pub struct Signal {
 #[derive(Debug, Clone, Default, Serialize, Deserialize, ToSchema)]
 pub struct SignalMap {
     #[serde(default)]
+    #[schema(required)]
     pub robot_to_equipment: Vec<Signal>,
     #[serde(default)]
+    #[schema(required)]
     pub equipment_to_robot: Vec<Signal>,
 }
 
@@ -95,9 +97,11 @@ pub struct Stage {
     pub name: String,
     /// Equipment→robot signals expected on (names from the signal map).
     #[serde(default)]
+    #[schema(required)]
     pub expect: Vec<String>,
     /// Robot→equipment signals driven on (names from the signal map).
     #[serde(default)]
+    #[schema(required)]
     pub output: Vec<String>,
     /// Seconds before the stage times out.
     pub timeout_s: u32,
@@ -107,8 +111,10 @@ pub struct Stage {
 #[derive(Debug, Clone, Default, Serialize, Deserialize, ToSchema)]
 pub struct ProtocolBody {
     #[serde(default)]
+    #[schema(required)]
     pub signals: SignalMap,
     #[serde(default)]
+    #[schema(required)]
     pub stages: Vec<Stage>,
 }
 

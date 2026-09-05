@@ -62,6 +62,8 @@ import {
 } from './overlayTypes';
 import { useEditorHistory } from './useEditorHistory';
 import { useEquipmentTypeNames } from './useEquipmentTypes';
+import EquipmentProtocolSection from './EquipmentProtocolSection';
+import { useProtocolCatalog } from '../master/useProtocols';
 import { useOverlayDocument } from './useOverlayDocument';
 import { useSolutionPin } from './useSolutionPin';
 import { useMapBackground } from './useMapBackground';
@@ -119,6 +121,8 @@ export default function LayoutEditorView() {
 
   const overlay = useOverlayDocument(id);
   const pin = useSolutionPin(id);
+  // 설비 카드 「규약」 절의 선택지 — 표준 템플릿 + 이 솔루션 조직의 규약 (ADR-063).
+  const protocolCatalog = useProtocolCatalog(pin.organizationId);
   const background = useMapBackground(pin.mapId);
   // 배경 타일 기술자는 안정적인 정체성이어야 한다 — 인라인 객체 리터럴로 넘기면
   // 매 렌더(포인터 이동 시 `setPointer` 가 상위를 재렌더한다)마다 새 객체가 되어
@@ -1257,6 +1261,24 @@ export default function LayoutEditorView() {
                 value={`${selectedEquipment.pose.x.toFixed(2)}, ${selectedEquipment.pose.y.toFixed(2)} m`}
               />
             </>
+          )}
+
+          {/* 「규약」 절 (ADR-063 결정 5) — 배치는 규약을 참조만 하고, 본문은 기준정보에서 고친다. */}
+          {selectedEquipment && (
+            <EquipmentProtocolSection
+              equipment={selectedEquipment}
+              protocols={protocolCatalog.protocols}
+              readOnly={readOnly}
+              onChange={(next) =>
+                history.run({
+                  kind: 'edit',
+                  collection: 'equipments',
+                  id: selectedEquipment.id,
+                  before: { direct_comm: selectedEquipment.direct_comm },
+                  after: { direct_comm: next },
+                })
+              }
+            />
           )}
 
           {selectedEquipment && !selectedEquipment.equipment_id && (

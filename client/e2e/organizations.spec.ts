@@ -110,7 +110,8 @@ test('조직 라벨 스레딩 — 통계 · 삭제 거부 사유 · 비활성 �
   // 아직 아무것도 안 달렸어도 여덟 칸이 0 으로 서 있어야 한다: 카드가 사라지면
   // "아직 없음"과 "못 셌다"가 구분되지 않는다. 문구가 아니라 엔티티 키로 잡는다
   // — 라벨은 SideNav 와 겹치고 번역마다 달라진다(#109).
-  await expect(page.locator('[data-org-stat]')).toHaveCount(8);
+  // 9 = ADR-030 스레딩 8 + 규약(ADR-063 — 조직이 소유하는 기준정보).
+  await expect(page.locator('[data-org-stat]')).toHaveCount(9);
 
   // ── 배경에 라벨 달기 ──────────────────────────────────────────────────────
   await page.goto('/master/backgrounds');

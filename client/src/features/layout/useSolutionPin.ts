@@ -20,6 +20,8 @@ export interface SolutionPin {
   mapId: string | null;
   mapName: string;
   shortHash: string;
+  /** 소유 조직 — 설비 카드의 규약 카탈로그(표준 + 이 조직)를 거르는 키 (ADR-063). */
+  organizationId: string | null;
   loading: boolean;
 }
 
@@ -29,6 +31,7 @@ const EMPTY: SolutionPin = {
   mapId: null,
   mapName: '',
   shortHash: '',
+  organizationId: null,
   loading: true,
 };
 
@@ -59,6 +62,7 @@ export function useSolutionPin(solutionId: string | undefined): SolutionPin {
           mapId: solution.map_id,
           mapName,
           shortHash: (solution.world_pack_hash ?? '').slice(0, 8),
+          organizationId: solution.organization_id ?? null,
           loading: false,
         });
       } catch {

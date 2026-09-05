@@ -79,6 +79,7 @@ async fn force_delete(
         "payloads" => force_delete_plain(&state, "payloads", id).await?,
         "payload-instances" => force_delete_plain(&state, "payload_instances", id).await?,
         "equipments" => force_delete_plain(&state, "equipments", id).await?,
+        "protocols" => force_delete_plain(&state, "protocols", id).await?,
         "equipment-types" => force_delete_plain(&state, "equipment_types", id).await?,
         "job-templates" => force_delete_plain(&state, "job_templates", id).await?,
         "sw-packages" => force_delete_sw_package(&state, id).await?,
@@ -106,6 +107,12 @@ async fn force_delete_organization(state: &AppState, id: Uuid) -> ApiResult<bool
         let sql = format!("UPDATE {table} SET organization_id = NULL WHERE organization_id = $1");
         sqlx::query(&sql).bind(id).execute(&mut *tx).await?;
     }
+    // Protocols are **owned**, not labelled (ADR-063 — no ownerless user
+    // protocol exists, the CHECK forbids it), so they go with the organization.
+    sqlx::query("DELETE FROM protocols WHERE organization_id = $1")
+        .bind(id)
+        .execute(&mut *tx)
+        .await?;
     let result = sqlx::query("DELETE FROM organizations WHERE id = $1")
         .bind(id)
         .execute(&mut *tx)

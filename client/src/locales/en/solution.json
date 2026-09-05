@@ -138,7 +138,8 @@
       "equipments": "Equipment",
       "work_instruction_packs": "Work instructions",
       "job_templates": "Job templates",
-      "solutions": "Solutions"
+      "solutions": "Solutions",
+      "protocols": "Protocols"
     },
     "delete": {
       "blockedTitle": "This organization cannot be deleted while data still references it",
@@ -471,6 +472,87 @@
       "seedUnset": "Unset"
     }
   },
+  "protocols": {
+    "title": "Protocols",
+    "filterPlaceholder": "Search by name…",
+    "columns": {
+      "name": "Name",
+      "medium": "Medium",
+      "version": "Version",
+      "references": "Refs",
+      "direction": "Direction"
+    },
+    "system": {
+      "badge": "Standard template",
+      "caption": "System-provided standard template — read-only; clone it to make an organization's protocol"
+    },
+    "medium": {
+      "all": "All media"
+    },
+    "direction": {
+      "equipment_to_robot": "Equipment → robot",
+      "robot_to_equipment": "Robot → equipment",
+      "none": "—"
+    },
+    "template": {
+      "transfer": "Transfer",
+      "load": "Load",
+      "door": "Door",
+      "charger": "Charger",
+      "custom": "Custom"
+    },
+    "contact": {
+      "high": "Active High",
+      "low": "Active Low"
+    },
+    "detail": {
+      "medium": "Medium",
+      "contact": "Contact level",
+      "template": "Template",
+      "organization": "Owner organization",
+      "references": "Referencing solutions",
+      "referencesCount": "{{count}}",
+      "placeholderTitle": "Select a protocol",
+      "placeholderDescription": "Select a protocol on the left to see its stage sequence and signal map.",
+      "clone": "Clone",
+      "delete": "Delete",
+      "referencedHint": "Referenced by a solution — cannot be deleted"
+    },
+    "form": {
+      "createTitle": "Add protocol",
+      "editTitle": "Edit protocol",
+      "name": "Name",
+      "template": "Start from",
+      "medium": "Medium",
+      "activeLow": "Contacts active low",
+      "body": "Stage sequence"
+    },
+    "clone": {
+      "title": "Clone protocol — {{name}}",
+      "name": "New name",
+      "submit": "Clone",
+      "cancel": "Cancel",
+      "done": "Protocol cloned",
+      "failed": "Clone failed: {{detail}}"
+    },
+    "validation": {
+      "required": "Required"
+    },
+    "editor": {
+      "signal": "Signal",
+      "stage": "Stage",
+      "timeout": "Timeout (s)",
+      "robotToEquipment": "Robot → equipment (output)",
+      "equipmentToRobot": "Equipment → robot (expected)",
+      "bit": "Bit",
+      "behavior": "Behavior",
+      "addStage": "Add stage",
+      "removeStage": "Remove last stage",
+      "addSignal": "Add signal",
+      "removeSignal": "Remove signal",
+      "empty": "No stages — pick a template or add a stage"
+    }
+  },
   "payloads": {
     "title": "Payloads",
     "filterPlaceholder": "Search by name…",
@@ -598,6 +680,10 @@
       "noPolicies": "No policies configured",
       "swPins": "SW pins",
       "noSwPins": "No SW packages pinned",
+      "protocolPins": "Protocol pins",
+      "noProtocolPins": "No pinned protocols",
+      "protocolPinsDraft": "Promotion will pin {{count}} protocol(s) the overlay references — {{names}}",
+      "protocolPinsDraftNone": "The overlay references no protocol",
       "swPlaceholder": "Select SW packages",
       "swUpdated": "SW pins updated",
       "swPreserved": "{{count}} existing pin(s) not in this list are preserved on save",
@@ -1030,7 +1116,15 @@
       "empty": "Select an object, or pick a tool to start drawing",
       "instanceOpen": "Open in master data",
       "instanceHint": "Name, type and properties are edited in master data",
-      "instanceGeneric": "Generic type"
+      "instanceGeneric": "Generic type",
+      "protocol": "Protocol",
+      "protocolSelect": "Protocol",
+      "protocolNone": "None (physical only)",
+      "protocolOpen": "Open in master data",
+      "protocolHint": "The protocol body is edited in master data — only the reference and timeout overrides live here",
+      "protocolStages": "{{count}} stages",
+      "protocolVersion": "v{{version}}",
+      "protocolOverrides": "Timeout overrides (s · blank = protocol default)"
     },
     "direction": {
       "Forward": "Forward",

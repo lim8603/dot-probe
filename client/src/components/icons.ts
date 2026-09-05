@@ -42,6 +42,7 @@ export {
   BoltOutlined as Bolt,
   BookmarksOutlined as Bookmarks,
   BuildOutlined as Build,
+  FactCheckOutlined as Protocol,
   CancelOutlined as Cancel,
   CheckCircleOutlined as CheckCircle,
   ChevronLeftOutlined as ChevronLeft,

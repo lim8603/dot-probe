@@ -138,7 +138,8 @@
       "equipments": "设备",
       "work_instruction_packs": "作业指导书",
       "job_templates": "作业模板",
-      "solutions": "解决方案"
+      "solutions": "解决方案",
+      "protocols": "协议"
     },
     "delete": {
       "blockedTitle": "仍有数据引用该组织，无法删除",
@@ -471,6 +472,87 @@
       "seedUnset": "未指定"
     }
   },
+  "protocols": {
+    "title": "协议",
+    "filterPlaceholder": "按名称搜索…",
+    "columns": {
+      "name": "名称",
+      "medium": "介质",
+      "version": "版本",
+      "references": "引用",
+      "direction": "方向"
+    },
+    "system": {
+      "badge": "标准模板",
+      "caption": "系统提供的标准模板 — 只读；复制后成为组织的协议"
+    },
+    "medium": {
+      "all": "全部介质"
+    },
+    "direction": {
+      "equipment_to_robot": "设备 → 机器人",
+      "robot_to_equipment": "机器人 → 设备",
+      "none": "—"
+    },
+    "template": {
+      "transfer": "取料",
+      "load": "放料",
+      "door": "门",
+      "charger": "充电器",
+      "custom": "自定义"
+    },
+    "contact": {
+      "high": "Active High",
+      "low": "Active Low"
+    },
+    "detail": {
+      "medium": "介质",
+      "contact": "触点电平",
+      "template": "起始模板",
+      "organization": "所属组织",
+      "references": "引用的方案",
+      "referencesCount": "{{count}} 个",
+      "placeholderTitle": "请选择协议",
+      "placeholderDescription": "在左侧列表选择协议后，可查看阶段序列与信号位。",
+      "clone": "复制",
+      "delete": "删除",
+      "referencedHint": "有方案正在引用，无法删除"
+    },
+    "form": {
+      "createTitle": "添加协议",
+      "editTitle": "编辑协议",
+      "name": "名称",
+      "template": "起始模板",
+      "medium": "介质",
+      "activeLow": "触点 Active Low",
+      "body": "阶段序列"
+    },
+    "clone": {
+      "title": "复制协议 — {{name}}",
+      "name": "新名称",
+      "submit": "复制",
+      "cancel": "取消",
+      "done": "已复制协议",
+      "failed": "复制失败：{{detail}}"
+    },
+    "validation": {
+      "required": "必填项"
+    },
+    "editor": {
+      "signal": "信号",
+      "stage": "阶段",
+      "timeout": "超时（秒）",
+      "robotToEquipment": "机器人 → 设备（输出）",
+      "equipmentToRobot": "设备 → 机器人（期望）",
+      "bit": "位",
+      "behavior": "行为",
+      "addStage": "添加阶段",
+      "removeStage": "删除最后阶段",
+      "addSignal": "添加信号",
+      "removeSignal": "删除信号",
+      "empty": "暂无阶段 — 请选择起始模板或添加阶段"
+    }
+  },
   "payloads": {
     "title": "载荷",
     "filterPlaceholder": "按名称搜索…",
@@ -598,6 +680,10 @@
       "noPolicies": "未配置策略",
       "swPins": "SW 固定",
       "noSwPins": "未固定 SW 包",
+      "protocolPins": "协议固定",
+      "noProtocolPins": "没有固定的协议",
+      "protocolPinsDraft": "升级时将固定叠加层引用的 {{count}} 个协议 — {{names}}",
+      "protocolPinsDraftNone": "叠加层未引用任何协议",
       "swPlaceholder": "选择 SW 包",
       "swUpdated": "SW 固定已更新",
       "swPreserved": "不在列表中的 {{count}} 个现有固定将在保存时保留",
@@ -1030,7 +1116,15 @@
       "empty": "请选择对象，或选择工具开始绘制",
       "instanceOpen": "在基础数据中打开",
       "instanceHint": "名称·类型·属性在基础数据中修改",
-      "instanceGeneric": "通用类型"
+      "instanceGeneric": "通用类型",
+      "protocol": "协议",
+      "protocolSelect": "协议",
+      "protocolNone": "无（仅物理）",
+      "protocolOpen": "在基础数据中打开",
+      "protocolHint": "协议正文在基础数据中修改 — 此处仅有引用和超时覆盖",
+      "protocolStages": "{{count}} 个阶段",
+      "protocolVersion": "v{{version}}",
+      "protocolOverrides": "超时覆盖（秒 · 留空则使用协议默认）"
     },
     "direction": {
       "Forward": "正向",
