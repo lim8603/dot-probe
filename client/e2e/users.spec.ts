@@ -105,10 +105,12 @@ test('사용자 CRUD + 412 충돌 + 논리삭제 흐름', async ({ page, request
     dialog.getByText('다른 사용자가 이 항목을 먼저 수정했습니다'),
   ).toBeHidden();
   await dialog.getByRole('combobox', { name: '역할' }).click();
-  await page.getByRole('option', { name: '개발자' }).click();
+  // 역할 부여는 자기 등급 이하만(Master #189) — 관리자 세션이라 「개발자」는 잠긴다.
+  await expect(page.getByRole('option', { name: '개발자' })).toHaveAttribute('aria-disabled', 'true');
+  await page.getByRole('option', { name: '오퍼레이터' }).click();
   await dialog.getByRole('button', { name: '저장' }).click();
   await expect(page.getByText('저장되었습니다.')).toBeVisible();
-  await expect(rowByName(page, username).getByText('개발자')).toBeVisible();
+  await expect(rowByName(page, username).getByText('오퍼레이터')).toBeVisible();
 
   // ── 논리삭제 + 상태 필터 ──────────────────────────────────────────────
   await rowByName(page, username).getByRole('button', { name: '삭제' }).click();
@@ -157,8 +159,9 @@ test('계약에 없는 항목은 사라지지 않고 * 로 표시된다', async 
   await searchUsername(page, ADMIN_USER);
   await rowByName(page, ADMIN_USER).getByRole('gridcell', { name: ADMIN_USER, exact: true }).click();
 
-  // 시안에 있으나 계약에 없는 3종: 표시명 · 이메일 · 최근 로그인.
-  await expect(page.locator('[data-attr-pending]')).toHaveCount(3);
+  // 시안에 있으나 계약에 없는 것은 이제 1종 — 최근 로그인. 표시명·이메일은
+  // 2차 시안이 걷었고(메일 없음), 연락처는 #188 계약 · #189 화면으로 찼다.
+  await expect(page.locator('[data-attr-pending]')).toHaveCount(1);
   // 값 자리가 비어 있지 않다 — 별표만으로는 낭독기가 뜻을 못 읽는다.
   await expect(page.locator('[data-attr-pending]').first()).toContainText('계약 준비 중');
   // 범례는 격자당 한 번.
@@ -169,4 +172,90 @@ test('계약에 없는 항목은 사라지지 않고 * 로 표시된다', async 
   // 이름으로 항목을 찾는 코드가 어긋난다(#111 서브라인 사고와 같은 클래스).
   const marker = page.locator('[data-attr-pending] [aria-hidden="true"]').first();
   await expect(marker).toHaveText('*');
+});
+
+/**
+ * TASK-176 사용자 슬라이스 (#189, 디자인 A 시안 `UserMasterDetail`): 연락처 ·
+ * 비밀번호 변경 · 계정 잠금/해제 · 사용자 이력. 서버 계약은 #188 (`contact` ·
+ * `PUT /users/{id}/password` · `PUT /users/{id}/lock` · `GET /users/{id}/activities`).
+ *
+ * 이력은 **그 계정이 한 일**이다 — 관리자가 비밀번호를 바꾼 것은 관리자의 이력이고,
+ * 이 계정의 이력에는 API 로 직접 로그인한 성공/실패 두 행이 선다.
+ */
+test('연락처 · 비밀번호 변경 · 잠금 토글 · 이력', async ({ page, request, cleanup }) => {
+  const username = 'e2e-user-account';
+  cleanup.track('users', username);
+  await cleanup.reclaim();
+  const orgName = await firstActiveOrganizationName(request);
+  await page.goto('/master/users');
+
+  // ── 생성(연락처 포함) ─────────────────────────────────────────────────
+  await page.getByRole('button', { name: '추가' }).click();
+  const dialog = page.getByRole('dialog');
+  await dialog.getByLabel('사용자명').fill(username);
+  await dialog.getByLabel('연락처').fill('내선 1234');
+  await dialog.getByLabel('비밀번호').fill('e2e-password');
+  await dialog.getByLabel('조직').click();
+  await page.getByRole('option', { name: orgName }).click();
+  await dialog.getByRole('button', { name: '저장' }).click();
+  await expect(page.getByText('생성되었습니다.')).toBeVisible();
+
+  await searchUsername(page, username);
+  await rowByName(page, username).getByRole('gridcell', { name: username, exact: true }).click();
+  await expect(page.getByRole('heading', { name: username })).toBeVisible();
+  await expect(page.getByText('내선 1234')).toBeVisible();
+  await expect(page.locator('[data-attr-pending]')).toHaveCount(1);
+
+  // ── 비밀번호 변경: 불일치 → 거부, 일치 → 새 비밀번호로만 로그인된다 ───────
+  await page.getByRole('button', { name: '비밀번호 변경' }).click();
+  const pwDialog = page.getByRole('dialog');
+  // 필수 라벨에는 `*` 가 붙어 라벨 텍스트 정확 일치가 어긋난다 — 접근성 이름으로 찾는다.
+  const newPassword = pwDialog.getByRole('textbox', { name: '새 비밀번호', exact: true });
+  const confirmPassword = pwDialog.getByRole('textbox', { name: '새 비밀번호 확인', exact: true });
+  await newPassword.fill('e2e-new-password');
+  await confirmPassword.fill('e2e-new-password-x');
+  await pwDialog.getByRole('button', { name: '변경' }).click();
+  await expect(pwDialog.getByText('두 값이 다릅니다')).toBeVisible();
+  await confirmPassword.fill('e2e-new-password');
+  await pwDialog.getByRole('button', { name: '변경' }).click();
+  await expect(page.getByText('비밀번호를 변경했습니다.')).toBeVisible();
+
+  const oldLogin = await request.post('/api/v1/auth/login', {
+    data: { username, password: 'e2e-password' },
+  });
+  expect(oldLogin.ok(), '옛 비밀번호는 거부된다').toBeFalsy();
+  const newLogin = await request.post('/api/v1/auth/login', {
+    data: { username, password: 'e2e-new-password' },
+  });
+  expect(newLogin.status(), '새 비밀번호로 로그인').toBe(200);
+
+  // ── 잠금 → 로그인 423 → 해제 ─────────────────────────────────────────
+  await page.getByRole('button', { name: '계정 잠금' }).click();
+  await expect(page.getByText('계정을 잠갔습니다.')).toBeVisible();
+  await expect(page.getByRole('button', { name: '잠금 해제' })).toBeVisible();
+  const lockedLogin = await request.post('/api/v1/auth/login', {
+    data: { username, password: 'e2e-new-password' },
+  });
+  expect(lockedLogin.status(), '잠긴 계정은 423').toBe(423);
+  await page.getByRole('button', { name: '잠금 해제' }).click();
+  await expect(page.getByText('잠금을 해제했습니다.')).toBeVisible();
+  await expect(page.getByRole('button', { name: '계정 잠금' })).toBeVisible();
+
+  // ── 이력: 「로그인」 구분에 성공 1 · 실패 1 이 선다 ────────────────────
+  const activity = page.getByTestId('user-activity');
+  await activity.getByRole('group').getByRole('button', { name: '로그인' }).click();
+  await expect(activity.getByText('로그인 실패')).toBeVisible();
+  await expect(activity.getByRole('cell', { name: '실패', exact: true })).toBeVisible();
+  await expect(activity.getByRole('cell', { name: '성공', exact: true }).first()).toBeVisible();
+  // 「권한」 구분에는 아직 아무것도 없다 — 빈 상태 문구가 자리를 지킨다.
+  await activity.getByRole('group').getByRole('button', { name: '권한' }).click();
+  await expect(activity.getByText('해당 구분의 이력이 없습니다')).toBeVisible();
+});
+
+test('자기 계정은 잠글 수 없다 — 버튼 비활성', async ({ page }) => {
+  await page.goto('/master/users');
+  await searchUsername(page, ADMIN_USER);
+  await rowByName(page, ADMIN_USER).getByRole('gridcell', { name: ADMIN_USER, exact: true }).click();
+  await expect(page.getByRole('button', { name: '계정 잠금' })).toBeDisabled();
+  await expect(page.getByRole('button', { name: '비밀번호 변경' })).toBeEnabled();
 });

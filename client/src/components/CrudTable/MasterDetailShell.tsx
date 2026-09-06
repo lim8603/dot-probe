@@ -31,6 +31,12 @@ export interface MasterDetailShellProps {
   subtitle?: ReactNode;
   /** 헤더 우측 편집 액션 — 미지정 시 버튼을 숨긴다(RBAC 는 호출자가 판정). */
   onEdit?: () => void;
+  /**
+   * 편집 버튼 **왼쪽**의 행 액션(시안 `detActions` — 비밀번호 변경 · 잠금 등).
+   * 편집은 늘 맨 오른쪽이다 — 열 개 화면에서 같은 자리에 같은 버튼이 와야
+   * 손이 외운다.
+   */
+  actions?: ReactNode;
   /** 3열 속성 그리드 (시안 `attrBox`). */
   attributes?: DetailAttribute[];
   /** 속성 아래 자유 슬롯 (예: 능력 Chip 행). */
@@ -52,6 +58,7 @@ export default function MasterDetailShell({
   titleAdornment,
   subtitle,
   onEdit,
+  actions,
   attributes,
   extra,
   children,
@@ -82,10 +89,15 @@ export default function MasterDetailShell({
             </Typography>
           )}
         </Box>
-        {onEdit && (
-          <Button size="small" variant="outlined" startIcon={<EditIcon />} onClick={onEdit}>
-            {t('action.edit')}
-          </Button>
+        {(actions || onEdit) && (
+          <Stack direction="row" spacing={1} alignItems="center" sx={{ flex: 'none' }}>
+            {actions}
+            {onEdit && (
+              <Button size="small" variant="outlined" startIcon={<EditIcon />} onClick={onEdit}>
+                {t('action.edit')}
+              </Button>
+            )}
+          </Stack>
         )}
       </Stack>
       <Divider />

@@ -347,6 +347,7 @@
     },
     "states": {
       "Active": "Active",
+      "Locked": "Locked",
       "Deleted": "Deleted"
     },
     "form": {
@@ -354,6 +355,8 @@
       "editTitle": "Edit user",
       "username": "Username",
       "roleReachHelp": "Only roles at or below your own can be assigned (Developer by Developers only)",
+      "contact": "Contact",
+      "contactHelp": "Extension, phone, mail — free text (optional)",
       "usernameHelp": "Unique name used for login",
       "role": "Role",
       "password": "Password",
@@ -378,10 +381,64 @@
       "updatedAt": "Updated",
       "failedLogins": "Failed logins",
       "lockedUntil": "Locked until",
+      "contact": "Contact",
+      "lockedIndefinite": "Locked by administrator (indefinite)",
       "notLocked": "Not locked",
       "displayName": "Display name",
       "email": "Email",
       "lastLogin": "Last sign-in"
+    },
+    "actions": {
+      "changePassword": "Change password",
+      "lock": "Lock account",
+      "unlock": "Unlock"
+    },
+    "password": {
+      "title": "Change password",
+      "new": "New password",
+      "confirm": "Confirm new password",
+      "mismatch": "The two values differ",
+      "submit": "Change",
+      "changed": "Password changed."
+    },
+    "lock": {
+      "locked": "Account locked.",
+      "unlocked": "Account unlocked."
+    },
+    "activity": {
+      "title": "User history",
+      "columns": { "time": "Time", "kind": "Kind", "action": "Action", "target": "Target", "result": "Result" },
+      "kinds": { "all": "All", "login": "Sign-in", "action": "Operation", "permission": "Permission" },
+      "results": { "ok": "OK", "failed": "Failed" },
+      "empty": "No history for this kind",
+      "more": "Show more ({{shown}} / {{total}})",
+      "targets": { "user": "User", "solution": "Solution", "map": "Background", "work_instruction": "Work instruction", "simulation_job": "Simulation job", "simulation_reservation": "Simulation reservation" },
+      "actions": {
+        "auth_login": "Sign-in",
+        "auth_login_failed": "Sign-in failed",
+        "user_create": "User created",
+        "user_update": "User updated",
+        "user_delete": "User deleted",
+        "user_password_change": "Password changed",
+        "user_lock": "Account locked",
+        "user_unlock": "Account unlocked",
+        "solution_start": "Solution started",
+        "solution_stop": "Solution stopped",
+        "solution_promote": "Solution promoted",
+        "solution_retire": "Solution retired",
+        "solution_clone": "Solution cloned",
+        "work_instruction_submit": "Work instruction submitted",
+        "work_instruction_approve": "Work instruction approved",
+        "work_instruction_reject": "Work instruction rejected",
+        "simulation_job_create": "Simulation job created",
+        "simulation_job_update": "Simulation job updated",
+        "simulation_job_delete": "Simulation job deleted",
+        "simulation_job_activate": "Simulation job activated",
+        "simulation_job_deactivate": "Simulation job deactivated",
+        "simulation_reservation_create": "Simulation reservation created",
+        "simulation_reservation_update": "Simulation reservation updated",
+        "simulation_reservation_delete": "Simulation reservation deleted"
+      }
     },
     "rbac": {
       "title": "Permissions (RBAC)",

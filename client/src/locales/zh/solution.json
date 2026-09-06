@@ -347,6 +347,7 @@
     },
     "states": {
       "Active": "启用",
+      "Locked": "已锁定",
       "Deleted": "已删除"
     },
     "form": {
@@ -354,6 +355,8 @@
       "editTitle": "编辑用户",
       "username": "用户名",
       "roleReachHelp": "只能授予不高于自己的角色（开发者仅限开发者授予）",
+      "contact": "联系方式",
+      "contactHelp": "分机、电话、邮件等自由格式（可选）",
       "usernameHelp": "用于登录的唯一名称",
       "role": "角色",
       "password": "密码",
@@ -378,10 +381,64 @@
       "updatedAt": "更新日期",
       "failedLogins": "登录失败次数",
       "lockedUntil": "锁定至",
+      "contact": "联系方式",
+      "lockedIndefinite": "管理员锁定（无限期）",
       "notLocked": "未锁定",
       "displayName": "显示名称",
       "email": "电子邮件",
       "lastLogin": "最近登录"
+    },
+    "actions": {
+      "changePassword": "修改密码",
+      "lock": "锁定账户",
+      "unlock": "解除锁定"
+    },
+    "password": {
+      "title": "修改密码",
+      "new": "新密码",
+      "confirm": "确认新密码",
+      "mismatch": "两次输入不一致",
+      "submit": "修改",
+      "changed": "密码已修改。"
+    },
+    "lock": {
+      "locked": "账户已锁定。",
+      "unlocked": "已解除锁定。"
+    },
+    "activity": {
+      "title": "用户历史",
+      "columns": { "time": "时间", "kind": "类别", "action": "行为", "target": "对象", "result": "结果" },
+      "kinds": { "all": "全部", "login": "登录", "action": "操作", "permission": "权限" },
+      "results": { "ok": "成功", "failed": "失败" },
+      "empty": "该类别没有历史记录",
+      "more": "更多（{{shown}} / {{total}}）",
+      "targets": { "user": "用户", "solution": "解决方案", "map": "背景", "work_instruction": "作业指示书", "simulation_job": "仿真任务", "simulation_reservation": "仿真预约" },
+      "actions": {
+        "auth_login": "登录",
+        "auth_login_failed": "登录失败",
+        "user_create": "创建用户",
+        "user_update": "修改用户",
+        "user_delete": "删除用户",
+        "user_password_change": "修改密码",
+        "user_lock": "锁定账户",
+        "user_unlock": "解除锁定",
+        "solution_start": "启动解决方案",
+        "solution_stop": "停止解决方案",
+        "solution_promote": "晋级解决方案",
+        "solution_retire": "退役解决方案",
+        "solution_clone": "复制解决方案",
+        "work_instruction_submit": "提交作业指示书审核",
+        "work_instruction_approve": "批准作业指示书",
+        "work_instruction_reject": "驳回作业指示书",
+        "simulation_job_create": "创建仿真任务",
+        "simulation_job_update": "修改仿真任务",
+        "simulation_job_delete": "删除仿真任务",
+        "simulation_job_activate": "启用仿真任务",
+        "simulation_job_deactivate": "停用仿真任务",
+        "simulation_reservation_create": "创建仿真预约",
+        "simulation_reservation_update": "修改仿真预约",
+        "simulation_reservation_delete": "删除仿真预约"
+      }
     },
     "rbac": {
       "title": "权限 (RBAC)",

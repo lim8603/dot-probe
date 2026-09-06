@@ -1,8 +1,21 @@
-import { useCallback, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Controller, useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { z } from 'zod';
-import { Box, Chip, MenuItem, Stack, TextField, Typography } from '@mui/material';
+import {
+  Box,
+  Button,
+  Chip,
+  MenuItem,
+  Stack,
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableRow,
+  TextField,
+  Typography,
+} from '@mui/material';
 import type { GridColDef } from '@mui/x-data-grid';
 import { useTranslation } from 'react-i18next';
 import CrudTable from '../../components/CrudTable/CrudTable';
@@ -10,6 +23,11 @@ import { booleanStateChip } from '../../components/chips';
 import MasterDetailLayout from '../../components/CrudTable/MasterDetailLayout';
 import MasterDetailShell from '../../components/CrudTable/MasterDetailShell';
 import CrudEditFormDialog from '../../components/CrudForm/CrudEditFormDialog';
+import FormDialogFrame from '../../components/CrudForm/FormDialogFrame';
+import { Lock as LockIcon, LockOpen as LockOpenIcon } from '../../components/icons';
+import { apiClient } from '../../api/client';
+import type { Paged } from '../../api/types';
+import { notificationEnqueued } from '../ui/uiSlice';
 import CrudConfirmDeleteDialog from '../../components/CrudForm/CrudConfirmDeleteDialog';
 import { useCrudResource } from '../../hooks/useCrudResource';
 import { useCrudEditDialog } from '../../hooks/useCrudEditDialog';
@@ -19,7 +37,7 @@ import { useMasterDetailSelection } from '../../hooks/useMasterDetailSelection';
 import { usePermission } from '../auth/usePermission';
 import { hasPermission, type Permission } from '../auth/rbac';
 import { ROLE_LADDER, normalizeRole } from '../auth/authTypes';
-import { useAppSelector } from '../../app/hooks';
+import { useAppDispatch, useAppSelector } from '../../app/hooks';
 import { type components } from '../../api/types';
 import { OrganizationFilter, OrganizationSelect } from './OrganizationField';
 import { useOrganizations, useOrganizationLabel } from './useOrganizations';
@@ -28,6 +46,7 @@ import { useOrganizationFilter } from './useOrganizationFilter';
 type User = components['schemas']['User'];
 type CreateUser = components['schemas']['CreateUser'];
 type UpdateUser = components['schemas']['UpdateUser'];
+type UserActivity = components['schemas']['UserActivity'];
 
 /** 서버 역할 값 (auth ROLES — requirement_spec SOL-USR-007). */
 const ROLES = ['Developer', 'Administrator', 'Manager', 'Operator'] as const;
@@ -38,6 +57,27 @@ const RESERVED_USERNAMES = ['admin', 'administrator', 'developer', 'manager', 'o
 /** 서버 비밀번호 정책 (auth::validate_password — 둘 다 바이트 단위). */
 const MIN_PASSWORD_LEN = 8;
 const MAX_PASSWORD_BYTES = 72;
+
+/** 이력 구분 — 서버 `ACTIVITY_KINDS`(`?kind=`)와 같은 어휘. `all` 은 필터 없음. */
+const ACTIVITY_KINDS = ['all', 'login', 'action', 'permission'] as const;
+type ActivityKind = (typeof ACTIVITY_KINDS)[number];
+const ACTIVITY_PAGE = 20;
+
+/**
+ * 잠김 판정. 관리자 잠금(`PUT /users/{id}/lock`)은 서버가 far-future 센티널
+ * (chrono `MAX_UTC`)을 쓰는데 JS `Date` 범위 밖이라 `NaN` 으로 온다 — 파싱
+ * 실패를 "잠금 아님"으로 읽으면 무기한 잠금이 활성으로 보인다.
+ */
+function isLocked(user: User): boolean {
+  if (!user.locked_until) return false;
+  const until = new Date(user.locked_until).getTime();
+  return Number.isNaN(until) || until > Date.now();
+}
+
+/** 관리자 잠금(무기한)인가 — 해제 시각을 날짜로 보일 수 없는 경우. */
+function isIndefiniteLock(user: User): boolean {
+  return !!user.locked_until && Number.isNaN(new Date(user.locked_until).getTime());
+}
 
 /**
  * 상세에 펼칠 권한 목록 — `rbac.ts` `Permission` 유니언의 전건, 화면 묶음 순서.
@@ -110,6 +150,262 @@ function UserPermissionGrid({ role }: { role: string }) {
 }
 
 /**
+ * 감사 행의 부가 정보를 한 줄로 — 알려진 키만 골라 잇는다. JSON 을 통째로
+ * 보이면 표가 무너지고, 아무것도 안 보이면 「역할 변경」이 무엇으로 바뀌었는지
+ * 알 수 없다.
+ */
+function detailSummary(detail: unknown): string {
+  if (!detail || typeof detail !== 'object') return '';
+  const d = detail as Record<string, unknown>;
+  const parts: string[] = [];
+  for (const key of ['username', 'name', 'role', 'previous_role', 'reason', 'locked']) {
+    const v = d[key];
+    if (v !== undefined && v !== null && v !== '') parts.push(`${key}=${String(v)}`);
+  }
+  return parts.join(' · ');
+}
+
+/**
+ * 「사용자 이력」 절 (시안 `UserMasterDetail` · TASK-176 ⑤) — 이 계정이 한 일,
+ * 최신순. 구분 칩(전체 · 로그인 · 조작 · 권한)은 서버 `?kind=` 에 그대로 실린다.
+ * 페이지는 「더 보기」로 잇는다 — 이력은 훑는 것이지 넘기는 것이 아니다.
+ */
+function UserActivityPanel({ userId }: { userId: string }) {
+  const { t, i18n } = useTranslation('solution');
+  const [kind, setKind] = useState<ActivityKind>('all');
+  const [rows, setRows] = useState<UserActivity[]>([]);
+  const [total, setTotal] = useState(0);
+  const [page, setPage] = useState(0);
+  // 로딩 = "요청한 키"와 "마지막으로 채운 키"가 다른 동안. effect 안에서 동기로
+  // setState 하지 않고(react-hooks 규칙) 응답 콜백에서만 완료 키를 적는다.
+  // 사용자가 바뀌면 부모가 key 로 이 절을 다시 만들므로 여기서 초기화하지 않는다.
+  const requestKey = `${kind}:${page}`;
+  const [loadedKey, setLoadedKey] = useState<string | null>(null);
+  const loading = loadedKey !== requestKey;
+  const selectKind = (next: ActivityKind) => {
+    setKind(next);
+    setRows([]);
+    setPage(0);
+  };
+
+  useEffect(() => {
+    let cancelled = false;
+    const qs = `page=${page}&page_size=${ACTIVITY_PAGE}` + (kind === 'all' ? '' : `&kind=${kind}`);
+    apiClient
+      .get<Paged<UserActivity>>(`/users/${userId}/activities?${qs}`)
+      .then((paged) => {
+        if (cancelled) return;
+        setTotal(paged.total);
+        setRows((prev) => (page === 0 ? paged.items : [...prev, ...paged.items]));
+      })
+      .catch(() => {
+        if (!cancelled) setTotal(0);
+      })
+      .finally(() => {
+        if (!cancelled) setLoadedKey(requestKey);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [userId, kind, page, requestKey]);
+
+  const actionLabel = (action: string) =>
+    // i18next 는 `.` 을 키 구분자로 읽으므로 `auth.login` 은 `auth_login` 으로 찾는다.
+    t(`users.activity.actions.${action.replace(/\./g, '_')}`, { defaultValue: action });
+  const failed = (row: UserActivity) => row.action.endsWith('_failed');
+
+  return (
+    <Box data-testid="user-activity" sx={{ mt: 2.5 }}>
+      <Stack direction="row" alignItems="center" justifyContent="space-between" sx={{ mb: 1 }}>
+        <Typography variant="subtitle2">{t('users.activity.title')}</Typography>
+        <Stack direction="row" spacing={0.75} role="group" aria-label={t('users.activity.title')}>
+          {ACTIVITY_KINDS.map((k) => (
+            <Chip
+              key={k}
+              size="small"
+              clickable
+              variant={kind === k ? 'filled' : 'outlined'}
+              color={kind === k ? 'primary' : 'default'}
+              label={t(`users.activity.kinds.${k}`)}
+              onClick={() => selectKind(k)}
+              aria-pressed={kind === k}
+            />
+          ))}
+        </Stack>
+      </Stack>
+      <Box sx={{ overflowX: 'auto', border: '1px solid', borderColor: 'divider', borderRadius: 1 }}>
+        <Table size="small" aria-label={t('users.activity.title')}>
+          <TableHead>
+            <TableRow>
+              <TableCell>{t('users.activity.columns.time')}</TableCell>
+              <TableCell>{t('users.activity.columns.kind')}</TableCell>
+              <TableCell>{t('users.activity.columns.action')}</TableCell>
+              <TableCell>{t('users.activity.columns.target')}</TableCell>
+              <TableCell align="right">{t('users.activity.columns.result')}</TableCell>
+            </TableRow>
+          </TableHead>
+          <TableBody>
+            {rows.map((row) => (
+              <TableRow key={row.id}>
+                <TableCell sx={{ whiteSpace: 'nowrap' }}>
+                  {new Date(row.created_at).toLocaleString(i18n.language)}
+                </TableCell>
+                <TableCell>
+                  <Chip
+                    size="small"
+                    variant="outlined"
+                    color={row.kind === 'login' ? 'primary' : row.kind === 'permission' ? 'error' : 'default'}
+                    label={t(`users.activity.kinds.${row.kind}`, { defaultValue: row.kind })}
+                  />
+                </TableCell>
+                <TableCell>{actionLabel(row.action)}</TableCell>
+                <TableCell sx={{ color: 'text.secondary' }}>
+                  {t(`users.activity.targets.${row.target_type}`, { defaultValue: row.target_type })}
+                  {row.target_id ? ` · ${row.target_id.slice(0, 8)}` : ''}
+                  {detailSummary(row.detail) ? ` · ${detailSummary(row.detail)}` : ''}
+                </TableCell>
+                <TableCell
+                  align="right"
+                  sx={{ fontWeight: 600, color: failed(row) ? 'error.main' : 'success.main' }}
+                >
+                  {t(failed(row) ? 'users.activity.results.failed' : 'users.activity.results.ok')}
+                </TableCell>
+              </TableRow>
+            ))}
+            {!loading && rows.length === 0 && (
+              <TableRow>
+                <TableCell colSpan={5} sx={{ color: 'text.disabled', textAlign: 'center', py: 2.5 }}>
+                  {t('users.activity.empty')}
+                </TableCell>
+              </TableRow>
+            )}
+          </TableBody>
+        </Table>
+      </Box>
+      {rows.length < total && (
+        <Button size="small" sx={{ mt: 1 }} disabled={loading} onClick={() => setPage((p) => p + 1)}>
+          {t('users.activity.more', { shown: rows.length, total })}
+        </Button>
+      )}
+    </Box>
+  );
+}
+
+/**
+ * 「비밀번호 변경」 다이얼로그 (시안 · TASK-176 ⑤) — 관리자가 새 비밀번호를
+ * 정한다. 리셋 메일은 없다(현장은 인트라넷 · Master 2차 2.4). 정책은 생성 폼과
+ * 같은 단위(바이트)로 판정한다.
+ */
+function PasswordDialog({
+  user,
+  onClose,
+  onDone,
+}: {
+  user: User | null;
+  onClose: () => void;
+  onDone: () => void;
+}) {
+  const { t } = useTranslation('solution');
+  const { t: tc } = useTranslation('common');
+  const dispatch = useAppDispatch();
+  const schema = useMemo(
+    () =>
+      z
+        .object({ password: z.string(), confirm: z.string() })
+        .superRefine((values, ctx) => {
+          const bytes = new TextEncoder().encode(values.password).length;
+          if (bytes < MIN_PASSWORD_LEN) {
+            ctx.addIssue({
+              code: 'custom',
+              path: ['password'],
+              message: t('users.validation.passwordMin', { min: MIN_PASSWORD_LEN }),
+            });
+          }
+          if (bytes > MAX_PASSWORD_BYTES) {
+            ctx.addIssue({
+              code: 'custom',
+              path: ['password'],
+              message: t('users.validation.passwordMax', { max: MAX_PASSWORD_BYTES }),
+            });
+          }
+          if (values.confirm !== values.password) {
+            ctx.addIssue({ code: 'custom', path: ['confirm'], message: t('users.password.mismatch') });
+          }
+        }),
+    [t],
+  );
+  type Values = z.infer<typeof schema>;
+  const form = useForm<Values>({
+    resolver: zodResolver(schema),
+    defaultValues: { password: '', confirm: '' },
+  });
+  const [busy, setBusy] = useState(false);
+  const open = user !== null;
+  useEffect(() => {
+    if (open) form.reset({ password: '', confirm: '' });
+  }, [open, form]);
+
+  const onSubmit = form.handleSubmit(async (values) => {
+    if (!user) return;
+    setBusy(true);
+    try {
+      await apiClient.put(`/users/${user.id}/password`, { password: values.password });
+      dispatch(notificationEnqueued(t('users.password.changed'), 'success'));
+      onDone();
+    } catch (error) {
+      const detail = error instanceof Error ? error.message : String(error);
+      dispatch(notificationEnqueued(tc('crud.failed', { detail }), 'error'));
+    } finally {
+      setBusy(false);
+    }
+  });
+
+  return (
+    <FormDialogFrame
+      open={open}
+      title={t('users.password.title')}
+      onSubmit={onSubmit}
+      onClose={onClose}
+      busy={busy}
+      submitLabel={t('users.password.submit')}
+      footerCaption={user ? `${user.username} · ${t(`users.roles.${user.role}`, { defaultValue: user.role })}` : undefined}
+    >
+      <Controller
+        name="password"
+        control={form.control}
+        render={({ field, fieldState }) => (
+          <TextField
+            {...field}
+            type="password"
+            label={t('users.password.new')}
+            required
+            autoFocus
+            error={!!fieldState.error}
+            helperText={fieldState.error?.message ?? t('users.form.passwordHelp', { min: MIN_PASSWORD_LEN })}
+            slotProps={{ input: { autoComplete: 'new-password' } }}
+          />
+        )}
+      />
+      <Controller
+        name="confirm"
+        control={form.control}
+        render={({ field, fieldState }) => (
+          <TextField
+            {...field}
+            type="password"
+            label={t('users.password.confirm')}
+            required
+            error={!!fieldState.error}
+            helperText={fieldState.error?.message}
+            slotProps={{ input: { autoComplete: 'new-password' } }}
+          />
+        )}
+      />
+    </FormDialogFrame>
+  );
+}
+
+/**
  * 사용자 기준정보 뷰 (TASK-058B, ui_spec §3.1.1 Pattern A).
  *
  * 공통 프레임 2번째 소비자 — `useCrudResource` + `useCrudEditDialog` 계약 검증.
@@ -124,7 +420,11 @@ function UserPermissionGrid({ role }: { role: string }) {
  */
 export default function UsersView() {
   const { t, i18n } = useTranslation('solution');
+  const { t: tc } = useTranslation('common');
+  const dispatch = useAppDispatch();
   const canManage = usePermission('users:manage');
+  const [passwordTarget, setPasswordTarget] = useState<User | null>(null);
+  const [lockBusy, setLockBusy] = useState(false);
   const selfId = useAppSelector((s) => s.auth.user?.id);
   const selfRole = useAppSelector((s) => s.auth.user?.role);
   /**
@@ -157,6 +457,7 @@ export default function UsersView() {
       z
         .object({
           username: z.string().trim().min(1, t('users.validation.usernameRequired')),
+          contact: z.string(),
           role: z.enum(ROLES),
           password: z.string(),
           // 조직은 스키마상 nullable 이지만 사용자에게는 **폼에서** 필수다
@@ -204,7 +505,7 @@ export default function UsersView() {
   );
   type FormValues = z.infer<typeof formSchema>;
   const emptyForm = useMemo<FormValues>(
-    () => ({ username: '', role: 'Operator', password: '', organization_id: '' }),
+    () => ({ username: '', contact: '', role: 'Operator', password: '', organization_id: '' }),
     [],
   );
 
@@ -223,6 +524,7 @@ export default function UsersView() {
         data
           ? {
               username: data.username,
+              contact: data.contact ?? '',
               role: (ROLES as readonly string[]).includes(data.role)
                 ? (data.role as FormValues['role'])
                 : 'Operator',
@@ -287,18 +589,40 @@ export default function UsersView() {
       ? // 편집: 비밀번호 빈칸 = 유지(필드 생략), 입력 = 교체 (UpdateUser).
         {
           username: values.username.trim(),
+          contact: values.contact.trim() || null,
           role: values.role,
           organization_id: values.organization_id,
           ...(values.password ? { password: values.password } : {}),
         }
       : {
           username: values.username.trim(),
+          contact: values.contact.trim() || null,
           password: values.password,
           role: values.role,
           organization_id: values.organization_id,
         };
     await edit.submit(body);
   });
+
+  // 잠금 토글 — 서버가 `locked_until` 하나로 판정하므로(자동 잠금과 같은 축)
+  // 성공 뒤 목록을 다시 읽어 상태 칩·버튼이 서버 값에서 나오게 한다.
+  const toggleLock = useCallback(
+    async (user: User) => {
+      const locked = !isLocked(user);
+      setLockBusy(true);
+      try {
+        await apiClient.put(`/users/${user.id}/lock`, { locked });
+        dispatch(notificationEnqueued(t(locked ? 'users.lock.locked' : 'users.lock.unlocked'), 'success'));
+        crud.refresh();
+      } catch (error) {
+        const detail = error instanceof Error ? error.message : String(error);
+        dispatch(notificationEnqueued(tc('crud.failed', { detail }), 'error'));
+      } finally {
+        setLockBusy(false);
+      }
+    },
+    [crud, dispatch, t, tc],
+  );
 
   return (
     <Box sx={{ p: 2, height: '100%', boxSizing: 'border-box' }}>
@@ -372,14 +696,40 @@ export default function UsersView() {
             <MasterDetailShell
               title={selected.username}
               titleAdornment={
-                <Chip
-                  size="small"
-                  color={selected.state === 'Active' ? 'success' : 'default'}
-                  variant={selected.state === 'Active' ? 'filled' : 'outlined'}
-                  label={t(`users.states.${selected.state}`, { defaultValue: selected.state })}
-                />
+                // 상태 칩 하나 — 삭제됨 > 잠금 > 활성 (시안 `selStatusLabel`).
+                selected.state !== 'Active' ? (
+                  <Chip
+                    size="small"
+                    variant="outlined"
+                    label={t(`users.states.${selected.state}`, { defaultValue: selected.state })}
+                  />
+                ) : isLocked(selected) ? (
+                  <Chip size="small" color="error" label={t('users.states.Locked')} />
+                ) : (
+                  <Chip size="small" color="success" label={t('users.states.Active')} />
+                )
               }
               subtitle={t(`users.roles.${selected.role}`, { defaultValue: selected.role })}
+              actions={
+                canManage && selected.state !== 'Deleted' && withinReach(selected.role) ? (
+                  <>
+                    <Button size="small" variant="outlined" onClick={() => setPasswordTarget(selected)}>
+                      {t('users.actions.changePassword')}
+                    </Button>
+                    <Button
+                      size="small"
+                      variant="outlined"
+                      color={isLocked(selected) ? 'primary' : 'error'}
+                      startIcon={isLocked(selected) ? <LockOpenIcon /> : <LockIcon />}
+                      // 자기 계정 잠금은 서버가 409 로 막는다 — 누르기 전에 비활성.
+                      disabled={lockBusy || (!isLocked(selected) && selected.id === selfId)}
+                      onClick={() => void toggleLock(selected)}
+                    >
+                      {t(isLocked(selected) ? 'users.actions.unlock' : 'users.actions.lock')}
+                    </Button>
+                  </>
+                ) : undefined
+              }
               onEdit={
                 canManage && selected.state !== 'Deleted' && withinReach(selected.role)
                   ? () => void edit.openEdit(selected.id)
@@ -387,16 +737,20 @@ export default function UsersView() {
               }
               attributes={[
                 {
+                  label: t('users.detail.contact'),
+                  value: selected.contact,
+                },
+                {
                   label: t('users.columns.role'),
                   value: t(`users.roles.${selected.role}`, { defaultValue: selected.role }),
                 },
                 {
-                  label: t('users.columns.state'),
-                  value: t(`users.states.${selected.state}`, { defaultValue: selected.state }),
-                },
-                {
                   label: t('organizations.field.label'),
                   value: orgLabel(selected.organization_id),
+                },
+                {
+                  label: t('users.columns.state'),
+                  value: t(`users.states.${selected.state}`, { defaultValue: selected.state }),
                 },
                 {
                   label: t('users.columns.createdAt'),
@@ -412,19 +766,18 @@ export default function UsersView() {
                 },
                 {
                   label: t('users.detail.lockedUntil'),
-                  // 잠금은 실패 누적으로 서버가 거는 것이라 대개 비어 있다 —
-                  // 빈칸이 아니라 "잠금 없음"이라고 말해야 값이 없는 것인지
-                  // 못 읽은 것인지 헷갈리지 않는다.
-                  value: selected.locked_until
-                    ? new Date(selected.locked_until).toLocaleString(i18n.language)
-                    : t('users.detail.notLocked'),
+                  // 자동 잠금(실패 누적)은 해제 시각이 있고, 관리자 잠금은
+                  // 무기한이다. 빈칸이 아니라 "잠금 없음"이라고 말해야 값이
+                  // 없는 것인지 못 읽은 것인지 헷갈리지 않는다.
+                  value: !isLocked(selected)
+                    ? t('users.detail.notLocked')
+                    : isIndefiniteLock(selected)
+                      ? t('users.detail.lockedIndefinite')
+                      : new Date(selected.locked_until!).toLocaleString(i18n.language),
                 },
-                // 시안에 있으나 계약에 없는 자리 (#113, 이월 A8). 빼지 않고
-                // `*` 로 표시해 둔다 — 왜 없는지를 화면이 말해야 다음 사람이
-                // 다시 조사하지 않는다. 비밀번호 리셋은 필드가 아니라 액션이라
-                // 이 격자의 대상이 아니다.
-                { label: t('users.detail.displayName'), value: null, pending: true },
-                { label: t('users.detail.email'), value: null, pending: true },
+                // 시안에 있으나 계약에 없는 자리 (#113, 이월 A8) — 표시명·이메일은
+                // 2차 시안이 걷었고(메일 없음 · Master 2.4), 최근 로그인만 남았다.
+                // 이력 절의 「로그인」 행이 같은 사실을 들지만 서버 컬럼은 아직 없다.
                 { label: t('users.detail.lastLogin'), value: null, pending: true },
               ]}
             >
@@ -439,6 +792,7 @@ export default function UsersView() {
               >
                 {t('users.rbac.caption')}
               </Typography>
+              <UserActivityPanel key={`act-${selected.id}`} userId={selected.id} />
             </MasterDetailShell>
           ) : null
         }
@@ -461,6 +815,18 @@ export default function UsersView() {
               error={!!fieldState.error}
               helperText={fieldState.error?.message ?? t('users.form.usernameHelp')}
               autoFocus
+              slotProps={{ input: { autoComplete: 'off' } }}
+            />
+          )}
+        />
+        <Controller
+          name="contact"
+          control={form.control}
+          render={({ field }) => (
+            <TextField
+              {...field}
+              label={t('users.form.contact')}
+              helperText={t('users.form.contactHelp')}
               slotProps={{ input: { autoComplete: 'off' } }}
             />
           )}
@@ -521,6 +887,11 @@ export default function UsersView() {
       </CrudEditFormDialog>
 
       <CrudConfirmDeleteDialog edit={edit} targetName={(row) => row.username} />
+      <PasswordDialog
+        user={passwordTarget}
+        onClose={() => setPasswordTarget(null)}
+        onDone={() => setPasswordTarget(null)}
+      />
     </Box>
   );
 }
