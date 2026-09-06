@@ -92,7 +92,8 @@ test('선택 전에는 오른쪽이 빈 여백이 아니라 안내 표면이다'
  */
 test('좁은 목록 패널에서도 툴바 버튼이 세로로 쪼개지지 않는다', async ({ page }) => {
   await page.goto('/master/backgrounds');
-  const button = page.getByRole('button', { name: '임포트' });
+  // #191: 「임포트」는 「+ 추가」에 흡수됐다 — 툴바의 남은 버튼이 추가다.
+  const button = page.getByRole('button', { name: '추가' });
   await expect(button).toBeVisible();
   const box = await button.boundingBox();
   expect(box).not.toBeNull();

@@ -44,6 +44,7 @@ import { useTranslation } from 'react-i18next';
 import { apiClient } from '../../api/client';
 import { type components } from '../../api/types';
 import { formatFileSize } from './swPackageMeta';
+import { awaitMapVersionJob } from './mapVersionJobs';
 
 type ImportAnalysis = components['schemas']['ImportAnalysis'];
 type MapVersion = components['schemas']['MapVersion'];
@@ -68,13 +69,15 @@ const STAGE_INDEX: Record<string, number> = {
 };
 
 /** 발행 작업 폴링 간격 — 렌더는 초 단위라 이보다 촘촘할 이유가 없다. */
-const JOB_POLL_MS = 500;
 
 /** 서버 `MAX_UPLOAD_BYTES` (64 MiB) — multipart 오버헤드 몫을 빼 경계 413 을 피한다. */
 const MAX_FILE_BYTES = 64 * 1024 * 1024 - 64 * 1024;
 
 const STEPS = ['upload', 'mapping', 'crs', 'generate'] as const;
 type Step = (typeof STEPS)[number];
+/** 「+ 추가」가 파일을 이미 스테이징해 넘겼을 때 — 업로드 단계가 없다. */
+const STAGED_STEPS = ['mapping', 'crs', 'generate'] as const satisfies readonly Step[];
+const STAGED_RASTER_STEPS = ['crs', 'generate'] as const satisfies readonly Step[];
 
 /**
  * 래스터(PNG)는 **레이어 매핑 단계가 없다** — 이미지 한 장에는 분류할 레이어가
@@ -188,6 +191,11 @@ interface BackgroundImportWizardProps {
   maps: BackgroundMap[];
   /** 목록에서 선택 중이던 배경이 있으면 v(n+1) 모드로 시작한다. */
   initialMapId?: string | null;
+  /**
+   * 「+ 추가」 다이얼로그가 배경을 만들고 파일을 스테이징한 채 넘긴 것 — 업로드 단계를
+   * 건너뛰고 레이어 매핑(래스터는 좌표계)부터 연다(시안 `MapMasterDetail` #191).
+   */
+  initialStaged?: { mapId: string; file: File; analysis: ImportAnalysis } | null;
 }
 
 /**
@@ -215,26 +223,36 @@ export default function BackgroundImportWizard({
   onBrowseList,
   maps,
   initialMapId,
+  initialStaged,
 }: BackgroundImportWizardProps) {
   const { t } = useTranslation('solution');
   const { t: tc } = useTranslation('common');
 
-  const [step, setStep] = useState<Step>('upload');
-  const [mode, setMode] = useState<'new' | 'newVersion'>(initialMapId ? 'newVersion' : 'new');
+  const staged = initialStaged ?? null;
+  const [step, setStep] = useState<Step>(
+    staged ? (staged.analysis.source_format === 'PNG' ? 'crs' : 'mapping') : 'upload',
+  );
+  const [mode, setMode] = useState<'new' | 'newVersion'>(
+    initialMapId || staged ? 'newVersion' : 'new',
+  );
   const [newName, setNewName] = useState('');
-  const [targetMapId, setTargetMapId] = useState(initialMapId ?? '');
+  const [targetMapId, setTargetMapId] = useState(staged?.mapId ?? initialMapId ?? '');
 
-  const [file, setFile] = useState<File | null>(null);
-  const [analysis, setAnalysis] = useState<ImportAnalysis | null>(null);
+  const [file, setFile] = useState<File | null>(staged?.file ?? null);
+  const [analysis, setAnalysis] = useState<ImportAnalysis | null>(staged?.analysis ?? null);
   const [staging, setStaging] = useState(false);
   const [fileError, setFileError] = useState<string | null>(null);
   const fileInput = useRef<HTMLInputElement>(null);
 
-  const [semantics, setSemantics] = useState<Record<string, LayerSemantic>>({});
+  const [semantics, setSemantics] = useState<Record<string, LayerSemantic>>(() =>
+    staged
+      ? Object.fromEntries(staged.analysis.layers.map((layer) => [layer.name, layer.suggested_semantic]))
+      : {},
+  );
   const [bulkAnchor, setBulkAnchor] = useState<HTMLElement | null>(null);
 
   const [crs, setCrs] = useState<CrsForm>({
-    unitScale: 1,
+    unitScale: staged?.analysis.detected_unit_scale ?? 1,
     originX: 0,
     originY: 0,
     yAxisDown: false,
@@ -255,7 +273,13 @@ export default function BackgroundImportWizard({
   }, []);
 
   const isRaster = analysis?.source_format === 'PNG';
-  const steps: readonly Step[] = isRaster ? RASTER_STEPS : STEPS;
+  const steps: readonly Step[] = staged
+    ? isRaster
+      ? STAGED_RASTER_STEPS
+      : STAGED_STEPS
+    : isRaster
+      ? RASTER_STEPS
+      : STEPS;
   const stepIndex = Math.max(0, steps.indexOf(step));
 
   const pickFile = useCallback(
@@ -341,22 +365,12 @@ export default function BackgroundImportWizard({
    * 실패는 서버가 작업에 적어 둔 사유를 그대로 올린다 — 렌더 중 터진 일에는
    * 응답할 요청이 남아 있지 않으므로, 그 문장이 유일한 단서다.
    */
-  const awaitJob = async (mapId: string, job: MapVersionJob): Promise<MapVersion> => {
-    let current = job;
-    while (current.status !== 'completed') {
-      if (current.status === 'failed') {
-        throw new Error(current.error ?? t('backgrounds.import.generate.failedTitle'));
-      }
-      await new Promise((resolve) => setTimeout(resolve, JOB_POLL_MS));
-      if (!alive.current) throw new Error('cancelled');
-      current = await apiClient.get<MapVersionJob>(`/maps/${mapId}/version-jobs/${job.id}`);
-      setJobStatus(current.status);
-    }
-    if (!current.map_version_id) {
-      throw new Error(t('backgrounds.import.generate.failedTitle'));
-    }
-    return apiClient.get<MapVersion>(`/maps/${mapId}/versions/${current.map_version_id}`);
-  };
+  const awaitJob = (mapId: string, job: MapVersionJob): Promise<MapVersion> =>
+    awaitMapVersionJob(mapId, job, {
+      onStatus: setJobStatus,
+      isAlive: () => alive.current,
+      failedText: t('backgrounds.import.generate.failedTitle'),
+    });
 
   const publish = async () => {
     if (!analysis) return;
@@ -369,7 +383,6 @@ export default function BackgroundImportWizard({
       if (mode === 'new') {
         const created = await apiClient.post<BackgroundMap>('/maps', {
           name: newName.trim(),
-          description: null,
           cad_source_type: null,
           cad_source_filename: null,
         });

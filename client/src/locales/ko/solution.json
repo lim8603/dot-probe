@@ -1018,7 +1018,7 @@
   "backgrounds": {
     "title": "배경",
     "filterPlaceholder": "이름으로 검색…",
-    "deferredNotice": "DXF 도면 또는 PNG 이미지를 임포트해 배경 버전을 발행합니다. PDF 임포트는 준비 중입니다.",
+    "deferredNotice": "DXF 도면 또는 PNG 이미지로 배경 버전을 발행합니다. PDF 임포트는 준비 중입니다.",
     "columns": {
       "name": "명칭",
       "sourceType": "소스 종류",
@@ -1037,20 +1037,60 @@
       "scale": "축척",
       "createdAt": "등록일",
       "notPublished": "미발행",
+      "currentVersion": "현재 v{{version}}",
+      "newVersion": "새 버전 발행",
+      "extent": "현장 범위",
       "scaleValue": "도면 1단위 = {{metres}} m",
       "floor": "층"
+    },
+    "add": {
+      "source": "원본",
+      "sourceFile": "파일",
+      "sourceFileHelp": "DXF · PNG — 레이어 매핑 · 발행으로 이어집니다",
+      "sourceBlank": "빈 배경",
+      "sourceBlankHelp": "도면 없이 크기만으로 빈 v1 을 만듭니다",
+      "namePlaceholder": "예: 3F 창고",
+      "file": "원본 파일",
+      "pickFile": "파일 선택",
+      "size": "크기",
+      "sizePending": "파일을 고르면 채워집니다",
+      "sizeLocked": "분석값 · 잠김",
+      "sourceUnits": "도면 단위",
+      "widthM": "폭 (m)",
+      "heightM": "높이 (m)",
+      "fileFoot": "파일을 고르면 레이어 매핑 · 발행 단계로 이어집니다",
+      "blankFoot": "추가하면 빈 v1 로 시작합니다 — 원점 (0, 0) · m 단위",
+      "blankDone": "빈 배경이 v1 로 만들어졌습니다.",
+      "validation": {
+        "positive": "0보다 큰 수를 입력하세요"
+      }
     },
     "versions": {
       "title": "발행 배경 버전",
       "loading": "배경 버전을 불러오는 중…",
       "error": "배경 버전을 불러오지 못했습니다",
-      "empty": "발행된 배경 버전이 없습니다 — 임포트로 첫 버전을 만드세요",
+      "empty": "발행된 배경 버전이 없습니다 — 「새 버전 발행」으로 첫 버전을 만드세요",
       "version": "버전",
       "hash": "콘텐츠 해시",
       "extent": "현장 범위",
       "tiles": "타일",
       "tileSummary": "{{count}}장 (z0~z{{maxZoom}})",
-      "publishedAt": "발행일"
+      "publishedAt": "발행일",
+      "publishedBy": "발행자",
+      "refs": "참조",
+      "current": "현재",
+      "restore": "되돌리기",
+      "restoreTitle": "v{{version}} 로 되돌리기",
+      "restoreSub": "그 버전의 배경을 새 버전으로 복원합니다. 지금 버전은 기록에 그대로 남습니다.",
+      "restoreConfirm": "되돌리면 v{{next}} 이 됩니다 — 출처에 「v{{from}} 에서 복원」이 적힙니다.",
+      "restored": "v{{from}} 을 v{{to}} 으로 복원했습니다.",
+      "origin": {
+        "label": "출처",
+        "import": "임포트 · {{format}}",
+        "editor": "편집기",
+        "blank": "빈 배경",
+        "restored": "v{{from}} 에서 복원"
+      }
     },
     "import": {
       "action": "임포트",
@@ -1158,7 +1198,9 @@
       "createTitle": "배경 추가",
       "editTitle": "배경 편집",
       "name": "명칭",
-      "description": "설명",
+      "description": "배경 설명",
+      "descriptionPlaceholder": "이 배경이 어디인지 — 예: 3공장 3층 자동화 창고",
+      "descriptionHelp": "배경 자체의 설명입니다 — 버전마다 적는 것이 아닙니다",
       "sourceType": "소스 종류",
       "sourceTypeHelper": "선택 — 예: DXF, DWG, BIM",
       "sourceFile": "소스 파일명"
@@ -1167,13 +1209,15 @@
       "required": "필수 항목입니다"
     },
     "pinned": {
-      "title": "이 배경을 핀한 솔루션",
+      "title": "참조 솔루션",
       "loading": "불러오는 중…",
-      "empty": "이 배경을 핀한 솔루션이 없습니다",
+      "empty": "참조하는 솔루션이 없습니다",
       "solution": "솔루션",
-      "pin": "핀한 월드팩",
+      "pin": "핀 버전",
       "lifecycle": "상태",
-      "outdated": "업데이트 가능"
+      "outdated": "업데이트 가능",
+      "outdatedHint": "최신 v{{latest}} 보다 낮은 핀 — 재핀은 솔루션 상세에서 합니다",
+      "unpinned": "핀 없음"
     }
   },
   "jobTemplates": {

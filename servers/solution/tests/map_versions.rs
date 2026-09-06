@@ -913,25 +913,11 @@ async fn publish_vector(app: &Router, map_id: Uuid, body: Value) -> common::Repl
 }
 
 #[tokio::test]
-async fn a_vector_publish_stores_probe_vec_with_its_note_and_answers_its_source() {
+async fn a_vector_publish_stores_probe_vec_and_answers_its_source() {
     let Some(Fixture { app, pool }) = common::fixture().await else {
         return;
     };
     let map_id = create_map(&app, "배경-벡터-발행").await;
-
-    // The note is required on the editor path.
-    let blank_note = publish_vector(
-        &app,
-        map_id,
-        json!({ "source": vector_document(), "crs": crs_m(), "description": "  " }),
-    )
-    .await;
-    assert_eq!(
-        blank_note.status,
-        StatusCode::UNPROCESSABLE_ENTITY,
-        "{:?}",
-        blank_note.body
-    );
 
     let version = wait_for_version(
         &app,
@@ -939,8 +925,7 @@ async fn a_vector_publish_stores_probe_vec_with_its_note_and_answers_its_source(
         publish_vector(
             &app,
             map_id,
-            json!({ "source": vector_document(), "crs": crs_m(),
-                    "description": "벽 4면 + 기준선" }),
+            json!({ "source": vector_document(), "crs": crs_m() }),
         )
         .await,
     )
@@ -948,7 +933,15 @@ async fn a_vector_publish_stores_probe_vec_with_its_note_and_answers_its_source(
     assert_eq!(version.status, StatusCode::OK, "{:?}", version.body);
     assert_eq!(version.body["version_no"], 1);
     assert_eq!(version.body["source_format"], "probe-vec");
-    assert_eq!(version.body["description"], "벽 4면 + 기준선");
+    // No human note on a version (ADR-065 Amendment 1) — the row says who
+    // published it and where it came from.
+    assert!(
+        version.body.get("description").is_none(),
+        "{:?}",
+        version.body
+    );
+    assert_eq!(version.body["created_by_name"], common::admin_username());
+    assert!(version.body["restored_from"].is_null());
     let extent = &version.body["extent"];
     assert!(
         (extent["max_x"].as_f64().unwrap() - 10.0).abs() < 1e-9,
@@ -982,7 +975,7 @@ async fn a_vector_publish_stores_probe_vec_with_its_note_and_answers_its_source(
     let again = publish_vector(
         &app,
         map_id,
-        json!({ "source": vector_document(), "crs": crs_m(), "description": "again" }),
+        json!({ "source": vector_document(), "crs": crs_m() }),
     )
     .await;
     assert_eq!(again.status, StatusCode::CONFLICT, "{:?}", again.body);
@@ -991,7 +984,7 @@ async fn a_vector_publish_stores_probe_vec_with_its_note_and_answers_its_source(
         map_id,
         json!({ "source": { "layers": [{ "name": "a", "semantic": "drawing" }],
                             "segments": [{ "layer": 3, "x1": 0.0, "y1": 0.0, "x2": 1.0, "y2": 1.0 }] },
-                "crs": crs_m(), "description": "bad" }),
+                "crs": crs_m() }),
     )
     .await;
     assert_eq!(
@@ -1016,7 +1009,7 @@ async fn a_blank_background_is_a_frame_of_the_given_size() {
         &app,
         "POST",
         &format!("/api/v1/maps/{map_id}/versions/blank"),
-        Some(json!({ "width_m": 0.0, "height_m": 12.0, "description": "x" })),
+        Some(json!({ "width_m": 0.0, "height_m": 12.0 })),
         None,
     )
     .await;
@@ -1034,7 +1027,7 @@ async fn a_blank_background_is_a_frame_of_the_given_size() {
             &app,
             "POST",
             &format!("/api/v1/maps/{map_id}/versions/blank"),
-            Some(json!({ "width_m": 24.0, "height_m": 12.0, "description": "도면 없는 현장" })),
+            Some(json!({ "width_m": 24.0, "height_m": 12.0 })),
             None,
         )
         .await,
@@ -1071,7 +1064,7 @@ async fn restoring_an_older_version_republishes_it_as_the_newest_and_shares_its_
         publish_vector(
             &app,
             map_id,
-            json!({ "source": vector_document(), "crs": crs_m(), "description": "v1" }),
+            json!({ "source": vector_document(), "crs": crs_m() }),
         )
         .await,
     )
@@ -1082,12 +1075,7 @@ async fn restoring_an_older_version_republishes_it_as_the_newest_and_shares_its_
     let v2 = wait_for_version(
         &app,
         map_id,
-        publish_vector(
-            &app,
-            map_id,
-            json!({ "source": moved, "crs": crs_m(), "description": "v2 — 기준선 이동" }),
-        )
-        .await,
+        publish_vector(&app, map_id, json!({ "source": moved, "crs": crs_m() })).await,
     )
     .await;
     assert_eq!(v2.body["version_no"], 2);
@@ -1099,7 +1087,7 @@ async fn restoring_an_older_version_republishes_it_as_the_newest_and_shares_its_
         &app,
         "POST",
         &format!("/api/v1/maps/{map_id}/versions/{v2_id}/restore"),
-        Some(json!({ "description": "x" })),
+        None,
         None,
     )
     .await;
@@ -1110,7 +1098,7 @@ async fn restoring_an_older_version_republishes_it_as_the_newest_and_shares_its_
         &app,
         "POST",
         &format!("/api/v1/maps/{map_id}/versions/{v1_id}/restore"),
-        Some(json!({ "description": "v1 로 되돌림" })),
+        None,
         None,
     )
     .await;
@@ -1118,7 +1106,10 @@ async fn restoring_an_older_version_republishes_it_as_the_newest_and_shares_its_
     assert_eq!(v3.body["version_no"], 3);
     assert_eq!(v3.body["content_hash"], v1.body["content_hash"]);
     assert_eq!(v3.body["storage_path"], v1.body["storage_path"]);
-    assert_eq!(v3.body["description"], "v1 로 되돌림");
+    // Origin is a field, not a note: the restore names the version it copied.
+    assert_eq!(v3.body["restored_from"], 1);
+    assert!(v1.body["restored_from"].is_null());
+    assert_eq!(v3.body["created_by_name"], common::admin_username());
     assert_ne!(v3.body["id"], v1.body["id"]);
     let count: i64 = sqlx::query_scalar("SELECT count(*) FROM map_versions WHERE map_id = $1")
         .bind(map_id)
@@ -1180,8 +1171,8 @@ async fn a_dxf_version_answers_its_parsed_source_and_a_rotated_crs_turns_the_ext
             "source_filename": "site-plan.dxf",
             "layer_mapping": [{ "layer": "WALLS", "semantic": "structure" }],
             "crs": { "unit_scale": 0.001, "origin_x": 0.0, "origin_y": 0.0,
-                     "y_axis_down": false, "rotation_deg": 90.0 },
-            "description": "회전 90°"
+                     "y_axis_down": false, "rotation_deg": 90.0 }
+
         }),
     )
     .await;
@@ -1195,7 +1186,6 @@ async fn a_dxf_version_answers_its_parsed_source_and_a_rotated_crs_turns_the_ext
         "{extent}"
     );
     assert_eq!(version.body["crs"]["rotation_deg"], 90.0);
-    assert_eq!(version.body["description"], "회전 90°");
 
     // The DXF's source is parsed on demand, layer semantics re-attached.
     let version_id = version.body["id"].as_str().unwrap();

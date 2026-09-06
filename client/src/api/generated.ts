@@ -586,19 +586,21 @@ export interface components {
             created_at: string;
             /** Format: uuid */
             created_by?: string | null;
+            /** @description Publisher's username (view join) — `None` for a deleted user. */
+            created_by_name?: string | null;
             crs: components["schemas"]["CrsParams"];
-            /**
-             * @description Release note (ADR-064 결정 1 · design ⑥). Required by the editor and
-             *     restore paths; the import wizard may still omit it until its publish
-             *     step grows the field (TASK-175 S1). `None` on pre-0046 rows.
-             */
-            description?: string | null;
             extent: components["schemas"]["Extent"];
             /** Format: uuid */
             id: string;
             layer_mapping: components["schemas"]["LayerMapping"][];
             /** Format: uuid */
             map_id: string;
+            /**
+             * Format: int32
+             * @description Set on a restore: the `version_no` whose content this row re-published
+             *     (ADR-065 Amendment 1 결정 7 — origin is a machine fact, not a note).
+             */
+            restored_from?: number | null;
             source_filename: string;
             source_format: string;
             /** Format: int64 */
@@ -921,7 +923,6 @@ export interface components {
          *     its frame, sized by hand (design 2nd revision 3.2: a site with no drawing).
          */
         PublishBlankVersion: {
-            description: string;
             /** Format: double */
             height_m: number;
             /** Format: double */
@@ -930,11 +931,6 @@ export interface components {
         /** @description Publish request: which staged upload, how its layers map, and the CRS. */
         PublishMapVersion: {
             crs: components["schemas"]["CrsParams"];
-            /**
-             * @description Release note — optional on the wizard path for now (TASK-175 S1 makes
-             *     the wizard ask for it and flips this to required).
-             */
-            description?: string | null;
             /** Format: uuid */
             import_id: string;
             /**
@@ -954,8 +950,6 @@ export interface components {
          */
         PublishVectorVersion: {
             crs: components["schemas"]["CrsParams"];
-            /** @description Release note — required. */
-            description: string;
             source: components["schemas"]["VectorSource"];
             /** @description Display name for the version's source; defaults to `background.probe-vec`. */
             source_filename?: string | null;
@@ -995,13 +989,6 @@ export interface components {
          * @enum {string}
          */
         ReleaseOs: "linux" | "windows" | "macos";
-        /**
-         * @description `POST /maps/{id}/versions/{v}/restore` — re-publish an older version's
-         *     content as the newest version (ADR-065 결정 5). The old row stays.
-         */
-        RestoreMapVersion: {
-            description: string;
-        };
         RobotInstance: {
             capabilities_override?: unknown;
             capability_params_override?: unknown;

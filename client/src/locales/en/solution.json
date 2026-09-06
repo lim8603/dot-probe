@@ -1018,7 +1018,7 @@
   "backgrounds": {
     "title": "Backgrounds",
     "filterPlaceholder": "Search by name…",
-    "deferredNotice": "Import a DXF drawing or a PNG image to publish a background version. PDF import is coming soon.",
+    "deferredNotice": "Publish background versions from a DXF drawing or a PNG image. PDF import is coming later.",
     "columns": {
       "name": "Name",
       "sourceType": "Source type",
@@ -1037,20 +1037,60 @@
       "scale": "Scale",
       "createdAt": "Registered",
       "notPublished": "Not published",
+      "currentVersion": "Current v{{version}}",
+      "newVersion": "Publish new version",
+      "extent": "Site extent",
       "scaleValue": "1 drawing unit = {{metres}} m",
       "floor": "Floor"
+    },
+    "add": {
+      "source": "Source",
+      "sourceFile": "File",
+      "sourceFileHelp": "DXF · PNG — continues to layer mapping and publish",
+      "sourceBlank": "Blank background",
+      "sourceBlankHelp": "A blank v1 from a size alone, no drawing",
+      "namePlaceholder": "e.g. 3F warehouse",
+      "file": "Source file",
+      "pickFile": "Choose file",
+      "size": "Size",
+      "sizePending": "Filled in once a file is chosen",
+      "sizeLocked": "Analyzed · locked",
+      "sourceUnits": "drawing units",
+      "widthM": "Width (m)",
+      "heightM": "Height (m)",
+      "fileFoot": "Choosing a file continues to layer mapping and publish",
+      "blankFoot": "Adds a blank v1 — origin (0, 0) · metres",
+      "blankDone": "Blank background created as v1.",
+      "validation": {
+        "positive": "Enter a number above 0"
+      }
     },
     "versions": {
       "title": "Published background versions",
       "loading": "Loading background versions…",
       "error": "Failed to load background versions",
-      "empty": "No published background versions yet — import a drawing to create the first",
+      "empty": "No published background versions yet — 「Publish new version」 creates the first",
       "version": "Version",
       "hash": "Content hash",
       "extent": "Site extent",
       "tiles": "Tiles",
       "tileSummary": "{{count}} (z0–z{{maxZoom}})",
-      "publishedAt": "Published"
+      "publishedAt": "Published",
+      "publishedBy": "Published by",
+      "refs": "Refs",
+      "current": "Current",
+      "restore": "Restore",
+      "restoreTitle": "Restore v{{version}}",
+      "restoreSub": "Re-publishes that version's background as the newest version. The current version stays in the history.",
+      "restoreConfirm": "Restoring creates v{{next}} — its origin will read 「restored from v{{from}}」.",
+      "restored": "Restored v{{from}} as v{{to}}.",
+      "origin": {
+        "label": "Origin",
+        "import": "Import · {{format}}",
+        "editor": "Editor",
+        "blank": "Blank background",
+        "restored": "Restored from v{{from}}"
+      }
     },
     "import": {
       "action": "Import",
@@ -1158,7 +1198,9 @@
       "createTitle": "Add background",
       "editTitle": "Edit background",
       "name": "Name",
-      "description": "Description",
+      "description": "Background description",
+      "descriptionPlaceholder": "What this background is — e.g. Plant 3, 3F automated warehouse",
+      "descriptionHelp": "Describes the background itself — not written per version",
       "sourceType": "Source type",
       "sourceTypeHelper": "Optional — e.g. DXF, DWG, BIM",
       "sourceFile": "Source filename"
@@ -1167,13 +1209,15 @@
       "required": "This field is required"
     },
     "pinned": {
-      "title": "Solutions pinned to this background",
+      "title": "Referencing solutions",
       "loading": "Loading…",
-      "empty": "No solution pins this background",
+      "empty": "No solution references this background",
       "solution": "Solution",
-      "pin": "Pinned world pack",
+      "pin": "Pinned version",
       "lifecycle": "Lifecycle",
-      "outdated": "Update available"
+      "outdated": "Update available",
+      "outdatedHint": "Pinned below the latest v{{latest}} — re-pin from the solution page",
+      "unpinned": "No pin"
     }
   },
   "jobTemplates": {

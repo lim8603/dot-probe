@@ -131,14 +131,14 @@ async fn organization_full_lifecycle_and_unique_code() {
     assert_eq!(got["id"], created["id"]);
 
     // Duplicate code -> unique violation -> 409.
-    let (status, _) = send(
+    let (status, dup) = send(
         &app,
         "POST",
         "/api/v1/organizations",
         Some(json!({ "name": format!("다른 조직 {code}"), "code": code })),
     )
     .await;
-    assert_eq!(status, StatusCode::CONFLICT);
+    assert_eq!(status, StatusCode::CONFLICT, "body = {dup}");
 
     // Update (full replace) — code may be cleared to null.
     let (status, updated) = send(

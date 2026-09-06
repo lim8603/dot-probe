@@ -1197,15 +1197,15 @@
             ],
             "format": "uuid"
           },
-          "crs": {
-            "$ref": "#/components/schemas/CrsParams"
-          },
-          "description": {
+          "created_by_name": {
             "type": [
               "string",
               "null"
             ],
-            "description": "Release note (ADR-064 결정 1 · design ⑥). Required by the editor and\nrestore paths; the import wizard may still omit it until its publish\nstep grows the field (TASK-175 S1). `None` on pre-0046 rows."
+            "description": "Publisher's username (view join) — `None` for a deleted user."
+          },
+          "crs": {
+            "$ref": "#/components/schemas/CrsParams"
           },
           "extent": {
             "$ref": "#/components/schemas/Extent"
@@ -1223,6 +1223,14 @@
           "map_id": {
             "type": "string",
             "format": "uuid"
+          },
+          "restored_from": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "Set on a restore: the `version_no` whose content this row re-published\n(ADR-065 Amendment 1 결정 7 — origin is a machine fact, not a note)."
           },
           "source_filename": {
             "type": "string"
@@ -1944,13 +1952,9 @@
         "description": "`POST /maps/{id}/versions/blank` — a first version with nothing on it but\nits frame, sized by hand (design 2nd revision 3.2: a site with no drawing).",
         "required": [
           "width_m",
-          "height_m",
-          "description"
+          "height_m"
         ],
         "properties": {
-          "description": {
-            "type": "string"
-          },
           "height_m": {
             "type": "number",
             "format": "double"
@@ -1971,13 +1975,6 @@
         "properties": {
           "crs": {
             "$ref": "#/components/schemas/CrsParams"
-          },
-          "description": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "description": "Release note — optional on the wizard path for now (TASK-175 S1 makes\nthe wizard ask for it and flips this to required)."
           },
           "import_id": {
             "type": "string",
@@ -2004,16 +2001,11 @@
         "description": "`POST /maps/{id}/versions/vector` — publish an authored vector set as the\nnext version (ADR-064 결정 1·2). No staging: the document is the body.",
         "required": [
           "source",
-          "crs",
-          "description"
+          "crs"
         ],
         "properties": {
           "crs": {
             "$ref": "#/components/schemas/CrsParams"
-          },
-          "description": {
-            "type": "string",
-            "description": "Release note — required."
           },
           "source": {
             "$ref": "#/components/schemas/VectorSource"
@@ -2086,18 +2078,6 @@
           "windows",
           "macos"
         ]
-      },
-      "RestoreMapVersion": {
-        "type": "object",
-        "description": "`POST /maps/{id}/versions/{v}/restore` — re-publish an older version's\ncontent as the newest version (ADR-065 결정 5). The old row stays.",
-        "required": [
-          "description"
-        ],
-        "properties": {
-          "description": {
-            "type": "string"
-          }
-        }
       },
       "RobotInstance": {
         "type": "object",

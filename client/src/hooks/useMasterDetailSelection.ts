@@ -21,6 +21,8 @@ export interface MasterDetailSelection<T> {
   selectedId: string | null;
   /** 같은 행을 다시 누르면 선택 해제(토글). */
   toggle: (id: string | number) => void;
+  /** 토글이 아니라 **선택** — 방금 만든 행을 열 때(닫힘 없음). */
+  select: (id: string | number) => void;
 }
 
 export function useMasterDetailSelection<T extends { id: string }>(
@@ -38,5 +40,7 @@ export function useMasterDetailSelection<T extends { id: string }>(
     [],
   );
 
-  return { selected, selectedId, toggle };
+  const select = useCallback((id: string | number) => setSelectedId(String(id)), []);
+
+  return { selected, selectedId, toggle, select };
 }

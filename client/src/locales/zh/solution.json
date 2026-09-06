@@ -1018,7 +1018,7 @@
   "backgrounds": {
     "title": "背景",
     "filterPlaceholder": "按名称搜索…",
-    "deferredNotice": "导入 DXF 图纸或 PNG 图像以发布背景版本。PDF 导入即将推出。",
+    "deferredNotice": "从 DXF 图纸或 PNG 图像发布背景版本。PDF 导入尚在准备中。",
     "columns": {
       "name": "名称",
       "sourceType": "来源类型",
@@ -1037,20 +1037,60 @@
       "scale": "比例尺",
       "createdAt": "登记日期",
       "notPublished": "未发布",
+      "currentVersion": "当前 v{{version}}",
+      "newVersion": "发布新版本",
+      "extent": "现场范围",
       "scaleValue": "图纸 1 单位 = {{metres}} m",
       "floor": "楼层"
+    },
+    "add": {
+      "source": "来源",
+      "sourceFile": "文件",
+      "sourceFileHelp": "DXF · PNG — 继续进行图层映射 · 发布",
+      "sourceBlank": "空白背景",
+      "sourceBlankHelp": "无图纸，仅以尺寸创建空白 v1",
+      "namePlaceholder": "例：3F 仓库",
+      "file": "源文件",
+      "pickFile": "选择文件",
+      "size": "尺寸",
+      "sizePending": "选择文件后自动填写",
+      "sizeLocked": "分析值 · 锁定",
+      "sourceUnits": "图纸单位",
+      "widthM": "宽 (m)",
+      "heightM": "高 (m)",
+      "fileFoot": "选择文件后继续进行图层映射 · 发布",
+      "blankFoot": "添加后以空白 v1 开始 — 原点 (0, 0) · 米",
+      "blankDone": "空白背景已创建为 v1。",
+      "validation": {
+        "positive": "请输入大于 0 的数"
+      }
     },
     "versions": {
       "title": "已发布背景版本",
       "loading": "正在加载背景版本…",
       "error": "加载背景版本失败",
-      "empty": "尚无已发布背景版本 — 请导入图纸创建第一个版本",
+      "empty": "尚无已发布背景版本 — 请用「发布新版本」创建第一个版本",
       "version": "版本",
       "hash": "内容哈希",
       "extent": "现场范围",
       "tiles": "瓦片",
       "tileSummary": "{{count}} 个（z0–z{{maxZoom}}）",
-      "publishedAt": "发布时间"
+      "publishedAt": "发布时间",
+      "publishedBy": "发布者",
+      "refs": "引用",
+      "current": "当前",
+      "restore": "恢复",
+      "restoreTitle": "恢复到 v{{version}}",
+      "restoreSub": "将该版本的背景重新发布为最新版本。当前版本仍保留在记录中。",
+      "restoreConfirm": "恢复后将成为 v{{next}} — 来源栏记为「从 v{{from}} 恢复」。",
+      "restored": "已将 v{{from}} 恢复为 v{{to}}。",
+      "origin": {
+        "label": "来源",
+        "import": "导入 · {{format}}",
+        "editor": "编辑器",
+        "blank": "空白背景",
+        "restored": "从 v{{from}} 恢复"
+      }
     },
     "import": {
       "action": "导入",
@@ -1158,7 +1198,9 @@
       "createTitle": "添加背景",
       "editTitle": "编辑背景",
       "name": "名称",
-      "description": "说明",
+      "description": "背景说明",
+      "descriptionPlaceholder": "这个背景是哪里 — 例：3工厂 3层自动化仓库",
+      "descriptionHelp": "背景本身的说明 — 不是每个版本填写",
       "sourceType": "来源类型",
       "sourceTypeHelper": "可选 — 例如 DXF、DWG、BIM",
       "sourceFile": "来源文件名"
@@ -1167,13 +1209,15 @@
       "required": "此项为必填项"
     },
     "pinned": {
-      "title": "已固定此背景的解决方案",
+      "title": "引用的解决方案",
       "loading": "加载中…",
-      "empty": "没有解决方案固定此背景",
+      "empty": "没有引用此背景的解决方案",
       "solution": "解决方案",
-      "pin": "已固定的世界包",
+      "pin": "固定版本",
       "lifecycle": "状态",
-      "outdated": "可更新"
+      "outdated": "可更新",
+      "outdatedHint": "固定版本低于最新 v{{latest}} — 请在解决方案详情中重新固定",
+      "unpinned": "未固定"
     }
   },
   "jobTemplates": {

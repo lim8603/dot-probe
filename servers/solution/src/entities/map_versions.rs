@@ -65,8 +65,10 @@ use crate::cad::{CrsParams, Extent, LayerSemantic};
 use crate::error::{ApiError, ApiResult};
 use crate::page::{ExactKind, ListSpec, PageParams, Paged, fetch_page};
 
+/// Reads go through `map_version_rows` (0052) — the table plus the publisher's
+/// username, so 「발행자」 costs no second query.
 const SPEC: ListSpec = ListSpec {
-    table: "map_versions",
+    table: "map_version_rows",
     sortable: &["version_no", "created_at"],
     filter_exact: &[("content_hash", ExactKind::Text)],
     filter_like: &["source_filename"],
@@ -135,11 +137,12 @@ pub struct MapVersion {
     /// never produced.
     pub tile_max_zoom: i32,
     pub tile_count: i32,
-    /// Release note (ADR-064 결정 1 · design ⑥). Required by the editor and
-    /// restore paths; the import wizard may still omit it until its publish
-    /// step grows the field (TASK-175 S1). `None` on pre-0046 rows.
-    pub description: Option<String>,
+    /// Set on a restore: the `version_no` whose content this row re-published
+    /// (ADR-065 Amendment 1 결정 7 — origin is a machine fact, not a note).
+    pub restored_from: Option<i32>,
     pub created_by: Option<Uuid>,
+    /// Publisher's username (view join) — `None` for a deleted user.
+    pub created_by_name: Option<String>,
     pub created_at: DateTime<Utc>,
 }
 
@@ -189,10 +192,6 @@ pub struct PublishMapVersion {
     #[serde(default)]
     pub layer_mapping: Vec<LayerAssignment>,
     pub crs: CrsParams,
-    /// Release note — optional on the wizard path for now (TASK-175 S1 makes
-    /// the wizard ask for it and flips this to required).
-    #[serde(default)]
-    pub description: Option<String>,
 }
 
 #[derive(Debug, Clone, Deserialize, ToSchema)]
@@ -231,8 +230,6 @@ pub struct VectorSegment {
 pub struct PublishVectorVersion {
     pub source: VectorSource,
     pub crs: CrsParams,
-    /// Release note — required.
-    pub description: String,
     /// Display name for the version's source; defaults to `background.probe-vec`.
     #[serde(default)]
     pub source_filename: Option<String>,
@@ -244,14 +241,6 @@ pub struct PublishVectorVersion {
 pub struct PublishBlankVersion {
     pub width_m: f64,
     pub height_m: f64,
-    pub description: String,
-}
-
-/// `POST /maps/{id}/versions/{v}/restore` — re-publish an older version's
-/// content as the newest version (ADR-065 결정 5). The old row stays.
-#[derive(Debug, Deserialize, ToSchema)]
-pub struct RestoreMapVersion {
-    pub description: String,
 }
 
 /// What the editor opens: the version's vector document plus the CRS it was
@@ -517,7 +506,6 @@ async fn publish_version(
 
     let source_filename =
         sanitize_filename(body.source_filename.as_deref().unwrap_or("drawing.dxf"));
-    let description = optional_description(body.description);
     queue_publish(
         &state,
         &user,
@@ -527,7 +515,6 @@ async fn publish_version(
         source,
         source_filename,
         body.crs,
-        description,
         prepared,
     )
     .await
@@ -545,7 +532,6 @@ async fn publish_vector(
 ) -> ApiResult<(StatusCode, Json<MapVersionJob>)> {
     require_map(&state, map_id).await?;
     body.crs.validate().map_err(ApiError::Validation)?;
-    let description = required_description(&body.description)?;
     let (source, prepared) = prepare_vector(&body.source, &body.crs)?;
     reject_duplicate(&state, map_id, &prepared.content_hash).await?;
     let source_filename = sanitize_filename(
@@ -562,7 +548,6 @@ async fn publish_vector(
         source,
         source_filename,
         body.crs,
-        Some(description),
         prepared,
     )
     .await
@@ -580,7 +565,6 @@ async fn publish_blank(
     Json(body): Json<PublishBlankVersion>,
 ) -> ApiResult<(StatusCode, Json<MapVersionJob>)> {
     require_map(&state, map_id).await?;
-    let description = required_description(&body.description)?;
     let (w, h) = (body.width_m, body.height_m);
     if !(w.is_finite() && h.is_finite()) || w <= 0.0 || h <= 0.0 {
         return Err(ApiError::Validation(
@@ -641,7 +625,6 @@ async fn publish_blank(
         source,
         "blank.probe-vec".to_owned(),
         crs,
-        Some(description),
         prepared,
     )
     .await
@@ -677,21 +660,6 @@ async fn reject_duplicate(state: &AppState, map_id: Uuid, content_hash: &str) ->
     Ok(())
 }
 
-fn required_description(raw: &str) -> ApiResult<String> {
-    let trimmed = raw.trim();
-    if trimmed.is_empty() {
-        return Err(ApiError::Validation(
-            "description is required — say what changed in this version".to_owned(),
-        ));
-    }
-    Ok(trimmed.to_owned())
-}
-
-fn optional_description(raw: Option<String>) -> Option<String> {
-    raw.map(|text| text.trim().to_owned())
-        .filter(|text| !text.is_empty())
-}
-
 /// Record the job row and hand the render to the background half.
 #[expect(
     clippy::too_many_arguments,
@@ -706,7 +674,6 @@ async fn queue_publish(
     source: Vec<u8>,
     source_filename: String,
     crs: CrsParams,
-    description: Option<String>,
     prepared: Prepared,
 ) -> ApiResult<(StatusCode, Json<MapVersionJob>)> {
     let job = sqlx::query_as::<_, MapVersionJob>(
@@ -732,7 +699,6 @@ async fn queue_publish(
         source,
         source_filename,
         crs,
-        description,
         prepared,
         created_by: Some(user.user_id),
     };
@@ -769,7 +735,6 @@ struct PublishTask {
     source: Vec<u8>,
     source_filename: String,
     crs: CrsParams,
-    description: Option<String>,
     prepared: Prepared,
     created_by: Option<Uuid>,
 }
@@ -787,7 +752,6 @@ async fn run_publish(task: PublishTask) -> Result<(), String> {
         source,
         source_filename,
         crs,
-        description,
         prepared,
         created_by,
     } = task;
@@ -829,13 +793,15 @@ async fn run_publish(task: PublishTask) -> Result<(), String> {
     .await
     .map_err(|e| format!("cannot allocate the next version number: {e}"))?;
 
-    let row = sqlx::query_as::<_, MapVersion>(
+    // `RETURNING *` would hand back the table row; the API shape is the view
+    // (publisher name), so re-read through it.
+    let version_id: Uuid = sqlx::query_scalar(
         "INSERT INTO map_versions
             (map_id, version_no, content_hash, source_format, source_filename,
              source_size_bytes, storage_path, layer_mapping, crs, extent,
-             tile_min_zoom, tile_max_zoom, tile_count, created_by, description)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)
-         RETURNING *",
+             tile_min_zoom, tile_max_zoom, tile_count, created_by)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
+         RETURNING id",
     )
     .bind(map_id)
     .bind(version_no)
@@ -851,10 +817,12 @@ async fn run_publish(task: PublishTask) -> Result<(), String> {
     .bind(i32::try_from(pyramid.max_zoom).unwrap_or(0))
     .bind(i32::try_from(pyramid.tiles.len()).unwrap_or(i32::MAX))
     .bind(created_by)
-    .bind(&description)
     .fetch_one(&state.pool)
     .await
     .map_err(|err| format!("cannot record the published version: {err}"))?;
+    let row = fetch(&state, map_id, version_id)
+        .await
+        .map_err(|err| format!("cannot read back the published version: {err}"))?;
 
     // The catalog row mirrors the newest publish so the background list shows
     // what it is made of. `version` bumps because the row genuinely changed.
@@ -1011,15 +979,14 @@ async fn delete_version(
 ///
 /// Synchronous: nothing is rendered. The content hash, CRS, layer mapping,
 /// extent and tile ladder are the old row's, and the asset directory is
-/// shared — the only new facts are the version number, the note and who did
-/// it. Solutions pinned to any version stay where they are.
+/// shared — the only new facts are the version number, `restored_from` and
+/// who did it (ADR-065 Amendment 1: no note, the origin is a field). No body.
+/// Solutions pinned to any version stay where they are.
 async fn restore_version(
     State(state): State<AppState>,
     Path((map_id, version_id)): Path<(Uuid, Uuid)>,
     user: AuthUser,
-    Json(body): Json<RestoreMapVersion>,
 ) -> ApiResult<(StatusCode, Json<MapVersion>)> {
-    let description = required_description(&body.description)?;
     let from = fetch(&state, map_id, version_id).await?;
 
     let newest: Option<Uuid> = sqlx::query_scalar(
@@ -1046,21 +1013,21 @@ async fn restore_version(
     .bind(map_id)
     .fetch_one(&mut *tx)
     .await?;
-    let row = sqlx::query_as::<_, MapVersion>(
+    let new_id: Uuid = sqlx::query_scalar(
         "INSERT INTO map_versions
             (map_id, version_no, content_hash, source_format, source_filename,
              source_size_bytes, storage_path, layer_mapping, crs, extent,
-             tile_min_zoom, tile_max_zoom, tile_count, created_by, description)
+             tile_min_zoom, tile_max_zoom, tile_count, created_by, restored_from)
          SELECT map_id, $2, content_hash, source_format, source_filename,
                 source_size_bytes, storage_path, layer_mapping, crs, extent,
                 tile_min_zoom, tile_max_zoom, tile_count, $3, $4
          FROM map_versions WHERE id = $1
-         RETURNING *",
+         RETURNING id",
     )
     .bind(from.id)
     .bind(version_no)
     .bind(user.user_id)
-    .bind(&description)
+    .bind(from.version_no)
     .fetch_one(&mut *tx)
     .await?;
     sqlx::query(
@@ -1069,11 +1036,12 @@ async fn restore_version(
          WHERE id = $1",
     )
     .bind(map_id)
-    .bind(&row.source_format)
-    .bind(&row.source_filename)
+    .bind(&from.source_format)
+    .bind(&from.source_filename)
     .execute(&mut *tx)
     .await?;
     tx.commit().await?;
+    let row = fetch(&state, map_id, new_id).await?;
     Ok((StatusCode::CREATED, Json(row)))
 }
 
@@ -1245,7 +1213,7 @@ async fn get_tile(
 }
 
 async fn fetch(state: &AppState, map_id: Uuid, version_id: Uuid) -> ApiResult<MapVersion> {
-    sqlx::query_as::<_, MapVersion>("SELECT * FROM map_versions WHERE id = $1 AND map_id = $2")
+    sqlx::query_as::<_, MapVersion>("SELECT * FROM map_version_rows WHERE id = $1 AND map_id = $2")
         .bind(version_id)
         .bind(map_id)
         .fetch_optional(&state.pool)

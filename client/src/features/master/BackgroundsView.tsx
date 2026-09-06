@@ -7,6 +7,10 @@ import {
   Box,
   Button,
   Chip,
+  Dialog,
+  DialogActions,
+  DialogContent,
+  DialogTitle,
   Stack,
   Table,
   TableBody,
@@ -14,11 +18,13 @@ import {
   TableHead,
   TableRow,
   TextField,
+  Tooltip,
   Typography,
 } from '@mui/material';
 import type { GridColDef } from '@mui/x-data-grid';
 import { UploadFile as UploadIcon } from '../../components/icons';
 import { useTranslation } from 'react-i18next';
+import { Link as RouterLink } from 'react-router-dom';
 import CrudTable from '../../components/CrudTable/CrudTable';
 import MasterDetailLayout from '../../components/CrudTable/MasterDetailLayout';
 import MasterDetailShell from '../../components/CrudTable/MasterDetailShell';
@@ -29,10 +35,13 @@ import { useCrudEditDialog } from '../../hooks/useCrudEditDialog';
 import { useCrudGridModels } from '../../hooks/useCrudGridModels';
 import { useDebouncedCallback } from '../../hooks/useDebouncedCallback';
 import { useMasterDetailSelection } from '../../hooks/useMasterDetailSelection';
-import { useWorldPacks } from '../solution/useWorldPacks';
 import { useMapVersions, type MapVersionsState } from './useMapVersions';
 import BackgroundImportWizard from './BackgroundImportWizard';
+import BackgroundAddDialog, { type StagedBackground } from './BackgroundAddDialog';
+import { originOf } from './mapVersionJobs';
 import { usePermission } from '../auth/usePermission';
+import { useAppDispatch } from '../../app/hooks';
+import { notificationEnqueued } from '../ui/uiSlice';
 import { apiClient, buildPageQuery } from '../../api/client';
 import type { Paged } from '../../api/types';
 import { type components } from '../../api/types';
@@ -42,30 +51,74 @@ import { useOrganizationFilter } from './useOrganizationFilter';
 
 type BackgroundMap = components['schemas']['Map'];
 type UpsertMap = components['schemas']['UpsertMap'];
+type MapVersion = components['schemas']['MapVersion'];
 type Solution = components['schemas']['Solution'];
 
 interface BackgroundFormValues {
   name: string;
+  /** 배경 자체의 설명 — 버전과 무관(ADR-065 Amendment 1 결정 8). */
   description: string;
-  cad_source_type: string;
-  cad_source_filename: string;
   organization_id: string;
 }
 
 const EMPTY_FORM: BackgroundFormValues = {
   name: '',
   description: '',
-  cad_source_type: '',
-  cad_source_filename: '',
   organization_id: '',
 };
 
 /**
- * 선택된 배경의 **발행 버전(MapVersion)** 계보 — 임포트가 만들어내는 축
- * (ADR-028). 아래 월드팩 계보와는 다른 층이다: 이건 배경 자체의 발행 단위
- * (원본 + 레이어 매핑 + CRS + 타일)이고, 월드팩은 합성 IR 산출물이다.
+ * 이 배경을 핀한 솔루션 — 「참조 솔루션」 표와 버전 행의 「참조 n」이 **같은 목록**을 읽는다
+ * (숫자 ≠ 목록 모순을 만들지 않는다). 서버 변경 없이 파생된다: `/solutions` 가 `map_id`
+ * exact 필터를 받고, 핀은 `map_version_id`(0045)다.
+ *
+ * 배경이 바뀌면 이전 결과를 **렌더 중에** 폐기한다 — effect 안에서 초기화하면 한 프레임
+ * 동안 이전 배경의 솔루션이 새 배경의 것인 척 서빙된다(`useMapVersions` 와 같은 규율).
  */
-function BackgroundMapVersions({ state }: { state: MapVersionsState }) {
+function useMapSolutions(mapId: string | null): { rows: Solution[] | null; error: string | null } {
+  const [fetched, setFetched] = useState<{ mapId: string; rows: Solution[]; error: string | null } | null>(null);
+  const [prevMapId, setPrevMapId] = useState(mapId);
+  if (mapId !== prevMapId) {
+    setPrevMapId(mapId);
+    if (fetched) setFetched(null);
+  }
+  useEffect(() => {
+    if (!mapId) return undefined;
+    let cancelled = false;
+    void apiClient
+      .get<Paged<Solution>>(
+        `/solutions${buildPageQuery({ page: 0, pageSize: 50, sort: 'updated_at:desc', filters: { map_id: mapId } })}`,
+      )
+      .then((paged) => {
+        if (!cancelled) setFetched({ mapId, rows: paged.items, error: null });
+      })
+      .catch((err: unknown) => {
+        if (!cancelled) setFetched({ mapId, rows: [], error: err instanceof Error ? err.message : String(err) });
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [mapId]);
+  const current = mapId && fetched?.mapId === mapId ? fetched : null;
+  return { rows: current && !current.error ? current.rows : null, error: current?.error ?? null };
+}
+
+/**
+ * 「버전」 표 — 버전 · 발행 시각 · 발행자 · 출처 · 참조 n(ADR-065 Amendment 1 결정 7 ·
+ * 시안 `MapMasterDetail` ④). 사람이 적는 설명 칸은 없다. 최신 행은 「현재」 칩, 옛 행은
+ * 「되돌리기」(확인만 · 결정 9) — 되돌리면 v{n+1} 이 서고 출처에 「v{n} 에서 복원」이 선다.
+ */
+function BackgroundMapVersions({
+  state,
+  solutions,
+  canWrite,
+  onRestore,
+}: {
+  state: MapVersionsState;
+  solutions: Solution[] | null;
+  canWrite: boolean;
+  onRestore: (version: MapVersion) => void;
+}) {
   const { t, i18n } = useTranslation('solution');
   const { versions, loading, error, truncated } = state;
 
@@ -90,95 +143,68 @@ function BackgroundMapVersions({ state }: { state: MapVersionsState }) {
       </Typography>
     );
   }
+  const newestId = versions[0]?.id;
+  const originText = (version: MapVersion) => {
+    const origin = originOf(version);
+    switch (origin.kind) {
+      case 'restored':
+        return t('backgrounds.versions.origin.restored', { from: origin.from });
+      case 'import':
+        return t('backgrounds.versions.origin.import', { format: origin.format });
+      case 'blank':
+        return t('backgrounds.versions.origin.blank');
+      default:
+        return t('backgrounds.versions.origin.editor');
+    }
+  };
 
   return (
     <>
-      <Table size="small">
+      <Table size="small" aria-label={t('backgrounds.versions.title')}>
         <TableHead>
           <TableRow>
-            <TableCell width={80}>{t('backgrounds.versions.version')}</TableCell>
-            <TableCell>{t('backgrounds.versions.hash')}</TableCell>
-            <TableCell width={160}>{t('backgrounds.versions.extent')}</TableCell>
-            <TableCell width={120}>{t('backgrounds.versions.tiles')}</TableCell>
-            <TableCell width={200}>{t('backgrounds.versions.publishedAt')}</TableCell>
+            <TableCell width={110}>{t('backgrounds.versions.version')}</TableCell>
+            <TableCell width={170}>{t('backgrounds.versions.publishedAt')}</TableCell>
+            <TableCell width={120}>{t('backgrounds.versions.publishedBy')}</TableCell>
+            <TableCell>{t('backgrounds.versions.origin.label')}</TableCell>
+            <TableCell width={70} align="right">
+              {t('backgrounds.versions.refs')}
+            </TableCell>
+            <TableCell width={110} />
           </TableRow>
         </TableHead>
         <TableBody>
-          {versions.map((version) => (
-            <TableRow key={version.id}>
-              <TableCell sx={{ fontFamily: 'monospace' }}>v{version.version_no}</TableCell>
-              <TableCell sx={{ fontFamily: 'monospace', fontSize: 13 }}>
-                {version.content_hash.slice(0, 16)}…
-              </TableCell>
-              <TableCell>
-                {(version.extent.max_x - version.extent.min_x).toFixed(1)} ×{' '}
-                {(version.extent.max_y - version.extent.min_y).toFixed(1)} m
-              </TableCell>
-              <TableCell>
-                {t('backgrounds.versions.tileSummary', {
-                  count: version.tile_count,
-                  maxZoom: version.tile_max_zoom,
-                })}
-              </TableCell>
-              <TableCell>{new Date(version.created_at).toLocaleString(i18n.language)}</TableCell>
-            </TableRow>
-          ))}
-        </TableBody>
-      </Table>
-      {truncated && (
-        <Typography variant="caption" color="text.secondary" sx={{ mt: 1, display: 'block' }}>
-          {t('backgrounds.lineage.truncated')}
-        </Typography>
-      )}
-    </>
-  );
-}
-
-/** 선택된 배경의 발행 버전(월드팩) 계보 — 읽기 전용 서브컴포넌트. */
-function BackgroundVersionLineage({ mapId }: { mapId: string }) {
-  const { t, i18n } = useTranslation('solution');
-  const { packs, loading, error, truncated } = useWorldPacks(mapId);
-
-  if (loading) {
-    return (
-      <Typography variant="body2" color="text.secondary">
-        {t('backgrounds.lineage.loading')}
-      </Typography>
-    );
-  }
-  if (error) {
-    return (
-      <Typography variant="body2" color="error">
-        {t('backgrounds.lineage.error')}
-      </Typography>
-    );
-  }
-  if (packs.length === 0) {
-    return (
-      <Typography variant="body2" color="text.disabled">
-        {t('backgrounds.lineage.empty')}
-      </Typography>
-    );
-  }
-
-  return (
-    <>
-      <Table size="small">
-        <TableHead>
-          <TableRow>
-            <TableCell>{t('backgrounds.lineage.hash')}</TableCell>
-            <TableCell width={200}>{t('backgrounds.lineage.publishedAt')}</TableCell>
-          </TableRow>
-        </TableHead>
-        <TableBody>
-          {packs.map((p) => (
-            <TableRow key={p.id}>
-              <TableCell sx={{ fontFamily: 'monospace', fontSize: 13 }}>
-                {p.world_pack_hash.slice(0, 16)}…
-              </TableCell>
-              <TableCell>{new Date(p.created_at).toLocaleString(i18n.language)}</TableCell>
-            </TableRow>
-          ))}
+          {versions.map((version) => {
+            const current = version.id === newestId;
+            const refs = solutions ? solutions.filter((s) => s.map_version_id === version.id).length : null;
+            return (
+              <TableRow key={version.id} selected={current}>
+                <TableCell sx={{ fontFamily: 'monospace' }}>
+                  <Stack direction="row" spacing={0.75} alignItems="center">
+                    <span>v{version.version_no}</span>
+                    {current && (
+                      <Chip size="small" color="primary" label={t('backgrounds.versions.current')} sx={{ height: 20, fontSize: 11 }} />
+                    )}
+                  </Stack>
+                </TableCell>
+                <TableCell>{new Date(version.created_at).toLocaleString(i18n.language)}</TableCell>
+                <TableCell>{version.created_by_name ?? '—'}</TableCell>
+                <TableCell>
+                  <Tooltip title={`${version.source_filename} · ${version.content_hash.slice(0, 8)}`}>
+                    <span>{originText(version)}</span>
+                  </Tooltip>
+                </TableCell>
+                <TableCell align="right">{refs == null ? '…' : refs}</TableCell>
+                <TableCell align="right">
+                  {canWrite && !current && (
+                    <Button size="small" onClick={() => onRestore(version)}>
+                      {t('backgrounds.versions.restore')}
+                    </Button>
+                  )}
+                </TableCell>
+              </TableRow>
+            );
+          })}
         </TableBody>
       </Table>
       {truncated && (
@@ -191,67 +217,21 @@ function BackgroundVersionLineage({ mapId }: { mapId: string }) {
 }
 
 /**
- * 이 배경을 핀한 솔루션 (ui_spec §3.1.1 배경 행, 시안 `MapMasterDetail`).
- *
- * 서버 변경 없이 파생된다 — `/solutions` 는 이미 `map_id` 를 exact 필터로 받고
- * (`entities/solutions.rs` `SPEC.filter_exact`), 핀 대상은 솔루션의
- * `world_pack_hash` 다. 그 해시가 이 배경의 **최신 월드팩** 해시와 다르면
- * "업데이트 가능"이다(ADR-020: 재핀은 수동, 자동 전파 없음).
- *
- * 계보를 아직 못 읽었으면 칩을 띄우지 않는다 — 로딩 중 빈 배열을 최신으로
- * 읽으면 **모든 솔루션이 한순간 "업데이트 가능"으로 보인다**(없는 작업을
- * 만들어내는 오보).
+ * 「참조 솔루션」 (디자인 A 답 — 넷 같은 이름 · 같은 표: 솔루션 · 상태 · 핀 버전). 배경만
+ * 핀이 최신보다 낮으면 핀 버전에 ↑(경고색)가 붙는다 — 재핀은 솔루션 상세에서 한다.
  */
-function BackgroundPinnedSolutions({ mapId }: { mapId: string }) {
+function BackgroundReferencingSolutions({
+  rows,
+  error,
+  versions,
+}: {
+  rows: Solution[] | null;
+  error: string | null;
+  versions: MapVersion[];
+}) {
   const { t } = useTranslation('solution');
-  // `useWorldPacks`/`useMapVersions` 와 같은 키 전환 규율 — 배경이 바뀌면
-  // 이전 결과를 **렌더 중에** 폐기한다. effect 안에서 초기화하면 한 프레임
-  // 동안 이전 배경의 솔루션이 새 배경의 것인 척 서빙된다.
-  const [fetched, setFetched] = useState<{
-    mapId: string;
-    rows: Solution[];
-    error: string | null;
-  } | null>(null);
-  const [prevMapId, setPrevMapId] = useState(mapId);
-  const { packs, loading: packsLoading } = useWorldPacks(mapId);
-
-  if (mapId !== prevMapId) {
-    setPrevMapId(mapId);
-    if (fetched) setFetched(null);
-  }
-
-  useEffect(() => {
-    let cancelled = false;
-    void apiClient
-      .get<Paged<Solution>>(
-        `/solutions${buildPageQuery({
-          page: 0,
-          pageSize: 50,
-          sort: 'updated_at:desc',
-          filters: { map_id: mapId },
-        })}`,
-      )
-      .then((paged) => {
-        if (!cancelled) setFetched({ mapId, rows: paged.items, error: null });
-      })
-      .catch((err: unknown) => {
-        if (!cancelled) {
-          setFetched({
-            mapId,
-            rows: [],
-            error: err instanceof Error ? err.message : String(err),
-          });
-        }
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [mapId]);
-
-  const current = fetched?.mapId === mapId ? fetched : null;
-  const rows = current?.error ? null : (current?.rows ?? null);
-  const error = current?.error ?? null;
-  const latestPackHash = packsLoading || packs.length === 0 ? null : packs[0].world_pack_hash;
+  const latest = versions[0] ?? null;
+  const numberOf = (id: string | null | undefined) => versions.find((v) => v.id === id)?.version_no ?? null;
 
   if (error) {
     return (
@@ -276,37 +256,62 @@ function BackgroundPinnedSolutions({ mapId }: { mapId: string }) {
   }
 
   return (
-    <Table size="small">
+    <Table size="small" aria-label={t('backgrounds.pinned.title')}>
       <TableHead>
         <TableRow>
           <TableCell>{t('backgrounds.pinned.solution')}</TableCell>
-          <TableCell width={140}>{t('backgrounds.pinned.pin')}</TableCell>
           <TableCell width={110}>{t('backgrounds.pinned.lifecycle')}</TableCell>
-          <TableCell width={110} />
+          <TableCell width={130} align="right">
+            {t('backgrounds.pinned.pin')}
+          </TableCell>
         </TableRow>
       </TableHead>
       <TableBody>
-        {rows.map((solution) => (
-          <TableRow key={solution.id}>
-            <TableCell sx={{ fontWeight: 600 }}>{solution.name}</TableCell>
-            <TableCell sx={{ fontFamily: 'monospace', fontSize: 12.5 }}>
-              {solution.world_pack_hash.slice(0, 8)}…
-            </TableCell>
-            <TableCell>
-              <Chip
-                size="small"
-                label={t(`solutions.lifecycle.${solution.lifecycle}`, solution.lifecycle)}
-                color={solution.lifecycle === 'live' ? 'success' : 'default'}
-                variant={solution.lifecycle === 'live' ? 'filled' : 'outlined'}
-              />
-            </TableCell>
-            <TableCell>
-              {latestPackHash && solution.world_pack_hash !== latestPackHash && (
-                <Chip size="small" color="warning" label={t('backgrounds.pinned.outdated')} />
-              )}
-            </TableCell>
-          </TableRow>
-        ))}
+        {rows.map((solution) => {
+          const pinned = numberOf(solution.map_version_id);
+          const outdated = pinned != null && latest != null && pinned < latest.version_no;
+          return (
+            <TableRow key={solution.id}>
+              <TableCell sx={{ fontWeight: 600 }}>
+                <Typography
+                  variant="body2"
+                  component={RouterLink}
+                  to={`/solutions/${solution.id}`}
+                  sx={{ color: 'primary.main', textDecoration: 'none', fontWeight: 600 }}
+                >
+                  {solution.name}
+                </Typography>
+              </TableCell>
+              <TableCell>
+                <Chip
+                  size="small"
+                  label={t(`solutions.lifecycle.${solution.lifecycle}`, solution.lifecycle)}
+                  color={solution.lifecycle === 'live' ? 'success' : 'default'}
+                  variant={solution.lifecycle === 'live' ? 'filled' : 'outlined'}
+                />
+              </TableCell>
+              <TableCell align="right" sx={{ fontFamily: 'monospace' }}>
+                {pinned == null ? (
+                  <Typography variant="caption" color="text.disabled">
+                    {t('backgrounds.pinned.unpinned')}
+                  </Typography>
+                ) : outdated ? (
+                  // ↑ = 최신보다 낮은 핀 — 글자로도 말한다(색만으로 뜻을 싣지 않는다).
+                  <Tooltip title={t('backgrounds.pinned.outdatedHint', { latest: latest?.version_no })}>
+                    <Box component="span" sx={{ color: 'warning.main', fontWeight: 700 }}>
+                      v{pinned} ↑
+                      <Box component="span" sx={{ position: 'absolute', width: 1, height: 1, overflow: 'hidden', clip: 'rect(0 0 0 0)' }}>
+                        {t('backgrounds.pinned.outdated')}
+                      </Box>
+                    </Box>
+                  </Tooltip>
+                ) : (
+                  `v${pinned}`
+                )}
+              </TableCell>
+            </TableRow>
+          );
+        })}
       </TableBody>
     </Table>
   );
@@ -314,21 +319,24 @@ function BackgroundPinnedSolutions({ mapId }: { mapId: string }) {
 
 /**
  * 배경(Map) 기준정보 뷰 — Pattern A 단일 마스터 + 버전 계보 (ui_spec §3.1.1,
- * domain_model §3.7 Map, TASK-137 후속 잔여).
+ * domain_model §3.7 Map, 디자인 2차 A · #191 판 `MapMasterDetail`).
  *
  * 배경은 전역 기준정보 마스터(원본 CAD/도면/BIM + 파생 타일 + 좌표계의 버전
- * 계열, ADR-020). 물리 현장 1개 = 배경 1개. 여러 솔루션이 버전@해시로 핀
- * 참조한다. 발행된 버전(월드팩)은 불변이라 하단 계보는 읽기 전용.
+ * 계열, ADR-020). 물리 현장 1개 = 배경 1개. 여러 솔루션이 발행 버전을 핀 참조한다
+ * (0045 `map_version_id`). 발행된 버전은 불변이라 버전 표는 읽기 전용이고, 옛 버전은
+ * **되돌리기**(재발행 · ADR-065 결정 5)로만 최신이 된다.
+ *
+ * 「+ 추가」가 임포트를 흡수했다(원본 = 파일 | 빈 배경 · `BackgroundAddDialog`). 기존 배경의
+ * 새 버전은 상세 머리 「새 버전 발행」이 위저드를 연다. 월드팩은 승격 산출물(ADR-067)이라
+ * 이 화면에 계보를 두지 않는다.
  *
  * 명명은 ADR-024: UI 라벨 = "배경", 코드·API = `Map`/`maps`. 전역 `Map` 을
  * 가리지 않도록 클라 타입 별칭만 `BackgroundMap` 을 쓴다.
- *
- * **스코프 = 얇은 카탈로그(Master 결정).** 등록정보 CRUD + 발행 버전/해시 계보만.
- * CAD/도면/BIM 임포트·타일 피라미드 미리보기·오버레이 편집기(OpenLayers, ADR-023)는
- * 명시 이연 — TASK-059(편집기), OQ-UI-001/002.
  */
 export default function BackgroundsView() {
   const { t, i18n } = useTranslation('solution');
+  const { t: tc } = useTranslation('common');
+  const dispatch = useAppDispatch();
   const canWrite = usePermission('solution:write');
   const crud = useCrudResource<BackgroundMap, UpsertMap>('maps');
   const grid = useCrudGridModels(crud);
@@ -336,25 +344,26 @@ export default function BackgroundsView() {
     selected: selectedBackground,
     selectedId,
     toggle: toggleSelected,
+    select: selectBackground,
   } = useMasterDetailSelection(crud.items);
 
-  const [wizardOpen, setWizardOpen] = useState(false);
-  // 위저드를 열 때마다 리마운트해 이전 진행 상태가 새 임포트에 남지 않게 한다.
-  const [wizardSeq, setWizardSeq] = useState(0);
+  const [addOpen, setAddOpen] = useState(false);
+  const [wizard, setWizard] = useState<{ seq: number; mapId: string | null; staged: StagedBackground | null } | null>(null);
+  const [restoreTarget, setRestoreTarget] = useState<MapVersion | null>(null);
+  const [restoring, setRestoring] = useState(false);
 
-  // 발행 버전 계보는 **뷰에서 한 번만** 읽는다 — 계보 표와 상세 속성(좌표계·
-  // 원점·축척)이 같은 데이터를 쓰므로 각자 부르면 선택할 때마다 요청이 두 번
-  // 나가고 둘이 서로 다른 순간의 계보를 보여줄 수 있다.
+  // 발행 버전 계보와 참조 솔루션은 **뷰에서 한 번만** 읽는다 — 버전 표 · 상세 속성 ·
+  // 참조 표 · 「참조 n」이 같은 순간의 데이터를 본다.
   const mapVersions = useMapVersions(selectedId ? String(selectedId) : null);
   const latestVersion = mapVersions.versions[0] ?? null;
+  // 되돌리기 뒤에도 참조 표는 그대로다 — 핀은 움직이지 않는다(ADR-065 결정 5).
+  const mapSolutions = useMapSolutions(selectedId ? String(selectedId) : null);
 
   const formSchema = useMemo(
     () =>
       z.object({
         name: z.string().trim().min(1, t('backgrounds.validation.required')),
         description: z.string(),
-        cad_source_type: z.string(),
-        cad_source_filename: z.string(),
         organization_id: z.string(),
       }),
     [t],
@@ -365,15 +374,15 @@ export default function BackgroundsView() {
     defaultValues: EMPTY_FORM,
   });
 
-  // created_by 는 #101(B2)부터 서버가 토큰에서 유래·불변 관리한다 — 클라가
-  // 원본을 되돌려 보내던 보존 우회(#096 originalCreatedBy)는 불필요해져 제거.
+  // 편집은 이름 · 배경 설명 · 조직뿐이다 — 소스 종류 · 파일명은 발행이 채우는 카탈로그
+  // 값이라(서버 `run_publish`) 폼이 손대지 않고 저장 시 그대로 되돌려 보낸다.
+  const [editingRow, setEditingRow] = useState<BackgroundMap | null>(null);
   const resetForm = useCallback(
     (data: BackgroundMap | null) => {
+      setEditingRow(data);
       form.reset({
         name: data?.name ?? '',
         description: data?.description ?? '',
-        cad_source_type: data?.cad_source_type ?? '',
-        cad_source_filename: data?.cad_source_filename ?? '',
         organization_id: data?.organization_id ?? '',
       });
     },
@@ -407,10 +416,8 @@ export default function BackgroundsView() {
               <Typography noWrap sx={{ fontSize: 13.5, fontWeight: 600, lineHeight: 1.3 }}>
                 {String(params.row.name)}
               </Typography>
-              {/* 서브라인은 셀의 **접근성 이름에서 제외**한다. 넣으면 이 셀의
-                  이름이 "1층 피킹장 DXF · site-plan.dxf" 한 덩어리가 되어,
-                  스크린리더가 그렇게 읽고 이름으로 행을 찾는 코드(E2E 포함)가
-                  전부 어긋난다. 보조 정보는 눈으로만 읽는다. */}
+              {/* 서브라인은 셀의 **접근성 이름에서 제외**한다 — 이름으로 행을 찾는
+                  코드(E2E 포함)와 낭독기가 「이름」 하나로 셀을 부르게. */}
               <Typography aria-hidden noWrap sx={{ fontSize: 11.5, color: 'text.disabled' }}>
                 {sub || '—'}
               </Typography>
@@ -418,31 +425,50 @@ export default function BackgroundsView() {
           );
         },
       },
-      // 시안 좌측 3열은 "최신 버전"이지만 그건 **발행 버전**(`MapVersion.
-      // version_no`)이고, 목록 행이 들고 있는 `Map.version` 은 낙관적 잠금
-      // 카운터다(서버 `entities/maps.rs` — 편집할 때마다 +1). 그걸 "v2" 로
-      // 띄우면 발행 계보가 v1 뿐인 배경이 v2 인 것처럼 읽힌다. 계약이 행마다
-      // 최신 발행 번호를 주지 않으므로 목록에서는 빼고 상세에서만 밝힌다.
       {
-        field: 'created_at',
-        headerName: t('backgrounds.columns.createdAt'),
-        width: 110,
-        valueFormatter: (value: string) => new Date(value).toLocaleDateString(i18n.language),
+        field: 'organization_id',
+        headerName: t('organizations.field.label'),
+        width: 120,
+        sortable: false,
+        valueFormatter: (value: string | null) => orgLabel(value),
       },
     ],
-    [t, i18n.language],
+    [t, orgLabel],
   );
 
   const onSubmit = form.handleSubmit(async (values) => {
     const body: UpsertMap = {
       name: values.name,
       description: values.description.trim() || null,
-      cad_source_type: values.cad_source_type.trim() || null,
-      cad_source_filename: values.cad_source_filename.trim() || null,
+      cad_source_type: editingRow?.cad_source_type ?? null,
+      cad_source_filename: editingRow?.cad_source_filename ?? null,
       organization_id: values.organization_id || null,
     };
     await edit.submit(body);
   });
+
+  const openWizard = (mapId: string | null, staged: StagedBackground | null) =>
+    setWizard((prev) => ({ seq: (prev?.seq ?? 0) + 1, mapId, staged }));
+
+  const restore = async () => {
+    if (!restoreTarget || !selectedBackground) return;
+    setRestoring(true);
+    try {
+      const row = await apiClient.post<MapVersion>(
+        `/maps/${selectedBackground.id}/versions/${restoreTarget.id}/restore`,
+        {},
+      );
+      dispatch(notificationEnqueued(t('backgrounds.versions.restored', { from: restoreTarget.version_no, to: row.version_no }), 'success'));
+      setRestoreTarget(null);
+      mapVersions.refresh();
+      crud.refresh();
+    } catch (error) {
+      const detail = error instanceof Error ? error.message : String(error);
+      dispatch(notificationEnqueued(tc('crud.failed', { detail }), 'error'));
+    } finally {
+      setRestoring(false);
+    }
+  };
 
   return (
     <Box
@@ -455,24 +481,41 @@ export default function BackgroundsView() {
         gap: 1.5,
       }}
     >
-      {/* 임포트가 무엇을 받는지에 대한 안내라 **선택 전에** 보여야 한다 —
-          상세 패널로 옮겼더니 배경을 하나 고르기 전에는 보이지 않았고, 정작
-          임포트하려는 사람은 아직 아무것도 고르지 않은 상태다. */}
+      {/* 임포트가 무엇을 받는지에 대한 안내라 **선택 전에** 보여야 한다. */}
       <Alert severity="info" icon={false} sx={{ py: 0.25, flex: 'none' }}>
         <Typography variant="caption">{t('backgrounds.deferredNotice')}</Typography>
       </Alert>
 
-      {wizardOpen && (
+      {addOpen && (
+        <BackgroundAddDialog
+          open
+          onClose={() => setAddOpen(false)}
+          onStaged={(staged) => {
+            setAddOpen(false);
+            crud.refresh();
+            openWizard(staged.map.id, staged);
+          }}
+          onBlankCreated={() => {
+            setAddOpen(false);
+            crud.refresh();
+          }}
+        />
+      )}
+
+      {wizard && (
         <BackgroundImportWizard
           // 열 때마다 새로 시작한다 — 리셋 effect 대신 리마운트(J4 선례).
-          key={`import-${wizardSeq}`}
+          key={`import-${wizard.seq}`}
           open
           maps={crud.items}
-          initialMapId={selectedId ? String(selectedId) : null}
-          onClose={() => setWizardOpen(false)}
+          initialMapId={wizard.mapId}
+          initialStaged={wizard.staged ? { mapId: wizard.staged.map.id, file: wizard.staged.file, analysis: wizard.staged.analysis } : null}
+          onClose={() => setWizard(null)}
           onBrowseList={() => {
-            setWizardOpen(false);
+            const mapId = wizard.mapId;
+            setWizard(null);
             crud.refresh();
+            if (mapId) selectBackground(mapId);
           }}
           onPublished={() => {
             // 카탈로그 행(소스 종류·파일명·version)이 발행으로 갱신된다.
@@ -500,10 +543,7 @@ export default function BackgroundsView() {
             onRowClick={toggleSelected}
             selectedRowId={selectedId}
             toolbarSlot={
-              // 다른 여덟 뷰와 같이 **감싸지 않고** 그대로 넘긴다. `<Stack>` 으로
-              // 한 겹 싸면 `fillHeight` 의 `> .MuiTextField-root:first-of-type`
-              // 규칙이 Stack 에 막혀 검색 필드가 남는 폭을 못 먹고, 452 px 패널
-              // 안에서 임포트 버튼이 글자 단위로 세로로 쪼개졌다(#113 육안).
+              // 다른 여덟 뷰와 같이 **감싸지 않고** 그대로 넘긴다(#113 — `fillHeight` 규칙).
               <>
                 <TextField
                   size="small"
@@ -515,22 +555,9 @@ export default function BackgroundsView() {
                   value={orgFilter.value}
                   onChange={orgFilter.onChange}
                 />
-                {canWrite && (
-                  <Button
-                    size="small"
-                    variant="outlined"
-                    startIcon={<UploadIcon />}
-                    onClick={() => {
-                      setWizardSeq((seq) => seq + 1);
-                      setWizardOpen(true);
-                    }}
-                  >
-                    {t('backgrounds.import.action')}
-                  </Button>
-                )}
               </>
             }
-            onAdd={canWrite ? edit.openCreate : undefined}
+            onAdd={canWrite ? () => setAddOpen(true) : undefined}
             onEdit={canWrite ? (id) => void edit.openEdit(id) : undefined}
             onDelete={canWrite ? (id) => void edit.openDelete(id) : undefined}
           />
@@ -539,8 +566,8 @@ export default function BackgroundsView() {
           selectedBackground ? (
             <MasterDetailShell
               title={selectedBackground.name}
-              // 제목 옆 배지는 **발행 버전**이다 — 계보에서 직접 온 값이라
-              // 아래 버전 표와 절대 어긋나지 않는다. 미발행이면 그렇게 말한다.
+              // 제목 옆 배지는 **발행 버전**이다 — 계보에서 직접 온 값이라 아래 버전 표와
+              // 절대 어긋나지 않는다. 미발행이면 그렇게 말한다.
               titleAdornment={
                 <Chip
                   size="small"
@@ -548,12 +575,25 @@ export default function BackgroundsView() {
                   variant={latestVersion ? 'filled' : 'outlined'}
                   label={
                     latestVersion
-                      ? `v${latestVersion.version_no}`
+                      ? t('backgrounds.detail.currentVersion', { version: latestVersion.version_no })
                       : t('backgrounds.detail.notPublished')
                   }
                 />
               }
               subtitle={selectedBackground.description ?? undefined}
+              actions={
+                canWrite ? (
+                  // 기존 배경의 새 버전 = 파일 임포트(위저드). 편집기 발행은 TASK-175 S1.
+                  <Button
+                    size="small"
+                    variant="outlined"
+                    startIcon={<UploadIcon />}
+                    onClick={() => openWizard(selectedBackground.id, null)}
+                  >
+                    {t('backgrounds.detail.newVersion')}
+                  </Button>
+                ) : undefined
+              }
               onEdit={canWrite ? () => void edit.openEdit(selectedBackground.id) : undefined}
               attributes={[
                 {
@@ -568,9 +608,7 @@ export default function BackgroundsView() {
                   label: t('backgrounds.detail.sourceType'),
                   value: latestVersion?.source_format ?? selectedBackground.cad_source_type,
                 },
-                // 좌표계·원점·축척은 배경이 아니라 **발행 버전**이 소유한다
-                // (ADR-028: CRS 는 배경 버전에 고정). 미발행이면 값이 없는 게
-                // 정상이라 빈칸 대신 "미발행"으로 이유를 밝힌다.
+                // 좌표계·원점·축척은 배경이 아니라 **발행 버전**이 소유한다(ADR-028).
                 {
                   label: t('backgrounds.detail.crs'),
                   value: latestVersion
@@ -590,40 +628,43 @@ export default function BackgroundsView() {
                     : t('backgrounds.detail.notPublished'),
                 },
                 {
+                  label: t('backgrounds.detail.extent'),
+                  value: latestVersion
+                    ? t('backgrounds.import.crs.extentValue', {
+                        width: (latestVersion.extent.max_x - latestVersion.extent.min_x).toFixed(1),
+                        height: (latestVersion.extent.max_y - latestVersion.extent.min_y).toFixed(1),
+                      })
+                    : t('backgrounds.detail.notPublished'),
+                },
+                {
                   label: t('backgrounds.detail.createdAt'),
                   value: new Date(selectedBackground.created_at).toLocaleDateString(i18n.language),
                 },
-                // 시안에 있으나 계약에 없는 자리 (#113, 이월 A8). 미리보기
-                // 캔버스·버전 비교는 필드가 아니라 화면 기능이라 이 격자가
-                // 아니라 기존 사유 문구 관용구가 맡는다.
+                // 시안에 있으나 계약에 없는 자리 (#113, 이월 A8).
                 { label: t('backgrounds.detail.floor'), value: null, pending: true },
               ]}
             >
               <Stack spacing={3}>
                 <Box>
                   <Typography variant="subtitle2" sx={{ mb: 1 }}>
-                    {t('backgrounds.versions.title')}
-                  </Typography>
-                  <BackgroundMapVersions state={mapVersions} />
-                </Box>
-
-                <Box>
-                  <Typography variant="subtitle2" sx={{ mb: 1 }}>
                     {t('backgrounds.pinned.title')}
                   </Typography>
-                  <BackgroundPinnedSolutions
-                    key={selectedBackground.id}
-                    mapId={selectedBackground.id}
+                  <BackgroundReferencingSolutions
+                    rows={mapSolutions.rows}
+                    error={mapSolutions.error}
+                    versions={mapVersions.versions}
                   />
                 </Box>
 
                 <Box>
                   <Typography variant="subtitle2" sx={{ mb: 1 }}>
-                    {t('backgrounds.lineage.title')}
+                    {t('backgrounds.versions.title')}
                   </Typography>
-                  <BackgroundVersionLineage
-                    key={selectedBackground.id}
-                    mapId={selectedBackground.id}
+                  <BackgroundMapVersions
+                    state={mapVersions}
+                    solutions={mapSolutions.rows}
+                    canWrite={canWrite}
+                    onRestore={setRestoreTarget}
                   />
                 </Box>
               </Stack>
@@ -656,7 +697,14 @@ export default function BackgroundsView() {
           name="description"
           control={form.control}
           render={({ field }) => (
-            <TextField {...field} label={t('backgrounds.form.description')} multiline minRows={2} />
+            <TextField
+              {...field}
+              label={t('backgrounds.form.description')}
+              placeholder={t('backgrounds.form.descriptionPlaceholder')}
+              helperText={t('backgrounds.form.descriptionHelp')}
+              multiline
+              minRows={2}
+            />
           )}
         />
         <Controller
@@ -670,35 +718,33 @@ export default function BackgroundsView() {
             />
           )}
         />
-        <Box sx={{ display: 'flex', gap: 1.5 }}>
-          <Controller
-            name="cad_source_type"
-            control={form.control}
-            render={({ field }) => (
-              <TextField
-                {...field}
-                label={t('backgrounds.form.sourceType')}
-                helperText={t('backgrounds.form.sourceTypeHelper')}
-                fullWidth
-              />
-            )}
-          />
-          <Controller
-            name="cad_source_filename"
-            control={form.control}
-            render={({ field }) => (
-              <TextField
-                {...field}
-                label={t('backgrounds.form.sourceFile')}
-                fullWidth
-                slotProps={{ input: { sx: { fontFamily: 'monospace' } } }}
-              />
-            )}
-          />
-        </Box>
       </CrudEditFormDialog>
 
       <CrudConfirmDeleteDialog edit={edit} />
+
+      {/* 되돌리기 = 확인만(ADR-065 Amendment 1 결정 9) — 입력 칸 없이 한 줄. */}
+      <Dialog open={!!restoreTarget} onClose={restoring ? undefined : () => setRestoreTarget(null)} maxWidth="xs" fullWidth>
+        <DialogTitle>{t('backgrounds.versions.restoreTitle', { version: restoreTarget?.version_no })}</DialogTitle>
+        <DialogContent>
+          <Typography variant="body2" color="text.secondary" sx={{ mb: 1 }}>
+            {t('backgrounds.versions.restoreSub')}
+          </Typography>
+          <Typography variant="body2">
+            {t('backgrounds.versions.restoreConfirm', {
+              next: (latestVersion?.version_no ?? 0) + 1,
+              from: restoreTarget?.version_no,
+            })}
+          </Typography>
+        </DialogContent>
+        <DialogActions>
+          <Button onClick={() => setRestoreTarget(null)} disabled={restoring}>
+            {tc('action.cancel')}
+          </Button>
+          <Button variant="contained" onClick={() => void restore()} disabled={restoring}>
+            {t('backgrounds.versions.restore')}
+          </Button>
+        </DialogActions>
+      </Dialog>
     </Box>
   );
 }
