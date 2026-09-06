@@ -187,6 +187,9 @@
 - **셀 접근명은 첫 줄만 (#190)** — 셀 안에 보조 줄(설치 SW 버전)을 넣으면 gridcell 접근명이 두 줄을 합쳐 `rowByName(exact)` 가 깨진다. 보조 줄은 `aria-hidden` 으로 접근명에서 뺀다(뜻은 글자가 그대로 진다).
 - **MUI `Switch` 의 역할은 `switch` 다** — `getByRole('checkbox')` 로 잡히지 않는다.
 - **`solution-serve-test` 는 `test-support,insecure-plaintext` 두 피처를 함께 빌드해야 로컬에서 뜬다** — `test-support` 만 주면 TLS 전용 바이너리가 나와 `PROBE_TLS_CERT` 를 요구하며 죽는다(#190 · [[fleet-serve-feature-binary-overwrite]] 와 같은 부류).
+- **목록 필터를 안 거는 테스트는 DB 가 한 페이지(20행)를 넘는 날 터진다 (#191)** — `sw_instances` 테스트가 `?organization_id=` (계약은 `filter[organization_id]`) 로 불러 **무필터 첫 페이지**를 보고 있었고, 누적 테스트 행이 20을 넘자 대상 행이 2페이지로 밀려 실패했다. 통합 테스트는 세션마다 행을 남기므로 **필터 · 정렬 · 페이지 크기를 계약대로 명시**해야 오늘 통과가 내일 통과다.
+- **로케일 JSON 은 재직렬화하지 말 것 (#191)** — `json.dumps(indent=2)` 는 원본의 한 줄 객체(`"add": { ... }`)를 펼쳐 무관한 40여 줄이 diff 에 오른다. 키 추가는 **앵커 줄 뒤 텍스트 삽입**으로 하고 파싱 검증만 `json.loads` 로 한다(작은따옴표 prettier churn 과 같은 부류 · [[no-prettier-eslint-is-the-gate]]).
+- **같은 낱말의 내비 항목 둘(기준정보 「로봇」 · 시뮬레이션 「로봇」)은 `getByRole('link', { name })` 을 strict 위반으로 만든다** — 절(`.MuiList-root` + 헤더 필터)로 좁혀 고른다(#191 app-shell 스펙).
 
 ## 외부 참고 자료
 
