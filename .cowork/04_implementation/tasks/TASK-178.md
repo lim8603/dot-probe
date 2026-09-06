@@ -6,7 +6,7 @@
 | 담당 | Forge + Lux |
 | Milestone | MS-007 (Solution Client) · MS-005 (Fleet) |
 | Intent | INT-004 · INT-005 |
-| 선행 | 시안 = `design/SolutionListView.dc.html` · `SolutionDetailFrame.dc.html`(embedded) · `LayoutEditor.dc.html` · `icon-map.md` §4 (C 회신 #189) · ADR-066(셀 배열 → 포트 자동 생성) · TASK-174 ①~⑤ Done |
+| 선행 | ADR-067(월드팩 = 승격 산출물 · #189) · 시안 = `design/SolutionListView.dc.html` · `SolutionDetailFrame.dc.html`(embedded) · `LayoutEditor.dc.html` · `icon-map.md` §4 (C 회신 #189) · ADR-066(셀 배열 → 포트 자동 생성) · TASK-174 ①~⑤ Done |
 | 흡수 | TASK-174 ⓕ(설비 카드 오버라이드 축소) · 이월 「레이아웃 편집기 개편 특별세션」(Master #179) · TASK-060 잔여 중 솔루션 상세 쪽 |
 | 유래 | `design/design-context.md` §🎨 2차 마스터 수정 C + §✅ 시안 반영 (2026-09-06) + §📥 수신 #189 + 🧭 마스터 요청(흰 바탕) |
 
@@ -25,12 +25,13 @@
 | 배치 시 포트 자동 생성 | 설비 타입 `ports: CellArray` 는 있음(0047) · 오버레이 배치에서 포트를 만들지 않음 | 배치 생성 시 셀마다 `Port{id = <설비 배치 id>-<cell.id>, label = cell.label, direction 기본}` 생성(ADR-066) · 타입 교체 시 규칙 = 설계 메모 |
 | 포트 별칭 | probe-world `Port.label: Option<String>` 있음 | 편집기 포트 표 별칭 열이 읽고 편집 |
 | 이동 잠금 | 없음(라이프사이클 잠금만) | 편집기 로컬 상태 · 열 때 잠김 · 저장 없음 |
+| 월드팩 | 생성 계약 필수 입력(`world_pack_hash`) · UI 생산자 없음(API/시드만) · 게이트 (a) = 팩∈배경 | **ADR-067**: 승격 산출물 — 생성은 배경 + 버전 · promote 가 자동 생성 · 게이트 (a) = 조립 dry-run · 화면/시안에서 칸 제거 |
 
 ## 슬라이스
 
 | # | 내용 | 상태 |
 |---|---|---|
-| S0 | 서버 — 연동 참조표 엔드포인트(형식 셋 · 라이브만) · 배치 시 포트 자동 생성(cell.label 복사) · openapi | Planned |
+| S0 | 서버 — 연동 참조표 엔드포인트(형식 셋 · 라이브만) · 배치 시 포트 자동 생성(cell.label 복사) · **ADR-067 월드팩 = 승격 산출물**(생성/재핀 계약에서 `world_pack_hash` 제거 · 컬럼 NULL 허용 · promote 가 IR 조립 → 월드팩 생성 · 게이트 (a) 교체 · `POST …/world-packs` test-support 전용 · e2e 시드 정리) · openapi | Planned |
 | S1 | 솔루션 1페이지 — 목록 452 + 임베드 상세 · 탭 5(게이트 탭 = `GatePanel`) · 내보내기 다이얼로그 · 흰 바탕 · 라우트 정합 | Planned |
 | S2 | 편집기 — 배치 탭 첫 · 이동 잠금 · 오버레이 머리 축소 · 규약 콤보 · 오버라이드 전 단계 표(TASK-174 ⓕ 흡수) · 포트 표 별칭 열 · e2e | Planned |
 
