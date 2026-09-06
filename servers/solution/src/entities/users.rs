@@ -22,8 +22,9 @@ use uuid::Uuid;
 use super::audit;
 use crate::app::AppState;
 use crate::auth::{
-    AuthUser, ClientIp, MIN_ADMINISTRATOR, hash_password, require_user_admin, reserved_username,
-    role_at_least, roles_at_least, valid_role, validate_password, validate_username,
+    AuthUser, ClientIp, MIN_ADMINISTRATOR, hash_password, require_role_within_reach,
+    require_user_admin, reserved_username, role_at_least, roles_at_least, valid_role,
+    validate_password, validate_username,
 };
 use crate::error::{ApiError, ApiResult};
 use crate::page::{
@@ -332,6 +333,7 @@ async fn create(
     if !valid_role(&body.role) {
         return Err(ApiError::Validation(format!("unknown role: {}", body.role)));
     }
+    require_role_within_reach(&user, &body.role, "assigning")?;
     validate_username(&body.username)?;
     validate_password(&body.password)?;
     let password_hash = hash_password(&body.password)?;
@@ -402,6 +404,7 @@ async fn update(
     if !valid_role(&body.role) {
         return Err(ApiError::Validation(format!("unknown role: {}", body.role)));
     }
+    require_role_within_reach(&user, &body.role, "assigning")?;
     // Renaming TO a reserved name is rejected, but a row that already holds
     // one (the bootstrap `admin`) may keep it — otherwise rotating that
     // account's password would be impossible. The exemption is exact-match
@@ -444,6 +447,12 @@ async fn update(
             .bind(id)
             .fetch_optional(&mut *tx)
             .await?;
+    // The account's *current* rung must also be within reach — otherwise an
+    // Administrator could demote a Developer to Operator and the assignment
+    // rule above would be hollow.
+    if let Some(previous) = previous_role.as_deref() {
+        require_role_within_reach(&user, previous, "editing an account holding")?;
+    }
     let row = sqlx::query_as::<_, User>(
         "UPDATE users SET
             username = $2,

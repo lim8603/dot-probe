@@ -353,6 +353,7 @@
       "createTitle": "添加用户",
       "editTitle": "编辑用户",
       "username": "用户名",
+      "roleReachHelp": "只能授予不高于自己的角色（开发者仅限开发者授予）",
       "usernameHelp": "用于登录的唯一名称",
       "role": "角色",
       "password": "密码",

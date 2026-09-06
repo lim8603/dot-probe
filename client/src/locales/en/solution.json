@@ -353,6 +353,7 @@
       "createTitle": "Add user",
       "editTitle": "Edit user",
       "username": "Username",
+      "roleReachHelp": "Only roles at or below your own can be assigned (Developer by Developers only)",
       "usernameHelp": "Unique name used for login",
       "role": "Role",
       "password": "Password",

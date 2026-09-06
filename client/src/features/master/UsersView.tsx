@@ -18,7 +18,7 @@ import { useDebouncedCallback } from '../../hooks/useDebouncedCallback';
 import { useMasterDetailSelection } from '../../hooks/useMasterDetailSelection';
 import { usePermission } from '../auth/usePermission';
 import { hasPermission, type Permission } from '../auth/rbac';
-import { normalizeRole } from '../auth/authTypes';
+import { ROLE_LADDER, normalizeRole } from '../auth/authTypes';
 import { useAppSelector } from '../../app/hooks';
 import { type components } from '../../api/types';
 import { OrganizationFilter, OrganizationSelect } from './OrganizationField';
@@ -126,6 +126,20 @@ export default function UsersView() {
   const { t, i18n } = useTranslation('solution');
   const canManage = usePermission('users:manage');
   const selfId = useAppSelector((s) => s.auth.user?.id);
+  const selfRole = useAppSelector((s) => s.auth.user?.role);
+  /**
+   * 서버 규칙(Master #189): 역할은 **자기 등급 이하**만 부여할 수 있고, 자기보다
+   * 높은 역할을 가진 계정은 편집할 수 없다(개발자 등급은 개발자만). 사다리는
+   * 앞이 높으므로 인덱스가 자기 것 이상이면 손이 닿는다.
+   */
+  const withinReach = useCallback(
+    (role: string) => {
+      if (!selfRole) return false;
+      const index = ROLE_LADDER.indexOf(normalizeRole(role));
+      return index >= ROLE_LADDER.indexOf(selfRole);
+    },
+    [selfRole],
+  );
   const crud = useCrudResource<User, CreateUser | UpdateUser>('users', {
     filters: { state: 'Active' },
   });
@@ -349,7 +363,7 @@ export default function UsersView() {
             onAdd={canManage ? edit.openCreate : undefined}
             onEdit={canManage ? (id) => void edit.openEdit(id) : undefined}
             onDelete={canManage ? (id) => void edit.openDelete(id) : undefined}
-            editableRow={(row) => row.state !== 'Deleted'}
+            editableRow={(row) => row.state !== 'Deleted' && withinReach(row.role)}
             deletableRow={(row) => row.id !== selfId && row.state !== 'Deleted'}
           />
         }
@@ -367,7 +381,7 @@ export default function UsersView() {
               }
               subtitle={t(`users.roles.${selected.role}`, { defaultValue: selected.role })}
               onEdit={
-                canManage && selected.state !== 'Deleted'
+                canManage && selected.state !== 'Deleted' && withinReach(selected.role)
                   ? () => void edit.openEdit(selected.id)
                   : undefined
               }
@@ -455,9 +469,15 @@ export default function UsersView() {
           name="role"
           control={form.control}
           render={({ field }) => (
-            <TextField {...field} select label={t('users.form.role')} required>
+            <TextField
+              {...field}
+              select
+              label={t('users.form.role')}
+              required
+              helperText={t('users.form.roleReachHelp')}
+            >
               {ROLES.map((role) => (
-                <MenuItem key={role} value={role}>
+                <MenuItem key={role} value={role} disabled={!withinReach(role)}>
                   {t(`users.roles.${role}`)}
                 </MenuItem>
               ))}

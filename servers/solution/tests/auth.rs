@@ -198,14 +198,14 @@ async fn duplicate_username_and_bad_role() {
     };
     let admin = common::auth_token().await;
     let username = common::name("dup");
-    let id = create_user(&app, &username, "pw123456", "Developer").await;
+    let id = create_user(&app, &username, "pw123456", "Manager").await;
 
     // Same username -> unique violation -> 409.
     let (status, _) = send(
         &app,
         "POST",
         "/api/v1/users",
-        Some(json!({ "username": username, "password": "pw123456", "role": "Developer" })),
+        Some(json!({ "username": username, "password": "pw123456", "role": "Manager" })),
         Some(&admin),
     )
     .await;
@@ -475,6 +475,67 @@ async fn first_boot_seeds_both_bootstrap_seats() {
         ],
         "first boot must seed the administrator and developer seats together"
     );
+}
+
+/// Master #189: a role is handed out only by someone at or above it, and an
+/// account is edited only by someone at or above its rung — so the Developer
+/// seat is minted and edited by Developers alone. An Administrator gets 403 on
+/// both sides; a Developer reaches every rung.
+#[tokio::test]
+async fn role_assignment_stays_within_actor_reach() {
+    let Some(app) = router().await else {
+        eprintln!("skipping: TEST_DATABASE_URL not set");
+        return;
+    };
+    let admin = common::auth_token().await;
+    let developer = common::developer_token().await;
+    let username = common::name("reach");
+    let mint = json!({ "username": username, "password": "pw123456", "role": "Developer" });
+
+    let (status, body) = send(
+        &app,
+        "POST",
+        "/api/v1/users",
+        Some(mint.clone()),
+        Some(&admin),
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::FORBIDDEN,
+        "admin minting a developer: {body}"
+    );
+    let (status, body) = send(&app, "POST", "/api/v1/users", Some(mint), Some(&developer)).await;
+    assert_eq!(
+        status,
+        StatusCode::CREATED,
+        "developer minting a developer: {body}"
+    );
+    let id = body["id"].as_str().expect("id").to_owned();
+    let uri = format!("/api/v1/users/{id}");
+
+    // Editing an account above one's own rung is refused even when the new
+    // role would be within reach — that is the demotion hole.
+    let demote = json!({ "username": username, "role": "Operator" });
+    let (status, body) = send(&app, "PUT", &uri, Some(demote.clone()), Some(&admin)).await;
+    assert_eq!(
+        status,
+        StatusCode::FORBIDDEN,
+        "admin demoting a developer: {body}"
+    );
+    let (status, body) = send(&app, "PUT", &uri, Some(demote), Some(&developer)).await;
+    assert_eq!(
+        status,
+        StatusCode::OK,
+        "developer demoting a developer: {body}"
+    );
+
+    // Now an Operator: back within the administrator's reach.
+    let promote = json!({ "username": username, "role": "Manager" });
+    let (status, body) = send(&app, "PUT", &uri, Some(promote), Some(&admin)).await;
+    assert_eq!(status, StatusCode::OK, "admin editing an operator: {body}");
+
+    send(&app, "DELETE", &uri, None, Some(&admin)).await;
 }
 
 /// Usernames colliding with the bootstrap admin or a role name are rejected

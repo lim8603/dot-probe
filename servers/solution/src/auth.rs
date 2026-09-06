@@ -389,6 +389,22 @@ pub(crate) fn require_user_admin(user: &AuthUser) -> ApiResult<()> {
     )
 }
 
+/// Authorize handing out `role`, or touching an account that holds it: the
+/// target rung must sit at or below the actor's own (Master #189 — 자기 등급
+/// 이하만 부여 · 개발자 등급은 개발자만). An Administrator can neither mint a
+/// Developer nor edit one; a Developer reaches every rung. `what` names the
+/// attempt ("assigning" / "editing an account holding") so the 403 says which
+/// side of the rule was hit.
+pub(crate) fn require_role_within_reach(user: &AuthUser, role: &str, what: &str) -> ApiResult<()> {
+    if role_at_least(&user.role, role) {
+        Ok(())
+    } else {
+        Err(ApiError::Forbidden(format!(
+            "{what} the {role} role requires that role or above"
+        )))
+    }
+}
+
 /// Authorize a promotion or manual gate record: switching which solution is live
 /// takes [`MIN_ADMINISTRATOR`] (#092 Master decision).
 ///
