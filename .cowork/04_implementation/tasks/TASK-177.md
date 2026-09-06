@@ -20,7 +20,7 @@
 
 | 도메인 | 지금 | 이 TASK 에서 |
 |---|---|---|
-| 배경 | `map_versions` 불변 · `description` · `POST …/versions/{v}/restore`(설명 필수 · 자산 폴더 공유) · 참조 = 솔루션 핀 | 버전 표에 **참조 n** 노출(핀 카운트) · 화면 |
+| 배경 | `map_versions` 불변 · ~~`description`~~ **#191 = `restored_from` · `created_by_name`(0052)** · `POST …/versions/{v}/restore`(**무본문** · 자산 폴더 공유) · 참조 = 솔루션 핀 · **화면 = #191 Done**(버전 · 발행 시각 · 발행자 · 출처 · 참조 n · 현재 칩 · 되돌리기 확인만 — 넷의 레퍼런스) | 버전 표에 **참조 n** 노출(핀 카운트) · 화면 |
 | 규약 | 머리 + `protocol_versions` 스냅샷 · 핀 있으면 PUT = 새 버전 · `GET /protocols/{id}/pins` · `referenced_by{live,draft}` | 스냅샷 표에 **설명 · 발행 시각 · 참조 n** · `POST …/versions/{v}/restore` |
 | 작업지시서 | `family_id` + `pack_hash` + `approval_state` + submit/approve/reject/clone | **승인 워크플로 철거(ADR-065 ⑦)** → 머리 + 스냅샷 + 핀 규칙 · restore · 참조 n |
 | 작업양식 | `version` = If-Match 잠금만 · 스냅샷 없음 | `job_template_versions` 스냅샷 + 솔루션 핀(ADR-065 ⑧) · restore · 참조 n |
