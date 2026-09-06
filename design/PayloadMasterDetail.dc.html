@@ -162,6 +162,7 @@
           <div style="{{ fieldColGrow }}">
             <label style="{{ fieldLabel }}">시리얼 접두어 <span style="{{ reqStar }}">*</span></label>
             <input style="{{ fieldInput }}" value="{{ newSerial }}" onChange="{{ onNewSerial }}"></input>
+            <span style="{{ prefixHint }}">기본값은 <a href="#" style="{{ prefixHintLink }}">설정</a> 에서 바꿉니다</span>
           </div>
           <div style="{{ fieldColNum }}">
             <label style="{{ fieldLabel }}">시작 번호</label>
@@ -313,7 +314,7 @@ class Component extends DCLogic {
     this.state = {
       selected: props.preselect === false ? null : firstByName.id,
       modelPage: 0, sortKey: "name", sortDir: "asc", instPage: 0,
-      orgFilter: "all", instDialog: false, newSerial: "", newOrg: "",
+      orgFilter: "all", instDialog: false, newSerial: "PLT-", newOrg: "",
       typeDialog: false, guide: props.guide === true,
       newStartNo: "1", newQty: "1",
       newHandling: "", newLabelRule: "", newTracking: true,
@@ -614,7 +615,7 @@ class Component extends DCLogic {
       ],
 
       showInstDialog: !!sel && s.instDialog,
-      openInstDialog: () => this.setState({ instDialog: true }),
+      openInstDialog: () => this.setState({ instDialog: true, newSerial: s.newSerial || "PLT-" }),
       closeInstDialog: () => this.setState({ instDialog: false }),
       dlgScrim: "position:absolute; inset:0; z-index:20; display:flex; align-items:center; justify-content:center; padding:24px; background:" + (dark ? "rgba(0,0,0,.6)" : "rgba(33,33,33,.45)") + ";",
       dlgCard: "width:420px; max-width:100%; display:flex; flex-direction:column; background:" + t.paper + "; border-radius:10px; box-shadow:0 12px 36px rgba(0,0,0,.3); overflow:hidden;",
@@ -629,6 +630,9 @@ class Component extends DCLogic {
       fieldSelect: "width:100%; box-sizing:border-box; height:34px; padding:0 28px; border-radius:4px; border:1px solid " + t.border + "; background:" + t.paper + "; color:" + t.text + "; font:inherit; font-size:13px; appearance:none; -webkit-appearance:none; cursor:pointer; outline:none;",
       fieldHelp: "font-size:11.5px; color:" + t.textFaint + "; line-height:1.5;",
       newSerial: s.newSerial, onNewSerial: (e) => this.setState({ newSerial: e.target.value }),
+      // 접두어 = 사람 입력(없으면 전역 설정의 기본값) — 판정 8
+      prefixHint: "font-size:11.5px; font-weight:600; color:" + t.textFaint + "; line-height:1.5;",
+      prefixHintLink: "color:" + t.primary + "; font-weight:700; text-decoration:underline; text-underline-offset:2px; cursor:pointer;",
       orgFormOptions: [{ value: "", label: "미지정", sel: s.newOrg === "" }].concat(this.activeOrgs().map(o => ({ value: o, label: o, sel: s.newOrg === o }))),
       onNewOrg: (e) => this.setState({ newOrg: e.target.value }),
       dlgFoot: "display:flex; align-items:center; justify-content:flex-end; gap:8px; padding:14px 20px; border-top:1px solid " + t.borderSoft + "; background:" + t.headBg + ";",

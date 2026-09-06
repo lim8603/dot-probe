@@ -301,10 +301,6 @@ a { color: #1565C0; text-decoration: none; } a:hover { color: #0D47A1; }
           <div style="{{ dlgSub }}">{{ publishSub }}</div>
         </div>
         <div style="{{ dlgBody }}">
-          <div style="{{ fieldBlock }}">
-            <span style="{{ fieldLabelReq }}">설명 <span style="{{ reqMark }}">필수</span></span>
-            <textarea style="{{ dlgArea }}" placeholder="이 버전에서 바뀐 것 — 예: 도어 2곳 추가 · 회전 -1.4° 보정" value="{{ publishNote }}" onChange="{{ onPublishNote }}"></textarea>
-          </div>
           <div style="{{ changeBox }}">
             <span style="{{ changeBoxLabel }}">발행에 담기는 변경</span>
             <sc-for list="{{ changeList }}" as="ch" hint-placeholder-count="3">
@@ -339,7 +335,6 @@ class Component extends DCLogic {
       ghost: props.ghost === undefined ? (props.tool || "calibrate") === "calibrate" : !!props.ghost,
       snap: true,
       publishOpen: !!props.publishOpen,
-      publishNote: "",
       hidden: {},
     };
   }
@@ -447,8 +442,6 @@ class Component extends DCLogic {
         (c.kind === "보정" ? t.primary : t.chipText) + "; border:1px solid " + (c.kind === "보정" ? t.primary : t.border) + ";",
     }));
 
-    const noteFilled = !!(s.publishNote || "").trim();
-
     return {
       wrap: "position:relative; display:flex; flex-direction:column; height:100%; min-height:620px; box-sizing:border-box; background:" + t.paper + "; border:1px solid " + t.border + "; border-radius:10px; overflow:hidden; font-family:Pretendard, Roboto, 'Helvetica Neue', Arial, sans-serif; color:" + t.text + ";",
 
@@ -553,12 +546,8 @@ class Component extends DCLogic {
       closePublish: () => this.setState({ publishOpen: false }),
       stopClick: (e) => e.stopPropagation(),
       publishSub: (this.props.mapName || "1F 창고") + " · " + fromVer + " 에서 출발",
-      publishNote: s.publishNote,
-      onPublishNote: (e) => this.setState({ publishNote: e.target.value }),
-      publishBlocked: !noteFilled,
-      publishFoot: noteFilled
-        ? "발행하면 " + nextVer + " 이 됩니다 — 발행 후에는 고칠 수 없습니다"
-        : "설명을 적어야 발행할 수 있습니다",
+      publishBlocked: false,
+      publishFoot: "발행하면 " + nextVer + " 이 됩니다 — 발행 후에는 고칠 수 없습니다",
       changeList: changeList,
       changeBox: "display:flex; flex-direction:column; gap:7px; padding:11px 12px; border:1px solid " + t.borderSoft + "; border-radius:6px; background:" + t.headBg + ";",
       changeBoxLabel: "font-size:11px; font-weight:700; color:" + t.textFaint + "; text-transform:uppercase; letter-spacing:.04em;",
@@ -579,7 +568,7 @@ class Component extends DCLogic {
       dlgFoot: "display:flex; align-items:center; justify-content:flex-end; gap:8px; padding:13px 20px; border-top:1px solid " + t.borderSoft + "; background:" + t.headBg + ";",
       dlgFootNote: "flex:1; min-width:0; margin-right:auto; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:11.5px; font-weight:600; color:" + t.textFaint + ";",
       dlgCancel: "flex:none; white-space:nowrap; background:transparent; color:" + t.textMute + "; border:1px solid " + t.border + "; border-radius:5px; padding:7px 14px; font:inherit; font-size:13px; font-weight:600; cursor:pointer;",
-      dlgPrimary: "flex:none; white-space:nowrap; background:" + (noteFilled ? t.primary : t.chipBg) + "; color:" + (noteFilled ? "#fff" : t.textFaint) + "; border:none; border-radius:5px; padding:7px 16px; font:inherit; font-size:13px; font-weight:700; cursor:" + (noteFilled ? "pointer" : "default") + ";",
+      dlgPrimary: "flex:none; white-space:nowrap; background:" + t.primary + "; color:#fff; border:none; border-radius:5px; padding:7px 16px; font:inherit; font-size:13px; font-weight:700; cursor:pointer;",
     };
   }
 }

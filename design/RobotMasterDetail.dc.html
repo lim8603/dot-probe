@@ -211,6 +211,7 @@
           <div style="{{ fieldColGrow }}">
             <label style="{{ fieldLabel }}">시리얼 접두어 <span style="{{ reqStar }}">*</span></label>
             <input style="{{ fieldInput }}" value="{{ newSerial }}" onChange="{{ onNewSerial }}"></input>
+            <span style="{{ prefixHint }}">기본값은 <a href="#" style="{{ prefixHintLink }}">설정</a> 에서 바꿉니다</span>
           </div>
           <div style="{{ fieldColNum }}">
             <label style="{{ fieldLabel }}">시작 번호</label>
@@ -343,24 +344,27 @@
           <label style="{{ fieldLabel }}">적재 자리</label>
           <div style="{{ dlgRow }}">
             <div style="{{ fieldColXY }}">
-              <div style="{{ unitWrap }}">
-                <span style="{{ axisTag }}">행</span>
-                <input style="{{ fieldInputAxis }}" value="{{ cellRows }}" onChange="{{ onCellRows }}"></input>
-                <span style="{{ unitTag }}">행</span>
+              <div style="{{ stepWrap }}">
+                <button style="{{ stepBtnL }}" onClick="{{ onCellRowsDown }}" title="행 줄이기">－</button>
+                <input style="{{ stepInput }}" value="{{ cellRows }}" onChange="{{ onCellRows }}"></input>
+                <span style="{{ stepUnit }}">행</span>
+                <button style="{{ stepBtnR }}" onClick="{{ onCellRowsUp }}" title="행 늘리기">＋</button>
               </div>
             </div>
             <div style="{{ fieldColXY }}">
-              <div style="{{ unitWrap }}">
-                <span style="{{ axisTag }}">열</span>
-                <input style="{{ fieldInputAxis }}" value="{{ cellCols }}" onChange="{{ onCellCols }}"></input>
-                <span style="{{ unitTag }}">열</span>
+              <div style="{{ stepWrap }}">
+                <button style="{{ stepBtnL }}" onClick="{{ onCellColsDown }}" title="열 줄이기">－</button>
+                <input style="{{ stepInput }}" value="{{ cellCols }}" onChange="{{ onCellCols }}"></input>
+                <span style="{{ stepUnit }}">열</span>
+                <button style="{{ stepBtnR }}" onClick="{{ onCellColsUp }}" title="열 늘리기">＋</button>
               </div>
             </div>
             <div style="{{ fieldColXY }}">
-              <div style="{{ unitWrap }}">
-                <span style="{{ axisTag }}">단</span>
-                <input style="{{ fieldInputAxis }}" value="{{ cellLevelsVal }}" onChange="{{ onCellLevels }}"></input>
-                <span style="{{ unitTag }}">단</span>
+              <div style="{{ stepWrap }}">
+                <button style="{{ stepBtnL }}" onClick="{{ onCellLevelsDown }}" title="단 줄이기">－</button>
+                <input style="{{ stepInput }}" value="{{ cellLevelsVal }}" onChange="{{ onCellLevels }}"></input>
+                <span style="{{ stepUnit }}">단</span>
+                <button style="{{ stepBtnR }}" onClick="{{ onCellLevelsUp }}" title="단 늘리기">＋</button>
               </div>
             </div>
           </div>
@@ -382,10 +386,16 @@
               <div style="{{ aliasRow }}">
                 <span style="{{ aliasKey }}">{{ cellSelKey }}</span>
                 <input style="{{ aliasInput }}" value="{{ cellAlias }}" onChange="{{ onCellAlias }}" placeholder="별칭 — 예: 좌상단 상단"></input>
+                <div style="{{ cellUseRow }}">
+                  <span style="{{ cellUseLabel }}">{{ cellUseText }}</span>
+                  <div style="{{ cellUseToggle }}" onClick="{{ onToggleCellUse }}" title="이 칸의 사용 여부">
+                    <span style="{{ cellUseKnob }}"></span>
+                  </div>
+                </div>
               </div>
             </sc-if>
             <sc-if value="{{ noCellSel }}" hint-placeholder-val="{{ true }}">
-              <span style="{{ aliasHint }}">칸을 누르면 별칭을 적을 수 있습니다 — 저장·검색 키는 그대로입니다</span>
+              <span style="{{ aliasHint }}">칸을 누르면 별칭과 사용 여부를 정할 수 있습니다 — 고장난 칸은 끄고, 지우지 않습니다</span>
             </sc-if>
           </div>
         </div>
@@ -517,7 +527,7 @@ class Component extends DCLogic {
       modelDialog: false,
       editing: false,
       edits: {},
-      newSerial: "",
+      newSerial: "AMR-",
       newStartNo: "1",
       newQty: "1",
       newCaps: ["운반"],
@@ -675,8 +685,12 @@ class Component extends DCLogic {
     const cellCols = Math.max(1, Math.min(8, parseInt(s.cellCols || "1", 10) || 1));
     const cellLevels = Math.max(1, Math.min(4, parseInt(s.cellLevels || "1", 10) || 1));
     // 별칭(label · #189 답 2) — 표시 보조다. 격자는 키를 그대로 보이고 별칭은 툴팁에 든다
+    const dark = !!this.props.dark;
     const cellLabels = s.cellLabels || {};
+    const cellOff = s.cellOff || {};
     const cellSel = s.cellSel || "";
+    const cellOffSel = !!cellOff[cellSel];
+    let cellOffCount = 0;
     const cellGrid = Array.from({ length: cellLevels }).map((_, lv) => ({
       label: (lv + 1) + "단",
       // 키 규칙은 서버 기본값을 그대로 보인다 — 단이 2 이상이면 -L{n} 접미(probe-world CellArray::default_id · #188)
@@ -684,10 +698,14 @@ class Component extends DCLogic {
         const key = String.fromCharCode(65 + Math.floor(i / cellCols)) + ((i % cellCols) + 1) + (cellLevels > 1 ? "-L" + (lv + 1) : "");
         const alias = cellLabels[key] || "";
         const on = cellSel === key;
+        const off = !!cellOff[key];
+        if (off) cellOffCount++;
         return {
           key: key,
-          tip: alias ? key + " · " + alias : key,
-          _style: "display:flex; align-items:center; justify-content:center; height:24px; min-width:30px; padding:0 6px; border-radius:3px; cursor:pointer; font-size:11px; font-weight:700; background:" + (on ? t.primary : (alias ? (dark ? "rgba(66,165,245,.12)" : "rgba(21,101,192,.07)") : t.paper)) + "; color:" + (on ? "#fff" : t.text) + "; border:1px solid " + (on || alias ? t.primary : t.border) + ";",
+          tip: (alias ? key + " · " + alias : key) + (off ? " · 사용 안 함" : ""),
+          _style: "position:relative; display:flex; align-items:center; justify-content:center; height:24px; min-width:30px; padding:0 6px; border-radius:3px; cursor:pointer; font-size:11px; font-weight:700; background:"
+            + (on ? t.primary : off ? "repeating-linear-gradient(-45deg, " + (dark ? "rgba(255,255,255,.13)" : "rgba(33,33,33,.13)") + " 0 2px, transparent 2px 5px), " + t.headBg : (alias ? (dark ? "rgba(66,165,245,.12)" : "rgba(21,101,192,.07)") : t.paper))
+            + "; color:" + (on ? "#fff" : off ? t.textFaint : t.text) + "; border:1px " + (off ? "dashed " + t.border : "solid " + (on || alias ? t.primary : t.border)) + ";" + (off ? " text-decoration:line-through;" : ""),
           _onClick: () => this.setState({ cellSel: on ? "" : key }),
         };
       }),
@@ -889,8 +907,32 @@ class Component extends DCLogic {
       cellRows: s.cellRows, onCellRows: (e) => this.setState({ cellRows: e.target.value.replace(/[^0-9]/g, "") }),
       cellCols: s.cellCols, onCellCols: (e) => this.setState({ cellCols: e.target.value.replace(/[^0-9]/g, "") }),
       cellLevelsVal: s.cellLevels, onCellLevels: (e) => this.setState({ cellLevels: e.target.value.replace(/[^0-9]/g, "") }),
-      cellCountLabel: (cellRows * cellCols * cellLevels) + "칸 · " + cellRows + "×" + cellCols + " · " + cellLevels + "단",
+      cellCountLabel: (cellRows * cellCols * cellLevels) + "칸 · " + cellRows + "×" + cellCols + " · " + cellLevels + "단" + (cellOffCount ? " · 비활성 " + cellOffCount : ""),
       cellGrid: cellGrid,
+      // 가감은 행 · 열 · 단 단위만 — 개별 칸 삭제는 없다(ADR-066 Amendment 1)
+      stepWrap: "display:flex; align-items:center; gap:0; height:32px;",
+      stepBtn: "flex:none; width:28px; height:32px; display:flex; align-items:center; justify-content:center; border:1px solid " + t.border + "; background:" + t.headBg + "; color:" + t.text + "; font:inherit; font-size:13px; font-weight:700; cursor:pointer;",
+      stepBtnL: "flex:none; width:28px; height:32px; display:flex; align-items:center; justify-content:center; border:1px solid " + t.border + "; border-radius:4px 0 0 4px; background:" + t.headBg + "; color:" + t.text + "; font:inherit; font-size:13px; font-weight:700; cursor:pointer;",
+      stepBtnR: "flex:none; width:28px; height:32px; display:flex; align-items:center; justify-content:center; border:1px solid " + t.border + "; border-left:none; border-radius:0 4px 4px 0; background:" + t.headBg + "; color:" + t.text + "; font:inherit; font-size:13px; font-weight:700; cursor:pointer;",
+      stepInput: "flex:1; min-width:0; box-sizing:border-box; height:32px; padding:0 6px; border:1px solid " + t.border + "; border-left:none; background:" + t.paper + "; color:" + t.text + "; font:inherit; font-size:13px; font-weight:700; text-align:center; font-variant-numeric:tabular-nums;",
+      stepUnit: "flex:none; display:flex; align-items:center; height:32px; padding:0 7px; border:1px solid " + t.border + "; border-left:none; background:" + t.headBg + "; color:" + t.textMute + "; font-size:11.5px; font-weight:700;",
+      cellUseRow: "display:flex; align-items:center; gap:8px; flex:none;",
+      cellUseLabel: "font-size:11.5px; font-weight:700; color:" + (cellOffSel ? t.textFaint : t.text) + "; white-space:nowrap;",
+      cellUseText: cellOffSel ? "사용 안 함" : "사용",
+      cellUseToggle: "flex:none; width:36px; height:20px; border-radius:10px; padding:2px; cursor:pointer; display:flex; align-items:center; justify-content:" + (cellOffSel ? "flex-start" : "flex-end") + "; background:" + (cellOffSel ? (dark ? "#3a3a3a" : "#cfcfcf") : t.primary) + ";",
+      cellUseKnob: "width:16px; height:16px; border-radius:50%; background:#fff;",
+      onToggleCellUse: () => {
+        const nx = {};
+        Object.keys(cellOff).forEach(kk => { if (kk !== cellSel) nx[kk] = true; });
+        if (!cellOff[cellSel]) nx[cellSel] = true;
+        this.setState({ cellOff: nx });
+      },
+      onCellRowsUp: () => this.setState({ cellRows: String(Math.min(8, cellRows + 1)) }),
+      onCellRowsDown: () => this.setState({ cellRows: String(Math.max(1, cellRows - 1)) }),
+      onCellColsUp: () => this.setState({ cellCols: String(Math.min(8, cellCols + 1)) }),
+      onCellColsDown: () => this.setState({ cellCols: String(Math.max(1, cellCols - 1)) }),
+      onCellLevelsUp: () => this.setState({ cellLevels: String(Math.min(4, cellLevels + 1)) }),
+      onCellLevelsDown: () => this.setState({ cellLevels: String(Math.max(1, cellLevels - 1)) }),
       hasCellSel: !!cellSel,
       noCellSel: !cellSel,
       cellSelKey: cellSel,
@@ -929,7 +971,7 @@ class Component extends DCLogic {
         { title: "모델과 인스턴스", body: "모델은 카탈로그이고 인스턴스는 현장의 실물이다. 인스턴스는 접두어 · 시작 번호 · 수량으로 한 번에 만든다." },
         { title: "로봇 종류", body: "이동 · 고정 · 휴머노이드 · 4족. 종류가 인스턴스 칸을 정한다 — 이동은 초기 위치와 헤딩, 고정은 설치 위치 · 베이스 방향 · 작업 반경." },
         { title: "소프트웨어", body: "시리얼 아래 줄은 그 로봇에 설치된 소프트웨어 버전이다. 읽기 전용이고 설치 · 기동 · 정지 · 업데이트는 소프트웨어 화면에서 한다." },
-        { title: "적재 자리", body: "행 × 열 × 단으로 선언하면 셀 키가 자동으로 생긴다 — A1 …이고 단이 둘 이상이면 A1-L2 처럼 단이 붙는다. 설비 타입 「포트 배열」과 같은 조각이다." },
+        { title: "적재 자리", body: "행 × 열 × 단으로 선언하면 셀 키가 자동으로 생긴다 — A1 …이고 단이 둘 이상이면 A1-L2 처럼 단이 붙는다. 가감은 행 · 열 · 단 단위이고 개별 칸은 지우지 않는다 — 고장난 칸은 「사용」을 끈다. 설비 타입 「포트 배열」과 같은 조각이다." },
       ],
 
       phWrap: "flex:1; display:flex; flex-direction:column; align-items:center; justify-content:center; text-align:center; padding:40px;",
@@ -998,6 +1040,9 @@ class Component extends DCLogic {
       fieldSelect: "width:100%; box-sizing:border-box; height:34px; padding:0 28px 0 28px; border-radius:4px; border:1px solid " + t.border + "; background:" + t.paper + "; color:" + t.text + "; font:inherit; font-size:13px; appearance:none; -webkit-appearance:none; cursor:pointer; outline:none;",
       fieldHelp: "font-size:11.5px; color:" + t.textFaint + "; line-height:1.5;",
       newSerial: s.newSerial, onNewSerial: (e) => this.setState({ newSerial: e.target.value }),
+      // 접두어 = 사람 입력(없으면 전역 설정의 기본값) — 판정 8
+      prefixHint: "font-size:11.5px; font-weight:600; color:" + t.textFaint + "; line-height:1.5;",
+      prefixHintLink: "color:" + t.primary + "; font-weight:700; text-decoration:underline; text-underline-offset:2px; cursor:pointer;",
       newStartNo: s.newStartNo, onNewStartNo: (e) => this.setState({ newStartNo: e.target.value.replace(/[^0-9]/g, "") }),
       newQty: s.newQty, onNewQty: (e) => this.setState({ newQty: e.target.value.replace(/[^0-9]/g, "") }),
       dlgRow: "display:flex; align-items:flex-end; gap:10px; flex-wrap:wrap;",

@@ -137,14 +137,6 @@
             </div>
           </div>
           <div style="{{ dlgField }}">
-            <label style="{{ dlgLabel }}">월드팩</label>
-            <select style="{{ dlgSelect }}" onChange="{{ onAddPack }}">
-              <sc-for list="{{ addPackOptions }}" as="po" hint-placeholder-count="3">
-                <option value="{{ po.value }}" selected="{{ po.sel }}">{{ po.label }}</option>
-              </sc-for>
-            </select>
-          </div>
-          <div style="{{ dlgField }}">
             <label style="{{ dlgLabel }}">출발점</label>
             <div style="{{ dlgSeg }}">
               <sc-for list="{{ addSeedOptions }}" as="so" hint-placeholder-count="2">
@@ -401,11 +393,6 @@ class Component extends DCLogic {
       addVerOptions: curMapVers.length
         ? curMapVers.map((v, i) => ({ value: v, label: v + (i === 0 ? " (최신)" : ""), sel: s.addMapVer === v }))
         : [{ value: "", label: "발행된 버전 없음", sel: true }],
-      addPackOptions: [
-        { value: "wp-2026-09-a", label: "wp-2026-09-a (최신)", sel: (s.addPack || "wp-2026-09-a") === "wp-2026-09-a" },
-        { value: "wp-2026-08-c", label: "wp-2026-08-c", sel: s.addPack === "wp-2026-08-c" },
-      ],
-      onAddPack: (e) => this.setState({ addPack: e.target.value }),
       onAddMapVer: (e) => this.setState({ addMapVer: e.target.value }),
       addSeedOptions: [{ k: "blank", label: "빈 솔루션" }, { k: "copy", label: "기존 솔루션 복제" }].map(o => ({
         label: o.label,

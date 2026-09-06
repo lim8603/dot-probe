@@ -348,16 +348,8 @@ a { color: #1565C0; text-decoration: none; } a:hover { color: #0D47A1; }
               </sc-for>
             </select>
           </div>
-          <div style="{{ dlgField }}">
-            <label style="{{ dlgLabel }}">월드팩</label>
-            <select style="{{ dlgSelect }}">
-              <sc-for list="{{ repinPackOptions }}" as="rp" hint-placeholder-count="2">
-                <option value="{{ rp.value }}" selected="{{ rp.sel }}">{{ rp.label }}</option>
-              </sc-for>
-            </select>
-          </div>
           <div style="{{ repinDiffBox }}">
-            <span style="{{ repinDiffLabel }}">이 버전에서 바뀐 것</span>
+            <span style="{{ repinDiffLabel }}">고른 버전</span>
             <span style="{{ repinDiffText }}">{{ repinDiffNote }}</span>
           </div>
         </div>
@@ -399,7 +391,7 @@ class Component extends DCLogic {
   data(lifecycle) {
     const isDraft = lifecycle === "draft";
     const manifest = [
-      { label: "배경", value: "B동-1층 v3 @a1b2c3d4", hasLink: true, linkText: "버전 계보" },
+      { label: "배경", value: isDraft ? "B동-1층 v3 · 월드팩은 승격 시 생성됩니다" : "B동-1층 v3 @a1b2c3d4", hasLink: true, linkText: "버전 계보" },
       { label: "오버레이", value: "온도 센서 오버레이 v2", hasLink: false },
       { label: "규약 핀", kind: "protocol", value: "", hasLink: false },
       { label: "트래픽 정책", value: "교차로 우선순위 정책 v1", hasLink: false },
@@ -573,10 +565,10 @@ class Component extends DCLogic {
       gateCandidateSub: "핀한 배경 " + (this.props.mapPin || "v3") + " → 프로덕션",
 
       // 연동 참조표 — 상위 시스템이 오더 파라미터를 채울 때 필요한 이름·ID 묶음.
-      // 라이브만 낸다: 초안·은퇴의 이름은 아직/이미 실물이 아니다
+      // 라이브만 낸다: 초안·보관의 이름은 아직/이미 실물이 아니다
       showExport: isLive,
       exportBlocked: !isLive,
-      exportNoteText: isDraft ? "라이브가 되면 연동 참조표를 낼 수 있습니다" : "은퇴한 솔루션은 참조표를 내지 않습니다",
+      exportNoteText: isDraft ? "라이브가 되면 연동 참조표를 낼 수 있습니다" : "보관된 솔루션은 참조표를 내지 않습니다",
       exportOpen: !!s.exportOpen,
       openExport: () => this.setState({ exportOpen: true }),
       closeExport: () => this.setState({ exportOpen: false }),
@@ -681,14 +673,10 @@ class Component extends DCLogic {
         { value: "v3", label: "v3 (현재 핀) · 2026-06-28", sel: s.repinVer === "v3" },
       ],
       onRepinVer: (e) => this.setState({ repinVer: e.target.value }),
-      repinPackOptions: [
-        { value: "wp-2026-09-a", label: "wp-2026-09-a (최신)", sel: true },
-        { value: "wp-2026-08-c", label: "wp-2026-08-c", sel: false },
-      ],
       repinDiffBox: "display:flex; flex-direction:column; gap:4px; padding:10px 12px; border-radius:6px; background:" + t.headBg + ";",
       repinDiffLabel: "font-size:11px; font-weight:700; color:" + t.textFaint + "; text-transform:uppercase; letter-spacing:.04em;",
       repinDiffText: "font-size:12.5px; font-weight:500; color:" + t.text + "; line-height:1.5;",
-      repinDiffNote: (s.repinVer || "v5") === "v3" ? "현재 핀과 같은 버전이다" : "적재 랙 3열 증설 · 통로 폭 재측정",
+      repinDiffNote: (s.repinVer || "v5") === "v3" ? "현재 핀과 같은 버전 — 발행 김운영 · 출처 편집기" : "발행 김운영 · 출처 편집기 · 월드팩은 승격 시 다시 만들어집니다",
       repinFoot: (s.repinVer || "v5") === "v3" ? "현재 핀과 같아 바뀌는 것이 없습니다" : "",
       dlgScrim: "position:absolute; inset:0; z-index:20; display:flex; align-items:center; justify-content:center; padding:24px; background:" + (dark ? "rgba(0,0,0,.6)" : "rgba(33,33,33,.45)") + ";",
       dlgCard: "width:430px; max-width:100%; max-height:100%; overflow:auto; display:flex; flex-direction:column; background:" + t.paper + "; border-radius:10px; box-shadow:0 12px 36px rgba(0,0,0,.3);",

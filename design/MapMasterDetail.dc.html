@@ -155,7 +155,8 @@
           <div style="{{ verHeadRow }}">
             <span style="{{ verTh }}">버전</span>
             <span style="{{ verTh }}">발행 시각</span>
-            <span style="{{ verTh }}">설명</span>
+            <span style="{{ verTh }}">발행자</span>
+            <span style="{{ verTh }}">출처</span>
             <span style="{{ verThC }}">참조</span>
             <span style="{{ verThR }}"></span>
           </div>
@@ -168,7 +169,8 @@
                 </sc-if>
               </div>
               <span style="{{ verDateCell }}">{{ vr.at }}</span>
-              <span style="{{ vr._noteStyle }}" title="{{ vr.note }}">{{ vr.note }}</span>
+              <span style="{{ vr._byStyle }}">{{ vr.by }}</span>
+              <span style="{{ vr._srcStyle }}">{{ vr.src }}</span>
               <span style="{{ verRefCell }}">{{ vr.refText }}</span>
               <div style="{{ verActCell }}">
                 <sc-if value="{{ vr.canRevert }}" hint-placeholder-val="{{ false }}">
@@ -193,19 +195,12 @@
           <div style="{{ dlgSub }}">{{ revertSub }}</div>
         </div>
         <div style="{{ dlgBody }}">
-          <div style="{{ fieldColD }}">
-            <label style="{{ fieldLabelD }}">되돌릴 버전의 설명</label>
-            <div style="{{ revertOldNote }}">{{ revertFromNote }}</div>
-          </div>
-          <div style="{{ fieldColD }}">
-            <label style="{{ fieldLabelD }}">새 설명 <span style="{{ reqStarD }}">필수</span></label>
-            <input style="{{ fieldInputD }}" value="{{ revertNote }}" onChange="{{ onRevertNote }}"></input>
-          </div>
+          <div style="{{ revertConfirmBox }}">{{ revertConfirmText }}</div>
         </div>
         <div style="{{ dlgFootD }}">
           <span style="{{ dlgFootNoteD }}">{{ revertFoot }}</span>
           <button style="{{ dlgCancelD }}" onClick="{{ closeRevert }}">취소</button>
-          <button style="{{ dlgPrimaryD }}" onClick="{{ doRevert }}" disabled="{{ revertBlocked }}">되돌리기</button>
+          <button style="{{ dlgPrimaryD }}" onClick="{{ doRevert }}">되돌리기</button>
         </div>
       </div>
     </div>
@@ -220,8 +215,13 @@
         </div>
         <div style="{{ dlgBody }}">
           <div style="{{ fieldColD }}">
-            <label style="{{ fieldLabelD }}">설명 <span style="{{ reqStarD }}">필수</span></label>
-            <textarea style="{{ fieldArea }}" placeholder="이 버전에서 바뀐 것 — 예: 적재 랙 3열 증설 · 통로 폭 재측정" value="{{ publishNote }}" onChange="{{ onPublishNote }}"></textarea>
+            <label style="{{ fieldLabelD }}">이 버전에서 바뀐 것</label>
+            <div style="{{ publishDiffBox }}">
+              <sc-for list="{{ publishDiffRows }}" as="pd" hint-placeholder-count="3">
+                <span style="{{ publishDiffRow }}">{{ pd.text }}</span>
+              </sc-for>
+            </div>
+            <span style="{{ publishTileNote }}">{{ publishTileText }}</span>
           </div>
           <div style="{{ fieldColD }}">
             <label style="{{ fieldLabelD }}">원본 파일</label>
@@ -541,17 +541,19 @@ class Component extends DCLogic {
     const warnC = t.warn || t.warnText || (dark ? "#FFB74D" : "#EF6C00");
     const pinCount = sel ? (sel.solutions || []).filter(r => !(r.life === "Draft" || r.life === "초안")).length : 0;
     const curV = sel ? (parseInt(String(sel.versions[0].ver).replace("v", ""), 10) || 1) : 1;
+    const VBY = ["김운영", "박제어", "최관리"];
     let versions = [], refRows = [], solCount = 0;
     if (sel) {
       versions = sel.versions.map((v, i) => ({
-        ver: v.ver, at: v.date, note: v.note || "설명 없음",
+        ver: v.ver, at: v.date, by: VBY[i % VBY.length], src: i === sel.versions.length - 1 ? "임포트" : "편집기",
         refText: i === 0 && pinCount ? String(pinCount) : "—",
         isCurrent: v.useKind === "current" || i === 0,
         canRevert: i > 0,
-        _noteStyle: "font-size:12.5px; font-weight:600; min-width:0; color:" + (v.note ? t.textMute : t.textFaint) + "; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;" + (v.note ? "" : " font-style:italic;"),
-        _row: "display:grid; grid-template-columns:88px 116px minmax(0,1fr) 52px 158px; gap:10px; align-items:center; padding:11px 14px; border:1px solid " + t.border + "; border-top:none; background:" + (v.useKind === "current" ? (dark ? "rgba(66,165,245,.06)" : "rgba(21,101,192,.04)") : "transparent") + ";",
+        _byStyle: "font-size:12.5px; font-weight:600; color:" + t.text + "; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;",
+        _srcStyle: "font-size:12.5px; font-weight:600; color:" + t.textMute + "; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;",
+        _row: "display:grid; grid-template-columns:68px 98px 74px minmax(0,1fr) 42px 146px; gap:10px; align-items:center; padding:11px 14px; border:1px solid " + t.border + "; border-top:none; background:" + (v.useKind === "current" ? (dark ? "rgba(66,165,245,.06)" : "rgba(21,101,192,.04)") : "transparent") + ";",
         _verStyle: "font-size:13px; font-weight:700; color:" + t.text + "; font-variant-numeric:tabular-nums;",
-        _onRevert: () => this.setState({ revertOpen: true, revertVer: v.ver, revertFrom: v.note || "설명 없음", revertNote: "" }),
+        _onRevert: () => this.setState({ revertOpen: true, revertVer: v.ver }),
       }));
       refRows = sel.solutions.map(r => {
         const draft = r.life === "Draft" || r.life === "초안";
@@ -645,7 +647,7 @@ class Component extends DCLogic {
       guideSecBody: "font-size:13px; color:" + t.textMute + "; line-height:1.7;",
       guideSections: [
         { title: "배경과 버전", body: "배경은 하나이고 발행 버전이 여럿이다. 편집기에서 고친 결과를 발행하면 새 버전이 서고 옛 버전은 그대로 남는다." },
-        { title: "배경 설명 · 버전 설명", body: "배경 설명은 이 배경이 어디인지 말한다(고정). 버전 설명은 발행마다 무엇이 바뀌었는지 말한다(필수)." },
+        { title: "배경 설명 · 버전 출처", body: "배경 설명은 이 배경이 어디인지 말한다(고정). 버전에는 사람이 적는 설명이 없다 — 발행자와 출처(임포트 · 편집기 · 복원)만 기록된다." },
         { title: "추가", body: "파일이면 원본을 고르고 레이어 매핑 · 발행으로 이어진다 — 크기는 분석값으로 채워지고 잠긴다. 빈 배경이면 크기 · 원점 · 스케일을 손으로 적는다." },
         { title: "편집과 되돌리기", body: "배경은 카드에서 고치지 않는다 — 「편집기 열기」로 들어가 고친 뒤 발행하면 새 버전이 선다. 「버전」 탭에서 옛 버전을 새 버전으로 되돌릴 수도 있다." },
         { title: "참조 솔루션", body: "이 배경을 핀한 솔루션과 핀 버전이다. 핀이 최신보다 낮으면 화살표가 붙는다 — 재핀은 솔루션 상세에서 한다." },
@@ -711,22 +713,21 @@ class Component extends DCLogic {
       secondaryBtn: "display:inline-flex; align-items:center; gap:7px; white-space:nowrap; background:transparent; color:" + t.textMute + "; border:1px solid " + t.border + "; border-radius:6px; padding:8px 13px; font:inherit; font-size:13px; font-weight:600; cursor:pointer;",
       primaryBtn: "display:inline-flex; align-items:center; gap:7px; white-space:nowrap; background:" + t.primary + "; color:#fff; border:none; border-radius:6px; padding:8px 15px; font:inherit; font-size:13px; font-weight:700; cursor:pointer;",
       publishIcon: this.icon("upload", 14),
-      onPublish: () => this.setState({ publishOpen: true, publishNote: "", notice: "" }),
+      onPublish: () => this.setState({ publishOpen: true, notice: "" }),
       publishOpen: !!s.publishOpen && !!sel,
       closePublish: () => this.setState({ publishOpen: false }),
       stopClick: (e) => e.stopPropagation(),
       publishSub: sel ? sel.name + " · 현재 " + sel.versions[0].ver : "",
-      publishNote: s.publishNote || "",
-      onPublishNote: (e) => this.setState({ publishNote: e.target.value }),
-      publishBlocked: !(s.publishNote || "").trim(),
-      publishFoot: (s.publishNote || "").trim()
-        ? (sel ? "발행하면 v" + (parseInt(String(sel.versions[0].ver).slice(1), 10) + 1) + " 이 됩니다 — 발행 후에는 고칠 수 없습니다" : "")
-        : "설명을 적어야 발행할 수 있습니다",
+      publishDiffBox: "display:flex; flex-direction:column; gap:5px; padding:10px 12px; border-radius:5px; background:" + t.headBg + "; border:1px solid " + t.borderSoft + ";",
+      publishDiffRow: "font-size:12.5px; font-weight:600; color:" + t.text + "; line-height:1.5;",
+      // 편집기가 센 것만 — 사람이 적는 사유는 없다
+      publishDiffRows: [{ text: "벡터 편집 12건 (통로 3 · 랙 8 · 도크 1)" }, { text: "보정 1건 (축척)" }, { text: "레이어 3" }],
+      publishTileNote: "font-size:11.5px; font-weight:600; color:" + t.textFaint + "; line-height:1.5;",
+      publishTileText: "발행하면 타일이 다시 생성됩니다 — 몇 분 걸릴 수 있습니다.",
+      publishBlocked: false,
+      publishFoot: sel ? "발행하면 v" + (parseInt(String(sel.versions[0].ver).slice(1), 10) + 1) + " 이 됩니다 — 발행 후에는 고칠 수 없습니다" : "",
       publishFileHint: sel ? sel.sourceFile : "",
-      doPublish: () => {
-        if (!(s.publishNote || "").trim()) return;
-        this.setState({ publishOpen: false, notice: "새 버전이 발행되었습니다 — 핀한 솔루션은 「업데이트 가능」으로 표시됩니다." });
-      },
+      doPublish: () => this.setState({ publishOpen: false, notice: "새 버전이 발행되었습니다 — 핀한 솔루션은 「업데이트 가능」으로 표시됩니다." }),
 
       addOpen: !!s.addOpen,
       openAdd: () => this.setState({ addOpen: true, notice: "" }),
@@ -812,7 +813,7 @@ class Component extends DCLogic {
       onCompose: tab === "compose",
       onVersions: tab === "versions",
       verTabWrap: "flex:1; min-height:0; overflow-y:auto; padding:16px 20px 20px;",
-      verHeadRow: "display:grid; grid-template-columns:88px 116px minmax(0,1fr) 52px 158px; gap:10px; align-items:center; padding:10px 14px; background:" + t.headBg + "; border:1px solid " + t.border + "; border-radius:6px 6px 0 0;",
+      verHeadRow: "display:grid; grid-template-columns:68px 98px 74px minmax(0,1fr) 42px 146px; gap:10px; align-items:center; padding:10px 14px; background:" + t.headBg + "; border:1px solid " + t.border + "; border-radius:6px 6px 0 0;",
       verTh: "font-size:10.5px; font-weight:700; color:" + t.textFaint + "; text-transform:uppercase; letter-spacing:.03em;",
       verThC: "font-size:10.5px; font-weight:700; color:" + t.textFaint + "; text-align:center;",
       verThR: "",
@@ -829,11 +830,11 @@ class Component extends DCLogic {
       revertFromNote: s.revertFrom || "",
       revertOldNote: "font-size:12.5px; font-weight:600; color:" + t.textMute + "; padding:9px 11px; border-radius:5px; background:" + t.headBg + "; border:1px solid " + t.borderSoft + ";",
       revertNote: s.revertNote || "",
-      onRevertNote: (e) => this.setState({ revertNote: e.target.value }),
-      revertBlocked: !(s.revertNote || "").trim(),
-      revertFoot: (s.revertNote || "").trim() ? "되돌리면 v" + (curV + 1) + " 이 됩니다" : "설명을 적어야 되돌릴 수 있습니다",
+      revertConfirmBox: "font-size:12.5px; font-weight:600; color:" + t.text + "; line-height:1.6; padding:11px 13px; border-radius:5px; background:" + t.headBg + "; border:1px solid " + t.borderSoft + ";",
+      revertConfirmText: "되돌리면 v" + (curV + 1) + " 이 됩니다 — 출처에 " + (s.revertVer || "") + " 이 적힙니다.",
+      revertFoot: "",
       closeRevert: () => this.setState({ revertOpen: false }),
-      doRevert: () => { if (!(s.revertNote || "").trim()) return; this.setState({ revertOpen: false, tab: "versions" }); },
+      doRevert: () => this.setState({ revertOpen: false, tab: "versions" }),
       vTableHead: "display:grid; grid-template-columns:0.6fr 0.9fr 1.6fr 1fr 1fr 62px; gap:8px; padding:10px 14px; background:" + t.headBg + "; border:1px solid " + t.border + "; border-radius:6px 6px 0 0;",
       vDateCell: "font-size:13px; color:" + t.textMute + "; font-variant-numeric:tabular-nums;",
       hashText: "font-size:12.5px; color:" + t.textFaint + "; font-family:ui-monospace, SFMono-Regular, Menlo, monospace;",
