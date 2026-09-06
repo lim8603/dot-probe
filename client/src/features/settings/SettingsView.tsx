@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Alert, Box, Button, Chip, Paper, Stack, TextField, Typography } from '@mui/material';
+import { Alert, Box, Button, Divider, Paper, Stack, TextField, Typography } from '@mui/material';
 import { useTranslation } from 'react-i18next';
+import { Lock } from '../../components/icons';
 import { useAppDispatch } from '../../app/hooks';
 import { notificationEnqueued } from '../ui/uiSlice';
 import { usePermission } from '../auth/usePermission';
@@ -13,11 +14,14 @@ const PREFIX_FIELDS: Array<{ kind: BatchKind; key: string }> = [
 ];
 
 /**
- * 솔루션 서버 전역 설정 (TASK-176 ⑨ · Master #190 판정 8) — 시안 요청 중인 골격의
- * tracer. 첫 절 = 일괄 추가 접두어 기본값 3칸. 관리자 이상만 고치고 그 미만은 값만 본다.
+ * 솔루션 서버 전역 설정 (TASK-176 ⑨ · Master #190 판정 8 · 시안 `SettingsView` #191).
+ *
+ * 기준정보와 같은 프레임 하나 — 머리(「설정」 + 범위 한 줄) → 절 「일괄 추가 접두어 기본값」
+ * (칸마다 미리보기 + 계약 키) → 하단 막대(사유 한 줄 + 저장 한 버튼). administrator 미만은
+ * 읽기 전용 배너 + 잠긴 칸 + 잠긴 저장. 빈 접두어는 저장이 잠기고 사유가 막대에 선다.
  *
  * ⚠ 관제(fleet) 값(운영현황 보존)은 여기 오지 않는다 — 관제마다 다른 값이라 되감기 바
- * 톱니 다이얼로그가 든다(#170 Master 결정).
+ * 톱니 다이얼로그가 든다(#170 Master 결정). 「?」 안내 드로어는 공통 조각(TASK-176 뒤)에서.
  */
 export default function SettingsView() {
   const { t } = useTranslation('solution');
@@ -27,6 +31,7 @@ export default function SettingsView() {
   const settings = useSettings();
   const [draft, setDraft] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState(false);
+  const [saved, setSaved] = useState(false);
 
   useEffect(() => {
     if (settings.loading) return;
@@ -41,7 +46,14 @@ export default function SettingsView() {
     () => PREFIX_FIELDS.filter(({ key }) => (draft[key] ?? '') !== (settings.values[key] ?? '')),
     [draft, settings.values],
   );
-  const invalid = PREFIX_FIELDS.some(({ key }) => !(draft[key] ?? '').trim());
+  const anyEmpty = PREFIX_FIELDS.some(({ key }) => !(draft[key] ?? '').trim());
+  const note = !canWrite
+    ? t('settings.note.readOnly')
+    : anyEmpty
+      ? t('settings.note.empty')
+      : saved && changed.length === 0
+        ? t('settings.note.saved')
+        : t('settings.note.idle');
 
   const onSave = async () => {
     setBusy(true);
@@ -49,6 +61,7 @@ export default function SettingsView() {
       for (const { key } of changed) {
         await settings.save(key, draft[key].trim());
       }
+      setSaved(true);
       dispatch(notificationEnqueued(t('settings.saved'), 'success'));
     } catch (error) {
       const detail = error instanceof Error ? error.message : String(error);
@@ -60,60 +73,92 @@ export default function SettingsView() {
 
   return (
     <Box sx={{ p: 2, height: '100%', boxSizing: 'border-box', overflow: 'auto' }}>
-      <Stack direction="row" alignItems="center" spacing={1.5} sx={{ mb: 0.5 }}>
-        <Typography component="h1" sx={{ fontSize: 22, fontWeight: 600 }}>
-          {t('settings.title')}
-        </Typography>
-        {!canWrite && <Chip size="small" variant="outlined" label={t('settings.readOnly')} />}
-      </Stack>
-      <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
-        {t('settings.subtitle')}
-      </Typography>
-      {settings.error && (
-        <Alert severity="error" sx={{ mb: 2 }}>
-          {settings.error}
-        </Alert>
-      )}
-      <Paper variant="outlined" sx={{ p: 2.5, maxWidth: 720 }}>
-        <Typography component="h2" sx={{ fontSize: 16, fontWeight: 600, mb: 0.5 }}>
-          {t('settings.batchPrefix.title')}
-        </Typography>
-        <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
-          {t('settings.batchPrefix.caption')}
-        </Typography>
-        <Stack spacing={2}>
-          {PREFIX_FIELDS.map(({ kind, key }) => {
-            const value = draft[key] ?? '';
-            return (
-              <TextField
-                key={key}
-                label={t(`settings.batchPrefix.${kind}`)}
-                value={value}
-                onChange={(e) => setDraft((d) => ({ ...d, [key]: e.target.value }))}
-                disabled={!canWrite || settings.loading}
-                required
-                error={!value.trim()}
-                helperText={
-                  !value.trim()
-                    ? t('settings.validation.required')
-                    : t('settings.preview', { sample: `${value.trim()}001` })
-                }
-                slotProps={{ input: { sx: { fontFamily: 'monospace' } } }}
-              />
-            );
-          })}
-        </Stack>
-        {canWrite && (
-          <Stack direction="row" justifyContent="flex-end" sx={{ mt: 2 }}>
-            <Button
-              variant="contained"
-              onClick={() => void onSave()}
-              disabled={busy || invalid || changed.length === 0}
-            >
-              {t('settings.save')}
-            </Button>
-          </Stack>
+      <Paper
+        variant="outlined"
+        sx={{ minHeight: 640, display: 'flex', flexDirection: 'column', borderRadius: 2.5 }}
+      >
+        <Box sx={{ px: 3, pt: 2.5, pb: 2 }}>
+          <Typography component="h1" sx={{ fontSize: 22, fontWeight: 600 }}>
+            {t('settings.title')}
+          </Typography>
+          <Typography variant="body2" color="text.secondary">
+            {t('settings.scope')}
+          </Typography>
+        </Box>
+        <Divider />
+        {!canWrite && (
+          <Alert severity="info" icon={<Lock fontSize="inherit" />} sx={{ mx: 3, mt: 2, py: 0.5 }}>
+            <Typography variant="body2" sx={{ fontWeight: 600 }}>
+              {t('settings.readOnlyBanner')}
+            </Typography>
+            <Typography variant="caption" color="text.secondary">
+              {t('settings.readOnlyDetail')}
+            </Typography>
+          </Alert>
         )}
+        {settings.error && (
+          <Alert severity="error" sx={{ mx: 3, mt: 2 }}>
+            {settings.error}
+          </Alert>
+        )}
+        <Box sx={{ px: 3, py: 2.5, flex: 1 }}>
+          <Stack direction="row" alignItems="baseline" spacing={1} sx={{ mb: 0.5 }}>
+            <Typography component="h2" sx={{ fontSize: 16, fontWeight: 600 }}>
+              {t('settings.batchPrefix.title')}
+            </Typography>
+            <Typography variant="caption" color="text.disabled" sx={{ fontWeight: 600 }}>
+              {t('settings.sectionMeta')}
+            </Typography>
+          </Stack>
+          <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
+            {t('settings.batchPrefix.why')}
+          </Typography>
+          <Stack spacing={2} sx={{ maxWidth: 640 }}>
+            {PREFIX_FIELDS.map(({ kind, key }) => {
+              const value = draft[key] ?? '';
+              return (
+                <Box key={key}>
+                  <TextField
+                    label={t(`settings.batchPrefix.${kind}`)}
+                    value={value}
+                    onChange={(e) => {
+                      setSaved(false);
+                      setDraft((d) => ({ ...d, [key]: e.target.value }));
+                    }}
+                    disabled={!canWrite || settings.loading}
+                    required
+                    fullWidth
+                    size="small"
+                    error={!value.trim()}
+                    helperText={
+                      !value.trim()
+                        ? t('settings.validation.required')
+                        : `${t('settings.previewLabel')} ${value.trim()}001`
+                    }
+                    slotProps={{ input: { sx: { fontFamily: 'monospace' } } }}
+                  />
+                  {/* 계약 키 — API 로 같은 값을 쓰는 사람이 여기서 이름을 읽는다. */}
+                  <Typography variant="caption" color="text.disabled" sx={{ fontFamily: 'monospace', display: 'block', mt: -0.5, ml: 1.75 }}>
+                    {key}
+                  </Typography>
+                </Box>
+              );
+            })}
+          </Stack>
+        </Box>
+        <Divider />
+        <Stack direction="row" alignItems="center" spacing={2} sx={{ px: 3, py: 1.5 }}>
+          <Typography variant="caption" color="text.secondary" sx={{ flex: 1 }}>
+            {note}
+          </Typography>
+          <Button
+            variant="contained"
+            onClick={() => void onSave()}
+            disabled={!canWrite || busy || anyEmpty || changed.length === 0}
+          >
+            {t('settings.save')}
+          </Button>
+        </Stack>
       </Paper>
     </Box>
   );

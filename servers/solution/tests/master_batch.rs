@@ -204,6 +204,7 @@ async fn equipments_batch_names_units_from_a_prefix() {
         "/api/v1/equipment-types",
         Some(
             json!({ "name": common::name("conveyor-type"), "kind": "Conveyor",
+                     "width_mm": 3000, "depth_mm": 600,
                      "ports": { "rows": 1, "cols": 2, "levels": 1,
                         "cells": [ { "id": "A1", "row": 0, "col": 0, "level": 0 },
                                    { "id": "A2", "row": 0, "col": 1, "level": 0 } ] } }),
@@ -212,6 +213,19 @@ async fn equipments_batch_names_units_from_a_prefix() {
     .await;
     assert_eq!(status, StatusCode::CREATED, "{kind}");
     assert_eq!(kind["ports"]["cells"].as_array().unwrap().len(), 2);
+    // Envelope (0051): per-axis columns, an unset axis reads as null; a
+    // non-positive axis is a 422 like the robot model's.
+    assert_eq!(kind["width_mm"], 3000);
+    assert_eq!(kind["depth_mm"], 600);
+    assert!(kind["height_mm"].is_null());
+    let (status, body) = common::send(
+        &app,
+        "POST",
+        "/api/v1/equipment-types",
+        Some(json!({ "name": common::name("bad-type"), "kind": "Conveyor", "height_mm": 0 })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
 
     let prefix = format!("{}-", common::name("cv"));
     let (status, body) = common::send(

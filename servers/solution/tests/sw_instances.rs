@@ -758,7 +758,7 @@ async fn an_instance_inherits_its_organization_from_the_host_agent() {
     let (status, page) = send(
         &fx.app,
         "GET",
-        &format!("/api/v1/sw-instances?organization_id={org_id}"),
+        &format!("/api/v1/sw-instances?filter[organization_id]={org_id}"),
         None,
     )
     .await;

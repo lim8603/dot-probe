@@ -27,8 +27,8 @@ test('앱바는 제품 이름을 말한다 — 화면 이름이 아니라', asyn
 
   // 기준정보로 옮겨도 앱바 문구는 그대로다. 예전엔 여기서도 "관제"라고 적혀
   // SideNav 의 관제 항목과 충돌했다.
-  await page.getByRole('link', { name: ko.nav.robots, exact: true }).click();
-  await page.waitForURL('**/master/robots');
+  await page.getByRole('link', { name: ko.nav.users, exact: true }).click();
+  await page.waitForURL('**/master/users');
   await expect(banner.getByText(ko.app.brand, { exact: true })).toBeVisible();
 });
 
@@ -46,7 +46,7 @@ test('브레드크럼은 섹션 / 화면을 따라간다', async ({ page }) => {
 
 test('SideNav 접기 — 라벨이 사라져도 이동은 툴팁으로 남는다', async ({ page }) => {
   await page.goto('/fleet');
-  await expect(page.getByRole('link', { name: ko.nav.robots, exact: true })).toBeVisible();
+  await expect(page.getByRole('link', { name: ko.nav.users, exact: true })).toBeVisible();
 
   // 데스크톱 Drawer 로 좁힌다: 모바일 임시 Drawer 는 `keepMounted` 라 화면에
   // 없어도 DOM 에 남아 있고, 문서 전역으로 세면 그쪽 라벨이 잡힌다.
@@ -62,7 +62,7 @@ test('SideNav 접기 — 라벨이 사라져도 이동은 툴팁으로 남는다
   await expect(desktopNav.getByText(ko.nav.section.master, { exact: true })).toHaveCount(0);
 
   await page.getByRole('button', { name: ko.nav.expand }).click();
-  await expect(page.getByRole('link', { name: ko.nav.robots, exact: true })).toBeVisible();
+  await expect(page.getByRole('link', { name: ko.nav.users, exact: true })).toBeVisible();
 });
 
 test('시뮬레이션은 네 번째 섹션이다 — 항목 3종과 라우트', async ({ page }) => {
@@ -80,14 +80,20 @@ test('시뮬레이션은 네 번째 섹션이다 — 항목 3종과 라우트', 
     ko.nav.section.solutions,
     ko.nav.section.simulation,
     ko.nav.section.master,
+    // 시스템(설정) — 솔루션 서버 전역 값의 자리(시안 `AppShell` #191). 맨 아래다.
+    ko.nav.section.system,
   ]);
 
+  // 「로봇」은 기준정보 절에도 있다 — 시뮬레이션 절(헤더 다음 목록) 안에서만 고른다.
+  const simulationList = desktopNav
+    .locator('.MuiList-root')
+    .filter({ has: page.getByText(ko.nav.section.simulation, { exact: true }) });
   for (const [label, path] of [
     [ko.nav.orderSim, '/simulation/orders'],
     [ko.nav.robotSim, '/simulation/robots'],
     [ko.nav.environment, '/simulation/environment'],
   ] as const) {
-    await page.getByRole('link', { name: label, exact: true }).click();
+    await simulationList.getByRole('link', { name: label, exact: true }).click();
     await page.waitForURL(`**${path}`);
     await expect(page.getByLabel(ko.nav.breadcrumb)).toContainText(ko.nav.section.simulation);
   }
@@ -102,8 +108,8 @@ test('뒤로/앞으로 — 갈 곳이 없으면 비활성이다', async ({ page 
   await expect(back).toBeDisabled();
   await expect(forward).toBeDisabled();
 
-  await page.getByRole('link', { name: ko.nav.robots, exact: true }).click();
-  await page.waitForURL('**/master/robots');
+  await page.getByRole('link', { name: ko.nav.users, exact: true }).click();
+  await page.waitForURL('**/master/users');
   await expect(back).toBeEnabled();
   await expect(forward).toBeDisabled();
 
@@ -112,5 +118,5 @@ test('뒤로/앞으로 — 갈 곳이 없으면 비활성이다', async ({ page 
   await expect(forward).toBeEnabled();
 
   await forward.click();
-  await page.waitForURL('**/master/robots');
+  await page.waitForURL('**/master/users');
 });

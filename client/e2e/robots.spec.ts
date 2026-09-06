@@ -43,7 +43,7 @@ test('로봇 모델→인스턴스 마스터-디테일 + 셀 배열 + 일괄 추
   // 적재 자리 = 셀 배열: 행 추가 → 1×1×1, 열 추가 → 1×2. 셀은 지우지 않고 끈다.
   await dialog.getByRole('button', { name: '행 추가' }).click();
   await dialog.getByRole('button', { name: '열 추가' }).click();
-  await expect(dialog.getByTestId('cell-array-cols')).toHaveText('2');
+  await expect(dialog.getByTestId('cell-array-cols')).toHaveValue('2');
   await dialog.getByRole('button', { name: 'A2', exact: true }).click();
   await dialog.getByLabel('별칭').fill('오른쪽');
   await dialog.getByRole('switch', { name: '사용' }).click();

@@ -2,8 +2,9 @@ import { useMemo, useState } from 'react';
 import { Controller, useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { z } from 'zod';
-import { Box, Chip, Stack, TextField, Typography } from '@mui/material';
-import { useTranslation } from 'react-i18next';
+import { Box, Chip, Link, Stack, TextField, Typography } from '@mui/material';
+import { Trans, useTranslation } from 'react-i18next';
+import { Link as RouterLink } from 'react-router-dom';
 import FormDialogFrame from '../CrudForm/FormDialogFrame';
 import { apiClient } from '../../api/client';
 import { useAppDispatch } from '../../app/hooks';
@@ -39,6 +40,7 @@ export default function BatchCreateDialog({
   ownerId,
   ownerName,
   defaultPrefix,
+  noun = 'serial',
 }: {
   open: boolean;
   onClose: () => void;
@@ -52,6 +54,8 @@ export default function BatchCreateDialog({
   /** 다이얼로그 부제(어느 타입의 개체인가). */
   ownerName: string;
   defaultPrefix?: string;
+  /** 채번되는 것의 이름 — 로봇 · 운반물은 시리얼, 설비는 자산번호(시안 `EquipMasterDetail`). */
+  noun?: 'serial' | 'asset';
 }) {
   const { t } = useTranslation('solution');
   const { t: tc } = useTranslation('common');
@@ -138,12 +142,22 @@ export default function BatchCreateDialog({
         render={({ field, fieldState }) => (
           <TextField
             {...field}
-            label={t('batch.prefix')}
+            label={t(noun === 'asset' ? 'batch.prefixAsset' : 'batch.prefix')}
             required
             autoFocus
             error={!!fieldState.error}
             helperText={
-              fieldState.error?.message ?? (defaultPrefix ? t('batch.prefixDefaultHelp') : t('batch.prefixHelp'))
+              fieldState.error?.message ??
+              (defaultPrefix ? (
+                // 「기본값은 **설정** 에서 바꿉니다」 — 설정은 링크다(시안 ②).
+                <Trans
+                  t={t}
+                  i18nKey="batch.prefixDefaultHelp"
+                  components={{ settingsLink: <Link component={RouterLink} to="/settings" /> }}
+                />
+              ) : (
+                t('batch.prefixHelp')
+              ))
             }
           />
         )}
@@ -182,7 +196,7 @@ export default function BatchCreateDialog({
       </Box>
       <Box data-testid="batch-preview">
         <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mb: 0.5 }}>
-          {t('batch.preview', { count })}
+          {t(noun === 'asset' ? 'batch.previewAsset' : 'batch.preview', { count })}
         </Typography>
         <Stack direction="row" spacing={0.75} flexWrap="wrap" useFlexGap>
           {preview.map((serial, i) => (

@@ -171,7 +171,13 @@
       "specSectionCaption": "该类型的所有个体共享",
       "noSchema": "该种类没有规格架构 — 请直接编辑 JSON。",
       "specJson": "规格 JSON",
-      "specJsonHelp": "保存时校验是否为有效 JSON"
+      "specJsonHelp": "保存时校验是否为有效 JSON",
+      "manufacturerHelp": "厂商类型必须选择制造商 — 仅通用（系统）类型可留空",
+      "width_mm": "宽 W (mm)",
+      "depth_mm": "深 D (mm)",
+      "height_mm": "高 H (mm)",
+      "ports": "端口阵列",
+      "portsHelp": "以行 × 列 × 层声明后，布置时端口按此阵列生成 — 故障端口停用，不删除"
     },
     "kinds": {
       "Charger": "充电器",
@@ -216,7 +222,9 @@
       "nameRequired": "此项为必填项",
       "propertiesJson": "必须是 JSON 对象格式",
       "specRequired": "此项为必填项",
-      "specNumber": "只能输入数字"
+      "specNumber": "只能输入数字",
+      "manufacturerRequired": "厂商类型必须选择制造商",
+      "positive": "请输入大于 0 的整数"
     },
     "filterPlaceholder": "按类型名称搜索…",
     "system": {
@@ -258,7 +266,15 @@
       "updatedAt": "更新日期",
       "noSpecs": "未登记规格",
       "on": "启用",
-      "off": "停用"
+      "off": "停用",
+      "ports": "端口阵列",
+      "noPorts": "无端口 — 布置该类型不会生成端口",
+      "dims": "尺寸 W × D × H"
+    },
+    "ports": {
+      "summary": "{{count}} 端口 · {{rows}}×{{cols}}",
+      "levels": "{{levels}} 层",
+      "none": "无端口"
     }
   },
   "swPackages": {
@@ -675,7 +691,7 @@
     "disabledCount": "停用 {{count}}",
     "none": "无位置 (0 × 0 × 0)",
     "empty": "增加行、列或层即可生成格子 — 键为 A1 …，多层时形如 A1-L2",
-    "pickHint": "点击格子可修改别名与是否使用 — 格子只停用，不删除",
+    "pickHint": "点击格子可设置别名与是否使用 — 故障格子停用，不删除",
     "label": "别名",
     "labelHelp": "键保持可见，别名为辅助名称",
     "enabled": "使用",
@@ -685,12 +701,24 @@
     "title": "设置",
     "subtitle": "解决方案服务器全局设置 — 管理员及以上可修改。监控（fleet）的值在监控页面的回放栏修改。",
     "readOnly": "只读",
+    "scope": "适用于本服务器上的所有解决方案",
+    "sectionMeta": "服务器全局",
+    "readOnlyBanner": "只读 — 没有编辑权限",
+    "readOnlyDetail": "仅 administrator 可编辑 — 当前权限只能查看值。",
+    "previewLabel": "预览",
+    "note": {
+      "readOnly": "只读 — 没有编辑权限",
+      "empty": "前缀为空时无法保存",
+      "idle": "保存后，下一次批量添加将以此值打开",
+      "saved": "已保存 — 下一次批量添加将以此值打开"
+    },
     "batchPrefix": {
       "title": "批量添加前缀默认值",
       "caption": "批量创建个体时前缀栏预填的值。可在当前位置修改；未传前缀的 API 调用使用此值。",
       "robot": "机器人实例",
       "equipment": "设备实例",
-      "payload": "载运物实例"
+      "payload": "载运物实例",
+      "why": "批量添加对话框将以此值打开 — 在那里修改只影响那一批。"
     },
     "preview": "例如 {{sample}}",
     "save": "保存",
@@ -703,12 +731,14 @@
     "title": "添加个体",
     "prefix": "序列号前缀",
     "prefixHelp": "例如 TOTE-（后面接编号）",
-    "prefixDefaultHelp": "默认值在设置中修改 — 也可在此直接改写",
+    "prefixDefaultHelp": "默认值在<settingsLink>设置</settingsLink>中修改 — 也可在此直接改写",
+    "prefixAsset": "资产编号前缀",
     "startNo": "起始编号",
     "startNoHelp": "输入 0001 可保留位数",
     "count": "数量",
     "countHelp": "1 ~ {{max}}",
     "preview": "将生成的序列号（{{count}} 个）",
+    "previewAsset": "将生成的资产编号（{{count}} 个）",
     "footNote": "全部创建或全部不创建 — 若已有相同序列号则整批拒绝",
     "created": "已创建 {{count}} 个个体。",
     "validation": {

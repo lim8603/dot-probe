@@ -9,7 +9,8 @@
       "operations": "운영",
       "solutions": "솔루션",
       "simulation": "시뮬레이션",
-      "master": "기준정보"
+      "master": "기준정보",
+      "system": "시스템"
     },
     "fleet": "관제",
     "rules": "규칙",

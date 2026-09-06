@@ -23,11 +23,7 @@ export default function Breadcrumb() {
     .filter(({ item }) => pathname === item.path || pathname.startsWith(`${item.path}/`))
     .sort((a, b) => b.item.path.length - a.item.path.length)[0];
 
-  const parts = match
-    ? [t(`nav.section.${match.section.key}`), t(`nav.${match.item.key}`)]
-    : pathname.startsWith('/settings')
-      ? [t('nav.settings')]
-      : [];
+  const parts = match ? [t(`nav.section.${match.section.key}`), t(`nav.${match.item.key}`)] : [];
 
   return (
     <Box

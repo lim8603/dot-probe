@@ -751,6 +751,20 @@
             "type": "string",
             "format": "date-time"
           },
+          "depth_mm": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32"
+          },
+          "height_mm": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32"
+          },
           "id": {
             "type": "string",
             "format": "uuid"
@@ -789,6 +803,14 @@
           "updated_at": {
             "type": "string",
             "format": "date-time"
+          },
+          "width_mm": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "Physical envelope, millimetres (0051 — number + unit stored apart, the\nrobot-model idiom). Kind-specific specs stay in `spec`."
           }
         }
       },
@@ -3460,6 +3482,20 @@
           "kind"
         ],
         "properties": {
+          "depth_mm": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32"
+          },
+          "height_mm": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32"
+          },
           "kind": {
             "type": "string"
           },
@@ -3478,7 +3514,14 @@
             "type": "object",
             "description": "`CellArray`; omitted = no ports."
           },
-          "spec": {}
+          "spec": {},
+          "width_mm": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32"
+          }
         }
       },
       "UpsertJobTemplate": {

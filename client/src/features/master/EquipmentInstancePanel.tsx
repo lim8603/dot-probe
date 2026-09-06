@@ -8,6 +8,7 @@ import { useTranslation } from 'react-i18next';
 import CrudTable from '../../components/CrudTable/CrudTable';
 import CrudEditFormDialog from '../../components/CrudForm/CrudEditFormDialog';
 import CrudConfirmDeleteDialog from '../../components/CrudForm/CrudConfirmDeleteDialog';
+import BatchCreateDialog from '../../components/master/BatchCreateDialog';
 import { useCrudResource } from '../../hooks/useCrudResource';
 import { useCrudEditDialog } from '../../hooks/useCrudEditDialog';
 import { useCrudGridModels } from '../../hooks/useCrudGridModels';
@@ -17,6 +18,8 @@ import { apiClient } from '../../api/client';
 import { type components } from '../../api/types';
 import { OrganizationSelect } from './OrganizationField';
 import { useOrganizations, useOrganizationLabel } from './useOrganizations';
+import { useBatchPrefix } from '../settings/useSettings';
+import { formatPortSummary } from './equipmentPorts';
 
 type EquipmentType = components['schemas']['EquipmentType'];
 type Equipment = components['schemas']['Equipment'];
@@ -72,6 +75,9 @@ const EMPTY_FORM: InstanceFormValues = {
  * `placements`(어느 솔루션 도면이 이 개체를 가리키는가)이고, 「미배치」 필터는
  * 그 그림자 `placed=false` 다(S3). 「타입 교체」(벤더 확정)는 편집 다이얼로그의
  * 타입 선택 — 배치·포트·직접통신은 배치가 개체를 가리키므로 바뀌지 않는다.
+ *
+ * 디자인 A(#188~#191): 개체 추가 = **일괄 다이얼로그**(자산번호 접두어 기본값은 전역 설정 ·
+ * 설비는 시리얼 컬럼이 없어 `name` 을 채번한다) · 패널 머리에 타입 포트 배열 요약(「2포트 · 1×2」).
  */
 export default function EquipmentInstancePanel({
   type,
@@ -89,6 +95,9 @@ export default function EquipmentInstancePanel({
   const orgLabel = useOrganizationLabel(orgs.byId);
   const capabilityOptions = useCapabilityOptions('equipment');
   const unplacedOnly = crud.query.filters.placed === 'false';
+  const [batchOpen, setBatchOpen] = useState(false);
+  const defaultPrefix = useBatchPrefix('equipment');
+  const portSummary = formatPortSummary(type.ports, t);
 
   // 타입 교체 후보 — 같은 종류의 실제 모델(범용 제외). 다이얼로그를 열 때마다 최신.
   const [swapCandidates, setSwapCandidates] = useState<EquipmentType[]>([]);
@@ -263,6 +272,13 @@ export default function EquipmentInstancePanel({
           variant="outlined"
           sx={{ height: 20, fontSize: 11.5, fontWeight: 700 }}
         />
+        {/* 「포트」 = 타입의 포트 배열 요약 — 배치 시 포트가 이 배열대로 생긴다(ADR-066). */}
+        <Chip
+          size="small"
+          variant="outlined"
+          label={portSummary ?? t('equipments.ports.none')}
+          sx={{ height: 20, fontSize: 11.5, color: portSummary ? 'text.secondary' : 'text.disabled' }}
+        />
         <Box sx={{ flex: 1 }} />
         {/* 「전체 | 미배치」 — 서버 `placed` 그림자 필터(0041). */}
         <Chip
@@ -291,9 +307,23 @@ export default function EquipmentInstancePanel({
         rowCount={crud.total}
         loading={crud.loading}
         {...grid}
-        onAdd={canWrite ? edit.openCreate : undefined}
+        onAdd={canWrite ? () => setBatchOpen(true) : undefined}
         onEdit={canWrite ? (id) => void edit.openEdit(id) : undefined}
         onDelete={canWrite ? (id) => void edit.openDelete(id) : undefined}
+      />
+
+      <BatchCreateDialog
+        // 설정이 늦게 오면 접두어 기본값이 첫 렌더에 없다 — 값이 바뀌면 다시 세운다.
+        key={defaultPrefix ?? ''}
+        open={batchOpen}
+        onClose={() => setBatchOpen(false)}
+        onCreated={() => crud.refresh()}
+        resource="equipments"
+        ownerKey="type_id"
+        ownerId={type.id}
+        ownerName={type.name}
+        defaultPrefix={defaultPrefix}
+        noun="asset"
       />
 
       <CrudEditFormDialog

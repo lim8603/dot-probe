@@ -63,6 +63,11 @@ pub struct EquipmentType {
     /// (ADR-066). Shown as 「n포트 · r×c」 on instance rows.
     #[schema(value_type = Object)]
     pub ports: Value,
+    /// Physical envelope, millimetres (0051 — number + unit stored apart, the
+    /// robot-model idiom). Kind-specific specs stay in `spec`.
+    pub width_mm: Option<i32>,
+    pub depth_mm: Option<i32>,
+    pub height_mm: Option<i32>,
     /// Seeded generic row: undeletable, kind is fixed.
     pub is_system: bool,
     /// Instances (`equipments`) pointing at this type.
@@ -83,6 +88,12 @@ pub struct UpsertEquipmentType {
     #[serde(default = "super::empty_cell_array")]
     #[schema(value_type = Object)]
     pub ports: Value,
+    #[serde(default)]
+    pub width_mm: Option<i32>,
+    #[serde(default)]
+    pub depth_mm: Option<i32>,
+    #[serde(default)]
+    pub height_mm: Option<i32>,
 }
 
 /// `/equipment-types` CRUD routes.
@@ -105,6 +116,15 @@ fn validate(body: &UpsertEquipmentType) -> ApiResult<()> {
         ));
     }
     super::validate_cell_array(&body.ports, "ports")?;
+    for (name, value) in [
+        ("width_mm", body.width_mm),
+        ("depth_mm", body.depth_mm),
+        ("height_mm", body.height_mm),
+    ] {
+        if value.is_some_and(|v| v <= 0) {
+            return Err(ApiError::Validation(format!("{name} must be positive")));
+        }
+    }
     Ok(())
 }
 
@@ -136,8 +156,9 @@ async fn create(
 ) -> ApiResult<(StatusCode, Json<EquipmentType>)> {
     validate(&body)?;
     let id: Uuid = sqlx::query_scalar(
-        "INSERT INTO equipment_types (name, kind, manufacturer_id, spec, ports)
-         VALUES ($1, $2, $3, $4, $5)
+        "INSERT INTO equipment_types
+            (name, kind, manufacturer_id, spec, ports, width_mm, depth_mm, height_mm)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
          RETURNING id",
     )
     .bind(&body.name)
@@ -145,6 +166,9 @@ async fn create(
     .bind(body.manufacturer_id)
     .bind(&body.spec)
     .bind(&body.ports)
+    .bind(body.width_mm)
+    .bind(body.depth_mm)
+    .bind(body.height_mm)
     .fetch_one(&state.pool)
     .await?;
     let row = fetch(&state, id).await?.ok_or(ApiError::NotFound)?;
@@ -170,6 +194,7 @@ async fn update(
     let updated: Option<Uuid> = sqlx::query_scalar(
         "UPDATE equipment_types SET
             name = $2, kind = $3, manufacturer_id = $4, spec = $5, ports = $7,
+            width_mm = $8, depth_mm = $9, height_mm = $10,
             updated_at = now()
          WHERE id = $1 AND ($6::timestamptz IS NULL OR updated_at = $6)
          RETURNING id",
@@ -181,6 +206,9 @@ async fn update(
     .bind(&body.spec)
     .bind(expected)
     .bind(&body.ports)
+    .bind(body.width_mm)
+    .bind(body.depth_mm)
+    .bind(body.height_mm)
     .fetch_optional(&state.pool)
     .await?;
     match updated {

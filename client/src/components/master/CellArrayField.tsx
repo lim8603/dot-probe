@@ -14,6 +14,7 @@ import { useTranslation } from 'react-i18next';
 import { Add, Remove } from '../icons';
 import {
   type CellArray,
+  MAX_DIM,
   cellsByLevel,
   resizeCellArray,
   summarizeCellArray,
@@ -24,12 +25,13 @@ const DIMS = ['rows', 'cols', 'levels'] as const;
 type Dim = (typeof DIMS)[number];
 
 /**
- * 셀 배열 조각 (디자인 A 판단 D · ADR-066 Amendment 1) — 로봇 「적재 자리」와 설비
- * 타입 「포트 배열」이 같은 조각을 쓴다.
+ * 셀 배열 조각 (디자인 A 판단 D · ADR-066 Amendment 1 · 시안 #191) — 로봇 「적재 자리」와
+ * 설비 타입 「포트 배열」이 같은 조각을 쓴다.
  *
- * 행 · 열 · 단은 ＋/－ 로만 늘고 준다(개별 셀 삭제 없음). 격자 썸네일은 **키 그대로**
- * 보이고(별칭이 키를 가리면 표에서 못 찾는다), 셀을 누르면 아래 한 줄에서 별칭과
- * 「사용」 여부를 고친다. 비활성 셀은 빗금 + 글자로 말한다 — 색만으로 뜻을 싣지 않는다.
+ * 행 · 열 · 단은 스테퍼(－ / 숫자 칸 / ＋)로만 늘고 준다 — 개별 셀 삭제 UI 는 없다. 격자
+ * 썸네일은 **키 그대로** 보이고(별칭이 키를 가리면 표에서 못 찾는다), 셀을 누르면 아래
+ * 한 줄에서 별칭과 「사용」 여부를 고친다. 비활성 셀은 빗금 + 점선 테두리 + 취소선 +
+ * 글자로 말한다 — 빗금 하나는 24px 에서 회색 판처럼 보인다(디자인 판단 #191).
  */
 export default function CellArrayField({
   value,
@@ -47,10 +49,10 @@ export default function CellArrayField({
   const selected = value.cells.find((c) => c.id === selectedId) ?? null;
   const editable = !readOnly && !!onChange;
 
-  const bump = (dim: Dim, delta: number) => {
+  const setDim = (dim: Dim, raw: number) => {
     if (!onChange) return;
     const next = { rows: value.rows, cols: value.cols, levels: value.levels };
-    next[dim] = Math.max(0, next[dim] + delta);
+    next[dim] = Math.max(0, Math.min(MAX_DIM, Math.floor(raw)));
     // 0 은 셋이 함께다 — 한 축만 0 이면 서버가 「선언만 있고 셀 없음」으로 거절한다.
     if (next[dim] === 0) onChange(resizeCellArray(value, 0, 0, 0));
     else if (value.rows === 0 || value.cols === 0 || value.levels === 0) {
@@ -61,24 +63,52 @@ export default function CellArrayField({
   return (
     <Stack spacing={1} data-testid="cell-array-field">
       {editable && (
-        <Stack direction="row" spacing={2} flexWrap="wrap" useFlexGap>
+        <Stack direction="row" spacing={1.5} flexWrap="wrap" useFlexGap>
           {DIMS.map((dim) => (
-            <Stack key={dim} direction="row" alignItems="center" spacing={0.25}>
-              <Typography variant="caption" color="text.secondary" sx={{ mr: 0.5 }}>
+            // 스테퍼 = 시안의 「－ | 숫자 | 단위 | ＋」 한 덩어리 — 숫자 칸에 직접 적어도 된다.
+            <Stack
+              key={dim}
+              direction="row"
+              alignItems="center"
+              sx={{ border: 1, borderColor: 'divider', borderRadius: 1, overflow: 'hidden' }}
+            >
+              <IconButton
+                size="small"
+                aria-label={t(`cellArray.remove.${dim}`)}
+                onClick={() => setDim(dim, value[dim] - 1)}
+                disabled={value[dim] === 0}
+                sx={{ borderRadius: 0 }}
+              >
+                <Remove fontSize="inherit" />
+              </IconButton>
+              <TextField
+                size="small"
+                variant="standard"
+                value={value[dim]}
+                onChange={(e) => {
+                  const n = Number(e.target.value);
+                  if (Number.isInteger(n)) setDim(dim, n);
+                }}
+                slotProps={{
+                  input: { disableUnderline: true },
+                  htmlInput: {
+                    inputMode: 'numeric',
+                    'aria-label': t(`cellArray.${dim}`),
+                    'data-testid': `cell-array-${dim}`,
+                    sx: { width: 30, textAlign: 'center', fontWeight: 600, py: 0.25 },
+                  },
+                }}
+              />
+              <Typography variant="caption" color="text.secondary" sx={{ px: 0.75 }}>
                 {t(`cellArray.${dim}`)}
               </Typography>
               <IconButton
                 size="small"
-                aria-label={t(`cellArray.remove.${dim}`)}
-                onClick={() => bump(dim, -1)}
-                disabled={value[dim] === 0}
+                aria-label={t(`cellArray.add.${dim}`)}
+                onClick={() => setDim(dim, value[dim] + 1)}
+                disabled={value[dim] >= MAX_DIM}
+                sx={{ borderRadius: 0 }}
               >
-                <Remove fontSize="inherit" />
-              </IconButton>
-              <Typography sx={{ minWidth: 20, textAlign: 'center', fontWeight: 600 }} data-testid={`cell-array-${dim}`}>
-                {value[dim]}
-              </Typography>
-              <IconButton size="small" aria-label={t(`cellArray.add.${dim}`)} onClick={() => bump(dim, 1)}>
                 <Add fontSize="inherit" />
               </IconButton>
             </Stack>
@@ -122,12 +152,16 @@ export default function CellArrayField({
                       onClick={() => setSelectedId(isSelected ? null : cell.id)}
                       aria-label={cell.enabled ? cell.id : `${cell.id} ${t('cellArray.disabledText')}`}
                       aria-pressed={isSelected}
-                      title={cell.label ? `${cell.id} · ${cell.label}` : cell.id}
+                      title={
+                        (cell.label ? `${cell.id} · ${cell.label}` : cell.id) +
+                        (cell.enabled ? '' : ` · ${t('cellArray.disabledText')}`)
+                      }
                       sx={{
                         height: 30,
                         border: 1,
                         borderColor: isSelected ? 'primary.main' : cell.label ? 'text.secondary' : 'divider',
-                        borderStyle: cell.label ? 'solid' : 'solid',
+                        // 비활성 = 점선 테두리 + 빗금 + 취소선 — 색만으로 말하지 않는다(WCAG).
+                        borderStyle: cell.enabled ? 'solid' : 'dashed',
                         outline: isSelected ? '2px solid' : 'none',
                         outlineColor: 'primary.main',
                         borderRadius: 0.75,

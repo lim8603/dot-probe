@@ -16,6 +16,7 @@ import { useCrudGridModels } from '../../hooks/useCrudGridModels';
 import { type components } from '../../api/types';
 import { OrganizationSelect } from './OrganizationField';
 import { useOrganizations } from './useOrganizations';
+import { useBatchPrefix } from '../settings/useSettings';
 
 type Payload = components['schemas']['Payload'];
 type PayloadInstance = components['schemas']['PayloadInstance'];
@@ -127,6 +128,7 @@ export default function PayloadInstancePanel({
   // 개체 추가 = 일괄 다이얼로그(접두어 · 시작 번호 · 수량 · 조직 — 시안 「인스턴스
   // 추가」). 한 개도 수량 1 로 만든다. 상태 · 최대 사용횟수는 만든 뒤 편집에서.
   const [batchOpen, setBatchOpen] = useState(false);
+  const defaultPrefix = useBatchPrefix('payload');
 
   const columns: GridColDef[] = useMemo(
     () => [
@@ -203,6 +205,8 @@ export default function PayloadInstancePanel({
       />
 
       <BatchCreateDialog
+        // 설정이 늦게 오면 접두어 기본값이 첫 렌더에 없다 — 값이 바뀌면 다시 세운다.
+        key={defaultPrefix ?? ''}
         open={batchOpen}
         onClose={() => setBatchOpen(false)}
         onCreated={() => crud.refresh()}
@@ -210,6 +214,7 @@ export default function PayloadInstancePanel({
         ownerKey="payload_id"
         ownerId={payload.id}
         ownerName={payload.name}
+        defaultPrefix={defaultPrefix}
       />
 
       <CrudEditFormDialog

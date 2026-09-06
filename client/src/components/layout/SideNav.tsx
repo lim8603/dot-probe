@@ -1,6 +1,5 @@
 import {
   Box,
-  Divider,
   Drawer,
   IconButton,
   List,
@@ -17,7 +16,6 @@ import {
 import {
   ArrowBack as BackIcon,
   ArrowForward as ForwardIcon,
-  Settings as SettingsIcon,
   ViewSidebar as SidebarToggleIcon,
 } from '../icons';
 import { useTranslation } from 'react-i18next';
@@ -33,7 +31,7 @@ export const DRAWER_WIDTH = 220;
 export const DRAWER_WIDTH_COLLAPSED = 64;
 
 /**
- * 사이드 네비게이션 — 4섹션 고정 트리 (ui_spec §2.1/§2.2, ia_map §3).
+ * 사이드 네비게이션 — 5섹션 고정 트리 (ui_spec §2.1/§2.2, ia_map §3 · 「시스템」 #191).
  * 섹션 헤더 = 비클릭 라벨, 항목은 역할별로 접근 가능한 것만 표시.
  * 데스크톱(md+): 상시 Drawer(접기 가능). 모바일(<md): sidebarOpen 임시 Drawer.
  */
@@ -49,7 +47,8 @@ export default function SideNav() {
   const history = useViewHistory();
 
   /** 현재 경로와 가장 길게 일치하는 항목만 선택 표시 (`/solutions` vs `/solutions/compare`). */
-  const selectedPath = [...NAV_SECTIONS.flatMap((s) => s.items).map((i) => i.path), '/settings']
+  const selectedPath = NAV_SECTIONS.flatMap((s) => s.items)
+    .map((i) => i.path)
     .filter((p) => location.pathname === p || location.pathname.startsWith(`${p}/`))
     .sort((a, b) => b.length - a.length)[0];
 
@@ -153,18 +152,6 @@ export default function SideNav() {
             </List>
           );
         })}
-        {/* 설정 — IA 3섹션 밖의 공통 항목(개인 설정)이라 트리 하단에 분리 배치. */}
-        <Divider />
-        <List dense>
-          <NavRow
-            to="/settings"
-            label={t('nav.settings')}
-            Icon={SettingsIcon}
-            selected={selectedPath === '/settings'}
-            collapsed={collapsed}
-            onNavigate={() => dispatch(sidebarSet(false))}
-          />
-        </List>
       </Box>
     </>
   );

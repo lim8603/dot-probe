@@ -16,6 +16,7 @@ import {
   Public,
   Repeat,
   RocketLaunch,
+  Settings,
   SmartToy,
   VerifiedUser,
   Protocol,
@@ -56,7 +57,8 @@ export type NavKey =
   | 'payloads'
   | 'workInstructions'
   | 'jobTemplates'
-  | 'swPackages';
+  | 'swPackages'
+  | 'settings';
 
 export interface NavItem {
   /** `common:nav.<key>` 라벨 키 */
@@ -70,7 +72,7 @@ export interface NavItem {
 
 export interface NavSection {
   /** `common:nav.section.<key>` 라벨 키 */
-  key: 'operations' | 'solutions' | 'simulation' | 'master';
+  key: 'operations' | 'solutions' | 'simulation' | 'master' | 'system';
   items: NavItem[];
 }
 
@@ -159,5 +161,11 @@ export const NAV_SECTIONS: NavSection[] = [
       },
       { key: 'swPackages', path: '/master/sw-packages', permission: 'solution:read', Icon: Layers },
     ],
+  },
+  {
+    // 시스템 — 솔루션 서버 전역 설정(시안 `AppShell` #191). 권한 없이 누구나 열고,
+    // 고치는 것은 페이지가 `settings:write` 로 가른다(administrator 미만 = 읽기 전용).
+    key: 'system',
+    items: [{ key: 'settings', path: '/settings', Icon: Settings }],
   },
 ];

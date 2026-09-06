@@ -20,6 +20,14 @@ import MasterDetailShell from '../../components/CrudTable/MasterDetailShell';
 import CrudEditFormDialog from '../../components/CrudForm/CrudEditFormDialog';
 import CrudConfirmDeleteDialog from '../../components/CrudForm/CrudConfirmDeleteDialog';
 import SchemaFields from '../../components/CrudForm/SchemaFields';
+import CellArrayField from '../../components/master/CellArrayField';
+import {
+  type CellArray,
+  EMPTY_CELL_ARRAY,
+  parseCellArray,
+  serializeCellArray,
+  summarizeCellArray,
+} from '../../components/master/cellArray';
 import {
   SPEC_NUMBER_RE,
   seedSpecValues,
@@ -29,6 +37,7 @@ import {
   type SpecValues,
 } from '../../components/CrudForm/schemaSpec';
 import EquipmentInstancePanel from './EquipmentInstancePanel';
+import { formatPortSummary } from './equipmentPorts';
 import { useCrudResource } from '../../hooks/useCrudResource';
 import { useCrudEditDialog } from '../../hooks/useCrudEditDialog';
 import { useCrudGridModels } from '../../hooks/useCrudGridModels';
@@ -72,8 +81,14 @@ interface FormValues {
   name: string;
   /** 서버 목록 유래 — 목록 밖 저장값도 원문 유지한다(강제 변환 없음). */
   kind: string;
-  /** 제조사 = 조직 (ADR-030 Amendment 1). 범용(시스템) 타입은 비어 있다. */
+  /** 제조사 = 조직 (ADR-030 Amendment 1). 범용(시스템) 타입은 비어 있고, 벤더 타입은 필수(화면 규칙). */
   manufacturer_id: string;
+  /** 치수 W/D/H(mm) — 축마다 한 칸, 문자열로 받아 제출 시 숫자화(단위는 라벨). */
+  width_mm: string;
+  depth_mm: string;
+  height_mm: string;
+  /** 포트 배열 — 배치 시 포트가 이 배열대로 생긴다(ADR-066 · 로봇 적재 자리와 같은 조각). */
+  ports: CellArray;
   /** 스키마 모드 제원 값 (숫자/enum = 문자열, 스위치 = boolean). */
   specs: SpecValues;
   /** 폴백(no-schema) 모드의 JSON 텍스트. */
@@ -84,9 +99,27 @@ const EMPTY_FORM: FormValues = {
   name: '',
   kind: 'Charger',
   manufacturer_id: '',
+  width_mm: '',
+  depth_mm: '',
+  height_mm: '',
+  ports: EMPTY_CELL_ARRAY,
   specs: {},
   specJson: '{}',
 };
+
+const DIM_FIELDS = ['width_mm', 'depth_mm', 'height_mm'] as const;
+const POSITIVE_INT_RE = /^[1-9]\d*$/;
+
+function optionalInt(raw: string): number | null {
+  const s = raw.trim();
+  return s ? Number(s) : null;
+}
+
+function fmtDim(type: EquipmentType): string | null {
+  const dims = [type.width_mm, type.depth_mm, type.height_mm];
+  if (dims.every((d) => d == null)) return null;
+  return dims.map((d) => (d == null ? '—' : String(d))).join(' × ') + ' mm';
+}
 
 function asObject(value: unknown): Record<string, unknown> {
   return value && typeof value === 'object' && !Array.isArray(value)
@@ -108,6 +141,10 @@ function asObject(value: unknown): Record<string, unknown> {
  *
  * 개체의 **배치**(어느 솔루션 도면의 어디에 놓였나)는 여기 없다 — 레이아웃
  * 편집기가 등록된 개체를 골라 놓는다(S2).
+ *
+ * 디자인 2차 A(#188~#191): 제조사 = 조직 선택(벤더 타입은 필수) · 치수 W/D/H · **「포트 배열」**
+ * = 셀 배열 조각(ADR-066 Amendment 1 · 포트는 끄고 안 지움) · 전원 · 인터페이스 칸은 두지
+ * 않는다(Master #188 — 전기 사양은 설치 도면, 매체는 규약 · 종류별 사양은 `spec` 그대로).
  */
 export default function EquipmentsView() {
   const { t, i18n } = useTranslation('solution');
@@ -144,17 +181,41 @@ export default function EquipmentsView() {
     return Object.fromEntries(entries) as Record<string, SpecFieldDef[]>;
   }, [kindDefs]);
 
-  const formSchema = useMemo(
-    () =>
-      z
+  // 편집 진입 시점의 원본 spec/종류 — 스키마 밖 키 보존과 "원래 종류로
+  // 되돌아오면 원본 값 복원" 시딩의 기준. 다른 종류로 바꾸면 빈 기반을 쓴다.
+  const [original, setOriginal] = useState<{
+    kind: string | null;
+    spec: Record<string, unknown>;
+    isSystem: boolean;
+  }>({ kind: null, spec: {}, isSystem: false });
+
+  const formSchema = useMemo(() => {
+    const positiveInt = z
+      .string()
+      .trim()
+      .refine((v) => v === '' || POSITIVE_INT_RE.test(v), t('equipments.validation.positive'));
+    return z
         .object({
           name: z.string().trim().min(1, t('equipments.validation.nameRequired')),
           kind: z.string().min(1),
           manufacturer_id: z.string(),
+          width_mm: positiveInt,
+          depth_mm: positiveInt,
+          height_mm: positiveInt,
+          ports: z.custom<CellArray>(),
           specs: z.record(z.string(), z.union([z.string(), z.boolean()])),
           specJson: z.string(),
         })
         .superRefine((values, ctx) => {
+          // 벤더 타입은 제조사가 있어야 한다 — 범용(시스템) 타입만 비어 있다. 화면 규칙이다
+          // (서버는 선택 · #190 판정 14 와 같은 축).
+          if (!original.isSystem && !values.manufacturer_id) {
+            ctx.addIssue({
+              code: 'custom',
+              path: ['manufacturer_id'],
+              message: t('equipments.validation.manufacturerRequired'),
+            });
+          }
           const fields = kindFields[values.kind];
           if (fields) {
             for (const f of fields) {
@@ -193,22 +254,14 @@ export default function EquipmentsView() {
               message: t('equipments.validation.propertiesJson'),
             });
           }
-        }),
-    [t, kindFields],
-  );
+        });
+  }, [t, kindFields, original.isSystem]);
 
   const form = useForm<FormValues>({
     resolver: zodResolver(formSchema),
     defaultValues: EMPTY_FORM,
   });
 
-  // 편집 진입 시점의 원본 spec/종류 — 스키마 밖 키 보존과 "원래 종류로
-  // 되돌아오면 원본 값 복원" 시딩의 기준. 다른 종류로 바꾸면 빈 기반을 쓴다.
-  const [original, setOriginal] = useState<{
-    kind: string | null;
-    spec: Record<string, unknown>;
-    isSystem: boolean;
-  }>({ kind: null, spec: {}, isSystem: false });
   const baseFor = useCallback(
     (kind: string) => (kind === original.kind ? original.spec : {}),
     [original],
@@ -222,10 +275,15 @@ export default function EquipmentsView() {
       const spec = asObject(data?.spec);
       setOriginal({ kind: data ? kind : null, spec, isSystem: data?.is_system ?? false });
       const fields = kindFields[kind];
+      const str = (v: number | null | undefined) => (v == null ? '' : String(v));
       form.reset({
         name: data?.name ?? '',
         kind,
         manufacturer_id: data?.manufacturer_id ?? '',
+        width_mm: str(data?.width_mm),
+        depth_mm: str(data?.depth_mm),
+        height_mm: str(data?.height_mm),
+        ports: parseCellArray(data?.ports),
         specs: fields ? seedSpecValues(fields, spec) : {},
         specJson: JSON.stringify(spec, null, 2),
       });
@@ -325,6 +383,10 @@ export default function EquipmentsView() {
       name: values.name,
       kind: values.kind,
       manufacturer_id: values.manufacturer_id || null,
+      width_mm: optionalInt(values.width_mm),
+      depth_mm: optionalInt(values.depth_mm),
+      height_mm: optionalInt(values.height_mm),
+      ports: serializeCellArray(values.ports) as unknown as UpsertEquipmentType['ports'],
       spec: fields
         ? specsToProperties(fields, values.specs, baseFor(values.kind))
         : values.specJson.trim()
@@ -333,6 +395,11 @@ export default function EquipmentsView() {
     };
     await edit.submit(body);
   });
+
+  const selectedPorts = useMemo(
+    () => (selected ? parseCellArray(selected.ports) : EMPTY_CELL_ARRAY),
+    [selected],
+  );
 
   return (
     <Box sx={{ p: 2, height: '100%', boxSizing: 'border-box' }}>
@@ -403,6 +470,8 @@ export default function EquipmentsView() {
                   value: orgLabel(selected.manufacturer_id),
                 },
                 { label: t('equipments.columns.kind'), value: kindLabel(selected.kind) },
+                { label: t('equipments.detail.ports'), value: formatPortSummary(selected.ports, t) },
+                { label: t('equipments.detail.dims'), value: fmtDim(selected) },
                 {
                   label: t('equipments.columns.instanceCount'),
                   value: String(selected.instance_count),
@@ -417,7 +486,20 @@ export default function EquipmentsView() {
                 },
               ]}
               extra={
-                selectedSpecs.length > 0 ? (
+                <Stack spacing={1.5}>
+                  <Box>
+                    <Typography variant="subtitle2" sx={{ fontWeight: 600, mb: 0.5 }}>
+                      {t('equipments.detail.ports')}
+                    </Typography>
+                    {summarizeCellArray(selectedPorts).count > 0 ? (
+                      <CellArrayField key={selected.id} value={selectedPorts} readOnly />
+                    ) : (
+                      <Typography variant="caption" color="text.disabled">
+                        {t('equipments.detail.noPorts')}
+                      </Typography>
+                    )}
+                  </Box>
+                {selectedSpecs.length > 0 ? (
                   <Box
                     sx={{
                       display: 'grid',
@@ -451,7 +533,8 @@ export default function EquipmentsView() {
                   <Typography variant="body2" color="text.disabled">
                     {t('equipments.detail.noSpecs')}
                   </Typography>
-                )
+                )}
+                </Stack>
               }
             >
               <EquipmentInstancePanel key={selected.id} type={selected} canWrite={canWrite} />
@@ -518,13 +601,49 @@ export default function EquipmentsView() {
           <Controller
             name="manufacturer_id"
             control={form.control}
-            render={({ field }) => (
+            render={({ field, fieldState }) => (
               <ManufacturerSelect
                 organizations={orgs.organizations}
                 value={field.value}
                 onChange={(value) => field.onChange(value ?? '')}
+                required={!original.isSystem}
+                error={!!fieldState.error}
+                helperText={fieldState.error?.message}
               />
             )}
+          />
+        </Box>
+        <Box sx={{ display: 'flex', gap: 1 }}>
+          {DIM_FIELDS.map((name) => (
+            <Controller
+              key={name}
+              name={name}
+              control={form.control}
+              render={({ field, fieldState }) => (
+                <TextField
+                  {...field}
+                  label={t(`equipments.form.${name}`)}
+                  size="small"
+                  fullWidth
+                  error={!!fieldState.error}
+                  helperText={fieldState.error?.message}
+                  slotProps={{ input: { inputMode: 'numeric' } }}
+                />
+              )}
+            />
+          ))}
+        </Box>
+        <Box>
+          <Typography variant="subtitle2" sx={{ fontWeight: 600, mb: 0.25 }}>
+            {t('equipments.form.ports')}
+          </Typography>
+          <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mb: 0.5 }}>
+            {t('equipments.form.portsHelp')}
+          </Typography>
+          <Controller
+            name="ports"
+            control={form.control}
+            render={({ field }) => <CellArrayField value={field.value} onChange={field.onChange} />}
           />
         </Box>
 

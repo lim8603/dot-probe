@@ -171,7 +171,13 @@
       "specSectionCaption": "Shared by every unit of this type",
       "noSchema": "This kind has no spec schema — edit the JSON directly.",
       "specJson": "Specs JSON",
-      "specJsonHelp": "Validated as JSON on save"
+      "specJsonHelp": "Validated as JSON on save",
+      "manufacturerHelp": "Vendor types need a manufacturer — only generic (system) types leave it empty",
+      "width_mm": "Width W (mm)",
+      "depth_mm": "Depth D (mm)",
+      "height_mm": "Height H (mm)",
+      "ports": "Port array",
+      "portsHelp": "Declare rows × columns × levels and a placement gets its ports in that layout — a broken port is disabled, never deleted"
     },
     "kinds": {
       "Charger": "Charger",
@@ -216,7 +222,9 @@
       "nameRequired": "This field is required",
       "propertiesJson": "Must be a JSON object",
       "specRequired": "This field is required",
-      "specNumber": "Numbers only"
+      "specNumber": "Numbers only",
+      "manufacturerRequired": "Pick a manufacturer for a vendor type",
+      "positive": "Enter a whole number above 0"
     },
     "filterPlaceholder": "Search by type name…",
     "system": {
@@ -258,7 +266,15 @@
       "updatedAt": "Updated",
       "noSpecs": "No specs recorded",
       "on": "On",
-      "off": "Off"
+      "off": "Off",
+      "ports": "Port array",
+      "noPorts": "No ports — placing this type creates none",
+      "dims": "Size W × D × H"
+    },
+    "ports": {
+      "summary": "{{count}} port(s) · {{rows}}×{{cols}}",
+      "levels": "{{levels}} levels",
+      "none": "No ports"
     }
   },
   "swPackages": {
@@ -675,7 +691,7 @@
     "disabledCount": "{{count}} disabled",
     "none": "No slots (0 × 0 × 0)",
     "empty": "Add rows, columns or levels to create cells — keys are A1 …, with -L2 appended when stacked",
-    "pickHint": "Click a cell to set its label and whether it is in use — cells are disabled, never deleted",
+    "pickHint": "Click a cell to set its label and whether it is in use — a broken cell is disabled, never deleted",
     "label": "Label",
     "labelHelp": "The key stays visible; the label is a secondary name",
     "enabled": "In use",
@@ -685,12 +701,24 @@
     "title": "Settings",
     "subtitle": "Solution-wide settings — Administrators edit them. Fleet values live in the fleet view's rewind bar.",
     "readOnly": "Read only",
+    "scope": "Applies to every solution on this server",
+    "sectionMeta": "Server-wide",
+    "readOnlyBanner": "Read only — you cannot edit these",
+    "readOnlyDetail": "Only administrators edit settings — your role sees the values.",
+    "previewLabel": "Preview",
+    "note": {
+      "readOnly": "Read only — you cannot edit these",
+      "empty": "An empty prefix cannot be saved",
+      "idle": "Saved values open the next batch dialog",
+      "saved": "Saved — the next batch dialog opens with these values"
+    },
     "batchPrefix": {
       "title": "Default prefixes for batch creation",
       "caption": "Pre-filled in the prefix field when creating several instances at once. People can change it there; API callers that send no prefix use this value.",
       "robot": "Robot instances",
       "equipment": "Equipment instances",
-      "payload": "Payload instances"
+      "payload": "Payload instances",
+      "why": "The batch dialog opens with this value — changing it there affects that batch only."
     },
     "preview": "e.g. {{sample}}",
     "save": "Save",
@@ -703,12 +731,14 @@
     "title": "Add instances",
     "prefix": "Serial prefix",
     "prefixHelp": "e.g. TOTE- (the number follows)",
-    "prefixDefaultHelp": "The default comes from Settings — edit it here if you like",
+    "prefixDefaultHelp": "The default comes from <settingsLink>Settings</settingsLink> — edit it here if you like",
+    "prefixAsset": "Asset number prefix",
     "startNo": "Start number",
     "startNoHelp": "Type 0001 to keep the zero padding",
     "count": "Count",
     "countHelp": "1 – {{max}}",
     "preview": "Serials to create ({{count}})",
+    "previewAsset": "Asset numbers to create ({{count}})",
     "footNote": "All or nothing — an existing serial rejects the whole batch",
     "created": "Created {{count}} instance(s).",
     "validation": {

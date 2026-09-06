@@ -386,6 +386,10 @@ export interface components {
         EquipmentType: {
             /** Format: date-time */
             created_at: string;
+            /** Format: int32 */
+            depth_mm?: number | null;
+            /** Format: int32 */
+            height_mm?: number | null;
             /** Format: uuid */
             id: string;
             /**
@@ -412,6 +416,12 @@ export interface components {
             spec: unknown;
             /** Format: date-time */
             updated_at: string;
+            /**
+             * Format: int32
+             * @description Physical envelope, millimetres (0051 — number + unit stored apart, the
+             *     robot-model idiom). Kind-specific specs stay in `spec`.
+             */
+            width_mm?: number | null;
         };
         /**
          * @description Axis-aligned site extent in metres. Always a **derived** value (drawing
@@ -1610,6 +1620,10 @@ export interface components {
             type_id: string;
         };
         UpsertEquipmentType: {
+            /** Format: int32 */
+            depth_mm?: number | null;
+            /** Format: int32 */
+            height_mm?: number | null;
             kind: string;
             /**
              * Format: uuid
@@ -1620,6 +1634,8 @@ export interface components {
             /** @description `CellArray`; omitted = no ports. */
             ports?: Record<string, never>;
             spec?: unknown;
+            /** Format: int32 */
+            width_mm?: number | null;
         };
         UpsertJobTemplate: {
             description?: string | null;

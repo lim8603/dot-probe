@@ -171,7 +171,13 @@
       "specSectionCaption": "이 타입의 모든 개체가 공유합니다",
       "noSchema": "이 종류는 제원 스키마가 없어 JSON으로 직접 편집합니다.",
       "specJson": "제원 JSON",
-      "specJsonHelp": "저장 시 유효한 JSON인지 검사합니다"
+      "specJsonHelp": "저장 시 유효한 JSON인지 검사합니다",
+      "manufacturerHelp": "벤더 타입은 제조사가 필수입니다 — 범용(시스템) 타입만 비어 있습니다",
+      "width_mm": "폭 W (mm)",
+      "depth_mm": "깊이 D (mm)",
+      "height_mm": "높이 H (mm)",
+      "ports": "포트 배열",
+      "portsHelp": "행 × 열 × 단으로 선언하면 배치할 때 포트가 이 배열대로 생깁니다 — 고장난 포트는 끄고, 지우지 않습니다"
     },
     "kinds": {
       "Charger": "충전기",
@@ -216,7 +222,9 @@
       "nameRequired": "필수 항목입니다",
       "propertiesJson": "JSON 객체 형식이어야 합니다",
       "specRequired": "필수 항목입니다",
-      "specNumber": "숫자만 입력할 수 있습니다"
+      "specNumber": "숫자만 입력할 수 있습니다",
+      "manufacturerRequired": "벤더 타입은 제조사를 골라야 합니다",
+      "positive": "0보다 큰 정수를 입력하세요"
     },
     "filterPlaceholder": "타입 이름으로 검색…",
     "system": {
@@ -258,7 +266,15 @@
       "updatedAt": "수정일",
       "noSpecs": "등록된 제원이 없습니다",
       "on": "사용",
-      "off": "미사용"
+      "off": "미사용",
+      "ports": "포트 배열",
+      "noPorts": "포트 없음 — 배치해도 포트가 생기지 않는 타입입니다",
+      "dims": "치수 W × D × H"
+    },
+    "ports": {
+      "summary": "{{count}}포트 · {{rows}}×{{cols}}",
+      "levels": "{{levels}}단",
+      "none": "포트 없음"
     }
   },
   "swPackages": {
@@ -675,7 +691,7 @@
     "disabledCount": "비활성 {{count}}",
     "none": "자리 없음 (0 × 0 × 0)",
     "empty": "행 · 열 · 단을 늘리면 셀이 생깁니다 — 키는 A1 … 이고 단이 둘 이상이면 A1-L2 처럼 붙습니다",
-    "pickHint": "셀을 누르면 별칭과 사용 여부를 고칩니다 — 셀은 지우지 않고 끕니다",
+    "pickHint": "칸을 누르면 별칭과 사용 여부를 정할 수 있습니다 — 고장난 칸은 끄고, 지우지 않습니다",
     "label": "별칭",
     "labelHelp": "키는 그대로 보이고 별칭은 보조 표시입니다",
     "enabled": "사용",
@@ -685,12 +701,24 @@
     "title": "설정",
     "subtitle": "솔루션 서버 전역 설정 — 관리자 이상이 고칩니다. 관제(fleet) 값은 관제 화면의 되감기 바에서 고칩니다.",
     "readOnly": "읽기 전용",
+    "scope": "이 서버의 모든 솔루션에 적용됩니다",
+    "sectionMeta": "솔루션 서버 전역",
+    "readOnlyBanner": "읽기 전용 — 편집 권한이 없습니다",
+    "readOnlyDetail": "편집은 administrator 만 할 수 있습니다 — 지금 권한에서는 값만 보입니다.",
+    "previewLabel": "미리보기",
+    "note": {
+      "readOnly": "읽기 전용 — 편집 권한이 없습니다",
+      "empty": "빈 접두어는 저장할 수 없습니다",
+      "idle": "저장하면 다음 일괄 추가부터 이 값으로 열립니다",
+      "saved": "저장되었습니다 — 다음 일괄 추가부터 이 값으로 열립니다"
+    },
     "batchPrefix": {
       "title": "일괄 추가 접두어 기본값",
       "caption": "개체를 한 번에 여러 개 만들 때 접두어 칸에 미리 채워지는 값입니다. 사람이 그 자리에서 고칠 수 있고, 접두어 없이 부르는 API 는 이 값을 씁니다.",
       "robot": "로봇 인스턴스",
       "equipment": "설비 인스턴스",
-      "payload": "운반물 인스턴스"
+      "payload": "운반물 인스턴스",
+      "why": "일괄 추가 다이얼로그가 이 값으로 열립니다 — 그 자리에서 고치면 그 번만 바뀝니다."
     },
     "preview": "예: {{sample}}",
     "save": "저장",
@@ -703,12 +731,14 @@
     "title": "인스턴스 추가",
     "prefix": "시리얼 접두어",
     "prefixHelp": "예: TOTE- (뒤에 번호가 붙습니다)",
-    "prefixDefaultHelp": "기본값은 설정에서 바꿉니다 — 여기서 고쳐 쓸 수 있습니다",
+    "prefixDefaultHelp": "기본값은 <settingsLink>설정</settingsLink>에서 바꿉니다 — 여기서 고쳐 쓸 수 있습니다",
+    "prefixAsset": "자산번호 접두어",
     "startNo": "시작 번호",
     "startNoHelp": "0001 처럼 적으면 자릿수가 유지됩니다",
     "count": "수량",
     "countHelp": "1 ~ {{max}}",
     "preview": "생성될 시리얼 ({{count}}개)",
+    "previewAsset": "생성될 자산번호 ({{count}}개)",
     "footNote": "전부 만들거나 하나도 만들지 않습니다 — 이미 있는 시리얼이 있으면 거부됩니다",
     "created": "개체 {{count}}개를 만들었습니다.",
     "validation": {
