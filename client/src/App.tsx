@@ -29,6 +29,7 @@ import JobTemplatesView from './features/master/JobTemplatesView';
 import SolutionsView from './features/solution/SolutionsView';
 import SolutionDetailView from './features/solution/SolutionDetailView';
 import OrderSimulationView from './features/simulation/OrderSimulationView';
+import SettingsView from './features/settings/SettingsView';
 // 편집기만 OpenLayers 를 쓴다 — 관제/기준정보 화면이 지도 엔진을 지고 다니지
 // 않도록 이 라우트만 분리 로드한다.
 const LayoutEditorView = lazy(() => import('./features/layout/LayoutEditorView'));
@@ -244,7 +245,7 @@ function AppRoutes() {
                   </ProtectedRoute>
                 }
               />
-              <Route path="settings" element={<PlaceholderView titleKey="nav.settings" />} />
+              <Route path="settings" element={<SettingsView />} />
             </Route>
             <Route path="*" element={<Navigate to="/fleet" replace />} />
           </Routes>

@@ -3,36 +3,51 @@ import { apiToken, rowByName } from './helpers';
 import { SEED } from './seed-data';
 
 /**
- * 로봇 Pattern B(레퍼런스+인스턴스) 실서버 E2E (TASK-058D).
+ * 로봇 Pattern B(레퍼런스+인스턴스) 실서버 E2E (TASK-058D · TASK-176 로봇 슬라이스).
  * 전제/헬퍼 = ./helpers.ts.
  *
- * 커버 흐름: 모델(레퍼런스) 생성(능력 Chip 포함) → 행 선택 시 factsheet+인스턴스
- * 하위 목록 노출 → 인스턴스 생성(model_id 고정) → 목록에 시리얼 + "운영" 딥링크
- * → API 로 model_id 결속·능력 배열 확인 → 정리(인스턴스·모델 삭제).
+ * 커버 흐름: 모델 생성(종류 · 타입 제안 입력 · 능력 Chip · **적재 자리 셀 배열**: 행/열
+ * 가감 · 셀 별칭 · 사용 여부) → 행 선택 시 factsheet(종류 칩 · 자리 격자) + 인스턴스
+ * 하위 목록 → **일괄 추가**(접두어 기본값이 설정에서 미리 채워진다 · 수량 2) → 목록에
+ * 시리얼 + 소프트웨어 줄 + 「미배치」 + "운영" 딥링크 → API 로 결속·셀 배열 확인 → 정리.
  *
  * 성공 판정은 토스트 대신 다이얼로그 닫힘 + 행 등장으로 한다 — 연속 생성 시
  * 성공 토스트가 겹쳐 쌓이면 텍스트 매칭이 모호해지기 때문(strict 위반 회피).
  */
 
-test('로봇 모델→인스턴스 마스터-디테일 + 능력 칩 + 운영 링크', async ({ page, request, cleanup }) => {
+test('로봇 모델→인스턴스 마스터-디테일 + 셀 배열 + 일괄 추가', async ({ page, request, cleanup }) => {
   const model = 'e2e-amr';
-  const serial = 'e2e-SN-0001';
+  const prefix = 'e2e-SN-';
+  const serials = [`${prefix}1`, `${prefix}2`];
   // 고정 이름이므로 이전 실행이 죽으며 남긴 행을 먼저 치운다 (#115, 이월 A9).
-  cleanup.track('robot-instances', serial);
+  for (const serial of serials) cleanup.track('robot-instances', serial);
   cleanup.track('robot-models', model);
   await cleanup.reclaim();
   await page.goto('/master/robots');
   await expect(page.getByRole('heading', { name: '로봇', exact: true })).toBeVisible();
   const dialog = page.getByRole('dialog');
 
-  // ── 모델(레퍼런스) 생성: 능력 Chip 을 Autocomplete 로 추가 ────────────────
+  // ── 모델(레퍼런스) 생성 ───────────────────────────────────────────────────
   await page.getByRole('button', { name: '추가' }).click();
   await expect(dialog.getByText('로봇 모델 추가')).toBeVisible();
   await dialog.getByLabel('모델명').fill(model);
+  // 종류는 기본 「이동」 — 셀렉트가 그 값으로 서 있다.
+  await expect(dialog.getByRole('combobox', { name: /로봇 종류/ })).toHaveText('이동');
+  // 타입은 제안 + 새 값 입력(freeSolo) — 처음 쓰는 값도 그대로 받는다.
+  await dialog.getByLabel('타입').fill('AMR'); // 접근명은 "타입 *" — exact 금지
   // 제조사는 자유 문자열이 아니라 **조직 선택**이다 (ADR-030 Amendment 1).
   await dialog.getByLabel('제조사').click();
   await page.getByRole('option', { name: SEED.organization }).click();
-  await dialog.getByLabel('타입').fill('AMR'); // 필수 필드는 접근명이 "타입 *" — exact 금지
+  await dialog.getByLabel('폭 W (mm)').fill('900');
+  await dialog.getByLabel('최대 적재 (kg)').fill('150');
+  // 적재 자리 = 셀 배열: 행 추가 → 1×1×1, 열 추가 → 1×2. 셀은 지우지 않고 끈다.
+  await dialog.getByRole('button', { name: '행 추가' }).click();
+  await dialog.getByRole('button', { name: '열 추가' }).click();
+  await expect(dialog.getByTestId('cell-array-cols')).toHaveText('2');
+  await dialog.getByRole('button', { name: 'A2', exact: true }).click();
+  await dialog.getByLabel('별칭').fill('오른쪽');
+  await dialog.getByRole('switch', { name: '사용' }).click();
+  await expect(dialog.getByText('2칸 · 1×2 · 1단 · 비활성 1')).toBeVisible();
   // 어휘는 카탈로그가 정한다(ADR-038 — 카탈로그 밖 문자열은 422). 하나는
   // 카탈로그에서, 하나는 `x-` 벤더 확장에서 골라 두 경로를 함께 덮는다.
   const caps = dialog.getByLabel('능력', { exact: true });
@@ -43,33 +58,47 @@ test('로봇 모델→인스턴스 마스터-디테일 + 능력 칩 + 운영 링
   await dialog.getByRole('button', { name: '저장' }).click();
   await expect(dialog).toBeHidden();
 
-  // ── 행 선택 → 상세(factsheet + 인스턴스 섹션) ─────────────────────────────
+  // ── 행 선택 → 상세(factsheet + 자리 격자 + 인스턴스 섹션) ────────────────
   await page.getByPlaceholder('모델명으로 검색…').fill(model);
   await expect(rowByName(page, model)).toBeVisible();
   await page.getByRole('gridcell', { name: model, exact: true }).click();
   await expect(page.getByText('인스턴스 (실물 유닛)')).toBeVisible();
+  await expect(page.getByText('2칸 · 1×2 · 1단 · 비활성 1')).toBeVisible();
+  await expect(page.getByRole('button', { name: 'A2 사용 안 함' })).toBeVisible();
 
-  // ── 인스턴스 생성: 상세 영역의 "추가"(마지막 = 인스턴스 테이블) ────────────
+  // ── 인스턴스 일괄 추가: 접두어는 설정 기본값으로 미리 채워진다 ─────────────
   await page.getByRole('button', { name: '추가' }).last().click();
-  await expect(dialog.getByText(`인스턴스 추가 — ${model}`)).toBeVisible();
-  await dialog.getByLabel('시리얼 번호').fill(serial);
-  await dialog.getByRole('button', { name: '저장' }).click();
+  await expect(dialog.getByText('인스턴스 추가')).toBeVisible();
+  const prefixField = dialog.getByLabel('시리얼 접두어');
+  await expect(prefixField).toHaveValue('RBT-');
+  await prefixField.fill(prefix);
+  await dialog.getByLabel('수량').fill('2');
+  await expect(dialog.getByTestId('batch-preview')).toContainText(serials[1]);
+  await dialog.getByRole('button', { name: '추가' }).click();
   await expect(dialog).toBeHidden();
 
-  // 인스턴스 행 + "운영" 딥링크.
-  await expect(rowByName(page, serial)).toBeVisible();
-  await expect(rowByName(page, serial).getByRole('link', { name: '운영' })).toBeVisible();
+  // 인스턴스 행: 시리얼 + 소프트웨어 줄 + 「미배치」 + "운영" 딥링크 + 소프트웨어 아이콘.
+  for (const serial of serials) {
+    await expect(rowByName(page, serial)).toBeVisible();
+  }
+  const first = rowByName(page, serials[0]);
+  await expect(first.getByText('소프트웨어 미설치')).toBeVisible();
+  await expect(first.getByText('미배치')).toBeVisible();
+  await expect(first.getByRole('link', { name: '운영' })).toBeVisible();
+  await expect(first.getByRole('link', { name: '소프트웨어에서 관리' })).toBeVisible();
 
   // 058D 리뷰 회귀: 레퍼런스 행의 편집 아이콘 클릭이 행 선택까지 토글해
   // 상세 패널을 닫아버리면 안 된다(액션 셀 stopPropagation).
   await rowByName(page, model).getByRole('button', { name: '편집' }).click();
   await expect(dialog.getByText('로봇 모델 편집')).toBeVisible();
+  // 편집 폼이 저장된 셀 배열을 그대로 다시 연다.
+  await expect(dialog.getByText('2칸 · 1×2 · 1단 · 비활성 1')).toBeVisible();
   await dialog.getByRole('button', { name: '취소' }).click();
   await expect(dialog).toBeHidden();
   await expect(page.getByText('인스턴스 (실물 유닛)')).toBeVisible();
-  await expect(rowByName(page, serial)).toBeVisible();
+  await expect(rowByName(page, serials[0])).toBeVisible();
 
-  // ── API 확인: 인스턴스가 이 모델에 결속됐고 능력 배열이 저장됐다 ───────────
+  // ── API 확인: 종류 · 셀 배열 · 결속 ───────────────────────────────────────
   const token = await apiToken(request);
   const auth = { headers: { Authorization: `Bearer ${token}` } };
   const modelsRes = await request.get(
@@ -77,23 +106,38 @@ test('로봇 모델→인스턴스 마스터-디테일 + 능력 칩 + 운영 링
     auth,
   );
   const models = (await modelsRes.json()) as {
-    items: Array<{ id: string; capabilities: unknown }>;
+    items: Array<{
+      id: string;
+      capabilities: unknown;
+      robot_kind: string;
+      width_mm: number | null;
+      payload_slots: { rows: number; cols: number; levels: number; cells: Array<{ id: string; label?: string; enabled: boolean }> };
+    }>;
   };
   expect(models.items.length).toBe(1);
-  const modelId = models.items[0].id;
-  expect(models.items[0].capabilities).toEqual(['navigation', 'x-probe-tow']);
+  const created = models.items[0];
+  expect(created.capabilities).toEqual(['navigation', 'x-probe-tow']);
+  expect(created.robot_kind).toBe('mobile');
+  expect(created.width_mm).toBe(900);
+  expect(created.payload_slots).toMatchObject({ rows: 1, cols: 2, levels: 1 });
+  expect(created.payload_slots.cells.map((c) => [c.id, c.enabled, c.label ?? null])).toEqual([
+    ['A1', true, null],
+    ['A2', false, '오른쪽'],
+  ]);
 
-  const instRes = await request.get(`/api/v1/robot-instances?filter[model_id]=${modelId}`, auth);
+  const instRes = await request.get(`/api/v1/robot-instances?filter[model_id]=${created.id}`, auth);
   const instances = (await instRes.json()) as {
-    items: Array<{ id: string; serial_number: string; model_id: string }>;
+    items: Array<{ serial_number: string; model_id: string; placements: unknown[]; software: unknown[] }>;
   };
-  expect(instances.items.length).toBe(1);
-  expect(instances.items[0]).toMatchObject({ serial_number: serial, model_id: modelId });
+  expect(instances.items.map((i) => i.serial_number).sort()).toEqual(serials);
+  expect(instances.items[0]).toMatchObject({ model_id: created.id, placements: [], software: [] });
 
   // ── 정리: 인스턴스(모델 선택 유지) → 모델 삭제 ────────────────────────────
-  await rowByName(page, serial).getByRole('button', { name: '삭제' }).click();
-  await page.getByRole('dialog').getByRole('button', { name: '삭제' }).click();
-  await expect(rowByName(page, serial)).toHaveCount(0);
+  for (const serial of serials) {
+    await rowByName(page, serial).getByRole('button', { name: '삭제' }).click();
+    await page.getByRole('dialog').getByRole('button', { name: '삭제' }).click();
+    await expect(rowByName(page, serial)).toHaveCount(0);
+  }
 
   await rowByName(page, model).getByRole('button', { name: '삭제' }).click();
   await page.getByRole('dialog').getByRole('button', { name: '삭제' }).click();

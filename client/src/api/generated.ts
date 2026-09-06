@@ -148,7 +148,8 @@ export interface components {
         /**
          * @description `POST /robot-instances/batch` — `count` units of one model in one go
          *     (design ③). All rows or none: a taken serial answers 409 with the list and
-         *     leaves nothing behind.
+         *     leaves nothing behind. Without a `serial_prefix` the solution-wide default
+         *     applies (`settings::BATCH_PREFIX_ROBOT`).
          */
         BatchRobotInstances: components["schemas"]["SerialSpec"] & {
             /** Format: uuid */
@@ -1007,11 +1008,21 @@ export interface components {
              */
             organization_id?: string | null;
             /**
+             * @description `[{solution_id, solution_name, lifecycle}]` — solutions whose live
+             *     assignment rows name this unit (view 0050). Empty = 미배치.
+             */
+            placements: Record<string, never>[];
+            /**
              * @description Persisted initial pose `{x, y, theta}` in map meters/radians;
              *     `None` = 미지정 (an operator places the robot in the fleet view).
              */
             seed_pose?: unknown;
             serial_number: string;
+            /**
+             * @description `[{package_name, version, state}]` — software instances bound to this
+             *     unit. Read-only here; install · start · stop live in the software view.
+             */
+            software: Record<string, never>[];
             /** Format: date-time */
             updated_at: string;
         };
@@ -1083,13 +1094,17 @@ export interface components {
          * @description How serials are generated. `digits` zero-pads the running number; when
          *     omitted it is the width `start_no` was typed with (`start_no = 7, count = 3`
          *     → `7, 8, 9`; the operator who wants `007` passes `digits: 3`).
+         *
+         *     `serial_prefix` is the operator's choice; a caller that has none (an API
+         *     client with nobody to ask) leaves it out and the solution-wide default from
+         *     [`super::settings`] applies (Master #190 verdict 8).
          */
         SerialSpec: {
             /** Format: int32 */
             count: number;
             /** Format: int32 */
             digits?: number | null;
-            serial_prefix: string;
+            serial_prefix?: string | null;
             /** Format: int32 */
             start_no: number;
         };
@@ -1113,6 +1128,18 @@ export interface components {
         };
         SetProfile: {
             profile: string;
+        };
+        /** @description `PUT /settings/{key}` body. */
+        SetSetting: {
+            value: unknown;
+        };
+        Setting: {
+            key: string;
+            /** Format: date-time */
+            updated_at: string;
+            /** Format: uuid */
+            updated_by?: string | null;
+            value: unknown;
         };
         /** @description One signal line: its bit in the direction's byte and how it behaves. */
         Signal: {

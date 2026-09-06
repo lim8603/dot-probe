@@ -55,6 +55,12 @@ export type Permission =
    * (다이얼로그는 열린다) 저장만 이 권한으로 가른다.
    */
   | 'fleet:configRetention'
+  /**
+   * 솔루션 서버 **전역 설정**을 바꾼다 (TASK-176 ⑨ · Master #190 판정 8) — 일괄 추가
+   * 접두어 기본값 등. administrator 등급 이상, 서버는 master-data 쓰기 계층(`require_master_write`)
+   * 이 그대로 든다. 조회는 전 역할.
+   */
+  | 'settings:write'
   | 'robot:read'
   | 'robot:manualControl'
   | 'analysis:read'
@@ -89,6 +95,7 @@ const MINIMUM_ROLE: Record<Permission, Role> = {
   'solution:promote': 'administrator',
   'simulation:read': 'administrator',
   'fleet:configRetention': 'administrator',
+  'settings:write': 'administrator',
   // 사다리 맨 위 — Administrator 도 닿지 않는 칸이다 (#142 · #147).
   'solution:package:register': 'developer',
   'solution:forceStop': 'developer',

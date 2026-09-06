@@ -53,6 +53,7 @@ export {
   CropFreeOutlined as CropFree,
   DarkModeOutlined as DarkMode,
   DeleteOutlineOutlined as DeleteOutline,
+  DnsOutlined as Dns, // 「소프트웨어에서 관리」 아이콘 버튼 (icon-map §10 `server`)
   DoDisturbOnOutlined as DoDisturbOn,
   DoneAllOutlined as DoneAll,
   EditOutlined,

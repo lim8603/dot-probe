@@ -45,7 +45,7 @@ pub const ROBOT_KINDS: &[&str] = &["mobile", "fixed", "humanoid", "quadruped"];
 /// suggestions (`GET /robot-models/field-values/{field}`) — the capability
 /// catalogue idiom (ADR-038) applied to plain text, so "Li-ion" and "li-ion"
 /// stop accumulating as two batteries.
-const SUGGESTED_FIELDS: &[&str] = &["battery", "comm"];
+const SUGGESTED_FIELDS: &[&str] = &["battery", "comm", "robot_type"];
 
 #[derive(Debug, Serialize, FromRow, ToSchema)]
 pub struct RobotModel {

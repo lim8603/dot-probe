@@ -465,12 +465,20 @@
   },
   "robots": {
     "title": "로봇",
+    "kind": {
+      "all": "전체 종류",
+      "mobile": "이동",
+      "fixed": "고정",
+      "humanoid": "휴머노이드",
+      "quadruped": "4족"
+    },
     "filterPlaceholder": "모델명으로 검색…",
     "columns": {
       "name": "모델",
       "manufacturer": "제조사",
       "type": "타입",
       "capabilities": "능력",
+      "kind": "종류",
       "createdAt": "등록일"
     },
     "detail": {
@@ -478,6 +486,13 @@
       "type": "타입",
       "kinematics": "기구학",
       "localization": "측위 전략",
+      "dims": "치수 W × D × H",
+      "maxPayload": "최대 적재",
+      "battery": "배터리",
+      "comm": "통신",
+      "reach": "작업 반경",
+      "slots": "적재 자리",
+      "noSlots": "적재 자리 없음 — 운반물을 싣지 않는 모델입니다",
       "noCapabilities": "등록된 능력이 없습니다",
       "placeholderTitle": "모델을 선택하세요",
       "placeholderDescription": "왼쪽 목록에서 로봇 모델을 선택하면 속성과 로봇 인스턴스를 확인할 수 있습니다."
@@ -493,10 +508,24 @@
       "kinematics": "기구학 모델",
       "localization": "측위 전략",
       "capabilityParams": "능력 파라미터 (JSON)",
+      "kind": "로봇 종류",
+      "kindHelp": "종류가 인스턴스 칸을 정합니다 — 이동은 초기 위치, 고정은 설치 위치 · 베이스 방향 · 작업 반경",
+      "typeHelp": "예: AMR · AGV · 지게차형 · 협동로봇 — 이미 쓴 값을 제안합니다",
+      "width_mm": "폭 W (mm)",
+      "depth_mm": "깊이 D (mm)",
+      "height_mm": "높이 H (mm)",
+      "maxPayloadKg": "최대 적재 (kg)",
+      "battery": "배터리",
+      "comm": "통신",
+      "reachMm": "작업 반경 (mm)",
+      "reachHelp": "고정 계열만 — 같은 모델은 같은 반경입니다",
+      "slots": "적재 자리",
       "capabilityParamsHelp": "능력별 세부 파라미터 — 저장 시 유효한 JSON 객체인지 검사합니다"
     },
     "validation": {
       "required": "필수 항목입니다",
+      "positive": "0보다 큰 정수를 입력하세요",
+      "nonNegative": "0 이상의 수를 입력하세요",
       "json": "JSON 객체 형식이어야 합니다"
     },
     "instances": {
@@ -509,6 +538,8 @@
         "override": "능력",
         "registeredAt": "등록일",
         "runtime": "운영",
+        "installPose": "설치 위치",
+        "placement": "배치 솔루션",
         "seedPose": "초기 위치"
       },
       "form": {
@@ -521,6 +552,12 @@
         "seedX": "시드 x (m)",
         "seedY": "시드 y (m)",
         "seedTheta": "시드 θ (rad)",
+        "installX": "설치 위치 X (m)",
+        "installY": "설치 위치 Y (m)",
+        "baseTheta": "베이스 방향 θ (rad)",
+        "seedPoseTitle": "초기 위치",
+        "installPoseTitle": "설치 위치 · 베이스 방향",
+        "reachNote": "작업 반경은 모델이 듭니다 — {{reach}} mm",
         "seedHelp": "비워 두면 미지정 — 관제에서 지정 필요"
       },
       "validation": {
@@ -528,6 +565,10 @@
         "seedNumber": "숫자를 입력하세요",
         "seedAllOrNone": "초기 위치는 x·y·θ 를 모두 입력하거나 모두 비워야 합니다"
       },
+      "unplaced": "미배치",
+      "morePlacements": "외 {{count}}곳",
+      "noSoftware": "소프트웨어 미설치",
+      "softwareLink": "소프트웨어에서 관리",
       "seedUnset": "미지정"
     }
   },
@@ -623,10 +664,46 @@
       "empty": "단계가 없습니다 — 출발 템플릿을 고르거나 단계를 추가하세요"
     }
   },
+  "cellArray": {
+    "rows": "행",
+    "cols": "열",
+    "levels": "단",
+    "add": { "rows": "행 추가", "cols": "열 추가", "levels": "단 추가" },
+    "remove": { "rows": "행 삭제", "cols": "열 삭제", "levels": "단 삭제" },
+    "levelLabel": "{{level}}단",
+    "summary": "{{count}}칸 · {{rows}}×{{cols}} · {{levels}}단",
+    "disabledCount": "비활성 {{count}}",
+    "none": "자리 없음 (0 × 0 × 0)",
+    "empty": "행 · 열 · 단을 늘리면 셀이 생깁니다 — 키는 A1 … 이고 단이 둘 이상이면 A1-L2 처럼 붙습니다",
+    "pickHint": "셀을 누르면 별칭과 사용 여부를 고칩니다 — 셀은 지우지 않고 끕니다",
+    "label": "별칭",
+    "labelHelp": "키는 그대로 보이고 별칭은 보조 표시입니다",
+    "enabled": "사용",
+    "disabledText": "사용 안 함"
+  },
+  "settings": {
+    "title": "설정",
+    "subtitle": "솔루션 서버 전역 설정 — 관리자 이상이 고칩니다. 관제(fleet) 값은 관제 화면의 되감기 바에서 고칩니다.",
+    "readOnly": "읽기 전용",
+    "batchPrefix": {
+      "title": "일괄 추가 접두어 기본값",
+      "caption": "개체를 한 번에 여러 개 만들 때 접두어 칸에 미리 채워지는 값입니다. 사람이 그 자리에서 고칠 수 있고, 접두어 없이 부르는 API 는 이 값을 씁니다.",
+      "robot": "로봇 인스턴스",
+      "equipment": "설비 인스턴스",
+      "payload": "운반물 인스턴스"
+    },
+    "preview": "예: {{sample}}",
+    "save": "저장",
+    "saved": "설정을 저장했습니다.",
+    "validation": {
+      "required": "필수 항목입니다"
+    }
+  },
   "batch": {
     "title": "인스턴스 추가",
     "prefix": "시리얼 접두어",
     "prefixHelp": "예: TOTE- (뒤에 번호가 붙습니다)",
+    "prefixDefaultHelp": "기본값은 설정에서 바꿉니다 — 여기서 고쳐 쓸 수 있습니다",
     "startNo": "시작 번호",
     "startNoHelp": "0001 처럼 적으면 자릿수가 유지됩니다",
     "count": "수량",

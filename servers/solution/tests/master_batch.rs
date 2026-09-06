@@ -181,9 +181,10 @@ async fn robot_instances_batch_is_all_or_nothing() {
             .unwrap();
     assert_eq!(before, after, "a refused batch creates nothing");
 
+    // A blank prefix is no longer a 422 — it falls back to the solution setting
+    // (`a_batch_without_a_prefix_uses_the_solution_setting`, Master #190).
     for bad in [
         json!({ "model_id": model["id"], "serial_prefix": prefix, "start_no": 1, "count": 0 }),
-        json!({ "model_id": model["id"], "serial_prefix": "  ", "start_no": 1, "count": 1 }),
         json!({ "model_id": uuid::Uuid::nil(), "serial_prefix": prefix, "start_no": 1, "count": 1 }),
     ] {
         let (status, body) =
@@ -515,4 +516,92 @@ async fn payload_dimensions_handling_label_rule_and_field_values() {
     )
     .await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+}
+
+/// TASK-176 ⑨ (Master #190 verdict 8): a batch without `serial_prefix` takes the
+/// solution-wide default, the default is a setting an Administrator edits, and
+/// only known keys with a usable value are accepted.
+#[tokio::test]
+async fn a_batch_without_a_prefix_uses_the_solution_setting() {
+    let Some(Fixture { app, .. }) = common::fixture().await else {
+        return;
+    };
+    let model = create_model(
+        &app,
+        json!({ "name": common::name("model"), "robot_type": "AMR" }),
+    )
+    .await;
+    let model_id = model["id"].as_str().unwrap();
+
+    // The seeded default is listed, and an Administrator can change it.
+    let (status, all) = common::send(&app, "GET", "/api/v1/settings", None).await;
+    assert_eq!(status, StatusCode::OK, "{all}");
+    let keys: Vec<&str> = all
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|s| s["key"].as_str().unwrap())
+        .collect();
+    assert!(keys.contains(&"batch.default_prefix.robot"), "{keys:?}");
+
+    let prefix = common::name("dflt-");
+    let (status, set) = common::send(
+        &app,
+        "PUT",
+        "/api/v1/settings/batch.default_prefix.robot",
+        Some(json!({ "value": format!(" {prefix} ") })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{set}");
+    assert_eq!(set["value"], prefix, "the value is trimmed");
+
+    // No prefix in the body → the setting names the serials.
+    let (status, rows) = common::send(
+        &app,
+        "POST",
+        "/api/v1/robot-instances/batch",
+        Some(json!({ "model_id": model_id, "start_no": 7, "count": 2 })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{rows}");
+    let serials: Vec<&str> = rows
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|r| r["serial_number"].as_str().unwrap())
+        .collect();
+    assert_eq!(serials, [format!("{prefix}7"), format!("{prefix}8")]);
+    // The rows come back through the view: unplaced, no software yet.
+    assert_eq!(rows[0]["placements"], json!([]));
+    assert_eq!(rows[0]["software"], json!([]));
+
+    // Unknown key = 404, a blank or non-string value = 422.
+    let (status, _) = common::send(
+        &app,
+        "PUT",
+        "/api/v1/settings/batch.default_prefix.spaceship",
+        Some(json!({ "value": "X-" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    for bad in [json!({ "value": "   " }), json!({ "value": 3 })] {
+        let (status, body) = common::send(
+            &app,
+            "PUT",
+            "/api/v1/settings/batch.default_prefix.robot",
+            Some(bad),
+        )
+        .await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+    }
+
+    // Put the default back so sibling suites see the seeded value.
+    let (status, _) = common::send(
+        &app,
+        "PUT",
+        "/api/v1/settings/batch.default_prefix.robot",
+        Some(json!({ "value": "RBT-" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
 }

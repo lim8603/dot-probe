@@ -1,0 +1,185 @@
+import { useMemo, useState } from 'react';
+import {
+  Box,
+  ButtonBase,
+  Chip,
+  FormControlLabel,
+  IconButton,
+  Stack,
+  Switch,
+  TextField,
+  Typography,
+} from '@mui/material';
+import { useTranslation } from 'react-i18next';
+import { Add, Remove } from '../icons';
+import {
+  type CellArray,
+  cellsByLevel,
+  resizeCellArray,
+  summarizeCellArray,
+  updateCell,
+} from './cellArray';
+
+const DIMS = ['rows', 'cols', 'levels'] as const;
+type Dim = (typeof DIMS)[number];
+
+/**
+ * 셀 배열 조각 (디자인 A 판단 D · ADR-066 Amendment 1) — 로봇 「적재 자리」와 설비
+ * 타입 「포트 배열」이 같은 조각을 쓴다.
+ *
+ * 행 · 열 · 단은 ＋/－ 로만 늘고 준다(개별 셀 삭제 없음). 격자 썸네일은 **키 그대로**
+ * 보이고(별칭이 키를 가리면 표에서 못 찾는다), 셀을 누르면 아래 한 줄에서 별칭과
+ * 「사용」 여부를 고친다. 비활성 셀은 빗금 + 글자로 말한다 — 색만으로 뜻을 싣지 않는다.
+ */
+export default function CellArrayField({
+  value,
+  onChange,
+  readOnly = false,
+}: {
+  value: CellArray;
+  onChange?: (next: CellArray) => void;
+  readOnly?: boolean;
+}) {
+  const { t } = useTranslation('solution');
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const summary = summarizeCellArray(value);
+  const levels = useMemo(() => cellsByLevel(value), [value]);
+  const selected = value.cells.find((c) => c.id === selectedId) ?? null;
+  const editable = !readOnly && !!onChange;
+
+  const bump = (dim: Dim, delta: number) => {
+    if (!onChange) return;
+    const next = { rows: value.rows, cols: value.cols, levels: value.levels };
+    next[dim] = Math.max(0, next[dim] + delta);
+    // 0 은 셋이 함께다 — 한 축만 0 이면 서버가 「선언만 있고 셀 없음」으로 거절한다.
+    if (next[dim] === 0) onChange(resizeCellArray(value, 0, 0, 0));
+    else if (value.rows === 0 || value.cols === 0 || value.levels === 0) {
+      onChange(resizeCellArray(value, 1, 1, 1));
+    } else onChange(resizeCellArray(value, next.rows, next.cols, next.levels));
+  };
+
+  return (
+    <Stack spacing={1} data-testid="cell-array-field">
+      {editable && (
+        <Stack direction="row" spacing={2} flexWrap="wrap" useFlexGap>
+          {DIMS.map((dim) => (
+            <Stack key={dim} direction="row" alignItems="center" spacing={0.25}>
+              <Typography variant="caption" color="text.secondary" sx={{ mr: 0.5 }}>
+                {t(`cellArray.${dim}`)}
+              </Typography>
+              <IconButton
+                size="small"
+                aria-label={t(`cellArray.remove.${dim}`)}
+                onClick={() => bump(dim, -1)}
+                disabled={value[dim] === 0}
+              >
+                <Remove fontSize="inherit" />
+              </IconButton>
+              <Typography sx={{ minWidth: 20, textAlign: 'center', fontWeight: 600 }} data-testid={`cell-array-${dim}`}>
+                {value[dim]}
+              </Typography>
+              <IconButton size="small" aria-label={t(`cellArray.add.${dim}`)} onClick={() => bump(dim, 1)}>
+                <Add fontSize="inherit" />
+              </IconButton>
+            </Stack>
+          ))}
+        </Stack>
+      )}
+      <Typography variant="caption" color="text.secondary">
+        {summary.count === 0
+          ? t('cellArray.none')
+          : t('cellArray.summary', { count: summary.count, rows: value.rows, cols: value.cols, levels: value.levels }) +
+            (summary.disabled > 0 ? ` · ${t('cellArray.disabledCount', { count: summary.disabled })}` : '')}
+      </Typography>
+      {summary.count === 0 && editable && (
+        <Typography variant="caption" color="text.disabled">
+          {t('cellArray.empty')}
+        </Typography>
+      )}
+      {summary.count > 0 && (
+        <Stack direction="row" spacing={2} flexWrap="wrap" useFlexGap alignItems="flex-start">
+          {levels.map((cells, level) => (
+            <Box key={level}>
+              {value.levels > 1 && (
+                <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mb: 0.25 }}>
+                  {t('cellArray.levelLabel', { level: level + 1 })}
+                </Typography>
+              )}
+              <Box
+                sx={{
+                  display: 'grid',
+                  gridTemplateColumns: `repeat(${value.cols}, 46px)`,
+                  gap: 0.5,
+                }}
+                role="group"
+                aria-label={t('cellArray.levelLabel', { level: level + 1 })}
+              >
+                {cells.map((cell) => {
+                  const isSelected = cell.id === selectedId;
+                  return (
+                    <ButtonBase
+                      key={cell.id}
+                      onClick={() => setSelectedId(isSelected ? null : cell.id)}
+                      aria-label={cell.enabled ? cell.id : `${cell.id} ${t('cellArray.disabledText')}`}
+                      aria-pressed={isSelected}
+                      title={cell.label ? `${cell.id} · ${cell.label}` : cell.id}
+                      sx={{
+                        height: 30,
+                        border: 1,
+                        borderColor: isSelected ? 'primary.main' : cell.label ? 'text.secondary' : 'divider',
+                        borderStyle: cell.label ? 'solid' : 'solid',
+                        outline: isSelected ? '2px solid' : 'none',
+                        outlineColor: 'primary.main',
+                        borderRadius: 0.75,
+                        fontSize: 10.5,
+                        fontFamily: 'monospace',
+                        color: cell.enabled ? 'text.primary' : 'text.disabled',
+                        textDecoration: cell.enabled ? 'none' : 'line-through',
+                        bgcolor: cell.enabled ? 'background.paper' : 'transparent',
+                        backgroundImage: cell.enabled
+                          ? 'none'
+                          : 'repeating-linear-gradient(135deg, transparent 0 4px, rgba(128,128,128,.25) 4px 6px)',
+                      }}
+                    >
+                      {cell.id}
+                    </ButtonBase>
+                  );
+                })}
+              </Box>
+            </Box>
+          ))}
+        </Stack>
+      )}
+      {summary.count > 0 && !selected && (
+        <Typography variant="caption" color="text.disabled">
+          {t('cellArray.pickHint')}
+        </Typography>
+      )}
+      {selected && (
+        <Stack direction="row" spacing={1.5} alignItems="center" flexWrap="wrap" useFlexGap data-testid="cell-array-selected">
+          <Chip size="small" label={selected.id} sx={{ fontFamily: 'monospace' }} />
+          <TextField
+            size="small"
+            label={t('cellArray.label')}
+            value={selected.label ?? ''}
+            onChange={(e) => onChange?.(updateCell(value, selected.id, { label: e.target.value || null }))}
+            disabled={!editable}
+            helperText={editable ? t('cellArray.labelHelp') : undefined}
+            sx={{ minWidth: 200 }}
+          />
+          <FormControlLabel
+            control={
+              <Switch
+                size="small"
+                checked={selected.enabled}
+                onChange={(e) => onChange?.(updateCell(value, selected.id, { enabled: e.target.checked }))}
+                disabled={!editable}
+              />
+            }
+            label={selected.enabled ? t('cellArray.enabled') : t('cellArray.disabledText')}
+          />
+        </Stack>
+      )}
+    </Stack>
+  );
+}

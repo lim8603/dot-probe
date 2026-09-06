@@ -1,4 +1,9 @@
 //! `robot_instances` — per-unit robot instances (`data_model.md` §2.5).
+//!
+//! Reads go through the `robot_instance_rows` view (0050), which adds what the
+//! instance table shows next to a unit (design A): the solutions whose
+//! assignment rows name it (`placements`) and the software instances bound to
+//! it (`software`). Writes hit the base table and re-read the view.
 
 use std::collections::HashMap;
 
@@ -23,7 +28,7 @@ use crate::page::{
 };
 
 const SPEC: ListSpec = ListSpec {
-    table: "robot_instances",
+    table: "robot_instance_rows",
     sortable: &["serial_number", "created_at", "updated_at"],
     filter_exact: &[
         ("model_id", ExactKind::Uuid),
@@ -45,6 +50,14 @@ pub struct RobotInstance {
     /// Organization label (ADR-030). Instances carry it, models do not — a
     /// model is a vendor catalog entry, an instance is a machine on a site.
     pub organization_id: Option<Uuid>,
+    /// `[{solution_id, solution_name, lifecycle}]` — solutions whose live
+    /// assignment rows name this unit (view 0050). Empty = 미배치.
+    #[schema(value_type = Vec<Object>)]
+    pub placements: Value,
+    /// `[{package_name, version, state}]` — software instances bound to this
+    /// unit. Read-only here; install · start · stop live in the software view.
+    #[schema(value_type = Vec<Object>)]
+    pub software: Value,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
 }
@@ -86,6 +99,15 @@ pub fn routes() -> Router<AppState> {
         )
 }
 
+async fn fetch(state: &AppState, id: Uuid) -> ApiResult<Option<RobotInstance>> {
+    Ok(
+        sqlx::query_as::<_, RobotInstance>("SELECT * FROM robot_instance_rows WHERE id = $1")
+            .bind(id)
+            .fetch_optional(&state.pool)
+            .await?,
+    )
+}
+
 async fn list(
     State(state): State<AppState>,
     Query(raw): Query<HashMap<String, String>>,
@@ -95,17 +117,14 @@ async fn list(
 }
 
 async fn get_one(State(state): State<AppState>, Path(id): Path<Uuid>) -> ApiResult<Response> {
-    let row = sqlx::query_as::<_, RobotInstance>("SELECT * FROM robot_instances WHERE id = $1")
-        .bind(id)
-        .fetch_optional(&state.pool)
-        .await?
-        .ok_or(ApiError::NotFound)?;
+    let row = fetch(&state, id).await?.ok_or(ApiError::NotFound)?;
     Ok(json_with_etag(row.updated_at, row))
 }
 
 /// `POST /robot-instances/batch` — `count` units of one model in one go
 /// (design ③). All rows or none: a taken serial answers 409 with the list and
-/// leaves nothing behind.
+/// leaves nothing behind. Without a `serial_prefix` the solution-wide default
+/// applies (`settings::BATCH_PREFIX_ROBOT`).
 #[derive(Debug, Deserialize, ToSchema)]
 pub struct BatchRobotInstances {
     pub model_id: Uuid,
@@ -123,7 +142,9 @@ async fn create_batch(
     Json(body): Json<BatchRobotInstances>,
 ) -> ApiResult<(StatusCode, Json<Vec<RobotInstance>>)> {
     validate_seed_pose(body.seed_pose.as_ref())?;
-    let serials = body.serials.serials()?;
+    let default_prefix =
+        super::settings::batch_prefix(&state.pool, super::settings::BATCH_PREFIX_ROBOT).await?;
+    let serials = body.serials.serials(&default_prefix)?;
     let mut tx = state.pool.begin().await?;
     let model_exists: bool =
         sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM robot_models WHERE id = $1)")
@@ -142,13 +163,13 @@ async fn create_batch(
     if !taken.is_empty() {
         return Err(super::batch::taken(&taken));
     }
-    let mut rows = Vec::with_capacity(serials.len());
+    let mut ids = Vec::with_capacity(serials.len());
     for serial in &serials {
-        rows.push(
-            sqlx::query_as::<_, RobotInstance>(
+        ids.push(
+            sqlx::query_scalar::<_, Uuid>(
                 "INSERT INTO robot_instances (model_id, serial_number, seed_pose, organization_id)
                  VALUES ($1, $2, $3, $4)
-                 RETURNING *",
+                 RETURNING id",
             )
             .bind(body.model_id)
             .bind(serial)
@@ -159,6 +180,10 @@ async fn create_batch(
         );
     }
     tx.commit().await?;
+    let mut rows = Vec::with_capacity(ids.len());
+    for id in ids {
+        rows.push(fetch(&state, id).await?.ok_or(ApiError::NotFound)?);
+    }
     Ok((StatusCode::CREATED, Json(rows)))
 }
 
@@ -168,12 +193,12 @@ async fn create(
 ) -> ApiResult<(StatusCode, Json<RobotInstance>)> {
     validate_seed_pose(body.seed_pose.as_ref())?;
     super::capabilities::validate_optional(body.capabilities_override.as_ref(), Subject::Robot)?;
-    let row = sqlx::query_as::<_, RobotInstance>(
+    let id = sqlx::query_scalar::<_, Uuid>(
         "INSERT INTO robot_instances
             (model_id, serial_number, capabilities_override, capability_params_override,
              seed_pose, organization_id)
          VALUES ($1, $2, $3, $4, $5, $6)
-         RETURNING *",
+         RETURNING id",
     )
     .bind(body.model_id)
     .bind(&body.serial_number)
@@ -183,6 +208,7 @@ async fn create(
     .bind(body.organization_id)
     .fetch_one(&state.pool)
     .await?;
+    let row = fetch(&state, id).await?.ok_or(ApiError::NotFound)?;
     Ok((StatusCode::CREATED, Json(row)))
 }
 
@@ -195,13 +221,13 @@ async fn update(
     let expected = expected_updated_at(&headers)?;
     validate_seed_pose(body.seed_pose.as_ref())?;
     super::capabilities::validate_optional(body.capabilities_override.as_ref(), Subject::Robot)?;
-    let row = sqlx::query_as::<_, RobotInstance>(
+    let updated = sqlx::query_scalar::<_, Uuid>(
         "UPDATE robot_instances SET
             model_id = $2, serial_number = $3, capabilities_override = $4,
             capability_params_override = $5, seed_pose = $6,
             organization_id = $8, updated_at = now()
          WHERE id = $1 AND ($7::timestamptz IS NULL OR updated_at = $7)
-         RETURNING *",
+         RETURNING id",
     )
     .bind(id)
     .bind(body.model_id)
@@ -213,14 +239,15 @@ async fn update(
     .bind(body.organization_id)
     .fetch_optional(&state.pool)
     .await?;
-    match row {
-        Some(row) => {
+    match updated {
+        Some(id) => {
             // A unit's declared capabilities just changed; a running fleet
             // learns it now, not at the next restart (ADR-039 ⑦).
             crate::fleet_client::resync_running_solutions(&state.pool).await;
+            let row = fetch(&state, id).await?.ok_or(ApiError::NotFound)?;
             Ok(json_with_etag(row.updated_at, row))
         }
-        None => Err(stale_or_missing(&state.pool, SPEC.table, id).await),
+        None => Err(stale_or_missing(&state.pool, "robot_instances", id).await),
     }
 }
 
@@ -239,7 +266,7 @@ async fn delete(
     .execute(&state.pool)
     .await?;
     if result.rows_affected() == 0 {
-        return Err(stale_or_missing(&state.pool, SPEC.table, id).await);
+        return Err(stale_or_missing(&state.pool, "robot_instances", id).await);
     }
     // The unit is gone from master data, so its declaration goes with it —
     // this is the recall ADR-039 ④ added.

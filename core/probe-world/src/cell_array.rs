@@ -7,6 +7,11 @@
 //! position, a custom name) is still expressible by editing `cells` directly —
 //! default plus override, not one or the other.
 //!
+//! Cells are never deleted (ADR-066 Amendment 1): the array always holds every
+//! position of its grid, and a position the site cannot use is `enabled: false`
+//! rather than absent. Growing or shrinking happens by whole rows, columns or
+//! levels.
+//!
 //! A port stack already orders ports by [`Port::level`](crate::Port::level),
 //! low to high; a cell's `level` means the same thing, which is what lets a
 //! placement turn an equipment type's `ports` into real ports one-for-one.
@@ -20,8 +25,8 @@ pub struct CellArray {
     pub cols: u32,
     pub levels: u32,
     /// Every cell, in row-major, level-minor order when generated. Edited
-    /// arrays may drop or rename cells but never invent positions outside
-    /// `rows × cols × levels`.
+    /// arrays may rename or disable cells but hold exactly one cell per
+    /// position of `rows × cols × levels` — none dropped, none invented.
     #[serde(default)]
     pub cells: Vec<Cell>,
 }
@@ -38,6 +43,15 @@ pub struct Cell {
     /// Optional display name when the id is not what the site calls it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub label: Option<String>,
+    /// `false` = the position exists but cannot be used (broken, blocked). A
+    /// port made from a disabled cell starts disabled too. Rows written before
+    /// this field read as enabled.
+    #[serde(default = "enabled_by_default")]
+    pub enabled: bool,
+}
+
+const fn enabled_by_default() -> bool {
+    true
 }
 
 /// Why a [`CellArray`] was rejected.
@@ -54,6 +68,10 @@ pub enum CellArrayError {
     DuplicatePosition(u32, u32, u32),
     #[error("a cell array with no cells must declare 0 × 0 × 0")]
     EmptyButDeclared,
+    #[error(
+        "the grid declares {expected} positions but {found} cells were given — disable a cell, do not drop it"
+    )]
+    MissingCells { expected: usize, found: usize },
 }
 
 impl CellArray {
@@ -82,6 +100,7 @@ impl CellArray {
                             col,
                             level,
                             label: None,
+                            enabled: true,
                         });
                     }
                 }
@@ -93,6 +112,12 @@ impl CellArray {
             levels,
             cells,
         }
+    }
+
+    /// Positions that can actually be used.
+    #[must_use]
+    pub fn enabled_count(&self) -> usize {
+        self.cells.iter().filter(|c| c.enabled).count()
     }
 
     /// `A1`, `B3`, `A1-L2` — row letter, 1-based column, level suffix only
@@ -161,6 +186,15 @@ impl CellArray {
                 ));
             }
         }
+        // Every position exactly once (ADR-066 Amendment 1): with duplicates
+        // already rejected, the count alone says whether one is missing.
+        let expected = (self.rows as usize) * (self.cols as usize) * (self.levels as usize);
+        if self.cells.len() != expected {
+            return Err(CellArrayError::MissingCells {
+                expected,
+                found: self.cells.len(),
+            });
+        }
         Ok(())
     }
 }
@@ -218,24 +252,44 @@ mod tests {
     }
 
     #[test]
-    fn an_edited_array_may_drop_a_cell_but_not_leave_the_grid() {
+    fn a_blocked_position_is_disabled_not_dropped() {
         let mut grid = CellArray::from_dims(2, 2, 1);
-        grid.cells.retain(|c| c.id != "B2");
+        grid.cells[3].enabled = false;
         grid.validate()
-            .expect("a blocked position is a legitimate override");
-        assert_eq!(grid.count(), 3);
+            .expect("a disabled cell is a legitimate override");
+        assert_eq!(grid.count(), 4);
+        assert_eq!(grid.enabled_count(), 3);
 
+        // Dropping the cell instead is the mistake the amendment forbids.
+        grid.cells.retain(|c| c.id != "B2");
+        assert_eq!(
+            grid.validate(),
+            Err(CellArrayError::MissingCells {
+                expected: 4,
+                found: 3
+            })
+        );
+    }
+
+    #[test]
+    fn cells_never_leave_the_grid_and_old_rows_read_as_enabled() {
+        let mut grid = CellArray::from_dims(2, 2, 1);
         grid.cells.push(Cell {
             id: "C1".into(),
             row: 2,
             col: 0,
             level: 0,
             label: None,
+            enabled: true,
         });
         assert_eq!(
             grid.validate(),
             Err(CellArrayError::OutOfBounds("C1".into()))
         );
+
+        // Rows written before `enabled` existed carry no such key.
+        let old: Cell = serde_json::from_str(r#"{"id":"A1","row":0,"col":0,"level":0}"#).unwrap();
+        assert!(old.enabled);
     }
 
     #[test]

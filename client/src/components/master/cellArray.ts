@@ -1,0 +1,174 @@
+/**
+ * 셀 배열(ADR-066 · Amendment 1) — 로봇 모델 「적재 자리」와 설비 타입 「포트 배열」이
+ * 같이 쓰는 값의 순수 계산.
+ *
+ * 서버 probe-world `CellArray` 와 같은 규칙이다: 키는 `A1`(행 = 글자 · 열 = 1-based
+ * 숫자), 단이 둘 이상이면 `A1-L2`. **셀은 지우지 않는다** — 배열은 늘 행 × 열 × 단
+ * 전부를 들고, 못 쓰는 자리는 `enabled: false` 다(Master #190). 가감은 행 · 열 · 단
+ * 단위뿐이고, 줄어들 때 사라지는 셀은 위치로 정해진다.
+ */
+
+export interface Cell {
+  id: string;
+  row: number;
+  col: number;
+  level: number;
+  label?: string | null;
+  enabled: boolean;
+}
+
+export interface CellArray {
+  rows: number;
+  cols: number;
+  levels: number;
+  cells: Cell[];
+}
+
+export const EMPTY_CELL_ARRAY: CellArray = { rows: 0, cols: 0, levels: 0, cells: [] };
+
+/** 서버 `MAX` 는 없지만 화면이 그릴 수 있는 상한 — 격자 썸네일이 읽히는 크기. */
+export const MAX_DIM = 26;
+
+/** `0 → A`, `25 → Z`, `26 → AA` — 행 글자(스프레드시트 열 규칙). */
+export function rowLetters(index: number): string {
+  let i = index;
+  let out = '';
+  for (;;) {
+    out = String.fromCharCode(65 + (i % 26)) + out;
+    if (i < 26) break;
+    i = Math.floor(i / 26) - 1;
+  }
+  return out;
+}
+
+/** 서버 `CellArray::default_id` 와 같은 규칙. */
+export function defaultCellId(row: number, col: number, level: number, levels: number): string {
+  const base = `${rowLetters(row)}${col + 1}`;
+  return levels > 1 ? `${base}-L${level + 1}` : base;
+}
+
+/** 정규 격자 — 기본 키 · 전부 사용. */
+export function fromDims(rows: number, cols: number, levels: number): CellArray {
+  const cells: Cell[] = [];
+  if (rows > 0 && cols > 0 && levels > 0) {
+    for (let row = 0; row < rows; row += 1) {
+      for (let col = 0; col < cols; col += 1) {
+        for (let level = 0; level < levels; level += 1) {
+          cells.push({ id: defaultCellId(row, col, level, levels), row, col, level, enabled: true });
+        }
+      }
+    }
+  }
+  return { rows, cols, levels, cells };
+}
+
+function positionKey(row: number, col: number, level: number): string {
+  return `${row}:${col}:${level}`;
+}
+
+function asNonNegativeInt(value: unknown): number {
+  return typeof value === 'number' && Number.isInteger(value) && value >= 0 ? value : 0;
+}
+
+/**
+ * 서버 JSON → 배열. 모양이 어긋나면 빈 배열로 읽고, 옛 행(`enabled` 없음 · 셀 누락)은
+ * **고쳐서** 읽는다 — 누락 자리는 기본 키로 채운다(저장 시 서버가 전수를 요구한다).
+ */
+export function parseCellArray(value: unknown): CellArray {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) return EMPTY_CELL_ARRAY;
+  const raw = value as Record<string, unknown>;
+  const rows = asNonNegativeInt(raw.rows);
+  const cols = asNonNegativeInt(raw.cols);
+  const levels = asNonNegativeInt(raw.levels);
+  if (rows === 0 || cols === 0 || levels === 0) return EMPTY_CELL_ARRAY;
+  const given = new Map<string, Cell>();
+  if (Array.isArray(raw.cells)) {
+    for (const item of raw.cells) {
+      if (typeof item !== 'object' || item === null) continue;
+      const c = item as Record<string, unknown>;
+      const row = asNonNegativeInt(c.row);
+      const col = asNonNegativeInt(c.col);
+      const level = asNonNegativeInt(c.level);
+      if (row >= rows || col >= cols || level >= levels) continue;
+      given.set(positionKey(row, col, level), {
+        id: typeof c.id === 'string' && c.id.trim() ? c.id : defaultCellId(row, col, level, levels),
+        row,
+        col,
+        level,
+        label: typeof c.label === 'string' && c.label ? c.label : null,
+        enabled: c.enabled !== false,
+      });
+    }
+  }
+  const base = fromDims(rows, cols, levels);
+  return {
+    ...base,
+    cells: base.cells.map((cell) => given.get(positionKey(cell.row, cell.col, cell.level)) ?? cell),
+  };
+}
+
+/**
+ * 행 · 열 · 단을 바꾼다. 남는 자리는 별칭 · 사용 여부 · 키를 지키고, 새 자리는 기본값이다.
+ * 단이 1 ↔ 2 이상을 넘나들면 키 규칙(`-L{n}`)이 바뀌므로 **키만** 전부 다시 만든다.
+ */
+export function resizeCellArray(prev: CellArray, rows: number, cols: number, levels: number): CellArray {
+  const clamp = (n: number) => Math.max(0, Math.min(MAX_DIM, Math.floor(n)));
+  const nextRows = clamp(rows);
+  const nextCols = clamp(cols);
+  const nextLevels = clamp(levels);
+  const base = fromDims(nextRows, nextCols, nextLevels);
+  const suffixChanged = (prev.levels > 1) !== (nextLevels > 1);
+  const byPos = new Map(prev.cells.map((c) => [positionKey(c.row, c.col, c.level), c]));
+  return {
+    ...base,
+    cells: base.cells.map((cell) => {
+      const old = byPos.get(positionKey(cell.row, cell.col, cell.level));
+      if (!old) return cell;
+      return {
+        ...cell,
+        id: suffixChanged ? cell.id : old.id,
+        label: old.label ?? null,
+        enabled: old.enabled,
+      };
+    }),
+  };
+}
+
+/** 한 셀의 별칭 · 사용 여부를 고친다(키 · 위치는 그대로). */
+export function updateCell(arr: CellArray, id: string, patch: Partial<Pick<Cell, 'label' | 'enabled'>>): CellArray {
+  return {
+    ...arr,
+    cells: arr.cells.map((c) => (c.id === id ? { ...c, ...patch } : c)),
+  };
+}
+
+export interface CellArraySummary {
+  count: number;
+  enabled: number;
+  disabled: number;
+}
+
+export function summarizeCellArray(arr: CellArray): CellArraySummary {
+  const enabled = arr.cells.filter((c) => c.enabled).length;
+  return { count: arr.cells.length, enabled, disabled: arr.cells.length - enabled };
+}
+
+/** 단마다 행-우선 순서의 셀 — 격자 썸네일이 그리는 단위. */
+export function cellsByLevel(arr: CellArray): Cell[][] {
+  const out: Cell[][] = Array.from({ length: arr.levels }, () => []);
+  const sorted = [...arr.cells].sort((a, b) => a.level - b.level || a.row - b.row || a.col - b.col);
+  for (const cell of sorted) out[cell.level]?.push(cell);
+  return out;
+}
+
+/** 서버에 보낼 JSON — `label` 이 비면 빼고, 나머지는 그대로. */
+export function serializeCellArray(arr: CellArray): CellArray {
+  return {
+    rows: arr.rows,
+    cols: arr.cols,
+    levels: arr.levels,
+    cells: arr.cells.map(({ id, row, col, level, label, enabled }) =>
+      label ? { id, row, col, level, label, enabled } : { id, row, col, level, enabled },
+    ),
+  };
+}

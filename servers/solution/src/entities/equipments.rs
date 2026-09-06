@@ -154,7 +154,9 @@ async fn create_batch(
     Json(body): Json<BatchEquipments>,
 ) -> ApiResult<(StatusCode, Json<Vec<Equipment>>)> {
     super::capabilities::validate(&body.capabilities, Subject::Equipment)?;
-    let names = body.names.serials()?;
+    let default_prefix =
+        super::settings::batch_prefix(&state.pool, super::settings::BATCH_PREFIX_EQUIPMENT).await?;
+    let names = body.names.serials(&default_prefix)?;
     let mut tx = state.pool.begin().await?;
     let type_exists: bool =
         sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM equipment_types WHERE id = $1)")

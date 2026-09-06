@@ -1,0 +1,178 @@
+//! `solution_settings` — solution-wide key/value settings (TASK-176 ⑨, Master
+//! #190 verdict 8).
+//!
+//! Values that belong to the whole server, not to one row of master data. The
+//! table stores JSON; what a key means, and what shape its value must have,
+//! lives in [`KNOWN`] — an unknown key is a 404, not a new row.
+
+use axum::extract::{Path, State};
+use axum::routing::get;
+use axum::{Json, Router};
+use chrono::{DateTime, Utc};
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use sqlx::PgPool;
+use sqlx::prelude::FromRow;
+use utoipa::ToSchema;
+use uuid::Uuid;
+
+use crate::app::AppState;
+use crate::auth::AuthUser;
+use crate::error::{ApiError, ApiResult};
+
+/// Default serial prefix for a robot-instance batch when the caller sends none.
+pub const BATCH_PREFIX_ROBOT: &str = "batch.default_prefix.robot";
+/// Same for equipment instances (their `name` is the serial).
+pub const BATCH_PREFIX_EQUIPMENT: &str = "batch.default_prefix.equipment";
+/// Same for tracked payload instances.
+pub const BATCH_PREFIX_PAYLOAD: &str = "batch.default_prefix.payload";
+
+/// Every key the server knows, with the shape its value must take.
+const KNOWN: &[(&str, Shape)] = &[
+    (BATCH_PREFIX_ROBOT, Shape::Prefix),
+    (BATCH_PREFIX_EQUIPMENT, Shape::Prefix),
+    (BATCH_PREFIX_PAYLOAD, Shape::Prefix),
+];
+
+/// Longest serial prefix accepted — a serial has to stay readable on a label.
+const MAX_PREFIX_LEN: usize = 40;
+
+#[derive(Debug, Clone, Copy)]
+enum Shape {
+    /// Non-blank string, trimmed, at most [`MAX_PREFIX_LEN`] characters.
+    Prefix,
+}
+
+#[derive(Debug, Serialize, FromRow, ToSchema)]
+pub struct Setting {
+    pub key: String,
+    pub value: Value,
+    pub updated_by: Option<Uuid>,
+    pub updated_at: DateTime<Utc>,
+}
+
+/// `PUT /settings/{key}` body.
+#[derive(Debug, Deserialize, ToSchema)]
+pub struct SetSetting {
+    pub value: Value,
+}
+
+/// `/settings` routes — reads open to every role, writes Administrator+ via
+/// the master-data group's middleware.
+pub fn routes() -> Router<AppState> {
+    Router::new()
+        .route("/settings", get(list))
+        .route("/settings/{key}", get(get_one).put(set))
+}
+
+fn shape_of(key: &str) -> Option<Shape> {
+    KNOWN
+        .iter()
+        .find(|(known, _)| *known == key)
+        .map(|(_, shape)| *shape)
+}
+
+/// Normalise a value for its key, or say why it cannot be stored.
+fn normalise(shape: Shape, value: &Value) -> ApiResult<Value> {
+    match shape {
+        Shape::Prefix => {
+            let text = value
+                .as_str()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .ok_or_else(|| {
+                    ApiError::Validation("value must be a non-empty string".to_owned())
+                })?;
+            if text.chars().count() > MAX_PREFIX_LEN {
+                return Err(ApiError::Validation(format!(
+                    "value must be at most {MAX_PREFIX_LEN} characters"
+                )));
+            }
+            Ok(Value::String(text.to_owned()))
+        }
+    }
+}
+
+/// The stored value of a prefix key — what a batch uses when its body sends no
+/// `serial_prefix`. Missing row (a site that deleted it by hand) reads as empty,
+/// and [`super::batch::SerialSpec::serials`] then rejects the batch.
+///
+/// # Errors
+///
+/// Database errors only.
+pub async fn batch_prefix(pool: &PgPool, key: &str) -> ApiResult<String> {
+    let value: Option<Value> =
+        sqlx::query_scalar("SELECT value FROM solution_settings WHERE key = $1")
+            .bind(key)
+            .fetch_optional(pool)
+            .await?;
+    Ok(value
+        .and_then(|v| v.as_str().map(str::to_owned))
+        .unwrap_or_default())
+}
+
+async fn list(State(state): State<AppState>) -> ApiResult<Json<Vec<Setting>>> {
+    Ok(Json(
+        sqlx::query_as::<_, Setting>("SELECT * FROM solution_settings ORDER BY key")
+            .fetch_all(&state.pool)
+            .await?,
+    ))
+}
+
+async fn get_one(
+    State(state): State<AppState>,
+    Path(key): Path<String>,
+) -> ApiResult<Json<Setting>> {
+    let row = sqlx::query_as::<_, Setting>("SELECT * FROM solution_settings WHERE key = $1")
+        .bind(&key)
+        .fetch_optional(&state.pool)
+        .await?
+        .ok_or(ApiError::NotFound)?;
+    Ok(Json(row))
+}
+
+async fn set(
+    State(state): State<AppState>,
+    Path(key): Path<String>,
+    user: AuthUser,
+    Json(body): Json<SetSetting>,
+) -> ApiResult<Json<Setting>> {
+    let shape = shape_of(&key).ok_or(ApiError::NotFound)?;
+    let value = normalise(shape, &body.value)?;
+    let row = sqlx::query_as::<_, Setting>(
+        "INSERT INTO solution_settings (key, value, updated_by, updated_at)
+         VALUES ($1, $2, $3, now())
+         ON CONFLICT (key) DO UPDATE
+             SET value = EXCLUDED.value, updated_by = EXCLUDED.updated_by, updated_at = now()
+         RETURNING *",
+    )
+    .bind(&key)
+    .bind(&value)
+    .bind(user.user_id)
+    .fetch_one(&state.pool)
+    .await?;
+    Ok(Json(row))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Shape, normalise, shape_of};
+    use serde_json::json;
+
+    #[test]
+    fn only_known_keys_have_a_shape() {
+        assert!(shape_of("batch.default_prefix.robot").is_some());
+        assert!(shape_of("batch.default_prefix.anything").is_none());
+    }
+
+    #[test]
+    fn a_prefix_is_a_trimmed_non_empty_short_string() {
+        assert_eq!(
+            normalise(Shape::Prefix, &json!("  AMR- ")).unwrap(),
+            json!("AMR-")
+        );
+        assert!(normalise(Shape::Prefix, &json!("   ")).is_err());
+        assert!(normalise(Shape::Prefix, &json!(42)).is_err());
+        assert!(normalise(Shape::Prefix, &json!("x".repeat(41))).is_err());
+    }
+}

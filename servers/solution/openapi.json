@@ -292,7 +292,7 @@
             }
           }
         ],
-        "description": "`POST /robot-instances/batch` — `count` units of one model in one go\n(design ③). All rows or none: a taken serial answers 409 with the list and\nleaves nothing behind."
+        "description": "`POST /robot-instances/batch` — `count` units of one model in one go\n(design ③). All rows or none: a taken serial answers 409 with the list and\nleaves nothing behind. Without a `serial_prefix` the solution-wide default\napplies (`settings::BATCH_PREFIX_ROBOT`)."
       },
       "CandidateHostInfo": {
         "type": "object",
@@ -2083,6 +2083,8 @@
           "id",
           "model_id",
           "serial_number",
+          "placements",
+          "software",
           "created_at",
           "updated_at"
         ],
@@ -2109,11 +2111,25 @@
             "format": "uuid",
             "description": "Organization label (ADR-030). Instances carry it, models do not — a\nmodel is a vendor catalog entry, an instance is a machine on a site."
           },
+          "placements": {
+            "type": "array",
+            "items": {
+              "type": "object"
+            },
+            "description": "`[{solution_id, solution_name, lifecycle}]` — solutions whose live\nassignment rows name this unit (view 0050). Empty = 미배치."
+          },
           "seed_pose": {
             "description": "Persisted initial pose `{x, y, theta}` in map meters/radians;\n`None` = 미지정 (an operator places the robot in the fleet view)."
           },
           "serial_number": {
             "type": "string"
+          },
+          "software": {
+            "type": "array",
+            "items": {
+              "type": "object"
+            },
+            "description": "`[{package_name, version, state}]` — software instances bound to this\nunit. Read-only here; install · start · stop live in the software view."
           },
           "updated_at": {
             "type": "string",
@@ -2271,9 +2287,8 @@
       },
       "SerialSpec": {
         "type": "object",
-        "description": "How serials are generated. `digits` zero-pads the running number; when\nomitted it is the width `start_no` was typed with (`start_no = 7, count = 3`\n→ `7, 8, 9`; the operator who wants `007` passes `digits: 3`).",
+        "description": "How serials are generated. `digits` zero-pads the running number; when\nomitted it is the width `start_no` was typed with (`start_no = 7, count = 3`\n→ `7, 8, 9`; the operator who wants `007` passes `digits: 3`).\n\n`serial_prefix` is the operator's choice; a caller that has none (an API\nclient with nobody to ask) leaves it out and the solution-wide default from\n[`super::settings`] applies (Master #190 verdict 8).",
         "required": [
-          "serial_prefix",
           "start_no",
           "count"
         ],
@@ -2292,7 +2307,10 @@
             "minimum": 0
           },
           "serial_prefix": {
-            "type": "string"
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "start_no": {
             "type": "integer",
@@ -2344,6 +2362,41 @@
           "profile": {
             "type": "string"
           }
+        }
+      },
+      "SetSetting": {
+        "type": "object",
+        "description": "`PUT /settings/{key}` body.",
+        "required": [
+          "value"
+        ],
+        "properties": {
+          "value": {}
+        }
+      },
+      "Setting": {
+        "type": "object",
+        "required": [
+          "key",
+          "value",
+          "updated_at"
+        ],
+        "properties": {
+          "key": {
+            "type": "string"
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "updated_by": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "value": {}
         }
       },
       "Signal": {

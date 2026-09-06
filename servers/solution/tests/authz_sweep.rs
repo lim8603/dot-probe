@@ -85,6 +85,7 @@ const EXPECTED: &[(&str, &str, Tier)] = &[
     ("POST", "/equipments/batch", Tier::Administrator),
     ("POST", "/robot-instances/batch", Tier::Administrator),
     ("POST", "/payload-instances/batch", Tier::Administrator),
+    ("PUT", "/settings/{key}", Tier::Administrator),
     ("PUT", "/equipments/{id}", Tier::Administrator),
     ("DELETE", "/equipments/{id}", Tier::Administrator),
     ("POST", "/equipment-types", Tier::Administrator),
@@ -431,6 +432,7 @@ fn probe_body(method: &str, path: &str) -> Option<Value> {
         // 필수 칸이 있는 새 본문들 — `{}` 면 추출기가 게이트 **앞에서** 422 를 내므로
         // 모양은 맞추고 대상은 없는 것을 가리켜 게이트 **뒤에서** 죽게 한다.
         ("PUT", "/users/{id}/lock") => Some(json!({ "locked": true })),
+        ("PUT", "/settings/{key}") => Some(json!({ "value": "authz-" })),
         ("PUT", "/users/{id}/password") => Some(json!({ "password": "authz-sweep-pw-long" })),
         ("POST", "/robot-instances/batch") => Some(json!({
             "model_id": Uuid::new_v4(), "serial_prefix": "authz-", "start_no": 1, "count": 1

@@ -17,9 +17,9 @@ use crate::cad;
 use crate::entities::{
     agent_discovery, audit, batch, capabilities, equipment_kinds, equipment_types, equipments,
     job_templates, map_versions, maps, organizations, overlays, payload_instances, payloads,
-    promotion_gates, protocols, robot_instances, robot_models, simulation_jobs, solutions,
-    sw_instances, sw_operations, sw_packages, sw_releases, users, work_instruction_packs,
-    world_packs,
+    promotion_gates, protocols, robot_instances, robot_models, settings, simulation_jobs,
+    solutions, sw_instances, sw_operations, sw_packages, sw_releases, users,
+    work_instruction_packs, world_packs,
 };
 
 /// Aggregated component schemas for every master-data entity.
@@ -47,6 +47,8 @@ use crate::entities::{
         robot_instances::RobotInstance,
         robot_instances::UpsertRobotInstance,
         robot_instances::BatchRobotInstances,
+        settings::Setting,
+        settings::SetSetting,
         capabilities::CapabilityEntry,
         equipment_kinds::EquipmentKindDef,
         equipment_types::EquipmentType,

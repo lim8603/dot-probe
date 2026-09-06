@@ -142,7 +142,9 @@ export default function BatchCreateDialog({
             required
             autoFocus
             error={!!fieldState.error}
-            helperText={fieldState.error?.message ?? t('batch.prefixHelp')}
+            helperText={
+              fieldState.error?.message ?? (defaultPrefix ? t('batch.prefixDefaultHelp') : t('batch.prefixHelp'))
+            }
           />
         )}
       />

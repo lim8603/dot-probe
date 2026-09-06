@@ -68,6 +68,9 @@ pub fn build_router(state: AppState) -> Router {
         .merge(entities::agent_discovery::routes())
         .merge(entities::work_instruction_packs::routes())
         .merge(entities::world_packs::routes())
+        // Solution-wide settings (TASK-176 ⑨): reads open, writes Administrator —
+        // exactly the master-data tiers, so the same middleware.
+        .merge(entities::settings::routes())
         .route_layer(middleware::from_fn(auth::require_master_write));
 
     // Simulation domain (ADR-043): reads are gated too — IA-Q9 (#131) puts the

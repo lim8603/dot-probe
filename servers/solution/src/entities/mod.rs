@@ -19,6 +19,7 @@ pub mod promotion_gates;
 pub mod protocols;
 pub mod robot_instances;
 pub mod robot_models;
+pub mod settings;
 pub mod simulation_jobs;
 pub mod solutions;
 pub mod sw_instances;

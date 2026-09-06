@@ -465,12 +465,20 @@
   },
   "robots": {
     "title": "Robots",
+    "kind": {
+      "all": "All kinds",
+      "mobile": "Mobile",
+      "fixed": "Fixed",
+      "humanoid": "Humanoid",
+      "quadruped": "Quadruped"
+    },
     "filterPlaceholder": "Search by model name…",
     "columns": {
       "name": "Model",
       "manufacturer": "Manufacturer",
       "type": "Type",
       "capabilities": "Capabilities",
+      "kind": "Kind",
       "createdAt": "Registered"
     },
     "detail": {
@@ -478,6 +486,13 @@
       "type": "Type",
       "kinematics": "Kinematics",
       "localization": "Localization",
+      "dims": "Size W × D × H",
+      "maxPayload": "Max payload",
+      "battery": "Battery",
+      "comm": "Comms",
+      "reach": "Working reach",
+      "slots": "Payload slots",
+      "noSlots": "No payload slots — this model carries nothing",
       "noCapabilities": "No capabilities registered",
       "placeholderTitle": "Select a model",
       "placeholderDescription": "Pick a robot model on the left to see its attributes and instances."
@@ -493,10 +508,24 @@
       "kinematics": "Kinematics model",
       "localization": "Localization strategy",
       "capabilityParams": "Capability parameters (JSON)",
+      "kind": "Robot kind",
+      "kindHelp": "The kind decides the instance fields — mobile: initial pose; fixed: install position, base heading, reach",
+      "typeHelp": "e.g. AMR · AGV · forklift · cobot — values already used are suggested",
+      "width_mm": "Width W (mm)",
+      "depth_mm": "Depth D (mm)",
+      "height_mm": "Height H (mm)",
+      "maxPayloadKg": "Max payload (kg)",
+      "battery": "Battery",
+      "comm": "Comms",
+      "reachMm": "Working reach (mm)",
+      "reachHelp": "Fixed kinds only — same model, same reach",
+      "slots": "Payload slots",
       "capabilityParamsHelp": "Per-capability parameters — validated as a JSON object on save"
     },
     "validation": {
       "required": "This field is required",
+      "positive": "Enter an integer above 0",
+      "nonNegative": "Enter a number of 0 or more",
       "json": "Must be a JSON object"
     },
     "instances": {
@@ -509,6 +538,8 @@
         "override": "Capabilities",
         "registeredAt": "Registered",
         "runtime": "Operations",
+        "installPose": "Install position",
+        "placement": "Assigned solution",
         "seedPose": "Initial pose"
       },
       "form": {
@@ -521,6 +552,12 @@
         "seedX": "Seed x (m)",
         "seedY": "Seed y (m)",
         "seedTheta": "Seed θ (rad)",
+        "installX": "Install X (m)",
+        "installY": "Install Y (m)",
+        "baseTheta": "Base heading θ (rad)",
+        "seedPoseTitle": "Initial pose",
+        "installPoseTitle": "Install position · base heading",
+        "reachNote": "Reach comes from the model — {{reach}} mm",
         "seedHelp": "Leave empty for unset — place the robot in Operations"
       },
       "validation": {
@@ -528,6 +565,10 @@
         "seedNumber": "Enter a number",
         "seedAllOrNone": "Initial pose needs all of x, y and θ — or none"
       },
+      "unplaced": "Unassigned",
+      "morePlacements": "+{{count}} more",
+      "noSoftware": "No software installed",
+      "softwareLink": "Manage in Software",
       "seedUnset": "Unset"
     }
   },
@@ -623,10 +664,46 @@
       "empty": "No stages — pick a template or add a stage"
     }
   },
+  "cellArray": {
+    "rows": "Rows",
+    "cols": "Cols",
+    "levels": "Levels",
+    "add": { "rows": "Add row", "cols": "Add column", "levels": "Add level" },
+    "remove": { "rows": "Remove row", "cols": "Remove column", "levels": "Remove level" },
+    "levelLabel": "Level {{level}}",
+    "summary": "{{count}} cells · {{rows}}×{{cols}} · {{levels}} level(s)",
+    "disabledCount": "{{count}} disabled",
+    "none": "No slots (0 × 0 × 0)",
+    "empty": "Add rows, columns or levels to create cells — keys are A1 …, with -L2 appended when stacked",
+    "pickHint": "Click a cell to set its label and whether it is in use — cells are disabled, never deleted",
+    "label": "Label",
+    "labelHelp": "The key stays visible; the label is a secondary name",
+    "enabled": "In use",
+    "disabledText": "Not in use"
+  },
+  "settings": {
+    "title": "Settings",
+    "subtitle": "Solution-wide settings — Administrators edit them. Fleet values live in the fleet view's rewind bar.",
+    "readOnly": "Read only",
+    "batchPrefix": {
+      "title": "Default prefixes for batch creation",
+      "caption": "Pre-filled in the prefix field when creating several instances at once. People can change it there; API callers that send no prefix use this value.",
+      "robot": "Robot instances",
+      "equipment": "Equipment instances",
+      "payload": "Payload instances"
+    },
+    "preview": "e.g. {{sample}}",
+    "save": "Save",
+    "saved": "Settings saved.",
+    "validation": {
+      "required": "This field is required"
+    }
+  },
   "batch": {
     "title": "Add instances",
     "prefix": "Serial prefix",
     "prefixHelp": "e.g. TOTE- (the number follows)",
+    "prefixDefaultHelp": "The default comes from Settings — edit it here if you like",
     "startNo": "Start number",
     "startNoHelp": "Type 0001 to keep the zero padding",
     "count": "Count",

@@ -2,13 +2,16 @@ import { useCallback, useMemo, useState } from 'react';
 import { Controller, useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { z } from 'zod';
-import { Autocomplete, Box, Chip, Stack, TextField, Typography } from '@mui/material';
+import { Autocomplete, Box, Chip, IconButton, Stack, TextField, Typography } from '@mui/material';
 import type { GridColDef } from '@mui/x-data-grid';
 import { useTranslation } from 'react-i18next';
+import { Link as RouterLink } from 'react-router-dom';
 import CrudTable from '../../components/CrudTable/CrudTable';
 import CrudEditFormDialog from '../../components/CrudForm/CrudEditFormDialog';
 import CrudConfirmDeleteDialog from '../../components/CrudForm/CrudConfirmDeleteDialog';
+import BatchCreateDialog from '../../components/master/BatchCreateDialog';
 import InstanceRuntimeLink from '../../components/master/InstanceRuntimeLink';
+import { Dns } from '../../components/icons';
 import { useCrudResource } from '../../hooks/useCrudResource';
 import { useCrudEditDialog } from '../../hooks/useCrudEditDialog';
 import { useCrudGridModels } from '../../hooks/useCrudGridModels';
@@ -17,6 +20,8 @@ import { normalizeChips } from '../../components/chips';
 import { type components } from '../../api/types';
 import { OrganizationSelect } from './OrganizationField';
 import { useOrganizations } from './useOrganizations';
+import { useBatchPrefix } from '../settings/useSettings';
+import { isFixedKind, robotKindOf } from './robotKind';
 
 type RobotModel = components['schemas']['RobotModel'];
 type RobotInstance = components['schemas']['RobotInstance'];
@@ -26,7 +31,7 @@ interface InstanceFormValues {
   serial_number: string;
   /** 능력 오버라이드 — 비우면 모델 능력을 상속(서버에 null 저장). */
   capabilities_override: string[];
-  /** 초기 위치(시드) — 셋 다 비우면 미지정(null). 문자열로 받아 제출 시 숫자화. */
+  /** 초기(이동) 또는 설치(고정) 위치 — 셋 다 비우면 미지정(null). 문자열로 받아 제출 시 숫자화. */
   seed_x: string;
   seed_y: string;
   seed_theta: string;
@@ -62,12 +67,39 @@ function seedPoseToForm(pose: unknown): Pick<InstanceFormValues, 'seed_x' | 'see
     : { seed_x: '', seed_y: '', seed_theta: '' };
 }
 
-/** 시드 pose 필드 3종 — 라벨 키만 다른 동형 필드라 선언으로 묶는다(드리프트 방지). */
-const SEED_FIELDS = [
-  { name: 'seed_x', labelKey: 'robots.instances.form.seedX' },
-  { name: 'seed_y', labelKey: 'robots.instances.form.seedY' },
-  { name: 'seed_theta', labelKey: 'robots.instances.form.seedTheta' },
+/** 위치 필드 3종 — 계열이 라벨을 정한다(이동 = 초기 위치 · 고정 = 설치 위치 · 베이스 방향). */
+const POSE_FIELDS = [
+  { name: 'seed_x', mobile: 'robots.instances.form.seedX', fixed: 'robots.instances.form.installX' },
+  { name: 'seed_y', mobile: 'robots.instances.form.seedY', fixed: 'robots.instances.form.installY' },
+  { name: 'seed_theta', mobile: 'robots.instances.form.seedTheta', fixed: 'robots.instances.form.baseTheta' },
 ] as const;
+
+interface Placement {
+  solution_id: string;
+  solution_name: string;
+  lifecycle: string;
+}
+interface InstalledSoftware {
+  package_name: string;
+  version: string;
+  state: string;
+}
+
+function placementsOf(row: RobotInstance): Placement[] {
+  return Array.isArray(row.placements)
+    ? (row.placements as unknown[]).filter(
+        (p): p is Placement => typeof p === 'object' && p !== null && typeof (p as Placement).solution_id === 'string',
+      )
+    : [];
+}
+function softwareOf(row: RobotInstance): InstalledSoftware[] {
+  return Array.isArray(row.software)
+    ? (row.software as unknown[]).filter(
+        (s): s is InstalledSoftware =>
+          typeof s === 'object' && s !== null && typeof (s as InstalledSoftware).package_name === 'string',
+      )
+    : [];
+}
 
 /**
  * 로봇 인스턴스(실물 유닛) 하위 목록 — 선택된 모델에 속한 인스턴스만 보인다
@@ -76,10 +108,10 @@ const SEED_FIELDS = [
  * 부모(RobotsView)가 `key={model.id}` 로 렌더하므로 모델을 바꾸면 이 패널이
  * 재마운트되고 `useCrudResource` 의 초기 필터가 새 model_id 로 고정된다.
  *
- * 초기 위치(시드 pose)의 **영속 등록**은 여기(기준정보)서 한다 — #101 부터
- * 서버 `robot_instances.seed_pose` 로 저장(#090 이월 해소). **실측·측위 상태는
- * 여전히 운영(관제) 소관**(§11.3 — 런타임 값 복제 금지), 각 행의 "운영" 링크가
- * 그리로 연결된다.
+ * 디자인 A(#188~#189): 개체 추가 = **일괄 다이얼로그**(접두어 기본값은 전역 설정) ·
+ * 시리얼 칸 아래 줄 = 설치된 소프트웨어 버전(읽기 전용) · 「배치 솔루션」 = 배정된
+ * 솔루션 링크 · 「소프트웨어에서 관리」 = 아이콘 버튼. 실측·측위 상태는 여전히
+ * 운영(관제) 소관(§11.3 — 런타임 값 복제 금지).
  */
 export default function RobotInstancePanel({
   model,
@@ -88,11 +120,14 @@ export default function RobotInstancePanel({
   model: RobotModel;
   canWrite: boolean;
 }) {
-  const { t, i18n } = useTranslation('solution');
+  const { t } = useTranslation('solution');
   const crud = useCrudResource<RobotInstance, UpsertRobotInstance>('robot-instances', {
     filters: { model_id: model.id },
   });
   const grid = useCrudGridModels(crud);
+  const fixed = isFixedKind(robotKindOf(model.robot_kind));
+  const [batchOpen, setBatchOpen] = useState(false);
+  const defaultPrefix = useBatchPrefix('robot');
 
   // 폼이 편집하지 않는 capability_params_override, 그리고 능력 오버라이드의
   // 비문자열 항목은 저장 시 원본을 보존한다(058D 리뷰).
@@ -144,11 +179,38 @@ export default function RobotInstancePanel({
 
   const columns: GridColDef[] = useMemo(
     () => [
-      { field: 'serial_number', headerName: t('robots.instances.columns.serial'), flex: 1, minWidth: 160 },
+      {
+        field: 'serial_number',
+        headerName: t('robots.instances.columns.serial'),
+        flex: 1,
+        minWidth: 170,
+        renderCell: (params) => {
+          const software = softwareOf(params.row as RobotInstance);
+          return (
+            <Stack sx={{ minWidth: 0, justifyContent: 'center', height: '100%' }}>
+              <Typography variant="body2" noWrap>
+                {String(params.value)}
+              </Typography>
+              {/* 보조 줄은 셀의 접근명에서 뺀다 — 행을 시리얼로 찾는 코드(e2e `rowByName`)와
+                  낭독기가 「시리얼」 하나로 셀을 부르게. 뜻은 아래 글자가 그대로 진다. */}
+              <Typography
+                variant="caption"
+                color={software.length ? 'text.secondary' : 'text.disabled'}
+                noWrap
+                aria-hidden
+              >
+                {software.length
+                  ? software.map((s) => `${s.package_name} ${s.version}`).join(' · ')
+                  : t('robots.instances.noSoftware')}
+              </Typography>
+            </Stack>
+          );
+        },
+      },
       {
         field: 'capabilities_override',
         headerName: t('robots.instances.columns.override'),
-        width: 130,
+        width: 96,
         sortable: false,
         renderCell: (params) => {
           const overrides = asStringArray(params.value);
@@ -162,14 +224,13 @@ export default function RobotInstancePanel({
         },
       },
       {
-        // 영속 시드 pose(§11.3) — 등록 정보이지 런타임 위치가 아니다.
+        // 영속 시드 pose(§11.3) — 등록 정보이지 런타임 위치가 아니다. 고정 계열은
+        // 같은 값이 「설치 위치」다.
         field: 'seed_pose',
-        headerName: t('robots.instances.columns.seedPose'),
-        width: 150,
+        headerName: fixed ? t('robots.instances.columns.installPose') : t('robots.instances.columns.seedPose'),
+        width: 112,
         sortable: false,
         renderCell: (params) => {
-          // 지정/미지정을 칩으로 가른다(시안) — 회색 글자로 두면 값이 있는 행과
-          // 없는 행이 목록을 훑을 때 구분되지 않는다.
           const pose = asSeedPose(params.value);
           return pose ? (
             <Chip
@@ -188,26 +249,72 @@ export default function RobotInstancePanel({
         },
       },
       {
-        field: 'created_at',
-        headerName: t('robots.instances.columns.registeredAt'),
-        width: 170,
-        valueFormatter: (value: string) => new Date(value).toLocaleString(i18n.language),
+        // 「배치 솔루션」(디자인 A) — 배정 행이 이 개체를 지목한 솔루션(뷰 0050).
+        field: 'placements',
+        headerName: t('robots.instances.columns.placement'),
+        flex: 1,
+        minWidth: 120,
+        sortable: false,
+        renderCell: (params) => {
+          const placements = placementsOf(params.row as RobotInstance);
+          if (placements.length === 0) {
+            return (
+              <Typography variant="caption" color="text.disabled">
+                {t('robots.instances.unplaced')}
+              </Typography>
+            );
+          }
+          const first = placements[0];
+          return (
+            <Stack sx={{ minWidth: 0, justifyContent: 'center', height: '100%' }}>
+              <Typography
+                variant="body2"
+                noWrap
+                component={RouterLink}
+                to={`/solutions/${first.solution_id}`}
+                sx={{ color: 'primary.main', textDecoration: 'none' }}
+              >
+                {first.solution_name}
+              </Typography>
+              <Typography variant="caption" color="text.secondary" noWrap>
+                {t(`solutions.lifecycle.${first.lifecycle}`, first.lifecycle)}
+                {placements.length > 1
+                  ? ` · ${t('robots.instances.morePlacements', { count: placements.length - 1 })}`
+                  : ''}
+              </Typography>
+            </Stack>
+          );
+        },
       },
       {
-        // §11.2: 헤더 = "운영"(≠"상태"). 실시간 상태는 복제하지 않고 링크만.
+        // §11.2: 헤더 = "운영"(≠"상태"). 실시간 상태는 복제하지 않고 링크만 —
+        // 옆에 「소프트웨어에서 관리」 아이콘 버튼(icon-map §10 `server`).
         field: '_runtime',
         headerName: t('robots.instances.columns.runtime'),
-        width: 110,
+        width: 96,
         sortable: false,
         filterable: false,
         renderCell: (params) => (
-          <InstanceRuntimeLink
-            to={`/fleet?robot=${encodeURIComponent(String(params.row.serial_number))}`}
-          />
+          <Stack direction="row" alignItems="center" spacing={0.5} sx={{ height: '100%' }}>
+            <InstanceRuntimeLink
+              to={`/fleet?robot=${encodeURIComponent(String(params.row.serial_number))}`}
+            />
+            <IconButton
+              size="small"
+              component={RouterLink}
+              // 소프트웨어 화면은 탭·좁힘을 URL 에 두지 않는다(그 파일 머리의 결정) —
+              // 화면 진입까지만 잇고, 인스턴스 탭 딥링크는 그 결정을 바꿀 때 함께.
+              to="/master/sw-packages"
+              aria-label={t('robots.instances.softwareLink')}
+              title={t('robots.instances.softwareLink')}
+            >
+              <Dns fontSize="inherit" />
+            </IconButton>
+          </Stack>
         ),
       },
     ],
-    [t, i18n.language],
+    [t, fixed],
   );
 
   const onSubmit = form.handleSubmit(async (values) => {
@@ -250,9 +357,22 @@ export default function RobotInstancePanel({
         rowCount={crud.total}
         loading={crud.loading}
         {...grid}
-        onAdd={canWrite ? edit.openCreate : undefined}
+        onAdd={canWrite ? () => setBatchOpen(true) : undefined}
         onEdit={canWrite ? (id) => void edit.openEdit(id) : undefined}
         onDelete={canWrite ? (id) => void edit.openDelete(id) : undefined}
+      />
+
+      <BatchCreateDialog
+        // 설정이 늦게 오면 접두어 기본값이 첫 렌더에 없다 — 값이 바뀌면 다시 세운다.
+        key={defaultPrefix ?? ''}
+        open={batchOpen}
+        onClose={() => setBatchOpen(false)}
+        onCreated={() => crud.refresh()}
+        resource="robot-instances"
+        ownerKey="model_id"
+        ownerId={model.id}
+        ownerName={model.name}
+        defaultPrefix={defaultPrefix}
       />
 
       <CrudEditFormDialog
@@ -311,26 +431,32 @@ export default function RobotInstancePanel({
             />
           )}
         />
-        <Box sx={{ display: 'flex', gap: 1 }}>
-          {SEED_FIELDS.map(({ name, labelKey }) => (
-            <Controller
-              key={name}
-              name={name}
-              control={form.control}
-              render={({ field, fieldState }) => (
-                <TextField
-                  {...field}
-                  label={t(labelKey)}
-                  error={!!fieldState.error}
-                  helperText={
-                    fieldState.error?.message ??
-                    (name === 'seed_theta' ? t('robots.instances.form.seedHelp') : undefined)
-                  }
-                  size="small"
-                />
-              )}
-            />
-          ))}
+        <Box>
+          <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mb: 0.5 }}>
+            {fixed ? t('robots.instances.form.installPoseTitle') : t('robots.instances.form.seedPoseTitle')}
+            {fixed && model.reach_mm != null ? ` · ${t('robots.instances.form.reachNote', { reach: model.reach_mm })}` : ''}
+          </Typography>
+          <Box sx={{ display: 'flex', gap: 1 }}>
+            {POSE_FIELDS.map(({ name, mobile, fixed: fixedKey }) => (
+              <Controller
+                key={name}
+                name={name}
+                control={form.control}
+                render={({ field, fieldState }) => (
+                  <TextField
+                    {...field}
+                    label={t(fixed ? fixedKey : mobile)}
+                    error={!!fieldState.error}
+                    helperText={
+                      fieldState.error?.message ??
+                      (name === 'seed_theta' ? t('robots.instances.form.seedHelp') : undefined)
+                    }
+                    size="small"
+                  />
+                )}
+              />
+            ))}
+          </Box>
         </Box>
       </CrudEditFormDialog>
 

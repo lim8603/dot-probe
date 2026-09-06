@@ -123,7 +123,9 @@ async fn create_batch(
     State(state): State<AppState>,
     Json(body): Json<BatchPayloadInstances>,
 ) -> ApiResult<(StatusCode, Json<Vec<PayloadInstance>>)> {
-    let serials = body.serials.serials()?;
+    let default_prefix =
+        super::settings::batch_prefix(&state.pool, super::settings::BATCH_PREFIX_PAYLOAD).await?;
+    let serials = body.serials.serials(&default_prefix)?;
     let mut tx = state.pool.begin().await?;
     let tracking: Option<bool> =
         sqlx::query_scalar("SELECT instance_tracking FROM payloads WHERE id = $1")

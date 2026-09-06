@@ -465,12 +465,20 @@
   },
   "robots": {
     "title": "机器人",
+    "kind": {
+      "all": "全部种类",
+      "mobile": "移动",
+      "fixed": "固定",
+      "humanoid": "人形",
+      "quadruped": "四足"
+    },
     "filterPlaceholder": "按型号搜索…",
     "columns": {
       "name": "型号",
       "manufacturer": "制造商",
       "type": "类型",
       "capabilities": "能力",
+      "kind": "种类",
       "createdAt": "登记日期"
     },
     "detail": {
@@ -478,6 +486,13 @@
       "type": "类型",
       "kinematics": "运动学",
       "localization": "定位策略",
+      "dims": "尺寸 W × D × H",
+      "maxPayload": "最大载重",
+      "battery": "电池",
+      "comm": "通信",
+      "reach": "作业半径",
+      "slots": "载货位",
+      "noSlots": "无载货位 — 该型号不承载物料",
       "noCapabilities": "未登记能力",
       "placeholderTitle": "请选择型号",
       "placeholderDescription": "在左侧列表中选择机器人型号，即可查看属性与实例。"
@@ -493,10 +508,24 @@
       "kinematics": "运动学模型",
       "localization": "定位策略",
       "capabilityParams": "能力参数 (JSON)",
+      "kind": "机器人种类",
+      "kindHelp": "种类决定实例字段 — 移动型为初始位置，固定型为安装位置、基座朝向、作业半径",
+      "typeHelp": "例如 AMR · AGV · 叉车型 · 协作机器人 — 会提示已用过的值",
+      "width_mm": "宽 W (mm)",
+      "depth_mm": "深 D (mm)",
+      "height_mm": "高 H (mm)",
+      "maxPayloadKg": "最大载重 (kg)",
+      "battery": "电池",
+      "comm": "通信",
+      "reachMm": "作业半径 (mm)",
+      "reachHelp": "仅固定型 — 同一型号半径相同",
+      "slots": "载货位",
       "capabilityParamsHelp": "各能力的详细参数 — 保存时校验是否为有效 JSON 对象"
     },
     "validation": {
       "required": "此项为必填项",
+      "positive": "请输入大于 0 的整数",
+      "nonNegative": "请输入 0 以上的数",
       "json": "必须为 JSON 对象格式"
     },
     "instances": {
@@ -509,6 +538,8 @@
         "override": "能力",
         "registeredAt": "登记日期",
         "runtime": "运行",
+        "installPose": "安装位置",
+        "placement": "分配的方案",
         "seedPose": "初始位置"
       },
       "form": {
@@ -521,6 +552,12 @@
         "seedX": "种子 x (m)",
         "seedY": "种子 y (m)",
         "seedTheta": "种子 θ (rad)",
+        "installX": "安装位置 X (m)",
+        "installY": "安装位置 Y (m)",
+        "baseTheta": "基座朝向 θ (rad)",
+        "seedPoseTitle": "初始位置",
+        "installPoseTitle": "安装位置 · 基座朝向",
+        "reachNote": "作业半径由型号决定 — {{reach}} mm",
         "seedHelp": "留空表示未指定 — 需在运营中放置"
       },
       "validation": {
@@ -528,6 +565,10 @@
         "seedNumber": "请输入数字",
         "seedAllOrNone": "初始位置须同时填写 x、y、θ，或全部留空"
       },
+      "unplaced": "未分配",
+      "morePlacements": "另 {{count}} 处",
+      "noSoftware": "未安装软件",
+      "softwareLink": "在软件页面管理",
       "seedUnset": "未指定"
     }
   },
@@ -623,10 +664,46 @@
       "empty": "暂无阶段 — 请选择起始模板或添加阶段"
     }
   },
+  "cellArray": {
+    "rows": "行",
+    "cols": "列",
+    "levels": "层",
+    "add": { "rows": "添加行", "cols": "添加列", "levels": "添加层" },
+    "remove": { "rows": "删除行", "cols": "删除列", "levels": "删除层" },
+    "levelLabel": "第 {{level}} 层",
+    "summary": "{{count}} 格 · {{rows}}×{{cols}} · {{levels}} 层",
+    "disabledCount": "停用 {{count}}",
+    "none": "无位置 (0 × 0 × 0)",
+    "empty": "增加行、列或层即可生成格子 — 键为 A1 …，多层时形如 A1-L2",
+    "pickHint": "点击格子可修改别名与是否使用 — 格子只停用，不删除",
+    "label": "别名",
+    "labelHelp": "键保持可见，别名为辅助名称",
+    "enabled": "使用",
+    "disabledText": "停用"
+  },
+  "settings": {
+    "title": "设置",
+    "subtitle": "解决方案服务器全局设置 — 管理员及以上可修改。监控（fleet）的值在监控页面的回放栏修改。",
+    "readOnly": "只读",
+    "batchPrefix": {
+      "title": "批量添加前缀默认值",
+      "caption": "批量创建个体时前缀栏预填的值。可在当前位置修改；未传前缀的 API 调用使用此值。",
+      "robot": "机器人实例",
+      "equipment": "设备实例",
+      "payload": "载运物实例"
+    },
+    "preview": "例如 {{sample}}",
+    "save": "保存",
+    "saved": "设置已保存。",
+    "validation": {
+      "required": "此项为必填项"
+    }
+  },
   "batch": {
     "title": "添加个体",
     "prefix": "序列号前缀",
     "prefixHelp": "例如 TOTE-（后面接编号）",
+    "prefixDefaultHelp": "默认值在设置中修改 — 也可在此直接改写",
     "startNo": "起始编号",
     "startNoHelp": "输入 0001 可保留位数",
     "count": "数量",
