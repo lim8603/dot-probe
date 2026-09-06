@@ -63,6 +63,7 @@
 | 용어(영문) | 용어(한글) | 정의 | 비고 |
 | --- | --- | --- | --- |
 | Solution | 솔루션 | 레이아웃(World Pack) + 로봇 구성 + 관제 정책(Plugin 조합) + 소프트웨어를 묶은 실행 단위. 시뮬레이션 모드와 Live 모드로 시작 가능. 사용자가 Probe를 통해 만들고 실행하는 최상위 운영 단위. | INT-001 |
+| Solution Lifecycle | 초안 · 라이브 · **보관** | 솔루션 승격 축 `draft → live ⇄ retired`. **「보관」(Master #190 확정)** = 라이브에서 내려왔으나 **삭제되지 않은** 상태 — 핀 · 참조는 살아 있다(롤백 · 재활성화 가능). 「은퇴」·「폐기」는 이 축에 쓰지 않는다(「폐기」는 개체 상태 `states.Retired` — 물리 개체의 낱말). 영문 식별자 `retired` 는 유지. 로케일 ko 초안 · 라이브 · 보관 / zh 草稿 · 在线 · 归档 / en Draft · Live · Retired | #190 |
 | World Pack | 월드 팩 | 특정 현장을 재현 가능하게 묶은 배포 단위 패키지. `manifest.json + world.ir.json + meta_mapping.json` 구성. `world_pack_hash`가 재현성의 기준. DXF/DWG는 입력일 뿐, SSOT는 IR/Pack. DXF 우선 지원, DWG는 선택적 지원. | INT-002 |
 | World Model (IR) | 월드 모델 | Probe가 사용하는 세계의 단일 진실(SSOT) 데이터 모델. Geometry / Semantic / Operational / Navigation 레이어 포함. Core, Orchestrator, Algorithm Plugin은 오직 IR만을 세계의 진실로 사용한다. | INT-002 |
 | Zone Taxonomy | 존 분류 체계 | World Model 위에서 구역을 분류하는 체계. **운영 용도축 6종** — work(작업존) / route(통행존) / restricted(금지존) / charge(충전존) / wait(대기존) / safety(안전존) (#099 Master 결정으로 구 제약종류축 대체, `domain_model.md` §ZoneTaxonomy). 관제 로직, 트래픽 제어, 안전 규칙의 기준 단위. | INT-002 |

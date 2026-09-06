@@ -426,7 +426,7 @@
         "solution_start": "솔루션 시작",
         "solution_stop": "솔루션 정지",
         "solution_promote": "솔루션 승격",
-        "solution_retire": "솔루션 은퇴",
+        "solution_retire": "솔루션 보관",
         "solution_clone": "솔루션 복제",
         "work_instruction_submit": "작업지시서 검토 요청",
         "work_instruction_approve": "작업지시서 승인",
@@ -730,9 +730,9 @@
       "createdAt": "생성일"
     },
     "lifecycle": {
-      "draft": "Draft",
-      "live": "Live",
-      "retired": "Retired"
+      "draft": "초안",
+      "live": "라이브",
+      "retired": "보관"
     },
     "validation": {
       "required": "필수 항목입니다"
@@ -894,7 +894,7 @@
     "forceSubmit": "강제 승격 실행",
     "checking": "검증 중…",
     "promoted": "{{name}} 솔루션이 라이브로 전환되었습니다",
-    "titleReactivate": "재활성화 — {{name}} (Retired → Live)"
+    "titleReactivate": "재활성화 — {{name}} (보관 → 라이브)"
   },
   "lineage": {
     "title": "버전 계보",

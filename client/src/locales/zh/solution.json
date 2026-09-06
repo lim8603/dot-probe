@@ -426,7 +426,7 @@
         "solution_start": "启动解决方案",
         "solution_stop": "停止解决方案",
         "solution_promote": "晋级解决方案",
-        "solution_retire": "退役解决方案",
+        "solution_retire": "归档解决方案",
         "solution_clone": "复制解决方案",
         "work_instruction_submit": "提交作业指示书审核",
         "work_instruction_approve": "批准作业指示书",
@@ -730,9 +730,9 @@
       "createdAt": "创建时间"
     },
     "lifecycle": {
-      "draft": "Draft",
-      "live": "Live",
-      "retired": "Retired"
+      "draft": "草稿",
+      "live": "在线",
+      "retired": "归档"
     },
     "validation": {
       "required": "必填项"
@@ -894,7 +894,7 @@
     "forceSubmit": "强制晋级",
     "checking": "验证中…",
     "promoted": "解决方案 {{name}} 已切换为 Live",
-    "titleReactivate": "重新激活 — {{name}}（Retired → Live）"
+    "titleReactivate": "重新激活 — {{name}}（归档 → 在线）"
   },
   "lineage": {
     "title": "版本谱系",

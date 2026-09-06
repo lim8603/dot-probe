@@ -73,7 +73,7 @@ test('솔루션 생성→승격→클론→라이브 스위칭 + 이력', async 
   await expect(rowByName(page, solName)).toBeVisible();
   await page.getByRole('gridcell', { name: solName, exact: true }).click();
   await expect(page.getByRole('heading', { name: solName })).toBeVisible();
-  await expect(page.getByText('Draft', { exact: true })).toBeVisible();
+  await expect(page.getByText('초안', { exact: true })).toBeVisible();
   // 배경 핀은 구성 탭 첫 행 한 자리다(머리의 핀 줄은 마스터 1차 수정으로 걷혔다).
   await expect(page.getByTestId('solution-background-pin')).toContainText(mapName);
 
@@ -113,12 +113,12 @@ test('솔루션 생성→승격→클론→라이브 스위칭 + 이력', async 
   await expect(dialog.getByText('이 배경의 첫 라이브입니다')).toBeVisible();
   await dialog.getByRole('button', { name: '승격 실행', exact: true }).click();
   await expect(dialog).toBeHidden();
-  await expect(page.getByText('Live', { exact: true })).toBeVisible();
+  await expect(page.getByText('라이브', { exact: true })).toBeVisible();
 
   // ── 복사(clone): 새 Draft 상세로 이동, 배경 핀 유지 ──────────────────────
   await page.getByRole('button', { name: '복사' }).click();
   await expect(page.getByRole('heading', { name: cloneName })).toBeVisible();
-  await expect(page.getByText('Draft', { exact: true })).toBeVisible();
+  await expect(page.getByText('초안', { exact: true })).toBeVisible();
   await expect(page.getByTestId('solution-background-pin')).toContainText(mapName);
 
   // ── 복사본 승격 = 라이브 스위칭: 대체 안내 → 원본 Retired ────────────────
@@ -126,7 +126,7 @@ test('솔루션 생성→승격→클론→라이브 스위칭 + 이력', async 
   await expect(dialog.getByText(`현재 라이브: ${solName} → 전환됨`)).toBeVisible();
   await dialog.getByRole('button', { name: '승격 실행', exact: true }).click();
   await expect(dialog).toBeHidden();
-  await expect(page.getByText('Live', { exact: true })).toBeVisible();
+  await expect(page.getByText('라이브', { exact: true })).toBeVisible();
 
   // 이력 탭: 승격 기록(감사 타임라인, 두 축 혼재 #092).
   await page.getByRole('tab', { name: '실행 이력' }).click();
@@ -135,7 +135,7 @@ test('솔루션 생성→승격→클론→라이브 스위칭 + 이력', async 
   // 목록에서 원본 = Retired (ADR-022 단일 라이브 스위칭).
   await page.goto('/solutions');
   await page.getByPlaceholder('이름으로 검색').fill(solName);
-  await expect(rowByName(page, solName).getByText('Retired')).toBeVisible();
+  await expect(rowByName(page, solName).getByText('보관')).toBeVisible();
 
   // ── 정리: Retired 원본은 삭제 가능(라이브 복사본은 설계상 삭제 불가) ──────
   const listRes = await request.get(
@@ -198,5 +198,5 @@ test('게이트 실패 → 강제 승인 경로 (Layout Integrity)', async ({ pa
   await expect(forceBtn).toBeEnabled();
   await forceBtn.click();
   await expect(dialog).toBeHidden();
-  await expect(page.getByText('Live', { exact: true })).toBeVisible();
+  await expect(page.getByText('라이브', { exact: true })).toBeVisible();
 });
