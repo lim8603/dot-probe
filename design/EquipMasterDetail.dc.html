@@ -529,8 +529,9 @@ class Component extends DCLogic {
     const pL = Math.max(1, Math.min(6, parseInt(s.portLevels || "1", 10) || 1));
     const portGrid = Array.from({ length: pL }).map((_, lv) => ({
       label: (lv + 1) + "단",
+      // 서버 기본 키 규칙 — 단이 2 이상이면 -L{n} 접미(#188)
       cells: Array.from({ length: pR * pC }).map((__, i) =>
-        String.fromCharCode(65 + Math.floor(i / pC)) + ((i % pC) + 1)),
+        String.fromCharCode(65 + Math.floor(i / pC)) + ((i % pC) + 1) + (pL > 1 ? "-L" + (lv + 1) : "")),
       _gridStyle: "display:grid; grid-template-columns:repeat(" + pC + ", minmax(26px, 1fr)); gap:3px;",
     }));
     const addQty = Math.max(1, parseInt(s.newQty || "1", 10) || 1);
@@ -621,7 +622,7 @@ class Component extends DCLogic {
       guideSections: [
         { title: "세 층", body: "타입은 카탈로그, 개체는 실물, 배치는 도면 위의 자리다. 이 화면은 앞의 둘을 든다 — 도면에 놓는 것은 레이아웃 편집기의 몫이다." },
         { title: "범용 타입", body: "어떤 설비인지 아직 모르면 범용 타입 아래에 등록한다. 벤더가 확정되면 개체에서 타입만 교체하고, 배치 · 포트 · 직접통신은 그대로 남는다. 범용 타입은 삭제되지 않는다." },
-        { title: "포트 배열", body: "타입이 행 × 열 × 단으로 선언하면 배치할 때 포트가 그 배열대로 생긴다. 로봇 「적재 자리」와 같은 조각이다." },
+        { title: "포트 배열", body: "타입이 행 × 열 × 단으로 선언하면 배치할 때 포트가 그 배열대로 생긴다 — 키는 A1 …이고 단이 둘 이상이면 A1-L2 처럼 단이 붙는다. 로봇 「적재 자리」와 같은 조각이다." },
         { title: "전원과 매체", body: "전기 사양은 설치 도면이, 통신 매체는 규약이 든다. 이 화면은 둘 다 담지 않는다." },
       ],
       newTypeDimW: s.newTypeDimW || "",

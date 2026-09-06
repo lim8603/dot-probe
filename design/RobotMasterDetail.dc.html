@@ -276,7 +276,7 @@
             <sc-if value="{{ kindFixed }}" hint-placeholder-val="{{ false }}">
               <div style="{{ fieldColXY }}">
                 <div style="{{ unitWrap }}">
-                  <span style="{{ axisTag }}">베이스</span>
+                  <span style="{{ axisTag }}">θ</span>
                   <input style="{{ fieldInputAxis }}" placeholder="0"></input>
                   <span style="{{ unitTag }}">°</span>
                 </div>
@@ -284,13 +284,7 @@
             </sc-if>
           </div>
           <sc-if value="{{ kindFixed }}" hint-placeholder-val="{{ false }}">
-            <div style="{{ fieldColXY }}">
-              <label style="{{ fieldLabel }}">작업 반경</label>
-              <div style="{{ unitWrap }}">
-                <input style="{{ fieldInputNumL }}" placeholder="1.2"></input>
-                <span style="{{ unitTag }}">m</span>
-              </div>
-            </div>
+            <div style="{{ reachNote }}">작업 반경은 모델이 든다 — {{ selReachLabel }}</div>
           </sc-if>
         </div>
       </div>
@@ -410,6 +404,15 @@
               <span style="{{ unitTag }}">kg</span>
             </div>
           </div>
+          <sc-if value="{{ newKindFixed }}" hint-placeholder-val="{{ false }}">
+            <div style="{{ fieldColNum }}">
+              <label style="{{ fieldLabel }}">작업 반경</label>
+              <div style="{{ unitWrap }}">
+                <input style="{{ fieldInputNumL }}" placeholder="1200"></input>
+                <span style="{{ unitTag }}">mm</span>
+              </div>
+            </div>
+          </sc-if>
         </div>
         <div style="{{ fieldCol }}">
           <label style="{{ fieldLabel }}">치수</label>
@@ -533,8 +536,8 @@ class Component extends DCLogic {
       ["AMR-Bin 150", "BIN-150", ["운반", "정밀정지"], 5, "메카넘", "150 kg", "Li-ion 24V", "Wi-Fi 6", "비로보틱스", "AMR", [2, 2, 2]],
       ["FORK-Heavy 800", "HVY-800", ["견인", "리프트"], 3, "4WD 조향", "800 kg", "LiFePO₄ 72V", "5G", "비로보틱스", "지게차형", [1, 2, 1]],
       ["AMR-Lift 320", "LFT-320", ["운반", "리프트"], 7, "차동 구동", "320 kg", "LiFePO₄ 48V", "Wi-Fi 6", "프로브 시스템즈", "AMR", [2, 3, 2]],
-      ["COBOT-Arm 7", "CBT-007", ["픽앤플레이스"], 4, "6축 매니퓰레이터", "12 kg", "DC 48V (설비 전원)", "EtherCAT", "프로브 시스템즈", "협동로봇", [1, 1, 1]],
-      ["IND-Arm 210", "IND-210", ["픽앤플레이스", "정밀정지"], 9, "6축 매니퓰레이터", "210 kg", "AC 380V (설비 전원)", "PROFINET", "비로보틱스", "산업용 매니퓰레이터", [1, 1, 1]],
+      ["COBOT-Arm 7", "CBT-007", ["픽앤플레이스"], 4, "6축 매니퓰레이터", "12 kg", "DC 48V (설비 전원)", "EtherCAT", "프로브 시스템즈", "협동로봇", [1, 1, 1], "1200 mm"],
+      ["IND-Arm 210", "IND-210", ["픽앤플레이스", "정밀정지"], 9, "6축 매니퓰레이터", "210 kg", "AC 380V (설비 전원)", "PROFINET", "비로보틱스", "산업용 매니퓰레이터", [1, 1, 1], "2650 mm"],
       ["AGV-Nano 80", "NAN-080", ["운반"], 15, "메카넘", "80 kg", "Li-ion 12V", "Wi-Fi 5", "프로브 시스템즈", "AGV", [1, 1, 1]],
       ["AMR-Dock 400", "DCK-400", ["견인", "자동충전"], 6, "4WD 조향", "400 kg", "LiFePO₄ 48V", "Wi-Fi 6", "", "AMR", [1, 2, 1]],
       ["HUM-Pick 100", "HUM-100", ["픽앤플레이스", "정밀정지"], 5, "이족 보행", "20 kg", "Li-ion 48V", "Wi-Fi 6", "프로브 시스템즈", "휴머노이드", [1, 2, 1]],
@@ -543,7 +546,7 @@ class Component extends DCLogic {
     return raw.map((r, i) => ({
       id: "m" + i, name: r[0], prefix: r[1], caps: r[2], instCount: r[3],
       drive: r[4], payload: r[5], battery: r[6], comms: r[7], maker: r[8],
-      kind: r[9], cells: r[10],
+      kind: r[9], cells: r[10], reach: r[11] || "",
     }));
   }
 
@@ -664,8 +667,9 @@ class Component extends DCLogic {
     const cellLevels = Math.max(1, Math.min(4, parseInt(s.cellLevels || "1", 10) || 1));
     const cellGrid = Array.from({ length: cellLevels }).map((_, lv) => ({
       label: (lv + 1) + "단",
+      // 키 규칙은 서버 기본값을 그대로 보인다 — 단이 2 이상이면 -L{n} 접미(probe-world CellArray::default_id · #188)
       cells: Array.from({ length: cellRows * cellCols }).map((__, i) =>
-        String.fromCharCode(65 + Math.floor(i / cellCols)) + ((i % cellCols) + 1)),
+        String.fromCharCode(65 + Math.floor(i / cellCols)) + ((i % cellCols) + 1) + (cellLevels > 1 ? "-L" + (lv + 1) : "")),
       _gridStyle: "display:grid; grid-template-columns:repeat(" + cellCols + ", minmax(26px, 1fr)); gap:3px;",
     }));
 
@@ -680,8 +684,11 @@ class Component extends DCLogic {
         { k: "배터리", v: sel.battery, key: "battery", kind: "text" },
         { k: "통신", v: sel.comms, key: "comms", kind: "text" },
         { k: "적재 자리", v: sel.cells[0] + "×" + sel.cells[1] + " · " + sel.cells[2] + "단 (" + (sel.cells[0] * sel.cells[1] * sel.cells[2]) + "칸)" },
-        { k: "최근 업데이트", v: "2026-06-28" },
       ];
+      if (this.familyOf(sel.kind) === "고정") attrs.push({ k: "작업 반경", v: sel.reach || "미지정" });
+      attrs = attrs.concat([
+        { k: "최근 업데이트", v: "2026-06-28" },
+      ]);
       const allRaw = this.genInstances(sel);
       const all = s.orgFilter === "all" ? allRaw : allRaw.filter(r => r.org === s.orgFilter);
       selInstCount = all.length;
@@ -843,6 +850,9 @@ class Component extends DCLogic {
         _style: "padding:5px 12px; border-radius:13px; font-size:12.5px; font-weight:600; cursor:pointer; white-space:nowrap; border:1px solid " +
           (s.newKindFamily === f ? t.primary : t.border) + "; color:" + (s.newKindFamily === f ? t.primary : t.textMute) + ";",
       })),
+      newKindFixed: (s.newKindFamily || "이동") === "고정",
+      reachNote: "font-size:11.5px; font-weight:600; color:" + t.textFaint + "; line-height:1.6;",
+      selReachLabel: sel && sel.reach ? sel.reach : "모델에 미지정",
       kindDetailOptions: this.kindFamilies()[s.newKindFamily || "이동"].map(k => ({ value: k, label: k, sel: s.newKind === k })),
       onNewKind: (e) => this.setState({ newKind: e.target.value }),
       newBattery: s.newBattery, onNewBattery: (e) => this.setState({ newBattery: e.target.value }),
@@ -889,7 +899,7 @@ class Component extends DCLogic {
         { title: "모델과 인스턴스", body: "모델은 카탈로그이고 인스턴스는 현장의 실물이다. 인스턴스는 접두어 · 시작 번호 · 수량으로 한 번에 만든다." },
         { title: "로봇 종류", body: "이동 · 고정 · 휴머노이드 · 4족. 종류가 인스턴스 칸을 정한다 — 이동은 초기 위치와 헤딩, 고정은 설치 위치 · 베이스 방향 · 작업 반경." },
         { title: "소프트웨어", body: "시리얼 아래 줄은 그 로봇에 설치된 소프트웨어 버전이다. 읽기 전용이고 설치 · 기동 · 정지 · 업데이트는 소프트웨어 화면에서 한다." },
-        { title: "적재 자리", body: "행 × 열 × 단으로 선언하면 셀 이름(A1 …)이 자동으로 생긴다. 설비 타입 「포트 배열」과 같은 조각이다." },
+        { title: "적재 자리", body: "행 × 열 × 단으로 선언하면 셀 키가 자동으로 생긴다 — A1 …이고 단이 둘 이상이면 A1-L2 처럼 단이 붙는다. 설비 타입 「포트 배열」과 같은 조각이다." },
       ],
 
       phWrap: "flex:1; display:flex; flex-direction:column; align-items:center; justify-content:center; text-align:center; padding:40px;",

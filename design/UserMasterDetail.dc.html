@@ -274,7 +274,7 @@ class Component extends DCLogic {
     const raw = [
       ["김도현", "dohyun.kim", "관리자", "그린로지스틱스", "010-2211-0341", "2026-07-08 09:12", "active"],
       ["이서연", "seoyeon.lee", "오퍼레이터", "스마트팩토리 코리아", "010-4820-7715", "2026-07-08 08:40", "active"],
-      ["박민준", "minjun.park", "오퍼레이터", "델타 물류센터", "010-3390-1182", "2026-07-07 22:10", "active"],
+      ["박민준", "minjun.park", "매니저", "델타 물류센터", "010-3390-1182", "2026-07-07 22:10", "active"],
       ["최유진", "yujin.choi", "개발자", "오션허브 터미널", "010-7744-2093", "2026-06-30 14:02", "locked"],
       ["정하늘", "haneul.jung", "관리자", "물류사업부", "010-5512-8804", "2026-05-18 11:47", "active"],
       ["윤서준", "seojun.yoon", "오퍼레이터", "1공장 운영팀", "010-9080-4417", "2026-07-06 19:33", "active"],
@@ -369,19 +369,21 @@ class Component extends DCLogic {
         { k: "조직", v: sel.org || "미지정" },
         { k: "최근 로그인", v: sel.lastLogin },
       ];
-      const PERMS = {
-        "관리자": { view: true, edit: true, promote: true, admin: true },
-        "매니저": { view: true, edit: true, promote: true, admin: false },
-        "개발자": { view: true, edit: true, promote: false, admin: false },
-        "오퍼레이터": { view: true, edit: false, promote: false, admin: false },
-      };
-      const p = PERMS[sel.role] || PERMS["오퍼레이터"];
-      rbacRows = [
-        { label: "기준정보 조회", value: p.view, valueLabel: p.view ? "허용" : "거부", _style: p.view ? rbacYes : rbacNo },
-        { label: "기준정보 편집", value: p.edit, valueLabel: p.edit ? "허용" : "거부", _style: p.edit ? rbacYes : rbacNo },
-        { label: "솔루션 승격", value: p.promote, valueLabel: p.promote ? "허용" : "거부", _style: p.promote ? rbacYes : rbacNo },
-        { label: "사용자 관리", value: p.admin, valueLabel: p.admin ? "허용" : "거부", _style: p.admin ? rbacYes : rbacNo },
+      // 사다리는 전순서 포함이다 — 개발자 ⊃ 관리자 ⊃ 매니저 ⊃ 오퍼레이터(#188 구현 답 · 코드가 정본).
+      // 소프트웨어 등록 · 강제 종료는 개발자만이고 관리자도 못 한다(Master #141).
+      const RANK = { "개발자": 4, "관리자": 3, "매니저": 2, "오퍼레이터": 1 };
+      const rank = RANK[sel.role] || 1;
+      const PERM_DEFS = [
+        { label: "기준정보 · 솔루션 조회", need: 1 },
+        { label: "솔루션 시작 · 정지 · 플릿 동기화", need: 2 },
+        { label: "기준정보 · 사용자 · 솔루션 정의 쓰기", need: 3 },
+        { label: "솔루션 승격", need: 3 },
+        { label: "소프트웨어 패키지 · 릴리즈 등록 · 강제 종료", need: 4 },
       ];
+      rbacRows = PERM_DEFS.map(d => {
+        const ok = rank >= d.need;
+        return { label: d.label, value: ok, valueLabel: ok ? "허용" : "거부", _style: ok ? rbacYes : rbacNo };
+      });
       selLockLabel = selIsLocked ? "잠금 해제" : "계정 잠금";
     }
 
@@ -396,7 +398,7 @@ class Component extends DCLogic {
       { time: "2026-07-15 22:58", kind: "로그인", what: "로그인 실패", target: "웹 콘솔 · 비밀번호 불일치", result: "실패" },
     ];
     const actFilterDefs = [{ k: "all", label: "전체" }, { k: "로그인", label: "로그인" }, { k: "조작", label: "조작" }, { k: "권한", label: "권한" }];
-    const ROLES = ["관리자", "매니저", "개발자", "오퍼레이터"];
+    const ROLES = ["개발자", "관리자", "매니저", "오퍼레이터"];
     const actChipOff = "padding:4px 11px; border-radius:12px; font-size:11.5px; font-weight:600; cursor:pointer; white-space:nowrap; border:1px solid " + t.border + "; color:" + t.textMute + ";";
     const actChipOn = "padding:4px 11px; border-radius:12px; font-size:11.5px; font-weight:600; cursor:pointer; white-space:nowrap; border:1px solid " + t.primary + "; color:" + t.primary + "; background:" + t.rowSel + ";";
     const actFilters = actFilterDefs.map(f => ({
@@ -509,7 +511,7 @@ class Component extends DCLogic {
 
       rbacWrap: "flex:1; overflow:auto; padding:16px 20px 20px;",
       subHeadTitle: "font-size:15px; font-weight:600; color:" + t.text + "; margin-bottom:12px;",
-      rbacGrid: "display:grid; grid-template-columns:repeat(2, 1fr); gap:10px 20px; max-width:520px;",
+      rbacGrid: "display:grid; grid-template-columns:repeat(auto-fit, minmax(260px, 1fr)); gap:10px 20px; max-width:760px;",
       rbacRow: "display:flex; align-items:center; justify-content:space-between; gap:10px; padding:10px 14px; border:1px solid " + t.border + "; border-radius:8px; background:" + t.cardBg + ";",
       rbacLabel: "font-size:13px; color:" + t.text + ";",
       rbacRows: rbacRows,
@@ -591,7 +593,7 @@ class Component extends DCLogic {
       guideSecTitle: "font-size:11.5px; font-weight:700; color:" + t.textFaint + "; text-transform:uppercase; letter-spacing:.03em;",
       guideSecBody: "font-size:13px; color:" + t.textMute + "; line-height:1.7;",
       guideSections: [
-        { title: "역할 4종", body: "administrator · manager · developer · operator. 권한 표는 역할이 정하고, 사람마다 따로 열지 않는다." },
+        { title: "역할 4종", body: "사다리는 전순서 포함이다 — 개발자 ⊃ 관리자 ⊃ 매니저 ⊃ 오퍼레이터. 위 역할이 아래 권한을 전부 가진다. 다만 소프트웨어 패키지 · 릴리즈 등록과 강제 종료는 개발자만 한다 — 관리자도 못 한다." },
         { title: "비밀번호", body: "관리자가 새 비밀번호를 직접 지정한다. 현장은 인트라넷이라 메일 발송이 없다." },
         { title: "계정 잠금", body: "잠긴 계정은 로그인만 막힌다. 이력과 이 계정이 만든 데이터는 그대로 남는다." },
       ],
