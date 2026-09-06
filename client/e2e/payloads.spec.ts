@@ -32,7 +32,11 @@ test('운반물 타입→개체 마스터-디테일 + 추적 게이팅 + 운영 
   await page.getByRole('button', { name: '추가' }).click();
   await expect(dialog.getByText('운반물 타입 추가')).toBeVisible();
   await dialog.getByLabel('이름').fill(tracked);
+  await dialog.getByRole('textbox', { name: 'L', exact: true }).fill('400');
+  await dialog.getByRole('textbox', { name: 'W', exact: true }).fill('300');
+  await dialog.getByRole('textbox', { name: 'H', exact: true }).fill('150');
   await dialog.getByLabel('중량 (kg)').fill('12.5');
+  await dialog.getByRole('combobox', { name: '핸들링' }).fill('표준 슬롯 · 단일 적재');
   await dialog.getByLabel('개체를 시리얼로 추적').check();
   await dialog.getByRole('button', { name: '저장' }).click();
   await expect(dialog).toBeHidden();
@@ -42,14 +46,25 @@ test('운반물 타입→개체 마스터-디테일 + 추적 게이팅 + 운영 
   await expect(rowByName(page, tracked)).toBeVisible();
   await page.getByRole('gridcell', { name: tracked, exact: true }).click();
   await expect(page.getByText('개체 (인스턴스)')).toBeVisible();
+  // 상세 속성 = 치수 · 중량 · 핸들링 (TASK-176 ⑧).
+  await expect(page.getByText('400 × 300 × 150 mm')).toBeVisible();
+  await expect(page.getByText('표준 슬롯 · 단일 적재')).toBeVisible();
 
-  // ── 개체 생성 (상세 영역의 "추가" = 마지막) ───────────────────────────────
+  // ── 개체 생성 = 일괄 다이얼로그(접두어 · 시작 번호 · 수량 — TASK-176 ③, #189) ──
+  // 상세 영역의 "추가" = 마지막. `0001` 로 적은 자릿수가 시리얼에 유지된다.
   await page.getByRole('button', { name: '추가' }).last().click();
-  await expect(dialog.getByText(`개체 추가 — ${tracked}`)).toBeVisible();
-  await dialog.getByLabel('시리얼 번호').fill(serial);
+  await expect(dialog.getByText('인스턴스 추가')).toBeVisible();
+  await dialog.getByRole('textbox', { name: '시리얼 접두어', exact: true }).fill('e2e-PL-');
+  await dialog.getByRole('textbox', { name: '시작 번호', exact: true }).fill('0001');
+  await expect(dialog.getByTestId('batch-preview')).toContainText(serial);
+  await dialog.getByRole('button', { name: '추가' }).click();
+  await expect(page.getByText('개체 1개를 만들었습니다.')).toBeVisible();
+  await expect(rowByName(page, serial)).toBeVisible();
 
   // 058D 리뷰 회귀: max_usage 는 서버가 int32 — 소수는 폼에서 막아야 한다
-  // (서버까지 보내면 원인 불명 실패가 된다).
+  // (서버까지 보내면 원인 불명 실패가 된다). 만든 뒤 편집에서 정한다.
+  await rowByName(page, serial).getByRole('button', { name: '편집' }).click();
+  await expect(dialog.getByText('개체 편집')).toBeVisible();
   await dialog.getByLabel('최대 사용횟수').fill('3.7');
   await dialog.getByRole('button', { name: '저장' }).click();
   await expect(dialog.getByText('0 이상의 정수만 입력할 수 있습니다')).toBeVisible();
@@ -57,7 +72,6 @@ test('운반물 타입→개체 마스터-디테일 + 추적 게이팅 + 운영 
   await dialog.getByLabel('최대 사용횟수').fill('10');
   await dialog.getByRole('button', { name: '저장' }).click();
   await expect(dialog).toBeHidden();
-  await expect(rowByName(page, serial)).toBeVisible();
   await expect(rowByName(page, serial).getByRole('link', { name: '운영' })).toBeVisible();
 
   // ── API 확인: 개체가 이 타입에 결속됐다 ───────────────────────────────────
@@ -68,10 +82,11 @@ test('운반물 타입→개체 마스터-디테일 + 추적 게이팅 + 운영 
     auth,
   );
   const types = (await typesRes.json()) as {
-    items: Array<{ id: string; instance_tracking: boolean }>;
+    items: Array<{ id: string; instance_tracking: boolean; length_mm: number | null; handling: string | null }>;
   };
   expect(types.items.length).toBe(1);
   expect(types.items[0].instance_tracking).toBe(true);
+  expect(types.items[0]).toMatchObject({ length_mm: 400, handling: '표준 슬롯 · 단일 적재' });
   const payloadId = types.items[0].id;
   const instRes = await request.get(
     `/api/v1/payload-instances?filter[payload_id]=${payloadId}`,

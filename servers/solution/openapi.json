@@ -1465,11 +1465,25 @@
             "type": "string",
             "format": "date-time"
           },
+          "handling": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Short handling vocabulary (\"표준 슬롯 · 단일 적재\") — suggested."
+          },
           "handling_notes": {
             "type": [
               "string",
               "null"
             ]
+          },
+          "height_mm": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32"
           },
           "id": {
             "type": "string",
@@ -1477,6 +1491,21 @@
           },
           "instance_tracking": {
             "type": "boolean"
+          },
+          "label_rule": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Labelling rule (\"QR 라벨 · 좌측 상단\") — suggested."
+          },
+          "length_mm": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "Outer size, mm (0049 · design ⑧). Stored apart from `volume_m3`, which\nstays as the coarse figure older rows carry."
           },
           "material": {
             "type": [
@@ -1512,6 +1541,13 @@
               "null"
             ],
             "format": "double"
+          },
+          "width_mm": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32"
           }
         }
       },
@@ -2169,6 +2205,14 @@
           "payload_slots": {
             "type": "object",
             "description": "What the robot carries — a `CellArray` (ADR-066)."
+          },
+          "reach_mm": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "Working reach, mm — fixed kinds only (arms). A model property: same model,\nsame reach (design A reply #189). `None` for mobile kinds."
           },
           "robot_kind": {
             "type": "string",
@@ -3535,14 +3579,40 @@
           "name"
         ],
         "properties": {
+          "handling": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "handling_notes": {
             "type": [
               "string",
               "null"
             ]
           },
+          "height_mm": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32"
+          },
           "instance_tracking": {
             "type": "boolean"
+          },
+          "label_rule": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "length_mm": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32"
           },
           "material": {
             "type": [
@@ -3574,6 +3644,13 @@
               "null"
             ],
             "format": "double"
+          },
+          "width_mm": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32"
           }
         }
       },
@@ -3767,6 +3844,13 @@
           "payload_slots": {
             "type": "object",
             "description": "`CellArray`; omitted = no slots."
+          },
+          "reach_mm": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32"
           },
           "robot_kind": {
             "type": "string",

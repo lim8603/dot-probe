@@ -724,10 +724,22 @@ export interface components {
         Payload: {
             /** Format: date-time */
             created_at: string;
+            /** @description Short handling vocabulary ("표준 슬롯 · 단일 적재") — suggested. */
+            handling?: string | null;
             handling_notes?: string | null;
+            /** Format: int32 */
+            height_mm?: number | null;
             /** Format: uuid */
             id: string;
             instance_tracking: boolean;
+            /** @description Labelling rule ("QR 라벨 · 좌측 상단") — suggested. */
+            label_rule?: string | null;
+            /**
+             * Format: int32
+             * @description Outer size, mm (0049 · design ⑧). Stored apart from `volume_m3`, which
+             *     stays as the coarse figure older rows carry.
+             */
+            length_mm?: number | null;
             material?: string | null;
             /**
              * Format: int32
@@ -743,6 +755,8 @@ export interface components {
             volume_m3?: number | null;
             /** Format: double */
             weight_kg?: number | null;
+            /** Format: int32 */
+            width_mm?: number | null;
         };
         PayloadInstance: {
             /** Format: date-time */
@@ -1029,6 +1043,12 @@ export interface components {
             name: string;
             /** @description What the robot carries — a `CellArray` (ADR-066). */
             payload_slots: Record<string, never>;
+            /**
+             * Format: int32
+             * @description Working reach, mm — fixed kinds only (arms). A model property: same model,
+             *     same reach (design A reply #189). `None` for mobile kinds.
+             */
+            reach_mm?: number | null;
             /** @description One of [`ROBOT_KINDS`]. */
             robot_kind: string;
             robot_type: string;
@@ -1632,8 +1652,14 @@ export interface components {
             zone_binding?: unknown;
         };
         UpsertPayload: {
+            handling?: string | null;
             handling_notes?: string | null;
+            /** Format: int32 */
+            height_mm?: number | null;
             instance_tracking?: boolean;
+            label_rule?: string | null;
+            /** Format: int32 */
+            length_mm?: number | null;
             material?: string | null;
             /**
              * Format: int32
@@ -1646,6 +1672,8 @@ export interface components {
             volume_m3?: number | null;
             /** Format: double */
             weight_kg?: number | null;
+            /** Format: int32 */
+            width_mm?: number | null;
         };
         UpsertPayloadInstance: {
             last_known_zone_id?: string | null;
@@ -1718,6 +1746,8 @@ export interface components {
             name: string;
             /** @description `CellArray`; omitted = no slots. */
             payload_slots?: Record<string, never>;
+            /** Format: int32 */
+            reach_mm?: number | null;
             /** @description Defaults to `mobile` — every model before 0047 was one. */
             robot_kind?: string;
             robot_type: string;

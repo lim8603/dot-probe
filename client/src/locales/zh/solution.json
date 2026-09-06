@@ -623,6 +623,23 @@
       "empty": "暂无阶段 — 请选择起始模板或添加阶段"
     }
   },
+  "batch": {
+    "title": "添加个体",
+    "prefix": "序列号前缀",
+    "prefixHelp": "例如 TOTE-（后面接编号）",
+    "startNo": "起始编号",
+    "startNoHelp": "输入 0001 可保留位数",
+    "count": "数量",
+    "countHelp": "1 ~ {{max}}",
+    "preview": "将生成的序列号（{{count}} 个）",
+    "footNote": "全部创建或全部不创建 — 若已有相同序列号则整批拒绝",
+    "created": "已创建 {{count}} 个个体。",
+    "validation": {
+      "prefixRequired": "此项为必填项",
+      "integer": "只能输入 0 以上的整数",
+      "countRange": "必须在 1 ~ {{max}} 之间"
+    }
+  },
   "payloads": {
     "title": "载荷",
     "filterPlaceholder": "按名称搜索…",
@@ -630,14 +647,18 @@
       "name": "名称",
       "weight": "重量",
       "material": "材质",
+      "spec": "规格",
       "tracking": "个体追踪",
       "createdAt": "登记日期"
     },
     "tracking": {
-      "on": "追踪",
-      "off": "不追踪"
+      "on": "追踪个体",
+      "off": "仅类型"
     },
     "detail": {
+      "dimensions": "尺寸",
+      "handling": "搬运方式",
+      "labelRule": "标签规则",
       "weight": "重量",
       "volume": "体积",
       "material": "材质",
@@ -651,13 +672,22 @@
       "weight": "重量 (kg)",
       "volume": "体积 (m³)",
       "material": "材质",
+      "length_mm": "L",
+      "width_mm": "W",
+      "height_mm": "H",
+      "handling": "搬运方式",
+      "handlingPlaceholder": "标准槽位 · 单件装载",
+      "labelRule": "标签规则",
+      "labelRulePlaceholder": "QR 标签 · 左上",
+      "suggestHelp": "会提示已使用的值 — 新值可直接输入",
       "handlingNotes": "搬运注意事项",
       "instanceTracking": "按序列号追踪个体",
       "trackingOffWarning": "关闭追踪后，已登记的个体将不再显示在此画面。个体不会被删除，重新开启即可恢复。"
     },
     "validation": {
       "required": "此项为必填项",
-      "number": "只能输入数字"
+      "number": "只能输入数字",
+      "dimension": "只能输入 1 以上的整数（mm）"
     },
     "instances": {
       "title": "个体（实例）",

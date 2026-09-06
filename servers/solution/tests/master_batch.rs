@@ -449,3 +449,70 @@ async fn users_contact_lock_password_and_activity_lanes() {
         "{perms}"
     );
 }
+
+/// TASK-176 ⑧ (#189): a payload type carries outer dimensions, a handling
+/// vocabulary and a label rule; the two vocabularies are suggested back like
+/// the robot-model fields. Dimensions must be positive. Robot models get
+/// `reach_mm` on the same migration.
+#[tokio::test]
+async fn payload_dimensions_handling_label_rule_and_field_values() {
+    let Some(Fixture { app, .. }) = common::fixture().await else {
+        return;
+    };
+    let handling = common::name("표준 슬롯");
+    let (status, created) = common::send(
+        &app,
+        "POST",
+        "/api/v1/payloads",
+        Some(json!({
+            "name": common::name("tote"), "length_mm": 400, "width_mm": 300, "height_mm": 150,
+            "weight_kg": 5.0, "handling": handling, "label_rule": "QR 라벨 · 좌측 상단"
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{created}");
+    assert_eq!(created["length_mm"], 400);
+    assert_eq!(created["label_rule"], "QR 라벨 · 좌측 상단");
+
+    let (status, body) = common::send(
+        &app,
+        "POST",
+        "/api/v1/payloads",
+        Some(json!({ "name": common::name("bad"), "width_mm": 0 })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+
+    let (status, values) =
+        common::send(&app, "GET", "/api/v1/payloads/field-values/handling", None).await;
+    assert_eq!(status, StatusCode::OK, "{values}");
+    assert!(
+        values
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|v| v == &Value::String(handling.clone())),
+        "{values}"
+    );
+    let (status, _) = common::send(&app, "GET", "/api/v1/payloads/field-values/name", None).await;
+    assert_eq!(
+        status,
+        StatusCode::NOT_FOUND,
+        "name is not a suggested field"
+    );
+
+    let model = create_model(
+        &app,
+        json!({ "name": common::name("arm"), "robot_type": "cobot", "robot_kind": "fixed", "reach_mm": 1200 }),
+    )
+    .await;
+    assert_eq!(model["reach_mm"], 1200);
+    let (status, body) = common::send(
+        &app,
+        "POST",
+        "/api/v1/robot-models",
+        Some(json!({ "name": common::name("arm0"), "robot_type": "cobot", "reach_mm": -1 })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+}

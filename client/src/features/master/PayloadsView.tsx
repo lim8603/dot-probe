@@ -19,6 +19,7 @@ import MasterDetailShell from '../../components/CrudTable/MasterDetailShell';
 import CrudEditFormDialog from '../../components/CrudForm/CrudEditFormDialog';
 import CrudConfirmDeleteDialog from '../../components/CrudForm/CrudConfirmDeleteDialog';
 import PayloadInstancePanel from './PayloadInstancePanel';
+import SuggestField from '../../components/master/SuggestField';
 import { SPEC_NUMBER_RE } from '../../components/CrudForm/schemaSpec';
 import { useCrudResource } from '../../hooks/useCrudResource';
 import { useCrudEditDialog } from '../../hooks/useCrudEditDialog';
@@ -33,18 +34,28 @@ type UpsertPayload = components['schemas']['UpsertPayload'];
 
 interface PayloadFormValues {
   name: string;
+  length_mm: string;
+  width_mm: string;
+  height_mm: string;
   weight_kg: string;
   volume_m3: string;
   material: string;
+  handling: string;
+  label_rule: string;
   handling_notes: string;
   instance_tracking: boolean;
 }
 
 const EMPTY_FORM: PayloadFormValues = {
   name: '',
+  length_mm: '',
+  width_mm: '',
+  height_mm: '',
   weight_kg: '',
   volume_m3: '',
   material: '',
+  handling: '',
+  label_rule: '',
   handling_notes: '',
   instance_tracking: false,
 };
@@ -53,6 +64,23 @@ const EMPTY_FORM: PayloadFormValues = {
 function optionalNumber(raw: string): number | null {
   const s = raw.trim();
   return s ? Number(s) : null;
+}
+
+/** 양의 정수(mm)만 — 서버 CHECK 와 같은 규칙. */
+const DIM_RE = /^[1-9]\d*$/;
+const DIM_KEYS = ['length_mm', 'width_mm', 'height_mm'] as const;
+
+/** 「400 × 300 × 150 mm」 — 셋 다 있을 때만. 일부만 있으면 있는 것만 잇는다. */
+function formatDims(p: Payload): string | null {
+  const parts = [p.length_mm, p.width_mm, p.height_mm].filter((v): v is number => v != null);
+  return parts.length ? `${parts.join(' × ')} mm` : null;
+}
+
+/** 목록 「규격」 = 치수 · 중량 한 줄(시안 `m.spec`). */
+function formatSpec(p: Payload): string {
+  const dims = [p.length_mm, p.width_mm, p.height_mm].filter((v): v is number => v != null);
+  const bits = [dims.length ? `${dims.join('×')} mm` : null, p.weight_kg != null ? `${p.weight_kg} kg` : null];
+  return bits.filter(Boolean).join(' · ');
 }
 
 /**
@@ -81,9 +109,14 @@ export default function PayloadsView() {
       z
         .object({
           name: z.string().trim().min(1, t('payloads.validation.required')),
+          length_mm: z.string(),
+          width_mm: z.string(),
+          height_mm: z.string(),
           weight_kg: z.string(),
           volume_m3: z.string(),
           material: z.string(),
+          handling: z.string(),
+          label_rule: z.string(),
           handling_notes: z.string(),
           instance_tracking: z.boolean(),
         })
@@ -92,6 +125,12 @@ export default function PayloadsView() {
             const s = values[key].trim();
             if (s && !SPEC_NUMBER_RE.test(s)) {
               ctx.addIssue({ code: 'custom', path: [key], message: t('payloads.validation.number') });
+            }
+          }
+          for (const key of DIM_KEYS) {
+            const s = values[key].trim();
+            if (s && !DIM_RE.test(s)) {
+              ctx.addIssue({ code: 'custom', path: [key], message: t('payloads.validation.dimension') });
             }
           }
         }),
@@ -112,9 +151,14 @@ export default function PayloadsView() {
       setOriginalTracking(data?.instance_tracking ?? false);
       form.reset({
         name: data?.name ?? '',
+        length_mm: data?.length_mm != null ? String(data.length_mm) : '',
+        width_mm: data?.width_mm != null ? String(data.width_mm) : '',
+        height_mm: data?.height_mm != null ? String(data.height_mm) : '',
         weight_kg: data?.weight_kg != null ? String(data.weight_kg) : '',
         volume_m3: data?.volume_m3 != null ? String(data.volume_m3) : '',
         material: data?.material ?? '',
+        handling: data?.handling ?? '',
+        label_rule: data?.label_rule ?? '',
         handling_notes: data?.handling_notes ?? '',
         instance_tracking: data?.instance_tracking ?? false,
       });
@@ -131,11 +175,23 @@ export default function PayloadsView() {
     patchFilter('name', value);
   });
 
-  // 목록은 고르기 위한 정보만(시안 좌측 452 px): 이름 + 개체 추적 여부.
-  // 무게·재질·등록일은 고른 뒤 보는 값이라 상세 속성 격자로 옮겼다.
+  // 목록은 고르기 위한 정보만(시안 좌측 452 px): 이름 · 규격(치수 · 중량) · 개체 추적.
+  // 재질·등록일은 고른 뒤 보는 값이라 상세 속성 격자로 옮겼다.
   const columns: GridColDef[] = useMemo(
     () => [
-      { field: 'name', headerName: t('payloads.columns.name'), flex: 1, minWidth: 150 },
+      { field: 'name', headerName: t('payloads.columns.name'), flex: 1, minWidth: 140 },
+      {
+        field: '_spec',
+        headerName: t('payloads.columns.spec'),
+        width: 150,
+        sortable: false,
+        valueGetter: (_v, row) => formatSpec(row as Payload),
+        renderCell: (params) => (
+          <Typography variant="caption" color="text.secondary" noWrap>
+            {String(params.value ?? '') || '—'}
+          </Typography>
+        ),
+      },
       {
         field: 'instance_tracking',
         headerName: t('payloads.columns.tracking'),
@@ -156,9 +212,14 @@ export default function PayloadsView() {
   const onSubmit = form.handleSubmit(async (values) => {
     const body: UpsertPayload = {
       name: values.name,
+      length_mm: optionalNumber(values.length_mm),
+      width_mm: optionalNumber(values.width_mm),
+      height_mm: optionalNumber(values.height_mm),
       weight_kg: optionalNumber(values.weight_kg),
       volume_m3: optionalNumber(values.volume_m3),
       material: values.material.trim() || null,
+      handling: values.handling.trim() || null,
+      label_rule: values.label_rule.trim() || null,
       handling_notes: values.handling_notes.trim() || null,
       instance_tracking: values.instance_tracking,
     };
@@ -200,20 +261,29 @@ export default function PayloadsView() {
           selectedPayload ? (
         <MasterDetailShell
           title={selectedPayload.name}
+          // 시안 `selTrackLabel` — 추적 여부는 제목 옆 칩 하나(격자에서 걷었다).
+          titleAdornment={
+            <Chip
+              size="small"
+              color={selectedPayload.instance_tracking ? 'primary' : 'default'}
+              variant={selectedPayload.instance_tracking ? 'filled' : 'outlined'}
+              label={t(selectedPayload.instance_tracking ? 'payloads.tracking.on' : 'payloads.tracking.off')}
+            />
+          }
           onEdit={canWrite ? () => void edit.openEdit(selectedPayload.id) : undefined}
           attributes={[
+            // 시안 순서 = 치수 · 중량 · 핸들링 · 라벨 규칙. 재질·부피·등록일은 뒤에.
+            { label: t('payloads.detail.dimensions'), value: formatDims(selectedPayload) },
             {
               label: t('payloads.detail.weight'),
               value: selectedPayload.weight_kg != null ? `${selectedPayload.weight_kg} kg` : null,
             },
+            { label: t('payloads.detail.handling'), value: selectedPayload.handling },
+            { label: t('payloads.detail.labelRule'), value: selectedPayload.label_rule },
+            { label: t('payloads.detail.material'), value: selectedPayload.material },
             {
               label: t('payloads.detail.volume'),
               value: selectedPayload.volume_m3 != null ? `${selectedPayload.volume_m3} m³` : null,
-            },
-            { label: t('payloads.detail.material'), value: selectedPayload.material },
-            {
-              label: t('payloads.columns.tracking'),
-              value: t(selectedPayload.instance_tracking ? 'payloads.tracking.on' : 'payloads.tracking.off'),
             },
             {
               label: t('payloads.columns.createdAt'),
@@ -264,6 +334,26 @@ export default function PayloadsView() {
             />
           )}
         />
+        {/* 치수 L × W × H (mm) — 시안 축 태그 셋 + 단위. 서버 컬럼 이름이 단위를 든다. */}
+        <Box sx={{ display: 'flex', gap: 1.5 }}>
+          {DIM_KEYS.map((key) => (
+            <Controller
+              key={key}
+              name={key}
+              control={form.control}
+              render={({ field, fieldState }) => (
+                <TextField
+                  {...field}
+                  label={t(`payloads.form.${key}`)}
+                  fullWidth
+                  error={!!fieldState.error}
+                  helperText={fieldState.error?.message}
+                  slotProps={{ input: { inputMode: 'numeric', endAdornment: <Typography variant="caption" color="text.disabled">mm</Typography> } }}
+                />
+              )}
+            />
+          ))}
+        </Box>
         <Box sx={{ display: 'flex', gap: 1.5 }}>
           <Controller
             name="weight_kg"
@@ -296,7 +386,43 @@ export default function PayloadsView() {
           name="material"
           control={form.control}
           render={({ field }) => (
-            <TextField {...field} label={t('payloads.form.material')} />
+            <SuggestField
+              resource="payloads"
+              field="material"
+              value={field.value}
+              onChange={field.onChange}
+              label={t('payloads.form.material')}
+            />
+          )}
+        />
+        <Controller
+          name="handling"
+          control={form.control}
+          render={({ field }) => (
+            <SuggestField
+              resource="payloads"
+              field="handling"
+              value={field.value}
+              onChange={field.onChange}
+              label={t('payloads.form.handling')}
+              placeholder={t('payloads.form.handlingPlaceholder')}
+              helperText={t('payloads.form.suggestHelp')}
+            />
+          )}
+        />
+        <Controller
+          name="label_rule"
+          control={form.control}
+          render={({ field }) => (
+            <SuggestField
+              resource="payloads"
+              field="label_rule"
+              value={field.value}
+              onChange={field.onChange}
+              label={t('payloads.form.labelRule')}
+              placeholder={t('payloads.form.labelRulePlaceholder')}
+              helperText={t('payloads.form.suggestHelp')}
+            />
           )}
         />
         <Controller

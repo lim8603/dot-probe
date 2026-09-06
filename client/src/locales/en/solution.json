@@ -623,6 +623,23 @@
       "empty": "No stages — pick a template or add a stage"
     }
   },
+  "batch": {
+    "title": "Add instances",
+    "prefix": "Serial prefix",
+    "prefixHelp": "e.g. TOTE- (the number follows)",
+    "startNo": "Start number",
+    "startNoHelp": "Type 0001 to keep the zero padding",
+    "count": "Count",
+    "countHelp": "1 – {{max}}",
+    "preview": "Serials to create ({{count}})",
+    "footNote": "All or nothing — an existing serial rejects the whole batch",
+    "created": "Created {{count}} instance(s).",
+    "validation": {
+      "prefixRequired": "This field is required",
+      "integer": "Whole number of 0 or more",
+      "countRange": "Must be between 1 and {{max}}"
+    }
+  },
   "payloads": {
     "title": "Payloads",
     "filterPlaceholder": "Search by name…",
@@ -630,14 +647,18 @@
       "name": "Name",
       "weight": "Weight",
       "material": "Material",
+      "spec": "Spec",
       "tracking": "Instance tracking",
       "createdAt": "Registered"
     },
     "tracking": {
-      "on": "Tracked",
-      "off": "Not tracked"
+      "on": "Tracked units",
+      "off": "Type only"
     },
     "detail": {
+      "dimensions": "Dimensions",
+      "handling": "Handling",
+      "labelRule": "Label rule",
       "weight": "Weight",
       "volume": "Volume",
       "material": "Material",
@@ -651,13 +672,22 @@
       "weight": "Weight (kg)",
       "volume": "Volume (m³)",
       "material": "Material",
+      "length_mm": "L",
+      "width_mm": "W",
+      "height_mm": "H",
+      "handling": "Handling",
+      "handlingPlaceholder": "Standard slot · single load",
+      "labelRule": "Label rule",
+      "labelRulePlaceholder": "QR label · top left",
+      "suggestHelp": "Values already in use are suggested — a new value is accepted as typed",
       "handlingNotes": "Handling notes",
       "instanceTracking": "Track individual units by serial",
       "trackingOffWarning": "Turning tracking off hides units already registered for this type. They are not deleted — turning it back on restores them."
     },
     "validation": {
       "required": "This field is required",
-      "number": "Must be a number"
+      "number": "Must be a number",
+      "dimension": "Whole millimetres of 1 or more"
     },
     "instances": {
       "title": "Units (instances)",

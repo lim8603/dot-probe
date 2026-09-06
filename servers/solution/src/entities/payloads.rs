@@ -20,6 +20,11 @@ use crate::page::{
     stale_or_missing,
 };
 
+/// Fields whose existing values are offered as suggestions
+/// (`GET /payloads/field-values/{field}`, design 2nd revision ⑧) — site
+/// vocabulary the operator types once and picks afterwards.
+const SUGGESTED_FIELDS: &[&str] = &["material", "handling", "label_rule"];
+
 const SPEC: ListSpec = ListSpec {
     table: "payloads",
     sortable: &["name", "material", "created_at", "updated_at"],
@@ -38,6 +43,15 @@ pub struct Payload {
     pub volume_m3: Option<f64>,
     pub material: Option<String>,
     pub handling_notes: Option<String>,
+    /// Outer size, mm (0049 · design ⑧). Stored apart from `volume_m3`, which
+    /// stays as the coarse figure older rows carry.
+    pub length_mm: Option<i32>,
+    pub width_mm: Option<i32>,
+    pub height_mm: Option<i32>,
+    /// Short handling vocabulary ("표준 슬롯 · 단일 적재") — suggested.
+    pub handling: Option<String>,
+    /// Labelling rule ("QR 라벨 · 좌측 상단") — suggested.
+    pub label_rule: Option<String>,
     pub instance_tracking: bool,
     /// Maximum time (seconds) this payload type may stay exposed before its
     /// order is judged overdue (TASK-066 ③-a). `None` = no limit — the fleet
@@ -55,6 +69,16 @@ pub struct UpsertPayload {
     pub material: Option<String>,
     pub handling_notes: Option<String>,
     #[serde(default)]
+    pub length_mm: Option<i32>,
+    #[serde(default)]
+    pub width_mm: Option<i32>,
+    #[serde(default)]
+    pub height_mm: Option<i32>,
+    #[serde(default)]
+    pub handling: Option<String>,
+    #[serde(default)]
+    pub label_rule: Option<String>,
+    #[serde(default)]
     pub instance_tracking: bool,
     /// Maximum exposure time (seconds), or `None`/omitted for no limit
     /// (TASK-066 ③-a).
@@ -66,7 +90,42 @@ pub struct UpsertPayload {
 pub fn routes() -> Router<AppState> {
     Router::new()
         .route("/payloads", get(list).post(create))
+        // Before `/payloads/{id}` so the literal segment is not read as an id.
+        .route("/payloads/field-values/{field}", get(field_values))
         .route("/payloads/{id}", get(get_one).put(update).delete(delete))
+}
+
+/// Positive-or-absent dimensions; the CHECK constraints say the same, but a
+/// 422 with the field name beats a 500 from the database.
+fn validate(body: &UpsertPayload) -> ApiResult<()> {
+    for (name, value) in [
+        ("length_mm", body.length_mm),
+        ("width_mm", body.width_mm),
+        ("height_mm", body.height_mm),
+    ] {
+        if value.is_some_and(|v| v <= 0) {
+            return Err(ApiError::Validation(format!("{name} must be positive")));
+        }
+    }
+    Ok(())
+}
+
+/// `GET /payloads/field-values/{field}` — distinct existing values of a
+/// suggested field, sorted. Same shape as the robot-model endpoint (#188).
+async fn field_values(
+    State(state): State<AppState>,
+    Path(field): Path<String>,
+) -> ApiResult<Json<Vec<String>>> {
+    if !SUGGESTED_FIELDS.contains(&field.as_str()) {
+        return Err(ApiError::NotFound);
+    }
+    // `field` is whitelisted above, so interpolating the identifier is safe.
+    let values: Vec<String> = sqlx::query_scalar(&format!(
+        "SELECT DISTINCT {field} FROM payloads WHERE {field} IS NOT NULL ORDER BY {field}"
+    ))
+    .fetch_all(&state.pool)
+    .await?;
+    Ok(Json(values))
 }
 
 async fn list(
@@ -90,11 +149,12 @@ async fn create(
     State(state): State<AppState>,
     Json(body): Json<UpsertPayload>,
 ) -> ApiResult<(StatusCode, Json<Payload>)> {
+    validate(&body)?;
     let row = sqlx::query_as::<_, Payload>(
         "INSERT INTO payloads
             (name, weight_kg, volume_m3, material, handling_notes, instance_tracking,
-             max_exposure_secs)
-         VALUES ($1, $2, $3, $4, $5, $6, $7)
+             max_exposure_secs, length_mm, width_mm, height_mm, handling, label_rule)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
          RETURNING *",
     )
     .bind(&body.name)
@@ -104,6 +164,11 @@ async fn create(
     .bind(&body.handling_notes)
     .bind(body.instance_tracking)
     .bind(body.max_exposure_secs)
+    .bind(body.length_mm)
+    .bind(body.width_mm)
+    .bind(body.height_mm)
+    .bind(&body.handling)
+    .bind(&body.label_rule)
     .fetch_one(&state.pool)
     .await?;
     Ok((StatusCode::CREATED, Json(row)))
@@ -116,10 +181,12 @@ async fn update(
     Json(body): Json<UpsertPayload>,
 ) -> ApiResult<Response> {
     let expected = expected_updated_at(&headers)?;
+    validate(&body)?;
     let row = sqlx::query_as::<_, Payload>(
         "UPDATE payloads SET
             name = $2, weight_kg = $3, volume_m3 = $4, material = $5,
             handling_notes = $6, instance_tracking = $7, max_exposure_secs = $8,
+            length_mm = $10, width_mm = $11, height_mm = $12, handling = $13, label_rule = $14,
             updated_at = now()
          WHERE id = $1 AND ($9::timestamptz IS NULL OR updated_at = $9)
          RETURNING *",
@@ -133,6 +200,11 @@ async fn update(
     .bind(body.instance_tracking)
     .bind(body.max_exposure_secs)
     .bind(expected)
+    .bind(body.length_mm)
+    .bind(body.width_mm)
+    .bind(body.height_mm)
+    .bind(&body.handling)
+    .bind(&body.label_rule)
     .fetch_optional(&state.pool)
     .await?;
     match row {

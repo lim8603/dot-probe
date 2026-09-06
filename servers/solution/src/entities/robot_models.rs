@@ -66,6 +66,9 @@ pub struct RobotModel {
     pub max_payload_kg: Option<f64>,
     pub battery: Option<String>,
     pub comm: Option<String>,
+    /// Working reach, mm — fixed kinds only (arms). A model property: same model,
+    /// same reach (design A reply #189). `None` for mobile kinds.
+    pub reach_mm: Option<i32>,
     /// One of [`ROBOT_KINDS`].
     pub robot_kind: String,
     /// What the robot carries — a `CellArray` (ADR-066).
@@ -98,6 +101,8 @@ pub struct UpsertRobotModel {
     pub battery: Option<String>,
     #[serde(default)]
     pub comm: Option<String>,
+    #[serde(default)]
+    pub reach_mm: Option<i32>,
     /// Defaults to `mobile` — every model before 0047 was one.
     #[serde(default = "default_kind")]
     pub robot_kind: String,
@@ -122,6 +127,7 @@ fn validate(body: &UpsertRobotModel) -> ApiResult<()> {
         ("width_mm", body.width_mm),
         ("depth_mm", body.depth_mm),
         ("height_mm", body.height_mm),
+        ("reach_mm", body.reach_mm),
     ] {
         if value.is_some_and(|v| v <= 0) {
             return Err(ApiError::Validation(format!("{name} must be positive")));
@@ -204,8 +210,8 @@ async fn create(
         "INSERT INTO robot_models
             (name, manufacturer_id, robot_type, capabilities, capability_params,
              kinematics_model, localization_strategy, width_mm, depth_mm, height_mm,
-             max_payload_kg, battery, comm, robot_kind, payload_slots)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)
+             max_payload_kg, battery, comm, robot_kind, payload_slots, reach_mm)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)
          RETURNING *",
     )
     .bind(&body.name)
@@ -223,6 +229,7 @@ async fn create(
     .bind(tidy(body.comm.as_deref()))
     .bind(&body.robot_kind)
     .bind(&body.payload_slots)
+    .bind(body.reach_mm)
     .fetch_one(&state.pool)
     .await?;
     Ok((StatusCode::CREATED, Json(row)))
@@ -243,6 +250,7 @@ async fn update(
             capability_params = $6, kinematics_model = $7, localization_strategy = $8,
             width_mm = $10, depth_mm = $11, height_mm = $12, max_payload_kg = $13,
             battery = $14, comm = $15, robot_kind = $16, payload_slots = $17,
+            reach_mm = $18,
             updated_at = now()
          WHERE id = $1 AND ($9::timestamptz IS NULL OR updated_at = $9)
          RETURNING *",
@@ -264,6 +272,7 @@ async fn update(
     .bind(tidy(body.comm.as_deref()))
     .bind(&body.robot_kind)
     .bind(&body.payload_slots)
+    .bind(body.reach_mm)
     .fetch_optional(&state.pool)
     .await?;
     match row {

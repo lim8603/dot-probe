@@ -623,6 +623,23 @@
       "empty": "단계가 없습니다 — 출발 템플릿을 고르거나 단계를 추가하세요"
     }
   },
+  "batch": {
+    "title": "인스턴스 추가",
+    "prefix": "시리얼 접두어",
+    "prefixHelp": "예: TOTE- (뒤에 번호가 붙습니다)",
+    "startNo": "시작 번호",
+    "startNoHelp": "0001 처럼 적으면 자릿수가 유지됩니다",
+    "count": "수량",
+    "countHelp": "1 ~ {{max}}",
+    "preview": "생성될 시리얼 ({{count}}개)",
+    "footNote": "전부 만들거나 하나도 만들지 않습니다 — 이미 있는 시리얼이 있으면 거부됩니다",
+    "created": "개체 {{count}}개를 만들었습니다.",
+    "validation": {
+      "prefixRequired": "필수 항목입니다",
+      "integer": "0 이상의 정수만 입력할 수 있습니다",
+      "countRange": "1 ~ {{max}} 사이여야 합니다"
+    }
+  },
   "payloads": {
     "title": "운반물",
     "filterPlaceholder": "이름으로 검색…",
@@ -630,14 +647,18 @@
       "name": "이름",
       "weight": "중량",
       "material": "재질",
+      "spec": "규격",
       "tracking": "개체 추적",
       "createdAt": "등록일"
     },
     "tracking": {
-      "on": "추적함",
-      "off": "추적 안 함"
+      "on": "개체 추적",
+      "off": "타입만"
     },
     "detail": {
+      "dimensions": "치수",
+      "handling": "핸들링",
+      "labelRule": "라벨 규칙",
       "weight": "중량",
       "volume": "부피",
       "material": "재질",
@@ -651,13 +672,22 @@
       "weight": "중량 (kg)",
       "volume": "부피 (m³)",
       "material": "재질",
+      "length_mm": "L",
+      "width_mm": "W",
+      "height_mm": "H",
+      "handling": "핸들링",
+      "handlingPlaceholder": "표준 슬롯 · 단일 적재",
+      "labelRule": "라벨 규칙",
+      "labelRulePlaceholder": "QR 라벨 · 좌측 상단",
+      "suggestHelp": "이미 쓴 값이 제안됩니다 — 새 값도 그대로 입력할 수 있습니다",
       "handlingNotes": "취급 주의사항",
       "instanceTracking": "개체를 시리얼로 추적",
       "trackingOffWarning": "추적을 끄면 이미 등록된 개체가 이 화면에서 보이지 않습니다. 개체가 삭제되지는 않으며, 다시 켜면 그대로 나타납니다."
     },
     "validation": {
       "required": "필수 항목입니다",
-      "number": "숫자만 입력할 수 있습니다"
+      "number": "숫자만 입력할 수 있습니다",
+      "dimension": "1 이상의 정수(mm)만 입력할 수 있습니다"
     },
     "instances": {
       "title": "개체 (인스턴스)",

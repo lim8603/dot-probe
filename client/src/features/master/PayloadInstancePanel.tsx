@@ -9,6 +9,7 @@ import CrudTable from '../../components/CrudTable/CrudTable';
 import CrudEditFormDialog from '../../components/CrudForm/CrudEditFormDialog';
 import CrudConfirmDeleteDialog from '../../components/CrudForm/CrudConfirmDeleteDialog';
 import InstanceRuntimeLink from '../../components/master/InstanceRuntimeLink';
+import BatchCreateDialog from '../../components/master/BatchCreateDialog';
 import { useCrudResource } from '../../hooks/useCrudResource';
 import { useCrudEditDialog } from '../../hooks/useCrudEditDialog';
 import { useCrudGridModels } from '../../hooks/useCrudGridModels';
@@ -123,6 +124,9 @@ export default function PayloadInstancePanel({
   );
   const edit = useCrudEditDialog<PayloadInstance, UpsertPayloadInstance>(crud, resetForm);
   const orgs = useOrganizations();
+  // 개체 추가 = 일괄 다이얼로그(접두어 · 시작 번호 · 수량 · 조직 — 시안 「인스턴스
+  // 추가」). 한 개도 수량 1 로 만든다. 상태 · 최대 사용횟수는 만든 뒤 편집에서.
+  const [batchOpen, setBatchOpen] = useState(false);
 
   const columns: GridColDef[] = useMemo(
     () => [
@@ -193,9 +197,19 @@ export default function PayloadInstancePanel({
         rowCount={crud.total}
         loading={crud.loading}
         {...grid}
-        onAdd={canWrite ? edit.openCreate : undefined}
+        onAdd={canWrite ? () => setBatchOpen(true) : undefined}
         onEdit={canWrite ? (id) => void edit.openEdit(id) : undefined}
         onDelete={canWrite ? (id) => void edit.openDelete(id) : undefined}
+      />
+
+      <BatchCreateDialog
+        open={batchOpen}
+        onClose={() => setBatchOpen(false)}
+        onCreated={() => crud.refresh()}
+        resource="payload-instances"
+        ownerKey="payload_id"
+        ownerId={payload.id}
+        ownerName={payload.name}
       />
 
       <CrudEditFormDialog
