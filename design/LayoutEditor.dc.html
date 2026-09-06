@@ -520,6 +520,7 @@ a { color: #1565C0; } a:hover { color: #0D47A1; }
               <span style="{{ sectionTitle }}">포트</span>
               <span style="{{ sectionMeta }}">{{ eqPortsMeta }}</span>
             </div>
+            <span style="{{ portOriginHint }}">{{ portOriginText }}</span>
             <div style="{{ fieldRow }}">
               <span style="{{ fieldLabel }}">셀 구조</span>
               <div style="{{ cellToggle }}" onClick="{{ onToggleCell }}" title="{{ cellToggleTip }}">
@@ -1992,6 +1993,8 @@ class Component extends DCLogic {
         _sysChip: "flex:none; font-size:10px; font-weight:700; padding:1px 6px; border-radius:8px; border:1px dashed " + t.textFaint + "; color:" + t.textFaint + ";",
         _metaStyle: "font-size:10.5px; font-weight:600; color:" + t.textFaint + ";",
       })),
+      portOriginHint: "font-size:10.5px; font-weight:600; line-height:1.5; color:" + t.textFaint + ";",
+      portOriginText: eqSel ? "타입 「" + (eqSel.typeLabel || "타입") + "」 의 포트 배열에서 생성 — 여기서 더하거나 지운 것은 이 배치에만 적용됩니다" : "",
       eqPortsMeta: eqSel ? (eqList.length + "개" + (eqCellMode ? " · " + (eqLevels.length || 1) + "단 × " + eqCols + "열" : "")) : "",
       cellModeHint: eqSel && cellModeOf(eqSel.id) ? "포트를 단·열로 가리킵니다" : "포트를 하나씩 가리킵니다",
       onToggleCell: () => {
