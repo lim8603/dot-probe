@@ -94,36 +94,57 @@
             <sc-if value="{{ isSystemSel }}" hint-placeholder-val="{{ false }}">
               <span style="{{ sysChip }}">시스템 제공</span>
             </sc-if>
+            <sc-if value="{{ editing }}" hint-placeholder-val="{{ false }}">
+              <span style="{{ editingChip }}">편집 중</span>
+            </sc-if>
             <sc-if value="{{ delBlocked }}" hint-placeholder-val="{{ false }}">
               <span style="{{ blockNote }}" title="{{ blockTip }}">삭제 불가 · {{ refText2 }}</span>
             </sc-if>
           </div>
           <div style="{{ detActions }}">
-            <button style="{{ dupBtn }}" onClick="{{ onDuplicate }}">복제</button>
+            <sc-if value="{{ showDup }}" hint-placeholder-val="{{ true }}">
+              <button style="{{ dupBtn }}" onClick="{{ onDuplicate }}">복제</button>
+            </sc-if>
             <sc-if value="{{ showEdit }}" hint-placeholder-val="{{ false }}">
-              <button style="{{ editBtn }}">편집</button>
+              <button style="{{ editBtn }}" onClick="{{ startEdit }}">편집</button>
             </sc-if>
             <sc-if value="{{ showDelete }}" hint-placeholder-val="{{ false }}">
               <button style="{{ delBtn }}" onClick="{{ onDelete }}" title="{{ delTip }}" disabled="{{ delBlocked }}">삭제</button>
             </sc-if>
           </div>
         </div>
+        <div style="{{ tabRow }}">
+          <sc-for list="{{ tabs }}" as="tb" hint-placeholder-count="2">
+            <div style="{{ tb._style }}" onClick="{{ tb._onClick }}">{{ tb.label }}<span style="{{ tb._badge }}">{{ tb.count }}</span></div>
+          </sc-for>
+        </div>
+        <sc-if value="{{ onCompose }}" hint-placeholder-val="{{ true }}">
         <div style="{{ attrRow }}">
           <div style="{{ attrCol }}">
             <span style="{{ attrLabel }}">매체</span>
-            <div style="{{ mediaSeg }}">
-              <sc-for list="{{ mediaOptions }}" as="mo" hint-placeholder-count="2">
-                <div style="{{ mo._style }}" onClick="{{ mo._onClick }}">{{ mo.label }}</div>
-              </sc-for>
-            </div>
+            <sc-if value="{{ editing }}" hint-placeholder-val="{{ false }}">
+              <div style="{{ mediaSeg }}">
+                <sc-for list="{{ mediaOptions }}" as="mo" hint-placeholder-count="2">
+                  <div style="{{ mo._style }}" onClick="{{ mo._onClick }}">{{ mo.label }}</div>
+                </sc-for>
+              </div>
+            </sc-if>
+            <sc-if value="{{ locked }}" hint-placeholder-val="{{ true }}">
+              <span style="{{ attrValue }}">{{ selMediaLabel }}</span>
+            </sc-if>
           </div>
           <div style="{{ attrCol }}">
             <span style="{{ attrLabel }}">접점 레벨</span>
-            <div style="{{ mediaSeg }}">
-              <sc-for list="{{ levelOptions }}" as="lo" hint-placeholder-count="2">
-                <div style="{{ lo._style }}" onClick="{{ lo._onClick }}">{{ lo.label }}</div>
-              </sc-for>
-            </div>
+            <sc-if value="{{ editing }}" hint-placeholder-val="{{ false }}">
+              <div style="{{ mediaSeg }}">
+                <sc-for list="{{ levelOptions }}" as="lo" hint-placeholder-count="2">
+                  <div style="{{ lo._style }}" onClick="{{ lo._onClick }}">{{ lo.label }}</div>
+                </sc-for>
+              </div>
+            </sc-if>
+            <sc-if value="{{ locked }}" hint-placeholder-val="{{ true }}">
+              <span style="{{ attrValue }}">{{ selLevelLabel }}</span>
+            </sc-if>
           </div>
           <div style="{{ attrColStatic }}">
             <span style="{{ attrLabel }}">출발 템플릿</span>
@@ -138,10 +159,6 @@
             <span style="{{ attrValue }}">{{ selVersion }}</span>
           </div>
         </div>
-
-        <sc-if value="{{ showVerNote }}" hint-placeholder-val="{{ false }}">
-          <div style="{{ verNote }}">{{ verNoteText }}</div>
-        </sc-if>
 
         <div style="{{ bodyWrap }}">
         <div style="{{ twoCol }}">
@@ -187,14 +204,18 @@
               <sc-for list="{{ sigRows }}" as="sg" hint-placeholder-count="8">
                 <div style="{{ sg._row }}">
                   <span style="{{ sg._bitStyle }}">b{{ sg.bit }}</span>
-                  <input style="{{ sg._nameInput }}" value="{{ sg.name }}" onChange="{{ sg._onName }}" placeholder="{{ sg._placeholder }}" disabled="{{ isSystemSel }}"></input>
+                  <input style="{{ sg._nameInput }}" value="{{ sg.name }}" onChange="{{ sg._onName }}" placeholder="{{ sg._placeholder }}" disabled="{{ locked }}"></input>
                   <span style="{{ sg._noteStyle }}">{{ sg.note }}</span>
-                  <span style="{{ sg._delStyle }}" onClick="{{ sg._onDel }}" title="신호 제거">{{ trashIcon }}</span>
+                  <sc-if value="{{ editing }}" hint-placeholder-val="{{ false }}">
+                    <span style="{{ sg._delStyle }}" onClick="{{ sg._onDel }}" title="신호 제거">{{ trashIcon }}</span>
+                  </sc-if>
                 </div>
               </sc-for>
             </div>
             <div style="{{ paneFoot }}">
-              <span style="{{ dashBtnMute }}" onClick="{{ onAddSig }}">{{ addSigLabel }}</span>
+              <sc-if value="{{ editing }}" hint-placeholder-val="{{ false }}">
+                <span style="{{ dashBtnMute }}" onClick="{{ onAddSig }}">{{ addSigLabel }}</span>
+              </sc-if>
             </div>
           </div>
         </div>
@@ -203,7 +224,9 @@
           <div style="{{ colPane }}">
             <div style="{{ paneHead }}">
               <span style="{{ sectionTitle }}">단계 설정</span>
-              <span style="{{ dashBtn }}" onClick="{{ onAddStage }}">＋ 단계</span>
+              <sc-if value="{{ editing }}" hint-placeholder-val="{{ false }}">
+                <span style="{{ dashBtn }}" onClick="{{ onAddStage }}">＋ 단계</span>
+              </sc-if>
             </div>
             <div style="{{ stageHeadRow }}">
               <span style="{{ stageHeadNum }}">#</span>
@@ -215,11 +238,13 @@
               <sc-for list="{{ stageRows }}" as="sr" hint-placeholder-count="11">
                 <div style="{{ sr._row }}">
                   <span style="{{ sr._numStyle }}">{{ sr.n }}</span>
-                  <input style="{{ sr._nameInput }}" value="{{ sr.name }}" onChange="{{ sr._onName }}" disabled="{{ isSystemSel }}"></input>
+                  <input style="{{ sr._nameInput }}" value="{{ sr.name }}" onChange="{{ sr._onName }}" disabled="{{ locked }}"></input>
                   <span style="{{ sr._sigStyle }}" title="{{ sr.sigTitle }}">{{ sr.sigText }}</span>
-                  <input style="{{ sr._toInput }}" value="{{ sr.to }}" onChange="{{ sr._onTo }}" disabled="{{ isSystemSel }}"></input>
+                  <input style="{{ sr._toInput }}" value="{{ sr.to }}" onChange="{{ sr._onTo }}" disabled="{{ locked }}"></input>
                   <span style="{{ sr._unitStyle }}">s</span>
-                  <span style="{{ sr._delStyle }}" onClick="{{ sr._onDel }}" title="단계 삭제">{{ trashIcon }}</span>
+                  <sc-if value="{{ editing }}" hint-placeholder-val="{{ false }}">
+                    <span style="{{ sr._delStyle }}" onClick="{{ sr._onDel }}" title="단계 삭제">{{ trashIcon }}</span>
+                  </sc-if>
                 </div>
               </sc-for>
               <sc-if value="{{ stagesEmpty }}" hint-placeholder-val="{{ false }}">
@@ -253,6 +278,48 @@
           </div>
         </div>
         </div>
+        </sc-if>
+
+        <sc-if value="{{ onVersions }}" hint-placeholder-val="{{ false }}">
+          <div style="{{ verTabWrap }}">
+            <div style="{{ verHeadRow }}">
+              <span style="{{ verTh }}">버전</span>
+              <span style="{{ verTh }}">발행 시각</span>
+              <span style="{{ verTh }}">설명</span>
+              <span style="{{ verThC }}">참조</span>
+              <span style="{{ verThR }}"></span>
+            </div>
+            <sc-for list="{{ verRows }}" as="vr" hint-placeholder-count="3">
+              <div style="{{ vr._row }}">
+                <div style="{{ verVerCell }}">
+                  <span style="{{ vr._verStyle }}">{{ vr.ver }}</span>
+                  <sc-if value="{{ vr.isCurrent }}" hint-placeholder-val="{{ false }}">
+                    <span style="{{ verCurChip }}">현재</span>
+                  </sc-if>
+                </div>
+                <span style="{{ verDateCell }}">{{ vr.at }}</span>
+                <span style="{{ vr._noteStyle }}">{{ vr.note }}</span>
+                <span style="{{ verRefCell }}">{{ vr.refText }}</span>
+                <div style="{{ verActCell }}">
+                  <sc-if value="{{ vr.canRevert }}" hint-placeholder-val="{{ false }}">
+                    <button style="{{ revertBtn }}" onClick="{{ vr._onRevert }}">이 버전으로 되돌리기</button>
+                  </sc-if>
+                </div>
+              </div>
+            </sc-for>
+          </div>
+        </sc-if>
+
+        <sc-if value="{{ editing }}" hint-placeholder-val="{{ false }}">
+          <div style="{{ saveBar }}">
+            <sc-if value="{{ hasPinNote }}" hint-placeholder-val="{{ false }}">
+              <span style="{{ pinNote }}">{{ pinNoteText }}</span>
+            </sc-if>
+            <span style="{{ saveSpacer }}"></span>
+            <button style="{{ cancelBtn }}" onClick="{{ cancelEdit }}">취소</button>
+            <button style="{{ saveBtn }}" onClick="{{ saveEdit }}">저장</button>
+          </div>
+        </sc-if>
       </sc-if>
       <sc-if value="{{ noSel }}" hint-placeholder-val="{{ false }}">
         <div style="{{ phWrap }}">
@@ -366,6 +433,32 @@
     </div>
   </sc-if>
 
+  <sc-if value="{{ revertOpen }}" hint-placeholder-val="{{ false }}">
+    <div style="{{ dlgScrim }}" onClick="{{ closeRevert }}">
+      <div style="{{ dlgCard }}" onClick="{{ stopClick }}">
+        <div style="{{ dlgHead }}">
+          <div style="{{ dlgTitle }}">{{ revertTitle }}</div>
+          <div style="{{ dlgSub }}">{{ revertSub }}</div>
+        </div>
+        <div style="{{ dlgBody }}">
+          <div style="{{ fieldCol }}">
+            <label style="{{ fieldLabel }}">되돌릴 버전의 설명</label>
+            <div style="{{ revertOldNote }}">{{ revertFromNote }}</div>
+          </div>
+          <div style="{{ fieldCol }}">
+            <label style="{{ fieldLabel }}">새 설명 <span style="{{ reqStar }}">*</span></label>
+            <input style="{{ fieldInput }}" value="{{ revertNote }}" onChange="{{ onRevertNote }}"></input>
+          </div>
+        </div>
+        <div style="{{ dlgFoot }}">
+          <span style="{{ dlgFootNote }}">{{ revertFoot }}</span>
+          <button style="{{ dlgCancel }}" onClick="{{ closeRevert }}">취소</button>
+          <button style="{{ dlgPrimary }}" onClick="{{ doRevert }}" disabled="{{ revertBlocked }}">되돌리기</button>
+        </div>
+      </div>
+    </div>
+  </sc-if>
+
   <sc-if value="{{ showGuide }}" hint-placeholder-val="{{ false }}">
     <div style="{{ guideScrim }}" onClick="{{ closeGuide }}"></div>
     <div style="{{ guideDrawer }}">
@@ -469,7 +562,7 @@ class Component extends DCLogic {
       this.fromPreset("load", "STK 벤더 적재 IR", { id: "p_stk_ld_ir", org: "물류사업부", medium: "ir", low: true, version: "v1",
         pins: [{ solution: "1층 피킹 라인", life: "Live", version: "v1" }] }),
     ];
-    this.state = { selId: "p_stk_tr_ir", dir: "a2p", query: "", orgFilter: "", mediaFilter: "all", page: null, addOpen: false, newTemplate: "transfer", newName: "", newMedia: "rf", edits: {}, seq: 1 };
+    this.state = { selId: "p_stk_tr_ir", dir: "a2p", query: "", orgFilter: "", mediaFilter: "all", page: null, addOpen: false, newTemplate: "transfer", newName: "", newMedia: "rf", edits: {}, seq: 1, editing: false, tab: "compose", revertOpen: false, revertVer: "", revertNote: "" };
   }
 
   fromPreset(key, name, extra) {
@@ -523,6 +616,18 @@ class Component extends DCLogic {
     });
   }
   protoById(id) { return this.PROTOCOLS.filter(p => p.id === id)[0]; }
+  // 버전 기록 — 넷 공통(버전 · 발행 시각 · 설명 · 참조 n). 발행은 저장이 낳는다
+  verHistory(pr) {
+    const AT = ["2026-06-30 14:20", "2026-05-11 09:05", "2026-03-01 16:40", "2026-01-09 11:12"];
+    const NOTE = ["TIMEOUT 조정 · 단계 9 재정의", "신호 이름 정정(MAT)", "초기 등록"];
+    const n = parseInt(String(this.effProto(pr.id).version || "v1").replace("v", ""), 10) || 1;
+    const out = [];
+    for (let v = n; v >= 1; v--) {
+      const k = n - v;
+      out.push({ ver: "v" + v, at: AT[k % AT.length], note: v === 1 ? "초기 등록" : NOTE[k % NOTE.length], refs: v === n ? (pr.pins || []).length : 0 });
+    }
+    return out;
+  }
   effProto(id) { return (this.state.edits || {})[id] || this.protoById(id); }
   _nextSeq() { const n = this.state.seq || 1; this.setState({ seq: n + 1 }); return n; }
 
@@ -555,6 +660,12 @@ class Component extends DCLogic {
     const sel = matched.some(x => x.id === s.selId) ? this.protoById(s.selId) : (matched[0] || null);
     const selEff = sel ? this.effProto(sel.id) : null;
     const isSystemSel = !!(sel && sel.isSystem);
+    const editing = !!s.editing && !isSystemSel;
+    const locked = isSystemSel || !editing;
+    const tab = s.tab || "compose";
+    const livePins = sel ? (sel.pins || []).filter(x => x.life === "Live" || x.life === "라이브") : [];
+    const verList = sel ? this.verHistory(sel) : [];
+    const curV = parseInt(String(selEff ? selEff.version : "v1").replace("v", ""), 10) || 1;
     const curStages = selEff ? selEff.stages : [];
     const dirKey = s.dir || "a2p";
     const curSigs = selEff ? selEff.sigs[dirKey] : [];
@@ -665,7 +776,8 @@ class Component extends DCLogic {
       detFlow: "font-size:11.5px; font-weight:600; color:" + t.textFaint + ";",
       selFlowLabel: sel ? (presetOf(sel.template).flow || presetOf(sel.template).label) : "",
       selName: sel ? selEff.name : "",
-      showEdit: !isSystemSel,
+      showEdit: !isSystemSel && !editing,
+      showDup: !editing,
       editBtn: "white-space:nowrap; background:transparent; color:" + t.textMute + "; border:1px solid " + t.border + "; border-radius:5px; padding:6px 13px; font:inherit; font-size:12.5px; font-weight:700; cursor:pointer;",
       verChip: "font-size:11px; font-weight:700; padding:2px 9px; border-radius:10px; background:" + t.chipBg + "; color:" + t.chipText + ";",
       selVersion: sel ? selEff.version : "",
@@ -677,7 +789,7 @@ class Component extends DCLogic {
         if (!sel) return;
         this.setState({ dupOpen: true, dupName: selEff.name + " 사본", dupOrg: sel.org || this.ORGS[0], dupMedia: selEff.medium || "rf" });
       },
-      showDelete: !isSystemSel,
+      showDelete: !isSystemSel && !editing,
       delBtn: "white-space:nowrap; background:transparent; color:" + t.error + "; border:1px solid " + (sel && (sel.pins || []).length ? t.border : t.error) + "; border-radius:5px; padding:6px 13px; font:inherit; font-size:12.5px; font-weight:700; cursor:" + (sel && (sel.pins || []).length ? "not-allowed" : "pointer") + ";",
       delTip: sel && (sel.pins || []).length ? "참조 중인 솔루션이 있어 지울 수 없습니다" : "규약 삭제",
       delBlocked: !!(sel && (sel.pins || []).length),
@@ -697,15 +809,17 @@ class Component extends DCLogic {
       attrLabel: "font-size:11px; font-weight:700; color:" + t.textFaint + ";",
       attrValue: "font-size:13px; font-weight:600; color:" + t.text + ";",
       selTemplateLabel: sel ? presetOf(sel.template).label : "",
+      selMediaLabel: selEff ? mediaLabel(selEff.medium) : "",
+      selLevelLabel: selEff && selEff.low ? "Active Low" : "Active High",
       selOrg: sel ? (sel.org || "시스템 제공") : "",
       mediaSeg: "display:flex; gap:3px; padding:3px; border-radius:7px; background:" + (dark ? "#262626" : "#eef0f2") + ";",
       mediaOptions: [{ key: "rf", label: "RF" }, { key: "ir", label: "IR" }].map(m => {
         const on = selEff && selEff.medium === m.key;
-        return { label: m.label, _style: "padding:5px 12px; text-align:center; font-size:12px; font-weight:700; border-radius:5px; cursor:" + (isSystemSel ? "not-allowed" : "pointer") + "; " + (on ? "background:" + t.primary + "; color:#fff;" : "color:" + t.textMute + ";"), _onClick: () => { if (!isSystemSel) patchProto(c => { c.medium = m.key; }); } };
+        return { label: m.label, _style: "padding:5px 12px; text-align:center; font-size:12px; font-weight:700; border-radius:5px; cursor:" + (locked ? "not-allowed" : "pointer") + "; " + (on ? "background:" + t.primary + "; color:#fff;" : "color:" + t.textMute + ";"), _onClick: () => { if (!locked) patchProto(c => { c.medium = m.key; }); } };
       }),
       levelOptions: [{ key: false, label: "Active High" }, { key: true, label: "Active Low" }].map(l => {
         const on = !!(selEff && selEff.low) === l.key;
-        return { label: l.label, _style: "padding:5px 12px; text-align:center; font-size:12px; font-weight:700; border-radius:5px; cursor:" + (isSystemSel ? "not-allowed" : "pointer") + "; " + (on ? "background:" + t.primary + "; color:#fff;" : "color:" + t.textMute + ";"), _onClick: () => { if (!isSystemSel) patchProto(c => { c.low = l.key; }); } };
+        return { label: l.label, _style: "padding:5px 12px; text-align:center; font-size:12px; font-weight:700; border-radius:5px; cursor:" + (locked ? "not-allowed" : "pointer") + "; " + (on ? "background:" + t.primary + "; color:#fff;" : "color:" + t.textMute + ";"), _onClick: () => { if (!locked) patchProto(c => { c.low = l.key; }); } };
       }),
 
       sectionHead: "display:flex; align-items:center; justify-content:space-between; gap:8px;",
@@ -739,8 +853,8 @@ class Component extends DCLogic {
           const rise = on && !prev;
           return {
             tooltip: i + ". " + st.name + " · " + (on ? (rise ? "on" : "유지") : "off"),
-            _style: "flex:none; box-sizing:border-box; width:32px; height:24px; border-radius:4px; cursor:" + (isSystemSel ? "not-allowed" : "pointer") + "; background:" + (on ? (rise ? t.primary : (dark ? "rgba(66,165,245,.4)" : "rgba(21,101,192,.3)")) : "transparent") + "; border:1px solid " + (on ? t.primary : t.borderSoft) + "; border-left:" + (rise ? "3px solid " + t.primary : "1px solid " + (on ? t.primary : t.borderSoft)) + ";",
-            _onClick: () => { if (isSystemSel) return; patchProto(c => { const arr = c.stages[i][dirKey]; const at = arr.indexOf(sg.name); if (at === -1) arr.push(sg.name); else arr.splice(at, 1); }); },
+            _style: "flex:none; box-sizing:border-box; width:32px; height:24px; border-radius:4px; cursor:" + (locked ? "not-allowed" : "pointer") + "; background:" + (on ? (rise ? t.primary : (dark ? "rgba(66,165,245,.4)" : "rgba(21,101,192,.3)")) : "transparent") + "; border:1px solid " + (on ? t.primary : t.borderSoft) + "; border-left:" + (rise ? "3px solid " + t.primary : "1px solid " + (on ? t.primary : t.borderSoft)) + ";",
+            _onClick: () => { if (locked) return; patchProto(c => { const arr = c.stages[i][dirKey]; const at = arr.indexOf(sg.name); if (at === -1) arr.push(sg.name); else arr.splice(at, 1); }); },
           };
         }),
       })),
@@ -770,6 +884,8 @@ class Component extends DCLogic {
         { title: "규약은 고객사의 것", body: "조직 없는 전역 규약은 두지 않는다. 표준 템플릿은 시스템이 제공하고, 고객사 규약은 그것을 복제해 만든다." },
         { title: "격자", body: "행은 신호, 열은 단계다. 칸을 눌러 그 단계에서 그 신호가 서는지 정한다." },
         { title: "참조 솔루션", body: "이 규약을 핀한 솔루션과 그 핀 버전이다. 초안 솔루션은 아직 핀이 서지 않아 「예정」으로 보인다." },
+        { title: "편집과 버전", body: "카드는 읽기로 열린다. 「편집」을 눌러 고치고 저장한다 — 핀한 솔루션이 있으면 저장이 새 버전을 낳는다." },
+        { title: "되돌리기", body: "「버전」 탭에서 옛 버전을 새 버전으로 복원한다. 역사는 지워지지 않고 되돌린 것도 한 버전이 된다." },
         { title: "삭제", body: "참조 중인 솔루션이 있으면 지워지지 않는다. 대신 복제해 새 규약을 만든다." },
       ],
 
@@ -781,23 +897,23 @@ class Component extends DCLogic {
         sigText: (st.a2p.length ? st.a2p.join("·") : "OFF") + " / " + (st.p2a.length ? st.p2a.join("·") : "OFF"),
         _row: "display:grid; grid-template-columns:20px minmax(96px,150px) minmax(0,1fr) 54px 10px 16px; gap:8px; align-items:center; padding:5px 12px; border-bottom:1px solid " + t.borderSoft + ";",
         _numStyle: "text-align:center; font-size:10.5px; font-weight:700; color:" + t.textFaint + "; font-variant-numeric:tabular-nums;",
-        _nameInput: "min-width:0; box-sizing:border-box; padding:4px 6px; border:1px solid " + t.border + "; border-radius:4px; background:" + t.paper + "; font:inherit; font-size:11.5px; font-weight:700; color:" + t.text + ";",
-        _toInput: "box-sizing:border-box; text-align:right; padding:4px 6px; border:1px solid " + t.border + "; border-radius:4px; background:" + t.paper + "; font:inherit; font-size:11.5px; font-weight:700; color:" + t.text + "; font-variant-numeric:tabular-nums;",
+        _nameInput: "min-width:0; box-sizing:border-box; padding:4px 6px; border:1px solid " + (locked ? "transparent" : t.border) + "; border-radius:4px; background:transparent; font:inherit; font-size:11.5px; font-weight:700; color:" + t.text + ";",
+        _toInput: "box-sizing:border-box; text-align:right; padding:4px 6px; border:1px solid " + (locked ? "transparent" : t.border) + "; border-radius:4px; background:transparent; font:inherit; font-size:11.5px; font-weight:700; color:" + t.text + "; font-variant-numeric:tabular-nums;",
         _unitStyle: "font-size:10.5px; font-weight:700; color:" + t.textFaint + ";",
-        _delStyle: "display:flex; justify-content:center; cursor:" + (isSystemSel ? "not-allowed" : "pointer") + "; color:" + t.textFaint + ";",
+        _delStyle: "display:flex; justify-content:center; cursor:" + (locked ? "not-allowed" : "pointer") + "; color:" + t.textFaint + ";",
         _sigStyle: "min-width:0; font-size:10px; font-weight:600; color:" + t.textFaint + "; font-family:ui-monospace, SFMono-Regular, Menlo, monospace; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;",
         _onName: (ev) => { const v = ev.target.value; patchProto(c => { c.stages[i].name = v; }); },
         _onTo: (ev) => { const v = parseInt(ev.target.value, 10); patchProto(c => { c.stages[i].to = isNaN(v) ? 0 : v; }); },
-        _onDel: () => { if (isSystemSel) return; patchProto(c => { c.stages.splice(i, 1); }); },
+        _onDel: () => { if (locked) return; patchProto(c => { c.stages.splice(i, 1); }); },
       })),
       trashIcon: this.icon("trash", 12),
       btnRow: "display:flex; align-items:center; gap:6px;",
-      dashBtn: "font-size:11px; font-weight:700; padding:6px 10px; border-radius:6px; cursor:" + (isSystemSel ? "not-allowed" : "pointer") + "; border:1px dashed " + t.primary + "; color:" + t.primary + "; background:transparent;",
-      dashBtnMute: "opacity:" + (sigFull ? ".45" : "1") + ";font-size:11px; font-weight:700; padding:6px 10px; border-radius:6px; cursor:" + (isSystemSel ? "not-allowed" : "pointer") + "; border:1px dashed " + t.border + "; color:" + t.textMute + "; background:transparent;",
-      onAddStage: () => { if (isSystemSel) return; patchProto(c => { c.stages.push({ name: "새 단계", to: 60, a2p: [], p2a: [] }); }); },
+      dashBtn: "font-size:11px; font-weight:700; padding:6px 10px; border-radius:6px; cursor:" + (locked ? "not-allowed" : "pointer") + "; border:1px dashed " + t.primary + "; color:" + t.primary + "; background:transparent;",
+      dashBtnMute: "opacity:" + (sigFull ? ".45" : "1") + ";font-size:11px; font-weight:700; padding:6px 10px; border-radius:6px; cursor:" + (locked ? "not-allowed" : "pointer") + "; border:1px dashed " + t.border + "; color:" + t.textMute + "; background:transparent;",
+      onAddStage: () => { if (locked) return; patchProto(c => { c.stages.push({ name: "새 단계", to: 60, a2p: [], p2a: [] }); }); },
       stageHeadHint: "",
       onAddSig: () => {
-        if (isSystemSel || sigFull) return;
+        if (locked || sigFull) return;
         patchProto(c => {
           const used = c.sigs[dirKey].map(x => x.bit);
           let b = -1;
@@ -818,12 +934,12 @@ class Component extends DCLogic {
           note: used ? (SIG_NOTE[sg.name] || "—") : "미사용",
           _row: "display:flex; align-items:center; gap:6px; padding:5px 12px; border-bottom:1px solid " + t.borderSoft + "; background:transparent; opacity:" + (used ? "1" : ".45") + ";",
           _bitStyle: "flex:none; width:22px; text-align:center; font-size:10.5px; font-weight:700; color:" + t.textFaint + "; font-variant-numeric:tabular-nums;",
-          _nameInput: "flex:none; width:110px; box-sizing:border-box; padding:4px 6px; border:1px solid " + (used ? t.border : t.borderSoft) + "; border-radius:4px; background:" + (used ? t.paper : t.headBg) + "; font:inherit; font-size:11.5px; font-weight:700; color:" + t.text + "; font-family:ui-monospace, SFMono-Regular, Menlo, monospace;",
+          _nameInput: "flex:none; width:110px; box-sizing:border-box; padding:4px 6px; border:1px solid " + (locked ? "transparent" : used ? t.border : t.borderSoft) + "; border-radius:4px; background:" + (locked ? "transparent" : used ? t.paper : t.headBg) + "; font:inherit; font-size:11.5px; font-weight:700; color:" + t.text + "; font-family:ui-monospace, SFMono-Regular, Menlo, monospace;",
           _noteStyle: "min-width:0; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; " + "flex:1; min-width:0; font-size:10.5px; font-weight:600; color:" + t.textFaint + "; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;" + (used ? "" : " font-style:italic;"),
-          _delStyle: "flex:none; display:flex; cursor:" + (isSystemSel || !used ? "not-allowed" : "pointer") + "; color:" + t.textFaint + ";",
+          _delStyle: "flex:none; display:flex; cursor:" + (locked || !used ? "not-allowed" : "pointer") + "; color:" + t.textFaint + ";",
           _placeholder: used ? "" : "이름 없음",
           _onName: (ev) => {
-            if (isSystemSel) return;
+            if (locked) return;
             const v = ev.target.value;
             patchProto(c => {
               if (used) {
@@ -836,7 +952,7 @@ class Component extends DCLogic {
             });
           },
           _onDel: () => {
-            if (isSystemSel || !used) return;
+            if (locked || !used) return;
             patchProto(c => {
               const nm = c.sigs[dirKey][idx].name;
               c.sigs[dirKey].splice(idx, 1);
@@ -937,17 +1053,65 @@ class Component extends DCLogic {
         this.setState({ dupOpen: false, selId: nid });
       },
 
-      // 저장 시 버전 안내 — 라이브가 head 를 핀하고 있으면 제자리 수정이 아니다
-      showVerNote: !!(sel && !isSystemSel && s.edits && s.edits[sel.id]),
-      verNote: "flex:none; display:flex; align-items:center; gap:8px; margin:0 20px; padding:9px 12px; border-radius:6px; font-size:12.5px; font-weight:600; border:1px solid " + t.warn + "; color:" + t.warn + "; background:" + (dark ? "rgba(255,183,77,.10)" : "rgba(239,108,0,.06)") + ";",
-      verNoteText: (function () {
-        if (!sel) return "";
-        const live = (sel.pins || []).filter(x => x.life === "Live").length;
-        const v = parseInt(String(selEff.version || "v1").replace("v", ""), 10) || 1;
-        return live
-          ? "라이브 " + live + "건이 " + selEff.version + " 를 핀하고 있어 저장하면 v" + (v + 1) + " 이 됩니다"
-          : "핀한 라이브 솔루션이 없어 " + selEff.version + " 제자리에서 수정됩니다";
-      })(),
+      editing: editing,
+      locked: locked,
+      startEdit: () => this.setState({ editing: true, tab: "compose" }),
+      cancelEdit: () => this.setState(p => { const e = Object.assign({}, p.edits); if (sel) delete e[sel.id]; return { edits: e, editing: false }; }),
+      saveEdit: () => this.setState({ editing: false }),
+      editingChip: "flex:none; font-size:10.5px; font-weight:700; padding:2px 9px; border-radius:10px; color:" + t.warn + "; background:" + (dark ? "rgba(255,183,77,.14)" : "rgba(239,108,0,.07)") + "; border:1px solid " + t.warn + ";",
+
+      tabRow: "flex:none; display:flex; gap:2px; padding:0 20px; border-bottom:1px solid " + t.border + ";",
+      tabs: [{ k: "compose", label: "구성", count: "" }, { k: "versions", label: "버전", count: String(verList.length) }].map(tb => {
+        const on = tab === tb.k;
+        return {
+          label: tb.label, count: tb.count,
+          _style: "display:flex; align-items:center; gap:6px; padding:10px 13px; margin-bottom:-1px; cursor:pointer; font-size:12.5px; font-weight:700; color:" + (on ? t.primary : t.textMute) + "; border-bottom:2px solid " + (on ? t.primary : "transparent") + ";",
+          _badge: tb.count ? "font-size:10.5px; font-weight:700; padding:1px 6px; border-radius:9px; background:" + t.chipBg + "; color:" + t.chipText + ";" : "display:none;",
+          _onClick: () => this.setState({ tab: tb.k }),
+        };
+      }),
+      onCompose: tab === "compose",
+      onVersions: tab === "versions",
+
+      verTabWrap: "flex:1; min-height:0; overflow-y:auto; padding:16px 20px 20px;",
+      verHeadRow: "display:grid; grid-template-columns:88px 128px minmax(0,1fr) 56px 138px; gap:10px; align-items:center; padding:9px 12px; background:" + t.headBg + "; border:1px solid " + t.border + "; border-radius:6px 6px 0 0;",
+      verTh: "font-size:10.5px; font-weight:700; color:" + t.textFaint + "; text-transform:uppercase; letter-spacing:.03em;",
+      verThC: "font-size:10.5px; font-weight:700; color:" + t.textFaint + "; text-align:center;",
+      verThR: "",
+      verVerCell: "display:flex; align-items:center; gap:6px; min-width:0;",
+      verCurChip: "flex:none; font-size:10px; font-weight:700; padding:1px 6px; border-radius:9px; background:" + (dark ? "rgba(66,165,245,.16)" : "rgba(21,101,192,.09)") + "; color:" + t.primary + ";",
+      verDateCell: "font-size:12px; font-weight:600; color:" + t.textMute + "; font-variant-numeric:tabular-nums;",
+      verRefCell: "font-size:12px; font-weight:700; color:" + t.textFaint + "; text-align:center; font-variant-numeric:tabular-nums;",
+      verActCell: "display:flex; justify-content:flex-end;",
+      revertBtn: "white-space:nowrap; background:transparent; color:" + t.primary + "; border:1px solid " + t.border + "; border-radius:5px; padding:5px 10px; font:inherit; font-size:11.5px; font-weight:700; cursor:pointer;",
+      verRows: verList.map((v, i) => ({
+        ver: v.ver, at: v.at, note: v.note, refText: v.refs ? String(v.refs) : "—",
+        isCurrent: i === 0, canRevert: i > 0 && !isSystemSel,
+        _row: "display:grid; grid-template-columns:88px 128px minmax(0,1fr) 56px 138px; gap:10px; align-items:center; padding:10px 12px; border:1px solid " + t.border + "; border-top:none; background:" + (i === 0 ? (dark ? "rgba(66,165,245,.05)" : "rgba(21,101,192,.03)") : "transparent") + ";",
+        _verStyle: "font-size:13px; font-weight:700; color:" + t.text + "; font-variant-numeric:tabular-nums;",
+        _noteStyle: "font-size:12.5px; font-weight:600; color:" + t.textMute + "; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;",
+        _onRevert: () => this.setState({ revertOpen: true, revertVer: v.ver, revertFrom: v.note, revertNote: "" }),
+      })),
+
+      saveBar: "flex:none; display:flex; align-items:center; gap:10px; padding:11px 20px; border-top:1px solid " + t.border + "; background:" + t.headBg + ";",
+      saveSpacer: "flex:1; min-width:0;",
+      hasPinNote: livePins.length > 0,
+      pinNoteText: "핀한 솔루션 " + livePins.length + "곳 → 저장하면 v" + (curV + 1),
+      pinNote: "min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:12.5px; font-weight:700; color:" + t.warn + ";",
+      cancelBtn: "white-space:nowrap; background:transparent; color:" + t.textMute + "; border:1px solid " + t.border + "; border-radius:5px; padding:7px 14px; font:inherit; font-size:12.5px; font-weight:700; cursor:pointer;",
+      saveBtn: "white-space:nowrap; background:" + t.primary + "; color:#fff; border:none; border-radius:5px; padding:7px 16px; font:inherit; font-size:12.5px; font-weight:700; cursor:pointer;",
+
+      revertOpen: !!s.revertOpen,
+      revertTitle: (s.revertVer || "") + " 로 되돌리기",
+      revertSub: "그 버전의 내용을 새 버전으로 복원합니다. 지금 버전은 기록에 그대로 남습니다.",
+      revertFromNote: s.revertFrom || "",
+      revertOldNote: "font-size:12.5px; font-weight:600; color:" + t.textMute + "; padding:9px 11px; border-radius:5px; background:" + t.headBg + "; border:1px solid " + t.borderSoft + ";",
+      revertNote: s.revertNote || "",
+      onRevertNote: (e) => this.setState({ revertNote: e.target.value }),
+      revertBlocked: !(s.revertNote || "").trim(),
+      revertFoot: (s.revertNote || "").trim() ? "되돌리면 v" + (curV + 1) + " 이 됩니다" : "설명을 적어야 되돌릴 수 있습니다",
+      closeRevert: () => this.setState({ revertOpen: false }),
+      doRevert: () => { if (!(s.revertNote || "").trim()) return; this.setState({ revertOpen: false, tab: "versions" }); },
     };
   }
 }

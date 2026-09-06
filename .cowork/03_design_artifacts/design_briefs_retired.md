@@ -1332,3 +1332,12 @@ v1 의 `dark` · `simRunning`(stopped/running/paused) · `injectionOn` 을 유�
 
 
 ---
+
+---
+
+## 은퇴한 시안 파일 (design/*.dc.html) — 파일은 지웠고 git 이력에 남는다
+
+| 파일 | 은퇴 | 사유 · 대체 |
+|------|------|-------------|
+| `design/ApprovalWorkflowHeader.dc.html` | 2026-09-06 #189 (디자인 B 회신 🗑) | 작업지시서 승인 워크플로 폐지(ADR-065 ⑦ · Master #188). 대체 = `WorkInstructionMasterDetail` 의 편집 토글 + 「버전」 탭 |
+| `design/VersionLineagePanel.dc.html` | 2026-09-06 #189 (디자인 B 회신 🗑) | 계보는 넷 공통 「버전」 탭이 든다(ADR-065 ④). `#brief-058a` J2 의 산출물이었다 — 브리프 원문은 위에 보존 |
