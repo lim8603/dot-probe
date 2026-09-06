@@ -660,13 +660,18 @@ export interface components {
         };
         Organization: {
             code?: string | null;
-            contact?: string | null;
             /** Format: date-time */
             created_at: string;
+            /** @description One line for the reader of the card (0048 renamed from `notes`). */
+            description?: string | null;
             /** Format: uuid */
             id: string;
+            /**
+             * @description Free-text site / building (0048 renamed from `contact` — who to call
+             *     lives on users).
+             */
+            location?: string | null;
             name: string;
-            notes?: string | null;
             /** @description `Active` | `Inactive` — see [`ORG_STATES`]. */
             state: string;
             /** Format: date-time */
@@ -1597,9 +1602,9 @@ export interface components {
         };
         UpsertOrganization: {
             code?: string | null;
-            contact?: string | null;
+            description?: string | null;
+            location?: string | null;
             name: string;
-            notes?: string | null;
             /** @description Omitted on create means `Active`; a label nobody asked to retire is live. */
             state?: string | null;
         };

@@ -75,7 +75,7 @@ setup('고정 데모 시드 — 아홉 뷰가 항상 볼 것을 갖게 한다', 
   const organizationId = await ensure(api, token, 'organizations', 'name', SEED.organization, {
     name: SEED.organization,
     code: SEED.organizationCode,
-    contact: '02-0000-0000',
+    location: '서울 본사',
   });
 
   // 사용자는 논리삭제(BR-SOL-05)라 이름이 영구히 점유된다 — 조회로 먼저 확인하는

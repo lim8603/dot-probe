@@ -5,7 +5,7 @@ import { expect, test } from './fixtures';
  * 조직 Pattern A 단일 마스터 실서버 E2E (TASK-155).
  * 전제/헬퍼 = ./helpers.ts, 뒷정리 = ./fixtures.ts (#113).
  *
- * 커버 흐름: 명칭 필수 검증 → 생성(명칭·코드·연락처) → 행 등장 → 편집(명칭 변경)
+ * 커버 흐름: 명칭 필수 검증 → 생성(명칭·코드·위치) → 행 등장 → 편집(명칭 변경)
  * → API 로 라벨 값 결속 확인 → 삭제 → 행 소멸.
  *
  * 성공 판정은 토스트 대신 다이얼로그 닫힘 + 행 등장/소멸로 한다(연속 생성/삭제
@@ -36,10 +36,10 @@ test('조직 CRUD — 필수 검증 + 생성/편집/삭제 + 라벨 결속', asy
   await dialog.getByRole('button', { name: '저장' }).click();
   await expect(dialog.getByText('필수 항목입니다')).toBeVisible();
 
-  // ── 생성 (명칭·코드·연락처) ───────────────────────────────────────────────
+  // ── 생성 (명칭·코드·위치) ─────────────────────────────────────────────────
   await dialog.getByLabel('명칭').fill(name);
   await dialog.getByLabel('코드').fill(code);
-  await dialog.getByLabel('연락처').fill('김현수 010-0000-0000');
+  await dialog.getByLabel('위치').fill('경기 이천 · 3동');
   await dialog.getByRole('button', { name: '저장' }).click();
   await expect(dialog).toBeHidden();
 
@@ -63,13 +63,13 @@ test('조직 CRUD — 필수 검증 + 생성/편집/삭제 + 라벨 결속', asy
     auth,
   );
   const body = (await res.json()) as {
-    items: Array<{ id: string; name: string; code: string; contact: string }>;
+    items: Array<{ id: string; name: string; code: string; location: string }>;
   };
   expect(body.items.length).toBe(1);
   expect(body.items[0]).toMatchObject({
     name: renamed,
     code,
-    contact: '김현수 010-0000-0000',
+    location: '경기 이천 · 3동',
   });
 
   // ── 정리: 삭제 ────────────────────────────────────────────────────────────

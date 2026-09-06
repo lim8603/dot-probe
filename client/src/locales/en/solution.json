@@ -89,7 +89,7 @@
     "columns": {
       "name": "Name",
       "code": "Code",
-      "contact": "Contact",
+      "location": "Location",
       "createdAt": "Created",
       "state": "State"
     },
@@ -99,8 +99,10 @@
       "name": "Name",
       "code": "Code",
       "codeHelper": "Optional — identifier code (e.g. ACME-KR)",
-      "contact": "Contact",
-      "notes": "Notes",
+      "location": "Location",
+      "locationHelper": "Site, building — free text (optional)",
+      "description": "Description",
+      "descriptionHelper": "One line for whoever reads this card (optional)",
       "state": "State"
     },
     "validation": {
@@ -108,8 +110,7 @@
     },
     "detail": {
       "placeholderTitle": "Select an organization",
-      "placeholderDescription": "Select an organization on the left to see its contact details and the data that carries it.",
-      "noNotes": "No notes recorded",
+      "placeholderDescription": "Select an organization on the left to see its location, description and the data that carries it.",
       "inactiveNotice": "Inactive — this organization cannot be assigned to new data. Existing assignments are kept.",
       "dataTitle": "Data in this organization",
       "dataHint": "Select a card to open that list filtered by this organization",

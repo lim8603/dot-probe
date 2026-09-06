@@ -95,8 +95,11 @@ pub struct Organization {
     pub id: Uuid,
     pub name: String,
     pub code: Option<String>,
-    pub contact: Option<String>,
-    pub notes: Option<String>,
+    /// Free-text site / building (0048 renamed from `contact` — who to call
+    /// lives on users).
+    pub location: Option<String>,
+    /// One line for the reader of the card (0048 renamed from `notes`).
+    pub description: Option<String>,
     /// `Active` | `Inactive` — see [`ORG_STATES`].
     pub state: String,
     pub created_at: DateTime<Utc>,
@@ -107,8 +110,8 @@ pub struct Organization {
 pub struct UpsertOrganization {
     pub name: String,
     pub code: Option<String>,
-    pub contact: Option<String>,
-    pub notes: Option<String>,
+    pub location: Option<String>,
+    pub description: Option<String>,
     /// Omitted on create means `Active`; a label nobody asked to retire is live.
     pub state: Option<String>,
 }
@@ -231,14 +234,14 @@ async fn create(
 ) -> ApiResult<(StatusCode, Json<Organization>)> {
     let org_state = validate_state(body.state.as_deref())?;
     let row = sqlx::query_as::<_, Organization>(
-        "INSERT INTO organizations (name, code, contact, notes, state)
+        "INSERT INTO organizations (name, code, location, description, state)
          VALUES ($1, $2, $3, $4, $5)
          RETURNING *",
     )
     .bind(&body.name)
     .bind(&body.code)
-    .bind(&body.contact)
-    .bind(&body.notes)
+    .bind(&body.location)
+    .bind(&body.description)
     .bind(&org_state)
     .fetch_one(&state.pool)
     .await?;
@@ -255,15 +258,15 @@ async fn update(
     let org_state = validate_state(body.state.as_deref())?;
     let row = sqlx::query_as::<_, Organization>(
         "UPDATE organizations SET
-            name = $2, code = $3, contact = $4, notes = $5, state = $6, updated_at = now()
+            name = $2, code = $3, location = $4, description = $5, state = $6, updated_at = now()
          WHERE id = $1 AND ($7::timestamptz IS NULL OR updated_at = $7)
          RETURNING *",
     )
     .bind(id)
     .bind(&body.name)
     .bind(&body.code)
-    .bind(&body.contact)
-    .bind(&body.notes)
+    .bind(&body.location)
+    .bind(&body.description)
     .bind(&org_state)
     .bind(expected)
     .fetch_optional(&state.pool)

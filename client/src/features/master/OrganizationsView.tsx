@@ -5,6 +5,7 @@ import { z } from 'zod';
 import {
   Alert,
   Box,
+  Button,
   Chip,
   MenuItem,
   Paper,
@@ -12,7 +13,7 @@ import {
   TextField,
   Typography,
 } from '@mui/material';
-import { ChevronRight } from '../../components/icons';
+import { ChevronRight, DeleteOutline as DeleteOutlineIcon } from '../../components/icons';
 import type { GridColDef } from '@mui/x-data-grid';
 import { useNavigate } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
@@ -44,8 +45,8 @@ type UpsertOrganization = components['schemas']['UpsertOrganization'];
 interface OrgFormValues {
   name: string;
   code: string;
-  contact: string;
-  notes: string;
+  location: string;
+  description: string;
   state: string;
 }
 
@@ -57,8 +58,8 @@ function stateKey(state: string): 'Active' | 'Inactive' {
 const EMPTY_FORM: OrgFormValues = {
   name: '',
   code: '',
-  contact: '',
-  notes: '',
+  location: '',
+  description: '',
   state: 'Active',
 };
 
@@ -75,6 +76,7 @@ const EMPTY_FORM: OrgFormValues = {
  */
 export default function OrganizationsView() {
   const { t, i18n } = useTranslation('solution');
+  const { t: tc } = useTranslation('common');
   const navigate = useNavigate();
   const canWrite = usePermission('solution:write');
   const crud = useCrudResource<Organization, UpsertOrganization>('organizations');
@@ -86,8 +88,8 @@ export default function OrganizationsView() {
       z.object({
         name: z.string().trim().min(1, t('organizations.validation.required')),
         code: z.string(),
-        contact: z.string(),
-        notes: z.string(),
+        location: z.string(),
+        description: z.string(),
         state: z.string(),
       }),
     [t],
@@ -103,8 +105,8 @@ export default function OrganizationsView() {
       form.reset({
         name: data?.name ?? '',
         code: data?.code ?? '',
-        contact: data?.contact ?? '',
-        notes: data?.notes ?? '',
+        location: data?.location ?? '',
+        description: data?.description ?? '',
         state: data?.state ?? 'Active',
       });
     },
@@ -159,8 +161,8 @@ export default function OrganizationsView() {
         {
           name: data.name,
           code: data.code,
-          contact: data.contact,
-          notes: data.notes,
+          location: data.location,
+          description: data.description,
           state: 'Inactive',
         },
         etag,
@@ -171,7 +173,7 @@ export default function OrganizationsView() {
     }
   }, [blocked, crud]);
 
-  // 좌 452 px — 이름·코드·상태. 연락처·메모·날짜는 상세로 옮겼다.
+  // 좌 452 px — 이름·코드·상태. 위치·설명·날짜는 상세로 옮겼다.
   //
   // 시안이 처음 그렸던 "데이터셋 수" 컬럼은 넣지 않는다: 행마다 여덟 개 집계를
   // 돌려야 하는 값이라 페이지 하나가 수십 개의 질의가 된다. 그 숫자는 상세의
@@ -217,8 +219,8 @@ export default function OrganizationsView() {
     const body: UpsertOrganization = {
       name: values.name,
       code: values.code.trim() || null,
-      contact: values.contact.trim() || null,
-      notes: values.notes.trim() || null,
+      location: values.location.trim() || null,
+      description: values.description.trim() || null,
       state: values.state,
     };
     await edit.submit(body);
@@ -267,15 +269,37 @@ export default function OrganizationsView() {
                   variant={selected.state === 'Active' ? 'filled' : 'outlined'}
                 />
               }
-              subtitle={selected.code ?? undefined}
+              // 시안 `OrgMasterDetail` 부제 = 「코드 · 생성일 YYYY-MM-DD」.
+              subtitle={[
+                selected.code,
+                `${t('organizations.columns.createdAt')} ${new Date(selected.created_at).toLocaleDateString(i18n.language)}`,
+              ]
+                .filter(Boolean)
+                .join(' · ')}
+              actions={
+                canWrite ? (
+                  <Button
+                    size="small"
+                    variant="outlined"
+                    color="error"
+                    startIcon={<DeleteOutlineIcon />}
+                    onClick={() => void onDeleteRequested(selected.id)}
+                  >
+                    {tc('action.delete')}
+                  </Button>
+                ) : undefined
+              }
               onEdit={canWrite ? () => void edit.openEdit(selected.id) : undefined}
               attributes={[
                 { label: t('organizations.columns.code'), value: selected.code },
-                { label: t('organizations.columns.contact'), value: selected.contact },
+                { label: t('organizations.columns.location'), value: selected.location },
                 {
                   label: t('organizations.columns.createdAt'),
                   value: new Date(selected.created_at).toLocaleDateString(i18n.language),
                 },
+                // 설명은 한 줄이다(시안: "이 조직을 읽는 사람에게 필요한 한 줄") —
+                // 옛 「메모」처럼 본문 절이 아니라 격자의 네 번째 칸.
+                { label: t('organizations.form.description'), value: selected.description },
               ]}
             >
               {selected.state === 'Inactive' && (
@@ -283,20 +307,6 @@ export default function OrganizationsView() {
                   {t('organizations.detail.inactiveNotice')}
                 </Alert>
               )}
-
-              {/* 메모는 문장이라 3열 격자에 넣으면 잘린다 — 본문에 편다. */}
-              <Stack spacing={0.75} sx={{ mb: 3 }}>
-                <Typography variant="subtitle2">{t('organizations.form.notes')}</Typography>
-                {selected.notes ? (
-                  <Typography variant="body2" sx={{ whiteSpace: 'pre-wrap', lineHeight: 1.7 }}>
-                    {selected.notes}
-                  </Typography>
-                ) : (
-                  <Typography variant="body2" color="text.disabled">
-                    {t('organizations.detail.noNotes')}
-                  </Typography>
-                )}
-              </Stack>
 
               {/* 인스턴스 tier 가 없는 조직에서 "이 라벨을 무엇이 달고 있나"가
                   상세 본문의 자리를 대신한다. 0 도 그대로 보여 준다 — 숨기면
@@ -398,17 +408,25 @@ export default function OrganizationsView() {
           )}
         />
         <Controller
-          name="contact"
+          name="location"
           control={form.control}
           render={({ field }) => (
-            <TextField {...field} label={t('organizations.form.contact')} />
+            <TextField
+              {...field}
+              label={t('organizations.form.location')}
+              helperText={t('organizations.form.locationHelper')}
+            />
           )}
         />
         <Controller
-          name="notes"
+          name="description"
           control={form.control}
           render={({ field }) => (
-            <TextField {...field} label={t('organizations.form.notes')} multiline minRows={2} />
+            <TextField
+              {...field}
+              label={t('organizations.form.description')}
+              helperText={t('organizations.form.descriptionHelper')}
+            />
           )}
         />
         <Controller

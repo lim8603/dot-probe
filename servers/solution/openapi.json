@@ -1354,28 +1354,30 @@
               "null"
             ]
           },
-          "contact": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
           "created_at": {
             "type": "string",
             "format": "date-time"
+          },
+          "description": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "One line for the reader of the card (0048 renamed from `notes`)."
           },
           "id": {
             "type": "string",
             "format": "uuid"
           },
-          "name": {
-            "type": "string"
-          },
-          "notes": {
+          "location": {
             "type": [
               "string",
               "null"
-            ]
+            ],
+            "description": "Free-text site / building (0048 renamed from `contact` — who to call\nlives on users)."
+          },
+          "name": {
+            "type": "string"
           },
           "state": {
             "type": "string",
@@ -3458,7 +3460,13 @@
               "null"
             ]
           },
-          "contact": {
+          "description": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "location": {
             "type": [
               "string",
               "null"
@@ -3466,12 +3474,6 @@
           },
           "name": {
             "type": "string"
-          },
-          "notes": {
-            "type": [
-              "string",
-              "null"
-            ]
           },
           "state": {
             "type": [

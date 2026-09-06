@@ -89,7 +89,7 @@
     "columns": {
       "name": "名称",
       "code": "代码",
-      "contact": "联系方式",
+      "location": "位置",
       "createdAt": "创建时间",
       "state": "状态"
     },
@@ -99,8 +99,10 @@
       "name": "名称",
       "code": "代码",
       "codeHelper": "可选 — 标识代码（例如 ACME-KR）",
-      "contact": "联系方式",
-      "notes": "备注",
+      "location": "位置",
+      "locationHelper": "厂区、楼栋等自由格式（可选）",
+      "description": "说明",
+      "descriptionHelper": "写给阅读此卡片的人的一句话（可选）",
       "state": "状态"
     },
     "validation": {
@@ -108,8 +110,7 @@
     },
     "detail": {
       "placeholderTitle": "请选择组织",
-      "placeholderDescription": "在左侧列表中选择组织，即可查看联系方式及归属该组织的数据。",
-      "noNotes": "未记录备注",
+      "placeholderDescription": "在左侧列表中选择组织，即可查看位置、说明及归属该组织的数据。",
       "inactiveNotice": "已停用 — 新数据无法指定该组织。已指定的数据保持不变。",
       "dataTitle": "该组织的数据",
       "dataHint": "点击卡片可按该组织筛选对应列表",

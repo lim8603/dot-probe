@@ -117,7 +117,7 @@ async fn organization_full_lifecycle_and_unique_code() {
         &app,
         "POST",
         "/api/v1/organizations",
-        Some(json!({ "name": format!("물류1센터 {code}"), "code": code, "contact": "김현수 010-0000-0000" })),
+        Some(json!({ "name": format!("물류1센터 {code}"), "code": code, "location": "경기 이천 · 3동" })),
     )
     .await;
     assert_eq!(status, StatusCode::CREATED, "body = {created}");
@@ -145,13 +145,15 @@ async fn organization_full_lifecycle_and_unique_code() {
         &app,
         "PUT",
         &format!("/api/v1/organizations/{id}"),
-        Some(json!({ "name": format!("물류1센터(개편) {code}"), "notes": "라벨 전용" })),
+        Some(json!({ "name": format!("물류1센터(개편) {code}"), "description": "라벨 전용" })),
     )
     .await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(updated["name"], format!("물류1센터(개편) {code}"));
     assert_eq!(updated["code"], Value::Null);
-    assert_eq!(updated["notes"], "라벨 전용");
+    assert_eq!(updated["description"], "라벨 전용");
+    // Full replace: the location was not resent, so it is cleared.
+    assert_eq!(updated["location"], Value::Null);
 
     // Delete.
     let (status, _) = send(&app, "DELETE", &format!("/api/v1/organizations/{id}"), None).await;
