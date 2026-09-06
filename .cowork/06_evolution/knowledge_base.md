@@ -190,6 +190,9 @@
 - **목록 필터를 안 거는 테스트는 DB 가 한 페이지(20행)를 넘는 날 터진다 (#191)** — `sw_instances` 테스트가 `?organization_id=` (계약은 `filter[organization_id]`) 로 불러 **무필터 첫 페이지**를 보고 있었고, 누적 테스트 행이 20을 넘자 대상 행이 2페이지로 밀려 실패했다. 통합 테스트는 세션마다 행을 남기므로 **필터 · 정렬 · 페이지 크기를 계약대로 명시**해야 오늘 통과가 내일 통과다.
 - **로케일 JSON 은 재직렬화하지 말 것 (#191)** — `json.dumps(indent=2)` 는 원본의 한 줄 객체(`"add": { ... }`)를 펼쳐 무관한 40여 줄이 diff 에 오른다. 키 추가는 **앵커 줄 뒤 텍스트 삽입**으로 하고 파싱 검증만 `json.loads` 로 한다(작은따옴표 prettier churn 과 같은 부류 · [[no-prettier-eslint-is-the-gate]]).
 - **같은 낱말의 내비 항목 둘(기준정보 「로봇」 · 시뮬레이션 「로봇」)은 `getByRole('link', { name })` 을 strict 위반으로 만든다** — 절(`.MuiList-root` + 헤더 필터)로 좁혀 고른다(#191 app-shell 스펙).
+- **통합 테스트의 admin 은 `admin` 이 아니다 (#191)** — 픽스처는 `common::admin_username()` = `t-<suite>-admin` 을 만든다. 발행자 이름 같은 사용자 유래 값을 단언할 때 리터럴 `"admin"` 을 적으면 2건이 바로 깨진다(map_versions).
+- **뷰를 읽기 표면으로 두면 `INSERT … RETURNING *` 은 다른 모양이다 (#191)** — `map_version_rows`(조인 컬럼 `created_by_name`) 를 `MapVersion` 의 SELECT 로 쓰는 순간, 테이블에 대한 `RETURNING *` 은 그 구조체로 디코딩되지 않는다. `RETURNING id` → 뷰 재조회로 일원화한다(robot_instance_rows #190 과 같은 관용구).
+- **통합 테스트가 한 번 빨갛고 재현 안 되면 본문을 단언 메시지에 넣어 둔다 (#191)** — crud 조직 중복 코드 테스트가 201 로 1회(+단독 1회) 실패했다가 통과했다. `let (status, _)` 로 본문을 버리면 다음 재발 때도 아무것도 모른다 — `assert_eq!(status, …, "body = {dup}")`.
 
 ## 외부 참고 자료
 

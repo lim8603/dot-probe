@@ -10,9 +10,9 @@
 |------|------|
 | 이름 | lim8603 |
 | 역할 (Role ID) | Master (프로젝트 오너) |
-| 활성 Milestone | **MS-005/007/008 병행 — #190(2026-09-06): design-context 정리 + 검수 10건 판정 + 결정 4(「보관」 · 셀/포트 enable · 버전 설명 제거 · 접두어 전역 설정) + TASK-176 로봇 슬라이스 Done(0050 · `CellArrayField` · `SettingsView`).** 〔직전〕 #189 디자인 A·B·C + 후속 2판 반입 + ADR-067 + 역할 부여 규칙 + 사용자 · 조직 · 운반물 슬라이스 · 〔#188〕 디자인 2차 요청 A·B·C 발신 + ADR-064/065/066 + TASK-175 S0 · TASK-176 서버 계약
-| 마지막 갱신일 | 2026-09-06 (#190 — design-context 정리 · 검수 판정 · 결정 4 · 로봇 슬라이스. 상세 = [세션로그 #190](session_logs/session_2026-09-06_002.md)) 〔직전〕 #189 디자인 3판 반입 · ADR-067 · 역할 부여 규칙 · 사용자/조직/운반물 화면 · 〔#188〕 디자인 2차 요청 3분할 · ADR-064/065/066 · TASK-175 S0 + TASK-176 서버 계약
-| 참조 세션 로그 | session_2026-09-06_002.md (#190) · session_2026-09-06_001.md (#189) · session_2026-09-05_003.md (#188)
+| 활성 Milestone | **MS-005/007/008 병행 — #191(2026-09-06~07): 디자인 회신 16파일 반입(회신 대기 0) + TASK-176 설비 슬라이스(0051 · 포트 배열 · 일괄 추가) + 배경 슬라이스(0052 · 버전 설명 제거 · 「+ 추가」 임포트 흡수 · 되돌리기) Done + 시안 정합 동승(`SettingsView` · 내비 「시스템」).** 〔직전〕 #190 design-context 정리 + 검수 10건 판정 + 결정 4 + 로봇 슬라이스 · 〔직전〕 #189 디자인 A·B·C + 후속 2판 반입 + ADR-067 + 역할 부여 규칙 + 사용자 · 조직 · 운반물 슬라이스 · 〔#188〕 디자인 2차 요청 A·B·C 발신 + ADR-064/065/066 + TASK-175 S0 · TASK-176 서버 계약
+| 마지막 갱신일 | 2026-09-07 (#191 — 디자인 회신 반입 · 설비 · 배경 슬라이스. 상세 = [세션로그 #191](session_logs/session_2026-09-06_003.md)) 〔직전〕 2026-09-06 (#190 — design-context 정리 · 검수 판정 · 결정 4 · 로봇 슬라이스. 상세 = [세션로그 #190](session_logs/session_2026-09-06_002.md)) 〔직전〕 #189 디자인 3판 반입 · ADR-067 · 역할 부여 규칙 · 사용자/조직/운반물 화면 · 〔#188〕 디자인 2차 요청 3분할 · ADR-064/065/066 · TASK-175 S0 + TASK-176 서버 계약
+| 참조 세션 로그 | session_2026-09-06_003.md (#191) · session_2026-09-06_002.md (#190) · session_2026-09-06_001.md (#189)
 
 ---
 
@@ -57,6 +57,7 @@
 
 | 세션 | 날짜 | 세션 Intent | 대상 | 결과 |
 |------|------|------------|------|------|
+| **#191** | 2026-09-06~07 | **브리핑 → 「디자인 회신부터 받자」 → 16파일 반입 + 되물음 2 답 → 「TASK-176 설비 슬라이스 이어가자」 → 0051 치수 · 포트 배열 · 제조사 필수 · 일괄 추가 + 시안 정합 동승(스테퍼 · `/settings` 링크 · `SettingsView` · 내비 「시스템」) → 「배경슬라이스 시작」 → 0052 버전 설명 제거 · `restored_from` · 발행자 뷰 · 「+ 추가」 임포트 흡수 · 빈 배경 · 버전 표 · 되돌리기 확인만 → 마감** | design/ 16 · equipment_types · map_versions · Equipments/Backgrounds 화면 · SettingsView · nav · 로케일 3종 · e2e 5 스펙 | 커밋 7 `[skip ci]` · 마감 푸시 · 게이트 전부 그린(solution 30/30 · vitest 259 · e2e equipments/robots/settings/payloads 7 · app-shell 8 · backgrounds 3 · master-layout/solutions 8) · 디자인 회신 대기 0 |
 | **#190** | 2026-09-06 | **브리핑 → design-context 정리(Master 「1 정리부터」) → 검수 10건 표 → Master 판정 10 → 반영(ADR-066 Amendment 1 · B57 · TASK-176 ⑨) → 「보관」 · 동기화 요청 · A 「버전 설명 제거」(ADR-064/065 Amendment 1) · B 6건 승인 → TASK-176 로봇 슬라이스 → 마감** | design-context(+archive) · ADR-064/065/066 · TASK-174/175/176/177/178 · probe-world · solution 0050 · settings · robot 화면 · SettingsView | 커밋 8(전부 `[skip ci]` · 미푸시 → 마감 푸시) · 게이트 전부 그린 · e2e robots 1 · settings 1 · 회귀 17 · 검수 원장 잔여 0 |
 | **#189** | 2026-09-06 | **브리핑 → 디자인 A 재발급 반입 → 역할 부여 규칙(Master 결정) 구현 → TASK-176 사용자 슬라이스 → B · C 반입(TASK-177/178 신설) → ADR-067(월드팩 = 승격 산출물) + 디자인 요청 3 → 조직 · 운반물 슬라이스 → 회신 2판 반입 → 마감** | 디자인 창구 · TASK-176 · ADR-067 | 커밋 17(전부 `[skip ci]`) · 게이트 전부 그린 · e2e users 9 / organizations 5 / payloads 4 |
 | **#188** | 2026-09-05 | **브리핑 → Master 2차 시안 개선 요청(11장) → 실사 → 3분할(A·B·C) + 결정 3건 「이견없음」 → 요청 발신 + ADR-065/066 → ADR-064 승인(롤백 = 재발행 · 폴더 해시 공유) → TASK-175 S0 + TASK-176 서버 계약 구현(0046·0047 · 게이트 전부 그린) → 디자인 A 회신 반입 + 구현 답 6 → 마감** | design-context · ADR-064/065/066 · TASK-175/176 · probe-world CellArray · solution cad/map_versions/기준정보 엔티티 · openapi/generated.ts | 커밋 8 `[skip ci]` · 다음 = TASK-176 화면 |
