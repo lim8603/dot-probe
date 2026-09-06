@@ -372,12 +372,21 @@
                   <div style="{{ cellLevelLabel }}">{{ lv.label }}</div>
                   <div style="{{ lv._gridStyle }}">
                     <sc-for list="{{ lv.cells }}" as="cl" hint-placeholder-count="6">
-                      <span style="{{ cellChip }}">{{ cl }}</span>
+                      <span style="{{ cl._style }}" onClick="{{ cl._onClick }}" title="{{ cl.tip }}">{{ cl.key }}</span>
                     </sc-for>
                   </div>
                 </div>
               </sc-for>
             </div>
+            <sc-if value="{{ hasCellSel }}" hint-placeholder-val="{{ false }}">
+              <div style="{{ aliasRow }}">
+                <span style="{{ aliasKey }}">{{ cellSelKey }}</span>
+                <input style="{{ aliasInput }}" value="{{ cellAlias }}" onChange="{{ onCellAlias }}" placeholder="별칭 — 예: 좌상단 상단"></input>
+              </div>
+            </sc-if>
+            <sc-if value="{{ noCellSel }}" hint-placeholder-val="{{ true }}">
+              <span style="{{ aliasHint }}">칸을 누르면 별칭을 적을 수 있습니다 — 저장·검색 키는 그대로입니다</span>
+            </sc-if>
           </div>
         </div>
         <div style="{{ fieldCol }}">
@@ -665,11 +674,23 @@ class Component extends DCLogic {
     const cellRows = Math.max(1, Math.min(8, parseInt(s.cellRows || "1", 10) || 1));
     const cellCols = Math.max(1, Math.min(8, parseInt(s.cellCols || "1", 10) || 1));
     const cellLevels = Math.max(1, Math.min(4, parseInt(s.cellLevels || "1", 10) || 1));
+    // 별칭(label · #189 답 2) — 표시 보조다. 격자는 키를 그대로 보이고 별칭은 툴팁에 든다
+    const cellLabels = s.cellLabels || {};
+    const cellSel = s.cellSel || "";
     const cellGrid = Array.from({ length: cellLevels }).map((_, lv) => ({
       label: (lv + 1) + "단",
       // 키 규칙은 서버 기본값을 그대로 보인다 — 단이 2 이상이면 -L{n} 접미(probe-world CellArray::default_id · #188)
-      cells: Array.from({ length: cellRows * cellCols }).map((__, i) =>
-        String.fromCharCode(65 + Math.floor(i / cellCols)) + ((i % cellCols) + 1) + (cellLevels > 1 ? "-L" + (lv + 1) : "")),
+      cells: Array.from({ length: cellRows * cellCols }).map((__, i) => {
+        const key = String.fromCharCode(65 + Math.floor(i / cellCols)) + ((i % cellCols) + 1) + (cellLevels > 1 ? "-L" + (lv + 1) : "");
+        const alias = cellLabels[key] || "";
+        const on = cellSel === key;
+        return {
+          key: key,
+          tip: alias ? key + " · " + alias : key,
+          _style: "display:flex; align-items:center; justify-content:center; height:24px; min-width:30px; padding:0 6px; border-radius:3px; cursor:pointer; font-size:11px; font-weight:700; background:" + (on ? t.primary : (alias ? (dark ? "rgba(66,165,245,.12)" : "rgba(21,101,192,.07)") : t.paper)) + "; color:" + (on ? "#fff" : t.text) + "; border:1px solid " + (on || alias ? t.primary : t.border) + ";",
+          _onClick: () => this.setState({ cellSel: on ? "" : key }),
+        };
+      }),
       _gridStyle: "display:grid; grid-template-columns:repeat(" + cellCols + ", minmax(26px, 1fr)); gap:3px;",
     }));
 
@@ -870,6 +891,15 @@ class Component extends DCLogic {
       cellLevelsVal: s.cellLevels, onCellLevels: (e) => this.setState({ cellLevels: e.target.value.replace(/[^0-9]/g, "") }),
       cellCountLabel: (cellRows * cellCols * cellLevels) + "칸 · " + cellRows + "×" + cellCols + " · " + cellLevels + "단",
       cellGrid: cellGrid,
+      hasCellSel: !!cellSel,
+      noCellSel: !cellSel,
+      cellSelKey: cellSel,
+      cellAlias: cellLabels[cellSel] || "",
+      onCellAlias: (e) => { const v = e.target.value; this.setState(p => ({ cellLabels: Object.assign({}, p.cellLabels, { [cellSel]: v }) })); },
+      aliasRow: "display:flex; align-items:center; gap:8px; min-width:0;",
+      aliasKey: "flex:none; font-size:11px; font-weight:700; padding:3px 8px; border-radius:4px; background:" + t.chipBg + "; color:" + t.chipText + "; font-variant-numeric:tabular-nums;",
+      aliasInput: "flex:1; min-width:0; box-sizing:border-box; height:28px; padding:0 9px; border-radius:4px; border:1px solid " + t.border + "; background:" + t.paper + "; color:" + t.text + "; font:inherit; font-size:12px;",
+      aliasHint: "font-size:11px; font-weight:600; color:" + t.textFaint + ";",
       cellLevelRow: "display:flex; align-items:flex-start; gap:12px; flex-wrap:wrap;",
       cellLevelBox: "display:flex; flex-direction:column; gap:4px;",
       cellLevelLabel: "font-size:11px; font-weight:700; color:" + t.textFaint + ";",

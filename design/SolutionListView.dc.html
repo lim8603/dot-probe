@@ -12,76 +12,92 @@
 <x-dc>
 
 <div style="{{ cWrap }}">
-  <div style="{{ hdr }}">
-    <div style="display:flex; align-items:center; gap:8px;">
-      <span style="{{ hdrTitle }}">솔루션</span>
-      <span style="{{ countBadge }}">{{ total }}</span>
+  <div style="{{ pageHdr }}">
+    <div style="{{ hdrLeft }}">
+      <span style="{{ crumb }}">솔루션 / 관리</span>
     </div>
-    <button style="{{ addBtn }}" onClick="{{ openAdd }}"><span style="font-size:15px; line-height:1;">+</span> 솔루션 추가</button>
   </div>
 
-  <div style="{{ toolbarRow }}">
-    <div style="{{ chipGroup }}">
-      <sc-for list="{{ lifeFilters }}" as="lf" hint-placeholder-count="4">
-        <div style="{{ lf._style }}" onClick="{{ lf._onClick }}">{{ lf.label }}</div>
-      </sc-for>
-    </div>
-    <div style="display:flex; align-items:center; gap:8px; flex:none;">
-      <span style="{{ filterLabel }}">조직</span>
-      <div style="{{ filterCtrlWrap }}">
-        <span style="{{ filterSearchIcon }}">{{ searchIconEl }}</span>
-        <select style="{{ filterSelect }}" onChange="{{ onOrgFilter }}">
-          <sc-for list="{{ orgOptions }}" as="op" hint-placeholder-count="8">
-            <option value="{{ op.value }}" selected="{{ op.sel }}">{{ op.label }}</option>
+  <div style="{{ bodyRow }}">
+    <div style="{{ colList }}">
+      <div style="{{ colHead }}">
+        <div style="{{ colHeadLeft }}">
+          <span style="{{ hdrTitle }}">솔루션 목록</span>
+          <span style="{{ countBadge }}">{{ total }}</span>
+        </div>
+        <button style="{{ addBtn }}" onClick="{{ openAdd }}"><span style="font-size:15px; line-height:1;">+</span> 추가</button>
+      </div>
+
+      <div style="{{ filterBar }}">
+        <div style="{{ chipGroup }}">
+          <sc-for list="{{ lifeFilters }}" as="lf" hint-placeholder-count="4">
+            <div style="{{ lf._style }}" onClick="{{ lf._onClick }}">{{ lf.label }}</div>
           </sc-for>
-        </select>
-        <span style="{{ filterChevron }}">{{ chevronIconEl }}</span>
+        </div>
+        <div style="{{ filterRow2 }}">
+          <div style="{{ filterCtrlWrap }}">
+            <span style="{{ filterSearchIcon }}">{{ searchIconEl }}</span>
+            <select style="{{ filterSelect }}" onChange="{{ onOrgFilter }}">
+              <sc-for list="{{ orgOptions }}" as="op" hint-placeholder-count="8">
+                <option value="{{ op.value }}" selected="{{ op.sel }}">{{ op.label }}</option>
+              </sc-for>
+            </select>
+            <span style="{{ filterChevron }}">{{ chevronIconEl }}</span>
+          </div>
+          <input style="{{ searchInput }}" placeholder="솔루션 이름" value="{{ search }}" onChange="{{ onSearchChange }}"></input>
+        </div>
       </div>
-      <input style="{{ searchInput }}" placeholder="솔루션 검색…" value="{{ search }}" onChange="{{ onSearchChange }}"></input>
+
+      <div style="{{ listHeadRow }}">
+        <div style="{{ headCellSort }}" onClick="{{ sortByName }}">솔루션 <span style="{{ arrowName }}">{{ arrowNameChar }}</span></div>
+        <div style="{{ headCellRight }}">액션</div>
+      </div>
+
+      <div style="{{ rowsBox }}">
+        <sc-for list="{{ rows }}" as="r" hint-placeholder-count="6">
+          <div style="{{ r._row }}" onClick="{{ r._onSelect }}">
+            <div style="{{ rowLeft }}">
+              <div style="{{ rowNameRow }}">
+                <span style="{{ r._nameStyle }}">{{ r.name }}</span>
+                <span style="{{ r._lifeStyle }}"><span style="{{ r._lifeDot }}"></span>{{ r.lifeLabel }}</span>
+                <sc-if value="{{ r.outdated }}" hint-placeholder-val="{{ false }}">
+                  <span style="{{ chipWarn }}">업데이트 가능</span>
+                </sc-if>
+              </div>
+              <span style="{{ r._metaStyle }}">{{ r.meta }}</span>
+            </div>
+            <button style="{{ textBtn }}" onClick="{{ r._onCopy }}">복제</button>
+          </div>
+        </sc-for>
+        <sc-if value="{{ listEmpty }}" hint-placeholder-val="{{ false }}">
+          <div style="{{ emptyBox }}">조건에 맞는 솔루션이 없습니다</div>
+        </sc-if>
+      </div>
+
+      <div style="{{ pager }}">
+        <span style="{{ pagerLabel }}">페이지당 6</span>
+        <div style="display:flex; align-items:center; gap:10px;">
+          <span style="{{ pagerLabel }}">{{ range }}</span>
+          <button style="{{ pagerBtnPrev }}" onClick="{{ prevPage }}">‹</button>
+          <button style="{{ pagerBtnNext }}" onClick="{{ nextPage }}">›</button>
+        </div>
+      </div>
     </div>
-  </div>
 
-  <div style="{{ gridHead }}">
-    <div style="{{ headCellSort }}" onClick="{{ sortByName }}">솔루션명 <span style="{{ arrowName }}">{{ arrowNameChar }}</span></div>
-    <div style="{{ headCell }}">조직</div>
-    <div style="{{ headCell }}">라이프사이클</div>
-    <div style="{{ headCell }}">핀한 배경</div>
-    <div style="{{ headCellRight }}">로봇 배정</div>
-    <div style="{{ headCell }}">최근 게이트 결과</div>
-    <div style="{{ headCellRight }}">액션</div>
-  </div>
-
-  <div style="{{ rowsBox }}">
-    <sc-for list="{{ rows }}" as="r" hint-placeholder-count="6">
-      <div style="{{ rowStyle }}">
-        <div style="{{ nameCell }}" onClick="{{ r._onOpen }}" title="상세 열기">{{ r.name }}</div>
-        <div style="{{ r._orgStyle }}">{{ r.org }}</div>
-        <div><span style="{{ r._lifeStyle }}"><span style="{{ r._lifeDot }}"></span>{{ r.lifeLabel }}</span></div>
-        <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
-          <span style="{{ mapRefCell }}">{{ r.mapRef }}</span>
-          <sc-if value="{{ r.outdated }}" hint-placeholder-val="{{ false }}"><span style="{{ chipWarn }}">업데이트 가능</span></sc-if>
-        </div>
-        <div style="{{ numCell }}">{{ r.robotLabel }}</div>
-        <div><span style="{{ r._gateStyle }}">{{ r.gateLabel }}</span></div>
-        <div style="display:flex; gap:6px; justify-content:flex-end;">
-          <button style="{{ textBtn }}" onClick="{{ r._onCopy }}">복제</button>
-        </div>
-      </div>
-    </sc-for>
+    <div style="{{ colDetail }}">
+      <sc-if value="{{ hasSel }}" hint-placeholder-val="{{ true }}">
+        <dc-import name="SolutionDetailFrame" style="width:100%; height:100%;" embedded="true" lifecycle="{{ selLife }}" solution-name="{{ selName }}" org="{{ selOrg }}" map-pin="{{ selMapVer }}" dark="{{ darkVal }}" hint-size="100%,100%"></dc-import>
+      </sc-if>
+      <sc-if value="{{ noSel }}" hint-placeholder-val="{{ false }}">
+        <div style="{{ phWrap }}"><span style="{{ phText }}">왼쪽 목록에서 솔루션을 선택하세요</span></div>
+      </sc-if>
+    </div>
   </div>
 
   <sc-if value="{{ showNotice }}" hint-placeholder-val="{{ false }}">
     <div style="{{ noticeBar }}">{{ notice }}</div>
   </sc-if>
 
-  <div style="{{ pager }}">
-    <span style="{{ pagerLabel }}">페이지당 6</span>
-    <div style="display:flex; align-items:center; gap:10px;">
-      <span style="{{ pagerLabel }}">{{ range }}</span>
-      <button style="{{ pagerBtnPrev }}" onClick="{{ prevPage }}">‹</button>
-      <button style="{{ pagerBtnNext }}" onClick="{{ nextPage }}">›</button>
-    </div>
-  </div>
   <sc-if value="{{ addOpen }}" hint-placeholder-val="{{ false }}">
     <div style="{{ dlgScrim }}" onClick="{{ closeAdd }}">
       <div style="{{ dlgCard }}" onClick="{{ stopClick }}">
@@ -249,21 +265,24 @@ class Component extends DCLogic {
     const hasPrev = s.page > 0;
     const hasNext = end < filtered.length;
 
-    const rowStyle = "display:grid; grid-template-columns:1.6fr 0.9fr 0.9fr 1.5fr 0.7fr 0.8fr 0.7fr; align-items:center; gap:8px; padding:11px 20px; border-bottom:1px solid " + t.borderSoft + ";";
-    const gateStyle = (kind) => "font-size:12.5px; font-weight:700; color:" + this.gateChip(kind, t, dark).color + ";";
+    // 1페이지 — 고른 솔루션이 오른쪽 상세 카드로 선다(브레드크럼 마지막 칸이 없다)
+    const selId = s.selId !== undefined && s.selId !== null ? s.selId : (filtered[0] ? filtered[0].name : null);
+    const sel = this.SOLUTIONS.filter(x => x.name === selId)[0] || filtered[0] || null;
 
     const rows = pageItems.map(sol => {
       const lc = this.lifeChip(sol.life, t, dark);
+      const on = sel && sol.name === sel.name;
       return {
-        name: sol.name, org: sol.org || "미지정", mapRef: sol.mapRef, outdated: sol.outdated, robotCount: sol.robotCount, robotLabel: sol.robotCount + "대",
-        _orgStyle: "font-size:13px; color:" + (sol.org ? t.textMute : t.textFaint) + "; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;",
-        gateLabel: this.gateChip(sol.gate, t, dark).label,
-        _gateStyle: gateStyle(sol.gate),
-        _lifeStyle: "display:inline-flex; align-items:center; gap:6px; height:22px; padding:0 10px; border-radius:11px; font-size:12px; font-weight:600; background:" + lc.bg + "; color:" + lc.color + ";",
-        _lifeDot: "width:6px; height:6px; border-radius:50%; background:" + lc.dot + ";",
+        name: sol.name, outdated: sol.outdated,
+        meta: (sol.org || "미지정") + " · 배경 " + sol.mapRef + " · 로봇 " + sol.robotCount + "대",
         lifeLabel: lc.label,
-        _onCopy: () => this.setState({ notice: "\"" + sol.name + "\"의 복제본이 생성되었습니다 · 배경 핀 유지, 오버레이·규칙·트래픽 복사." }),
-        _onOpen: () => { if (this.props.onOpenDetail) this.props.onOpenDetail(sol.name, sol.life); else this.setState({ notice: "\"" + sol.name + "\" 상세 화면으로 이동합니다." }); },
+        _row: "display:flex; align-items:center; gap:10px; padding:11px 16px; cursor:pointer; border-bottom:1px solid " + t.borderSoft + "; background:" + (on ? (dark ? "rgba(66,165,245,.14)" : "rgba(21,101,192,.08)") : "transparent") + "; border-left:3px solid " + (on ? t.primary : "transparent") + ";",
+        _nameStyle: "font-size:13.5px; font-weight:700; color:" + (on ? t.primary : t.text) + "; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;",
+        _metaStyle: "font-size:11.5px; font-weight:600; color:" + t.textFaint + "; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;",
+        _lifeStyle: "flex:none; display:inline-flex; align-items:center; gap:5px; height:20px; padding:0 9px; border-radius:10px; font-size:11px; font-weight:700; background:" + lc.bg + "; color:" + lc.color + ";",
+        _lifeDot: "width:6px; height:6px; border-radius:50%; background:" + lc.dot + ";",
+        _onSelect: () => this.setState({ selId: sol.name, notice: "" }),
+        _onCopy: (e) => { if (e) e.stopPropagation(); this.setState({ notice: "\"" + sol.name + "\"의 복제본이 생성되었습니다 · 배경 핀 유지, 오버레이·규칙·트래픽 복사." }); },
       };
     });
 
@@ -275,19 +294,43 @@ class Component extends DCLogic {
     const headCell = "font-size:11.5px; font-weight:600; color:" + t.textFaint + "; text-transform:uppercase; letter-spacing:.03em;";
 
     return {
-      cWrap: "position:relative; display:flex; flex-direction:column; height:100%; min-height:600px; background:" + t.paper + "; border:1px solid " + t.border + "; border-radius:10px; overflow:hidden; font-family:Pretendard, Roboto, 'Helvetica Neue', Arial, sans-serif; color:" + t.text + ";",
+      cWrap: "position:relative; display:flex; flex-direction:column; height:100%; min-height:640px; background:" + t.paper + "; border:1px solid " + t.border + "; border-radius:10px; overflow:hidden; font-family:Pretendard, Roboto, 'Helvetica Neue', Arial, sans-serif; color:" + t.text + ";",
+      pageHdr: "flex:none; display:flex; align-items:center; justify-content:space-between; gap:16px; padding:14px 20px; border-bottom:1px solid " + t.border + ";",
+      hdrLeft: "display:flex; align-items:center; gap:10px; min-width:0;",
+      crumb: "font-size:16px; font-weight:700; color:" + t.text + ";",
+      bodyRow: "flex:1; min-height:0; display:flex; gap:16px; padding:16px 20px 20px;",
+      colList: "flex:none; width:452px; display:flex; flex-direction:column; border:1px solid " + t.border + "; border-radius:8px; overflow:hidden;",
+      colDetail: "flex:1; min-width:0; display:flex; flex-direction:column; min-height:0; border:1px solid " + t.border + "; border-radius:8px; overflow:hidden;",
+      colHead: "display:flex; align-items:center; justify-content:space-between; gap:8px; padding:10px 16px; min-height:53px; box-sizing:border-box; border-bottom:1px solid " + t.border + ";",
+      colHeadLeft: "display:flex; align-items:center; gap:8px; min-width:0;",
+      filterBar: "display:flex; flex-direction:column; gap:8px; padding:10px 16px 12px; border-bottom:1px solid " + t.borderSoft + ";",
+      filterRow2: "display:flex; align-items:center; gap:8px; min-width:0;",
+      listHeadRow: "display:flex; align-items:center; justify-content:space-between; gap:8px; padding:8px 16px; background:" + t.headBg + "; border-bottom:1px solid " + t.border + ";",
+      rowLeft: "flex:1; min-width:0; display:flex; flex-direction:column; gap:3px;",
+      rowNameRow: "display:flex; align-items:center; gap:7px; min-width:0;",
+      listEmpty: pageItems.length === 0,
+      emptyBox: "padding:24px; text-align:center; font-size:12.5px; font-weight:600; color:" + t.textFaint + ";",
+      hasSel: !!sel, noSel: !sel,
+      selName: sel ? sel.name : "",
+      selLife: sel ? sel.life : "draft",
+      selOrg: sel ? (sel.org || "미지정") : "",
+      selMapVer: sel ? String(sel.mapRef).split(" ").pop() : "v1",
+      darkVal: dark,
+      phWrap: "flex:1; display:flex; align-items:center; justify-content:center; padding:40px;",
+      phText: "font-size:13px; font-weight:600; color:" + t.textFaint + ";",
       hdr: "display:flex; align-items:center; justify-content:space-between; padding:16px 20px; border-bottom:1px solid " + t.border + ";",
       hdrTitle: "font-size:16px; font-weight:600; color:" + t.text + ";",
       countBadge: "display:inline-flex; align-items:center; height:19px; padding:0 7px; border-radius:10px; font-size:11.5px; font-weight:600; background:" + (dark ? "rgba(66,165,245,.16)" : "rgba(21,101,192,.10)") + "; color:" + t.primary + ";",
       total: filtered.length,
-      addBtn: "display:inline-flex; align-items:center; gap:5px; white-space:nowrap; background:" + t.primary + "; color:#fff; border:none; border-radius:4px; padding:8px 16px; font:inherit; font-size:13.5px; font-weight:600; cursor:pointer;",
+      addBtn: "flex:none; display:inline-flex; align-items:center; gap:5px; white-space:nowrap; background:" + t.primary + "; color:#fff; border:none; border-radius:5px; padding:7px 14px; font:inherit; font-size:13px; font-weight:700; cursor:pointer;",
 
       toolbarRow: "display:flex; align-items:center; justify-content:space-between; gap:12px; padding:14px 20px; border-bottom:1px solid " + t.border + ";",
-      chipGroup: "display:flex; gap:8px;",
+      chipGroup: "display:flex; gap:6px; flex-wrap:wrap;",
       lifeFilters: lifeFilters,
+      chipGroupWrap: "",
       filterLabel: "font-size:11.5px; font-weight:600; color:" + t.textFaint + "; text-transform:uppercase; letter-spacing:.03em; flex:none;",
-      filterCtrlWrap: "position:relative; width:190px; flex:none;",
-      filterSelect: "width:100%; box-sizing:border-box; height:34px; padding:0 28px; border-radius:6px; border:1px solid " + t.border + "; background:" + t.pageBg + "; color:" + t.text + "; font:inherit; font-size:13px; appearance:none; -webkit-appearance:none; cursor:pointer; outline:none;",
+      filterCtrlWrap: "position:relative; flex:1; min-width:0;",
+      filterSelect: "width:100%; box-sizing:border-box; height:30px; padding:0 28px; border-radius:6px; border:1px solid " + t.border + "; background:" + t.pageBg + "; color:" + t.text + "; font:inherit; font-size:13px; appearance:none; -webkit-appearance:none; cursor:pointer; outline:none;",
       filterSearchIcon: "position:absolute; left:10px; top:50%; transform:translateY(-50%); pointer-events:none; color:" + t.textFaint + "; display:flex;",
       filterChevron: "position:absolute; right:9px; top:50%; transform:translateY(-50%); pointer-events:none; color:" + t.textMute + "; display:flex;",
       searchIconEl: this.icon("search", 13),
@@ -295,11 +338,10 @@ class Component extends DCLogic {
       orgOptions: [{ value: "all", label: "전체 조직", sel: s.orgFilter === "all" }].concat(this.activeOrgs().map(o => ({ value: o, label: o, sel: s.orgFilter === o }))),
       onOrgFilter: (e) => this.setState({ orgFilter: e.target.value, page: 0 }),
 
-      searchInput: "height:34px; width:200px; padding:0 12px; border-radius:6px; border:1px solid " + t.border + "; background:" + t.pageBg + "; color:" + t.text + "; font:inherit; font-size:13px; outline:none;",
+      searchInput: "flex:1; min-width:0; box-sizing:border-box; height:30px; padding:0 10px; border-radius:6px; border:1px solid " + t.border + "; background:" + t.pageBg + "; color:" + t.text + "; font:inherit; font-size:13px; outline:none;",
       search: s.search,
       onSearchChange: (e) => this.setState({ search: e.target.value, page: 0 }),
 
-      gridHead: "display:grid; grid-template-columns:1.6fr 0.9fr 0.9fr 1.5fr 0.7fr 0.8fr 0.7fr; gap:8px; padding:10px 20px; background:" + t.headBg + "; border-bottom:1px solid " + t.border + ";",
       headCell: headCell,
       headCellRight: headCell + " text-align:right;",
       headCellSort: headCell + " cursor:pointer; user-select:none; display:flex; align-items:center; gap:4px;",
@@ -309,13 +351,8 @@ class Component extends DCLogic {
 
       rowsBox: "flex:1; overflow:auto;",
       rows: rows,
-      rowStyle: rowStyle,
-      nameCell: "font-size:13.5px; font-weight:600; color:" + t.primary + "; cursor:pointer; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;",
-      orgCell: "font-size:13px; color:" + t.textMute + ";",
-      mapRefCell: "font-size:13px; color:" + t.textMute + ";",
       chipWarn: "display:inline-flex; align-items:center; height:19px; padding:0 7px; border-radius:9px; font-size:10.5px; font-weight:700; background:#F57C00; color:#fff;",
-      numCell: "font-size:13.5px; font-weight:600; text-align:right; color:" + t.text + "; font-variant-numeric:tabular-nums;",
-      textBtn: "border:1px solid " + t.border + "; background:" + t.paper + "; color:" + t.textMute + "; border-radius:4px; padding:5px 12px; font:inherit; font-size:12.5px; font-weight:600; cursor:pointer; white-space:nowrap;",
+      textBtn: "flex:none; border:1px solid " + t.border + "; background:" + t.paper + "; color:" + t.textMute + "; border-radius:4px; padding:5px 12px; font:inherit; font-size:12.5px; font-weight:600; cursor:pointer; white-space:nowrap;",
 
       showNotice: !!s.notice, notice: s.notice,
       noticeBar: "padding:10px 20px; font-size:12.5px; font-weight:500; background:" + (dark ? "rgba(66,165,245,.12)" : "rgba(21,101,192,.07)") + "; color:" + t.primary + "; border-top:1px solid " + t.border + ";",
@@ -387,9 +424,8 @@ class Component extends DCLogic {
       onCreate: () => {
         if (addBlocked) return;
         const nm = (s.addName || "새 솔루션").trim();
-        this.setState({ addOpen: false, addName: "", notice: "" });
-        if (this.props.onOpenDetail) this.props.onOpenDetail(nm, "draft");
-        else this.setState({ notice: "\"" + nm + "\" 초안이 만들어져 상세로 이동합니다." });
+        this.SOLUTIONS.unshift({ name: nm, org: s.addOrg, life: "draft", mapRef: (s.addMap || "") + " " + (s.addMapVer || "v1"), outdated: false, robotCount: 0, gate: "none" });
+        this.setState({ addOpen: false, addName: "", notice: "", selId: nm, lifeFilter: "all", page: 0 });
       },
     };
   }

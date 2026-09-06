@@ -94,9 +94,12 @@
           <div style="{{ detSub }}">{{ selAccount }}</div>
         </div>
         <div style="{{ detActions }}">
-          <button style="{{ outlineBtn }}" onClick="{{ onChangePw }}">비밀번호 변경</button>
-          <button style="{{ selLockStyle }}" onClick="{{ onToggleLock }}"><span style="{{ lockIconWrap }}">{{ selLockIconEl }}</span>{{ selLockLabel }}</button>
-          <button style="{{ addBtnOutline }}">편집</button>
+          <sc-if value="{{ outOfReach }}" hint-placeholder-val="{{ false }}">
+            <span style="{{ reachNote }}">{{ reachText }}</span>
+          </sc-if>
+          <button style="{{ outlineBtn }}" onClick="{{ onChangePw }}" disabled="{{ outOfReach }}">비밀번호 변경</button>
+          <button style="{{ selLockStyle }}" onClick="{{ onToggleLock }}" disabled="{{ outOfReach }}"><span style="{{ lockIconWrap }}">{{ selLockIconEl }}</span>{{ selLockLabel }}</button>
+          <button style="{{ addBtnOutline }}" disabled="{{ outOfReach }}">편집</button>
         </div>
       </div>
 
@@ -175,9 +178,12 @@
             <div style="{{ fieldLabel }}">역할</div>
             <div style="{{ segRow }}">
               <sc-for list="{{ roleOptions }}" as="r" hint-placeholder-count="4">
-                <div style="{{ r._style }}" onClick="{{ r._onClick }}">{{ r.label }}</div>
+                <div style="{{ r._style }}" onClick="{{ r._onClick }}" title="{{ r.tip }}">{{ r.label }}<sc-if value="{{ r.locked }}" hint-placeholder-val="{{ false }}"><span style="{{ r._lockStyle }}">잠김</span></sc-if></div>
               </sc-for>
             </div>
+            <sc-if value="{{ hasLockedRole }}" hint-placeholder-val="{{ false }}">
+              <div style="{{ roleLockNote }}">{{ roleLockText }}</div>
+            </sc-if>
           </div>
           <div style="{{ fieldWrap }}">
             <div style="{{ fieldLabel }}">조직</div>
@@ -245,7 +251,7 @@
 
 </div>
 </x-dc>
-<script type="text/x-dc" data-dc-script data-props="{&quot;$preview&quot;:{&quot;width&quot;:1240,&quot;height&quot;:720},&quot;preselect&quot;:{&quot;editor&quot;:&quot;boolean&quot;,&quot;default&quot;:true,&quot;tsType&quot;:&quot;boolean&quot;,&quot;section&quot;:&quot;상태&quot;},&quot;guide&quot;:{&quot;editor&quot;:&quot;boolean&quot;,&quot;default&quot;:false,&quot;tsType&quot;:&quot;boolean&quot;,&quot;section&quot;:&quot;상태&quot;},&quot;dialog&quot;:{&quot;editor&quot;:&quot;enum&quot;,&quot;default&quot;:&quot;none&quot;,&quot;options&quot;:[&quot;none&quot;,&quot;addUser&quot;,&quot;password&quot;],&quot;tsType&quot;:&quot;string&quot;,&quot;section&quot;:&quot;상태&quot;},&quot;dark&quot;:{&quot;editor&quot;:&quot;boolean&quot;,&quot;default&quot;:false,&quot;tsType&quot;:&quot;boolean&quot;,&quot;section&quot;:&quot;테마&quot;}}">
+<script type="text/x-dc" data-dc-script data-props="{&quot;$preview&quot;:{&quot;width&quot;:1240,&quot;height&quot;:720},&quot;preselect&quot;:{&quot;editor&quot;:&quot;boolean&quot;,&quot;default&quot;:true,&quot;tsType&quot;:&quot;boolean&quot;,&quot;section&quot;:&quot;상태&quot;},&quot;guide&quot;:{&quot;editor&quot;:&quot;boolean&quot;,&quot;default&quot;:false,&quot;tsType&quot;:&quot;boolean&quot;,&quot;section&quot;:&quot;상태&quot;},&quot;dialog&quot;:{&quot;editor&quot;:&quot;enum&quot;,&quot;default&quot;:&quot;none&quot;,&quot;options&quot;:[&quot;none&quot;,&quot;addUser&quot;,&quot;password&quot;],&quot;tsType&quot;:&quot;string&quot;,&quot;section&quot;:&quot;상태&quot;},&quot;dark&quot;:{&quot;editor&quot;:&quot;boolean&quot;,&quot;default&quot;:false,&quot;tsType&quot;:&quot;boolean&quot;,&quot;section&quot;:&quot;테마&quot;},&quot;viewerRole&quot;:{&quot;editor&quot;:&quot;enum&quot;,&quot;options&quot;:[&quot;개발자&quot;,&quot;관리자&quot;],&quot;default&quot;:&quot;관리자&quot;,&quot;tsType&quot;:&quot;string&quot;,&quot;section&quot;:&quot;검수&quot;}}">
 class Component extends DCLogic {
   constructor(props) {
     super(props);
@@ -399,6 +405,11 @@ class Component extends DCLogic {
     ];
     const actFilterDefs = [{ k: "all", label: "전체" }, { k: "로그인", label: "로그인" }, { k: "조작", label: "조작" }, { k: "권한", label: "권한" }];
     const ROLES = ["개발자", "관리자", "매니저", "오퍼레이터"];
+    // 역할 상한(#189 · Master 결정) — 자기 등급 이하만 부여 · 개발자 등급은 개발자만.
+    // 조직별 상한은 없다(organization_id 는 소속 라벨이다).
+    const ROLE_RANK = { "개발자": 4, "관리자": 3, "매니저": 2, "오퍼레이터": 1 };
+    const viewerRole = ROLE_RANK[this.props.viewerRole] ? this.props.viewerRole : "관리자";
+    const viewerRank = ROLE_RANK[viewerRole];
     const actChipOff = "padding:4px 11px; border-radius:12px; font-size:11.5px; font-weight:600; cursor:pointer; white-space:nowrap; border:1px solid " + t.border + "; color:" + t.textMute + ";";
     const actChipOn = "padding:4px 11px; border-radius:12px; font-size:11.5px; font-weight:600; cursor:pointer; white-space:nowrap; border:1px solid " + t.primary + "; color:" + t.primary + "; background:" + t.rowSel + ";";
     const actFilters = actFilterDefs.map(f => ({
@@ -551,9 +562,21 @@ class Component extends DCLogic {
       dlgInput: "width:100%; box-sizing:border-box; height:32px; padding:0 10px; border-radius:4px; border:1px solid " + t.border + "; background:" + t.paper + "; color:" + t.text + "; font:inherit; font-size:13px;",
       fieldError: "font-size:12px; font-weight:600; color:" + t.error + ";",
       segRow: "display:flex; align-items:center; gap:6px; flex-wrap:wrap;",
+      hasLockedRole: ROLES.some(r => ROLE_RANK[r] > viewerRank),
+      roleLockNote: "font-size:11.5px; font-weight:600; color:" + t.textFaint + "; margin-top:6px;",
+      roleLockText: "자기 등급 이하만 부여할 수 있습니다 — " + viewerRole + "(으)로 로그인",
+      outOfReach: !!(sel && ROLE_RANK[sel.role] > viewerRank),
+      reachNote: "font-size:11.5px; font-weight:700; white-space:nowrap; color:" + t.textFaint + ";",
+      reachText: sel ? sel.role + " 계정은 " + viewerRole + " 권한으로 고칠 수 없습니다" : "",
       roleOptions: ROLES.map(r => ({
-        label: r, _onClick: () => this.setState({ newRole: r }),
-        _style: (s.newRole === r)
+        label: r,
+        locked: ROLE_RANK[r] > viewerRank,
+        tip: ROLE_RANK[r] > viewerRank ? "자기 등급 이하만 부여할 수 있습니다" : "",
+        _lockStyle: "margin-left:6px; font-size:10.5px; font-weight:700; color:" + t.textFaint + ";",
+        _onClick: () => { if (ROLE_RANK[r] <= viewerRank) this.setState({ newRole: r }); },
+        _style: ROLE_RANK[r] > viewerRank
+          ? "display:inline-flex; align-items:center; padding:6px 13px; border-radius:4px; font-size:12.5px; font-weight:600; cursor:not-allowed; border:1px dashed " + t.border + "; color:" + t.textFaint + "; background:" + (dark ? "rgba(255,255,255,.02)" : "rgba(0,0,0,.02)") + ";"
+          : (s.newRole === r)
           ? "padding:6px 13px; border-radius:4px; font-size:12.5px; font-weight:600; cursor:pointer; border:1px solid " + t.primary + "; color:" + t.primary + "; background:" + t.rowSel + ";"
           : "padding:6px 13px; border-radius:4px; font-size:12.5px; font-weight:600; cursor:pointer; border:1px solid " + t.border + "; color:" + t.textMute + ";",
       })),
@@ -593,6 +616,7 @@ class Component extends DCLogic {
       guideSecTitle: "font-size:11.5px; font-weight:700; color:" + t.textFaint + "; text-transform:uppercase; letter-spacing:.03em;",
       guideSecBody: "font-size:13px; color:" + t.textMute + "; line-height:1.7;",
       guideSections: [
+        { title: "역할 상한", body: "역할은 자기 등급 이하만 부여할 수 있고 개발자 등급은 개발자만 부여한다. 자기보다 높은 역할을 가진 계정은 고칠 수 없다 — 조직별 상한은 없다." },
         { title: "역할 4종", body: "사다리는 전순서 포함이다 — 개발자 ⊃ 관리자 ⊃ 매니저 ⊃ 오퍼레이터. 위 역할이 아래 권한을 전부 가진다. 다만 소프트웨어 패키지 · 릴리즈 등록과 강제 종료는 개발자만 한다 — 관리자도 못 한다." },
         { title: "비밀번호", body: "관리자가 새 비밀번호를 직접 지정한다. 현장은 인트라넷이라 메일 발송이 없다." },
         { title: "계정 잠금", body: "잠긴 계정은 로그인만 막힌다. 이력과 이 계정이 만든 데이터는 그대로 남는다." },

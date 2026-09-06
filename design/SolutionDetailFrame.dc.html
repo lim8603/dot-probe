@@ -44,6 +44,12 @@ a { color: #1565C0; text-decoration: none; } a:hover { color: #0D47A1; }
         <sc-if value="{{ showReactivate }}" hint-placeholder-val="{{ false }}">
           <button style="{{ primaryBtn }}">재활성화</button>
         </sc-if>
+        <sc-if value="{{ showExport }}" hint-placeholder-val="{{ false }}">
+          <button style="{{ outlineBtn }}" onClick="{{ openExport }}">연동 참조표 내보내기</button>
+        </sc-if>
+        <sc-if value="{{ exportBlocked }}" hint-placeholder-val="{{ false }}">
+          <span style="{{ exportNote }}">{{ exportNoteText }}</span>
+        </sc-if>
       </div>
     </div>
 
@@ -283,7 +289,48 @@ a { color: #1565C0; text-decoration: none; } a:hover { color: #0D47A1; }
       </div>
     </sc-if>
 
+    <sc-if value="{{ isGates }}" hint-placeholder-val="{{ false }}">
+      <dc-import name="GatePanel" dark="{{ dark }}" scenario="{{ gateScenario }}" candidate-name="{{ solutionName }}" candidate-sub="{{ gateCandidateSub }}" trigger-label="승격 시 · 배경 업데이트 시" hint-size="100%,520px"></dc-import>
+    </sc-if>
+
   </div>
+
+  <sc-if value="{{ exportOpen }}" hint-placeholder-val="{{ false }}">
+    <div style="{{ dlgScrim }}" onClick="{{ closeExport }}">
+      <div style="{{ dlgCard }}" onClick="{{ stopClick }}">
+        <div style="{{ dlgHead }}">
+          <div style="{{ dlgTitle }}">연동 참조표 내보내기</div>
+          <div style="{{ dlgSub }}">{{ exportSub }}</div>
+        </div>
+        <div style="{{ dlgBody }}">
+          <div style="{{ dlgField }}">
+            <label style="{{ dlgLabel }}">형식</label>
+            <div style="{{ dlgSeg }}">
+              <sc-for list="{{ exportFormats }}" as="ef" hint-placeholder-count="3">
+                <div style="{{ ef._style }}" onClick="{{ ef._onClick }}">{{ ef.label }}</div>
+              </sc-for>
+            </div>
+          </div>
+          <div style="{{ dlgField }}">
+            <label style="{{ dlgLabel }}">담기는 것</label>
+            <div style="{{ exportListBox }}">
+              <sc-for list="{{ exportItems }}" as="ei" hint-placeholder-count="5">
+                <div style="{{ exportItemRow }}">
+                  <span style="{{ exportItemName }}">{{ ei.name }}</span>
+                  <span style="{{ exportItemMeta }}">{{ ei.meta }}</span>
+                </div>
+              </sc-for>
+            </div>
+          </div>
+        </div>
+        <div style="{{ dlgFoot }}">
+          <span style="{{ dlgFootNote }}">{{ exportFoot }}</span>
+          <button style="{{ dlgCancel }}" onClick="{{ closeExport }}">취소</button>
+          <button style="{{ dlgPrimary }}" onClick="{{ closeExport }}">내보내기</button>
+        </div>
+      </div>
+    </div>
+  </sc-if>
 
   <sc-if value="{{ repinOpen }}" hint-placeholder-val="{{ false }}">
     <div style="{{ dlgScrim }}" onClick="{{ closeRepin }}">
@@ -328,7 +375,7 @@ a { color: #1565C0; text-decoration: none; } a:hover { color: #0D47A1; }
 class Component extends DCLogic {
   constructor(props) {
     super(props);
-    this.state = { tab: props.tab || "composition", evFilter: "all" };
+    this.state = { tab: props.tab || "composition", evFilter: "all", exportOpen: false, exportFmt: "xlsx" };
   }
 
   componentDidUpdate(prevProps) {
@@ -408,8 +455,9 @@ class Component extends DCLogic {
     const tabs = [
       { key: "composition", label: "구성" },
       { key: "robots", label: "로봇 배정" },
-      { key: "policies", label: "정책" },
+      { key: "policies", label: "규약 핀" },
       { key: "history", label: "실행 이력" },
+      { key: "gates", label: "게이트" },
     ].map(x => ({
       label: x.label,
       _onClick: () => this.setState({ tab: x.key }),
@@ -480,13 +528,14 @@ class Component extends DCLogic {
     });
 
     return {
-      cWrap: "position:relative; display:flex; flex-direction:column; height:100%; min-height:600px; box-sizing:border-box; background:" + t.paper + "; border:1px solid " + t.border + "; border-radius:10px; overflow:hidden; font-family:Pretendard, Roboto, 'Helvetica Neue', Arial, sans-serif; color:" + t.text + ";",
+      cWrap: "position:relative; display:flex; flex-direction:column; height:100%; " + (this.props.embedded ? "min-height:0; " : "min-height:600px; ") + "box-sizing:border-box; background:" + t.paper + (this.props.embedded ? "; border:none; border-radius:0" : "; border:1px solid " + t.border + "; border-radius:10px") + "; overflow:hidden; font-family:Pretendard, Roboto, 'Helvetica Neue', Arial, sans-serif; color:" + t.text + ";",
 
       pageHdr: "flex:none; display:flex; flex-direction:column; gap:14px; padding:16px 20px 0;",
       hdrTop: "display:flex; align-items:center; justify-content:space-between; gap:16px; flex-wrap:wrap;",
       hdrLeft: "display:flex; align-items:center; gap:10px; flex-wrap:wrap; min-width:0;",
       hdrActions: "display:flex; align-items:center; gap:8px; flex-wrap:wrap; justify-content:flex-end;",
       pageTitle: "font-size:17px; font-weight:700; color:" + t.text + ";",
+      exportNote: "font-size:11.5px; font-weight:600; color:" + t.textFaint + "; white-space:nowrap;",
       solutionName: this.props.solutionName || "1층 피킹",
       lifecycleBadge: "display:inline-flex; align-items:center; height:22px; padding:0 10px; border-radius:11px; font-size:12px; font-weight:700; " +
         (isDraft ? "background:transparent; border:1.5px solid " + t.textMute + "; color:" + t.textMute + ";"
@@ -507,7 +556,7 @@ class Component extends DCLogic {
       attrLabel: "font-size:10.5px; font-weight:700; color:" + t.textFaint + "; text-transform:uppercase; letter-spacing:.04em;",
       attrValue: "font-size:13.5px; font-weight:600; color:" + t.text + ";",
       attrValueMono: "font-size:13px; font-weight:600; color:" + t.text + "; font-variant-numeric:tabular-nums;",
-      solutionOrg: "물류사업부",
+      solutionOrg: this.props.org || "물류사업부",
       robotTotalLabel: robotTotal + "대",
       gateValue: "font-size:13.5px; font-weight:700; color:" + (isDraft ? t.warn : t.success) + ";",
       gateLabel: isDraft ? "대기" : "통과",
@@ -515,9 +564,43 @@ class Component extends DCLogic {
 
       tabBar: "flex:none; display:flex; align-items:center; gap:20px; padding:0 20px; border-bottom:1px solid " + t.border + ";",
       tabs: tabs,
-      tabBody: "flex:1; min-height:0; overflow:auto; padding:16px 20px 20px; display:flex; flex-direction:column; gap:14px; background:" + t.pageBg + ";",
+      tabBody: "flex:1; min-height:0; overflow:auto; padding:16px 20px 20px; display:flex; flex-direction:column; gap:14px; background:" + t.paper + ";",
 
       isComposition: tab === "composition", isRobots: tab === "robots", isPolicies: tab === "policies", isHistory: tab === "history",
+      isGates: tab === "gates",
+      dark: dark,
+      gateScenario: isDraft ? "fail" : "pass",
+      gateCandidateSub: "핀한 배경 " + (this.props.mapPin || "v3") + " → 프로덕션",
+
+      // 연동 참조표 — 상위 시스템이 오더 파라미터를 채울 때 필요한 이름·ID 묶음.
+      // 라이브만 낸다: 초안·은퇴의 이름은 아직/이미 실물이 아니다
+      showExport: isLive,
+      exportBlocked: !isLive,
+      exportNoteText: isDraft ? "라이브가 되면 연동 참조표를 낼 수 있습니다" : "은퇴한 솔루션은 참조표를 내지 않습니다",
+      exportOpen: !!s.exportOpen,
+      openExport: () => this.setState({ exportOpen: true }),
+      closeExport: () => this.setState({ exportOpen: false }),
+      exportSub: "상위 시스템(MES · WMS)이 오더 파라미터를 채울 때 쓰는 이름 · ID 묶음입니다.",
+      exportFormats: [{ k: "xlsx", label: "xlsx" }, { k: "csv", label: "csv" }, { k: "json", label: "json" }].map(f => {
+        const on = (s.exportFmt || "xlsx") === f.k;
+        return {
+          label: f.label,
+          _onClick: () => this.setState({ exportFmt: f.k }),
+          _style: "flex:1; text-align:center; padding:7px 10px; border-radius:5px; font-size:12.5px; font-weight:700; cursor:pointer; border:1px solid " + (on ? t.primary : t.border) + "; color:" + (on ? t.primary : t.textMute) + "; background:" + (on ? (dark ? "rgba(66,165,245,.16)" : "rgba(21,101,192,.08)") : "transparent") + ";",
+        };
+      }),
+      exportListBox: "display:flex; flex-direction:column; border:1px solid " + t.border + "; border-radius:6px; overflow:hidden;",
+      exportItemRow: "display:flex; align-items:center; justify-content:space-between; gap:10px; padding:8px 11px; border-bottom:1px solid " + t.borderSoft + ";",
+      exportItemName: "font-size:12.5px; font-weight:600; color:" + t.text + ";",
+      exportItemMeta: "font-size:11.5px; font-weight:600; color:" + t.textFaint + "; white-space:nowrap;",
+      exportItems: [
+        { name: "구역 · 노드", meta: "이름 · ID" },
+        { name: "설비", meta: "이름 · ID · 타입" },
+        { name: "포트", meta: "키 · 방향 · 별칭" },
+        { name: "운반물 타입", meta: "이름 · ID" },
+        { name: "작업양식별 자리 스키마", meta: "자리 · 종류" },
+      ],
+      exportFoot: "핀된 구성 기준 — " + (s.exportFmt || "xlsx") + " 한 파일",
 
       card: cardBase,
       cardHead: "display:flex; align-items:center; gap:8px; flex-wrap:wrap; padding:12px 16px; border-bottom:1px solid " + t.border + ";",

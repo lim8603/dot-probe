@@ -62,6 +62,7 @@ a { color: #1565C0; } a:hover { color: #0D47A1; }
           </div>
         </sc-if>
       </div>
+      <button style="{{ moveLockBtn }}" onClick="{{ toggleMoveLock }}" title="{{ moveLockTip }}">{{ moveLockIcon }}<span style="{{ moveLockLabelStyle }}">{{ moveLockLabel }}</span></button>
       <button style="{{ undoBtn }}" title="되돌리기">{{ undoIcon }}</button>
       <button style="{{ redoBtn }}" title="다시 실행">{{ redoIcon }}</button>
       <button style="{{ saveBtn }}" disabled="{{ saveDisabled }}">저장</button>
@@ -248,9 +249,35 @@ a { color: #1565C0; } a:hover { color: #0D47A1; }
     <!-- ============ PROPERTIES ============ -->
     <div style="{{ propPanel }}">
       <div style="{{ panelSeg }}">
+        <div style="{{ segPlaceStyle }}" onClick="{{ setTabPlace }}">배치</div>
         <div style="{{ segOverlayStyle }}" onClick="{{ setTabOverlay }}">오버레이</div>
         <div style="{{ segTrafficStyle }}" onClick="{{ setTabTraffic }}">정책</div>
       </div>
+
+      <sc-if value="{{ isPlaceTab }}" hint-placeholder-val="{{ true }}">
+        <div style="{{ propCard }}">
+          <span style="{{ propKindChip }}">미배치 개체</span>
+          <div style="{{ instListWrap }}">
+            <sc-for list="{{ instRows }}" as="ir" hint-placeholder-count="5">
+              <div style="{{ ir._row }}" onClick="{{ ir._onClick }}" title="{{ ir.tooltip }}">
+                <div style="{{ ir._left }}">
+                  <span style="{{ ir._nameStyle }}">{{ ir.name }}</span>
+                  <span style="{{ ir._metaStyle }}">{{ ir.meta }}</span>
+                </div>
+                <span style="{{ ir._badgeStyle }}">{{ ir.badge }}</span>
+              </div>
+            </sc-for>
+            <sc-if value="{{ instEmpty }}" hint-placeholder-val="{{ false }}">
+              <span style="{{ instHint }}">미배치 개체가 없습니다 — 기준정보에서 등록합니다</span>
+            </sc-if>
+          </div>
+          <span style="{{ instHint }}">{{ placeHint }}</span>
+          <sc-if value="{{ moveLocked }}" hint-placeholder-val="{{ true }}">
+            <span style="{{ placeLockHint }}">{{ placeLockText }}</span>
+          </sc-if>
+          <span style="{{ instRegLink }}" onClick="{{ onOpenMaster }}">＋ 기준정보에서 등록</span>
+        </div>
+      </sc-if>
 
       <sc-if value="{{ isOverlayTab }}" hint-placeholder-val="{{ true }}">
         <div style="{{ propHead }}">선택 요소 속성</div>
@@ -397,18 +424,9 @@ a { color: #1565C0; } a:hover { color: #0D47A1; }
         <sc-if value="{{ isEquipSel }}" hint-placeholder-val="{{ false }}">
           <div style="{{ propCard }}">
             <span style="{{ propKindChip }}">설비 · {{ eqPlacement }}</span>
-            <div style="{{ instCard }}">
-              <div style="{{ instTopRow }}">
-                <span style="{{ instName }}">{{ eqName }}</span>
-                <span style="{{ instLink }}" onClick="{{ onOpenMaster }}">기준정보에서 열기</span>
-              </div>
-              <div style="{{ instMetaRow }}">
-                <span style="{{ instMeta }}">{{ eqTypeLabel }}</span>
-                <span style="{{ instDot }}">·</span>
-                <span style="{{ instMeta }}">{{ eqMakerLabel }}</span>
-                <span style="{{ instAsset }}">{{ eqAssetNo }}</span>
-              </div>
-              <span style="{{ instHint }}">이름 · 타입 · 속성은 기준정보에서 고칩니다</span>
+            <div style="{{ instTopRow }}">
+              <span style="{{ instName }}">{{ eqName }}</span>
+              <span style="{{ instLink }}" onClick="{{ onOpenMaster }}">기준정보</span>
             </div>
             <div style="{{ fieldRow }}">
               <span style="{{ fieldLabel }}">X</span>
@@ -422,9 +440,11 @@ a { color: #1565C0; } a:hover { color: #0D47A1; }
               <span style="{{ fieldLabel }}">θ</span>
               <div style="{{ fieldBoxLive }}">{{ eqRot }}</div>
             </div>
+            <sc-if value="{{ moveLocked }}" hint-placeholder-val="{{ true }}">
+              <span style="{{ placeLockHint }}">이동 잠김 — 툴바에서 풀면 드래그로 옮길 수 있습니다</span>
+            </sc-if>
             <div style="{{ sectionHead }}">
               <span style="{{ sectionTitle }}">규약</span>
-              <span style="{{ sectionMeta }}">{{ protoSectionMeta }}</span>
             </div>
             <div style="{{ fieldCol }}">
               <div style="{{ nodeSelect }}" onClick="{{ togglePioMenu }}">
@@ -439,13 +459,12 @@ a { color: #1565C0; } a:hover { color: #0D47A1; }
                   <sc-for list="{{ pioProfileOptions }}" as="po" hint-placeholder-count="4">
                     <div style="{{ po._style }}" onClick="{{ po._onClick }}">
                       <span style="{{ po._labelStyle }}">{{ po.label }}</span>
-                      <sc-if value="{{ po.medium }}" hint-placeholder-val="{{ true }}">
-                        <span style="{{ po._chipStyle }}">{{ po.medium }}</span>
+                      <sc-if value="{{ po.hasKind }}" hint-placeholder-val="{{ true }}">
+                        <span style="{{ po._sysStyle }}">{{ po.kindLabel }}</span>
                       </sc-if>
-                      <sc-if value="{{ po.isSystem }}" hint-placeholder-val="{{ false }}">
-                        <span style="{{ po._sysStyle }}">표준</span>
+                      <sc-if value="{{ po.hasKind }}" hint-placeholder-val="{{ true }}">
+                        <span style="{{ po._chipStyle }}">{{ po.version }}</span>
                       </sc-if>
-                      <span style="{{ po._usersStyle }}">{{ po.users }}</span>
                     </div>
                   </sc-for>
                 </div>
@@ -459,42 +478,42 @@ a { color: #1565C0; } a:hover { color: #0D47A1; }
                 <sc-if value="{{ protoIsSystem }}" hint-placeholder-val="{{ false }}">
                   <span style="{{ protoSysChip }}">표준 템플릿</span>
                 </sc-if>
-                <span style="{{ instLink }}" onClick="{{ onOpenProtocol }}">기준정보에서 열기</span>
               </div>
 
               <div style="{{ sectionHead }}">
                 <span style="{{ sectionTitle }}">타임아웃 오버라이드</span>
                 <span style="{{ sectionMeta }}">{{ toOverMeta }}</span>
               </div>
+              <div style="{{ toHeadRow }}">
+                <span style="{{ toThNum }}">#</span>
+                <span style="{{ toThName }}">단계</span>
+                <span style="{{ toThBase }}">기준</span>
+                <span style="{{ toThCur }}">현재</span>
+                <span style="{{ toThAct }}"></span>
+              </div>
               <div style="{{ toListWrap }}">
-                <sc-for list="{{ toRows }}" as="tr2" hint-placeholder-count="2">
+                <sc-for list="{{ toRows }}" as="tr2" hint-placeholder-count="6">
                   <div style="{{ tr2._row }}">
                     <span style="{{ tr2._numStyle }}">{{ tr2.n }}</span>
-                    <span style="{{ tr2._nameStyle }}" title="{{ tr2.tooltip }}">{{ tr2.name }}</span>
-                    <sc-if value="{{ tr2.risk }}" hint-placeholder-val="{{ false }}">
-                      <span style="{{ tr2._riskStyle }}">설비 응답</span>
-                    </sc-if>
+                    <div style="{{ tr2._nameCell }}">
+                      <span style="{{ tr2._nameStyle }}" title="{{ tr2.tooltip }}">{{ tr2.name }}</span>
+                      <sc-if value="{{ tr2.changed }}" hint-placeholder-val="{{ false }}">
+                        <span style="{{ tr2._chgStyle }}">변경</span>
+                      </sc-if>
+                      <sc-if value="{{ tr2.risk }}" hint-placeholder-val="{{ false }}">
+                        <span style="{{ tr2._riskStyle }}">설비 응답</span>
+                      </sc-if>
+                    </div>
+                    <span style="{{ tr2._baseStyle }}">{{ tr2.base }}</span>
                     <input style="{{ tr2._input }}" value="{{ tr2.value }}" placeholder="{{ tr2.ph }}" onChange="{{ tr2._onChange }}" disabled="{{ isReadonly }}"></input>
-                    <span style="{{ tr2._unitStyle }}">s</span>
-                    <span style="{{ tr2._clearStyle }}" onClick="{{ tr2._onClear }}" title="규약 기본값으로">{{ trashIcon }}</span>
+                    <div style="{{ tr2._actCell }}">
+                      <sc-if value="{{ tr2.changed }}" hint-placeholder-val="{{ false }}">
+                        <span style="{{ tr2._resetStyle }}" onClick="{{ tr2._onClear }}">기본값</span>
+                      </sc-if>
+                    </div>
                   </div>
                 </sc-for>
-                <sc-if value="{{ toMenuOpen }}" hint-placeholder-val="{{ false }}">
-                  <div style="{{ toMenuBox }}">
-                    <sc-for list="{{ toAddOptions }}" as="ta" hint-placeholder-count="4">
-                      <div style="{{ ta._style }}" onClick="{{ ta._onClick }}">
-                        <span style="{{ ta._labelStyle }}">{{ ta.label }}</span>
-                        <span style="{{ ta._defStyle }}">{{ ta.def }}</span>
-                      </div>
-                    </sc-for>
-                    <sc-if value="{{ toAddEmpty }}" hint-placeholder-val="{{ false }}">
-                      <span style="{{ eqHintStyle }}">모든 단계에 오버라이드가 걸려 있습니다</span>
-                    </sc-if>
-                  </div>
-                </sc-if>
-                <span style="{{ toAddStyle }}" onClick="{{ toggleToMenu }}">＋ 단계 오버라이드</span>
               </div>
-              <span style="{{ eqHintStyle }}">{{ toHint }}</span>
             </sc-if>
 
             <div style="{{ sectionHead }}">
@@ -845,12 +864,13 @@ class Component extends DCLogic {
 
     this.state = {
       pinnedVersion: "v2", pinnedHash: "7b3e…9d10",
-      rightTab: "overlay", tool: "select",
+      rightTab: "place", tool: "select",
       selection: { kind: "equip", data: { id: "e2", name: "STK-02" } },
       portEdits: {}, ownerMenu: false, nodeMenu: false, pickMode: false,
       selPortIds: ["p1"], portAnchorId: "p1",
       newPorts: [], removedPortIds: [], gridRowsAdd: 0, gridColsAdd: 0, portFilter: "all",
       jumpOpen: false, jumpQ: "", jumpKind: "node", jumpMiss: false, changesOpen: false,
+      moveLock: true,
       pioDir: "a2p", pioMenu: false, pioSel: "pf1", instPicker: false, newEquips: [], toMenu: false,
       // 규약 명부 = 기준정보가 정본이다. 편집기는 고르기만 한다(ADR-063).
       profiles: [
@@ -1137,6 +1157,8 @@ class Component extends DCLogic {
       });
     };
     const assignOwner = (equipId) => { if (!gridInSel) applyToSelection({ equipId: equipId }); };
+
+    const placeTab = (s.rightTab || "place") === "place";
 
     // ===== 도구렉 =====
     const TOOLS = [
@@ -1748,11 +1770,26 @@ class Component extends DCLogic {
       // 속성 패널
       propPanel: "flex:none; width:348px; display:flex; flex-direction:column; gap:12px; padding:16px; background:" + t.paper + "; border-left:1px solid " + t.border + "; overflow-y:auto;",
       panelSeg: "display:flex; gap:3px; padding:3px; border-radius:7px; background:" + (dark ? "#262626" : "#eef0f2") + ";",
+      // 배치 탭이 첫 탭이다 — 편집기는 등록된 개체를 놓는 곳이다(ADR-062)
+      segPlaceStyle: "flex:1; text-align:center; padding:6px 10px; font-size:12.5px; font-weight:600; border-radius:5px; cursor:pointer; " + (placeTab ? "background:" + t.primary + "; color:#fff;" : "color:" + t.textMute + ";"),
+      setTabPlace: () => this.setState({ rightTab: "place" }),
+      isPlaceTab: placeTab,
+      placeHint: "고른 개체를 맵에서 클릭해 놓습니다 — 놓으면 타입의 포트 배열대로 포트가 함께 생깁니다",
+      placeLockHint: "font-size:11px; font-weight:700; color:" + t.warn + ";",
+      placeLockText: "이동 잠금이 켜져 있습니다 — 놓기는 되고, 놓인 개체를 옮기려면 툴바에서 풉니다",
+      moveLocked: !!s.moveLock,
+      moveLockBtn: "flex:none; display:inline-flex; align-items:center; gap:5px; height:30px; padding:0 10px; border:1px solid " + (s.moveLock ? t.warn : t.border) + "; background:" + (s.moveLock ? (dark ? "rgba(255,183,77,.12)" : "rgba(239,108,0,.07)") : t.paper) + "; color:" + (s.moveLock ? t.warn : t.textMute) + "; border-radius:6px; font:inherit; font-size:11.5px; font-weight:700; cursor:pointer;",
+      moveLockLabelStyle: "white-space:nowrap;",
+      moveLockLabel: s.moveLock ? "이동 잠김" : "이동 가능",
+      moveLockTip: s.moveLock ? "잠금을 풀면 놓인 개체를 드래그로 옮길 수 있습니다" : "잠그면 드래그 이동이 막힙니다",
+      moveLockIcon: this.icon(s.moveLock ? "lock" : "lockOpen", 13),
+      toggleMoveLock: () => this.setState(p2 => ({ moveLock: !p2.moveLock })),
       segOverlayStyle: "flex:1; text-align:center; padding:6px 10px; font-size:12.5px; font-weight:600; border-radius:5px; cursor:pointer; " + (s.rightTab === "overlay" ? "background:" + t.primary + "; color:#fff;" : "color:" + t.textMute + ";"),
       segTrafficStyle: "flex:1; text-align:center; padding:6px 10px; font-size:12.5px; font-weight:600; border-radius:5px; cursor:pointer; " + (s.rightTab === "traffic" ? "background:" + t.primary + "; color:#fff;" : "color:" + t.textMute + ";"),
       setTabOverlay: () => this.setState({ rightTab: "overlay" }),
       setTabTraffic: () => this.setState({ rightTab: "traffic" }),
       isOverlayTab: s.rightTab === "overlay",
+      instEmpty: false,
       isTrafficTab: s.rightTab === "traffic",
       propHead: "font-size:11px; font-weight:700; color:" + t.textFaint + "; text-transform:uppercase; letter-spacing:.04em;",
       rbacInlineCaption: "display:flex; align-items:center; gap:6px; font-size:12px; color:" + t.textFaint + "; background:" + t.headBg + "; border:1px solid " + t.border + "; border-radius:6px; padding:8px 10px;",
@@ -1832,13 +1869,13 @@ class Component extends DCLogic {
       sectionTitle: "font-size:11.5px; font-weight:700; color:" + t.textFaint + "; text-transform:uppercase; letter-spacing:.04em;",
       sectionMeta: "margin-left:auto; font-size:11px; font-weight:600; color:" + t.textMute + ";",
       protoOn: !!(eqSel && protoRefOf(eqSel.id)),
-      protoSectionMeta: eqSel ? (protoRefOf(eqSel.id) ? "직접 통신" : "물리 배치만") : "",
-      pioProfileLabel: eqSel ? (protoOf(eqSel.id) ? protoOf(eqSel.id).name : "없음 (물리만)") : "",
+      protoSectionMeta: "",
+      pioProfileLabel: eqSel ? (protoOf(eqSel.id) ? protoOf(eqSel.id).name : "규약 없음") : "",
       protoMediaChip: "flex:none; font-size:10px; font-weight:700; padding:1px 6px; border-radius:8px; background:" + t.chipBg + "; color:" + t.chipText + ";",
       protoMediaShort: eqSel && mediaEffOf(eqSel.id) ? mediaEffOf(eqSel.id).toUpperCase() : "",
-      pioSharedText: eqSel ? (protoRefOf(eqSel.id)
+      pioSharedText: eqSel && protoRefOf(eqSel.id)
         ? "이 규약을 쓰는 설비 " + profileUsers(protoRefOf(eqSel.id)) + "대 — 본문은 기준정보에서 고칩니다"
-        : "물리 배치만 — 설비와 신호를 주고받지 않습니다") : "",
+        : "",
       commNeeded: !!(eqSel && commOf(eqSel.id) && mediaEffOf(eqSel.id) === "rf"),
       pioMediaLabel: eqSel && mediaEffOf(eqSel.id) ? PIO_MEDIA[mediaEffOf(eqSel.id)] : "",
       pioLevelLabel: eqSel && protoOf(eqSel.id) ? (protoOf(eqSel.id).low ? "Active Low" : "Active High") : "",
@@ -1851,11 +1888,14 @@ class Component extends DCLogic {
         if (!p) return "";
         return PIO_MEDIA[p.medium || "rf"] + " · " + (p.version || "v1") + " · " + stagesOfProto(p).length + "단계";
       })(),
-      pioProfileOptions: [{ key: null, name: "없음 (물리만)", medium: null }].concat(PROFILES).map(p => {
+      pioProfileOptions: [{ key: null, name: "규약 없음", medium: null }].concat(PROFILES).map(p => {
         const k = p.key;
         const on = !!(eqSel && protoRefOf(eqSel.id) === k);
         return {
           label: p.name,
+          hasKind: !!k,
+          kindLabel: p.isSystem ? "표준" : "커스텀",
+          version: p.version || "v1",
           medium: p.medium ? p.medium.toUpperCase() : "",
           isSystem: !!p.isSystem,
           users: k ? profileUsers(k) + "대" : "",
@@ -1878,10 +1918,16 @@ class Component extends DCLogic {
       toOverMeta: (function () {
         if (!eqSel) return "";
         const n = Object.keys(toOverOf(eqSel.id)).length;
-        return n ? n + "건 · 규약 기본 대체" : "규약 기본 사용";
+        return n ? "변경 " + n + "건" : "전부 규약 기준값";
       })(),
-      toHint: "비우면 규약 기본값으로 돌아갑니다 · 인덱스가 규약 단계 안이어야 저장됩니다",
-      toListWrap: "display:flex; flex-direction:column; gap:5px;",
+      toHeadRow: "display:flex; align-items:center; gap:6px; padding:0 2px 3px;",
+      toThNum: "flex:none; width:14px; text-align:center; font-size:9.5px; font-weight:700; color:" + t.textFaint + ";",
+      toThName: "flex:1; min-width:0; font-size:9.5px; font-weight:700; color:" + t.textFaint + ";",
+      toThBase: "flex:none; width:38px; text-align:right; font-size:9.5px; font-weight:700; color:" + t.textFaint + ";",
+      toThCur: "flex:none; width:52px; text-align:right; font-size:9.5px; font-weight:700; color:" + t.textFaint + ";",
+      toThAct: "flex:none; width:46px;",
+      toListWrap: "display:flex; flex-direction:column; gap:4px;",
+      // 모든 단계를 늘 표로 — 어느 단계가 규약과 다른지 표 안에서 바로 읽힌다(색 + 글자)
       toRows: (function (self) {
         if (!eqSel) return [];
         const p = protoOf(eqSel.id);
@@ -1898,64 +1944,30 @@ class Component extends DCLogic {
             return { equipEdits: Object.assign({}, p2.equipEdits, { [id]: Object.assign({}, p2.equipEdits[id], { toOverrides: next }) }) };
           });
         };
-        // 오버라이드된 단계 + 설비 응답 단계는 걸리지 않아도 늘 보인다
-        return stages.map((st, i) => i).filter(i => !!stages[i].risk || ov[String(i)] !== undefined).map(i => {
-          const st = stages[i];
+        return stages.map((st, i) => {
           const has = ov[String(i)] !== undefined;
+          const changed = has && Number(ov[String(i)]) !== Number(st.to);
           return {
-            n: String(i), name: st.name, risk: !!st.risk,
+            n: String(i), name: st.name, risk: !!st.risk, changed: changed,
+            base: st.to + "s",
             value: has ? String(ov[String(i)]) : "",
             ph: String(st.to),
-            tooltip: i + ". " + st.name + " · 규약 기본 " + st.to + "s" + (st.risk ? " · 최빈 실패 단계" : ""),
-            _row: "display:flex; align-items:center; gap:6px;",
+            tooltip: i + ". " + st.name + " · 규약 기준 " + st.to + "s" + (changed ? " · 지금 " + ov[String(i)] + "s" : "") + (st.risk ? " · 최빈 실패 단계" : ""),
+            _row: "display:flex; align-items:center; gap:6px; padding:2px 2px; border-radius:5px; background:" + (changed ? (dark ? "rgba(255,183,77,.10)" : "rgba(239,108,0,.06)") : "transparent") + ";",
             _numStyle: "flex:none; width:14px; text-align:center; font-size:10.5px; font-weight:700; color:" + t.textFaint + "; font-variant-numeric:tabular-nums;",
-            _nameStyle: "flex:1; min-width:0; font-size:11.5px; font-weight:600; color:" + t.text + "; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;",
-            _riskStyle: "flex:none; white-space:nowrap; font-size:9.5px; font-weight:700; padding:1px 5px; border-radius:8px; border:1px solid " + t.warn + "; color:" + t.warn + ";",
-            _input: "flex:none; width:52px; box-sizing:border-box; text-align:right; padding:5px 6px; border:1px solid " + (has ? t.primary : t.border) + "; border-radius:5px; background:" + (isReadonly ? t.headBg : t.paper) + "; font:inherit; font-size:11.5px; font-weight:700; color:" + t.text + "; font-variant-numeric:tabular-nums;",
-            _unitStyle: "flex:none; font-size:10.5px; font-weight:700; color:" + t.textFaint + ";",
-            _clearStyle: "flex:none; display:flex; cursor:" + (has && !isReadonly ? "pointer" : "not-allowed") + "; color:" + (has ? t.textMute : t.border) + ";",
+            _nameCell: "flex:1; min-width:0; display:flex; align-items:center; gap:5px;",
+            _nameStyle: "min-width:0; font-size:11.5px; font-weight:600; color:" + t.text + "; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;",
+            _chgStyle: "flex:none; white-space:nowrap; font-size:9.5px; font-weight:700; padding:1px 5px; border-radius:8px; background:" + t.warn + "; color:#fff;",
+            _riskStyle: "flex:none; white-space:nowrap; font-size:9.5px; font-weight:700; padding:1px 5px; border-radius:8px; border:1px solid " + t.textFaint + "; color:" + t.textFaint + ";",
+            _baseStyle: "flex:none; width:38px; text-align:right; font-size:11px; font-weight:600; color:" + t.textFaint + "; font-variant-numeric:tabular-nums;",
+            _input: "flex:none; width:52px; box-sizing:border-box; text-align:right; padding:5px 6px; border:1px solid " + (changed ? t.warn : t.border) + "; border-radius:5px; background:" + (isReadonly ? t.headBg : t.paper) + "; font:inherit; font-size:11.5px; font-weight:700; color:" + t.text + "; font-variant-numeric:tabular-nums;",
+            _actCell: "flex:none; width:46px; display:flex; justify-content:flex-end;",
+            _resetStyle: "white-space:nowrap; font-size:10px; font-weight:700; padding:3px 6px; border-radius:5px; cursor:" + (isReadonly ? "not-allowed" : "pointer") + "; border:1px solid " + t.border + "; color:" + t.textMute + ";",
             _onChange: (ev) => { if (isReadonly) return; const v = parseInt(ev.target.value, 10); setOv(i, isNaN(v) ? null : v); },
             _onClear: () => { if (isReadonly || !has) return; setOv(i, null); },
           };
         });
       })(this),
-      toMenuOpen: !!s.toMenu,
-      toggleToMenu: () => { if (!isReadonly) this.setState(p2 => ({ toMenu: !p2.toMenu })); },
-      toAddStyle: "align-self:flex-start; font-size:10.5px; font-weight:700; padding:5px 9px; border-radius:6px; cursor:" + (isReadonly ? "not-allowed" : "pointer") + "; border:1px dashed " + t.primary + "; color:" + t.primary + "; background:transparent;",
-      toMenuBox: "display:flex; flex-direction:column; max-height:148px; overflow-y:auto; border:1px solid " + t.border + "; border-radius:6px; background:" + t.paper + ";",
-      toAddEmpty: (function () {
-        if (!eqSel) return false;
-        const p = protoOf(eqSel.id);
-        if (!p) return false;
-        const ov = toOverOf(eqSel.id);
-        return stagesOfProto(p).map((st, i) => i).filter(i => !stagesOfProto(p)[i].risk && ov[String(i)] === undefined).length === 0;
-      })(),
-      toAddOptions: (function (self) {
-        if (!eqSel) return [];
-        const p = protoOf(eqSel.id);
-        if (!p) return [];
-        const stages = stagesOfProto(p);
-        const ov = toOverOf(eqSel.id);
-        const id = eqSel.id;
-        return stages.map((st, i) => i).filter(i => !stages[i].risk && ov[String(i)] === undefined).map(i => ({
-          label: i + ". " + stages[i].name,
-          def: stages[i].to + "s",
-          _style: "display:flex; align-items:center; gap:8px; padding:7px 10px; cursor:pointer; border-bottom:1px solid " + t.borderSoft + "; font-size:11.5px; font-weight:600; color:" + t.text + ";",
-          _labelStyle: "flex:1; min-width:0; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;",
-          _defStyle: "flex:none; font-size:10.5px; font-weight:700; color:" + t.textFaint + ";",
-          _onClick: () => {
-            if (isReadonly) return;
-            self.setState(p2 => {
-              const base = (p2.equipEdits[id] || {}).toOverrides !== undefined
-                ? (p2.equipEdits[id] || {}).toOverrides : ((equipById[id] || {}).toOverrides || {});
-              const next = Object.assign({}, base);
-              next[String(i)] = stages[i].to;
-              return { equipEdits: Object.assign({}, p2.equipEdits, { [id]: Object.assign({}, p2.equipEdits[id], { toOverrides: next }) }), toMenu: false };
-            });
-          },
-        }));
-      })(this),
-
       protoRefWrap: "display:flex; flex-direction:column; gap:6px;",
       noProtoRefs: commEquips.length === 0,
       protoRefs: PROFILES.filter(p => profileUsers(p.key) > 0).map(p => ({

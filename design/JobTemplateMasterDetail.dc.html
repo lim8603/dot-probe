@@ -635,12 +635,12 @@ class Component extends DCLogic {
       dlgCancelBtn: "background:transparent; color:" + t.textMute + "; border:1px solid " + t.border + "; border-radius:4px; padding:7px 14px; font:inherit; font-size:13px; font-weight:600; cursor:pointer;",
       dlgPrimaryBtn: "background:" + t.primary + "; color:#fff; border:none; border-radius:4px; padding:7px 16px; font:inherit; font-size:13px; font-weight:600; cursor:pointer;",
       fieldLabelRow: "display:flex; align-items:center; gap:6px; margin-bottom:5px;",
-      refTable: "flex:1; display:flex; flex-direction:column; min-height:120px; overflow-y:auto;",
+      refTable: "flex:1; display:flex; flex-direction:column; min-height:120px; border:1px solid " + t.border + "; border-radius:7px; overflow:hidden; background:" + t.paper + ";",
       refHeadRow: "display:grid; grid-template-columns:1fr 62px 58px; gap:8px; padding:8px 12px; background:" + t.headBg + "; border-bottom:1px solid " + t.border + "; flex:none;",
       refTh: "font-size:10.5px; font-weight:700; color:" + t.textFaint + "; text-transform:uppercase; letter-spacing:.03em;",
       refThC: "font-size:10.5px; font-weight:700; color:" + t.textFaint + "; text-transform:uppercase; letter-spacing:.03em; text-align:center;",
       refThR: "font-size:10.5px; font-weight:700; color:" + t.textFaint + "; text-transform:uppercase; letter-spacing:.03em; text-align:right;",
-      refRow: "display:grid; grid-template-columns:1fr 62px 58px; gap:8px; align-items:center; padding:8px 12px; border-bottom:1px solid " + t.borderSoft + "; flex:none;",
+      refRow: "display:grid; grid-template-columns:1fr 62px 58px; gap:8px; align-items:center; padding:9px 12px; border-bottom:1px solid " + t.borderSoft + "; flex:none;",
       refEmptyBox: "flex:1; display:flex; align-items:center; justify-content:center; padding:26px 12px; text-align:center; font-size:12.5px; font-weight:600; color:" + t.textFaint + ";",
       refRows: (sel ? (this.PINS[sel.id] || []) : []).map(pn => {
         const draft = pn.life === "Draft";
