@@ -546,6 +546,9 @@ a { color: #1565C0; } a:hover { color: #0D47A1; }
                 <div style="{{ pr._row }}" onClick="{{ pr._onClick }}">
                   <span style="{{ pr._dirStyle }}">{{ pr._dirIcon }}</span>
                   <span style="{{ pr._labelStyle }}">{{ pr.label }}</span>
+                  <sc-if value="{{ pr.hasAlias }}" hint-placeholder-val="{{ false }}">
+                    <span style="{{ pr._aliasStyle }}" title="{{ pr.aliasTip }}">{{ pr.alias }}</span>
+                  </sc-if>
                   <span style="{{ pr._metaStyle }}">{{ pr.meta }}</span>
                   <span style="{{ pr._nodeStyle }}">{{ pr.node }}</span>
                 </div>
@@ -777,6 +780,8 @@ class Component extends DCLogic {
       { id: "5004", from: "1000", to: "1020" },
       { id: "5005", from: "2010", to: "1030" },
     ];
+    // 포트 별칭 표본 — 실제 값은 설비 타입 셀 배열의 label 에서 온다(#189 답 4)
+    this.PORT_ALIASES = { p1: "좌측 입고구", p2: "우측 출고구" };
     // 배치(오버레이)는 개체를 가리키기만 한다 — 이름·타입·제조사는 기준정보에서 읽는다(ADR-062).
     this.EQUIPS = [
       { id: "e1", name: "충전기 CH-01", asset: "EQ-2002", typeLabel: "파워차지 PC-2K", maker: "파워차지", nodeId: "1020", cell: false, x: 31, y: 76, rot: 0, protocolId: "pf3" },
@@ -1448,8 +1453,13 @@ class Component extends DCLogic {
       const on = selIds.indexOf(pt.id) !== -1;
       const ev = eff(pt);
       const dir = ev.dir || "both";
+      // 별칭 = 설비 타입 셀의 label 이 배치 때 포트로 복사된 값이다(#189 답 4 · 키를 대체하지 않는다)
+      const alias = (this.PORT_ALIASES || {})[pt.id] || "";
       return {
         label: pt.label,
+        alias: alias, hasAlias: !!alias,
+        aliasTip: alias ? pt.label + " · " + alias + " — 별칭은 기준정보 셀 배열에서 옵니다" : "",
+        _aliasStyle: "flex:none; max-width:96px; font-size:10.5px; font-weight:600; color:" + t.textMute + "; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; padding:1px 6px; border-radius:8px; background:" + t.chipBg + ";",
         meta: eqSel && cellModeOf(eqSel.id) ? (levelOf(pt) + "단 · " + (pt.col || 1) + "열") : "",
         node: ev.nodeId ? ev.nodeId : "접점 없음",
         _row: "display:flex; align-items:center; gap:6px; min-width:0; padding:6px 8px; border-radius:6px; cursor:pointer; border:1px solid " + (on ? t.primary : "transparent") + "; background:" + (on ? (dark ? "rgba(66,165,245,.16)" : "rgba(21,101,192,.08)") : (dark ? "rgba(255,255,255,.03)" : "#f7f9fa")) + ";",
