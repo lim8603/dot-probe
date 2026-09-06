@@ -80,7 +80,7 @@ flowchart LR
 ## Amendment 1 (2026-09-06 #190, Master 결정 「버전 설명 제거」 — ADR-065 Amendment 1 과 한 몸)
 
 - 결정 1 의 **「설명(`description`) 필수(⑥)」 를 삭제한다.** 발행(임포트 · 벡터 · 빈 배경) · 복원 어느 경로도 사람의 설명을 받지 않는다.
-- **`maps.description`** 신설 = 배경 자체의 설명(선택 · 버전 무관 · 디자인 A 「배경 설명」 칸). **`map_versions.description` 컬럼 제거**(0046 → 0050) ·
+- **`maps.description`** 신설 = 배경 자체의 설명(선택 · 버전 무관 · 디자인 A 「배경 설명」 칸). **`map_versions.description` 컬럼 제거**(0046 → 0051 · 0050 은 전역 설정) ·
   **`map_versions.restored_from INT NULL`** 신설(복원 발행이 원본 `version_no` 를 적는다). 발행자 = 있는 `created_by`.
 - 버전 표 · 발행 다이얼로그 · 되돌리기 다이얼로그 = ADR-065 결정 7 · 9. 배경 에디터 「새 버전 발행」 다이얼로그는 **변경 목록 + 타일 재생성 안내 + 확인**만 든다.
-- 구현 = TASK-176 배경 슬라이스(0050 · `required_description` 제거 · 발행/복원 본문 · openapi · 클라 타입) · TASK-175 S1 · TASK-177 S0.
+- 구현 = TASK-176 배경 슬라이스(0051 · `required_description` 제거 · 발행/복원 본문 · openapi · 클라 타입) · TASK-175 S1 · TASK-177 S0.

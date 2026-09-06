@@ -44,7 +44,7 @@
 - **`GET /maps/{id}/versions/{v}/source`** → `MapVersionSource{source_format, source, crs, extent}` — DXF 는 저장본 파싱 + `layer_mapping` 시맨틱 재부착 · probe-vec 는 저장본 · PNG 는 422.
 - **`POST /maps/{id}/versions/{v}/restore {description}`** → 201 새 행(version_no+1 · 같은 해시/폴더/CRS/타일) · 렌더 없음 · 최신 버전은 409 · 폴더 없으면 409.
 - **삭제** = 같은 `storage_path` 를 쓰는 다른 버전이 있으면 파일을 남긴다 · 발행 잡은 폴더에 원본이 이미 있으면 다시 쓰지 않는다.
-- ~~**위저드 발행의 `description` 은 이번엔 선택**(비면 NULL) — S1 이 위저드 발행 단계에 칸을 넣으면서 필수로 전환한다. 편집기 · 복원 경로는 필수.~~ **#190 폐지**(ADR-064 Amendment 1) — 어느 경로도 설명을 받지 않는다. 컬럼 제거 · `restored_from` · `maps.description` 은 TASK-176 배경 슬라이스가 만든다(0050).
+- ~~**위저드 발행의 `description` 은 이번엔 선택**(비면 NULL) — S1 이 위저드 발행 단계에 칸을 넣으면서 필수로 전환한다. 편집기 · 복원 경로는 필수.~~ **#190 폐지**(ADR-064 Amendment 1) — 어느 경로도 설명을 받지 않는다. 컬럼 제거 · `restored_from` · `maps.description` 은 TASK-176 배경 슬라이스가 만든다(0051 — 0050 은 #190 전역 설정).
 - 테스트 `tests/map_versions.rs` +4(벡터 발행·소스 왕복·중복 409·설명 필수 / 빈 배경 / 복원 = v3(v1) · 행 3 · 폴더 공유 · v1 삭제 후 폴더 잔존 / DXF 소스 파싱 + 회전 90° extent 6×10) · `cad` 단위 +3.
 
 ## 이월 · 후속
