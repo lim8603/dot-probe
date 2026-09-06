@@ -24,7 +24,7 @@
 | # | 범위 | 상태 |
 |---|---|---|
 | S0 | 서버 계약 — `CrsParams.rotation_deg` + 변환식 · `map_versions.description`(발행 필수, ⑥) · `source_format='probe-vec'` · `GET /maps/{id}/versions/{v}/source` · 발행 본문 변형(벡터 세트 + CRS + 설명) · 래스터 회전 리샘플(bilinear) · **되돌리기 = 복원 발행**(`POST /maps/{id}/versions/{v}/restore` → v{n+1} · ADR-065 결정 5) · **저장 폴더 = 콘텐츠 해시 기준 공유**(`storage_path` 를 해시로 · 같은 해시 버전은 폴더 공유 · 참조 0 일 때 삭제) + `idx_map_versions_map_content` 유일 인덱스 제거(Master #188 확인) · 테스트 | **Done (#188)** |
-| S1 | 화면 골격 — `MapMasterDetail` 「편집」 진입 · `BackgroundEditorView`(캔버스 + 도구 열 + 속성 패널) · 벡터 미리보기(OL) · 「새 버전 발행」 다이얼로그(설명 필수) — **보정 도구부터**(원점 집기 · 두 점 스케일 · 두 점 회전) | Planned |
+| S1 | 화면 골격 — `MapMasterDetail` 「편집」 진입 · `BackgroundEditorView`(캔버스 + 도구 열 + 속성 패널) · 벡터 미리보기(OL) · 「새 버전 발행」 다이얼로그(~~설명 필수~~ **#190 ADR-064 Amendment 1: 설명 없음** — 변경 목록 + 타일 안내 + 확인) — **보정 도구부터**(원점 집기 · 두 점 스케일 · 두 점 회전) | Planned |
 | S2 | 벡터 편집 — 선분 추가/삭제/끝점 이동 · 레이어 이동/추가/삭제 · 스냅(격자·끝점) · 되돌리기 | Planned |
 | S3 | e2e — DXF 임포트 v1 → 편집기에서 회전 보정 + 벽 추가 → 발행 v2(설명) → 솔루션 재핀 → 편집기 타일이 v2 | Planned |
 
@@ -44,7 +44,7 @@
 - **`GET /maps/{id}/versions/{v}/source`** → `MapVersionSource{source_format, source, crs, extent}` — DXF 는 저장본 파싱 + `layer_mapping` 시맨틱 재부착 · probe-vec 는 저장본 · PNG 는 422.
 - **`POST /maps/{id}/versions/{v}/restore {description}`** → 201 새 행(version_no+1 · 같은 해시/폴더/CRS/타일) · 렌더 없음 · 최신 버전은 409 · 폴더 없으면 409.
 - **삭제** = 같은 `storage_path` 를 쓰는 다른 버전이 있으면 파일을 남긴다 · 발행 잡은 폴더에 원본이 이미 있으면 다시 쓰지 않는다.
-- **위저드 발행의 `description` 은 이번엔 선택**(비면 NULL) — S1 이 위저드 발행 단계에 칸을 넣으면서 필수로 전환한다. 편집기 · 복원 경로는 필수.
+- ~~**위저드 발행의 `description` 은 이번엔 선택**(비면 NULL) — S1 이 위저드 발행 단계에 칸을 넣으면서 필수로 전환한다. 편집기 · 복원 경로는 필수.~~ **#190 폐지**(ADR-064 Amendment 1) — 어느 경로도 설명을 받지 않는다. 컬럼 제거 · `restored_from` · `maps.description` 은 TASK-176 배경 슬라이스가 만든다(0050).
 - 테스트 `tests/map_versions.rs` +4(벡터 발행·소스 왕복·중복 409·설명 필수 / 빈 배경 / 복원 = v3(v1) · 행 3 · 폴더 공유 · v1 삭제 후 폴더 잔존 / DXF 소스 파싱 + 회전 90° extent 6×10) · `cad` 단위 +3.
 
 ## 이월 · 후속
