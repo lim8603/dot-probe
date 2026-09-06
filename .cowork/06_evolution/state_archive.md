@@ -3046,3 +3046,15 @@ eslint/build 0 · **실 바이너리(S4a)·실 스택 브라우저(S4b) verify-b
 
 - **#186 (2026-09-05) — ADR-063 규약 구현 ①~⑤ 완주 (한 세션).** 브리핑→"ADR-063구현 착수"→실사→① 서버(044c08ab·CI)→② 실사=이미 있음→③ probe-world `direct_comm`+오버레이 검증/조인+0043(503bb311)→④ 승격 핀+게이트(③+④ 푸시 → ① CI cancelled·33931174095 success)→⑤ 화면 전부(fdf8c5d6·e2e 실 브라우저 5/5·회귀 15/15·CI 33932430653)→문서.
   **AI 판단 7건(Master 검수 대상, TASK-174 §판단)**: 조직 소유=필터 축 · 단계=신호 이름 배열 · 도어/충전기=설계 노트 초안 · 오버레이 참조 조직 규칙(표준 ∨ 솔루션 조직) · 롤백=핀 유지 · 초안 매니페스트=참조 미리보기 · Port 통신 ID 미착수. **기존 결함/함정 발견**: `sw_instances` 테스트 원시 `?organization_id=` + 누적 행 · `tests/test_support_gate.rs` expect_used 3(feature clippy 조합) · 같은 브랜치 연속 푸시가 앞 CI 를 취소한다(concurrency).
+
+## #190 마무리 하베스트 이관분 (2026-09-06, R1 — `project_state.md` 최근 3세션 = #190·#189·#188 유지)
+
+### 한 줄 상태 — #187 원문
+
+〔#187 후반〕 **Build Phase — #187(후반): 디자인 마스터 1차 수정 8파일 반입 · 배경 버전 핀 tracer Done(ADR-020 §4 이행 · 0045) · ADR-064 배경 에디터(Proposed) + TASK-175/176 신설. 다음 = ADR-064 확인 → TASK-176(기준정보 보강) → 시안 뒤 TASK-175.**
+〔#187 전반〕 **Build Phase — #187: TASK-174 후속 5/6 완료 — 계약 3건(`referenced_by{live,draft}` 0044 · `GET /protocols/{id}/pins` · `Port.comm_id`) + 화면 정합 ⓓ(상세 카드 인라인 저작 · 추가 다이얼로그 격자 제거) · ⓔ(초안 핀 점선 「예정」 칩). 남은 ⓕ(설비 카드 오버라이드 축소)는 Master 시안 손질본 뒤. 다음 = Master 시안 손질 → ⓕ → 검수 → 9/21 CI.**
+
+### 현재 작업 스트림 — #187 원문
+
+- **#187 후반 — 디자인 1차 수정 회신 + 배경 버전 핀.** Master URL 8건 반입(시안 7 + master-changes → design-context 새 항목 · CLAUDE.md 🧭 서식 한 줄 · design-protocol 재발급 요청) → 계약 ①~⑦ 실사표 → Master 질문(배경 버전 상세) → 실사 = 배경 버전(map_versions)·월드팩 두 축 미연결 · 편집기가 최신 버전 읽음(ADR-020 §4 미구현) → 권고(핀 신설 → 월드팩 정렬 후속) → Master 「권고대로」 + ⑦ 범위 결정 → 0045 + 핀 배선(서버 `check_map_version` · 삭제 가드 · `tests/map_pin.rs`) + 클라(`useMapVersions` · `useMapBackground(mapId, versionId)` · 생성/재핀 다이얼로그 · 관제 `mapVersionId`) → e2e 37/37 → dd95165e → ADR-064 · TASK-175 · TASK-176 · 디자인 답 확정 + 배경 에디터 시안 요청.
+- **#187 (2026-09-05) — TASK-174 후속 계약 3건 (ⓐⓑⓒ).** 브리핑→Master "TASK-174 후속 6건 시작하자"→실사(회신 블록 · protocols.rs · Port · 포트 패널 시안)→서버(0044 뷰 · `ReferencedBy`/`ProtocolReference` · `/pins` · `Port.comm_id` · `validate_ports`)→클라(`useProtocolReferences`/`headPinnedBy` · 「참조 솔루션」 표 · 버전 안내 · 포트 패널 「통신 ID」 RF 전용)→게이트 각각 exit code→e2e 실 브라우저(protocols 5/5 · layout-editor 12/12, 첫 회 실패 = 매체 조회가 서버 문서(`overlay.doc`)를 봐서 편집 중 참조를 못 봄 → 편집 문서(`doc`)로)→커밋 c07d38bd `[skip ci]`→문서→Master 「ⓓⓔ 지금, ⓕ 대기」→ⓓ(`ProtocolsView`: 다이얼로그 격자 제거·`created` 폴백으로 카드 자동 열림·인라인 격자 저작·저장 막대 = 버전 안내+되돌리기/저장·낙관적 잠금 `updated_at`+`If-Match`) · ⓔ(`SolutionDetailView` 초안 핀 = 점선 칩 「예정」 + 「승격 시 head 버전으로 핀합니다」)→e2e protocols 2/2·solutions 2/2(첫 회 실패 = 만든 행이 이미 선택돼 재클릭이 토글 해제)→커밋 8fbd04d7 `[skip ci]`. **AI 판단**: 버전 안내의 n 은 행 카운트 `live` 가 아니라 `/pins` 의 「초안 아님 ∧ version = head」(서버 bump 술어와 동일) · RF 포트 통신 ID 누락 = 경고이지 422 아님 · `referenced_by_count` 합계 유지.
