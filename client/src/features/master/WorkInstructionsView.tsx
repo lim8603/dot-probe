@@ -30,10 +30,9 @@ type UpsertPack = components['schemas']['UpsertPack'];
  * 상세/승인 액션은 `PackDetail`(중첩) 형태라 `apiClient` 로 직접 다루고,
  * 목록만 공통 CRUD 프레임(`useCrudResource`)에 얹는다.
  *
- * #111 시안 정합: 상세를 목록 아래가 아니라 옆에 둔다(`MasterDetailLayout`).
- * 이 뷰는 상세 패널이 **자체 헤더**(이름 · `v{n}`)를 갖고 있어 `MasterDetailShell`
- * 로 감싸지 않는다 — S2(TASK-177)에서 넷과 같은 카드(탭 둘 · 편집 토글)로 옮긴다.
- * 승인 워크플로는 서버 0053 에서 걷었다(ADR-065 결정 7) — 버전 탭 · 참조 솔루션 표는 S1/S2.
+ * #111 시안 정합: 상세를 목록 아래가 아니라 옆에 둔다(`MasterDetailLayout`). 상세 패널이
+ * `MasterDetailShell` 을 스스로 세운다(TASK-177 S2 — 탭 둘 · 편집 토글 · 버전 탭 · 참조 표).
+ * 승인 워크플로는 서버 0053 에서 걷었다(ADR-065 결정 7).
  */
 export default function WorkInstructionsView() {
   const { t, i18n } = useTranslation('solution');
@@ -69,7 +68,7 @@ export default function WorkInstructionsView() {
   });
 
   // 좌측 452 px 에 맞춰 **고르기 위한 정보**만 남긴다(시안 좌측). 해시는 목록에
-  // 두지 않는다(디자인 2차 A — 이름 아래 해시 조각 제거); 버전 `v{n}` 은 TASK-177.
+  // 두지 않는다(디자인 2차 A — 이름 아래 해시 조각 제거).
   const columns: GridColDef[] = useMemo(
     () => [
       {
@@ -141,18 +140,16 @@ export default function WorkInstructionsView() {
         }
         detail={
           selected ? (
-            <Box sx={{ flex: 1, minHeight: 0, overflowY: 'auto', p: 2.5 }}>
-              <WorkInstructionDetailPanel
-                key={selected.id}
-                pack={selected}
-                canWrite={canWrite}
-                onChanged={() => crud.refresh()}
-                onDeleted={() => {
-                  if (selectedId) toggle(selectedId);
-                  crud.refresh();
-                }}
-              />
-            </Box>
+            <WorkInstructionDetailPanel
+              key={selected.id}
+              pack={selected}
+              canWrite={canWrite}
+              onChanged={() => crud.refresh()}
+              onDeleted={() => {
+                if (selectedId) toggle(selectedId);
+                crud.refresh();
+              }}
+            />
           ) : null
         }
       />

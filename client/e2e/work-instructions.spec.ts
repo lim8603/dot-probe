@@ -50,20 +50,32 @@ test('작업지시서 — 빈 초안 추가 → 스텝 저장(v1 제자리) → 
   await expect(dialog.getByRole('button', { name: '추가' })).toBeDisabled();
   await dialog.getByRole('radio', { name: '빈 초안' }).click();
   await dialog.getByLabel('명칭').fill(name);
-  await expect(dialog.getByText('스텝 없는 초안이 만들어집니다')).toBeVisible();
+  await expect(dialog.getByText('빈 초안이 v1 로 섭니다')).toBeVisible();
   await dialog.getByRole('button', { name: '추가' }).click();
   await expect(dialog).toBeHidden();
 
-  // 생성 직후 디테일 패널이 열린다(수정일 desc 정렬로 최상단 자동 선택) — 머리는 v1.
-  await expect(page.getByRole('button', { name: '스텝 추가' })).toBeVisible();
+  // 생성 직후 카드가 읽기로 열린다(수정일 desc 정렬로 최상단 자동 선택) — 머리는 v1 · 스텝 없음.
+  await expect(page.getByRole('heading', { name })).toBeVisible();
+  await expect(page.getByText('등록된 스텝이 없습니다')).toBeVisible();
   await expect(rowByName(page, name).getByText('v1')).toBeVisible();
 
-  // ── 리치 스텝 추가 + 저장 (서버가 해시 재계산 · 핀 없으니 v1 제자리) ─────────
+  // ── 「편집」 → 리치 스텝 추가 + 저장 (서버가 해시 재계산 · 핀 없으니 v1 제자리) ──
+  await page.getByTestId('detail-edit').click();
+  await expect(page.getByTestId('edit-toggle-note')).toHaveText('핀한 솔루션이 없어 v1 제자리에서 저장됩니다');
   await page.getByRole('button', { name: '스텝 추가' }).click();
   await page.getByLabel('지시 본문').fill(body);
-  await page.getByRole('button', { name: '저장', exact: true }).click();
-  // 저장 성공 = dirty 해소 → 저장 버튼 비활성(완료 신호, PUT 커밋 대기).
-  await expect(page.getByRole('button', { name: '저장', exact: true })).toBeDisabled();
+  await page.getByTestId('edit-toggle-save').click();
+  // 저장 성공 = 카드가 읽기로 돌아온다(저장 막대 사라짐 · PUT 커밋 완료).
+  await expect(page.getByTestId('edit-toggle-bar')).toHaveCount(0);
+  await expect(page.getByText(body)).toBeVisible();
+
+  // 「버전」 탭 — 제자리 저장이라 v1 한 행 · 최신 행엔 되돌리기 없음.
+  await page.getByTestId('detail-tab-versions').click();
+  const versionTable = page.getByRole('table', { name: '작업지시서 버전' });
+  await expect(versionTable.locator('[data-version-row]')).toHaveCount(1);
+  await expect(versionTable.getByText('현재')).toBeVisible();
+  await expect(versionTable.getByRole('button', { name: '되돌리기' })).toHaveCount(0);
+  await page.getByTestId('detail-tab-compose').click();
 
   // API 결속: v1 그대로 + 스텝 1개(본문 = { body } 컨벤션) + 해시 + 버전 행 1(발행자 = admin).
   const found = await request.get(
@@ -90,7 +102,7 @@ test('작업지시서 — 빈 초안 추가 → 스텝 저장(v1 제자리) → 
   await page.getByRole('button', { name: '삭제', exact: true }).click();
   await page.getByRole('dialog').getByRole('button', { name: '삭제' }).click();
   await expect(page.getByRole('dialog')).toBeHidden();
-  await expect(page.getByRole('button', { name: '스텝 추가' })).toBeHidden();
+  await expect(page.getByTestId('detail-edit')).toHaveCount(0);
   const afterRes = await request.get(
     `/api/v1/work-instructions?filter[name]=${encodeURIComponent(name)}`,
     auth,
@@ -145,12 +157,12 @@ test('작업지시서 — 팩 파일 임포트: 서버 PackDetail JSON 왕복 �
   });
   await expect(dialog.getByText('스텝 2개')).toBeVisible();
   await expect(dialog.getByLabel('명칭')).toHaveValue(name);
-  await expect(dialog.getByText('임포트한 스텝으로 초안이 만들어집니다')).toBeVisible();
+  await expect(dialog.getByText('임포트한 팩이 v1 로 섭니다')).toBeVisible();
   await dialog.getByRole('button', { name: '추가' }).click();
   await expect(dialog).toBeHidden();
 
-  // 초안이 열리고 임포트한 스텝 본문이 편집기에 실려 있다.
-  await expect(page.getByRole('button', { name: '스텝 추가' })).toBeVisible();
+  // 카드가 읽기로 열리고 임포트한 스텝 본문이 실려 있다.
+  await expect(page.getByRole('heading', { name })).toBeVisible();
   await expect(page.getByText('QR 을 읽어 위치를 확인한다.')).toBeVisible();
 
   // API 결속: v1 · 스텝 2 · 카테고리 · 본문이 파일 그대로(파일의 버전 번호는 안 따라온다).

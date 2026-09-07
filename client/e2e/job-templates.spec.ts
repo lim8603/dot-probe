@@ -40,26 +40,41 @@ test('작업양식 — 빈 골격 추가 → 편집에서 골격 검증 게이�
   // 방금 만든 양식이 열린다 — 스텝 없음.
   await expect(page.getByText('등록된 스텝이 없습니다')).toBeVisible();
 
-  // ── 「편집」 → 스텝 추가 (Primitive, action 비움) → 골격 검증 게이트 ─────────
-  await rowByName(page, name).getByRole('button', { name: '편집' }).click();
-  await expect(dialog.getByText('작업양식 편집')).toBeVisible();
-  await dialog.getByRole('button', { name: '스텝 추가' }).click();
-  await dialog.getByRole('button', { name: '저장' }).click();
-  // action 이 비어 유효하지 않다 — 에러 배너가 뜨고 다이얼로그는 유지된다.
-  await expect(dialog.getByText('고정작업은 동작이', { exact: false })).toBeVisible();
-  await expect(dialog).toBeVisible();
+  // ── 카드 「편집」 → 스텝 추가 (Primitive, action 비움) → 골격 검증 게이트 ─────
+  // 작업양식은 저장마다 새 버전이다(ADR-065 ⑧) — 저장 막대가 「저장하면 v2」를 말한다.
+  await page.getByTestId('detail-edit').click();
+  await expect(page.getByTestId('edit-toggle-note')).toHaveText('저장하면 v2');
+  await page.getByRole('button', { name: '스텝 추가' }).click();
+  await page.getByTestId('edit-toggle-save').click();
+  // action 이 비어 유효하지 않다 — 에러 배너가 뜨고 편집은 유지된다.
+  await expect(page.getByText('고정작업은 동작이', { exact: false })).toBeVisible();
+  await expect(page.getByTestId('edit-toggle-bar')).toBeVisible();
 
-  // ── action + 노드({자리}) 채움 → 저장 ─────────────────────────────────────
-  await dialog.getByLabel('동작(action)').fill('navigate');
+  // ── action + 노드({자리}) 채움 → 저장 → 카드가 읽기로 · v2 ───────────────────
+  await page.getByLabel('동작(action)').fill('navigate');
   // 노드에 자리를 저작한다 — 서버가 이 target 에서 자리(station)를 파생한다.
-  await dialog.getByLabel('노드').fill('{station}');
-  await dialog.getByRole('button', { name: '저장' }).click();
-  await expect(dialog).toBeHidden();
+  await page.getByLabel('노드').fill('{station}');
+  await page.getByTestId('edit-toggle-save').click();
+  await expect(page.getByTestId('edit-toggle-bar')).toHaveCount(0);
 
   await page.getByPlaceholder('이름으로 검색…').fill(name);
   await expect(rowByName(page, name)).toBeVisible();
+  await expect(rowByName(page, name)).toContainText('v2');
 
-  // ── API 확인: mission_skeleton 이 target 과 함께 결속됐다 ──────────────────
+  // ── 「버전」 탭: v2 현재 · v1 되돌리기 → v3(작업양식은 늘 새 버전) · 출처 「v1 에서 복원」 ──
+  await page.getByTestId('detail-tab-versions').click();
+  const versionTable = page.getByRole('table', { name: '작업양식 버전' });
+  await expect(versionTable.locator('[data-version-row]')).toHaveCount(2);
+  await versionTable.locator('[data-version-row="1"]').getByRole('button', { name: '되돌리기' }).click();
+  await expect(page.getByTestId('version-restore-outcome')).toHaveText('되돌리면 v3 이 됩니다 — 출처에 「v1 에서 복원」이 적힙니다.');
+  await dialog.getByRole('button', { name: '되돌리기' }).click();
+  await expect(page.getByText('v1 을 v3 으로 복원했습니다.')).toBeVisible();
+  await expect(versionTable.locator('[data-version-row="3"]')).toContainText('v1 에서 복원');
+  await page.getByTestId('detail-tab-compose').click();
+  // 되돌린 v3 = v1 의 빈 골격 — 스텝이 없다.
+  await expect(page.getByText('등록된 스텝이 없습니다')).toBeVisible();
+
+  // ── API 확인: v2 스냅샷에 mission_skeleton 이 target 과 함께 결속됐다 ──────
   const token = await apiToken(request);
   const auth = { headers: { Authorization: `Bearer ${token}` } };
   const res = await request.get(
@@ -75,17 +90,14 @@ test('작업양식 — 빈 골격 추가 → 편집에서 골격 검증 게이�
     }>;
   };
   expect(body.items.length).toBe(1);
-  expect(body.items[0].mission_skeleton).toEqual([
-    { kind: 'Primitive', action: 'navigate', target: '{station}' },
-  ]);
-  // 서버가 target 에서 자리를 파생해 노출한다.
-  expect(body.items[0].placeholders).toEqual(['station']);
+  expect(body.items[0].mission_skeleton).toEqual([]);
+  const v2 = (await (
+    await request.get(`/api/v1/job-templates/${body.items[0].id}/versions/2`, auth)
+  ).json()) as { mission_skeleton: Array<{ kind: string; action?: string; target?: string }> };
+  expect(v2.mission_skeleton).toEqual([{ kind: 'Primitive', action: 'navigate', target: '{station}' }]);
 
-  // ── 상세: 파생 자리(station)가 「오더가 채우는 자리」 칩(종류 = 노드)으로 선다 ──
-  await expect(page.getByText('오더가 채우는 자리')).toBeVisible();
-  const slot = page.locator('[data-template-slot="station"]');
-  await expect(slot).toBeVisible();
-  await expect(slot).toContainText('노드');
+  // ── 상세: 파생 자리(station) 칩은 v2 에서 섰다 — v3(빈 골격)에는 없다 ──
+  await expect(page.locator('[data-template-slot="station"]')).toHaveCount(0);
 
   // ── 정리: 삭제 ────────────────────────────────────────────────────────────
   await rowByName(page, name).getByRole('button', { name: '삭제' }).click();
@@ -192,26 +204,26 @@ test('작업양식 PackRef 스텝 — 작업지시서가 셀렉트 옵션으로 
     ).ok(),
   ).toBeTruthy();
 
-  // 편집 다이얼로그에서 PackRef 스텝의 셀렉트를 연다.
+  // 카드 「편집」에서 PackRef 스텝의 셀렉트를 연다.
   await page.goto('/master/job-templates');
   await page.getByPlaceholder('이름으로 검색…').fill(templateName);
-  await rowByName(page, templateName).getByRole('button', { name: '편집' }).click();
-  const dialog = page.getByRole('dialog');
-  await expect(dialog.getByText('작업양식 편집')).toBeVisible();
-  await dialog.getByRole('button', { name: '스텝 추가' }).click();
+  await page.getByRole('gridcell', { name: templateName, exact: true }).click();
+  await page.getByTestId('detail-edit').click();
+  await page.getByRole('button', { name: '스텝 추가' }).click();
 
   // 종류 = 작업지시서(PackRef)로 전환.
-  await dialog.getByLabel('종류').click();
+  await page.getByLabel('종류').click();
   await page.getByRole('option', { name: '작업지시서' }).click();
 
   // 셀렉트를 열면 시딩한 팩이 옵션으로 보이고, "noPacks" 안내는 뜨지 않는다.
   // 종류 콤보박스의 표시값도 '작업지시서'라 라벨이 겹치므로, 팩 셀렉트만
   // 정확 이름(값 없는 라벨 단독)으로 지정한다.
-  await expect(dialog.getByText('등록된 작업지시서가 없습니다')).toHaveCount(0);
-  await dialog.getByRole('combobox', { name: '작업지시서', exact: true }).click();
+  await expect(page.getByText('등록된 작업지시서가 없습니다')).toHaveCount(0);
+  await page.getByRole('combobox', { name: '작업지시서', exact: true }).click();
   await expect(page.getByRole('option', { name: packName })).toBeVisible();
 
-  // 정리: 다이얼로그 취소. (팩은 cleanup 픽스처가 치운다.)
+  // 정리: 편집 취소. (팩은 cleanup 픽스처가 치운다.)
   await page.keyboard.press('Escape');
-  await dialog.getByRole('button', { name: '취소' }).click();
+  await page.getByTestId('edit-toggle-bar').getByRole('button', { name: '취소' }).click();
+  await expect(page.getByTestId('edit-toggle-bar')).toHaveCount(0);
 });

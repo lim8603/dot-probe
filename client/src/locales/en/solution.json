@@ -20,8 +20,8 @@
       "namePlaceholder": "e.g. Picking standard procedure B",
       "file": "Pack file",
       "stepCount": "{{count}} step(s)",
-      "fileFoot": "A draft is created from the imported steps",
-      "blankFoot": "A draft without steps is created",
+      "fileFoot": "The imported pack becomes v1",
+      "blankFoot": "An empty draft becomes v1",
       "errors": {
         "notJson": "The file is not readable as JSON",
         "notPack": "Not a pack — expected { pack, steps }, { name, steps } or an array of steps"
@@ -40,8 +40,13 @@
       "lastEdited": "Last edited: {{when}}",
       "readonlyViewer": "Read-only — you do not have edit permission",
       "pinnedBy": "{{count}} pin(s)",
+      "stepCount": "Steps",
+      "referencedHint": "A solution references this pack, so it cannot be deleted",
       "placeholderTitle": "Select a work instruction",
       "placeholderDescription": "Pick a work instruction on the left to review its steps and approval state."
+    },
+    "versions": {
+      "title": "Work instruction versions"
     },
     "steps": {
       "title": "Steps",
@@ -1219,8 +1224,7 @@
     },
     "form": {
       "createTitle": "Add job template",
-      "editTitle": "Edit job template",
-      "name": "Name",
+            "name": "Name",
       "description": "Description"
     },
     "add": {
@@ -1232,8 +1236,8 @@
       "namePlaceholder": "e.g. Night transfer mission",
       "descriptionPlaceholder": "One line on what this template does",
       "file": "JSON file",
-      "fileFoot": "A template is created from the imported skeleton",
-      "blankFoot": "A template without steps is created — add steps under Edit",
+      "fileFoot": "The imported skeleton becomes v1",
+      "blankFoot": "An empty skeleton becomes v1 — steps are edited on the card",
       "errors": {
         "notJson": "The file is not readable as JSON",
         "notSkeleton": "Not a skeleton — expected { mission_skeleton } or an array of steps",
@@ -1242,6 +1246,9 @@
     },
     "validation": {
       "required": "This field is required"
+    },
+    "versions": {
+      "title": "Job template versions"
     },
     "steps": {
       "title": "Mission skeleton",
@@ -1276,7 +1283,9 @@
       "noSteps": "No steps registered",
       "kindPrimitive": "Primitive",
       "kindPackRef": "Work instruction ref",
-      "unknownPack": "Reference not found ({{id}}…)"
+      "unknownPack": "Reference not found ({{id}}…)",
+      "pinnedBy": "Pinned {{count}}",
+      "referencedHint": "A solution references this template, so it cannot be deleted"
     }
   },
   "layoutEditor": {

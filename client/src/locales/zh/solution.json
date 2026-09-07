@@ -20,8 +20,8 @@
       "namePlaceholder": "例：拣选标准流程 B",
       "file": "包文件",
       "stepCount": "{{count}} 个步骤",
-      "fileFoot": "将用导入的步骤创建草稿",
-      "blankFoot": "将创建不含步骤的草稿",
+      "fileFoot": "导入的指导包将成为 v1",
+      "blankFoot": "空草稿将成为 v1",
       "errors": {
         "notJson": "该文件无法按 JSON 读取",
         "notPack": "不是包格式 — 需要 { pack, steps }、{ name, steps } 或步骤数组"
@@ -40,8 +40,13 @@
       "lastEdited": "最后修改：{{when}}",
       "readonlyViewer": "只读 — 您没有编辑权限",
       "pinnedBy": "固定 {{count}}",
+      "stepCount": "步骤数",
+      "referencedHint": "有解决方案引用此指导书，无法删除",
       "placeholderTitle": "请选择作业指导书",
       "placeholderDescription": "在左侧列表中选择作业指导书，即可查看步骤与审批状态。"
+    },
+    "versions": {
+      "title": "作业指导书版本"
     },
     "steps": {
       "title": "作业步骤",
@@ -1219,8 +1224,7 @@
     },
     "form": {
       "createTitle": "添加作业模板",
-      "editTitle": "编辑作业模板",
-      "name": "名称",
+            "name": "名称",
       "description": "说明"
     },
     "add": {
@@ -1232,8 +1236,8 @@
       "namePlaceholder": "例：夜间搬运任务",
       "descriptionPlaceholder": "用一句话说明此模板的用途",
       "file": "JSON 文件",
-      "fileFoot": "将用导入的骨架创建模板",
-      "blankFoot": "将创建不含步骤的模板 — 步骤在「编辑」中添加",
+      "fileFoot": "导入的骨架将成为 v1",
+      "blankFoot": "空骨架将成为 v1 — 步骤在卡片的「编辑」中修改",
       "errors": {
         "notJson": "该文件无法按 JSON 读取",
         "notSkeleton": "不是骨架格式 — 需要 { mission_skeleton } 或步骤数组",
@@ -1242,6 +1246,9 @@
     },
     "validation": {
       "required": "此项为必填项"
+    },
+    "versions": {
+      "title": "作业样式版本"
     },
     "steps": {
       "title": "任务骨架",
@@ -1276,7 +1283,9 @@
       "noSteps": "未登记步骤",
       "kindPrimitive": "标准动作",
       "kindPackRef": "引用作业指导书",
-      "unknownPack": "未找到引用 ({{id}}…)"
+      "unknownPack": "未找到引用 ({{id}}…)",
+      "pinnedBy": "固定 {{count}}",
+      "referencedHint": "有解决方案引用此作业样式，无法删除"
     }
   },
   "layoutEditor": {
