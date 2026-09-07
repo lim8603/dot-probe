@@ -193,6 +193,9 @@
 - **통합 테스트의 admin 은 `admin` 이 아니다 (#191)** — 픽스처는 `common::admin_username()` = `t-<suite>-admin` 을 만든다. 발행자 이름 같은 사용자 유래 값을 단언할 때 리터럴 `"admin"` 을 적으면 2건이 바로 깨진다(map_versions).
 - **뷰를 읽기 표면으로 두면 `INSERT … RETURNING *` 은 다른 모양이다 (#191)** — `map_version_rows`(조인 컬럼 `created_by_name`) 를 `MapVersion` 의 SELECT 로 쓰는 순간, 테이블에 대한 `RETURNING *` 은 그 구조체로 디코딩되지 않는다. `RETURNING id` → 뷰 재조회로 일원화한다(robot_instance_rows #190 과 같은 관용구).
 - **통합 테스트가 한 번 빨갛고 재현 안 되면 본문을 단언 메시지에 넣어 둔다 (#191)** — crud 조직 중복 코드 테스트가 201 로 1회(+단독 1회) 실패했다가 통과했다. `let (status, _)` 로 본문을 버리면 다음 재발 때도 아무것도 모른다 — `assert_eq!(status, …, "body = {dup}")`.
+- **i18next 로케일에 객체 배열을 넣으면 키 타입이 폭발한다 (#192)** — `guide.pages.*.sections: [{title, body}]` 를 넣자 무관한 `ErrorBoundary` 의 `t('error.title')` 이 **TS2589**(instantiation excessively deep)로 죽었다. 절 목록은 **슬러그 키 객체**(`{ s1: {…}, s2: {…} }`)로 두고 `Object.values` 로 읽는다 — 파리티 테스트(`locales.test.ts`)도 배열은 잎으로 보므로 객체가 더 낫다.
+- **알림 토스트는 드로어보다 위다 (#192)** — MUI Snackbar(z-index 1400)가 우측 드로어(1200) 머리와 같은 자리에 떠서 `getByRole('button', { name: '닫기' })` 가 토스트 쪽을 잡고, 스코프를 좁혀도 클릭이 가로채인다. 드로어 닫기 검증은 **Escape** 로 하고, 닫기 버튼은 가시성만 단언한다. 앱 바는 `zIndex.drawer + 1` 이라 드로어 안에 `<Toolbar />` 스페이서가 없으면 머리가 앱 바 밑에 숨는다(clipped drawer 관용구).
+- **시안의 안내문은 시안 시점의 화면을 말한다 (#192)** — `guideSections` 에 「v1 로 선다」 · 「버전 탭에서 되돌린다」 · 「승인 절차가 없다」가 있었는데 셋 다 TASK-177 뒤의 화면이다. 안내 드로어 본문은 **지금 화면의 사실**로 쓰고 미래는 「아직 없는 것」 절로 가른다 — 그 절을 지우는 일이 후속 TASK 의 체크리스트가 된다([[declared-is-not-effective]]).
 
 ## 외부 참고 자료
 
