@@ -46,7 +46,7 @@
       "placeholderDescription": "在左侧列表中选择作业指导书，即可查看步骤与审批状态。"
     },
     "versions": {
-      "title": "已发布背景版本"
+      "title": "作业指导书版本"
     },
     "steps": {
       "title": "作业步骤",
@@ -1061,31 +1061,7 @@
       }
     },
     "versions": {
-      "title": "已发布背景版本",
-      "loading": "正在加载背景版本…",
-      "error": "加载背景版本失败",
-      "empty": "尚无已发布背景版本 — 请用「发布新版本」创建第一个版本",
-      "version": "版本",
-      "hash": "内容哈希",
-      "extent": "现场范围",
-      "tiles": "瓦片",
-      "tileSummary": "{{count}} 个（z0–z{{maxZoom}}）",
-      "publishedAt": "发布时间",
-      "publishedBy": "发布者",
-      "refs": "引用",
-      "current": "当前",
-      "restore": "恢复",
-      "restoreTitle": "恢复到 v{{version}}",
-      "restoreSub": "将该版本的背景重新发布为最新版本。当前版本仍保留在记录中。",
-      "restoreConfirm": "恢复后将成为 v{{next}} — 来源栏记为「从 v{{from}} 恢复」。",
-      "restored": "已将 v{{from}} 恢复为 v{{to}}。",
-      "origin": {
-        "label": "来源",
-        "import": "导入 · {{format}}",
-        "editor": "编辑器",
-        "blank": "空白背景",
-        "restored": "从 v{{from}} 恢复"
-      }
+      "title": "已发布背景版本"
     },
     "import": {
       "action": "导入",

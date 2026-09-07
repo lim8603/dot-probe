@@ -46,7 +46,7 @@
       "placeholderDescription": "왼쪽 목록에서 작업지시서를 선택하면 스텝과 승인 상태를 확인할 수 있습니다."
     },
     "versions": {
-      "title": "발행 배경 버전"
+      "title": "작업지시서 버전"
     },
     "steps": {
       "title": "작업 스텝",
@@ -1061,31 +1061,7 @@
       }
     },
     "versions": {
-      "title": "발행 배경 버전",
-      "loading": "배경 버전을 불러오는 중…",
-      "error": "배경 버전을 불러오지 못했습니다",
-      "empty": "발행된 배경 버전이 없습니다 — 「새 버전 발행」으로 첫 버전을 만드세요",
-      "version": "버전",
-      "hash": "콘텐츠 해시",
-      "extent": "현장 범위",
-      "tiles": "타일",
-      "tileSummary": "{{count}}장 (z0~z{{maxZoom}})",
-      "publishedAt": "발행일",
-      "publishedBy": "발행자",
-      "refs": "참조",
-      "current": "현재",
-      "restore": "되돌리기",
-      "restoreTitle": "v{{version}} 로 되돌리기",
-      "restoreSub": "그 버전의 배경을 새 버전으로 복원합니다. 지금 버전은 기록에 그대로 남습니다.",
-      "restoreConfirm": "되돌리면 v{{next}} 이 됩니다 — 출처에 「v{{from}} 에서 복원」이 적힙니다.",
-      "restored": "v{{from}} 을 v{{to}} 으로 복원했습니다.",
-      "origin": {
-        "label": "출처",
-        "import": "임포트 · {{format}}",
-        "editor": "편집기",
-        "blank": "빈 배경",
-        "restored": "v{{from}} 에서 복원"
-      }
+      "title": "발행 배경 버전"
     },
     "import": {
       "action": "임포트",

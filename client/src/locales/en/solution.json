@@ -46,7 +46,7 @@
       "placeholderDescription": "Pick a work instruction on the left to review its steps and approval state."
     },
     "versions": {
-      "title": "Published background versions"
+      "title": "Work instruction versions"
     },
     "steps": {
       "title": "Steps",
@@ -1061,31 +1061,7 @@
       }
     },
     "versions": {
-      "title": "Published background versions",
-      "loading": "Loading background versions…",
-      "error": "Failed to load background versions",
-      "empty": "No published background versions yet — 「Publish new version」 creates the first",
-      "version": "Version",
-      "hash": "Content hash",
-      "extent": "Site extent",
-      "tiles": "Tiles",
-      "tileSummary": "{{count}} (z0–z{{maxZoom}})",
-      "publishedAt": "Published",
-      "publishedBy": "Published by",
-      "refs": "Refs",
-      "current": "Current",
-      "restore": "Restore",
-      "restoreTitle": "Restore v{{version}}",
-      "restoreSub": "Re-publishes that version's background as the newest version. The current version stays in the history.",
-      "restoreConfirm": "Restoring creates v{{next}} — its origin will read 「restored from v{{from}}」.",
-      "restored": "Restored v{{from}} as v{{to}}.",
-      "origin": {
-        "label": "Origin",
-        "import": "Import · {{format}}",
-        "editor": "Editor",
-        "blank": "Blank background",
-        "restored": "Restored from v{{from}}"
-      }
+      "title": "Published background versions"
     },
     "import": {
       "action": "Import",
