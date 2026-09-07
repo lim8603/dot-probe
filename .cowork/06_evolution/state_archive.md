@@ -3082,3 +3082,26 @@ eslint/build 0 · **실 바이너리(S4a)·실 스택 브라우저(S4b) verify-b
 ### 활성 Task — #189 원문
 
 〔#189〕 ✅ 디자인 A 재발급 · B · C · 후속 2판 반입(시안 20여 장 · 은퇴 2) · ADR-067(월드팩 = 승격 산출물) · 역할 부여 규칙(자기 등급 이하) 구현 · TASK-176 화면 = 사용자 · 조직(0048 rename) · 운반물(⑧ 0049 · `SuggestField` · `BatchCreateDialog`) 슬라이스 Done · TASK-177(버전 모델 UX) · TASK-178(솔루션 1페이지 + 편집기 개편) 신설 · 디자인 요청 3건 중 2건 회신(주문 프레임 · 제목) 반입. ▶ 다음 = design-context 정리(승인 대기) → TASK-176 로봇 슬라이스 → 설비 → … → TASK-177 → TASK-178.
+
+## #193 마무리 하베스트 이관분 (2026-09-08, R1 — `project_state.md` 최근 3세션 = #193·#192·#191 유지)
+
+### 활성 Task — #190 원문
+
+〔#190〕 ✅ design-context 정리 · 검수 10건 판정 · 「보관」 · ADR-066 Amendment 1(enable) · ADR-064/065 Amendment 1(버전 설명 제거) · 재상정 6 승인 · 디자인 동기화 요청 · TASK-176 로봇 슬라이스 Done(0050 전역 설정 · 셀 배열 · 로봇 화면 · `SettingsView`).
+
+### 한 줄 상태 — #190 원문
+
+〔직전 #190〕 **Build Phase — #190(2026-09-06): design-context 정리(3,814 → 980줄 · 아카이브 신설) + Master 검수 10건 판정(승인 7 · 정정 2 · 보완 1) + 「보관」 어휘 확정 + ADR-066 Amendment 1(셀은 끄고 안 지움) + ADR-064/065 Amendment 1(버전 설명 제거) + 재상정 6건 승인 + 디자인 동기화 요청 발신 + **TASK-176 로봇 슬라이스 Done**(0050 전역 설정 · `CellArrayField` · `SettingsView` · `robot_instance_rows`). 다음 = 설비 슬라이스.**
+
+### 현재 작업 스트림 — #190 원문
+
+- **#190 (2026-09-06) — design-context 정리 + Master 검수 10건 판정 + 결정 4(보관 · enable · 버전 설명 제거 · 접두어 전역 설정) + TASK-176 로봇 슬라이스.** 브리핑→Master 「1 정리부터 · 검수 10건 표 · 끝나면 TASK-176」→**design-context 3,814 → 980줄**(닫힌 23절 원문 → `design-context-archive.md` · §📋 열린 것 7 · §📦 요약 + 반입 커밋)→검수 10건 표(Explore 수집 · 15 → 4 압축 불일치 발견)→**Master 판정**: 1·3·4·6·7·10 승인 · **5 설명 = 배경 속성**(버전 설명 범위 확인 중) · **8 접두어 = 사용자 입력 + 전역 설정 기본값**(TASK-176 ⑨) · **9 포트/셀 = enable, 개별 셀 삭제 없음**(ADR-066 Amendment 1 · 「되살리기」 철회 · 새 시안 요청) · 4 → B57 로그인 스로틀 이월 · 2 「은퇴」 낱말 = 「보관」 권고 대기 · 문서 불일치 원장(15건 처분) = 세션로그 #190 §2 · 코드↔시안 괴리 실측(34장: 정합 12 · 부분 14 · 미착수 8)→「보관」 확정(로케일 · e2e · 용어집)→§🔄 동기화 요청→A 「버전 설명 제거」(ADR-064/065 Amendment 1) · B 「6건 승인」(원장 잔여 0)→**로봇 슬라이스**(probe-world `Cell.enabled` · 0050 `solution_settings` + `robot_instance_rows` · `settings.rs` · 배치 접두어 기본값 · `CellArrayField` · `RobotsView`/`RobotInstancePanel` · `SettingsView` · e2e robots/settings + 회귀 17 · 함정 = DataGrid 열 가상화가 좁은 패널의 액션 열을 DOM 에서 지움 · MUI Switch 역할 = `switch` · serve-test 는 `insecure-plaintext` 동반 빌드)→마감. 커밋 8 전부 `[skip ci]`. 상세 = [세션로그 #190](../members/lim8603/workspace/session_logs/session_2026-09-06_002.md).
+
+### 상태 셀 — #190 이하 원문
+
+〔직전 #190〕 Green — 커밋 7(문서 6 + 로봇 슬라이스 bc0ec4d5 · 전부 `[skip ci]`) · 로컬 게이트 전부 그린(fmt/clippy 0 · probe-world 65 · solution 전 스위트(`--no-fail-fast` 1회) · tsc/eslint 0 · vitest 259 · e2e robots 1 · settings 1 · master 회귀 17) · 미푸시 → 세션 끝 푸시 · 9/21 풀런 전 미검증 코드 커밋 = #187 4 + #188 1 + #189 6 + #190 2.** 〔직전 #189〕 Green — 커밋 17(전부 `[skip ci]` · 9월 규칙) · 로컬 게이트 전부 그린(fmt/clippy 0 · solution lib 121 · auth 10 · authz_sweep 2 · crud 9 · master_batch 6 · tsc/eslint 0 · vitest 254 · e2e users 9 · organizations 5 · payloads 4 · master-layout/robots 14) · 미푸시 → 세션 끝 푸시 · CI 마지막 판정 = 33932430653 success(#186 ⑤) · 9/21 풀런 1회 예정(미검증 코드 커밋 = #187 4 + #188 1 + #189 6).** 〔직전 #188〕 Green — 디자인 2차 요청 A·B·C + ADR-064/065/066 + TASK-175 S0 · TASK-176 서버 계약.
+
+### 마지막 갱신일 — #190 이하
+
+〔직전〕 2026-09-06 (#190 마감 — design-context 정리 · 검수 10건 판정 · 결정 4 · TASK-176 로봇 슬라이스. 상세 = [세션로그 #190](../members/lim8603/workspace/session_logs/session_2026-09-06_002.md).) 〔직전〕 2026-09-06 (#189 마감 — 디자인 A·B·C + 후속 2판 반입 · ADR-067 · 역할 부여 규칙 · TASK-176 사용자/조직/운반물 화면 · TASK-177/178 신설. 상세 = [세션로그 #189](../members/lim8603/workspace/session_logs/session_2026-09-06_001.md).) 〔직전〕 2026-09-05 (#188 — 디자인 2차 요청 3분할 · ADR-064/065/066 · TASK-175 S0 + TASK-176 서버 계약 · A 회신 반입. 상세 = [세션로그 #188](../members/lim8603/workspace/session_logs/session_2026-09-05_003.md).)
+
