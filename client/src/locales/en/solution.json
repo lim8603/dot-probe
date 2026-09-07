@@ -46,7 +46,7 @@
       "placeholderDescription": "Pick a work instruction on the left to review its steps and approval state."
     },
     "versions": {
-      "title": "Work instruction versions"
+      "title": "Published background versions"
     },
     "steps": {
       "title": "Steps",
@@ -1034,7 +1034,9 @@
       "newVersion": "Publish new version",
       "extent": "Site extent",
       "scaleValue": "1 drawing unit = {{metres}} m",
-      "floor": "Floor"
+      "floor": "Floor",
+      "openEditor": "Open editor",
+      "openEditorPending": "The background editor (vector edit · correction · publish) is not ready yet — a new version comes from the file wizard under “Publish new version”"
     },
     "add": {
       "source": "Source",
@@ -1178,15 +1180,6 @@
         }
       }
     },
-    "lineage": {
-      "title": "World pack lineage",
-      "loading": "Loading versions…",
-      "error": "Failed to load versions",
-      "empty": "No published world packs yet",
-      "hash": "Content hash",
-      "publishedAt": "Published",
-      "truncated": "Showing the latest 100 versions only"
-    },
     "form": {
       "createTitle": "Add background",
       "editTitle": "Edit background",
@@ -1200,17 +1193,6 @@
     },
     "validation": {
       "required": "This field is required"
-    },
-    "pinned": {
-      "title": "Referencing solutions",
-      "loading": "Loading…",
-      "empty": "No solution references this background",
-      "solution": "Solution",
-      "pin": "Pinned version",
-      "lifecycle": "Lifecycle",
-      "outdated": "Update available",
-      "outdatedHint": "Pinned below the latest v{{latest}} — re-pin from the solution page",
-      "unpinned": "No pin"
     }
   },
   "jobTemplates": {
@@ -1674,7 +1656,7 @@
           },
           "s4": {
             "title": "Restore",
-            "body": "In the versions table an old version can be restored as a new version. History is never erased; a restore is a version too."
+            "body": "The Versions tab re-publishes an old version as a new one. History is never erased — a restore is itself a version."
           },
           "s5": {
             "title": "Referencing solutions",
@@ -1682,7 +1664,7 @@
           },
           "s6": {
             "title": "Not yet",
-            "body": "Accepted files are DXF and PNG — PDF import is in preparation. The background editor (vector edits, alignment, editor publishing) is also pending, so new versions come only from the file wizard under \"Publish new version\"."
+            "body": "Accepted files are DXF and PNG — PDF import is in preparation. “Open editor” unlocks once the background editor (vector edits, alignment, editor publishing) lands — until then a new version comes only from the file wizard under “Publish new version”."
           }
         }
       },
@@ -1745,15 +1727,15 @@
           },
           "s4": {
             "title": "Editing and versions",
-            "body": "With a pinning solution present, saving creates a new version. Live pins stay where they are; re-pin from the solution detail."
+            "body": "The card opens read-only. Press Edit to change name, medium, contact level, organisation and the grid, then save — if a solution pins it, the save creates a new version. Live pins stay put; re-pin from the solution detail."
           },
           "s5": {
             "title": "Delete",
             "body": "A protocol referenced by a solution cannot be deleted. Clone it to make a new one instead."
           },
           "s6": {
-            "title": "Not yet",
-            "body": "The versions tab and restoring an old version are in preparation."
+            "title": "Restore",
+            "body": "The Versions tab re-publishes an old version as a new one. History is never erased — a restore is itself a version."
           }
         }
       },
@@ -1786,12 +1768,12 @@
             "body": "A step's body is natural language the robot interprets; the category (move · perceive · manipulate · verify) is optional. Saving recomputes the content hash."
           },
           "s3": {
-            "title": "Versions",
-            "body": "Edit on the card and save. When a live solution pins this instruction the save becomes a new version, otherwise it lands in place — there is no approval step; the version a live solution pins is the one in use."
+            "title": "Editing and versions",
+            "body": "The card opens read-only. Press Edit to change name, organisation and steps, then save — if a live solution pins this pack the save creates a new version, otherwise it lands in place. There is no approval step; the version a live solution pins is the one in use."
           },
           "s4": {
-            "title": "Not yet",
-            "body": "The versions tab, restoring an old version and the referencing-solutions table are in preparation."
+            "title": "Restore",
+            "body": "The Versions tab re-publishes an old version as a new one. History is never erased — a restore is itself a version."
           }
         }
       },
@@ -1804,7 +1786,7 @@
           },
           "s2": {
             "title": "Add",
-            "body": "Import a JSON skeleton or start blank. Steps are edited under Edit — a primitive needs an action, a work-instruction reference needs an approved instruction."
+            "body": "Import a JSON skeleton or start empty. Steps are edited on the card via Edit — a primitive needs an action, a pack reference needs a work instruction."
           },
           "s3": {
             "title": "Export",
@@ -1813,6 +1795,10 @@
           "s4": {
             "title": "Not yet",
             "body": "A visual DAG with branches and joins, and the filled-skeleton preview, arrive with the model refinement — today's skeleton is a sequential step list."
+          },
+          "s5": {
+            "title": "Editing and versions",
+            "body": "Every save of a job template makes a new version — the save bar says “saving makes v{n+1}”. The Versions tab restores an old skeleton, and the restore is itself a version."
           }
         }
       },

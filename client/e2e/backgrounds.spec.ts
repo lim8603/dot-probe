@@ -55,7 +55,13 @@ test('배경 추가 — 빈 배경 v1 + 버전 표 + 편집(배경 설명) + 값
 
   // ── 선택 → 버전 표: v1 현재 · 발행자 · 출처 「빈 배경」 · 설명 열 없음 ─────
   await rowByName(page, name).getByRole('gridcell', { name, exact: true }).click();
-  await expect(page.getByRole('heading', { name: '발행 배경 버전', exact: true })).toBeVisible();
+  // 참조 솔루션 표(넷 같은 이름 · 같은 표) — 아직 아무도 핀하지 않았다 · 편집기는 잠겨 있다(TASK-175).
+  await expect(page.getByRole('heading', { name: '참조 솔루션', exact: true })).toBeVisible();
+  await expect(page.getByText('참조하는 솔루션이 없습니다')).toBeVisible();
+  await expect(page.getByTestId('background-open-editor')).toBeDisabled();
+  // 현장 범위 = 빈 프레임 24 × 12.
+  await expect(page.getByText('폭 24.0 m × 높이 12.0 m')).toBeVisible();
+  await page.getByTestId('detail-tab-versions').click();
   const versions = page.getByRole('table', { name: '발행 배경 버전' });
   await expect(versions.getByRole('columnheader', { name: '발행자' })).toBeVisible();
   await expect(versions.getByRole('columnheader', { name: '출처' })).toBeVisible();
@@ -66,12 +72,8 @@ test('배경 추가 — 빈 배경 v1 + 버전 표 + 편집(배경 설명) + 값
   await expect(versions.getByText('admin')).toBeVisible();
   // 최신 행에는 되돌리기가 없다.
   await expect(versions.getByRole('button', { name: '되돌리기' })).toHaveCount(0);
-  // 참조 솔루션 표(같은 이름 · 같은 표) — 아직 아무도 핀하지 않았다.
-  await expect(page.getByRole('heading', { name: '참조 솔루션', exact: true })).toBeVisible();
-  await expect(page.getByText('참조하는 솔루션이 없습니다')).toBeVisible();
   await expect(page.getByRole('heading', { name: '월드팩 계보', exact: true })).toHaveCount(0);
-  // 현장 범위 = 빈 프레임 24 × 12.
-  await expect(page.getByText('폭 24.0 m × 높이 12.0 m')).toBeVisible();
+  await page.getByTestId('detail-tab-compose').click();
 
   // ── 편집 (명칭 · 배경 설명) — 소스 종류 칸은 없다(발행이 채운다) ──────────
   await rowByName(page, name).getByRole('button', { name: '편집' }).click();
@@ -159,6 +161,7 @@ test('배경 추가 — DXF 파일 → 위저드 매핑 · 좌표계 · 발행 �
   // ── 버전 표: v1 출처 「임포트 · DXF」 ──────────────────────────────────────
   await page.getByPlaceholder('이름으로 검색…').fill(name);
   await rowByName(page, name).getByRole('gridcell', { name, exact: true }).click();
+  await page.getByTestId('detail-tab-versions').click();
   const versions = page.getByRole('table', { name: '발행 배경 버전' });
   await expect(versions.getByText('v1', { exact: true })).toBeVisible();
   await expect(versions.getByText('임포트 · DXF')).toBeVisible();
@@ -201,6 +204,7 @@ test('배경 추가 — DXF 파일 → 위저드 매핑 · 좌표계 · 발행 �
   await page.reload();
   await page.getByPlaceholder('이름으로 검색…').fill(name);
   await rowByName(page, name).getByRole('gridcell', { name, exact: true }).click();
+  await page.getByTestId('detail-tab-versions').click();
   await expect(versions.getByText('v2', { exact: true })).toBeVisible();
   await expect(versions.getByText('편집기')).toBeVisible();
 
