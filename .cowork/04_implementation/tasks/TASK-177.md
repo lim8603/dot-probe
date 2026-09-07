@@ -2,7 +2,7 @@
 
 | 항목 | 값 |
 |---|---|
-| 상태 | **Planned (#189)** — 디자인 B 회신 반입 완료(2026-09-06). 착수 = TASK-176 사용자 슬라이스 뒤 |
+| 상태 | **In Progress (#192)** — **S0 서버 정합 Done (#192, 0053)** · S1 화면 공통 조각 → S2 넷 화면. 디자인 B 회신 반입 완료(2026-09-06) |
 | 담당 | Forge + Lux |
 | Milestone | MS-007 (Solution Client) |
 | Intent | INT-005 |
@@ -29,7 +29,7 @@
 
 | # | 내용 | 상태 |
 |---|---|---|
-| S0 | 서버 계약 정합 — 넷 공통 버전 행 `{version, published_at, published_by, origin, referenced_by}`(**#190 ADR-065 Amendment 1 — 설명 칸 없음 · 출처 = 저장/복원(원본 버전)/임포트**) · restore 3종(본문 없음 · 확인만) · 작업지시서 승인 철거(마이그레이션) · 작업양식 스냅샷 · openapi 재생성 | Planned |
+| S0 | 서버 계약 정합 — 넷 공통 버전 행 `{version, published_at, published_by, origin, referenced_by}`(**#190 ADR-065 Amendment 1 — 설명 칸 없음 · 출처 = 저장/복원(원본 버전)/임포트**) · restore 3종(본문 없음 · 확인만) · 작업지시서 승인 철거(마이그레이션) · 작업양식 스냅샷 · openapi 재생성 | **Done (#192)** — **0053** = `protocol_versions.created_by/restored_from` + 뷰 `protocol_version_rows` · `work_instruction_versions`(계열 이관: family 마지막 생성 팩 = 머리 · 계열 팩 = v1..vn 스냅샷 · 작업양식 `PackRef` 머리로 치환 · 비머리 삭제) + `work_instruction_packs.version` + `approval_state/approved_by/approved_at/family_id` DROP + 뷰 `work_instruction_rows`(pack_data 제외 · 참조 수) · `work_instruction_version_rows` · `job_template_versions`(현재 머리 백필) + 뷰 둘 · `solutions.work_instruction_pins` · `job_template_pins`(`[]`). 라우트 = 넷 공통 `GET /{domain}/{id}/versions[/{v}]` · `GET /{domain}/{id}/pins` · `POST /{domain}/{id}/versions/{v}/restore`(무본문 · 머리 = 409 · 시스템 규약 = 409). 규칙 = 규약 · 작업지시서 PUT = 핀 없으면 제자리(스냅샷 행 갱신 · created_at = now) / 비초안 핀이면 `+1` · **작업양식 PUT = 항상 `+1`(⑧ 잠금 번호 = 머리 번호)** · 삭제 = 참조 솔루션 있으면 409. `submit/approve/reject/clone` 철거. 테스트 = `tests/versions.rs` 3(작업지시서 핀 → v2 · 복원 제자리/`restored_from` · pins · 삭제 409 / 작업양식 저장마다 버전 · 복원 v3 / 규약 복원 + 발행자 이름) · crud 승인 테스트 → 머리/스냅샷 · governance If-Match · authz 라우트 3 · list_contract · test_support 스탬프 7 · openapi + gen:api. **클라 최소 정합 동승**: 목록 `v{n}` 열 · 상세 머리 = 이름 + `v{n}` + 핀 n 칩(해시 없음) · `ApprovalWorkflowHeader` 삭제 · 작업양식 PackRef = 전 팩 · 로케일 승인 어휘 제거 · 안내 드로어 작업지시서 「승인」 → 「버전」 · e2e work-instructions/job-templates 갱신. **핀 기록자 없음** = 솔루션이 작업지시서 · 작업양식을 참조하는 축이 없어 두 핀 열은 `[]`(계약 조각 `*` · TASK-060 오더 축 / TASK-178) |
 | S1 | 화면 공통 조각 — `VersionTab`(표 + 되돌리기 다이얼로그) · `EditToggleBar`(저장 막대 · 핀 안내) · 상세 카드 탭 둘 | Planned |
 | S2 | 넷 화면 정합 — 규약(잠금 씌우기 · 편집 밖 값 한 줄) · 작업지시서(승인 어휘 전부 제거 · 목록 `v{n}`) · 작업양식(「새 버전」 제거 · 버전 탭) · 배경(「버전 비교」 → 「편집기 열기」 · 표 형식) · e2e | Planned |
 

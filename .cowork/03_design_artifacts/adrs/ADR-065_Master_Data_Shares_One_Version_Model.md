@@ -74,3 +74,9 @@
 **바뀌는 것** — 결정 4 의 「설명 필수」 삭제 · ADR-064 Amendment 1(배경 발행 · 복원의 `description` 폐지 · `maps.description` 신설 · `map_versions.restored_from`) ·
 TASK-177 S0 넷 공통 버전 행 `{version, published_at, published_by, origin, referenced_by}` · 디자인 B 판 버전 탭 「설명」 칸 → 「출처」 칸 · 되돌리기 다이얼로그 설명 두 줄 → 확인.
 **대체** — #189 구현 답 「복원 설명 = 사람이 적은 한 줄만 저장」은 이 개정으로 무효.
+
+## 구현 표기 (2026-09-07 #192, TASK-177 S0)
+
+- **0053** = 결정 1·7·8 + Amendment 1 의 서버 실물: `protocol_versions.created_by/restored_from` · `work_instruction_versions`(계열 → 머리 + 스냅샷 이관 · 승인 축 DROP) · `job_template_versions` · `solutions.work_instruction_pins/job_template_pins` · 뷰 6(`*_rows` · `*_version_rows` = 발행자 이름 + 그 버전을 핀한 비초안 솔루션 수).
+- 결정 2·3·5 = 규약 · 작업지시서 PUT/restore 가 `pinned_by_non_draft` 로 제자리/`+1` 을 가른다. **결정 8 은 그대로** — 작업양식은 PUT 마다 `+1`(잠금 번호 = 머리 번호)이라 저장마다 스냅샷이 선다.
+- **미구현** = 핀 기록자(솔루션이 작업지시서 · 작업양식을 참조하는 축이 아직 없다 — 오더 축 TASK-060 / TASK-178) · 승격 게이트의 두 도메인 핀 존재 검사(기록자와 함께) · 화면(S1 · S2).

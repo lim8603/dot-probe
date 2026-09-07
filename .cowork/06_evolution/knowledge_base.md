@@ -196,6 +196,7 @@
 - **i18next 로케일에 객체 배열을 넣으면 키 타입이 폭발한다 (#192)** — `guide.pages.*.sections: [{title, body}]` 를 넣자 무관한 `ErrorBoundary` 의 `t('error.title')` 이 **TS2589**(instantiation excessively deep)로 죽었다. 절 목록은 **슬러그 키 객체**(`{ s1: {…}, s2: {…} }`)로 두고 `Object.values` 로 읽는다 — 파리티 테스트(`locales.test.ts`)도 배열은 잎으로 보므로 객체가 더 낫다.
 - **알림 토스트는 드로어보다 위다 (#192)** — MUI Snackbar(z-index 1400)가 우측 드로어(1200) 머리와 같은 자리에 떠서 `getByRole('button', { name: '닫기' })` 가 토스트 쪽을 잡고, 스코프를 좁혀도 클릭이 가로채인다. 드로어 닫기 검증은 **Escape** 로 하고, 닫기 버튼은 가시성만 단언한다. 앱 바는 `zIndex.drawer + 1` 이라 드로어 안에 `<Toolbar />` 스페이서가 없으면 머리가 앱 바 밑에 숨는다(clipped drawer 관용구).
 - **시안의 안내문은 시안 시점의 화면을 말한다 (#192)** — `guideSections` 에 「v1 로 선다」 · 「버전 탭에서 되돌린다」 · 「승인 절차가 없다」가 있었는데 셋 다 TASK-177 뒤의 화면이다. 안내 드로어 본문은 **지금 화면의 사실**로 쓰고 미래는 「아직 없는 것」 절로 가른다 — 그 절을 지우는 일이 후속 TASK 의 체크리스트가 된다([[declared-is-not-effective]]).
+- **`tests/common/mod.rs` 가 `USER_AUTHORSHIP_STAMPS` 를 미러링한다 (#192)** — 마이그레이션이 사용자 스탬프 열을 지우거나 더하면(0053 `approved_by` → `*_versions.created_by`) `src/test_support.rs` 와 **테스트 픽스처 두 곳**을 함께 고쳐야 한다. 한 곳만 고치면 통합 스위트 전부가 픽스처에서 42703 으로 죽는다 — 원인이 마이그레이션이라는 것이 실패 목록(전 스위트)에서 안 보인다.
 
 ## 외부 참고 자료
 
