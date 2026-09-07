@@ -619,7 +619,10 @@
       "referencePlacements": "{{count}} placed",
       "save": "Save",
       "revert": "Revert",
-      "authorHint": "Stages and signals are edited right in this grid — a save bar appears on change"
+      "authorHint": "Press Edit to unlock the stage · signal grid — the save bar says what the save makes"
+    },
+    "versions": {
+      "title": "Protocol versions"
     },
     "form": {
       "createTitle": "Add protocol",

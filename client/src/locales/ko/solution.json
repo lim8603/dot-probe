@@ -619,7 +619,10 @@
       "referencePlacements": "{{count}}대",
       "save": "저장",
       "revert": "되돌리기",
-      "authorHint": "단계 · 신호는 이 격자에서 바로 고칩니다 — 고치면 저장 막대가 뜹니다"
+      "authorHint": "「편집」을 누르면 단계 · 신호 격자가 풀립니다 — 저장 막대가 이 저장이 무엇이 되는지 적습니다"
+    },
+    "versions": {
+      "title": "규약 버전"
     },
     "form": {
       "createTitle": "규약 추가",

@@ -103,6 +103,46 @@
     "title": "아직 등록된 항목이 없습니다",
     "description": "먼저 항목을 추가하면 여기에 목록이 표시됩니다."
   },
+  "detail": {
+    "compose": "구성",
+    "editing": "편집 중"
+  },
+  "editBar": {
+    "label": "저장 막대",
+    "inPlace": "핀한 솔루션이 없어 v{{version}} 제자리에서 저장됩니다",
+    "pinned": "핀한 솔루션 {{count}}곳 → 저장하면 v{{next}}",
+    "always": "저장하면 v{{next}}"
+  },
+  "versions": {
+    "tab": "버전",
+    "loading": "버전을 불러오는 중…",
+    "error": "버전을 불러오지 못했습니다",
+    "empty": "버전 기록이 없습니다",
+    "truncated": "최근 100개 버전만 표시합니다",
+    "current": "현재",
+    "column": {
+      "version": "버전",
+      "publishedAt": "발행 시각",
+      "publishedBy": "발행자",
+      "origin": "출처",
+      "references": "참조"
+    },
+    "origin": {
+      "save": "저장",
+      "restored": "v{{from}} 에서 복원",
+      "import": "임포트",
+      "importFormat": "임포트 · {{format}}",
+      "editor": "편집기",
+      "blank": "빈 배경"
+    },
+    "restore": "되돌리기",
+    "restoreAction": "되돌리기",
+    "restoreTitle": "v{{version}} 로 되돌리기",
+    "restoreSub": "그 버전의 내용을 새 버전으로 복원합니다. 지금 버전은 기록에 그대로 남습니다.",
+    "restoreConfirm": "되돌리면 v{{next}} 이 됩니다 — 출처에 「v{{from}} 에서 복원」이 적힙니다.",
+    "restoreConfirmInPlace": "핀한 솔루션이 없어 v{{head}} 제자리에서 복원됩니다 — 출처에 「v{{from}} 에서 복원」이 적힙니다.",
+    "restored": "v{{from}} 을 v{{to}} 으로 복원했습니다."
+  },
   "status": {
     "robots": "로봇 {{online}}대 온라인 · {{charging}}대 충전 중",
     "latency": "지연 {{ms}}ms",

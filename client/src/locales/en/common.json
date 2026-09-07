@@ -103,6 +103,46 @@
     "title": "Nothing here yet",
     "description": "Add an item and it will show up in this list."
   },
+  "detail": {
+    "compose": "Compose",
+    "editing": "Editing"
+  },
+  "editBar": {
+    "label": "Save bar",
+    "inPlace": "No solution pins v{{version}} — the save lands in place",
+    "pinned": "{{count}} solution(s) pin this version → saving makes v{{next}}",
+    "always": "Saving makes v{{next}}"
+  },
+  "versions": {
+    "tab": "Versions",
+    "loading": "Loading versions…",
+    "error": "Could not load versions",
+    "empty": "No version history",
+    "truncated": "Showing the latest 100 versions only",
+    "current": "Current",
+    "column": {
+      "version": "Version",
+      "publishedAt": "Published at",
+      "publishedBy": "Published by",
+      "origin": "Origin",
+      "references": "Refs"
+    },
+    "origin": {
+      "save": "Save",
+      "restored": "Restored from v{{from}}",
+      "import": "Import",
+      "importFormat": "Import · {{format}}",
+      "editor": "Editor",
+      "blank": "Blank background"
+    },
+    "restore": "Restore",
+    "restoreAction": "Restore",
+    "restoreTitle": "Restore v{{version}}",
+    "restoreSub": "Re-publishes that version’s content as a new version. The current version stays in the history.",
+    "restoreConfirm": "Restoring makes v{{next}} — its origin will read “restored from v{{from}}”.",
+    "restoreConfirmInPlace": "No solution pins v{{head}}, so it is restored in place — its origin will read “restored from v{{from}}”.",
+    "restored": "Restored v{{from}} as v{{to}}."
+  },
   "status": {
     "robots": "{{online}} robots online · {{charging}} charging",
     "latency": "latency {{ms}}ms",

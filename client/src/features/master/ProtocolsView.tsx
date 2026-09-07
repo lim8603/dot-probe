@@ -3,7 +3,6 @@ import { Controller, useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { z } from 'zod';
 import {
-  Alert,
   Box,
   Button,
   Chip,
@@ -28,6 +27,10 @@ import MasterDetailShell from '../../components/CrudTable/MasterDetailShell';
 import CrudEditFormDialog from '../../components/CrudForm/CrudEditFormDialog';
 import CrudConfirmDeleteDialog from '../../components/CrudForm/CrudConfirmDeleteDialog';
 import ProtocolBodyEditor from './ProtocolBodyEditor';
+import VersionTab from '../../components/master/VersionTab';
+import EditToggleBar from '../../components/master/EditToggleBar';
+import { pinNoteFor, sortNewestFirst, toVersionRow, type VersionRow } from '../../components/master/versionRows';
+import { useVersionList } from './useVersions';
 import { useCrudResource } from '../../hooks/useCrudResource';
 import { useCrudEditDialog } from '../../hooks/useCrudEditDialog';
 import { useCrudGridModels } from '../../hooks/useCrudGridModels';
@@ -54,6 +57,7 @@ import {
 } from './useProtocols';
 
 type UpsertProtocol = components['schemas']['UpsertProtocol'];
+type ProtocolVersion = components['schemas']['ProtocolVersion'];
 type CloneProtocol = components['schemas']['CloneProtocol'];
 
 interface FormValues {
@@ -86,6 +90,11 @@ const EMPTY_FORM: FormValues = {
  * 8신호라 다이얼로그에 들어가지 않고, 저작은 여러 번 돌아오는 일이다. 카드의 격자를
  * 고치면 저장 막대가 서고, 그 자리에 버전 안내(C)가 붙는다: 초안 아닌 솔루션이 head 를
  * 핀하고 있으면 저장이 새 버전을 만든다(서버 규칙 — 화면은 알릴 뿐이다).
+ *
+ * **카드는 읽기로 열린다**(TASK-177 S1 — 넷 공통 버전 UX 의 첫 소비자). 헤더 「편집」이
+ * 격자를 풀고, 바닥의 저장 막대(`EditToggleBar`)가 「취소 / 저장」과 핀 안내를 든다. 탭 둘
+ * = 구성 · 버전 — 「버전」 탭(`VersionTab`)이 계보와 되돌리기를 든다. 이름 · 조직 · 매체는
+ * 아직 목록 행 연필의 다이얼로그다(S2 에서 카드 안으로).
  */
 export default function ProtocolsView() {
   const { t } = useTranslation('solution');
@@ -107,6 +116,17 @@ export default function ProtocolsView() {
   const systemTemplates = useMemo(() => templates.protocols.filter((p) => p.is_system), [templates.protocols]);
   // 「참조 솔루션」 표(상세) — 라이브 먼저. 편집 다이얼로그의 버전 안내도 같은 목록을 읽는다.
   const references = useProtocolReferences(selectedId);
+  // 「버전」 탭 — 계보는 선택 행마다 한 번 읽고, 저장 · 되돌리기 뒤에 다시 읽는다.
+  const versions = useVersionList<ProtocolVersion>('protocols', selectedId);
+  const versionRows = useMemo(
+    () => (versions.items ? sortNewestFirst(versions.items).map(toVersionRow) : null),
+    [versions.items],
+  );
+  // 탭 · 편집 토글은 선택 행에 묶인다 — 다른 행을 고르면 읽기 · 「구성」으로 돌아간다.
+  const [tabFor, setTabFor] = useState<{ id: string; tab: string } | null>(null);
+  const [editingFor, setEditingFor] = useState<string | null>(null);
+  const tab = selected && tabFor?.id === selected.id ? tabFor.tab : 'compose';
+  const editing = !!selected && editingFor === selected.id;
 
   const formSchema = useMemo(
     () =>
@@ -158,6 +178,31 @@ export default function ProtocolsView() {
   const [draft, setDraft] = useState<{ id: string; version: number; body: ProtocolBody } | null>(null);
   const [inlineSaving, setInlineSaving] = useState(false);
   const canAuthor = canWrite && !!selected && !selected.is_system;
+  const startEdit = () => {
+    if (!selected || !canAuthor) return;
+    setTabFor({ id: selected.id, tab: 'compose' });
+    setEditingFor(selected.id);
+  };
+  const cancelEdit = () => {
+    setDraft(null);
+    setEditingFor(null);
+  };
+  /** 되돌리기 — 옛 스냅샷이 머리가 된다(핀 없으면 제자리 · 있으면 v{n+1}, 서버 규칙). */
+  const restoreVersion = async (row: VersionRow) => {
+    if (!selected) return;
+    try {
+      const head = await apiClient.post<Protocol>(`/protocols/${selected.id}/versions/${row.version}/restore`, {});
+      dispatch(notificationEnqueued(tc('versions.restored', { from: row.version, to: head.version }), 'success'));
+      setDraft(null);
+      if (created?.id === head.id) setCreated(head);
+      crud.refresh();
+      versions.refresh();
+    } catch (error) {
+      const detail = error instanceof Error ? error.message : String(error);
+      dispatch(notificationEnqueued(tc('crud.failed', { detail }), 'error'));
+      throw error;
+    }
+  };
   const inlineDirty = !!selected && draft?.id === selected.id && draft.version === selected.version;
   const inlineBody = inlineDirty && draft ? draft.body : selected?.body;
   const saveInline = async () => {
@@ -187,6 +232,8 @@ export default function ProtocolsView() {
         etag,
       );
       setDraft(null);
+      setEditingFor(null);
+      versions.refresh();
       if (created?.id === row.id) setCreated(row);
     } catch (error) {
       if (error instanceof ApiError && error.status === 412) {
@@ -401,8 +448,30 @@ export default function ProtocolsView() {
                   ? directionLabel(selected.direction)
                   : `${orgLabel(selected.organization_id)} · ${directionLabel(selected.direction)}`
               }
-              onEdit={canWrite && !selected.is_system ? () => void edit.openEdit(selected.id) : undefined}
-              attributes={[
+              editing={editing}
+              tabs={{
+                value: tab,
+                onChange: (key) => setTabFor({ id: selected.id, tab: key }),
+                items: [
+                  { key: 'compose', label: tc('detail.compose') },
+                  { key: 'versions', label: tc('versions.tab'), count: versionRows?.length },
+                ],
+              }}
+              // 「편집」 = 격자를 푼다(회신 A — 저작은 카드). 이름 · 조직은 목록 행 연필.
+              onEdit={canAuthor ? startEdit : undefined}
+              footer={
+                editing ? (
+                  <EditToggleBar
+                    pinNote={pinNoteFor(references.references, selected.version)}
+                    head={selected.version}
+                    onCancel={cancelEdit}
+                    onSave={() => void saveInline()}
+                    saving={inlineSaving}
+                    saveDisabled={!inlineDirty}
+                  />
+                ) : undefined
+              }
+              attributes={tab !== 'compose' ? undefined : [
                 { label: t('protocols.detail.medium'), value: selected.medium },
                 {
                   label: t('protocols.detail.contact'),
@@ -423,7 +492,7 @@ export default function ProtocolsView() {
                 },
               ]}
               extra={
-                canWrite ? (
+                canWrite && !editing && tab === 'compose' ? (
                   <Stack direction="row" spacing={1}>
                     <Button size="small" variant="outlined" sx={{ textTransform: 'none' }} data-protocol-action="clone" onClick={() => openClone(selected)}>
                       {t('protocols.detail.clone')}
@@ -446,6 +515,20 @@ export default function ProtocolsView() {
                 ) : null
               }
             >
+              {tab === 'versions' ? (
+                <VersionTab
+                  rows={versionRows}
+                  error={versions.error}
+                  label={t('protocols.versions.title')}
+                  canRestore={canAuthor}
+                  restoreOutcome={
+                    pinNoteFor(references.references, selected.version)
+                      ? { bump: true, next: selected.version + 1 }
+                      : { bump: false, head: selected.version }
+                  }
+                  onRestore={restoreVersion}
+                />
+              ) : (
               <Stack spacing={1.5}>
                 {/* 참조 솔루션 — 라이브는 핀한 버전, 초안은 「예정」(승격 시 head 핀). */}
                 <Stack spacing={0.5} data-testid="protocol-references">
@@ -490,45 +573,20 @@ export default function ProtocolsView() {
                 </Stack>
                 <Stack spacing={0.5}>
                   <Typography variant="subtitle2">{t('protocols.form.body')}</Typography>
-                  {inlineDirty && (
-                    <Alert
-                      severity="warning"
-                      data-testid="protocol-inline-notice"
-                      sx={{ alignItems: 'center', py: 0 }}
-                      action={
-                        <Stack direction="row" spacing={0.5}>
-                          <Button size="small" color="inherit" sx={{ textTransform: 'none' }} disabled={inlineSaving} onClick={() => setDraft(null)}>
-                            {t('protocols.detail.revert')}
-                          </Button>
-                          <Button
-                            size="small"
-                            variant="contained"
-                            color="warning"
-                            sx={{ textTransform: 'none' }}
-                            data-testid="protocol-inline-save"
-                            disabled={inlineSaving}
-                            onClick={() => void saveInline()}
-                          >
-                            {t('protocols.detail.save')}
-                          </Button>
-                        </Stack>
-                      }
-                    >
-                      {versionNotice(references.references, selected.version)}
-                    </Alert>
-                  )}
+                  {/* 편집 밖에서는 잠긴 격자(읽기) — 「편집」이 풀고 저장 막대가 닫는다. */}
                   <ProtocolBodyEditor
                     key={`${selected.id}@${selected.version}`}
                     body={inlineBody ?? selected.body}
-                    onChange={canAuthor ? (next) => setDraft({ id: selected.id, version: selected.version, body: next }) : undefined}
+                    onChange={editing ? (next) => setDraft({ id: selected.id, version: selected.version, body: next }) : undefined}
                   />
-                  {canAuthor && !inlineDirty && (
+                  {canAuthor && !editing && (
                     <Typography variant="caption" color="text.disabled">
                       {t('protocols.detail.authorHint')}
                     </Typography>
                   )}
                 </Stack>
               </Stack>
+              )}
             </MasterDetailShell>
           ) : null
         }

@@ -63,25 +63,45 @@ test('규약 마스터-디테일 — 표준 템플릿 읽기 전용 · 템플릿
   await dialog.getByRole('button', { name: '저장' }).click();
   await expect(dialog).toBeHidden();
 
-  // 상세 카드가 열렸다 — 목록 필터('프로브 표준')에 없는 행인데도. 격자는 편집 가능하고
-  // 템플릿의 11단계를 그대로 들고 있다.
+  // 상세 카드가 열렸다 — 목록 필터('프로브 표준')에 없는 행인데도. 카드는 **읽기**로 열리고
+  // (TASK-177 S1) 템플릿의 11단계를 그대로 들고 있다.
+  const locked = page.locator('[data-protocol-editor="readonly"]');
+  await expect(locked).toBeVisible();
+  await expect(locked.locator('[data-protocol-stage="10"]')).toBeVisible();
+  await expect(page.getByText('라이브 0 · 초안 0')).toBeVisible();
+  await expect(page.getByTestId('edit-toggle-bar')).toHaveCount(0);
+  // 헤더 「편집」이 격자를 푼다 — 「편집 중」 칩 + 저장 막대(핀 없으니 제자리 안내 · 저장 비활성).
+  await page.getByTestId('detail-edit').click();
+  await expect(page.getByTestId('detail-editing')).toBeVisible();
   const authoring = page.locator('[data-protocol-editor="editable"]');
   await expect(authoring).toBeVisible();
-  await expect(authoring.locator('[data-protocol-stage="10"]')).toBeVisible();
-  await expect(page.getByText('라이브 0 · 초안 0')).toBeVisible();
-  // 최빈 실패 단계(2 · 설비 준비)의 타임아웃을 현장값으로 → 저장 막대 + 버전 안내(제자리).
+  await expect(page.getByTestId('edit-toggle-note')).toHaveText('핀한 솔루션이 없어 v1 제자리에서 저장됩니다');
+  await expect(page.getByTestId('edit-toggle-save')).toBeDisabled();
+  // 최빈 실패 단계(2 · 설비 준비)의 타임아웃을 현장값으로 → 저장 → 카드가 읽기로 돌아온다.
   await authoring.locator('[data-protocol-stage="2"]').getByLabel('타임아웃(초)').fill('240');
-  const inlineNotice = page.getByTestId('protocol-inline-notice');
-  await expect(inlineNotice).toContainText('핀한 라이브 솔루션이 없어 v1 제자리에서 수정됩니다');
-  await page.getByTestId('protocol-inline-save').click();
-  await expect(inlineNotice).toHaveCount(0);
+  await expect(page.getByTestId('edit-toggle-save')).toBeEnabled();
+  await page.getByTestId('edit-toggle-save').click();
+  await expect(page.getByTestId('edit-toggle-bar')).toHaveCount(0);
+  await expect(page.getByTestId('detail-editing')).toHaveCount(0);
+  await expect(locked).toBeVisible();
 
   await page.getByPlaceholder('이름으로 검색…').fill(created);
   await expect(rowByName(page, created)).toBeVisible();
   await expect(rowByName(page, created)).toContainText('v1');
   // 방금 만든 행은 이미 선택돼 있다(같은 행을 또 누르면 토글로 닫힌다) — 목록에 나타나면
   // 목록 행(서버 최신)이 카드를 채우므로 저장된 240 이 격자에 보인다.
-  await expect(page.locator('[data-protocol-editor="editable"] [data-protocol-stage="2"]').getByLabel('타임아웃(초)')).toHaveValue('240');
+  await expect(page.locator('[data-protocol-editor="readonly"] [data-protocol-stage="2"]')).toContainText('240s');
+  // 「버전」 탭 — 제자리 저장이라 v1 한 행(현재 · 발행자 admin · 출처 저장) · 최신 행엔 되돌리기 없음.
+  await page.getByTestId('detail-tab-versions').click();
+  const versions = page.getByRole('table', { name: '규약 버전' });
+  await expect(versions.getByRole('columnheader', { name: '발행자' })).toBeVisible();
+  await expect(versions.getByRole('columnheader', { name: '출처' })).toBeVisible();
+  await expect(versions.locator('[data-version-row]')).toHaveCount(1);
+  await expect(versions.getByText('현재')).toBeVisible();
+  await expect(versions.getByText('admin')).toBeVisible();
+  await expect(versions.getByText('저장', { exact: true })).toBeVisible();
+  await expect(versions.getByRole('button', { name: '되돌리기' })).toHaveCount(0);
+  await page.getByTestId('detail-tab-compose').click();
   // 참조가 없는 조직 규약 — 편집 다이얼로그(이름·조직)의 버전 안내도 「제자리 수정」이다.
   await expect(page.getByTestId('protocol-references')).toContainText('참조하는 솔루션이 없습니다');
   await rowByName(page, created).getByRole('button', { name: '편집' }).click();

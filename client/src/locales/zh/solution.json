@@ -619,7 +619,10 @@
       "referencePlacements": "{{count}} 台",
       "save": "保存",
       "revert": "还原",
-      "authorHint": "阶段与信号直接在此网格中修改 — 修改后会出现保存栏"
+      "authorHint": "点击「编辑」解锁阶段 · 信号网格 — 保存栏会说明保存的结果"
+    },
+    "versions": {
+      "title": "规约版本"
     },
     "form": {
       "createTitle": "添加协议",

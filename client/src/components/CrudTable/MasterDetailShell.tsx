@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react';
-import { Box, Button, Divider, Stack, Typography } from '@mui/material';
+import { Box, Button, Chip, Divider, Stack, Tab, Tabs, Typography } from '@mui/material';
 import { Edit as EditIcon } from '../icons';
 import { useTranslation } from 'react-i18next';
 
@@ -41,8 +41,24 @@ export interface MasterDetailShellProps {
   attributes?: DetailAttribute[];
   /** 속성 아래 자유 슬롯 (예: 능력 Chip 행). */
   extra?: ReactNode;
+  /**
+   * 헤더 아래 탭 행(시안 「구성 · 버전」 — TASK-177 S1). 어느 탭이 열렸든 헤더는 그대로고
+   * 속성 격자 · 본문은 호출자가 탭에 맞춰 바꾼다. 미지정이면 탭 행이 없다.
+   */
+  tabs?: {
+    value: string;
+    onChange: (key: string) => void;
+    items: { key: string; label: string; count?: number }[];
+  };
+  /**
+   * 편집 중 — 제목 옆에 「편집 중」 칩이 서고 헤더의 편집 버튼은 숨는다(끝내는 길은
+   * `footer` 의 저장 막대 · `EditToggleBar`). 편집 밖에서 카드는 읽기다.
+   */
+  editing?: boolean;
   /** 본문 — 인스턴스 하위 목록 패널 또는 대체 안내. */
   children: ReactNode;
+  /** 본문 아래 고정 슬롯 — 스크롤 밖이라 늘 보인다(저장 막대 자리). */
+  footer?: ReactNode;
 }
 
 /**
@@ -61,7 +77,10 @@ export default function MasterDetailShell({
   actions,
   attributes,
   extra,
+  tabs,
+  editing,
   children,
+  footer,
 }: MasterDetailShellProps) {
   const { t } = useTranslation('common');
   return (
@@ -82,6 +101,16 @@ export default function MasterDetailShell({
               {title}
             </Typography>
             {titleAdornment}
+            {editing && (
+              <Chip
+                size="small"
+                color="warning"
+                variant="outlined"
+                label={t('detail.editing')}
+                data-testid="detail-editing"
+                sx={{ height: 22, fontSize: 11, fontWeight: 700 }}
+              />
+            )}
           </Stack>
           {subtitle && (
             <Typography sx={{ fontSize: 13, color: 'text.secondary', mt: 0.6 }}>
@@ -89,18 +118,44 @@ export default function MasterDetailShell({
             </Typography>
           )}
         </Box>
-        {(actions || onEdit) && (
+        {(actions || onEdit) && !editing && (
           <Stack direction="row" spacing={1} alignItems="center" sx={{ flex: 'none' }}>
             {actions}
             {onEdit && (
-              <Button size="small" variant="outlined" startIcon={<EditIcon />} onClick={onEdit}>
+              <Button size="small" variant="outlined" startIcon={<EditIcon />} onClick={onEdit} data-testid="detail-edit">
                 {t('action.edit')}
               </Button>
             )}
           </Stack>
         )}
       </Stack>
-      <Divider />
+      {tabs ? (
+        // 탭 행이 헤더의 밑줄을 겸한다(시안 `tabRow` — border-bottom 하나).
+        <Tabs
+          value={tabs.value}
+          onChange={(_, value: string) => tabs.onChange(value)}
+          sx={{ px: 1.25, minHeight: 40, borderBottom: 1, borderColor: 'divider', flex: 'none' }}
+        >
+          {tabs.items.map((item) => (
+            <Tab
+              key={item.key}
+              value={item.key}
+              data-testid={`detail-tab-${item.key}`}
+              sx={{ minHeight: 40, py: 0, fontSize: 12.5, fontWeight: 700, textTransform: 'none' }}
+              label={
+                <Stack direction="row" spacing={0.75} alignItems="center">
+                  <span>{item.label}</span>
+                  {item.count !== undefined && (
+                    <Chip size="small" label={item.count} sx={{ height: 18, fontSize: 10.5, fontWeight: 700 }} />
+                  )}
+                </Stack>
+              }
+            />
+          ))}
+        </Tabs>
+      ) : (
+        <Divider />
+      )}
       {attributes && attributes.length > 0 && (
         <>
           <Box
@@ -172,6 +227,7 @@ export default function MasterDetailShell({
       <Box sx={{ flex: 1, minHeight: 0, overflowY: 'auto', px: 2.5, pt: 1.75, pb: 2.5 }}>
         {children}
       </Box>
+      {footer}
     </Stack>
   );
 }
