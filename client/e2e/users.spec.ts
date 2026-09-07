@@ -94,8 +94,7 @@ test('사용자 CRUD + 412 충돌 + 논리삭제 흐름', async ({ page, request
   expect(putRes.status(), 'concurrent PUT succeeds').toBe(200);
 
   // 이제 스테일 ETag 로 저장 → 충돌 배너.
-  await dialog.getByRole('combobox', { name: '역할' }).click();
-  await page.getByRole('option', { name: '매니저' }).click();
+  await dialog.getByRole('radio', { name: '매니저' }).click();
   await dialog.getByRole('button', { name: '저장' }).click();
   await expect(dialog.getByText('다른 사용자가 이 항목을 먼저 수정했습니다')).toBeVisible();
 
@@ -104,10 +103,11 @@ test('사용자 CRUD + 412 충돌 + 논리삭제 흐름', async ({ page, request
   await expect(
     dialog.getByText('다른 사용자가 이 항목을 먼저 수정했습니다'),
   ).toBeHidden();
-  await dialog.getByRole('combobox', { name: '역할' }).click();
-  // 역할 부여는 자기 등급 이하만(Master #189) — 관리자 세션이라 「개발자」는 잠긴다.
-  await expect(page.getByRole('option', { name: '개발자' })).toHaveAttribute('aria-disabled', 'true');
-  await page.getByRole('option', { name: '오퍼레이터' }).click();
+  // 역할 부여는 자기 등급 이하만(Master #189) — 관리자 세션이라 「개발자」 칩은 점선 + 「잠김」(#192).
+  await expect(dialog.getByRole('radio', { name: /개발자/ })).toHaveAttribute('aria-disabled', 'true');
+  await expect(dialog.getByRole('radio', { name: /개발자/ })).toContainText('잠김');
+  await expect(dialog.getByText('자기 등급 이하만 부여할 수 있습니다 — 관리자(으)로 로그인')).toBeVisible();
+  await dialog.getByRole('radio', { name: '오퍼레이터' }).click();
   await dialog.getByRole('button', { name: '저장' }).click();
   await expect(page.getByText('저장되었습니다.')).toBeVisible();
   await expect(rowByName(page, username).getByText('오퍼레이터')).toBeVisible();

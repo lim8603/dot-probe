@@ -441,6 +441,10 @@ export default function UsersView() {
     },
     [selfRole],
   );
+  /** 로그인한 사람의 역할 이름 — 잠긴 칩 아래 · 손 닿지 않는 계정의 사유 줄에 쓴다. */
+  const selfRoleLabel = t(
+    `users.roles.${ROLES.find((role) => normalizeRole(role) === selfRole) ?? 'Operator'}`,
+  );
   const crud = useCrudResource<User, CreateUser | UpdateUser>('users', {
     filters: { state: 'Active' },
   });
@@ -730,6 +734,14 @@ export default function UsersView() {
                       {t(isLocked(selected) ? 'users.actions.unlock' : 'users.actions.lock')}
                     </Button>
                   </>
+                ) : canManage && selected.state !== 'Deleted' ? (
+                  // 자기보다 높은 계정 — 액션 대신 그 자리에 사유 한 줄(시안 `reachText` · 403 `require_role_within_reach`).
+                  <Typography variant="caption" sx={{ fontWeight: 700, color: 'text.disabled', whiteSpace: 'nowrap' }}>
+                    {t('users.detail.outOfReach', {
+                      role: t(`users.roles.${selected.role}`, { defaultValue: selected.role }),
+                      viewer: selfRoleLabel,
+                    })}
+                  </Typography>
                 ) : undefined
               }
               onEdit={
@@ -837,19 +849,55 @@ export default function UsersView() {
           name="role"
           control={form.control}
           render={({ field }) => (
-            <TextField
-              {...field}
-              select
-              label={t('users.form.role')}
-              required
-              helperText={t('users.form.roleReachHelp')}
-            >
-              {ROLES.map((role) => (
-                <MenuItem key={role} value={role} disabled={!withinReach(role)}>
-                  {t(`users.roles.${role}`)}
-                </MenuItem>
-              ))}
-            </TextField>
+            // 역할 = 칩 한 줄(시안 `UserMasterDetail` #189 답 1). 보는 사람보다 높은 칩은
+            // 점선 + 글자 「잠김」 — 색만으로 말하지 않는다. 잠긴 칩이 하나라도 있으면
+            // 아래 한 줄이 누구로 로그인했는지 말한다.
+            <Box>
+              <Typography variant="caption" sx={{ fontWeight: 600, color: 'text.secondary' }}>
+                {t('users.form.role')} *
+              </Typography>
+              <Stack
+                direction="row"
+                role="radiogroup"
+                aria-label={t('users.form.role')}
+                sx={{ flexWrap: 'wrap', gap: 0.75, mt: 0.5 }}
+              >
+                {ROLES.map((role) => {
+                  const locked = !withinReach(role);
+                  const active = field.value === role;
+                  return (
+                    <Chip
+                      key={role}
+                      role="radio"
+                      aria-checked={active}
+                      aria-disabled={locked}
+                      clickable={!locked}
+                      disabled={locked}
+                      color={active ? 'primary' : 'default'}
+                      variant={active ? 'filled' : 'outlined'}
+                      onClick={locked ? undefined : () => field.onChange(role)}
+                      title={locked ? t('users.form.roleReachHelp') : undefined}
+                      sx={locked ? { borderStyle: 'dashed' } : undefined}
+                      label={
+                        <>
+                          {t(`users.roles.${role}`)}
+                          {locked && (
+                            <Box component="span" sx={{ ml: 0.75, fontSize: 10.5, fontWeight: 700 }}>
+                              {t('users.form.roleLocked')}
+                            </Box>
+                          )}
+                        </>
+                      }
+                    />
+                  );
+                })}
+              </Stack>
+              {ROLES.some((role) => !withinReach(role)) && (
+                <Typography variant="caption" sx={{ display: 'block', mt: 0.75, fontWeight: 600, color: 'text.disabled' }}>
+                  {t('users.form.roleLockNote', { role: selfRoleLabel })}
+                </Typography>
+              )}
+            </Box>
           )}
         />
         <Controller

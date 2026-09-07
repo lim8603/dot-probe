@@ -27,7 +27,7 @@ import {
   WarningAmber as UnreachableIcon,
   DoDisturbOn as WithdrawIcon,
 } from '../../components/icons';
-import { useState } from 'react';
+import { useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import EmptyState from '../../components/EmptyState';
 import ConfirmDeleteDialog from '../../components/CrudForm/ConfirmDeleteDialog';
@@ -98,30 +98,66 @@ const RESULT_LABEL: Record<ResultKey, `result.${ResultKey}`> = {
  * **예약 편집**(런타임 편집분을 어디에 둘지가 선결)이다. 값이 없는 자리는 0 이
  * 아니라 **계약 부재**로 말한다(#113 A8).
  */
+/**
+ * 바깥 프레임 하나 — 기준정보 10장 · 솔루션 1페이지와 같은 기하(Master #189 · 시안
+ * `OrderSimulation`): 바깥 여백은 셸(p: 2)이 들고, 테두리 · radius 10 · 안쪽 패딩
+ * 16/20/20 의 카드 하나가 실행 막대 · 대조 · 예약 · 최근 발행을 전부 감싼다. 로딩 ·
+ * 시뮬레이터 없음도 같은 프레임 안에 선다. 안쪽 카드는 자기 테두리 한 겹 그대로 —
+ * 배치 · 값 · 동선은 손대지 않았다.
+ */
+function Frame({ children }: { children: ReactNode }) {
+  return (
+    <Box sx={{ p: 2, height: '100%', boxSizing: 'border-box', overflow: 'auto' }}>
+      <Paper
+        variant="outlined"
+        data-testid="order-simulation-frame"
+        sx={{
+          minHeight: 640,
+          borderRadius: 2.5,
+          px: 2.5,
+          pt: 2,
+          pb: 2.5,
+          display: 'flex',
+          flexDirection: 'column',
+          gap: 2,
+          minWidth: 0,
+        }}
+      >
+        {children}
+      </Paper>
+    </Box>
+  );
+}
+
 export default function OrderSimulationView() {
   const { t } = useTranslation(['simulation', 'common']);
   const { snapshot, error, loading } = useOrderSim();
 
   if (loading && !snapshot) {
     return (
-      <Box sx={{ p: 4 }}>
-        <Typography color="text.secondary">{t('simulation:loading')}</Typography>
-      </Box>
+      <Frame>
+        <Typography color="text.secondary" sx={{ p: 2 }}>
+          {t('simulation:loading')}
+        </Typography>
+      </Frame>
     );
   }
   if (!snapshot) {
     return (
-      <Box sx={{ p: 4 }}>
-        <EmptyState
-          title={t('simulation:empty.noSimulator.title')}
-          description={t('simulation:empty.noSimulator.body')}
-        />
-      </Box>
+      <Frame>
+        <Box sx={{ flex: 1, display: 'flex', p: 2 }}>
+          <EmptyState
+            variant="panel"
+            title={t('simulation:empty.noSimulator.title')}
+            description={t('simulation:empty.noSimulator.body')}
+          />
+        </Box>
+      </Frame>
     );
   }
 
   return (
-    <Stack sx={{ p: 3, gap: 2, minWidth: 0 }}>
+    <Frame>
       <RunBar snapshot={snapshot} error={error} />
       <Reconciliation snapshot={snapshot} />
       <Stack direction={{ xs: 'column', lg: 'row' }} sx={{ gap: 2, minWidth: 0 }}>
@@ -132,7 +168,7 @@ export default function OrderSimulationView() {
           <RecentPublications snapshot={snapshot} />
         </Box>
       </Stack>
-    </Stack>
+    </Frame>
   );
 }
 
