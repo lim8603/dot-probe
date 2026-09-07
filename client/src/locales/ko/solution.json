@@ -569,6 +569,18 @@
       "seedUnset": "미지정"
     }
   },
+  "references": {
+    "title": "참조 솔루션",
+    "loading": "불러오는 중…",
+    "error": "참조 솔루션을 불러오지 못했습니다",
+    "empty": "참조하는 솔루션이 없습니다",
+    "solution": "솔루션",
+    "lifecycle": "상태",
+    "pin": "핀 버전",
+    "pending": "예정",
+    "outdated": "업데이트 가능",
+    "outdatedHint": "최신 v{{latest}} 보다 낮은 핀 — 재핀은 솔루션 상세에서 합니다"
+  },
   "protocols": {
     "title": "규약",
     "filterPlaceholder": "이름으로 검색…",
@@ -614,11 +626,7 @@
       "delete": "삭제",
       "referencedHint": "참조 중인 솔루션이 있어 삭제할 수 없습니다",
       "referencesSplit": "라이브 {{live}} · 초안 {{draft}}",
-      "referencesNone": "참조하는 솔루션이 없습니다",
-      "referencePending": "예정",
       "referencePlacements": "{{count}}대",
-      "save": "저장",
-      "revert": "되돌리기",
       "authorHint": "「편집」을 누르면 단계 · 신호 격자가 풀립니다 — 저장 막대가 이 저장이 무엇이 되는지 적습니다"
     },
     "versions": {
@@ -627,8 +635,6 @@
     "form": {
       "createTitle": "규약 추가",
       "editTitle": "규약 편집",
-      "versionBump": "라이브 {{count}}건이 v{{version}} 을 핀하고 있어 저장하면 v{{next}} 이 됩니다",
-      "versionInPlace": "핀한 라이브 솔루션이 없어 v{{version}} 제자리에서 수정됩니다",
       "createSubtitle": "출발 템플릿을 고르고 이름 · 조직 · 매체 · 접점을 정합니다. 단계 · 신호는 만든 뒤 상세 카드에서 바로 편집합니다.",
       "createFootnote": "만들면 상세 카드가 열립니다",
       "name": "이름",

@@ -569,6 +569,18 @@
       "seedUnset": "Unset"
     }
   },
+  "references": {
+    "title": "Referencing solutions",
+    "loading": "Loading…",
+    "error": "Could not load referencing solutions",
+    "empty": "No solution references this",
+    "solution": "Solution",
+    "lifecycle": "State",
+    "pin": "Pinned",
+    "pending": "Pending",
+    "outdated": "Update available",
+    "outdatedHint": "Pinned below the latest v{{latest}} — re-pin from the solution detail"
+  },
   "protocols": {
     "title": "Protocols",
     "filterPlaceholder": "Search by name…",
@@ -614,11 +626,7 @@
       "delete": "Delete",
       "referencedHint": "Referenced by a solution — cannot be deleted",
       "referencesSplit": "live {{live}} · draft {{draft}}",
-      "referencesNone": "No solution references this protocol",
-      "referencePending": "pending",
       "referencePlacements": "{{count}} placed",
-      "save": "Save",
-      "revert": "Revert",
       "authorHint": "Press Edit to unlock the stage · signal grid — the save bar says what the save makes"
     },
     "versions": {
@@ -627,8 +635,6 @@
     "form": {
       "createTitle": "Add protocol",
       "editTitle": "Edit protocol",
-      "versionBump": "{{count}} live solution(s) pin v{{version}} — saving creates v{{next}}",
-      "versionInPlace": "No live solution pins v{{version}} — saving edits it in place",
       "createSubtitle": "Pick a starting template and set the name, organization, medium and contact level. Stages and signals are edited right in the detail card once created.",
       "createFootnote": "The detail card opens once created",
       "name": "Name",

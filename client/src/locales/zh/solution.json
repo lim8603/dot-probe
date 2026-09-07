@@ -569,6 +569,18 @@
       "seedUnset": "未指定"
     }
   },
+  "references": {
+    "title": "引用的解决方案",
+    "loading": "加载中…",
+    "error": "无法加载引用的解决方案",
+    "empty": "没有解决方案引用此项",
+    "solution": "解决方案",
+    "lifecycle": "状态",
+    "pin": "固定版本",
+    "pending": "待定",
+    "outdated": "可更新",
+    "outdatedHint": "固定版本低于最新 v{{latest}} — 请在解决方案详情中重新固定"
+  },
   "protocols": {
     "title": "协议",
     "filterPlaceholder": "按名称搜索…",
@@ -614,11 +626,7 @@
       "delete": "删除",
       "referencedHint": "有方案正在引用，无法删除",
       "referencesSplit": "在线 {{live}} · 草稿 {{draft}}",
-      "referencesNone": "没有方案引用此协议",
-      "referencePending": "待定",
       "referencePlacements": "{{count}} 台",
-      "save": "保存",
-      "revert": "还原",
       "authorHint": "点击「编辑」解锁阶段 · 信号网格 — 保存栏会说明保存的结果"
     },
     "versions": {
@@ -627,8 +635,6 @@
     "form": {
       "createTitle": "添加协议",
       "editTitle": "编辑协议",
-      "versionBump": "{{count}} 个在线方案钉住了 v{{version}}，保存后将成为 v{{next}}",
-      "versionInPlace": "没有在线方案钉住 v{{version}}，将原地修改",
       "createSubtitle": "选择起始模板并设置名称、组织、介质与触点电平。阶段与信号在创建后直接在详情卡中编辑。",
       "createFootnote": "创建后将打开详情卡",
       "name": "名称",

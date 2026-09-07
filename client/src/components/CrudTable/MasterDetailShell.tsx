@@ -20,6 +20,11 @@ export interface DetailAttribute {
    * `value` 는 무시된다(계약에 없으니 넣을 값도 없다).
    */
   pending?: boolean;
+  /**
+   * 편집 중 이 칸에 세울 입력(TASK-177 S2 — 속성은 카드 안에서 고친다). 있으면 `value`
+   * 대신 이 노드를 그린다 — 라벨 · 자리는 그대로라 읽기 ↔ 편집 사이에 격자가 움직이지 않는다.
+   */
+  editor?: ReactNode;
 }
 
 export interface MasterDetailShellProps {
@@ -29,6 +34,11 @@ export interface MasterDetailShellProps {
   titleAdornment?: ReactNode;
   /** 제목 아래 한 줄 요약. */
   subtitle?: ReactNode;
+  /**
+   * 편집 중 제목 · 부제 자리에 세울 입력(이름 · 설명). 있으면 `title` · `subtitle` 대신
+   * 그린다 — 헤더 우측(칩 · 버튼)은 그대로다.
+   */
+  headerEditor?: ReactNode;
   /** 헤더 우측 편집 액션 — 미지정 시 버튼을 숨긴다(RBAC 는 호출자가 판정). */
   onEdit?: () => void;
   /**
@@ -73,6 +83,7 @@ export default function MasterDetailShell({
   title,
   titleAdornment,
   subtitle,
+  headerEditor,
   onEdit,
   actions,
   attributes,
@@ -92,14 +103,18 @@ export default function MasterDetailShell({
         spacing={2}
         sx={{ px: 2.5, pt: 2.25, pb: 2, flex: 'none' }}
       >
-        <Box sx={{ minWidth: 0 }}>
+        <Box sx={{ minWidth: 0, flex: headerEditor ? 1 : undefined }}>
           <Stack direction="row" alignItems="center" spacing={1.25}>
-            {/* 실제 제목 요소로 낸다(h2). 스타일만 준 <p> 는 크게 보일 뿐
-                접근성 트리에서는 본문 문단이라, 화면 낭독기의 제목 이동에도
-                제목으로 행을 찾는 코드에도 잡히지 않는다. */}
-            <Typography component="h2" noWrap sx={{ fontSize: 19, fontWeight: 600 }}>
-              {title}
-            </Typography>
+            {headerEditor ? (
+              <Box sx={{ flex: 1, minWidth: 0 }}>{headerEditor}</Box>
+            ) : (
+              // 실제 제목 요소로 낸다(h2). 스타일만 준 <p> 는 크게 보일 뿐
+              // 접근성 트리에서는 본문 문단이라, 화면 낭독기의 제목 이동에도
+              // 제목으로 행을 찾는 코드에도 잡히지 않는다.
+              <Typography component="h2" noWrap sx={{ fontSize: 19, fontWeight: 600 }}>
+                {title}
+              </Typography>
+            )}
             {titleAdornment}
             {editing && (
               <Chip
@@ -112,7 +127,7 @@ export default function MasterDetailShell({
               />
             )}
           </Stack>
-          {subtitle && (
+          {subtitle && !headerEditor && (
             <Typography sx={{ fontSize: 13, color: 'text.secondary', mt: 0.6 }}>
               {subtitle}
             </Typography>
@@ -190,17 +205,21 @@ export default function MasterDetailShell({
                     </Box>
                   )}
                 </Typography>
-                <Typography
-                  noWrap
-                  sx={{
-                    fontSize: 14,
-                    fontWeight: attr.pending ? 400 : 500,
-                    color: attr.pending ? 'text.disabled' : undefined,
-                    fontStyle: attr.pending ? 'italic' : undefined,
-                  }}
-                >
-                  {attr.pending ? t('pendingContract.value') : attr.value || '—'}
-                </Typography>
+                {attr.editor ? (
+                  <Box>{attr.editor}</Box>
+                ) : (
+                  <Typography
+                    noWrap
+                    sx={{
+                      fontSize: 14,
+                      fontWeight: attr.pending ? 400 : 500,
+                      color: attr.pending ? 'text.disabled' : undefined,
+                      fontStyle: attr.pending ? 'italic' : undefined,
+                    }}
+                  >
+                    {attr.pending ? t('pendingContract.value') : attr.value || '—'}
+                  </Typography>
+                )}
               </Box>
             ))}
           </Box>

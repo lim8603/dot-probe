@@ -102,12 +102,15 @@ test('규약 마스터-디테일 — 표준 템플릿 읽기 전용 · 템플릿
   await expect(versions.getByText('저장', { exact: true })).toBeVisible();
   await expect(versions.getByRole('button', { name: '되돌리기' })).toHaveCount(0);
   await page.getByTestId('detail-tab-compose').click();
-  // 참조가 없는 조직 규약 — 편집 다이얼로그(이름·조직)의 버전 안내도 「제자리 수정」이다.
+  // 참조가 없는 조직 규약 — 속성(이름 · 매체 · 접점 · 조직)도 카드 안에서 풀린다(S2) · 취소는 원복.
   await expect(page.getByTestId('protocol-references')).toContainText('참조하는 솔루션이 없습니다');
-  await rowByName(page, created).getByRole('button', { name: '편집' }).click();
-  await expect(dialog.getByTestId('protocol-version-notice')).toHaveText('핀한 라이브 솔루션이 없어 v1 제자리에서 수정됩니다');
-  await dialog.getByRole('button', { name: '취소' }).click();
-  await expect(dialog).toBeHidden();
+  await page.getByTestId('detail-edit').click();
+  const nameInput = page.getByRole('textbox', { name: '이름', exact: true });
+  await expect(nameInput).toHaveValue(created);
+  await nameInput.fill(`${created}-x`);
+  await page.getByTestId('edit-toggle-bar').getByRole('button', { name: '취소' }).click();
+  await expect(page.getByTestId('edit-toggle-bar')).toHaveCount(0);
+  await expect(page.getByRole('heading', { name: created })).toBeVisible();
 
   // ── 복제 (매체를 IR 로) ────────────────────────────────────────────────
   await page.locator('[data-protocol-action="clone"]').click();
@@ -243,7 +246,7 @@ test('편집기 설비 카드 규약 참조 → 저장 → 서버 반영 → 솔
   await page.goto('/master/protocols');
   await page.getByPlaceholder('이름으로 검색…').fill('프로브 표준 이재 RF');
   await page.getByRole('gridcell', { name: '프로브 표준 이재 RF', exact: true }).click();
-  const refRow = page.getByTestId('protocol-references').getByText(solutionName, { exact: true }).locator('..');
+  const refRow = page.getByTestId('protocol-references').getByRole('row').filter({ hasText: solutionName });
   await expect(refRow).toBeVisible();
   await expect(refRow).toContainText('예정');
   await expect(refRow).toContainText('1대');

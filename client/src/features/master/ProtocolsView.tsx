@@ -18,7 +18,6 @@ import {
   Typography,
 } from '@mui/material';
 import type { GridColDef } from '@mui/x-data-grid';
-import { Link as RouterLink } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import CrudTable from '../../components/CrudTable/CrudTable';
 import PageGuide from '../../components/layout/PageGuide';
@@ -29,6 +28,7 @@ import CrudConfirmDeleteDialog from '../../components/CrudForm/CrudConfirmDelete
 import ProtocolBodyEditor from './ProtocolBodyEditor';
 import VersionTab from '../../components/master/VersionTab';
 import EditToggleBar from '../../components/master/EditToggleBar';
+import ReferenceTable from '../../components/master/ReferenceTable';
 import { pinNoteFor, sortNewestFirst, toVersionRow, type VersionRow } from '../../components/master/versionRows';
 import { useVersionList } from './useVersions';
 import { useCrudResource } from '../../hooks/useCrudResource';
@@ -48,17 +48,15 @@ import {
   EMPTY_PROTOCOL_BODY,
   PROTOCOL_MEDIA,
   cloneBody,
-  headPinnedBy,
   useProtocolCatalog,
   useProtocolReferences,
   type Protocol,
   type ProtocolBody,
-  type ProtocolReference,
 } from './useProtocols';
 
 type UpsertProtocol = components['schemas']['UpsertProtocol'];
-type ProtocolVersion = components['schemas']['ProtocolVersion'];
 type CloneProtocol = components['schemas']['CloneProtocol'];
+type ProtocolVersion = components['schemas']['ProtocolVersion'];
 
 interface FormValues {
   name: string;
@@ -77,24 +75,39 @@ const EMPTY_FORM: FormValues = {
   active_low: false,
 };
 
+/** 카드 편집의 로컬 초안 — 머리 행에 묶인다(id · version). 다른 행을 고르거나 서버가 버전을 올리면 버려진다. */
+interface ProtocolDraft {
+  id: string;
+  version: number;
+  name: string;
+  organization_id: string;
+  medium: string;
+  active_low: boolean;
+  body: ProtocolBody;
+}
+
+const draftOf = (p: Protocol): ProtocolDraft => ({
+  id: p.id,
+  version: p.version,
+  name: p.name,
+  organization_id: p.organization_id ?? '',
+  medium: p.medium,
+  active_low: p.active_low,
+  body: cloneBody(p.body),
+});
+
 /**
- * 규약 기준정보 뷰 (ADR-063 · 시안 `ProtocolMasterDetail`).
+ * 규약 기준정보 뷰 (ADR-063 · 시안 `ProtocolMasterDetail` · TASK-177 S1/S2 공통 버전 UX).
  *
  * 좌 = 이름 · 표준 템플릿 배지 · 매체 · 참조 · 버전, 필터 = 이름 · 조직 · 매체.
- * 우 = 헤더(이름 + 매체 + 배지 + 버전) → 속성 격자 → 참조 솔루션 → **단계 시퀀스 격자**.
- * 표준 템플릿은 읽기 전용 + 「복제」만; 조직 규약은 편집 · 복제 · 삭제(참조 중이면
- * 서버 409).
+ * 우 = 카드(헤더 → 탭 둘[구성 · 버전] → 속성 격자 → 참조 솔루션 → **단계 시퀀스 격자**).
+ * 표준 템플릿은 읽기 전용 + 「복제」만; 조직 규약은 편집 · 복제 · 삭제(참조 중이면 서버 409).
  *
- * **단계 저작은 상세 카드가 정본이다**(디자인 회신 A). 「+ 추가」는 출발 템플릿 ·
- * 이름 · 조직 · 매체 · 접점까지만 받고 만든 뒤 상세 카드를 연다 — 격자는 11단계 ×
- * 8신호라 다이얼로그에 들어가지 않고, 저작은 여러 번 돌아오는 일이다. 카드의 격자를
- * 고치면 저장 막대가 서고, 그 자리에 버전 안내(C)가 붙는다: 초안 아닌 솔루션이 head 를
- * 핀하고 있으면 저장이 새 버전을 만든다(서버 규칙 — 화면은 알릴 뿐이다).
- *
- * **카드는 읽기로 열린다**(TASK-177 S1 — 넷 공통 버전 UX 의 첫 소비자). 헤더 「편집」이
- * 격자를 풀고, 바닥의 저장 막대(`EditToggleBar`)가 「취소 / 저장」과 핀 안내를 든다. 탭 둘
- * = 구성 · 버전 — 「버전」 탭(`VersionTab`)이 계보와 되돌리기를 든다. 이름 · 조직 · 매체는
- * 아직 목록 행 연필의 다이얼로그다(S2 에서 카드 안으로).
+ * **카드는 읽기로 열린다.** 헤더 「편집」이 이름 · 매체 · 접점 · 조직 · 격자를 한꺼번에 풀고,
+ * 바닥의 저장 막대(`EditToggleBar`)가 「취소 / 저장」과 핀 안내를 든다 — 초안 아닌 솔루션이
+ * head 를 핀하고 있으면 저장이 새 버전을 만든다(서버 규칙 — 화면은 알릴 뿐이다). 「버전」 탭
+ * (`VersionTab`)이 계보와 되돌리기를 든다. 「+ 추가」는 출발 템플릿 · 이름 · 조직 · 매체 · 접점까지만
+ * 받고 만든 뒤 카드를 연다 — 격자는 11단계 × 8신호라 다이얼로그에 들어가지 않는다(회신 A).
  */
 export default function ProtocolsView() {
   const { t } = useTranslation('solution');
@@ -114,7 +127,7 @@ export default function ProtocolsView() {
   // 출발 템플릿 목록 = 표준 템플릿(조직 무관).
   const templates = useProtocolCatalog(null);
   const systemTemplates = useMemo(() => templates.protocols.filter((p) => p.is_system), [templates.protocols]);
-  // 「참조 솔루션」 표(상세) — 라이브 먼저. 편집 다이얼로그의 버전 안내도 같은 목록을 읽는다.
+  // 「참조 솔루션」 표 · 저장 막대의 핀 안내 · 되돌리기 결과가 같은 목록을 읽는다.
   const references = useProtocolReferences(selectedId);
   // 「버전」 탭 — 계보는 선택 행마다 한 번 읽고, 저장 · 되돌리기 뒤에 다시 읽는다.
   const versions = useVersionList<ProtocolVersion>('protocols', selectedId);
@@ -141,8 +154,7 @@ export default function ProtocolsView() {
   );
   const form = useForm<FormValues>({ resolver: zodResolver(formSchema), defaultValues: EMPTY_FORM });
 
-  // 본문(신호맵 + 단계)은 격자가 통째로 다루므로 폼 밖 상태다. 편집 진입 시 원본을
-  // 복사해 두고, 출발 템플릿·방향은 저장 body 에 그대로 실린다.
+  // 생성 다이얼로그의 본문 · 출발 템플릿 · 방향 — 저장 body 에 그대로 실린다.
   const [body, setBody] = useState<ProtocolBody>(EMPTY_PROTOCOL_BODY);
   const [origin, setOrigin] = useState<{ template: string; direction: string | null }>({ template: 'custom', direction: null });
 
@@ -160,24 +172,21 @@ export default function ProtocolsView() {
     },
     [form],
   );
+  // 다이얼로그는 생성 · 삭제 확인만 — 편집은 카드 안이다(S2).
   const edit = useCrudEditDialog<Protocol, UpsertProtocol>(crud, resetForm);
-  // 저장 시 버전 안내(시안 C): 되돌릴 수 없는 갈림을 알리는 유일한 자리. 편집 대상이
-  // 선택 행이 아닐 수도 있어(표 행 연필) 그 행의 참조를 따로 읽는다.
-  const editingId = edit.dialog === 'edit' ? edit.editing?.id : undefined;
-  const editingRefs = useProtocolReferences(editingId);
-  const editingHead = crud.items.find((p) => p.id === editingId)?.version;
-  const versionNotice = (refs: ProtocolReference[], head: number) => {
-    const count = headPinnedBy(refs, head);
-    return count > 0
-      ? t('protocols.form.versionBump', { count, version: head, next: head + 1 })
-      : t('protocols.form.versionInPlace', { version: head });
-  };
 
-  // ── 상세 카드 인라인 저작(회신 A) — 격자 편집은 로컬 초안, 「저장」이 PUT ──
-  // 초안은 (id, version) 에 묶인다: 다른 행을 고르거나 서버가 버전을 올리면 저절로 버려진다.
-  const [draft, setDraft] = useState<{ id: string; version: number; body: ProtocolBody } | null>(null);
+  // ── 카드 인라인 편집 — 초안은 로컬, 「저장」이 PUT ──
+  const [draft, setDraft] = useState<ProtocolDraft | null>(null);
   const [inlineSaving, setInlineSaving] = useState(false);
   const canAuthor = canWrite && !!selected && !selected.is_system;
+  const inlineDirty = !!selected && draft?.id === selected.id && draft.version === selected.version;
+  const current: ProtocolDraft | null = selected ? (inlineDirty && draft ? draft : draftOf(selected)) : null;
+  const patchDraft = (patch: Partial<ProtocolDraft>) => {
+    if (!selected) return;
+    setDraft({ ...(inlineDirty && draft ? draft : draftOf(selected)), ...patch });
+  };
+  const pinNote = selected ? pinNoteFor(references.references, selected.version) : null;
+
   const startEdit = () => {
     if (!selected || !canAuthor) return;
     setTabFor({ id: selected.id, tab: 'compose' });
@@ -187,26 +196,8 @@ export default function ProtocolsView() {
     setDraft(null);
     setEditingFor(null);
   };
-  /** 되돌리기 — 옛 스냅샷이 머리가 된다(핀 없으면 제자리 · 있으면 v{n+1}, 서버 규칙). */
-  const restoreVersion = async (row: VersionRow) => {
-    if (!selected) return;
-    try {
-      const head = await apiClient.post<Protocol>(`/protocols/${selected.id}/versions/${row.version}/restore`, {});
-      dispatch(notificationEnqueued(tc('versions.restored', { from: row.version, to: head.version }), 'success'));
-      setDraft(null);
-      if (created?.id === head.id) setCreated(head);
-      crud.refresh();
-      versions.refresh();
-    } catch (error) {
-      const detail = error instanceof Error ? error.message : String(error);
-      dispatch(notificationEnqueued(tc('crud.failed', { detail }), 'error'));
-      throw error;
-    }
-  };
-  const inlineDirty = !!selected && draft?.id === selected.id && draft.version === selected.version;
-  const inlineBody = inlineDirty && draft ? draft.body : selected?.body;
   const saveInline = async () => {
-    if (!selected || !inlineDirty || !draft || !selected.organization_id) return;
+    if (!selected || !inlineDirty || !draft || !draft.name.trim() || !draft.organization_id) return;
     setInlineSaving(true);
     try {
       // 낙관적 잠금: 카드가 보여 준 행과 서버 행이 같을 때만 그 ETag 로 쓴다 — 그 사이
@@ -221,12 +212,12 @@ export default function ProtocolsView() {
       const row = await crud.update(
         selected.id,
         {
-          name: selected.name,
-          organization_id: selected.organization_id,
-          medium: selected.medium,
+          name: draft.name.trim(),
+          organization_id: draft.organization_id,
+          medium: draft.medium,
           template: selected.template,
           direction: selected.direction ?? null,
-          active_low: selected.active_low,
+          active_low: draft.active_low,
           body: draft.body,
         },
         etag,
@@ -244,6 +235,22 @@ export default function ProtocolsView() {
       // 그 외 실패 토스트는 useCrudResource 가 처리 — 초안은 유지한다.
     } finally {
       setInlineSaving(false);
+    }
+  };
+  /** 되돌리기 — 옛 스냅샷이 머리가 된다(핀 없으면 제자리 · 있으면 v{n+1}, 서버 규칙). */
+  const restoreVersion = async (row: VersionRow) => {
+    if (!selected) return;
+    try {
+      const head = await apiClient.post<Protocol>(`/protocols/${selected.id}/versions/${row.version}/restore`, {});
+      dispatch(notificationEnqueued(tc('versions.restored', { from: row.version, to: head.version }), 'success'));
+      setDraft(null);
+      if (created?.id === head.id) setCreated(head);
+      crud.refresh();
+      versions.refresh();
+    } catch (error) {
+      const detail = error instanceof Error ? error.message : String(error);
+      dispatch(notificationEnqueued(tc('crud.failed', { detail }), 'error'));
+      throw error;
     }
   };
 
@@ -272,20 +279,16 @@ export default function ProtocolsView() {
       active_low: values.active_low,
       body,
     };
-    if (edit.dialog === 'create') {
-      // 「만들면 상세 카드가 열립니다」 — 본문 저작은 카드에서.
-      try {
-        const row = await crud.create(payload);
-        edit.closeDialog();
-        setDraft(null);
-        setCreated(row);
-        if (selectedId !== row.id) toggleSelected(row.id);
-      } catch {
-        // 실패 토스트는 useCrudResource 가 처리 — 다이얼로그는 유지한다.
-      }
-      return;
+    // 「만들면 상세 카드가 열립니다」 — 본문 저작은 카드에서.
+    try {
+      const row = await crud.create(payload);
+      edit.closeDialog();
+      setDraft(null);
+      setCreated(row);
+      if (selectedId !== row.id) toggleSelected(row.id);
+    } catch {
+      // 실패 토스트는 useCrudResource 가 처리 — 다이얼로그는 유지한다.
     }
-    await edit.submit(payload);
   });
 
   const { patchFilter } = crud;
@@ -425,14 +428,27 @@ export default function ProtocolsView() {
               </Stack>
             }
             onAdd={canWrite ? edit.openCreate : undefined}
-            onEdit={canWrite ? (id) => void edit.openEdit(id) : undefined}
+            // 편집은 카드 안(헤더 「편집」) — 목록 행에는 삭제만.
             onDelete={canWrite ? (id) => void edit.openDelete(id) : undefined}
           />
         }
         detail={
-          selected ? (
+          selected && current ? (
             <MasterDetailShell
               title={selected.name}
+              headerEditor={
+                editing ? (
+                  <TextField
+                    size="small"
+                    fullWidth
+                    required
+                    label={t('protocols.form.name')}
+                    value={current.name}
+                    error={!current.name.trim()}
+                    onChange={(e) => patchDraft({ name: e.target.value })}
+                  />
+                ) : undefined
+              }
               titleAdornment={
                 <Stack direction="row" spacing={0.5}>
                   <Chip size="small" variant="outlined" label={selected.medium} />
@@ -457,40 +473,84 @@ export default function ProtocolsView() {
                   { key: 'versions', label: tc('versions.tab'), count: versionRows?.length },
                 ],
               }}
-              // 「편집」 = 격자를 푼다(회신 A — 저작은 카드). 이름 · 조직은 목록 행 연필.
               onEdit={canAuthor ? startEdit : undefined}
               footer={
                 editing ? (
                   <EditToggleBar
-                    pinNote={pinNoteFor(references.references, selected.version)}
+                    pinNote={pinNote}
                     head={selected.version}
                     onCancel={cancelEdit}
                     onSave={() => void saveInline()}
                     saving={inlineSaving}
-                    saveDisabled={!inlineDirty}
+                    saveDisabled={!inlineDirty || !current.name.trim() || !current.organization_id}
                   />
                 ) : undefined
               }
-              attributes={tab !== 'compose' ? undefined : [
-                { label: t('protocols.detail.medium'), value: selected.medium },
-                {
-                  label: t('protocols.detail.contact'),
-                  value: t(selected.active_low ? 'protocols.contact.low' : 'protocols.contact.high'),
-                },
-                { label: t('protocols.detail.template'), value: templateLabel(selected.template) },
-                { label: t('protocols.columns.direction'), value: directionLabel(selected.direction) },
-                {
-                  label: t('protocols.detail.organization'),
-                  value: selected.organization_id ? orgLabel(selected.organization_id) : null,
-                },
-                {
-                  label: t('protocols.detail.references'),
-                  value: t('protocols.detail.referencesSplit', {
-                    live: selected.referenced_by.live,
-                    draft: selected.referenced_by.draft,
-                  }),
-                },
-              ]}
+              attributes={
+                tab !== 'compose'
+                  ? undefined
+                  : [
+                      {
+                        label: t('protocols.detail.medium'),
+                        value: selected.medium,
+                        editor: editing ? (
+                          <TextField
+                            select
+                            size="small"
+                            fullWidth
+                            label={t('protocols.detail.medium')}
+                            value={current.medium}
+                            onChange={(e) => patchDraft({ medium: e.target.value })}
+                          >
+                            {PROTOCOL_MEDIA.map((m) => (
+                              <MenuItem key={m} value={m}>
+                                {m}
+                              </MenuItem>
+                            ))}
+                          </TextField>
+                        ) : undefined,
+                      },
+                      {
+                        label: t('protocols.detail.contact'),
+                        value: t(selected.active_low ? 'protocols.contact.low' : 'protocols.contact.high'),
+                        editor: editing ? (
+                          <TextField
+                            select
+                            size="small"
+                            fullWidth
+                            label={t('protocols.detail.contact')}
+                            value={current.active_low ? 'low' : 'high'}
+                            onChange={(e) => patchDraft({ active_low: e.target.value === 'low' })}
+                          >
+                            <MenuItem value="high">{t('protocols.contact.high')}</MenuItem>
+                            <MenuItem value="low">{t('protocols.contact.low')}</MenuItem>
+                          </TextField>
+                        ) : undefined,
+                      },
+                      { label: t('protocols.detail.template'), value: templateLabel(selected.template) },
+                      { label: t('protocols.columns.direction'), value: directionLabel(selected.direction) },
+                      {
+                        label: t('protocols.detail.organization'),
+                        value: selected.organization_id ? orgLabel(selected.organization_id) : null,
+                        editor: editing ? (
+                          <OrganizationSelect
+                            organizations={organizations.organizations}
+                            value={current.organization_id}
+                            onChange={(v) => patchDraft({ organization_id: v ?? '' })}
+                            required
+                            error={!current.organization_id}
+                          />
+                        ) : undefined,
+                      },
+                      {
+                        label: t('protocols.detail.references'),
+                        value: t('protocols.detail.referencesSplit', {
+                          live: selected.referenced_by.live,
+                          draft: selected.referenced_by.draft,
+                        }),
+                      },
+                    ]
+              }
               extra={
                 canWrite && !editing && tab === 'compose' ? (
                   <Stack direction="row" spacing={1}>
@@ -520,72 +580,45 @@ export default function ProtocolsView() {
                   rows={versionRows}
                   error={versions.error}
                   label={t('protocols.versions.title')}
-                  canRestore={canAuthor}
-                  restoreOutcome={
-                    pinNoteFor(references.references, selected.version)
-                      ? { bump: true, next: selected.version + 1 }
-                      : { bump: false, head: selected.version }
-                  }
+                  canRestore={canAuthor && !editing}
+                  restoreOutcome={pinNote ? { bump: true, next: selected.version + 1 } : { bump: false, head: selected.version }}
                   onRestore={restoreVersion}
                 />
               ) : (
-              <Stack spacing={1.5}>
-                {/* 참조 솔루션 — 라이브는 핀한 버전, 초안은 「예정」(승격 시 head 핀). */}
-                <Stack spacing={0.5} data-testid="protocol-references">
-                  <Typography variant="subtitle2">{t('protocols.detail.references')}</Typography>
-                  {!references.loading && references.references.length === 0 && (
-                    <Typography variant="caption" color="text.disabled">
-                      {t('protocols.detail.referencesNone')}
-                    </Typography>
-                  )}
-                  {references.references.map((ref) => (
-                    <Stack key={ref.solution_id} direction="row" spacing={1} alignItems="center">
-                      <Typography
-                        variant="body2"
-                        component={RouterLink}
-                        to={`/solutions/${ref.solution_id}`}
-                        sx={{ flex: 1, minWidth: 0, color: 'inherit', textDecoration: 'none' }}
-                        noWrap
-                      >
-                        {ref.solution_name}
+                <Stack spacing={1.5}>
+                  {/* 참조 솔루션 — 라이브는 핀한 버전, 초안은 「예정」(승격 시 head 핀). 배치 수를 꼬리에. */}
+                  <Stack spacing={0.5} data-testid="protocol-references">
+                    <Typography variant="subtitle2">{t('references.title')}</Typography>
+                    <ReferenceTable
+                      rows={
+                        references.loading
+                          ? null
+                          : references.references.map((ref) => ({
+                              solutionId: ref.solution_id,
+                              solutionName: ref.solution_name,
+                              lifecycle: ref.lifecycle,
+                              version: ref.version ?? null,
+                              note: t('protocols.detail.referencePlacements', { count: ref.placements }),
+                            }))
+                      }
+                      latest={selected.version}
+                    />
+                  </Stack>
+                  <Stack spacing={0.5}>
+                    <Typography variant="subtitle2">{t('protocols.form.body')}</Typography>
+                    {/* 편집 밖에서는 잠긴 격자(읽기) — 「편집」이 풀고 저장 막대가 닫는다. */}
+                    <ProtocolBodyEditor
+                      key={`${selected.id}@${selected.version}`}
+                      body={current.body}
+                      onChange={editing ? (next) => patchDraft({ body: next }) : undefined}
+                    />
+                    {canAuthor && !editing && (
+                      <Typography variant="caption" color="text.disabled">
+                        {t('protocols.detail.authorHint')}
                       </Typography>
-                      <Chip
-                        size="small"
-                        variant="outlined"
-                        label={t(`solutions.lifecycle.${ref.lifecycle}`, { defaultValue: ref.lifecycle })}
-                        sx={{ height: 20, fontSize: 11 }}
-                      />
-                      <Chip
-                        size="small"
-                        variant="outlined"
-                        label={
-                          ref.version === null || ref.version === undefined
-                            ? t('protocols.detail.referencePending')
-                            : `v${ref.version}`
-                        }
-                        sx={{ height: 20, fontSize: 11, ...(ref.version == null ? { borderStyle: 'dashed' } : {}) }}
-                      />
-                      <Typography variant="caption" color="text.secondary" sx={{ width: 40, textAlign: 'right' }}>
-                        {t('protocols.detail.referencePlacements', { count: ref.placements })}
-                      </Typography>
-                    </Stack>
-                  ))}
+                    )}
+                  </Stack>
                 </Stack>
-                <Stack spacing={0.5}>
-                  <Typography variant="subtitle2">{t('protocols.form.body')}</Typography>
-                  {/* 편집 밖에서는 잠긴 격자(읽기) — 「편집」이 풀고 저장 막대가 닫는다. */}
-                  <ProtocolBodyEditor
-                    key={`${selected.id}@${selected.version}`}
-                    body={inlineBody ?? selected.body}
-                    onChange={editing ? (next) => setDraft({ id: selected.id, version: selected.version, body: next }) : undefined}
-                  />
-                  {canAuthor && !editing && (
-                    <Typography variant="caption" color="text.disabled">
-                      {t('protocols.detail.authorHint')}
-                    </Typography>
-                  )}
-                </Stack>
-              </Stack>
               )}
             </MasterDetailShell>
           ) : null
@@ -595,30 +628,26 @@ export default function ProtocolsView() {
       <CrudEditFormDialog
         edit={edit}
         createTitle={t('protocols.form.createTitle')}
-        editTitle={t('protocols.form.editTitle')}
+        editTitle={t('protocols.form.createTitle')}
         onSubmit={(e) => void onSubmit(e)}
       >
-        {edit.dialog === 'create' && (
-          <Typography variant="body2" color="text.secondary">
-            {t('protocols.form.createSubtitle')}
-          </Typography>
-        )}
-        {edit.dialog === 'create' && (
-          <Controller
-            name="template_id"
-            control={form.control}
-            render={({ field }) => (
-              <TextField {...field} select label={t('protocols.form.template')} onChange={(e) => pickTemplate(e.target.value)}>
-                <MenuItem value="custom">{t('protocols.template.custom')}</MenuItem>
-                {systemTemplates.map((p) => (
-                  <MenuItem key={p.id} value={p.id}>
-                    {p.name}
-                  </MenuItem>
-                ))}
-              </TextField>
-            )}
-          />
-        )}
+        <Typography variant="body2" color="text.secondary">
+          {t('protocols.form.createSubtitle')}
+        </Typography>
+        <Controller
+          name="template_id"
+          control={form.control}
+          render={({ field }) => (
+            <TextField {...field} select label={t('protocols.form.template')} onChange={(e) => pickTemplate(e.target.value)}>
+              <MenuItem value="custom">{t('protocols.template.custom')}</MenuItem>
+              {systemTemplates.map((p) => (
+                <MenuItem key={p.id} value={p.id}>
+                  {p.name}
+                </MenuItem>
+              ))}
+            </TextField>
+          )}
+        />
         <Controller
           name="name"
           control={form.control}
@@ -665,17 +694,9 @@ export default function ProtocolsView() {
             )}
           />
         </Stack>
-        {edit.dialog === 'create' && (
-          <Typography variant="caption" color="text.disabled">
-            {t('protocols.form.createFootnote')}
-          </Typography>
-        )}
-        {/* 버전 안내(시안 C) — 이름·조직 편집도 PUT 이라 같은 갈림이다. */}
-        {editingId && editingHead !== undefined && !editingRefs.loading && (
-          <Typography variant="caption" color="text.secondary" data-testid="protocol-version-notice">
-            {versionNotice(editingRefs.references, editingHead)}
-          </Typography>
-        )}
+        <Typography variant="caption" color="text.disabled">
+          {t('protocols.form.createFootnote')}
+        </Typography>
       </CrudEditFormDialog>
 
       <CrudConfirmDeleteDialog edit={edit} />
