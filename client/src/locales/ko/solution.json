@@ -4,15 +4,8 @@
     "filterPlaceholder": "이름으로 검색…",
     "columns": {
       "name": "명칭",
-      "status": "상태",
-      "hash": "해시",
+      "version": "버전",
       "updatedAt": "수정일"
-    },
-    "status": {
-      "Draft": "초안",
-      "Review": "검토",
-      "Approved": "승인",
-      "Superseded": "대체됨"
     },
     "create": {
       "title": "작업지시서 추가",
@@ -46,7 +39,7 @@
       "conflict": "다른 곳에서 먼저 변경되어 최신 내용을 다시 불러왔습니다",
       "lastEdited": "마지막 수정: {{when}}",
       "readonlyViewer": "읽기 전용 — 편집 권한이 없습니다",
-      "approvedLock": "승인된 지시서는 편집할 수 없습니다 — 새 버전을 만드세요",
+      "pinnedBy": "핀 {{count}}",
       "placeholderTitle": "작업지시서를 선택하세요",
       "placeholderDescription": "왼쪽 목록에서 작업지시서를 선택하면 스텝과 승인 상태를 확인할 수 있습니다."
     },
@@ -72,30 +65,6 @@
       "moveDown": "아래로 이동",
       "delete": "스텝 삭제",
       "countCaption": "총 {{count}} 스텝 · 저장 시 해시 갱신"
-    },
-    "approval": {
-      "hashLabel": "SHA-256 콘텐츠 해시",
-      "copyHash": "해시 복사",
-      "copied": "복사됨",
-      "hashRecalcNote": "해시는 저장 시 재계산됩니다",
-      "approvedMeta": "{{when}} 승인",
-      "supersededNote": "이 버전은 최신 승인본으로 대체됨",
-      "rbacCaption": "승인은 Dev/Admin 권한이 필요합니다",
-      "saveBeforeSubmit": "변경 사항을 먼저 저장하세요",
-      "actions": {
-        "requestReview": "검토 요청",
-        "approve": "승인",
-        "reject": "반려",
-        "newVersion": "새 버전 만들기"
-      },
-      "confirmTitle": "이 버전을 승인할까요?",
-      "confirmBody": "이 버전을 승인하면 같은 작업지시서의 이전 Approved 버전이 자동 비활성(Superseded)됩니다.",
-      "confirmCancel": "취소",
-      "confirmApprove": "승인 확정",
-      "submitted": "검토가 요청되었습니다",
-      "approved": "승인되었습니다",
-      "rejected": "반려되었습니다",
-      "cloned": "새 버전 초안이 생성되었습니다"
     }
   },
   "organizations": {
@@ -1277,7 +1246,7 @@
       "action": "동작(action)",
       "actionPlaceholder": "예: navigate, pick, drop",
       "pack": "작업지시서",
-      "noPacks": "승인된 작업지시서가 없습니다",
+      "noPacks": "등록된 작업지시서가 없습니다",
       "target": "노드",
       "targetPlaceholder": "예: STK-01 또는 {station}",
       "targetHint": "리터럴 노드 id 이거나 {자리} — 자리는 관제 작업 주문이 채운다",
@@ -1799,12 +1768,12 @@
             "body": "스텝의 본체는 로봇이 해석하는 자연어 본문이고, 카테고리(이동 · 인식 · 조작 · 확인)는 선택이다. 저장하면 콘텐츠 해시가 다시 계산된다."
           },
           "s3": {
-            "title": "승인",
-            "body": "초안 → 검토 요청 → 승인. 승인된 지시서는 고치지 않고 「새 버전 만들기」로 같은 계열의 초안을 만든다."
+            "title": "버전",
+            "body": "카드에서 고치고 저장한다. 라이브 솔루션이 이 지시서를 핀하고 있으면 저장이 새 버전을 낳고, 아니면 제자리다 — 승인 절차는 없다. 라이브 솔루션이 핀한 버전이 곧 쓰이는 버전이다."
           },
           "s4": {
             "title": "아직 없는 것",
-            "body": "「버전」 탭 · 참조 솔루션 표 · 승인 절차 폐지(라이브 솔루션이 핀한 버전이 곧 쓰이는 버전)는 준비 중이다."
+            "body": "「버전」 탭 · 옛 버전으로 되돌리기 · 참조 솔루션 표는 준비 중이다."
           }
         }
       },

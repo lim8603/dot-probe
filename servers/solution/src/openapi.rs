@@ -93,6 +93,8 @@ use crate::entities::{
         overlays::UpsertOverlay,
         job_templates::JobTemplate,
         job_templates::UpsertJobTemplate,
+        job_templates::JobTemplateVersion,
+        job_templates::JobTemplateReference,
         simulation_jobs::SimulationJob,
         simulation_jobs::CreateSimulationJob,
         simulation_jobs::UpdateSimulationJob,
@@ -141,6 +143,8 @@ use crate::entities::{
         work_instruction_packs::PackDetail,
         work_instruction_packs::StepInput,
         work_instruction_packs::UpsertPack,
+        work_instruction_packs::WorkInstructionVersion,
+        work_instruction_packs::WorkInstructionReference,
         world_packs::WorldPackRow,
         world_packs::GenerateWorldPack,
     ))
@@ -179,6 +183,8 @@ mod tests {
             "PromotionGate",
             "SwPackage",
             "WorkInstructionPack",
+            "WorkInstructionVersion",
+            "JobTemplateVersion",
             "WorldPackRow",
         ] {
             assert!(schemas.contains_key(name), "schema {name} missing");

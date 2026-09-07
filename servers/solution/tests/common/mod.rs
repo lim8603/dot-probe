@@ -80,11 +80,14 @@ fn suite_pattern() -> String {
 /// Rows stamped with *who did this*. Mirrors `USER_AUTHORSHIP_STAMPS` in
 /// `src/test_support.rs` — an authorship stamp is not ownership, so the stamp
 /// is nulled and the stamped row survives.
-const USER_AUTHORSHIP_STAMPS: [(&str, &str); 5] = [
+const USER_AUTHORSHIP_STAMPS: [(&str, &str); 7] = [
     ("maps", "created_by"),
     ("map_versions", "created_by"),
     ("map_version_jobs", "created_by"),
-    ("work_instruction_packs", "approved_by"),
+    // 0053 — who saved each version of the three head + snapshot domains.
+    ("protocol_versions", "created_by"),
+    ("work_instruction_versions", "created_by"),
+    ("job_template_versions", "created_by"),
     ("promotion_gates", "approved_by"),
 ];
 

@@ -125,11 +125,14 @@ async fn force_delete_organization(state: &AppState, id: Uuid) -> ApiResult<bool
 /// actor. Detached rather than deleted, for the same reason organization labels
 /// are: an authorship stamp is not ownership, so dropping the user must not take
 /// the background or the approved pack with it.
-const USER_AUTHORSHIP_STAMPS: [(&str, &str); 5] = [
+const USER_AUTHORSHIP_STAMPS: [(&str, &str); 7] = [
     ("maps", "created_by"),
     ("map_versions", "created_by"),
     ("map_version_jobs", "created_by"),
-    ("work_instruction_packs", "approved_by"),
+    // 0053 — who saved each version of the three head + snapshot domains.
+    ("protocol_versions", "created_by"),
+    ("work_instruction_versions", "created_by"),
+    ("job_template_versions", "created_by"),
     ("promotion_gates", "approved_by"),
 ];
 

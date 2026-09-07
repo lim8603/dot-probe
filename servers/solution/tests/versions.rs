@@ -1,0 +1,485 @@
+//! One version model across the head + snapshot domains (ADR-065, TASK-177
+//! S0): a head pinned by a non-draft solution moves to a new version on save,
+//! a restore re-publishes an old snapshot with `restored_from`, and every
+//! version row says who published it and how many solutions pin it.
+//!
+//! Gated on `TEST_DATABASE_URL` like the other suites: unset ⇒ skip.
+#![allow(clippy::expect_used, clippy::unwrap_used, clippy::too_many_lines)]
+
+use axum::Router;
+use axum::http::StatusCode;
+use serde_json::{Value, json};
+use sqlx::PgPool;
+use uuid::Uuid;
+
+mod common;
+use common::{Fixture, fixture};
+
+async fn send(
+    app: &Router,
+    method: &str,
+    uri: &str,
+    body: Option<Value>,
+    if_match: Option<&str>,
+) -> (StatusCode, Value) {
+    let reply = common::admin_request(app, method, uri, body, if_match).await;
+    (reply.status, reply.body)
+}
+
+fn name(stem: &str) -> String {
+    format!(
+        "{}-{}",
+        common::stable_name(stem),
+        &Uuid::new_v4().to_string()[..8]
+    )
+}
+
+/// A draft solution on a throwaway map — the pin holder.
+async fn seed_solution(fx: &Fixture) -> (Uuid, String, Uuid) {
+    let map_id: Uuid = sqlx::query_scalar("INSERT INTO maps (name) VALUES ($1) RETURNING id")
+        .bind(name("ver-map"))
+        .fetch_one(&fx.pool)
+        .await
+        .unwrap();
+    let hash = format!("test-{}", Uuid::new_v4().simple());
+    sqlx::query(
+        "INSERT INTO world_packs (map_id, world_pack_hash, manifest, world_ir)
+         VALUES ($1, $2, '{}', '{}')",
+    )
+    .bind(map_id)
+    .bind(&hash)
+    .execute(&fx.pool)
+    .await
+    .unwrap();
+    let (status, sol) = send(
+        &fx.app,
+        "POST",
+        "/api/v1/solutions",
+        Some(json!({
+            "name": name("ver-sol"),
+            "map_id": map_id,
+            "world_pack_hash": hash,
+            "environment_profile": "SIMULATION",
+        })),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "body = {sol}");
+    (
+        Uuid::parse_str(sol["id"].as_str().unwrap()).unwrap(),
+        hash,
+        map_id,
+    )
+}
+
+async fn pin(pool: &PgPool, solution_id: Uuid, column: &str, pins: Value, lifecycle: &str) {
+    sqlx::query(&format!(
+        "UPDATE solutions SET {column} = $2, lifecycle = $3 WHERE id = $1"
+    ))
+    .bind(solution_id)
+    .bind(pins)
+    .bind(lifecycle)
+    .execute(pool)
+    .await
+    .unwrap();
+}
+
+async fn teardown_solution(pool: &PgPool, solution_id: Uuid, hash: &str, map_id: Uuid) {
+    sqlx::query("DELETE FROM solutions WHERE id = $1")
+        .bind(solution_id)
+        .execute(pool)
+        .await
+        .unwrap();
+    sqlx::query("DELETE FROM world_packs WHERE world_pack_hash = $1")
+        .bind(hash)
+        .execute(pool)
+        .await
+        .unwrap();
+    sqlx::query("DELETE FROM maps WHERE id = $1")
+        .bind(map_id)
+        .execute(pool)
+        .await
+        .unwrap();
+}
+
+/// Work instruction: a draft pin edits in place, a live pin makes the save v2,
+/// a restore re-publishes the old content (in place while the head is
+/// unpinned) and says `restored_from`, the pinned version is reported on its
+/// row, and the pack cannot be deleted while pinned.
+#[tokio::test]
+async fn work_instruction_pinned_head_bumps_and_restore_republishes() {
+    let Some(fx) = fixture().await else {
+        eprintln!("skipping: TEST_DATABASE_URL not set");
+        return;
+    };
+    let app = &fx.app;
+    let first = name("wi-v1");
+    let (status, created) = send(
+        app,
+        "POST",
+        "/api/v1/work-instructions",
+        Some(json!({
+            "name": first,
+            "steps": [ { "step_type": "move", "parameters": { "body": "one" } } ]
+        })),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "body = {created}");
+    let id = created["pack"]["id"].as_str().unwrap().to_owned();
+    let path = format!("/api/v1/work-instructions/{id}");
+    let hash1 = created["pack"]["pack_hash"].as_str().unwrap().to_owned();
+
+    let (solution_id, hash, map_id) = seed_solution(&fx).await;
+    let pins = json!([{ "pack_id": id, "version": 1 }]);
+    // A draft pin does not freeze the head …
+    pin(
+        &fx.pool,
+        solution_id,
+        "work_instruction_pins",
+        pins.clone(),
+        "draft",
+    )
+    .await;
+    let (status, row) = send(app, "GET", &path, None, None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(row["pack"]["referenced_by_count"], 1);
+    assert_eq!(row["pack"]["referenced_by"]["draft"], 1);
+    let (status, edited) = send(
+        app,
+        "PUT",
+        &path,
+        Some(json!({
+            "name": first,
+            "steps": [ { "step_type": "move", "parameters": { "body": "one-b" } } ]
+        })),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "body = {edited}");
+    assert_eq!(edited["pack"]["version"], 1, "a draft pin edits in place");
+
+    // … a live pin does: the edit becomes v2 and v1 keeps what was pinned.
+    pin(&fx.pool, solution_id, "work_instruction_pins", pins, "live").await;
+    let second = name("wi-v2");
+    let (status, bumped) = send(
+        app,
+        "PUT",
+        &path,
+        Some(json!({
+            "name": second,
+            "steps": [
+                { "step_type": "move", "parameters": { "body": "two" } },
+                { "step_type": "verify", "parameters": { "body": "check" } }
+            ]
+        })),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "body = {bumped}");
+    assert_eq!(bumped["pack"]["version"], 2);
+    assert_eq!(bumped["steps"].as_array().unwrap().len(), 2);
+
+    let (status, v1) = send(app, "GET", &format!("{path}/versions/1"), None, None).await;
+    assert_eq!(status, StatusCode::OK, "body = {v1}");
+    assert_eq!(v1["name"], first);
+    assert_eq!(v1["steps"][0]["parameters"]["body"], "one-b");
+    assert_ne!(
+        v1["pack_hash"], hash1,
+        "v1 was refreshed by the in-place save"
+    );
+    assert_eq!(v1["referenced_by"], 1, "the live solution pins v1");
+    assert_eq!(v1["created_by_name"], common::admin_username());
+    let (status, v2) = send(app, "GET", &format!("{path}/versions/2"), None, None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(v2["referenced_by"], 0);
+
+    // Restore v1: the rule looks at the head's pin — v2 is pinned by nobody, so
+    // the restore lands in place (still v2) with v1's content and says so.
+    let (status, restored) = send(
+        app,
+        "POST",
+        &format!("{path}/versions/1/restore"),
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "body = {restored}");
+    assert_eq!(
+        restored["pack"]["version"], 2,
+        "unpinned head ⇒ restore in place"
+    );
+    assert_eq!(restored["pack"]["name"], first);
+    assert_eq!(restored["steps"].as_array().unwrap().len(), 1);
+    let (_, v2_now) = send(app, "GET", &format!("{path}/versions/2"), None, None).await;
+    assert_eq!(v2_now["restored_from"], 1, "origin says where it came from");
+    assert_eq!(v2_now["name"], first);
+
+    // Pin v2 live as well ⇒ the next restore must become v3.
+    pin(
+        &fx.pool,
+        solution_id,
+        "work_instruction_pins",
+        json!([{ "pack_id": id, "version": 2 }]),
+        "live",
+    )
+    .await;
+    let (status, again) = send(
+        app,
+        "PUT",
+        &path,
+        Some(json!({ "name": second, "steps": [] })),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "body = {again}");
+    assert_eq!(again["pack"]["version"], 3);
+    let (status, restored) = send(
+        app,
+        "POST",
+        &format!("{path}/versions/2/restore"),
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "body = {restored}");
+    assert_eq!(
+        restored["pack"]["version"], 3,
+        "v3 is unpinned ⇒ in place again"
+    );
+    assert_eq!(restored["pack"]["name"], first);
+    let (status, _) = send(
+        app,
+        "POST",
+        &format!("{path}/versions/3/restore"),
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::CONFLICT,
+        "the head cannot restore itself"
+    );
+    let (status, _) = send(
+        app,
+        "POST",
+        &format!("{path}/versions/9/restore"),
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+
+    let (_, versions) = send(app, "GET", &format!("{path}/versions"), None, None).await;
+    assert_eq!(versions.as_array().unwrap().len(), 3);
+
+    let (status, pins_out) = send(app, "GET", &format!("{path}/pins"), None, None).await;
+    assert_eq!(status, StatusCode::OK, "body = {pins_out}");
+    assert_eq!(pins_out[0]["solution_id"], solution_id.to_string());
+    assert_eq!(pins_out[0]["version"], 2);
+
+    // Pinned (at any version) ⇒ no delete.
+    let (status, body) = send(app, "DELETE", &path, None, None).await;
+    assert_eq!(status, StatusCode::CONFLICT, "body = {body}");
+
+    teardown_solution(&fx.pool, solution_id, &hash, map_id).await;
+    let (status, _) = send(app, "DELETE", &path, None, None).await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+}
+
+/// Job template: every save is a version (ADR-065 결정 8 — the lock number is
+/// the head number) and a restore re-publishes the old skeleton as the next.
+#[tokio::test]
+async fn job_template_every_save_is_a_version_and_restore_republishes() {
+    let Some(fx) = fixture().await else {
+        eprintln!("skipping: TEST_DATABASE_URL not set");
+        return;
+    };
+    let app = &fx.app;
+    let first = json!([{ "kind": "Primitive", "action": "navigate", "target": "{station}" }]);
+    let (status, created) = send(
+        app,
+        "POST",
+        "/api/v1/job-templates",
+        Some(json!({ "name": name("jt"), "mission_skeleton": first })),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "body = {created}");
+    assert_eq!(created["version"], 1);
+    assert_eq!(created["referenced_by_count"], 0);
+    let id = created["id"].as_str().unwrap().to_owned();
+    let path = format!("/api/v1/job-templates/{id}");
+
+    let second = json!([
+        { "kind": "Primitive", "action": "navigate", "target": "{from}" },
+        { "kind": "Primitive", "action": "drop", "target": "{to}" }
+    ]);
+    let (status, saved) = send(
+        app,
+        "PUT",
+        &path,
+        Some(json!({ "name": created["name"], "mission_skeleton": second })),
+        Some("1"),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "body = {saved}");
+    assert_eq!(saved["version"], 2);
+
+    let (status, versions) = send(app, "GET", &format!("{path}/versions"), None, None).await;
+    assert_eq!(status, StatusCode::OK, "body = {versions}");
+    let rows = versions.as_array().unwrap();
+    assert_eq!(rows.len(), 2, "every save keeps its snapshot");
+    assert_eq!(rows[0]["mission_skeleton"], first);
+    assert_eq!(rows[1]["mission_skeleton"], second);
+    assert_eq!(rows[1]["created_by_name"], common::admin_username());
+
+    let (status, restored) = send(
+        app,
+        "POST",
+        &format!("{path}/versions/1/restore"),
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "body = {restored}");
+    assert_eq!(restored["version"], 3);
+    assert_eq!(restored["mission_skeleton"], first);
+    assert_eq!(restored["placeholders"], json!(["station"]));
+    let (_, v3) = send(app, "GET", &format!("{path}/versions/3"), None, None).await;
+    assert_eq!(v3["restored_from"], 1);
+    let (status, _) = send(
+        app,
+        "POST",
+        &format!("{path}/versions/3/restore"),
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT);
+
+    // A pinned template cannot be deleted; unpinned it can.
+    let (solution_id, hash, map_id) = seed_solution(&fx).await;
+    pin(
+        &fx.pool,
+        solution_id,
+        "job_template_pins",
+        json!([{ "template_id": id, "version": 3 }]),
+        "live",
+    )
+    .await;
+    let (_, row) = send(app, "GET", &path, None, None).await;
+    assert_eq!(row["referenced_by"]["live"], 1);
+    let (status, _) = send(app, "DELETE", &path, None, None).await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    let (_, v3) = send(app, "GET", &format!("{path}/versions/3"), None, None).await;
+    assert_eq!(v3["referenced_by"], 1);
+    teardown_solution(&fx.pool, solution_id, &hash, map_id).await;
+    let (status, _) = send(app, "DELETE", &path, None, None).await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+}
+
+/// Protocol: the version rows now say who saved them; restoring an old
+/// version re-publishes its body (in place when unpinned, as the next version
+/// when the head is pinned live).
+#[tokio::test]
+async fn protocol_restore_republishes_old_body() {
+    let Some(fx) = fixture().await else {
+        eprintln!("skipping: TEST_DATABASE_URL not set");
+        return;
+    };
+    let app = &fx.app;
+    let (status, org) = send(
+        app,
+        "POST",
+        "/api/v1/organizations",
+        Some(json!({ "name": name("ver-org") })),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "body = {org}");
+    let org_id = org["id"].as_str().unwrap().to_owned();
+    let body_v1 = json!({
+        "signals": {
+            "robot_to_equipment": [ { "bit": 0, "name": "VALID", "behavior": "LEVEL_HOLD" } ],
+            "equipment_to_robot": [ { "bit": 0, "name": "READY", "behavior": "LEVEL_HOLD" } ]
+        },
+        "stages": [ { "name": "go", "expect": ["READY"], "output": ["VALID"], "timeout_s": 30 } ]
+    });
+    let upsert = |name: &str, body: &Value| {
+        json!({ "name": name, "organization_id": org_id, "medium": "RF",
+                "template": "custom", "active_low": true, "body": body })
+    };
+    let proto_name = name("ver-proto");
+    let (status, created) = send(
+        app,
+        "POST",
+        "/api/v1/protocols",
+        Some(upsert(&proto_name, &body_v1)),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "body = {created}");
+    let id = created["id"].as_str().unwrap().to_owned();
+    let path = format!("/api/v1/protocols/{id}");
+
+    let (solution_id, hash, map_id) = seed_solution(&fx).await;
+    pin(
+        &fx.pool,
+        solution_id,
+        "protocol_pins",
+        json!([{ "protocol_id": id, "version": 1 }]),
+        "live",
+    )
+    .await;
+    let mut body_v2 = body_v1.clone();
+    body_v2["stages"][0]["timeout_s"] = json!(90);
+    let (status, bumped) = send(app, "PUT", &path, Some(upsert(&proto_name, &body_v2)), None).await;
+    assert_eq!(status, StatusCode::OK, "body = {bumped}");
+    assert_eq!(bumped["version"], 2);
+
+    let (_, rows) = send(app, "GET", &format!("{path}/versions"), None, None).await;
+    let rows = rows.as_array().unwrap();
+    assert_eq!(rows.len(), 2);
+    assert_eq!(rows[0]["created_by_name"], common::admin_username());
+    assert_eq!(rows[0]["referenced_by"], 1, "the live pin sits on v1");
+    assert!(rows[1]["restored_from"].is_null());
+
+    // v2 is pinned by nobody ⇒ restoring v1 rewrites v2 in place with v1's body.
+    let (status, restored) = send(
+        app,
+        "POST",
+        &format!("{path}/versions/1/restore"),
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "body = {restored}");
+    assert_eq!(restored["version"], 2);
+    assert_eq!(restored["body"]["stages"][0]["timeout_s"], 30);
+    let (_, v2) = send(app, "GET", &format!("{path}/versions/2"), None, None).await;
+    assert_eq!(v2["restored_from"], 1);
+    let (status, _) = send(
+        app,
+        "POST",
+        &format!("{path}/versions/2/restore"),
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT);
+
+    teardown_solution(&fx.pool, solution_id, &hash, map_id).await;
+    let (status, _) = send(app, "DELETE", &path, None, None).await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    let (status, _) = send(
+        app,
+        "DELETE",
+        &format!("/api/v1/organizations/{org_id}"),
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+}

@@ -94,6 +94,13 @@ pub struct Solution {
     /// protocol's head version. A retired solution keeps its pins so a rollback
     /// re-promotes exactly what it ran; a draft has none (`[]`).
     pub protocol_pins: Value,
+    /// Pins on work instructions `[{ pack_id, version }]` and job templates
+    /// `[{ template_id, version }]` (ADR-065 결과, 0053) — the same shape as
+    /// `protocol_pins`. Nothing writes them yet: a solution references neither
+    /// domain (orders do, at run time), so they read `[]` until the order axis
+    /// gives promotion something to pin (TASK-060 · TASK-178).
+    pub work_instruction_pins: Value,
+    pub job_template_pins: Value,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
     pub version: i32,

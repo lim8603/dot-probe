@@ -29,6 +29,7 @@ use utoipa::ToSchema;
 use uuid::Uuid;
 
 use crate::app::AppState;
+use crate::auth::AuthUser;
 use crate::error::{ApiError, ApiResult};
 use crate::page::{
     ExactKind, ListSpec, PageParams, Paged, expected_updated_at, fetch_page, json_with_etag,
@@ -176,7 +177,10 @@ pub struct ProtocolReference {
     pub placements: i64,
 }
 
-/// One frozen version of a protocol, as a manifest pin resolves it.
+/// One frozen version of a protocol, as a manifest pin resolves it — and the
+/// 「버전」 tab row: who saved it, whether it re-published an older version, and
+/// how many non-draft solutions pin exactly it (ADR-065 Amendment 1 — facts,
+/// no note). Read from `protocol_version_rows` (0053).
 #[derive(Debug, Serialize, FromRow, ToSchema)]
 pub struct ProtocolVersion {
     pub protocol_id: Uuid,
@@ -186,6 +190,11 @@ pub struct ProtocolVersion {
     pub active_low: bool,
     #[sqlx(json)]
     pub body: ProtocolBody,
+    /// The version this one re-published, when it came from a restore.
+    pub restored_from: Option<i32>,
+    pub created_by: Option<Uuid>,
+    pub created_by_name: Option<String>,
+    pub referenced_by: i64,
     pub created_at: DateTime<Utc>,
 }
 
@@ -227,6 +236,10 @@ pub fn routes() -> Router<AppState> {
         .route("/protocols/{id}/pins", get(list_references))
         .route("/protocols/{id}/versions", get(list_versions))
         .route("/protocols/{id}/versions/{version}", get(get_version))
+        .route(
+            "/protocols/{id}/versions/{version}/restore",
+            post(restore_version),
+        )
 }
 
 fn validation(message: impl Into<String>) -> ApiError {
@@ -353,21 +366,29 @@ async fn pinned_by_non_draft(state: &AppState, id: Uuid, version: i32) -> ApiRes
     .await?)
 }
 
-/// Write (or refresh) the snapshot row of `version` inside `tx`.
+/// Write (or refresh) the snapshot row of `version` inside `tx` — content plus
+/// who saved it and, for a restore, which version it re-published.
 async fn snapshot(
     tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
     id: Uuid,
     version: i32,
+    user: Uuid,
+    restored_from: Option<i32>,
 ) -> ApiResult<()> {
     sqlx::query(
-        "INSERT INTO protocol_versions (protocol_id, version, name, medium, active_low, body)
-         SELECT id, $2, name, medium, active_low, body FROM protocols WHERE id = $1
+        "INSERT INTO protocol_versions
+            (protocol_id, version, name, medium, active_low, body, created_by, restored_from)
+         SELECT id, $2, name, medium, active_low, body, $3, $4 FROM protocols WHERE id = $1
          ON CONFLICT (protocol_id, version) DO UPDATE SET
             name = EXCLUDED.name, medium = EXCLUDED.medium,
-            active_low = EXCLUDED.active_low, body = EXCLUDED.body",
+            active_low = EXCLUDED.active_low, body = EXCLUDED.body,
+            created_by = EXCLUDED.created_by, restored_from = EXCLUDED.restored_from,
+            created_at = now()",
     )
     .bind(id)
     .bind(version)
+    .bind(user)
+    .bind(restored_from)
     .execute(&mut **tx)
     .await?;
     Ok(())
@@ -388,6 +409,7 @@ async fn get_one(State(state): State<AppState>, Path(id): Path<Uuid>) -> ApiResu
 
 async fn create(
     State(state): State<AppState>,
+    user: AuthUser,
     Json(body): Json<UpsertProtocol>,
 ) -> ApiResult<(StatusCode, Json<Protocol>)> {
     validate(&body)?;
@@ -407,7 +429,7 @@ async fn create(
     .bind(sqlx::types::Json(&body.body))
     .fetch_one(&mut *tx)
     .await?;
-    snapshot(&mut tx, id, 1).await?;
+    snapshot(&mut tx, id, 1, user.user_id, None).await?;
     tx.commit().await?;
     let row = fetch(&state, id).await?.ok_or(ApiError::NotFound)?;
     Ok((StatusCode::CREATED, Json(row)))
@@ -417,6 +439,7 @@ async fn update(
     State(state): State<AppState>,
     Path(id): Path<Uuid>,
     headers: HeaderMap,
+    user: AuthUser,
     Json(body): Json<UpsertProtocol>,
 ) -> ApiResult<Response> {
     let expected = expected_updated_at(&headers)?;
@@ -454,7 +477,59 @@ async fn update(
         tx.rollback().await?;
         return Err(stale_or_missing(&state.pool, SPEC.table, id).await);
     };
-    snapshot(&mut tx, id, version).await?;
+    snapshot(&mut tx, id, version, user.user_id, None).await?;
+    tx.commit().await?;
+    let row = fetch(&state, id).await?.ok_or(ApiError::NotFound)?;
+    Ok(json_with_etag(row.updated_at, row))
+}
+
+/// `POST /protocols/{id}/versions/{version}/restore` — the old snapshot's
+/// content becomes the head again (ADR-065 결정 5): a pinned head moves to
+/// `version + 1`, an unpinned one is rewritten in place; either way the
+/// resulting snapshot says `restored_from`. No body. Pins do not move; owner,
+/// template and direction stay the head's.
+async fn restore_version(
+    State(state): State<AppState>,
+    Path((id, version)): Path<(Uuid, i32)>,
+    user: AuthUser,
+) -> ApiResult<Response> {
+    let current = fetch(&state, id).await?.ok_or(ApiError::NotFound)?;
+    if current.is_system {
+        return Err(ApiError::Conflict(
+            "standard template is read-only — clone it".to_owned(),
+        ));
+    }
+    if version == current.version {
+        return Err(ApiError::Conflict(
+            "this is already the head version — nothing to restore".to_owned(),
+        ));
+    }
+    let from = sqlx::query_as::<_, ProtocolVersion>(
+        "SELECT * FROM protocol_version_rows WHERE protocol_id = $1 AND version = $2",
+    )
+    .bind(id)
+    .bind(version)
+    .fetch_optional(&state.pool)
+    .await?
+    .ok_or(ApiError::NotFound)?;
+    let bump = i32::from(pinned_by_non_draft(&state, id, current.version).await?);
+    let mut tx = state.pool.begin().await?;
+    let new_version: i32 = sqlx::query_scalar(
+        "UPDATE protocols SET
+            name = $2, medium = $3, active_low = $4, body = $5,
+            version = version + $6, updated_at = now()
+         WHERE id = $1
+         RETURNING version",
+    )
+    .bind(id)
+    .bind(&from.name)
+    .bind(&from.medium)
+    .bind(from.active_low)
+    .bind(sqlx::types::Json(&from.body))
+    .bind(bump)
+    .fetch_one(&mut *tx)
+    .await?;
+    snapshot(&mut tx, id, new_version, user.user_id, Some(version)).await?;
     tx.commit().await?;
     let row = fetch(&state, id).await?.ok_or(ApiError::NotFound)?;
     Ok(json_with_etag(row.updated_at, row))
@@ -497,6 +572,7 @@ async fn delete(
 async fn clone(
     State(state): State<AppState>,
     Path(id): Path<Uuid>,
+    user: AuthUser,
     Json(body): Json<CloneProtocol>,
 ) -> ApiResult<(StatusCode, Json<Protocol>)> {
     if body.name.trim().is_empty() {
@@ -521,7 +597,7 @@ async fn clone(
     .bind(&medium)
     .fetch_one(&mut *tx)
     .await?;
-    snapshot(&mut tx, new_id, 1).await?;
+    snapshot(&mut tx, new_id, 1, user.user_id, None).await?;
     tx.commit().await?;
     let row = fetch(&state, new_id).await?.ok_or(ApiError::NotFound)?;
     Ok((StatusCode::CREATED, Json(row)))
@@ -572,7 +648,7 @@ async fn list_versions(
 ) -> ApiResult<Json<Vec<ProtocolVersion>>> {
     fetch(&state, id).await?.ok_or(ApiError::NotFound)?;
     let rows = sqlx::query_as::<_, ProtocolVersion>(
-        "SELECT * FROM protocol_versions WHERE protocol_id = $1 ORDER BY version",
+        "SELECT * FROM protocol_version_rows WHERE protocol_id = $1 ORDER BY version",
     )
     .bind(id)
     .fetch_all(&state.pool)
@@ -586,7 +662,7 @@ async fn get_version(
     Path((id, version)): Path<(Uuid, i32)>,
 ) -> ApiResult<Json<ProtocolVersion>> {
     let row = sqlx::query_as::<_, ProtocolVersion>(
-        "SELECT * FROM protocol_versions WHERE protocol_id = $1 AND version = $2",
+        "SELECT * FROM protocol_version_rows WHERE protocol_id = $1 AND version = $2",
     )
     .bind(id)
     .bind(version)

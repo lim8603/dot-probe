@@ -16,7 +16,6 @@ import { notificationEnqueued } from '../ui/uiSlice';
 import { apiClient } from '../../api/client';
 import { ApiError, type components } from '../../api/types';
 import ConfirmDeleteDialog from '../../components/CrudForm/ConfirmDeleteDialog';
-import ApprovalWorkflowHeader from './ApprovalWorkflowHeader';
 import InstructionStepEditor from './InstructionStepEditor';
 import {
   categoryChipColor,
@@ -35,10 +34,8 @@ interface Props {
   /** 선택된 팩(목록 행) — id 로 상세를 조회한다. 부모가 key={pack.id} 로 렌더. */
   pack: WorkInstructionPack;
   canWrite: boolean;
-  /** 목록에 반영될 변화(상태·명칭·해시) 후 — 부모가 목록을 재조회. */
+  /** 목록에 반영될 변화(명칭 · 버전 · 해시) 후 — 부모가 목록을 재조회. */
   onChanged: () => void;
-  /** clone 성공 — 새 Draft 버전을 부모가 선택. */
-  onCloned: (newId: string) => void;
   /** 삭제 성공 — 부모가 선택 해제 + 재조회. */
   onDeleted: () => void;
 }
@@ -84,13 +81,7 @@ function StepReadList({ steps }: { steps: InstructionStep[] }) {
  * 재계산한다. 승인 워크플로우(submit/approve/reject/clone)는 서버 상태머신을
  * 호출하고, 성공 후 상세를 재조회한다. 삭제는 Approved 를 제외한 상태에서만.
  */
-export default function WorkInstructionDetailPanel({
-  pack,
-  canWrite,
-  onChanged,
-  onCloned,
-  onDeleted,
-}: Props) {
+export default function WorkInstructionDetailPanel({ pack, canWrite, onChanged, onDeleted }: Props) {
   const { t, i18n } = useTranslation('solution');
   const dispatch = useAppDispatch();
 
@@ -136,15 +127,17 @@ export default function WorkInstructionDetailPanel({
     [dispatch],
   );
 
-  const state = detail?.pack.approval_state ?? pack.approval_state;
-  const editable = state === 'Draft' && canWrite;
-  const canDelete = canWrite && state !== 'Approved';
-
+  // 머리는 언제나 편집된다(ADR-065): 핀한 솔루션이 있으면 서버가 저장을 새 버전으로
+  // 만들고, 없으면 제자리다. 「핀 n → v{n+1}」 안내 막대는 S1(편집 토글)의 몫.
   const save = async () => {
-    if (!editable) return;
+    if (!canWrite) return;
     setBusy(true);
     try {
-      const body: UpsertPack = { name: name.trim(), steps: toStepInputs(steps) };
+      const body: UpsertPack = {
+        name: name.trim(),
+        steps: toStepInputs(steps),
+        organization_id: detail?.pack.organization_id ?? null,
+      };
       const res = await apiClient.putWithMeta<PackDetail>(`/work-instructions/${pack.id}`, body, {
         ifMatch: etag ?? undefined,
       });
@@ -158,36 +151,6 @@ export default function WorkInstructionDetailPanel({
       } else {
         toastError(e);
       }
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const runTransition = async (
-    action: 'submit' | 'approve' | 'reject',
-    successMessage: string,
-  ) => {
-    setBusy(true);
-    try {
-      await apiClient.post(`/work-instructions/${pack.id}/${action}`);
-      dispatch(notificationEnqueued(successMessage, 'success'));
-      await load();
-      onChanged();
-    } catch (e) {
-      toastError(e);
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const clone = async () => {
-    setBusy(true);
-    try {
-      const created = await apiClient.post<PackDetail>(`/work-instructions/${pack.id}/clone`);
-      dispatch(notificationEnqueued(t('workInstructions.approval.cloned'), 'success'));
-      onCloned(created.pack.id);
-    } catch (e) {
-      toastError(e);
     } finally {
       setBusy(false);
     }
@@ -227,23 +190,24 @@ export default function WorkInstructionDetailPanel({
 
   return (
     <Box>
-      <ApprovalWorkflowHeader
-        name={detail.pack.name}
-        state={state}
-        hash={detail.pack.pack_hash}
-        approvedAt={detail.pack.approved_at ?? null}
-        canWrite={canWrite}
-        busy={busy}
-        dirty={dirty}
-        onSubmit={() => void runTransition('submit', t('workInstructions.approval.submitted'))}
-        onApprove={() => void runTransition('approve', t('workInstructions.approval.approved'))}
-        onReject={() => void runTransition('reject', t('workInstructions.approval.rejected'))}
-        onClone={() => void clone()}
-      />
+      {/* 머리 — 이름 + `v{n}`. 해시는 화면에 없다(ADR-065 결정 4). */}
+      <Stack direction="row" alignItems="center" spacing={1} sx={{ minWidth: 0 }}>
+        <Typography variant="h6" noWrap sx={{ fontWeight: 700 }}>
+          {detail.pack.name}
+        </Typography>
+        <Chip size="small" color="primary" label={`v${detail.pack.version}`} />
+        {detail.pack.referenced_by_count > 0 && (
+          <Chip
+            size="small"
+            variant="outlined"
+            label={t('workInstructions.detail.pinnedBy', { count: detail.pack.referenced_by_count })}
+          />
+        )}
+      </Stack>
 
       <Divider sx={{ my: 2 }} />
 
-      {editable ? (
+      {canWrite ? (
         <Stack spacing={2}>
           <TextField
             label={t('workInstructions.detail.name')}
@@ -262,13 +226,9 @@ export default function WorkInstructionDetailPanel({
             }}
           />
           <Stack direction="row" justifyContent="space-between" alignItems="center">
-            {canDelete ? (
-              <Button color="error" onClick={() => setConfirmDelete(true)} disabled={busy}>
-                {t('workInstructions.detail.delete')}
-              </Button>
-            ) : (
-              <span />
-            )}
+            <Button color="error" onClick={() => setConfirmDelete(true)} disabled={busy}>
+              {t('workInstructions.detail.delete')}
+            </Button>
             <Button
               variant="contained"
               onClick={() => void save()}
@@ -284,23 +244,9 @@ export default function WorkInstructionDetailPanel({
             {t('workInstructions.steps.title')}
           </Typography>
           <StepReadList steps={detail.steps} />
-          {!canWrite && (
-            <Typography variant="caption" color="text.disabled">
-              {t('workInstructions.detail.readonlyViewer')}
-            </Typography>
-          )}
-          {canDelete && (
-            <Box>
-              <Button color="error" onClick={() => setConfirmDelete(true)} disabled={busy}>
-                {t('workInstructions.detail.delete')}
-              </Button>
-            </Box>
-          )}
-          {state === 'Approved' && canWrite && (
-            <Typography variant="caption" color="text.disabled">
-              {t('workInstructions.detail.approvedLock')}
-            </Typography>
-          )}
+          <Typography variant="caption" color="text.disabled">
+            {t('workInstructions.detail.readonlyViewer')}
+          </Typography>
         </Stack>
       )}
 

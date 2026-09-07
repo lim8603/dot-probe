@@ -533,8 +533,54 @@ export interface components {
              *     a single source with the target that holds the `{…}` tokens.
              */
             placeholders?: string[];
+            referenced_by: components["schemas"]["ReferencedBy"];
+            /**
+             * Format: int64
+             * @description Solutions that pin this template at any version.
+             */
+            referenced_by_count: number;
             /** Format: date-time */
             updated_at: string;
+            /**
+             * Format: int32
+             * @description Head version — also the If-Match lock number.
+             */
+            version: number;
+        };
+        /** @description One solution that pins the template — `GET /job-templates/{id}/pins`. */
+        JobTemplateReference: {
+            /** @description `draft` | `live` | `retired`. */
+            lifecycle: string;
+            /** Format: uuid */
+            organization_id?: string | null;
+            /** Format: uuid */
+            solution_id: string;
+            solution_name: string;
+            /** Format: int32 */
+            version?: number | null;
+        };
+        /** @description One frozen version of a template — the 「버전」 tab row (ADR-065 Amendment 1). */
+        JobTemplateVersion: {
+            /** Format: date-time */
+            created_at: string;
+            /** Format: uuid */
+            created_by?: string | null;
+            created_by_name?: string | null;
+            description?: string | null;
+            mission_skeleton: unknown;
+            name: string;
+            /**
+             * Format: int64
+             * @description Non-draft solutions pinning exactly this version.
+             */
+            referenced_by: number;
+            /**
+             * Format: int32
+             * @description The version this one re-published, when it came from a restore.
+             */
+            restored_from?: number | null;
+            /** Format: uuid */
+            template_id: string;
             /** Format: int32 */
             version: number;
         };
@@ -905,16 +951,31 @@ export interface components {
              */
             version?: number | null;
         };
-        /** @description One frozen version of a protocol, as a manifest pin resolves it. */
+        /**
+         * @description One frozen version of a protocol, as a manifest pin resolves it — and the
+         *     「버전」 tab row: who saved it, whether it re-published an older version, and
+         *     how many non-draft solutions pin exactly it (ADR-065 Amendment 1 — facts,
+         *     no note). Read from `protocol_version_rows` (0053).
+         */
         ProtocolVersion: {
             active_low: boolean;
             body: components["schemas"]["ProtocolBody"];
             /** Format: date-time */
             created_at: string;
+            /** Format: uuid */
+            created_by?: string | null;
+            created_by_name?: string | null;
             medium: string;
             name: string;
             /** Format: uuid */
             protocol_id: string;
+            /** Format: int64 */
+            referenced_by: number;
+            /**
+             * Format: int32
+             * @description The version this one re-published, when it came from a restore.
+             */
+            restored_from?: number | null;
             /** Format: int32 */
             version: number;
         };
@@ -1231,6 +1292,7 @@ export interface components {
             environment_profile: string;
             /** Format: uuid */
             id: string;
+            job_template_pins: unknown;
             lifecycle: string;
             /** Format: uuid */
             map_id: string;
@@ -1265,6 +1327,14 @@ export interface components {
             updated_at: string;
             /** Format: int32 */
             version: number;
+            /**
+             * @description Pins on work instructions `[{ pack_id, version }]` and job templates
+             *     `[{ template_id, version }]` (ADR-065 결과, 0053) — the same shape as
+             *     `protocol_pins`. Nothing writes them yet: a solution references neither
+             *     domain (orders do, at run time), so they read `[]` until the order axis
+             *     gives promotion something to pin (TASK-060 · TASK-178).
+             */
+            work_instruction_pins: unknown;
             world_pack_hash: string;
         };
         /**
@@ -1662,11 +1732,6 @@ export interface components {
             data: unknown;
         };
         UpsertPack: {
-            /**
-             * Format: uuid
-             * @description 생성 시: `None`=새 계보, `Some`=해당 계보의 새 버전. 편집(PUT) 시 무시.
-             */
-            family_id?: string | null;
             name: string;
             /**
              * Format: uuid
@@ -1933,15 +1998,8 @@ export interface components {
             segments: components["schemas"]["VectorSegment"][];
         };
         WorkInstructionPack: {
-            approval_state: string;
-            /** Format: date-time */
-            approved_at?: string | null;
-            /** Format: uuid */
-            approved_by?: string | null;
             /** Format: date-time */
             created_at: string;
-            /** Format: uuid */
-            family_id: string;
             /** Format: uuid */
             id: string;
             name: string;
@@ -1951,8 +2009,61 @@ export interface components {
              */
             organization_id?: string | null;
             pack_hash: string;
+            referenced_by: components["schemas"]["ReferencedBy"];
+            /**
+             * Format: int64
+             * @description Solutions that pin this pack at any version.
+             */
+            referenced_by_count: number;
             /** Format: date-time */
             updated_at: string;
+            /**
+             * Format: int32
+             * @description Head version — what a new pin would take.
+             */
+            version: number;
+            zone_binding?: unknown;
+        };
+        /** @description One solution that pins the pack — `GET /work-instructions/{id}/pins`. */
+        WorkInstructionReference: {
+            /** @description `draft` | `live` | `retired`. */
+            lifecycle: string;
+            /** Format: uuid */
+            organization_id?: string | null;
+            /** Format: uuid */
+            solution_id: string;
+            solution_name: string;
+            /** Format: int32 */
+            version?: number | null;
+        };
+        /**
+         * @description One frozen version of a pack — the 「버전」 tab row (ADR-065 Amendment 1:
+         *     publisher and origin are facts, nobody writes a note).
+         */
+        WorkInstructionVersion: {
+            /** Format: date-time */
+            created_at: string;
+            /** Format: uuid */
+            created_by?: string | null;
+            created_by_name?: string | null;
+            name: string;
+            pack_hash: string;
+            /** Format: uuid */
+            pack_id: string;
+            /**
+             * Format: int64
+             * @description Non-draft solutions pinning exactly this version.
+             */
+            referenced_by: number;
+            /**
+             * Format: int32
+             * @description The version this one re-published, when it came from a restore.
+             */
+            restored_from?: number | null;
+            /** @description `[{ step_type, parameters }]` in sequence order. */
+            steps: unknown;
+            /** Format: int32 */
+            version: number;
             zone_binding?: unknown;
         };
         WorldPackRow: {

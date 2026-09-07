@@ -45,8 +45,9 @@ interface TemplateFormValues {
 
 const EMPTY_FORM: TemplateFormValues = { name: '', description: '', organization_id: '' };
 
-/** Approved 작업지시서 목록 — PackRef 스텝 셀렉트 옵션. */
-function useApprovedPacks(): PackOption[] {
+/** 작업지시서 목록 — PackRef 스텝 셀렉트 옵션. 승인 상태는 없다(ADR-065 결정 7):
+ * 라이브 솔루션이 핀한 버전이 곧 쓰이는 버전이고, 참조는 머리 id 다. */
+function usePacks(): PackOption[] {
   const [packs, setPacks] = useState<PackOption[]>([]);
   useEffect(() => {
     let cancelled = false;
@@ -61,11 +62,7 @@ function useApprovedPacks(): PackOption[] {
       )
       .then((paged) => {
         if (cancelled) return;
-        setPacks(
-          paged.items
-            .filter((p) => p.approval_state === 'Approved')
-            .map((p) => ({ id: p.id, name: p.name })),
-        );
+        setPacks(paged.items.map((p) => ({ id: p.id, name: p.name })));
       })
       .catch(() => {
         if (!cancelled) setPacks([]);
@@ -169,13 +166,13 @@ export default function JobTemplatesView() {
   const canWrite = usePermission('solution:write');
   const crud = useCrudResource<JobTemplate, UpsertJobTemplate>('job-templates');
   const grid = useCrudGridModels(crud);
-  const approvedPacks = useApprovedPacks();
+  const packs = usePacks();
   const { selected, selectedId, toggle, select } = useMasterDetailSelection(crud.items);
   const [addOpen, setAddOpen] = useState(false);
 
   const packNameById = useMemo(
-    () => new Map(approvedPacks.map((p) => [p.id, p.name])),
-    [approvedPacks],
+    () => new Map(packs.map((p) => [p.id, p.name])),
+    [packs],
   );
   // 상세는 목록 행이 이미 들고 있는 `mission_skeleton` 을 읽는다 — 별도 조회가
   // 필요 없다(폼 편집 상태 `steps` 와는 다른 값이다: 저것은 다이얼로그 소유).
@@ -432,7 +429,7 @@ export default function JobTemplatesView() {
               setSteps(next);
               setStepsTouched(true);
             }}
-            approvedPacks={approvedPacks}
+            packs={packs}
           />
           {stepsTouched && !stepsValid && (
             <Alert severity="error" sx={{ mt: 1 }}>

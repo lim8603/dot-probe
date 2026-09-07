@@ -1004,7 +1004,9 @@
           "mission_skeleton",
           "created_at",
           "updated_at",
-          "version"
+          "version",
+          "referenced_by_count",
+          "referenced_by"
         ],
         "properties": {
           "created_at": {
@@ -1042,9 +1044,116 @@
             },
             "description": "The distinct `{name}` slots an order fills, derived from the skeleton's\nstep targets in first-appearance order — the exact bindings the console's\njob-order form must prompt for (TASK-060 작업 탭). Not a column: computed\non read (`#[sqlx(default)]` = empty until a handler fills it), so it stays\na single source with the target that holds the `{…}` tokens."
           },
+          "referenced_by": {
+            "$ref": "#/components/schemas/ReferencedBy"
+          },
+          "referenced_by_count": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Solutions that pin this template at any version."
+          },
           "updated_at": {
             "type": "string",
             "format": "date-time"
+          },
+          "version": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Head version — also the If-Match lock number."
+          }
+        }
+      },
+      "JobTemplateReference": {
+        "type": "object",
+        "description": "One solution that pins the template — `GET /job-templates/{id}/pins`.",
+        "required": [
+          "solution_id",
+          "solution_name",
+          "lifecycle"
+        ],
+        "properties": {
+          "lifecycle": {
+            "type": "string",
+            "description": "`draft` | `live` | `retired`."
+          },
+          "organization_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "solution_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "solution_name": {
+            "type": "string"
+          },
+          "version": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32"
+          }
+        }
+      },
+      "JobTemplateVersion": {
+        "type": "object",
+        "description": "One frozen version of a template — the 「버전」 tab row (ADR-065 Amendment 1).",
+        "required": [
+          "template_id",
+          "version",
+          "name",
+          "mission_skeleton",
+          "referenced_by",
+          "created_at"
+        ],
+        "properties": {
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "created_by": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "created_by_name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "description": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "mission_skeleton": {},
+          "name": {
+            "type": "string"
+          },
+          "referenced_by": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Non-draft solutions pinning exactly this version."
+          },
+          "restored_from": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "The version this one re-published, when it came from a restore."
+          },
+          "template_id": {
+            "type": "string",
+            "format": "uuid"
           },
           "version": {
             "type": "integer",
@@ -1910,7 +2019,7 @@
       },
       "ProtocolVersion": {
         "type": "object",
-        "description": "One frozen version of a protocol, as a manifest pin resolves it.",
+        "description": "One frozen version of a protocol, as a manifest pin resolves it — and the\n「버전」 tab row: who saved it, whether it re-published an older version, and\nhow many non-draft solutions pin exactly it (ADR-065 Amendment 1 — facts,\nno note). Read from `protocol_version_rows` (0053).",
         "required": [
           "protocol_id",
           "version",
@@ -1918,6 +2027,7 @@
           "medium",
           "active_low",
           "body",
+          "referenced_by",
           "created_at"
         ],
         "properties": {
@@ -1931,6 +2041,19 @@
             "type": "string",
             "format": "date-time"
           },
+          "created_by": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "created_by_name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "medium": {
             "type": "string"
           },
@@ -1940,6 +2063,18 @@
           "protocol_id": {
             "type": "string",
             "format": "uuid"
+          },
+          "referenced_by": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "restored_from": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "The version this one re-published, when it came from a restore."
           },
           "version": {
             "type": "integer",
@@ -2608,6 +2743,8 @@
           "lifecycle",
           "environment_profile",
           "protocol_pins",
+          "work_instruction_pins",
+          "job_template_pins",
           "created_at",
           "updated_at",
           "version"
@@ -2624,6 +2761,7 @@
             "type": "string",
             "format": "uuid"
           },
+          "job_template_pins": {},
           "lifecycle": {
             "type": "string"
           },
@@ -2666,6 +2804,9 @@
           "version": {
             "type": "integer",
             "format": "int32"
+          },
+          "work_instruction_pins": {
+            "description": "Pins on work instructions `[{ pack_id, version }]` and job templates\n`[{ template_id, version }]` (ADR-065 결과, 0053) — the same shape as\n`protocol_pins`. Nothing writes them yet: a solution references neither\ndomain (orders do, at run time), so they read `[]` until the order axis\ngives promotion something to pin (TASK-060 · TASK-178)."
           },
           "world_pack_hash": {
             "type": "string"
@@ -3619,14 +3760,6 @@
           "name"
         ],
         "properties": {
-          "family_id": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "format": "uuid",
-            "description": "생성 시: `None`=새 계보, `Some`=해당 계보의 새 버전. 편집(PUT) 시 무시."
-          },
           "name": {
             "type": "string"
           },
@@ -4288,37 +4421,17 @@
         "required": [
           "id",
           "name",
-          "family_id",
           "pack_hash",
-          "approval_state",
+          "version",
+          "referenced_by_count",
+          "referenced_by",
           "created_at",
           "updated_at"
         ],
         "properties": {
-          "approval_state": {
-            "type": "string"
-          },
-          "approved_at": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "format": "date-time"
-          },
-          "approved_by": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "format": "uuid"
-          },
           "created_at": {
             "type": "string",
             "format": "date-time"
-          },
-          "family_id": {
-            "type": "string",
-            "format": "uuid"
           },
           "id": {
             "type": "string",
@@ -4338,9 +4451,121 @@
           "pack_hash": {
             "type": "string"
           },
+          "referenced_by": {
+            "$ref": "#/components/schemas/ReferencedBy"
+          },
+          "referenced_by_count": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Solutions that pin this pack at any version."
+          },
           "updated_at": {
             "type": "string",
             "format": "date-time"
+          },
+          "version": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Head version — what a new pin would take."
+          },
+          "zone_binding": {}
+        }
+      },
+      "WorkInstructionReference": {
+        "type": "object",
+        "description": "One solution that pins the pack — `GET /work-instructions/{id}/pins`.",
+        "required": [
+          "solution_id",
+          "solution_name",
+          "lifecycle"
+        ],
+        "properties": {
+          "lifecycle": {
+            "type": "string",
+            "description": "`draft` | `live` | `retired`."
+          },
+          "organization_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "solution_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "solution_name": {
+            "type": "string"
+          },
+          "version": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32"
+          }
+        }
+      },
+      "WorkInstructionVersion": {
+        "type": "object",
+        "description": "One frozen version of a pack — the 「버전」 tab row (ADR-065 Amendment 1:\npublisher and origin are facts, nobody writes a note).",
+        "required": [
+          "pack_id",
+          "version",
+          "name",
+          "pack_hash",
+          "steps",
+          "referenced_by",
+          "created_at"
+        ],
+        "properties": {
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "created_by": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "created_by_name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "name": {
+            "type": "string"
+          },
+          "pack_hash": {
+            "type": "string"
+          },
+          "pack_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "referenced_by": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Non-draft solutions pinning exactly this version."
+          },
+          "restored_from": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "The version this one re-published, when it came from a restore."
+          },
+          "steps": {
+            "description": "`[{ step_type, parameters }]` in sequence order."
+          },
+          "version": {
+            "type": "integer",
+            "format": "int32"
           },
           "zone_binding": {}
         }

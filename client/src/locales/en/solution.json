@@ -4,15 +4,8 @@
     "filterPlaceholder": "Search by name…",
     "columns": {
       "name": "Name",
-      "status": "Status",
-      "hash": "Hash",
+      "version": "Version",
       "updatedAt": "Updated"
-    },
-    "status": {
-      "Draft": "Draft",
-      "Review": "Review",
-      "Approved": "Approved",
-      "Superseded": "Superseded"
     },
     "create": {
       "title": "Add work instruction",
@@ -46,7 +39,7 @@
       "conflict": "It was changed elsewhere first — the latest content has been reloaded",
       "lastEdited": "Last edited: {{when}}",
       "readonlyViewer": "Read-only — you do not have edit permission",
-      "approvedLock": "Approved instructions cannot be edited — create a new version",
+      "pinnedBy": "{{count}} pin(s)",
       "placeholderTitle": "Select a work instruction",
       "placeholderDescription": "Pick a work instruction on the left to review its steps and approval state."
     },
@@ -72,30 +65,6 @@
       "moveDown": "Move down",
       "delete": "Delete step",
       "countCaption": "{{count}} steps total · hash updates on save"
-    },
-    "approval": {
-      "hashLabel": "SHA-256 content hash",
-      "copyHash": "Copy hash",
-      "copied": "Copied",
-      "hashRecalcNote": "Hash is recomputed on save",
-      "approvedMeta": "Approved {{when}}",
-      "supersededNote": "This version has been replaced by the latest approved one",
-      "rbacCaption": "Approval requires Dev/Admin permission",
-      "saveBeforeSubmit": "Save your changes first",
-      "actions": {
-        "requestReview": "Request review",
-        "approve": "Approve",
-        "reject": "Reject",
-        "newVersion": "New version"
-      },
-      "confirmTitle": "Approve this version?",
-      "confirmBody": "Approving this version automatically deactivates (Supersedes) the previous approved version of the same work instruction.",
-      "confirmCancel": "Cancel",
-      "confirmApprove": "Confirm approval",
-      "submitted": "Review requested",
-      "approved": "Approved",
-      "rejected": "Rejected",
-      "cloned": "A new version draft was created"
     }
   },
   "organizations": {
@@ -1277,7 +1246,7 @@
       "action": "Action",
       "actionPlaceholder": "e.g. navigate, pick, drop",
       "pack": "Work instruction",
-      "noPacks": "No approved work instructions",
+      "noPacks": "No work instructions registered",
       "target": "Node",
       "targetPlaceholder": "e.g. STK-01 or {station}",
       "targetHint": "A literal node id, or a {slot} the console's job order fills",
@@ -1799,12 +1768,12 @@
             "body": "A step's body is natural language the robot interprets; the category (move · perceive · manipulate · verify) is optional. Saving recomputes the content hash."
           },
           "s3": {
-            "title": "Approval",
-            "body": "Draft → review request → approved. An approved instruction is not edited; \"New version\" opens a new draft in the same family."
+            "title": "Versions",
+            "body": "Edit on the card and save. When a live solution pins this instruction the save becomes a new version, otherwise it lands in place — there is no approval step; the version a live solution pins is the one in use."
           },
           "s4": {
             "title": "Not yet",
-            "body": "The versions tab, the referencing-solutions table and retiring the approval workflow (the version a live solution pins is the one in use) are in preparation."
+            "body": "The versions tab, restoring an old version and the referencing-solutions table are in preparation."
           }
         }
       },

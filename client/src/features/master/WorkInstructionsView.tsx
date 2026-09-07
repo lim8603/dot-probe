@@ -11,7 +11,6 @@ import { useCrudResource } from '../../hooks/useCrudResource';
 import { useCrudGridModels } from '../../hooks/useCrudGridModels';
 import { useDebouncedCallback } from '../../hooks/useDebouncedCallback';
 import { useMasterDetailSelection } from '../../hooks/useMasterDetailSelection';
-import { statusChipColor } from './workInstructionMeta';
 import { usePermission } from '../auth/usePermission';
 import { type components } from '../../api/types';
 import { OrganizationFilter } from './OrganizationField';
@@ -22,7 +21,7 @@ type WorkInstructionPack = components['schemas']['WorkInstructionPack'];
 type UpsertPack = components['schemas']['UpsertPack'];
 
 /**
- * 작업지시서 기준정보 뷰 — 마스터(팩 목록) + 디테일(승인 헤더 + 리치 스텝)
+ * 작업지시서 기준정보 뷰 — 마스터(팩 목록) + 디테일(머리 + 리치 스텝)
  * (TASK-137, ui_spec §3.1.1 / 시안 `WorkInstructionMasterDetail`).
  *
  * 작업지시서 = 로봇이 읽고 해석하는 해석형 리치 가이드(§F). 목록에서 팩을
@@ -32,11 +31,9 @@ type UpsertPack = components['schemas']['UpsertPack'];
  * 목록만 공통 CRUD 프레임(`useCrudResource`)에 얹는다.
  *
  * #111 시안 정합: 상세를 목록 아래가 아니라 옆에 둔다(`MasterDetailLayout`).
- * 이 뷰는 상세 패널이 **자체 헤더**(`ApprovalWorkflowHeader` = 이름·상태·해시·
- * 승인 액션)를 이미 갖고 있어 `MasterDetailShell` 로 감싸지 않는다 — 감싸면
- * 제목이 두 번 나온다. 시안도 이 화면만 속성 격자 없이 헤더 → 스크롤 본문이다.
- *
- * 승인 워크플로 철거 · 버전 탭 · 참조 솔루션 표는 TASK-177(ADR-065).
+ * 이 뷰는 상세 패널이 **자체 헤더**(이름 · `v{n}`)를 갖고 있어 `MasterDetailShell`
+ * 로 감싸지 않는다 — S2(TASK-177)에서 넷과 같은 카드(탭 둘 · 편집 토글)로 옮긴다.
+ * 승인 워크플로는 서버 0053 에서 걷었다(ADR-065 결정 7) — 버전 탭 · 참조 솔루션 표는 S1/S2.
  */
 export default function WorkInstructionsView() {
   const { t, i18n } = useTranslation('solution');
@@ -87,17 +84,13 @@ export default function WorkInstructionsView() {
         ),
       },
       {
-        field: 'approval_state',
-        headerName: t('workInstructions.columns.status'),
-        width: 110,
-        renderCell: (params) => (
-          <Chip
-            size="small"
-            color={statusChipColor(String(params.value))}
-            variant={params.value === 'Superseded' ? 'outlined' : 'filled'}
-            label={t(`workInstructions.status.${String(params.value)}`, String(params.value))}
-          />
-        ),
+        // 머리 버전 — 다른 장과 같은 `v{n}`(ADR-065 · 승인 상태 칩은 0053 에서 걷었다).
+        field: 'version',
+        headerName: t('workInstructions.columns.version'),
+        width: 80,
+        align: 'center',
+        headerAlign: 'center',
+        renderCell: (params) => <Chip size="small" color="primary" label={`v${String(params.value)}`} />,
       },
       {
         field: 'updated_at',
@@ -154,7 +147,6 @@ export default function WorkInstructionsView() {
                 pack={selected}
                 canWrite={canWrite}
                 onChanged={() => crud.refresh()}
-                onCloned={(newId) => revealNewest(newId)}
                 onDeleted={() => {
                   if (selectedId) toggle(selectedId);
                   crud.refresh();

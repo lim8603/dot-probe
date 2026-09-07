@@ -4,15 +4,8 @@
     "filterPlaceholder": "按名称搜索…",
     "columns": {
       "name": "名称",
-      "status": "状态",
-      "hash": "哈希",
+      "version": "版本",
       "updatedAt": "更新时间"
-    },
-    "status": {
-      "Draft": "草稿",
-      "Review": "审核",
-      "Approved": "已批准",
-      "Superseded": "已替代"
     },
     "create": {
       "title": "添加作业指导书",
@@ -46,7 +39,7 @@
       "conflict": "已被他处先行修改 — 已重新加载最新内容",
       "lastEdited": "最后修改：{{when}}",
       "readonlyViewer": "只读 — 您没有编辑权限",
-      "approvedLock": "已批准的指导书无法编辑 — 请创建新版本",
+      "pinnedBy": "固定 {{count}}",
       "placeholderTitle": "请选择作业指导书",
       "placeholderDescription": "在左侧列表中选择作业指导书，即可查看步骤与审批状态。"
     },
@@ -72,30 +65,6 @@
       "moveDown": "下移",
       "delete": "删除步骤",
       "countCaption": "共 {{count}} 步 · 保存时更新哈希"
-    },
-    "approval": {
-      "hashLabel": "SHA-256 内容哈希",
-      "copyHash": "复制哈希",
-      "copied": "已复制",
-      "hashRecalcNote": "哈希在保存时重新计算",
-      "approvedMeta": "{{when}} 批准",
-      "supersededNote": "此版本已被最新批准版本替代",
-      "rbacCaption": "批准需要 Dev/Admin 权限",
-      "saveBeforeSubmit": "请先保存更改",
-      "actions": {
-        "requestReview": "请求审核",
-        "approve": "批准",
-        "reject": "驳回",
-        "newVersion": "新建版本"
-      },
-      "confirmTitle": "批准此版本？",
-      "confirmBody": "批准此版本将自动停用（替代）同一作业指导书的上一个已批准版本。",
-      "confirmCancel": "取消",
-      "confirmApprove": "确认批准",
-      "submitted": "已请求审核",
-      "approved": "已批准",
-      "rejected": "已驳回",
-      "cloned": "已创建新版本草稿"
     }
   },
   "organizations": {
@@ -1277,7 +1246,7 @@
       "action": "动作(action)",
       "actionPlaceholder": "例如：navigate、pick、drop",
       "pack": "作业指示书",
-      "noPacks": "没有已批准的作业指示书",
+      "noPacks": "尚无已登记的作业指导书",
       "target": "节点",
       "targetPlaceholder": "例如 STK-01 或 {station}",
       "targetHint": "字面节点 id，或由管制作业订单填写的 {位点}",
@@ -1799,12 +1768,12 @@
             "body": "步骤主体是机器人解释的自然语言正文，类别（移动 · 感知 · 操作 · 确认）可选。保存时重新计算内容哈希。"
           },
           "s3": {
-            "title": "审批",
-            "body": "草稿 → 请求审核 → 批准。已批准的指导书不修改，通过「创建新版本」在同一系列中生成新草稿。"
+            "title": "版本",
+            "body": "在卡片中修改并保存。若在线解决方案固定了此指导书，保存会产生新版本，否则原地保存 — 没有审批步骤，在线解决方案固定的版本即为使用版本。"
           },
           "s4": {
             "title": "尚未提供",
-            "body": "「版本」标签页 · 引用解决方案表 · 取消审批流程（在线解决方案固定的版本即为使用版本）准备中。"
+            "body": "「版本」标签页 · 恢复旧版本 · 引用解决方案表准备中。"
           }
         }
       },

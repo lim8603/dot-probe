@@ -267,7 +267,7 @@ const SWEEP: &[SweepRow] = &[
     ),
     (
         "/api/v1/work-instructions",
-        &["name", "approval_state", "created_at", "updated_at"],
+        &["name", "version", "created_at", "updated_at"],
         &[("name", "x")],
     ),
 ];

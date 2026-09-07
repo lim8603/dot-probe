@@ -27,8 +27,8 @@ export interface PackOption {
 interface Props {
   steps: SkeletonStep[];
   onChange: (steps: SkeletonStep[]) => void;
-  /** 선택 가능한 Approved 작업지시서 — PackRef 스텝의 셀렉트 옵션. */
-  approvedPacks: PackOption[];
+  /** 선택 가능한 작업지시서(머리 id) — PackRef 스텝의 셀렉트 옵션. */
+  packs: PackOption[];
 }
 
 /**
@@ -38,7 +38,7 @@ interface Props {
  * 셀렉트). 재정렬은 #095 `InstructionStepEditor` 와 동일하게 위/아래 이동 버튼
  * (의존성 없이 접근 가능·E2E 가능). 시각적 DAG(분기·동기·보상)는 TASK-146 이월.
  */
-export default function MissionSkeletonEditor({ steps, onChange, approvedPacks }: Props) {
+export default function MissionSkeletonEditor({ steps, onChange, packs }: Props) {
   const { t } = useTranslation('solution');
   const nextKey = useRef(0);
 
@@ -138,11 +138,11 @@ export default function MissionSkeletonEditor({ steps, onChange, approvedPacks }
                       onChange={(e) => patchStep(index, { pack_id: e.target.value })}
                       error={invalid && !targetInvalid}
                       helperText={
-                        approvedPacks.length === 0 ? t('jobTemplates.steps.noPacks') : undefined
+                        packs.length === 0 ? t('jobTemplates.steps.noPacks') : undefined
                       }
                       sx={{ flex: 1 }}
                     >
-                      {approvedPacks.map((p) => (
+                      {packs.map((p) => (
                         <MenuItem key={p.id} value={p.id}>
                           {p.name}
                         </MenuItem>

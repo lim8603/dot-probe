@@ -445,20 +445,22 @@ async fn user_guards_and_audit_trail() {
     assert_eq!(rows.first().map(|r| r.0.as_str()), Some("user.delete"));
 }
 
-/// WI approval transitions honor If-Match (#097 B4) and land in the audit
-/// trail (#097 B1).
+/// WI head saves honor If-Match (#097 B4) under the version model (0053 ·
+/// ADR-065): a stale `ETag` is refused with 412, a fresh one lands in place, and
+/// the approval routes are gone.
 #[tokio::test]
-async fn wi_transitions_if_match_and_audit() {
+async fn wi_saves_honor_if_match() {
     let Some(fx) = fixture().await else {
         eprintln!("skipping: TEST_DATABASE_URL not set");
         return;
     };
 
+    let name = common::name("wi");
     let created = admin(
         &fx.app,
         "POST",
         "/api/v1/work-instructions",
-        Some(json!({ "name": common::name("wi"), "steps": [] })),
+        Some(json!({ "name": name, "steps": [] })),
     )
     .await;
     assert_eq!(
@@ -468,42 +470,33 @@ async fn wi_transitions_if_match_and_audit() {
         created.body
     );
     let id = created.body["pack"]["id"].as_str().unwrap().to_owned();
-    let pack_id: Uuid = id.parse().unwrap();
+    let path = format!("/api/v1/work-instructions/{id}");
 
-    // Fetch the current ETag, then submit with it.
-    let fetched = admin(
-        &fx.app,
-        "GET",
-        &format!("/api/v1/work-instructions/{id}"),
-        None,
-    )
-    .await;
+    // Fetch the current ETag, then save with it.
+    let fetched = admin(&fx.app, "GET", &path, None).await;
     let etag = fetched.etag().expect("pack ETag");
     let token = common::auth_token().await;
-    let submitted = send_as(
+    let body = json!({ "name": name, "steps": [ { "step_type": "move", "parameters": { "body": "go" } } ] });
+    let first = send_as(
         &fx.app,
         &token,
-        "POST",
-        &format!("/api/v1/work-instructions/{id}/submit"),
-        None,
+        "PUT",
+        &path,
+        Some(body.clone()),
         Some(&etag),
         None,
     )
     .await;
-    assert_eq!(
-        submitted.status,
-        StatusCode::OK,
-        "body = {}",
-        submitted.body
-    );
+    assert_eq!(first.status, StatusCode::OK, "body = {}", first.body);
+    assert_eq!(first.body["pack"]["version"], 1, "no pin ⇒ in place");
 
-    // The pre-submit ETag is now stale — approve with it = 412.
+    // The pre-save ETag is now stale — saving with it = 412.
     let stale = send_as(
         &fx.app,
         &token,
-        "POST",
-        &format!("/api/v1/work-instructions/{id}/approve"),
-        None,
+        "PUT",
+        &path,
+        Some(body.clone()),
         Some(&etag),
         None,
     )
@@ -515,30 +508,35 @@ async fn wi_transitions_if_match_and_audit() {
         stale.body
     );
 
-    // Fresh ETag approves.
-    let fresh = submitted.etag().expect("submit response carries an ETag");
-    let approved = send_as(
+    // Fresh ETag saves.
+    let fresh = first.etag().expect("save response carries an ETag");
+    let again = send_as(
         &fx.app,
         &token,
-        "POST",
-        &format!("/api/v1/work-instructions/{id}/approve"),
-        None,
+        "PUT",
+        &path,
+        Some(body),
         Some(&fresh),
         None,
     )
     .await;
-    assert_eq!(approved.status, StatusCode::OK, "body = {}", approved.body);
+    assert_eq!(again.status, StatusCode::OK, "body = {}", again.body);
 
-    let rows = audit_rows(&fx.pool, pack_id).await;
-    let actions: Vec<&str> = rows.iter().map(|r| r.0.as_str()).collect();
-    assert!(
-        actions.contains(&"work_instruction.submit"),
-        "actions = {actions:?}"
-    );
-    assert!(
-        actions.contains(&"work_instruction.approve"),
-        "actions = {actions:?}"
-    );
+    // The approval workflow is gone (ADR-065 결정 7).
+    let submit = send_as(
+        &fx.app,
+        &token,
+        "POST",
+        &format!("{path}/submit"),
+        None,
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(submit.status, StatusCode::NOT_FOUND);
+
+    let gone = admin(&fx.app, "DELETE", &path, None).await;
+    assert_eq!(gone.status, StatusCode::NO_CONTENT, "body = {}", gone.body);
 }
 
 /// `seed_pose` persists through create/update, validates shape (422), and

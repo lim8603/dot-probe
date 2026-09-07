@@ -264,22 +264,22 @@ const EXPECTED: &[(&str, &str, Tier)] = &[
     ("POST", "/work-instructions", Tier::Administrator),
     ("PUT", "/work-instructions/{id}", Tier::Administrator),
     ("DELETE", "/work-instructions/{id}", Tier::Administrator),
+    // 복원 발행(ADR-065 결정 5, 0053) — 머리를 고치는 저장이라 편집과 같은 문이다.
     (
         "POST",
-        "/work-instructions/{id}/submit",
+        "/work-instructions/{id}/versions/{version}/restore",
         Tier::Administrator,
     ),
     (
         "POST",
-        "/work-instructions/{id}/approve",
+        "/job-templates/{id}/versions/{version}/restore",
         Tier::Administrator,
     ),
     (
         "POST",
-        "/work-instructions/{id}/reject",
+        "/protocols/{id}/versions/{version}/restore",
         Tier::Administrator,
     ),
-    ("POST", "/work-instructions/{id}/clone", Tier::Administrator),
 ];
 
 // --- source-scan inventory --------------------------------------------------

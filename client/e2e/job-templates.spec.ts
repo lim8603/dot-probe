@@ -157,19 +157,18 @@ test('작업양식 — JSON 임포트: 골격 배열 파일 → 스텝 · 자리
 });
 
 /**
- * 회귀(#097): PackRef(지시작업) 스텝의 셀렉트가 승인된 작업지시서를 실제로 노출한다.
- * `useApprovedPacks` 가 잘못된 엔드포인트(`/work-instruction-packs`)를 부르면 404 를
- * 삼켜 옵션이 영영 비고 "noPacks" 만 뜨는 결함을 가드한다. Approved 팩을 API 로 시딩한
+ * 회귀(#097): PackRef(지시작업) 스텝의 셀렉트가 작업지시서를 실제로 노출한다.
+ * `usePacks` 가 잘못된 엔드포인트(`/work-instruction-packs`)를 부르면 404 를
+ * 삼켜 옵션이 영영 비고 "noPacks" 만 뜨는 결함을 가드한다. 팩을 API 로 시딩한
  * 뒤 편집 다이얼로그의 셀렉트에 그 이름이 옵션으로 나타나는지 확인한다.
  */
-test('작업양식 PackRef 스텝 — 승인된 작업지시서가 셀렉트 옵션으로 노출된다', async ({
+test('작업양식 PackRef 스텝 — 작업지시서가 셀렉트 옵션으로 노출된다', async ({
   page,
   request,
   cleanup,
 }) => {
   const packName = 'e2e-jt-pack';
   const templateName = 'e2e-jt-packref';
-  // 승인된 팩은 불변 기록이라 공개 경로로 지울 수 없다(#113 실측 잔재).
   cleanup.track('work-instructions', packName);
   cleanup.track('job-templates', templateName);
   // 고정 이름이므로 이전 실행이 죽으며 남긴 행을 먼저 치운다 (#115, 이월 A9).
@@ -177,17 +176,12 @@ test('작업양식 PackRef 스텝 — 승인된 작업지시서가 셀렉트 옵
   const token = await apiToken(request);
   const auth = { headers: { Authorization: `Bearer ${token}` } };
 
-  // Approved 작업지시서 시딩: 생성 → 제출 → 승인.
+  // 작업지시서 시딩 — 승인 절차는 없다(ADR-065 · 0053): 머리 id 가 곧 참조 대상.
   const created = await request.post('/api/v1/work-instructions', {
     ...auth,
     data: { name: packName, steps: [{ step_type: 'Move', parameters: { to: 'dock-1' } }] },
   });
   expect(created.ok()).toBeTruthy();
-  const packId = ((await created.json()) as { pack: { id: string } }).pack.id;
-  expect((await request.post(`/api/v1/work-instructions/${packId}/submit`, auth)).ok()).toBeTruthy();
-  expect(
-    (await request.post(`/api/v1/work-instructions/${packId}/approve`, auth)).ok(),
-  ).toBeTruthy();
   // 스텝을 편집할 양식 하나 — 스텝 편집은 「편집」 다이얼로그의 몫이다(추가는 골격을 받지 않는다).
   expect(
     (
@@ -213,11 +207,11 @@ test('작업양식 PackRef 스텝 — 승인된 작업지시서가 셀렉트 옵
   // 셀렉트를 열면 시딩한 팩이 옵션으로 보이고, "noPacks" 안내는 뜨지 않는다.
   // 종류 콤보박스의 표시값도 '작업지시서'라 라벨이 겹치므로, 팩 셀렉트만
   // 정확 이름(값 없는 라벨 단독)으로 지정한다.
-  await expect(dialog.getByText('승인된 작업지시서가 없습니다')).toHaveCount(0);
+  await expect(dialog.getByText('등록된 작업지시서가 없습니다')).toHaveCount(0);
   await dialog.getByRole('combobox', { name: '작업지시서', exact: true }).click();
   await expect(page.getByRole('option', { name: packName })).toBeVisible();
 
-  // 정리: 다이얼로그 취소. (Approved 팩은 삭제 불가 — cleanup 픽스처가 치운다.)
+  // 정리: 다이얼로그 취소. (팩은 cleanup 픽스처가 치운다.)
   await page.keyboard.press('Escape');
   await dialog.getByRole('button', { name: '취소' }).click();
 });

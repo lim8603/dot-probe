@@ -296,14 +296,14 @@ async fn organization_state_reference_counts_and_delete_guard() {
 
 #[tokio::test]
 #[allow(clippy::too_many_lines)]
-async fn work_instruction_pack_approval_lifecycle_and_supersede() {
+async fn work_instruction_pack_is_a_head_with_snapshots() {
     let Some(app) = router().await else {
         eprintln!("skipping: TEST_DATABASE_URL not set");
         return;
     };
     let name = common::name("wi");
 
-    // Create Draft with two steps; server computes the hash.
+    // Create the head (v1) with two steps; server computes the hash and freezes v1.
     let (status, v1) = send(
         &app,
         "POST",
@@ -318,131 +318,100 @@ async fn work_instruction_pack_approval_lifecycle_and_supersede() {
     )
     .await;
     assert_eq!(status, StatusCode::CREATED, "body = {v1}");
-    assert_eq!(v1["pack"]["approval_state"], "Draft");
+    assert_eq!(v1["pack"]["version"], 1);
+    assert_eq!(v1["pack"]["referenced_by_count"], 0);
+    assert!(
+        v1["pack"].get("approval_state").is_none(),
+        "approval axis is gone (0053)"
+    );
     assert_eq!(v1["steps"].as_array().unwrap().len(), 2);
     assert_eq!(v1["steps"][0]["sequence"], 0);
-    let v1_id = v1["pack"]["id"].as_str().unwrap().to_owned();
-    let family = v1["pack"]["family_id"].as_str().unwrap().to_owned();
+    let id = v1["pack"]["id"].as_str().unwrap().to_owned();
     let hash1 = v1["pack"]["pack_hash"].as_str().unwrap().to_owned();
     assert_eq!(hash1.len(), 64, "SHA-256 hex");
 
-    // Editing content changes the hash (Draft only).
+    let (status, versions) = send(
+        &app,
+        "GET",
+        &format!("/api/v1/work-instructions/{id}/versions"),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "body = {versions}");
+    let rows = versions.as_array().unwrap();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0]["version"], 1);
+    assert_eq!(rows[0]["pack_hash"], hash1);
+    assert_eq!(rows[0]["steps"].as_array().unwrap().len(), 2);
+    assert_eq!(
+        rows[0]["created_by_name"],
+        common::admin_username(),
+        "the publisher is the caller"
+    );
+    assert!(rows[0]["restored_from"].is_null());
+    assert_eq!(rows[0]["referenced_by"], 0);
+
+    // Unpinned head: the edit lands in place — still v1, the snapshot refreshed
+    // (ADR-065 결정 2), content edit rehashes.
     let (status, edited) = send(
         &app,
         "PUT",
-        &format!("/api/v1/work-instructions/{v1_id}"),
+        &format!("/api/v1/work-instructions/{id}"),
         Some(json!({
             "name": name,
             "steps": [ { "step_type": "Move", "parameters": { "to": "dock-2" } } ]
         })),
     )
     .await;
-    assert_eq!(status, StatusCode::OK);
+    assert_eq!(status, StatusCode::OK, "body = {edited}");
+    assert_eq!(edited["pack"]["version"], 1, "no pin ⇒ in place");
     assert_ne!(
         edited["pack"]["pack_hash"], hash1,
         "content edit must rehash"
     );
     assert_eq!(edited["steps"].as_array().unwrap().len(), 1);
-
-    // Draft -> Review -> Approved (approved_by recorded).
-    let (status, _) = send(
+    let (_, versions) = send(
         &app,
-        "POST",
-        &format!("/api/v1/work-instructions/{v1_id}/submit"),
+        "GET",
+        &format!("/api/v1/work-instructions/{id}/versions"),
         None,
     )
     .await;
-    assert_eq!(status, StatusCode::OK);
-    let (status, approved) = send(
-        &app,
-        "POST",
-        &format!("/api/v1/work-instructions/{v1_id}/approve"),
-        None,
-    )
-    .await;
-    assert_eq!(status, StatusCode::OK, "body = {approved}");
-    assert_eq!(approved["approval_state"], "Approved");
-    assert!(approved["approved_by"].is_string(), "approved_by set");
+    let rows = versions.as_array().unwrap();
+    assert_eq!(rows.len(), 1, "in-place save refreshes v1, adds nothing");
+    assert_eq!(rows[0]["pack_hash"], edited["pack"]["pack_hash"]);
+    assert_eq!(rows[0]["steps"].as_array().unwrap().len(), 1);
 
-    // Editing an Approved pack is rejected (409) — must clone instead.
+    // Restoring the head version is refused — there is nothing to restore.
     let (status, _) = send(
         &app,
-        "PUT",
-        &format!("/api/v1/work-instructions/{v1_id}"),
-        Some(json!({ "name": name, "steps": [] })),
+        "POST",
+        &format!("/api/v1/work-instructions/{id}/versions/1/restore"),
+        None,
     )
     .await;
     assert_eq!(status, StatusCode::CONFLICT);
 
-    // Clone -> new Draft in the SAME family.
-    let (status, v2) = send(
-        &app,
-        "POST",
-        &format!("/api/v1/work-instructions/{v1_id}/clone"),
-        None,
-    )
-    .await;
-    assert_eq!(status, StatusCode::CREATED);
-    assert_eq!(v2["pack"]["approval_state"], "Draft");
-    assert_eq!(v2["pack"]["family_id"], family);
-    let v2_id = v2["pack"]["id"].as_str().unwrap().to_owned();
-
-    // Approve v2 -> BR-SOL-08: v1 is auto-superseded.
-    send(
-        &app,
-        "POST",
-        &format!("/api/v1/work-instructions/{v2_id}/submit"),
-        None,
-    )
-    .await;
+    // The approval routes are gone.
     let (status, _) = send(
         &app,
         "POST",
-        &format!("/api/v1/work-instructions/{v2_id}/approve"),
+        &format!("/api/v1/work-instructions/{id}/submit"),
         None,
     )
     .await;
-    assert_eq!(status, StatusCode::OK);
-    let (_, v1_now) = send(
-        &app,
-        "GET",
-        &format!("/api/v1/work-instructions/{v1_id}"),
-        None,
-    )
-    .await;
-    assert_eq!(
-        v1_now["pack"]["approval_state"], "Superseded",
-        "prior approved version must be deactivated (BR-SOL-08)"
-    );
+    assert_eq!(status, StatusCode::NOT_FOUND);
 
-    // Cleanup — Superseded allows delete. v1 carries a step, so this also guards
-    // the delete FK order: `instruction_steps` must be removed before the pack
-    // row, else the FK constraint rejects the delete.
+    // Cleanup — the head carries a step and a snapshot (CASCADE); this also
+    // guards the delete FK order: `instruction_steps` before the pack row.
     let (status, _) = send(
         &app,
         "DELETE",
-        &format!("/api/v1/work-instructions/{v1_id}"),
+        &format!("/api/v1/work-instructions/{id}"),
         None,
     )
     .await;
-    assert_eq!(
-        status,
-        StatusCode::NO_CONTENT,
-        "deleting a pack that still has steps must succeed (FK order)"
-    );
-    // v2 is Approved -> delete is 409; that is the invariant, leave it (test DB).
-    let (status, _) = send(
-        &app,
-        "DELETE",
-        &format!("/api/v1/work-instructions/{v2_id}"),
-        None,
-    )
-    .await;
-    assert_eq!(
-        status,
-        StatusCode::CONFLICT,
-        "approved pack cannot be deleted"
-    );
+    assert_eq!(status, StatusCode::NO_CONTENT);
 }
 
 /// Regression (#097): a content edit (name/steps) must NOT wipe `zone_binding`.
