@@ -348,9 +348,6 @@ export default function RobotInstancePanel({
           sx={{ height: 20, fontSize: 11.5, fontWeight: 700 }}
         />
       </Stack>
-      <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mb: 0.5 }}>
-        {t('robots.instances.caption')}
-      </Typography>
       <CrudTable
         columns={columns}
         rows={crud.items}

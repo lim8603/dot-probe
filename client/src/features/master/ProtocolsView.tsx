@@ -22,6 +22,7 @@ import type { GridColDef } from '@mui/x-data-grid';
 import { Link as RouterLink } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import CrudTable from '../../components/CrudTable/CrudTable';
+import PageGuide from '../../components/layout/PageGuide';
 import MasterDetailLayout from '../../components/CrudTable/MasterDetailLayout';
 import MasterDetailShell from '../../components/CrudTable/MasterDetailShell';
 import CrudEditFormDialog from '../../components/CrudForm/CrudEditFormDialog';
@@ -341,6 +342,7 @@ export default function ProtocolsView() {
         list={
           <CrudTable
             title={t('protocols.title')}
+            titleAdornment={<PageGuide page="protocols" />}
             titleBadge={crud.total}
             fillHeight
             columns={columns}
@@ -394,8 +396,9 @@ export default function ProtocolsView() {
                 </Stack>
               }
               subtitle={
+                // 「규약은 고객사의 것」 줄은 페이지 안내로 — 시스템 템플릿의 부제는 방향만.
                 selected.is_system
-                  ? t('protocols.system.caption')
+                  ? directionLabel(selected.direction)
                   : `${orgLabel(selected.organization_id)} · ${directionLabel(selected.direction)}`
               }
               onEdit={canWrite && !selected.is_system ? () => void edit.openEdit(selected.id) : undefined}

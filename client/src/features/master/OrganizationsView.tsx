@@ -18,6 +18,7 @@ import type { GridColDef } from '@mui/x-data-grid';
 import { useNavigate } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import CrudTable from '../../components/CrudTable/CrudTable';
+import PageGuide from '../../components/layout/PageGuide';
 import { booleanStateChip } from '../../components/chips';
 import MasterDetailLayout from '../../components/CrudTable/MasterDetailLayout';
 import MasterDetailShell from '../../components/CrudTable/MasterDetailShell';
@@ -236,6 +237,7 @@ export default function OrganizationsView() {
         list={
           <CrudTable
             title={t('organizations.title')}
+            titleAdornment={<PageGuide page="organizations" />}
             titleBadge={crud.total}
             fillHeight
             columns={columns}
@@ -302,11 +304,6 @@ export default function OrganizationsView() {
                 { label: t('organizations.form.description'), value: selected.description },
               ]}
             >
-              {selected.state === 'Inactive' && (
-                <Alert severity="warning" variant="outlined" sx={{ mb: 2 }}>
-                  {t('organizations.detail.inactiveNotice')}
-                </Alert>
-              )}
 
               {/* 인스턴스 tier 가 없는 조직에서 "이 라벨을 무엇이 달고 있나"가
                   상세 본문의 자리를 대신한다. 0 도 그대로 보여 준다 — 숨기면
@@ -315,9 +312,6 @@ export default function OrganizationsView() {
                 <Stack direction="row" justifyContent="space-between" alignItems="baseline">
                   <Typography variant="subtitle2">
                     {t('organizations.detail.dataTitle')}
-                  </Typography>
-                  <Typography variant="caption" color="text.disabled">
-                    {t('organizations.detail.dataHint')}
                   </Typography>
                 </Stack>
                 {references.error ? (

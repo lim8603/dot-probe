@@ -298,9 +298,6 @@ export default function EquipmentInstancePanel({
           sx={{ height: 22, fontSize: 11.5 }}
         />
       </Stack>
-      <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mb: 0.5 }}>
-        {t('equipments.instances.caption')}
-      </Typography>
       <CrudTable
         columns={columns}
         rows={crud.items}

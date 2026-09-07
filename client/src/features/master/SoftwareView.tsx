@@ -1,6 +1,7 @@
 import { useCallback, useMemo, useState } from 'react';
 import { Box, Chip, Stack, Tab, Tabs, Typography } from '@mui/material';
 import { useTranslation } from 'react-i18next';
+import PageGuide from '../../components/layout/PageGuide';
 import SwPackagesPanel from './SwPackagesPanel';
 import SwReleasesPanel from './SwReleasesPanel';
 import SwInstancesPanel from './SwInstancesPanel';
@@ -77,10 +78,10 @@ export default function SoftwareView() {
             <Tab key={key} value={key} label={t(`software.tabs.${key}`)} />
           ))}
         </Tabs>
-        {/* 세 층의 관계를 한 줄로 — 탭 이름만으로는 순서가 안 읽힌다. */}
-        <Typography sx={{ ml: 'auto', fontSize: 11.5, color: 'text.disabled' }}>
-          {t('software.layerHint')}
-        </Typography>
+        {/* 세 층의 관계 · 원격 조작 규칙 · 소유 조직 상속은 페이지 안내(공지)에 — 본문 캡션은 걷었다. */}
+        <Box sx={{ ml: 'auto' }}>
+          <PageGuide page="software" />
+        </Box>
       </Stack>
 
       {chips.length > 0 && (

@@ -3,7 +3,6 @@ import { Controller, useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { z } from 'zod';
 import {
-  Alert,
   Box,
   Button,
   Chip,
@@ -26,6 +25,7 @@ import { UploadFile as UploadIcon } from '../../components/icons';
 import { useTranslation } from 'react-i18next';
 import { Link as RouterLink } from 'react-router-dom';
 import CrudTable from '../../components/CrudTable/CrudTable';
+import PageGuide from '../../components/layout/PageGuide';
 import MasterDetailLayout from '../../components/CrudTable/MasterDetailLayout';
 import MasterDetailShell from '../../components/CrudTable/MasterDetailShell';
 import CrudEditFormDialog from '../../components/CrudForm/CrudEditFormDialog';
@@ -481,11 +481,6 @@ export default function BackgroundsView() {
         gap: 1.5,
       }}
     >
-      {/* 임포트가 무엇을 받는지에 대한 안내라 **선택 전에** 보여야 한다. */}
-      <Alert severity="info" icon={false} sx={{ py: 0.25, flex: 'none' }}>
-        <Typography variant="caption">{t('backgrounds.deferredNotice')}</Typography>
-      </Alert>
-
       {addOpen && (
         <BackgroundAddDialog
           open
@@ -533,6 +528,7 @@ export default function BackgroundsView() {
         list={
           <CrudTable
             title={t('backgrounds.title')}
+            titleAdornment={<PageGuide page="backgrounds" />}
             titleBadge={crud.total}
             fillHeight
             columns={columns}

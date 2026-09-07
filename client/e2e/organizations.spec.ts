@@ -113,13 +113,17 @@ test('조직 라벨 스레딩 — 통계 · 삭제 거부 사유 · 비활성 �
   // 9 = ADR-030 스레딩 8 + 규약(ADR-063 — 조직이 소유하는 기준정보).
   await expect(page.locator('[data-org-stat]')).toHaveCount(9);
 
-  // ── 배경에 라벨 달기 ──────────────────────────────────────────────────────
+  // ── 배경에 라벨 달기 — 「+ 추가」 빈 배경(#191: 임포트를 흡수한 다이얼로그) ────
   await page.goto('/master/backgrounds');
   await page.getByRole('button', { name: '추가' }).click();
+  await dialog.getByRole('radio', { name: '빈 배경' }).click();
   await dialog.getByLabel('명칭').fill(mapName);
   await dialog.getByLabel('조직').click();
   await page.getByRole('option', { name: orgName }).click();
-  await dialog.getByRole('button', { name: '저장' }).click();
+  await dialog.getByLabel('폭 (m)').fill('10');
+  await dialog.getByLabel('높이 (m)').fill('10');
+  await dialog.getByRole('button', { name: '추가' }).click();
+  await expect(page.getByText('빈 배경이 v1 로 만들어졌습니다.')).toBeVisible({ timeout: 30_000 });
   await expect(dialog).toBeHidden();
 
   // ── 조직 필터가 실제로 거른다 ─────────────────────────────────────────────
@@ -139,10 +143,10 @@ test('조직 라벨 스레딩 — 통계 · 삭제 거부 사유 · 비활성 �
   // ── 대안: 비활성 전환 ─────────────────────────────────────────────────────
   await dialog.getByRole('button', { name: '비활성으로 전환' }).click();
   await expect(dialog).toBeHidden();
+  // 비활성 설명 줄은 페이지 안내로 옮겼다(#192) — 상태는 행 · 상세의 칩이 말한다.
+  await expect(rowByName(page, orgName).getByText('비활성')).toBeVisible();
   await rowByName(page, orgName).click();
-  await expect(
-    page.getByText('비활성 — 새로운 데이터에 이 조직을 지정할 수 없습니다', { exact: false }),
-  ).toBeVisible();
+  await expect(page.getByText('비활성').nth(1)).toBeVisible();
 
   // 정리는 `cleanup` 픽스처가 한다 — 여기 인라인으로 두면 위 단언 중 하나만
   // 실패해도 정리가 실행되지 않고, 그게 #112 의 잔재 2건이 남은 경로였다.

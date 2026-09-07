@@ -3,6 +3,7 @@ import { Box, Chip, TextField, Typography } from '@mui/material';
 import type { GridColDef } from '@mui/x-data-grid';
 import { useTranslation } from 'react-i18next';
 import CrudTable from '../../components/CrudTable/CrudTable';
+import PageGuide from '../../components/layout/PageGuide';
 import MasterDetailLayout from '../../components/CrudTable/MasterDetailLayout';
 import WorkInstructionAddDialog from './WorkInstructionAddDialog';
 import WorkInstructionDetailPanel from './WorkInstructionDetailPanel';
@@ -118,6 +119,7 @@ export default function WorkInstructionsView() {
         list={
           <CrudTable
             title={t('workInstructions.title')}
+            titleAdornment={<PageGuide page="workInstructions" />}
             titleBadge={crud.total}
             fillHeight
             columns={columns}

@@ -7,6 +7,7 @@ import { ArrowDownward as ArrowDownIcon } from '../../components/icons';
 import type { GridColDef } from '@mui/x-data-grid';
 import { useTranslation } from 'react-i18next';
 import CrudTable from '../../components/CrudTable/CrudTable';
+import PageGuide from '../../components/layout/PageGuide';
 import MasterDetailLayout from '../../components/CrudTable/MasterDetailLayout';
 import MasterDetailShell from '../../components/CrudTable/MasterDetailShell';
 import CrudEditFormDialog from '../../components/CrudForm/CrudEditFormDialog';
@@ -291,6 +292,7 @@ export default function JobTemplatesView() {
         list={
           <CrudTable
             title={t('jobTemplates.title')}
+            titleAdornment={<PageGuide page="jobTemplates" />}
             titleBadge={crud.total}
             fillHeight
             columns={columns}
@@ -379,9 +381,6 @@ export default function JobTemplatesView() {
                   </Stack>
                 </Box>
               )}
-              <Alert severity="info" icon={false} sx={{ mt: 2.5, py: 0.5 }}>
-                <Typography variant="caption">{t('jobTemplates.detail.deferred')}</Typography>
-              </Alert>
             </MasterDetailShell>
           ) : null
         }

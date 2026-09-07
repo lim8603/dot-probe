@@ -31,7 +31,7 @@ test('배경 추가 — 빈 배경 v1 + 버전 표 + 편집(배경 설명) + 값
   await expect(page.getByRole('heading', { name: '배경', exact: true })).toBeVisible();
 
   // ── 안내 배너 (DXF·PNG 는 지원, PDF 만 이연 — #108 D2) ────────────────────
-  await expect(page.getByText('PDF 임포트는 준비 중입니다', { exact: false })).toBeVisible();
+  // 「PDF 는 준비 중」 안내는 본문이 아니라 페이지 안내 드로어에 있다(#192).
 
   const dialog = page.getByRole('dialog');
 

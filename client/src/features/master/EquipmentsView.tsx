@@ -15,6 +15,7 @@ import {
 import type { GridColDef } from '@mui/x-data-grid';
 import { useTranslation } from 'react-i18next';
 import CrudTable from '../../components/CrudTable/CrudTable';
+import PageGuide from '../../components/layout/PageGuide';
 import MasterDetailLayout from '../../components/CrudTable/MasterDetailLayout';
 import MasterDetailShell from '../../components/CrudTable/MasterDetailShell';
 import CrudEditFormDialog from '../../components/CrudForm/CrudEditFormDialog';
@@ -411,6 +412,7 @@ export default function EquipmentsView() {
         list={
           <CrudTable
             title={t('equipments.title')}
+            titleAdornment={<PageGuide page="equipments" />}
             titleBadge={crud.total}
             fillHeight
             columns={columns}
@@ -457,8 +459,9 @@ export default function EquipmentsView() {
                 </Stack>
               }
               subtitle={
+                // 범용 타입 각주는 페이지 안내로 — 부제는 종류만(제조사가 없다).
                 selected.is_system
-                  ? t('equipments.system.caption')
+                  ? kindLabel(selected.kind)
                   : `${orgLabel(selected.manufacturer_id)} · ${kindLabel(selected.kind)}`
               }
               onEdit={

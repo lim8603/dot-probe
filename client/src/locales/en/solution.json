@@ -126,9 +126,7 @@
     "detail": {
       "placeholderTitle": "Select an organization",
       "placeholderDescription": "Select an organization on the left to see its location, description and the data that carries it.",
-      "inactiveNotice": "Inactive — this organization cannot be assigned to new data. Existing assignments are kept.",
       "dataTitle": "Data in this organization",
-      "dataHint": "Select a card to open that list filtered by this organization",
       "dataError": "Could not load reference counts"
     },
     "field": {
@@ -161,7 +159,6 @@
       "blockedTitle": "This organization cannot be deleted while data still references it",
       "blockedRefsLabel": "Referencing data",
       "blockedCount": "{{count}}",
-      "blockedNote": "Clear every reference to delete it. Alternatively, deactivate it: new data can no longer be assigned to it while existing references are kept as history.",
       "deactivate": "Deactivate",
       "close": "Close"
     }
@@ -243,12 +240,10 @@
     },
     "filterPlaceholder": "Search by type name…",
     "system": {
-      "badge": "Generic",
-      "caption": "System-provided generic type — register equipment here before the vendor is decided"
+      "badge": "Generic"
     },
     "instances": {
       "title": "Units",
-      "caption": "Equipment registered under this type — placing them on a drawing happens in the layout editor",
       "columns": {
         "name": "Name",
         "organization": "Owner",
@@ -561,7 +556,6 @@
     },
     "instances": {
       "title": "Instances (physical units)",
-      "caption": "Register physical robot units. The initial pose (seed) is persisted here; localization state and live position live in Operations (fleet).",
       "inherited": "Inherits model",
       "overridden": "{{count}} overridden",
       "columns": {
@@ -614,8 +608,7 @@
       "direction": "Direction"
     },
     "system": {
-      "badge": "Standard template",
-      "caption": "System-provided standard template — read-only; clone it to make an organization's protocol"
+      "badge": "Standard template"
     },
     "medium": {
       "all": "All media"
@@ -1033,7 +1026,6 @@
   "backgrounds": {
     "title": "Backgrounds",
     "filterPlaceholder": "Search by name…",
-    "deferredNotice": "Publish background versions from a DXF drawing or a PNG image. PDF import is coming later.",
     "columns": {
       "name": "Name",
       "sourceType": "Source type",
@@ -1303,8 +1295,7 @@
       "noSteps": "No steps registered",
       "kindPrimitive": "Primitive",
       "kindPackRef": "Work instruction ref",
-      "unknownPack": "Reference not found ({{id}}…)",
-      "deferred": "A visual DAG with branches and the parameter slots / filled-skeleton preview arrive with the model refinement (TASK-146) — today's skeleton only expresses a sequential step list."
+      "unknownPack": "Reference not found ({{id}}…)"
     }
   },
   "layoutEditor": {
@@ -1453,7 +1444,6 @@
       "releases": "Releases",
       "instances": "Instances"
     },
-    "layerHint": "Package (model) → Release (version) → Instance (install)",
     "scope": {
       "label": "Scoped to",
       "package": "Package",
@@ -1629,6 +1619,250 @@
         "cores": "core count",
         "memory": "memory",
         "disk": "disk"
+      }
+    }
+  },
+  "guide": {
+    "title": "Page guide",
+    "open": "Page guide",
+    "close": "Close",
+    "notice": "Notice",
+    "unread": "Unread notice",
+    "pages": {
+      "organizations": {
+        "notices": {},
+        "sections": {
+          "s1": {
+            "title": "One roster",
+            "body": "One roster, two roles — owner and manufacturer. \"Owned …\" belongs to this organization; \"Made …\" are catalog items it manufactures."
+          },
+          "s2": {
+            "title": "This organization's data",
+            "body": "Click a card to filter that list to this organization."
+          },
+          "s3": {
+            "title": "Delete vs. inactive",
+            "body": "An organization with references cannot be deleted — clear the references and try again. Switching to inactive stops new data from naming it while existing references stay as history."
+          }
+        }
+      },
+      "users": {
+        "notices": {},
+        "sections": {
+          "s1": {
+            "title": "Role ceiling",
+            "body": "You can grant roles at or below your own; only developers grant developer. Accounts above your own role cannot be edited — there is no per-organization ceiling."
+          },
+          "s2": {
+            "title": "Four roles",
+            "body": "The ladder is a total order — developer ⊃ administrator ⊃ manager ⊃ operator; a higher role holds every lower permission. Registering software packages/releases and force-stop are developer-only — administrators cannot."
+          },
+          "s3": {
+            "title": "Password",
+            "body": "An administrator sets a new password directly. Sites are intranets, so no e-mail is sent."
+          },
+          "s4": {
+            "title": "Account lock",
+            "body": "A locked account only loses sign-in. Its history and the data it created remain."
+          }
+        }
+      },
+      "backgrounds": {
+        "notices": {},
+        "sections": {
+          "s1": {
+            "title": "Background and versions",
+            "body": "One background, many published versions. Publishing a new version leaves the old ones intact."
+          },
+          "s2": {
+            "title": "Description vs. version origin",
+            "body": "The background description says where this is (fixed). Versions carry no free-text description — only the publisher and origin (import · blank · restore)."
+          },
+          "s3": {
+            "title": "Add",
+            "body": "From a file: pick the source and continue to layer mapping and publishing — the size is analyzed and locked. Blank: enter the size only; v1 is a frame at origin (0, 0) in metres."
+          },
+          "s4": {
+            "title": "Restore",
+            "body": "In the versions table an old version can be restored as a new version. History is never erased; a restore is a version too."
+          },
+          "s5": {
+            "title": "Referencing solutions",
+            "body": "Solutions pinning this background and their pinned version. An arrow marks a pin older than the latest — re-pin from the solution detail."
+          },
+          "s6": {
+            "title": "Not yet",
+            "body": "Accepted files are DXF and PNG — PDF import is in preparation. The background editor (vector edits, alignment, editor publishing) is also pending, so new versions come only from the file wizard under \"Publish new version\"."
+          }
+        }
+      },
+      "robots": {
+        "notices": {},
+        "sections": {
+          "s1": {
+            "title": "Models and instances",
+            "body": "A model is catalog; an instance is a physical robot. Instances are created in batches by prefix, start number and count. The initial pose is registered here; localization state and live position live in the fleet view."
+          },
+          "s2": {
+            "title": "Robot kind",
+            "body": "Mobile · fixed · humanoid · quadruped. The kind decides the instance fields — mobile has an initial pose and heading, fixed has install position, base heading and reach."
+          },
+          "s3": {
+            "title": "Software",
+            "body": "The line under the serial is the software installed on that robot. It is read-only here; install, start, stop and update happen in the Software screen."
+          },
+          "s4": {
+            "title": "Payload slots",
+            "body": "Declare rows × columns × levels and cell keys are generated — A1 …, with the level appended (A1-L2) when there is more than one. Add/remove by row, column or level; single cells are never deleted — disable a broken cell instead. Same piece as the equipment type \"port array\"."
+          }
+        }
+      },
+      "equipments": {
+        "notices": {},
+        "sections": {
+          "s1": {
+            "title": "Three layers",
+            "body": "Type is catalog, unit is the physical asset, placement is the spot on the drawing. This screen holds the first two — placing on the drawing is the layout editor's job."
+          },
+          "s2": {
+            "title": "Generic types",
+            "body": "If the equipment is not known yet, register it under a system-provided generic type. Once the vendor is settled, swap only the type on the unit — placements, ports and direct comms stay. Generic types cannot be deleted."
+          },
+          "s3": {
+            "title": "Port array",
+            "body": "Add/remove by row, column or level; single ports are never deleted — disable a broken port instead. Keys are A1 …, with the level appended (A1-L2) when there is more than one. Same piece as the robot \"payload slots\"."
+          },
+          "s4": {
+            "title": "Power and media",
+            "body": "Electrical specs belong to the installation drawing; the communication medium belongs to the protocol. Neither is kept here."
+          }
+        }
+      },
+      "protocols": {
+        "notices": {},
+        "sections": {
+          "s1": {
+            "title": "Protocols belong to a customer",
+            "body": "There is no organization-less global protocol. Standard templates are system-provided and read-only — clone one to make the organization's own."
+          },
+          "s2": {
+            "title": "Grid",
+            "body": "Rows are signals, columns are stages. Click a cell to decide whether that signal is asserted at that stage — editing shows the save bar."
+          },
+          "s3": {
+            "title": "Referencing solutions",
+            "body": "Solutions pinning this protocol and their pinned version. Draft solutions have no pin yet and show as \"planned\"."
+          },
+          "s4": {
+            "title": "Editing and versions",
+            "body": "With a pinning solution present, saving creates a new version. Live pins stay where they are; re-pin from the solution detail."
+          },
+          "s5": {
+            "title": "Delete",
+            "body": "A protocol referenced by a solution cannot be deleted. Clone it to make a new one instead."
+          },
+          "s6": {
+            "title": "Not yet",
+            "body": "The versions tab and restoring an old version are in preparation."
+          }
+        }
+      },
+      "payloads": {
+        "notices": {},
+        "sections": {
+          "s1": {
+            "title": "Types and instances",
+            "body": "Only types with instance tracking enabled register units. On the same site RFID carriers are tracked while pallets run on type alone."
+          },
+          "s2": {
+            "title": "Adding instances",
+            "body": "Created in batches by prefix, start number and count. The serials to be created are previewed in place."
+          },
+          "s3": {
+            "title": "Dimensions and weight",
+            "body": "Dimensions and weight live in the attribute grid. They are not repeated next to the name."
+          }
+        }
+      },
+      "workInstructions": {
+        "notices": {},
+        "sections": {
+          "s1": {
+            "title": "Add",
+            "body": "Import a pack file or start from a blank draft. A pack file is exactly the JSON the server serves — feeding it back creates a draft with its steps."
+          },
+          "s2": {
+            "title": "Steps",
+            "body": "A step's body is natural language the robot interprets; the category (move · perceive · manipulate · verify) is optional. Saving recomputes the content hash."
+          },
+          "s3": {
+            "title": "Approval",
+            "body": "Draft → review request → approved. An approved instruction is not edited; \"New version\" opens a new draft in the same family."
+          },
+          "s4": {
+            "title": "Not yet",
+            "body": "The versions tab, the referencing-solutions table and retiring the approval workflow (the version a live solution pins is the one in use) are in preparation."
+          }
+        }
+      },
+      "jobTemplates": {
+        "notices": {},
+        "sections": {
+          "s1": {
+            "title": "Skeleton and orders",
+            "body": "A job template is a mission skeleton. Its empty slots are filled by the order — slots come from step nodes and each chip names its kind."
+          },
+          "s2": {
+            "title": "Add",
+            "body": "Import a JSON skeleton or start blank. Steps are edited under Edit — a primitive needs an action, a work-instruction reference needs an approved instruction."
+          },
+          "s3": {
+            "title": "Export",
+            "body": "Exporting a skeleton happens in the live solution's integration reference sheet, not here."
+          },
+          "s4": {
+            "title": "Not yet",
+            "body": "A visual DAG with branches and joins, and the filled-skeleton preview, arrive with the model refinement — today's skeleton is a sequential step list."
+          }
+        }
+      },
+      "software": {
+        "notices": {
+          "layers": {
+            "title": "Three layers",
+            "body": "A package is a family, a release is a version, an instance is what is actually installed on a host. Install, start, stop and update happen only in the Instances tab."
+          },
+          "remote-ops": {
+            "title": "Remote operations",
+            "body": "Buttons open and close by observed state. A closed button states its reason in place — force-stop opens only when the instance is unresponsive."
+          },
+          "org-inherit": {
+            "title": "Owning organization",
+            "body": "The organization is set once on the host's probe-agent; other installs on the same host inherit it."
+          }
+        },
+        "sections": {}
+      },
+      "settings": {
+        "notices": {},
+        "sections": {
+          "s1": {
+            "title": "What this sets",
+            "body": "The default filled into the prefix field when a batch-add dialog opens. It can be changed in place; the change applies to that batch only."
+          },
+          "s2": {
+            "title": "Paths without a person",
+            "body": "Import and API paths that have nowhere to ask for a prefix use this value as is."
+          },
+          "s3": {
+            "title": "Permission",
+            "body": "Only administrators edit. Lower roles see the values."
+          },
+          "s4": {
+            "title": "Different from fleet retention",
+            "body": "History and recording retention differ per fleet, so they live under \"Retention\" on the rewind bar. This page holds only solution-server-wide values."
+          }
+        }
       }
     }
   }

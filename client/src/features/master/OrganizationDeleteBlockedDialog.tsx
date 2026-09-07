@@ -1,5 +1,4 @@
 import {
-  Alert,
   Button,
   Dialog,
   DialogActions,
@@ -84,9 +83,6 @@ export default function OrganizationDeleteBlockedDialog({
               ))}
             </Stack>
           </Stack>
-          <Alert severity="info" variant="outlined">
-            {t('organizations.delete.blockedNote')}
-          </Alert>
         </Stack>
       </DialogContent>
       <DialogActions>

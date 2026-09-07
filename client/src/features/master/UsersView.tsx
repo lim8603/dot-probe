@@ -19,6 +19,7 @@ import {
 import type { GridColDef } from '@mui/x-data-grid';
 import { useTranslation } from 'react-i18next';
 import CrudTable from '../../components/CrudTable/CrudTable';
+import PageGuide from '../../components/layout/PageGuide';
 import { booleanStateChip } from '../../components/chips';
 import MasterDetailLayout from '../../components/CrudTable/MasterDetailLayout';
 import MasterDetailShell from '../../components/CrudTable/MasterDetailShell';
@@ -634,6 +635,7 @@ export default function UsersView() {
         list={
           <CrudTable
             title={t('users.title')}
+            titleAdornment={<PageGuide page="users" />}
             titleBadge={crud.total}
             fillHeight
             columns={columns}

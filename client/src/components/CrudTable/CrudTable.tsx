@@ -111,6 +111,8 @@ export interface CrudTableProps<T extends { id: string | number }> {
   emptyDescription?: ReactNode;
   /** 제목 옆 건수 배지 (시안 `countBadge`) — 목록이 얼마나 큰지가 제목 옆에 있어야 읽힌다. */
   titleBadge?: number;
+  /** 제목 오른쪽 한 자리 — 페이지 안내 「?」(`PageGuide`)가 선다. */
+  titleAdornment?: ReactNode;
   /**
    * 부모가 준 높이를 채운다(2단 마스터-디테일의 좌측 목록). 기본은 `autoHeight` —
    * 행 수만큼만 차지하므로 페이지 흐름 안에서 자연스럽다.
@@ -165,6 +167,7 @@ export default function CrudTable<T extends { id: string | number }>({
   emptyTitle,
   emptyDescription,
   titleBadge,
+  titleAdornment,
   fillHeight = false,
 }: CrudTableProps<T>) {
   const { t } = useTranslation('common');
@@ -241,6 +244,7 @@ export default function CrudTable<T extends { id: string | number }>({
               {titleBadge !== undefined && (
                 <Chip size="small" label={titleBadge} color="primary" variant="outlined" sx={{ height: 20, fontSize: 11.5, fontWeight: 700 }} />
               )}
+              {titleAdornment}
             </Box>
           ) : (
             <Box />

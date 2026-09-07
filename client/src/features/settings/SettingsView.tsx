@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { Alert, Box, Button, Divider, Paper, Stack, TextField, Typography } from '@mui/material';
 import { useTranslation } from 'react-i18next';
 import { Lock } from '../../components/icons';
+import PageGuide from '../../components/layout/PageGuide';
 import { useAppDispatch } from '../../app/hooks';
 import { notificationEnqueued } from '../ui/uiSlice';
 import { usePermission } from '../auth/usePermission';
@@ -78,9 +79,12 @@ export default function SettingsView() {
         sx={{ minHeight: 640, display: 'flex', flexDirection: 'column', borderRadius: 2.5 }}
       >
         <Box sx={{ px: 3, pt: 2.5, pb: 2 }}>
-          <Typography component="h1" sx={{ fontSize: 22, fontWeight: 600 }}>
-            {t('settings.title')}
-          </Typography>
+          <Stack direction="row" alignItems="center" spacing={1}>
+            <Typography component="h1" sx={{ fontSize: 22, fontWeight: 600 }}>
+              {t('settings.title')}
+            </Typography>
+            <PageGuide page="settings" />
+          </Stack>
           <Typography variant="body2" color="text.secondary">
             {t('settings.scope')}
           </Typography>

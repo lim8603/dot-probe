@@ -6,6 +6,7 @@ import { Autocomplete, Box, Chip, MenuItem, Stack, TextField, Typography } from 
 import type { GridColDef } from '@mui/x-data-grid';
 import { useTranslation } from 'react-i18next';
 import CrudTable from '../../components/CrudTable/CrudTable';
+import PageGuide from '../../components/layout/PageGuide';
 import MasterDetailLayout from '../../components/CrudTable/MasterDetailLayout';
 import MasterDetailShell from '../../components/CrudTable/MasterDetailShell';
 import CrudEditFormDialog from '../../components/CrudForm/CrudEditFormDialog';
@@ -297,6 +298,7 @@ export default function RobotsView() {
         list={
           <CrudTable
             title={t('robots.title')}
+            titleAdornment={<PageGuide page="robots" />}
             titleBadge={crud.total}
             fillHeight
             columns={columns}
