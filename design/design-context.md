@@ -59,7 +59,7 @@
 
 | TASK | 시안 | 남은 구현 |
 | --- | --- | --- |
-| TASK-176 (진행 중) | `RobotMasterDetail` · `EquipMasterDetail` · `MapMasterDetail` · `WorkInstructionMasterDetail` · `JobTemplateMasterDetail`(추가 다이얼로그) · `OrgMasterDetail`(편집 토글) · `BackgroundImportWizard`(「+ 추가」로 흡수) | 로봇 → 설비 → 배경 → 다이얼로그 → 안내 드로어 |
+| TASK-176 (진행 중) | `RobotMasterDetail` · `EquipMasterDetail` · `MapMasterDetail` · `WorkInstructionMasterDetail` · `JobTemplateMasterDetail`(추가 다이얼로그) · `OrgMasterDetail`(편집 토글) · `BackgroundImportWizard`(「+ 추가」로 흡수) | ~~로봇 → 설비 → 배경 → 다이얼로그~~ **#192 까지 Done**(다이얼로그 = 팩 파일 · JSON 임포트는 **JSON 왕복** · 시안의 zip 팩은 `*`) → 안내 드로어 |
 | TASK-177 | `ProtocolMasterDetail` · `MapMasterDetail` · `WorkInstructionMasterDetail` · `JobTemplateMasterDetail` 의 버전 탭 · 편집 토글 · 참조 솔루션 표 | S0 서버 → S1 공통 조각 → S2 넷 |
 | TASK-178 | `SolutionListView` · `SolutionDetailFrame`(1페이지 · 탭 5 · `GatePanel` 탭) · `LayoutEditor`(배치 탭 · 이동 잠금 · 오버라이드 표 · 별칭) · `SolutionAssign`(실 인스턴스 피커) | S0 → S1 → S2 |
 | TASK-175 | `BackgroundEditor` | S1 화면 |

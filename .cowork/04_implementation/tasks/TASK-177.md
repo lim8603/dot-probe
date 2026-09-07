@@ -44,3 +44,9 @@
 
 - ui_spec §상세 카드 「예외 1건」(작업지시서가 `ApprovalWorkflowHeader` 를 갖고 `MasterDetailShell` 로 감싸지 않음)은 S2 에서 예외 해소 — 넷 다 `MasterDetailShell`.
 - 로케일: 저장 막대 「취소 / 저장」 vs 버전 탭 「이 버전으로 되돌리기」 — 두 뜻은 갈려야 한다(디자인).
+
+## TASK-176 에서 넘어온 것 (#192)
+
+- 작업지시서 · 작업양식 추가 다이얼로그(#192)의 **꼬리말이 버전 어휘를 쓰지 않는다** — 「임포트한 스텝으로 초안이 만들어집니다 / 스텝 없는 초안이 만들어집니다」(작업양식 = 「…양식이 만들어집니다」). S2 에서 시안 문구 「임포트한 팩이 v1 로 섭니다 / 빈 초안이 v1 로 섭니다」로 바꾼다(로케일 키 `workInstructions.add.fileFoot|blankFoot` · `jobTemplates.add.fileFoot|blankFoot`).
+- 작업지시서 목록의 해시 서브라인은 #192 에서 뗐다(시안 A). **목록 `v{n}` 열 · 상세 머리 해시 · 「버전은 불변」 줄 · `ApprovalWorkflowHeader` 철거**는 S2 그대로.
+- 작업양식 「편집」 다이얼로그가 여전히 `MissionSkeletonEditor` 를 품는다(생성에서는 뗐다) — S1 편집 토글이 상세 카드 안으로 옮길 때 그 다이얼로그가 은퇴한다.
