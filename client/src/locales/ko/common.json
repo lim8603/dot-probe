@@ -75,6 +75,10 @@
     "copy": "복사",
     "copied": "복사됨"
   },
+    "file": {
+      "pick": "파일 선택",
+      "replace": "교체"
+    },
   "crud": {
     "created": "생성되었습니다.",
     "updated": "저장되었습니다.",

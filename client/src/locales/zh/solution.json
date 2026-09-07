@@ -16,8 +16,23 @@
     },
     "create": {
       "title": "添加作业指导书",
-      "name": "名称",
-      "nameHelper": "创建草稿后即可编辑步骤"
+      "name": "名称"
+    },
+    "add": {
+      "source": "来源",
+      "sourceFile": "导入包文件",
+      "sourceFileHelp": "原样回传服务器下发的包 JSON",
+      "sourceBlank": "空白草稿",
+      "sourceBlankHelp": "不带步骤开始，在详情中补充",
+      "namePlaceholder": "例：拣选标准流程 B",
+      "file": "包文件",
+      "stepCount": "{{count}} 个步骤",
+      "fileFoot": "将用导入的步骤创建草稿",
+      "blankFoot": "将创建不含步骤的草稿",
+      "errors": {
+        "notJson": "该文件无法按 JSON 读取",
+        "notPack": "不是包格式 — 需要 { pack, steps }、{ name, steps } 或步骤数组"
+      }
     },
     "validation": {
       "required": "此项为必填项"
@@ -1235,6 +1250,23 @@
       "name": "名称",
       "description": "说明"
     },
+    "add": {
+      "source": "来源",
+      "sourceFile": "导入 JSON",
+      "sourceFileHelp": "读取作业模板 JSON 或骨架数组",
+      "sourceBlank": "空白骨架",
+      "sourceBlankHelp": "不带步骤开始，在「编辑」中补充",
+      "namePlaceholder": "例：夜间搬运任务",
+      "descriptionPlaceholder": "用一句话说明此模板的用途",
+      "file": "JSON 文件",
+      "fileFoot": "将用导入的骨架创建模板",
+      "blankFoot": "将创建不含步骤的模板 — 步骤在「编辑」中添加",
+      "errors": {
+        "notJson": "该文件无法按 JSON 读取",
+        "notSkeleton": "不是骨架格式 — 需要 { mission_skeleton } 或步骤数组",
+        "invalidSkeleton": "骨架不符合规则 — kind 必须为 Primitive | PackRef，固定作业需要 action，作业指导书需要 pack_id，空位 {} 需要名称"
+      }
+    },
     "validation": {
       "required": "此项为必填项"
     },
@@ -1266,12 +1298,13 @@
       "placeholderDescription": "在左侧列表中选择作业模板，即可查看其任务骨架的步骤顺序。",
       "updatedAt": "更新日期",
       "skeletonTitle": "任务骨架",
-      "slots": "位点",
+      "slots": "由订单填充的位点",
+      "slotKindNode": "节点",
       "noSteps": "未登记步骤",
       "kindPrimitive": "标准动作",
       "kindPackRef": "引用作业指导书",
       "unknownPack": "未找到引用 ({{id}}…)",
-      "deferred": "带分支的可视化 DAG 以及参数槽与任务预览将在模型细化（TASK-146）阶段提供 — 当前骨架仅表示顺序步骤。"
+      "deferred": "带分支的可视化 DAG 以及参数槽与已填充骨架预览将在模型细化（TASK-146）阶段提供 — 当前骨架仅表示顺序步骤。"
     }
   },
   "layoutEditor": {

@@ -16,8 +16,23 @@
     },
     "create": {
       "title": "Add work instruction",
-      "name": "Name",
-      "nameHelper": "Once the draft is created you can edit its steps"
+      "name": "Name"
+    },
+    "add": {
+      "source": "Source",
+      "sourceFile": "Import pack file",
+      "sourceFileHelp": "Round-trips the pack JSON the server serves",
+      "sourceBlank": "Blank draft",
+      "sourceBlankHelp": "Start without steps and fill them in the detail",
+      "namePlaceholder": "e.g. Picking standard procedure B",
+      "file": "Pack file",
+      "stepCount": "{{count}} step(s)",
+      "fileFoot": "A draft is created from the imported steps",
+      "blankFoot": "A draft without steps is created",
+      "errors": {
+        "notJson": "The file is not readable as JSON",
+        "notPack": "Not a pack — expected { pack, steps }, { name, steps } or an array of steps"
+      }
     },
     "validation": {
       "required": "This field is required"
@@ -1235,6 +1250,23 @@
       "name": "Name",
       "description": "Description"
     },
+    "add": {
+      "source": "Source",
+      "sourceFile": "Import JSON",
+      "sourceFileHelp": "Reads a job template JSON or a skeleton array",
+      "sourceBlank": "Blank skeleton",
+      "sourceBlankHelp": "Start without steps and fill them under Edit",
+      "namePlaceholder": "e.g. Night transfer mission",
+      "descriptionPlaceholder": "One line on what this template does",
+      "file": "JSON file",
+      "fileFoot": "A template is created from the imported skeleton",
+      "blankFoot": "A template without steps is created — add steps under Edit",
+      "errors": {
+        "notJson": "The file is not readable as JSON",
+        "notSkeleton": "Not a skeleton — expected { mission_skeleton } or an array of steps",
+        "invalidSkeleton": "The skeleton breaks the rules — kind must be Primitive | PackRef, primitives need an action, pack refs need a pack_id, and an empty {} slot needs a name"
+      }
+    },
     "validation": {
       "required": "This field is required"
     },
@@ -1266,12 +1298,13 @@
       "placeholderDescription": "Pick a job template on the left to review the step order of its mission skeleton.",
       "updatedAt": "Updated",
       "skeletonTitle": "Mission skeleton",
-      "slots": "Slots",
+      "slots": "Slots the order fills",
+      "slotKindNode": "node",
       "noSteps": "No steps registered",
       "kindPrimitive": "Primitive",
       "kindPackRef": "Work instruction ref",
       "unknownPack": "Reference not found ({{id}}…)",
-      "deferred": "A visual DAG with branches and the parameter slots / mission preview arrive with the model refinement (TASK-146) — today's skeleton only expresses a sequential step list."
+      "deferred": "A visual DAG with branches and the parameter slots / filled-skeleton preview arrive with the model refinement (TASK-146) — today's skeleton only expresses a sequential step list."
     }
   },
   "layoutEditor": {

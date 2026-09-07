@@ -1,18 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
-import {
-  Alert,
-  Box,
-  Button,
-  Chip,
-  LinearProgress,
-  Radio,
-  Stack,
-  TextField,
-  Typography,
-} from '@mui/material';
+import { Box, Chip, LinearProgress, Stack, TextField } from '@mui/material';
 import { useTranslation } from 'react-i18next';
 import FormDialogFrame from '../../components/CrudForm/FormDialogFrame';
-import { InsertDriveFileOutlined as FileIcon, UploadFile as UploadIcon } from '../../components/icons';
+import FilePickField from '../../components/master/FilePickField';
+import SourceChoice from '../../components/master/SourceChoice';
 import { apiClient } from '../../api/client';
 import { type components } from '../../api/types';
 import { useAppDispatch } from '../../app/hooks';
@@ -77,7 +68,6 @@ export default function BackgroundAddDialog({
   const [fileError, setFileError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [submitted, setSubmitted] = useState(false);
-  const fileInput = useRef<HTMLInputElement>(null);
   const alive = useRef(true);
   useEffect(() => {
     alive.current = true;
@@ -86,8 +76,7 @@ export default function BackgroundAddDialog({
     };
   }, []);
 
-  const pickFile = async (picked: File | null) => {
-    if (!picked) return;
+  const pickFile = async (picked: File) => {
     if (picked.size > MAX_FILE_BYTES) {
       setFileError(t('backgrounds.import.errors.tooLarge'));
       return;
@@ -178,46 +167,24 @@ export default function BackgroundAddDialog({
       submitDisabled={!canSubmit}
       footerCaption={source === 'file' ? t('backgrounds.add.fileFoot') : t('backgrounds.add.blankFoot')}
     >
-      {/* 원본 — 파일 | 빈 배경. 라디오 카드 둘, 고른 쪽만 아래 칸이 바뀐다. */}
-      <Box>
-        <Typography variant="caption" sx={{ fontWeight: 600, color: 'text.secondary' }}>
-          {t('backgrounds.add.source')}
-        </Typography>
-        <Stack direction="row" spacing={1.5} sx={{ mt: 0.5 }}>
-          {(['file', 'blank'] as const).map((option) => {
-            const active = source === option;
-            const label = t(option === 'file' ? 'backgrounds.add.sourceFile' : 'backgrounds.add.sourceBlank');
-            return (
-              <Box
-                key={option}
-                onClick={() => setSource(option)}
-                sx={{
-                  flex: 1,
-                  display: 'flex',
-                  alignItems: 'center',
-                  gap: 1,
-                  p: 1.25,
-                  borderRadius: 1.5,
-                  border: 1.5,
-                  borderColor: active ? 'primary.main' : 'divider',
-                  bgcolor: active ? 'action.selected' : 'background.paper',
-                  cursor: 'pointer',
-                }}
-              >
-                <Radio size="small" checked={active} sx={{ p: 0 }} inputProps={{ 'aria-label': label }} />
-                <Box>
-                  <Typography variant="body2" fontWeight={600}>
-                    {label}
-                  </Typography>
-                  <Typography variant="caption" color="text.secondary">
-                    {t(option === 'file' ? 'backgrounds.add.sourceFileHelp' : 'backgrounds.add.sourceBlankHelp')}
-                  </Typography>
-                </Box>
-              </Box>
-            );
-          })}
-        </Stack>
-      </Box>
+      {/* 원본 — 파일 | 빈 배경. 고른 쪽만 아래 칸이 바뀐다. */}
+      <SourceChoice
+        label={t('backgrounds.add.source')}
+        value={source}
+        onChange={setSource}
+        options={[
+          {
+            key: 'file',
+            label: t('backgrounds.add.sourceFile'),
+            help: t('backgrounds.add.sourceFileHelp'),
+          },
+          {
+            key: 'blank',
+            label: t('backgrounds.add.sourceBlank'),
+            help: t('backgrounds.add.sourceBlankHelp'),
+          },
+        ]}
+      />
 
       <TextField
         label={t('backgrounds.form.name')}
@@ -244,49 +211,29 @@ export default function BackgroundAddDialog({
 
       {source === 'file' ? (
         <Stack spacing={1}>
-          <Typography variant="caption" sx={{ fontWeight: 600, color: 'text.secondary' }}>
-            {t('backgrounds.add.file')} *
-          </Typography>
-          <input
-            ref={fileInput}
-            type="file"
+          <FilePickField
+            label={t('backgrounds.add.file')}
+            required
             accept=".dxf,.png"
-            hidden
-            data-testid="background-file-input"
-            onChange={(e) => {
-              void pickFile(e.target.files?.[0] ?? null);
-              e.target.value = '';
-            }}
-          />
-          {analysis && file ? (
-            <Stack direction="row" spacing={1.5} alignItems="center" sx={{ p: 1.25, border: 1, borderColor: 'divider', borderRadius: 1 }}>
-              <FileIcon color="primary" />
-              <Box sx={{ flex: 1, minWidth: 0 }}>
-                <Typography variant="body2" fontWeight={600} sx={{ wordBreak: 'break-all' }}>
-                  {analysis.source_filename}
-                </Typography>
-                <Stack direction="row" spacing={0.75} sx={{ mt: 0.5 }} flexWrap="wrap" useFlexGap>
+            file={analysis ? file : null}
+            fileName={analysis?.source_filename}
+            testId="background-file-input"
+            error={fileError}
+            onPick={(picked) => void pickFile(picked)}
+            summary={
+              analysis && (
+                <>
                   <Chip size="small" label={analysis.source_format} />
                   <Chip size="small" label={formatFileSize(analysis.source_size_bytes)} />
-                  <Chip size="small" label={t('backgrounds.import.upload.layerCount', { count: analysis.layers.length })} />
-                </Stack>
-              </Box>
-              <Button size="small" onClick={() => fileInput.current?.click()}>
-                {t('backgrounds.import.upload.replace')}
-              </Button>
-            </Stack>
-          ) : (
-            <Button
-              variant="outlined"
-              startIcon={<UploadIcon />}
-              onClick={() => fileInput.current?.click()}
-              sx={{ alignSelf: 'flex-start' }}
-            >
-              {t('backgrounds.add.pickFile')}
-            </Button>
-          )}
+                  <Chip
+                    size="small"
+                    label={t('backgrounds.import.upload.layerCount', { count: analysis.layers.length })}
+                  />
+                </>
+              )
+            }
+          />
           {staging && <LinearProgress />}
-          {fileError && <Alert severity="error">{fileError}</Alert>}
           {/* 크기 = 분석값 · 잠김 — 파일이 정한다. 사람이 고치는 것은 위저드의 좌표계 단계다. */}
           <Stack direction="row" alignItems="center" spacing={1}>
             <TextField

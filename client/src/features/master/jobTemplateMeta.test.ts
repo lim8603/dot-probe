@@ -2,8 +2,10 @@ import { describe, expect, it } from 'vitest';
 
 import {
   type SkeletonStep,
+  TemplateFileError,
   isStepValid,
   parseSkeleton,
+  parseTemplateFile,
   serializeSkeleton,
   targetHasEmptyPlaceholder,
 } from './jobTemplateMeta';
@@ -64,5 +66,50 @@ describe('empty-slot validation (mirrors the server 422)', () => {
   it('makes a step invalid when its target has an empty slot', () => {
     expect(isStepValid(step({ target: '{station}' }))).toBe(true);
     expect(isStepValid(step({ target: '{}' }))).toBe(false);
+  });
+});
+
+describe('parseTemplateFile — 골격 파일(JSON) 왕복', () => {
+  const problem = (text: string) => {
+    try {
+      parseTemplateFile(text);
+    } catch (e) {
+      return e instanceof TemplateFileError ? e.problem : 'other';
+    }
+    return 'none';
+  };
+
+  it('서버가 주는 JobTemplate 꼴을 되돌린다 (이름 · 설명 · 골격)', () => {
+    const parsed = parseTemplateFile(
+      JSON.stringify({
+        id: 'x',
+        name: '야간 반송',
+        description: '한 줄',
+        mission_skeleton: [
+          { kind: 'Primitive', action: 'navigate', target: '{station}' },
+          { kind: 'PackRef', pack_id: '11111111-2222-3333-4444-555555555555' },
+        ],
+        placeholders: ['station'],
+      }),
+    );
+    expect(parsed.name).toBe('야간 반송');
+    expect(parsed.description).toBe('한 줄');
+    expect(parsed.skeleton).toHaveLength(2);
+  });
+
+  it('골격 배열만 있어도 받고, 빈 배열도 유효하다', () => {
+    expect(parseTemplateFile('[{"kind":"Primitive","action":"pick"}]').skeleton).toHaveLength(1);
+    expect(parseTemplateFile('[]')).toEqual({ name: null, description: null, skeleton: [] });
+  });
+
+  it('JSON 아님 · 골격 아님 · 규칙 위반을 가른다', () => {
+    expect(problem('nope')).toBe('notJson');
+    expect(problem('{"name":"A"}')).toBe('notSkeleton');
+    expect(problem('"s"')).toBe('notSkeleton');
+    expect(problem('[{"kind":"Weird"}]')).toBe('invalidSkeleton');
+    expect(problem('[{"kind":"Primitive","action":""}]')).toBe('invalidSkeleton');
+    expect(problem('[{"kind":"PackRef","pack_id":"not-uuid"}]')).toBe('invalidSkeleton');
+    expect(problem('[{"kind":"Primitive","action":"go","target":"{}"}]')).toBe('invalidSkeleton');
+    expect(problem('[1]')).toBe('invalidSkeleton');
   });
 });

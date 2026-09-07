@@ -1,0 +1,49 @@
+import { describe, expect, it } from 'vitest';
+
+import { PackFileError, parsePackFile } from './workInstructionMeta';
+
+describe('parsePackFile — 팩 파일(JSON) 왕복', () => {
+  it('서버가 주는 PackDetail 꼴을 그대로 되돌린다 (이름 + 스텝)', () => {
+    const detail = {
+      pack: { id: 'x', name: '피킹 표준 절차 B', approval_state: 'Approved' },
+      steps: [
+        { id: 's1', step_type: 'move', parameters: { body: '랙 앞에 정차한다' }, sequence: 1 },
+        { id: 's2', step_type: '', parameters: { body: 'QR 을 읽는다' }, sequence: 2 },
+      ],
+    };
+    const parsed = parsePackFile(JSON.stringify(detail));
+    expect(parsed.name).toBe('피킹 표준 절차 B');
+    expect(parsed.steps).toEqual([
+      { step_type: 'move', parameters: { body: '랙 앞에 정차한다' } },
+      { step_type: '', parameters: { body: 'QR 을 읽는다' } },
+    ]);
+  });
+
+  it('UpsertPack 꼴과 스텝 배열도 받는다', () => {
+    expect(parsePackFile('{"name":"A","steps":[{"step_type":"verify","body":"확인"}]}')).toEqual({
+      name: 'A',
+      steps: [{ step_type: 'verify', parameters: { body: '확인' } }],
+    });
+    expect(parsePackFile('[{"parameters":{"body":"b"}}]')).toEqual({
+      name: null,
+      steps: [{ step_type: '', parameters: { body: 'b' } }],
+    });
+    expect(parsePackFile('{"steps":[]}')).toEqual({ name: null, steps: [] });
+  });
+
+  it('JSON 이 아니면 notJson, 팩 꼴이 아니면 notPack', () => {
+    const problem = (text: string) => {
+      try {
+        parsePackFile(text);
+      } catch (e) {
+        return e instanceof PackFileError ? e.problem : 'other';
+      }
+      return 'none';
+    };
+    expect(problem('{not json')).toBe('notJson');
+    expect(problem('"a string"')).toBe('notPack');
+    expect(problem('{"name":"A"}')).toBe('notPack');
+    expect(problem('{"steps":"nope"}')).toBe('notPack');
+    expect(problem('{"steps":[1]}')).toBe('notPack');
+  });
+});

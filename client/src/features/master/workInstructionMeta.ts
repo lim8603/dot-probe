@@ -80,3 +80,56 @@ export function categoryChipColor(category: string): ChipProps['color'] {
       return 'default';
   }
 }
+
+/** 팩 파일이 팩이 아닐 때 — 다이얼로그가 로케일 키로 바꿔 보인다. */
+export type PackFileProblem = 'notJson' | 'notPack';
+export class PackFileError extends Error {
+  readonly problem: PackFileProblem;
+  constructor(problem: PackFileProblem) {
+    super(problem);
+    this.problem = problem;
+  }
+}
+
+export interface ParsedPackFile {
+  /** 파일이 이름을 들고 있으면 — 다이얼로그의 빈 이름 칸을 채운다. */
+  name: string | null;
+  steps: StepInput[];
+}
+
+/**
+ * 팩 파일(JSON) → 생성 입력. 서버가 주는 꼴을 그대로 되돌려 받는다(왕복) —
+ * `PackDetail` `{ pack: { name }, steps }` · `UpsertPack` `{ name, steps }` · 스텝 배열.
+ * 스텝은 객체여야 하고, `parameters` 가 없으면 `{ body }` 컨벤션으로 감싼다.
+ */
+export function parsePackFile(text: string): ParsedPackFile {
+  let json: unknown;
+  try {
+    json = JSON.parse(text);
+  } catch {
+    throw new PackFileError('notJson');
+  }
+  const record = (v: unknown): Record<string, unknown> | null =>
+    v && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, unknown>) : null;
+  let name: string | null = null;
+  let rawSteps: unknown;
+  if (Array.isArray(json)) {
+    rawSteps = json;
+  } else {
+    const root = record(json);
+    if (!root) throw new PackFileError('notPack');
+    const pack = record(root.pack);
+    const nameValue = pack?.name ?? root.name;
+    name = typeof nameValue === 'string' && nameValue.trim() ? nameValue.trim() : null;
+    rawSteps = root.steps;
+  }
+  if (!Array.isArray(rawSteps)) throw new PackFileError('notPack');
+  const steps = rawSteps.map((raw): StepInput => {
+    const step = record(raw);
+    if (!step) throw new PackFileError('notPack');
+    const parameters =
+      record(step.parameters) ?? (typeof step.body === 'string' ? { body: step.body } : {});
+    return { step_type: typeof step.step_type === 'string' ? step.step_type : '', parameters };
+  });
+  return { name, steps };
+}

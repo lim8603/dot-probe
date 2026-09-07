@@ -98,3 +98,56 @@ export function isStepValid(step: SkeletonStep): boolean {
 export function isSkeletonValid(steps: SkeletonStep[]): boolean {
   return steps.every(isStepValid);
 }
+
+/** 골격 파일이 골격이 아닐 때 — 다이얼로그가 로케일 키로 바꿔 보인다. */
+export type TemplateFileProblem = 'notJson' | 'notSkeleton' | 'invalidSkeleton';
+export class TemplateFileError extends Error {
+  readonly problem: TemplateFileProblem;
+  constructor(problem: TemplateFileProblem) {
+    super(problem);
+    this.problem = problem;
+  }
+}
+
+export interface ParsedTemplateFile {
+  name: string | null;
+  description: string | null;
+  /** 서버에 그대로 싣는 `mission_skeleton`. */
+  skeleton: unknown[];
+}
+
+/**
+ * 골격 파일(JSON) → 생성 입력. 서버가 주는 `JobTemplate` `{ name, description,
+ * mission_skeleton }` 을 되돌려 받거나(왕복) 골격 배열만 받는다. 스텝은 객체이고
+ * `kind` 는 Primitive | PackRef 여야 하며(서버 `validate_skeleton` 과 같은 규칙),
+ * 편집기 규칙(`isSkeletonValid`)도 통과해야 한다 — 서버 422 를 파일 고를 때 잡는다.
+ */
+export function parseTemplateFile(text: string): ParsedTemplateFile {
+  let json: unknown;
+  try {
+    json = JSON.parse(text);
+  } catch {
+    throw new TemplateFileError('notJson');
+  }
+  let name: string | null = null;
+  let description: string | null = null;
+  let skeleton: unknown;
+  if (Array.isArray(json)) {
+    skeleton = json;
+  } else {
+    const root = asRecord(json);
+    if (!json || typeof json !== 'object') throw new TemplateFileError('notSkeleton');
+    name = typeof root.name === 'string' && root.name.trim() ? root.name.trim() : null;
+    description = typeof root.description === 'string' ? root.description : null;
+    skeleton = root.mission_skeleton;
+  }
+  if (!Array.isArray(skeleton)) throw new TemplateFileError('notSkeleton');
+  const shaped = skeleton.every((step) => {
+    const kind = asRecord(step).kind;
+    return typeof step === 'object' && step !== null && (kind === 'Primitive' || kind === 'PackRef');
+  });
+  if (!shaped || !isSkeletonValid(parseSkeleton(skeleton))) {
+    throw new TemplateFileError('invalidSkeleton');
+  }
+  return { name, description, skeleton };
+}

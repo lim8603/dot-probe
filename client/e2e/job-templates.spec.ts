@@ -2,18 +2,20 @@ import { apiToken, rowByName } from './helpers';
 import { expect, test } from './fixtures';
 
 /**
- * 작업양식(JobTemplate) Pattern A + 임무 골격 실서버 E2E (ADR-021, TASK-137 후속 잔여).
- * 전제/헬퍼 = ./helpers.ts.
+ * 작업양식(JobTemplate) Pattern A + 임무 골격 실서버 E2E (ADR-021, TASK-137 후속 잔여 ·
+ * TASK-176 「+ 추가」). 전제/헬퍼 = ./helpers.ts.
  *
- * 커버 흐름: 명칭 필수 검증 → Primitive 스텝 추가 후 action 비움 → 클라 골격
- * 검증 게이트(에러 배너, 다이얼로그 유지) → action·노드({자리}) 채움 → 생성 →
- * 행 등장 → API 로 mission_skeleton(target 포함) 결속 확인 → 상세에 파생 자리 칩 →
- * 삭제 → 행 소멸.
+ * 첫 스펙 = 「+ 추가」 **빈 골격**(명칭 필수) → 행 등장 → 「편집」에서 Primitive 스텝 추가
+ * 후 action 비움 → 클라 골격 검증 게이트(에러 배너, 다이얼로그 유지) → action·노드({자리})
+ * 채움 → 저장 → API 로 mission_skeleton(target 포함) 결속 확인 → 상세에 파생 자리 칩
+ * (종류 = 노드) → 삭제 → 행 소멸.
+ * 둘째 스펙 = 「+ 추가」 **JSON 임포트** — 골격 배열 파일 → 자리 칩이 바로 선다.
+ * 셋째 스펙 = PackRef 스텝 셀렉트가 승인된 작업지시서를 노출한다(편집 다이얼로그).
  *
  * 성공 판정은 다이얼로그 닫힘 + 행 등장/소멸로 한다(토스트 겹침 회피).
  */
 
-test('작업양식 CRUD — 골격 검증 게이트 + Primitive 스텝 생성 + 결속', async ({
+test('작업양식 — 빈 골격 추가 → 편집에서 골격 검증 게이트 + Primitive 스텝 + 결속', async ({
   page,
   request,
   cleanup,
@@ -26,21 +28,28 @@ test('작업양식 CRUD — 골격 검증 게이트 + Primitive 스텝 생성 + 
   await expect(page.getByRole('heading', { name: '작업양식', exact: true })).toBeVisible();
   const dialog = page.getByRole('dialog');
 
-  // ── 명칭 필수 검증 ────────────────────────────────────────────────────────
+  // ── 「+ 추가」 = 원본 JSON | 빈 골격. 명칭이 비면 제출이 잠긴다 ──────────────
   await page.getByRole('button', { name: '추가' }).click();
   await expect(dialog.getByText('작업양식 추가')).toBeVisible();
-  await dialog.getByRole('button', { name: '저장' }).click();
-  await expect(dialog.getByText('필수 항목입니다')).toBeVisible();
-
-  // ── 스텝 추가 (Primitive, action 비움) → 골격 검증 게이트 ──────────────────
+  await dialog.getByRole('radio', { name: '빈 골격' }).click();
+  await expect(dialog.getByRole('button', { name: '추가' })).toBeDisabled();
   await dialog.getByLabel('명칭').fill(name);
+  await dialog.getByRole('button', { name: '추가' }).click();
+  await expect(dialog).toBeHidden();
+
+  // 방금 만든 양식이 열린다 — 스텝 없음.
+  await expect(page.getByText('등록된 스텝이 없습니다')).toBeVisible();
+
+  // ── 「편집」 → 스텝 추가 (Primitive, action 비움) → 골격 검증 게이트 ─────────
+  await rowByName(page, name).getByRole('button', { name: '편집' }).click();
+  await expect(dialog.getByText('작업양식 편집')).toBeVisible();
   await dialog.getByRole('button', { name: '스텝 추가' }).click();
   await dialog.getByRole('button', { name: '저장' }).click();
   // action 이 비어 유효하지 않다 — 에러 배너가 뜨고 다이얼로그는 유지된다.
   await expect(dialog.getByText('고정작업은 동작이', { exact: false })).toBeVisible();
   await expect(dialog).toBeVisible();
 
-  // ── action + 노드({자리}) 채움 → 생성 ─────────────────────────────────────
+  // ── action + 노드({자리}) 채움 → 저장 ─────────────────────────────────────
   await dialog.getByLabel('동작(action)').fill('navigate');
   // 노드에 자리를 저작한다 — 서버가 이 target 에서 자리(station)를 파생한다.
   await dialog.getByLabel('노드').fill('{station}');
@@ -72,9 +81,11 @@ test('작업양식 CRUD — 골격 검증 게이트 + Primitive 스텝 생성 + 
   // 서버가 target 에서 자리를 파생해 노출한다.
   expect(body.items[0].placeholders).toEqual(['station']);
 
-  // ── 상세: 파생 자리(station)가 칩으로 선다 ────────────────────────────────
-  await rowByName(page, name).click();
-  await expect(page.locator('[data-template-slot="station"]')).toBeVisible();
+  // ── 상세: 파생 자리(station)가 「오더가 채우는 자리」 칩(종류 = 노드)으로 선다 ──
+  await expect(page.getByText('오더가 채우는 자리')).toBeVisible();
+  const slot = page.locator('[data-template-slot="station"]');
+  await expect(slot).toBeVisible();
+  await expect(slot).toContainText('노드');
 
   // ── 정리: 삭제 ────────────────────────────────────────────────────────────
   await rowByName(page, name).getByRole('button', { name: '삭제' }).click();
@@ -82,11 +93,74 @@ test('작업양식 CRUD — 골격 검증 게이트 + Primitive 스텝 생성 + 
   await expect(rowByName(page, name)).toHaveCount(0);
 });
 
+test('작업양식 — JSON 임포트: 골격 배열 파일 → 스텝 · 자리 칩이 바로 선다', async ({
+  page,
+  request,
+  cleanup,
+}) => {
+  const name = 'e2e-jt-import';
+  cleanup.track('job-templates', name);
+  await cleanup.reclaim();
+  const dialog = page.getByRole('dialog');
+
+  await page.goto('/master/job-templates');
+  await page.getByRole('button', { name: '추가' }).click();
+  await expect(dialog.getByText('작업양식 추가')).toBeVisible();
+
+  // 규칙을 어긴 골격은 파일을 고를 때 잡힌다(서버 422 전에).
+  await dialog.getByTestId('job-template-file-input').setInputFiles({
+    name: 'bad.json',
+    mimeType: 'application/json',
+    buffer: Buffer.from('[{"kind":"Primitive","action":"go","target":"{}"}]'),
+  });
+  await expect(dialog.getByText('골격이 규칙에 맞지 않습니다', { exact: false })).toBeVisible();
+
+  // 서버가 주는 JobTemplate 꼴 — 이름 · 설명이 빈 칸을 채우고 골격이 실린다.
+  await dialog.getByTestId('job-template-file-input').setInputFiles({
+    name: `${name}.json`,
+    mimeType: 'application/json',
+    buffer: Buffer.from(
+      JSON.stringify({
+        name,
+        description: '야간 반송',
+        mission_skeleton: [
+          { kind: 'Primitive', action: 'navigate', target: '{from}' },
+          { kind: 'Primitive', action: 'pick', target: '{from}' },
+          { kind: 'Primitive', action: 'drop', target: '{to}' },
+        ],
+      }),
+    ),
+  });
+  await expect(dialog.getByText('총 3개 스텝')).toBeVisible();
+  await expect(dialog.getByLabel('명칭')).toHaveValue(name);
+  await expect(dialog.getByLabel('설명')).toHaveValue('야간 반송');
+  await dialog.getByRole('button', { name: '추가' }).click();
+  await expect(dialog).toBeHidden();
+
+  // 상세가 열리고 자리 둘(from · to)이 칩으로 선다.
+  await expect(page.locator('[data-template-slot="from"]')).toBeVisible();
+  await expect(page.locator('[data-template-slot="to"]')).toBeVisible();
+
+  const token = await apiToken(request);
+  const auth = { headers: { Authorization: `Bearer ${token}` } };
+  const res = await request.get(
+    `/api/v1/job-templates?filter[name]=${encodeURIComponent(name)}`,
+    auth,
+  );
+  const body = (await res.json()) as {
+    items: Array<{ description: string | null; placeholders: string[]; mission_skeleton: unknown[] }>;
+  };
+  expect(body.items.length).toBe(1);
+  expect(body.items[0].description).toBe('야간 반송');
+  expect(body.items[0].mission_skeleton).toHaveLength(3);
+  expect(body.items[0].placeholders).toEqual(['from', 'to']);
+});
+
 /**
  * 회귀(#097): PackRef(지시작업) 스텝의 셀렉트가 승인된 작업지시서를 실제로 노출한다.
  * `useApprovedPacks` 가 잘못된 엔드포인트(`/work-instruction-packs`)를 부르면 404 를
  * 삼켜 옵션이 영영 비고 "noPacks" 만 뜨는 결함을 가드한다. Approved 팩을 API 로 시딩한
- * 뒤 셀렉트에 그 이름이 옵션으로 나타나는지 확인한다.
+ * 뒤 편집 다이얼로그의 셀렉트에 그 이름이 옵션으로 나타나는지 확인한다.
  */
 test('작업양식 PackRef 스텝 — 승인된 작업지시서가 셀렉트 옵션으로 노출된다', async ({
   page,
@@ -94,8 +168,10 @@ test('작업양식 PackRef 스텝 — 승인된 작업지시서가 셀렉트 옵
   cleanup,
 }) => {
   const packName = 'e2e-jt-pack';
+  const templateName = 'e2e-jt-packref';
   // 승인된 팩은 불변 기록이라 공개 경로로 지울 수 없다(#113 실측 잔재).
   cleanup.track('work-instructions', packName);
+  cleanup.track('job-templates', templateName);
   // 고정 이름이므로 이전 실행이 죽으며 남긴 행을 먼저 치운다 (#115, 이월 A9).
   await cleanup.reclaim();
   const token = await apiToken(request);
@@ -112,11 +188,22 @@ test('작업양식 PackRef 스텝 — 승인된 작업지시서가 셀렉트 옵
   expect(
     (await request.post(`/api/v1/work-instructions/${packId}/approve`, auth)).ok(),
   ).toBeTruthy();
+  // 스텝을 편집할 양식 하나 — 스텝 편집은 「편집」 다이얼로그의 몫이다(추가는 골격을 받지 않는다).
+  expect(
+    (
+      await request.post('/api/v1/job-templates', {
+        ...auth,
+        data: { name: templateName, mission_skeleton: [] },
+      })
+    ).ok(),
+  ).toBeTruthy();
 
-  // 작업양식 추가 다이얼로그에서 PackRef 스텝의 셀렉트를 연다.
+  // 편집 다이얼로그에서 PackRef 스텝의 셀렉트를 연다.
   await page.goto('/master/job-templates');
+  await page.getByPlaceholder('이름으로 검색…').fill(templateName);
+  await rowByName(page, templateName).getByRole('button', { name: '편집' }).click();
   const dialog = page.getByRole('dialog');
-  await page.getByRole('button', { name: '추가' }).click();
+  await expect(dialog.getByText('작업양식 편집')).toBeVisible();
   await dialog.getByRole('button', { name: '스텝 추가' }).click();
 
   // 종류 = 작업지시서(PackRef)로 전환.
@@ -130,7 +217,7 @@ test('작업양식 PackRef 스텝 — 승인된 작업지시서가 셀렉트 옵
   await dialog.getByRole('combobox', { name: '작업지시서', exact: true }).click();
   await expect(page.getByRole('option', { name: packName })).toBeVisible();
 
-  // 정리: 다이얼로그 취소. (Approved 팩은 삭제 불가 — 테스트 DB 잔존 허용.)
+  // 정리: 다이얼로그 취소. (Approved 팩은 삭제 불가 — cleanup 픽스처가 치운다.)
   await page.keyboard.press('Escape');
   await dialog.getByRole('button', { name: '취소' }).click();
 });

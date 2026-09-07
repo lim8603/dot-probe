@@ -75,6 +75,10 @@
     "copy": "Copy",
     "copied": "Copied"
   },
+    "file": {
+      "pick": "Choose file",
+      "replace": "Replace"
+    },
   "crud": {
     "created": "Created.",
     "updated": "Saved.",

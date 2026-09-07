@@ -11,6 +11,7 @@ import MasterDetailLayout from '../../components/CrudTable/MasterDetailLayout';
 import MasterDetailShell from '../../components/CrudTable/MasterDetailShell';
 import CrudEditFormDialog from '../../components/CrudForm/CrudEditFormDialog';
 import CrudConfirmDeleteDialog from '../../components/CrudForm/CrudConfirmDeleteDialog';
+import JobTemplateAddDialog from './JobTemplateAddDialog';
 import MissionSkeletonEditor, { type PackOption } from './MissionSkeletonEditor';
 import {
   type SkeletonStep,
@@ -168,7 +169,8 @@ export default function JobTemplatesView() {
   const crud = useCrudResource<JobTemplate, UpsertJobTemplate>('job-templates');
   const grid = useCrudGridModels(crud);
   const approvedPacks = useApprovedPacks();
-  const { selected, selectedId, toggle } = useMasterDetailSelection(crud.items);
+  const { selected, selectedId, toggle, select } = useMasterDetailSelection(crud.items);
+  const [addOpen, setAddOpen] = useState(false);
 
   const packNameById = useMemo(
     () => new Map(approvedPacks.map((p) => [p.id, p.name])),
@@ -312,7 +314,7 @@ export default function JobTemplatesView() {
                 />
               </>
             }
-            onAdd={canWrite ? edit.openCreate : undefined}
+            onAdd={canWrite ? () => setAddOpen(true) : undefined}
             onEdit={canWrite ? (id) => void edit.openEdit(id) : undefined}
             onDelete={canWrite ? (id) => void edit.openDelete(id) : undefined}
           />
@@ -352,14 +354,27 @@ export default function JobTemplatesView() {
                 packNameById={packNameById}
               />
               {selected.placeholders && selected.placeholders.length > 0 && (
-                // 서버가 스텝 target 에서 파생한 자리 — 관제 작업 주문이 채울 칸(작업 탭).
+                // 서버가 스텝 target 에서 파생한 자리 — 오더가 채우는 칸(작업 탭). 칩의
+                // 종류는 전부 「노드」다: 파생 원천이 스텝의 노드 target 뿐이다(ADR-060).
                 <Box sx={{ mt: 2 }}>
                   <Typography variant="subtitle2" sx={{ mb: 0.75 }}>
                     {t('jobTemplates.detail.slots')}
                   </Typography>
                   <Stack direction="row" sx={{ flexWrap: 'wrap', gap: 0.75 }}>
                     {selected.placeholders.map((name) => (
-                      <Chip key={name} size="small" label={name} data-template-slot={name} />
+                      <Chip
+                        key={name}
+                        size="small"
+                        data-template-slot={name}
+                        label={
+                          <>
+                            {name}
+                            <Box component="span" sx={{ ml: 0.5, opacity: 0.65 }}>
+                              · {t('jobTemplates.detail.slotKindNode')}
+                            </Box>
+                          </>
+                        }
+                      />
                     ))}
                   </Stack>
                 </Box>
@@ -428,6 +443,18 @@ export default function JobTemplatesView() {
         </Box>
       </CrudEditFormDialog>
 
+      {addOpen && (
+        <JobTemplateAddDialog
+          open
+          onClose={() => setAddOpen(false)}
+          onCreated={(created) => {
+            setAddOpen(false);
+            // 방금 만든 양식이 첫 페이지에 오도록 최신순으로 스냅한 뒤 연다.
+            crud.setSort('updated_at:desc');
+            select(created.id);
+          }}
+        />
+      )}
       <CrudConfirmDeleteDialog edit={edit} />
     </Box>
   );

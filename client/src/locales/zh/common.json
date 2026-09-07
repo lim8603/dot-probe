@@ -75,6 +75,10 @@
     "copy": "复制",
     "copied": "已复制"
   },
+    "file": {
+      "pick": "选择文件",
+      "replace": "替换"
+    },
   "crud": {
     "created": "已创建。",
     "updated": "已保存。",
