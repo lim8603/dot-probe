@@ -38,6 +38,12 @@
     "expand": "展开菜单",
     "back": "后退",
     "forward": "前进",
+    "page": {
+      "solutions": "解决方案",
+      "compare": "解决方案比较",
+      "promote": "晋升门",
+      "deploy": "部署状态"
+    },
     "breadcrumb": "当前位置"
   },
   "connection": {

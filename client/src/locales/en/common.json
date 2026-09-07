@@ -38,6 +38,12 @@
     "expand": "Expand menu",
     "back": "Back",
     "forward": "Forward",
+    "page": {
+      "solutions": "Solutions",
+      "compare": "Solution comparison",
+      "promote": "Promotion gate",
+      "deploy": "Deployment status"
+    },
     "breadcrumb": "Breadcrumb"
   },
   "connection": {

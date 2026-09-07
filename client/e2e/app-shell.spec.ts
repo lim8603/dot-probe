@@ -42,6 +42,11 @@ test('브레드크럼은 섹션 / 화면을 따라간다', async ({ page }) => {
   await page.waitForURL('**/master/users');
   await expect(crumb).toContainText(ko.nav.section.master);
   await expect(crumb).toContainText(ko.nav.users);
+
+  // 솔루션 관리 = 목록 + 상세 한 화면 — 화면 이름이 섹션 낱말과 같아 칸 하나(「솔루션」)만 선다(#192 · 디자인 #189).
+  await page.getByRole('link', { name: ko.nav.solutions, exact: true }).click();
+  await page.waitForURL('**/solutions');
+  await expect(crumb).toHaveText(ko.nav.page.solutions);
 });
 
 test('SideNav 접기 — 라벨이 사라져도 이동은 툴팁으로 남는다', async ({ page }) => {
