@@ -63,7 +63,6 @@ async fn seed_solution(fx: &Fixture) -> Seed {
         Some(json!({
             "name": format!("overlay-sol-{}", Uuid::new_v4().simple()),
             "map_id": map_id,
-            "world_pack_hash": hash,
             "environment_profile": "SIMULATION",
         })),
         None,

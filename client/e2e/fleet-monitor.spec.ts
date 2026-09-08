@@ -468,17 +468,13 @@ async function seedLiveSolution(request: APIRequestContext, cleanup: Cleanup) {
     await new Promise((resolve) => setTimeout(resolve, 500));
   }
 
-  const pack = (await (
-    await request.post(`/api/v1/maps/${map.id}/world-packs`, { ...auth, data: { world_ir: {} } })
-  ).json()) as { world_pack_hash: string };
-
+  // 월드팩은 승격이 만든다(ADR-067) — 생성은 방금 발행된 버전을 핀할 뿐이다.
   const solution = (await (
     await request.post('/api/v1/solutions', {
       ...auth,
       data: {
         name,
         map_id: map.id,
-        world_pack_hash: pack.world_pack_hash,
         environment_profile: 'LIVE',
       },
     })

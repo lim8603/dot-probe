@@ -151,15 +151,10 @@ test('편집기 설비 카드 규약 참조 → 저장 → 서버 반영 → 솔
   const mapRes = await request.post('/api/v1/maps', { ...auth, data: { name: mapName } });
   expect(mapRes.ok(), `map seed (${mapRes.status()})`).toBeTruthy();
   const mapId = ((await mapRes.json()) as { id: string }).id;
-  const packRes = await request.post(`/api/v1/maps/${mapId}/world-packs`, {
-    ...auth,
-    data: { world_ir: { version: '1.0', layers: {} } },
-  });
-  expect(packRes.ok(), `pack seed (${packRes.status()})`).toBeTruthy();
-  const hash = ((await packRes.json()) as { world_pack_hash: string }).world_pack_hash;
+  // 월드팩은 승격 산출물(ADR-067) — 초안 시드는 배경만 있으면 된다.
   const solRes = await request.post('/api/v1/solutions', {
     ...auth,
-    data: { name: solutionName, map_id: mapId, world_pack_hash: hash, environment_profile: 'SIMULATION' },
+    data: { name: solutionName, map_id: mapId, environment_profile: 'SIMULATION' },
   });
   expect(solRes.ok(), `solution seed (${solRes.status()})`).toBeTruthy();
   const solutionId = ((await solRes.json()) as { id: string }).id;

@@ -16,6 +16,10 @@
 //! cargo test -p probe-solution-server --test test_support_gate --features test-support
 //! ```
 
+// Integration-test binary: `clippy.toml`'s allow-*-in-tests reaches `#[test]`
+// functions but not the fixture helpers they call (RSK-014 (3) / TASK-140).
+#![allow(clippy::expect_used, clippy::unwrap_used)]
+
 mod common;
 
 use axum::http::StatusCode;
@@ -71,12 +75,12 @@ mod enabled {
         (map_id, hash)
     }
 
-    async fn create_solution(fx: &Fixture, name: &str, map_id: Uuid, hash: &str) -> String {
+    async fn create_solution(fx: &Fixture, name: &str, map_id: Uuid) -> String {
         let (status, body) = send(
             &fx.app,
             "POST",
             "/api/v1/solutions",
-            Some(json!({ "name": name, "map_id": map_id, "world_pack_hash": hash })),
+            Some(json!({ "name": name, "map_id": map_id })),
         )
         .await;
         assert_eq!(status, StatusCode::CREATED, "solution create: {body}");
@@ -100,9 +104,9 @@ mod enabled {
         let Some(fx) = fixture().await else {
             return;
         };
-        let (map_id, hash) = seed_map_and_pack(&fx, "live").await;
+        let (map_id, _hash) = seed_map_and_pack(&fx, "live").await;
         let name = format!("test-support-sol-{}", Uuid::new_v4().simple());
-        let solution_id = create_solution(&fx, &name, map_id, &hash).await;
+        let solution_id = create_solution(&fx, &name, map_id).await;
         let solution_uuid = Uuid::parse_str(&solution_id).expect("uuid");
 
         // Straight to the column: promotion has its own gate suite, and this
@@ -301,9 +305,9 @@ mod enabled {
         let Some(fx) = fixture().await else {
             return;
         };
-        let (map_id, hash) = seed_map_and_pack(&fx, "pinned").await;
+        let (map_id, _hash) = seed_map_and_pack(&fx, "pinned").await;
         let name = format!("test-support-pin-sol-{}", Uuid::new_v4().simple());
-        let solution_id = create_solution(&fx, &name, map_id, &hash).await;
+        let solution_id = create_solution(&fx, &name, map_id).await;
 
         let reply = force_delete(&fx, "maps", &map_id.to_string()).await;
         assert_eq!(reply.status, StatusCode::CONFLICT);

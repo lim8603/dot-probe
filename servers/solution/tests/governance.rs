@@ -205,7 +205,7 @@ async fn solution_operate_tier_and_transition_etag() {
     .unwrap();
 
     // Manager cannot create a solution (definition write)...
-    let body = json!({ "name": "gov-sol", "map_id": map_id, "world_pack_hash": hash });
+    let body = json!({ "name": "gov-sol", "map_id": map_id });
     let denied = send_as(
         &fx.app,
         &manager,

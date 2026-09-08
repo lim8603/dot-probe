@@ -1,10 +1,21 @@
-//! World Pack generation pipeline integration test (TASK-018).
+//! World Pack rows (TASK-018 → ADR-067).
+//!
+//! Since ADR-067 a pack is a promotion output: the public API only *reads*
+//! packs (`GET /world-packs`, `GET /world-packs/{id}`, `GET /maps/{id}/world-packs`).
+//! The direct producer `POST /maps/{id}/world-packs` exists only behind the
+//! `test-support` feature, so this suite has two halves:
+//!
+//! - default build — the read routes over a seeded row, and the producer route
+//!   must **not** route at all;
+//! - `--features test-support` — the producer validates, hashes reproducibly,
+//!   and conflicts on identical content.
 //!
 //! Gated on `TEST_DATABASE_URL` (skips when unset, like `crud.rs`).
 //!
 //! ```bash
 //! export TEST_DATABASE_URL=postgresql://probe:probe@localhost:5432/probe_solution_test
 //! cargo test -p probe-solution-server --test world_packs
+//! cargo test -p probe-solution-server --test world_packs --features test-support
 //! ```
 // Integration-test binary: `clippy.toml`'s allow-*-in-tests reaches `#[test]`
 // functions but not the fixture helpers they call, and a panic in setup *is*
@@ -52,6 +63,22 @@ async fn seed_map(pool: &PgPool) -> Uuid {
         .unwrap()
 }
 
+/// A pack row seeded directly — what promotion would have written.
+async fn seed_pack(pool: &PgPool, map_id: Uuid) -> String {
+    let hash = format!("wp-{}", Uuid::new_v4().simple());
+    sqlx::query(
+        "INSERT INTO world_packs (map_id, world_pack_hash, manifest, world_ir)
+         VALUES ($1, $2, '{}', $3)",
+    )
+    .bind(map_id)
+    .bind(&hash)
+    .bind(sample_ir())
+    .execute(pool)
+    .await
+    .unwrap();
+    hash
+}
+
 async fn teardown(pool: &PgPool, map_id: Uuid) {
     sqlx::query("DELETE FROM world_packs WHERE map_id = $1")
         .bind(map_id)
@@ -66,105 +93,69 @@ async fn teardown(pool: &PgPool, map_id: Uuid) {
 }
 
 #[tokio::test]
-async fn generate_then_fetch_and_reproducible_hash() {
+async fn read_routes_serve_a_stored_pack() {
     let Some(fx) = fixture().await else {
         eprintln!("skipping: TEST_DATABASE_URL not set");
         return;
     };
     let map_id = seed_map(&fx.pool).await;
-    let base = format!("/api/v1/maps/{map_id}/world-packs");
+    let hash = seed_pack(&fx.pool, map_id).await;
 
-    // Generate -> 201 with a 64-char content hash.
-    let (status, pack) = send(
+    // Listed under the map (paged envelope, TASK-058A).
+    let (status, list) = send(
         &fx.app,
-        "POST",
-        &base,
-        Some(json!({ "world_ir": sample_ir() })),
+        "GET",
+        &format!("/api/v1/maps/{map_id}/world-packs"),
+        None,
     )
     .await;
-    assert_eq!(status, StatusCode::CREATED, "body = {pack}");
-    let hash = pack["world_pack_hash"].as_str().unwrap().to_owned();
-    assert_eq!(hash.len(), 64);
-    let id = pack["id"].as_str().unwrap().to_owned();
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(list["total"], 1, "{list}");
+    assert_eq!(list["items"][0]["world_pack_hash"], hash);
+    let id = list["items"][0]["id"].as_str().unwrap().to_owned();
 
     // Fetch by id.
     let (status, fetched) = send(&fx.app, "GET", &format!("/api/v1/world-packs/{id}"), None).await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(fetched["world_pack_hash"], hash);
-
-    // Listed under the map (paged envelope, TASK-058A).
-    let (status, list) = send(&fx.app, "GET", &base, None).await;
-    assert_eq!(status, StatusCode::OK);
-    assert_eq!(list["items"].as_array().unwrap().len(), 1);
-    assert_eq!(list["total"], 1);
-
-    // Same IR + same map -> same hash -> 409 (immutable, BR-SOL-07).
-    let (status, _) = send(
-        &fx.app,
-        "POST",
-        &base,
-        Some(json!({ "world_ir": sample_ir() })),
-    )
-    .await;
-    assert_eq!(status, StatusCode::CONFLICT);
+    assert_eq!(
+        fetched["world_ir"]["navigation"]["route_nodes"][0]["id"],
+        "N1"
+    );
 
     teardown(&fx.pool, map_id).await;
 }
 
+/// ADR-067 결정 5: the producer is not in a shipped build.
+#[cfg(not(feature = "test-support"))]
 #[tokio::test]
-async fn invalid_ir_is_rejected() {
+async fn producer_route_is_absent_without_test_support() {
     let Some(fx) = fixture().await else {
         eprintln!("skipping: TEST_DATABASE_URL not set");
         return;
     };
     let map_id = seed_map(&fx.pool).await;
-    let base = format!("/api/v1/maps/{map_id}/world-packs");
-
-    // Duplicate equipment id -> world-model validation failure -> 422.
-    let bad_ir = json!({
-        "geometry": { "structures": [], "obstacles": [], "walkable_areas": [] },
-        "semantic": {
-            "zones": [],
-            "equipments": [
-                { "id": "dup", "equipment_type": "charger", "pose": { "x": 0.0, "y": 0.0, "theta": 0.0 } },
-                { "id": "dup", "equipment_type": "door", "pose": { "x": 1.0, "y": 1.0, "theta": 0.0 } }
-            ],
-            "ports": []
-        },
-        "operational": { "state_variables": {}, "initial_state": {}, "reservations": [] },
-        "navigation": { "route_nodes": [], "route_links": [] }
-    });
-    let (status, _) = send(&fx.app, "POST", &base, Some(json!({ "world_ir": bad_ir }))).await;
-    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
-
-    // Nothing was persisted.
-    let (status, list) = send(&fx.app, "GET", &base, None).await;
-    assert_eq!(status, StatusCode::OK);
-    assert!(list["items"].as_array().unwrap().is_empty());
-
-    teardown(&fx.pool, map_id).await;
-}
-
-#[tokio::test]
-async fn unknown_map_is_404() {
-    let Some(fx) = fixture().await else {
-        eprintln!("skipping: TEST_DATABASE_URL not set");
-        return;
-    };
-    let missing = Uuid::new_v4();
     let (status, _) = send(
         &fx.app,
         "POST",
-        &format!("/api/v1/maps/{missing}/world-packs"),
+        &format!("/api/v1/maps/{map_id}/world-packs"),
         Some(json!({ "world_ir": sample_ir() })),
     )
     .await;
-    assert_eq!(status, StatusCode::NOT_FOUND);
+    // The path still routes GET (lineage reads), so a POST is a 405, not a 404.
+    assert_eq!(
+        status,
+        StatusCode::METHOD_NOT_ALLOWED,
+        "a pack is a promotion output — no public route may create one"
+    );
+    teardown(&fx.pool, map_id).await;
 }
 
 /// Migration 0022 (#102 A7): deleting a map cascades its world packs — unless
-/// a solution still pins one of them, in which case the `solutions` NO ACTION
-/// FK refuses the whole delete as a 409 state conflict (#102 Sage 이월 반영).
+/// a solution still holds one (its promotion artifact), in which case the
+/// `solutions` NO ACTION FK refuses the whole delete as a 409 state conflict
+/// (#102 Sage 이월 반영). The pin is written straight to the column here: how
+/// a solution earns its hash is the promotion suite's business.
 #[tokio::test]
 async fn map_delete_cascades_packs_unless_pinned() {
     let Some(fx) = fixture().await else {
@@ -179,32 +170,19 @@ async fn map_delete_cascades_packs_unless_pinned() {
     )
     .await;
     assert_eq!(status, StatusCode::CREATED, "map: {map}");
-    let map_id = map["id"].as_str().unwrap().to_owned();
+    let map_id = Uuid::parse_str(map["id"].as_str().unwrap()).unwrap();
+    let hash = seed_pack(&fx.pool, map_id).await;
 
-    let (status, pack) = send(
-        &fx.app,
-        "POST",
-        &format!("/api/v1/maps/{map_id}/world-packs"),
-        Some(json!({ "world_ir": sample_ir() })),
+    let sol_id: Uuid = sqlx::query_scalar(
+        "INSERT INTO solutions (name, map_id, world_pack_hash, robot_assignments)
+         VALUES ($1, $2, $3, '[]'::jsonb) RETURNING id",
     )
-    .await;
-    assert_eq!(status, StatusCode::CREATED, "pack: {pack}");
-    let hash = pack["world_pack_hash"].as_str().unwrap().to_owned();
-
-    // Pin the pack with a solution — the map delete must now be refused.
-    let (status, sol) = send(
-        &fx.app,
-        "POST",
-        "/api/v1/solutions",
-        Some(json!({
-            "name": format!("wp-cascade-sol-{}", Uuid::new_v4().simple()),
-            "map_id": map_id,
-            "world_pack_hash": hash,
-        })),
-    )
-    .await;
-    assert_eq!(status, StatusCode::CREATED, "solution: {sol}");
-    let sol_id = sol["id"].as_str().unwrap().to_owned();
+    .bind(format!("wp-cascade-sol-{}", Uuid::new_v4().simple()))
+    .bind(map_id)
+    .bind(&hash)
+    .fetch_one(&fx.pool)
+    .await
+    .unwrap();
 
     let (status, body) = send(&fx.app, "DELETE", &format!("/api/v1/maps/{map_id}"), None).await;
     assert_eq!(
@@ -247,4 +225,103 @@ async fn map_delete_cascades_packs_unless_pinned() {
             .await
             .unwrap();
     assert_eq!(remaining, 0, "map delete must cascade its packs (0022)");
+}
+
+#[cfg(feature = "test-support")]
+mod producer {
+    use super::{StatusCode, Uuid, fixture, json, sample_ir, seed_map, send, teardown};
+
+    #[tokio::test]
+    async fn generate_then_fetch_and_reproducible_hash() {
+        let Some(fx) = fixture().await else {
+            eprintln!("skipping: TEST_DATABASE_URL not set");
+            return;
+        };
+        let map_id = seed_map(&fx.pool).await;
+        let base = format!("/api/v1/maps/{map_id}/world-packs");
+
+        // Generate -> 201 with a 64-char content hash.
+        let (status, pack) = send(
+            &fx.app,
+            "POST",
+            &base,
+            Some(json!({ "world_ir": sample_ir() })),
+        )
+        .await;
+        assert_eq!(status, StatusCode::CREATED, "body = {pack}");
+        let hash = pack["world_pack_hash"].as_str().unwrap().to_owned();
+        assert_eq!(hash.len(), 64);
+        let id = pack["id"].as_str().unwrap().to_owned();
+
+        let (status, fetched) =
+            send(&fx.app, "GET", &format!("/api/v1/world-packs/{id}"), None).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(fetched["world_pack_hash"], hash);
+
+        // Same IR + same map -> same hash -> 409 (immutable, BR-SOL-07).
+        let (status, _) = send(
+            &fx.app,
+            "POST",
+            &base,
+            Some(json!({ "world_ir": sample_ir() })),
+        )
+        .await;
+        assert_eq!(status, StatusCode::CONFLICT);
+
+        teardown(&fx.pool, map_id).await;
+    }
+
+    #[tokio::test]
+    async fn invalid_ir_is_rejected() {
+        let Some(fx) = fixture().await else {
+            eprintln!("skipping: TEST_DATABASE_URL not set");
+            return;
+        };
+        let map_id = seed_map(&fx.pool).await;
+        let base = format!("/api/v1/maps/{map_id}/world-packs");
+
+        // Duplicate equipment id -> world-model validation failure -> 422.
+        let bad_ir = json!({
+            "geometry": { "structures": [], "obstacles": [], "walkable_areas": [] },
+            "semantic": {
+                "zones": [],
+                "equipments": [
+                    { "id": "dup", "equipment_type": "charger", "pose": { "x": 0.0, "y": 0.0, "theta": 0.0 } },
+                    { "id": "dup", "equipment_type": "door", "pose": { "x": 1.0, "y": 1.0, "theta": 0.0 } }
+                ],
+                "ports": []
+            },
+            "operational": { "state_variables": {}, "initial_state": {}, "reservations": [] },
+            "navigation": { "route_nodes": [], "route_links": [] }
+        });
+        let (status, _) = send(&fx.app, "POST", &base, Some(json!({ "world_ir": bad_ir }))).await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+
+        // Nothing was persisted.
+        let count: i64 = sqlx::query_scalar("SELECT count(*) FROM world_packs WHERE map_id = $1")
+            .bind(map_id)
+            .fetch_one(&fx.pool)
+            .await
+            .unwrap();
+        assert_eq!(count, 0);
+
+        teardown(&fx.pool, map_id).await;
+    }
+
+    #[tokio::test]
+    async fn unknown_map_is_404() {
+        let Some(fx) = fixture().await else {
+            eprintln!("skipping: TEST_DATABASE_URL not set");
+            return;
+        };
+        let missing = Uuid::new_v4();
+        let (status, _) = send(
+            &fx.app,
+            "POST",
+            &format!("/api/v1/maps/{missing}/world-packs"),
+            Some(json!({ "world_ir": sample_ir() })),
+        )
+        .await;
+        assert_eq!(status, StatusCode::NOT_FOUND);
+    }
 }

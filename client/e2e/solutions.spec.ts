@@ -1,4 +1,5 @@
 import { apiToken, rowByName } from './helpers';
+import { publishBackgroundVersion } from './background';
 import { expect, test } from './fixtures';
 
 /**
@@ -41,11 +42,8 @@ test('솔루션 생성→승격→클론→라이브 스위칭 + 이력', async 
   });
   expect(mapRes.ok(), `map seed (${mapRes.status()})`).toBeTruthy();
   const map = (await mapRes.json()) as { id: string };
-  const packRes = await request.post(`/api/v1/maps/${map.id}/world-packs`, {
-    ...auth,
-    data: { world_ir: {} },
-  });
-  expect(packRes.ok(), `world pack seed (${packRes.status()})`).toBeTruthy();
+  // 승격 게이트 (a) 는 핀된 배경 버전 위에서 월드 IR 을 조립한다(ADR-067) — 발행 버전 하나.
+  await publishBackgroundVersion(request, auth, map.id);
 
   await page.goto('/solutions');
   await expect(page.getByRole('heading', { name: '솔루션', exact: true })).toBeVisible();
@@ -61,10 +59,11 @@ test('솔루션 생성→승격→클론→라이브 스위칭 + 이력', async 
   // MUI Select 는 숨은 input 이 라벨을 받아 getByLabel 로는 안 잡힌다 — combobox role 로 연다.
   await dialog.getByRole('combobox', { name: '배경', exact: true }).click();
   await page.getByRole('option', { name: mapName }).click();
-  // 발행된 배경 버전이 없는 배경 — 버전 칸은 잠기고 핀 없이 만들어진다(발행 전 배경).
-  await expect(dialog.getByTestId('solution-map-version')).toBeDisabled();
-  await dialog.getByRole('combobox', { name: '배경 버전(월드팩)' }).click();
-  await page.getByRole('option').first().click();
+  // 발행 버전이 있는 배경 — 버전 칸이 최신(v1)으로 채워진다(ADR-020 §4 초안부터 핀).
+  // 월드팩 칸은 없다: 승격 산출물이지 고르는 것이 아니다(ADR-067).
+  await expect(dialog.getByTestId('solution-map-version')).toBeEnabled();
+  await expect(dialog.getByRole('combobox', { name: '배경 버전' })).toContainText('v1');
+  await expect(dialog.getByRole('combobox', { name: '배경 버전(월드팩)' })).toHaveCount(0);
   await dialog.getByRole('button', { name: '저장' }).click();
   await expect(dialog).toBeHidden();
 
@@ -158,7 +157,8 @@ test('게이트 실패 → 강제 승인 경로 (Layout Integrity)', async ({ pa
   // 고정 이름이므로 이전 실행이 죽으며 남긴 행을 먼저 치운다 (#115, 이월 A9).
   await cleanup.reclaim();
 
-  // 정합이 깨진 솔루션을 API 로 시드: 배경 A 의 월드팩을 배경 B 에 핀한다.
+  // 정합이 깨진 솔루션을 API 로 시드: **발행 버전이 없는 배경** 위의 솔루션 — 핀할
+  // 버전이 없으니 게이트 (a) 의 월드 IR 조립이 설 자리가 없다(ADR-067).
   const token = await apiToken(request);
   const auth = { headers: { Authorization: `Bearer ${token}` } };
   const mkMap = async (name: string) => {
@@ -167,27 +167,34 @@ test('게이트 실패 → 강제 승인 경로 (Layout Integrity)', async ({ pa
     return (await res.json()) as { id: string };
   };
   const mapA = await mkMap('e2e-force-a');
-  const mapB = await mkMap('e2e-force-b');
-  const packRes = await request.post(`/api/v1/maps/${mapA.id}/world-packs`, {
-    ...auth,
-    data: { world_ir: {} },
-  });
-  const pack = (await packRes.json()) as { world_pack_hash: string };
+  await mkMap('e2e-force-b');
   const solRes = await request.post('/api/v1/solutions', {
     ...auth,
-    data: { name: solName, map_id: mapB.id, world_pack_hash: pack.world_pack_hash },
+    data: { name: solName, map_id: mapA.id },
   });
   expect(solRes.ok(), `solution seed (${solRes.status()})`).toBeTruthy();
   const sol = (await solRes.json()) as { id: string };
+  // 오버레이는 유효하게 — 실패 사유가 (a) 하나로 좁혀지도록.
+  const overlayRes = await request.put(`/api/v1/solutions/${sol.id}/overlay`, {
+    ...auth,
+    data: {
+      data: {
+        zones: [{ id: 'z1', name: 'work-area', taxonomy: 'work', polygon: [[0, 0], [1, 0], [1, 1]] }],
+      },
+    },
+  });
+  expect(overlayRes.ok(), `overlay seed (${overlayRes.status()})`).toBeTruthy();
 
   await page.goto(`/solutions/${sol.id}`);
   await expect(page.getByRole('heading', { name: solName })).toBeVisible();
+  // 초안은 월드팩이 아직 없다 — 승격 산출물이라는 한 줄이 그 자리에 선다.
+  await expect(page.getByTestId('solution-pack-pending')).toContainText('월드팩은 승격 시 생성됩니다');
   const dialog = page.getByRole('dialog');
 
-  // 승격 시도 → Layout Integrity 실패 행 + 강제 승인 영역 노출.
+  // 승격 시도 → Layout Integrity 실패 행(서버 사유 = 핀된 배경 버전 없음) + 강제 승인 영역 노출.
   await page.getByRole('button', { name: '승격', exact: true }).click();
   await dialog.getByRole('button', { name: '승격 실행', exact: true }).click();
-  await expect(dialog.getByText('핀된 월드팩이 이 배경에 속하지 않습니다')).toBeVisible();
+  await expect(dialog.getByText(/핀된 배경 버전이 없습니다/)).toBeVisible();
   await expect(dialog.getByText('일부 검증 항목이 실패했습니다')).toBeVisible();
 
   // 사유 + 확인 체크 전에는 비활성, 채우면 강제 승격 가능.

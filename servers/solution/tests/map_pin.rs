@@ -93,7 +93,6 @@ async fn a_solution_pins_a_background_version_and_keeps_it() {
         json!({
             "name": common::name(name),
             "map_id": map_id,
-            "world_pack_hash": hash,
             "map_version_id": version,
         })
     };

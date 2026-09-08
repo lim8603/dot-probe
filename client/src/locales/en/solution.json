@@ -844,10 +844,7 @@
       "background": "Background",
       "backgroundHelp": "The background (map/CAD) this solution pins",
       "noBackgrounds": "No backgrounds registered",
-      "worldPack": "Background version (world pack)",
-      "worldPackHelp": "Pinned by hash from Draft — no automatic propagation",
-      "worldPackLoading": "Loading…",
-      "noWorldPacks": "No world packs published for this background",
+      "mapVersionLoading": "Loading…",
       "mapVersion": "Background version",
       "mapVersionHelp": "Drawn on this version from Draft — a newer publish does not move it",
       "noMapVersions": "No published background version — import and publish first"
@@ -878,6 +875,8 @@
     "manifest": {
       "caption": "What this bundle pins — shown identically for Draft and Live",
       "background": "Background",
+      "packPending": "The world pack is produced at promotion",
+      "packLive": "promotion output",
       "viewLineage": "View version lineage",
       "policies": "Policies & rules",
       "policyCount": "{{count}} item(s)",
@@ -939,8 +938,7 @@
     },
     "repin": {
       "title": "Update background (re-pin)",
-      "caption": "Explicitly re-pin to the selected background version. Layout Integrity is re-checked at promotion.",
-      "version": "World pack",
+      "caption": "Explicitly re-pin to the selected background version. The world pack is rebuilt at promotion.",
       "mapVersion": "Background version",
       "current": "current pin",
       "submit": "Re-pin",
@@ -980,8 +978,8 @@
         "fail": "Some pinned SW packages do not exist"
       },
       "layout_integrity_passed": {
-        "pass": "Background/world-pack integrity confirmed",
-        "fail": "The pinned world pack does not belong to this background"
+        "pass": "World IR assembles on the pinned background version",
+        "fail": "No pinned background version, or the overlay does not assemble into a World IR"
       }
     },
     "forceTitle": "Some checks failed",

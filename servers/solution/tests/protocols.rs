@@ -421,6 +421,8 @@ async fn seed_solution_for(fx: &Fixture, org: Option<&str>) -> (String, String, 
         .fetch_one(&fx.pool)
         .await
         .unwrap();
+    // Promotion assembles its pack on the pinned version (ADR-067 gate (a)).
+    common::seed_map_version(&fx.pool, map_id, 1).await;
     let hash = format!("test-{}", Uuid::new_v4().simple());
     sqlx::query(
         "INSERT INTO world_packs (map_id, world_pack_hash, manifest, world_ir)
@@ -438,7 +440,6 @@ async fn seed_solution_for(fx: &Fixture, org: Option<&str>) -> (String, String, 
         Some(json!({
             "name": name("pin-sol"),
             "map_id": map_id,
-            "world_pack_hash": hash,
             "environment_profile": "SIMULATION",
             "organization_id": org,
         })),

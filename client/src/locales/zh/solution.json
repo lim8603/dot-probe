@@ -844,10 +844,7 @@
       "background": "背景",
       "backgroundHelp": "该解决方案固定引用的背景（地图/CAD）",
       "noBackgrounds": "没有已登记的背景",
-      "worldPack": "背景版本（World Pack）",
-      "worldPackHelp": "自 Draft 起按哈希固定 — 不会自动传播",
-      "worldPackLoading": "加载中…",
-      "noWorldPacks": "该背景没有已发布的 World Pack",
+      "mapVersionLoading": "加载中…",
       "mapVersion": "背景版本",
       "mapVersionHelp": "自草稿起在此版本上绘制 — 发布新版本也不会移动",
       "noMapVersions": "没有已发布的背景版本 — 请先导入并发布"
@@ -878,6 +875,8 @@
     "manifest": {
       "caption": "该 Bundle 固定的构成 — Draft 与 Live 以相同形式展示",
       "background": "背景",
+      "packPending": "World Pack 在晋级时生成",
+      "packLive": "晋级产物",
       "viewLineage": "查看版本谱系",
       "policies": "策略与规则",
       "policyCount": "{{count}} 项",
@@ -939,8 +938,7 @@
     },
     "repin": {
       "title": "更新背景（重新固定）",
-      "caption": "显式重新固定到所选背景版本。晋级时将重新校验 Layout Integrity。",
-      "version": "World Pack",
+      "caption": "显式重新固定到所选背景版本。World Pack 将在晋级时重新生成。",
       "mapVersion": "背景版本",
       "current": "当前固定",
       "submit": "重新固定",
@@ -980,8 +978,8 @@
         "fail": "部分固定的 SW 包不存在"
       },
       "layout_integrity_passed": {
-        "pass": "背景/World Pack 一致性已确认",
-        "fail": "固定的 World Pack 不属于该背景"
+        "pass": "已在固定的背景版本上完成 World IR 组装",
+        "fail": "没有固定的背景版本，或叠加层无法组装为 World IR"
       }
     },
     "forceTitle": "部分验证项失败",

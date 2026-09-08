@@ -19,14 +19,17 @@ use uuid::Uuid;
 mod common;
 use common::{Fixture, fixture, send};
 
-/// Insert a map + immutable `world_pack` directly (those CRUD paths belong to
-/// other tasks) and return the `world_pack_hash` a solution can reference.
+/// Insert a map with one published version + an immutable `world_pack` row
+/// directly (those CRUD paths belong to other tasks). The hash is only the
+/// teardown key now — a solution no longer references it (ADR-067); the map
+/// version is what a created solution pins and promotion assembles on.
 async fn seed_world_pack(pool: &PgPool) -> String {
     let map_id: Uuid =
         sqlx::query_scalar("INSERT INTO maps (name) VALUES ('lifecycle-test') RETURNING id")
             .fetch_one(pool)
             .await
             .unwrap();
+    common::seed_map_version(pool, map_id, 1).await;
     let hash = format!("test-{}", Uuid::new_v4().simple());
     sqlx::query(
         "INSERT INTO world_packs (map_id, world_pack_hash, manifest, world_ir)
@@ -67,6 +70,17 @@ async fn seed_overlay(fx: &Fixture, id: &str) {
     assert_eq!(status, StatusCode::OK, "seed overlay");
 }
 
+/// The background version a solution row pins (`map_version_id`), as JSON.
+async fn sol_row_version(fx: &Fixture, id: &str) -> serde_json::Value {
+    let version: Option<Uuid> =
+        sqlx::query_scalar("SELECT map_version_id FROM solutions WHERE id = $1")
+            .bind(Uuid::parse_str(id).unwrap())
+            .fetch_one(&fx.pool)
+            .await
+            .unwrap();
+    json!(version)
+}
+
 async fn create_solution(fx: &Fixture, profile: &str) -> Sol {
     let hash = seed_world_pack(&fx.pool).await;
     let map_id: Uuid =
@@ -82,7 +96,6 @@ async fn create_solution(fx: &Fixture, profile: &str) -> Sol {
         Some(json!({
             "name": "lifecycle-sol",
             "map_id": map_id,
-            "world_pack_hash": hash,
             "environment_profile": profile,
         })),
     )
@@ -293,7 +306,6 @@ async fn create_solution_on(fx: &Fixture, hash: &str, name: &str) -> String {
         Some(json!({
             "name": name,
             "map_id": map_id,
-            "world_pack_hash": hash,
         })),
     )
     .await;
@@ -443,13 +455,11 @@ async fn promote_integrity_failure_persists_gate_and_allows_force() {
         eprintln!("skipping: TEST_DATABASE_URL not set");
         return;
     };
-    // Pack from one map pinned against a *different* map — the map
-    // integrity check must fail.
-    let hash_a = seed_world_pack(&fx.pool).await;
-    let hash_b = seed_world_pack(&fx.pool).await;
-    let map_b: Uuid =
-        sqlx::query_scalar("SELECT map_id FROM world_packs WHERE world_pack_hash = $1")
-            .bind(&hash_b)
+    // A map with **no published version**: the solution pins nothing, so gate
+    // (a) — "pinned background version published + IR assembles" (ADR-067) —
+    // must fail with a detail that says so.
+    let map_id: Uuid =
+        sqlx::query_scalar("INSERT INTO maps (name) VALUES ('lifecycle-unpublished') RETURNING id")
             .fetch_one(&fx.pool)
             .await
             .unwrap();
@@ -457,15 +467,17 @@ async fn promote_integrity_failure_persists_gate_and_allows_force() {
         &fx.app,
         "POST",
         "/api/v1/solutions",
-        Some(json!({
-            "name": "integrity-mismatch",
-            "map_id": map_b,
-            "world_pack_hash": hash_a,
-        })),
+        Some(json!({ "name": "integrity-mismatch", "map_id": map_id })),
     )
     .await;
     assert_eq!(status, StatusCode::CREATED, "body = {sol}");
+    assert!(sol["map_version_id"].is_null(), "nothing to pin: {sol}");
+    assert!(
+        sol["world_pack_hash"].is_null(),
+        "a draft has no artifact: {sol}"
+    );
     let id = sol["id"].as_str().unwrap().to_owned();
+    seed_overlay(&fx, &id).await;
 
     // Not forced -> outcome carries the failing gate, no transition.
     let (status, outcome) = send(
@@ -479,6 +491,13 @@ async fn promote_integrity_failure_persists_gate_and_allows_force() {
     assert_eq!(outcome["promoted"], false);
     assert_eq!(outcome["gate"]["layout_integrity_passed"], false);
     assert_eq!(outcome["solution"]["lifecycle"], "draft");
+    let detail = outcome["gate"]["layout_integrity_detail"]
+        .as_str()
+        .unwrap_or_default();
+    assert!(
+        detail.contains("핀된 배경 버전이 없습니다"),
+        "gate (a) names the missing version: {outcome}"
+    );
 
     // Force without a reason -> 422 (BR-SOL-03).
     let (status, _) = send(
@@ -490,19 +509,29 @@ async fn promote_integrity_failure_persists_gate_and_allows_force() {
     .await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
 
-    // Re-pin to a pack of a *different* map is refused at write time (422)
-    // — the integrity invariant is enforced where the pin changes, not only
-    // at the gate. (The solution's map is map_b; hash_a is map_a's.)
+    // The world pack is not an input any more (ADR-067 결정 1·4): a client
+    // still sending the key — on update as on create — is refused at write
+    // time (422) rather than silently ignored.
     let (status, _) = send(
         &fx.app,
         "PUT",
         &format!("/api/v1/solutions/{id}"),
-        Some(json!({ "name": "integrity-mismatch", "world_pack_hash": hash_a })),
+        Some(json!({ "name": "integrity-mismatch", "world_pack_hash": "0".repeat(64) })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    let (status, _) = send(
+        &fx.app,
+        "POST",
+        "/api/v1/solutions",
+        Some(json!({ "name": "old-client", "map_id": map_id, "world_pack_hash": "0".repeat(64) })),
     )
     .await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
 
-    // Force with a reason -> promoted despite the failing check.
+    // Force with a reason -> promoted despite the failing check. Nothing was
+    // assembled, so this is the one live shape without a pack — the gate row
+    // on record says why.
     let (status, outcome) = send(
         &fx.app,
         "POST",
@@ -514,10 +543,17 @@ async fn promote_integrity_failure_persists_gate_and_allows_force() {
     assert_eq!(outcome["promoted"], true);
     assert_eq!(outcome["gate"]["force_approved"], true);
     assert_eq!(outcome["solution"]["lifecycle"], "live");
+    assert!(
+        outcome["solution"]["world_pack_hash"].is_null(),
+        "{outcome}"
+    );
 
     sql_cleanup(&fx.pool, &[&id]).await;
-    teardown_seed(&fx.pool, &hash_a).await;
-    teardown_seed(&fx.pool, &hash_b).await;
+    sqlx::query("DELETE FROM maps WHERE id = $1")
+        .bind(map_id)
+        .execute(&fx.pool)
+        .await
+        .unwrap();
 }
 
 #[tokio::test]
@@ -539,7 +575,7 @@ async fn promote_requires_a_saved_overlay() {
         &fx.app,
         "POST",
         "/api/v1/solutions",
-        Some(json!({ "name": "no-overlay", "map_id": map_id, "world_pack_hash": hash })),
+        Some(json!({ "name": "no-overlay", "map_id": map_id })),
     )
     .await;
     assert_eq!(status, StatusCode::CREATED, "body = {sol}");
@@ -569,6 +605,23 @@ async fn promote_requires_a_saved_overlay() {
     assert_eq!(status, StatusCode::OK, "body = {outcome}");
     assert_eq!(outcome["promoted"], true);
     assert_eq!(outcome["gate"]["layout_integrity_passed"], true);
+    // ADR-067 결정 2: promotion produced the artifact — a 64-hex content hash
+    // whose row exists for this map, assembled from the pinned version.
+    let produced = outcome["solution"]["world_pack_hash"]
+        .as_str()
+        .expect("live solution carries its world pack hash");
+    assert_eq!(produced.len(), 64, "{outcome}");
+    let (status, pack) = send(
+        &fx.app,
+        "GET",
+        &format!("/api/v1/world-packs?filter[world_pack_hash]={produced}"),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(pack["total"], 1, "{pack}");
+    assert_eq!(pack["items"][0]["map_id"], json!(map_id));
+    assert_eq!(pack["items"][0]["meta_mapping"]["version_no"], 1);
 
     sql_cleanup(&fx.pool, &[&id]).await;
     teardown_seed(&fx.pool, &hash).await;
@@ -595,7 +648,7 @@ async fn promote_fails_on_structurally_invalid_overlay() {
         &fx.app,
         "POST",
         "/api/v1/solutions",
-        Some(json!({ "name": "bad-overlay", "map_id": map_id, "world_pack_hash": hash })),
+        Some(json!({ "name": "bad-overlay", "map_id": map_id })),
     )
     .await;
     assert_eq!(status, StatusCode::CREATED, "body = {sol}");
@@ -646,7 +699,7 @@ async fn promote_fails_on_an_unreachable_route_graph_and_names_the_nodes() {
         &fx.app,
         "POST",
         "/api/v1/solutions",
-        Some(json!({ "name": "stranded-graph", "map_id": map_id, "world_pack_hash": hash })),
+        Some(json!({ "name": "stranded-graph", "map_id": map_id })),
     )
     .await;
     assert_eq!(status, StatusCode::CREATED, "body = {sol}");
@@ -805,7 +858,9 @@ async fn live_definition_is_immutable_except_assignments() {
     assert_eq!(status, StatusCode::CREATED, "body = {copy}");
     assert_eq!(copy["lifecycle"], "draft");
     assert_eq!(copy["state"], "Created");
-    assert_eq!(copy["world_pack_hash"], sol.hash);
+    // ADR-067 결정 2: the artifact is not copied — a clone starts without one.
+    assert!(copy["world_pack_hash"].is_null(), "{copy}");
+    assert_eq!(copy["map_version_id"], sol_row_version(&fx, id).await);
     assert_eq!(copy["name"], "lifecycle-sol (copy)");
     let copy_id = copy["id"].as_str().unwrap().to_owned();
 

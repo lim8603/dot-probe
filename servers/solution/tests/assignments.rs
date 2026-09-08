@@ -79,7 +79,7 @@ async fn assignment_rows_must_name_existing_instances_of_their_model() {
         app,
         "POST",
         "/api/v1/solutions",
-        Some(json!({ "name": common::name("asg-sol"), "map_id": map_id, "world_pack_hash": hash })),
+        Some(json!({ "name": common::name("asg-sol"), "map_id": map_id })),
     )
     .await;
     assert_eq!(status, StatusCode::CREATED, "body = {sol}");

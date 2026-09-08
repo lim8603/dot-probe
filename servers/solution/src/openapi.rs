@@ -146,7 +146,6 @@ use crate::entities::{
         work_instruction_packs::WorkInstructionVersion,
         work_instruction_packs::WorkInstructionReference,
         world_packs::WorldPackRow,
-        world_packs::GenerateWorldPack,
     ))
 )]
 pub struct ApiDoc;

@@ -37,8 +37,7 @@ import { asStringArray } from '../master/capabilityList';
 import { usePermission } from '../auth/usePermission';
 import PromotionGateDialog from './PromotionGateDialog';
 import VersionLineagePanel from './VersionLineagePanel';
-import { formatWorldPackOption, isRunning, lifecycleChip, shortHash } from './solutionMeta';
-import { useWorldPacks } from './useWorldPacks';
+import { isRunning, lifecycleChip, shortHash } from './solutionMeta';
 import { useMapVersion, useMapVersions } from './useMapVersions';
 import { useOverlayDocument } from '../layout/useOverlayDocument';
 import { type Protocol } from '../master/useProtocols';
@@ -504,7 +503,7 @@ export default function SolutionDetailView() {
       {lineageOpen && (
         <VersionLineagePanel
           map={map}
-          pinnedHash={solution.world_pack_hash}
+          pinnedHash={solution.world_pack_hash ?? null}
           open
           onClose={() => setLineageOpen(false)}
         />
@@ -619,9 +618,16 @@ function CompositionTab({
           <Typography variant="body2" data-testid="solution-background-pin">
             {map?.name ?? ''}{' '}
             {pinnedVersion && <Box component="span" data-testid="solution-pinned-version">v{pinnedVersion.version_no} </Box>}
-            <Box component="span" sx={{ fontFamily: 'monospace', color: 'text.secondary' }}>
-              @{shortHash(solution.world_pack_hash)}
-            </Box>
+            {/* 해시 = 승격 산출물(ADR-067): 라이브·보관만 갖고, 초안은 승격 때 생긴다 */}
+            {solution.world_pack_hash ? (
+              <Box component="span" sx={{ fontFamily: 'monospace', color: 'text.secondary' }}>
+                @{shortHash(solution.world_pack_hash)}
+              </Box>
+            ) : (
+              <Box component="span" sx={{ color: 'text.secondary' }} data-testid="solution-pack-pending">
+                · {t('detail.manifest.packPending')}
+              </Box>
+            )}
           </Typography>
           <Link component="button" type="button" variant="body2" onClick={onOpenLineage}>
             {t('detail.manifest.viewLineage')}
@@ -1080,23 +1086,15 @@ function RepinDialog({
   onClose: () => void;
   saveDefinition: SaveDefinitionFn;
 }) {
-  const { t, i18n } = useTranslation('solution');
-  const { packs } = useWorldPacks(open ? solution.map_id : null);
+  const { t } = useTranslation('solution');
   const { versions } = useMapVersions(open ? solution.map_id : null);
-  const [selected, setSelected] = useState('');
   const [selectedVersion, setSelectedVersion] = useState('');
 
   // 성공했을 때만 닫는다 — 실패를 성공처럼 닫아 선택을 폐기하지 않는다(#092 리뷰).
-  // 두 축(배경 버전 · 월드팩) 중 고른 것만 보낸다 — 안 고른 축은 서버가 유지한다.
+  // 축은 배경 버전 하나다(ADR-067 결정 4) — 월드팩은 승격이 다시 만든다.
   const repin = () => {
-    if (!selected && !selectedVersion) return;
-    void saveDefinition(
-      {
-        ...(selected ? { world_pack_hash: selected } : {}),
-        ...(selectedVersion ? { map_version_id: selectedVersion } : {}),
-      },
-      t('detail.repin.done'),
-    ).then((ok) => {
+    if (!selectedVersion) return;
+    void saveDefinition({ map_version_id: selectedVersion }, t('detail.repin.done')).then((ok) => {
       if (ok) onClose();
     });
   };
@@ -1130,25 +1128,10 @@ function RepinDialog({
             </MenuItem>
           ))}
         </TextField>
-        <TextField
-          select
-          fullWidth
-          size="small"
-          label={t('detail.repin.version')}
-          value={selected}
-          onChange={(e) => setSelected(e.target.value)}
-        >
-          {packs.map((p) => (
-            <MenuItem key={p.world_pack_hash} value={p.world_pack_hash} disabled={p.world_pack_hash === solution.world_pack_hash}>
-              {formatWorldPackOption(p.created_at, p.world_pack_hash, i18n.language)}
-              {p.world_pack_hash === solution.world_pack_hash ? ` (${t('detail.repin.current')})` : ''}
-            </MenuItem>
-          ))}
-        </TextField>
       </DialogContent>
       <DialogActions>
         <Button onClick={onClose}>{t('gate.cancel')}</Button>
-        <Button variant="contained" disabled={!selected && !selectedVersion} onClick={repin}>
+        <Button variant="contained" disabled={!selectedVersion} onClick={repin}>
           {t('detail.repin.submit')}
         </Button>
       </DialogActions>

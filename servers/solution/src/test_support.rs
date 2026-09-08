@@ -31,13 +31,18 @@
 //! delete, the handler answers 409 naming it, and the caller fixes its teardown
 //! order instead.
 
-use axum::Router;
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
-use axum::routing::delete;
+use axum::routing::{delete, post};
+use axum::{Json, Router};
+use probe_world::{WorldModel, WorldPack, WorldPackManifest};
+use serde::Deserialize;
+use serde_json::Value;
+use utoipa::ToSchema;
 use uuid::Uuid;
 
 use crate::app::AppState;
+use crate::entities::world_packs::WorldPackRow;
 use crate::error::{ApiError, ApiResult};
 
 /// Tables carrying an `organization_id` label (ADR-030 — 9종). Detached rather
@@ -61,7 +66,76 @@ const ORGANIZATION_LABEL_TABLES: [&str; 9] = [
 /// Path segments mirror the public API (`/solutions`, `/work-instructions`, …)
 /// so callers do not have to learn a second vocabulary for the same entities.
 pub fn routes() -> Router<AppState> {
-    Router::new().route("/test-support/{entity}/{id}", delete(force_delete))
+    Router::new()
+        .route("/test-support/{entity}/{id}", delete(force_delete))
+        // ADR-067 결정 5: a pack is a promotion output, so the direct producer
+        // is test-only — suites that need a pack row without a promotion.
+        .route("/maps/{map_id}/world-packs", post(generate_world_pack))
+}
+
+/// Request body of the test-only pack producer (was the public
+/// `GenerateWorldPack` before ADR-067).
+#[derive(Debug, Deserialize, ToSchema)]
+pub struct GenerateWorldPack {
+    /// The world IR (a `probe_world::WorldModel` shape).
+    pub world_ir: Value,
+    /// Optional `meta_mapping.json` content.
+    #[serde(default)]
+    pub meta_mapping: Option<Value>,
+    /// Pack format version recorded in the manifest (defaults to `1.0`).
+    pub version: Option<String>,
+    pub description: Option<String>,
+}
+
+/// Generate a World Pack from a hand-written world IR. Validates the IR,
+/// computes the reproducible content hash, and stores the immutable pack —
+/// identical content conflicts (409, BR-SOL-07) so a suite can prove the hash
+/// is content-keyed.
+async fn generate_world_pack(
+    State(state): State<AppState>,
+    Path(map_id): Path<Uuid>,
+    Json(body): Json<GenerateWorldPack>,
+) -> ApiResult<(StatusCode, Json<WorldPackRow>)> {
+    let map_exists: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM maps WHERE id = $1)")
+        .bind(map_id)
+        .fetch_one(&state.pool)
+        .await?;
+    if !map_exists {
+        return Err(ApiError::NotFound);
+    }
+    // `serde_json::Value` objects are sorted-key maps: `to_string` is the
+    // canonical form (same rule as `world_ir::assemble`).
+    let world_ir_json = body.world_ir.to_string();
+    WorldModel::from_json(&world_ir_json)
+        .map_err(|e| ApiError::Validation(format!("invalid world IR: {e}")))?;
+    let meta_mapping_json = body.meta_mapping.as_ref().map(Value::to_string);
+    let manifest = WorldPackManifest {
+        version: body.version.clone().unwrap_or_else(|| "1.0".to_owned()),
+        layout_id: map_id.to_string(),
+        created_at: String::new(),
+        description: body.description.clone(),
+    };
+    let manifest_value = serde_json::to_value(&manifest)
+        .map_err(|e| ApiError::Internal(format!("manifest serialization: {e}")))?;
+    let pack = WorldPack {
+        manifest,
+        world_ir_json,
+        meta_mapping_json,
+    };
+    let hash = pack.compute_hash().0;
+    let row = sqlx::query_as::<_, WorldPackRow>(
+        "INSERT INTO world_packs (map_id, world_pack_hash, manifest, world_ir, meta_mapping)
+         VALUES ($1, $2, $3, $4, $5)
+         RETURNING *",
+    )
+    .bind(map_id)
+    .bind(&hash)
+    .bind(&manifest_value)
+    .bind(&body.world_ir)
+    .bind(&body.meta_mapping)
+    .fetch_one(&state.pool)
+    .await?;
+    Ok((StatusCode::CREATED, Json(row)))
 }
 
 async fn force_delete(

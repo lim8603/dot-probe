@@ -266,33 +266,18 @@ async function ensureDemoWorld(
     }
   }
 
-  // 2) 월드팩 — 체크인된 IR 그대로. 동일 내용은 동일 해시라 409 = 이미 있음.
+  // 2) 체크인된 IR — 오버레이의 재료다. 월드팩은 더 이상 여기서 만들지 않는다:
+  //    승격이 핀된 배경 버전 + 오버레이에서 조립한다(ADR-067).
   const ir = JSON.parse(
     readFileSync(fileURLToPath(new URL(DEMO_WORLD_IR, import.meta.url)), 'utf8'),
   ) as DemoWorldIr;
-  const packRes = await api.post(`/api/v1/maps/${mapId}/world-packs`, {
-    ...auth,
-    data: { world_ir: ir, description: 'demo 1층 밀크런 레이아웃' },
-  });
-  let packHash: string;
-  if (packRes.status() === 201) {
-    packHash = ((await packRes.json()) as { world_pack_hash: string }).world_pack_hash;
-  } else {
-    expect(packRes.status(), await packRes.text()).toBe(409);
-    const packs = (await (
-      await api.get(`/api/v1/maps/${mapId}/world-packs?page=0&page_size=100`, auth)
-    ).json()) as { items: Array<{ world_pack_hash: string; created_at: string }> };
-    // 데모 배경의 팩은 이 시드만 만든다 — 최신 것이 곧 이 IR 의 팩이다.
-    const latest = [...packs.items].sort((a, b) => b.created_at.localeCompare(a.created_at))[0];
-    packHash = latest.world_pack_hash;
-  }
 
-  // 3) 솔루션 → 오버레이(같은 IR 유래) → SIM 배정 → 승격 → 실행.
+  // 3) 솔루션(생성 시 최신 배경 버전을 핀) → 오버레이(같은 IR 유래) → SIM 배정 → 승격 → 실행.
   //    관제 셀렉터는 lifecycle=live **그리고** Running 일 때만 잡는다.
   const solution = (await (
     await api.post('/api/v1/solutions', {
       ...auth,
-      data: { name: SEED.solution, map_id: mapId, world_pack_hash: packHash },
+      data: { name: SEED.solution, map_id: mapId },
     })
   ).json()) as { id: string };
 

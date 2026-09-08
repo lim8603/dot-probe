@@ -28,7 +28,8 @@ type Solution = components['schemas']['Solution'];
 interface Props {
   map: BackgroundMap | null;
   /** 열람 주체 솔루션이 핀한 해시 — 목록에서 강조 표시. */
-  pinnedHash: string;
+  /** 이 솔루션의 승격 산출물 해시 — 초안은 아직 없다(ADR-067). */
+  pinnedHash: string | null;
   open: boolean;
   onClose: () => void;
 }
@@ -153,10 +154,17 @@ export default function VersionLineagePanel({ map, pinnedHash, open, onClose }: 
             <ListItem key={sol.id} disableGutters>
               <ListItemText
                 primary={sol.name}
-                secondary={`@${shortHash(sol.world_pack_hash)}`}
-                slotProps={{ secondary: { sx: { fontFamily: 'monospace' } } }}
+                // 초안은 산출물이 아직 없다(ADR-067) — 해시 대신 「승격 시 생성」 한 줄.
+                secondary={
+                  sol.world_pack_hash
+                    ? `@${shortHash(sol.world_pack_hash)}`
+                    : t('detail.manifest.packPending')
+                }
+                slotProps={{
+                  secondary: { sx: { fontFamily: sol.world_pack_hash ? 'monospace' : undefined } },
+                }}
               />
-              {newestHash && sol.world_pack_hash !== newestHash && (
+              {newestHash && sol.world_pack_hash && sol.world_pack_hash !== newestHash && (
                 <Chip size="small" color="warning" variant="outlined" label={t('lineage.stale')} />
               )}
             </ListItem>

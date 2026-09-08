@@ -121,19 +121,12 @@ async function seedSolution(
   const seed: Seed = { solutionId: '', mapId: map.id, mapName, solutionName };
   pendingSeeds.push(seed);
 
-  const packRes = await request.post(`/api/v1/maps/${map.id}/world-packs`, {
-    ...auth,
-    data: { world_ir: { version: '1.0', layers: {} } },
-  });
-  expect(packRes.ok(), `pack seed (${packRes.status()})`).toBeTruthy();
-  const pack = (await packRes.json()) as { world_pack_hash: string };
-
+  // 월드팩은 승격 산출물이라 시드가 만들지 않는다(ADR-067) — 편집기는 초안에서 논다.
   const solRes = await request.post('/api/v1/solutions', {
     ...auth,
     data: {
       name: solutionName,
       map_id: map.id,
-      world_pack_hash: pack.world_pack_hash,
       environment_profile: 'SIMULATION',
     },
   });

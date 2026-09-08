@@ -28,6 +28,7 @@ pub mod sw_packages;
 pub mod sw_releases;
 pub mod users;
 pub mod work_instruction_packs;
+pub mod world_ir;
 pub mod world_packs;
 
 /// probe-world `Pose` shape check — `{ x, y, theta }` with numeric members.

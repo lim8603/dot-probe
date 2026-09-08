@@ -58,7 +58,6 @@ async fn seed_solution(fx: &Fixture) -> (Uuid, String, Uuid) {
         Some(json!({
             "name": name("ver-sol"),
             "map_id": map_id,
-            "world_pack_hash": hash,
             "environment_profile": "SIMULATION",
         })),
         None,

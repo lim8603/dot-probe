@@ -42,7 +42,7 @@ async fn seed_solution(fx: &Fixture) -> String {
         &fx.app,
         "POST",
         "/api/v1/solutions",
-        Some(json!({ "name": name("sol"), "map_id": map_id, "world_pack_hash": hash })),
+        Some(json!({ "name": name("sol"), "map_id": map_id })),
     )
     .await;
     assert_eq!(status, StatusCode::CREATED, "body = {body}");

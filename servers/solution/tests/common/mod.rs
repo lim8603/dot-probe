@@ -341,6 +341,30 @@ fn require_database_url() -> Option<String> {
     Some(url)
 }
 
+/// A published background version seeded straight into `map_versions` (the
+/// publish pipeline — import → job → tiles — is its own suite). ADR-067 gate
+/// (a) needs one: a solution pins the newest version at creation, and
+/// promotion assembles its world pack on top of it.
+pub async fn seed_map_version(pool: &PgPool, map_id: Uuid, version_no: i32) -> Uuid {
+    sqlx::query_scalar(
+        "INSERT INTO map_versions
+            (map_id, version_no, content_hash, source_format, source_filename,
+             source_size_bytes, storage_path, layer_mapping, crs, extent,
+             tile_min_zoom, tile_max_zoom, tile_count)
+         VALUES ($1, $2, $3, 'dxf', 'site.dxf', 1, $4, '[]',
+                 '{\"unit_scale\":1,\"origin_x\":0,\"origin_y\":0,\"y_axis_down\":false}',
+                 '{\"min_x\":0,\"min_y\":0,\"max_x\":10,\"max_y\":10}', 0, 0, 0)
+         RETURNING id",
+    )
+    .bind(map_id)
+    .bind(version_no)
+    .bind(format!("hash-{}", Uuid::new_v4().simple()))
+    .bind(format!("t-seed/{map_id}/v{version_no}"))
+    .fetch_one(pool)
+    .await
+    .expect("seed map version")
+}
+
 // --- request helpers --------------------------------------------------------
 
 pub struct Reply {

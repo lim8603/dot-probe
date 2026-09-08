@@ -21,8 +21,7 @@ import { type components } from '../../api/types';
 import { OrganizationFilter, OrganizationSelect } from '../master/OrganizationField';
 import { useOrganizations } from '../master/useOrganizations';
 import { useOrganizationFilter } from '../master/useOrganizationFilter';
-import { formatWorldPackOption, isRunning, lifecycleChip, shortHash } from './solutionMeta';
-import { useWorldPacks } from './useWorldPacks';
+import { isRunning, lifecycleChip, shortHash } from './solutionMeta';
 import { useMapVersions } from './useMapVersions';
 
 type Solution = components['schemas']['Solution'];
@@ -32,13 +31,12 @@ type BackgroundMap = components['schemas']['Map'];
 interface FormValues {
   name: string;
   map_id: string;
-  world_pack_hash: string;
-  /** 핀할 배경 버전(0045) — 발행 버전이 없는 배경이면 빈 값(서버 = 핀 없음). */
+  /** 핀할 배경 버전(0045) — 발행 버전이 없는 배경이면 빈 값(서버 = 핀 없음). 월드팩은 승격 산출물이라 고르지 않는다(ADR-067). */
   map_version_id: string;
   organization_id: string;
 }
 
-const EMPTY_FORM: FormValues = { name: '', map_id: '', world_pack_hash: '', map_version_id: '', organization_id: '' };
+const EMPTY_FORM: FormValues = { name: '', map_id: '', map_version_id: '', organization_id: '' };
 
 /**
  * 솔루션 목록 (TASK-058E, ui_spec §3.1.2 목록 행).
@@ -80,7 +78,6 @@ export default function SolutionsView() {
       z.object({
         name: z.string().trim().min(1, t('solutions.validation.required')),
         map_id: z.string().min(1, t('solutions.validation.required')),
-        world_pack_hash: z.string().min(1, t('solutions.validation.required')),
         map_version_id: z.string(),
         // 조직은 화면 규칙으로 필수다(마스터 1차 수정 시안) — 서버는 라벨이라 선택(ADR-030).
         organization_id: z.string().min(1, t('solutions.validation.required')),
@@ -89,9 +86,7 @@ export default function SolutionsView() {
   );
   const form = useForm<FormValues>({ resolver: zodResolver(formSchema), defaultValues: EMPTY_FORM });
 
-  // 생성 폼에서 선택한 배경의 월드팩(버전) 목록이 따라온다 — 배경 미선택이면 빈 목록.
   const mapIdValue = useWatch({ control: form.control, name: 'map_id' });
-  const { packs, loading: packsLoading } = useWorldPacks(mapIdValue);
   // 핀할 배경 버전 — 목록이 오면 최신을 기본으로 채운다(ADR-020 §4: 초안부터 핀).
   const { versions, loading: versionsLoading } = useMapVersions(mapIdValue);
   const mapVersionValue = useWatch({ control: form.control, name: 'map_version_id' });
@@ -106,7 +101,6 @@ export default function SolutionsView() {
           ? {
               name: data.name,
               map_id: data.map_id,
-              world_pack_hash: data.world_pack_hash,
               map_version_id: data.map_version_id ?? '',
               organization_id: data.organization_id ?? '',
             }
@@ -161,9 +155,12 @@ export default function SolutionsView() {
               <PushPinOutlinedIcon sx={{ fontSize: 14, color: 'text.secondary' }} />
               <Typography variant="body2" noWrap>
                 {name ? `${name} ` : ''}
-                <Box component="span" sx={{ fontFamily: 'monospace', color: 'text.secondary' }}>
-                  @{shortHash(row.world_pack_hash)}
-                </Box>
+                {/* 해시 = 승격 산출물(ADR-067) — 초안은 아직 없다 */}
+                {row.world_pack_hash && (
+                  <Box component="span" sx={{ fontFamily: 'monospace', color: 'text.secondary' }}>
+                    @{shortHash(row.world_pack_hash)}
+                  </Box>
+                )}
               </Typography>
             </Stack>
           );
@@ -183,7 +180,6 @@ export default function SolutionsView() {
     await edit.submit({
       name: values.name,
       map_id: values.map_id,
-      world_pack_hash: values.world_pack_hash,
       map_version_id: values.map_version_id || null,
       organization_id: values.organization_id || null,
     });
@@ -266,7 +262,6 @@ export default function SolutionsView() {
               helperText={fieldState.error?.message ?? t('solutions.form.backgroundHelp')}
               onChange={(e) => {
                 field.onChange(e);
-                form.setValue('world_pack_hash', '');
                 form.setValue('map_version_id', '');
               }}
             >
@@ -297,40 +292,12 @@ export default function SolutionsView() {
             >
               {versions.length === 0 && (
                 <MenuItem value="" disabled>
-                  {versionsLoading ? t('solutions.form.worldPackLoading') : t('solutions.form.noMapVersions')}
+                  {versionsLoading ? t('solutions.form.mapVersionLoading') : t('solutions.form.noMapVersions')}
                 </MenuItem>
               )}
               {versions.map((v) => (
                 <MenuItem key={v.id} value={v.id}>
                   v{v.version_no} · {shortHash(v.content_hash)}
-                </MenuItem>
-              ))}
-            </TextField>
-          )}
-        />
-        <Controller
-          name="world_pack_hash"
-          control={form.control}
-          render={({ field, fieldState }) => (
-            <TextField
-              {...field}
-              select
-              label={t('solutions.form.worldPack')}
-              required
-              disabled={!mapIdValue || packsLoading}
-              error={!!fieldState.error}
-              helperText={fieldState.error?.message ?? t('solutions.form.worldPackHelp')}
-            >
-              {packs.length === 0 && (
-                <MenuItem value="" disabled>
-                  {packsLoading
-                    ? t('solutions.form.worldPackLoading')
-                    : t('solutions.form.noWorldPacks')}
-                </MenuItem>
-              )}
-              {packs.map((p) => (
-                <MenuItem key={p.world_pack_hash} value={p.world_pack_hash}>
-                  {formatWorldPackOption(p.created_at, p.world_pack_hash, i18n.language)}
                 </MenuItem>
               ))}
             </TextField>

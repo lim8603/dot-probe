@@ -101,7 +101,6 @@ const EXPECTED: &[(&str, &str, Tier)] = &[
     ("POST", "/maps", Tier::Administrator),
     ("PUT", "/maps/{id}", Tier::Administrator),
     ("DELETE", "/maps/{id}", Tier::Administrator),
-    ("POST", "/maps/{map_id}/world-packs", Tier::Administrator),
     // 배경 임포트 (ADR-028, TASK-059B) — 기준정보 쓰기 티어. 스테이징도 파일을
     // 디스크에 남기므로 조회 티어에 두지 않는다.
     ("POST", "/map-imports", Tier::Administrator),
@@ -414,7 +413,6 @@ fn probe_body(method: &str, path: &str) -> Option<Value> {
         ("POST", "/solutions") => Some(json!({
             "name": "authz-sweep",
             "map_id": Uuid::new_v4(),
-            "world_pack_hash": "authz-sweep-none",
         })),
         ("PUT", "/solutions/{id}") => Some(json!({ "name": "authz-sweep" })),
         ("PUT", "/solutions/{id}/environment-profile") => Some(json!({ "profile": "SIMULATION" })),

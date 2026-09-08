@@ -269,7 +269,6 @@ export interface components {
             policy_json?: unknown;
             robot_assignments?: unknown;
             sw_package_ids?: unknown;
-            world_pack_hash: string;
         };
         CreateUser: {
             contact?: string | null;
@@ -436,15 +435,6 @@ export interface components {
             min_x: number;
             /** Format: double */
             min_y: number;
-        };
-        GenerateWorldPack: {
-            description?: string | null;
-            /** @description Optional `meta_mapping.json` content. */
-            meta_mapping?: unknown;
-            /** @description Pack format version recorded in the manifest (defaults to `1.0`). */
-            version?: string | null;
-            /** @description The world IR (a `probe_world::WorldModel` shape). */
-            world_ir: unknown;
         };
         /** @description *"이 후보가 저 행일 수 있다"* — 근거와 함께 (TASK-167 ③-b). */
         HostMatch: {
@@ -1335,7 +1325,13 @@ export interface components {
              *     gives promotion something to pin (TASK-060 · TASK-178).
              */
             work_instruction_pins: unknown;
-            world_pack_hash: string;
+            /**
+             * @description Promotion output (ADR-067): the immutable world pack assembled from the
+             *     pinned background version + this overlay when the solution went live.
+             *     `None` for a draft that has not been promoted (a clone starts `None`;
+             *     artifacts are not copied). A live solution always has one (BR-SOL-07).
+             */
+            world_pack_hash?: string | null;
         };
         /**
          * @description One handshake stage: what the robot expects from the equipment, what it
@@ -1644,11 +1640,6 @@ export interface components {
             policy_json?: unknown;
             robot_assignments?: unknown;
             sw_package_ids?: unknown;
-            /**
-             * @description ADR-020 "배경 업데이트" — explicit re-pin to another world pack of the
-             *     same map (draft only, like every definition edit). Absent = keep.
-             */
-            world_pack_hash?: string | null;
         };
         UpdateUser: {
             /** @description `null` clears it. */

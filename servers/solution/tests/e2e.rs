@@ -40,21 +40,6 @@ async fn fixture() -> Option<Fixture> {
     .await
 }
 
-/// A minimal but valid world IR (`probe_world::WorldModel` shape).
-fn sample_ir() -> Value {
-    json!({
-        "geometry": { "structures": [], "obstacles": [], "walkable_areas": [] },
-        "semantic": { "zones": [], "equipments": [], "ports": [] },
-        "operational": { "state_variables": {}, "initial_state": {}, "reservations": [] },
-        "navigation": {
-            "route_nodes": [
-                { "id": "N1", "position": { "x": 0.0, "y": 0.0, "theta": 0.0 }, "constraints": [] }
-            ],
-            "route_links": []
-        }
-    })
-}
-
 /// 계열을 세우고 그 아래에 **OS 빌드** 하나를 올린다 (0031 — 등록이 두 걸음이 됐다).
 /// 돌려주는 것은 릴리즈 상세이고, 계열 id 는 그 안의 `package_id` 다.
 async fn upload_package(app: &Router, file: &[u8], target: &str) -> (StatusCode, Value) {
@@ -137,16 +122,11 @@ async fn full_solution_lifecycle_flow() {
     assert_eq!(status, StatusCode::CREATED, "map: {map}");
     let map_id = map["id"].as_str().unwrap().to_owned();
 
-    // 2. Generate the World Pack for that map.
-    let (status, pack) = send(
-        &fx.app,
-        "POST",
-        &format!("{api}/maps/{map_id}/world-packs"),
-        Some(json!({ "world_ir": sample_ir() })),
-    )
-    .await;
-    assert_eq!(status, StatusCode::CREATED, "world pack: {pack}");
-    let world_pack_hash = pack["world_pack_hash"].as_str().unwrap().to_owned();
+    // 2. Publish one background version (seeded straight into the table — the
+    //    import pipeline is `map_versions`' own suite). The World Pack is no
+    //    longer made here: promotion assembles it on this version (ADR-067).
+    let map_uuid = Uuid::parse_str(&map_id).unwrap();
+    common::seed_map_version(&fx.pool, map_uuid, 1).await;
 
     // 3. Register a robot model the solution will reference.
     let (status, model) = send(
@@ -171,7 +151,6 @@ async fn full_solution_lifecycle_flow() {
         Some(json!({
             "name": "e2e-solution",
             "map_id": map_id,
-            "world_pack_hash": world_pack_hash,
             "robot_assignments": [{ "model_id": model_id, "count": 1 }],
             "environment_profile": "LIVE"
         })),
@@ -222,6 +201,12 @@ async fn full_solution_lifecycle_flow() {
     .await;
     assert_eq!(status, StatusCode::OK, "promote: {outcome}");
     assert_eq!(outcome["promoted"], true);
+    // ADR-067: the live solution now carries the pack promotion assembled.
+    let world_pack_hash = outcome["solution"]["world_pack_hash"]
+        .as_str()
+        .expect("promotion produces the world pack")
+        .to_owned();
+    assert_eq!(world_pack_hash.len(), 64, "{outcome}");
     assert_eq!(outcome["solution"]["lifecycle"], "live");
 
     // 7. Now LIVE start succeeds, then stop.

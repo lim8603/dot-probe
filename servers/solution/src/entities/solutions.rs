@@ -78,7 +78,11 @@ pub struct Solution {
     /// and extent from *this* version, never from "the newest". `None` only
     /// while the background has no published version.
     pub map_version_id: Option<Uuid>,
-    pub world_pack_hash: String,
+    /// Promotion output (ADR-067): the immutable world pack assembled from the
+    /// pinned background version + this overlay when the solution went live.
+    /// `None` for a draft that has not been promoted (a clone starts `None`;
+    /// artifacts are not copied). A live solution always has one (BR-SOL-07).
+    pub world_pack_hash: Option<String>,
     pub robot_assignments: Value,
     pub policy_json: Option<Value>,
     pub sw_package_ids: Option<Value>,
@@ -114,7 +118,13 @@ pub struct CreateSolution {
     /// map's newest published version *at creation time* (still a pin —
     /// later publishes do not move it).
     pub map_version_id: Option<Uuid>,
-    pub world_pack_hash: String,
+    /// Retired input (ADR-067 결정 1). The world pack is a promotion output;
+    /// a client still sending this key is running the old contract, so the
+    /// request is refused (422) rather than silently ignored. Not part of the
+    /// schema — the key is gone, this only catches stragglers.
+    #[serde(default)]
+    #[schema(ignore)]
+    pub world_pack_hash: Option<Value>,
     #[serde(default = "empty_array")]
     pub robot_assignments: Value,
     pub policy_json: Option<Value>,
@@ -132,9 +142,11 @@ pub struct UpdateSolution {
     pub robot_assignments: Value,
     pub policy_json: Option<Value>,
     pub sw_package_ids: Option<Value>,
-    /// ADR-020 "배경 업데이트" — explicit re-pin to another world pack of the
-    /// same map (draft only, like every definition edit). Absent = keep.
-    pub world_pack_hash: Option<String>,
+    /// Retired input (ADR-067 결정 4): re-pin is the background **version**
+    /// axis only. A present key is refused (422) — see `CreateSolution`.
+    #[serde(default)]
+    #[schema(ignore)]
+    pub world_pack_hash: Option<Value>,
     /// ADR-020 "배경 업데이트" for the background version: re-pin to another
     /// published version of the same map. Absent = keep.
     pub map_version_id: Option<Uuid>,
@@ -227,23 +239,24 @@ async fn create(
             body.environment_profile
         )));
     }
+    reject_world_pack_hash(body.world_pack_hash.as_ref())?;
     if let Some(version_id) = body.map_version_id {
         check_map_version(&state, body.map_id, version_id).await?;
     }
     // No version given = pin the newest published one *now* (ADR-020 §4: a
     // draft pins from day one; there is no "follow the latest" state).
+    // `world_pack_hash` is not written: promotion produces it (ADR-067).
     let row = sqlx::query_as::<_, Solution>(
         "INSERT INTO solutions
-            (name, map_id, world_pack_hash, robot_assignments, policy_json,
+            (name, map_id, robot_assignments, policy_json,
              sw_package_ids, environment_profile, organization_id, map_version_id)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8,
-                 COALESCE($9, (SELECT id FROM map_versions WHERE map_id = $2
+         VALUES ($1, $2, $3, $4, $5, $6, $7,
+                 COALESCE($8, (SELECT id FROM map_versions WHERE map_id = $2
                                 ORDER BY version_no DESC LIMIT 1)))
          RETURNING *",
     )
     .bind(&body.name)
     .bind(body.map_id)
-    .bind(&body.world_pack_hash)
     .bind(&body.robot_assignments)
     .bind(&body.policy_json)
     .bind(&body.sw_package_ids)
@@ -253,6 +266,99 @@ async fn create(
     .fetch_one(&state.pool)
     .await?;
     Ok((StatusCode::CREATED, Json(row)))
+}
+
+/// ADR-067 결정 1: the world pack is not an input any more. A request that still
+/// carries the key is an old client — refuse loudly instead of letting it run
+/// on a contract it does not have.
+fn reject_world_pack_hash(present: Option<&Value>) -> ApiResult<()> {
+    match present {
+        None => Ok(()),
+        Some(_) => Err(ApiError::Validation(
+            "world_pack_hash is no longer an input — the world pack is produced at promotion \
+             (ADR-067); pin a background version with map_version_id instead"
+                .to_owned(),
+        )),
+    }
+}
+
+/// The pinned background version as gate (a) reads it (`map_versions`, not the
+/// view — no user join needed here).
+#[derive(sqlx::FromRow)]
+struct BackgroundRow {
+    id: Uuid,
+    map_id: Uuid,
+    version_no: i32,
+    content_hash: String,
+    crs: Value,
+    extent: Value,
+    layer_mapping: Value,
+}
+
+#[derive(sqlx::FromRow)]
+struct UnitRow {
+    id: Uuid,
+    name: String,
+    equipment_type: String,
+}
+
+/// Gate (a) and the promotion artifact in one step (ADR-067 결정 3): the
+/// pinned background version must be published (a row of this map), and the
+/// overlay must assemble into a valid World IR on top of it. `Ok(Err(detail))`
+/// is a gate failure with its reason; `Err(_)` is a database error.
+async fn assemble_pack(
+    state: &AppState,
+    current: &Solution,
+    overlay: &Value,
+) -> ApiResult<Result<super::world_ir::Assembled, String>> {
+    let Some(version_id) = current.map_version_id else {
+        return Ok(Err(
+            "핀된 배경 버전이 없습니다 — 배경을 발행하고 그 버전을 핀해야 승격할 수 있습니다"
+                .to_owned(),
+        ));
+    };
+    let background = sqlx::query_as::<_, BackgroundRow>(
+        "SELECT id, map_id, version_no, content_hash, crs, extent, layer_mapping
+         FROM map_versions WHERE id = $1 AND map_id = $2",
+    )
+    .bind(version_id)
+    .bind(current.map_id)
+    .fetch_optional(&state.pool)
+    .await?;
+    let Some(bg) = background else {
+        return Ok(Err(
+            "핀된 배경 버전이 이 배경의 발행 버전이 아닙니다".to_owned()
+        ));
+    };
+    let refs = super::overlays::equipment_refs(overlay);
+    let units = if refs.is_empty() {
+        Vec::new()
+    } else {
+        sqlx::query_as::<_, UnitRow>(
+            "SELECT id, name, equipment_type FROM equipment_rows WHERE id = ANY($1)",
+        )
+        .bind(&refs)
+        .fetch_all(&state.pool)
+        .await?
+    };
+    let units: Vec<super::world_ir::UnitFact> = units
+        .into_iter()
+        .map(|u| super::world_ir::UnitFact {
+            id: u.id,
+            name: u.name,
+            kind: u.equipment_type,
+        })
+        .collect();
+    let background = super::world_ir::Background {
+        map_id: bg.map_id,
+        version_id: bg.id,
+        version_no: bg.version_no,
+        content_hash: bg.content_hash,
+        crs: bg.crs,
+        extent: bg.extent,
+        layer_mapping: bg.layer_mapping,
+    };
+    Ok(super::world_ir::assemble(&background, overlay, &units))
 }
 
 /// A background-version pin must name a published version of *this* map —
@@ -287,26 +393,9 @@ async fn update(
 ) -> ApiResult<Response> {
     require_solution_write(&user)?;
     let expected = expected_version(&headers)?;
-    // Re-pin ("배경 업데이트") must stay within the solution's own map —
-    // a cross-map hash would otherwise persist silently and only surface
-    // as a gate failure much later (#092 Sage review). World packs are
-    // immutable rows, so this pre-check cannot go stale.
-    if let Some(hash) = &body.world_pack_hash {
-        let same_map: bool = sqlx::query_scalar(
-            "SELECT EXISTS (SELECT 1 FROM world_packs w
-              JOIN solutions s ON s.id = $2
-              WHERE w.world_pack_hash = $1 AND w.map_id = s.map_id)",
-        )
-        .bind(hash)
-        .bind(id)
-        .fetch_one(&state.pool)
-        .await?;
-        if !same_map {
-            return Err(ApiError::Validation(
-                "world_pack_hash does not belong to this solution's map".to_owned(),
-            ));
-        }
-    }
+    reject_world_pack_hash(body.world_pack_hash.as_ref())?;
+    // Re-pin ("배경 업데이트") is the background-version axis only (ADR-067
+    // 결정 4) and must stay within the solution's own map.
     if let Some(version_id) = body.map_version_id {
         let current = fetch(&state, id).await?;
         check_map_version(&state, current.map_id, version_id).await?;
@@ -314,9 +403,8 @@ async fn update(
     let row = sqlx::query_as::<_, Solution>(
         "UPDATE solutions SET
             name = $2, robot_assignments = $3, policy_json = $4, sw_package_ids = $5,
-            world_pack_hash = COALESCE($7, world_pack_hash),
-            organization_id = $8,
-            map_version_id = COALESCE($9, map_version_id),
+            organization_id = $7,
+            map_version_id = COALESCE($8, map_version_id),
             version = version + 1, updated_at = now()
          WHERE id = $1 AND ($6::integer IS NULL OR version = $6) AND lifecycle = 'draft'
          RETURNING *",
@@ -327,7 +415,6 @@ async fn update(
     .bind(&body.policy_json)
     .bind(&body.sw_package_ids)
     .bind(expected)
-    .bind(&body.world_pack_hash)
     .bind(body.organization_id)
     .bind(body.map_version_id)
     .fetch_optional(&state.pool)
@@ -784,9 +871,10 @@ async fn set_profile(
     }
 }
 
-/// Clone — ADR-020 "재사용 = 복사": keep the background pins (map +
-/// world-pack hash), deep-copy the owned composition (assignments, policy,
-/// SW pins), and start the copy as a fresh draft.
+/// Clone — ADR-020 "재사용 = 복사": keep the background pin (map + version),
+/// deep-copy the owned composition (assignments, policy, SW pins), and start
+/// the copy as a fresh draft. The world pack is **not** copied (ADR-067
+/// 결정 2): it is a promotion output, and the clone has not been promoted.
 async fn clone_solution(
     State(state): State<AppState>,
     Path(id): Path<Uuid>,
@@ -802,14 +890,13 @@ async fn clone_solution(
     let mut tx = state.pool.begin().await?;
     let row = sqlx::query_as::<_, Solution>(
         "INSERT INTO solutions
-            (name, map_id, world_pack_hash, robot_assignments, policy_json,
+            (name, map_id, robot_assignments, policy_json,
              sw_package_ids, environment_profile, map_version_id)
-         VALUES ($1, $2, $3, $4, $5, $6, 'SIMULATION', $7)
+         VALUES ($1, $2, $3, $4, $5, 'SIMULATION', $6)
          RETURNING *",
     )
     .bind(&name)
     .bind(source.map_id)
-    .bind(&source.world_pack_hash)
     .bind(&source.robot_assignments)
     .bind(&source.policy_json)
     .bind(&source.sw_package_ids)
@@ -893,16 +980,6 @@ async fn promote(
     // The two real checks are independent reads — evaluate them concurrently
     // (TASK-154 ⑤); the MS-006 engines will slot in as further join arms.
     let layout_integrity = async {
-        // (a) the pinned pack exists and belongs to the pinned map.
-        let pack_ok = sqlx::query_scalar::<_, bool>(
-            "SELECT EXISTS (SELECT 1 FROM world_packs
-              WHERE world_pack_hash = $1 AND map_id = $2)",
-        )
-        .bind(&current.world_pack_hash)
-        .bind(current.map_id)
-        .fetch_one(&state.pool)
-        .await?;
-
         // (b) the solution has a saved overlay whose geometry still passes
         // structural validation. A solution with no layout, or one whose stored
         // geometry no longer meets the current structural invariants (e.g.
@@ -926,13 +1003,22 @@ async fn promote(
             .filter(|_| overlay_ok)
             .and_then(super::overlays::route_graph_defect);
 
-        ApiResult::Ok((
-            pack_ok && overlay_ok && route_defect.is_none(),
-            route_defect,
-        ))
+        // (a) ADR-067: the pinned background version is published and the
+        // overlay assembles into a World IR on top of it (dry-run of the very
+        // pack promotion will store). Only attempted once (b)/(c) hold — their
+        // detail is the more actionable one when they do not.
+        let assembled = match overlay_data.as_ref() {
+            Some(data) if overlay_ok && route_defect.is_none() => {
+                assemble_pack(&state, &current, data).await?
+            }
+            _ => Err(String::new()),
+        };
+        let detail =
+            route_defect.or_else(|| assembled.as_ref().err().cloned().filter(|s| !s.is_empty()));
+        ApiResult::Ok((assembled.is_ok(), detail, assembled.ok()))
     };
     let (
-        (layout_integrity_passed, layout_integrity_detail),
+        (layout_integrity_passed, layout_integrity_detail, assembled),
         sw_pins_ok,
         (protocol_pins, protocol_pins_ok),
     ) = tokio::try_join!(
@@ -970,7 +1056,24 @@ async fn promote(
         }));
     }
 
-    let promoted = switch_live(&mut tx, &user, &ip, &current, &gate, &protocol_pins).await?;
+    // ADR-067 결정 2: promotion writes the artifact. Same content = same hash =
+    // the existing row is reused (never a 409 here). A *forced* promotion whose
+    // gate (a) failed has nothing to store — the hash stays NULL and the gate
+    // row on record says why; that is the one live shape without a pack.
+    let world_pack_hash = match &assembled {
+        Some(pack) => Some(super::world_packs::store(&mut *tx, current.map_id, pack).await?),
+        None => None,
+    };
+    let promoted = switch_live(
+        &mut tx,
+        &user,
+        &ip,
+        &current,
+        &gate,
+        &protocol_pins,
+        world_pack_hash.as_deref(),
+    )
+    .await?;
     tx.commit().await?;
     Ok(Json(PromoteOutcome {
         promoted: true,
@@ -989,6 +1092,7 @@ async fn switch_live(
     current: &Solution,
     gate: &PromotionGate,
     protocol_pins: &Value,
+    world_pack_hash: Option<&str>,
 ) -> ApiResult<Solution> {
     // A running live solution must be stopped before it can be switched out —
     // retiring it mid-run would leave a retired-but-Running(Live) orphan the
@@ -1019,12 +1123,14 @@ async fn switch_live(
     .await?;
     let promoted = sqlx::query_as::<_, Solution>(
         "UPDATE solutions SET lifecycle = 'live', environment_profile = 'LIVE',
-            protocol_pins = $2, version = version + 1, updated_at = now()
+            protocol_pins = $2, world_pack_hash = COALESCE($3, world_pack_hash),
+            version = version + 1, updated_at = now()
          WHERE id = $1
          RETURNING *",
     )
     .bind(current.id)
     .bind(protocol_pins)
+    .bind(world_pack_hash)
     .fetch_one(&mut **tx)
     .await?;
     audit::record(

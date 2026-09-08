@@ -714,8 +714,9 @@ fn protocol_refs(data: &Value) -> Vec<(usize, Uuid, Option<u32>)> {
         .unwrap_or_default()
 }
 
-/// 개체 참조 배치의 id 목록 (검증 뒤라 전부 UUID 다).
-fn equipment_refs(data: &Value) -> Vec<Uuid> {
+/// 개체 참조 배치의 id 목록 (검증 뒤라 전부 UUID 다). 승격의 IR 조립도 쓴다
+/// (`solutions::assemble_pack`, ADR-067).
+pub(crate) fn equipment_refs(data: &Value) -> Vec<Uuid> {
     data.get("equipments")
         .and_then(Value::as_array)
         .map(|items| {

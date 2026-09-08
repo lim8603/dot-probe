@@ -33,11 +33,6 @@ export function shortHash(hash: string): string {
   return hash.length > 8 ? hash.slice(0, 8) : hash;
 }
 
-/** 월드팩 셀렉트 옵션 라벨 — 생성 폼·재핀 다이얼로그 공용(버전 식별 표기 단일화). */
-export function formatWorldPackOption(createdAt: string, hash: string, locale: string): string {
-  return `${new Date(createdAt).toLocaleString(locale)} · @${shortHash(hash)}`;
-}
-
 /** 게이트 체크 항목 순서 — J6 체크리스트 5항목 고정 (ADR-020). */
 export const GATE_CHECKS = [
   'replay_passed',

@@ -519,8 +519,7 @@
         "type": "object",
         "required": [
           "name",
-          "map_id",
-          "world_pack_hash"
+          "map_id"
         ],
         "properties": {
           "environment_profile": {
@@ -551,10 +550,7 @@
           },
           "policy_json": {},
           "robot_assignments": {},
-          "sw_package_ids": {},
-          "world_pack_hash": {
-            "type": "string"
-          }
+          "sw_package_ids": {}
         }
       },
       "CreateUser": {
@@ -839,33 +835,6 @@
           "min_y": {
             "type": "number",
             "format": "double"
-          }
-        }
-      },
-      "GenerateWorldPack": {
-        "type": "object",
-        "required": [
-          "world_ir"
-        ],
-        "properties": {
-          "description": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "meta_mapping": {
-            "description": "Optional `meta_mapping.json` content."
-          },
-          "version": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "description": "Pack format version recorded in the manifest (defaults to `1.0`)."
-          },
-          "world_ir": {
-            "description": "The world IR (a `probe_world::WorldModel` shape)."
           }
         }
       },
@@ -2737,7 +2706,6 @@
           "id",
           "name",
           "map_id",
-          "world_pack_hash",
           "robot_assignments",
           "state",
           "lifecycle",
@@ -2809,7 +2777,11 @@
             "description": "Pins on work instructions `[{ pack_id, version }]` and job templates\n`[{ template_id, version }]` (ADR-065 결과, 0053) — the same shape as\n`protocol_pins`. Nothing writes them yet: a solution references neither\ndomain (orders do, at run time), so they read `[]` until the order axis\ngives promotion something to pin (TASK-060 · TASK-178)."
           },
           "world_pack_hash": {
-            "type": "string"
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Promotion output (ADR-067): the immutable world pack assembled from the\npinned background version + this overlay when the solution went live.\n`None` for a draft that has not been promoted (a clone starts `None`;\nartifacts are not copied). A live solution always has one (BR-SOL-07)."
           }
         }
       },
@@ -3521,14 +3493,7 @@
           },
           "policy_json": {},
           "robot_assignments": {},
-          "sw_package_ids": {},
-          "world_pack_hash": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "description": "ADR-020 \"배경 업데이트\" — explicit re-pin to another world pack of the\nsame map (draft only, like every definition edit). Absent = keep."
-          }
+          "sw_package_ids": {}
         }
       },
       "UpdateUser": {
