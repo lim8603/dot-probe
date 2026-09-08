@@ -31,7 +31,7 @@
 
 | # | 내용 | 상태 |
 |---|---|---|
-| S0 | 서버 — 연동 참조표 엔드포인트(형식 셋 · 라이브만) · 배치 시 포트 자동 생성(cell.label · **cell.enabled** 복사) · **`Port.enabled`(Master #190 · ADR-066 Amendment 1 — 배치 포트 집합 = 타입 소유 · 편집기 ＋/－ 없음)** · **ADR-067 월드팩 = 승격 산출물**(생성/재핀 계약에서 `world_pack_hash` 제거 · 컬럼 NULL 허용 · promote 가 IR 조립 → 월드팩 생성 · 게이트 (a) 교체 · `POST …/world-packs` test-support 전용 · e2e 시드 정리) · openapi | Planned |
+| S0 | 서버 — **② ✅ ADR-067 월드팩 = 승격 산출물(#194 a997c2e9)**: 0054 NULL 허용 · 생성/재핀 계약에서 `world_pack_hash` 제거(키가 오면 422) · 복제 NULL · promote 게이트 (a) = `world_ir::assemble` dry-run → tx 안 `world_packs::store` → 해시 기록 · `POST …/world-packs` test-support 전용 · 시드/스위트/클라 최소 정합 · **③ ✅ 연동 참조표(#194 73d12228)**: `GET /solutions/{id}/reference-sheet?format=json\|csv\|xlsx` · 라이브만 409 · 절 6 · csv 한 파일(BOM · CRLF) · xlsx 시트 7(`rust_xlsxwriter`) · openapi · **① ⏳ 포트 = 개체 소유 + 오버레이 다섯 `enabled`**(ADR-066 Amendment 2 · 시안 #194 회신 뒤 — §#194 재범위) | **In Progress (#194)** — ② ③ Done · ① 시안 대기 |
 | S1 | 솔루션 1페이지 — 목록 452 + 임베드 상세 · 탭 5(게이트 탭 = `GatePanel`) · 내보내기 다이얼로그 · 흰 바탕 · 라우트 정합 | Planned |
 | S2 | 편집기 — 배치 탭 첫 · 이동 잠금 · 오버레이 머리 축소 · 규약 콤보 · 오버라이드 전 단계 표(TASK-174 ⓕ 흡수) · 포트 표 별칭 열 · **포트 「사용」 토글(＋/－ 제거 · 「지운 포트 되살리기」 철회 — Master #190)** · e2e | Planned |
 
