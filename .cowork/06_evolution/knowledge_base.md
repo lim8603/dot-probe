@@ -200,6 +200,11 @@
 - **로케일 블록 치환은 페이지 블록 안에서 찾는다 (#193)** — `solution.json` 에 `"versions": {` 가 넷(작업지시서 · 규약 · 배경 · 작업양식)에 있어 파일 전체 정규식의 첫 매치가 **파일 앞쪽의 남의 블록**(작업지시서)을 잡았다 → 배경 정리가 작업지시서 표 제목을 「발행 배경 버전」으로 덮었다. 단독 스펙은 통과하고 전체 실행에서만 드러났다(그 스펙이 뒤에 돌아서). 페이지 블록의 시작 인덱스부터 찾거나 `json` 으로 로드해 경로로 고칠 것.
 - **`getByLabel('이름')` 은 DataGrid 열 메뉴 버튼과 겹친다 (#193)** — MUI DataGrid 가 헤더마다 `aria-label="이름 column menu"` 버튼을 두어 strict mode 위반. 카드 입력은 `getByRole('textbox', { name: '이름', exact: true })` 로.
 - **카드 안 편집 초안은 (id, version) 에 묶어 둔다 (#193)** — `ProtocolDraft`/`TemplateDraft` 를 머리 행에 묶고 `dirty = draft.id === selected.id && draft.version === selected.version` 으로 판정하면 다른 행을 고르거나 서버가 버전을 올릴 때 초안이 저절로 버려진다 — 리셋 effect 가 필요 없다(J4 리마운트 선례와 같은 뜻).
+- **로케일 JSON 은 재직렬화하지 말고 텍스트로 고친다 (#194)** — `JSON.parse` → `stringify(null, 2)` 는 한 줄로 접힌 객체(`"columns": { … }`)를 전부 펼쳐 무관한 줄 수십을 diff 에 넣는다. 키 추가 · 문구 교체는 부모 블록에 앵커한 텍스트 치환(perl/Edit)으로, 바뀐 줄만 diff 에 남긴다.
+- **perl 로 한글 리터럴을 쓰면 `use utf8` 이 필수다 (#194)** — 소스의 한글을 바이트로 읽은 채 `:encoding(UTF-8)` 로 쓰면 이중 인코딩(`ìëí©`)이 되고 컴파일 · 단위 테스트는 모른다. e2e 의 `toContainText` 가 잡았다 — 로케일을 스크립트로 고친 뒤엔 그 문구를 화면에서 한 번 읽는 spec 을 남긴다.
+- **`Cargo.toml` 은 CRLF 다 — `\n` 앵커 정규식은 조용히 실패한다 (#194)** — `perl -0pi` 로 `(…\n)` 을 잡으면 0건 치환에 exit 0. `\r?\n` 으로 잡고 삽입 개행은 파일의 것(`/\r\n/ ? "\r\n" : "\n"`)을 쓴다. 치환 뒤 `grep` 으로 실물을 확인한다.
+- **같은 경로에 GET 이 남으면 POST 제거는 404 가 아니라 405 다 (#194)** — `POST /maps/{id}/world-packs` 를 feature 뒤로 옮겨도 `GET` 이 그 경로를 잡고 있어 axum 은 `405 Method Not Allowed` 를 낸다. 「라우트가 없다」 단언은 405 로 쓴다(`world_packs.rs` `producer_route_is_absent_without_test_support`).
+- **승격 게이트 (a) 의 사유는 조립기가 낸다 (#194)** — `world_ir::assemble` 이 `Err(String)` 으로 「핀된 배경 버전이 없습니다 / 접점 없는 포트 n / 배치가 참조하는 설비 개체가 없습니다 / 월드 IR 조립 실패: …」 를 내고 promote 가 그대로 `layout_integrity_detail` 에 싣는다. 새 규칙은 조립기에 넣지 promote 에 분기를 더하지 않는다.
 
 ## 외부 참고 자료
 

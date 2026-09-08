@@ -3105,3 +3105,39 @@ eslint/build 0 · **실 바이너리(S4a)·실 스택 브라우저(S4b) verify-b
 
 〔직전〕 2026-09-06 (#190 마감 — design-context 정리 · 검수 10건 판정 · 결정 4 · TASK-176 로봇 슬라이스. 상세 = [세션로그 #190](../members/lim8603/workspace/session_logs/session_2026-09-06_002.md).) 〔직전〕 2026-09-06 (#189 마감 — 디자인 A·B·C + 후속 2판 반입 · ADR-067 · 역할 부여 규칙 · TASK-176 사용자/조직/운반물 화면 · TASK-177/178 신설. 상세 = [세션로그 #189](../members/lim8603/workspace/session_logs/session_2026-09-06_001.md).) 〔직전〕 2026-09-05 (#188 — 디자인 2차 요청 3분할 · ADR-064/065/066 · TASK-175 S0 + TASK-176 서버 계약 · A 회신 반입. 상세 = [세션로그 #188](../members/lim8603/workspace/session_logs/session_2026-09-05_003.md).)
 
+
+## #194 마무리 하베스트 이관분 (2026-09-08, R1 — `project_state.md` 최근 3세션 = #194·#193·#192 유지)
+
+### 활성 Task — #191 원문
+
+**〔#191〕 ✅ 디자인 회신 반입(16파일 · 되물음 2 답 · 회신 대기 없음) · ✅ TASK-176 설비 슬라이스 Done(0051 · 포트 배열 · 제조사 필수 · 일괄 추가 + 시안 정합 동승) · ✅ TASK-176 배경 슬라이스 Done(0052 버전 설명 제거 + `restored_from` + 발행자 뷰 · 「+ 추가」 임포트 흡수 · 빈 배경 · 버전 표 발행자/출처/참조 · 되돌리기 확인만 · 참조 솔루션 핀 버전).** ▶ 다음 = TASK-176 작업지시서·작업양식 다이얼로그 → 안내 드로어 → 주문 프레임 → TASK-177 → TASK-178.
+
+### 상태 셀 — #191 이하 원문
+
+〔직전 #191〕 Green — #191(2026-09-06~07, 마감): 커밋 7(디자인 반입 1 · 설비 슬라이스 1 · 배경 슬라이스 1 · 문서 4) · 전부 `[skip ci]` · 마감 푸시 1회 · 로컬 게이트 전부 그린(fmt/clippy 0 · solution 전 스위트 `--no-fail-fast` 2회[sw_instances 옛 테스트 1 정정] · tsc/eslint 0 · vitest 259 · e2e equipments/robots/settings/payloads 7 · app-shell 8 · backgrounds 3 · master-layout/solutions 12 · 전체 82+ 통과 · sw-packages 2 = 로컬 전제 미충족[developer 계정 · 픽스처 OTA 키] 기존) · 9/21 풀런 전 미검증 코드 커밋 = #187 4 + #188 1 + #189 6 + #190 2 + #191 2 = 15.**
+
+### 마지막 갱신일 — #191 이하
+
+〔직전〕 2026-09-07 (#191 마감 — 디자인 회신 16파일 반입 · TASK-176 설비 · 배경 슬라이스 Done(0051 · 0052) · 시안 정합 동승. 상세 = [세션로그 #191](../members/lim8603/workspace/session_logs/session_2026-09-06_003.md).)
+
+### 한 줄 상태 — #191 원문
+
+〔#191 한 줄 상태〕 **Build Phase — #191(2026-09-06~07): 디자인 회신 16파일 반입 + 되물음 2 답 + **TASK-176 설비 슬라이스 Done**(0051 · 포트 배열 · 제조사 필수 · 일괄 추가 + 시안 정합 동승) + **TASK-176 배경 슬라이스 Done**(0052 = 버전 설명 제거 · `restored_from` · `map_version_rows` 발행자 · 「+ 추가」 임포트 흡수 · 빈 배경 v1 · 버전 표 발행자/출처/참조 n · 되돌리기 확인만 · 참조 솔루션 핀 버전 ↑). 다음 = 작업지시서·작업양식 다이얼로그.**
+
+### 현재 작업 스트림 — #191 원문
+
+- **#191 (2026-09-06~07) — 디자인 회신 반입 + TASK-176 설비 슬라이스 + 배경 슬라이스.** 〔배경〕 「배경슬라이스 시작」→실사(`maps.description` 이미 있음 · 위저드 `description: null` 뿐)→**0052**(DROP `map_versions.description` · `restored_from` · `map_version_rows` 뷰 `created_by_name`) · 발행 3종/복원 본문에서 설명 삭제 · 복원 = 무본문 · `RETURNING id` → 뷰 재조회 · openapi/gen:api · 테스트 정정(`common::admin_username()` — 픽스처 admin 은 `t-map_versions-admin`)→클라 `BackgroundAddDialog`(원본 파일 | 빈 배경 · 배경 설명 · 크기 분석값 잠김 · 빈 v1 폴링) · 위저드 `initialStaged`(업로드 단계 생략) · `mapVersionJobs.ts`(폴링 공용 · `originOf`) · `BackgroundsView`(버전 표 · 되돌리기 확인만 · 참조 솔루션 핀 버전 ↑ · 「새 버전 발행」 · 월드팩 계보 제거 · 편집 = 명칭/배경 설명/조직) · `useMasterDetailSelection.select` · 로케일 3종 · e2e backgrounds 3 재작성 + master-layout→게이트(fmt[정정 1] · clippy 0 · map_versions 15 · 전 스위트 · tsc/eslint 0 · vitest 259 · e2e backgrounds 3 · master-layout/solutions 12 · 스크린샷 2). 〔설비〕 브리핑→Master 「디자인 회신부터 받자」→curl 16/16 → 블록 3 + 📥 3 · §📋 1·8·9 구현 몫 · 되물음 답(접두어 = 서버 전역 한 벌 · 브레드크럼 첫 칸 유지) · 커밋 d2fcbd87→「TASK-176 설비 슬라이스 이어가자」→실사(치수 컬럼 없음 · 전원/인터페이스는 원래 없음)→**0051** `equipment_types.{width,depth,height}_mm` + 뷰 · 검증 · openapi/gen:api→클라(`EquipmentsView` 제조사 필수 · 치수 3칸 · 포트 배열 · 상세 요약 + 격자 · `EquipmentInstancePanel` 일괄 추가 `noun=asset` + 포트 칩 · `equipmentPorts.ts`)→동승(`CellArrayField` 스테퍼 + 점선 · `BatchCreateDialog` `/settings` 링크 `Trans` · 운반물 패널 프리필 · `SettingsView` 정합 · `NAV_SECTIONS` 「시스템」 절 + SideNav 특수 행 제거 + 브레드크럼)→로케일 3종(앵커 삽입 · `json.dumps` 재직렬화는 무관 줄 churn 이라 되돌림)→게이트(fmt/clippy 0 · solution 전 스위트[sw_instances 「조직 필터」 테스트가 `filter[organization_id]` 아닌 bare 파라미터를 써 DB 행 20 넘자 드러남 → 정정] · tsc/eslint 0 · vitest 259 · e2e 7 + app-shell 8[「로봇」 링크 중복 · 5번째 절 반영 정정] · 스크린샷 실측 2). 마이그레이션 번호 = 배경 슬라이스 0051 → **0052** 로 문서 7곳 정정. 상세 = [세션로그 #191](../members/lim8603/workspace/session_logs/session_2026-09-06_003.md).
+
+### 다음 시작점 — #191 마감 원문
+
+〔#191 마감 원문〕 **▶ 다음 세션(#192) = TASK-176 작업지시서 · 작업양식 추가 다이얼로그** (시안 `WorkInstructionMasterDetail` · `JobTemplateMasterDetail` A 판 · B 판 버전 탭은 TASK-177) → 페이지 안내 드로어(공통 · `SettingsView` 「?」 포함) → 주문 프레임 · 사용자 잠긴 칩 「잠김」 글자 → TASK-177 → TASK-178. ✅ 설비 · 배경 슬라이스 Done(#191 · 0051 · 0052 · 디자인 회신 대기 없음). 〔배경 슬라이스 계획 원문 · #191 완료〕 배경 슬라이스(**0052** = `maps.description` + `map_versions.description` 제거 + `restored_from` · `required_description` 제거 · 발행/복원 본문 · 「+ 추가」 = 임포트 흡수 + 빈 배경 + 「배경 설명」) → 작업지시서 · 작업양식 추가 다이얼로그 → 페이지 안내 드로어 → 주문 프레임 · 사용자 잠긴 칩 「잠김」 글자(작음) → TASK-177 → TASK-178. ✅ **#191 디자인 회신 반입 완료**(16파일 · 월드팩 칸 · 셀/포트 enable · §🔄 넷 · 되물음 2 답 = 접두어 전역 한 벌 · 브레드크럼 첫 칸 유지) — **디자인 회신 대기 없음.** 설비 슬라이스에 시안 정합 동승(셀 배열 조각 점선 · 안내 문구 · 스테퍼 꼴 · 접두어 도움말 `/settings` 링크 · `SettingsView` 정합[내비 「시스템 / 설정」 절 · 범위 한 줄 · 미리보기 · 읽기 전용 배너]). 푸시는 세션 끝 1회 `[skip ci]`(9/21 풀런 전 미검증 코드 커밋 = #187 4 + #188 1 + #189 6 + #190 2). 로컬 = docker `probe-postgres` up · `solution-serve-test` 종료(재기동 = `test-support,insecure-plaintext` 빌드 + env: `DATABASE_URL` · `JWT_SECRET` ≥32B · `OTA_PUBLIC_KEY` · `OTA_STORAGE_ROOT` · `MAP_STORAGE_ROOT`).**
+
+### 다음 시작점 — #190 마감 원문
+
+〔#190 마감 원문〕 ▶ #190 = ✅ ① `design/design-context.md` 정리 Done(Master 「1 정리부터」 · 3,814 → 980줄 · 닫힌 23절 원문 → `design-context-archive.md` 앵커 `arc-08`~`arc-30` · 본문 = §📋 열린 것(7) + 원문 7절 + §📦 닫힌 요약[요지 · 답 · 구현 자리 · 반입 커밋]) → ✅ ② Master 검수 10건 **판정 완료(#190 · 세션로그 #190 §2 원장)** — 승인 7(1·3·4·6·7·9는 견해 추가·10) · 정정 2(**5 배경 설명 = 배경 속성** · **9 셀/포트 enable = ADR-066 Amendment 1**) · 보완 1(8 배치 접두어 = 사용자 입력 + 전역 설정 기본값 → TASK-176 ⑨) · 이월 B57(로그인 서버 스로틀). ✅ 「**보관**」 확정(#190 · 로케일 ko/zh · e2e · 용어집 반영) · ✅ B57 승인 · 디자인 **동기화 요청**(§🔄 · 보관 어휘 · 접두어 프리필 · 전역 설정 페이지) 발신. ✅ **Master 결정 완료(#190)** = A 「버전 설명 제거」(ADR-064/065 Amendment 1 · 0050 = 배경 슬라이스 · TASK-175/177 반영) · B 재상정 6건 승인 — **검수 원장 잔여 0** → ✅ ③ TASK-176 **로봇 슬라이스 Done**(bc0ec4d5 · 0050 전역 설정 + `robot_instance_rows` · probe-world `Cell.enabled` · `CellArrayField` · `SettingsView` · e2e robots/settings + master 회귀 17) → **④ 설비(포트 배열 = 같은 셀 배열 조각 · 제조사 OrgCombo · 전원/인터페이스 제거 · 배치 다이얼로그 · 인스턴스 「포트」 요약) → 배경(0052 = `maps.description` + 버전 설명 제거 + `restored_from` · 「+ 추가」 임포트 흡수 · 빈 배경) → 작업지시서·작업양식 다이얼로그 → 안내 드로어 → 주문 프레임(작음)** → TASK-177 → TASK-178 → 설비 → 배경 → 다이얼로그 → 안내 드로어 → 주문 페이지 프레임(작은 후속) → TASK-177 → TASK-178. 디자인 다음 판 대기 = **월드팩 칸 제거(ADR-067) · 지운 포트 되살리기 한 줄 — 2건**(「사용자 잠긴 칩 「잠김」 글자」는 시안 수신 완료 · 구현 후속 = TASK-176 사용자, #190 정정). 푸시는 세션 끝 1회 `[skip ci]`(9/21 풀런 전 미검증 코드 커밋 = #187 4 + #188 1 + #189 6).**
+
+### my_state 다음 시작점 — #189 · #188 · #186 원문
+
+〔이전〕 **#189 → 다음 = ① `design/design-context.md` 정리(Master #189 마감 제안 · 승인 대기): 닫힌 항목(✅ 시안 반영 + 📥 수신 + 구현 반영 완료)은 원문을 `design/design-context-archive.md` 로 이관하고 본문엔 항목당 요지 · 답 · 구현 자리 3줄 + 반입 커밋 해시만 남긴다(§📋 열린 것 · 새 요청은 그대로 · 문서 구조 변경이라 Master 「가자」 뒤 착수) ② TASK-176 로봇 슬라이스(셀 배열 컴포넌트 + 별칭 칸 · 종류 칩 · `reach_mm` · `BatchCreateDialog` 재사용) → 설비 → 배경 → 다이얼로그 → 안내 드로어 → 주문 페이지 프레임(작은 후속) ③ TASK-177 → ④ TASK-178. 디자인 다음 판 대기 = 월드팩 칸 제거(ADR-067) · 지운 포트 되살리기 한 줄 · 사용자 잠긴 칩 「잠김」 글자. 푸시는 세션 끝 1회 `[skip ci]`(9/21 풀런 전 미검증 코드 커밋 = #187 4 + #188 1 + #189 6).**
+〔이전〕 **#188 → 다음 = TASK-176 화면 구현 착수(A 회신 시안 · 서버 계약 Done · 순서 권고 = TASK-176 §디자인 A 회신: 로봇 → 설비 → 운반물(⑧ 서버 포함) → 사용자 → 배경 → 조직 → 작업지시서·작업양식 → 페이지 안내 드로어·참조 솔루션 표). B·C 회신 오면 반입(RBAC 표 되돌림 확인) → TASK-175 S1 · 버전 UX TASK · 편집기 배치 탭 TASK 신설. ⏰ 9/21 CI 풀런.**
+〔이전〕 **#186 → 다음 = ① Master 가 편집기 오버레이 탭 시안을 직접 손본다(#179 특별세션 합류) → ② TASK-174 후속 6건(계약 3: `referenced_by{live,draft}` · `GET /protocols/{id}/pins` · `Port.comm_id` → 화면 3: 상세 카드 저작 · 점선 칩 · 오버라이드 축소) → ③ 검수 7건 → ⏰ 9/21 CI 풀런.** 상세 = project_state §다음 시작점.
