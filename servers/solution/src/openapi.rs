@@ -17,8 +17,8 @@ use crate::cad;
 use crate::entities::{
     agent_discovery, audit, batch, capabilities, equipment_kinds, equipment_types, equipments,
     job_templates, map_versions, maps, organizations, overlays, payload_instances, payloads,
-    promotion_gates, protocols, robot_instances, robot_models, settings, simulation_jobs,
-    solutions, sw_instances, sw_operations, sw_packages, sw_releases, users,
+    promotion_gates, protocols, reference_sheet, robot_instances, robot_models, settings,
+    simulation_jobs, solutions, sw_instances, sw_operations, sw_packages, sw_releases, users,
     work_instruction_packs, world_packs,
 };
 
@@ -112,6 +112,15 @@ use crate::entities::{
         solutions::SyncSimulationOutcome,
         promotion_gates::PromotionGate,
         promotion_gates::CreateGate,
+        reference_sheet::ReferenceSheet,
+        reference_sheet::SheetSolution,
+        reference_sheet::SheetZone,
+        reference_sheet::SheetNode,
+        reference_sheet::SheetEquipment,
+        reference_sheet::SheetPort,
+        reference_sheet::SheetPayloadType,
+        reference_sheet::SheetJobTemplate,
+        reference_sheet::SheetSlot,
         audit::AuditEntry,
         sw_packages::SwPackage,
         sw_packages::SwPackageRow,
@@ -185,6 +194,7 @@ mod tests {
             "WorkInstructionVersion",
             "JobTemplateVersion",
             "WorldPackRow",
+            "ReferenceSheet",
         ] {
             assert!(schemas.contains_key(name), "schema {name} missing");
         }

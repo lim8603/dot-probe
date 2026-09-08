@@ -88,6 +88,8 @@ jsonwebtoken = { workspace = true }
 bcrypt = { workspace = true }
 ipnet = { workspace = true }
 utoipa = { workspace = true }
+# 연동 참조표 xlsx (TASK-178 S0 ③) — 라이브 솔루션 상세의 「내보내기」 한 자리.
+rust_xlsxwriter = { workspace = true }
 probe-world = { path = "../../core/probe-world" }
 # Transport security — one place decides whether a surface listens over TLS
 # (ADR-041). `issue` is off: the certificate generator is a separate binary and

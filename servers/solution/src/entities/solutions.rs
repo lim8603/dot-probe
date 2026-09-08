@@ -203,6 +203,11 @@ pub fn routes() -> Router<AppState> {
         .route("/solutions/{id}", get(get_one).put(update).delete(delete))
         .route("/solutions/{id}/start", post(start))
         .route("/solutions/{id}/stop", post(stop))
+        // 연동 참조표 (TASK-178 S0 ③) — 라이브만, 형식 json/csv/xlsx.
+        .route(
+            "/solutions/{id}/reference-sheet",
+            get(super::reference_sheet::export),
+        )
         .route("/solutions/{id}/environment-profile", put(set_profile))
         .route("/solutions/{id}/robot-assignments", put(set_assignments))
         .route("/solutions/{id}/sync-fleet", post(sync_fleet))
@@ -1263,7 +1268,7 @@ async fn history(
 }
 
 /// Fetch a solution or map a missing row to 404.
-async fn fetch(state: &AppState, id: Uuid) -> ApiResult<Solution> {
+pub(crate) async fn fetch(state: &AppState, id: Uuid) -> ApiResult<Solution> {
     sqlx::query_as::<_, Solution>("SELECT * FROM solutions WHERE id = $1")
         .bind(id)
         .fetch_optional(&state.pool)

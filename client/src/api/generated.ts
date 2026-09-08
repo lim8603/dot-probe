@@ -1023,6 +1023,15 @@ export interface components {
             /** @description Entity key the console maps to a localized label. */
             entity: string;
         };
+        ReferenceSheet: {
+            equipments: components["schemas"]["SheetEquipment"][];
+            job_templates: components["schemas"]["SheetJobTemplate"][];
+            nodes: components["schemas"]["SheetNode"][];
+            payload_types: components["schemas"]["SheetPayloadType"][];
+            ports: components["schemas"]["SheetPort"][];
+            solution: components["schemas"]["SheetSolution"];
+            zones: components["schemas"]["SheetZone"][];
+        };
         /**
          * @description Who references a protocol: a **draft** does so from its overlay and pins at
          *     promotion; a **live or retired** solution holds a pin (retired keeps its
@@ -1188,6 +1197,81 @@ export interface components {
             /** Format: uuid */
             updated_by?: string | null;
             value: unknown;
+        };
+        SheetEquipment: {
+            enabled: boolean;
+            /**
+             * Format: uuid
+             * @description Master-data unit (`equipments.id`) when the placement references one.
+             */
+            equipment_id?: string | null;
+            /** @description Placement id — what ports and orders name. */
+            id: string;
+            kind?: string | null;
+            /** @description Unit name from master data (or the legacy label on the placement). */
+            name?: string | null;
+            type_name?: string | null;
+        };
+        SheetJobTemplate: {
+            /** Format: uuid */
+            id: string;
+            name: string;
+            slots: components["schemas"]["SheetSlot"][];
+            /** Format: int32 */
+            version: number;
+        };
+        SheetNode: {
+            enabled: boolean;
+            id: string;
+            label?: string | null;
+        };
+        SheetPayloadType: {
+            /** Format: uuid */
+            id: string;
+            name: string;
+        };
+        SheetPort: {
+            /** @description Alias (`Port.label`, copied from the unit's cell array). */
+            alias?: string | null;
+            /** @description `In` · `Out` · `Both`. */
+            direction: string;
+            enabled: boolean;
+            equip_id?: string | null;
+            /** @description Port key — the order parameter value. */
+            id: string;
+            /** Format: int64 */
+            level?: number | null;
+            node_id?: string | null;
+        };
+        /** @description One `{name}` an order must supply, with the step that consumes it. */
+        SheetSlot: {
+            name: string;
+            /** @description The step's `kind` (`Primitive` · `PackRef`). */
+            step_kind?: string | null;
+            /**
+             * @description The step target the slot sits in, e.g. `{from_port}` — what shape of
+             *     value it wants is read off the target (ADR-060 slots stay names).
+             */
+            target: string;
+        };
+        SheetSolution: {
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            map_id: string;
+            /** Format: uuid */
+            map_version_id?: string | null;
+            name: string;
+            /** Format: int32 */
+            version: number;
+            /** @description The promotion artifact this sheet describes (ADR-067). */
+            world_pack_hash?: string | null;
+        };
+        SheetZone: {
+            enabled: boolean;
+            id: string;
+            name?: string | null;
+            taxonomy?: string | null;
         };
         /** @description One signal line: its bit in the direction's byte and how it behaves. */
         Signal: {

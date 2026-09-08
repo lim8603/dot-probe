@@ -164,7 +164,7 @@ fn validate_skeleton(skeleton: &Value) -> ApiResult<()> {
 /// scan (`servers/fleet/src/template.rs`): an unmatched `{` ends the scan and
 /// its tail is a literal, so what we enumerate here is exactly what expansion
 /// will fill — the two must not drift.
-fn placeholder_tokens(raw: &str) -> Vec<&str> {
+pub(crate) fn placeholder_tokens(raw: &str) -> Vec<&str> {
     let mut out = Vec::new();
     let mut rest = raw;
     while let Some(open) = rest.find('{') {

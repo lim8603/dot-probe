@@ -2156,6 +2156,59 @@
           }
         }
       },
+      "ReferenceSheet": {
+        "type": "object",
+        "required": [
+          "solution",
+          "zones",
+          "nodes",
+          "equipments",
+          "ports",
+          "payload_types",
+          "job_templates"
+        ],
+        "properties": {
+          "equipments": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SheetEquipment"
+            }
+          },
+          "job_templates": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SheetJobTemplate"
+            }
+          },
+          "nodes": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SheetNode"
+            }
+          },
+          "payload_types": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SheetPayloadType"
+            }
+          },
+          "ports": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SheetPort"
+            }
+          },
+          "solution": {
+            "$ref": "#/components/schemas/SheetSolution"
+          },
+          "zones": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SheetZone"
+            }
+          }
+        }
+      },
       "ReferencedBy": {
         "type": "object",
         "description": "Who references a protocol: a **draft** does so from its overlay and pins at\npromotion; a **live or retired** solution holds a pin (retired keeps its\npins for rollback). What the detail card needs before an edit — a head\npinned by a non-draft solution moves to a new version.",
@@ -2503,6 +2556,252 @@
             "format": "uuid"
           },
           "value": {}
+        }
+      },
+      "SheetEquipment": {
+        "type": "object",
+        "required": [
+          "id",
+          "enabled"
+        ],
+        "properties": {
+          "enabled": {
+            "type": "boolean"
+          },
+          "equipment_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "Master-data unit (`equipments.id`) when the placement references one."
+          },
+          "id": {
+            "type": "string",
+            "description": "Placement id — what ports and orders name."
+          },
+          "kind": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "name": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Unit name from master data (or the legacy label on the placement)."
+          },
+          "type_name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
+      "SheetJobTemplate": {
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "version",
+          "slots"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "name": {
+            "type": "string"
+          },
+          "slots": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SheetSlot"
+            }
+          },
+          "version": {
+            "type": "integer",
+            "format": "int32"
+          }
+        }
+      },
+      "SheetNode": {
+        "type": "object",
+        "required": [
+          "id",
+          "enabled"
+        ],
+        "properties": {
+          "enabled": {
+            "type": "boolean"
+          },
+          "id": {
+            "type": "string"
+          },
+          "label": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
+      "SheetPayloadType": {
+        "type": "object",
+        "required": [
+          "id",
+          "name"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "name": {
+            "type": "string"
+          }
+        }
+      },
+      "SheetPort": {
+        "type": "object",
+        "required": [
+          "id",
+          "direction",
+          "enabled"
+        ],
+        "properties": {
+          "alias": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Alias (`Port.label`, copied from the unit's cell array)."
+          },
+          "direction": {
+            "type": "string",
+            "description": "`In` · `Out` · `Both`."
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "equip_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "id": {
+            "type": "string",
+            "description": "Port key — the order parameter value."
+          },
+          "level": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "node_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
+      "SheetSlot": {
+        "type": "object",
+        "description": "One `{name}` an order must supply, with the step that consumes it.",
+        "required": [
+          "name",
+          "target"
+        ],
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "step_kind": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The step's `kind` (`Primitive` · `PackRef`)."
+          },
+          "target": {
+            "type": "string",
+            "description": "The step target the slot sits in, e.g. `{from_port}` — what shape of\nvalue it wants is read off the target (ADR-060 slots stay names)."
+          }
+        }
+      },
+      "SheetSolution": {
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "version",
+          "map_id"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "map_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "map_version_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "name": {
+            "type": "string"
+          },
+          "version": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "world_pack_hash": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The promotion artifact this sheet describes (ADR-067)."
+          }
+        }
+      },
+      "SheetZone": {
+        "type": "object",
+        "required": [
+          "id",
+          "enabled"
+        ],
+        "properties": {
+          "enabled": {
+            "type": "boolean"
+          },
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "taxonomy": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
         }
       },
       "Signal": {

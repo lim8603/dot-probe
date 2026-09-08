@@ -139,6 +139,11 @@ tiny-skia = "0.12"
 # recorder writes.
 mcap = { version = "0.25", default-features = false, features = ["zstd"] }
 
+# 연동 참조표 xlsx 내보내기 (TASK-178 S0 ③ · ADR-062 「연동 참조표」). 순수 Rust · MIT ·
+# 트리에 새로 드는 것은 넷(rust_xlsxwriter · zip · zlib-rs · typed-path) — 출하 바이너리에 실리니 부품표(ADR-040)에 잡힌다. 상위 시스템(MES ·
+# WMS)이 오더 파라미터를 채울 이름 · ID 묶음을 시트 여섯으로 낸다 — csv · json 은 손으로.
+rust_xlsxwriter = { version = "0.99", default-features = false }
+
 # Common value types (DB rows / JSON DTOs)
 uuid = { version = "1", features = ["v4", "serde"] }
 chrono = { version = "0.4", default-features = false, features = ["serde", "clock"] }
