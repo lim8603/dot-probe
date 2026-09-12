@@ -3447,3 +3447,29 @@ TASK-166 이 ①~④ 전부 Done 이므로 **TASK-064 ④ 의 선행이 완전�
 
 〔직전〕 2026-09-08 (#193 — TASK-177 S1 + S2 완주 → **TASK-177 Done**. 상세 = [세션로그 #193](../members/lim8603/workspace/session_logs/session_2026-09-07_002.md).)
 
+---
+
+## `project_state.md` 이관분 — #197 마무리 하베스트 (2026-09-12)
+
+> R1 — 완료 서사는 최근 3세션만 본문에 둔다. #197 이 들어오며 #193 · #194 서사가 여기로 내려왔다.
+
+### 활성 Task 셀 — #193 서사
+
+〔#193〕 ✅ TASK-177 Done — S1 공통 조각 + S2 넷 화면 정합(`VersionTab` · `EditToggleBar` · `ReferenceTable` · `versionRows` · `useVersionList/useReferenceList` · `MasterDetailShell` 탭 둘 / 「편집 중」 칩 / `footer` / `headerEditor` / 속성 `editor` · 넷 = 규약 인라인 속성 · 작업지시서 셸 · 작업양식 카드 편집(다이얼로그 은퇴) · 배경 이관 + 「편집기 열기」 잠김 · 안내 드로어 · v1 꼬리말 · e2e 21) ▶ 다음 = **TASK-178**(S0 서버: 연동 참조표 · 배치 시 포트 자동 생성 → S1 솔루션 1페이지 → S2 편집기). 시안 괴리 5 = 일괄 시안 정리 회차(Master #193
+
+### 핵심 필드 "상태" 셀 — #194 서사
+
+**Green — #194(2026-09-08, 마감): TASK-178 S0 ② 월드팩 = 승격 산출물(ADR-067 · a997c2e9) + ③ 연동 참조표(73d12228) 완주 · ① 은 Master 시안 수정 뒤 · ADR-066 Amendment 2 + ADR-068 + TASK-179 신설 + B58 · 로컬 게이트 = fmt/clippy(default·test-support) 0 · solution 스위트 default 전체 + feature 절반 그린 · tsc/eslint 0 · vitest 270 · e2e 90 통과 · 1 skip · 실패 2 = sw-packages(로컬 전제 미충족 · 기존) · 커밋 5 전부 `[skip ci]` · 9/21 풀런 전 미검증 코드 커밋 = 27(#193 까지 25 + #194 2) · 새 의존 1(`rust_xlsxwriter` + zip · zlib-rs · typed-path).**
+
+### 한 줄 상태 — #194
+
+〔#194 한 줄 상태〕 **Build Phase — #194(2026-09-08): TASK-178 S0 착수 — 실사 · Plan 위에서 Master 가 결정 셋을 냈다(접점 노드 선택 · 오버레이 객체 전부 `enabled` · **포트는 설비 개체 소유**) + 현장 요구(「`enabled` 는 관제에서 유일하게 실시간으로 바뀐다 · 수리 중 링크 끊기」) → **ADR-066 Amendment 2 · ADR-068(운영 오버라이드 층 · 여섯 · 재승격 유지 · 매니저 · 발행된 오더는 못 막음 · 로봇 = 비가용 = KPI 분모 제외) · TASK-179 Planned · B58**. 구현 = **② 월드팩 = 승격 산출물 ✅ · ③ 연동 참조표 ✅** · ① 은 시안 회신 뒤(Master 직접 수정). 커밋 5 · 게이트 전부 그린.**
+
+### 현재 작업 스트림 — #194
+
+- **#194 (2026-09-08) — TASK-178 S0: 실사(에이전트 2 + 시안 직접) → Plan(TASK-178.md §S0 설계) → Master 검토가 ① 을 다시 세웠다(접점 노드 선택 · 오버레이 다섯 `enabled` · 포트 = 개체 소유 · 실시간 `enabled` 오버라이드 · 로봇 = 비가용) → ADR-066 Amendment 2 · ADR-068 · TASK-179 · B58 · design-context 요청 #194 → ② ADR-067 구현(0054 · 묘비 필드 422 · `world_ir::assemble` · 게이트 (a) dry-run · tx 저장 · test-support 이사 · 스위트 14 + e2e 6 + 클라 최소 정합) → ③ 참조표(`reference_sheet.rs` · 3형식 · `rust_xlsxwriter`) → 마감.** 〔함정 4〕 로케일 JSON 재직렬화 churn · perl `use utf8` 이중 인코딩 · `Cargo.toml` CRLF 앵커 · GET 남은 경로의 POST 제거 = 405.
+
+### 다음 시작점 — #194
+
+〔#194 마감 원문〕 **▶ 다음 세션(#195) = TASK-178 S0 ① 또는 S1** — ① 「포트 = 설비 개체 소유 + 오버레이 다섯 `enabled`」(ADR-066 Amendment 2)는 **Master 가 시안을 직접 손보는 중**(design-context §🎨 #194 · `EquipMasterDetail` 포트 절 · `LayoutEditor` 참조 + 접점 · 관제 「사용」). 회신이 오면 ① → S1 솔루션 1페이지(디자인 C · 월드팩 칸 제거 반영은 ② 가 최소로 당겨 옴) → S2 편집기. 회신 전이면 **S1 부터** 가도 된다(① 과 독립). 실시간 `enabled` = TASK-179(Planned · ADR-068). 상세 = [tasks/TASK-178.md](../04_implementation/tasks/TASK-178.md) §S0 설계 · §#194 재범위.
+〔#194 진행〕 ✅ **S0 ② 월드팩 = 승격 산출물(a997c2e9)** · ✅ **S0 ③ 연동 참조표(73d12228)** — 로컬 게이트 전부 그린(fmt · clippy 두 조합 · solution 스위트 default+feature · tsc/eslint 0 · vitest 270 · e2e 90 통과 · sw-packages 2 = 기존). 로컬 = docker `probe-postgres` up · `solution-serve-test` :8080 기동 중(스크래치 `start-server.sh`). 푸시는 세션 끝 1회 `[skip ci]`(9/21 규칙).
