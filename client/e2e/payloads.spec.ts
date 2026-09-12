@@ -55,11 +55,15 @@ test('운반물 타입→개체 마스터-디테일 + 추적 게이팅 + 운영 
   await page.getByTestId('detail-edit').click();
   await expect(page.getByTestId('detail-editing')).toBeVisible();
   await page.getByLabel('중량 (kg)').fill('13');
-  await page.getByRole('combobox', { name: '라벨 규칙' }).fill('QR');
+  // 라벨 규칙 = 종류 콤보(D5 · S11) — 다섯 종류 + 「직접 입력…」 탈출구.
+  await page.getByRole('combobox', { name: '라벨 규칙' }).click();
+  await expect(page.getByRole('option', { name: 'RFID 태그' })).toBeVisible();
+  await page.getByRole('option', { name: 'QR', exact: true }).click();
   await page.getByTestId('edit-toggle-save').click();
   await expect(page.getByText('저장되었습니다.')).toBeVisible();
   await expect(page.getByTestId('detail-editing')).toBeHidden();
-  await expect(page.getByText('13 kg')).toBeVisible();
+  // 정확 일치 — 목록 「규격」 칸(「… mm · 13 kg」)도 같은 글자를 든다.
+  await expect(page.getByText('13 kg', { exact: true })).toBeVisible();
   await expect(page.getByText('QR', { exact: true })).toBeVisible();
 
   // ── 개체 생성 = 일괄 다이얼로그(접두어 · 시작 번호 · 수량 — TASK-176 ③, #189) ──

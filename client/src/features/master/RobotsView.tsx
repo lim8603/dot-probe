@@ -34,6 +34,7 @@ import { type components } from '../../api/types';
 import { ManufacturerFilter, ManufacturerSelect } from './OrganizationField';
 import { useOrganizations, useOrganizationLabel } from './useOrganizations';
 import { ROBOT_KINDS, type RobotKind, drivesFor, familyOf, isFixedKind, robotKindOf, useRobotCatalog } from './robotKind';
+import { useBatchPrefix } from '../settings/useSettings';
 
 type RobotModel = components['schemas']['RobotModel'];
 type UpsertRobotModel = components['schemas']['UpsertRobotModel'];
@@ -58,6 +59,8 @@ interface ModelFormValues {
   reach_mm: string;
   battery: string;
   comm: string;
+  /** 모델별 시리얼 접두어(D6) — 비우면 전역 설정값. */
+  serial_prefix: string;
   payload_slots: CellArray;
   /** 능력별 파라미터 (JSON) — 고급, 스키마 이전까지 원시 편집. */
   capabilityParamsJson: string;
@@ -77,6 +80,7 @@ const EMPTY_FORM: ModelFormValues = {
   reach_mm: '',
   battery: '',
   comm: '',
+  serial_prefix: '',
   payload_slots: EMPTY_CELL_ARRAY,
   capabilityParamsJson: '{}',
 };
@@ -143,6 +147,7 @@ export default function RobotsView() {
           .refine((v) => v === '' || NON_NEGATIVE_RE.test(v), t('robots.validation.nonNegative')),
         battery: z.string(),
         comm: z.string(),
+        serial_prefix: z.string(),
         payload_slots: z.custom<CellArray>(),
         capabilityParamsJson: z.string(),
       })
@@ -174,6 +179,7 @@ export default function RobotsView() {
   const multiLoadInForm = useWatch({ control: form.control, name: 'multi_load' });
   // 목록 셋(종류 · 구동방식 · 배터리 · 통신)은 서버 카탈로그가 든다 — 클라에 사본을 두지 않는다.
   const catalog = useRobotCatalog();
+  const globalPrefix = useBatchPrefix('robot');
   const driveOptions = drivesFor(catalog, kindInForm);
 
   // 제조사는 같은 명부의 두 번째 역할이다 (ADR-030 Amendment 1) — 조직 조회를
@@ -208,6 +214,7 @@ export default function RobotsView() {
         reach_mm: str(data?.reach_mm),
         battery: data?.battery ?? '',
         comm: data?.comm ?? '',
+        serial_prefix: data?.serial_prefix ?? '',
         payload_slots: parseCellArray(data?.payload_slots),
         capabilityParamsJson: JSON.stringify(params, null, 2),
       });
@@ -281,6 +288,7 @@ export default function RobotsView() {
       reach_mm: fixed ? optionalInt(values.reach_mm) : null,
       battery: values.battery.trim() || null,
       comm: values.comm.trim() || null,
+      serial_prefix: values.serial_prefix.trim() || null,
       // 다중 적재가 꺼지면 자리는 1 — 셀 배열은 1×1×1 로 보낸다(3차 A 4.1).
       payload_slots: serializeCellArray(
         values.multi_load ? values.payload_slots : fromDims(1, 1, 1),
@@ -374,6 +382,11 @@ export default function RobotsView() {
                 },
                 { label: t('robots.detail.battery'), value: selectedModel.battery },
                 { label: t('robots.detail.comm'), value: selectedModel.comm },
+                {
+                  // 접두어 = 모델 > 전역 설정(D6). 비었으면 전역값을 그렇게 말한다.
+                  label: t('robots.detail.serialPrefix'),
+                  value: selectedModel.serial_prefix ?? t('robots.detail.prefixGlobal', { prefix: globalPrefix ?? '' }),
+                },
                 ...(isFixedKind(robotKindOf(selectedModel.robot_kind))
                   ? [
                       {
@@ -625,6 +638,20 @@ export default function RobotsView() {
             )}
           />
         </Box>
+        <Controller
+          name="serial_prefix"
+          control={form.control}
+          render={({ field }) => (
+            // 접두어 = 모델 > 전역 설정(D6 · 규칙 27) — 비우면 설정값이 일괄 추가를 채운다.
+            <TextField
+              {...field}
+              label={t('robots.form.serialPrefix')}
+              placeholder={globalPrefix ?? ''}
+              helperText={t('robots.form.serialPrefixHelp', { prefix: globalPrefix ?? '' })}
+              slotProps={{ input: { autoComplete: 'off' } }}
+            />
+          )}
+        />
         <Controller
           name="capabilityParamsJson"
           control={form.control}

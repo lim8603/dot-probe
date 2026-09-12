@@ -52,6 +52,8 @@ test('로봇 모델→인스턴스 마스터-디테일 + 셀 배열 + 일괄 추
   await dialog.getByRole('combobox', { name: '통신' }).click();
   await page.getByRole('option', { name: '직접 입력…' }).click();
   await dialog.getByLabel('통신 직접 입력').fill('Wi-Fi 6E');
+  // 접두어 = 모델 > 전역 설정(D6 · S10) — 모델에 적으면 일괄 추가가 그것으로 채워진다.
+  await dialog.getByLabel('시리얼 접두어').fill('e2e-M-');
   // 적재 자리 = 「다중 적재」가 켜질 때만 셀 배열(3차 A 4.1) — 켜는 순간 1×2 로 시작한다.
   // 셀은 지우지 않고 끈다.
   await expect(dialog.getByText('자리 1 — 한 번에 하나만 싣습니다')).toBeVisible();
@@ -79,17 +81,16 @@ test('로봇 모델→인스턴스 마스터-디테일 + 셀 배열 + 일괄 추
   await expect(page.getByText('2칸 · 1×2 · 1단 · 비활성 1')).toBeVisible();
   await expect(page.getByRole('button', { name: 'A2 사용 안 함' })).toBeVisible();
 
-  // ── 인스턴스 일괄 추가: 접두어는 설정 기본값으로 미리 채워진다 ─────────────
-  // 기본값은 서버 설정에서 읽는다 — settings.spec 이 같은 키를 잠시 바꾸므로(다른
-  // 워커) 시드값 `RBT-` 를 못박지 않고 지금 서버가 말하는 값을 기대한다(#196 실측 경합).
+  // ── 인스턴스 일괄 추가: 접두어는 모델값으로 미리 채워진다(모델 > 전역 설정, D6) ──
+  // 전역 설정값은 settings.spec 이 다른 워커에서 잠시 바꾸므로(#196 실측 경합) 모델
+  // 접두어를 기대한다 — 그것이 곧 D6 의 검증이다.
   const token = await apiToken(request);
   const auth = { headers: { Authorization: `Bearer ${token}` } };
-  const settingRes = await request.get('/api/v1/settings/batch.default_prefix.robot', auth);
-  const currentPrefix = ((await settingRes.json()) as { value: string }).value;
+  await expect(page.getByText('e2e-M-', { exact: true })).toBeVisible();
   await page.getByRole('button', { name: '추가' }).last().click();
   await expect(dialog.getByText('인스턴스 추가')).toBeVisible();
   const prefixField = dialog.getByLabel('시리얼 접두어');
-  await expect(prefixField).toHaveValue(currentPrefix);
+  await expect(prefixField).toHaveValue('e2e-M-');
   await prefixField.fill(prefix);
   await dialog.getByLabel('수량').fill('2');
   await expect(dialog.getByTestId('batch-preview')).toContainText(serials[1]);
@@ -143,6 +144,7 @@ test('로봇 모델→인스턴스 마스터-디테일 + 셀 배열 + 일괄 추
   expect(created.multi_load).toBe(true);
   expect(created.battery).toBe('LiFePO₄ 48V');
   expect(created.comm).toBe('Wi-Fi 6E');
+  expect((created as { serial_prefix: string | null }).serial_prefix).toBe('e2e-M-');
   expect(created.width_mm).toBe(900);
   expect(created.payload_slots).toMatchObject({ rows: 1, cols: 2, levels: 1 });
   expect(created.payload_slots.cells.map((c) => [c.id, c.enabled, c.label ?? null])).toEqual([

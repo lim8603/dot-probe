@@ -159,6 +159,9 @@ pub struct RobotModel {
     /// undeletable, and never the target of a swap from a real model. Set by
     /// seed rows only — no seed exists yet, so every row reads `false`.
     pub is_system: bool,
+    /// Serial prefix for units of this model (D6 · 0058); `None` = the
+    /// solution-wide setting. Batch creation prefills model > setting.
+    pub serial_prefix: Option<String>,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
 }
@@ -202,6 +205,9 @@ pub struct UpsertRobotModel {
     #[serde(default = "empty_cell_array")]
     #[schema(value_type = Object)]
     pub payload_slots: Value,
+    /// Model-level serial prefix (D6); omitted, `null` or blank = the setting applies.
+    #[serde(default)]
+    pub serial_prefix: Option<String>,
 }
 
 fn default_kind() -> String {
@@ -357,8 +363,8 @@ async fn create(
             (name, manufacturer_id, robot_type, capabilities, capability_params,
              kinematics_model, localization_strategy, width_mm, depth_mm, height_mm,
              max_payload_kg, battery, comm, robot_kind, payload_slots, reach_mm,
-             drive, multi_load)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18)
+             drive, multi_load, serial_prefix)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19)
          RETURNING *",
     )
     .bind(&body.name)
@@ -379,6 +385,7 @@ async fn create(
     .bind(body.reach_mm)
     .bind(tidy(body.drive.as_deref()))
     .bind(body.multi_load)
+    .bind(tidy(body.serial_prefix.as_deref()))
     .fetch_one(&state.pool)
     .await?;
     Ok((StatusCode::CREATED, Json(row)))
@@ -399,7 +406,7 @@ async fn update(
             capability_params = $6, kinematics_model = $7, localization_strategy = $8,
             width_mm = $10, depth_mm = $11, height_mm = $12, max_payload_kg = $13,
             battery = $14, comm = $15, robot_kind = $16, payload_slots = $17,
-            reach_mm = $18, drive = $19, multi_load = $20,
+            reach_mm = $18, drive = $19, multi_load = $20, serial_prefix = $21,
             updated_at = now()
          WHERE id = $1 AND ($9::timestamptz IS NULL OR updated_at = $9)
          RETURNING *",
@@ -424,6 +431,7 @@ async fn update(
     .bind(body.reach_mm)
     .bind(tidy(body.drive.as_deref()))
     .bind(body.multi_load)
+    .bind(tidy(body.serial_prefix.as_deref()))
     .fetch_optional(&state.pool)
     .await?;
     match row {

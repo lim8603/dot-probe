@@ -72,6 +72,12 @@ function seedPoseToForm(pose: unknown): Pick<InstanceFormValues, 'seed_x' | 'see
     : { seed_x: '', seed_y: '', seed_theta: '' };
 }
 
+/** 모델 접두어가 있으면 그것, 없으면 전역 설정값(아직 안 왔으면 undefined). */
+function selectedPrefix(modelPrefix: string | null | undefined, globalPrefix: string | undefined): string | undefined {
+  const own = modelPrefix?.trim();
+  return own ? own : globalPrefix;
+}
+
 /** 위치 필드 3종 — 계열이 라벨을 정한다(이동 = 초기 위치 · 고정 = 설치 위치 · 베이스 방향). */
 const POSE_FIELDS = [
   { name: 'seed_x', mobile: 'robots.instances.form.seedX', fixed: 'robots.instances.form.installX' },
@@ -134,7 +140,9 @@ export default function RobotInstancePanel({
   const grid = useCrudGridModels(crud);
   const fixed = isFixedKind(robotKindOf(model.robot_kind));
   const [batchOpen, setBatchOpen] = useState(false);
-  const defaultPrefix = useBatchPrefix('robot');
+  // 접두어 프리필 순서 = 모델 > 전역 설정(D6 · TASK-180 S10).
+  const globalPrefix = useBatchPrefix('robot');
+  const defaultPrefix = selectedPrefix(model.serial_prefix, globalPrefix);
 
   // 「모델 교체」(ADR-069 · TASK-180 S8) — 후보 = 같은 종류의 다른 모델. 범용은 이 개체가
   // 아직 범용 위에 있을 때만 후보다(실물 → 범용은 서버도 409). 열 때 한 번 읽는다.

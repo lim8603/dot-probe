@@ -148,8 +148,9 @@ export interface components {
         /**
          * @description `POST /robot-instances/batch` — `count` units of one model in one go
          *     (design ③). All rows or none: a taken serial answers 409 with the list and
-         *     leaves nothing behind. Without a `serial_prefix` the solution-wide default
-         *     applies (`settings::BATCH_PREFIX_ROBOT`).
+         *     leaves nothing behind. Without a `serial_prefix` the model's own prefix
+         *     applies, and without that the solution-wide default
+         *     (`settings::BATCH_PREFIX_ROBOT`) — D6: model > setting.
          */
         BatchRobotInstances: components["schemas"]["SerialSpec"] & {
             /** Format: uuid */
@@ -1214,6 +1215,11 @@ export interface components {
             robot_kind: string;
             /** @description Optional vendor label; the kind (`robot_kind`) is the classification since 0056. */
             robot_type?: string | null;
+            /**
+             * @description Serial prefix for units of this model (D6 · 0058); `None` = the
+             *     solution-wide setting. Batch creation prefills model > setting.
+             */
+            serial_prefix?: string | null;
             /** Format: date-time */
             updated_at: string;
             /**
@@ -2050,6 +2056,8 @@ export interface components {
             /** @description Defaults to `amr` — the most common kind (every model before 0047 was mobile). */
             robot_kind?: string;
             robot_type?: string | null;
+            /** @description Model-level serial prefix (D6); omitted, `null` or blank = the setting applies. */
+            serial_prefix?: string | null;
             /** Format: int32 */
             width_mm?: number | null;
         };

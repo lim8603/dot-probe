@@ -421,7 +421,9 @@ async fn etag_if_match_optimistic_locking() {
         .to_owned();
 
     // Conditional update with the fresh ETag succeeds and returns a new one.
-    let body = json!({ "name": name, "type_id": system_type_id(&app, "Door").await });
+    // Same (generic Charger) type — a swap onto another kind is its own rule
+    // (409, ADR-069) and not what this test is about.
+    let body = json!({ "name": name, "type_id": system_type_id(&app, "Charger").await });
     let (status, headers, _) = send(&app, "PUT", &path, Some(body.clone()), Some(&etag)).await;
     assert_eq!(status, StatusCode::OK);
     let etag2 = headers

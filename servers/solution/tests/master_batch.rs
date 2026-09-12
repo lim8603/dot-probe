@@ -579,6 +579,7 @@ async fn payload_dimensions_handling_label_rule_and_field_values() {
 /// solution-wide default, the default is a setting an Administrator edits, and
 /// only known keys with a usable value are accepted.
 #[tokio::test]
+#[allow(clippy::too_many_lines)]
 async fn a_batch_without_a_prefix_uses_the_solution_setting() {
     let Some(Fixture { app, .. }) = common::fixture().await else {
         return;
@@ -661,4 +662,38 @@ async fn a_batch_without_a_prefix_uses_the_solution_setting() {
     )
     .await;
     assert_eq!(status, StatusCode::OK);
+
+    // D6 (TASK-180 S10): a model's own prefix sits between the body and the
+    // setting — model > setting; a prefix in the body still wins.
+    let own = common::name("mdl-");
+    let branded = create_model(
+        &app,
+        json!({ "name": common::name("branded"), "serial_prefix": format!(" {own} ") }),
+    )
+    .await;
+    assert_eq!(
+        branded["serial_prefix"], own,
+        "trimmed like the other labels"
+    );
+    let (status, rows) = common::send(
+        &app,
+        "POST",
+        "/api/v1/robot-instances/batch",
+        Some(json!({ "model_id": branded["id"], "start_no": 1, "count": 1 })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{rows}");
+    assert_eq!(rows[0]["serial_number"], format!("{own}1"));
+    let typed = common::name("typed-");
+    let (status, rows) = common::send(
+        &app,
+        "POST",
+        "/api/v1/robot-instances/batch",
+        Some(
+            json!({ "model_id": branded["id"], "serial_prefix": typed, "start_no": 1, "count": 1 }),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{rows}");
+    assert_eq!(rows[0]["serial_number"], format!("{typed}1"));
 }

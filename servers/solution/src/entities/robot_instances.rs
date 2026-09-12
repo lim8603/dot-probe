@@ -292,8 +292,9 @@ async fn get_one(State(state): State<AppState>, Path(id): Path<Uuid>) -> ApiResu
 
 /// `POST /robot-instances/batch` — `count` units of one model in one go
 /// (design ③). All rows or none: a taken serial answers 409 with the list and
-/// leaves nothing behind. Without a `serial_prefix` the solution-wide default
-/// applies (`settings::BATCH_PREFIX_ROBOT`).
+/// leaves nothing behind. Without a `serial_prefix` the model's own prefix
+/// applies, and without that the solution-wide default
+/// (`settings::BATCH_PREFIX_ROBOT`) — D6: model > setting.
 #[derive(Debug, Deserialize, ToSchema)]
 pub struct BatchRobotInstances {
     pub model_id: Uuid,
@@ -311,18 +312,22 @@ async fn create_batch(
     Json(body): Json<BatchRobotInstances>,
 ) -> ApiResult<(StatusCode, Json<Vec<RobotInstance>>)> {
     validate_seed_pose(body.seed_pose.as_ref())?;
-    let default_prefix =
-        super::settings::batch_prefix(&state.pool, super::settings::BATCH_PREFIX_ROBOT).await?;
+    let model_prefix: Option<Option<String>> =
+        sqlx::query_scalar("SELECT serial_prefix FROM robot_models WHERE id = $1")
+            .bind(body.model_id)
+            .fetch_optional(&state.pool)
+            .await?;
+    let Some(model_prefix) = model_prefix else {
+        return Err(ApiError::Validation("unknown model_id".to_owned()));
+    };
+    let default_prefix = match model_prefix.filter(|p| !p.trim().is_empty()) {
+        Some(prefix) => prefix,
+        None => {
+            super::settings::batch_prefix(&state.pool, super::settings::BATCH_PREFIX_ROBOT).await?
+        }
+    };
     let serials = body.serials.serials(&default_prefix)?;
     let mut tx = state.pool.begin().await?;
-    let model_exists: bool =
-        sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM robot_models WHERE id = $1)")
-            .bind(body.model_id)
-            .fetch_one(&mut *tx)
-            .await?;
-    if !model_exists {
-        return Err(ApiError::Validation("unknown model_id".to_owned()));
-    }
     let taken: Vec<String> = sqlx::query_scalar(
         "SELECT serial_number FROM robot_instances WHERE serial_number = ANY($1) ORDER BY 1",
     )
