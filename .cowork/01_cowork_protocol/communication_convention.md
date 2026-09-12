@@ -50,6 +50,47 @@ AI-Human 협업에서 오해와 비효율을 줄이기 위한 소통 규칙을 �
 
 ---
 
+## 식별자 접두어 (#197 신설 — Master 지시)
+
+> **왜 이 절이 필요한가**: AI 가 `D10` · `B33` · `S13` 같은 기호를 **뜻을 밝히지 않고** 대화에 썼고,
+> Master 가 *"한 번이라도 알려주고 D10 이라고 해야 알지"* 라고 지적했다(#197). 기호는 문서 안에서
+> 굳어졌지만 **어디에도 정리된 적이 없었다.**
+
+### 전역 식별자 — 문서 밖에서도 그대로 통한다
+
+| 접두어 | 풀네임 | 뜻 | 원장 |
+| --- | --- | --- | --- |
+| `ADR-NNN` | Architecture Decision Record | 설계 결정 기록 | `03_design_artifacts/adr_registry.md` |
+| `TASK-NNN` | Task | 작업 | `04_implementation/task_registry.md` |
+| `MS-NNN` | Milestone | 마일스톤 | `04_implementation/milestone_registry.md` |
+| `INT-NNN` | Intent | 의도(무엇을 왜 만드는가) | `02_project_definition/intent_registry.md` |
+| `RSK-NNN` | Risk | 리스크 | `02_project_definition/risk_register.md` |
+| `PROP-NNN` | Change Proposal | 변경 제안 | `members/*/proposals/` |
+| `HC-YYYY-MM-DD-NNN` | Human Confirm | **Human 확인 필요 사항** — AI 가 정하지 않고 Master 에게 묻는 것 | `06_evolution/project_state.md` §Human 확인 필요 사항 |
+| `B NN` | Backlog | **이월 백로그 「트리거 대기」** — 지금은 아니라고 결정한 것 | `project_state.md` §이월 백로그 표 |
+| `A N` | (같은 표의 윗 구역) | **이월 백로그 「지금 지시만 하면 착수 가능」** | 같은 표 |
+| `#NNN` | Session | 세션 번호(글로벌 통번) | 세션 로그 헤더 |
+| `SOL-*` · `SIM-NNN` · `AGT-NNN` · `ROB-*` | (개념설계 요구사항 ID) | **개념설계(SDD)의 기능 요구사항 번호** — 예 `SOL-SLN-003` = 솔루션 시작 · `SIM-002` = 다수 가상 로봇 동시 실행 | `06_evolution/imported_context/probe_concept_design.md` §13 |
+| `F-NN` · `R1`·`R2` | — | 프레임워크 규칙 · 재발방지 규칙 | 해당 문서 §규칙 |
+
+### 문서 로컬 번호 — 그 문서(또는 그 회차) 안에서만 유효하다
+
+**같은 기호가 다른 문서에서 다른 뜻이다.** 전역 식별자가 아니므로 문서 이름 없이 말하면 통하지 않는다.
+
+| 접두어 | 풀네임 | 범위 | 예 |
+| --- | --- | --- | --- |
+| `D N` | Decision | **그 문서 · 그 회차의 결정** | `design-context.md` 3차 요청의 **D10** = 「시뮬·라이브 구분을 어디에 둘 것인가」 / `TASK-064` 의 **D1** = 「바이트는 gRPC 로 당긴다」 — **완전히 다른 것** |
+| `S N` | Slice | 그 TASK 의 작업 슬라이스 | `TASK-180` 의 **S13** = 시뮬·라이브 소유권 |
+| 그 밖 | — | 한 세션·한 문서에서 임시로 만든 기호(예: 트리거 목록 `T1~T7`) | 설계 노트 안에서만 |
+
+### 규칙
+
+1. **문서 로컬 번호를 대화에서 처음 쓸 때는 뜻을 함께 적는다.** — *"D10(3차 시안 요청의 결정 10번 — 시뮬·라이브 구분을 배정 탭에 둔다)"*. 두 번째부터는 기호만 써도 된다.
+2. **전역 식별자도 처음 등장하면 한 줄 설명을 붙인다.** — *"B33(이월 백로그 33번 — 라이브에서 시뮬레이션 금지)"*.
+3. 문서 안에서는 기호만 써도 된다. 이 규칙은 **대화**(브리핑 · 보고 · 논의)에 적용한다.
+
+---
+
 ## 언어 정책 (Language Policy)
 
 | 항목 | 기본 규칙 |
