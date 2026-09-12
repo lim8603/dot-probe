@@ -412,9 +412,6 @@ a { color: #1565C0; } a:hover { color: #0D47A1; }
                   <span style="{{ fieldLabelInfo }}">통신 ID<span style="{{ infoDot }}" title="{{ commIdTip }}">ⓘ</span></span>
                   <input style="{{ commIdInput }}" value="{{ portCommId }}" onChange="{{ onPortCommIdChange }}" placeholder="{{ commIdPh }}" disabled="{{ isReadonly }}"></input>
                 </div>
-                                <sc-if value="{{ portCommIdMissing }}" hint-placeholder-val="{{ false }}">
-                  <span style="{{ fieldWarn }}">RF 설비의 포트는 통신 ID 가 있어야 합니다</span>
-                </sc-if>
               </div>
             </sc-if>
 
@@ -430,81 +427,25 @@ a { color: #1565C0; } a:hover { color: #0D47A1; }
               <span style="{{ instLink }}" onClick="{{ onOpenMaster }}">기준정보</span>
             </div>
             <div style="{{ fieldRow }}">
-              <span style="{{ fieldLabel }}">X</span>
-              <div style="{{ fieldBoxLive }}">{{ eqX }}</div>
-            </div>
-            <div style="{{ fieldRow }}">
-              <span style="{{ fieldLabel }}">Y</span>
-              <div style="{{ fieldBoxLive }}">{{ eqY }}</div>
-            </div>
-            <div style="{{ fieldRow }}">
-              <span style="{{ fieldLabel }}">θ</span>
-              <div style="{{ fieldBoxLive }}">{{ eqRot }}</div>
-            </div>
-            <div style="{{ fieldRow }}">
               <span style="{{ fieldLabel }}">사용</span>
               <span style="{{ objUseText }}">{{ objUseLabel }}</span>
               <div style="{{ objUseToggle }}" onClick="{{ onToggleObjUse }}" title="이 설비를 쓰는지 — 설계값">
                 <span style="{{ objUseKnob }}"></span>
               </div>
             </div>
+            <div style="{{ fieldRow }}">
+              <span style="{{ fieldLabel }}">위치 X · m</span>
+              <input style="{{ offInput }}" value="{{ eqXVal }}" onChange="{{ onEqX }}" disabled="{{ isReadonly }}"></input>
+            </div>
+            <div style="{{ fieldRow }}">
+              <span style="{{ fieldLabel }}">위치 Y · m</span>
+              <input style="{{ offInput }}" value="{{ eqYVal }}" onChange="{{ onEqY }}" disabled="{{ isReadonly }}"></input>
+            </div>
+            <div style="{{ fieldRow }}">
+              <span style="{{ fieldLabel }}">각도 θ · °</span>
+              <input style="{{ offInput }}" value="{{ eqRotVal }}" onChange="{{ onEqRot }}" disabled="{{ isReadonly }}"></input>
+            </div>
             
-            <div style="{{ sectionHead }}">
-              <span style="{{ sectionTitle }}">규약</span>
-            </div>
-            <div style="{{ fieldCol }}">
-              <div style="{{ nodeSelect }}" onClick="{{ togglePioMenu }}">
-                <span style="{{ nodeText }}">{{ pioProfileLabel }}</span>
-                <sc-if value="{{ protoOn }}" hint-placeholder-val="{{ true }}">
-                  <span style="{{ protoMediaChip }}">{{ protoMediaShort }}</span>
-                </sc-if>
-                <span style="{{ chevronWrap }}">{{ chevronIcon }}</span>
-              </div>
-              <sc-if value="{{ pioMenuOpen }}" hint-placeholder-val="{{ false }}">
-                <div style="{{ ownerMenu }}">
-                  <sc-for list="{{ pioProfileOptions }}" as="po" hint-placeholder-count="4">
-                    <div style="{{ po._style }}" onClick="{{ po._onClick }}">
-                      <span style="{{ po._labelStyle }}">{{ po.label }}</span>
-                      <sc-if value="{{ po.hasKind }}" hint-placeholder-val="{{ true }}">
-                        <span style="{{ po._sysStyle }}">{{ po.kindLabel }}</span>
-                      </sc-if>
-                      <sc-if value="{{ po.hasKind }}" hint-placeholder-val="{{ true }}">
-                        <span style="{{ po._tailStyle }}">{{ po.tail }}</span>
-                      </sc-if>
-                    </div>
-                  </sc-for>
-                </div>
-              </sc-if>
-            </div>
-
-            <sc-if value="{{ protoOn }}" hint-placeholder-val="{{ true }}">
-              <div style="{{ sectionHead }}">
-                <span style="{{ sectionTitle }}">타임아웃 오버라이드</span>
-                <span style="{{ sectionMeta }}">{{ toOverMeta }}</span>
-                <button style="{{ toEditBtn }}" onClick="{{ openToEdit }}" disabled="{{ isReadonly }}" title="{{ toEditTip }}">편집</button>
-              </div>
-              <div style="{{ toHeadRow }}">
-                <span style="{{ toThNum }}">#</span>
-                <span style="{{ toThName }}">단계</span>
-                <span style="{{ toThBase }}">기준</span>
-                <span style="{{ toThCur }}">현재</span>
-              </div>
-              <div style="{{ toListWrap }}">
-                <sc-for list="{{ toRows }}" as="tr2" hint-placeholder-count="6">
-                  <div style="{{ tr2._rowRead }}">
-                    <span style="{{ tr2._numStyle }}">{{ tr2.n }}</span>
-                    <div style="{{ tr2._nameCell }}">
-                      <span style="{{ tr2._nameStyleRead }}" title="{{ tr2.tooltip }}">{{ tr2.name }}</span>
-                      <sc-if value="{{ tr2.risk }}" hint-placeholder-val="{{ false }}">
-                        <span style="{{ tr2._riskStyle }}">설비 응답</span>
-                      </sc-if>
-                    </div>
-                    <span style="{{ tr2._baseStyle }}">{{ tr2.base }}</span>
-                    <span style="{{ tr2._curStyle }}">{{ tr2.curText }}</span>
-                  </div>
-                </sc-for>
-              </div>
-            </sc-if>
 
             <div style="{{ sectionHead }}">
               <span style="{{ sectionTitle }}">포트</span>
@@ -564,16 +505,23 @@ a { color: #1565C0; } a:hover { color: #0D47A1; }
                     <div style="{{ fieldBoxLive }}">{{ portName }}</div>
                   </div>
                   <div style="{{ fieldRow }}">
-                    <span style="{{ fieldLabel }}">오프셋 X</span>
-                    <div style="{{ fieldBoxLive }}">{{ portOffsetX }}</div>
+                    <span style="{{ fieldLabel }}">사용</span>
+                    <span style="{{ portUseText }}">{{ portUseLabel }}</span>
+                    <div style="{{ portUseToggle }}" onClick="{{ onTogglePortUse }}" title="{{ portUseTip }}">
+                      <span style="{{ portUseKnob }}"></span>
+                    </div>
                   </div>
                   <div style="{{ fieldRow }}">
-                    <span style="{{ fieldLabel }}">오프셋 Y</span>
-                    <div style="{{ fieldBoxLive }}">{{ portOffsetY }}</div>
+                    <span style="{{ fieldLabel }}">오프셋 X · mm</span>
+                    <input style="{{ offInput }}" value="{{ portOffXVal }}" onChange="{{ onPortOffX }}" disabled="{{ isReadonly }}"></input>
                   </div>
                   <div style="{{ fieldRow }}">
-                    <span style="{{ fieldLabel }}">오프셋 Z</span>
-                    <div style="{{ fieldBoxLive }}">{{ portOffsetZ }}</div>
+                    <span style="{{ fieldLabel }}">오프셋 Y · mm</span>
+                    <input style="{{ offInput }}" value="{{ portOffYVal }}" onChange="{{ onPortOffY }}" disabled="{{ isReadonly }}"></input>
+                  </div>
+                  <div style="{{ fieldRow }}">
+                    <span style="{{ fieldLabel }}">오프셋 Z · mm</span>
+                    <input style="{{ offInput }}" value="{{ portOffZVal }}" onChange="{{ onPortOffZ }}" disabled="{{ isReadonly }}"></input>
                   </div>
                   <sc-if value="{{ portCommIdShow }}" hint-placeholder-val="{{ false }}">
                     <div style="{{ fieldCol }}">
@@ -581,12 +529,27 @@ a { color: #1565C0; } a:hover { color: #0D47A1; }
                         <span style="{{ fieldLabelInfo }}">통신 ID<span style="{{ infoDot }}" title="{{ commIdTip }}">ⓘ</span></span>
                         <input style="{{ commIdInput }}" value="{{ portCommId }}" onChange="{{ onPortCommIdChange }}" placeholder="{{ commIdPh }}" disabled="{{ isReadonly }}"></input>
                       </div>
-                                            <sc-if value="{{ portCommIdMissing }}" hint-placeholder-val="{{ false }}">
-                        <span style="{{ fieldWarn }}">RF 설비의 포트는 통신 ID 가 있어야 합니다</span>
-                      </sc-if>
                     </div>
                   </sc-if>
                 </sc-if>
+                <div style="{{ fieldColRel }}">
+                  <div style="{{ fieldRow }}">
+                    <span style="{{ fieldLabel }}">접점 노드</span>
+                    <input style="{{ nodeInputInline }}" value="{{ nodeQuery }}" onChange="{{ onNodeQuery }}" onFocus="{{ openNodeMenu }}" placeholder="{{ nodeName }}" disabled="{{ isReadonly }}"></input>
+                  </div>
+                  <sc-if value="{{ nodeMenuOpen }}" hint-placeholder-val="{{ false }}">
+                    <div style="{{ ownerMenu }}">
+                      <sc-for list="{{ nodeOptions }}" as="no2" hint-placeholder-count="6">
+                        <div style="{{ no2._style }}" onClick="{{ no2._onClick }}">
+                          <span style="{{ no2._nameStyle }}">{{ no2.name }}</span>
+                        </div>
+                      </sc-for>
+                      <sc-if value="{{ nodeOptionsEmpty }}" hint-placeholder-val="{{ false }}">
+                        <div style="{{ nodeEmptyRow }}">맞는 노드가 없습니다</div>
+                      </sc-if>
+                    </div>
+                  </sc-if>
+                </div>
                 <div style="{{ fieldCol }}">
                   <span style="{{ fieldLabel }}">방향</span>
                   <div style="{{ dirSeg }}">
@@ -601,18 +564,38 @@ a { color: #1565C0; } a:hover { color: #0D47A1; }
                   </sc-if>
                 </div>
                 <div style="{{ fieldCol }}">
-                  <span style="{{ fieldLabel }}">접점 노드</span>
-                  <input style="{{ nodeInput }}" value="{{ nodeQuery }}" onChange="{{ onNodeQuery }}" onFocus="{{ openNodeMenu }}" placeholder="{{ nodeName }}" disabled="{{ isReadonly }}"></input>
-                  <sc-if value="{{ nodeMenuOpen }}" hint-placeholder-val="{{ false }}">
+                  <span style="{{ fieldLabel }}">규약</span>
+                  <div style="{{ protoRow }}">
+                    <div style="{{ nodeSelect }}" onClick="{{ togglePioMenu }}">
+                      <span style="{{ nodeText }}">{{ pioProfileLabel }}</span>
+                      <sc-if value="{{ protoOn }}" hint-placeholder-val="{{ true }}">
+                        <span style="{{ protoMediaChip }}">{{ protoMediaShort }}</span>
+                      </sc-if>
+                      <span style="{{ chevronWrap }}">{{ chevronIcon }}</span>
+                    </div>
+                    <sc-if value="{{ protoOn }}" hint-placeholder-val="{{ true }}">
+                      <button style="{{ toEditBtn }}" onClick="{{ openToEdit }}" disabled="{{ isReadonly }}" title="{{ toEditTip }}"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M12 20h9"></path><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"></path></svg></button>
+                    </sc-if>
+                  </div>
+                  <sc-if value="{{ pioMenuOpen }}" hint-placeholder-val="{{ false }}">
                     <div style="{{ ownerMenu }}">
-                      <sc-for list="{{ nodeOptions }}" as="no2" hint-placeholder-count="6">
-                        <div style="{{ no2._style }}" onClick="{{ no2._onClick }}">
-                          <span style="{{ no2._nameStyle }}">{{ no2.name }}</span>
+                      <sc-for list="{{ pioProfileOptions }}" as="po" hint-placeholder-count="4">
+                        <div style="{{ po._style }}" onClick="{{ po._onClick }}">
+                          <span style="{{ po._labelStyle }}">{{ po.label }}</span>
+                          <sc-if value="{{ po.hasKind }}" hint-placeholder-val="{{ true }}">
+                            <span style="{{ po._sysStyle }}">{{ po.kindLabel }}</span>
+                          </sc-if>
+                          <sc-if value="{{ po.hasKind }}" hint-placeholder-val="{{ true }}">
+                            <span style="{{ po._tailStyle }}">{{ po.tail }}</span>
+                          </sc-if>
                         </div>
                       </sc-for>
-                      <sc-if value="{{ nodeOptionsEmpty }}" hint-placeholder-val="{{ false }}">
-                        <div style="{{ nodeEmptyRow }}">맞는 노드가 없습니다</div>
-                      </sc-if>
+                    </div>
+                  </sc-if>
+                  <sc-if value="{{ protoOn }}" hint-placeholder-val="{{ true }}">
+                    <div style="{{ fieldRow }}">
+                      <span style="{{ fieldLabel }}">타임아웃 오버라이드</span>
+                      <span style="{{ toOverNote }}">{{ toOverMeta }}</span>
                     </div>
                   </sc-if>
                 </div>
@@ -1162,6 +1145,9 @@ class Component extends DCLogic {
         equipId: e.equipId !== undefined ? e.equipId : pt.equipId,
         nodeId: e.nodeId !== undefined ? e.nodeId : pt.nodeId,
         commId: e.commId !== undefined ? e.commId : (pt.commId || ""),
+        ox: e.ox !== undefined ? e.ox : (pt.ox || 0),
+        oy: e.oy !== undefined ? e.oy : (pt.oy || 0),
+        oz: e.oz !== undefined ? e.oz : (pt.oz || 0),
       };
     };
     const selIdsRaw = s.selPortIds || [];
@@ -1378,8 +1364,27 @@ class Component extends DCLogic {
     const instPicking = s.tool === "equipment" && !!s.instPicker;
     const commEquips = ALL_EQUIPS.filter(e => commOf(e.id));
     const portCommIdOf = (pt) => eff(pt).commId;
+    // 규약의 소유자 = 포트다(마스터 지시 2026-09-12) — 입고 · 출고가 한 설비에서 다른 규약을 쓴다.
+    // 아직 포트에 값이 없으면 소유 설비의 값을 물려받아 읽는다(옛 데이터의 기본값).
+    const portProtoRef = (pt) => {
+      if (!pt) return null;
+      const e = s.portEdits[pt.id] || {};
+      if (e.protocolId !== undefined) return e.protocolId;
+      if (pt.protocolId !== undefined) return pt.protocolId;
+      const owner = eff(pt).equipId;
+      return owner ? protoRefOf(owner) : null;
+    };
+    const portProtoOf = (pt) => profileByKey[portProtoRef(pt)] || null;
+    const portMediaOf = (pt) => { const p = portProtoOf(pt); return p ? (p.medium || "rf") : null; };
+    const portToOverOf = (pt) => {
+      if (!pt) return {};
+      const e = s.portEdits[pt.id] || {};
+      if (e.toOverrides !== undefined) return e.toOverrides || {};
+      return pt.toOverrides || {};
+    };
 
-    const profileUsers = (key) => ALL_EQUIPS.filter(e => commOf(e.id) && pioOf(e.id).profile === key).length;
+    // 규약을 쓰는 수 = 포트 수(소유자가 포트로 옮겨 갔다)
+    const profileUsers = (key) => ALL_PORTS.filter(pt => portProtoRef(pt) === key).length;
 
     const commIdOf = (id) => {
       const ed = (s.equipEdits || {})[id];
@@ -1599,6 +1604,7 @@ class Component extends DCLogic {
       const e = s.portEdits[id];
       const bits = [];
       if (e.dir !== undefined) bits.push("방향 " + DIR_LABEL[e.dir || "both"]);
+      if (e.ox !== undefined || e.oy !== undefined || e.oz !== undefined) bits.push("오프셋");
       if (e.commId !== undefined) bits.push("통신 ID " + (e.commId || "지움"));
       if (e.nodeId !== undefined) bits.push("접점 " + e.nodeId);
       if (e.equipId !== undefined) bits.push("소유 " + (equipById[e.equipId] ? equipById[e.equipId].name : "미지정"));
@@ -1814,6 +1820,13 @@ class Component extends DCLogic {
       eqX: eqSel && eqSel.x != null ? (eqSel.x * 0.5).toFixed(2) + " m" : "미지정",
       eqY: eqSel && eqSel.y != null ? (eqSel.y * 0.5).toFixed(2) + " m" : "미지정",
       eqRot: eqSel && eqSel.rot != null ? eqSel.rot + "°" : "0°",
+      // 좌표 · 각도는 칸마다 따로 적는다 — 한 칸에 합치면 사람이 규칙대로 적지 않는다
+      eqXVal: (function () { const e = (s.equipEdits || {})[eqSel ? eqSel.id : ""] || {}; const v = e.x !== undefined ? e.x : (eqSel ? eqSel.x : null); return v != null ? (v * 0.5).toFixed(2) : ""; })(),
+      eqYVal: (function () { const e = (s.equipEdits || {})[eqSel ? eqSel.id : ""] || {}; const v = e.y !== undefined ? e.y : (eqSel ? eqSel.y : null); return v != null ? (v * 0.5).toFixed(2) : ""; })(),
+      eqRotVal: (function () { const e = (s.equipEdits || {})[eqSel ? eqSel.id : ""] || {}; const v = e.rot !== undefined ? e.rot : (eqSel ? eqSel.rot : 0); return String(v != null ? v : 0); })(),
+      onEqX: (ev) => { const v = parseFloat(ev.target.value); if (!isNaN(v) && eqSel && !isReadonly) this.setState(p2 => ({ equipEdits: Object.assign({}, p2.equipEdits, { [eqSel.id]: Object.assign({}, p2.equipEdits[eqSel.id], { x: v / 0.5 }) }) })); },
+      onEqY: (ev) => { const v = parseFloat(ev.target.value); if (!isNaN(v) && eqSel && !isReadonly) this.setState(p2 => ({ equipEdits: Object.assign({}, p2.equipEdits, { [eqSel.id]: Object.assign({}, p2.equipEdits[eqSel.id], { y: v / 0.5 }) }) })); },
+      onEqRot: (ev) => { const v = parseFloat(ev.target.value); if (!isNaN(v) && eqSel && !isReadonly) this.setState(p2 => ({ equipEdits: Object.assign({}, p2.equipEdits, { [eqSel.id]: Object.assign({}, p2.equipEdits[eqSel.id], { rot: v }) }) })); },
 
 
       // 접점 노드가 없어 맵에 설 수 없는 포트
@@ -1899,7 +1912,7 @@ class Component extends DCLogic {
       infoDot: "font-size:11px; font-weight:700; color:" + t.textFaint + "; cursor:help;",
       commIdTip: "RF 매체에서만 씁니다 — 로봇이 이 포트를 무선으로 지목하는 주소입니다",
       commIdInput: "flex:1; max-width:160px; box-sizing:border-box; text-align:right; padding:7px 9px; border:1px solid " + t.border + "; border-radius:5px; background:" + (isReadonly ? t.headBg : t.paper) + "; font:inherit; font-size:12.5px; font-weight:600; color:" + t.text + ";",
-      portCommIdShow: !!(selPort && !multiSel && eff(selPort).equipId && commOf(eff(selPort).equipId) && mediaDef(mediaEffOf(eff(selPort).equipId)).needsId),
+      portCommIdShow: !!(selPort && !multiSel && portProtoRef(selPort) && mediaDef(portMediaOf(selPort)).needsId),
       portCommId: selPort ? portCommIdOf(selPort) : "",
       portCommIdMissing: !!(selPort && !portCommIdOf(selPort)),
       portCommIdHint: "RF 매체에서만 씁니다 — 로봇이 이 포트를 무선으로 지목하는 주소입니다",
@@ -1948,14 +1961,21 @@ class Component extends DCLogic {
       poseCell: "display:flex; flex-direction:column; gap:4px; min-width:0;",
       poseLabel: "font-size:11px; font-weight:600; color:" + t.textMute + ";",
       poseBox: "box-sizing:border-box; padding:7px 8px; border:1px solid " + t.border + "; border-radius:5px; background:" + (isReadonly ? t.headBg : t.paper) + "; font-size:12px; font-weight:600; color:" + t.text + "; text-align:right; white-space:nowrap; overflow:hidden;",
+      // X · Y · θ = 한 줄(마스터 지시) — 라벨 위, 값 아래
+      poseRow3: "display:flex; align-items:flex-end; gap:8px;",
+      poseCell: "flex:1; min-width:0; display:flex; flex-direction:column; gap:4px;",
+      poseBoxLive: "box-sizing:border-box; width:100%; padding:7px 8px; border:1px solid " + t.border + "; border-radius:5px; background:" + (isReadonly ? t.headBg : t.paper) + "; font-size:12px; font-weight:700; color:" + t.text + "; text-align:right; font-variant-numeric:tabular-nums; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;",
+      // 규약 콤보 + 「타임아웃 편집」 한 줄(마스터 지시) — 읽기 표는 걷었다
+      protoRow: "display:flex; align-items:center; gap:6px;",
+      toOverNote: "font-size:11.5px; font-weight:700; color:" + (selPort && Object.keys(portToOverOf(selPort)).length ? t.warn : t.textMute) + ";",
       sectionHead: "display:flex; align-items:center; gap:8px; margin-top:4px; padding-top:11px; border-top:1px solid " + t.borderSoft + ";",
       sectionTitle: "font-size:11.5px; font-weight:700; color:" + t.textFaint + "; text-transform:uppercase; letter-spacing:.04em;",
       sectionMeta: "margin-left:auto; font-size:11px; font-weight:600; color:" + t.textMute + ";",
-      protoOn: !!(eqSel && protoRefOf(eqSel.id)),
+      protoOn: !!(selPort && portProtoRef(selPort)),
       protoSectionMeta: "",
-      pioProfileLabel: eqSel ? (protoOf(eqSel.id) ? protoOf(eqSel.id).name : "규약 없음") : "",
+      pioProfileLabel: selPort ? (portProtoOf(selPort) ? portProtoOf(selPort).name : "규약 없음") : "",
       protoMediaChip: "flex:none; font-size:10px; font-weight:700; padding:1px 6px; border-radius:8px; background:" + t.chipBg + "; color:" + t.chipText + ";",
-      protoMediaShort: eqSel && mediaEffOf(eqSel.id) ? mediaEffOf(eqSel.id).toUpperCase() : "",
+      protoMediaShort: selPort && portMediaOf(selPort) ? portMediaOf(selPort).toUpperCase() : "",
       pioSharedText: eqSel && protoRefOf(eqSel.id)
         ? "이 규약을 쓰는 설비 " + profileUsers(protoRefOf(eqSel.id)) + "대 — 본문은 기준정보에서 고칩니다"
         : "",
@@ -1973,7 +1993,7 @@ class Component extends DCLogic {
       })(),
       pioProfileOptions: [{ key: null, name: "규약 없음", medium: null }].concat(PROFILES).map(p => {
         const k = p.key;
-        const on = !!(eqSel && protoRefOf(eqSel.id) === k);
+        const on = !!(selPort && portProtoRef(selPort) === k);
         return {
           label: p.name,
           hasKind: !!k,
@@ -1984,38 +2004,40 @@ class Component extends DCLogic {
           tail: k ? [(p.medium || "rf").toUpperCase(), p.version || "v1", stagesOfProto(p).length + "단계"].join(" · ") : "",
           _tailStyle: "flex:none; white-space:nowrap; font-size:10px; font-weight:600; color:" + t.textFaint + ";",
           isSystem: !!p.isSystem,
-          users: k ? profileUsers(k) + "대" : "",
+          users: k ? profileUsers(k) + "포트" : "",
           _labelStyle: "flex:1; min-width:0; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;",
           _chipStyle: "flex:none; font-size:10px; font-weight:700; padding:1px 6px; border-radius:8px; background:" + t.chipBg + "; color:" + t.chipText + ";",
           _sysStyle: "flex:none; font-size:10px; font-weight:700; padding:1px 6px; border-radius:8px; border:1px dashed " + t.textFaint + "; color:" + t.textFaint + ";",
           _usersStyle: "flex:none; font-size:10.5px; color:" + t.textFaint + ";",
           _style: "display:flex; align-items:center; gap:6px; padding:8px 10px; cursor:pointer; border-bottom:1px solid " + t.borderSoft + "; font-size:12.5px; font-weight:600; color:" + (on ? t.primary : t.text) + "; background:" + (on ? (dark ? "rgba(66,165,245,.12)" : "rgba(21,101,192,.06)") : "transparent") + ";",
           _onClick: () => {
-            if (!eqSel || isReadonly) return;
-            const id = eqSel.id;
+            if (isReadonly) return;
             // 규약을 바꾸면 오버라이드는 비운다 — 인덱스가 다른 단계표를 가리킬 수 없다
-            this.setState(p2 => ({ equipEdits: Object.assign({}, p2.equipEdits, { [id]: Object.assign({}, p2.equipEdits[id], { protocolId: k, toOverrides: {} }) }), pioMenu: false, toMenu: false }));
+            applyToSelection({ protocolId: k, toOverrides: {} });
+            this.setState({ pioMenu: false, toMenu: false });
           },
         };
       }),
       pioMenuOpen: !!s.pioMenu,
       togglePioMenu: () => { if (!isReadonly) this.setState(p2 => ({ pioMenu: !p2.pioMenu })); },
 
+      toHasOver: !!(selPort && Object.keys(portToOverOf(selPort)).length),
       toOverMeta: (function () {
-        if (!eqSel) return "";
-        const n = Object.keys(toOverOf(eqSel.id)).length;
-        return n ? "변경 " + n + "건" : "";
+        if (!selPort) return "";
+        const n = Object.keys(portToOverOf(selPort)).length;
+        // 「사용」 행과 같은 꼴 — 있으면 건수, 없으면 「없음」(빈칸을 두지 않는다)
+        return n ? n + "건" : "없음";
       })(),
-      toEditOpen: !!s.toEditOpen && !!(eqSel && protoOf(eqSel.id)),
+      toEditOpen: !!s.toEditOpen && !!(selPort && portProtoOf(selPort)),
       openToEdit: () => { if (!isReadonly) this.setState({ toEditOpen: true }); },
       closeToEdit: () => this.setState({ toEditOpen: false }),
-      toEditTip: isReadonly ? "읽기 전용입니다" : "전 단계를 한 창에서 고칩니다",
-      toEditBtn: "flex:none; margin-left:auto; white-space:nowrap; padding:3px 9px; border-radius:5px; border:1px solid " + t.border + "; background:transparent; font:inherit; font-size:10.5px; font-weight:700; color:" + (isReadonly ? t.textFaint : t.primary) + "; cursor:" + (isReadonly ? "default" : "pointer") + ";",
+      toEditTip: isReadonly ? "읽기 전용입니다" : "타임아웃 오버라이드 — 전 단계를 한 창에서 고칩니다",
+      toEditBtn: "flex:none; width:30px; height:30px; display:flex; align-items:center; justify-content:center; padding:0; border-radius:5px; border:1px solid " + t.border + "; background:transparent; font:inherit; font-size:10.5px; font-weight:700; color:" + (isReadonly ? t.textFaint : t.primary) + "; cursor:" + (isReadonly ? "default" : "pointer") + ";",
       toEditBox: "position:absolute; left:50%; top:50%; transform:translate(-50%,-50%); z-index:41; width:420px; max-width:92%; max-height:78%; display:flex; flex-direction:column; border-radius:10px; overflow:hidden; background:" + t.paper + "; border:1px solid " + t.border + "; box-shadow:0 16px 44px rgba(0,0,0,.34);",
       toEditHead: "flex:none; display:flex; flex-direction:column; gap:3px; padding:14px 16px 10px;",
       toEditTitle: "font-size:14px; font-weight:700; color:" + t.text + ";",
       toEditSub: "font-size:11.5px; font-weight:600; color:" + t.textFaint + ";",
-      toEditSubText: eqSel ? (eqSel.name + " · " + (protoOf(eqSel.id) ? protoOf(eqSel.id).name : "규약 없음")) : "",
+      toEditSubText: selPort ? (selPort.label + " · " + (portProtoOf(selPort) ? portProtoOf(selPort).name : "규약 없음")) : "",
       toEditHeadRow: "flex:none; display:flex; align-items:center; gap:6px; padding:0 16px 4px;",
       toEditList: "flex:1; min-height:0; overflow-y:auto; display:flex; flex-direction:column; gap:4px; padding:0 16px 12px;",
       toEditFoot: "flex:none; display:flex; align-items:center; justify-content:space-between; gap:10px; padding:11px 16px; border-top:1px solid " + t.borderSoft + "; background:" + t.headBg + ";",
@@ -2030,19 +2052,19 @@ class Component extends DCLogic {
       toListWrap: "display:flex; flex-direction:column; gap:4px;",
       // 모든 단계를 늘 표로 — 어느 단계가 규약과 다른지 표 안에서 바로 읽힌다(색 + 글자)
       toRows: (function (self) {
-        if (!eqSel) return [];
-        const p = protoOf(eqSel.id);
+        if (!selPort) return [];
+        const p = portProtoOf(selPort);
         if (!p) return [];
         const stages = stagesOfProto(p);
-        const ov = toOverOf(eqSel.id);
-        const id = eqSel.id;
+        const ov = portToOverOf(selPort);
+        const id = selPort.id;
         const setOv = (i, v) => {
           self.setState(p2 => {
-            const base = (p2.equipEdits[id] || {}).toOverrides !== undefined
-              ? (p2.equipEdits[id] || {}).toOverrides : ((equipById[id] || {}).toOverrides || {});
+            const base = (p2.portEdits[id] || {}).toOverrides !== undefined
+              ? (p2.portEdits[id] || {}).toOverrides : (selPort.toOverrides || {});
             const next = Object.assign({}, base);
             if (v === null) delete next[String(i)]; else next[String(i)] = v;
-            return { equipEdits: Object.assign({}, p2.equipEdits, { [id]: Object.assign({}, p2.equipEdits[id], { toOverrides: next }) }) };
+            return { portEdits: Object.assign({}, p2.portEdits, { [id]: Object.assign({}, p2.portEdits[id], { toOverrides: next }) }) };
           });
         };
         return stages.map((st, i) => {
@@ -2097,7 +2119,7 @@ class Component extends DCLogic {
         const id = eqSel.id;
         this.setState(p => ({ equipEdits: Object.assign({}, p.equipEdits, { [id]: Object.assign({}, p.equipEdits[id], { cell: !cellModeOf(id) }) }), selPortIds: [] }));
       },
-      eqNodeName: eqSel ? (equipNodeOf(eqSel.id) ? equipNodeOf(eqSel.id) + " · " + (nodeById[equipNodeOf(eqSel.id)].type === "work" ? "작업" : "정차") : "접점 노드 미지정") : "",
+      eqNodeName: eqSel ? (equipNodeOf(eqSel.id) || "접점 노드 미지정") : "",
       eqNodeSelect: "flex:1; min-width:0; display:flex; align-items:center; gap:6px; padding:7px 8px; border:1px solid " + (eqSel && !equipNodeOf(eqSel.id) ? t.error : t.border) + "; border-radius:5px; background:" + (isReadonly ? t.headBg : t.paper) + "; cursor:pointer;",
       eqNodeText: "flex:1; min-width:0; font-size:12.5px; font-weight:600; color:" + (eqSel && !equipNodeOf(eqSel.id) ? t.error : t.text) + "; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;",
       eqNodeMenuOpen: !!s.eqNodeMenu,
@@ -2106,7 +2128,7 @@ class Component extends DCLogic {
         const on = eqSel && equipNodeOf(eqSel.id) === n.id;
         return {
           name: n.id,
-          id: n.type === "work" ? "작업" : "정차",
+          id: "",
           _style: "display:flex; align-items:center; justify-content:space-between; gap:8px; padding:8px 10px; cursor:pointer; border-bottom:1px solid " + t.borderSoft + "; background:" + (on ? (dark ? "rgba(66,165,245,.12)" : "rgba(21,101,192,.06)") : "transparent") + ";",
           _nameStyle: "font-size:12.5px; font-weight:600; color:" + (on ? t.primary : t.text) + "; font-variant-numeric:tabular-nums;",
           _idStyle: "font-size:11px; color:" + t.textFaint + ";",
@@ -2154,7 +2176,7 @@ class Component extends DCLogic {
       portOwnerHint: "font-size:10.5px; font-weight:600; line-height:1.5; color:" + t.textFaint + ";",
       portOwnerHintText: "「사용」 · 통신 ID · 포트 가감은 개체 화면에서 정합니다",
       // 객체 「사용」 = 설계값(ADR-068) — 존 · 노드 · 링크 · 설비 카드가 같은 조각을 쓴다
-      objUseLabel: curObjOff ? "사용 안 함" : "사용 중",
+      objUseLabel: curObjOff ? "사용 안 함" : "",
       objUseText: "flex:1; min-width:0; font-size:11.5px; font-weight:700; color:" + (curObjOff ? t.textMute : t.text) + ";",
       objUseToggle: "flex:none; width:34px; height:19px; border-radius:10px; padding:2px; cursor:" + (isReadonly ? "not-allowed" : "pointer") + "; display:flex; align-items:center; justify-content:" + (curObjOff ? "flex-start" : "flex-end") + "; background:" + (curObjOff ? (dark ? "#3a3a3a" : "#cfcfcf") : t.primary) + ";",
       objUseKnob: "width:15px; height:15px; border-radius:50%; background:#fff;",
@@ -2180,14 +2202,39 @@ class Component extends DCLogic {
       selCountText: selPortsList.length === 1 ? "포트 속성" : "공통 속성만 편집됩니다",
       portName: multiSel ? "여러 값" : (selPort ? selPort.label : ""),
       portLevel: multiSel ? (commonOf(p => levelOf(p)) === "__mixed" ? "여러 값" : commonOf(p => levelOf(p)) + "단") : (selPort ? levelOf(selPort) + "단" : ""),
+      // 오프셋 = 배치 몫이라 여기서 고친다(#194 · 접점 · 방향 · 위치) · 단위는 셋 다 mm
+      offInput: "flex:1; max-width:160px; box-sizing:border-box; width:100%; padding:7px 8px; border:1px solid " + t.border + "; border-radius:5px; background:" + (isReadonly ? t.headBg : t.paper) + "; font:inherit; font-size:12px; font-weight:700; color:" + t.text + "; text-align:right; font-variant-numeric:tabular-nums; outline:none;",
+      // 포트 「사용」 = 이 배치에서 끄고 켠다(마스터 지시) — 다른 객체의 「사용」과 같은 조각
+      portUseLabel: (selPort && isPortOff(selPort.id)) ? "사용 안 함" : "",
+      portUseText: "flex:1; min-width:0; font-size:11.5px; font-weight:700; color:" + t.textMute + ";",
+      portUseTip: (selPort && isPortOff(selPort.id)) ? "사용 안 함 — 임무 배정에서 빠집니다" : "이 포트를 쓰는지",
+      portUseToggle: "flex:none; width:34px; height:19px; border-radius:10px; padding:2px; cursor:" + (isReadonly ? "not-allowed" : "pointer") + "; display:flex; align-items:center; justify-content:" + ((selPort && isPortOff(selPort.id)) ? "flex-start" : "flex-end") + "; background:" + ((selPort && isPortOff(selPort.id)) ? (dark ? "#3a3a3a" : "#cfd8dc") : t.primary) + ";",
+      onTogglePortUse: () => {
+        if (isReadonly) return;
+        const ids = (s.selPortIds || []).slice();
+        if (!ids.length) return;
+        const turnOff = !isPortOff(ids[0]);
+        this.setState(p2 => {
+          const next = Object.assign({}, p2.portOff || { p2: true });
+          ids.forEach(id => { if (turnOff) next[id] = true; else delete next[id]; });
+          return { portOff: next };
+        });
+      },
+      portUseKnob: "width:15px; height:15px; border-radius:50%; background:#fff;",
+      portOffXVal: selPort ? String(Math.round((eff(selPort).ox != null ? eff(selPort).ox : (selPort.ox || 0)) * 1000)) : "",
+      portOffYVal: selPort ? String(Math.round((eff(selPort).oy != null ? eff(selPort).oy : (selPort.oy || 0)) * 1000)) : "",
+      portOffZVal: selPort ? String(Math.round(eff(selPort).oz != null ? eff(selPort).oz : (selPort.oz || 0))) : "",
+      onPortOffX: (ev) => { const v = parseFloat(ev.target.value); if (!isNaN(v)) applyToSelection({ ox: v / 1000 }); },
+      onPortOffY: (ev) => { const v = parseFloat(ev.target.value); if (!isNaN(v)) applyToSelection({ oy: v / 1000 }); },
+      onPortOffZ: (ev) => { const v = parseFloat(ev.target.value); if (!isNaN(v)) applyToSelection({ oz: v }); },
       portOffsetZ: multiSel ? (commonOf(p => p.oz) === "__mixed" ? "여러 값" : commonOf(p => p.oz) + " mm") : (selPort ? (selPort.oz || 0) + " mm" : ""),
-      portOffsetX: multiSel ? (commonOf(p => p.ox) === "__mixed" ? "여러 값" : (commonOf(p => p.ox) > 0 ? "+" : "") + Number(commonOf(p => p.ox)).toFixed(2) + " m") : (selPort ? (selPort.ox > 0 ? "+" : "") + (selPort.ox || 0).toFixed(2) + " m" : ""),
-      portOffsetY: multiSel ? (commonOf(p => p.oy) === "__mixed" ? "여러 값" : (commonOf(p => p.oy) > 0 ? "+" : "") + Number(commonOf(p => p.oy)).toFixed(2) + " m") : (selPort ? (selPort.oy > 0 ? "+" : "") + (selPort.oy || 0).toFixed(2) + " m" : ""),
+      portOffsetX: multiSel ? (commonOf(p => p.ox) === "__mixed" ? "여러 값" : (commonOf(p => p.ox) > 0 ? "+" : "") + Math.round(Number(commonOf(p => p.ox)) * 1000) + " mm") : (selPort ? (selPort.ox > 0 ? "+" : "") + Math.round((selPort.ox || 0) * 1000) + " mm" : ""),
+      portOffsetY: multiSel ? (commonOf(p => p.oy) === "__mixed" ? "여러 값" : (commonOf(p => p.oy) > 0 ? "+" : "") + Math.round(Number(commonOf(p => p.oy)) * 1000) + " mm") : (selPort ? (selPort.oy > 0 ? "+" : "") + Math.round((selPort.oy || 0) * 1000) + " mm" : ""),
       nodeName: (() => {
         const nid = multiSel ? commonOf(p => eff(p).nodeId) : (selPort ? eff(selPort).nodeId : null);
         if (nid === "__mixed") return "여러 값";
         if (!nid) return selPort || multiSel ? "접점 노드 미지정" : "";
-        return nid + " · " + (nodeById[nid].type === "work" ? "작업" : "정차");
+        return nid; // 종류 꼬리 없이 번호만(#195 C ⑫ · 마스터 확인)
       })(),
       nodeMissing: !!selPort && !eff(selPort).nodeId,
       nodeMenuOpen: s.nodeMenu,
@@ -2199,6 +2246,7 @@ class Component extends DCLogic {
       nodeQuery: s.nodeQuery || "",
       onNodeQuery: (ev) => this.setState({ nodeQuery: ev.target.value, nodeMenu: true }),
       openNodeMenu: () => { if (!isReadonly) this.setState({ nodeMenu: true, ownerMenu: false, pickMode: false }); },
+      nodeInputInline: "flex:1; max-width:160px; box-sizing:border-box; padding:7px 9px; text-align:right; border:1px solid " + (selPort && !eff(selPort).nodeId ? t.error : t.border) + "; border-radius:5px; background:" + (isReadonly ? t.headBg : t.paper) + "; font:inherit; font-size:12px; font-weight:700; color:" + t.text + "; outline:none;",
       nodeInput: "flex:1; min-width:0; box-sizing:border-box; padding:7px 9px; border:1px solid " + (selPort && !eff(selPort).nodeId ? t.error : t.border) + "; border-radius:5px; background:" + (isReadonly ? t.headBg : t.paper) + "; font:inherit; font-size:12.5px; font-weight:600; color:" + t.text + ";",
       nodeEmptyRow: "padding:8px 10px; font-size:11.5px; font-weight:600; color:" + t.textFaint + ";",
       nodeOptionsEmpty: this.NODES.filter(n => n.id.indexOf((s.nodeQuery || "").trim()) !== -1).length === 0,
@@ -2215,6 +2263,7 @@ class Component extends DCLogic {
       portKindLabel: selPort ? ({ dock: "도킹", charge: "충전", pick: "픽", grid: "격자 셀" })[selPort.kind] : "",
 
       fieldCol: "display:flex; flex-direction:column; gap:6px;",
+      fieldColRel: "position:relative; display:flex; flex-direction:column; gap:6px;",
       fieldRow: "display:flex; align-items:center; justify-content:space-between; gap:10px;",
       fieldLabel: "font-size:11.5px; font-weight:600; color:" + t.textMute + "; white-space:nowrap;",
       fieldBox: "flex:1; max-width:160px; box-sizing:border-box; padding:7px 9px; border:1px dashed " + t.border + "; border-radius:5px; background:" + t.headBg + "; font-size:12.5px; font-weight:600; color:" + t.textFaint + "; text-align:right; cursor:not-allowed;",

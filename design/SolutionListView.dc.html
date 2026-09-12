@@ -149,7 +149,7 @@
                 </select>
               </div>
             </div>
-            <div style="{{ dlgHelp }}">시뮬레이션 모드는 이 두 소프트웨어를 솔루션이 켭니다</div>
+            <div style="{{ dlgHelp }}">{{ simHelpText }}</div>
           </sc-if>
           <div style="{{ dlgTwoCol }}">
             <div style="{{ dlgFieldGrow }}">
@@ -456,6 +456,10 @@ class Component extends DCLogic {
           (s.addRunMode === o.k ? t.primary : t.border) + "; color:" + (s.addRunMode === o.k ? t.primary : t.textMute) + "; background:" +
           (s.addRunMode === o.k ? (dark ? "rgba(66,165,245,.16)" : "rgba(21,101,192,.08)") : "transparent") + ";",
       })),
+      // 복제는 시뮬레이터를 물려받지 않는다(#197 구현 답 1) — 그 순간의 사유를 그 자리에서 말한다
+      simHelpText: s.addSeed === "copy"
+        ? "시뮬레이터는 복제되지 않습니다 — 시뮬레이션 모드는 이 두 소프트웨어를 솔루션이 켭니다"
+        : "시뮬레이션 모드는 이 두 소프트웨어를 솔루션이 켭니다",
       addOrderSimEmpty: !s.addOrderSim,
       addOrderSimOptions: this.simInstances("order").map(v => ({ value: v, label: v, sel: s.addOrderSim === v })),
       onAddOrderSim: (e) => this.setState({ addOrderSim: e.target.value }),
@@ -469,7 +473,9 @@ class Component extends DCLogic {
       addBlocked: addBlocked,
       addFootNote: noVersion ? "이 배경은 발행된 버전이 없어 핀할 수 없습니다"
         : !s.addOrg ? "조직을 골라야 추가할 수 있습니다"
-        : simMissing ? "시뮬레이터 둘을 골라야 시작할 수 있습니다"
+        : simMissing ? ((!s.addOrderSim && !s.addRobotSim) ? "시뮬레이터 둘을 골라야 시작할 수 있습니다"
+            : !s.addOrderSim ? "오더 시뮬레이터를 골라야 시작할 수 있습니다"
+            : "로봇 시뮬레이터를 골라야 시작할 수 있습니다")
         : "만들면 상세로 열립니다",
       onCreate: () => {
         if (addBlocked) return;

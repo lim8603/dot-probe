@@ -127,28 +127,29 @@
           </div>
         </div>
 
-        <div style="{{ sectionHead2 }}">
-          <span style="{{ sectionTitle }}">참조 솔루션</span>
-          <span style="{{ countBadge }}">{{ solCount }}</span>
-        </div>
-        <div style="{{ refTable }}">
-          <div style="{{ refHeadRow }}">
-            <span style="{{ refTh }}">솔루션</span>
-            <span style="{{ refThC }}">상태</span>
-            <span style="{{ refThR }}">핀 버전</span>
-          </div>
-          <sc-for list="{{ refRows }}" as="rf" hint-placeholder-count="3">
-            <div style="{{ refRow }}">
-              <span style="{{ rf._linkStyle }}" onClick="{{ rf._onClick }}">{{ rf.solution }}</span>
-              <span style="{{ rf._lifeStyle }}">{{ rf.life }}</span>
-              <span style="{{ rf._verStyle }}">{{ rf.version }}</span>
-            </div>
-          </sc-for>
-          <sc-if value="{{ refEmpty }}" hint-placeholder-val="{{ false }}">
-            <div style="{{ refEmptyBox }}">참조하는 솔루션이 없습니다</div>
-          </sc-if>
-        </div>
       </div>
+      </sc-if>
+
+      <sc-if value="{{ onRefs }}" hint-placeholder-val="{{ false }}">
+        <div style="{{ verTabWrap }}">
+          <div style="{{ refTable }}">
+            <div style="{{ refHeadRow }}">
+              <span style="{{ refTh }}">솔루션</span>
+              <span style="{{ refThC }}">상태</span>
+              <span style="{{ refThR }}">핀 버전</span>
+            </div>
+            <sc-for list="{{ refRows }}" as="rf" hint-placeholder-count="3">
+              <div style="{{ refRow }}">
+                <span style="{{ rf._linkStyle }}" onClick="{{ rf._onClick }}">{{ rf.solution }}</span>
+                <span style="{{ rf._lifeStyle }}">{{ rf.life }}</span>
+                <span style="{{ rf._verStyle }}">{{ rf.version }}</span>
+              </div>
+            </sc-for>
+            <sc-if value="{{ refEmpty }}" hint-placeholder-val="{{ false }}">
+              <div style="{{ refEmptyBox }}">참조하는 솔루션이 없습니다</div>
+            </sc-if>
+          </div>
+        </div>
       </sc-if>
 
       <sc-if value="{{ onVersions }}" hint-placeholder-val="{{ false }}">
@@ -645,7 +646,7 @@ class Component extends DCLogic {
         { title: "배경 설명 · 버전 출처", body: "배경 설명은 이 배경이 어디인지 말한다(고정). 버전에는 사람이 적는 설명이 없다 — 발행자와 출처(임포트 · 편집기 · 복원)만 기록된다." },
         { title: "추가", body: "파일이면 원본을 고르고 레이어 매핑 · 발행으로 이어진다 — 크기는 분석값으로 채워지고 잠긴다. 빈 배경이면 크기 · 원점 · 스케일을 손으로 적는다." },
         { title: "편집과 되돌리기", body: "배경은 카드에서 고치지 않는다 — 「편집기 열기」를 누르면 페이지가 편집기로 바뀌고, 편집기의 「저장」이 새 버전을 만든다. 파일을 다시 올리는 것은 「파일로 새 버전」이다. 「버전」 탭에서 옛 버전을 새 버전으로 되돌릴 수도 있다." },
-        { title: "참조 솔루션", body: "이 배경을 핀한 솔루션과 핀 버전이다. 핀이 최신보다 낮으면 화살표가 붙는다 — 재핀은 솔루션 상세에서 한다." },
+        { title: "참조 솔루션", body: "「참조」 탭이 든다 — 이 배경을 핀한 솔루션과 핀 버전이다. 핀이 최신보다 낮으면 화살표가 붙는다 — 재핀은 솔루션 상세에서 한다." },
       ],
       onImport: () => this.setState({ importOpen: true, notice: "" }), _onImportOld: () => this.setState({ notice: "임포트 · CAD/BIM 원본 파일을 업로드하면 타일 및 CRS를 자동 추출합니다." }),
 
@@ -805,7 +806,7 @@ class Component extends DCLogic {
       vCaption: "font-size:12px; color:" + t.textFaint + "; margin-bottom:12px; line-height:1.5;",
       verRows: versions,
       tabRow: "flex:none; display:flex; gap:2px; padding:0 20px; border-bottom:1px solid " + t.border + ";",
-      tabs: [{ k: "compose", label: "구성", count: "" }, { k: "versions", label: "버전", count: sel ? String(sel.versions.length) : "" }].map(tb => {
+      tabs: [{ k: "compose", label: "구성", count: "" }, { k: "versions", label: "버전", count: sel ? String(sel.versions.length) : "" }, { k: "refs", label: "참조", count: String(solCount) }].map(tb => {
         const on = tab === tb.k;
         return {
           label: tb.label, count: tb.count,
@@ -816,6 +817,8 @@ class Component extends DCLogic {
       }),
       onCompose: tab === "compose",
       onVersions: tab === "versions",
+      // 참조 솔루션 = 셋째 탭(구성은 이 배경이 무엇인가 · 참조는 누가 쓰는가)
+      onRefs: tab === "refs",
       verTabWrap: "flex:1; min-height:0; overflow-y:auto; padding:16px 20px 20px;",
       verHeadRow: "display:grid; grid-template-columns:68px 98px 74px minmax(0,1fr) 42px 146px; gap:10px; align-items:center; padding:10px 14px; background:" + t.headBg + "; border:1px solid " + t.border + "; border-radius:6px 6px 0 0;",
       verTh: "font-size:10.5px; font-weight:700; color:" + t.textFaint + "; text-transform:uppercase; letter-spacing:.03em;",

@@ -183,31 +183,29 @@
           </div>
         </sc-for>
 
-        <div style="{{ subHead2 }}">
-          <div style="display:flex; align-items:center; gap:8px;">
-            <span style="{{ subHeadTitle }}">참조 솔루션</span>
-            <span style="{{ countBadge }}">{{ refCountLabel }}</span>
-          </div>
-        </div>
-        <div style="{{ refTable }}">
-          <div style="{{ refHeadRow }}">
-            <span style="{{ refTh }}">솔루션</span>
-            <span style="{{ refThC }}">상태</span>
-            <span style="{{ refThR }}">핀 버전</span>
-          </div>
-          <sc-for list="{{ refRows }}" as="rf" hint-placeholder-count="2">
-            <div style="{{ refRow }}">
-              <span style="{{ rf._linkStyle }}" onClick="{{ rf._onClick }}">{{ rf.solution }}</span>
-              <span style="{{ rf._lifeStyle }}">{{ rf.life }}</span>
-              <span style="{{ rf._verStyle }}">{{ rf.version }}</span>
-            </div>
-          </sc-for>
-          <sc-if value="{{ refEmpty }}" hint-placeholder-val="{{ false }}">
-            <div style="{{ refEmptyBox }}">참조하는 솔루션이 없습니다</div>
-          </sc-if>
-        </div>
-
       </div>
+      </sc-if>
+
+      <sc-if value="{{ onRefs }}" hint-placeholder-val="{{ false }}">
+        <div style="{{ verTabWrap }}">
+          <div style="{{ refTable }}">
+            <div style="{{ refHeadRow }}">
+              <span style="{{ refTh }}">솔루션</span>
+              <span style="{{ refThC }}">상태</span>
+              <span style="{{ refThR }}">핀 버전</span>
+            </div>
+            <sc-for list="{{ refRows }}" as="rf" hint-placeholder-count="2">
+              <div style="{{ refRow }}">
+                <span style="{{ rf._linkStyle }}" onClick="{{ rf._onClick }}">{{ rf.solution }}</span>
+                <span style="{{ rf._lifeStyle }}">{{ rf.life }}</span>
+                <span style="{{ rf._verStyle }}">{{ rf.version }}</span>
+              </div>
+            </sc-for>
+            <sc-if value="{{ refEmpty }}" hint-placeholder-val="{{ false }}">
+              <div style="{{ refEmptyBox }}">참조하는 솔루션이 없습니다</div>
+            </sc-if>
+          </div>
+        </div>
       </sc-if>
 
       <sc-if value="{{ onVersions }}" hint-placeholder-val="{{ false }}">
@@ -664,7 +662,7 @@ class Component extends DCLogic {
         { title: "되돌리기", body: "「버전」 탭에서 옛 버전을 새 버전으로 복원한다. 되돌린 것도 한 버전으로 남는다." },
         { title: "승인", body: "지시서에는 승인 절차가 없다. 라이브 솔루션이 핀한 버전이 곧 쓰이는 버전이다." },
         { title: "추가", body: "팩 파일을 임포트하거나 빈 초안으로 시작한다. 어느 쪽이든 v1 로 선다." },
-        { title: "참조 솔루션", body: "이 지시서를 핀한 솔루션과 핀 버전이다. 초안 솔루션은 핀이 아직 서지 않아 「예정」으로 보인다." },
+        { title: "참조 솔루션", body: "「참조」 탭이 든다 — 이 지시서를 핀한 솔루션과 핀 버전이다. 초안 솔루션은 핀이 아직 서지 않아 「예정」으로 보인다." },
       ],
       packRange: (sorted.length === 0 ? 0 : pStart + 1) + "–" + pEnd + " / " + sorted.length,
       pagerBtnPrev: pagerBtn(hasPrev), pagerBtnNext: pagerBtn(hasNext),
@@ -691,7 +689,7 @@ class Component extends DCLogic {
       onEditOrg: (v) => this.setState(p => ({ edits: Object.assign({}, p.edits, { org: v || "" }) })),
 
       tabRow: "flex:none; display:flex; gap:2px; padding:0 20px; border-bottom:1px solid " + t.border + ";",
-      tabs: [{ k: "compose", label: "구성", count: "" }, { k: "versions", label: "버전", count: String(verList.length) }].map(tb => {
+      tabs: [{ k: "compose", label: "구성", count: "" }, { k: "versions", label: "버전", count: String(verList.length) }, { k: "refs", label: "참조", count: String(sel ? this.genPins(sel).length : 0) }].map(tb => {
         const on = tab === tb.k;
         return {
           label: tb.label, count: tb.count,
@@ -702,6 +700,7 @@ class Component extends DCLogic {
       }),
       onCompose: tab === "compose",
       onVersions: tab === "versions",
+      onRefs: tab === "refs",
 
       verTabWrap: "flex:1; min-height:0; overflow-y:auto; padding:16px 20px 20px;",
       verHeadRow: "display:grid; grid-template-columns:70px 112px 76px minmax(0,1fr) 44px 126px; gap:10px; align-items:center; padding:9px 12px; background:" + t.headBg + "; border:1px solid " + t.border + "; border-radius:6px 6px 0 0;",

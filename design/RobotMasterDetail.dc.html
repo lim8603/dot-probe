@@ -179,7 +179,7 @@
             <div style="min-width:0; overflow:hidden; white-space:nowrap;"><span style="{{ r._poseStyle }}">{{ r.pose }}</span></div>
             <div style="{{ lastSeenStyle }}">{{ r.registeredAt }}</div>
             <div style="display:flex; gap:4px; justify-content:flex-end; align-items:center;">
-              <button style="{{ r._swapBtn }}" onClick="{{ r._onSwapClick }}" title="{{ r.swapTip }}">모델 교체</button>
+              <button style="{{ r._swapBtn }}" onClick="{{ r._onSwapClick }}" title="{{ r.swapTip }}"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M7 8h13l-3.5-3.5"></path><path d="M17 16H4l3.5 3.5"></path></svg></button>
               <button style="{{ swManageBtn }}" onClick="{{ r._onSwClick }}" title="{{ r.swManageTitle }}">{{ swManageIcon }}</button>
               <button style="{{ iconBtn }}" title="편집"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M12 20h9"></path><path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4Z"></path></svg></button>
               <button style="{{ iconBtnDanger }}" title="삭제"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M3 6h18"></path><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path></svg></button>
@@ -335,7 +335,6 @@
               <option value="{{ kd.value }}" selected="{{ kd.sel }}">{{ kd.label }}</option>
             </sc-for>
           </select>
-          <span style="{{ fieldHelp }}">{{ kindHelpText }}</span>
         </div>
         <div style="{{ fieldCol }}">
           <div style="{{ multiRow }}">
@@ -347,9 +346,6 @@
               </div>
             </div>
           </div>
-          <sc-if value="{{ multiOff }}" hint-placeholder-val="{{ true }}">
-            <span style="{{ fieldHelp }}">자리 1 — 한 번에 하나만 싣습니다</span>
-          </sc-if>
           <sc-if value="{{ multiOn }}" hint-placeholder-val="{{ false }}">
           <div style="{{ dlgRow }}">
             <div style="{{ fieldColXY }}">
@@ -417,9 +413,6 @@
                 <option value="{{ dv.value }}">{{ dv.label }}</option>
               </sc-for>
             </select>
-            <sc-if value="{{ driveLocked }}" hint-placeholder-val="{{ false }}">
-              <span style="{{ fieldHelp }}">{{ driveTip }}</span>
-            </sc-if>
           </div>
           <div style="{{ fieldColNum }}">
             <label style="{{ fieldLabel }}">최대 적재</label>
@@ -498,7 +491,6 @@
         </div>
       </div>
       <div style="{{ dlgFoot }}">
-        <span style="{{ dlgFootNote }}">만들면 인스턴스는 0대로 시작합니다</span>
         <button style="{{ dlgCancelBtn }}" onClick="{{ closeModelDialog }}">취소</button>
         <button style="{{ dlgPrimaryBtn }}" onClick="{{ closeModelDialog }}">추가</button>
       </div>
@@ -817,8 +809,9 @@ class Component extends DCLogic {
         swManageTitle: "소프트웨어 화면 인스턴스 탭이 로봇 " + r.serial + " 로 필터되어 열립니다",
         _onSwClick: () => {},
         // 범용 → 실물 교체를 로봇으로 확장(D4 · ADR-069) — 설비 「타입 교체」와 같은 다이얼로그 꼴
-        swapTip: "이 개체가 가리키는 모델을 바꿉니다 — 배치 · 시리얼은 그대로입니다",
-        _swapBtn: "background:transparent; color:" + t.primary + "; border:1px solid " + t.border + "; border-radius:4px; padding:4px 8px; font:inherit; font-size:11.5px; font-weight:700; white-space:nowrap; cursor:pointer;",
+        swapTip: "모델 교체 — 이 개체가 가리키는 모델을 바꿉니다 · 배치 · 시리얼은 그대로입니다",
+        // 행 액션은 아이콘 한 벌이다(icon-map §15 `swap` 재사용) — 뜻은 툴팁 글자가 든다
+        _swapBtn: "width:28px; height:28px; display:flex; align-items:center; justify-content:center; border:1px solid " + t.border + "; background:" + t.paper + "; color:" + t.primary + "; border-radius:4px; cursor:pointer; flex:none;",
         _onSwapClick: () => this.setState({ swapOpen: true, swapInst: r.serial, swapPick: null }),
         org: r.org || "미지정",
         _orgStyle: "font-size:12.5px; color:" + (r.org ? t.textMute : t.textFaint) + "; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;",
@@ -963,9 +956,7 @@ class Component extends DCLogic {
         const k = e.target.value;
         this.setState({ newKind: k, newKindFamily: this.familyOf(k) });
       },
-      kindHelpText: newFamily === "고정" ? "고정형 — 설치 위치와 베이스 방향으로 인스턴스를 만듭니다"
-        : newFamily === "이동" ? "이동형 — 초기 위치와 헤딩으로 인스턴스를 만듭니다"
-        : "보행형 — 초기 위치와 헤딩으로 인스턴스를 만듭니다",
+      // 종류별 설명은 걷었다 — 칸 이름과 형상이 이미 말한다
       driveOptions: (driveList.length ? driveList : ["해당 없음"]).map(d => ({ value: d, label: d })),
       driveLocked: driveList.length === 0,
       driveTip: driveList.length === 0 ? "고정형은 구동 방식이 없습니다 — 설비 전원에 붙어 제자리에서 움직입니다" : "종류가 고를 수 있는 구동 방식을 정합니다",
