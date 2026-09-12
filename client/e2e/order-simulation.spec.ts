@@ -179,7 +179,14 @@ function snapshot() {
 /** `GET /state` 를 가로챈다. `fail` 이면 시뮬레이터가 죽은 상황을 흉내낸다. */
 async function stubOrderSim(
   page: Page,
-  options: { fail?: boolean; running?: boolean; boundTo?: string; empty?: boolean } = {},
+  options: {
+    fail?: boolean;
+    running?: boolean;
+    boundTo?: string;
+    empty?: boolean;
+    /** 아무 솔루션도 켜지 않은 상태 (ADR-070) — 출하 빌드의 기동 직후 모양. */
+    unstarted?: boolean;
+  } = {},
 ) {
   await page.route('**/state', (route) => {
     // Authorization 헤더가 preflight 를 유발한다 — 실서버의 OPTIONS 응답과
@@ -195,7 +202,12 @@ async function stubOrderSim(
       });
     }
     if (options.fail) return route.abort('connectionrefused');
-    const base = { ...snapshot(), running: options.running ?? true };
+    const base = {
+      ...snapshot(),
+      running: options.running ?? true,
+      // 켜 준 쪽이 없으면 출처도 없다 — 기동 직후의 실제 모양이다.
+      ...(options.unstarted ? { config_source: 'none', solution_id: null } : {}),
+    };
     // 결속 상태(ADR-043) — SyncSimulation 이 정했을 모양 그대로.
     const bound = options.boundTo
       ? {
@@ -514,4 +526,34 @@ test('주문 시뮬 실행 바 — 정지된 시뮬레이터는 정지됐다고 
   await expect(page.getByText(sim.runBar.stopped, { exact: true })).toBeVisible();
   await expect(page.getByRole('button', { name: sim.runBar.start, exact: true })).toBeVisible();
   await expect(page.getByRole('button', { name: sim.runBar.stop, exact: true })).toHaveCount(0);
+});
+
+/**
+ * ADR-070 결정 4 — **실행 바는 켜는 자리가 아니다.**
+ *
+ * 기동 직후의 시뮬레이터는 「정지됨」과 같은 모양으로 보이지만 다른 상태다: 저쪽은
+ * 이을 시나리오가 있고 이쪽은 없다. 버튼을 **숨기지 않고 비활성 + 사유**로 두는 것이
+ * 규칙(D8)인 이유도 여기 있다 — 없는 버튼은 「이 화면엔 그 기능이 없다」로 읽히는데,
+ * 사실은 「아직 켠 사람이 없다」이고 그 둘은 다음 수가 다르다.
+ */
+test('주문 시뮬 실행 바 — 아무도 켜지 않은 시뮬레이터는 시작이 잠기고 사유를 말한다', async ({
+  page,
+}) => {
+  await stubOrderSim(page, { running: false, unstarted: true });
+  await page.goto('/simulation/orders');
+
+  // 연결은 살아 있다 — 프로세스는 떠 있고, 다만 아무도 켜지 않았다.
+  await expect(page.getByText(sim.conn.live, { exact: true })).toBeVisible();
+  await expect(page.getByText(sim.runBar.stopped, { exact: true })).toBeVisible();
+
+  const start = page.getByRole('button', { name: sim.runBar.start, exact: true });
+  await expect(start).toBeVisible();
+  await expect(start).toBeDisabled();
+
+  // 사유는 툴팁에 있다 — 잠긴 이유를 말하지 않는 비활성은 고장과 구분되지 않는다.
+  await start.hover({ force: true });
+  await expect(page.getByText(sim.runBar.notStartedBySolution)).toBeVisible();
+
+  // 리셋은 그대로 쓸 수 있다 — 잠기는 것은 **켜는 동작 하나**다.
+  await expect(page.getByRole('button', { name: sim.runBar.reset, exact: true })).toBeEnabled();
 });

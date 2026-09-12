@@ -2,7 +2,7 @@
 
 | 항목 | 값 |
 |---|---|
-| 상태 | **In Progress (#197)** — S1 · S2 · S4 Done(서버 축). 남은 것 = S3 `dev` 격리 · S5 실행 바 뜻 · S6 실기동 |
+| 상태 | **In Progress (#197)** — S1~S5 Done · S6 부분(실기동 · 출하 거절 실측 / 솔루션 시작 관통은 S13 화면 뒤). 남은 것 = **S6 관통 하나** |
 | 담당 | Forge |
 | Milestone | MS-008 (Agent · OTA · Host Sim) · MS-005 |
 | Intent | INT-003 · INT-007 |
@@ -41,10 +41,10 @@
 |---|---|---|---|
 | **S1** | **order-sim 부팅 = 대기** — `running: false` 로 뒤집고, 「기동 실패와 구분이 안 된다」를 `/state` 로 답한다(`config_source` + 결속 + `running` 셋이 이미 상태를 말한다) | 없음 | **Done (#197)** — `running: matches!(config_source, ConfigSource::File)`. **예외 하나를 남겼다**: `ORDER_SIM_SCHEDULE` 로 규칙을 **명시적으로 준** 실행은 개발 경로이고 거기서는 기동이 곧 시작이다(그 파일을 준 사람이 이미 「돌려라」를 말했다). 그래서 `deploy/run-local-stack.ps1` 은 손대지 않아도 그대로 돈다 |
 | **S2** | **결속이 발행 게이트다** — `solution_id` 가 없거나 그 솔루션이 `Running(Simulation)` 이 아니면 발행하지 않는다 | S1 | **Done (#197)** — **새 계약 없이 성립했다.** `apply_sync` 끝에서 `self.running = count > 0`. 스냅샷이 왔다는 것은 그 솔루션이 `Running(Simulation)` 이라는 뜻이고(`sync_simulation` 의 SQL 필터가 라이브를 이미 거른다 — ADR-043), 시나리오를 거둬 가면 멎는다. 별도 「발행 개시」 RPC 를 두려던 첫 계획보다 작다 |
-| **S3** | **`ORDER_SIM_SCHEDULE` 격리** — `dev` 피처 뒤로. 기본 빌드에서는 `ConfigSource::None` 하나만 남는다. `deploy/` 스크립트·문서 동반 정정 | S1 | Planned — ⚠ S1 이 이 경로를 **부팅 자동 시작의 유일한 근거**로 삼았으므로, 격리하면 그 근거도 함께 `dev` 뒤로 간다(기본 빌드 = 늘 대기) |
+| **S3** | **`ORDER_SIM_SCHEDULE` 격리** — 피처 뒤로. 기본 빌드에서는 `ConfigSource::None` 하나만 남는다 | S1 | **Done (#197)** — 피처 이름은 **`dev-schedule`**(무엇을 켜는지 말하는 이름 · `insecure-plaintext` 관례). **무시가 아니라 거절**: 출하 빌드에서 이 변수가 설정돼 있으면 기동을 멈추고 사유를 말한다 — 설정한 사람은 주문을 기대하는데 조용히 대기하면 가장 진단하기 어려운 모양이 된다. `run-local-stack.ps1` 은 **order-sim 빌드를 분리**(한 `cargo build` 에 패키지별 피처를 섞으면 번지거나 조용히 빠진다 · 빠지면 **런타임**에 실패한다) |
 | **S4** | **`FLEET_STUB_ROBOTS` 기본 0** — 뒤집고 개발 전용임을 주석·문서에 박는다 | 없음 | **Done (#197)** — 기본 `2 → 0`. **실사: 이 변수를 읽는 코드는 한 곳뿐이고**(`servers/fleet/src/bin/serve.rs`) 테스트·e2e 는 아무도 안 쓴다 — 우려했던 「데모 편의 붕괴」의 실제 반경은 `deploy/run-local-stack.ps1` 하나였고, 거기에 `FLEET_STUB_ROBOTS = "2"` 를 **명시**해 해소했다(개발 하네스가 바로 이 손잡이의 청중이다) |
-| **S5** | **실행 바의 뜻 좁히기** — 솔루션이 켜지 않은 시뮬레이터는 `POST /control/start` 로도 켤 수 없다(409). 로케일 문구를 「시작」 → 「재개」 계열로 재검토(개념설계 §9.4 pause/resume) | S1 · S2 | Planned |
-| **S6** | **실기동 관통** — 솔루션 시작 → 오더 시뮬 발행 개시 · 정지 → 멎음 · 라이브 솔루션에서는 시뮬레이터가 붙지 않음. `deploy/run-local-stack.ps1` 동반 갱신 | S1~S5 | Planned |
+| **S5** | **실행 바의 뜻 좁히기** — 솔루션이 켜지 않은 시뮬레이터는 `POST /control/start` 로도 켤 수 없다 | S1 · S2 | **Done (#197)** — `RunControl::apply` 가 `ControlOutcome` 을 돌려주고(Applied · `NotStartedByASolution`), **락 안에서 판정**한다(읽고 나서 쓰는 사이에 sync 가 끼면 안 된다). **409**(403 아님 — 요청도 호출자도 잘못되지 않았고 솔루션이 켜면 바로 되는 상태다). **판정 기준 = `config_source`, `running` 이 아니다** — ① 멈춰 세운 시나리오는 다시 이을 수 있어야 하고(그것이 이 막대의 쓰임) ② 개발 파일 경로도 켤 수 있어야 한다. 출하 빌드엔 파일 경로가 없으니 `None` = 「솔루션이 안 켰다」. 클라는 **버튼 비활성 + 사유 툴팁**(규칙 D8 — 없는 버튼은 「이 화면엔 그 기능이 없다」로 읽힌다) · 로케일 3종. 단위 테스트 3(거절 · 정지→재개 · 파일 경로) |
+| **S6** | **실기동 관통** — 솔루션 시작 → 오더 시뮬 발행 개시 · 정지 → 멎음 · 라이브 솔루션에서는 시뮬레이터가 붙지 않음 | S1~S5 | **부분 Done (#197)** — ✅ **`run-local-stack.ps1 -Plaintext` 3프로세스 실기동**(빌드 분리가 실제로 돌고, order-sim 이 `dev-schedule` 로 스케줄을 읽는다) · Redis 프레임 실측 = **로봇 2대**(`SIM-01` Working · `SIM-02` Charging — 기본값을 0 으로 뒤집었어도 하네스가 명시한 2 가 그대로 선다) · **오더 161 · 미션 141** 왕복 · ✅ **출하 형상 거절 실측**(피처 없는 바이너리에 `ORDER_SIM_SCHEDULE` 를 주면 사유를 말하며 기동 거부) · ⏳ **미확인 = 솔루션 시작 → 발행 개시 관통**. 솔루션에 시뮬레이터를 지정하는 화면이 아직 없어(S13 화면 = 디자인 회신 대기) 전체 사슬을 손으로 돌릴 수 없다 — 서버 규칙은 `solution_simulators.rs` 4 + `serve.rs` 단위 3 이 덮고 있고, **관통은 S13 화면이 선 뒤** |
 
 ## 결정 · 함정
 
