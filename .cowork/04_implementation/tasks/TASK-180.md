@@ -2,7 +2,7 @@
 
 | 항목 | 값 |
 |---|---|
-| 상태 | **In Progress (#195)** — S1~S6 · **S7** · **S12** Done · A · B · C 회신 전부 반입(#195) → S8~S11 · S13 착수 가능 |
+| 상태 | **In Progress (#196)** — S1~S8 · S12 Done · A · B · C 회신 전부 반입(#195) → S9~S11 · S13 남음 |
 | 담당 | Forge + Lux |
 | Milestone | MS-007 (Solution Client) · MS-005 |
 | Intent | INT-004 · INT-005 |
@@ -27,7 +27,7 @@ Master 3차 요청 중 **코드가 바꿀 것**을 한 TASK 로 든다. 시안�
 | S5 | **솔루션 상세 헤더 규칙**(11.3 · 11.4 · 11.5 · D8) — 숨김 → **상시 표시 + `disabled` + 사유 툴팁**(권한 축만 숨김) · 승격 다이얼로그 후보 줄 = 배경 이름 + v · 오버레이 카운트에 설비 · 포트 | 없음 | #195 |
 | S6 | **제목 규칙**(11.1 · D7) — 메뉴 낱말 「관리」 → 「솔루션 관리」 · 브레드크럼 「솔루션 / 솔루션 관리」 · 제목 = 마지막 칸(비교 · 승격 · 배포 같은 규칙) | 없음 | #195 |
 | S7 | **로봇 모델 폼**(4.x · D2 · D3) — 종류 평탄화(서버 열거 확장: AGV · AMR · 지게차형 · 협동로봇 · 매니퓰레이터 · 휴머노이드 · 4족) · 「다중 적재」 옵션 + 셀 배열 조건 표시 · **구동방식 칸 신설**(종류별 옵션) · 배터리 · 통신 카탈로그(`/capabilities` 꼴 · 「직접 입력」 탈출구 · Wi-Fi 5/6/7) · 기능 칩 마지막 | A 회신 | **Done (#195)** — 0056: `robot_kind` 7(agv · amr · forklift · cobot · manipulator · humanoid · quadruped · 백필 mobile→amr · fixed→cobot · 기본 amr) · `drive`(계열 허용 집합 D2 · 고정 = NULL · 422) · `multi_load`(꺼진 채 자리 2+ = 422 · 백필) · `robot_type` 선택(NULL 허용 · 폼에서 제거) · `GET /robot-catalog`(kinds{id,family,drives} · batteries · comms) · 클라 `robotKind.ts` 7 + `familyOf` + `useRobotCatalog` · `PickOrTypeField`(콤보 + 「직접 입력…」 · common `pickOrType.*`) · 폼 순서 = 시안(제조사 · 종류[계열별 도움말] · 적재 자리[스위치 · 켜면 1×2] · 구동 방식[고정 잠김 + 사유] · 최대 적재 + 작업 반경 · 치수 · 배터리 · 통신 · 파라미터 · 능력 마지막) · 기구학 · 측위 칸 폼/상세에서 제거(열은 남음) · 상세 「구동 방식」 행 · e2e robots(협동로봇 잠김 → AMR 메카넘 · 배터리 목록 · 통신 직접 입력 · API drive/multi_load/battery/comm) · 실측 2장. 접두어 칸 = S10 |
-| S8 | **모델 · 타입 교체 확장**(ADR-069) — 로봇 개체 「모델 교체」(적재 자리 수 검사) · 운반물 개체 「타입 교체」 · `type_swapped_from` 이력 · 실물 → 범용 409 | A 회신 | Planned |
+| S8 | **모델 · 타입 교체 확장**(ADR-069) — 로봇 개체 「모델 교체」(적재 자리 수 검사) · 운반물 개체 「타입 교체」 · `type_swapped_from` 이력 · 실물 → 범용 409 | A 회신 | **Done (#196)** — 0057: `robot_models.is_system` · `payloads.is_system`(범용 표식 · 시드 없음 · 삭제 409) + 세 개체 표 `type_swapped_from{id,name,at,by}` + 뷰 둘 재정의 · `PUT /robot-instances/{id}/model`(같은 종류 · 실물→범용 409 · 같은 모델 409 · **배정 행이 개체를 따라 이동**[초안 · 라이브 · `{model_id, instances}` 행 · 빈 행 제거 · 보관은 동결] · fleet resync) · `PUT /payload-instances/{id}/type`(추적 타입만 · 실물→범용 409) · **설비 PUT 도 같은 규칙**(종류 다름 409 · 실물→범용 409 · 이력 — 클라 필터만이던 것을 서버가 잡는다) · 클라 `TypeSwapDialog` 공용(라디오 목록 · 제원 한 줄 · 범용 칩 · 「고르세요」 잠금) + 로봇/운반물 개체 행 액션 · 로케일 3종 · 서버 테스트 `type_swap.rs` 2 + `equipment_types.rs` 정정 · e2e robots/payloads 확장 · 실측 4장. **보류 2** = ① 적재 자리 수 검사 = 자리 점유 원장이 없다(TASK-169 운반물 보유 잠금 뒤) ② **범용 로봇 모델 · 운반물 타입 시드 = Master 결정**(HC-2026-09-12-001) |
 | S9 | **사용자 · 운반물 · 설비 인라인 편집** — 지금은 셋 다 다이얼로그. 시안이 인라인(TASK-177 규칙 = 카드 편집 + 토글)으로 오면 옮긴다 | A 회신 | Planned |
 | S10 | **접두어 모델별 오버라이드**(D6) — 로봇 모델 `serial_prefix`(비우면 전역값) · 일괄 추가 프리필 순서 = 모델 > 전역 | A 회신 | Planned |
 | S11 | **운반물 라벨 규칙 종류화**(D5) — `label_rule` 제안값 = QR · 바코드 · RFID 태그 · NFC 태그 · 없음(자유 텍스트 유지 · 제안만 교체) | A 회신 | Planned |
@@ -44,7 +44,7 @@ Master 3차 요청 중 **코드가 바꿀 것**을 한 TASK 로 든다. 시안�
 |---|---|---|
 | 1 로봇 카탈로그 셋(종류 7 · 구동방식 종류별 · 배터리 · 통신) | 서버 카탈로그 신설(`/robot-catalog` 꼴 · `ROBOT_KINDS` 4 → 7 · 구동방식 허용 집합 D2) | S7 ✅ |
 | 2 `robot_models.multi_load` | 신설(꺼지면 자리 ≤ 1 · 클라는 1×1×1 로 보냄) | S7 ✅ |
-| 3 교체 API 둘(`robot_instances/{id}/model` · `payload_instances/{id}/type`) | 설비와 같은 꼴 · 호환 검사(적재 자리 · 배정) · `type_swapped_from` | S8 |
+| 3 교체 API 둘(`robot_instances/{id}/model` · `payload_instances/{id}/type`) | 설비와 같은 꼴 · 호환 검사(적재 자리 · 배정) · `type_swapped_from` | S8 ✅ (#196 — 배정은 행 이동 · 적재 자리는 TASK-169 뒤) |
 | 4 내보내기 `GET …/{id}/export` | **불필요** — 기존 `GET /{id}` 본문이 곧 파일(S3 에서 클라가 내려받음). 별도 엔드포인트 없음 | S3 ✅ |
 | 5 행 삭제 차단 사유를 목록에 | **이미 있다** — 작업양식 `referenced_by_count` · 설비 개체 `placed` · `placements`. 로케일 문구만 | S1 ✅ |
 
@@ -60,5 +60,7 @@ Master 3차 요청 중 **코드가 바꿀 것**을 한 TASK 로 든다. 시안�
 
 ## 메모
 
+- **S8 실사 정정(#196)**: ADR-069 맥락의 「범용 시드도 셋 다 있다」는 **설비에만 참**이었다 — `robot_models` · `payloads` 에는 범용 표식도 시드 행도 없었다. 0057 이 표식(`is_system`)만 세우고 시드는 비워 둔다: 어떤 범용 로봇(종류 7 각 하나?) · 범용 운반물을 실을지는 현장 판단이라 Master 결정(HC-2026-09-12-001). 표식이 서 있으므로 시드 행을 넣는 순간 「실물 → 범용 409」 · 「삭제 409」 · 후보 목록의 「범용」 칩이 그대로 작동한다.
+- **S8 배정 행 이동**: `solutions.robot_assignments` 의 `{model_id, instances}` 행은 쓰기 때 모델 ↔ 개체 짝을 검증하므로, 개체의 모델이 바뀌면 행을 옮기지 않으면 다음 저장이 422 다. 서버가 초안 · 라이브 솔루션에서 개체 id 를 옛 모델 행에서 빼 새 모델 행으로 넣는다(빈 행 제거 · `count` 행 유지 · 보관 솔루션은 동결 기록이라 손대지 않음). 
 - Master 운영 방식(#195): 「구현된 것을 보고 다시 항목을 만들어 수정하자 — 항목이 줄어야 집중된다」. 회신 의존 항목은 회신 뒤 한 패스로.
 - 8.4 포트 → 포트 명령체계는 Fleet `PortMap::node_of` 가 이미 포트 id 를 노드로 풀고 노드 id 는 통과시킨다 — 양식 세분화 없음. 남은 것 = 자리 칩 표기 「노드」 → 「포트 또는 노드」 + 상위 시스템 표준 접수 형식 `{from}` `{to}`(오더 축 · 별도 TASK 후보).
