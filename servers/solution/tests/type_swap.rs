@@ -301,3 +301,157 @@ async fn payload_unit_swaps_type_onto_a_tracked_real_type_only() {
         assert_eq!(status, StatusCode::NO_CONTENT);
     }
 }
+
+/// 범용 시드가 인계 축을 **실제로 연다** (0060, HC-2026-09-12-001 Master 결정).
+///
+/// 0057 은 표식만 세우고 행은 비워 두었다. 시드가 없으면 ADR-069 의 전제
+/// (「범용으로 시뮬을 돌리고, 실물이 정해지면 교체한다」)가 화면에서 성립하지 않는다 —
+/// 교체는 **같은 종류 안에서만** 되므로, 종류마다 범용이 하나씩 있어야 어느 종류로
+/// 시작하든 출발점이 있다.
+#[tokio::test]
+async fn the_generic_seeds_open_the_handover_for_every_kind() {
+    let Some(Fixture { app, pool: _ }) = fixture().await else {
+        eprintln!("skipping: TEST_DATABASE_URL not set");
+        return;
+    };
+    let app = &app;
+
+    let (status, page) = send(
+        app,
+        "GET",
+        "/api/v1/robot-models?filter[is_system]=true&page_size=100",
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "body = {page}");
+    let rows = page["items"].as_array().expect("items");
+    let mut kinds: Vec<&str> = rows
+        .iter()
+        .map(|r| r["robot_kind"].as_str().expect("robot_kind"))
+        .collect();
+    kinds.sort_unstable();
+    assert_eq!(
+        kinds,
+        [
+            "agv",
+            "amr",
+            "cobot",
+            "forklift",
+            "humanoid",
+            "manipulator",
+            "quadruped"
+        ],
+        "one generic per kind, all seven (0056 종류)"
+    );
+
+    // 적재 자리 한 칸 — 자리 없는 모델은 아무것도 못 싣고, 운반물을 못 옮기는
+    // 시뮬레이션은 현장의 예행이 아니다.
+    for row in rows {
+        assert_eq!(row["multi_load"], json!(false), "row = {row}");
+        let cells = row["payload_slots"]["cells"].as_array().expect("cells");
+        assert_eq!(cells.len(), 1, "one slot: {row}");
+    }
+
+    let (status, page) = send(
+        app,
+        "GET",
+        "/api/v1/payloads?filter[is_system]=true&page_size=100",
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "body = {page}");
+    let rows = page["items"].as_array().expect("items");
+    let mut tracking: Vec<bool> = rows
+        .iter()
+        .map(|r| r["instance_tracking"].as_bool().expect("instance_tracking"))
+        .collect();
+    tracking.sort_unstable();
+    assert_eq!(
+        tracking,
+        [false, true],
+        "추적 · 비추적 하나씩 — `instance_tracking` 이 교체 가능 여부를 가르므로 \
+         한쪽만 있으면 나머지 절반이 시작조차 못 한다"
+    );
+
+    // 시드는 지워지지 않는다 — 지워지면 다음 시뮬레이션이 출발점을 잃는다.
+    let generic = &rows[0];
+    let (status, body) = send(
+        app,
+        "DELETE",
+        &format!("/api/v1/payloads/{}", id_of(generic)),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT, "body = {body}");
+}
+
+/// 시드 위에서 인계가 **끝까지 돈다**: 범용 모델로 만든 개체가 실물 모델로 옮겨 가고,
+/// 그 뒤로는 범용으로 되돌아가지 않는다 (ADR-069 결정 4).
+#[tokio::test]
+async fn a_unit_started_on_a_generic_model_moves_to_a_real_one() {
+    let Some(Fixture { app, pool: _ }) = fixture().await else {
+        eprintln!("skipping: TEST_DATABASE_URL not set");
+        return;
+    };
+    let app = &app;
+
+    let (status, page) = send(
+        app,
+        "GET",
+        "/api/v1/robot-models?filter[is_system]=true&filter[robot_kind]=amr",
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "body = {page}");
+    let generic = page["items"][0].clone();
+    assert_eq!(generic["is_system"], json!(true), "seeded: {generic}");
+
+    // 시뮬레이션은 범용 위에서 시작한다.
+    let unit = create_robot(app, &id_of(&generic), "seed-handover").await;
+    let unit_id = id_of(&unit);
+
+    // 실물이 정해졌다 — 같은 종류의 실제 모델로 옮긴다.
+    let real = create_model(app, "seed-handover-real", "amr").await;
+    let (status, moved) = send(
+        app,
+        "PUT",
+        &format!("/api/v1/robot-instances/{unit_id}/model"),
+        Some(json!({ "model_id": real["id"] })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "body = {moved}");
+    assert_eq!(moved["model_id"], real["id"]);
+    assert_eq!(moved["id"], json!(unit_id), "개체 id 는 그대로다");
+    assert_eq!(
+        moved["type_swapped_from"]["id"], generic["id"],
+        "어디서 왔는지 남는다: {moved}"
+    );
+
+    // 되돌아가지 않는다 — 범용은 「아직 안 정해짐」이고 실물이 정해진 뒤의 상태가 아니다.
+    let (status, body) = send(
+        app,
+        "PUT",
+        &format!("/api/v1/robot-instances/{unit_id}/model"),
+        Some(json!({ "model_id": generic["id"] })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT, "body = {body}");
+
+    // 정리 — 시드는 남기고 이 테스트가 만든 것만 지운다.
+    let (status, _) = send(
+        app,
+        "DELETE",
+        &format!("/api/v1/robot-instances/{unit_id}"),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    let (status, _) = send(
+        app,
+        "DELETE",
+        &format!("/api/v1/robot-models/{}", id_of(&real)),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+}
