@@ -128,9 +128,17 @@ if (-not $NoBuild -and -not $RestartFleet) {
     $fleetFeat = if ($Plaintext) { "serve,insecure-plaintext" } else { "serve" }
     $solFeat   = if ($Plaintext) { "insecure-plaintext" } else { "" }
     & cargo build -p probe-fleet-server --features $fleetFeat --bin fleet-serve `
-        -p probe-order-sim-server --features $fleetFeat --bin order-sim-serve `
         -p probe-solution-server $(if($solFeat){"--features"}) $solFeat --bin solution-serve --bin solution-sign-package
     if ($LASTEXITCODE -ne 0) { Pop-Location; Die "cargo build failed" }
+    # order-sim builds on its own because it needs one feature the others do not:
+    # `dev-schedule` is what makes ORDER_SIM_SCHEDULE an entrance at all (ADR-070
+    # 결정 5), and a shipped binary refuses that variable. Keeping it in the
+    # command above would either spread the feature to the other packages or
+    # silently drop it — and a dropped feature here fails at *runtime*, when the
+    # simulator refuses the schedule this script hands it.
+    $simFeat = "$fleetFeat,dev-schedule"
+    & cargo build -p probe-order-sim-server --features $simFeat --bin order-sim-serve
+    if ($LASTEXITCODE -ne 0) { Pop-Location; Die "cargo build (order-sim) failed" }
     if ($Conduit) {
         & cargo build -p probe-fleet-interface-conduit --bin conduit-robot
         if ($LASTEXITCODE -ne 0) { Pop-Location; Die "cargo build (conduit-robot) failed" }

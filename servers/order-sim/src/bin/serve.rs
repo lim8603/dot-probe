@@ -19,12 +19,16 @@
 //! ```text
 //! ORDER_SIM_SCHEDULE=deploy/examples/demo-order-schedule.json \
 //! JWT_SECRET=<Solution 과 동일> FLEET_GRPC_URL=http://127.0.0.1:21061 \
-//! cargo run -p probe-order-sim-server --features serve --bin order-sim-serve
+//! cargo run -p probe-order-sim-server --features serve,dev-schedule --bin order-sim-serve
 //! ```
+//!
+//! Without `dev-schedule` the simulator comes up **waiting**: a solution starting
+//! in simulation mode pushes the scenario in and that is what sets it running
+//! (ADR-070). Booting is not starting.
 //!
 //! | Env | Default | Meaning |
 //! |-----|---------|---------|
-//! | `ORDER_SIM_SCHEDULE` | *(unset)* | **Fallback** schedule file (ADR-043 ⑤ — the scenario's home is the Solution DB via `SyncSimulation`; unset starts empty, waiting for a sync) |
+//! | `ORDER_SIM_SCHEDULE` | *(unset)* | Schedule file — **`dev-schedule` builds only** (ADR-070 결정 5). The scenario's home is the Solution DB via `SyncSimulation`; a shipped binary refuses this variable rather than ignoring it |
 //! | `JWT_SECRET` | *(required)* | Shared HS256 secret — same value as Solution/Fleet |
 //! | `FLEET_GRPC_URL` | `http://127.0.0.1:21061` | Fleet `OrderService` endpoint |
 //! | `ORDER_SIM_HTTP_ADDR` | `0.0.0.0:21071` | Where the console reads `/state` |
@@ -38,7 +42,8 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use probe_order_sim_server::http::{
-    Control, OrderWithdrawer, RunControl, SharedRuntime, SnapshotSource, TokenVerifier,
+    Control, ControlOutcome, OrderWithdrawer, RunControl, SharedRuntime, SnapshotSource,
+    TokenVerifier,
 };
 use probe_order_sim_server::{
     CancelInjector, CancelKind, ConfigSource, DueOrder, Journal, OrderProgress, Outcome,
@@ -133,8 +138,21 @@ impl Runtime {
     /// publish loop and keeps counting, because ids the fleet has already seen
     /// come back as `DuplicateOrder` (#125 실측: restarting the simulator is
     /// exactly how that trap is sprung).
-    fn control(&mut self, control: Control) {
+    fn control(&mut self, control: Control) -> ControlOutcome {
         match control {
+            // **켜는 것은 솔루션 시작이다** (ADR-070 결정 4). 이 막대는 도는 시나리오를
+            // 멈추고 잇는 자리이므로, 아무 솔루션도 켜지 않은 시뮬레이터에는 이을 것이
+            // 없다 — 여기서 켤 수 있게 두면 라이브/시뮬 구분이 화면을 보는 사람 손에
+            // 다시 놓인다.
+            //
+            // 판정 기준이 `running` 이 아니라 **시나리오의 출처**인 이유가 둘이다.
+            // ① 멈춰 세운 시나리오는 다시 이을 수 있어야 한다(그것이 이 버튼의 본래
+            // 쓰임이다) ② 개발 경로(`dev-schedule` 파일)도 켤 수 있어야 한다 — 그 파일을
+            // 준 사람이 이미 「돌려라」를 말했고, S1 이 같은 근거로 부팅 예외를 남겼다.
+            // 출하 빌드에는 파일 경로가 없으므로 `None` = 「솔루션이 안 켰다」와 같다.
+            Control::Start if self.config_source == ConfigSource::None => {
+                return ControlOutcome::NotStartedByASolution;
+            }
             Control::Start => self.running = true,
             Control::Stop => self.running = false,
             Control::Reset => {
@@ -143,6 +161,7 @@ impl Runtime {
                 self.journal = Journal::new(JOURNAL_CAP);
             }
         }
+        ControlOutcome::Applied
     }
 
     /// Adopt a synced scenario (ADR-043) — 다음 발행 판정부터.
@@ -423,9 +442,13 @@ fn serve_managed(
 struct SharedControl(Arc<Mutex<Runtime>>);
 
 impl RunControl for SharedControl {
-    fn apply(&self, control: Control) {
-        lock(&self.0).control(control);
-        println!("control: {control:?}");
+    fn apply(&self, control: Control) -> ControlOutcome {
+        // Judged inside the lock, not in the handler: reading the binding and
+        // then acting on it are one decision, and splitting them would let a
+        // sync land in between.
+        let outcome = lock(&self.0).control(control);
+        println!("control: {control:?} -> {outcome:?}");
+        outcome
     }
 }
 
@@ -670,21 +693,58 @@ fn cancel_rate() -> Result<f64, Box<dyn std::error::Error + Send + Sync>> {
 
 /// Everything the process needs before it can talk to anything.
 ///
-/// `ORDER_SIM_SCHEDULE` is a **fallback now, not a requirement** (ADR-043 ⑤):
-/// the scenario's home is the Solution DB, pushed in over `SyncSimulation`.
-/// The file keeps standalone dev/demo runs working; a set-but-broken path is
-/// still a startup error, and starting empty is said out loud — by the banner
-/// and by `config_source` on `/state` — instead of looking broken.
+/// The scenario's home is the Solution DB, pushed in over `SyncSimulation`
+/// (ADR-043 ⑤). A shipped binary has **no other way in**: `ORDER_SIM_SCHEDULE`
+/// lives behind the `dev-schedule` feature (ADR-070 결정 5), because a file
+/// path is a second entrance that also skips the live/simulation split — the
+/// simulator would publish with no solution having started it.
+///
+/// Starting empty is said out loud — by the banner and by `config_source` on
+/// `/state` — instead of looking broken.
 type Configured = (ScheduleSet, ConfigSource, f64, Arc<TokenVerifier>);
 
+/// Rules from `ORDER_SIM_SCHEDULE`, when this build has that entrance at all.
+///
+/// A set-but-broken path stays a startup error — a demo run that silently came
+/// up empty because of a typo is the failure this check has always existed to
+/// prevent.
+#[cfg(feature = "dev-schedule")]
+fn schedule_from_file()
+-> Result<Option<(ScheduleSet, ConfigSource)>, Box<dyn std::error::Error + Send + Sync>> {
+    let Ok(path) = std::env::var("ORDER_SIM_SCHEDULE") else {
+        return Ok(None);
+    };
+    let json =
+        std::fs::read_to_string(&path).map_err(|e| format!("ORDER_SIM_SCHEDULE `{path}`: {e}"))?;
+    Ok(Some((
+        ScheduleSet::from_json(&json, seed()?)?,
+        ConfigSource::File,
+    )))
+}
+
+/// A shipped binary has no file entrance (ADR-070 결정 5).
+///
+/// The variable is **refused, not ignored**: an operator who set it expects
+/// orders, and a simulator that quietly waits for a solution instead would look
+/// broken in exactly the way that is hardest to diagnose.
+#[cfg(not(feature = "dev-schedule"))]
+fn schedule_from_file()
+-> Result<Option<(ScheduleSet, ConfigSource)>, Box<dyn std::error::Error + Send + Sync>> {
+    if std::env::var_os("ORDER_SIM_SCHEDULE").is_some() {
+        return Err(
+            "ORDER_SIM_SCHEDULE is a development-only entrance and this build does not \
+                    have it (ADR-070) — the scenario comes from the solution that starts this \
+                    simulator; rebuild with `--features dev-schedule` for a standalone run"
+                .into(),
+        );
+    }
+    Ok(None)
+}
+
 fn configure() -> Result<Configured, Box<dyn std::error::Error + Send + Sync>> {
-    let (schedules, source) = match std::env::var("ORDER_SIM_SCHEDULE") {
-        Ok(path) => {
-            let json = std::fs::read_to_string(&path)
-                .map_err(|e| format!("ORDER_SIM_SCHEDULE `{path}`: {e}"))?;
-            (ScheduleSet::from_json(&json, seed()?)?, ConfigSource::File)
-        }
-        Err(_) => (ScheduleSet::empty(seed()?), ConfigSource::None),
+    let (schedules, source) = match schedule_from_file()? {
+        Some(from_file) => from_file,
+        None => (ScheduleSet::empty(seed()?), ConfigSource::None),
     };
 
     // Same rule as the Fleet (ADR-029): a server that cannot verify the token
@@ -1047,4 +1107,64 @@ async fn subscribe_status(
         );
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A runtime as it stands right after boot: nothing has given it a scenario.
+    fn waiting() -> Runtime {
+        Runtime {
+            schedules: ScheduleSet::empty(1),
+            journal: Journal::new(JOURNAL_CAP),
+            rate: 1.0,
+            cancel_rate: 0.0,
+            elapsed_ms: 0,
+            running: false,
+            seed: 1,
+            solution_id: None,
+            snapshot_hash: None,
+            config_source: ConfigSource::None,
+        }
+    }
+
+    /// ADR-070 결정 4 — 실행 바는 **켜는 자리가 아니다**.
+    ///
+    /// 이 거절이 없으면 콘솔의 버튼 하나가 솔루션 시작을 우회하고, 라이브/시뮬 구분이
+    /// 화면을 보는 사람 손에 다시 놓인다.
+    #[test]
+    fn the_run_bar_cannot_start_a_simulator_no_solution_started() {
+        let mut rt = waiting();
+        assert_eq!(
+            rt.control(Control::Start),
+            ControlOutcome::NotStartedByASolution
+        );
+        assert!(!rt.running, "refused means it did not start");
+    }
+
+    /// 솔루션이 켠 뒤에는 **멈추고 다시 잇는 것**이 이 막대의 쓰임이다.
+    #[test]
+    fn a_synced_run_can_be_stopped_and_resumed() {
+        let mut rt = waiting();
+        // `SyncSimulation` 이 시나리오를 주면 결속과 출처가 함께 선다.
+        rt.apply_sync(None, "sol-1".to_owned(), "hash-1".to_owned());
+        assert_eq!(rt.config_source, ConfigSource::Sync);
+
+        assert_eq!(rt.control(Control::Stop), ControlOutcome::Applied);
+        assert!(!rt.running);
+        assert_eq!(rt.control(Control::Start), ControlOutcome::Applied);
+        assert!(rt.running, "resuming a synced run is what this bar is for");
+    }
+
+    /// 개발 경로(`dev-schedule` 파일)도 이을 수 있어야 한다 — 그 파일을 준 사람이 이미
+    /// 「돌려라」를 말했고, 부팅 예외(S1)가 같은 근거 위에 있다. 출하 빌드에는 이 출처가
+    /// 없으므로 `None` = 「솔루션이 안 켰다」와 같다.
+    #[test]
+    fn a_file_run_is_startable_because_someone_asked_for_it() {
+        let mut rt = waiting();
+        rt.config_source = ConfigSource::File;
+        assert_eq!(rt.control(Control::Start), ControlOutcome::Applied);
+        assert!(rt.running);
+    }
 }

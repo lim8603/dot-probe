@@ -188,6 +188,10 @@ function RunBar({
 }) {
   const { t } = useTranslation('simulation');
   const { busy, failed, send } = useRunControl();
+  // 켤 시나리오가 없는 상태. 출하 빌드에는 파일 경로가 없으므로(ADR-070 결정 5)
+  // `none` = 「아직 어느 솔루션도 이 시뮬레이터를 켜지 않았다」와 같다. 정지 중인
+  // 시나리오는 여기 해당하지 않는다 — 그것은 다시 이을 수 있어야 한다.
+  const cannotStart = !snapshot.running && snapshot.config_source === 'none';
   const nextMs = nextDueWallMs(snapshot.schedules, snapshot.rate);
   // 만료된 토큰과 죽은 시뮬레이터는 **다른 문제**다 — 하나는 새로고침으로
   // 풀리고 하나는 프로세스를 봐야 한다. 한 문구로 합치면 엉뚱한 데를 뒤진다.
@@ -224,14 +228,22 @@ function RunBar({
             무슨 상태인지다. 배속은 여기 없다: 로봇 시뮬과 **시계를 공유**하므로
             이 화면 전용 다이얼처럼 그리면 거짓말이 된다(브리프 §2.2). */}
         <Stack direction="row" sx={{ gap: 0.5, ml: 'auto' }}>
-          <Button
-            size="small"
-            variant="outlined"
-            disabled={busy}
-            onClick={() => send(snapshot.running ? 'stop' : 'start')}
-          >
-            {t(snapshot.running ? 'runBar.stop' : 'runBar.start')}
-          </Button>
+          {/* 아무도 켜지 않은 시뮬레이터는 여기서 켜지지 않는다 (ADR-070 결정 4) —
+              이 막대는 도는 시나리오를 멈추고 잇는 자리이고, 켜는 것은 솔루션 시작이다.
+              버튼을 숨기지 않고 **비활성 + 사유**로 두는 것은 규칙 그대로다(D8):
+              없는 버튼은 「이 화면엔 그 기능이 없다」로 읽힌다. */}
+          <Tooltip title={cannotStart ? t('runBar.notStartedBySolution') : ''}>
+            <span>
+              <Button
+                size="small"
+                variant="outlined"
+                disabled={busy || cannotStart}
+                onClick={() => send(snapshot.running ? 'stop' : 'start')}
+              >
+                {t(snapshot.running ? 'runBar.stop' : 'runBar.start')}
+              </Button>
+            </span>
+          </Tooltip>
           <Button size="small" disabled={busy} onClick={() => send('reset')}>
             {t('runBar.reset')}
           </Button>

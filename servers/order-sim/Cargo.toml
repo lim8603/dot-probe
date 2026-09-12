@@ -50,6 +50,17 @@ serve = [
 # note on the same feature in servers/solution/Cargo.toml.
 insecure-plaintext = ["probe-tls/insecure-plaintext"]
 
+# `ORDER_SIM_SCHEDULE` — rules from a file instead of from the solution
+# (ADR-070 결정 5). Off in a shipped binary: the scenario's home is the
+# Solution DB and `SyncSimulation` carries it, so a file path is a **second way
+# in** that also bypasses the live/simulation split — the simulator would
+# publish without any solution having started it.
+#
+# Kept as a feature rather than deleted because standalone dev and demo runs
+# are a real use (`deploy/run-local-stack.ps1` drives one), and taking it away
+# would trade a bypass for a worse story: people would hand-roll the same thing.
+dev-schedule = []
+
 [[bin]]
 name = "order-sim-serve"
 path = "src/bin/serve.rs"

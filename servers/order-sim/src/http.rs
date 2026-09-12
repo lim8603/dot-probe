@@ -82,9 +82,25 @@ impl Control {
 /// rights, and a future surface that may only read should not be handed this by
 /// having asked for the other.
 pub trait RunControl: Send + Sync {
-    /// Apply `control`. Idempotent: starting a running simulator is not an error,
-    /// it is what an operator who lost the last response would press.
-    fn apply(&self, control: Control);
+    /// Apply `control`, reporting whether the run bar was allowed to.
+    ///
+    /// Idempotent: starting a running simulator is not an error, it is what an
+    /// operator who lost the last response would press.
+    ///
+    /// The one refusal is `Start` on a simulator **no solution has started**
+    /// (ADR-070 결정 4). This bar is pause/resume for a running scenario, not a
+    /// second way to turn simulation on — that door is the solution's, and
+    /// leaving a duplicate here would put the live/simulation split back in the
+    /// hands of whoever is looking at the console.
+    fn apply(&self, control: Control) -> ControlOutcome;
+}
+
+/// What [`RunControl::apply`] did.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ControlOutcome {
+    Applied,
+    /// `Start` on a simulator with no scenario from a solution.
+    NotStartedByASolution,
 }
 
 /// Anything that can ask the fleet to withdraw one of our orders.
@@ -351,8 +367,20 @@ async fn control_handler(
     let Some(control) = Control::parse(&action) else {
         return with_cors((StatusCode::NOT_FOUND, "unknown control action").into_response());
     };
-    state.control.apply(control);
-    with_cors(StatusCode::NO_CONTENT.into_response())
+    match state.control.apply(control) {
+        ControlOutcome::Applied => with_cors(StatusCode::NO_CONTENT.into_response()),
+        // 409, not 403: nothing is wrong with the caller or the request — the
+        // simulator is simply not in a state this button acts on, and it will be
+        // the moment a solution starts it.
+        ControlOutcome::NotStartedByASolution => with_cors(
+            (
+                StatusCode::CONFLICT,
+                "이 시뮬레이터는 아직 어느 솔루션도 켜지 않았습니다 — \
+                 실행 바는 도는 시나리오를 멈추고 잇는 자리이고, 켜는 것은 솔루션 시작입니다 (ADR-070)",
+            )
+                .into_response(),
+        ),
+    }
 }
 
 /// The runner's shared state behind the lock the HTTP task and the publish loop
