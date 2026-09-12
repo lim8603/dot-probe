@@ -34,7 +34,7 @@
 - 문서 표현 규칙은 `.cowork/01_cowork_protocol/communication_convention.md`를 따른다. 언어 정책, 톤, 시각화 기준은 해당 문서를 우선한다.
 - 도구별 승인 방식, 진입점 동기화, 프레임워크 업그레이드 운영은 `.cowork/01_cowork_protocol/tooling_environment_guide.md`와 이 진입점 문서를 함께 따른다.
 - Human의 최종 결정을 존중하며, AI의 우려 표명은 1회로 제한한다.
-- 코딩 컨벤션은 `.cowork/04_implementation/coding_convention.md`를 따른다.
+- 코딩 컨벤션은 `.cowork/04_implementation/coding_convention.md`를 따른다. **프런트엔드 화면 · 조각을 만들 때는 `.cowork/04_implementation/frontend_ux_conventions.md`(Master 반복 요구 요약 · 착수 전 체크리스트)를 먼저 대조한다.**
 
 ---
 
@@ -216,6 +216,6 @@ Claude Design 과의 질의·회신 **규약은 [`design-protocol.md`](design/de
 - **기술 스택:** Rust stable + Cargo workspace · Tokio + Axum + tonic (gRPC) · rumqttd(내장)/rumqttc (VDA5050 3.0 over MQTT) · PostgreSQL 16 + TimescaleDB + Redis 7 + SQLite 3 + InfluxDB 2.x · React 19 + TypeScript 5 + Vite + MUI + ECharts + Redux Toolkit + MapLibre GL · rustls · OpenTelemetry + Prometheus (상세: `.cowork/03_design_artifacts/tech_stack.md`)
 - **주 언어:** 대화/문서 한국어 · 코드/커밋 메시지 영문 · 백엔드 Rust · 프론트엔드 TypeScript · 프로토콜 Protobuf(tonic) / VDA5050 JSON
 - **시각화 모드:** Mermaid (기본, `.cowork/01_cowork_protocol/communication_convention.md` §시각화 정책)
-- **핵심 문서:** `.cowork/cowork.md` · `.cowork/01_cowork_protocol/document_role_inventory.md` · `.cowork/01_cowork_protocol/decision_authority_matrix.md` · `.cowork/01_cowork_protocol/communication_convention.md` · `.cowork/01_cowork_protocol/tooling_environment_guide.md` · `.cowork/06_evolution/project_state.md` · `.cowork/03_design_artifacts/tech_stack.md` · `.cowork/03_design_artifacts/adr_registry.md` · `.cowork/04_implementation/coding_convention.md`
+- **핵심 문서:** `.cowork/cowork.md` · `.cowork/01_cowork_protocol/document_role_inventory.md` · `.cowork/01_cowork_protocol/decision_authority_matrix.md` · `.cowork/01_cowork_protocol/communication_convention.md` · `.cowork/01_cowork_protocol/tooling_environment_guide.md` · `.cowork/06_evolution/project_state.md` · `.cowork/03_design_artifacts/tech_stack.md` · `.cowork/03_design_artifacts/adr_registry.md` · `.cowork/04_implementation/coding_convention.md` · `.cowork/04_implementation/frontend_ux_conventions.md`
 
 ---

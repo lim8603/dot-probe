@@ -173,8 +173,9 @@ strategy:
 |------|------|
 | 런타임 | Node 22+ (LTS) |
 | 패키지 관리자 | npm |
-| Formatter | Prettier (기본 설정) |
+| Formatter | 없음 — 포맷 게이트는 `eslint .` 하나(작은따옴표 관례 · #178 실측: 기본 prettier 를 돌리면 큰따옴표로 전 파일 churn) |
 | Linter | ESLint (flat config) |
+| UX 관례 | 화면 · 조각 착수 전 [`frontend_ux_conventions.md`](frontend_ux_conventions.md)(Master 반복 요구 요약 · 착수 전 체크리스트 8)를 대조한다 (#195) |
 | 네이밍 | `camelCase` (변수/함수), `PascalCase` (컴포넌트/타입), `UPPER_SNAKE_CASE` (상수) |
 | 컴포넌트 | 함수 컴포넌트 + Hooks (클래스 컴포넌트 금지) |
 | 상태 관리 | Redux Toolkit (`createSlice`, `createEntityAdapter`) |

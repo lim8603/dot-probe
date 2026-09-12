@@ -1,6 +1,6 @@
 # 프런트엔드 UX 관례 — Master 가 반복해서 요구한 것 (요약)
 
-> **역할:** Canonical 후보(#195 신설 · Master 「일관되게 반복되는 것을 프런트 제작 시 참고하게 요약」). 등재(document_role_inventory · CLAUDE.md 핵심 문서)는 Master 승인 뒤.
+> **역할:** Canonical(기준 본문 · #195 신설 · Master 「일관되게 반복되는 것을 프런트 제작 시 참고하게 요약」 → 등재 승인 #195). `document_role_inventory.md` · `CLAUDE.md` 핵심 문서 · `coding_convention.md` §TypeScript 에서 가리킨다.
 > **출처:** #183 통일 규격 · #188 2차 요청 원문(`imported_context/master_design_request_2nd_2026-09-05.md`) · #189~#191 판정 · #193 · #195 3차 요청 원문(`imported_context/master_design_request_3rd_2026-09-12.md`). 형식 규칙의 SSOT 는 `design/design-protocol.md` §6 이며, 이 문서는 **왜 · 어떻게 코드에 적용하나**를 적는다.
 > **읽는 법:** 새 화면 · 다이얼로그 · 버튼 하나를 만들기 전에 아래 1 → 2 → 3 순으로 대조한다. 어긋나면 만들기 전에 고친다 — 나중에 「동기화 회차」로 돌아오는 항목의 대부분이 이 표에서 잡힌다.
 
