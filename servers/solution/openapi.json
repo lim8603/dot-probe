@@ -294,6 +294,39 @@
         ],
         "description": "`POST /robot-instances/batch` — `count` units of one model in one go\n(design ③). All rows or none: a taken serial answers 409 with the list and\nleaves nothing behind. Without a `serial_prefix` the model's own prefix\napplies, and without that the solution-wide default\n(`settings::BATCH_PREFIX_ROBOT`) — D6: model > setting."
       },
+      "Branch": {
+        "type": "object",
+        "description": "One fork of a bidirectional handshake (ADR-063 Amendment 1 결정 13).\n\nThe robot speaks first (the shared `stages` raise `VALID`); which way the\nexchange then goes is the equipment's answer. `when` names the\nequipment→robot signals that pick this branch, and `stages` carries the\nsequence from there — the same eleven-stage shape the one-way protocols\nuse, minus the opening the branches share.\n\nThe stages are **copied in, not referenced**: a pin is one protocol\n(결정 6), so borrowing another protocol's body would spread a pin across\nthree rows and let an edit to one change the other.",
+        "required": [
+          "key",
+          "name",
+          "when",
+          "stages"
+        ],
+        "properties": {
+          "key": {
+            "type": "string",
+            "description": "Stable key — `load` · `transfer` on the seeded template."
+          },
+          "name": {
+            "type": "string",
+            "description": "What the operator reads on the stage grid."
+          },
+          "stages": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Stage"
+            }
+          },
+          "when": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Equipment→robot signals that send the exchange down this branch.\nMust not be empty, and no two branches may name the same set."
+          }
+        }
+      },
       "CandidateHostInfo": {
         "type": "object",
         "description": "후보 호스트의 정체와 사양 — `HostInfo` 를 화면이 읽는 모양으로 옮긴 것\n(TASK-167 ③, B44).",
@@ -2018,6 +2051,13 @@
           "stages"
         ],
         "properties": {
+          "branches": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Branch"
+            },
+            "description": "Forks that follow `stages`. Empty on a one-way protocol."
+          },
           "signals": {
             "$ref": "#/components/schemas/SignalMap"
           },
@@ -2025,7 +2065,8 @@
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/Stage"
-            }
+            },
+            "description": "Stages every run passes through. On a one-way protocol this is the\nwhole handshake; on a bidirectional one it is the shared opening."
           }
         }
       },

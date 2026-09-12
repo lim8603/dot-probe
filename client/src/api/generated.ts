@@ -164,6 +164,31 @@ export interface components {
             seed_pose?: unknown;
         };
         /**
+         * @description One fork of a bidirectional handshake (ADR-063 Amendment 1 결정 13).
+         *
+         *     The robot speaks first (the shared `stages` raise `VALID`); which way the
+         *     exchange then goes is the equipment's answer. `when` names the
+         *     equipment→robot signals that pick this branch, and `stages` carries the
+         *     sequence from there — the same eleven-stage shape the one-way protocols
+         *     use, minus the opening the branches share.
+         *
+         *     The stages are **copied in, not referenced**: a pin is one protocol
+         *     (결정 6), so borrowing another protocol's body would spread a pin across
+         *     three rows and let an edit to one change the other.
+         */
+        Branch: {
+            /** @description Stable key — `load` · `transfer` on the seeded template. */
+            key: string;
+            /** @description What the operator reads on the stage grid. */
+            name: string;
+            stages: components["schemas"]["Stage"][];
+            /**
+             * @description Equipment→robot signals that send the exchange down this branch.
+             *     Must not be empty, and no two branches may name the same set.
+             */
+            when: string[];
+        };
+        /**
          * @description 후보 호스트의 정체와 사양 — `HostInfo` 를 화면이 읽는 모양으로 옮긴 것
          *     (TASK-167 ③, B44).
          */
@@ -985,7 +1010,13 @@ export interface components {
         };
         /** @description The protocol body — the part a version snapshots. */
         ProtocolBody: {
+            /** @description Forks that follow `stages`. Empty on a one-way protocol. */
+            branches?: components["schemas"]["Branch"][];
             signals: components["schemas"]["SignalMap"];
+            /**
+             * @description Stages every run passes through. On a one-way protocol this is the
+             *     whole handshake; on a bidirectional one it is the shared opening.
+             */
             stages: components["schemas"]["Stage"][];
         };
         /** @description One solution that references a protocol — `GET /protocols/{id}/pins`. */

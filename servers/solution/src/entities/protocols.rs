@@ -62,9 +62,17 @@ const SPEC: ListSpec = ListSpec {
 pub const MEDIA: [&str; 2] = ["IR", "RF"];
 /// Standard templates a protocol starts from; `custom` = authored from the
 /// skeleton.
-pub const TEMPLATES: [&str; 5] = ["transfer", "load", "door", "charger", "custom"];
-/// Material flow of a transfer/load handshake.
-pub const DIRECTIONS: [&str; 2] = ["equipment_to_robot", "robot_to_equipment"];
+pub const TEMPLATES: [&str; 6] = [
+    "transfer",
+    "load",
+    "bidirectional",
+    "door",
+    "charger",
+    "custom",
+];
+/// Material flow of a transfer/load handshake. `both` = the port does either
+/// and the equipment's answer decides which (ADR-063 Amendment 1 결정 12).
+pub const DIRECTIONS: [&str; 3] = ["equipment_to_robot", "robot_to_equipment", "both"];
 /// Signal behaviour classes (design note §거동 클래스) — no pulse/edge class:
 pub const BEHAVIORS: [&str; 5] = ["LEVEL_HOLD", "REQ", "STATE_MIRROR", "FAULT", "DONT_CARE"];
 /// One PIO byte per direction.
@@ -108,15 +116,47 @@ pub struct Stage {
     pub timeout_s: u32,
 }
 
+/// One fork of a bidirectional handshake (ADR-063 Amendment 1 결정 13).
+///
+/// The robot speaks first (the shared `stages` raise `VALID`); which way the
+/// exchange then goes is the equipment's answer. `when` names the
+/// equipment→robot signals that pick this branch, and `stages` carries the
+/// sequence from there — the same eleven-stage shape the one-way protocols
+/// use, minus the opening the branches share.
+///
+/// The stages are **copied in, not referenced**: a pin is one protocol
+/// (결정 6), so borrowing another protocol's body would spread a pin across
+/// three rows and let an edit to one change the other.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct Branch {
+    /// Stable key — `load` · `transfer` on the seeded template.
+    pub key: String,
+    /// What the operator reads on the stage grid.
+    pub name: String,
+    /// Equipment→robot signals that send the exchange down this branch.
+    /// Must not be empty, and no two branches may name the same set.
+    #[serde(default)]
+    #[schema(required)]
+    pub when: Vec<String>,
+    #[serde(default)]
+    #[schema(required)]
+    pub stages: Vec<Stage>,
+}
+
 /// The protocol body — the part a version snapshots.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, ToSchema)]
 pub struct ProtocolBody {
     #[serde(default)]
     #[schema(required)]
     pub signals: SignalMap,
+    /// Stages every run passes through. On a one-way protocol this is the
+    /// whole handshake; on a bidirectional one it is the shared opening.
     #[serde(default)]
     #[schema(required)]
     pub stages: Vec<Stage>,
+    /// Forks that follow `stages`. Empty on a one-way protocol.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub branches: Vec<Branch>,
 }
 
 #[derive(Debug, Serialize, FromRow, ToSchema)]
@@ -260,16 +300,80 @@ pub(crate) fn validate_body(body: &ProtocolBody) -> ApiResult<()> {
     let robot_names = validate_direction(&body.signals.robot_to_equipment, "robot_to_equipment")?;
     let equipment_names =
         validate_direction(&body.signals.equipment_to_robot, "equipment_to_robot")?;
-    for (index, stage) in body.stages.iter().enumerate() {
-        let path = format!("stages[{index}]");
+    validate_stages(&body.stages, &robot_names, &equipment_names, "stages")?;
+    validate_branches(body, &robot_names, &equipment_names)
+}
+
+fn validate_stages(
+    stages: &[Stage],
+    robot_names: &HashSet<&str>,
+    equipment_names: &HashSet<&str>,
+    prefix: &str,
+) -> ApiResult<()> {
+    for (index, stage) in stages.iter().enumerate() {
+        let path = format!("{prefix}[{index}]");
         if stage.name.trim().is_empty() {
             return Err(validation(format!("{path}.name must not be empty")));
         }
         if stage.timeout_s == 0 {
             return Err(validation(format!("{path}.timeout_s must be at least 1")));
         }
-        validate_stage_signals(&stage.expect, &equipment_names, &format!("{path}.expect"))?;
-        validate_stage_signals(&stage.output, &robot_names, &format!("{path}.output"))?;
+        validate_stage_signals(&stage.expect, equipment_names, &format!("{path}.expect"))?;
+        validate_stage_signals(&stage.output, robot_names, &format!("{path}.output"))?;
+    }
+    Ok(())
+}
+
+/// Branch rules. Two of them exist so a run can always tell which way it went:
+/// a branch with no `when` is never chosen, and two branches sharing a `when`
+/// leave the choice ambiguous the moment the equipment answers.
+fn validate_branches(
+    body: &ProtocolBody,
+    robot_names: &HashSet<&str>,
+    equipment_names: &HashSet<&str>,
+) -> ApiResult<()> {
+    let mut keys = HashSet::new();
+    let mut conditions: Vec<Vec<&str>> = Vec::with_capacity(body.branches.len());
+    for (index, branch) in body.branches.iter().enumerate() {
+        let path = format!("branches[{index}]");
+        if branch.key.trim().is_empty() {
+            return Err(validation(format!("{path}.key must not be empty")));
+        }
+        if !keys.insert(branch.key.as_str()) {
+            return Err(validation(format!(
+                "{path}.key `{}` is used more than once",
+                branch.key
+            )));
+        }
+        if branch.name.trim().is_empty() {
+            return Err(validation(format!("{path}.name must not be empty")));
+        }
+        if branch.when.is_empty() {
+            return Err(validation(format!(
+                "{path}.when must name at least one equipment signal — a branch \
+                 with no condition is never taken"
+            )));
+        }
+        validate_stage_signals(&branch.when, equipment_names, &format!("{path}.when"))?;
+        if branch.stages.is_empty() {
+            return Err(validation(format!("{path}.stages must not be empty")));
+        }
+        validate_stages(
+            &branch.stages,
+            robot_names,
+            equipment_names,
+            &format!("{path}.stages"),
+        )?;
+
+        let mut condition: Vec<&str> = branch.when.iter().map(String::as_str).collect();
+        condition.sort_unstable();
+        if conditions.contains(&condition) {
+            return Err(validation(format!(
+                "{path}.when repeats another branch's condition — the equipment's \
+                 answer would not say which branch to take"
+            )));
+        }
+        conditions.push(condition);
     }
     Ok(())
 }
@@ -338,6 +442,18 @@ fn validate(body: &UpsertProtocol) -> ApiResult<()> {
         return Err(validation(format!(
             "direction must be one of {DIRECTIONS:?}"
         )));
+    }
+    // Branches and `both` are the same statement made twice — a body that forks
+    // without saying so reads as one-way on every list and grid.
+    let is_both = body.direction.as_deref() == Some("both");
+    if is_both && body.body.branches.is_empty() {
+        return Err(validation(
+            "direction `both` needs branches — which way an exchange went is \
+             the equipment's answer, and nothing here reads it",
+        ));
+    }
+    if !is_both && !body.body.branches.is_empty() {
+        return Err(validation("branches are only for direction `both`"));
     }
     validate_body(&body.body)
 }
@@ -688,9 +804,10 @@ mod tests {
         ProtocolBody {
             signals: SignalMap {
                 robot_to_equipment: vec![signal(0, "VALID"), signal(1, "TR_REQ")],
-                equipment_to_robot: vec![signal(0, "L_REQ")],
+                equipment_to_robot: vec![signal(0, "L_REQ"), signal(1, "U_REQ")],
             },
             stages,
+            branches: Vec::new(),
         }
     }
 
@@ -729,5 +846,76 @@ mod tests {
         let mut zero_timeout = body(vec![stage(&[], &[])]);
         zero_timeout.stages[0].timeout_s = 0;
         assert!(validate_body(&zero_timeout).is_err());
+    }
+
+    fn branch(key: &str, when: &[&str]) -> Branch {
+        Branch {
+            key: key.to_owned(),
+            name: key.to_owned(),
+            when: when.iter().map(|s| (*s).to_owned()).collect(),
+            stages: vec![stage(when, &["VALID"])],
+        }
+    }
+
+    /// A branch is only worth having if a run can tell it was taken
+    /// (ADR-063 Amendment 1 결정 13). Both ways of losing that are refused.
+    #[test]
+    fn a_branch_must_be_distinguishable_by_the_equipments_answer() {
+        let mut forked = body(vec![stage(&[], &["VALID"])]);
+        forked.branches = vec![branch("load", &["L_REQ"]), branch("transfer", &["U_REQ"])];
+        assert!(validate_body(&forked).is_ok());
+
+        // No condition — nothing sends a run down this branch.
+        let mut unconditional = forked.clone();
+        unconditional.branches[1].when.clear();
+        assert!(validate_body(&unconditional).is_err());
+
+        // The same condition twice — the answer no longer says which.
+        let mut ambiguous = forked.clone();
+        ambiguous.branches[1].when = vec!["L_REQ".to_owned()];
+        assert!(validate_body(&ambiguous).is_err());
+
+        // Order within `when` is not what makes two branches different.
+        let mut reordered = forked.clone();
+        reordered.branches[0].when = vec!["L_REQ".to_owned(), "U_REQ".to_owned()];
+        reordered.branches[1].when = vec!["U_REQ".to_owned(), "L_REQ".to_owned()];
+        assert!(validate_body(&reordered).is_err());
+
+        let mut duplicate_key = forked.clone();
+        duplicate_key.branches[1].key = "load".to_owned();
+        assert!(validate_body(&duplicate_key).is_err());
+
+        // Branch stages obey the same rules as any other stage.
+        let mut robot_signal_expected = forked.clone();
+        robot_signal_expected.branches[0].stages[0].expect = vec!["VALID".to_owned()];
+        assert!(validate_body(&robot_signal_expected).is_err());
+
+        let mut empty = forked;
+        empty.branches[0].stages.clear();
+        assert!(validate_body(&empty).is_err());
+    }
+
+    fn upsert(direction: Option<&str>, protocol_body: ProtocolBody) -> UpsertProtocol {
+        UpsertProtocol {
+            name: "p".to_owned(),
+            organization_id: Uuid::nil(),
+            medium: "RF".to_owned(),
+            template: "bidirectional".to_owned(),
+            direction: direction.map(str::to_owned),
+            active_low: false,
+            body: protocol_body,
+        }
+    }
+
+    /// `both` and `branches` say the same thing; one without the other leaves
+    /// every list and stage grid reading the protocol as one-way.
+    #[test]
+    fn branches_and_the_both_direction_imply_each_other() {
+        let mut forked = body(vec![stage(&[], &["VALID"])]);
+        forked.branches = vec![branch("load", &["L_REQ"]), branch("transfer", &["U_REQ"])];
+        assert!(validate(&upsert(Some("both"), forked.clone())).is_ok());
+
+        assert!(validate(&upsert(Some("robot_to_equipment"), forked)).is_err());
+        assert!(validate(&upsert(Some("both"), body(vec![stage(&[], &["VALID"])]))).is_err());
     }
 }

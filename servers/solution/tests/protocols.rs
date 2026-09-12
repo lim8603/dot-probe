@@ -108,9 +108,75 @@ fn upsert(name: &str, org: &str, body: &Value) -> Value {
     })
 }
 
-/// Migration 0042 seeds the six standard templates: 이재/적재 in both media,
-/// door and charger. They are read-only and clone-only; the clone is the
-/// organization's own v1 with the same body.
+/// 프로브 표준 양방향 (0061, ADR-063 Amendment 1 결정 13) — the robot speaks
+/// first, so the opening is shared and the equipment's answer is the fork.
+///
+/// What this pins down is that the branches are **the one-way sequences**, not
+/// a new handshake: 적재 is 프로브 표준 적재's stages from 설비 준비 on, 이재
+/// likewise. If someone re-authors one of those and forgets this one, the
+/// stage names stop matching and this test says so.
+#[tokio::test]
+async fn the_bidirectional_template_forks_on_the_equipments_answer() {
+    let Some(fx) = fixture().await else {
+        eprintln!("skipping: TEST_DATABASE_URL not set");
+        return;
+    };
+    let app = &fx.app;
+
+    let both = system_protocol(app, "프로브 표준 양방향 RF").await;
+    assert_eq!(both["direction"], "both");
+    assert_eq!(both["template"], "bidirectional");
+
+    // Shared opening: the robot raises VALID and waits. Nothing is expected
+    // of the equipment yet — that is what makes the next step a fork.
+    let shared = both["body"]["stages"].as_array().unwrap();
+    assert_eq!(shared.len(), 2, "opening only: {shared:?}");
+    assert_eq!(shared[1]["output"], json!(["VALID"]));
+    assert!(shared[1]["expect"].as_array().unwrap().is_empty());
+
+    let branches = both["body"]["branches"].as_array().unwrap();
+    assert_eq!(branches.len(), 2);
+    let by_key = |key: &str| {
+        branches
+            .iter()
+            .find(|b| b["key"] == key)
+            .unwrap_or_else(|| panic!("branch {key} missing from {branches:?}"))
+            .clone()
+    };
+
+    // The equipment asking to be loaded goes one way; the equipment offering
+    // material goes the other. Those two answers are what tells them apart.
+    let load = by_key("load");
+    let transfer = by_key("transfer");
+    assert_eq!(load["when"], json!(["L_REQ"]));
+    assert_eq!(transfer["when"], json!(["U_REQ"]));
+
+    // Each branch is its one-way twin from 설비 준비 on — nine of the eleven.
+    for (branch, twin) in [
+        (&load, "프로브 표준 적재 RF"),
+        (&transfer, "프로브 표준 이재 RF"),
+    ] {
+        let mine: Vec<&str> = branch["stages"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|s| s["name"].as_str().unwrap())
+            .collect();
+        let one_way = system_protocol(app, twin).await;
+        let theirs: Vec<&str> = one_way["body"]["stages"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .skip(2)
+            .map(|s| s["name"].as_str().unwrap())
+            .collect();
+        assert_eq!(mine, theirs, "{twin} branch drifted from its one-way twin");
+    }
+}
+
+/// Migration 0042 seeds six standard templates (이재/적재 in both media, door
+/// and charger) and 0061 adds 양방향 in both media. They are read-only and
+/// clone-only; the clone is the organization's own v1 with the same body.
 #[tokio::test]
 #[allow(clippy::too_many_lines)]
 async fn standard_templates_are_seeded_read_only_and_cloneable() {
@@ -140,6 +206,8 @@ async fn standard_templates_are_seeded_read_only_and_cloneable() {
         names,
         [
             "프로브 표준 도어",
+            "프로브 표준 양방향 IR",
+            "프로브 표준 양방향 RF",
             "프로브 표준 이재 IR",
             "프로브 표준 이재 RF",
             "프로브 표준 적재 IR",
