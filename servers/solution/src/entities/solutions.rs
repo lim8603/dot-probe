@@ -111,11 +111,11 @@ pub struct Solution {
     ///
     /// A `LIVE`-profile solution has both empty, and that is enforced: live is
     /// defined by the absence of this path, not by a flag that asks nicely.
-    pub sim_order_sw_id: Option<Uuid>,
+    pub sim_order_sw_instance_id: Option<Uuid>,
     /// One row, not one per robot — the drive simulation server carries N
     /// virtual robots (SIM-002). See 0059 for why splitting it per robot breaks
     /// the address, ledger and supervision axes at once.
-    pub sim_robot_sw_id: Option<Uuid>,
+    pub sim_robot_sw_instance_id: Option<Uuid>,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
     pub version: i32,
@@ -146,8 +146,8 @@ pub struct CreateSolution {
     pub organization_id: Option<Uuid>,
     /// Simulators this solution starts (ADR-070). Only meaningful when the
     /// profile is a simulation one; sending either with `LIVE` is refused.
-    pub sim_order_sw_id: Option<Uuid>,
-    pub sim_robot_sw_id: Option<Uuid>,
+    pub sim_order_sw_instance_id: Option<Uuid>,
+    pub sim_robot_sw_instance_id: Option<Uuid>,
 }
 
 #[derive(Debug, Deserialize, ToSchema)]
@@ -169,8 +169,8 @@ pub struct UpdateSolution {
     pub organization_id: Option<Uuid>,
     /// Simulators this solution starts (ADR-070); `null` clears either. Refused
     /// while the profile is `LIVE` — see [`check_simulator_profile`].
-    pub sim_order_sw_id: Option<Uuid>,
-    pub sim_robot_sw_id: Option<Uuid>,
+    pub sim_order_sw_instance_id: Option<Uuid>,
+    pub sim_robot_sw_instance_id: Option<Uuid>,
 }
 
 #[derive(Debug, Deserialize, ToSchema)]
@@ -192,7 +192,7 @@ fn check_simulator_profile(
     if profile == "LIVE" && (order_sw.is_some() || robot_sw.is_some()) {
         return Err(ApiError::Conflict(
             "a LIVE solution owns no simulators — live is the absence of that path (ADR-070); \
-             clear sim_order_sw_id and sim_robot_sw_id, or keep the profile in simulation"
+             clear sim_order_sw_instance_id and sim_robot_sw_instance_id, or keep the profile in simulation"
                 .to_owned(),
         ));
     }
@@ -287,8 +287,8 @@ async fn create(
     reject_world_pack_hash(body.world_pack_hash.as_ref())?;
     check_simulator_profile(
         &body.environment_profile,
-        body.sim_order_sw_id,
-        body.sim_robot_sw_id,
+        body.sim_order_sw_instance_id,
+        body.sim_robot_sw_instance_id,
     )?;
     if let Some(version_id) = body.map_version_id {
         check_map_version(&state, body.map_id, version_id).await?;
@@ -300,7 +300,7 @@ async fn create(
         "INSERT INTO solutions
             (name, map_id, robot_assignments, policy_json,
              sw_package_ids, environment_profile, organization_id, map_version_id,
-             sim_order_sw_id, sim_robot_sw_id)
+             sim_order_sw_instance_id, sim_robot_sw_instance_id)
          VALUES ($1, $2, $3, $4, $5, $6, $7,
                  COALESCE($8, (SELECT id FROM map_versions WHERE map_id = $2
                                 ORDER BY version_no DESC LIMIT 1)),
@@ -315,8 +315,8 @@ async fn create(
     .bind(&body.environment_profile)
     .bind(body.organization_id)
     .bind(body.map_version_id)
-    .bind(body.sim_order_sw_id)
-    .bind(body.sim_robot_sw_id)
+    .bind(body.sim_order_sw_instance_id)
+    .bind(body.sim_robot_sw_instance_id)
     .fetch_one(&state.pool)
     .await?;
     Ok((StatusCode::CREATED, Json(row)))
@@ -469,8 +469,8 @@ async fn update(
     // Re-pin ("배경 업데이트") is the background-version axis only (ADR-067
     // 결정 4) and must stay within the solution's own map.
     if body.map_version_id.is_some()
-        || body.sim_order_sw_id.is_some()
-        || body.sim_robot_sw_id.is_some()
+        || body.sim_order_sw_instance_id.is_some()
+        || body.sim_robot_sw_instance_id.is_some()
     {
         let current = fetch(&state, id).await?;
         if let Some(version_id) = body.map_version_id {
@@ -480,8 +480,8 @@ async fn update(
         // (`set_profile` does), so a live solution cannot acquire simulators here.
         check_simulator_profile(
             &current.environment_profile,
-            body.sim_order_sw_id,
-            body.sim_robot_sw_id,
+            body.sim_order_sw_instance_id,
+            body.sim_robot_sw_instance_id,
         )?;
     }
     let row = sqlx::query_as::<_, Solution>(
@@ -489,7 +489,7 @@ async fn update(
             name = $2, robot_assignments = $3, policy_json = $4, sw_package_ids = $5,
             organization_id = $7,
             map_version_id = COALESCE($8, map_version_id),
-            sim_order_sw_id = $9, sim_robot_sw_id = $10,
+            sim_order_sw_instance_id = $9, sim_robot_sw_instance_id = $10,
             version = version + 1, updated_at = now()
          WHERE id = $1 AND ($6::integer IS NULL OR version = $6) AND lifecycle = 'draft'
          RETURNING *",
@@ -502,8 +502,8 @@ async fn update(
     .bind(expected)
     .bind(body.organization_id)
     .bind(body.map_version_id)
-    .bind(body.sim_order_sw_id)
-    .bind(body.sim_robot_sw_id)
+    .bind(body.sim_order_sw_instance_id)
+    .bind(body.sim_robot_sw_instance_id)
     .fetch_optional(&state.pool)
     .await?;
     match row {
@@ -824,11 +824,11 @@ async fn start(
         // field, not two.
         let missing: Vec<&str> = [
             current
-                .sim_order_sw_id
+                .sim_order_sw_instance_id
                 .is_none()
                 .then_some("오더 시뮬레이터"),
             current
-                .sim_robot_sw_id
+                .sim_robot_sw_instance_id
                 .is_none()
                 .then_some("로봇 시뮬레이터"),
         ]
@@ -967,8 +967,8 @@ async fn set_profile(
     // direction is the one that must be explicit, so `update` refuses instead.
     let row = sqlx::query_as::<_, Solution>(
         "UPDATE solutions SET environment_profile = $2,
-            sim_order_sw_id = CASE WHEN $2 = 'LIVE' THEN NULL ELSE sim_order_sw_id END,
-            sim_robot_sw_id = CASE WHEN $2 = 'LIVE' THEN NULL ELSE sim_robot_sw_id END,
+            sim_order_sw_instance_id = CASE WHEN $2 = 'LIVE' THEN NULL ELSE sim_order_sw_instance_id END,
+            sim_robot_sw_instance_id = CASE WHEN $2 = 'LIVE' THEN NULL ELSE sim_robot_sw_instance_id END,
             version = version + 1, updated_at = now()
          WHERE id = $1 AND lifecycle = 'draft'
            AND ($3::integer IS NULL OR version = $3)

@@ -324,7 +324,16 @@ async fn the_generic_seeds_open_the_handover_for_every_kind() {
     )
     .await;
     assert_eq!(status, StatusCode::OK, "body = {page}");
-    let rows = page["items"].as_array().expect("items");
+    // **시드 행만** 센다. 이 스위트의 다른 테스트가 표식을 잠시 켰다 끄므로
+    // (`UPDATE ... SET is_system = true` → 되돌림), `is_system` 전체를 세면 병렬
+    // 실행 타이밍에 따라 남의 행이 섞인다 — 여기서 고정하려는 것은 **0060 이 심은
+    // 것**이지 표식이 켜진 모든 행이 아니다.
+    let rows: Vec<&Value> = page["items"]
+        .as_array()
+        .expect("items")
+        .iter()
+        .filter(|r| r["name"].as_str().is_some_and(|n| n.starts_with("범용 ")))
+        .collect();
     let mut kinds: Vec<&str> = rows
         .iter()
         .map(|r| r["robot_kind"].as_str().expect("robot_kind"))
@@ -360,7 +369,13 @@ async fn the_generic_seeds_open_the_handover_for_every_kind() {
     )
     .await;
     assert_eq!(status, StatusCode::OK, "body = {page}");
-    let rows = page["items"].as_array().expect("items");
+    // 로봇 쪽과 같은 이유로 시드 행만 센다.
+    let rows: Vec<&Value> = page["items"]
+        .as_array()
+        .expect("items")
+        .iter()
+        .filter(|r| r["name"].as_str().is_some_and(|n| n.starts_with("범용 ")))
+        .collect();
     let mut tracking: Vec<bool> = rows
         .iter()
         .map(|r| r["instance_tracking"].as_bool().expect("instance_tracking"))

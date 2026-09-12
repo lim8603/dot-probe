@@ -214,8 +214,8 @@ async fn solution_operate_tier_and_transition_etag() {
     let body = json!({
         "name": "gov-sol",
         "map_id": map_id,
-        "sim_order_sw_id": order_sw,
-        "sim_robot_sw_id": robot_sw,
+        "sim_order_sw_instance_id": order_sw,
+        "sim_robot_sw_instance_id": robot_sw,
     });
     let denied = send_as(
         &fx.app,

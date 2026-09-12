@@ -49,8 +49,8 @@ fn create_body(
         "name": name("sim-owner"),
         "map_id": map_id,
         "environment_profile": profile,
-        "sim_order_sw_id": order_sw,
-        "sim_robot_sw_id": robot_sw,
+        "sim_order_sw_instance_id": order_sw,
+        "sim_robot_sw_instance_id": robot_sw,
     })
 }
 
@@ -84,7 +84,7 @@ async fn a_live_solution_owns_no_simulators() {
     .await;
     assert_eq!(status, StatusCode::CREATED, "body = {live}");
     let live_id = live["id"].as_str().unwrap().to_owned();
-    assert!(live["sim_order_sw_id"].is_null(), "created empty");
+    assert!(live["sim_order_sw_instance_id"].is_null(), "created empty");
 
     // 나중에 시뮬레이터를 붙이려 해도 같은 답이다.
     let (status, body) = send(
@@ -93,7 +93,7 @@ async fn a_live_solution_owns_no_simulators() {
         &format!("/api/v1/solutions/{live_id}"),
         Some(json!({
             "name": "renamed",
-            "sim_order_sw_id": order_sw,
+            "sim_order_sw_instance_id": order_sw,
         })),
     )
     .await;
@@ -127,8 +127,8 @@ async fn going_live_clears_the_simulators() {
     .await;
     assert_eq!(status, StatusCode::CREATED, "body = {sol}");
     let id = sol["id"].as_str().unwrap().to_owned();
-    assert_eq!(sol["sim_order_sw_id"], json!(order_sw));
-    assert_eq!(sol["sim_robot_sw_id"], json!(robot_sw));
+    assert_eq!(sol["sim_order_sw_instance_id"], json!(order_sw));
+    assert_eq!(sol["sim_robot_sw_instance_id"], json!(robot_sw));
 
     let (status, after) = send(
         &fx.app,
@@ -139,8 +139,14 @@ async fn going_live_clears_the_simulators() {
     .await;
     assert_eq!(status, StatusCode::OK, "body = {after}");
     assert_eq!(after["environment_profile"], "LIVE");
-    assert!(after["sim_order_sw_id"].is_null(), "cleared: {after}");
-    assert!(after["sim_robot_sw_id"].is_null(), "cleared: {after}");
+    assert!(
+        after["sim_order_sw_instance_id"].is_null(),
+        "cleared: {after}"
+    );
+    assert!(
+        after["sim_robot_sw_instance_id"].is_null(),
+        "cleared: {after}"
+    );
 
     cleanup(&fx, &id).await;
 }
@@ -184,7 +190,7 @@ async fn a_simulation_start_needs_both_simulators() {
         &fx.app,
         "PUT",
         &format!("/api/v1/solutions/{id}"),
-        Some(json!({ "name": "half", "sim_order_sw_id": order_sw })),
+        Some(json!({ "name": "half", "sim_order_sw_instance_id": order_sw })),
     )
     .await;
     assert_eq!(status, StatusCode::OK, "body = {body}");
@@ -216,8 +222,8 @@ async fn a_simulation_start_needs_both_simulators() {
         &format!("/api/v1/solutions/{id}"),
         Some(json!({
             "name": "both",
-            "sim_order_sw_id": order_sw,
-            "sim_robot_sw_id": robot_sw,
+            "sim_order_sw_instance_id": order_sw,
+            "sim_robot_sw_instance_id": robot_sw,
         })),
     )
     .await;
@@ -273,8 +279,14 @@ async fn a_clone_does_not_inherit_the_simulators() {
     .await;
     assert_eq!(status, StatusCode::CREATED, "body = {copy}");
     let copy_id = copy["id"].as_str().unwrap().to_owned();
-    assert!(copy["sim_order_sw_id"].is_null(), "not inherited: {copy}");
-    assert!(copy["sim_robot_sw_id"].is_null(), "not inherited: {copy}");
+    assert!(
+        copy["sim_order_sw_instance_id"].is_null(),
+        "not inherited: {copy}"
+    );
+    assert!(
+        copy["sim_robot_sw_instance_id"].is_null(),
+        "not inherited: {copy}"
+    );
 
     cleanup(&fx, &copy_id).await;
     cleanup(&fx, &id).await;

@@ -274,9 +274,9 @@ export interface components {
              * @description Simulators this solution starts (ADR-070). Only meaningful when the
              *     profile is a simulation one; sending either with `LIVE` is refused.
              */
-            sim_order_sw_id?: string | null;
+            sim_order_sw_instance_id?: string | null;
             /** Format: uuid */
-            sim_robot_sw_id?: string | null;
+            sim_robot_sw_instance_id?: string | null;
             sw_package_ids?: unknown;
         };
         CreateUser: {
@@ -1519,14 +1519,14 @@ export interface components {
              *     A `LIVE`-profile solution has both empty, and that is enforced: live is
              *     defined by the absence of this path, not by a flag that asks nicely.
              */
-            sim_order_sw_id?: string | null;
+            sim_order_sw_instance_id?: string | null;
             /**
              * Format: uuid
              * @description One row, not one per robot — the drive simulation server carries N
              *     virtual robots (SIM-002). See 0059 for why splitting it per robot breaks
              *     the address, ledger and supervision axes at once.
              */
-            sim_robot_sw_id?: string | null;
+            sim_robot_sw_instance_id?: string | null;
             state: string;
             sw_package_ids?: unknown;
             /** Format: date-time */
@@ -1878,9 +1878,9 @@ export interface components {
              * @description Simulators this solution starts (ADR-070); `null` clears either. Refused
              *     while the profile is `LIVE` — see [`check_simulator_profile`].
              */
-            sim_order_sw_id?: string | null;
+            sim_order_sw_instance_id?: string | null;
             /** Format: uuid */
-            sim_robot_sw_id?: string | null;
+            sim_robot_sw_instance_id?: string | null;
             sw_package_ids?: unknown;
         };
         UpdateUser: {

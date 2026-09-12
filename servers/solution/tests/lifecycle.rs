@@ -106,8 +106,8 @@ async fn create_solution(fx: &Fixture, profile: &str) -> Sol {
             "name": "lifecycle-sol",
             "map_id": map_id,
             "environment_profile": profile,
-            "sim_order_sw_id": simulators.map(|(order, _)| order),
-            "sim_robot_sw_id": simulators.map(|(_, robot)| robot),
+            "sim_order_sw_instance_id": simulators.map(|(order, _)| order),
+            "sim_robot_sw_instance_id": simulators.map(|(_, robot)| robot),
         })),
     )
     .await;

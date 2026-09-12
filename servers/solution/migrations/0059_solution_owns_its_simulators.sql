@@ -26,22 +26,22 @@ ALTER TABLE solutions
     -- RESTRICT, like every other pointer into this ledger: deleting the install
     -- a solution starts must fail loudly, not leave the solution pointing at a
     -- hole it only discovers at start time.
-    ADD COLUMN sim_order_sw_id UUID REFERENCES sw_instances (id) ON DELETE RESTRICT,
-    ADD COLUMN sim_robot_sw_id UUID REFERENCES sw_instances (id) ON DELETE RESTRICT;
+    ADD COLUMN sim_order_sw_instance_id UUID REFERENCES sw_instances (id) ON DELETE RESTRICT,
+    ADD COLUMN sim_robot_sw_instance_id UUID REFERENCES sw_instances (id) ON DELETE RESTRICT;
 
-COMMENT ON COLUMN solutions.sim_order_sw_id IS
+COMMENT ON COLUMN solutions.sim_order_sw_instance_id IS
     'Order simulator this solution starts (ADR-070). NULL for a LIVE-profile solution — '
     'starting in simulation mode with this empty is refused (concept design 8.2 Step 5).';
-COMMENT ON COLUMN solutions.sim_robot_sw_id IS
+COMMENT ON COLUMN solutions.sim_robot_sw_instance_id IS
     'Robot (drive) simulation server this solution starts (ADR-070). One row, not one per '
     'robot: the server carries N virtual robots (SIM-002). NULL for a LIVE-profile solution.';
 
 -- Lookups run the other way (which solutions start this install?) when someone
 -- tries to delete or force-stop an instance, so index both.
-CREATE INDEX idx_solutions_sim_order_sw ON solutions (sim_order_sw_id)
-    WHERE sim_order_sw_id IS NOT NULL;
-CREATE INDEX idx_solutions_sim_robot_sw ON solutions (sim_robot_sw_id)
-    WHERE sim_robot_sw_id IS NOT NULL;
+CREATE INDEX idx_solutions_sim_order_sw_instance ON solutions (sim_order_sw_instance_id)
+    WHERE sim_order_sw_instance_id IS NOT NULL;
+CREATE INDEX idx_solutions_sim_robot_sw_instance ON solutions (sim_robot_sw_instance_id)
+    WHERE sim_robot_sw_instance_id IS NOT NULL;
 
 -- Existing rows: every LIVE-profile solution must already satisfy the rule
 -- (both NULL), and it does — the columns were just created. Simulation-profile

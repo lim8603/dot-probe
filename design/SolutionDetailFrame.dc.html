@@ -47,6 +47,10 @@ a { color: #1565C0; text-decoration: none; } a:hover { color: #0D47A1; }
         <span style="{{ attrValue }}">{{ solutionOrg }}</span>
       </div>
       <div style="{{ attrCol }}">
+        <span style="{{ attrLabel }}">실행 모드</span>
+        <span style="{{ attrValue }}">{{ runModeLabel }}</span>
+      </div>
+      <div style="{{ attrCol }}">
         <span style="{{ attrLabel }}">로봇 배정</span>
         <span style="{{ attrValue }}">{{ robotTotalLabel }}</span>
       </div>
@@ -351,7 +355,7 @@ a { color: #1565C0; text-decoration: none; } a:hover { color: #0D47A1; }
   </sc-if>
 </div>
 </x-dc>
-<script type="text/x-dc" data-dc-script data-props="{&quot;$preview&quot;:{&quot;width&quot;:1000,&quot;height&quot;:760},&quot;lifecycle&quot;:{&quot;editor&quot;:&quot;enum&quot;,&quot;default&quot;:&quot;draft&quot;,&quot;options&quot;:[&quot;draft&quot;,&quot;live&quot;,&quot;retired&quot;],&quot;tsType&quot;:&quot;string&quot;,&quot;section&quot;:&quot;상태&quot;},&quot;tab&quot;:{&quot;editor&quot;:&quot;enum&quot;,&quot;default&quot;:&quot;composition&quot;,&quot;options&quot;:[&quot;composition&quot;,&quot;robots&quot;,&quot;policies&quot;,&quot;history&quot;],&quot;tsType&quot;:&quot;string&quot;,&quot;section&quot;:&quot;상태&quot;},&quot;dark&quot;:{&quot;editor&quot;:&quot;boolean&quot;,&quot;default&quot;:false,&quot;tsType&quot;:&quot;boolean&quot;,&quot;section&quot;:&quot;테마&quot;}}">
+<script type="text/x-dc" data-dc-script data-props="{&quot;$preview&quot;:{&quot;width&quot;:1000,&quot;height&quot;:760},&quot;lifecycle&quot;:{&quot;editor&quot;:&quot;enum&quot;,&quot;default&quot;:&quot;draft&quot;,&quot;options&quot;:[&quot;draft&quot;,&quot;live&quot;,&quot;retired&quot;],&quot;tsType&quot;:&quot;string&quot;,&quot;section&quot;:&quot;상태&quot;},&quot;tab&quot;:{&quot;editor&quot;:&quot;enum&quot;,&quot;default&quot;:&quot;composition&quot;,&quot;options&quot;:[&quot;composition&quot;,&quot;robots&quot;,&quot;policies&quot;,&quot;history&quot;],&quot;tsType&quot;:&quot;string&quot;,&quot;section&quot;:&quot;상태&quot;},&quot;runMode&quot;:{&quot;editor&quot;:&quot;enum&quot;,&quot;default&quot;:&quot;sim&quot;,&quot;options&quot;:[&quot;sim&quot;,&quot;live&quot;],&quot;tsType&quot;:&quot;string&quot;,&quot;section&quot;:&quot;상태&quot;},&quot;dark&quot;:{&quot;editor&quot;:&quot;boolean&quot;,&quot;default&quot;:false,&quot;tsType&quot;:&quot;boolean&quot;,&quot;section&quot;:&quot;테마&quot;}}">
 class Component extends DCLogic {
   constructor(props) {
     super(props);
@@ -567,6 +571,8 @@ class Component extends DCLogic {
       attrValueMono: "font-size:13px; font-weight:600; color:" + t.text + "; font-variant-numeric:tabular-nums;",
       solutionOrg: this.props.org || "물류사업부",
       robotTotalLabel: robotTotal + "대",
+      // 실행 모드 = 솔루션이 소유한다(ADR-070) — 시뮬레이터 둘은 배정 탭이 읽기로 비춘다
+      runModeLabel: (this.props.runMode === "live" ? "라이브" : "시뮬레이션"),
       gateValue: "font-size:13.5px; font-weight:700; color:" + (isDraft ? t.warn : t.success) + ";",
       gateLabel: isDraft ? "대기" : "통과",
       updatedAt: "2026-07-17 06:00",
