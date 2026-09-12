@@ -550,6 +550,21 @@
           },
           "policy_json": {},
           "robot_assignments": {},
+          "sim_order_sw_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "Simulators this solution starts (ADR-070). Only meaningful when the\nprofile is a simulation one; sending either with `LIVE` is refused."
+          },
+          "sim_robot_sw_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
           "sw_package_ids": {}
         }
       },
@@ -3239,6 +3254,22 @@
             "description": "Manifest protocol pins `[{ protocol_id, version }]` (ADR-063 결정 6) —\nwritten at promotion from the overlay's `direct_comm` references at each\nprotocol's head version. A retired solution keeps its pins so a rollback\nre-promotes exactly what it ran; a draft has none (`[]`)."
           },
           "robot_assignments": {},
+          "sim_order_sw_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "The simulators this solution starts (ADR-070 결정 2, 0059). Both are\n`sw_instances` rows — installed software on a host, which is what the\nsolution sends a start request to (concept design SOL-SLN-003).\n\nA `LIVE`-profile solution has both empty, and that is enforced: live is\ndefined by the absence of this path, not by a flag that asks nicely."
+          },
+          "sim_robot_sw_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "One row, not one per robot — the drive simulation server carries N\nvirtual robots (SIM-002). See 0059 for why splitting it per robot breaks\nthe address, ledger and supervision axes at once."
+          },
           "state": {
             "type": "string"
           },
@@ -3999,6 +4030,21 @@
           },
           "policy_json": {},
           "robot_assignments": {},
+          "sim_order_sw_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "Simulators this solution starts (ADR-070); `null` clears either. Refused\nwhile the profile is `LIVE` — see [`check_simulator_profile`]."
+          },
+          "sim_robot_sw_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
           "sw_package_ids": {}
         }
       },

@@ -204,8 +204,19 @@ async fn solution_operate_tier_and_transition_etag() {
     .await
     .unwrap();
 
+    // A simulation-profile solution names its two simulators or it cannot start
+    // (ADR-070 결정 2). This suite is about the role tiers and the transition
+    // ETag, so the simulators are fixture, not subject — seeded once here so the
+    // start below is refused for the reason this test is actually asserting.
+    let (order_sw, robot_sw) = common::seed_simulators(&fx.pool).await;
+
     // Manager cannot create a solution (definition write)...
-    let body = json!({ "name": "gov-sol", "map_id": map_id });
+    let body = json!({
+        "name": "gov-sol",
+        "map_id": map_id,
+        "sim_order_sw_id": order_sw,
+        "sim_robot_sw_id": robot_sw,
+    });
     let denied = send_as(
         &fx.app,
         &manager,

@@ -89,6 +89,15 @@ async fn create_solution(fx: &Fixture, profile: &str) -> Sol {
             .fetch_one(&fx.pool)
             .await
             .unwrap();
+    // A simulation-profile solution names its two simulators or `start` refuses
+    // (ADR-070 결정 2). Seeded for every profile — a LIVE one ignores them
+    // (`create` refuses only when they are *sent* with LIVE), and this suite
+    // starts solutions in both modes.
+    let simulators = if profile == "LIVE" {
+        None
+    } else {
+        Some(common::seed_simulators(&fx.pool).await)
+    };
     let (status, sol) = send(
         &fx.app,
         "POST",
@@ -97,6 +106,8 @@ async fn create_solution(fx: &Fixture, profile: &str) -> Sol {
             "name": "lifecycle-sol",
             "map_id": map_id,
             "environment_profile": profile,
+            "sim_order_sw_id": simulators.map(|(order, _)| order),
+            "sim_robot_sw_id": simulators.map(|(_, robot)| robot),
         })),
     )
     .await;

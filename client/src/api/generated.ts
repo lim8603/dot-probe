@@ -269,6 +269,14 @@ export interface components {
             organization_id?: string | null;
             policy_json?: unknown;
             robot_assignments?: unknown;
+            /**
+             * Format: uuid
+             * @description Simulators this solution starts (ADR-070). Only meaningful when the
+             *     profile is a simulation one; sending either with `LIVE` is refused.
+             */
+            sim_order_sw_id?: string | null;
+            /** Format: uuid */
+            sim_robot_sw_id?: string | null;
             sw_package_ids?: unknown;
         };
         CreateUser: {
@@ -1502,6 +1510,23 @@ export interface components {
              */
             protocol_pins: unknown;
             robot_assignments: unknown;
+            /**
+             * Format: uuid
+             * @description The simulators this solution starts (ADR-070 결정 2, 0059). Both are
+             *     `sw_instances` rows — installed software on a host, which is what the
+             *     solution sends a start request to (concept design SOL-SLN-003).
+             *
+             *     A `LIVE`-profile solution has both empty, and that is enforced: live is
+             *     defined by the absence of this path, not by a flag that asks nicely.
+             */
+            sim_order_sw_id?: string | null;
+            /**
+             * Format: uuid
+             * @description One row, not one per robot — the drive simulation server carries N
+             *     virtual robots (SIM-002). See 0059 for why splitting it per robot breaks
+             *     the address, ledger and supervision axes at once.
+             */
+            sim_robot_sw_id?: string | null;
             state: string;
             sw_package_ids?: unknown;
             /** Format: date-time */
@@ -1848,6 +1873,14 @@ export interface components {
             organization_id?: string | null;
             policy_json?: unknown;
             robot_assignments?: unknown;
+            /**
+             * Format: uuid
+             * @description Simulators this solution starts (ADR-070); `null` clears either. Refused
+             *     while the profile is `LIVE` — see [`check_simulator_profile`].
+             */
+            sim_order_sw_id?: string | null;
+            /** Format: uuid */
+            sim_robot_sw_id?: string | null;
             sw_package_ids?: unknown;
         };
         UpdateUser: {

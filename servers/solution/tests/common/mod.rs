@@ -341,6 +341,60 @@ fn require_database_url() -> Option<String> {
     Some(url)
 }
 
+/// One installed-software row (`sw_instances`), seeded through the four tiers
+/// the FKs require: 계열 → 릴리즈 → 아티팩트 → 설치본 (0031 이후 설치본은
+/// **아티팩트**를 가리킨다).
+///
+/// A simulation-profile solution must name two of these or it cannot start
+/// (ADR-070 결정 2), so every suite that starts one needs this fixture even when
+/// simulators are not what it is testing.
+pub async fn seed_sw_instance(pool: &PgPool, label: &str) -> Uuid {
+    let package_id: Uuid = sqlx::query_scalar(
+        "INSERT INTO sw_packages (name, target_device_type) VALUES ($1, 'server') RETURNING id",
+    )
+    .bind(name(label))
+    .fetch_one(pool)
+    .await
+    .expect("seed package");
+
+    let release_id: Uuid = sqlx::query_scalar(
+        "INSERT INTO sw_releases (package_id, version) VALUES ($1, '1.0.0') RETURNING id",
+    )
+    .bind(package_id)
+    .fetch_one(pool)
+    .await
+    .expect("seed release");
+
+    let artifact_id: Uuid = sqlx::query_scalar(
+        "INSERT INTO sw_release_artifacts (release_id, os, package_hash, signature, storage_path)
+         VALUES ($1, 'linux', $2, 'sig', '/dev/null') RETURNING id",
+    )
+    .bind(release_id)
+    // `package_hash` 는 UNIQUE — 한 스위트가 여럿 심어도 충돌하면 안 된다.
+    .bind(Uuid::new_v4().simple().to_string())
+    .fetch_one(pool)
+    .await
+    .expect("seed artifact");
+
+    sqlx::query_scalar(
+        "INSERT INTO sw_instances (artifact_id, host_name, host_address, state)
+         VALUES ($1, $2, '127.0.0.1:1', 'Running') RETURNING id",
+    )
+    .bind(artifact_id)
+    .bind(name(label))
+    .fetch_one(pool)
+    .await
+    .expect("seed instance")
+}
+
+/// The two simulators a simulation-profile solution starts (ADR-070).
+pub async fn seed_simulators(pool: &PgPool) -> (Uuid, Uuid) {
+    (
+        seed_sw_instance(pool, "ordersim").await,
+        seed_sw_instance(pool, "robotsim").await,
+    )
+}
+
 /// A published background version seeded straight into `map_versions` (the
 /// publish pipeline — import → job → tiles — is its own suite). ADR-067 gate
 /// (a) needs one: a solution pins the newest version at creation, and
