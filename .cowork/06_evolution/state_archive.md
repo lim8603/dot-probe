@@ -3165,3 +3165,285 @@ eslint/build 0 · **실 바이너리(S4a)·실 스택 브라우저(S4b) verify-b
 
 〔#192 마감 원문〕 **▶ 다음 세션(#193) = TASK-177 S1 화면 공통 조각** — `VersionTab`(버전 · 발행 시각 · 발행자 · 출처[저장 / v{n} 에서 복원 / 임포트] · 참조 n · 「현재」 칩 · 되돌리기 확인만 = `BackgroundsView` 버전 표를 공통화) · `EditToggleBar`(읽기 → 「편집」 · 저장 막대 「핀한 솔루션 n → 저장하면 v{n+1}」 · 취소 / 저장) · 상세 카드 탭 둘(구성 · 버전) → S2 넷 화면(규약 · 작업지시서 · 작업양식 · 배경 정합 + e2e) → TASK-178. ✅ **TASK-177 S0 Done(#192 · 0053)** · ✅ **TASK-176 Done(#192)**. 푸시는 세션 끝 1회 `[skip ci]`(9/21 풀런 전 미검증 코드 커밋 = 20 · #192 는 서버 0053 포함 — 풀런 때 `tests/versions` · crud · governance 가 3 OS 에서 처음 돈다). 로컬 = docker `probe-postgres` up · `solution-serve-test` 종료(재기동 = 스크래치 `start-server.sh` 꼴: `test-support,insecure-plaintext` 빌드 + env). ✅ **#192 페이지 안내 드로어 Done**(`PageGuide` · 열한 페이지 · 캡션 걷음 · 공지 점 · e2e 3) · ✅ **작업지시서 · 작업양식 추가 다이얼로그 Done**(커밋 2 · `[skip ci]` · 미푸시). 9/21 풀런 전 미검증 코드 커밋 = 17.
 
+## #196 마무리 하베스트 이관분 (2026-09-12, R1 — `project_state.md` 최근 3세션 = #196·#195·#194 유지)
+
+### 다음 시작점 — #193 이하 원문 (「〔#193 원문〕」 부터 이월 백로그 표 직전까지 · ⏰ 9/21 CI 트리거 줄은 본문 유지)
+
+〔#193 원문〕 **▶ 다음 세션(#194) = TASK-178 솔루션 1페이지 + 레이아웃 편집기 개편** — S0 서버(연동 참조표 `GET /solutions/{id}/reference-sheet` · 배치 시 포트 자동 생성 + `cell.label` 복사) → S1 솔루션 1페이지(디자인 C) → S2 편집기(TASK-174 ⓕ · #179 이월 흡수). 상세 = [tasks/TASK-178.md](../04_implementation/tasks/TASK-178.md). ✅ **TASK-177 Done(#193)** — 넷 공통 버전 UX 완주 · 시안 괴리 5 = 일괄 시안 정리 회차(Master #193 「나중에 한번에」). 로컬 = docker `probe-postgres` up · `solution-serve-test` 종료(재기동 = 스크래치 `start-server.sh` 꼴). 푸시 완료(#193 마감 · 커밋 8 전부 `[skip ci]` · 9/21 풀런 전 미검증 코드 커밋 = 25).
+〔#193 S1 마감 원문〕 **▶ 다음 = TASK-177 S2 넷 화면 정합** — 규약(이름 · 조직 · 매체 · 접점을 카드 안 인라인으로 · 지금은 목록 행 연필 다이얼로그) → 작업지시서(`MasterDetailShell` 로 이관 + 탭 둘 + 편집 토글 · 「편집」 다이얼로그 은퇴 · 승인 어휘 0) → 작업양식(카드 안 골격 편집 + 토글[저장마다 v{n+1} 안내] · 버전 탭 · `MissionSkeletonEditor` 다이얼로그 은퇴) → 배경(`BackgroundMapVersions` → `VersionTab` · 「편집기 열기」 · 참조 솔루션 표 넷 공통) → 안내 드로어 「아직 없는 것」 절 → 「편집과 버전」 · 「되돌리기」 · v1 꼬리말 · e2e 넷 → TASK-178. ✅ **TASK-177 S1 Done(#193)** — 공통 조각 + 규약 첫 소비자 실측(세션로그 #193). 인계 메모 = [tasks/TASK-177.md](../04_implementation/tasks/TASK-177.md) §S1 에서 S2 로 넘기는 것. 로컬 = docker `probe-postgres` up · `solution-serve-test` :8080 기동 중(스크래치 `start-server.sh`). 푸시는 세션 끝 1회 `[skip ci]`.
+〔#189 마감 원문〕 ▶ 다음 세션(#190) = ① `design/design-context.md` 정리(Master #189 마감 제안 · 승인 대기): 닫힌 항목(✅ 시안 반영 + 📥 수신 + 구현 반영 완료)은 원문을 `design/design-context-archive.md` 로 이관하고 본문엔 항목당 요지 · 답 · 구현 자리 3줄 + 반입 커밋 해시만 남긴다(§📋 열린 것 · 새 요청은 그대로 · 문서 구조 변경이라 Master 「가자」 뒤 착수) ② TASK-176 로봇 슬라이스 → 설비 → 배경 → 다이얼로그 → 안내 드로어 → 주문 페이지 프레임(작은 후속) ③ TASK-177 → ④ TASK-178.
+〔#189 중간〕 **▶ 다음(#189 후반 확정 · Master 「다음 순서 다시」) = ① TASK-176 남은 화면 — 조직(컬럼 rename) → 운반물(⑧ 서버 계약 포함) → 로봇(셀 배열 컴포넌트 + 별칭 칸 · 종류 칩 · 제안 입력 · 배치 다이얼로그) → 설비(포트 배열 · 배치) → 배경(추가 = 임포트 흡수 + 빈 배경) → 작업지시서·작업양식 다이얼로그 → 페이지 안내 드로어(공통) ② TASK-177 공통 버전 모델(S0 서버 정합 → S1 공통 조각[참조 솔루션 표 = 규약 규격] → S2 넷 화면) ③ TASK-178 솔루션 1페이지 + 편집기 개편(S0 서버 → S1 → S2). 디자인 A · B · C 세 판 전부 반입·커밋됨 — 디자인 회신 대기는 없다. 푸시는 세션 끝 1회 `[skip ci]`(9/21 풀런).**
+**▶ 다음 세션(#189) = TASK-176 화면 구현 착수(A 회신 시안 기준 · 서버 계약 Done). 순서 권고 = 로봇(셀 배열 컴포넌트 `CellArrayField` · 종류 계열 칩 + 세부 · 제안+새 값 입력 · 배치 다이얼로그) → 설비(포트 배열 · 배치) → 운반물(⑧ 서버 `length/width/height_mm · handling · label_rule` + `/payloads/field-values` 포함) → 사용자(연락처 · 잠금 · 비밀번호 변경 · 이력 절) → 배경(추가 = 임포트 흡수 + 빈 배경 · 배경 설명) → 조직(컬럼 rename `contact→location` · `notes→description`) → 작업지시서·작업양식 추가 다이얼로그 → 페이지 안내 드로어 + 참조 솔루션 공통 표. 슬라이스마다 e2e · 푸시는 세션 끝 1회 `[skip ci]`. B·C 회신이 오면 반입(RBAC 표 되돌림 확인)하고 TASK-175 S1 · 버전 UX TASK · 편집기 배치 탭 TASK 신설.**
+**〔#188〕 ✅ Master 2차 시안 개선 요청(11장) → 실사 → 3분할 요청 A(기준정보 정합) · B(공통 버전 모델 UX) · C(솔루션 1페이지 + 레이아웃 편집기 개편)을 `design-context.md` 에 씀 · ADR-065(한 버전 모델 · 작업지시서 승인 워크플로 폐지) · ADR-066(셀 배열 = 로봇 적재 자리 + 설비 타입 포트 배열) Accepted(Master 「이견없음」). ▶ 다음 = Master 가 디자인에 「동기화」 → 회신 A 반입 → TASK-176 화면(서버 계약 ②③⑥ + 셀 배열은 회신 전 착수 가능) · B 회신 뒤 버전 모델 TASK 신설 · C 회신 뒤 TASK-174 ⓕ + 편집기 배치 탭 TASK. ✅ ADR-064 Master 승인 → **TASK-175 S0 + TASK-176 서버 계약 Done(#188 후반, 커밋 1 · 0046·0047 · MIGRATION_COUNT 47 · 전 스위트 그린 · openapi/gen:api 재생성 · tsc/eslint/vitest 0 · `[skip ci]`)**. ▶ 다음 = 디자인 회신 A → TASK-176 화면(로봇 모델 폼 = 셀 배열 컴포넌트 · 배치 다이얼로그 3종 · 사용자 이력 절 · 배경 추가 = 임포트 흡수 + 빈 배경) · B → TASK-175 S1(편집기 화면) + 버전 UX TASK · C → 배치 탭(포트 자동 생성). **〔#188 말〕 ✅ 디자인 A 회신 반입**(시안 10 + icon-map §12 · 구현 답 6건 · 갈린 곳 = RBAC 표 되돌림 요청 · TASK-176 ⑧ 운반물 타입 계약 + `reach_mm` 신설). ▶ **다음 = TASK-176 화면 구현 착수**(순서 권고 = TASK-176 §디자인 A 회신). B · C 회신은 다음 판.**
+**〔#187 후반-2〕 디자인 2차 회신 반입(배경 에디터 시안 `BackgroundEditor.dc.html` 도착 · design-protocol 재발급 수령) + 디자인 청함 3건 즉시 Done(로그인 감사 · 배정 인스턴스 서버 검증 · 머리 배경 핀 줄 제거). TASK-175 는 이제 시안이 있어 착수 가능(ADR-064 확인만 남음).**
+**〔#187 후반〕 ▶ 다음 세션 = ① ADR-064(배경 에디터) Master 확인 → Accepted ② TASK-176 기준정보 보강 착수(시안 이미 있음: ② 로봇 모델 치수/적재 → ③ 배치 생성 → ⑥ 배경 버전 설명 → ⑤ 사용자 이력 엔드포인트(로그인 감사는 Done) → ④ 배정 피커(서버 검증 Done)) ③ TASK-175 배경 에디터는 시안 회신 뒤(S0 서버 계약은 시안 없이 가능) ④ 디자인에 청할 것 = `design-protocol.md` 재발급 · 2차 요청 대기. 검수 = #186 판단 7 + #187 판단 5 + 배경 핀 판단(월드팩 셀렉트 잔류 · 조직 필수는 화면만).**
+**〔#187〕 ✅ 2 의 계약 3건(ⓐⓑⓒ) Done(c07d38bd) + 화면 정합 ⓓⓔ Done(8fbd04d7, Master 「ⓓⓔ 지금, ⓕ 대기」). ▶ 남은 것 = ⓕ 설비 카드 오버라이드 축소(1 의 Master 시안 손질본 반입 뒤) · 3(검수 7건 + #187 판단 5건) · 4(9/21 CI).**
+**▶ 다음 세션 우선순위 (Master #186 마감 지시)**
+1. **Master 가 시안을 직접 손본다** — "레이아웃 편집기 오버레이 탭이 너무 난잡하다, UI 라고 하기에도 뭣하다." 이번 회신 시안(설비 카드 「규약」 절 · 매체 전환)도 그 손질 대상. #179 이월 「레이아웃 편집기 개편 특별세션」과 합류. AI 는 Master 가 손본 시안을 **받는 쪽**(URL 반입 → 대조 → 구현 계획).
+2. 그 뒤 **TASK-174 후속 6건**: 계약 3건은 시안과 무관하니 먼저 가능 — ⓐ `referenced_by{live, draft}`(저장 시 버전 안내) ⓑ `GET /protocols/{id}/pins`(「참조 솔루션」 표) ⓒ `Port.comm_id`(RF 통신 ID, probe-world `Port` + 포트 패널). 화면 정합 3건은 Master 시안 확정 뒤 — ⓓ 추가 다이얼로그에서 격자 걷고 **상세 카드 인라인 저작** ⓔ 초안 「규약 핀」 = 점선 칩 + 「예정」 ⓕ 오버라이드 = 걸린 것 + 설비 응답 단계 + 「＋ 단계 오버라이드」.
+3. **Master 검수 — AI 판단 7건**(TASK-174 §① 「판단 3건」 + 세션로그 #186 §2 추가 4건) + 브라우저 확인(`/master/protocols` · 편집기 설비 카드 · 솔루션 상세 「규약 핀」 행). 1 과 병행 가능.
+4. ⏰ **9/21 CI 풀런 1회**(위 트리거) — 그전 모든 푸시 `[skip ci]`.
+5. 후보: TASK-060 관제 뷰 잔여(#176 Master 지시) · 도어·충전기 표준 현장 확정 · macOS 레그 절감(리셋 후 `.github/` 검증) · 표준 행 표 액션 숨김(공용 CrudTable).
+〔#186 중간 원문〕 ▶ 다음 = Master 검수부터. TASK-174 ①~⑤ 가 #186 한 세션에 완주됐다(커밋 4 · CI 33931174095 success · ⑤ 33932430653 success). 검수 항목 = **AI 판단 7건**(TASK-174 §① 「판단 3건」 + 세션로그 §2 추가 4건) + 브라우저 확인(`/master/protocols` 표준 템플릿 6 · 격자 · 복제 / 편집기 설비 카드 「규약」 절 / 솔루션 상세 「규약 핀」 행). 이후 후보 = ① TASK-060 관제 뷰 잔여(#176 Master 지시) · ② Port 통신 ID(RF) — `Port.comm_id` 계약 신설 + 포트 패널 · ③ 도어·충전기 표준 현장 확정(시드 교체 마이그레이션) · ④ 표준 행 표 액션 숨김(공용 `CrudTable` 행별 게이트).
+〔#186 ① 직후 원문〕 ▶ 다음 = TASK-174 슬라이스 ② 부터(① 은 #186 Done — 커밋 044c08ab · CI 33930228137 결론 확인 먼저). ② 통일 규격 목록 계약 실사(현행 `page`·`page_size`·`filter[name]`·`filter[manufacturer_id]` 가 이미 있는 목록이 다수 — 시안 어휘 `size`·`q` 로 바꿀지 vs 클라 어댑터로 흡수할지 결정) → ③ 오버레이 `Equipment.direct_comm{protocol_id, timeout_overrides?}`(probe-world 모양 · overlays 검증 존재+조직 일치 · GET 조인으로 규약 이름/단계 수/매체 표시) → ④ 승격 시 `protocol_pins` 채움(오버레이 참조 집합 × head version) + 게이트 compatibility 「규약 핀 전건 존재」 → ⑤ 화면(AppShell 「규약」 `FactCheckOutlined` · `ProtocolMasterDetail` · 편집기 설비 카드 「규약」 절 · 매니페스트 「규약 핀」 행 · 조직 참조 다이얼로그 `protocols`). 판단 3건 Master 확인 = TASK-174 §① 「판단 3건」.
+〔#185 지정 원문 · ① 은 #186 완료〕 다음 세션(#186) = ADR-063 구현 서버부터. 순서 = ① `protocols` 테이블(조직 소유 `organization_id` · `version` · `is_system` · 방향 · 매체 · 단계 시퀀스 JSON) + 시드 6행(프로브 표준 이재 RF/IR · 적재 RF/IR · 도어 · 충전기 = `design_decisions_direct_comm_profile.md` §프로브 표준 표 · 도어/충전기는 초안) + CRUD(시스템 행 = 복제만·수정 삭제 409) + openapi 재생성(stdout 리다이렉트 [[openapi-bin-stdout-and-fleet-endpoint-add]]) → ② 통일 규격 목록 계약 = 기준정보 목록 전부 `page`·`size`·`total` + 이름 검색 `q` + 설비 타입 `manufacturer_id` 필터(있는 것 실사 먼저 — 일부는 이미 계약 있음) → ③ 오버레이 `Equipment.direct_comm{protocol_id, timeout_overrides?}` 검증(규약 존재·조직 일치) → ④ 매니페스트 `protocol_pins[{protocol_id, version}]` + 승격 게이트 → ⑤ 화면(AppShell 「규약」 메뉴 `FactCheckOutlined` · `ProtocolMasterDetail` 시안 · 기준정보 10장 통일 · 편집기 설비 카드 「규약」 절 · 매니페스트 「규약 핀」 행). Master 결정 반영 = 표준 템플릿 라벨 「이재」·「적재」(E84 없음). 시안 = `design/ProtocolMasterDetail.dc.html` 외 15파일(#185 수신, 최신). 작은 이월 = 범용 종류 확장(스토커·도크) · 도어/충전기 표준 현장 확정 · 로봇 seed_pose 전역 · sw_instances 테스트 조직 파라미터 · 매체→규약 소유 UI(디자인 다음 판). 〔✅ #185〕 디자인 17파일 반입 · 재요청 4건 해소 · CI dispatch 33889072513.
+〔이전 첫 줄〕 ~~▶ 다음 세션 = ADR-060 Slice 2 포트 소유 착수~~ — #183 Done.
+`Port.equip_id` 는 **같은 오버레이의 설비 배치 id**를 가리킨다(ADR-062 결정 3 · [design_decisions_port_ownership.md](../03_design_artifacts/design_decisions_port_ownership.md) D1 설비 한정·D2 선택+검증 규칙 승인 완료). 편집기 포트 패널의 「소유 설비」 드롭다운/맵 집기는 #179 시안(9/2 회신)에 있다. 그다음 ADR-061 통신(배치에 산다 · 통신 탭 시안 9/3 회신 수신 완료).
+〔✅ S3 Done #182〕 0041 `placed` 필터 · 개체 표 「설치 위치」(솔루션·라이프사이클 / 「미배치」 칩) · 「전체|미배치」 · 편집 「타입 교체」(같은 종류 실제 모델). e2e 20.
+〔✅ S2 Done #182〕 Fleet 은 파일 IR 만 읽어 **무변경 자동 성립**(조인 지점 없음) → 조인 자리 = **오버레이 GET(서버)**. probe-world
+`equipment_id` · 검증(UUID·오버레이 내 유일·없으면 종류 필수) · PUT 존재 422 + 파생 키 벗김 · GET 조인 채움 · **0040** `placements`
+뷰 컬럼(피커 3상태 = S3 설치 위치와 같은 데이터) + GIN · 놓인 개체 삭제 409 · 편집기 **개체 고르기 패널**(시안 §6·§7: 맵 클릭 =
+위치 → 행 클릭 = 배치, 미배치/타 솔루션 배지/이 도면 비활성/기준정보 링크, 참조 카드 읽기 전용) · 시드 3개체 결속. 검증 = 서버
+그린·clippy/fmt 0·tsc/eslint 0·vitest·**e2e 50**. S3 남은 것 = 클라 칼럼·필터·타입 교체(서버 `placements` 는 S2 에 이미 있음).
+디자인 💬 확인 2건 종결(#183 Master): **SEMI E23 제외 확정** · 범용 종류 7 → 스토커·도크 추가는 **추후 논의**.
+〔#183〕 **ADR-063 구현 후보** — 규약 기준정보(`protocols` 조직 소유·버전·`is_system` 시드 4) · 편집기 설비 카드 「규약」 절(`Equipment.direct_comm`) · 매니페스트 규약 핀 + 게이트 · Port 통신 ID(RF). 선행 = ADR-060 S2. 시안 회신 대기 = design-context §🎨 규약 기준정보 · §🎨 검수 3건(아이콘 2건 질문).
+〔✅ S1 Done #182〕 0039 `equipment_types`(범용 시스템 시드 7·제조사 이동)·`equipments.type_id`·뷰 2 · `/equipment-kinds`(구 정적 목록)·
+`/equipment-types` CRUD(시스템 행·사용 중 타입 409) · AppShell 설비 2단(타입 → 개체 패널) · 로케일 3종 · 테스트(서버 신규 3·e2e 재작성) ·
+검증 = solution lib 113·통합 그린·clippy/fmt 0·tsc/eslint 0·vitest 245·**e2e 실 서버+브라우저 29**. 상세 = [TASK-173 §진행 기록](../04_implementation/tasks/TASK-173.md).
+**S2 착수 실사 항목**: IR 조립 지점(오버레이 → `semantic.equipments`, Fleet 무변경 조인) · probe-world `Equipment.equipment_id` 이행기 모양 ·
+편집기 개체 고르기 패널(시안 회신 전이면 최소 셀렉트로 tracer) · e2e 시드가 두 신원을 쓰는 자리(`seed.setup.ts` L166·L190).
+결정([ADR-062](../03_design_artifacts/adrs/ADR-062_Equipment_Is_Type_Instance_Placement.md)): 설비 = **① 타입 → ② 개체 →
+③ 배치. 원칙 = 기준정보(타입·개체)는 AppShell 만, 편집기는 배치만**(등록된 개체를 골라 놓는다 — Master 정련 "여러 조건
+고민 말고 원칙으로"). 오버레이는 `equipment_id` 참조만 들고 이름·타입·속성은 읽어서 표시. 코드 상수 7종 → 시스템 범용
+타입 시드(모르는 설비 = AppShell 에서 범용 아래 등록, 확정 = `type_id` 교체). 솔루션 설비 배정 단계 없음(배치=배정). **편집기는 개체 속성을 고치지 못한다**(형상관리 경계 = 오버레이+
+월드팩, 개체는 로봇 인스턴스처럼 경계 밖). Fleet 계약 무변경(IR 조립 시 ②·① 조인 — 조인 지점 실사 = S2 착수 시). 로봇은
+대상 아님. #146 "모델 층 없음" 은 트리거(같은 사양 반복) 발동으로 대체.
+**계획 = [TASK-173](../04_implementation/tasks/TASK-173.md)**: S1 `equipment_types` 테이블·시드 7·`equipments.type_id`·
+`manufacturer_id` 이동·`/equipment-types` DB CRUD·AppShell 2단 → S2 probe-world `equipment_id`·overlays 검증·편집기 개체
+고르기 패널(신설 없음)·IR 조인·참조 보호·시드 정합 → S3 설치 위치·미배치. 각 슬라이스 완결 단위·실 스택 verify-by-running.
+**시안 요청**(`design/design-context.md` §🎨 설비 세 층) 회신 대기 — S1 서버·S2 모델은 시안 없이 진행 가능, 화면(2단·
+편집기 패널)은 회신 후. ADR-060 Slice 2 = 선행 해소(`Port.equip_id` = 배치 id, S2 뒤) → ADR-061.
+〔이월〕 **레이아웃 편집기 개편 특별세션 (Master #179)** — 그 안에 통신 탭 재설계(ADR-061)도 포함(디자인 회신 대기). **→ #188 디자인 2차 요청 C 로 합류**(배치 탭 · 잠금 · 오버레이 축소 · 오버라이드 표 · 포트 아이콘) — C 회신 뒤 구현 TASK 신설. **→ #189 C 회신 반입 → TASK-178 S2 로 종결(이월 표에서 퇴장).**
+Master: "내 마음에 들게 디자인부터 사용성까지 바꾸고 오겠다." 이 개편이 **ADR-060 의 S2~S4**(포트 소유·방향 저작 UX·오더 폼 피커) + **ADR-061 통신 탭**(단계-시퀀스 저작·매체·통신 ID)의 형태를 바꿀 수 있으므로, **개편 방향 확정 후 S2(포트 소유 = Equipment) 착수.** 통신 탭 재설계 요청은 `design/design-context.md` 에 올렸다(디자인 회신 대기).
+시안 요청(포트 패널 방향·소유)은 `design/design-context.md` 에 있다(디자인이 로컬 직접 읽음 — 커밋·동기화 불필요, [[design-reads-local-no-commit-needed]]). 로컬 서버 재기동 절차 = [세션로그 #179](../members/lim8603/workspace/session_logs/session_2026-08-30_002.md) §6(solution-serve `--features insecure-plaintext` + env · vite · admin/admin). 편집 가능한 복사본 = `9d975de0…`(`Created`).
+〔직전 착수점 원문〕 **▶ 다음 세션 = TASK-060 잔여 (관제 뷰 — Master #176 지시).**
+〔✅ 완료 #177〕 ① **시안 폴더 분리**(커밋 `150e3c93`) — UI 시안 34 + support.js + 창구 3종을 저장소 루트 **`design/`** 로 이전,
+레거시 브리프 11(`design_brief_*`)을 **`design_briefs_retired.md` 한 파일로 은퇴**(ADR-028/033/034·knowledge_base·코드 2곳을 `#brief-*` 앵커로
+재지정), 캐노니컬·`design_decisions_*`·ADR 은 잔류. **디자인 재연결·동기화 확인 완료**(Master), design-context 옛 「캔버스 사본」 머리말 제거(`720be2a7`).
+② **TASK-060 Q2 오더 다이얼로그 운반·이동 탭**(커밋 `0268eb49`) — 지점=라이브 솔루션 오버레이(존/설비 혼합 `종류 · ID 이름`·전용 지점 카탈로그
+계약 미정이라 `* 계약 준비 중`) · 운반물=`/payloads` 실 API · 이동 지목 라디오(「지목 없음」 기본) · 출발=도착 인라인 가드 · `orderApi` 일반화. **작업(job) 탭은
+연기** — 각 양식의 자리(binding 키) 조회 엔드포인트가 없다(Fleet `template.rs` write-only, Master #177). 검증 tsc/eslint 0·vitest **235**·build·**e2e 9/9**(실 Solution :8080 + 실 chromium).
+1. **TASK-060 잔여 슬라이스 선택 (실사 후 Master).** 〔작업(job) 탭〕 자리 스키마 엔드포인트(Fleet `GET /job-templates/{id}/slots` 등) 선신설 시 시안대로 동적 자리 카드 ·
+〔Q1 복수 라이브〕 소켓·live 단일·주소 계약(큼) · 〔Q3 실시간 KPI〕 시간축 지표=백엔드 집계 선행(중간) · 〔Q4 Rewind 잔여·Q5 맵 오버레이〕 작음.
+〔#176 부수 성과〕 **디자인 소통 파이프라인 복구** — DesignSync 인증이 전 환경 미해결 버그(GitHub #75024)로 막혀, 파일/URL 방식으로 재편(`design-protocol.md`·CLAUDE.md 배선). 인바운드=디자인이 로컬 직접 읽기, 아웃바운드=디자인이 claudeusercontent.com URL 발급→`curl` 수신. 시안 34개 최신화 완료.
+
+〔완료〕 **TASK-170 = Done (#176 ㉯ 이어받기 실증).** 재접속 시 idle 로 재announce 하던 최소 로봇을 **인플라이트 프론티어 재-발화**로
+바꿔, Fleet 재시작 후 로봇이 `executing_task`+`executing_mission`+`completed_tasks` 를 재-발화하고 Fleet 이 **재배차 없이 이어받기**한다
+(실 mTLS 3서버 verify-by-running · 30초 재배차 0). ADR-051 §D2 완전 실증.
+**▶ 착수 = TASK-060 (관제 뷰 잔여 — Master #176 지시).** 오더/미션 다이얼로그 B11 · 복수 라이브 · 실시간 KPI · Live Rewind 잔여 등 중 슬라이스 선택 예정(실사 후).
+**다른 후보** = ② **TASK-142** = vda5050 실어댑터(TASK-170 에서 분리된 후속 — 전송·인증·serve 배선, 미션 진행도는 프로토콜 불가라 바인딩 레벨) · ③ **B20 프론트 상시 알람 패널**(⚠ 시안 대기).
+⚠ **TASK-169 운반물 보유 잠금 = Blocked(재논의 대기, Master #176)** — ADR-035 자체가 의심스러워 재검토가 선행. 별도 논의 세션 대기(착수 금지).
+✅ **미푸시 누적 = 해소(#180)** — 리셋 확인 후 백로그 52커밋을 푸시하고 `ci.yml` 풀런으로 **#166~#179 크로스OS 그린**(run 33644856208). **미푸시 0.**
+
+〔#171 착수점 = ✅ **리스크 청산 완료 — RSK-011 · RSK-014 둘 다 Closed (2026-08-23).**〕
+**RSK-011** = 세 값을 `RuntimeHealthSnapshot` 한 벌로 묶어 `SharedHealth`(`ArcSwap`)가 통째 교체 — 혼합 관찰이
+구조적으로 불가능해졌다(`core/probe-runtime/src/thread.rs` · `safety_thread.rs`). **RSK-014 ③** = `[workspace.lints.clippy]`
+에 `unwrap_used`·`expect_used` **deny**, 테스트는 `clippy.toml` 로 제외 → **3/3 Closed**. 상세 =
+[risk_register.md](../02_project_definition/risk_register.md) · [coding_convention §C.5b](../04_implementation/coding_convention.md).
+
+〔직전 #170 착수점 = ✅ **TASK-172 완주**〕 S3 프루닝 정착(실 벽시계·유휴 안전) + S4a 보존 백엔드(fleet
+소유·영속·런타임 실효 `GET/PUT /config/retention`) + S4b 보존 설정 UI(되감기 바 톱니 → 다이얼로그).
+⚠ 후속(선택) = S2b 교차 run 벽시계 정밀도. 상세 =
+[TASK-172](../04_implementation/tasks/TASK-172.md) · [ADR-056](../03_design_artifacts/adrs/ADR-056_Ops_History_Daily_Index.md).
+
+**▶ #169 착수점 = ✅ 타임라인 축 기동 Done (`ab8ee57`) — 후속 = TASK-172(위).**
+접속 시 fleet 실 녹화 이벤트로 `state.fleet.timeline` 시드 완료 — `timelineSeeded` 리듀서(dedup·내림차순·cap·무배지)
++ FleetView 시드 훅(`live&&simTimeMs≠null` 1회 `fetchRewindWindow(atMs=now, span=max_span)`, 503 스킵). 심각/경고/정보
+카운트·재생바 마커가 접속 전 알람도 반영. **합성 금지·실 데이터 그대로.** 검증 vitest 223·fleet-monitor e2e 21/21(신규
+시드 e2e)·실 스택 브라우저(verify-by-running). 상세 = [세션로그 #169](../members/lim8603/workspace/session_logs/session_2026-08-23_003.md).
+**남은 논의(Master 별도 세션):** 운영현황 목록 무한 누적 방지 — 보존 정책·**초기화 시점**(백필 창 길이와 한 축).
+원칙 = 모니터링은 진짜 타임라인 축·실 데이터 그대로(가공 금지, 메모리 monitoring-timeline-axis-raw-data).
+#168에서 fleet 누적 카운터가 이 원칙 위반(숫자≠목록)→revert(`e4db881`). 재생바 마커는 REWIND_DIR 켜면
+실 데이터로 정상(설정 누락, 코드 아님 — #168 실측 17마커).
+
+**#168 = B20 프론트 완료(알람 탭 「활성」 필터) · 실사 결함 4건 · 실 브라우저 e2e 20/20.** 다음 후보 = Master 지시 대기.
+#167 B20 백엔드(ADR-054) 위에 프론트를 세웠다. 디자인이 별도 카드를 그렸으나 **Master 결정으로 알람 탭
+필터**(활성·심각·경고·정보)로 갔다 — 「활성」이 상시 활성 집합을 든다. 캔버스 회신(2차 push) 완료. 검증
+tsc/eslint 0·vitest 219·실 브라우저 e2e 20/20(Solution :8080 실기동+목킹 WS). ⚠ **실 활성 알람 데이터
+구동(conduit_alarms tracer / 실 3서버 스택)은 TASK-067 게이트** — e2e 는 목킹 WS 로 관통. 상세 = 세션로그 #168.
+다음 후보: **로봇 fault 축 후속**(로스터 등급 tint 를 원한다면 별도 판단)·**TASK-169 운반물 보유 잠금**·
+**TASK-067 실 3서버 스택**(활성 알람 실데이터 포함)·**TASK-160 나머지**.
+
+〔직전 #163〕 **B2 5슬라이스 관통(Phase 2 코어 닫힘), 남은 건 실기동 TASK-067**
+
+#163 이 **B2 = conduit MQTT+protobuf 전송 실배선**(TASK-171 Phase 2(5)~(9))을 5슬라이스로 관통했다 — 워크스페이스 최초 실 MQTT(rumqttc/rumqttd),
+`MqttConduitAdapter`+`MqttConduitRobot`, 연결 방향 역전(robot→broker), **앱-레벨 ack**(gRPC 동등 accept/reject), **mTLS**(probe-tls 재사용·무인증서 거부 실증),
+**오더 래퍼 전선**(external_id → §D2 ✗ 전량 커버), **adapter I/O 전용 스레드**(프로덕션화·런타임 소유 제거), tracer 7. conduit 7·fleet lib 190·serve 233·workspace green.
+**→ Phase 2 코어(§D2 충실도 + I/O 스레드) 닫힘.** 다음 후보: **실3프로세스 TASK-067**(전체 시스템 오케스트레이션·certs·config·MQTT 브로커 배치 내장 vs 별도 결정 · 도커 가능) ·
+**TASK-170 잔여**(S3 미션 재구성 · S3b durable · S5) · 후보 C(로봇 fault 축 B20) · D(TASK-169 운반물 보유 잠금) 중 Master 지시.
+(#162 = Phase 0 심 + Phase 1 gRPC tracer + Phase 2 매처 게이트·dispatch 완전충실도 · 전송 B 확정 · pre-existing red 3건 해소 · 실 DB 검증.)
+
+✅ **pre-existing red 3건 잡음 (#162, 진단 정정)**: `cargo test --workspace` red 의 실제 원인은 **#159 가 마이그 0037 을 추가하며 가드를 안 올린 것**(파일 0037 은
+정상 존재 — 최초 「파일 부재」 진단은 오독이었다): ① `MIGRATION_COUNT` 36→**37** · ② solution `openapi.json` 재생성(payloads `max_exposure_secs` 2곳) +
+client `generated.ts` 재생성(tsc -b green). ③ **plugin 인벤토리 tripwire** = 내 conduit 크레이트(Phase 1) 미등록 — `EXPECTED` 에 추가(Phase 1 이 `--no-run` 만
+돌려 못 잡았던 것). **workspace 전건 green(0 fail).**
+
+✅ **Master 이월 (#160) — VDA5050 논의 종결 (#168, Master 지시).** 표현력 비대칭(ADR-051 §D2 —
+(미션+태스크)⊃VDA5050 · 매퍼 task-per-order 손실)은 conduit 네이티브 프로토콜 설계(#161~163, 삼각모순
+해소 · gRPC L0 형제 어댑터 · 충실도=Capability)로 흡수됨. 별도 안건 없음.
+
+| | 무엇 | 준비 상태 |
+|---|---|---|
+| ~~**A**~~ | ~~**order-sim 대조 뷰** — `deadline_exceeded`·`orphaned` 반영~~ | ✅ **Done (#160)** — 상설 칸+조건부 줄+`inFlight` 버그수정 · tsc/vitest 214/eslint/build 그린 · ⚠ E2E 실측만 TASK-067 게이트 |
+| ~~**B**~~ | **TASK-170** — Fleet 재시작 복구 | ✅ **S0~S5 Done · ADR-051 Accepted (#165)** — S3b durable(SQLite+WAL) + S3 미션 재구성(명시 진행도·fan-in·conduit 실 gRPC 왕복) + **S5 실 프로세스 재시작이 인플라이트 오더 12건 복구**("restored 12 orders, 12 missions"). 잔여(선택) = 전 mTLS+도커 3서버 드릴 실행·live 이어받기 루프 |
+| **C** | **로봇 fault 축 B20** — `AlarmGrade`/`SafetyZone` 계약 모양 + `AlarmManager`+상시 활성 알람 패널 | ⚠ 모양 결정 필요(§8③) · ③-b 오더 알람이 그 위에 얹힌다 |
+| **D** | **TASK-169 운반물 보유 잠금** | 설계 ADR-035. 판정·게이트·푸는 자리 함께 |
+
+⚠ **TASK-066 ③·④ DB 왕복 + 실 3프로세스 InitFleet 전달 미실시**(도커 미기동) → **TASK-067** 게이트.
+백엔드 기계는 단위 223/58 그린으로 관통 검증됨(도커 뜨면 AI 가 직접 DB 왕복 실행 가능).
+
+**⚠ TASK-064 실 3서버 다중프로세스 실기동 미실시** — *"주문 하나로 로봇이 나갔다 실제로 돌아온다"* 는
+Fleet+Solution+로봇 호스트 agent 3프로세스 왕복 + 인증서(실 mTLS)가 필요하다(④-c 신호·설치·loopback + ④-d 콘솔
+제출까지 전 구간 실증). **관통 판정은 그때.** ④-d 는 실 브라우저 E2E(Fleet WS·`/orders`·releases mock)로 다이얼로그
+구동까지 봤고, DB 게이트는 도커로 열린다(#156 실증). 〔후속〕 **per-robot 거부 상세**(서버가 단일 사유만 줌) ·
+나머지 3탭(운반·이동·작업양식) 주문 폼(같은 `process_order` 로 계약만 서 있다) · `muster_point`.
+
+**시작 전에 알아 둘 것**
+
+- ⚠ **검증은 두 줄이다** — `cargo test --workspace` 는 `serve` 피처를 안 본다.
+  ```
+  cargo test --workspace
+  cargo test -p probe-fleet-server --features serve      # + order-sim · agent
+  ```
+- ⚠ **통합 테스트는 DB 를 붙여야 실제로 돈다** — 안 붙이면 **0.00초에 통과**로 스킵된다.
+  `TEST_DATABASE_URL=postgres://probe:probe@localhost:5432/probe_solution_test PROBE_REQUIRE_DB=1`
+- ⚠ **총계를 보고하기 전에 파일별로 쪼갠다** (#151 교훈) — 「146곳」이 order-sim 자기
+  타입이었고, 그 숫자가 Master 판단을 흔들었다.
+- ⚠ **`[skip ci]` 는 모든 푸시에** (9/1 리셋 전).
+- **시안 열린 항목 0건** — 다음에 새로 물을 것이 생기면 `design-context.md` §📋 에 올린다.
+
+⚠ **9/1 CI 리셋 후 최우선 6건** — mDNS 크로스 OS · `.github/` 변경 미검증 ·
+**마이그레이션 0031~0034 를 CI 가 한 번도 안 봤다** · **B48**(CI 에 postgres + `PROBE_REQUIRE_DB=1`) ·
+`security.yml` 에 `paths-ignore`(#139) · **`serve` 피처 3종**.
+---
+
+**#151 우선 행동 원문 (완료)**
+
+**#151 우선 행동 = Master 지시 대기 — 후보 셋 (TASK-166 은 닫혔다)**
+
+TASK-166 이 ①~④ 전부 Done 이므로 **TASK-064 ④ 의 선행이 완전히 풀렸다.**
+
+| | 무엇 | 준비 상태 |
+|---|---|---|
+| **A** | **TASK-064 ④ 오더 축 결선** — agent 의 마지막 슬라이스 | ✅ **선행 해소.** ①②③ 는 #142~#144 에 Done. 바로 착수 가능 |
+| **B** | **TASK-169 운반물 보유 잠금** (#150 신설 · B26 승격) | 설계는 **ADR-035 에 이미 있다**(Accepted). ⚠ 판정·게이트·**푸는 자리**를 함께 해야 성립 — 판정기만 만들면 로봇이 영구히 잠긴다 |
+| **C** | **TASK-168 로봇 층 축 분리** | `probe-robot::RobotInternalState` 가 같은 8값 혼합을 그대로 든다. Fleet 축과 폭발 반경이 다르다 |
+
+**열려 있는 작은 것 2건**
+
+- 💬 **디자인 질의 1건** — 로스터를 **모드 우선으로 정렬**할지(지금 ID 순). 회신처는
+  `design-context.md` §🎨. 표식이 서로를 안 덮으므로 급하지 않다.
+- **헬스 프레임 정적 셋 정리** — Master #144 ④ 의 나머지 절반(`host_info_revision` 한 칸).
+  TASK-167 잔여.
+
+**시작 전에 알아 둘 것**
+
+- ⚠ **검증은 두 줄이다.** `cargo test --workspace` 는 **`serve` 피처를 안 본다** —
+  fleet·order-sim·agent 세 서버의 gRPC·WS 표면이 그 숫자 밖이다. #148 이 그래서 2주 만에
+  깨진 채로 지나갔다(KB #50):
+  ```
+  cargo test --workspace
+  cargo test -p probe-fleet-server --features serve      # + order-sim · agent
+  cargo clippy -p probe-fleet-server --features serve --all-targets -- -D warnings
+  ```
+- ⚠ **관제 화면을 띄우려면 라이브 솔루션이 있어야 한다** — 없으면 WS 가 안 붙고
+  「끊김 · 수신된 로봇이 없습니다」가 뜬다(의도된 게이트, `FleetView`). E2E `--project=seed` 가
+  한 번에 세우고, 그때 solution 은 **`solution-serve-test`** 여야 한다(auth setup 이 강제 삭제
+  경로를 확인한다). 기동 4줄:
+  ```
+  docker compose -f deploy/docker-compose.yml up -d
+  DATABASE_URL=postgres://probe:probe@localhost:5432/probe_solution JWT_SECRET=<32자+>     OTA_PUBLIC_KEY=<64hex> ./target/debug/solution-serve-test.exe
+  JWT_SECRET=<같은 값> WORLD_IR_PATH=deploy/examples/demo-world.ir.json     DEMO_PATROL="N-C3,N-WH-N,N-SHIP,N-WH-S" REDIS_URL=redis://localhost:6379 ./target/debug/fleet-serve.exe
+  cd client && npm run dev     # 그리고 npx playwright test --project=seed
+  ```
+- ⚠ **모드 태그는 지금 도는 시스템에서 뜰 수 없다** — vda5050 어댑터를 **어느 서버도 안 문다**
+  (`core/probe-tests` 만 쓴다). 실효 도래 = **첫 실어댑터(이월 B2)**.
+- **색 규범은 `docs/hmi/indicator_colour_requirements.md`** 가 든다. 새 축에 색을 고를 때
+  그 색이 이미 다른 축에서 무엇을 뜻하는지 먼저 센다(KB #57).
+- ⚠ **`[skip ci]` 는 모든 푸시에 붙인다.** 9/1 리셋 전까지 판단할 것이 없다.
+- **개발 DB 에 E2E 고정 시드가 들어가 있다**(`demo-` 접두사, 멱등) · 도커 컨테이너는 띄워 둔 채다.
+
+⚠ **9/1 CI 리셋 후 최우선 6건** — mDNS 크로스 OS · `.github/` 변경 미검증 ·
+**마이그레이션 0031~0034 를 CI 가 한 번도 안 봤다** · **B48**(CI 에 postgres + `PROBE_REQUIRE_DB=1`) ·
+`security.yml` 에 `paths-ignore`(#139) · **`serve` 피처 3종**(#150 에서 2주 파손이 드러났다).
+---
+
+**#150 우선 행동 원문 (완료)**
+
+**#150 우선 행동 = TASK-166 슬라이스 ③ (표면) — 원복귀**
+
+> #149 는 표현 정리 세션이라 TASK 를 진행하지 않았다. 이 블록은 #149 용으로 세워졌고 **그대로 유효하다.**
+
+①② 는 #148 에 Done 이다(2222 그린 · 커밋 5건). ③ 이 **네 가지를 한 자리에서** 한다:
+
+| | 무엇 | 왜 여기서 |
+|---|---|---|
+| **ⓐ** | ⚠ **`safetyState` 수용** — `activeEmergencyStop`(MANUAL/REMOTE/NONE) → `RobotFaultState::EmergencyStop` | **결함이다.** 지금 실AGV 비상정지가 원장에 도달 못 한다(그 값은 시뮬 경로만 만든다). 규격이 **해제 주체까지** 주므로(현장 해제 vs 원격) 화면이 *"무엇을 눌러야 하나"* 를 가를 재료도 공짜로 온다. ⚠ **`fieldViolation` 은 이상이 아니다** — 사람이 앞에 있어 선 것이니 받되 판정에 쓰지 않는다 |
+| **ⓑ** | 로스터 서열 재정의 — **모드 최상위**(통신없음 > 모드 > 이상 > 실행) | Master D2 |
+| **ⓒ** | `RobotLive` 에 실행 상태·보류·이상 칸 추가(`serde(default)`) + openapi 재생성 | **되감기 옛 세그먼트 호환이 이 슬라이스의 제약**이다 |
+| **ⓓ** | `HealthGrade` 은퇴 여부 판단 | 이제 파생값이고(`Critical`⟺fault) **연결 축이 얹혀 있다**. 서열을 다시 쓸 때 같이 보는 것이 싸다 |
+
+**그 다음** — **④ 화면**(모드 색 규칙 · 로케일 3개국어 · CSV) ⚠ **시안 회신 대기**
+(`design-context.md` §🎨 로 질의 완료) → **TASK-064 ④ 오더 축**(이 Task 가 그 선행이었다).
+
+**함께 열려 있는 것**
+
+- **TASK-168 신설** — 로봇 층(`probe-robot::RobotInternalState`)이 **같은 8값 혼합**을 그대로
+  들고, `can_transition_to(ManualControl)` 이 **false 를 낼 수 있다**(사람이 돌린 열쇠를 SW 가
+  거부할 수 있다는 뜻이라 틀렸다) · `can_dispatch()` 가 **두 번째 판정자**다. Fleet 축과 폭발
+  반경이 달라 별도 Task.
+- **헬스 프레임 정적 셋 정리** — Master #144 ④ 의 나머지 절반(`host_info_revision` 한 칸).
+  TASK-167 잔여이고 ③ 과 독립이다.
+- 상태 모델 대조의 **남은 결정거리 3건** =
+  [design_decisions_robot_state_axes.md](../03_design_artifacts/design_decisions_robot_state_axes.md) §5
+  (③ `HealthGrade` 은퇴 · ④ 예약 축은 B28 과 함께 · ⑤ 이상 상세는 알람 축 B20).
+
+**시작 전에 알아 둘 것**
+
+- **개발 DB 에 데모 데이터가 있다** — 조직 `A공장`, 계열 `probe-agent`·`fleet-control`,
+  설치본 4행(`FACTORY-SRV-01` ·  `LOST-SRV-09` · `FP-HOST-01`). 화면 작업에 그대로 쓰면 된다.
+- **리눅스 agent 컨테이너가 있다** — `docker build -f deploy/Dockerfile.agent -t probe-agent:dev .`
+  후 `-p 127.0.0.N:47411:47411/udp` 로 여러 대를 만들 수 있다. **복제 검증은 `/data` 를 공유**,
+  **물리 기계 재현은 `--mac-address` 고정**(도커는 재시작마다 MAC 을 새로 뽑는다).
+- **로컬 기동 3줄** — `docker compose -f deploy/docker-compose.yml up -d` ·
+  `cargo build -p probe-solution-server --features insecure-plaintext --bin solution-serve` ·
+  `DATABASE_URL=… JWT_SECRET=…(32자+) OTA_PUBLIC_KEY=…(64hex) ./target/debug/solution-serve.exe`.
+  ⚠ **`cargo test` 가 이 바이너리를 feature 없이 다시 짓는다** — 테스트 후에는 다시 빌드해야 뜬다.
+- ⚠ **`[skip ci]` 는 모든 푸시에 붙인다.** 9/1 리셋 전까지 판단할 것이 없다 — #147 에서
+  한 번 빠뜨려 red run 2건이 원장에 쌓였다.
+
+⚠ **9/1 CI 리셋 후 최우선 5건** — mDNS 크로스 OS · `.github/` 변경 미검증 ·
+**마이그레이션 0031~0034 를 CI 가 한 번도 안 봤다** · **B48**(CI 에 postgres + `PROBE_REQUIRE_DB=1`) ·
+`security.yml` 에 `paths-ignore`(#139).
+---
+
+**#141 우선 행동 원문** → [state_archive.md](state_archive.md) `#145 마무리 하베스트 이관분`.
+
+### 한 줄 상태 — #193 원문
+
+〔#193 한 줄 상태〕 **Build Phase — #193(2026-09-07~08): **TASK-177 Done** — S1 공통 조각(`VersionTab` · `EditToggleBar` · `ReferenceTable` · `versionRows` · 훅 둘 · 셸 슬롯 5) + S2 넷 화면 정합(규약 인라인 속성 · 작업지시서 셸 이관 · 작업양식 카드 편집 + 다이얼로그 은퇴 · 배경 이관 + 「편집기 열기」 잠김 · 안내 드로어 · v1 꼬리말) · e2e 21 + 전체 스위트. 다음 = TASK-178.**
+
+### 현재 작업 스트림 — #193 · #192 원문
+
+- **#193 (2026-09-07~08) — TASK-177 S1 화면 공통 조각 + 규약 첫 소비자 → Master 「제안대로 · S2 계속」 → S2 넷 화면 정합 → TASK-177 Done.** 〔S2〕 셸에 `headerEditor` · 속성 `editor` 슬롯 · `ReferenceTable` · `useReferenceList` 추가 → 규약(인라인 속성 · 행 연필 제거) → 작업지시서(패널이 셸을 세움 · 핀 안내 · restore · 삭제 카드) → 작업양식(카드 골격 편집 · 다이얼로그 은퇴 · 늘 v{n+1} · restore e2e v1→v3) → 배경(공통 조각 이관 · 「편집기 열기」 잠김) → 안내 드로어 4페이지 · v1 꼬리말 → e2e 넷 재작성 + 전체 스위트 → 커밋 4. 시안 괴리 5 건 = 일괄 시안 정리 회차(TASK-177.md §남은 것). 〔S1〕 브리핑(git 클린 · 미푸시 0)→Master 「S1 화면 공통 조각부터」→실사(넷 버전 행 = 같은 다섯 칸 · `/versions` 배열 응답 · 시안 넷 = 탭 둘 · 「편집 중」 칩 · 저장 막대 · 되돌리기 확인만)→**공통 조각**(`versionRows.ts` 정규화 + vitest 5 · `VersionTab` · `EditToggleBar` · `useVersionList` · `MasterDetailShell` `tabs`/`editing`/`footer` · common 로케일 3종)→**규약 배선**(카드 읽기 · 헤더 「편집」 = 격자 해제 · 저장 막대 = 핀 안내 · 「버전」 탭 · 되돌리기 → `POST …/restore` · 인라인 Alert 은퇴 · 이름/조직은 아직 행 연필 다이얼로그 = S2)→e2e protocols 재작성→**브라우저 실측**(임시 스펙 + SQL 로 라이브 솔루션이 v1 핀 → 「핀한 솔루션 1곳 → 저장하면 v2」 → v2 → 되돌리기 「v2 제자리 · 출처 v1 에서 복원」 · 스크린샷 5)→표 폭 정정(칸 줄바꿈 금지 · 짧은 일시 · 행 버튼 「되돌리기」)→게이트(tsc/eslint 0 · vitest 270 · e2e protocols 5 · 전체 스위트)→기록. 상세 = [세션로그 #193](../members/lim8603/workspace/session_logs/session_2026-09-07_002.md).
+- **#192 (2026-09-07) — TASK-176 완주(작업지시서 · 작업양식 다이얼로그 → 페이지 안내 드로어 → 주문 프레임 · 「잠김」 칩 · 브레드크럼) + TASK-177 S0 서버 정합(0053) + 시안 동기화 의견.** 브리핑→「TASK-176 계속」→실사(서버에 팩 파일 계약 없음)→**추가 다이얼로그 둘 = JSON 왕복 임포트 | 빈 것**(공통 조각 `SourceChoice` · `FilePickField` 승격 · `BackgroundAddDialog` 이전 · 해시 조각 제거 · 자리 칩 「노드」 · vitest 6 · e2e 5)→Master 「시안 동기화 언제까지」→**의견 = 손에 있는 판이 마지막 전면 동기화 · TASK-178 뒤 코드 = SSOT · 디자인은 3조건(새 화면 형태 · 마스터 요청 · 전역 변경)**→**페이지 안내 「?」 드로어**(`PageGuide` 열한 페이지 · `CrudTable.titleAdornment` · 캡션 10곳 걷음 · 소프트웨어 공지 3 + 못 본 점 localStorage · 함정 3 = 로케일 배열 TS2589 · 토스트 z-index · 앱 바 스페이서 · organizations 스펙 #191 뒤처짐 정정)→**주문 프레임**(`Frame` · 로딩/빈 상태도 안) · **「잠김」 칩**(role=radio · 점선 · 사유 줄) · **브레드크럼 `nav.page`**(솔루션 한 칸)→**TASK-176 Done**→「계속」→**TASK-177 S0**: 0053(protocol_versions 발행자/출처 · `work_instruction_versions` 계열 이관 + 승인 DROP · `job_template_versions` 백필 · 핀 열 2 · 뷰 6) · restore 3종 · `/versions` · `/pins` · 작업양식 PUT 항상 +1(⑧) · 핀 기록자 `*` · tests/versions 3 · crud/governance 재작성 · 클라 최소 정합(v{n} · 승인 UI 철거 · 로케일 · 드로어 「버전」 절) · 함정(실행 중 exe 위 빌드 · grep 이 cargo 오류 가림 · 픽스처 스탬프 미러)→마감. 커밋 10 전부 `[skip ci]` · 푸시 1회. 상세 = [세션로그 #192](../members/lim8603/workspace/session_logs/session_2026-09-07_001.md).
+
+### 활성 Task 완료 행 — 원문 (TASK-176 · 177 · 174 · 172 · 067 · 159)
+
+| Task ID | 제목 | 담당 | 상태 | 마지막 갱신일 | 다음 액션 |
+|---------|------|------|------|---------------|-----------|
+| **TASK-176** | **기준정보 보강 (디자인 1차 수정 ②③④⑤⑥ + ⑧⑨)** | Forge + Lux | **Done (#192)** | 2026-09-07 (#192) | **화면 = 사용자 · 조직 · 운반물 (#189) · 로봇 (#190) · 설비 · 배경 (#191) · 작업지시서 · 작업양식 다이얼로그 (#192) Done · ⑨ 전역 설정 Done (#190) + `SettingsView` 시안 정합 (#191)** — 다이얼로그 = 원본(파일 임포트 \| 빈 것) · 임포트 = 서버 JSON 왕복(계약 0 · zip 팩 `*`) · 공통 조각 `SourceChoice` · `FilePickField`. **안내 드로어 · 주문 프레임 · 「잠김」 칩 · 브레드크럼 Done (#192) → TASK 완주. 인계 = TASK-177(버전 탭 · 참조 솔루션 표 · 드로어 「아직 없는 것」 절) · TASK-178(배치 시 포트 자동 생성).** 〔#191 원문〕 배경 = 0052(버전 설명 제거 · `restored_from` · 발행자 뷰) · 「+ 추가」 = 파일 | 빈 배경(임포트 흡수 · 배경 설명 · 크기 분석값 잠김) · 버전 표 발행자/출처/참조 n · 되돌리기 확인만 · 참조 솔루션 핀 버전 ↑ · 「새 버전 발행」. 다음 = 작업지시서·작업양식 추가 다이얼로그 → 안내 드로어 → 주문 프레임. 〔설비 · 배경 계획 원문〕 배경(0052 = `maps.description` + 버전 설명 제거 + `restored_from` · 「+ 추가」 임포트 흡수 · 빈 배경) → 작업지시서·작업양식 다이얼로그 → 안내 드로어 → 주문 프레임(작음). 상세 = [tasks/TASK-176.md](../04_implementation/tasks/TASK-176.md) |
+| **TASK-177** | **공통 버전 모델 UX (배경 · 규약 · 작업지시서 · 작업양식, ADR-065)** | Forge + Lux | **Done (#193)** | 2026-09-08 (#193) | **S2 넷 화면 정합 Done (#193) → TASK 완주** — 규약 인라인 속성(`headerEditor` · 속성 `editor`) · 작업지시서 셸 이관 · 작업양식 카드 편집(다이얼로그 은퇴 · 늘 v{n+1}) · 배경 공통 조각 이관 + 「편집기 열기」 잠김(TASK-175) · `ReferenceTable` · `useReferenceList` · 안내 드로어 4페이지 · v1 꼬리말 · e2e 21. 인계 = 시안 괴리 5(일괄 정리 회차) · 배경 편집 다이얼로그 잔존 · 핀 기록자 `*`(오더 축). 〔S1 #193〕 `VersionTab`(표 + 되돌리기 확인 · 결과 = 핀/제자리) · `EditToggleBar`(취소 · 저장 · 핀 안내 3형) · `versionRows`(`toVersionRow` · `sortNewestFirst` · `pinNoteFor`) · `useVersionList` · `MasterDetailShell` `tabs`/`editing`/`footer` · common 로케일 · **규약 = 첫 소비자**(카드 읽기 → 「편집」 → 저장 막대 → 버전 탭 → 되돌리기 실측 · e2e 5). 판단 3 = 행 버튼 「되돌리기」(폭) · 핀 없을 때도 제자리 안내 · 되돌리기 결과 = 서버 규칙. **다음 = S2 넷 화면**(규약 인라인 속성 · 작업지시서 셸 이관 + 토글 · 작업양식 카드 편집 + 다이얼로그 은퇴 · 배경 `VersionTab` 이관 + 「편집기 열기」 · 안내 드로어 절 · v1 꼬리말 · e2e). 〔#192〕 **S0 서버 정합 Done** — 0053(스냅샷 3표 · 핀 열 2 · 뷰 6 · 계열 이관 · 승인 DROP) · restore 3종 · `/versions` · `/pins` · tests/versions 3 · 클라 최소 정합(`v{n}` · 승인 UI 철거). 핀 기록자 `*`(오더 축). 상세 = [tasks/TASK-177.md](../04_implementation/tasks/TASK-177.md) |
+| **TASK-174** | **규약(직접 통신 프로파일) 기준정보 구현 (ADR-063)** | Forge + Lux | **Done (#186) — ①~⑤ 완주** | 2026-09-05 (#186) | ✅ **①~⑤ 전부 (#186).** ③ = probe-world `Equipment.direct_comm{protocol_id, timeout_overrides}` + 오버레이 검증(존재·**표준 ∨ 솔루션 조직**·인덱스<단계 수) + GET 조인(`protocol_name/medium/version/stage_count/is_system`) + 0043 참조 카운트(핀 ∪ 오버레이) · ④ = `Solution.protocol_pins`(초안=오버레이 참조×head · 은퇴=유지+스냅샷 검사) + compatibility 게이트 · ⑤ = AppShell 「규약」·`ProtocolsView`(격자 저작·복제·삭제 가드)·편집기 `EquipmentProtocolSection`(카탈로그=표준+솔루션 조직·오버라이드)·매니페스트 「규약 핀」 행·조직 참조 9 · e2e 5/5 · 회귀 15/15 · CI 33931174095 success. **미착수** = Port 통신 ID(RF, `Port.comm_id` 계약) · 표 행 액션이 표준 행에도 보임(공용 CrudTable). 상세 = [tasks/TASK-174.md](../04_implementation/tasks/TASK-174.md). 〔① 원문〕 ✅ **① 서버** — 0042 `protocols`(조직 소유·`is_system`·매체·템플릿·방향·접점 레벨·`version`·본문 JSONB[신호맵 2방향 + 단계 = 신호 이름 배열]) + `protocol_versions`(핀이 읽는 스냅샷) + `solutions.protocol_pins`(④가 채움) + 시드 6(이재/적재 RF·IR 11단계 · 도어·충전기 초안) + `GET/POST /protocols` · `GET/PUT/DELETE /{id}` · `POST /{id}/clone` · `GET /{id}/versions[/{v}]` + 규칙(시스템 409 · 핀 삭제 409 · 초안 아닌 솔루션이 head 핀 → PUT = 새 버전) + 조직 참조 13. 검증 solution 전 스위트 그린 · protocols 3 · clippy/fmt/tsc/eslint 0 · 커밋 044c08ab · CI 33930228137. **다음 = ② 목록 계약**(현행 `page`·`page_size`·`filter[name]` vs 시안 `size`·`q` — 실사 후 결정) → ③ 오버레이 `Equipment.direct_comm{protocol_id, timeout_overrides?}` 검증(존재·조직 일치) → ④ 승격 시 핀 채움 + 게이트 → ⑤ 화면(+ 조직 참조 다이얼로그 `protocols` 항목). 상세 = [tasks/TASK-174.md](../04_implementation/tasks/TASK-174.md) |
+| ~~**TASK-172**~~ | ~~운영현황 하루 이력 (서버측 보존·집계, 달력일)~~ | Forge + Lux | **S0~S3 + S4a·S4b Done → 완주 (#170)** | 2026-08-23 (#170) | ✅ **완주.** 〔S4b #170〕 보존 설정 UI = **되감기 바 톱니 → 다이얼로그**(시안 회신이 Master 개입 3건으로 전역 페이지에서 이동 — 보존값은 관제[fleet]마다 다르므로 대상이 화면에 서야 한다). `RetentionSettings.tsx`·RewindBar 톱니·`getRetention`/`putRetention`·RBAC `fleet:configRetention`(사다리 구현). vitest 235·e2e 24/24 실 스택 왕복. 〔S4a #170〕 fleet 소유·영속(`retention_config.json`=SSOT)·런타임 실효 `GET/PUT /config/retention`(Administrator+ 사다리 게이트)·읽기전용 경계. serve 249·rewind 통합 13·실 바이너리 왕복(operator 403·admin 영속). 〔S3 #170〕 프루닝을 이벤트 결속→**실 벽시계·유휴 안전**(채널 `std::sync::mpsc`·startup+시간 기반·`RETENTION_DAYS_DEFAULT` SSOT). **Master 결정 = mcap(24h 재생)↔ops(30d 집계) 두 축 유지 + 관계 문서화.** ⚠ 후속(선택) = S2b 교차 run 벽시계 정밀도. 〔S0~S2 #169〕 **S2 클라 배선 Done — 카운트=목록 서버 원천.** S2a=심각/경고/정보를 `/timeline/summary`(오늘·자정 리셋·503/되감기 폴백). S2b=패널 피드가 `timeline`+`/timeline/list` older dedup 병합(접속 자동 첫 페이지·「더 보기」 id 커서·소진 시 사라짐→카운트=목록 일치·라이브 전용). vitest 231·**e2e 23/23**(서버 7>라이브 1·더 보기 페이징·실 스택). **다음=S3** 30일 프루닝 정착(writer 가 이미 함)→S4 설정 페이지. ⚠ S2b 교차 run 벽시계 후속. 〔S0([ADR-056](../03_design_artifacts/adrs/ADR-056_Ops_History_Daily_Index.md))·S1 서버 집계 Done.〕 S1a=인덱스 SQLite 모듈(`timeline_index.rs`·`ops_events` wall_ms 인덱스·summary/list/prune)+writer 스레드(recorder 패턴)+serve 세 번째 sink(`update.events`→IndexRow)+bin 배선(녹화 결속·보존 30일 env). S1b=`GET /timeline/summary`·`/timeline/list`(달력일 `chrono::Local` 자정·bearer·503·spawn_blocking·페이지드 id 커서)+openapi/client 재생성+**실 소켓 통합 테스트 3**. 검증 fleet serve 241+통합·clippy/fmt 0. **다음 = S2 클라 배선**(카운트=집계 소비·목록=페이지·라이브 오늘창 증분)→S3 프루닝→S4 설정 페이지. 원칙=카운트=목록 한 원천(#168). 상세 = [tasks/TASK-172.md](../04_implementation/tasks/TASK-172.md) |
+| **TASK-067** | **실3프로세스 실기동 / 오케스트레이션 + conduit MQTT 로봇** | Forge | **슬라이스 A+B Done (#164)** | 2026-08-22 (#164) | ✅ **A = 3서버 mTLS 왕복**(order-sim→mTLS gRPC→Fleet→스텁 로봇→OrderCompleted, `run-local-stack.ps1`) · **B = conduit MQTT 로봇 실배선**(ADR-053, 브로커 Fleet 내장): `MqttConduitAdapter`→fleet-serve(임베디드 rumqttd)·신규 `conduit-robot` 실 프로세스 **작업 할당 왕복**·**Fleet 재시작→동일 결과**(로봇 끈질긴 재연결). ⚠ Master 어휘 "배차"❌→작업 할당. 잔여 = TASK-170 mid-task 영속 · Solution SyncSimulation · 경화 F1/F2. 검증 conduit 7·clippy/fmt 0. 상세 = [tasks/TASK-067.md](../04_implementation/tasks/TASK-067.md) · [ADR-053](../03_design_artifacts/adrs/ADR-053_Conduit_MQTT_Broker_Placement.md) |
+| ~~TASK-159~~ | ~~소프트웨어 3층 도메인 (`sw_instances` + 조직 소유)~~ | Forge | **Done (#141)** | 2026-08-06 (#141) | ✅ **ADR-046 실행 1단계 완료** — 마이그레이션 0029 + 뷰 · CRUD · 조직 스레딩 8→9(3곳 동시) · authz 3행. 전 스위트 그린 + **양성 대조 2건**. 커밋 3건. **다음 = 2단계 TASK-064**(`servers/agent` — 브로드캐스트 발견) |
+
+### 상태 셀 — #193 원문
+
+〔직전 #193〕 **Green — #193(2026-09-07~08, 마감): TASK-177 S1 + S2 완주 · 로컬 게이트 = tsc/eslint 0 · vitest 270 · e2e 전체 스위트 91 통과 · 1 skip · 실패 2 = sw-packages(로컬 전제 미충족 · 기존) · 스크린샷 실측(S1 5 · S2 3) · 서버 변경 없음(Rust 게이트 해당 없음) · 코드 커밋 5 전부 `[skip ci]` · 9/21 풀런 전 미검증 코드 커밋 = 25.**
+
+### 마지막 갱신일 — #193 원문
+
+〔직전〕 2026-09-08 (#193 — TASK-177 S1 + S2 완주 → **TASK-177 Done**. 상세 = [세션로그 #193](../members/lim8603/workspace/session_logs/session_2026-09-07_002.md).)
+
