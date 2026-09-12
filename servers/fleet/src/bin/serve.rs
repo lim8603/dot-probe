@@ -435,9 +435,17 @@ fn wire_stub_robots(
             .and_then(|m| m.navigation.route_nodes.get(i))
             .map(|n| (n.position.x, n.position.y, n.position.theta))
     };
+    // **기본 0** (ADR-070 결정 3). 예전 기본값 2 는 fleet 을 띄우기만 하면 가상 로봇
+    // 두 대가 서게 했고, 그래서 **라이브 배포의 안전이 운영자가 `0` 을 기억하는 데**
+    // 달려 있었다 — 켜는 쪽이 기본이고 끄는 쪽이 명시적이었다는 뜻이다.
+    //
+    // 이제 이 변수는 **개발 전용 손잡이**다. 가상 로봇을 세우는 정규 경로는 솔루션이
+    // 시뮬레이션 모드로 시작하는 것이고(SOL-SLN-003), 그 실물은 `servers/simulation`
+    // 이 선 뒤에 닿는다(MS-006). 그때까지 이 자리는 `probe-fleet-interface-stub` —
+    // **테스트 stub** 이다(TASK-130 이 정체성을 그렇게 정정했다).
     let stub_robots: u64 = std::env::var("FLEET_STUB_ROBOTS")
         .ok()
-        .map_or(Ok(2), |v| v.parse())
+        .map_or(Ok(0), |v| v.parse())
         .map_err(|e| format!("FLEET_STUB_ROBOTS: {e}"))?;
     for i in 0..stub_robots {
         #[allow(clippy::cast_possible_truncation)] // small robot count

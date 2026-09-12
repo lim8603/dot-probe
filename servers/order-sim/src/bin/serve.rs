@@ -172,6 +172,14 @@ impl Runtime {
         self.solution_id = Some(solution_id);
         self.snapshot_hash = Some(hash);
         self.config_source = ConfigSource::Sync;
+        // **솔루션 시작이 시뮬레이터를 켠다** (ADR-070 결정 3). 스냅샷이 왔다는 것은
+        // 그 솔루션이 `Running(Simulation)` 이라는 뜻이고(`sync_simulation` 의 SQL 필터가
+        // 라이브를 이미 걸러 낸다 — ADR-043), 시나리오를 거둬 가면 멎는다.
+        //
+        // 그래서 새 계약이 필요 없다: **결속이 곧 발행 게이트다.** 운영자가 실행 바로
+        // 세워 둔 상태는 다음 동기화가 덮는데, 그것이 맞다 — 정지는 「이 시나리오를
+        // 그만」이지 「이 솔루션을 그만」이 아니고, 후자는 솔루션 정지가 말한다.
+        self.running = count > 0;
         count
     }
 }
@@ -817,9 +825,18 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         rate,
         cancel_rate,
         elapsed_ms: 0,
-        // Starts running: this process exists to publish, and a simulator that
-        // comes up idle would look identical to one that failed to start.
-        running: true,
+        // **기동 ≠ 시작** (ADR-070 결정 3). 프로세스가 떠 있는 것과 시뮬레이션이
+        // 도는 것은 다른 사실이고, 켜는 쪽은 **솔루션 시작**이다 — 스냅샷이 도착하면
+        // `apply_sync` 가 올린다.
+        //
+        // 원래 여기 있던 주석은 *"idle 로 뜨면 기동 실패와 구분이 안 된다"* 였고 그 우려는
+        // 정당했다. 답은 발행을 켜 두는 것이 아니라 **`/state` 가 셋을 함께 말하는 것**이다 —
+        // `running` · `config_source` · 결속(`solution_id`). 「떠 있고 대기 중」과
+        // 「안 떠 있음」은 그 셋으로 갈린다.
+        //
+        // 예외 하나: `ORDER_SIM_SCHEDULE` 로 규칙을 **명시적으로 준** 실행은 개발 경로이고,
+        // 거기서는 기동이 곧 시작이다(그 파일을 준 사람이 이미 「돌려라」를 말했다).
+        running: matches!(config_source, ConfigSource::File),
         seed,
         solution_id: None,
         snapshot_hash: None,

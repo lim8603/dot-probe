@@ -196,6 +196,12 @@ function Get-FleetEnv {
         REWIND_DIR        = (Join-Path $runtime "rewind")
         DEMO_PATROL       = "N-C3,N-WH-N,N-SHIP,N-WH-S"
         FLEET_PERSIST_PATH = (Join-Path $runtime "fleet-recovery.sqlite")
+        # Two in-process stub robots for the demo loop. Named explicitly since
+        # ADR-070 flipped the fleet's default to 0 — a deployment that wants
+        # simulated robots now says so, instead of a live site having to
+        # remember to say it does not. This script is a development harness,
+        # which is exactly the caller this knob is left for.
+        FLEET_STUB_ROBOTS = "2"
     } + $tlsFleet
     if ($Conduit) {
         # Embed the MQTT broker (ADR-053) and expect the out-of-process robot below;
