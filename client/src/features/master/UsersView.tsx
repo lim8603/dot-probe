@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Controller, useForm } from 'react-hook-form';
+import { Controller, useForm, useWatch } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { z } from 'zod';
 import {
@@ -25,9 +25,10 @@ import MasterDetailLayout from '../../components/CrudTable/MasterDetailLayout';
 import MasterDetailShell from '../../components/CrudTable/MasterDetailShell';
 import CrudEditFormDialog from '../../components/CrudForm/CrudEditFormDialog';
 import FormDialogFrame from '../../components/CrudForm/FormDialogFrame';
+import EditToggleBar from '../../components/master/EditToggleBar';
 import { Lock as LockIcon, LockOpen as LockOpenIcon } from '../../components/icons';
 import { apiClient } from '../../api/client';
-import type { Paged } from '../../api/types';
+import { ApiError, type Paged } from '../../api/types';
 import { notificationEnqueued } from '../ui/uiSlice';
 import CrudConfirmDeleteDialog from '../../components/CrudForm/CrudConfirmDeleteDialog';
 import { useCrudResource } from '../../hooks/useCrudResource';
@@ -146,6 +147,79 @@ function UserPermissionGrid({ role }: { role: string }) {
           </Stack>
         );
       })}
+    </Box>
+  );
+}
+
+/**
+ * 역할 = 칩 한 줄(시안 `UserMasterDetail` #189 답 1). 보는 사람보다 높은 칩은 점선 +
+ * 글자 「잠김」 — 색만으로 말하지 않는다. 잠긴 칩이 하나라도 있으면 아래 한 줄이 누구로
+ * 로그인했는지 말한다. 추가 다이얼로그와 카드 인라인 편집(S9)이 같은 조각을 쓴다.
+ */
+function RoleChips({
+  value,
+  onChange,
+  withinReach,
+  selfRoleLabel,
+  dense = false,
+}: {
+  value: string;
+  onChange: (role: (typeof ROLES)[number]) => void;
+  withinReach: (role: string) => boolean;
+  selfRoleLabel: string;
+  /** 카드 속성 칸 안 — 라벨 없이 칩 줄만. */
+  dense?: boolean;
+}) {
+  const { t } = useTranslation('solution');
+  return (
+    <Box>
+      {!dense && (
+        <Typography variant="caption" sx={{ fontWeight: 600, color: 'text.secondary' }}>
+          {t('users.form.role')} *
+        </Typography>
+      )}
+      <Stack
+        direction="row"
+        role="radiogroup"
+        aria-label={t('users.form.role')}
+        sx={{ flexWrap: 'wrap', gap: 0.75, mt: dense ? 0 : 0.5 }}
+      >
+        {ROLES.map((role) => {
+          const locked = !withinReach(role);
+          const active = value === role;
+          return (
+            <Chip
+              key={role}
+              size={dense ? 'small' : 'medium'}
+              role="radio"
+              aria-checked={active}
+              aria-disabled={locked}
+              clickable={!locked}
+              disabled={locked}
+              color={active ? 'primary' : 'default'}
+              variant={active ? 'filled' : 'outlined'}
+              onClick={locked ? undefined : () => onChange(role)}
+              title={locked ? t('users.form.roleReachHelp') : undefined}
+              sx={locked ? { borderStyle: 'dashed' } : undefined}
+              label={
+                <>
+                  {t(`users.roles.${role}`)}
+                  {locked && (
+                    <Box component="span" sx={{ ml: 0.75, fontSize: 10.5, fontWeight: 700 }}>
+                      {t('users.form.roleLocked')}
+                    </Box>
+                  )}
+                </>
+              }
+            />
+          );
+        })}
+      </Stack>
+      {!dense && ROLES.some((role) => !withinReach(role)) && (
+        <Typography variant="caption" sx={{ display: 'block', mt: 0.75, fontWeight: 600, color: 'text.disabled' }}>
+          {t('users.form.roleLockNote', { role: selfRoleLabel })}
+        </Typography>
+      )}
     </Box>
   );
 }
@@ -412,12 +486,13 @@ function PasswordDialog({
  * 공통 프레임 2번째 소비자 — `useCrudResource` + `useCrudEditDialog` 계약 검증.
  * 사용자 특이사항:
  * - 쓰기 게이팅 = `users:manage`(IA-Q1) — 서버 `require_user_admin` 과 1:1.
- * - 생성(비밀번호 필수)과 편집(비밀번호 빈칸 = 유지, 입력 = 교체)의 DTO 분리.
+ * - 생성은 다이얼로그(비밀번호 필수). **편집은 카드 안**(TASK-180 S9 · 규칙 13) — 「편집」이
+ *   연락처 · 역할 · 조직을 풀고 저장 막대가 닫는다. 사용자명은 고치지 않고 비밀번호는 별도 액션.
+ *   같은 `form` 이 두 자리를 든다 — 추가 다이얼로그를 열면 카드 초안은 버린다.
  * - 논리삭제(BR-SOL-05): 기본 필터 `state=Active`, 상태 셀렉터로 삭제분 조회.
- *   삭제된 행은 서버가 수정 불가(404)라 편집/삭제 아이콘을 모두 비활성한다.
+ *   삭제된 행은 서버가 수정 불가(404)라 카드 「편집」 · 행 삭제를 숨긴다.
  * - 자기 계정은 삭제 불가(행 아이콘 비활성) — 서버엔 아직 가드가 없어 클라가 막는다.
  * - 예약 사용자명(admin·역할명)은 서버 422 이전에 폼에서 사전 검증한다.
- *   자기 이름 유지 예외는 서버와 동일하게 **정확 일치**만 허용한다.
  */
 export default function UsersView() {
   const { t, i18n } = useTranslation('solution');
@@ -541,12 +616,61 @@ export default function UsersView() {
     },
     [form, emptyForm],
   );
+  // 다이얼로그는 생성 · 삭제 확인만 — 편집은 카드 안이다(S9).
   const edit = useCrudEditDialog<User, CreateUser | UpdateUser>(crud, resetForm);
   const grid = useCrudGridModels(crud);
-  const isEdit = edit.dialog === 'edit';
   const orgs = useOrganizations();
   const orgFilter = useOrganizationFilter(crud);
   const orgLabel = useOrganizationLabel(orgs.byId);
+
+  // ── 카드 인라인 편집 — 초안은 같은 `form`, 「저장」이 PUT(비밀번호 없이) ──
+  const [editingFor, setEditingFor] = useState<string | null>(null);
+  const [inlineSaving, setInlineSaving] = useState(false);
+  const editing = !!selected && editingFor === selected.id;
+  const canEditSelected = !!selected && canManage && selected.state !== 'Deleted' && withinReach(selected.role);
+  const startEdit = () => {
+    if (!selected || !canEditSelected) return;
+    resetForm(selected);
+    setEditingFor(selected.id);
+  };
+  const cancelEdit = () => setEditingFor(null);
+  const openCreate = () => {
+    setEditingFor(null);
+    edit.openCreate();
+  };
+  const draftRole = useWatch({ control: form.control, name: 'role' });
+  const saveInline = form.handleSubmit(async (values) => {
+    if (!selected) return;
+    setInlineSaving(true);
+    try {
+      // 낙관적 잠금: 카드가 보여 준 행과 서버 행이 같을 때만 그 ETag 로 쓴다 — 그 사이
+      // 남이 고쳤으면 초안을 버리고 최신을 다시 읽는다(규약 카드와 같은 뜻).
+      const { data, etag } = await crud.getForEdit(selected.id);
+      if (data.updated_at !== selected.updated_at) {
+        dispatch(notificationEnqueued(tc('crud.conflictTitle'), 'warning'));
+        setEditingFor(null);
+        crud.refresh();
+        return;
+      }
+      const body: UpdateUser = {
+        username: selected.username,
+        contact: values.contact.trim() || null,
+        role: values.role,
+        organization_id: values.organization_id,
+      };
+      await crud.update(selected.id, body, etag);
+      setEditingFor(null);
+    } catch (error) {
+      if (error instanceof ApiError && error.status === 412) {
+        dispatch(notificationEnqueued(tc('crud.conflictTitle'), 'warning'));
+        setEditingFor(null);
+        crud.refresh();
+      }
+      // 그 외 실패 토스트는 useCrudResource 가 처리 — 초안은 유지한다.
+    } finally {
+      setInlineSaving(false);
+    }
+  });
 
   // 필터 단일 소스 = crud.query.filters. 셀렉트 값은 여기서 읽고, 변경은
   // 병합 패치(crud.patchFilter)로 반영한다 — 디바운스 콜백의 stale 클로저가
@@ -590,22 +714,13 @@ export default function UsersView() {
   );
 
   const onSubmit = form.handleSubmit(async (values) => {
-    const body: CreateUser | UpdateUser = isEdit
-      ? // 편집: 비밀번호 빈칸 = 유지(필드 생략), 입력 = 교체 (UpdateUser).
-        {
-          username: values.username.trim(),
-          contact: values.contact.trim() || null,
-          role: values.role,
-          organization_id: values.organization_id,
-          ...(values.password ? { password: values.password } : {}),
-        }
-      : {
-          username: values.username.trim(),
-          contact: values.contact.trim() || null,
-          password: values.password,
-          role: values.role,
-          organization_id: values.organization_id,
-        };
+    const body: CreateUser = {
+      username: values.username.trim(),
+      contact: values.contact.trim() || null,
+      password: values.password,
+      role: values.role,
+      organization_id: values.organization_id,
+    };
     await edit.submit(body);
   });
 
@@ -690,10 +805,9 @@ export default function UsersView() {
                 />
               </>
             }
-            onAdd={canManage ? edit.openCreate : undefined}
-            onEdit={canManage ? (id) => void edit.openEdit(id) : undefined}
+            onAdd={canManage ? openCreate : undefined}
+            // 편집은 카드 안(헤더 「편집」) — 목록 행에는 삭제만.
             onDelete={canManage ? (id) => void edit.openDelete(id) : undefined}
-            editableRow={(row) => row.state !== 'Deleted' && withinReach(row.role)}
             deletableRow={(row) => row.id !== selfId && row.state !== 'Deleted'}
           />
         }
@@ -716,8 +830,9 @@ export default function UsersView() {
                 )
               }
               subtitle={t(`users.roles.${selected.role}`, { defaultValue: selected.role })}
+              editing={editing}
               actions={
-                canManage && selected.state !== 'Deleted' && withinReach(selected.role) ? (
+                canEditSelected ? (
                   <>
                     <Button size="small" variant="outlined" onClick={() => setPasswordTarget(selected)}>
                       {t('users.actions.changePassword')}
@@ -744,23 +859,70 @@ export default function UsersView() {
                   </Typography>
                 ) : undefined
               }
-              onEdit={
-                canManage && selected.state !== 'Deleted' && withinReach(selected.role)
-                  ? () => void edit.openEdit(selected.id)
-                  : undefined
+              onEdit={canEditSelected ? startEdit : undefined}
+              footer={
+                editing ? (
+                  <EditToggleBar
+                    note={t('users.detail.roleNote')}
+                    onCancel={cancelEdit}
+                    onSave={() => void saveInline()}
+                    saving={inlineSaving}
+                  />
+                ) : undefined
               }
               attributes={[
                 {
                   label: t('users.detail.contact'),
                   value: selected.contact,
+                  editor: editing ? (
+                    <Controller
+                      name="contact"
+                      control={form.control}
+                      render={({ field }) => (
+                        <TextField
+                          {...field}
+                          size="small"
+                          fullWidth
+                          label={t('users.form.contact')}
+                          placeholder={t('users.form.contactHelp')}
+                          slotProps={{ input: { autoComplete: 'off' } }}
+                        />
+                      )}
+                    />
+                  ) : undefined,
                 },
                 {
                   label: t('users.columns.role'),
                   value: t(`users.roles.${selected.role}`, { defaultValue: selected.role }),
+                  editor: editing ? (
+                    <Controller
+                      name="role"
+                      control={form.control}
+                      render={({ field }) => (
+                        <RoleChips dense value={field.value} onChange={field.onChange} withinReach={withinReach} selfRoleLabel={selfRoleLabel} />
+                      )}
+                    />
+                  ) : undefined,
                 },
                 {
                   label: t('organizations.field.label'),
                   value: orgLabel(selected.organization_id),
+                  editor: editing ? (
+                    <Controller
+                      name="organization_id"
+                      control={form.control}
+                      render={({ field, fieldState }) => (
+                        <OrganizationSelect
+                          organizations={orgs.organizations}
+                          value={field.value}
+                          onChange={(value) => field.onChange(value ?? '')}
+                          required
+                          error={!!fieldState.error}
+                          helperText={fieldState.error?.message}
+                        />
+                      )}
+                    />
+                  ) : undefined,
                 },
                 {
                   label: t('users.columns.state'),
@@ -798,7 +960,8 @@ export default function UsersView() {
               <Typography variant="subtitle2" sx={{ mb: 1.25 }}>
                 {t('users.rbac.title')}
               </Typography>
-              <UserPermissionGrid key={selected.id} role={selected.role} />
+              {/* 편집 중에는 초안 역할의 표 — 「역할을 바꾸면 권한 표가 함께 바뀝니다」(시안). */}
+              <UserPermissionGrid key={selected.id} role={editing ? draftRole : selected.role} />
               <Typography
                 variant="caption"
                 color="text.disabled"
@@ -849,55 +1012,7 @@ export default function UsersView() {
           name="role"
           control={form.control}
           render={({ field }) => (
-            // 역할 = 칩 한 줄(시안 `UserMasterDetail` #189 답 1). 보는 사람보다 높은 칩은
-            // 점선 + 글자 「잠김」 — 색만으로 말하지 않는다. 잠긴 칩이 하나라도 있으면
-            // 아래 한 줄이 누구로 로그인했는지 말한다.
-            <Box>
-              <Typography variant="caption" sx={{ fontWeight: 600, color: 'text.secondary' }}>
-                {t('users.form.role')} *
-              </Typography>
-              <Stack
-                direction="row"
-                role="radiogroup"
-                aria-label={t('users.form.role')}
-                sx={{ flexWrap: 'wrap', gap: 0.75, mt: 0.5 }}
-              >
-                {ROLES.map((role) => {
-                  const locked = !withinReach(role);
-                  const active = field.value === role;
-                  return (
-                    <Chip
-                      key={role}
-                      role="radio"
-                      aria-checked={active}
-                      aria-disabled={locked}
-                      clickable={!locked}
-                      disabled={locked}
-                      color={active ? 'primary' : 'default'}
-                      variant={active ? 'filled' : 'outlined'}
-                      onClick={locked ? undefined : () => field.onChange(role)}
-                      title={locked ? t('users.form.roleReachHelp') : undefined}
-                      sx={locked ? { borderStyle: 'dashed' } : undefined}
-                      label={
-                        <>
-                          {t(`users.roles.${role}`)}
-                          {locked && (
-                            <Box component="span" sx={{ ml: 0.75, fontSize: 10.5, fontWeight: 700 }}>
-                              {t('users.form.roleLocked')}
-                            </Box>
-                          )}
-                        </>
-                      }
-                    />
-                  );
-                })}
-              </Stack>
-              {ROLES.some((role) => !withinReach(role)) && (
-                <Typography variant="caption" sx={{ display: 'block', mt: 0.75, fontWeight: 600, color: 'text.disabled' }}>
-                  {t('users.form.roleLockNote', { role: selfRoleLabel })}
-                </Typography>
-              )}
-            </Box>
+            <RoleChips value={field.value} onChange={field.onChange} withinReach={withinReach} selfRoleLabel={selfRoleLabel} />
           )}
         />
         <Controller
@@ -922,14 +1037,9 @@ export default function UsersView() {
               {...field}
               type="password"
               label={t('users.form.password')}
-              required={!isEdit}
+              required
               error={!!fieldState.error}
-              helperText={
-                fieldState.error?.message ??
-                (isEdit
-                  ? t('users.form.passwordEditHelp')
-                  : t('users.form.passwordHelp', { min: MIN_PASSWORD_LEN }))
-              }
+              helperText={fieldState.error?.message ?? t('users.form.passwordHelp', { min: MIN_PASSWORD_LEN })}
               slotProps={{ input: { autoComplete: 'new-password' } }}
             />
           )}

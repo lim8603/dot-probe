@@ -7,6 +7,7 @@ import {
   Box,
   Chip,
   FormControlLabel,
+  Stack,
   Switch,
   TextField,
   Typography,
@@ -19,6 +20,7 @@ import MasterDetailLayout from '../../components/CrudTable/MasterDetailLayout';
 import MasterDetailShell from '../../components/CrudTable/MasterDetailShell';
 import CrudEditFormDialog from '../../components/CrudForm/CrudEditFormDialog';
 import CrudConfirmDeleteDialog from '../../components/CrudForm/CrudConfirmDeleteDialog';
+import EditToggleBar from '../../components/master/EditToggleBar';
 import PayloadInstancePanel from './PayloadInstancePanel';
 import SuggestField from '../../components/master/SuggestField';
 import { SPEC_NUMBER_RE } from '../../components/CrudForm/schemaSpec';
@@ -28,7 +30,9 @@ import { useCrudGridModels } from '../../hooks/useCrudGridModels';
 import { useDebouncedCallback } from '../../hooks/useDebouncedCallback';
 import { useMasterDetailSelection } from '../../hooks/useMasterDetailSelection';
 import { usePermission } from '../auth/usePermission';
-import { type components } from '../../api/types';
+import { useAppDispatch } from '../../app/hooks';
+import { notificationEnqueued } from '../ui/uiSlice';
+import { ApiError, type components } from '../../api/types';
 
 type Payload = components['schemas']['Payload'];
 type UpsertPayload = components['schemas']['UpsertPayload'];
@@ -93,9 +97,15 @@ function formatSpec(p: Payload): string {
  *
  * 사용 이력(usage_count·마지막 위치·마지막 로봇)은 런타임 값이므로 기준정보에
  * 인라인하지 않고 개체의 "운영" 딥링크로만 연결한다(§11.3).
+ *
+ * **편집은 카드 안**(TASK-180 S9 · 규칙 13): 「편집」이 이름 · 추적 · 치수 · 중량 · 핸들링 ·
+ * 라벨 규칙 · 재질 · 부피 · 메모를 풀고 저장 막대가 닫는다. 추가 다이얼로그와 같은 `form`
+ * 이 초안을 든다 — 다이얼로그를 열면 카드 초안은 버린다.
  */
 export default function PayloadsView() {
   const { t, i18n } = useTranslation('solution');
+  const { t: tc } = useTranslation('common');
+  const dispatch = useAppDispatch();
   const canWrite = usePermission('solution:write');
   const crud = useCrudResource<Payload, UpsertPayload>('payloads');
   const grid = useCrudGridModels(crud);
@@ -166,10 +176,64 @@ export default function PayloadsView() {
     },
     [form],
   );
+  // 다이얼로그는 생성 · 삭제 확인만 — 편집은 카드 안이다(S9).
   const edit = useCrudEditDialog<Payload, UpsertPayload>(crud, resetForm);
 
+  // ── 카드 인라인 편집 — 초안은 같은 `form`, 「저장」이 PUT ──
+  const [editingFor, setEditingFor] = useState<string | null>(null);
+  const [inlineSaving, setInlineSaving] = useState(false);
+  const editing = !!selectedPayload && editingFor === selectedPayload.id;
+  const startEdit = () => {
+    if (!selectedPayload || !canWrite) return;
+    resetForm(selectedPayload);
+    setEditingFor(selectedPayload.id);
+  };
+  const cancelEdit = () => setEditingFor(null);
+  const openCreate = () => {
+    setEditingFor(null);
+    edit.openCreate();
+  };
+
   const trackingNow = useWatch({ control: form.control, name: 'instance_tracking' });
-  const trackingTurnedOff = edit.dialog === 'edit' && originalTracking && !trackingNow;
+  const trackingTurnedOff = editing && originalTracking && !trackingNow;
+
+  const bodyOf = (values: PayloadFormValues): UpsertPayload => ({
+    name: values.name,
+    length_mm: optionalNumber(values.length_mm),
+    width_mm: optionalNumber(values.width_mm),
+    height_mm: optionalNumber(values.height_mm),
+    weight_kg: optionalNumber(values.weight_kg),
+    volume_m3: optionalNumber(values.volume_m3),
+    material: values.material.trim() || null,
+    handling: values.handling.trim() || null,
+    label_rule: values.label_rule.trim() || null,
+    handling_notes: values.handling_notes.trim() || null,
+    instance_tracking: values.instance_tracking,
+  });
+  const saveInline = form.handleSubmit(async (values) => {
+    if (!selectedPayload) return;
+    setInlineSaving(true);
+    try {
+      // 낙관적 잠금: 카드가 보여 준 행과 서버 행이 같을 때만 그 ETag 로 쓴다(규약 카드와 같은 뜻).
+      const { data, etag } = await crud.getForEdit(selectedPayload.id);
+      if (data.updated_at !== selectedPayload.updated_at) {
+        dispatch(notificationEnqueued(tc('crud.conflictTitle'), 'warning'));
+        setEditingFor(null);
+        crud.refresh();
+        return;
+      }
+      await crud.update(selectedPayload.id, bodyOf(values), etag);
+      setEditingFor(null);
+    } catch (error) {
+      if (error instanceof ApiError && error.status === 412) {
+        dispatch(notificationEnqueued(tc('crud.conflictTitle'), 'warning'));
+        setEditingFor(null);
+        crud.refresh();
+      }
+    } finally {
+      setInlineSaving(false);
+    }
+  });
 
   const { patchFilter } = crud;
   const onNameFilterChange = useDebouncedCallback((value: string) => {
@@ -211,21 +275,36 @@ export default function PayloadsView() {
   );
 
   const onSubmit = form.handleSubmit(async (values) => {
-    const body: UpsertPayload = {
-      name: values.name,
-      length_mm: optionalNumber(values.length_mm),
-      width_mm: optionalNumber(values.width_mm),
-      height_mm: optionalNumber(values.height_mm),
-      weight_kg: optionalNumber(values.weight_kg),
-      volume_m3: optionalNumber(values.volume_m3),
-      material: values.material.trim() || null,
-      handling: values.handling.trim() || null,
-      label_rule: values.label_rule.trim() || null,
-      handling_notes: values.handling_notes.trim() || null,
-      instance_tracking: values.instance_tracking,
-    };
-    await edit.submit(body);
+    await edit.submit(bodyOf(values));
   });
+
+  /** 편집 중 속성 칸에 세울 입력 — 라벨 · 자리는 읽기와 같다. */
+  const numberEditor = (name: 'weight_kg' | 'volume_m3', label: string, unit: string) => (
+    <Controller
+      name={name}
+      control={form.control}
+      render={({ field, fieldState }) => (
+        <TextField
+          {...field}
+          size="small"
+          fullWidth
+          label={label}
+          error={!!fieldState.error}
+          helperText={fieldState.error?.message}
+          slotProps={{ input: { inputMode: 'decimal', endAdornment: <Typography variant="caption" color="text.disabled">{unit}</Typography> } }}
+        />
+      )}
+    />
+  );
+  const suggestEditor = (name: 'material' | 'handling' | 'label_rule', label: string) => (
+    <Controller
+      name={name}
+      control={form.control}
+      render={({ field }) => (
+        <SuggestField resource="payloads" field={name} value={field.value} onChange={field.onChange} label={label} />
+      )}
+    />
+  );
 
   return (
     <Box sx={{ p: 2, height: '100%', boxSizing: 'border-box' }}>
@@ -254,8 +333,8 @@ export default function PayloadsView() {
                 onChange={(e) => onNameFilterChange(e.target.value.trim())}
               />
             }
-            onAdd={canWrite ? edit.openCreate : undefined}
-            onEdit={canWrite ? (id) => void edit.openEdit(id) : undefined}
+            onAdd={canWrite ? openCreate : undefined}
+            // 편집은 카드 안(헤더 「편집」) — 목록 행에는 삭제만.
             onDelete={canWrite ? (id) => void edit.openDelete(id) : undefined}
           />
         }
@@ -265,27 +344,105 @@ export default function PayloadsView() {
           title={selectedPayload.name}
           // 시안 `selTrackLabel` — 추적 여부는 제목 옆 칩 하나(격자에서 걷었다).
           titleAdornment={
-            <Chip
-              size="small"
-              color={selectedPayload.instance_tracking ? 'primary' : 'default'}
-              variant={selectedPayload.instance_tracking ? 'filled' : 'outlined'}
-              label={t(selectedPayload.instance_tracking ? 'payloads.tracking.on' : 'payloads.tracking.off')}
-            />
+            !editing ? (
+              <Chip
+                size="small"
+                color={selectedPayload.instance_tracking ? 'primary' : 'default'}
+                variant={selectedPayload.instance_tracking ? 'filled' : 'outlined'}
+                label={t(selectedPayload.instance_tracking ? 'payloads.tracking.on' : 'payloads.tracking.off')}
+              />
+            ) : undefined
           }
-          onEdit={canWrite ? () => void edit.openEdit(selectedPayload.id) : undefined}
+          headerEditor={
+            editing ? (
+              // 이름 + 추적 스위치 — 칩이 서던 자리라 헤더에서 함께 고친다.
+              <Stack direction="row" spacing={1.5} alignItems="center">
+                <Controller
+                  name="name"
+                  control={form.control}
+                  render={({ field, fieldState }) => (
+                    <TextField
+                      {...field}
+                      size="small"
+                      fullWidth
+                      required
+                      label={t('payloads.form.name')}
+                      error={!!fieldState.error}
+                      helperText={fieldState.error?.message}
+                    />
+                  )}
+                />
+                <Controller
+                  name="instance_tracking"
+                  control={form.control}
+                  render={({ field }) => (
+                    <FormControlLabel
+                      sx={{ flex: 'none', mr: 0 }}
+                      control={<Switch size="small" checked={field.value} onChange={(e) => field.onChange(e.target.checked)} />}
+                      label={<Typography variant="body2">{t('payloads.form.instanceTracking')}</Typography>}
+                    />
+                  )}
+                />
+              </Stack>
+            ) : undefined
+          }
+          editing={editing}
+          onEdit={canWrite ? startEdit : undefined}
+          footer={
+            editing ? (
+              <EditToggleBar onCancel={cancelEdit} onSave={() => void saveInline()} saving={inlineSaving} />
+            ) : undefined
+          }
           attributes={[
             // 시안 순서 = 치수 · 중량 · 핸들링 · 라벨 규칙. 재질·부피·등록일은 뒤에.
-            { label: t('payloads.detail.dimensions'), value: formatDims(selectedPayload) },
+            {
+              label: t('payloads.detail.dimensions'),
+              value: formatDims(selectedPayload),
+              editor: editing ? (
+                <Stack direction="row" spacing={0.75}>
+                  {DIM_KEYS.map((key) => (
+                    <Controller
+                      key={key}
+                      name={key}
+                      control={form.control}
+                      render={({ field, fieldState }) => (
+                        <TextField
+                          {...field}
+                          size="small"
+                          label={t(`payloads.form.${key}`)}
+                          error={!!fieldState.error}
+                          slotProps={{ input: { inputMode: 'numeric' } }}
+                        />
+                      )}
+                    />
+                  ))}
+                </Stack>
+              ) : undefined,
+            },
             {
               label: t('payloads.detail.weight'),
               value: selectedPayload.weight_kg != null ? `${selectedPayload.weight_kg} kg` : null,
+              editor: editing ? numberEditor('weight_kg', t('payloads.form.weight'), 'kg') : undefined,
             },
-            { label: t('payloads.detail.handling'), value: selectedPayload.handling },
-            { label: t('payloads.detail.labelRule'), value: selectedPayload.label_rule },
-            { label: t('payloads.detail.material'), value: selectedPayload.material },
+            {
+              label: t('payloads.detail.handling'),
+              value: selectedPayload.handling,
+              editor: editing ? suggestEditor('handling', t('payloads.form.handling')) : undefined,
+            },
+            {
+              label: t('payloads.detail.labelRule'),
+              value: selectedPayload.label_rule,
+              editor: editing ? suggestEditor('label_rule', t('payloads.form.labelRule')) : undefined,
+            },
+            {
+              label: t('payloads.detail.material'),
+              value: selectedPayload.material,
+              editor: editing ? suggestEditor('material', t('payloads.form.material')) : undefined,
+            },
             {
               label: t('payloads.detail.volume'),
               value: selectedPayload.volume_m3 != null ? `${selectedPayload.volume_m3} m³` : null,
+              editor: editing ? numberEditor('volume_m3', t('payloads.form.volume'), 'm³') : undefined,
             },
             {
               label: t('payloads.columns.createdAt'),
@@ -293,7 +450,23 @@ export default function PayloadsView() {
             },
           ]}
           extra={
-            selectedPayload.handling_notes ? (
+            editing ? (
+              <Stack spacing={1}>
+                <Controller
+                  name="handling_notes"
+                  control={form.control}
+                  render={({ field }) => (
+                    <TextField {...field} size="small" label={t('payloads.form.handlingNotes')} multiline minRows={2} />
+                  )}
+                />
+                {/* 추적을 끄면 등록된 개체가 화면에서 사라진다(서버에는 남는다) — 저장 전에 알린다(058D). */}
+                {trackingTurnedOff && (
+                  <Alert severity="warning" icon={false} sx={{ py: 0.5 }}>
+                    <Typography variant="caption">{t('payloads.form.trackingOffWarning')}</Typography>
+                  </Alert>
+                )}
+              </Stack>
+            ) : selectedPayload.handling_notes ? (
               <Typography variant="body2" color="text.secondary">
                 {selectedPayload.handling_notes}
               </Typography>
@@ -444,13 +617,6 @@ export default function PayloadsView() {
             />
           )}
         />
-        {/* 추적을 끄면 등록된 개체가 화면에서 사라진다(서버에는 남는다) — 무언의
-            고아화가 되지 않도록 저장 전에 알린다(058D 리뷰). */}
-        {trackingTurnedOff && (
-          <Alert severity="warning" icon={false} sx={{ py: 0.5 }}>
-            <Typography variant="caption">{t('payloads.form.trackingOffWarning')}</Typography>
-          </Alert>
-        )}
       </CrudEditFormDialog>
 
       <CrudConfirmDeleteDialog edit={edit} />

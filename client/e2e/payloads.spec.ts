@@ -50,6 +50,18 @@ test('운반물 타입→개체 마스터-디테일 + 추적 게이팅 + 운영 
   await expect(page.getByText('400 × 300 × 150 mm')).toBeVisible();
   await expect(page.getByText('표준 슬롯 · 단일 적재')).toBeVisible();
 
+  // ── 타입 편집 = 카드 인라인(TASK-180 S9 · 규칙 13) — 「편집」이 격자를 풀고 저장 막대가 닫는다.
+  await expect(rowByName(page, tracked).getByRole('button', { name: '편집' })).toHaveCount(0);
+  await page.getByTestId('detail-edit').click();
+  await expect(page.getByTestId('detail-editing')).toBeVisible();
+  await page.getByLabel('중량 (kg)').fill('13');
+  await page.getByRole('combobox', { name: '라벨 규칙' }).fill('QR');
+  await page.getByTestId('edit-toggle-save').click();
+  await expect(page.getByText('저장되었습니다.')).toBeVisible();
+  await expect(page.getByTestId('detail-editing')).toBeHidden();
+  await expect(page.getByText('13 kg')).toBeVisible();
+  await expect(page.getByText('QR', { exact: true })).toBeVisible();
+
   // ── 개체 생성 = 일괄 다이얼로그(접두어 · 시작 번호 · 수량 — TASK-176 ③, #189) ──
   // 상세 영역의 "추가" = 마지막. `0001` 로 적은 자릿수가 시리얼에 유지된다.
   await page.getByRole('button', { name: '추가' }).last().click();
@@ -87,7 +99,7 @@ test('운반물 타입→개체 마스터-디테일 + 추적 게이팅 + 운영 
   };
   expect(types.items.length).toBe(1);
   expect(types.items[0].instance_tracking).toBe(true);
-  expect(types.items[0]).toMatchObject({ length_mm: 400, handling: '표준 슬롯 · 단일 적재' });
+  expect(types.items[0]).toMatchObject({ length_mm: 400, handling: '표준 슬롯 · 단일 적재', weight_kg: 13, label_rule: 'QR' });
   const payloadId = types.items[0].id;
   const instRes = await request.get(
     `/api/v1/payload-instances?filter[payload_id]=${payloadId}`,

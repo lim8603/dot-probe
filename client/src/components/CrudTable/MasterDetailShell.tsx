@@ -42,6 +42,11 @@ export interface MasterDetailShellProps {
   /** 헤더 우측 편집 액션 — 미지정 시 버튼을 숨긴다(RBAC 는 호출자가 판정). */
   onEdit?: () => void;
   /**
+   * 상태 때문에 못 고칠 때의 사유(규칙 18 — 권한 없음은 숨기고, 상태는 보이되 비활성 +
+   * 사유 툴팁). 있으면 `onEdit` 없이도 잠긴 「편집」 버튼이 선다(범용 설비 타입 등).
+   */
+  editLocked?: string;
+  /**
    * 편집 버튼 **왼쪽**의 행 액션(시안 `detActions` — 비밀번호 변경 · 잠금 등).
    * 편집은 늘 맨 오른쪽이다 — 열 개 화면에서 같은 자리에 같은 버튼이 와야
    * 손이 외운다.
@@ -85,6 +90,7 @@ export default function MasterDetailShell({
   subtitle,
   headerEditor,
   onEdit,
+  editLocked,
   actions,
   attributes,
   extra,
@@ -133,14 +139,21 @@ export default function MasterDetailShell({
             </Typography>
           )}
         </Box>
-        {(actions || onEdit) && !editing && (
+        {(actions || onEdit || editLocked) && !editing && (
           <Stack direction="row" spacing={1} alignItems="center" sx={{ flex: 'none' }}>
             {actions}
-            {onEdit && (
+            {onEdit ? (
               <Button size="small" variant="outlined" startIcon={<EditIcon />} onClick={onEdit} data-testid="detail-edit">
                 {t('action.edit')}
               </Button>
-            )}
+            ) : editLocked ? (
+              // 비활성 버튼은 title 을 안 내므로 감싸는 span 이 사유를 든다.
+              <Box component="span" title={editLocked} data-testid="detail-edit-locked">
+                <Button size="small" variant="outlined" startIcon={<EditIcon />} disabled>
+                  {t('action.edit')}
+                </Button>
+              </Box>
+            ) : null}
           </Stack>
         )}
       </Stack>

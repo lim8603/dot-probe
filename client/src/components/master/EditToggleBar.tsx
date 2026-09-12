@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react';
 import { Box, Button, Stack, Typography } from '@mui/material';
 import { useTranslation } from 'react-i18next';
 
@@ -8,8 +9,13 @@ export interface EditToggleBarProps {
    * (작업양식은 저장마다 새 버전이라 늘 `{ count: 0, next }` 꼴로 넘긴다).
    */
   pinNote?: { count: number; next: number } | null;
-  /** 머리 버전 — 제자리 안내 문구에 쓴다. */
-  head: number;
+  /**
+   * 버전 없는 도메인의 안내 한 줄(시안 `saveHintText` — 사용자 「역할을 바꾸면 권한 표가
+   * 함께 바뀝니다」 · 설비 타입 「개체 n대의 표시가 함께 바뀝니다」). `pinNote` 가 없을 때 그 자리.
+   */
+  note?: ReactNode;
+  /** 머리 버전 — 제자리 안내 문구에 쓴다. 버전 없는 도메인은 생략. */
+  head?: number;
   onCancel: () => void;
   onSave: () => void;
   saving?: boolean;
@@ -27,6 +33,7 @@ export interface EditToggleBarProps {
  */
 export default function EditToggleBar({
   pinNote,
+  note: plainNote,
   head,
   onCancel,
   onSave,
@@ -36,7 +43,7 @@ export default function EditToggleBar({
   const { t } = useTranslation('common');
   const note =
     pinNote === undefined
-      ? null
+      ? plainNote ?? null
       : pinNote === null
         ? t('editBar.inPlace', { version: head })
         : pinNote.count > 0

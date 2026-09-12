@@ -66,11 +66,15 @@ test('사용자 CRUD + 412 충돌 + 논리삭제 흐름', async ({ page, request
   await searchUsername(page, username);
   await expect(rowByName(page, username)).toBeVisible();
 
-  // ── 편집 + 412 충돌 ───────────────────────────────────────────────────
-  await rowByName(page, username).getByRole('button', { name: '편집' }).click();
-  await expect(dialog.getByText('사용자 편집')).toBeVisible();
+  // ── 편집(카드 인라인 · TASK-180 S9) + 412 충돌 ───────────────────────
+  // 편집 다이얼로그는 없다(규칙 13) — 행을 골라 카드 「편집」이 연락처 · 역할 · 조직을 푼다.
+  await rowByName(page, username).getByRole('gridcell', { name: username, exact: true }).click();
+  await expect(page.getByRole('heading', { name: username })).toBeVisible();
+  await page.getByTestId('detail-edit').click();
+  await expect(page.getByTestId('detail-editing')).toBeVisible();
+  await expect(page.getByText('역할을 바꾸면 권한 표가 함께 바뀝니다')).toBeVisible();
 
-  // 다이얼로그가 열린 사이 다른 세션(API)이 같은 사용자를 먼저 수정한다.
+  // 카드가 열린 사이 다른 세션(API)이 같은 사용자를 먼저 수정한다.
   const token = await apiToken(request);
   const auth = { Authorization: `Bearer ${token}` };
   const listRes = await request.get(
@@ -84,8 +88,8 @@ test('사용자 CRUD + 412 충돌 + 논리삭제 흐름', async ({ page, request
   const etag = getRes.headers()['etag'];
   expect(etag, 'user GET returns an ETag').toBeTruthy();
   // PUT 은 전체 교체다(`coding_convention` §PUT 의미론) — 조직을 빼고 보내면
-  // 라벨이 지워진다. 여기서 지워지면 다이얼로그가 재조회한 뒤 필수 검증에
-  // 걸려, **충돌 흐름이 아니라 빈 조직** 때문에 저장이 막힌다.
+  // 라벨이 지워진다. 여기서 지워지면 카드가 재조회한 뒤 필수 검증에 걸려,
+  // **충돌 흐름이 아니라 빈 조직** 때문에 저장이 막힌다.
   const current = (await getRes.json()) as { organization_id: string | null };
   const putRes = await request.put(`/api/v1/users/${userId}`, {
     headers: { ...auth, 'If-Match': etag },
@@ -93,23 +97,22 @@ test('사용자 CRUD + 412 충돌 + 논리삭제 흐름', async ({ page, request
   });
   expect(putRes.status(), 'concurrent PUT succeeds').toBe(200);
 
-  // 이제 스테일 ETag 로 저장 → 충돌 배너.
-  await dialog.getByRole('radio', { name: '매니저' }).click();
-  await dialog.getByRole('button', { name: '저장' }).click();
-  await expect(dialog.getByText('다른 사용자가 이 항목을 먼저 수정했습니다')).toBeVisible();
+  // 이제 스테일 상태로 저장 → 충돌 토스트 · 초안은 버려지고 카드가 최신을 다시 읽는다.
+  await page.getByRole('radio', { name: '매니저' }).click();
+  await page.getByTestId('edit-toggle-save').click();
+  await expect(page.getByText('다른 사용자가 이 항목을 먼저 수정했습니다')).toBeVisible();
+  await expect(page.getByTestId('detail-editing')).toBeHidden();
+  await expect(rowByName(page, username).getByText('매니저')).toBeVisible();
 
-  // 최신 내용 재조회 → 배너 소멸 → 재저장 성공.
-  await dialog.getByRole('button', { name: '최신 내용 다시 불러오기' }).click();
-  await expect(
-    dialog.getByText('다른 사용자가 이 항목을 먼저 수정했습니다'),
-  ).toBeHidden();
-  // 역할 부여는 자기 등급 이하만(Master #189) — 관리자 세션이라 「개발자」 칩은 점선 + 「잠김」(#192).
-  await expect(dialog.getByRole('radio', { name: /개발자/ })).toHaveAttribute('aria-disabled', 'true');
-  await expect(dialog.getByRole('radio', { name: /개발자/ })).toContainText('잠김');
-  await expect(dialog.getByText('자기 등급 이하만 부여할 수 있습니다 — 관리자(으)로 로그인')).toBeVisible();
-  await dialog.getByRole('radio', { name: '오퍼레이터' }).click();
-  await dialog.getByRole('button', { name: '저장' }).click();
+  // 다시 「편집」 → 재저장 성공. 역할 부여는 자기 등급 이하만(Master #189) — 관리자
+  // 세션이라 「개발자」 칩은 점선 + 「잠김」(#192).
+  await page.getByTestId('detail-edit').click();
+  await expect(page.getByRole('radio', { name: /개발자/ })).toHaveAttribute('aria-disabled', 'true');
+  await expect(page.getByRole('radio', { name: /개발자/ })).toContainText('잠김');
+  await page.getByRole('radio', { name: '오퍼레이터' }).click();
+  await page.getByTestId('edit-toggle-save').click();
   await expect(page.getByText('저장되었습니다.')).toBeVisible();
+  await expect(page.getByTestId('detail-editing')).toBeHidden();
   await expect(rowByName(page, username).getByText('오퍼레이터')).toBeVisible();
 
   // ── 논리삭제 + 상태 필터 ──────────────────────────────────────────────
@@ -143,7 +146,10 @@ test('자기 계정 행의 삭제 아이콘은 비활성', async ({ page }) => {
   const adminRow = rowByName(page, ADMIN_USER);
   await expect(adminRow).toBeVisible();
   await expect(adminRow.getByRole('button', { name: '삭제' })).toBeDisabled();
-  await expect(adminRow.getByRole('button', { name: '편집' })).toBeEnabled();
+  // 편집은 행이 아니라 카드다(S9) — 자기 계정은 손이 닿으므로 「편집」이 선다.
+  await expect(adminRow.getByRole('button', { name: '편집' })).toHaveCount(0);
+  await adminRow.getByRole('gridcell', { name: ADMIN_USER, exact: true }).click();
+  await expect(page.getByTestId('detail-edit')).toBeVisible();
 });
 
 /**

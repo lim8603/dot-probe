@@ -31,6 +31,11 @@ test('설비 타입·개체 2-tier — 범용 시드·포트 배열·치수·일
   // ── 범용 시드: 종류마다 하나씩, 「범용」 배지를 단다 ────────────────────
   await expect(rowByName(page, 'Charger')).toBeVisible();
   await expect(rowByName(page, 'Charger').getByText('범용')).toBeVisible();
+  // 범용 타입의 카드는 「편집」이 잠기고 사유가 선다(규칙 18 · S9). 행에 편집 아이콘은 없다.
+  await expect(rowByName(page, 'Charger').getByRole('button', { name: '편집' })).toHaveCount(0);
+  await rowByName(page, 'Charger').click();
+  await expect(page.getByTestId('detail-edit-locked')).toHaveAttribute('title', '범용(시스템 제공) 타입은 고칠 수 없습니다');
+  await rowByName(page, 'Charger').click();
 
   // ── 타입 생성: 충전기(기본 종류)의 스키마 필드가 렌더된다 ────────────────
   await page.getByRole('button', { name: '추가' }).first().click();
@@ -118,6 +123,27 @@ test('설비 타입·개체 2-tier — 범용 시드·포트 배열·치수·일
   await expect(page.getByRole('button', { name: 'A2 사용 안 함' })).toBeVisible();
   await expect(page.getByText('정격 출력')).toBeVisible();
   await expect(page.getByText('7.5')).toBeVisible();
+
+  // ── 타입 편집 = 카드 인라인(TASK-180 S9 · 시안 3차 A 5.3) — 치수 · 제원을 고치고 저장한다.
+  // 포트 배열은 타입 추가에서 정하므로 카드에서는 읽기다(저장 막대 안내가 그렇게 말한다).
+  await page.getByTestId('detail-edit').click();
+  await expect(page.getByTestId('detail-editing')).toBeVisible();
+  await expect(page.getByTestId('edit-toggle-note')).toContainText('포트 배열은 타입 추가에서 정합니다');
+  await page.getByLabel('D', { exact: true }).fill('300');
+  await page.getByTestId('type-spec-editor').getByLabel('정격 출력').fill('11');
+  await page.getByTestId('edit-toggle-save').click();
+  await expect(page.getByText('저장되었습니다.')).toBeVisible();
+  await expect(page.getByTestId('detail-editing')).toBeHidden();
+  await expect(page.getByText('250 × 300 × 400 mm')).toBeVisible();
+  await expect(page.getByText('11', { exact: true })).toBeVisible();
+  const afterEdit = (await (await request.get(`/api/v1/equipment-types/${typeId}`, auth)).json()) as {
+    depth_mm: number | null;
+    spec: Record<string, unknown>;
+    ports: { cells: unknown[] };
+  };
+  expect(afterEdit.depth_mm).toBe(300);
+  expect(afterEdit.spec).toMatchObject({ rated_power_kw: 11, connector_type: 'CCS', auto_docking: true });
+  expect(afterEdit.ports.cells.length).toBe(2);
 
   // ── 개체 일괄 추가: 자산번호 접두어는 설정 기본값으로 미리 채워진다 ─────────
   await page.getByRole('button', { name: '추가' }).last().click();

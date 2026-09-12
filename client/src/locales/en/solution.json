@@ -268,6 +268,8 @@
       "placeholderDescription": "Pick a type on the left to see its specs and the units registered under it.",
       "updatedAt": "Updated",
       "noSpecs": "No specs recorded",
+      "systemLocked": "A generic (system) type cannot be edited",
+      "saveNote": "{{count}} units pointing at this type change with it — the port array is set when the type is added",
       "on": "On",
       "off": "Off",
       "ports": "Port array",
@@ -405,6 +407,7 @@
       "lockedUntil": "Locked until",
       "contact": "Contact",
       "outOfReach": "A {{role}} account cannot be changed with {{viewer}} rights",
+      "roleNote": "Changing the role changes the permission table with it",
       "lockedIndefinite": "Locked by administrator (indefinite)",
       "notLocked": "Not locked",
       "displayName": "Display name",
@@ -1700,6 +1703,10 @@
           "s4": {
             "title": "Account lock",
             "body": "A locked account only loses sign-in. Its history and the data it created remain."
+          },
+          "s5": {
+            "title": "Editing",
+            "body": "The card opens read-only. Press Edit to change contact, role and organization, then save — changing the role changes the permission table with it. The username stays; the password is set separately with Change password."
           }
         }
       },
@@ -1771,6 +1778,10 @@
           "s4": {
             "title": "Power and media",
             "body": "Electrical specs belong to the installation drawing; the communication medium belongs to the protocol. Neither is kept here."
+          },
+          "s5": {
+            "title": "Editing",
+            "body": "The type card opens read-only. Press Edit to change name, manufacturer, kind, dimensions and specs, then save. The port array is set when the type is added — a unit owns its ports, so editing the type never touches registered units. Generic types cannot be edited."
           }
         }
       },
@@ -1817,6 +1828,10 @@
           "s3": {
             "title": "Dimensions and weight",
             "body": "Dimensions and weight live in the attribute grid. They are not repeated next to the name."
+          },
+          "s4": {
+            "title": "Editing",
+            "body": "The type card opens read-only. Press Edit to change name, tracking, dimensions, weight, handling, label rule, material, volume and notes, then save. Turning tracking off hides registered units from this screen — they are not deleted."
           }
         }
       },

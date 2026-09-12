@@ -21,6 +21,7 @@ import MasterDetailShell from '../../components/CrudTable/MasterDetailShell';
 import CrudEditFormDialog from '../../components/CrudForm/CrudEditFormDialog';
 import CrudConfirmDeleteDialog from '../../components/CrudForm/CrudConfirmDeleteDialog';
 import SchemaFields from '../../components/CrudForm/SchemaFields';
+import EditToggleBar from '../../components/master/EditToggleBar';
 import CellArrayField from '../../components/master/CellArrayField';
 import {
   type CellArray,
@@ -46,7 +47,9 @@ import { useDebouncedCallback } from '../../hooks/useDebouncedCallback';
 import { useMasterDetailSelection } from '../../hooks/useMasterDetailSelection';
 import { usePermission } from '../auth/usePermission';
 import { apiClient } from '../../api/client';
-import { type components } from '../../api/types';
+import { ApiError, type components } from '../../api/types';
+import { useAppDispatch } from '../../app/hooks';
+import { notificationEnqueued } from '../ui/uiSlice';
 import { ManufacturerFilter, ManufacturerSelect } from './OrganizationField';
 import { useOrganizations, useOrganizationLabel } from './useOrganizations';
 
@@ -146,9 +149,16 @@ function asObject(value: unknown): Record<string, unknown> {
  * 디자인 2차 A(#188~#191): 제조사 = 조직 선택(벤더 타입은 필수) · 치수 W/D/H · **「포트 배열」**
  * = 셀 배열 조각(ADR-066 Amendment 1 · 포트는 끄고 안 지움) · 전원 · 인터페이스 칸은 두지
  * 않는다(Master #188 — 전기 사양은 설치 도면, 매체는 규약 · 종류별 사양은 `spec` 그대로).
+ *
+ * **편집은 카드 안**(TASK-180 S9 · 규칙 13 · 시안 3차 A 5.3): 「편집」이 이름 · 제조사 · 종류 ·
+ * 치수 · 제원을 풀고 저장 막대가 닫는다. 포트 배열은 타입 추가에서 정하고 카드에서는 읽는다
+ * (시안 「포트 배열은 타입 추가에서 정합니다」 — 개체 포트는 개체 소유라 바꿔도 등록된 개체에
+ * 닿지 않는다, ADR-066 Amendment 2). 범용(시스템) 타입은 「편집」이 잠기고 사유가 선다(규칙 18).
  */
 export default function EquipmentsView() {
   const { t, i18n } = useTranslation('solution');
+  const { t: tc } = useTranslation('common');
+  const dispatch = useAppDispatch();
   const canWrite = usePermission('solution:write');
   const crud = useCrudResource<EquipmentType, UpsertEquipmentType>('equipment-types');
   const { selected, selectedId, toggle } = useMasterDetailSelection(crud.items);
@@ -291,10 +301,27 @@ export default function EquipmentsView() {
     },
     [form, kindFields, kindOptions],
   );
+  // 다이얼로그는 생성 · 삭제 확인만 — 편집은 카드 안이다(S9).
   const edit = useCrudEditDialog<EquipmentType, UpsertEquipmentType>(crud, resetForm);
   const orgs = useOrganizations();
   const orgLabel = useOrganizationLabel(orgs.byId);
   const grid = useCrudGridModels(crud);
+
+  // ── 카드 인라인 편집 — 초안은 같은 `form`, 「저장」이 PUT ──
+  const [editingFor, setEditingFor] = useState<string | null>(null);
+  const [inlineSaving, setInlineSaving] = useState(false);
+  const editing = !!selected && editingFor === selected.id;
+  const canEditSelected = !!selected && canWrite && ready && !selected.is_system;
+  const startEdit = () => {
+    if (!selected || !canEditSelected) return;
+    resetForm(selected);
+    setEditingFor(selected.id);
+  };
+  const cancelEdit = () => setEditingFor(null);
+  const openCreate = () => {
+    setEditingFor(null);
+    edit.openCreate();
+  };
 
   const { patchFilter } = crud;
   const onNameFilterChange = useDebouncedCallback((value: string) => {
@@ -378,9 +405,9 @@ export default function EquipmentsView() {
     return Object.entries(spec).map(([key, value]) => ({ label: key, value: render(value) }));
   }, [selected, kindFields, t]);
 
-  const onSubmit = form.handleSubmit(async (values) => {
+  const bodyOf = (values: FormValues): UpsertEquipmentType => {
     const fields = kindFields[values.kind];
-    const body: UpsertEquipmentType = {
+    return {
       name: values.name,
       kind: values.kind,
       manufacturer_id: values.manufacturer_id || null,
@@ -394,8 +421,74 @@ export default function EquipmentsView() {
           ? (JSON.parse(values.specJson) as Record<string, unknown>)
           : {},
     };
-    await edit.submit(body);
+  };
+  const onSubmit = form.handleSubmit(async (values) => {
+    await edit.submit(bodyOf(values));
   });
+  const saveInline = form.handleSubmit(async (values) => {
+    if (!selected) return;
+    setInlineSaving(true);
+    try {
+      // 낙관적 잠금: 카드가 보여 준 행과 서버 행이 같을 때만 그 ETag 로 쓴다(규약 카드와 같은 뜻).
+      const { data, etag } = await crud.getForEdit(selected.id);
+      if (data.updated_at !== selected.updated_at) {
+        dispatch(notificationEnqueued(tc('crud.conflictTitle'), 'warning'));
+        setEditingFor(null);
+        crud.refresh();
+        return;
+      }
+      await crud.update(selected.id, bodyOf(values), etag);
+      setEditingFor(null);
+    } catch (error) {
+      if (error instanceof ApiError && error.status === 412) {
+        dispatch(notificationEnqueued(tc('crud.conflictTitle'), 'warning'));
+        setEditingFor(null);
+        crud.refresh();
+      }
+    } finally {
+      setInlineSaving(false);
+    }
+  });
+
+  /** 종류 전환 = 두 표현(스키마 필드 · JSON 폴백) 모두 재시드 — 이전 종류의 제원 잔류 차단. */
+  const reseedForKind = (kind: string) => {
+    const base = baseFor(kind);
+    const fields = kindFields[kind];
+    form.setValue('specs', fields ? seedSpecValues(fields, base) : {});
+    form.setValue('specJson', JSON.stringify(base, null, 2));
+  };
+  /** 제원 편집 — 스키마 모드 또는 JSON 폴백. 추가 다이얼로그와 카드가 같은 조각을 쓴다. */
+  const specEditor = activeFields ? (
+    <SchemaFields<FormValues>
+      fields={activeFields}
+      control={form.control}
+      namePrefix="specs"
+      getLabel={(f) => t(`equipments.props.${f.key}`, { defaultValue: f.title ?? f.key })}
+      getHelp={(f) => t(`equipments.propHelp.${f.key}`, { defaultValue: '' })}
+      getOptionLabel={(f, option) => t(`equipments.propOptions.${f.key}.${option}`, { defaultValue: option })}
+    />
+  ) : (
+    <>
+      <Alert severity="warning" icon={false} sx={{ py: 0.5 }}>
+        <Typography variant="caption">{t('equipments.form.noSchema')}</Typography>
+      </Alert>
+      <Controller
+        name="specJson"
+        control={form.control}
+        render={({ field, fieldState }) => (
+          <TextField
+            {...field}
+            label={t('equipments.form.specJson')}
+            multiline
+            minRows={4}
+            error={!!fieldState.error}
+            helperText={fieldState.error?.message ?? t('equipments.form.specJsonHelp')}
+            slotProps={{ input: { sx: { fontFamily: 'monospace', fontSize: 13 } } }}
+          />
+        )}
+      />
+    </>
+  );
 
   const selectedPorts = useMemo(
     () => (selected ? parseCellArray(selected.ports) : EMPTY_CELL_ARRAY),
@@ -436,8 +529,8 @@ export default function EquipmentsView() {
                 />
               </Stack>
             }
-            onAdd={canWrite && ready ? edit.openCreate : undefined}
-            onEdit={canWrite && ready ? (id) => void edit.openEdit(id) : undefined}
+            onAdd={canWrite && ready ? openCreate : undefined}
+            // 편집은 카드 안(헤더 「편집」) — 목록 행에는 삭제만.
             onDelete={canWrite ? (id) => void edit.openDelete(id) : undefined}
           />
         }
@@ -445,6 +538,37 @@ export default function EquipmentsView() {
           selected ? (
             <MasterDetailShell
               title={selected.name}
+              headerEditor={
+                editing ? (
+                  <Controller
+                    name="name"
+                    control={form.control}
+                    render={({ field, fieldState }) => (
+                      <TextField
+                        {...field}
+                        size="small"
+                        fullWidth
+                        required
+                        label={t('equipments.form.name')}
+                        error={!!fieldState.error}
+                        helperText={fieldState.error?.message}
+                      />
+                    )}
+                  />
+                ) : undefined
+              }
+              editing={editing}
+              editLocked={canWrite && selected.is_system ? t('equipments.detail.systemLocked') : undefined}
+              footer={
+                editing ? (
+                  <EditToggleBar
+                    note={t('equipments.detail.saveNote', { count: selected.instance_count })}
+                    onCancel={cancelEdit}
+                    onSave={() => void saveInline()}
+                    saving={inlineSaving}
+                  />
+                ) : undefined
+              }
               titleAdornment={
                 <Stack direction="row" spacing={0.5}>
                   <Chip size="small" variant="outlined" label={kindLabel(selected.kind)} />
@@ -464,17 +588,85 @@ export default function EquipmentsView() {
                   ? kindLabel(selected.kind)
                   : `${orgLabel(selected.manufacturer_id)} · ${kindLabel(selected.kind)}`
               }
-              onEdit={
-                canWrite && ready ? () => void edit.openEdit(selected.id) : undefined
-              }
+              onEdit={canEditSelected ? startEdit : undefined}
               attributes={[
                 {
                   label: t('organizations.field.manufacturerLabel'),
                   value: orgLabel(selected.manufacturer_id),
+                  editor: editing ? (
+                    <Controller
+                      name="manufacturer_id"
+                      control={form.control}
+                      render={({ field, fieldState }) => (
+                        <ManufacturerSelect
+                          organizations={orgs.organizations}
+                          value={field.value}
+                          onChange={(value) => field.onChange(value ?? '')}
+                          required
+                          error={!!fieldState.error}
+                          helperText={fieldState.error?.message}
+                        />
+                      )}
+                    />
+                  ) : undefined,
                 },
-                { label: t('equipments.columns.kind'), value: kindLabel(selected.kind) },
+                {
+                  label: t('equipments.columns.kind'),
+                  value: kindLabel(selected.kind),
+                  editor: editing ? (
+                    <Controller
+                      name="kind"
+                      control={form.control}
+                      render={({ field }) => (
+                        <TextField
+                          {...field}
+                          select
+                          size="small"
+                          fullWidth
+                          label={t('equipments.form.kind')}
+                          onChange={(e) => {
+                            field.onChange(e);
+                            reseedForKind(e.target.value);
+                          }}
+                        >
+                          {kindSelectOptions.map((kind) => (
+                            <MenuItem key={kind} value={kind}>
+                              {kindLabel(kind)}
+                            </MenuItem>
+                          ))}
+                        </TextField>
+                      )}
+                    />
+                  ) : undefined,
+                },
                 { label: t('equipments.detail.ports'), value: formatPortSummary(selected.ports, t) },
-                { label: t('equipments.detail.dims'), value: fmtDim(selected) },
+                {
+                  label: t('equipments.detail.dims'),
+                  value: fmtDim(selected),
+                  editor: editing ? (
+                    // 좁은 칸이라 축 글자 하나 + 단위(운반물 L · W · H 와 같은 꼴). 격자 라벨이 「치수 W × D × H」를 든다.
+                    <Stack direction="row" spacing={0.75}>
+                      {DIM_FIELDS.map((name, i) => (
+                        <Controller
+                          key={name}
+                          name={name}
+                          control={form.control}
+                          render={({ field, fieldState }) => (
+                            <TextField
+                              {...field}
+                              size="small"
+                              label={['W', 'D', 'H'][i]}
+                              error={!!fieldState.error}
+                              slotProps={{
+                                input: { inputMode: 'numeric', endAdornment: <Typography variant="caption" color="text.disabled">mm</Typography> },
+                              }}
+                            />
+                          )}
+                        />
+                      ))}
+                    </Stack>
+                  ) : undefined,
+                },
                 {
                   label: t('equipments.columns.instanceCount'),
                   value: String(selected.instance_count),
@@ -502,7 +694,14 @@ export default function EquipmentsView() {
                       </Typography>
                     )}
                   </Box>
-                {selectedSpecs.length > 0 ? (
+                {editing ? (
+                  <Stack spacing={1.5} data-testid="type-spec-editor">
+                    <Typography variant="subtitle2" sx={{ fontWeight: 600 }}>
+                      {t('equipments.form.specSection')}
+                    </Typography>
+                    {specEditor}
+                  </Stack>
+                ) : selectedSpecs.length > 0 ? (
                   <Box
                     sx={{
                       display: 'grid',
@@ -577,20 +776,10 @@ export default function EquipmentsView() {
                 fullWidth
                 label={t('equipments.form.kind')}
                 required
-                // 범용(시스템) 타입의 종류는 그 종류의 뜻 자체라 바꿀 수 없다(서버 409).
-                disabled={original.isSystem}
-                helperText={
-                  original.isSystem ? t('equipments.form.kindLocked') : t('equipments.form.kindHelp')
-                }
+                helperText={t('equipments.form.kindHelp')}
                 onChange={(e) => {
                   field.onChange(e);
-                  // 종류 전환 = 두 표현(스키마 필드·JSON 폴백) 모두 재시드 —
-                  // 이전 종류의 제원이 폴백 JSON 에 잔류해 저장되는 누출 차단.
-                  const kind = e.target.value;
-                  const base = baseFor(kind);
-                  const fields = kindFields[kind];
-                  form.setValue('specs', fields ? seedSpecValues(fields, base) : {});
-                  form.setValue('specJson', JSON.stringify(base, null, 2));
+                  reseedForKind(e.target.value);
                 }}
               >
                 {kindSelectOptions.map((kind) => (
@@ -662,39 +851,7 @@ export default function EquipmentsView() {
           </Typography>
         </Box>
 
-        {activeFields ? (
-          <SchemaFields<FormValues>
-            fields={activeFields}
-            control={form.control}
-            namePrefix="specs"
-            getLabel={(f) => t(`equipments.props.${f.key}`, { defaultValue: f.title ?? f.key })}
-            getHelp={(f) => t(`equipments.propHelp.${f.key}`, { defaultValue: '' })}
-            getOptionLabel={(f, option) =>
-              t(`equipments.propOptions.${f.key}.${option}`, { defaultValue: option })
-            }
-          />
-        ) : (
-          <>
-            <Alert severity="warning" icon={false} sx={{ py: 0.5 }}>
-              <Typography variant="caption">{t('equipments.form.noSchema')}</Typography>
-            </Alert>
-            <Controller
-              name="specJson"
-              control={form.control}
-              render={({ field, fieldState }) => (
-                <TextField
-                  {...field}
-                  label={t('equipments.form.specJson')}
-                  multiline
-                  minRows={4}
-                  error={!!fieldState.error}
-                  helperText={fieldState.error?.message ?? t('equipments.form.specJsonHelp')}
-                  slotProps={{ input: { sx: { fontFamily: 'monospace', fontSize: 13 } } }}
-                />
-              )}
-            />
-          </>
-        )}
+        {specEditor}
       </CrudEditFormDialog>
 
       <CrudConfirmDeleteDialog edit={edit} />
