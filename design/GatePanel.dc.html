@@ -228,7 +228,8 @@ class Component extends DCLogic {
       title: "font-size:21px; font-weight:600; color:" + t.text + ";",
       sub: "font-size:13px; color:" + t.textMute + "; margin-top:5px;",
       candidateNameText: this.props.candidateName || "Zone-A 피킹 라인",
-      candidateSubText: this.props.candidateSub || "핀한 배경 v3 · a1f9…c2e4 → 프로덕션",
+      // 후보 부제 = 배경 이름 · 버전(#195 C ③)
+      candidateSubText: this.props.candidateSub || "B동-1층 · v3",
       triggerLabelText: this.props.triggerLabel || "승격 시 · 배경 업데이트 시",
       overallChip: "display:inline-flex; align-items:center; gap:7px; height:26px; padding:0 12px; border-radius:13px; font-size:12.5px; font-weight:600; background:" + overall.bg + "; color:" + overall.color + ";",
 

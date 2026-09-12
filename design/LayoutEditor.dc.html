@@ -323,23 +323,19 @@ a { color: #1565C0; } a:hover { color: #0D47A1; }
               <span style="{{ labelStyleDim }}">사용</span>
               <div style="{{ boxStyle }}">{{ selPortUseLabel }}</div>
             </div>
-            <span style="{{ portOwnerHint }}">{{ portOwnerHintText }}</span>
-            <span style="{{ portOwnerLink }}" onClick="{{ onOpenPortOwner }}">{{ portOwnerLinkText }}</span>
             <div style="{{ fieldCol }}">
               <span style="{{ fieldLabel }}">접점 노드</span>
-              <div style="{{ nodeSelect }}" onClick="{{ toggleNodeMenu }}">
-                <span style="{{ ownerIconStyle }}">{{ nodeIcon }}</span>
-                <span style="{{ nodeText }}">{{ nodeName }}</span>
-                <span style="{{ chevronWrap }}">{{ chevronIcon }}</span>
-              </div>
+              <input style="{{ nodeInput }}" value="{{ nodeQuery }}" onChange="{{ onNodeQuery }}" onFocus="{{ openNodeMenu }}" placeholder="{{ nodeName }}" disabled="{{ isReadonly }}"></input>
               <sc-if value="{{ nodeMenuOpen }}" hint-placeholder-val="{{ false }}">
                 <div style="{{ ownerMenu }}">
                   <sc-for list="{{ nodeOptions }}" as="no" hint-placeholder-count="6">
                     <div style="{{ no._style }}" onClick="{{ no._onClick }}">
                       <span style="{{ no._nameStyle }}">{{ no.name }}</span>
-                      <span style="{{ no._idStyle }}">{{ no.id }}</span>
                     </div>
                   </sc-for>
+                  <sc-if value="{{ nodeOptionsEmpty }}" hint-placeholder-val="{{ false }}">
+                    <div style="{{ nodeEmptyRow }}">맞는 노드가 없습니다</div>
+                  </sc-if>
                 </div>
               </sc-if>
               <sc-if value="{{ nodeMissing }}" hint-placeholder-val="{{ false }}">
@@ -413,11 +409,10 @@ a { color: #1565C0; } a:hover { color: #0D47A1; }
             <sc-if value="{{ portCommIdShow }}" hint-placeholder-val="{{ false }}">
               <div style="{{ fieldCol }}">
                 <div style="{{ fieldRow }}">
-                  <span style="{{ fieldLabel }}">통신 ID</span>
+                  <span style="{{ fieldLabelInfo }}">통신 ID<span style="{{ infoDot }}" title="{{ commIdTip }}">ⓘ</span></span>
                   <input style="{{ commIdInput }}" value="{{ portCommId }}" onChange="{{ onPortCommIdChange }}" placeholder="{{ commIdPh }}" disabled="{{ isReadonly }}"></input>
                 </div>
-                <span style="{{ fieldHint }}">{{ portCommIdHint }}</span>
-                <sc-if value="{{ portCommIdMissing }}" hint-placeholder-val="{{ false }}">
+                                <sc-if value="{{ portCommIdMissing }}" hint-placeholder-val="{{ false }}">
                   <span style="{{ fieldWarn }}">RF 설비의 포트는 통신 ID 가 있어야 합니다</span>
                 </sc-if>
               </div>
@@ -446,17 +441,14 @@ a { color: #1565C0; } a:hover { color: #0D47A1; }
               <span style="{{ fieldLabel }}">θ</span>
               <div style="{{ fieldBoxLive }}">{{ eqRot }}</div>
             </div>
-            <sc-if value="{{ moveLocked }}" hint-placeholder-val="{{ true }}">
-              <span style="{{ placeLockHint }}">이동 잠김 — 툴바에서 풀면 드래그로 옮길 수 있습니다</span>
-            </sc-if>
             <div style="{{ fieldRow }}">
-              <span style="{{ fieldLabel }}">설계값</span>
+              <span style="{{ fieldLabel }}">사용</span>
               <span style="{{ objUseText }}">{{ objUseLabel }}</span>
-              <div style="{{ objUseToggle }}" onClick="{{ onToggleObjUse }}" title="설계값 — 이 설비를 쓰는지">
+              <div style="{{ objUseToggle }}" onClick="{{ onToggleObjUse }}" title="이 설비를 쓰는지 — 설계값">
                 <span style="{{ objUseKnob }}"></span>
               </div>
             </div>
-            <span style="{{ objUseHint }}">{{ objUseHintText }}</span>
+            
             <div style="{{ sectionHead }}">
               <span style="{{ sectionTitle }}">규약</span>
             </div>
@@ -477,54 +469,38 @@ a { color: #1565C0; } a:hover { color: #0D47A1; }
                         <span style="{{ po._sysStyle }}">{{ po.kindLabel }}</span>
                       </sc-if>
                       <sc-if value="{{ po.hasKind }}" hint-placeholder-val="{{ true }}">
-                        <span style="{{ po._chipStyle }}">{{ po.version }}</span>
+                        <span style="{{ po._tailStyle }}">{{ po.tail }}</span>
                       </sc-if>
                     </div>
                   </sc-for>
                 </div>
               </sc-if>
-              <span style="{{ eqHintStyle }}">{{ pioSharedText }}</span>
             </div>
 
             <sc-if value="{{ protoOn }}" hint-placeholder-val="{{ true }}">
-              <div style="{{ protoSummary }}">
-                <span style="{{ protoSumVal }}">{{ protoSumText }}</span>
-                <sc-if value="{{ protoIsSystem }}" hint-placeholder-val="{{ false }}">
-                  <span style="{{ protoSysChip }}">표준 템플릿</span>
-                </sc-if>
-              </div>
-
               <div style="{{ sectionHead }}">
                 <span style="{{ sectionTitle }}">타임아웃 오버라이드</span>
                 <span style="{{ sectionMeta }}">{{ toOverMeta }}</span>
+                <button style="{{ toEditBtn }}" onClick="{{ openToEdit }}" disabled="{{ isReadonly }}" title="{{ toEditTip }}">편집</button>
               </div>
               <div style="{{ toHeadRow }}">
                 <span style="{{ toThNum }}">#</span>
                 <span style="{{ toThName }}">단계</span>
                 <span style="{{ toThBase }}">기준</span>
                 <span style="{{ toThCur }}">현재</span>
-                <span style="{{ toThAct }}"></span>
               </div>
               <div style="{{ toListWrap }}">
                 <sc-for list="{{ toRows }}" as="tr2" hint-placeholder-count="6">
-                  <div style="{{ tr2._row }}">
+                  <div style="{{ tr2._rowRead }}">
                     <span style="{{ tr2._numStyle }}">{{ tr2.n }}</span>
                     <div style="{{ tr2._nameCell }}">
-                      <span style="{{ tr2._nameStyle }}" title="{{ tr2.tooltip }}">{{ tr2.name }}</span>
-                      <sc-if value="{{ tr2.changed }}" hint-placeholder-val="{{ false }}">
-                        <span style="{{ tr2._chgStyle }}">변경</span>
-                      </sc-if>
+                      <span style="{{ tr2._nameStyleRead }}" title="{{ tr2.tooltip }}">{{ tr2.name }}</span>
                       <sc-if value="{{ tr2.risk }}" hint-placeholder-val="{{ false }}">
                         <span style="{{ tr2._riskStyle }}">설비 응답</span>
                       </sc-if>
                     </div>
                     <span style="{{ tr2._baseStyle }}">{{ tr2.base }}</span>
-                    <input style="{{ tr2._input }}" value="{{ tr2.value }}" placeholder="{{ tr2.ph }}" onChange="{{ tr2._onChange }}" disabled="{{ isReadonly }}"></input>
-                    <div style="{{ tr2._actCell }}">
-                      <sc-if value="{{ tr2.changed }}" hint-placeholder-val="{{ false }}">
-                        <span style="{{ tr2._resetStyle }}" onClick="{{ tr2._onClear }}">기본값</span>
-                      </sc-if>
-                    </div>
+                    <span style="{{ tr2._curStyle }}">{{ tr2.curText }}</span>
                   </div>
                 </sc-for>
               </div>
@@ -534,9 +510,7 @@ a { color: #1565C0; } a:hover { color: #0D47A1; }
               <span style="{{ sectionTitle }}">포트</span>
               <span style="{{ sectionMeta }}">{{ eqPortsMeta }}</span>
             </div>
-            <span style="{{ portOriginHint }}">{{ portOriginText }}</span>
-            <span style="{{ portOwnerLink }}" onClick="{{ onOpenPortOwner }}">{{ portOwnerLinkText }}</span>
-            <div style="{{ fieldRow }}">
+                        <div style="{{ fieldRow }}">
               <span style="{{ fieldLabel }}">셀 구조</span>
               <div style="{{ cellToggle }}" onClick="{{ onToggleCell }}" title="{{ cellToggleTip }}">
                 <span style="{{ cellKnob }}"></span>
@@ -604,11 +578,10 @@ a { color: #1565C0; } a:hover { color: #0D47A1; }
                   <sc-if value="{{ portCommIdShow }}" hint-placeholder-val="{{ false }}">
                     <div style="{{ fieldCol }}">
                       <div style="{{ fieldRow }}">
-                        <span style="{{ fieldLabel }}">통신 ID</span>
+                        <span style="{{ fieldLabelInfo }}">통신 ID<span style="{{ infoDot }}" title="{{ commIdTip }}">ⓘ</span></span>
                         <input style="{{ commIdInput }}" value="{{ portCommId }}" onChange="{{ onPortCommIdChange }}" placeholder="{{ commIdPh }}" disabled="{{ isReadonly }}"></input>
                       </div>
-                      <span style="{{ fieldHint }}">{{ portCommIdHint }}</span>
-                      <sc-if value="{{ portCommIdMissing }}" hint-placeholder-val="{{ false }}">
+                                            <sc-if value="{{ portCommIdMissing }}" hint-placeholder-val="{{ false }}">
                         <span style="{{ fieldWarn }}">RF 설비의 포트는 통신 ID 가 있어야 합니다</span>
                       </sc-if>
                     </div>
@@ -629,19 +602,17 @@ a { color: #1565C0; } a:hover { color: #0D47A1; }
                 </div>
                 <div style="{{ fieldCol }}">
                   <span style="{{ fieldLabel }}">접점 노드</span>
-                  <div style="{{ nodeSelect }}" onClick="{{ toggleNodeMenu }}">
-                    <span style="{{ ownerIconStyle }}">{{ nodeIcon }}</span>
-                    <span style="{{ nodeText }}">{{ nodeName }}</span>
-                    <span style="{{ chevronWrap }}">{{ chevronIcon }}</span>
-                  </div>
+                  <input style="{{ nodeInput }}" value="{{ nodeQuery }}" onChange="{{ onNodeQuery }}" onFocus="{{ openNodeMenu }}" placeholder="{{ nodeName }}" disabled="{{ isReadonly }}"></input>
                   <sc-if value="{{ nodeMenuOpen }}" hint-placeholder-val="{{ false }}">
                     <div style="{{ ownerMenu }}">
                       <sc-for list="{{ nodeOptions }}" as="no2" hint-placeholder-count="6">
                         <div style="{{ no2._style }}" onClick="{{ no2._onClick }}">
                           <span style="{{ no2._nameStyle }}">{{ no2.name }}</span>
-                          <span style="{{ no2._idStyle }}">{{ no2.id }}</span>
                         </div>
                       </sc-for>
+                      <sc-if value="{{ nodeOptionsEmpty }}" hint-placeholder-val="{{ false }}">
+                        <div style="{{ nodeEmptyRow }}">맞는 노드가 없습니다</div>
+                      </sc-if>
                     </div>
                   </sc-if>
                 </div>
@@ -678,13 +649,13 @@ a { color: #1565C0; } a:hover { color: #0D47A1; }
               <span style="{{ readoutValue }}">{{ selZoneVertexCount }}</span>
             </div>
             <div style="{{ fieldRow }}">
-              <span style="{{ fieldLabel }}">설계값</span>
+              <span style="{{ fieldLabel }}">사용</span>
               <span style="{{ objUseText }}">{{ objUseLabel }}</span>
-              <div style="{{ objUseToggle }}" onClick="{{ onToggleObjUse }}" title="설계값 — 이 객체를 쓰는지">
+              <div style="{{ objUseToggle }}" onClick="{{ onToggleObjUse }}" title="이 객체를 쓰는지 — 설계값">
                 <span style="{{ objUseKnob }}"></span>
               </div>
             </div>
-            <span style="{{ objUseHint }}">{{ objUseHintText }}</span>
+            
             <button style="{{ deleteZoneBtn }}" disabled="{{ isReadonly }}">{{ trashIcon }}존 삭제</button>
           </div>
         </sc-if>
@@ -700,13 +671,13 @@ a { color: #1565C0; } a:hover { color: #0D47A1; }
               </div>
             </sc-for>
             <div style="{{ fieldRow }}">
-              <span style="{{ fieldLabel }}">설계값</span>
+              <span style="{{ fieldLabel }}">사용</span>
               <span style="{{ objUseText }}">{{ objUseLabel }}</span>
-              <div style="{{ objUseToggle }}" onClick="{{ onToggleObjUse }}" title="설계값 — 이 객체를 쓰는지">
+              <div style="{{ objUseToggle }}" onClick="{{ onToggleObjUse }}" title="이 객체를 쓰는지 — 설계값">
                 <span style="{{ objUseKnob }}"></span>
               </div>
             </div>
-            <span style="{{ objUseHint }}">{{ objUseHintText }}</span>
+            
           </div>
         </sc-if>
 
@@ -740,6 +711,48 @@ a { color: #1565C0; } a:hover { color: #0D47A1; }
     <span style="{{ statusDivider }}">·</span>
     <span style="{{ statusItem }}">{{ selectionSummary }}</span>
   </div>
+
+  <!-- ============ TIMEOUT OVERRIDE EDITOR (C ⑨) ============ -->
+  <sc-if value="{{ toEditOpen }}" hint-placeholder-val="{{ false }}">
+    <div style="{{ dialogBackdrop }}" onClick="{{ closeToEdit }}"></div>
+    <div style="{{ toEditBox }}">
+      <div style="{{ toEditHead }}">
+        <span style="{{ toEditTitle }}">타임아웃 오버라이드</span>
+        <span style="{{ toEditSub }}">{{ toEditSubText }}</span>
+      </div>
+      <div style="{{ toEditHeadRow }}">
+        <span style="{{ toThNum }}">#</span>
+        <span style="{{ toThName }}">단계</span>
+        <span style="{{ toThBase }}">기준</span>
+        <span style="{{ toThCur }}">현재</span>
+        <span style="{{ toThAct }}"></span>
+      </div>
+      <div style="{{ toEditList }}">
+        <sc-for list="{{ toRows }}" as="te" hint-placeholder-count="6">
+          <div style="{{ te._row }}">
+            <span style="{{ te._numStyle }}">{{ te.n }}</span>
+            <div style="{{ te._nameCell }}">
+              <span style="{{ te._nameStyle }}" title="{{ te.tooltip }}">{{ te.name }}</span>
+              <sc-if value="{{ te.risk }}" hint-placeholder-val="{{ false }}">
+                <span style="{{ te._riskStyle }}">설비 응답</span>
+              </sc-if>
+            </div>
+            <span style="{{ te._baseStyle }}">{{ te.base }}</span>
+            <input style="{{ te._input }}" value="{{ te.value }}" placeholder="{{ te.ph }}" onChange="{{ te._onChange }}"></input>
+            <div style="{{ te._actCell }}">
+              <sc-if value="{{ te.changed }}" hint-placeholder-val="{{ false }}">
+                <span style="{{ te._resetStyle }}" onClick="{{ te._onClear }}">기본값</span>
+              </sc-if>
+            </div>
+          </div>
+        </sc-for>
+      </div>
+      <div style="{{ toEditFoot }}">
+        <span style="{{ toEditFootNote }}">{{ toOverMeta }}</span>
+        <button style="{{ toEditDone }}" onClick="{{ closeToEdit }}">닫기</button>
+      </div>
+    </div>
+  </sc-if>
 
   <!-- ============ INTEGRITY DIALOG ============ -->
   <sc-if value="{{ showDialog }}" hint-placeholder-val="{{ false }}">
@@ -1881,7 +1894,11 @@ class Component extends DCLogic {
       commKnob: "position:absolute; top:2px; left:" + (eqSel && commOf(eqSel.id) ? "19px" : "2px") + "; width:17px; height:17px; border-radius:50%; background:#fff; box-shadow:0 1px 3px rgba(0,0,0,.28);",
       commToggleTip: "설비와 직접 통신합니다 (미들웨어 경유 아님)",
       commIdPh: "예: STK02-A",
-      commIdInput: "flex:1; max-width:150px; box-sizing:border-box; text-align:right; padding:7px 9px; border:1px solid " + t.border + "; border-radius:5px; background:" + (isReadonly ? t.headBg : t.paper) + "; font:inherit; font-size:12.5px; font-weight:600; color:" + t.text + ";",
+      // 이름 · 오프셋 칸과 같은 폭(#195 C ⑪) — 설명은 라벨 옆 ⓘ 툴팁으로
+      fieldLabelInfo: "display:flex; align-items:center; gap:4px; font-size:11.5px; font-weight:600; color:" + t.textMute + "; white-space:nowrap;",
+      infoDot: "font-size:11px; font-weight:700; color:" + t.textFaint + "; cursor:help;",
+      commIdTip: "RF 매체에서만 씁니다 — 로봇이 이 포트를 무선으로 지목하는 주소입니다",
+      commIdInput: "flex:1; max-width:160px; box-sizing:border-box; text-align:right; padding:7px 9px; border:1px solid " + t.border + "; border-radius:5px; background:" + (isReadonly ? t.headBg : t.paper) + "; font:inherit; font-size:12.5px; font-weight:600; color:" + t.text + ";",
       portCommIdShow: !!(selPort && !multiSel && eff(selPort).equipId && commOf(eff(selPort).equipId) && mediaDef(mediaEffOf(eff(selPort).equipId)).needsId),
       portCommId: selPort ? portCommIdOf(selPort) : "",
       portCommIdMissing: !!(selPort && !portCommIdOf(selPort)),
@@ -1963,6 +1980,9 @@ class Component extends DCLogic {
           kindLabel: p.isSystem ? "표준" : "커스텀",
           version: p.version || "v1",
           medium: p.medium ? p.medium.toUpperCase() : "",
+          // 매체 · 버전 · 단계 수는 항목 꼬리에 흐리게(#195 C ⑧) — 아래 요약 박스는 걷었다
+          tail: k ? [(p.medium || "rf").toUpperCase(), p.version || "v1", stagesOfProto(p).length + "단계"].join(" · ") : "",
+          _tailStyle: "flex:none; white-space:nowrap; font-size:10px; font-weight:600; color:" + t.textFaint + ";",
           isSystem: !!p.isSystem,
           users: k ? profileUsers(k) + "대" : "",
           _labelStyle: "flex:1; min-width:0; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;",
@@ -1984,8 +2004,23 @@ class Component extends DCLogic {
       toOverMeta: (function () {
         if (!eqSel) return "";
         const n = Object.keys(toOverOf(eqSel.id)).length;
-        return n ? "변경 " + n + "건" : "전부 규약 기준값";
+        return n ? "변경 " + n + "건" : "";
       })(),
+      toEditOpen: !!s.toEditOpen && !!(eqSel && protoOf(eqSel.id)),
+      openToEdit: () => { if (!isReadonly) this.setState({ toEditOpen: true }); },
+      closeToEdit: () => this.setState({ toEditOpen: false }),
+      toEditTip: isReadonly ? "읽기 전용입니다" : "전 단계를 한 창에서 고칩니다",
+      toEditBtn: "flex:none; margin-left:auto; white-space:nowrap; padding:3px 9px; border-radius:5px; border:1px solid " + t.border + "; background:transparent; font:inherit; font-size:10.5px; font-weight:700; color:" + (isReadonly ? t.textFaint : t.primary) + "; cursor:" + (isReadonly ? "default" : "pointer") + ";",
+      toEditBox: "position:absolute; left:50%; top:50%; transform:translate(-50%,-50%); z-index:41; width:420px; max-width:92%; max-height:78%; display:flex; flex-direction:column; border-radius:10px; overflow:hidden; background:" + t.paper + "; border:1px solid " + t.border + "; box-shadow:0 16px 44px rgba(0,0,0,.34);",
+      toEditHead: "flex:none; display:flex; flex-direction:column; gap:3px; padding:14px 16px 10px;",
+      toEditTitle: "font-size:14px; font-weight:700; color:" + t.text + ";",
+      toEditSub: "font-size:11.5px; font-weight:600; color:" + t.textFaint + ";",
+      toEditSubText: eqSel ? (eqSel.name + " · " + (protoOf(eqSel.id) ? protoOf(eqSel.id).name : "규약 없음")) : "",
+      toEditHeadRow: "flex:none; display:flex; align-items:center; gap:6px; padding:0 16px 4px;",
+      toEditList: "flex:1; min-height:0; overflow-y:auto; display:flex; flex-direction:column; gap:4px; padding:0 16px 12px;",
+      toEditFoot: "flex:none; display:flex; align-items:center; justify-content:space-between; gap:10px; padding:11px 16px; border-top:1px solid " + t.borderSoft + "; background:" + t.headBg + ";",
+      toEditFootNote: "font-size:11px; font-weight:700; color:" + t.textFaint + ";",
+      toEditDone: "white-space:nowrap; border:none; border-radius:5px; padding:6px 14px; font:inherit; font-size:12.5px; font-weight:700; cursor:pointer; background:" + t.primary + "; color:#fff;",
       toHeadRow: "display:flex; align-items:center; gap:6px; padding:0 2px 3px;",
       toThNum: "flex:none; width:14px; text-align:center; font-size:9.5px; font-weight:700; color:" + t.textFaint + ";",
       toThName: "flex:1; min-width:0; font-size:9.5px; font-weight:700; color:" + t.textFaint + ";",
@@ -2018,6 +2053,11 @@ class Component extends DCLogic {
             base: st.to + "s",
             value: has ? String(ov[String(i)]) : "",
             ph: String(st.to),
+            // 읽기 표 = 규약과 다른 단계만 강조색 · 값 열은 오른쪽 정렬(#195 C ⑨)
+            curText: changed ? ov[String(i)] + "s" : st.to + "s",
+            _rowRead: "display:flex; align-items:center; gap:6px; padding:3px 2px; border-radius:5px;",
+            _nameStyleRead: "min-width:0; font-size:11.5px; font-weight:" + (changed ? "700" : "600") + "; color:" + (changed ? t.warn : t.text) + "; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;",
+            _curStyle: "flex:none; width:52px; text-align:right; font-size:11.5px; font-weight:700; font-variant-numeric:tabular-nums; color:" + (changed ? t.warn : t.textMute) + ";",
             tooltip: i + ". " + st.name + " · 규약 기준 " + st.to + "s" + (changed ? " · 지금 " + ov[String(i)] + "s" : "") + (st.risk ? " · 최빈 실패 단계" : ""),
             _row: "display:flex; align-items:center; gap:6px; padding:2px 2px; border-radius:5px; background:" + (changed ? (dark ? "rgba(255,183,77,.10)" : "rgba(239,108,0,.06)") : "transparent") + ";",
             _numStyle: "flex:none; width:14px; text-align:center; font-size:10.5px; font-weight:700; color:" + t.textFaint + "; font-variant-numeric:tabular-nums;",
@@ -2114,7 +2154,7 @@ class Component extends DCLogic {
       portOwnerHint: "font-size:10.5px; font-weight:600; line-height:1.5; color:" + t.textFaint + ";",
       portOwnerHintText: "「사용」 · 통신 ID · 포트 가감은 개체 화면에서 정합니다",
       // 객체 「사용」 = 설계값(ADR-068) — 존 · 노드 · 링크 · 설비 카드가 같은 조각을 쓴다
-      objUseLabel: curObjOff ? "사용 안 함" : "사용",
+      objUseLabel: curObjOff ? "사용 안 함" : "사용 중",
       objUseText: "flex:1; min-width:0; font-size:11.5px; font-weight:700; color:" + (curObjOff ? t.textMute : t.text) + ";",
       objUseToggle: "flex:none; width:34px; height:19px; border-radius:10px; padding:2px; cursor:" + (isReadonly ? "not-allowed" : "pointer") + "; display:flex; align-items:center; justify-content:" + (curObjOff ? "flex-start" : "flex-end") + "; background:" + (curObjOff ? (dark ? "#3a3a3a" : "#cfcfcf") : t.primary) + ";",
       objUseKnob: "width:15px; height:15px; border-radius:50%; background:#fff;",
@@ -2155,15 +2195,21 @@ class Component extends DCLogic {
       nodeSelect: "flex:1; min-width:0; display:flex; align-items:center; gap:6px; padding:7px 8px; border:1px solid " + (selPort && !eff(selPort).nodeId ? t.error : t.border) + "; border-radius:5px; background:" + (isReadonly ? t.headBg : t.paper) + "; cursor:pointer;",
       nodeText: "flex:1; min-width:0; font-size:12.5px; font-weight:600; color:" + (selPort && !eff(selPort).nodeId ? t.error : t.text) + "; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;",
       nodeIcon: this.icon("node", 13),
-      nodeOptions: this.NODES.map(n => {
+      // 접점 노드 = 타이핑 검색 콤보 · 항목은 노드 ID 만(#195 C ⑫)
+      nodeQuery: s.nodeQuery || "",
+      onNodeQuery: (ev) => this.setState({ nodeQuery: ev.target.value, nodeMenu: true }),
+      openNodeMenu: () => { if (!isReadonly) this.setState({ nodeMenu: true, ownerMenu: false, pickMode: false }); },
+      nodeInput: "flex:1; min-width:0; box-sizing:border-box; padding:7px 9px; border:1px solid " + (selPort && !eff(selPort).nodeId ? t.error : t.border) + "; border-radius:5px; background:" + (isReadonly ? t.headBg : t.paper) + "; font:inherit; font-size:12.5px; font-weight:600; color:" + t.text + ";",
+      nodeEmptyRow: "padding:8px 10px; font-size:11.5px; font-weight:600; color:" + t.textFaint + ";",
+      nodeOptionsEmpty: this.NODES.filter(n => n.id.indexOf((s.nodeQuery || "").trim()) !== -1).length === 0,
+      nodeOptions: this.NODES.filter(n => n.id.indexOf((s.nodeQuery || "").trim()) !== -1).map(n => {
         const on = selPort && eff(selPort).nodeId === n.id;
         return {
           name: n.id,
-          id: n.type === "work" ? "작업" : "정차",
           _style: "display:flex; align-items:center; justify-content:space-between; gap:8px; padding:8px 10px; cursor:pointer; border-bottom:1px solid " + t.borderSoft + "; background:" + (on ? (dark ? "rgba(66,165,245,.12)" : "rgba(21,101,192,.06)") : "transparent") + ";",
           _nameStyle: "font-size:12.5px; font-weight:600; color:" + (on ? t.primary : t.text) + ";",
           _idStyle: "font-size:11px; color:" + t.textFaint + "; font-family:ui-monospace, SFMono-Regular, Menlo, monospace;",
-          _onClick: () => applyToSelection({ nodeId: n.id }),
+          _onClick: () => { applyToSelection({ nodeId: n.id }); this.setState({ nodeQuery: "" }); },
         };
       }),
       portKindLabel: selPort ? ({ dock: "도킹", charge: "충전", pick: "픽", grid: "격자 셀" })[selPort.kind] : "",

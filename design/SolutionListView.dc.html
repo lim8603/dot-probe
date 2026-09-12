@@ -14,7 +14,9 @@
 <div style="{{ cWrap }}">
   <div style="{{ pageHdr }}">
     <div style="{{ hdrLeft }}">
-      <span style="{{ crumb }}">솔루션</span>
+      <span style="{{ crumbRoot }}">솔루션</span>
+      <span style="{{ crumbSep }}">/</span>
+      <span style="{{ crumb }}">솔루션 관리</span>
     </div>
   </div>
 
@@ -289,6 +291,9 @@ class Component extends DCLogic {
       cWrap: "position:relative; display:flex; flex-direction:column; height:100%; min-height:640px; background:" + t.paper + "; border:1px solid " + t.border + "; border-radius:10px; overflow:hidden; font-family:Pretendard, Roboto, 'Helvetica Neue', Arial, sans-serif; color:" + t.text + ";",
       pageHdr: "flex:none; display:flex; align-items:center; justify-content:space-between; gap:16px; padding:14px 20px; border-bottom:1px solid " + t.border + ";",
       hdrLeft: "display:flex; align-items:center; gap:10px; min-width:0;",
+      // 제목 = 브레드크럼 마지막 칸(D7) — 메뉴 낱말 「솔루션 관리」가 그대로 선다
+      crumbRoot: "font-size:16px; font-weight:600; color:" + t.textFaint + ";",
+      crumbSep: "font-size:14px; font-weight:600; color:" + t.textFaint + ";",
       crumb: "font-size:16px; font-weight:700; color:" + t.text + ";",
       bodyRow: "flex:1; min-height:0; display:flex; gap:16px; padding:16px 20px 20px;",
       colList: "flex:none; width:452px; display:flex; flex-direction:column; border:1px solid " + t.border + "; border-radius:8px; overflow:hidden;",

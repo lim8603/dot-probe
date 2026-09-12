@@ -29,29 +29,17 @@ a { color: #1565C0; text-decoration: none; } a:hover { color: #0D47A1; }
         </sc-if>
       </div>
       <div style="{{ hdrActions }}">
-        <sc-if value="{{ showPromote }}" hint-placeholder-val="{{ true }}">
-          <button style="{{ primaryBtn }}">승격</button>
-        </sc-if>
-        <sc-if value="{{ showEditLayout }}" hint-placeholder-val="{{ true }}">
-          <button style="{{ outlineBtn }}">레이아웃 편집</button>
-        </sc-if>
-        <sc-if value="{{ showBgUpdate }}" hint-placeholder-val="{{ true }}">
-          <button style="{{ outlineBtn }}" onClick="{{ openRepin }}">배경 업데이트</button>
-        </sc-if>
-        <sc-if value="{{ showRunToggle }}" hint-placeholder-val="{{ false }}">
-          <button style="{{ dangerOutlineBtn }}">정지</button>
-        </sc-if>
-        <sc-if value="{{ showReactivate }}" hint-placeholder-val="{{ false }}">
-          <button style="{{ primaryBtn }}">재활성화</button>
-        </sc-if>
-        <sc-if value="{{ showExport }}" hint-placeholder-val="{{ false }}">
-          <button style="{{ outlineBtn }}" onClick="{{ openExport }}">연동 참조표 내보내기</button>
-        </sc-if>
-        <sc-if value="{{ exportBlocked }}" hint-placeholder-val="{{ false }}">
-          <span style="{{ exportNote }}">{{ exportNoteText }}</span>
-        </sc-if>
+        <button style="{{ promoteBtn }}" disabled="{{ promoteOff }}" title="{{ promoteTip }}" onClick="{{ onPromote }}">승격</button>
+        <button style="{{ editLayoutBtn }}" disabled="{{ editLayoutOff }}" title="{{ editLayoutTip }}" onClick="{{ onEditLayout }}">레이아웃 편집</button>
+        <button style="{{ bgUpdateBtn }}" disabled="{{ bgUpdateOff }}" title="{{ bgUpdateTip }}" onClick="{{ onBgUpdate }}">배경 업데이트</button>
+        <button style="{{ runToggleBtn }}" disabled="{{ runToggleOff }}" title="{{ runToggleTip }}" onClick="{{ onRunToggle }}">{{ runToggleLabel }}</button>
+        <button style="{{ outlineBtn }}" onClick="{{ openExport }}" title="{{ exportTip }}">연동 참조표 내보내기</button>
       </div>
     </div>
+
+    <sc-if value="{{ hasNotice }}" hint-placeholder-val="{{ false }}">
+      <div style="{{ noticeBar }}">{{ noticeText }}</div>
+    </sc-if>
 
     <div style="{{ attrRow }}">
       <div style="{{ attrCol }}">
@@ -392,7 +380,8 @@ class Component extends DCLogic {
     const isDraft = lifecycle === "draft";
     const manifest = [
       { label: "배경", value: isDraft ? "B동-1층 v3 · 월드팩은 승격 시 생성됩니다" : "B동-1층 v3 @a1b2c3d4", hasLink: true, linkText: "버전 계보" },
-      { label: "오버레이", value: "온도 센서 오버레이 v2", hasLink: false },
+      // 오버레이 = 무엇이 몇 개인지(#195 C ④ · 구역은 게이트가 본다)
+      { label: "오버레이", value: "노드 24 · 링크 31 · 설비 6 · 포트 9", hasLink: false },
       { label: "규약 핀", kind: "protocol", value: "", hasLink: false },
       { label: "트래픽 정책", value: "교차로 우선순위 정책 v1", hasLink: false },
       { label: "규칙", value: "12건", hasLink: true, linkText: "규칙 보기" },
@@ -427,7 +416,7 @@ class Component extends DCLogic {
     const t = this.palette();
     const dark = !!this.props.dark;
     const s = this.state;
-    const lifecycle = this.props.lifecycle ?? "draft";
+    const lifecycle = s.lifeOverride || (this.props.lifecycle ?? "draft");
     const isDraft = lifecycle === "draft", isLive = lifecycle === "live", isRetired = lifecycle === "retired";
     const d = this.data(lifecycle);
     const tab = s.tab;
@@ -538,10 +527,38 @@ class Component extends DCLogic {
       execChip: "display:inline-flex; align-items:center; gap:6px; height:22px; padding:0 10px; border-radius:11px; font-size:12px; font-weight:600; background:" + (dark ? "rgba(102,187,106,.14)" : "rgba(46,125,50,.08)") + "; color:" + t.success + ";",
       execDot: "width:7px; height:7px; border-radius:50%; background:" + t.success + "; animation:dcpulse 1.6s ease-in-out infinite;",
 
-      showPromote: isDraft, showEditLayout: isDraft, showBgUpdate: !isRetired, showRunToggle: isLive, showReactivate: isRetired,
+      // 헤더 액션 = 상시 표시 · 상태 때문에 못 쓰면 비활성 + 사유 툴팁(D8). 숨김은 권한 축에만
       primaryBtn: btnBase + " border:none; background:" + t.primary + "; color:#fff;",
       outlineBtn: btnBase + " border:1px solid " + t.border + "; background:transparent; color:" + t.text + ";",
       dangerOutlineBtn: btnBase + " border:1px solid " + t.error + "; background:transparent; color:" + t.error + ";",
+      promoteOff: !isDraft,
+      promoteTip: isDraft ? "승격 게이트를 확인하고 라이브로 올립니다" : isLive ? "이미 라이브입니다 — 초안만 승격합니다" : "보관된 솔루션은 승격하지 않습니다 — 먼저 재활성화합니다",
+      promoteBtn: btnBase + (isDraft
+        ? " border:none; background:" + t.primary + "; color:#fff;"
+        : " border:none; background:" + (dark ? "#3a3a3a" : "#e0e0e0") + "; color:" + t.textFaint + "; cursor:default;"),
+      onPromote: () => { if (!isDraft) return; this.setState({ tab: "gates", notice: "승격 게이트 탭으로 이동했습니다 — 항목을 모두 통과해야 라이브가 됩니다." }); },
+      editLayoutOff: !isDraft,
+      editLayoutTip: isDraft ? "이 솔루션의 오버레이를 레이아웃 편집기에서 고칩니다" : "라이브 · 보관 솔루션의 레이아웃은 고치지 않습니다 — 복제해 초안에서 고칩니다",
+      editLayoutBtn: btnBase + " border:1px solid " + t.border + "; background:transparent; color:" + (isDraft ? t.text : t.textFaint) + ";" + (isDraft ? "" : " cursor:default;"),
+      onEditLayout: () => { if (!isDraft) return; this.setState({ notice: "레이아웃 편집기가 이 솔루션의 오버레이로 열립니다." }); },
+      bgUpdateOff: isRetired,
+      bgUpdateTip: isRetired ? "보관된 솔루션은 배경을 다시 핀하지 않습니다" : "핀한 배경을 다른 버전으로 바꿉니다",
+      bgUpdateBtn: btnBase + " border:1px solid " + t.border + "; background:transparent; color:" + (isRetired ? t.textFaint : t.text) + ";" + (isRetired ? " cursor:default;" : ""),
+      onBgUpdate: () => { if (isRetired) return; this.setState({ repinOpen: true }); },
+      runToggleLabel: isRetired ? "재활성화" : "정지",
+      runToggleOff: isDraft,
+      runToggleTip: isDraft ? "초안은 실행 중이 아닙니다 — 승격 후에 정지할 수 있습니다" : isRetired ? "보관을 풀고 초안으로 되돌립니다" : "실행을 멈춥니다 — 발행된 오더는 그대로 끝납니다",
+      runToggleBtn: btnBase + (isRetired
+        ? " border:none; background:" + t.primary + "; color:#fff;"
+        : " border:1px solid " + (isDraft ? t.border : t.error) + "; background:transparent; color:" + (isDraft ? t.textFaint : t.error) + ";" + (isDraft ? " cursor:default;" : "")),
+      onRunToggle: () => {
+        if (isDraft) return;
+        if (isRetired) { this.setState({ lifeOverride: "draft", notice: "재활성화되었습니다 — 초안으로 돌아왔습니다." }); return; }
+        this.setState({ notice: "정지 요청을 보냈습니다 — 진행 중인 오더는 끝까지 수행됩니다." });
+      },
+      hasNotice: !!s.notice,
+      noticeText: s.notice || "",
+      noticeBar: "margin:0 0 12px; padding:9px 12px; border-radius:6px; font-size:12.5px; font-weight:600; line-height:1.5; background:" + (dark ? "rgba(66,165,245,.12)" : "rgba(21,101,192,.07)") + "; color:" + t.primary + "; border:1px solid " + (dark ? "rgba(66,165,245,.3)" : "rgba(21,101,192,.25)") + ";",
 
       attrRow: "display:flex; align-items:stretch; gap:28px; flex-wrap:wrap; padding-bottom:14px;",
       attrCol: "display:flex; flex-direction:column; gap:3px; min-width:0;",
@@ -562,17 +579,17 @@ class Component extends DCLogic {
       isGates: tab === "gates",
       dark: dark,
       gateScenario: isDraft ? "fail" : "pass",
-      gateCandidateSub: "핀한 배경 " + (this.props.mapPin || "v3") + " → 프로덕션",
+      // 후보 부제 = 배경 이름 · 버전(#195 C ③)
+      gateCandidateSub: (this.props.mapName || "B동-1층") + " · " + (this.props.mapPin || "v3"),
 
       // 연동 참조표 — 상위 시스템이 오더 파라미터를 채울 때 필요한 이름·ID 묶음.
       // 라이브만 낸다: 초안·보관의 이름은 아직/이미 실물이 아니다
-      showExport: isLive,
-      exportBlocked: !isLive,
-      exportNoteText: isDraft ? "라이브가 되면 연동 참조표를 낼 수 있습니다" : "보관된 솔루션은 참조표를 내지 않습니다",
+      // 참조표는 초안 · 보관도 낸다(D9) — 시트 머리에 라이프사이클과 오버레이 버전이 찍힌다
+      exportTip: isDraft ? "초안 값으로 내보냅니다 — 시트 머리에 「승격 전 값」이 찍힙니다" : isRetired ? "보관 시점 값으로 내보냅니다" : "지금 라이브 값으로 내보냅니다",
       exportOpen: !!s.exportOpen,
       openExport: () => this.setState({ exportOpen: true }),
       closeExport: () => this.setState({ exportOpen: false }),
-      exportSub: "상위 시스템(MES · WMS)이 오더 파라미터를 채울 때 쓰는 이름 · ID 묶음입니다.",
+      exportSub: "상위 시스템(MES · WMS)이 오더 파라미터를 채울 때 쓰는 이름 · ID 묶음입니다. 시트 머리에 라이프사이클과 오버레이 버전이 찍힙니다.",
       exportFormats: [{ k: "xlsx", label: "xlsx" }, { k: "csv", label: "csv" }, { k: "json", label: "json" }].map(f => {
         const on = (s.exportFmt || "xlsx") === f.k;
         return {
@@ -592,7 +609,7 @@ class Component extends DCLogic {
         { name: "운반물 타입", meta: "이름 · ID" },
         { name: "작업양식별 자리 스키마", meta: "자리 · 종류" },
       ],
-      exportFoot: "핀된 구성 기준 — " + (s.exportFmt || "xlsx") + " 한 파일",
+      exportFoot: (isDraft ? "승격 전 값 · 오버레이 v2" : isRetired ? "보관 시점 값 · 오버레이 v2" : "라이브 값 · 오버레이 v2") + " — " + (s.exportFmt || "xlsx") + " 한 파일",
 
       card: cardBase,
       cardHead: "display:flex; align-items:center; gap:8px; flex-wrap:wrap; padding:12px 16px; border-bottom:1px solid " + t.border + ";",
