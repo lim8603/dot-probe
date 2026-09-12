@@ -31,6 +31,7 @@
       "required": "此项为必填项"
     },
     "detail": {
+      "export": "导出",
       "name": "名称",
       "save": "保存",
       "saved": "已保存",
@@ -121,13 +122,14 @@
     "entities": {
       "users": "用户",
       "maps": "底图",
-      "robot_instances": "机器人个体",
-      "payload_instances": "载具个体",
+      "robot_instances": "机器人",
+      "payload_instances": "载具",
       "equipments": "设备",
       "work_instruction_packs": "作业指导书",
       "job_templates": "作业模板",
       "solutions": "解决方案",
-      "protocols": "协议"
+      "protocols": "协议",
+      "sw_instances": "软件"
     },
     "delete": {
       "blockedTitle": "仍有数据引用该组织，无法删除",
@@ -162,8 +164,7 @@
       "width_mm": "宽 W (mm)",
       "depth_mm": "深 D (mm)",
       "height_mm": "高 H (mm)",
-      "ports": "端口阵列",
-      "portsHelp": "以行 × 列 × 层声明后，布置时端口按此阵列生成 — 故障端口停用，不删除"
+      "ports": "端口阵列"
     },
     "kinds": {
       "Charger": "充电器",
@@ -798,7 +799,7 @@
         "serial": "序列号",
         "state": "状态",
         "registeredAt": "登记日期",
-        "runtime": "运行"
+        "runtime": "实时位置"
       },
       "states": {
         "Active": "启用",
@@ -821,7 +822,7 @@
     }
   },
   "solutions": {
-    "title": "解决方案",
+    "title": "解决方案管理",
     "filterPlaceholder": "按名称搜索",
     "columns": {
       "name": "名称",
@@ -864,6 +865,15 @@
     "cloned": "已创建副本",
     "cloneName": "{{name}}（副本）",
     "rbacCaption": "晋级需要 Admin 权限，其余变更需要 Dev/Admin 权限",
+    "reasons": {
+      "notDraft": "仅草稿可操作 — 在线 · 归档请复制后修改",
+      "running": "运行中无法晋级 — 请先停止",
+      "retired": "归档的解决方案无法运行"
+    },
+    "referenceSheet": "导出对接参照表",
+    "referenceSheetHint": "草稿导出的是晋级前的值 — 表头标有生命周期",
+    "referenceSheetFailed": "无法下载参照表",
+    "referenceSheetFormats": { "json": "JSON", "csv": "CSV", "xlsx": "Excel (xlsx)" },
     "backgroundPin": "背景 {{name}}",
     "repinCaption": "重新固定 + 重新校验 Layout Integrity — 不会自动传播",
     "tabs": {
@@ -893,7 +903,7 @@
       "swPreserved": "不在列表中的 {{count}} 个现有固定将在保存时保留",
       "overlay": "覆盖层",
       "overlayLoading": "加载中…",
-      "overlayCounts": "节点 {{nodes}} · 连线 {{links}} · 区域 {{zones}}",
+      "overlayCounts": "节点 {{nodes}} · 连线 {{links}} · 区域 {{zones}} · 设备 {{equipments}} · 端口 {{ports}}",
       "overlayEmpty": "尚未绘制布局"
     },
     "robots": {
@@ -950,6 +960,8 @@
     "subtitle": "通过关卡后将切换该背景的 Live 解决方案",
     "replaceLive": "当前 Live：{{name}} → 将被切换",
     "firstLive": "这将是该背景的第一个 Live 解决方案",
+    "candidate": "已固定底图：{{name}} · v{{version}}",
+    "candidateNone": "已固定底图：无已发布版本",
     "checklist": "验证清单",
     "checkPending": "等待中",
     "checkRunning": "验证进行中…",
@@ -1230,6 +1242,7 @@
       "invalid": "固定作业需要动作；作业指示书步骤需要选择"
     },
     "detail": {
+      "export": "导出",
       "placeholderTitle": "请选择作业模板",
       "placeholderDescription": "在左侧列表中选择作业模板，即可查看其任务骨架的步骤顺序。",
       "updatedAt": "更新日期",
@@ -1764,7 +1777,7 @@
           },
           "s3": {
             "title": "导出",
-            "body": "向外导出骨架在在线解决方案详情的对接参照表中进行，不在此处。"
+            "body": "作业模板详情的「导出」将骨架下载为 JSON — 与添加对话框的文件导入往返。"
           },
           "s4": {
             "title": "尚未提供",

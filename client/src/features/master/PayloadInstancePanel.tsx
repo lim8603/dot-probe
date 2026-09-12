@@ -162,6 +162,7 @@ export default function PayloadInstancePanel({
         renderCell: (params) => (
           <InstanceRuntimeLink
             to={`/fleet?payload=${encodeURIComponent(String(params.row.serial_number))}`}
+            label={t('payloads.instances.columns.runtime')}
           />
         ),
       },

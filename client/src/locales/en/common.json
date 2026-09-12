@@ -15,7 +15,7 @@
     "fleet": "Fleet",
     "rules": "Rules",
     "analysis": "Analysis",
-    "solutions": "Manage",
+    "solutions": "Solution management",
     "compare": "Compare",
     "promote": "Promote",
     "deploy": "Deploy",
@@ -39,7 +39,6 @@
     "back": "Back",
     "forward": "Forward",
     "page": {
-      "solutions": "Solutions",
       "compare": "Solution comparison",
       "promote": "Promotion gate",
       "deploy": "Deployment status"
@@ -83,6 +82,7 @@
   },
     "file": {
       "pick": "Choose file",
+      "none": "No file selected",
       "replace": "Replace"
     },
   "crud": {

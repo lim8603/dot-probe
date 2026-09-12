@@ -1257,14 +1257,21 @@ export interface components {
         SheetSolution: {
             /** Format: uuid */
             id: string;
+            /** @description `draft` = pre-promotion values, `live` = what runs, `retired` = what ran. */
+            lifecycle: string;
             /** Format: uuid */
             map_id: string;
             /** Format: uuid */
             map_version_id?: string | null;
             name: string;
+            /**
+             * Format: int32
+             * @description Overlay revision the sections were read from (0 = nothing drawn yet).
+             */
+            overlay_version: number;
             /** Format: int32 */
             version: number;
-            /** @description The promotion artifact this sheet describes (ADR-067). */
+            /** @description The promotion artifact this sheet describes (ADR-067) — absent on a draft. */
             world_pack_hash?: string | null;
         };
         SheetZone: {

@@ -15,7 +15,7 @@
     "fleet": "관제",
     "rules": "규칙",
     "analysis": "분석",
-    "solutions": "관리",
+    "solutions": "솔루션 관리",
     "compare": "비교",
     "promote": "승격",
     "deploy": "배포",
@@ -39,7 +39,6 @@
     "back": "뒤로 가기",
     "forward": "앞으로 가기",
     "page": {
-      "solutions": "솔루션",
       "compare": "솔루션 비교",
       "promote": "승격 게이트",
       "deploy": "배포 현황"
@@ -83,6 +82,7 @@
   },
     "file": {
       "pick": "파일 선택",
+      "none": "선택된 파일이 없습니다",
       "replace": "교체"
     },
   "crud": {

@@ -46,7 +46,7 @@ test('솔루션 생성→승격→클론→라이브 스위칭 + 이력', async 
   await publishBackgroundVersion(request, auth, map.id);
 
   await page.goto('/solutions');
-  await expect(page.getByRole('heading', { name: '솔루션', exact: true })).toBeVisible();
+  await expect(page.getByRole('heading', { name: '솔루션 관리', exact: true })).toBeVisible();
   const dialog = page.getByRole('dialog');
 
   // ── 생성: 배경 선택 → 그 배경의 월드팩(버전) 선택 ─────────────────────────

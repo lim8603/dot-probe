@@ -637,11 +637,9 @@ export default function EquipmentsView() {
           ))}
         </Box>
         <Box>
-          <Typography variant="subtitle2" sx={{ fontWeight: 600, mb: 0.25 }}>
+          {/* 포트 배열의 규칙(가감은 행 · 열 · 단 · 고장은 끈다)은 「?」 드로어 절이 말한다(#195 5.5). */}
+          <Typography variant="subtitle2" sx={{ fontWeight: 600, mb: 0.5 }}>
             {t('equipments.form.ports')}
-          </Typography>
-          <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mb: 0.5 }}>
-            {t('equipments.form.portsHelp')}
           </Typography>
           <Controller
             name="ports"

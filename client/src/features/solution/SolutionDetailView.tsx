@@ -12,6 +12,7 @@ import {
   DialogTitle,
   IconButton,
   Link,
+  Menu,
   MenuItem,
   Paper,
   Stack,
@@ -23,6 +24,7 @@ import {
   TableRow,
   Tabs,
   TextField,
+  Tooltip,
   Typography,
 } from '@mui/material';
 import { ArrowBack as ArrowBackIcon, ArrowUpward as ArrowUpwardIcon, ContentCopy as ContentCopyIcon, Edit as EditIcon, Lock as LockOutlinedIcon, PlayArrow as PlayArrowIcon, PushPin as PushPinOutlinedIcon, Restore as RestoreIcon, Stop as StopIcon } from '../../components/icons';
@@ -38,6 +40,23 @@ import { usePermission } from '../auth/usePermission';
 import PromotionGateDialog from './PromotionGateDialog';
 import VersionLineagePanel from './VersionLineagePanel';
 import { isRunning, lifecycleChip, shortHash } from './solutionMeta';
+import { downloadBlob, fileNameSafe } from '../../components/master/downloadFile';
+
+const SHEET_FORMATS = ['json', 'csv', 'xlsx'] as const;
+type SheetFormat = (typeof SHEET_FORMATS)[number];
+
+/**
+ * 헤더 액션 한 칸 — `reason` 이 있으면 툴팁으로 말한다(#195 D8: 잠긴 버튼의 사유는 그 자리에).
+ * MUI Tooltip 은 잠긴 버튼에 이벤트가 안 닿으므로 `span` 으로 감싼다. `asHint` 는 잠기지 않은 버튼의 보조 설명.
+ */
+function HeaderAction({ reason, asHint, children }: { reason: string | null; asHint?: boolean; children: React.ReactElement }) {
+  if (!reason) return children;
+  return (
+    <Tooltip title={reason} placement="bottom" describeChild={asHint}>
+      <span style={{ display: 'inline-flex' }}>{children}</span>
+    </Tooltip>
+  );
+}
 import { useMapVersion, useMapVersions } from './useMapVersions';
 import { useOverlayDocument } from '../layout/useOverlayDocument';
 import { type Protocol } from '../master/useProtocols';
@@ -108,6 +127,30 @@ export default function SolutionDetailView() {
   const [gateOpen, setGateOpen] = useState(false);
   const [lineageOpen, setLineageOpen] = useState(false);
   const [repinOpen, setRepinOpen] = useState(false);
+  const [sheetAnchor, setSheetAnchor] = useState<HTMLElement | null>(null);
+  const [sheetBusy, setSheetBusy] = useState(false);
+
+  // 연동 참조표(TASK-178 S0 ③ · #195 D9 초안도) — 서버 바이트를 그대로 파일로. 이름은 솔루션 이름을 따른다.
+  const exportSheet = useCallback(
+    async (format: SheetFormat) => {
+      if (!solution) return;
+      setSheetAnchor(null);
+      setSheetBusy(true);
+      try {
+        const blob = await apiClient.getBlob(
+          `/solutions/${solution.id}/reference-sheet?format=${format}`,
+        );
+        downloadBlob(`reference-sheet-${fileNameSafe(solution.name)}.${format}`, blob);
+      } catch (e) {
+        dispatch(
+          notificationEnqueued(e instanceof ApiError ? e.message : t('detail.referenceSheetFailed'), 'error'),
+        );
+      } finally {
+        setSheetBusy(false);
+      }
+    },
+    [solution, dispatch, t],
+  );
 
   const toast = useCallback(
     (message: string, severity: 'success' | 'error' | 'warning') =>
@@ -378,44 +421,45 @@ export default function SolutionDetailView() {
             )}
           </Stack>
           <Stack alignItems="flex-end" spacing={0.5}>
+            {/*
+             * #195 D8 — 권한이 없으면 숨기고, 상태 때문에 못 쓰면 **보이되 잠그고 사유를 툴팁**으로 말한다.
+             * 그래서 라이브 · 보관에서도 「레이아웃 편집」이 보이고, 왜 안 되는지가 그 자리에 있다.
+             */}
             <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap>
-              {isDraft && canPromote && (
-                <Button
-                  size="small"
-                  variant="contained"
-                  startIcon={<ArrowUpwardIcon />}
-                  disabled={busy || running}
-                  onClick={() => setGateOpen(true)}
+              {canPromote && (
+                <HeaderAction
+                  reason={running ? t('detail.reasons.running') : !isDraft && !isRetired ? t('detail.reasons.notDraft') : null}
                 >
-                  {t('detail.promote')}
-                </Button>
+                  <Button
+                    size="small"
+                    variant="contained"
+                    startIcon={isRetired ? <RestoreIcon /> : <ArrowUpwardIcon />}
+                    disabled={busy || running || isLive}
+                    onClick={() => setGateOpen(true)}
+                  >
+                    {isRetired ? t('detail.reactivate') : t('detail.promote')}
+                  </Button>
+                </HeaderAction>
               )}
-              {isRetired && canPromote && (
-                <Button
-                  size="small"
-                  variant="contained"
-                  startIcon={<RestoreIcon />}
-                  disabled={busy || running}
-                  onClick={() => setGateOpen(true)}
-                >
-                  {t('detail.reactivate')}
-                </Button>
+              {canWrite && (
+                <HeaderAction reason={isDraft ? null : t('detail.reasons.notDraft')}>
+                  <Button
+                    size="small"
+                    variant="outlined"
+                    startIcon={<EditIcon />}
+                    disabled={busy || !isDraft}
+                    onClick={() => void navigate(`/solutions/${solution.id}/layout`)}
+                  >
+                    {t('detail.editLayout')}
+                  </Button>
+                </HeaderAction>
               )}
-              {isDraft && canWrite && (
-                <Button
-                  size="small"
-                  variant="outlined"
-                  startIcon={<EditIcon />}
-                  disabled={busy}
-                  onClick={() => void navigate(`/solutions/${solution.id}/layout`)}
-                >
-                  {t('detail.editLayout')}
-                </Button>
-              )}
-              {isDraft && canWrite && (
-                <Button size="small" variant="outlined" disabled={busy} onClick={() => setRepinOpen(true)}>
-                  {t('detail.updateBackground')}
-                </Button>
+              {canWrite && (
+                <HeaderAction reason={isDraft ? null : t('detail.reasons.notDraft')}>
+                  <Button size="small" variant="outlined" disabled={busy || !isDraft} onClick={() => setRepinOpen(true)}>
+                    {t('detail.updateBackground')}
+                  </Button>
+                </HeaderAction>
               )}
               {canWrite && (
                 <Button
@@ -428,17 +472,38 @@ export default function SolutionDetailView() {
                   {t('detail.clone')}
                 </Button>
               )}
-              {!isRetired && canOperate && (
+              {/* 참조표는 라이프사이클과 무관하게 낸다(#195 D9) — 초안은 시트 머리가 「승격 전」을 말한다. */}
+              <HeaderAction reason={isDraft ? t('detail.referenceSheetHint') : null} asHint>
                 <Button
                   size="small"
                   variant="outlined"
-                  color={running ? 'error' : 'primary'}
-                  startIcon={running ? <StopIcon /> : <PlayArrowIcon />}
-                  disabled={busy}
-                  onClick={startStop}
+                  disabled={sheetBusy}
+                  data-testid="solution-reference-sheet"
+                  onClick={(e) => setSheetAnchor(e.currentTarget)}
                 >
-                  {running ? t('detail.stop') : t('detail.start')}
+                  {t('detail.referenceSheet')}
                 </Button>
+              </HeaderAction>
+              <Menu anchorEl={sheetAnchor} open={sheetAnchor !== null} onClose={() => setSheetAnchor(null)}>
+                {SHEET_FORMATS.map((format) => (
+                  <MenuItem key={format} onClick={() => void exportSheet(format)}>
+                    {t(`detail.referenceSheetFormats.${format}`)}
+                  </MenuItem>
+                ))}
+              </Menu>
+              {canOperate && (
+                <HeaderAction reason={isRetired ? t('detail.reasons.retired') : null}>
+                  <Button
+                    size="small"
+                    variant="outlined"
+                    color={running ? 'error' : 'primary'}
+                    startIcon={running ? <StopIcon /> : <PlayArrowIcon />}
+                    disabled={busy || isRetired}
+                    onClick={startStop}
+                  >
+                    {running ? t('detail.stop') : t('detail.start')}
+                  </Button>
+                </HeaderAction>
               )}
             </Stack>
             <Typography variant="caption" color="text.secondary">
@@ -495,6 +560,7 @@ export default function SolutionDetailView() {
       {gateOpen && (
         <PromotionGateDialog
           solution={solution}
+          backgroundName={map?.name ?? null}
           open
           onClose={() => setGateOpen(false)}
           onPromoted={() => void load()}
@@ -577,20 +643,18 @@ function CompositionTab({
   // 부분인데 매니페스트에서 빠져 있었다(#111 시안 대조). 배경·정책·SW 핀만
   // 보이면 "이 번들이 고정한 구성"을 읽고도 레이아웃을 그렸는지조차 알 수 없다.
   const overlay = useOverlayDocument(solution.id);
+  // 다섯 객체 수 전부(#195 11.5) — 비었는지 판정도 같은 다섯으로.
   const overlayCounts = overlay.loading
     ? null
     : {
         nodes: overlay.doc.nodes.length,
         links: overlay.doc.links.length,
         zones: overlay.doc.zones.length,
+        equipments: overlay.doc.equipments.length,
+        ports: overlay.doc.ports.length,
       };
   const overlayEmpty =
-    overlayCounts !== null &&
-    overlayCounts.nodes === 0 &&
-    overlayCounts.links === 0 &&
-    overlayCounts.zones === 0 &&
-    overlay.doc.ports.length === 0 &&
-    overlay.doc.equipments.length === 0;
+    overlayCounts !== null && Object.values(overlayCounts).every((n) => n === 0);
 
   const pinnedIds = asStringArray(solution.sw_package_ids);
   // 규약 핀 (ADR-063 결정 6): 초안은 승격 때 오버레이 참조를 핀하므로 참조 수만 보이고,

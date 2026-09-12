@@ -15,7 +15,7 @@
     "fleet": "管控",
     "rules": "规则",
     "analysis": "分析",
-    "solutions": "管理",
+    "solutions": "解决方案管理",
     "compare": "比较",
     "promote": "晋级",
     "deploy": "部署",
@@ -39,7 +39,6 @@
     "back": "后退",
     "forward": "前进",
     "page": {
-      "solutions": "解决方案",
       "compare": "解决方案比较",
       "promote": "晋升门",
       "deploy": "部署状态"
@@ -83,6 +82,7 @@
   },
     "file": {
       "pick": "选择文件",
+      "none": "未选择文件",
       "replace": "替换"
     },
   "crud": {

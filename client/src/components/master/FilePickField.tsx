@@ -4,9 +4,9 @@ import { useTranslation } from 'react-i18next';
 import { InsertDriveFileOutlined as FileIcon, UploadFile as UploadIcon } from '../icons';
 
 /**
- * 파일 한 개 고르기 — 추가 다이얼로그의 「파일 선택」 줄 (디자인 2차 A).
+ * 파일 한 개 고르기 — 추가 다이얼로그의 「파일 선택」 줄 (디자인 2차 A · #195 3.1 재배치).
  *
- * 고르기 전 = 업로드 버튼 하나, 고른 뒤 = 파일 아이콘 · 이름 · `summary`(칩 등) · 「교체」.
+ * 한 줄 = 왼쪽 글(고르기 전 「선택된 파일이 없습니다」 · 고른 뒤 이름 + `summary`) · 오른쪽 버튼(「파일 선택」 · 「교체」).
  * 읽기 · 분석 · 검증은 호출자가 `onPick` 에서 한다 — 이 조각은 input 과 표시만 맡는다.
  * 같은 파일을 다시 고를 수 있게 input 값은 매번 비운다.
  */
@@ -76,14 +76,19 @@ export default function FilePickField({
           </Button>
         </Stack>
       ) : (
-        <Button
-          variant="outlined"
-          startIcon={<UploadIcon />}
-          onClick={() => input.current?.click()}
-          sx={{ alignSelf: 'flex-start' }}
+        <Stack
+          direction="row"
+          spacing={1.5}
+          alignItems="center"
+          sx={{ p: 1.25, border: 1, borderColor: 'divider', borderRadius: 1 }}
         >
-          {t('file.pick')}
-        </Button>
+          <Typography variant="body2" color="text.secondary" sx={{ flex: 1, minWidth: 0 }}>
+            {t('file.none')}
+          </Typography>
+          <Button variant="outlined" size="small" startIcon={<UploadIcon />} onClick={() => input.current?.click()}>
+            {t('file.pick')}
+          </Button>
+        </Stack>
       )}
       {error && <Alert severity="error">{error}</Alert>}
     </Stack>

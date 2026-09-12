@@ -11,6 +11,7 @@ import VersionTab from '../../components/master/VersionTab';
 import EditToggleBar from '../../components/master/EditToggleBar';
 import ReferenceTable from '../../components/master/ReferenceTable';
 import { pinNoteFor, sortNewestFirst, toVersionRow, type VersionRow } from '../../components/master/versionRows';
+import { downloadJson, fileNameSafe } from '../../components/master/downloadFile';
 import InstructionStepEditor from './InstructionStepEditor';
 import { OrganizationSelect } from './OrganizationField';
 import { useOrganizations, useOrganizationLabel } from './useOrganizations';
@@ -319,18 +320,37 @@ export default function WorkInstructionDetailPanel({ pack, canWrite, onChanged, 
               ]
         }
         extra={
-          canWrite && !editing && tab === 'compose' ? (
-            <Button
-              size="small"
-              variant="text"
-              color="error"
-              sx={{ textTransform: 'none' }}
-              disabled={busy || detail.pack.referenced_by_count > 0}
-              title={detail.pack.referenced_by_count > 0 ? t('workInstructions.detail.referencedHint') : undefined}
-              onClick={() => setConfirmDelete(true)}
-            >
-              {t('workInstructions.detail.delete')}
-            </Button>
+          !editing && tab === 'compose' ? (
+            <Stack direction="row" spacing={0.5}>
+              {/* 내보내기 = 추가 다이얼로그의 파일 임포트와 같은 모양(pack.name · steps[step_type · parameters]) — 왕복한다(#195 8.3). */}
+              <Button
+                size="small"
+                variant="text"
+                sx={{ textTransform: 'none' }}
+                data-testid="work-instruction-export"
+                onClick={() =>
+                  downloadJson(`${fileNameSafe(detail.pack.name)}-v${detail.pack.version}.json`, {
+                    pack: { name: detail.pack.name },
+                    steps: detail.steps.map((s) => ({ step_type: s.step_type, parameters: s.parameters })),
+                  })
+                }
+              >
+                {t('workInstructions.detail.export')}
+              </Button>
+              {canWrite && (
+                <Button
+                  size="small"
+                  variant="text"
+                  color="error"
+                  sx={{ textTransform: 'none' }}
+                  disabled={busy || detail.pack.referenced_by_count > 0}
+                  title={detail.pack.referenced_by_count > 0 ? t('workInstructions.detail.referencedHint') : undefined}
+                  onClick={() => setConfirmDelete(true)}
+                >
+                  {t('workInstructions.detail.delete')}
+                </Button>
+              )}
+            </Stack>
           ) : null
         }
       >

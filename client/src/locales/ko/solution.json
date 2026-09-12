@@ -31,6 +31,7 @@
       "required": "필수 항목입니다"
     },
     "detail": {
+      "export": "내보내기",
       "name": "명칭",
       "save": "저장",
       "saved": "저장되었습니다",
@@ -121,13 +122,14 @@
     "entities": {
       "users": "사용자",
       "maps": "배경",
-      "robot_instances": "로봇 개체",
-      "payload_instances": "운반물 개체",
+      "robot_instances": "로봇",
+      "payload_instances": "운반물",
       "equipments": "설비",
       "work_instruction_packs": "작업지시서",
       "job_templates": "작업양식",
       "solutions": "솔루션",
-      "protocols": "규약"
+      "protocols": "규약",
+      "sw_instances": "소프트웨어"
     },
     "delete": {
       "blockedTitle": "이 조직을 참조하는 데이터가 있어 삭제할 수 없습니다",
@@ -162,8 +164,7 @@
       "width_mm": "폭 W (mm)",
       "depth_mm": "깊이 D (mm)",
       "height_mm": "높이 H (mm)",
-      "ports": "포트 배열",
-      "portsHelp": "행 × 열 × 단으로 선언하면 배치할 때 포트가 이 배열대로 생깁니다 — 고장난 포트는 끄고, 지우지 않습니다"
+      "ports": "포트 배열"
     },
     "kinds": {
       "Charger": "충전기",
@@ -798,7 +799,7 @@
         "serial": "시리얼",
         "state": "상태",
         "registeredAt": "등록일",
-        "runtime": "운영"
+        "runtime": "실시간 위치"
       },
       "states": {
         "Active": "활성",
@@ -821,7 +822,7 @@
     }
   },
   "solutions": {
-    "title": "솔루션",
+    "title": "솔루션 관리",
     "filterPlaceholder": "이름으로 검색",
     "columns": {
       "name": "이름",
@@ -864,6 +865,15 @@
     "cloned": "복사본을 생성했습니다",
     "cloneName": "{{name}} (복사)",
     "rbacCaption": "승격은 Admin, 그 외 변경은 Dev/Admin 권한이 필요합니다",
+    "reasons": {
+      "notDraft": "초안만 할 수 있습니다 — 라이브 · 보관은 복사해서 고칩니다",
+      "running": "실행 중에는 승격할 수 없습니다 — 먼저 정지",
+      "retired": "보관된 솔루션은 실행할 수 없습니다"
+    },
+    "referenceSheet": "연동 참조표 내보내기",
+    "referenceSheetHint": "초안이면 승격 전 값이 실립니다 — 시트 머리에 라이프사이클이 찍힙니다",
+    "referenceSheetFailed": "참조표를 내려받지 못했습니다",
+    "referenceSheetFormats": { "json": "JSON", "csv": "CSV", "xlsx": "Excel (xlsx)" },
     "backgroundPin": "배경 {{name}}",
     "repinCaption": "재핀 + Layout Integrity 재검증 — 자동 전파 없음",
     "tabs": {
@@ -893,7 +903,7 @@
       "swPreserved": "목록에 없는 기존 핀 {{count}}건은 저장 시 유지됩니다",
       "overlay": "오버레이",
       "overlayLoading": "불러오는 중…",
-      "overlayCounts": "노드 {{nodes}} · 링크 {{links}} · 구역 {{zones}}",
+      "overlayCounts": "노드 {{nodes}} · 링크 {{links}} · 구역 {{zones}} · 설비 {{equipments}} · 포트 {{ports}}",
       "overlayEmpty": "아직 그린 레이아웃이 없습니다"
     },
     "robots": {
@@ -950,6 +960,8 @@
     "subtitle": "게이트 통과 시 이 배경의 라이브가 전환됩니다",
     "replaceLive": "현재 라이브: {{name}} → 전환됨",
     "firstLive": "이 배경의 첫 라이브입니다",
+    "candidate": "핀한 배경: {{name}} · v{{version}}",
+    "candidateNone": "핀한 배경: 발행 버전 없음",
     "checklist": "검증 체크리스트",
     "checkPending": "대기 중",
     "checkRunning": "검증 진행 중…",
@@ -1230,6 +1242,7 @@
       "invalid": "고정작업은 동작이, 작업지시서는 선택이 필요합니다"
     },
     "detail": {
+      "export": "내보내기",
       "placeholderTitle": "작업양식을 선택하세요",
       "placeholderDescription": "왼쪽 목록에서 작업양식을 선택하면 임무 골격의 스텝 순서를 확인할 수 있습니다.",
       "updatedAt": "수정일",
@@ -1764,7 +1777,7 @@
           },
           "s3": {
             "title": "내보내기",
-            "body": "골격을 밖으로 내보내는 것은 라이브 솔루션 상세의 연동 참조표에서 한다."
+            "body": "작업양식 상세의 「내보내기」가 골격을 JSON 으로 내립니다 — 추가 다이얼로그의 파일 임포트와 왕복합니다."
           },
           "s4": {
             "title": "아직 없는 것",

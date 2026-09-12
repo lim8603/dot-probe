@@ -27,6 +27,7 @@ import { apiClient, buildPageQuery } from '../../api/client';
 import type { Paged } from '../../api/types';
 import { type components } from '../../api/types';
 import { GATE_CHECKS, type GateCheckKey } from './solutionMeta';
+import { useMapVersion } from './useMapVersions';
 
 type Solution = components['schemas']['Solution'];
 type PromoteOutcome = components['schemas']['PromoteOutcome'];
@@ -34,6 +35,8 @@ type PromotionGate = components['schemas']['PromotionGate'];
 
 interface Props {
   solution: Solution;
+  /** 핀한 배경 이름 — 후보 줄 「핀한 배경: 이름 · v{n}」(#195 11.4). 버전은 이 다이얼로그가 읽는다. */
+  backgroundName: string | null;
   open: boolean;
   onClose: () => void;
   /** 승격 성공 시 — 상세/목록 재조회는 호출자 몫. */
@@ -51,9 +54,10 @@ type Phase = 'idle' | 'checking' | 'failed';
  * 실패 시 게이트 기록(체크별 결과)이 반환되어 실패 행 표시 + 강제 승인
  * (사유 필수 + 확인 체크, BR-SOL-03) 경로를 연다. 승격 권한 = Administrator.
  */
-export default function PromotionGateDialog({ solution, open, onClose, onPromoted }: Props) {
+export default function PromotionGateDialog({ solution, backgroundName, open, onClose, onPromoted }: Props) {
   const { t } = useTranslation('solution');
   const dispatch = useAppDispatch();
+  const pinnedVersion = useMapVersion(solution.map_id, solution.map_version_id);
   const [phase, setPhase] = useState<Phase>('idle');
   const [gate, setGate] = useState<PromotionGate | null>(null);
   const [reason, setReason] = useState('');
@@ -149,6 +153,11 @@ export default function PromotionGateDialog({ solution, open, onClose, onPromote
           : t('gate.title', { name: solution.name })}
         <Typography variant="body2" color="text.secondary" sx={{ mt: 0.5 }}>
           {t('gate.subtitle')}
+        </Typography>
+        <Typography variant="body2" color="text.secondary" data-testid="gate-candidate">
+          {pinnedVersion
+            ? t('gate.candidate', { name: backgroundName ?? '', version: pinnedVersion.version_no })
+            : t('gate.candidateNone')}
         </Typography>
       </DialogTitle>
       <DialogContent dividers>

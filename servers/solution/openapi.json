@@ -2743,12 +2743,18 @@
           "id",
           "name",
           "version",
-          "map_id"
+          "map_id",
+          "lifecycle",
+          "overlay_version"
         ],
         "properties": {
           "id": {
             "type": "string",
             "format": "uuid"
+          },
+          "lifecycle": {
+            "type": "string",
+            "description": "`draft` = pre-promotion values, `live` = what runs, `retired` = what ran."
           },
           "map_id": {
             "type": "string",
@@ -2764,6 +2770,11 @@
           "name": {
             "type": "string"
           },
+          "overlay_version": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Overlay revision the sections were read from (0 = nothing drawn yet)."
+          },
           "version": {
             "type": "integer",
             "format": "int32"
@@ -2773,7 +2784,7 @@
               "string",
               "null"
             ],
-            "description": "The promotion artifact this sheet describes (ADR-067)."
+            "description": "The promotion artifact this sheet describes (ADR-067) — absent on a draft."
           }
         }
       },

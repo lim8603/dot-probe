@@ -31,6 +31,7 @@
       "required": "This field is required"
     },
     "detail": {
+      "export": "Export",
       "name": "Name",
       "save": "Save",
       "saved": "Saved",
@@ -121,13 +122,14 @@
     "entities": {
       "users": "Users",
       "maps": "Backgrounds",
-      "robot_instances": "Robot units",
-      "payload_instances": "Payload units",
+      "robot_instances": "Robots",
+      "payload_instances": "Payloads",
       "equipments": "Equipment",
       "work_instruction_packs": "Work instructions",
       "job_templates": "Job templates",
       "solutions": "Solutions",
-      "protocols": "Protocols"
+      "protocols": "Protocols",
+      "sw_instances": "Software"
     },
     "delete": {
       "blockedTitle": "This organization cannot be deleted while data still references it",
@@ -162,8 +164,7 @@
       "width_mm": "Width W (mm)",
       "depth_mm": "Depth D (mm)",
       "height_mm": "Height H (mm)",
-      "ports": "Port array",
-      "portsHelp": "Declare rows × columns × levels and a placement gets its ports in that layout — a broken port is disabled, never deleted"
+      "ports": "Port array"
     },
     "kinds": {
       "Charger": "Charger",
@@ -798,7 +799,7 @@
         "serial": "Serial",
         "state": "State",
         "registeredAt": "Registered",
-        "runtime": "Operations"
+        "runtime": "Live position"
       },
       "states": {
         "Active": "Active",
@@ -821,7 +822,7 @@
     }
   },
   "solutions": {
-    "title": "Solutions",
+    "title": "Solution management",
     "filterPlaceholder": "Search by name",
     "columns": {
       "name": "Name",
@@ -864,6 +865,15 @@
     "cloned": "Copy created",
     "cloneName": "{{name}} (copy)",
     "rbacCaption": "Promotion requires Admin; other changes require Dev/Admin",
+    "reasons": {
+      "notDraft": "Drafts only — copy a live or archived solution to change it",
+      "running": "Stop the solution before promoting",
+      "retired": "An archived solution cannot run"
+    },
+    "referenceSheet": "Export reference sheet",
+    "referenceSheetHint": "A draft exports pre-promotion values — the sheet header carries the lifecycle",
+    "referenceSheetFailed": "Could not download the reference sheet",
+    "referenceSheetFormats": { "json": "JSON", "csv": "CSV", "xlsx": "Excel (xlsx)" },
     "backgroundPin": "Background {{name}}",
     "repinCaption": "Re-pin + Layout Integrity re-check — no automatic propagation",
     "tabs": {
@@ -893,7 +903,7 @@
       "swPreserved": "{{count}} existing pin(s) not in this list are preserved on save",
       "overlay": "Overlay",
       "overlayLoading": "Loading…",
-      "overlayCounts": "{{nodes}} nodes · {{links}} links · {{zones}} zones",
+      "overlayCounts": "{{nodes}} nodes · {{links}} links · {{zones}} zones · {{equipments}} equipment · {{ports}} ports",
       "overlayEmpty": "No layout drawn yet"
     },
     "robots": {
@@ -950,6 +960,8 @@
     "subtitle": "Passing the gate switches this background's live solution",
     "replaceLive": "Current live: {{name}} → will be switched out",
     "firstLive": "This will be the first live solution for this background",
+    "candidate": "Pinned background: {{name}} · v{{version}}",
+    "candidateNone": "Pinned background: no published version",
     "checklist": "Verification checklist",
     "checkPending": "Pending",
     "checkRunning": "Verifying…",
@@ -1230,6 +1242,7 @@
       "invalid": "Primitive needs an action; work-instruction step needs a selection"
     },
     "detail": {
+      "export": "Export",
       "placeholderTitle": "Select a job template",
       "placeholderDescription": "Pick a job template on the left to review the step order of its mission skeleton.",
       "updatedAt": "Updated",
@@ -1764,7 +1777,7 @@
           },
           "s3": {
             "title": "Export",
-            "body": "Exporting a skeleton happens in the live solution's integration reference sheet, not here."
+            "body": "「Export」 on the template detail downloads the skeleton as JSON — the same file the add dialog imports."
           },
           "s4": {
             "title": "Not yet",

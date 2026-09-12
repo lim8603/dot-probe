@@ -174,7 +174,7 @@ async fn raw_get(fx: &Fixture, uri: &str) -> (StatusCode, String, Vec<u8>) {
 }
 
 #[tokio::test]
-async fn live_only_then_three_formats() {
+async fn draft_then_live_three_formats() {
     let Some(fx) = fixture().await else {
         eprintln!("skipping: TEST_DATABASE_URL not set");
         return;
@@ -182,10 +182,15 @@ async fn live_only_then_three_formats() {
     let seed = seed(&fx).await;
     let base = format!("/api/v1/solutions/{}/reference-sheet", seed.solution);
 
-    // A draft has no sheet — its names are not real yet.
+    // A draft exports too (#195 D9) — the header says so, and there is no pack yet.
     let (status, body) = send(&fx.app, "GET", &base, None).await;
-    assert_eq!(status, StatusCode::CONFLICT, "{body}");
-    assert!(body["error"].as_str().unwrap().contains("draft"), "{body}");
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["solution"]["lifecycle"], "draft", "{body}");
+    assert!(body["solution"]["world_pack_hash"].is_null(), "{body}");
+    assert!(
+        body["solution"]["overlay_version"].as_i64().unwrap() >= 1,
+        "{body}"
+    );
 
     // An unknown format is refused before any work.
     let (status, _) = send(&fx.app, "GET", &format!("{base}?format=pdf"), None).await;
@@ -209,6 +214,7 @@ async fn live_only_then_three_formats() {
     let (status, sheet) = send(&fx.app, "GET", &base, None).await;
     assert_eq!(status, StatusCode::OK, "{sheet}");
     assert_eq!(sheet["solution"]["world_pack_hash"], hash);
+    assert_eq!(sheet["solution"]["lifecycle"], "live");
     assert_eq!(sheet["zones"][0]["name"], "작업, A");
     assert_eq!(sheet["nodes"].as_array().unwrap().len(), 2);
     assert_eq!(sheet["nodes"][0]["label"], "입고");
@@ -253,6 +259,10 @@ async fn live_only_then_three_formats() {
     assert!(content_type.starts_with("text/csv"), "{content_type}");
     let text = String::from_utf8(bytes).unwrap();
     assert!(text.starts_with("\u{FEFF}section,id,name,"), "{text}");
+    assert!(
+        text.contains(&format!("\r\nsolution,{},", seed.solution)) && text.contains(",live,,,,,,"),
+        "{text}"
+    );
     assert!(text.contains("\r\nzone,z1,\"작업, A\",work,"), "{text}");
     assert!(
         text.contains("\r\nport,pl-1-A1,좌측 입고구,,In,pl-1,N1,0,true,,"),

@@ -11,7 +11,7 @@ import { useTranslation } from 'react-i18next';
  * 다루고 실시간 상태(위치·배터리·측위)는 복제하지 않는다 — 여기서 운영으로
  * 링크만 건다. 실제 초기 위치 지정(시드 pose)도 관제의 초기 위치 패널에서 한다.
  */
-export default function InstanceRuntimeLink({ to }: { to: string }) {
+export default function InstanceRuntimeLink({ to, label }: { to: string; label?: string }) {
   const { t } = useTranslation('solution');
   return (
     <Link
@@ -21,7 +21,7 @@ export default function InstanceRuntimeLink({ to }: { to: string }) {
       underline="hover"
       sx={{ display: 'inline-flex', alignItems: 'center', gap: 0.5, fontSize: 13 }}
     >
-      {t('common.runtimeLink')}
+      {label ?? t('common.runtimeLink')}
       <OpenInNewIcon sx={{ fontSize: 15 }} />
     </Link>
   );

@@ -15,6 +15,7 @@ export const ORGANIZATION_ENTITIES = [
   'work_instruction_packs',
   'job_templates',
   'solutions',
+  'sw_instances',
 ] as const;
 
 export type OrganizationEntity = (typeof ORGANIZATION_ENTITIES)[number];
@@ -30,6 +31,7 @@ export const ORGANIZATION_ENTITY_ROUTE: Record<OrganizationEntity, string> = {
   work_instruction_packs: '/master/work-instructions',
   job_templates: '/master/job-templates',
   solutions: '/solutions',
+  sw_instances: '/master/sw-packages',
 };
 
 export interface OrganizationReferencesState {

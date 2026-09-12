@@ -12,6 +12,7 @@ import VersionTab from '../../components/master/VersionTab';
 import EditToggleBar from '../../components/master/EditToggleBar';
 import ReferenceTable from '../../components/master/ReferenceTable';
 import { pinNoteFor, sortNewestFirst, toVersionRow, type VersionRow } from '../../components/master/versionRows';
+import { downloadJson, fileNameSafe } from '../../components/master/downloadFile';
 import JobTemplateAddDialog from './JobTemplateAddDialog';
 import MissionSkeletonEditor, { type PackOption } from './MissionSkeletonEditor';
 import {
@@ -466,18 +467,38 @@ export default function JobTemplatesView() {
                     ]
               }
               extra={
-                canWrite && !editing && tab === 'compose' ? (
-                  <Button
-                    size="small"
-                    variant="text"
-                    color="error"
-                    sx={{ textTransform: 'none' }}
-                    disabled={selected.referenced_by_count > 0}
-                    title={selected.referenced_by_count > 0 ? t('jobTemplates.detail.referencedHint') : undefined}
-                    onClick={() => void edit.openDelete(selected.id)}
-                  >
-                    {tc('action.delete')}
-                  </Button>
+                !editing && tab === 'compose' ? (
+                  <Stack direction="row" spacing={0.5}>
+                    {/* 내보내기 = 추가 다이얼로그의 파일 임포트와 같은 모양(name · description · mission_skeleton) — 왕복한다(#195 8.3). */}
+                    <Button
+                      size="small"
+                      variant="text"
+                      sx={{ textTransform: 'none' }}
+                      data-testid="job-template-export"
+                      onClick={() =>
+                        downloadJson(`${fileNameSafe(selected.name)}-v${selected.version}.json`, {
+                          name: selected.name,
+                          description: selected.description ?? null,
+                          mission_skeleton: selected.mission_skeleton,
+                        })
+                      }
+                    >
+                      {t('jobTemplates.detail.export')}
+                    </Button>
+                    {canWrite && (
+                      <Button
+                        size="small"
+                        variant="text"
+                        color="error"
+                        sx={{ textTransform: 'none' }}
+                        disabled={selected.referenced_by_count > 0}
+                        title={selected.referenced_by_count > 0 ? t('jobTemplates.detail.referencedHint') : undefined}
+                        onClick={() => void edit.openDelete(selected.id)}
+                      >
+                        {tc('action.delete')}
+                      </Button>
+                    )}
+                  </Stack>
                 ) : null
               }
             >

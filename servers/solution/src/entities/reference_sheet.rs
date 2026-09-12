@@ -7,9 +7,10 @@
 //! names each job template expects. This route hands all of that out in one
 //! file so nobody transcribes ids off a screen.
 //!
-//! **Live only.** A draft's names are not real yet and a retired solution's are
-//! not real any more, so both answer 409 with the reason — the console shows a
-//! one-line note instead of the button in those states.
+//! **Every lifecycle exports** (#195 D9 — the Master's point: the sheet goes to
+//! other teams *before* go-live, so waiting for live defeats it). The header
+//! carries the lifecycle and the overlay version so a reader knows whether the
+//! names are pre-promotion values; the console says the same next to the button.
 //!
 //! Scope of the master-data sections: payload types are a global catalogue
 //! (no organization label — ADR-030 threads the label through instances, not
@@ -53,7 +54,11 @@ pub struct SheetSolution {
     pub version: i32,
     pub map_id: Uuid,
     pub map_version_id: Option<Uuid>,
-    /// The promotion artifact this sheet describes (ADR-067).
+    /// `draft` = pre-promotion values, `live` = what runs, `retired` = what ran.
+    pub lifecycle: String,
+    /// Overlay revision the sections were read from (0 = nothing drawn yet).
+    pub overlay_version: i32,
+    /// The promotion artifact this sheet describes (ADR-067) — absent on a draft.
     pub world_pack_hash: Option<String>,
 }
 
@@ -168,17 +173,6 @@ pub(crate) async fn export(
 ) -> ApiResult<Response<Body>> {
     let format = Format::parse(raw.get("format").map(String::as_str))?;
     let solution = fetch_solution(&state, id).await?;
-    if solution.lifecycle != "live" {
-        return Err(ApiError::Conflict(format!(
-            "only a live solution has a reference sheet — a {} solution's names are not real {}",
-            solution.lifecycle,
-            if solution.lifecycle == "draft" {
-                "yet"
-            } else {
-                "any longer"
-            }
-        )));
-    }
     let sheet = collect(&state, &solution).await?;
     let bytes = match format {
         Format::Json => serde_json::to_vec_pretty(&sheet)
@@ -228,12 +222,13 @@ struct TemplateRow {
 }
 
 async fn collect(state: &AppState, solution: &Solution) -> ApiResult<ReferenceSheet> {
-    let overlay =
-        sqlx::query_scalar::<_, Value>("SELECT data FROM overlays WHERE solution_id = $1")
-            .bind(solution.id)
-            .fetch_optional(&state.pool)
-            .await?
-            .unwrap_or(Value::Null);
+    let (overlay, overlay_version) = sqlx::query_as::<_, (Value, i32)>(
+        "SELECT data, version FROM overlays WHERE solution_id = $1",
+    )
+    .bind(solution.id)
+    .fetch_optional(&state.pool)
+    .await?
+    .unwrap_or((Value::Null, 0));
     let refs = super::overlays::equipment_refs(&overlay);
     let units = if refs.is_empty() {
         Vec::new()
@@ -265,6 +260,8 @@ async fn collect(state: &AppState, solution: &Solution) -> ApiResult<ReferenceSh
             version: solution.version,
             map_id: solution.map_id,
             map_version_id: solution.map_version_id,
+            lifecycle: solution.lifecycle.clone(),
+            overlay_version,
             world_pack_hash: solution.world_pack_hash.clone(),
         },
         zones: zones_of(&overlay),
@@ -437,6 +434,32 @@ fn flag(value: bool) -> String {
 
 /// One file, `section` first. UTF-8 BOM so Excel reads Korean headers; CRLF
 /// line ends per RFC 4180.
+/// First data row of the CSV — the sheet's own header, so a reader sees the
+/// lifecycle before any name (`kind` = lifecycle · `version` = solution version ·
+/// `detail` = overlay revision + pack hash).
+fn solution_row(s: &SheetSolution) -> Vec<String> {
+    let blank = String::new();
+    vec![
+        "solution".into(),
+        s.id.to_string(),
+        s.name.clone(),
+        s.lifecycle.clone(),
+        blank.clone(),
+        blank.clone(),
+        blank.clone(),
+        blank.clone(),
+        blank,
+        s.version.to_string(),
+        format!(
+            "overlay v{} · world_pack {}",
+            s.overlay_version,
+            s.world_pack_hash.as_deref().unwrap_or("-")
+        ),
+    ]
+}
+
+// One section per loop, eleven fixed columns — splitting it would hide the column order.
+#[allow(clippy::too_many_lines)]
 fn csv(sheet: &ReferenceSheet) -> String {
     let mut lines: Vec<String> = vec![csv_row(
         &CSV_HEADER
@@ -445,6 +468,7 @@ fn csv(sheet: &ReferenceSheet) -> String {
             .collect::<Vec<_>>(),
     )];
     let blank = String::new();
+    lines.push(csv_row(&solution_row(&sheet.solution)));
     for z in &sheet.zones {
         lines.push(csv_row(&[
             "zone".into(),
@@ -584,6 +608,8 @@ fn xlsx(sheet: &ReferenceSheet) -> ApiResult<Vec<u8>> {
             vec!["id".into(), s.id.to_string()],
             vec!["name".into(), s.name.clone()],
             vec!["version".into(), s.version.to_string()],
+            vec!["lifecycle".into(), s.lifecycle.clone()],
+            vec!["overlay_version".into(), s.overlay_version.to_string()],
             vec!["map_id".into(), s.map_id.to_string()],
             vec![
                 "map_version_id".into(),
@@ -723,6 +749,8 @@ mod tests {
                 version: 3,
                 map_id: Uuid::nil(),
                 map_version_id: None,
+                lifecycle: "live".into(),
+                overlay_version: 2,
                 world_pack_hash: Some("abc".into()),
             },
             zones: vec![SheetZone {
@@ -765,13 +793,17 @@ mod tests {
             lines[0].trim_start_matches('\u{FEFF}'),
             CSV_HEADER.join(",")
         );
-        assert_eq!(lines[1], "zone,z1,\"작업 \"\"A\"\"\",work,,,,,true,,");
-        assert_eq!(lines[2], "port,pl-1-A1,좌측 입고구,,In,pl-1,N1,0,false,,");
         assert_eq!(
-            lines[3],
+            lines[1],
+            "solution,00000000-0000-0000-0000-000000000000,\"line, 1\",live,,,,,,3,overlay v2 · world_pack abc"
+        );
+        assert_eq!(lines[2], "zone,z1,\"작업 \"\"A\"\"\",work,,,,,true,,");
+        assert_eq!(lines[3], "port,pl-1-A1,좌측 입고구,,In,pl-1,N1,0,false,,");
+        assert_eq!(
+            lines[4],
             "job_template_slot,from_port,밀크런,Primitive,,00000000-0000-0000-0000-000000000000,,,,2,{from_port}"
         );
-        assert_eq!(lines.len(), 5, "{out}");
+        assert_eq!(lines.len(), 6, "{out}");
     }
 
     #[test]
