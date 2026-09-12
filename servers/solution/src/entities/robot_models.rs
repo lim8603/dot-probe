@@ -36,10 +36,85 @@ const SPEC: ListSpec = ListSpec {
     filter_like: &["name"],
 };
 
-/// Coarse robot kinds (design 2nd revision 4.3). `robot_type` stays the
-/// vendor/model label (AMR, AGV, …); this is what decides which instance
-/// fields make sense (a fixed robot has no seed pose to drive to).
-pub const ROBOT_KINDS: &[&str] = &["mobile", "fixed", "humanoid", "quadruped"];
+/// The seven robot kinds one combo offers (design 3rd revision 4.2, 0056).
+/// The **family** derived from a kind ([`family_of`]) is what decides which
+/// instance fields make sense (a fixed robot has no seed pose to drive to) and
+/// which drive types the model may declare (D2).
+pub const ROBOT_KINDS: &[&str] = &[
+    "agv",
+    "amr",
+    "forklift",
+    "cobot",
+    "manipulator",
+    "humanoid",
+    "quadruped",
+];
+
+/// Kind family — the axis instance fields and drive options follow.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum RobotFamily {
+    Mobile,
+    Fixed,
+    Humanoid,
+    Quadruped,
+}
+
+/// `kind` → family. Unknown strings read as mobile (the validated column
+/// never holds one; the fallback is for the client's own mirror).
+#[must_use]
+pub fn family_of(kind: &str) -> RobotFamily {
+    match kind {
+        "cobot" | "manipulator" => RobotFamily::Fixed,
+        "humanoid" => RobotFamily::Humanoid,
+        "quadruped" => RobotFamily::Quadruped,
+        _ => RobotFamily::Mobile,
+    }
+}
+
+/// Drive types a family allows (D2). A fixed robot has none — the column
+/// stays NULL and the form locks the field.
+#[must_use]
+pub fn drives_for(family: RobotFamily) -> &'static [&'static str] {
+    match family {
+        RobotFamily::Mobile => &["differential", "steering", "mecanum", "omni"],
+        RobotFamily::Fixed => &[],
+        RobotFamily::Humanoid => &["bipedal"],
+        RobotFamily::Quadruped => &["quadrupedal"],
+    }
+}
+
+/// Battery and comm catalogues the form offers (D3). A value outside the
+/// list is typed in and stored as is — the escape hatch is the contract, so
+/// these are suggestions, not validation.
+pub const BATTERIES: &[&str] = &[
+    "LiFePO₄ 48V",
+    "LiFePO₄ 72V",
+    "Li-ion 24V",
+    "Li-ion 48V",
+    "DC 48V (설비 전원)",
+    "AC 380V (설비 전원)",
+];
+pub const COMMS: &[&str] = &[
+    "Wi-Fi 5", "Wi-Fi 6", "Wi-Fi 7", "5G", "EtherCAT", "PROFINET",
+];
+
+/// One kind as the catalogue lists it.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct RobotKindEntry {
+    pub id: String,
+    pub family: RobotFamily,
+    /// Drive types this kind may declare; empty = the field is locked.
+    pub drives: Vec<String>,
+}
+
+/// `GET /robot-catalog` — the three lists the model form is built from.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct RobotCatalog {
+    pub kinds: Vec<RobotKindEntry>,
+    pub batteries: Vec<String>,
+    pub comms: Vec<String>,
+}
 
 /// Free-vocabulary columns whose existing values the form offers as
 /// suggestions (`GET /robot-models/field-values/{field}`) — the capability
@@ -53,7 +128,8 @@ pub struct RobotModel {
     pub name: String,
     /// 제조사 = 조직 (ADR-030 Amendment 1). 이름은 `organizations` 가 든다.
     pub manufacturer_id: Option<Uuid>,
-    pub robot_type: String,
+    /// Optional vendor label; the kind (`robot_kind`) is the classification since 0056.
+    pub robot_type: Option<String>,
     pub capabilities: Value,
     pub capability_params: Value,
     pub kinematics_model: Option<String>,
@@ -71,6 +147,10 @@ pub struct RobotModel {
     pub reach_mm: Option<i32>,
     /// One of [`ROBOT_KINDS`].
     pub robot_kind: String,
+    /// Drive type from the kind family's set ([`drives_for`]); `None` for fixed kinds.
+    pub drive: Option<String>,
+    /// Carries more than one payload at a time; off = at most one slot.
+    pub multi_load: bool,
     /// What the robot carries — a `CellArray` (ADR-066).
     #[schema(value_type = Object)]
     pub payload_slots: Value,
@@ -82,7 +162,8 @@ pub struct RobotModel {
 pub struct UpsertRobotModel {
     pub name: String,
     pub manufacturer_id: Option<Uuid>,
-    pub robot_type: String,
+    #[serde(default)]
+    pub robot_type: Option<String>,
     #[serde(default = "empty_array")]
     pub capabilities: Value,
     #[serde(default = "empty_object")]
@@ -103,9 +184,15 @@ pub struct UpsertRobotModel {
     pub comm: Option<String>,
     #[serde(default)]
     pub reach_mm: Option<i32>,
-    /// Defaults to `mobile` — every model before 0047 was one.
+    /// Defaults to `amr` — the most common kind (every model before 0047 was mobile).
     #[serde(default = "default_kind")]
     pub robot_kind: String,
+    /// Drive type; must belong to the kind's family (D2). Omitted or `null` = not declared.
+    #[serde(default)]
+    pub drive: Option<String>,
+    /// Off (default) = the slot array holds at most one cell.
+    #[serde(default)]
+    pub multi_load: bool,
     /// `CellArray`; omitted = no slots.
     #[serde(default = "empty_cell_array")]
     #[schema(value_type = Object)]
@@ -113,7 +200,7 @@ pub struct UpsertRobotModel {
 }
 
 fn default_kind() -> String {
-    "mobile".to_owned()
+    "amr".to_owned()
 }
 
 fn validate(body: &UpsertRobotModel) -> ApiResult<()> {
@@ -122,6 +209,27 @@ fn validate(body: &UpsertRobotModel) -> ApiResult<()> {
             "robot_kind must be one of {}",
             ROBOT_KINDS.join(", ")
         )));
+    }
+    let family = family_of(&body.robot_kind);
+    if let Some(drive) = body
+        .drive
+        .as_deref()
+        .map(str::trim)
+        .filter(|d| !d.is_empty())
+    {
+        let allowed = drives_for(family);
+        if allowed.is_empty() {
+            return Err(ApiError::Validation(
+                "drive is not a fixed robot's property — leave it unset".to_owned(),
+            ));
+        }
+        if !allowed.contains(&drive) {
+            return Err(ApiError::Validation(format!(
+                "drive `{drive}` is not one of {} for a {} robot",
+                allowed.join(", "),
+                body.robot_kind
+            )));
+        }
     }
     for (name, value) in [
         ("width_mm", body.width_mm),
@@ -141,7 +249,15 @@ fn validate(body: &UpsertRobotModel) -> ApiResult<()> {
             "max_payload_kg must be a non-negative number".to_owned(),
         ));
     }
-    validate_cell_array(&body.payload_slots, "payload_slots")?;
+    let slots = validate_cell_array(&body.payload_slots, "payload_slots")?;
+    // Off = one payload at a time (design 3rd revision 4.1): a bigger array
+    // with the switch off is a form slip, not a second way to say "multi".
+    if !body.multi_load && slots.count() > 1 {
+        return Err(ApiError::Validation(format!(
+            "payload_slots declares {} slots but multi_load is off",
+            slots.count()
+        )));
+    }
     Ok(())
 }
 
@@ -156,12 +272,37 @@ fn tidy(value: Option<&str>) -> Option<String> {
 /// `/robot-models` CRUD routes.
 pub fn routes() -> Router<AppState> {
     Router::new()
+        .route("/robot-catalog", get(catalog))
         .route("/robot-models", get(list).post(create))
         .route(
             "/robot-models/{id}",
             get(get_one).put(update).delete(delete),
         )
         .route("/robot-models/field-values/{field}", get(field_values))
+}
+
+/// The lists the model form is built from — served, not mirrored, so the
+/// seven kinds · drive sets · battery and comm suggestions have one home.
+#[utoipa::path(
+    get, path = "/robot-catalog", tag = "robot-models",
+    responses((status = 200, body = RobotCatalog)),
+)]
+async fn catalog() -> Json<RobotCatalog> {
+    Json(RobotCatalog {
+        kinds: ROBOT_KINDS
+            .iter()
+            .map(|kind| {
+                let family = family_of(kind);
+                RobotKindEntry {
+                    id: (*kind).to_owned(),
+                    family,
+                    drives: drives_for(family).iter().map(|d| (*d).to_owned()).collect(),
+                }
+            })
+            .collect(),
+        batteries: BATTERIES.iter().map(|b| (*b).to_owned()).collect(),
+        comms: COMMS.iter().map(|c| (*c).to_owned()).collect(),
+    })
 }
 
 /// Distinct existing values of a free-vocabulary column, for the form's
@@ -210,13 +351,14 @@ async fn create(
         "INSERT INTO robot_models
             (name, manufacturer_id, robot_type, capabilities, capability_params,
              kinematics_model, localization_strategy, width_mm, depth_mm, height_mm,
-             max_payload_kg, battery, comm, robot_kind, payload_slots, reach_mm)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)
+             max_payload_kg, battery, comm, robot_kind, payload_slots, reach_mm,
+             drive, multi_load)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18)
          RETURNING *",
     )
     .bind(&body.name)
     .bind(body.manufacturer_id)
-    .bind(&body.robot_type)
+    .bind(tidy(body.robot_type.as_deref()))
     .bind(&body.capabilities)
     .bind(&body.capability_params)
     .bind(&body.kinematics_model)
@@ -230,6 +372,8 @@ async fn create(
     .bind(&body.robot_kind)
     .bind(&body.payload_slots)
     .bind(body.reach_mm)
+    .bind(tidy(body.drive.as_deref()))
+    .bind(body.multi_load)
     .fetch_one(&state.pool)
     .await?;
     Ok((StatusCode::CREATED, Json(row)))
@@ -250,7 +394,7 @@ async fn update(
             capability_params = $6, kinematics_model = $7, localization_strategy = $8,
             width_mm = $10, depth_mm = $11, height_mm = $12, max_payload_kg = $13,
             battery = $14, comm = $15, robot_kind = $16, payload_slots = $17,
-            reach_mm = $18,
+            reach_mm = $18, drive = $19, multi_load = $20,
             updated_at = now()
          WHERE id = $1 AND ($9::timestamptz IS NULL OR updated_at = $9)
          RETURNING *",
@@ -258,7 +402,7 @@ async fn update(
     .bind(id)
     .bind(&body.name)
     .bind(body.manufacturer_id)
-    .bind(&body.robot_type)
+    .bind(tidy(body.robot_type.as_deref()))
     .bind(&body.capabilities)
     .bind(&body.capability_params)
     .bind(&body.kinematics_model)
@@ -273,6 +417,8 @@ async fn update(
     .bind(&body.robot_kind)
     .bind(&body.payload_slots)
     .bind(body.reach_mm)
+    .bind(tidy(body.drive.as_deref()))
+    .bind(body.multi_load)
     .fetch_optional(&state.pool)
     .await?;
     match row {

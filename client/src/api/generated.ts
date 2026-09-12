@@ -1093,6 +1093,17 @@ export interface components {
          * @enum {string}
          */
         ReleaseOs: "linux" | "windows" | "macos";
+        /** @description `GET /robot-catalog` — the three lists the model form is built from. */
+        RobotCatalog: {
+            batteries: string[];
+            comms: string[];
+            kinds: components["schemas"]["RobotKindEntry"][];
+        };
+        /**
+         * @description Kind family — the axis instance fields and drive options follow.
+         * @enum {string}
+         */
+        RobotFamily: "mobile" | "fixed" | "humanoid" | "quadruped";
         RobotInstance: {
             capabilities_override?: unknown;
             capability_params_override?: unknown;
@@ -1127,6 +1138,13 @@ export interface components {
             /** Format: date-time */
             updated_at: string;
         };
+        /** @description One kind as the catalogue lists it. */
+        RobotKindEntry: {
+            /** @description Drive types this kind may declare; empty = the field is locked. */
+            drives: string[];
+            family: components["schemas"]["RobotFamily"];
+            id: string;
+        };
         RobotModel: {
             battery?: string | null;
             capabilities: unknown;
@@ -1136,6 +1154,8 @@ export interface components {
             created_at: string;
             /** Format: int32 */
             depth_mm?: number | null;
+            /** @description Drive type from the kind family's set ([`drives_for`]); `None` for fixed kinds. */
+            drive?: string | null;
             /** Format: int32 */
             height_mm?: number | null;
             /** Format: uuid */
@@ -1152,6 +1172,8 @@ export interface components {
              * @description Total payload across all slots.
              */
             max_payload_kg?: number | null;
+            /** @description Carries more than one payload at a time; off = at most one slot. */
+            multi_load: boolean;
             name: string;
             /** @description What the robot carries — a `CellArray` (ADR-066). */
             payload_slots: Record<string, never>;
@@ -1163,7 +1185,8 @@ export interface components {
             reach_mm?: number | null;
             /** @description One of [`ROBOT_KINDS`]. */
             robot_kind: string;
-            robot_type: string;
+            /** @description Optional vendor label; the kind (`robot_kind`) is the classification since 0056. */
+            robot_type?: string | null;
             /** Format: date-time */
             updated_at: string;
             /**
@@ -1962,6 +1985,8 @@ export interface components {
             comm?: string | null;
             /** Format: int32 */
             depth_mm?: number | null;
+            /** @description Drive type; must belong to the kind's family (D2). Omitted or `null` = not declared. */
+            drive?: string | null;
             /** Format: int32 */
             height_mm?: number | null;
             kinematics_model?: string | null;
@@ -1970,14 +1995,16 @@ export interface components {
             manufacturer_id?: string | null;
             /** Format: double */
             max_payload_kg?: number | null;
+            /** @description Off (default) = the slot array holds at most one cell. */
+            multi_load?: boolean;
             name: string;
             /** @description `CellArray`; omitted = no slots. */
             payload_slots?: Record<string, never>;
             /** Format: int32 */
             reach_mm?: number | null;
-            /** @description Defaults to `mobile` — every model before 0047 was one. */
+            /** @description Defaults to `amr` — the most common kind (every model before 0047 was mobile). */
             robot_kind?: string;
-            robot_type: string;
+            robot_type?: string | null;
             /** Format: int32 */
             width_mm?: number | null;
         };

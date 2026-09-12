@@ -489,10 +489,21 @@
     "title": "로봇",
     "kind": {
       "all": "전체 종류",
-      "mobile": "이동",
-      "fixed": "고정",
+      "agv": "AGV",
+      "amr": "AMR",
+      "forklift": "지게차형",
+      "cobot": "협동로봇",
+      "manipulator": "매니퓰레이터",
       "humanoid": "휴머노이드",
       "quadruped": "4족"
+    },
+    "drive": {
+      "differential": "차동 구동",
+      "steering": "조향",
+      "mecanum": "메카넘",
+      "omni": "옴니",
+      "bipedal": "2족 보행",
+      "quadrupedal": "4족 보행"
     },
     "filterPlaceholder": "모델명으로 검색…",
     "columns": {
@@ -513,6 +524,7 @@
       "battery": "배터리",
       "comm": "통신",
       "reach": "작업 반경",
+      "drive": "구동 방식",
       "slots": "적재 자리",
       "noSlots": "적재 자리 없음 — 운반물을 싣지 않는 모델입니다",
       "noCapabilities": "등록된 능력이 없습니다",
@@ -531,8 +543,19 @@
       "localization": "측위 전략",
       "capabilityParams": "능력 파라미터 (JSON)",
       "kind": "로봇 종류",
-      "kindHelp": "종류가 인스턴스 칸을 정합니다 — 이동은 초기 위치, 고정은 설치 위치 · 베이스 방향 · 작업 반경",
-      "typeHelp": "예: AMR · AGV · 지게차형 · 협동로봇 — 이미 쓴 값을 제안합니다",
+      "kindHelp": {
+        "mobile": "이동 — 인스턴스는 초기 위치와 헤딩을 듭니다",
+        "fixed": "고정 — 인스턴스는 설치 위치 · 베이스 방향을, 모델은 작업 반경을 듭니다",
+        "humanoid": "휴머노이드 — 인스턴스는 초기 위치와 헤딩을 듭니다",
+        "quadruped": "4족 — 인스턴스는 초기 위치와 헤딩을 듭니다"
+      },
+      "drive": "구동 방식",
+      "driveNone": "미지정",
+      "driveLocked": "고정형은 구동 방식이 없습니다",
+      "multiLoad": "다중 적재",
+      "singleLoad": "자리 1 — 한 번에 하나만 싣습니다",
+      "batteryPlaceholder": "예: LiFePO₄ 60V",
+      "commPlaceholder": "예: Wi-Fi 6E",
       "width_mm": "폭 W (mm)",
       "depth_mm": "깊이 D (mm)",
       "height_mm": "높이 H (mm)",

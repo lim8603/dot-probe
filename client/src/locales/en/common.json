@@ -147,5 +147,10 @@
     "robots": "{{online}} robots online · {{charging}} charging",
     "latency": "latency {{ms}}ms",
     "build": "v{{version}} · {{clock}}"
+  },
+  "pickOrType": {
+    "none": "None",
+    "custom": "Type it in…",
+    "customLabel": "{{label}} (custom)"
   }
 }

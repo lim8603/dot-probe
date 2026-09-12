@@ -2,7 +2,7 @@ import { useCallback, useMemo, useState } from 'react';
 import { Controller, useForm, useWatch } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { z } from 'zod';
-import { Autocomplete, Box, Chip, MenuItem, Stack, TextField, Typography } from '@mui/material';
+import { Autocomplete, Box, Chip, FormControlLabel, MenuItem, Stack, Switch, TextField, Typography } from '@mui/material';
 import type { GridColDef } from '@mui/x-data-grid';
 import { useTranslation } from 'react-i18next';
 import CrudTable from '../../components/CrudTable/CrudTable';
@@ -12,10 +12,11 @@ import MasterDetailShell from '../../components/CrudTable/MasterDetailShell';
 import CrudEditFormDialog from '../../components/CrudForm/CrudEditFormDialog';
 import CrudConfirmDeleteDialog from '../../components/CrudForm/CrudConfirmDeleteDialog';
 import CellArrayField from '../../components/master/CellArrayField';
-import SuggestField from '../../components/master/SuggestField';
+import PickOrTypeField from '../../components/master/PickOrTypeField';
 import {
   type CellArray,
   EMPTY_CELL_ARRAY,
+  fromDims,
   parseCellArray,
   serializeCellArray,
   summarizeCellArray,
@@ -32,7 +33,7 @@ import { usePermission } from '../auth/usePermission';
 import { type components } from '../../api/types';
 import { ManufacturerFilter, ManufacturerSelect } from './OrganizationField';
 import { useOrganizations, useOrganizationLabel } from './useOrganizations';
-import { ROBOT_KINDS, type RobotKind, isFixedKind, robotKindOf } from './robotKind';
+import { ROBOT_KINDS, type RobotKind, drivesFor, familyOf, isFixedKind, robotKindOf, useRobotCatalog } from './robotKind';
 
 type RobotModel = components['schemas']['RobotModel'];
 type UpsertRobotModel = components['schemas']['UpsertRobotModel'];
@@ -41,14 +42,14 @@ interface ModelFormValues {
   name: string;
   /** 제조사 = 조직 (ADR-030 Amendment 1) — 자유 문자열이 아니라 명부 참조다. */
   manufacturer_id: string;
-  /** 계열 4종 — 인스턴스 칸을 정한다(디자인 A 판단 B). */
+  /** 종류 일곱 — 계열이 인스턴스 칸과 구동방식 목록을 정한다(3차 A 4.2 · D2). */
   robot_kind: RobotKind;
-  /** 세부 종류(AMR · AGV · 지게차형 …) — 제안 + 새 값. */
-  robot_type: string;
+  /** 구동방식 — 종류 계열의 허용 집합에서. 고정 계열은 칸이 잠기고 비어 있다. */
+  drive: string;
+  /** 다중 적재 — 꺼지면 적재 자리는 1(셀 배열 없음 · 3차 A 4.1). */
+  multi_load: boolean;
   /** 능력 목록 — Chip + freeSolo Autocomplete (ui_spec §3.1.1: 능력 Chip). */
   capabilities: string[];
-  kinematics_model: string;
-  localization_strategy: string;
   /** 치수 · 적재 · 반경 — 문자열로 받아 제출 시 숫자화(축마다 한 칸 · 단위는 라벨). */
   width_mm: string;
   depth_mm: string;
@@ -65,11 +66,10 @@ interface ModelFormValues {
 const EMPTY_FORM: ModelFormValues = {
   name: '',
   manufacturer_id: '',
-  robot_kind: 'mobile',
-  robot_type: '',
+  robot_kind: 'amr',
+  drive: '',
+  multi_load: false,
   capabilities: [],
-  kinematics_model: '',
-  localization_strategy: '',
   width_mm: '',
   depth_mm: '',
   height_mm: '',
@@ -104,9 +104,10 @@ function fmtDim(model: RobotModel): string | null {
  * (`RobotInstancePanel`, model_id 필터). Pattern A(EquipmentsView)의 공통 CRUD
  * 프레임을 그대로 두 계층에 재사용한다.
  *
- * 디자인 2차 A(#188~#189): 종류 = 계열 칩 + 세부 제안 입력 · 치수 W/D/H · 최대 적재 ·
- * 배터리 · 통신 = 제안 입력 · 「적재 자리」 = 셀 배열 조각(ADR-066 Amendment 1) ·
- * 작업 반경은 고정 계열에서만(모델 속성). 실시간 값은 여기 인라인하지 않는다(§11.2/§11.3).
+ * 디자인 3차 A(#195 · S7): 종류 = 콤보 하나에 일곱(계열 칩 + 세부 2단 폐지) · 「다중 적재」
+ * 스위치가 켜질 때만 셀 배열(ADR-066 Amendment 1) · 구동방식 = 종류별 허용 집합(고정은 잠김) ·
+ * 배터리 · 통신 = 카탈로그 콤보 + 「직접 입력…」 · 기능 칩은 폼 마지막. 목록 셋은 `/robot-catalog`.
+ * 치수 W/D/H · 최대 적재 · 작업 반경(고정 계열만). 실시간 값은 여기 인라인하지 않는다(§11.2/§11.3).
  */
 export default function RobotsView() {
   const { t, i18n } = useTranslation('solution');
@@ -129,10 +130,9 @@ export default function RobotsView() {
         name: z.string().trim().min(1, t('robots.validation.required')),
         manufacturer_id: z.string().trim().min(1, t('robots.validation.required')),
         robot_kind: z.enum(ROBOT_KINDS),
-        robot_type: z.string().trim().min(1, t('robots.validation.required')),
+        drive: z.string(),
+        multi_load: z.boolean(),
         capabilities: z.array(z.string()),
-        kinematics_model: z.string(),
-        localization_strategy: z.string(),
         width_mm: positiveInt,
         depth_mm: positiveInt,
         height_mm: positiveInt,
@@ -171,6 +171,10 @@ export default function RobotsView() {
     defaultValues: EMPTY_FORM,
   });
   const kindInForm = useWatch({ control: form.control, name: 'robot_kind' });
+  const multiLoadInForm = useWatch({ control: form.control, name: 'multi_load' });
+  // 목록 셋(종류 · 구동방식 · 배터리 · 통신)은 서버 카탈로그가 든다 — 클라에 사본을 두지 않는다.
+  const catalog = useRobotCatalog();
+  const driveOptions = drivesFor(catalog, kindInForm);
 
   // 제조사는 같은 명부의 두 번째 역할이다 (ADR-030 Amendment 1) — 조직 조회를
   // 그대로 쓴다. 자유 문자열이던 시절의 텍스트 검색은 콤보 필터가 대신한다.
@@ -194,10 +198,9 @@ export default function RobotsView() {
         name: data?.name ?? '',
         manufacturer_id: data?.manufacturer_id ?? '',
         robot_kind: robotKindOf(data?.robot_kind),
-        robot_type: data?.robot_type ?? '',
+        drive: data?.drive ?? '',
+        multi_load: data?.multi_load ?? false,
         capabilities: asStringArray(data?.capabilities),
-        kinematics_model: data?.kinematics_model ?? '',
-        localization_strategy: data?.localization_strategy ?? '',
         width_mm: str(data?.width_mm),
         depth_mm: str(data?.depth_mm),
         height_mm: str(data?.height_mm),
@@ -263,13 +266,13 @@ export default function RobotsView() {
       name: values.name,
       manufacturer_id: values.manufacturer_id,
       robot_kind: values.robot_kind,
-      robot_type: values.robot_type.trim(),
+      // 구동방식은 종류의 허용 집합 안에서만 — 종류를 바꿔 목록 밖이 되면 버린다(고정 = 없음).
+      drive: drivesFor(catalog, values.robot_kind).includes(values.drive) ? values.drive : null,
+      multi_load: values.multi_load,
       capabilities: mergeCapabilities(originalCapabilities, values.capabilities),
       capability_params: values.capabilityParamsJson.trim()
         ? (JSON.parse(values.capabilityParamsJson) as Record<string, unknown>)
         : {},
-      kinematics_model: values.kinematics_model.trim() || null,
-      localization_strategy: values.localization_strategy.trim() || null,
       width_mm: optionalInt(values.width_mm),
       depth_mm: optionalInt(values.depth_mm),
       height_mm: optionalInt(values.height_mm),
@@ -278,7 +281,10 @@ export default function RobotsView() {
       reach_mm: fixed ? optionalInt(values.reach_mm) : null,
       battery: values.battery.trim() || null,
       comm: values.comm.trim() || null,
-      payload_slots: serializeCellArray(values.payload_slots) as unknown as UpsertRobotModel['payload_slots'],
+      // 다중 적재가 꺼지면 자리는 1 — 셀 배열은 1×1×1 로 보낸다(3차 A 4.1).
+      payload_slots: serializeCellArray(
+        values.multi_load ? values.payload_slots : fromDims(1, 1, 1),
+      ) as unknown as UpsertRobotModel['payload_slots'],
     };
     await edit.submit(body);
   });
@@ -350,14 +356,17 @@ export default function RobotsView() {
               titleAdornment={
                 <Chip size="small" variant="outlined" label={t(`robots.kind.${robotKindOf(selectedModel.robot_kind)}`)} />
               }
-              subtitle={`${orgLabel(selectedModel.manufacturer_id)} · ${selectedModel.robot_type}`}
+              subtitle={orgLabel(selectedModel.manufacturer_id)}
               onEdit={canWrite ? () => void edit.openEdit(selectedModel.id) : undefined}
               attributes={[
                 {
                   label: t('organizations.field.manufacturerLabel'),
                   value: orgLabel(selectedModel.manufacturer_id),
                 },
-                { label: t('robots.detail.type'), value: selectedModel.robot_type },
+                {
+                  label: t('robots.detail.drive'),
+                  value: selectedModel.drive ? t(`robots.drive.${selectedModel.drive}`, selectedModel.drive) : null,
+                },
                 { label: t('robots.detail.dims'), value: fmtDim(selectedModel) },
                 {
                   label: t('robots.detail.maxPayload'),
@@ -373,11 +382,6 @@ export default function RobotsView() {
                       },
                     ]
                   : []),
-                { label: t('robots.detail.kinematics'), value: selectedModel.kinematics_model },
-                {
-                  label: t('robots.detail.localization'),
-                  value: selectedModel.localization_strategy,
-                },
                 {
                   label: t('robots.columns.createdAt'),
                   value: new Date(selectedModel.created_at).toLocaleDateString(i18n.language),
@@ -436,44 +440,6 @@ export default function RobotsView() {
             />
           )}
         />
-        <Box sx={{ display: 'flex', gap: 1.5 }}>
-          <Controller
-            name="robot_kind"
-            control={form.control}
-            render={({ field }) => (
-              <TextField
-                {...field}
-                select
-                label={t('robots.form.kind')}
-                required
-                fullWidth
-                helperText={t('robots.form.kindHelp')}
-              >
-                {ROBOT_KINDS.map((kind) => (
-                  <MenuItem key={kind} value={kind}>
-                    {t(`robots.kind.${kind}`)}
-                  </MenuItem>
-                ))}
-              </TextField>
-            )}
-          />
-          <Controller
-            name="robot_type"
-            control={form.control}
-            render={({ field, fieldState }) => (
-              <Box sx={{ width: '100%' }}>
-                <SuggestField
-                  resource="robot-models"
-                  field="robot_type"
-                  value={field.value}
-                  onChange={field.onChange}
-                  label={`${t('robots.form.type')} *`}
-                  helperText={fieldState.error?.message ?? t('robots.form.typeHelp')}
-                />
-              </Box>
-            )}
-          />
-        </Box>
         <Controller
           name="manufacturer_id"
           control={form.control}
@@ -488,6 +454,127 @@ export default function RobotsView() {
             />
           )}
         />
+        <Controller
+          name="robot_kind"
+          control={form.control}
+          render={({ field }) => (
+            <TextField
+              {...field}
+              select
+              label={t('robots.form.kind')}
+              required
+              fullWidth
+              helperText={t(`robots.form.kindHelp.${familyOf(field.value)}`)}
+            >
+              {ROBOT_KINDS.map((kind) => (
+                <MenuItem key={kind} value={kind}>
+                  {t(`robots.kind.${kind}`)}
+                </MenuItem>
+              ))}
+            </TextField>
+          )}
+        />
+        <Box>
+          <Stack direction="row" alignItems="center" spacing={1}>
+            <Typography variant="subtitle2" sx={{ fontWeight: 600, flex: 1 }}>
+              {t('robots.form.slots')}
+            </Typography>
+            {/* 다중 적재 스위치 — 켜질 때만 셀 배열이 선다(3차 A 4.1). */}
+            <Controller
+              name="multi_load"
+              control={form.control}
+              render={({ field }) => (
+                <FormControlLabel
+                  sx={{ mr: 0 }}
+                  control={
+                    <Switch
+                      size="small"
+                      checked={field.value}
+                      onChange={(e) => {
+                        field.onChange(e.target.checked);
+                        // 켜는 순간 빈 배열이면 1×2 로 시작한다 — 「다중」의 최소 꼴.
+                        if (e.target.checked && summarizeCellArray(form.getValues('payload_slots')).count === 0) {
+                          form.setValue('payload_slots', fromDims(1, 2, 1));
+                        }
+                      }}
+                    />
+                  }
+                  label={t('robots.form.multiLoad')}
+                />
+              )}
+            />
+          </Stack>
+          {multiLoadInForm ? (
+            <Controller
+              name="payload_slots"
+              control={form.control}
+              render={({ field }) => <CellArrayField value={field.value} onChange={field.onChange} />}
+            />
+          ) : (
+            <Typography variant="caption" color="text.secondary">
+              {t('robots.form.singleLoad')}
+            </Typography>
+          )}
+        </Box>
+        {/* 구동방식 = 종류별 허용 집합(D2) — 고정 계열은 잠기고 사유 한 줄. */}
+        <Controller
+          name="drive"
+          control={form.control}
+          render={({ field }) => (
+            <TextField
+              {...field}
+              select
+              size="small"
+              label={t('robots.form.drive')}
+              value={driveOptions.includes(field.value) ? field.value : ''}
+              disabled={driveOptions.length === 0}
+              helperText={driveOptions.length === 0 ? t('robots.form.driveLocked') : undefined}
+              inputProps={{ 'data-testid': 'robot-drive' }}
+            >
+              <MenuItem value="">
+                <em>{t('robots.form.driveNone')}</em>
+              </MenuItem>
+              {driveOptions.map((drive) => (
+                <MenuItem key={drive} value={drive}>
+                  {t(`robots.drive.${drive}`, drive)}
+                </MenuItem>
+              ))}
+            </TextField>
+          )}
+        />
+        <Box sx={{ display: 'flex', gap: 1.5 }}>
+          <Controller
+            name="max_payload_kg"
+            control={form.control}
+            render={({ field, fieldState }) => (
+              <TextField
+                {...field}
+                label={t('robots.form.maxPayloadKg')}
+                size="small"
+                fullWidth
+                error={!!fieldState.error}
+                helperText={fieldState.error?.message}
+                slotProps={{ input: { inputMode: 'decimal' } }}
+              />
+            )}
+          />
+          {isFixedKind(kindInForm) && (
+          <Controller
+            name="reach_mm"
+            control={form.control}
+            render={({ field, fieldState }) => (
+              <TextField
+                {...field}
+                label={t('robots.form.reachMm')}
+                size="small"
+                error={!!fieldState.error}
+                helperText={fieldState.error?.message ?? t('robots.form.reachHelp')}
+                slotProps={{ input: { inputMode: 'numeric' } }}
+              />
+            )}
+          />
+          )}
+        </Box>
         <Box sx={{ display: 'flex', gap: 1 }}>
           {DIM_FIELDS.map((name) => (
             <Controller
@@ -507,68 +594,53 @@ export default function RobotsView() {
               )}
             />
           ))}
-          <Controller
-            name="max_payload_kg"
-            control={form.control}
-            render={({ field, fieldState }) => (
-              <TextField
-                {...field}
-                label={t('robots.form.maxPayloadKg')}
-                size="small"
-                fullWidth
-                error={!!fieldState.error}
-                helperText={fieldState.error?.message}
-                slotProps={{ input: { inputMode: 'decimal' } }}
-              />
-            )}
-          />
         </Box>
         <Box sx={{ display: 'flex', gap: 1.5 }}>
           <Controller
             name="battery"
             control={form.control}
             render={({ field }) => (
-              <Box sx={{ width: '100%' }}>
-                <SuggestField resource="robot-models" field="battery" value={field.value} onChange={field.onChange} label={t('robots.form.battery')} />
-              </Box>
+              <PickOrTypeField
+                label={t('robots.form.battery')}
+                value={field.value}
+                onChange={field.onChange}
+                options={catalog.batteries}
+                placeholder={t('robots.form.batteryPlaceholder')}
+                testId="robot-battery"
+              />
             )}
           />
           <Controller
             name="comm"
             control={form.control}
             render={({ field }) => (
-              <Box sx={{ width: '100%' }}>
-                <SuggestField resource="robot-models" field="comm" value={field.value} onChange={field.onChange} label={t('robots.form.comm')} />
-              </Box>
-            )}
-          />
-        </Box>
-        {isFixedKind(kindInForm) && (
-          <Controller
-            name="reach_mm"
-            control={form.control}
-            render={({ field, fieldState }) => (
-              <TextField
-                {...field}
-                label={t('robots.form.reachMm')}
-                size="small"
-                error={!!fieldState.error}
-                helperText={fieldState.error?.message ?? t('robots.form.reachHelp')}
-                slotProps={{ input: { inputMode: 'numeric' } }}
+              <PickOrTypeField
+                label={t('robots.form.comm')}
+                value={field.value}
+                onChange={field.onChange}
+                options={catalog.comms}
+                placeholder={t('robots.form.commPlaceholder')}
+                testId="robot-comm"
               />
             )}
           />
-        )}
-        <Box>
-          <Typography variant="subtitle2" sx={{ fontWeight: 600, mb: 0.5 }}>
-            {t('robots.form.slots')}
-          </Typography>
-          <Controller
-            name="payload_slots"
-            control={form.control}
-            render={({ field }) => <CellArrayField value={field.value} onChange={field.onChange} />}
-          />
         </Box>
+        <Controller
+          name="capabilityParamsJson"
+          control={form.control}
+          render={({ field, fieldState }) => (
+            <TextField
+              {...field}
+              label={t('robots.form.capabilityParams')}
+              multiline
+              minRows={2}
+              error={!!fieldState.error}
+              helperText={fieldState.error?.message ?? t('robots.form.capabilityParamsHelp')}
+              slotProps={{ input: { sx: { fontFamily: 'monospace', fontSize: 13 } } }}
+            />
+          )}
+        />
+        {/* 기능(능력) 칩은 가장 늘어날 항목 — 폼 마지막에 넓게(3차 A 4.3). */}
         <Controller
           name="capabilities"
           control={form.control}
@@ -594,37 +666,6 @@ export default function RobotsView() {
                   helperText={t('robots.form.capabilitiesHelp')}
                 />
               )}
-            />
-          )}
-        />
-        <Box sx={{ display: 'flex', gap: 1.5 }}>
-          <Controller
-            name="kinematics_model"
-            control={form.control}
-            render={({ field }) => (
-              <TextField {...field} label={t('robots.form.kinematics')} fullWidth />
-            )}
-          />
-          <Controller
-            name="localization_strategy"
-            control={form.control}
-            render={({ field }) => (
-              <TextField {...field} label={t('robots.form.localization')} fullWidth />
-            )}
-          />
-        </Box>
-        <Controller
-          name="capabilityParamsJson"
-          control={form.control}
-          render={({ field, fieldState }) => (
-            <TextField
-              {...field}
-              label={t('robots.form.capabilityParams')}
-              multiline
-              minRows={3}
-              error={!!fieldState.error}
-              helperText={fieldState.error?.message ?? t('robots.form.capabilityParamsHelp')}
-              slotProps={{ input: { sx: { fontFamily: 'monospace', fontSize: 13 } } }}
             />
           )}
         />

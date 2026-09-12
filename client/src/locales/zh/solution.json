@@ -489,10 +489,21 @@
     "title": "机器人",
     "kind": {
       "all": "全部种类",
-      "mobile": "移动",
-      "fixed": "固定",
+      "agv": "AGV",
+      "amr": "AMR",
+      "forklift": "叉车型",
+      "cobot": "协作机器人",
+      "manipulator": "机械臂",
       "humanoid": "人形",
       "quadruped": "四足"
+    },
+    "drive": {
+      "differential": "差速",
+      "steering": "转向",
+      "mecanum": "麦克纳姆",
+      "omni": "全向",
+      "bipedal": "双足行走",
+      "quadrupedal": "四足行走"
     },
     "filterPlaceholder": "按型号搜索…",
     "columns": {
@@ -513,6 +524,7 @@
       "battery": "电池",
       "comm": "通信",
       "reach": "作业半径",
+      "drive": "驱动方式",
       "slots": "载货位",
       "noSlots": "无载货位 — 该型号不承载物料",
       "noCapabilities": "未登记能力",
@@ -531,8 +543,19 @@
       "localization": "定位策略",
       "capabilityParams": "能力参数 (JSON)",
       "kind": "机器人种类",
-      "kindHelp": "种类决定实例字段 — 移动型为初始位置，固定型为安装位置、基座朝向、作业半径",
-      "typeHelp": "例如 AMR · AGV · 叉车型 · 协作机器人 — 会提示已用过的值",
+      "kindHelp": {
+        "mobile": "移动型 — 实例记录初始位置与航向",
+        "fixed": "固定型 — 实例记录安装位置 · 基座朝向，模型记录作业半径",
+        "humanoid": "人形 — 实例记录初始位置与航向",
+        "quadruped": "四足 — 实例记录初始位置与航向"
+      },
+      "drive": "驱动方式",
+      "driveNone": "未指定",
+      "driveLocked": "固定型没有驱动方式",
+      "multiLoad": "多重装载",
+      "singleLoad": "1 个位置 — 一次只装一个",
+      "batteryPlaceholder": "例如 LiFePO₄ 60V",
+      "commPlaceholder": "例如 Wi-Fi 6E",
       "width_mm": "宽 W (mm)",
       "depth_mm": "深 D (mm)",
       "height_mm": "高 H (mm)",

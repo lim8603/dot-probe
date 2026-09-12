@@ -2288,6 +2288,45 @@
           "macos"
         ]
       },
+      "RobotCatalog": {
+        "type": "object",
+        "description": "`GET /robot-catalog` — the three lists the model form is built from.",
+        "required": [
+          "kinds",
+          "batteries",
+          "comms"
+        ],
+        "properties": {
+          "batteries": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "comms": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "kinds": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RobotKindEntry"
+            }
+          }
+        }
+      },
+      "RobotFamily": {
+        "type": "string",
+        "description": "Kind family — the axis instance fields and drive options follow.",
+        "enum": [
+          "mobile",
+          "fixed",
+          "humanoid",
+          "quadruped"
+        ]
+      },
       "RobotInstance": {
         "type": "object",
         "required": [
@@ -2348,15 +2387,39 @@
           }
         }
       },
+      "RobotKindEntry": {
+        "type": "object",
+        "description": "One kind as the catalogue lists it.",
+        "required": [
+          "id",
+          "family",
+          "drives"
+        ],
+        "properties": {
+          "drives": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Drive types this kind may declare; empty = the field is locked."
+          },
+          "family": {
+            "$ref": "#/components/schemas/RobotFamily"
+          },
+          "id": {
+            "type": "string"
+          }
+        }
+      },
       "RobotModel": {
         "type": "object",
         "required": [
           "id",
           "name",
-          "robot_type",
           "capabilities",
           "capability_params",
           "robot_kind",
+          "multi_load",
           "payload_slots",
           "created_at",
           "updated_at"
@@ -2386,6 +2449,13 @@
               "null"
             ],
             "format": "int32"
+          },
+          "drive": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Drive type from the kind family's set ([`drives_for`]); `None` for fixed kinds."
           },
           "height_mm": {
             "type": [
@@ -2426,6 +2496,10 @@
             "format": "double",
             "description": "Total payload across all slots."
           },
+          "multi_load": {
+            "type": "boolean",
+            "description": "Carries more than one payload at a time; off = at most one slot."
+          },
           "name": {
             "type": "string"
           },
@@ -2446,7 +2520,11 @@
             "description": "One of [`ROBOT_KINDS`]."
           },
           "robot_type": {
-            "type": "string"
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Optional vendor label; the kind (`robot_kind`) is the classification since 0056."
           },
           "updated_at": {
             "type": "string",
@@ -4326,8 +4404,7 @@
       "UpsertRobotModel": {
         "type": "object",
         "required": [
-          "name",
-          "robot_type"
+          "name"
         ],
         "properties": {
           "battery": {
@@ -4350,6 +4427,13 @@
               "null"
             ],
             "format": "int32"
+          },
+          "drive": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Drive type; must belong to the kind's family (D2). Omitted or `null` = not declared."
           },
           "height_mm": {
             "type": [
@@ -4384,6 +4468,10 @@
             ],
             "format": "double"
           },
+          "multi_load": {
+            "type": "boolean",
+            "description": "Off (default) = the slot array holds at most one cell."
+          },
           "name": {
             "type": "string"
           },
@@ -4400,10 +4488,13 @@
           },
           "robot_kind": {
             "type": "string",
-            "description": "Defaults to `mobile` — every model before 0047 was one."
+            "description": "Defaults to `amr` — the most common kind (every model before 0047 was mobile)."
           },
           "robot_type": {
-            "type": "string"
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "width_mm": {
             "type": [

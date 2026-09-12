@@ -489,10 +489,21 @@
     "title": "Robots",
     "kind": {
       "all": "All kinds",
-      "mobile": "Mobile",
-      "fixed": "Fixed",
+      "agv": "AGV",
+      "amr": "AMR",
+      "forklift": "Forklift",
+      "cobot": "Cobot",
+      "manipulator": "Manipulator",
       "humanoid": "Humanoid",
       "quadruped": "Quadruped"
+    },
+    "drive": {
+      "differential": "Differential",
+      "steering": "Steering",
+      "mecanum": "Mecanum",
+      "omni": "Omni",
+      "bipedal": "Bipedal",
+      "quadrupedal": "Quadrupedal"
     },
     "filterPlaceholder": "Search by model name…",
     "columns": {
@@ -513,6 +524,7 @@
       "battery": "Battery",
       "comm": "Comms",
       "reach": "Working reach",
+      "drive": "Drive",
       "slots": "Payload slots",
       "noSlots": "No payload slots — this model carries nothing",
       "noCapabilities": "No capabilities registered",
@@ -531,8 +543,19 @@
       "localization": "Localization strategy",
       "capabilityParams": "Capability parameters (JSON)",
       "kind": "Robot kind",
-      "kindHelp": "The kind decides the instance fields — mobile: initial pose; fixed: install position, base heading, reach",
-      "typeHelp": "e.g. AMR · AGV · forklift · cobot — values already used are suggested",
+      "kindHelp": {
+        "mobile": "Mobile — an instance carries an initial pose and heading",
+        "fixed": "Fixed — an instance carries install position · base heading, the model the working reach",
+        "humanoid": "Humanoid — an instance carries an initial pose and heading",
+        "quadruped": "Quadruped — an instance carries an initial pose and heading"
+      },
+      "drive": "Drive",
+      "driveNone": "Not set",
+      "driveLocked": "A fixed robot has no drive type",
+      "multiLoad": "Multi-load",
+      "singleLoad": "One slot — carries one payload at a time",
+      "batteryPlaceholder": "e.g. LiFePO₄ 60V",
+      "commPlaceholder": "e.g. Wi-Fi 6E",
       "width_mm": "Width W (mm)",
       "depth_mm": "Depth D (mm)",
       "height_mm": "Height H (mm)",

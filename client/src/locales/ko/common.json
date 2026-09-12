@@ -147,5 +147,10 @@
     "robots": "로봇 {{online}}대 온라인 · {{charging}}대 충전 중",
     "latency": "지연 {{ms}}ms",
     "build": "v{{version}} · {{clock}}"
+  },
+  "pickOrType": {
+    "none": "없음",
+    "custom": "직접 입력…",
+    "customLabel": "{{label}} 직접 입력"
   }
 }

@@ -21,6 +21,7 @@ async fn create_model(app: &Router, body: Value) -> Value {
 }
 
 #[tokio::test]
+#[allow(clippy::too_many_lines)]
 async fn robot_model_carries_envelope_kind_and_slots_and_suggests_field_values() {
     let Some(Fixture { app, .. }) = common::fixture().await else {
         return;
@@ -35,14 +36,16 @@ async fn robot_model_carries_envelope_kind_and_slots_and_suggests_field_values()
             "max_payload_kg": 150.0,
             "battery": format!("  {battery}  "),
             "comm": "Wi-Fi 6",
+            "multi_load": true,
             "payload_slots": { "rows": 1, "cols": 2, "levels": 1,
                 "cells": [ { "id": "A1", "row": 0, "col": 0, "level": 0 },
                            { "id": "A2", "row": 0, "col": 1, "level": 0 } ] }
         }),
     )
     .await;
-    // Defaults and tidy-up: kind falls back to mobile, free text is trimmed.
-    assert_eq!(created["robot_kind"], "mobile");
+    // Defaults and tidy-up: kind falls back to amr, free text is trimmed.
+    assert_eq!(created["robot_kind"], "amr");
+    assert_eq!(created["multi_load"], true);
     assert_eq!(created["battery"], battery);
     assert_eq!(
         created["payload_slots"]["cells"].as_array().unwrap().len(),
@@ -58,23 +61,63 @@ async fn robot_model_carries_envelope_kind_and_slots_and_suggests_field_values()
                     "cells": [ { "id": "B1", "row": 1, "col": 0, "level": 0 } ] } }),
         json!({ "name": common::name("bad"), "robot_type": "ARM", "robot_kind": "flying" }),
         json!({ "name": common::name("bad"), "robot_type": "AMR", "width_mm": 0 }),
+        // D2: a fixed kind has no drive; a mobile kind only its family's drives.
+        json!({ "name": common::name("bad"), "robot_kind": "cobot", "drive": "differential" }),
+        json!({ "name": common::name("bad"), "robot_kind": "amr", "drive": "bipedal" }),
+        // 4.1: two slots with multi-load off is a slip.
+        json!({ "name": common::name("bad"), "robot_kind": "amr",
+                "payload_slots": { "rows": 1, "cols": 2, "levels": 1,
+                    "cells": [ { "id": "A1", "row": 0, "col": 0, "level": 0 },
+                               { "id": "A2", "row": 0, "col": 1, "level": 0 } ] } }),
     ] {
         let (status, body) = common::send(&app, "POST", "/api/v1/robot-models", Some(bad)).await;
         assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
     }
 
-    // A fixed robot: no slots at all, and its kind filters.
+    // A fixed robot: no slots at all, no drive, and its kind filters. A mobile
+    // kind stores its drive; `robot_type` is optional since 0056.
     let fixed = create_model(
         &app,
-        json!({ "name": common::name("cobot"), "robot_type": "Cobot", "robot_kind": "fixed" }),
+        json!({ "name": common::name("cobot"), "robot_kind": "cobot" }),
     )
     .await;
     assert_eq!(fixed["payload_slots"]["cells"], json!([]));
+    assert_eq!(fixed["drive"], Value::Null);
+    assert_eq!(fixed["robot_type"], Value::Null);
+    let mecanum = create_model(
+        &app,
+        json!({ "name": common::name("mecanum"), "robot_kind": "agv", "drive": "mecanum" }),
+    )
+    .await;
+    assert_eq!(mecanum["drive"], "mecanum");
+    assert_eq!(mecanum["multi_load"], false);
+
+    // The catalogue the form is built from: seven kinds with their drive sets.
+    let (status, catalog) = common::send(&app, "GET", "/api/v1/robot-catalog", None).await;
+    assert_eq!(status, StatusCode::OK, "{catalog}");
+    let kinds = catalog["kinds"].as_array().unwrap();
+    assert_eq!(kinds.len(), 7);
+    let by_id = |id: &str| kinds.iter().find(|k| k["id"] == id).unwrap().clone();
+    assert_eq!(
+        by_id("agv")["drives"],
+        json!(["differential", "steering", "mecanum", "omni"])
+    );
+    assert_eq!(by_id("cobot")["drives"], json!([]));
+    assert_eq!(by_id("cobot")["family"], "fixed");
+    assert_eq!(by_id("humanoid")["drives"], json!(["bipedal"]));
+    assert!(catalog["batteries"].as_array().unwrap().len() >= 4);
+    assert!(
+        catalog["comms"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|c| c == "Wi-Fi 7")
+    );
     let (status, page) = common::send(
         &app,
         "GET",
         &format!(
-            "/api/v1/robot-models?filter[robot_kind]=fixed&filter[name]={}",
+            "/api/v1/robot-models?filter[robot_kind]=cobot&filter[name]={}",
             fixed["name"].as_str().unwrap()
         ),
         None,
@@ -518,7 +561,7 @@ async fn payload_dimensions_handling_label_rule_and_field_values() {
 
     let model = create_model(
         &app,
-        json!({ "name": common::name("arm"), "robot_type": "cobot", "robot_kind": "fixed", "reach_mm": 1200 }),
+        json!({ "name": common::name("arm"), "robot_type": "cobot", "robot_kind": "manipulator", "reach_mm": 1200 }),
     )
     .await;
     assert_eq!(model["reach_mm"], 1200);

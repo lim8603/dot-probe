@@ -31,18 +31,31 @@ test('로봇 모델→인스턴스 마스터-디테일 + 셀 배열 + 일괄 추
   await page.getByRole('button', { name: '추가' }).click();
   await expect(dialog.getByText('로봇 모델 추가')).toBeVisible();
   await dialog.getByLabel('모델명').fill(model);
-  // 종류는 기본 「이동」 — 셀렉트가 그 값으로 서 있다.
-  await expect(dialog.getByRole('combobox', { name: /로봇 종류/ })).toHaveText('이동');
-  // 타입은 제안 + 새 값 입력(freeSolo) — 처음 쓰는 값도 그대로 받는다.
-  await dialog.getByLabel('타입').fill('AMR'); // 접근명은 "타입 *" — exact 금지
+  // 종류는 콤보 하나에 일곱(3차 A 4.2) — 기본 「AMR」. 구동방식은 종류가 정한다(D2):
+  // 협동로봇을 고르면 칸이 잠기고, AMR 로 돌아오면 이동 계열 넷이 선다.
+  await expect(dialog.getByRole('combobox', { name: /로봇 종류/ })).toHaveText('AMR');
+  await dialog.getByRole('combobox', { name: /로봇 종류/ }).click();
+  await page.getByRole('option', { name: '협동로봇' }).click();
+  await expect(dialog.getByText('고정형은 구동 방식이 없습니다')).toBeVisible();
+  await dialog.getByRole('combobox', { name: /로봇 종류/ }).click();
+  await page.getByRole('option', { name: 'AMR', exact: true }).click();
+  await dialog.getByRole('combobox', { name: '구동 방식' }).click();
+  await page.getByRole('option', { name: '메카넘' }).click();
   // 제조사는 자유 문자열이 아니라 **조직 선택**이다 (ADR-030 Amendment 1).
   await dialog.getByLabel('제조사').click();
   await page.getByRole('option', { name: SEED.organization }).click();
   await dialog.getByLabel('폭 W (mm)').fill('900');
   await dialog.getByLabel('최대 적재 (kg)').fill('150');
-  // 적재 자리 = 셀 배열: 행 추가 → 1×1×1, 열 추가 → 1×2. 셀은 지우지 않고 끈다.
-  await dialog.getByRole('button', { name: '행 추가' }).click();
-  await dialog.getByRole('button', { name: '열 추가' }).click();
+  // 배터리 · 통신 = 카탈로그 콤보 + 「직접 입력…」(D3) — 하나는 목록에서, 하나는 손으로.
+  await dialog.getByRole('combobox', { name: '배터리' }).click();
+  await page.getByRole('option', { name: 'LiFePO₄ 48V' }).click();
+  await dialog.getByRole('combobox', { name: '통신' }).click();
+  await page.getByRole('option', { name: '직접 입력…' }).click();
+  await dialog.getByLabel('통신 직접 입력').fill('Wi-Fi 6E');
+  // 적재 자리 = 「다중 적재」가 켜질 때만 셀 배열(3차 A 4.1) — 켜는 순간 1×2 로 시작한다.
+  // 셀은 지우지 않고 끈다.
+  await expect(dialog.getByText('자리 1 — 한 번에 하나만 싣습니다')).toBeVisible();
+  await dialog.getByRole('switch', { name: '다중 적재' }).click();
   await expect(dialog.getByTestId('cell-array-cols')).toHaveValue('2');
   await dialog.getByRole('button', { name: 'A2', exact: true }).click();
   await dialog.getByLabel('별칭').fill('오른쪽');
@@ -110,6 +123,10 @@ test('로봇 모델→인스턴스 마스터-디테일 + 셀 배열 + 일괄 추
       id: string;
       capabilities: unknown;
       robot_kind: string;
+      drive: string | null;
+      multi_load: boolean;
+      battery: string | null;
+      comm: string | null;
       width_mm: number | null;
       payload_slots: { rows: number; cols: number; levels: number; cells: Array<{ id: string; label?: string; enabled: boolean }> };
     }>;
@@ -117,7 +134,11 @@ test('로봇 모델→인스턴스 마스터-디테일 + 셀 배열 + 일괄 추
   expect(models.items.length).toBe(1);
   const created = models.items[0];
   expect(created.capabilities).toEqual(['navigation', 'x-probe-tow']);
-  expect(created.robot_kind).toBe('mobile');
+  expect(created.robot_kind).toBe('amr');
+  expect(created.drive).toBe('mecanum');
+  expect(created.multi_load).toBe(true);
+  expect(created.battery).toBe('LiFePO₄ 48V');
+  expect(created.comm).toBe('Wi-Fi 6E');
   expect(created.width_mm).toBe(900);
   expect(created.payload_slots).toMatchObject({ rows: 1, cols: 2, levels: 1 });
   expect(created.payload_slots.cells.map((c) => [c.id, c.enabled, c.label ?? null])).toEqual([

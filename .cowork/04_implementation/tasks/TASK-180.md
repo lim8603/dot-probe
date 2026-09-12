@@ -2,7 +2,7 @@
 
 | 항목 | 값 |
 |---|---|
-| 상태 | **In Progress (#195)** — S1~S6 · **S12** Done · A · B · C 회신 전부 반입(#195) → S7~S11 · S13 착수 가능 |
+| 상태 | **In Progress (#195)** — S1~S6 · **S7** · **S12** Done · A · B · C 회신 전부 반입(#195) → S8~S11 · S13 착수 가능 |
 | 담당 | Forge + Lux |
 | Milestone | MS-007 (Solution Client) · MS-005 |
 | Intent | INT-004 · INT-005 |
@@ -26,7 +26,7 @@ Master 3차 요청 중 **코드가 바꿀 것**을 한 TASK 로 든다. 시안�
 | S4 | **참조표 초안 · 보관 허용**(11.2 · D9) — 서버 409 해제 · 시트 머리(json `meta` · csv 첫 절 · xlsx 첫 시트)에 라이프사이클 + 오버레이 버전 · 초안 = 「승격 전 값」 표기 · 클라 **「연동 참조표 내보내기」 버튼 신설**(형식 셋) | 없음 | #195 |
 | S5 | **솔루션 상세 헤더 규칙**(11.3 · 11.4 · 11.5 · D8) — 숨김 → **상시 표시 + `disabled` + 사유 툴팁**(권한 축만 숨김) · 승격 다이얼로그 후보 줄 = 배경 이름 + v · 오버레이 카운트에 설비 · 포트 | 없음 | #195 |
 | S6 | **제목 규칙**(11.1 · D7) — 메뉴 낱말 「관리」 → 「솔루션 관리」 · 브레드크럼 「솔루션 / 솔루션 관리」 · 제목 = 마지막 칸(비교 · 승격 · 배포 같은 규칙) | 없음 | #195 |
-| S7 | **로봇 모델 폼**(4.x · D2 · D3) — 종류 평탄화(서버 열거 확장: AGV · AMR · 지게차형 · 협동로봇 · 매니퓰레이터 · 휴머노이드 · 4족) · 「다중 적재」 옵션 + 셀 배열 조건 표시 · **구동방식 칸 신설**(종류별 옵션) · 배터리 · 통신 카탈로그(`/capabilities` 꼴 · 「직접 입력」 탈출구 · Wi-Fi 5/6/7) · 기능 칩 마지막 | A 회신 | Planned |
+| S7 | **로봇 모델 폼**(4.x · D2 · D3) — 종류 평탄화(서버 열거 확장: AGV · AMR · 지게차형 · 협동로봇 · 매니퓰레이터 · 휴머노이드 · 4족) · 「다중 적재」 옵션 + 셀 배열 조건 표시 · **구동방식 칸 신설**(종류별 옵션) · 배터리 · 통신 카탈로그(`/capabilities` 꼴 · 「직접 입력」 탈출구 · Wi-Fi 5/6/7) · 기능 칩 마지막 | A 회신 | **Done (#195)** — 0056: `robot_kind` 7(agv · amr · forklift · cobot · manipulator · humanoid · quadruped · 백필 mobile→amr · fixed→cobot · 기본 amr) · `drive`(계열 허용 집합 D2 · 고정 = NULL · 422) · `multi_load`(꺼진 채 자리 2+ = 422 · 백필) · `robot_type` 선택(NULL 허용 · 폼에서 제거) · `GET /robot-catalog`(kinds{id,family,drives} · batteries · comms) · 클라 `robotKind.ts` 7 + `familyOf` + `useRobotCatalog` · `PickOrTypeField`(콤보 + 「직접 입력…」 · common `pickOrType.*`) · 폼 순서 = 시안(제조사 · 종류[계열별 도움말] · 적재 자리[스위치 · 켜면 1×2] · 구동 방식[고정 잠김 + 사유] · 최대 적재 + 작업 반경 · 치수 · 배터리 · 통신 · 파라미터 · 능력 마지막) · 기구학 · 측위 칸 폼/상세에서 제거(열은 남음) · 상세 「구동 방식」 행 · e2e robots(협동로봇 잠김 → AMR 메카넘 · 배터리 목록 · 통신 직접 입력 · API drive/multi_load/battery/comm) · 실측 2장. 접두어 칸 = S10 |
 | S8 | **모델 · 타입 교체 확장**(ADR-069) — 로봇 개체 「모델 교체」(적재 자리 수 검사) · 운반물 개체 「타입 교체」 · `type_swapped_from` 이력 · 실물 → 범용 409 | A 회신 | Planned |
 | S9 | **사용자 · 운반물 · 설비 인라인 편집** — 지금은 셋 다 다이얼로그. 시안이 인라인(TASK-177 규칙 = 카드 편집 + 토글)으로 오면 옮긴다 | A 회신 | Planned |
 | S10 | **접두어 모델별 오버라이드**(D6) — 로봇 모델 `serial_prefix`(비우면 전역값) · 일괄 추가 프리필 순서 = 모델 > 전역 | A 회신 | Planned |
@@ -42,8 +42,8 @@ Master 3차 요청 중 **코드가 바꿀 것**을 한 TASK 로 든다. 시안�
 
 | 디자인 계약 요청 | 답 | 슬라이스 |
 |---|---|---|
-| 1 로봇 카탈로그 셋(종류 7 · 구동방식 종류별 · 배터리 · 통신) | 서버 카탈로그 신설(`/robot-catalog` 꼴 · `ROBOT_KINDS` 4 → 7 · 구동방식 허용 집합 D2) | S7 |
-| 2 `robot_models.multi_load` | 신설(꺼지면 `payload_slots` = 1×1) | S7 |
+| 1 로봇 카탈로그 셋(종류 7 · 구동방식 종류별 · 배터리 · 통신) | 서버 카탈로그 신설(`/robot-catalog` 꼴 · `ROBOT_KINDS` 4 → 7 · 구동방식 허용 집합 D2) | S7 ✅ |
+| 2 `robot_models.multi_load` | 신설(꺼지면 자리 ≤ 1 · 클라는 1×1×1 로 보냄) | S7 ✅ |
 | 3 교체 API 둘(`robot_instances/{id}/model` · `payload_instances/{id}/type`) | 설비와 같은 꼴 · 호환 검사(적재 자리 · 배정) · `type_swapped_from` | S8 |
 | 4 내보내기 `GET …/{id}/export` | **불필요** — 기존 `GET /{id}` 본문이 곧 파일(S3 에서 클라가 내려받음). 별도 엔드포인트 없음 | S3 ✅ |
 | 5 행 삭제 차단 사유를 목록에 | **이미 있다** — 작업양식 `referenced_by_count` · 설비 개체 `placed` · `placements`. 로케일 문구만 | S1 ✅ |
