@@ -19,6 +19,7 @@ a { color: #1565C0; text-decoration: none; } a:hover { color: #0D47A1; }
 <div style="{{ wrap }}">
 
   <div style="{{ headerBand }}">
+    <button style="{{ closeBtn }}" onClick="{{ onCloseClick }}" title="배경 상세로 돌아갑니다">편집기 닫기</button>
     <span style="{{ bgName }}">{{ mapName }}</span>
     <span style="{{ fromChip }}">{{ fromLabel }}</span>
     <sc-if value="{{ isRaster }}" hint-placeholder-val="{{ false }}">
@@ -28,7 +29,7 @@ a { color: #1565C0; text-decoration: none; } a:hover { color: #0D47A1; }
     <button style="{{ ghostBtn }}" onClick="{{ toggleGhost }}">{{ ghostBtnLabel }}</button>
     <button style="{{ iconBtn }}" title="되돌리기">{{ undoIcon }}</button>
     <button style="{{ iconBtn }}" title="다시 실행">{{ redoIcon }}</button>
-    <button style="{{ publishBtn }}" onClick="{{ openPublish }}">새 버전 발행</button>
+    <button style="{{ publishBtn }}" onClick="{{ openPublish }}">저장</button>
   </div>
 
   <div style="{{ bodyRow }}">
@@ -297,12 +298,13 @@ a { color: #1565C0; text-decoration: none; } a:hover { color: #0D47A1; }
     <div style="{{ dlgScrim }}" onClick="{{ closePublish }}">
       <div style="{{ dlgCard }}" onClick="{{ stopClick }}">
         <div style="{{ dlgHead }}">
-          <div style="{{ dlgTitle }}">새 버전 발행</div>
+          <div style="{{ dlgTitle }}">저장</div>
           <div style="{{ dlgSub }}">{{ publishSub }}</div>
         </div>
         <div style="{{ dlgBody }}">
+          <div style="{{ saveLine }}">{{ saveLineText }}</div>
           <div style="{{ changeBox }}">
-            <span style="{{ changeBoxLabel }}">발행에 담기는 변경</span>
+            <span style="{{ changeBoxLabel }}">이 버전에 담기는 변경</span>
             <sc-for list="{{ changeList }}" as="ch" hint-placeholder-count="3">
               <div style="{{ changeRow }}">
                 <span style="{{ ch._kind }}">{{ ch.kind }}</span>
@@ -318,7 +320,26 @@ a { color: #1565C0; text-decoration: none; } a:hover { color: #0D47A1; }
         <div style="{{ dlgFoot }}">
           <span style="{{ dlgFootNote }}">{{ publishFoot }}</span>
           <button style="{{ dlgCancel }}" onClick="{{ closePublish }}">취소</button>
-          <button style="{{ dlgPrimary }}" onClick="{{ closePublish }}" disabled="{{ publishBlocked }}">발행</button>
+          <button style="{{ dlgPrimary }}" onClick="{{ doSave }}" disabled="{{ publishBlocked }}">저장</button>
+        </div>
+      </div>
+    </div>
+  </sc-if>
+
+  <sc-if value="{{ confirmCloseOpen }}" hint-placeholder-val="{{ false }}">
+    <div style="{{ dlgScrim }}" onClick="{{ cancelClose }}">
+      <div style="{{ dlgCardSm }}" onClick="{{ stopClick }}">
+        <div style="{{ dlgHead }}">
+          <div style="{{ dlgTitle }}">편집기 닫기</div>
+          <div style="{{ dlgSub }}">{{ publishSub }}</div>
+        </div>
+        <div style="{{ dlgBody }}">
+          <div style="{{ saveLine }}">저장하지 않은 변경이 있습니다 — 닫으면 사라집니다</div>
+        </div>
+        <div style="{{ dlgFoot }}">
+          <span style="{{ dlgFootNote }}">{{ dirtyCountText }}</span>
+          <button style="{{ dlgCancel }}" onClick="{{ cancelClose }}">취소</button>
+          <button style="{{ dlgDanger }}" onClick="{{ confirmClose }}">저장하지 않고 닫기</button>
         </div>
       </div>
     </div>
@@ -335,6 +356,8 @@ class Component extends DCLogic {
       ghost: props.ghost === undefined ? (props.tool || "calibrate") === "calibrate" : !!props.ghost,
       snap: true,
       publishOpen: !!props.publishOpen,
+      dirty: true,
+      confirmCloseOpen: false,
       hidden: {},
     };
   }
@@ -394,6 +417,8 @@ class Component extends DCLogic {
     const isRaster = !!this.props.raster;
     const fromVer = this.props.fromVersion ?? "v3";
     const nextVer = "v" + (parseInt(String(fromVer).slice(1), 10) + 1);
+    // 편집기에 미저장 변경이 있는 상태로 연다 — 닫기 확인을 그 자리에서 보이기 위해
+    const dirtyNow = s.dirty === undefined ? true : !!s.dirty;
 
     const toolDefs = [
       { k: "select", ic: "cursor", tip: "선택 · 끝점 이동" },
@@ -443,7 +468,8 @@ class Component extends DCLogic {
     }));
 
     return {
-      wrap: "position:relative; display:flex; flex-direction:column; height:100%; min-height:620px; box-sizing:border-box; background:" + t.paper + "; border:1px solid " + t.border + "; border-radius:10px; overflow:hidden; font-family:Pretendard, Roboto, 'Helvetica Neue', Arial, sans-serif; color:" + t.text + ";",
+      // 페이지 영역을 채운다(D-B1) — 카드가 아니다. 높이 = 페이지 본문
+      wrap: "position:relative; display:flex; flex-direction:column; height:100%; box-sizing:border-box; background:" + t.paper + "; border:1px solid " + t.border + "; border-radius:10px; overflow:hidden; font-family:Pretendard, Roboto, 'Helvetica Neue', Arial, sans-serif; color:" + t.text + ";",
 
       headerBand: "flex:none; display:flex; align-items:center; gap:10px; padding:12px 16px; border-bottom:1px solid " + t.border + "; background:" + t.paper + ";",
       bgName: "font-size:15px; font-weight:700; color:" + t.text + "; white-space:nowrap;",
@@ -545,17 +571,29 @@ class Component extends DCLogic {
       openPublish: () => this.setState({ publishOpen: true }),
       closePublish: () => this.setState({ publishOpen: false }),
       stopClick: (e) => e.stopPropagation(),
+      // 저장 = v{n+1} 발행 하나(D-B2) — 「발행」 버튼도 초안 저장도 없다
+      saveLine: "font-size:12.5px; font-weight:700; color:" + t.text + "; line-height:1.6; padding:10px 12px; border-radius:6px; background:" + t.headBg + "; border:1px solid " + t.borderSoft + ";",
+      saveLineText: "저장하면 " + nextVer + " 이 됩니다 — 저장 후에는 고칠 수 없습니다",
+      doSave: () => { this.setState({ publishOpen: false, dirty: false }); if (this.props.onSaved) this.props.onSaved(); },
+      closeBtn: "flex:none; white-space:nowrap; border:1px solid " + t.border + "; border-radius:4px; padding:0 12px; height:30px; font:inherit; font-size:12.5px; font-weight:700; cursor:pointer; background:transparent; color:" + t.textMute + ";",
+      onCloseClick: () => { if (dirtyNow) { this.setState({ confirmCloseOpen: true }); return; } if (this.props.onClose) this.props.onClose(); },
+      confirmCloseOpen: !!s.confirmCloseOpen,
+      cancelClose: () => this.setState({ confirmCloseOpen: false }),
+      confirmClose: () => { this.setState({ confirmCloseOpen: false, dirty: false }); if (this.props.onClose) this.props.onClose(); },
+      dirtyCountText: changeList.length + "건이 사라집니다",
+      dlgCardSm: "width:400px; max-width:100%; display:flex; flex-direction:column; background:" + t.paper + "; border-radius:10px; box-shadow:0 12px 36px rgba(0,0,0,.3);",
+      dlgDanger: "white-space:nowrap; border:none; border-radius:4px; padding:0 14px; height:32px; font:inherit; font-size:13px; font-weight:700; cursor:pointer; background:" + (t.error || "#D32F2F") + "; color:#fff;",
       publishSub: (this.props.mapName || "1F 창고") + " · " + fromVer + " 에서 출발",
       publishBlocked: false,
-      publishFoot: "발행하면 " + nextVer + " 이 됩니다 — 발행 후에는 고칠 수 없습니다",
+      publishFoot: "타일은 저장 뒤 다시 생성됩니다",
       changeList: changeList,
       changeBox: "display:flex; flex-direction:column; gap:7px; padding:11px 12px; border:1px solid " + t.borderSoft + "; border-radius:6px; background:" + t.headBg + ";",
       changeBoxLabel: "font-size:11px; font-weight:700; color:" + t.textFaint + "; text-transform:uppercase; letter-spacing:.04em;",
       changeRow: "display:flex; align-items:center; gap:8px; min-width:0;",
       changeDesc: "min-width:0; font-size:12.5px; font-weight:500; color:" + t.text + "; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;",
       jobRow: "display:flex; align-items:center; justify-content:space-between; gap:8px;",
-      jobLabel: "font-size:11.5px; font-weight:700; color:" + t.textMute + ";",
-      jobValue: "font-size:12.5px; font-weight:700; color:" + t.text + "; font-variant-numeric:tabular-nums;",
+      jobLabel: "flex:none; white-space:nowrap; font-size:11.5px; font-weight:700; color:" + t.textMute + ";",
+      jobValue: "flex:none; white-space:nowrap; font-size:12.5px; font-weight:700; color:" + t.text + "; font-variant-numeric:tabular-nums;",
       jobLevels: "z0 – z9 (10단계)",
 
       dlgScrim: "position:absolute; inset:0; z-index:20; display:flex; align-items:center; justify-content:center; padding:24px; background:" + (dark ? "rgba(0,0,0,.6)" : "rgba(33,33,33,.45)") + ";",

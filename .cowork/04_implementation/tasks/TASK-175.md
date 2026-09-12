@@ -2,7 +2,7 @@
 
 | 항목 | 값 |
 |---|---|
-| 상태 | **In Progress (#188)** — ADR-064 Accepted · **S0 서버 계약 Done (#188)** · S1~S3 화면은 디자인 B 회신(배경 「편집」 진입 · 버전 탭) 뒤 |
+| 상태 | **In Progress (#188)** — ADR-064 Accepted · **S0 서버 계약 Done (#188)** · **3차 B 회신 수신(#195)** → S1 착수 가능. 시안 = 페이지 교체형 · 「편집기 닫기」 · 「저장」 하나 = `POST /maps/{id}/versions/vector` · 닫기 확인 · 상세 「파일로 새 버전」(임포트 전용). 계약 요청 2 = 둘 다 이미 있음(design-context §🎨 3차 B 📥) |
 | 담당 | Forge + Lux |
 | Milestone | MS-007 (Solution Client) |
 | Intent | INT-005 |

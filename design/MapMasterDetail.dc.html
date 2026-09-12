@@ -22,6 +22,7 @@
       </span>
     </div>
   </div>
+  <sc-if value="{{ listMode }}" hint-placeholder-val="{{ true }}">
   <div style="{{ bodyRow }}">
 
   <!-- ================= LEFT : BACKGROUNDS ================= -->
@@ -90,7 +91,7 @@
         </div>
         <div style="{{ headerActions }}">
           <button style="{{ secondaryBtn }}" onClick="{{ openEditor }}">편집기 열기</button>
-          <button style="{{ primaryBtn }}" onClick="{{ onPublish }}">{{ publishIcon }}새 버전 발행</button>
+          <button style="{{ primaryBtn }}" onClick="{{ onPublish }}">{{ publishIcon }}파일로 새 버전</button>
         </div>
       </div>
 
@@ -185,6 +186,11 @@
     </sc-if>
   </div>
 </div>
+  </sc-if>
+
+  <div style="{{ editorPane }}">
+    <dc-import name="BackgroundEditor" dark="{{ dark }}" map-name="{{ editorMapName }}" from-version="{{ editorFromVersion }}" on-close="{{ closeEditor }}" hint-size="100%,100%" style="width:100%; height:100%;"></dc-import>
+  </div>
 
 
   <sc-if value="{{ revertOpen }}" hint-placeholder-val="{{ false }}">
@@ -210,23 +216,19 @@
     <div style="{{ dlgScrim }}" onClick="{{ closePublish }}">
       <div style="{{ dlgCard }}" onClick="{{ stopClick }}">
         <div style="{{ dlgHead }}">
-          <div style="{{ dlgTitle }}">새 버전 발행</div>
+          <div style="{{ dlgTitle }}">파일로 새 버전</div>
           <div style="{{ dlgSub }}">{{ publishSub }}</div>
         </div>
         <div style="{{ dlgBody }}">
           <div style="{{ fieldColD }}">
-            <label style="{{ fieldLabelD }}">이 버전에서 바뀐 것</label>
-            <div style="{{ publishDiffBox }}">
-              <sc-for list="{{ publishDiffRows }}" as="pd" hint-placeholder-count="3">
-                <span style="{{ publishDiffRow }}">{{ pd.text }}</span>
-              </sc-for>
+            <label style="{{ fieldLabelD }}">원본 파일 <span style="{{ reqStarD }}">필수</span></label>
+            <div style="{{ fileRow }}">
+              <span style="{{ pubFileNameStyle }}">{{ pubFileName }}</span>
+              <button style="{{ filePickBtn }}" onClick="{{ onPickPubFile }}">{{ uploadIcon }}파일 선택</button>
             </div>
             <span style="{{ publishTileNote }}">{{ publishTileText }}</span>
           </div>
-          <div style="{{ fieldColD }}">
-            <label style="{{ fieldLabelD }}">원본 파일</label>
-            <input style="{{ fieldInputD }}" placeholder="{{ publishFileHint }}"></input>
-          </div>
+          <div style="{{ dlgNoteD }}">{{ publishFileNote }}</div>
         </div>
         <div style="{{ dlgFootD }}">
           <span style="{{ dlgFootNoteD }}">{{ publishFoot }}</span>
@@ -344,14 +346,6 @@
           <button style="{{ dlgCancelD }}" onClick="{{ closeAdd }}">취소</button>
           <button style="{{ dlgPrimaryD }}" onClick="{{ onAddNext }}">{{ addPrimaryLabel }}</button>
         </div>
-      </div>
-    </div>
-  </sc-if>
-
-  <sc-if value="{{ editorOpen }}" hint-placeholder-val="{{ false }}">
-    <div style="{{ dlgScrim }}" onClick="{{ closeEditor }}">
-      <div style="{{ editorCard }}" onClick="{{ stopClick }}">
-        <dc-import name="BackgroundEditor" dark="{{ dark }}" map-name="{{ editorMapName }}" from-version="{{ editorFromVersion }}" hint-size="100%,100%" style="width:100%; height:100%;"></dc-import>
       </div>
     </div>
   </sc-if>
@@ -650,7 +644,7 @@ class Component extends DCLogic {
         { title: "배경과 버전", body: "배경은 하나이고 발행 버전이 여럿이다. 편집기에서 고친 결과를 발행하면 새 버전이 서고 옛 버전은 그대로 남는다." },
         { title: "배경 설명 · 버전 출처", body: "배경 설명은 이 배경이 어디인지 말한다(고정). 버전에는 사람이 적는 설명이 없다 — 발행자와 출처(임포트 · 편집기 · 복원)만 기록된다." },
         { title: "추가", body: "파일이면 원본을 고르고 레이어 매핑 · 발행으로 이어진다 — 크기는 분석값으로 채워지고 잠긴다. 빈 배경이면 크기 · 원점 · 스케일을 손으로 적는다." },
-        { title: "편집과 되돌리기", body: "배경은 카드에서 고치지 않는다 — 「편집기 열기」로 들어가 고친 뒤 발행하면 새 버전이 선다. 「버전」 탭에서 옛 버전을 새 버전으로 되돌릴 수도 있다." },
+        { title: "편집과 되돌리기", body: "배경은 카드에서 고치지 않는다 — 「편집기 열기」를 누르면 페이지가 편집기로 바뀌고, 편집기의 「저장」이 새 버전을 만든다. 파일을 다시 올리는 것은 「파일로 새 버전」이다. 「버전」 탭에서 옛 버전을 새 버전으로 되돌릴 수도 있다." },
         { title: "참조 솔루션", body: "이 배경을 핀한 솔루션과 핀 버전이다. 핀이 최신보다 낮으면 화살표가 붙는다 — 재핀은 솔루션 상세에서 한다." },
       ],
       onImport: () => this.setState({ importOpen: true, notice: "" }), _onImportOld: () => this.setState({ notice: "임포트 · CAD/BIM 원본 파일을 업로드하면 타일 및 CRS를 자동 추출합니다." }),
@@ -722,12 +716,17 @@ class Component extends DCLogic {
       publishDiffBox: "display:flex; flex-direction:column; gap:5px; padding:10px 12px; border-radius:5px; background:" + t.headBg + "; border:1px solid " + t.borderSoft + ";",
       publishDiffRow: "font-size:12.5px; font-weight:600; color:" + t.text + "; line-height:1.5;",
       // 편집기가 센 것만 — 사람이 적는 사유는 없다
-      publishDiffRows: [{ text: "벡터 편집 12건 (통로 3 · 랙 8 · 도크 1)" }, { text: "보정 1건 (축척)" }, { text: "레이어 3" }],
+      dlgNoteD: "font-size:11.5px; font-weight:600; color:" + t.textFaint + "; line-height:1.6; padding:9px 11px; border-radius:6px; background:" + t.headBg + "; border:1px solid " + t.borderSoft + ";",
       publishTileNote: "font-size:11.5px; font-weight:600; color:" + t.textFaint + "; line-height:1.5;",
-      publishTileText: "발행하면 타일이 다시 생성됩니다 — 몇 분 걸릴 수 있습니다.",
+      publishTileText: "올리면 타일이 다시 생성됩니다 — 몇 분 걸릴 수 있습니다.",
       publishBlocked: false,
-      publishFoot: sel ? "발행하면 v" + (parseInt(String(sel.versions[0].ver).slice(1), 10) + 1) + " 이 됩니다 — 발행 후에는 고칠 수 없습니다" : "",
+      publishFoot: sel ? "올리면 v" + (parseInt(String(sel.versions[0].ver).slice(1), 10) + 1) + " 이 됩니다 — 발행 후에는 고칠 수 없습니다" : "",
       publishFileHint: sel ? sel.sourceFile : "",
+      // 「파일로 새 버전」 = 파일 임포트 전용(D-B3) — 편집 결과 발행은 편집기 「저장」 하나
+      pubFileName: s.pubFile || "선택된 파일이 없습니다",
+      pubFileNameStyle: "flex:1; min-width:0; font-size:12.5px; font-weight:600; color:" + (s.pubFile ? t.text : t.textFaint) + "; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;" + (s.pubFile ? "" : " font-style:italic;"),
+      onPickPubFile: () => this.setState({ pubFile: sel ? sel.sourceFile : "floor1-2026-09.dwg" }),
+      publishFileNote: "편집기에서 고친 결과는 편집기 「저장」이 새 버전으로 만듭니다 — 이 다이얼로그는 파일을 다시 올릴 때만 씁니다",
       doPublish: () => this.setState({ publishOpen: false, notice: "새 버전이 발행되었습니다 — 핀한 솔루션은 「업데이트 가능」으로 표시됩니다." }),
 
       addOpen: !!s.addOpen,
@@ -738,7 +737,10 @@ class Component extends DCLogic {
       headCellR: headCell + " text-align:right;",
       vActionCell: "text-align:right;",
       vEditBtn: "white-space:nowrap; border:1px solid " + t.border + "; background:transparent; color:" + t.primary + "; border-radius:4px; padding:3px 9px; font:inherit; font-size:11.5px; font-weight:700; cursor:pointer;",
+      // 편집기 = 페이지를 교체하는 전면 화면(D-B1) — 카드형 임베드 폐지
       editorOpen: !!s.editorOpen,
+      listMode: !s.editorOpen,
+      editorPane: s.editorOpen ? "flex:1; min-height:0; display:flex; padding:20px; box-sizing:border-box;" : "display:none;",
       openEditor: (e) => { if (e) e.stopPropagation(); this.setState({ editorOpen: true, notice: "" }); },
       closeEditor: () => this.setState({ editorOpen: false }),
       editorFromVersion: sel ? sel.versions[0].ver : "v1",
