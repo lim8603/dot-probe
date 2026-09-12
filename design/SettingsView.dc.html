@@ -95,7 +95,7 @@ class Component extends DCLogic {
     super(props);
     // 전역 설정 = 솔루션 서버 하나의 값이다(관제 fleet 값은 되감기 바의 「보존 설정」이 든다 · #170)
     this.state = {
-      robot: "AMR-", equipment: "EQ-", payload: "PLT-",
+      robot: "RBT-", equipment: "EQP-", payload: "PLD-",
       guide: props.guide === true, saved: false,
     };
   }
@@ -142,7 +142,7 @@ class Component extends DCLogic {
         key: contractKey,
         label: label,
         value: v,
-        placeholder: "예: " + (stateKey === "payload" ? "PLT-" : stateKey === "equipment" ? "EQ-" : "AMR-"),
+        placeholder: "예: " + (stateKey === "payload" ? "PLD-" : stateKey === "equipment" ? "EQP-" : "RBT-"),
         preview: (v.trim() || "—") + (v.trim() ? pad(1) : ""),
         _inputStyle: "width:100%; box-sizing:border-box; height:34px; padding:0 11px; border-radius:5px; border:1px solid " + (bad ? t.warn : t.border) + "; background:" + (readOnly ? t.headBg : t.paper) + "; color:" + (readOnly ? t.textMute : t.text) + "; font:inherit; font-size:13px; font-weight:600;",
         _onChange: (e) => this.setState({ [stateKey]: e.target.value, saved: false }),

@@ -99,18 +99,44 @@
           </sc-if>
           <button style="{{ outlineBtn }}" onClick="{{ onChangePw }}" disabled="{{ outOfReach }}">비밀번호 변경</button>
           <button style="{{ selLockStyle }}" onClick="{{ onToggleLock }}" disabled="{{ outOfReach }}"><span style="{{ lockIconWrap }}">{{ selLockIconEl }}</span>{{ selLockLabel }}</button>
-          <button style="{{ addBtnOutline }}" disabled="{{ outOfReach }}">편집</button>
+          <sc-if value="{{ notEditing }}" hint-placeholder-val="{{ true }}">
+            <button style="{{ addBtnOutline }}" onClick="{{ onStartEdit }}" disabled="{{ outOfReach }}">편집</button>
+          </sc-if>
+          <sc-if value="{{ editing }}" hint-placeholder-val="{{ false }}">
+            <span style="{{ editingChip }}">편집 중</span>
+          </sc-if>
         </div>
       </div>
 
       <div style="{{ attrBox }}">
         <sc-for list="{{ attrs }}" as="a" hint-placeholder-count="4">
-          <div>
+          <div style="min-width:0;">
             <div style="{{ attrKey }}">{{ a.k }}</div>
-            <div style="{{ attrVal }}">{{ a.v }}</div>
+            <sc-if value="{{ a.locked }}" hint-placeholder-val="{{ true }}">
+              <div style="{{ attrVal }}">{{ a.v }}</div>
+            </sc-if>
+            <sc-if value="{{ a.editable }}" hint-placeholder-val="{{ false }}">
+              <input style="{{ attrInput }}" value="{{ a.v }}" placeholder="{{ a.ph }}" onChange="{{ a._onChange }}"></input>
+            </sc-if>
+            <sc-if value="{{ a.isSelect }}" hint-placeholder-val="{{ false }}">
+              <select style="{{ attrSelect }}" onChange="{{ a._onChange }}">
+                <sc-for list="{{ a.options }}" as="op" hint-placeholder-count="4">
+                  <option value="{{ op.value }}" selected="{{ op.sel }}">{{ op.label }}</option>
+                </sc-for>
+              </select>
+            </sc-if>
           </div>
         </sc-for>
       </div>
+      <sc-if value="{{ editing }}" hint-placeholder-val="{{ false }}">
+        <div style="{{ saveBar }}">
+          <span style="{{ saveHint }}">{{ saveHintText }}</span>
+          <div style="display:flex; align-items:center; gap:8px;">
+            <button style="{{ revertBtn }}" onClick="{{ onCancelEdit }}">취소</button>
+            <button style="{{ saveBtn }}" onClick="{{ onSaveEdit }}">저장</button>
+          </div>
+        </div>
+      </sc-if>
 
       <div style="{{ rbacWrap }}">
         <div style="{{ subHeadTitle }}">권한 (RBAC)</div>
@@ -369,12 +395,25 @@ class Component extends DCLogic {
     const rbacNo = "display:inline-flex; align-items:center; height:20px; padding:0 8px; border-radius:4px; font-size:11.5px; font-weight:600; background:" + (dark ? "#2a2a2a" : "#eceff1") + "; color:" + t.textFaint + ";";
     if (sel) {
       selIsLocked = effectiveStatus(sel) === "locked";
+      // 「편집」 = 조직과 같은 인라인 편집 상태(#195 A 2.1 · 2.2)
+      const uEd = (s.editing ? (s.userEdits || {}) : {});
+      const uSaved = (s.userOverride || {})[sel.id] || {};
+      const uv = (key, base) => (uEd[key] !== undefined ? uEd[key] : (uSaved[key] !== undefined ? uSaved[key] : base));
+      const onEd = (key) => (e) => { const val = e.target.value; this.setState(p => ({ userEdits: Object.assign({}, p.userEdits, { [key]: val }) })); };
+      const roleOpts = ["개발자", "관리자", "매니저", "오퍼레이터"];
       attrs = [
-        { k: "연락처", v: sel.contact || "미지정" },
-        { k: "역할 (RBAC)", v: sel.role },
-        { k: "조직", v: sel.org || "미지정" },
+        { k: "연락처", v: uv("contact", sel.contact || "미지정"), ph: "예: 010-0000-0000", editKind: "text", key: "contact" },
+        { k: "역할 (RBAC)", v: uv("role", sel.role), editKind: "select", key: "role", opts: roleOpts },
+        { k: "조직", v: uv("org", sel.org || "미지정"), editKind: "select", key: "org", opts: this.activeOrgs ? this.activeOrgs() : [] },
         { k: "최근 로그인", v: sel.lastLogin },
-      ];
+      ].map(a => ({
+        k: a.k, v: a.v, ph: a.ph || "",
+        locked: !s.editing || !a.editKind,
+        editable: !!s.editing && a.editKind === "text",
+        isSelect: !!s.editing && a.editKind === "select",
+        options: (a.opts || []).map(o => ({ value: o, label: o, sel: a.v === o })),
+        _onChange: a.key ? onEd(a.key) : () => {},
+      }));
       // 사다리는 전순서 포함이다 — 개발자 ⊃ 관리자 ⊃ 매니저 ⊃ 오퍼레이터(#188 구현 답 · 코드가 정본).
       // 소프트웨어 등록 · 강제 종료는 개발자만이고 관리자도 못 한다(Master #141).
       const RANK = { "개발자": 4, "관리자": 3, "매니저": 2, "오퍼레이터": 1 };
@@ -458,6 +497,22 @@ class Component extends DCLogic {
       orgOptions: [{ value: "all", label: "전체 조직", sel: s.orgFilter === "all" }].concat(this.activeOrgs().map(o => ({ value: o, label: o, sel: s.orgFilter === o }))),
       onOrgFilter: (e) => this.setState({ orgFilter: e.target.value, userPage: 0 }),
       activeOrgsList: this.activeOrgs(),
+      editing: !!s.editing, notEditing: !s.editing,
+      onStartEdit: () => this.setState({ editing: true, userEdits: {} }),
+      onCancelEdit: () => this.setState({ editing: false, userEdits: {} }),
+      onSaveEdit: () => this.setState(p => {
+        const id = sel ? sel.id : "";
+        const next = Object.assign({}, (p.userOverride || {})[id], p.userEdits);
+        return { editing: false, userEdits: {}, userOverride: Object.assign({}, p.userOverride, { [id]: next }) };
+      }),
+      editingChip: "display:inline-flex; align-items:center; height:26px; padding:0 10px; border-radius:4px; font-size:12.5px; font-weight:600; background:" + t.rowSel + "; color:" + t.primary + ";",
+      attrInput: "width:100%; box-sizing:border-box; height:32px; padding:0 10px; border-radius:4px; border:1px solid " + t.border + "; background:" + t.paper + "; color:" + t.text + "; font:inherit; font-size:13.5px; font-weight:500;",
+      attrSelect: "width:100%; box-sizing:border-box; height:32px; padding:0 9px; border-radius:4px; border:1px solid " + t.border + "; background:" + t.paper + "; color:" + t.text + "; font:inherit; font-size:13.5px; font-weight:500; cursor:pointer;",
+      saveBar: "display:flex; align-items:center; justify-content:space-between; gap:12px; padding:11px 20px; border-bottom:1px solid " + t.border + "; background:" + t.headBg + ";",
+      saveHint: "font-size:12.5px; color:" + t.textMute + ";",
+      saveHintText: "역할을 바꾸면 권한 표가 함께 바뀝니다",
+      revertBtn: "background:transparent; color:" + t.textMute + "; border:1px solid " + t.border + "; border-radius:4px; padding:6px 14px; font:inherit; font-size:13px; font-weight:600; cursor:pointer;",
+      saveBtn: "background:" + t.primary + "; color:#fff; border:none; border-radius:4px; padding:6px 16px; font:inherit; font-size:13px; font-weight:600; cursor:pointer;",
       orgFilterValue: s.orgFilter === "all" ? "" : s.orgFilter,
       onOrgFilterSelect: (v) => this.setState({ orgFilter: v || "all", userPage: 0 }),
       orgFilterActive: s.orgFilter !== "all",

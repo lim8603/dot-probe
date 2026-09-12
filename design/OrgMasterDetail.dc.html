@@ -120,7 +120,7 @@
         <div style="{{ saveBar }}">
           <span style="{{ saveHint }}">{{ saveHintText }}</span>
           <div style="display:flex; align-items:center; gap:8px;">
-            <button style="{{ revertBtn }}" onClick="{{ onCancelEdit }}">되돌리기</button>
+            <button style="{{ revertBtn }}" onClick="{{ onCancelEdit }}">취소</button>
             <button style="{{ saveBtn }}" onClick="{{ onSaveEdit }}">저장</button>
           </div>
         </div>
@@ -309,13 +309,13 @@ class Component extends DCLogic {
     const sel = this.ORGS.find(o => o.id === s.selected) || null;
     const STAT_DEFS = [
       { key: "users", label: "사용자" }, { key: "backgrounds", label: "배경" },
-      { key: "robots", label: "로봇 개체" }, { key: "payloads", label: "운반물 개체" },
+      { key: "robots", label: "로봇" }, { key: "payloads", label: "운반물" },
       { key: "equipment", label: "설비" }, { key: "instructions", label: "작업지시서" },
       { key: "templates", label: "작업양식" }, { key: "solutions", label: "솔루션" },
-      { key: "swInstances", label: "소프트웨어 인스턴스" },
+      { key: "swInstances", label: "소프트웨어" },
     ];
     // 삭제 차단 목록은 두 역할을 갈라 말한다 — 「소유한 설비」와 「만든 설비」는 다른 참조다
-    const OWNER_LABEL = { equipment: "소유한 설비", robots: "소유한 로봇 개체" };
+    const OWNER_LABEL = { equipment: "소유한 설비", robots: "소유한 로봇" };
     const MAKER_DEFS = [
       { key: "madeRobotModels", label: "만든 로봇 모델" },
       { key: "madeEquipment", label: "만든 설비" },

@@ -2,7 +2,7 @@
 
 | 항목 | 값 |
 |---|---|
-| 상태 | **In Progress (#195)** — 시안 회신과 무관한 항목부터. 회신 의존 항목은 A · B · C 회신 반입 뒤 |
+| 상태 | **In Progress (#195)** — S1~S6 Done · **A 회신 반입(#195 후반)** → S7~S11 착수 가능 · S12 · S13 은 C 회신 뒤 |
 | 담당 | Forge + Lux |
 | Milestone | MS-007 (Solution Client) · MS-005 |
 | Intent | INT-004 · INT-005 |
@@ -38,7 +38,16 @@ Master 3차 요청 중 **코드가 바꿀 것**을 한 TASK 로 든다. 시안�
 
 - `design/design-context.md` §🎨 3차 A · B · C (#195). B(배경 에디터)의 구현은 TASK-175 S1 이 든다.
 
-## 메모
+## A 회신(#195) 계약 요청 → 슬라이스 대응
+
+| 디자인 계약 요청 | 답 | 슬라이스 |
+|---|---|---|
+| 1 로봇 카탈로그 셋(종류 7 · 구동방식 종류별 · 배터리 · 통신) | 서버 카탈로그 신설(`/robot-catalog` 꼴 · `ROBOT_KINDS` 4 → 7 · 구동방식 허용 집합 D2) | S7 |
+| 2 `robot_models.multi_load` | 신설(꺼지면 `payload_slots` = 1×1) | S7 |
+| 3 교체 API 둘(`robot_instances/{id}/model` · `payload_instances/{id}/type`) | 설비와 같은 꼴 · 호환 검사(적재 자리 · 배정) · `type_swapped_from` | S8 |
+| 4 내보내기 `GET …/{id}/export` | **불필요** — 기존 `GET /{id}` 본문이 곧 파일(S3 에서 클라가 내려받음). 별도 엔드포인트 없음 | S3 ✅ |
+| 5 행 삭제 차단 사유를 목록에 | **이미 있다** — 작업양식 `referenced_by_count` · 설비 개체 `placed` · `placements`. 로케일 문구만 | S1 ✅ |
+
 
 - Master 운영 방식(#195): 「구현된 것을 보고 다시 항목을 만들어 수정하자 — 항목이 줄어야 집중된다」. 회신 의존 항목은 회신 뒤 한 패스로.
 - 8.4 포트 → 포트 명령체계는 Fleet `PortMap::node_of` 가 이미 포트 id 를 노드로 풀고 노드 id 는 통과시킨다 — 양식 세분화 없음. 남은 것 = 자리 칩 표기 「노드」 → 「포트 또는 노드」 + 상위 시스템 표준 접수 형식 `{from}` `{to}`(오더 축 · 별도 TASK 후보).

@@ -278,8 +278,8 @@
             <div style="{{ fieldColD }}">
               <label style="{{ fieldLabelD }}">원본 파일 <span style="{{ reqStarD }}">필수</span></label>
               <div style="{{ fileRow }}">
-                <button style="{{ filePickBtn }}" onClick="{{ onPickFile }}">{{ uploadIcon }}파일 선택</button>
                 <span style="{{ fileNameStyle }}">{{ addFileName }}</span>
+                <button style="{{ filePickBtn }}" onClick="{{ onPickFile }}">{{ uploadIcon }}파일 선택</button>
               </div>
             </div>
           </sc-if>
@@ -606,11 +606,12 @@ class Component extends DCLogic {
       srcIsFile: (s.addSrc || "file") === "file",
       srcIsBlank: (s.addSrc || "file") === "blank",
       addDesc: s.addDesc || "", onAddDesc: (e) => this.setState({ addDesc: e.target.value }),
-      fileRow: "display:flex; align-items:center; gap:10px; min-width:0;",
+      // 문구가 왼쪽 · 버튼이 오른쪽(#195 A 3.1) — 작업지시서 · 작업양식 파일 행도 같은 배치
+      fileRow: "display:flex; align-items:center; justify-content:space-between; gap:10px; min-width:0;",
       filePickBtn: "flex:none; display:inline-flex; align-items:center; gap:5px; background:transparent; color:" + t.primary + "; border:1px solid " + (dark ? "rgba(66,165,245,.5)" : "rgba(21,101,192,.5)") + "; border-radius:5px; padding:7px 13px; font:inherit; font-size:12.5px; font-weight:700; cursor:pointer;",
       onPickFile: () => this.setState({ addFile: "floor3-2026-09.dwg", sizeW: "48.0", sizeH: "31.5" }),
       addFileName: s.addFile || "선택된 파일이 없습니다",
-      fileNameStyle: "font-size:12.5px; font-weight:600; color:" + (s.addFile ? t.text : t.textFaint) + "; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;" + (s.addFile ? "" : " font-style:italic;"),
+      fileNameStyle: "flex:1; min-width:0; font-size:12.5px; font-weight:600; color:" + (s.addFile ? t.text : t.textFaint) + "; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;" + (s.addFile ? "" : " font-style:italic;"),
       sizeLabelRow: "display:flex; align-items:center; gap:8px;",
       lockTag: "display:inline-flex; align-items:center; height:18px; padding:0 7px; border-radius:9px; font-size:10.5px; font-weight:700; background:" + t.chipBg + "; color:" + t.chipText + ";",
       sizeW: s.sizeW || "", onSizeW: (e) => this.setState({ sizeW: e.target.value.replace(/[^0-9.]/g, "") }),
@@ -779,7 +780,8 @@ class Component extends DCLogic {
 
       scroll: "flex:1; overflow-y:auto; padding:20px;",
 
-      canvasWrap: "width:100%; min-width:0; height:280px; position:relative; overflow:hidden; background:" + t.mapBg + "; border:1px solid " + t.border + "; border-radius:10px; margin-bottom:24px;",
+      // 미리보기 = 비율 기반(#195 A 3.2.4) — 가로에 맞춰 세로가 따라오고 최소 높이만 든다
+      canvasWrap: "width:100%; min-width:0; aspect-ratio:16 / 10; min-height:220px; position:relative; overflow:hidden; background:" + t.mapBg + "; border:1px solid " + t.border + "; border-radius:10px; margin-bottom:24px;",
       canvasGridBg: "position:absolute; inset:0; background-image:linear-gradient(" + t.mapLine + " 1px, transparent 1px), linear-gradient(90deg, " + t.mapLine + " 1px, transparent 1px); background-size:28px 28px;",
       canvasCaption: "position:absolute; left:14px; bottom:14px; font-size:12px; font-weight:600; color:" + t.textFaint + ";",
       canvasToolbar: "position:absolute; top:14px; left:14px; display:flex; flex-direction:column; gap:6px; background:" + t.paper + "; border:1px solid " + t.border + "; border-radius:8px; padding:6px;",

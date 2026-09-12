@@ -56,7 +56,7 @@
             <span style="{{ hdrTitle }}">패키지 목록</span>
             <span style="{{ countBadge }}">{{ pkgTotal }}</span>
           </div>
-          <button style="{{ addBtn }}"><span style="font-size:15px; line-height:1;">+</span> 추가</button>
+          <button style="{{ addBtn }}" onClick="{{ openPkgAdd }}"><span style="font-size:15px; line-height:1;">+</span> 추가</button>
         </div>
         <div style="{{ pkgGridHead }}">
           <div style="{{ headCell }}">계열</div>
@@ -171,7 +171,7 @@
             <span style="{{ hdrTitle }}">릴리즈 목록</span>
             <span style="{{ countBadge }}">{{ relTotal }}</span>
           </div>
-          <button style="{{ addBtn }}"><span style="font-size:15px; line-height:1;">+</span> 릴리즈 등록</button>
+          <button style="{{ addBtn }}" onClick="{{ openRelAdd }}"><span style="font-size:15px; line-height:1;">+</span> 릴리즈 등록</button>
         </div>
         <div style="{{ relGridHead }}">
           <div style="{{ headCell }}">계열 · 버전</div>
@@ -692,6 +692,48 @@
       </div>
     </div>
   </sc-if>
+
+<sc-if value="{{ pkgAddOpen }}" hint-placeholder-val="{{ false }}">
+  <div style="{{ dlgScrim }}" onClick="{{ closePkgAdd }}">
+    <div style="{{ dlgCard }}" onClick="{{ stopClick }}">
+      <div style="{{ dlgHead }}">
+        <div style="{{ dlgTitle }}">패키지 계열 등록</div>
+        <div style="{{ dlgSub }}">계열을 먼저 세우고, 릴리즈는 그 아래에 올립니다.</div>
+      </div>
+      <div style="{{ dlgBody }}">
+        <div style="{{ fieldCol }}">
+          <label style="{{ fieldLabel }}">이름 <span style="{{ reqStar }}">*</span></label>
+          <input style="{{ fieldInput }}" value="{{ newPkgName }}" onChange="{{ onNewPkgName }}" placeholder="예: probe-agent"></input>
+        </div>
+        <div style="{{ fieldCol }}">
+          <label style="{{ fieldLabel }}">조직 <span style="{{ reqStar }}">*</span></label>
+          <select style="{{ dlgSelect }}" onChange="{{ onNewPkgOrg }}">
+            <sc-for list="{{ orgOptions }}" as="o" hint-placeholder-count="8">
+              <option value="{{ o.value }}">{{ o.label }}</option>
+            </sc-for>
+          </select>
+        </div>
+        <div style="{{ fieldCol }}">
+          <label style="{{ fieldLabel }}">설명</label>
+          <input style="{{ fieldInput }}" value="{{ newPkgDesc }}" onChange="{{ onNewPkgDesc }}" placeholder="이 계열이 무엇인지 한 줄"></input>
+        </div>
+      </div>
+      <div style="{{ dlgFoot }}">
+        <span style="{{ dlgFootNote }}">등록한 계열은 릴리즈가 올라올 때까지 비어 있습니다</span>
+        <button style="{{ dlgCancelBtn }}" onClick="{{ closePkgAdd }}">취소</button>
+        <button style="{{ dlgPrimaryBtn }}" onClick="{{ closePkgAdd }}">등록</button>
+      </div>
+    </div>
+  </div>
+</sc-if>
+
+<sc-if value="{{ relAddOpen }}" hint-placeholder-val="{{ false }}">
+  <div style="{{ dlgScrim }}" onClick="{{ closeRelAdd }}">
+    <div style="{{ relMount }}" onClick="{{ stopClick }}">
+      <dc-import name="SwPackageUploadDialog" state="idle" dark="{{ dark }}" hint-size="100%,100%"></dc-import>
+    </div>
+  </div>
+</sc-if>
 
 <sc-if value="{{ showGuide }}" hint-placeholder-val="{{ false }}">
   <div style="{{ guideScrim }}" onClick="{{ closeGuide }}"></div>
@@ -1585,6 +1627,34 @@ class Component extends DCLogic {
       guideUnread: !s.guideSeen,
       showGuide: !!s.guide,
       closeGuide: () => this.setState({ guide: false }),
+      // 계열 등록 다이얼로그(#195 A 9.1) — 코드 `software.packages.form` 과 같은 칸 셋
+      pkgAddOpen: !!s.pkgAddOpen,
+      openPkgAdd: () => this.setState({ pkgAddOpen: true }),
+      closePkgAdd: () => this.setState({ pkgAddOpen: false }),
+      newPkgName: s.newPkgName || "", onNewPkgName: (e) => this.setState({ newPkgName: e.target.value }),
+      newPkgDesc: s.newPkgDesc || "", onNewPkgDesc: (e) => this.setState({ newPkgDesc: e.target.value }),
+      onNewPkgOrg: (e) => this.setState({ newPkgOrg: e.target.value }),
+      // 「릴리즈 등록」 = 이미 있는 업로드 다이얼로그를 부른다
+      relAddOpen: !!s.relAddOpen,
+      openRelAdd: () => this.setState({ relAddOpen: true }),
+      closeRelAdd: () => this.setState({ relAddOpen: false }),
+      relMount: "width:720px; max-width:100%; max-height:100%; overflow:auto; border-radius:10px; box-shadow:0 12px 36px rgba(0,0,0,.3);",
+      stopClick: (e) => e.stopPropagation(),
+      dlgScrim: "position:absolute; inset:0; z-index:26; display:flex; align-items:center; justify-content:center; padding:24px; background:" + (dark ? "rgba(0,0,0,.6)" : "rgba(33,33,33,.45)") + ";",
+      dlgCard: "width:420px; max-width:100%; max-height:100%; overflow:auto; display:flex; flex-direction:column; background:" + t.paper + "; border-radius:10px; box-shadow:0 12px 36px rgba(0,0,0,.3);",
+      dlgHead: "padding:18px 20px 12px;",
+      dlgTitle: "font-size:16px; font-weight:600; color:" + t.text + ";",
+      dlgSub: "font-size:12.5px; color:" + t.textMute + "; margin-top:4px;",
+      dlgBody: "padding:0 20px 16px; display:flex; flex-direction:column; gap:14px;",
+      dlgFoot: "display:flex; align-items:center; justify-content:flex-end; gap:8px; padding:13px 20px; border-top:1px solid " + t.borderSoft + "; background:" + t.headBg + ";",
+      dlgFootNote: "flex:1; min-width:0; margin-right:auto; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; font-size:11.5px; font-weight:600; color:" + t.textFaint + ";",
+      dlgCancelBtn: "background:transparent; color:" + t.textMute + "; border:1px solid " + t.border + "; border-radius:4px; padding:7px 14px; font:inherit; font-size:13px; font-weight:600; cursor:pointer;",
+      dlgPrimaryBtn: "background:" + t.primary + "; color:#fff; border:none; border-radius:4px; padding:7px 16px; font:inherit; font-size:13px; font-weight:600; cursor:pointer;",
+      dlgSelect: "width:100%; box-sizing:border-box; height:34px; padding:0 10px; border-radius:4px; border:1px solid " + t.border + "; background:" + t.paper + "; color:" + t.text + "; font:inherit; font-size:13px; font-weight:600; cursor:pointer;",
+      fieldCol: "display:flex; flex-direction:column; gap:6px;",
+      fieldLabel: "font-size:12.5px; font-weight:600; color:" + t.textMute + ";",
+      fieldInput: "width:100%; box-sizing:border-box; height:34px; padding:0 11px; border-radius:4px; border:1px solid " + t.border + "; background:" + t.paper + "; color:" + t.text + "; font:inherit; font-size:13px; font-weight:500;",
+      reqStar: "color:" + t.error + "; font-size:12px;",
       guideScrim: "position:absolute; inset:0; z-index:24; background:" + (dark ? "rgba(0,0,0,.6)" : "rgba(33,33,33,.45)") + ";",
       guideDrawer: "position:absolute; top:0; right:0; bottom:0; z-index:25; width:380px; max-width:86%; display:flex; flex-direction:column; background:" + t.paper + "; border-left:1px solid " + t.border + "; box-shadow:-12px 0 32px rgba(0,0,0,.18);",
       guideHead: "display:flex; align-items:center; justify-content:space-between; gap:10px; padding:15px 18px; border-bottom:1px solid " + t.border + "; flex:none;",

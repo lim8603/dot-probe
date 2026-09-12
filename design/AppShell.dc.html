@@ -221,7 +221,7 @@
                     <div style="{{ eln._style }}"></div>
                   </sc-for>
                   <sc-for list="{{ equipItems }}" as="eq" hint-placeholder-count="6">
-                    <div style="{{ eq._wrapStyle }}" title="{{ eq.title }}">
+                    <div style="{{ eq._wrapStyle }}" onClick="{{ eq._onClick }}" title="{{ eq.title }}">
                       <span style="{{ eq._iconStyle }}">{{ eq._icon }}</span>
                       <span style="{{ eq._tagStyle }}">{{ eq.tag }}</span>
                     </div>
@@ -275,6 +275,9 @@
                         <sc-if value="{{ selRobotHasMode }}" hint-placeholder-val="{{ false }}">
                           <span style="{{ selRobotModeTagStyle }}">{{ selRobotModeLabel }}</span>
                         </sc-if>
+                        <sc-if value="{{ selRobotOff }}" hint-placeholder-val="{{ false }}">
+                          <span style="{{ unavailChip }}">{{ txUnavail }}</span>
+                        </sc-if>
                         <span style="{{ selRobotChipStyle }}">{{ selRobotStatus }}</span>
                         <span style="{{ popupCloseBtn }}" onClick="{{ deselectRobot }}">{{ closeIcon }}</span>
                       </span>
@@ -303,8 +306,85 @@
                         <span style="{{ popupRowLabel }}">{{ txConn }}</span>
                         <span style="{{ popupRowValueEnd }}">{{ selRobotConnText }}</span>
                       </div>
+                      <sc-if value="{{ canOverride }}" hint-placeholder-val="{{ true }}">
+                        <div style="{{ popupRow }}">
+                          <span style="{{ popupRowLabel }}">{{ txUse }}</span>
+                          <span style="{{ selRobotUseValue }}">{{ selRobotUseLabel }}</span>
+                          <div style="{{ selRobotUseToggle }}" onClick="{{ onToggleRobotUse }}" title="{{ ttRobotUse }}">
+                            <span style="{{ useKnob }}"></span>
+                          </div>
+                        </div>
+                        <sc-if value="{{ selRobotOff }}" hint-placeholder-val="{{ false }}">
+                          <div style="{{ popupNote }}">{{ selRobotOffNote }}</div>
+                        </sc-if>
+                      </sc-if>
                     </div>
                     <div style="{{ popupFooter }}">{{ txViewDetail }}</div>
+                  </div>
+                </sc-if>
+
+                <sc-if value="{{ hasSelObj }}" hint-placeholder-val="{{ false }}">
+                  <div style="{{ objPopup }}">
+                    <div style="{{ popupHead }}">
+                      <span>{{ selObjName }}</span>
+                      <span style="{{ popupHeadRight }}">
+                        <sc-if value="{{ selObjOff }}" hint-placeholder-val="{{ false }}">
+                          <span style="{{ unavailChip }}">{{ txOffChip }}</span>
+                        </sc-if>
+                        <span style="{{ popupCloseBtn }}" onClick="{{ closeObj }}">{{ closeIcon }}</span>
+                      </span>
+                    </div>
+                    <div style="{{ popupBody }}">
+                      <div style="{{ popupRow }}">
+                        <span style="{{ popupRowLabel }}">{{ txKind }}</span>
+                        <span style="{{ popupRowValueEnd }}">{{ selObjKind }}</span>
+                      </div>
+                      <sc-if value="{{ canOverride }}" hint-placeholder-val="{{ true }}">
+                        <div style="{{ popupRow }}">
+                          <span style="{{ popupRowLabel }}">{{ txUse }}</span>
+                          <span style="{{ selObjUseValue }}">{{ selObjUseLabel }}</span>
+                          <div style="{{ selObjUseToggle }}" onClick="{{ onToggleObjUse }}" title="{{ ttObjUse }}">
+                            <span style="{{ useKnob }}"></span>
+                          </div>
+                        </div>
+                        <input style="{{ whyInput }}" value="{{ enWhy }}" onChange="{{ onEnWhy }}" placeholder="{{ whyPh }}"></input>
+                        <sc-if value="{{ selObjOff }}" hint-placeholder-val="{{ false }}">
+                          <div style="{{ popupNote }}">{{ selObjOffNote }}</div>
+                        </sc-if>
+                      </sc-if>
+                    </div>
+                    <sc-if value="{{ selObjOff }}" hint-placeholder-val="{{ false }}">
+                      <div style="{{ popupFootBtn }}" onClick="{{ onRevertObj }}">{{ txRevert }}</div>
+                    </sc-if>
+                  </div>
+                </sc-if>
+
+                <sc-if value="{{ canOverride }}" hint-placeholder-val="{{ true }}">
+                  <div style="{{ offBadgeWrap }}">
+                    <div style="{{ offBadge }}" onClick="{{ toggleOffList }}" title="{{ ttOffList }}">{{ offBadgeText }}</div>
+                    <sc-if value="{{ offListOpen }}" hint-placeholder-val="{{ false }}">
+                      <div style="{{ offListCard }}">
+                        <div style="{{ offListHead }}">
+                          <span style="{{ offListTitle }}">{{ txOffList }}</span>
+                          <span style="{{ popupCloseBtn2 }}" onClick="{{ toggleOffList }}">{{ closeIcon }}</span>
+                        </div>
+                        <div style="{{ offListBody }}">
+                          <sc-for list="{{ offRows }}" as="orow" hint-placeholder-count="2">
+                            <div style="{{ orow._row }}">
+                              <span style="{{ orow._kindStyle }}">{{ orow.kind }}</span>
+                              <div style="{{ orow._mid }}">
+                                <span style="{{ orow._nameStyle }}">{{ orow.name }}</span>
+                                <span style="{{ orow._metaStyle }}">{{ orow.meta }}</span>
+                              </div>
+                              <span style="{{ orow._revertStyle }}" onClick="{{ orow._onRevert }}">{{ txRevertShort }}</span>
+                            </div>
+                          </sc-for>
+                          <sc-if value="{{ offListEmpty }}" hint-placeholder-val="{{ false }}">
+                            <div style="{{ offListEmptyStyle }}">{{ txAsDesigned }}</div>
+                          </sc-if>
+                        </div>
+                      </div>
+                    </sc-if>
                   </div>
                 </sc-if>
 
@@ -1760,15 +1840,33 @@ class Component extends DCLogic {
       }
       return d.h || 0;
     };
+    // ===== enabled 오버라이드(ADR-068) — 라이브에서 유일하게 실시간으로 바뀌는 속성이다.
+    // 라이브 레이아웃은 그대로 둔다 — 여기서 끈 것은 운영 오버라이드 목록에 쓴다.
+    const canOverride = this.props.viewerRole !== "operator";
+    const EN_SEED = {
+      "equip:C4": { by: "김운영", at: "14:12", why: "충전 접점 파손" },
+      "robot:R-033": { by: "박관제", at: "13:58", why: "" },
+    };
+    const enOff = s.enOff || EN_SEED;
+    const isEnOff = (kind, id) => !!enOff[kind + ":" + id];
+    const setEnOff = (kind, id, rec) => this.setState(p => {
+      const nx = Object.assign({}, p.enOff || EN_SEED);
+      const k = kind + ":" + id;
+      if (rec === null) delete nx[k]; else nx[k] = rec;
+      return { enOff: nx };
+    });
+    const toggleEnOff = (kind, id) => setEnOff(kind, id, isEnOff(kind, id) ? null : { by: T("나", "me"), at: T("지금", "now"), why: s.enWhy || "" });
+
     const mapDots = frameDots.map((d, i) => {
       const r = robotsFrame[i];
       const selected = i === selIdx;
       const col = statusColor(r.status);
       const size = selected ? 26 : 21;
+      const off = isEnOff("robot", r.id);
       return {
-        title: r.id + " · " + tx(r.status) + T(" · 헤딩 ", " · heading ") + Math.round((headingOf(d, i) + 360) % 360) + "°",
-        _onClick: () => this.setState(p => ({ selectedRobotIdx: p.selectedRobotIdx === i ? null : i })),
-        _style: "position:absolute; z-index:5; left:" + d.x + "%; top:" + d.y + "%; width:" + size + "px; height:" + size + "px; margin:" + (-size / 2) + "px; border-radius:50%; cursor:pointer; display:flex; align-items:center; justify-content:center; box-sizing:border-box; background:" + col + "; border:2px solid " + (dark ? "rgba(255,255,255,.92)" : "#fff") + "; box-shadow:0 1px 4px rgba(0,0,0,.28)" + (selected ? ", 0 0 0 3px " + (dark ? "rgba(66,165,245,.35)" : "rgba(21,101,192,.22)") : "") + ";",
+        title: r.id + " · " + tx(r.status) + (off ? T(" · 사용 안 함(분모 제외)", " · disabled (out of denominator)") : "") + T(" · 헤딩 ", " · heading ") + Math.round((headingOf(d, i) + 360) % 360) + "°",
+        _onClick: () => this.setState(p => ({ selectedRobotIdx: p.selectedRobotIdx === i ? null : i, selObj: null })),
+        _style: "position:absolute; z-index:5; left:" + d.x + "%; top:" + d.y + "%; width:" + size + "px; height:" + size + "px; margin:" + (-size / 2) + "px; border-radius:50%; cursor:pointer; display:flex; align-items:center; justify-content:center; box-sizing:border-box; background:" + (off ? (dark ? "#5b5b5b" : "#9e9e9e") : col) + "; border:2px " + (off ? "dashed " + (dark ? "#e0e0e0" : "#37474F") : "solid " + (dark ? "rgba(255,255,255,.92)" : "#fff")) + "; box-shadow:0 1px 4px rgba(0,0,0,.28)" + (selected ? ", 0 0 0 3px " + (dark ? "rgba(66,165,245,.35)" : "rgba(21,101,192,.22)") : "") + ";",
         _arrowStyle: "display:flex; align-items:center; justify-content:center; color:#fff; transform:rotate(" + headingOf(d, i).toFixed(1) + "deg);",
         _arrowEl: navArrow(selected ? 15 : 12),
       };
@@ -1838,13 +1936,15 @@ class Component extends DCLogic {
       const st = eq.state;
       const col = st === "사용 중" ? t.secondary : st === "가용" ? t.success : st === "예약" ? warn : t.textFaint;
       const used = st === "사용 중", reserved = st === "예약";
+      const off = isEnOff("equip", eq.id);
       return {
-        title: tx(eq.label) + (st ? " · " + tx(st) : ""),
-        tag: st ? (en ? ({ "사용 중": "Busy", "가용": "Free", "예약": "Rsvd" })[st] : st.replace(" ", "")) : (eq.kind === "door" ? T("도어", "Door") : "EV"),
-        _wrapStyle: "position:absolute; left:" + eq.x + "%; top:" + eq.y + "%; transform:translate(-50%,-50%); display:flex; flex-direction:column; align-items:center; gap:2px; pointer-events:none; z-index:3;",
-        _iconStyle: "display:flex; align-items:center; justify-content:center; width:23px; height:23px; border-radius:6px; box-sizing:border-box; color:" + (used ? "#fff" : col) + "; background:" + (used ? col : (dark ? "rgba(24,28,31,.92)" : "rgba(255,255,255,.94)")) + "; border:" + (reserved ? "1.5px dashed " : "1.5px solid ") + col + ";",
+        title: tx(eq.label) + (st ? " · " + tx(st) : "") + (off ? T(" · 사용 안 함 — 누르면 되돌립니다", " · disabled — click to revert") : ""),
+        tag: off ? T("사용 안 함", "Off") : (st ? (en ? ({ "사용 중": "Busy", "가용": "Free", "예약": "Rsvd" })[st] : st.replace(" ", "")) : (eq.kind === "door" ? T("도어", "Door") : "EV")),
+        _onClick: () => this.setState({ selObj: { kind: "equip", id: eq.id, name: tx(eq.label) }, selectedRobotIdx: null, enWhy: "" }),
+        _wrapStyle: "position:absolute; left:" + eq.x + "%; top:" + eq.y + "%; transform:translate(-50%,-50%); display:flex; flex-direction:column; align-items:center; gap:2px; cursor:pointer; pointer-events:auto; z-index:3;",
+        _iconStyle: "display:flex; align-items:center; justify-content:center; width:23px; height:23px; border-radius:6px; box-sizing:border-box; color:" + (off ? (dark ? "#bdbdbd" : "#616161") : (used ? "#fff" : col)) + "; background:" + (off ? (dark ? "repeating-linear-gradient(-45deg, rgba(255,255,255,.14) 0 2px, rgba(24,28,31,.92) 2px 5px)" : "repeating-linear-gradient(-45deg, rgba(33,33,33,.16) 0 2px, rgba(255,255,255,.94) 2px 5px)") : (used ? col : (dark ? "rgba(24,28,31,.92)" : "rgba(255,255,255,.94)"))) + "; border:" + (off ? "1.5px dashed " + (dark ? "#bdbdbd" : "#616161") : (reserved ? "1.5px dashed " : "1.5px solid ") + col) + ";",
         _icon: this.iconEl(eq.kind === "charger" ? "bolt" : eq.kind === "door" ? "door" : "elevator", 13),
-        _tagStyle: "font-size:9px; font-weight:700; padding:0 3px; border-radius:3px; white-space:nowrap; color:" + col + "; background:" + (dark ? "rgba(24,28,31,.8)" : "rgba(255,255,255,.86)") + ";",
+        _tagStyle: "font-size:9px; font-weight:700; padding:0 3px; border-radius:3px; white-space:nowrap; color:" + (off ? (dark ? "#bdbdbd" : "#555") : col) + "; background:" + (dark ? "rgba(24,28,31,.8)" : "rgba(255,255,255,.86)") + ";" + (off ? " text-decoration:line-through;" : ""),
       };
     });
     const equipLinks = equipFrame.filter(eq => eq.linkY).map(eq => ({
@@ -1888,8 +1988,11 @@ class Component extends DCLogic {
     const stripMulti = stripMode === "alarmMulti";
     const rf = robotsFrame; // 되감기 중이면 그 시점 프레임을 읽는다 (#119)
     const rfTotal = rf.length;
-    const rfWorking = rf.filter(r => r.status === "이동중").length;
-    const util = rfTotal ? Math.round((rfWorking / rfTotal) * 100) : 0;
+    // 분모 = 가용 로봇 수(사용 안 함 제외 · 정보는 가용 안) — ADR-068
+    const rfOffN = rf.filter(r => isEnOff("robot", r.id)).length;
+    const rfAvail = Math.max(0, rfTotal - rfOffN);
+    const rfWorking = rf.filter(r => r.status === "이동중" && !isEnOff("robot", r.id)).length;
+    const util = rfAvail ? Math.round((rfWorking / rfAvail) * 100) : 0;
     const minBat = rf.reduce((a, r) => (r.battery < a.battery ? r : a), rf[0]);
     // 되감기 프레임의 velocity: 그 시점엔 스톨이 아직 없었다 — 값이 시간에 따라 달라짐이 읽혀야 한다
     const velOf = (r) => isLive ? (this.ROBOT_VEL[r.id] || 0) : (r.status === "이동중" ? 0.68 : 0);
@@ -1899,7 +2002,7 @@ class Component extends DCLogic {
     const mPct = mTotal ? Math.round((mDone / mTotal) * 100) : 0;
     const trackBg = dark ? "rgba(255,255,255,.10)" : "rgba(0,0,0,.08)";
     const kpiDefs = stripIsAlarm ? [] : [
-      { label: T("가동률", "Utilization"), value: util, unit: "%", sub: T(rfWorking + "/" + rfTotal + "대 이동중", rfWorking + "/" + rfTotal + " moving"), col: t.primary, bar: util },
+      { label: T("가동률", "Utilization"), value: util, unit: "%", sub: T("가용 " + rfAvail + " / 등록 " + rfTotal, "Available " + rfAvail + " / " + rfTotal + " registered"), col: t.primary, bar: util },
       { label: T("최저 배터리", "Lowest battery"), value: minBat.battery, unit: "%", sub: minBat.id, col: batteryColor(minBat.battery), bar: minBat.battery, icon: "battery" },
       { label: T("정지 중", "Stalled"), value: stalledList.length, unit: T("대", ""), sub: stalledList.length ? stalledList.map(r => r.id).join(" ") + T(" · 속도 0", " · 0 m/s") : T("스톨 없음", "No stalls"), col: stalledList.length ? warn : t.textMute, icon: stalledList.length ? "alert-triangle" : null },
       { label: T("임무 진척", "Task progress"), value: mPct, unit: "%", sub: mDone + "/" + mTotal + T(" 태스크", " tasks"), col: t.secondary, bar: mPct },
@@ -2445,6 +2548,87 @@ class Component extends DCLogic {
       hiddenAheadText: T("이 시점 이후 " + hiddenAheadCount + "건은 아직 일어나지 않음", hiddenAheadCount + " later events haven\u2019t happened yet"),
 
       mapDots: mapDots,
+
+      // ---- enabled 오버라이드(#194 · ADR-068) ----
+      canOverride: canOverride,
+      txUse: T("사용", "Enabled"),
+      txUnavail: T("비가용", "Unavailable"),
+      txOffChip: T("사용 안 함", "Disabled"),
+      txKind: T("종류", "Kind"),
+      txRevert: T("설계값으로 되돌리기", "Revert to design value"),
+      txRevertShort: T("되돌리기", "Revert"),
+      txOffList: T("지금 꺼진 것", "Disabled right now"),
+      txAsDesigned: T("설계값 그대로", "As designed"),
+      useKnob: "width:14px; height:14px; border-radius:50%; background:#fff;",
+      whyPh: T("사유(선택) — 예: 충전 접점 파손", "Reason (optional)"),
+      enWhy: s.enWhy || "",
+      onEnWhy: (e) => this.setState({ enWhy: e.target.value }),
+      whyInput: "width:100%; box-sizing:border-box; height:28px; padding:0 9px; border-radius:5px; border:1px solid " + t.border + "; background:" + (dark ? "#141414" : "#fafafa") + "; color:" + t.text + "; font:inherit; font-size:11.5px; outline:none;",
+      popupNote: "font-size:10.5px; font-weight:600; line-height:1.5; color:" + t.textFaint + "; text-wrap:pretty;",
+      unavailChip: "display:inline-flex; align-items:center; height:17px; padding:0 6px; border-radius:4px; font-size:10px; font-weight:700; white-space:nowrap; flex:none; background:transparent; border:1px dashed rgba(255,255,255,.6); color:#fff;",
+
+      // 로봇 팝업 — 정보(로봇 보고 · 읽기)와 사용(사람 결정 · 썰기)는 다른 자리다
+      selRobotOff: !!(selRobot && isEnOff("robot", selRobot.id)),
+      selRobotUseLabel: selRobot && isEnOff("robot", selRobot.id) ? T("사용 안 함", "Disabled") : T("사용", "Enabled"),
+      selRobotUseValue: "flex:1; text-align:right; font-size:11.5px; font-weight:700; color:" + t.textMute + ";",
+      selRobotUseToggle: "flex:none; width:32px; height:18px; border-radius:9px; padding:2px; cursor:pointer; display:flex; align-items:center; justify-content:" + (selRobot && isEnOff("robot", selRobot.id) ? "flex-start" : "flex-end") + "; background:" + (selRobot && isEnOff("robot", selRobot.id) ? (dark ? "#3a3a3a" : "#cfcfcf") : t.primary) + ";",
+      onToggleRobotUse: () => { if (selRobot) toggleEnOff("robot", selRobot.id); },
+      ttRobotUse: T("사용 안 함 = 분모에서 빠집니다 — 정비와 다릅니다", "Disabled = out of the denominator"),
+      selRobotOffNote: selRobot && enOff["robot:" + selRobot.id]
+        ? T("발행된 오더는 못 막습니다 — 새 할당부터 제외 · " + (enOff["robot:" + selRobot.id].why || "사유 없음") + " · " + enOff["robot:" + selRobot.id].by + " · " + enOff["robot:" + selRobot.id].at,
+            "Issued orders keep running — excluded from new assignments")
+        : "",
+
+      // 객체 팝업(신설) — 존 · 노드 · 링크 · 포트 · 설비가 같은 카드를 쓴다
+      hasSelObj: !!s.selObj,
+      selObjName: s.selObj ? s.selObj.name : "",
+      selObjKind: s.selObj ? ({ equip: T("설비", "Equipment"), zone: T("존", "Zone"), node: T("노드", "Node"), link: T("링크", "Link"), port: T("포트", "Port") })[s.selObj.kind] : "",
+      selObjOff: !!(s.selObj && isEnOff(s.selObj.kind, s.selObj.id)),
+      selObjUseLabel: s.selObj && isEnOff(s.selObj.kind, s.selObj.id) ? T("사용 안 함", "Disabled") : T("사용", "Enabled"),
+      selObjUseValue: "flex:1; text-align:right; font-size:11.5px; font-weight:700; color:" + t.textMute + ";",
+      selObjUseToggle: "flex:none; width:32px; height:18px; border-radius:9px; padding:2px; cursor:pointer; display:flex; align-items:center; justify-content:" + (s.selObj && isEnOff(s.selObj.kind, s.selObj.id) ? "flex-start" : "flex-end") + "; background:" + (s.selObj && isEnOff(s.selObj.kind, s.selObj.id) ? (dark ? "#3a3a3a" : "#cfcfcf") : t.primary) + ";",
+      onToggleObjUse: () => { if (s.selObj) toggleEnOff(s.selObj.kind, s.selObj.id); },
+      ttObjUse: T("라이브에서 바로 적용됩니다 — 레이아웃은 그대로입니다", "Applies to live at once — the layout is untouched"),
+      selObjOffNote: s.selObj && enOff[s.selObj.kind + ":" + s.selObj.id]
+        ? (enOff[s.selObj.kind + ":" + s.selObj.id].why || T("사유 없음", "no reason")) + " · " + enOff[s.selObj.kind + ":" + s.selObj.id].by + " · " + enOff[s.selObj.kind + ":" + s.selObj.id].at
+        : "",
+      closeObj: () => this.setState({ selObj: null }),
+      onRevertObj: () => { if (s.selObj) setEnOff(s.selObj.kind, s.selObj.id, null); },
+      objPopup: "position:absolute; z-index:19; left:34%; top:24%; width:236px; border-radius:10px; overflow:hidden; box-shadow:0 10px 28px rgba(0,0,0,.28); background:" + t.shell + "; border:1px solid " + t.border + ";",
+      popupFootBtn: "padding:9px 12px; border-top:1px solid " + t.border + "; font-size:11.5px; font-weight:700; color:" + t.primary + "; cursor:pointer; text-align:center;",
+
+      // 「지금 꺼진 것」 — 맵 옆에서 읽고 그 자리에서 되돌린다(운영 패널 탭을 늘리지 않는다)
+      offBadgeWrap: "position:absolute; z-index:18; left:14px; bottom:14px;",
+      offBadge: "display:inline-flex; align-items:center; gap:6px; height:28px; padding:0 11px; border-radius:14px; cursor:pointer; white-space:nowrap; font-size:11.5px; font-weight:700; background:" + t.shell + "; border:1px " + (Object.keys(enOff).length ? "dashed " + (dark ? "#bdbdbd" : "#616161") : "solid " + t.border) + "; color:" + (Object.keys(enOff).length ? t.text : t.textFaint) + ";",
+      offBadgeText: Object.keys(enOff).length
+        ? T("지금 꺼진 것 " + Object.keys(enOff).length, Object.keys(enOff).length + " disabled now")
+        : T("설계값 그대로", "As designed"),
+      ttOffList: T("라이브 오버라이드 목록", "Live overrides"),
+      offListOpen: !!s.offListOpen,
+      toggleOffList: () => this.setState(p => ({ offListOpen: !p.offListOpen })),
+      offListCard: "position:absolute; left:0; bottom:36px; width:296px; max-height:280px; display:flex; flex-direction:column; border-radius:10px; overflow:hidden; background:" + t.shell + "; border:1px solid " + t.border + "; box-shadow:0 12px 30px rgba(0,0,0,.28);",
+      offListHead: "display:flex; align-items:center; justify-content:space-between; gap:8px; padding:9px 12px; border-bottom:1px solid " + t.border + ";",
+      offListTitle: "font-size:12.5px; font-weight:700; color:" + t.text + ";",
+      popupCloseBtn2: "display:flex; align-items:center; justify-content:center; width:18px; height:18px; color:" + t.textFaint + "; cursor:pointer;",
+      offListBody: "flex:1; min-height:0; overflow-y:auto; padding:6px;",
+      offListEmpty: Object.keys(enOff).length === 0,
+      offListEmptyStyle: "padding:16px 10px; text-align:center; font-size:11.5px; color:" + t.textFaint + ";",
+      offRows: Object.keys(enOff).map(k => {
+        const kind = k.split(":")[0], id = k.split(":")[1], rec = enOff[k] || {};
+        const eqDef = this.EQUIP.filter(e => e.id === id)[0];
+        return {
+          kind: ({ equip: T("설비", "Equip"), robot: T("로봇", "Robot"), zone: T("존", "Zone"), node: T("노드", "Node"), link: T("링크", "Link"), port: T("포트", "Port") })[kind] || kind,
+          name: eqDef ? tx(eqDef.label) : id,
+          meta: (rec.why || T("사유 없음", "no reason")) + " · " + (rec.by || "") + " · " + (rec.at || ""),
+          _row: "display:flex; align-items:center; gap:8px; padding:7px 8px; border-radius:7px;",
+          _kindStyle: "flex:none; font-size:10px; font-weight:700; padding:2px 6px; border-radius:4px; background:" + (dark ? "#333" : "#eceff1") + "; color:" + (dark ? "#cfd8dc" : "#455a64") + ";",
+          _mid: "flex:1; min-width:0; display:flex; flex-direction:column; gap:2px;",
+          _nameStyle: "font-size:12px; font-weight:700; color:" + t.text + "; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;",
+          _metaStyle: "font-size:10.5px; font-weight:600; color:" + t.textFaint + "; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;",
+          _revertStyle: "flex:none; font-size:11px; font-weight:700; color:" + t.primary + "; cursor:pointer;",
+          _onRevert: () => setEnOff(kind, id, null),
+        };
+      }),
 
       mapToolbarVert: "position:absolute; z-index:18; top:14px; left:14px; display:flex; flex-direction:column; gap:6px; background:" + t.shell + "; border:1px solid " + t.border + "; border-radius:8px; padding:6px;",
       mapToolBtn: "width:28px; height:28px; display:flex; align-items:center; justify-content:center; border-radius:5px; border:none; background:transparent; color:" + t.textMute + "; cursor:pointer;",

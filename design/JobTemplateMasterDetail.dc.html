@@ -47,6 +47,7 @@
       <div style="{{ headCellCenter }}">스텝</div>
       <div style="{{ headCellCenter }}">버전</div>
       <div style="{{ headCell }}">수정일</div>
+      <div style="{{ headCell }}"></div>
     </div>
 
     <div style="{{ rowsBox }}">
@@ -59,6 +60,9 @@
           <div style="{{ mStepsStyle }}">{{ m.stepCount }}</div>
           <div style="{{ mStepsStyle }}">{{ m.version }}</div>
           <div style="{{ mDateStyle }}">{{ m.updated }}</div>
+          <div style="{{ m._delCell }}">
+            <button style="{{ m._delBtn }}" onClick="{{ m._onDel }}" title="{{ m.delTip }}">삭제</button>
+          </div>
         </div>
       </sc-for>
     </div>
@@ -105,7 +109,10 @@
           </sc-if>
         </div>
         <sc-if value="{{ notEditing }}" hint-placeholder-val="{{ true }}">
-          <button style="{{ outlineBtn }}" onClick="{{ startEdit }}">편집</button>
+          <div style="display:flex; align-items:center; gap:8px; flex:none;">
+            <button style="{{ outlineBtn }}" onClick="{{ onExportJson }}" title="{{ exportTip }}">내보내기(JSON)</button>
+            <button style="{{ outlineBtn }}" onClick="{{ startEdit }}">편집</button>
+          </div>
         </sc-if>
       </div>
 
@@ -300,8 +307,8 @@
           <div style="{{ fieldCol }}">
             <label style="{{ dlgFieldLabel }}">JSON 파일 <span style="{{ reqStar }}">필수</span></label>
             <div style="{{ fileRow }}">
-              <button style="{{ filePickBtn }}" onClick="{{ onPickFile }}">{{ uploadIcon }}파일 선택</button>
               <span style="{{ fileNameStyle }}">{{ addFileName }}</span>
+              <button style="{{ filePickBtn }}" onClick="{{ onPickFile }}">{{ uploadIcon }}파일 선택</button>
             </div>
           </div>
         </sc-if>
@@ -459,12 +466,13 @@ class Component extends DCLogic {
     const s = this.state;
     const dark = !!this.props.dark;
 
-    const rowBase = "display:grid; grid-template-columns:1.6fr 0.45fr 0.45fr 0.8fr; align-items:center; gap:8px; padding:11px 16px; cursor:pointer; border-bottom:1px solid " + t.borderSoft + "; border-left:3px solid transparent;";
-    const rowSel = "display:grid; grid-template-columns:1.6fr 0.45fr 0.45fr 0.8fr; align-items:center; gap:8px; padding:11px 16px; cursor:pointer; border-bottom:1px solid " + t.borderSoft + "; border-left:3px solid " + t.rowSelBar + "; background:" + t.rowSel + ";";
+    const rowBase = "display:grid; grid-template-columns:1.5fr 0.45fr 0.45fr 0.75fr 46px; align-items:center; gap:8px; padding:11px 16px; cursor:pointer; border-bottom:1px solid " + t.borderSoft + "; border-left:3px solid transparent;";
+    const rowSel = "display:grid; grid-template-columns:1.5fr 0.45fr 0.45fr 0.75fr 46px; align-items:center; gap:8px; padding:11px 16px; cursor:pointer; border-bottom:1px solid " + t.borderSoft + "; border-left:3px solid " + t.rowSelBar + "; background:" + t.rowSel + ";";
 
     const visibleTemplates0 = s.orgFilter === "all" ? this.TEMPLATES : this.TEMPLATES.filter(m => m.org === s.orgFilter);
     const tq = (s.query || "").trim().toLowerCase();
-    const visibleTemplates = tq ? visibleTemplates0.filter(m => (m.name + " " + m.desc).toLowerCase().indexOf(tq) !== -1) : visibleTemplates0;
+    const delTpl = s.deleted || {};
+    const visibleTemplates = (tq ? visibleTemplates0.filter(m => (m.name + " " + m.desc).toLowerCase().indexOf(tq) !== -1) : visibleTemplates0).filter(m => !delTpl[m.id]);
     const TPL_PAGE = 5;
     const tplPage = s.tplPage || 0;
     const tStart = tplPage * TPL_PAGE;
@@ -475,6 +483,15 @@ class Component extends DCLogic {
       id: m.id, name: m.name, desc: m.desc, updated: m.updated, stepCount: m.nodes.length, version: m.versions[0].ver,
       _rowStyle: m.id === s.selected ? rowSel : rowBase,
       _onClick: () => this.setState({ selected: m.id, slotValues: {}, notice: "", editing: false, tab: "compose", edits: {} }),
+      // 행 삭제(#195 A 8.2) — 참조가 남아 있으면 비활성 + 사유(규약 §6 ⓑ)
+      delTip: (this.PINS[m.id] || []).length ? "참조 솔루션 " + (this.PINS[m.id] || []).length + "곳이 있어 지울 수 없습니다" : "이 작업양식을 지웁니다",
+      _delCell: "display:flex; align-items:center; justify-content:flex-end;",
+      _delBtn: "background:transparent; border:1px solid " + ((this.PINS[m.id] || []).length ? t.borderSoft : t.border) + "; border-radius:4px; padding:3px 7px; font:inherit; font-size:11px; font-weight:700; white-space:nowrap; color:" + ((this.PINS[m.id] || []).length ? t.textFaint : t.textMute) + "; cursor:" + ((this.PINS[m.id] || []).length ? "default" : "pointer") + ";",
+      _onDel: (e) => {
+        e.stopPropagation();
+        if ((this.PINS[m.id] || []).length) return;
+        this.setState(p => ({ deleted: Object.assign({}, p.deleted, { [m.id]: true }), selected: p.selected === m.id ? null : p.selected }));
+      },
     }));
 
     const headCell = "font-size:11.5px; font-weight:600; color:" + t.textFaint + "; text-transform:uppercase; letter-spacing:.03em;";
@@ -610,11 +627,13 @@ class Component extends DCLogic {
           ((s.addSrc || "file") === o.k ? t.primary : t.border) + "; color:" + ((s.addSrc || "file") === o.k ? "#fff" : t.textMute) + "; background:" + ((s.addSrc || "file") === o.k ? t.primary : "transparent") + ";",
       })),
       srcIsFile: (s.addSrc || "file") === "file",
-      fileRow: "display:flex; align-items:center; gap:10px; min-width:0;",
+      fileRow: "display:flex; align-items:center; justify-content:space-between; gap:10px; min-width:0;",
+      onExportJson: () => {},
+      exportTip: "이 작업양식 골격을 JSON 파일로 내려받습니다",
       filePickBtn: "flex:none; display:inline-flex; align-items:center; gap:5px; background:transparent; color:" + t.primary + "; border:1px solid " + t.border + "; border-radius:4px; padding:7px 13px; font:inherit; font-size:12.5px; font-weight:600; cursor:pointer;",
       onPickFile: () => this.setState({ addFile: "night-transfer-skeleton.json" }),
       addFileName: s.addFile || "선택된 파일이 없습니다",
-      fileNameStyle: "font-size:12.5px; font-weight:600; color:" + (s.addFile ? t.text : t.textFaint) + "; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;" + (s.addFile ? "" : " font-style:italic;"),
+      fileNameStyle: "flex:1; min-width:0; font-size:12.5px; font-weight:600; color:" + (s.addFile ? t.text : t.textFaint) + "; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;" + (s.addFile ? "" : " font-style:italic;"),
       addFootNote: (s.addSrc || "file") === "file" ? "임포트한 골격이 v1 로 섭니다" : "빈 골격이 v1 로 섭니다",
       dlgScrim: "position:absolute; inset:0; z-index:26; display:flex; align-items:center; justify-content:center; padding:24px; background:" + (dark ? "rgba(0,0,0,.6)" : "rgba(33,33,33,.45)") + ";",
       dlgCard: "width:440px; max-width:100%; display:flex; flex-direction:column; background:" + t.paper + "; border-radius:10px; box-shadow:0 12px 36px rgba(0,0,0,.3); overflow:hidden;",
@@ -675,10 +694,10 @@ class Component extends DCLogic {
       guideSections: [
         { title: "골격과 오더", body: "작업양식은 임무의 골격이다. 빈 자리는 오더가 채운다 — 자리마다 무엇으로 채우는지(노드 · 포트 · 운반물) 칩으로 적혀 있다." },
         { title: "추가", body: "JSON 골격을 임포트하거나 빈 골격으로 시작한다. 어느 쪽이든 v1 로 선다." },
-        { title: "내보내기", body: "골격을 밖으로 내보내는 것은 라이브 솔루션 상세의 연동 참조표에서 한다." },
+        { title: "내보내기", body: "상세에서 JSON 으로 내보낸다. 임포트와 같은 형식이라 다른 서버로 그대로 옮긴다." },
       ],
 
-      gridHead: "display:grid; grid-template-columns:1.6fr 0.45fr 0.45fr 0.8fr; gap:8px; padding:10px 16px; background:" + t.headBg + "; border-bottom:1px solid " + t.border + ";",
+      gridHead: "display:grid; grid-template-columns:1.5fr 0.45fr 0.45fr 0.75fr 46px; gap:8px; padding:10px 16px; background:" + t.headBg + "; border-bottom:1px solid " + t.border + ";",
       headCell: headCell,
       headCellCenter: headCell + " text-align:center;",
 

@@ -179,6 +179,7 @@
             <div style="min-width:0; overflow:hidden; white-space:nowrap;"><span style="{{ r._poseStyle }}">{{ r.pose }}</span></div>
             <div style="{{ lastSeenStyle }}">{{ r.registeredAt }}</div>
             <div style="display:flex; gap:4px; justify-content:flex-end; align-items:center;">
+              <button style="{{ r._swapBtn }}" onClick="{{ r._onSwapClick }}" title="{{ r.swapTip }}">모델 교체</button>
               <button style="{{ swManageBtn }}" onClick="{{ r._onSwClick }}" title="{{ r.swManageTitle }}">{{ swManageIcon }}</button>
               <button style="{{ iconBtn }}" title="편집"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M12 20h9"></path><path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4Z"></path></svg></button>
               <button style="{{ iconBtnDanger }}" title="삭제"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M3 6h18"></path><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path></svg></button>
@@ -329,19 +330,27 @@
         </div>
         <div style="{{ fieldCol }}">
           <label style="{{ fieldLabel }}">로봇 종류 <span style="{{ reqStar }}">*</span></label>
-          <div style="{{ capRow }}">
-            <sc-for list="{{ kindFamilyOptions }}" as="kf" hint-placeholder-count="4">
-              <div style="{{ kf._style }}" onClick="{{ kf._onClick }}">{{ kf.label }}</div>
-            </sc-for>
-          </div>
           <select style="{{ fieldSelectPlain }}" onChange="{{ onNewKind }}">
-            <sc-for list="{{ kindDetailOptions }}" as="kd" hint-placeholder-count="3">
+            <sc-for list="{{ kindOptions }}" as="kd" hint-placeholder-count="7">
               <option value="{{ kd.value }}" selected="{{ kd.sel }}">{{ kd.label }}</option>
             </sc-for>
           </select>
+          <span style="{{ fieldHelp }}">{{ kindHelpText }}</span>
         </div>
         <div style="{{ fieldCol }}">
-          <label style="{{ fieldLabel }}">적재 자리</label>
+          <div style="{{ multiRow }}">
+            <label style="{{ fieldLabel }}">적재 자리</label>
+            <div style="{{ multiCtrl }}">
+              <span style="{{ multiLabel }}">다중 적재</span>
+              <div style="{{ multiToggle }}" onClick="{{ onToggleMulti }}" title="여러 칸에 동시에 싣는 모델입니다">
+                <span style="{{ multiKnob }}"></span>
+              </div>
+            </div>
+          </div>
+          <sc-if value="{{ multiOff }}" hint-placeholder-val="{{ true }}">
+            <span style="{{ fieldHelp }}">자리 1 — 한 번에 하나만 싣습니다</span>
+          </sc-if>
+          <sc-if value="{{ multiOn }}" hint-placeholder-val="{{ false }}">
           <div style="{{ dlgRow }}">
             <div style="{{ fieldColXY }}">
               <div style="{{ stepWrap }}">
@@ -398,23 +407,19 @@
               <span style="{{ aliasHint }}">칸을 누르면 별칭과 사용 여부를 정할 수 있습니다 — 고장난 칸은 끄고, 지우지 않습니다</span>
             </sc-if>
           </div>
-        </div>
-        <div style="{{ fieldCol }}">
-          <label style="{{ fieldLabel }}">기능</label>
-          <div style="{{ capRow }}">
-            <sc-for list="{{ capOptions }}" as="cp" hint-placeholder-count="4">
-              <div style="{{ cp._style }}" onClick="{{ cp._onClick }}">{{ cp.label }}</div>
-            </sc-for>
-          </div>
+          </sc-if>
         </div>
         <div style="{{ dlgRow }}">
           <div style="{{ fieldColGrow }}">
             <label style="{{ fieldLabel }}">구동 방식</label>
-            <select style="{{ fieldSelectPlain }}">
+            <select style="{{ driveSelect }}" disabled="{{ driveLocked }}" title="{{ driveTip }}">
               <sc-for list="{{ driveOptions }}" as="dv" hint-placeholder-count="4">
                 <option value="{{ dv.value }}">{{ dv.label }}</option>
               </sc-for>
             </select>
+            <sc-if value="{{ driveLocked }}" hint-placeholder-val="{{ false }}">
+              <span style="{{ fieldHelp }}">{{ driveTip }}</span>
+            </sc-if>
           </div>
           <div style="{{ fieldColNum }}">
             <label style="{{ fieldLabel }}">최대 적재</label>
@@ -462,21 +467,33 @@
         <div style="{{ dlgRow }}">
           <div style="{{ fieldColGrow }}">
             <label style="{{ fieldLabel }}">배터리</label>
-            <input style="{{ fieldInput }}" value="{{ newBattery }}" onChange="{{ onNewBattery }}" placeholder="LiFePO₄ 48V"></input>
-            <div style="{{ suggestRow }}">
-              <sc-for list="{{ batterySuggest }}" as="bs" hint-placeholder-count="3">
-                <div style="{{ suggestChip }}" onClick="{{ bs._onClick }}">{{ bs.label }}</div>
+            <select style="{{ fieldSelectPlain }}" onChange="{{ onBatteryPick }}">
+              <sc-for list="{{ batteryOptions }}" as="bo" hint-placeholder-count="5">
+                <option value="{{ bo.value }}" selected="{{ bo.sel }}">{{ bo.label }}</option>
               </sc-for>
-            </div>
+            </select>
+            <sc-if value="{{ batteryCustom }}" hint-placeholder-val="{{ false }}">
+              <input style="{{ fieldInput }}" value="{{ newBattery }}" onChange="{{ onNewBattery }}" placeholder="예: LiFePO₄ 60V"></input>
+            </sc-if>
           </div>
           <div style="{{ fieldColGrow }}">
             <label style="{{ fieldLabel }}">통신</label>
-            <input style="{{ fieldInput }}" value="{{ newComms }}" onChange="{{ onNewComms }}" placeholder="Wi-Fi 6"></input>
-            <div style="{{ suggestRow }}">
-              <sc-for list="{{ commsSuggest }}" as="cs" hint-placeholder-count="3">
-                <div style="{{ suggestChip }}" onClick="{{ cs._onClick }}">{{ cs.label }}</div>
+            <select style="{{ fieldSelectPlain }}" onChange="{{ onCommsPick }}">
+              <sc-for list="{{ commsOptions }}" as="co" hint-placeholder-count="6">
+                <option value="{{ co.value }}" selected="{{ co.sel }}">{{ co.label }}</option>
               </sc-for>
-            </div>
+            </select>
+            <sc-if value="{{ commsCustom }}" hint-placeholder-val="{{ false }}">
+              <input style="{{ fieldInput }}" value="{{ newComms }}" onChange="{{ onNewComms }}" placeholder="예: Wi-Fi 6E"></input>
+            </sc-if>
+          </div>
+        </div>
+        <div style="{{ fieldCol }}">
+          <label style="{{ fieldLabel }}">기능</label>
+          <div style="{{ capRowWide }}">
+            <sc-for list="{{ capOptions }}" as="cp" hint-placeholder-count="5">
+              <div style="{{ cp._style }}" onClick="{{ cp._onClick }}">{{ cp.label }}</div>
+            </sc-for>
           </div>
         </div>
       </div>
@@ -484,6 +501,36 @@
         <span style="{{ dlgFootNote }}">만들면 인스턴스는 0대로 시작합니다</span>
         <button style="{{ dlgCancelBtn }}" onClick="{{ closeModelDialog }}">취소</button>
         <button style="{{ dlgPrimaryBtn }}" onClick="{{ closeModelDialog }}">추가</button>
+      </div>
+    </div>
+  </div>
+</sc-if>
+
+<sc-if value="{{ swapOpen }}" hint-placeholder-val="{{ false }}">
+  <div style="{{ dlgScrim }}" onClick="{{ closeSwap }}">
+    <div style="{{ dlgCard }}" onClick="{{ stopClick }}">
+      <div style="{{ dlgHead }}">
+        <div style="{{ dlgTitle }}">모델 교체</div>
+        <div style="{{ dlgSub }}">{{ swapSub }}</div>
+      </div>
+      <div style="{{ dlgBody }}">
+        <sc-for list="{{ swapOptions }}" as="so" hint-placeholder-count="3">
+          <div style="{{ so._row }}" onClick="{{ so._onClick }}">
+            <div style="{{ so._left }}">
+              <span style="{{ so._nameStyle }}">{{ so.name }}</span>
+              <span style="{{ so._metaStyle }}">{{ so.meta }}</span>
+            </div>
+            <span style="{{ so._markStyle }}">{{ so.mark }}</span>
+          </div>
+        </sc-for>
+        <sc-if value="{{ swapEmpty }}" hint-placeholder-val="{{ false }}">
+          <div style="{{ dlgNote }}">같은 종류의 다른 모델이 없습니다 — 먼저 모델을 등록합니다</div>
+        </sc-if>
+        <div style="{{ dlgNote }}">배치 · 시리얼 · 소프트웨어는 바뀌지 않습니다 — 적재 자리와 포트가 호환돼야 합니다</div>
+      </div>
+      <div style="{{ dlgFoot }}">
+        <button style="{{ dlgCancelBtn }}" onClick="{{ closeSwap }}">취소</button>
+        <button style="{{ dlgPrimaryBtn }}" onClick="{{ applySwap }}">{{ swapApplyLabel }}</button>
       </div>
     </div>
   </div>
@@ -527,7 +574,7 @@ class Component extends DCLogic {
       modelDialog: false,
       editing: false,
       edits: {},
-      newSerial: "AMR-",
+      newSerial: "RBT-",
       newStartNo: "1",
       newQty: "1",
       newCaps: ["운반"],
@@ -537,7 +584,10 @@ class Component extends DCLogic {
       newKindFamily: "이동",
       newKind: "AMR",
       cellRows: "2", cellCols: "3", cellLevels: "1",
+      multiLoad: false,
+      batteryPick: "LiFePO₄ 48V", commsPick: "Wi-Fi 6",
       newBattery: "", newComms: "",
+      swapOpen: false, swapInst: null, swapPick: null,
     };
   }
 
@@ -556,7 +606,7 @@ class Component extends DCLogic {
       ["FORK-Heavy 800", "HVY-800", ["견인", "리프트"], 3, "4WD 조향", "800 kg", "LiFePO₄ 72V", "5G", "비로보틱스", "지게차형", [1, 2, 1]],
       ["AMR-Lift 320", "LFT-320", ["운반", "리프트"], 7, "차동 구동", "320 kg", "LiFePO₄ 48V", "Wi-Fi 6", "프로브 시스템즈", "AMR", [2, 3, 2]],
       ["COBOT-Arm 7", "CBT-007", ["픽앤플레이스"], 4, "6축 매니퓰레이터", "12 kg", "DC 48V (설비 전원)", "EtherCAT", "프로브 시스템즈", "협동로봇", [1, 1, 1], "1200 mm"],
-      ["IND-Arm 210", "IND-210", ["픽앤플레이스", "정밀정지"], 9, "6축 매니퓰레이터", "210 kg", "AC 380V (설비 전원)", "PROFINET", "비로보틱스", "산업용 매니퓰레이터", [1, 1, 1], "2650 mm"],
+      ["IND-Arm 210", "IND-210", ["픽앤플레이스", "정밀정지"], 9, "6축 매니퓰레이터", "210 kg", "AC 380V (설비 전원)", "PROFINET", "비로보틱스", "매니퓰레이터", [1, 1, 1], "2650 mm"],
       ["AGV-Nano 80", "NAN-080", ["운반"], 15, "메카넘", "80 kg", "Li-ion 12V", "Wi-Fi 5", "프로브 시스템즈", "AGV", [1, 1, 1]],
       ["AMR-Dock 400", "DCK-400", ["견인", "자동충전"], 6, "4WD 조향", "400 kg", "LiFePO₄ 48V", "Wi-Fi 6", "", "AMR", [1, 2, 1]],
       ["HUM-Pick 100", "HUM-100", ["픽앤플레이스", "정밀정지"], 5, "이족 보행", "20 kg", "Li-ion 48V", "Wi-Fi 6", "프로브 시스템즈", "휴머노이드", [1, 2, 1]],
@@ -573,10 +623,19 @@ class Component extends DCLogic {
   kindFamilies() {
     return {
       "이동": ["AGV", "AMR", "지게차형"],
-      "고정": ["협동로봇", "산업용 매니퓰레이터"],
+      "고정": ["협동로봇", "매니퓰레이터"],
       "휴머노이드": ["휴머노이드"],
       "4족": ["4족"],
     };
+  }
+
+  // 구동 방식은 종류가 정한다(D2 · #195) — 고정형은 칸이 잠긴다
+  driveOptionsFor(kind) {
+    const f = this.familyOf(kind);
+    if (f === "고정") return [];
+    if (f === "휴머노이드") return ["2족 보행"];
+    if (f === "4족") return ["4족 보행"];
+    return ["차동 구동", "조향", "메카넘", "옴니"];
   }
 
   familyOf(kind) {
@@ -648,6 +707,13 @@ class Component extends DCLogic {
   renderVals() {
     const t = this.palette();
     const s = this.state;
+    // 카탈로그 목록 셋 — 시안이 늘리지 않는다(#195 A · 목록은 계약이 정한다)
+    const KIND_ALL = ["AGV", "AMR", "지게차형", "협동로봇", "매니퓰레이터", "휴머노이드", "4족"];
+    const BATTERIES = ["LiFePO₄ 48V", "LiFePO₄ 72V", "Li-ion 24V", "Li-ion 48V", "DC 48V (설비 전원)", "AC 380V (설비 전원)"];
+    const COMMS = ["Wi-Fi 5", "Wi-Fi 6", "Wi-Fi 7", "5G", "EtherCAT", "PROFINET"];
+    const newKind = s.newKind || "AMR";
+    const newFamily = this.familyOf(newKind);
+    const driveList = this.driveOptionsFor(newKind);
 
     // sort + paginate models — 제조사 필터가 목록을 먼저 좁힌다
     const makerFiltered = this.MODELS
@@ -718,7 +784,9 @@ class Component extends DCLogic {
       selSub = (this.makerOf(sel) || "제조사 미지정") + " · " + sel.drive + " · 최대 적재 " + sel.payload;
       attrs = [
         { k: "제조사", v: this.makerOf(sel) || "미지정", key: "maker", kind: "select", options: this.activeOrgs() },
-        { k: "구동 방식", v: sel.drive, key: "drive", kind: "select", options: ["차동 구동", "4WD 조향", "메카넘"] },
+        this.driveOptionsFor(sel.kind).length
+          ? { k: "구동 방식", v: sel.drive, key: "drive", kind: "select", options: this.driveOptionsFor(sel.kind) }
+          : { k: "구동 방식", v: sel.drive },
         { k: "최대 적재", v: sel.payload, key: "payload", kind: "num", unit: "kg" },
         { k: "배터리", v: sel.battery, key: "battery", kind: "text" },
         { k: "통신", v: sel.comms, key: "comms", kind: "text" },
@@ -748,6 +816,10 @@ class Component extends DCLogic {
         _swStyle: "font-size:11.5px; margin-top:2px; color:" + (sw.length ? t.textMute : t.textFaint) + "; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;" + (sw.length ? "" : " font-style:italic;"),
         swManageTitle: "소프트웨어 화면 인스턴스 탭이 로봇 " + r.serial + " 로 필터되어 열립니다",
         _onSwClick: () => {},
+        // 범용 → 실물 교체를 로봇으로 확장(D4 · ADR-069) — 설비 「타입 교체」와 같은 다이얼로그 꼴
+        swapTip: "이 개체가 가리키는 모델을 바꿉니다 — 배치 · 시리얼은 그대로입니다",
+        _swapBtn: "background:transparent; color:" + t.primary + "; border:1px solid " + t.border + "; border-radius:4px; padding:4px 8px; font:inherit; font-size:11.5px; font-weight:700; white-space:nowrap; cursor:pointer;",
+        _onSwapClick: () => this.setState({ swapOpen: true, swapInst: r.serial, swapPick: null }),
         org: r.org || "미지정",
         _orgStyle: "font-size:12.5px; color:" + (r.org ? t.textMute : t.textFaint) + "; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;",
         _poseStyle: this.chipStatus(r.poseKind, t),
@@ -882,24 +954,40 @@ class Component extends DCLogic {
       poseFieldLabel: sel && this.familyOf(sel.kind) === "고정" ? "설치 위치 · 베이스 방향" : "초기 위치",
       kindMobile: !(sel && this.familyOf(sel.kind) === "고정"),
       kindFixed: !!(sel && this.familyOf(sel.kind) === "고정"),
-      kindBranchRow: "display:flex; align-items:center; gap:8px;",
-      kindFamilyOptions: Object.keys(this.kindFamilies()).map(f => ({
-        label: f,
-        _onClick: () => this.setState({ newKindFamily: f, newKind: this.kindFamilies()[f][0] }),
-        _style: "padding:5px 12px; border-radius:13px; font-size:12.5px; font-weight:600; cursor:pointer; white-space:nowrap; border:1px solid " +
-          (s.newKindFamily === f ? t.primary : t.border) + "; color:" + (s.newKindFamily === f ? t.primary : t.textMute) + ";",
-      })),
-      newKindFixed: (s.newKindFamily || "이동") === "고정",
+      newKindFixed: newFamily === "고정",
       reachNote: "font-size:11.5px; font-weight:600; color:" + t.textFaint + "; line-height:1.6;",
       selReachLabel: sel && sel.reach ? sel.reach : "모델에 미지정",
-      kindDetailOptions: this.kindFamilies()[s.newKindFamily || "이동"].map(k => ({ value: k, label: k, sel: s.newKind === k })),
-      onNewKind: (e) => this.setState({ newKind: e.target.value }),
+      // 종류 = 콤보 하나에 전체 목록(#195 A 4.1) — 계열 알약 + 하위 select 2단 폐지
+      kindOptions: KIND_ALL.map(k => ({ value: k, label: k, sel: newKind === k })),
+      onNewKind: (e) => {
+        const k = e.target.value;
+        this.setState({ newKind: k, newKindFamily: this.familyOf(k) });
+      },
+      kindHelpText: newFamily === "고정" ? "고정형 — 설치 위치와 베이스 방향으로 인스턴스를 만듭니다"
+        : newFamily === "이동" ? "이동형 — 초기 위치와 헤딩으로 인스턴스를 만듭니다"
+        : "보행형 — 초기 위치와 헤딩으로 인스턴스를 만듭니다",
+      driveOptions: (driveList.length ? driveList : ["해당 없음"]).map(d => ({ value: d, label: d })),
+      driveLocked: driveList.length === 0,
+      driveTip: driveList.length === 0 ? "고정형은 구동 방식이 없습니다 — 설비 전원에 붙어 제자리에서 움직입니다" : "종류가 고를 수 있는 구동 방식을 정합니다",
+      driveSelect: "width:100%; box-sizing:border-box; height:34px; padding:0 10px; border-radius:4px; border:1px solid " + t.border + "; background:" + (driveList.length === 0 ? t.headBg : t.paper) + "; color:" + (driveList.length === 0 ? t.textFaint : t.text) + "; font:inherit; font-size:13px; font-weight:600; cursor:" + (driveList.length === 0 ? "default" : "pointer") + ";",
+      // 배터리 · 통신 = 콤보 + 「직접 입력」 탈출구 하나(D3) — 목록은 계약(코드 카탈로그)이 정한다
+      batteryOptions: BATTERIES.concat(["직접 입력…"]).map(v => ({ value: v, label: v, sel: (s.batteryPick || "") === v })),
+      commsOptions: COMMS.concat(["직접 입력…"]).map(v => ({ value: v, label: v, sel: (s.commsPick || "") === v })),
+      onBatteryPick: (e) => this.setState({ batteryPick: e.target.value, newBattery: "" }),
+      onCommsPick: (e) => this.setState({ commsPick: e.target.value, newComms: "" }),
+      batteryCustom: s.batteryPick === "직접 입력…",
+      commsCustom: s.commsPick === "직접 입력…",
       newBattery: s.newBattery, onNewBattery: (e) => this.setState({ newBattery: e.target.value }),
       newComms: s.newComms, onNewComms: (e) => this.setState({ newComms: e.target.value }),
-      suggestRow: "display:flex; align-items:center; gap:5px; flex-wrap:wrap; margin-top:2px;",
-      suggestChip: "padding:3px 9px; border-radius:11px; font-size:11.5px; font-weight:600; cursor:pointer; white-space:nowrap; border:1px dashed " + t.border + "; color:" + t.textMute + ";",
-      batterySuggest: ["LiFePO₄ 48V", "Li-ion 24V", "LiFePO₄ 72V", "DC 48V (설비 전원)"].map(v => ({ label: v, _onClick: () => this.setState({ newBattery: v }) })),
-      commsSuggest: ["Wi-Fi 6", "5G", "EtherCAT", "PROFINET"].map(v => ({ label: v, _onClick: () => this.setState({ newComms: v }) })),
+      capRowWide: "display:flex; align-items:center; gap:6px; flex-wrap:wrap; padding:9px 11px; border-radius:6px; border:1px solid " + t.borderSoft + "; background:" + t.headBg + ";",
+      // 다중 적재가 꺼지면 자리는 1이다(#195 A 4.2)
+      multiRow: "display:flex; align-items:center; justify-content:space-between; gap:10px;",
+      multiCtrl: "flex:none; display:flex; align-items:center; gap:7px;",
+      multiLabel: "font-size:12px; font-weight:700; color:" + (s.multiLoad ? t.primary : t.textFaint) + "; white-space:nowrap;",
+      multiToggle: "position:relative; width:34px; height:19px; border-radius:10px; cursor:pointer; flex:none; background:" + (s.multiLoad ? t.primary : (dark ? "#444" : "#cfd8dc")) + ";",
+      multiKnob: "position:absolute; top:2px; left:" + (s.multiLoad ? "17px" : "2px") + "; width:15px; height:15px; border-radius:50%; background:#fff;",
+      multiOn: !!s.multiLoad, multiOff: !s.multiLoad,
+      onToggleMulti: () => this.setState(p => ({ multiLoad: !p.multiLoad, cellSel: "" })),
       swManageIcon: React.createElement("svg", { width: 15, height: 15, viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", strokeWidth: 2, strokeLinecap: "round", strokeLinejoin: "round" },
         React.createElement("rect", { x: 3, y: 4, width: 18, height: 7, rx: 2 }),
         React.createElement("rect", { x: 3, y: 13, width: 18, height: 7, rx: 2 }),
@@ -969,7 +1057,7 @@ class Component extends DCLogic {
       guideSecBody: "font-size:13px; color:" + t.textMute + "; line-height:1.7;",
       guideSections: [
         { title: "모델과 인스턴스", body: "모델은 카탈로그이고 인스턴스는 현장의 실물이다. 인스턴스는 접두어 · 시작 번호 · 수량으로 한 번에 만든다." },
-        { title: "로봇 종류", body: "이동 · 고정 · 휴머노이드 · 4족. 종류가 인스턴스 칸을 정한다 — 이동은 초기 위치와 헤딩, 고정은 설치 위치 · 베이스 방향 · 작업 반경." },
+        { title: "로봇 종류", body: "AGV · AMR · 지게차형 · 협동로봇 · 매니퓰레이터 · 휴머노이드 · 4족 일곱을 콤보 하나에서 고른다. 종류가 구동 방식 목록과 인스턴스 칸을 정한다 — 이동은 초기 위치와 헤딩, 고정은 설치 위치 · 베이스 방향 · 작업 반경." },
         { title: "소프트웨어", body: "시리얼 아래 줄은 그 로봇에 설치된 소프트웨어 버전이다. 읽기 전용이고 설치 · 기동 · 정지 · 업데이트는 소프트웨어 화면에서 한다." },
         { title: "적재 자리", body: "행 × 열 × 단으로 선언하면 셀 키가 자동으로 생긴다 — A1 …이고 단이 둘 이상이면 A1-L2 처럼 단이 붙는다. 가감은 행 · 열 · 단 단위이고 개별 칸은 지우지 않는다 — 고장난 칸은 「사용」을 끈다. 설비 타입 「포트 배열」과 같은 조각이다." },
       ],
@@ -1002,9 +1090,9 @@ class Component extends DCLogic {
       subHeadTitle: "font-size:15px; font-weight:600; color:" + t.text + ";",
       selInstCount: selInstCount,
 
-      instHeadRow: "display:grid; grid-template-columns:1.5fr 1.05fr 0.85fr 0.8fr 0.8fr 1fr; gap:8px; padding:10px 20px; background:" + t.headBg + "; border-top:1px solid " + t.border + "; border-bottom:1px solid " + t.border + ";",
+      instHeadRow: "display:grid; grid-template-columns:1.5fr 1fr 0.85fr 0.8fr 0.7fr 1.5fr; gap:8px; padding:10px 20px; background:" + t.headBg + "; border-top:1px solid " + t.border + "; border-bottom:1px solid " + t.border + ";",
       instRowsBox: "flex:1; overflow:auto;",
-      instRow: "display:grid; grid-template-columns:1.5fr 1.05fr 0.85fr 0.8fr 0.8fr 1fr; gap:8px; align-items:center; padding:9px 20px; border-bottom:1px solid " + t.borderSoft + ";",
+      instRow: "display:grid; grid-template-columns:1.5fr 1fr 0.85fr 0.8fr 0.7fr 1.5fr; gap:8px; align-items:center; padding:9px 20px; border-bottom:1px solid " + t.borderSoft + ";",
       swHint: "font-size:11.5px; color:" + t.textFaint + ";",
       swNote: "padding:9px 20px 0; font-size:11.5px; color:" + t.textFaint + "; line-height:1.6;",
       swManageBtn: "width:28px; height:28px; display:flex; align-items:center; justify-content:center; border:1px solid " + t.border + "; background:" + t.paper + "; color:" + t.textMute + "; border-radius:4px; cursor:pointer;",
@@ -1080,6 +1168,26 @@ class Component extends DCLogic {
       dlgCancelBtn: "background:transparent; color:" + t.textMute + "; border:1px solid " + t.border + "; border-radius:4px; padding:7px 14px; font:inherit; font-size:13px; font-weight:600; cursor:pointer;",
       dlgPrimaryBtn: "background:" + t.primary + "; color:#fff; border:none; border-radius:4px; padding:7px 16px; font:inherit; font-size:13px; font-weight:600; cursor:pointer;",
       instances: instances,
+      swapOpen: !!s.swapOpen,
+      closeSwap: () => this.setState({ swapOpen: false, swapPick: null }),
+      swapSub: s.swapInst ? s.swapInst + " 가 가리키는 모델을 바꿉니다" : "",
+      dlgNote: "font-size:11.5px; font-weight:600; color:" + t.textFaint + "; line-height:1.6; padding:9px 11px; border-radius:6px; background:" + t.headBg + "; border:1px solid " + t.borderSoft + ";",
+      swapOptions: (sel ? this.MODELS.filter(m => m.kind === sel.kind && m.id !== sel.id) : []).map(m => {
+        const on = s.swapPick === m.id;
+        return {
+          name: m.name, mark: on ? "✓" : "",
+          meta: (this.makerOf(m) || "제조사 없음") + " · " + m.drive + " · 적재 자리 " + (m.cells[0] * m.cells[1] * m.cells[2]) + "칸",
+          _row: "display:flex; align-items:center; justify-content:space-between; gap:10px; padding:9px 11px; border-radius:6px; cursor:pointer; border:1px solid " + (on ? t.primary : t.border) + "; background:" + (on ? t.rowSel : t.paper) + ";",
+          _left: "display:flex; flex-direction:column; gap:2px; min-width:0;",
+          _nameStyle: "font-size:13px; font-weight:700; color:" + t.text + "; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;",
+          _metaStyle: "font-size:11.5px; font-weight:600; color:" + t.textFaint + "; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;",
+          _markStyle: "flex:none; font-size:13px; font-weight:800; color:" + t.primary + ";",
+          _onClick: () => this.setState({ swapPick: m.id }),
+        };
+      }),
+      swapEmpty: !!(sel && this.MODELS.filter(m => m.kind === sel.kind && m.id !== sel.id).length === 0),
+      swapApplyLabel: s.swapPick ? "모델 교체" : "모델을 고르세요",
+      applySwap: () => this.setState({ swapOpen: false, swapPick: null }),
       serialStyle: "font-size:13px; font-weight:600; color:" + t.text + "; font-variant-numeric:tabular-nums;",
       lastSeenStyle: "font-size:13px; color:" + t.textMute + ";",
       liveIcon: this.icon("monitor", 13),

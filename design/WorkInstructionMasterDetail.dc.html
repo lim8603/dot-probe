@@ -45,6 +45,7 @@
     <div style="{{ gridHead }}">
       <div style="{{ headCellSort }}" onClick="{{ sortName }}">이름 <span style="{{ arrowName }}">{{ arrowNameChar }}</span></div>
       <div style="{{ headCellSort }}" onClick="{{ sortDate }}"><span style="{{ arrowDate }}">{{ arrowDateChar }}</span> 수정일</div>
+      <div style="{{ headCell }}"></div>
     </div>
 
     <div style="{{ rowsBox }}">
@@ -55,6 +56,9 @@
             <span style="{{ mVerBadge }}">{{ m.ver }}</span>
           </div>
           <div style="{{ mDateStyle }}">{{ m.updated }}</div>
+          <div style="{{ m._delCell }}">
+            <button style="{{ m._delBtn }}" onClick="{{ m._onDel }}" title="{{ m.delTip }}">삭제</button>
+          </div>
         </div>
       </sc-for>
     </div>
@@ -101,6 +105,7 @@
         </div>
         <div style="{{ detActions }}">
           <sc-if value="{{ notEditing }}" hint-placeholder-val="{{ true }}">
+            <button style="{{ outlineBtn }}" onClick="{{ onExportJson }}" title="{{ exportTip }}">내보내기(JSON)</button>
             <button style="{{ outlineBtn }}" onClick="{{ startEdit }}">편집</button>
           </sc-if>
         </div>
@@ -278,8 +283,8 @@
           <div style="{{ fieldCol }}">
             <label style="{{ fieldLabel }}">팩 파일 <span style="{{ reqStar }}">필수</span></label>
             <div style="{{ fileRow }}">
-              <button style="{{ filePickBtn }}" onClick="{{ onPickFile }}">{{ uploadIcon }}파일 선택</button>
               <span style="{{ fileNameStyle }}">{{ addFileName }}</span>
+              <button style="{{ filePickBtn }}" onClick="{{ onPickFile }}">{{ uploadIcon }}파일 선택</button>
             </div>
           </div>
         </sc-if>
@@ -451,7 +456,8 @@ class Component extends DCLogic {
     const orgFiltered0 = s.orgFilter === "all" ? this.PACKS : this.PACKS.filter(p => p.org === s.orgFilter);
     const wq = (s.query || "").trim().toLowerCase();
     const orgFiltered = wq ? orgFiltered0.filter(p => (p.name + " " + (p.ver || "")).toLowerCase().indexOf(wq) !== -1) : orgFiltered0;
-    const sorted = [...orgFiltered].sort((a, b) => {
+    const del = s.deleted || {};
+    const sorted = [...orgFiltered].filter(p => !del[p.id]).sort((a, b) => {
       let av, bv;
       if (s.sortKey === "date") { av = a.updatedRaw; bv = b.updatedRaw; }
       else { av = a.name; bv = b.name; }
@@ -462,13 +468,18 @@ class Component extends DCLogic {
     const pStart = s.page * PAGE;
     const pagePacks = sorted.slice(pStart, pStart + PAGE);
 
-    const rowBase = "display:grid; grid-template-columns:1.8fr 0.9fr; align-items:center; gap:8px; padding:10px 16px; cursor:pointer; border-bottom:1px solid " + t.borderSoft + "; border-left:3px solid transparent;";
-    const rowSel = "display:grid; grid-template-columns:1.8fr 0.9fr; align-items:center; gap:8px; padding:10px 16px; cursor:pointer; border-bottom:1px solid " + t.borderSoft + "; border-left:3px solid " + t.rowSelBar + "; background:" + t.rowSel + ";";
+    const rowBase = "display:grid; grid-template-columns:1.7fr 0.8fr 46px; align-items:center; gap:8px; padding:10px 16px; cursor:pointer; border-bottom:1px solid " + t.borderSoft + "; border-left:3px solid transparent;";
+    const rowSel = "display:grid; grid-template-columns:1.7fr 0.8fr 46px; align-items:center; gap:8px; padding:10px 16px; cursor:pointer; border-bottom:1px solid " + t.borderSoft + "; border-left:3px solid " + t.rowSelBar + "; background:" + t.rowSel + ";";
 
     const packs = pagePacks.map(m => ({
       id: m.id, name: m.name, ver: m.ver, updated: m.updated,
       _rowStyle: m.id === s.selected ? rowSel : rowBase,
       _onClick: () => this.setState({ selected: m.id, notice: "", editing: false, tab: "compose", edits: {} }),
+      // 행 삭제(#195 A 7.1) — 코드에 있는 액션을 시안에 세웠다
+      delTip: "이 작업지시서를 지웁니다 — 핀한 솔루션이 있으면 막힙니다",
+      _delCell: "display:flex; align-items:center; justify-content:flex-end;",
+      _delBtn: "background:transparent; border:1px solid " + t.border + "; border-radius:4px; padding:3px 7px; font:inherit; font-size:11px; font-weight:700; white-space:nowrap; color:" + t.textMute + "; cursor:pointer;",
+      _onDel: (e) => { e.stopPropagation(); this.setState(p => ({ deleted: Object.assign({}, p.deleted, { [m.id]: true }), selected: p.selected === m.id ? null : p.selected })); },
     }));
 
     const headCell = "font-size:11.5px; font-weight:600; color:" + t.textFaint + "; text-transform:uppercase; letter-spacing:.03em;";
@@ -552,7 +563,7 @@ class Component extends DCLogic {
       selOrg: sel ? (sel.org || "미지정") : "",
       selOrgStyle: "font-size:14px; font-weight:500; color:" + (sel && sel.org ? t.text : t.textFaint) + ";",
 
-      gridHead: "display:grid; grid-template-columns:1.8fr 0.9fr; gap:8px; padding:10px 16px; background:" + t.headBg + "; border-bottom:1px solid " + t.border + ";",
+      gridHead: "display:grid; grid-template-columns:1.7fr 0.8fr 46px; gap:8px; padding:10px 16px; background:" + t.headBg + "; border-bottom:1px solid " + t.border + ";",
       headCell: headCell,
       headCellSort: headCell + " cursor:pointer; user-select:none; display:flex; align-items:center; gap:4px;",
       arrowName: arrow(s.sortKey === "name"), arrowNameChar: s.sortDir === "asc" ? "▲" : "▼",
@@ -603,11 +614,14 @@ class Component extends DCLogic {
       })),
       srcIsFile: (s.addSrc || "file") === "file",
       newOrgValue: s.newOrg || "", onNewOrgSelect: (v) => this.setState({ newOrg: v || "" }),
-      fileRow: "display:flex; align-items:center; gap:10px; min-width:0;",
+      fileRow: "display:flex; align-items:center; justify-content:space-between; gap:10px; min-width:0;",
+      // 임포트 왕복의 대칭(#195 A 8.1) — 상세에서 JSON 으로 내보낸다
+      onExportJson: () => {},
+      exportTip: "이 작업지시서를 JSON 파일로 내려받습니다",
       filePickBtn: "flex:none; display:inline-flex; align-items:center; gap:5px; background:transparent; color:" + t.primary + "; border:1px solid " + (dark ? "rgba(66,165,245,.5)" : "rgba(21,101,192,.5)") + "; border-radius:4px; padding:7px 13px; font:inherit; font-size:12.5px; font-weight:600; cursor:pointer;",
       onPickFile: () => this.setState({ addFile: "picking-pack-2026-09.zip" }),
       addFileName: s.addFile || "선택된 파일이 없습니다",
-      fileNameStyle: "font-size:12.5px; font-weight:600; color:" + (s.addFile ? t.text : t.textFaint) + "; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;" + (s.addFile ? "" : " font-style:italic;"),
+      fileNameStyle: "flex:1; min-width:0; font-size:12.5px; font-weight:600; color:" + (s.addFile ? t.text : t.textFaint) + "; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;" + (s.addFile ? "" : " font-style:italic;"),
       addFootNote: (s.addSrc || "file") === "file" ? "임포트한 팩이 v1 로 섭니다" : "빈 초안이 v1 로 섭니다",
       dlgScrim: "position:absolute; inset:0; z-index:26; display:flex; align-items:center; justify-content:center; padding:24px; background:" + (dark ? "rgba(0,0,0,.6)" : "rgba(33,33,33,.45)") + ";",
       dlgCard: "width:440px; max-width:100%; display:flex; flex-direction:column; background:" + t.paper + "; border-radius:10px; box-shadow:0 12px 36px rgba(0,0,0,.3); overflow:hidden;",
@@ -646,6 +660,7 @@ class Component extends DCLogic {
       guideSecBody: "font-size:13px; color:" + t.textMute + "; line-height:1.7;",
       guideSections: [
         { title: "편집과 버전", body: "카드는 읽기로 열린다. 「편집」을 눌러 고치고 저장한다 — 핀한 솔루션이 있으면 저장이 새 버전을 낳는다." },
+        { title: "내보내기", body: "상세에서 JSON 으로 내보낸다. 임포트와 같은 형식이라 다른 서버로 그대로 옮긴다." },
         { title: "되돌리기", body: "「버전」 탭에서 옛 버전을 새 버전으로 복원한다. 되돌린 것도 한 버전으로 남는다." },
         { title: "승인", body: "지시서에는 승인 절차가 없다. 라이브 솔루션이 핀한 버전이 곧 쓰이는 버전이다." },
         { title: "추가", body: "팩 파일을 임포트하거나 빈 초안으로 시작한다. 어느 쪽이든 v1 로 선다." },
