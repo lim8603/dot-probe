@@ -25,7 +25,7 @@ import {
   Tooltip,
   Typography,
 } from '@mui/material';
-import { DeleteOutline as DeleteOutlineIcon, Layers as LayersIcon, Lock as LockIcon, PushPin as PushPinIcon, Redo as RedoIcon, Undo as UndoIcon, Visibility as VisibilityIcon, VisibilityOff as VisibilityOffIcon } from '../../components/icons';
+import { DeleteOutline as DeleteOutlineIcon, Info as InfoIcon, Layers as LayersIcon, Lock as LockIcon, PushPin as PushPinIcon, Redo as RedoIcon, Undo as UndoIcon, Visibility as VisibilityIcon, VisibilityOff as VisibilityOffIcon } from '../../components/icons';
 import { useTranslation } from 'react-i18next';
 
 import { usePermission } from '../auth/usePermission';
@@ -986,21 +986,22 @@ export default function LayoutEditorView() {
                   <Chip size="small" variant="outlined" label={t('layoutEditor.properties.disabledTag')} sx={{ height: 20, fontSize: 11 }} />
                 )}
               </Stack>
-              <Typography variant="caption" color="text.secondary">
-                {t('layoutEditor.properties.unitPort', {
-                  name: doc.equipments.find((e) => e.id === selectedPort.equip_id)?.label ?? '',
-                })}
-              </Typography>
             </Stack>
           )}
-          {selectedPort && (
+          {selectedPort && isUnitPort(selectedPort) && (
+            <>
+              {/* 개체 포트의 값은 읽기 행 — 고치는 곳은 기준정보(카드 머리 링크). */}
+              <PropertyRow label={t('layoutEditor.properties.level')} value={selectedPort.level === undefined ? '—' : String(selectedPort.level)} />
+              <PropertyRow label={t('layoutEditor.properties.portCommId')} value={selectedPort.comm_id ?? '—'} />
+            </>
+          )}
+          {selectedPort && !isUnitPort(selectedPort) && (
             <>
               <TextField
                 size="small"
                 label={t('layoutEditor.properties.name')}
                 value={selectedPort.label ?? ''}
-                disabled={readOnly || isUnitPort(selectedPort)}
-                helperText={isUnitPort(selectedPort) ? t('layoutEditor.properties.unitPortField') : undefined}
+                disabled={readOnly}
                 onChange={(event) =>
                   history.run({
                     kind: 'edit',
@@ -1016,13 +1017,9 @@ export default function LayoutEditorView() {
                 type="number"
                 label={t('layoutEditor.properties.level')}
                 value={selectedPort.level ?? ''}
-                disabled={readOnly || isUnitPort(selectedPort)}
+                disabled={readOnly}
                 inputProps={{ step: 1 }}
-                helperText={
-                  isUnitPort(selectedPort)
-                    ? t('layoutEditor.properties.unitPortField')
-                    : t('layoutEditor.properties.levelHint')
-                }
+                helperText={t('layoutEditor.properties.levelHint')}
                 onChange={(event) => {
                   const raw = event.target.value;
                   const parsed = raw === '' ? undefined : Math.trunc(Number(raw));
@@ -1036,34 +1033,6 @@ export default function LayoutEditorView() {
                   });
                 }}
               />
-              <TextField
-                select
-                size="small"
-                label={t('layoutEditor.properties.portDirection')}
-                value={selectedPort.direction ?? 'Both'}
-                disabled={readOnly}
-                helperText={t('layoutEditor.properties.portDirectionHint')}
-                onChange={(event) => {
-                  // `Both` 는 캐노니컬 기본이라 오버레이에 남기지 않는다(빈 값 = 양방향).
-                  const next =
-                    event.target.value === 'Both'
-                      ? undefined
-                      : (event.target.value as OverlayPort['direction']);
-                  history.run({
-                    kind: 'edit',
-                    collection: 'ports',
-                    id: selectedPort.id,
-                    before: { direction: selectedPort.direction },
-                    after: { direction: next },
-                  });
-                }}
-              >
-                {PORT_DIRECTIONS.map((dir) => (
-                  <MenuItem key={dir} value={dir}>
-                    {t(`layoutEditor.properties.portDirectionOption.${dir}`)}
-                  </MenuItem>
-                ))}
-              </TextField>
               {/* 소유 설비 — "어느 설비의 몇 번 포트"의 앞부분(ADR-060 Slice 2).
                   후보는 같은 오버레이의 설비 배치이고 각 행이 포트 개수를 함께 든다
                   (시안: 어느 설비가 이미 포트를 갖는지가 판단 재료). 비우면 물리만
@@ -1117,17 +1086,20 @@ export default function LayoutEditorView() {
                   size="small"
                   label={t('layoutEditor.properties.portCommId')}
                   value={selectedPort.comm_id ?? ''}
-                  disabled={readOnly || isUnitPort(selectedPort)}
+                  disabled={readOnly}
                   error={!selectedPort.comm_id}
                   placeholder={t('layoutEditor.properties.portCommIdPlaceholder')}
-                  helperText={
-                    isUnitPort(selectedPort)
-                      ? t('layoutEditor.properties.unitPortField')
-                      : selectedPort.comm_id
-                        ? t('layoutEditor.properties.portCommIdHint')
-                        : t('layoutEditor.properties.portCommIdMissing')
-                  }
+                  helperText={selectedPort.comm_id ? undefined : t('layoutEditor.properties.portCommIdMissing')}
                   inputProps={{ 'data-testid': 'port-comm-id' }}
+                  slotProps={{
+                    input: {
+                      endAdornment: (
+                        <Tooltip title={t('layoutEditor.properties.portCommIdHint')}>
+                          <InfoIcon fontSize="small" color="disabled" aria-label={t('layoutEditor.properties.portCommIdHint')} />
+                        </Tooltip>
+                      ),
+                    },
+                  }}
                   onChange={(event) =>
                     history.run({
                       kind: 'edit',
@@ -1139,37 +1111,67 @@ export default function LayoutEditorView() {
                   }
                 />
               )}
-              {/* 접점 노드 — 개체 포트는 노드 없이 따라오므로 여기서 정한다(ADR-066 Amendment 2 ·
-                  시안 C ⑧: 노드 id 만 보이는 콤보). 비우면 트레이(접점 없음)이고, 켜진 포트의
-                  접점 누락은 승격 게이트가 거른다. */}
+            </>
+          )}
+          {selectedPort && (
+            <>
+              {/* 방향은 배치 몫 — 개체 포트 · 물리 포트 둘 다 여기서 정한다. */}
               <TextField
                 select
                 size="small"
-                label={t('layoutEditor.properties.contactNode')}
-                value={selectedPort.node_id && doc.nodes.some((n) => n.id === selectedPort.node_id) ? selectedPort.node_id : ''}
+                label={t('layoutEditor.properties.portDirection')}
+                value={selectedPort.direction ?? 'Both'}
                 disabled={readOnly}
-                error={!selectedPort.node_id && selectedPort.enabled !== false}
-                helperText={t('layoutEditor.properties.contactNodeHint')}
-                inputProps={{ 'data-testid': 'port-contact-node' }}
-                onChange={(event) =>
+                helperText={t('layoutEditor.properties.portDirectionHint')}
+                onChange={(event) => {
+                  // `Both` 는 캐노니컬 기본이라 오버레이에 남기지 않는다(빈 값 = 양방향).
+                  const next =
+                    event.target.value === 'Both'
+                      ? undefined
+                      : (event.target.value as OverlayPort['direction']);
+                  history.run({
+                    kind: 'edit',
+                    collection: 'ports',
+                    id: selectedPort.id,
+                    before: { direction: selectedPort.direction },
+                    after: { direction: next },
+                  });
+                }}
+              >
+                {PORT_DIRECTIONS.map((dir) => (
+                  <MenuItem key={dir} value={dir}>
+                    {t(`layoutEditor.properties.portDirectionOption.${dir}`)}
+                  </MenuItem>
+                ))}
+              </TextField>
+              {/* 접점 노드 — 개체 포트는 노드 없이 따라오므로 여기서 정한다(ADR-066 Amendment 2 ·
+                  시안 C ⑫: 타이핑 검색 · 항목 = 노드 id 만). 비우면 트레이(접점 없음)이고, 켜진
+                  포트의 접점 누락은 승격 게이트가 거른다. */}
+              <Autocomplete
+                size="small"
+                options={doc.nodes.map((node) => node.id)}
+                getOptionLabel={(id) => nodeName(id)}
+                value={selectedPort.node_id && doc.nodes.some((n) => n.id === selectedPort.node_id) ? selectedPort.node_id : null}
+                disabled={readOnly}
+                onChange={(_, next) =>
                   history.run({
                     kind: 'edit',
                     collection: 'ports',
                     id: selectedPort.id,
                     before: { node_id: selectedPort.node_id },
-                    after: { node_id: event.target.value || undefined },
+                    after: { node_id: next ?? undefined },
                   })
                 }
-              >
-                <MenuItem value="">
-                  <em>{t('layoutEditor.properties.contactNodeNone')}</em>
-                </MenuItem>
-                {doc.nodes.map((node) => (
-                  <MenuItem key={node.id} value={node.id}>
-                    {nodeName(node.id)}
-                  </MenuItem>
-                ))}
-              </TextField>
+                renderInput={(params) => (
+                  <TextField
+                    {...params}
+                    label={t('layoutEditor.properties.contactNode')}
+                    error={!selectedPort.node_id && selectedPort.enabled !== false}
+                    placeholder={t('layoutEditor.properties.contactNodeNone')}
+                    inputProps={{ ...params.inputProps, 'data-testid': 'port-contact-node' }}
+                  />
+                )}
+              />
             </>
           )}
 

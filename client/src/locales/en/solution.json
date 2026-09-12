@@ -1366,7 +1366,6 @@
       "portCommIdMissing": "A port of RF equipment needs a comm ID",
       "contactNode": "Contact node",
       "portsOnNode": "{{count}} port(s) on this node",
-      "unitPort": "Port of unit “{{name}}” — only contact node · direction · position are set here",
       "unitPortField": "The unit's value — edit it in master data",
       "contactNodeNone": "None",
       "contactNodeHint": "The node a robot stands on for this port — an enabled port needs one before promotion",
@@ -1392,7 +1391,14 @@
       "protocolHint": "The protocol body is edited in master data — only the reference and timeout overrides live here",
       "protocolStages": "{{count}} stages",
       "protocolVersion": "v{{version}}",
-      "protocolOverrides": "Timeout overrides (s · blank = protocol default)"
+      "protocolOverrides": "Timeout overrides",
+      "protocolOverrideCount": "{{count}} override(s)",
+      "protocolEdit": "Edit",
+      "protocolStage": "Stage",
+      "protocolBase": "Base",
+      "protocolCurrent": "Current",
+      "protocolDefault": "Default",
+      "protocolClose": "Close"
     },
     "direction": {
       "Forward": "Forward",

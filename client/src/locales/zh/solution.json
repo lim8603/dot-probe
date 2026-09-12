@@ -1366,7 +1366,6 @@
       "portCommIdMissing": "RF 设备的端口需要通信 ID",
       "contactNode": "接点节点",
       "portsOnNode": "该节点上有 {{count}} 个货口",
-      "unitPort": "设备「{{name}}」的货口 — 这里只设定接点 · 方向 · 位置",
       "unitPortField": "设备货口的值 — 在基础数据中修改",
       "contactNodeNone": "无",
       "contactNodeHint": "机器人处理此货口时停靠的节点 — 启用的货口须在晋级前设定",
@@ -1392,7 +1391,14 @@
       "protocolHint": "协议正文在基础数据中修改 — 此处仅有引用和超时覆盖",
       "protocolStages": "{{count}} 个阶段",
       "protocolVersion": "v{{version}}",
-      "protocolOverrides": "超时覆盖（秒 · 留空则使用协议默认）"
+      "protocolOverrides": "超时覆盖",
+      "protocolOverrideCount": "覆盖 {{count}}",
+      "protocolEdit": "编辑",
+      "protocolStage": "阶段",
+      "protocolBase": "基准",
+      "protocolCurrent": "当前",
+      "protocolDefault": "默认值",
+      "protocolClose": "关闭"
     },
     "direction": {
       "Forward": "正向",

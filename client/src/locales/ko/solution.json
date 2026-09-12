@@ -1366,7 +1366,6 @@
       "portCommIdMissing": "RF 설비의 포트는 통신 ID 가 있어야 합니다",
       "contactNode": "접점 노드",
       "portsOnNode": "이 노드의 포트 {{count}}개",
-      "unitPort": "개체 「{{name}}」 의 포트 — 여기서는 접점 · 방향 · 위치만 정합니다",
       "unitPortField": "개체 포트의 값 — 기준정보에서 고칩니다",
       "contactNodeNone": "없음",
       "contactNodeHint": "로봇이 이 포트를 다루려고 서는 노드 — 켜진 포트는 승격 전에 정해야 합니다",
@@ -1392,7 +1391,14 @@
       "protocolHint": "규약 본문은 기준정보에서 고칩니다 — 여기서는 참조와 타임아웃 오버라이드만",
       "protocolStages": "{{count}}단계",
       "protocolVersion": "v{{version}}",
-      "protocolOverrides": "타임아웃 오버라이드 (초 · 비우면 규약 기본)"
+      "protocolOverrides": "타임아웃 오버라이드",
+      "protocolOverrideCount": "오버라이드 {{count}}",
+      "protocolEdit": "편집",
+      "protocolStage": "단계",
+      "protocolBase": "기준",
+      "protocolCurrent": "현재",
+      "protocolDefault": "기본값",
+      "protocolClose": "닫기"
     },
     "direction": {
       "Forward": "정방향",

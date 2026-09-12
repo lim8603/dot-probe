@@ -179,9 +179,16 @@ test('편집기 설비 카드 규약 참조 → 저장 → 서버 반영 → 솔
   await expect(section).toBeVisible();
   await section.getByRole('combobox').click();
   await page.getByRole('option', { name: /프로브 표준 이재 RF/ }).click();
-  await expect(section.getByText('11단계')).toBeVisible();
-  // 최빈 실패 단계(2 · 설비 준비)만 현장값으로 — 나머지는 규약 기본.
-  await section.getByLabel('타임아웃(초) 2').fill('240');
+  // 읽기 표(#195 C ⑨): 단계 11행 · 「편집」 → 전 단계 편집창. 최빈 실패 단계(2 · 설비 준비)만
+  // 현장값으로 — 나머지는 규약 기본. 닫으면 읽기 표가 그 행만 강조하고 「오버라이드 1」을 센다.
+  await expect(section.getByTestId('protocol-override-row')).toHaveCount(11);
+  await section.getByRole('button', { name: '편집' }).click();
+  const overrideDialog = page.getByRole('dialog');
+  await overrideDialog.getByLabel('타임아웃(초) 2').fill('240');
+  await expect(overrideDialog.getByRole('button', { name: '기본값' })).toHaveCount(1);
+  await overrideDialog.getByRole('button', { name: '닫기' }).click();
+  await expect(section.getByText('오버라이드 1')).toBeVisible();
+  await expect(section.getByTestId('protocol-override-row').nth(2)).toContainText('240s');
 
   // 포트 통신 ID(RF) — 통신 ID 는 포트에 산다(ADR-061). 노드에 포트를 만들고 소유를
   // 이 설비로 정하면, 규약 매체가 RF 라 「통신 ID」 칸이 선다(정하기 전엔 칸 없음).
