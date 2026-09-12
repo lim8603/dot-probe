@@ -645,6 +645,8 @@
           "type_is_system",
           "properties",
           "capabilities",
+          "ports",
+          "ports_mismatch",
           "placements",
           "placed",
           "created_at",
@@ -692,6 +694,17 @@
           "placements": {
             "description": "Where this unit is placed — every overlay whose `equipments[]` points at\nit: `[{ solution_id, solution_name, map_id, lifecycle }]`, empty =\n「미배치」 (0040). Read-only; the layout editor writes placements."
           },
+          "ports": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/EquipmentPort"
+            },
+            "description": "The unit's ports — `EquipmentPort[]` (ADR-066 Amendment 2, 0055). Seeded\nfrom the type's cell array at registration, the unit's own list since."
+          },
+          "ports_mismatch": {
+            "type": "boolean",
+            "description": "`true` when the list's size no longer matches the type's cell array —\nthe master screen shows a band saying the unit list is authoritative."
+          },
           "properties": {
             "description": "Per-unit properties (free JSON — the shared spec lives on the type)."
           },
@@ -726,6 +739,45 @@
           },
           "schema": {
             "description": "JSON Schema (object) for `EquipmentType::spec`, or `null` when the\ntype has no structured spec yet."
+          }
+        }
+      },
+      "EquipmentPort": {
+        "type": "object",
+        "description": "One port a unit owns (ADR-066 Amendment 2). Seeded from the type's cell\narray at registration; afterwards the unit's own list, which a layout\nplacement references by `id` (`overlays` `ports[].equipment_port_id`).",
+        "required": [
+          "id"
+        ],
+        "properties": {
+          "comm_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "RF address a robot names this port by (ADR-061). A fact of the physical\nport, so it lives here and follows the unit into every layout."
+          },
+          "enabled": {
+            "type": "boolean",
+            "description": "`false` = broken or blocked. The port stays on the list (disabling is\nnever a deletion — Amendment 1) and every placement reads it as off."
+          },
+          "id": {
+            "type": "string",
+            "description": "Key — the cell id it was seeded from (`A1`, `A1-L2`) or whatever the\nsite names a port added later. Unique within the unit."
+          },
+          "label": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "What the site calls it, when the key is not enough."
+          },
+          "level": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "Stack order of a multi-level rack (0-based, low to high); absent on a\nsingle-level unit. Same meaning as `probe_world::Port::level`."
           }
         }
       },
@@ -1528,7 +1580,7 @@
         ],
         "properties": {
           "data": {
-            "description": "`{ \"zones\": [ { id, name, taxonomy, polygon: [[x, y], ...] } ],\n   \"nodes\": [ { id, label?, position: { x, y, theta }, constraints? } ],\n   \"links\": [ { id, from, to, direction, speed_limit?, cost? } ],\n   \"ports\": [ { id, label?, node_id, level?, pose?, workspace? } ],\n   \"equipments\": [ { id, equipment_id?, label?, equipment_type?, pose, properties?,\n                      direct_comm?: { protocol_id, timeout_overrides? } } ] }`\n— 노드·링크·포트·설비 형태는 `probe_world::entity` 캐노니컬을 따른다. 설비는\n`equipment_id`(기준정보 개체 참조, ADR-062)가 있으면 `label`·`equipment_type`·\n`properties`·`type_name`·`manufacturer_id`·`type_is_system` 을 **읽을 때 채워 주고**\n저장할 때 벗긴다; 없으면 옛 오버레이(종류 문자열)다. `direct_comm` 은 규약\n**참조**(ADR-063 결정 5)로, 읽을 때 `protocol_name`·`protocol_medium`·\n`protocol_version`·`protocol_stage_count`·`protocol_is_system` 을 채워 주고 저장할 때 벗긴다."
+            "description": "`{ \"zones\": [ { id, name, taxonomy, polygon: [[x, y], ...] } ],\n   \"nodes\": [ { id, label?, position: { x, y, theta }, constraints? } ],\n   \"links\": [ { id, from, to, direction, speed_limit?, cost? } ],\n   \"ports\": [ { id, equip_id?, equipment_port_id?, node_id?, direction?, pose?, workspace?,\n                label?, level?, comm_id?, enabled? } ],\n   \"equipments\": [ { id, equipment_id?, label?, equipment_type?, pose, properties?,\n                      direct_comm?: { protocol_id, timeout_overrides? }, enabled? } ] }`\n— 노드·링크·포트·설비 형태는 `probe_world::entity` 캐노니컬을 따른다. 포트가\n`equipment_port_id` 로 개체 포트를 가리키면 `label`·`level`·`comm_id`·`enabled` 는\n**읽을 때 개체에서 채우고** 저장할 때 벗긴다(ADR-066 Amendment 2); 없으면 물리만\n있는 포트로 제 값을 든다. 다섯 컬렉션의 `enabled` 는 설계값(없으면 true). 설비는\n`equipment_id`(기준정보 개체 참조, ADR-062)가 있으면 `label`·`equipment_type`·\n`properties`·`type_name`·`manufacturer_id`·`type_is_system` 을 **읽을 때 채워 주고**\n저장할 때 벗긴다; 없으면 옛 오버레이(종류 문자열)다. `direct_comm` 은 규약\n**참조**(ADR-063 결정 5)로, 읽을 때 `protocol_name`·`protocol_medium`·\n`protocol_version`·`protocol_stage_count`·`protocol_is_system` 을 채워 주고 저장할 때 벗긴다."
           },
           "solution_id": {
             "type": "string",
@@ -3863,6 +3915,16 @@
             ],
             "format": "uuid",
             "description": "Owner organization; `null` clears it."
+          },
+          "ports": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "$ref": "#/components/schemas/EquipmentPort"
+            },
+            "description": "The unit's ports. **Create**: omitted = seeded from the type's cell\narray. **Update**: omitted = kept as they are (a type swap never\nrewrites them); given = replaced as a whole."
           },
           "properties": {},
           "type_id": {

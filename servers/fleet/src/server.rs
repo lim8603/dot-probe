@@ -440,6 +440,7 @@ mod tests {
         use probe_world::{Direction, Pose, RouteLink, RouteNode};
         let nodes = vec![
             RouteNode {
+                enabled: true,
                 id: "A".into(),
                 label: None,
                 position: Pose::new(0.0, 0.0, 0.0),
@@ -447,6 +448,7 @@ mod tests {
                 service_point: false,
             },
             RouteNode {
+                enabled: true,
                 id: "B".into(),
                 label: None,
                 position: Pose::new(1.0, 0.0, 0.0),
@@ -455,6 +457,7 @@ mod tests {
             },
         ];
         let links = vec![RouteLink {
+            enabled: true,
             id: "L1".into(),
             from: "A".into(),
             to: "B".into(),

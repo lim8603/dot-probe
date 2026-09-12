@@ -11,6 +11,13 @@
 //! The manufacturer lives on the type since 0039 (it used to sit here while
 //! there was no model tier — #146, superseded by ADR-062). Capabilities stay
 //! per instance (ADR-038 — judgement is per (robot × equipment) pair).
+//!
+//! **Ports are the unit's** (ADR-066 Amendment 2, 0055). The type's cell array
+//! seeds the list when a unit is registered; from then on the unit's list is
+//! the truth — alias, RF comm id, `enabled`, add / remove all happen here. A
+//! layout placement references these ports by id and adds only its own share
+//! (contact node · direction · pose — `overlays`). Changing the type's array
+//! later never touches an existing unit.
 
 use std::collections::HashMap;
 
@@ -59,6 +66,106 @@ const SPEC: ListSpec = ListSpec {
     filter_like: &["name", "type_name"],
 };
 
+/// One port a unit owns (ADR-066 Amendment 2). Seeded from the type's cell
+/// array at registration; afterwards the unit's own list, which a layout
+/// placement references by `id` (`overlays` `ports[].equipment_port_id`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+pub struct EquipmentPort {
+    /// Key — the cell id it was seeded from (`A1`, `A1-L2`) or whatever the
+    /// site names a port added later. Unique within the unit.
+    pub id: String,
+    /// What the site calls it, when the key is not enough.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
+    /// Stack order of a multi-level rack (0-based, low to high); absent on a
+    /// single-level unit. Same meaning as `probe_world::Port::level`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub level: Option<i32>,
+    /// RF address a robot names this port by (ADR-061). A fact of the physical
+    /// port, so it lives here and follows the unit into every layout.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub comm_id: Option<String>,
+    /// `false` = broken or blocked. The port stays on the list (disabling is
+    /// never a deletion — Amendment 1) and every placement reads it as off.
+    #[serde(default = "enabled_by_default")]
+    pub enabled: bool,
+}
+
+const fn enabled_by_default() -> bool {
+    true
+}
+
+/// The type's cell array, one port per cell — the list a new unit starts with.
+/// `level` is written only for a stacked array (a single level says nothing).
+#[must_use]
+pub(crate) fn seed_ports(type_ports: &Value) -> Vec<EquipmentPort> {
+    let Ok(array) = serde_json::from_value::<probe_world::CellArray>(type_ports.clone()) else {
+        return Vec::new();
+    };
+    let stacked = array.levels > 1;
+    array
+        .cells
+        .iter()
+        .map(|cell| EquipmentPort {
+            id: cell.id.clone(),
+            label: cell.label.clone(),
+            level: stacked.then(|| i32::try_from(cell.level).unwrap_or(i32::MAX)),
+            comm_id: None,
+            enabled: cell.enabled,
+        })
+        .collect()
+}
+
+/// The list as the column stores it. Serializing plain strings, ints and
+/// bools cannot fail; the fallback only keeps the type total.
+fn ports_json(ports: &[EquipmentPort]) -> Value {
+    serde_json::to_value(ports).unwrap_or_else(|_| Value::Array(Vec::new()))
+}
+
+/// The unit's list as stored (`equipment_rows.ports`). Rows written before
+/// 0055 are `[]`; a malformed value reads as no ports rather than failing the
+/// read — the write side validated it.
+#[must_use]
+pub(crate) fn parse_ports(value: &Value) -> Vec<EquipmentPort> {
+    serde_json::from_value(value.clone()).unwrap_or_default()
+}
+
+/// A port list the unit can own: every key non-empty and unique; a comm id,
+/// when given, non-empty (absent means "no address", not "").
+fn validate_ports(ports: &[EquipmentPort]) -> Result<(), ApiError> {
+    let mut seen: Vec<&str> = Vec::with_capacity(ports.len());
+    for (i, port) in ports.iter().enumerate() {
+        let id = port.id.trim();
+        if id.is_empty() {
+            return Err(ApiError::Validation(format!(
+                "ports[{i}].id must be a non-empty string"
+            )));
+        }
+        if seen.contains(&id) {
+            return Err(ApiError::Validation(format!(
+                "ports[{i}].id `{id}` is used more than once"
+            )));
+        }
+        seen.push(id);
+        if port.comm_id.as_deref().is_some_and(|c| c.trim().is_empty()) {
+            return Err(ApiError::Validation(format!(
+                "ports[{i}].comm_id must be a non-empty string or absent"
+            )));
+        }
+    }
+    Ok(())
+}
+
+/// The type's cell array, or 422 when the type does not exist — read inside
+/// the caller's transaction so the seed and the insert see the same row.
+async fn type_ports(conn: &mut sqlx::PgConnection, type_id: Uuid) -> ApiResult<Value> {
+    sqlx::query_scalar::<_, Value>("SELECT ports FROM equipment_types WHERE id = $1")
+        .bind(type_id)
+        .fetch_optional(conn)
+        .await?
+        .ok_or_else(|| ApiError::Validation("unknown type_id".to_owned()))
+}
+
 #[derive(Debug, Serialize, FromRow, ToSchema)]
 pub struct Equipment {
     pub id: Uuid,
@@ -81,6 +188,13 @@ pub struct Equipment {
     /// Owner organization (ADR-030 Amendment 1) — a filter aid, not an access
     /// boundary.
     pub organization_id: Option<Uuid>,
+    /// The unit's ports — `EquipmentPort[]` (ADR-066 Amendment 2, 0055). Seeded
+    /// from the type's cell array at registration, the unit's own list since.
+    #[schema(value_type = Vec<EquipmentPort>)]
+    pub ports: Value,
+    /// `true` when the list's size no longer matches the type's cell array —
+    /// the master screen shows a band saying the unit list is authoritative.
+    pub ports_mismatch: bool,
     /// Where this unit is placed — every overlay whose `equipments[]` points at
     /// it: `[{ solution_id, solution_name, map_id, lifecycle }]`, empty =
     /// 「미배치」 (0040). Read-only; the layout editor writes placements.
@@ -102,6 +216,11 @@ pub struct UpsertEquipment {
     pub capabilities: Value,
     /// Owner organization; `null` clears it.
     pub organization_id: Option<Uuid>,
+    /// The unit's ports. **Create**: omitted = seeded from the type's cell
+    /// array. **Update**: omitted = kept as they are (a type swap never
+    /// rewrites them); given = replaced as a whole.
+    #[serde(default)]
+    pub ports: Option<Vec<EquipmentPort>>,
 }
 
 /// `/equipments` CRUD routes.
@@ -158,14 +277,7 @@ async fn create_batch(
         super::settings::batch_prefix(&state.pool, super::settings::BATCH_PREFIX_EQUIPMENT).await?;
     let names = body.names.serials(&default_prefix)?;
     let mut tx = state.pool.begin().await?;
-    let type_exists: bool =
-        sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM equipment_types WHERE id = $1)")
-            .bind(body.type_id)
-            .fetch_one(&mut *tx)
-            .await?;
-    if !type_exists {
-        return Err(ApiError::Validation("unknown type_id".to_owned()));
-    }
+    let ports = ports_json(&seed_ports(&type_ports(&mut tx, body.type_id).await?));
     let taken: Vec<String> =
         sqlx::query_scalar("SELECT name FROM equipments WHERE name = ANY($1) ORDER BY 1")
             .bind(&names)
@@ -178,8 +290,8 @@ async fn create_batch(
     for name in &names {
         ids.push(
             sqlx::query_scalar::<_, Uuid>(
-                "INSERT INTO equipments (name, type_id, properties, capabilities, organization_id)
-                 VALUES ($1, $2, $3, $4, $5)
+                "INSERT INTO equipments (name, type_id, properties, capabilities, organization_id, ports)
+                 VALUES ($1, $2, $3, $4, $5, $6)
                  RETURNING id",
             )
             .bind(name)
@@ -187,6 +299,7 @@ async fn create_batch(
             .bind(&body.properties)
             .bind(&body.capabilities)
             .bind(body.organization_id)
+            .bind(&ports)
             .fetch_one(&mut *tx)
             .await?,
         );
@@ -204,9 +317,19 @@ async fn create(
     Json(body): Json<UpsertEquipment>,
 ) -> ApiResult<(StatusCode, Json<Equipment>)> {
     super::capabilities::validate(&body.capabilities, Subject::Equipment)?;
+    if let Some(ports) = &body.ports {
+        validate_ports(ports)?;
+    }
+    let mut tx = state.pool.begin().await?;
+    // Omitted = the type's array is the first fill (ADR-066 Amendment 2); given
+    // = the site already knows this unit's ports (an import, a tested fixture).
+    let ports = match body.ports {
+        Some(ports) => ports,
+        None => seed_ports(&type_ports(&mut tx, body.type_id).await?),
+    };
     let id: Uuid = sqlx::query_scalar(
-        "INSERT INTO equipments (name, type_id, properties, capabilities, organization_id)
-         VALUES ($1, $2, $3, $4, $5)
+        "INSERT INTO equipments (name, type_id, properties, capabilities, organization_id, ports)
+         VALUES ($1, $2, $3, $4, $5, $6)
          RETURNING id",
     )
     .bind(&body.name)
@@ -214,8 +337,10 @@ async fn create(
     .bind(&body.properties)
     .bind(&body.capabilities)
     .bind(body.organization_id)
-    .fetch_one(&state.pool)
+    .bind(ports_json(&ports))
+    .fetch_one(&mut *tx)
     .await?;
+    tx.commit().await?;
     let row = fetch(&state, id).await?.ok_or(ApiError::NotFound)?;
     Ok((StatusCode::CREATED, Json(row)))
 }
@@ -228,10 +353,16 @@ async fn update(
 ) -> ApiResult<Response> {
     let expected = expected_updated_at(&headers)?;
     super::capabilities::validate(&body.capabilities, Subject::Equipment)?;
+    if let Some(ports) = &body.ports {
+        validate_ports(ports)?;
+    }
+    let ports = body.ports.as_deref().map(ports_json);
+    // `ports` omitted keeps the list — a type swap in particular must not
+    // reseed it (the unit is the truth once registered, Amendment 2).
     let updated: Option<Uuid> = sqlx::query_scalar(
         "UPDATE equipments SET
             name = $2, type_id = $3, properties = $4, capabilities = $5,
-            organization_id = $6, updated_at = now()
+            organization_id = $6, ports = COALESCE($8, ports), updated_at = now()
          WHERE id = $1 AND ($7::timestamptz IS NULL OR updated_at = $7)
          RETURNING id",
     )
@@ -242,6 +373,7 @@ async fn update(
     .bind(&body.capabilities)
     .bind(body.organization_id)
     .bind(expected)
+    .bind(ports)
     .fetch_optional(&state.pool)
     .await?;
     match updated {

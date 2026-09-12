@@ -290,6 +290,9 @@ export default function CrudTable<T extends { id: string | number }>({
         <DataGrid
           rows={rows as unknown as ReadonlyArray<Record<string, unknown> & { id: string | number }>}
           columns={gridColumns}
+          // 좁은 디테일 패널에서 열 가상화가 맨 끝 액션 열을 렌더하지 않는 일이 있다
+          // (#195 설비 개체 표 · 「포트」 열 추가 뒤) — 버퍼를 넓혀 행 끝 편집·삭제가 늘 DOM 에 있게 한다.
+          columnBufferPx={480}
           paginationModel={controlledPagination ? paginationModel : internalPagination}
           onPaginationModelChange={
             controlledPagination ? onPaginationModelChange : setInternalPagination

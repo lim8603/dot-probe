@@ -58,6 +58,17 @@ async fn seed(fx: &Fixture) -> Seed {
     .await;
     assert_eq!(status, StatusCode::CREATED, "{unit}");
     let unit_id = unit["id"].as_str().unwrap().to_owned();
+    // The alias is the unit port's (ADR-066 Amendment 2) — the placement only
+    // references `A1`; what the sheet prints for it comes from here.
+    let (status, unit) = send(
+        &fx.app,
+        "PUT",
+        &format!("/api/v1/equipments/{unit_id}"),
+        Some(json!({ "name": unit["name"], "type_id": unit["type_id"],
+                     "ports": [ { "id": "A1", "label": "좌측 입고구" } ] })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{unit}");
 
     let (status, payload) = send(
         &fx.app,
@@ -109,8 +120,9 @@ async fn seed(fx: &Fixture) -> Seed {
             "links": [ { "id": "L1", "from": "N1", "to": "N2", "direction": "Bidirectional" } ],
             "equipments": [ { "id": "pl-1", "equipment_id": unit_id, "pose": pose(1.0) } ],
             "ports": [
-                { "id": "pl-1-A1", "label": "좌측 입고구", "node_id": "N1", "level": 0,
-                  "direction": "In", "equip_id": "pl-1" },
+                // Adopted as the unit's `A1` on save — alias · enabled read from the unit.
+                { "id": "pl-1-A1", "node_id": "N1", "direction": "In", "equip_id": "pl-1" },
+                // A physical-only port of the placement (the unit has no `A2`).
                 { "id": "pl-1-A2", "node_id": "N2", "level": 0, "equip_id": "pl-1", "enabled": false }
             ]
         } })),
@@ -265,7 +277,7 @@ async fn draft_then_live_three_formats() {
     );
     assert!(text.contains("\r\nzone,z1,\"작업, A\",work,"), "{text}");
     assert!(
-        text.contains("\r\nport,pl-1-A1,좌측 입고구,,In,pl-1,N1,0,true,,"),
+        text.contains("\r\nport,pl-1-A1,좌측 입고구,,In,pl-1,N1,,true,,"),
         "{text}"
     );
     assert!(text.contains("job_template_slot,from_port,"), "{text}");

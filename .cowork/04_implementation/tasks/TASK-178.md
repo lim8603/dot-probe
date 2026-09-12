@@ -2,7 +2,7 @@
 
 | 항목 | 값 |
 |---|---|
-| 상태 | **In Progress (#194)** — S0 착수(설계 = §S0 설계). Planned #189 · 디자인 C 회신 반입 2026-09-06 |
+| 상태 | **In Progress (#195)** — **S0 Done(① #195 · ② ③ #194)** → S1 · S2 착수 가능. Planned #189 · 디자인 C 회신 반입 2026-09-06 |
 | 담당 | Forge + Lux |
 | Milestone | MS-007 (Solution Client) · MS-005 (Fleet) |
 | Intent | INT-004 · INT-005 |
@@ -33,7 +33,7 @@
 
 | # | 내용 | 상태 |
 |---|---|---|
-| S0 | 서버 — **② ✅ ADR-067 월드팩 = 승격 산출물(#194 a997c2e9)**: 0054 NULL 허용 · 생성/재핀 계약에서 `world_pack_hash` 제거(키가 오면 422) · 복제 NULL · promote 게이트 (a) = `world_ir::assemble` dry-run → tx 안 `world_packs::store` → 해시 기록 · `POST …/world-packs` test-support 전용 · 시드/스위트/클라 최소 정합 · **③ ✅ 연동 참조표(#194 73d12228)**: `GET /solutions/{id}/reference-sheet?format=json\|csv\|xlsx` · 라이브만 409 · 절 6 · csv 한 파일(BOM · CRLF) · xlsx 시트 7(`rust_xlsxwriter`) · openapi · **① ⏳ 포트 = 개체 소유 + 오버레이 다섯 `enabled`**(ADR-066 Amendment 2 · 시안 #194 회신 뒤 — §#194 재범위) | **In Progress (#194)** — ② ③ Done · ① 시안 대기 |
+| S0 | 서버 — **② ✅ ADR-067 월드팩 = 승격 산출물(#194 a997c2e9)**: 0054 NULL 허용 · 생성/재핀 계약에서 `world_pack_hash` 제거(키가 오면 422) · 복제 NULL · promote 게이트 (a) = `world_ir::assemble` dry-run → tx 안 `world_packs::store` → 해시 기록 · `POST …/world-packs` test-support 전용 · 시드/스위트/클라 최소 정합 · **③ ✅ 연동 참조표(#194 73d12228)**: `GET /solutions/{id}/reference-sheet?format=json\|csv\|xlsx` · 라이브만 409 · 절 6 · csv 한 파일(BOM · CRLF) · xlsx 시트 7(`rust_xlsxwriter`) · openapi · **① ✅ 포트 = 개체 소유 + 오버레이 다섯 `enabled` + 접점 노드 선택(#195 — §S0 ① 결과)** | **Done (#195)** |
 | S1 | 솔루션 1페이지 — 목록 452 + 임베드 상세 · 탭 5(게이트 탭 = `GatePanel`) · 내보내기 다이얼로그 · 흰 바탕 · 라우트 정합 | Planned |
 | S2 | 편집기 — 배치 탭 첫 · 이동 잠금 · 오버레이 머리 축소 · 규약 콤보 · 오버라이드 전 단계 표(TASK-174 ⓕ 흡수) · 포트 표 별칭 열 · **포트 「사용」 토글(＋/－ 제거 · 「지운 포트 되살리기」 철회 — Master #190)** · e2e | Planned |
 
@@ -43,6 +43,15 @@
 - 구현 답 = 이동 잠금은 열 때마다 잠김(기억 없음 · 추가 표시 불필요) · 복원 설명 = 사람 한 줄 · 연동 참조표 엔드포인트 = S0 · `Port.label` 있음 + 자동 생성 시 복사.
 - **#190 정정(Master 판정 9)** — #189 「배치 포트 ＋/－ 유지」 답은 뒤집혔다: 포트 집합은 타입 셀 배열이 소유하고 편집기는 **끄고 켠다**(`Port.enabled`). 「지운 포트 되살리기」 청함 철회 · 새 시안 요청 = design-context §🎨 셀 · 포트 사용 여부 → **#191 시안 수신**(`LayoutEditor` · `icon-map` §13): ＋/－ 걷음 · 행마다 「사용」 스위치 · Del = 사용 안 함 토글 · 여러 포트 「선택 사용 안 함/사용」 · 포트 속성 「사용」 · 매트릭스 비활성 「✕」 · 변경 목록 「포트 {id} · 사용 안 함」 · 포트 절 사유 한 줄 · 빈 상태 문구. 월드팩 칸 제거 시안(`SolutionListView` · `SolutionDetailFrame`)도 #191 수신 — S1 몫 + 재핀 다이얼로그 「고른 버전 = 발행자 · 출처」.
 - 검수 프롭 `SolutionDetailFrame.embedded`.
+
+## S0 ① 결과 (#195)
+
+- **probe-world**: 다섯 엔티티 `enabled: bool`(기본 true · true 는 직렬화 생략 · `Cell.enabled` 관용구). 구조체 리터럴 29곳 `enabled: true`(fleet · router · perception · layer). IR `Port.node_id` 는 그대로 필수 — 접점 검사는 조립 때.
+- **0055** `equipments.ports JSONB`(타입 셀 배열에서 백필 · 단은 stacked 일 때만) · `equipment_rows.ports` · `ports_mismatch`(개수 어긋남). `EquipmentPort{id,label?,level?,comm_id?,enabled}` · 생성/일괄 = 타입 seed(`ports` 있으면 그대로 · 유일 id · comm_id 비어 있으면 422) · 수정 = `COALESCE`(타입 교체 무영향).
+- **오버레이**: `node_id` 선택 · 다섯 컬렉션 `enabled` bool · 포트 `equipment_port_id`(`equip_id` 필수) · **정합 `reconcile_unit_ports`**(개체 참조 배치마다 개체 포트 하나씩 `{배치}-{키}` 로 세움 · 옛 물리 포트 `{배치}-{키}` 는 참조로 승격 · 개체에서 사라진 참조는 걷음 · 개체 없는 배치의 참조 422 · 멱등) · 저장 때 참조 포트의 별칭 · 단 · 통신 ID · `enabled` 벗김 · 읽을 때 개체에서 채움(`apply_unit_ports` · 고아 걷음) · `route_graph_defect` 는 켜진 노드 · 링크만(ADR-068 결정 4) · `enrich` pub(crate) → 승격 게이트(`enriched_overlay`) · 참조표가 보강본을 읽는다.
+- **클라**: 오버레이 타입 다섯 `enabled?` · `node_id?` · `equipment_port_id?` · `isUnitPort` · 참조 포트 저장 시 파생 4키 벗김 · `deleteNodeCommand` = 접점 풀기(삭제 아님) · `deleteEquipmentCommand` = 참조 포트 삭제 + 물리 포트 소유 해제 · 배치 시 개체 포트 동반(batch) · 포트 패널 = 참조 포트 카드 + 개체 값 읽기 칸 + **접점 노드 콤보**(없음 허용) · 배치 카드 「이 개체의 포트 n개 · 접점 없음 m」 행 → 선택 · 설비 개체 편집 다이얼로그 **포트 절**(`EquipmentPortsField` · 키 · 별칭 · 단 · 통신 ID · 「사용」 · ＋ 포트[A1 · A2 … 안 쓰는 순] · 삭제 · 타입 어긋남 띠 · seed 사유 한 줄) · 개체 표 「포트」 열(「n포트 · 비활성 m」 + 「타입과 다름」 칩) · `CrudTable columnBufferPx 480`(좁은 패널에서 액션 열 가상화 탈락 방지).
+- **검증**: cargo fmt/clippy 0 · solution 스위트(default + test-support) 전부 그린(신설 `tests/equipment_ports.rs` 2 · `overlays::unit_ports_follow_the_placement` · `reference_sheet` 갱신 = 별칭은 개체 포트) · probe-world 66 · fleet 그린 · tsc/eslint 0 · vitest 271 · e2e 91 통과 · 2 실패 = sw-packages(기존) · 1 skip · 브라우저 실측 3장(편집 다이얼로그 포트 절 · 개체 표 · 편집기 포트 3 카운트).
+- **S2 로 넘기는 것**: 다섯 객체 「사용」 스위치 UI · 꺼짐 도형(점선 · 빗금 · 취소선) · 변경 목록 행 · 포트 표 시안 규격(`LayoutEditor` #195 판) · 트레이 · 무결성 「접점 없는 포트 n」 카운트(켜진 것만) · 이동 잠금. **S9(TASK-180)**: 개체 편집 다이얼로그 → 카드 인라인(지금은 다이얼로그가 길어 스크롤 — 규칙 11 위반 · 임시).
 
 ## 메모
 

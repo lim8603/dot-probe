@@ -320,6 +320,7 @@ mod tests {
 
     fn make_node(id: &str, x: f64, y: f64) -> RouteNode {
         RouteNode {
+            enabled: true,
             id: id.to_owned(),
             label: None,
             position: Pose::new(x, y, 0.0),
@@ -330,6 +331,7 @@ mod tests {
 
     fn make_link(id: &str, from: &str, to: &str) -> RouteLink {
         RouteLink {
+            enabled: true,
             id: id.to_owned(),
             from: from.to_owned(),
             to: to.to_owned(),
@@ -411,6 +413,7 @@ mod tests {
             make_link("L1", "A", "B"),
             make_link("L2", "B", "C"),
             RouteLink {
+                enabled: true,
                 id: "L3".to_owned(),
                 from: "A".to_owned(),
                 to: "C".to_owned(),
@@ -489,6 +492,7 @@ mod tests {
     fn backward_only_link() {
         let nodes = vec![make_node("A", 0.0, 0.0), make_node("B", 1.0, 0.0)];
         let links = vec![RouteLink {
+            enabled: true,
             id: "L1".to_owned(),
             from: "A".to_owned(),
             to: "B".to_owned(),
@@ -514,6 +518,7 @@ mod tests {
     fn forward_only_link() {
         let nodes = vec![make_node("A", 0.0, 0.0), make_node("B", 1.0, 0.0)];
         let links = vec![RouteLink {
+            enabled: true,
             id: "L1".to_owned(),
             from: "A".to_owned(),
             to: "B".to_owned(),

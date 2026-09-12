@@ -91,13 +91,34 @@ describe('parseOverlay', () => {
         { id: 'bad', position: { x: 'left', y: 2 } },
         { position: pose(0, 0) },
       ],
-      ports: [{ id: 'p1' }],
+      // 접점 없는 포트는 정상(트레이 · ADR-066 Amendment 2); id 없는 항목은 버린다.
+      ports: [{ id: 'p1' }, { node_id: 'good' }],
       equipments: [{ id: 'e1', pose: pose(0, 0) }],
     });
     expect(doc.nodes).toHaveLength(1);
     expect(doc.nodes[0].position.theta).toBe(0);
-    expect(doc.ports).toHaveLength(0);
+    expect(doc.ports).toHaveLength(1);
+    expect(doc.ports[0].node_id).toBeUndefined();
     expect(doc.equipments).toHaveLength(0);
+  });
+
+  it('개체 포트 참조는 개체의 값을 읽되 저장 봉투에는 참조 · 접점 · 방향만 남긴다 (ADR-066 Amendment 2)', () => {
+    const doc = parseOverlay({
+      nodes: [{ id: 'n1', position: pose(0, 0), enabled: false }],
+      links: [{ id: 'l1', from: 'n1', to: 'n1', direction: 'Forward', enabled: 'no' }],
+      ports: [
+        { id: 'pl-A1', equip_id: 'pl', equipment_port_id: 'A1', label: '좌측', level: 0, comm_id: 'STK-A', enabled: false, node_id: 'n1', direction: 'In' },
+        { id: 'free', node_id: 'n1', label: '물리', enabled: false },
+      ],
+    });
+    expect(doc.nodes[0].enabled).toBe(false);
+    expect(doc.links[0].enabled, 'bool 이 아니면 켜짐(없음)').toBeUndefined();
+    const unit = doc.ports.find((p) => p.id === 'pl-A1');
+    expect(unit).toMatchObject({ equipment_port_id: 'A1', label: '좌측', comm_id: 'STK-A', enabled: false });
+    const out = serializeOverlay(doc) as { ports: Record<string, unknown>[] };
+    const saved = out.ports.find((p) => p.id === 'pl-A1');
+    expect(saved).toEqual({ id: 'pl-A1', equip_id: 'pl', equipment_port_id: 'A1', node_id: 'n1', direction: 'In' });
+    expect(out.ports.find((p) => p.id === 'free')).toMatchObject({ label: '물리', enabled: false });
   });
 
   it('#132 이전 앵커(좌표만 있고 접점 노드 없음)는 포트가 되지 않는다', () => {

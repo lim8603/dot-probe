@@ -146,6 +146,7 @@ mod tests {
     fn semantic_layer_serde_roundtrip() {
         let layer = SemanticLayer {
             zones: vec![Zone {
+                enabled: true,
                 id: "z1".into(),
                 label: None,
                 polygon: Polygon::new(vec![[0.0, 0.0], [1.0, 0.0], [1.0, 1.0]]),
@@ -193,6 +194,7 @@ mod tests {
     fn navigation_layer_serde_roundtrip() {
         let layer = NavigationLayer {
             route_nodes: vec![RouteNode {
+                enabled: true,
                 id: "N1".into(),
                 label: None,
                 position: Pose::new(0.0, 0.0, 0.0),
@@ -200,6 +202,7 @@ mod tests {
                 service_point: false,
             }],
             route_links: vec![RouteLink {
+                enabled: true,
                 id: "L1".into(),
                 from: "N1".into(),
                 to: "N2".into(),

@@ -386,7 +386,12 @@ async fn malformed_collections_are_rejected() {
             json!({ "nodes": [{ "id": "n1", "position": { "x": 0.0, "y": 0.0, "theta": 0.0 },
                                 "constraints": [1, 2] }] }),
         ),
-        ("port missing node_id", json!({ "ports": [{ "id": "p1" }] })),
+        // A port *without* a node is fine since ADR-066 Amendment 2 (the tray);
+        // a node that is not a string, or names nothing, is not.
+        (
+            "port node_id that is not a string",
+            json!({ "ports": [{ "id": "p1", "node_id": 7 }] }),
+        ),
         (
             "port referencing unknown node",
             json!({ "ports": [{ "id": "p1", "node_id": "n-gone" }] }),
@@ -757,4 +762,197 @@ async fn equipment_placement_references_a_protocol() {
     )
     .await;
     assert_eq!(status, StatusCode::NO_CONTENT);
+}
+
+/// ADR-066 Amendment 2 — placing a unit stands its ports up in the overlay as
+/// references: node-less at first, with alias · level · comm id · `enabled`
+/// read from the unit on every GET and never stored. Editing the unit changes
+/// what every placement reads; a port the unit drops leaves the overlay.
+#[tokio::test]
+#[allow(clippy::too_many_lines)]
+async fn unit_ports_follow_the_placement() {
+    let Some(fx) = fixture().await else { return };
+    let seed = seed_solution(&fx).await;
+    let uri = format!("/api/v1/solutions/{}/overlay", seed.solution_id);
+    let pose = json!({ "x": 0.0, "y": 0.0, "theta": 0.0 });
+
+    // System Conveyor type: one cell, `A1`.
+    let (status, types, _) = send(
+        &fx.app,
+        "GET",
+        "/api/v1/equipment-types?filter[kind]=Conveyor&filter[is_system]=true",
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "body = {types}");
+    let type_id = types["items"][0]["id"].as_str().unwrap().to_owned();
+    let unit_name = format!(
+        "{}-{}",
+        common::stable_name("ovl-ports"),
+        &Uuid::new_v4().to_string()[..8]
+    );
+    let (status, unit, _) = send(
+        &fx.app,
+        "POST",
+        "/api/v1/equipments",
+        Some(json!({ "name": unit_name, "type_id": type_id })),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "body = {unit}");
+    let unit_id = unit["id"].as_str().unwrap().to_owned();
+    let unit_uri = format!("/api/v1/equipments/{unit_id}");
+    assert_eq!(unit["ports"][0]["id"], "A1");
+    let unit_body = |ports: Value| json!({ "name": unit_name, "type_id": type_id, "ports": ports });
+
+    // Place it with no ports at all: the unit's port stands up, node-less.
+    let (status, body, _) = send(
+        &fx.app,
+        "PUT",
+        &uri,
+        Some(json!({ "data": {
+            "nodes": [ { "id": "N1", "position": pose } ],
+            "equipments": [ { "id": "pl-1", "equipment_id": unit_id, "pose": pose } ]
+        } })),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "body = {body}");
+    let ports = body["data"]["ports"].as_array().unwrap();
+    assert_eq!(ports.len(), 1, "{ports:?}");
+    assert_eq!(ports[0]["id"], "pl-1-A1");
+    assert_eq!(ports[0]["equip_id"], "pl-1");
+    assert_eq!(ports[0]["equipment_port_id"], "A1");
+    assert!(
+        ports[0].get("node_id").is_none(),
+        "born without a contact node"
+    );
+    assert_eq!(ports[0]["enabled"], true, "read from the unit");
+    let stored: Value = sqlx::query_scalar("SELECT data FROM overlays WHERE solution_id = $1")
+        .bind(Uuid::parse_str(&seed.solution_id).unwrap())
+        .fetch_one(&fx.pool)
+        .await
+        .unwrap();
+    assert!(
+        stored["ports"][0].get("enabled").is_none(),
+        "the unit's facts are not stored on the placement: {}",
+        stored["ports"][0]
+    );
+
+    // The placement's share — contact node · direction — is kept on re-save;
+    // an alias sent by the client is dropped in favour of the unit's (none yet).
+    let mut doc = body["data"].clone();
+    doc["ports"][0]["node_id"] = json!("N1");
+    doc["ports"][0]["direction"] = json!("In");
+    doc["ports"][0]["label"] = json!("stale");
+    let (status, body, _) = send(&fx.app, "PUT", &uri, Some(json!({ "data": doc })), None).await;
+    assert_eq!(status, StatusCode::OK, "body = {body}");
+    let ports = body["data"]["ports"].as_array().unwrap();
+    assert_eq!(ports.len(), 1, "idempotent: {ports:?}");
+    assert_eq!(ports[0]["node_id"], "N1");
+    assert_eq!(ports[0]["direction"], "In");
+    assert!(ports[0].get("label").is_none(), "{}", ports[0]);
+
+    // Edit the unit: alias + switched off + a second port. The next GET reads
+    // the alias and the switch; the next save stands the second port up.
+    let (status, edited, _) = send(
+        &fx.app,
+        "PUT",
+        &unit_uri,
+        Some(unit_body(json!([
+            { "id": "A1", "label": "좌측 입고구", "enabled": false },
+            { "id": "A2", "comm_id": "STK-A2" }
+        ]))),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "body = {edited}");
+    let (status, body, _) = send(&fx.app, "GET", &uri, None, None).await;
+    assert_eq!(status, StatusCode::OK);
+    let ports = body["data"]["ports"].as_array().unwrap();
+    assert_eq!(
+        ports.len(),
+        1,
+        "GET enriches, it does not reconcile: {ports:?}"
+    );
+    assert_eq!(ports[0]["label"], "좌측 입고구");
+    assert_eq!(ports[0]["enabled"], false);
+    assert_eq!(ports[0]["node_id"], "N1", "the placement's share survives");
+    let (status, body, _) = send(
+        &fx.app,
+        "PUT",
+        &uri,
+        Some(json!({ "data": body["data"] })),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "body = {body}");
+    let ports = body["data"]["ports"].as_array().unwrap();
+    assert_eq!(ports.len(), 2, "{ports:?}");
+    assert_eq!(ports[1]["id"], "pl-1-A2");
+    assert_eq!(ports[1]["comm_id"], "STK-A2");
+    assert!(ports[1].get("node_id").is_none());
+
+    // Drop A2 from the unit: its reference leaves the overlay on the next read.
+    let (status, _, _) = send(
+        &fx.app,
+        "PUT",
+        &unit_uri,
+        Some(unit_body(json!([{ "id": "A1" }]))),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let (_, body, _) = send(&fx.app, "GET", &uri, None, None).await;
+    assert_eq!(
+        body["data"]["ports"].as_array().unwrap().len(),
+        1,
+        "{}",
+        body["data"]["ports"]
+    );
+
+    // A node-less physical port is fine; `enabled` must be a bool; a unit-port
+    // reference needs the placement that carries the unit.
+    let (status, body, _) = send(
+        &fx.app,
+        "PUT",
+        &uri,
+        Some(
+            json!({ "data": { "nodes": [ { "id": "N1", "position": pose } ],
+                               "ports": [ { "id": "tray", "level": 1 } ] } }),
+        ),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "body = {body}");
+    assert!(body["data"]["ports"][0].get("node_id").is_none());
+    for (bad, why) in [
+        (
+            json!({ "ports": [ { "id": "x", "enabled": "yes" } ] }),
+            "enabled must be a boolean",
+        ),
+        (
+            json!({ "nodes": [ { "id": "N1", "position": pose, "enabled": 1 } ] }),
+            "enabled must be a boolean",
+        ),
+        (
+            json!({ "ports": [ { "id": "x", "equipment_port_id": "A1" } ] }),
+            "needs equip_id",
+        ),
+        (
+            json!({ "equipments": [ { "id": "old", "equipment_type": "door", "pose": pose } ],
+                 "ports": [ { "id": "x", "equip_id": "old", "equipment_port_id": "A1" } ] }),
+            "references a registered unit",
+        ),
+    ] {
+        let (status, body, _) =
+            send(&fx.app, "PUT", &uri, Some(json!({ "data": bad })), None).await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{why}: {body}");
+        assert!(body.to_string().contains(why), "{why}: {body}");
+    }
+
+    let (status, _, _) = send(&fx.app, "DELETE", &unit_uri, None, None).await;
+    assert_eq!(status, StatusCode::NO_CONTENT, "unplaced by the last save");
+    teardown(&fx.pool, &seed).await;
 }

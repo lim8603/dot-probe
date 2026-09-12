@@ -19,6 +19,11 @@ pub struct Zone {
     /// Reference to work instruction pack.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub work_instruction_ref: Option<String>,
+    /// Design-time switch (ADR-066 Amendment 2 / ADR-068): `false` = drawn but
+    /// not in use — the zone's rules do not apply, the area stays. Absent on the wire means enabled; the live
+    /// override layer (ADR-068) sits on top of this value, never inside it.
+    #[serde(default = "enabled_by_default", skip_serializing_if = "is_true")]
+    pub enabled: bool,
 }
 
 /// A physical device placed in the world (charger, door, elevator, workstation).
@@ -46,6 +51,11 @@ pub struct Equipment {
     /// and is pinned by version at promotion; it is never copied here.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub direct_comm: Option<DirectComm>,
+    /// Design-time switch (ADR-066 Amendment 2 / ADR-068): `false` = drawn but
+    /// not in use — the placement is out of service and so are all its ports. Absent on the wire means enabled; the live
+    /// override layer (ADR-068) sits on top of this value, never inside it.
+    #[serde(default = "enabled_by_default", skip_serializing_if = "is_true")]
+    pub enabled: bool,
 }
 
 /// An equipment placement's protocol reference (ADR-063 결정 3·5).
@@ -112,6 +122,11 @@ pub struct Port {
     /// Workspace polygon around the port (optional).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub workspace: Option<Polygon>,
+    /// Design-time switch (ADR-066 Amendment 2 / ADR-068): `false` = drawn but
+    /// not in use — nothing is handed over here. Absent on the wire means enabled; the live
+    /// override layer (ADR-068) sits on top of this value, never inside it.
+    #[serde(default = "enabled_by_default", skip_serializing_if = "is_true")]
+    pub enabled: bool,
 }
 
 /// Which way payloads move through a [`Port`] — the side a robot works.
@@ -161,6 +176,11 @@ pub struct RouteNode {
     /// omitted from serialization when unset so existing IR round-trips unchanged.
     #[serde(default, skip_serializing_if = "is_false")]
     pub service_point: bool,
+    /// Design-time switch (ADR-066 Amendment 2 / ADR-068): `false` = drawn but
+    /// not in use — no robot stops here and routing leaves it out. Absent on the wire means enabled; the live
+    /// override layer (ADR-068) sits on top of this value, never inside it.
+    #[serde(default = "enabled_by_default", skip_serializing_if = "is_true")]
+    pub enabled: bool,
 }
 
 /// serde helper — skip a `false` bool on serialize (there is no `Default`-based
@@ -168,6 +188,17 @@ pub struct RouteNode {
 #[allow(clippy::trivially_copy_pass_by_ref)]
 fn is_false(b: &bool) -> bool {
     !*b
+}
+
+/// serde helper — skip an `enabled: true` on serialize (the default; only a
+/// switched-off object grows the key, so untouched IR round-trips unchanged).
+#[allow(clippy::trivially_copy_pass_by_ref)]
+fn is_true(b: &bool) -> bool {
+    *b
+}
+
+const fn enabled_by_default() -> bool {
+    true
 }
 
 /// Direction of travel on a route link.
@@ -192,6 +223,11 @@ pub struct RouteLink {
     /// Negative costs may produce incorrect A* results.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub cost: Option<f64>,
+    /// Design-time switch (ADR-066 Amendment 2 / ADR-068): `false` = drawn but
+    /// not in use — no traffic, connectivity checks see only enabled links. Absent on the wire means enabled; the live
+    /// override layer (ADR-068) sits on top of this value, never inside it.
+    #[serde(default = "enabled_by_default", skip_serializing_if = "is_true")]
+    pub enabled: bool,
 }
 
 /// Well-known node constraint constants.
@@ -223,6 +259,7 @@ mod tests {
             tags: vec![ZoneTaxonomy::Work, ZoneTaxonomy::Safety],
             rules_ref: Some("speed-limit-5".into()),
             work_instruction_ref: None,
+            enabled: true,
         };
         let json = serde_json::to_string(&zone).unwrap();
         let parsed: Zone = serde_json::from_str(&json).unwrap();
@@ -250,6 +287,7 @@ mod tests {
             pose: Pose::new(10.0, 20.0, 1.57),
             properties: serde_json::json!({"power_kw": 7.5}),
             direct_comm: None,
+            enabled: true,
         };
         let json = serde_json::to_string(&eq).unwrap();
         assert!(!json.contains("direct_comm"), "absent = physical only");
@@ -303,6 +341,7 @@ mod tests {
                 [6.0, 6.0],
                 [4.0, 6.0],
             ])),
+            enabled: true,
         };
         let json = serde_json::to_string(&port).unwrap();
         let parsed: Port = serde_json::from_str(&json).unwrap();
@@ -354,6 +393,7 @@ mod tests {
             position: Pose::new(1.0, 2.0, 0.0),
             constraints: vec!["charging-only".into()],
             service_point: false,
+            enabled: true,
         };
         let json = serde_json::to_string(&node).unwrap();
         let parsed: RouteNode = serde_json::from_str(&json).unwrap();
@@ -369,6 +409,7 @@ mod tests {
             direction: Direction::Forward,
             speed_limit: Some(2.5),
             cost: Some(10.0),
+            enabled: true,
         };
         let json = serde_json::to_string(&link).unwrap();
         assert!(json.contains("speed_limit"));
@@ -376,6 +417,37 @@ mod tests {
         let parsed: RouteLink = serde_json::from_str(&json).unwrap();
         assert_eq!(parsed.speed_limit, Some(2.5));
         assert_eq!(parsed.cost, Some(10.0));
+    }
+
+    /// `enabled` (ADR-066 Amendment 2): absent reads as true on all five, true
+    /// never serializes, false round-trips — disabling is not a deletion.
+    #[test]
+    fn enabled_defaults_true_and_only_false_is_written() {
+        let node: RouteNode =
+            serde_json::from_str(r#"{"id":"N","position":{"x":0,"y":0,"theta":0}}"#).unwrap();
+        assert!(node.enabled);
+        assert_eq!(serde_json::to_value(&node).unwrap().get("enabled"), None);
+
+        let link: RouteLink = serde_json::from_str(
+            r#"{"id":"L","from":"A","to":"B","direction":"Forward","enabled":false}"#,
+        )
+        .unwrap();
+        assert!(!link.enabled);
+        assert_eq!(serde_json::to_value(&link).unwrap()["enabled"], false);
+
+        let port: Port =
+            serde_json::from_str(r#"{"id":"P","node_id":"N","enabled":false}"#).unwrap();
+        assert!(!port.enabled);
+        let zone: Zone = serde_json::from_str(
+            r#"{"id":"z","polygon":{"vertices":[[0,0],[1,0],[1,1]]},"tags":[],"enabled":false}"#,
+        )
+        .unwrap();
+        assert!(!zone.enabled);
+        let eq: Equipment = serde_json::from_str(
+            r#"{"id":"e","equipment_type":"door","pose":{"x":0,"y":0,"theta":0},"enabled":false}"#,
+        )
+        .unwrap();
+        assert!(!eq.enabled);
     }
 
     #[test]

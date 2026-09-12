@@ -54,6 +54,7 @@ use crate::entities::{
         equipment_types::EquipmentType,
         equipment_types::UpsertEquipmentType,
         equipments::Equipment,
+        equipments::EquipmentPort,
         equipments::UpsertEquipment,
         equipments::BatchEquipments,
         protocols::Protocol,

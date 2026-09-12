@@ -222,13 +222,15 @@ struct TemplateRow {
 }
 
 async fn collect(state: &AppState, solution: &Solution) -> ApiResult<ReferenceSheet> {
-    let (overlay, overlay_version) = sqlx::query_as::<_, (Value, i32)>(
+    let (mut overlay, overlay_version) = sqlx::query_as::<_, (Value, i32)>(
         "SELECT data, version FROM overlays WHERE solution_id = $1",
     )
     .bind(solution.id)
     .fetch_optional(&state.pool)
     .await?
     .unwrap_or((Value::Null, 0));
+    // 별칭 · `enabled` 는 개체 포트의 사실이라 읽을 때 채워진다(ADR-066 Amendment 2).
+    super::overlays::enrich(&state.pool, &mut overlay).await?;
     let refs = super::overlays::equipment_refs(&overlay);
     let units = if refs.is_empty() {
         Vec::new()

@@ -147,8 +147,21 @@ test('설비 타입·개체 2-tier — 범용 시드·포트 배열·치수·일
   await expect(
     dialog.getByText(/배치 · 포트 · 직접통신은 바뀌지 않습니다|실제 모델이 아직 없습니다/),
   ).toBeVisible();
-  await dialog.getByRole('button', { name: '취소' }).click();
+  // 포트는 개체가 소유한다(ADR-066 Amendment 2) — 등록 때 타입 배열(1×2 · A2 사용 안 함)이
+  // 채웠고, 여기서 「+ 포트」로 더하면 타입과 어긋난다는 띠가 선다(개체 목록이 정본).
+  const portRows = dialog.getByTestId('equipment-port-row');
+  await expect(portRows).toHaveCount(2);
+  await expect(dialog.getByText('2포트 · 비활성 1')).toBeVisible();
+  await expect(portRows.nth(1).getByRole('switch', { name: '사용' })).not.toBeChecked();
+  await dialog.getByRole('button', { name: '+ 포트' }).click();
+  await expect(portRows).toHaveCount(3);
+  await expect(dialog.getByText('타입 배열은 2포트인데 이 개체는 3포트입니다 — 개체 목록이 정본입니다')).toBeVisible();
+  await portRows.nth(2).getByLabel('별칭').fill('증설 포트');
+  await portRows.nth(2).getByLabel('통신 ID').fill('STK-A3');
+  await dialog.getByRole('button', { name: '저장' }).click();
   await expect(dialog).toBeHidden();
+  await expect(rowByName(page, unitNames[0]).getByText('3포트 · 비활성 1')).toBeVisible();
+  await expect(rowByName(page, unitNames[0]).getByText('타입과 다름')).toBeVisible();
 
   // API: 개체는 타입을 가리키고, 종류·타입 이름을 타입에서 읽는다.
   const unitList = (await (
@@ -157,6 +170,13 @@ test('설비 타입·개체 2-tier — 범용 시드·포트 배열·치수·일
     items: Array<{ name: string; type_id: string; type_name: string; equipment_type: string; placed: boolean }>;
   };
   expect(unitList.items.map((u) => u.name).sort()).toEqual(unitNames);
+  const edited = (unitList.items as Array<{ name: string; ports: { id: string; label?: string; comm_id?: string; enabled?: boolean }[]; ports_mismatch: boolean }>).find(
+    (u) => u.name === unitNames[0],
+  );
+  expect(edited?.ports.map((p) => p.id)).toEqual(['A1', 'A2', 'A3']);
+  expect(edited?.ports[1].enabled).toBe(false);
+  expect(edited?.ports[2]).toMatchObject({ label: '증설 포트', comm_id: 'STK-A3' });
+  expect(edited?.ports_mismatch).toBe(true);
   expect(unitList.items[0]).toMatchObject({ type_id: typeId, type_name: typeName, equipment_type: 'Charger', placed: false });
 
   // ── 삭제 보호: 개체가 있는 타입은 409 ─────────────────────────────────

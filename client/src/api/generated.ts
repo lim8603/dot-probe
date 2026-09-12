@@ -359,6 +359,16 @@ export interface components {
              *     「미배치」 (0040). Read-only; the layout editor writes placements.
              */
             placements: unknown;
+            /**
+             * @description The unit's ports — `EquipmentPort[]` (ADR-066 Amendment 2, 0055). Seeded
+             *     from the type's cell array at registration, the unit's own list since.
+             */
+            ports: components["schemas"]["EquipmentPort"][];
+            /**
+             * @description `true` when the list's size no longer matches the type's cell array —
+             *     the master screen shows a band saying the unit list is authoritative.
+             */
+            ports_mismatch: boolean;
             /** @description Per-unit properties (free JSON — the shared spec lives on the type). */
             properties: unknown;
             /**
@@ -381,6 +391,36 @@ export interface components {
              *     type has no structured spec yet.
              */
             schema?: unknown;
+        };
+        /**
+         * @description One port a unit owns (ADR-066 Amendment 2). Seeded from the type's cell
+         *     array at registration; afterwards the unit's own list, which a layout
+         *     placement references by `id` (`overlays` `ports[].equipment_port_id`).
+         */
+        EquipmentPort: {
+            /**
+             * @description RF address a robot names this port by (ADR-061). A fact of the physical
+             *     port, so it lives here and follows the unit into every layout.
+             */
+            comm_id?: string | null;
+            /**
+             * @description `false` = broken or blocked. The port stays on the list (disabling is
+             *     never a deletion — Amendment 1) and every placement reads it as off.
+             */
+            enabled?: boolean;
+            /**
+             * @description Key — the cell id it was seeded from (`A1`, `A1-L2`) or whatever the
+             *     site names a port added later. Unique within the unit.
+             */
+            id: string;
+            /** @description What the site calls it, when the key is not enough. */
+            label?: string | null;
+            /**
+             * Format: int32
+             * @description Stack order of a multi-level rack (0-based, low to high); absent on a
+             *     single-level unit. Same meaning as `probe_world::Port::level`.
+             */
+            level?: number | null;
         };
         EquipmentType: {
             /** Format: date-time */
@@ -749,10 +789,14 @@ export interface components {
              * @description `{ "zones": [ { id, name, taxonomy, polygon: [[x, y], ...] } ],
              *        "nodes": [ { id, label?, position: { x, y, theta }, constraints? } ],
              *        "links": [ { id, from, to, direction, speed_limit?, cost? } ],
-             *        "ports": [ { id, label?, node_id, level?, pose?, workspace? } ],
+             *        "ports": [ { id, equip_id?, equipment_port_id?, node_id?, direction?, pose?, workspace?,
+             *                     label?, level?, comm_id?, enabled? } ],
              *        "equipments": [ { id, equipment_id?, label?, equipment_type?, pose, properties?,
-             *                           direct_comm?: { protocol_id, timeout_overrides? } } ] }`
-             *     — 노드·링크·포트·설비 형태는 `probe_world::entity` 캐노니컬을 따른다. 설비는
+             *                           direct_comm?: { protocol_id, timeout_overrides? }, enabled? } ] }`
+             *     — 노드·링크·포트·설비 형태는 `probe_world::entity` 캐노니컬을 따른다. 포트가
+             *     `equipment_port_id` 로 개체 포트를 가리키면 `label`·`level`·`comm_id`·`enabled` 는
+             *     **읽을 때 개체에서 채우고** 저장할 때 벗긴다(ADR-066 Amendment 2); 없으면 물리만
+             *     있는 포트로 제 값을 든다. 다섯 컬렉션의 `enabled` 는 설계값(없으면 true). 설비는
              *     `equipment_id`(기준정보 개체 참조, ADR-062)가 있으면 `label`·`equipment_type`·
              *     `properties`·`type_name`·`manufacturer_id`·`type_is_system` 을 **읽을 때 채워 주고**
              *     저장할 때 벗긴다; 없으면 옛 오버레이(종류 문자열)다. `direct_comm` 은 규약
@@ -1754,6 +1798,12 @@ export interface components {
              * @description Owner organization; `null` clears it.
              */
             organization_id?: string | null;
+            /**
+             * @description The unit's ports. **Create**: omitted = seeded from the type's cell
+             *     array. **Update**: omitted = kept as they are (a type swap never
+             *     rewrites them); given = replaced as a whole.
+             */
+            ports?: components["schemas"]["EquipmentPort"][] | null;
             properties?: unknown;
             /** Format: uuid */
             type_id: string;

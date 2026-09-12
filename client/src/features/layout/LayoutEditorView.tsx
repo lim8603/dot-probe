@@ -60,6 +60,7 @@ import {
   type Vertex,
   type ZoneTaxonomy,
 } from './overlayTypes';
+import { isUnitPort } from './overlayTypes';
 import { useEditorHistory } from './useEditorHistory';
 import { useEquipmentTypeNames } from './useEquipmentTypes';
 import EquipmentProtocolSection from './EquipmentProtocolSection';
@@ -307,7 +308,28 @@ export default function LayoutEditorView() {
         manufacturer_id: unit.manufacturer_id ?? null,
         type_is_system: unit.type_is_system,
       };
-      history.run({ kind: 'add', collection: 'equipments', item });
+      // 놓으면 그 개체의 포트가 그대로 따라온다(ADR-066 Amendment 2) — 접점 없이. 개체의
+      // 값(별칭 · 단 · 통신 ID · 사용)은 화면용 스냅샷이고 저장 봉투에서 벗겨진다.
+      const ports: OverlayPort[] = (unit.ports ?? []).map((port) => ({
+        id: `${item.id}-${port.id}`,
+        equip_id: item.id,
+        equipment_port_id: port.id,
+        ...(port.label ? { label: port.label } : {}),
+        ...(typeof port.level === 'number' ? { level: port.level } : {}),
+        ...(port.comm_id ? { comm_id: port.comm_id } : {}),
+        ...(port.enabled === false ? { enabled: false } : {}),
+      }));
+      history.run(
+        ports.length === 0
+          ? { kind: 'add', collection: 'equipments', item }
+          : {
+              kind: 'batch',
+              commands: [
+                { kind: 'add', collection: 'equipments', item },
+                ...ports.map((port) => ({ kind: 'add' as const, collection: 'ports' as const, item: port })),
+              ],
+            },
+      );
       chooseTool('select');
       setSelection({ kind: 'equipment', id: item.id });
     },
@@ -953,13 +975,32 @@ export default function LayoutEditorView() {
             </>
           )}
 
+          {selectedPort && isUnitPort(selectedPort) && (
+            <Stack spacing={0.5} sx={{ p: 1.25, borderRadius: 1, bgcolor: 'action.hover' }} data-testid="port-unit-card">
+              <Stack direction="row" alignItems="center" spacing={1}>
+                <Typography variant="body2" fontWeight={700} noWrap sx={{ flex: 1 }}>
+                  {selectedPort.equipment_port_id}
+                  {selectedPort.label ? ` · ${selectedPort.label}` : ''}
+                </Typography>
+                {selectedPort.enabled === false && (
+                  <Chip size="small" variant="outlined" label={t('layoutEditor.properties.disabledTag')} sx={{ height: 20, fontSize: 11 }} />
+                )}
+              </Stack>
+              <Typography variant="caption" color="text.secondary">
+                {t('layoutEditor.properties.unitPort', {
+                  name: doc.equipments.find((e) => e.id === selectedPort.equip_id)?.label ?? '',
+                })}
+              </Typography>
+            </Stack>
+          )}
           {selectedPort && (
             <>
               <TextField
                 size="small"
                 label={t('layoutEditor.properties.name')}
                 value={selectedPort.label ?? ''}
-                disabled={readOnly}
+                disabled={readOnly || isUnitPort(selectedPort)}
+                helperText={isUnitPort(selectedPort) ? t('layoutEditor.properties.unitPortField') : undefined}
                 onChange={(event) =>
                   history.run({
                     kind: 'edit',
@@ -975,9 +1016,13 @@ export default function LayoutEditorView() {
                 type="number"
                 label={t('layoutEditor.properties.level')}
                 value={selectedPort.level ?? ''}
-                disabled={readOnly}
+                disabled={readOnly || isUnitPort(selectedPort)}
                 inputProps={{ step: 1 }}
-                helperText={t('layoutEditor.properties.levelHint')}
+                helperText={
+                  isUnitPort(selectedPort)
+                    ? t('layoutEditor.properties.unitPortField')
+                    : t('layoutEditor.properties.levelHint')
+                }
                 onChange={(event) => {
                   const raw = event.target.value;
                   const parsed = raw === '' ? undefined : Math.trunc(Number(raw));
@@ -1033,7 +1078,7 @@ export default function LayoutEditorView() {
                     ? selectedPort.equip_id
                     : ''
                 }
-                disabled={readOnly}
+                disabled={readOnly || isUnitPort(selectedPort)}
                 error={!selectedPort.equip_id}
                 helperText={
                   selectedPort.equip_id
@@ -1072,13 +1117,15 @@ export default function LayoutEditorView() {
                   size="small"
                   label={t('layoutEditor.properties.portCommId')}
                   value={selectedPort.comm_id ?? ''}
-                  disabled={readOnly}
+                  disabled={readOnly || isUnitPort(selectedPort)}
                   error={!selectedPort.comm_id}
                   placeholder={t('layoutEditor.properties.portCommIdPlaceholder')}
                   helperText={
-                    selectedPort.comm_id
-                      ? t('layoutEditor.properties.portCommIdHint')
-                      : t('layoutEditor.properties.portCommIdMissing')
+                    isUnitPort(selectedPort)
+                      ? t('layoutEditor.properties.unitPortField')
+                      : selectedPort.comm_id
+                        ? t('layoutEditor.properties.portCommIdHint')
+                        : t('layoutEditor.properties.portCommIdMissing')
                   }
                   inputProps={{ 'data-testid': 'port-comm-id' }}
                   onChange={(event) =>
@@ -1092,12 +1139,37 @@ export default function LayoutEditorView() {
                   }
                 />
               )}
-              {/* 접점 노드는 읽기값이다 — 옮기려면 그 노드를 눌러 새 포트를 만든다.
-                  포트 좌표를 직접 편집하게 두면 노드와 어긋난 자리가 생긴다. */}
-              <PropertyRow
+              {/* 접점 노드 — 개체 포트는 노드 없이 따라오므로 여기서 정한다(ADR-066 Amendment 2 ·
+                  시안 C ⑧: 노드 id 만 보이는 콤보). 비우면 트레이(접점 없음)이고, 켜진 포트의
+                  접점 누락은 승격 게이트가 거른다. */}
+              <TextField
+                select
+                size="small"
                 label={t('layoutEditor.properties.contactNode')}
-                value={nodeName(selectedPort.node_id)}
-              />
+                value={selectedPort.node_id && doc.nodes.some((n) => n.id === selectedPort.node_id) ? selectedPort.node_id : ''}
+                disabled={readOnly}
+                error={!selectedPort.node_id && selectedPort.enabled !== false}
+                helperText={t('layoutEditor.properties.contactNodeHint')}
+                inputProps={{ 'data-testid': 'port-contact-node' }}
+                onChange={(event) =>
+                  history.run({
+                    kind: 'edit',
+                    collection: 'ports',
+                    id: selectedPort.id,
+                    before: { node_id: selectedPort.node_id },
+                    after: { node_id: event.target.value || undefined },
+                  })
+                }
+              >
+                <MenuItem value="">
+                  <em>{t('layoutEditor.properties.contactNodeNone')}</em>
+                </MenuItem>
+                {doc.nodes.map((node) => (
+                  <MenuItem key={node.id} value={node.id}>
+                    {nodeName(node.id)}
+                  </MenuItem>
+                ))}
+              </TextField>
             </>
           )}
 
@@ -1270,6 +1342,39 @@ export default function LayoutEditorView() {
                   {t('layoutEditor.properties.instanceHint')}
                 </Typography>
               </Stack>
+              {/* 이 개체의 포트(참조) — 편집기는 접점 · 방향 · 위치만 정한다(ADR-066 Amendment 2).
+                  행을 누르면 그 포트가 선택된다. 시안 규격의 표 · 트레이는 S2. */}
+              {(() => {
+                const unitPorts = doc.ports.filter((p) => p.equip_id === selectedEquipment.id && isUnitPort(p));
+                if (unitPorts.length === 0) return null;
+                const unplaced = unitPorts.filter((p) => !p.node_id && p.enabled !== false).length;
+                return (
+                  <Stack spacing={0.5} data-testid="equipment-unit-ports">
+                    <Typography variant="caption" color="text.secondary">
+                      {t('layoutEditor.properties.unitPorts', { count: unitPorts.length })}
+                      {unplaced > 0 ? ` · ${t('layoutEditor.properties.unitPortsUnplaced', { count: unplaced })}` : ''}
+                    </Typography>
+                    {unitPorts.map((port) => (
+                      <Button
+                        key={port.id}
+                        size="small"
+                        variant="outlined"
+                        sx={{ justifyContent: 'space-between', textTransform: 'none' }}
+                        onClick={() => setSelection({ kind: 'port', id: port.id })}
+                      >
+                        <span>
+                          {port.equipment_port_id}
+                          {port.label ? ` · ${port.label}` : ''}
+                          {port.enabled === false ? ` · ${t('layoutEditor.properties.disabledTag')}` : ''}
+                        </span>
+                        <Typography variant="caption" color={port.node_id ? 'text.secondary' : 'warning.main'}>
+                          {port.node_id ? nodeName(port.node_id) : t('layoutEditor.properties.contactNodeNone')}
+                        </Typography>
+                      </Button>
+                    ))}
+                  </Stack>
+                );
+              })()}
               <TextField
                 size="small"
                 type="number"

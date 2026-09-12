@@ -910,6 +910,7 @@ mod tests {
 
         let semantic = SemanticLayer {
             zones: vec![Zone {
+                enabled: true,
                 id: "keepout".into(),
                 label: None,
                 polygon: Polygon::new(vec![[7.0, 7.0], [9.0, 7.0], [9.0, 9.0], [7.0, 9.0]]),

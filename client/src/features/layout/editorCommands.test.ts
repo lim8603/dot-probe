@@ -67,7 +67,7 @@ describe('apply/revert 대칭성', () => {
     expect(revertCommand(revertCommand(applied, moveEquipment), moveNode)).toEqual(doc);
   });
 
-  it('노드를 지우면 그 노드의 포트도 함께 간다 — 남으면 저장이 422 로 막힌다', () => {
+  it('노드를 지우면 그 노드를 접점으로 든 포트는 남되 접점이 풀린다 (ADR-066 Amendment 2)', () => {
     const doc = docWith({
       nodes: [node('n1', 1, 1)],
       ports: [
@@ -78,11 +78,15 @@ describe('apply/revert 대칭성', () => {
     });
     const command = deleteNodeCommand(doc, doc.nodes[0]);
     const applied = applyCommand(doc, command);
-    expect(applied.ports.map((p) => p.id)).toEqual(['p3']);
+    expect(applied.nodes).toHaveLength(0);
+    expect(applied.ports.map((p) => p.id)).toEqual(['p1', 'p2', 'p3']);
+    expect(applied.ports.find((p) => p.id === 'p1')?.node_id).toBeUndefined();
+    expect(applied.ports.find((p) => p.id === 'p2')?.node_id).toBeUndefined();
+    expect(applied.ports.find((p) => p.id === 'p3')?.node_id).toBe('n-other');
     expect(revertCommand(applied, command)).toEqual(doc);
   });
 
-  it('설비를 지우면 그 설비를 가리키던 포트의 소유(equip_id)가 풀린다 — 남으면 저장이 422 로 막힌다', () => {
+  it('설비를 지우면 데려온 개체 포트 참조는 함께 가고, 물리 포트는 소유(equip_id)만 풀린다', () => {
     const doc = docWith({
       equipments: [
         { id: 'e1', equipment_type: 'Charger', pose: pose(0, 0) },
@@ -90,6 +94,7 @@ describe('apply/revert 대칭성', () => {
       ],
       ports: [
         { id: 'p1', node_id: 'n1', equip_id: 'e1' },
+        { id: 'e1-A1', equip_id: 'e1', equipment_port_id: 'A1', label: '개체 값' },
         { id: 'p2', node_id: 'n2', equip_id: 'e1' },
         { id: 'p3', node_id: 'n3', equip_id: 'e2' },
         { id: 'p4', node_id: 'n4' },
@@ -98,6 +103,7 @@ describe('apply/revert 대칭성', () => {
     const command = deleteEquipmentCommand(doc, doc.equipments[0]);
     const applied = applyCommand(doc, command);
     expect(applied.equipments.map((e) => e.id)).toEqual(['e2']);
+    expect(applied.ports.map((p) => p.id)).toEqual(['p1', 'p2', 'p3', 'p4']);
     expect(applied.ports.find((p) => p.id === 'p1')?.equip_id).toBeUndefined();
     expect(applied.ports.find((p) => p.id === 'p2')?.equip_id).toBeUndefined();
     expect(applied.ports.find((p) => p.id === 'p3')?.equip_id).toBe('e2');

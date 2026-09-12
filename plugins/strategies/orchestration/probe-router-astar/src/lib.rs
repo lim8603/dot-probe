@@ -64,6 +64,7 @@ mod tests {
 
     fn node(id: &str, x: f64, y: f64) -> RouteNode {
         RouteNode {
+            enabled: true,
             id: id.to_owned(),
             label: None,
             position: Pose::new(x, y, 0.0),
@@ -74,6 +75,7 @@ mod tests {
 
     fn link(id: &str, from: &str, to: &str) -> RouteLink {
         RouteLink {
+            enabled: true,
             id: id.to_owned(),
             from: from.to_owned(),
             to: to.to_owned(),

@@ -20,6 +20,8 @@ import { OrganizationSelect } from './OrganizationField';
 import { useOrganizations, useOrganizationLabel } from './useOrganizations';
 import { useBatchPrefix } from '../settings/useSettings';
 import { formatPortSummary } from './equipmentPorts';
+import EquipmentPortsField from '../../components/master/EquipmentPortsField';
+import { type EquipmentPort, portsOf, summarizePorts } from '../../components/master/equipmentPortList';
 
 type EquipmentType = components['schemas']['EquipmentType'];
 type Equipment = components['schemas']['Equipment'];
@@ -53,6 +55,8 @@ interface InstanceFormValues {
   capabilities: string[];
   /** 이 한 대에만 해당하는 값 (자유 JSON, 선택). 공유 제원은 타입이 든다. */
   propertiesJson: string;
+  /** 개체가 소유하는 포트(ADR-066 Amendment 2) — 편집에서만 보낸다(생성은 서버가 타입 배열로 채운다). */
+  ports: EquipmentPort[];
 }
 
 const EMPTY_FORM: InstanceFormValues = {
@@ -61,6 +65,7 @@ const EMPTY_FORM: InstanceFormValues = {
   organization_id: '',
   capabilities: [],
   propertiesJson: '{}',
+  ports: [],
 };
 
 /**
@@ -78,6 +83,11 @@ const EMPTY_FORM: InstanceFormValues = {
  *
  * 디자인 A(#188~#191): 개체 추가 = **일괄 다이얼로그**(자산번호 접두어 기본값은 전역 설정 ·
  * 설비는 시리얼 컬럼이 없어 `name` 을 채번한다) · 패널 머리에 타입 포트 배열 요약(「2포트 · 1×2」).
+ *
+ * **포트는 개체가 소유한다**(ADR-066 Amendment 2 · #194 시안): 등록 때 타입 배열이 채우고, 편집
+ * 다이얼로그의 포트 절에서 별칭 · 단 · 통신 ID · 「사용」 · 가감을 정한다. 표의 「포트」 열은
+ * 「n포트 · 비활성 m」이고 타입 배열과 어긋나면 그 사실만 말한다(개체 목록이 정본). 카드형 상세
+ * (편집 토글 · 저장 막대)는 TASK-180 S9.
  */
 export default function EquipmentInstancePanel({
   type,
@@ -131,6 +141,7 @@ export default function EquipmentInstancePanel({
           organization_id: z.string(),
           capabilities: z.array(z.string()),
           propertiesJson: z.string(),
+          ports: z.array(z.custom<EquipmentPort>()),
         })
         .superRefine((values, ctx) => {
           const raw = values.propertiesJson;
@@ -171,6 +182,7 @@ export default function EquipmentInstancePanel({
         organization_id: data?.organization_id ?? '',
         capabilities: asStringArray(data?.capabilities),
         propertiesJson: JSON.stringify(props, null, 2),
+        ports: portsOf(data?.ports),
       });
     },
     [form, type.id],
@@ -185,7 +197,7 @@ export default function EquipmentInstancePanel({
         field: 'placements',
         headerName: t('equipments.instances.columns.placement'),
         flex: 1,
-        minWidth: 170,
+        minWidth: 140,
         sortable: false,
         renderCell: (params) => {
           const placements = placementsOf(params.row as Equipment);
@@ -217,6 +229,32 @@ export default function EquipmentInstancePanel({
         },
       },
       {
+        // 「포트」 = 개체 소유 목록 요약. 타입 배열과 개수가 다르면 그 사실을 칩으로 덧붙인다.
+        field: 'ports',
+        headerName: t('equipments.instances.columns.ports'),
+        width: 118,
+        sortable: false,
+        renderCell: (params) => {
+          const unit = params.row as Equipment;
+          return (
+            <Stack direction="row" alignItems="center" spacing={0.5} sx={{ minWidth: 0 }}>
+              <Typography variant="body2" noWrap>
+                {summarizePorts(portsOf(unit.ports), t)}
+              </Typography>
+              {unit.ports_mismatch && (
+                <Chip
+                  size="small"
+                  color="warning"
+                  variant="outlined"
+                  label={t('equipments.instances.ports.mismatchShort')}
+                  sx={{ height: 20, fontSize: 11 }}
+                />
+              )}
+            </Stack>
+          );
+        },
+      },
+      {
         field: 'organization_id',
         headerName: t('equipments.instances.columns.organization'),
         width: 140,
@@ -243,6 +281,8 @@ export default function EquipmentInstancePanel({
         : {},
       capabilities: mergeCapabilities(originalCapabilities, values.capabilities),
       organization_id: values.organization_id || null,
+      // 생성은 `ports` 를 빼서 서버가 타입 배열로 채우게 한다; 편집은 목록을 통째로 보낸다.
+      ...(editing ? { ports: values.ports } : {}),
     };
     await edit.submit(body);
   });
@@ -405,6 +445,21 @@ export default function EquipmentInstancePanel({
             />
           )}
         />
+        {editing && (
+          <Controller
+            name="ports"
+            control={form.control}
+            render={({ field }) => (
+              <EquipmentPortsField
+                value={field.value}
+                onChange={field.onChange}
+                editable
+                typePorts={type.ports}
+                typeName={type.name}
+              />
+            )}
+          />
+        )}
         <Controller
           name="propertiesJson"
           control={form.control}

@@ -42,6 +42,7 @@ fn node(id: &str, x: f64) -> RouteNode {
 
 fn node_at(id: &str, x: f64, y: f64) -> RouteNode {
     RouteNode {
+        enabled: true,
         id: id.to_string(),
         label: None,
         position: Pose::new(x, y, 0.0),
@@ -52,6 +53,7 @@ fn node_at(id: &str, x: f64, y: f64) -> RouteNode {
 
 fn link(id: &str, from: &str, to: &str) -> RouteLink {
     RouteLink {
+        enabled: true,
         id: id.to_string(),
         from: from.to_string(),
         to: to.to_string(),
@@ -63,6 +65,7 @@ fn link(id: &str, from: &str, to: &str) -> RouteLink {
 
 fn zone(id: &str, x0: f64, x1: f64) -> Zone {
     Zone {
+        enabled: true,
         id: id.to_string(),
         label: None,
         polygon: Polygon::new(vec![[x0, -5.0], [x1, -5.0], [x1, 5.0], [x0, 5.0]]),
@@ -96,6 +99,7 @@ fn line_world() -> (RouteGraph, Vec<Zone>) {
         zone("ZB", 15.0, 25.0),
         // Dock zone around D(10, 8) — above the main line's y∈[-5, 5] band.
         Zone {
+            enabled: true,
             id: "ZD".to_string(),
             label: None,
             polygon: Polygon::new(vec![[5.0, 5.0], [15.0, 5.0], [15.0, 11.0], [5.0, 11.0]]),

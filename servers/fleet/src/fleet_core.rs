@@ -3083,6 +3083,7 @@ mod tests {
 
     fn node(id: &str, x: f64, y: f64) -> RouteNode {
         RouteNode {
+            enabled: true,
             id: id.to_string(),
             label: None,
             position: Pose::new(x, y, 0.0),
@@ -3093,6 +3094,7 @@ mod tests {
 
     fn link(id: &str, from: &str, to: &str) -> RouteLink {
         RouteLink {
+            enabled: true,
             id: id.to_string(),
             from: from.to_string(),
             to: to.to_string(),
@@ -3104,6 +3106,7 @@ mod tests {
 
     fn square_zone(id: &str, x0: f64, x1: f64) -> Zone {
         Zone {
+            enabled: true,
             id: id.to_string(),
             label: None,
             polygon: Polygon::new(vec![[x0, -5.0], [x1, -5.0], [x1, 5.0], [x0, 5.0]]),

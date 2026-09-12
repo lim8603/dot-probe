@@ -20,6 +20,7 @@ import type {
   OverlayZone,
   Vertex,
 } from './overlayTypes';
+import { isUnitPort } from './overlayTypes';
 
 export interface OverlayCollections {
   zones: OverlayZone;
@@ -158,13 +159,13 @@ export function affectsGeometry(command: EditorCommand): boolean {
 }
 
 /**
- * 노드 1개를 **딸린 링크와 포트**까지 함께 지우는 batch 명령. delete 의 index 는
- * **앞선 삭제가 반영된 문서 기준**으로 순차 계산해야 revert 가 정확한 자리로
- * 되돌린다.
+ * 노드 1개를 **딸린 링크**와 함께 지우고, 그 노드를 접점으로 든 **포트의 접점을 푸는**
+ * batch 명령. delete 의 index 는 **앞선 삭제가 반영된 문서 기준**으로 순차 계산해야
+ * revert 가 정확한 자리로 되돌린다.
  *
- * 포트가 함께 가는 이유: 포트는 접점 노드 없이 존재할 수 없고, 남겨 두면 서버가
- * 저장을 422 로 막아 **편집기가 다시는 저장하지 못하는 상태**가 된다. 링크를
- * 같이 지우는 것과 같은 규칙이다.
+ * 포트를 지우지 않는 이유(ADR-066 Amendment 2): 포트는 개체(또는 현장)의 것이고 노드는
+ * 그 포트를 다루려고 서는 자리일 뿐이다. 노드가 없어지면 포트는 접점 없는 상태(트레이)로
+ * 남고, 켜진 채 접점이 없으면 승격 게이트가 거른다. 링크는 두 노드 사이의 것이라 함께 간다.
  */
 export function deleteNodeCommand(doc: OverlayDocument, node: OverlayNode): EditorCommand {
   const commands: EditorCommand[] = [];
@@ -181,17 +182,18 @@ export function deleteNodeCommand(doc: OverlayDocument, node: OverlayNode): Edit
     commands.push(command);
     working = applyCommand(working, command);
   }
-  for (;;) {
-    const idx = working.ports.findIndex((p) => p.node_id === node.id);
-    if (idx < 0) break;
-    const command: EditorCommand = {
-      kind: 'delete',
-      collection: 'ports',
-      item: working.ports[idx],
-      index: idx,
-    };
-    commands.push(command);
-    working = applyCommand(working, command);
+  for (const port of working.ports) {
+    if (port.node_id === node.id) {
+      const command: EditorCommand = {
+        kind: 'edit',
+        collection: 'ports',
+        id: port.id,
+        before: { node_id: node.id },
+        after: { node_id: undefined },
+      };
+      commands.push(command);
+      working = applyCommand(working, command);
+    }
   }
   commands.push({
     kind: 'delete',
@@ -203,12 +205,14 @@ export function deleteNodeCommand(doc: OverlayDocument, node: OverlayNode): Edit
 }
 
 /**
- * 설비 배치 1개를 지우며, **그 설비를 소유자로 가리키던 포트들의 소유(equip_id)를 해제**하는 명령.
+ * 설비 배치 1개를 지우는 명령. 그 배치가 데려온 **개체 포트 참조는 함께 지우고**(배치가
+ * 없으면 참조도 없다 — 개체의 포트 자체는 기준정보에 그대로 있다), 그 배치를 소유자로
+ * 가리키던 **물리 포트는 소유(equip_id)만 푼다**.
  *
- * 포트의 소유를 푸는 이유: 포트는 접점 노드에 종속되므로 설비가 없어져도 물리적으로는
+ * 물리 포트의 소유를 푸는 이유: 포트는 접점 노드에 종속되므로 설비가 없어져도 물리적으로는
  * 존속하되, 삭제된 설비 배치를 가리키는 `equip_id` 가 남으면 서버가 저장을 422 로 막아
- * 편집기 저장이 차단된다(ADR-060 Slice 2). revert 시에는 설비 배치와 함께 포트의 소유권도
- * 원래 설비 ID 로 복원된다.
+ * 편집기 저장이 차단된다(ADR-060 Slice 2). revert 시에는 설비 배치와 함께 포트의 소유권 ·
+ * 참조 포트가 원래 자리로 복원된다.
  */
 export function deleteEquipmentCommand(
   doc: OverlayDocument,
@@ -217,6 +221,18 @@ export function deleteEquipmentCommand(
   const commands: EditorCommand[] = [];
   let working = doc;
 
+  for (;;) {
+    const idx = working.ports.findIndex((p) => p.equip_id === equipment.id && isUnitPort(p));
+    if (idx < 0) break;
+    const command: EditorCommand = {
+      kind: 'delete',
+      collection: 'ports',
+      item: working.ports[idx],
+      index: idx,
+    };
+    commands.push(command);
+    working = applyCommand(working, command);
+  }
   for (const port of working.ports) {
     if (port.equip_id === equipment.id) {
       const command: EditorCommand = {

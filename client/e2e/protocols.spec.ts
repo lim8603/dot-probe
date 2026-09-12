@@ -194,11 +194,13 @@ test('편집기 설비 카드 규약 참조 → 저장 → 서버 반영 → 솔
   await selectTool(page, '포트', '노드를 클릭해 포트 추가, Esc 취소');
   await waitForNodeHitTestable(page, nodeAt);
   await page.mouse.click(...nodeAt);
-  await expect(page.getByTestId('ports-layer-count')).toHaveText('1');
+  // 개체가 데려온 A1(접점 없음) + 방금 노드에 만든 물리 포트 = 2.
+  await expect(page.getByTestId('ports-layer-count')).toHaveText('2');
   const commId = page.getByTestId('port-comm-id');
   await expect(commId).toHaveCount(0);
   await page.getByLabel('소유 설비').click();
-  await page.getByRole('option', { name: `${unitName} · 포트 0개` }).click();
+  // 개체를 놓으면 그 개체의 포트(범용 컨베이어 = A1 하나)가 따라온다(ADR-066 Amendment 2) — 후보 행이 그 수를 든다.
+  await page.getByRole('option', { name: `${unitName} · 포트 1개` }).click();
   await expect(commId).toBeVisible();
   await expect(page.getByText('RF 설비의 포트는 통신 ID 가 있어야 합니다')).toBeVisible();
   await commId.fill('STK02-A');
@@ -219,9 +221,10 @@ test('편집기 설비 카드 규약 참조 → 저장 → 서버 반영 → 솔
   expect(dc?.timeout_overrides).toEqual({ '2': 240 });
   expect(dc?.protocol_name).toBe('프로브 표준 이재 RF');
   expect(dc?.protocol_medium).toBe('RF');
-  expect(doc.data.ports).toHaveLength(1);
-  expect(doc.data.ports[0].equip_id).toBe(doc.data.equipments[0].id);
-  expect(doc.data.ports[0].comm_id).toBe('STK02-A');
+  // 개체 포트 참조(A1 · 접점 없음 · 통신 ID 는 개체 몫) + 물리 포트(RF 주소를 든다).
+  expect(doc.data.ports).toHaveLength(2);
+  expect(doc.data.ports.every((p) => p.equip_id === doc.data.equipments[0].id)).toBeTruthy();
+  expect(doc.data.ports.find((p) => p.comm_id === 'STK02-A')).toBeTruthy();
 
   // 규약 쪽 참조: `GET /protocols/{id}/pins` 가 이 초안을 든다 — 핀은 아직 없다.
   const refsRes = await request.get(`/api/v1/protocols/${dc!.protocol_id}/pins`, auth);

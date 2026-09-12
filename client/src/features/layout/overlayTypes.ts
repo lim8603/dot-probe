@@ -38,7 +38,16 @@ export interface OverlayPose {
   theta: number;
 }
 
-export interface OverlayZone {
+/**
+ * 설계값 「사용」(ADR-066 Amendment 2 · ADR-068) — 다섯 객체 전부. 없으면 켜짐이고
+ * 켜짐은 저장 봉투에 남기지 않는다(서버와 IR 이 같은 기본값). 끄는 것은 지우는 것이
+ * 아니다 — 객체는 그대로 있고 규칙 · 통행 · 정차 · 인계만 빠진다.
+ */
+export interface Switchable {
+  enabled?: boolean;
+}
+
+export interface OverlayZone extends Switchable {
   id: string;
   name: string;
   taxonomy: ZoneTaxonomy;
@@ -47,7 +56,7 @@ export interface OverlayZone {
 }
 
 /** probe-world `RouteNode` — position 은 Pose(노드 정렬 방향 포함). */
-export interface OverlayNode {
+export interface OverlayNode extends Switchable {
   id: string;
   label?: string;
   position: OverlayPose;
@@ -64,7 +73,7 @@ export function isLinkDirection(value: unknown): value is LinkDirection {
 }
 
 /** probe-world `RouteLink`. from/to 는 같은 문서의 노드 id. */
-export interface OverlayLink {
+export interface OverlayLink extends Switchable {
   id: string;
   from: string;
   to: string;
@@ -86,14 +95,19 @@ export function isPortDirection(value: unknown): value is PortDirection {
  * probe-world `Port` — 현장이 짐을 주고받는 자리 (workspace 폴리곤은 후속).
  *
  * `node_id` 는 **접점 노드**, 로봇이 이 포트를 다루려고 서는 route node 다.
- * 필수인 이유는 그것 없이는 라우터가 닿을 수 없는 자리를 가리키기 때문이고,
- * 여러 포트가 **같은 노드**를 가리키는 것이 정상이다 — 다단 적재 랙의 1층·2층은
- * x·y 가 같고 노드는 z 를 갖지 않는다(Master #132).
+ * **선택**이다(ADR-066 Amendment 2): 개체를 놓으면 그 개체의 포트가 노드 없이
+ * 따라오고(트레이) 사람이 접점을 준다 — 켜진 포트의 접점 누락은 승격 게이트가
+ * 거른다. 여러 포트가 **같은 노드**를 가리키는 것이 정상이다 — 다단 적재 랙의
+ * 1층·2층은 x·y 가 같고 노드는 z 를 갖지 않는다(Master #132).
+ *
+ * `equipment_port_id` 가 있으면 **개체 포트 참조**다 — 별칭 · 단 · 통신 ID · `enabled`
+ * 는 서버가 GET 에서 개체로부터 채우는 읽기 전용 파생값이고, 저장할 때 벗긴다.
+ * 배치가 정하는 것은 접점 · 방향 · 위치뿐이다. 없으면 물리만 있는 포트로 제 값을 든다.
  */
-export interface OverlayPort {
+export interface OverlayPort extends Switchable {
   id: string;
   label?: string;
-  node_id: string;
+  node_id?: string;
   /** 그 노드 스택에서의 순서(낮은 단이 먼저). 단일 포트면 없다. */
   level?: number;
   /** 접점 노드와 다를 때의 포트 고유 좌표. 없으면 노드 위치가 대신한다. */
@@ -105,12 +119,19 @@ export interface OverlayPort {
    * 물리만 있는 포트다 — 누락이 아니라 "직접 통신 대상이 아니다"라는 값(D2).
    */
   equip_id?: string;
+  /** 소유 배치가 가리키는 개체의 포트 키(`equipments.ports[].id`) — 있으면 참조 포트. */
+  equipment_port_id?: string;
   /**
    * 통신 ID — 로봇이 이 포트를 **무선(RF)** 으로 지목하는 주소 (ADR-061: 통신 ID 는
    * 포트에 산다). 소유 설비의 규약 매체가 RF 일 때만 뜻이 있고, IR 은 마주봄이 주소라
-   * 없다. RF 포트에 비어 있으면 경고이지 저장 거부는 아니다.
+   * 없다. RF 포트에 비어 있으면 경고이지 저장 거부는 아니다. 참조 포트에서는 개체의 값.
    */
   comm_id?: string;
+}
+
+/** 개체 포트 참조인가 — 별칭 · 단 · 통신 ID · 사용은 개체 화면에서 고친다. */
+export function isUnitPort(port: OverlayPort): boolean {
+  return typeof port.equipment_port_id === 'string' && port.equipment_port_id.length > 0;
 }
 
 /**
@@ -139,7 +160,7 @@ export interface OverlayDirectComm {
   protocol_is_system?: boolean;
 }
 
-export interface OverlayEquipment {
+export interface OverlayEquipment extends Switchable {
   id: string;
   /** 기준정보 개체 id (`equipments.id`). 없으면 옛 오버레이. */
   equipment_id?: string;
@@ -183,6 +204,9 @@ function parseDirectComm(raw: unknown): { direct_comm?: OverlayDirectComm } {
   if (typeof dc.protocol_is_system === 'boolean') out.protocol_is_system = dc.protocol_is_system;
   return { direct_comm: out };
 }
+
+/** 서버가 개체 포트에서 채우는 파생 키 — 참조 포트의 저장 봉투에는 싣지 않는다. */
+const DERIVED_PORT_KEYS = ['label', 'level', 'comm_id', 'enabled'] as const;
 
 /** 서버가 개체·타입에서 채우는 파생 키 — 저장 봉투에는 싣지 않는다. */
 const DERIVED_EQUIPMENT_KEYS = [
@@ -259,7 +283,9 @@ function parseZone(raw: unknown): OverlayZone[] {
       : [],
   );
   if (polygon.length < 3) return [];
-  return [{ id: z.id, name: typeof z.name === 'string' ? z.name : '', taxonomy: z.taxonomy, polygon }];
+  return [
+    { id: z.id, name: typeof z.name === 'string' ? z.name : '', taxonomy: z.taxonomy, polygon, ...parseEnabled(z.enabled) },
+  ];
 }
 
 function parsePose(raw: unknown): OverlayPose | null {
@@ -273,6 +299,11 @@ function parseLabel(raw: unknown): { label?: string } {
   return typeof raw === 'string' && raw ? { label: raw } : {};
 }
 
+/** 설계값 「사용」 — bool 일 때만 든다(없으면 켜짐). */
+function parseEnabled(raw: unknown): { enabled?: boolean } {
+  return typeof raw === 'boolean' ? { enabled: raw } : {};
+}
+
 function parseNode(raw: unknown): OverlayNode[] {
   if (!raw || typeof raw !== 'object') return [];
   const n = raw as Record<string, unknown>;
@@ -282,7 +313,7 @@ function parseNode(raw: unknown): OverlayNode[] {
   const constraints = Array.isArray(n.constraints)
     ? n.constraints.filter((c): c is string => typeof c === 'string')
     : [];
-  return [{ id: n.id, ...parseLabel(n.label), position, constraints }];
+  return [{ id: n.id, ...parseLabel(n.label), position, constraints, ...parseEnabled(n.enabled) }];
 }
 
 function parseLink(raw: unknown): OverlayLink[] {
@@ -299,6 +330,7 @@ function parseLink(raw: unknown): OverlayLink[] {
       direction: l.direction,
       ...(typeof l.speed_limit === 'number' ? { speed_limit: l.speed_limit } : {}),
       ...(typeof l.cost === 'number' ? { cost: l.cost } : {}),
+      ...parseEnabled(l.enabled),
     },
   ];
 }
@@ -307,20 +339,22 @@ function parsePort(raw: unknown): OverlayPort[] {
   if (!raw || typeof raw !== 'object') return [];
   const p = raw as Record<string, unknown>;
   if (typeof p.id !== 'string' || !p.id) return [];
-  // 접점 노드가 없으면 포트가 아니다 — 좌표만 있는 항목은 #132 이전의 앵커이고,
-  // 어느 노드였는지는 현장만 안다. 지어내지 않고 버린다(서버는 422 로 막는다).
-  if (typeof p.node_id !== 'string' || !p.node_id) return [];
+  // 접점 노드는 선택이다(ADR-066 Amendment 2) — 없으면 트레이의 포트. 있으면 문자열.
   const pose = parsePose(p.pose);
   return [
     {
       id: p.id,
       ...parseLabel(p.label),
-      node_id: p.node_id,
+      ...(typeof p.node_id === 'string' && p.node_id ? { node_id: p.node_id } : {}),
       ...(typeof p.level === 'number' && Number.isInteger(p.level) ? { level: p.level } : {}),
       ...(pose ? { pose } : {}),
       ...(isPortDirection(p.direction) ? { direction: p.direction } : {}),
       ...(typeof p.equip_id === 'string' && p.equip_id ? { equip_id: p.equip_id } : {}),
+      ...(typeof p.equipment_port_id === 'string' && p.equipment_port_id
+        ? { equipment_port_id: p.equipment_port_id }
+        : {}),
       ...(typeof p.comm_id === 'string' && p.comm_id.trim() ? { comm_id: p.comm_id } : {}),
+      ...parseEnabled(p.enabled),
     },
   ];
 }
@@ -349,6 +383,7 @@ function parseEquipment(raw: unknown): OverlayEquipment[] {
         : {}),
       ...(typeof e.type_is_system === 'boolean' ? { type_is_system: e.type_is_system } : {}),
       ...parseDirectComm(e.direct_comm),
+      ...parseEnabled(e.enabled),
     },
   ];
 }
@@ -368,6 +403,13 @@ function serializeEquipment(equipment: OverlayEquipment): Record<string, unknown
   return out;
 }
 
+/** 저장 봉투용 포트 — 개체 포트 참조는 참조 · 접점 · 방향 · 위치만 남긴다. */
+function serializePort(port: OverlayPort): Record<string, unknown> {
+  const out: Record<string, unknown> = { ...port };
+  if (isUnitPort(port)) for (const key of DERIVED_PORT_KEYS) delete out[key];
+  return out;
+}
+
 /** 편집기 모델을 서버 `data` 봉투로. 모르는 키는 그대로 돌려준다. */
 export function serializeOverlay(doc: OverlayDocument): Record<string, unknown> {
   return {
@@ -375,7 +417,7 @@ export function serializeOverlay(doc: OverlayDocument): Record<string, unknown> 
     zones: doc.zones,
     nodes: doc.nodes,
     links: doc.links,
-    ports: doc.ports,
+    ports: doc.ports.map(serializePort),
     equipments: doc.equipments.map(serializeEquipment),
   };
 }

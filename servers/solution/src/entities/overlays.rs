@@ -10,6 +10,14 @@
 //! 쓰기는 **draft 전용**(ADR-020: live/retired 번들은 불변, 고치려면 clone).
 //! 가드는 `solutions::update` 선례대로 SQL 술어에 태워 버전 검사와 같은
 //! 원자성을 갖는다.
+//!
+//! **포트는 설비 개체가 소유한다**(ADR-066 Amendment 2). 개체 참조 배치를 저장하면
+//! 그 개체의 포트 목록(`equipments.ports`)이 오버레이 포트로 **하나씩 서고**
+//! (`equipment_port_id` 참조 · [`reconcile_unit_ports`]), 배치가 정하는 것은 접점
+//! 노드 · 방향 · 위치뿐이다. 별칭 · 단 · 통신 ID · `enabled` 는 저장 때 벗기고 읽을 때
+//! 개체에서 채운다(배치의 이름 · 타입과 같은 규칙). 접점 노드는 **선택**이다 —
+//! 켜진 포트의 접점 누락은 승격 게이트(`world_ir`)가 거른다. 다섯 컬렉션 전부
+//! `enabled`(설계값 · 기본 true · ADR-068)를 가진다.
 
 use axum::extract::{Path, State};
 use axum::http::HeaderMap;
@@ -48,10 +56,14 @@ pub struct Overlay {
     /// `{ "zones": [ { id, name, taxonomy, polygon: [[x, y], ...] } ],
     ///    "nodes": [ { id, label?, position: { x, y, theta }, constraints? } ],
     ///    "links": [ { id, from, to, direction, speed_limit?, cost? } ],
-    ///    "ports": [ { id, label?, node_id, level?, pose?, workspace? } ],
+    ///    "ports": [ { id, equip_id?, equipment_port_id?, node_id?, direction?, pose?, workspace?,
+    ///                 label?, level?, comm_id?, enabled? } ],
     ///    "equipments": [ { id, equipment_id?, label?, equipment_type?, pose, properties?,
-    ///                       direct_comm?: { protocol_id, timeout_overrides? } } ] }`
-    /// — 노드·링크·포트·설비 형태는 `probe_world::entity` 캐노니컬을 따른다. 설비는
+    ///                       direct_comm?: { protocol_id, timeout_overrides? }, enabled? } ] }`
+    /// — 노드·링크·포트·설비 형태는 `probe_world::entity` 캐노니컬을 따른다. 포트가
+    /// `equipment_port_id` 로 개체 포트를 가리키면 `label`·`level`·`comm_id`·`enabled` 는
+    /// **읽을 때 개체에서 채우고** 저장할 때 벗긴다(ADR-066 Amendment 2); 없으면 물리만
+    /// 있는 포트로 제 값을 든다. 다섯 컬렉션의 `enabled` 는 설계값(없으면 true). 설비는
     /// `equipment_id`(기준정보 개체 참조, ADR-062)가 있으면 `label`·`equipment_type`·
     /// `properties`·`type_name`·`manufacturer_id`·`type_is_system` 을 **읽을 때 채워 주고**
     /// 저장할 때 벗긴다; 없으면 옛 오버레이(종류 문자열)다. `direct_comm` 은 규약
@@ -111,6 +123,10 @@ async fn upsert(
     check_refs_exist(&state.pool, &body.data).await?;
     check_protocol_refs(&state.pool, id, &body.data).await?;
     let mut data = body.data;
+    // 개체 참조 배치의 포트는 개체 목록이 정본이다 — 빠진 참조를 세우고 사라진
+    // 참조를 걷은 뒤(멱등), 개체에서 오는 값을 벗기고 저장한다.
+    let units = unit_ports(&state.pool, &equipment_refs(&data)).await?;
+    reconcile_unit_ports(&mut data, &units)?;
     strip_derived(&mut data);
 
     // draft 가드는 solutions 를 건 SELECT 가, 버전 검사는 ON CONFLICT 의
@@ -217,11 +233,16 @@ pub(crate) fn validate(data: &Value) -> Result<(), ApiError> {
 /// 노드가 0~1개면 통과시킨다 — 검사할 경로가 없다. 특히 **노드 0개는 정상**
 /// 이다: 존만 그린 레이아웃도 이 마일스톤의 유효한 산출물이라, 여기서 막으면
 /// 게이트가 아니라 기능 제한이 된다.
+///
+/// **켜진 그래프만 본다**(ADR-068 결정 4): 꺼진 노드는 로봇이 서지 못하는 자리라
+/// 집합에서 빠지고, 꺼진 링크는 통행 불가라 간선이 되지 않는다. 그려 두고 끈 것을
+/// 도달 불가라고 되묻으면 「끄는 것」이 불가능해진다.
 pub(crate) fn route_graph_defect(data: &Value) -> Option<String> {
     let obj = data.as_object()?;
     let nodes = obj.get("nodes")?.as_array()?;
     let ids: Vec<&str> = nodes
         .iter()
+        .filter(|n| is_enabled(n))
         .filter_map(|n| n.get("id").and_then(Value::as_str))
         .collect();
     if ids.len() < 2 {
@@ -233,6 +254,9 @@ pub(crate) fn route_graph_defect(data: &Value) -> Option<String> {
     let mut backward = vec![Vec::new(); ids.len()];
     let empty = Vec::new();
     for link in obj.get("links").and_then(Value::as_array).unwrap_or(&empty) {
+        if !is_enabled(link) {
+            continue;
+        }
         let (Some(from), Some(to), Some(direction)) = (
             link.get("from").and_then(Value::as_str).and_then(index),
             link.get("to").and_then(Value::as_str).and_then(index),
@@ -337,6 +361,22 @@ fn item_object<'a>(
     Ok((o, id))
 }
 
+/// 설계값 `enabled`(ADR-066 Amendment 2 · ADR-068) — 있으면 bool. 없으면 켜짐이다.
+/// 문자열 `"false"` 같은 값을 통과시키면 IR 에서 켜짐으로 읽혀 조용히 어긋난다.
+fn validate_enabled(o: &serde_json::Map<String, Value>, ctx: &str) -> Result<(), ApiError> {
+    match o.get("enabled") {
+        None | Some(Value::Bool(_)) => Ok(()),
+        Some(_) => Err(ApiError::Validation(format!(
+            "{ctx}.enabled must be a boolean"
+        ))),
+    }
+}
+
+/// 설계값 읽기 — 없으면 켜짐 (`world_ir::is_enabled` 와 같은 규칙).
+fn is_enabled(item: &Value) -> bool {
+    item.get("enabled").and_then(Value::as_bool).unwrap_or(true)
+}
+
 /// probe-world `Pose` — `{ x, y, theta }` 숫자 3필드 (`super::validate_pose_value` 공유).
 fn validate_pose(o: &serde_json::Map<String, Value>, key: &str, ctx: &str) -> Result<(), ApiError> {
     let value = o.get(key).unwrap_or(&Value::Null);
@@ -405,6 +445,7 @@ fn validate_nodes(obj: &serde_json::Map<String, Value>) -> Result<Vec<String>, A
         let ctx = format!("node[{i}]");
         let (n, _) = item_object(node, &ctx, &mut seen)?;
         validate_pose(n, "position", &ctx)?;
+        validate_enabled(n, &ctx)?;
         if let Some(constraints) = n.get("constraints") {
             let ok = constraints
                 .as_array()
@@ -430,6 +471,7 @@ fn validate_links(
     for (i, link) in links.iter().enumerate() {
         let ctx = format!("link[{i}]");
         let (l, _) = item_object(link, &ctx, &mut seen)?;
+        validate_enabled(l, &ctx)?;
 
         for endpoint in ["from", "to"] {
             let node = l
@@ -471,12 +513,15 @@ fn validate_links(
     Ok(())
 }
 
-/// 포트 검증 — **접점 노드가 필수**이고 그 노드가 실재해야 한다.
+/// 포트 검증 — 접점 노드는 **선택**이되, 있으면 그 노드가 실재해야 한다
+/// (ADR-066 Amendment 2 결정 11).
 ///
-/// 링크의 `from`/`to` 와 같은 규칙을 쓰는 이유가 있다: 포트는 주문이 지목하는
-/// 목적지이고, 없는 노드를 가리키는 포트는 **저장 시점에는 조용하다가 주문
-/// 발행 때 `DestinationUnavailable` 로** 드러난다 — 원인(레이아웃)에서 가장 먼
-/// 자리다.
+/// 없는 노드를 가리키는 포트를 저장에서 막는 이유: 포트는 주문이 지목하는
+/// 목적지이고, 그것은 **저장 시점에는 조용하다가 주문 발행 때
+/// `DestinationUnavailable` 로** 드러난다 — 원인(레이아웃)에서 가장 먼 자리다.
+/// 반면 접점이 **아직 없는** 포트는 정상이다 — 개체를 놓으면 그 개체의 포트가
+/// 노드 없이 따라오고(트레이), 사람이 편집기에서 접점을 준다. 켜진 포트의 접점
+/// 누락은 승격 게이트(`world_ir`)가 거른다.
 ///
 /// 같은 노드를 여러 포트가 가리키는 것은 **정상**이다(다단 적재 랙의 1층·2층은
 /// x·y 가 같고 노드는 z 를 갖지 않는다). 그래서 `node_id` 중복은 막지 않고,
@@ -492,18 +537,22 @@ fn validate_ports(
         let ctx = format!("port[{i}]");
         let (p, _) = item_object(port, &ctx, &mut seen)?;
 
-        let node = p
-            .get("node_id")
-            .and_then(Value::as_str)
-            .filter(|s| !s.trim().is_empty())
-            .ok_or_else(|| {
-                ApiError::Validation(format!("{ctx}.node_id must be a non-empty string"))
-            })?;
-        if !node_ids.iter().any(|id| id == node) {
-            return Err(ApiError::Validation(format!(
-                "{ctx}.node_id references unknown node `{node}`"
-            )));
+        match p.get("node_id") {
+            None | Some(Value::Null) => {}
+            Some(Value::String(node)) if !node.trim().is_empty() => {
+                if !node_ids.iter().any(|id| id == node) {
+                    return Err(ApiError::Validation(format!(
+                        "{ctx}.node_id references unknown node `{node}`"
+                    )));
+                }
+            }
+            Some(_) => {
+                return Err(ApiError::Validation(format!(
+                    "{ctx}.node_id must be a non-empty string or null"
+                )));
+            }
         }
+        validate_enabled(p, &ctx)?;
 
         // `level` 은 스택 순서라 정수여야 한다. 없으면 그 노드의 단일 포트다.
         if let Some(level) = p.get("level")
@@ -559,6 +608,25 @@ fn validate_ports(
                 )));
             }
         }
+
+        // 개체 포트 참조(ADR-066 Amendment 2)는 소유 배치와 함께 온다 — 어느 개체의
+        // 포트인지는 배치가 말한다. 그 개체에 실제로 있는 키인지는 DB 를 봐야 하므로
+        // `reconcile_unit_ports` 가 본다.
+        match p.get("equipment_port_id") {
+            None | Some(Value::Null) => {}
+            Some(Value::String(key)) if !key.trim().is_empty() => {
+                if p.get("equip_id").and_then(Value::as_str).is_none() {
+                    return Err(ApiError::Validation(format!(
+                        "{ctx}.equipment_port_id needs equip_id — the placement that carries the unit"
+                    )));
+                }
+            }
+            Some(_) => {
+                return Err(ApiError::Validation(format!(
+                    "{ctx}.equipment_port_id must be a non-empty string or null"
+                )));
+            }
+        }
     }
     Ok(())
 }
@@ -606,6 +674,7 @@ fn validate_equipments(obj: &serde_json::Map<String, Value>) -> Result<Vec<Strin
         }
         validate_pose(e, "pose", &ctx)?;
         validate_direct_comm(e, &ctx)?;
+        validate_enabled(e, &ctx)?;
     }
     Ok(seen.into_iter().map(str::to_owned).collect())
 }
@@ -729,27 +798,185 @@ pub(crate) fn equipment_refs(data: &Value) -> Vec<Uuid> {
         .unwrap_or_default()
 }
 
+/// 개체 포트에서 오는 키 — 참조 포트(`equipment_port_id`)는 저장 때 벗기고 읽을 때 채운다.
+const DERIVED_PORT_KEYS: [&str; 4] = ["label", "level", "comm_id", "enabled"];
+
 /// 저장 전: 개체 참조 배치는 참조·포즈·배치 속성만 남긴다 — 오버레이가 이름·타입을
-/// 복제하면 기준정보와 어긋난 채로 살아남는다(ADR-062 결정 3).
+/// 복제하면 기준정보와 어긋난 채로 살아남는다(ADR-062 결정 3). 개체 포트 참조도
+/// 같다 — 별칭 · 단 · 통신 ID · `enabled` 는 개체의 사실이다(ADR-066 Amendment 2).
 fn strip_derived(data: &mut Value) {
-    let Some(items) = data.get_mut("equipments").and_then(Value::as_array_mut) else {
-        return;
-    };
-    for item in items.iter_mut() {
-        let Some(obj) = item.as_object_mut() else {
-            continue;
-        };
-        if obj.get("equipment_id").and_then(Value::as_str).is_some() {
-            for key in DERIVED_EQUIPMENT_KEYS {
-                obj.remove(key);
+    if let Some(items) = data.get_mut("equipments").and_then(Value::as_array_mut) {
+        for item in items.iter_mut() {
+            let Some(obj) = item.as_object_mut() else {
+                continue;
+            };
+            if obj.get("equipment_id").and_then(Value::as_str).is_some() {
+                for key in DERIVED_EQUIPMENT_KEYS {
+                    obj.remove(key);
+                }
             }
-        }
-        if let Some(Value::Object(dc)) = obj.get_mut("direct_comm") {
-            for key in DERIVED_PROTOCOL_KEYS {
-                dc.remove(key);
+            if let Some(Value::Object(dc)) = obj.get_mut("direct_comm") {
+                for key in DERIVED_PROTOCOL_KEYS {
+                    dc.remove(key);
+                }
             }
         }
     }
+    if let Some(items) = data.get_mut("ports").and_then(Value::as_array_mut) {
+        for item in items.iter_mut() {
+            let Some(obj) = item.as_object_mut() else {
+                continue;
+            };
+            if obj
+                .get("equipment_port_id")
+                .and_then(Value::as_str)
+                .is_some()
+            {
+                for key in DERIVED_PORT_KEYS {
+                    obj.remove(key);
+                }
+            }
+        }
+    }
+}
+
+/// 한 개체의 포트 목록 — 정합과 보강의 입력.
+#[derive(Debug, Clone, FromRow)]
+pub(crate) struct UnitPorts {
+    pub id: Uuid,
+    pub ports: Value,
+}
+
+/// 참조된 개체들의 포트 목록.
+async fn unit_ports(pool: &sqlx::PgPool, refs: &[Uuid]) -> ApiResult<Vec<UnitPorts>> {
+    if refs.is_empty() {
+        return Ok(Vec::new());
+    }
+    Ok(
+        sqlx::query_as::<_, UnitPorts>("SELECT id, ports FROM equipments WHERE id = ANY($1)")
+            .bind(refs)
+            .fetch_all(pool)
+            .await?,
+    )
+}
+
+/// `(배치 id, 개체 id)` — 개체 참조 배치만.
+fn unit_placements(data: &Value) -> Vec<(String, Uuid)> {
+    data.get("equipments")
+        .and_then(Value::as_array)
+        .map(|items| {
+            items
+                .iter()
+                .filter_map(|e| {
+                    let id = e.get("id")?.as_str()?;
+                    let unit = Uuid::parse_str(e.get("equipment_id")?.as_str()?).ok()?;
+                    Some((id.to_owned(), unit))
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// 저장 전: 개체 참조 배치마다 그 개체의 포트가 오버레이 포트로 **하나씩** 서게
+/// 한다(ADR-066 Amendment 2 결정 10 — 「놓으면 그 개체의 포트가 따라온다」).
+///
+/// - 개체 포트 P 를 가리키는 행(`equip_id` = 배치 · `equipment_port_id` = P)이 있으면
+///   그대로(접점 · 방향 · 위치는 사람이 정한 값). 없으면 `{배치}-{P}` 로 새로 선다 —
+///   접점 없이(트레이). 옛 이름 규칙으로 이미 있던 물리 포트 `{배치}-{P}` 는 참조로
+///   **승격**한다(이행 · 손으로 준 접점을 잃지 않는다).
+/// - 개체에서 사라진 포트를 가리키는 행은 걷는다(「지우면 배치의 접점도 함께
+///   풀린다」 — 시안 문구). 개체가 없는 배치의 포트 참조는 422.
+///
+/// 같은 문서를 다시 저장하면 아무것도 바뀌지 않는다(멱등).
+pub(crate) fn reconcile_unit_ports(data: &mut Value, units: &[UnitPorts]) -> Result<(), ApiError> {
+    let placements = unit_placements(data);
+    let placement_of = |equip: &str| placements.iter().find(|(id, _)| id == equip);
+    let ports_of = |unit: Uuid| {
+        units
+            .iter()
+            .find(|u| u.id == unit)
+            .map(|u| super::equipments::parse_ports(&u.ports))
+            .unwrap_or_default()
+    };
+
+    let Some(obj) = data.as_object_mut() else {
+        return Ok(());
+    };
+    let needs_ports = !placements.is_empty();
+    if !obj.contains_key("ports") && needs_ports {
+        obj.insert("ports".into(), Value::Array(Vec::new()));
+    }
+    let Some(ports) = obj.get_mut("ports").and_then(Value::as_array_mut) else {
+        return Ok(());
+    };
+
+    // 걷기 — 참조가 더는 가리킬 것이 없는 행. 배치가 개체를 참조하지 않으면 422.
+    let mut orphan = None;
+    let mut keep = Vec::with_capacity(ports.len());
+    for (i, port) in ports.iter().enumerate() {
+        let key = port.get("equipment_port_id").and_then(Value::as_str);
+        let Some(key) = key else {
+            keep.push(true);
+            continue;
+        };
+        let equip = port.get("equip_id").and_then(Value::as_str).unwrap_or("");
+        match placement_of(equip) {
+            None => {
+                orphan = Some(format!(
+                    "port[{i}].equipment_port_id needs a placement that references a registered unit"
+                ));
+                keep.push(false);
+            }
+            Some((_, unit)) => keep.push(ports_of(*unit).iter().any(|p| p.id == key)),
+        }
+    }
+    if let Some(reason) = orphan {
+        return Err(ApiError::Validation(reason));
+    }
+    let mut kept = keep.into_iter();
+    ports.retain(|_| kept.next().unwrap_or(true));
+
+    // 세우기 — 배치마다 개체 포트 하나씩.
+    for (placement, unit) in &placements {
+        for unit_port in ports_of(*unit) {
+            let referenced = ports.iter().any(|p| {
+                p.get("equip_id").and_then(Value::as_str) == Some(placement.as_str())
+                    && p.get("equipment_port_id").and_then(Value::as_str)
+                        == Some(unit_port.id.as_str())
+            });
+            if referenced {
+                continue;
+            }
+            let legacy_id = format!("{placement}-{}", unit_port.id);
+            let adoptable = ports.iter_mut().find(|p| {
+                p.get("id").and_then(Value::as_str) == Some(legacy_id.as_str())
+                    && p.get("equipment_port_id").is_none_or(Value::is_null)
+                    && p.get("equip_id")
+                        .and_then(Value::as_str)
+                        .is_none_or(|e| e == placement)
+            });
+            if let Some(Value::Object(existing)) = adoptable {
+                existing.insert("equip_id".into(), json!(placement));
+                existing.insert("equipment_port_id".into(), json!(unit_port.id));
+                continue;
+            }
+            let mut id = legacy_id.clone();
+            let mut n = 1;
+            while ports
+                .iter()
+                .any(|p| p.get("id").and_then(Value::as_str) == Some(id.as_str()))
+            {
+                n += 1;
+                id = format!("{legacy_id}-{n}");
+            }
+            ports.push(json!({
+                "id": id,
+                "equip_id": placement,
+                "equipment_port_id": unit_port.id,
+            }));
+        }
+    }
+    Ok(())
 }
 
 #[derive(FromRow)]
@@ -857,25 +1084,38 @@ struct EquipmentFacts {
     manufacturer_id: Option<Uuid>,
     type_is_system: bool,
     properties: Value,
+    ports: Value,
 }
 
 /// 읽기 후: 개체 참조 배치에 개체·타입의 사실을 채운다. `properties` 는 개체
 /// 속성이다(공유 제원은 타입이 든다 — 필요해지면 그때 실어 나른다). 지워진 개체를
 /// 가리키는 배치는 그대로 두되 채우지 않는다(삭제는 배치가 있으면 409 라 정상
-/// 경로에선 생기지 않는다).
-async fn enrich(pool: &sqlx::PgPool, data: &mut Value) -> ApiResult<()> {
+/// 경로에선 생기지 않는다). 개체 포트 참조는 별칭 · 단 · 통신 ID · `enabled` 를
+/// 개체에서 채우고, 개체에 더는 없는 포트를 가리키는 행은 걷는다.
+///
+/// `pub(crate)`: 승격 게이트 · 참조표도 **보강된** 오버레이를 읽어야 한다 — 저장본의
+/// 참조 포트에는 `enabled` 가 없어, 그대로 읽으면 꺼진 포트가 켜진 것으로 조립된다.
+pub(crate) async fn enrich(pool: &sqlx::PgPool, data: &mut Value) -> ApiResult<()> {
     enrich_protocols(pool, data).await?;
     let refs = equipment_refs(data);
     if refs.is_empty() {
         return Ok(());
     }
     let facts = sqlx::query_as::<_, EquipmentFacts>(
-        "SELECT id, name, type_name, equipment_type, manufacturer_id, type_is_system, properties
+        "SELECT id, name, type_name, equipment_type, manufacturer_id, type_is_system, properties, ports
          FROM equipment_rows WHERE id = ANY($1)",
     )
     .bind(&refs)
     .fetch_all(pool)
     .await?;
+    let units: Vec<UnitPorts> = facts
+        .iter()
+        .map(|f| UnitPorts {
+            id: f.id,
+            ports: f.ports.clone(),
+        })
+        .collect();
+    apply_unit_ports(data, &units);
     let Some(items) = data.get_mut("equipments").and_then(Value::as_array_mut) else {
         return Ok(());
     };
@@ -904,6 +1144,59 @@ async fn enrich(pool: &sqlx::PgPool, data: &mut Value) -> ApiResult<()> {
         obj.insert("type_is_system".into(), Value::Bool(f.type_is_system));
     }
     Ok(())
+}
+
+/// 읽기 후: 개체 포트 참조에 개체의 사실을 채운다(`reconcile_unit_ports` 의 읽기 짝).
+/// 개체에 없는 키를 가리키는 행은 걷는다 — 다음 저장이 같은 결론을 내므로 읽기가
+/// 먼저 그 모습을 보여 준다.
+fn apply_unit_ports(data: &mut Value, units: &[UnitPorts]) {
+    let placements = unit_placements(data);
+    let unit_ports: Vec<(Uuid, Vec<super::equipments::EquipmentPort>)> = units
+        .iter()
+        .map(|u| (u.id, super::equipments::parse_ports(&u.ports)))
+        .collect();
+    let Some(ports) = data.get_mut("ports").and_then(Value::as_array_mut) else {
+        return;
+    };
+    ports.retain_mut(|port| {
+        let Some(key) = port
+            .get("equipment_port_id")
+            .and_then(Value::as_str)
+            .map(str::to_owned)
+        else {
+            return true;
+        };
+        let equip = port.get("equip_id").and_then(Value::as_str).unwrap_or("");
+        let unit = placements
+            .iter()
+            .find(|(id, _)| id == equip)
+            .map(|(_, u)| *u);
+        let fact = unit.and_then(|u| {
+            unit_ports
+                .iter()
+                .find(|(id, _)| *id == u)
+                .and_then(|(_, list)| list.iter().find(|p| p.id == key))
+        });
+        let Some(fact) = fact else {
+            return false;
+        };
+        if let Some(obj) = port.as_object_mut() {
+            for key in DERIVED_PORT_KEYS {
+                obj.remove(key);
+            }
+            if let Some(label) = &fact.label {
+                obj.insert("label".into(), json!(label));
+            }
+            if let Some(level) = fact.level {
+                obj.insert("level".into(), json!(level));
+            }
+            if let Some(comm) = &fact.comm_id {
+                obj.insert("comm_id".into(), json!(comm));
+            }
+            obj.insert("enabled".into(), Value::Bool(fact.enabled));
+        }
+        true
+    });
 }
 
 /// 쓰기 전: 참조한 개체가 전부 기준정보에 있어야 한다.
@@ -984,6 +1277,84 @@ mod tests {
                 }))
                 .collect::<Vec<_>>(),
         })
+    }
+
+    /// ADR-068 결정 4 — 꺼진 링크는 간선이 아니고 꺼진 노드는 집합 밖이다. 링크
+    /// 하나를 끄면 그 너머가 도달 불가가 되고, 그 너머의 노드까지 끄면 다시 통과한다.
+    #[test]
+    fn disabled_links_and_nodes_leave_the_checked_graph() {
+        let mut doc = graph(
+            &["a", "b", "c"],
+            &[("a", "b", "Bidirectional"), ("b", "c", "Bidirectional")],
+        );
+        assert!(super::route_graph_defect(&doc).is_none());
+        doc["links"][1]["enabled"] = serde_json::json!(false);
+        assert!(super::route_graph_defect(&doc).is_some_and(|s| s.contains('c')));
+        doc["nodes"][2]["enabled"] = serde_json::json!(false);
+        assert!(super::route_graph_defect(&doc).is_none());
+    }
+
+    fn unit(id: u128, ports: &[&str]) -> super::UnitPorts {
+        super::UnitPorts {
+            id: uuid::Uuid::from_u128(id),
+            ports: serde_json::json!(
+                ports
+                    .iter()
+                    .map(|p| serde_json::json!({ "id": p }))
+                    .collect::<Vec<_>>()
+            ),
+        }
+    }
+
+    /// ADR-066 Amendment 2 — placing a unit stands its ports up as references
+    /// (node-less), a re-save changes nothing, a legacy `{placement}-{key}` port
+    /// is adopted instead of duplicated, and a port the unit no longer has is
+    /// dropped.
+    #[test]
+    fn unit_ports_follow_the_placement_and_nothing_else_moves() {
+        let unit_id = uuid::Uuid::from_u128(7);
+        let mut doc = serde_json::json!({
+            "nodes": [{ "id": "N1", "position": { "x": 0.0, "y": 0.0, "theta": 0.0 } }],
+            "equipments": [{ "id": "pl-1", "equipment_id": unit_id, "pose": { "x": 0.0, "y": 0.0, "theta": 0.0 } }],
+            "ports": [
+                { "id": "pl-1-A1", "node_id": "N1", "equip_id": "pl-1", "direction": "In" },
+                { "id": "free", "node_id": "N1" }
+            ]
+        });
+        let units = [unit(7, &["A1", "A2"])];
+        super::reconcile_unit_ports(&mut doc, &units).unwrap();
+        let ports = doc["ports"].as_array().unwrap();
+        assert_eq!(ports.len(), 3, "{ports:?}");
+        // The legacy port was adopted — its contact node and direction survive.
+        assert_eq!(ports[0]["equipment_port_id"], "A1");
+        assert_eq!(ports[0]["node_id"], "N1");
+        assert_eq!(ports[0]["direction"], "In");
+        // The free port is untouched; A2 stands up node-less.
+        assert!(ports[1].get("equipment_port_id").is_none());
+        assert_eq!(ports[2]["id"], "pl-1-A2");
+        assert_eq!(ports[2]["equip_id"], "pl-1");
+        assert!(ports[2].get("node_id").is_none());
+
+        let before = doc.clone();
+        super::reconcile_unit_ports(&mut doc, &units).unwrap();
+        assert_eq!(doc, before, "idempotent");
+
+        // A2 removed from the unit: its reference goes, the rest stays.
+        super::reconcile_unit_ports(&mut doc, &[unit(7, &["A1"])]).unwrap();
+        let ids: Vec<&str> = doc["ports"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|p| p["id"].as_str().unwrap())
+            .collect();
+        assert_eq!(ids, ["pl-1-A1", "free"]);
+
+        // A reference on a placement that carries no unit is a 422, not a guess.
+        let mut bad = serde_json::json!({
+            "equipments": [{ "id": "old", "equipment_type": "door", "pose": { "x": 0.0, "y": 0.0, "theta": 0.0 } }],
+            "ports": [{ "id": "p", "equip_id": "old", "equipment_port_id": "A1" }]
+        });
+        assert!(super::reconcile_unit_ports(&mut bad, &[]).is_err());
     }
 
     #[test]

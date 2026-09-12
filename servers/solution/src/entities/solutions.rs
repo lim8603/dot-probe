@@ -307,6 +307,24 @@ struct UnitRow {
     equipment_type: String,
 }
 
+/// The stored overlay as the gate must read it. The stored document does not
+/// carry a unit port's `enabled` (it is filled on read, ADR-066 Amendment 2),
+/// so the gate assembles from the enriched copy or it would treat a switched-off
+/// port as live.
+async fn enriched_overlay(state: &AppState, id: Uuid) -> ApiResult<Option<Value>> {
+    let data = sqlx::query_scalar::<_, Value>("SELECT data FROM overlays WHERE solution_id = $1")
+        .bind(id)
+        .fetch_optional(&state.pool)
+        .await?;
+    match data {
+        Some(mut data) => {
+            super::overlays::enrich(&state.pool, &mut data).await?;
+            Ok(Some(data))
+        }
+        None => Ok(None),
+    }
+}
+
 /// Gate (a) and the promotion artifact in one step (ADR-067 결정 3): the
 /// pinned background version must be published (a row of this map), and the
 /// overlay must assemble into a valid World IR on top of it. `Ok(Err(detail))`
@@ -989,11 +1007,7 @@ async fn promote(
         // structural validation. A solution with no layout, or one whose stored
         // geometry no longer meets the current structural invariants (e.g.
         // rules tightened after it was written), must not go live (A3 — #106).
-        let overlay_data =
-            sqlx::query_scalar::<_, Value>("SELECT data FROM overlays WHERE solution_id = $1")
-                .bind(id)
-                .fetch_optional(&state.pool)
-                .await?;
+        let overlay_data = enriched_overlay(&state, id).await?;
         let overlay_ok = overlay_data
             .as_ref()
             .is_some_and(|data| super::overlays::validate(data).is_ok());
