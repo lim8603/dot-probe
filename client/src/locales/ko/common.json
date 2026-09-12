@@ -71,6 +71,9 @@
   "user": {
     "menu": "사용자 메뉴"
   },
+  "typeSwap": {
+    "generic": "범용 · 시스템 제공"
+  },
   "action": {
     "close": "닫기",
     "add": "추가",

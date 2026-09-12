@@ -2,7 +2,7 @@ import { useCallback, useMemo, useState } from 'react';
 import { Controller, useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { z } from 'zod';
-import { Autocomplete, Box, Chip, IconButton, Stack, TextField, Typography } from '@mui/material';
+import { Autocomplete, Box, Button, Chip, IconButton, Stack, TextField, Typography } from '@mui/material';
 import type { GridColDef } from '@mui/x-data-grid';
 import { useTranslation } from 'react-i18next';
 import { Link as RouterLink } from 'react-router-dom';
@@ -11,13 +11,18 @@ import CrudEditFormDialog from '../../components/CrudForm/CrudEditFormDialog';
 import CrudConfirmDeleteDialog from '../../components/CrudForm/CrudConfirmDeleteDialog';
 import BatchCreateDialog from '../../components/master/BatchCreateDialog';
 import InstanceRuntimeLink from '../../components/master/InstanceRuntimeLink';
+import TypeSwapDialog, { type SwapOption } from '../../components/master/TypeSwapDialog';
+import { parseCellArray, summarizeCellArray } from '../../components/master/cellArray';
 import { Dns } from '../../components/icons';
 import { useCrudResource } from '../../hooks/useCrudResource';
 import { useCrudEditDialog } from '../../hooks/useCrudEditDialog';
 import { useCrudGridModels } from '../../hooks/useCrudGridModels';
 import { asStringArray, mergeCapabilities } from './capabilityList';
 import { normalizeChips } from '../../components/chips';
-import { type components } from '../../api/types';
+import { apiClient } from '../../api/client';
+import { type Paged, type components } from '../../api/types';
+import { useAppDispatch } from '../../app/hooks';
+import { notificationEnqueued } from '../ui/uiSlice';
 import { OrganizationSelect } from './OrganizationField';
 import { useOrganizations } from './useOrganizations';
 import { useBatchPrefix } from '../settings/useSettings';
@@ -121,6 +126,8 @@ export default function RobotInstancePanel({
   canWrite: boolean;
 }) {
   const { t } = useTranslation('solution');
+  const { t: tc } = useTranslation('common');
+  const dispatch = useAppDispatch();
   const crud = useCrudResource<RobotInstance, UpsertRobotInstance>('robot-instances', {
     filters: { model_id: model.id },
   });
@@ -128,6 +135,68 @@ export default function RobotInstancePanel({
   const fixed = isFixedKind(robotKindOf(model.robot_kind));
   const [batchOpen, setBatchOpen] = useState(false);
   const defaultPrefix = useBatchPrefix('robot');
+
+  // 「모델 교체」(ADR-069 · TASK-180 S8) — 후보 = 같은 종류의 다른 모델. 범용은 이 개체가
+  // 아직 범용 위에 있을 때만 후보다(실물 → 범용은 서버도 409). 열 때 한 번 읽는다.
+  const [swapFor, setSwapFor] = useState<RobotInstance | null>(null);
+  const [swapOptions, setSwapOptions] = useState<SwapOption[]>([]);
+  const [swapBusy, setSwapBusy] = useState(false);
+  const openSwap = useCallback(
+    async (row: RobotInstance) => {
+      setSwapFor(row);
+      setSwapOptions([]);
+      try {
+        const page = await apiClient.get<Paged<RobotModel>>(
+          `/robot-models?filter[robot_kind]=${encodeURIComponent(model.robot_kind)}&page_size=100&sort=name:asc`,
+        );
+        setSwapOptions(
+          page.items
+            .filter((m) => m.id !== model.id && (!m.is_system || model.is_system))
+            .map((m) => {
+              const slots = summarizeCellArray(parseCellArray(m.payload_slots));
+              return {
+                id: m.id,
+                name: m.name,
+                generic: m.is_system,
+                meta: [
+                  m.drive ? t(`robots.drive.${m.drive}`, { defaultValue: m.drive }) : null,
+                  slots.count > 0 ? t('robots.instances.swap.slots', { count: slots.count }) : null,
+                  m.max_payload_kg != null ? `${m.max_payload_kg} kg` : null,
+                ]
+                  .filter(Boolean)
+                  .join(' · '),
+              };
+            }),
+        );
+      } catch (error) {
+        const detail = error instanceof Error ? error.message : String(error);
+        dispatch(notificationEnqueued(tc('crud.failed', { detail }), 'error'));
+      }
+    },
+    [model, t, tc, dispatch],
+  );
+  const applySwap = useCallback(
+    async (modelId: string) => {
+      if (!swapFor) return;
+      setSwapBusy(true);
+      try {
+        await apiClient.put<RobotInstance>(`/robot-instances/${swapFor.id}/model`, { model_id: modelId });
+        const target = swapOptions.find((o) => o.id === modelId)?.name ?? modelId;
+        dispatch(
+          notificationEnqueued(t('robots.instances.swap.done', { serial: swapFor.serial_number, model: target }), 'success'),
+        );
+        setSwapFor(null);
+        // 이 패널은 현재 모델의 개체만 보인다 — 교체된 개체는 새 모델의 목록으로 옮겨 간다.
+        crud.refresh();
+      } catch (error) {
+        const detail = error instanceof Error ? error.message : String(error);
+        dispatch(notificationEnqueued(tc('crud.failed', { detail }), 'error'));
+      } finally {
+        setSwapBusy(false);
+      }
+    },
+    [swapFor, swapOptions, crud, dispatch, t, tc],
+  );
 
   // 폼이 편집하지 않는 capability_params_override, 그리고 능력 오버라이드의
   // 비문자열 항목은 저장 시 원본을 보존한다(058D 리뷰).
@@ -313,8 +382,35 @@ export default function RobotInstancePanel({
           </Stack>
         ),
       },
+      ...(canWrite
+        ? [
+            {
+              // 「모델 교체」 = 행 액션(시안 `RobotMasterDetail` — 개체 상세 카드가 없어 머리에
+              // 둘 자리가 없다, design-context #195). 다이얼로그 꼴은 설비 「타입 교체」와 같다.
+              field: '_swap',
+              headerName: '',
+              width: 108,
+              sortable: false,
+              filterable: false,
+              renderCell: (params) => (
+                <Button
+                  size="small"
+                  variant="outlined"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    void openSwap(params.row as RobotInstance);
+                  }}
+                  title={t('robots.instances.swap.tip')}
+                  sx={{ fontSize: 11.5, whiteSpace: 'nowrap' }}
+                >
+                  {t('robots.instances.swap.action')}
+                </Button>
+              ),
+            } satisfies GridColDef,
+          ]
+        : []),
     ],
-    [t, fixed],
+    [t, fixed, canWrite, openSwap],
   );
 
   const onSubmit = form.handleSubmit(async (values) => {
@@ -458,6 +554,20 @@ export default function RobotInstancePanel({
       </CrudEditFormDialog>
 
       <CrudConfirmDeleteDialog edit={edit} targetName={(row) => row.serial_number} />
+
+      <TypeSwapDialog
+        open={swapFor !== null}
+        title={t('robots.instances.swap.title')}
+        subtitle={t('robots.instances.swap.subtitle', { serial: swapFor?.serial_number ?? '' })}
+        note={t('robots.instances.swap.note')}
+        emptyText={t('robots.instances.swap.empty')}
+        pickLabel={t('robots.instances.swap.pick')}
+        applyLabel={t('robots.instances.swap.apply')}
+        options={swapOptions}
+        busy={swapBusy}
+        onClose={() => setSwapFor(null)}
+        onApply={(id) => void applySwap(id)}
+      />
     </Box>
   );
 }

@@ -9,15 +9,17 @@ use std::collections::HashMap;
 use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::Response;
-use axum::routing::{get, post};
+use axum::routing::{get, post, put};
 use axum::{Json, Router};
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 use sqlx::prelude::FromRow;
 use utoipa::ToSchema;
 use uuid::Uuid;
 
 use crate::app::AppState;
+use crate::auth::AuthUser;
 use crate::error::{ApiError, ApiResult};
 use crate::page::{
     ExactKind, ListSpec, PageParams, Paged, expected_updated_at, fetch_page, json_with_etag,
@@ -54,8 +56,21 @@ pub struct PayloadInstance {
     pub last_tracked_at: Option<DateTime<Utc>>,
     /// Organization label (ADR-030). Instances carry it, payload models do not.
     pub organization_id: Option<Uuid>,
+    /// `{ id, name, at, by }` of the payload type this unit pointed at before
+    /// its last 「타입 교체」 (ADR-069, `PUT /payload-instances/{id}/type`);
+    /// `None` = never.
+    #[schema(value_type = Option<Object>)]
+    pub type_swapped_from: Option<Value>,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
+}
+
+/// `PUT /payload-instances/{id}/type` body.
+#[derive(Debug, Deserialize, ToSchema)]
+pub struct SwapPayloadType {
+    /// The payload type the unit points at from now on — instance-tracked,
+    /// and not a generic type when the current one is real.
+    pub payload_id: Uuid,
 }
 
 #[derive(Debug, Deserialize, ToSchema)]
@@ -87,6 +102,85 @@ pub fn routes() -> Router<AppState> {
             "/payload-instances/{id}",
             get(get_one).put(update).delete(delete),
         )
+        .route("/payload-instances/{id}/type", put(swap_type))
+}
+
+/// What a swap reads off a payload type.
+#[derive(Debug, FromRow)]
+struct TypeFacts {
+    name: String,
+    instance_tracking: bool,
+    is_system: bool,
+}
+
+async fn type_facts(conn: &mut sqlx::PgConnection, id: Uuid) -> ApiResult<Option<TypeFacts>> {
+    Ok(sqlx::query_as::<_, TypeFacts>(
+        "SELECT name, instance_tracking, is_system FROM payloads WHERE id = $1",
+    )
+    .bind(id)
+    .fetch_optional(conn)
+    .await?)
+}
+
+/// `PUT /payload-instances/{id}/type` — 「타입 교체」 (ADR-069): the unit keeps
+/// its serial, state and usage history and points at another payload type.
+/// Refused (409) when the target is not instance-tracked (a unit of it could
+/// not exist), when a real unit would go back to a generic type, or when the
+/// body names the type it already has. Dimensions and handling are not
+/// checked here — the promotion gate's compatibility pass sees them.
+async fn swap_type(
+    State(state): State<AppState>,
+    Path(id): Path<Uuid>,
+    headers: HeaderMap,
+    user: AuthUser,
+    Json(body): Json<SwapPayloadType>,
+) -> ApiResult<Response> {
+    let expected = expected_updated_at(&headers)?;
+    let mut tx = state.pool.begin().await?;
+    let current: Option<(Uuid, DateTime<Utc>)> = sqlx::query_as(
+        "SELECT payload_id, updated_at FROM payload_instances WHERE id = $1 FOR UPDATE",
+    )
+    .bind(id)
+    .fetch_optional(&mut *tx)
+    .await?;
+    let Some((old_type, updated_at)) = current else {
+        return Err(ApiError::NotFound);
+    };
+    if expected.is_some_and(|at| at != updated_at) {
+        return Err(stale_or_missing(&state.pool, SPEC.table, id).await);
+    }
+    if body.payload_id == old_type {
+        return Err(ApiError::Conflict(
+            "the unit already points at this payload type".to_owned(),
+        ));
+    }
+    let from = type_facts(&mut tx, old_type)
+        .await?
+        .ok_or(ApiError::NotFound)?;
+    let to = type_facts(&mut tx, body.payload_id)
+        .await?
+        .ok_or_else(|| ApiError::Validation("unknown payload_id".to_owned()))?;
+    if !to.instance_tracking {
+        return Err(ApiError::Conflict(format!(
+            "`{}` is not instance-tracked — a tracked unit cannot point at it; enable \
+             instance_tracking on the type first",
+            to.name
+        )));
+    }
+    super::refuse_real_to_generic(from.is_system, to.is_system, "payload type")?;
+    let row = sqlx::query_as::<_, PayloadInstance>(
+        "UPDATE payload_instances
+         SET payload_id = $2, type_swapped_from = $3, updated_at = now()
+         WHERE id = $1
+         RETURNING *",
+    )
+    .bind(id)
+    .bind(body.payload_id)
+    .bind(super::type_swap_record(old_type, &from.name, user.user_id))
+    .fetch_one(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    Ok(json_with_etag(row.updated_at, row))
 }
 
 async fn list(

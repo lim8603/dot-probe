@@ -613,7 +613,19 @@
       "morePlacements": "另 {{count}} 处",
       "noSoftware": "未安装软件",
       "softwareLink": "在软件页面管理",
-      "seedUnset": "未指定"
+      "seedUnset": "未指定",
+      "swap": {
+        "action": "更换型号",
+        "tip": "更改该个体指向的型号 — 布置与序列号保持不变",
+        "title": "更换型号",
+        "subtitle": "更改 {{serial}} 指向的型号",
+        "note": "布置、序列号、软件不会改变 — 载货位与端口须兼容",
+        "empty": "没有同种类的其他型号 — 请先登记型号",
+        "pick": "请选择型号",
+        "apply": "更换型号",
+        "slots": "载货位 {{count}}",
+        "done": "{{serial}} → {{model}} — 现列于该型号的个体列表"
+      }
     }
   },
   "references": {
@@ -859,6 +871,17 @@
         "serialRequired": "此项为必填项",
         "integer": "只能输入 0 以上的整数",
         "tooLarge": "必须小于或等于 {{max}}"
+      },
+      "swap": {
+        "action": "更换类型",
+        "tip": "更改该个体指向的类型 — 序列号与历史保持不变",
+        "title": "更换类型",
+        "subtitle": "更改 {{serial}} 指向的类型",
+        "note": "序列号与登记历史不会改变 — 尺寸与装载方式须兼容",
+        "empty": "没有其他按个体追踪的类型 — 请先登记类型",
+        "pick": "请选择类型",
+        "apply": "更换类型",
+        "done": "{{serial}} → {{type}} — 现列于该类型的个体列表"
       }
     }
   },

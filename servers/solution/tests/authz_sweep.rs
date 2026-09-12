@@ -131,12 +131,16 @@ const EXPECTED: &[(&str, &str, Tier)] = &[
     ("DELETE", "/organizations/{id}", Tier::Administrator),
     ("POST", "/payload-instances", Tier::Administrator),
     ("PUT", "/payload-instances/{id}", Tier::Administrator),
+    // 「타입 교체」(ADR-069) — an instance edit with its own rules, same tier.
+    ("PUT", "/payload-instances/{id}/type", Tier::Administrator),
     ("DELETE", "/payload-instances/{id}", Tier::Administrator),
     ("POST", "/payloads", Tier::Administrator),
     ("PUT", "/payloads/{id}", Tier::Administrator),
     ("DELETE", "/payloads/{id}", Tier::Administrator),
     ("POST", "/robot-instances", Tier::Administrator),
     ("PUT", "/robot-instances/{id}", Tier::Administrator),
+    // 「모델 교체」(ADR-069) — an instance edit with its own rules, same tier.
+    ("PUT", "/robot-instances/{id}/model", Tier::Administrator),
     ("DELETE", "/robot-instances/{id}", Tier::Administrator),
     ("POST", "/robot-models", Tier::Administrator),
     ("PUT", "/robot-models/{id}", Tier::Administrator),
@@ -435,6 +439,8 @@ fn probe_body(method: &str, path: &str) -> Option<Value> {
         ("POST", "/robot-instances/batch") => Some(json!({
             "model_id": Uuid::new_v4(), "serial_prefix": "authz-", "start_no": 1, "count": 1
         })),
+        ("PUT", "/robot-instances/{id}/model") => Some(json!({ "model_id": Uuid::new_v4() })),
+        ("PUT", "/payload-instances/{id}/type") => Some(json!({ "payload_id": Uuid::new_v4() })),
         ("POST", "/equipments/batch") => Some(json!({
             "type_id": Uuid::new_v4(), "serial_prefix": "authz-", "start_no": 1, "count": 1
         })),

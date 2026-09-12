@@ -31,6 +31,7 @@ const SPEC: ListSpec = ListSpec {
     filter_exact: &[
         ("robot_type", ExactKind::Text),
         ("robot_kind", ExactKind::Text),
+        ("is_system", ExactKind::Bool),
         ("manufacturer_id", ExactKind::Uuid),
     ],
     filter_like: &["name"],
@@ -154,6 +155,10 @@ pub struct RobotModel {
     /// What the robot carries — a `CellArray` (ADR-066).
     #[schema(value_type = Object)]
     pub payload_slots: Value,
+    /// Seeded generic model ("vendor not decided yet", ADR-069 · 0057):
+    /// undeletable, and never the target of a swap from a real model. Set by
+    /// seed rows only — no seed exists yet, so every row reads `false`.
+    pub is_system: bool,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
 }
@@ -438,6 +443,18 @@ async fn delete(
     headers: HeaderMap,
 ) -> ApiResult<StatusCode> {
     let expected = expected_updated_at(&headers)?;
+    // A generic system model is the seed itself (ADR-069) — like the generic
+    // equipment types, it stays.
+    let is_system: Option<bool> =
+        sqlx::query_scalar("SELECT is_system FROM robot_models WHERE id = $1")
+            .bind(id)
+            .fetch_optional(&state.pool)
+            .await?;
+    if is_system == Some(true) {
+        return Err(ApiError::Conflict(
+            "a generic system model cannot be deleted".to_owned(),
+        ));
+    }
     let result = sqlx::query(
         "DELETE FROM robot_models
          WHERE id = $1 AND ($2::timestamptz IS NULL OR updated_at = $2)",

@@ -54,7 +54,39 @@ pub(crate) fn validate_pose_value(
     Ok(())
 }
 
-/// Default JSON value `[]` for optional JSONB array columns.
+/// The record a unit keeps of its last type swap (ADR-069 — `type_swapped_from`
+/// on `robot_instances` · `payload_instances` · `equipments`): the type it
+/// pointed at before, when, and who. One record, overwritten by the next
+/// swap — there is no undo, one swaps again.
+pub(crate) fn type_swap_record(
+    from_id: uuid::Uuid,
+    from_name: &str,
+    by: uuid::Uuid,
+) -> serde_json::Value {
+    serde_json::json!({
+        "id": from_id,
+        "name": from_name,
+        "at": chrono::Utc::now(),
+        "by": by,
+    })
+}
+
+/// The refusal every swap shares: a unit on a real type does not go back to a
+/// generic one (ADR-069 §4 — the way back to a simulation run is a clone).
+pub(crate) fn refuse_real_to_generic(
+    from_is_system: bool,
+    to_is_system: bool,
+    noun: &str,
+) -> Result<(), crate::error::ApiError> {
+    if to_is_system && !from_is_system {
+        return Err(crate::error::ApiError::Conflict(format!(
+            "a unit on a real {noun} is not swapped back to a generic one — clone it for a \
+             simulation run instead (ADR-069)"
+        )));
+    }
+    Ok(())
+}
+
 /// Parse and validate a `CellArray` (ADR-066) arriving as JSON — a robot
 /// model's payload slots or an equipment type's port layout.
 pub(crate) fn validate_cell_array(

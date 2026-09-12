@@ -721,6 +721,13 @@
             "type": "string",
             "description": "Read from the type — display only."
           },
+          "type_swapped_from": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "description": "`{ id, name, at, by }` of the type this unit pointed at before its last\n「타입 교체」 (ADR-069 — a `PUT` whose `type_id` differs); `None` = never."
+          },
           "updated_at": {
             "type": "string",
             "format": "date-time"
@@ -1617,6 +1624,7 @@
           "id",
           "name",
           "instance_tracking",
+          "is_system",
           "created_at",
           "updated_at"
         ],
@@ -1651,6 +1659,10 @@
           },
           "instance_tracking": {
             "type": "boolean"
+          },
+          "is_system": {
+            "type": "boolean",
+            "description": "Seeded generic payload type (ADR-069 · 0057): undeletable, never the\ntarget of a swap from a real type. Seed rows only — none exist yet."
           },
           "label_rule": {
             "type": [
@@ -1775,6 +1787,13 @@
           },
           "state": {
             "type": "string"
+          },
+          "type_swapped_from": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "description": "`{ id, name, at, by }` of the payload type this unit pointed at before\nits last 「타입 교체」 (ADR-069, `PUT /payload-instances/{id}/type`);\n`None` = never."
           },
           "updated_at": {
             "type": "string",
@@ -2381,6 +2400,13 @@
             },
             "description": "`[{package_name, version, state}]` — software instances bound to this\nunit. Read-only here; install · start · stop live in the software view."
           },
+          "type_swapped_from": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "description": "`{ id, name, at, by }` of the model this unit pointed at before its last\n「모델 교체」 (ADR-069, `PUT /robot-instances/{id}/model`); `None` = never."
+          },
           "updated_at": {
             "type": "string",
             "format": "date-time"
@@ -2421,6 +2447,7 @@
           "robot_kind",
           "multi_load",
           "payload_slots",
+          "is_system",
           "created_at",
           "updated_at"
         ],
@@ -2467,6 +2494,10 @@
           "id": {
             "type": "string",
             "format": "uuid"
+          },
+          "is_system": {
+            "type": "boolean",
+            "description": "Seeded generic model (\"vendor not decided yet\", ADR-069 · 0057):\nundeletable, and never the target of a swap from a real model. Set by\nseed rows only — no seed exists yet, so every row reads `false`."
           },
           "kinematics_model": {
             "type": [
@@ -3810,6 +3841,34 @@
           },
           "version": {
             "type": "string"
+          }
+        }
+      },
+      "SwapPayloadType": {
+        "type": "object",
+        "description": "`PUT /payload-instances/{id}/type` body.",
+        "required": [
+          "payload_id"
+        ],
+        "properties": {
+          "payload_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "The payload type the unit points at from now on — instance-tracked,\nand not a generic type when the current one is real."
+          }
+        }
+      },
+      "SwapRobotModel": {
+        "type": "object",
+        "description": "`PUT /robot-instances/{id}/model` body.",
+        "required": [
+          "model_id"
+        ],
+        "properties": {
+          "model_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "The model the unit points at from now on — same kind as the current\none, and not a generic model when the current one is real."
           }
         }
       },

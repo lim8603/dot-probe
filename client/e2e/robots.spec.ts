@@ -80,10 +80,16 @@ test('로봇 모델→인스턴스 마스터-디테일 + 셀 배열 + 일괄 추
   await expect(page.getByRole('button', { name: 'A2 사용 안 함' })).toBeVisible();
 
   // ── 인스턴스 일괄 추가: 접두어는 설정 기본값으로 미리 채워진다 ─────────────
+  // 기본값은 서버 설정에서 읽는다 — settings.spec 이 같은 키를 잠시 바꾸므로(다른
+  // 워커) 시드값 `RBT-` 를 못박지 않고 지금 서버가 말하는 값을 기대한다(#196 실측 경합).
+  const token = await apiToken(request);
+  const auth = { headers: { Authorization: `Bearer ${token}` } };
+  const settingRes = await request.get('/api/v1/settings/batch.default_prefix.robot', auth);
+  const currentPrefix = ((await settingRes.json()) as { value: string }).value;
   await page.getByRole('button', { name: '추가' }).last().click();
   await expect(dialog.getByText('인스턴스 추가')).toBeVisible();
   const prefixField = dialog.getByLabel('시리얼 접두어');
-  await expect(prefixField).toHaveValue('RBT-');
+  await expect(prefixField).toHaveValue(currentPrefix);
   await prefixField.fill(prefix);
   await dialog.getByLabel('수량').fill('2');
   await expect(dialog.getByTestId('batch-preview')).toContainText(serials[1]);
@@ -112,8 +118,6 @@ test('로봇 모델→인스턴스 마스터-디테일 + 셀 배열 + 일괄 추
   await expect(rowByName(page, serials[0])).toBeVisible();
 
   // ── API 확인: 종류 · 셀 배열 · 결속 ───────────────────────────────────────
-  const token = await apiToken(request);
-  const auth = { headers: { Authorization: `Bearer ${token}` } };
   const modelsRes = await request.get(
     `/api/v1/robot-models?filter[name]=${encodeURIComponent(model)}`,
     auth,
@@ -153,12 +157,48 @@ test('로봇 모델→인스턴스 마스터-디테일 + 셀 배열 + 일괄 추
   expect(instances.items.map((i) => i.serial_number).sort()).toEqual(serials);
   expect(instances.items[0]).toMatchObject({ model_id: created.id, placements: [], software: [] });
 
-  // ── 정리: 인스턴스(모델 선택 유지) → 모델 삭제 ────────────────────────────
-  for (const serial of serials) {
-    await rowByName(page, serial).getByRole('button', { name: '삭제' }).click();
-    await page.getByRole('dialog').getByRole('button', { name: '삭제' }).click();
-    await expect(rowByName(page, serial)).toHaveCount(0);
+  // ── 「모델 교체」(ADR-069 · TASK-180 S8): 같은 종류의 다른 모델로 개체를 옮긴다 ──
+  // 후보는 같은 종류(AMR)만 — 지게차형 모델은 목록에 서지 않는다.
+  const otherModel = 'e2e-amr-b';
+  const forklift = 'e2e-forklift';
+  cleanup.track('robot-models', otherModel);
+  cleanup.track('robot-models', forklift);
+  for (const [name, kind] of [
+    [otherModel, 'amr'],
+    [forklift, 'forklift'],
+  ] as const) {
+    const res = await request.post('/api/v1/robot-models', { ...auth, data: { name, robot_kind: kind } });
+    expect(res.status()).toBe(201);
   }
+  await rowByName(page, serials[0]).getByRole('button', { name: '모델 교체' }).click();
+  await expect(dialog.getByText('모델 교체', { exact: true })).toBeVisible();
+  await expect(dialog.getByText(`${serials[0]} 가 가리키는 모델을 바꿉니다`)).toBeVisible();
+  await expect(dialog.getByRole('radio', { name: forklift })).toHaveCount(0);
+  // 고르기 전에는 주 버튼이 「모델을 고르세요」로 잠겨 있다.
+  await expect(dialog.getByRole('button', { name: '모델을 고르세요' })).toBeDisabled();
+  await dialog.getByRole('radio', { name: otherModel }).click();
+  await dialog.getByRole('button', { name: '모델 교체' }).click();
+  await expect(dialog).toBeHidden();
+  // 이 패널은 현재 모델의 개체만 보이므로 옮겨 간 개체는 목록을 떠난다.
+  await expect(rowByName(page, serials[0])).toHaveCount(0);
+  await expect(rowByName(page, serials[1])).toBeVisible();
+
+  const swappedRes = await request.get(
+    `/api/v1/robot-instances?filter[serial_number]=${encodeURIComponent(serials[0])}`,
+    auth,
+  );
+  const swapped = (await swappedRes.json()) as {
+    items: Array<{ model_id: string; type_swapped_from: { id: string; name: string } | null }>;
+  };
+  expect(swapped.items.length).toBe(1);
+  expect(swapped.items[0].model_id).not.toBe(created.id);
+  expect(swapped.items[0].type_swapped_from).toMatchObject({ id: created.id, name: model });
+
+  // ── 정리: 남은 인스턴스(모델 선택 유지) → 모델 삭제. 옮겨 간 개체와 모델 둘은
+  // cleanup 픽스처가 이름으로 치운다.
+  await rowByName(page, serials[1]).getByRole('button', { name: '삭제' }).click();
+  await page.getByRole('dialog').getByRole('button', { name: '삭제' }).click();
+  await expect(rowByName(page, serials[1])).toHaveCount(0);
 
   await rowByName(page, model).getByRole('button', { name: '삭제' }).click();
   await page.getByRole('dialog').getByRole('button', { name: '삭제' }).click();

@@ -2,7 +2,7 @@ import { useCallback, useMemo, useState } from 'react';
 import { Controller, useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { z } from 'zod';
-import { Box, Chip, MenuItem, TextField, Typography } from '@mui/material';
+import { Box, Button, Chip, MenuItem, TextField, Typography } from '@mui/material';
 import type { GridColDef } from '@mui/x-data-grid';
 import { useTranslation } from 'react-i18next';
 import CrudTable from '../../components/CrudTable/CrudTable';
@@ -10,10 +10,14 @@ import CrudEditFormDialog from '../../components/CrudForm/CrudEditFormDialog';
 import CrudConfirmDeleteDialog from '../../components/CrudForm/CrudConfirmDeleteDialog';
 import InstanceRuntimeLink from '../../components/master/InstanceRuntimeLink';
 import BatchCreateDialog from '../../components/master/BatchCreateDialog';
+import TypeSwapDialog, { type SwapOption } from '../../components/master/TypeSwapDialog';
 import { useCrudResource } from '../../hooks/useCrudResource';
 import { useCrudEditDialog } from '../../hooks/useCrudEditDialog';
 import { useCrudGridModels } from '../../hooks/useCrudGridModels';
-import { type components } from '../../api/types';
+import { apiClient } from '../../api/client';
+import { type Paged, type components } from '../../api/types';
+import { useAppDispatch } from '../../app/hooks';
+import { notificationEnqueued } from '../ui/uiSlice';
 import { OrganizationSelect } from './OrganizationField';
 import { useOrganizations } from './useOrganizations';
 import { useBatchPrefix } from '../settings/useSettings';
@@ -60,10 +64,73 @@ export default function PayloadInstancePanel({
   canWrite: boolean;
 }) {
   const { t, i18n } = useTranslation('solution');
+  const { t: tc } = useTranslation('common');
+  const dispatch = useAppDispatch();
   const crud = useCrudResource<PayloadInstance, UpsertPayloadInstance>('payload-instances', {
     filters: { payload_id: payload.id },
   });
   const grid = useCrudGridModels(crud);
+
+  // 「타입 교체」(ADR-069 · TASK-180 S8) — 후보 = 개체를 추적하는 다른 타입. 범용은 이 개체가
+  // 아직 범용 위에 있을 때만 후보다(실물 → 범용은 서버도 409). 열 때 한 번 읽는다.
+  const [swapFor, setSwapFor] = useState<PayloadInstance | null>(null);
+  const [swapOptions, setSwapOptions] = useState<SwapOption[]>([]);
+  const [swapBusy, setSwapBusy] = useState(false);
+  const openSwap = useCallback(
+    async (row: PayloadInstance) => {
+      setSwapFor(row);
+      setSwapOptions([]);
+      try {
+        const page = await apiClient.get<Paged<Payload>>(
+          '/payloads?filter[instance_tracking]=true&page_size=100&sort=name:asc',
+        );
+        setSwapOptions(
+          page.items
+            .filter((p) => p.id !== payload.id && (!p.is_system || payload.is_system))
+            .map((p) => ({
+              id: p.id,
+              name: p.name,
+              generic: p.is_system,
+              meta: [
+                p.length_mm != null && p.width_mm != null && p.height_mm != null
+                  ? `${p.length_mm} × ${p.width_mm} × ${p.height_mm} mm`
+                  : null,
+                p.weight_kg != null ? `${p.weight_kg} kg` : null,
+                p.handling,
+              ]
+                .filter(Boolean)
+                .join(' · '),
+            })),
+        );
+      } catch (error) {
+        const detail = error instanceof Error ? error.message : String(error);
+        dispatch(notificationEnqueued(tc('crud.failed', { detail }), 'error'));
+      }
+    },
+    [payload, dispatch, tc],
+  );
+  const applySwap = useCallback(
+    async (payloadId: string) => {
+      if (!swapFor) return;
+      setSwapBusy(true);
+      try {
+        await apiClient.put<PayloadInstance>(`/payload-instances/${swapFor.id}/type`, { payload_id: payloadId });
+        const target = swapOptions.find((o) => o.id === payloadId)?.name ?? payloadId;
+        dispatch(
+          notificationEnqueued(t('payloads.instances.swap.done', { serial: swapFor.serial_number, type: target }), 'success'),
+        );
+        setSwapFor(null);
+        // 이 패널은 현재 타입의 개체만 보인다 — 교체된 개체는 새 타입의 목록으로 옮겨 간다.
+        crud.refresh();
+      } catch (error) {
+        const detail = error instanceof Error ? error.message : String(error);
+        dispatch(notificationEnqueued(tc('crud.failed', { detail }), 'error'));
+      } finally {
+        setSwapBusy(false);
+      }
+    },
+    [swapFor, swapOptions, crud, dispatch, t, tc],
+  );
 
   // 폼이 편집하지 않는 런타임 필드는 저장 시 원본을 보존한다.
   const [originalRuntime, setOriginalRuntime] = useState<Pick<
@@ -166,8 +233,35 @@ export default function PayloadInstancePanel({
           />
         ),
       },
+      ...(canWrite
+        ? [
+            {
+              // 「타입 교체」 = 행 액션(시안 `PayloadMasterDetail` — 개체 상세 카드가 없다,
+              // design-context #195). 다이얼로그 꼴은 설비 · 로봇과 같다.
+              field: '_swap',
+              headerName: '',
+              width: 108,
+              sortable: false,
+              filterable: false,
+              renderCell: (params) => (
+                <Button
+                  size="small"
+                  variant="outlined"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    void openSwap(params.row as PayloadInstance);
+                  }}
+                  title={t('payloads.instances.swap.tip')}
+                  sx={{ fontSize: 11.5, whiteSpace: 'nowrap' }}
+                >
+                  {t('payloads.instances.swap.action')}
+                </Button>
+              ),
+            } satisfies GridColDef,
+          ]
+        : []),
     ],
-    [t, i18n.language],
+    [t, i18n.language, canWrite, openSwap],
   );
 
   const onSubmit = form.handleSubmit(async (values) => {
@@ -277,6 +371,20 @@ export default function PayloadInstancePanel({
       </CrudEditFormDialog>
 
       <CrudConfirmDeleteDialog edit={edit} targetName={(row) => row.serial_number} />
+
+      <TypeSwapDialog
+        open={swapFor !== null}
+        title={t('payloads.instances.swap.title')}
+        subtitle={t('payloads.instances.swap.subtitle', { serial: swapFor?.serial_number ?? '' })}
+        note={t('payloads.instances.swap.note')}
+        emptyText={t('payloads.instances.swap.empty')}
+        pickLabel={t('payloads.instances.swap.pick')}
+        applyLabel={t('payloads.instances.swap.apply')}
+        options={swapOptions}
+        busy={swapBusy}
+        onClose={() => setSwapFor(null)}
+        onApply={(id) => void applySwap(id)}
+      />
     </Box>
   );
 }

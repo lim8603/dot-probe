@@ -380,6 +380,11 @@ export interface components {
             type_is_system: boolean;
             /** @description Read from the type — display only. */
             type_name: string;
+            /**
+             * @description `{ id, name, at, by }` of the type this unit pointed at before its last
+             *     「타입 교체」 (ADR-069 — a `PUT` whose `type_id` differs); `None` = never.
+             */
+            type_swapped_from?: Record<string, never> | null;
             /** Format: date-time */
             updated_at: string;
         };
@@ -825,6 +830,11 @@ export interface components {
             /** Format: uuid */
             id: string;
             instance_tracking: boolean;
+            /**
+             * @description Seeded generic payload type (ADR-069 · 0057): undeletable, never the
+             *     target of a swap from a real type. Seed rows only — none exist yet.
+             */
+            is_system: boolean;
             /** @description Labelling rule ("QR 라벨 · 좌측 상단") — suggested. */
             label_rule?: string | null;
             /**
@@ -872,6 +882,12 @@ export interface components {
             payload_id: string;
             serial_number: string;
             state: string;
+            /**
+             * @description `{ id, name, at, by }` of the payload type this unit pointed at before
+             *     its last 「타입 교체」 (ADR-069, `PUT /payload-instances/{id}/type`);
+             *     `None` = never.
+             */
+            type_swapped_from?: Record<string, never> | null;
             /** Format: date-time */
             updated_at: string;
             /** Format: int32 */
@@ -1135,6 +1151,11 @@ export interface components {
              *     unit. Read-only here; install · start · stop live in the software view.
              */
             software: Record<string, never>[];
+            /**
+             * @description `{ id, name, at, by }` of the model this unit pointed at before its last
+             *     「모델 교체」 (ADR-069, `PUT /robot-instances/{id}/model`); `None` = never.
+             */
+            type_swapped_from?: Record<string, never> | null;
             /** Format: date-time */
             updated_at: string;
         };
@@ -1160,6 +1181,12 @@ export interface components {
             height_mm?: number | null;
             /** Format: uuid */
             id: string;
+            /**
+             * @description Seeded generic model ("vendor not decided yet", ADR-069 · 0057):
+             *     undeletable, and never the target of a swap from a real model. Set by
+             *     seed rows only — no seed exists yet, so every row reads `false`.
+             */
+            is_system: boolean;
             kinematics_model?: string | null;
             localization_strategy?: string | null;
             /**
@@ -1739,6 +1766,24 @@ export interface components {
             /** Format: uuid */
             package_id: string;
             version: string;
+        };
+        /** @description `PUT /payload-instances/{id}/type` body. */
+        SwapPayloadType: {
+            /**
+             * Format: uuid
+             * @description The payload type the unit points at from now on — instance-tracked,
+             *     and not a generic type when the current one is real.
+             */
+            payload_id: string;
+        };
+        /** @description `PUT /robot-instances/{id}/model` body. */
+        SwapRobotModel: {
+            /**
+             * Format: uuid
+             * @description The model the unit points at from now on — same kind as the current
+             *     one, and not a generic model when the current one is real.
+             */
+            model_id: string;
         };
         /** @description What one reconciliation did, for the operator who asked for it. */
         SyncFleetOutcome: {

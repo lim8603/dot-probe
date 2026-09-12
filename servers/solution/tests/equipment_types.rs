@@ -167,21 +167,48 @@ async fn instance_points_at_a_type_and_protects_it() {
     assert_eq!(status, StatusCode::OK);
     assert_eq!(page["total"], 0);
 
-    // Vendor decided: move the instance to the generic Door type and the
-    // derived columns follow.
-    let door = system_type(&app, "Door").await;
+    // A type swap keeps the kind and does not go back to generic (ADR-069):
+    // the generic Door is the wrong kind, the generic Charger is generic.
+    for (target, why) in [
+        (system_type(&app, "Door").await, "kind differs"),
+        (system_type(&app, "Charger").await, "real → generic"),
+    ] {
+        let (status, body) = send(
+            &app,
+            "PUT",
+            &format!("/api/v1/equipments/{equipment_id}"),
+            Some(json!({ "name": equipment_name, "type_id": target["id"] })),
+        )
+        .await;
+        assert_eq!(status, StatusCode::CONFLICT, "{why}: body = {body}");
+    }
+
+    // Vendor changed: another real Charger type takes the unit, the derived
+    // columns follow, and the unit remembers where it came from.
+    let (status, other) = send(
+        &app,
+        "POST",
+        "/api/v1/equipment-types",
+        Some(json!({ "name": name("type-b"), "kind": "Charger" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "body = {other}");
     let (status, moved) = send(
         &app,
         "PUT",
         &format!("/api/v1/equipments/{equipment_id}"),
-        Some(json!({ "name": equipment_name, "type_id": door["id"] })),
+        Some(json!({ "name": equipment_name, "type_id": other["id"] })),
     )
     .await;
     assert_eq!(status, StatusCode::OK, "body = {moved}");
-    assert_eq!(moved["equipment_type"], "Door");
-    assert_eq!(moved["type_is_system"], true);
+    assert_eq!(moved["type_id"], other["id"]);
+    assert_eq!(moved["equipment_type"], "Charger");
+    assert_eq!(moved["type_swapped_from"]["id"], type_id);
+    assert_eq!(moved["type_swapped_from"]["name"], type_name);
+    assert!(moved["type_swapped_from"]["at"].is_string());
 
-    // Released, the vendor type can be deleted.
+    // Released, the first vendor type can be deleted; the unit goes before
+    // the type it now points at.
     let (status, _) = send(
         &app,
         "DELETE",
@@ -194,6 +221,14 @@ async fn instance_points_at_a_type_and_protects_it() {
         &app,
         "DELETE",
         &format!("/api/v1/equipments/{equipment_id}"),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    let (status, _) = send(
+        &app,
+        "DELETE",
+        &format!("/api/v1/equipment-types/{}", other["id"].as_str().unwrap()),
         None,
     )
     .await;

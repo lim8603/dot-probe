@@ -202,7 +202,7 @@ mod tests {
     /// also sees overlay `direct_comm` references (slice 3).
     /// Bump when a migration is added. Guards against an accidentally dropped or
     /// duplicated migration file without needing a live database.
-    const MIGRATION_COUNT: usize = 56;
+    const MIGRATION_COUNT: usize = 57;
 
     #[test]
     fn migrator_has_all_schema_migrations() {

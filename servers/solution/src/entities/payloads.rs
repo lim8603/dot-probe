@@ -31,6 +31,7 @@ const SPEC: ListSpec = ListSpec {
     filter_exact: &[
         ("instance_tracking", ExactKind::Bool),
         ("material", ExactKind::Text),
+        ("is_system", ExactKind::Bool),
     ],
     filter_like: &["name"],
 };
@@ -57,6 +58,9 @@ pub struct Payload {
     /// order is judged overdue (TASK-066 ③-a). `None` = no limit — the fleet
     /// omits unlimited types from its `InitFleet` delivery.
     pub max_exposure_secs: Option<i32>,
+    /// Seeded generic payload type (ADR-069 · 0057): undeletable, never the
+    /// target of a swap from a real type. Seed rows only — none exist yet.
+    pub is_system: bool,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
 }
@@ -219,6 +223,17 @@ async fn delete(
     headers: HeaderMap,
 ) -> ApiResult<StatusCode> {
     let expected = expected_updated_at(&headers)?;
+    // A generic system type is the seed itself (ADR-069) — it stays.
+    let is_system: Option<bool> =
+        sqlx::query_scalar("SELECT is_system FROM payloads WHERE id = $1")
+            .bind(id)
+            .fetch_optional(&state.pool)
+            .await?;
+    if is_system == Some(true) {
+        return Err(ApiError::Conflict(
+            "a generic system payload type cannot be deleted".to_owned(),
+        ));
+    }
     let result = sqlx::query(
         "DELETE FROM payloads
          WHERE id = $1 AND ($2::timestamptz IS NULL OR updated_at = $2)",

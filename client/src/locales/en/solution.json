@@ -613,7 +613,19 @@
       "morePlacements": "+{{count}} more",
       "noSoftware": "No software installed",
       "softwareLink": "Manage in Software",
-      "seedUnset": "Unset"
+      "seedUnset": "Unset",
+      "swap": {
+        "action": "Swap model",
+        "tip": "Point this unit at another model — placement and serial stay",
+        "title": "Swap model",
+        "subtitle": "Change the model {{serial}} points at",
+        "note": "Placement, serial and software stay — payload slots and ports must be compatible",
+        "empty": "No other model of this kind — register a model first",
+        "pick": "Pick a model",
+        "apply": "Swap model",
+        "slots": "{{count}} payload slots",
+        "done": "{{serial}} → {{model}} — now listed under that model"
+      }
     }
   },
   "references": {
@@ -859,6 +871,17 @@
         "serialRequired": "This field is required",
         "integer": "Must be a whole number (0 or greater)",
         "tooLarge": "Must be {{max}} or less"
+      },
+      "swap": {
+        "action": "Swap type",
+        "tip": "Point this unit at another type — serial and history stay",
+        "title": "Swap type",
+        "subtitle": "Change the type {{serial}} points at",
+        "note": "Serial and registration history stay — dimensions and handling must be compatible",
+        "empty": "No other instance-tracked type — register a type first",
+        "pick": "Pick a type",
+        "apply": "Swap type",
+        "done": "{{serial}} → {{type}} — now listed under that type"
       }
     }
   },

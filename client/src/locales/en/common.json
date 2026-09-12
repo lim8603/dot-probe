@@ -71,6 +71,9 @@
   "user": {
     "menu": "User menu"
   },
+  "typeSwap": {
+    "generic": "generic · system"
+  },
   "action": {
     "close": "Close",
     "add": "Add",

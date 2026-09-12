@@ -103,10 +103,38 @@ test('운반물 타입→개체 마스터-디테일 + 추적 게이팅 + 운영 
     max_usage: 10,
   });
 
-  // ── 정리: 개체(타입 선택 유지) → 타입 삭제 ────────────────────────────────
-  await rowByName(page, serial).getByRole('button', { name: '삭제' }).click();
-  await page.getByRole('dialog').getByRole('button', { name: '삭제' }).click();
+  // ── 「타입 교체」(ADR-069 · TASK-180 S8): 추적하는 다른 타입으로 개체를 옮긴다 ──
+  // 후보는 개체를 추적하는 타입만 — 타입으로만 운영하는 것은 목록에 서지 않는다.
+  const otherTracked = 'e2e-tote-b';
+  cleanup.track('payloads', otherTracked);
+  const otherRes = await request.post('/api/v1/payloads', {
+    ...auth,
+    data: { name: otherTracked, instance_tracking: true, length_mm: 600, width_mm: 400, height_mm: 200, weight_kg: 5 },
+  });
+  expect(otherRes.status()).toBe(201);
+  await rowByName(page, serial).getByRole('button', { name: '타입 교체' }).click();
+  await expect(dialog.getByText('타입 교체', { exact: true })).toBeVisible();
+  await expect(dialog.getByText(`${serial} 가 가리키는 타입을 바꿉니다`)).toBeVisible();
+  await expect(dialog.getByRole('button', { name: '타입을 고르세요' })).toBeDisabled();
+  const candidate = dialog.getByRole('radio', { name: new RegExp(otherTracked) });
+  await expect(candidate).toContainText('600 × 400 × 200 mm · 5 kg');
+  await candidate.click();
+  await dialog.getByRole('button', { name: '타입 교체' }).click();
+  await expect(dialog).toBeHidden();
   await expect(rowByName(page, serial)).toHaveCount(0);
+
+  const swappedRes = await request.get(
+    `/api/v1/payload-instances?filter[serial_number]=${encodeURIComponent(serial)}`,
+    auth,
+  );
+  const swapped = (await swappedRes.json()) as {
+    items: Array<{ payload_id: string; type_swapped_from: { id: string; name: string } | null }>;
+  };
+  expect(swapped.items.length).toBe(1);
+  expect(swapped.items[0].payload_id).not.toBe(payloadId);
+  expect(swapped.items[0].type_swapped_from).toMatchObject({ id: payloadId, name: tracked });
+
+  // ── 정리: 첫 타입 삭제(개체는 옮겨 갔다). 옮겨 간 개체와 둘째 타입은 cleanup 이 치운다.
   await rowByName(page, tracked).getByRole('button', { name: '삭제' }).click();
   await page.getByRole('dialog').getByRole('button', { name: '삭제' }).click();
   await expect(rowByName(page, tracked)).toHaveCount(0);

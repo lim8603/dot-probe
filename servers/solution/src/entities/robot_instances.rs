@@ -10,7 +10,7 @@ use std::collections::HashMap;
 use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::Response;
-use axum::routing::{get, post};
+use axum::routing::{get, post, put};
 use axum::{Json, Router};
 use chrono::{DateTime, Utc};
 use probe_fleet_interface::capability::Subject;
@@ -21,6 +21,7 @@ use utoipa::ToSchema;
 use uuid::Uuid;
 
 use crate::app::AppState;
+use crate::auth::AuthUser;
 use crate::error::{ApiError, ApiResult};
 use crate::page::{
     ExactKind, ListSpec, PageParams, Paged, expected_updated_at, fetch_page, json_with_etag,
@@ -58,8 +59,20 @@ pub struct RobotInstance {
     /// unit. Read-only here; install · start · stop live in the software view.
     #[schema(value_type = Vec<Object>)]
     pub software: Value,
+    /// `{ id, name, at, by }` of the model this unit pointed at before its last
+    /// 「모델 교체」 (ADR-069, `PUT /robot-instances/{id}/model`); `None` = never.
+    #[schema(value_type = Option<Object>)]
+    pub type_swapped_from: Option<Value>,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
+}
+
+/// `PUT /robot-instances/{id}/model` body.
+#[derive(Debug, Deserialize, ToSchema)]
+pub struct SwapRobotModel {
+    /// The model the unit points at from now on — same kind as the current
+    /// one, and not a generic model when the current one is real.
+    pub model_id: Uuid,
 }
 
 #[derive(Debug, Deserialize, ToSchema)]
@@ -97,6 +110,162 @@ pub fn routes() -> Router<AppState> {
             "/robot-instances/{id}",
             get(get_one).put(update).delete(delete),
         )
+        .route("/robot-instances/{id}/model", put(swap_model))
+}
+
+/// What a swap reads off a model.
+#[derive(Debug, FromRow)]
+struct ModelFacts {
+    name: String,
+    robot_kind: String,
+    is_system: bool,
+}
+
+async fn model_facts(conn: &mut sqlx::PgConnection, id: Uuid) -> ApiResult<Option<ModelFacts>> {
+    Ok(sqlx::query_as::<_, ModelFacts>(
+        "SELECT name, robot_kind, is_system FROM robot_models WHERE id = $1",
+    )
+    .bind(id)
+    .fetch_optional(conn)
+    .await?)
+}
+
+/// Assignment rows name a model *and* its instances (`{ model_id, instances }`,
+/// validated as a pair on write — `solutions::validate_assignments`). A swap
+/// keeps the unit assigned, so the row moves with it: the id leaves the old
+/// model's row (dropped when nothing is left in it) and joins the new model's
+/// (created when there is none). Draft and live solutions only — a retired
+/// solution is a frozen record. Returns how many solutions changed.
+async fn move_assignment_rows(
+    conn: &mut sqlx::PgConnection,
+    unit: Uuid,
+    from: Uuid,
+    to: Uuid,
+) -> ApiResult<u32> {
+    let unit_id = unit.to_string();
+    let from_id = from.to_string();
+    let to_id = to.to_string();
+    let named: Vec<(Uuid, Value)> = sqlx::query_as(
+        "SELECT id, robot_assignments FROM solutions
+         WHERE lifecycle <> 'retired' AND robot_assignments @> $1
+         FOR UPDATE",
+    )
+    .bind(serde_json::json!([{ "instances": [unit_id] }]))
+    .fetch_all(&mut *conn)
+    .await?;
+    let mut touched = 0;
+    for (solution_id, mut assignments) in named {
+        let Some(rows) = assignments.as_array_mut() else {
+            continue;
+        };
+        let mut pulled = false;
+        rows.retain_mut(|row| {
+            if row.get("model_id").and_then(Value::as_str) != Some(from_id.as_str()) {
+                return true;
+            }
+            let Some(ids) = row.get_mut("instances").and_then(Value::as_array_mut) else {
+                return true;
+            };
+            let before = ids.len();
+            ids.retain(|v| v.as_str() != Some(unit_id.as_str()));
+            pulled |= ids.len() != before;
+            // An emptied row without a count says nothing any more.
+            !(ids.is_empty() && row.get("count").is_none())
+        });
+        if !pulled {
+            continue;
+        }
+        let target = rows.iter_mut().find(|row| {
+            row.get("model_id").and_then(Value::as_str) == Some(to_id.as_str())
+                && row.get("instances").is_some_and(Value::is_array)
+        });
+        match target
+            .and_then(|row| row.get_mut("instances"))
+            .and_then(Value::as_array_mut)
+        {
+            Some(ids) => ids.push(Value::String(unit_id.clone())),
+            None => rows.push(serde_json::json!({ "model_id": to_id, "instances": [unit_id] })),
+        }
+        sqlx::query(
+            "UPDATE solutions SET robot_assignments = $2, version = version + 1, updated_at = now()
+             WHERE id = $1",
+        )
+        .bind(solution_id)
+        .bind(&assignments)
+        .execute(&mut *conn)
+        .await?;
+        touched += 1;
+    }
+    Ok(touched)
+}
+
+/// `PUT /robot-instances/{id}/model` — 「모델 교체」 (ADR-069): the unit keeps
+/// its id, serial, pose, software and assignments and points at another model.
+/// Refused (409) when the kind differs (instance fields and drive options
+/// follow the kind), when a real unit would go back to a generic model, or
+/// when the body names the model it already has. The record of the swap
+/// lands in `type_swapped_from`.
+///
+/// The ADR's slot check — the new model must offer at least the slots the
+/// unit is holding — has no ledger to read yet: which slot holds which
+/// payload is TASK-169 (운반물 보유 잠금). It joins here when that exists.
+async fn swap_model(
+    State(state): State<AppState>,
+    Path(id): Path<Uuid>,
+    headers: HeaderMap,
+    user: AuthUser,
+    Json(body): Json<SwapRobotModel>,
+) -> ApiResult<Response> {
+    let expected = expected_updated_at(&headers)?;
+    let mut tx = state.pool.begin().await?;
+    let current: Option<(Uuid, DateTime<Utc>)> =
+        sqlx::query_as("SELECT model_id, updated_at FROM robot_instances WHERE id = $1 FOR UPDATE")
+            .bind(id)
+            .fetch_optional(&mut *tx)
+            .await?;
+    let Some((old_model, updated_at)) = current else {
+        return Err(ApiError::NotFound);
+    };
+    if expected.is_some_and(|at| at != updated_at) {
+        return Err(stale_or_missing(&state.pool, "robot_instances", id).await);
+    }
+    if body.model_id == old_model {
+        return Err(ApiError::Conflict(
+            "the unit already points at this model".to_owned(),
+        ));
+    }
+    let from = model_facts(&mut tx, old_model)
+        .await?
+        .ok_or(ApiError::NotFound)?;
+    let to = model_facts(&mut tx, body.model_id)
+        .await?
+        .ok_or_else(|| ApiError::Validation("unknown model_id".to_owned()))?;
+    if to.robot_kind != from.robot_kind {
+        return Err(ApiError::Conflict(format!(
+            "a swap keeps the kind — the unit is a {} model, `{}` is {}",
+            from.robot_kind, to.name, to.robot_kind
+        )));
+    }
+    super::refuse_real_to_generic(from.is_system, to.is_system, "model")?;
+    let moved = move_assignment_rows(&mut tx, id, old_model, body.model_id).await?;
+    sqlx::query(
+        "UPDATE robot_instances
+         SET model_id = $2, type_swapped_from = $3, updated_at = now()
+         WHERE id = $1",
+    )
+    .bind(id)
+    .bind(body.model_id)
+    .bind(super::type_swap_record(old_model, &from.name, user.user_id))
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    // The unit's model (and with it its declared capabilities) changed under
+    // any fleet that runs it (ADR-039 ⑦) — same as an instance edit. `moved`
+    // is only for the log: a unit on no roster resyncs to a no-op by hash.
+    tracing::debug!(unit = %id, from = %old_model, to = %body.model_id, solutions = moved, "robot model swapped");
+    crate::fleet_client::resync_running_solutions(&state.pool).await;
+    let row = fetch(&state, id).await?.ok_or(ApiError::NotFound)?;
+    Ok(json_with_etag(row.updated_at, row))
 }
 
 async fn fetch(state: &AppState, id: Uuid) -> ApiResult<Option<RobotInstance>> {

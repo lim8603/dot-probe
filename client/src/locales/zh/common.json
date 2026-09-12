@@ -71,6 +71,9 @@
   "user": {
     "menu": "用户菜单"
   },
+  "typeSwap": {
+    "generic": "通用 · 系统提供"
+  },
   "action": {
     "close": "关闭",
     "add": "添加",

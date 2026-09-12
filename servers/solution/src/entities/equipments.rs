@@ -36,6 +36,7 @@ use uuid::Uuid;
 
 use super::empty_object;
 use crate::app::AppState;
+use crate::auth::AuthUser;
 use crate::error::{ApiError, ApiResult};
 use crate::page::{
     ExactKind, ListSpec, PageParams, Paged, expected_updated_at, fetch_page, json_with_etag,
@@ -201,6 +202,10 @@ pub struct Equipment {
     pub placements: Value,
     /// `placements` non-empty — the exact-filter shadow of the array (0041).
     pub placed: bool,
+    /// `{ id, name, at, by }` of the type this unit pointed at before its last
+    /// 「타입 교체」 (ADR-069 — a `PUT` whose `type_id` differs); `None` = never.
+    #[schema(value_type = Option<Object>)]
+    pub type_swapped_from: Option<Value>,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
 }
@@ -345,10 +350,46 @@ async fn create(
     Ok((StatusCode::CREATED, Json(row)))
 }
 
+/// A `PUT` whose `type_id` differs is the equipment 「타입 교체」 (ADR-069 — the
+/// dialog's type select). Same rules as the robot and payload swaps: the kind
+/// stays (ports and placements were laid out for it), a real unit does not go
+/// back to a generic type, and the swap is recorded. `None` = no swap.
+async fn type_swap(
+    state: &AppState,
+    current: &Equipment,
+    type_id: Uuid,
+    by: Uuid,
+) -> ApiResult<Option<Value>> {
+    if type_id == current.type_id {
+        return Ok(None);
+    }
+    let target: Option<(String, String, bool)> =
+        sqlx::query_as("SELECT name, kind, is_system FROM equipment_types WHERE id = $1")
+            .bind(type_id)
+            .fetch_optional(&state.pool)
+            .await?;
+    let Some((to_name, to_kind, to_system)) = target else {
+        return Err(ApiError::Validation("unknown type_id".to_owned()));
+    };
+    if to_kind != current.equipment_type {
+        return Err(ApiError::Conflict(format!(
+            "a swap keeps the kind — the unit is a {} type, `{to_name}` is {to_kind}",
+            current.equipment_type
+        )));
+    }
+    super::refuse_real_to_generic(current.type_is_system, to_system, "equipment type")?;
+    Ok(Some(super::type_swap_record(
+        current.type_id,
+        &current.type_name,
+        by,
+    )))
+}
+
 async fn update(
     State(state): State<AppState>,
     Path(id): Path<Uuid>,
     headers: HeaderMap,
+    user: AuthUser,
     Json(body): Json<UpsertEquipment>,
 ) -> ApiResult<Response> {
     let expected = expected_updated_at(&headers)?;
@@ -357,12 +398,15 @@ async fn update(
         validate_ports(ports)?;
     }
     let ports = body.ports.as_deref().map(ports_json);
+    let current = fetch(&state, id).await?.ok_or(ApiError::NotFound)?;
+    let swapped = type_swap(&state, &current, body.type_id, user.user_id).await?;
     // `ports` omitted keeps the list — a type swap in particular must not
     // reseed it (the unit is the truth once registered, Amendment 2).
     let updated: Option<Uuid> = sqlx::query_scalar(
         "UPDATE equipments SET
             name = $2, type_id = $3, properties = $4, capabilities = $5,
-            organization_id = $6, ports = COALESCE($8, ports), updated_at = now()
+            organization_id = $6, ports = COALESCE($8, ports),
+            type_swapped_from = COALESCE($9, type_swapped_from), updated_at = now()
          WHERE id = $1 AND ($7::timestamptz IS NULL OR updated_at = $7)
          RETURNING id",
     )
@@ -374,6 +418,7 @@ async fn update(
     .bind(body.organization_id)
     .bind(expected)
     .bind(ports)
+    .bind(swapped)
     .fetch_optional(&state.pool)
     .await?;
     match updated {
