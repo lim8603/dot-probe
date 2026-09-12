@@ -43,12 +43,18 @@ test('브레드크럼은 섹션 / 화면을 따라간다', async ({ page }) => {
   await expect(crumb).toContainText(ko.nav.section.master);
   await expect(crumb).toContainText(ko.nav.users);
 
-  // 솔루션 관리 = 「솔루션 / 솔루션 관리」 두 칸, 제목 = 마지막 칸(#195 D7 — 기준정보와 같은 규칙).
+  // 솔루션 섹션(#196): 메뉴 = 「관리」, 브레드크럼 = 「솔루션 / 솔루션 관리」 두 칸, 제목 = 마지막 칸(#195 D7).
   await page.getByRole('link', { name: ko.nav.solutions, exact: true }).click();
   await page.waitForURL('**/solutions');
   await expect(crumb).toContainText(ko.nav.section.solutions);
-  await expect(crumb).toContainText(ko.nav.solutions);
-  await expect(page.getByRole('heading', { name: ko.nav.solutions, exact: true })).toBeVisible();
+  await expect(crumb).toContainText(ko.nav.page.solutions);
+  await expect(page.getByRole('heading', { name: ko.nav.page.solutions, exact: true })).toBeVisible();
+
+  // 자리표시자 셋도 같은 규칙 — 메뉴 「승격」, 제목 「솔루션 승격」.
+  await page.getByRole('link', { name: ko.nav.promote, exact: true }).click();
+  await page.waitForURL('**/solutions/promote');
+  await expect(crumb).toContainText(ko.nav.page.promote);
+  await expect(page.getByRole('heading', { name: ko.nav.page.promote, exact: true })).toBeVisible();
 });
 
 test('SideNav 접기 — 라벨이 사라져도 이동은 툴팁으로 남는다', async ({ page }) => {

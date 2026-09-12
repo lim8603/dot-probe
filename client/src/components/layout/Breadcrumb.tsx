@@ -4,10 +4,10 @@ import { useLocation } from 'react-router-dom';
 import { NAV_SECTIONS, type NavKey } from './navConfig';
 
 /**
- * 네비 낱말과 화면 이름이 다른 항목 — 마지막 칸은 `nav.page.<key>`(디자인 #189 「솔루션 계열 페이지 제목」).
- * 솔루션 목록은 #195 D7(제목 = 브레드크럼 마지막 칸)로 메뉴 낱말이 곧 화면 이름이 되어 여기서 빠졌다.
+ * 네비 낱말과 화면 이름이 다른 항목 — 마지막 칸은 `nav.page.<key>`.
+ * 솔루션 섹션 넷 전부(#196 Master): 메뉴는 「관리 · 비교 · 승격 · 배포」, 화면 이름은 「솔루션 관리 · 솔루션 비교 · 솔루션 승격 · 솔루션 배포」.
  */
-const PAGE_TITLED = ['compare', 'promote', 'deploy'] as const;
+const PAGE_TITLED = ['solutions', 'compare', 'promote', 'deploy'] as const;
 type PageTitled = (typeof PAGE_TITLED)[number];
 const hasPageTitle = (key: NavKey): key is PageTitled =>
   (PAGE_TITLED as readonly string[]).includes(key);
@@ -15,8 +15,8 @@ const hasPageTitle = (key: NavKey): key is PageTitled =>
 /**
  * 브레드크럼 (시안 `crumbParts`) — `<섹션> / <현재 화면>` 두 마디.
  *
- * 마지막 칸은 **화면 이름**이고 페이지 제목과 같다(#195 D7 — 한 규칙): 네비 낱말이 행동(비교 · 승격 · 배포)으로
- * 읽히는 항목은 `nav.page.<key>`(솔루션 비교 · 승격 게이트 · 배포 현황)를 쓴다. 화면 이름이
+ * 마지막 칸은 **화면 이름**이고 페이지 제목과 같다(#195 D7 — 한 규칙): 네비 낱말이 섹션 안의 짧은 말(관리 · 비교 · 승격 · 배포)인
+ * 항목은 `nav.page.<key>`(솔루션 관리 · 솔루션 비교 · 솔루션 승격 · 솔루션 배포)를 쓴다. 화면 이름이
  * 섹션 낱말과 같으면 칸 하나만 둔다 — 첫 칸은 유지한다(#191 되물음 답).
  *
  * 경로 세그먼트를 그대로 늘어놓지 않는다: `/master/sw-packages` 는 운영자에게

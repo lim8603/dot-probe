@@ -123,7 +123,7 @@ function AppRoutes() {
                   path={`solutions/${sub}`}
                   element={
                     <ProtectedRoute permission="solution:read">
-                      <PlaceholderView titleKey={`nav.${sub}`} />
+                      <PlaceholderView titleKey={`nav.page.${sub}`} />
                     </ProtectedRoute>
                   }
                 />

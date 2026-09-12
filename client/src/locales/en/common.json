@@ -15,7 +15,7 @@
     "fleet": "Fleet",
     "rules": "Rules",
     "analysis": "Analysis",
-    "solutions": "Solution management",
+    "solutions": "Manage",
     "compare": "Compare",
     "promote": "Promote",
     "deploy": "Deploy",
@@ -39,9 +39,10 @@
     "back": "Back",
     "forward": "Forward",
     "page": {
+      "solutions": "Solution management",
       "compare": "Solution comparison",
-      "promote": "Promotion gate",
-      "deploy": "Deployment status"
+      "promote": "Solution promotion",
+      "deploy": "Solution deployment"
     },
     "breadcrumb": "Breadcrumb"
   },
