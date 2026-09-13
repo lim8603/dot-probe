@@ -102,7 +102,9 @@ export default function OverrideSwitch({
               checked={enabled}
               disabled={!canWrite || busy}
               onChange={(e) => onToggle(e.target.checked)}
-              inputProps={{ 'aria-label': t('override.use') }}
+              // `inputProps` 는 MUI 7 `Switch` 가 넣는 `{ role: 'switch' }` 에 통째로 덮여 이름이
+              // 사라졌다 — 입력 슬롯에 둘을 함께 적는다(편집기 「사용」 줄과 같은 규칙).
+              slotProps={{ input: { role: 'switch', 'aria-label': t('override.use') } }}
             />
           </Box>
         </Tooltip>
