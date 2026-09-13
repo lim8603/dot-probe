@@ -327,6 +327,8 @@ export default function ProtocolsView() {
   const directionLabel = (direction: string | null | undefined) => {
     if (direction === 'equipment_to_robot') return t('protocols.direction.equipment_to_robot');
     if (direction === 'robot_to_equipment') return t('protocols.direction.robot_to_equipment');
+    // 양방향(0061) — 로봇이 먼저 말을 걸고, 어느 갈래로 갈지는 설비의 대답이 정한다.
+    if (direction === 'both') return t('protocols.direction.both');
     return t('protocols.direction.none');
   };
   const templateLabel = (template: string) => {
@@ -335,6 +337,8 @@ export default function ProtocolsView() {
         return t('protocols.template.transfer');
       case 'load':
         return t('protocols.template.load');
+      case 'bidirectional':
+        return t('protocols.template.bidirectional');
       case 'door':
         return t('protocols.template.door');
       case 'charger':
@@ -605,13 +609,50 @@ export default function ProtocolsView() {
                     />
                   </Stack>
                   <Stack spacing={0.5}>
-                    <Typography variant="subtitle2">{t('protocols.form.body')}</Typography>
+                    <Typography variant="subtitle2">
+                      {current.body.branches?.length
+                        ? t('protocols.branch.shared')
+                        : t('protocols.form.body')}
+                    </Typography>
                     {/* 편집 밖에서는 잠긴 격자(읽기) — 「편집」이 풀고 저장 막대가 닫는다. */}
                     <ProtocolBodyEditor
                       key={`${selected.id}@${selected.version}`}
                       body={current.body}
                       onChange={editing ? (next) => patchDraft({ body: next }) : undefined}
                     />
+                    {/* 양방향 규약은 공통 열림 뒤로 갈래가 둘 이상 갈린다(ADR-063 Amendment 1
+                        결정 13) — 갈래마다 같은 격자를 세우고, 어느 신호가 그 갈래를 고르는지
+                        머리에 적는다. 신호 자리는 규약에 한 벌이라 어느 격자에서 고쳐도 같다. */}
+                    {current.body.branches?.map((branch, index) => (
+                      <Stack key={branch.key} spacing={0.5} sx={{ pt: 1 }}>
+                        <Stack direction="row" alignItems="baseline" spacing={1}>
+                          <Typography variant="subtitle2">
+                            {t('protocols.branch.title', { name: branch.name })}
+                          </Typography>
+                          <Typography variant="caption" color="text.secondary">
+                            {t('protocols.branch.when', { signals: branch.when.join(' · ') })}
+                          </Typography>
+                        </Stack>
+                        <ProtocolBodyEditor
+                          key={`${selected.id}@${selected.version}#${branch.key}`}
+                          body={{ signals: current.body.signals, stages: branch.stages }}
+                          onChange={
+                            editing
+                              ? (next) =>
+                                  patchDraft({
+                                    body: {
+                                      ...current.body,
+                                      signals: next.signals,
+                                      branches: (current.body.branches ?? []).map((b, i) =>
+                                        i === index ? { ...b, stages: next.stages } : b,
+                                      ),
+                                    },
+                                  })
+                              : undefined
+                          }
+                        />
+                      </Stack>
+                    ))}
                     {canAuthor && !editing && (
                       <Typography variant="caption" color="text.disabled">
                         {t('protocols.detail.authorHint')}

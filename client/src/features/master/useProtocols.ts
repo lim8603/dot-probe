@@ -14,6 +14,7 @@ export type Protocol = components['schemas']['Protocol'];
 export type ProtocolReference = components['schemas']['ProtocolReference'];
 export type ProtocolBody = components['schemas']['ProtocolBody'];
 export type ProtocolStage = components['schemas']['Stage'];
+export type ProtocolBranch = components['schemas']['Branch'];
 export type ProtocolSignal = components['schemas']['Signal'];
 
 export const PROTOCOL_MEDIA = ['IR', 'RF'] as const;
@@ -25,14 +26,25 @@ export const EMPTY_PROTOCOL_BODY: ProtocolBody = {
   stages: [],
 };
 
-/** 깊은 복사 — 템플릿 본문을 폼 상태로 가져올 때 원본을 건드리지 않는다. */
+const cloneStages = (stages: ProtocolStage[]): ProtocolStage[] =>
+  stages.map((st) => ({ ...st, expect: [...st.expect], output: [...st.output] }));
+
+/**
+ * 깊은 복사 — 템플릿 본문을 폼 상태로 가져올 때 원본을 건드리지 않는다.
+ *
+ * **갈래도 본문의 일부다**(ADR-063 Amendment 1 결정 13). 빠뜨리면 양방향 규약을 템플릿으로
+ * 삼는 순간 갈래가 조용히 사라진다 — 폼이 못 보는 값을 저장이 날리는 그 계열이다.
+ */
 export function cloneBody(body: ProtocolBody): ProtocolBody {
   return {
     signals: {
       robot_to_equipment: body.signals.robot_to_equipment.map((s) => ({ ...s })),
       equipment_to_robot: body.signals.equipment_to_robot.map((s) => ({ ...s })),
     },
-    stages: body.stages.map((st) => ({ ...st, expect: [...st.expect], output: [...st.output] })),
+    stages: cloneStages(body.stages),
+    ...(body.branches
+      ? { branches: body.branches.map((b) => ({ ...b, when: [...b.when], stages: cloneStages(b.stages) })) }
+      : {}),
   };
 }
 

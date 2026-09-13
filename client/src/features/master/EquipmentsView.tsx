@@ -687,7 +687,7 @@ export default function EquipmentsView() {
                       {t('equipments.detail.ports')}
                     </Typography>
                     {summarizeCellArray(selectedPorts).count > 0 ? (
-                      <CellArrayField key={selected.id} value={selectedPorts} readOnly />
+                      <CellArrayField key={selected.id} value={selectedPorts} readOnly cellKind="port" />
                     ) : (
                       <Typography variant="caption" color="text.disabled">
                         {t('equipments.detail.noPorts')}
@@ -833,7 +833,9 @@ export default function EquipmentsView() {
           <Controller
             name="ports"
             control={form.control}
-            render={({ field }) => <CellArrayField value={field.value} onChange={field.onChange} />}
+            render={({ field }) => (
+              <CellArrayField value={field.value} onChange={field.onChange} cellKind="port" />
+            )}
           />
         </Box>
 

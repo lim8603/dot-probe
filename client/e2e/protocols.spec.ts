@@ -132,6 +132,66 @@ test('규약 마스터-디테일 — 표준 템플릿 읽기 전용 · 템플릿
 });
 
 /**
+ * 양방향 규약 (ADR-063 Amendment 1 결정 13 · 0061) — 로봇이 먼저 말을 걸고, 어느 갈래로
+ * 가는지는 설비의 대답이 정한다. 화면이 볼 것 둘: ① 공통 열림 뒤로 갈래마다 격자가 서고
+ * ② **템플릿으로 삼아 만들 때 갈래가 따라온다**. ②가 이 테스트의 이유다 — 폼이 못 보는
+ * 값을 저장이 날리면 양방향 규약은 만들어지는 순간 한쪽 갈래를 잃는다.
+ */
+test('양방향 규약 — 공통 열림 + 갈래 격자 · 템플릿에서 만들면 갈래가 따라온다', async ({
+  page,
+  request,
+  cleanup,
+}) => {
+  const org = 'e2e-bidir-org';
+  const created = 'e2e-양방향 규약';
+  cleanup.track('protocols', created);
+  cleanup.track('organizations', org);
+  await cleanup.reclaim();
+
+  const token = await apiToken(request);
+  const auth = { headers: { Authorization: `Bearer ${token}` } };
+  expect((await request.post('/api/v1/organizations', { ...auth, data: { name: org } })).ok()).toBeTruthy();
+
+  const dialog = page.getByRole('dialog');
+  await page.goto('/master/protocols');
+  await page.getByPlaceholder('이름으로 검색…').fill('양방향');
+  await page.getByRole('gridcell', { name: '프로브 표준 양방향 RF', exact: true }).click();
+
+  // 방향 · 출발 템플릿이 낱말로 선다 — 원문 `bidirectional` 이 새어 나오지 않는다.
+  await expect(page.getByText('양방향', { exact: true }).first()).toBeVisible();
+  // 공통 열림 뒤로 갈래 둘, 각 갈래에 조건과 격자.
+  await expect(page.getByText('공통 열림')).toBeVisible();
+  await expect(page.getByText(/^갈래 · /)).toHaveCount(2);
+  await expect(page.getByText(/^조건 · 설비가 세우는 신호 /).first()).toBeVisible();
+
+  await page.getByRole('button', { name: '추가' }).click();
+  await dialog.getByLabel('출발 템플릿').click();
+  await page.getByRole('option', { name: '프로브 표준 양방향 RF' }).click();
+  await dialog.getByLabel('이름').fill(created);
+  await dialog.getByLabel('조직').click();
+  await page.getByRole('option', { name: org }).click();
+  await dialog.getByRole('button', { name: '저장' }).click();
+  await expect(dialog).toBeHidden();
+
+  const list = (await (
+    await request.get(`/api/v1/protocols?filter[name]=${encodeURIComponent(created)}`, auth)
+  ).json()) as {
+    items: Array<{
+      template: string;
+      direction: string | null;
+      body: { stages: unknown[]; branches?: Array<{ key: string; when: string[]; stages: unknown[] }> };
+    }>;
+  };
+  const made = list.items[0];
+  expect(made.template).toBe('bidirectional');
+  expect(made.direction).toBe('both');
+  expect(made.body.branches?.map((b) => b.key).sort()).toEqual(['load', 'transfer']);
+  // 갈래의 단계가 빈 채로 따라오면 규약은 성립하지 않는다.
+  expect(made.body.branches?.every((b) => b.stages.length > 0 && b.when.length > 0)).toBe(true);
+});
+
+
+/**
  * 개체 포트의 규약 → 배치가 읽는다 → 솔루션 상세 「규약 핀」 행
  * (ADR-063 Amendment 1 결정 8·9 · 결정 6).
  *
@@ -140,8 +200,8 @@ test('규약 마스터-디테일 — 표준 템플릿 읽기 전용 · 템플릿
  * 통신 ID 칸이 서고, 비어 있으면 경고가 뜬다 — 값은 개체가 든다. 초안의 매니페스트는
  * 그 참조를 "승격 시 핀할 규약"으로 보여 준다.
  *
- * 설비 기준정보 화면의 규약 칸과 편집기 포트 카드의 읽기 표시는 시안 회신 뒤
- * (TASK-182 S5) — 여기서는 개체를 API 로 세우고 화면이 읽는 쪽만 본다.
+ * 설비 기준정보의 규약 칸은 `equipments.spec` 이 본다 — 여기서는 개체를 API 로 세우고
+ * 편집기가 읽는 쪽만 본다.
  */
 test('개체 포트의 규약 → 편집기가 읽는다 → 저장 → 솔루션 상세 규약 핀 행', async ({ page, request, cleanup }) => {
   const mapName = 'e2e-protocol-bg';

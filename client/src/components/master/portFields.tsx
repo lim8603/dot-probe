@@ -1,0 +1,118 @@
+import { MenuItem, Stack, TextField, Typography } from '@mui/material';
+import { useTranslation } from 'react-i18next';
+
+import { PORT_DIRECTIONS, type PortDirection, type PortOffset, directionOf } from './equipmentPortList';
+
+/**
+ * 포트의 **방향**과 **오프셋** 입력 (ADR-066 Amendment 4 결정 20·21) — 설비 타입의 칸과
+ * 설비 개체의 포트가 같은 꼴로 쓴다. 둘 다 「포트가 무엇인가」이므로 기준정보에만 서고,
+ * 편집기는 읽기 행으로 보인다.
+ */
+export function PortDirectionField({
+  value,
+  onChange,
+  disabled,
+  width = 118,
+  helperText,
+  fullWidth = false,
+}: {
+  value: PortDirection | null | undefined;
+  onChange: (next: PortDirection | null) => void;
+  disabled?: boolean;
+  width?: number;
+  /** 칸 밑 한 줄 — 편집기의 물리 포트 칸만 쓴다(포트 표에서는 열 머리가 그 몫을 한다). */
+  helperText?: string;
+  /** 세로로 쌓는 속성 패널에서는 폭을 꽉 채운다. */
+  fullWidth?: boolean;
+}) {
+  const { t } = useTranslation('solution');
+  return (
+    <TextField
+      select
+      size="small"
+      label={t('port.direction')}
+      value={directionOf(value)}
+      disabled={disabled}
+      // `Both` 는 캐노니컬 기본이라 값으로 싣지 않는다 — 빈 값이 곧 양방향이다.
+      onChange={(event) => onChange(event.target.value === 'Both' ? null : (event.target.value as PortDirection))}
+      helperText={helperText}
+      slotProps={{ htmlInput: { 'data-testid': 'port-direction' } }}
+      sx={fullWidth ? undefined : { width, flex: 'none' }}
+    >
+      {PORT_DIRECTIONS.map((dir) => (
+        <MenuItem key={dir} value={dir}>
+          {t(`port.directionOption.${dir}`)}
+        </MenuItem>
+      ))}
+    </TextField>
+  );
+}
+
+const AXES = ['x', 'y', 'z'] as const;
+
+/**
+ * 설비 원점 기준 위치, 축마다 한 칸에 mm 태그(규칙 25). **세 축이 다 차야 실측값**이다 —
+ * 하나라도 비면 오프셋 자체가 없는 것으로 저장하고(`0, 0, 0` 은 원점 그 자리를 가리키는
+ * 실측이라 「없음」과 같지 않다), 처음 한 축을 적으면 나머지는 0 으로 선다.
+ */
+export function PortOffsetField({
+  value,
+  onChange,
+  disabled,
+}: {
+  value: PortOffset | null | undefined;
+  onChange: (next: PortOffset | null) => void;
+  disabled?: boolean;
+}) {
+  const { t } = useTranslation('solution');
+  const current = value ?? null;
+
+  const patch = (axis: (typeof AXES)[number], raw: string) => {
+    if (raw.trim() === '') {
+      // 한 축을 비우면 「재본 적 없음」으로 돌아간다 — 반쪽 좌표는 남기지 않는다.
+      onChange(null);
+      return;
+    }
+    const parsed = Math.trunc(Number(raw));
+    if (!Number.isFinite(parsed)) return;
+    onChange({ ...(current ?? { x: 0, y: 0, z: 0 }), [axis]: parsed });
+  };
+
+  return (
+    <Stack direction="row" spacing={0.75} alignItems="center" data-testid="port-offset">
+      <Typography variant="caption" color="text.secondary" sx={{ flex: 'none' }}>
+        {t('port.offset')}
+      </Typography>
+      {AXES.map((axis) => (
+        <TextField
+          key={axis}
+          size="small"
+          // `type="number"` 를 쓰지 않는다 — 스피너 화살표가 좁은 칸에서 네 자리 음수를
+          // 가린다(치수 칸이 쓰는 관용구와 같다).
+          // 보이는 라벨은 축 글자 하나 — 「오프셋」을 세 번 되뇌면 칸만 넓어진다. 읽어 주는
+          // 이름은 축만으로 모호하므로 `aria-label` 에 전체를 둔다.
+          label={t(`port.offsetAxis.${axis}`)}
+          value={current ? String(current[axis]) : ''}
+          disabled={disabled}
+          onChange={(event) => patch(axis, event.target.value)}
+          slotProps={{
+            htmlInput: {
+              step: 1,
+              inputMode: 'numeric',
+              'aria-label': `${t('port.offset')} ${t(`port.offsetAxis.${axis}`)}`,
+              'data-testid': `port-offset-${axis}`,
+            },
+            input: {
+              endAdornment: (
+                <Typography variant="caption" color="text.disabled">
+                  mm
+                </Typography>
+              ),
+            },
+          }}
+          sx={{ width: 92, flex: 'none' }}
+        />
+      ))}
+    </Stack>
+  );
+}

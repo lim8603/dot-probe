@@ -18,9 +18,11 @@ import {
   Chip,
   CircularProgress,
   Divider,
+  FormControlLabel,
   IconButton,
   MenuItem,
   Stack,
+  Switch,
   TextField,
   Tooltip,
   Typography,
@@ -48,7 +50,6 @@ import { EDITOR_TOOLS, OVERLAY_LAYER_KEYS, type OverlayLayerKey } from './editor
 import { formatCoordinate, formatScale } from './mapProjection';
 import {
   LINK_DIRECTIONS,
-  PORT_DIRECTIONS,
   ZONE_TAXONOMY,
   type LinkDirection,
   type OverlayPort,
@@ -60,7 +61,9 @@ import {
   type Vertex,
   type ZoneTaxonomy,
 } from './overlayTypes';
-import { isUnitPort } from './overlayTypes';
+import { isUnitPort, portEnabled } from './overlayTypes';
+import { directionOf, formatOffset } from '../../components/master/equipmentPortList';
+import { PortDirectionField } from '../../components/master/portFields';
 import { useEditorHistory } from './useEditorHistory';
 import { useEquipmentTypeNames } from './useEquipmentTypes';
 import { useProtocolCatalog } from '../master/useProtocols';
@@ -216,6 +219,20 @@ export default function LayoutEditorView() {
     const dc = port.direct_comm;
     if (!dc) return undefined;
     return protocolCatalog.protocols.find((p) => p.id === dc.protocol_id)?.medium ?? dc.protocol_medium;
+  };
+  /**
+   * 참조 포트의 규약 읽기 글자 — 이름(카탈로그 우선 · 없으면 GET 파생값)과, 이 포트에만
+   * 다르게 둔 단계 수. 오버라이드는 개체 포트의 값이고 배치는 손대지 않는다.
+   */
+  const portProtocolText = (port: OverlayPort): string => {
+    const dc = port.direct_comm;
+    if (!dc) return t('port.protocolNone');
+    const name =
+      protocolCatalog.protocols.find((p) => p.id === dc.protocol_id)?.name ??
+      dc.protocol_name ??
+      dc.protocol_id.slice(0, 8);
+    const overrides = Object.keys(dc.timeout_overrides ?? {}).length;
+    return overrides > 0 ? `${name} · ${t('port.protocolOverrideCount', { count: overrides })}` : name;
   };
   const selectedEquipment =
     selection?.kind === 'equipment' ? (selected as OverlayEquipment | null) : null;
@@ -1002,18 +1019,23 @@ export default function LayoutEditorView() {
                   포트가 무엇인가는 그 실물 설비의 사실이다. */}
               <PropertyRow label={t('layoutEditor.properties.level')} value={selectedPort.level === undefined ? '—' : String(selectedPort.level)} />
               <PropertyRow
-                label={t('layoutEditor.properties.portDirection')}
-                value={t(`layoutEditor.properties.portDirectionOption.${selectedPort.direction ?? 'Both'}`)}
+                label={t('port.direction')}
+                value={t(`port.directionOption.${directionOf(selectedPort.direction)}`)}
               />
               <PropertyRow
-                label={t('layoutEditor.properties.portOffset')}
-                value={
-                  selectedPort.offset
-                    ? `${selectedPort.offset.x}, ${selectedPort.offset.y}, ${selectedPort.offset.z} mm`
-                    : '—'
-                }
+                label={t('port.offset')}
+                value={formatOffset(selectedPort.offset) ?? t('port.offsetNone')}
               />
-              <PropertyRow label={t('layoutEditor.properties.portCommId')} value={selectedPort.comm_id ?? '—'} />
+              {/* 규약도 개체 포트의 것이다(ADR-063 Amendment 1) — 이름과, 기준과 다른
+                  단계 수만 말한다. 고치는 곳은 설비 기준정보의 포트 절이다. */}
+              <PropertyRow label={t('port.protocol')} value={portProtocolText(selectedPort)} />
+              {/* 통신 ID 는 RF 규약에서만 뜻이 있다 — IR 은 마주봄이 주소다(규칙 24). */}
+              {portOwnerMedium(selectedPort) === 'RF' && (
+                <PropertyRow
+                  label={t('layoutEditor.properties.portCommId')}
+                  value={selectedPort.comm_id ?? t('equipments.instances.ports.commIdMissing')}
+                />
+              )}
             </>
           )}
           {selectedPort && !isUnitPort(selectedPort) && (
@@ -1139,34 +1161,22 @@ export default function LayoutEditorView() {
               {/* 방향은 **물리 전용 포트**만 여기서 정한다 — 개체 포트의 방향은 설비
                   기준정보가 든다(ADR-066 Amendment 4 결정 20). 참조 포트에 이 칸을
                   남겨 두면 고친 값이 저장에서 벗겨져 조용히 사라진다. */}
-              <TextField
-                select
-                size="small"
-                label={t('layoutEditor.properties.portDirection')}
-                value={selectedPort.direction ?? 'Both'}
+              <PortDirectionField
+                value={selectedPort.direction}
                 disabled={readOnly}
-                helperText={t('layoutEditor.properties.portDirectionHint')}
-                onChange={(event) => {
-                  // `Both` 는 캐노니컬 기본이라 오버레이에 남기지 않는다(빈 값 = 양방향).
-                  const next =
-                    event.target.value === 'Both'
-                      ? undefined
-                      : (event.target.value as OverlayPort['direction']);
+                helperText={t('port.directionHint')}
+                fullWidth
+                onChange={(next) =>
                   history.run({
                     kind: 'edit',
                     collection: 'ports',
                     id: selectedPort.id,
+                    // `Both` 는 캐노니컬 기본이라 오버레이에 남기지 않는다(빈 값 = 양방향).
                     before: { direction: selectedPort.direction },
-                    after: { direction: next },
-                  });
-                }}
-              >
-                {PORT_DIRECTIONS.map((dir) => (
-                  <MenuItem key={dir} value={dir}>
-                    {t(`layoutEditor.properties.portDirectionOption.${dir}`)}
-                  </MenuItem>
-                ))}
-              </TextField>
+                    after: { direction: next ?? undefined },
+                  })
+                }
+              />
             </>
           )}
           {selectedPort && (
@@ -1199,6 +1209,61 @@ export default function LayoutEditorView() {
                   />
                 )}
               />
+              {/* 「사용」 = 이 배치가 덮는 값(ADR-066 Amendment 3 결정 16·17). 실효값 =
+                  배치 ?? 개체 설계값이고, 개체와 같은 값으로 되돌리면 오버라이드 자체를
+                  걷는다 — 같은 값을 굳혀 두면 나중에 개체가 바뀌어도 따라가지 않는다. */}
+              <Stack direction="row" alignItems="center" spacing={1}>
+                <FormControlLabel
+                  sx={{ mr: 0 }}
+                  control={
+                    <Switch
+                      size="small"
+                      checked={portEnabled(selectedPort)}
+                      disabled={readOnly}
+                      onChange={(event) => {
+                        const unitValue = selectedPort.equipment_enabled ?? true;
+                        const next = event.target.checked;
+                        history.run({
+                          kind: 'edit',
+                          collection: 'ports',
+                          id: selectedPort.id,
+                          before: { enabled: selectedPort.enabled },
+                          after: { enabled: next === unitValue ? undefined : next },
+                        });
+                      }}
+                    />
+                  }
+                  label={t('port.use')}
+                />
+                <Box sx={{ flex: 1 }} />
+                {/* 개체 값과 다를 때만 그 사실과 되돌리는 길을 보인다(Amendment 3 파급). */}
+                {selectedPort.enabled !== undefined && isUnitPort(selectedPort) && (
+                  <>
+                    <Typography variant="caption" color="warning.main" fontWeight={700}>
+                      {t('port.useOverride', {
+                        unit: t(selectedPort.equipment_enabled === false ? 'port.useOff' : 'port.useOn'),
+                      })}
+                    </Typography>
+                    <Button
+                      size="small"
+                      variant="text"
+                      disabled={readOnly}
+                      sx={{ minWidth: 0, px: 0.5 }}
+                      onClick={() =>
+                        history.run({
+                          kind: 'edit',
+                          collection: 'ports',
+                          id: selectedPort.id,
+                          before: { enabled: selectedPort.enabled },
+                          after: { enabled: undefined },
+                        })
+                      }
+                    >
+                      {t('port.useRevert')}
+                    </Button>
+                  </>
+                )}
+              </Stack>
             </>
           )}
 
@@ -1371,8 +1436,8 @@ export default function LayoutEditorView() {
                   {t('layoutEditor.properties.instanceHint')}
                 </Typography>
               </Stack>
-              {/* 이 개체의 포트(참조) — 편집기는 접점 · 방향 · 위치만 정한다(ADR-066 Amendment 2).
-                  행을 누르면 그 포트가 선택된다. 시안 규격의 표 · 트레이는 S2. */}
+              {/* 이 개체의 포트(참조) — 편집기가 정하는 것은 **접점 노드와 「사용」 둘**이다
+                  (ADR-066 Amendment 4 결정 22). 행을 누르면 그 포트가 선택된다. */}
               {(() => {
                 const unitPorts = doc.ports.filter((p) => p.equip_id === selectedEquipment.id && isUnitPort(p));
                 if (unitPorts.length === 0) return null;
@@ -1432,8 +1497,8 @@ export default function LayoutEditorView() {
           )}
 
           {/* 설비 카드의 「규약」 절은 은퇴했다 (ADR-063 Amendment 1) — 규약의 주인은
-              설비 개체의 포트이고, 고치는 곳은 설비 기준정보다. 포트 카드의 읽기
-              표시는 시안 회신 뒤(TASK-182 S5). */}
+              설비 개체의 포트이고, 고치는 곳은 설비 기준정보다. 이 화면에서는 고른
+              포트의 속성에 규약 이름과 오버라이드 수가 읽기 행으로 선다. */}
 
           {selectedEquipment && !selectedEquipment.equipment_id && (
             <>

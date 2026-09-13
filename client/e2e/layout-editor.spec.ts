@@ -518,6 +518,10 @@ test('레이아웃 편집기 — 포트·설비 배치 → 저장 → 서버 반
   await page.mouse.click(...nodeAt);
   await expect(portCount).toHaveText('2');
 
+  // 「사용」은 배치가 덮는 값이다(ADR-066 Amendment 3 결정 16·17) — 방금 만든 2단 포트를
+  // 여기서 끄면 그 사실이 오버레이에 실려야 한다.
+  await page.getByRole('switch', { name: '사용' }).click();
+
   // 음성 대조 — 노드가 없는 빈 곳을 눌러도 포트는 늘지 않는다. 좌표만 있는
   // 포트를 만들면 라우터가 닿을 수 없는 목적지가 생기기 때문이다.
   await page.mouse.click(box.x + box.width * 0.8, box.y + box.height * 0.3);
@@ -530,7 +534,7 @@ test('레이아웃 편집기 — 포트·설비 배치 → 저장 → 서버 반
   const doc = (await saved.json()) as {
     data: {
       nodes: { id: string }[];
-      ports: { node_id: string; level?: number; equip_id?: string }[];
+      ports: { node_id: string; level?: number; equip_id?: string; enabled?: boolean }[];
       equipments: { id: string; equipment_id?: string; label?: string; equipment_type: string }[];
     };
   };
@@ -543,6 +547,9 @@ test('레이아웃 편집기 — 포트·설비 배치 → 저장 → 서버 반
   const byLevel = Object.fromEntries(doc.data.ports.map((p) => [p.level, p]));
   expect(byLevel[1].equip_id).toBe(doc.data.equipments[0].id);
   expect(byLevel[2].equip_id).toBeUndefined();
+  // 끈 포트만 값을 든다 — 켜진 포트는 오버라이드 없이 개체 · 캐노니컬 기본을 따른다.
+  expect(byLevel[2].enabled).toBe(false);
+  expect(byLevel[1].enabled).toBeUndefined();
   expect(doc.data.equipments).toHaveLength(1);
   // 저장된 배치는 개체를 가리키고, GET 이 이름·종류를 개체에서 채워 준다.
   expect(doc.data.equipments[0].equipment_id).toBe(unitId);

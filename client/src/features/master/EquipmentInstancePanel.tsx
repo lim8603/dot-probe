@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Controller, useForm } from 'react-hook-form';
+import { Controller, useForm, useWatch } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { z } from 'zod';
 import { Autocomplete, Box, Chip, MenuItem, Stack, TextField, Typography } from '@mui/material';
@@ -19,6 +19,7 @@ import { type components } from '../../api/types';
 import { OrganizationSelect } from './OrganizationField';
 import { useOrganizations, useOrganizationLabel } from './useOrganizations';
 import { useBatchPrefix } from '../settings/useSettings';
+import { useProtocolCatalog } from './useProtocols';
 import { formatPortSummary } from './equipmentPorts';
 import EquipmentPortsField from '../../components/master/EquipmentPortsField';
 import { type EquipmentPort, portsOf, summarizePorts } from '../../components/master/equipmentPortList';
@@ -84,8 +85,9 @@ const EMPTY_FORM: InstanceFormValues = {
  * 디자인 A(#188~#191): 개체 추가 = **일괄 다이얼로그**(자산번호 접두어 기본값은 전역 설정 ·
  * 설비는 시리얼 컬럼이 없어 `name` 을 채번한다) · 패널 머리에 타입 포트 배열 요약(「2포트 · 1×2」).
  *
- * **포트는 개체가 소유한다**(ADR-066 Amendment 2 · #194 시안): 등록 때 타입 배열이 채우고, 편집
- * 다이얼로그의 포트 절에서 별칭 · 단 · 통신 ID · 「사용」 · 가감을 정한다. 표의 「포트」 열은
+ * **포트는 개체가 소유한다**(ADR-066 Amendment 2 · 4 · ADR-063 Amendment 1): 등록 때 타입
+ * 배열이 채우고, 편집 다이얼로그의 포트 절에서 별칭 · 단 · **방향 · 오프셋 · 규약** · 통신 ID ·
+ * 「사용」 · 가감을 정한다 — 포트가 **무엇인가**는 전부 여기 있다. 표의 「포트」 열은
  * 「n포트 · 비활성 m」이고 타입 배열과 어긋나면 그 사실만 말한다(개체 목록이 정본). 카드형 상세
  * (편집 토글 · 저장 막대)는 TASK-180 S9.
  */
@@ -167,6 +169,11 @@ export default function EquipmentInstancePanel({
     resolver: zodResolver(formSchema),
     defaultValues: EMPTY_FORM,
   });
+
+  // 포트의 규약 후보 = 표준 템플릿 + **폼이 고른 조직**의 규약. 조직을 바꾸면 후보도
+  // 바뀌므로 저장본이 아니라 폼 값을 따른다(서버는 다른 조직의 규약을 422 로 거절한다).
+  const formOrganizationId = useWatch({ control: form.control, name: 'organization_id' });
+  const protocolCatalog = useProtocolCatalog(formOrganizationId || null);
 
   const resetForm = useCallback(
     (data: Equipment | null) => {
@@ -456,6 +463,7 @@ export default function EquipmentInstancePanel({
                 editable
                 typePorts={type.ports}
                 typeName={type.name}
+                protocols={protocolCatalog.protocols}
               />
             )}
           />

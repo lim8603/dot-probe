@@ -8,6 +8,8 @@
  * 단위뿐이고, 줄어들 때 사라지는 셀은 위치로 정해진다.
  */
 
+import { type PortDirection, type PortOffset, isPortDirection, offsetOf } from './equipmentPortList';
+
 export interface Cell {
   id: string;
   row: number;
@@ -15,7 +17,18 @@ export interface Cell {
   level: number;
   label?: string | null;
   enabled: boolean;
+  /**
+   * 설비 포트 칸만 드는 값 — 짐이 지나는 쪽. 개체 등록이 이 값을 그 개체의 포트로
+   * 복사하고, 그 뒤로는 개체가 정본이다(ADR-066 Amendment 4 결정 24). 로봇 「적재
+   * 자리」에는 뜻이 없어 화면에도 서지 않는다.
+   */
+  direction?: PortDirection | null;
+  /** 설비 원점 기준 포트 위치(mm) — 위와 같이 설비 포트 칸만 든다. */
+  offset?: PortOffset | null;
 }
+
+/** 칸이 드는 포트 값 — `updateCell` 이 고칠 수 있는 것과 같은 집합. */
+export type CellPortValues = Pick<Cell, 'label' | 'enabled' | 'direction' | 'offset'>;
 
 export interface CellArray {
   rows: number;
@@ -23,6 +36,8 @@ export interface CellArray {
   levels: number;
   cells: Cell[];
 }
+
+const EMPTY_PORT_VALUES: Pick<Cell, 'direction' | 'offset'> = { direction: null, offset: null };
 
 export const EMPTY_CELL_ARRAY: CellArray = { rows: 0, cols: 0, levels: 0, cells: [] };
 
@@ -54,7 +69,14 @@ export function fromDims(rows: number, cols: number, levels: number): CellArray 
     for (let row = 0; row < rows; row += 1) {
       for (let col = 0; col < cols; col += 1) {
         for (let level = 0; level < levels; level += 1) {
-          cells.push({ id: defaultCellId(row, col, level, levels), row, col, level, enabled: true });
+          cells.push({
+            id: defaultCellId(row, col, level, levels),
+            row,
+            col,
+            level,
+            enabled: true,
+            ...EMPTY_PORT_VALUES,
+          });
         }
       }
     }
@@ -97,6 +119,8 @@ export function parseCellArray(value: unknown): CellArray {
         level,
         label: typeof c.label === 'string' && c.label ? c.label : null,
         enabled: c.enabled !== false,
+        direction: isPortDirection(c.direction) ? c.direction : null,
+        offset: offsetOf(c.offset),
       });
     }
   }
@@ -129,13 +153,15 @@ export function resizeCellArray(prev: CellArray, rows: number, cols: number, lev
         id: suffixChanged ? cell.id : old.id,
         label: old.label ?? null,
         enabled: old.enabled,
+        direction: old.direction ?? null,
+        offset: old.offset ?? null,
       };
     }),
   };
 }
 
-/** 한 셀의 별칭 · 사용 여부를 고친다(키 · 위치는 그대로). */
-export function updateCell(arr: CellArray, id: string, patch: Partial<Pick<Cell, 'label' | 'enabled'>>): CellArray {
+/** 한 셀의 별칭 · 사용 여부 · 방향 · 오프셋을 고친다(키 · 위치는 그대로). */
+export function updateCell(arr: CellArray, id: string, patch: Partial<CellPortValues>): CellArray {
   return {
     ...arr,
     cells: arr.cells.map((c) => (c.id === id ? { ...c, ...patch } : c)),
@@ -161,14 +187,25 @@ export function cellsByLevel(arr: CellArray): Cell[][] {
   return out;
 }
 
-/** 서버에 보낼 JSON — `label` 이 비면 빼고, 나머지는 그대로. */
+/**
+ * 서버에 보낼 JSON — 비어 있는 별칭 · 방향 · 오프셋은 **키째로 뺀다**. 서버가 빈 값을
+ * 캐노니컬 기본(방향 = `Both` · 오프셋 = 재본 적 없음)으로 읽으므로, `null` 을 실어
+ * 보내면 「없음」을 값으로 굳히는 셈이 된다.
+ */
 export function serializeCellArray(arr: CellArray): CellArray {
   return {
     rows: arr.rows,
     cols: arr.cols,
     levels: arr.levels,
-    cells: arr.cells.map(({ id, row, col, level, label, enabled }) =>
-      label ? { id, row, col, level, label, enabled } : { id, row, col, level, enabled },
-    ),
+    cells: arr.cells.map(({ id, row, col, level, label, enabled, direction, offset }) => ({
+      id,
+      row,
+      col,
+      level,
+      ...(label ? { label } : {}),
+      enabled,
+      ...(direction ? { direction } : {}),
+      ...(offset ? { offset } : {}),
+    })),
   };
 }

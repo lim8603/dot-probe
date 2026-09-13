@@ -255,6 +255,10 @@
         "seedHint": "타입 「{{type}}」 의 배열에서 채웠습니다 — 지금은 이 개체가 정본이고, 타입을 바꿔도 이 목록은 그대로입니다",
         "mismatch": "타입 배열은 {{typeCount}}포트인데 이 개체는 {{count}}포트입니다 — 개체 목록이 정본입니다",
         "mismatchShort": "타입과 다름",
+    "key": "키",
+    "pickHint": "포트를 누르면 별칭 · 단 · 방향 · 오프셋 · 규약을 고칠 수 있습니다",
+    "disabledText": "사용 안 함",
+    "commIdMissing": "필요합니다",
         "removeHint": "고장난 포트는 「사용」을 끕니다 — 지우면 이 개체를 가리키는 배치의 접점도 함께 풀립니다",
         "empty": "포트가 없습니다 — 「+ 포트」로 더합니다"
       },
@@ -648,6 +652,11 @@
     "outdatedHint": "최신 v{{latest}} 보다 낮은 핀 — 재핀은 솔루션 상세에서 합니다"
   },
   "protocols": {
+    "branch": {
+      "shared": "공통 열림",
+      "title": "갈래 · {{name}}",
+      "when": "조건 · 설비가 세우는 신호 {{signals}}"
+    },
     "title": "규약",
     "filterPlaceholder": "이름으로 검색…",
     "columns": {
@@ -664,11 +673,13 @@
       "all": "매체 전체"
     },
     "direction": {
+      "both": "양방향",
       "equipment_to_robot": "설비 → 로봇",
       "robot_to_equipment": "로봇 → 설비",
       "none": "—"
     },
     "template": {
+      "bidirectional": "양방향",
       "transfer": "이재",
       "load": "적재",
       "door": "도어",
@@ -735,6 +746,41 @@
       "empty": "단계가 없습니다 — 출발 템플릿을 고르거나 단계를 추가하세요"
     }
   },
+  "port": {
+    "use": "사용",
+    "useOn": "사용",
+    "useOff": "사용 안 함",
+    "useOverride": "설비 기준정보는 「{{unit}}」입니다",
+    "useRevert": "기준값",
+    "direction": "방향",
+    "directionHint": "짐이 이 포트를 지나는 쪽 — 비우면 양방향",
+    "directionOption": {
+      "In": "입고",
+      "Out": "출고",
+      "Both": "양방향"
+    },
+    "offset": "오프셋",
+    "offsetHint": "설비 원점에서 이 포트까지 — 세 축을 다 적어야 실측값이 됩니다",
+    "offsetAxis": {
+      "x": "X",
+      "y": "Y",
+      "z": "Z"
+    },
+    "offsetNone": "재본 적 없음",
+    "protocol": "규약",
+    "protocolNone": "규약 없음",
+    "protocolOpen": "규약 열기",
+    "protocolTail": "{{medium}} · v{{version}} · {{count}}단계",
+    "protocolOverrides": "타임아웃 오버라이드",
+    "protocolOverrideCount": "기준과 다른 {{count}}단계",
+    "protocolEdit": "편집",
+    "protocolClose": "닫기",
+    "protocolStage": "단계",
+    "protocolBase": "기준",
+    "protocolCurrent": "현재",
+    "protocolDefault": "기본값",
+    "commIdRfOnly": "RF 규약일 때만 씁니다"
+  },
   "cellArray": {
     "rows": "행",
     "cols": "열",
@@ -747,6 +793,7 @@
     "none": "자리 없음 (0 × 0 × 0)",
     "empty": "행 · 열 · 단을 늘리면 셀이 생깁니다 — 키는 A1 … 이고 단이 둘 이상이면 A1-L2 처럼 붙습니다",
     "pickHint": "칸을 누르면 별칭과 사용 여부를 정할 수 있습니다 — 고장난 칸은 끄고, 지우지 않습니다",
+    "pickHintPort": "칸을 누르면 별칭 · 방향 · 오프셋 · 사용을 정할 수 있습니다 — 이 값이 개체 포트의 첫 채움이 됩니다",
     "label": "별칭",
     "labelHelp": "키는 그대로 보이고 별칭은 보조 표시입니다",
     "enabled": "사용",
@@ -1402,26 +1449,17 @@
       "position": "위치",
       "level": "단",
       "levelHint": "같은 노드에 쌓인 포트의 순서 — 비우면 단일 포트",
-      "portDirection": "방향",
-      "portDirectionHint": "짐이 이 포트를 지나는 쪽 — 비우면 양방향",
-      "portDirectionOption": {
-        "In": "입고",
-        "Out": "출고",
-        "Both": "양방향"
-      },
       "portOwner": "소유 설비",
       "portOwnerHint": "이 포트가 붙은 설비 — 작업양식이 「어느 설비의 몇 번 포트」로 가리킵니다",
       "portOwnerMissing": "소유 설비를 정하지 않으면 작업양식이 이 포트를 가리킬 수 없습니다",
       "portOwnerNone": "없음 (물리만)",
       "portOwnerOption": "{{name}} · 포트 {{count}}개",
-      "portOffset": "오프셋 (mm)",
       "portCommId": "통신 ID",
       "portCommIdPlaceholder": "예: STK02-A",
       "portCommIdHint": "RF 매체에서만 씁니다 — 로봇이 이 포트를 무선으로 지목하는 주소입니다",
       "portCommIdMissing": "RF 설비의 포트는 통신 ID 가 있어야 합니다",
       "contactNode": "접점 노드",
       "portsOnNode": "이 노드의 포트 {{count}}개",
-      "unitPortField": "개체 포트의 값 — 기준정보에서 고칩니다",
       "contactNodeNone": "없음",
       "contactNodeHint": "로봇이 이 포트를 다루려고 서는 노드 — 켜진 포트는 승격 전에 정해야 합니다",
       "unitPorts": "이 개체의 포트 {{count}}개",
@@ -1779,13 +1817,17 @@
           },
           "s3": {
             "title": "포트 배열",
-            "body": "가감은 행 · 열 · 단 단위이고 개별 포트는 지우지 않는다 — 고장난 포트는 「사용」을 끈다. 키는 A1 …이고 단이 둘 이상이면 A1-L2 처럼 단이 붙는다. 로봇 「적재 자리」와 같은 조각이다."
+            "body": "가감은 행 · 열 · 단 단위이고 개별 포트는 지우지 않는다 — 고장난 포트는 「사용」을 끈다. 키는 A1 …이고 단이 둘 이상이면 A1-L2 처럼 단이 붙는다. 칸을 누르면 별칭 · 방향 · 오프셋 · 사용을 정하고, 그 값이 개체를 등록할 때 그 개체의 포트로 복사된다 — 그 뒤로는 개체의 포트 표가 정본이다."
           },
           "s4": {
-            "title": "전원과 매체",
-            "body": "전기 사양은 설치 도면이, 통신 매체는 규약이 든다. 이 화면은 둘 다 담지 않는다."
+            "title": "전원과 규약",
+            "body": "전기 사양은 설치 도면이 든다. 규약은 이 화면이 든다 — 개체의 포트마다 고르고, 매체가 RF 인 규약에서만 통신 ID 칸이 선다. 규약 본문은 기준정보 「규약」에서 고친다."
           },
           "s5": {
+            "title": "방향과 오프셋",
+            "body": "포트가 입고인지 출고인지, 설비 원점에서 얼마나 떨어져 있는지는 그 실물의 사실이라 어느 도면에 놓아도 따라다닌다. 그래서 이 화면이 들고 레이아웃 편집기는 읽기만 한다 — 편집기가 정하는 것은 설비의 자리와 포트마다의 접점 노드, 그리고 이 배치에서만 끄는 「사용」이다."
+          },
+          "s6": {
             "title": "편집",
             "body": "타입 카드는 읽기로 열린다. 「편집」을 눌러 이름 · 제조사 · 종류 · 치수 · 제원을 고치고 저장한다. 포트 배열은 타입 추가에서 정한다 — 개체의 포트는 개체 소유라 타입을 고쳐도 등록된 개체에 닿지 않는다. 범용 타입은 고칠 수 없다."
           }

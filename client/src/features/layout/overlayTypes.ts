@@ -1,3 +1,11 @@
+import {
+  PORT_DIRECTIONS,
+  type PortDirection,
+  type PortOffset,
+  isPortDirection,
+  offsetOf,
+} from '../../components/master/equipmentPortList';
+
 /**
  * 오버레이 문서 타입 + 존 분류 (ADR-020 축1, domain_model §ZoneTaxonomy).
  *
@@ -87,23 +95,15 @@ export interface OverlayLink extends Switchable {
 }
 
 /**
- * probe-world `PortOffset` — 포트가 설비 원점에서 어디에 있는가, **mm** 정수
- * (ADR-066 Amendment 4 결정 21). 배치의 `pose`(현장 평면 m)와 다른 값이다.
+ * 짐이 지나는 쪽과 설비 원점 기준 위치 — 정본은 **기준정보 층**(`equipmentPortList`)이다.
+ * 둘 다 개체가 드는 값이므로(ADR-066 Amendment 4 결정 20·21) 낱말과 판정도 그쪽에 산다.
+ * 여기서 재수출하는 이유는 오버레이 파싱이 같은 어휘로 읽어야 하기 때문이다 — 판정이 두
+ * 벌로 갈리면 개체가 저장한 값을 편집기가 못 읽는 자리가 생긴다.
  */
-export interface OverlayPortOffset {
-  x: number;
-  y: number;
-  z: number;
-}
-
-/** probe-world `PortDirection` — 짐이 포트를 지나는 쪽. serde 기본 표기 그대로. */
-export const PORT_DIRECTIONS = ['In', 'Out', 'Both'] as const;
-
-export type PortDirection = (typeof PORT_DIRECTIONS)[number];
-
-export function isPortDirection(value: unknown): value is PortDirection {
-  return typeof value === 'string' && (PORT_DIRECTIONS as readonly string[]).includes(value);
-}
+export { PORT_DIRECTIONS, isPortDirection };
+export type { PortDirection };
+/** probe-world `PortOffset` — 배치의 `pose`(현장 평면 m)와 다른 값이다. */
+export type OverlayPortOffset = PortOffset;
 
 /**
  * probe-world `Port` — 현장이 짐을 주고받는 자리 (workspace 폴리곤은 후속).
@@ -386,13 +386,10 @@ function parseLink(raw: unknown): OverlayLink[] {
   ];
 }
 
-/** 오프셋 — 세 축이 다 정수일 때만 든다(mm). */
+/** 오프셋 — 판정은 기준정보 층 하나뿐이다(세 축이 다 정수일 때만 든다). */
 function parseOffset(raw: unknown): { offset?: OverlayPortOffset } {
-  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
-  const o = raw as Record<string, unknown>;
-  const axes = [o.x, o.y, o.z];
-  if (!axes.every((v) => typeof v === 'number' && Number.isFinite(v))) return {};
-  return { offset: { x: o.x as number, y: o.y as number, z: o.z as number } };
+  const offset = offsetOf(raw);
+  return offset ? { offset } : {};
 }
 
 function parsePort(raw: unknown): OverlayPort[] {

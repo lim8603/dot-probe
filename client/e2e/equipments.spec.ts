@@ -66,6 +66,12 @@ test('설비 타입·개체 2-tier — 범용 시드·포트 배열·치수·일
   await dialog.getByRole('button', { name: 'A2', exact: true }).click();
   await dialog.getByLabel('별칭').fill('우측 입고구');
   await dialog.getByRole('switch', { name: '사용' }).click();
+  // 칸마다 방향 · 오프셋도 선언한다 — 개체 등록이 이 값을 복사한다(ADR-066 A4 결정 24).
+  await dialog.getByRole('combobox', { name: '방향' }).click();
+  await page.getByRole('option', { name: '출고' }).click();
+  await dialog.getByLabel('오프셋 X').fill('0');
+  await dialog.getByLabel('오프셋 Y').fill('-300');
+  await dialog.getByLabel('오프셋 Z').fill('900');
   await expect(dialog.getByText('2칸 · 1×2 · 1단 · 비활성 1')).toBeVisible();
   await dialog.getByLabel('정격 출력').fill('7.5');
   await dialog.getByLabel('지원 로봇 전압').fill('24');
@@ -91,7 +97,18 @@ test('설비 타입·개체 2-tier — 범용 시드·포트 배열·치수·일
       depth_mm: number | null;
       height_mm: number | null;
       spec: Record<string, unknown>;
-      ports: { rows: number; cols: number; levels: number; cells: Array<{ id: string; label?: string; enabled: boolean }> };
+      ports: {
+        rows: number;
+        cols: number;
+        levels: number;
+        cells: Array<{
+          id: string;
+          label?: string;
+          enabled: boolean;
+          direction?: string;
+          offset?: { x: number; y: number; z: number };
+        }>;
+      };
     }>;
   };
   expect(typeList.items.length).toBe(1);
@@ -112,6 +129,9 @@ test('설비 타입·개체 2-tier — 범용 시드·포트 배열·치수·일
     ['A1', true, null],
     ['A2', false, '우측 입고구'],
   ]);
+  // 방향 · 오프셋은 선언한 칸에만 실린다 — 빈 값은 키째로 빠진다(캐노니컬 기본으로 읽힌다).
+  expect(created.ports.cells[0].direction).toBeUndefined();
+  expect(created.ports.cells[1]).toMatchObject({ direction: 'Out', offset: { x: 0, y: -300, z: 900 } });
 
   // ── 행 선택 → 상세(포트 배열 요약 + 격자 · 치수 · 제원) + 개체 하위 목록 ─────
   await page.getByPlaceholder('타입 이름으로 검색…').fill(typeName);
@@ -173,17 +193,29 @@ test('설비 타입·개체 2-tier — 범용 시드·포트 배열·치수·일
   await expect(
     dialog.getByText(/배치 · 포트 · 직접통신은 바뀌지 않습니다|실제 모델이 아직 없습니다/),
   ).toBeVisible();
-  // 포트는 개체가 소유한다(ADR-066 Amendment 2) — 등록 때 타입 배열(1×2 · A2 사용 안 함)이
-  // 채웠고, 여기서 「+ 포트」로 더하면 타입과 어긋난다는 띠가 선다(개체 목록이 정본).
+  // 포트는 개체가 소유한다(ADR-066 Amendment 2 · 4) — 등록 때 타입 배열(1×2 · A2 사용 안 함 ·
+  // 출고 · 오프셋)이 채웠다. 표는 여섯 축을 한눈에 보이고, 고친 것은 고른 포트 상세다.
   const portRows = dialog.getByTestId('equipment-port-row');
   await expect(portRows).toHaveCount(2);
   await expect(dialog.getByText('2포트 · 비활성 1')).toBeVisible();
-  await expect(portRows.nth(1).getByRole('switch', { name: '사용' })).not.toBeChecked();
+  await expect(portRows.nth(1)).toContainText('출고');
+  await expect(portRows.nth(1)).toContainText('사용 안 함');
+  // 「+ 포트」로 더하면 타입과 어긋난다는 띠가 선다(개체 목록이 정본).
   await dialog.getByRole('button', { name: '+ 포트' }).click();
   await expect(portRows).toHaveCount(3);
   await expect(dialog.getByText('타입 배열은 2포트인데 이 개체는 3포트입니다 — 개체 목록이 정본입니다')).toBeVisible();
-  await portRows.nth(2).getByLabel('별칭').fill('증설 포트');
-  await portRows.nth(2).getByLabel('통신 ID').fill('STK-A3');
+  const portDetail = dialog.getByTestId('equipment-port-selected');
+  await portDetail.getByLabel('별칭').fill('증설 포트');
+  // 통신 ID 는 **규약 매체가 RF 일 때만** 선다 — IR 은 마주봄이 주소다(규칙 24).
+  await expect(portDetail.getByLabel('통신 ID')).toBeHidden();
+  await portDetail.getByRole('combobox', { name: '규약' }).click();
+  await page.getByRole('option', { name: /프로브 표준 이재 RF/ }).click();
+  await portDetail.getByLabel('통신 ID').fill('STK-A3');
+  // 방향 · 오프셋도 개체가 든다(편집기는 읽기만 한다).
+  await portDetail.getByRole('combobox', { name: '방향' }).click();
+  await page.getByRole('option', { name: '입고' }).click();
+  await portDetail.getByLabel('오프셋 X').fill('120');
+  await portDetail.getByLabel('오프셋 Z').fill('900');
   await dialog.getByRole('button', { name: '저장' }).click();
   await expect(dialog).toBeHidden();
   await expect(rowByName(page, unitNames[0]).getByText('3포트 · 비활성 1')).toBeVisible();
@@ -196,12 +228,32 @@ test('설비 타입·개체 2-tier — 범용 시드·포트 배열·치수·일
     items: Array<{ name: string; type_id: string; type_name: string; equipment_type: string; placed: boolean }>;
   };
   expect(unitList.items.map((u) => u.name).sort()).toEqual(unitNames);
-  const edited = (unitList.items as Array<{ name: string; ports: { id: string; label?: string; comm_id?: string; enabled?: boolean }[]; ports_mismatch: boolean }>).find(
-    (u) => u.name === unitNames[0],
-  );
+  const edited = (
+    unitList.items as Array<{
+      name: string;
+      ports: Array<{
+        id: string;
+        label?: string;
+        comm_id?: string;
+        enabled?: boolean;
+        direction?: string;
+        offset?: { x: number; y: number; z: number };
+        direct_comm?: { protocol_id: string };
+      }>;
+      ports_mismatch: boolean;
+    }>
+  ).find((u) => u.name === unitNames[0]);
   expect(edited?.ports.map((p) => p.id)).toEqual(['A1', 'A2', 'A3']);
   expect(edited?.ports[1].enabled).toBe(false);
-  expect(edited?.ports[2]).toMatchObject({ label: '증설 포트', comm_id: 'STK-A3' });
+  // 타입 칸이 선언한 방향 · 오프셋이 등록 때 개체 포트로 복사됐다.
+  expect(edited?.ports[1]).toMatchObject({ direction: 'Out', offset: { x: 0, y: -300, z: 900 } });
+  expect(edited?.ports[2]).toMatchObject({
+    label: '증설 포트',
+    comm_id: 'STK-A3',
+    direction: 'In',
+    offset: { x: 120, y: 0, z: 900 },
+  });
+  expect(edited?.ports[2].direct_comm?.protocol_id).toBeTruthy();
   expect(edited?.ports_mismatch).toBe(true);
   expect(unitList.items[0]).toMatchObject({ type_id: typeId, type_name: typeName, equipment_type: 'Charger', placed: false });
 

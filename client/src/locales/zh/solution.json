@@ -255,6 +255,10 @@
         "seedHint": "已按类型「{{type}}」的阵列填充 — 现在以此设备为准，更换类型不会改动此列表",
         "mismatch": "类型阵列为 {{typeCount}} 个货口，而此设备有 {{count}} 个 — 以设备列表为准",
         "mismatchShort": "与类型不同",
+    "key": "键",
+    "pickHint": "点击端口可修改别名、层、方向、偏移与协议",
+    "disabledText": "未使用",
+    "commIdMissing": "必填",
         "removeHint": "故障货口请关闭「使用」而不是删除 — 删除会同时解除指向此设备的布置的接点",
         "empty": "没有货口 — 用「+ 货口」添加"
       },
@@ -648,6 +652,11 @@
     "outdatedHint": "固定版本低于最新 v{{latest}} — 请在解决方案详情中重新固定"
   },
   "protocols": {
+    "branch": {
+      "shared": "共同开场",
+      "title": "分支 · {{name}}",
+      "when": "设备置位 {{signals}} 时走此分支"
+    },
     "title": "协议",
     "filterPlaceholder": "按名称搜索…",
     "columns": {
@@ -664,11 +673,13 @@
       "all": "全部介质"
     },
     "direction": {
+      "both": "双向",
       "equipment_to_robot": "设备 → 机器人",
       "robot_to_equipment": "机器人 → 设备",
       "none": "—"
     },
     "template": {
+      "bidirectional": "双向",
       "transfer": "取料",
       "load": "放料",
       "door": "门",
@@ -735,6 +746,41 @@
       "empty": "暂无阶段 — 请选择起始模板或添加阶段"
     }
   },
+  "port": {
+    "use": "使用",
+    "useOn": "使用",
+    "useOff": "未使用",
+    "useOverride": "设备基础数据为「{{unit}}」",
+    "useRevert": "基准值",
+    "direction": "方向",
+    "directionHint": "货物通过此端口的方向 — 留空表示双向",
+    "directionOption": {
+      "In": "入库",
+      "Out": "出库",
+      "Both": "双向"
+    },
+    "offset": "偏移",
+    "offsetHint": "从设备原点到此端口 — 三个轴都填写才算实测值",
+    "offsetAxis": {
+      "x": "X",
+      "y": "Y",
+      "z": "Z"
+    },
+    "offsetNone": "未测量",
+    "protocol": "协议",
+    "protocolNone": "无协议",
+    "protocolOpen": "打开协议",
+    "protocolTail": "{{medium}} · v{{version}} · {{count}} 阶段",
+    "protocolOverrides": "超时覆盖",
+    "protocolOverrideCount": "{{count}} 个阶段与基准不同",
+    "protocolEdit": "编辑",
+    "protocolClose": "关闭",
+    "protocolStage": "阶段",
+    "protocolBase": "基准",
+    "protocolCurrent": "当前",
+    "protocolDefault": "默认值",
+    "commIdRfOnly": "仅 RF 协议使用"
+  },
   "cellArray": {
     "rows": "行",
     "cols": "列",
@@ -747,6 +793,7 @@
     "none": "无位置 (0 × 0 × 0)",
     "empty": "增加行、列或层即可生成格子 — 键为 A1 …，多层时形如 A1-L2",
     "pickHint": "点击格子可设置别名与是否使用 — 故障格子停用，不删除",
+    "pickHintPort": "点击格子可设置别名、方向、偏移与是否使用 — 这些值会成为设备端口的初始值",
     "label": "别名",
     "labelHelp": "键保持可见，别名为辅助名称",
     "enabled": "使用",
@@ -1402,26 +1449,17 @@
       "position": "位置",
       "level": "层",
       "levelHint": "同一节点上货口的顺序 — 留空表示单个货口",
-      "portDirection": "方向",
-      "portDirectionHint": "货物通过此货口的方向 — 留空表示双向",
-      "portDirectionOption": {
-        "In": "入库",
-        "Out": "出库",
-        "Both": "双向"
-      },
       "portOwner": "所属设备",
       "portOwnerHint": "此端口所属的设备 — 作业模板以“设备 X 的第 N 端口”指向它",
       "portOwnerMissing": "未指定所属设备时，作业模板无法指向此端口",
       "portOwnerNone": "无（仅物理）",
       "portOwnerOption": "{{name}} · {{count}} 个端口",
-      "portOffset": "偏移 (mm)",
       "portCommId": "通信 ID",
       "portCommIdPlaceholder": "例：STK02-A",
       "portCommIdHint": "仅 RF 介质使用 — 机器人通过无线指向此端口的地址",
       "portCommIdMissing": "RF 设备的端口需要通信 ID",
       "contactNode": "接点节点",
       "portsOnNode": "该节点上有 {{count}} 个货口",
-      "unitPortField": "设备货口的值 — 在基础数据中修改",
       "contactNodeNone": "无",
       "contactNodeHint": "机器人处理此货口时停靠的节点 — 启用的货口须在晋级前设定",
       "unitPorts": "该设备的 {{count}} 个货口",
@@ -1779,13 +1817,17 @@
           },
           "s3": {
             "title": "端口阵列",
-            "body": "增减以行 · 列 · 层为单位，不删除单个端口 — 故障端口关闭「使用」即可。键为 A1 …，层数超过一层时附加层号如 A1-L2。与机器人「载货位」为同一组件。"
+            "body": "增减以行 · 列 · 层为单位，不删除单个端口 — 故障端口关闭「使用」即可。键为 A1 …，层数超过一层时附加层号如 A1-L2。点击单元格可设置别名、方向、偏移与使用，这些值会在登记个体时复制到该个体的端口 — 此后以个体的端口表为准。"
           },
           "s4": {
-            "title": "电源与介质",
-            "body": "电气规格由安装图纸承载，通信介质由协议承载。本页面两者都不包含。"
+            "title": "电源与协议",
+            "body": "电气规格由安装图纸承载。协议归本画面所有 — 按个体的每个端口选择，只有介质为 RF 的协议才会出现通信 ID 栏。协议正文在基础数据「协议」中修改。"
           },
           "s5": {
+            "title": "方向与偏移",
+            "body": "端口是入库还是出库、距设备原点多远，都是该实物本身的事实，放到任何图纸上都随之而行。因此由本画面持有，布局编辑器只读取 — 编辑器决定的是设备的位置、每个端口的接点节点，以及仅在该布置中关闭的「使用」。"
+          },
+          "s6": {
             "title": "编辑",
             "body": "类型卡片以只读打开。按「编辑」修改名称、制造商、种类、尺寸、规格后保存。端口阵列在添加类型时确定 — 个体的端口归个体所有，修改类型不会影响已登记的个体。通用类型不可修改。"
           }

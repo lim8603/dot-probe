@@ -255,6 +255,10 @@
         "seedHint": "Filled from type “{{type}}” — this unit is the source of truth now; changing the type leaves this list as it is",
         "mismatch": "The type declares {{typeCount}} port(s) but this unit has {{count}} — the unit's list is authoritative",
         "mismatchShort": "Differs from type",
+    "key": "Key",
+    "pickHint": "Pick a port to edit its alias, level, direction, offset and protocol",
+    "disabledText": "Not in use",
+    "commIdMissing": "Required",
         "removeHint": "A broken port is switched off, not removed — removing it also releases the contact nodes of every placement of this unit",
         "empty": "No ports — add one with “+ Port”"
       },
@@ -648,6 +652,11 @@
     "outdatedHint": "Pinned below the latest v{{latest}} — re-pin from the solution detail"
   },
   "protocols": {
+    "branch": {
+      "shared": "Shared opening",
+      "title": "Branch · {{name}}",
+      "when": "Taken when the equipment raises {{signals}}"
+    },
     "title": "Protocols",
     "filterPlaceholder": "Search by name…",
     "columns": {
@@ -664,11 +673,13 @@
       "all": "All media"
     },
     "direction": {
+      "both": "Both ways",
       "equipment_to_robot": "Equipment → robot",
       "robot_to_equipment": "Robot → equipment",
       "none": "—"
     },
     "template": {
+      "bidirectional": "Bidirectional",
       "transfer": "Transfer",
       "load": "Load",
       "door": "Door",
@@ -735,6 +746,41 @@
       "empty": "No stages — pick a template or add a stage"
     }
   },
+  "port": {
+    "use": "In use",
+    "useOn": "in use",
+    "useOff": "not in use",
+    "useOverride": "The unit's master data says 「{{unit}}」",
+    "useRevert": "Unit value",
+    "direction": "Direction",
+    "directionHint": "Which way a payload moves through this port — blank means both",
+    "directionOption": {
+      "In": "Inbound",
+      "Out": "Outbound",
+      "Both": "Both ways"
+    },
+    "offset": "Offset",
+    "offsetHint": "From the equipment's own origin to this port — all three axes make it a measurement",
+    "offsetAxis": {
+      "x": "X",
+      "y": "Y",
+      "z": "Z"
+    },
+    "offsetNone": "Never measured",
+    "protocol": "Protocol",
+    "protocolNone": "No protocol",
+    "protocolOpen": "Open protocol",
+    "protocolTail": "{{medium}} · v{{version}} · {{count}} stages",
+    "protocolOverrides": "Timeout overrides",
+    "protocolOverrideCount": "{{count}} stage(s) differ",
+    "protocolEdit": "Edit",
+    "protocolClose": "Close",
+    "protocolStage": "Stage",
+    "protocolBase": "Base",
+    "protocolCurrent": "Current",
+    "protocolDefault": "Default",
+    "commIdRfOnly": "Used on an RF protocol only"
+  },
   "cellArray": {
     "rows": "Rows",
     "cols": "Cols",
@@ -747,6 +793,7 @@
     "none": "No slots (0 × 0 × 0)",
     "empty": "Add rows, columns or levels to create cells — keys are A1 …, with -L2 appended when stacked",
     "pickHint": "Click a cell to set its label and whether it is in use — a broken cell is disabled, never deleted",
+    "pickHintPort": "Click a cell to set its label, direction, offset and use — these values seed a unit's ports at registration",
     "label": "Label",
     "labelHelp": "The key stays visible; the label is a secondary name",
     "enabled": "In use",
@@ -1402,26 +1449,17 @@
       "position": "Position",
       "level": "Level",
       "levelHint": "Order within the ports stacked on this node — leave blank for a single port",
-      "portDirection": "Direction",
-      "portDirectionHint": "Which way a payload moves through this port — blank means both",
-      "portDirectionOption": {
-        "In": "Inbound",
-        "Out": "Outbound",
-        "Both": "Both ways"
-      },
       "portOwner": "Owning equipment",
       "portOwnerHint": "The equipment this port belongs to — a job template names \"port N of equipment X\"",
       "portOwnerMissing": "Without an owning equipment a job template cannot name this port",
       "portOwnerNone": "None (physical only)",
       "portOwnerOption": "{{name}} · {{count}} ports",
-      "portOffset": "Offset (mm)",
       "portCommId": "Comm ID",
       "portCommIdPlaceholder": "e.g. STK02-A",
       "portCommIdHint": "RF only — the address a robot names this port by over the wireless link",
       "portCommIdMissing": "A port of RF equipment needs a comm ID",
       "contactNode": "Contact node",
       "portsOnNode": "{{count}} port(s) on this node",
-      "unitPortField": "The unit's value — edit it in master data",
       "contactNodeNone": "None",
       "contactNodeHint": "The node a robot stands on for this port — an enabled port needs one before promotion",
       "unitPorts": "{{count}} port(s) of this unit",
@@ -1779,13 +1817,17 @@
           },
           "s3": {
             "title": "Port array",
-            "body": "Add/remove by row, column or level; single ports are never deleted — disable a broken port instead. Keys are A1 …, with the level appended (A1-L2) when there is more than one. Same piece as the robot \"payload slots\"."
+            "body": "Add/remove by row, column or level; single ports are never deleted — disable a broken port instead. Keys are A1 …, with the level appended (A1-L2) when there is more than one. Pick a cell to set its label, direction, offset and use: those values seed a unit's ports at registration, and from then on the unit's port table is the truth."
           },
           "s4": {
-            "title": "Power and media",
-            "body": "Electrical specs belong to the installation drawing; the communication medium belongs to the protocol. Neither is kept here."
+            "title": "Power and protocol",
+            "body": "Electrical specs belong to the installation drawing. The protocol belongs here — picked per port of a unit, with a comm ID field standing only on an RF protocol. The protocol body itself is edited under master data 「규약」."
           },
           "s5": {
+            "title": "Direction and offset",
+            "body": "Which way a payload moves through a port, and where that port sits on the machine, are facts of the equipment itself — they follow the unit onto every drawing. So this screen owns them and the layout editor only reads them: what the editor decides is where the unit stands, each port's contact node, and the 「사용」 it switches off for that placement alone."
+          },
+          "s6": {
             "title": "Editing",
             "body": "The type card opens read-only. Press Edit to change name, manufacturer, kind, dimensions and specs, then save. The port array is set when the type is added — a unit owns its ports, so editing the type never touches registered units. Generic types cannot be edited."
           }
