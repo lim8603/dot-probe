@@ -321,6 +321,8 @@ export default function LayoutEditorView() {
         ...(port.label ? { label: port.label } : {}),
         ...(typeof port.level === 'number' ? { level: port.level } : {}),
         ...(port.comm_id ? { comm_id: port.comm_id } : {}),
+        ...(port.direction ? { direction: port.direction as OverlayPort['direction'] } : {}),
+        ...(port.offset ? { offset: port.offset } : {}),
         ...(port.direct_comm ? { direct_comm: port.direct_comm } : {}),
         ...(port.enabled === false ? { equipment_enabled: false } : {}),
       }));
@@ -995,8 +997,22 @@ export default function LayoutEditorView() {
           )}
           {selectedPort && isUnitPort(selectedPort) && (
             <>
-              {/* 개체 포트의 값은 읽기 행 — 고치는 곳은 기준정보(카드 머리 링크). */}
+              {/* 개체 포트의 값은 읽기 행 — 고치는 곳은 기준정보(카드 머리 링크).
+                  방향 · 오프셋이 여기 있는 이유 = ADR-066 Amendment 4 결정 20·21:
+                  포트가 무엇인가는 그 실물 설비의 사실이다. */}
               <PropertyRow label={t('layoutEditor.properties.level')} value={selectedPort.level === undefined ? '—' : String(selectedPort.level)} />
+              <PropertyRow
+                label={t('layoutEditor.properties.portDirection')}
+                value={t(`layoutEditor.properties.portDirectionOption.${selectedPort.direction ?? 'Both'}`)}
+              />
+              <PropertyRow
+                label={t('layoutEditor.properties.portOffset')}
+                value={
+                  selectedPort.offset
+                    ? `${selectedPort.offset.x}, ${selectedPort.offset.y}, ${selectedPort.offset.z} mm`
+                    : '—'
+                }
+              />
               <PropertyRow label={t('layoutEditor.properties.portCommId')} value={selectedPort.comm_id ?? '—'} />
             </>
           )}
@@ -1118,9 +1134,11 @@ export default function LayoutEditorView() {
               )}
             </>
           )}
-          {selectedPort && (
+          {selectedPort && !isUnitPort(selectedPort) && (
             <>
-              {/* 방향은 배치 몫 — 개체 포트 · 물리 포트 둘 다 여기서 정한다. */}
+              {/* 방향은 **물리 전용 포트**만 여기서 정한다 — 개체 포트의 방향은 설비
+                  기준정보가 든다(ADR-066 Amendment 4 결정 20). 참조 포트에 이 칸을
+                  남겨 두면 고친 값이 저장에서 벗겨져 조용히 사라진다. */}
               <TextField
                 select
                 size="small"
@@ -1149,6 +1167,10 @@ export default function LayoutEditorView() {
                   </MenuItem>
                 ))}
               </TextField>
+            </>
+          )}
+          {selectedPort && (
+            <>
               {/* 접점 노드 — 개체 포트는 노드 없이 따라오므로 여기서 정한다(ADR-066 Amendment 2 ·
                   시안 C ⑫: 타이핑 검색 · 항목 = 노드 id 만). 비우면 트레이(접점 없음)이고, 켜진
                   포트의 접점 누락은 승격 게이트가 거른다. */}

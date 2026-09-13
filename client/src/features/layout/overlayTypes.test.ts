@@ -102,25 +102,31 @@ describe('parseOverlay', () => {
     expect(doc.equipments).toHaveLength(0);
   });
 
-  it('개체 포트 참조는 개체의 값을 읽되 저장 봉투에는 참조 · 접점 · 방향 · 「사용」만 남긴다 (ADR-066 A2 · A3)', () => {
+  it('개체 포트 참조는 개체의 값을 읽되 저장 봉투에는 참조 · 접점 · 「사용」만 남긴다 (ADR-066 A2 · A3 · A4)', () => {
     const doc = parseOverlay({
       nodes: [{ id: 'n1', position: pose(0, 0), enabled: false }],
       links: [{ id: 'l1', from: 'n1', to: 'n1', direction: 'Forward', enabled: 'no' }],
       ports: [
-        { id: 'pl-A1', equip_id: 'pl', equipment_port_id: 'A1', label: '좌측', level: 0, comm_id: 'STK-A', equipment_enabled: false, enabled: true, node_id: 'n1', direction: 'In' },
-        { id: 'free', node_id: 'n1', label: '물리', enabled: false },
+        { id: 'pl-A1', equip_id: 'pl', equipment_port_id: 'A1', label: '좌측', level: 0, comm_id: 'STK-A', direction: 'In', offset: { x: 250, y: 0, z: 1200 }, equipment_enabled: false, enabled: true, node_id: 'n1' },
+        { id: 'free', node_id: 'n1', label: '물리', direction: 'Out', enabled: false },
       ],
     });
     expect(doc.nodes[0].enabled).toBe(false);
     expect(doc.links[0].enabled, 'bool 이 아니면 켜짐(없음)').toBeUndefined();
     const unit = doc.ports.find((p) => p.id === 'pl-A1');
-    expect(unit).toMatchObject({ equipment_port_id: 'A1', label: '좌측', comm_id: 'STK-A', equipment_enabled: false, enabled: true });
+    expect(unit).toMatchObject({
+      equipment_port_id: 'A1', label: '좌측', comm_id: 'STK-A', direction: 'In',
+      offset: { x: 250, y: 0, z: 1200 }, equipment_enabled: false, enabled: true,
+    });
     const out = serializeOverlay(doc) as { ports: Record<string, unknown>[] };
     const saved = out.ports.find((p) => p.id === 'pl-A1');
-    expect(saved, '「사용」은 배치의 오버라이드라 남는다').toEqual({
-      id: 'pl-A1', equip_id: 'pl', equipment_port_id: 'A1', node_id: 'n1', direction: 'In', enabled: true,
+    expect(saved, '배치가 쓰는 것은 접점 노드와 「사용」 둘뿐이다 (A4 결정 22)').toEqual({
+      id: 'pl-A1', equip_id: 'pl', equipment_port_id: 'A1', node_id: 'n1', enabled: true,
     });
-    expect(out.ports.find((p) => p.id === 'free')).toMatchObject({ label: '물리', enabled: false });
+    expect(
+      out.ports.find((p) => p.id === 'free'),
+      '물리 전용 포트는 제 방향을 든다 — 채워 줄 개체가 없다',
+    ).toMatchObject({ label: '물리', direction: 'Out', enabled: false });
   });
 
   it('포트의 「사용」 실효값 = 배치 ?? 개체 ?? 켜짐 (ADR-066 Amendment 3 결정 16)', () => {

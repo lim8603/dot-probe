@@ -86,6 +86,16 @@ export interface OverlayLink extends Switchable {
   cost?: number;
 }
 
+/**
+ * probe-world `PortOffset` — 포트가 설비 원점에서 어디에 있는가, **mm** 정수
+ * (ADR-066 Amendment 4 결정 21). 배치의 `pose`(현장 평면 m)와 다른 값이다.
+ */
+export interface OverlayPortOffset {
+  x: number;
+  y: number;
+  z: number;
+}
+
 /** probe-world `PortDirection` — 짐이 포트를 지나는 쪽. serde 기본 표기 그대로. */
 export const PORT_DIRECTIONS = ['In', 'Out', 'Both'] as const;
 
@@ -104,10 +114,10 @@ export function isPortDirection(value: unknown): value is PortDirection {
  * 거른다. 여러 포트가 **같은 노드**를 가리키는 것이 정상이다 — 다단 적재 랙의
  * 1층·2층은 x·y 가 같고 노드는 z 를 갖지 않는다(Master #132).
  *
- * `equipment_port_id` 가 있으면 **개체 포트 참조**다 — 별칭 · 단 · 통신 ID · 규약은
- * 서버가 GET 에서 개체로부터 채우는 읽기 전용 파생값이고, 저장할 때 벗긴다.
- * 배치가 정하는 것은 접점 · 방향 · 위치, 그리고 **「사용」 오버라이드**다
- * (ADR-066 Amendment 3). 없으면 물리만 있는 포트로 제 값을 든다.
+ * `equipment_port_id` 가 있으면 **개체 포트 참조**다 — 별칭 · 단 · 통신 ID · 규약 ·
+ * **방향 · 오프셋**은 서버가 GET 에서 개체로부터 채우는 읽기 전용 파생값이고, 저장할
+ * 때 벗긴다. **배치가 정하는 것은 접점 노드와 「사용」 오버라이드 둘뿐이다**
+ * (ADR-066 Amendment 4 결정 22). 없으면 물리만 있는 포트로 제 값을 든다.
  */
 export interface OverlayPort extends Switchable {
   id: string;
@@ -117,7 +127,11 @@ export interface OverlayPort extends Switchable {
   level?: number;
   /** 접점 노드와 다를 때의 포트 고유 좌표. 없으면 노드 위치가 대신한다. */
   pose?: OverlayPose;
-  /** 짐이 지나는 쪽. 없으면 `Both`(양방향) — 캐노니컬 기본과 같다. */
+  /**
+   * 짐이 지나는 쪽. 없으면 `Both`(양방향) — 캐노니컬 기본과 같다. 참조 포트에서는
+   * **개체의 값**이다(ADR-066 Amendment 4 결정 20 — 규약의 방향과 한 축이라 배치가
+   * 따로 들면 둘이 갈린다).
+   */
   direction?: PortDirection;
   /**
    * 소유 설비 = 같은 오버레이의 설비 **배치** id (ADR-060 Slice 2). 없으면
@@ -132,6 +146,11 @@ export interface OverlayPort extends Switchable {
    * 없다. RF 포트에 비어 있으면 경고이지 저장 거부는 아니다. 참조 포트에서는 개체의 값.
    */
   comm_id?: string;
+  /**
+   * 설비 원점 기준 포트 위치(mm) — 참조 포트에서는 개체의 값을 읽은 파생이다
+   * (ADR-066 Amendment 4 결정 21). 편집기는 고치지 않는다.
+   */
+  offset?: OverlayPortOffset;
   /**
    * 이 포트가 로봇과 말하는 규약 (ADR-063 Amendment 1). 참조 포트에서는 개체의 값을
    * 읽은 파생이고, 없으면 물리만 있는 포트다. 편집기는 고치지 않는다.
@@ -228,8 +247,17 @@ function parseDirectComm(raw: unknown): { direct_comm?: OverlayDirectComm } {
 /**
  * 서버가 개체 포트에서 채우는 파생 키 — 참조 포트의 저장 봉투에는 싣지 않는다.
  * `enabled` 는 여기 없다: 그것은 이 배치가 든 오버라이드다(ADR-066 Amendment 3).
+ * 방향 · 오프셋이 합류한 것은 Amendment 4 — 배치가 쓰는 것은 접점 노드와 「사용」이다.
  */
-const DERIVED_PORT_KEYS = ['label', 'level', 'comm_id', 'direct_comm', 'equipment_enabled'] as const;
+const DERIVED_PORT_KEYS = [
+  'label',
+  'level',
+  'comm_id',
+  'direction',
+  'offset',
+  'direct_comm',
+  'equipment_enabled',
+] as const;
 
 /** 서버가 개체·타입에서 채우는 파생 키 — 저장 봉투에는 싣지 않는다. */
 const DERIVED_EQUIPMENT_KEYS = [
@@ -358,6 +386,15 @@ function parseLink(raw: unknown): OverlayLink[] {
   ];
 }
 
+/** 오프셋 — 세 축이 다 정수일 때만 든다(mm). */
+function parseOffset(raw: unknown): { offset?: OverlayPortOffset } {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
+  const o = raw as Record<string, unknown>;
+  const axes = [o.x, o.y, o.z];
+  if (!axes.every((v) => typeof v === 'number' && Number.isFinite(v))) return {};
+  return { offset: { x: o.x as number, y: o.y as number, z: o.z as number } };
+}
+
 function parsePort(raw: unknown): OverlayPort[] {
   if (!raw || typeof raw !== 'object') return [];
   const p = raw as Record<string, unknown>;
@@ -377,6 +414,7 @@ function parsePort(raw: unknown): OverlayPort[] {
         ? { equipment_port_id: p.equipment_port_id }
         : {}),
       ...(typeof p.comm_id === 'string' && p.comm_id.trim() ? { comm_id: p.comm_id } : {}),
+      ...parseOffset(p.offset),
       ...parseDirectComm(p.direct_comm),
       ...(typeof p.equipment_enabled === 'boolean' ? { equipment_enabled: p.equipment_enabled } : {}),
       ...parseEnabled(p.enabled),
@@ -433,7 +471,9 @@ function serializePort(port: OverlayPort): Record<string, unknown> {
   if (isUnitPort(port)) {
     for (const key of DERIVED_PORT_KEYS) delete out[key];
   } else {
+    // 물리 전용 포트는 방향을 제 값으로 든다(개체가 없으니 채워 줄 값도 없다).
     delete out.direct_comm;
+    delete out.offset;
     delete out.equipment_enabled;
   }
   return out;

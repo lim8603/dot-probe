@@ -444,6 +444,14 @@ export interface components {
             comm_id?: string | null;
             direct_comm?: null | components["schemas"]["PortProtocol"];
             /**
+             * @description Which way payloads move through this port — `In` · `Out` · `Both`
+             *     (absent reads as `Both`, the canonical default). The unit owns it because
+             *     it is **the same axis as the protocol's direction** (ADR-066 Amendment 4
+             *     결정 20): with the protocol here and the direction on the placement, a
+             *     layout could point a port at a two-way protocol and stand it as inbound.
+             */
+            direction?: string | null;
+            /**
              * @description `false` = broken or blocked. The port stays on the list (disabling is
              *     never a deletion — Amendment 1) and every placement reads it as off.
              */
@@ -461,6 +469,7 @@ export interface components {
              *     single-level unit. Same meaning as `probe_world::Port::level`.
              */
             level?: number | null;
+            offset?: null | components["schemas"]["PortOffset"];
         };
         EquipmentType: {
             /** Format: date-time */
@@ -829,15 +838,17 @@ export interface components {
              * @description `{ "zones": [ { id, name, taxonomy, polygon: [[x, y], ...] } ],
              *        "nodes": [ { id, label?, position: { x, y, theta }, constraints? } ],
              *        "links": [ { id, from, to, direction, speed_limit?, cost? } ],
-             *        "ports": [ { id, equip_id?, equipment_port_id?, node_id?, direction?, pose?, workspace?,
-             *                     label?, level?, comm_id?, direct_comm?, enabled?, equipment_enabled? } ],
+             *        "ports": [ { id, equip_id?, equipment_port_id?, node_id?, pose?, workspace?,
+             *                     label?, level?, comm_id?, direction?, offset?, direct_comm?,
+             *                     enabled?, equipment_enabled? } ],
              *        "equipments": [ { id, equipment_id?, label?, equipment_type?, pose, properties?,
              *                           enabled? } ] }`
              *     — 노드·링크·포트·설비 형태는 `probe_world::entity` 캐노니컬을 따른다. 포트가
-             *     `equipment_port_id` 로 개체 포트를 가리키면 `label`·`level`·`comm_id`·`direct_comm`
-             *     은 **읽을 때 개체에서 채우고** 저장할 때 벗긴다(ADR-066 Amendment 2 ·
-             *     ADR-063 Amendment 1); 없으면 물리만 있는 포트로 제 값을 든다. 포트의 「사용」만
-             *     두 층이다(ADR-066 Amendment 3): `enabled` = **이 배치의 오버라이드**(있을 때만
+             *     `equipment_port_id` 로 개체 포트를 가리키면 `label`·`level`·`comm_id`·`direction`·
+             *     `offset`·`direct_comm` 은 **읽을 때 개체에서 채우고** 저장할 때 벗긴다
+             *     (ADR-066 Amendment 2 · **Amendment 4** · ADR-063 Amendment 1); 없으면 물리만
+             *     있는 포트로 제 값을 든다. **배치가 쓰는 것은 접점 노드와 「사용」 둘뿐이다**
+             *     (Amendment 4 결정 22). 포트의 「사용」만 두 층이다(ADR-066 Amendment 3): `enabled` = **이 배치의 오버라이드**(있을 때만
              *     덮는다 · 저장된다) · `equipment_enabled` = 개체 설계값의 **읽기 전용 파생**.
              *     실효값은 `port_enabled` 가 정한다. 나머지 네 컬렉션의 `enabled` 는 설계값
              *     (없으면 true). 설비는 `equipment_id`(기준정보 개체 참조,
@@ -932,6 +943,21 @@ export interface components {
             updated_at: string;
             /** Format: int32 */
             usage_count: number;
+        };
+        /**
+         * @description Where a port sits on its equipment, in mm from the equipment's origin — the
+         *     same shape the World IR carries (`probe_world::PortOffset`).
+         */
+        PortOffset: {
+            /** Format: int32 */
+            x: number;
+            /** Format: int32 */
+            y: number;
+            /**
+             * Format: int32
+             * @description Height above the equipment's base. `0` is the base, not "unknown".
+             */
+            z: number;
         };
         /**
          * @description A port's protocol reference — the same shape the World IR carries

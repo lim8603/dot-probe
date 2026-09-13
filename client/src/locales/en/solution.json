@@ -1414,6 +1414,7 @@
       "portOwnerMissing": "Without an owning equipment a job template cannot name this port",
       "portOwnerNone": "None (physical only)",
       "portOwnerOption": "{{name}} · {{count}} ports",
+      "portOffset": "Offset (mm)",
       "portCommId": "Comm ID",
       "portCommIdPlaceholder": "e.g. STK02-A",
       "portCommIdHint": "RF only — the address a robot names this port by over the wireless link",

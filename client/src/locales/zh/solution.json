@@ -1414,6 +1414,7 @@
       "portOwnerMissing": "未指定所属设备时，作业模板无法指向此端口",
       "portOwnerNone": "无（仅物理）",
       "portOwnerOption": "{{name}} · {{count}} 个端口",
+      "portOffset": "偏移 (mm)",
       "portCommId": "通信 ID",
       "portCommIdPlaceholder": "例：STK02-A",
       "portCommIdHint": "仅 RF 介质使用 — 机器人通过无线指向此端口的地址",
