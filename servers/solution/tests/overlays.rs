@@ -590,26 +590,65 @@ async fn equipment_placement_references_a_registered_unit() {
     assert_eq!(status, StatusCode::NO_CONTENT);
 }
 
-/// ADR-063 결정 5: a placement references a protocol; the server fills the
-/// protocol's facts on read, refuses a ghost or another organization's
-/// protocol, bounds the timeout overrides, and guards the protocol's delete
-/// while a draft still points at it.
+/// ADR-063 Amendment 1 결정 8·9·10: the **unit's port** references a protocol.
+/// The equipment master data refuses a ghost, another organization's protocol,
+/// an override past the last stage and a zero-second one; a placement only
+/// **reads** the reference, gets the protocol's facts filled in on every GET,
+/// stores none of it, and still guards the protocol's delete.
 #[tokio::test]
 #[allow(clippy::too_many_lines)]
-async fn equipment_placement_references_a_protocol() {
+async fn a_unit_port_references_a_protocol() {
     let Some(fx) = fixture().await else { return };
     let seed = seed_solution(&fx).await;
     let uri = format!("/api/v1/solutions/{}/overlay", seed.solution_id);
     let solution_id = Uuid::parse_str(&seed.solution_id).unwrap();
-    let placement = |protocol_id: &str, overrides: Value| {
-        json!({ "data": { "equipments": [
-            { "id": "pl-1", "equipment_type": "Door", "pose": { "x": 0.0, "y": 0.0, "theta": 0.0 },
-              "direct_comm": { "protocol_id": protocol_id, "timeout_overrides": overrides,
-                               "protocol_name": "stale" } }
-        ] } })
+    let pose = json!({ "x": 0.0, "y": 0.0, "theta": 0.0 });
+
+    // A unit with one port (system Conveyor type, cell `A1`).
+    let (status, types, _) = send(
+        &fx.app,
+        "GET",
+        "/api/v1/equipment-types?filter[kind]=Conveyor&filter[is_system]=true",
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "body = {types}");
+    let type_id = types["items"][0]["id"].as_str().unwrap().to_owned();
+    let unit_name = format!(
+        "{}-{}",
+        common::stable_name("ovl-proto-unit"),
+        &Uuid::new_v4().to_string()[..8]
+    );
+    let (status, unit, _) = send(
+        &fx.app,
+        "POST",
+        "/api/v1/equipments",
+        Some(json!({ "name": unit_name, "type_id": type_id })),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "body = {unit}");
+    let unit_id = unit["id"].as_str().unwrap().to_owned();
+    let unit_uri = format!("/api/v1/equipments/{unit_id}");
+    assert_eq!(unit["ports"][0]["id"], "A1");
+    assert!(
+        unit["ports"][0].get("direct_comm").is_none(),
+        "a seeded port is physical only"
+    );
+
+    let port = |protocol_id: &str, overrides: Value| {
+        json!([{ "id": "A1", "direct_comm": {
+            "protocol_id": protocol_id, "timeout_overrides": overrides,
+            // 파생 키를 되돌려 보내도 저장본에는 들어가지 않는다.
+            "protocol_name": "stale" } }])
+    };
+    let unit_body = |ports: Value, organization_id: Option<&str>| {
+        json!({ "name": unit_name, "type_id": type_id, "ports": ports,
+                "organization_id": organization_id })
     };
 
-    // A standard template can be referenced by any solution.
+    // A standard template can be referenced by any unit.
     let (status, page, _) = send(
         &fx.app,
         "GET",
@@ -623,53 +662,64 @@ async fn equipment_placement_references_a_protocol() {
     let (status, body, _) = send(
         &fx.app,
         "PUT",
-        &uri,
-        Some(placement(&standard, json!({ "2": 240 }))),
+        &unit_uri,
+        Some(unit_body(port(&standard, json!({ "2": 240 })), None)),
         None,
     )
     .await;
     assert_eq!(status, StatusCode::OK, "body = {body}");
-    let dc = &body["data"]["equipments"][0]["direct_comm"];
-    assert_eq!(dc["protocol_id"], standard);
-    assert_eq!(dc["protocol_name"], "프로브 표준 이재 RF");
-    assert_eq!(dc["protocol_medium"], "RF");
-    assert_eq!(dc["protocol_version"], 1);
-    assert_eq!(dc["protocol_stage_count"], 11);
-    assert_eq!(dc["protocol_is_system"], true);
-    assert_eq!(dc["timeout_overrides"]["2"], 240);
-    let stored: Value = sqlx::query_scalar("SELECT data FROM overlays WHERE solution_id = $1")
-        .bind(solution_id)
-        .fetch_one(&fx.pool)
-        .await
-        .unwrap();
-    let stored_dc = &stored["equipments"][0]["direct_comm"];
+    let stored_dc = &body["ports"][0]["direct_comm"];
+    assert_eq!(stored_dc["protocol_id"], standard);
+    assert_eq!(stored_dc["timeout_overrides"]["2"], 240);
     assert!(
         stored_dc.get("protocol_name").is_none(),
-        "stored overlay keeps the reference only: {stored_dc}"
+        "the unit keeps the reference only: {stored_dc}"
     );
-    assert_eq!(stored_dc["protocol_id"], standard);
 
-    // A ghost protocol is refused; so is an override past the last stage.
-    let (status, body, _) = send(
+    // A ghost protocol, an override past the last stage, and a zero-second one.
+    for (ports, why) in [
+        (port(&Uuid::new_v4().to_string(), json!({})), "ghost"),
+        (port(&standard, json!({ "11": 5 })), "stage out of range"),
+        (port(&standard, json!({ "2": 0 })), "zero seconds"),
+    ] {
+        let (status, body, _) = send(
+            &fx.app,
+            "PUT",
+            &unit_uri,
+            Some(unit_body(ports, None)),
+            None,
+        )
+        .await;
+        assert_eq!(
+            status,
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "{why}: body = {body}"
+        );
+    }
+
+    // A two-way protocol's fork counts: its stages are the shared opening plus
+    // the longest branch, so an index the one-way twin allows is allowed here.
+    let (status, page, _) = send(
         &fx.app,
-        "PUT",
-        &uri,
-        Some(placement(&Uuid::new_v4().to_string(), json!({}))),
+        "GET",
+        "/api/v1/protocols?filter[is_system]=true&filter[template]=bidirectional&filter[medium]=RF",
+        None,
         None,
     )
     .await;
-    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "body = {body}");
+    assert_eq!(status, StatusCode::OK, "body = {page}");
+    let two_way = page["items"][0]["id"].as_str().unwrap().to_owned();
     let (status, body, _) = send(
         &fx.app,
         "PUT",
-        &uri,
-        Some(placement(&standard, json!({ "11": 5 }))),
+        &unit_uri,
+        Some(unit_body(port(&two_way, json!({ "10": 30 })), None)),
         None,
     )
     .await;
-    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "body = {body}");
+    assert_eq!(status, StatusCode::OK, "body = {body}");
 
-    // An organization's own protocol: only that organization's solutions may
+    // An organization's own protocol: only that organization's units may
     // reference it.
     let (status, org, _) = send(
         &fx.app,
@@ -692,37 +742,60 @@ async fn equipment_placement_references_a_protocol() {
     assert_eq!(status, StatusCode::CREATED, "body = {owned}");
     let owned_id = owned["id"].as_str().unwrap().to_owned();
 
-    // The solution has no organization yet → another organization's protocol.
+    // The unit has no organization yet → another organization's protocol.
     let (status, body, _) = send(
         &fx.app,
         "PUT",
-        &uri,
-        Some(placement(&owned_id, json!({}))),
+        &unit_uri,
+        Some(unit_body(port(&owned_id, json!({})), None)),
         None,
     )
     .await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "body = {body}");
-    sqlx::query("UPDATE solutions SET organization_id = $2 WHERE id = $1")
-        .bind(solution_id)
-        .bind(Uuid::parse_str(&org_id).unwrap())
-        .execute(&fx.pool)
-        .await
-        .unwrap();
     let (status, body, _) = send(
         &fx.app,
         "PUT",
-        &uri,
-        Some(placement(&owned_id, json!({}))),
+        &unit_uri,
+        Some(unit_body(port(&owned_id, json!({})), Some(&org_id))),
         None,
     )
     .await;
     assert_eq!(status, StatusCode::OK, "body = {body}");
-    assert_eq!(
-        body["data"]["equipments"][0]["direct_comm"]["protocol_is_system"],
-        false
+
+    // Place the unit: the placement reads the reference and the protocol's
+    // facts, and stores neither.
+    let (status, body, _) = send(
+        &fx.app,
+        "PUT",
+        &uri,
+        Some(json!({ "data": {
+            "nodes": [ { "id": "N1", "position": pose } ],
+            "equipments": [ { "id": "pl-1", "equipment_id": unit_id, "pose": pose } ]
+        } })),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "body = {body}");
+    let placed_port = &body["data"]["ports"][0];
+    assert_eq!(placed_port["equipment_port_id"], "A1");
+    let dc = &placed_port["direct_comm"];
+    assert_eq!(dc["protocol_id"], owned_id);
+    assert_eq!(dc["protocol_medium"], "RF");
+    assert_eq!(dc["protocol_version"], 1);
+    assert_eq!(dc["protocol_stage_count"], 11);
+    assert_eq!(dc["protocol_is_system"], false);
+    let stored: Value = sqlx::query_scalar("SELECT data FROM overlays WHERE solution_id = $1")
+        .bind(solution_id)
+        .fetch_one(&fx.pool)
+        .await
+        .unwrap();
+    assert!(
+        stored["ports"][0].get("direct_comm").is_none(),
+        "the protocol belongs to the unit, not the layout: {}",
+        stored["ports"][0]
     );
 
-    // The draft's reference counts, and guards the protocol's delete.
+    // The draft's placement counts through the unit, and guards the delete.
     let (status, row, _) = send(
         &fx.app,
         "GET",
@@ -732,7 +805,19 @@ async fn equipment_placement_references_a_protocol() {
     )
     .await;
     assert_eq!(status, StatusCode::OK);
-    assert_eq!(row["referenced_by_count"], 1);
+    assert_eq!(row["referenced_by_count"], 1, "body = {row}");
+    assert_eq!(row["referenced_by"]["draft"], 1);
+    let (status, refs, _) = send(
+        &fx.app,
+        "GET",
+        &format!("/api/v1/protocols/{owned_id}/pins"),
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "body = {refs}");
+    assert_eq!(refs[0]["solution_id"], seed.solution_id);
+    assert_eq!(refs[0]["placements"], 1);
     let (status, body, _) = send(
         &fx.app,
         "DELETE",
@@ -744,6 +829,8 @@ async fn equipment_placement_references_a_protocol() {
     assert_eq!(status, StatusCode::CONFLICT, "body = {body}");
 
     teardown(&fx.pool, &seed).await;
+    let (status, _, _) = send(&fx.app, "DELETE", &unit_uri, None, None).await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
     let (status, _, _) = send(
         &fx.app,
         "DELETE",
@@ -765,9 +852,14 @@ async fn equipment_placement_references_a_protocol() {
 }
 
 /// ADR-066 Amendment 2 — placing a unit stands its ports up in the overlay as
-/// references: node-less at first, with alias · level · comm id · `enabled`
-/// read from the unit on every GET and never stored. Editing the unit changes
-/// what every placement reads; a port the unit drops leaves the overlay.
+/// references: node-less at first, with alias · level · comm id read from the
+/// unit on every GET and never stored. Editing the unit changes what every
+/// placement reads; a port the unit drops leaves the overlay.
+///
+/// Amendment 3 — the 「사용」 is the one value the **placement** owns: `enabled`
+/// is its override and is stored, while the unit's design value comes down as
+/// the read-only `equipment_enabled`. Sending an enriched document straight back
+/// must not freeze the derived value into an override (결정 18).
 #[tokio::test]
 #[allow(clippy::too_many_lines)]
 async fn unit_ports_follow_the_placement() {
@@ -828,14 +920,26 @@ async fn unit_ports_follow_the_placement() {
         ports[0].get("node_id").is_none(),
         "born without a contact node"
     );
-    assert_eq!(ports[0]["enabled"], true, "read from the unit");
-    let stored: Value = sqlx::query_scalar("SELECT data FROM overlays WHERE solution_id = $1")
-        .bind(Uuid::parse_str(&seed.solution_id).unwrap())
-        .fetch_one(&fx.pool)
-        .await
-        .unwrap();
+    assert_eq!(
+        ports[0]["equipment_enabled"], true,
+        "the unit's design value, read-only"
+    );
     assert!(
-        stored["ports"][0].get("enabled").is_none(),
+        ports[0].get("enabled").is_none(),
+        "no placement override yet: {}",
+        ports[0]
+    );
+    let overlay_data = || async {
+        sqlx::query_scalar::<_, Value>("SELECT data FROM overlays WHERE solution_id = $1")
+            .bind(Uuid::parse_str(&seed.solution_id).unwrap())
+            .fetch_one(&fx.pool)
+            .await
+            .unwrap()
+    };
+    let stored = overlay_data().await;
+    assert!(
+        stored["ports"][0].get("equipment_enabled").is_none()
+            && stored["ports"][0].get("enabled").is_none(),
         "the unit's facts are not stored on the placement: {}",
         stored["ports"][0]
     );
@@ -877,8 +981,14 @@ async fn unit_ports_follow_the_placement() {
         "GET enriches, it does not reconcile: {ports:?}"
     );
     assert_eq!(ports[0]["label"], "좌측 입고구");
-    assert_eq!(ports[0]["enabled"], false);
+    assert_eq!(
+        ports[0]["equipment_enabled"], false,
+        "the unit switched it off"
+    );
+    assert!(ports[0].get("enabled").is_none(), "{}", ports[0]);
     assert_eq!(ports[0]["node_id"], "N1", "the placement's share survives");
+    // 결정 18: the enriched document goes straight back — the derived value must
+    // not land as an override.
     let (status, body, _) = send(
         &fx.app,
         "PUT",
@@ -888,11 +998,45 @@ async fn unit_ports_follow_the_placement() {
     )
     .await;
     assert_eq!(status, StatusCode::OK, "body = {body}");
+    let stored = overlay_data().await;
+    assert!(
+        stored["ports"][0].get("enabled").is_none(),
+        "a round trip must not freeze the derived value: {}",
+        stored["ports"][0]
+    );
     let ports = body["data"]["ports"].as_array().unwrap();
     assert_eq!(ports.len(), 2, "{ports:?}");
     assert_eq!(ports[1]["id"], "pl-1-A2");
     assert_eq!(ports[1]["comm_id"], "STK-A2");
     assert!(ports[1].get("node_id").is_none());
+
+    // 결정 16 — the placement overrides: the unit says off, this layout uses it.
+    // (The ladder runs 운영 ?? 배치 ?? 개체, so a stored `true` wins over a
+    // unit's `false`; clearing it falls back to the unit's value.)
+    let mut doc = body["data"].clone();
+    doc["ports"][0]["enabled"] = json!(true);
+    let (status, body, _) = send(&fx.app, "PUT", &uri, Some(json!({ "data": doc })), None).await;
+    assert_eq!(status, StatusCode::OK, "body = {body}");
+    assert_eq!(body["data"]["ports"][0]["enabled"], true, "the override");
+    assert_eq!(
+        body["data"]["ports"][0]["equipment_enabled"], false,
+        "and the unit's value is still visible beside it"
+    );
+    let stored = overlay_data().await;
+    assert_eq!(
+        stored["ports"][0]["enabled"], true,
+        "an override is the placement's own value: {}",
+        stored["ports"][0]
+    );
+    let mut doc = body["data"].clone();
+    doc["ports"][0].as_object_mut().unwrap().remove("enabled");
+    let (status, body, _) = send(&fx.app, "PUT", &uri, Some(json!({ "data": doc })), None).await;
+    assert_eq!(status, StatusCode::OK, "body = {body}");
+    assert!(
+        body["data"]["ports"][0].get("enabled").is_none(),
+        "clearing the override falls back to the unit: {}",
+        body["data"]["ports"][0]
+    );
 
     // Drop A2 from the unit: its reference leaves the overlay on the next read.
     let (status, _, _) = send(

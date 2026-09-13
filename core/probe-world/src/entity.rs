@@ -45,12 +45,6 @@ pub struct Equipment {
     /// Free-form properties as JSON value.
     #[serde(default)]
     pub properties: serde_json::Value,
-    /// Direct communication with the robot (ADR-063 결정 5): a **reference** to
-    /// the protocol this placement talks, plus per-stage timeout overrides.
-    /// Absent = physical only. The protocol body lives in Solution master data
-    /// and is pinned by version at promotion; it is never copied here.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub direct_comm: Option<DirectComm>,
     /// Design-time switch (ADR-066 Amendment 2 / ADR-068): `false` = drawn but
     /// not in use — the placement is out of service and so are all its ports. Absent on the wire means enabled; the live
     /// override layer (ADR-068) sits on top of this value, never inside it.
@@ -58,7 +52,11 @@ pub struct Equipment {
     pub enabled: bool,
 }
 
-/// An equipment placement's protocol reference (ADR-063 결정 3·5).
+/// A port's protocol reference (ADR-063 결정 3 · Amendment 1 결정 8).
+///
+/// One equipment's inbound and outbound ports run **different** protocols, so
+/// the reference sits on the port rather than on the equipment — the same place
+/// as [`Port::comm_id`], because medium, address and procedure are one axis.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct DirectComm {
     /// `protocols.id` of the Solution master data.
@@ -111,10 +109,17 @@ pub struct Port {
     /// only and no direct-communication target (ADR-061).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub equip_id: Option<String>,
+    /// How this port talks to a robot (ADR-063 Amendment 1 결정 8): a
+    /// **reference** to the protocol plus per-stage timeout overrides. Absent =
+    /// physical only, no direct-communication target. The protocol body lives in
+    /// Solution master data and is pinned by version at promotion; it is never
+    /// copied here.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub direct_comm: Option<DirectComm>,
     /// The address a robot names this port by over a **wireless (RF)** direct
     /// link — each port has its own sensor, so IN and OUT of one equipment
     /// differ (ADR-061 결정 1: 통신 ID lives on the port). Meaningful only when
-    /// the owning equipment's protocol medium is RF; an IR link addresses by
+    /// [`direct_comm`](Self::direct_comm)'s protocol medium is RF; an IR link addresses by
     /// line of sight and carries none. `None` on an RF port is a gap the
     /// editor flags, not a value.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -286,35 +291,44 @@ mod tests {
             equipment_type: "charger".into(),
             pose: Pose::new(10.0, 20.0, 1.57),
             properties: serde_json::json!({"power_kw": 7.5}),
-            direct_comm: None,
             enabled: true,
         };
         let json = serde_json::to_string(&eq).unwrap();
-        assert!(!json.contains("direct_comm"), "absent = physical only");
         let parsed: Equipment = serde_json::from_str(&json).unwrap();
         assert_eq!(parsed.id, "charger-1");
         assert_eq!(parsed.properties["power_kw"], 7.5);
     }
 
-    /// A protocol reference round-trips with its overrides keyed by stage
-    /// index; no overrides means the key is omitted.
+    /// A port's protocol reference round-trips with its overrides keyed by
+    /// stage index; no overrides means the key is omitted. Absent on the
+    /// equipment now — the owner moved (ADR-063 Amendment 1 결정 8).
     #[test]
-    fn equipment_direct_comm_roundtrip() {
-        let json = r#"{"id":"e","equipment_type":"door","pose":{"x":0,"y":0,"theta":0},
+    fn port_direct_comm_roundtrip() {
+        let json = r#"{"id":"P-1","node_id":"N-1",
             "direct_comm":{"protocol_id":"p-1","timeout_overrides":{"2":240}}}"#;
-        let eq: Equipment = serde_json::from_str(json).unwrap();
-        let dc = eq.direct_comm.as_ref().unwrap();
+        let port: Port = serde_json::from_str(json).unwrap();
+        let dc = port.direct_comm.as_ref().unwrap();
         assert_eq!(dc.protocol_id, "p-1");
         assert_eq!(dc.timeout_overrides.get(&2), Some(&240));
-        let back = serde_json::to_value(&eq).unwrap();
+        let back = serde_json::to_value(&port).unwrap();
         assert_eq!(back["direct_comm"]["timeout_overrides"]["2"], 240);
 
-        let bare: Equipment = serde_json::from_str(
-            r#"{"id":"e","equipment_type":"door","pose":{"x":0,"y":0,"theta":0},"direct_comm":{"protocol_id":"p-1"}}"#,
+        let bare: Port = serde_json::from_str(
+            r#"{"id":"P-1","node_id":"N-1","direct_comm":{"protocol_id":"p-1"}}"#,
         )
         .unwrap();
         let back = serde_json::to_value(&bare).unwrap();
         assert!(back["direct_comm"].get("timeout_overrides").is_none());
+        assert!(
+            serde_json::to_value(&Port {
+                direct_comm: None,
+                ..bare
+            })
+            .unwrap()
+            .get("direct_comm")
+            .is_none(),
+            "absent = physical only"
+        );
     }
 
     #[test]
@@ -334,6 +348,7 @@ mod tests {
             pose: Some(Pose::new(5.0, 5.0, 0.0)),
             direction: PortDirection::In,
             equip_id: Some("E-RACK-1".into()),
+            direct_comm: None,
             comm_id: Some("STK02-A".into()),
             workspace: Some(Polygon::new(vec![
                 [4.0, 4.0],

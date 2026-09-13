@@ -57,18 +57,23 @@ pub struct Overlay {
     ///    "nodes": [ { id, label?, position: { x, y, theta }, constraints? } ],
     ///    "links": [ { id, from, to, direction, speed_limit?, cost? } ],
     ///    "ports": [ { id, equip_id?, equipment_port_id?, node_id?, direction?, pose?, workspace?,
-    ///                 label?, level?, comm_id?, enabled? } ],
+    ///                 label?, level?, comm_id?, direct_comm?, enabled?, equipment_enabled? } ],
     ///    "equipments": [ { id, equipment_id?, label?, equipment_type?, pose, properties?,
-    ///                       direct_comm?: { protocol_id, timeout_overrides? }, enabled? } ] }`
+    ///                       enabled? } ] }`
     /// — 노드·링크·포트·설비 형태는 `probe_world::entity` 캐노니컬을 따른다. 포트가
-    /// `equipment_port_id` 로 개체 포트를 가리키면 `label`·`level`·`comm_id`·`enabled` 는
-    /// **읽을 때 개체에서 채우고** 저장할 때 벗긴다(ADR-066 Amendment 2); 없으면 물리만
-    /// 있는 포트로 제 값을 든다. 다섯 컬렉션의 `enabled` 는 설계값(없으면 true). 설비는
-    /// `equipment_id`(기준정보 개체 참조, ADR-062)가 있으면 `label`·`equipment_type`·
-    /// `properties`·`type_name`·`manufacturer_id`·`type_is_system` 을 **읽을 때 채워 주고**
-    /// 저장할 때 벗긴다; 없으면 옛 오버레이(종류 문자열)다. `direct_comm` 은 규약
-    /// **참조**(ADR-063 결정 5)로, 읽을 때 `protocol_name`·`protocol_medium`·
-    /// `protocol_version`·`protocol_stage_count`·`protocol_is_system` 을 채워 주고 저장할 때 벗긴다.
+    /// `equipment_port_id` 로 개체 포트를 가리키면 `label`·`level`·`comm_id`·`direct_comm`
+    /// 은 **읽을 때 개체에서 채우고** 저장할 때 벗긴다(ADR-066 Amendment 2 ·
+    /// ADR-063 Amendment 1); 없으면 물리만 있는 포트로 제 값을 든다. 포트의 「사용」만
+    /// 두 층이다(ADR-066 Amendment 3): `enabled` = **이 배치의 오버라이드**(있을 때만
+    /// 덮는다 · 저장된다) · `equipment_enabled` = 개체 설계값의 **읽기 전용 파생**.
+    /// 실효값은 `port_enabled` 가 정한다. 나머지 네 컬렉션의 `enabled` 는 설계값
+    /// (없으면 true). 설비는 `equipment_id`(기준정보 개체 참조,
+    /// ADR-062)가 있으면 `label`·`equipment_type`·`properties`·`type_name`·
+    /// `manufacturer_id`·`type_is_system` 을 **읽을 때 채워 주고** 저장할 때 벗긴다;
+    /// 없으면 옛 오버레이(종류 문자열)다. `direct_comm` 은 그 **포트**가 든 규약
+    /// 참조(ADR-063 Amendment 1 결정 8 — 배치는 읽기 전용)로, 읽을 때
+    /// `protocol_name`·`protocol_medium`·`protocol_version`·`protocol_stage_count`·
+    /// `protocol_is_system` 을 채워 주고 저장할 때 벗긴다.
     pub data: Value,
     pub version: i32,
 }
@@ -121,7 +126,6 @@ async fn upsert(
     let expected = expected_version(&headers)?;
     validate(&body.data)?;
     check_refs_exist(&state.pool, &body.data).await?;
-    check_protocol_refs(&state.pool, id, &body.data).await?;
     let mut data = body.data;
     // 개체 참조 배치의 포트는 개체 목록이 정본이다 — 빠진 참조를 세우고 사라진
     // 참조를 걷은 뒤(멱등), 개체에서 오는 값을 벗기고 저장한다.
@@ -370,6 +374,22 @@ fn validate_enabled(o: &serde_json::Map<String, Value>, ctx: &str) -> Result<(),
             "{ctx}.enabled must be a boolean"
         ))),
     }
+}
+
+/// 포트의 「사용」 실효값 — **배치 오버라이드 ?? 개체 설계값 ?? 켜짐**
+/// (ADR-066 Amendment 3 결정 16 · ADR-068 사다리에 배치 층을 끼운 것).
+///
+/// 두 이름을 가르는 이유가 여기 있다(결정 18): 파생을 `enabled` 라는 같은 이름으로
+/// 내려보내면 화면이 받은 값을 되돌려 보내는 순간 **파생이 오버라이드로 굳는다.**
+/// 그래서 개체 값은 `equipment_enabled` 로 따로 가고, 저장에서 벗긴다.
+///
+/// 운영 오버라이드 층(ADR-068 · TASK-179)이 서면 그 층이 이 위에 얹힌다.
+#[must_use]
+pub(crate) fn port_enabled(port: &Value) -> bool {
+    port.get("enabled")
+        .or_else(|| port.get("equipment_enabled"))
+        .and_then(Value::as_bool)
+        .unwrap_or(true)
 }
 
 /// 설계값 읽기 — 없으면 켜짐 (`world_ir::is_enabled` 와 같은 규칙).
@@ -673,59 +693,9 @@ fn validate_equipments(obj: &serde_json::Map<String, Value>) -> Result<Vec<Strin
             }
         }
         validate_pose(e, "pose", &ctx)?;
-        validate_direct_comm(e, &ctx)?;
         validate_enabled(e, &ctx)?;
     }
     Ok(seen.into_iter().map(str::to_owned).collect())
-}
-
-/// `direct_comm` (ADR-063 결정 5) — 있으면 `protocol_id` 는 UUID 문자열, 선택인
-/// `timeout_overrides` 는 `{ "<단계 인덱스>": 초 }` 다. 규약이 실제로 있는지 · 조직이
-/// 맞는지 · 인덱스가 단계 수 안인지는 DB 를 봐야 하므로 `check_protocol_refs` 가 본다.
-fn validate_direct_comm(e: &serde_json::Map<String, Value>, ctx: &str) -> Result<(), ApiError> {
-    let Some(dc) = e.get("direct_comm") else {
-        return Ok(());
-    };
-    if dc.is_null() {
-        return Ok(());
-    }
-    let dc = dc.as_object().ok_or_else(|| {
-        ApiError::Validation(format!("{ctx}.direct_comm must be an object or null"))
-    })?;
-    let raw = dc
-        .get("protocol_id")
-        .and_then(Value::as_str)
-        .ok_or_else(|| {
-            ApiError::Validation(format!(
-                "{ctx}.direct_comm.protocol_id must be a UUID string"
-            ))
-        })?;
-    Uuid::parse_str(raw).map_err(|_| {
-        ApiError::Validation(format!("{ctx}.direct_comm.protocol_id must be a UUID"))
-    })?;
-    match dc.get("timeout_overrides") {
-        None | Some(Value::Null) => {}
-        Some(Value::Object(overrides)) => {
-            for (stage, seconds) in overrides {
-                if stage.parse::<u32>().is_err() {
-                    return Err(ApiError::Validation(format!(
-                        "{ctx}.direct_comm.timeout_overrides: `{stage}` is not a stage index"
-                    )));
-                }
-                if seconds.as_u64().is_none_or(|s| s < 1) {
-                    return Err(ApiError::Validation(format!(
-                        "{ctx}.direct_comm.timeout_overrides[{stage}] must be a positive integer (seconds)"
-                    )));
-                }
-            }
-        }
-        Some(_) => {
-            return Err(ApiError::Validation(format!(
-                "{ctx}.direct_comm.timeout_overrides must be an object"
-            )));
-        }
-    }
-    Ok(())
 }
 
 /// 파생 키 — 개체·타입이 소유하고 GET 이 채워 주는 값. 저장 봉투에서 벗긴다.
@@ -738,18 +708,18 @@ const DERIVED_EQUIPMENT_KEYS: [&str; 6] = [
     "type_is_system",
 ];
 
-/// `direct_comm` 안의 파생 키 — 규약이 소유하고 GET 이 채워 주는 값 (ADR-063 결정 5:
-/// 편집기는 규약 본문을 못 고친다). 저장 봉투에서 벗긴다.
-const DERIVED_PROTOCOL_KEYS: [&str; 5] = [
-    "protocol_name",
-    "protocol_medium",
-    "protocol_version",
-    "protocol_stage_count",
-    "protocol_is_system",
-];
+// `direct_comm` 안의 파생 키(`protocol_name` · `protocol_medium` ·
+// `protocol_version` · `protocol_stage_count` · `protocol_is_system`)는
+// `enrich_protocols` 가 읽기에서 채운다. 저장에서는 따로 벗기지 않는다 —
+// `strip_derived` 가 `direct_comm` 을 통째로 걷기 때문이다(규약의 소유자는 개체
+// 포트다, ADR-063 Amendment 1 결정 8).
 
 /// 이 오버레이가 참조하는 규약 id (중복 제거 · 정렬) — 승격이 핀을 만드는 재료
 /// (ADR-063 결정 6, `solutions::protocol_pins_for`).
+///
+/// ⚠ **보강된 문서를 넘겨야 한다.** 규약은 개체 포트가 들고(Amendment 1 결정 8)
+/// 저장본에는 없으므로, 저장본을 그대로 세면 언제나 빈 목록이 나온다 —
+/// 승격 핀이 조용히 사라지는 자리다.
 pub(crate) fn referenced_protocol_ids(data: &Value) -> Vec<Uuid> {
     let mut ids: Vec<Uuid> = protocol_refs(data)
         .into_iter()
@@ -760,17 +730,17 @@ pub(crate) fn referenced_protocol_ids(data: &Value) -> Vec<Uuid> {
     ids
 }
 
-/// 규약 참조 목록 — `(배치 index, protocol_id, 오버라이드 최대 단계 인덱스)`. 검증 뒤라
-/// 전부 UUID 다.
+/// 규약 참조 목록 — `(포트 index, protocol_id, 오버라이드 최대 단계 인덱스)`. 개체
+/// 포트에서 보강된 값이라 전부 UUID 다.
 fn protocol_refs(data: &Value) -> Vec<(usize, Uuid, Option<u32>)> {
-    data.get("equipments")
+    data.get("ports")
         .and_then(Value::as_array)
         .map(|items| {
             items
                 .iter()
                 .enumerate()
-                .filter_map(|(i, e)| {
-                    let dc = e.get("direct_comm")?.as_object()?;
+                .filter_map(|(i, p)| {
+                    let dc = p.get("direct_comm")?.as_object()?;
                     let id = Uuid::parse_str(dc.get("protocol_id")?.as_str()?).ok()?;
                     let max_stage = dc
                         .get("timeout_overrides")
@@ -798,12 +768,26 @@ pub(crate) fn equipment_refs(data: &Value) -> Vec<Uuid> {
         .unwrap_or_default()
 }
 
-/// 개체 포트에서 오는 키 — 참조 포트(`equipment_port_id`)는 저장 때 벗기고 읽을 때 채운다.
-const DERIVED_PORT_KEYS: [&str; 4] = ["label", "level", "comm_id", "enabled"];
+/// 개체 포트에서 오는 키 — 참조 포트(`equipment_port_id`)는 저장 때 벗기고 읽을 때
+/// 채운다. `enabled` 는 **여기 없다**: 포트의 「사용」은 배치가 드는 오버라이드이고
+/// (ADR-066 Amendment 3 결정 16) 개체 값은 `equipment_enabled` 로 따로 내려간다.
+const DERIVED_PORT_KEYS: [&str; 5] = [
+    "label",
+    "level",
+    "comm_id",
+    "direct_comm",
+    "equipment_enabled",
+];
 
 /// 저장 전: 개체 참조 배치는 참조·포즈·배치 속성만 남긴다 — 오버레이가 이름·타입을
 /// 복제하면 기준정보와 어긋난 채로 살아남는다(ADR-062 결정 3). 개체 포트 참조도
-/// 같다 — 별칭 · 단 · 통신 ID · `enabled` 는 개체의 사실이다(ADR-066 Amendment 2).
+/// 같다 — 별칭 · 단 · 통신 ID · 규약은 개체의 사실이다(ADR-066 Amendment 2 ·
+/// ADR-063 Amendment 1). **「사용」은 예외다**: `enabled` 는 이 배치가 든 값이라
+/// 그대로 저장하고, 개체 값인 `equipment_enabled` 만 벗긴다(Amendment 3 결정 16).
+///
+/// 규약은 **어느 포트에서든** 벗긴다: 개체를 가리키지 않는 물리 전용 포트는 규약을
+/// 들 자리가 없고(소유자가 개체 포트다), 은퇴한 설비 배치의 `direct_comm` 도 같이
+/// 걷는다 — 옛 편집기가 보내 오더라도 저장본에 남지 않는다.
 fn strip_derived(data: &mut Value) {
     if let Some(items) = data.get_mut("equipments").and_then(Value::as_array_mut) {
         for item in items.iter_mut() {
@@ -815,11 +799,7 @@ fn strip_derived(data: &mut Value) {
                     obj.remove(key);
                 }
             }
-            if let Some(Value::Object(dc)) = obj.get_mut("direct_comm") {
-                for key in DERIVED_PROTOCOL_KEYS {
-                    dc.remove(key);
-                }
-            }
+            obj.remove("direct_comm");
         }
     }
     if let Some(items) = data.get_mut("ports").and_then(Value::as_array_mut) {
@@ -835,6 +815,8 @@ fn strip_derived(data: &mut Value) {
                 for key in DERIVED_PORT_KEYS {
                     obj.remove(key);
                 }
+            } else {
+                obj.remove("direct_comm");
             }
         }
     }
@@ -983,7 +965,6 @@ pub(crate) fn reconcile_unit_ports(data: &mut Value, units: &[UnitPorts]) -> Res
 struct ProtocolFacts {
     id: Uuid,
     name: String,
-    organization_id: Option<Uuid>,
     is_system: bool,
     medium: String,
     version: i32,
@@ -992,8 +973,8 @@ struct ProtocolFacts {
 
 async fn protocol_facts(pool: &sqlx::PgPool, ids: &[Uuid]) -> ApiResult<Vec<ProtocolFacts>> {
     Ok(sqlx::query_as::<_, ProtocolFacts>(
-        "SELECT id, name, organization_id, is_system, medium, version,
-                jsonb_array_length(body->'stages') AS stage_count
+        "SELECT id, name, is_system, medium, version,
+                protocol_stage_count(body) AS stage_count
          FROM protocols WHERE id = ANY($1)",
     )
     .bind(ids)
@@ -1002,7 +983,8 @@ async fn protocol_facts(pool: &sqlx::PgPool, ids: &[Uuid]) -> ApiResult<Vec<Prot
 }
 
 /// 읽기 후: 규약 참조에 규약의 사실(이름·매체·head 버전·단계 수·표준 여부)을 채운다 —
-/// 편집기가 요약을 보여 주되 본문은 기준정보에서만 고친다.
+/// 편집기가 요약을 보여 주되 본문은 기준정보에서만 고친다. `apply_unit_ports` 가
+/// 개체 포트의 `direct_comm` 을 먼저 얹어 두어야 셀 것이 있다.
 async fn enrich_protocols(pool: &sqlx::PgPool, data: &mut Value) -> ApiResult<()> {
     let refs = protocol_refs(data);
     if refs.is_empty() {
@@ -1010,14 +992,14 @@ async fn enrich_protocols(pool: &sqlx::PgPool, data: &mut Value) -> ApiResult<()
     }
     let ids: Vec<Uuid> = refs.iter().map(|(_, id, _)| *id).collect();
     let facts = protocol_facts(pool, &ids).await?;
-    let Some(items) = data.get_mut("equipments").and_then(Value::as_array_mut) else {
+    let Some(items) = data.get_mut("ports").and_then(Value::as_array_mut) else {
         return Ok(());
     };
     for (i, id, _) in refs {
         let Some(f) = facts.iter().find(|f| f.id == id) else {
             continue;
         };
-        let Some(Value::Object(dc)) = items.get_mut(i).and_then(|e| e.get_mut("direct_comm"))
+        let Some(Value::Object(dc)) = items.get_mut(i).and_then(|p| p.get_mut("direct_comm"))
         else {
             continue;
         };
@@ -1026,51 +1008,6 @@ async fn enrich_protocols(pool: &sqlx::PgPool, data: &mut Value) -> ApiResult<()
         dc.insert("protocol_version".into(), json!(f.version));
         dc.insert("protocol_stage_count".into(), json!(f.stage_count));
         dc.insert("protocol_is_system".into(), Value::Bool(f.is_system));
-    }
-    Ok(())
-}
-
-/// 쓰기 전 (ADR-063 결정 1·3·5): 참조한 규약이 있어야 하고, 표준 템플릿이 아니면 **이
-/// 솔루션의 조직이 소유**해야 하며(다른 조직의 규약은 이 솔루션에 없는 것과 같다),
-/// 타임아웃 오버라이드는 그 규약의 단계 인덱스 안이어야 한다.
-async fn check_protocol_refs(
-    pool: &sqlx::PgPool,
-    solution_id: Uuid,
-    data: &Value,
-) -> ApiResult<()> {
-    let refs = protocol_refs(data);
-    if refs.is_empty() {
-        return Ok(());
-    }
-    let ids: Vec<Uuid> = refs.iter().map(|(_, id, _)| *id).collect();
-    let facts = protocol_facts(pool, &ids).await?;
-    let solution_org: Option<Uuid> =
-        sqlx::query_scalar("SELECT organization_id FROM solutions WHERE id = $1")
-            .bind(solution_id)
-            .fetch_optional(pool)
-            .await?
-            .flatten();
-    for (i, id, max_stage) in refs {
-        let ctx = format!("equipment[{i}].direct_comm");
-        let Some(f) = facts.iter().find(|f| f.id == id) else {
-            return Err(ApiError::Validation(format!(
-                "{ctx}.protocol_id `{id}` is not a registered protocol"
-            )));
-        };
-        if !f.is_system && f.organization_id != solution_org {
-            return Err(ApiError::Validation(format!(
-                "{ctx}: protocol `{}` belongs to another organization — only standard templates and this solution's organization's protocols can be referenced",
-                f.name
-            )));
-        }
-        if let Some(stage) = max_stage
-            && i64::from(stage) >= i64::from(f.stage_count)
-        {
-            return Err(ApiError::Validation(format!(
-                "{ctx}.timeout_overrides: stage {stage} is out of range — protocol `{}` has {} stage(s)",
-                f.name, f.stage_count
-            )));
-        }
     }
     Ok(())
 }
@@ -1093,12 +1030,13 @@ struct EquipmentFacts {
 /// 경로에선 생기지 않는다). 개체 포트 참조는 별칭 · 단 · 통신 ID · `enabled` 를
 /// 개체에서 채우고, 개체에 더는 없는 포트를 가리키는 행은 걷는다.
 ///
-/// `pub(crate)`: 승격 게이트 · 참조표도 **보강된** 오버레이를 읽어야 한다 — 저장본의
-/// 참조 포트에는 `enabled` 가 없어, 그대로 읽으면 꺼진 포트가 켜진 것으로 조립된다.
+/// `pub(crate)`: 승격 게이트 · 참조표 · 승격 핀도 **보강된** 오버레이를 읽어야 한다 —
+/// 저장본의 참조 포트에는 `enabled` 도 규약도 없어, 그대로 읽으면 꺼진 포트가 켜진
+/// 것으로 조립되고 규약 핀이 빈 채로 선다.
 pub(crate) async fn enrich(pool: &sqlx::PgPool, data: &mut Value) -> ApiResult<()> {
-    enrich_protocols(pool, data).await?;
     let refs = equipment_refs(data);
     if refs.is_empty() {
+        // 개체를 참조하지 않는 오버레이에는 개체 포트도 규약도 없다.
         return Ok(());
     }
     let facts = sqlx::query_as::<_, EquipmentFacts>(
@@ -1116,6 +1054,7 @@ pub(crate) async fn enrich(pool: &sqlx::PgPool, data: &mut Value) -> ApiResult<(
         })
         .collect();
     apply_unit_ports(data, &units);
+    enrich_protocols(pool, data).await?;
     let Some(items) = data.get_mut("equipments").and_then(Value::as_array_mut) else {
         return Ok(());
     };
@@ -1148,7 +1087,8 @@ pub(crate) async fn enrich(pool: &sqlx::PgPool, data: &mut Value) -> ApiResult<(
 
 /// 읽기 후: 개체 포트 참조에 개체의 사실을 채운다(`reconcile_unit_ports` 의 읽기 짝).
 /// 개체에 없는 키를 가리키는 행은 걷는다 — 다음 저장이 같은 결론을 내므로 읽기가
-/// 먼저 그 모습을 보여 준다.
+/// 먼저 그 모습을 보여 준다. 규약 참조(`direct_comm`)도 여기서 얹는다; 그 규약의
+/// 사실은 `enrich_protocols` 가 이어서 채운다.
 fn apply_unit_ports(data: &mut Value, units: &[UnitPorts]) {
     let placements = unit_placements(data);
     let unit_ports: Vec<(Uuid, Vec<super::equipments::EquipmentPort>)> = units
@@ -1193,7 +1133,12 @@ fn apply_unit_ports(data: &mut Value, units: &[UnitPorts]) {
             if let Some(comm) = &fact.comm_id {
                 obj.insert("comm_id".into(), json!(comm));
             }
-            obj.insert("enabled".into(), Value::Bool(fact.enabled));
+            if let Some(dc) = &fact.direct_comm {
+                obj.insert("direct_comm".into(), json!(dc));
+            }
+            // 개체 설계값은 읽기 전용 파생이다 — 배치가 든 `enabled` 는 건드리지
+            // 않는다(그것이 오버라이드다, Amendment 3 결정 16·18).
+            obj.insert("equipment_enabled".into(), Value::Bool(fact.enabled));
         }
         true
     });

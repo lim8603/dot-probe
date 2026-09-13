@@ -345,7 +345,9 @@ fn ports_of(overlay: &Value) -> Vec<SheetPort> {
             equip_id: text(p, "equip_id"),
             node_id: text(p, "node_id"),
             level: p.get("level").and_then(Value::as_i64),
-            enabled: enabled(p),
+            // 포트는 두 층이다 — 배치 오버라이드 ?? 개체 설계값
+            // (ADR-066 Amendment 3 결정 16).
+            enabled: super::overlays::port_enabled(p),
         })
         .collect()
 }

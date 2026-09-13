@@ -1319,11 +1319,9 @@ async fn sw_pins_exist(state: &AppState, pins: Option<&Value>) -> ApiResult<bool
 /// means every `{protocol_id, version}` still has its snapshot row.
 async fn protocol_pins_for(state: &AppState, current: &Solution) -> ApiResult<(Value, bool)> {
     if current.lifecycle == "draft" {
-        let overlay =
-            sqlx::query_scalar::<_, Value>("SELECT data FROM overlays WHERE solution_id = $1")
-                .bind(current.id)
-                .fetch_optional(&state.pool)
-                .await?;
+        // 보강본이어야 한다 — 규약은 배치된 개체의 포트가 들고(ADR-063 Amendment 1
+        // 결정 8) 저장본에는 없으므로, 저장본을 세면 핀이 늘 빈 배열로 선다.
+        let overlay = enriched_overlay(state, current.id).await?;
         let ids = overlay
             .as_ref()
             .map(super::overlays::referenced_protocol_ids)

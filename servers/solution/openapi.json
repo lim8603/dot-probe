@@ -811,6 +811,17 @@
             ],
             "description": "RF address a robot names this port by (ADR-061). A fact of the physical\nport, so it lives here and follows the unit into every layout."
           },
+          "direct_comm": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/PortProtocol",
+                "description": "How this port talks to a robot (ADR-063 Amendment 1 결정 8): the protocol\nit runs, plus per-stage timeout overrides. Absent = physical only, no\ndirect-communication target.\n\nNext to `comm_id` because the two are one axis — the protocol's medium is\nwhat decides whether an address means anything (결정 10). A placement\nreads it and never overrides it: a protocol is equipment spec, not a\ndecision about where the unit stands (결정 9)."
+              }
+            ]
+          },
           "enabled": {
             "type": "boolean",
             "description": "`false` = broken or blocked. The port stays on the list (disabling is\nnever a deletion — Amendment 1) and every placement reads it as off."
@@ -1635,7 +1646,7 @@
         ],
         "properties": {
           "data": {
-            "description": "`{ \"zones\": [ { id, name, taxonomy, polygon: [[x, y], ...] } ],\n   \"nodes\": [ { id, label?, position: { x, y, theta }, constraints? } ],\n   \"links\": [ { id, from, to, direction, speed_limit?, cost? } ],\n   \"ports\": [ { id, equip_id?, equipment_port_id?, node_id?, direction?, pose?, workspace?,\n                label?, level?, comm_id?, enabled? } ],\n   \"equipments\": [ { id, equipment_id?, label?, equipment_type?, pose, properties?,\n                      direct_comm?: { protocol_id, timeout_overrides? }, enabled? } ] }`\n— 노드·링크·포트·설비 형태는 `probe_world::entity` 캐노니컬을 따른다. 포트가\n`equipment_port_id` 로 개체 포트를 가리키면 `label`·`level`·`comm_id`·`enabled` 는\n**읽을 때 개체에서 채우고** 저장할 때 벗긴다(ADR-066 Amendment 2); 없으면 물리만\n있는 포트로 제 값을 든다. 다섯 컬렉션의 `enabled` 는 설계값(없으면 true). 설비는\n`equipment_id`(기준정보 개체 참조, ADR-062)가 있으면 `label`·`equipment_type`·\n`properties`·`type_name`·`manufacturer_id`·`type_is_system` 을 **읽을 때 채워 주고**\n저장할 때 벗긴다; 없으면 옛 오버레이(종류 문자열)다. `direct_comm` 은 규약\n**참조**(ADR-063 결정 5)로, 읽을 때 `protocol_name`·`protocol_medium`·\n`protocol_version`·`protocol_stage_count`·`protocol_is_system` 을 채워 주고 저장할 때 벗긴다."
+            "description": "`{ \"zones\": [ { id, name, taxonomy, polygon: [[x, y], ...] } ],\n   \"nodes\": [ { id, label?, position: { x, y, theta }, constraints? } ],\n   \"links\": [ { id, from, to, direction, speed_limit?, cost? } ],\n   \"ports\": [ { id, equip_id?, equipment_port_id?, node_id?, direction?, pose?, workspace?,\n                label?, level?, comm_id?, direct_comm?, enabled?, equipment_enabled? } ],\n   \"equipments\": [ { id, equipment_id?, label?, equipment_type?, pose, properties?,\n                      enabled? } ] }`\n— 노드·링크·포트·설비 형태는 `probe_world::entity` 캐노니컬을 따른다. 포트가\n`equipment_port_id` 로 개체 포트를 가리키면 `label`·`level`·`comm_id`·`direct_comm`\n은 **읽을 때 개체에서 채우고** 저장할 때 벗긴다(ADR-066 Amendment 2 ·\nADR-063 Amendment 1); 없으면 물리만 있는 포트로 제 값을 든다. 포트의 「사용」만\n두 층이다(ADR-066 Amendment 3): `enabled` = **이 배치의 오버라이드**(있을 때만\n덮는다 · 저장된다) · `equipment_enabled` = 개체 설계값의 **읽기 전용 파생**.\n실효값은 `port_enabled` 가 정한다. 나머지 네 컬렉션의 `enabled` 는 설계값\n(없으면 true). 설비는 `equipment_id`(기준정보 개체 참조,\nADR-062)가 있으면 `label`·`equipment_type`·`properties`·`type_name`·\n`manufacturer_id`·`type_is_system` 을 **읽을 때 채워 주고** 저장할 때 벗긴다;\n없으면 옛 오버레이(종류 문자열)다. `direct_comm` 은 그 **포트**가 든 규약\n참조(ADR-063 Amendment 1 결정 8 — 배치는 읽기 전용)로, 읽을 때\n`protocol_name`·`protocol_medium`·`protocol_version`·`protocol_stage_count`·\n`protocol_is_system` 을 채워 주고 저장할 때 벗긴다."
           },
           "solution_id": {
             "type": "string",
@@ -1853,6 +1864,34 @@
           }
         }
       },
+      "PortProtocol": {
+        "type": "object",
+        "description": "A port's protocol reference — the same shape the World IR carries\n(`probe_world::DirectComm`), so a placement can pass it through untouched.",
+        "required": [
+          "protocol_id"
+        ],
+        "properties": {
+          "protocol_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "`protocols.id` of the master data. The body is never copied here; a\npromotion pins it by version (ADR-063 결정 6)."
+          },
+          "timeout_overrides": {
+            "type": "object",
+            "description": "Stage index → seconds, replacing that stage's timeout. The escape hatch\nfor the equipment-response stage PLC latency makes the most frequent\nfailure point; empty = the protocol's own timeouts.",
+            "additionalProperties": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            },
+            "propertyNames": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            }
+          }
+        }
+      },
       "PromoteOutcome": {
         "type": "object",
         "description": "`POST /solutions/{id}/promote` outcome. `promoted: false` means the gate\ndid not pass — the persisted `gate` carries the per-check results so the\nclient can render the failure and offer the force-approval path.",
@@ -2026,7 +2065,7 @@
           "referenced_by_count": {
             "type": "integer",
             "format": "int64",
-            "description": "Solutions that reference this protocol — a manifest pin (any version)\nor an overlay placement's `direct_comm` (migration 0043)."
+            "description": "Solutions that reference this protocol — a manifest pin (any version) or\na placed unit whose port runs it (0043 · 0062)."
           },
           "template": {
             "type": "string",

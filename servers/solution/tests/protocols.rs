@@ -518,16 +518,69 @@ async fn seed_solution_for(fx: &Fixture, org: Option<&str>) -> (String, String, 
     (sol["id"].as_str().unwrap().to_owned(), hash, map_id)
 }
 
-/// An overlay that clears the layout gate (a zone, no route graph) and places
-/// one piece of equipment talking `protocol_id`.
-fn overlay_with_protocol(protocol_id: &str) -> Value {
+/// A registered unit of `org` whose single port talks `protocol_id`. The
+/// protocol belongs to the **port** (ADR-063 Amendment 1 결정 8), so placing
+/// this unit is how a solution comes to reference one. The caller deletes it in
+/// teardown — an organization a unit still points at cannot be deleted.
+async fn unit_talking(fx: &Fixture, org: &str, protocol_id: &str) -> String {
+    let (status, types) = send(
+        &fx.app,
+        "GET",
+        "/api/v1/equipment-types?filter[kind]=Conveyor&filter[is_system]=true",
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "body = {types}");
+    let type_id = types["items"][0]["id"].as_str().unwrap().to_owned();
+    let (status, unit) = send(
+        &fx.app,
+        "POST",
+        "/api/v1/equipments",
+        // 통신 ID 가 함께 온다 — 규약 매체가 RF 라, 없으면 승격 게이트가 막는다
+        // (ADR-063 Amendment 1 결정 10).
+        Some(
+            json!({ "name": name("pin-unit"), "type_id": type_id, "organization_id": org,
+                     "ports": [ { "id": "A1", "comm_id": "PIN-A1", "direct_comm": {
+                         "protocol_id": protocol_id, "timeout_overrides": { "1": 45 } } } ] }),
+        ),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "body = {unit}");
+    unit["id"].as_str().unwrap().to_owned()
+}
+
+/// An overlay that clears the layout gate and places `unit_id` — whose port
+/// carries the protocol reference.
+///
+/// One node, no links (the route check needs two to have anything to say) and
+/// the unit's port wired to it: an enabled port without a contact node fails
+/// the gate, and placing a registered unit stands its ports up.
+fn overlay_placing(unit_id: &str) -> Value {
     json!({ "data": {
         "zones": [ { "id": "z1", "name": "work-area", "taxonomy": "work",
                      "polygon": [[0.0, 0.0], [1.0, 0.0], [1.0, 1.0]] } ],
-        "equipments": [ { "id": "pl-1", "equipment_type": "Conveyor",
-                          "pose": { "x": 0.0, "y": 0.0, "theta": 0.0 },
-                          "direct_comm": { "protocol_id": protocol_id, "timeout_overrides": { "1": 45 } } } ]
+        "nodes": [ { "id": "N1", "position": { "x": 0.0, "y": 0.0, "theta": 0.0 } } ],
+        "ports": [ { "id": "pl-1-A1", "equip_id": "pl-1", "equipment_port_id": "A1",
+                     "node_id": "N1" } ],
+        "equipments": [ { "id": "pl-1", "equipment_id": unit_id,
+                          "pose": { "x": 0.0, "y": 0.0, "theta": 0.0 } } ]
     } })
+}
+
+/// A unit a teardown no longer needs. Placements are gone by then (the solution
+/// row went first), so the guard that keeps a placed unit does not fire.
+async fn delete_unit(app: &Router, unit_id: &str) {
+    let (status, body) = send(
+        app,
+        "DELETE",
+        &format!("/api/v1/equipments/{unit_id}"),
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::NO_CONTENT, "body = {body}");
 }
 
 async fn teardown_solution(pool: &PgPool, solution_id: &str, hash: &str, map_id: Uuid) {
@@ -686,13 +739,14 @@ async fn promotion_pins_referenced_protocols_at_head_version() {
     assert_eq!(status, StatusCode::CREATED, "body = {created}");
     let protocol_id = created["id"].as_str().unwrap().to_owned();
 
-    // A draft of this organization places equipment that talks the protocol.
+    // A draft of this organization places a unit whose port talks the protocol.
     let (solution_id, hash, map_id) = seed_solution_for(&fx, Some(&org)).await;
+    let unit_id = unit_talking(&fx, &org, &protocol_id).await;
     let (status, body) = send(
         app,
         "PUT",
         &format!("/api/v1/solutions/{solution_id}/overlay"),
-        Some(overlay_with_protocol(&protocol_id)),
+        Some(overlay_placing(&unit_id)),
         None,
     )
     .await;
@@ -733,7 +787,7 @@ async fn promotion_pins_referenced_protocols_at_head_version() {
     )
     .await;
     assert_eq!(status, StatusCode::OK, "body = {outcome}");
-    assert_eq!(outcome["promoted"], true);
+    assert_eq!(outcome["promoted"], true, "gate = {}", outcome["gate"]);
     assert_eq!(outcome["gate"]["compatibility_passed"], true);
     assert_eq!(
         outcome["solution"]["protocol_pins"],
@@ -807,11 +861,12 @@ async fn promotion_pins_referenced_protocols_at_head_version() {
     assert_eq!(status, StatusCode::CREATED, "body = {doomed}");
     let doomed_id = doomed["id"].as_str().unwrap().to_owned();
     let (solution2, hash2, map2) = seed_solution_for(&fx, Some(&org)).await;
+    let doomed_unit = unit_talking(&fx, &org, &doomed_id).await;
     let (status, body) = send(
         app,
         "PUT",
         &format!("/api/v1/solutions/{solution2}/overlay"),
-        Some(overlay_with_protocol(&doomed_id)),
+        Some(overlay_placing(&doomed_unit)),
         None,
     )
     .await;
@@ -836,6 +891,8 @@ async fn promotion_pins_referenced_protocols_at_head_version() {
 
     teardown_solution(&fx.pool, &solution2, &hash2, map2).await;
     teardown_solution(&fx.pool, &solution_id, &hash, map_id).await;
+    delete_unit(app, &doomed_unit).await;
+    delete_unit(app, &unit_id).await;
     let (status, _) = send(app, "DELETE", &path, None, None).await;
     assert_eq!(status, StatusCode::NO_CONTENT);
     delete_org(app, &org).await;

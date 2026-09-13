@@ -146,7 +146,7 @@ const LINK_KEYS: [&str; 7] = [
     "cost",
     "enabled",
 ];
-const PORT_KEYS: [&str; 10] = [
+const PORT_KEYS: [&str; 11] = [
     "id",
     "label",
     "node_id",
@@ -155,10 +155,12 @@ const PORT_KEYS: [&str; 10] = [
     "direction",
     "equip_id",
     "comm_id",
+    // 규약은 포트가 나른다 (ADR-063 Amendment 1 결정 8) — 보강된 오버레이에서 온다.
+    "direct_comm",
     "workspace",
     "enabled",
 ];
-const EQUIPMENT_KEYS: [&str; 5] = ["id", "pose", "properties", "direct_comm", "enabled"];
+const EQUIPMENT_KEYS: [&str; 4] = ["id", "pose", "properties", "enabled"];
 
 fn items<'a>(obj: &'a Map<String, Value>, key: &str) -> &'a [Value] {
     obj.get(key)
@@ -183,10 +185,6 @@ fn pass_through(obj: &Map<String, Value>, key: &str, keys: &[&str]) -> Vec<Value
         .iter()
         .map(|item| Value::Object(pick(item, keys)))
         .collect()
-}
-
-fn is_enabled(item: &Value) -> bool {
-    item.get("enabled").and_then(Value::as_bool).unwrap_or(true)
 }
 
 /// Overlay zone `{id, name, taxonomy, polygon: [[x,y]…]}` → IR `Zone`.
@@ -266,19 +264,43 @@ fn equipments_of(obj: &Map<String, Value>, units: &[UnitFact]) -> Result<Vec<Val
     }
 }
 
+/// The protocol reference as the IR carries it — `protocol_id` and
+/// `timeout_overrides`, nothing else (ADR-063 결정 6: the body is pinned by
+/// version, never copied). The facts a read fills in (`protocol_name` ·
+/// `protocol_medium` · …) are stripped here: leaving them in would make the
+/// pack hash move when someone renames a protocol.
+fn protocol_ref(port: &Value) -> Option<Value> {
+    let dc = port.get("direct_comm")?.as_object()?;
+    let mut out = Map::new();
+    out.insert("protocol_id".into(), dc.get("protocol_id")?.clone());
+    if let Some(overrides) = dc.get("timeout_overrides").filter(|v| !v.is_null()) {
+        out.insert("timeout_overrides".into(), overrides.clone());
+    }
+    Some(Value::Object(out))
+}
+
 /// Ports: an enabled port must have a contact node (ADR-066 Amendment 2
-/// 결정 11 — the gate is where "node optional in the overlay" gets enforced).
-/// Disabled node-less ports are dropped: the IR cannot hold them.
+/// 결정 11 — the gate is where "node optional in the overlay" gets enforced),
+/// and one that talks over RF must carry the address a robot names it by
+/// (ADR-063 Amendment 1 결정 10 — the medium lives on the port's protocol now,
+/// so the judgement is per port). Disabled node-less ports are dropped: the IR
+/// cannot hold them.
+///
+/// 「Enabled」 here is the **effective** value — placement override over the
+/// unit's design value (ADR-066 Amendment 3 결정 16·17). The IR knows one value
+/// per port, so the two layers are folded into `enabled` on the way out.
 fn ports_of(obj: &Map<String, Value>) -> Result<Vec<Value>, String> {
     let mut no_node = Vec::new();
+    let mut no_address = Vec::new();
     let mut out = Vec::new();
     for p in items(obj, "ports") {
+        let enabled = super::overlays::port_enabled(p);
         let has_node = p
             .get("node_id")
             .and_then(Value::as_str)
             .is_some_and(|s| !s.trim().is_empty());
         if !has_node {
-            if is_enabled(p) {
+            if enabled {
                 no_node.push(
                     p.get("id")
                         .and_then(Value::as_str)
@@ -288,7 +310,39 @@ fn ports_of(obj: &Map<String, Value>) -> Result<Vec<Value>, String> {
             }
             continue;
         }
-        out.push(Value::Object(pick(p, &PORT_KEYS)));
+        // An RF link addresses a port by name; an IR one by line of sight and
+        // carries none. A switched-off port is not on the air, so it is not asked.
+        let rf = p
+            .get("direct_comm")
+            .and_then(|dc| dc.get("protocol_medium"))
+            .and_then(Value::as_str)
+            == Some("RF");
+        let addressed = p
+            .get("comm_id")
+            .and_then(Value::as_str)
+            .is_some_and(|s| !s.trim().is_empty());
+        if enabled && rf && !addressed {
+            no_address.push(
+                p.get("id")
+                    .and_then(Value::as_str)
+                    .unwrap_or("?")
+                    .to_owned(),
+            );
+        }
+        let mut port = pick(p, &PORT_KEYS);
+        port.insert("enabled".into(), Value::Bool(enabled));
+        match protocol_ref(p) {
+            Some(dc) => port.insert("direct_comm".into(), dc),
+            None => port.remove("direct_comm"),
+        };
+        out.push(Value::Object(port));
+    }
+    if !no_address.is_empty() {
+        return Err(format!(
+            "통신 ID 없는 RF 포트 {} — RF 규약은 로봇이 부를 주소가 있어야 합니다 (포트 {})",
+            no_address.len(),
+            summarise(&no_address)
+        ));
     }
     if no_node.is_empty() {
         Ok(out)
@@ -391,6 +445,82 @@ mod tests {
         let err = assemble(&background(), &ov, &[unit()]).unwrap_err();
         assert!(err.contains("접점 없는 포트 1"), "{err}");
         assert!(err.contains("p-tray"), "{err}");
+    }
+
+    /// ADR-066 Amendment 3 결정 17 — the gate counts the **effective** value: a
+    /// port the unit switched off is not asked for a contact node, and a
+    /// placement override can switch it back on (and then it is asked).
+    #[test]
+    fn the_gate_reads_the_effective_enabled() {
+        let mut ov = overlay();
+        ov["ports"] = json!([{ "id": "p-tray", "equip_id": "pl-1", "equipment_enabled": false }]);
+        assert!(
+            assemble(&background(), &ov, &[unit()]).is_ok(),
+            "a switched-off port needs no node"
+        );
+
+        ov["ports"] = json!([{ "id": "p-tray", "equip_id": "pl-1",
+                               "equipment_enabled": false, "enabled": true }]);
+        let err = assemble(&background(), &ov, &[unit()]).unwrap_err();
+        assert!(err.contains("접점 없는 포트 1"), "{err}");
+
+        // The one value the IR carries is the effective one, and the derived
+        // key does not travel.
+        ov["ports"] = json!([{ "id": "pl-1-A1", "node_id": "N1", "equip_id": "pl-1",
+                               "equipment_enabled": true, "enabled": false }]);
+        let port =
+            &assemble(&background(), &ov, &[unit()]).unwrap().world_ir["semantic"]["ports"][0];
+        assert_eq!(port["enabled"], false, "{port}");
+        assert!(port.get("equipment_enabled").is_none(), "{port}");
+    }
+
+    /// ADR-063 Amendment 1 결정 10 — an enabled RF port must carry the address a
+    /// robot names it by. An IR one carries none, and a switched-off port is not
+    /// on the air. 결정 6 — only the reference travels into the pack, so a
+    /// protocol's name cannot move the hash.
+    #[test]
+    fn an_rf_port_without_an_address_fails_the_gate() {
+        let rf = |extra: Value| {
+            let mut ov = overlay();
+            let mut port = json!({ "id": "pl-1-A1", "node_id": "N1", "equip_id": "pl-1",
+                                   "direct_comm": { "protocol_id": "p-1",
+                                                    "timeout_overrides": { "2": 240 },
+                                                    "protocol_name": "프로브 표준 이재 RF",
+                                                    "protocol_medium": "RF" } });
+            for (key, value) in extra.as_object().unwrap() {
+                port[key] = value.clone();
+            }
+            ov["ports"] = json!([port]);
+            ov
+        };
+
+        let err = assemble(&background(), &rf(json!({})), &[unit()]).unwrap_err();
+        assert!(err.contains("통신 ID 없는 RF 포트 1"), "{err}");
+        assert!(err.contains("pl-1-A1"), "{err}");
+
+        assert!(
+            assemble(&background(), &rf(json!({ "enabled": false })), &[unit()]).is_ok(),
+            "a switched-off port is not on the air"
+        );
+
+        let ok = assemble(
+            &background(),
+            &rf(json!({ "comm_id": "STK02-A" })),
+            &[unit()],
+        )
+        .unwrap();
+        let dc = &ok.world_ir["semantic"]["ports"][0]["direct_comm"];
+        assert_eq!(dc["protocol_id"], "p-1");
+        assert_eq!(dc["timeout_overrides"]["2"], 240);
+        assert!(
+            dc.get("protocol_name").is_none() && dc.get("protocol_medium").is_none(),
+            "the pack carries the reference only: {dc}"
+        );
+
+        // An IR protocol addresses by line of sight — no comm id needed.
+        let mut ov = rf(json!({}));
+        ov["ports"][0]["direct_comm"]["protocol_medium"] = json!("IR");
+        assert!(assemble(&background(), &ov, &[unit()]).is_ok());
     }
 
     #[test]

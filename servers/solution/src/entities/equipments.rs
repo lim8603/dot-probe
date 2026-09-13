@@ -14,12 +14,13 @@
 //!
 //! **Ports are the unit's** (ADR-066 Amendment 2, 0055). The type's cell array
 //! seeds the list when a unit is registered; from then on the unit's list is
-//! the truth — alias, RF comm id, `enabled`, add / remove all happen here. A
+//! the truth — alias, RF comm id, **protocol** (ADR-063 Amendment 1 결정 8),
+//! `enabled`, add / remove all happen here. A
 //! layout placement references these ports by id and adds only its own share
 //! (contact node · direction · pose — `overlays`). Changing the type's array
 //! later never touches an existing unit.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 
 use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
@@ -82,6 +83,16 @@ pub struct EquipmentPort {
     /// single-level unit. Same meaning as `probe_world::Port::level`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub level: Option<i32>,
+    /// How this port talks to a robot (ADR-063 Amendment 1 결정 8): the protocol
+    /// it runs, plus per-stage timeout overrides. Absent = physical only, no
+    /// direct-communication target.
+    ///
+    /// Next to `comm_id` because the two are one axis — the protocol's medium is
+    /// what decides whether an address means anything (결정 10). A placement
+    /// reads it and never overrides it: a protocol is equipment spec, not a
+    /// decision about where the unit stands (결정 9).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub direct_comm: Option<PortProtocol>,
     /// RF address a robot names this port by (ADR-061). A fact of the physical
     /// port, so it lives here and follows the unit into every layout.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -94,6 +105,20 @@ pub struct EquipmentPort {
 
 const fn enabled_by_default() -> bool {
     true
+}
+
+/// A port's protocol reference — the same shape the World IR carries
+/// (`probe_world::DirectComm`), so a placement can pass it through untouched.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+pub struct PortProtocol {
+    /// `protocols.id` of the master data. The body is never copied here; a
+    /// promotion pins it by version (ADR-063 결정 6).
+    pub protocol_id: Uuid,
+    /// Stage index → seconds, replacing that stage's timeout. The escape hatch
+    /// for the equipment-response stage PLC latency makes the most frequent
+    /// failure point; empty = the protocol's own timeouts.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub timeout_overrides: BTreeMap<u32, u32>,
 }
 
 /// The type's cell array, one port per cell — the list a new unit starts with.
@@ -111,6 +136,8 @@ pub(crate) fn seed_ports(type_ports: &Value) -> Vec<EquipmentPort> {
             id: cell.id.clone(),
             label: cell.label.clone(),
             level: stacked.then(|| i32::try_from(cell.level).unwrap_or(i32::MAX)),
+            // 규약은 개체가 정한다 — 셀 배열은 자리만 선언한다(ADR-066 A2).
+            direct_comm: None,
             comm_id: None,
             enabled: cell.enabled,
         })
@@ -151,6 +178,80 @@ fn validate_ports(ports: &[EquipmentPort]) -> Result<(), ApiError> {
         if port.comm_id.as_deref().is_some_and(|c| c.trim().is_empty()) {
             return Err(ApiError::Validation(format!(
                 "ports[{i}].comm_id must be a non-empty string or absent"
+            )));
+        }
+        // A zero-second timeout is not a shorter wait, it is a stage that can
+        // never pass. Whether the index names a stage at all needs the protocol
+        // (`check_port_protocols`).
+        if let Some(dc) = &port.direct_comm
+            && let Some(stage) = dc
+                .timeout_overrides
+                .iter()
+                .find_map(|(stage, seconds)| (*seconds == 0).then_some(*stage))
+        {
+            return Err(ApiError::Validation(format!(
+                "ports[{i}].direct_comm.timeout_overrides[{stage}] must be at least 1 second"
+            )));
+        }
+    }
+    Ok(())
+}
+
+/// The protocols a port list references, in first-appearance order with the
+/// highest stage index each override set names.
+fn protocol_refs(ports: &[EquipmentPort]) -> Vec<(usize, Uuid, Option<u32>)> {
+    ports
+        .iter()
+        .enumerate()
+        .filter_map(|(i, p)| {
+            let dc = p.direct_comm.as_ref()?;
+            Some((
+                i,
+                dc.protocol_id,
+                dc.timeout_overrides.keys().copied().max(),
+            ))
+        })
+        .collect()
+}
+
+/// Every protocol a port points at must exist, belong to this unit's
+/// organization (or be a standard template — the same rule the overlay applied
+/// while the reference lived on the placement, ADR-063 결정 1·3), and every
+/// timeout override must name one of its stages (결정 10).
+async fn check_port_protocols(
+    pool: &sqlx::PgPool,
+    organization_id: Option<Uuid>,
+    ports: &[EquipmentPort],
+) -> ApiResult<()> {
+    let refs = protocol_refs(ports);
+    if refs.is_empty() {
+        return Ok(());
+    }
+    let ids: Vec<Uuid> = refs.iter().map(|(_, id, _)| *id).collect();
+    let facts: Vec<(Uuid, String, Option<Uuid>, bool, i32)> = sqlx::query_as(
+        "SELECT id, name, organization_id, is_system, protocol_stage_count(body)
+         FROM protocols WHERE id = ANY($1)",
+    )
+    .bind(&ids)
+    .fetch_all(pool)
+    .await?;
+    for (i, id, max_stage) in refs {
+        let ctx = format!("ports[{i}].direct_comm");
+        let Some((_, name, org, is_system, stage_count)) = facts.iter().find(|f| f.0 == id) else {
+            return Err(ApiError::Validation(format!(
+                "{ctx}.protocol_id `{id}` is not a registered protocol"
+            )));
+        };
+        if !is_system && *org != organization_id {
+            return Err(ApiError::Validation(format!(
+                "{ctx}: protocol `{name}` belongs to another organization — only standard templates and this unit's organization's protocols can be referenced"
+            )));
+        }
+        if let Some(stage) = max_stage
+            && i64::from(stage) >= i64::from(*stage_count)
+        {
+            return Err(ApiError::Validation(format!(
+                "{ctx}.timeout_overrides: stage {stage} is out of range — protocol `{name}` has {stage_count} stage(s)"
             )));
         }
     }
@@ -324,6 +425,7 @@ async fn create(
     super::capabilities::validate(&body.capabilities, Subject::Equipment)?;
     if let Some(ports) = &body.ports {
         validate_ports(ports)?;
+        check_port_protocols(&state.pool, body.organization_id, ports).await?;
     }
     let mut tx = state.pool.begin().await?;
     // Omitted = the type's array is the first fill (ADR-066 Amendment 2); given
@@ -396,6 +498,7 @@ async fn update(
     super::capabilities::validate(&body.capabilities, Subject::Equipment)?;
     if let Some(ports) = &body.ports {
         validate_ports(ports)?;
+        check_port_protocols(&state.pool, body.organization_id, ports).await?;
     }
     let ports = body.ports.as_deref().map(ports_json);
     let current = fetch(&state, id).await?.ok_or(ApiError::NotFound)?;

@@ -179,8 +179,8 @@ pub struct Protocol {
     pub version: i32,
     #[sqlx(json)]
     pub body: ProtocolBody,
-    /// Solutions that reference this protocol — a manifest pin (any version)
-    /// or an overlay placement's `direct_comm` (migration 0043).
+    /// Solutions that reference this protocol — a manifest pin (any version) or
+    /// a placed unit whose port runs it (0043 · 0062).
     pub referenced_by_count: i64,
     /// The same solutions split by lifecycle (migration 0044).
     #[sqlx(flatten)]
@@ -729,14 +729,21 @@ async fn list_references(
     fetch(&state, id).await?.ok_or(ApiError::NotFound)?;
     // `jsonb_array_elements` raises on a non-array, so the overlay's
     // `equipments` is guarded with CASE rather than a WHERE the planner may
-    // reorder.
+    // reorder. A placement reaches the protocol through the unit's ports
+    // (ADR-063 Amendment 1 결정 8) — one placement counts once however many of
+    // its ports run the protocol.
     let rows = sqlx::query_as::<_, ProtocolReference>(
         "WITH placements AS (
             SELECT o.solution_id, count(*) AS placements
               FROM overlays o,
                    jsonb_array_elements(CASE WHEN jsonb_typeof(o.data->'equipments') = 'array'
                                              THEN o.data->'equipments' ELSE '[]'::jsonb END) e
-             WHERE e->'direct_comm'->>'protocol_id' = $1::text
+              JOIN equipments eq ON eq.id = (e->>'equipment_id')::uuid
+             WHERE EXISTS (
+                   SELECT 1 FROM jsonb_array_elements(
+                            CASE WHEN jsonb_typeof(eq.ports) = 'array'
+                                 THEN eq.ports ELSE '[]'::jsonb END) port
+                    WHERE port->'direct_comm'->>'protocol_id' = $1::text)
              GROUP BY o.solution_id
          )
          SELECT s.id AS solution_id,
