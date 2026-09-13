@@ -42,6 +42,10 @@ export interface OverlayPose {
  * 설계값 「사용」(ADR-066 Amendment 2 · ADR-068) — 다섯 객체 전부. 없으면 켜짐이고
  * 켜짐은 저장 봉투에 남기지 않는다(서버와 IR 이 같은 기본값). 끄는 것은 지우는 것이
  * 아니다 — 객체는 그대로 있고 규칙 · 통행 · 정차 · 인계만 빠진다.
+ *
+ * **포트만 두 층이다**(ADR-066 Amendment 3): 포트의 `enabled` 는 이 배치의
+ * 오버라이드이고, 개체 설계값은 읽기 전용 `equipment_enabled` 로 따로 온다.
+ * 실효값은 `portEnabled` 가 정한다.
  */
 export interface Switchable {
   enabled?: boolean;
@@ -100,9 +104,10 @@ export function isPortDirection(value: unknown): value is PortDirection {
  * 거른다. 여러 포트가 **같은 노드**를 가리키는 것이 정상이다 — 다단 적재 랙의
  * 1층·2층은 x·y 가 같고 노드는 z 를 갖지 않는다(Master #132).
  *
- * `equipment_port_id` 가 있으면 **개체 포트 참조**다 — 별칭 · 단 · 통신 ID · `enabled`
- * 는 서버가 GET 에서 개체로부터 채우는 읽기 전용 파생값이고, 저장할 때 벗긴다.
- * 배치가 정하는 것은 접점 · 방향 · 위치뿐이다. 없으면 물리만 있는 포트로 제 값을 든다.
+ * `equipment_port_id` 가 있으면 **개체 포트 참조**다 — 별칭 · 단 · 통신 ID · 규약은
+ * 서버가 GET 에서 개체로부터 채우는 읽기 전용 파생값이고, 저장할 때 벗긴다.
+ * 배치가 정하는 것은 접점 · 방향 · 위치, 그리고 **「사용」 오버라이드**다
+ * (ADR-066 Amendment 3). 없으면 물리만 있는 포트로 제 값을 든다.
  */
 export interface OverlayPort extends Switchable {
   id: string;
@@ -127,11 +132,30 @@ export interface OverlayPort extends Switchable {
    * 없다. RF 포트에 비어 있으면 경고이지 저장 거부는 아니다. 참조 포트에서는 개체의 값.
    */
   comm_id?: string;
+  /**
+   * 이 포트가 로봇과 말하는 규약 (ADR-063 Amendment 1). 참조 포트에서는 개체의 값을
+   * 읽은 파생이고, 없으면 물리만 있는 포트다. 편집기는 고치지 않는다.
+   */
+  direct_comm?: OverlayDirectComm;
+  /**
+   * 개체가 정한 「사용」 설계값 — 읽기 전용 파생 (ADR-066 Amendment 3 결정 18).
+   * 이름이 `enabled` 와 갈린 이유: 같은 이름으로 받으면 화면이 되돌려 보내는 순간
+   * 파생값이 배치 오버라이드로 굳는다.
+   */
+  equipment_enabled?: boolean;
 }
 
-/** 개체 포트 참조인가 — 별칭 · 단 · 통신 ID · 사용은 개체 화면에서 고친다. */
+/** 개체 포트 참조인가 — 별칭 · 단 · 통신 ID · 규약은 개체 화면에서 고친다. */
 export function isUnitPort(port: OverlayPort): boolean {
   return typeof port.equipment_port_id === 'string' && port.equipment_port_id.length > 0;
+}
+
+/**
+ * 포트의 「사용」 실효값 — **배치 오버라이드 ?? 개체 설계값 ?? 켜짐**
+ * (ADR-066 Amendment 3 결정 16 · 서버 `overlays::port_enabled` 와 같은 규칙).
+ */
+export function portEnabled(port: OverlayPort): boolean {
+  return port.enabled ?? port.equipment_enabled ?? true;
 }
 
 /**
@@ -146,8 +170,10 @@ export function isUnitPort(port: OverlayPort): boolean {
  * 원문을 들고 다닌다.
  */
 /**
- * 설비 배치의 규약 참조 (ADR-063 결정 5). `protocol_*` 는 서버 GET 이 규약에서 채워
- * 주는 파생값(읽기 전용) — 저장 봉투에는 싣지 않는다.
+ * 포트의 규약 참조 (ADR-063 Amendment 1 결정 8 — 한 설비의 입고구와 출고구가 서로
+ * 다른 규약을 쓴다). 값은 **설비 개체의 포트**가 들고, 배치는 GET 에서 받아 읽기만
+ * 한다 — 고치는 곳은 설비 기준정보다(결정 9). `protocol_*` 는 서버가 규약에서 채워
+ * 주는 파생값이고, 저장 봉투에는 아무것도 싣지 않는다.
  */
 export interface OverlayDirectComm {
   protocol_id: string;
@@ -172,18 +198,12 @@ export interface OverlayEquipment extends Switchable {
   type_name?: string;
   manufacturer_id?: string | null;
   type_is_system?: boolean;
-  /** 직접 통신 — 규약 참조 (ADR-063). 없으면 물리만. */
-  direct_comm?: OverlayDirectComm;
 }
 
-/** 서버가 규약에서 채우는 `direct_comm` 안의 파생 키 — 저장 봉투에는 싣지 않는다. */
-const DERIVED_PROTOCOL_KEYS = [
-  'protocol_name',
-  'protocol_medium',
-  'protocol_version',
-  'protocol_stage_count',
-  'protocol_is_system',
-] as const;
+// 서버가 규약에서 채우는 `direct_comm` 안의 파생 키(`protocol_name` ·
+// `protocol_medium` · `protocol_version` · `protocol_stage_count` ·
+// `protocol_is_system`)는 읽기에서만 쓴다 — 저장 봉투는 `direct_comm` 을 통째로
+// 벗기므로 개별 목록이 필요 없다(ADR-063 Amendment 1 결정 8).
 
 function parseDirectComm(raw: unknown): { direct_comm?: OverlayDirectComm } {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
@@ -205,8 +225,11 @@ function parseDirectComm(raw: unknown): { direct_comm?: OverlayDirectComm } {
   return { direct_comm: out };
 }
 
-/** 서버가 개체 포트에서 채우는 파생 키 — 참조 포트의 저장 봉투에는 싣지 않는다. */
-const DERIVED_PORT_KEYS = ['label', 'level', 'comm_id', 'enabled'] as const;
+/**
+ * 서버가 개체 포트에서 채우는 파생 키 — 참조 포트의 저장 봉투에는 싣지 않는다.
+ * `enabled` 는 여기 없다: 그것은 이 배치가 든 오버라이드다(ADR-066 Amendment 3).
+ */
+const DERIVED_PORT_KEYS = ['label', 'level', 'comm_id', 'direct_comm', 'equipment_enabled'] as const;
 
 /** 서버가 개체·타입에서 채우는 파생 키 — 저장 봉투에는 싣지 않는다. */
 const DERIVED_EQUIPMENT_KEYS = [
@@ -354,6 +377,8 @@ function parsePort(raw: unknown): OverlayPort[] {
         ? { equipment_port_id: p.equipment_port_id }
         : {}),
       ...(typeof p.comm_id === 'string' && p.comm_id.trim() ? { comm_id: p.comm_id } : {}),
+      ...parseDirectComm(p.direct_comm),
+      ...(typeof p.equipment_enabled === 'boolean' ? { equipment_enabled: p.equipment_enabled } : {}),
       ...parseEnabled(p.enabled),
     },
   ];
@@ -382,31 +407,35 @@ function parseEquipment(raw: unknown): OverlayEquipment[] {
         ? { manufacturer_id: e.manufacturer_id }
         : {}),
       ...(typeof e.type_is_system === 'boolean' ? { type_is_system: e.type_is_system } : {}),
-      ...parseDirectComm(e.direct_comm),
       ...parseEnabled(e.enabled),
     },
   ];
 }
 
-/** 저장 봉투용 설비 — 개체 참조 배치는 참조·포즈만 남기고 파생값을 벗긴다. */
+/**
+ * 저장 봉투용 설비 — 개체 참조 배치는 참조·포즈만 남기고 파생값을 벗긴다. 규약은
+ * 더는 설비의 것이 아니므로(ADR-063 Amendment 1 결정 8) 옛 문서에서 읽혀 왔더라도
+ * 싣지 않는다.
+ */
 function serializeEquipment(equipment: OverlayEquipment): Record<string, unknown> {
   const out: Record<string, unknown> = { ...equipment };
   if (equipment.equipment_id) for (const key of DERIVED_EQUIPMENT_KEYS) delete out[key];
-  // 규약 참조도 참조·오버라이드만 남긴다 — 편집기는 규약 본문을 못 고친다.
-  if (equipment.direct_comm) {
-    const dc: Record<string, unknown> = { ...equipment.direct_comm };
-    for (const key of DERIVED_PROTOCOL_KEYS) delete dc[key];
-    out.direct_comm = dc;
-  } else {
-    delete out.direct_comm;
-  }
+  delete out.direct_comm;
   return out;
 }
 
-/** 저장 봉투용 포트 — 개체 포트 참조는 참조 · 접점 · 방향 · 위치만 남긴다. */
+/**
+ * 저장 봉투용 포트 — 개체 포트 참조는 참조 · 접점 · 방향 · 위치 · 「사용」 오버라이드만
+ * 남긴다. 규약은 어느 포트에서든 벗긴다(주인이 개체 포트다).
+ */
 function serializePort(port: OverlayPort): Record<string, unknown> {
   const out: Record<string, unknown> = { ...port };
-  if (isUnitPort(port)) for (const key of DERIVED_PORT_KEYS) delete out[key];
+  if (isUnitPort(port)) {
+    for (const key of DERIVED_PORT_KEYS) delete out[key];
+  } else {
+    delete out.direct_comm;
+    delete out.equipment_enabled;
+  }
   return out;
 }
 

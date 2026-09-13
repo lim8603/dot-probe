@@ -63,7 +63,6 @@ import {
 import { isUnitPort } from './overlayTypes';
 import { useEditorHistory } from './useEditorHistory';
 import { useEquipmentTypeNames } from './useEquipmentTypes';
-import EquipmentProtocolSection from './EquipmentProtocolSection';
 import { useProtocolCatalog } from '../master/useProtocols';
 import { useOverlayDocument } from './useOverlayDocument';
 import { useSolutionPin } from './useSolutionPin';
@@ -209,9 +208,12 @@ export default function LayoutEditorView() {
   const selectedNode = selection?.kind === 'node' ? (selected as OverlayNode | null) : null;
   const selectedLink = selection?.kind === 'link' ? (selected as OverlayLink | null) : null;
   const selectedPort = selection?.kind === 'port' ? (selected as OverlayPort | null) : null;
-  /** 포트 소유 설비(편집 중 문서)가 참조하는 규약의 매체 — 카탈로그 우선, 없으면 GET 파생값. RF 만 통신 ID 를 쓴다. */
+  /**
+   * 이 포트가 든 규약의 매체 — 카탈로그 우선, 없으면 GET 파생값. RF 만 통신 ID 를
+   * 쓴다. 규약은 개체 포트가 들고 배치는 읽는다(ADR-063 Amendment 1 결정 8·10).
+   */
   const portOwnerMedium = (port: OverlayPort): string | undefined => {
-    const dc = doc.equipments.find((e) => e.id === port.equip_id)?.direct_comm;
+    const dc = port.direct_comm;
     if (!dc) return undefined;
     return protocolCatalog.protocols.find((p) => p.id === dc.protocol_id)?.medium ?? dc.protocol_medium;
   };
@@ -309,7 +311,9 @@ export default function LayoutEditorView() {
         type_is_system: unit.type_is_system,
       };
       // 놓으면 그 개체의 포트가 그대로 따라온다(ADR-066 Amendment 2) — 접점 없이. 개체의
-      // 값(별칭 · 단 · 통신 ID · 사용)은 화면용 스냅샷이고 저장 봉투에서 벗겨진다.
+      // 값(별칭 · 단 · 통신 ID · 규약 · 사용)은 화면용 스냅샷이고 저장 봉투에서 벗겨진다.
+      // 「사용」은 `equipment_enabled` 로 싣는다 — `enabled` 로 실으면 그것이 이 배치의
+      // 오버라이드가 되어 개체 값을 굳힌다(ADR-066 Amendment 3 결정 18).
       const ports: OverlayPort[] = (unit.ports ?? []).map((port) => ({
         id: `${item.id}-${port.id}`,
         equip_id: item.id,
@@ -317,7 +321,8 @@ export default function LayoutEditorView() {
         ...(port.label ? { label: port.label } : {}),
         ...(typeof port.level === 'number' ? { level: port.level } : {}),
         ...(port.comm_id ? { comm_id: port.comm_id } : {}),
-        ...(port.enabled === false ? { enabled: false } : {}),
+        ...(port.direct_comm ? { direct_comm: port.direct_comm } : {}),
+        ...(port.enabled === false ? { equipment_enabled: false } : {}),
       }));
       history.run(
         ports.length === 0
@@ -1404,23 +1409,9 @@ export default function LayoutEditorView() {
             </>
           )}
 
-          {/* 「규약」 절 (ADR-063 결정 5) — 배치는 규약을 참조만 하고, 본문은 기준정보에서 고친다. */}
-          {selectedEquipment && (
-            <EquipmentProtocolSection
-              equipment={selectedEquipment}
-              protocols={protocolCatalog.protocols}
-              readOnly={readOnly}
-              onChange={(next) =>
-                history.run({
-                  kind: 'edit',
-                  collection: 'equipments',
-                  id: selectedEquipment.id,
-                  before: { direct_comm: selectedEquipment.direct_comm },
-                  after: { direct_comm: next },
-                })
-              }
-            />
-          )}
+          {/* 설비 카드의 「규약」 절은 은퇴했다 (ADR-063 Amendment 1) — 규약의 주인은
+              설비 개체의 포트이고, 고치는 곳은 설비 기준정보다. 포트 카드의 읽기
+              표시는 시안 회신 뒤(TASK-182 S5). */}
 
           {selectedEquipment && !selectedEquipment.equipment_id && (
             <>

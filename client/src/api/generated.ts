@@ -442,6 +442,7 @@ export interface components {
              *     port, so it lives here and follows the unit into every layout.
              */
             comm_id?: string | null;
+            direct_comm?: null | components["schemas"]["PortProtocol"];
             /**
              * @description `false` = broken or blocked. The port stays on the list (disabling is
              *     never a deletion — Amendment 1) and every placement reads it as off.
@@ -829,18 +830,23 @@ export interface components {
              *        "nodes": [ { id, label?, position: { x, y, theta }, constraints? } ],
              *        "links": [ { id, from, to, direction, speed_limit?, cost? } ],
              *        "ports": [ { id, equip_id?, equipment_port_id?, node_id?, direction?, pose?, workspace?,
-             *                     label?, level?, comm_id?, enabled? } ],
+             *                     label?, level?, comm_id?, direct_comm?, enabled?, equipment_enabled? } ],
              *        "equipments": [ { id, equipment_id?, label?, equipment_type?, pose, properties?,
-             *                           direct_comm?: { protocol_id, timeout_overrides? }, enabled? } ] }`
+             *                           enabled? } ] }`
              *     — 노드·링크·포트·설비 형태는 `probe_world::entity` 캐노니컬을 따른다. 포트가
-             *     `equipment_port_id` 로 개체 포트를 가리키면 `label`·`level`·`comm_id`·`enabled` 는
-             *     **읽을 때 개체에서 채우고** 저장할 때 벗긴다(ADR-066 Amendment 2); 없으면 물리만
-             *     있는 포트로 제 값을 든다. 다섯 컬렉션의 `enabled` 는 설계값(없으면 true). 설비는
-             *     `equipment_id`(기준정보 개체 참조, ADR-062)가 있으면 `label`·`equipment_type`·
-             *     `properties`·`type_name`·`manufacturer_id`·`type_is_system` 을 **읽을 때 채워 주고**
-             *     저장할 때 벗긴다; 없으면 옛 오버레이(종류 문자열)다. `direct_comm` 은 규약
-             *     **참조**(ADR-063 결정 5)로, 읽을 때 `protocol_name`·`protocol_medium`·
-             *     `protocol_version`·`protocol_stage_count`·`protocol_is_system` 을 채워 주고 저장할 때 벗긴다.
+             *     `equipment_port_id` 로 개체 포트를 가리키면 `label`·`level`·`comm_id`·`direct_comm`
+             *     은 **읽을 때 개체에서 채우고** 저장할 때 벗긴다(ADR-066 Amendment 2 ·
+             *     ADR-063 Amendment 1); 없으면 물리만 있는 포트로 제 값을 든다. 포트의 「사용」만
+             *     두 층이다(ADR-066 Amendment 3): `enabled` = **이 배치의 오버라이드**(있을 때만
+             *     덮는다 · 저장된다) · `equipment_enabled` = 개체 설계값의 **읽기 전용 파생**.
+             *     실효값은 `port_enabled` 가 정한다. 나머지 네 컬렉션의 `enabled` 는 설계값
+             *     (없으면 true). 설비는 `equipment_id`(기준정보 개체 참조,
+             *     ADR-062)가 있으면 `label`·`equipment_type`·`properties`·`type_name`·
+             *     `manufacturer_id`·`type_is_system` 을 **읽을 때 채워 주고** 저장할 때 벗긴다;
+             *     없으면 옛 오버레이(종류 문자열)다. `direct_comm` 은 그 **포트**가 든 규약
+             *     참조(ADR-063 Amendment 1 결정 8 — 배치는 읽기 전용)로, 읽을 때
+             *     `protocol_name`·`protocol_medium`·`protocol_version`·`protocol_stage_count`·
+             *     `protocol_is_system` 을 채워 주고 저장할 때 벗긴다.
              */
             data: unknown;
             /** Format: uuid */
@@ -928,6 +934,26 @@ export interface components {
             usage_count: number;
         };
         /**
+         * @description A port's protocol reference — the same shape the World IR carries
+         *     (`probe_world::DirectComm`), so a placement can pass it through untouched.
+         */
+        PortProtocol: {
+            /**
+             * Format: uuid
+             * @description `protocols.id` of the master data. The body is never copied here; a
+             *     promotion pins it by version (ADR-063 결정 6).
+             */
+            protocol_id: string;
+            /**
+             * @description Stage index → seconds, replacing that stage's timeout. The escape hatch
+             *     for the equipment-response stage PLC latency makes the most frequent
+             *     failure point; empty = the protocol's own timeouts.
+             */
+            timeout_overrides?: {
+                [key: string]: number;
+            };
+        };
+        /**
          * @description `POST /solutions/{id}/promote` outcome. `promoted: false` means the gate
          *     did not pass — the persisted `gate` carries the per-check results so the
          *     client can render the failure and offer the force-approval path.
@@ -994,8 +1020,8 @@ export interface components {
             referenced_by: components["schemas"]["ReferencedBy"];
             /**
              * Format: int64
-             * @description Solutions that reference this protocol — a manifest pin (any version)
-             *     or an overlay placement's `direct_comm` (migration 0043).
+             * @description Solutions that reference this protocol — a manifest pin (any version) or
+             *     a placed unit whose port runs it (0043 · 0062).
              */
             referenced_by_count: number;
             /** @description One of [`TEMPLATES`]. */

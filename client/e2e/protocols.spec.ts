@@ -1,5 +1,5 @@
 import { expect, test } from './fixtures';
-import { apiToken, rowByName, selectTool, waitForNodeHitTestable } from './helpers';
+import { apiToken, rowByName } from './helpers';
 
 /**
  * 규약 기준정보 실서버 E2E (ADR-063, TASK-174 ⑤).
@@ -132,12 +132,18 @@ test('규약 마스터-디테일 — 표준 템플릿 읽기 전용 · 템플릿
 });
 
 /**
- * 편집기 설비 카드 「규약」 절 + 솔루션 상세 「규약 핀」 행 (ADR-063 결정 5·6).
- * 배치는 규약을 **참조**만 한다 — 고른 규약과 타임아웃 오버라이드가 오버레이에
- * 저장되고, GET 이 규약의 사실(이름·매체)을 채워 준다. 초안의 매니페스트는
- * "승격 시 핀할 규약"으로 그 참조를 보여 준다.
+ * 개체 포트의 규약 → 배치가 읽는다 → 솔루션 상세 「규약 핀」 행
+ * (ADR-063 Amendment 1 결정 8·9 · 결정 6).
+ *
+ * 규약의 주인은 **설비 개체의 포트**다. 배치는 참조를 읽기만 하고 저장하지 않으며,
+ * GET 이 규약의 사실(이름 · 매체)을 채워 준다. 편집기에서는 그 매체가 RF 일 때
+ * 통신 ID 칸이 서고, 비어 있으면 경고가 뜬다 — 값은 개체가 든다. 초안의 매니페스트는
+ * 그 참조를 "승격 시 핀할 규약"으로 보여 준다.
+ *
+ * 설비 기준정보 화면의 규약 칸과 편집기 포트 카드의 읽기 표시는 시안 회신 뒤
+ * (TASK-182 S5) — 여기서는 개체를 API 로 세우고 화면이 읽는 쪽만 본다.
  */
-test('편집기 설비 카드 규약 참조 → 저장 → 서버 반영 → 솔루션 상세 규약 핀 행', async ({ page, request, cleanup }) => {
+test('개체 포트의 규약 → 편집기가 읽는다 → 저장 → 솔루션 상세 규약 핀 행', async ({ page, request, cleanup }) => {
   const mapName = 'e2e-protocol-bg';
   const solutionName = 'e2e-protocol-sol';
   const unitName = 'e2e-protocol-unit';
@@ -160,10 +166,29 @@ test('편집기 설비 카드 규약 참조 → 저장 → 서버 반영 → 솔
   const solutionId = ((await solRes.json()) as { id: string }).id;
   const typeRes = await request.get('/api/v1/equipment-types?filter[kind]=Conveyor&filter[is_system]=true', auth);
   const typeId = ((await typeRes.json()) as { items: { id: string }[] }).items[0].id;
-  const unitRes = await request.post('/api/v1/equipments', { ...auth, data: { name: unitName, type_id: typeId } });
-  expect(unitRes.ok(), `unit seed (${unitRes.status()})`).toBeTruthy();
+  const protoRes = await request.get(
+    '/api/v1/protocols?filter[is_system]=true&filter[template]=transfer&filter[medium]=RF',
+    auth,
+  );
+  const protocolId = ((await protoRes.json()) as { items: { id: string }[] }).items[0].id;
 
-  // 편집기: 설비를 놓고(기준정보 개체를 고른다) 카드에서 규약을 참조한다.
+  // 개체의 포트 A1 이 규약을 든다 — 통신 ID 는 아직 없다(현장 결선 전).
+  const unitPort = (commId?: string) => ({
+    name: unitName,
+    type_id: typeId,
+    ports: [
+      {
+        id: 'A1',
+        ...(commId ? { comm_id: commId } : {}),
+        direct_comm: { protocol_id: protocolId, timeout_overrides: { '2': 240 } },
+      },
+    ],
+  });
+  const unitRes = await request.post('/api/v1/equipments', { ...auth, data: unitPort() });
+  expect(unitRes.ok(), `unit seed (${unitRes.status()})`).toBeTruthy();
+  const unitId = ((await unitRes.json()) as { id: string }).id;
+
+  // 편집기: 개체를 놓으면 그 개체의 포트가 따라오고, 규약도 함께 읽힌다.
   await page.goto(`/solutions/${solutionId}/layout`);
   const canvas = page.getByTestId('layout-canvas');
   await expect(canvas.locator('.ol-viewport canvas').first()).toBeVisible();
@@ -174,44 +199,9 @@ test('편집기 설비 카드 규약 참조 → 저장 → 서버 반영 → 솔
   await expect(unitRow).toBeEnabled();
   await unitRow.click();
   await expect(page.getByTestId('equipments-layer-count')).toHaveText('1');
-
-  const section = page.locator('[data-equipment-protocol]');
-  await expect(section).toBeVisible();
-  await section.getByRole('combobox').click();
-  await page.getByRole('option', { name: /프로브 표준 이재 RF/ }).click();
-  // 읽기 표(#195 C ⑨): 단계 11행 · 「편집」 → 전 단계 편집창. 최빈 실패 단계(2 · 설비 준비)만
-  // 현장값으로 — 나머지는 규약 기본. 닫으면 읽기 표가 그 행만 강조하고 「오버라이드 1」을 센다.
-  await expect(section.getByTestId('protocol-override-row')).toHaveCount(11);
-  await section.getByRole('button', { name: '편집' }).click();
-  const overrideDialog = page.getByRole('dialog');
-  await overrideDialog.getByLabel('타임아웃(초) 2').fill('240');
-  await expect(overrideDialog.getByRole('button', { name: '기본값' })).toHaveCount(1);
-  await overrideDialog.getByRole('button', { name: '닫기' }).click();
-  await expect(section.getByText('오버라이드 1')).toBeVisible();
-  await expect(section.getByTestId('protocol-override-row').nth(2)).toContainText('240s');
-
-  // 포트 통신 ID(RF) — 통신 ID 는 포트에 산다(ADR-061). 노드에 포트를 만들고 소유를
-  // 이 설비로 정하면, 규약 매체가 RF 라 「통신 ID」 칸이 선다(정하기 전엔 칸 없음).
-  await page.waitForTimeout(300);
-  const nodeAt: [number, number] = [box.x + box.width * 0.25, box.y + box.height * 0.3];
-  await selectTool(page, '노드', '클릭으로 노드 배치, Esc 취소');
-  await page.mouse.click(...nodeAt);
-  await expect(page.getByTestId('nodes-layer-count')).toHaveText('1');
-  await page.waitForTimeout(300);
-  await selectTool(page, '포트', '노드를 클릭해 포트 추가, Esc 취소');
-  await waitForNodeHitTestable(page, nodeAt);
-  await page.mouse.click(...nodeAt);
-  // 개체가 데려온 A1(접점 없음) + 방금 노드에 만든 물리 포트 = 2.
-  await expect(page.getByTestId('ports-layer-count')).toHaveText('2');
-  const commId = page.getByTestId('port-comm-id');
-  await expect(commId).toHaveCount(0);
-  await page.getByLabel('소유 설비').click();
-  // 개체를 놓으면 그 개체의 포트(범용 컨베이어 = A1 하나)가 따라온다(ADR-066 Amendment 2) — 후보 행이 그 수를 든다.
-  await page.getByRole('option', { name: `${unitName} · 포트 1개` }).click();
-  await expect(commId).toBeVisible();
-  await expect(page.getByText('RF 설비의 포트는 통신 ID 가 있어야 합니다')).toBeVisible();
-  await commId.fill('STK02-A');
-  await expect(page.getByText('RF 설비의 포트는 통신 ID 가 있어야 합니다')).toHaveCount(0);
+  await expect(page.getByTestId('ports-layer-count')).toHaveText('1');
+  // 설비 카드의 「규약」 절은 은퇴했다 — 고치는 곳은 설비 기준정보다.
+  await expect(page.locator('[data-equipment-protocol]')).toHaveCount(0);
 
   await page.getByRole('button', { name: '저장', exact: true }).click();
   await expect(page.getByText('저장됨', { exact: true })).toBeVisible();
@@ -219,22 +209,46 @@ test('편집기 설비 카드 규약 참조 → 저장 → 서버 반영 → 솔
   const saved = await request.get(`/api/v1/solutions/${solutionId}/overlay`, auth);
   const doc = (await saved.json()) as {
     data: {
-      equipments: { id: string; direct_comm?: { protocol_id: string; timeout_overrides?: Record<string, number>; protocol_name?: string; protocol_medium?: string } }[];
-      ports: { equip_id?: string; comm_id?: string }[];
+      equipments: { id: string }[];
+      ports: {
+        id: string;
+        equip_id?: string;
+        equipment_port_id?: string;
+        comm_id?: string;
+        direct_comm?: { protocol_id: string; timeout_overrides?: Record<string, number>; protocol_name?: string; protocol_medium?: string };
+      }[];
     };
   };
   expect(doc.data.equipments).toHaveLength(1);
-  const dc = doc.data.equipments[0].direct_comm;
-  expect(dc?.timeout_overrides).toEqual({ '2': 240 });
-  expect(dc?.protocol_name).toBe('프로브 표준 이재 RF');
-  expect(dc?.protocol_medium).toBe('RF');
-  // 개체 포트 참조(A1 · 접점 없음 · 통신 ID 는 개체 몫) + 물리 포트(RF 주소를 든다).
-  expect(doc.data.ports).toHaveLength(2);
-  expect(doc.data.ports.every((p) => p.equip_id === doc.data.equipments[0].id)).toBeTruthy();
-  expect(doc.data.ports.find((p) => p.comm_id === 'STK02-A')).toBeTruthy();
+  expect(doc.data.ports).toHaveLength(1);
+  const placedPort = doc.data.ports[0];
+  expect(placedPort.equipment_port_id).toBe('A1');
+  expect(placedPort.direct_comm?.protocol_id).toBe(protocolId);
+  expect(placedPort.direct_comm?.timeout_overrides).toEqual({ '2': 240 });
+  expect(placedPort.direct_comm?.protocol_name).toBe('프로브 표준 이재 RF');
+  expect(placedPort.direct_comm?.protocol_medium).toBe('RF');
+
+  // 설비 카드의 포트 행에서 그 포트를 고르면 개체 포트 카드가 선다 — 개체의 값은
+  // 읽기 행이고, 통신 ID 는 아직 비어 있다(현장 결선 전).
+  await page.getByTestId('equipment-unit-ports').getByRole('button').first().click();
+  await expect(page.getByTestId('port-unit-card')).toContainText('A1');
+  // 규약 매체(RF)에 맞춘 읽기 표시와 경고는 시안 회신 뒤(TASK-182 S5) — 지금 확인하는
+  // 것은 값이 개체에서 온다는 계약이다. 승격이 통신 ID 없는 RF 포트를 막는 것은
+  // 서버 통합 테스트가 덮는다(결정 10).
+  const commIdRow = page.getByTestId('port-unit-card').locator('..');
+  await expect(commIdRow).toContainText('통신 ID');
+
+  // 통신 ID 는 개체가 든다 — 기준정보에서 채우면 배치가 그것을 읽는다(화면은 S5).
+  const filled = await request.put(`/api/v1/equipments/${unitId}`, { ...auth, data: unitPort('STK02-A') });
+  expect(filled.ok(), `unit comm id (${filled.status()})`).toBeTruthy();
+  const reread = await request.get(`/api/v1/solutions/${solutionId}/overlay`, auth);
+  const after = (await reread.json()) as { data: { ports: { comm_id?: string }[] } };
+  expect(after.data.ports[0].comm_id).toBe('STK02-A');
+  await page.reload();
+  await expect(canvas.locator('.ol-viewport canvas').first()).toBeVisible();
 
   // 규약 쪽 참조: `GET /protocols/{id}/pins` 가 이 초안을 든다 — 핀은 아직 없다.
-  const refsRes = await request.get(`/api/v1/protocols/${dc!.protocol_id}/pins`, auth);
+  const refsRes = await request.get(`/api/v1/protocols/${protocolId}/pins`, auth);
   expect(refsRes.ok()).toBeTruthy();
   const refs = (await refsRes.json()) as { solution_id: string; lifecycle: string; version: number | null; placements: number }[];
   const mine = refs.find((r) => r.solution_id === solutionId);

@@ -661,7 +661,7 @@ function CompositionTab({
   // 라이브·은퇴는 `{protocol_id, version}` 그대로 — 핀이 곧 스냅샷이다.
   const protocolPins = parseProtocolPins(solution.protocol_pins);
   const overlayProtocolRefs = [
-    ...new Set(overlay.doc.equipments.flatMap((e) => (e.direct_comm ? [e.direct_comm.protocol_id] : []))),
+    ...new Set(overlay.doc.ports.flatMap((p) => (p.direct_comm ? [p.direct_comm.protocol_id] : []))),
   ];
   const protocolName = (id: string) => protocols.find((p) => p.id === id)?.name ?? shortHash(id);
   const pinned = pinnedIds.map(
