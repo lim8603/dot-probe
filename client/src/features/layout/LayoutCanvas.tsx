@@ -186,6 +186,11 @@ export interface LayoutCanvasProps {
   renderKey: number;
   tool: CanvasTool;
   readOnly: boolean;
+  /**
+   * 놓인 노드 · 설비를 드래그로 옮기지 못하게 한다(편집기 툴바 「이동 잠금」 · TASK-178 S2).
+   * 새로 놓기와 영역 꼭짓점 편집은 막지 않는다 — 잠그는 것은 이동뿐이다(C 판단 D).
+   */
+  moveLocked?: boolean;
   visibility: Record<OverlayLayerKey, boolean>;
   extent?: Extent;
   /**
@@ -435,6 +440,7 @@ export default function LayoutCanvas({
   renderKey,
   tool,
   readOnly,
+  moveLocked = false,
   visibility,
   extent = DEFAULT_SITE_EXTENT,
   backgroundTiles,
@@ -1763,8 +1769,8 @@ export default function LayoutCanvas({
         interactions.push(modifyZones);
 
         // 점 이동 — 노드·설비. theta 는 유지한 채 위치만 바꾼다. (포트는 접점
-        // 노드가 자리를 정하므로 여기 없다.)
-        for (const kind of ['node', 'equipment'] as const) {
+        // 노드가 자리를 정하므로 여기 없다.) 이동 잠금이면 아예 붙이지 않는다.
+        for (const kind of moveLocked ? [] : (['node', 'equipment'] as const)) {
           const source = sources[`${kind}s`];
           const modify = new Modify({ source });
           modify.on('modifyend', (event) => {
@@ -1812,7 +1818,7 @@ export default function LayoutCanvas({
       window.removeEventListener('keydown', onKeyDown);
       interactions.forEach((interaction) => map.removeInteraction(interaction));
     };
-  }, [tool, readOnly, theme, setPendingLink]);
+  }, [tool, readOnly, moveLocked, theme, setPendingLink]);
 
   const crosshair =
     tool === 'measure' || (!readOnly && tool !== 'select');

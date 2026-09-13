@@ -1420,13 +1420,24 @@
     "lockedByPermission": "没有编辑权限（需要 solution:write）",
     "conflictTitle": "其他用户已先保存此布局",
     "conflictReload": "重新加载",
+    "panel": {
+      "place": "布置",
+      "overlay": "叠加层"
+    },
+    "moveLock": {
+      "locked": "移动已锁定",
+      "unlocked": "可移动",
+      "lockedTip": "解锁后可拖动已放置的节点 · 设备",
+      "unlockedTip": "锁定后禁止拖动 — 新放置与区域顶点编辑不受影响",
+      "placeHint": "移动锁已开启 — 仍可放置；要移动已放置的对象，请在工具栏解锁"
+    },
     "hint": {
       "drawing": "点击添加顶点，双击完成，Esc 取消",
       "idle": "在背景 {{name}} 上编辑叠加层",
       "node": "点击放置节点，Esc 取消",
       "link": "按 节点 → 节点 顺序点击以连接，Esc 取消",
       "port": "点击节点添加货口，Esc 取消",
-      "equipment": "点击地图确定位置，然后在右侧选择个体；Esc 取消",
+      "equipment": "点击图面放置所选个体；Esc 取消",
       "measure": "点击两个点测量距离"
     },
     "status": {
@@ -1499,6 +1510,10 @@
       "speedLimit": "限速 (m/s)",
       "cost": "成本",
       "theta": "朝向角 (°)",
+      "posX": "位置 X (m)",
+      "posY": "位置 Y (m)",
+      "portFilterAll": "全部 {{count}}",
+      "unitPortFootnote": "名称 · 方向 · 偏移 · 规约 · 通信 ID 由个体持有",
       "equipmentType": "设备类型",
       "delete": "删除所选",
       "empty": "请选择对象，或选择工具开始绘制",
@@ -1537,8 +1552,8 @@
     "picker": {
       "title": "选择个体",
       "hint": "选择基础数据中已登记的个体放到图纸上 — 编辑器不创建个体",
-      "needPose": "请先点击地图确定放置位置",
-      "poseSet": "放置位置：{{x}}, {{y}} m",
+      "pickFirst": "选择个体后点击图面，即放置于该处",
+      "placing": "{{name}} — 请在图面上点击放置位置",
       "loading": "正在加载个体列表…",
       "empty": "没有已登记的个体 — 请先在基础数据中登记",
       "unplaced": "未布置",

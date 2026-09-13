@@ -1420,13 +1420,24 @@
     "lockedByPermission": "You do not have edit permission (solution:write required)",
     "conflictTitle": "Someone else saved this layout first",
     "conflictReload": "Reload latest",
+    "panel": {
+      "place": "Place",
+      "overlay": "Overlay"
+    },
+    "moveLock": {
+      "locked": "Move locked",
+      "unlocked": "Move unlocked",
+      "lockedTip": "Unlock to drag placed nodes and equipment",
+      "unlockedTip": "Lock to stop dragging — placing and editing zone vertices still work",
+      "placeHint": "Move lock is on — you can still place; unlock in the toolbar to move what is placed"
+    },
     "hint": {
       "drawing": "Click to add points, double-click to finish, Esc to cancel",
       "idle": "Editing the overlay on background {{name}}",
       "node": "Click to place a node, Esc to cancel",
       "link": "Click node → node to connect, Esc to cancel",
       "port": "Click a node to add a port, Esc to cancel",
-      "equipment": "Click the map to set a position, then pick a unit on the right; Esc cancels",
+      "equipment": "Click the drawing to place the picked unit; Esc cancels",
       "measure": "Click two points to measure distance"
     },
     "status": {
@@ -1499,6 +1510,10 @@
       "speedLimit": "Speed limit (m/s)",
       "cost": "Cost",
       "theta": "Heading (°)",
+      "posX": "Position X (m)",
+      "posY": "Position Y (m)",
+      "portFilterAll": "All {{count}}",
+      "unitPortFootnote": "Name · direction · offset · protocol · comm ID belong to the unit",
       "equipmentType": "Equipment type",
       "delete": "Delete selection",
       "empty": "Select an object, or pick a tool to start drawing",
@@ -1537,8 +1552,8 @@
     "picker": {
       "title": "Pick a unit",
       "hint": "Place a unit registered in master data — the editor does not create units",
-      "needPose": "Click the map to set where it goes first",
-      "poseSet": "Position: {{x}}, {{y}} m",
+      "pickFirst": "Pick a unit, then click the drawing to place it there",
+      "placing": "{{name}} — click where it goes",
       "loading": "Loading units…",
       "empty": "No units registered — register one in master data first",
       "unplaced": "Unplaced",

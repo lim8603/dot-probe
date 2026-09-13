@@ -253,11 +253,16 @@ test('개체 포트의 규약 → 편집기가 읽는다 → 저장 → 솔루�
   const canvas = page.getByTestId('layout-canvas');
   await expect(canvas.locator('.ol-viewport canvas').first()).toBeVisible();
   const box = (await canvas.boundingBox())!;
-  await page.getByRole('button', { name: '설비', exact: true }).click();
-  await page.mouse.click(box.x + box.width * 0.5, box.y + box.height * 0.6);
+  // 배치 탭(열 때 첫 탭)에서 개체를 고른 뒤 도면을 누르면 그 자리에 놓인다(TASK-178 S2).
   const unitRow = page.getByTestId('equipment-picker-row').filter({ hasText: unitName });
   await expect(unitRow).toBeEnabled();
   await unitRow.click();
+  await expect(page.getByText('도면을 눌러 고른 개체를 놓습니다, Esc 취소')).toBeVisible();
+  await page.mouse.click(box.x + box.width * 0.5, box.y + box.height * 0.6);
+  // 놓은 클릭의 OL `singleclick` 은 250ms 뒤에 떨어진다 — 놓는 순간 도구가 「선택」으로 돌아와
+  // 있으므로, 그 사이 다른 것을 고르면 늦은 클릭이 선택을 방금 놓은 설비로 되돌린다(#199 실측 ·
+  // 사람은 못 내는 속도 · layout-editor 설비 테스트와 같은 대기).
+  await page.waitForTimeout(300);
   await expect(page.getByTestId('equipments-layer-count')).toHaveText('1');
   await expect(page.getByTestId('ports-layer-count')).toHaveText('1');
   // 설비 카드의 「규약」 절은 은퇴했다 — 고치는 곳은 설비 기준정보다.

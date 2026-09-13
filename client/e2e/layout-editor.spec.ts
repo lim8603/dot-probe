@@ -476,17 +476,18 @@ test('레이아웃 편집기 — 포트·설비 배치 → 저장 → 서버 반
   expect(unitRes.ok(), `unit seed (${unitRes.status()})`).toBeTruthy();
   const unitId = ((await unitRes.json()) as { id: string }).id;
 
-  await selectTool(page, '설비', '맵을 클릭해 놓을 위치를 정한 뒤 오른쪽에서 개체를 고르세요, Esc 취소');
+  // 배치 칸 = 편집기를 열 때의 첫 칸이다. 노드를 놓으며 오버레이 칸으로 넘어갔으므로
+  // 되돌아간다(TASK-178 S2). 순서는 **고르고 → 도면을 누른다**(C 판단 A).
+  await page.getByTestId('editor-panel-tabs').getByRole('button', { name: '배치' }).click();
   const picker = page.getByTestId('equipment-picker');
   await expect(picker).toBeVisible();
   const unitRow = page.getByTestId('equipment-picker-row').filter({ hasText: unitName });
-  // 위치를 정하기 전에는 고를 수 없다 — 놓을 자리 없는 배치는 없다.
-  await expect(unitRow).toBeDisabled();
   await expect(unitRow.getByText('미배치')).toBeVisible();
-  await page.mouse.click(box.x + box.width * 0.5, box.y + box.height * 0.7);
-  await expect(page.getByTestId('equipment-picker-pose')).toContainText('놓을 위치');
-  await expect(unitRow).toBeEnabled();
+  await expect(page.getByTestId('equipment-picker-status')).toContainText('개체를 고른 뒤');
   await unitRow.click();
+  await expect(page.getByTestId('equipment-picker-status')).toContainText(unitName);
+  await expect(page.getByText('도면을 눌러 고른 개체를 놓습니다, Esc 취소')).toBeVisible();
+  await page.mouse.click(box.x + box.width * 0.5, box.y + box.height * 0.7);
   await expect(page.getByTestId('equipments-layer-count')).toHaveText('1');
   // 배치가 선택되고 카드는 개체 정보를 읽기 전용으로 든다 — 이름·타입 편집 칸은 없다.
   await expect(page.getByText('이름 · 타입 · 속성은 기준정보에서 고칩니다')).toBeVisible();
@@ -575,6 +576,78 @@ test('레이아웃 편집기 — 포트·설비 배치 → 저장 → 서버 반
   expect(unplaced.ok(), `unplace (${unplaced.status()})`).toBeTruthy();
   const gone = await request.delete(`/api/v1/equipments/${unitId}`, auth);
   expect(gone.status(), `unit delete (${gone.status()})`).toBe(204);
+});
+
+/** 화면 두 점 사이를 끈다 — 점 피처의 Modify 는 누른 자리가 그 점 위여야 잡힌다. */
+async function drag(page: Page, from: [number, number], to: [number, number]): Promise<void> {
+  await page.mouse.move(...from);
+  await page.mouse.down();
+  await page.mouse.move(to[0], to[1], { steps: 10 });
+  await page.mouse.up();
+}
+
+/**
+ * 편집기 오버레이 정리 (TASK-178 S2) — 이동 잠금 · 「사용」 · 위치 입력.
+ *
+ * 드래그는 양성 대조가 먼저다: 잠금을 풀고 옮겨지는 것을 본 뒤 되돌리고, 잠근 채
+ * 같은 드래그가 아무것도 옮기지 않는 것을 본다(#117 — 대조 없는 음성 검증은 공허하다).
+ */
+test('레이아웃 편집기 — 이동 잠금 · 「사용」 · 위치 입력 (TASK-178 S2)', async ({ page, request }) => {
+  const token = await apiToken(request);
+  const auth = { headers: { authorization: `Bearer ${token}` } };
+  const seed = await seedSolution(request, auth, 'overlay-tidy');
+
+  await page.goto(`/solutions/${seed.solutionId}/layout`);
+  const canvas = page.getByTestId('layout-canvas');
+  await expect(canvas.locator('.ol-viewport canvas').first()).toBeVisible();
+  // 열 때 = 배치 칸 · 이동 잠김(기억하지 않는다).
+  await expect(page.getByTestId('equipment-picker')).toBeVisible();
+  const lock = page.getByTestId('move-lock');
+  await expect(lock).toHaveText('이동 잠김');
+
+  const box = (await canvas.boundingBox())!;
+  const at: [number, number] = [box.x + box.width * 0.4, box.y + box.height * 0.5];
+  await selectTool(page, '노드', '클릭으로 노드 배치, Esc 취소');
+  await page.mouse.click(...at);
+  await expect(page.getByTestId('nodes-layer-count')).toHaveText('1');
+  // 놓으면 오버레이 칸으로 넘어가 그 노드의 속성이 선다.
+  const posX = page.getByTestId('node-pos-x');
+  await expect(posX).toBeVisible();
+  const x0 = await posX.inputValue();
+
+  // 양성 대조 — 잠금을 풀면 드래그가 노드를 옮긴다.
+  await selectTool(page, '선택', '위 오버레이 편집');
+  await waitForNodeHitTestable(page, at);
+  await lock.click();
+  await expect(lock).toHaveText('이동 가능');
+  await drag(page, at, [at[0] + 80, at[1]]);
+  await expect(posX).not.toHaveValue(x0);
+  await page.getByRole('button', { name: '되돌리기' }).click();
+  await expect(posX).toHaveValue(x0);
+
+  // 잠그면 같은 드래그가 노드를 옮기지 않는다(맵이 끌릴 뿐이다).
+  await lock.click();
+  await expect(lock).toHaveText('이동 잠김');
+  await drag(page, at, [at[0] + 80, at[1]]);
+  await expect(posX).toHaveValue(x0);
+
+  // 위치는 칸마다 입력하고 Enter 에 한 번 반영된다.
+  await posX.fill('12.5');
+  await posX.press('Enter');
+  // 「사용」 — 켜져 있으면 스위치뿐이고, 끄면 「사용 안 함」 글자가 선다.
+  const useRow = page.getByTestId('use-row');
+  await expect(useRow).not.toContainText('사용 안 함');
+  await useRow.getByRole('switch', { name: '사용' }).click();
+  await expect(useRow).toContainText('사용 안 함');
+
+  await page.getByRole('button', { name: '저장', exact: true }).click();
+  await expect(page.getByText('저장됨', { exact: true })).toBeVisible();
+  const saved = await request.get(`/api/v1/solutions/${seed.solutionId}/overlay`, auth);
+  const doc = (await saved.json()) as {
+    data: { nodes: { position: { x: number }; enabled?: boolean }[] };
+  };
+  expect(doc.data.nodes[0].position.x).toBe(12.5);
+  expect(doc.data.nodes[0].enabled).toBe(false);
 });
 
 /**

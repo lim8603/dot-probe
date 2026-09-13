@@ -8,7 +8,7 @@
  * 059B 스트림 A 에서 오버레이가 5종(존·노드·링크·앵커·설비)으로 늘었다.
  * 좌표계(`C`)만 잠겨 있다 — CRS 는 배경 파이프라인(스트림 B) 소관.
  */
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { type ReactNode, useCallback, useEffect, useMemo, useState } from 'react';
 import { Link as RouterLink, useParams } from 'react-router-dom';
 import {
   Alert,
@@ -18,16 +18,17 @@ import {
   Chip,
   CircularProgress,
   Divider,
-  FormControlLabel,
   IconButton,
   MenuItem,
   Stack,
   Switch,
   TextField,
+  ToggleButton,
+  ToggleButtonGroup,
   Tooltip,
   Typography,
 } from '@mui/material';
-import { DeleteOutline as DeleteOutlineIcon, Info as InfoIcon, Layers as LayersIcon, Lock as LockIcon, PushPin as PushPinIcon, Redo as RedoIcon, Undo as UndoIcon, Visibility as VisibilityIcon, VisibilityOff as VisibilityOffIcon } from '../../components/icons';
+import { DeleteOutline as DeleteOutlineIcon, Info as InfoIcon, Layers as LayersIcon, Lock as LockIcon, LockOpen as LockOpenIcon, PushPin as PushPinIcon, Redo as RedoIcon, Undo as UndoIcon, Visibility as VisibilityIcon, VisibilityOff as VisibilityOffIcon } from '../../components/icons';
 import { useTranslation } from 'react-i18next';
 
 import { usePermission } from '../auth/usePermission';
@@ -153,20 +154,35 @@ export default function LayoutEditorView() {
   const [pointer, setPointer] = useState<number[] | undefined>(undefined);
   const [resolution, setResolution] = useState<number | undefined>(undefined);
 
-  // 설비 도구 = 「개체 고르기」. 맵 클릭이 놓을 위치를 정하고(pendingPose), 우측
-  // 패널에서 기준정보 개체를 고르면 그 자리에 놓인다. 편집기는 개체를 만들지 않는다.
-  const [pendingPose, setPendingPose] = useState<OverlayPose | null>(null);
+  // 오른쪽 패널 두 칸 — 「배치」(열 때 첫 칸 · 개체를 고르고 도면에 놓는다)와 「오버레이」
+  // (고른 요소의 속성). 도면에서 무엇을 고르면 오버레이로 넘어간다(TASK-178 S2 · C 판단 A).
+  const [panelTab, setPanelTab] = useState<'place' | 'overlay'>('place');
+  // 배치 칸에서 고른 개체 — 그 뒤 도면을 누른 자리에 놓인다. 편집기는 개체를 만들지 않는다.
+  const [pickedUnit, setPickedUnit] = useState<EquipmentUnit | null>(null);
+  // 이동 잠금 — 열 때마다 잠긴다(기억하지 않는다 · C 구현 답). 놓기는 막지 않는다.
+  const [moveLocked, setMoveLocked] = useState(true);
+  // 설비 카드의 포트 행 거르기 — 배선에 쓰는 둘(전체 · 접점 없음)만 남았다(7차 지시).
+  const [portFilter, setPortFilter] = useState<'all' | 'noContact'>('all');
   // null = 아직 안 불러옴 · [] = 없음/실패.
   const [units, setUnits] = useState<EquipmentUnit[] | null>(null);
-  // 도구 전환 한 곳 — 고르기 모드에 들어가면 선택 패널 대신 개체 목록이 서고
-  // (시안 §6), 나오면 정해 둔 위치가 사라진다.
+  // 도구 전환 한 곳 — 설비 도구는 배치 칸을 세우고, 다른 도구로 나오면 고른 개체를 내려놓는다.
   const chooseTool = useCallback((next: CanvasTool) => {
     setTool(next);
-    if (next === 'equipment') setSelection(null);
-    else setPendingPose(null);
+    if (next === 'equipment') {
+      setSelection(null);
+      setPanelTab('place');
+    } else {
+      setPickedUnit(null);
+    }
   }, []);
+  // 선택이 서면 그 속성이 보여야 한다 — 오버레이 칸으로 넘어간다.
+  const select = useCallback((next: EditorSelection | null) => {
+    setSelection(next);
+    if (next) setPanelTab('overlay');
+  }, []);
+  // 배치 칸을 열 때마다 새로 읽는다 — 다른 솔루션의 배치가 그사이 바뀌었을 수 있다.
   useEffect(() => {
-    if (tool !== 'equipment') return;
+    if (panelTab !== 'place') return;
     let alive = true;
     void apiClient
       .get<{ items: EquipmentUnit[] }>('/equipments?page=0&page_size=200&sort=name:asc')
@@ -179,7 +195,16 @@ export default function LayoutEditorView() {
     return () => {
       alive = false;
     };
-  }, [tool]);
+  }, [panelTab]);
+  // Esc = 고른 개체를 내려놓는다. 캔버스의 Esc 는 그리던 것만 멈추므로 설비 도구는 여기서 푼다.
+  useEffect(() => {
+    if (tool !== 'equipment') return undefined;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') chooseTool('select');
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [tool, chooseTool]);
 
   // 서버 판이 도착/재도착하면 이력을 비우고 그 위에서 다시 편집한다.
   useEffect(() => {
@@ -236,6 +261,11 @@ export default function LayoutEditorView() {
   };
   const selectedEquipment =
     selection?.kind === 'equipment' ? (selected as OverlayEquipment | null) : null;
+  /** 포트의 소유 설비 이름 — 개체 참조면 개체 이름이 라벨로 실려 온다. */
+  const equipmentName = (equipId: string | undefined): string => {
+    const equipment = doc.equipments.find((e) => e.id === equipId);
+    return equipment ? (equipment.label ?? equipment.type_name ?? equipment.equipment_type) : '—';
+  };
 
   const nodeName = useCallback(
     (nodeId: string) => {
@@ -277,10 +307,10 @@ export default function LayoutEditorView() {
         polygon,
       };
       history.run({ kind: 'add', collection: 'zones', item: zone });
-      setSelection({ kind: 'zone', id: zone.id });
+      select({ kind: 'zone', id: zone.id });
       setTool('select');
     },
-    [history, t],
+    [history, t, select],
   );
 
   const handleReshapeZone = useCallback(
@@ -296,33 +326,16 @@ export default function LayoutEditorView() {
     [history],
   );
 
-  // 점 배치 — 노드는 도구를 유지한다(연속 배치가 기본 UX). 설비는 클릭이 **위치만**
-  // 정하고, 놓이는 것은 우측 패널에서 개체를 고를 때다(ADR-062: 편집기는 배치만).
-  const handlePlace = useCallback(
-    (kind: PlaceKind, pose: OverlayPose) => {
-      if (kind === 'equipment') {
-        setPendingPose(pose);
-        return;
-      }
-      const itemId = crypto.randomUUID();
-      const item: OverlayNode = { id: itemId, position: pose, constraints: [] };
-      history.run({ kind: 'add', collection: 'nodes', item });
-      setSelection({ kind, id: itemId });
-    },
-    [history],
-  );
-
-  /** 개체를 고른다 → pendingPose 에 배치 하나가 생기고 선택 도구로 돌아간다. */
-  const handlePickUnit = useCallback(
-    (unit: EquipmentUnit) => {
-      if (!pendingPose) return;
+  /** 고른 개체를 도면을 누른 자리에 놓는다 — 배치 하나와 그 개체의 포트가 한 번에 선다. */
+  const placeUnit = useCallback(
+    (unit: EquipmentUnit, pose: OverlayPose) => {
       const item: OverlayEquipment = {
         id: crypto.randomUUID(),
         equipment_id: unit.id,
         // 파생값은 화면용 스냅샷 — 저장 봉투에서 벗겨지고 GET 이 다시 채운다.
         label: unit.name,
         equipment_type: unit.equipment_type,
-        pose: pendingPose,
+        pose,
         type_name: unit.type_name,
         manufacturer_id: unit.manufacturer_id ?? null,
         type_is_system: unit.type_is_system,
@@ -355,9 +368,38 @@ export default function LayoutEditorView() {
             },
       );
       chooseTool('select');
-      setSelection({ kind: 'equipment', id: item.id });
+      select({ kind: 'equipment', id: item.id });
     },
-    [history, pendingPose, chooseTool],
+    [history, chooseTool, select],
+  );
+
+  // 점 배치 — 노드는 도구를 유지한다(연속 배치가 기본 UX). 설비는 배치 칸에서 고른 개체가
+  // 있을 때만 놓인다(순서 = 고르고 → 도면 · C 판단 A). 고르기 전의 클릭은 아무것도 만들지 않는다.
+  const handlePlace = useCallback(
+    (kind: PlaceKind, pose: OverlayPose) => {
+      if (kind === 'equipment') {
+        if (pickedUnit) placeUnit(pickedUnit, pose);
+        return;
+      }
+      const itemId = crypto.randomUUID();
+      const item: OverlayNode = { id: itemId, position: pose, constraints: [] };
+      history.run({ kind: 'add', collection: 'nodes', item });
+      select({ kind, id: itemId });
+    },
+    [history, pickedUnit, placeUnit, select],
+  );
+
+  /** 배치 칸의 행 — 고르면 설비 도구가 서고 도면을 누를 차례가 된다. 같은 행을 다시 누르면 내려놓는다. */
+  const pickUnit = useCallback(
+    (unit: EquipmentUnit) => {
+      if (pickedUnit?.id === unit.id) {
+        chooseTool('select');
+        return;
+      }
+      chooseTool('equipment');
+      setPickedUnit(unit);
+    },
+    [chooseTool, pickedUnit],
   );
 
   /**
@@ -374,18 +416,18 @@ export default function LayoutEditorView() {
         level: nextPortLevel(history.doc, nodeId),
       };
       history.run({ kind: 'add', collection: 'ports', item });
-      setSelection({ kind: 'port', id: item.id });
+      select({ kind: 'port', id: item.id });
     },
-    [history],
+    [history, select],
   );
 
   const handleLink = useCallback(
     (from: string, to: string) => {
       const item: OverlayLink = { id: crypto.randomUUID(), from, to, direction: 'Bidirectional' };
       history.run({ kind: 'add', collection: 'links', item });
-      setSelection({ kind: 'link', id: item.id });
+      select({ kind: 'link', id: item.id });
     },
-    [history],
+    [history, select],
   );
 
   const handleMove = useCallback(
@@ -426,6 +468,31 @@ export default function LayoutEditorView() {
     }
     setSelection(null);
   }, [history, selection, selected]);
+
+  /** 「사용」 설계값(영역 · 노드 · 링크 · 설비) — 켜짐은 값을 두지 않는다(없음 = 켜짐 · `Switchable`). */
+  const setEnabled = useCallback(
+    (
+      collection: 'zones' | 'nodes' | 'links' | 'equipments',
+      item: { id: string; enabled?: boolean },
+      next: boolean,
+    ) =>
+      // 컬렉션과 항목 타입은 호출부에서 맞다 — 유니언 좁히기용 캐스트(삭제와 같은 관용구).
+      history.run({
+        kind: 'edit',
+        collection,
+        id: item.id,
+        before: { enabled: item.enabled },
+        after: { enabled: next ? undefined : false },
+      } as Parameters<typeof history.run>[0]),
+    [history],
+  );
+
+  /** 위치 칸의 반영 — 드래그와 달리 캔버스가 아직 옛 자리에 있으므로 다시 그리게 둔다. */
+  const movePose = useCallback(
+    (collection: 'nodes' | 'equipments', itemId: string, before: OverlayPose, after: OverlayPose) =>
+      history.run({ kind: 'move', collection, id: itemId, before, after }),
+    [history],
+  );
 
   const handleSave = useCallback(async () => {
     const outcome = await overlay.save(history.doc);
@@ -533,6 +600,27 @@ export default function LayoutEditorView() {
           </Stack>
         ) : (
           <>
+            {/* 이동 잠금 — 열 때마다 잠긴다. 새로 놓기와 영역 꼭짓점 편집은 막지 않는다(C 판단 D). */}
+            <Tooltip
+              title={
+                moveLocked
+                  ? t('layoutEditor.moveLock.lockedTip')
+                  : t('layoutEditor.moveLock.unlockedTip')
+              }
+            >
+              <Button
+                size="small"
+                variant="outlined"
+                color={moveLocked ? 'warning' : 'inherit'}
+                startIcon={moveLocked ? <LockIcon fontSize="small" /> : <LockOpenIcon fontSize="small" />}
+                aria-pressed={moveLocked}
+                data-testid="move-lock"
+                onClick={() => setMoveLocked((prev) => !prev)}
+                sx={{ whiteSpace: 'nowrap' }}
+              >
+                {moveLocked ? t('layoutEditor.moveLock.locked') : t('layoutEditor.moveLock.unlocked')}
+              </Button>
+            </Tooltip>
             <Typography
               variant="caption"
               fontWeight={600}
@@ -747,6 +835,7 @@ export default function LayoutEditorView() {
               renderKey={history.renderKey}
               tool={tool}
               readOnly={readOnly}
+              moveLocked={moveLocked}
               visibility={visibility}
               // 현장 범위와 바닥 타일은 발행된 배경 버전에서 온다(ADR-028).
               // 아직 임포트 전이면 둘 다 없고, 캔버스가 기본 범위 +
@@ -757,7 +846,7 @@ export default function LayoutEditorView() {
               // `enabledOf` 를 넘기지 않으므로 설계값이 곧 답이고, 관제만 그 위에
               // 라이브 층을 얹는다 — 도형 어휘는 둘이 같다.
               offLabel={t('layoutEditor.properties.disabledTag')}
-              onSelect={setSelection}
+              onSelect={select}
               onDrawZone={handleDrawZone}
               onReshapeZone={handleReshapeZone}
               onPlace={handlePlace}
@@ -818,9 +907,21 @@ export default function LayoutEditorView() {
             overflowY: 'auto',
           }}
         >
-          <Typography variant="overline" color="text.disabled">
-            {t('layoutEditor.properties.title')}
-          </Typography>
+          {/* 패널 두 칸 — 「배치」가 첫 칸이다(열 때 · C 판단 A). 시안의 「정책」 칸은 계약이
+              서기 전이라 세우지 않는다(B60). */}
+          <ToggleButtonGroup
+            exclusive
+            fullWidth
+            size="small"
+            value={panelTab}
+            onChange={(_, next: 'place' | 'overlay' | null) => {
+              if (next) setPanelTab(next);
+            }}
+            data-testid="editor-panel-tabs"
+          >
+            <ToggleButton value="place">{t('layoutEditor.panel.place')}</ToggleButton>
+            <ToggleButton value="overlay">{t('layoutEditor.panel.overlay')}</ToggleButton>
+          </ToggleButtonGroup>
 
           {readOnly && (
             <Stack
@@ -838,8 +939,139 @@ export default function LayoutEditorView() {
             </Stack>
           )}
 
+          {/* 배치 칸 = 기준정보 개체를 고르고 도면을 눌러 놓는다(시안 §6 · 편집기는 개체를
+              만들지 않는다 · ADR-062). 순서는 고르기가 먼저다(C 판단 A). */}
+          {panelTab === 'place' && (
+            <Stack spacing={1} data-testid="equipment-picker">
+              <Typography variant="subtitle2" fontWeight={700}>
+                {t('layoutEditor.picker.title')}
+              </Typography>
+              <Typography variant="caption" color="text.disabled">
+                {t('layoutEditor.picker.hint')}
+              </Typography>
+              {!readOnly && (
+                <Typography
+                  variant="caption"
+                  fontWeight={600}
+                  color={pickedUnit ? 'success.main' : 'text.secondary'}
+                  data-testid="equipment-picker-status"
+                >
+                  {pickedUnit
+                    ? t('layoutEditor.picker.placing', { name: pickedUnit.name })
+                    : t('layoutEditor.picker.pickFirst')}
+                </Typography>
+              )}
+              {units === null ? (
+                <Typography variant="caption" color="text.disabled">
+                  {t('layoutEditor.picker.loading')}
+                </Typography>
+              ) : units.length === 0 ? (
+                <Typography variant="caption" color="text.disabled">
+                  {t('layoutEditor.picker.empty')}
+                </Typography>
+              ) : (
+                <Stack spacing={0.5} sx={{ maxHeight: 360, overflowY: 'auto' }}>
+                  {[...units]
+                    .map((unit) => {
+                      const placedHere = doc.equipments.some((e) => e.equipment_id === unit.id);
+                      const elsewhere = placementsOf(unit).filter((p) => p.solution_id !== id);
+                      const rank = placedHere ? 2 : elsewhere.length > 0 ? 1 : 0;
+                      return { unit, placedHere, elsewhere, rank };
+                    })
+                    .sort((a, b) => a.rank - b.rank)
+                    .map(({ unit, placedHere, elsewhere }) => {
+                      const picked = pickedUnit?.id === unit.id;
+                      const badge = placedHere
+                        ? t('layoutEditor.picker.placedHere')
+                        : elsewhere.length > 0
+                          ? t('layoutEditor.picker.placedElsewhere', {
+                              name: elsewhere[0].solution_name,
+                            })
+                          : t('layoutEditor.picker.unplaced');
+                      return (
+                        <Tooltip
+                          key={unit.id}
+                          title={
+                            placedHere
+                              ? t('layoutEditor.picker.tipPlacedHere')
+                              : elsewhere.length > 0
+                                ? t('layoutEditor.picker.tipElsewhere')
+                                : ''
+                          }
+                        >
+                          <span>
+                            <Button
+                              fullWidth
+                              size="small"
+                              variant={picked ? 'contained' : 'outlined'}
+                              disableElevation
+                              disabled={readOnly || placedHere}
+                              aria-pressed={picked}
+                              onClick={() => pickUnit(unit)}
+                              data-testid="equipment-picker-row"
+                              sx={{
+                                justifyContent: 'space-between',
+                                textTransform: 'none',
+                                opacity: placedHere ? 0.55 : 1,
+                              }}
+                            >
+                              {/* 이름이 길면 배지를 덮지 않고 줄임표로 끝난다 — 배지는 제 폭을 지킨다. */}
+                              <Stack alignItems="flex-start" sx={{ minWidth: 0, flex: 1, overflow: 'hidden', textAlign: 'left' }}>
+                                <Typography variant="body2" fontWeight={700} noWrap sx={{ maxWidth: '100%' }}>
+                                  {unit.name}
+                                </Typography>
+                                <Typography variant="caption" color={picked ? 'inherit' : 'text.disabled'} noWrap sx={{ maxWidth: '100%' }}>
+                                  {unit.type_is_system
+                                    ? t('layoutEditor.properties.instanceGeneric')
+                                    : unit.type_name}
+                                  {' · '}
+                                  {unit.equipment_type}
+                                </Typography>
+                              </Stack>
+                              <Chip
+                                size="small"
+                                label={badge}
+                                color={placedHere ? 'default' : elsewhere.length > 0 ? 'warning' : 'success'}
+                                variant={picked ? 'filled' : 'outlined'}
+                                sx={{ height: 20, fontSize: 10.5, flex: 'none', ml: 1 }}
+                              />
+                            </Button>
+                          </span>
+                        </Tooltip>
+                      );
+                    })}
+                </Stack>
+              )}
+              {moveLocked && !readOnly && (
+                <Typography variant="caption" color="warning.main">
+                  {t('layoutEditor.moveLock.placeHint')}
+                </Typography>
+              )}
+              <Button
+                component={RouterLink}
+                to="/master/equipments"
+                size="small"
+                variant="text"
+                sx={{ alignSelf: 'flex-start', textTransform: 'none' }}
+              >
+                {t('layoutEditor.picker.register')}
+              </Button>
+            </Stack>
+          )}
+
+          {panelTab === 'overlay' && (
+          <>
+          <Typography variant="overline" color="text.disabled">
+            {t('layoutEditor.properties.title')}
+          </Typography>
+
           {selectedZone && (
             <>
+              <UseRow
+                checked={selectedZone.enabled !== false}
+                disabled={readOnly}
+                onChange={(next) => setEnabled('zones', selectedZone, next)}
+              />
               <TextField
                 size="small"
                 label={t('layoutEditor.properties.name')}
@@ -886,6 +1118,11 @@ export default function LayoutEditorView() {
 
           {selectedNode && (
             <>
+              <UseRow
+                checked={selectedNode.enabled !== false}
+                disabled={readOnly}
+                onChange={(next) => setEnabled('nodes', selectedNode, next)}
+              />
               <TextField
                 size="small"
                 label={t('layoutEditor.properties.name')}
@@ -926,15 +1163,32 @@ export default function LayoutEditorView() {
                   <TextField {...params} label={t('layoutEditor.properties.constraints')} />
                 )}
               />
-              <PropertyRow
-                label={t('layoutEditor.properties.position')}
-                value={`${selectedNode.position.x.toFixed(2)}, ${selectedNode.position.y.toFixed(2)} m`}
+              <MeterField
+                key={`${selectedNode.id}-x`}
+                label={t('layoutEditor.properties.posX')}
+                value={selectedNode.position.x}
+                disabled={readOnly}
+                testId="node-pos-x"
+                onCommit={(x) => movePose('nodes', selectedNode.id, selectedNode.position, { ...selectedNode.position, x })}
+              />
+              <MeterField
+                key={`${selectedNode.id}-y`}
+                label={t('layoutEditor.properties.posY')}
+                value={selectedNode.position.y}
+                disabled={readOnly}
+                testId="node-pos-y"
+                onCommit={(y) => movePose('nodes', selectedNode.id, selectedNode.position, { ...selectedNode.position, y })}
               />
             </>
           )}
 
           {selectedLink && (
             <>
+              <UseRow
+                checked={selectedLink.enabled !== false}
+                disabled={readOnly}
+                onChange={(next) => setEnabled('links', selectedLink, next)}
+              />
               <PropertyRow
                 label={t('layoutEditor.properties.from')}
                 value={nodeName(selectedLink.from)}
@@ -1003,188 +1257,222 @@ export default function LayoutEditorView() {
             </>
           )}
 
-          {selectedPort && isUnitPort(selectedPort) && (
-            <Stack spacing={0.5} sx={{ p: 1.25, borderRadius: 1, bgcolor: 'action.hover' }} data-testid="port-unit-card">
-              <Stack direction="row" alignItems="center" spacing={1}>
-                <Typography variant="body2" fontWeight={700} noWrap sx={{ flex: 1 }}>
-                  {selectedPort.equipment_port_id}
-                  {selectedPort.label ? ` · ${selectedPort.label}` : ''}
-                </Typography>
-                {selectedPort.enabled === false && (
-                  <Chip size="small" variant="outlined" label={t('layoutEditor.properties.disabledTag')} sx={{ height: 20, fontSize: 11 }} />
-                )}
-              </Stack>
-            </Stack>
-          )}
-          {selectedPort && isUnitPort(selectedPort) && (
+          {selectedPort && (
             <>
-              {/* 개체 포트의 값은 읽기 행 — 고치는 곳은 기준정보(카드 머리 링크).
-                  방향 · 오프셋이 여기 있는 이유 = ADR-066 Amendment 4 결정 20·21:
-                  포트가 무엇인가는 그 실물 설비의 사실이다. */}
-              <PropertyRow label={t('layoutEditor.properties.level')} value={selectedPort.level === undefined ? '—' : String(selectedPort.level)} />
-              <PropertyRow
-                label={t('port.direction')}
-                value={t(`port.directionOption.${directionOf(selectedPort.direction)}`)}
-              />
-              <PropertyRow
-                label={t('port.offset')}
-                value={formatOffset(selectedPort.offset) ?? t('port.offsetNone')}
-              />
-              {/* 규약도 개체 포트의 것이다(ADR-063 Amendment 1) — 이름과, 기준과 다른
-                  단계 수만 말한다. 고치는 곳은 설비 기준정보의 포트 절이다. */}
-              <PropertyRow label={t('port.protocol')} value={portProtocolText(selectedPort)} />
-              {/* 통신 ID 는 RF 규약에서만 뜻이 있다 — IR 은 마주봄이 주소다(규칙 24). */}
-              {portOwnerMedium(selectedPort) === 'RF' && (
-                <PropertyRow
-                  label={t('layoutEditor.properties.portCommId')}
-                  value={selectedPort.comm_id ?? t('equipments.instances.ports.commIdMissing')}
-                />
+              {/* 포트 속성 순서 = 무엇인가(이름 · 사용) → 어디에 붙는가 → 어떻게 쓰는가(편집기
+                  오버레이 정리 6차). 개체 포트는 소유 설비 · 방향 · 오프셋 · 규약 · 통신 ID 를 읽기로
+                  들고, 여기서 고치는 것은 「사용」과 접점 노드 둘뿐이다(7차 · ADR-066 Amendment 4). */}
+              {isUnitPort(selectedPort) && (
+                <Stack spacing={0.5} sx={{ p: 1.25, borderRadius: 1, bgcolor: 'action.hover' }} data-testid="port-unit-card">
+                  <Typography variant="body2" fontWeight={700} noWrap>
+                    {selectedPort.equipment_port_id}
+                    {selectedPort.label ? ` · ${selectedPort.label}` : ''}
+                  </Typography>
+                </Stack>
               )}
-            </>
-          )}
-          {selectedPort && !isUnitPort(selectedPort) && (
-            <>
-              <TextField
-                size="small"
-                label={t('layoutEditor.properties.name')}
-                value={selectedPort.label ?? ''}
+              {/* 「사용」 = 이 배치가 덮는 값(ADR-066 Amendment 3 결정 16·17). 실효값 =
+                  배치 ?? 개체 설계값이고, 개체와 같은 값으로 되돌리면 오버라이드 자체를
+                  걷는다 — 같은 값을 굳혀 두면 나중에 개체가 바뀌어도 따라가지 않는다. */}
+              <UseRow
+                checked={portEnabled(selectedPort)}
                 disabled={readOnly}
-                onChange={(event) =>
+                onChange={(next) => {
+                  const unitValue = selectedPort.equipment_enabled ?? true;
                   history.run({
                     kind: 'edit',
                     collection: 'ports',
                     id: selectedPort.id,
-                    before: { label: selectedPort.label },
-                    after: { label: event.target.value || undefined },
-                  })
-                }
-              />
-              <TextField
-                size="small"
-                type="number"
-                label={t('layoutEditor.properties.level')}
-                value={selectedPort.level ?? ''}
-                disabled={readOnly}
-                inputProps={{ step: 1 }}
-                helperText={t('layoutEditor.properties.levelHint')}
-                onChange={(event) => {
-                  const raw = event.target.value;
-                  const parsed = raw === '' ? undefined : Math.trunc(Number(raw));
-                  if (parsed !== undefined && !Number.isFinite(parsed)) return;
-                  history.run({
-                    kind: 'edit',
-                    collection: 'ports',
-                    id: selectedPort.id,
-                    before: { level: selectedPort.level },
-                    after: { level: parsed },
-                  });
-                }}
-              />
-              {/* 소유 설비 — "어느 설비의 몇 번 포트"의 앞부분(ADR-060 Slice 2).
-                  후보는 같은 오버레이의 설비 배치이고 각 행이 포트 개수를 함께 든다
-                  (시안: 어느 설비가 이미 포트를 갖는지가 판단 재료). 비우면 물리만
-                  있는 포트로 저장된다(D2). 「맵에서 집기」는 후속 조각. */}
-              <TextField
-                select
-                size="small"
-                label={t('layoutEditor.properties.portOwner')}
-                value={
-                  selectedPort.equip_id &&
-                  doc.equipments.some((e) => e.id === selectedPort.equip_id)
-                    ? selectedPort.equip_id
-                    : ''
-                }
-                disabled={readOnly || isUnitPort(selectedPort)}
-                error={!selectedPort.equip_id}
-                helperText={
-                  selectedPort.equip_id
-                    ? t('layoutEditor.properties.portOwnerHint')
-                    : t('layoutEditor.properties.portOwnerMissing')
-                }
-                inputProps={{ 'data-testid': 'port-owner-select' }}
-                onChange={(event) => {
-                  const next = event.target.value || undefined;
-                  history.run({
-                    kind: 'edit',
-                    collection: 'ports',
-                    id: selectedPort.id,
-                    before: { equip_id: selectedPort.equip_id },
-                    after: { equip_id: next },
+                    before: { enabled: selectedPort.enabled },
+                    after: { enabled: next === unitValue ? undefined : next },
                   });
                 }}
               >
-                <MenuItem value="">
-                  <em>{t('layoutEditor.properties.portOwnerNone')}</em>
-                </MenuItem>
-                {doc.equipments.map((equipment) => (
-                  <MenuItem key={equipment.id} value={equipment.id}>
-                    {t('layoutEditor.properties.portOwnerOption', {
-                      name: equipment.label ?? equipment.type_name ?? equipment.equipment_type,
-                      count: doc.ports.filter((p) => p.equip_id === equipment.id).length,
-                    })}
-                  </MenuItem>
-                ))}
-              </TextField>
-              {/* 통신 ID = 로봇이 이 포트를 무선으로 지목하는 주소 (ADR-061: 포트에 산다).
-                  소유 설비의 규약 매체가 RF 일 때만 칸이 선다 — IR 은 마주봄이 주소라 칸
-                  자체가 없다(시안 `portCommIdShow`). 비어 있으면 경고이지 저장 거부가 아니다. */}
-              {portOwnerMedium(selectedPort) === 'RF' && (
-                <TextField
-                  size="small"
-                  label={t('layoutEditor.properties.portCommId')}
-                  value={selectedPort.comm_id ?? ''}
-                  disabled={readOnly}
-                  error={!selectedPort.comm_id}
-                  placeholder={t('layoutEditor.properties.portCommIdPlaceholder')}
-                  helperText={selectedPort.comm_id ? undefined : t('layoutEditor.properties.portCommIdMissing')}
-                  inputProps={{ 'data-testid': 'port-comm-id' }}
-                  slotProps={{
-                    input: {
-                      endAdornment: (
-                        <Tooltip title={t('layoutEditor.properties.portCommIdHint')}>
-                          <InfoIcon fontSize="small" color="disabled" aria-label={t('layoutEditor.properties.portCommIdHint')} />
-                        </Tooltip>
-                      ),
-                    },
-                  }}
-                  onChange={(event) =>
-                    history.run({
-                      kind: 'edit',
-                      collection: 'ports',
-                      id: selectedPort.id,
-                      before: { comm_id: selectedPort.comm_id },
-                      after: { comm_id: event.target.value.trim() || undefined },
-                    })
-                  }
-                />
+                {/* 개체 값과 다를 때만 그 사실과 되돌리는 길을 보인다(Amendment 3 파급). */}
+                {selectedPort.enabled !== undefined && isUnitPort(selectedPort) && (
+                  <>
+                    <Typography variant="caption" color="warning.main" fontWeight={700}>
+                      {t('port.useOverride', {
+                        unit: t(selectedPort.equipment_enabled === false ? 'port.useOff' : 'port.useOn'),
+                      })}
+                    </Typography>
+                    <Button
+                      size="small"
+                      variant="text"
+                      disabled={readOnly}
+                      sx={{ minWidth: 0, px: 0.5 }}
+                      onClick={() =>
+                        history.run({
+                          kind: 'edit',
+                          collection: 'ports',
+                          id: selectedPort.id,
+                          before: { enabled: selectedPort.enabled },
+                          after: { enabled: undefined },
+                        })
+                      }
+                    >
+                      {t('port.useRevert')}
+                    </Button>
+                  </>
+                )}
+              </UseRow>
+              {isUnitPort(selectedPort) ? (
+                <>
+                  <PropertyRow
+                    label={t('layoutEditor.properties.portOwner')}
+                    value={equipmentName(selectedPort.equip_id)}
+                  />
+                  <PropertyRow
+                    label={t('port.direction')}
+                    value={t(`port.directionOption.${directionOf(selectedPort.direction)}`)}
+                  />
+                  <PropertyRow
+                    label={t('port.offset')}
+                    value={formatOffset(selectedPort.offset) ?? t('port.offsetNone')}
+                  />
+                  <PropertyRow label={t('port.protocol')} value={portProtocolText(selectedPort)} />
+                  {/* 통신 ID 는 RF 규약에서만 뜻이 있다 — IR 은 마주봄이 주소다(규칙 24). */}
+                  {portOwnerMedium(selectedPort) === 'RF' && (
+                    <PropertyRow
+                      label={t('layoutEditor.properties.portCommId')}
+                      value={selectedPort.comm_id ?? t('equipments.instances.ports.commIdMissing')}
+                    />
+                  )}
+                </>
+              ) : (
+                <>
+                  {/* 물리만 있는 포트(옛 오버레이) — 개체가 없으니 값의 주인이 이 배치다. */}
+                  <TextField
+                    size="small"
+                    label={t('layoutEditor.properties.name')}
+                    value={selectedPort.label ?? ''}
+                    disabled={readOnly}
+                    onChange={(event) =>
+                      history.run({
+                        kind: 'edit',
+                        collection: 'ports',
+                        id: selectedPort.id,
+                        before: { label: selectedPort.label },
+                        after: { label: event.target.value || undefined },
+                      })
+                    }
+                  />
+                  <TextField
+                    size="small"
+                    type="number"
+                    label={t('layoutEditor.properties.level')}
+                    value={selectedPort.level ?? ''}
+                    disabled={readOnly}
+                    inputProps={{ step: 1 }}
+                    helperText={t('layoutEditor.properties.levelHint')}
+                    onChange={(event) => {
+                      const raw = event.target.value;
+                      const parsed = raw === '' ? undefined : Math.trunc(Number(raw));
+                      if (parsed !== undefined && !Number.isFinite(parsed)) return;
+                      history.run({
+                        kind: 'edit',
+                        collection: 'ports',
+                        id: selectedPort.id,
+                        before: { level: selectedPort.level },
+                        after: { level: parsed },
+                      });
+                    }}
+                  />
+                  {/* 소유 설비 — "어느 설비의 몇 번 포트"의 앞부분(ADR-060 Slice 2).
+                      후보는 같은 오버레이의 설비 배치이고 각 행이 포트 개수를 함께 든다.
+                      비우면 물리만 있는 포트로 저장된다(D2). */}
+                  <TextField
+                    select
+                    size="small"
+                    label={t('layoutEditor.properties.portOwner')}
+                    value={
+                      selectedPort.equip_id &&
+                      doc.equipments.some((e) => e.id === selectedPort.equip_id)
+                        ? selectedPort.equip_id
+                        : ''
+                    }
+                    disabled={readOnly}
+                    error={!selectedPort.equip_id}
+                    helperText={
+                      selectedPort.equip_id
+                        ? t('layoutEditor.properties.portOwnerHint')
+                        : t('layoutEditor.properties.portOwnerMissing')
+                    }
+                    inputProps={{ 'data-testid': 'port-owner-select' }}
+                    onChange={(event) => {
+                      const next = event.target.value || undefined;
+                      history.run({
+                        kind: 'edit',
+                        collection: 'ports',
+                        id: selectedPort.id,
+                        before: { equip_id: selectedPort.equip_id },
+                        after: { equip_id: next },
+                      });
+                    }}
+                  >
+                    <MenuItem value="">
+                      <em>{t('layoutEditor.properties.portOwnerNone')}</em>
+                    </MenuItem>
+                    {doc.equipments.map((equipment) => (
+                      <MenuItem key={equipment.id} value={equipment.id}>
+                        {t('layoutEditor.properties.portOwnerOption', {
+                          name: equipment.label ?? equipment.type_name ?? equipment.equipment_type,
+                          count: doc.ports.filter((p) => p.equip_id === equipment.id).length,
+                        })}
+                      </MenuItem>
+                    ))}
+                  </TextField>
+                  {/* 통신 ID = 로봇이 이 포트를 무선으로 지목하는 주소 (ADR-061: 포트에 산다).
+                      규약 매체가 RF 일 때만 칸이 선다. 비어 있음은 붉은 테두리와 ⓘ 툴팁이 말한다
+                      (경고 문구는 걷었다 — 편집기 오버레이 정리 2차). */}
+                  {portOwnerMedium(selectedPort) === 'RF' && (
+                    <TextField
+                      size="small"
+                      label={t('layoutEditor.properties.portCommId')}
+                      value={selectedPort.comm_id ?? ''}
+                      disabled={readOnly}
+                      error={!selectedPort.comm_id}
+                      placeholder={t('layoutEditor.properties.portCommIdPlaceholder')}
+                      inputProps={{ 'data-testid': 'port-comm-id' }}
+                      slotProps={{
+                        input: {
+                          endAdornment: (
+                            <Tooltip title={t('layoutEditor.properties.portCommIdHint')}>
+                              <InfoIcon fontSize="small" color="disabled" aria-label={t('layoutEditor.properties.portCommIdHint')} />
+                            </Tooltip>
+                          ),
+                        },
+                      }}
+                      onChange={(event) =>
+                        history.run({
+                          kind: 'edit',
+                          collection: 'ports',
+                          id: selectedPort.id,
+                          before: { comm_id: selectedPort.comm_id },
+                          after: { comm_id: event.target.value.trim() || undefined },
+                        })
+                      }
+                    />
+                  )}
+                  {/* 방향은 물리 전용 포트만 여기서 정한다 — 개체 포트의 방향은 설비 기준정보가
+                      든다(ADR-066 Amendment 4 결정 20). */}
+                  <PortDirectionField
+                    value={selectedPort.direction}
+                    disabled={readOnly}
+                    helperText={t('port.directionHint')}
+                    fullWidth
+                    onChange={(next) =>
+                      history.run({
+                        kind: 'edit',
+                        collection: 'ports',
+                        id: selectedPort.id,
+                        // `Both` 는 캐노니컬 기본이라 오버레이에 남기지 않는다(빈 값 = 양방향).
+                        before: { direction: selectedPort.direction },
+                        after: { direction: next ?? undefined },
+                      })
+                    }
+                  />
+                </>
               )}
-            </>
-          )}
-          {selectedPort && !isUnitPort(selectedPort) && (
-            <>
-              {/* 방향은 **물리 전용 포트**만 여기서 정한다 — 개체 포트의 방향은 설비
-                  기준정보가 든다(ADR-066 Amendment 4 결정 20). 참조 포트에 이 칸을
-                  남겨 두면 고친 값이 저장에서 벗겨져 조용히 사라진다. */}
-              <PortDirectionField
-                value={selectedPort.direction}
-                disabled={readOnly}
-                helperText={t('port.directionHint')}
-                fullWidth
-                onChange={(next) =>
-                  history.run({
-                    kind: 'edit',
-                    collection: 'ports',
-                    id: selectedPort.id,
-                    // `Both` 는 캐노니컬 기본이라 오버레이에 남기지 않는다(빈 값 = 양방향).
-                    before: { direction: selectedPort.direction },
-                    after: { direction: next ?? undefined },
-                  })
-                }
-              />
-            </>
-          )}
-          {selectedPort && (
-            <>
               {/* 접점 노드 — 개체 포트는 노드 없이 따라오므로 여기서 정한다(ADR-066 Amendment 2 ·
                   시안 C ⑫: 타이핑 검색 · 항목 = 노드 id 만). 비우면 트레이(접점 없음)이고, 켜진
                   포트의 접점 누락은 승격 게이트가 거른다. */}
@@ -1213,61 +1501,22 @@ export default function LayoutEditorView() {
                   />
                 )}
               />
-              {/* 「사용」 = 이 배치가 덮는 값(ADR-066 Amendment 3 결정 16·17). 실효값 =
-                  배치 ?? 개체 설계값이고, 개체와 같은 값으로 되돌리면 오버라이드 자체를
-                  걷는다 — 같은 값을 굳혀 두면 나중에 개체가 바뀌어도 따라가지 않는다. */}
-              <Stack direction="row" alignItems="center" spacing={1}>
-                <FormControlLabel
-                  sx={{ mr: 0 }}
-                  control={
-                    <Switch
-                      size="small"
-                      checked={portEnabled(selectedPort)}
-                      disabled={readOnly}
-                      onChange={(event) => {
-                        const unitValue = selectedPort.equipment_enabled ?? true;
-                        const next = event.target.checked;
-                        history.run({
-                          kind: 'edit',
-                          collection: 'ports',
-                          id: selectedPort.id,
-                          before: { enabled: selectedPort.enabled },
-                          after: { enabled: next === unitValue ? undefined : next },
-                        });
-                      }}
-                    />
-                  }
-                  label={t('port.use')}
-                />
-                <Box sx={{ flex: 1 }} />
-                {/* 개체 값과 다를 때만 그 사실과 되돌리는 길을 보인다(Amendment 3 파급). */}
-                {selectedPort.enabled !== undefined && isUnitPort(selectedPort) && (
-                  <>
-                    <Typography variant="caption" color="warning.main" fontWeight={700}>
-                      {t('port.useOverride', {
-                        unit: t(selectedPort.equipment_enabled === false ? 'port.useOff' : 'port.useOn'),
-                      })}
-                    </Typography>
-                    <Button
-                      size="small"
-                      variant="text"
-                      disabled={readOnly}
-                      sx={{ minWidth: 0, px: 0.5 }}
-                      onClick={() =>
-                        history.run({
-                          kind: 'edit',
-                          collection: 'ports',
-                          id: selectedPort.id,
-                          before: { enabled: selectedPort.enabled },
-                          after: { enabled: undefined },
-                        })
-                      }
-                    >
-                      {t('port.useRevert')}
-                    </Button>
-                  </>
-                )}
-              </Stack>
+              {isUnitPort(selectedPort) && (
+                <Stack direction="row" alignItems="center" spacing={0.5}>
+                  <Typography variant="caption" color="text.disabled" sx={{ flex: 1 }}>
+                    {t('layoutEditor.properties.unitPortFootnote')}
+                  </Typography>
+                  <Button
+                    component={RouterLink}
+                    to="/master/equipments"
+                    size="small"
+                    variant="text"
+                    sx={{ textTransform: 'none', minWidth: 0, px: 0.5, flex: 'none' }}
+                  >
+                    {t('layoutEditor.properties.instanceOpen')}
+                  </Button>
+                </Stack>
+              )}
             </>
           )}
 
@@ -1299,210 +1548,45 @@ export default function LayoutEditorView() {
             </>
           )}
 
-          {/* 설비 도구 = 개체 고르기 패널 (시안 §6). 맵 클릭 → 위치, 행 클릭 → 배치. */}
-          {tool === 'equipment' && !readOnly && (
-            <Stack spacing={1} data-testid="equipment-picker">
-              <Typography variant="subtitle2" fontWeight={700}>
-                {t('layoutEditor.picker.title')}
-              </Typography>
-              <Typography variant="caption" color="text.disabled">
-                {t('layoutEditor.picker.hint')}
-              </Typography>
-              <Typography
-                variant="caption"
-                fontWeight={600}
-                color={pendingPose ? 'success.main' : 'warning.main'}
-                data-testid="equipment-picker-pose"
-              >
-                {pendingPose
-                  ? t('layoutEditor.picker.poseSet', {
-                      x: pendingPose.x.toFixed(2),
-                      y: pendingPose.y.toFixed(2),
-                    })
-                  : t('layoutEditor.picker.needPose')}
-              </Typography>
-              {units === null ? (
-                <Typography variant="caption" color="text.disabled">
-                  {t('layoutEditor.picker.loading')}
-                </Typography>
-              ) : units.length === 0 ? (
-                <Typography variant="caption" color="text.disabled">
-                  {t('layoutEditor.picker.empty')}
-                </Typography>
-              ) : (
-                <Stack spacing={0.5} sx={{ maxHeight: 320, overflowY: 'auto' }}>
-                  {[...units]
-                    .map((unit) => {
-                      const placedHere = doc.equipments.some((e) => e.equipment_id === unit.id);
-                      const elsewhere = placementsOf(unit).filter((p) => p.solution_id !== id);
-                      const rank = placedHere ? 2 : elsewhere.length > 0 ? 1 : 0;
-                      return { unit, placedHere, elsewhere, rank };
-                    })
-                    .sort((a, b) => a.rank - b.rank)
-                    .map(({ unit, placedHere, elsewhere }) => {
-                      const disabled = placedHere || !pendingPose;
-                      const badge = placedHere
-                        ? t('layoutEditor.picker.placedHere')
-                        : elsewhere.length > 0
-                          ? t('layoutEditor.picker.placedElsewhere', {
-                              name: elsewhere[0].solution_name,
-                            })
-                          : t('layoutEditor.picker.unplaced');
-                      return (
-                        <Tooltip
-                          key={unit.id}
-                          title={
-                            placedHere
-                              ? t('layoutEditor.picker.tipPlacedHere')
-                              : elsewhere.length > 0
-                                ? t('layoutEditor.picker.tipElsewhere')
-                                : ''
-                          }
-                        >
-                          <span>
-                            <Button
-                              fullWidth
-                              size="small"
-                              variant="outlined"
-                              disabled={disabled}
-                              onClick={() => handlePickUnit(unit)}
-                              data-testid="equipment-picker-row"
-                              sx={{
-                                justifyContent: 'space-between',
-                                textTransform: 'none',
-                                opacity: placedHere ? 0.55 : 1,
-                              }}
-                            >
-                              <Stack alignItems="flex-start" sx={{ minWidth: 0 }}>
-                                <Typography variant="body2" fontWeight={700} noWrap>
-                                  {unit.name}
-                                </Typography>
-                                <Typography variant="caption" color="text.disabled" noWrap>
-                                  {unit.type_is_system
-                                    ? t('layoutEditor.properties.instanceGeneric')
-                                    : unit.type_name}
-                                  {' · '}
-                                  {unit.equipment_type}
-                                </Typography>
-                              </Stack>
-                              <Chip
-                                size="small"
-                                label={badge}
-                                color={placedHere ? 'default' : elsewhere.length > 0 ? 'warning' : 'success'}
-                                variant="outlined"
-                                sx={{ height: 20, fontSize: 10.5 }}
-                              />
-                            </Button>
-                          </span>
-                        </Tooltip>
-                      );
-                    })}
-                </Stack>
-              )}
-              <Button
-                component={RouterLink}
-                to="/master/equipments"
-                size="small"
-                variant="text"
-                sx={{ alignSelf: 'flex-start', textTransform: 'none' }}
-              >
-                {t('layoutEditor.picker.register')}
-              </Button>
-            </Stack>
+          {/* 설비 카드 순서 = 「사용」이 맨 위(무엇을 쓰는가가 먼저 · 3차 지시) → 개체 머리 →
+              위치 X · Y · 각도 → 포트 행. 개체 고르기는 배치 칸으로 옮겼다(TASK-178 S2). */}
+          {selectedEquipment && (
+            <UseRow
+              checked={selectedEquipment.enabled !== false}
+              disabled={readOnly}
+              onChange={(next) => setEnabled('equipments', selectedEquipment, next)}
+            />
           )}
 
           {selectedEquipment && selectedEquipment.equipment_id && (
-            <>
-              {/* 개체 참조 배치 — 이름·타입·속성은 기준정보 소유(읽기 전용, 시안 §7). */}
-              <Stack spacing={0.5} sx={{ p: 1.25, borderRadius: 1, bgcolor: 'action.hover' }}>
-                <Stack direction="row" alignItems="center" spacing={1}>
-                  <Typography variant="body2" fontWeight={700} noWrap sx={{ flex: 1 }}>
-                    {selectedEquipment.label ?? selectedEquipment.equipment_id.slice(0, 8)}
-                  </Typography>
-                  <Button
-                    component={RouterLink}
-                    to="/master/equipments"
-                    size="small"
-                    variant="text"
-                    sx={{ textTransform: 'none', minWidth: 0, px: 0.5 }}
-                  >
-                    {t('layoutEditor.properties.instanceOpen')}
-                  </Button>
-                </Stack>
-                <Typography variant="caption" color="text.secondary" noWrap>
-                  {selectedEquipment.type_is_system
-                    ? t('layoutEditor.properties.instanceGeneric')
-                    : (selectedEquipment.type_name ?? '')}
-                  {' · '}
-                  {selectedEquipment.equipment_type}
+            // 개체 참조 배치 — 이름·타입·속성은 기준정보 소유(읽기 전용, 시안 §7).
+            <Stack spacing={0.5} sx={{ p: 1.25, borderRadius: 1, bgcolor: 'action.hover' }}>
+              <Stack direction="row" alignItems="center" spacing={1}>
+                <Typography variant="body2" fontWeight={700} noWrap sx={{ flex: 1 }}>
+                  {selectedEquipment.label ?? selectedEquipment.equipment_id.slice(0, 8)}
                 </Typography>
-                <Typography variant="caption" color="text.disabled">
-                  {t('layoutEditor.properties.instanceHint')}
-                </Typography>
+                <Button
+                  component={RouterLink}
+                  to="/master/equipments"
+                  size="small"
+                  variant="text"
+                  sx={{ textTransform: 'none', minWidth: 0, px: 0.5 }}
+                >
+                  {t('layoutEditor.properties.instanceOpen')}
+                </Button>
               </Stack>
-              {/* 이 개체의 포트(참조) — 편집기가 정하는 것은 **접점 노드와 「사용」 둘**이다
-                  (ADR-066 Amendment 4 결정 22). 행을 누르면 그 포트가 선택된다. */}
-              {(() => {
-                const unitPorts = doc.ports.filter((p) => p.equip_id === selectedEquipment.id && isUnitPort(p));
-                if (unitPorts.length === 0) return null;
-                const unplaced = unitPorts.filter((p) => !p.node_id && p.enabled !== false).length;
-                return (
-                  <Stack spacing={0.5} data-testid="equipment-unit-ports">
-                    <Typography variant="caption" color="text.secondary">
-                      {t('layoutEditor.properties.unitPorts', { count: unitPorts.length })}
-                      {unplaced > 0 ? ` · ${t('layoutEditor.properties.unitPortsUnplaced', { count: unplaced })}` : ''}
-                    </Typography>
-                    {unitPorts.map((port) => (
-                      <Button
-                        key={port.id}
-                        size="small"
-                        variant="outlined"
-                        sx={{ justifyContent: 'space-between', textTransform: 'none' }}
-                        onClick={() => setSelection({ kind: 'port', id: port.id })}
-                      >
-                        <span>
-                          {port.equipment_port_id}
-                          {port.label ? ` · ${port.label}` : ''}
-                          {port.enabled === false ? ` · ${t('layoutEditor.properties.disabledTag')}` : ''}
-                        </span>
-                        <Typography variant="caption" color={port.node_id ? 'text.secondary' : 'warning.main'}>
-                          {port.node_id ? nodeName(port.node_id) : t('layoutEditor.properties.contactNodeNone')}
-                        </Typography>
-                      </Button>
-                    ))}
-                  </Stack>
-                );
-              })()}
-              <TextField
-                size="small"
-                type="number"
-                label={t('layoutEditor.properties.theta')}
-                value={degOf(selectedEquipment.pose.theta)}
-                disabled={readOnly}
-                inputProps={{ step: 15 }}
-                onChange={(event) =>
-                  history.run({
-                    kind: 'move',
-                    collection: 'equipments',
-                    id: selectedEquipment.id,
-                    before: selectedEquipment.pose,
-                    after: {
-                      ...selectedEquipment.pose,
-                      theta: radOf(Number(event.target.value) || 0),
-                    },
-                  })
-                }
-              />
-              <PropertyRow
-                label={t('layoutEditor.properties.position')}
-                value={`${selectedEquipment.pose.x.toFixed(2)}, ${selectedEquipment.pose.y.toFixed(2)} m`}
-              />
-            </>
+              <Typography variant="caption" color="text.secondary" noWrap>
+                {selectedEquipment.type_is_system
+                  ? t('layoutEditor.properties.instanceGeneric')
+                  : (selectedEquipment.type_name ?? '')}
+                {' · '}
+                {selectedEquipment.equipment_type}
+              </Typography>
+              <Typography variant="caption" color="text.disabled">
+                {t('layoutEditor.properties.instanceHint')}
+              </Typography>
+            </Stack>
           )}
-
-          {/* 설비 카드의 「규약」 절은 은퇴했다 (ADR-063 Amendment 1) — 규약의 주인은
-              설비 개체의 포트이고, 고치는 곳은 설비 기준정보다. 이 화면에서는 고른
-              포트의 속성에 규약 이름과 오버라이드 수가 읽기 행으로 선다. */}
 
           {selectedEquipment && !selectedEquipment.equipment_id && (
             <>
@@ -1545,32 +1629,105 @@ export default function LayoutEditorView() {
                   </MenuItem>
                 ))}
               </TextField>
-              <TextField
-                size="small"
-                type="number"
+            </>
+          )}
+
+          {selectedEquipment && (
+            <>
+              {/* 위치는 칸마다 한 줄 · 각각 입력 — 한 문자열로 합치면 사람이 규칙대로 적지 않는다
+                  (편집기 오버레이 정리 3차). 단위는 라벨이 든다. */}
+              <MeterField
+                key={`${selectedEquipment.id}-x`}
+                label={t('layoutEditor.properties.posX')}
+                value={selectedEquipment.pose.x}
+                disabled={readOnly}
+                testId="equipment-pos-x"
+                onCommit={(x) =>
+                  movePose('equipments', selectedEquipment.id, selectedEquipment.pose, { ...selectedEquipment.pose, x })
+                }
+              />
+              <MeterField
+                key={`${selectedEquipment.id}-y`}
+                label={t('layoutEditor.properties.posY')}
+                value={selectedEquipment.pose.y}
+                disabled={readOnly}
+                testId="equipment-pos-y"
+                onCommit={(y) =>
+                  movePose('equipments', selectedEquipment.id, selectedEquipment.pose, { ...selectedEquipment.pose, y })
+                }
+              />
+              <MeterField
+                key={`${selectedEquipment.id}-theta`}
                 label={t('layoutEditor.properties.theta')}
                 value={degOf(selectedEquipment.pose.theta)}
                 disabled={readOnly}
-                inputProps={{ step: 15 }}
-                onChange={(event) =>
-                  history.run({
-                    kind: 'move',
-                    collection: 'equipments',
-                    id: selectedEquipment.id,
-                    before: selectedEquipment.pose,
-                    after: {
-                      ...selectedEquipment.pose,
-                      theta: radOf(Number(event.target.value) || 0),
-                    },
+                testId="equipment-pos-theta"
+                onCommit={(deg) =>
+                  movePose('equipments', selectedEquipment.id, selectedEquipment.pose, {
+                    ...selectedEquipment.pose,
+                    theta: radOf(deg),
                   })
                 }
               />
-              <PropertyRow
-                label={t('layoutEditor.properties.position')}
-                value={`${selectedEquipment.pose.x.toFixed(2)}, ${selectedEquipment.pose.y.toFixed(2)} m`}
-              />
             </>
           )}
+
+          {/* 이 개체의 포트(참조) — 편집기가 정하는 것은 **접점 노드와 「사용」 둘**이다
+              (ADR-066 Amendment 4 결정 22). 행을 누르면 그 포트가 선택된다. 칩은 배선에 쓰는
+              둘만 남았다(전체 · 접점 없음 — 7차 지시). */}
+          {selectedEquipment && selectedEquipment.equipment_id && (() => {
+            const unitPorts = doc.ports.filter((p) => p.equip_id === selectedEquipment.id && isUnitPort(p));
+            if (unitPorts.length === 0) return null;
+            const unplaced = unitPorts.filter((p) => !p.node_id && p.enabled !== false);
+            const shown = portFilter === 'noContact' ? unplaced : unitPorts;
+            return (
+              <>
+                <Stack direction="row" spacing={0.5} alignItems="center">
+                  <Chip
+                    size="small"
+                    clickable
+                    label={t('layoutEditor.properties.portFilterAll', { count: unitPorts.length })}
+                    color={portFilter === 'all' ? 'primary' : 'default'}
+                    variant={portFilter === 'all' ? 'filled' : 'outlined'}
+                    onClick={() => setPortFilter('all')}
+                  />
+                  <Chip
+                    size="small"
+                    clickable
+                    label={t('layoutEditor.properties.unitPortsUnplaced', { count: unplaced.length })}
+                    color={portFilter === 'noContact' ? 'warning' : 'default'}
+                    variant={portFilter === 'noContact' ? 'filled' : 'outlined'}
+                    onClick={() => setPortFilter('noContact')}
+                    data-testid="unit-ports-no-contact"
+                  />
+                </Stack>
+                <Stack spacing={0.5} data-testid="equipment-unit-ports">
+                  {shown.map((port) => (
+                    <Button
+                      key={port.id}
+                      size="small"
+                      variant="outlined"
+                      sx={{ justifyContent: 'space-between', textTransform: 'none' }}
+                      onClick={() => setSelection({ kind: 'port', id: port.id })}
+                    >
+                      <span>
+                        {port.equipment_port_id}
+                        {port.label ? ` · ${port.label}` : ''}
+                        {port.enabled === false ? ` · ${t('layoutEditor.properties.disabledTag')}` : ''}
+                      </span>
+                      <Typography variant="caption" color={port.node_id ? 'text.secondary' : 'warning.main'}>
+                        {port.node_id ? nodeName(port.node_id) : t('layoutEditor.properties.contactNodeNone')}
+                      </Typography>
+                    </Button>
+                  ))}
+                </Stack>
+              </>
+            );
+          })()}
+
+          {/* 설비 카드의 「규약」 절은 은퇴했다 (ADR-063 Amendment 1) — 규약의 주인은
+              설비 개체의 포트이고, 고치는 곳은 설비 기준정보다. 이 화면에서는 고른
+              포트의 속성에 규약 이름과 오버라이드 수가 읽기 행으로 선다. */}
 
           {selected ? (
             <Button
@@ -1594,6 +1751,8 @@ export default function LayoutEditorView() {
                 {t('layoutEditor.properties.empty')}
               </Typography>
             </Stack>
+          )}
+          </>
           )}
         </Stack>
       </Stack>
@@ -1668,5 +1827,90 @@ function PropertyRow({ label, value }: { label: string; value: string }) {
         {value}
       </Typography>
     </Stack>
+  );
+}
+
+/**
+ * 「사용」 한 줄 — 켜져 있으면 스위치만, 꺼지면 「사용 안 함」 글자가 선다(편집기 오버레이
+ * 정리 1차: 꺼짐만 말이 필요하다 · 색 단독 금지는 꺼짐 쪽에서 지켜진다). 다섯 객체가 같은
+ * 조각을 쓴다. `children` = 줄 안에 덧붙는 설명(포트의 오버라이드 안내).
+ */
+function UseRow({
+  checked,
+  disabled,
+  onChange,
+  children,
+}: {
+  checked: boolean;
+  disabled: boolean;
+  onChange: (next: boolean) => void;
+  children?: ReactNode;
+}) {
+  const { t } = useTranslation('solution');
+  return (
+    <Stack direction="row" alignItems="center" spacing={1} data-testid="use-row">
+      <Typography variant="caption" color="text.secondary" sx={{ flex: 1 }}>
+        {t('port.use')}
+      </Typography>
+      {children}
+      {!checked && (
+        <Typography variant="caption" fontWeight={700} color="text.secondary">
+          {t('port.useOff')}
+        </Typography>
+      )}
+      <Switch
+        size="small"
+        checked={checked}
+        disabled={disabled}
+        onChange={(event) => onChange(event.target.checked)}
+        // `role` 을 함께 적는다 — MUI 7 `Switch` 는 입력 슬롯에 `{ role: 'switch' }` 를 넣는데,
+        // `inputProps` 는 그 객체에 통째로 덮이고(이름이 사라진다) `slotProps.input` 은 그 객체를
+        // 대체한다(role 이 사라진다). 둘 다 e2e 가 스위치를 못 찾아 드러났다.
+        slotProps={{ input: { role: 'switch', 'aria-label': t('port.use') } }}
+      />
+    </Stack>
+  );
+}
+
+/**
+ * 미터 · 도 입력 한 칸 — 입력하는 동안은 초안 문자열을 들고 Enter · 포커스 이탈 때 한 번
+ * 반영한다. 제어 숫자 칸은 「1.」을 치는 순간 점을 지우고, 키마다 되돌리기 이력이 쌓인다.
+ * `type="number"` 는 쓰지 않는다(스피너가 좁은 칸의 값을 가린다 — 포트 오프셋 칸과 같은 관용구).
+ */
+function MeterField({
+  label,
+  value,
+  disabled,
+  onCommit,
+  testId,
+}: {
+  label: string;
+  value: number;
+  disabled: boolean;
+  onCommit: (next: number) => void;
+  testId?: string;
+}) {
+  const [draft, setDraft] = useState<string | null>(null);
+  const shown = draft ?? String(Math.round(value * 1000) / 1000);
+  const commit = () => {
+    if (draft === null) return;
+    setDraft(null);
+    const parsed = Number(draft);
+    if (draft.trim() !== '' && Number.isFinite(parsed) && parsed !== value) onCommit(parsed);
+  };
+  return (
+    <TextField
+      size="small"
+      label={label}
+      value={shown}
+      disabled={disabled}
+      onChange={(event) => setDraft(event.target.value)}
+      onBlur={commit}
+      onKeyDown={(event) => {
+        if (event.key === 'Enter') commit();
+        else if (event.key === 'Escape') setDraft(null);
+      }}
+      slotProps={{ htmlInput: { inputMode: 'decimal', 'data-testid': testId } }}
+    />
   );
 }
