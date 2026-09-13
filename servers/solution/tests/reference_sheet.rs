@@ -65,7 +65,9 @@ async fn seed(fx: &Fixture) -> Seed {
         "PUT",
         &format!("/api/v1/equipments/{unit_id}"),
         Some(json!({ "name": unit["name"], "type_id": unit["type_id"],
-                     "ports": [ { "id": "A1", "label": "좌측 입고구" } ] })),
+                     // 방향은 개체 포트가 든다(ADR-066 Amendment 4 결정 20) —
+                     // 배치가 보내던 값이 여기로 왔다.
+                     "ports": [ { "id": "A1", "label": "좌측 입고구", "direction": "In" } ] })),
     )
     .await;
     assert_eq!(status, StatusCode::OK, "{unit}");
@@ -121,7 +123,7 @@ async fn seed(fx: &Fixture) -> Seed {
             "equipments": [ { "id": "pl-1", "equipment_id": unit_id, "pose": pose(1.0) } ],
             "ports": [
                 // Adopted as the unit's `A1` on save — alias · enabled read from the unit.
-                { "id": "pl-1-A1", "node_id": "N1", "direction": "In", "equip_id": "pl-1" },
+                { "id": "pl-1-A1", "node_id": "N1", "equip_id": "pl-1" },
                 // A physical-only port of the placement (the unit has no `A2`).
                 { "id": "pl-1-A2", "node_id": "N2", "level": 0, "equip_id": "pl-1", "enabled": false }
             ]

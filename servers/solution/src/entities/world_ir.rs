@@ -146,7 +146,7 @@ const LINK_KEYS: [&str; 7] = [
     "cost",
     "enabled",
 ];
-const PORT_KEYS: [&str; 11] = [
+const PORT_KEYS: [&str; 12] = [
     "id",
     "label",
     "node_id",
@@ -155,8 +155,10 @@ const PORT_KEYS: [&str; 11] = [
     "direction",
     "equip_id",
     "comm_id",
-    // 규약은 포트가 나른다 (ADR-063 Amendment 1 결정 8) — 보강된 오버레이에서 온다.
+    // 규약 · 오프셋은 포트가 나른다 (ADR-063 Amendment 1 결정 8 · ADR-066
+    // Amendment 4 결정 21) — 보강된 오버레이에서 온다.
     "direct_comm",
+    "offset",
     "workspace",
     "enabled",
 ];
@@ -521,6 +523,22 @@ mod tests {
         let mut ov = rf(json!({}));
         ov["ports"][0]["direct_comm"]["protocol_medium"] = json!("IR");
         assert!(assemble(&background(), &ov, &[unit()]).is_ok());
+    }
+
+    /// ADR-066 Amendment 4 결정 21 — the offset travels into the pack: it is a
+    /// fact of the machine, and a robot that has to reach the door needs it.
+    #[test]
+    fn a_ports_offset_travels_into_the_pack() {
+        let mut ov = overlay();
+        ov["ports"] = json!([{ "id": "pl-1-A1", "node_id": "N1", "equip_id": "pl-1",
+                               "offset": { "x": 250, "y": 0, "z": 1200 } }]);
+        let port =
+            &assemble(&background(), &ov, &[unit()]).unwrap().world_ir["semantic"]["ports"][0];
+        assert_eq!(
+            port["offset"],
+            json!({ "x": 250, "y": 0, "z": 1200 }),
+            "{port}"
+        );
     }
 
     #[test]

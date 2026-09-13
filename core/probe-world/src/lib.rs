@@ -17,7 +17,8 @@ pub mod wasm;
 
 pub use cell_array::{Cell, CellArray, CellArrayError};
 pub use entity::{
-    Direction, Equipment, Port, RouteLink, RouteNode, Zone, equipment_type, node_constraint,
+    Direction, Equipment, Port, PortDirection, PortOffset, RouteLink, RouteNode, Zone,
+    equipment_type, node_constraint,
 };
 pub use error::WorldError;
 pub use layer::{

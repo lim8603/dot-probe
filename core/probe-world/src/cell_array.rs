@@ -18,6 +18,8 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::entity::{PortDirection, PortOffset};
+
 /// Regular-or-edited grid of named cells.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CellArray {
@@ -48,6 +50,15 @@ pub struct Cell {
     /// this field read as enabled.
     #[serde(default = "enabled_by_default")]
     pub enabled: bool,
+    /// Which way payloads move through the port this cell becomes. Absent =
+    /// never declared, which the port reads as `Both` (ADR-066 Amendment 4
+    /// 결정 24).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub direction: Option<PortDirection>,
+    /// Where the port sits on the equipment, from its origin in mm. Absent =
+    /// not measured; the type declares the shape, the site measures the machine.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub offset: Option<PortOffset>,
 }
 
 const fn enabled_by_default() -> bool {
@@ -101,6 +112,10 @@ impl CellArray {
                             level,
                             label: None,
                             enabled: true,
+                            // 칸별 값은 선언하지 않은 채로 난다 — 타입을 만든
+                            // 사람이 채우고, 개체 등록이 그것을 복사한다.
+                            direction: None,
+                            offset: None,
                         });
                     }
                 }
@@ -281,6 +296,8 @@ mod tests {
             level: 0,
             label: None,
             enabled: true,
+            direction: None,
+            offset: None,
         });
         assert_eq!(
             grid.validate(),

@@ -944,8 +944,9 @@ async fn unit_ports_follow_the_placement() {
         stored["ports"][0]
     );
 
-    // The placement's share — contact node · direction — is kept on re-save;
-    // an alias sent by the client is dropped in favour of the unit's (none yet).
+    // The placement's share is the contact node (ADR-066 Amendment 4 결정 22 — the
+    // 「사용」 override is the other half). A direction or an alias sent by the
+    // client is dropped: both belong to the unit.
     let mut doc = body["data"].clone();
     doc["ports"][0]["node_id"] = json!("N1");
     doc["ports"][0]["direction"] = json!("In");
@@ -955,8 +956,46 @@ async fn unit_ports_follow_the_placement() {
     let ports = body["data"]["ports"].as_array().unwrap();
     assert_eq!(ports.len(), 1, "idempotent: {ports:?}");
     assert_eq!(ports[0]["node_id"], "N1");
-    assert_eq!(ports[0]["direction"], "In");
+    assert!(ports[0].get("direction").is_none(), "{}", ports[0]);
     assert!(ports[0].get("label").is_none(), "{}", ports[0]);
+
+    // Give the unit a direction and an offset: the placement reads both.
+    let (status, edited, _) = send(
+        &fx.app,
+        "PUT",
+        &unit_uri,
+        Some(unit_body(json!([
+            { "id": "A1", "direction": "In", "offset": { "x": 250, "y": 0, "z": 1200 } }
+        ]))),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "body = {edited}");
+    assert_eq!(edited["ports"][0]["direction"], "In");
+    assert_eq!(edited["ports"][0]["offset"]["z"], 1200);
+    let (status, body, _) = send(&fx.app, "GET", &uri, None, None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["data"]["ports"][0]["direction"], "In");
+    assert_eq!(
+        body["data"]["ports"][0]["offset"],
+        json!({ "x": 250, "y": 0, "z": 1200 })
+    );
+    let stored = overlay_data().await;
+    assert!(
+        stored["ports"][0].get("direction").is_none() && stored["ports"][0].get("offset").is_none(),
+        "what a port is belongs to the unit: {}",
+        stored["ports"][0]
+    );
+    // A typo is refused at the unit, which is where the value lives now.
+    let (status, refused, _) = send(
+        &fx.app,
+        "PUT",
+        &unit_uri,
+        Some(unit_body(json!([{ "id": "A1", "direction": "inbound" }]))),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "body = {refused}");
 
     // Edit the unit: alias + switched off + a second port. The next GET reads
     // the alias and the switch; the next save stands the second port up.

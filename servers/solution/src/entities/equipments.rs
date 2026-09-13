@@ -15,10 +15,12 @@
 //! **Ports are the unit's** (ADR-066 Amendment 2, 0055). The type's cell array
 //! seeds the list when a unit is registered; from then on the unit's list is
 //! the truth — alias, RF comm id, **protocol** (ADR-063 Amendment 1 결정 8),
-//! `enabled`, add / remove all happen here. A
-//! layout placement references these ports by id and adds only its own share
-//! (contact node · direction · pose — `overlays`). Changing the type's array
-//! later never touches an existing unit.
+//! **direction · offset** (ADR-066 Amendment 4 결정 20·21), `enabled`, add /
+//! remove all happen here. A
+//! layout placement references these ports by id and adds only its own share,
+//! which Amendment 4 narrowed to **the contact node and the 「사용」 override** —
+//! what a port *is* belongs to the machine. Changing the type's array later
+//! never touches an existing unit.
 
 use std::collections::{BTreeMap, HashMap};
 
@@ -83,6 +85,21 @@ pub struct EquipmentPort {
     /// single-level unit. Same meaning as `probe_world::Port::level`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub level: Option<i32>,
+    /// Which way payloads move through this port — `In` · `Out` · `Both`
+    /// (absent reads as `Both`, the canonical default). The unit owns it because
+    /// it is **the same axis as the protocol's direction** (ADR-066 Amendment 4
+    /// 결정 20): with the protocol here and the direction on the placement, a
+    /// layout could point a port at a two-way protocol and stand it as inbound.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub direction: Option<String>,
+    /// Where this port sits on the equipment, from the equipment's own origin in
+    /// **mm** (ADR-066 Amendment 4 결정 21) — the same machine put on another
+    /// drawing has its doors in the same places. Absent = never measured.
+    ///
+    /// ⚠ Not the overlay port's `pose`, which is a position on the site plane in
+    /// metres. Joining the two is out of scope.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub offset: Option<PortOffset>,
     /// How this port talks to a robot (ADR-063 Amendment 1 결정 8): the protocol
     /// it runs, plus per-stage timeout overrides. Absent = physical only, no
     /// direct-communication target.
@@ -105,6 +122,20 @@ pub struct EquipmentPort {
 
 const fn enabled_by_default() -> bool {
     true
+}
+
+/// Which way payloads move through a port — `probe_world::PortDirection` in wire
+/// form (serde's default `PascalCase`), the same three the overlay validates.
+pub const PORT_DIRECTIONS: [&str; 3] = ["In", "Out", "Both"];
+
+/// Where a port sits on its equipment, in mm from the equipment's origin — the
+/// same shape the World IR carries (`probe_world::PortOffset`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+pub struct PortOffset {
+    pub x: i32,
+    pub y: i32,
+    /// Height above the equipment's base. `0` is the base, not "unknown".
+    pub z: i32,
 }
 
 /// A port's protocol reference — the same shape the World IR carries
@@ -136,6 +167,14 @@ pub(crate) fn seed_ports(type_ports: &Value) -> Vec<EquipmentPort> {
             id: cell.id.clone(),
             label: cell.label.clone(),
             level: stacked.then(|| i32::try_from(cell.level).unwrap_or(i32::MAX)),
+            // 칸이 선언한 값을 그대로 복사한다 — 그 뒤로는 개체가 정본이다
+            // (ADR-066 Amendment 4 결정 24).
+            direction: cell.direction.map(|d| d.as_wire().to_owned()),
+            offset: cell.offset.map(|o| PortOffset {
+                x: o.x,
+                y: o.y,
+                z: o.z,
+            }),
             // 규약은 개체가 정한다 — 셀 배열은 자리만 선언한다(ADR-066 A2).
             direct_comm: None,
             comm_id: None,
@@ -178,6 +217,14 @@ fn validate_ports(ports: &[EquipmentPort]) -> Result<(), ApiError> {
         if port.comm_id.as_deref().is_some_and(|c| c.trim().is_empty()) {
             return Err(ApiError::Validation(format!(
                 "ports[{i}].comm_id must be a non-empty string or absent"
+            )));
+        }
+        // 오타를 저장 시점에 막는다 — 없으면 `Both`(캐노니컬 기본).
+        if let Some(direction) = &port.direction
+            && !PORT_DIRECTIONS.contains(&direction.as_str())
+        {
+            return Err(ApiError::Validation(format!(
+                "ports[{i}].direction must be one of {PORT_DIRECTIONS:?}"
             )));
         }
         // A zero-second timeout is not a shorter wait, it is a stage that can

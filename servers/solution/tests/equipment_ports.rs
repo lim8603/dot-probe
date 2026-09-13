@@ -90,6 +90,69 @@ async fn a_unit_starts_with_its_types_cells_as_ports() {
     delete_unit(&fx.app, &given).await;
 }
 
+/// ADR-066 Amendment 4 결정 24: the type's cell array declares each cell's
+/// alias · 사용 · **direction · offset**, and registering a unit copies them into
+/// its port rows. After that the unit is the truth — editing the type's array
+/// never reaches a registered unit (Amendment 2 결정 10).
+#[tokio::test]
+async fn a_types_cells_carry_direction_and_offset_into_the_unit() {
+    let Some(fx) = fixture().await else { return };
+
+    let (status, kinds) = send(&fx.app, "GET", "/api/v1/equipment-kinds", None).await;
+    assert_eq!(status, StatusCode::OK, "{kinds}");
+    let type_name = name("port-type");
+    let (status, kind_type) = send(
+        &fx.app,
+        "POST",
+        "/api/v1/equipment-types",
+        Some(json!({
+            "name": type_name,
+            "kind": "Conveyor",
+            "ports": { "rows": 1, "cols": 2, "levels": 1, "cells": [
+                { "id": "A1", "row": 0, "col": 0, "level": 0, "label": "입고",
+                  "enabled": true, "direction": "In",
+                  "offset": { "x": 0, "y": -300, "z": 900 } },
+                { "id": "A2", "row": 0, "col": 1, "level": 0,
+                  "enabled": false, "direction": "Out" }
+            ] }
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{kind_type}");
+    let type_id = kind_type["id"].as_str().unwrap().to_owned();
+
+    let (status, unit) = send(
+        &fx.app,
+        "POST",
+        "/api/v1/equipments",
+        Some(json!({ "name": name("port-cells"), "type_id": type_id })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{unit}");
+    let ports = unit["ports"].as_array().unwrap();
+    assert_eq!(ports.len(), 2, "{ports:?}");
+    assert_eq!(ports[0]["direction"], "In");
+    assert_eq!(ports[0]["offset"], json!({ "x": 0, "y": -300, "z": 900 }));
+    assert_eq!(ports[0]["label"], "입고");
+    assert_eq!(ports[1]["direction"], "Out");
+    assert_eq!(ports[1]["enabled"], false);
+    assert!(
+        ports[1].get("offset").is_none(),
+        "선언하지 않은 칸은 오프셋도 없다: {}",
+        ports[1]
+    );
+
+    delete_unit(&fx.app, &unit).await;
+    let (status, _) = send(
+        &fx.app,
+        "DELETE",
+        &format!("/api/v1/equipment-types/{type_id}"),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+}
+
 /// The unit is the truth once registered: an update without `ports` keeps the
 /// list (a type swap included); with `ports` it is replaced as a whole; a bad
 /// list is a 422 that names the row.

@@ -101,6 +101,10 @@ pub struct Port {
     /// Which way payloads move through this port: `In` receives, `Out`
     /// dispenses, `Both` (default) does either. A port authored before this
     /// field existed round-trips as `Both`.
+    ///
+    /// The **unit** owns this (ADR-066 Amendment 4 결정 20) — it is the same axis
+    /// as the protocol's direction, and a layout that could set one without the
+    /// other would let the two disagree.
     #[serde(default, skip_serializing_if = "PortDirection::is_both")]
     pub direction: PortDirection,
     /// The equipment placement this port belongs to (an [`Equipment::id`] in the
@@ -124,6 +128,11 @@ pub struct Port {
     /// editor flags, not a value.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub comm_id: Option<String>,
+    /// Where this port sits on its equipment, from the equipment's origin in mm
+    /// (ADR-066 Amendment 4 결정 21). A fact of the unit, so it follows the unit
+    /// into every layout; absent = never measured.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub offset: Option<PortOffset>,
     /// Workspace polygon around the port (optional).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub workspace: Option<Polygon>,
@@ -132,6 +141,22 @@ pub struct Port {
     /// override layer (ADR-068) sits on top of this value, never inside it.
     #[serde(default = "enabled_by_default", skip_serializing_if = "is_true")]
     pub enabled: bool,
+}
+
+/// Where a port sits on its equipment, measured from the equipment's own
+/// origin (ADR-066 Amendment 4 결정 21).
+///
+/// **Not [`Port::pose`].** That is a position on the site plane in metres; this
+/// is a fact of the machine in **millimetres** — the same stocker put on another
+/// drawing has its doors in the same places. Millimetres are integers because
+/// that is the precision a site drawing carries; a tenth of a millimetre here
+/// would be a measurement nobody took.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct PortOffset {
+    pub x: i32,
+    pub y: i32,
+    /// Height above the equipment's base. `0` is not "unknown" — it is the base.
+    pub z: i32,
 }
 
 /// Which way payloads move through a [`Port`] — the side a robot works.
@@ -148,6 +173,18 @@ pub enum PortDirection {
 }
 
 impl PortDirection {
+    /// The wire spelling — what serde writes and what the Solution server stores
+    /// on a unit's port. Named rather than derived from `Debug`, which is a
+    /// developer convenience and not a contract (`HostSystem::as_wire` idiom).
+    #[must_use]
+    pub const fn as_wire(self) -> &'static str {
+        match self {
+            PortDirection::In => "In",
+            PortDirection::Out => "Out",
+            PortDirection::Both => "Both",
+        }
+    }
+
     /// `true` for the default `Both` — lets serialization skip the common case.
     #[must_use]
     #[expect(
@@ -338,6 +375,19 @@ mod tests {
         assert!(eq.properties.is_null());
     }
 
+    /// `as_wire` 가 계약인 이유는 serde 와 같은 낱말을 쓰기 때문이다 — 한쪽만
+    /// 고치면 개체 포트가 저장한 방향을 IR 이 못 읽는다.
+    #[test]
+    fn port_direction_wire_spelling_matches_serde() {
+        for direction in [PortDirection::In, PortDirection::Out, PortDirection::Both] {
+            assert_eq!(
+                serde_json::to_value(direction).unwrap(),
+                serde_json::Value::String(direction.as_wire().to_owned()),
+                "{direction:?}"
+            );
+        }
+    }
+
     #[test]
     fn port_serde_roundtrip() {
         let port = Port {
@@ -350,6 +400,11 @@ mod tests {
             equip_id: Some("E-RACK-1".into()),
             direct_comm: None,
             comm_id: Some("STK02-A".into()),
+            offset: Some(PortOffset {
+                x: 250,
+                y: 0,
+                z: 1200,
+            }),
             workspace: Some(Polygon::new(vec![
                 [4.0, 4.0],
                 [6.0, 4.0],
@@ -366,6 +421,7 @@ mod tests {
         assert_eq!(parsed.direction, PortDirection::In);
         assert_eq!(parsed.equip_id.as_deref(), Some("E-RACK-1"));
         assert_eq!(parsed.comm_id.as_deref(), Some("STK02-A"));
+        assert_eq!(parsed.offset.map(|o| (o.x, o.z)), Some((250, 1200)));
         assert!(parsed.workspace.is_some());
     }
 

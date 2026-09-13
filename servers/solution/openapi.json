@@ -822,6 +822,13 @@
               }
             ]
           },
+          "direction": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Which way payloads move through this port — `In` · `Out` · `Both`\n(absent reads as `Both`, the canonical default). The unit owns it because\nit is **the same axis as the protocol's direction** (ADR-066 Amendment 4\n결정 20): with the protocol here and the direction on the placement, a\nlayout could point a port at a two-way protocol and stand it as inbound."
+          },
           "enabled": {
             "type": "boolean",
             "description": "`false` = broken or blocked. The port stays on the list (disabling is\nnever a deletion — Amendment 1) and every placement reads it as off."
@@ -844,6 +851,17 @@
             ],
             "format": "int32",
             "description": "Stack order of a multi-level rack (0-based, low to high); absent on a\nsingle-level unit. Same meaning as `probe_world::Port::level`."
+          },
+          "offset": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/PortOffset",
+                "description": "Where this port sits on the equipment, from the equipment's own origin in\n**mm** (ADR-066 Amendment 4 결정 21) — the same machine put on another\ndrawing has its doors in the same places. Absent = never measured.\n\n⚠ Not the overlay port's `pose`, which is a position on the site plane in\nmetres. Joining the two is out of scope."
+              }
+            ]
           }
         }
       },
@@ -1646,7 +1664,7 @@
         ],
         "properties": {
           "data": {
-            "description": "`{ \"zones\": [ { id, name, taxonomy, polygon: [[x, y], ...] } ],\n   \"nodes\": [ { id, label?, position: { x, y, theta }, constraints? } ],\n   \"links\": [ { id, from, to, direction, speed_limit?, cost? } ],\n   \"ports\": [ { id, equip_id?, equipment_port_id?, node_id?, direction?, pose?, workspace?,\n                label?, level?, comm_id?, direct_comm?, enabled?, equipment_enabled? } ],\n   \"equipments\": [ { id, equipment_id?, label?, equipment_type?, pose, properties?,\n                      enabled? } ] }`\n— 노드·링크·포트·설비 형태는 `probe_world::entity` 캐노니컬을 따른다. 포트가\n`equipment_port_id` 로 개체 포트를 가리키면 `label`·`level`·`comm_id`·`direct_comm`\n은 **읽을 때 개체에서 채우고** 저장할 때 벗긴다(ADR-066 Amendment 2 ·\nADR-063 Amendment 1); 없으면 물리만 있는 포트로 제 값을 든다. 포트의 「사용」만\n두 층이다(ADR-066 Amendment 3): `enabled` = **이 배치의 오버라이드**(있을 때만\n덮는다 · 저장된다) · `equipment_enabled` = 개체 설계값의 **읽기 전용 파생**.\n실효값은 `port_enabled` 가 정한다. 나머지 네 컬렉션의 `enabled` 는 설계값\n(없으면 true). 설비는 `equipment_id`(기준정보 개체 참조,\nADR-062)가 있으면 `label`·`equipment_type`·`properties`·`type_name`·\n`manufacturer_id`·`type_is_system` 을 **읽을 때 채워 주고** 저장할 때 벗긴다;\n없으면 옛 오버레이(종류 문자열)다. `direct_comm` 은 그 **포트**가 든 규약\n참조(ADR-063 Amendment 1 결정 8 — 배치는 읽기 전용)로, 읽을 때\n`protocol_name`·`protocol_medium`·`protocol_version`·`protocol_stage_count`·\n`protocol_is_system` 을 채워 주고 저장할 때 벗긴다."
+            "description": "`{ \"zones\": [ { id, name, taxonomy, polygon: [[x, y], ...] } ],\n   \"nodes\": [ { id, label?, position: { x, y, theta }, constraints? } ],\n   \"links\": [ { id, from, to, direction, speed_limit?, cost? } ],\n   \"ports\": [ { id, equip_id?, equipment_port_id?, node_id?, pose?, workspace?,\n                label?, level?, comm_id?, direction?, offset?, direct_comm?,\n                enabled?, equipment_enabled? } ],\n   \"equipments\": [ { id, equipment_id?, label?, equipment_type?, pose, properties?,\n                      enabled? } ] }`\n— 노드·링크·포트·설비 형태는 `probe_world::entity` 캐노니컬을 따른다. 포트가\n`equipment_port_id` 로 개체 포트를 가리키면 `label`·`level`·`comm_id`·`direction`·\n`offset`·`direct_comm` 은 **읽을 때 개체에서 채우고** 저장할 때 벗긴다\n(ADR-066 Amendment 2 · **Amendment 4** · ADR-063 Amendment 1); 없으면 물리만\n있는 포트로 제 값을 든다. **배치가 쓰는 것은 접점 노드와 「사용」 둘뿐이다**\n(Amendment 4 결정 22). 포트의 「사용」만 두 층이다(ADR-066 Amendment 3): `enabled` = **이 배치의 오버라이드**(있을 때만\n덮는다 · 저장된다) · `equipment_enabled` = 개체 설계값의 **읽기 전용 파생**.\n실효값은 `port_enabled` 가 정한다. 나머지 네 컬렉션의 `enabled` 는 설계값\n(없으면 true). 설비는 `equipment_id`(기준정보 개체 참조,\nADR-062)가 있으면 `label`·`equipment_type`·`properties`·`type_name`·\n`manufacturer_id`·`type_is_system` 을 **읽을 때 채워 주고** 저장할 때 벗긴다;\n없으면 옛 오버레이(종류 문자열)다. `direct_comm` 은 그 **포트**가 든 규약\n참조(ADR-063 Amendment 1 결정 8 — 배치는 읽기 전용)로, 읽을 때\n`protocol_name`·`protocol_medium`·`protocol_version`·`protocol_stage_count`·\n`protocol_is_system` 을 채워 주고 저장할 때 벗긴다."
           },
           "solution_id": {
             "type": "string",
@@ -1861,6 +1879,30 @@
           "usage_count": {
             "type": "integer",
             "format": "int32"
+          }
+        }
+      },
+      "PortOffset": {
+        "type": "object",
+        "description": "Where a port sits on its equipment, in mm from the equipment's origin — the\nsame shape the World IR carries (`probe_world::PortOffset`).",
+        "required": [
+          "x",
+          "y",
+          "z"
+        ],
+        "properties": {
+          "x": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "y": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "z": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Height above the equipment's base. `0` is the base, not \"unknown\"."
           }
         }
       },

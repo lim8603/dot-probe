@@ -56,15 +56,17 @@ pub struct Overlay {
     /// `{ "zones": [ { id, name, taxonomy, polygon: [[x, y], ...] } ],
     ///    "nodes": [ { id, label?, position: { x, y, theta }, constraints? } ],
     ///    "links": [ { id, from, to, direction, speed_limit?, cost? } ],
-    ///    "ports": [ { id, equip_id?, equipment_port_id?, node_id?, direction?, pose?, workspace?,
-    ///                 label?, level?, comm_id?, direct_comm?, enabled?, equipment_enabled? } ],
+    ///    "ports": [ { id, equip_id?, equipment_port_id?, node_id?, pose?, workspace?,
+    ///                 label?, level?, comm_id?, direction?, offset?, direct_comm?,
+    ///                 enabled?, equipment_enabled? } ],
     ///    "equipments": [ { id, equipment_id?, label?, equipment_type?, pose, properties?,
     ///                       enabled? } ] }`
     /// — 노드·링크·포트·설비 형태는 `probe_world::entity` 캐노니컬을 따른다. 포트가
-    /// `equipment_port_id` 로 개체 포트를 가리키면 `label`·`level`·`comm_id`·`direct_comm`
-    /// 은 **읽을 때 개체에서 채우고** 저장할 때 벗긴다(ADR-066 Amendment 2 ·
-    /// ADR-063 Amendment 1); 없으면 물리만 있는 포트로 제 값을 든다. 포트의 「사용」만
-    /// 두 층이다(ADR-066 Amendment 3): `enabled` = **이 배치의 오버라이드**(있을 때만
+    /// `equipment_port_id` 로 개체 포트를 가리키면 `label`·`level`·`comm_id`·`direction`·
+    /// `offset`·`direct_comm` 은 **읽을 때 개체에서 채우고** 저장할 때 벗긴다
+    /// (ADR-066 Amendment 2 · **Amendment 4** · ADR-063 Amendment 1); 없으면 물리만
+    /// 있는 포트로 제 값을 든다. **배치가 쓰는 것은 접점 노드와 「사용」 둘뿐이다**
+    /// (Amendment 4 결정 22). 포트의 「사용」만 두 층이다(ADR-066 Amendment 3): `enabled` = **이 배치의 오버라이드**(있을 때만
     /// 덮는다 · 저장된다) · `equipment_enabled` = 개체 설계값의 **읽기 전용 파생**.
     /// 실효값은 `port_enabled` 가 정한다. 나머지 네 컬렉션의 `enabled` 는 설계값
     /// (없으면 true). 설비는 `equipment_id`(기준정보 개체 참조,
@@ -587,7 +589,9 @@ fn validate_ports(
         }
 
         // 방향은 있으면 In/Out/Both 중 하나 — 없으면 Both(양방향)로 읽힌다
-        // (`probe_world::PortDirection`). 오타를 저장 시점에 막는다.
+        // (`probe_world::PortDirection`). 오타를 저장 시점에 막는다. 참조 포트에서는
+        // 개체가 드는 값이라 저장에서 벗겨지므로, 이 검증이 남는 자리는 물리 포트다
+        // (ADR-066 Amendment 4 결정 22).
         if let Some(direction) = p.get("direction")
             && !direction
                 .as_str()
@@ -771,10 +775,15 @@ pub(crate) fn equipment_refs(data: &Value) -> Vec<Uuid> {
 /// 개체 포트에서 오는 키 — 참조 포트(`equipment_port_id`)는 저장 때 벗기고 읽을 때
 /// 채운다. `enabled` 는 **여기 없다**: 포트의 「사용」은 배치가 드는 오버라이드이고
 /// (ADR-066 Amendment 3 결정 16) 개체 값은 `equipment_enabled` 로 따로 내려간다.
-const DERIVED_PORT_KEYS: [&str; 5] = [
+///
+/// 방향과 오프셋이 합류한 것은 Amendment 4 결정 20·21 이다 — 배치가 쓰는 것은
+/// 접점 노드(`node_id`)와 「사용」(`enabled`) 둘뿐이다.
+const DERIVED_PORT_KEYS: [&str; 7] = [
     "label",
     "level",
     "comm_id",
+    "direction",
+    "offset",
     "direct_comm",
     "equipment_enabled",
 ];
@@ -1132,6 +1141,12 @@ fn apply_unit_ports(data: &mut Value, units: &[UnitPorts]) {
             }
             if let Some(comm) = &fact.comm_id {
                 obj.insert("comm_id".into(), json!(comm));
+            }
+            if let Some(direction) = &fact.direction {
+                obj.insert("direction".into(), json!(direction));
+            }
+            if let Some(offset) = &fact.offset {
+                obj.insert("offset".into(), json!(offset));
             }
             if let Some(dc) = &fact.direct_comm {
                 obj.insert("direct_comm".into(), json!(dc));
