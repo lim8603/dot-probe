@@ -955,6 +955,13 @@
     },
     "title": "解决方案管理",
     "filterPlaceholder": "按名称搜索",
+    "filterAll": "全部",
+    "updateAvailable": "可更新",
+    "updateAvailableHint": "背景 v{{latest}} 已发布 — 该解决方案位于 v{{pinned}}",
+    "rowMeta": "{{org}} · 背景 {{map}} {{version}} · 机器人 {{count}} 台",
+    "unpinned": "无版本",
+    "detailPlaceholderTitle": "请选择解决方案",
+    "detailPlaceholderDescription": "在左侧列表中选择后，这里显示构成 · 机器人分配 · 闸门",
     "columns": {
       "name": "名称",
       "lifecycle": "状态",

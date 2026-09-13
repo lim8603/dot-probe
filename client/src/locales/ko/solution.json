@@ -955,6 +955,13 @@
     },
     "title": "솔루션 관리",
     "filterPlaceholder": "이름으로 검색",
+    "filterAll": "전체",
+    "updateAvailable": "업데이트 가능",
+    "updateAvailableHint": "배경 v{{latest}} 이 발행됐습니다 — 이 솔루션은 v{{pinned}} 위에 있습니다",
+    "rowMeta": "{{org}} · 배경 {{map}} {{version}} · 로봇 {{count}}대",
+    "unpinned": "버전 없음",
+    "detailPlaceholderTitle": "솔루션을 고르세요",
+    "detailPlaceholderDescription": "왼쪽 목록에서 고르면 구성 · 로봇 배정 · 게이트가 여기에 섭니다",
     "columns": {
       "name": "이름",
       "lifecycle": "상태",

@@ -27,7 +27,6 @@ import WorkInstructionsView from './features/master/WorkInstructionsView';
 import BackgroundsView from './features/master/BackgroundsView';
 import JobTemplatesView from './features/master/JobTemplatesView';
 import SolutionsView from './features/solution/SolutionsView';
-import SolutionDetailView from './features/solution/SolutionDetailView';
 import OrderSimulationView from './features/simulation/OrderSimulationView';
 import SettingsView from './features/settings/SettingsView';
 // 편집기만 OpenLayers 를 쓴다 — 관제/기준정보 화면이 지도 엔진을 지고 다니지
@@ -88,23 +87,19 @@ function AppRoutes() {
                   </ProtectedRoute>
                 }
               />
-              {/* 솔루션 — 목록 + 상세(J5 탭 레이아웃, TASK-058E) */}
-              <Route
-                path="solutions"
-                element={
-                  <ProtectedRoute permission="solution:read">
-                    <SolutionsView />
-                  </ProtectedRoute>
-                }
-              />
-              <Route
-                path="solutions/:id"
-                element={
-                  <ProtectedRoute permission="solution:read">
-                    <SolutionDetailView />
-                  </ProtectedRoute>
-                }
-              />
+              {/* 솔루션 — 목록과 상세가 한 페이지(TASK-178 S1). 고른 솔루션은 주소가
+                  든다: 참조표 · 로봇 개체의 링크와 복사 뒤 이동이 같은 화면에 닿는다. */}
+              {(['solutions', 'solutions/:id'] as const).map((path) => (
+                <Route
+                  key={path}
+                  path={path}
+                  element={
+                    <ProtectedRoute permission="solution:read">
+                      <SolutionsView />
+                    </ProtectedRoute>
+                  }
+                />
+              ))}
               {/* 레이아웃 편집기 (TASK-059, ADR-020 합성). 진입은 read —
                   편집·저장만 solution:write 로 잠긴다 (ia_map RBAC). */}
               <Route

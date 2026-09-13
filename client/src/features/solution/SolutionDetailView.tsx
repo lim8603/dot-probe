@@ -10,11 +10,9 @@ import {
   DialogActions,
   DialogContent,
   DialogTitle,
-  IconButton,
   Link,
   Menu,
   MenuItem,
-  Paper,
   Stack,
   Tab,
   Table,
@@ -111,7 +109,7 @@ function parseAssignments(value: unknown): AssignmentRow[] {
  * "배경 업데이트"(명시적 재핀)는 도메인 규칙(ADR-020 Live 불변)에 따라 Draft
  * 전용으로 렌더한다 — J5 시안의 Live 노출은 도메인 규칙이 우선한다(#092).
  */
-export default function SolutionDetailView() {
+export default function SolutionDetailView({ onChanged }: { onChanged?: () => void }) {
   const { id = '' } = useParams();
   const { t } = useTranslation('solution');
   const { t: tc } = useTranslation('common');
@@ -291,6 +289,8 @@ export default function SolutionDetailView() {
           await load();
         }
         toast(successMessage, 'success');
+        // 목록 행이 같은 사실(상태 칩 · 배경 버전 · 로봇 수)을 든다 — 옆 칸에 알린다.
+        onChanged?.();
         return true;
       } catch (error) {
         if (error instanceof ApiError && error.status === 412) {
@@ -304,7 +304,7 @@ export default function SolutionDetailView() {
         setBusy(false);
       }
     },
-    [toast, tc, load, id],
+    [toast, tc, load, id, onChanged],
   );
 
   /** 정의(전체 치환 PUT) 저장 — ETag/updateBody 는 여기서만 다룬다. */
@@ -413,14 +413,12 @@ export default function SolutionDetailView() {
     );
 
   return (
-    <Box sx={{ p: 2 }}>
-      {/* ── 헤더 밴드 (J5) ── */}
-      <Paper variant="outlined" sx={{ p: 2 }}>
+    <Box>
+      {/* ── 헤더 밴드 (J5) ── 목록 오른쪽 칸 자체가 카드라 안쪽은 테두리 없이 구분선만 긋는다. */}
+      <Box sx={{ p: 2, borderBottom: 1, borderColor: 'divider' }}>
         <Stack direction="row" spacing={2} alignItems="flex-start" justifyContent="space-between" flexWrap="wrap" useFlexGap>
           <Stack direction="row" spacing={1.25} alignItems="center" flexWrap="wrap" useFlexGap>
-            <IconButton size="small" onClick={() => void navigate('/solutions')} aria-label={t('detail.backToList')}>
-              <ArrowBackIcon fontSize="small" />
-            </IconButton>
+            {/* 뒤로 가기는 없다 — 목록이 바로 왼쪽에 있다(TASK-178 S1). */}
             <Typography variant="h6">{solution.name}</Typography>
             <Chip
               size="small"
@@ -530,10 +528,10 @@ export default function SolutionDetailView() {
           </Stack>
         </Stack>
         {/* 머리의 배경 핀 줄은 걷었다(마스터 1차 수정) — 같은 값이 구성 탭 첫 행에 선다. */}
-      </Paper>
+      </Box>
 
       {/* ── 탭 ── */}
-      <Paper variant="outlined" sx={{ mt: 2 }}>
+      <Box>
         <Tabs value={tab} onChange={(_, value: TabKey) => setTab(value)} sx={{ borderBottom: 1, borderColor: 'divider', px: 2 }}>
           <Tab value="composition" label={t('detail.tabs.composition')} />
           <Tab value="robots" label={t('detail.tabs.robots')} />
@@ -587,12 +585,15 @@ export default function SolutionDetailView() {
                     ? t('detail.reasons.notDraft')
                     : null
               }
-              onPromoted={() => void load()}
+              onPromoted={() => {
+                void load();
+                onChanged?.();
+              }}
             />
           )}
           {tab === 'history' && <HistoryTab solutionId={solution.id} version={solution.version} />}
         </Box>
-      </Paper>
+      </Box>
 
       {/* 다이얼로그 상태 리셋 = 열릴 때만 마운트(리마운트 관용구, lint set-state-in-effect 회피) */}
       {lineageOpen && (

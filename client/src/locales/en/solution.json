@@ -955,6 +955,13 @@
     },
     "title": "Solution management",
     "filterPlaceholder": "Search by name",
+    "filterAll": "All",
+    "updateAvailable": "Update available",
+    "updateAvailableHint": "Background v{{latest}} is published — this solution is on v{{pinned}}",
+    "rowMeta": "{{org}} · background {{map}} {{version}} · robots {{count}}",
+    "unpinned": "no version",
+    "detailPlaceholderTitle": "Pick a solution",
+    "detailPlaceholderDescription": "Choose one on the left to see its composition, robot assignment and gate here",
     "columns": {
       "name": "Name",
       "lifecycle": "Status",

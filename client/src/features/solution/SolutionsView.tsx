@@ -2,33 +2,41 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Controller, useForm, useWatch } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { z } from 'zod';
-import { Box, Chip, MenuItem, Stack, TextField, Typography } from '@mui/material';
-import { PushPin as PushPinOutlinedIcon } from '../../components/icons';
+import { Box, Button, Chip, IconButton, MenuItem, Stack, TextField, Tooltip, Typography } from '@mui/material';
+import { DeleteOutline as DeleteIcon } from '../../components/icons';
 import type { GridColDef } from '@mui/x-data-grid';
 import { useTranslation } from 'react-i18next';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useParams } from 'react-router-dom';
 import CrudTable from '../../components/CrudTable/CrudTable';
+import MasterDetailLayout from '../../components/CrudTable/MasterDetailLayout';
 import CrudEditFormDialog from '../../components/CrudForm/CrudEditFormDialog';
 import CrudConfirmDeleteDialog from '../../components/CrudForm/CrudConfirmDeleteDialog';
 import { useCrudResource } from '../../hooks/useCrudResource';
 import { useCrudEditDialog } from '../../hooks/useCrudEditDialog';
 import { useCrudGridModels } from '../../hooks/useCrudGridModels';
 import { useDebouncedCallback } from '../../hooks/useDebouncedCallback';
+import { useAppDispatch } from '../../app/hooks';
+import { notificationEnqueued } from '../ui/uiSlice';
 import { usePermission } from '../auth/usePermission';
 import { apiClient, buildPageQuery } from '../../api/client';
 import type { Paged } from '../../api/types';
 import { type components } from '../../api/types';
 import { OrganizationFilter, OrganizationSelect } from '../master/OrganizationField';
-import { useOrganizations } from '../master/useOrganizations';
+import { useOrganizationLabel, useOrganizations } from '../master/useOrganizations';
 import { useOrganizationFilter } from '../master/useOrganizationFilter';
-import { isRunning, lifecycleChip, shortHash } from './solutionMeta';
+import { isRunning, lifecycleChip, robotCountOf, shortHash, updateAvailable } from './solutionMeta';
 import { SimulatorSelect } from './RunModeFields';
 import { useSimulatorCandidates } from './runMode';
 import { useMapVersions } from './useMapVersions';
+import SolutionDetailView from './SolutionDetailView';
 
 type Solution = components['schemas']['Solution'];
+type SolutionRow = components['schemas']['SolutionRow'];
 type CreateSolution = components['schemas']['CreateSolution'];
 type BackgroundMap = components['schemas']['Map'];
+
+/** 상태 필터 칩 — 빈 값 = 전체. 라이프사이클 축만 거른다(실행 축은 상세가 말한다). */
+const LIFECYCLE_FILTERS = ['', 'draft', 'live', 'retired'] as const;
 
 interface FormValues {
   name: string;
@@ -56,20 +64,27 @@ const EMPTY_FORM: FormValues = {
 };
 
 /**
- * 솔루션 목록 (TASK-058E, ui_spec §3.1.2 목록 행).
+ * 솔루션 관리 — 목록과 상세가 한 페이지다 (TASK-178 S1 · 시안 `SolutionListView`).
  *
- * 상태 Chip(승격 축) + 배경 핀(배경명@해시) 컬럼. 행 클릭 = 상세(J5 탭 레이아웃)
- * 이동 — 편집·승격·복사는 전부 상세 소관이라 목록 액션은 생성/삭제만 둔다.
- * 라이브(단일 라이브 불변식)와 실행 중 행은 삭제가 비활성화된다(서버 409 대응).
+ * 좌 452 목록은 고르기 위한 정보만 싣는다: 이름 · 상태 칩(+「업데이트 가능」) · 조직 ·
+ * 배경 @ 버전 · 로봇 수. 우 칸이 상세다. **고른 솔루션은 주소가 든다** — 참조표 · 로봇
+ * 개체가 거는 `/solutions/:id` 링크와 복사 뒤 이동이 모두 이 화면의 선택이 된다.
+ * 행 액션은 복사와 삭제다(라이브 · 실행 중은 삭제 잠김 = 서버 409 대응).
  */
 export default function SolutionsView() {
-  const { t, i18n } = useTranslation('solution');
+  const { t } = useTranslation('solution');
+  const { t: tc } = useTranslation('common');
   const navigate = useNavigate();
+  const dispatch = useAppDispatch();
+  const { id: selectedId = null } = useParams();
   const canWrite = usePermission('solution:write');
-  const crud = useCrudResource<Solution, CreateSolution>('solutions');
+  const crud = useCrudResource<SolutionRow, CreateSolution>('solutions');
   const grid = useCrudGridModels(crud);
+  const orgs = useOrganizations();
+  const orgFilter = useOrganizationFilter(crud);
+  const orgLabel = useOrganizationLabel(orgs.byId);
 
-  // 배경 핀 표기용 배경(레이아웃) 이름 사전 — 목록 화면에서 1회 로드.
+  // 생성 폼의 배경 고르기 — 목록 행은 서버가 배경 이름을 싣는다(0065).
   const [maps, setMaps] = useState<BackgroundMap[]>([]);
   useEffect(() => {
     let cancelled = false;
@@ -79,16 +94,12 @@ export default function SolutionsView() {
         if (!cancelled) setMaps(paged.items);
       })
       .catch(() => {
-        /* 이름 사전 실패 시 해시만 표기 — 목록 자체는 영향 없음 */
+        /* 폼이 「등록된 배경이 없습니다」로 말한다 — 목록 자체는 영향 없음 */
       });
     return () => {
       cancelled = true;
     };
   }, []);
-  const mapName = useCallback(
-    (id: string) => maps.find((l) => l.id === id)?.name ?? '',
-    [maps],
-  );
 
   const formSchema = useMemo(
     () =>
@@ -114,88 +125,161 @@ export default function SolutionsView() {
     if (!mapVersionValue && versions.length > 0) form.setValue('map_version_id', versions[0].id);
   }, [form, mapVersionValue, versions]);
 
-  const resetForm = useCallback(
-    (data: Solution | null) => {
-      form.reset(
-        data
-          ? {
-              name: data.name,
-              map_id: data.map_id,
-              map_version_id: data.map_version_id ?? '',
-              organization_id: data.organization_id ?? '',
-              sim_order_sw_instance_id: data.sim_order_sw_instance_id ?? '',
-              sim_robot_sw_instance_id: data.sim_robot_sw_instance_id ?? '',
-            }
-          : EMPTY_FORM,
-      );
-    },
-    [form],
-  );
-  // 편집(openEdit)은 의도적으로 미배선 — 정의 수정은 상세(J5)의 lifecycle 게이트가
+  const resetForm = useCallback(() => form.reset(EMPTY_FORM), [form]);
+  // 편집(openEdit)은 의도적으로 미배선 — 정의 수정은 상세의 lifecycle 게이트가
   // 담당하고, 이 폼의 CreateSolution 바디는 서버 UpdateSolution 계약과 다르다.
-  const edit = useCrudEditDialog<Solution, CreateSolution>(crud, resetForm);
-  const orgs = useOrganizations();
-  const orgFilter = useOrganizationFilter(crud);
+  const edit = useCrudEditDialog<SolutionRow, CreateSolution>(crud, resetForm);
 
-  const { patchFilter } = crud;
+  const { patchFilter, refresh } = crud;
   const onNameFilterChange = useDebouncedCallback((value: string) => {
     patchFilter('name', value);
   });
+  const lifecycleFilter = crud.query.filters.lifecycle ?? '';
+
+  const [cloning, setCloning] = useState(false);
+  /** 행의 복사 — 머리 버튼과 같은 서버 동작이고, 새 초안이 곧바로 선택된다. */
+  const cloneRow = useCallback(
+    async (row: SolutionRow) => {
+      setCloning(true);
+      try {
+        const copy = await apiClient.post<Solution>(`/solutions/${row.id}/clone`, {
+          name: t('detail.cloneName', { name: row.name }),
+        });
+        dispatch(notificationEnqueued(t('detail.cloned'), 'success'));
+        refresh();
+        void navigate(`/solutions/${copy.id}`);
+      } catch (error) {
+        dispatch(notificationEnqueued(error instanceof Error ? error.message : String(error), 'error'));
+      } finally {
+        setCloning(false);
+      }
+    },
+    [dispatch, navigate, refresh, t],
+  );
+
+  const { openDelete } = edit;
+  const deleteRow = useCallback(
+    (rowId: string) => {
+      // 보고 있는 것을 지우면 오른쪽 칸이 설 자리를 잃는다 — 확인을 여는 순간 선택을
+      // 푼다(확인 창이 이름을 든다).
+      if (rowId === selectedId) void navigate('/solutions');
+      void openDelete(rowId);
+    },
+    [navigate, openDelete, selectedId],
+  );
 
   const columns: GridColDef[] = useMemo(
     () => [
-      { field: 'name', headerName: t('solutions.columns.name'), flex: 1, minWidth: 160 },
       {
-        field: 'lifecycle',
-        headerName: t('solutions.columns.lifecycle'),
-        width: 110,
-        renderCell: (params) => {
-          const value = String(params.value);
-          const chip = lifecycleChip(value);
-          return (
-            <Chip
-              label={t(`solutions.lifecycle.${value}`, { defaultValue: value })}
-              size="small"
-              color={chip.color}
-              variant={chip.variant}
-            />
-          );
-        },
-      },
-      { field: 'state', headerName: t('solutions.columns.state'), width: 150 },
-      {
-        field: 'map_id',
-        headerName: t('solutions.columns.background'),
+        field: 'name',
+        headerName: t('solutions.columns.name'),
         flex: 1,
-        minWidth: 200,
-        sortable: false,
+        minWidth: 150,
         renderCell: (params) => {
-          const row = params.row as Solution;
-          const name = mapName(row.map_id);
+          const row = params.row as SolutionRow;
+          const version =
+            row.map_version_no != null ? `@ v${row.map_version_no}` : t('solutions.unpinned');
           return (
-            <Stack direction="row" spacing={0.5} alignItems="center" sx={{ overflow: 'hidden' }}>
-              <PushPinOutlinedIcon sx={{ fontSize: 14, color: 'text.secondary' }} />
-              <Typography variant="body2" noWrap>
-                {name ? `${name} ` : ''}
-                {/* 해시 = 승격 산출물(ADR-067) — 초안은 아직 없다 */}
-                {row.world_pack_hash && (
-                  <Box component="span" sx={{ fontFamily: 'monospace', color: 'text.secondary' }}>
-                    @{shortHash(row.world_pack_hash)}
-                  </Box>
-                )}
+            <Stack sx={{ justifyContent: 'center', height: '100%', minWidth: 0 }}>
+              <Typography noWrap sx={{ fontSize: 13.5, fontWeight: 600, lineHeight: 1.3 }}>
+                {row.name}
+              </Typography>
+              {/* 서브라인은 셀의 접근성 이름에서 뺀다 — 이름으로 행을 찾는 코드(E2E)와
+                  낭독기가 「이름」 하나로 셀을 부르게(배경 목록과 같은 관용구). */}
+              <Typography aria-hidden noWrap sx={{ fontSize: 11.5, color: 'text.disabled' }}>
+                {t('solutions.rowMeta', {
+                  org: orgLabel(row.organization_id),
+                  map: row.map_name,
+                  version,
+                  count: robotCountOf(row.robot_assignments),
+                })}
               </Typography>
             </Stack>
           );
         },
       },
       {
-        field: 'created_at',
-        headerName: t('solutions.columns.createdAt'),
-        width: 170,
-        valueFormatter: (value: string) => new Date(value).toLocaleString(i18n.language),
+        field: 'lifecycle',
+        headerName: t('solutions.columns.lifecycle'),
+        width: 88,
+        renderCell: (params) => {
+          const row = params.row as SolutionRow;
+          const chip = lifecycleChip(row.lifecycle);
+          return (
+            <Stack spacing={0.5} alignItems="flex-start" justifyContent="center" sx={{ height: '100%' }}>
+              <Chip
+                size="small"
+                label={t(`solutions.lifecycle.${row.lifecycle}`, { defaultValue: row.lifecycle })}
+                color={chip.color}
+                variant={chip.variant}
+              />
+              {updateAvailable(row) && (
+                <Tooltip
+                  title={t('solutions.updateAvailableHint', {
+                    latest: row.map_latest_version_no,
+                    pinned: row.map_version_no,
+                  })}
+                >
+                  <Chip
+                    size="small"
+                    color="warning"
+                    variant="outlined"
+                    label={t('solutions.updateAvailable')}
+                    sx={{ height: 20, fontSize: 11 }}
+                    data-testid="solution-update-available"
+                  />
+                </Tooltip>
+              )}
+            </Stack>
+          );
+        },
+      },
+      {
+        // 행 액션 = 복사 · 삭제 한 칸. CrudTable 의 아이콘 칸은 편집 자리까지 100px 을
+        // 잡아 452 목록에서 이름 줄을 먹었다 — 이 목록의 편집은 상세 소관이라 둘만 선다.
+        field: '_actions',
+        headerName: '',
+        width: 92,
+        sortable: false,
+        filterable: false,
+        disableColumnMenu: true,
+        renderCell: (params) => {
+          if (!canWrite) return null;
+          const row = params.row as SolutionRow;
+          // 라이브 · 실행 중은 서버가 409 로 막는다 — 누르기 전에 잠근다.
+          const deletable = row.lifecycle !== 'live' && !isRunning(row.state);
+          return (
+            <Stack direction="row" alignItems="center" sx={{ height: '100%' }}>
+              <Button
+                size="small"
+                variant="text"
+                disabled={cloning}
+                sx={{ minWidth: 0, px: 0.75 }}
+                // 행 선택까지 번지지 않게 — CrudTable 액션 칸과 같은 규칙.
+                onClick={(event) => {
+                  event.stopPropagation();
+                  void cloneRow(row);
+                }}
+              >
+                {t('detail.clone')}
+              </Button>
+              <IconButton
+                size="small"
+                disabled={!deletable}
+                aria-label={tc('action.delete')}
+                onClick={(event) => {
+                  event.stopPropagation();
+                  deleteRow(row.id);
+                }}
+              >
+                <DeleteIcon fontSize="small" />
+              </IconButton>
+            </Stack>
+          );
+        },
       },
     ],
-    [t, i18n.language, mapName],
+    [t, tc, orgLabel, canWrite, cloning, cloneRow, deleteRow],
   );
 
   const onSubmit = form.handleSubmit(async (values) => {
@@ -212,32 +296,63 @@ export default function SolutionsView() {
   });
 
   return (
-    <Box sx={{ p: 2 }}>
-      <CrudTable
-        title={t('solutions.title')}
-        columns={columns}
-        rows={crud.items}
-        rowCount={crud.total}
-        loading={crud.loading}
-        {...grid}
-        onRowClick={(id) => void navigate(`/solutions/${String(id)}`)}
-        toolbarSlot={
-          <>
-            <TextField
-              size="small"
-              placeholder={t('solutions.filterPlaceholder')}
-              onChange={(e) => onNameFilterChange(e.target.value.trim())}
-            />
-            <OrganizationFilter
-              organizations={orgs.organizations}
-              value={orgFilter.value}
-              onChange={orgFilter.onChange}
-            />
-          </>
+    <Box sx={{ p: 2, height: '100%', boxSizing: 'border-box' }}>
+      <MasterDetailLayout
+        placeholder={{
+          title: t('solutions.detailPlaceholderTitle'),
+          description: t('solutions.detailPlaceholderDescription'),
+        }}
+        list={
+          <CrudTable
+            title={t('solutions.title')}
+            titleBadge={crud.total}
+            fillHeight
+            columns={columns}
+            rows={crud.items}
+            rowCount={crud.total}
+            loading={crud.loading}
+            {...grid}
+            onRowClick={(rowId) =>
+              void navigate(String(rowId) === selectedId ? '/solutions' : `/solutions/${String(rowId)}`)
+            }
+            selectedRowId={selectedId}
+            toolbarSlot={
+              <>
+                <Stack direction="row" spacing={0.5} data-testid="solution-lifecycle-filter">
+                  {LIFECYCLE_FILTERS.map((value) => (
+                    <Chip
+                      key={value || 'all'}
+                      size="small"
+                      clickable
+                      label={value ? t(`solutions.lifecycle.${value}`) : t('solutions.filterAll')}
+                      color={lifecycleFilter === value ? 'primary' : 'default'}
+                      variant={lifecycleFilter === value ? 'filled' : 'outlined'}
+                      onClick={() => patchFilter('lifecycle', value)}
+                    />
+                  ))}
+                </Stack>
+                <OrganizationFilter
+                  organizations={orgs.organizations}
+                  value={orgFilter.value}
+                  onChange={orgFilter.onChange}
+                />
+                <TextField
+                  size="small"
+                  placeholder={t('solutions.filterPlaceholder')}
+                  onChange={(e) => onNameFilterChange(e.target.value.trim())}
+                />
+              </>
+            }
+            onAdd={canWrite ? edit.openCreate : undefined}
+          />
         }
-        onAdd={canWrite ? edit.openCreate : undefined}
-        onDelete={canWrite ? (id) => void edit.openDelete(id) : undefined}
-        deletableRow={(row) => row.lifecycle !== 'live' && !isRunning(String(row.state))}
+        detail={
+          selectedId ? (
+            <Box sx={{ flex: 1, minHeight: 0, overflowY: 'auto' }} data-testid="solution-detail">
+              <SolutionDetailView onChanged={refresh} />
+            </Box>
+          ) : null
+        }
       />
 
       {/* 생성 전용(편집은 상세 소관) — edit 상태에 도달하지 않아 두 제목이 같다. */}

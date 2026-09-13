@@ -13,6 +13,11 @@ export async function publishBackgroundVersion(
   request: APIRequestContext,
   auth: { headers: { Authorization: string } },
   mapId: string,
+  /**
+   * 같은 도면을 같은 배경에 다시 올리면 서버가 409 로 거절한다(내용 해시 = 도면 + 매핑 + CRS).
+   * 두 번째 버전이 필요한 spec 은 원점을 옮겨 **다른 CRS** 로 발행한다.
+   */
+  originX = 0,
 ): Promise<string> {
   const dxf = await readFile(fileURLToPath(new URL('fixtures/site-plan.dxf', import.meta.url)));
   const staged = (await (
@@ -31,7 +36,7 @@ export async function publishBackgroundVersion(
         layer_mapping: staged.layers.map((l) => ({ layer: l.name, semantic: 'drawing' })),
         crs: {
           unit_scale: staged.detected_unit_scale ?? 0.001,
-          origin_x: 0,
+          origin_x: originX,
           origin_y: 0,
           y_axis_down: false,
         },

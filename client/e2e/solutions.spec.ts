@@ -67,12 +67,27 @@ test('솔루션 생성→승격→클론→라이브 스위칭 + 이력', async 
   await dialog.getByRole('button', { name: '저장' }).click();
   await expect(dialog).toBeHidden();
 
-  // ── 행 등장 → 상세(J5): Draft 배지 + 배경 핀 표기 ────────────────────────
+  // ── 행 등장: 한 줄이 조직 · 배경 @ 버전 · 로봇 수를 든다 (TASK-178 S1) ──────
   await page.getByPlaceholder('이름으로 검색').fill(solName);
-  await expect(rowByName(page, solName)).toBeVisible();
+  const row = rowByName(page, solName);
+  await expect(row).toBeVisible();
+  await expect(row).toContainText(`${orgName} · 배경 ${mapName} @ v1 · 로봇 0대`);
+  await expect(row.getByTestId('solution-update-available')).toHaveCount(0);
+
+  // 배경에 새 버전이 발행되면 그 행이 「업데이트 가능」을 말한다 — 핀은 움직이지 않는다.
+  await publishBackgroundVersion(request, auth, map.id, 1);
+  await page.reload();
+  await page.getByPlaceholder('이름으로 검색').fill(solName);
+  await expect(row.getByTestId('solution-update-available')).toBeVisible();
+  await expect(row).toContainText(`${mapName} @ v1`);
+
+  // ── 행을 고르면 상세가 **같은 페이지 오른쪽**에 선다(주소가 선택을 든다) ────
   await page.getByRole('gridcell', { name: solName, exact: true }).click();
-  await expect(page.getByRole('heading', { name: solName })).toBeVisible();
-  await expect(page.getByText('초안', { exact: true })).toBeVisible();
+  const detail = page.getByTestId('solution-detail');
+  await expect(detail.getByRole('heading', { name: solName })).toBeVisible();
+  await expect(page.getByRole('heading', { name: '솔루션 관리', exact: true })).toBeVisible();
+  await expect(page).toHaveURL(/\/solutions\/[0-9a-f-]{36}$/);
+  await expect(page.getByTestId('solution-lifecycle-chip')).toHaveText('초안');
   // 배경 핀은 구성 탭 첫 행 한 자리다(머리의 핀 줄은 마스터 1차 수정으로 걷혔다).
   await expect(page.getByTestId('solution-background-pin')).toContainText(mapName);
 
@@ -121,9 +136,10 @@ test('솔루션 생성→승격→클론→라이브 스위칭 + 이력', async 
   await expect(page.getByTestId('gate-verdict-age')).toContainText('방금 판정한 결과입니다');
 
   // ── 복사(clone): 새 Draft 상세로 이동, 배경 핀 유지 ──────────────────────
-  await page.getByRole('button', { name: '복사' }).click();
-  await expect(page.getByRole('heading', { name: cloneName })).toBeVisible();
-  await expect(page.getByText('초안', { exact: true })).toBeVisible();
+  // 행에도 같은 버튼이 서므로 상세 머리의 것을 고른다.
+  await detail.getByRole('button', { name: '복사' }).click();
+  await expect(detail.getByRole('heading', { name: cloneName })).toBeVisible();
+  await expect(page.getByTestId('solution-lifecycle-chip')).toHaveText('초안');
   await expect(page.getByTestId('solution-background-pin')).toContainText(mapName);
 
   // ── 복사본 승격 = 라이브 스위칭: 대체 안내 → 원본 Retired ────────────────
