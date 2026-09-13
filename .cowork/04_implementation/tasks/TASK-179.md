@@ -2,7 +2,7 @@
 
 | 항목 | 값 |
 |---|---|
-| 상태 | **Planned (#194)** — ADR-068 Accepted. 착수 = TASK-178 S0(설계값 `enabled` · 개체 포트) 뒤 · 시안(관제 맵 팝업 「사용」 · 꺼진 것 목록) 회신 뒤 |
+| 상태 | **In Progress (#198)** — **S0 Done**. 착수 조건 둘 다 충족 실사(TASK-178 S0 Done · 시안 회신 = 창구 항목 10 `AppShell` 팝업 · 목록). 남은 것 = S1(Fleet) · S2(관제 화면) |
 | 담당 | Forge + Lux |
 | Milestone | MS-005 (Fleet) · MS-007 (Solution Client) |
 | Intent | INT-004 · INT-005 |
@@ -27,13 +27,27 @@
 
 | # | 내용 | 상태 |
 |---|---|---|
-| S0 | 서버 — 오버라이드 저장(`solution_overrides` 테이블: solution_id · kind · object_id · enabled · reason · changed_by · changed_at · 계열 승계 키) · `GET /solutions/{id}/overrides` · `PUT /solutions/{id}/overrides/{kind}/{object_id}` · `DELETE …`(설계값 복귀) · 매니저 이상 · 라이브만 · 감사 · openapi | Planned |
+| S0 | 서버 — 오버라이드 저장 · `GET /solutions/{id}/overrides` · `PUT …/{kind}/{object_id}` · `DELETE …`(설계값 복귀) · 매니저 이상 · 라이브만 · 감사 · openapi | **Done (#198)** — `solution_overrides`(0064 · PK = 솔루션 · 종류 · 객체 id · CHECK 로 여섯 어휘) + `GET/PUT/DELETE /solutions/{id}/overrides…` · **매니저 이상**(`require_override_write` — 거절 문구가 「맵에서 끄고 켜는 것」을 말한다) · **라이브만**(초안은 편집기를 가리키며 거절) · 감사 둘(`solution.override.set` · `.clear`) · openapi + `generated.ts`. **되돌리기 동사를 두지 않았다** — 행이 없으면 설계값이므로 `DELETE` 가 곧 되돌리기다. 〔**ADR-068 Amendment 1**〕 결정 5ⓐ 가 적은 「솔루션 계열을 따라간다」는 **수단의 서술**이었다. 솔루션에 계열 열이 없고(복제가 부모를 기록하지 않는다), 승격이 이미 `displaced` 로 이전 라이브를 들고 있어 **현장 축**으로 옮기는 편이 작고 뜻이 정확했다 — 수리는 현장의 사실이지 계열의 사실이 아니다. 복사가 아니라 **이동**(보관된 쪽에 남으면 손댈 수 없는 목록이 하나 더 생긴다) · 승격 기록에 `overrides_carried`. 테스트 = 통합 4(라이브만·되돌리기·RBAC·승계) + 단위 2 + **authz 스위프 2행**. |
 | S1 | Fleet — 오버라이드 수신(InitFleet 동봉 + 변경 통지) · 실효값 = 오버라이드 ?? 설계값 · 켜진 부분 그래프 · 포트 맵 재구성 · 꺼진 설비의 포트 제외 · 비가용 로봇 할당 제외 + **KPI 분모 제외** · 재시작 복원 · 스냅샷/WS 에 실효 `enabled` 실어 보내기 | Planned |
 | S2 | 관제 — 맵 꺼짐 표시(글자 + 도형) · 객체 팝업 「사용」 토글(로봇 팝업 포함) · 「지금 꺼진 것 n」 목록 · KPI 분모 · e2e | Planned |
 
 ## 시안
 
 - 요청 = `design/design-context.md` §🎨 #194(관제 맵 팝업 「사용」 · 꺼진 객체 표시 · 꺼진 것 목록 · 로봇 팝업).
+
+## 결정 · 함정
+
+- **승계 축 = 현장(다음 라이브), 계열 열 아님** (ADR-068 Amendment 1). 계열 열을 신설하려다 실사에서
+  되돌렸다 — 승격이 이미 이전 라이브를 알고 있고, ADR 이 적은 목적(「수리가 끝나지 않았으면 새
+  설계에서도 끊긴 채」)은 **현장의 사실**이지 계열의 사실이 아니다.
+- **객체 id 가 UUID 라서 성립한다** — 편집기가 `crypto.randomUUID()` 로 찍는다. 짧은 사람 지정
+  문자열이었다면 무관한 계열에서 온 행이 **엉뚱한 것을 끄는** 사고가 됐다(e2e 시드의 `z1` 이
+  그런 모양이지만 그것은 테스트가 손으로 넣은 값이다).
+- **`Json` 추출기가 인가보다 먼저 돈다** — authz 스위프가 `{}` 를 보내면 게이트 **앞에서** 422 가
+  난다. 어휘에 맞는 본문(`{"enabled": false}`)을 스위프 표에 함께 등록해야 인가를 재게 된다
+  (`sw-instances/control` 이 판 같은 함정).
+- **되돌리기 동사를 두지 않는다** — 「설계값으로 복귀」를 따로 만들면 같은 뜻에 길이 둘이 된다.
+  행이 없으면 설계값이라는 규칙 하나면 `DELETE` 가 그 일을 한다.
 
 ## 메모
 
