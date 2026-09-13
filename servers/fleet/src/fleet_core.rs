@@ -3082,9 +3082,11 @@ impl FleetCore {
     }
 
     /// Allocate tasks whose mission is already bound to a robot, honouring the
-    /// binding. A bound robot that is busy, tripped, or charging simply waits —
-    /// the task stays pending and is offered again next tick, which is what a
-    /// transport wants (the payload is on that robot and nowhere else).
+    /// binding. A bound robot that is busy, tripped, charging, or out of service
+    /// simply waits — the task stays pending and is offered again next tick,
+    /// which is what a transport wants (the payload is on that robot and nowhere
+    /// else). A switched-off robot is the same case: the work waits for it to
+    /// come back rather than going to a robot the order did not name.
     fn allocate_pinned(&self, tasks: &[TaskView], inputs: &[RobotInput]) -> Vec<Allocation> {
         let mut claimed: HashSet<Uuid> = HashSet::new();
         let mut allocations = Vec::new();
@@ -3092,10 +3094,12 @@ impl FleetCore {
             let Some(robot_id) = self.pinned_robot(view.task_id) else {
                 continue;
             };
-            let free = inputs
-                .iter()
-                .any(|input| input.robot_id == robot_id && input.available && !input.tripped)
-                && !self.charge_assignments.contains_key(&robot_id)
+            let free = inputs.iter().any(|input| {
+                input.robot_id == robot_id
+                    && input.available
+                    && !input.tripped
+                    && self.robot_in_service(input)
+            }) && !self.charge_assignments.contains_key(&robot_id)
                 && claimed.insert(robot_id);
             if free {
                 allocations.push(Allocation {
@@ -3114,13 +3118,35 @@ impl FleetCore {
         self.last_grant.remove(&robot_id);
     }
 
+    /// Whether the site has this robot in service (ADR-068 결정 3).
+    ///
+    /// Robots are the one override kind with no design layer: `enabled` for a
+    /// robot is the override or nothing, and nothing means available. The name
+    /// is the **serial** — the stable site name an order pins by
+    /// ([`RobotInput::serial_number`]), not the ephemeral session id, which is
+    /// the only name the two sides share. A robot that connected without one
+    /// therefore cannot be switched off: there is no name to switch.
+    ///
+    /// Switching a robot off does **not** interrupt what it is carrying. It stops
+    /// being given *new* work, which is the same shape as B58 upstream: an
+    /// override cannot recall an order already published.
+    fn robot_in_service(&self, input: &RobotInput) -> bool {
+        input
+            .serial_number
+            .as_deref()
+            .is_none_or(|serial| self.overrides.robot_available(serial))
+    }
+
     fn gather_robot_views(&self, inputs: &[RobotInput]) -> Vec<RobotView> {
         inputs
             .iter()
-            // Exclude tripped robots and any robot in a fleet-managed charge
-            // cycle (it is reserved for charging, not operator work).
+            // Exclude tripped robots, any robot in a fleet-managed charge cycle
+            // (it is reserved for charging, not operator work), and any the site
+            // has taken out of service (ADR-068).
             .filter(|input| {
-                !input.tripped && !self.charge_assignments.contains_key(&input.robot_id)
+                !input.tripped
+                    && !self.charge_assignments.contains_key(&input.robot_id)
+                    && self.robot_in_service(input)
             })
             .map(|input| RobotView {
                 robot_id: input.robot_id,
@@ -3542,6 +3568,94 @@ mod tests {
                 .active_alarms()
                 .any(|a| a.code.as_str() == MISMATCH_CODE),
             "the mismatch clears once the report agrees with itself"
+        );
+    }
+
+    // ── 로봇 축 (ADR-068 결정 3 · TASK-179 S1) ───────────────────────────
+    //
+    // 로봇은 설계층이 없는 유일한 종류다. 배치가 아니라 **할당**으로 솔루션에 닿으므로
+    // 로봇의 `enabled` 는 오버라이드 아니면 없음이고, 없음은 가용을 뜻한다.
+
+    /// 시리얼로 지목해 끈 로봇은 배차 후보에서 빠진다. 이름은 **시리얼**이다 —
+    /// 세션 id 는 재접속마다 바뀌어 사람이 건 것을 붙들 수 없다.
+    #[test]
+    fn a_robot_the_site_switched_off_is_not_given_new_work() {
+        let mut core = core_with_world();
+        let (mission, _) = nav_mission_to("B");
+        core.submit_mission(mission).unwrap();
+        let robot = Uuid::new_v4();
+        let mut reported = input(robot, 0.0, 0.0, true);
+        reported.serial_number = Some("AMR-07".to_string());
+
+        core.set_overrides(Overrides::from_wire([("robot", "AMR-07", false)]));
+        let decision = core.begin_tick(std::slice::from_ref(&reported));
+        assert!(
+            decision.dispatches.is_empty(),
+            "the site took this robot out of service"
+        );
+
+        // 되살리면 같은 작업이 그대로 나간다 — 작업은 버려지지 않고 기다렸다.
+        core.set_overrides(Overrides::from_wire([("robot", "AMR-07", true)]));
+        let decision = core.begin_tick(std::slice::from_ref(&reported));
+        assert_eq!(
+            decision.dispatches.len(),
+            1,
+            "it waited, it was not dropped"
+        );
+    }
+
+    /// 다른 종류의 같은 id 는 로봇을 끄지 않는다. 노드 `AMR-07` 을 끈 것이 로봇
+    /// `AMR-07` 을 세우면 두 이름 공간이 하나로 뭉개진다.
+    #[test]
+    fn switching_off_a_node_does_not_switch_off_a_robot_of_the_same_name() {
+        let mut core = core_with_world();
+        let (mission, _) = nav_mission_to("B");
+        core.submit_mission(mission).unwrap();
+        let robot = Uuid::new_v4();
+        let mut reported = input(robot, 0.0, 0.0, true);
+        reported.serial_number = Some("AMR-07".to_string());
+
+        core.set_overrides(Overrides::from_wire([("node", "AMR-07", false)]));
+        let decision = core.begin_tick(std::slice::from_ref(&reported));
+        assert_eq!(decision.dispatches.len(), 1, "a node is not a robot");
+    }
+
+    /// 시리얼 없이 붙은 로봇은 **끌 이름이 없다** — 그러니 늘 가용이다. 빈 문자열이
+    /// 우연히 일치하는 일도 없어야 한다.
+    #[test]
+    fn a_robot_with_no_serial_cannot_be_switched_off() {
+        let mut core = core_with_world();
+        let (mission, _) = nav_mission_to("B");
+        core.submit_mission(mission).unwrap();
+        let robot = Uuid::new_v4();
+
+        core.set_overrides(Overrides::from_wire([
+            ("robot", "", false),
+            ("robot", "AMR-07", false),
+        ]));
+        let decision = core.begin_tick(&[input(robot, 0.0, 0.0, true)]);
+        assert_eq!(decision.dispatches.len(), 1, "no name, nothing to switch");
+    }
+
+    /// 월드를 다시 실어도 현장이 꺼 둔 것은 살아 있다 — 수리가 끝난 것이 아니기
+    /// 때문이다. 오버라이드가 월드 안에 살았다면 이 자리에서 사라졌다.
+    #[test]
+    fn reloading_the_world_keeps_what_the_site_switched_off() {
+        let mut core = core_with_world();
+        core.set_overrides(Overrides::from_wire([("robot", "AMR-07", false)]));
+
+        let (graph, zones) = line_world();
+        core.set_world(graph, zones);
+
+        let (mission, _) = nav_mission_to("B");
+        core.submit_mission(mission).unwrap();
+        let robot = Uuid::new_v4();
+        let mut reported = input(robot, 0.0, 0.0, true);
+        reported.serial_number = Some("AMR-07".to_string());
+        let decision = core.begin_tick(std::slice::from_ref(&reported));
+        assert!(
+            decision.dispatches.is_empty(),
+            "the repair did not end because the topology was reloaded"
         );
     }
 

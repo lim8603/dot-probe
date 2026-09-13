@@ -52,8 +52,22 @@ function fleetRobots(robots: Robot[]): Robot[] {
   return robots.filter((r) => r.lastFrameMs != null);
 }
 
+/**
+ * 가동률이 세는 플릿 = 서버가 아는 로봇 중 **현장이 사용 중으로 둔 것**만
+ * (ADR-068). 수리로 내린 로봇을 분모에 남기면 열 대 중 둘을 내리고 여덟 대가 전부
+ * 도는 현장이 80% 로 읽힌다 — 그건 가동률이 아니라 보유 대수 대비다.
+ *
+ * `undefined` 는 이 필드가 생기기 전 되감기 세그먼트이므로 사용 중으로 읽는다.
+ *
+ * 최저 배터리(아래)는 이 필터를 쓰지 않는다: 끈 로봇의 배터리도 사실이고, 그것을
+ * 감추는 것은 이 결정이 요구한 바가 아니다.
+ */
+function inServiceRobots(robots: Robot[]): Robot[] {
+  return fleetRobots(robots).filter((r) => r.enabled !== false);
+}
+
 export function utilizationOf(robots: Robot[]): Ratio | null {
-  const fleet = fleetRobots(robots);
+  const fleet = inServiceRobots(robots);
   return ratio(fleet.filter((r) => r.status === 'Working').length, fleet.length);
 }
 

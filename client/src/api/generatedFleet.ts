@@ -512,6 +512,26 @@ export interface components {
              */
             current_task?: string | null;
             /**
+             * @description Whether the site has this robot in service (ADR-068).
+             *
+             *     **Its own axis, not a status.** A robot switched off mid-task keeps
+             *     carrying what it has — the override stops *new* work, it does not recall
+             *     work already given — so this robot can be `Working` and out of service at
+             *     the same time, and folding the two into [`RobotStatus`] would make one of
+             *     those facts unsayable.
+             *
+             *     Unlike the world objects, a robot has no design layer (결정 3): the value
+             *     is the override or nothing, and nothing means in service. `None` is the
+             *     **rewind** case the fields above describe — a segment recorded before this
+             *     field existed does not know, and the console reads absent as in service,
+             *     because nothing could have been switched off before the feature existed.
+             *
+             *     This is deliberately not `is_available`: that is a judgement the fleet
+             *     derives (healthy + idle) and it stays off the wire. This one is a thing a
+             *     person did, and the screen has to show it back to them.
+             */
+            enabled?: boolean | null;
+            /**
              * @description Who must release the active emergency stop
              *     (`EmergencyStopRelease` discriminant name), when there is one.
              *

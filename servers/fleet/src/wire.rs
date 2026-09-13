@@ -119,6 +119,24 @@ pub struct RobotLive {
     pub current_task: Option<Uuid>,
     /// Roster status the console groups by.
     pub status: RobotStatus,
+    /// Whether the site has this robot in service (ADR-068).
+    ///
+    /// **Its own axis, not a status.** A robot switched off mid-task keeps
+    /// carrying what it has — the override stops *new* work, it does not recall
+    /// work already given — so this robot can be `Working` and out of service at
+    /// the same time, and folding the two into [`RobotStatus`] would make one of
+    /// those facts unsayable.
+    ///
+    /// Unlike the world objects, a robot has no design layer (결정 3): the value
+    /// is the override or nothing, and nothing means in service. `None` is the
+    /// **rewind** case the fields above describe — a segment recorded before this
+    /// field existed does not know, and the console reads absent as in service,
+    /// because nothing could have been switched off before the feature existed.
+    ///
+    /// This is deliberately not `is_available`: that is a judgement the fleet
+    /// derives (healthy + idle) and it stays off the wire. This one is a thing a
+    /// person did, and the screen has to show it back to them.
+    pub enabled: Option<bool>,
     /// The robot's **highest active alarm grade** (`AlarmGrade` `Display`), or
     /// `None` when it has no active alarm (B20 · ADR-054 D2). This is the
     /// per-robot roster tint behind the one-bit `fault`; the full active set with
@@ -162,9 +180,22 @@ impl RobotLive {
             battery: snapshot.health.battery,
             current_task: snapshot.current_task,
             status: roster_status(snapshot, charging),
+            // The live layer is the fleet's own knowledge, not the robot's
+            // reported state, so the fanout joins it the way it joins the
+            // charge-cycle status and the alarm grade.
+            enabled: None,
             alarm_grade: None,
             route: Vec::new(),
         }
+    }
+
+    /// Attach whether the site has this robot in service (ADR-068). Builder form
+    /// for the same reason the alarm grade is one — the live layer lives in
+    /// [`crate::fleet_core`], not in the robot's reported snapshot.
+    #[must_use]
+    pub fn with_enabled(mut self, enabled: bool) -> Self {
+        self.enabled = Some(enabled);
+        self
     }
 
     /// Attach the planned node chain (builder form so the snapshot path and its

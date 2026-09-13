@@ -472,9 +472,15 @@ fn build_update(runtime: &FleetRuntime, sim_time_ms: u64, events: Vec<FleetEvent
             let alarm_grade = runtime
                 .robot_alarm_grade(snapshot.robot_id)
                 .map(|g| g.to_string());
+            // 로봇은 설계층이 없으므로 오버라이드가 없으면 가용이다 (ADR-068 결정 3).
+            // 시리얼이 없는 로봇은 끌 이름 자체가 없어 늘 가용이다.
+            let in_service = serial
+                .as_deref()
+                .is_none_or(|s| runtime.overrides().robot_available(s));
             RobotLive::from_snapshot(&snapshot, serial, is_charging)
                 .with_route(route)
                 .with_alarm_grade(alarm_grade)
+                .with_enabled(in_service)
         })
         .collect();
 

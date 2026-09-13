@@ -67,6 +67,38 @@ describe('utilizationOf', () => {
     expect(utilizationOf([])).toBeNull();
     expect(utilizationOf([robot({ robotId: 'seed', lastFrameMs: null })])).toBeNull();
   });
+
+  // 수리로 내린 로봇을 분모에 남기면, 열 대 중 둘을 내리고 나머지 여덟 대가 전부
+  // 도는 현장이 80% 로 읽힌다 — 그건 가동률이 아니라 보유 대수 대비다 (ADR-068).
+  it('현장이 사용 안 함으로 둔 로봇은 분모에서 뺀다', () => {
+    const result = utilizationOf([
+      robot({ robotId: 'a', status: 'Working' }),
+      robot({ robotId: 'b', status: 'Working' }),
+      robot({ robotId: 'in-repair', status: 'Ready', enabled: false }),
+    ]);
+    expect(result).toEqual({ ratio: 1, count: 2, total: 2 });
+  });
+
+  // 끈 로봇이 들고 있던 것은 계속 나른다 — 오버라이드는 새 작업을 막을 뿐이라
+  // `Working` 이면서 사용 안 함인 상태가 성립한다. 그 로봇은 분자에서도 빠진다.
+  it('작업 중인데 사용 안 함이면 분자·분모 모두에서 빠진다', () => {
+    const result = utilizationOf([
+      robot({ robotId: 'a', status: 'Working' }),
+      robot({ robotId: 'b', status: 'Ready' }),
+      robot({ robotId: 'switched-off-mid-task', status: 'Working', enabled: false }),
+    ]);
+    expect(result).toEqual({ ratio: 0.5, count: 1, total: 2 });
+  });
+
+  // 되감기가 이 필드 이전 세그먼트를 재생한다. 기능이 없던 때에는 아무것도 끌 수
+  // 없었으므로 `undefined` 를 `false` 로 눕히면 과거 가동률이 통째로 사라진다.
+  it('필드가 없는 되감기 세그먼트는 사용 중으로 읽는다', () => {
+    const result = utilizationOf([
+      robot({ robotId: 'a', status: 'Working' }),
+      robot({ robotId: 'b', status: 'Ready' }),
+    ]);
+    expect(result).toEqual({ ratio: 0.5, count: 1, total: 2 });
+  });
 });
 
 describe('lowestBatteryOf', () => {

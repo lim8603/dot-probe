@@ -307,6 +307,9 @@ const fleetSlice = createSlice({
               paused: r.paused ?? undefined,
               fault: r.fault ?? undefined,
               estopRelease: r.estop_release ?? null,
+              // 사용 여부도 `undefined` 를 살려 둔다 (ADR-068) — 이 필드가 생기기
+              // 전 세그먼트와 "현장이 껐다"를 가르는 것이 그 구분이다.
+              enabled: r.enabled ?? undefined,
               currentTask: r.current_task ?? null,
               route: Array.isArray(r.route) ? r.route : [],
               // 궤적도 실측만 잇는다 — 자리표시자 좌표를 이으면 원점발 가짜
@@ -354,6 +357,7 @@ const fleetSlice = createSlice({
         paused: existing?.paused,
         fault: existing?.fault,
         estopRelease: existing?.estopRelease ?? null,
+        enabled: existing?.enabled,
         currentTask: existing?.currentTask ?? null,
         route: existing?.route ?? [],
         trail: existing?.trail ?? [],
