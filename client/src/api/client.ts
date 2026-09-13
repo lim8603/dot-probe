@@ -132,7 +132,14 @@ async function parseBody(response: Response): Promise<unknown> {
 async function toApiError(response: Response): Promise<ApiError> {
   const parsed = await parseBody(response).catch(() => undefined);
   const problem = parsed && typeof parsed === 'object' ? (parsed as ProblemDetail) : undefined;
-  const message = problem?.detail ?? problem?.title ?? `${response.status} ${response.statusText}`;
+  // 우리 서버는 `{ error }` 로 낸다 — 그 칸을 읽지 않으면 서버가 공들여 적은 사유가
+  // 「422 Unprocessable Entity」로 뭉개져 사람에게 닿지 않는다(#198 실측). 표준 모양을
+  // 먼저 보고, 없으면 우리 모양을 본다.
+  const message =
+    problem?.detail ??
+    problem?.title ??
+    (typeof problem?.error === 'string' && problem.error ? problem.error : undefined) ??
+    `${response.status} ${response.statusText}`;
   return new ApiError(response.status, message, problem);
 }
 

@@ -8,6 +8,11 @@ export interface ProblemDetail {
   title?: string;
   status?: number;
   detail?: string;
+  /**
+   * **우리 서버가 내는 모양이다** — `ApiError` 는 `{ "error": "…" }` 하나를 낸다
+   * (solution `error.rs` · fleet 도 같다). RFC 7807 의 `detail` 은 쓰지 않는다.
+   */
+  error?: string;
   [key: string]: unknown;
 }
 

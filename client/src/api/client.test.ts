@@ -75,6 +75,22 @@ describe('apiClient', () => {
     });
   });
 
+  // 우리 서버가 실제로 내는 모양 — 이것을 읽지 못하면 화면이 사유 대신 상태 코드를 보인다.
+  it('서버 오류 본문 `{ error }` 를 메시지로 읽는다', async () => {
+    stubFetch(
+      new Response(JSON.stringify({ error: '시뮬레이션 모드로 시작하려면 오더 시뮬레이터 를 지정해야 합니다' }), {
+        status: 422,
+        statusText: 'Unprocessable Entity',
+        headers: { 'Content-Type': 'application/json' },
+      }),
+    );
+    await expect(apiClient.get('/solutions/1')).rejects.toMatchObject({
+      name: 'ApiError',
+      status: 422,
+      message: '시뮬레이션 모드로 시작하려면 오더 시뮬레이터 를 지정해야 합니다',
+    });
+  });
+
   it('204 No Content 는 undefined 반환', async () => {
     stubFetch(new Response(null, { status: 204 }));
     await expect(apiClient.del('/users/1')).resolves.toBeUndefined();
