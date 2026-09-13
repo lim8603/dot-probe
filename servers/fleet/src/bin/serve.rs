@@ -610,8 +610,13 @@ fn init_tracing() {
 /// Wire the loaded world into the runtime — graph, zones, ports, stub
 /// chargers — and say what was wired.
 fn wire_world(runtime: FleetRuntime, model: &WorldModel, graph: RouteGraph) -> FleetRuntime {
-    let mut runtime =
-        runtime.with_world_and_ports(graph, model.semantic.zones.clone(), &model.semantic.ports);
+    // 설비까지 넘긴다 — 꺼진 배치는 제 포트를 전부 데리고 나간다(ADR-068 결정 4).
+    let mut runtime = runtime.with_world_ports_and_equipment(
+        graph,
+        model.semantic.zones.clone(),
+        &model.semantic.ports,
+        &model.semantic.equipments,
+    );
     // Charge stations mirror the IR's charger equipments **by id**, so the
     // fanout's `ChargerLive.charger_id` joins the console's equipment
     // markers without a mapping table. (`기준정보` writes `Charger`, the

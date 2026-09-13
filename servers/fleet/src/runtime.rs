@@ -508,6 +508,28 @@ impl FleetRuntime {
         self
     }
 
+    /// Configure the topology including the placements the ports belong to, so
+    /// a placement that is out of service takes its ports with it (ADR-068
+    /// 결정 4). See [`with_world_and_ports`](Self::with_world_and_ports).
+    #[must_use]
+    pub fn with_world_ports_and_equipment(
+        mut self,
+        graph: probe_world::RouteGraph,
+        zones: Vec<probe_world::Zone>,
+        ports: &[probe_world::Port],
+        equipments: &[probe_world::Equipment],
+    ) -> Self {
+        self.core
+            .set_world_with_ports_and_equipment(graph, zones, ports, equipments);
+        self
+    }
+
+    /// Install the live `enabled` layer in place (ADR-068) — the tick task's
+    /// override handler calls this, and the derived world is rebuilt from it.
+    pub fn set_overrides(&mut self, overrides: crate::overrides::Overrides) {
+        self.core.set_overrides(overrides);
+    }
+
     /// Configure the job templates a `JobTemplate` order expands into (TASK-064
     /// ④-b-①). Builder form for wiring; the in-place [`set_templates`] is what
     /// `InitFleet` reaches through the tick task.

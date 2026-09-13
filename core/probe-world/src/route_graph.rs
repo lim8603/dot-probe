@@ -9,6 +9,11 @@ use crate::types::Pose;
 #[derive(Debug, Clone, Default)]
 pub struct RouteGraph {
     nodes: HashMap<String, RouteNode>,
+    /// The links as authored, kept so a subgraph can be rebuilt from them
+    /// ([`retain_enabled`](Self::retain_enabled)). The adjacency below is the
+    /// flattened form A* walks; rebuilding from it would lose `direction` and
+    /// double-count a bidirectional link.
+    links: Vec<RouteLink>,
     /// Adjacency list: node ID → list of (neighbor, cost, link).
     adjacency: HashMap<String, Vec<Neighbor>>,
 }
@@ -126,8 +131,56 @@ impl RouteGraph {
 
         Self {
             nodes: node_map,
+            links: links.to_vec(),
             adjacency,
         }
+    }
+
+    /// The subgraph of everything still in use — the graph routing actually walks.
+    ///
+    /// `enabled` has two layers (ADR-068): the design value on the node or link
+    /// and the live operational override on top of it. Both fold into one
+    /// question here — *is this usable right now* — and the caller answers it,
+    /// because the override layer lives in the fleet while the design value
+    /// lives in the world.
+    ///
+    /// A link whose endpoint is off goes too: a link to a node nobody may stand
+    /// on is not a route, and leaving it in would let A* plan through the very
+    /// node that was closed.
+    #[must_use]
+    pub fn retain_enabled(
+        &self,
+        node_usable: &dyn Fn(&RouteNode) -> bool,
+        link_usable: &dyn Fn(&RouteLink) -> bool,
+    ) -> Self {
+        let nodes: Vec<RouteNode> = self
+            .nodes
+            .values()
+            .filter(|n| node_usable(n))
+            .cloned()
+            .collect();
+        let kept: std::collections::HashSet<&str> = nodes.iter().map(|n| n.id.as_str()).collect();
+        let links: Vec<RouteLink> = self
+            .links
+            .iter()
+            .filter(|l| {
+                link_usable(l) && kept.contains(l.from.as_str()) && kept.contains(l.to.as_str())
+            })
+            .cloned()
+            .collect();
+        Self::from_nodes_and_links(nodes, &links)
+    }
+
+    /// The links as authored — what a subgraph is rebuilt from, and what a
+    /// console needs to draw a link that is switched off.
+    #[must_use]
+    pub fn links(&self) -> &[RouteLink] {
+        &self.links
+    }
+
+    /// Every node, in no particular order.
+    pub fn nodes(&self) -> impl Iterator<Item = &RouteNode> {
+        self.nodes.values()
     }
 
     /// A* shortest path from `start` to `goal`.

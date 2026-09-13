@@ -31,6 +31,7 @@ pub mod mission;
 pub mod openapi;
 pub mod order;
 pub mod order_manager;
+pub mod overrides;
 pub mod payload_deadlines;
 pub mod persist;
 #[cfg(feature = "serve")]

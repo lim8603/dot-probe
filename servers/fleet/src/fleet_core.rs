@@ -33,7 +33,9 @@ use probe_orchestration::{
     SchedulerPort, TaskView, TrafficContext, TrafficDecision, TrafficPort, ZoneOccupancy,
     ZoneRequest,
 };
-use probe_world::{Port, Pose, RouteGraph, Zone};
+use probe_world::{Equipment, Port, Pose, RouteGraph, Zone};
+
+use crate::overrides::{OverrideKind, Overrides};
 use uuid::Uuid;
 
 use crate::ids::{MissionId, OrderId, TaskId};
@@ -69,30 +71,138 @@ pub const DEFAULT_TARGET_SOC: f64 = 0.9;
 /// the pre-world behaviour and tests).
 #[derive(Debug, Clone)]
 pub struct WorldContext {
+    /// The site **as designed** — every object, including the ones switched
+    /// off. Kept whole because the derived view below has to be rebuilt
+    /// whenever an override arrives, and because a console that only knew the
+    /// enabled half could not draw what is switched off (ADR-068 결정 7).
+    design: WorldDesign,
+    /// The live layer on top of the design values (ADR-068).
+    overrides: Overrides,
+    /// Derived: the graph routing walks — enabled nodes and links only.
+    graph: RouteGraph,
+    /// Derived: the zones whose rules apply. A disabled zone keeps its area
+    /// and loses its rules (결정 4), so it is simply absent here.
+    zones: Vec<Zone>,
+    /// Derived: usable ports, by id, mapped to the 접점 노드 a robot stands on
+    /// to work them. A port is usable when the port, its equipment and its
+    /// contact node are all on.
+    ports: PortMap,
+}
+
+/// The site as the world IR declares it, before the live layer.
+#[derive(Debug, Clone, Default)]
+struct WorldDesign {
     graph: RouteGraph,
     zones: Vec<Zone>,
-    /// Ports, by id, mapped to the 접점 노드 a robot stands on to work them.
-    ports: PortMap,
+    ports: Vec<Port>,
+    /// Equipment `enabled`, by placement id — a disabled placement takes all of
+    /// its ports with it (결정 4). Only the flag is kept; the fleet has no other
+    /// use for the placement here.
+    equipment_enabled: HashMap<String, bool>,
 }
 
 impl WorldContext {
     /// Build a world view from a route graph and its zones, with no ports.
     #[must_use]
     pub fn new(graph: RouteGraph, zones: Vec<Zone>) -> Self {
-        Self {
-            graph,
-            zones,
-            ports: PortMap::default(),
-        }
+        Self::build(
+            WorldDesign {
+                graph,
+                zones,
+                ports: Vec::new(),
+                equipment_enabled: HashMap::new(),
+            },
+            Overrides::default(),
+        )
     }
 
     /// Build a world view that also knows the site's ports.
     #[must_use]
     pub fn with_ports(graph: RouteGraph, zones: Vec<Zone>, ports: &[Port]) -> Self {
+        Self::build(
+            WorldDesign {
+                graph,
+                zones,
+                ports: ports.to_vec(),
+                equipment_enabled: HashMap::new(),
+            },
+            Overrides::default(),
+        )
+    }
+
+    /// Build a world view that also knows which equipment placements are in
+    /// service — needed to take a disabled placement's ports out with it.
+    #[must_use]
+    pub fn with_ports_and_equipment(
+        graph: RouteGraph,
+        zones: Vec<Zone>,
+        ports: &[Port],
+        equipments: &[Equipment],
+    ) -> Self {
+        Self::build(
+            WorldDesign {
+                graph,
+                zones,
+                ports: ports.to_vec(),
+                equipment_enabled: equipments
+                    .iter()
+                    .map(|e| (e.id.clone(), e.enabled))
+                    .collect(),
+            },
+            Overrides::default(),
+        )
+    }
+
+    /// Replace the live layer and rebuild the derived view.
+    ///
+    /// A whole-snapshot swap, like the roster: the list that arrives *is* the
+    /// state, because merging would make "this override was removed" unsayable.
+    pub fn set_overrides(&mut self, overrides: Overrides) {
+        let design = std::mem::take(&mut self.design);
+        *self = Self::build(design, overrides);
+    }
+
+    /// What the live layer says right now — the console reads it to mark the
+    /// objects it must still draw but grey out.
+    #[must_use]
+    pub fn overrides(&self) -> &Overrides {
+        &self.overrides
+    }
+
+    /// Derive the usable view from the design plus the live layer.
+    ///
+    /// Every exclusion here is one of ADR-068 결정 4's sentences: a node nobody
+    /// may stand on takes its links and its ports with it, a placement out of
+    /// service takes all of its ports, a zone that is off keeps its area and
+    /// loses its rules.
+    fn build(design: WorldDesign, overrides: Overrides) -> Self {
+        let node_on =
+            |n: &probe_world::RouteNode| overrides.effective(OverrideKind::Node, &n.id, n.enabled);
+        let link_on =
+            |l: &probe_world::RouteLink| overrides.effective(OverrideKind::Link, &l.id, l.enabled);
+        let graph = design.graph.retain_enabled(&node_on, &link_on);
+        let zones = design
+            .zones
+            .iter()
+            .filter(|z| overrides.effective(OverrideKind::Zone, &z.id, z.enabled))
+            .cloned()
+            .collect();
+        let ports = PortMap::from_pairs(design.ports.iter().filter_map(|p| {
+            let equipment_on = p.equip_id.as_ref().is_none_or(|e| {
+                let designed = design.equipment_enabled.get(e).copied().unwrap_or(true);
+                overrides.effective(OverrideKind::Equipment, e, designed)
+            });
+            let port_on = overrides.effective(OverrideKind::Port, &p.id, p.enabled);
+            // 접점 노드가 꺼지면 그 포트에는 설 자리가 없다 — 포트 자체는 켜져 있어도.
+            let reachable = graph.get_node(&p.node_id).is_some();
+            (equipment_on && port_on && reachable).then(|| (p.id.clone(), p.node_id.clone()))
+        }));
         Self {
+            design,
+            overrides,
             graph,
             zones,
-            ports: PortMap::from_pairs(ports.iter().map(|p| (p.id.clone(), p.node_id.clone()))),
+            ports,
         }
     }
 
@@ -731,6 +841,30 @@ impl FleetCore {
     /// may name a port. See [`set_world`](Self::set_world).
     pub fn set_world_with_ports(&mut self, graph: RouteGraph, zones: Vec<Zone>, ports: &[Port]) {
         self.world = Some(WorldContext::with_ports(graph, zones, ports));
+    }
+
+    /// Configure the topology including the placements the ports belong to.
+    /// See [`set_world_with_ports`](Self::set_world_with_ports).
+    pub fn set_world_with_ports_and_equipment(
+        &mut self,
+        graph: RouteGraph,
+        zones: Vec<Zone>,
+        ports: &[Port],
+        equipments: &[Equipment],
+    ) {
+        self.world = Some(WorldContext::with_ports_and_equipment(
+            graph, zones, ports, equipments,
+        ));
+    }
+
+    /// Install the live `enabled` layer (ADR-068) and rebuild the world the
+    /// planner walks. A no-op when no world is configured — the overrides would
+    /// have nothing to apply to, and the next `set_world*` carries none of them,
+    /// which is why the solution re-sends them after a restart.
+    pub fn set_overrides(&mut self, overrides: crate::overrides::Overrides) {
+        if let Some(world) = self.world.as_mut() {
+            world.set_overrides(overrides);
+        }
     }
 
     /// Install the job templates a `JobTemplate` order expands into (TASK-064
@@ -3114,6 +3248,153 @@ mod tests {
             rules_ref: None,
             work_instruction_ref: None,
         }
+    }
+
+    // ── 실효 `enabled` (ADR-068 · TASK-179 S1) ──────────────────────────────
+    //
+    // 설계값은 월드 IR 이 싣고(편집기 → 승격), 오버라이드는 관제 맵이 얹는다.
+    // **실효값 = 오버라이드가 있으면 그것, 없으면 설계값** — 아래가 그 한 문장을
+    // 그래프 · 존 · 포트 셋에서 확인한다.
+
+    /// 꺼진 노드는 경로에서 빠지고, **그 노드에 닿는 링크도 함께** 빠진다.
+    /// 남겨 두면 A* 가 닫아 둔 그 노드를 지나 계획한다.
+    #[test]
+    fn a_disabled_node_leaves_the_graph_with_its_links() {
+        let mut middle = node("N2", 1.0, 0.0);
+        middle.enabled = false;
+        let graph = RouteGraph::from_nodes_and_links(
+            vec![node("N1", 0.0, 0.0), middle, node("N3", 2.0, 0.0)],
+            &[link("L1", "N1", "N2"), link("L2", "N2", "N3")],
+        );
+        let world = WorldContext::new(graph, vec![]);
+        assert!(
+            world.graph.get_node("N2").is_none(),
+            "the closed node is gone"
+        );
+        assert!(
+            world.graph.shortest_path("N1", "N3").is_err(),
+            "and nothing routes through it"
+        );
+    }
+
+    /// 꺼진 링크만 빠진다 — 양 끝 노드는 남는다(통행 불가이지 철거가 아니다).
+    #[test]
+    fn a_disabled_link_closes_the_way_but_keeps_its_nodes() {
+        let mut cut = link("L1", "N1", "N2");
+        cut.enabled = false;
+        let graph = RouteGraph::from_nodes_and_links(
+            vec![node("N1", 0.0, 0.0), node("N2", 1.0, 0.0)],
+            &[cut],
+        );
+        let world = WorldContext::new(graph, vec![]);
+        assert!(world.graph.get_node("N1").is_some());
+        assert!(world.graph.get_node("N2").is_some());
+        assert!(world.graph.shortest_path("N1", "N2").is_err(), "no traffic");
+    }
+
+    /// 오버라이드가 설계값을 **양방향으로** 덮는다 — 끄기 전용이 아니다(결정 1).
+    #[test]
+    fn the_live_layer_overrides_the_design_both_ways() {
+        let mut closed_by_design = link("L1", "N1", "N2");
+        closed_by_design.enabled = false;
+        let graph = RouteGraph::from_nodes_and_links(
+            vec![
+                node("N1", 0.0, 0.0),
+                node("N2", 1.0, 0.0),
+                node("N3", 2.0, 0.0),
+            ],
+            &[closed_by_design, link("L2", "N2", "N3")],
+        );
+        let mut world = WorldContext::new(graph, vec![]);
+        assert!(
+            world.graph.shortest_path("N1", "N2").is_err(),
+            "design says closed"
+        );
+
+        // 현장이 되살린다.
+        world.set_overrides(Overrides::from_wire([("link", "L1", true)]));
+        assert!(
+            world.graph.shortest_path("N1", "N3").is_ok(),
+            "the live layer reopened it"
+        );
+
+        // 그리고 다른 것을 끈다 — 스냅샷 교체이므로 앞의 되살림은 사라진다.
+        world.set_overrides(Overrides::from_wire([("link", "L2", false)]));
+        assert!(
+            world.graph.shortest_path("N1", "N2").is_err(),
+            "a whole-snapshot swap drops the previous override"
+        );
+    }
+
+    /// 꺼진 존은 **영역은 남고 규칙만 빠진다**(결정 4) — 그래서 구역 판정에서 사라진다.
+    #[test]
+    fn a_disabled_zone_keeps_its_area_and_loses_its_rules() {
+        let mut off = square_zone("Z-off", 0.0, 10.0);
+        off.enabled = false;
+        let world = WorldContext::new(RouteGraph::default(), vec![off]);
+        assert!(world.zone_of(1.0, 1.0).is_none(), "no rule applies there");
+    }
+
+    /// 설비 배치 하나 — 이 테스트들이 보는 것은 `enabled` 하나뿐이다.
+    fn equipment(id: &str) -> probe_world::Equipment {
+        probe_world::Equipment {
+            enabled: true,
+            id: id.to_string(),
+            equipment_id: None,
+            label: None,
+            equipment_type: "conveyor".to_string(),
+            pose: Pose::new(0.0, 0.0, 0.0),
+            properties: serde_json::Value::Null,
+        }
+    }
+
+    /// 꺼진 설비는 **제 포트를 전부 데리고 나간다**(결정 4). 포트 자체는 켜져 있어도.
+    #[test]
+    fn a_placement_out_of_service_takes_its_ports_with_it() {
+        let graph = RouteGraph::from_nodes_and_links(vec![node("N1", 0.0, 0.0)], &[]);
+        let port = probe_world::Port {
+            enabled: true,
+            id: "P1".to_string(),
+            label: None,
+            node_id: "N1".to_string(),
+            level: None,
+            pose: None,
+            direction: probe_world::PortDirection::default(),
+            equip_id: Some("EQ1".to_string()),
+            direct_comm: None,
+            comm_id: None,
+            offset: None,
+            workspace: None,
+        };
+        let mut placement = equipment("EQ1");
+        placement.enabled = false;
+        let world = WorldContext::with_ports_and_equipment(graph, vec![], &[port], &[placement]);
+        // 포트를 대는 주문은 이제 그 포트를 모른다 — `node_of` 가 제 자신을 돌려준다.
+        assert_eq!(world.node_of("P1"), "P1", "the port resolves to nothing");
+    }
+
+    /// 접점 노드가 꺼지면 포트도 쓸 수 없다 — 설 자리가 없기 때문이다.
+    #[test]
+    fn a_port_whose_contact_node_is_closed_is_unusable() {
+        let mut stand = node("N1", 0.0, 0.0);
+        stand.enabled = false;
+        let graph = RouteGraph::from_nodes_and_links(vec![stand], &[]);
+        let port = probe_world::Port {
+            enabled: true,
+            id: "P1".to_string(),
+            label: None,
+            node_id: "N1".to_string(),
+            level: None,
+            pose: None,
+            direction: probe_world::PortDirection::default(),
+            equip_id: None,
+            direct_comm: None,
+            comm_id: None,
+            offset: None,
+            workspace: None,
+        };
+        let world = WorldContext::with_ports(graph, vec![], &[port]);
+        assert_eq!(world.node_of("P1"), "P1", "nowhere to stand, so no port");
     }
 
     /// A line A(0)—M(10)—B(20) with one zone per node, so a hop A→M→B crosses
