@@ -2,7 +2,7 @@
 
 | 항목 | 값 |
 |---|---|
-| 상태 | **In Progress (#198)** — **S0 Done**. 착수 조건 둘 다 충족 실사(TASK-178 S0 Done · 시안 회신 = 창구 항목 10 `AppShell` 팝업 · 목록). 남은 것 = S1(Fleet) · S2(관제 화면) |
+| 상태 | **Done (#198)** — S0(오버라이드 층 · 0064) · S1(Fleet 실효값 · ADR-068 A1 · A2) · S2(관제 화면) 전부. 후속 후보 = 꺼짐 예약 종료 시각 · 진행 중 오더 즉시 재계획(B58). 〔#198 착수 시〕 착수 조건 둘 다 충족 실사(TASK-178 S0 Done · 시안 회신 = 창구 항목 10 `AppShell` 팝업 · 목록) |
 | 담당 | Forge + Lux |
 | Milestone | MS-005 (Fleet) · MS-007 (Solution Client) |
 | Intent | INT-004 · INT-005 |
