@@ -18,8 +18,8 @@ use crate::entities::{
     agent_discovery, audit, batch, capabilities, equipment_kinds, equipment_types, equipments,
     job_templates, map_versions, maps, organizations, overlays, payload_instances, payloads,
     promotion_gates, protocols, reference_sheet, robot_instances, robot_models, settings,
-    simulation_jobs, solutions, sw_instances, sw_operations, sw_packages, sw_releases, users,
-    work_instruction_packs, world_packs,
+    simulation_jobs, solution_overrides, solutions, sw_instances, sw_operations, sw_packages,
+    sw_releases, users, work_instruction_packs, world_packs,
 };
 
 /// Aggregated component schemas for every master-data entity.
@@ -116,6 +116,8 @@ use crate::entities::{
         solutions::PromoteOutcome,
         solutions::SyncFleetOutcome,
         solutions::SyncSimulationOutcome,
+        solution_overrides::SolutionOverride,
+        solution_overrides::SetOverride,
         promotion_gates::PromotionGate,
         promotion_gates::CreateGate,
         reference_sheet::ReferenceSheet,

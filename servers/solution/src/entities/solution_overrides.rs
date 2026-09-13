@@ -1,0 +1,341 @@
+//! `solution_overrides` — the live layer of `enabled` (ADR-068, TASK-179 S0).
+//!
+//! `enabled` is the one attribute a running site changes without a promotion.
+//! Master's case (#194): a piece of equipment goes in for repair and the link
+//! past it has to be cut so robots stop going near it — today that means
+//! editing the layout and promoting, which is a release for a repair.
+//!
+//! So it lives in two layers. The **design value** sits in the overlay, freezes
+//! into the world pack at promotion and changes in the editor; this
+//! **operational override** attaches to the live solution, changes from the
+//! fleet map and takes effect at once. The effective value is the override when
+//! one exists and the design value otherwise, which makes `DELETE` the way back
+//! to the design rather than a second "restore" verb.
+//!
+//! The live overlay is never touched: the world-pack hash stays the identity of
+//! the design, and "지금 꺼진 것 n건" is this list.
+//!
+//! **Six kinds** (ADR-068 결정 3): zone · node · link · port · equipment ·
+//! robot. Only `robot` has no design layer — robots reach a solution by
+//! assignment, not by layout.
+//!
+//! **Who and when**: Manager or above (결정 5ⓑ), live solutions only, and every
+//! write lands in `audit_log`. Pushing the change to the Fleet is TASK-179 S1;
+//! this slice owns the record.
+
+use axum::extract::{Path, State};
+use axum::http::StatusCode;
+use axum::routing::get;
+use axum::{Json, Router};
+use chrono::{DateTime, Utc};
+use serde::{Deserialize, Serialize};
+use sqlx::prelude::FromRow;
+use utoipa::ToSchema;
+use uuid::Uuid;
+
+use super::audit;
+use super::solutions::fetch_solution;
+use crate::app::AppState;
+use crate::auth::{AuthUser, ClientIp, require_override_write};
+use crate::error::{ApiError, ApiResult};
+
+/// The objects an override may name (ADR-068 결정 3). Mirrored by the DB CHECK
+/// in 0064 — the constraint is the backstop, this is the 422 message.
+const KINDS: [&str; 6] = ["zone", "node", "link", "port", "equipment", "robot"];
+
+/// One override, as the fleet console lists it.
+#[derive(Debug, Serialize, FromRow, ToSchema)]
+pub struct SolutionOverride {
+    pub solution_id: Uuid,
+    /// One of [`KINDS`].
+    pub kind: String,
+    /// The overlay object's id, the composite port id, or the robot instance id.
+    pub object_id: String,
+    /// The value that overrides the design one. Usually `false`, but a design
+    /// value of `false` can be overridden back on.
+    pub enabled: bool,
+    /// Why it was set, in the operator's words. Optional — a repair often needs
+    /// no explanation on the spot, and demanding one would make people type
+    /// nothing useful.
+    pub reason: Option<String>,
+    pub changed_by: Option<Uuid>,
+    /// Derived — the list shows a name, not an id. `NULL` when the account is
+    /// gone; the audit log still has the name it was set under.
+    pub changed_by_name: Option<String>,
+    pub changed_at: DateTime<Utc>,
+}
+
+/// `PUT` body — the value and, optionally, why.
+#[derive(Debug, Deserialize, ToSchema)]
+pub struct SetOverride {
+    pub enabled: bool,
+    #[serde(default)]
+    pub reason: Option<String>,
+}
+
+pub fn routes() -> Router<AppState> {
+    Router::new()
+        .route("/solutions/{id}/overrides", get(list))
+        .route(
+            "/solutions/{id}/overrides/{kind}/{object_id}",
+            axum::routing::put(set).delete(clear),
+        )
+}
+
+/// Every override on this solution, newest change first.
+///
+/// Not paged: this is "what is turned off right now", and a site with enough
+/// of those to need paging has a bigger problem than a scrollbar.
+async fn list(
+    State(state): State<AppState>,
+    Path(id): Path<Uuid>,
+    _user: AuthUser,
+) -> ApiResult<Json<Vec<SolutionOverride>>> {
+    // 404 for an unknown solution rather than an empty list — "no overrides"
+    // and "no such solution" are different answers.
+    fetch_solution(&state, id).await?;
+    let rows = sqlx::query_as::<_, SolutionOverride>(
+        "SELECT o.solution_id, o.kind, o.object_id, o.enabled, o.reason,
+                o.changed_by, u.username AS changed_by_name, o.changed_at
+         FROM solution_overrides o
+         LEFT JOIN users u ON u.id = o.changed_by
+         WHERE o.solution_id = $1
+         ORDER BY o.changed_at DESC, o.kind, o.object_id",
+    )
+    .bind(id)
+    .fetch_all(&state.pool)
+    .await?;
+    Ok(Json(rows))
+}
+
+/// Set (or replace) one override.
+///
+/// Live solutions only: a draft's `enabled` is edited in the layout editor,
+/// where it belongs, and letting a draft carry overrides would give the same
+/// value two homes before anything was even running.
+async fn set(
+    State(state): State<AppState>,
+    Path((id, kind, object_id)): Path<(Uuid, String, String)>,
+    user: AuthUser,
+    ip: ClientIp,
+    Json(body): Json<SetOverride>,
+) -> ApiResult<Json<SolutionOverride>> {
+    require_override_write(&user)?;
+    let kind = check_kind(&kind)?;
+    let object_id = check_object_id(&object_id)?;
+    require_live(&state, id).await?;
+    let reason = body.reason.and_then(|r| {
+        let trimmed = r.trim().to_owned();
+        (!trimmed.is_empty()).then_some(trimmed)
+    });
+
+    let mut tx = state.pool.begin().await?;
+    sqlx::query(
+        "INSERT INTO solution_overrides
+            (solution_id, kind, object_id, enabled, reason, changed_by, changed_at)
+         VALUES ($1, $2, $3, $4, $5, $6, now())
+         ON CONFLICT (solution_id, kind, object_id) DO UPDATE
+            SET enabled = EXCLUDED.enabled,
+                reason = EXCLUDED.reason,
+                changed_by = EXCLUDED.changed_by,
+                changed_at = now()",
+    )
+    .bind(id)
+    .bind(kind)
+    .bind(&object_id)
+    .bind(body.enabled)
+    .bind(&reason)
+    .bind(user.user_id)
+    .execute(&mut *tx)
+    .await?;
+    audit::record(
+        &mut *tx,
+        user.user_id,
+        "solution.override.set",
+        "solution",
+        id,
+        serde_json::json!({
+            "kind": kind,
+            "object_id": object_id,
+            "enabled": body.enabled,
+            "reason": reason,
+        }),
+        ip.0.as_deref(),
+    )
+    .await?;
+    tx.commit().await?;
+
+    Ok(Json(read_one(&state, id, kind, &object_id).await?))
+}
+
+/// Remove one override — the object goes back to its design value.
+///
+/// Idempotent: clearing what is already clear is the state the caller asked
+/// for, so it answers 204 rather than 404.
+async fn clear(
+    State(state): State<AppState>,
+    Path((id, kind, object_id)): Path<(Uuid, String, String)>,
+    user: AuthUser,
+    ip: ClientIp,
+) -> ApiResult<StatusCode> {
+    require_override_write(&user)?;
+    let kind = check_kind(&kind)?;
+    let object_id = check_object_id(&object_id)?;
+    require_live(&state, id).await?;
+
+    let mut tx = state.pool.begin().await?;
+    let removed = sqlx::query(
+        "DELETE FROM solution_overrides
+         WHERE solution_id = $1 AND kind = $2 AND object_id = $3",
+    )
+    .bind(id)
+    .bind(kind)
+    .bind(&object_id)
+    .execute(&mut *tx)
+    .await?
+    .rows_affected();
+    // Only record what happened. An audit row for a no-op would make the log
+    // say someone changed something when nobody did.
+    if removed > 0 {
+        audit::record(
+            &mut *tx,
+            user.user_id,
+            "solution.override.clear",
+            "solution",
+            id,
+            serde_json::json!({ "kind": kind, "object_id": object_id }),
+            ip.0.as_deref(),
+        )
+        .await?;
+    }
+    tx.commit().await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// Read back the row we just wrote, with the author's name joined in.
+async fn read_one(
+    state: &AppState,
+    id: Uuid,
+    kind: &str,
+    object_id: &str,
+) -> ApiResult<SolutionOverride> {
+    sqlx::query_as::<_, SolutionOverride>(
+        "SELECT o.solution_id, o.kind, o.object_id, o.enabled, o.reason,
+                o.changed_by, u.username AS changed_by_name, o.changed_at
+         FROM solution_overrides o
+         LEFT JOIN users u ON u.id = o.changed_by
+         WHERE o.solution_id = $1 AND o.kind = $2 AND o.object_id = $3",
+    )
+    .bind(id)
+    .bind(kind)
+    .bind(object_id)
+    .fetch_optional(&state.pool)
+    .await?
+    .ok_or(ApiError::NotFound)
+}
+
+/// Name the vocabulary in the refusal — an unknown kind is a typo or an old
+/// client, and either way the caller needs to see the six.
+fn check_kind(kind: &str) -> ApiResult<&'static str> {
+    KINDS
+        .iter()
+        .find(|known| **known == kind)
+        .copied()
+        .ok_or_else(|| {
+            ApiError::Validation(format!(
+                "unknown override kind `{kind}` — expected one of {}",
+                KINDS.join(", ")
+            ))
+        })
+}
+
+/// The column is `VARCHAR(200)`; refusing here beats a 500 from the driver.
+fn check_object_id(object_id: &str) -> ApiResult<String> {
+    let trimmed = object_id.trim();
+    if trimmed.is_empty() {
+        return Err(ApiError::Validation(
+            "object_id must not be empty".to_owned(),
+        ));
+    }
+    if trimmed.chars().count() > 200 {
+        return Err(ApiError::Validation(
+            "object_id is longer than 200 characters".to_owned(),
+        ));
+    }
+    Ok(trimmed.to_owned())
+}
+
+/// Overrides are an operating surface, so they exist only where operating
+/// happens. The refusal says where the value is changed instead.
+async fn require_live(state: &AppState, id: Uuid) -> ApiResult<()> {
+    let solution = fetch_solution(state, id).await?;
+    if solution.lifecycle != "live" {
+        return Err(ApiError::Conflict(
+            "only a live solution carries operational overrides — a draft's `enabled` \
+             is edited in the layout editor (ADR-068)"
+                .to_owned(),
+        ));
+    }
+    Ok(())
+}
+
+/// Hand the overrides to the solution that is taking over the site.
+///
+/// ADR-068 결정 5ⓐ says a re-promotion keeps them: a repair that is not
+/// finished is still not finished under the new design. They **move** rather
+/// than copy — a retired solution's overrides would otherwise show up as a
+/// second "지금 꺼진 것" list that nobody can act on.
+///
+/// Object ids survive because a clone copies the overlay verbatim, ids and all.
+/// A promotion from an unrelated lineage carries rows whose ids match nothing;
+/// those are inert (the effective value falls back to the design one) and the
+/// operator can clear them from the list.
+///
+/// # Errors
+/// Propagates the transaction's error.
+pub(crate) async fn carry_across_promotion(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    from: Uuid,
+    to: Uuid,
+) -> ApiResult<u64> {
+    // The incoming solution was a draft, and a draft cannot hold overrides —
+    // but clearing first makes the move total instead of trusting that.
+    sqlx::query("DELETE FROM solution_overrides WHERE solution_id = $1")
+        .bind(to)
+        .execute(&mut **tx)
+        .await?;
+    let moved =
+        sqlx::query("UPDATE solution_overrides SET solution_id = $1 WHERE solution_id = $2")
+            .bind(to)
+            .bind(from)
+            .execute(&mut **tx)
+            .await?
+            .rows_affected();
+    Ok(moved)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_six_kinds_are_the_vocabulary() {
+        for kind in ["zone", "node", "link", "port", "equipment", "robot"] {
+            assert_eq!(check_kind(kind).expect("known"), kind);
+        }
+        let message = check_kind("aisle").unwrap_err().to_string();
+        assert!(message.contains("aisle"), "names what was sent: {message}");
+        assert!(message.contains("equipment"), "lists the six: {message}");
+    }
+
+    #[test]
+    fn object_ids_are_trimmed_and_bounded() {
+        assert_eq!(check_object_id("  n-1  ").expect("trimmed"), "n-1");
+        assert!(check_object_id("   ").is_err(), "empty after trimming");
+        assert!(
+            check_object_id(&"x".repeat(201)).is_err(),
+            "over the column"
+        );
+        assert!(check_object_id(&"x".repeat(200)).is_ok(), "at the column");
+    }
+}

@@ -22,6 +22,7 @@ pub mod robot_instances;
 pub mod robot_models;
 pub mod settings;
 pub mod simulation_jobs;
+pub mod solution_overrides;
 pub mod solutions;
 pub mod sw_instances;
 pub mod sw_operations;

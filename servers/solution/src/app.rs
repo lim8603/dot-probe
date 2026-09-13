@@ -85,6 +85,7 @@ pub fn build_router(state: AppState) -> Router {
         .merge(auth::protected_routes())
         .merge(entities::users::routes())
         .merge(entities::solutions::routes())
+        .merge(entities::solution_overrides::routes())
         .merge(entities::promotion_gates::routes())
         .merge(simulation)
         .merge(master);

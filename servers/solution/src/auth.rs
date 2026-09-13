@@ -507,6 +507,25 @@ pub(crate) fn require_solution_operate(user: &AuthUser) -> ApiResult<()> {
     )
 }
 
+/// Authorize an operational override (ADR-068 결정 5ⓑ): turning an object off
+/// on a live site is an operating action, so it sits at the same rung as
+/// start/stop rather than at the solution-write tier that edits designs.
+///
+/// Its own wrapper rather than a reuse of [`require_solution_operate`] because
+/// the refusal is what the operator reads — "operating a solution" would not
+/// tell them why a switch on the map is refused.
+///
+/// # Errors
+///
+/// [`ApiError::Forbidden`] if the caller ranks below [`MIN_MANAGER`].
+pub(crate) fn require_override_write(user: &AuthUser) -> ApiResult<()> {
+    require_min_role(
+        user,
+        MIN_MANAGER,
+        "turning an object on or off on a live solution requires the Manager role or above",
+    )
+}
+
 /// Middleware gating every mutating method on the master-data routers behind
 /// the solution-write tier, so the ~30 write handlers don't each repeat the
 /// check (#101). Reads the [`AuthUser`] stashed by [`require_auth`], which must

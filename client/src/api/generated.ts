@@ -1367,6 +1367,11 @@ export interface components {
         SetLock: {
             locked: boolean;
         };
+        /** @description `PUT` body — the value and, optionally, why. */
+        SetOverride: {
+            enabled: boolean;
+            reason?: string | null;
+        };
         /**
          * @description `PUT /users/{id}/password` — an administrator sets a new password. There
          *     is no reset mail: sites are intranets (Master, design 2nd revision 2.4).
@@ -1631,6 +1636,35 @@ export interface components {
              *     artifacts are not copied). A live solution always has one (BR-SOL-07).
              */
             world_pack_hash?: string | null;
+        };
+        /** @description One override, as the fleet console lists it. */
+        SolutionOverride: {
+            /** Format: date-time */
+            changed_at: string;
+            /** Format: uuid */
+            changed_by?: string | null;
+            /**
+             * @description Derived — the list shows a name, not an id. `NULL` when the account is
+             *     gone; the audit log still has the name it was set under.
+             */
+            changed_by_name?: string | null;
+            /**
+             * @description The value that overrides the design one. Usually `false`, but a design
+             *     value of `false` can be overridden back on.
+             */
+            enabled: boolean;
+            /** @description One of [`KINDS`]. */
+            kind: string;
+            /** @description The overlay object's id, the composite port id, or the robot instance id. */
+            object_id: string;
+            /**
+             * @description Why it was set, in the operator's words. Optional — a repair often needs
+             *     no explanation on the spot, and demanding one would make people type
+             *     nothing useful.
+             */
+            reason?: string | null;
+            /** Format: uuid */
+            solution_id: string;
         };
         /**
          * @description One handshake stage: what the robot expects from the equipment, what it

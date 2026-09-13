@@ -1271,6 +1271,17 @@ async fn switch_live(
     .bind(world_pack_hash)
     .fetch_one(&mut **tx)
     .await?;
+    // ADR-068 결정 5ⓐ — the operational overrides follow the site, not the
+    // solution row: a repair that is not finished is still not finished under
+    // the new design, so the incoming live solution inherits what the outgoing
+    // one had turned off. They move rather than copy — a retired solution's
+    // overrides would read as a second "지금 꺼진 것" list nobody can act on.
+    let carried = match displaced {
+        Some(from) => {
+            super::solution_overrides::carry_across_promotion(tx, from, current.id).await?
+        }
+        None => 0,
+    };
     audit::record(
         &mut **tx,
         user.user_id,
@@ -1282,6 +1293,9 @@ async fn switch_live(
             "gate_id": gate.id,
             "forced": gate.force_approved,
             "displaced": displaced,
+            // How many overrides came across — the promotion record answers
+            // "why is that link still off?" without a second query.
+            "overrides_carried": carried,
         }),
         ip.0.as_deref(),
     )
@@ -1398,7 +1412,12 @@ async fn history(
     ))
 }
 
+pub(crate) use fetch as fetch_solution;
+
 /// Fetch a solution or map a missing row to 404.
+///
+/// Re-exported as `fetch_solution` for other entity modules, where a bare
+/// `fetch` would not say what it fetches.
 pub(crate) async fn fetch(state: &AppState, id: Uuid) -> ApiResult<Solution> {
     sqlx::query_as::<_, Solution>("SELECT * FROM solutions WHERE id = $1")
         .bind(id)

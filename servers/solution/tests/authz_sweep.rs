@@ -190,6 +190,19 @@ const EXPECTED: &[(&str, &str, Tier)] = &[
     ("POST", "/solutions/{id}/clone", Tier::Administrator),
     ("POST", "/solutions/{id}/start", Tier::Manager),
     ("POST", "/solutions/{id}/stop", Tier::Manager),
+    // Turning one object off on a live site is operating, not designing
+    // (ADR-068 결정 5ⓑ) — the same rung as start/stop, a rung below the
+    // solution-write tier that edits the layout it overrides.
+    (
+        "PUT",
+        "/solutions/{id}/overrides/{kind}/{object_id}",
+        Tier::Manager,
+    ),
+    (
+        "DELETE",
+        "/solutions/{id}/overrides/{kind}/{object_id}",
+        Tier::Manager,
+    ),
     // Running the fleet, not editing master data: it pushes what is already
     // saved, and the manager who restarts a solution is the one who retries a
     // sync that could not reach it (ADR-039).
@@ -488,6 +501,12 @@ fn probe_body(method: &str, path: &str) -> Option<Value> {
         }
         ("POST", "/agent-discovery/candidates/{agent_id}/rebind") => {
             Some(json!({ "instance_id": Uuid::new_v4() }))
+        }
+        // 오버라이드도 같은 함정 — `enabled` 가 없으면 `Json` 추출기가 게이트
+        // **앞에서** 422 를 낸다. 값을 줘야 인가를 재게 된다(허용 역할은 게이트를
+        // 지난 뒤 「라이브가 아니다」로 죽는다).
+        ("PUT", "/solutions/{id}/overrides/{kind}/{object_id}") => {
+            Some(json!({ "enabled": false }))
         }
         ("DELETE", _) => None,
         _ => Some(json!({})),

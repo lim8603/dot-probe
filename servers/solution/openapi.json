@@ -2805,6 +2805,24 @@
           }
         }
       },
+      "SetOverride": {
+        "type": "object",
+        "description": "`PUT` body — the value and, optionally, why.",
+        "required": [
+          "enabled"
+        ],
+        "properties": {
+          "enabled": {
+            "type": "boolean"
+          },
+          "reason": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
       "SetPassword": {
         "type": "object",
         "description": "`PUT /users/{id}/password` — an administrator sets a new password. There\nis no reset mail: sites are intranets (Master, design 2nd revision 2.4).",
@@ -3413,6 +3431,60 @@
               "null"
             ],
             "description": "Promotion output (ADR-067): the immutable world pack assembled from the\npinned background version + this overlay when the solution went live.\n`None` for a draft that has not been promoted (a clone starts `None`;\nartifacts are not copied). A live solution always has one (BR-SOL-07)."
+          }
+        }
+      },
+      "SolutionOverride": {
+        "type": "object",
+        "description": "One override, as the fleet console lists it.",
+        "required": [
+          "solution_id",
+          "kind",
+          "object_id",
+          "enabled",
+          "changed_at"
+        ],
+        "properties": {
+          "changed_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "changed_by": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "changed_by_name": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Derived — the list shows a name, not an id. `NULL` when the account is\ngone; the audit log still has the name it was set under."
+          },
+          "enabled": {
+            "type": "boolean",
+            "description": "The value that overrides the design one. Usually `false`, but a design\nvalue of `false` can be overridden back on."
+          },
+          "kind": {
+            "type": "string",
+            "description": "One of [`KINDS`]."
+          },
+          "object_id": {
+            "type": "string",
+            "description": "The overlay object's id, the composite port id, or the robot instance id."
+          },
+          "reason": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Why it was set, in the operator's words. Optional — a repair often needs\nno explanation on the spot, and demanding one would make people type\nnothing useful."
+          },
+          "solution_id": {
+            "type": "string",
+            "format": "uuid"
           }
         }
       },
