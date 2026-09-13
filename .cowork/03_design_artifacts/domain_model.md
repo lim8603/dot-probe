@@ -226,7 +226,7 @@ Probe가 사용하는 세계의 단일 진실(SSOT). CAD → IR 변환 후 이 �
 | Value Object | `WorldPackHash` | SHA-256 기반 재현성 해시 |
 | Value Object | `Polygon` | 2D 폴리곤 좌표 배열 |
 | Value Object | `Pose` | x, y, theta (+ optional z/floor) |
-| Value Object | `ZoneTaxonomy` | `work`(작업존) / `route`(통행존) / `restricted`(금지존) / `charge`(충전존) / `wait`(대기존) / `safety`(안전존) — **운영 용도 축** (#099 Master 결정으로 개정) |
+| Value Object | `ZoneTaxonomy` | `work`(작업 영역) / `route`(통행 영역) / `restricted`(금지 영역) / `charge`(충전 영역) / `wait`(대기 영역) / `safety`(안전 영역) — **운영 용도 축** (#099 Master 결정으로 개정) |
 
 **불변식 (Invariants):**
 

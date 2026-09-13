@@ -166,7 +166,7 @@
     "fit": "화면 맞춤",
     "layers": "표시 옵션",
     "layer": {
-      "zones": "존",
+      "zones": "영역",
       "links": "경로",
       "nodes": "노드",
       "ports": "포트",
@@ -179,8 +179,8 @@
       "graph": "라우트 그래프 (노드·링크)",
       "trail": "이동 궤적 (실선)",
       "planned": "계획 경로 (점선)",
-      "zoneOccupied": "존 점유 (사선 채움)",
-      "zoneReserved": "존 예약 (점선 테두리)",
+      "zoneOccupied": "영역 점유 (사선 채움)",
+      "zoneReserved": "영역 예약 (점선 테두리)",
       "equipment": "설비 사용·가용·예약"
     }
   },
@@ -288,9 +288,9 @@
     "serialAdd": "추가",
     "provisional": "계약 준비 중",
     "selectLocation": "지점 선택",
-    "noLocations": "라이브 솔루션에 존·설비가 없습니다.",
+    "noLocations": "라이브 솔루션에 영역·설비가 없습니다.",
     "loc": {
-      "zone": "존",
+      "zone": "영역",
       "equipment": "설비"
     },
     "move": {

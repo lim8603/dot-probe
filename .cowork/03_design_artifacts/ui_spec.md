@@ -556,7 +556,7 @@ interface FleetState {
 3. 레이어별 Semantic 매핑:
    - "벽" 레이어 → Geometry (structures)
    - "설비" 레이어 → Semantic (equipments)
-   - "작업존" 레이어 → Semantic (zones)
+   - "작업 영역" 레이어 → Semantic (zones)
 4. 기준 좌표계(CRS) 설정 (원점, 축, 단위) → 파생 타일 생성
 
 [솔루션 상세 > 레이아웃 편집기]

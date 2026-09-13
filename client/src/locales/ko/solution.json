@@ -1401,7 +1401,7 @@
     "untitled": "이름 없는 솔루션",
     "backgroundPin": "배경 {{name}} @{{hash}}",
     "backgroundReadOnly": "읽기 전용",
-    "newZoneName": "새 존",
+    "newZoneName": "새 영역",
     "save": "저장",
     "saved": "오버레이를 저장했습니다",
     "saveFailed": "오버레이 저장에 실패했습니다",
@@ -1424,12 +1424,12 @@
     },
     "status": {
       "zoom": "줌 {{scale}}",
-      "selection": "선택: 존 \"{{name}}\" (정점 {{vertices}})",
+      "selection": "선택: 영역 \"{{name}}\" (정점 {{vertices}})",
       "selectionGeneric": "선택: {{kind}} \"{{name}}\"",
       "noSelection": "선택: 없음",
       "measure": "거리: {{meters}} m",
       "kind": {
-        "zone": "존",
+        "zone": "영역",
         "node": "노드",
         "link": "링크",
         "port": "포트",
@@ -1438,7 +1438,7 @@
     },
     "tools": {
       "select": "선택",
-      "zone": "존 그리기",
+      "zone": "영역 그리기",
       "delete": "삭제",
       "node": "노드",
       "link": "링크",
@@ -1454,7 +1454,7 @@
       "drawing": "도면",
       "walls": "벽·구조물",
       "overlay": "오버레이 레이어",
-      "zones": "존",
+      "zones": "영역",
       "nodes": "노드",
       "links": "링크",
       "ports": "포트",
@@ -1520,12 +1520,12 @@
       "Bidirectional": "양방향"
     },
     "taxonomy": {
-      "work": "작업존",
-      "route": "통행존",
-      "restricted": "금지존",
-      "charge": "충전존",
+      "work": "작업 영역",
+      "route": "통행 영역",
+      "restricted": "금지 영역",
+      "charge": "충전 영역",
       "wait": "대기존",
-      "safety": "안전존"
+      "safety": "안전 영역"
     },
     "picker": {
       "title": "개체 고르기",

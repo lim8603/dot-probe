@@ -271,7 +271,7 @@ function ringToPolygon(ring: number[][]): Vertex[] {
 const LABEL_FONT = '700 13px Pretendard, Roboto, sans-serif';
 const SMALL_LABEL_FONT = '600 11px Pretendard, Roboto, sans-serif';
 
-/** 예약(존·설비) 색 — 시안의 warn 오렌지. 테마 warning 은 충전존이 이미 쓴다. */
+/** 예약(영역·설비) 색 — 시안의 warn 오렌지. 테마 warning 은 충전 영역이 이미 쓴다. */
 const ZONE_RESERVED_COLOR = '#F57C00';
 
 /**

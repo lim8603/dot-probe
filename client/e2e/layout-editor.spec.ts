@@ -312,7 +312,7 @@ test('레이아웃 편집기 — 존 그리기 → 속성 편집 → 저장 → 
   // 속성 편집 — 이름과 분류.
   await nameField.fill('픽존 A');
   await page.getByLabel('분류').click();
-  await page.getByRole('option', { name: '충전존' }).click();
+  await page.getByRole('option', { name: '충전 영역' }).click();
 
   await page.getByRole('button', { name: '저장', exact: true }).click();
   await expect(page.getByText('저장됨', { exact: true })).toBeVisible();

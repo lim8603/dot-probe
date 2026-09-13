@@ -66,7 +66,7 @@
 | Solution Lifecycle | 초안 · 라이브 · **보관** | 솔루션 승격 축 `draft → live ⇄ retired`. **「보관」(Master #190 확정)** = 라이브에서 내려왔으나 **삭제되지 않은** 상태 — 핀 · 참조는 살아 있다(롤백 · 재활성화 가능). 「은퇴」·「폐기」는 이 축에 쓰지 않는다(「폐기」는 개체 상태 `states.Retired` — 물리 개체의 낱말). 영문 식별자 `retired` 는 유지. 로케일 ko 초안 · 라이브 · 보관 / zh 草稿 · 在线 · 归档 / en Draft · Live · Retired | #190 |
 | World Pack | 월드 팩 | 특정 현장을 재현 가능하게 묶은 배포 단위 패키지. `manifest.json + world.ir.json + meta_mapping.json` 구성. `world_pack_hash`가 재현성의 기준. DXF/DWG는 입력일 뿐, SSOT는 IR/Pack. DXF 우선 지원, DWG는 선택적 지원. | INT-002 |
 | World Model (IR) | 월드 모델 | Probe가 사용하는 세계의 단일 진실(SSOT) 데이터 모델. Geometry / Semantic / Operational / Navigation 레이어 포함. Core, Orchestrator, Algorithm Plugin은 오직 IR만을 세계의 진실로 사용한다. | INT-002 |
-| Zone Taxonomy | 존 분류 체계 | World Model 위에서 구역을 분류하는 체계. **운영 용도축 6종** — work(작업존) / route(통행존) / restricted(금지존) / charge(충전존) / wait(대기존) / safety(안전존) (#099 Master 결정으로 구 제약종류축 대체, `domain_model.md` §ZoneTaxonomy). 관제 로직, 트래픽 제어, 안전 규칙의 기준 단위. | INT-002 |
+| Zone Taxonomy | 영역 분류 체계 | World Model 위에서 구역을 분류하는 체계. **운영 용도축 6종** — work(작업 영역) / route(통행 영역) / restricted(금지 영역) / charge(충전 영역) / wait(대기 영역) / safety(안전 영역) (#099 Master 결정으로 구 제약종류축 대체, `domain_model.md` §ZoneTaxonomy). 관제 로직, 트래픽 제어, 안전 규칙의 기준 단위. | INT-002 |
 | Service Point | 정비 지점 | 운영자가 **레이아웃 노드·존에 지정**하는 「로봇을 정비·소프트웨어 업데이트하러 세워 두는 안전한 자리」 플래그. SW 업데이트 주문이 대상 로봇을 여기로 보내 작업 중 통로를 막지 않게 한다. ⚠ `ZoneTaxonomy::Safety`(=통행 금지 격리, 로봇이 **피해야** 하는 곳)와 **정반대** 개념이라 이름을 구분한다. 아래 「집결지」와도 **독립된 별개 축**. | INT-006 (TASK-064 ④-b-②, #153) |
 | Muster Point | 집결지 | 화재·위험 등 **비상 시 로봇이 대피해 모이는** 지정 자리 — 사람의 피난소·대피 집결지에 대응하는 산업안전 표준 개념(muster/assembly point). 운영자가 **레이아웃 노드·존에 플래그**로 지정. 「정비 지점(`service_point`)」과 독립. `ZoneTaxonomy::Safety`(키프아웃)와 비충돌. | INT-002 (TASK-064 ④-b-②, #153) |
 | Scenario | 시나리오 | World 위에서 "실험 한 번"을 만들기 위한 초기 조건 세트. 로봇 수/타입/초기 위치, 장치 초기 상태. Mission과 분리하여 동일 Scenario에서 다른 Mission을 실험할 수 있다. | INT-002 |
@@ -101,7 +101,7 @@
 | SW Agent | SW 에이전트 | 각 장치(로봇 PC, 서버)에 탑재되는 경량 데몬. 단순 프로세스 관리자가 아니라 관리 대상 SW와 양방향 통신하는 코디네이션 계층. 장치 헬스(CPU, 메모리, 저장장치) 측정·전파, 안전 상태 질의 후 OTA 업데이트 실행을 담당한다. | INT-006, 개념설계 대비 변경 |
 | Simulation-First | 시뮬레이션 퍼스트 | Probe의 핵심 철학. 시뮬레이션에서 검증된 동일한 코드를 실환경에 그대로 적용한다. 시뮬레이터 Adapter와 실로봇 Adapter가 동일 Rust Trait을 구현하기 때문에, Core와 Plugin은 Adapter 종류를 알 필요 없이 동일 코드로 동작한다. | 전체 |
 | Safe Hold | 세이프 홀드 | 로봇이 관제와 연결을 상실했을 때, 현재 수행 중인 노드까지만 완료 후 안전하게 정지하는 상태. 재연결을 대기하며 외부 명령 없이는 이동하지 않는다. | INT-003, INT-004 |
-| Zone Affinity | 존 어피니티 | 수평 확장 시 로봇의 현재 위치 Zone에 따라 담당 관제 서버 인스턴스를 결정하는 매핑 전략. 인접 로봇을 같은 인스턴스가 관리하여 트래픽 제어 일관성을 보장한다. | INT-004 |
+| Zone Affinity | 영역 어피니티 | 수평 확장 시 로봇의 현재 위치 Zone에 따라 담당 관제 서버 인스턴스를 결정하는 매핑 전략. 인접 로봇을 같은 인스턴스가 관리하여 트래픽 제어 일관성을 보장한다. | INT-004 |
 | Hand-off | 핸드오프 | 로봇이 Zone 경계를 넘을 때 담당 관제 인스턴스가 전환되는 프로토콜. Task 컨텍스트가 함께 이관되어 Task 중단 없이 연속 운영된다. | INT-004 |
 | Tile Pyramid | 타일 피라미드 | 대형 CAD 이미지를 여러 줌 레벨의 타일로 사전 분할한 계층 구조. 현재 뷰포트에 필요한 타일만 로딩하여 부드럽게 렌더링한다. | INT-005 |
 | Dual Write | 이중 저장 | Event Log의 무결성을 보장하기 위해 Append-only 파일(1차, SSOT)과 시계열 DB(2차, 인덱스 검색용)에 동시 기록하는 전략. 불일치 시 파일이 항상 우선하며 DB는 파일에서 재구축 가능하다. | INT-002 |
@@ -112,7 +112,7 @@
 | Compatibility Manifest | 호환성 매니페스트 | Core API, World IR, Protocol Adapter, Plugin ABI 범위의 호환 조건을 선언하는 메타데이터. Solution 시작과 승격 전 검증의 기준. | INT-001, INT-004 |
 | Contract Certification Pack | 계약 인증 팩 | Device/Algorithm Provider가 Adapter/Plugin 호환성을 증명하기 위해 통과해야 하는 공식 검증 묶음. Golden Run Bundle, 계약 테스트, 결정론 검증 결과 포함. | INT-003, INT-004 |
 | Work Instruction Pack | 작업지시서 팩 | **AGI 휴머노이드가 읽고 해석해 작업을 수행하는 상세 가이드**(경직된 opcode 스텝 머신이 아님). Humanoid/Mobile-Manipulator가 작업 존에서 수행할 절차를 정의한 버전형 아티팩트 — 문서·미디어·구조화 Step(이동→인식→조작→확인)·해시·요구 Capability 포함, 시뮬레이션과 Live에서 동일 사용. 해시(SHA-256)·버전·승인은 신뢰·감사·안전용(승인된 정본만 실행, 해시 불일치 시 안전중단 BR-ROB-06). 주행 임무(Fleet 소관)과 분리된 "도착 후 무엇을 하는가" 조작 층. (#077 도메인 정합) | INT-001, INT-003 |
-| Zone Instruction Binding | 존-지시서 바인딩 | 특정 Zone에 승인된 Work Instruction Pack을 연결하는 매핑 규칙. Zone 진입 후 어떤 Pack을 어느 버전으로 내려받을지 결정하는 기준. World Pack과 함께 버전 관리. | INT-001, INT-002 |
+| Zone Instruction Binding | 영역-지시서 바인딩 | 특정 Zone에 승인된 Work Instruction Pack을 연결하는 매핑 규칙. Zone 진입 후 어떤 Pack을 어느 버전으로 내려받을지 결정하는 기준. World Pack과 함께 버전 관리. | INT-001, INT-002 |
 
 ---
 
