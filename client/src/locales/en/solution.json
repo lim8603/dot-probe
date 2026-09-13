@@ -951,8 +951,7 @@
       "robot": "Robot simulator",
       "requiredHelp": "Required — starting the solution starts this software",
       "loading": "Loading…",
-      "none": "No software installations are registered",
-      "cleared": "Switching to live clears both simulators"
+      "none": "No software installations are registered"
     },
     "title": "Solution management",
     "filterPlaceholder": "Search by name",
@@ -972,7 +971,7 @@
       "required": "Required"
     },
     "form": {
-      "runModeHelp": "Simulation starts by starting both simulators · live goes through promotion",
+      "runModeHelp": "A new solution is created in simulation — starting it starts the two below, and the promotion gate is what makes it live",
       "createTitle": "Create solution",
       "name": "Name",
       "background": "Background",
@@ -1018,7 +1017,7 @@
     "manifest": {
       "runMode": "Run mode",
       "runModeSimulators": "No simulators",
-      "runModeDraftOnly": "The run mode changes on a draft only — promotion is what makes it live",
+      "runModeByPromotion": "The promotion gate is what makes a solution live",
       "caption": "What this bundle pins — shown identically for Draft and Live",
       "background": "Background",
       "packPending": "The world pack is produced at promotion",

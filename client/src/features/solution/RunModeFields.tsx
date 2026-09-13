@@ -4,18 +4,20 @@ import { useTranslation } from 'react-i18next';
 import { RUN_MODES, type RunMode, type SwInstanceRow } from './runMode';
 
 /**
- * 실행 모드 세그먼트 — 시뮬레이션 · 라이브 둘 (ADR-070 결정 2). 읽기면 `disabled` 로
- * 그대로 두고 고른 쪽을 보인다(값을 감추지 않는다 · 규칙 18).
+ * 실행 모드 표시 — 시뮬레이션 · 라이브 둘 (ADR-070 결정 2). **읽기 전용이다**: 라이브로
+ * 올리는 것은 **승격 게이트 하나**이고(`promote` 가 `lifecycle` 과 `environment_profile` 을
+ * 함께 세운다), 사람이 초안의 프로파일만 라이브로 돌리면 시작도 승격도 못 하는 막다른
+ * 상태가 된다 — 시작은 「게이트를 먼저 통과하라」로 거절되고, 승격은 어차피 프로파일을
+ * 제 손으로 세운다.
+ *
+ * 축을 감추지는 않는다(규칙 18) — 두 칸을 보이고 지금 어느 쪽인지 표시한 뒤, 옆에서
+ * 바꾸는 길이 어디인지 말한다.
  */
 export function RunModeSegment({
   value,
-  onChange,
-  disabled = false,
   size = 'small',
 }: {
   value: RunMode;
-  onChange?: (next: RunMode) => void;
-  disabled?: boolean;
   size?: 'small' | 'medium';
 }) {
   const { t } = useTranslation('solution');
@@ -24,11 +26,7 @@ export function RunModeSegment({
       exclusive
       size={size}
       value={value}
-      disabled={disabled}
-      onChange={(_, next: RunMode | null) => {
-        // 같은 쪽을 다시 누르면 `null` 이 온다 — 실행 모드는 비는 값이 없다.
-        if (next) onChange?.(next);
-      }}
+      disabled
       data-testid="solution-run-mode"
     >
       {RUN_MODES.map((mode) => (

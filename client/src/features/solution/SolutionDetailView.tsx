@@ -315,29 +315,6 @@ export default function SolutionDetailView() {
     [act, solution, etag],
   );
 
-  /**
-   * 실행 모드 저장 (ADR-070 결정 2) — 전용 엔드포인트다. `update` 로는 바꿀 수 없고,
-   * **라이브로 갈 때 서버가 시뮬레이터 둘을 비운다**(지시에 모호함이 없으므로 거절이
-   * 아니라 정리). 초안에서만 열린다 — 그 뒤로는 승격 축이 프로파일을 정한다.
-   */
-  const saveProfile = useCallback(
-    (profile: string, successMessage: string): Promise<boolean> => {
-      const current = solution;
-      if (!current) return Promise.resolve(false);
-      return act(
-        () =>
-          apiClient.putWithMeta<Solution>(
-            `/solutions/${current.id}/environment-profile`,
-            { profile },
-            etag ? { ifMatch: etag } : undefined,
-          ),
-        successMessage,
-        'apply',
-      );
-    },
-    [act, solution, etag],
-  );
-
   // 시뮬레이터 후보는 **한 번만** 읽어 두 탭이 나눠 쓴다 — 배정 탭은 이름을 비추기만
   // 하고 고르지 않는다(실행 모드와 함께 구성 탭이 든다).
   const simulators = useSimulatorCandidates();
@@ -574,7 +551,6 @@ export default function SolutionDetailView() {
               editable={isDraft && canWrite}
               busy={busy}
               saveDefinition={saveDefinition}
-              saveProfile={saveProfile}
               simulators={simulators}
               onOpenLineage={() => setLineageOpen(true)}
             />
@@ -636,7 +612,6 @@ type SaveDefinitionFn = (
   successMessage: string,
 ) => Promise<boolean>;
 type SaveAssignmentsFn = (rows: AssignmentRow[], successMessage: string) => Promise<boolean>;
-type SaveProfileFn = (profile: string, successMessage: string) => Promise<boolean>;
 
 /** 정의 전체 갱신 바디 — 서버 UpdateSolution은 전체 치환 계약이라 현재 값을 승계한다. */
 function updateBody(solution: Solution, patch: Partial<UpdateSolution>): UpdateSolution {
@@ -677,7 +652,6 @@ function CompositionTab({
   editable,
   busy,
   saveDefinition,
-  saveProfile,
   simulators,
   onOpenLineage,
 }: {
@@ -688,7 +662,6 @@ function CompositionTab({
   editable: boolean;
   busy: boolean;
   saveDefinition: SaveDefinitionFn;
-  saveProfile: SaveProfileFn;
   simulators: { items: SwInstanceRow[]; loading: boolean };
   onOpenLineage: () => void;
 }) {
@@ -731,8 +704,6 @@ function CompositionTab({
   }, [solution.policy_json]);
 
   const runMode = runModeOf(solution.environment_profile);
-  // 실행 모드는 **초안에서만** 바뀐다(그 뒤로는 승격 축이 정한다) — 도는 중에도 잠긴다.
-  const profileLocked = !editable || isRunning(solution.state) || busy;
   const simNames = [
     simulatorName(solution.sim_order_sw_instance_id, simulators.items),
     simulatorName(solution.sim_robot_sw_instance_id, simulators.items),
@@ -743,24 +714,16 @@ function CompositionTab({
       label: t('detail.manifest.runMode'),
       content: (
         <Stack spacing={0.75} sx={{ minWidth: 320 }} data-testid="solution-run-mode-row">
+          {/* 모드 자체는 **읽기**다 — 라이브로 올리는 것은 승격 게이트 하나이고(ADR-022 ·
+              `promote` 가 라이프사이클과 프로파일을 함께 세운다), 초안의 프로파일만 라이브로
+              돌리면 시작도 승격도 못 하는 막다른 상태가 된다. 축은 감추지 않고(규칙 18)
+              바꾸는 길이 어디인지 옆에서 말한다. */}
           <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap" useFlexGap>
-            <RunModeSegment
-              value={runMode}
-              disabled={profileLocked}
-              onChange={(next) => void saveProfile(next, t('solutions.runModeLabel'))}
-            />
-            {!editable && (
-              <Typography variant="caption" color="text.disabled">
-                {t('detail.manifest.runModeDraftOnly')}
-              </Typography>
-            )}
-          </Stack>
-          {/* 라이브로 넘기면 서버가 시뮬레이터를 비운다 — 누르기 전에 그 사실을 말한다. */}
-          {!profileLocked && runMode === 'SIMULATION' && simNames.some(Boolean) && (
+            <RunModeSegment value={runMode} />
             <Typography variant="caption" color="text.disabled">
-              {t('solutions.simulator.cleared')}
+              {t('detail.manifest.runModeByPromotion')}
             </Typography>
-          )}
+          </Stack>
           {runMode === 'SIMULATION' &&
             (editable ? (
               <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap>
