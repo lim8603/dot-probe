@@ -941,6 +941,19 @@
     }
   },
   "solutions": {
+    "runModeLabel": "运行模式",
+    "runMode": {
+      "SIMULATION": "仿真",
+      "LIVE": "实机"
+    },
+    "simulator": {
+      "order": "订单仿真器",
+      "robot": "机器人仿真器",
+      "requiredHelp": "必填 — 启动解决方案即启动该软件",
+      "loading": "加载中…",
+      "none": "没有已登记的软件安装实例",
+      "cleared": "切换到实机会清除两个仿真器"
+    },
     "title": "解决方案管理",
     "filterPlaceholder": "按名称搜索",
     "columns": {
@@ -959,6 +972,7 @@
       "required": "必填项"
     },
     "form": {
+      "runModeHelp": "仿真模式通过启动两个仿真器开始 · 实机模式须经过升级",
       "createTitle": "创建解决方案",
       "name": "名称",
       "background": "背景",
@@ -1002,6 +1016,9 @@
       "history": "运行历史"
     },
     "manifest": {
+      "runMode": "运行模式",
+      "runModeSimulators": "无仿真器",
+      "runModeDraftOnly": "运行模式只能在草稿中修改 — 升级才会切换为实机",
       "caption": "该 Bundle 固定的构成 — Draft 与 Live 以相同形式展示",
       "background": "背景",
       "packPending": "World Pack 在晋级时生成",
@@ -1026,6 +1043,7 @@
       "overlayEmpty": "尚未绘制布局"
     },
     "robots": {
+      "runModeNote": "运行模式与仿真器在构成标签页中修改",
       "simNote": "仿真分配模式 — 按机器人型号指定数量",
       "liveNote": "实机分配模式 — 指定具体机器人",
       "retiredNote": "已归档的解决方案 — 分配为只读",

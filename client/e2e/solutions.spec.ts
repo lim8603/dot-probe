@@ -112,7 +112,7 @@ test('솔루션 생성→승격→클론→라이브 스위칭 + 이력', async 
   await expect(dialog.getByText('이 배경의 첫 라이브입니다')).toBeVisible();
   await dialog.getByRole('button', { name: '승격 실행', exact: true }).click();
   await expect(dialog).toBeHidden();
-  await expect(page.getByText('라이브', { exact: true })).toBeVisible();
+  await expect(page.getByTestId('solution-lifecycle-chip')).toHaveText('라이브');
 
   // ── 복사(clone): 새 Draft 상세로 이동, 배경 핀 유지 ──────────────────────
   await page.getByRole('button', { name: '복사' }).click();
@@ -125,7 +125,7 @@ test('솔루션 생성→승격→클론→라이브 스위칭 + 이력', async 
   await expect(dialog.getByText(`현재 라이브: ${solName} → 전환됨`)).toBeVisible();
   await dialog.getByRole('button', { name: '승격 실행', exact: true }).click();
   await expect(dialog).toBeHidden();
-  await expect(page.getByText('라이브', { exact: true })).toBeVisible();
+  await expect(page.getByTestId('solution-lifecycle-chip')).toHaveText('라이브');
 
   // 이력 탭: 승격 기록(감사 타임라인, 두 축 혼재 #092).
   await page.getByRole('tab', { name: '실행 이력' }).click();
@@ -205,5 +205,95 @@ test('게이트 실패 → 강제 승인 경로 (Layout Integrity)', async ({ pa
   await expect(forceBtn).toBeEnabled();
   await forceBtn.click();
   await expect(dialog).toBeHidden();
-  await expect(page.getByText('라이브', { exact: true })).toBeVisible();
+  await expect(page.getByTestId('solution-lifecycle-chip')).toHaveText('라이브');
+});
+
+/**
+ * 실행 모드 (ADR-070 결정 2 · TASK-180 S13) — 솔루션이 시뮬레이터를 **소유한다**.
+ *
+ * 한 바퀴로 보는 것 넷: ① 추가 다이얼로그가 모드를 묻고 라이브에서는 시뮬레이터 칸이
+ * 사라진다 ② 시뮬레이터가 비어도 **만들 수는 있다**(막는 것은 시작이다) ③ 시작이
+ * 거절될 때 빠진 쪽을 이름으로 부른다 ④ 구성 탭이 모드를 바꾸고 배정 탭은 비춘다.
+ */
+test('실행 모드 — 생성에서 고르고 · 구성 탭에서 바꾸고 · 배정 탭은 비춘다', async ({
+  page,
+  request,
+  cleanup,
+}) => {
+  const mapName = 'e2e-runmode-bg';
+  const solName = 'e2e-runmode';
+  const orgName = 'e2e-runmode-org';
+  cleanup.track('solutions', solName);
+  cleanup.track('maps', mapName);
+  cleanup.track('organizations', orgName);
+  await cleanup.reclaim();
+
+  const token = await apiToken(request);
+  const auth = { headers: { Authorization: `Bearer ${token}` } };
+  expect((await request.post('/api/v1/organizations', { ...auth, data: { name: orgName } })).ok()).toBeTruthy();
+  const mapRes = await request.post('/api/v1/maps', { ...auth, data: { name: mapName } });
+  expect(mapRes.ok(), `map seed (${mapRes.status()})`).toBeTruthy();
+  const map = (await mapRes.json()) as { id: string };
+  await publishBackgroundVersion(request, auth, map.id);
+
+  const dialog = page.getByRole('dialog');
+  await page.goto('/solutions');
+  await page.getByRole('button', { name: '추가' }).click();
+
+  // ① 기본은 시뮬레이션 — 시뮬레이터 두 칸이 함께 선다. 라이브를 고르면 사라진다:
+  //    라이브는 시뮬레이터를 소유하지 않는다(서버도 붙이면 409 로 막는다).
+  const segment = dialog.getByTestId('solution-run-mode');
+  await expect(segment).toBeVisible();
+  await expect(dialog.getByRole('combobox', { name: /오더 시뮬레이터/ })).toBeVisible();
+  await segment.getByRole('button', { name: '라이브' }).click();
+  await expect(dialog.getByRole('combobox', { name: /오더 시뮬레이터/ })).toHaveCount(0);
+  await segment.getByRole('button', { name: '시뮬레이션' }).click();
+
+  // ② 시뮬레이터를 고르지 않아도 만들어진다 — 설치본이 아직 없는 현장이 있다.
+  await dialog.getByLabel('이름').fill(solName);
+  await dialog.getByLabel('조직').click();
+  await page.getByRole('option', { name: orgName }).click();
+  await dialog.getByRole('combobox', { name: '배경', exact: true }).click();
+  await page.getByRole('option', { name: mapName }).click();
+  await dialog.getByRole('button', { name: '저장' }).click();
+  await expect(dialog).toBeHidden();
+
+  const list = (await (
+    await request.get(`/api/v1/solutions?filter[name]=${encodeURIComponent(solName)}`, auth)
+  ).json()) as {
+    items: Array<{
+      id: string;
+      environment_profile: string;
+      sim_order_sw_instance_id?: string | null;
+      sim_robot_sw_instance_id?: string | null;
+    }>;
+  };
+  const created = list.items[0];
+  expect(created.environment_profile).toBe('SIMULATION');
+  expect(created.sim_order_sw_instance_id ?? null).toBeNull();
+  expect(created.sim_robot_sw_instance_id ?? null).toBeNull();
+
+  // ③ 머리는 모드를 칩으로 말하고, 시작은 **빠진 쪽을 이름으로 부르며** 거절된다.
+  await page.goto(`/solutions/${created.id}`);
+  await expect(page.getByTestId('solution-run-mode-chip')).toHaveText('시뮬레이션');
+  const runModeRow = page.getByTestId('solution-run-mode-row');
+  await expect(runModeRow).toBeVisible();
+  await page.getByRole('button', { name: '시작', exact: true }).click();
+  await expect(page.getByRole('alert')).toContainText('오더 시뮬레이터 · 로봇 시뮬레이터');
+
+  // ④ 구성 탭이 모드를 바꾼다 — 라이브로 가면 시뮬레이터 칸 자체가 사라진다.
+  await runModeRow.getByRole('button', { name: '라이브' }).click();
+  await expect(page.getByTestId('solution-run-mode-chip')).toHaveText('라이브');
+  await expect(runModeRow.getByRole('combobox')).toHaveCount(0);
+  const afterLive = (await (await request.get(`/api/v1/solutions/${created.id}`, auth)).json()) as {
+    environment_profile: string;
+    sim_order_sw_instance_id?: string | null;
+  };
+  expect(afterLive.environment_profile).toBe('LIVE');
+  expect(afterLive.sim_order_sw_instance_id ?? null).toBeNull();
+
+  // 배정 탭은 같은 사실을 **읽기로** 비추고, 고치는 자리를 가리킨다.
+  await page.getByRole('tab', { name: '로봇 배정' }).click();
+  await expect(page.getByTestId('solution-run-mode-mirror')).toContainText('라이브');
+  await expect(page.getByText('실행 모드와 시뮬레이터는 구성 탭에서 바꿉니다')).toBeVisible();
 });

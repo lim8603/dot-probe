@@ -40,6 +40,8 @@ import { usePermission } from '../auth/usePermission';
 import PromotionGateDialog from './PromotionGateDialog';
 import VersionLineagePanel from './VersionLineagePanel';
 import { isRunning, lifecycleChip, shortHash } from './solutionMeta';
+import { RunModeSegment, SimulatorSelect } from './RunModeFields';
+import { type SwInstanceRow, runModeOf, simulatorName, useSimulatorCandidates } from './runMode';
 import { downloadBlob, fileNameSafe } from '../../components/master/downloadFile';
 
 const SHEET_FORMATS = ['json', 'csv', 'xlsx'] as const;
@@ -313,6 +315,33 @@ export default function SolutionDetailView() {
     [act, solution, etag],
   );
 
+  /**
+   * 실행 모드 저장 (ADR-070 결정 2) — 전용 엔드포인트다. `update` 로는 바꿀 수 없고,
+   * **라이브로 갈 때 서버가 시뮬레이터 둘을 비운다**(지시에 모호함이 없으므로 거절이
+   * 아니라 정리). 초안에서만 열린다 — 그 뒤로는 승격 축이 프로파일을 정한다.
+   */
+  const saveProfile = useCallback(
+    (profile: string, successMessage: string): Promise<boolean> => {
+      const current = solution;
+      if (!current) return Promise.resolve(false);
+      return act(
+        () =>
+          apiClient.putWithMeta<Solution>(
+            `/solutions/${current.id}/environment-profile`,
+            { profile },
+            etag ? { ifMatch: etag } : undefined,
+          ),
+        successMessage,
+        'apply',
+      );
+    },
+    [act, solution, etag],
+  );
+
+  // 시뮬레이터 후보는 **한 번만** 읽어 두 탭이 나눠 쓴다 — 배정 탭은 이름을 비추기만
+  // 하고 고르지 않는다(실행 모드와 함께 구성 탭이 든다).
+  const simulators = useSimulatorCandidates();
+
   /** 로봇 배정 저장 — draft·live 공용 전용 엔드포인트. */
   const saveAssignments = useCallback(
     (rows: AssignmentRow[], successMessage: string): Promise<boolean> => {
@@ -410,6 +439,7 @@ export default function SolutionDetailView() {
               label={t(`solutions.lifecycle.${lifecycle}`, { defaultValue: lifecycle })}
               color={chip.color}
               variant={chip.variant}
+              data-testid="solution-lifecycle-chip"
             />
             {isLive && (
               <Chip
@@ -417,6 +447,18 @@ export default function SolutionDetailView() {
                 color={running ? 'success' : 'default'}
                 variant="outlined"
                 label={solution.state}
+              />
+            )}
+            {/* 실행 모드 = 이 솔루션이 무엇을 켜는가(ADR-070) — 신원에 가까운 사실이라
+                머리에 선다. 시뮬레이터 둘은 올리지 않는다: 그것은 구성이다.
+                **승격된 솔루션에는 세우지 않는다** — 라이프사이클 칩이 이미 「라이브」라고
+                말하고 있어, 같은 낱말의 칩 둘은 정보가 아니라 소음이다. */}
+            {!isLive && (
+              <Chip
+                size="small"
+                variant="outlined"
+                label={t(`solutions.runMode.${runModeOf(solution.environment_profile)}`)}
+                data-testid="solution-run-mode-chip"
               />
             )}
           </Stack>
@@ -532,6 +574,8 @@ export default function SolutionDetailView() {
               editable={isDraft && canWrite}
               busy={busy}
               saveDefinition={saveDefinition}
+              saveProfile={saveProfile}
+              simulators={simulators}
               onOpenLineage={() => setLineageOpen(true)}
             />
           )}
@@ -542,6 +586,7 @@ export default function SolutionDetailView() {
               editable={(isDraft || isLive) && canWrite}
               busy={busy}
               saveAssignments={saveAssignments}
+              simulators={simulators}
             />
           )}
           {tab === 'policies' && (
@@ -591,6 +636,7 @@ type SaveDefinitionFn = (
   successMessage: string,
 ) => Promise<boolean>;
 type SaveAssignmentsFn = (rows: AssignmentRow[], successMessage: string) => Promise<boolean>;
+type SaveProfileFn = (profile: string, successMessage: string) => Promise<boolean>;
 
 /** 정의 전체 갱신 바디 — 서버 UpdateSolution은 전체 치환 계약이라 현재 값을 승계한다. */
 function updateBody(solution: Solution, patch: Partial<UpdateSolution>): UpdateSolution {
@@ -599,6 +645,12 @@ function updateBody(solution: Solution, patch: Partial<UpdateSolution>): UpdateS
     robot_assignments: solution.robot_assignments,
     policy_json: solution.policy_json,
     sw_package_ids: solution.sw_package_ids,
+    // 서버가 그대로 덮는 열들이라 **보내지 않으면 지워진다**(`map_version_id` 만
+    // `COALESCE` 로 지켜진다). 시뮬레이터 둘이 합류하면서 이것이 값을 잃는 자리가
+    // 됐다 — 조직 라벨은 그전부터 그랬다.
+    organization_id: solution.organization_id,
+    sim_order_sw_instance_id: solution.sim_order_sw_instance_id,
+    sim_robot_sw_instance_id: solution.sim_robot_sw_instance_id,
     ...patch,
   };
 }
@@ -625,6 +677,8 @@ function CompositionTab({
   editable,
   busy,
   saveDefinition,
+  saveProfile,
+  simulators,
   onOpenLineage,
 }: {
   solution: Solution;
@@ -634,6 +688,8 @@ function CompositionTab({
   editable: boolean;
   busy: boolean;
   saveDefinition: SaveDefinitionFn;
+  saveProfile: SaveProfileFn;
+  simulators: { items: SwInstanceRow[]; loading: boolean };
   onOpenLineage: () => void;
 }) {
   const { t } = useTranslation('solution');
@@ -674,7 +730,77 @@ function CompositionTab({
     return 0;
   }, [solution.policy_json]);
 
+  const runMode = runModeOf(solution.environment_profile);
+  // 실행 모드는 **초안에서만** 바뀐다(그 뒤로는 승격 축이 정한다) — 도는 중에도 잠긴다.
+  const profileLocked = !editable || isRunning(solution.state) || busy;
+  const simNames = [
+    simulatorName(solution.sim_order_sw_instance_id, simulators.items),
+    simulatorName(solution.sim_robot_sw_instance_id, simulators.items),
+  ];
+
   const rows: Array<{ label: string; content: React.ReactNode }> = [
+    {
+      label: t('detail.manifest.runMode'),
+      content: (
+        <Stack spacing={0.75} sx={{ minWidth: 320 }} data-testid="solution-run-mode-row">
+          <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap" useFlexGap>
+            <RunModeSegment
+              value={runMode}
+              disabled={profileLocked}
+              onChange={(next) => void saveProfile(next, t('solutions.runModeLabel'))}
+            />
+            {!editable && (
+              <Typography variant="caption" color="text.disabled">
+                {t('detail.manifest.runModeDraftOnly')}
+              </Typography>
+            )}
+          </Stack>
+          {/* 라이브로 넘기면 서버가 시뮬레이터를 비운다 — 누르기 전에 그 사실을 말한다. */}
+          {!profileLocked && runMode === 'SIMULATION' && simNames.some(Boolean) && (
+            <Typography variant="caption" color="text.disabled">
+              {t('solutions.simulator.cleared')}
+            </Typography>
+          )}
+          {runMode === 'SIMULATION' &&
+            (editable ? (
+              <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap>
+                <SimulatorSelect
+                  which="order"
+                  value={solution.sim_order_sw_instance_id ?? ''}
+                  items={simulators.items}
+                  loading={simulators.loading}
+                  disabled={busy}
+                  onChange={(next) =>
+                    void saveDefinition(
+                      { sim_order_sw_instance_id: next || null },
+                      t('solutions.simulator.order'),
+                    )
+                  }
+                />
+                <SimulatorSelect
+                  which="robot"
+                  value={solution.sim_robot_sw_instance_id ?? ''}
+                  items={simulators.items}
+                  loading={simulators.loading}
+                  disabled={busy}
+                  onChange={(next) =>
+                    void saveDefinition(
+                      { sim_robot_sw_instance_id: next || null },
+                      t('solutions.simulator.robot'),
+                    )
+                  }
+                />
+              </Stack>
+            ) : (
+              <Typography variant="body2" color={simNames.some(Boolean) ? undefined : 'text.disabled'}>
+                {simNames.some(Boolean)
+                  ? simNames.map((n) => n ?? '—').join(' · ')
+                  : t('detail.manifest.runModeSimulators')}
+              </Typography>
+            ))}
+        </Stack>
+      ),
+    },
     {
       label: t('detail.manifest.background'),
       content: (
@@ -849,12 +975,14 @@ function RobotsTab({
   editable,
   busy,
   saveAssignments,
+  simulators,
 }: {
   solution: Solution;
   models: RobotModel[];
   editable: boolean;
   busy: boolean;
   saveAssignments: SaveAssignmentsFn;
+  simulators: { items: SwInstanceRow[]; loading: boolean };
 }) {
   const { t } = useTranslation('solution');
   const isDraft = solution.lifecycle === 'draft';
@@ -884,8 +1012,35 @@ function RobotsTab({
     setNewInstances('');
   };
 
+  const runMode = runModeOf(solution.environment_profile);
+  const simNames = [
+    simulatorName(solution.sim_order_sw_instance_id, simulators.items),
+    simulatorName(solution.sim_robot_sw_instance_id, simulators.items),
+  ].filter(Boolean);
+
   return (
     <Stack spacing={2}>
+      {/* 실행 모드와 시뮬레이터는 여기서 **비추기만** 한다 — 배정은 로봇을 정하는 자리이고,
+          무엇으로 도는가는 구성이 정한다(ADR-070). 읽기인 이유를 그 자리에서 말한다. */}
+      <Stack
+        direction="row"
+        spacing={1}
+        alignItems="center"
+        flexWrap="wrap"
+        useFlexGap
+        data-testid="solution-run-mode-mirror"
+      >
+        <Chip size="small" variant="outlined" label={t(`solutions.runMode.${runMode}`)} />
+        {runMode === 'SIMULATION' && (
+          <Typography variant="caption" color={simNames.length > 0 ? 'text.secondary' : 'warning.main'}>
+            {simNames.length > 0 ? simNames.join(' · ') : t('detail.manifest.runModeSimulators')}
+          </Typography>
+        )}
+        <Box sx={{ flex: 1 }} />
+        <Typography variant="caption" color="text.disabled">
+          {t('detail.robots.runModeNote')}
+        </Typography>
+      </Stack>
       <Typography variant="caption" color="text.disabled">
         {solution.lifecycle === 'retired'
           ? t('detail.robots.retiredNote')

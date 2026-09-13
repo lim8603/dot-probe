@@ -941,6 +941,19 @@
     }
   },
   "solutions": {
+    "runModeLabel": "Run mode",
+    "runMode": {
+      "SIMULATION": "Simulation",
+      "LIVE": "Live"
+    },
+    "simulator": {
+      "order": "Order simulator",
+      "robot": "Robot simulator",
+      "requiredHelp": "Required — starting the solution starts this software",
+      "loading": "Loading…",
+      "none": "No software installations are registered",
+      "cleared": "Switching to live clears both simulators"
+    },
     "title": "Solution management",
     "filterPlaceholder": "Search by name",
     "columns": {
@@ -959,6 +972,7 @@
       "required": "Required"
     },
     "form": {
+      "runModeHelp": "Simulation starts by starting both simulators · live goes through promotion",
       "createTitle": "Create solution",
       "name": "Name",
       "background": "Background",
@@ -1002,6 +1016,9 @@
       "history": "History"
     },
     "manifest": {
+      "runMode": "Run mode",
+      "runModeSimulators": "No simulators",
+      "runModeDraftOnly": "The run mode changes on a draft only — promotion is what makes it live",
       "caption": "What this bundle pins — shown identically for Draft and Live",
       "background": "Background",
       "packPending": "The world pack is produced at promotion",
@@ -1026,6 +1043,7 @@
       "overlayEmpty": "No layout drawn yet"
     },
     "robots": {
+      "runModeNote": "The run mode and its simulators change on the composition tab",
       "simNote": "Simulation assignment mode — set a quantity per robot model",
       "liveNote": "Instance assignment mode — assign individual robots",
       "retiredNote": "Retired solution — assignments are read-only",
