@@ -107,6 +107,7 @@ use crate::entities::{
         simulation_jobs::SimulationReservation,
         simulation_jobs::UpsertSimulationReservation,
         solutions::Solution,
+        solutions::SolutionRow,
         solutions::CreateSolution,
         solutions::UpdateSolution,
         solutions::SetProfile,

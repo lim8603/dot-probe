@@ -3488,6 +3488,41 @@
           }
         }
       },
+      "SolutionRow": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/Solution"
+          },
+          {
+            "type": "object",
+            "required": [
+              "map_name"
+            ],
+            "properties": {
+              "map_latest_version_no": {
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "format": "int32",
+                "description": "Newest published `version_no` of the same background. Pinned < latest\nmeans a newer drawing exists that this solution is not built on."
+              },
+              "map_name": {
+                "type": "string"
+              },
+              "map_version_no": {
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "format": "int32",
+                "description": "`version_no` of the pinned background version; `None` while unpinned."
+              }
+            }
+          }
+        ],
+        "description": "One line of the solution list (TASK-178 S1-a, view `solution_rows` 0065):\nthe solution plus what its line says about the background. List-only —\nevery other route answers with [`Solution`] and reads the table."
+      },
       "Stage": {
         "type": "object",
         "description": "One handshake stage: what the robot expects from the equipment, what it\noutputs, and how long it waits before `PIO_TIMEOUT`.",

@@ -46,7 +46,9 @@ use crate::page::{
 };
 
 const SPEC: ListSpec = ListSpec {
-    table: "solutions",
+    // The list reads the view so each row can say what it is built on (0065);
+    // every other route reads the table.
+    table: "solution_rows",
     sortable: &[
         "name",
         "state",
@@ -119,6 +121,22 @@ pub struct Solution {
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
     pub version: i32,
+}
+
+/// One line of the solution list (TASK-178 S1-a, view `solution_rows` 0065):
+/// the solution plus what its line says about the background. List-only —
+/// every other route answers with [`Solution`] and reads the table.
+#[derive(Debug, Serialize, FromRow, ToSchema)]
+pub struct SolutionRow {
+    #[serde(flatten)]
+    #[sqlx(flatten)]
+    pub solution: Solution,
+    pub map_name: String,
+    /// `version_no` of the pinned background version; `None` while unpinned.
+    pub map_version_no: Option<i32>,
+    /// Newest published `version_no` of the same background. Pinned < latest
+    /// means a newer drawing exists that this solution is not built on.
+    pub map_latest_version_no: Option<i32>,
 }
 
 #[derive(Debug, Deserialize, ToSchema)]
@@ -260,7 +278,7 @@ pub fn routes() -> Router<AppState> {
 async fn list(
     State(state): State<AppState>,
     Query(raw): Query<HashMap<String, String>>,
-) -> ApiResult<Json<Paged<Solution>>> {
+) -> ApiResult<Json<Paged<SolutionRow>>> {
     let params = PageParams::from_query(&raw)?;
     Ok(Json(fetch_page(&state.pool, &SPEC, &params, None).await?))
 }

@@ -1678,6 +1678,25 @@ export interface components {
             solution_id: string;
         };
         /**
+         * @description One line of the solution list (TASK-178 S1-a, view `solution_rows` 0065):
+         *     the solution plus what its line says about the background. List-only —
+         *     every other route answers with [`Solution`] and reads the table.
+         */
+        SolutionRow: components["schemas"]["Solution"] & {
+            /**
+             * Format: int32
+             * @description Newest published `version_no` of the same background. Pinned < latest
+             *     means a newer drawing exists that this solution is not built on.
+             */
+            map_latest_version_no?: number | null;
+            map_name: string;
+            /**
+             * Format: int32
+             * @description `version_no` of the pinned background version; `None` while unpinned.
+             */
+            map_version_no?: number | null;
+        };
+        /**
          * @description One handshake stage: what the robot expects from the equipment, what it
          *     outputs, and how long it waits before `PIO_TIMEOUT`.
          */

@@ -79,6 +79,58 @@ async fn teardown(pool: &PgPool, map_id: Uuid, hash: &str) {
         .unwrap();
 }
 
+/// The list row says what it is built on (TASK-178 S1-a, 0065): background
+/// name, pinned number and the newest number, so the list can flag a solution
+/// whose background has moved on without fetching every version list.
+#[tokio::test]
+async fn a_list_row_names_its_background_and_whether_it_moved_on() {
+    let Some(fx) = fixture().await else {
+        eprintln!("skipping: TEST_DATABASE_URL not set");
+        return;
+    };
+    let app = &fx.app;
+    let (map_id, versions, hash) = seed_map(&fx.pool, "list-row", 2).await;
+    let map_name: String = sqlx::query_scalar("SELECT name FROM maps WHERE id = $1")
+        .bind(map_id)
+        .fetch_one(&fx.pool)
+        .await
+        .unwrap();
+    let prefix = common::name("list-row");
+    for (suffix, version) in [("old", versions[0]), ("new", versions[1])] {
+        let body = json!({
+            "name": format!("{prefix}-{suffix}"),
+            "map_id": map_id,
+            "map_version_id": version,
+        });
+        let (status, created) = send(app, "POST", "/api/v1/solutions", Some(body)).await;
+        assert_eq!(status, StatusCode::CREATED, "body = {created}");
+    }
+
+    let uri = format!("/api/v1/solutions?sort=name:asc&filter[name]={prefix}");
+    let (status, page) = send(app, "GET", &uri, None).await;
+    assert_eq!(status, StatusCode::OK, "body = {page}");
+    let rows = page["items"].as_array().unwrap();
+    assert_eq!(rows.len(), 2, "body = {page}");
+    // `new` sorts before `old`: pinned to the newest, nothing to update.
+    assert_eq!(rows[0]["map_name"], json!(map_name));
+    assert_eq!(rows[0]["map_version_no"], 2);
+    assert_eq!(rows[0]["map_latest_version_no"], 2);
+    // Pinned to v1 while v2 exists — the row the list calls 「업데이트 가능」.
+    assert_eq!(rows[1]["map_version_no"], 1);
+    assert_eq!(rows[1]["map_latest_version_no"], 2);
+    // Flattened, not nested: the row is still a solution.
+    assert_eq!(rows[1]["map_version_id"], json!(versions[0]));
+    assert!(rows[1].get("solution").is_none(), "body = {page}");
+
+    // Only the list carries them — a single read is a plain `Solution`.
+    let id = rows[1]["id"].as_str().unwrap();
+    let (status, one) = send(app, "GET", &format!("/api/v1/solutions/{id}"), None).await;
+    assert_eq!(status, StatusCode::OK, "body = {one}");
+    assert!(one.get("map_name").is_none(), "body = {one}");
+
+    teardown(&fx.pool, map_id, &hash).await;
+}
+
 #[tokio::test]
 #[allow(clippy::too_many_lines)]
 async fn a_solution_pins_a_background_version_and_keeps_it() {
