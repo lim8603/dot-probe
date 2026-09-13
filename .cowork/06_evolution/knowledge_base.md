@@ -206,6 +206,15 @@
 - **같은 경로에 GET 이 남으면 POST 제거는 404 가 아니라 405 다 (#194)** — `POST /maps/{id}/world-packs` 를 feature 뒤로 옮겨도 `GET` 이 그 경로를 잡고 있어 axum 은 `405 Method Not Allowed` 를 낸다. 「라우트가 없다」 단언은 405 로 쓴다(`world_packs.rs` `producer_route_is_absent_without_test_support`).
 - **승격 게이트 (a) 의 사유는 조립기가 낸다 (#194)** — `world_ir::assemble` 이 `Err(String)` 으로 「핀된 배경 버전이 없습니다 / 접점 없는 포트 n / 배치가 참조하는 설비 개체가 없습니다 / 월드 IR 조립 실패: …」 를 내고 promote 가 그대로 `layout_integrity_detail` 에 싣는다. 새 규칙은 조립기에 넣지 promote 에 분기를 더하지 않는다.
 
+- **`const` 선언 순서는 타입 검사의 몫이 아니다 (#198)** — 같은 컴포넌트 안에서 `useMemo` 하나가 아래에 선언된 `const` 를 참조하면 런타임에 `ReferenceError: Cannot access 'X' before initialization` 으로 **화면이 통째로** 죽는다. `const`/`let` 은 호이스팅되지 않고, **tsc · eslint · vitest 가 전부 그린이었다**. 화면을 만들거나 훅 순서를 바꿨으면 브라우저에서 열어 보는 것이 유일한 게이트다.
+- **화면 낱말을 바꾸면 e2e 하드코딩을 함께 찾고, 그 커밋에서 e2e 를 돌린다 (#198)** — 「존」 → 「영역」 에서 로케일·정본 문서는 고쳤는데 e2e 셋이 문구를 하드코딩하고 있었다(`'충전존'` 은 찾았고 `'존 점유 (사선 채움)'` · `'존 그리기'` · 배열 리터럴 안의 것은 놓쳤다). 찾는 패턴을 `'…존'` 같은 꼴로만 짜면 새고, **회귀가 한 커밋 살아남는다.** 고치는 방향은 셀렉터를 로케일에서 읽게 하는 것이다(관제 스펙은 그 규율을 이미 머리 주석에 적어 두고 한 줄만 어기고 있었다).
+- **「장치가 없다」를 낱말 하나로 단정하지 않는다 (#198)** — `loginAsAdmin` 만 grep 하고 「e2e 에 역할 전환 장치가 없다」고 판단해 RBAC 검증을 후속으로 미뤘는데, `layout-editor.spec.ts` 의 RBAC 스위트가 사용자를 만들어 로그인하고 `forceDeletePath` 로 뒷정리까지 하고 있었다. 장치를 찾을 때는 **기능 이름이 아니라 그 기능이 하는 일**(`storageState` 비우기 · `/login` 채우기 · 사용자 POST)로 찾는다.
+- **admin `storageState` 를 상속하면 `/login` 이 리다이렉트된다 (#198)** — 역할별 e2e 블록은 `test.use({ storageState: { cookies: [], origins: [] } })` 로 세션을 비우고, 로그인 뒤 `waitForURL('**/fleet')` 로 완료를 기다려야 한다. 둘 중 하나만 빼면 로그인 폼에 머문 채 다음 단언이 15초 타임아웃으로 죽는다.
+- **MUI `Switch` 의 role 은 `switch` 다 (#198)** — `getByRole('checkbox')` 로는 못 찾는다. 화면이 옳게 동작하는데 테스트만 실패할 때는 Playwright 가 남기는 **접근성 스냅샷**(`error-context.md`)을 읽으면 실제 role 이 그대로 적혀 있다.
+- **`--features` 를 빼고 테스트하면 그 스위트가 조용히 빠진다 (#198)** — `cargo test -p probe-fleet-server --lib` 가 202→203 을 보여 새 테스트가 하나만 든 것처럼 읽혔는데, gRPC 핸들러 테스트가 `#[cfg(feature = "serve")]` 뒤에 있었다. **테스트 수가 예상과 다르면 먼저 feature 게이트를 본다.** 로컬은 `--features serve,insecure-plaintext`(평문을 빼면 `fleet-serve.exe` 가 TLS 전용으로 덮인다).
+- **마이그레이션을 더하면 e2e 바이너리를 다시 빌드한다 (#198)** — 0064 를 추가한 뒤 낡은 `solution-serve-test.exe` 가 *"migration 64 was previously applied but is missing in the resolved migrations"* 로 기동을 거부한다. DB 에는 이미 적용됐고 바이너리가 그 마이그레이션을 모르기 때문이다.
+
+
 ## 외부 참고 자료
 
 | # | 제목 | 출처 | 요약 |
