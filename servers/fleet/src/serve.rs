@@ -111,6 +111,16 @@ pub enum ServerCommand {
         /// Acknowledged once installed.
         reply: oneshot::Sender<()>,
     },
+    /// Install the live `enabled` layer (ADR-068). Lands from `InitFleet`
+    /// alongside the roster and from `SyncFleet` whenever the site switches
+    /// something off; a whole-snapshot swap, the same discipline the roster
+    /// follows.
+    SetOverrides {
+        /// The whole live layer, not a delta.
+        overrides: crate::overrides::Overrides,
+        /// What the snapshot changed, so the reply can say.
+        reply: oneshot::Sender<crate::overrides::OverrideDiff>,
+    },
     /// Release the hold on a robot whose software update Solution installed
     /// (TASK-064 ④-c-③). Lands from `SoftwareUpdateInstalled`, the reverse of
     /// the readiness signal.
@@ -608,6 +618,9 @@ async fn apply_command(runtime: &mut FleetRuntime, command: ServerCommand) {
         ServerCommand::SetPayloadDeadlines { deadlines, reply } => {
             runtime.set_payload_deadlines(deadlines);
             let _ = reply.send(());
+        }
+        ServerCommand::SetOverrides { overrides, reply } => {
+            let _ = reply.send(runtime.set_overrides(overrides));
         }
         ServerCommand::SoftwareUpdateInstalled {
             robot_serial,
@@ -1227,6 +1240,24 @@ impl FleetGrpc {
             .map_err(|_| Status::unavailable("fleet loop is not running"))
     }
 
+    /// Deliver the live `enabled` layer to the tick task (ADR-068) — the same
+    /// one-path discipline [`sync_templates`](Self::sync_templates) follows.
+    async fn sync_overrides(
+        &self,
+        overrides: crate::overrides::Overrides,
+    ) -> Result<crate::overrides::OverrideDiff, Status> {
+        let (tx, rx) = oneshot::channel();
+        self.commands
+            .send(ServerCommand::SetOverrides {
+                overrides,
+                reply: tx,
+            })
+            .await
+            .map_err(|_| Status::unavailable("fleet loop is not running"))?;
+        rx.await
+            .map_err(|_| Status::unavailable("fleet loop is not running"))
+    }
+
     /// Deliver the payload exposure deadlines to the tick task (TASK-066 ③-a) —
     /// the same one-path discipline [`sync_templates`](Self::sync_templates)
     /// follows.
@@ -1296,6 +1327,16 @@ fn templates_from_configs(
         pairs.push((config.template_id, crate::template::JobTemplate::new(steps)));
     }
     Ok(crate::template::TemplateRegistry::from_templates(pairs))
+}
+
+/// Read the live `enabled` layer off the wire (ADR-068). Rows naming a kind
+/// this fleet does not know are dropped, not refused — see
+/// [`OverrideKind::parse`](crate::overrides::OverrideKind::parse).
+fn overrides_from_wire(rows: &[probe_proto::fleet::ObjectOverride]) -> crate::overrides::Overrides {
+    crate::overrides::Overrides::from_wire(
+        rows.iter()
+            .map(|r| (r.kind.as_str(), r.object_id.as_str(), r.enabled)),
+    )
 }
 
 /// Read wire payload deadlines into a registry (TASK-066 ③-a). A zero exposure
@@ -1477,6 +1518,11 @@ impl FleetService for FleetGrpc {
         // 페이로드 기한도 같은 인계로 온다 — 새 방향 없음 (TASK-066 ③-a).
         let payload_deadlines = payloads_from_configs(req.payloads)?;
         let payload_count = payload_deadlines.len();
+        // 라이브 층도 같은 인계로 온다 (ADR-068). 이 동봉이 **재시작 복원**이다:
+        // 관제는 아무것도 기억하지 않는 새 프로세스일 수 있고, 그 순간 설비가 수리
+        // 중이면 수리 중인 채로 다시 서야 한다.
+        let overrides = overrides_from_wire(&req.overrides);
+        let override_count = overrides.len();
 
         // No hash: a lifecycle event always applies. The fleet may be a fresh
         // process that remembers nothing, and Init is exactly when it must.
@@ -1485,13 +1531,15 @@ impl FleetService for FleetGrpc {
             .await?;
         self.sync_templates(templates).await?;
         self.sync_payload_deadlines(payload_deadlines).await?;
+        self.sync_overrides(overrides).await?;
 
         tracing::info!(
             solution = %req.solution_id,
             applied = outcome.reached,
             templates = template_count,
             payloads = payload_count,
-            "InitFleet declared robots, job templates and payload deadlines"
+            overrides = override_count,
+            "InitFleet declared robots, job templates, payload deadlines and the live enabled layer"
         );
         Ok(Response::new(InitFleetResponse {
             envelope: None,
@@ -1522,9 +1570,10 @@ impl FleetService for FleetGrpc {
             // that actually needs it (`world`), and gets decided there.
             Ok(ProtoApplyMode::ApplyQuiesce) => {
                 return Err(Status::unimplemented(
-                    "APPLY_QUIESCE is not implemented for the robots scope — \
-                     a roster change does not interrupt work in flight, so DRAIN \
-                     is the whole of it",
+                    "APPLY_QUIESCE is not implemented for the robots or overrides \
+                     scopes — neither interrupts work in flight (a mission is already \
+                     bound to its robot, and an override cannot recall a published \
+                     order), so DRAIN is the whole of it",
                 ));
             }
             Err(_) => return Err(Status::invalid_argument("unknown apply_mode")),
@@ -1541,35 +1590,65 @@ impl FleetService for FleetGrpc {
                  so it has to say whose it is",
             ));
         }
-        let ProtoSnapshot::Robots(roster) = snapshot;
-        let hash = (!req.snapshot_hash.is_empty()).then_some(req.snapshot_hash);
-        let outcome = self
-            .sync_robots(
-                req.fleet_id.clone(),
-                roster_from_configs(roster.robots)?,
-                hash,
-            )
-            .await?;
+        match snapshot {
+            ProtoSnapshot::Robots(roster) => {
+                let hash = (!req.snapshot_hash.is_empty()).then_some(req.snapshot_hash);
+                let outcome = self
+                    .sync_robots(
+                        req.fleet_id.clone(),
+                        roster_from_configs(roster.robots)?,
+                        hash,
+                    )
+                    .await?;
 
-        tracing::info!(
-            fleet = %req.fleet_id,
-            applied = outcome.applied,
-            added = outcome.added,
-            updated = outcome.updated,
-            removed = outcome.removed,
-            reached = outcome.reached,
-            deferred = outcome.deferred,
-            "SyncFleet robots"
-        );
-        Ok(Response::new(SyncFleetResponse {
-            envelope: None,
-            applied: outcome.applied,
-            added: u32::try_from(outcome.added).unwrap_or(u32::MAX),
-            updated: u32::try_from(outcome.updated).unwrap_or(u32::MAX),
-            removed: u32::try_from(outcome.removed).unwrap_or(u32::MAX),
-            deferred: u32::try_from(outcome.deferred).unwrap_or(u32::MAX),
-            error_message: String::new(),
-        }))
+                tracing::info!(
+                    fleet = %req.fleet_id,
+                    applied = outcome.applied,
+                    added = outcome.added,
+                    updated = outcome.updated,
+                    removed = outcome.removed,
+                    reached = outcome.reached,
+                    deferred = outcome.deferred,
+                    "SyncFleet robots"
+                );
+                Ok(Response::new(SyncFleetResponse {
+                    envelope: None,
+                    applied: outcome.applied,
+                    added: u32::try_from(outcome.added).unwrap_or(u32::MAX),
+                    updated: u32::try_from(outcome.updated).unwrap_or(u32::MAX),
+                    removed: u32::try_from(outcome.removed).unwrap_or(u32::MAX),
+                    deferred: u32::try_from(outcome.deferred).unwrap_or(u32::MAX),
+                    error_message: String::new(),
+                }))
+            }
+            // 라이브 층 (ADR-068). 여기에 `deferred` 가 없는 것은 설계다: 오버라이드는
+            // 즉시 듣는 것이 존재 이유이고, 이미 나간 주문은 이것으로 막지 못한다(B58).
+            // 해시도 읽지 않는다 — 집합이 작아서 **비교 자체가** 값싼 검사이므로, 바뀐
+            // 것이 없으면 `applied = false` 가 그 사실을 그대로 말한다.
+            ProtoSnapshot::Overrides(set) => {
+                let overrides = overrides_from_wire(&set.overrides);
+                let in_force = overrides.len();
+                let diff = self.sync_overrides(overrides).await?;
+
+                tracing::info!(
+                    fleet = %req.fleet_id,
+                    in_force,
+                    added = diff.added,
+                    updated = diff.updated,
+                    removed = diff.removed,
+                    "SyncFleet overrides"
+                );
+                Ok(Response::new(SyncFleetResponse {
+                    envelope: None,
+                    applied: !diff.is_noop(),
+                    added: u32::try_from(diff.added).unwrap_or(u32::MAX),
+                    updated: u32::try_from(diff.updated).unwrap_or(u32::MAX),
+                    removed: u32::try_from(diff.removed).unwrap_or(u32::MAX),
+                    deferred: 0,
+                    error_message: String::new(),
+                }))
+            }
+        }
     }
 
     async fn shutdown_fleet(
@@ -3196,6 +3275,177 @@ mod tests {
             .await
             .expect_err("unknown capability");
         assert_eq!(err.code(), tonic::Code::InvalidArgument);
+    }
+
+    // ── 라이브 층의 도착 (ADR-068 · TASK-179 S1) ─────────────────────────
+    //
+    // 아래 넷은 **계약을 통해서만** 관찰한다. 관제가 무엇을 들고 있는지 들여다보는
+    // 대신, 같은 스냅샷을 한 번 더 보내 `applied = false` 가 오는지를 본다.
+    // 그것이 "앞의 것이 실제로 섰다"는 증거이자, 콘솔이 쓸 읽기 경로를 아직
+    // 만들지 않아도 되는 이유다.
+
+    fn override_sync(rows: Vec<(&str, &str, bool)>) -> SyncFleetRequest {
+        SyncFleetRequest {
+            envelope: None,
+            fleet_id: "sol-1".to_string(),
+            snapshot_hash: String::new(),
+            apply_mode: ProtoApplyMode::ApplyDrain as i32,
+            snapshot: Some(ProtoSnapshot::Overrides(probe_proto::fleet::OverrideSet {
+                overrides: rows
+                    .into_iter()
+                    .map(
+                        |(kind, object_id, enabled)| probe_proto::fleet::ObjectOverride {
+                            kind: kind.to_string(),
+                            object_id: object_id.to_string(),
+                            enabled,
+                        },
+                    )
+                    .collect(),
+            })),
+        }
+    }
+
+    fn init_with_overrides(rows: Vec<(&str, &str, bool)>) -> InitFleetRequest {
+        InitFleetRequest {
+            envelope: None,
+            solution_id: "sol-1".to_string(),
+            world_pack: Vec::new(),
+            world_pack_hash: String::new(),
+            policy_json: String::new(),
+            profile: 0,
+            robot_configs: Vec::new(),
+            job_templates: Vec::new(),
+            payloads: Vec::new(),
+            overrides: rows
+                .into_iter()
+                .map(
+                    |(kind, object_id, enabled)| probe_proto::fleet::ObjectOverride {
+                        kind: kind.to_string(),
+                        object_id: object_id.to_string(),
+                        enabled,
+                    },
+                )
+                .collect(),
+        }
+    }
+
+    /// 시작할 때 동봉된 라이브 층이 그대로 선다 — **이것이 재시작 복원이다.** 관제는
+    /// 아무것도 기억하지 않는 새 프로세스일 수 있으므로, 수리 중인 설비는 수리
+    /// 중인 채로 다시 서야 한다.
+    #[tokio::test]
+    async fn init_fleet_restores_the_live_layer() {
+        let handle = spawn_fleet_loop(runtime(), Duration::from_millis(20), None, None, None);
+        let grpc = FleetGrpc {
+            commands: handle.commands.clone(),
+        };
+        grpc.init_fleet(Request::new(init_with_overrides(vec![
+            ("equipment", "EQ1", false),
+            ("robot", "R-down", false),
+        ])))
+        .await
+        .expect("init ok");
+
+        // 같은 집합을 다시 보내면 바뀌는 것이 없다 = 앞의 것이 섰다.
+        let echoed = grpc
+            .sync_fleet(Request::new(override_sync(vec![
+                ("equipment", "EQ1", false),
+                ("robot", "R-down", false),
+            ])))
+            .await
+            .expect("sync ok")
+            .into_inner();
+        assert!(
+            !echoed.applied,
+            "InitFleet had already installed the layer, so re-sending it is free"
+        );
+    }
+
+    /// 스냅짓 교체이지 델타가 아니다 — 목록에서 빠진 행은 **지워진 것**이고, 지우면
+    /// 그 객체는 설계값으로 돌아간다(별도의 「되돌리기」 동사가 없는 이유).
+    #[tokio::test]
+    async fn the_overrides_scope_reports_what_it_changed() {
+        let handle = spawn_fleet_loop(runtime(), Duration::from_millis(20), None, None, None);
+        let grpc = FleetGrpc {
+            commands: handle.commands.clone(),
+        };
+
+        let first = grpc
+            .sync_fleet(Request::new(override_sync(vec![
+                ("link", "L1", false),
+                ("node", "N1", false),
+            ])))
+            .await
+            .expect("sync ok")
+            .into_inner();
+        assert!(first.applied);
+        assert_eq!(first.added, 2);
+        // 오버라이드는 이미 나간 주문을 되부르지 못하므로 유예할 것이 없다 (B58).
+        assert_eq!(first.deferred, 0);
+
+        // L1 을 되살리고 N1 은 목록에서 빼 버린다.
+        let second = grpc
+            .sync_fleet(Request::new(override_sync(vec![("link", "L1", true)])))
+            .await
+            .expect("sync ok")
+            .into_inner();
+        assert!(second.applied);
+        assert_eq!(second.updated, 1, "L1 flipped");
+        assert_eq!(second.removed, 1, "N1 is back on its design value");
+        assert_eq!(second.added, 0);
+
+        // 빈 목록은 "설계값 그대로 돌아라"라는 말이지, 아무 말도 안 한 것이 아니다.
+        let cleared = grpc
+            .sync_fleet(Request::new(override_sync(Vec::new())))
+            .await
+            .expect("sync ok")
+            .into_inner();
+        assert!(cleared.applied);
+        assert_eq!(cleared.removed, 1);
+    }
+
+    /// 모르는 종류는 그 행만 버린다. 한 행 때문에 푸시 전체를 거절하면 전방 호환
+    /// 확장이 장애가 된다 — 옆에 실린 아는 행은 서야 한다.
+    #[tokio::test]
+    async fn an_unknown_override_kind_does_not_take_the_push_down() {
+        let handle = spawn_fleet_loop(runtime(), Duration::from_millis(20), None, None, None);
+        let grpc = FleetGrpc {
+            commands: handle.commands.clone(),
+        };
+        let applied = grpc
+            .sync_fleet(Request::new(override_sync(vec![
+                ("aisle", "A1", false),
+                ("port", "P1", false),
+            ])))
+            .await
+            .expect("sync ok")
+            .into_inner();
+        assert!(applied.applied);
+        assert_eq!(applied.added, 1, "only the known row landed");
+
+        // 아는 행 하나만 다시 보내도 바뀔 것이 없다 = 모르는 행은 애초에 남지 않았다.
+        let echoed = grpc
+            .sync_fleet(Request::new(override_sync(vec![("port", "P1", false)])))
+            .await
+            .expect("sync ok")
+            .into_inner();
+        assert!(!echoed.applied);
+    }
+
+    /// QUIESCE 는 이 스코프에서도 소리 내어 거절한다. 오버라이드는 즉시 듣는 것이
+    /// 존재 이유이므로 유예 기계가 붙을 자리가 아니다.
+    #[tokio::test]
+    async fn quiesce_is_refused_for_the_overrides_scope_too() {
+        let handle = spawn_fleet_loop(runtime(), Duration::from_millis(20), None, None, None);
+        let grpc = FleetGrpc {
+            commands: handle.commands.clone(),
+        };
+        let mut req = override_sync(vec![("link", "L1", false)]);
+        req.apply_mode = ProtoApplyMode::ApplyQuiesce as i32;
+        let err = grpc
+            .sync_fleet(Request::new(req))
+            .await
+            .expect_err("quiesce");
+        assert_eq!(err.code(), tonic::Code::Unimplemented);
     }
 
     /// Re-sending an unchanged roster costs a round trip and nothing else —

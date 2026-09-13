@@ -100,6 +100,29 @@ message InitFleetRequest {
   // (새 방향 없음, TASK-066 ③-a). 운반 주문의 payload_type 이 여기 있으면, 관제는
   // 접수 시각 + 그 시간을 기한으로 스탬프하고 넘기면 DeadlineExceeded 로 종결한다.
   repeated PayloadDeadline payloads = 9;
+  // 실효 `enabled` 의 라이브 층 — 로스터·양식·기한과 **같은 인계**로 내려온다
+  // (새 방향 없음, ADR-068). 시작 시점에 동봉하는 것이 곧 **재시작 복원**이다:
+  // 관제는 아무것도 기억하지 않는 새 프로세스일 수 있고, 그 순간 설비가 수리 중이면
+  // 수리 중인 채로 다시 서야 한다. 비어 있으면 현장이 설계값 그대로 도는 것이다.
+  repeated ObjectOverride overrides = 10;
+}
+
+// 라이브 층 한 행 (ADR-068). `enabled` 는 두 층으로 되어 있는데, **설계값**은 월드 IR
+// 에 실려 승격할 때만 바뀌고, **오버라이드**는 라이브 솔루션의 관제 맵에서 걸어 즉시
+// 듣는다. **실효값 = 오버라이드가 있으면 그것, 없으면 설계값이다.**
+message ObjectOverride {
+  // zone|node|link|port|equipment|robot — 솔루션 DB 의 CHECK 제약, REST 경로,
+  // 그리고 이 자리가 같은 여섯 문자열을 쓴다. 관제가 모르는 종류는 그 행만 버린다
+  // (한 행 때문에 푸시 전체를 거절하면 전방 호환 확장이 장애가 된다).
+  string kind = 1;
+  string object_id = 2;
+  bool enabled = 3;
+}
+
+// 라이브 층 전체 (ADR-068). 도착한 목록이 **곧 상태다**: 합치는 방식이라면
+// "이 오버라이드가 지워졌다"를 말할 수 없다.
+message OverrideSet {
+  repeated ObjectOverride overrides = 1;
 }
 
 message RobotConfig {
@@ -182,6 +205,10 @@ message SyncFleetRequest {
   // fills into the contract.
   oneof snapshot {
     RobotRoster robots = 5;
+    // ADR-039 ② 의 네 스코프와 나란한 자리이지만 출처가 다르다. 이쪽은 기준정보가
+    // 아니라 **현장이 지금 건 것**이고(ADR-068), 그래서 소비자를 기다릴 것 없이
+    // 여기 선다 — 매니저가 설비를 수리로 내리면 그 즉시 도착해야 한다.
+    OverrideSet overrides = 6;
   }
 }
 

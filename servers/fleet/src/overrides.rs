@@ -64,7 +64,7 @@ impl OverrideKind {
 /// A whole-snapshot swap like the roster: the solution server sends the list it
 /// has, and that list *is* the state. Merging would make "this override was
 /// removed" unsayable.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Overrides {
     set: HashMap<(OverrideKind, String), bool>,
 }
@@ -115,6 +115,49 @@ impl Overrides {
     pub fn is_empty(&self) -> bool {
         self.set.is_empty()
     }
+
+    /// What changes if `next` replaces the set in force.
+    ///
+    /// The fleet reports these three back on a sync so the log says what
+    /// actually happened rather than only that a snapshot arrived. It also
+    /// makes a content hash unnecessary for this scope: the set is small enough
+    /// that comparing it *is* the cheap check.
+    #[must_use]
+    pub fn diff(&self, next: &Self) -> OverrideDiff {
+        let mut diff = OverrideDiff::default();
+        for (key, enabled) in &next.set {
+            match self.set.get(key) {
+                None => diff.added += 1,
+                Some(before) if before != enabled => diff.updated += 1,
+                Some(_) => {}
+            }
+        }
+        diff.removed = self
+            .set
+            .keys()
+            .filter(|k| !next.set.contains_key(*k))
+            .count();
+        diff
+    }
+}
+
+/// How one override snapshot differs from the one it replaces.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct OverrideDiff {
+    /// Objects that had no override and now have one.
+    pub added: usize,
+    /// Objects whose override flipped.
+    pub updated: usize,
+    /// Objects whose override is gone — they are back on their design value.
+    pub removed: usize,
+}
+
+impl OverrideDiff {
+    /// Whether the snapshot changed nothing.
+    #[must_use]
+    pub const fn is_noop(self) -> bool {
+        self.added == 0 && self.updated == 0 && self.removed == 0
+    }
 }
 
 #[cfg(test)]
@@ -149,6 +192,31 @@ mod tests {
         let ov = Overrides::from_wire([("aisle", "X", false), ("port", "P1", false)]);
         assert_eq!(ov.len(), 1, "the known row survives");
         assert!(!ov.effective(OverrideKind::Port, "P1", true));
+    }
+
+    #[test]
+    fn a_diff_says_what_a_snapshot_changed() {
+        let before = Overrides::from_wire([("link", "L1", false), ("node", "N1", false)]);
+        // L1 은 그대로, N1 은 되살아났고, P1 이 새로 꺼졌다.
+        let after = Overrides::from_wire([
+            ("link", "L1", false),
+            ("node", "N1", true),
+            ("port", "P1", false),
+        ]);
+        let diff = before.diff(&after);
+        assert_eq!(diff.added, 1);
+        assert_eq!(diff.updated, 1);
+        assert_eq!(diff.removed, 0);
+
+        // 지우면 설계값으로 돌아간다 — 그것이 이 축의 removed 다.
+        let cleared = before.diff(&Overrides::default());
+        assert_eq!(cleared.removed, 2);
+        assert!(cleared.added == 0 && cleared.updated == 0);
+
+        assert!(
+            before.diff(&before.clone()).is_noop(),
+            "the same set is free"
+        );
     }
 
     #[test]

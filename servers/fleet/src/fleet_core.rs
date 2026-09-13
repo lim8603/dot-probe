@@ -561,6 +561,13 @@ pub struct FleetCore {
     clock: SimClock,
     /// Topology for planner/traffic auto-wiring; `None` disables both.
     world: Option<WorldContext>,
+    /// The live `enabled` layer (ADR-068), held **here** rather than inside the
+    /// world. Two reasons. Robots are an override kind with no design layer and
+    /// no place in the topology, so a fleet with no world configured would
+    /// otherwise drop "this robot is out of service". And replacing the world
+    /// must not lose what the site has switched off, which it would if the layer
+    /// lived only in the thing being replaced.
+    overrides: crate::overrides::Overrides,
     /// Planned route (node ids) per robot with an in-flight task; drives per-hop
     /// traffic and is cleared when the task resolves.
     routes: HashMap<Uuid, Vec<String>>,
@@ -695,6 +702,7 @@ impl FleetCore {
             target_soc: DEFAULT_TARGET_SOC,
             clock: SimClock::new(DeterminismLevel::FullyDeterministic, DEFAULT_TICK_DT_MS),
             world: None,
+            overrides: crate::overrides::Overrides::default(),
             routes: HashMap::new(),
             paused: HashSet::new(),
             last_grant: HashMap::new(),
@@ -834,13 +842,13 @@ impl FleetCore {
 
     /// Configure (or replace) the topology in place. See [`with_world`](Self::with_world).
     pub fn set_world(&mut self, graph: RouteGraph, zones: Vec<Zone>) {
-        self.world = Some(WorldContext::new(graph, zones));
+        self.install_world(WorldContext::new(graph, zones));
     }
 
     /// Configure the topology including the site's ports, so an order endpoint
     /// may name a port. See [`set_world`](Self::set_world).
     pub fn set_world_with_ports(&mut self, graph: RouteGraph, zones: Vec<Zone>, ports: &[Port]) {
-        self.world = Some(WorldContext::with_ports(graph, zones, ports));
+        self.install_world(WorldContext::with_ports(graph, zones, ports));
     }
 
     /// Configure the topology including the placements the ports belong to.
@@ -852,19 +860,43 @@ impl FleetCore {
         ports: &[Port],
         equipments: &[Equipment],
     ) {
-        self.world = Some(WorldContext::with_ports_and_equipment(
+        self.install_world(WorldContext::with_ports_and_equipment(
             graph, zones, ports, equipments,
         ));
     }
 
-    /// Install the live `enabled` layer (ADR-068) and rebuild the world the
-    /// planner walks. A no-op when no world is configured — the overrides would
-    /// have nothing to apply to, and the next `set_world*` carries none of them,
-    /// which is why the solution re-sends them after a restart.
-    pub fn set_overrides(&mut self, overrides: crate::overrides::Overrides) {
+    /// Take a freshly built world and hand it the live layer already in force.
+    /// A new world arrives on its design values, but the site's repairs did not
+    /// end because the topology was reloaded.
+    fn install_world(&mut self, mut world: WorldContext) {
+        world.set_overrides(self.overrides.clone());
+        self.world = Some(world);
+    }
+
+    /// Install the live `enabled` layer (ADR-068), replacing what stands, and
+    /// rebuild the world the planner walks.
+    ///
+    /// Returns what changed, so the caller's reply and log say whether the
+    /// snapshot did anything. The layer is kept even with no world configured,
+    /// because robot availability does not need one.
+    pub fn set_overrides(
+        &mut self,
+        overrides: crate::overrides::Overrides,
+    ) -> crate::overrides::OverrideDiff {
+        let diff = self.overrides.diff(&overrides);
+        self.overrides = overrides;
         if let Some(world) = self.world.as_mut() {
-            world.set_overrides(overrides);
+            world.set_overrides(self.overrides.clone());
         }
+        diff
+    }
+
+    /// The live layer as it stands — the console reads it to mark the objects it
+    /// must still draw but grey out, and robot allocation reads it to skip the
+    /// ones the site took out of service.
+    #[must_use]
+    pub fn overrides(&self) -> &crate::overrides::Overrides {
+        &self.overrides
     }
 
     /// Install the job templates a `JobTemplate` order expands into (TASK-064

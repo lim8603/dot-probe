@@ -20,8 +20,9 @@
 
 use probe_proto::fleet::fleet_service_client::FleetServiceClient;
 use probe_proto::fleet::{
-    ApplyMode, InitFleetRequest, JobTemplateConfig, PayloadDeadline, RobotConfig, RobotRoster,
-    SoftwareUpdateInstalledRequest, SyncFleetRequest, sync_fleet_request::Snapshot,
+    ApplyMode, InitFleetRequest, JobTemplateConfig, ObjectOverride, OverrideSet, PayloadDeadline,
+    RobotConfig, RobotRoster, SoftwareUpdateInstalledRequest, SyncFleetRequest,
+    sync_fleet_request::Snapshot,
 };
 use probe_proto::order::{OrderStep, StepKind};
 use serde_json::Value;
@@ -192,6 +193,36 @@ async fn connect(endpoint: &str) -> Result<FleetServiceClient<tonic::transport::
     Ok(FleetServiceClient::new(channel))
 }
 
+/// Read this solution's live `enabled` overrides (ADR-068).
+///
+/// The rows *are* the layer: an object with no row runs on its design value, so
+/// an empty list is a meaningful answer (the site is running entirely as
+/// designed) rather than a missing one.
+///
+/// # Errors
+/// The database's message. The caller propagates it, because a fleet told
+/// "nothing is switched off" while a repair is in progress would send robots to
+/// an object that is out of service.
+async fn own_overrides(pool: &PgPool, solution_id: Uuid) -> Result<Vec<ObjectOverride>, String> {
+    let rows: Vec<(String, String, bool)> = sqlx::query_as(
+        "SELECT kind, object_id, enabled FROM solution_overrides
+         WHERE solution_id = $1 ORDER BY kind, object_id",
+    )
+    .bind(solution_id)
+    .fetch_all(pool)
+    .await
+    .map_err(|e| format!("could not read the solution's overrides: {e}"))?;
+
+    Ok(rows
+        .into_iter()
+        .map(|(kind, object_id, enabled)| ObjectOverride {
+            kind,
+            object_id,
+            enabled,
+        })
+        .collect())
+}
+
 /// Commission this solution's own robots as the fleet starts (ADR-039 ①).
 ///
 /// `Ok(None)` when no fleet is configured — the solution still starts, and the
@@ -224,6 +255,10 @@ pub async fn commission_robots(pool: &PgPool, solution_id: Uuid) -> Result<Optio
     let job_templates = job_template_configs(pool).await?;
     // 페이로드 기한도 같은 인계로 내려보낸다 — 새 방향 없음 (TASK-066 ③-a).
     let payloads = payload_deadline_configs(pool).await?;
+    // 라이브 층도 같은 인계로 내려보낸다 (ADR-068). 여기서 동봉하는 것이 **재시작
+    // 복원**이다: 관제가 다시 떠도 수리 중인 설비는 수리 중인 채로 서야 한다.
+    let overrides = own_overrides(pool, solution_id).await?;
+    let switched = overrides.len();
 
     connect(&endpoint)
         .await?
@@ -237,10 +272,18 @@ pub async fn commission_robots(pool: &PgPool, solution_id: Uuid) -> Result<Optio
             robot_configs,
             job_templates,
             payloads,
+            overrides,
         })
         .await
         .map_err(|e| format!("fleet refused InitFleet: {}", e.message()))?;
 
+    if switched > 0 {
+        tracing::info!(
+            solution = %solution_id,
+            overrides = switched,
+            "restored the live enabled layer with the fleet"
+        );
+    }
     Ok(Some(declared))
 }
 
@@ -425,6 +468,79 @@ pub async fn sync_robots(pool: &PgPool, solution_id: Uuid) -> Result<Option<Sync
         removed: response.removed,
         deferred: response.deferred,
     }))
+}
+
+/// Push this solution's live `enabled` layer to its running fleet (ADR-068).
+///
+/// Whole snapshot, the same discipline the roster follows: the list that arrives
+/// *is* the state, because merging would make "this override was removed"
+/// unsayable, and removing one is exactly how an object returns to its design
+/// value.
+///
+/// No content hash. The set is small enough that the fleet comparing it is the
+/// cheap check, and it answers `applied = false` when nothing moved.
+///
+/// `Ok(None)` when no fleet is configured.
+///
+/// # Errors
+/// The fleet's message if it is unreachable or refuses the snapshot.
+pub async fn sync_overrides(
+    pool: &PgPool,
+    solution_id: Uuid,
+) -> Result<Option<SyncOutcome>, String> {
+    let Ok(endpoint) = std::env::var(FLEET_GRPC_URL) else {
+        return Ok(None);
+    };
+
+    let overrides = own_overrides(pool, solution_id).await?;
+    let response = connect(&endpoint)
+        .await?
+        .sync_fleet(SyncFleetRequest {
+            envelope: None,
+            fleet_id: solution_id.to_string(),
+            snapshot_hash: String::new(),
+            apply_mode: ApplyMode::ApplyDrain as i32,
+            snapshot: Some(Snapshot::Overrides(OverrideSet { overrides })),
+        })
+        .await
+        .map_err(|e| format!("fleet refused SyncFleet: {}", e.message()))?
+        .into_inner();
+
+    Ok(Some(SyncOutcome {
+        applied: response.applied,
+        added: response.added,
+        updated: response.updated,
+        removed: response.removed,
+        deferred: response.deferred,
+    }))
+}
+
+/// Tell the running fleet the live layer changed, after an override was written
+/// or cleared (ADR-068).
+///
+/// **Best-effort by design, and logged loudly when it fails.** The write already
+/// committed and the row is the record; a 500 on a saved change would be a lie,
+/// and the next `InitFleet` or override write re-sends the whole snapshot
+/// anyway. But a failure here means the console shows an object as off while
+/// robots still use it, which is the exact gap this task closes — so it is a
+/// warning with the reason in it, not a silent drop.
+pub async fn notify_overrides_changed(pool: &PgPool, solution_id: Uuid) {
+    match sync_overrides(pool, solution_id).await {
+        Ok(Some(outcome)) if outcome.applied => tracing::info!(
+            solution = %solution_id,
+            added = outcome.added,
+            updated = outcome.updated,
+            removed = outcome.removed,
+            "the fleet applied the live enabled layer"
+        ),
+        Ok(_) => {}
+        Err(e) => tracing::warn!(
+            solution = %solution_id,
+            error = %e,
+            "the override is saved but the fleet was not told — \
+             it is still routing on the previous layer"
+        ),
+    }
 }
 
 /// Re-sync every running solution after a master-data write (ADR-039 ⑦ — the

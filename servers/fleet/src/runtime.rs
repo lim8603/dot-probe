@@ -526,8 +526,18 @@ impl FleetRuntime {
 
     /// Install the live `enabled` layer in place (ADR-068) — the tick task's
     /// override handler calls this, and the derived world is rebuilt from it.
-    pub fn set_overrides(&mut self, overrides: crate::overrides::Overrides) {
-        self.core.set_overrides(overrides);
+    /// Returns what the snapshot changed, which is what `SyncFleet` reports.
+    pub fn set_overrides(
+        &mut self,
+        overrides: crate::overrides::Overrides,
+    ) -> crate::overrides::OverrideDiff {
+        self.core.set_overrides(overrides)
+    }
+
+    /// The live layer as it stands (ADR-068).
+    #[must_use]
+    pub fn overrides(&self) -> &crate::overrides::Overrides {
+        self.core.overrides()
     }
 
     /// Configure the job templates a `JobTemplate` order expands into (TASK-064

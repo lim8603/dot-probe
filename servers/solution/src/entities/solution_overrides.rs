@@ -164,6 +164,10 @@ async fn set(
     )
     .await?;
     tx.commit().await?;
+    // 커밋 뒤에 알린다 — 관제가 받아들였는지가 이 쓰기의 성패를 가르지는 않지만,
+    // 알리지 못하면 화면은 꺼진 것으로 그리면서 로봇은 계속 쓰는 상태가 된다
+    // (그것이 이 작업이 닫는 구멍이다). 그래서 실패는 사유와 함께 경고로 남는다.
+    crate::fleet_client::notify_overrides_changed(&state.pool, id).await;
 
     Ok(Json(read_one(&state, id, kind, &object_id).await?))
 }
@@ -209,6 +213,10 @@ async fn clear(
         .await?;
     }
     tx.commit().await?;
+    // 지운 것이 없으면 알릴 것도 없다 — 라이브 층이 그대로이기 때문이다.
+    if removed > 0 {
+        crate::fleet_client::notify_overrides_changed(&state.pool, id).await;
+    }
     Ok(StatusCode::NO_CONTENT)
 }
 
