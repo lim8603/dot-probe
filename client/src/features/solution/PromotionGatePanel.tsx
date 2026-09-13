@@ -317,7 +317,8 @@ export default function PromotionGatePanel({
           <Button
             variant="contained"
             color={forceMode ? 'warning' : 'primary'}
-            disabled={!canSubmit || phase === 'checking'}
+            // `canSubmit` 이 이미 검증 중을 거른다(`idle` 또는 실패 후 강제 조건).
+            disabled={!canSubmit}
             startIcon={
               phase === 'checking' ? (
                 <CircularProgress size={16} color="inherit" />

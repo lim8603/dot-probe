@@ -124,7 +124,7 @@ export default function OffObjectsBadge({
                       flex: 'none',
                     }}
                   >
-                    {t(`override.kind.${row.kind}`)}
+                    {t(`override.kind.${row.kind}`, { defaultValue: row.kind })}
                   </Box>
                   <Typography
                     noWrap

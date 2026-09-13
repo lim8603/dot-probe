@@ -1277,6 +1277,7 @@ function RepinDialog({
   saveDefinition: SaveDefinitionFn;
 }) {
   const { t } = useTranslation('solution');
+  const { t: tc } = useTranslation('common');
   const { versions } = useMapVersions(open ? solution.map_id : null);
   const [selectedVersion, setSelectedVersion] = useState('');
 
@@ -1320,7 +1321,8 @@ function RepinDialog({
         </TextField>
       </DialogContent>
       <DialogActions>
-        <Button onClick={onClose}>{t('gate.cancel')}</Button>
+        {/* 승격 다이얼로그가 탭이 되며(ADR-071) `gate.cancel` 이 사라졌다 — 공용 낱말을 쓴다. */}
+        <Button onClick={onClose}>{tc('action.cancel')}</Button>
         <Button variant="contained" disabled={!selectedVersion} onClick={repin}>
           {t('detail.repin.submit')}
         </Button>
