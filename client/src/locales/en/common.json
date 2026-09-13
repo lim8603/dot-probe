@@ -17,7 +17,6 @@
     "analysis": "Analysis",
     "solutions": "Manage",
     "compare": "Compare",
-    "promote": "Promote",
     "deploy": "Deploy",
     "orderSim": "Orders",
     "robotSim": "Robots",
@@ -41,7 +40,6 @@
     "page": {
       "solutions": "Solution management",
       "compare": "Solution comparison",
-      "promote": "Solution promotion",
       "deploy": "Solution deployment"
     },
     "breadcrumb": "Breadcrumb"

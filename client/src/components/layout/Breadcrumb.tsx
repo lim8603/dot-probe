@@ -7,7 +7,7 @@ import { NAV_SECTIONS, type NavKey } from './navConfig';
  * 네비 낱말과 화면 이름이 다른 항목 — 마지막 칸은 `nav.page.<key>`.
  * 솔루션 섹션 넷 전부(#196 Master): 메뉴는 「관리 · 비교 · 승격 · 배포」, 화면 이름은 「솔루션 관리 · 솔루션 비교 · 솔루션 승격 · 솔루션 배포」.
  */
-const PAGE_TITLED = ['solutions', 'compare', 'promote', 'deploy'] as const;
+const PAGE_TITLED = ['solutions', 'compare', 'deploy'] as const;
 type PageTitled = (typeof PAGE_TITLED)[number];
 const hasPageTitle = (key: NavKey): key is PageTitled =>
   (PAGE_TITLED as readonly string[]).includes(key);

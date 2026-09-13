@@ -106,13 +106,19 @@ test('솔루션 생성→승격→클론→라이브 스위칭 + 이력', async 
   });
   expect(overlayRes.ok(), `overlay seed (${overlayRes.status()})`).toBeTruthy();
 
-  // ── Promotion Gate(J6): 체크리스트 → 승격 실행 → Live ────────────────────
-  await page.getByRole('button', { name: '승격', exact: true }).click();
-  await expect(dialog.getByText('검증 체크리스트')).toBeVisible();
-  await expect(dialog.getByText('이 배경의 첫 라이브입니다')).toBeVisible();
-  await dialog.getByRole('button', { name: '승격 실행', exact: true }).click();
-  await expect(dialog).toBeHidden();
+  // ── 승격 게이트 = 상세 탭 (Master #198): 체크리스트 → 승격 실행 → Live ───
+  //    머리에는 승격 버튼이 없다 — 같은 행위의 입구를 둘로 두지 않는다.
+  await expect(page.getByRole('button', { name: '승격', exact: true })).toHaveCount(0);
+  await page.getByRole('tab', { name: '승격 게이트' }).click();
+  const gatePanel = page.getByTestId('solution-gate-panel');
+  await expect(gatePanel.getByText('검증 체크리스트')).toBeVisible();
+  await expect(gatePanel.getByText('이 배경의 첫 라이브입니다')).toBeVisible();
+  // 판정 전에는 체크리스트가 비어 있고, 그 사실을 글자로 말한다(색만으로 말하지 않기).
+  await expect(page.getByTestId('gate-verdict-age')).toContainText('아직 판정한 적이 없습니다');
+  await gatePanel.getByRole('button', { name: '승격 실행', exact: true }).click();
   await expect(page.getByTestId('solution-lifecycle-chip')).toHaveText('라이브');
+  // 판정이 남았다 — 탭은 이제 방금 돌린 결과를 들고 있다.
+  await expect(page.getByTestId('gate-verdict-age')).toContainText('방금 판정한 결과입니다');
 
   // ── 복사(clone): 새 Draft 상세로 이동, 배경 핀 유지 ──────────────────────
   await page.getByRole('button', { name: '복사' }).click();
@@ -121,10 +127,10 @@ test('솔루션 생성→승격→클론→라이브 스위칭 + 이력', async 
   await expect(page.getByTestId('solution-background-pin')).toContainText(mapName);
 
   // ── 복사본 승격 = 라이브 스위칭: 대체 안내 → 원본 Retired ────────────────
-  await page.getByRole('button', { name: '승격', exact: true }).click();
-  await expect(dialog.getByText(`현재 라이브: ${solName} → 전환됨`)).toBeVisible();
-  await dialog.getByRole('button', { name: '승격 실행', exact: true }).click();
-  await expect(dialog).toBeHidden();
+  await page.getByRole('tab', { name: '승격 게이트' }).click();
+  const clonePanel = page.getByTestId('solution-gate-panel');
+  await expect(clonePanel.getByText(`현재 라이브: ${solName} → 전환됨`)).toBeVisible();
+  await clonePanel.getByRole('button', { name: '승격 실행', exact: true }).click();
   await expect(page.getByTestId('solution-lifecycle-chip')).toHaveText('라이브');
 
   // 이력 탭: 승격 기록(감사 타임라인, 두 축 혼재 #092).
@@ -189,23 +195,28 @@ test('게이트 실패 → 강제 승인 경로 (Layout Integrity)', async ({ pa
   await expect(page.getByRole('heading', { name: solName })).toBeVisible();
   // 초안은 월드팩이 아직 없다 — 승격 산출물이라는 한 줄이 그 자리에 선다.
   await expect(page.getByTestId('solution-pack-pending')).toContainText('월드팩은 승격 시 생성됩니다');
-  const dialog = page.getByRole('dialog');
 
   // 승격 시도 → Layout Integrity 실패 행(서버 사유 = 핀된 배경 버전 없음) + 강제 승인 영역 노출.
-  await page.getByRole('button', { name: '승격', exact: true }).click();
-  await dialog.getByRole('button', { name: '승격 실행', exact: true }).click();
-  await expect(dialog.getByText(/핀된 배경 버전이 없습니다/)).toBeVisible();
-  await expect(dialog.getByText('일부 검증 항목이 실패했습니다')).toBeVisible();
+  await page.getByRole('tab', { name: '승격 게이트' }).click();
+  const gate = page.getByTestId('solution-gate-panel');
+  await gate.getByRole('button', { name: '승격 실행', exact: true }).click();
+  await expect(gate.getByText(/핀된 배경 버전이 없습니다/)).toBeVisible();
+  await expect(gate.getByText('일부 검증 항목이 실패했습니다')).toBeVisible();
 
   // 사유 + 확인 체크 전에는 비활성, 채우면 강제 승격 가능.
-  const forceBtn = dialog.getByRole('button', { name: '강제 승격 실행' });
+  const forceBtn = gate.getByRole('button', { name: '강제 승격 실행' });
   await expect(forceBtn).toBeDisabled();
-  await dialog.getByLabel('사유').fill('E2E 강제 승인 검증');
-  await dialog.getByRole('checkbox').check();
+  await gate.getByLabel('사유').fill('E2E 강제 승인 검증');
+  await gate.getByRole('checkbox').check();
   await expect(forceBtn).toBeEnabled();
   await forceBtn.click();
-  await expect(dialog).toBeHidden();
   await expect(page.getByTestId('solution-lifecycle-chip')).toHaveText('라이브');
+
+  // 판정 기록은 남는다 — 탭을 떠났다 돌아오면 지난 판정이 시각과 함께 선다.
+  await page.getByRole('tab', { name: '구성' }).click();
+  await page.getByRole('tab', { name: '승격 게이트' }).click();
+  // 라이브가 된 뒤라 「승격을 실행할 때 다시 검증합니다」는 닿을 곳이 없다 — 시각만 남는다.
+  await expect(page.getByTestId('gate-verdict-age')).toContainText('판정 시각:');
 });
 
 /**

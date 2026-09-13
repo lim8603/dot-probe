@@ -18,7 +18,6 @@ import {
   RocketLaunch,
   Settings,
   SmartToy,
-  VerifiedUser,
   Protocol,
 } from '../icons';
 import type { SvgIconProps } from '@mui/material';
@@ -43,7 +42,6 @@ export type NavKey =
   | 'analysis'
   | 'solutions'
   | 'compare'
-  | 'promote'
   | 'deploy'
   | 'orderSim'
   | 'robotSim'
@@ -95,7 +93,9 @@ export const NAV_SECTIONS: NavSection[] = [
         Icon: FormatListBulleted,
       },
       { key: 'compare', path: '/solutions/compare', permission: 'solution:read', Icon: Compare },
-      { key: 'promote', path: '/solutions/promote', permission: 'solution:read', Icon: VerifiedUser },
+      // 승격 항목은 없다 (B59 · Master #198) — 승격은 솔루션 상세의 게이트가 하고,
+      // 시안이 이 자리에 그리려던 「승격 요청 대기열」은 전제인 승인 워크플로가
+      // 폐지되면서(ADR-065 · UX 규칙 31) 담을 것이 없어졌다.
       { key: 'deploy', path: '/solutions/deploy', permission: 'solution:read', Icon: RocketLaunch },
     ],
   },

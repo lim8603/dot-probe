@@ -1012,6 +1012,7 @@
       "composition": "构成",
       "robots": "机器人分配",
       "policies": "策略",
+      "gate": "晋级关卡",
       "history": "运行历史"
     },
     "manifest": {
@@ -1092,14 +1093,19 @@
     }
   },
   "gate": {
-    "title": "晋级 — {{name}}（Draft → Live）",
+    "transitionAlreadyLive": "该解决方案已是 Live — 以下是其晋级时的判定记录。",
+    "transitionPromote": "Draft → Live",
+    "transitionReactivate": "归档 → 在线（重新激活）",
     "subtitle": "通过关卡后将切换该背景的 Live 解决方案",
     "replaceLive": "当前 Live：{{name}} → 将被切换",
     "firstLive": "这将是该背景的第一个 Live 解决方案",
     "candidate": "已固定底图：{{name}} · v{{version}}",
     "candidateNone": "已固定底图：无已发布版本",
     "checklist": "验证清单",
-    "checkPending": "等待中",
+    "neverRun": "尚未判定过 — 执行晋级时会一并运行验证。",
+    "verdictAt": "判定时间：{{when}}",
+    "lastVerdict": "上次判定：{{when}} — 该结果是当时的记录，执行晋级时会重新验证。",
+    "justRan": "这是刚刚判定的结果。",
     "checkRunning": "验证进行中…",
     "checks": {
       "replay_passed": "Replay",
@@ -1136,12 +1142,10 @@
     "forceReasonPlaceholder": "请输入强制批准理由",
     "forceAck": "忽略失败项并晋级",
     "rbacCaption": "晋级需要 Admin 权限",
-    "cancel": "取消",
     "submit": "执行晋级",
     "forceSubmit": "强制晋级",
     "checking": "验证中…",
-    "promoted": "解决方案 {{name}} 已切换为 Live",
-    "titleReactivate": "重新激活 — {{name}}（归档 → 在线）"
+    "promoted": "解决方案 {{name}} 已切换为 Live"
   },
   "lineage": {
     "title": "版本谱系",

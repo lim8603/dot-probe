@@ -50,11 +50,17 @@ test('브레드크럼은 섹션 / 화면을 따라간다', async ({ page }) => {
   await expect(crumb).toContainText(ko.nav.page.solutions);
   await expect(page.getByRole('heading', { name: ko.nav.page.solutions, exact: true })).toBeVisible();
 
-  // 자리표시자 셋도 같은 규칙 — 메뉴 「승격」, 제목 「솔루션 승격」.
-  await page.getByRole('link', { name: ko.nav.promote, exact: true }).click();
-  await page.waitForURL('**/solutions/promote');
-  await expect(crumb).toContainText(ko.nav.page.promote);
-  await expect(page.getByRole('heading', { name: ko.nav.page.promote, exact: true })).toBeVisible();
+  // 남은 자리표시자도 같은 규칙 — 메뉴 「비교」, 제목 「솔루션 비교」.
+  await page.getByRole('link', { name: ko.nav.compare, exact: true }).click();
+  await page.waitForURL('**/solutions/compare');
+  await expect(crumb).toContainText(ko.nav.page.compare);
+  await expect(page.getByRole('heading', { name: ko.nav.page.compare, exact: true })).toBeVisible();
+
+  // 승격 항목은 없다 (B59 · Master #198) — 옛 주소는 목록으로 넘어간다.
+  await expect(page.getByRole('link', { name: '승격', exact: true })).toHaveCount(0);
+  await page.goto('/solutions/promote');
+  await page.waitForURL('**/solutions');
+  await expect(page.getByRole('heading', { name: ko.nav.page.solutions, exact: true })).toBeVisible();
 });
 
 test('SideNav 접기 — 라벨이 사라져도 이동은 툴팁으로 남는다', async ({ page }) => {

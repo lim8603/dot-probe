@@ -17,7 +17,6 @@
     "analysis": "분석",
     "solutions": "관리",
     "compare": "비교",
-    "promote": "승격",
     "deploy": "배포",
     "orderSim": "주문",
     "robotSim": "로봇",
@@ -41,7 +40,6 @@
     "page": {
       "solutions": "솔루션 관리",
       "compare": "솔루션 비교",
-      "promote": "솔루션 승격",
       "deploy": "솔루션 배포"
     },
     "breadcrumb": "현재 위치"

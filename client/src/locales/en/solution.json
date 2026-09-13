@@ -1012,6 +1012,7 @@
       "composition": "Composition",
       "robots": "Robot assignment",
       "policies": "Policies",
+      "gate": "Promotion gate",
       "history": "History"
     },
     "manifest": {
@@ -1092,14 +1093,19 @@
     }
   },
   "gate": {
-    "title": "Promote — {{name}} (Draft → Live)",
+    "transitionAlreadyLive": "This solution is already live — below is the verdict it was promoted on.",
+    "transitionPromote": "Draft → Live",
+    "transitionReactivate": "Retired → Live (reactivation)",
     "subtitle": "Passing the gate switches this background's live solution",
     "replaceLive": "Current live: {{name}} → will be switched out",
     "firstLive": "This will be the first live solution for this background",
     "candidate": "Pinned background: {{name}} · v{{version}}",
     "candidateNone": "Pinned background: no published version",
     "checklist": "Verification checklist",
-    "checkPending": "Pending",
+    "neverRun": "This solution has never been evaluated — promoting runs the checks.",
+    "verdictAt": "Evaluated at {{when}}",
+    "lastVerdict": "Last verdict: {{when}} — a record from that moment; promoting re-runs the checks.",
+    "justRan": "This is the verdict that just came back.",
     "checkRunning": "Verifying…",
     "checks": {
       "replay_passed": "Replay",
@@ -1136,12 +1142,10 @@
     "forceReasonPlaceholder": "Enter the force-approval reason",
     "forceAck": "Promote despite the failed checks",
     "rbacCaption": "Promotion requires the Admin role",
-    "cancel": "Cancel",
     "submit": "Promote",
     "forceSubmit": "Force promote",
     "checking": "Verifying…",
-    "promoted": "Solution {{name}} is now live",
-    "titleReactivate": "Reactivate — {{name}} (Retired → Live)"
+    "promoted": "Solution {{name}} is now live"
   },
   "lineage": {
     "title": "Version lineage",

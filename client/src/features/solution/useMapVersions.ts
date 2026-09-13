@@ -44,7 +44,10 @@ export function useMapVersions(mapId: string | null | undefined): MapVersionsSta
 
 /** 핀한 버전 한 건 — 없으면(핀 없음·삭제됨) `null`. */
 export function useMapVersion(mapId: string | null | undefined, versionId: string | null | undefined): MapVersion | null {
-  const key = mapId && versionId ? `${mapId}/${versionId}` : '';
+  // 주소는 `/maps/{map}/versions/{version}` 이다 — `/versions/` 가 빠진 채로 부르면
+  // 404 가 돌아오고, 훅이 그것을 조용히 `null` 로 삼켜 **핀한 버전이 있는 솔루션도
+  // 「발행 버전 없음」으로 보였다**(#198 실측: 승격 게이트 후보 줄 · 상세 매니페스트).
+  const key = mapId && versionId ? `${mapId}/versions/${versionId}` : '';
   const [state, setState] = useState<{ version: MapVersion | null; loadedFor: string }>({ version: null, loadedFor: '' });
 
   useEffect(() => {

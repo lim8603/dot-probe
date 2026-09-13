@@ -27,7 +27,7 @@ import {
   Tooltip,
   Typography,
 } from '@mui/material';
-import { ArrowBack as ArrowBackIcon, ArrowUpward as ArrowUpwardIcon, ContentCopy as ContentCopyIcon, Edit as EditIcon, Lock as LockOutlinedIcon, PlayArrow as PlayArrowIcon, PushPin as PushPinOutlinedIcon, Restore as RestoreIcon, Stop as StopIcon } from '../../components/icons';
+import { ArrowBack as ArrowBackIcon, ContentCopy as ContentCopyIcon, Edit as EditIcon, Lock as LockOutlinedIcon, PlayArrow as PlayArrowIcon, PushPin as PushPinOutlinedIcon, Stop as StopIcon } from '../../components/icons';
 import { useTranslation } from 'react-i18next';
 import { useNavigate, useParams } from 'react-router-dom';
 import { useAppDispatch } from '../../app/hooks';
@@ -37,7 +37,7 @@ import { ApiError, type Paged } from '../../api/types';
 import { type components } from '../../api/types';
 import { asStringArray } from '../master/capabilityList';
 import { usePermission } from '../auth/usePermission';
-import PromotionGateDialog from './PromotionGateDialog';
+import PromotionGatePanel from './PromotionGatePanel';
 import VersionLineagePanel from './VersionLineagePanel';
 import { isRunning, lifecycleChip, shortHash } from './solutionMeta';
 import { RunModeSegment, SimulatorSelect } from './RunModeFields';
@@ -70,7 +70,11 @@ type SwPackage = components['schemas']['SwPackage'];
 type RobotModel = components['schemas']['RobotModel'];
 type AuditEntry = components['schemas']['AuditEntry'];
 
-type TabKey = 'composition' | 'robots' | 'policies' | 'history';
+/**
+ * 상세 탭 — 승격 게이트가 여기 산다 (Master #198). 다이얼로그였을 때는 창을 열기
+ * 전까지 「이 솔루션이 올라갈 수 있는 상태인가」를 알 수 없었다.
+ */
+type TabKey = 'composition' | 'robots' | 'policies' | 'gate' | 'history';
 
 /** 로봇 배정 행 — Draft=모델+수량(시뮬), Live=모델+인스턴스(실물 매핑). */
 interface AssignmentRow {
@@ -123,10 +127,17 @@ export default function SolutionDetailView() {
   const [etag, setEtag] = useState<string | null>(null);
   const [map, setMap] = useState<BackgroundMap | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
-  const [tab, setTab] = useState<TabKey>('composition');
+  /**
+   * 고른 탭 — **어느 솔루션의** 선택인지 함께 든다. 복사는 이 화면에 머문 채 새 솔루션의
+   * 주소로 넘어가므로(`/solutions/:id` 그대로), 선택만 들고 있으면 다른 개체가 남의 탭에서
+   * 열린다(#198 e2e 실측: 복사본이 게이트 탭에서 떠 구성 탭 값이 없었다). 효과로 되돌리지
+   * 않고 렌더에서 가리는 것이 이 프로젝트 관용구다(set-state-in-effect 회피).
+   */
+  const [tabPick, setTabPick] = useState<{ id: string; tab: TabKey }>({ id, tab: 'composition' });
+  const tab: TabKey = tabPick.id === id ? tabPick.tab : 'composition';
+  const setTab = useCallback((next: TabKey) => setTabPick({ id, tab: next }), [id]);
   const [busy, setBusy] = useState(false);
 
-  const [gateOpen, setGateOpen] = useState(false);
   const [lineageOpen, setLineageOpen] = useState(false);
   const [repinOpen, setRepinOpen] = useState(false);
   const [sheetAnchor, setSheetAnchor] = useState<HTMLElement | null>(null);
@@ -444,22 +455,10 @@ export default function SolutionDetailView() {
              * #195 D8 — 권한이 없으면 숨기고, 상태 때문에 못 쓰면 **보이되 잠그고 사유를 툴팁**으로 말한다.
              * 그래서 라이브 · 보관에서도 「레이아웃 편집」이 보이고, 왜 안 되는지가 그 자리에 있다.
              */}
+            {/* 승격 버튼은 머리에 없다 (Master #198) — 게이트 탭이 체크리스트와 실행을
+                한자리에 들고, 못 쓰는 사유도 그 버튼 위에서 말한다. 머리에 버튼을 하나
+                더 두면 같은 행위의 입구가 둘이 된다. */}
             <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap>
-              {canPromote && (
-                <HeaderAction
-                  reason={running ? t('detail.reasons.running') : !isDraft && !isRetired ? t('detail.reasons.notDraft') : null}
-                >
-                  <Button
-                    size="small"
-                    variant="contained"
-                    startIcon={isRetired ? <RestoreIcon /> : <ArrowUpwardIcon />}
-                    disabled={busy || running || isLive}
-                    onClick={() => setGateOpen(true)}
-                  >
-                    {isRetired ? t('detail.reactivate') : t('detail.promote')}
-                  </Button>
-                </HeaderAction>
-              )}
               {canWrite && (
                 <HeaderAction reason={isDraft ? null : t('detail.reasons.notDraft')}>
                   <Button
@@ -539,6 +538,7 @@ export default function SolutionDetailView() {
           <Tab value="composition" label={t('detail.tabs.composition')} />
           <Tab value="robots" label={t('detail.tabs.robots')} />
           <Tab value="policies" label={t('detail.tabs.policies')} />
+          <Tab value="gate" label={t('detail.tabs.gate')} />
           <Tab value="history" label={t('detail.tabs.history')} />
         </Tabs>
         <Box sx={{ p: 2 }}>
@@ -573,20 +573,28 @@ export default function SolutionDetailView() {
               saveDefinition={saveDefinition}
             />
           )}
+          {/* 게이트는 권한이 없어도 **읽을 수 있다** — 「올라갈 수 있는 상태인가」는
+              Manager 도 알아야 하는 사실이고, 막는 것은 실행 버튼이다(규칙 18). */}
+          {tab === 'gate' && (
+            <PromotionGatePanel
+              solution={solution}
+              backgroundName={map?.name ?? null}
+              canPromote={canPromote}
+              blockedReason={
+                running
+                  ? t('detail.reasons.running')
+                  : !isDraft && !isRetired
+                    ? t('detail.reasons.notDraft')
+                    : null
+              }
+              onPromoted={() => void load()}
+            />
+          )}
           {tab === 'history' && <HistoryTab solutionId={solution.id} version={solution.version} />}
         </Box>
       </Paper>
 
       {/* 다이얼로그 상태 리셋 = 열릴 때만 마운트(리마운트 관용구, lint set-state-in-effect 회피) */}
-      {gateOpen && (
-        <PromotionGateDialog
-          solution={solution}
-          backgroundName={map?.name ?? null}
-          open
-          onClose={() => setGateOpen(false)}
-          onPromoted={() => void load()}
-        />
-      )}
       {lineageOpen && (
         <VersionLineagePanel
           map={map}
