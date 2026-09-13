@@ -172,6 +172,15 @@
               </div>
             </div>
             <div style="{{ timingWrap }}">
+          <sc-if value="{{ hasBranches }}" hint-placeholder-val="{{ false }}">
+            <div style="{{ branchRow }}">
+              <span style="{{ branchLabel }}">갈래</span>
+              <sc-for list="{{ branchOptions }}" as="br" hint-placeholder-count="2">
+                <div style="{{ br._style }}" onClick="{{ br._onClick }}">{{ br.label }}</div>
+              </sc-for>
+            </div>
+            <div style="{{ branchNote }}">{{ branchWhenText }}</div>
+          </sc-if>
           <div style="{{ timingHeadRow }}">
             <span style="{{ timingCorner }}">신호</span>
             <sc-for list="{{ stageHeads }}" as="sh" hint-placeholder-count="8">
@@ -502,6 +511,16 @@ class Component extends DCLogic {
           { name: "설비 종료", a2p: ["VALID", "COMPT"], p2a: [], to: 10 },
           { name: "로봇 종료", a2p: [], p2a: [], to: 10 },
         ] },
+      bidir: { label: "양방향", flow: "로봇이 먼저 말을 건다 · 설비 응답으로 갈림", sigs: { a2p: A2P, p2a: P2A },
+        // 공통 앞머리 둘 뒤에 갈래 둘 — 갈래 안 단계는 기존 이재 · 적재 시퀀스 그대로다(ADR-063 결정 6 · 다른 규약을 참조하지 않는다)
+        stages: [
+          { name: "초기화", a2p: [], p2a: [], to: 10 },
+          { name: "로봇 준비", a2p: ["VALID", "PORT"], p2a: [], to: 30 },
+        ],
+        branches: [
+          { key: "load", label: "적재", when: "L_REQ", whenText: "설비가 L_REQ 를 올리면 이 길" },
+          { key: "unload", label: "이재", when: "U_REQ", whenText: "설비가 U_REQ 를 올리면 이 길" },
+        ] },
       load: { label: "적재", flow: "로봇 → 설비", sigs: { a2p: A2P, p2a: P2A },
         stages: [
           { name: "초기화", a2p: [], p2a: [], to: 10 },
@@ -549,6 +568,7 @@ class Component extends DCLogic {
       this.fromPreset("transfer", "프로브 표준 이재 IR", { id: "p_std_tr_ir", isSystem: true, medium: "ir", version: "v1" }),
       this.fromPreset("load", "프로브 표준 적재 RF", { id: "p_std_ld_rf", isSystem: true, medium: "rf", version: "v1" }),
       this.fromPreset("load", "프로브 표준 적재 IR", { id: "p_std_ld_ir", isSystem: true, medium: "ir", version: "v1" }),
+      this.fromPreset("bidir", "프로브 표준 양방향 RF", { id: "p_std_bi_rf", isSystem: true, medium: "rf", version: "v1" }),
       this.fromPreset("door", "프로브 표준 도어", { id: "p_std_door", isSystem: true, medium: "ir", version: "v1" }),
       this.fromPreset("charger", "프로브 표준 충전기", { id: "p_std_chg", isSystem: true, medium: "ir", version: "v1" }),
       this.fromPreset("transfer", "STK 벤더 이재 IR", { id: "p_stk_tr_ir", org: "물류사업부", medium: "ir", low: true, version: "v2",
@@ -660,7 +680,16 @@ class Component extends DCLogic {
     const livePins = sel ? (sel.pins || []).filter(x => x.life === "Live" || x.life === "라이브") : [];
     const verList = sel ? this.verHistory(sel) : [];
     const curV = parseInt(String(selEff ? selEff.version : "v1").replace("v", ""), 10) || 1;
-    const curStages = selEff ? selEff.stages : [];
+    // 양방향 = 공통 앞머리 + 고른 갈래(마스터 구조 · ADR-063 A1) — 격자는 이어서 한 줄로 읽는다
+    const presetSel = sel ? this.PRESETS[sel.template] : null;
+    const branches = (presetSel && presetSel.branches) || null;
+    const branchKey = branches ? (s.branch && branches.some(b => b.key === s.branch) ? s.branch : branches[0].key) : null;
+    const branchDef = branches ? branches.filter(b => b.key === branchKey)[0] : null;
+    const branchStages = branchDef
+      ? (this.PRESETS[branchKey === "load" ? "load" : "transfer"].stages.slice(2).map(st => Object.assign({}, st, { a2p: st.a2p.slice(), p2a: st.p2a.slice(), branch: true })))
+      : [];
+    const baseStages = selEff ? selEff.stages : [];
+    const curStages = branches ? baseStages.concat(branchStages) : baseStages;
     const dirKey = s.dir || "a2p";
     const curSigs = selEff ? selEff.sigs[dirKey] : [];
     const sigFull = curSigs.filter(sg => sg.bit >= 0 && sg.bit <= 7).map(sg => sg.bit)
@@ -821,6 +850,19 @@ class Component extends DCLogic {
       sectionMeta: "font-size:11px; font-weight:600; color:" + t.textFaint + ";",
       stageMeta: curStages.length + "단계 · 신호 " + curSigs.length,
       dirRow: "flex:none; display:flex; gap:4px;",
+      hasBranches: !!branches,
+      branchWhenText: branchDef ? branchDef.whenText : "",
+      branchNote: "font-size:11px; font-weight:600; color:" + t.textFaint + "; padding:0 12px 6px;",
+      branchRow: "display:flex; align-items:center; gap:6px; padding:8px 12px 2px;",
+      branchLabel: "font-size:11px; font-weight:700; color:" + t.textFaint + "; margin-right:2px;",
+      branchOptions: (branches || []).map(b => {
+        const on = b.key === branchKey;
+        return {
+          label: b.label + " · " + b.when,
+          _onClick: () => this.setState({ branch: b.key }),
+          _style: "padding:4px 10px; border-radius:13px; font-size:11.5px; font-weight:700; cursor:pointer; border:1px solid " + (on ? t.primary : t.border) + "; color:" + (on ? t.primary : t.textMute) + "; background:" + (on ? (dark ? "rgba(66,165,245,.16)" : "rgba(21,101,192,.08)") : "transparent") + ";",
+        };
+      }),
       dirOptions: [{ key: "a2p", label: "로봇 → 설비" }, { key: "p2a", label: "설비 → 로봇" }].map(d => {
         const on = dirKey === d.key;
         return { label: d.label, _style: "flex:none; white-space:nowrap; font-size:11px; font-weight:700; padding:4px 9px; border-radius:5px; cursor:pointer; border:1px solid " + (on ? t.primary : t.border) + "; color:" + (on ? "#fff" : t.textMute) + "; background:" + (on ? t.primary : "transparent") + ";", _onClick: () => this.setState({ dir: d.key }) };
@@ -832,8 +874,9 @@ class Component extends DCLogic {
       timingCorner: "flex:none; width:92px; font-size:11px; font-weight:700; color:" + t.textFaint + ";",
       stageHeads: curStages.map((st, i) => ({
         n: String(i),
-        tooltip: i + ". " + st.name + " · 타임아웃 " + st.to + "s" + (st.risk ? " · 최빈 실패 단계" : ""),
-        _style: "flex:none; width:32px; text-align:center; font-size:11px; font-weight:700; color:" + t.textFaint + "; font-variant-numeric:tabular-nums;",
+        // 갈래 단계는 번호 아래 밑줄로 가른다 — 어디서부터 갈래인지 격자에서 읽힌다(색 단독 아님)
+        tooltip: i + ". " + st.name + (st.branch ? " · " + (branchDef ? branchDef.label + " 갈래" : "갈래") : " · 공통") + " · 타임아웃 " + st.to + "s" + (st.risk ? " · 최빈 실패 단계" : ""),
+        _style: "flex:none; width:32px; text-align:center; font-size:11px; font-weight:700; color:" + (st.branch ? t.primary : t.textFaint) + "; font-variant-numeric:tabular-nums;" + (st.branch ? " border-bottom:2px solid " + t.primary + ";" : ""),
       })),
       timingEmpty: curSigs.length === 0,
       timingRows: curSigs.map(sg => ({
