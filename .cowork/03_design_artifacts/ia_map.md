@@ -26,7 +26,7 @@ SideNav는 **운영 / 솔루션 / 시뮬레이션 / 기준정보** 4섹션이다
 | 섹션 | 접근 모드 | 설명 |
 |------|-----------|------|
 | **운영** | within-one-solution 동작 | 하나의 라이브/솔루션 컨텍스트 안에서의 현재(관제)·미래(규칙)·과거(분석) |
-| **솔루션** | across-solutions 관리 | 솔루션들을 가로지르는 관리·비교·승격·배포 |
+| **솔루션** | across-solutions 관리 | 솔루션들을 가로지르는 관리·비교·배포 (**승격은 한 솔루션의 상태**라 상세 탭으로 내려갔다 — ADR-071) |
 | **시뮬레이션** | 세계에 가짜 입력을 넣는다 | 상위 시스템(주문)·하위 장비(로봇)·그 사이의 세계(환경)를 우리가 대신 만든다 |
 | **기준정보** | 선택 불필요 전역 마스터 | 솔루션 컨텍스트 없이 접근하는 전역 마스터 데이터 ("무엇이 존재하는가") |
 
@@ -56,10 +56,10 @@ SideNav는 **운영 / 솔루션 / 시뮬레이션 / 기준정보** 4섹션이다
 │
 ├─ 【솔루션】
 │  ├─ /solutions                      관리 (목록/상세)                     🟡→058E
-│  │  ├─ /solutions/:id               솔루션 상세 (탭: 구성/로봇배정/정책/실행이력) ⚪058E
+│  │  ├─ /solutions/:id               솔루션 상세 (탭: 구성/로봇배정/정책/**승격 게이트**/실행이력) 🟢058E
 │  │  └─ /solutions/:id/layout        레이아웃 편집기 (배경 핀 + 오버레이)   ⛔TASK-059
 │  ├─ /solutions/compare              비교 (Run Bundle 벤치마크 2~5)        ⚪
-│  ├─ /solutions/promote              승격 (게이트 체크리스트·전환)          ⚪
+│  │                                   ※ 승격 페이지는 **걷었다**(ADR-071) — 게이트는 상세 탭
 │  └─ /solutions/deploy               배포 (하이브리드: 전역 OTA + 솔루션 필터) ⛔후속(Agent 서버)
 │
 ├─ 【시뮬레이션】  ← Developer/Administrator 만. 권한 없으면 섹션 자체가 부재
@@ -98,7 +98,6 @@ SideNav는 **운영 / 솔루션 / 시뮬레이션 / 기준정보** 4섹션이다
 | | 분석 | `/analysis` | `nav.analysis` | 벤치마크 비교는 여기 아님(솔루션>비교, #086 §12) |
 | **솔루션** | 관리 | `/solutions` | `nav.solutions` | 목록 → 상세(탭) |
 | | 비교 | `/solutions/compare` | `nav.compare` | Run Bundle 벤치마크(2~5개) |
-| | 승격 | `/solutions/promote` | `nav.promote` | 게이트 = 검증 + 전환(빌드 없음, ADR-020) |
 | | 배포 | `/solutions/deploy` | `nav.deploy` | 하이브리드(#086 §12): 전역 OTA 골격 + 소속 솔루션 컬럼·필터 + "솔루션에서 채우기" |
 | **시뮬레이션** | 가상 주문 | `/simulation/orders` | `nav.orderSim` | 상위 시스템(MES/WMS) 대역. 어휘는 **"주문"**(#123 확정 — "주문" 쓰지 않는다). 라벨 = **"가상 X"**(#137 Master 확정 — 아래 근거) |
 | | 가상 로봇 | `/simulation/robots` | `nav.robotSim` | 하위 장비 대역 — MS-006 까지 Placeholder |
@@ -136,7 +135,7 @@ SideNav는 **운영 / 솔루션 / 시뮬레이션 / 기준정보** 4섹션이다
 | 분석 | 전 역할 | — (읽기 전용 + 리포트 내보내기) | 관제 서버 |
 | 솔루션 관리 | 전 역할 | 생성·복사·시작/정지 = `solution:operate`(Manager 이상) · 구성 편집 = `solution:write`(Dev/Admin) | `require_auth` |
 | 비교 | 전 역할 | — (읽기 전용) | |
-| 승격 | 전 역할 | 게이트 실행·승인 = Manager 이상 · **강제 승인 = 사유 필수 + 감사 로그**(BR-SOL-03) | |
+| 승격 게이트 (상세 탭) | 전 역할 **판정 읽기** | 게이트 실행·승인 = `solution:promote`(Dev/Admin) · **강제 승인 = 사유 필수 + 감사 로그**(BR-SOL-03) | ADR-071 — 메뉴 항목이 아니라 솔루션 상세의 탭이다 |
 | 배포 | 전 역할 | 배포 실행 = Developer/Administrator(잠정) · 서명 검증 실패 = 무조건 거부(BR-SOL-04) | |
 | **시뮬레이션 (3종)** | **Developer/Administrator 만** | 지목형 취소 = 같은 등급(#131) · 시작/정지는 후속 슬라이스 | **서버 강제됨(#131, IA-Q9 해소)** — order-sim 이 `SIMULATION_ROLES` 로 **읽기·제어 모두** 판정(401/403 분리). 클라 `simulation:read` 는 이제 서버 등급의 거울이다 |
 | 기준정보 공통 | 전 역할 | `solution:write` = Developer/Administrator (Manager/Operator 조회만) | `require_auth` + 클라 `usePermission` |
