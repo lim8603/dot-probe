@@ -934,6 +934,24 @@ async fn stop(
     )
     .await?;
     tx.commit().await?;
+
+    // Stopping the solution is what stops the simulator — the other half of
+    // ADR-070 결정 3. Without this the simulator keeps publishing against a
+    // solution that is no longer running (#198 실기동: 정지 뒤에도 `running=true`
+    // · 예약 1). Only a simulation run has a scenario out there; a live one
+    // never reached the simulator in the first place.
+    if current.state == "Running(Simulation)" {
+        match crate::ordersim_client::release_simulation(id).await {
+            Ok(Some(o)) => tracing::info!(
+                solution = %id,
+                applied = o.applied,
+                "took the simulation scenario back"
+            ),
+            Ok(None) => {}
+            Err(e) => return Err(ApiError::Conflict(format!("solution stopped, but {e}"))),
+        }
+    }
+
     Ok(json_with_version_etag(row.version, row))
 }
 

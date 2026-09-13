@@ -117,9 +117,6 @@ function AppRoutes() {
                   </ProtectedRoute>
                 }
               />
-              {/* 승격 주소는 목록으로 넘긴다 (B59 · Master #198) — 전역 `*` 는 관제로
-                  보내므로, 북마크를 남긴 사람이 승격 버튼이 실제로 있는 곳에 닿게 한다. */}
-              <Route path="solutions/promote" element={<Navigate to="/solutions" replace />} />
               {(['compare', 'deploy'] as const).map((sub) => (
                 <Route
                   key={sub}

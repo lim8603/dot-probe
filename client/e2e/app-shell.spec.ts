@@ -56,11 +56,9 @@ test('브레드크럼은 섹션 / 화면을 따라간다', async ({ page }) => {
   await expect(crumb).toContainText(ko.nav.page.compare);
   await expect(page.getByRole('heading', { name: ko.nav.page.compare, exact: true })).toBeVisible();
 
-  // 승격 항목은 없다 (B59 · Master #198) — 옛 주소는 목록으로 넘어간다.
+  // 승격 항목은 없다 (B59 · Master #198) — 승격은 솔루션 상세의 게이트 탭이 한다.
+  // 옛 주소도 남기지 않았다(Master: 배포 전이라 물려받을 북마크가 없다) — 전역 `*` 가 받는다.
   await expect(page.getByRole('link', { name: '승격', exact: true })).toHaveCount(0);
-  await page.goto('/solutions/promote');
-  await page.waitForURL('**/solutions');
-  await expect(page.getByRole('heading', { name: ko.nav.page.solutions, exact: true })).toBeVisible();
 });
 
 test('SideNav 접기 — 라벨이 사라져도 이동은 툴팁으로 남는다', async ({ page }) => {

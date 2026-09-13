@@ -1157,6 +1157,48 @@ mod tests {
         assert!(rt.running, "resuming a synced run is what this bar is for");
     }
 
+    /// **거둬 가면 멎는다** — 솔루션 정지가 시뮬레이터를 멈추는 경로다 (ADR-070 결정 3 의
+    /// 나머지 반쪽). 새 계약 없이 성립하는 것이 요점이라, 빈 스냅샷이 곧 「그만」이다.
+    ///
+    /// #198 실기동이 이 자리를 잡았다: 솔루션 `stop` 이 이 푸시를 보내지 않아 정지한
+    /// 솔루션의 시나리오가 계속 발행됐다. 이 테스트는 **시뮬레이터 쪽 약속**을 못박고,
+    /// 솔루션 쪽 배선은 `release_simulation` 이 든다.
+    #[test]
+    fn taking_the_scenario_back_idles_the_simulator() {
+        let mut rt = waiting();
+        let set = ScheduleSet::new(
+            vec![Schedule {
+                name: "loop".to_owned(),
+                origin: "A".to_owned(),
+                destination: "B".to_owned(),
+                payload_type: "tote".to_owned(),
+                period_secs: 5,
+                jitter_secs: 0,
+                priority: 0,
+                limit: None,
+                paused: false,
+                extra_json: None,
+                steps: Vec::new(),
+            }],
+            42,
+        )
+        .expect("one valid rule");
+        rt.apply_sync(
+            Some((set, 1.0, 0.0, 42)),
+            "sol-1".to_owned(),
+            "hash-1".to_owned(),
+        );
+        assert!(rt.running, "a scenario with rules starts publishing");
+
+        let count = rt.apply_sync(None, "sol-1".to_owned(), "hash-empty".to_owned());
+        assert_eq!(count, 0);
+        assert!(!rt.running, "an empty snapshot is the stop");
+        assert!(
+            rt.schedules.schedules().is_empty(),
+            "the rules are gone, not paused"
+        );
+    }
+
     /// 개발 경로(`dev-schedule` 파일)도 이을 수 있어야 한다 — 그 파일을 준 사람이 이미
     /// 「돌려라」를 말했고, 부팅 예외(S1)가 같은 근거 위에 있다. 출하 빌드에는 이 출처가
     /// 없으므로 `None` = 「솔루션이 안 켰다」와 같다.

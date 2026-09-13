@@ -21,6 +21,14 @@
 #   powershell -ExecutionPolicy Bypass -File deploy/run-local-stack.ps1 -Plaintext
 #   powershell -ExecutionPolicy Bypass -File deploy/run-local-stack.ps1 -Stop
 #
+# Solution-driven shape (ADR-070, TASK-181 S6): -SolutionDriven drops
+# ORDER_SIM_SCHEDULE so order-sim boots idle. Nothing publishes until a solution
+# with both simulators named is started — and stopping that solution takes the
+# scenario back. This is the shipping trigger; the default loop keeps the file
+# entrance for demos.
+#
+#   powershell -ExecutionPolicy Bypass -File deploy/run-local-stack.ps1 -Plaintext -SolutionDriven
+#
 # Restart-recovery drill (TASK-170 ㉮): with a stack already up, -RestartFleet
 # kills only the Fleet mid-flight and relaunches it against the same
 # FLEET_PERSIST_PATH (Solution + order-sim stay up). The restart banner reports
@@ -58,6 +66,7 @@ param(
     [switch]$RestartFleet, # TASK-170 ㉮ recovery drill: kill only the Fleet mid-flight and restart it against the same FLEET_PERSIST_PATH (Solution + order-sim stay up)
     [switch]$Conduit,     # conduit MQTT robot mode (slice B/C): embedded broker + out-of-process robot, no order-sim
     [switch]$Alarm,       # (with -Conduit) raise a latched E-stop standing alarm on the robot (slice C)
+    [switch]$SolutionDriven, # ADR-070 shape: order-sim boots idle (no ORDER_SIM_SCHEDULE) and only a solution start makes it publish
     [int]$Rate = 10,      # ORDER_SIM_RATE (10 = 10x wall clock, a demo shows quickly)
     [string]$Seed = "42"  # ORDER_SIM_SEED (BR-004: same seed, same sequence)
 )
@@ -316,12 +325,18 @@ if ($Conduit) {
     # order-sim binds its own defaults (21071/21081/21091, all below the ephemeral
     # range — ADR-057), so no port overrides are needed here.
     $osimEnv = @{
-        JWT_SECRET         = $jwt
-        FLEET_GRPC_URL     = "$scheme`://127.0.0.1:21061"
-        ORDER_SIM_SCHEDULE = (Join-Path $repo "deploy\examples\demo-order-schedule.json")
-        ORDER_SIM_RATE     = "$Rate"
-        ORDER_SIM_SEED     = $Seed
+        JWT_SECRET     = $jwt
+        FLEET_GRPC_URL = "$scheme`://127.0.0.1:21061"
+        ORDER_SIM_RATE = "$Rate"
+        ORDER_SIM_SEED = $Seed
     } + $tlsServer + $tlsClient
+    # -SolutionDriven is the shipping shape (ADR-070): no schedule file, so order-sim
+    # boots idle and the *only* way it publishes is a solution start pushing its
+    # scenario over SyncSimulation. Without the switch we keep the demo loop, where
+    # the file is an explicit "run it" from whoever placed it (S1's dev exception).
+    if (-not $SolutionDriven) {
+        $osimEnv["ORDER_SIM_SCHEDULE"] = (Join-Path $repo "deploy\examples\demo-order-schedule.json")
+    }
     Launch "order-sim" (Join-Path $repo "target\debug\order-sim-serve.exe") $osimEnv (Join-Path $runtime "order-sim.log") | Out-Null
 }
 

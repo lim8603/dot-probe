@@ -200,6 +200,9 @@ async fn active_snapshot(
 /// Dial the simulator, with a bounded wait. Same TLS decision point as every
 /// other gRPC client (ADR-041) — with mTLS configured this presents the
 /// service identity the simulator checks.
+///
+/// The error is a plain string; [`push`] wraps it as `Unavailable` so its two
+/// callers can tell "could not reach it" from "it said no".
 async fn connect(
     endpoint: &str,
 ) -> Result<OrderSimSyncServiceClient<tonic::transport::Channel>, String> {
@@ -221,6 +224,36 @@ pub struct SyncSimOutcome {
     pub reservations: u32,
 }
 
+/// Carry one snapshot to the simulator. `Ok(None)` = no simulator configured.
+///
+/// The `tonic::Status` travels out intact because the two callers read it
+/// differently: a refused *start* is a problem, a refused *release* means the
+/// simulator belongs to someone else and there was nothing of ours to take back.
+async fn push(
+    solution_id: Uuid,
+    snapshot: Option<SimulationSnapshot>,
+) -> Result<Option<SyncSimOutcome>, tonic::Status> {
+    let Ok(endpoint) = std::env::var(ORDER_SIM_GRPC_URL) else {
+        return Ok(None);
+    };
+    let snapshot_hash = scenario_hash(snapshot.as_ref());
+    let response = connect(&endpoint)
+        .await
+        .map_err(tonic::Status::unavailable)?
+        .sync_simulation(SyncSimulationRequest {
+            envelope: None,
+            solution_id: solution_id.to_string(),
+            snapshot_hash,
+            snapshot,
+        })
+        .await?
+        .into_inner();
+    Ok(Some(SyncSimOutcome {
+        applied: response.applied,
+        reservations: response.reservations,
+    }))
+}
+
 /// Push this solution's active scenario to its order simulator (ADR-043).
 ///
 /// `Ok(None)` when no simulator is configured. The caller decides whether the
@@ -233,29 +266,35 @@ pub async fn sync_simulation(
     pool: &PgPool,
     solution_id: Uuid,
 ) -> Result<Option<SyncSimOutcome>, String> {
-    let Ok(endpoint) = std::env::var(ORDER_SIM_GRPC_URL) else {
-        return Ok(None);
-    };
-
     let snapshot = active_snapshot(pool, solution_id).await?;
-    let snapshot_hash = scenario_hash(snapshot.as_ref());
-
-    let response = connect(&endpoint)
-        .await?
-        .sync_simulation(SyncSimulationRequest {
-            envelope: None,
-            solution_id: solution_id.to_string(),
-            snapshot_hash,
-            snapshot,
-        })
+    push(solution_id, snapshot)
         .await
-        .map_err(|e| format!("order-sim refused SyncSimulation: {}", e.message()))?
-        .into_inner();
+        .map_err(|e| format!("order-sim refused SyncSimulation: {}", e.message()))
+}
 
-    Ok(Some(SyncSimOutcome {
-        applied: response.applied,
-        reservations: response.reservations,
-    }))
+/// Take the scenario back — **the other half of ADR-070 결정 3**.
+///
+/// Starting the solution is what starts the simulator, so stopping it has to be
+/// what stops the simulator; `apply_sync` already reads an empty snapshot as
+/// "idle" (`running = count > 0`), so no new contract is needed — the release is
+/// a sync that carries nothing.
+///
+/// A `FailedPrecondition` is **not an error here**: the simulator is bound to a
+/// different solution, so nothing of ours was running on it. Anything else is
+/// worth telling the operator about, because a simulator left publishing after
+/// its solution stopped is the exact drift this push exists to prevent.
+///
+/// # Errors
+/// The simulator's message when it is unreachable or refuses for any other reason.
+pub async fn release_simulation(solution_id: Uuid) -> Result<Option<SyncSimOutcome>, String> {
+    match push(solution_id, None).await {
+        Ok(outcome) => Ok(outcome),
+        Err(status) if status.code() == tonic::Code::FailedPrecondition => Ok(None),
+        Err(status) => Err(format!(
+            "order-sim refused to release the scenario: {}",
+            status.message()
+        )),
+    }
 }
 
 /// Re-sync every `Running(Simulation)` solution after a simulation-domain
