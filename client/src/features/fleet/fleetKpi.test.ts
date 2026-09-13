@@ -245,7 +245,7 @@ describe('recentAlarms', () => {
 });
 
 describe('computeFleetKpi', () => {
-  it('여섯 지표를 한 번에 낸다', () => {
+  it('일곱 지표를 한 번에 낸다', () => {
     const kpi = computeFleetKpi(
       [
         robot({ robotId: 'a', serialNumber: 'AMR-001', status: 'Working', velocity: 0, battery: 0.3 }),
@@ -262,7 +262,24 @@ describe('computeFleetKpi', () => {
       stalled: 1,
       contendedZones: 1,
       chargerUtilization: { ratio: 1, count: 1, total: 1 },
+      offDuty: 0,
     });
+  });
+
+  // 분모에서 뺀 수를 함께 낸다 (ADR-068) — 부제가 「2/8대 작업중」만 적으면 열 대
+  // 현장에서 나머지 둘이 어디 갔는지 화면이 말하지 않는다.
+  it('꺼 둔 로봇 수를 함께 낸다 — 분모를 설명하는 값', () => {
+    const kpi = computeFleetKpi(
+      [
+        robot({ robotId: 'a', status: 'Working' }),
+        robot({ robotId: 'off', status: 'Ready', enabled: false }),
+      ],
+      [],
+      [],
+      [],
+    );
+    expect(kpi.utilization).toEqual({ ratio: 1, count: 1, total: 1 });
+    expect(kpi.offDuty).toBe(1);
   });
 
   it('빈 프레임에서도 터지지 않는다 — 지표는 null, 카운트는 0', () => {
@@ -273,6 +290,7 @@ describe('computeFleetKpi', () => {
       stalled: 0,
       contendedZones: 0,
       chargerUtilization: null,
+      offDuty: 0,
     });
   });
 });

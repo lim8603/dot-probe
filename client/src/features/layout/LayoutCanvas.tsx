@@ -153,15 +153,16 @@ export interface RobotMarker {
   /** live=실측(불투명), seed=수동 시드(반투명 — 아직 실측이 없다는 표시). */
   source: 'live' | 'seed';
   status: RobotMarkerStatus | null;
+  /**
+   * 현장이 이 로봇을 사용 중으로 두었는가 (ADR-068). 기본은 사용 중이다.
+   *
+   * `status` 와 **다른 축이다** — 작업 중에 꺼도 들고 있는 것은 계속 나르므로
+   * `Working` 이면서 비가용일 수 있다. 그래서 상태색을 갈아치우지 않고 회색 +
+   * 점선 테두리로 **덧씌운다**(다섯 객체와 같은 어휘).
+   */
+  inService?: boolean;
 }
 
-/**
- * 캔버스 props.
- *
- * **놓는 쪽의 의무**: 이 컴포넌트의 루트는 `position: absolute; inset: 0` 이다.
- * 감싸는 요소에 `position: relative` 가 없으면 뷰포트를 기준으로 펼쳐져 화면
- * 전체를 덮는다(#109 에서 관제 뷰가 헤더째 가려졌다).
- */
 /**
  * 이 객체를 지금 쓰는가 (ADR-068) — `design` 은 오버레이가 실어 온 설계값이다.
  *
@@ -172,6 +173,13 @@ export interface RobotMarker {
  */
 export type EnabledResolver = (kind: SelectionKind, id: string, design: boolean) => boolean;
 
+/**
+ * 캔버스 props.
+ *
+ * **놓는 쪽의 의무**: 이 컴포넌트의 루트는 `position: absolute; inset: 0` 이다.
+ * 감싸는 요소에 `position: relative` 가 없으면 뷰포트를 기준으로 펼쳐져 화면
+ * 전체를 덮는다(#109 에서 관제 뷰가 헤더째 가려졌다).
+ */
 export interface LayoutCanvasProps {
   doc: OverlayDocument;
   selection: EditorSelection | null;
@@ -392,8 +400,15 @@ const ROBOT_ARROW_SRC = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(
  */
 const ROBOT_DISC_GRID = 44;
 const discSrcCache = new Map<string, string>();
-function robotDiscSrc(fill: string, edge: string, ring: string | null, radius: number): string {
-  const key = `${fill}|${edge}|${ring ?? ''}|${radius}`;
+function robotDiscSrc(
+  fill: string,
+  edge: string,
+  ring: string | null,
+  radius: number,
+  /** 꺼진 로봇의 점선 테두리 (ADR-068) — 색 말고도 가르는 단서(규칙 19). */
+  dashed = false,
+): string {
+  const key = `${fill}|${edge}|${ring ?? ''}|${radius}|${dashed ? 'd' : ''}`;
   const cached = discSrcCache.get(key);
   if (cached) return cached;
   const c = ROBOT_DISC_GRID / 2;
@@ -406,7 +421,8 @@ function robotDiscSrc(fill: string, edge: string, ring: string | null, radius: n
     `<defs><filter id="d" x="-50%" y="-50%" width="200%" height="200%">` +
     `<feDropShadow dx="0" dy="1" stdDeviation="2" flood-color="#000" flood-opacity="0.28"/>` +
     `</filter></defs>${halo}` +
-    `<circle cx="${c}" cy="${c}" r="${radius}" fill="${fill}" stroke="${edge}" stroke-width="2" filter="url(#d)"/>` +
+    `<circle cx="${c}" cy="${c}" r="${radius}" fill="${fill}" stroke="${edge}" stroke-width="2"` +
+    `${dashed ? ' stroke-dasharray="3 2.5"' : ''} filter="url(#d)"/>` +
     `</svg>`;
   const src = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
   discSrcCache.set(key, src);
@@ -1062,7 +1078,11 @@ export default function LayoutCanvas({
     layer.setStyle((feature) => {
       const marker = feature.get('marker') as RobotMarker | undefined;
       if (!marker) return undefined;
-      const base = statusColor(theme, marker.status);
+      // 꺼 둔 로봇은 회색으로 덮는다 (ADR-068) — 상태를 **지우지 않고**(로스터는
+      // 여전히 Working 이라고 말한다) 맵에서만 「지금 새 작업을 받지 않는다」를
+      // 앞세운다. 그 판단은 맵에서 해야 하는 판단이기 때문이다.
+      const offDuty = marker.inService === false;
+      const base = offDuty ? theme.palette.text.disabled : statusColor(theme, marker.status);
       // 시드 pose 는 "아직 실측이 없다"는 뜻이라 반투명으로 낮춰 그린다.
       const color = marker.source === 'seed' ? alpha(base, 0.45) : base;
       const selected = selectedRobotId === marker.robotId;
@@ -1075,12 +1095,17 @@ export default function LayoutCanvas({
         dark ? 'rgba(255,255,255,.92)' : '#fff',
         selected ? alpha(theme.palette.primary.main, dark ? 0.35 : 0.22) : null,
         discSize / 2,
+        offDuty,
       );
       return [
         new Style({
           // 격자를 2배로 래스터화했으므로 1 격자단위 = 1 CSS px.
           image: new Icon({ src: discSrc, scale: 0.5 }),
-          text: pointLabel(marker.label, color, selected ? 20 : 18),
+          text: pointLabel(
+            offDuty ? offText(marker.label, offLabel) : marker.label,
+            color,
+            selected ? 20 : 18,
+          ),
         }),
         new Style({
           image: new Icon({
@@ -1094,7 +1119,8 @@ export default function LayoutCanvas({
       ];
     });
     layer.changed();
-  }, [selectedRobotId, theme, extent]);
+    // offLabel — 로케일이 바뀌면 꺼진 로봇의 라벨 글자를 다시 그려야 한다.
+  }, [selectedRobotId, theme, extent, offLabel]);
 
   // 계획 경로(점선 + 방향 표식 + 목적지 링) · 이동 궤적(실선, 꼬리 페이드) —
   // 선택 로봇에만 (B11). 색은 마커와 같은 상태색 — 한 몸으로 읽혀야 한다.

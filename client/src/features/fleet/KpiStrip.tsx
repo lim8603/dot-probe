@@ -174,7 +174,15 @@ function kpiCells(kpi: FleetKpi, theme: Theme, t: FleetT): Cell[] {
       label: t('strip.utilization'),
       value: kpi.utilization ? String(pct(kpi.utilization)) : dash,
       unit: kpi.utilization ? '%' : '',
-      sub: kpi.utilization ? t('strip.utilizationSub', { ...kpi.utilization }) : t('strip.noFleet'),
+      // 꺼 둔 로봇이 있으면 분모가 왜 그 수인지 덧붙인다 (ADR-068) — 가동률은
+      // 가용 대수 기준이므로, 설명이 없으면 열 대 현장의 「2/8」이 오류로 읽힌다.
+      sub: kpi.utilization
+        ? kpi.offDuty > 0
+          ? `${t('strip.utilizationSub', { ...kpi.utilization })} · ${t('strip.offDuty', {
+              count: kpi.offDuty,
+            })}`
+          : t('strip.utilizationSub', { ...kpi.utilization })
+        : t('strip.noFleet'),
       color: theme.palette.primary.main,
       bar: kpi.utilization ? pct(kpi.utilization) : null,
     },

@@ -11,7 +11,9 @@ import {
 import { useTranslation } from 'react-i18next';
 
 import type { Robot } from './fleetTypes';
+import OverrideSwitch from './OverrideSwitch';
 import { STATUS_TONE, modeIsTrustworthy, modeMark } from './robotStatus';
+import type { SolutionOverride } from './useSolutionOverrides';
 
 export interface RobotPopupProps {
   robot: Robot;
@@ -39,6 +41,21 @@ export interface RobotPopupProps {
   onClearSeed?: () => void;
   hasSeed?: boolean;
   seedBusy?: boolean;
+  /**
+   * 이 로봇의 운영 오버라이드 (ADR-068 결정 3) — 없으면 가용이다. 로봇은 설계층이
+   * 없는 유일한 종류라 「오버라이드 아니면 없음」이고, 없음이 곧 사용 중이다.
+   *
+   * 셋이 함께 없으면 「사용」 줄을 세우지 않는다 — 시드 지정처럼 호출자가 넘기지
+   * 않은 기능은 자리도 만들지 않는다.
+   */
+  override?: SolutionOverride;
+  canOverride?: boolean;
+  /** 못 쓰는 사유 — 권한이 아니라 「끌 이름이 없다」일 수 있다(규칙 18). */
+  overrideBlockedReason?: string;
+  overrideBusy?: boolean;
+  onToggleOverride?: (enabled: boolean) => void;
+  onSetOverrideReason?: (reason: string) => void;
+  onRevertOverride?: () => void;
 }
 
 /**
@@ -57,6 +74,13 @@ export default function RobotPopup({
   onClearSeed,
   hasSeed = false,
   seedBusy = false,
+  override,
+  canOverride = false,
+  overrideBlockedReason,
+  overrideBusy = false,
+  onToggleOverride,
+  onSetOverrideReason,
+  onRevertOverride,
 }: RobotPopupProps) {
   const { t } = useTranslation('fleet');
   const theme = useTheme();
@@ -75,6 +99,16 @@ export default function RobotPopup({
   // 로봇의 상세**라 같은 사실을 들어야 한다(시안 A4). 자리는 상태 칩 왼쪽.
   const mark = modeIsTrustworthy(robot.runState) ? modeMark(robot.mode) : null;
   const markColor = mark && (theme.palette.mode === 'dark' ? mark.colorDark : mark.color);
+  /**
+   * 현장이 이 로봇을 사용 중으로 두었는가 (ADR-068). `undefined` = 이 필드가 생기기
+   * 전 되감기 세그먼트이므로 사용 중으로 읽는다.
+   *
+   * **상태와 다른 축이다.** 작업 중에 끈 로봇은 들고 있는 것을 계속 나르므로
+   * `Working` 이면서 비가용일 수 있고, 그래서 칩이 상태 칩을 대신하지 않고 **나란히**
+   * 선다(시안 회신 ⑤ — 정비는 로봇이 보고하는 것, 사용은 사람이 정한 것).
+   */
+  const inService = robot.enabled !== false;
+  const overrideWired = Boolean(onToggleOverride && onSetOverrideReason && onRevertOverride);
 
   return (
     <Paper
@@ -92,6 +126,26 @@ export default function RobotPopup({
           {robot.serialNumber ?? robot.robotId.slice(0, 8)}
         </Typography>
         <Stack direction="row" alignItems="center" spacing={1}>
+          {!inService && (
+            <Box
+              component="span"
+              data-robot-unavailable
+              sx={{
+                px: 0.625,
+                height: 18,
+                lineHeight: '18px',
+                borderRadius: 0.75,
+                fontSize: 10.5,
+                fontWeight: 700,
+                whiteSpace: 'nowrap',
+                border: '1px dashed',
+                borderColor: 'grey.500',
+                color: 'grey.300',
+              }}
+            >
+              {t('override.unavailable')}
+            </Box>
+          )}
           {mark && (
             <Box
               component="span"
@@ -194,6 +248,33 @@ export default function RobotPopup({
             {offline ? t('popup.linkLost') : t('popup.linkUp')}
           </Typography>
         </Stack>
+        {/* 「사용」 — 연결 아래 (시안 회신 ⑤). 상태 칩과 **다른 축**이라 같은 줄에
+            섞지 않는다: 로봇이 보고하는 것(정비 · 이상)과 사람이 정한 것(사용)은
+            갈라 두어야 운영자가 누가 이 상태를 만들었는지 안다. */}
+        {overrideWired && (
+          <Stack spacing={0.5} sx={{ pt: 0.25, borderTop: 1, borderColor: 'divider' }}>
+            <OverrideSwitch
+              enabled={inService}
+              // 로봇은 설계층이 없다 (ADR-068 결정 3) — 없음이 곧 사용 중이므로
+              // 되돌아갈 설계값은 늘 「사용 중」이다.
+              design
+              override={override}
+              canWrite={canOverride}
+              blockedReason={overrideBlockedReason}
+              busy={overrideBusy}
+              onToggle={(next) => onToggleOverride?.(next)}
+              onSetReason={(reason) => onSetOverrideReason?.(reason)}
+              onRevert={() => onRevertOverride?.()}
+            />
+            {/* 꺼도 지금 나르는 것은 계속 나른다 — 그 사실을 글로 말하지 않으면
+                운영자는 껐으니 멈췄다고 읽는다 (B58). */}
+            {!inService && (
+              <Typography sx={{ fontSize: 11, color: 'text.secondary' }} data-robot-off-note>
+                {t('override.robotNote')}
+              </Typography>
+            )}
+          </Stack>
+        )}
         {/* 비상정지가 걸렸을 때만 — 규격이 해제 주체까지 주므로(VDA5050 §7.8
             `activeEmergencyStop`) 운영자의 **다음 행동**을 가를 수 있다. 현장에서
             풀어야 하는 것과 원격에서 푸는 것은 다른 일이다. 걸리지 않았을 때는

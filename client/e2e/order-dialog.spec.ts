@@ -108,7 +108,7 @@ async function openDialog(page: Page) {
   await expect(page.getByRole('dialog')).toBeVisible();
 }
 
-/** 이동·운반의 지점 목록은 라이브 솔루션 오버레이(존·설비)에서 온다 — 존/설비를 목으로 세운다. */
+/** 이동·운반의 지점 목록은 라이브 솔루션 오버레이(영역·설비)에서 온다 — 영역/설비를 목으로 세운다. */
 const SOLUTION = {
   id: 'sol-e2e',
   name: 'e2e-sol',
@@ -166,7 +166,7 @@ async function openDialogJobs(page: Page) {
   await openDialog(page);
 }
 
-/** 라이브 솔루션 + 오버레이(존·설비) + 운반물을 목으로 세운다(이동·운반 지점 원천). */
+/** 라이브 솔루션 + 오버레이(영역·설비) + 운반물을 목으로 세운다(이동·운반 지점 원천). */
 async function openDialogLive(page: Page) {
   await page.route(/\/solutions\?/, (route) =>
     route.fulfill({
@@ -254,13 +254,13 @@ test('주문 다이얼로그 — 이동/운반 탭의 누락도 화면이 먼저
   await expect(dialog.locator('[data-order-rejects]')).toBeVisible();
 });
 
-test('주문 다이얼로그 — 이동 탭: 목적지(존·설비)를 골라 제출하면 수용 알림이 선다', async ({ page }) => {
+test('주문 다이얼로그 — 이동 탭: 목적지(영역·설비)를 골라 제출하면 수용 알림이 선다', async ({ page }) => {
   await stubOrders(page, { accepted: true, order_id: 'o-2', mission_count: 1 });
   await openDialogLive(page);
   const dialog = page.getByRole('dialog');
 
   await dialog.locator('[data-order-kind="move"]').click();
-  // 지점 드롭다운(존·설비 혼합)에서 목적지 선택.
+  // 지점 드롭다운(영역·설비 혼합)에서 목적지 선택.
   await dialog.getByRole('combobox').first().click();
   await page.getByRole('option', { name: /ZB 적재 B/ }).click();
   // 지목 없음(기본) 그대로 — 관제가 배차한다.
@@ -324,7 +324,7 @@ test('주문 다이얼로그 — 운반 탭: 출발=도착은 인라인으로, �
   const dialog = page.getByRole('dialog');
 
   await dialog.locator('[data-order-kind="carry"]').click();
-  // 출발·도착을 같은 존으로 → 인라인 경고(서버까지 안 보낸다).
+  // 출발·도착을 같은 영역으로 → 인라인 경고(서버까지 안 보낸다).
   await dialog.getByRole('combobox').nth(0).click();
   await page.getByRole('option', { name: /ZB 적재 B/ }).click();
   await dialog.getByRole('combobox').nth(1).click();

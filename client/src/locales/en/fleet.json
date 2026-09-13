@@ -186,6 +186,40 @@
       "equipment": "Equipment in-use/free/reserved"
     }
   },
+  "override": {
+    "use": "In service",
+    "on": "In service",
+    "off": "Out of service",
+    "needManager": "Switching an object off requires the Manager role or above.",
+    "reason": "Reason",
+    "reasonPlaceholder": "Reason (optional)",
+    "setBy": "{{who}} · {{when}}",
+    "unknownWho": "unknown",
+    "revertToOn": "Back to the design value (in service)",
+    "revertToOff": "Back to the design value (out of service)",
+    "kind": {
+      "zone": "Zone",
+      "node": "Node",
+      "link": "Link",
+      "port": "Port",
+      "equipment": "Equipment",
+      "robot": "Robot"
+    },
+    "direction": {
+      "Forward": "One way, forward",
+      "Backward": "One way, backward",
+      "Bidirectional": "Both ways"
+    },
+    "zoneTaxonomy": "Taxonomy: {{taxonomy}}",
+    "portLevel": "Level {{level}}",
+    "robotNeedsSerial": "A robot with no serial number cannot be switched off.",
+    "unavailable": "Unavailable",
+    "robotNote": "Orders already published are not recalled — this excludes it from new assignments.",
+    "offListTitle": "Switched off now",
+    "offListEmpty": "All design values",
+    "offListCount": "{{count}} switched off",
+    "revert": "Revert"
+  },
   "popup": {
     "close": "Close",
     "battery": "Battery",
@@ -228,6 +262,7 @@
     "asOf": "as of {{time}}",
     "utilization": "Utilization",
     "utilizationSub": "{{count}}/{{total}} working",
+    "offDuty": "{{count}} out of service",
     "lowestBattery": "Lowest battery",
     "stalled": "Stalled",
     "stalledSub": "working, zero speed",

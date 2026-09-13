@@ -46,7 +46,7 @@ export function rowByName(page: Page, name: string) {
 }
 
 /**
- * 도구를 누른 뒤 힌트 문구 전환까지 기다린다 — 존 도구와 같은 이유(부착 전
+ * 도구를 누른 뒤 힌트 문구 전환까지 기다린다 — 영역 도구와 같은 이유(부착 전
  * 클릭 유실 방지).
  */
 export async function selectTool(page: Page, name: string, hint: string): Promise<void> {

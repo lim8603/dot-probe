@@ -28,12 +28,12 @@ interface Seed {
 }
 
 /**
- * 존 그리기 도구로 전환하고 **실제로 붙을 때까지** 기다린다. 도구를 누른 직후
+ * 영역 그리기 도구로 전환하고 **실제로 붙을 때까지** 기다린다. 도구를 누른 직후
  * 바로 클릭하면 그 클릭이 OL Draw 부착 전에 떨어져 정점 하나가 통째로 사라진다
  * (실측). 힌트 문구 전환이 부착 완료 신호다.
  */
 async function selectZoneTool(page: Page): Promise<void> {
-  await page.getByRole('button', { name: '존 그리기' }).click();
+  await page.getByRole('button', { name: '영역 그리기' }).click();
   await expect(page.getByText('클릭으로 점 추가, 더블클릭으로 완성, Esc 취소')).toBeVisible();
 }
 
@@ -79,7 +79,7 @@ async function worldToScreen(page: Page, world: [number, number]): Promise<[numb
   return [box.x + pixel![0], box.y + pixel![1]];
 }
 
-/** 첫 존의 외곽 링 좌표(월드 m) — Modify 프로브의 전후 비교 대상. */
+/** 첫 영역의 외곽 링 좌표(월드 m) — Modify 프로브의 전후 비교 대상. */
 async function zoneRing(page: Page): Promise<number[][]> {
   return page.evaluate(
     () =>
@@ -90,7 +90,7 @@ async function zoneRing(page: Page): Promise<number[][]> {
   );
 }
 
-/** 존 꼭짓점을 겨냥해 드래그한다 — Modify 가 붙어 있으면 기하가 바뀐다. */
+/** 영역 꼭짓점을 겨냥해 드래그한다 — Modify 가 붙어 있으면 기하가 바뀐다. */
 async function dragZoneVertex(page: Page, vertex: [number, number]): Promise<void> {
   const [vx, vy] = await worldToScreen(page, vertex);
   await page.mouse.move(vx, vy);
@@ -254,7 +254,7 @@ test('레이아웃 편집기 — OL 캔버스 렌더 + 배경 핀 + 상태바', 
   await expect(page.getByTestId('background-pin')).toContainText(`배경 ${seed.mapName}`);
   await expect(page.getByText('읽기 전용')).toBeVisible();
 
-  // 레이어 패널이 시드한 존 개수를 읽는다.
+  // 레이어 패널이 시드한 영역 개수를 읽는다.
   await expect(page.getByTestId('zones-layer-count')).toHaveText('2');
 
   // 상태바: 초기 선택 없음 + 포인터 이동 시 m 좌표가 갱신된다.
@@ -285,7 +285,7 @@ test('레이아웃 편집기 — OL 캔버스 렌더 + 배경 핀 + 상태바', 
   await expect(page.getByRole('button', { name: '미니맵 펼치기' })).toBeVisible();
 });
 
-test('레이아웃 편집기 — 존 그리기 → 속성 편집 → 저장 → 서버 반영', async ({ page, request }) => {
+test('레이아웃 편집기 — 영역 그리기 → 속성 편집 → 저장 → 서버 반영', async ({ page, request }) => {
   const token = await apiToken(request);
   const auth = { headers: { authorization: `Bearer ${token}` } };
   const seed = await seedSolution(request, auth, 'draw');
@@ -295,7 +295,7 @@ test('레이아웃 편집기 — 존 그리기 → 속성 편집 → 저장 → 
   await expect(canvas.locator('.ol-viewport canvas').first()).toBeVisible();
   const box = (await canvas.boundingBox())!;
 
-  // 존 그리기 도구 → 폴리곤 3점 + 더블클릭 완성.
+  // 영역 그리기 도구 → 폴리곤 3점 + 더블클릭 완성.
   await selectZoneTool(page);
   await drawPolygon(page, [
     [box.x + box.width * 0.25, box.y + box.height * 0.25],
@@ -303,10 +303,10 @@ test('레이아웃 편집기 — 존 그리기 → 속성 편집 → 저장 → 
     [box.x + box.width * 0.6, box.y + box.height * 0.45],
   ]);
 
-  // 그리기가 끝나면 새 존이 선택되고 속성 패널이 채워진다.
+  // 그리기가 끝나면 새 영역이 선택되고 속성 패널이 채워진다.
   const nameField = page.getByLabel('이름');
-  await expect(nameField).toHaveValue('새 존');
-  await expect(page.getByText(/선택: 존 "새 존"/)).toBeVisible();
+  await expect(nameField).toHaveValue('새 영역');
+  await expect(page.getByText(/선택: 영역 "새 영역"/)).toBeVisible();
   await expect(page.getByText('변경사항 있음')).toBeVisible();
 
   // 속성 편집 — 이름과 분류.
@@ -582,7 +582,7 @@ test('레이아웃 편집기 — 포트·설비 배치 → 저장 → 서버 반
  * 옮긴다는 것을 먼저 증명해 둔다. 이것이 없으면 아래 읽기 전용 검증은 프로브가
  * 빗나가도(훅 고장·허용 오차) 통과하는 공허한 테스트가 된다.
  */
-test('선택 도구 Modify — 쓰기 모드에서 꼭짓점 드래그가 존을 실제로 바꾼다', async ({
+test('선택 도구 Modify — 쓰기 모드에서 꼭짓점 드래그가 영역을 실제로 바꾼다', async ({
   page,
   request,
 }) => {
@@ -685,7 +685,7 @@ test.describe('레이아웃 편집기 — RBAC 읽기 전용', () => {
       const canvas = page.getByTestId('layout-canvas');
       await expect(canvas.locator('.ol-viewport canvas').first()).toBeVisible();
 
-      // 조회는 산다 — 시드한 존이 레이어 패널에 읽힌다.
+      // 조회는 산다 — 시드한 영역이 레이어 패널에 읽힌다.
       await expect(page.getByTestId('zones-layer-count')).toHaveText('1');
 
       // 헤더: 권한 잠금 캡션이 뜨고 저장/Undo/Redo 는 렌더되지 않는다.
@@ -698,13 +698,13 @@ test.describe('레이아웃 편집기 — RBAC 읽기 전용', () => {
       // 도구 레일: 조회 도구(선택·측정)만 살고 편집 도구는 잠긴다.
       await expect(page.getByRole('button', { name: '선택', exact: true })).toBeEnabled();
       await expect(page.getByRole('button', { name: '측정', exact: true })).toBeEnabled();
-      for (const tool of ['존 그리기', '노드', '링크', '포트', '설비', '삭제']) {
+      for (const tool of ['영역 그리기', '노드', '링크', '포트', '설비', '삭제']) {
         await expect(page.getByRole('button', { name: tool, exact: true })).toBeDisabled();
       }
 
       // 캔버스도 잠긴다 (#105 이월) — 도구 버튼과 별개로, 살아 있는 '선택'
       // 도구에 Modify 가 붙어 있으면 꼭짓점 드래그가 문서를 바꾼다. 같은
-      // 드래그가 쓰기 모드에서는 실제로 존을 바꾼다(위 양성 대조 테스트).
+      // 드래그가 쓰기 모드에서는 실제로 영역을 바꾼다(위 양성 대조 테스트).
       const before = await zoneRing(page);
       expect(before).toHaveLength(5); // 닫힌 링 = 꼭짓점 4 + 닫는 점
       await dragZoneVertex(page, [100, 100]);

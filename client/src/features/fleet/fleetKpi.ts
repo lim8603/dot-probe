@@ -39,6 +39,14 @@ export interface FleetKpi {
   contendedZones: number;
   /** 충전기 점유 — 충전 중 / 전체. 충전기가 없으면 null. */
   chargerUtilization: Ratio | null;
+  /**
+   * 현장이 사용 안 함으로 둔 로봇 수 (ADR-068) — 가동률 **분모에서 빠진** 수다.
+   *
+   * 이 수를 함께 내는 이유: 분모만 줄이면 열 대 현장에서 부제가 「2/8대 작업중」이라
+   * 적히고 나머지 둘이 어디 갔는지 화면이 말하지 않는다. 평소에는 0이므로 부제가
+   * 길어지지 않는다.
+   */
+  offDuty: number;
 }
 
 const ratio = (count: number, total: number): Ratio | null =>
@@ -64,6 +72,11 @@ function fleetRobots(robots: Robot[]): Robot[] {
  */
 function inServiceRobots(robots: Robot[]): Robot[] {
   return fleetRobots(robots).filter((r) => r.enabled !== false);
+}
+
+/** 사용 안 함으로 둔 로봇 수 — 부제가 분모를 설명하는 데 쓴다. */
+export function offDutyOf(robots: Robot[]): number {
+  return fleetRobots(robots).filter((r) => r.enabled === false).length;
 }
 
 export function utilizationOf(robots: Robot[]): Ratio | null {
@@ -180,5 +193,6 @@ export function computeFleetKpi(
     stalled: stalledOf(robots),
     contendedZones: contendedZonesOf(zones),
     chargerUtilization: chargerUtilizationOf(chargers),
+    offDuty: offDutyOf(robots),
   };
 }

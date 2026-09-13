@@ -186,6 +186,40 @@
       "equipment": "설비 사용·가용·예약"
     }
   },
+  "override": {
+    "use": "사용",
+    "on": "사용 중",
+    "off": "사용 안 함",
+    "needManager": "끄고 켜는 것은 매니저 이상입니다.",
+    "reason": "사유",
+    "reasonPlaceholder": "사유 (선택)",
+    "setBy": "{{who}} · {{when}}",
+    "unknownWho": "알 수 없음",
+    "revertToOn": "설계값으로 되돌리기 (사용 중)",
+    "revertToOff": "설계값으로 되돌리기 (사용 안 함)",
+    "kind": {
+      "zone": "영역",
+      "node": "노드",
+      "link": "경로",
+      "port": "포트",
+      "equipment": "설비",
+      "robot": "로봇"
+    },
+    "direction": {
+      "Forward": "정방향 통행",
+      "Backward": "역방향 통행",
+      "Bidirectional": "양방향 통행"
+    },
+    "zoneTaxonomy": "분류: {{taxonomy}}",
+    "portLevel": "{{level}}단",
+    "robotNeedsSerial": "시리얼이 없는 로봇은 끄고 켤 수 없습니다.",
+    "unavailable": "비가용",
+    "robotNote": "발행된 오더는 못 막습니다 — 새 작업 할당부터 제외됩니다.",
+    "offListTitle": "지금 꺼진 것",
+    "offListEmpty": "설계값 그대로",
+    "offListCount": "지금 꺼진 것 {{count}}",
+    "revert": "되돌리기"
+  },
   "popup": {
     "close": "닫기",
     "battery": "배터리",
@@ -228,6 +262,7 @@
     "asOf": "{{time}} 기준",
     "utilization": "가동률",
     "utilizationSub": "{{count}}/{{total}}대 작업중",
+    "offDuty": "사용 안 함 {{count}}",
     "lowestBattery": "최저 배터리",
     "stalled": "정지 중",
     "stalledSub": "작업 중 속도 0",

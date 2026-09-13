@@ -186,6 +186,40 @@
       "equipment": "设备 使用中/可用/预约"
     }
   },
+  "override": {
+    "use": "启用",
+    "on": "启用中",
+    "off": "停用",
+    "needManager": "启用或停用需要经理及以上权限。",
+    "reason": "原因",
+    "reasonPlaceholder": "原因（可选）",
+    "setBy": "{{who}} · {{when}}",
+    "unknownWho": "未知",
+    "revertToOn": "恢复设计值（启用中）",
+    "revertToOff": "恢复设计值（停用）",
+    "kind": {
+      "zone": "区域",
+      "node": "节点",
+      "link": "路径",
+      "port": "接口",
+      "equipment": "设备",
+      "robot": "机器人"
+    },
+    "direction": {
+      "Forward": "单向（正向）",
+      "Backward": "单向（反向）",
+      "Bidirectional": "双向"
+    },
+    "zoneTaxonomy": "分类：{{taxonomy}}",
+    "portLevel": "第 {{level}} 层",
+    "robotNeedsSerial": "没有序列号的机器人无法停用。",
+    "unavailable": "不可用",
+    "robotNote": "已下发的订单不会撤回 —— 仅从新的任务分配中排除。",
+    "offListTitle": "当前停用",
+    "offListEmpty": "全部为设计值",
+    "offListCount": "当前停用 {{count}}",
+    "revert": "恢复"
+  },
   "popup": {
     "close": "关闭",
     "battery": "电量",
@@ -228,6 +262,7 @@
     "asOf": "截至 {{time}}",
     "utilization": "运行率",
     "utilizationSub": "{{count}}/{{total}} 台作业中",
+    "offDuty": "停用 {{count}}",
     "lowestBattery": "最低电量",
     "stalled": "停滞中",
     "stalledSub": "作业中速度为零",

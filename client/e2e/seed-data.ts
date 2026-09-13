@@ -47,7 +47,7 @@ export const SEED = {
 export const SIM_SERIALS = ['SIM-01', 'SIM-02'] as const;
 
 /**
- * 데모 월드(라우트 그래프·존·충전 도크)의 캐노니컬 자산 경로 — 리포 체크인
+ * 데모 월드(라우트 그래프·영역·충전 도크)의 캐노니컬 자산 경로 — 리포 체크인
  * (`deploy/examples/demo-world.ir.json`). 시드(오버레이·월드팩)와 fleet 런너
  * (`WORLD_IR_PATH`)가 **같은 파일**을 읽는다: 데이터가 두 벌이면 관제의 계획
  * 경로(플릿이 아는 그래프)와 화면의 라우트 그래프(오버레이)가 조용히 어긋난다.

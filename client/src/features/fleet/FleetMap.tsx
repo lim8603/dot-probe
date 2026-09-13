@@ -33,9 +33,16 @@ import LayoutCanvas, {
 import { useMapBackground } from '../layout/useMapBackground';
 import {
   effectiveEnabled,
+  isOverridePending,
   type OverrideKind,
+  overrideOf,
   useSolutionOverrides,
 } from './useSolutionOverrides';
+import MapObjectPopup, { type MapObjectKind } from './MapObjectPopup';
+import OffObjectsBadge from './OffObjectsBadge';
+import { usePermission } from '../auth/usePermission';
+import { portEnabled } from '../layout/overlayTypes';
+import type { EditorSelection } from '../layout/LayoutCanvas';
 import { useOverlayDocument } from '../layout/useOverlayDocument';
 import { EMPTY_OVERLAY } from '../layout/overlayTypes';
 import { DEFAULT_SITE_EXTENT } from '../layout/mapProjection';
@@ -195,6 +202,21 @@ export default function FleetMap({
   const [view, setView] = useState<MapViewApi | null>(null);
   const [visibility, setVisibility] = useState<Record<FleetLayerKey, boolean>>(ALL_VISIBLE);
   const [layerMenuAt, setLayerMenuAt] = useState<HTMLElement | null>(null);
+  /**
+   * 맵에서 고른 월드 객체 (ADR-068) — **라이브 솔루션에 묶어** 든다.
+   *
+   * 묶는 이유: 라이브가 바뀌면 앞 솔루션의 객체 id 가 남고, 그 팝업은 없는 객체를
+   * 가리킨다. 효과로 지우면 한 프레임 동안 그 상태가 화면에 선다.
+   *
+   * 로봇 선택과는 **자리를 다툰다** — 팝업 앵커가 하나뿐이라 둘을 동시에 띄우면
+   * 어느 것의 「사용」인지 알 수 없다. 한쪽을 고르면 다른 쪽이 풀린다.
+   */
+  const [objectPick, setObjectPick] = useState<{
+    solution: string | null;
+    sel: EditorSelection;
+  } | null>(null);
+  const picked = objectPick && objectPick.solution === solutionId ? objectPick.sel : null;
+  const canOverride = usePermission('fleet:override');
 
   /**
    * 실효 「사용」 — **오버라이드가 있으면 그것, 없으면 설계값** (ADR-068).
@@ -223,6 +245,100 @@ export default function FleetMap({
   );
 
   /**
+   * 고른 객체를 오버레이에서 찾아, 팝업이 쓸 것을 한 자리에서 낸다.
+   *
+   * 좌표를 여기서 정하는 이유: 다섯 객체가 저마다 다른 기하를 들고 있고(폴리곤 ·
+   * 점 · 선), 팝업은 **그 객체 위에** 서야 한다. 캔버스는 앵커를 좌표로만 받는다.
+   */
+  const objectCard = useMemo(() => {
+    if (!picked || !doc) return null;
+    const kind = picked.kind as MapObjectKind;
+    const t1 = (v: string | undefined | null) => (v && v.length > 0 ? v : null);
+
+    switch (kind) {
+      case 'zone': {
+        const zone = doc.zones.find((z) => z.id === picked.id);
+        if (!zone) return null;
+        // 폴리곤의 무게중심이 아니라 **정점 평균** — 오목한 영역에서도 대개 안쪽에
+        // 떨어지고, 계산이 한 줄이라 어긋날 자리가 없다.
+        const n = zone.polygon.length;
+        const at: [number, number] = [
+          zone.polygon.reduce((s, [x]) => s + x, 0) / n,
+          zone.polygon.reduce((s, [, y]) => s + y, 0) / n,
+        ];
+        return {
+          kind,
+          id: zone.id,
+          name: t1(zone.name),
+          detail: t('override.zoneTaxonomy', { taxonomy: zone.taxonomy }),
+          design: zone.enabled ?? true,
+          at,
+        };
+      }
+      case 'node': {
+        const node = doc.nodes.find((n) => n.id === picked.id);
+        if (!node) return null;
+        return {
+          kind,
+          id: node.id,
+          name: t1(node.label),
+          detail: null,
+          design: node.enabled ?? true,
+          at: [node.position.x, node.position.y] as [number, number],
+        };
+      }
+      case 'link': {
+        const link = doc.links.find((l) => l.id === picked.id);
+        if (!link) return null;
+        const from = doc.nodes.find((n) => n.id === link.from);
+        const to = doc.nodes.find((n) => n.id === link.to);
+        if (!from || !to) return null;
+        return {
+          kind,
+          id: link.id,
+          name: t1(`${from.label ?? from.id} → ${to.label ?? to.id}`),
+          detail: t(`override.direction.${link.direction}`),
+          design: link.enabled ?? true,
+          at: [
+            (from.position.x + to.position.x) / 2,
+            (from.position.y + to.position.y) / 2,
+          ] as [number, number],
+        };
+      }
+      case 'port': {
+        const port = doc.ports.find((pt) => pt.id === picked.id);
+        if (!port) return null;
+        const contact = doc.nodes.find((n) => n.id === port.node_id);
+        if (!contact) return null;
+        return {
+          kind,
+          id: port.id,
+          name: t1(port.label),
+          // 포트만 설계값이 두 층이다(ADR-066 Amendment 3) — 배치 오버라이드가
+          // 개체 설계값을 덮고, 그 실효값 위에 다시 운영 오버라이드가 얹힌다.
+          detail: port.level == null ? null : t('override.portLevel', { level: port.level }),
+          design: portEnabled(port),
+          at: [contact.position.x, contact.position.y] as [number, number],
+        };
+      }
+      case 'equipment': {
+        const eq = doc.equipments.find((e) => e.id === picked.id);
+        if (!eq) return null;
+        return {
+          kind,
+          id: eq.id,
+          name: t1(eq.label ?? eq.type_name ?? eq.equipment_type),
+          detail: t1(eq.type_name ?? eq.equipment_type),
+          design: eq.enabled ?? true,
+          at: [eq.pose.x, eq.pose.y] as [number, number],
+        };
+      }
+      default:
+        return null;
+    }
+  }, [picked, doc, t]);
+
+  /**
    * 위치를 모르는 로봇의 팝업 앵커 (이월 A4-a).
    *
    * 측위 전 로봇은 마커가 없다 — 그릴 좌표가 없기 때문이다. 그런데 팝업이
@@ -235,11 +351,51 @@ export default function FleetMap({
    * 미끄러지지 않는다.
    */
   const popupAnchor = useMemo<[number, number] | null>(() => {
+    // 객체가 고른 쪽이면 그 객체 위에 선다 — 로봇과 자리를 다투므로 둘 중 하나다.
+    if (objectCard) return objectCard.at;
     if (selectedMarker) return [selectedMarker.x, selectedMarker.y];
     if (!selectedRobot) return null;
     const [minX, minY, maxX, maxY] = background?.extent ?? DEFAULT_SITE_EXTENT;
     return [(minX + maxX) / 2, (minY + maxY) / 2];
-  }, [selectedMarker, selectedRobot, background]);
+  }, [objectCard, selectedMarker, selectedRobot, background]);
+
+
+  /**
+   * 오버라이드 한 줄이 가리키는 것의 사람 이름 — 「지금 꺼진 것」 목록이 쓴다.
+   *
+   * 이 자리에 있는 이유: 목록은 `{kind, object_id}` 만 들고 오고, 이름은 오버레이에만
+   * 있다. 로봇은 오버레이에 없고 **시리얼이 곧 이름**이다(ADR-068 A2 결정 11).
+   * 찾지 못하면 `null` 을 내어 목록이 id 를 대신 적는다 — 승격을 건너온 고아 행이
+   * 그렇게 보이고, 운영자는 그 줄을 지우면 된다(결정 9).
+   */
+  const overrideName = useCallback(
+    (kind: OverrideKind, objectId: string): string | null => {
+      if (kind === 'robot') return objectId;
+      if (!doc) return null;
+      switch (kind) {
+        case 'zone':
+          return doc.zones.find((z) => z.id === objectId)?.name ?? null;
+        case 'node':
+          return doc.nodes.find((n) => n.id === objectId)?.label ?? null;
+        case 'link': {
+          const link = doc.links.find((l) => l.id === objectId);
+          if (!link) return null;
+          const from = doc.nodes.find((n) => n.id === link.from);
+          const to = doc.nodes.find((n) => n.id === link.to);
+          return `${from?.label ?? link.from} → ${to?.label ?? link.to}`;
+        }
+        case 'port':
+          return doc.ports.find((pt) => pt.id === objectId)?.label ?? null;
+        case 'equipment': {
+          const eq = doc.equipments.find((e) => e.id === objectId);
+          return eq ? (eq.label ?? eq.type_name ?? eq.equipment_type) : null;
+        }
+        default:
+          return null;
+      }
+    },
+    [doc],
+  );
 
   const zoneLabel = useMemo(() => {
     if (!selectedMarker || !doc) return null;
@@ -382,7 +538,7 @@ export default function FleetMap({
     >
       <LayoutCanvas
         doc={doc ?? EMPTY_OVERLAY}
-        selection={null}
+        selection={picked}
         renderKey={0}
         tool="select"
         readOnly
@@ -399,13 +555,54 @@ export default function FleetMap({
         equipmentStates={equipmentStates}
         routeLine={routeLine}
         trailLine={trailLine}
-        onSelectRobot={onSelectRobot}
+        onSelect={(sel) => {
+          // 로봇과 자리를 다툰다 — 객체를 고르면 로봇 선택을 놓는다.
+          setObjectPick(sel ? { solution: solutionId, sel } : null);
+          if (sel) onSelectRobot(null);
+        }}
+        onSelectRobot={(robotId) => {
+          if (robotId) setObjectPick(null);
+          onSelectRobot(robotId);
+        }}
         pickPoint={Boolean(seeding)}
         onPickPoint={onSeedPoint}
         onViewReady={setView}
         popupAt={popupAnchor}
         popup={
-          selectedRobot ? (
+          objectCard ? (
+            <MapObjectPopup
+              kind={objectCard.kind}
+              objectId={objectCard.id}
+              name={objectCard.name}
+              detail={objectCard.detail}
+              enabled={effectiveEnabled(
+                overrides.map,
+                objectCard.kind,
+                objectCard.id,
+                objectCard.design,
+              )}
+              design={objectCard.design}
+              override={overrideOf(overrides.map, objectCard.kind, objectCard.id)}
+              canWrite={canOverride}
+              busy={isOverridePending(overrides.pending, objectCard.kind, objectCard.id)}
+              onClose={() => setObjectPick(null)}
+              onToggle={(next) => void overrides.set(objectCard.kind, objectCard.id, next)}
+              onSetReason={(reason) =>
+                void overrides.set(
+                  objectCard.kind,
+                  objectCard.id,
+                  effectiveEnabled(
+                    overrides.map,
+                    objectCard.kind,
+                    objectCard.id,
+                    objectCard.design,
+                  ),
+                  reason,
+                )
+              }
+              onRevert={() => void overrides.clear(objectCard.kind, objectCard.id)}
+            />
+          ) : selectedRobot ? (
             <RobotPopup
               robot={selectedRobot}
               zoneLabel={zoneLabel}
@@ -415,9 +612,59 @@ export default function FleetMap({
               onClearSeed={onClearSeed}
               hasSeed={hasSeed}
               seedBusy={seedBusy}
+              // 로봇을 가리키는 이름은 **시리얼**이다 (ADR-068 Amendment 2 결정 11) —
+              // 관제는 선언의 인스턴스 uuid 를 버리고 시리얼로 로스터를 조인하므로,
+              // uuid 로 오버라이드를 걸면 저장은 되고 아무 일도 일어나지 않는다.
+              // 시리얼 없이 붙은 로봇은 **끌 이름이 없다**.
+              override={
+                selectedRobot.serialNumber
+                  ? overrideOf(overrides.map, 'robot', selectedRobot.serialNumber)
+                  : undefined
+              }
+              canOverride={canOverride && Boolean(selectedRobot.serialNumber)}
+              overrideBlockedReason={
+                selectedRobot.serialNumber ? undefined : t('override.robotNeedsSerial')
+              }
+              overrideBusy={
+                selectedRobot.serialNumber
+                  ? isOverridePending(overrides.pending, 'robot', selectedRobot.serialNumber)
+                  : false
+              }
+              onToggleOverride={(next) => {
+                const serial = selectedRobot.serialNumber;
+                if (serial) void overrides.set('robot', serial, next);
+              }}
+              onSetOverrideReason={(reason) => {
+                const serial = selectedRobot.serialNumber;
+                if (serial) void overrides.set('robot', serial, selectedRobot.enabled !== false, reason);
+              }}
+              onRevertOverride={() => {
+                const serial = selectedRobot.serialNumber;
+                if (serial) void overrides.clear('robot', serial);
+              }}
             />
           ) : null
         }
+      />
+      {/* 「지금 꺼진 것」 (ADR-068) — 맵 위에 산다. 오버라이드는 그 객체와 짝지어
+          읽어야 하고, 오른쪽 패널로 보내면 맵에서 눈이 멀어진다(시안 회신 질문 A). */}
+      <OffObjectsBadge
+        rows={overrides.rows}
+        canWrite={canOverride}
+        nameOf={overrideName}
+        onRevert={(kind, objectId) => void overrides.clear(kind, objectId)}
+        onPick={(kind, objectId) => {
+          // 로봇은 월드 객체가 아니라 제 팝업으로 간다 — 목록에서 고른 것이 맵에서
+          // 열려야 짝지어 읽는다는 규칙이 성립한다.
+          if (kind === 'robot') {
+            const match = robots.find((r) => r.label === objectId);
+            setObjectPick(null);
+            onSelectRobot(match ? match.robotId : null);
+            return;
+          }
+          onSelectRobot(null);
+          setObjectPick({ solution: solutionId, sel: { kind, id: objectId } });
+        }}
       />
       {/* 초기 위치 지정 안내 — 모드 중에만. 지도 위 최상단 가운데라 시선이
           지도에 있는 채로 읽힌다(좌상단 툴바·좌하단 미니맵과 겹치지 않는다). */}

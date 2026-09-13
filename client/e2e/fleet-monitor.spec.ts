@@ -2,7 +2,7 @@ import { readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { type APIRequestContext, type Page } from '@playwright/test';
 import { apiToken } from './helpers';
-import { expect, test, type Cleanup } from './fixtures';
+import { expect, forceDeletePath, test, type Cleanup } from './fixtures';
 // UI 문구는 번들에서 읽는다 — 하드코딩하면 번역을 고칠 때마다 테스트가 깨지고,
 // 그건 회귀가 아니다. 대신 **키와 구조**(data-chip/data-stat/role)를 고정한다.
 // 다국어 자체는 로케일 정합성 단위 테스트가 지킨다(src/locales/locales.test.ts).
@@ -27,7 +27,8 @@ const ko = JSON.parse(
   control: Record<string, string>;
   empty: Record<string, string>;
   event: Record<string, string>;
-  map: { layers: string };
+  map: { layers: string; disabledTag: string; legend: Record<string, string> };
+  override: Record<string, string> & { kind: Record<string, string> };
   rewind: Record<string, string> & { badge: Record<string, string> };
   retention: Record<string, string> & {
     history: Record<string, string>;
@@ -114,7 +115,7 @@ function frame(overrides: Record<string, unknown> = {}) {
       },
     ],
     missions: [{ mission_id: 'm-1', state: 'Running', total_tasks: 4, completed_tasks: 1 }],
-    // B11 — 서버 계약과 같은 모양을 유지한다(존 점유·충전기 상태 레인).
+    // B11 — 서버 계약과 같은 모양을 유지한다(영역 점유·충전기 상태 레인).
     zones: [],
     chargers: [],
     // B20 — 상시 활성 알람 집합(계약상 필수). 기본은 비어 있고, 「활성」 필터
@@ -508,6 +509,200 @@ async function seedLiveSolution(request: APIRequestContext, cleanup: Cleanup) {
   return { name, solutionId: solution.id, mapId: map.id, auth };
 }
 
+// ── 운영 오버라이드 (ADR-068 · TASK-179 S2) ──────────────────────────────
+//
+// 「사용」은 **라이브에서 유일하게 실시간으로 바뀌는 속성**이다. 아래 넷이 지키는 것:
+// ① 꺼진 것을 화면이 말한다(글자 — 도형은 캔버스 안이라 DOM 에 없다)
+// ② 매니저 이상만 끄고 켠다 · 오퍼레이터는 보이되 비활성 + 사유(규칙 18)
+// ③ 지우면 설계값으로 돌아간다(별도 동사 없음)
+// ④ 「지금 꺼진 것」 배지는 평소 조용하고, 꺼진 것이 있으면 수를 센다
+
+/** 라이브를 셀렉터에서 골라 맵이 그 솔루션을 보게 한다. */
+async function pickLive(page: Page, name: string) {
+  const selector = page.getByRole('combobox');
+  await expect(selector).not.toHaveValue('');
+  await selector.click();
+  await page.getByRole('option', { name }).click();
+  await expect(selector).toHaveValue(name);
+}
+
+test('관제 — 「지금 꺼진 것」 배지는 평소 조용하고, 끄면 수를 센다', async ({
+  page,
+  request,
+  cleanup,
+}) => {
+  const live = await seedLiveSolution(request, cleanup);
+  await mockFleetSocket(page, frame());
+  await page.goto('/fleet');
+  await pickLive(page, live.name);
+
+  // 아무것도 꺼져 있지 않으면 배지가 「설계값 그대로」로 조용히 선다 — 지우지 않는
+  // 이유는 그 상태 자체가 알아야 하는 사실이기 때문이다.
+  const badge = page.locator('[data-off-badge]');
+  await expect(badge).toHaveAttribute('data-off-badge', '0');
+  await expect(badge).toContainText(ko.override.offListEmpty);
+
+  // 서버에 하나 걸면 화면이 그것을 센다.
+  await request.put(`/api/v1/solutions/${live.solutionId}/overrides/link/l1`, {
+    ...live.auth,
+    data: { enabled: false, reason: '레일 교체' },
+  });
+  await page.reload();
+  await pickLive(page, live.name);
+  await expect(badge).toHaveAttribute('data-off-badge', '1');
+
+  // 목록이 종류 · 이름 · 사유 · 누가 · 언제를 말한다 — 「임시임」은 이 자리가 말한다.
+  await badge.click();
+  const row = page.getByRole('listitem').filter({ hasText: '레일 교체' });
+  await expect(row).toBeVisible();
+  await expect(row).toContainText(ko.override.kind.link);
+});
+
+test('관제 — 객체를 고르면 「사용」 카드가 서고, 지우면 설계값으로 돌아간다', async ({
+  page,
+  request,
+  cleanup,
+}) => {
+  const live = await seedLiveSolution(request, cleanup);
+  // 먼저 서버에 걸어 둔다 — 캔버스 픽셀을 맞혀 고르는 대신 목록에서 고른다(그
+  // 경로가 「맵 위의 그 객체와 짝지어 읽는다」는 규칙이 실제로 서는지도 함께 본다).
+  await request.put(`/api/v1/solutions/${live.solutionId}/overrides/zone/z1`, {
+    ...live.auth,
+    data: { enabled: false, reason: '바닥 공사' },
+  });
+  await mockFleetSocket(page, frame());
+  await page.goto('/fleet');
+  await pickLive(page, live.name);
+
+  await page.locator('[data-off-badge]').click();
+  await page.getByRole('listitem').filter({ hasText: '바닥 공사' }).getByText('작업').click();
+
+  // 팝업이 그 영역의 것이고, 머리가 꺼짐을 말한다(색만으로 말하지 않기).
+  const popup = page.locator('[data-object-popup="zone"]');
+  await expect(popup).toBeVisible();
+  await expect(popup.locator('[data-object-off]')).toHaveText(ko.map.disabledTag);
+  await expect(popup).toContainText(ko.override.off);
+  // 누가 · 언제가 선다.
+  await expect(popup.locator('[data-override-who]')).toBeVisible();
+
+  // 「설계값으로 되돌리기」 = 오버라이드 삭제. 되돌리기 동사가 따로 없는 이유다.
+  await popup.locator('[data-override-revert]').click();
+  await expect(popup.locator('[data-object-off]')).toHaveCount(0);
+  await expect(page.locator('[data-off-badge]')).toHaveAttribute('data-off-badge', '0');
+});
+
+/**
+ * 오퍼레이터 좌석 — 무엇이 꺼져 있는지는 **읽고**, 끄고 켜는 것은 못 한다
+ * (규칙 18 · ADR-068 결정 5ⓑ · 서버 `require_override_write` 와 같은 경계).
+ *
+ * 사용자 삭제는 논리삭제라(BR-SOL-05) 공개 경로로는 행이 사라지지 않는다 — 편집기
+ * RBAC 스위트와 같은 관용구로 id 를 들고 강제 삭제한다.
+ */
+test.describe('관제 — 오버라이드 RBAC', () => {
+  // admin storageState 를 상속하면 `/login` 이 이미 로그인된 세션으로 리다이렉트돼
+  // 폼이 서지 않는다(편집기 RBAC 스위트와 같은 이유·같은 처방). `request` 픽스처는
+  // 이것과 무관하게 자기 토큰을 받으므로 시드는 그대로 관리자로 돈다.
+  test.use({ storageState: { cookies: [], origins: [] } });
+
+  const pendingUsers: string[] = [];
+
+  test.afterEach(async ({ request }) => {
+    if (pendingUsers.length === 0) return;
+    const token = await apiToken(request);
+    const auth = { headers: { authorization: `Bearer ${token}` } };
+    while (pendingUsers.length > 0) {
+      const id = pendingUsers.pop()!;
+      const res = await request.delete(forceDeletePath('users', id), auth);
+      expect(res.ok(), `teardown user (${res.status()})`).toBeTruthy();
+    }
+  });
+
+  test('오퍼레이터는 꺼진 것을 읽되 끄고 켜지 못한다', async ({ page, request, cleanup }) => {
+    const live = await seedLiveSolution(request, cleanup);
+    await request.put(`/api/v1/solutions/${live.solutionId}/overrides/zone/z1`, {
+      ...live.auth,
+      data: { enabled: false, reason: '바닥 공사' },
+    });
+
+    // 예약 사용자명과 충돌하지 않는 스위트별 prefix 관용구.
+    const seat = { username: 'e2e-fleet-op', password: 'e2e-fleet-op-pw-1' };
+    const userRes = await request.post('/api/v1/users', {
+      ...live.auth,
+      data: { username: seat.username, password: seat.password, role: 'Operator' },
+    });
+    expect(userRes.ok(), `operator seed (${userRes.status()})`).toBeTruthy();
+    pendingUsers.push(((await userRes.json()) as { id: string }).id);
+
+    await page.goto('/login');
+    await page.getByLabel('아이디').fill(seat.username);
+    await page.getByLabel('비밀번호', { exact: true }).fill(seat.password);
+    await page.getByRole('button', { name: '로그인', exact: true }).click();
+    // 로그인이 **끝날 때까지** 기다린다 — 바로 `goto` 하면 리다이렉트 전에 이동해
+    // 로그인 폼에 그대로 남는다(편집기 RBAC 스위트와 같은 처방).
+    await page.waitForURL('**/fleet');
+
+    await mockFleetSocket(page, frame());
+    await page.goto('/fleet');
+    await pickLive(page, live.name);
+
+    // 읽기는 가르지 않는다 — 무엇이 꺼져 있는지는 오퍼레이터도 알아야 한다.
+    const badge = page.locator('[data-off-badge]');
+    await expect(badge).toHaveAttribute('data-off-badge', '1');
+    await badge.click();
+    const row = page.getByRole('listitem').filter({ hasText: '바닥 공사' });
+    await expect(row).toBeVisible();
+    // 행의 「되돌리기」는 없다 — 막는 것은 행위다.
+    await expect(row.getByRole('button', { name: ko.override.revert })).toHaveCount(0);
+
+    await row.getByText('작업').click();
+    const popup = page.locator('[data-object-popup="zone"]');
+    await expect(popup).toBeVisible();
+    // **보이되 비활성 + 사유를 글자로** — 툴팁만으로는 짚어 봐야 읽힌다.
+    await expect(popup.getByRole('switch')).toBeDisabled();
+    await expect(popup.locator('[data-override-blocked]')).toHaveText(ko.override.needManager);
+    await expect(popup.locator('[data-override-revert]')).toHaveCount(0);
+
+    // 서버도 같은 경계를 강제한다.
+    const login = await request.post('/api/v1/auth/login', {
+      data: { username: seat.username, password: seat.password },
+    });
+    const token = ((await login.json()) as { access_token: string }).access_token;
+    const denied = await request.put(
+      `/api/v1/solutions/${live.solutionId}/overrides/zone/z1`,
+      { headers: { authorization: `Bearer ${token}` }, data: { enabled: true } },
+    );
+    expect(denied.status()).toBe(403);
+  });
+});
+
+test('관제 — 꺼 둔 로봇은 목록에 남고 「비가용」 칩이 상태와 나란히 선다', async ({
+  page,
+  request,
+  cleanup,
+}) => {
+  const live = await seedLiveSolution(request, cleanup);
+  await mockFleetSocket(
+    page,
+    // 프레임이 실효값을 싣고 온다 — 서버가 판정하고 화면은 그것을 읽는다.
+    // `frame()` 은 JSON **문자열**이라 로봇을 손으로 세운다.
+    frame({
+      robots: [{ ...READY_ROBOT, status: 'Working', current_task: 't-1', enabled: false }],
+    }),
+  );
+  await page.goto('/fleet');
+  await pickLive(page, live.name);
+
+  await page.locator('[data-chip="robot"]').click();
+  await page.getByRole('option').filter({ hasText: READY_ROBOT.serial_number }).click();
+
+  // 상태를 **대신하지 않는다** — 작업 중에 꺼도 들고 있는 것은 계속 나르므로
+  // `Working` 이면서 비가용이 동시에 참이다.
+  await expect(page.locator('[data-robot-unavailable]')).toHaveText(ko.override.unavailable);
+  await expect(page.getByText(ko.status.Working).first()).toBeVisible();
+  // 그 사실을 글로도 말한다 — 껐으니 멈췄다고 읽지 않게 (B58).
+  await expect(page.locator('[data-robot-off-note]')).toHaveText(ko.override.robotNote);
+});
+
 test('관제 뷰 — 라이브가 있으면 맵 캔버스가 자기 자리 안에만 그려진다', async ({
   page,
   request,
@@ -556,7 +751,7 @@ test('관제 뷰 — 라이브가 있으면 맵 캔버스가 자기 자리 안�
  * DEV 훅(`__probeLayoutTest.route`)으로 **실제로 얹힌 피처 수**를 센다 —
  * #117 캔버스 Modify 프로브와 같은 이유(그려졌다는 사실은 DOM 에 없다).
  */
-test('관제 뷰 — 선택 로봇의 계획 경로·존 점유가 캔버스에 실린다 (B11)', async ({
+test('관제 뷰 — 선택 로봇의 계획 경로·영역 점유가 캔버스에 실린다 (B11)', async ({
   page,
   request,
   cleanup,
@@ -607,7 +802,7 @@ test('관제 뷰 — 선택 로봇의 계획 경로·존 점유가 캔버스에 
   const pathToggle = page.getByRole('menuitem').filter({ hasText: '경로·궤적' });
   await expect(pathToggle).toBeVisible();
   await expect(page.getByText('범례')).toBeVisible();
-  await expect(page.getByText('존 점유 (사선 채움)')).toBeVisible();
+  await expect(page.getByText(ko.map.legend.zoneOccupied)).toBeVisible();
 
   // 토글을 끄면 경로가 내려간다.
   await pathToggle.click();

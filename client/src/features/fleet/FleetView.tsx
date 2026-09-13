@@ -482,6 +482,9 @@ export default function FleetView() {
             theta: pose.theta,
             source,
             status: robot.status,
+            // 프레임이 싣고 온 실효값 (ADR-068). `undefined` 는 이 필드 이전에
+            // 녹화된 되감기 세그먼트라 사용 중으로 읽는다.
+            inService: robot.enabled !== false,
           },
         ];
       }),
