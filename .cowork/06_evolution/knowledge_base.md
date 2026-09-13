@@ -213,6 +213,10 @@
 - **MUI `Switch` 의 role 은 `switch` 다 (#198)** — `getByRole('checkbox')` 로는 못 찾는다. 화면이 옳게 동작하는데 테스트만 실패할 때는 Playwright 가 남기는 **접근성 스냅샷**(`error-context.md`)을 읽으면 실제 role 이 그대로 적혀 있다.
 - **`--features` 를 빼고 테스트하면 그 스위트가 조용히 빠진다 (#198)** — `cargo test -p probe-fleet-server --lib` 가 202→203 을 보여 새 테스트가 하나만 든 것처럼 읽혔는데, gRPC 핸들러 테스트가 `#[cfg(feature = "serve")]` 뒤에 있었다. **테스트 수가 예상과 다르면 먼저 feature 게이트를 본다.** 로컬은 `--features serve,insecure-plaintext`(평문을 빼면 `fleet-serve.exe` 가 TLS 전용으로 덮인다).
 - **마이그레이션을 더하면 e2e 바이너리를 다시 빌드한다 (#198)** — 0064 를 추가한 뒤 낡은 `solution-serve-test.exe` 가 *"migration 64 was previously applied but is missing in the resolved migrations"* 로 기동을 거부한다. DB 에는 이미 적용됐고 바이너리가 그 마이그레이션을 모르기 때문이다.
+- **MUI 7 `Switch` 의 이름은 `slotProps.input` 에 role 과 함께 적는다 (#199)** — `Switch` 가 입력 슬롯에 `{ role: 'switch' }` 를 넣는데, `inputProps` 는 `SwitchBase` 가 `{ input: inputProps, ...slotProps }` 로 합치며 **통째로 덮여 `aria-label` 이 사라지고**, 사용자 `slotProps.input` 은 그 객체를 **대체해 `role` 이 사라진다**. 둘 다 컴파일 · 화면 모두 멀쩡하고 e2e `getByRole('switch', { name })` 만 못 찾는다. `slotProps={{ input: { role: 'switch', 'aria-label': … } }}` 로 둘을 함께 적는다(`LayoutEditorView` `UseRow` · 관제 `OverrideSwitch`). `FormControlLabel` 로 감싼 스위치는 라벨 연결로 이름을 얻어 이 문제가 없다.
+- **게이트 기록은 HEAD 에서 다시 잰다 (#199)** — #198 은 「tsc 0」으로 적었지만 `tsc -b` 는 오류 셋으로 빨갰다. 내 변경과 섞인 오류인지 가를 때는 `git stash push -u -- <dir>` → 게이트 → `git stash pop`. 섞인 파일에서 수정만 따로 커밋하려면 HEAD 판에 그 줄만 적용한 blob 을 만들어 `git hash-object -w` → `git update-index --cacheinfo 100644,<blob>,<path>` 로 인덱스에 올린다(`git add -p` 를 못 쓰는 환경).
+- **놓는 순간 도구를 바꾸면 그 클릭의 늦은 `singleclick` 이 새 도구로 읽힌다 (#199)** — OL 은 `click` 뒤 250ms 를 기다려 더블클릭이 아니면 `singleclick` 을 낸다. 설비 놓기를 「고르기 → 도면 클릭」으로 뒤집자 `drawend` 에서 도구가 곧바로 「선택」이 되어, 250ms 뒤의 `singleclick` 이 누른 자리의 피처(방금 놓은 설비)를 다시 고른다. 제품엔 무해하지만(같은 대상) 그 사이에 다른 것을 고르는 테스트는 선택을 빼앗긴다 → 놓은 뒤 `waitForTimeout(300)`(layout-editor 설비 테스트 선례).
+- **뷰의 `s.*` 는 생성 시점에 펼쳐진다 (#199)** — `CREATE VIEW … AS SELECT s.*` 는 그때의 열 목록으로 굳어, 나중에 표에 더한 열은 뷰에 **조용히 없다**. 목록 뷰(`solution_rows` 0065)는 열을 적어 두어 표에 열을 더할 때 뷰 수정이 눈에 보이게 한다.
 
 
 ## 외부 참고 자료
