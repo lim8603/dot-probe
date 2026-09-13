@@ -49,7 +49,16 @@ pub struct SolutionOverride {
     pub solution_id: Uuid,
     /// One of [`KINDS`].
     pub kind: String,
-    /// The overlay object's id, the composite port id, or the robot instance id.
+    /// What the override names, and it differs by kind.
+    ///
+    /// For the five layout objects it is the **overlay object's id** — the uuid
+    /// the editor stamps, which is what the fleet's world IR carries.
+    ///
+    /// For a robot it is the **serial number**, not the instance uuid
+    /// (ADR-068 Amendment 2 결정 11). The fleet drops the declared instance id
+    /// and joins its roster on the serial, so an override keyed by uuid would
+    /// be stored here and then match nothing. The serial is also the name an
+    /// order pins a robot by, so the two agree.
     pub object_id: String,
     /// The value that overrides the design one. Usually `false`, but a design
     /// value of `false` can be overridden back on.

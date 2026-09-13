@@ -753,6 +753,10 @@ export default function LayoutEditorView() {
               // 플레이스홀더로 폴백한다.
               extent={background.background?.extent}
               backgroundTiles={backgroundTiles}
+              // 설계값으로 꺼 둔 객체를 맵에서도 읽게 한다 (ADR-068). 편집기는
+              // `enabledOf` 를 넘기지 않으므로 설계값이 곧 답이고, 관제만 그 위에
+              // 라이브 층을 얹는다 — 도형 어휘는 둘이 같다.
+              offLabel={t('layoutEditor.properties.disabledTag')}
               onSelect={setSelection}
               onDrawZone={handleDrawZone}
               onReshapeZone={handleReshapeZone}

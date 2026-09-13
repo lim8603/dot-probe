@@ -173,12 +173,14 @@
       "equipments": "설비",
       "paths": "경로·궤적"
     },
+    "disabledTag": "사용 안 함",
     "legendTitle": "범례",
     "legend": {
       "robot": "로봇 (헤딩 화살표)",
       "graph": "라우트 그래프 (노드·링크)",
       "trail": "이동 궤적 (실선)",
       "planned": "계획 경로 (점선)",
+      "disabled": "사용 안 함 (회색 점선)",
       "zoneOccupied": "영역 점유 (사선 채움)",
       "zoneReserved": "영역 예약 (점선 테두리)",
       "equipment": "설비 사용·가용·예약"

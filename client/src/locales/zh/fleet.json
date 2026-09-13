@@ -173,12 +173,14 @@
       "equipments": "设备",
       "paths": "路径与轨迹"
     },
+    "disabledTag": "停用",
     "legendTitle": "图例",
     "legend": {
       "robot": "机器人（航向箭头）",
       "graph": "路径图（节点/链接）",
       "trail": "移动轨迹（实线）",
       "planned": "计划路径（虚线）",
+      "disabled": "停用（灰色虚线）",
       "zoneOccupied": "区域占用（斜线填充）",
       "zoneReserved": "区域预约（虚线边框）",
       "equipment": "设备 使用中/可用/预约"

@@ -1655,7 +1655,18 @@ export interface components {
             enabled: boolean;
             /** @description One of [`KINDS`]. */
             kind: string;
-            /** @description The overlay object's id, the composite port id, or the robot instance id. */
+            /**
+             * @description What the override names, and it differs by kind.
+             *
+             *     For the five layout objects it is the **overlay object's id** — the uuid
+             *     the editor stamps, which is what the fleet's world IR carries.
+             *
+             *     For a robot it is the **serial number**, not the instance uuid
+             *     (ADR-068 Amendment 2 결정 11). The fleet drops the declared instance id
+             *     and joins its roster on the serial, so an override keyed by uuid would
+             *     be stored here and then match nothing. The serial is also the name an
+             *     order pins a robot by, so the two agree.
+             */
             object_id: string;
             /**
              * @description Why it was set, in the operator's words. Optional — a repair often needs

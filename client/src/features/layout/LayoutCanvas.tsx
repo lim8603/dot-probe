@@ -55,6 +55,7 @@ import type {
   Vertex,
   ZoneTaxonomy,
 } from './overlayTypes';
+import { portEnabled } from './overlayTypes';
 
 export type CanvasTool =
   | 'select'
@@ -161,6 +162,16 @@ export interface RobotMarker {
  * 감싸는 요소에 `position: relative` 가 없으면 뷰포트를 기준으로 펼쳐져 화면
  * 전체를 덮는다(#109 에서 관제 뷰가 헤더째 가려졌다).
  */
+/**
+ * 이 객체를 지금 쓰는가 (ADR-068) — `design` 은 오버레이가 실어 온 설계값이다.
+ *
+ * 편집기는 이 prop 을 넘기지 않으므로 설계값이 곧 답이다. 관제는 라이브 층을 얹은
+ * **실효값**을 돌려주는 함수를 넘긴다(`effectiveEnabled`). 캔버스가 오버라이드를
+ * 직접 알지 않는 이유는, 아는 순간 순수 렌더러가 한 기능의 데이터 모델에 묶이기
+ * 때문이다 — 판정만 받으면 층이 갈린 채로 남는다.
+ */
+export type EnabledResolver = (kind: SelectionKind, id: string, design: boolean) => boolean;
+
 export interface LayoutCanvasProps {
   doc: OverlayDocument;
   selection: EditorSelection | null;
@@ -189,6 +200,18 @@ export interface LayoutCanvasProps {
    * 위치로 못 풀지만(이월 A6), 상시 존재하는 바는 예외다: 자리 자체가 없다.
    */
   bottomClearance?: number;
+  /**
+   * 실효 「사용」 판정 (ADR-068). 없으면 설계값이 곧 답이다 — 편집기가 그 경우다.
+   *
+   * 꺼진 객체는 지우지 않고 **끈다**(규칙 22): 그 자리에 그대로 남고, 회색 · 점선 ·
+   * 라벨 글자 셋으로 못 쓴다는 것을 말한다. 색만으로 말하지 않는 것은 규칙 19 다.
+   */
+  enabledOf?: EnabledResolver;
+  /**
+   * 꺼진 객체 라벨에 덧붙는 낱말 — 부르는 쪽이 번역해 넘긴다(캔버스는 i18n 을 쓰지
+   * 않는 순수 렌더러다). 없으면 도형만으로 말한다.
+   */
+  offLabel?: string;
   /** 존 id → 점유 상태 (B11, 관제 전용). 없는 존은 기존 중립 표현 유지. */
   zoneStates?: Record<string, ZoneOccupancy>;
   /** 설비 id → 실시간 상태 (B11, 관제 전용). 없는 설비는 기존 표현 유지. */
@@ -320,6 +343,26 @@ function hatchFill(color: string): CanvasPattern | string {
 }
 
 /** 점 라벨 — 마커 아래에 붙는다. */
+/**
+ * 꺼진 객체의 도형 어휘 (ADR-068 · 시안 회신 B) — **회색 + 점선 + 라벨 글자**.
+ *
+ * 편집기 설계값 꺼짐과 관제 임시 꺼짐이 **같은 도형**인 이유: 현장에서 읽어야 하는
+ * 것은 「지금 이 링크를 쓰는가」이고, 같은 뜻에 두 도형을 두면 둘 다 못 읽힌다.
+ * 임시임은 **자리가 말한다** — 팝업의 「설계값으로 되돌리기」, 「지금 꺼진 것」 목록의
+ * 누가 · 언제.
+ *
+ * 실시간 상태색과 겹칠 걱정이 없는 이유: 꺼진 객체는 실시간 상태를 가질 수 없다.
+ * 규칙이 빠진 영역은 점유될 수 없고, 포트가 빠진 설비는 사용 중일 수 없다. 그래서
+ * 꺼짐이 실시간 갈래보다 **앞선다**.
+ */
+const OFF_DASH = [5, 4];
+
+/** 꺼진 객체의 라벨 — 이름 뒤에 낱말을 붙인다(색만으로 말하지 않기, 규칙 19). */
+function offText(name: string | undefined, offLabel: string | undefined): string | undefined {
+  if (!offLabel) return name;
+  return name ? `${name} (${offLabel})` : `(${offLabel})`;
+}
+
 function pointLabel(text: string | undefined, color: string, offsetY = 16): Text | undefined {
   return text
     ? new Text({ text, font: SMALL_LABEL_FONT, fill: new Fill({ color }), offsetY })
@@ -383,6 +426,8 @@ export default function LayoutCanvas({
   selectedRobotId = null,
   subdued = false,
   bottomClearance = 0,
+  enabledOf,
+  offLabel,
   zoneStates,
   equipmentStates,
   routeLine = null,
@@ -436,6 +481,7 @@ export default function LayoutCanvas({
   // 존 점유·설비 상태도 5 Hz 다 — 스타일 함수가 ref 로 읽고, 바뀌면 다시
   // 칠하라고만 알린다(로봇 마커와 같은 이유).
   const zoneStatesRef = useRef<Record<string, ZoneOccupancy> | undefined>(zoneStates);
+  const enabledOfRef = useRef<EnabledResolver | undefined>(enabledOf);
   const equipmentStatesRef = useRef<Record<string, EquipmentLiveState> | undefined>(
     equipmentStates,
   );
@@ -1140,6 +1186,15 @@ export default function LayoutCanvas({
     layersRef.current?.equipments.changed();
   }, [zoneStates, equipmentStates, extent]);
 
+  // 실효 「사용」 판정도 ref 로 든다 (ADR-068). 부르는 쪽이 렌더마다 새 클로저를
+  // 넘기므로 스타일 효과의 의존 배열에 그대로 넣으면 5 Hz 프레임마다 다섯 레이어를
+  // 다시 칠한다. 대신 **판정이 바뀌었을 때만** 다시 칠하라고 알린다.
+  useEffect(() => {
+    enabledOfRef.current = enabledOf;
+    if (!layersRef.current) return;
+    (Object.values(layersRef.current) as VectorLayer<VectorSource>[]).forEach((l) => l.changed());
+  }, [enabledOf]);
+
   // 팝업 위치 — 좌표가 없으면 Overlay 자체가 숨는다(내용은 그대로 둔다).
   //
   // 붙는 방향은 대상이 화면 어디에 있느냐로 뒤집는다(시안 `popupLeft/popupTop`).
@@ -1192,11 +1247,43 @@ export default function LayoutCanvas({
       return sel !== null && sel.kind === kind && sel.id === id;
     };
 
+    /** 이 객체를 지금 쓰는가 — 판정이 없으면 설계값 그대로. */
+    const inUse = (kind: SelectionKind, id: string, design: boolean | undefined) => {
+      const designed = design ?? true;
+      return enabledOfRef.current?.(kind, id, designed) ?? designed;
+    };
+    const offColor = theme.palette.text.disabled;
+
     layers.zones.setStyle((feature) => {
       const zone = docRef.current.zones.find((z) => z.id === feature.get('featureId'));
       if (!zone) return undefined;
       const color = colors[zone.taxonomy];
       const selected = isSelected('zone', zone.id);
+
+      // 꺼진 영역은 **영역은 남고 규칙만 빠진다**(ADR-068 결정 4) — 그래서 지우지
+      // 않고 회색 점선으로 남긴다. 점유·예약보다 앞서는 이유는 규칙이 빠진 영역이
+      // 점유될 수 없기 때문이다.
+      if (!inUse('zone', zone.id, zone.enabled)) {
+        return new Style({
+          fill: new Fill({ color: alpha(offColor, 0.08) }),
+          stroke: new Stroke({
+            color: selected ? selectedColor : offColor,
+            width: selected ? 3.5 : 2,
+            lineDash: OFF_DASH,
+          }),
+          text: (() => {
+            const label = offText(zone.name, offLabel);
+            return label
+              ? new Text({
+                  text: label,
+                  font: LABEL_FONT,
+                  fill: new Fill({ color: offColor }),
+                  overflow: true,
+                })
+              : undefined;
+          })(),
+        });
+      }
 
       // 실시간 점유 (B11, 관제) — 색 + 비색상 단서(사선 / 점선 테두리 / 칩).
       const live = zoneStatesRef.current?.[zone.id];
@@ -1258,6 +1345,20 @@ export default function LayoutCanvas({
       const link = docRef.current.links.find((l) => l.id === feature.get('featureId'));
       if (!link) return undefined;
       const selected = isSelected('link', link.id);
+
+      // 꺼진 링크는 통행만 막고 양 끝 노드는 남는다(ADR-068 결정 4). **화살표를
+      // 그리지 않는다** — 지나갈 수 없는 길에 진행 방향은 뜻이 없고, 그리면 갈 수
+      // 있다고 읽힌다.
+      if (!inUse('link', link.id, link.enabled)) {
+        return new Style({
+          stroke: new Stroke({
+            color: selected ? selectedColor : offColor,
+            width: selected ? 4 : 2.5,
+            lineDash: OFF_DASH,
+          }),
+        });
+      }
+
       // 관제(subdued)에서 그래프는 경로의 바닥 — 로봇·경로보다 옅어야 한다.
       const base = subdued ? alpha(theme.palette.info.main, 0.3) : theme.palette.info.main;
       const color = selected ? selectedColor : base;
@@ -1293,6 +1394,22 @@ export default function LayoutCanvas({
       if (!node) return undefined;
       const selected = isSelected('node', node.id);
       const pending = pendingLinkRef.current === node.id;
+
+      // 꺼진 노드는 아무도 설 수 없는 자리다 — 제 링크와 제 포트를 함께 데려간다
+      // (ADR-068 결정 4). 맵에서는 그 노드만 회색 점선으로 서고, 링크·포트는 저마다
+      // 같은 판정을 받는다.
+      if (!inUse('node', node.id, node.enabled)) {
+        const color = selected || pending ? selectedColor : offColor;
+        return new Style({
+          image: new CircleStyle({
+            radius: selected || pending ? 8 : subdued ? 5 : 6,
+            fill: new Fill({ color: theme.palette.background.paper }),
+            stroke: new Stroke({ color, width: 2, lineDash: [2, 2] }),
+          }),
+          text: pointLabel(offText(node.label, offLabel), offColor),
+        });
+      }
+
       const base = subdued ? alpha(theme.palette.info.main, 0.5) : theme.palette.info.main;
       const color = selected || pending ? selectedColor : base;
       return new Style({
@@ -1319,6 +1436,34 @@ export default function LayoutCanvas({
       const selected = docRef.current.ports.some(
         (p) => p.node_id === nodeId && isSelected('port', p.id),
       );
+
+      // 배지 하나가 이 노드의 포트 여럿을 센다. **하나라도 쓸 수 있으면 배지는
+      // 살아 있다** — 전부 꺼졌을 때만 배지가 꺼진다. 어느 단이 꺼졌는지는 팝업과
+      // 속성 패널이 말한다(맵은 단을 구분해 그리지 않는다 — 아래 주석).
+      const stack = docRef.current.ports.filter((p) => p.node_id === nodeId);
+      // 접점 노드가 꺼지면 그 위의 포트는 전부 못 쓴다 — 설 자리가 없다.
+      const contact = docRef.current.nodes.find((n) => n.id === nodeId);
+      const anyUsable =
+        inUse('node', nodeId, contact?.enabled) &&
+        stack.some((p) => inUse('port', p.id, portEnabled(p)));
+      if (stack.length > 0 && !anyUsable) {
+        return new Style({
+          image: new CircleStyle({
+            radius: 7,
+            fill: new Fill({ color: alpha(offColor, 0.75) }),
+            stroke: new Stroke({ color: theme.palette.background.paper, width: 1.5, lineDash: [2, 2] }),
+            displacement: [10, 10],
+          }),
+          text: new Text({
+            text: String(count),
+            offsetX: 10,
+            offsetY: -10,
+            font: '600 10px sans-serif',
+            fill: new Fill({ color: theme.palette.getContrastText(offColor) }),
+          }),
+        });
+      }
+
       const color = selected ? selectedColor : theme.palette.warning.main;
       // 소유 설비 없는 포트가 하나라도 있으면 배지에 붉은 링 — 그 포트는 작업양식이
       // 가리킬 수 없다(시안 #179 §2, ADR-060 Slice 2). 색만으로 뜻을 두지 않도록
@@ -1348,6 +1493,29 @@ export default function LayoutCanvas({
       const equipment = docRef.current.equipments.find((e) => e.id === feature.get('featureId'));
       if (!equipment) return undefined;
       const selected = isSelected('equipment', equipment.id);
+
+      // 꺼진 설비는 **제 포트를 전부 데려간다**(ADR-068 결정 4). 실시간 상태보다
+      // 앞서는 이유는 포트가 빠진 설비가 「사용 중」일 수 없기 때문이다.
+      if (!inUse('equipment', equipment.id, equipment.enabled)) {
+        return new Style({
+          image: new RegularShape({
+            points: 4,
+            radius: selected ? 10 : 8,
+            angle: Math.PI / 4,
+            rotation: -equipment.pose.theta,
+            fill: new Fill({ color: alpha(offColor, 0.14) }),
+            stroke: new Stroke({
+              color: selected ? selectedColor : offColor,
+              width: 2,
+              lineDash: OFF_DASH,
+            }),
+          }),
+          text: pointLabel(
+            offText(equipment.label ?? equipment.equipment_type, offLabel),
+            offColor,
+          ),
+        });
+      }
 
       // 실시간 설비 상태 (B11, 관제): 채움(사용 중) / 외곽선(가용) / 점선(예약).
       const live = equipmentStatesRef.current?.[equipment.id];
@@ -1395,7 +1563,7 @@ export default function LayoutCanvas({
 
     (Object.values(layers) as VectorLayer<VectorSource>[]).forEach((layer) => layer.changed());
     // extent — 위 로봇 스타일 효과와 같은 이유(지도 재생성 = 새 레이어).
-  }, [theme, doc, selection, extent, subdued]);
+  }, [theme, doc, selection, extent, subdued, offLabel]);
 
   // 존·노드·앵커·설비 피처 재생성 — renderKey 가 바뀐 렌더에서만.
   useEffect(() => {

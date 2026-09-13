@@ -59,6 +59,15 @@ describe('rbac 매트릭스 (ui_spec §7.1)', () => {
     expect(hasPermission('manager', 'fleet:manualTask')).toBe(true);
   });
 
+  // 끄고 켜는 것은 운영 행위다 (ADR-068 결정 5ⓑ) — 서버 `require_override_write`
+  // 와 같은 등급이어야 화면이 서버보다 느슨하거나 엄하지 않다.
+  it('관제 오버라이드는 manager 부터 — operator 는 못 한다', () => {
+    expect(hasPermission('manager', 'fleet:override')).toBe(true);
+    expect(hasPermission('administrator', 'fleet:override')).toBe(true);
+    expect(hasPermission('developer', 'fleet:override')).toBe(true);
+    expect(hasPermission('operator', 'fleet:override')).toBe(false);
+  });
+
   it('operator 는 솔루션 조회만, 관제/주행 수동 조작은 가능', () => {
     expect(hasPermission('operator', 'solution:read')).toBe(true);
     expect(hasPermission('operator', 'solution:operate')).toBe(false);

@@ -31,6 +31,11 @@ import LayoutCanvas, {
   type ZoneOccupancy,
 } from '../layout/LayoutCanvas';
 import { useMapBackground } from '../layout/useMapBackground';
+import {
+  effectiveEnabled,
+  type OverrideKind,
+  useSolutionOverrides,
+} from './useSolutionOverrides';
 import { useOverlayDocument } from '../layout/useOverlayDocument';
 import { EMPTY_OVERLAY } from '../layout/overlayTypes';
 import { DEFAULT_SITE_EXTENT } from '../layout/mapProjection';
@@ -184,9 +189,24 @@ export default function FleetMap({
   const theme = useTheme();
   const { background } = useMapBackground(mapId, mapVersionId);
   const { doc } = useOverlayDocument(solutionId ?? undefined);
+  // 라이브 층 (ADR-068). 오버레이는 **설계 원본**이라 꺼진 것도 그릴 수 있고,
+  // 무엇이 꺼졌는지는 이 목록이 말한다.
+  const overrides = useSolutionOverrides(solutionId ?? undefined);
   const [view, setView] = useState<MapViewApi | null>(null);
   const [visibility, setVisibility] = useState<Record<FleetLayerKey, boolean>>(ALL_VISIBLE);
   const [layerMenuAt, setLayerMenuAt] = useState<HTMLElement | null>(null);
+
+  /**
+   * 실효 「사용」 — **오버라이드가 있으면 그것, 없으면 설계값** (ADR-068).
+   *
+   * 캔버스의 [`SelectionKind`] 다섯과 오버라이드 여섯 중 다섯이 같은 낱말이라 그대로
+   * 넘긴다(여섯째 `robot` 은 객체가 아니라 로봇이고, 마커 쪽이 따로 읽는다).
+   */
+  const enabledOf = useCallback(
+    (kind: string, id: string, design: boolean) =>
+      effectiveEnabled(overrides.map, kind as OverrideKind, id, design),
+    [overrides.map],
+  );
 
   const backgroundTiles = useMemo(
     () =>
@@ -252,6 +272,7 @@ export default function FleetMap({
     const success = theme.palette.success.main;
     const warn = '#F57C00';
     const graph = alpha(theme.palette.info.main, 0.5);
+    const off = theme.palette.text.disabled;
     const svg = (children: ReactNode) => (
       <svg width={24} height={12} viewBox="0 0 24 12" fill="none" aria-hidden>
         {children}
@@ -313,6 +334,18 @@ export default function FleetMap({
         ),
       },
       {
+        // 꺼짐 어휘 한 줄 (ADR-068) — 회색 + 점선. 도형 하나에 셋을 담았다:
+        // 영역(테두리) · 링크(선) · 점 객체(원). 라벨 글자는 맵이 함께 적는다.
+        key: 'disabled' as const,
+        glyph: svg(
+          <>
+            <rect x={0.8} y={1.8} width={12} height={8.4} rx={1.5} fill={alpha(off, 0.1)} stroke={off} strokeWidth={1.6} strokeDasharray="5 4" />
+            <line x1={14.4} y1={6} x2={23.2} y2={6} stroke={off} strokeWidth={2} strokeDasharray="5 4" />
+            <circle cx={18.8} cy={6} r={2.4} fill={theme.palette.background.paper} stroke={off} strokeWidth={1.6} strokeDasharray="2 2" />
+          </>,
+        ),
+      },
+      {
         key: 'equipment' as const,
         glyph: svg(
           <>
@@ -356,6 +389,8 @@ export default function FleetMap({
         visibility={visibility}
         extent={background?.extent}
         backgroundTiles={backgroundTiles}
+        enabledOf={enabledOf}
+        offLabel={t('map.disabledTag')}
         robots={robots}
         selectedRobotId={selectedRobotId}
         subdued

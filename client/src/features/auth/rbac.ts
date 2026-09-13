@@ -49,6 +49,15 @@ export type Permission =
   | 'fleet:read'
   | 'fleet:manualTask'
   /**
+   * 관제 맵에서 객체를 **끄고 켠다** — 영역 · 노드 · 링크 · 포트 · 설비 · 로봇의
+   * 운영 오버라이드 (ADR-068 결정 5ⓑ). manager 등급 이상이고, 서버
+   * `require_override_write` 와 마주 본다.
+   *
+   * **읽기는 가르지 않는다** — 무엇이 꺼져 있는지는 오퍼레이터도 알아야 하고,
+   * 이 권한이 거는 것은 끄고 켜는 **행위**다(규칙 18: 못 쓰면 보이되 비활성).
+   */
+  | 'fleet:override'
+  /**
    * 관제(fleet)의 **보존 설정을 바꾼다** — 운영현황 이력·리와인드 녹화 보존 기간
    * (ADR-056 S4, TASK-172). administrator 등급 이상(포함관계상 developer 포함),
    * 서버 `role_at_least_administrator` 와 마주 본다. 값 조회는 전 역할이 하되
@@ -89,6 +98,7 @@ const MINIMUM_ROLE: Record<Permission, Role> = {
   'robot:manualControl': 'operator',
   // 운영은 하되 정의는 못 고친다.
   'solution:operate': 'manager',
+  'fleet:override': 'manager',
   // 정의 변경 · 권한 부여 · 라이브 전환 · 세계를 흔드는 표면.
   'solution:write': 'administrator',
   'users:manage': 'administrator',

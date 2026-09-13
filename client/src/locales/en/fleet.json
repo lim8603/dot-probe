@@ -173,12 +173,14 @@
       "equipments": "Equipment",
       "paths": "Path & trail"
     },
+    "disabledTag": "out of service",
     "legendTitle": "Legend",
     "legend": {
       "robot": "Robot (heading arrow)",
       "graph": "Route graph (nodes/links)",
       "trail": "Travelled trail (solid)",
       "planned": "Planned route (dashed)",
+      "disabled": "Out of service (grey, dashed)",
       "zoneOccupied": "Zone occupied (hatched)",
       "zoneReserved": "Zone reserved (dashed border)",
       "equipment": "Equipment in-use/free/reserved"
