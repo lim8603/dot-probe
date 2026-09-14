@@ -205,11 +205,6 @@
       "equipment": "설비",
       "robot": "로봇"
     },
-    "direction": {
-      "Forward": "정방향 통행",
-      "Backward": "역방향 통행",
-      "Bidirectional": "양방향 통행"
-    },
     "zoneTaxonomy": "분류: {{taxonomy}}",
     "portLevel": "{{level}}단",
     "robotNeedsSerial": "시리얼이 없는 로봇은 끄고 켤 수 없습니다.",

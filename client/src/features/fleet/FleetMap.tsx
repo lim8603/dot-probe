@@ -297,7 +297,7 @@ export default function FleetMap({
           kind,
           id: link.id,
           name: t1(`${from.label ?? from.id} → ${to.label ?? to.id}`),
-          detail: t(`override.direction.${link.direction}`),
+          detail: null,
           design: link.enabled ?? true,
           at: [
             (from.position.x + to.position.x) / 2,

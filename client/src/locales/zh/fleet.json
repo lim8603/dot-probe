@@ -205,11 +205,6 @@
       "equipment": "设备",
       "robot": "机器人"
     },
-    "direction": {
-      "Forward": "单向（正向）",
-      "Backward": "单向（反向）",
-      "Bidirectional": "双向"
-    },
     "zoneTaxonomy": "分类：{{taxonomy}}",
     "portLevel": "第 {{level}} 层",
     "robotNeedsSerial": "没有序列号的机器人无法停用。",

@@ -1400,24 +1400,22 @@ export default function LayoutCanvas({
       const geometry = feature.getGeometry() as LineString;
       const [x1, y1] = geometry.getFirstCoordinate();
       const [x2, y2] = geometry.getLastCoordinate();
-      if (link.direction !== 'Bidirectional') {
-        // Forward = from→to, Backward = to→from. 화살표는 진행 방향을 향한다.
-        const forward = link.direction === 'Forward';
-        const angle = Math.atan2(forward ? y2 - y1 : y1 - y2, forward ? x2 - x1 : x1 - x2);
-        styles.push(
-          new Style({
-            geometry: new Point([(x1 + x2) / 2, (y1 + y2) / 2]),
-            image: new RegularShape({
-              points: 3,
-              radius: 7,
-              // RegularShape 의 rotation 은 시계방향, 좌표 각도는 반시계 —
-              // 삼각형 꼭짓점이 위(+90°)를 보므로 둘을 함께 보정한다.
-              rotation: Math.PI / 2 - angle,
-              fill: new Fill({ color }),
-            }),
+      // 링크는 한 방향이다(ADR-072) — 화살표는 from → to 를 향한다. 중간이 아니라
+      // 도착 쪽 60% 에 두어 반대 링크 쌍의 화살표 둘이 겹치지 않게 한다.
+      const angle = Math.atan2(y2 - y1, x2 - x1);
+      styles.push(
+        new Style({
+          geometry: new Point([x1 + (x2 - x1) * 0.6, y1 + (y2 - y1) * 0.6]),
+          image: new RegularShape({
+            points: 3,
+            radius: 7,
+            // RegularShape 의 rotation 은 시계방향, 좌표 각도는 반시계 —
+            // 삼각형 꼭짓점이 위(+90°)를 보므로 둘을 함께 보정한다.
+            rotation: Math.PI / 2 - angle,
+            fill: new Fill({ color }),
           }),
-        );
-      }
+        }),
+      );
       return styles;
     });
 

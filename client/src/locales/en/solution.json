@@ -1506,7 +1506,6 @@
       "disabledTag": "Off",
       "from": "From node",
       "to": "To node",
-      "direction": "Direction",
       "speedLimit": "Speed limit (m/s)",
       "cost": "Cost",
       "theta": "Heading (°)",
@@ -1535,11 +1534,6 @@
       "protocolCurrent": "Current",
       "protocolDefault": "Default",
       "protocolClose": "Close"
-    },
-    "direction": {
-      "Forward": "Forward",
-      "Backward": "Backward",
-      "Bidirectional": "Bidirectional"
     },
     "taxonomy": {
       "work": "Work",

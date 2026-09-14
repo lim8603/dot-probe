@@ -8,7 +8,7 @@ describe('parseOverlay', () => {
     const doc = parseOverlay({
       zones: [{ id: 'z1', name: '픽존', taxonomy: 'work', polygon: [[0, 0], [1, 0], [1, 1]] }],
       nodes: [{ id: 'n1', label: '픽업', position: pose(1, 2), constraints: ['no-stop'] }],
-      links: [{ id: 'l1', from: 'n1', to: 'n1', direction: 'Forward' }],
+      links: [{ id: 'l1', from: 'n1', to: 'n1' }],
       ports: [{ id: 'p1', node_id: 'n1', level: 2, pose: pose(3, 4, 1.5) }],
       equipments: [{ id: 'e1', equipment_type: 'Charger', pose: pose(5, 6) }],
       annotations: { future: 'kind' },
@@ -77,8 +77,8 @@ describe('parseOverlay', () => {
     const doc = parseOverlay({
       nodes: [{ id: 'n1', position: pose(0, 0) }],
       links: [
-        { id: 'ok', from: 'n1', to: 'n1', direction: 'Bidirectional' },
-        { id: 'dangling', from: 'n1', to: 'ghost', direction: 'Forward' },
+        { id: 'ok', from: 'n1', to: 'n1' },
+        { id: 'dangling', from: 'n1', to: 'ghost' },
       ],
     });
     expect(doc.links.map((l) => l.id)).toEqual(['ok']);
@@ -105,7 +105,7 @@ describe('parseOverlay', () => {
   it('개체 포트 참조는 개체의 값을 읽되 저장 봉투에는 참조 · 접점 · 「사용」만 남긴다 (ADR-066 A2 · A3 · A4)', () => {
     const doc = parseOverlay({
       nodes: [{ id: 'n1', position: pose(0, 0), enabled: false }],
-      links: [{ id: 'l1', from: 'n1', to: 'n1', direction: 'Forward', enabled: 'no' }],
+      links: [{ id: 'l1', from: 'n1', to: 'n1', enabled: 'no' }],
       ports: [
         { id: 'pl-A1', equip_id: 'pl', equipment_port_id: 'A1', label: '좌측', level: 0, comm_id: 'STK-A', direction: 'In', offset: { x: 250, y: 0, z: 1200 }, equipment_enabled: false, enabled: true, node_id: 'n1' },
         { id: 'free', node_id: 'n1', label: '물리', direction: 'Out', enabled: false },
@@ -170,7 +170,7 @@ describe('parseOverlay', () => {
   it('speed_limit·cost 는 숫자일 때만 싣는다', () => {
     const doc = parseOverlay({
       nodes: [{ id: 'n1', position: pose(0, 0) }, { id: 'n2', position: pose(1, 1) }],
-      links: [{ id: 'l1', from: 'n1', to: 'n2', direction: 'Forward', speed_limit: '3', cost: 4 }],
+      links: [{ id: 'l1', from: 'n1', to: 'n2', speed_limit: '3', cost: 4 }],
     });
     expect(doc.links[0]).not.toHaveProperty('speed_limit');
     expect(doc.links[0].cost).toBe(4);

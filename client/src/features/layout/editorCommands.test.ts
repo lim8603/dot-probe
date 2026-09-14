@@ -126,20 +126,20 @@ describe('apply/revert 대칭성', () => {
 
   it('edit 는 부분 패치를 전후로 보관한다', () => {
     const doc = docWith({
-      links: [{ id: 'l1', from: 'a', to: 'b', direction: 'Bidirectional', speed_limit: 2 }],
+      links: [{ id: 'l1', from: 'a', to: 'b', speed_limit: 2 }],
     });
     const command: EditorCommand = {
       kind: 'edit',
       collection: 'links',
       id: 'l1',
-      before: { direction: 'Bidirectional', speed_limit: 2 },
-      after: { direction: 'Forward', speed_limit: undefined },
+      before: { speed_limit: 2, cost: undefined },
+      after: { speed_limit: undefined, cost: 5 },
     };
     const applied = applyCommand(doc, command);
-    expect(applied.links[0].direction).toBe('Forward');
+    expect(applied.links[0].cost).toBe(5);
     expect(applied.links[0].speed_limit).toBeUndefined();
     const reverted = revertCommand(applied, command);
-    expect(reverted.links[0].direction).toBe('Bidirectional');
+    expect(reverted.links[0].cost).toBeUndefined();
     expect(reverted.links[0].speed_limit).toBe(2);
   });
 });
@@ -149,9 +149,9 @@ describe('deleteNodeCommand — 딸린 링크 동반 삭제', () => {
     const doc = docWith({
       nodes: [node('a'), node('b'), node('c')],
       links: [
-        { id: 'ab', from: 'a', to: 'b', direction: 'Forward' },
-        { id: 'bc', from: 'b', to: 'c', direction: 'Forward' },
-        { id: 'ca', from: 'c', to: 'a', direction: 'Forward' },
+        { id: 'ab', from: 'a', to: 'b' },
+        { id: 'bc', from: 'b', to: 'c' },
+        { id: 'ca', from: 'c', to: 'a' },
       ],
     });
     const command = deleteNodeCommand(doc, doc.nodes[1]);
@@ -164,8 +164,8 @@ describe('deleteNodeCommand — 딸린 링크 동반 삭제', () => {
     const doc = docWith({
       nodes: [node('a'), node('b')],
       links: [
-        { id: 'ab', from: 'a', to: 'b', direction: 'Forward' },
-        { id: 'ba', from: 'b', to: 'a', direction: 'Backward' },
+        { id: 'ab', from: 'a', to: 'b' },
+        { id: 'ba', from: 'b', to: 'a' },
       ],
     });
     const command = deleteNodeCommand(doc, doc.nodes[0]);

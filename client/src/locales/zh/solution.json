@@ -1506,7 +1506,6 @@
       "disabledTag": "停用",
       "from": "起始节点",
       "to": "结束节点",
-      "direction": "方向",
       "speedLimit": "限速 (m/s)",
       "cost": "成本",
       "theta": "朝向角 (°)",
@@ -1535,11 +1534,6 @@
       "protocolCurrent": "当前",
       "protocolDefault": "默认值",
       "protocolClose": "关闭"
-    },
-    "direction": {
-      "Forward": "正向",
-      "Backward": "反向",
-      "Bidirectional": "双向"
     },
     "taxonomy": {
       "work": "作业区",

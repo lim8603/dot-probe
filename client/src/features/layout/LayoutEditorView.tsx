@@ -50,9 +50,7 @@ import {
 import { EDITOR_TOOLS, OVERLAY_LAYER_KEYS, type OverlayLayerKey } from './editorTools';
 import { formatCoordinate, formatScale } from './mapProjection';
 import {
-  LINK_DIRECTIONS,
   ZONE_TAXONOMY,
-  type LinkDirection,
   type OverlayPort,
   type OverlayEquipment,
   type OverlayLink,
@@ -423,7 +421,7 @@ export default function LayoutEditorView() {
 
   const handleLink = useCallback(
     (from: string, to: string) => {
-      const item: OverlayLink = { id: crypto.randomUUID(), from, to, direction: 'Bidirectional' };
+      const item: OverlayLink = { id: crypto.randomUUID(), from, to };
       history.run({ kind: 'add', collection: 'links', item });
       select({ kind: 'link', id: item.id });
     },
@@ -1194,28 +1192,6 @@ export default function LayoutEditorView() {
                 value={nodeName(selectedLink.from)}
               />
               <PropertyRow label={t('layoutEditor.properties.to')} value={nodeName(selectedLink.to)} />
-              <TextField
-                select
-                size="small"
-                label={t('layoutEditor.properties.direction')}
-                value={selectedLink.direction}
-                disabled={readOnly}
-                onChange={(event) =>
-                  history.run({
-                    kind: 'edit',
-                    collection: 'links',
-                    id: selectedLink.id,
-                    before: { direction: selectedLink.direction },
-                    after: { direction: event.target.value as LinkDirection },
-                  })
-                }
-              >
-                {LINK_DIRECTIONS.map((value) => (
-                  <MenuItem key={value} value={value}>
-                    {t(`layoutEditor.direction.${value}`)}
-                  </MenuItem>
-                ))}
-              </TextField>
               <TextField
                 size="small"
                 type="number"

@@ -75,21 +75,11 @@ export interface OverlayNode extends Switchable {
   constraints: string[];
 }
 
-/** probe-world `Direction` — serde 기본 표기(PascalCase) 그대로. */
-export const LINK_DIRECTIONS = ['Forward', 'Backward', 'Bidirectional'] as const;
-
-export type LinkDirection = (typeof LINK_DIRECTIONS)[number];
-
-export function isLinkDirection(value: unknown): value is LinkDirection {
-  return typeof value === 'string' && (LINK_DIRECTIONS as readonly string[]).includes(value);
-}
-
-/** probe-world `RouteLink`. from/to 는 같은 문서의 노드 id. */
+/** probe-world `RouteLink` — 한 방향 from → to(ADR-072). 양방향은 반대 링크 하나 더. */
 export interface OverlayLink extends Switchable {
   id: string;
   from: string;
   to: string;
-  direction: LinkDirection;
   speed_limit?: number;
   cost?: number;
 }
@@ -372,13 +362,11 @@ function parseLink(raw: unknown): OverlayLink[] {
   const l = raw as Record<string, unknown>;
   if (typeof l.id !== 'string' || !l.id) return [];
   if (typeof l.from !== 'string' || !l.from || typeof l.to !== 'string' || !l.to) return [];
-  if (!isLinkDirection(l.direction)) return [];
   return [
     {
       id: l.id,
       from: l.from,
       to: l.to,
-      direction: l.direction,
       ...(typeof l.speed_limit === 'number' ? { speed_limit: l.speed_limit } : {}),
       ...(typeof l.cost === 'number' ? { cost: l.cost } : {}),
       ...parseEnabled(l.enabled),

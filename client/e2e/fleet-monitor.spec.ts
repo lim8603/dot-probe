@@ -493,7 +493,10 @@ async function seedLiveSolution(request: APIRequestContext, cleanup: Cleanup) {
           { id: 'n1', label: 'P1', position: { x: 1.5, y: 1.5, theta: 0 }, constraints: [] },
           { id: 'n2', label: 'P2', position: { x: 8.5, y: 1.5, theta: 0 }, constraints: [] },
         ],
-        links: [{ id: 'l1', from: 'n1', to: 'n2', direction: 'Bidirectional' }],
+        links: [
+          { id: 'l1', from: 'n1', to: 'n2' },
+          { id: 'l1~r', from: 'n2', to: 'n1' },
+        ],
         ports: [],
         equipments: [],
       },

@@ -405,8 +405,9 @@ test('레이아웃 편집기 — 노드 배치 → 링크 연결 → 저장 → 
   await page.mouse.click(...p2);
   await expect(linkCount).toHaveText('1');
 
-  // 새 링크가 선택되고 방향 속성이 기본 양방향이다.
-  await expect(page.getByLabel('방향')).toBeVisible();
+  // 새 링크가 선택되어 속성 카드가 선다 — 링크는 한 방향이라 방향 칸이 없다(ADR-072).
+  await expect(page.getByLabel('제한 속도 (m/s)')).toBeVisible();
+  await expect(page.getByLabel('방향')).toHaveCount(0);
 
   await page.getByRole('button', { name: '저장', exact: true }).click();
   await expect(page.getByText('저장됨', { exact: true })).toBeVisible();
@@ -417,12 +418,13 @@ test('레이아웃 편집기 — 노드 배치 → 링크 연결 → 저장 → 
   const doc = (await saved.json()) as {
     data: {
       nodes: { id: string; position: { x: number; y: number } }[];
-      links: { from: string; to: string; direction: string }[];
+      links: { from: string; to: string }[];
     };
   };
   expect(doc.data.nodes).toHaveLength(2);
   expect(doc.data.links).toHaveLength(1);
-  expect(doc.data.links[0].direction).toBe('Bidirectional');
+  // 링크는 한 방향이다(ADR-072) — 옛 `direction` 칸은 쓰지 않는다.
+  expect(doc.data.links[0]).not.toHaveProperty('direction');
   const nodeIds = doc.data.nodes.map((n) => n.id);
   expect(nodeIds).toContain(doc.data.links[0].from);
   expect(nodeIds).toContain(doc.data.links[0].to);

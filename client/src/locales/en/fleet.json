@@ -205,11 +205,6 @@
       "equipment": "Equipment",
       "robot": "Robot"
     },
-    "direction": {
-      "Forward": "One way, forward",
-      "Backward": "One way, backward",
-      "Bidirectional": "Both ways"
-    },
     "zoneTaxonomy": "Taxonomy: {{taxonomy}}",
     "portLevel": "Level {{level}}",
     "robotNeedsSerial": "A robot with no serial number cannot be switched off.",
