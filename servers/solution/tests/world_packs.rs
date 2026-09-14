@@ -48,7 +48,7 @@ fn sample_ir() -> Value {
                 { "id": "N2", "position": { "x": 5.0, "y": 0.0, "theta": 0.0 }, "constraints": [] }
             ],
             "route_links": [
-                { "id": "L1", "from": "N1", "to": "N2", "direction": "Bidirectional" }
+                { "id": "L1", "from": "N1", "to": "N2" }
             ]
         }
     })

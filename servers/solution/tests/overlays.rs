@@ -313,8 +313,7 @@ async fn full_document_roundtrip_preserves_unknown_keys() {
             { "id": "n2", "position": { "x": 50.0, "y": 20.0, "theta": 1.57 } }
         ],
         "links": [
-            { "id": "l1", "from": "n1", "to": "n2", "direction": "Forward",
-              "speed_limit": 1.5, "cost": 40.0 }
+            { "id": "l1", "from": "n1", "to": "n2", "speed_limit": 1.5, "cost": 40.0 }
         ],
         "ports": [
             { "id": "p1", "label": "도킹", "node_id": "n1",
@@ -331,7 +330,7 @@ async fn full_document_roundtrip_preserves_unknown_keys() {
 
     let (_, body, _) = send(&fx.app, "GET", &uri, None, None).await;
     assert_eq!(body["data"]["nodes"].as_array().unwrap().len(), 2);
-    assert_eq!(body["data"]["links"][0]["direction"], "Forward");
+    assert_eq!(body["data"]["links"][0]["to"], "n2");
     assert_eq!(body["data"]["ports"][0]["pose"]["theta"], 2.5);
     assert_eq!(
         body["data"]["ports"][1]["node_id"], "n1",
@@ -342,6 +341,107 @@ async fn full_document_roundtrip_preserves_unknown_keys() {
         body["data"]["annotations"]["future"], "kind",
         "unknown keys must survive the roundtrip"
     );
+
+    teardown(&fx.pool, &seed).await;
+}
+
+/// ADR-072 · 0066 — 옛 모양(`direction`)의 오버레이를 이행하면 양방향 링크는 둘로
+/// (역방향 = `{id}~r`), `Backward` 는 뒤집혀, `Forward` 는 키만 빠진다. 옛 양방향
+/// 링크에 걸린 운영 오버라이드는 역방향 반쪽에도 선다. 두 번 돌려도 그대로다.
+#[tokio::test]
+async fn migration_0066_unfolds_legacy_links_and_carries_their_overrides() {
+    use sqlx::Executor;
+
+    let Some(fx) = fixture().await else { return };
+    let seed = seed_solution(&fx).await;
+    let solution_id = Uuid::parse_str(&seed.solution_id).unwrap();
+
+    let pose = |x: f64| json!({ "x": x, "y": 0.0, "theta": 0.0 });
+    let legacy = json!({
+        "nodes": [{ "id": "n1", "position": pose(0.0) }, { "id": "n2", "position": pose(1.0) },
+                  { "id": "n3", "position": pose(2.0) }],
+        "links": [
+            { "id": "l1", "from": "n1", "to": "n2", "direction": "Bidirectional", "speed_limit": 1.5 },
+            { "id": "l2", "from": "n2", "to": "n3", "direction": "Backward" },
+            { "id": "l3", "from": "n3", "to": "n1", "direction": "Forward" }
+        ]
+    });
+    sqlx::query(
+        "INSERT INTO overlays (solution_id, data) VALUES ($1, $2::jsonb)
+         ON CONFLICT (solution_id) DO UPDATE SET data = EXCLUDED.data",
+    )
+    .bind(solution_id)
+    .bind(legacy.to_string())
+    .execute(&fx.pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO solution_overrides (solution_id, kind, object_id, enabled, reason)
+         VALUES ($1, 'link', 'l1', false, '수리')",
+    )
+    .bind(solution_id)
+    .execute(&fx.pool)
+    .await
+    .unwrap();
+
+    let migration = include_str!("../migrations/0066_a_link_has_one_direction.sql");
+    let read = |pool: PgPool| async move {
+        sqlx::query_as::<_, (Value, i32)>(
+            "SELECT data, version FROM overlays WHERE solution_id = $1",
+        )
+        .bind(solution_id)
+        .fetch_one(&pool)
+        .await
+        .unwrap()
+    };
+    fx.pool.execute(migration).await.unwrap();
+    let (data, version) = read(fx.pool.clone()).await;
+
+    let links = data["links"].as_array().unwrap();
+    let ends: Vec<(&str, &str, &str)> = links
+        .iter()
+        .map(|l| {
+            (
+                l["id"].as_str().unwrap(),
+                l["from"].as_str().unwrap(),
+                l["to"].as_str().unwrap(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        ends,
+        [
+            ("l1", "n1", "n2"),
+            ("l1~r", "n2", "n1"),
+            ("l2", "n3", "n2"),
+            ("l3", "n3", "n1")
+        ]
+    );
+    assert!(
+        links.iter().all(|l| l.get("direction").is_none()),
+        "{links:?}"
+    );
+    assert_eq!(
+        links[1]["speed_limit"], 1.5,
+        "the reverse half keeps the attributes"
+    );
+
+    let carried: Vec<(String, bool)> = sqlx::query_as(
+        "SELECT object_id, enabled FROM solution_overrides
+         WHERE solution_id = $1 AND kind = 'link' ORDER BY object_id",
+    )
+    .bind(solution_id)
+    .fetch_all(&fx.pool)
+    .await
+    .unwrap();
+    assert_eq!(
+        carried,
+        [("l1".to_owned(), false), ("l1~r".to_owned(), false)]
+    );
+
+    // A second run finds nothing old and leaves the document and its version be.
+    fx.pool.execute(migration).await.unwrap();
+    assert_eq!(read(fx.pool.clone()).await, (data, version));
 
     teardown(&fx.pool, &seed).await;
 }
@@ -359,22 +459,22 @@ async fn malformed_collections_are_rejected() {
         (
             "dangling link endpoint",
             json!({ "nodes": [node], "links": [
-                { "id": "l1", "from": "n1", "to": "ghost", "direction": "Forward" }] }),
+                { "id": "l1", "from": "n1", "to": "ghost" }] }),
         ),
         (
             "link without nodes key",
-            json!({ "links": [{ "id": "l1", "from": "n1", "to": "n2", "direction": "Forward" }] }),
+            json!({ "links": [{ "id": "l1", "from": "n1", "to": "n2" }] }),
         ),
         (
-            "unknown direction",
+            // ADR-072 — 링크는 방향 하나다. 옛 칸을 조용히 버리면 양방향이 한 방향으로 준다.
+            "retired link direction",
             json!({ "nodes": [node, { "id": "n2", "position": { "x": 1.0, "y": 1.0, "theta": 0.0 } }],
-                    "links": [{ "id": "l1", "from": "n1", "to": "n2", "direction": "Sideways" }] }),
+                    "links": [{ "id": "l1", "from": "n1", "to": "n2", "direction": "Bidirectional" }] }),
         ),
         (
             "negative speed_limit",
             json!({ "nodes": [node, { "id": "n2", "position": { "x": 1.0, "y": 1.0, "theta": 0.0 } }],
-                    "links": [{ "id": "l1", "from": "n1", "to": "n2",
-                                "direction": "Forward", "speed_limit": -1.0 }] }),
+                    "links": [{ "id": "l1", "from": "n1", "to": "n2", "speed_limit": -1.0 }] }),
         ),
         (
             "node without numeric pose",

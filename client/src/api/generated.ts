@@ -837,7 +837,7 @@ export interface components {
             /**
              * @description `{ "zones": [ { id, name, taxonomy, polygon: [[x, y], ...] } ],
              *        "nodes": [ { id, label?, position: { x, y, theta }, constraints? } ],
-             *        "links": [ { id, from, to, direction, speed_limit?, cost? } ],
+             *        "links": [ { id, from, to, speed_limit?, cost? } ],   — 한 방향 from → to (ADR-072)
              *        "ports": [ { id, equip_id?, equipment_port_id?, node_id?, pose?, workspace?,
              *                     label?, level?, comm_id?, direction?, offset?, direct_comm?,
              *                     enabled?, equipment_enabled? } ],

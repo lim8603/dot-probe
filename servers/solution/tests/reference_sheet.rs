@@ -119,7 +119,8 @@ async fn seed(fx: &Fixture) -> Seed {
                          "polygon": [[0.0, 0.0], [1.0, 0.0], [1.0, 1.0]] } ],
             "nodes": [ { "id": "N1", "label": "입고", "position": pose(0.0) },
                        { "id": "N2", "position": pose(2.0) } ],
-            "links": [ { "id": "L1", "from": "N1", "to": "N2", "direction": "Bidirectional" } ],
+            "links": [ { "id": "L1", "from": "N1", "to": "N2" },
+                       { "id": "L1~r", "from": "N2", "to": "N1" } ],
             "equipments": [ { "id": "pl-1", "equipment_id": unit_id, "pose": pose(1.0) } ],
             "ports": [
                 // Adopted as the unit's `A1` on save — alias · enabled read from the unit.

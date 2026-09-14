@@ -667,7 +667,7 @@ async fn promote_fails_on_structurally_invalid_overlay() {
 
     let bad = json!({
         "nodes": [],
-        "links": [{ "id": "l1", "from": "ghost", "to": "ghost", "direction": "Forward" }]
+        "links": [{ "id": "l1", "from": "ghost", "to": "ghost" }]
     });
     sqlx::query("INSERT INTO overlays (solution_id, data) VALUES ($1, $2::jsonb)")
         .bind(Uuid::parse_str(&id).unwrap())
@@ -728,8 +728,9 @@ async fn promote_fails_on_an_unreachable_route_graph_and_names_the_nodes() {
             { "id": "dock", "position": pose(2.0) }
         ],
         "links": [
-            { "id": "l1", "from": "n1", "to": "n2", "direction": "Bidirectional" },
-            { "id": "l2", "from": "n2", "to": "dock", "direction": "Forward" }
+            { "id": "l1", "from": "n1", "to": "n2" },
+            { "id": "l1~r", "from": "n2", "to": "n1" },
+            { "id": "l2", "from": "n2", "to": "dock" }
         ]
     });
     let (status, _) = send(
@@ -767,8 +768,10 @@ async fn promote_fails_on_an_unreachable_route_graph_and_names_the_nodes() {
             { "id": "dock", "position": pose(2.0) }
         ],
         "links": [
-            { "id": "l1", "from": "n1", "to": "n2", "direction": "Bidirectional" },
-            { "id": "l2", "from": "n2", "to": "dock", "direction": "Bidirectional" }
+            { "id": "l1", "from": "n1", "to": "n2" },
+            { "id": "l1~r", "from": "n2", "to": "n1" },
+            { "id": "l2", "from": "n2", "to": "dock" },
+            { "id": "l2~r", "from": "dock", "to": "n2" }
         ]
     });
     let (status, _) = send(

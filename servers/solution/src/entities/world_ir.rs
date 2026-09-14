@@ -137,15 +137,7 @@ const NODE_KEYS: [&str; 6] = [
     "service_point",
     "enabled",
 ];
-const LINK_KEYS: [&str; 7] = [
-    "id",
-    "from",
-    "to",
-    "direction",
-    "speed_limit",
-    "cost",
-    "enabled",
-];
+const LINK_KEYS: [&str; 6] = ["id", "from", "to", "speed_limit", "cost", "enabled"];
 const PORT_KEYS: [&str; 12] = [
     "id",
     "label",
@@ -401,7 +393,7 @@ mod tests {
                         "polygon": [[0.0, 0.0], [1.0, 0.0], [1.0, 1.0]] }],
             "nodes": [{ "id": "N1", "position": { "x": 0.0, "y": 0.0, "theta": 0.0 } },
                       { "id": "N2", "position": { "x": 1.0, "y": 0.0, "theta": 0.0 }, "enabled": false }],
-            "links": [{ "id": "L1", "from": "N1", "to": "N2", "direction": "Bidirectional" }],
+            "links": [{ "id": "L1", "from": "N1", "to": "N2" }],
             "equipments": [{ "id": "pl-1", "equipment_id": Uuid::from_u128(7),
                              "pose": { "x": 0.0, "y": 0.0, "theta": 0.0 },
                              "label": "stale-derived", "type_name": "stale" }],
@@ -563,7 +555,7 @@ mod tests {
     #[test]
     fn ir_validation_errors_surface_as_the_detail() {
         let mut ov = overlay();
-        ov["links"] = json!([{ "id": "L1", "from": "N1", "to": "ghost", "direction": "Forward" }]);
+        ov["links"] = json!([{ "id": "L1", "from": "N1", "to": "ghost" }]);
         let err = assemble(&background(), &ov, &[unit()]).unwrap_err();
         assert!(err.starts_with("월드 IR 조립 실패"), "{err}");
     }

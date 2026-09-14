@@ -37,12 +37,6 @@ use crate::page::{expected_version, json_with_version_etag};
 /// 존 분류 — 운영 용도축 6종 (`domain_model` §`ZoneTaxonomy`, #099 개정판).
 const ZONE_TAXONOMY: [&str; 6] = ["work", "route", "restricted", "charge", "wait", "safety"];
 
-/// 링크 방향 — `probe_world::Direction` 의 `serde` 표기(`PascalCase`) 그대로.
-/// 오버레이의 노드·링크·포트·설비 형태는 `core/probe-world/src/entity.rs` 를
-/// 따른다(TASK-059B 스트림 A) — 후속 합성(overlay → World IR)이 필드 변환 없이
-/// 매핑되게 하려는 의도.
-const LINK_DIRECTIONS: [&str; 3] = ["Forward", "Backward", "Bidirectional"];
-
 /// 폴리곤 최소 정점 수 — 2점 이하는 면적이 없어 존이 될 수 없다.
 const MIN_POLYGON_VERTICES: usize = 3;
 
@@ -55,7 +49,7 @@ pub struct Overlay {
     pub solution_id: Uuid,
     /// `{ "zones": [ { id, name, taxonomy, polygon: [[x, y], ...] } ],
     ///    "nodes": [ { id, label?, position: { x, y, theta }, constraints? } ],
-    ///    "links": [ { id, from, to, direction, speed_limit?, cost? } ],
+    ///    "links": [ { id, from, to, speed_limit?, cost? } ],   — 한 방향 from → to (ADR-072)
     ///    "ports": [ { id, equip_id?, equipment_port_id?, node_id?, pose?, workspace?,
     ///                 label?, level?, comm_id?, direction?, offset?, direct_comm?,
     ///                 enabled?, equipment_enabled? } ],
@@ -263,25 +257,15 @@ pub(crate) fn route_graph_defect(data: &Value) -> Option<String> {
         if !is_enabled(link) {
             continue;
         }
-        let (Some(from), Some(to), Some(direction)) = (
+        let (Some(from), Some(to)) = (
             link.get("from").and_then(Value::as_str).and_then(index),
             link.get("to").and_then(Value::as_str).and_then(index),
-            link.get("direction").and_then(Value::as_str),
         ) else {
             continue;
         };
-        // `Backward` 는 to→from 한 방향이다(편집기가 링크를 뒤집는 대신 방향을
-        // 바꾼다). `Bidirectional` 만 양쪽에 간선을 놓는다.
-        let arcs: &[(usize, usize)] = match direction {
-            "Forward" => &[(from, to)],
-            "Backward" => &[(to, from)],
-            "Bidirectional" => &[(from, to), (to, from)],
-            _ => &[],
-        };
-        for (tail, head) in arcs {
-            forward[*tail].push(*head);
-            backward[*head].push(*tail);
-        }
+        // 링크 하나 = 간선 하나(ADR-072).
+        forward[from].push(to);
+        backward[to].push(from);
     }
 
     let reachable = |adjacency: &Vec<Vec<usize>>| {
@@ -510,13 +494,12 @@ fn validate_links(
             }
         }
 
-        let direction = l
-            .get("direction")
-            .and_then(Value::as_str)
-            .ok_or_else(|| ApiError::Validation(format!("{ctx}.direction must be a string")))?;
-        if !LINK_DIRECTIONS.contains(&direction) {
+        // 링크는 방향 하나다(ADR-072) — from → to 가 곧 방향이다. 옛 `direction` 을
+        // 조용히 버리면 양방향 링크가 한 방향으로 줄어드니 저장에서 막는다.
+        if l.contains_key("direction") {
             return Err(ApiError::Validation(format!(
-                "{ctx}.direction `{direction}` is not one of {LINK_DIRECTIONS:?}"
+                "{ctx}.direction is retired — a link goes from → to only; \
+                 draw the way back as its own link (ADR-072)"
             )));
         }
 
@@ -1223,7 +1206,8 @@ mod tests {
         assert_eq!(serialized, ZONE_TAXONOMY);
     }
 
-    fn graph(nodes: &[&str], links: &[(&str, &str, &str)]) -> serde_json::Value {
+    /// 링크 하나 = 한 방향(ADR-072) — 양방향은 쌍으로 적는다.
+    fn graph(nodes: &[&str], links: &[(&str, &str)]) -> serde_json::Value {
         serde_json::json!({
             "nodes": nodes
                 .iter()
@@ -1232,9 +1216,7 @@ mod tests {
             "links": links
                 .iter()
                 .enumerate()
-                .map(|(i, (from, to, direction))| serde_json::json!({
-                    "id": format!("l{i}"), "from": from, "to": to, "direction": direction
-                }))
+                .map(|(i, (from, to))| serde_json::json!({ "id": format!("l{i}"), "from": from, "to": to }))
                 .collect::<Vec<_>>(),
         })
     }
@@ -1245,10 +1227,10 @@ mod tests {
     fn disabled_links_and_nodes_leave_the_checked_graph() {
         let mut doc = graph(
             &["a", "b", "c"],
-            &[("a", "b", "Bidirectional"), ("b", "c", "Bidirectional")],
+            &[("a", "b"), ("b", "a"), ("b", "c"), ("c", "b")],
         );
         assert!(super::route_graph_defect(&doc).is_none());
-        doc["links"][1]["enabled"] = serde_json::json!(false);
+        doc["links"][2]["enabled"] = serde_json::json!(false);
         assert!(super::route_graph_defect(&doc).is_some_and(|s| s.contains('c')));
         doc["nodes"][2]["enabled"] = serde_json::json!(false);
         assert!(super::route_graph_defect(&doc).is_none());
@@ -1327,33 +1309,26 @@ mod tests {
     }
 
     #[test]
-    fn a_connected_graph_passes_in_both_link_directions() {
+    fn a_connected_graph_passes() {
         assert!(
-            super::route_graph_defect(&graph(&["a", "b"], &[("a", "b", "Bidirectional")]))
-                .is_none()
+            super::route_graph_defect(&graph(&["a", "b"], &[("a", "b"), ("b", "a")])).is_none()
         );
         // A one-way loop is legitimate: every node still reaches every other.
         assert!(
             super::route_graph_defect(&graph(
                 &["a", "b", "c"],
-                &[
-                    ("a", "b", "Forward"),
-                    ("b", "c", "Forward"),
-                    ("a", "c", "Backward")
-                ],
+                &[("a", "b"), ("b", "c"), ("c", "a")],
             ))
             .is_none(),
-            "c -> a via a Backward link closes the loop"
+            "c -> a closes the loop"
         );
     }
 
     #[test]
     fn an_isolated_node_is_reported_by_id() {
-        let defect = super::route_graph_defect(&graph(
-            &["a", "b", "orphan"],
-            &[("a", "b", "Bidirectional")],
-        ))
-        .expect("an unlinked node cannot be reached");
+        let defect =
+            super::route_graph_defect(&graph(&["a", "b", "orphan"], &[("a", "b"), ("b", "a")]))
+                .expect("an unlinked node cannot be reached");
         assert!(defect.contains("orphan"), "{defect}");
     }
 
@@ -1365,7 +1340,7 @@ mod tests {
         // the check is directed.
         let defect = super::route_graph_defect(&graph(
             &["a", "b", "sink"],
-            &[("a", "b", "Bidirectional"), ("b", "sink", "Forward")],
+            &[("a", "b"), ("b", "a"), ("b", "sink")],
         ))
         .expect("a node with no way out is a defect");
         assert!(defect.contains("sink"), "{defect}");
