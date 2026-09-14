@@ -28,7 +28,7 @@ use sqlx::prelude::FromRow;
 use utoipa::ToSchema;
 use uuid::Uuid;
 
-use super::empty_object;
+use super::{empty_object, equipments};
 use crate::app::AppState;
 use crate::error::{ApiError, ApiResult};
 use crate::page::{
@@ -59,8 +59,8 @@ pub struct EquipmentType {
     pub manufacturer_id: Option<Uuid>,
     /// Shared model spec, shaped by the kind's JSON Schema.
     pub spec: Value,
-    /// Port layout a placement is instantiated with — a `CellArray`
-    /// (ADR-066). Shown as 「n포트 · r×c」 on instance rows.
+    /// A `CellArray` whose cells **are** its units' ports (ADR-066 결정 4) —
+    /// changing it reaches every unit of this type. Shown as 「n포트 · r×c」.
     #[schema(value_type = Object)]
     pub ports: Value,
     /// Physical envelope, millimetres (0051 — number + unit stored apart, the
@@ -191,6 +191,29 @@ async fn update(
             "system equipment type keeps its kind".to_owned(),
         ));
     }
+    // The cells are the units' ports (ADR-066 결정 4): one transaction changes
+    // the type and fits every unit of it. A cell that a layout wires to a node
+    // is not cut silently — the save is refused and the wiring named.
+    let mut tx = state.pool.begin().await?;
+    let units: Vec<(Uuid, Value)> =
+        sqlx::query_as("SELECT id, ports FROM equipments WHERE type_id = $1 FOR UPDATE")
+            .bind(id)
+            .fetch_all(&mut *tx)
+            .await?;
+    let kept: Vec<String> = equipments::seed_ports(&body.ports)
+        .into_iter()
+        .map(|p| p.id)
+        .collect();
+    let cut_keys: Vec<String> = equipments::seed_ports(&current.ports)
+        .into_iter()
+        .map(|p| p.id)
+        .filter(|key| !kept.contains(key))
+        .collect();
+    let unit_ids: Vec<Uuid> = units.iter().map(|(unit, _)| *unit).collect();
+    let cut = equipments::contacts_on(&mut tx, &unit_ids, &cut_keys).await?;
+    if !cut.is_empty() {
+        return Err(equipments::contacts_conflict(&cut));
+    }
     let updated: Option<Uuid> = sqlx::query_scalar(
         "UPDATE equipment_types SET
             name = $2, kind = $3, manufacturer_id = $4, spec = $5, ports = $7,
@@ -209,15 +232,25 @@ async fn update(
     .bind(body.width_mm)
     .bind(body.depth_mm)
     .bind(body.height_mm)
-    .fetch_optional(&state.pool)
+    .fetch_optional(&mut *tx)
     .await?;
-    match updated {
-        Some(id) => {
-            let row = fetch(&state, id).await?.ok_or(ApiError::NotFound)?;
-            Ok(json_with_etag(row.updated_at, row))
+    let Some(id) = updated else {
+        return Err(stale_or_missing(&state.pool, SPEC.table, id).await);
+    };
+    for (unit, ports) in &units {
+        let own = equipments::parse_ports(ports);
+        let next = equipments::follow_type(&body.ports, &own);
+        if next != own {
+            sqlx::query("UPDATE equipments SET ports = $2, updated_at = now() WHERE id = $1")
+                .bind(unit)
+                .bind(equipments::ports_json(&next))
+                .execute(&mut *tx)
+                .await?;
         }
-        None => Err(stale_or_missing(&state.pool, SPEC.table, id).await),
     }
+    tx.commit().await?;
+    let row = fetch(&state, id).await?.ok_or(ApiError::NotFound)?;
+    Ok(json_with_etag(row.updated_at, row))
 }
 
 async fn delete(

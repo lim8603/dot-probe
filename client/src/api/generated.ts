@@ -394,15 +394,10 @@ export interface components {
              */
             placements: unknown;
             /**
-             * @description The unit's ports — `EquipmentPort[]` (ADR-066 Amendment 2, 0055). Seeded
-             *     from the type's cell array at registration, the unit's own list since.
+             * @description The unit's ports — `EquipmentPort[]`: one per cell of its type, in the
+             *     type's order (ADR-066 결정 4), each with the unit's own values (결정 5).
              */
             ports: components["schemas"]["EquipmentPort"][];
-            /**
-             * @description `true` when the list's size no longer matches the type's cell array —
-             *     the master screen shows a band saying the unit list is authoritative.
-             */
-            ports_mismatch: boolean;
             /** @description Per-unit properties (free JSON — the shared spec lives on the type). */
             properties: unknown;
             /**
@@ -496,8 +491,8 @@ export interface components {
             manufacturer_id?: string | null;
             name: string;
             /**
-             * @description Port layout a placement is instantiated with — a `CellArray`
-             *     (ADR-066). Shown as 「n포트 · r×c」 on instance rows.
+             * @description A `CellArray` whose cells **are** its units' ports (ADR-066 결정 4) —
+             *     changing it reaches every unit of this type. Shown as 「n포트 · r×c」.
              */
             ports: Record<string, never>;
             /** @description Shared model spec, shaped by the kind's JSON Schema. */
@@ -2053,9 +2048,10 @@ export interface components {
              */
             organization_id?: string | null;
             /**
-             * @description The unit's ports. **Create**: omitted = seeded from the type's cell
-             *     array. **Update**: omitted = kept as they are (a type swap never
-             *     rewrites them); given = replaced as a whole.
+             * @description The unit's ports — given, it must name exactly the type's cells (422
+             *     otherwise, ADR-066 결정 4). **Create**: omitted = seeded from the cells.
+             *     **Update**: omitted = kept, re-fitted to the type's cells (a type swap
+             *     takes the new type's cells and keeps the values of the keys both share).
              */
             ports?: components["schemas"]["EquipmentPort"][] | null;
             properties?: unknown;

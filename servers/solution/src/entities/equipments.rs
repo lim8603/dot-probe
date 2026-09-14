@@ -12,15 +12,13 @@
 //! there was no model tier — #146, superseded by ADR-062). Capabilities stay
 //! per instance (ADR-038 — judgement is per (robot × equipment) pair).
 //!
-//! **Ports are the unit's** (ADR-066 Amendment 2, 0055). The type's cell array
-//! seeds the list when a unit is registered; from then on the unit's list is
-//! the truth — alias, RF comm id, **protocol** (ADR-063 Amendment 1 결정 8),
-//! **direction · offset** (ADR-066 Amendment 4 결정 20·21), `enabled`, add /
-//! remove all happen here. A
-//! layout placement references these ports by id and adds only its own share,
-//! which Amendment 4 narrowed to **the contact node and the 「사용」 override** —
-//! what a port *is* belongs to the machine. Changing the type's array later
-//! never touches an existing unit.
+//! **Which ports exist is the type's; what each port is, the unit's** (ADR-066
+//! 결정 4 · 5). The unit's port set is its type's cell set — a unit never adds
+//! or removes a port, and a change to the type's cells reaches every unit of
+//! it ([`follow_type`]). Each port's alias, RF comm id, protocol, direction,
+//! offset and `enabled` are the unit's, copied from the cell once and kept
+//! since. A layout placement references these ports by id and writes only the
+//! contact node and the 「사용」 override (결정 6).
 
 use std::collections::{BTreeMap, HashMap};
 
@@ -183,9 +181,93 @@ pub(crate) fn seed_ports(type_ports: &Value) -> Vec<EquipmentPort> {
         .collect()
 }
 
+/// A unit's ports after its type's cells (ADR-066 결정 4): the type decides
+/// which ports exist and in what order, the unit keeps what it knew about each.
+/// A surviving key keeps its values, a new cell starts from its initial
+/// values, a key the type no longer has is gone. `id` and `level` are the
+/// cell's — they are its position, not something the unit decides.
+#[must_use]
+pub(crate) fn follow_type(type_ports: &Value, current: &[EquipmentPort]) -> Vec<EquipmentPort> {
+    seed_ports(type_ports)
+        .into_iter()
+        .map(|seed| match current.iter().find(|p| p.id == seed.id) {
+            Some(own) => EquipmentPort {
+                id: seed.id,
+                level: seed.level,
+                ..own.clone()
+            },
+            None => seed,
+        })
+        .collect()
+}
+
+/// A list the client sent must name exactly the type's cells — a unit edits
+/// its ports, never their number (ADR-066 결정 4). Stored in the type's order.
+fn conform_ports(type_ports: &Value, given: &[EquipmentPort]) -> ApiResult<Vec<EquipmentPort>> {
+    let expected: Vec<String> = seed_ports(type_ports).into_iter().map(|p| p.id).collect();
+    let mut want: Vec<&str> = expected.iter().map(String::as_str).collect();
+    let mut got: Vec<&str> = given.iter().map(|p| p.id.as_str()).collect();
+    want.sort_unstable();
+    got.sort_unstable();
+    if want != got {
+        return Err(ApiError::Validation(format!(
+            "ports follow the type — a unit edits its ports, not their number (ADR-066 결정 4); \
+             expected keys [{}], got [{}]",
+            expected.join(", "),
+            got.join(", ")
+        )));
+    }
+    Ok(follow_type(type_ports, given))
+}
+
+/// Layout contacts that would be cut if these units lost these port keys —
+/// `(solution, unit, key)`. Only a port wired to a node counts: a reference
+/// without a contact is dropped on the next read or save anyway.
+pub(crate) async fn contacts_on(
+    conn: &mut sqlx::PgConnection,
+    unit_ids: &[Uuid],
+    keys: &[String],
+) -> ApiResult<Vec<(String, String, String)>> {
+    if unit_ids.is_empty() || keys.is_empty() {
+        return Ok(Vec::new());
+    }
+    let ids: Vec<String> = unit_ids.iter().map(Uuid::to_string).collect();
+    Ok(sqlx::query_as(
+        "SELECT s.name, e.name, port ->> 'equipment_port_id'
+         FROM overlays o
+         JOIN solutions s ON s.id = o.solution_id
+         CROSS JOIN LATERAL jsonb_array_elements(CASE WHEN jsonb_typeof(o.data -> 'equipments') = 'array'
+             THEN o.data -> 'equipments' ELSE '[]'::jsonb END) AS pl
+         CROSS JOIN LATERAL jsonb_array_elements(CASE WHEN jsonb_typeof(o.data -> 'ports') = 'array'
+             THEN o.data -> 'ports' ELSE '[]'::jsonb END) AS port
+         JOIN equipments e ON e.id::text = pl ->> 'equipment_id'
+         WHERE pl ->> 'equipment_id' = ANY($1)
+           AND port ->> 'equip_id' = pl ->> 'id'
+           AND port ->> 'equipment_port_id' = ANY($2)
+           AND COALESCE(port ->> 'node_id', '') <> ''
+         ORDER BY 1, 2, 3",
+    )
+    .bind(&ids)
+    .bind(keys)
+    .fetch_all(conn)
+    .await?)
+}
+
+/// The 409 that names what a port cut would disconnect (결정 4 「사유를 보인다」).
+pub(crate) fn contacts_conflict(cut: &[(String, String, String)]) -> ApiError {
+    let wired = cut
+        .iter()
+        .map(|(solution, unit, key)| format!("{unit} · {key} @ {solution}"))
+        .collect::<Vec<_>>()
+        .join(", ");
+    ApiError::Conflict(format!(
+        "these ports are wired to a node in a layout — unwire them first: {wired}"
+    ))
+}
+
 /// The list as the column stores it. Serializing plain strings, ints and
 /// bools cannot fail; the fallback only keeps the type total.
-fn ports_json(ports: &[EquipmentPort]) -> Value {
+pub(crate) fn ports_json(ports: &[EquipmentPort]) -> Value {
     serde_json::to_value(ports).unwrap_or_else(|_| Value::Array(Vec::new()))
 }
 
@@ -337,13 +419,10 @@ pub struct Equipment {
     /// Owner organization (ADR-030 Amendment 1) — a filter aid, not an access
     /// boundary.
     pub organization_id: Option<Uuid>,
-    /// The unit's ports — `EquipmentPort[]` (ADR-066 Amendment 2, 0055). Seeded
-    /// from the type's cell array at registration, the unit's own list since.
+    /// The unit's ports — `EquipmentPort[]`: one per cell of its type, in the
+    /// type's order (ADR-066 결정 4), each with the unit's own values (결정 5).
     #[schema(value_type = Vec<EquipmentPort>)]
     pub ports: Value,
-    /// `true` when the list's size no longer matches the type's cell array —
-    /// the master screen shows a band saying the unit list is authoritative.
-    pub ports_mismatch: bool,
     /// Where this unit is placed — every overlay whose `equipments[]` points at
     /// it: `[{ solution_id, solution_name, map_id, lifecycle }]`, empty =
     /// 「미배치」 (0040). Read-only; the layout editor writes placements.
@@ -369,9 +448,10 @@ pub struct UpsertEquipment {
     pub capabilities: Value,
     /// Owner organization; `null` clears it.
     pub organization_id: Option<Uuid>,
-    /// The unit's ports. **Create**: omitted = seeded from the type's cell
-    /// array. **Update**: omitted = kept as they are (a type swap never
-    /// rewrites them); given = replaced as a whole.
+    /// The unit's ports — given, it must name exactly the type's cells (422
+    /// otherwise, ADR-066 결정 4). **Create**: omitted = seeded from the cells.
+    /// **Update**: omitted = kept, re-fitted to the type's cells (a type swap
+    /// takes the new type's cells and keeps the values of the keys both share).
     #[serde(default)]
     pub ports: Option<Vec<EquipmentPort>>,
 }
@@ -475,11 +555,12 @@ async fn create(
         check_port_protocols(&state.pool, body.organization_id, ports).await?;
     }
     let mut tx = state.pool.begin().await?;
-    // Omitted = the type's array is the first fill (ADR-066 Amendment 2); given
-    // = the site already knows this unit's ports (an import, a tested fixture).
-    let ports = match body.ports {
-        Some(ports) => ports,
-        None => seed_ports(&type_ports(&mut tx, body.type_id).await?),
+    // Omitted = the cells are the first fill; given = the site already knows
+    // these ports' values (an import, a tested fixture) — for the same cells.
+    let cells = type_ports(&mut tx, body.type_id).await?;
+    let ports = match &body.ports {
+        Some(given) => conform_ports(&cells, given)?,
+        None => seed_ports(&cells),
     };
     let id: Uuid = sqlx::query_scalar(
         "INSERT INTO equipments (name, type_id, properties, capabilities, organization_id, ports)
@@ -547,15 +628,30 @@ async fn update(
         validate_ports(ports)?;
         check_port_protocols(&state.pool, body.organization_id, ports).await?;
     }
-    let ports = body.ports.as_deref().map(ports_json);
     let current = fetch(&state, id).await?.ok_or(ApiError::NotFound)?;
     let swapped = type_swap(&state, &current, body.type_id, user.user_id).await?;
-    // `ports` omitted keeps the list — a type swap in particular must not
-    // reseed it (the unit is the truth once registered, Amendment 2).
+    let mut tx = state.pool.begin().await?;
+    // The set is the (new) type's cells; the values are the unit's (결정 4 · 5).
+    let cells = type_ports(&mut tx, body.type_id).await?;
+    let own = parse_ports(&current.ports);
+    let ports = match &body.ports {
+        Some(given) => conform_ports(&cells, given)?,
+        None => follow_type(&cells, &own),
+    };
+    // A swap to a type with fewer cells may not take a layout contact with it.
+    let lost: Vec<String> = own
+        .iter()
+        .filter(|p| !ports.iter().any(|q| q.id == p.id))
+        .map(|p| p.id.clone())
+        .collect();
+    let cut = contacts_on(&mut tx, &[id], &lost).await?;
+    if !cut.is_empty() {
+        return Err(contacts_conflict(&cut));
+    }
     let updated: Option<Uuid> = sqlx::query_scalar(
         "UPDATE equipments SET
             name = $2, type_id = $3, properties = $4, capabilities = $5,
-            organization_id = $6, ports = COALESCE($8, ports),
+            organization_id = $6, ports = $8,
             type_swapped_from = COALESCE($9, type_swapped_from), updated_at = now()
          WHERE id = $1 AND ($7::timestamptz IS NULL OR updated_at = $7)
          RETURNING id",
@@ -567,10 +663,11 @@ async fn update(
     .bind(&body.capabilities)
     .bind(body.organization_id)
     .bind(expected)
-    .bind(ports)
+    .bind(ports_json(&ports))
     .bind(swapped)
-    .fetch_optional(&state.pool)
+    .fetch_optional(&mut *tx)
     .await?;
+    tx.commit().await?;
     match updated {
         Some(id) => {
             let row = fetch(&state, id).await?.ok_or(ApiError::NotFound)?;

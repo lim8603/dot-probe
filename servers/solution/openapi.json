@@ -694,7 +694,6 @@
           "properties",
           "capabilities",
           "ports",
-          "ports_mismatch",
           "placements",
           "placed",
           "created_at",
@@ -747,11 +746,7 @@
             "items": {
               "$ref": "#/components/schemas/EquipmentPort"
             },
-            "description": "The unit's ports — `EquipmentPort[]` (ADR-066 Amendment 2, 0055). Seeded\nfrom the type's cell array at registration, the unit's own list since."
-          },
-          "ports_mismatch": {
-            "type": "boolean",
-            "description": "`true` when the list's size no longer matches the type's cell array —\nthe master screen shows a band saying the unit list is authoritative."
+            "description": "The unit's ports — `EquipmentPort[]`: one per cell of its type, in the\ntype's order (ADR-066 결정 4), each with the unit's own values (결정 5)."
           },
           "properties": {
             "description": "Per-unit properties (free JSON — the shared spec lives on the type)."
@@ -927,7 +922,7 @@
           },
           "ports": {
             "type": "object",
-            "description": "Port layout a placement is instantiated with — a `CellArray`\n(ADR-066). Shown as 「n포트 · r×c」 on instance rows."
+            "description": "A `CellArray` whose cells **are** its units' ports (ADR-066 결정 4) —\nchanging it reaches every unit of this type. Shown as 「n포트 · r×c」."
           },
           "spec": {
             "description": "Shared model spec, shaped by the kind's JSON Schema."
@@ -4343,7 +4338,7 @@
             "items": {
               "$ref": "#/components/schemas/EquipmentPort"
             },
-            "description": "The unit's ports. **Create**: omitted = seeded from the type's cell\narray. **Update**: omitted = kept as they are (a type swap never\nrewrites them); given = replaced as a whole."
+            "description": "The unit's ports — given, it must name exactly the type's cells (422\notherwise, ADR-066 결정 4). **Create**: omitted = seeded from the cells.\n**Update**: omitted = kept, re-fitted to the type's cells (a type swap\ntakes the new type's cells and keeps the values of the keys both share)."
           },
           "properties": {},
           "type_id": {

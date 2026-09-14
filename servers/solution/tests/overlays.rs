@@ -968,17 +968,26 @@ async fn unit_ports_follow_the_placement() {
     let uri = format!("/api/v1/solutions/{}/overlay", seed.solution_id);
     let pose = json!({ "x": 0.0, "y": 0.0, "theta": 0.0 });
 
-    // System Conveyor type: one cell, `A1`.
-    let (status, types, _) = send(
+    // A type of its own, one cell `A1`: the test resizes it (ports come from the
+    // type, ADR-066 결정 4), which must not reach the shared system rows.
+    let type_name = format!(
+        "{}-{}",
+        common::stable_name("ovl-port-type"),
+        &Uuid::new_v4().to_string()[..8]
+    );
+    let type_body =
+        |keys: &[&str]| json!({ "name": type_name, "kind": "Conveyor", "ports": one_row(keys) });
+    let (status, ty, _) = send(
         &fx.app,
-        "GET",
-        "/api/v1/equipment-types?filter[kind]=Conveyor&filter[is_system]=true",
-        None,
+        "POST",
+        "/api/v1/equipment-types",
+        Some(type_body(&["A1"])),
         None,
     )
     .await;
-    assert_eq!(status, StatusCode::OK, "body = {types}");
-    let type_id = types["items"][0]["id"].as_str().unwrap().to_owned();
+    assert_eq!(status, StatusCode::CREATED, "body = {ty}");
+    let type_id = ty["id"].as_str().unwrap().to_owned();
+    let type_uri = format!("/api/v1/equipment-types/{type_id}");
     let unit_name = format!(
         "{}-{}",
         common::stable_name("ovl-ports"),
@@ -1097,8 +1106,18 @@ async fn unit_ports_follow_the_placement() {
     .await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "body = {refused}");
 
-    // Edit the unit: alias + switched off + a second port. The next GET reads
-    // the alias and the switch; the next save stands the second port up.
+    // A second port comes from the type: grow it, then edit the unit's values —
+    // alias + switched off on A1, a comm id on A2. The next GET reads the alias
+    // and the switch; the next save stands the second port up.
+    let (status, grown, _) = send(
+        &fx.app,
+        "PUT",
+        &type_uri,
+        Some(type_body(&["A1", "A2"])),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "body = {grown}");
     let (status, edited, _) = send(
         &fx.app,
         "PUT",
@@ -1177,16 +1196,10 @@ async fn unit_ports_follow_the_placement() {
         body["data"]["ports"][0]
     );
 
-    // Drop A2 from the unit: its reference leaves the overlay on the next read.
-    let (status, _, _) = send(
-        &fx.app,
-        "PUT",
-        &unit_uri,
-        Some(unit_body(json!([{ "id": "A1" }]))),
-        None,
-    )
-    .await;
-    assert_eq!(status, StatusCode::OK);
+    // Cut A2 from the type (it has no contact): the unit loses it, and its
+    // reference leaves the overlay on the next read.
+    let (status, body, _) = send(&fx.app, "PUT", &type_uri, Some(type_body(&["A1"])), None).await;
+    assert_eq!(status, StatusCode::OK, "body = {body}");
     let (_, body, _) = send(&fx.app, "GET", &uri, None, None).await;
     assert_eq!(
         body["data"]["ports"].as_array().unwrap().len(),
@@ -1237,5 +1250,17 @@ async fn unit_ports_follow_the_placement() {
 
     let (status, _, _) = send(&fx.app, "DELETE", &unit_uri, None, None).await;
     assert_eq!(status, StatusCode::NO_CONTENT, "unplaced by the last save");
+    let (status, _, _) = send(&fx.app, "DELETE", &type_uri, None, None).await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
     teardown(&fx.pool, &seed).await;
+}
+
+/// A single-row cell array with these keys — the port layout of a test type.
+fn one_row(keys: &[&str]) -> Value {
+    let cells: Vec<Value> = keys
+        .iter()
+        .enumerate()
+        .map(|(i, k)| json!({ "id": k, "row": 0, "col": i, "level": 0, "enabled": true }))
+        .collect();
+    json!({ "rows": 1, "cols": keys.len(), "levels": 1, "cells": cells })
 }
