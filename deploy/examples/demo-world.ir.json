@@ -368,98 +368,162 @@
       {
         "id": "L-RING-1",
         "from": "N-WH-S",
-        "to": "N-WH-N",
-        "direction": "Bidirectional"
+        "to": "N-WH-N"
+      },
+      {
+        "id": "L-RING-1~r",
+        "from": "N-WH-N",
+        "to": "N-WH-S"
       },
       {
         "id": "L-RING-2",
         "from": "N-WH-N",
-        "to": "N-DOOR-N",
-        "direction": "Bidirectional"
+        "to": "N-DOOR-N"
+      },
+      {
+        "id": "L-RING-2~r",
+        "from": "N-DOOR-N",
+        "to": "N-WH-N"
       },
       {
         "id": "L-RING-3",
         "from": "N-DOOR-N",
-        "to": "N-W",
-        "direction": "Bidirectional"
+        "to": "N-W"
+      },
+      {
+        "id": "L-RING-3~r",
+        "from": "N-W",
+        "to": "N-DOOR-N"
       },
       {
         "id": "L-RING-4",
         "from": "N-W",
-        "to": "N-DOOR-S",
-        "direction": "Bidirectional"
+        "to": "N-DOOR-S"
+      },
+      {
+        "id": "L-RING-4~r",
+        "from": "N-DOOR-S",
+        "to": "N-W"
       },
       {
         "id": "L-RING-5",
         "from": "N-DOOR-S",
-        "to": "N-WH-S",
-        "direction": "Bidirectional"
+        "to": "N-WH-S"
+      },
+      {
+        "id": "L-RING-5~r",
+        "from": "N-WH-S",
+        "to": "N-DOOR-S"
       },
       {
         "id": "L-S-1",
         "from": "N-DOOR-S",
-        "to": "N-S1",
-        "direction": "Bidirectional"
+        "to": "N-S1"
+      },
+      {
+        "id": "L-S-1~r",
+        "from": "N-S1",
+        "to": "N-DOOR-S"
       },
       {
         "id": "L-S-2",
         "from": "N-S1",
-        "to": "N-S2",
-        "direction": "Bidirectional"
+        "to": "N-S2"
+      },
+      {
+        "id": "L-S-2~r",
+        "from": "N-S2",
+        "to": "N-S1"
       },
       {
         "id": "L-CH-1",
         "from": "N-S2",
-        "to": "N-CH1",
-        "direction": "Bidirectional"
+        "to": "N-CH1"
+      },
+      {
+        "id": "L-CH-1~r",
+        "from": "N-CH1",
+        "to": "N-S2"
       },
       {
         "id": "L-CH-2",
         "from": "N-S2",
-        "to": "N-CH2",
-        "direction": "Bidirectional"
+        "to": "N-CH2"
+      },
+      {
+        "id": "L-CH-2~r",
+        "from": "N-CH2",
+        "to": "N-S2"
       },
       {
         "id": "L-CH-3",
         "from": "N-S2",
-        "to": "N-CH3",
-        "direction": "Bidirectional"
+        "to": "N-CH3"
+      },
+      {
+        "id": "L-CH-3~r",
+        "from": "N-CH3",
+        "to": "N-S2"
       },
       {
         "id": "L-C-1",
         "from": "N-W",
-        "to": "N-C1",
-        "direction": "Bidirectional"
+        "to": "N-C1"
+      },
+      {
+        "id": "L-C-1~r",
+        "from": "N-C1",
+        "to": "N-W"
       },
       {
         "id": "L-C-2",
         "from": "N-C1",
-        "to": "N-C2",
-        "direction": "Bidirectional"
+        "to": "N-C2"
+      },
+      {
+        "id": "L-C-2~r",
+        "from": "N-C2",
+        "to": "N-C1"
       },
       {
         "id": "L-C-3",
         "from": "N-C2",
-        "to": "N-C3",
-        "direction": "Bidirectional"
+        "to": "N-C3"
+      },
+      {
+        "id": "L-C-3~r",
+        "from": "N-C3",
+        "to": "N-C2"
       },
       {
         "id": "L-N-1",
         "from": "N-DOOR-N",
-        "to": "N-N1",
-        "direction": "Bidirectional"
+        "to": "N-N1"
+      },
+      {
+        "id": "L-N-1~r",
+        "from": "N-N1",
+        "to": "N-DOOR-N"
       },
       {
         "id": "L-N-2",
         "from": "N-N1",
-        "to": "N-N2",
-        "direction": "Bidirectional"
+        "to": "N-N2"
+      },
+      {
+        "id": "L-N-2~r",
+        "from": "N-N2",
+        "to": "N-N1"
       },
       {
         "id": "L-N-3",
         "from": "N-N2",
-        "to": "N-SHIP",
-        "direction": "Bidirectional"
+        "to": "N-SHIP"
+      },
+      {
+        "id": "L-N-3~r",
+        "from": "N-SHIP",
+        "to": "N-N2"
       }
     ]
   }

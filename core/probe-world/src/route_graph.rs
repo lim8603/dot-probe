@@ -1,7 +1,7 @@
 use std::cmp::Ordering;
 use std::collections::{BinaryHeap, HashMap};
 
-use crate::entity::{Direction, RouteLink, RouteNode};
+use crate::entity::{RouteLink, RouteNode};
 use crate::error::WorldError;
 use crate::types::Pose;
 
@@ -86,47 +86,15 @@ impl RouteGraph {
                 .cost
                 .unwrap_or_else(|| Self::euclidean_cost(&node_map, &link.from, &link.to));
 
-            match link.direction {
-                Direction::Forward => {
-                    adjacency
-                        .entry(link.from.clone())
-                        .or_default()
-                        .push(Neighbor {
-                            node_id: link.to.clone(),
-                            cost,
-                            link_id: link.id.clone(),
-                        });
-                }
-                Direction::Backward => {
-                    // Backward: only to → from direction is traversable.
-                    adjacency
-                        .entry(link.to.clone())
-                        .or_default()
-                        .push(Neighbor {
-                            node_id: link.from.clone(),
-                            cost,
-                            link_id: link.id.clone(),
-                        });
-                }
-                Direction::Bidirectional => {
-                    adjacency
-                        .entry(link.from.clone())
-                        .or_default()
-                        .push(Neighbor {
-                            node_id: link.to.clone(),
-                            cost,
-                            link_id: link.id.clone(),
-                        });
-                    adjacency
-                        .entry(link.to.clone())
-                        .or_default()
-                        .push(Neighbor {
-                            node_id: link.from.clone(),
-                            cost,
-                            link_id: link.id.clone(),
-                        });
-                }
-            }
+            // One link, one direction (ADR-072).
+            adjacency
+                .entry(link.from.clone())
+                .or_default()
+                .push(Neighbor {
+                    node_id: link.to.clone(),
+                    cost,
+                    link_id: link.id.clone(),
+                });
         }
 
         Self {
@@ -368,7 +336,7 @@ impl RouteGraph {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::entity::{Direction, RouteLink, RouteNode};
+    use crate::entity::{RouteLink, RouteNode};
     use crate::types::Pose;
 
     fn make_node(id: &str, x: f64, y: f64) -> RouteNode {
@@ -388,10 +356,14 @@ mod tests {
             id: id.to_owned(),
             from: from.to_owned(),
             to: to.to_owned(),
-            direction: Direction::Bidirectional,
             speed_limit: None,
             cost: None,
         }
+    }
+
+    /// Two-way travel is two links (ADR-072).
+    fn two_way(id: &str, a: &str, b: &str) -> [RouteLink; 2] {
+        [make_link(id, a, b), make_link(&format!("{id}~r"), b, a)]
     }
 
     #[test]
@@ -470,7 +442,6 @@ mod tests {
                 id: "L3".to_owned(),
                 from: "A".to_owned(),
                 to: "C".to_owned(),
-                direction: Direction::Bidirectional,
                 speed_limit: None,
                 cost: Some(100.0),
             },
@@ -525,7 +496,7 @@ mod tests {
             make_node("B", 1.0, 0.0),
             sp_node("C", 4.0, 0.0),
         ];
-        let links = vec![make_link("L1", "A", "B"), make_link("L2", "B", "C")];
+        let links = [two_way("L1", "A", "B"), two_way("L2", "B", "C")].concat();
         let graph = RouteGraph::from_nodes_and_links(nodes, &links);
         // From B, A costs 1 and C costs 3 → the nearer service point is A.
         assert_eq!(graph.nearest_service_point("B"), Some("A"));
@@ -542,24 +513,6 @@ mod tests {
     }
 
     #[test]
-    fn backward_only_link() {
-        let nodes = vec![make_node("A", 0.0, 0.0), make_node("B", 1.0, 0.0)];
-        let links = vec![RouteLink {
-            enabled: true,
-            id: "L1".to_owned(),
-            from: "A".to_owned(),
-            to: "B".to_owned(),
-            direction: Direction::Backward,
-            speed_limit: None,
-            cost: None,
-        }];
-        let graph = RouteGraph::from_nodes_and_links(nodes, &links);
-        // Backward: only to → from (B → A) is traversable.
-        assert!(graph.shortest_path("A", "B").is_err());
-        assert!(graph.shortest_path("B", "A").is_ok());
-    }
-
-    #[test]
     fn unknown_start_or_goal() {
         let nodes = vec![make_node("A", 0.0, 0.0)];
         let graph = RouteGraph::from_nodes_and_links(nodes, &[]);
@@ -567,23 +520,15 @@ mod tests {
         assert!(graph.shortest_path("A", "UNKNOWN").is_err());
     }
 
+    /// A link goes one way (ADR-072); the way back is its own link.
     #[test]
-    fn forward_only_link() {
+    fn a_link_goes_one_way() {
         let nodes = vec![make_node("A", 0.0, 0.0), make_node("B", 1.0, 0.0)];
-        let links = vec![RouteLink {
-            enabled: true,
-            id: "L1".to_owned(),
-            from: "A".to_owned(),
-            to: "B".to_owned(),
-            direction: Direction::Forward,
-            speed_limit: None,
-            cost: None,
-        }];
-        let graph = RouteGraph::from_nodes_and_links(nodes, &links);
+        let one_way = RouteGraph::from_nodes_and_links(nodes.clone(), &[make_link("L1", "A", "B")]);
+        assert!(one_way.shortest_path("A", "B").is_ok());
+        assert!(one_way.shortest_path("B", "A").is_err());
 
-        // A→B works.
-        assert!(graph.shortest_path("A", "B").is_ok());
-        // B→A should fail (forward-only).
-        assert!(graph.shortest_path("B", "A").is_err());
+        let both = RouteGraph::from_nodes_and_links(nodes, &two_way("L1", "A", "B"));
+        assert_eq!(both.shortest_path("B", "A").unwrap().link_ids, vec!["L1~r"]);
     }
 }

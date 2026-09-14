@@ -98,7 +98,9 @@ pub struct Reservation {
 pub struct NavigationLayer {
     #[serde(default)]
     pub route_nodes: Vec<RouteNode>,
-    #[serde(default)]
+    /// Always one-way (ADR-072). A retired `Bidirectional` entry in a frozen
+    /// pack or an older IR file unfolds here into two.
+    #[serde(default, deserialize_with = "crate::entity::unfold_route_links")]
     pub route_links: Vec<RouteLink>,
     // NavMesh will be added in a future task.
 }
@@ -106,7 +108,7 @@ pub struct NavigationLayer {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::entity::Direction;
+    use crate::entity::REVERSE_LINK_SUFFIX;
     use crate::types::Pose;
 
     #[test]
@@ -206,7 +208,6 @@ mod tests {
                 id: "L1".into(),
                 from: "N1".into(),
                 to: "N2".into(),
-                direction: Direction::Bidirectional,
                 speed_limit: None,
                 cost: None,
             }],
@@ -215,5 +216,40 @@ mod tests {
         let parsed: NavigationLayer = serde_json::from_str(&json).unwrap();
         assert_eq!(parsed.route_nodes.len(), 1);
         assert_eq!(parsed.route_links.len(), 1);
+    }
+
+    /// ADR-072: an old two-way entry unfolds into two one-way links that keep
+    /// its attributes; the reverse half is `{id}~r`, the name the solution
+    /// migration gives it too. Writing it back never brings `direction` back.
+    #[test]
+    fn a_legacy_bidirectional_link_unfolds_into_two() {
+        let json = r#"{"route_links":[
+            {"id":"L1","from":"N1","to":"N2","direction":"Bidirectional","speed_limit":1.5,"enabled":false},
+            {"id":"L2","from":"N2","to":"N3","direction":"Backward"},
+            {"id":"L3","from":"N3","to":"N4"}
+        ]}"#;
+        let layer: NavigationLayer = serde_json::from_str(json).unwrap();
+        let ends: Vec<(&str, &str, &str)> = layer
+            .route_links
+            .iter()
+            .map(|l| (l.id.as_str(), l.from.as_str(), l.to.as_str()))
+            .collect();
+        let reverse = format!("L1{REVERSE_LINK_SUFFIX}");
+        assert_eq!(
+            ends,
+            vec![
+                ("L1", "N1", "N2"),
+                (reverse.as_str(), "N2", "N1"),
+                ("L2", "N3", "N2"),
+                ("L3", "N3", "N4"),
+            ]
+        );
+        assert_eq!(layer.route_links[1].speed_limit, Some(1.5));
+        assert!(!layer.route_links[1].enabled);
+
+        let written = serde_json::to_string(&layer).unwrap();
+        assert!(!written.contains("direction"), "{written}");
+        let again: NavigationLayer = serde_json::from_str(&written).unwrap();
+        assert_eq!(again.route_links, layer.route_links);
     }
 }

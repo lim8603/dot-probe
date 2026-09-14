@@ -59,7 +59,7 @@ impl PlannerPort for AstarRouter {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use probe_world::{Direction, Pose, RouteLink, RouteNode};
+    use probe_world::{Pose, RouteLink, RouteNode};
     use uuid::Uuid;
 
     fn node(id: &str, x: f64, y: f64) -> RouteNode {
@@ -79,7 +79,6 @@ mod tests {
             id: id.to_owned(),
             from: from.to_owned(),
             to: to.to_owned(),
-            direction: Direction::Bidirectional,
             speed_limit: None,
             cost: None,
         }

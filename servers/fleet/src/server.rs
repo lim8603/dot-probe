@@ -437,7 +437,7 @@ mod tests {
     #[test]
     fn plan_route_uses_held_planner() {
         // Wire a tiny graph into the planner and route over it.
-        use probe_world::{Direction, Pose, RouteLink, RouteNode};
+        use probe_world::{Pose, RouteLink, RouteNode};
         let nodes = vec![
             RouteNode {
                 enabled: true,
@@ -461,7 +461,6 @@ mod tests {
             id: "L1".into(),
             from: "A".into(),
             to: "B".into(),
-            direction: Direction::Bidirectional,
             speed_limit: None,
             cost: None,
         }];

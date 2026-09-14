@@ -33,7 +33,7 @@ use probe_fleet_server::{FleetRuntime, Mission, MissionSpec, RobotSession, Task,
 use probe_router_astar::AstarRouter;
 use probe_scheduler_greedy::GreedyScheduler;
 use probe_traffic_basic::BasicTrafficManager;
-use probe_world::{Direction, Polygon, Pose, RouteGraph, RouteLink, RouteNode, Zone};
+use probe_world::{Polygon, Pose, RouteGraph, RouteLink, RouteNode, Zone};
 use uuid::Uuid;
 
 fn node(id: &str, x: f64) -> RouteNode {
@@ -51,16 +51,20 @@ fn node_at(id: &str, x: f64, y: f64) -> RouteNode {
     }
 }
 
-fn link(id: &str, from: &str, to: &str) -> RouteLink {
-    RouteLink {
+/// A two-way corridor = two one-way links (ADR-072).
+fn link(id: &str, from: &str, to: &str) -> [RouteLink; 2] {
+    let one_way = |id: String, from: &str, to: &str| RouteLink {
         enabled: true,
-        id: id.to_string(),
+        id,
         from: from.to_string(),
         to: to.to_string(),
-        direction: Direction::Bidirectional,
         speed_limit: None,
         cost: None,
-    }
+    };
+    [
+        one_way(id.to_string(), from, to),
+        one_way(format!("{id}~r"), to, from),
+    ]
 }
 
 fn zone(id: &str, x0: f64, x1: f64) -> Zone {
@@ -91,7 +95,8 @@ fn line_world() -> (RouteGraph, Vec<Zone>) {
             link("AM", "A", "M"),
             link("MB", "M", "B"),
             link("MD", "M", "D"),
-        ],
+        ]
+        .concat(),
     );
     let zones = vec![
         zone("ZA", -5.0, 5.0),

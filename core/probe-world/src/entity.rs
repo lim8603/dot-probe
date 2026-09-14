@@ -243,21 +243,14 @@ const fn enabled_by_default() -> bool {
     true
 }
 
-/// Direction of travel on a route link.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-pub enum Direction {
-    Forward,
-    Backward,
-    Bidirectional,
-}
-
-/// A directed or bidirectional link between two route nodes.
+/// A one-way link between two route nodes: travel goes `from` → `to` only
+/// (ADR-072). Two-way travel is two links, each with its own speed limit, cost
+/// and switch — a rule can differ by direction, as on a road.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct RouteLink {
     pub id: String,
     pub from: String,
     pub to: String,
-    pub direction: Direction,
     /// Maximum speed on this link (m/s). Must be ≥ 0.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub speed_limit: Option<f64>,
@@ -270,6 +263,79 @@ pub struct RouteLink {
     /// override layer (ADR-068) sits on top of this value, never inside it.
     #[serde(default = "enabled_by_default", skip_serializing_if = "is_true")]
     pub enabled: bool,
+}
+
+/// Id of the reverse half a retired `Bidirectional` link unfolds into
+/// (ADR-072). Deterministic on purpose: frozen world packs unfold on read and
+/// the solution migration (0066) unfolds stored overlays — both must name the
+/// reverse half alike, or a live override of the old link misses one side.
+pub const REVERSE_LINK_SUFFIX: &str = "~r";
+
+/// The retired `direction` field, still carried by frozen world packs and
+/// older IR files (ADR-072). Read, never written.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+enum LegacyDirection {
+    Forward,
+    Backward,
+    Bidirectional,
+}
+
+/// A route link as it may arrive on the wire, the old shape included.
+#[derive(Debug, Deserialize)]
+struct WireRouteLink {
+    id: String,
+    from: String,
+    to: String,
+    #[serde(default)]
+    direction: Option<LegacyDirection>,
+    #[serde(default)]
+    speed_limit: Option<f64>,
+    #[serde(default)]
+    cost: Option<f64>,
+    #[serde(default = "enabled_by_default")]
+    enabled: bool,
+}
+
+impl WireRouteLink {
+    /// The one-way links this entry meant: `Backward` turns around,
+    /// `Bidirectional` becomes two with the reverse named `{id}~r`.
+    fn unfold(self) -> Vec<RouteLink> {
+        let Self {
+            id,
+            from,
+            to,
+            direction,
+            speed_limit,
+            cost,
+            enabled,
+        } = self;
+        let link = |id: String, from: String, to: String| RouteLink {
+            id,
+            from,
+            to,
+            speed_limit,
+            cost,
+            enabled,
+        };
+        match direction {
+            None | Some(LegacyDirection::Forward) => vec![link(id, from, to)],
+            Some(LegacyDirection::Backward) => vec![link(id, to, from)],
+            Some(LegacyDirection::Bidirectional) => {
+                let reverse = format!("{id}{REVERSE_LINK_SUFFIX}");
+                vec![link(id, from.clone(), to.clone()), link(reverse, to, from)]
+            }
+        }
+    }
+}
+
+/// Read `route_links` in either shape (ADR-072). The one place links are read
+/// from data, so the one place the old shape is understood.
+pub(crate) fn unfold_route_links<'de, D>(deserializer: D) -> Result<Vec<RouteLink>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let wire = Vec::<WireRouteLink>::deserialize(deserializer)?;
+    Ok(wire.into_iter().flat_map(WireRouteLink::unfold).collect())
 }
 
 /// Well-known node constraint constants.
@@ -477,7 +543,6 @@ mod tests {
             id: "L1".into(),
             from: "N1".into(),
             to: "N2".into(),
-            direction: Direction::Forward,
             speed_limit: Some(2.5),
             cost: Some(10.0),
             enabled: true,
@@ -519,19 +584,5 @@ mod tests {
         )
         .unwrap();
         assert!(!eq.enabled);
-    }
-
-    #[test]
-    fn direction_all_variants() {
-        for (dir, expected) in [
-            (Direction::Forward, "\"Forward\""),
-            (Direction::Backward, "\"Backward\""),
-            (Direction::Bidirectional, "\"Bidirectional\""),
-        ] {
-            let json = serde_json::to_string(&dir).unwrap();
-            assert_eq!(json, expected);
-            let parsed: Direction = serde_json::from_str(&json).unwrap();
-            assert_eq!(parsed, dir);
-        }
     }
 }

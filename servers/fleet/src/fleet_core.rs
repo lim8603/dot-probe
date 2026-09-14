@@ -3268,7 +3268,7 @@ mod tests {
     use probe_router_astar::AstarRouter;
     use probe_scheduler_greedy::GreedyScheduler;
     use probe_traffic_basic::BasicTrafficManager;
-    use probe_world::{Direction, Polygon, RouteLink, RouteNode, Zone};
+    use probe_world::{Polygon, RouteLink, RouteNode, Zone};
 
     use crate::mission::{Mission, MissionSpec};
     use crate::task::{Task, TaskDag};
@@ -3290,10 +3290,14 @@ mod tests {
             id: id.to_string(),
             from: from.to_string(),
             to: to.to_string(),
-            direction: Direction::Bidirectional,
             speed_limit: None,
             cost: None,
         }
+    }
+
+    /// A two-way corridor = two one-way links (ADR-072).
+    fn two_way(id: &str, a: &str, b: &str) -> [RouteLink; 2] {
+        [link(id, a, b), link(&format!("{id}~r"), b, a)]
     }
 
     fn square_zone(id: &str, x0: f64, x1: f64) -> Zone {
@@ -3463,8 +3467,10 @@ mod tests {
             node("M", 10.0, 0.0),
             node("B", 20.0, 0.0),
         ];
-        let graph =
-            RouteGraph::from_nodes_and_links(nodes, &[link("AM", "A", "M"), link("MB", "M", "B")]);
+        let graph = RouteGraph::from_nodes_and_links(
+            nodes,
+            &[two_way("AM", "A", "M"), two_way("MB", "M", "B")].concat(),
+        );
         let zones = vec![
             square_zone("ZA", -5.0, 5.0),
             square_zone("ZM", 5.0, 15.0),
@@ -4500,11 +4506,12 @@ mod tests {
         let graph = RouteGraph::from_nodes_and_links(
             nodes,
             &[
-                link("SLA", "SL", "A"),
-                link("AM", "A", "M"),
-                link("MB", "M", "B"),
-                link("BSR", "B", "SR"),
-            ],
+                two_way("SLA", "SL", "A"),
+                two_way("AM", "A", "M"),
+                two_way("MB", "M", "B"),
+                two_way("BSR", "B", "SR"),
+            ]
+            .concat(),
         );
         FleetCore::new(
             Box::new(GreedyScheduler::new()),

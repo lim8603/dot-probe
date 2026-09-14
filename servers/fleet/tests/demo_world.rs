@@ -26,9 +26,10 @@ fn demo_world() -> WorldModel {
 fn demo_world_carries_every_layer_the_runner_consumes() {
     let model = demo_world();
 
-    // Route graph — the milk-run loop plus its combs.
+    // Route graph — the milk-run loop plus its combs, every corridor two-way:
+    // 16 corridors = 32 one-way links (ADR-072).
     assert_eq!(model.navigation.route_nodes.len(), 16);
-    assert_eq!(model.navigation.route_links.len(), 16);
+    assert_eq!(model.navigation.route_links.len(), 32);
     let graph = model.route_graph().expect("graph built at load");
     assert_eq!(graph.node_count(), 16);
 
