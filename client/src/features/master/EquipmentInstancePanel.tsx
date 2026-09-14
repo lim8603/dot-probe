@@ -248,15 +248,6 @@ export default function EquipmentInstancePanel({
               <Typography variant="body2" noWrap>
                 {summarizePorts(portsOf(unit.ports), t)}
               </Typography>
-              {unit.ports_mismatch && (
-                <Chip
-                  size="small"
-                  color="warning"
-                  variant="outlined"
-                  label={t('equipments.instances.ports.mismatchShort')}
-                  sx={{ height: 20, fontSize: 11 }}
-                />
-              )}
             </Stack>
           );
         },
@@ -461,8 +452,6 @@ export default function EquipmentInstancePanel({
                 value={field.value}
                 onChange={field.onChange}
                 editable
-                typePorts={type.ports}
-                typeName={type.name}
                 protocols={protocolCatalog.protocols}
               />
             )}

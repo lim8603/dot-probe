@@ -1,22 +1,9 @@
 import { useState } from 'react';
-import {
-  Alert,
-  Box,
-  Button,
-  ButtonBase,
-  Chip,
-  FormControlLabel,
-  Stack,
-  Switch,
-  TextField,
-  Tooltip,
-  Typography,
-} from '@mui/material';
+import { ButtonBase, Chip, FormControlLabel, Stack, Switch, TextField, Typography } from '@mui/material';
 import { useTranslation } from 'react-i18next';
 
 import { type components } from '../../api/types';
-import { parseCellArray } from './cellArray';
-import { type EquipmentPort, directionOf, nextPortKey, summarizePorts } from './equipmentPortList';
+import { type EquipmentPort, directionOf, summarizePorts } from './equipmentPortList';
 import { PortDirectionField, PortOffsetField } from './portFields';
 import PortProtocolField from './PortProtocolField';
 
@@ -36,30 +23,22 @@ const COL = { key: 80, direction: 52, commId: 84 } as const;
  *   늘어도 폼 길이가 함께 늘지 않는다(규칙 11).
  *
  * 통신 ID 는 **규약 매체가 RF 일 때만** 선다 — IR 은 마주봄이 주소다(ADR-061 · 규칙 24).
- * 타입 배열과 개수가 어긋나면 띠가 선다(개체 목록이 정본). 고장은 「사용」을 끄는 것이지
- * 지우는 것이 아니다 — 지우면 이 개체를 가리키는 배치의 접점도 풀린다.
+ * 포트의 **수**는 타입이 정한다(ADR-066 결정 4) — 이 절은 더하거나 지우지 않고 값만 고친다.
  */
 export default function EquipmentPortsField({
   value,
   onChange,
   editable,
-  typePorts,
-  typeName,
   protocols,
 }: {
   value: EquipmentPort[];
   onChange: (next: EquipmentPort[]) => void;
   editable: boolean;
-  /** 타입의 포트 배열(`EquipmentType.ports`) — 어긋남 판정에만 쓴다. */
-  typePorts: unknown;
-  typeName: string;
   /** 표준 템플릿 + 이 개체 조직의 규약 (`useProtocolCatalog`). */
   protocols: Protocol[];
 }) {
   const { t } = useTranslation('solution');
   const [selectedId, setSelectedId] = useState<string | null>(null);
-  const typeCount = parseCellArray(typePorts).cells.length;
-  const mismatch = typeCount !== value.length;
   const selected = value.find((p) => p.id === selectedId) ?? null;
 
   const patch = (next: Partial<EquipmentPort>) => {
@@ -73,18 +52,6 @@ export default function EquipmentPortsField({
   const protocolName = (port: EquipmentPort) =>
     protocolOf(port)?.name ?? (port.direct_comm ? port.direct_comm.protocol_id.slice(0, 8) : null);
   const usesCommId = (port: EquipmentPort) => protocolOf(port)?.medium === 'RF';
-
-  const add = () => {
-    const key = nextPortKey(value);
-    onChange([...value, { id: key, enabled: true }]);
-    setSelectedId(key);
-  };
-
-  const removeSelected = () => {
-    if (!selected) return;
-    onChange(value.filter((p) => p.id !== selected.id));
-    setSelectedId(null);
-  };
 
   const headCell = (width?: number) => ({
     width,
@@ -100,25 +67,11 @@ export default function EquipmentPortsField({
           {t('equipments.instances.ports.title')}
         </Typography>
         <Chip size="small" variant="outlined" label={summarizePorts(value, t)} sx={{ height: 20, fontSize: 11.5 }} />
-        <Box sx={{ flex: 1 }} />
-        {editable && (
-          <Button size="small" variant="outlined" onClick={add}>
-            + {t('equipments.instances.ports.add')}
-          </Button>
-        )}
       </Stack>
-      <Typography variant="caption" color="text.secondary">
-        {t('equipments.instances.ports.seedHint', { type: typeName })}
-      </Typography>
-      {mismatch && (
-        <Alert severity="warning" variant="outlined" sx={{ py: 0 }}>
-          {t('equipments.instances.ports.mismatch', { typeCount, count: value.length })}
-        </Alert>
-      )}
 
       {value.length === 0 ? (
         <Typography variant="body2" color="text.disabled">
-          {t('equipments.instances.ports.empty')}
+          {t('equipments.instances.ports.none')}
         </Typography>
       ) : (
         <Stack spacing={0.25}>
@@ -291,17 +244,6 @@ export default function EquipmentPortsField({
               />
             )}
           </Stack>
-
-          {editable && (
-            <Stack direction="row" justifyContent="flex-end">
-              {/* 지우기는 마지막 수단이다 — 먼저 「사용」을 끄라고 툴팁이 말한다(규칙 18). */}
-              <Tooltip title={t('equipments.instances.ports.removeHint')}>
-                <Button size="small" color="error" variant="text" sx={{ minWidth: 0 }} onClick={removeSelected}>
-                  {t('equipments.instances.ports.remove')}
-                </Button>
-              </Tooltip>
-            </Stack>
-          )}
         </Stack>
       )}
     </Stack>
