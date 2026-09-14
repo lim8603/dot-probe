@@ -34,7 +34,7 @@
 - 문서 표현 규칙은 `.cowork/01_cowork_protocol/communication_convention.md`를 따른다. 언어 정책, 톤, 시각화 기준은 해당 문서를 우선한다.
 - 도구별 승인 방식, 진입점 동기화, 프레임워크 업그레이드 운영은 `.cowork/01_cowork_protocol/tooling_environment_guide.md`와 이 진입점 문서를 함께 따른다.
 - Human의 최종 결정을 존중하며, AI의 우려 표명은 1회로 제한한다.
-- 코딩 컨벤션은 `.cowork/04_implementation/coding_convention.md`를 따른다. **프런트엔드 화면 · 조각을 만들 때는 `.cowork/04_implementation/frontend_ux_conventions.md`(한 줄 규칙 35)를 먼저 대조한다.**
+- 코딩 컨벤션은 `.cowork/04_implementation/coding_convention.md`를 따른다. **프런트엔드 화면 · 조각을 만들 때는 `.cowork/04_implementation/frontend_ux_conventions.md`(한 줄 규칙 37)를 먼저 대조한다.**
 
 ---
 
