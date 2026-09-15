@@ -15,7 +15,7 @@ pub mod world_pack;
 #[cfg(feature = "wasm")]
 pub mod wasm;
 
-pub use cell_array::{Cell, CellArray, CellArrayError};
+pub use cell_array::{Cell, CellArray, CellArrayError, CellMode};
 pub use entity::{
     Equipment, Port, PortDirection, PortOffset, REVERSE_LINK_SUFFIX, RouteLink, RouteNode, Zone,
     equipment_type, node_constraint,

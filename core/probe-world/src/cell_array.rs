@@ -20,12 +20,39 @@ use serde::{Deserialize, Serialize};
 
 use crate::entity::{PortDirection, PortOffset};
 
+/// How a [`CellArray`]'s cells are addressed (TASK-187 S1 — the design's
+/// `cell_mode`, #201).
+///
+/// `List` is still a grid — one row of `n` columns on one level — so every
+/// rule about positions holds unchanged; only the ids and the screen differ.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CellMode {
+    /// Rows × columns × levels — `A1`, `A1-L2` (a stocker, an exchange rack).
+    #[default]
+    Grid,
+    /// One after another — `P1`, `P2` … (a conveyor end, a charger).
+    List,
+}
+
+impl CellMode {
+    /// `Grid` is what every array written before the mode existed meant, so it
+    /// stays out of the JSON — stored arrays and pack hashes do not move.
+    #[must_use]
+    pub const fn is_grid(&self) -> bool {
+        matches!(self, Self::Grid)
+    }
+}
+
 /// Regular-or-edited grid of named cells.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CellArray {
     pub rows: u32,
     pub cols: u32,
     pub levels: u32,
+    /// Grid or list. Absent = grid.
+    #[serde(default, skip_serializing_if = "CellMode::is_grid")]
+    pub mode: CellMode,
     /// Every cell, in row-major, level-minor order when generated. Edited
     /// arrays may rename or disable cells but hold exactly one cell per
     /// position of `rows × cols × levels` — none dropped, none invented.
@@ -83,6 +110,8 @@ pub enum CellArrayError {
         "the grid declares {expected} positions but {found} cells were given — disable a cell, do not drop it"
     )]
     MissingCells { expected: usize, found: usize },
+    #[error("a list array is one row on one level")]
+    ListIsOneRow,
 }
 
 impl CellArray {
@@ -93,6 +122,7 @@ impl CellArray {
             rows: 0,
             cols: 0,
             levels: 0,
+            mode: CellMode::Grid,
             cells: Vec::new(),
         }
     }
@@ -125,8 +155,27 @@ impl CellArray {
             rows,
             cols,
             levels,
+            mode: CellMode::Grid,
             cells,
         }
+    }
+
+    /// `count` cells one after another — `P1` … `Pn` on one row, one level.
+    #[must_use]
+    pub fn from_list(count: u32) -> Self {
+        let depth = u32::from(count > 0);
+        let mut array = Self::from_dims(depth, count, depth);
+        array.mode = CellMode::List;
+        for cell in &mut array.cells {
+            cell.id = Self::list_id(cell.col);
+        }
+        array
+    }
+
+    /// `P1`, `P2` … — the ids of a list array.
+    #[must_use]
+    pub fn list_id(col: u32) -> String {
+        format!("P{}", col + 1)
     }
 
     /// Positions that can actually be used.
@@ -175,6 +224,12 @@ impl CellArray {
     ///
     /// See [`CellArrayError`].
     pub fn validate(&self) -> Result<(), CellArrayError> {
+        if self.mode == CellMode::List
+            && !self.cells.is_empty()
+            && (self.rows != 1 || self.levels != 1)
+        {
+            return Err(CellArrayError::ListIsOneRow);
+        }
         if self.cells.is_empty() {
             if self.rows == 0 && self.cols == 0 && self.levels == 0 {
                 return Ok(());
@@ -330,9 +385,40 @@ mod tests {
             rows: 1,
             cols: 1,
             levels: 1,
+            mode: super::CellMode::Grid,
             cells: Vec::new(),
         };
         assert_eq!(declared.validate(), Err(CellArrayError::EmptyButDeclared));
+    }
+
+    /// TASK-187 S1 — a list is one row of `P1` … `Pn`, and says so in its JSON.
+    #[test]
+    fn a_list_is_one_row_of_numbered_cells() {
+        let list = CellArray::from_list(3);
+        let ids: Vec<&str> = list.cells.iter().map(|c| c.id.as_str()).collect();
+        assert_eq!(ids, ["P1", "P2", "P3"]);
+        list.validate().expect("generated lists are valid");
+        let json = serde_json::to_value(&list).unwrap();
+        assert_eq!(json["mode"], "list");
+        let back: CellArray = serde_json::from_value(json).unwrap();
+        assert_eq!(back, list);
+
+        let mut two_rows = CellArray::from_dims(2, 2, 1);
+        two_rows.mode = super::CellMode::List;
+        assert_eq!(two_rows.validate(), Err(CellArrayError::ListIsOneRow));
+        CellArray::from_list(0)
+            .validate()
+            .expect("an empty list is valid");
+    }
+
+    /// A grid is what every array meant before the mode existed — its JSON
+    /// stays as it was, and old JSON reads as a grid.
+    #[test]
+    fn a_grid_leaves_the_mode_out_of_its_json() {
+        let json = serde_json::to_value(CellArray::from_dims(1, 2, 1)).unwrap();
+        assert!(json.get("mode").is_none());
+        let old: CellArray = serde_json::from_str(r#"{"rows":0,"cols":0,"levels":0}"#).unwrap();
+        assert_eq!(old.mode, super::CellMode::Grid);
     }
 
     #[test]

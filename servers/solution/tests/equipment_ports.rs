@@ -388,3 +388,48 @@ async fn migration_0067_fits_old_lists_to_their_types() {
     delete(&fx.app, "equipments", &unit).await;
     delete(&fx.app, "equipment-types", &ty).await;
 }
+
+/// TASK-187 S1 — a type may lay its ports out one after another (`P1` …, the
+/// design's 「셀 구조」 off). Units take those keys, and switching the type
+/// between the two modes re-keys its units like any other change of cells.
+#[tokio::test]
+async fn a_list_type_gives_its_units_numbered_ports() {
+    let Some(fx) = fixture().await else { return };
+    let list = json!({ "rows": 1, "cols": 2, "levels": 1, "mode": "list", "cells": [
+        { "id": "P1", "row": 0, "col": 0, "level": 0, "enabled": true },
+        { "id": "P2", "row": 0, "col": 1, "level": 0, "enabled": true },
+    ] });
+    let (status, ty) = send(
+        &fx.app,
+        "POST",
+        "/api/v1/equipment-types",
+        Some(json!({ "name": name("list-type"), "kind": "Conveyor", "ports": list })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{ty}");
+    assert_eq!(ty["ports"]["mode"], "list");
+    let (status, unit) = new_unit(&fx.app, &ty, json!({})).await;
+    assert_eq!(status, StatusCode::CREATED, "{unit}");
+    assert_eq!(keys(&get_unit(&fx.app, &unit).await), ["P1", "P2"]);
+
+    // A list that is not one row is not a list.
+    let (status, body) = send(
+        &fx.app,
+        "POST",
+        "/api/v1/equipment-types",
+        Some(json!({ "name": name("list-bad"), "kind": "Conveyor",
+                     "ports": { "rows": 2, "cols": 1, "levels": 1, "mode": "list", "cells": [
+                         { "id": "P1", "row": 0, "col": 0, "level": 0 },
+                         { "id": "P2", "row": 1, "col": 0, "level": 0 } ] } })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+
+    // Back to a grid: the unit follows the new keys.
+    let (status, body) = resize_type(&fx.app, &ty, 2).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(keys(&get_unit(&fx.app, &unit).await), ["A1", "A2"]);
+
+    delete(&fx.app, "equipments", &unit).await;
+    delete(&fx.app, "equipment-types", &ty).await;
+}
