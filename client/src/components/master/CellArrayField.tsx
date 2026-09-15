@@ -17,6 +17,8 @@ import {
   MAX_DIM,
   cellsByLevel,
   resizeCellArray,
+  resizeList,
+  setCellMode,
   summarizeCellArray,
   updateCell,
 } from './cellArray';
@@ -58,9 +60,17 @@ export default function CellArrayField({
   const selected = value.cells.find((c) => c.id === selectedId) ?? null;
   const editable = !readOnly && !!onChange;
   const isPort = cellKind === 'port';
+  const isList = value.mode === 'list';
+  // 하나씩 배열은 열(= 포트 수) 하나만 움직인다 — 행 · 단은 늘 1 이다(TASK-187 S1).
+  const dims: readonly Dim[] = isList ? ['cols'] : DIMS;
+  const dimLabel = (dim: Dim) => (isList ? t('cellArray.ports') : t(`cellArray.${dim}`));
 
   const setDim = (dim: Dim, raw: number) => {
     if (!onChange) return;
+    if (isList) {
+      onChange(resizeList(value, raw));
+      return;
+    }
     const next = { rows: value.rows, cols: value.cols, levels: value.levels };
     next[dim] = Math.max(0, Math.min(MAX_DIM, Math.floor(raw)));
     // 0 은 셋이 함께다 — 한 축만 0 이면 서버가 「선언만 있고 셀 없음」으로 거절한다.
@@ -73,8 +83,23 @@ export default function CellArrayField({
   return (
     <Stack spacing={1} data-testid="cell-array-field">
       {editable && (
-        <Stack direction="row" spacing={1.5} flexWrap="wrap" useFlexGap>
-          {DIMS.map((dim) => (
+        <Stack direction="row" spacing={1.5} flexWrap="wrap" useFlexGap alignItems="center">
+          {isPort && (
+            // 셀 구조 = 행 · 열 · 단 · 끄면 하나씩(P1 …). 토글이 상태를 말한다 — 옆에 상태
+            // 글자를 두지 않는다(디자인 4차 M11).
+            <FormControlLabel
+              control={
+                <Switch
+                  size="small"
+                  checked={!isList}
+                  onChange={(e) => onChange?.(setCellMode(value, e.target.checked ? 'grid' : 'list'))}
+                  slotProps={{ input: { role: 'switch', 'aria-label': t('cellArray.cellMode') } }}
+                />
+              }
+              label={t('cellArray.cellMode')}
+            />
+          )}
+          {dims.map((dim) => (
             // 스테퍼 = 시안의 「－ | 숫자 | 단위 | ＋」 한 덩어리 — 숫자 칸에 직접 적어도 된다.
             <Stack
               key={dim}
@@ -84,7 +109,7 @@ export default function CellArrayField({
             >
               <IconButton
                 size="small"
-                aria-label={t(`cellArray.remove.${dim}`)}
+                aria-label={isList ? t('cellArray.remove.ports') : t(`cellArray.remove.${dim}`)}
                 onClick={() => setDim(dim, value[dim] - 1)}
                 disabled={value[dim] === 0}
                 sx={{ borderRadius: 0 }}
@@ -103,18 +128,18 @@ export default function CellArrayField({
                   input: { disableUnderline: true },
                   htmlInput: {
                     inputMode: 'numeric',
-                    'aria-label': t(`cellArray.${dim}`),
-                    'data-testid': `cell-array-${dim}`,
+                    'aria-label': dimLabel(dim),
+                    'data-testid': `cell-array-${isList ? 'ports' : dim}`,
                     sx: { width: 30, textAlign: 'center', fontWeight: 600, py: 0.25 },
                   },
                 }}
               />
               <Typography variant="caption" color="text.secondary" sx={{ px: 0.75 }}>
-                {t(`cellArray.${dim}`)}
+                {dimLabel(dim)}
               </Typography>
               <IconButton
                 size="small"
-                aria-label={t(`cellArray.add.${dim}`)}
+                aria-label={isList ? t('cellArray.add.ports') : t(`cellArray.add.${dim}`)}
                 onClick={() => setDim(dim, value[dim] + 1)}
                 disabled={value[dim] >= MAX_DIM}
                 sx={{ borderRadius: 0 }}
@@ -128,7 +153,14 @@ export default function CellArrayField({
       <Typography variant="caption" color="text.secondary">
         {summary.count === 0
           ? t('cellArray.none')
-          : t('cellArray.summary', { count: summary.count, rows: value.rows, cols: value.cols, levels: value.levels }) +
+          : (isList
+              ? t('cellArray.summaryList', { count: summary.count })
+              : t('cellArray.summary', {
+                  count: summary.count,
+                  rows: value.rows,
+                  cols: value.cols,
+                  levels: value.levels,
+                })) +
             (summary.disabled > 0 ? ` · ${t('cellArray.disabledCount', { count: summary.disabled })}` : '')}
       </Typography>
       {summary.count === 0 && editable && (

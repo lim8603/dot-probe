@@ -4,10 +4,13 @@ import {
   cellsByLevel,
   defaultCellId,
   fromDims,
+  fromList,
   parseCellArray,
   resizeCellArray,
+  resizeList,
   rowLetters,
   serializeCellArray,
+  setCellMode,
   summarizeCellArray,
   updateCell,
 } from './cellArray';
@@ -33,7 +36,7 @@ describe('cellArray', () => {
     expect(parsed.cells).toHaveLength(2);
     expect(parsed.cells[0]).toMatchObject({ id: 'A1', label: '좌', enabled: true });
     expect(parsed.cells[1]).toMatchObject({ id: 'B1', enabled: true });
-    expect(parseCellArray(null)).toEqual({ rows: 0, cols: 0, levels: 0, cells: [] });
+    expect(parseCellArray(null)).toEqual({ rows: 0, cols: 0, levels: 0, mode: 'grid', cells: [] });
     expect(parseCellArray({ rows: 1, cols: 1, levels: 0 }).cells).toEqual([]);
   });
 
@@ -114,5 +117,28 @@ describe('cellArray', () => {
   it('keeps a zero offset as a measurement', () => {
     const arr = updateCell(fromDims(1, 1, 1), 'A1', { offset: { x: 0, y: 0, z: 0 } });
     expect(serializeCellArray(arr).cells[0].offset).toEqual({ x: 0, y: 0, z: 0 });
+  });
+
+  // TASK-187 S1 — 하나씩 배열은 1행 · 1단의 P1 … 이고, 격자와 오갈 때 칸 값이 순서대로 따라간다.
+  it('lays a list out as one row of P1 … and switches mode without losing cell values', () => {
+    const list = fromList(3);
+    expect(list).toMatchObject({ rows: 1, cols: 3, levels: 1, mode: 'list' });
+    expect(list.cells.map((c) => c.id)).toEqual(['P1', 'P2', 'P3']);
+    expect(serializeCellArray(list).mode).toBe('list');
+    expect(serializeCellArray(fromDims(1, 1, 1)).mode).toBeUndefined();
+    const reread = parseCellArray(serializeCellArray(list));
+    expect(reread.mode).toBe('list');
+    expect(reread.cells.map((c) => c.id)).toEqual(['P1', 'P2', 'P3']);
+
+    const grown = resizeList(updateCell(list, 'P2', { label: '출구' }), 4);
+    expect(grown.cells.map((c) => c.id)).toEqual(['P1', 'P2', 'P3', 'P4']);
+    expect(grown.cells[1].label).toBe('출구');
+    expect(resizeList(grown, 0).cells).toEqual([]);
+
+    const grid = setCellMode(grown, 'grid');
+    expect(grid).toMatchObject({ rows: 1, cols: 4, levels: 1, mode: 'grid' });
+    expect(grid.cells.map((c) => c.id)).toEqual(['A1', 'A2', 'A3', 'A4']);
+    expect(grid.cells[1].label).toBe('출구');
+    expect(setCellMode(fromDims(2, 2, 1), 'list').cells.map((c) => c.id)).toEqual(['P1', 'P2', 'P3', 'P4']);
   });
 });
