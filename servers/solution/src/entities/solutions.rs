@@ -308,6 +308,7 @@ async fn create(
         body.sim_order_sw_instance_id,
         body.sim_robot_sw_instance_id,
     )?;
+    validate_assignments(&state, &body.robot_assignments).await?;
     if let Some(version_id) = body.map_version_id {
         check_map_version(&state, body.map_id, version_id).await?;
     }
@@ -484,6 +485,7 @@ async fn update(
     require_solution_write(&user)?;
     let expected = expected_version(&headers)?;
     reject_world_pack_hash(body.world_pack_hash.as_ref())?;
+    validate_assignments(&state, &body.robot_assignments).await?;
     // Re-pin ("배경 업데이트") is the background-version axis only (ADR-067
     // 결정 4) and must stay within the solution's own map.
     if body.map_version_id.is_some()
@@ -585,12 +587,13 @@ async fn set_assignments(
     }
 }
 
-/// Robot assignment rows are `{ model_id, count }` (draft: how many of a
-/// model) or `{ model_id, instances: [robot_instance_id] }` (live: which
-/// physical robots). The instances a row names are **master-data robot
+/// A robot assignment row names robot instances — `{ model_id, instances:
+/// [robot_instance_id] }` in every lifecycle and mode (ADR-073: simulation and
+/// live differ only by address). The instances are **master-data robot
 /// instances** (design ④ — the picker reads `GET /robot-instances`), so a row
 /// may only name ones that exist and belong to that model; anything else would
-/// persist silently and only fail at fleet sync.
+/// persist silently and only fail at fleet sync. The retired `count` form is
+/// refused: it never named a unit, so it commissioned nothing.
 async fn validate_assignments(state: &AppState, value: &Value) -> ApiResult<()> {
     let Some(rows) = value.as_array() else {
         return Err(ApiError::Validation(
@@ -616,47 +619,45 @@ async fn validate_assignments(state: &AppState, value: &Value) -> ApiResult<()> 
                 "{ctx}.model_id `{model_id}` is not a robot model"
             )));
         }
-        if let Some(count) = row.get("count")
-            && count.as_u64().is_none_or(|n| n == 0)
-        {
+        if row.get("count").is_some() {
             return Err(ApiError::Validation(format!(
-                "{ctx}.count must be a positive integer"
+                "{ctx}.count is retired — name the robot instances (ADR-073)"
             )));
         }
-        if let Some(instances) = row.get("instances") {
-            let Some(ids) = instances.as_array() else {
-                return Err(ApiError::Validation(format!(
-                    "{ctx}.instances must be an array"
-                )));
-            };
-            for instance in ids {
-                let id = instance
-                    .as_str()
-                    .and_then(|s| Uuid::parse_str(s).ok())
-                    .ok_or_else(|| {
-                        ApiError::Validation(format!(
-                            "{ctx}.instances must hold robot instance ids"
-                        ))
-                    })?;
-                let same_model: Option<bool> =
-                    sqlx::query_scalar("SELECT model_id = $2 FROM robot_instances WHERE id = $1")
-                        .bind(id)
-                        .bind(model_id)
-                        .fetch_optional(&state.pool)
-                        .await?;
-                match same_model {
-                    None => {
-                        return Err(ApiError::Validation(format!(
-                            "{ctx}.instances: `{id}` is not a robot instance"
-                        )));
-                    }
-                    Some(false) => {
-                        return Err(ApiError::Validation(format!(
-                            "{ctx}.instances: `{id}` is not an instance of model `{model_id}`"
-                        )));
-                    }
-                    Some(true) => {}
+        let ids = row
+            .get("instances")
+            .and_then(Value::as_array)
+            .filter(|ids| !ids.is_empty())
+            .ok_or_else(|| {
+                ApiError::Validation(format!(
+                    "{ctx}.instances must name at least one robot instance"
+                ))
+            })?;
+        for instance in ids {
+            let id = instance
+                .as_str()
+                .and_then(|s| Uuid::parse_str(s).ok())
+                .ok_or_else(|| {
+                    ApiError::Validation(format!("{ctx}.instances must hold robot instance ids"))
+                })?;
+            let same_model: Option<bool> =
+                sqlx::query_scalar("SELECT model_id = $2 FROM robot_instances WHERE id = $1")
+                    .bind(id)
+                    .bind(model_id)
+                    .fetch_optional(&state.pool)
+                    .await?;
+            match same_model {
+                None => {
+                    return Err(ApiError::Validation(format!(
+                        "{ctx}.instances: `{id}` is not a robot instance"
+                    )));
                 }
+                Some(false) => {
+                    return Err(ApiError::Validation(format!(
+                        "{ctx}.instances: `{id}` is not an instance of model `{model_id}`"
+                    )));
+                }
+                Some(true) => {}
             }
         }
     }

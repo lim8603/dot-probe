@@ -69,29 +69,32 @@ impl RobotRow {
     }
 }
 
-/// Serial numbers a solution assigns to itself.
+/// Robot instances a solution assigns to itself (ADR-073).
 ///
-/// Rows carry either `instances` (named units — what a live solution uses) or
-/// `count` (how many of a model — the draft/simulation form). Only the first
-/// names anything: `InitFleet` joins on the serial, and a count names no unit.
-/// `model_id` groups the row for the operator; the join never uses it, because
-/// a unit's model is its own record's business.
-fn assigned_serials(assignments: &Value) -> Vec<String> {
+/// `instances` holds instance **ids** — what validation, the placement views
+/// and the model swap use. This joined on serials until #201, so a validated
+/// assignment declared nobody. A value that is not an id names nothing rather
+/// than being guessed at. `model_id` only groups the row for the operator.
+fn assigned_instances(assignments: &Value) -> Vec<Uuid> {
     let Some(rows) = assignments.as_array() else {
         return Vec::new();
     };
-    let mut serials: Vec<String> = Vec::new();
+    let mut ids: Vec<Uuid> = Vec::new();
     for row in rows {
         let Some(instances) = row.get("instances").and_then(Value::as_array) else {
             continue;
         };
-        for serial in instances.iter().filter_map(Value::as_str) {
-            if !serials.iter().any(|s| s == serial) {
-                serials.push(serial.to_owned());
+        for id in instances
+            .iter()
+            .filter_map(Value::as_str)
+            .filter_map(|s| Uuid::parse_str(s).ok())
+        {
+            if !ids.contains(&id) {
+                ids.push(id);
             }
         }
     }
-    serials
+    ids
 }
 
 /// Content hash of a roster — what lets the fleet answer "same as before" and
@@ -124,15 +127,24 @@ fn roster_hash(configs: &[RobotConfig]) -> String {
 /// `None` when the solution assigns no units. That is said out loud rather
 /// than quietly standing in for it with the whole site, which is what
 /// declaring robots we do not own was (#127 F2).
-async fn own_roster(pool: &PgPool, solution_id: Uuid) -> Result<Option<Vec<RobotConfig>>, String> {
+///
+/// Public so the join is checked against a real database — it once joined on
+/// serials and declared nobody for a validated assignment (#201).
+///
+/// # Errors
+/// The database's message.
+pub async fn own_roster(
+    pool: &PgPool,
+    solution_id: Uuid,
+) -> Result<Option<Vec<RobotConfig>>, String> {
     let assignments: Value =
         sqlx::query_scalar("SELECT robot_assignments FROM solutions WHERE id = $1")
             .bind(solution_id)
             .fetch_one(pool)
             .await
             .map_err(|e| format!("could not read the solution's robot assignments: {e}"))?;
-    let serials = assigned_serials(&assignments);
-    if serials.is_empty() {
+    let ids = assigned_instances(&assignments);
+    if ids.is_empty() {
         return Ok(None);
     }
 
@@ -144,10 +156,10 @@ async fn own_roster(pool: &PgPool, solution_id: Uuid) -> Result<Option<Vec<Robot
          FROM robot_instances i
          JOIN robot_models m ON m.id = i.model_id
          LEFT JOIN organizations mo ON mo.id = m.manufacturer_id
-         WHERE i.serial_number = ANY($1)
+         WHERE i.id = ANY($1)
          ORDER BY i.serial_number",
     )
-    .bind(&serials)
+    .bind(&ids)
     .fetch_all(pool)
     .await
     .map_err(|e| format!("could not read robot master data: {e}"))?;
@@ -155,11 +167,11 @@ async fn own_roster(pool: &PgPool, solution_id: Uuid) -> Result<Option<Vec<Robot
     // An assignment naming a unit that master data does not have is the
     // operator's to fix, but it is not a reason to keep the fleet uninformed
     // about the units that do exist.
-    for serial in &serials {
-        if !rows.iter().any(|row| &row.serial_number == serial) {
+    for id in &ids {
+        if !rows.iter().any(|row| &row.id == id) {
             tracing::warn!(
                 solution = %solution_id,
-                serial = %serial,
+                instance = %id,
                 "assigned robot is not in master data — not declared"
             );
         }
@@ -629,23 +641,38 @@ mod tests {
         assert_eq!(r.declared_capabilities(), ["navigation"]);
     }
 
-    /// A live solution names its units, and those are the ones declared —
-    /// the rest of the site is somebody else's (#127).
+    const SIM_01: &str = "0b6c1a52-0000-4000-8000-000000000001";
+    const SIM_02: &str = "0b6c1a52-0000-4000-8000-000000000002";
+    const TUG_9: &str = "0b6c1a52-0000-4000-8000-000000000009";
+
+    fn ids(values: &[&str]) -> Vec<Uuid> {
+        values.iter().map(|v| Uuid::parse_str(v).unwrap()).collect()
+    }
+
+    /// A solution names its units, and those are the ones declared — the rest
+    /// of the site is somebody else's (#127).
     #[test]
     fn only_the_named_instances_are_assigned() {
         let a = serde_json::json!([
-            { "model_id": "m-1", "instances": ["SIM-01", "SIM-02"] },
-            { "model_id": "m-2", "instances": ["TUG-9"] },
+            { "model_id": "m-1", "instances": [SIM_01, SIM_02] },
+            { "model_id": "m-2", "instances": [TUG_9] },
         ]);
-        assert_eq!(assigned_serials(&a), ["SIM-01", "SIM-02", "TUG-9"]);
+        assert_eq!(assigned_instances(&a), ids(&[SIM_01, SIM_02, TUG_9]));
     }
 
-    /// The draft form says how many, never which — there is no serial to join
-    /// on, so it contributes nothing to commissioning.
+    /// The retired count form names no unit, so it contributes nothing.
     #[test]
     fn a_count_row_names_no_unit() {
         let a = serde_json::json!([{ "model_id": "m-1", "count": 3 }]);
-        assert!(assigned_serials(&a).is_empty());
+        assert!(assigned_instances(&a).is_empty());
+    }
+
+    /// A serial where an id belongs is not guessed at (ADR-073 — 0068 turns
+    /// stored serials into ids; anything still here names nobody).
+    #[test]
+    fn a_serial_is_not_an_instance_id() {
+        let a = serde_json::json!([{ "model_id": "m-1", "instances": ["SIM-01", SIM_02] }]);
+        assert_eq!(assigned_instances(&a), ids(&[SIM_02]));
     }
 
     /// A `mission_skeleton` maps to order steps (TASK-064 ④-b-①): a `Primitive`
@@ -683,21 +710,21 @@ mod tests {
 
     /// The same unit assigned twice is one declaration, not two.
     #[test]
-    fn a_serial_named_twice_is_listed_once() {
+    fn a_unit_named_twice_is_listed_once() {
         let a = serde_json::json!([
-            { "model_id": "m-1", "instances": ["SIM-01"] },
-            { "model_id": "m-2", "instances": ["SIM-01"] },
+            { "model_id": "m-1", "instances": [SIM_01] },
+            { "model_id": "m-2", "instances": [SIM_01] },
         ]);
-        assert_eq!(assigned_serials(&a), ["SIM-01"]);
+        assert_eq!(assigned_instances(&a), ids(&[SIM_01]));
     }
 
     /// Assignments have been `[]` in the field. That is "this solution owns
     /// nothing yet", which must not quietly become "so send the whole site".
     #[test]
     fn an_empty_or_malformed_assignment_names_nothing() {
-        assert!(assigned_serials(&serde_json::json!([])).is_empty());
-        assert!(assigned_serials(&serde_json::Value::Null).is_empty());
-        assert!(assigned_serials(&serde_json::json!([{ "model_id": "m-1" }])).is_empty());
+        assert!(assigned_instances(&serde_json::json!([])).is_empty());
+        assert!(assigned_instances(&serde_json::Value::Null).is_empty());
+        assert!(assigned_instances(&serde_json::json!([{ "model_id": "m-1" }])).is_empty());
     }
 
     fn config(serial: &str, caps: &[&str]) -> RobotConfig {

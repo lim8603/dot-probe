@@ -841,11 +841,21 @@ async fn live_definition_is_immutable_except_assignments() {
     .await;
     assert_eq!(status, StatusCode::CREATED, "body = {model}");
     let model_id = model["id"].as_str().unwrap().to_owned();
+    let (status, unit) = send(
+        &fx.app,
+        "POST",
+        "/api/v1/robot-instances",
+        Some(json!({ "model_id": model_id, "serial_number": common::name("lifecycle-unit") })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "body = {unit}");
     let (status, row) = send(
         &fx.app,
         "PUT",
         &format!("/api/v1/solutions/{id}/robot-assignments"),
-        Some(json!({ "robot_assignments": [{ "model_id": model_id, "count": 2 }] })),
+        Some(json!({
+            "robot_assignments": [{ "model_id": model_id, "instances": [unit["id"]] }]
+        })),
     )
     .await;
     assert_eq!(status, StatusCode::OK, "body = {row}");

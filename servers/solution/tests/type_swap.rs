@@ -83,12 +83,21 @@ async fn robot_unit_swaps_model_within_its_kind_and_keeps_its_assignment() {
     .await;
     assert_eq!(status, StatusCode::CREATED, "body = {sol}");
     let sol_id = id_of(&sol);
+    let (status, other) = send(
+        app,
+        "POST",
+        "/api/v1/robot-instances",
+        Some(json!({ "model_id": amr_a["id"], "serial_number": common::name("swap-other") })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "body = {other}");
+    let other_id = id_of(&other);
     let (status, body) = send(
         app,
         "PUT",
         &format!("/api/v1/solutions/{sol_id}/robot-assignments"),
         Some(json!({ "robot_assignments": [
-            { "model_id": amr_a["id"], "count": 2 },
+            { "model_id": amr_a["id"], "instances": [other_id] },
             { "model_id": amr_a["id"], "instances": [unit_id] },
         ] })),
     )
@@ -104,7 +113,7 @@ async fn robot_unit_swaps_model_within_its_kind_and_keeps_its_assignment() {
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "unknown: {body}");
 
     // Same kind: the unit points at B, remembers A, keeps its serial — and
-    // the assignment row moved with it (the count row stays where it was).
+    // the assignment row moved with it (the other unit's row stays where it was).
     let (status, swapped) = swap(&amr_b).await;
     assert_eq!(status, StatusCode::OK, "body = {swapped}");
     assert_eq!(swapped["id"], unit_id);
@@ -119,7 +128,7 @@ async fn robot_unit_swaps_model_within_its_kind_and_keeps_its_assignment() {
     assert_eq!(
         sol["robot_assignments"],
         json!([
-            { "model_id": amr_a["id"], "count": 2 },
+            { "model_id": amr_a["id"], "instances": [other_id] },
             { "model_id": amr_b["id"], "instances": [unit_id] },
         ])
     );
@@ -159,7 +168,7 @@ async fn robot_unit_swaps_model_within_its_kind_and_keeps_its_assignment() {
     assert_eq!(status, StatusCode::OK, "generic → real: {real}");
 
     // Tidy: units, solution, models (B back to real so it can go).
-    for unit in [&unit_id, &id_of(&generic_unit)] {
+    for unit in [&unit_id, &other_id, &id_of(&generic_unit)] {
         let (status, _) = send(
             app,
             "DELETE",

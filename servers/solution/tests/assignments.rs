@@ -1,12 +1,14 @@
 //! Design reply #187: robot assignment rows name master-data robot instances
-//! (④ — validated on write), and a login leaves an audit row (⑤ — the
-//! 「로그인」 lane of a user's history).
+//! (④ — validated on write · ADR-073 — the only form, and commissioning reads
+//! the same ids), and a login leaves an audit row (⑤ — the 「로그인」 lane of a
+//! user's history).
 //!
 //! Gated on `TEST_DATABASE_URL` like the other suites: unset ⇒ skip.
 #![allow(clippy::expect_used, clippy::unwrap_used)]
 
 use axum::Router;
 use axum::http::StatusCode;
+use probe_solution_server::fleet_client;
 use serde_json::{Value, json};
 use uuid::Uuid;
 
@@ -94,17 +96,31 @@ async fn assignment_rows_must_name_existing_instances_of_their_model() {
         )
     };
 
-    // A model with a count, and a model with one of its own instances: fine.
-    let (status, row) = put(json!([
-        { "model_id": model, "count": 3 },
-        { "model_id": model, "instances": [mine] },
-    ]))
-    .await;
+    // A model with one of its own instances: fine.
+    let (status, row) = put(json!([{ "model_id": model, "instances": [mine] }])).await;
     assert_eq!(status, StatusCode::OK, "body = {row}");
-    assert_eq!(row["robot_assignments"][1]["instances"][0], mine);
+    assert_eq!(row["robot_assignments"][0]["instances"][0], mine);
+
+    // …and commissioning declares exactly that unit (ADR-073). It joined on
+    // serials and declared nobody for a validated row until #201.
+    let sol_uuid = Uuid::parse_str(&sol_id).unwrap();
+    let roster = fleet_client::own_roster(&fx.pool, sol_uuid)
+        .await
+        .unwrap()
+        .expect("a solution naming a unit has a roster");
+    let serial: String =
+        sqlx::query_scalar("SELECT serial_number FROM robot_instances WHERE id = $1")
+            .bind(Uuid::parse_str(&mine).unwrap())
+            .fetch_one(&fx.pool)
+            .await
+            .unwrap();
+    assert_eq!(roster.len(), 1);
+    assert_eq!(roster[0].robot_id, mine);
+    assert_eq!(roster[0].serial_number, serial);
 
     // Refused: an instance that does not exist, one of another model, a
-    // model that does not exist, a non-positive count.
+    // serial where an id belongs, a model that does not exist, the retired
+    // count form (alone or beside instances), a row naming nobody.
     for (rows, why) in [
         (
             json!([{ "model_id": model, "instances": [Uuid::new_v4()] }]),
@@ -115,10 +131,19 @@ async fn assignment_rows_must_name_existing_instances_of_their_model() {
             "instance of another model",
         ),
         (
-            json!([{ "model_id": Uuid::new_v4(), "count": 1 }]),
+            json!([{ "model_id": model, "instances": [serial] }]),
+            "serial instead of id",
+        ),
+        (
+            json!([{ "model_id": Uuid::new_v4(), "instances": [mine] }]),
             "unknown model",
         ),
-        (json!([{ "model_id": model, "count": 0 }]), "zero count"),
+        (json!([{ "model_id": model, "count": 3 }]), "count row"),
+        (
+            json!([{ "model_id": model, "count": 1, "instances": [mine] }]),
+            "count beside instances",
+        ),
+        (json!([{ "model_id": model, "instances": [] }]), "empty row"),
         (
             json!([{ "model": "AMR-L200", "instances": ["R-1"] }]),
             "free-form row",
@@ -131,6 +156,24 @@ async fn assignment_rows_must_name_existing_instances_of_their_model() {
             "{why}: body = {body}"
         );
     }
+
+    // Creating a solution goes through the same rule — a count row never lands.
+    let (status, body) = send(
+        app,
+        "POST",
+        "/api/v1/solutions",
+        Some(json!({
+            "name": common::name("asg-sol-count"),
+            "map_id": map_id,
+            "robot_assignments": [{ "model_id": model, "count": 2 }],
+        })),
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "create with a count row: body = {body}"
+    );
 
     for sql in ["DELETE FROM solutions WHERE id = $1"] {
         sqlx::query(sql)

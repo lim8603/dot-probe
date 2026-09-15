@@ -169,8 +169,8 @@ async fn move_assignment_rows(
             let before = ids.len();
             ids.retain(|v| v.as_str() != Some(unit_id.as_str()));
             pulled |= ids.len() != before;
-            // An emptied row without a count says nothing any more.
-            !(ids.is_empty() && row.get("count").is_none())
+            // An emptied row names nobody any more (ADR-073 — rows only name units).
+            !ids.is_empty()
         });
         if !pulled {
             continue;

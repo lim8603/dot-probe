@@ -142,6 +142,15 @@ async fn full_solution_lifecycle_flow() {
     .await;
     assert_eq!(status, StatusCode::CREATED, "model: {model}");
     let model_id = model["id"].as_str().unwrap().to_owned();
+    let (status, unit) = send(
+        &fx.app,
+        "POST",
+        &format!("{api}/robot-instances"),
+        Some(json!({ "model_id": model_id, "serial_number": common::name("e2e-amr") })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "unit: {unit}");
+    let unit_id = unit["id"].as_str().unwrap().to_owned();
 
     // 4. Create a LIVE solution referencing the generated World Pack.
     let (status, sol) = send(
@@ -151,7 +160,7 @@ async fn full_solution_lifecycle_flow() {
         Some(json!({
             "name": "e2e-solution",
             "map_id": map_id,
-            "robot_assignments": [{ "model_id": model_id, "count": 1 }],
+            "robot_assignments": [{ "model_id": model_id, "instances": [unit_id] }],
             "environment_profile": "LIVE"
         })),
     )
@@ -294,6 +303,15 @@ async fn full_solution_lifecycle_flow() {
             reply.body
         );
     }
+    // The unit holds the model (FK) — it leaves first.
+    let (status, _) = send(
+        &fx.app,
+        "DELETE",
+        &format!("{api}/robot-instances/{unit_id}"),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
     let (status, _) = send(
         &fx.app,
         "DELETE",
