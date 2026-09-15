@@ -10,9 +10,9 @@
 |------|------|
 | 이름 | lim8603 |
 | 역할 (Role ID) | Master (프로젝트 오너) |
-| 활성 Milestone | **MS-005/007/008 병행 — #201(2026-09-15~16, 마감): 디자인 회신을 반입하고 Master 판정으로 계약과 화면을 지었다.** ADR-073(로봇 배정 = 개체 하나 · 시뮬레이션과 실물은 접속 주소만 다르다) · TASK-186 S1 · S2 Done(커미셔닝 시리얼 조인 결함 · 0068 · 배정 탭) · TASK-187 S1~S4 · S6 · S8(셀 배열 모드 · 포트 표시 한 조각 · 설비 세 칸 · 편집기 포트 값 · 타임아웃 한 줄 · 링크 쌍). ▶ 다음 = TASK-187 S5 · S7 · S9. 상세 = [세션로그 #201](session_logs/session_2026-09-15_001.md). 〔직전〕 **MS-005/007/008 병행 — #200(2026-09-14, 마감): 디자인 4차 요청을 쓰던 중 Master 판정 넷이 나와 계약 둘을 끝까지 지었다.** TASK-184(ADR-072 링크 단방향 · 0066) · TASK-185(ADR-066 결정 4 개체 포트 수 = 타입 · 0067) Done · ADR-066 통합본 · UX 규칙 36 · 37. ▶ 다음 = TASK-175 S1. 상세 = [세션로그 #200](session_logs/session_2026-09-14_001.md). 〔직전〕 **MS-005/007/008 병행 — #199(2026-09-13, 마감): TASK-178 을 닫았다.** 문서가 #195 에 멈춰 있어 #196~#198 이 먼저 지은 절반을 재범위로 걸러 낸 뒤 S1(솔루션 한 페이지 · 0065 목록 행 뷰 · 선택 = URL) · S2(편집기 「배치 · 오버레이」 · 이동 잠금 · 「사용」 넷 · 위치 입력)를 지었다. 실측이 `tsc -b` 빨간불(#198 기록 0)과 MUI 7 `Switch` 이름 소실을 잡았다. ▶ 다음 = TASK-175 S1. 상세 = [세션로그 #199](session_logs/session_2026-09-13_002.md). 〔#198 = [state_archive.md](../../../06_evolution/state_archive.md) `#201 마무리 하베스트 이관분`〕 〔#197 이하 = [state_archive.md](../../../06_evolution/state_archive.md)〕
-| 마지막 갱신일 | 2026-09-16 (#201 마감 — 디자인 회신 반입 · ADR-073 · TASK-186 S1 · S2 · TASK-187 S1~S4 · S6 · S8 + R1 하베스트. 상세 = [세션로그 #201](session_logs/session_2026-09-15_001.md)) 〔직전〕 2026-09-14 (#200 마감 — 디자인 4차 요청 · ADR-072 · ADR-066 통합본 · TASK-184 · 185 Done + R1 하베스트. 상세 = [세션로그 #200](session_logs/session_2026-09-14_001.md)) 〔직전〕 2026-09-13 (#199 마감 — TASK-178 재범위 → S1 · S2 → Done + `tsc -b` 오류 셋 + 관제 스위치 이름 + R1 하베스트. 상세 = [세션로그 #199](session_logs/session_2026-09-13_002.md)) 〔#197 이하 = state_archive.md〕
-| 참조 세션 로그 | session_2026-09-15_001.md (#201) · session_2026-09-14_001.md (#200) · session_2026-09-13_002.md (#199)
+| 활성 Milestone | **MS-005/007/008 병행 — #202(2026-09-16, 마감): 이월 B61 을 이어서 TASK-187 을 닫았다.** 편집기 다섯 카드 한 틀(`editorCards` · 공용 `CardRow`) · id 편집 `rename` + 참조 batch · 위치 mm · 링크 끝 콤보 + 집기 · Ctrl 클릭 여러 개 고르기 + 정렬 여섯 · 게이트 그린 · 스크린샷 7. ▶ 다음 = B63 → TASK-188 → TASK-175 S1. 상세 = [세션로그 #202](session_logs/session_2026-09-16_001.md). 〔직전〕 **MS-005/007/008 병행 — #201(2026-09-15~16, 마감): 디자인 회신을 반입하고 Master 판정으로 계약과 화면을 지었다.** ADR-073(로봇 배정 = 개체 하나 · 시뮬레이션과 실물은 접속 주소만 다르다) · TASK-186 S1 · S2 Done(커미셔닝 시리얼 조인 결함 · 0068 · 배정 탭) · TASK-187 S1~S4 · S6 · S8(셀 배열 모드 · 포트 표시 한 조각 · 설비 세 칸 · 편집기 포트 값 · 타임아웃 한 줄 · 링크 쌍). ▶ 다음 = TASK-187 S5 · S7 · S9. 상세 = [세션로그 #201](session_logs/session_2026-09-15_001.md). 〔직전〕 **MS-005/007/008 병행 — #200(2026-09-14, 마감): 디자인 4차 요청을 쓰던 중 Master 판정 넷이 나와 계약 둘을 끝까지 지었다.** TASK-184(ADR-072 링크 단방향 · 0066) · TASK-185(ADR-066 결정 4 개체 포트 수 = 타입 · 0067) Done · ADR-066 통합본 · UX 규칙 36 · 37. ▶ 다음 = TASK-175 S1. 상세 = [세션로그 #200](session_logs/session_2026-09-14_001.md). 〔#199 = [state_archive.md](../../../06_evolution/state_archive.md) `#202 마무리 하베스트 이관분`〕 〔#198 = [state_archive.md](../../../06_evolution/state_archive.md) `#201 마무리 하베스트 이관분`〕 〔#197 이하 = [state_archive.md](../../../06_evolution/state_archive.md)〕
+| 마지막 갱신일 | 2026-09-16 (#202 마감 — TASK-187 S5 · S7 · S9 Done + R1 하베스트. 상세 = [세션로그 #202](session_logs/session_2026-09-16_001.md)) 〔직전〕 2026-09-16 (#201 마감 — 디자인 회신 반입 · ADR-073 · TASK-186 S1 · S2 · TASK-187 S1~S4 · S6 · S8 + R1 하베스트. 상세 = [세션로그 #201](session_logs/session_2026-09-15_001.md)) 〔직전〕 2026-09-14 (#200 마감 — 디자인 4차 요청 · ADR-072 · ADR-066 통합본 · TASK-184 · 185 Done + R1 하베스트. 상세 = [세션로그 #200](session_logs/session_2026-09-14_001.md)) 〔#199 = [state_archive.md](../../../06_evolution/state_archive.md) `#202 마무리 하베스트 이관분`〕 〔#197 이하 = state_archive.md〕
+| 참조 세션 로그 | session_2026-09-16_001.md (#202) · session_2026-09-15_001.md (#201) · session_2026-09-14_001.md (#200)
 
 ---
 
@@ -22,7 +22,7 @@
 
 | Task ID | 제목 | 관련 Milestone | 상태 | 블로커 |
 |---------|------|----------------|------|--------|
-| **TASK-187** | **디자인 4차 반영 — 같은 대상은 한 조각으로** | MS-007 | **In Progress (#201)** — S1 · S2 · S3 · S4 · S6 · S8 Done · S5(편집 카드 한 틀) · S7(여러 개 고르기 + 정렬) · S9 남음 | 없음 — ▶ 다음 시작점 |
+| **TASK-187** | **디자인 4차 반영 — 같은 대상은 한 조각으로** | MS-007 | **Done (#202)** — S5 편집 카드 한 틀 · S7 여러 개 고르기 + 정렬 · S9 게이트(#202) · S1~S4 · S6 · S8(#201) · S3 손질 = B62 | B62 · 후행 B63 |
 | **TASK-186** | **시뮬레이션과 실물은 접속 주소만 다르다 (ADR-073)** | MS-008 · MS-006 | **S1 · S2 Done (#201)** — 배정 = 개체 id · 커미셔닝 id 조인 · 0068 · 배정 탭 한 모양 | S3 = MS-006(소비처 · B64) |
 | **TASK-188** | **기준정보 CRUD · UX 정합** | MS-007 | **Planned (#201)** | 없음 — TASK-187 뒤 |
 | **TASK-185** | **개체 포트 수 = 타입 (ADR-066 결정 4)** | MS-007 | **Done (#200)** — `follow_type` · 다른 키 422 · 접점 409 · 타입 저장 전파 · 0067 · 개체 화면 추가/삭제 제거 | 없음 — 화면 재설계 = 디자인 4차 M12 · M13 |
@@ -64,9 +64,10 @@
 
 | 세션 | 날짜 | 세션 Intent | 대상 | 결과 |
 |------|------|------------|------|------|
+| **#202** | 2026-09-16 | **브리핑 → 「이전 세션에서 못 다한 작업 이어서」 = TASK-187 S5 · S7 · S9(B61) → 명령 층(`rename` · 여럿 삭제 · 정렬) → 캔버스 Ctrl 고르기 → `editorCards` 다섯 카드 한 틀 → 로케일 3벌 → e2e 갱신 + 신설(히트테스트 함정 둘 실측) → 스크린샷 7 → TASK-187 Done → 마감** | editorCards · editorSelection · nodeAlignment · CardRow · fieldStyles · editorCommands · LayoutCanvas · LayoutEditorView · portFields · icons · EquipmentUnitCard · 로케일 3종 · e2e 2 스펙 · knowledge_base 4 | ✅ **TASK-187 Done** · 커밋 2(코드 1 · 문서 1) `[skip ci]` · tsc/eslint 0 · vitest 310 · e2e 18 통과(layout-editor · equipments · protocols) · 스크린샷 7 · 마감 푸시 1회 |
 | **#201** | 2026-09-15~16 | **디자인 회신 반입 → 로봇 배정 = 개체(ADR-073) → TASK-186 S1 · S2 → TASK-187 S1 · S2 · S3(설비 세 칸) · S8 · S6 · S4 → 마감** | 0068 · solution · world · SolutionDetailView · 설비 · 편집기 · 규약 · e2e | ✅ TASK-186 S1 · S2 · TASK-187 여섯 슬라이스 · 코드 커밋 11 `[skip ci]` · vitest 304 · 결함 셋(시리얼 조인 · 막힌 타입 포트 입구 · 놓자마자 고친 값 소실) · 마감 푸시 1회 |
 | **#200** | 2026-09-14 | **디자인 4차 요청 → Master 판정 넷 → ADR-072 · ADR-066 통합본 → TASK-184 · 185 → 마감** | 0066 · 0067 · world · solution · 편집기 · 설비 | ✅ TASK-184 · 185 Done · 커밋 6 `[skip ci]` · e2e 99 · 〔#201 보충 — #200 마감이 이 행을 남기지 않았다〕 |
-| **#199** | 2026-09-13 | **브리핑(미푸시 25 · CI 9/5 뒤 없음) → 「정리 안 된 문서부터 · 계획대로」 → TASK-178 재범위(#196~#198 이 먼저 지은 것 대조) · TASK-179 머리 → S1-a 서버(0065 `solution_rows` · `SolutionRow`) → `tsc -b` 빨간불 발견 · fix 분리 → S1 솔루션 한 페이지 → S2 편집기 오버레이 정리 → e2e 가 스위치 이름 · 늦은 `singleclick` 을 잡음 → 전 게이트 → 마감** | TASK-178 · 0065 · SolutionsView/DetailView · LayoutEditorView/Canvas · OverrideSwitch · e2e 3 스펙 · 로케일 3종 · knowledge_base | ✅ **TASK-178 Done** · 커밋 7(코드 5 · 문서 2) `[skip ci]` · solution 299 + 308 · tsc/eslint 0 · vitest 293 · e2e 99 통과 · 1 skip · 실패 2 = sw-packages(기존) · 실측 스크린샷 4 · 마감 푸시 1회(#198 포함 32건) |
+| — | — | 이전 세션(#199) 원문 = [state_archive.md](../../../06_evolution/state_archive.md) `#202 마무리 하베스트 이관분` (R1 — 최근 3세션 = #202·#201·#200) | — | — |
 | — | — | 이전 세션(#198 · #197) 원문 = [state_archive.md](../../../06_evolution/state_archive.md) `#201 마무리 하베스트 이관분` (R1 — 최근 3세션 = #201·#200·#199) | — | — |
 | — | — | 이전 세션(#196 ~ #137) 원문 = [state_archive.md](../../../06_evolution/state_archive.md) `#199 마무리 하베스트 이관분` (R1 — 최근 3세션 = #199·#198·#197) | — | — |
 | — | — | 이전 세션(#140) 원문 = [state_archive.md](../../../06_evolution/state_archive.md) `#143 마무리 하베스트 이관분` | — | — |
@@ -94,9 +95,10 @@
 
 > 단일 SSOT = `project_state.md` §다음 시작점. 아래는 요약.
 
-**#201 마감 → 다음 = ① TASK-187 S5 · S7 · S9**(편집 카드 한 틀 · 여러 개 고르기 + 정렬). ② 🎨 요청 19 회신 ③ ⏰ 9/21 CI 풀런(미검증 코드 커밋 82). ⚠ **로컬** — `solution-serve-test` · vite 는 마감 때 껐다 · docker `probe-postgres` · `probe-redis` Up · 개발 DB 마이그레이션 **68**. e2e 는 `solution-serve-test` 를 `test-support,insecure-plaintext` 로 빌드해 띄운다(OTA 키는 `solution-sign-package keygen` 으로 새로). 상세 = project_state §다음 시작점.
+**#202 마감 → 다음 = ① B63**(노드 제약 `bidirectional` · 고아 운영 오버라이드 행 — Master 「디자인 수정 반영이 끝나면 같이」 · TASK-187 이 닫혔으니 차례) ② 🎨 요청 19 회신(+ 항목 10 icon-map §16 정정 · `design-context.md` 미커밋) ③ ⏰ 9/21 CI 풀런(미검증 코드 커밋 83 · 크로스 OS 위험 없음) ④ 그 뒤 = TASK-188 → TASK-175 S1 · B62(규칙 36 콤보 v 왼쪽을 설비 속성 카드에도 · `COMBO_CHEVRON_LEFT_SX` 공용). ⚠ **로컬** — `solution-serve-test`(:8080) 는 마감 때 **껐다** · docker `probe-postgres` · `probe-redis` Up · 스크래치 OTA 키는 세션마다 새로. 상세 = project_state §다음 시작점.
+〔이전〕 **#201 마감 → 다음 = ① TASK-187 S5 · S7 · S9**(편집 카드 한 틀 · 여러 개 고르기 + 정렬). ② 🎨 요청 19 회신 ③ ⏰ 9/21 CI 풀런(미검증 코드 커밋 82). ⚠ **로컬** — `solution-serve-test` · vite 는 마감 때 껐다 · docker `probe-postgres` · `probe-redis` Up · 개발 DB 마이그레이션 **68**. e2e 는 `solution-serve-test` 를 `test-support,insecure-plaintext` 로 빌드해 띄운다(OTA 키는 `solution-sign-package keygen` 으로 새로). 상세 = project_state §다음 시작점.
 〔이전〕 **#200 마감 → 다음 = TASK-175 S1** · 디자인 4차 회신 대기 · 9/21 풀런. 〔#201 보충 — #200 마감이 이 줄을 남기지 않았다〕
-〔이전〕 **#199 마감 → 다음 = ① TASK-175 S1**(배경 에디터 화면 · S0 서버 계약 #188 Done · 3차 B 회신 #195 수신). ⚠ **로컬** — `solution-serve-test`(:8080) 는 마감 때 **껐다**. vite dev(:5173) · docker `probe-postgres` · `probe-redis` 는 떠 있다. e2e 를 돌리려면 `solution-serve-test` 를 `test-support,insecure-plaintext` 로 빌드해 다시 띄운다(0065 까지 든 바이너리). ⚠ **세션 시작에 `tsc -b` 를 한 번 잰다** — 기록된 숫자는 틀릴 수 있다(#198 → #199). ⏰ **9/21 CI 풀런 1회**(미검증 코드 커밋 66). 상세 = project_state §다음 시작점.
+〔#199 다음 시작점 원문 = [state_archive.md](../../../06_evolution/state_archive.md) `#202 마무리 하베스트 이관분` (R1)〕
 〔#198 · #197 다음 시작점 원문 = [state_archive.md](../../../06_evolution/state_archive.md) `#201 마무리 하베스트 이관분` (R1)〕
 〔#195 이하 다음 시작점 원문 = [state_archive.md](../../../06_evolution/state_archive.md) `#199 마무리 하베스트 이관분` (R1)〕
 
@@ -104,9 +106,10 @@
 
 > 최근만. #061~#031 상세는 [state_archive.md](../../../06_evolution/state_archive.md) `최근 결정/작업 메모`.
 
+- **#202 (2026-09-16)**: **AI 판단(화면 방침 #198 위임 범위)** — 노드 타입 콤보 없음(규칙 30 · 시안 「계약 준비 중 *」) · 「사용」 은 다섯 카드 맨 아래(M16 순서) · id 편집 = `rename` 명령 + 참조 batch(삭제 + 추가 아님) · 여러 개 고르기 = 영역 · 노드 · 링크 · 위치 mm · distribute 글리프는 MUI 에 없어 `ViewColumn` · `ViewStream` 대체 + 디자인 정정 청함 · 요청 밖 제거 없음(레일 `delete` · 「열기」 · 「비용」 유지). **교훈 2** — ⓐ 피처 재생성 직후 한 프레임의 OL 히트테스트는 옛 색인으로 새 목록을 읽는다(e2e 400ms · 제품 결함 아님) ⓑ 오른쪽 패널 클릭의 scroll-into-view 가 캔버스를 47px 민다(좌표는 누를 때마다 다시). **MUI select 접근 이름은 `SelectDisplayProps`**.
 - **#201 (2026-09-15~16)**: **Master 결정** — 디자인 회신부터 · 로봇 배정 = 개체 배정 하나(「모르게」 · 수량 = 개체 수 · 시뮬 ↔ 실물 = 접속 주소뿐 · 로봇마다 포트는 실측 전까지) · 나머지 권고대로(구성 탭 머리 = 요약 띠 · 패키지 보관 없음 · 주소 = 파생 + 덮어쓰기) · 「TASK-187 까지만」 · 설비만 세 칸 · M2 = 편집기 저장 때 함께 · 노드 제약 · 고아 오버라이드 = 반영 뒤 같이. **AI 판단** — TASK-186 S3 보류(소비처 없음). **교훈** — 🧭 항목 계약을 지었으면 📥 를 남긴다 · 저장 경로는 e2e 로 지나간다(놓자마자 고친 값 소실) · 프롭 이름이 `Object.prototype` 과 겹치지 않게.
 - **#200 (2026-09-14)**: **Master 판정 넷** — 링크 단방향(ADR-072) · 포트 수 = 타입(ADR-066 결정 4 · 전파 동의) · 끄기 ≠ 삭제 · 개발 용어 금지. 상세 = [세션로그 #200](session_logs/session_2026-09-14_001.md). 〔#201 보충〕
-- **#199 (2026-09-13)**: **Master 결정 둘** — 「정리 안 된 문서부터」(TASK-178 이 #195 에 멈춘 것 = 재범위가 먼저) · 「계획대로」(S1-a 서버 파생 칸 · S1 · S2 · 짓지 않을 넷). **AI 판단(Master #198 위임 범위)** — 행 액션 낱말 「복사」로 통일(시안 「복제」) · 삭제 아이콘 유지 · 목록 행은 `SolutionRow` 별도 타입(`Solution` 과 `RETURNING *` 일곱 곳 무변경) · 뷰는 열 명시. **교훈 3** — ⓐ 기록된 게이트 숫자는 HEAD 에서 다시 잰다(#198 「tsc 0」이 틀림) ⓑ 라이브러리가 넣는 기본 속성과 사용자 속성이 합쳐지는 방식은 소스로 확인한다(MUI 7 `Switch` — `inputProps` 는 덮이고 `slotProps.input` 은 대체한다) ⓒ 순서를 뒤집으면 이벤트 타이밍도 뒤집힌다(놓는 순간 도구가 바뀌어 늦은 `singleclick` 이 새 도구로 읽힌다).
+- **(#199 결정/작업 메모 원문 = [state_archive.md](../../../06_evolution/state_archive.md) `#202 마무리 하베스트 이관분` — R1 최근 3세션 = #202·#201·#200)**
 - **(#198 · #197 결정/작업 메모 원문 = [state_archive.md](../../../06_evolution/state_archive.md) `#201 마무리 하베스트 이관분` — R1 최근 3세션 = #201·#200·#199)**
 - **(#194 · #187 · #186 · #185 · #182 · #164-B · #164 · #163 · #158 · #159 · #149 · #143 · #141 · #135 · #134 · #129 · #125 결정/작업 메모 원문 = [state_archive.md](../../../06_evolution/state_archive.md) `#199 마무리 하베스트 이관분` — R1 최근 3세션 = #199·#198·#197)**
 - **(#160 결정/작업 메모 원문 = [state_archive.md](../../../06_evolution/state_archive.md) `#163 마무리 하베스트 이관분` — R1 최근 3세션 = #163·#162·#161)** — A(order-sim 대조 뷰) + B(TASK-170 재시작 복구 ADR-051 S0~S4). 교훈: 경계 주장은 구조체로 실측(복원 단위=미션·(미션+태스크)⊃VDA5050) · 파급은 코드가 정정(16곳→1곳) · tracer→slice→seam 점증 → 메모리 `verify-expressiveness-boundaries-against-structs`.
@@ -133,7 +136,8 @@
 
 ## 이월 항목
 
-- **#201 — TASK-187 S5 · S7 · S9**(B61) · S3 손질(B62) · 노드 제약 `bidirectional` · 고아 오버라이드(B63 · Master 「반영 뒤 같이」) · TASK-186 S3 → MS-006(B64) · 디자인 요청 19 · TASK-188 · ⏰ 9/21 CI 풀런(82). SSOT = project_state §이월 백로그 표.
+- **#202 — B63(노드 제약 `bidirectional` · 고아 오버라이드 — 차례) · B62(설비 세 칸 손질 + 콤보 v 왼쪽) · 요청 19 회신(+ 항목 10) · TASK-188 · TASK-175 S1 · 9/21 풀런(83)**
+- **#201 — ~~TASK-187 S5 · S7 · S9~~(B61 → ✅ #202 종결)** · S3 손질(B62) · 노드 제약 `bidirectional` · 고아 오버라이드(B63 · Master 「반영 뒤 같이」) · TASK-186 S3 → MS-006(B64) · 디자인 요청 19 · TASK-188 · ⏰ 9/21 CI 풀런(82). SSOT = project_state §이월 백로그 표.
 - **#199 — TASK-178 후속 후보 넷**(「정책」 칸 = B60 · 노드 타입 칩 = 계약 없음 · 여러 포트 한 번에 잇기 = 선택 모델 · 링크 통행 칩 = 계약 셋) · ⏰ **9/21 CI 풀런**(미검증 코드 커밋 66 · 의존성 변경 1) · ⚠ 아래 #188 · #187 · #186 항목은 대부분 해소됐다(TASK-176 · 177 · 178 Done · ⓕ 은퇴 · 디자인 회신 대기 0) — 살아 있는 이월의 SSOT 는 project_state §이월 백로그 표다.
 - **#188 — TASK-176 화면**(A 회신 기준 · ⑧ 운반물 타입 계약 + `reach_mm` 서버 포함) · **TASK-175 S1~S3**(B 회신 뒤 · 위저드 `description` 필수 전환) · **디자인 B·C 회신 대기**(RBAC 표 되돌림 · 「출발점」 셀렉트 판단) · **TASK-174 ⓕ**(C 회신 뒤) · **조직 컬럼 rename**(화면과 함께) · **배치 시 포트 자동 생성**(ADR-066 결정 4 · C 뒤) · **Master 검수 대기 서버 판단**(조직 소유 = 필터 축 · `referenced_by.live` 은퇴 포함 · `comm_id` 보존 · 없는 사용자명 미기록 · #188 AI 판단 = 위저드 설명 선택 유지 · 잠금 = 무기한 `locked_until` · 활동 이력 = 행위자 기준 · 설비 배치 이름 = 시리얼 채번) · ⏰ 9/21 CI 풀런(미검증 코드 커밋 #187 4 + #188 1).
 - **#187 — TASK-174 ⓕ**(설비 카드 오버라이드 축소 · Master 시안 손질본 뒤) · **ADR-064 확인** · **TASK-176**(②③⑥⑤④ 화면) · **TASK-175**(S0~S3) · **디자인 2차 마스터 요청 대기**(「출발점」 셀렉트 존치 판단 포함) · **월드팩 → 승격 산출물 정렬 ADR 후보** · **Master 검수 판단 15건**(#186 7 + #187 8) · 기존 결함 2(`sw_instances` 테스트 원시 파라미터 · `test_support_gate` expect_used).
@@ -150,9 +154,10 @@
 
 | 세션 | 날짜 | 주요 내용 |
 |------|------|----------|
+| **#202** | 2026-09-16 | **TASK-187 S5 · S7 · S9 → Done** — 편집 카드 한 틀(`editorCards` · `CardRow`) · id 편집 `rename` · 링크 끝 콤보 + 집기 · Ctrl 여러 개 고르기 + 정렬 여섯 · e2e 신설 · 스크린샷 7 → [session_2026-09-16_001.md](session_logs/session_2026-09-16_001.md) |
 | **#201** | 2026-09-15~16 | **디자인 회신 반입 · ADR-073 · TASK-186 S1 · S2 · TASK-187 S1~S4 · S6 · S8** → [session_2026-09-15_001.md](session_logs/session_2026-09-15_001.md) |
 | **#200** | 2026-09-14 | **디자인 4차 요청 · ADR-072 · ADR-066 통합본 · TASK-184 · 185** → [session_2026-09-14_001.md](session_logs/session_2026-09-14_001.md) |
-| **#199** | 2026-09-13 | **TASK-178 재범위 → S1 · S2 → Done** — 0065 `solution_rows` · 솔루션 한 페이지 · 편집기 배치 칸 · 이동 잠금 · 「사용」 넷 · 위치 입력 · `tsc -b` 오류 셋 · MUI 7 `Switch` 이름 → [session_2026-09-13_002.md](session_logs/session_2026-09-13_002.md) |
+| — | — | #199 행 원문 = [state_archive.md](../../../06_evolution/state_archive.md) `#202 마무리 하베스트 이관분` |
 | — | — | #198 · #197 행 원문 = [state_archive.md](../../../06_evolution/state_archive.md) `#201 마무리 하베스트 이관분` |
 | — | — | #196 이하 행 원문 = [state_archive.md](../../../06_evolution/state_archive.md) `#199 마무리 하베스트 이관분` (이 표는 #189~#196 · #124~#142 가 원래 비어 있었다 — 세션별 상세 = 각 세션 로그) |
 

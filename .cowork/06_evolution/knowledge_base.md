@@ -218,6 +218,10 @@
 - **놓는 순간 도구를 바꾸면 그 클릭의 늦은 `singleclick` 이 새 도구로 읽힌다 (#199)** — OL 은 `click` 뒤 250ms 를 기다려 더블클릭이 아니면 `singleclick` 을 낸다. 설비 놓기를 「고르기 → 도면 클릭」으로 뒤집자 `drawend` 에서 도구가 곧바로 「선택」이 되어, 250ms 뒤의 `singleclick` 이 누른 자리의 피처(방금 놓은 설비)를 다시 고른다. 제품엔 무해하지만(같은 대상) 그 사이에 다른 것을 고르는 테스트는 선택을 빼앗긴다 → 놓은 뒤 `waitForTimeout(300)`(layout-editor 설비 테스트 선례).
 - **뷰의 `s.*` 는 생성 시점에 펼쳐진다 (#199)** — `CREATE VIEW … AS SELECT s.*` 는 그때의 열 목록으로 굳어, 나중에 표에 더한 열은 뷰에 **조용히 없다**. 목록 뷰(`solution_rows` 0065)는 열을 적어 두어 표에 열을 더할 때 뷰 수정이 눈에 보이게 한다.
 
+- **피처를 통째로 다시 만든 직후 한 프레임 안의 OL 히트테스트는 엉뚱한 피처를 준다 (#202)** — `source.clear()` + `addFeatures()` 뒤 다음 렌더 프레임 전에 `forEachFeatureAtPixel` 을 부르면 옛 프레임의 히트 색인으로 새 목록을 읽어 다른 노드가 잡힌다(id 변경 → `renderKey` 재생성 직후 p1 을 눌렀는데 이웃 노드). 사람은 못 내는 속도이므로 제품이 아니라 e2e 가 한 프레임(400ms)을 기다린다. `waitForNodeHitTestable` 은 「노드가 있다」만 보므로 이것을 못 거른다.
+- **오른쪽 패널 요소를 누르면 Playwright 의 scroll-into-view 가 캔버스를 밀 수 있다 (#202)** — 편집기에서 콤보 · 옵션을 누른 뒤 캔버스 위치가 47px 위로 갔다(크기는 그대로). 맵 클릭 좌표를 처음 잰 bounding box 로 들고 있으면 빗나간다 → **누를 때마다 다시 재고 비율 자리로 지목한다**(`at(fx, fy)`).
+- **MUI `TextField select` 의 접근 이름은 `SelectDisplayProps` 에 둔다 (#202)** — `htmlInput` 의 `aria-label` 은 숨은 native input 에 붙어 `getByLabel` 이 못 찾고(콤보 div 는 `aria-labelledby` 로 라벨을 찾는다), 라벨 없는 카드 행 콤보는 `slotProps.select.SelectDisplayProps['aria-label']` 로 이름을 주고 e2e 는 `getByRole('combobox', { name })` 로 집는다. `getByLabel` 은 div 콤보를 못 잡는다.
+- **icon-map 의 MUI 글리프 이름은 배럴에 넣기 전에 `node_modules/@mui/icons-material` 로 실재를 확인한다 (#202)** — §16 `HorizontalDistributeOutlined` · `VerticalDistributeOutlined` 는 이 판(7.x)에 없다. 없으면 가장 가까운 것으로 대신하고 정정을 디자인 창구에 청한다(규칙 20 = 표에 있는 것만, 표가 틀린 것은 표를 고친다).
 
 ## 외부 참고 자료
 

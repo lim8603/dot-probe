@@ -3854,3 +3854,57 @@ up -d postgres` → `probe_solution_test` DB 생성 → `TEST_DATABASE_URL=... P
 
 | **#198** | 2026-09-13 | **포트 축 완결 · ADR-071 · TASK-181/179/180 Done · 「영역」** → [session_2026-09-13_001.md](session_logs/session_2026-09-13_001.md) |
 | **#197** | 2026-09-12 | **ADR-070 · TASK-181 S1~S5 · ADR-063 A1 · TASK-182 S1 · 디자인 회신 2판** → [session_2026-09-12_003.md](session_logs/session_2026-09-12_003.md) |
+
+---
+
+## #202 마무리 하베스트 이관분 (2026-09-16 · R1 — 최근 3세션 = #202·#201·#200 유지 · #199 원문 이관 · append-only)
+
+### project_state — 활성 Task 셀 (#199)
+
+**〔#199〕 TASK-178 Done — S1 솔루션 한 페이지(0065 `solution_rows` · `SolutionRow` · 선택 = URL · 「업데이트 가능」) · S2 편집기 오버레이 정리(「배치 · 오버레이」 두 칸 · 놓는 순서 = 고르기 → 도면 · 이동 잠금 · 「사용」 넷 · 위치 입력 · 포트 카드 순서)** · 멈춘 TASK-178 문서를 #196~#198 이 먼저 지은 것과 대조해 재범위 · `tsc -b` 오류 셋(#198 에서 0 으로 기록) 수정 · 관제 `OverrideSwitch` 이름 없는 스위치 수정. ▶ 다음 = **TASK-175 S1**.
+
+### project_state — 상태 셀 (#199)
+
+〔직전〕 **Green — #199(2026-09-13, 마감): TASK-178 재범위 → S1-a 서버(0065) → S1 한 페이지 → S2 편집기 → **TASK-178 Done** · 실측이 잡은 것 = `tsc -b` 가 #198 부터 빨간불(오류 셋 · 이제 실제 0) · MUI 7 `Switch` 입력 슬롯 병합(이름 · role 소실 · 관제 동반) · 늦은 `singleclick` · 로컬 게이트 = fmt/clippy 0 · solution default **299** · test-support **308** · tsc/eslint 0 · vitest **293** · e2e **99 통과** · 1 skip · 실패 2 = sw-packages(기존) · 커밋 7(코드 5 · 문서 2) 전부 `[skip ci]` · 마감 푸시 1회(#198 25건 포함) · **9/21 풀런 전 미검증 코드 커밋 = 66**(마지막 초록 `fdf8c5d6` 이후 · 의존성 변경 1 = `rust_xlsxwriter` #194) · 이번 세션의 크로스 OS 위험 없음(뷰 하나 · 클라 화면).**
+
+### project_state — 마지막 갱신일 (#199)
+
+〔직전〕 2026-09-13 (#199 마감 — TASK-178 재범위 → S1 · S2 → **TASK-178 Done** · `tsc -b` 오류 셋 · 관제 스위치 이름 + R1 하베스트(`my_state` 옛 표 포함). 상세 = [세션로그 #199](../members/lim8603/workspace/session_logs/session_2026-09-13_002.md).)
+
+### project_state — 한 줄 상태 (#199)
+
+**Build Phase — #199(2026-09-13, 마감): #195 에 멈춘 TASK-178 문서를 #196~#198 이 먼저 지은 것과 대조해 재범위 → S1 솔루션 한 페이지(0065 목록 행 뷰 · 선택 = URL · 「업데이트 가능」) · S2 편집기 오버레이 정리(배치 칸 첫 · 고르기 → 도면 · 이동 잠금 · 「사용」 넷 · 위치 입력) → **TASK-178 Done**. 실측이 `tsc -b` 빨간불(#198 기록 0)과 MUI 7 `Switch` 이름 소실(관제 동반)을 잡았다. 커밋 7 · 게이트 전부 그린 · 마감 푸시 1회.**
+
+### project_state — 세션 흐름 bullet (#199)
+
+- **#199 (2026-09-13) — 브리핑(미푸시 25 · CI 9/5 뒤 없음) → Master 「정리 안 된 문서부터」 → TASK-178 재범위 · TASK-179 머리 → 「계획대로」 → S1-a 서버(0065) → `tsc -b` 빨간불 발견(stash 로 HEAD 실측 · 인덱스 blob 으로 fix 분리) → S1 화면(실측으로 이름 줄 · 테두리 교정) → S2 편집기(블록 파일 + 앵커 스크립트) → e2e 가 스위치 이름 소실 · 늦은 `singleclick` 을 잡음 → 전 게이트 → 마감.** 〔함정〕 MUI 7 `Switch` 는 `slotProps.input` 에 role + aria-label 둘 다 · 같은 도면 재발행 = 409(e2e 는 원점 X 로 v2) · `rm -rf` 가 든 명령은 권한 거부 · 실패한 e2e 는 `e2e-layout-unit-*` 개체를 남긴다.
+
+### project_state — 다음 시작점 (#199)
+
+✅ **TASK-178 이 닫혔다 (#199)** — 솔루션 목록과 상세가 한 페이지가 됐고(선택 = URL · 행이 배경 @ 버전 · 「업데이트 가능」을 서버 파생 칸으로 말한다 · 0065), 편집기는 「배치 · 오버레이」 두 칸 · 이동 잠금 · 다섯 객체 「사용」 · 위치 입력을 얻었다. 문서가 #195 에 멈춰 있어 #196~#198 이 먼저 지은 절반을 **재범위로 걸러 냈다**(TASK-178.md §S1 · S2 재범위). 후속 후보 넷은 그 절의 「이번에 짓지 않는 것」.
+⚠ **`tsc -b` 가 #198 부터 빨간불이었다** — #198 기록은 「0」이었다. 오류 셋을 고쳤고(`f673f1a1`), 이제 실제 0 이다. 게이트 숫자는 세션 시작에 HEAD 에서 한 번 다시 잰다.
+⚠ **MUI 7 `Switch` 이름 함정** — `inputProps` 는 이름을, `slotProps.input` 단독은 role 을 잃는다 → 둘을 함께 적는다(knowledge_base #199). 관제 `OverrideSwitch` 도 이름 없는 스위치였다(`b3baf59d`).
+
+### my_state — 활성 Milestone 셀 (#199)
+
+〔직전〕 **MS-005/007/008 병행 — #199(2026-09-13, 마감): TASK-178 을 닫았다.** 문서가 #195 에 멈춰 있어 #196~#198 이 먼저 지은 절반을 재범위로 걸러 낸 뒤 S1(솔루션 한 페이지 · 0065 목록 행 뷰 · 선택 = URL) · S2(편집기 「배치 · 오버레이」 · 이동 잠금 · 「사용」 넷 · 위치 입력)를 지었다. 실측이 `tsc -b` 빨간불(#198 기록 0)과 MUI 7 `Switch` 이름 소실을 잡았다. ▶ 다음 = TASK-175 S1. 상세 = [세션로그 #199](session_logs/session_2026-09-13_002.md).
+
+### my_state — 마지막 갱신일 (#199)
+
+〔직전〕 2026-09-13 (#199 마감 — TASK-178 재범위 → S1 · S2 → Done + `tsc -b` 오류 셋 + 관제 스위치 이름 + R1 하베스트. 상세 = [세션로그 #199](session_logs/session_2026-09-13_002.md))
+
+### my_state — 오늘의 세션 Intent 행 (#199)
+
+| **#199** | 2026-09-13 | **브리핑(미푸시 25 · CI 9/5 뒤 없음) → 「정리 안 된 문서부터 · 계획대로」 → TASK-178 재범위(#196~#198 이 먼저 지은 것 대조) · TASK-179 머리 → S1-a 서버(0065 `solution_rows` · `SolutionRow`) → `tsc -b` 빨간불 발견 · fix 분리 → S1 솔루션 한 페이지 → S2 편집기 오버레이 정리 → e2e 가 스위치 이름 · 늦은 `singleclick` 을 잡음 → 전 게이트 → 마감** | TASK-178 · 0065 · SolutionsView/DetailView · LayoutEditorView/Canvas · OverrideSwitch · e2e 3 스펙 · 로케일 3종 · knowledge_base | ✅ **TASK-178 Done** · 커밋 7(코드 5 · 문서 2) `[skip ci]` · solution 299 + 308 · tsc/eslint 0 · vitest 293 · e2e 99 통과 · 1 skip · 실패 2 = sw-packages(기존) · 실측 스크린샷 4 · 마감 푸시 1회(#198 포함 32건) |
+
+### my_state — 다음 시작점 (#199)
+
+〔이전〕 **#199 마감 → 다음 = ① TASK-175 S1**(배경 에디터 화면 · S0 서버 계약 #188 Done · 3차 B 회신 #195 수신). ⚠ **로컬** — `solution-serve-test`(:8080) 는 마감 때 **껐다**. vite dev(:5173) · docker `probe-postgres` · `probe-redis` 는 떠 있다. e2e 를 돌리려면 `solution-serve-test` 를 `test-support,insecure-plaintext` 로 빌드해 다시 띄운다(0065 까지 든 바이너리). ⚠ **세션 시작에 `tsc -b` 를 한 번 잰다** — 기록된 숫자는 틀릴 수 있다(#198 → #199). ⏰ **9/21 CI 풀런 1회**(미검증 코드 커밋 66). 상세 = project_state §다음 시작점.
+
+### my_state — 최근 결정/작업 메모 (#199)
+
+- **#199 (2026-09-13)**: **Master 결정 둘** — 「정리 안 된 문서부터」(TASK-178 이 #195 에 멈춘 것 = 재범위가 먼저) · 「계획대로」(S1-a 서버 파생 칸 · S1 · S2 · 짓지 않을 넷). **AI 판단(Master #198 위임 범위)** — 행 액션 낱말 「복사」로 통일(시안 「복제」) · 삭제 아이콘 유지 · 목록 행은 `SolutionRow` 별도 타입(`Solution` 과 `RETURNING *` 일곱 곳 무변경) · 뷰는 열 명시. **교훈 3** — ⓐ 기록된 게이트 숫자는 HEAD 에서 다시 잰다(#198 「tsc 0」이 틀림) ⓑ 라이브러리가 넣는 기본 속성과 사용자 속성이 합쳐지는 방식은 소스로 확인한다(MUI 7 `Switch` — `inputProps` 는 덮이고 `slotProps.input` 은 대체한다) ⓒ 순서를 뒤집으면 이벤트 타이밍도 뒤집힌다(놓는 순간 도구가 바뀌어 늦은 `singleclick` 이 새 도구로 읽힌다).
+
+### my_state — 참조 세션 로그 행 (#199)
+
+| **#199** | 2026-09-13 | **TASK-178 재범위 → S1 · S2 → Done** — 0065 `solution_rows` · 솔루션 한 페이지 · 편집기 배치 칸 · 이동 잠금 · 「사용」 넷 · 위치 입력 · `tsc -b` 오류 셋 · MUI 7 `Switch` 이름 → [session_2026-09-13_002.md](session_logs/session_2026-09-13_002.md) |
