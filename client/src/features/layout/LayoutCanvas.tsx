@@ -55,6 +55,7 @@ import type {
   Vertex,
   ZoneTaxonomy,
 } from './overlayTypes';
+import { type EditorSelection, type SelectionKind, selectionHas } from './editorSelection';
 import { portEnabled } from './overlayTypes';
 import { linkDrawing } from './linkGeometry';
 
@@ -97,12 +98,7 @@ function minimapChevron(glyph: string): HTMLElement {
   return span;
 }
 
-export type SelectionKind = 'zone' | 'node' | 'link' | 'port' | 'equipment';
-
-export interface EditorSelection {
-  kind: SelectionKind;
-  id: string;
-}
+export type { EditorSelection, SelectionKind } from './editorSelection';
 
 export type PlaceKind = 'node' | 'equipment';
 
@@ -248,7 +244,11 @@ export interface LayoutCanvasProps {
    */
   pickPoint?: boolean;
   onPickPoint?: (x: number, y: number) => void;
-  onSelect?: (selection: EditorSelection | null) => void;
+  /**
+   * 클릭한 대상(빈 곳이면 null). `additive` = Ctrl · ⌘ · Shift 를 누른 클릭 — 같은 종류를 여럿
+   * 고르는 제스처이고, 합칠지는 편집기가 정한다(캔버스는 하나만 안다).
+   */
+  onSelect?: (selection: EditorSelection | null, options: { additive: boolean }) => void;
   onDrawZone?: (polygon: Vertex[]) => void;
   onReshapeZone?: (id: string, polygon: Vertex[]) => void;
   onPlace?: (kind: PlaceKind, pose: OverlayPose) => void;
@@ -837,7 +837,9 @@ export default function LayoutCanvas({
         },
         { hitTolerance: 5 },
       );
-      handlersRef.current.onSelect?.(hit ?? null);
+      const pointer = event.originalEvent as MouseEvent | PointerEvent;
+      const additive = !!(pointer.ctrlKey || pointer.metaKey || pointer.shiftKey);
+      handlersRef.current.onSelect?.(hit ?? null, { additive });
       if (!hit) handlersRef.current.onSelectRobot?.(null);
     });
 
@@ -1275,10 +1277,7 @@ export default function LayoutCanvas({
     if (!layers) return;
     const colors = taxonomyColors(theme);
     const selectedColor = theme.palette.primary.main;
-    const isSelected = (kind: SelectionKind, id: string) => {
-      const sel = selectedRef.current;
-      return sel !== null && sel.kind === kind && sel.id === id;
-    };
+    const isSelected = (kind: SelectionKind, id: string) => selectionHas(selectedRef.current, kind, id);
 
     /** 이 객체를 지금 쓰는가 — 판정이 없으면 설계값 그대로. */
     const inUse = (kind: SelectionKind, id: string, design: boolean | undefined) => {

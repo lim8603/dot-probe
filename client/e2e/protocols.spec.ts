@@ -300,7 +300,7 @@ test('개체 포트의 규약 → 편집기가 읽는다 → 저장 → 솔루�
   // 규약 매체(RF)에 맞춘 읽기 표시와 경고는 시안 회신 뒤(TASK-182 S5) — 지금 확인하는
   // 것은 값이 개체에서 온다는 계약이다. 승격이 통신 ID 없는 RF 포트를 막는 것은
   // 서버 통합 테스트가 덮는다(결정 10).
-  const commIdRow = page.getByTestId('port-unit-card').locator('..');
+  const commIdRow = page.getByTestId('port-card');
   await expect(commIdRow).toContainText('통신 ID');
 
   // 통신 ID 는 개체가 든다 — 기준정보에서 채우면 배치가 그것을 읽는다(화면은 S5).

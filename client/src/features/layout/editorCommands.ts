@@ -69,6 +69,11 @@ export type EditorCommand =
   | { kind: 'move'; collection: PosedCollectionKey; id: string; before: OverlayPose; after: OverlayPose }
   /** 존 정점 이동/추가/삭제(Modify) — 폴리곤 전체를 전후로 보관. */
   | { kind: 'reshape-zone'; id: string; before: Vertex[]; after: Vertex[] }
+  /**
+   * id 변경 — `edit` 는 id 로 대상을 찾으므로 id 자체는 따로 든다. 노드 id 를 가리키는
+   * 참조(링크 시작 · 도착 · 포트 접점)는 `renameCommand` 가 batch 로 함께 고친다.
+   */
+  | { kind: 'rename'; collection: CollectionKey; from: string; to: string }
   /** 사용자 1동작 = 여러 델타 (예: 노드 삭제 + 딸린 링크 삭제). 역순으로 되돌린다. */
   | { kind: 'batch'; commands: EditorCommand[] };
 
@@ -116,6 +121,8 @@ export function applyCommand(doc: OverlayDocument, command: EditorCommand): Over
       }));
     case 'reshape-zone':
       return replaceItem(doc, 'zones', command.id, (it) => ({ ...it, polygon: command.after }));
+    case 'rename':
+      return replaceItem(doc, command.collection, command.from, (it) => ({ ...it, id: command.to }));
     case 'batch':
       return command.commands.reduce(applyCommand, doc);
   }
@@ -142,6 +149,8 @@ export function revertCommand(doc: OverlayDocument, command: EditorCommand): Ove
       }));
     case 'reshape-zone':
       return replaceItem(doc, 'zones', command.id, (it) => ({ ...it, polygon: command.before }));
+    case 'rename':
+      return replaceItem(doc, command.collection, command.to, (it) => ({ ...it, id: command.from }));
     case 'batch':
       return [...command.commands].reverse().reduce(revertCommand, doc);
   }
@@ -254,6 +263,86 @@ export function deleteEquipmentCommand(
     index: working.equipments.findIndex((e) => e.id === equipment.id),
   });
 
+  return commands.length === 1 ? commands[0] : { kind: 'batch', commands };
+}
+
+export type LinkEnd = 'from' | 'to';
+
+/** 링크의 한 끝만 고치는 델타 — 계산 키로 쓰면 TS 가 `Partial<OverlayLink>` 와의 짝을 잃는다. */
+export function linkEndPatch(end: LinkEnd, nodeId: string): Partial<OverlayLink> {
+  return end === 'from' ? { from: nodeId } : { to: nodeId };
+}
+
+/** 그 컬렉션에 이미 있는 id 인가 — id 변경의 중복 판정(중복 id 는 그 칸의 오류로 그린다). */
+export function isIdTaken(doc: OverlayDocument, collection: CollectionKey, id: string): boolean {
+  return (doc[collection] as { id: string }[]).some((it) => it.id === id);
+}
+
+/**
+ * id 를 바꾸는 batch — 노드 id 는 링크(시작 · 도착)와 포트(접점)가 가리키므로 그 참조를 함께
+ * 고친다(디자인 4차 M16 「id 편집이 참조를 함께 고침」). 링크 · 영역 id 는 가리키는 것이 없다.
+ * 호출부가 `isIdTaken` 으로 중복을 먼저 거른다 — 같은 id 가 둘이면 `edit` 가 둘 다 맞춘다.
+ */
+export function renameCommand(
+  doc: OverlayDocument,
+  collection: CollectionKey,
+  from: string,
+  to: string,
+): EditorCommand {
+  const commands: EditorCommand[] = [{ kind: 'rename', collection, from, to }];
+  if (collection === 'nodes') {
+    for (const link of doc.links) {
+      if (link.from !== from && link.to !== from) continue;
+      commands.push({
+        kind: 'edit',
+        collection: 'links',
+        id: link.id,
+        before: { from: link.from, to: link.to },
+        after: { from: link.from === from ? to : link.from, to: link.to === from ? to : link.to },
+      });
+    }
+    for (const port of doc.ports) {
+      if (port.node_id !== from) continue;
+      commands.push({
+        kind: 'edit',
+        collection: 'ports',
+        id: port.id,
+        before: { node_id: from },
+        after: { node_id: to },
+      });
+    }
+  }
+  return commands.length === 1 ? commands[0] : { kind: 'batch', commands };
+}
+
+/**
+ * 고른 것 전부를 지우는 명령 — 여럿이면 batch 하나(사용자 1동작 = 이력 1건). 노드 · 설비는
+ * 딸린 것을 함께 걷는 전용 명령을 쓰고, 앞선 삭제가 반영된 문서에서 다음 것을 찾는다(노드 둘을
+ * 잇는 링크는 첫 노드에서 이미 사라졌다). 문서에 없는 id 는 건너뛴다.
+ */
+export function deleteItemsCommand(
+  doc: OverlayDocument,
+  collection: CollectionKey,
+  ids: readonly string[],
+): EditorCommand | null {
+  const commands: EditorCommand[] = [];
+  let working = doc;
+  for (const id of ids) {
+    const items = working[collection] as Item[];
+    const index = items.findIndex((it) => it.id === id);
+    if (index < 0) continue;
+    const item = items[index];
+    const command: EditorCommand =
+      collection === 'nodes'
+        ? deleteNodeCommand(working, item as OverlayNode)
+        : collection === 'equipments'
+          ? deleteEquipmentCommand(working, item as OverlayEquipment)
+          : // 컬렉션과 항목 타입은 위에서 맞다 — 유니언 좁히기용 캐스트.
+            ({ kind: 'delete', collection, item, index } as EditorCommand);
+    commands.push(command);
+    working = applyCommand(working, command);
+  }
+  if (commands.length === 0) return null;
   return commands.length === 1 ? commands[0] : { kind: 'batch', commands };
 }
 

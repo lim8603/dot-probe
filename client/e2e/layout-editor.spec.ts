@@ -311,7 +311,7 @@ test('레이아웃 편집기 — 영역 그리기 → 속성 편집 → 저장 �
 
   // 속성 편집 — 이름과 분류.
   await nameField.fill('픽존 A');
-  await page.getByLabel('분류').click();
+  await page.getByRole('combobox', { name: '분류' }).click();
   await page.getByRole('option', { name: '충전 영역' }).click();
 
   await page.getByRole('button', { name: '저장', exact: true }).click();
@@ -406,7 +406,7 @@ test('레이아웃 편집기 — 노드 배치 → 링크 연결 → 저장 → 
   await expect(linkCount).toHaveText('1');
 
   // 새 링크가 선택되어 속성 카드가 선다 — 링크는 한 방향이라 방향 칸이 없다(ADR-072).
-  await expect(page.getByLabel('제한 속도 (m/s)')).toBeVisible();
+  await expect(page.getByLabel('제한 속도')).toBeVisible();
   await expect(page.getByLabel('방향')).toHaveCount(0);
 
   await page.getByRole('button', { name: '저장', exact: true }).click();
@@ -435,7 +435,7 @@ test('레이아웃 편집기 — 노드 배치 → 링크 연결 → 저장 → 
   await selectTool(page, '선택', '위 오버레이 편집');
   await page.mouse.click(...p1);
   await expect(page.getByText(/선택: 노드/)).toBeVisible();
-  await page.getByRole('button', { name: '선택 삭제' }).click();
+  await page.getByTestId('node-card').getByRole('button', { name: '삭제' }).click();
   await expect(nodeCount).toHaveText('1');
   await expect(linkCount).toHaveText('0');
 
@@ -491,8 +491,8 @@ test('레이아웃 편집기 — 포트·설비 배치 → 저장 → 서버 반
   await expect(page.getByText('도면을 눌러 고른 개체를 놓습니다, Esc 취소')).toBeVisible();
   await page.mouse.click(box.x + box.width * 0.5, box.y + box.height * 0.7);
   await expect(page.getByTestId('equipments-layer-count')).toHaveText('1');
-  // 배치가 선택되고 카드는 개체 정보를 읽기 전용으로 든다 — 이름·타입 편집 칸은 없다.
-  await expect(page.getByText('이름 · 타입 · 속성은 기준정보에서 고칩니다')).toBeVisible();
+  // 배치가 선택되고 카드는 개체 정보를 읽기 전용으로 든다 — 이름·타입 편집 칸은 없다(설명 문장도 없다 · P2).
+  await expect(page.getByTestId('equipment-card')).toContainText(unitName);
   await expect(page.getByLabel('설비 타입')).toHaveCount(0);
 
   // 같은 노드를 두 번 누르면 다단 랙처럼 두 단이 쌓인다(Master #132).
@@ -509,9 +509,10 @@ test('레이아웃 편집기 — 포트·설비 배치 → 저장 → 서버 반
 
   // 포트 소유(ADR-060 Slice 2) — 방금 만든 1단 포트가 선택돼 있다. 정하기 전엔
   // 패널이 "작업양식이 가리킬 수 없다"고 말하고, 소유 설비를 방금 놓은 배치로 정한다.
-  const ownerMissing = page.getByText('소유 설비를 정하지 않으면 작업양식이 이 포트를 가리킬 수 없습니다');
+  // 문제가 있을 때만 머리 아래 한 줄(디자인 4차 M16) — 사유 문장은 툴팁이 든다.
+  const ownerMissing = page.getByTestId('port-card').getByText('소유 설비 없음');
   await expect(ownerMissing).toBeVisible();
-  await page.getByLabel('소유 설비').click();
+  await page.getByRole('combobox', { name: '소유 설비' }).click();
   await page.getByRole('option', { name: `${unitName} · 포트 0개` }).click();
   await expect(ownerMissing).toHaveCount(0);
 
@@ -697,8 +698,8 @@ test('레이아웃 편집기 — 이동 잠금 · 「사용」 · 위치 입력 
   await drag(page, at, [at[0] + 80, at[1]]);
   await expect(posX).toHaveValue(x0);
 
-  // 위치는 칸마다 입력하고 Enter 에 한 번 반영된다.
-  await posX.fill('12.5');
+  // 위치는 칸마다 mm 정수로 입력하고 Enter 에 한 번 반영된다(계약은 m — 환산은 구현).
+  await posX.fill('12500');
   await posX.press('Enter');
   // 「사용」 — 켜져 있으면 스위치뿐이고, 끄면 「사용 안 함」 글자가 선다.
   const useRow = page.getByTestId('use-row');
@@ -750,6 +751,121 @@ test('선택 도구 Modify — 쓰기 모드에서 꼭짓점 드래그가 영역
   const before = await zoneRing(page);
   await dragZoneVertex(page, [100, 100]);
   expect(await zoneRing(page)).not.toEqual(before);
+});
+
+/**
+ * 편집 카드 한 틀 (TASK-187 S5 · S7 — 디자인 4차 M16 · 질문 D).
+ *
+ * 카드 머리의 id 입력이 참조(링크 시작 · 도착)를 함께 고치고, 중복 id 는 그 칸의 오류로 남아
+ * 반영되지 않는다. 링크의 끝은 콤보로 바꾼다. Ctrl + 클릭으로 같은 종류를 여럿 고르면 머리가
+ * 「n개 선택」이 되고, 「위 맞춤」이 세 노드의 y 를 맞추며, 「사용」은 셋에 한꺼번에 쓰인다.
+ * 전부 저장 뒤 API 로 확인한다 — 편집기 상태가 아니라 서버 문서가 판정이다.
+ */
+test('레이아웃 편집기 — 편집 카드 한 틀: id 편집 · 링크 끝 · 여러 노드 정렬 (TASK-187 S5 · S7)', async ({
+  page,
+  request,
+}) => {
+  const token = await apiToken(request);
+  const auth = { headers: { authorization: `Bearer ${token}` } };
+  const seed = await seedSolution(request, auth, 'card-frame');
+
+  await page.goto(`/solutions/${seed.solutionId}/layout`);
+  const canvas = page.getByTestId('layout-canvas');
+  await expect(canvas.locator('.ol-viewport canvas').first()).toBeVisible();
+  // 화면 좌표는 누를 때마다 다시 잰다 — 오른쪽 패널의 요소를 누르면 Playwright 가 그것을 보이게
+  // 스크롤하면서 캔버스가 함께 밀리는 일이 있다(#202 실측: 47px). 캔버스 크기는 같으므로 비율 자리는
+  // 같은 노드다.
+  const at = async (fx: number, fy: number): Promise<[number, number]> => {
+    const b = (await canvas.boundingBox())!;
+    return [b.x + b.width * fx, b.y + b.height * fy];
+  };
+  const P1: [number, number] = [0.3, 0.3];
+  const P2: [number, number] = [0.6, 0.45];
+  const P3: [number, number] = [0.45, 0.65];
+  const nodeCard = page.getByTestId('node-card');
+  const idField = nodeCard.getByTestId('card-id');
+  /** 놓자마자 그 노드가 선택돼 있다 — 머리의 id 입력으로 이름을 준다(클릭으로 다시 고르지 않는다). */
+  const rename = async (next: string) => {
+    await expect(idField).toBeVisible();
+    await idField.fill(next);
+    await idField.press('Enter');
+    await expect(idField).toHaveValue(next);
+    // id 변경은 피처를 통째로 다시 만든다 — 다음 프레임 전의 히트테스트는 옛 색인을 읽는다(#202 실측).
+    await page.waitForTimeout(400);
+  };
+
+  await selectTool(page, '노드', '클릭으로 노드 배치, Esc 취소');
+  const nodeCount = page.getByTestId('nodes-layer-count');
+  await page.mouse.click(...(await at(...P1)));
+  await expect(nodeCount).toHaveText('1');
+  await rename('gate-1');
+  await page.mouse.click(...(await at(...P2)));
+  await expect(nodeCount).toHaveText('2');
+  const secondId = await idField.inputValue();
+  await page.waitForTimeout(300);
+  await page.mouse.click(...(await at(...P3)));
+  await expect(nodeCount).toHaveText('3');
+  await rename('dock-3');
+
+  // 링크 P1 → P2.
+  await selectTool(page, '링크', '노드 → 노드 순서로 클릭해 연결, Esc 취소');
+  await waitForNodeHitTestable(page, await at(...P1));
+  await page.mouse.click(...(await at(...P1)));
+  await page.waitForTimeout(400);
+  await page.mouse.click(...(await at(...P2)));
+  await expect(page.getByTestId('links-layer-count')).toHaveText('1');
+  // 링크 카드도 같은 틀 — 머리에 id 입력과 삭제 아이콘, 시작 · 도착은 콤보. 도착을 dock-3 으로 돌린다.
+  const linkCard = page.getByTestId('link-card');
+  await expect(linkCard.getByTestId('card-id')).toBeVisible();
+  await expect(linkCard.getByRole('button', { name: '삭제' })).toBeVisible();
+  await expect(linkCard.getByRole('combobox', { name: '시작 노드' })).toHaveText('gate-1');
+  await linkCard.getByRole('combobox', { name: '도착 노드' }).click();
+  await page.getByRole('option', { name: 'dock-3' }).click();
+  await expect(linkCard.getByRole('combobox', { name: '도착 노드' })).toHaveText('dock-3');
+
+  // 둘째 노드를 「gate-1」 로 바꾸려 하면 「중복 id」 — 값은 그대로다.
+  await selectTool(page, '선택', '위 오버레이 편집');
+  await page.waitForTimeout(400);
+  await waitForNodeHitTestable(page, await at(...P2));
+  await page.mouse.click(...(await at(...P2)));
+  await expect(idField).toHaveValue(secondId);
+  await idField.fill('gate-1');
+  await idField.press('Enter');
+  await expect(page.getByTestId('card-id-duplicate')).toBeVisible();
+  await expect(idField).toHaveValue(secondId);
+
+  // Ctrl + 클릭으로 세 노드를 함께 고른다 — 머리 「3개 선택」 · 「정렬」 행 · id 입력 없음.
+  await page.keyboard.down('Control');
+  await page.waitForTimeout(400);
+  await page.mouse.click(...(await at(...P1)));
+  await page.waitForTimeout(400);
+  await page.mouse.click(...(await at(...P3)));
+  await page.keyboard.up('Control');
+  await expect(nodeCard.getByTestId('card-multi-count')).toHaveText('3개 선택');
+  await expect(nodeCard.getByTestId('card-id')).toHaveCount(0);
+  await expect(page.getByText(/선택: 노드 3개/)).toBeVisible();
+  await nodeCard.getByRole('button', { name: '위 맞춤' }).click();
+  // 「사용」 은 셋에 한꺼번에 — 스위치 하나.
+  await nodeCard.getByRole('switch', { name: '사용' }).click();
+  await expect(nodeCard.getByTestId('use-row')).toContainText('사용 안 함');
+
+  await page.getByRole('button', { name: '저장', exact: true }).click();
+  await expect(page.getByText('저장됨', { exact: true })).toBeVisible();
+
+  const saved = await request.get(`/api/v1/solutions/${seed.solutionId}/overlay`, auth);
+  expect(saved.ok()).toBeTruthy();
+  const doc = (await saved.json()) as {
+    data: {
+      nodes: { id: string; position: { x: number; y: number }; enabled?: boolean }[];
+      links: { from: string; to: string }[];
+    };
+  };
+  expect(doc.data.nodes.map((n) => n.id).sort()).toEqual(['dock-3', 'gate-1', secondId].sort());
+  expect(doc.data.links).toEqual([expect.objectContaining({ from: 'gate-1', to: 'dock-3' })]);
+  // 위 맞춤 = y 최대(현장 평면은 y 가 위) — 셋이 같은 y 에 선다.
+  const ys = doc.data.nodes.map((n) => n.position.y);
+  expect(Math.max(...ys) - Math.min(...ys)).toBeLessThan(1e-6);
+  expect(doc.data.nodes.every((n) => n.enabled === false)).toBe(true);
 });
 
 /**

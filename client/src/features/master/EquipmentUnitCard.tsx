@@ -1,4 +1,4 @@
-import { type ReactNode, useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Controller, useForm, useWatch } from 'react-hook-form';
 import { Autocomplete, Box, Chip, Divider, IconButton, Stack, TextField, Tooltip, Typography } from '@mui/material';
 import { useTranslation } from 'react-i18next';
@@ -8,6 +8,8 @@ import { ApiError, type Paged, type components } from '../../api/types';
 import { useAppDispatch } from '../../app/hooks';
 import { normalizeChips } from '../../components/chips';
 import { Edit as EditIcon, SwapHoriz } from '../../components/icons';
+import { CardRow } from '../../components/master/CardRow';
+import { RIGHT_INPUT } from '../../components/master/fieldStyles';
 import EditToggleBar from '../../components/master/EditToggleBar';
 import EquipmentPortsField from '../../components/master/EquipmentPortsField';
 import TypeSwapDialog, { type SwapOption } from '../../components/master/TypeSwapDialog';
@@ -57,19 +59,6 @@ function placementNames(unit: Equipment): string[] {
   );
 }
 
-/** 속성 한 행 — 라벨 왼쪽 96 · 값은 오른쪽 끝을 한 세로선에 맞춘다(규칙 36 · 디자인 4차 M8). */
-function CardRow({ label, children }: { label: string; children: ReactNode }) {
-  return (
-    <Stack direction="row" alignItems="center" spacing={1.5} sx={{ minHeight: 36 }}>
-      <Typography sx={{ width: 96, flex: 'none', fontSize: 12.5, color: 'text.secondary' }}>{label}</Typography>
-      <Box sx={{ flex: 1, minWidth: 0, display: 'flex', justifyContent: 'flex-end', textAlign: 'right' }}>
-        {children}
-      </Box>
-    </Stack>
-  );
-}
-
-const RIGHT = { htmlInput: { sx: { textAlign: 'right' } } } as const;
 
 /**
  * 「설비 속성」 카드 — 설비 페이지 세 칸의 오른쪽(Master #201 「설비만 세 칸」 · 7차 Master
@@ -264,7 +253,7 @@ export default function EquipmentUnitCard({
                     fullWidth
                     error={!!fieldState.error}
                     helperText={fieldState.error?.message}
-                    slotProps={{ htmlInput: { ...RIGHT.htmlInput, 'aria-label': t('equipments.instances.form.name') } }}
+                    slotProps={{ htmlInput: { ...RIGHT_INPUT.htmlInput, 'aria-label': t('equipments.instances.form.name') } }}
                   />
                 )}
               />

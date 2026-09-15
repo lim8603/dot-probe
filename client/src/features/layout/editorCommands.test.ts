@@ -2,8 +2,11 @@ import { describe, expect, it } from 'vitest';
 import {
   applyCommand,
   deleteEquipmentCommand,
+  deleteItemsCommand,
   deleteNodeCommand,
+  isIdTaken,
   nextPortLevel,
+  renameCommand,
   revertCommand,
   type EditorCommand,
 } from './editorCommands';
@@ -178,5 +181,46 @@ describe('deleteNodeCommand — 딸린 링크 동반 삭제', () => {
     const doc = docWith({ nodes: [node('solo')] });
     const command = deleteNodeCommand(doc, doc.nodes[0]);
     expect(command.kind).toBe('delete');
+  });
+});
+
+describe('renameCommand · deleteItemsCommand', () => {
+  it('노드 id 를 바꾸면 링크 시작 · 도착과 포트 접점이 따라가고, 되돌리면 원문서다', () => {
+    const doc = docWith({
+      nodes: [node('n1'), node('n2')],
+      links: [{ id: 'l1', from: 'n1', to: 'n2' }],
+      ports: [{ id: 'p1', node_id: 'n1' }],
+    });
+    const command = renameCommand(doc, 'nodes', 'n1', 'gate-1');
+    const applied = applyCommand(doc, command);
+    expect(applied.nodes.map((n) => n.id)).toEqual(['gate-1', 'n2']);
+    expect(applied.links[0]).toMatchObject({ from: 'gate-1', to: 'n2' });
+    expect(applied.ports[0].node_id).toBe('gate-1');
+    expect(revertCommand(applied, command)).toEqual(doc);
+    expect(isIdTaken(doc, 'nodes', 'n2')).toBe(true);
+    expect(isIdTaken(doc, 'nodes', 'gate-1')).toBe(false);
+  });
+
+  it('링크 id 변경은 참조가 없어 명령 하나다', () => {
+    const doc = docWith({ nodes: [node('n1'), node('n2')], links: [{ id: 'l1', from: 'n1', to: 'n2' }] });
+    const command = renameCommand(doc, 'links', 'l1', 'lane-1');
+    expect(command.kind).toBe('rename');
+    expect(applyCommand(doc, command).links[0].id).toBe('lane-1');
+  });
+
+  it('노드 둘을 함께 지우면 사이 링크는 한 번만 걷히고, 되돌리면 원문서다', () => {
+    const doc = docWith({
+      nodes: [node('n1'), node('n2'), node('n3')],
+      links: [
+        { id: 'l12', from: 'n1', to: 'n2' },
+        { id: 'l23', from: 'n2', to: 'n3' },
+      ],
+    });
+    const command = deleteItemsCommand(doc, 'nodes', ['n1', 'n2'])!;
+    const applied = applyCommand(doc, command);
+    expect(applied.nodes.map((n) => n.id)).toEqual(['n3']);
+    expect(applied.links).toEqual([]);
+    expect(revertCommand(applied, command)).toEqual(doc);
+    expect(deleteItemsCommand(doc, 'nodes', ['missing'])).toBeNull();
   });
 });

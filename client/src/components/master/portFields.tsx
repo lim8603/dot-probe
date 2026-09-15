@@ -1,6 +1,8 @@
 import { MenuItem, Stack, TextField, Typography } from '@mui/material';
 import { useTranslation } from 'react-i18next';
 
+import { CardRow, UnitTag } from './CardRow';
+import { COMBO_CHEVRON_LEFT_SX, RIGHT_INPUT } from './fieldStyles';
 import { PORT_DIRECTIONS, type PortDirection, type PortOffset, directionOf } from './equipmentPortList';
 
 /**
@@ -15,6 +17,7 @@ export function PortDirectionField({
   width = 118,
   helperText,
   fullWidth = false,
+  bare = false,
 }: {
   value: PortDirection | null | undefined;
   onChange: (next: PortDirection | null) => void;
@@ -24,20 +27,26 @@ export function PortDirectionField({
   helperText?: string;
   /** 세로로 쌓는 속성 패널에서는 폭을 꽉 채운다. */
   fullWidth?: boolean;
+  /** 카드 행 안 — 라벨은 행이 들고, 콤보는 v 왼쪽 · 글자 오른쪽(규칙 36). */
+  bare?: boolean;
 }) {
   const { t } = useTranslation('solution');
   return (
     <TextField
       select
       size="small"
-      label={t('port.direction')}
+      label={bare ? undefined : t('port.direction')}
       value={directionOf(value)}
       disabled={disabled}
       // `Both` 는 캐노니컬 기본이라 값으로 싣지 않는다 — 빈 값이 곧 양방향이다.
       onChange={(event) => onChange(event.target.value === 'Both' ? null : (event.target.value as PortDirection))}
       helperText={helperText}
-      slotProps={{ htmlInput: { 'data-testid': 'port-direction' } }}
-      sx={fullWidth ? undefined : { width, flex: 'none' }}
+      slotProps={{
+        htmlInput: { 'data-testid': 'port-direction' },
+        // 라벨이 없는 카드 행에서는 콤보 div 가 접근 이름을 든다.
+        select: bare ? { SelectDisplayProps: { 'aria-label': t('port.direction') } } : undefined,
+      }}
+      sx={{ ...(fullWidth ? {} : { width, flex: 'none' }), ...(bare ? COMBO_CHEVRON_LEFT_SX : {}) }}
     >
       {PORT_DIRECTIONS.map((dir) => (
         <MenuItem key={dir} value={dir}>
@@ -59,10 +68,18 @@ export function PortOffsetField({
   value,
   onChange,
   disabled,
+  layout = 'row',
+  labelWidth = 84,
 }: {
   value: PortOffset | null | undefined;
   onChange: (next: PortOffset | null) => void;
   disabled?: boolean;
+  /**
+   * `row` = 한 줄에 세 칸(포트 표 · 설비 속성). `stacked` = 축마다 카드 한 행(편집기 카드 —
+   * 라벨 왼쪽 · 값 오른쪽, 규칙 36). 같은 값 · 같은 판정이고 배치만 다르다.
+   */
+  layout?: 'row' | 'stacked';
+  labelWidth?: number;
 }) {
   const { t } = useTranslation('solution');
   const current = value ?? null;
@@ -77,6 +94,37 @@ export function PortOffsetField({
     if (!Number.isFinite(parsed)) return;
     onChange({ ...(current ?? { x: 0, y: 0, z: 0 }), [axis]: parsed });
   };
+
+  if (layout === 'stacked') {
+    return (
+      <Stack data-testid="port-offset">
+        {AXES.map((axis) => {
+          const label = `${t('port.offset')} ${t(`port.offsetAxis.${axis}`)}`;
+          return (
+            <CardRow key={axis} label={label} labelWidth={labelWidth}>
+              <TextField
+                size="small"
+                fullWidth
+                value={current ? String(current[axis]) : ''}
+                disabled={disabled}
+                onChange={(event) => patch(axis, event.target.value)}
+                slotProps={{
+                  htmlInput: {
+                    ...RIGHT_INPUT.htmlInput,
+                    step: 1,
+                    inputMode: 'numeric',
+                    'aria-label': label,
+                    'data-testid': `port-offset-${axis}`,
+                  },
+                  input: { endAdornment: <UnitTag>mm</UnitTag> },
+                }}
+              />
+            </CardRow>
+          );
+        })}
+      </Stack>
+    );
+  }
 
   return (
     <Stack direction="row" spacing={0.75} alignItems="center" data-testid="port-offset">

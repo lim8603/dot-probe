@@ -29,6 +29,15 @@ export {
   AccountCircleOutlined as AccountCircle,
   AddOutlined as Add,
   AdjustOutlined as Adjust,
+  // 노드 정렬 여섯 (icon-map §16 `align-*` · `distribute-*`) — 편집기 여러 노드 고르기의 「정렬」 행.
+  // §16 이 적은 `HorizontalDistributeOutlined` · `VerticalDistributeOutlined` 는 이 MUI 판에 없다 —
+  // 세 기둥 · 세 줄 글리프로 대신하고 표 정정은 디자인 창구에 청한다(#202).
+  AlignHorizontalLeftOutlined as AlignLeft,
+  AlignHorizontalRightOutlined as AlignRight,
+  AlignVerticalTopOutlined as AlignTop,
+  AlignVerticalBottomOutlined as AlignBottom,
+  ViewColumnOutlined as DistributeH,
+  ViewStreamOutlined as DistributeV,
   AltRouteOutlined as AltRoute,
   ApartmentOutlined as Apartment,
   ArrowBackOutlined as ArrowBack,
