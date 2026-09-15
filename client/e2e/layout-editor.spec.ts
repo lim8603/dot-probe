@@ -580,6 +580,70 @@ test('레이아웃 편집기 — 포트·설비 배치 → 저장 → 서버 반
   expect(gone.status(), `unit delete (${gone.status()})`).toBe(204);
 });
 
+/**
+ * 디자인 4차 M2 · Master #201 「편집기 저장 때 함께」 — 편집기에서 고친 개체 포트의 오프셋은
+ * 편집기 「저장」 한 번에 설비 개체로 간다. 오버레이 저장은 개체 파생 키를 벗기므로, 이 흐름이
+ * 없으면 값이 조용히 사라진다. 놓자마자 고치는 경우(기준선에 없는 포트)를 일부러 지난다.
+ */
+test('레이아웃 편집기 — 개체 포트 오프셋을 고치면 저장이 개체에 쓴다 (M2)', async ({ page, request }) => {
+  const token = await apiToken(request);
+  const auth = { headers: { authorization: `Bearer ${token}` } };
+  const seed = await seedSolution(request, auth, 'unit-offset');
+
+  // 포트 하나(A1)를 선언한 타입과 그 개체.
+  const stamp = Date.now();
+  const typeRes = await request.post('/api/v1/equipment-types', {
+    ...auth,
+    data: {
+      name: `e2e-m2-type-${stamp}`,
+      kind: 'Conveyor',
+      ports: { rows: 1, cols: 1, levels: 1, cells: [{ id: 'A1', row: 0, col: 0, level: 0, enabled: true }] },
+    },
+  });
+  expect(typeRes.ok(), `type seed (${typeRes.status()})`).toBeTruthy();
+  const typeId = ((await typeRes.json()) as { id: string }).id;
+  const unitName = `e2e-m2-unit-${stamp}`;
+  const unitRes = await request.post('/api/v1/equipments', { ...auth, data: { name: unitName, type_id: typeId } });
+  expect(unitRes.ok(), `unit seed (${unitRes.status()})`).toBeTruthy();
+  const unitId = ((await unitRes.json()) as { id: string }).id;
+
+  try {
+    await page.goto(`/solutions/${seed.solutionId}/layout`);
+    const canvas = page.getByTestId('layout-canvas');
+    await expect(canvas.locator('.ol-viewport canvas').first()).toBeVisible();
+    const box = (await canvas.boundingBox())!;
+
+    // 배치 칸(편집기의 첫 칸)에서 개체를 고르고 도면을 눌러 놓는다 — 포트가 따라온다.
+    await expect(page.getByTestId('equipment-picker')).toBeVisible();
+    await page.getByTestId('equipment-picker-row').filter({ hasText: unitName }).click();
+    await page.mouse.click(box.x + box.width * 0.5, box.y + box.height * 0.5);
+    await expect(page.getByTestId('equipments-layer-count')).toHaveText('1');
+    await expect(page.getByTestId('ports-layer-count')).toHaveText('1');
+
+    // 설비 카드의 포트 표시에서 A1 을 고르면 포트 카드가 선다 — 오프셋은 여기서도 고친다.
+    await page.getByTestId('equipment-unit-ports').getByRole('button', { name: 'A1' }).click();
+    await expect(page.getByTestId('port-unit-card')).toContainText('A1');
+    await page.getByLabel('오프셋 X').fill('120');
+    await page.getByLabel('오프셋 Y').fill('0');
+    await page.getByLabel('오프셋 Z').fill('900');
+
+    await page.getByRole('button', { name: '저장', exact: true }).click();
+    await expect(page.getByText('저장됨', { exact: true })).toBeVisible();
+    const unit = (await (await request.get(`/api/v1/equipments/${unitId}`, auth)).json()) as {
+      ports: { id: string; offset?: { x: number; y: number; z: number } }[];
+    };
+    expect(unit.ports[0]).toMatchObject({ id: 'A1', offset: { x: 120, y: 0, z: 900 } });
+  } finally {
+    // 놓인 개체는 지워지지 않는다 — 배치를 걷고 개체 · 타입 순서로 지운다.
+    await request.put(`/api/v1/solutions/${seed.solutionId}/overlay`, {
+      ...auth,
+      data: { data: { zones: [], nodes: [], links: [], ports: [], equipments: [] } },
+    });
+    await request.delete(`/api/v1/equipments/${unitId}`, auth);
+    await request.delete(`/api/v1/equipment-types/${typeId}`, auth);
+  }
+});
+
 /** 화면 두 점 사이를 끈다 — 점 피처의 Modify 는 누른 자리가 그 점 위여야 잡힌다. */
 async function drag(page: Page, from: [number, number], to: [number, number]): Promise<void> {
   await page.mouse.move(...from);

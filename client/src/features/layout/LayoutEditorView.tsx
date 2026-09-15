@@ -541,6 +541,8 @@ export default function LayoutEditorView() {
       try {
         for (const [unitId, list] of byUnit) {
           const { data, etag } = await apiClient.getWithMeta<EquipmentUnit>(`/equipments/${unitId}`);
+          const ports = applyUnitPortChanges(portsOf(data.ports), list);
+          if (!ports) continue;
           await apiClient.put<EquipmentUnit>(
             `/equipments/${unitId}`,
             {
@@ -549,7 +551,7 @@ export default function LayoutEditorView() {
               properties: data.properties,
               capabilities: data.capabilities,
               organization_id: data.organization_id ?? null,
-              ports: applyUnitPortChanges(portsOf(data.ports), list),
+              ports,
             },
             etag ? { ifMatch: etag } : undefined,
           );
