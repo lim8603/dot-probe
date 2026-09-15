@@ -5,6 +5,8 @@ import EmptyState from '../EmptyState';
 
 /** 시안 `cLeft` — 좌측 목록 고정 폭. */
 const LIST_WIDTH = 452;
+/** 셋째 칸 고정 폭 — 설비 속성 카드(디자인 4차 M7 답 · 가운데가 줄어든다). */
+const ASIDE_WIDTH = 440;
 
 export interface MasterDetailLayoutProps {
   /** 좌측 목록(레퍼런스 tier). */
@@ -12,6 +14,11 @@ export interface MasterDetailLayoutProps {
   /** 우측 상세 — 선택이 없으면 `null` 을 주고 `placeholder` 가 대신 선다. */
   detail: ReactNode | null;
   placeholder: { title: string; description: string };
+  /**
+   * 셋째 칸(선택) — 상세 옆에 붙는 카드. 설비 페이지만 쓴다(Master #201 「설비만 세 칸」 —
+   * 포트가 많은 개체의 속성은 넓은 칸이 든다). 상세 안에 넣으면 테두리가 두 겹이 된다(규칙 8).
+   */
+  aside?: ReactNode | null;
 }
 
 /**
@@ -30,6 +37,7 @@ export default function MasterDetailLayout({
   list,
   detail,
   placeholder,
+  aside,
 }: MasterDetailLayoutProps) {
   return (
     <Box
@@ -59,7 +67,8 @@ export default function MasterDetailLayout({
         variant="outlined"
         sx={{
           flex: 1,
-          minWidth: { md: 430 },
+          // 셋째 칸이 서면 가운데가 줄어든다(디자인 4차 M7 답 — 목록 · 속성은 고정 폭).
+          minWidth: { md: aside ? 280 : 430 },
           display: 'flex',
           flexDirection: 'column',
           minHeight: 420,
@@ -76,6 +85,22 @@ export default function MasterDetailLayout({
           </Box>
         )}
       </Paper>
+      {aside && (
+        <Paper
+          variant="outlined"
+          data-testid="master-detail-aside"
+          sx={{
+            width: { xs: '100%', md: ASIDE_WIDTH },
+            flex: '0 0 auto',
+            display: 'flex',
+            flexDirection: 'column',
+            minHeight: 420,
+            overflow: 'hidden',
+          }}
+        >
+          {aside}
+        </Paper>
+      )}
     </Box>
   );
 }

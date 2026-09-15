@@ -241,6 +241,20 @@
         "typeSwapNone": "No vendor model of this kind ({{kind}}) yet — register a type first",
         "typeSwapGeneric": "(generic · system)"
       },
+      "card": {
+        "title": "Equipment properties",
+        "edit": "Edit"
+      },
+      "swap": {
+        "action": "Swap type",
+        "title": "Swap type",
+        "subtitle": "Change the type {{name}} points at",
+        "note": "Ports follow the new type's cells; settings under the same key carry over",
+        "empty": "No other type of this kind — register a type first",
+        "pick": "Pick a type",
+        "apply": "Swap type",
+        "done": "{{name}} → {{type}} — now listed under that type"
+      },
       "ports": {
         "title": "Ports",
         "count": "{{count}} port(s)",

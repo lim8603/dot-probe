@@ -241,6 +241,20 @@
         "typeSwapNone": "该种类（{{kind}}）尚无实际型号 — 请先在基础数据中登记类型",
         "typeSwapGeneric": "（通用 · 系统提供）"
       },
+      "card": {
+        "title": "设备属性",
+        "edit": "编辑"
+      },
+      "swap": {
+        "action": "更换类型",
+        "title": "更换类型",
+        "subtitle": "更改 {{name}} 指向的类型",
+        "note": "端口按新类型的格子排列，相同键的设置沿用",
+        "empty": "没有同种类的其他类型 — 请先登记类型",
+        "pick": "请选择类型",
+        "apply": "更换类型",
+        "done": "{{name}} → {{type}} — 现列于该类型的个体列表"
+      },
       "ports": {
         "title": "货口",
         "count": "{{count}} 个货口",

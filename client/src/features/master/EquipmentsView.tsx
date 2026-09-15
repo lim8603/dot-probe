@@ -39,6 +39,7 @@ import {
   type SpecValues,
 } from '../../components/CrudForm/schemaSpec';
 import EquipmentInstancePanel from './EquipmentInstancePanel';
+import EquipmentUnitCard from './EquipmentUnitCard';
 import { formatPortSummary } from './equipmentPorts';
 import { useCrudResource } from '../../hooks/useCrudResource';
 import { useCrudEditDialog } from '../../hooks/useCrudEditDialog';
@@ -55,6 +56,7 @@ import { useOrganizations, useOrganizationLabel } from './useOrganizations';
 
 type EquipmentType = components['schemas']['EquipmentType'];
 type UpsertEquipmentType = components['schemas']['UpsertEquipmentType'];
+type Equipment = components['schemas']['Equipment'];
 type EquipmentKindDef = components['schemas']['EquipmentKindDef'];
 
 /**
@@ -151,9 +153,11 @@ function asObject(value: unknown): Record<string, unknown> {
  * 않는다(Master #188 — 전기 사양은 설치 도면, 매체는 규약 · 종류별 사양은 `spec` 그대로).
  *
  * **편집은 카드 안**(TASK-180 S9 · 규칙 13 · 시안 3차 A 5.3): 「편집」이 이름 · 제조사 · 종류 ·
- * 치수 · 제원을 풀고 저장 막대가 닫는다. 포트 배열은 타입 추가에서 정하고 카드에서는 읽는다
- * (시안 「포트 배열은 타입 추가에서 정합니다」 — 개체 포트는 개체 소유라 바꿔도 등록된 개체에
- * 닿지 않는다, ADR-066 Amendment 2). 범용(시스템) 타입은 「편집」이 잠기고 사유가 선다(규칙 18).
+ * 치수 · 제원 · **포트 배열**을 풀고 저장 막대가 닫는다. 포트 수와 셀 구조는 타입에서만 바뀌고
+ * 등록된 개체가 따라간다(ADR-066 결정 4). 범용(시스템) 타입은 「편집」이 잠기고 사유가 선다(규칙 18).
+ *
+ * **세 칸**(Master #201 「설비만 세 칸」 · 7차 Master 스케치): 타입 목록 · 타입 머리 + 개체 목록 ·
+ * 고른 개체의 「설비 속성」 카드(`EquipmentUnitCard`, 440 — `MasterDetailLayout.aside`).
  */
 export default function EquipmentsView() {
   const { t, i18n } = useTranslation('solution');
@@ -162,6 +166,10 @@ export default function EquipmentsView() {
   const canWrite = usePermission('solution:write');
   const crud = useCrudResource<EquipmentType, UpsertEquipmentType>('equipment-types');
   const { selected, selectedId, toggle } = useMasterDetailSelection(crud.items);
+  // 세 칸의 오른쪽 = 고른 개체(Master #201 「설비만 세 칸」). 다른 타입을 고르면 카드가 서지 않는다.
+  const [selectedUnit, setSelectedUnit] = useState<Equipment | null>(null);
+  const [unitRefresh, setUnitRefresh] = useState(0);
+  const unitForType = selected && selectedUnit?.type_id === selected.id ? selectedUnit : null;
 
   // null = 로딩 중(추가/편집 게이트) · [] = 로드 실패(폴백 목록 + 전 종류 JSON 모드).
   const [kindDefs, setKindDefs] = useState<EquipmentKindDef[] | null>(null);
@@ -498,6 +506,24 @@ export default function EquipmentsView() {
   return (
     <Box sx={{ p: 2, height: '100%', boxSizing: 'border-box' }}>
       <MasterDetailLayout
+        aside={
+          selected && unitForType ? (
+            <EquipmentUnitCard
+              key={unitForType.id}
+              unit={unitForType}
+              type={selected}
+              canWrite={canWrite}
+              onSaved={(unit) => {
+                setSelectedUnit(unit);
+                setUnitRefresh((n) => n + 1);
+              }}
+              onSwapped={() => {
+                setSelectedUnit(null);
+                setUnitRefresh((n) => n + 1);
+              }}
+            />
+          ) : null
+        }
         placeholder={{
           title: t('equipments.detail.placeholderTitle'),
           description: t('equipments.detail.placeholderDescription'),
@@ -562,7 +588,6 @@ export default function EquipmentsView() {
               footer={
                 editing ? (
                   <EditToggleBar
-                    note={t('equipments.detail.saveNote', { count: selected.instance_count })}
                     onCancel={cancelEdit}
                     onSave={() => void saveInline()}
                     saving={inlineSaving}
@@ -749,7 +774,14 @@ export default function EquipmentsView() {
                 </Stack>
               }
             >
-              <EquipmentInstancePanel key={selected.id} type={selected} canWrite={canWrite} />
+              <EquipmentInstancePanel
+                key={selected.id}
+                type={selected}
+                canWrite={canWrite}
+                selectedUnitId={unitForType?.id ?? null}
+                onSelectUnit={setSelectedUnit}
+                refreshToken={unitRefresh}
+              />
             </MasterDetailShell>
           ) : null
         }

@@ -144,11 +144,11 @@ test('설비 타입·개체 2-tier — 범용 시드·포트 배열·치수·일
   await expect(page.getByText('정격 출력')).toBeVisible();
   await expect(page.getByText('7.5')).toBeVisible();
 
-  // ── 타입 편집 = 카드 인라인(TASK-180 S9 · 시안 3차 A 5.3) — 치수 · 제원을 고치고 저장한다.
-  // 포트 배열은 타입 추가에서 정하므로 카드에서는 읽기다(저장 막대 안내가 그렇게 말한다).
+  // ── 타입 편집 = 카드 인라인(TASK-180 S9) — 치수 · 제원을 고치고 저장한다. 포트 배열도 여기서
+  // 고친다(ADR-066 결정 4 — 포트 수와 셀 구조는 타입에서만 바뀐다).
   await page.getByTestId('detail-edit').click();
   await expect(page.getByTestId('detail-editing')).toBeVisible();
-  await expect(page.getByTestId('edit-toggle-note')).toContainText('포트 배열은 타입 추가에서 정합니다');
+  await expect(page.getByTestId('cell-array-cols')).toHaveValue('2');
   await page.getByLabel('D', { exact: true }).fill('300');
   await page.getByTestId('type-spec-editor').getByLabel('정격 출력').fill('11');
   await page.getByTestId('edit-toggle-save').click();
@@ -186,26 +186,29 @@ test('설비 타입·개체 2-tier — 범용 시드·포트 배열·치수·일
   await expect(rowByName(page, unitNames[0])).toBeVisible();
   await page.getByRole('button', { name: '전체', exact: true }).click();
 
-  // 편집 다이얼로그에 「타입 교체」가 선다 — 같은 종류의 실제 모델만 후보(시안 §4).
-  await rowByName(page, unitNames[0]).getByRole('button', { name: '편집' }).click();
-  await expect(dialog.getByText('설비 개체 편집')).toBeVisible();
-  await expect(dialog.getByRole('combobox', { name: '타입 교체' })).toBeVisible();
-  await expect(
-    dialog.getByText(/포트는 새 타입의 칸을 따르고|실제 모델이 아직 없습니다/),
-  ).toBeVisible();
-  // 포트는 개체가 소유한다(ADR-066 Amendment 2 · 4) — 등록 때 타입 배열(1×2 · A2 사용 안 함 ·
-  // 출고 · 오프셋)이 채웠다. 셀 구조 타입이라 격자 칸으로 선다(디자인 4차 M1 · M6) — 칸은 키만
-  // 보이고 방향 · 사용 여부는 툴팁이 든다. 고친 것은 고른 포트 상세다.
-  const portRows = dialog.getByTestId('equipment-port-row');
+  // 개체를 고르면 오른쪽 「설비 속성」 카드가 선다(세 칸 · Master #201). 「타입 교체」는 머리 아이콘 —
+  // 같은 종류의 실제 모델만 후보(공통 교체 다이얼로그 · ADR-069).
+  await rowByName(page, unitNames[0]).click();
+  const card = page.getByTestId('equipment-unit-card');
+  await expect(card).toBeVisible();
+  await card.getByRole('button', { name: '타입 교체' }).click();
+  await expect(dialog.getByText('타입 교체', { exact: true }).first()).toBeVisible();
+  await dialog.getByRole('button', { name: '취소' }).click();
+  await expect(dialog).toBeHidden();
+  // 포트는 개체가 소유한다(ADR-066) — 등록 때 타입 배열(1×2 · A2 사용 안 함 · 출고 · 오프셋)이
+  // 채웠다. 셀 구조 타입이라 격자 칸으로 선다(디자인 4차 M1 · M6) — 칸은 키만 보이고 방향 · 사용
+  // 여부는 툴팁이 든다. 고친 것은 고른 포트 상세다.
+  const portRows = card.getByTestId('equipment-port-row');
   await expect(portRows).toHaveCount(2);
-  await expect(dialog.getByText('2포트 · 비활성 1')).toBeVisible();
+  await expect(card.getByText('2포트 · 비활성 1')).toBeVisible();
   await expect(portRows.nth(1)).toHaveAttribute('title', /출고/);
   await expect(portRows.nth(1)).toHaveAttribute('title', /사용 안 함/);
   // 포트의 수는 타입이 정한다(ADR-066 결정 4) — 개체는 더하거나 지우지 않고 값만 고친다.
-  await expect(dialog.getByRole('button', { name: '+ 포트' })).toHaveCount(0);
-  await expect(dialog.getByRole('button', { name: '삭제', exact: true })).toHaveCount(0);
+  await expect(card.getByRole('button', { name: '+ 포트' })).toHaveCount(0);
+  await expect(card.getByRole('button', { name: '삭제', exact: true })).toHaveCount(0);
+  await card.getByTestId('unit-card-edit').click();
   await portRows.nth(0).click();
-  const portDetail = dialog.getByTestId('equipment-port-selected');
+  const portDetail = card.getByTestId('equipment-port-selected');
   await portDetail.getByLabel('별칭').fill('좌측 입고');
   // 통신 ID 는 **규약 매체가 RF 일 때만** 선다 — IR 은 마주봄이 주소다(규칙 24).
   await expect(portDetail.getByLabel('통신 ID')).toBeHidden();
@@ -217,8 +220,8 @@ test('설비 타입·개체 2-tier — 범용 시드·포트 배열·치수·일
   await page.getByRole('option', { name: '입고' }).click();
   await portDetail.getByLabel('오프셋 X').fill('120');
   await portDetail.getByLabel('오프셋 Z').fill('900');
-  await dialog.getByRole('button', { name: '저장' }).click();
-  await expect(dialog).toBeHidden();
+  await card.getByTestId('edit-toggle-save').click();
+  await expect(card.getByTestId('edit-toggle-save')).toBeHidden();
   await expect(rowByName(page, unitNames[0]).getByText('2포트 · 비활성 1')).toBeVisible();
 
   // API: 개체는 타입을 가리키고, 종류·타입 이름을 타입에서 읽는다.
