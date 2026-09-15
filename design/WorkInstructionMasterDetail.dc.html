@@ -57,7 +57,7 @@
           </div>
           <div style="{{ mDateStyle }}">{{ m.updated }}</div>
           <div style="{{ m._delCell }}">
-            <button style="{{ m._delBtn }}" onClick="{{ m._onDel }}" title="{{ m.delTip }}">삭제</button>
+            <button style="{{ m._delBtn }}" onClick="{{ m._onDel }}" title="{{ m.delTip }}"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M3 6h18"></path><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path></svg></button>
           </div>
         </div>
       </sc-for>
@@ -476,7 +476,8 @@ class Component extends DCLogic {
       // 행 삭제(#195 A 7.1) — 코드에 있는 액션을 시안에 세웠다
       delTip: "이 작업지시서를 지웁니다 — 핀한 솔루션이 있으면 막힙니다",
       _delCell: "display:flex; align-items:center; justify-content:flex-end;",
-      _delBtn: "background:transparent; border:1px solid " + t.border + "; border-radius:4px; padding:3px 7px; font:inherit; font-size:11px; font-weight:700; white-space:nowrap; color:" + t.textMute + "; cursor:pointer;",
+      // 격자 안 액션 = 아이콘 버튼 28×28(기준정보 공통 · 마스터 요청 2026-09-15)
+      _delBtn: "flex:none; width:28px; height:28px; padding:0; display:flex; align-items:center; justify-content:center; border-radius:4px; border:1px solid " + (false ? t.borderSoft : t.border) + "; background:" + t.paper + "; color:" + (false ? t.textFaint : "#D32F2F") + "; cursor:" + (false ? "default" : "pointer") + ";",
       _onDel: (e) => { e.stopPropagation(); this.setState(p => ({ deleted: Object.assign({}, p.deleted, { [m.id]: true }), selected: p.selected === m.id ? null : p.selected })); },
     }));
 

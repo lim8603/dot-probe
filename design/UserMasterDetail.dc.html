@@ -140,11 +140,25 @@
 
       <div style="{{ rbacWrap }}">
         <div style="{{ subHeadTitle }}">권한 (RBAC)</div>
-        <div style="{{ rbacGrid }}">
-          <sc-for list="{{ rbacRows }}" as="p" hint-placeholder-count="4">
+        <!-- 역할 사다리 = 행렬 한 표(권한 행 × 역할 열) · 이 사용자의 역할 열만 강조 -->
+        <div style="{{ rbacTable }}">
+          <div style="{{ rbacHeadRow }}">
+            <div style="{{ rbacTh }}">권한</div>
+            <sc-for list="{{ rbacRoles }}" as="rr" hint-placeholder-count="4">
+              <div style="{{ rr._th }}">
+                <span>{{ rr.label }}</span>
+                <sc-if value="{{ rr.isSel }}" hint-placeholder-val="{{ false }}">
+                  <span style="{{ rbacNowChip }}">이 사용자</span>
+                </sc-if>
+              </div>
+            </sc-for>
+          </div>
+          <sc-for list="{{ rbacRows }}" as="p" hint-placeholder-count="5">
             <div style="{{ rbacRow }}">
               <span style="{{ rbacLabel }}">{{ p.label }}</span>
-              <span style="{{ p._style }}">{{ p.valueLabel }}</span>
+              <sc-for list="{{ p.cells }}" as="c" hint-placeholder-count="4">
+                <div style="{{ c._cell }}"><span style="{{ c._mark }}">{{ c.mark }}</span></div>
+              </sc-for>
             </div>
           </sc-for>
         </div>
@@ -390,7 +404,7 @@ class Component extends DCLogic {
     const hasNext = uEnd < sorted.length;
 
     const sel = this.USERS.find(u => u.id === s.selected) || null;
-    let attrs = [], rbacRows = [], selLockLabel = "", selIsLocked = false;
+    let attrs = [], rbacRows = [], rbacRoles = [], selLockLabel = "", selIsLocked = false;
     const rbacYes = "display:inline-flex; align-items:center; height:20px; padding:0 8px; border-radius:4px; font-size:11.5px; font-weight:600; background:" + (dark ? "rgba(46,125,50,.22)" : "rgba(46,125,50,.10)") + "; color:" + t.success + ";";
     const rbacNo = "display:inline-flex; align-items:center; height:20px; padding:0 8px; border-radius:4px; font-size:11.5px; font-weight:600; background:" + (dark ? "#2a2a2a" : "#eceff1") + "; color:" + t.textFaint + ";";
     if (sel) {
@@ -425,10 +439,23 @@ class Component extends DCLogic {
         { label: "솔루션 승격", need: 3 },
         { label: "소프트웨어 패키지 · 릴리즈 등록 · 강제 종료", need: 4 },
       ];
-      rbacRows = PERM_DEFS.map(d => {
-        const ok = rank >= d.need;
-        return { label: d.label, value: ok, valueLabel: ok ? "허용" : "거부", _style: ok ? rbacYes : rbacNo };
+      const ROLES = [{ label: "오퍼레이터", rank: 1 }, { label: "매니저", rank: 2 }, { label: "관리자", rank: 3 }, { label: "개발자", rank: 4 }];
+      const selBg = dark ? "rgba(66,165,245,.10)" : "rgba(21,101,192,.06)";
+      rbacRoles = ROLES.map(r => {
+        const isSel = r.rank === rank;
+        return { label: r.label, isSel: isSel, _th: "display:flex; flex-direction:column; align-items:center; justify-content:center; gap:4px; padding:8px 6px; font-size:11px; font-weight:700; text-transform:uppercase; letter-spacing:.03em; color:" + (isSel ? t.primary : t.textFaint) + "; background:" + (isSel ? selBg : "transparent") + "; border-radius:6px 6px 0 0;" };
       });
+      rbacRows = PERM_DEFS.map(d => ({
+        label: d.label,
+        cells: ROLES.map(r => {
+          const ok = r.rank >= d.need, isSel = r.rank === rank;
+          return {
+            mark: ok ? "허용" : "—",
+            _cell: "display:flex; align-items:center; justify-content:center; align-self:stretch; background:" + (isSel ? selBg : "transparent") + ";",
+            _mark: ok ? (isSel ? rbacYes : "font-size:11.5px; font-weight:600; color:" + t.textMute + ";") : "font-size:12px; font-weight:600; color:" + t.textFaint + ";",
+          };
+        }),
+      }));
       selLockLabel = selIsLocked ? "잠금 해제" : "계정 잠금";
     }
 
@@ -577,10 +604,13 @@ class Component extends DCLogic {
 
       rbacWrap: "flex:1; overflow:auto; padding:16px 20px 20px;",
       subHeadTitle: "font-size:15px; font-weight:600; color:" + t.text + "; margin-bottom:12px;",
-      rbacGrid: "display:grid; grid-template-columns:repeat(auto-fit, minmax(260px, 1fr)); gap:10px 20px; max-width:760px;",
-      rbacRow: "display:flex; align-items:center; justify-content:space-between; gap:10px; padding:10px 14px; border:1px solid " + t.border + "; border-radius:8px; background:" + t.cardBg + ";",
-      rbacLabel: "font-size:13px; color:" + t.text + ";",
-      rbacRows: rbacRows,
+      rbacTable: "display:flex; flex-direction:column; border:1px solid " + t.border + "; border-radius:8px; overflow:hidden; background:" + t.paper + ";",
+      rbacHeadRow: "display:grid; grid-template-columns:minmax(180px,1.6fr) repeat(4, minmax(0,1fr)); gap:0; padding:0 14px; background:" + t.headBg + "; border-bottom:1px solid " + t.border + ";",
+      rbacTh: "display:flex; align-items:center; padding:8px 0; font-size:11px; font-weight:700; text-transform:uppercase; letter-spacing:.03em; color:" + t.textFaint + ";",
+      rbacNowChip: "display:inline-flex; align-items:center; height:16px; padding:0 6px; border-radius:8px; font-size:10px; font-weight:700; letter-spacing:0; text-transform:none; white-space:nowrap; background:" + t.primary + "; color:#fff;",
+      rbacRow: "display:grid; grid-template-columns:minmax(180px,1.6fr) repeat(4, minmax(0,1fr)); gap:0; align-items:center; padding:0 14px; min-height:40px; border-bottom:1px solid " + t.borderSoft + ";",
+      rbacLabel: "font-size:13px; color:" + t.text + "; padding:10px 0;",
+      rbacRows: rbacRows, rbacRoles: rbacRoles,
 
       subHeadTitleTight: "font-size:15px; font-weight:600; color:" + t.text + ";",
       starMark: "color:" + t.primary + "; font-weight:700;",

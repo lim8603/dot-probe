@@ -119,6 +119,7 @@ a { color: #1565C0; } a:hover { color: #0D47A1; }
           <sc-if value="{{ showLinkLayer }}" hint-placeholder-val="{{ true }}">
             <sc-for list="{{ links }}" as="l" hint-placeholder-count="4">
               <line x1="{{ l.x1 }}" y1="{{ l.y1 }}" x2="{{ l.x2 }}" y2="{{ l.y2 }}" stroke="{{ l._stroke }}" stroke-width="{{ l._width }}" stroke-dasharray="{{ l._dash }}" style="pointer-events:none;"></line>
+              <polygon points="{{ l._arrow }}" fill="{{ l._stroke }}" style="pointer-events:none;"></polygon>
             </sc-for>
             <sc-for list="{{ linkHits }}" as="lh" hint-placeholder-count="4">
               <line x1="{{ lh.x1 }}" y1="{{ lh.y1 }}" x2="{{ lh.x2 }}" y2="{{ lh.y2 }}" stroke="transparent" stroke-width="16" style="cursor:pointer; pointer-events:stroke;" onClick="{{ lh._onClick }}"></line>
@@ -182,7 +183,6 @@ a { color: #1565C0; } a:hover { color: #0D47A1; }
               <span style="{{ tp._owner }}">{{ tp.owner }}</span>
             </div>
           </sc-for>
-          <div style="{{ trayCaption }}">노드를 정해야 맵에 자리를 갖습니다</div>
         </div>
       </sc-if>
 
@@ -202,7 +202,6 @@ a { color: #1565C0; } a:hover { color: #0D47A1; }
           <sc-if value="{{ jumpMissed }}" hint-placeholder-val="{{ false }}">
             <span style="{{ jumpMissStyle }}">{{ jumpMissText }}</span>
           </sc-if>
-          <span style="{{ jumpFootStyle }}">{{ jumpFootText }}</span>
         </div>
       </sc-if>
 
@@ -268,29 +267,22 @@ a { color: #1565C0; } a:hover { color: #0D47A1; }
               </div>
             </sc-for>
             <sc-if value="{{ instEmpty }}" hint-placeholder-val="{{ false }}">
-              <span style="{{ instHint }}">미배치 개체가 없습니다 — 기준정보에서 등록합니다</span>
+              <span style="{{ instHint }}">미배치 개체 없음</span>
             </sc-if>
           </div>
-          <span style="{{ instHint }}">{{ placeHint }}</span>
-          <sc-if value="{{ moveLocked }}" hint-placeholder-val="{{ true }}">
-            <span style="{{ placeLockHint }}">{{ placeLockText }}</span>
-          </sc-if>
           <span style="{{ instRegLink }}" onClick="{{ onOpenMaster }}">＋ 기준정보에서 등록</span>
         </div>
       </sc-if>
 
       <sc-if value="{{ isOverlayTab }}" hint-placeholder-val="{{ true }}">
-        <div style="{{ propHead }}">선택 요소 속성</div>
-
         <sc-if value="{{ isReadonly }}" hint-placeholder-val="{{ false }}">
-          <div style="{{ rbacInlineCaption }}">{{ lockIconSm }}편집 권한이 없습니다 (solution:write 필요)</div>
+          <div style="{{ rbacInlineCaption }}">{{ lockIconSm }}편집 권한 없음 (solution:write)</div>
         </sc-if>
 
         <!-- 개체 고르기 (설비 도구) -->
         <sc-if value="{{ isInstPicker }}" hint-placeholder-val="{{ false }}">
           <div style="{{ propCard }}">
             <span style="{{ propKindChip }}">개체 고르기</span>
-            <span style="{{ instHint }}">기준정보에 등록된 개체를 골라 도면에 놓습니다 — 편집기는 개체를 만들지 않습니다</span>
             <div style="{{ instListWrap }}">
               <sc-for list="{{ instRows }}" as="ir" hint-placeholder-count="5">
                 <div style="{{ ir._row }}" onClick="{{ ir._onClick }}" title="{{ ir.tooltip }}">
@@ -306,115 +298,41 @@ a { color: #1565C0; } a:hover { color: #0D47A1; }
           </div>
         </sc-if>
 
-        <!-- 포트 -->
-        <sc-if value="{{ isPortSel }}" hint-placeholder-val="{{ true }}">
+        <!-- 설비 · 포트 — 머리 · 라벨 열 · 순서가 노드 · 링크 · 영역 카드와 같은 틀이다(M16) -->
+        <sc-if value="{{ isEquipSel }}" hint-placeholder-val="{{ true }}">
           <div style="{{ propCard }}">
-            <sc-if value="{{ singleSel }}" hint-placeholder-val="{{ true }}">
-              <span style="{{ propKindChip }}">포트 · {{ portKindLabel }}</span>
-            </sc-if>
-            <sc-if value="{{ multiSel }}" hint-placeholder-val="{{ false }}">
-              <span style="{{ propKindChip }}">{{ selCountText }}</span>
-            </sc-if>
-            <div style="{{ fieldRow }}">
-              <span style="{{ labelStyleDim }}">이름</span>
-              <div style="{{ boxStyle }}">{{ portName }}</div>
+            <div style="{{ cardHead }}">
+              <span style="{{ propKindChip }}">설비</span>
+              <span style="{{ cardIdRead }}">{{ eqAssetNo }}</span>
+              <button style="{{ cardTrashBtn }}" onClick="{{ onDeleteSel }}" title="{{ delTip }}" disabled="{{ isReadonly }}">{{ trashIcon }}</button>
             </div>
-            <div style="{{ fieldRow }}">
-              <span style="{{ fieldLabel }}">사용</span>
-              <span style="{{ portUseText }}">{{ portUseLabel }}</span>
-              <div style="{{ portUseToggle }}" onClick="{{ onTogglePortUse }}" title="{{ portUseTip }}">
-                <span style="{{ portUseKnob }}"></span>
-              </div>
+            <div style="{{ fRow }}">
+              <span style="{{ fLabel }}">이름</span>
+              <span style="{{ fRead }}">{{ eqName }}</span>
             </div>
-            <div style="{{ fieldCol }}">
-              <span style="{{ fieldLabel }}">접점 노드</span>
-              <input style="{{ nodeInput }}" value="{{ nodeQuery }}" onChange="{{ onNodeQuery }}" onFocus="{{ openNodeMenu }}" placeholder="{{ nodeName }}" disabled="{{ isReadonly }}"></input>
-              <sc-if value="{{ nodeMenuOpen }}" hint-placeholder-val="{{ false }}">
-                <div style="{{ ownerMenu }}">
-                  <sc-for list="{{ nodeOptions }}" as="no" hint-placeholder-count="6">
-                    <div style="{{ no._style }}" onClick="{{ no._onClick }}">
-                      <span style="{{ no._nameStyle }}">{{ no.name }}</span>
-                    </div>
-                  </sc-for>
-                  <sc-if value="{{ nodeOptionsEmpty }}" hint-placeholder-val="{{ false }}">
-                    <div style="{{ nodeEmptyRow }}">맞는 노드가 없습니다</div>
-                  </sc-if>
-                </div>
-              </sc-if>
-              <sc-if value="{{ nodeMissing }}" hint-placeholder-val="{{ false }}">
-                <span style="{{ fieldWarn }}">포트는 접근할 노드를 하나 알아야 합니다 — 위치가 이 노드에서 나옵니다</span>
-              </sc-if>
+            <div style="{{ fRow }}">
+              <span style="{{ fLabel }}">타입</span>
+              <span style="{{ fReadDim }}">{{ eqTypeLabel }}</span>
             </div>
-
-            <div style="{{ fieldRow }}">
-              <span style="{{ labelStyleDim }}">오프셋 X</span>
-              <div style="{{ boxStyle }}">{{ portOffsetX }}</div>
+            <div style="{{ fRow }}">
+              <span style="{{ fLabel }}">위치 X · m</span>
+              <input style="{{ fInput }}" value="{{ eqXVal }}" onChange="{{ onEqX }}" disabled="{{ isReadonly }}"></input>
             </div>
-            <div style="{{ fieldRow }}">
-              <span style="{{ labelStyleDim }}">오프셋 Y</span>
-              <div style="{{ boxStyle }}">{{ portOffsetY }}</div>
+            <div style="{{ fRow }}">
+              <span style="{{ fLabel }}">위치 Y · m</span>
+              <input style="{{ fInput }}" value="{{ eqYVal }}" onChange="{{ onEqY }}" disabled="{{ isReadonly }}"></input>
             </div>
-            <div style="{{ fieldRow }}">
-              <span style="{{ labelStyleDim }}">오프셋 Z · 단</span>
-              <div style="{{ boxStyle }}">{{ portLevel }}</div>
+            <div style="{{ fRow }}">
+              <span style="{{ fLabel }}">각도 θ · °</span>
+              <input style="{{ fInput }}" value="{{ eqRotVal }}" onChange="{{ onEqRot }}" disabled="{{ isReadonly }}"></input>
             </div>
-
-            <div style="{{ fieldRow }}">
-              <span style="{{ labelStyleDim }}">방향</span>
-              <div style="{{ boxStyle }}">{{ portDirText }}</div>
-            </div>
-
-            <div style="{{ fieldRow }}">
-              <span style="{{ labelStyleDim }}">소유 설비</span>
-              <div style="{{ boxStyle }}">{{ ownerName }}</div>
-            </div>
-            <div style="{{ fieldRow }}">
-              <span style="{{ labelStyleDim }}">규약</span>
-              <div style="{{ boxStyle }}">{{ pioProfileLabel }}</div>
-            </div>
-
-            <sc-if value="{{ portCommIdShow }}" hint-placeholder-val="{{ false }}">
-              <div style="{{ fieldRow }}">
-                <span style="{{ labelStyleDim }}">통신 ID</span>
-                <div style="{{ boxStyle }}">{{ portCommIdText }}</div>
-              </div>
-            </sc-if>
-            <div style="{{ portOwnerLine }}">
-              <span style="{{ portOwnerText }}">{{ portOwnerNote }}</span>
-              <span style="{{ instLink }}" onClick="{{ onOpenMaster }}">기준정보</span>
-            </div>
-
-          </div>
-        </sc-if>
-
-        <!-- 설비 · 포트 표 -->
-        <sc-if value="{{ isEquipSel }}" hint-placeholder-val="{{ false }}">
-          <div style="{{ propCard }}">
-            <span style="{{ propKindChip }}">설비 · {{ eqPlacement }}</span>
-            <div style="{{ instTopRow }}">
-              <span style="{{ instName }}">{{ eqName }}</span>
-              <span style="{{ instLink }}" onClick="{{ onOpenMaster }}">기준정보</span>
-            </div>
-            <div style="{{ fieldRow }}">
-              <span style="{{ fieldLabel }}">사용</span>
-              <span style="{{ objUseText }}">{{ objUseLabel }}</span>
-              <div style="{{ objUseToggle }}" onClick="{{ onToggleObjUse }}" title="이 설비를 쓰는지 — 설계값">
+            <div style="{{ fRow }}">
+              <span style="{{ fLabel }}">사용</span>
+              <span style="{{ fReadDim }}">{{ objUseLabel }}</span>
+              <div style="{{ objUseToggle }}" onClick="{{ onToggleObjUse }}" title="{{ objUseTip }}">
                 <span style="{{ objUseKnob }}"></span>
               </div>
             </div>
-            <div style="{{ fieldRow }}">
-              <span style="{{ fieldLabel }}">위치 X · m</span>
-              <input style="{{ offInput }}" value="{{ eqXVal }}" onChange="{{ onEqX }}" disabled="{{ isReadonly }}"></input>
-            </div>
-            <div style="{{ fieldRow }}">
-              <span style="{{ fieldLabel }}">위치 Y · m</span>
-              <input style="{{ offInput }}" value="{{ eqYVal }}" onChange="{{ onEqY }}" disabled="{{ isReadonly }}"></input>
-            </div>
-            <div style="{{ fieldRow }}">
-              <span style="{{ fieldLabel }}">각도 θ · °</span>
-              <input style="{{ offInput }}" value="{{ eqRotVal }}" onChange="{{ onEqRot }}" disabled="{{ isReadonly }}"></input>
-            </div>
-            
 
             <div style="{{ sectionHead }}">
               <span style="{{ sectionTitle }}">포트</span>
@@ -426,24 +344,36 @@ a { color: #1565C0; } a:hover { color: #0D47A1; }
               </sc-for>
             </div>
 
-            <sc-if value="{{ showRows }}" hint-placeholder-val="{{ true }}">
-            <div style="{{ eqTableWrap }}">
-              <sc-for list="{{ portRows }}" as="pr" hint-placeholder-count="4">
-                <div style="{{ pr._row }}" onClick="{{ pr._onClick }}">
-                  <span style="{{ pr._dirStyle }}">{{ pr._dirIcon }}</span>
-                  <span style="{{ pr._labelStyle }}">{{ pr.label }}</span>
-                  <sc-if value="{{ pr.hasAlias }}" hint-placeholder-val="{{ false }}">
-                    <span style="{{ pr._aliasStyle }}" title="{{ pr.aliasTip }}">{{ pr.alias }}</span>
-                  </sc-if>
-                  <span style="{{ pr._metaStyle }}">{{ pr.meta }}</span>
-                  <span style="{{ pr._nodeStyle }}">{{ pr.node }}</span>
-                  <span style="{{ pr._offStyle }}">{{ pr.offText }}</span>
-                </div>
-              </sc-for>
-              <sc-if value="{{ portRowsEmpty }}" hint-placeholder-val="{{ false }}">
-                <div style="{{ eqEmptyStyle }}" onClick="{{ onResetFilter }}">{{ eqEmptyText }}</div>
-              </sc-if>
-            </div>
+            <!-- 포트 표시 조각 = 셀 구조면 격자, 아니면 행 목록(M1) — 타입 추가 · 설비 속성과 같은 조각 -->
+            <sc-if value="{{ eqIsGrid }}" hint-placeholder-val="{{ false }}">
+              <div style="{{ portGridWrap }}">
+                <sc-for list="{{ portGridLevels }}" as="gl" hint-placeholder-count="2">
+                  <div style="{{ gridLevelBox }}">
+                    <span style="{{ gridLevelLabel }}">{{ gl.label }}</span>
+                    <div style="{{ gl._grid }}">
+                      <sc-for list="{{ gl.cells }}" as="gc" hint-placeholder-count="10">
+                        <span style="{{ gc._style }}" onClick="{{ gc._onClick }}" title="{{ gc.tip }}">{{ gc.mark }}</span>
+                      </sc-for>
+                    </div>
+                  </div>
+                </sc-for>
+              </div>
+            </sc-if>
+            <sc-if value="{{ eqNotGrid }}" hint-placeholder-val="{{ true }}">
+              <div style="{{ portListWrap }}">
+                <sc-for list="{{ portRows }}" as="pr" hint-placeholder-count="4">
+                  <div style="{{ pr._row }}" onClick="{{ pr._onClick }}" title="{{ pr.tip }}">
+                    <span style="{{ pr._dirStyle }}">{{ pr._dirIcon }}</span>
+                    <span style="{{ pr._keyStyle }}">{{ pr.label }}</span>
+                    <span style="{{ pr._aliasStyle }}">{{ pr.alias }}</span>
+                    <span style="{{ pr._offStyle }}">{{ pr.offText }}</span>
+                    <span style="{{ pr._tailStyle }}">{{ pr.tail }}</span>
+                  </div>
+                </sc-for>
+                <sc-if value="{{ portRowsEmpty }}" hint-placeholder-val="{{ false }}">
+                  <div style="{{ eqEmptyStyle }}" onClick="{{ onResetFilter }}">{{ eqEmptyText }}</div>
+                </sc-if>
+              </div>
             </sc-if>
 
             <div style="{{ eqActionRow }}">
@@ -451,43 +381,67 @@ a { color: #1565C0; } a:hover { color: #0D47A1; }
               <span style="{{ eqAllStyle }}" onClick="{{ onEqSelectAll }}">{{ eqAllText }}</span>
             </div>
 
+            <!-- 포트 속성 = 포트 표시 바로 아래 한 자리(M10) · 개체 값 위 · 「이 도면」 아래(질문 A) -->
             <sc-if value="{{ hasSelPorts }}" hint-placeholder-val="{{ false }}">
-              <div style="{{ batchWrap }}">
-                <span style="{{ batchTitle }}">{{ selCountText }}</span>
+              <div style="{{ subCard }}">
+                <div style="{{ cardHead }}">
+                  <span style="{{ propKindChip }}">포트</span>
+                  <span style="{{ cardIdRead }}">{{ portHeadText }}</span>
+                </div>
                 <sc-if value="{{ focusOne }}" hint-placeholder-val="{{ true }}">
-                  <div style="{{ fieldRow }}">
-                    <span style="{{ fieldLabel }}">이름</span>
-                    <div style="{{ fieldBoxLive }}">{{ portName }}</div>
+                  <div style="{{ fRow }}">
+                    <span style="{{ fLabel }}">별칭</span>
+                    <span style="{{ fReadDim }}">{{ portAliasText }}</span>
                   </div>
-                  <div style="{{ fieldRow }}">
-                    <span style="{{ fieldLabel }}">사용</span>
-                    <span style="{{ portUseText }}">{{ portUseLabel }}</span>
-                    <div style="{{ portUseToggle }}" onClick="{{ onTogglePortUse }}" title="{{ portUseTip }}">
-                      <span style="{{ portUseKnob }}"></span>
-                    </div>
-                  </div>
-                  <div style="{{ fieldRow }}">
-                    <span style="{{ fieldLabel }}">오프셋 X</span>
-                    <span style="{{ protoReadText }}">{{ portOffsetX }}</span>
-                  </div>
-                  <div style="{{ fieldRow }}">
-                    <span style="{{ fieldLabel }}">오프셋 Y</span>
-                    <span style="{{ protoReadText }}">{{ portOffsetY }}</span>
-                  </div>
-                  <div style="{{ fieldRow }}">
-                    <span style="{{ fieldLabel }}">오프셋 Z</span>
-                    <span style="{{ protoReadText }}">{{ portOffsetZ }}</span>
-                  </div>
-                  <sc-if value="{{ portCommIdShow }}" hint-placeholder-val="{{ false }}">
-                    <div style="{{ fieldRow }}">
-                      <span style="{{ fieldLabel }}">통신 ID</span>
-                      <span style="{{ protoReadText }}">{{ portCommIdText }}</span>
-                    </div>
-                  </sc-if>
                 </sc-if>
+                <div style="{{ fRow }}">
+                  <span style="{{ fLabel }}">방향</span>
+                  <span style="{{ fReadDim }}">{{ portDirText }}</span>
+                </div>
+                <div style="{{ fRow }}">
+                  <span style="{{ fLabel }}">오프셋 X · mm</span>
+                  <input style="{{ fInput }}" value="{{ portOffXVal }}" onChange="{{ onPortOffX }}" placeholder="{{ portOffPh }}" disabled="{{ isReadonly }}"></input>
+                </div>
+                <div style="{{ fRow }}">
+                  <span style="{{ fLabel }}">오프셋 Y · mm</span>
+                  <input style="{{ fInput }}" value="{{ portOffYVal }}" onChange="{{ onPortOffY }}" placeholder="{{ portOffPh }}" disabled="{{ isReadonly }}"></input>
+                </div>
+                <div style="{{ fRow }}">
+                  <span style="{{ fLabel }}">오프셋 Z · mm</span>
+                  <input style="{{ fInput }}" value="{{ portOffZVal }}" onChange="{{ onPortOffZ }}" placeholder="{{ portOffPh }}" disabled="{{ isReadonly }}"></input>
+                </div>
+                <div style="{{ fRow }}">
+                  <span style="{{ fLabel }}">규약</span>
+                  <span style="{{ fReadDim }}">{{ pioProfileLabel }}</span>
+                  <sc-if value="{{ protoOn }}" hint-placeholder-val="{{ true }}">
+                    <span style="{{ protoMediaChip }}">{{ protoMediaShort }}</span>
+                  </sc-if>
+                </div>
+                <sc-if value="{{ portCommIdShow }}" hint-placeholder-val="{{ false }}">
+                  <div style="{{ fRow }}">
+                    <span style="{{ fLabel }}">통신 ID</span>
+                    <input style="{{ fInputMono }}" value="{{ portCommId }}" onChange="{{ onPortCommIdChange }}" disabled="{{ isReadonly }}"></input>
+                  </div>
+                </sc-if>
+                <sc-if value="{{ protoOn }}" hint-placeholder-val="{{ true }}">
+                  <div style="{{ fRow }}">
+                    <span style="{{ fLabel }}">타임아웃</span>
+                    <span style="{{ toWordStyle }}">{{ toWord }}</span>
+                  </div>
+                  <sc-for list="{{ toChangedRows }}" as="tc" hint-placeholder-count="0">
+                    <div style="{{ fRowSub }}">
+                      <span style="{{ fLabelSub }}">{{ tc.name }}</span>
+                      <span style="{{ fReadWarn }}">{{ tc.value }}</span>
+                    </div>
+                  </sc-for>
+                </sc-if>
+
+                <div style="{{ scopeHead }}">
+                  <span style="{{ scopeTitle }}">이 도면</span>
+                </div>
                 <div style="{{ fieldColRel }}">
-                  <div style="{{ fieldRow }}">
-                    <span style="{{ fieldLabel }}">접점 노드</span>
+                  <div style="{{ fRow }}">
+                    <span style="{{ fLabel }}">접점 노드</span>
                     <input style="{{ nodeInputInline }}" value="{{ nodeQuery }}" onChange="{{ onNodeQuery }}" onFocus="{{ openNodeMenu }}" placeholder="{{ nodeName }}" disabled="{{ isReadonly }}"></input>
                   </div>
                   <sc-if value="{{ nodeMenuOpen }}" hint-placeholder-val="{{ false }}">
@@ -498,133 +452,173 @@ a { color: #1565C0; } a:hover { color: #0D47A1; }
                         </div>
                       </sc-for>
                       <sc-if value="{{ nodeOptionsEmpty }}" hint-placeholder-val="{{ false }}">
-                        <div style="{{ nodeEmptyRow }}">맞는 노드가 없습니다</div>
+                        <div style="{{ nodeEmptyRow }}">맞는 노드 없음</div>
                       </sc-if>
                     </div>
                   </sc-if>
                 </div>
-                <div style="{{ fieldRow }}">
-                  <span style="{{ fieldLabel }}">방향</span>
-                  <span style="{{ protoReadText }}">{{ portDirText }}</span>
-                </div>
-                <div style="{{ fieldRow }}">
-                  <span style="{{ fieldLabel }}">규약</span>
-                  <span style="{{ protoReadText }}" title="{{ protoReadTip }}">{{ pioProfileLabel }}</span>
-                  <sc-if value="{{ protoOn }}" hint-placeholder-val="{{ true }}">
-                    <span style="{{ protoMediaChip }}">{{ protoMediaShort }}</span>
-                  </sc-if>
-                </div>
-                <sc-if value="{{ protoOn }}" hint-placeholder-val="{{ true }}">
-                  <div style="{{ fieldRow }}">
-                    <span style="{{ fieldLabel }}">타임아웃 오버라이드</span>
-                    <span style="{{ toOverNote }}">{{ toOverMeta }}</span>
-                  </div>
+                <sc-if value="{{ nodeMissing }}" hint-placeholder-val="{{ false }}">
+                  <div style="{{ warnLine }}">{{ alertIconSm }}접점 노드 없음</div>
                 </sc-if>
-                <div style="{{ portOwnerLine }}">
-                  <span style="{{ portOwnerText }}">{{ portOwnerNote }}</span>
-                  <span style="{{ instLink }}" onClick="{{ onOpenMaster }}">기준정보</span>
+                <div style="{{ fRow }}">
+                  <span style="{{ fLabel }}">사용</span>
+                  <span style="{{ fReadDim }}">{{ portUseLabel }}</span>
+                  <div style="{{ portUseToggle }}" onClick="{{ onTogglePortUse }}" title="{{ portUseTip }}">
+                    <span style="{{ portUseKnob }}"></span>
+                  </div>
                 </div>
               </div>
             </sc-if>
           </div>
         </sc-if>
 
-        <!-- 존 -->
-        <sc-if value="{{ isZoneSel }}" hint-placeholder-val="{{ false }}">
+        <!-- 노드 · 링크 · 영역 = 편집 카드 한 틀(M16) · 여럿 고르면 같은 카드가 공통 값만 든다 -->
+        <sc-if value="{{ isObjCard }}" hint-placeholder-val="{{ false }}">
           <div style="{{ propCard }}">
-            <span style="{{ propKindChip }}">영역</span>
-            <div style="{{ fieldCol }}">
-              <span style="{{ fieldLabel }}">이름</span>
-              <input style="{{ propInput }}" value="{{ selZoneName }}" disabled="{{ isReadonly }}"></input>
+            <div style="{{ cardHead }}">
+              <span style="{{ propKindChip }}">{{ selKindLabel }}</span>
+              <sc-if value="{{ objSingle }}" hint-placeholder-val="{{ true }}">
+                <input style="{{ cardIdInput }}" value="{{ objIdVal }}" onChange="{{ onObjId }}" disabled="{{ isReadonly }}"></input>
+              </sc-if>
+              <sc-if value="{{ objMulti }}" hint-placeholder-val="{{ false }}">
+                <span style="{{ cardIdRead }}">{{ objMultiText }}</span>
+              </sc-if>
+              <button style="{{ cardTrashBtn }}" onClick="{{ onDeleteSel }}" title="{{ delTip }}" disabled="{{ isReadonly }}">{{ trashIcon }}</button>
             </div>
-            <div style="{{ fieldCol }}">
-              <span style="{{ fieldLabel }}">분류 (taxonomy)</span>
-              <select style="{{ propSelect }}" value="{{ selZoneTaxonomy }}" disabled="{{ isReadonly }}">
-                <option value="work">작업 영역</option>
-                <option value="route">통행 영역</option>
-                <option value="restricted">금지 영역</option>
-                <option value="charge">충전 영역</option>
-                <option value="wait">대기 영역</option>
-                <option value="safety">안전 영역</option>
-              </select>
-            </div>
-            <div style="{{ propRowReadout }}">
-              <span style="{{ fieldLabel }}">면적</span>
-              <span style="{{ readoutValue }}">{{ selZoneArea }}</span>
-            </div>
-            <div style="{{ propRowReadout }}">
-              <span style="{{ fieldLabel }}">정점 수</span>
-              <span style="{{ readoutValue }}">{{ selZoneVertexCount }}</span>
-            </div>
-            <div style="{{ fieldRow }}">
-              <span style="{{ fieldLabel }}">사용</span>
-              <span style="{{ objUseText }}">{{ objUseLabel }}</span>
-              <div style="{{ objUseToggle }}" onClick="{{ onToggleObjUse }}" title="이 객체를 쓰는지 — 설계값">
-                <span style="{{ objUseKnob }}"></span>
-              </div>
-            </div>
-            
-            <button style="{{ deleteZoneBtn }}" disabled="{{ isReadonly }}">{{ trashIcon }}영역 삭제</button>
-          </div>
-        </sc-if>
+            <sc-if value="{{ objIdDup }}" hint-placeholder-val="{{ false }}">
+              <div style="{{ errLine }}">{{ alertIconSm }}중복 id</div>
+            </sc-if>
+            <sc-if value="{{ objWarnShow }}" hint-placeholder-val="{{ false }}">
+              <div style="{{ warnLine }}">{{ alertIconSm }}{{ objWarnText }}</div>
+            </sc-if>
 
-        <!-- 노드 · 링크 · 설비 -->
-        <sc-if value="{{ isPlainSel }}" hint-placeholder-val="{{ false }}">
-          <div style="{{ propCard }}">
-            <span style="{{ propKindChip }}">{{ selKindLabel }}</span>
-            <sc-for list="{{ selProps }}" as="sp" hint-placeholder-count="3">
-              <div style="{{ propRowReadout }}">
-                <span style="{{ fieldLabel }}">{{ sp.label }}</span>
-                <span style="{{ readoutValue }}">{{ sp.value }}</span>
-              </div>
-            </sc-for>
-            <sc-if value="{{ isNodeSel }}" hint-placeholder-val="{{ false }}">
-              <div style="{{ fieldCol }}">
-                <span style="{{ fieldLabel }}">타입</span>
-                <div style="{{ chipPairRow }}">
-                  <sc-for list="{{ nodeTypeChips }}" as="nt" hint-placeholder-count="2">
-                    <div style="{{ nt._style }}" onClick="{{ nt._onClick }}">{{ nt.label }}</div>
+            <sc-if value="{{ nodeAlignShow }}" hint-placeholder-val="{{ false }}">
+              <div style="{{ fRow }}">
+                <span style="{{ fLabel }}">정렬</span>
+                <div style="{{ alignRow }}">
+                  <sc-for list="{{ alignBtns }}" as="ab" hint-placeholder-count="6">
+                    <button style="{{ ab._style }}" onClick="{{ ab._onClick }}" title="{{ ab.tip }}" disabled="{{ isReadonly }}">{{ ab._icon }}</button>
                   </sc-for>
                 </div>
               </div>
-              <div style="{{ fieldRow }}">
-                <span style="{{ fieldLabel }}">위치 X · m</span>
-                <input style="{{ offInput }}" value="{{ nodeXVal }}" onChange="{{ onNodeX }}" disabled="{{ isReadonly }}"></input>
-              </div>
-              <div style="{{ fieldRow }}">
-                <span style="{{ fieldLabel }}">위치 Y · m</span>
-                <input style="{{ offInput }}" value="{{ nodeYVal }}" onChange="{{ onNodeY }}" disabled="{{ isReadonly }}"></input>
-              </div>
             </sc-if>
-            <sc-if value="{{ isLinkSel }}" hint-placeholder-val="{{ false }}">
-              <div style="{{ fieldCol }}">
-                <span style="{{ fieldLabel }}">통행</span>
-                <div style="{{ chipPairRow }}">
-                  <sc-for list="{{ linkDirChips }}" as="ld" hint-placeholder-count="2">
-                    <div style="{{ ld._style }}" onClick="{{ ld._onClick }}">{{ ld.label }}</div>
+
+            <sc-if value="{{ isNodeCard }}" hint-placeholder-val="{{ false }}">
+              <sc-if value="{{ objSingle }}" hint-placeholder-val="{{ true }}">
+                <div style="{{ fRow }}">
+                  <span style="{{ fLabel }}">라벨</span>
+                  <input style="{{ fInput }}" value="{{ nodeLabelVal }}" onChange="{{ onNodeLabel }}" disabled="{{ isReadonly }}"></input>
+                </div>
+              </sc-if>
+              <div style="{{ fRow }}">
+                <span style="{{ fLabel }}">타입 <span style="{{ reqStar }}">*</span></span>
+                <div style="{{ comboWrap }}">
+                  <span style="{{ comboChevron }}">{{ chevronIcon }}</span>
+                  <select style="{{ comboSelectOff }}" disabled="{{ true }}">
+                    <option>계약 준비 중</option>
+                  </select>
+                </div>
+              </div>
+              <sc-if value="{{ objSingle }}" hint-placeholder-val="{{ true }}">
+                <div style="{{ fRow }}">
+                  <span style="{{ fLabel }}">위치 X · mm</span>
+                  <input style="{{ fInput }}" value="{{ nodeXVal }}" onChange="{{ onNodeX }}" disabled="{{ isReadonly }}"></input>
+                </div>
+                <div style="{{ fRow }}">
+                  <span style="{{ fLabel }}">위치 Y · mm</span>
+                  <input style="{{ fInput }}" value="{{ nodeYVal }}" onChange="{{ onNodeY }}" disabled="{{ isReadonly }}"></input>
+                </div>
+              </sc-if>
+              <div style="{{ fRow }}">
+                <span style="{{ fLabel }}">제약</span>
+                <div style="{{ chipsRight }}">
+                  <sc-for list="{{ constraintChips }}" as="cc" hint-placeholder-count="3">
+                    <div style="{{ cc._style }}" onClick="{{ cc._onClick }}">{{ cc.label }}</div>
                   </sc-for>
                 </div>
               </div>
-              <div style="{{ fieldRow }}">
-                <span style="{{ fieldLabel }}">제한 속도 · m/s</span>
-                <input style="{{ offInput }}" value="{{ linkSpeedVal }}" onChange="{{ onLinkSpeed }}" disabled="{{ isReadonly }}"></input>
+            </sc-if>
+
+            <sc-if value="{{ isLinkCard }}" hint-placeholder-val="{{ false }}">
+              <sc-if value="{{ objSingle }}" hint-placeholder-val="{{ true }}">
+                <div style="{{ fRow }}">
+                  <span style="{{ fLabel }}">시작 노드</span>
+                  <div style="{{ comboWrap }}">
+                    <span style="{{ comboChevron }}">{{ chevronIcon }}</span>
+                    <select style="{{ comboSelect }}" value="{{ linkFromVal }}" onChange="{{ onLinkFrom }}" disabled="{{ isReadonly }}">
+                      <sc-for list="{{ nodeIdOptions }}" as="o1" hint-placeholder-count="6">
+                        <option value="{{ o1.value }}">{{ o1.label }}</option>
+                      </sc-for>
+                    </select>
+                  </div>
+                  <button style="{{ pickFromBtn }}" onClick="{{ onPickFrom }}" title="맵에서 집기" disabled="{{ isReadonly }}">{{ pickIcon }}</button>
+                </div>
+                <div style="{{ fRow }}">
+                  <span style="{{ fLabel }}">도착 노드</span>
+                  <div style="{{ comboWrap }}">
+                    <span style="{{ comboChevron }}">{{ chevronIcon }}</span>
+                    <select style="{{ comboSelect }}" value="{{ linkToVal }}" onChange="{{ onLinkTo }}" disabled="{{ isReadonly }}">
+                      <sc-for list="{{ nodeIdOptions }}" as="o2" hint-placeholder-count="6">
+                        <option value="{{ o2.value }}">{{ o2.label }}</option>
+                      </sc-for>
+                    </select>
+                  </div>
+                  <button style="{{ pickToBtn }}" onClick="{{ onPickTo }}" title="맵에서 집기" disabled="{{ isReadonly }}">{{ pickIcon }}</button>
+                </div>
+              </sc-if>
+              <div style="{{ fRow }}">
+                <span style="{{ fLabel }}">제한 속도 · m/s</span>
+                <input style="{{ fInput }}" value="{{ linkSpeedVal }}" onChange="{{ onLinkSpeed }}" placeholder="{{ mixedPh }}" disabled="{{ isReadonly }}"></input>
               </div>
             </sc-if>
-            <div style="{{ fieldRow }}">
-              <span style="{{ fieldLabel }}">사용</span>
-              <span style="{{ objUseText }}">{{ objUseLabel }}</span>
-              <div style="{{ objUseToggle }}" onClick="{{ onToggleObjUse }}" title="이 객체를 쓰는지 — 설계값">
+
+            <sc-if value="{{ isZoneCard }}" hint-placeholder-val="{{ false }}">
+              <sc-if value="{{ objSingle }}" hint-placeholder-val="{{ true }}">
+                <div style="{{ fRow }}">
+                  <span style="{{ fLabel }}">이름</span>
+                  <input style="{{ fInput }}" value="{{ selZoneName }}" onChange="{{ onZoneName }}" disabled="{{ isReadonly }}"></input>
+                </div>
+              </sc-if>
+              <div style="{{ fRow }}">
+                <span style="{{ fLabel }}">분류</span>
+                <div style="{{ comboWrap }}">
+                  <span style="{{ comboChevron }}">{{ chevronIcon }}</span>
+                  <select style="{{ comboSelect }}" value="{{ selZoneTaxonomy }}" onChange="{{ onZoneTax }}" disabled="{{ isReadonly }}">
+                    <option value="__mixed" disabled="{{ true }}">여러 값</option>
+                    <option value="work">작업 영역</option>
+                    <option value="route">통행 영역</option>
+                    <option value="restricted">금지 영역</option>
+                    <option value="charge">충전 영역</option>
+                    <option value="wait">대기 영역</option>
+                    <option value="safety">안전 영역</option>
+                  </select>
+                </div>
+              </div>
+              <sc-if value="{{ objSingle }}" hint-placeholder-val="{{ true }}">
+                <div style="{{ fRow }}">
+                  <span style="{{ fLabel }}">꼭짓점</span>
+                  <span style="{{ fRead }}">{{ selZoneVertexCount }}</span>
+                </div>
+              </sc-if>
+            </sc-if>
+
+            <div style="{{ fRow }}">
+              <span style="{{ fLabel }}">사용</span>
+              <span style="{{ fReadDim }}">{{ objUseLabel }}</span>
+              <div style="{{ objUseToggle }}" onClick="{{ onToggleObjUse }}" title="{{ objUseTip }}">
                 <span style="{{ objUseKnob }}"></span>
               </div>
             </div>
-            
+            <sc-if value="{{ isNodeCard }}" hint-placeholder-val="{{ false }}">
+              <span style="{{ legendStyle }}">* 계약 준비 중</span>
+            </sc-if>
           </div>
         </sc-if>
 
         <sc-if value="{{ showEmptyProp }}" hint-placeholder-val="{{ false }}">
           <div style="{{ emptyPropBox }}">
             <span style="{{ emptyPropIconWrap }}">{{ layersIcon }}</span>
-            <div style="{{ emptyPropText }}">객체를 선택하거나 도구를 선택해 그리기를 시작하세요</div>
+            <div style="{{ emptyPropText }}">선택 없음</div>
           </div>
         </sc-if>
       </sc-if>
@@ -633,7 +627,6 @@ a { color: #1565C0; } a:hover { color: #0D47A1; }
         <div style="{{ trafficCard }}">
           <div style="{{ trafficEyebrow }}">트래픽 알고리즘</div>
           <div style="{{ trafficTitle }}">Cost-Aware A* <span style="{{ ruleTag }}">규칙셋 B</span></div>
-          <div style="{{ trafficSub }}">오버레이(레이아웃)와는 독립된 축으로 관리됩니다. 노드·링크 편집은 정책에 영향을 주지 않습니다.</div>
         </div>
         <div style="{{ policyPendingCard }}">
           <div style="{{ policyPendingEyebrow }}">충전 정책</div>
@@ -651,48 +644,6 @@ a { color: #1565C0; } a:hover { color: #0D47A1; }
     <span style="{{ statusDivider }}">·</span>
     <span style="{{ statusItem }}">{{ selectionSummary }}</span>
   </div>
-
-  <!-- ============ TIMEOUT OVERRIDE EDITOR (C ⑨) ============ -->
-  <sc-if value="{{ toEditOpen }}" hint-placeholder-val="{{ false }}">
-    <div style="{{ dialogBackdrop }}" onClick="{{ closeToEdit }}"></div>
-    <div style="{{ toEditBox }}">
-      <div style="{{ toEditHead }}">
-        <span style="{{ toEditTitle }}">타임아웃 오버라이드</span>
-        <span style="{{ toEditSub }}">{{ toEditSubText }}</span>
-      </div>
-      <div style="{{ toEditHeadRow }}">
-        <span style="{{ toThNum }}">#</span>
-        <span style="{{ toThName }}">단계</span>
-        <span style="{{ toThBase }}">기준</span>
-        <span style="{{ toThCur }}">현재</span>
-        <span style="{{ toThAct }}"></span>
-      </div>
-      <div style="{{ toEditList }}">
-        <sc-for list="{{ toRows }}" as="te" hint-placeholder-count="6">
-          <div style="{{ te._row }}">
-            <span style="{{ te._numStyle }}">{{ te.n }}</span>
-            <div style="{{ te._nameCell }}">
-              <span style="{{ te._nameStyle }}" title="{{ te.tooltip }}">{{ te.name }}</span>
-              <sc-if value="{{ te.risk }}" hint-placeholder-val="{{ false }}">
-                <span style="{{ te._riskStyle }}">설비 응답</span>
-              </sc-if>
-            </div>
-            <span style="{{ te._baseStyle }}">{{ te.base }}</span>
-            <input style="{{ te._input }}" value="{{ te.value }}" placeholder="{{ te.ph }}" onChange="{{ te._onChange }}"></input>
-            <div style="{{ te._actCell }}">
-              <sc-if value="{{ te.changed }}" hint-placeholder-val="{{ false }}">
-                <span style="{{ te._resetStyle }}" onClick="{{ te._onClear }}">기본값</span>
-              </sc-if>
-            </div>
-          </div>
-        </sc-for>
-      </div>
-      <div style="{{ toEditFoot }}">
-        <span style="{{ toEditFootNote }}">{{ toOverMeta }}</span>
-        <button style="{{ toEditDone }}" onClick="{{ closeToEdit }}">닫기</button>
-      </div>
-    </div>
-  </sc-if>
 
   <!-- ============ INTEGRITY DIALOG ============ -->
   <sc-if value="{{ showDialog }}" hint-placeholder-val="{{ false }}">
@@ -742,26 +693,29 @@ class Component extends DCLogic {
       { id: "z3", key: "restricted", name: "적재 금지구역", points: "500,300 680,300 680,420 500,420", labelX: 508, labelY: 366, vcount: 4, area: "216.0 ㎡" },
     ];
     this.NODES = [
-      { id: "1000", type: "stop", x: 19, y: 54 },
-      { id: "2000", type: "work", x: 30, y: 46 },
-      { id: "1010", type: "stop", x: 58, y: 40 },
-      { id: "2010", type: "work", x: 44, y: 62 },
-      { id: "1020", type: "stop", x: 25, y: 70 },
-      { id: "1030", type: "stop", x: 50, y: 80 },
+      { id: "1000", label: "", x: 19, y: 54, constraints: [] },
+      { id: "2000", label: "피킹 A", x: 30, y: 46, constraints: ["no-stop"] },
+      { id: "1010", label: "", x: 58, y: 40, constraints: [] },
+      { id: "2010", label: "피킹 B", x: 44, y: 62, constraints: [] },
+      { id: "1020", label: "충전 대기", x: 25, y: 70, constraints: ["charging-only"] },
+      { id: "1030", label: "", x: 50, y: 80, constraints: [] },
     ];
+    // 링크 하나 = 방향 하나(ADR-072) — 양방향은 시작 · 도착을 뒤집은 링크가 하나 더 선다(5001 ↔ 5006)
     this.LINKS = [
-      { id: "5001", from: "1000", to: "2000" },
-      { id: "5002", from: "2000", to: "1010" },
-      { id: "5003", from: "1010", to: "2010" },
-      { id: "5004", from: "1000", to: "1020" },
-      { id: "5005", from: "2010", to: "1030" },
+      { id: "5001", from: "1000", to: "2000", speed: 1.2 },
+      { id: "5006", from: "2000", to: "1000", speed: 0.8 },
+      { id: "5002", from: "2000", to: "1010", speed: 1.2 },
+      { id: "5003", from: "1010", to: "2010", speed: 1.0 },
+      { id: "5004", from: "1000", to: "1020", speed: 0.6 },
+      { id: "5005", from: "2010", to: "1030", speed: 1.2 },
     ];
+    this.CONSTRAINTS = [{ k: "charging-only", l: "충전 전용" }, { k: "bidirectional", l: "양방향" }, { k: "no-stop", l: "정차 금지" }];
     // 포트 별칭 표본 — 실제 값은 설비 타입 셀 배열의 label 에서 온다(#189 답 4)
     this.PORT_ALIASES = { p1: "좌측 입고구", p2: "우측 출고구" };
     // 배치(오버레이)는 개체를 가리키기만 한다 — 이름·타입·제조사는 기준정보에서 읽는다(ADR-062).
     this.EQUIPS = [
       { id: "e1", name: "충전기 CH-01", asset: "EQ-2002", typeLabel: "파워차지 PC-2K", maker: "파워차지", nodeId: "1020", cell: false, x: 31, y: 76, rot: 0, protocolId: "pf3" },
-      { id: "e2", name: "STK-02", asset: "EQ-2021", typeLabel: "STK 크레인 S6", maker: "비로보틱스", nodeId: "1010", cell: false, x: 66, y: 33, rot: 90, protocolId: "pf1", toOverrides: { "2": 240 } },
+      { id: "e2", name: "STK-02", asset: "EQ-2022", typeLabel: "STK 크레인 S6", maker: "비로보틱스", nodeId: "1010", cell: false, x: 66, y: 33, rot: 90, protocolId: "pf1", toOverrides: { "2": 240 } },
       { id: "e3", name: "컨베이어 CV-1", asset: "EQ-2004", typeLabel: "범용 컨베이어", maker: null, generic: true, nodeId: "1000", cell: false, x: 13, y: 44, rot: 270 },
     ];
     // 기준정보 개체 명부 — 편집기는 고르기만 한다
@@ -841,7 +795,7 @@ class Component extends DCLogic {
       { id: "p5", kind: "pick", label: "CV1-PICK02-P", col: 1, level: 1, dir: "out", equipId: "e3", nodeId: "1000", ox: -0.5, oy: 0.3, oz: 900 },
       { id: "p4", kind: "pick", label: "CV1-PICK01-P", col: 1, level: 1, dir: "out", equipId: "e3", nodeId: null, ox: 0, oy: 0, oz: 900 },
     ];
-    this.GRID_EQUIP = { id: "e4", name: "공급지 GR-1", nodeId: "1030", cols: 10, rows: 5, pitch: 0.3, pitchZ: 400, baseZ: 200, x: 62, y: 84, rot: 0 };
+    this.GRID_EQUIP = { id: "e4", name: "공급지 GR-1", asset: "EQ-2021", typeLabel: "STK 크레인 S6", nodeId: "1030", cols: 10, rows: 5, pitch: 0.3, pitchZ: 400, baseZ: 200, x: 62, y: 84, rot: 0 };
 
     this.state = {
       pinnedVersion: "v2", pinnedHash: "7b3e…9d10",
@@ -864,6 +818,7 @@ class Component extends DCLogic {
       hidden: {}, showHelp: false,
       expandedEquip: "e2",
       showDialog: false, prevVersion: "", conflictLinkIds: [], unreachableNodeIds: [],
+      multi: null, deleted: {}, zoneEdits: {}, objIdEdits: {}, pickEnd: null,
     };
   }
 
@@ -931,6 +886,12 @@ class Component extends DCLogic {
       case "layers": return svg([p("m12 2 9 5-9 5-9-5 9-5Z", "a"), p("m3 12 9 5 9-5", "b")]);
       case "help": return svg([c(12, 12, 10, "a"), p("M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3", "b"), p("M12 17h.01", "c")]);
       case "x": return svg([p("M18 6 6 18", "a"), p("m6 6 12 12", "b")]);
+      case "align-left": return svg([p("M4 3v18", "a"), rc(8, 6, 12, 4, 1, "b"), rc(8, 14, 7, 4, 1, "c")]);
+      case "align-right": return svg([p("M20 3v18", "a"), rc(4, 6, 12, 4, 1, "b"), rc(9, 14, 7, 4, 1, "c")]);
+      case "align-top": return svg([p("M3 4h18", "a"), rc(6, 8, 4, 12, 1, "b"), rc(14, 8, 4, 7, 1, "c")]);
+      case "align-bottom": return svg([p("M3 20h18", "a"), rc(6, 4, 4, 12, 1, "b"), rc(14, 9, 4, 7, 1, "c")]);
+      case "distribute-h": return svg([p("M4 3v18", "a"), p("M20 3v18", "b"), rc(9, 8, 6, 8, 1, "c")]);
+      case "distribute-v": return svg([p("M3 4h18", "a"), p("M3 20h18", "b"), rc(8, 9, 8, 6, 1, "c")]);
       default: return svg([]);
     }
   }
@@ -1051,7 +1012,9 @@ class Component extends DCLogic {
         ev.preventDefault();
         this.setState(p => ({ jumpOpen: !p.jumpOpen, jumpQ: "", jumpMiss: false }));
       } else if (ev.key === "Escape") {
-        this.setState({ selPortIds: [], portAnchorId: null, jumpOpen: false, changesOpen: false });
+        this.setState({ selPortIds: [], portAnchorId: null, jumpOpen: false, changesOpen: false, multi: null, pickEnd: null });
+      } else if ((ev.key === "Delete" || ev.key === "Backspace") && !/^(INPUT|SELECT|TEXTAREA)$/.test((ev.target && ev.target.tagName) || "")) {
+        if (this._deleteSel) { ev.preventDefault(); this._deleteSel(); }
       }
     };
     window.addEventListener("keydown", this._onKey);
@@ -1085,20 +1048,45 @@ class Component extends DCLogic {
     // 노드 · 링크도 배치 몫이라 편집기가 든다(마스터 지시 2026-09-13)
     const nodeEdits = s.nodeEdits || {};
     const linkEdits = s.linkEdits || {};
-    const NODES_EFF = this.NODES.map(n => nodeEdits[n.id] ? Object.assign({}, n, nodeEdits[n.id]) : n);
+    const deleted = s.deleted || {};
+    const isDel = (kind, id) => !!deleted[kind + ":" + id];
+    const NODES_EFF = this.NODES.filter(n => !isDel("node", n.id)).map(n => nodeEdits[n.id] ? Object.assign({}, n, nodeEdits[n.id]) : n);
     const nodeById = {}; NODES_EFF.forEach(n => { nodeById[n.id] = n; });
+    const LINKS_EFF = this.LINKS.filter(l => !isDel("link", l.id)).map(l => linkEdits[l.id] ? Object.assign({}, l, linkEdits[l.id]) : l).filter(l => nodeById[l.from] && nodeById[l.to]);
+    const linkById = {}; LINKS_EFF.forEach(l => { linkById[l.id] = l; });
+    const zoneEdits = s.zoneEdits || {};
+    const ZONES_EFF = this.ZONE_DEFS.filter(z => !isDel("zone", z.id)).map(z => zoneEdits[z.id] ? Object.assign({}, z, zoneEdits[z.id]) : z);
+    const zoneById = {}; ZONES_EFF.forEach(z => { zoneById[z.id] = z; });
+    const patchZone = (id, patch) => this.setState(p => ({ zoneEdits: Object.assign({}, p.zoneEdits, { [id]: Object.assign({}, (p.zoneEdits || {})[id], patch) }) }));
+    // 여럿 고르기 = 같은 종류만 · 같은 카드가 머리를 「n개 선택」으로 바꾸고 공통 값만 고친다(M16)
+    const multi = s.multi && s.multi.ids.length > 1 ? s.multi : null;
     const patchNode = (id, patch) => this.setState(p => ({ nodeEdits: Object.assign({}, p.nodeEdits, { [id]: Object.assign({}, (p.nodeEdits || {})[id], patch) }), dirty: true }));
     const patchLink = (id, patch) => this.setState(p => ({ linkEdits: Object.assign({}, p.linkEdits, { [id]: Object.assign({}, (p.linkEdits || {})[id], patch) }), dirty: true }));
     const GE = this.GRID_EQUIP;
-    const gridEquip = { id: GE.id, name: GE.name, nodeId: GE.nodeId, grid: true, cell: true, x: GE.x, y: GE.y, rot: GE.rot };
+    const gridEquip = { id: GE.id, name: GE.name, asset: GE.asset, typeLabel: GE.typeLabel, nodeId: GE.nodeId, grid: true, cell: true, x: GE.x, y: GE.y, rot: GE.rot };
     const gridPorts = this.gridPortList();
-    const ALL_EQUIPS = this.EQUIPS.concat([gridEquip]).concat(s.newEquips || []);
+    const ALL_EQUIPS = this.EQUIPS.concat([gridEquip]).concat(s.newEquips || []).filter(e => !(s.deleted || {})["equip:" + e.id]);
     const removedIds = s.removedPortIds || [];
     const ALL_PORTS = this.PORTS.concat(s.newPorts, gridPorts).filter(pt => removedIds.indexOf(pt.id) === -1);
     const equipById = {}; ALL_EQUIPS.forEach(e => { equipById[e.id] = e; });
 
     const hidden = s.hidden;
-    const selectEl = (kind, data) => this.setState({ selection: { kind: kind, data: data }, ownerMenu: false });
+    const selectEl = (kind, data, ev) => {
+      const add = ev && (ev.metaKey || ev.ctrlKey || ev.shiftKey);
+      if (kind === "node" && s.pickEnd && s.selection && s.selection.kind === "link") {
+        patchLink(s.selection.data.id, { [s.pickEnd]: data.id });
+        this.setState({ pickEnd: null });
+        return;
+      }
+      this.setState(p => {
+        const cur = p.multi && p.multi.kind === kind ? p.multi.ids : (p.selection && p.selection.kind === kind ? [p.selection.data.id] : []);
+        if (add && cur.length && kind !== "equip") {
+          const ids = cur.indexOf(data.id) === -1 ? cur.concat([data.id]) : cur.filter(i => i !== data.id);
+          return { multi: { kind: kind, ids: ids }, selection: { kind: kind, data: data }, ownerMenu: false, selPortIds: [] };
+        }
+        return { multi: null, selection: { kind: kind, data: data }, ownerMenu: false, selPortIds: [] };
+      });
+    };
     const noop = () => {};
 
     const eff = (pt) => {
@@ -1184,9 +1172,9 @@ class Component extends DCLogic {
 
     // ===== 레이어 =====
     const LAYER_DEFS = [
-      { key: "zone", label: "영역", icon: "zone", count: this.ZONE_DEFS.length },
-      { key: "node", label: "노드", icon: "node", count: this.NODES.length },
-      { key: "link", label: "링크", icon: "link", count: this.LINKS.length },
+      { key: "zone", label: "영역", icon: "zone", count: ZONES_EFF.length },
+      { key: "node", label: "노드", icon: "node", count: NODES_EFF.length },
+      { key: "link", label: "링크", icon: "link", count: LINKS_EFF.length },
       { key: "equip", label: "설비 · 포트", icon: "equipment", count: ALL_EQUIPS.length },
     ];
     const overlayLayers = LAYER_DEFS.map(ld => {
@@ -1206,22 +1194,27 @@ class Component extends DCLogic {
     // 포트는 개체(기준정보)가 소유하므로 편집기에 설계값 토글이 없다.
     const objOff = s.objOff || { "link:5004": true };
     const isObjOff = (kind, id) => !!objOff[kind + ":" + id];
-    const curObjKey = s.selection && s.selection.kind !== "port" ? (s.selection.kind + ":" + (s.selection.data.id || "")) : "";
-    const curObjOff = !!objOff[curObjKey];
+    const objKind = multi ? multi.kind : (s.selection && s.selection.kind !== "port" ? s.selection.kind : "");
+    const objIds = multi ? multi.ids : (objKind && s.selection ? [s.selection.data.id] : []);
+    const objKeys = objIds.map(i => objKind + ":" + i);
+    const curObjOff = objKeys.length > 0 && objKeys.every(k => !!objOff[k]);
+    const curObjSome = !curObjOff && objKeys.some(k => !!objOff[k]);
     const toggleObjUse = () => {
-      if (!curObjKey || isReadonly) return;
+      if (!objKeys.length || isReadonly) return;
       this.setState(p => {
         const nx = Object.assign({}, p.objOff || { "link:5004": true });
-        if (nx[curObjKey]) delete nx[curObjKey]; else nx[curObjKey] = true;
+        const turnOff = !curObjOff;
+        objKeys.forEach(k => { if (turnOff) nx[k] = true; else delete nx[k]; });
         return { objOff: nx };
       });
     };
 
     // ===== 존 =====
-    const selZone = s.selection && s.selection.kind === "zone" ? s.selection.data : null;
-    const zones = this.ZONE_DEFS.map(z => {
+    const selZone = s.selection && s.selection.kind === "zone" ? (zoneById[s.selection.data.id] || null) : null;
+    const inMulti = (kind, id) => !!(multi && multi.kind === kind && multi.ids.indexOf(id) !== -1);
+    const zones = ZONES_EFF.map(z => {
       const meta = tax[z.key];
-      const selected = selZone && selZone.id === z.id;
+      const selected = (selZone && selZone.id === z.id) || inMulti("zone", z.id);
       const off = isObjOff("zone", z.id);
       return {
         points: z.points,
@@ -1229,10 +1222,10 @@ class Component extends DCLogic {
         _stroke: selected ? t.primary : (off ? (dark ? "#8a8a8a" : "#9e9e9e") : meta.fg),
         _sw: selected ? 3.5 : 2.5,
         _dash: off ? "8,6" : "",
-        _onClick: () => selectEl("zone", z),
+        _onClick: (ev) => selectEl("zone", z, ev),
       };
     });
-    const zoneLabels = this.ZONE_DEFS.map(z => {
+    const zoneLabels = ZONES_EFF.map(z => {
       const off = isObjOff("zone", z.id);
       return {
         text: z.name + (off ? " · 사용 안 함" : ""),
@@ -1245,37 +1238,46 @@ class Component extends DCLogic {
     }) : [];
 
     // ===== 링크 (SVG 800x600) =====
-    const selLink = s.selection && s.selection.kind === "link" ? s.selection.data : null;
-    const links = this.LINKS.map(l => {
+    const selLink = s.selection && s.selection.kind === "link" ? (linkById[s.selection.data.id] || null) : null;
+    const pairSet = {}; LINKS_EFF.forEach(l => { pairSet[l.from + ">" + l.to] = true; });
+    const links = LINKS_EFF.map(l => {
       const a = nodeById[l.from], b = nodeById[l.to];
-      const selected = selLink && selLink.id === l.id;
+      const selected = (selLink && selLink.id === l.id) || inMulti("link", l.id);
       const conflict = s.conflictLinkIds.indexOf(l.id) !== -1;
       const off = isObjOff("link", l.id);
+      let x1 = a.x * 8, y1 = a.y * 6, x2 = b.x * 8, y2 = b.y * 6;
+      const dx = x2 - x1, dy = y2 - y1, len = Math.sqrt(dx * dx + dy * dy) || 1, ux = dx / len, uy = dy / len;
+      const shift = pairSet[l.to + ">" + l.from] ? 5 : 0;
+      const nx = -uy * shift, ny = ux * shift;
+      x1 += ux * 12 + nx; y1 += uy * 12 + ny; x2 += -ux * 12 + nx; y2 += -uy * 12 + ny;
+      const ax = x2 - ux * 9, ay = y2 - uy * 9, px = -uy * 4, py = ux * 4;
       return {
-        x1: a.x * 8, y1: a.y * 6, x2: b.x * 8, y2: b.y * 6,
+        x1: x1, y1: y1, x2: x2, y2: y2,
+        _arrow: x2.toFixed(1) + "," + y2.toFixed(1) + " " + (ax + px).toFixed(1) + "," + (ay + py).toFixed(1) + " " + (ax - px).toFixed(1) + "," + (ay - py).toFixed(1),
         _stroke: conflict ? t.error : (selected ? t.primary : (off ? (dark ? "#6a6a6a" : "#b9b9b9") : (dark ? "#6b7780" : "#9aa5af"))),
         _width: conflict || selected ? "3.5" : (off ? "2" : "2.5"),
         _dash: conflict ? "6,5" : (off ? "5,4" : ""),
-        _onClick: () => selectEl("link", { id: l.id, from: l.from, to: l.to, conflict: conflict }),
+        _onClick: (ev) => selectEl("link", { id: l.id, from: l.from, to: l.to, conflict: conflict }, ev),
       };
     });
 
     // ===== 노드 =====
-    const selNode = s.selection && s.selection.kind === "node" ? s.selection.data : null;
+    const selNode = s.selection && s.selection.kind === "node" ? (nodeById[s.selection.data.id] || null) : null;
     const nodes = NODES_EFF.map(n => {
-      const selected = selNode && selNode.id === n.id;
+      const selected = (selNode && selNode.id === n.id) || inMulti("node", n.id);
       const flagged = s.unreachableNodeIds.indexOf(n.id) !== -1;
       const off = isObjOff("node", n.id);
-      const color = flagged ? t.error : (n.type === "work" ? t.secondary : t.primary);
+      const picking = !!s.pickEnd;
+      const color = flagged ? t.error : t.primary;
       return {
         name: (off ? "✕ " : "") + n.id,
-        tooltip: "노드 " + n.id + " · " + (n.type === "work" ? "작업" : "정차") + (flagged ? " · 도달 불가" : "") + (off ? " · 사용 안 함(설계값)" : ""),
+        tooltip: "노드 " + n.id + (n.label ? " · " + n.label : "") + (flagged ? " · 도달 불가" : "") + (off ? " · 사용 안 함" : ""),
         _style: "position:absolute; left:" + n.x + "%; top:" + n.y + "%; width:16px; height:16px; transform:translate(-50%,-50%); cursor:pointer; pointer-events:auto; z-index:7;",
         _dotStyle: off
           ? "display:block; box-sizing:border-box; width:16px; height:16px; border-radius:50%; background:" + (dark ? "#242424" : "#f2f2f2") + "; border:2px dashed " + (dark ? "#9a9a9a" : "#8a8a8a") + "; box-shadow:0 0 0 3px " + (selected ? t.primary : (dark ? "rgba(255,255,255,.12)" : "#fff")) + ";"
-          : "display:block; width:16px; height:16px; border-radius:50%; background:" + color + "; box-shadow:0 0 0 3px " + (selected ? t.primary : (dark ? "rgba(255,255,255,.12)" : "#fff")) + (selected ? ", 0 0 0 6px rgba(21,101,192,.2)" : "") + ";",
+          : "display:block; width:16px; height:16px; border-radius:50%; background:" + color + "; box-shadow:0 0 0 3px " + (selected || picking ? t.primary : (dark ? "rgba(255,255,255,.12)" : "#fff")) + (selected ? ", 0 0 0 6px rgba(21,101,192,.2)" : "") + ";",
         _labelStyle: "position:absolute; left:50%; top:20px; transform:translateX(-50%); font-size:10.5px; font-weight:700; color:" + (off ? (dark ? "#b5b5b5" : "#5f5f5f") : (dark ? "#fff" : "#222")) + "; background:" + (dark ? "rgba(0,0,0,.55)" : "rgba(255,255,255,.85)") + "; padding:1px 6px; border-radius:4px; white-space:nowrap; pointer-events:none;",
-        _onClick: () => selectEl("node", n),
+        _onClick: (ev) => selectEl("node", n, ev),
       };
     });
 
@@ -1480,55 +1482,44 @@ class Component extends DCLogic {
       const ev = eff(pt);
       const dir = ev.dir || "both";
       const off = isPortOff(pt.id);
-      // 별칭 = 설비 타입 셀의 label 이 배치 때 포트로 복사된 값이다(#189 답 4 · 키를 대체하지 않는다)
       const alias = (this.PORT_ALIASES || {})[pt.id] || "";
       return {
-        label: pt.label,
-        alias: alias, hasAlias: !!alias,
-        aliasTip: alias ? pt.label + " · " + alias + " — 별칭은 기준정보 셀 배열에서 옵니다" : "",
-        _aliasStyle: "flex:none; max-width:96px; font-size:10.5px; font-weight:600; color:" + t.textMute + "; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; padding:1px 6px; border-radius:8px; background:" + t.chipBg + ";",
-        meta: eqSel && cellModeOf(eqSel.id) ? (levelOf(pt) + "단 · " + (pt.col || 1) + "열") : "",
-        node: ev.nodeId ? ev.nodeId : "접점 없음",
-        // 비활성 행 = 흐림 + 글자(색만으로 말하지 않는다)
-        _row: "display:flex; align-items:center; gap:6px; min-width:0; padding:6px 8px; border-radius:6px; cursor:pointer; opacity:" + (off ? ".55" : "1") + "; border:1px " + (off ? "dashed " + t.border : "solid " + (on ? t.primary : "transparent")) + "; background:" + (on ? (dark ? "rgba(66,165,245,.16)" : "rgba(21,101,192,.08)") : (dark ? "rgba(255,255,255,.03)" : "#f7f9fa")) + ";",
+        label: pt.label, alias: alias,
+        tip: pt.label + (alias ? " · " + alias : "") + " · " + DIR_LABEL[dir] + (ev.nodeId ? " · 접점 " + ev.nodeId : " · 접점 없음") + (off ? " · 사용 안 함" : ""),
+        tail: ev.nodeId ? ev.nodeId : "접점 없음",
         offText: off ? "사용 안 함" : "",
-        useTip: off ? pt.label + " · 사용 안 함 — 개체 화면에서 다시 켭니다" : pt.label + " · 사용 중",
-        _offStyle: "flex:none; font-size:10px; font-weight:700; color:" + t.textFaint + "; white-space:nowrap;" + (off ? "" : " display:none;"),
-        _useToggle: "flex:none; width:30px; height:17px; border-radius:9px; padding:2px; cursor:pointer; display:flex; align-items:center; justify-content:" + (off ? "flex-start" : "flex-end") + "; background:" + (off ? (dark ? "#3a3a3a" : "#cfcfcf") : t.primary) + ";",
-        _onToggleUse: noop,
+        _row: "display:flex; align-items:center; gap:8px; height:32px; box-sizing:border-box; padding:0 10px; border-radius:6px; cursor:pointer; border:1px " + (off ? "dashed " + t.border : "solid " + (on ? t.primary : t.border)) + "; background:" + (on ? (dark ? "rgba(66,165,245,.16)" : "rgba(21,101,192,.08)") : (off ? "repeating-linear-gradient(-45deg, " + (dark ? "rgba(255,255,255,.05)" : "rgba(33,33,33,.045)") + " 0 3px, transparent 3px 7px), " + t.paper : t.paper)) + ";",
         _dirIcon: this.icon(DIR_ICON[dir], 13),
-        _dirStyle: "display:flex; flex:none; color:" + (portColor[pt.kind] || t.primary) + ";",
-        _labelStyle: "flex:1; min-width:0; font-size:12px; font-weight:700; color:" + (off ? t.textMute : t.text) + "; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;" + (off ? " text-decoration:line-through;" : ""),
-        _metaStyle: "flex:none; font-size:10.5px; font-weight:600; color:" + t.textMute + "; white-space:nowrap;",
-        _nodeStyle: "flex:none; font-size:10.5px; font-weight:700; color:" + (ev.nodeId ? t.textFaint : t.error) + "; white-space:nowrap; font-variant-numeric:tabular-nums;",
+        _dirStyle: "display:flex; flex:none; color:" + (off ? t.textFaint : t.textMute) + ";",
+        _keyStyle: "flex:none; font-size:12px; font-weight:700; font-family:'SF Mono', 'Roboto Mono', Consolas, monospace; color:" + (off ? t.textFaint : t.text) + ";" + (off ? " text-decoration:line-through;" : ""),
+        _aliasStyle: "flex:1; min-width:0; font-size:11.5px; font-weight:600; color:" + t.textMute + "; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;",
+        _offStyle: "flex:none; font-size:10.5px; font-weight:700; color:" + t.textFaint + "; white-space:nowrap;",
+        _tailStyle: "flex:none; font-size:11px; font-weight:700; color:" + (ev.nodeId ? t.textFaint : t.error) + "; white-space:nowrap; font-variant-numeric:tabular-nums;",
         _onClick: (e2) => clickPort(pt, e2),
       };
     });
 
     const eqAllSelected = eqRows.length > 0 && eqRows.every(p => selIds.indexOf(p.id) !== -1);
 
-    // 셀 구조 설비는 매트릭스로 고른다 (표 대신)
     const eqCellMode = !!(eqSel && cellModeOf(eqSel.id));
-    const matrixCells = [];
-    if (eqCellMode) {
-      const lv = eqLevels.slice().sort((x, y) => y - x);
-      lv.forEach(l => {
-        for (let c = 1; c <= eqCols; c++) {
-          const pt = eqList.filter(p => levelOf(p) === l && (p.col || 1) === c)[0];
-          if (!pt) { matrixCells.push({ tooltip: l + "단 " + c + "열 · 비어 있음", _style: "height:22px; border-radius:3px; border:1px dashed " + (dark ? "rgba(255,255,255,.13)" : "rgba(0,0,0,.11)") + ";" }); continue; }
-          const on = selIds.indexOf(pt.id) !== -1;
-          const dimmed = !passFilter(pt);
-          const authored = !!(s.portEdits[pt.id] && s.portEdits[pt.id].dir);
-          const off = isPortOff(pt.id);
-          matrixCells.push({
-            tooltip: pt.label + " · " + l + "단 " + c + "열 · " + DIR_LABEL[eff(pt).dir || "both"] + (eff(pt).nodeId ? " · 접점 " + eff(pt).nodeId : " · 접점 없음") + (off ? " · 사용 안 함(개체 설정)" : ""),
-            mark: off ? "✕" : "",
-            _style: "height:22px; border-radius:3px; cursor:pointer; display:flex; align-items:center; justify-content:center; font-size:9px; font-weight:700; color:" + (dark ? "#ddd" : "#333") + "; opacity:" + (dimmed ? ".28" : "1") + "; border:1px " + (off ? "dashed " + (dark ? "rgba(255,255,255,.4)" : "rgba(0,0,0,.35)") : "solid transparent") + "; background:" + (off ? "repeating-linear-gradient(-45deg, " + (dark ? "rgba(255,255,255,.14)" : "rgba(33,33,33,.14)") + " 0 2px, transparent 2px 5px), " + t.headBg : (on ? t.primary : (authored ? (dark ? "rgba(66,165,245,.75)" : "rgba(21,101,192,.6)") : (dark ? "rgba(66,165,245,.4)" : "rgba(21,101,192,.3)")))) + "; box-shadow:" + (on ? "0 0 0 1.5px #fff, 0 0 0 3px " + t.primary : "none") + ";",
-            _onClick: (ev) => clickPort(pt, ev),
-          });
-        }
-      });
-    }
+    const cellBase = "position:relative; display:flex; align-items:center; justify-content:center; height:26px; min-width:20px; border-radius:6px; cursor:pointer; font-size:10px; font-weight:700;";
+    const portGridLevels = !eqCellMode ? [] : eqLevels.slice().sort((x, y) => y - x).map(l => ({
+      label: l + "단",
+      _grid: "display:grid; grid-template-columns:repeat(" + Math.max(1, eqCols) + ", minmax(16px,1fr)); gap:5px;",
+      cells: Array.from({ length: eqCols }).map((_, ci) => {
+        const pt = eqList.filter(p => levelOf(p) === l && (p.col || 1) === ci + 1)[0];
+        if (!pt) return { mark: "", tip: l + "단 " + (ci + 1) + "열 · 비어 있음", _style: cellBase + " border:1px dashed " + t.borderSoft + "; background:transparent; cursor:default;", _onClick: noop };
+        const on = selIds.indexOf(pt.id) !== -1, off = isPortOff(pt.id), dim = !passFilter(pt);
+        const ev = eff(pt);
+        return {
+          mark: off ? "✕" : "",
+          tip: pt.label + " · " + DIR_LABEL[ev.dir || "both"] + (ev.nodeId ? " · 접점 " + ev.nodeId : " · 접점 없음") + (off ? " · 사용 안 함" : ""),
+          _style: cellBase + " opacity:" + (dim ? ".3" : "1") + "; color:" + (on ? "#fff" : t.textFaint) + "; border:1px " + (off ? "dashed " + t.border : "solid " + (on ? t.primary : "transparent")) + "; background:"
+            + (on ? t.primary : off ? "repeating-linear-gradient(-45deg, " + (dark ? "rgba(255,255,255,.13)" : "rgba(33,33,33,.13)") + " 0 2px, transparent 2px 5px), " + t.headBg : (dark ? "rgba(66,165,245,.22)" : "rgba(21,101,192,.20)")) + ";",
+          _onClick: (e2) => clickPort(pt, e2),
+        };
+      }),
+    }));
 
     // 접점 노드가 없어 맵에 자리를 못 갖는 포트
     const trayPorts = ALL_PORTS.filter(pt => !eff(pt).nodeId && !isPortOff(pt.id)).map(pt => {
@@ -1580,7 +1571,7 @@ class Component extends DCLogic {
       if (ed.nodeId !== undefined) changeList.push({ kind: "수정", desc: equipById[id].name + " · 접점 " + ed.nodeId });
       if (ed.cell !== undefined) changeList.push({ kind: "수정", desc: equipById[id].name + " · 셀 구조 " + (ed.cell ? "켬" : "끔") });
       if (ed.protocolId !== undefined) changeList.push({ kind: "수정", desc: equipById[id].name + " · 규약 " + (ed.protocolId && profileByKey[ed.protocolId] ? profileByKey[ed.protocolId].name : "없음(물리만)") });
-      if (ed.toOverrides !== undefined) changeList.push({ kind: "수정", desc: equipById[id].name + " · 타임아웃 오버라이드 " + Object.keys(ed.toOverrides || {}).length + "건" });
+      if (ed.toOverrides !== undefined) changeList.push({ kind: "수정", desc: equipById[id].name + " · 타임아웃 설정 " + Object.keys(ed.toOverrides || {}).length + "단계" });
     });
     const OBJ_KIND_LABEL = { zone: "영역", node: "노드", link: "링크", equip: "설비" };
     Object.keys(objOff).forEach(k => {
@@ -1589,6 +1580,14 @@ class Component extends DCLogic {
         : kind === "equip" ? ((equipById[id] || {}).name || id) : id;
       changeList.push({ kind: "수정", desc: (OBJ_KIND_LABEL[kind] || kind) + " " + label + " · 사용 안 함" });
     });
+    Object.keys(deleted).forEach(k => {
+      const kind = k.split(":")[0], id = k.split(":")[1];
+      const label = kind === "zone" ? ((this.ZONE_DEFS.filter(z => z.id === id)[0] || {}).name || id) : kind === "equip" ? (((this.EQUIPS.filter(e => e.id === id)[0]) || {}).name || id) : id;
+      changeList.push({ kind: "제거", desc: (OBJ_KIND_LABEL[kind] || kind) + " " + label });
+    });
+    Object.keys(nodeEdits).forEach(id => { if (nodeById[id]) changeList.push({ kind: "수정", desc: "노드 " + id }); });
+    Object.keys(linkEdits).forEach(id => { if (linkById[id]) changeList.push({ kind: "수정", desc: "링크 " + id }); });
+    Object.keys(zoneEdits).forEach(id => { if (zoneById[id]) changeList.push({ kind: "수정", desc: "영역 " + zoneById[id].name }); });
     changeList.forEach(c => {
       const col = c.kind === "제거" ? t.error : (c.kind === "추가" ? t.secondary : t.primary);
       c._row = "display:flex; align-items:flex-start; gap:7px;";
@@ -1598,32 +1597,51 @@ class Component extends DCLogic {
 
     // ===== 선택 요약 · 일반 속성 =====
     const KIND_LABEL = { node: "노드", link: "링크", port: "포트", zone: "영역", equip: "설비" };
-    let selProps = [], selKindLabel = "";
-    if (s.selection) selKindLabel = KIND_LABEL[s.selection.kind];
-    if (selNode) {
-      selProps = [
-        { label: "노드 id", value: selNode.id },
-        { label: "상태", value: s.unreachableNodeIds.indexOf(selNode.id) !== -1 ? "도달 불가" : "정상" },
-        { label: "접점 포트", value: ALL_PORTS.filter(pt => eff(pt).nodeId === selNode.id).length + "개" },
-      ];
-    } else if (selLink) {
-      selProps = [
-        { label: "링크 id", value: selLink.id },
-        { label: "구간", value: selLink.from + " → " + selLink.to },
-        { label: "상태", value: s.conflictLinkIds.indexOf(selLink.id) !== -1 ? "충돌 (배경과 교차)" : "정상" },
-      ];
-    } else if (s.selection && s.selection.kind === "equip") {
-      const isGridEq = s.selection.data.id === GE.id;
-      const owned = ALL_PORTS.filter(pt => eff(pt).equipId === s.selection.data.id);
-      const dirSet = {}; owned.forEach(o => { dirSet[eff(o).dir || "both"] = true; });
-      const dirKeys = Object.keys(dirSet);
-      selProps = [
-        { label: "이름", value: s.selection.data.name },
-        { label: "소속 포트", value: owned.length + "개" + (isGridEq ? " · " + GE.rows + "단 × " + GE.cols + "열" : "") },
-        { label: "방향 구성", value: !owned.length ? "—" : (dirKeys.length === 1 ? DIR_LABEL[dirKeys[0]] + (owned.length > 1 ? " (전체)" : "") : dirKeys.map(k => DIR_LABEL[k]).join(" · ")) },
-      ];
-      if (owned.length) selProps.push({ label: "포트 표시", value: expandedId === s.selection.data.id ? (isGridEq ? "펼침 — 셀을 클릭" : "펼침 — 포트를 클릭") : "접힘 — 칩을 클릭해 펼치기" });
-    }
+    const selKindLabel = objKind ? KIND_LABEL[objKind] : "";
+    const objSingle = objIds.length === 1;
+    const objMulti = objIds.length > 1;
+    const objKey = objSingle ? objKind + ":" + objIds[0] : "";
+    const objIdVal = objSingle ? ((s.objIdEdits || {})[objKey] !== undefined ? s.objIdEdits[objKey] : objIds[0]) : "";
+    const objPool = objKind === "node" ? NODES_EFF : objKind === "link" ? LINKS_EFF : objKind === "zone" ? ZONES_EFF : [];
+    const objIdDup = objSingle && objIdVal !== objIds[0] && objPool.some(o => o.id === objIdVal);
+    const nodesSel = objKind === "node" ? objIds.map(i => nodeById[i]).filter(Boolean) : [];
+    const linksSel = objKind === "link" ? objIds.map(i => linkById[i]).filter(Boolean) : [];
+    const zonesSel = objKind === "zone" ? objIds.map(i => zoneById[i]).filter(Boolean) : [];
+    const commonV = (arr, fn) => { if (!arr.length) return null; const v = fn(arr[0]); return arr.every(o => fn(o) === v) ? v : "__mixed"; };
+    const deleteSel = () => {
+      if (isReadonly) return;
+      const kind = objKind || (s.selection && s.selection.kind === "equip" ? "equip" : "");
+      const ids = kind === "equip" ? [s.selection.data.id] : objIds;
+      if (!kind || !ids.length) return;
+      this.setState(p => {
+        const nx = Object.assign({}, p.deleted);
+        ids.forEach(i => { nx[kind + ":" + i] = true; });
+        return { deleted: nx, selection: null, multi: null, selPortIds: [], pickEnd: null };
+      });
+    };
+    this._deleteSel = deleteSel;
+    const alignNodes = (how) => {
+      if (nodesSel.length < 2 || isReadonly) return;
+      const xs = nodesSel.map(n => n.x), ys = nodesSel.map(n => n.y);
+      const patch = {};
+      if (how === "left") nodesSel.forEach(n => { patch[n.id] = { x: Math.min.apply(null, xs) }; });
+      if (how === "right") nodesSel.forEach(n => { patch[n.id] = { x: Math.max.apply(null, xs) }; });
+      if (how === "top") nodesSel.forEach(n => { patch[n.id] = { y: Math.min.apply(null, ys) }; });
+      if (how === "bottom") nodesSel.forEach(n => { patch[n.id] = { y: Math.max.apply(null, ys) }; });
+      if (how === "dist-h" || how === "dist-v") {
+        const key = how === "dist-h" ? "x" : "y";
+        const sorted = nodesSel.slice().sort((a, b) => a[key] - b[key]);
+        const lo = sorted[0][key], hi = sorted[sorted.length - 1][key], step = (hi - lo) / (sorted.length - 1);
+        sorted.forEach((n, i) => { patch[n.id] = { [key]: lo + step * i }; });
+      }
+      this.setState(p => { const ne = Object.assign({}, p.nodeEdits); Object.keys(patch).forEach(id => { ne[id] = Object.assign({}, ne[id], patch[id]); }); return { nodeEdits: ne }; });
+    };
+    const ALIGN = [
+      { k: "left", icon: "align-left", tip: "왼쪽 맞춤" }, { k: "right", icon: "align-right", tip: "오른쪽 맞춤" },
+      { k: "top", icon: "align-top", tip: "위 맞춤" }, { k: "bottom", icon: "align-bottom", tip: "아래 맞춤" },
+      { k: "dist-h", icon: "distribute-h", tip: "가로 등간격" }, { k: "dist-v", icon: "distribute-v", tip: "세로 등간격" },
+    ];
+    const iconBtn = (active) => "flex:none; width:28px; height:28px; padding:0; display:flex; align-items:center; justify-content:center; border-radius:5px; border:1px solid " + (active ? t.primary : t.border) + "; background:" + (active ? (dark ? "rgba(66,165,245,.14)" : "rgba(21,101,192,.07)") : t.paper) + "; color:" + (active ? t.primary : t.textMute) + "; cursor:" + (isReadonly ? "not-allowed" : "pointer") + "; opacity:" + (isReadonly ? ".45" : "1") + ";";
 
     const selectionSummary = selPort ? ("선택: 포트 \"" + selPort.label + "\"" + (isReadonly ? " · 읽기전용" : ""))
       : selZone ? ("선택: 영역 \"" + selZone.name + "\" (정점 " + selZone.vcount + ")")
@@ -1809,11 +1827,10 @@ class Component extends DCLogic {
       conflictBtn: "flex:none; align-self:center; white-space:nowrap; height:30px; padding:0 12px; border-radius:4px; border:1px solid " + t.warnBorder + "; background:transparent; color:" + t.warnText + "; font:inherit; font-size:12.5px; font-weight:600; cursor:pointer;",
 
       modeCaption: "position:absolute; " + (dockPos === "top" ? "bottom:14px; right:14px;" : dockPos === "bottom" ? "top:14px; left:14px;" : "top:14px; left:64px;") + " z-index:5; font-size:11.5px; font-weight:600; color:" + t.textFaint + "; background:" + (dark ? "rgba(0,0,0,.45)" : "rgba(255,255,255,.85)") + "; padding:5px 10px; border-radius:6px; white-space:nowrap;" + (isConflict ? " display:none;" : ""),
-      modeCaptionText: s.pickMode ? "맵에서 소유 설비를 클릭하세요"
-        : s.tool === "zone" ? "클릭하여 영역 그리기 시작"
-        : s.tool === "port" ? "설비 옆을 클릭해 포트를 얹습니다 — 방향·소유 설비는 우측에서"
-        : s.tool === "equipment" ? "클릭하여 설비 배치"
-        : "배경 " + this.BG_NAME + " " + s.pinnedVersion + " 위 오버레이 편집",
+      modeCaptionText: s.pickEnd ? "맵에서 " + (s.pickEnd === "from" ? "시작" : "도착") + " 노드 집기"
+        : s.tool === "zone" ? "영역 그리기"
+        : s.tool === "equipment" ? "설비 배치"
+        : "배경 " + this.BG_NAME + " " + s.pinnedVersion,
 
       minimap: "position:absolute; left:14px; bottom:14px; z-index:2; width:150px; padding:6px; border-radius:8px; background:" + (dark ? "rgba(20,20,20,.85)" : "rgba(255,255,255,.9)") + "; border:1px solid " + t.border + "; box-shadow:0 4px 14px rgba(0,0,0,.18);",
       minimapInner: "position:relative; width:100%; height:88px; border-radius:4px; background:" + t.mapBg + "; border:1px solid " + t.border + "; overflow:hidden;",
@@ -1849,11 +1866,77 @@ class Component extends DCLogic {
       propCard: "display:flex; flex-direction:column; gap:11px; padding:14px; border:1px solid " + t.border + "; border-radius:8px; background:" + t.cardBg + ";",
       propKindChip: chip(dark ? "rgba(66,165,245,.16)" : "rgba(21,101,192,.10)", t.primary),
       selKindLabel: selKindLabel,
-      selProps: selProps,
 
-      isPortSel: !instPicking && !!(s.selection && s.selection.kind === "port"),
-      isZoneSel: !instPicking && !!selZone,
-      isPlainSel: !instPicking && !!(selNode || selLink),
+      isPortSel: false,
+      isZoneSel: false,
+      isPlainSel: false,
+      isObjCard: !instPicking && (objKind === "node" || objKind === "link" || objKind === "zone") && objIds.length > 0,
+      isNodeCard: objKind === "node", isLinkCard: objKind === "link", isZoneCard: objKind === "zone",
+      objSingle: objSingle, objMulti: objMulti,
+      objMultiText: objIds.length + "개 선택",
+      objIdVal: objIdVal, objIdDup: objIdDup,
+      onObjId: (ev) => { const v = ev.target.value; this.setState(p => ({ objIdEdits: Object.assign({}, p.objIdEdits, { [objKey]: v }) })); },
+      objWarnShow: objSingle && ((objKind === "node" && s.unreachableNodeIds.indexOf(objIds[0]) !== -1) || (objKind === "link" && s.conflictLinkIds.indexOf(objIds[0]) !== -1)),
+      objWarnText: objKind === "node" ? "도달 불가" : "배경과 교차",
+      onDeleteSel: deleteSel,
+      delTip: (s.selection && s.selection.kind === "equip") ? "배치에서 걷어냅니다 — 개체는 기준정보에 남습니다 (Del)" : "삭제 (Del)",
+      nodeAlignShow: objKind === "node" && objMulti,
+      alignRow: "flex:1; min-width:0; display:flex; justify-content:flex-end; gap:4px;",
+      alignBtns: ALIGN.map(a => ({ tip: a.tip, _icon: this.icon(a.icon, 14), _style: iconBtn(false), _onClick: () => alignNodes(a.k) })),
+      // 한 틀 — 머리(종류 · id · 삭제) · 라벨 열 84px · 입력은 오른쪽 끝 한 세로선 · 값 글자 오른쪽 정렬(P5)
+      cardHead: "display:flex; align-items:center; gap:8px;",
+      cardIdInput: "flex:1; min-width:0; box-sizing:border-box; height:30px; padding:0 9px; text-align:right; border:1px solid " + (objIdDup ? t.error : t.border) + "; border-radius:5px; background:" + (isReadonly ? t.headBg : t.paper) + "; font:inherit; font-size:12.5px; font-weight:700; color:" + t.text + "; font-variant-numeric:tabular-nums; outline:none;",
+      cardIdRead: "flex:1; min-width:0; text-align:right; padding-right:9px; font-size:12.5px; font-weight:700; color:" + t.text + "; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; font-variant-numeric:tabular-nums;",
+      cardTrashBtn: iconBtn(false),
+      fRow: "display:flex; align-items:center; gap:10px; min-height:30px;",
+      fRowSub: "display:flex; align-items:center; gap:10px; min-height:24px; padding-left:12px;",
+      fLabel: "flex:none; width:84px; font-size:11.5px; font-weight:600; color:" + t.textMute + "; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;",
+      fLabelSub: "flex:1; min-width:0; font-size:11px; font-weight:600; color:" + t.textFaint + "; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;",
+      fInput: "flex:1; min-width:0; box-sizing:border-box; height:30px; padding:0 9px; text-align:right; border:1px solid " + t.border + "; border-radius:5px; background:" + (isReadonly ? t.headBg : t.paper) + "; font:inherit; font-size:12px; font-weight:700; color:" + t.text + "; font-variant-numeric:tabular-nums; outline:none;",
+      fInputMono: "flex:1; min-width:0; box-sizing:border-box; height:30px; padding:0 9px; text-align:right; border:1px solid " + t.border + "; border-radius:5px; background:" + (isReadonly ? t.headBg : t.paper) + "; font-family:'SF Mono', 'Roboto Mono', Consolas, monospace; font-size:12px; font-weight:600; color:" + t.text + "; outline:none;",
+      fRead: "flex:1; min-width:0; text-align:right; padding-right:9px; font-size:12px; font-weight:700; color:" + t.text + "; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; font-variant-numeric:tabular-nums;",
+      fReadDim: "flex:1; min-width:0; text-align:right; padding-right:9px; font-size:12px; font-weight:600; color:" + t.textMute + "; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; font-variant-numeric:tabular-nums;",
+      fReadWarn: "flex:none; text-align:right; padding-right:9px; font-size:11.5px; font-weight:700; color:" + t.warn + "; font-variant-numeric:tabular-nums;",
+      comboWrap: "flex:1; min-width:0; position:relative; height:30px;",
+      comboChevron: "position:absolute; left:8px; top:50%; transform:translateY(-50%); pointer-events:none; color:" + t.textFaint + "; display:flex;",
+      chevronIcon: this.icon("chevron-down", 13),
+      comboSelect: "width:100%; height:30px; box-sizing:border-box; padding:0 9px 0 26px; direction:rtl; text-align:right; appearance:none; -webkit-appearance:none; border:1px solid " + t.border + "; border-radius:5px; background:" + (isReadonly ? t.headBg : t.paper) + "; font:inherit; font-size:12px; font-weight:700; color:" + t.text + "; cursor:" + (isReadonly ? "not-allowed" : "pointer") + "; outline:none;",
+      comboSelectOff: "width:100%; height:30px; box-sizing:border-box; padding:0 9px 0 26px; direction:rtl; text-align:right; appearance:none; -webkit-appearance:none; border:1px dashed " + t.border + "; border-radius:5px; background:" + t.headBg + "; font:inherit; font-size:12px; font-weight:600; color:" + t.textFaint + "; cursor:not-allowed;",
+      reqStar: "color:" + t.error + ";",
+      legendStyle: "font-size:10.5px; font-weight:600; color:" + t.textFaint + ";",
+      warnLine: "display:flex; align-items:center; gap:6px; padding:6px 9px; border-radius:6px; font-size:11.5px; font-weight:700; background:" + t.warnBg + "; color:" + t.warnText + "; border:1px solid " + t.warnBorder + ";",
+      errLine: "display:flex; align-items:center; gap:6px; padding:6px 9px; border-radius:6px; font-size:11.5px; font-weight:700; color:" + t.error + "; border:1px solid " + t.error + ";",
+      alertIconSm: this.icon("alert", 13),
+      chipsRight: "flex:1; min-width:0; display:flex; justify-content:flex-end; flex-wrap:wrap; gap:4px;",
+      constraintChips: this.CONSTRAINTS.map(c => {
+        const have = nodesSel.filter(n => (n.constraints || []).indexOf(c.k) !== -1).length;
+        const all = nodesSel.length > 0 && have === nodesSel.length, some = have > 0 && !all;
+        return {
+          label: c.l,
+          _style: "display:inline-flex; align-items:center; height:24px; padding:0 9px; border-radius:12px; font-size:11px; font-weight:700; cursor:" + (isReadonly ? "not-allowed" : "pointer") + "; border:1px " + (some ? "dashed " + t.primary : "solid " + (all ? t.primary : t.border)) + "; background:" + (all ? t.primary : "transparent") + "; color:" + (all ? "#fff" : (some ? t.primary : t.textMute)) + ";",
+          _onClick: () => {
+            if (isReadonly || !nodesSel.length) return;
+            const turnOn = !all;
+            this.setState(p => {
+              const ne = Object.assign({}, p.nodeEdits);
+              nodesSel.forEach(n => { const cur = (n.constraints || []).filter(x => x !== c.k); ne[n.id] = Object.assign({}, ne[n.id], { constraints: turnOn ? cur.concat([c.k]) : cur }); });
+              return { nodeEdits: ne };
+            });
+          },
+        };
+      }),
+      nodeLabelVal: selNode ? (selNode.label || "") : "",
+      onNodeLabel: (ev) => { const v = ev.target.value; if (selNode) patchNode(selNode.id, { label: v }); },
+      nodeIdOptions: NODES_EFF.map(n => ({ value: n.id, label: n.id + (n.label ? " · " + n.label : "") })),
+      linkFromVal: selLink ? selLink.from : "", linkToVal: selLink ? selLink.to : "",
+      onLinkFrom: (ev) => { if (selLink) patchLink(selLink.id, { from: ev.target.value }); },
+      onLinkTo: (ev) => { if (selLink) patchLink(selLink.id, { to: ev.target.value }); },
+      pickFromBtn: iconBtn(s.pickEnd === "from"), pickToBtn: iconBtn(s.pickEnd === "to"),
+      onPickFrom: () => { if (!isReadonly) this.setState(p => ({ pickEnd: p.pickEnd === "from" ? null : "from" })); },
+      onPickTo: () => { if (!isReadonly) this.setState(p => ({ pickEnd: p.pickEnd === "to" ? null : "to" })); },
+      mixedPh: objMulti ? "여러 값" : "",
+      onZoneName: (ev) => { const v = ev.target.value; if (selZone) patchZone(selZone.id, { name: v }); },
+      onZoneTax: (ev) => { const v = ev.target.value; if (v === "__mixed" || isReadonly) return; zonesSel.forEach(z => patchZone(z.id, { key: v })); },
       isEquipSel: !instPicking && !!(s.selection && s.selection.kind === "equip"),
       eqName: eqSel ? eqSel.name : "",
       eqPlacement: eqSel ? ("포트 " + eqList.length + " · " + (eqLevels.length || 1) + "단 × " + eqCols + "열") : "",
@@ -1988,81 +2071,6 @@ class Component extends DCLogic {
       pioMenuOpen: !!s.pioMenu,
       togglePioMenu: () => { if (!isReadonly) this.setState(p2 => ({ pioMenu: !p2.pioMenu })); },
 
-      toHasOver: !!(selPort && Object.keys(portToOverOf(selPort)).length),
-      toOverMeta: (function () {
-        if (!selPort) return "";
-        const n = Object.keys(portToOverOf(selPort)).length;
-        // 「사용」 행과 같은 꼴 — 있으면 건수, 없으면 「없음」(빈칸을 두지 않는다)
-        return n ? n + "건" : "없음";
-      })(),
-      toEditOpen: !!s.toEditOpen && !!(selPort && portProtoOf(selPort)),
-      openToEdit: () => { if (!isReadonly) this.setState({ toEditOpen: true }); },
-      closeToEdit: () => this.setState({ toEditOpen: false }),
-      toEditTip: isReadonly ? "읽기 전용입니다" : "타임아웃 오버라이드 — 전 단계를 한 창에서 고칩니다",
-      toEditBtn: "flex:none; width:30px; height:30px; display:flex; align-items:center; justify-content:center; padding:0; border-radius:5px; border:1px solid " + t.border + "; background:transparent; font:inherit; font-size:10.5px; font-weight:700; color:" + (isReadonly ? t.textFaint : t.primary) + "; cursor:" + (isReadonly ? "default" : "pointer") + ";",
-      toEditBox: "position:absolute; left:50%; top:50%; transform:translate(-50%,-50%); z-index:41; width:420px; max-width:92%; max-height:78%; display:flex; flex-direction:column; border-radius:10px; overflow:hidden; background:" + t.paper + "; border:1px solid " + t.border + "; box-shadow:0 16px 44px rgba(0,0,0,.34);",
-      toEditHead: "flex:none; display:flex; flex-direction:column; gap:3px; padding:14px 16px 10px;",
-      toEditTitle: "font-size:14px; font-weight:700; color:" + t.text + ";",
-      toEditSub: "font-size:11.5px; font-weight:600; color:" + t.textFaint + ";",
-      toEditSubText: selPort ? (selPort.label + " · " + (portProtoOf(selPort) ? portProtoOf(selPort).name : "규약 없음")) : "",
-      toEditHeadRow: "flex:none; display:flex; align-items:center; gap:6px; padding:0 16px 4px;",
-      toEditList: "flex:1; min-height:0; overflow-y:auto; display:flex; flex-direction:column; gap:4px; padding:0 16px 12px;",
-      toEditFoot: "flex:none; display:flex; align-items:center; justify-content:space-between; gap:10px; padding:11px 16px; border-top:1px solid " + t.borderSoft + "; background:" + t.headBg + ";",
-      toEditFootNote: "font-size:11px; font-weight:700; color:" + t.textFaint + ";",
-      toEditDone: "white-space:nowrap; border:none; border-radius:5px; padding:6px 14px; font:inherit; font-size:12.5px; font-weight:700; cursor:pointer; background:" + t.primary + "; color:#fff;",
-      toHeadRow: "display:flex; align-items:center; gap:6px; padding:0 2px 3px;",
-      toThNum: "flex:none; width:14px; text-align:center; font-size:9.5px; font-weight:700; color:" + t.textFaint + ";",
-      toThName: "flex:1; min-width:0; font-size:9.5px; font-weight:700; color:" + t.textFaint + ";",
-      toThBase: "flex:none; width:38px; text-align:right; font-size:9.5px; font-weight:700; color:" + t.textFaint + ";",
-      toThCur: "flex:none; width:52px; text-align:right; font-size:9.5px; font-weight:700; color:" + t.textFaint + ";",
-      toThAct: "flex:none; width:46px;",
-      toListWrap: "display:flex; flex-direction:column; gap:4px;",
-      // 모든 단계를 늘 표로 — 어느 단계가 규약과 다른지 표 안에서 바로 읽힌다(색 + 글자)
-      toRows: (function (self) {
-        if (!selPort) return [];
-        const p = portProtoOf(selPort);
-        if (!p) return [];
-        const stages = stagesOfProto(p);
-        const ov = portToOverOf(selPort);
-        const id = selPort.id;
-        const setOv = (i, v) => {
-          self.setState(p2 => {
-            const base = (p2.portEdits[id] || {}).toOverrides !== undefined
-              ? (p2.portEdits[id] || {}).toOverrides : (selPort.toOverrides || {});
-            const next = Object.assign({}, base);
-            if (v === null) delete next[String(i)]; else next[String(i)] = v;
-            return { portEdits: Object.assign({}, p2.portEdits, { [id]: Object.assign({}, p2.portEdits[id], { toOverrides: next }) }) };
-          });
-        };
-        return stages.map((st, i) => {
-          const has = ov[String(i)] !== undefined;
-          const changed = has && Number(ov[String(i)]) !== Number(st.to);
-          return {
-            n: String(i), name: st.name, risk: !!st.risk, changed: changed,
-            base: st.to + "s",
-            value: has ? String(ov[String(i)]) : "",
-            ph: String(st.to),
-            // 읽기 표 = 규약과 다른 단계만 강조색 · 값 열은 오른쪽 정렬(#195 C ⑨)
-            curText: changed ? ov[String(i)] + "s" : st.to + "s",
-            _rowRead: "display:flex; align-items:center; gap:6px; padding:3px 2px; border-radius:5px;",
-            _nameStyleRead: "min-width:0; font-size:11.5px; font-weight:" + (changed ? "700" : "600") + "; color:" + (changed ? t.warn : t.text) + "; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;",
-            _curStyle: "flex:none; width:52px; text-align:right; font-size:11.5px; font-weight:700; font-variant-numeric:tabular-nums; color:" + (changed ? t.warn : t.textMute) + ";",
-            tooltip: i + ". " + st.name + " · 규약 기준 " + st.to + "s" + (changed ? " · 지금 " + ov[String(i)] + "s" : "") + (st.risk ? " · 최빈 실패 단계" : ""),
-            _row: "display:flex; align-items:center; gap:6px; padding:2px 2px; border-radius:5px; background:" + (changed ? (dark ? "rgba(255,183,77,.10)" : "rgba(239,108,0,.06)") : "transparent") + ";",
-            _numStyle: "flex:none; width:14px; text-align:center; font-size:10.5px; font-weight:700; color:" + t.textFaint + "; font-variant-numeric:tabular-nums;",
-            _nameCell: "flex:1; min-width:0; display:flex; align-items:center; gap:5px;",
-            _nameStyle: "min-width:0; font-size:11.5px; font-weight:600; color:" + t.text + "; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;",
-            _chgStyle: "flex:none; white-space:nowrap; font-size:9.5px; font-weight:700; padding:1px 5px; border-radius:8px; background:" + t.warn + "; color:#fff;",
-            _riskStyle: "flex:none; white-space:nowrap; font-size:9.5px; font-weight:700; padding:1px 5px; border-radius:8px; border:1px solid " + t.textFaint + "; color:" + t.textFaint + ";",
-            _baseStyle: "flex:none; width:38px; text-align:right; font-size:11px; font-weight:600; color:" + t.textFaint + "; font-variant-numeric:tabular-nums;",
-            _input: "flex:none; width:52px; box-sizing:border-box; text-align:right; padding:5px 6px; border:1px solid " + (changed ? t.warn : t.border) + "; border-radius:5px; background:" + (isReadonly ? t.headBg : t.paper) + "; font:inherit; font-size:11.5px; font-weight:700; color:" + t.text + "; font-variant-numeric:tabular-nums;",
-            _actCell: "flex:none; width:46px; display:flex; justify-content:flex-end;",
-            _resetStyle: "white-space:nowrap; font-size:10px; font-weight:700; padding:3px 6px; border-radius:5px; cursor:" + (isReadonly ? "not-allowed" : "pointer") + "; border:1px solid " + t.border + "; color:" + t.textMute + ";",
-            _onChange: (ev) => { if (isReadonly) return; const v = parseInt(ev.target.value, 10); setOv(i, isNaN(v) ? null : v); },
-            _onClear: () => { if (isReadonly || !has) return; setOv(i, null); },
-          };
-        });
-      })(this),
       protoRefWrap: "display:flex; flex-direction:column; gap:6px;",
       noProtoRefs: commEquips.length === 0,
       protoRefs: PROFILES.filter(p => profileUsers(p.key) > 0).map(p => ({
@@ -2108,19 +2116,35 @@ class Component extends DCLogic {
       }),
       eqPortsText: eqSel ? (eqList.length + "개 · " + (eqLevels.length || 1) + "단 × " + eqCols + "열") : "",
       eqLayoutHint: eqCols > 1 ? "열이 2 이상이면 행렬로 표시됩니다" : "1열이면 이름 목록으로 표시됩니다",
-      eqIsGrid: !!(eqSel && cellModeOf(eqSel.id)),
-      eqNotGrid: !!(eqSel && !cellModeOf(eqSel.id)),
+      eqIsGrid: eqCellMode,
+      eqNotGrid: !eqCellMode,
+      portGridLevels: portGridLevels,
+      portGridWrap: "display:flex; flex-direction:column; gap:8px;",
+      gridLevelBox: "display:flex; flex-direction:column; gap:4px;",
+      gridLevelLabel: "font-size:11px; font-weight:700; color:" + t.textFaint + ";",
+      portListWrap: "display:flex; flex-direction:column; gap:4px; max-height:236px; overflow-y:auto;",
+      subCard: "display:flex; flex-direction:column; gap:9px; padding:11px; border-radius:7px; border:1px solid " + t.border + "; background:" + (dark ? "rgba(255,255,255,.03)" : "#f7f9fa") + ";",
+      scopeHead: "display:flex; align-items:center; gap:8px; margin-top:2px; padding-top:9px; border-top:1px solid " + t.borderSoft + ";",
+      scopeTitle: "font-size:11px; font-weight:700; color:" + t.textFaint + "; text-transform:uppercase; letter-spacing:.04em;",
+      portHeadText: selPortsList.length === 1 ? selPortsList[0].label : selPortsList.length + "개 선택",
+      portAliasText: selPort ? ((this.PORT_ALIASES || {})[selPort.id] || "—") : "",
+      portOffPh: multiSel ? "여러 값" : "0",
+      toWord: selPort && Object.keys(portToOverOf(selPort)).length ? "설정" : "기본",
+      toWordStyle: "flex:1; min-width:0; text-align:right; padding-right:9px; font-size:12px; font-weight:700; color:" + (selPort && Object.keys(portToOverOf(selPort)).length ? t.warn : t.textMute) + ";",
+      toChangedRows: (function () {
+        if (!selPort || multiSel) return [];
+        const p = portProtoOf(selPort); if (!p) return [];
+        const ov = portToOverOf(selPort);
+        return stagesOfProto(p).map((st, i) => ov[String(i)] !== undefined && Number(ov[String(i)]) !== Number(st.to) ? { name: st.name, value: ov[String(i)] + "s" } : null).filter(Boolean);
+      })(),
       filterChips: filterChips,
       portRows: portRows,
       portRowsEmpty: eqRows.length === 0,
       showMatrix: false,
       showRows: eqRows.length > 0,
-      matrixCells: matrixCells,
-      matrixWrap: "display:grid; grid-template-columns:repeat(" + Math.max(1, eqCols) + ", minmax(0,1fr)); gap:3px; padding:2px 0;",
-      matrixLegend: eqCellMode ? "위가 높은 단 · Shift·Ctrl 로 고릅니다" : "",
       eqTableWrap: "display:flex; flex-direction:column; gap:3px; min-height:96px; max-height:236px; overflow-y:auto; overflow-x:hidden; padding-right:6px; scrollbar-width:thin; scrollbar-gutter:stable;",
       eqChipRow: "display:grid; grid-template-columns:repeat(2, minmax(0,1fr)); gap:3px;",
-      eqEmptyText: pf === "all" ? "이 설비에 포트가 없습니다 — 개체 화면에서 더합니다" : "조건에 맞는 포트가 없습니다 — 「전체」로 돌아갑니다",
+      eqEmptyText: pf === "all" ? "포트 없음" : "맞는 포트 없음",
       onResetFilter: () => this.setState({ portFilter: "all" }),
       eqEmptyStyle: "padding:14px 8px; text-align:center; cursor:pointer; font-size:11.5px; color:" + t.textFaint + "; border:1px dashed " + t.border + "; border-radius:6px;",
       eqSelText: selPortsList.length ? selPortsList.length + "개 선택" : "선택 없음",
@@ -2143,7 +2167,8 @@ class Component extends DCLogic {
       portOwnerHint: "font-size:10.5px; font-weight:600; line-height:1.5; color:" + t.textFaint + ";",
       portOwnerHintText: "포트 구성 · 방향 · 오프셋 · 규약 · 통신 ID 는 개체 화면에서 정합니다",
       // 객체 「사용」 = 설계값(ADR-068) — 존 · 노드 · 링크 · 설비 카드가 같은 조각을 쓴다
-      objUseLabel: curObjOff ? "사용 안 함" : "",
+      objUseLabel: curObjOff ? "사용 안 함" : (curObjSome ? "일부 사용 안 함" : ""),
+      objUseTip: curObjOff ? "사용 안 함 — 발행하면 라이브에서도 꺼진 채 섭니다" : "이 객체를 쓰는지",
       objUseText: "flex:1; min-width:0; font-size:11.5px; font-weight:700; color:" + (curObjOff ? t.textMute : t.text) + ";",
       objUseToggle: "flex:none; width:34px; height:19px; border-radius:10px; padding:2px; cursor:" + (isReadonly ? "not-allowed" : "pointer") + "; display:flex; align-items:center; justify-content:" + (curObjOff ? "flex-start" : "flex-end") + "; background:" + (curObjOff ? (dark ? "#3a3a3a" : "#cfcfcf") : t.primary) + ";",
       objUseKnob: "width:15px; height:15px; border-radius:50%; background:#fff;",
@@ -2172,9 +2197,9 @@ class Component extends DCLogic {
       // 오프셋 = 배치 몫이라 여기서 고친다(#194 · 접점 · 방향 · 위치) · 단위는 셋 다 mm
       offInput: "flex:1; max-width:160px; box-sizing:border-box; width:100%; padding:7px 8px; border:1px solid " + t.border + "; border-radius:5px; background:" + (isReadonly ? t.headBg : t.paper) + "; font:inherit; font-size:12px; font-weight:700; color:" + t.text + "; text-align:right; font-variant-numeric:tabular-nums; outline:none;",
       // 포트 「사용」 = 이 배치에서 끄고 켠다(마스터 지시) — 다른 객체의 「사용」과 같은 조각
-      portUseLabel: (selPort && isPortOff(selPort.id)) ? "사용 안 함" : "",
+      portUseLabel: selPortsList.length && selPortsList.every(p => isPortOff(p.id)) ? "사용 안 함" : (selPortsList.some(p => isPortOff(p.id)) ? "일부 사용 안 함" : ""),
       portUseText: "flex:1; min-width:0; font-size:11.5px; font-weight:700; color:" + t.textMute + ";",
-      portUseTip: (selPort && isPortOff(selPort.id)) ? "사용 안 함 — 임무 배정에서 빠집니다" : "이 포트를 쓰는지",
+      portUseTip: (selPort && isPortOff(selPort.id)) ? "사용 안 함 — 임무 배정에서 빠집니다" : "이 도면에서 이 포트를 쓰는지",
       portUseToggle: "flex:none; width:34px; height:19px; border-radius:10px; padding:2px; cursor:" + (isReadonly ? "not-allowed" : "pointer") + "; display:flex; align-items:center; justify-content:" + ((selPort && isPortOff(selPort.id)) ? "flex-start" : "flex-end") + "; background:" + ((selPort && isPortOff(selPort.id)) ? (dark ? "#3a3a3a" : "#cfd8dc") : t.primary) + ";",
       onTogglePortUse: () => {
         if (isReadonly) return;
@@ -2188,9 +2213,9 @@ class Component extends DCLogic {
         });
       },
       portUseKnob: "width:15px; height:15px; border-radius:50%; background:#fff;",
-      portOffXVal: selPort ? String(Math.round((eff(selPort).ox != null ? eff(selPort).ox : (selPort.ox || 0)) * 1000)) : "",
-      portOffYVal: selPort ? String(Math.round((eff(selPort).oy != null ? eff(selPort).oy : (selPort.oy || 0)) * 1000)) : "",
-      portOffZVal: selPort ? String(Math.round(eff(selPort).oz != null ? eff(selPort).oz : (selPort.oz || 0))) : "",
+      portOffXVal: (function () { const v = commonOf(p => Math.round(eff(p).ox * 1000)); return v === null || v === "__mixed" ? "" : String(v); })(),
+      portOffYVal: (function () { const v = commonOf(p => Math.round(eff(p).oy * 1000)); return v === null || v === "__mixed" ? "" : String(v); })(),
+      portOffZVal: (function () { const v = commonOf(p => Math.round(eff(p).oz)); return v === null || v === "__mixed" ? "" : String(v); })(),
       onPortOffX: (ev) => { const v = parseFloat(ev.target.value); if (!isNaN(v)) applyToSelection({ ox: v / 1000 }); },
       onPortOffY: (ev) => { const v = parseFloat(ev.target.value); if (!isNaN(v)) applyToSelection({ oy: v / 1000 }); },
       onPortOffZ: (ev) => { const v = parseFloat(ev.target.value); if (!isNaN(v)) applyToSelection({ oz: v }); },
@@ -2213,7 +2238,7 @@ class Component extends DCLogic {
       nodeQuery: s.nodeQuery || "",
       onNodeQuery: (ev) => this.setState({ nodeQuery: ev.target.value, nodeMenu: true }),
       openNodeMenu: () => { if (!isReadonly) this.setState({ nodeMenu: true, ownerMenu: false, pickMode: false }); },
-      nodeInputInline: "flex:1; max-width:160px; box-sizing:border-box; padding:7px 9px; text-align:right; border:1px solid " + (selPort && !eff(selPort).nodeId ? t.error : t.border) + "; border-radius:5px; background:" + (isReadonly ? t.headBg : t.paper) + "; font:inherit; font-size:12px; font-weight:700; color:" + t.text + "; outline:none;",
+      nodeInputInline: "flex:1; min-width:0; box-sizing:border-box; height:30px; padding:0 9px; text-align:right; border:1px solid " + (selPort && !eff(selPort).nodeId ? t.error : t.border) + "; border-radius:5px; background:" + (isReadonly ? t.headBg : t.paper) + "; font:inherit; font-size:12px; font-weight:700; color:" + t.text + "; outline:none;",
       nodeInput: "flex:1; min-width:0; box-sizing:border-box; padding:7px 9px; border:1px solid " + (selPort && !eff(selPort).nodeId ? t.error : t.border) + "; border-radius:5px; background:" + (isReadonly ? t.headBg : t.paper) + "; font:inherit; font-size:12.5px; font-weight:600; color:" + t.text + ";",
       nodeEmptyRow: "padding:8px 10px; font-size:11.5px; font-weight:600; color:" + t.textFaint + ";",
       nodeOptionsEmpty: this.NODES.filter(n => n.id.indexOf((s.nodeQuery || "").trim()) !== -1).length === 0,
@@ -2231,30 +2256,12 @@ class Component extends DCLogic {
       // ── 노드 · 링크 편집(배치 몫)
       isNodeSel: !!selNode,
       isLinkSel: !!selLink,
-      nodeTypeChips: ["stop", "work"].map(k => {
-        const cur = selNode ? (nodeById[selNode.id] || selNode).type : "stop";
-        const on = cur === k;
-        return {
-          label: k === "work" ? "작업" : "정차",
-          _style: "flex:1; display:flex; align-items:center; justify-content:center; height:28px; border-radius:6px; cursor:" + (isReadonly ? "not-allowed" : "pointer") + "; font-size:11.5px; font-weight:700; border:1px solid " + (on ? t.primary : t.border) + "; background:" + (on ? t.primary : t.paper) + "; color:" + (on ? "#fff" : t.textMute) + ";",
-          _onClick: () => { if (!isReadonly && selNode) patchNode(selNode.id, { type: k }); },
-        };
-      }),
-      nodeXVal: selNode ? ((nodeById[selNode.id] || selNode).x * 0.5).toFixed(2) : "",
-      nodeYVal: selNode ? ((nodeById[selNode.id] || selNode).y * 0.5).toFixed(2) : "",
-      onNodeX: (ev) => { const v = parseFloat(ev.target.value); if (!isNaN(v) && selNode) patchNode(selNode.id, { x: v / 0.5 }); },
-      onNodeY: (ev) => { const v = parseFloat(ev.target.value); if (!isNaN(v) && selNode) patchNode(selNode.id, { y: v / 0.5 }); },
-      linkDirChips: ["both", "one"].map(k => {
-        const cur = selLink ? ((linkEdits[selLink.id] || {}).dir || "both") : "both";
-        const on = cur === k;
-        return {
-          label: k === "both" ? "양방향" : "단방향",
-          _style: "flex:1; display:flex; align-items:center; justify-content:center; height:28px; border-radius:6px; cursor:" + (isReadonly ? "not-allowed" : "pointer") + "; font-size:11.5px; font-weight:700; border:1px solid " + (on ? t.primary : t.border) + "; background:" + (on ? t.primary : t.paper) + "; color:" + (on ? "#fff" : t.textMute) + ";",
-          _onClick: () => { if (!isReadonly && selLink) patchLink(selLink.id, { dir: k }); },
-        };
-      }),
-      linkSpeedVal: selLink ? String((linkEdits[selLink.id] || {}).speed || 1.2) : "",
-      onLinkSpeed: (ev) => { const v = parseFloat(ev.target.value); if (!isNaN(v) && selLink) patchLink(selLink.id, { speed: v }); },
+      nodeXVal: selNode ? String(Math.round(selNode.x * 500)) : "",
+      nodeYVal: selNode ? String(Math.round(selNode.y * 500)) : "",
+      onNodeX: (ev) => { const v = parseFloat(ev.target.value); if (!isNaN(v) && selNode) patchNode(selNode.id, { x: v / 500 }); },
+      onNodeY: (ev) => { const v = parseFloat(ev.target.value); if (!isNaN(v) && selNode) patchNode(selNode.id, { y: v / 500 }); },
+      linkSpeedVal: (function () { const v = commonV(linksSel, l => l.speed); return v === null || v === "__mixed" ? "" : String(v); })(),
+      onLinkSpeed: (ev) => { const v = parseFloat(ev.target.value); if (!isNaN(v)) linksSel.forEach(l => patchLink(l.id, { speed: v })); },
       chipPairRow: "display:flex; gap:6px;",
       // 포트가 「무엇인가」는 개체가 든다 — 편집기는 읽는다(마스터 지시 2026-09-13)
       portDirText: multiSel
@@ -2325,7 +2332,7 @@ class Component extends DCLogic {
       propInput: "width:100%; box-sizing:border-box; height:34px; padding:0 10px; border-radius:5px; border:1px solid " + t.border + "; background:" + (isReadonly ? t.headBg : t.paper) + "; color:" + t.text + "; font:inherit; font-size:13px;",
       propSelect: "width:100%; box-sizing:border-box; height:34px; padding:0 10px; border-radius:5px; border:1px solid " + t.border + "; background:" + (isReadonly ? t.headBg : t.paper) + "; color:" + t.text + "; font:inherit; font-size:13px;",
       selZoneName: selZone ? selZone.name : "",
-      selZoneTaxonomy: selZone ? selZone.key : "work",
+      selZoneTaxonomy: (function () { const v = commonV(zonesSel, z => z.key); return v === null ? "work" : v; })(),
       selZoneArea: selZone ? selZone.area : "",
       selZoneVertexCount: selZone ? selZone.vcount : "",
       deleteZoneBtn: "display:inline-flex; align-items:center; justify-content:center; gap:7px; height:34px; border-radius:6px; border:1px solid " + (isReadonly ? t.border : t.error) + "; background:transparent; color:" + (isReadonly ? t.textFaint : t.error) + "; font:inherit; font-size:12.5px; font-weight:700; cursor:" + (isReadonly ? "not-allowed" : "pointer") + "; margin-top:2px;",
@@ -2344,7 +2351,7 @@ class Component extends DCLogic {
       statusBar: "flex:none; display:flex; align-items:center; gap:10px; height:30px; padding:0 16px; background:" + t.headBg + "; border-top:1px solid " + t.border + "; font-size:11.5px; color:" + t.textMute + "; font-variant-numeric:tabular-nums;",
       statusItem: "white-space:nowrap;",
       statusDivider: "color:" + t.textFaint + ";",
-      selectionSummary: selectionSummary,
+      selectionSummary: objMulti ? ("선택: " + selKindLabel + " " + objIds.length + "개") : selectionSummary,
       overlayCountText: "",
 
       // 다이얼로그
@@ -2363,8 +2370,8 @@ class Component extends DCLogic {
       dialogIconWarn: "display:flex; color:" + t.warn + ";",
       dialogSectionTitle: "font-size:13px; font-weight:700; color:" + t.text + ";",
       dialogItemRow: "font-size:12.5px; color:" + t.textMute + "; padding:8px 10px; border:1px solid " + t.borderSoft + "; border-radius:6px; margin-bottom:6px; line-height:1.5;",
-      conflictLinks: this.LINKS.filter(l => s.conflictLinkIds.indexOf(l.id) !== -1).map(l => ({ desc: "링크 " + l.id + " (" + l.from + " → " + l.to + ") · 새 배경 " + this.LATEST_VERSION + "의 벽과 경로가 교차합니다." })),
-      unreachableNodes: this.NODES.filter(n => s.unreachableNodeIds.indexOf(n.id) !== -1).map(n => ({ desc: "노드 " + n.id + " · 새 배경에서 접근 경로를 찾을 수 없습니다." })),
+      conflictLinks: LINKS_EFF.filter(l => s.conflictLinkIds.indexOf(l.id) !== -1).map(l => ({ desc: "링크 " + l.id + " (" + l.from + " → " + l.to + ") · 새 배경 " + this.LATEST_VERSION + "의 벽과 경로가 교차합니다." })),
+      unreachableNodes: NODES_EFF.filter(n => s.unreachableNodeIds.indexOf(n.id) !== -1).map(n => ({ desc: "노드 " + n.id + " · 새 배경에서 접근 경로를 찾을 수 없습니다." })),
       prevVersion: s.prevVersion,
       dialogFooter: "display:flex; align-items:center; justify-content:flex-end; gap:8px; padding:14px 18px; border-top:1px solid " + t.border + "; flex:none;",
       dialogSecondaryBtn: "background:transparent; color:" + t.textMute + "; border:1px solid " + t.border + "; border-radius:6px; padding:9px 14px; font:inherit; font-size:13px; font-weight:600; cursor:pointer;",

@@ -196,7 +196,7 @@
             </div>
           </sc-for>
               <sc-if value="{{ timingEmpty }}" hint-placeholder-val="{{ false }}">
-                <span style="{{ hintText }}">이 방향의 신호가 없습니다 — 오른쪽 「＋ 신호」로 더합니다</span>
+                <span style="{{ hintText }}">신호 없음</span>
               </sc-if>
             </div>
             <div style="{{ paneFoot }}">
@@ -257,7 +257,7 @@
                 </div>
               </sc-for>
               <sc-if value="{{ stagesEmpty }}" hint-placeholder-val="{{ false }}">
-                <span style="{{ hintText }}">단계가 없습니다 — 「＋ 단계」로 시작합니다</span>
+                <span style="{{ hintText }}">단계 없음</span>
               </sc-if>
             </div>
           </div>
@@ -267,24 +267,23 @@
         </sc-if>
 
         <sc-if value="{{ onRefs }}" hint-placeholder-val="{{ false }}">
+          <!-- 참조 표 = 버전 표와 같은 표 조각(M15) — 머리 · 글자 · 행 높이 · 구분선 · 정렬 · 빈 상태 -->
           <div style="{{ verTabWrap }}">
-            <div style="{{ refTable }}">
-              <div style="{{ refHeadRow }}">
-                <span style="{{ refTh }}">솔루션</span>
-                <span style="{{ refThC }}">상태</span>
-                <span style="{{ refThR }}">핀 버전</span>
-              </div>
-              <sc-for list="{{ refRows }}" as="rf" hint-placeholder-count="2">
-                <div style="{{ refRow }}">
-                  <span style="{{ rf._linkStyle }}" onClick="{{ rf._onClick }}">{{ rf.solution }}</span>
-                  <span style="{{ rf._lifeStyle }}">{{ rf.life }}</span>
-                  <span style="{{ rf._verStyle }}">{{ rf.version }}</span>
-                </div>
-              </sc-for>
-              <sc-if value="{{ refEmpty }}" hint-placeholder-val="{{ false }}">
-                <div style="{{ refEmptyBox }}">참조하는 솔루션이 없습니다</div>
-              </sc-if>
+            <div style="{{ refHeadRow }}">
+              <span style="{{ verTh }}">솔루션</span>
+              <span style="{{ verThC }}">상태</span>
+              <span style="{{ verThRt }}">핀 버전</span>
             </div>
+            <sc-for list="{{ refRows }}" as="rf" hint-placeholder-count="2">
+              <div style="{{ rf._row }}">
+                <span style="{{ rf._linkStyle }}" onClick="{{ rf._onClick }}">{{ rf.solution }}</span>
+                <span style="{{ rf._lifeStyle }}">{{ rf.life }}</span>
+                <span style="{{ rf._verStyle }}">{{ rf.version }}</span>
+              </div>
+            </sc-for>
+            <sc-if value="{{ refEmpty }}" hint-placeholder-val="{{ false }}">
+              <div style="{{ tableEmptyBox }}">참조 없음</div>
+            </sc-if>
           </div>
         </sc-if>
 
@@ -344,7 +343,6 @@
       <div style="{{ dlgCard }}" onClick="{{ stopClick }}">
         <div style="{{ dlgHead }}">
           <div style="{{ dlgTitle }}">규약 추가</div>
-          <div style="{{ dlgSub }}">출발 템플릿을 고르고 이름 · 조직 · 매체 · 접점을 정합니다. 단계 · 신호는 만든 뒤 <b>상세 카드에서 바로</b> 편집합니다.</div>
         </div>
         <div style="{{ dlgBody }}">
           <div style="{{ fieldCol }}">
@@ -435,7 +433,7 @@
           </div>
         </div>
         <div style="{{ dlgFoot }}">
-          <span style="{{ dlgFootNote }}">v1 로 시작합니다</span>
+          <span style="{{ dlgFootNote }}">v1</span>
           <button style="{{ dlgCancel }}" onClick="{{ closeDup }}">취소</button>
           <button style="{{ dlgPrimary }}" onClick="{{ onCreateDup }}">복제</button>
         </div>
@@ -1000,13 +998,10 @@ class Component extends DCLogic {
       }),
 
       hasPins: !!(sel && (sel.pins || []).length),
-      refTable: "flex:1; display:flex; flex-direction:column; min-height:120px; overflow-y:auto; background:" + t.paper + ";",
-      refHeadRow: "display:grid; grid-template-columns:1fr 62px 58px; gap:8px; padding:8px 12px; background:" + t.headBg + "; border-bottom:1px solid " + t.border + "; flex:none;",
-      refTh: "font-size:10.5px; font-weight:700; color:" + t.textFaint + "; text-transform:uppercase; letter-spacing:.03em;",
-      refThC: "font-size:10.5px; font-weight:700; color:" + t.textFaint + "; text-transform:uppercase; letter-spacing:.03em; text-align:center;",
-      refThR: "font-size:10.5px; font-weight:700; color:" + t.textFaint + "; text-transform:uppercase; letter-spacing:.03em; text-align:right;",
-      refRow: "display:grid; grid-template-columns:1fr 62px 58px; gap:8px; align-items:center; padding:9px 12px; border-bottom:1px solid " + t.borderSoft + "; flex:none;",
-      refEmptyBox: "flex:1; display:flex; align-items:center; justify-content:center; padding:26px 12px; text-align:center; font-size:12.5px; font-weight:600; color:" + t.textFaint + ";",
+      // 표 조각 하나 — 버전 표(verHeadRow · 행)와 같은 값 · 열 폭만 다르다
+      refHeadRow: "display:grid; grid-template-columns:minmax(0,1fr) 90px 90px; gap:10px; align-items:center; padding:9px 12px; background:" + t.headBg + "; border:1px solid " + t.border + "; border-radius:6px 6px 0 0;",
+      verThRt: "font-size:10.5px; font-weight:700; color:" + t.textFaint + "; text-align:right;",
+      tableEmptyBox: "display:flex; align-items:center; justify-content:center; padding:26px 12px; border:1px solid " + t.border + "; border-top:none; border-radius:0 0 6px 6px; text-align:center; font-size:12.5px; font-weight:600; color:" + t.textFaint + ";",
       refEmpty: !(sel && (sel.pins || []).length),
       refCountLabel: sel ? ((sel.pins || []).length + "곳") : "",
       refRows: sel ? (sel.pins || []).map(pn => {
@@ -1014,9 +1009,10 @@ class Component extends DCLogic {
         return {
           solution: pn.solution, life: pn.life,
           version: draft ? "예정" : pn.version,
-          _linkStyle: "font-size:12.5px; font-weight:600; color:" + t.primary + "; cursor:pointer; text-decoration:underline; text-underline-offset:2px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;",
-          _lifeStyle: "justify-self:center; display:inline-flex; align-items:center; height:19px; padding:0 7px; border-radius:10px; font-size:10.5px; font-weight:700; white-space:nowrap; background:" + (draft ? "transparent" : t.chipBg) + "; color:" + (draft ? t.textFaint : t.chipText) + "; border:1px " + (draft ? "dashed " + t.border : "solid transparent") + ";",
-          _verStyle: "text-align:right; font-size:12px; font-weight:700; color:" + t.textFaint + "; font-variant-numeric:tabular-nums;" + (draft ? " font-style:italic;" : ""),
+          _row: "display:grid; grid-template-columns:minmax(0,1fr) 90px 90px; gap:10px; align-items:center; padding:10px 12px; border:1px solid " + t.border + "; border-top:none; background:transparent;",
+          _linkStyle: "font-size:13px; font-weight:700; color:" + t.primary + "; cursor:pointer; text-decoration:underline; text-underline-offset:2px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;",
+          _lifeStyle: "justify-self:center; display:inline-flex; align-items:center; height:19px; padding:0 7px; border-radius:10px; font-size:10px; font-weight:700; white-space:nowrap; background:" + (draft ? "transparent" : (dark ? "rgba(66,165,245,.16)" : "rgba(21,101,192,.09)")) + "; color:" + (draft ? t.textFaint : t.primary) + "; border:1px " + (draft ? "dashed " + t.border : "solid transparent") + ";",
+          _verStyle: "text-align:right; font-size:13px; font-weight:700; color:" + t.text + "; font-variant-numeric:tabular-nums;" + (draft ? " color:" + t.textFaint + ";" : ""),
           _onClick: () => {},
         };
       }) : [],

@@ -360,6 +360,30 @@ MUI 에 대응이 없고, 시안이 인라인 SVG 로 직접 그린다. 구현�
 
 ---
 
+## 16. 4차 마스터 수정 — 편집 카드 한 틀 · 정렬 (2026-09-14 #200)
+
+**새 이름 여섯 — 노드 정렬.** 노드를 여럿 고르면 카드 머리 아래 「정렬」 행에 28×28 아이콘 버튼 여섯이 선다(질문 D 답).
+그 밖의 자리는 전부 **기존 이름 재사용**이다.
+
+| 이름 | 쓰이는 곳 | 구현 글리프 |
+| --- | --- | --- |
+| `align-left` · `align-right` | `LayoutEditor` 노드 여럿 고르기 · 정렬 행 | `AlignHorizontalLeftOutlined` · `AlignHorizontalRightOutlined` |
+| `align-top` · `align-bottom` | 같은 행 | `AlignVerticalTopOutlined` · `AlignVerticalBottomOutlined` |
+| `distribute-h` · `distribute-v` | 같은 행 | `HorizontalDistributeOutlined` · `VerticalDistributeOutlined` |
+
+| 자리 | 무엇이 바뀌었나 |
+| --- | --- |
+| `LayoutEditor` 노드 · 링크 · 영역 · 설비 카드 머리 | **삭제 = `trash` 아이콘 버튼 28×28**(§2 재사용 · Del 키와 같은 동작). 영역에만 있던 「영역 삭제」 글자 버튼을 걷었다 |
+| `LayoutEditor` 링크 카드 시작 · 도착 노드 | 콤보 옆 **「맵에서 집기」 = `coordinate`**(§4 재사용 · 28×28) |
+| `LayoutEditor` 링크 | ~~통행 칩(양방향 · 단방향)~~ **제거** — 링크 하나 = 방향 하나(ADR-072). 맵에서는 **화살촉**이 방향을 든다(아이콘 아님 · SVG 도형) |
+| `EquipMasterDetail` 개체 머리 액션 | **`swap`(타입 교체) · `edit`(편집) · `server`(소프트웨어)** 셋 다 28×28 아이콘 — §15 가 적은 자리를 이번에 지켰다 |
+| `EquipMasterDetail` 타입 속성 「편집」 | `edit` 아이콘 28×28 (같은 벌) |
+| 포트 행 목록 조각(세 자리 공통) | 행 앞에 `dir-in` / `dir-out` / `dir-both` 글리프(§4 재사용) — 편집기 · 설비 속성 · 타입 추가가 같은 행이다 |
+| 콤보박스(모든 속성 패널) | 펼침 표시 `chevron` 을 **왼쪽**에, 글자를 오른쪽에(P5) — 글리프는 §10 `chevron` 그대로 |
+| ~~`LayoutEditor` 「타임아웃 편집」 `edit` 30×30~~ | **제거** — 편집기는 타임아웃을 읽는다(M5). §15 `edit` 행의 편집기 자리는 비었다 |
+
+---
+
 ## 구현 반영 현황 (#138)
 
 `client/src/components/icons.ts` 배럴이 이 표의 **유일한 집행 지점**이다. 앱의 어떤

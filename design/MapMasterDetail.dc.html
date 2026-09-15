@@ -47,6 +47,7 @@
       <div style="{{ headCellSort }}" onClick="{{ sortName }}">이름 <span style="{{ arrowName }}">{{ arrowNameChar }}</span></div>
       <div style="{{ headCell }}">조직</div>
       <div style="{{ headCell }}">최신 버전</div>
+      <div style="{{ headCellRight }}">액션</div>
     </div>
 
     <div style="{{ rowsBox }}">
@@ -58,6 +59,9 @@
           </div>
           <div style="{{ m._orgStyle }}">{{ m.org }}</div>
           <div><span style="{{ chipPrimary }}">{{ m.currentVersion }}</span></div>
+          <div style="{{ m._delCell }}">
+            <button style="{{ m._delBtn }}" onClick="{{ m._onDel }}" title="{{ m.delTip }}"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M3 6h18"></path><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path></svg></button>
+          </div>
         </div>
       </sc-for>
     </div>
@@ -502,7 +506,8 @@ class Component extends DCLogic {
     const chipSuccess = "display:inline-flex; align-items:center; height:22px; padding:0 9px; border-radius:11px; font-size:12px; font-weight:500; background:" + t.success + "; color:#fff;";
     const chipWarn = "display:inline-flex; align-items:center; height:22px; padding:0 10px; border-radius:11px; font-size:11.5px; font-weight:600; background:" + (dark ? "rgba(245,124,0,.18)" : "rgba(245,124,0,.12)") + "; color:" + t.warn + "; white-space:nowrap;";
 
-    const orgFiltered = s.orgFilter === "all" ? this.BGS : this.BGS.filter(m => m.org === s.orgFilter);
+    const alive = this.BGS.filter(m => !(s.deleted || {})[m.id]);
+    const orgFiltered = s.orgFilter === "all" ? alive : alive.filter(m => m.org === s.orgFilter);
     const q = (s.query || "").trim().toLowerCase();
     const matched = q ? orgFiltered.filter(m => (m.name + " " + (m.floor || "")).toLowerCase().indexOf(q) !== -1) : orgFiltered;
     const sorted = [...matched].sort((a, b) => {
@@ -513,8 +518,8 @@ class Component extends DCLogic {
     const bStart = s.bgPage * PAGE;
     const pageBgs = sorted.slice(bStart, bStart + PAGE);
 
-    const rowBase = "display:grid; grid-template-columns:1.6fr 1.1fr 0.7fr; align-items:center; gap:8px; padding:9px 16px; cursor:pointer; border-bottom:1px solid " + t.borderSoft + "; border-left:3px solid transparent;";
-    const rowSel = "display:grid; grid-template-columns:1.6fr 1.1fr 0.7fr; align-items:center; gap:8px; padding:9px 16px; cursor:pointer; border-bottom:1px solid " + t.borderSoft + "; border-left:3px solid " + t.rowSelBar + "; background:" + t.rowSel + ";";
+    const rowBase = "display:grid; grid-template-columns:1.6fr 1.1fr 0.7fr 46px; align-items:center; gap:8px; padding:9px 16px; cursor:pointer; border-bottom:1px solid " + t.borderSoft + "; border-left:3px solid transparent;";
+    const rowSel = "display:grid; grid-template-columns:1.6fr 1.1fr 0.7fr 46px; align-items:center; gap:8px; padding:9px 16px; cursor:pointer; border-bottom:1px solid " + t.borderSoft + "; border-left:3px solid " + t.rowSelBar + "; background:" + t.rowSel + ";";
 
     const bgs = pageBgs.map(m => ({
       id: m.id, name: m.name, floor: m.floor, format: m.format, org: m.org || "미지정",
@@ -522,6 +527,11 @@ class Component extends DCLogic {
       currentVersion: m.versions[0].ver,
       _rowStyle: m.id === s.selected ? rowSel : rowBase,
       _onClick: () => this.setState({ selected: m.id, notice: "" }),
+      // 행 삭제 — 참조 솔루션이 남아 있으면 비활성 + 사유(규약 §6 ⓑ) · 격자 안 액션 = 아이콘 버튼 28×28(기준정보 공통)
+      delTip: (m.solutions || []).length ? "참조 솔루션 " + m.solutions.length + "곳이 있어 지울 수 없습니다" : "이 배경을 지웁니다 — 버전 계열도 함께 지워집니다",
+      _delCell: "display:flex; align-items:center; justify-content:flex-end;",
+      _delBtn: "flex:none; width:28px; height:28px; padding:0; display:flex; align-items:center; justify-content:center; border-radius:4px; border:1px solid " + ((m.solutions || []).length ? t.borderSoft : t.border) + "; background:" + t.paper + "; color:" + ((m.solutions || []).length ? t.textFaint : "#D32F2F") + "; cursor:" + ((m.solutions || []).length ? "default" : "pointer") + ";",
+      _onDel: (e) => { e.stopPropagation(); if ((m.solutions || []).length) return; this.setState(p => ({ deleted: Object.assign({}, p.deleted, { [m.id]: true }), selected: p.selected === m.id ? null : p.selected })); },
     }));
 
     const headCell = "font-size:11.5px; font-weight:600; color:" + t.textFaint + "; text-transform:uppercase; letter-spacing:.03em;";
@@ -672,8 +682,9 @@ class Component extends DCLogic {
       onClearOrgFilter: () => this.setState({ orgFilter: "all", bgPage: 0 }),
       filterClearBtn: "flex:none; background:transparent; border:none; color:" + t.primary + "; font:inherit; font-size:12px; font-weight:600; cursor:pointer; padding:0;",
 
-      gridHead: "display:grid; grid-template-columns:1.6fr 1.1fr 0.7fr; gap:8px; padding:10px 16px; background:" + t.headBg + "; border-bottom:1px solid " + t.border + ";",
+      gridHead: "display:grid; grid-template-columns:1.6fr 1.1fr 0.7fr 46px; gap:8px; padding:10px 16px; background:" + t.headBg + "; border-bottom:1px solid " + t.border + ";",
       headCell: headCell,
+      headCellRight: headCell + " text-align:right;",
       headCellSort: headCell + " cursor:pointer; user-select:none; display:flex; align-items:center; gap:4px;",
       arrowName: arrow(s.sortKey === "name"), arrowNameChar: s.sortDir === "asc" ? "▲" : "▼",
       sortName: () => this.setState({ sortKey: "name", sortDir: s.sortDir === "asc" ? "desc" : "asc", bgPage: 0 }),
