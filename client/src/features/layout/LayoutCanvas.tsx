@@ -56,6 +56,7 @@ import type {
   ZoneTaxonomy,
 } from './overlayTypes';
 import { portEnabled } from './overlayTypes';
+import { linkDrawing } from './linkGeometry';
 
 export type CanvasTool =
   | 'select'
@@ -1372,17 +1373,29 @@ export default function LayoutCanvas({
       });
     });
 
-    // 링크 — 선 + 방향 화살표(중점). Bidirectional 은 화살표를 그리지 않는다.
-    layers.links.setStyle((feature) => {
+    // 링크 — 선 + 방향 화살촉(도착 끝 가까이). 링크 하나 = 방향 하나(ADR-072) — 반대 방향 짝이
+    // 있으면 두 선이 진행 방향 오른쪽으로 비켜 선다(디자인 4차 질문 B · `linkDrawing`). 비킨 선이
+    // 곧 고르는 선이다 — OL 의 hit 검사는 스타일 기하를 그대로 쓰므로 짝의 둘이 따로 골라진다.
+    layers.links.setStyle((feature, resolution) => {
       const link = docRef.current.links.find((l) => l.id === feature.get('featureId'));
       if (!link) return undefined;
       const selected = isSelected('link', link.id);
+      const geometry = feature.getGeometry() as LineString;
+      const paired = docRef.current.links.some((l) => l.from === link.to && l.to === link.from);
+      const drawing = linkDrawing(
+        geometry.getFirstCoordinate() as [number, number],
+        geometry.getLastCoordinate() as [number, number],
+        paired,
+        resolution,
+      );
+      const line = new LineString(drawing.line);
 
       // 꺼진 링크는 통행만 막고 양 끝 노드는 남는다(ADR-068 결정 4). **화살표를
       // 그리지 않는다** — 지나갈 수 없는 길에 진행 방향은 뜻이 없고, 그리면 갈 수
       // 있다고 읽힌다.
       if (!inUse('link', link.id, link.enabled)) {
         return new Style({
+          geometry: line,
           stroke: new Stroke({
             color: selected ? selectedColor : offColor,
             width: selected ? 4 : 2.5,
@@ -1394,29 +1407,20 @@ export default function LayoutCanvas({
       // 관제(subdued)에서 그래프는 경로의 바닥 — 로봇·경로보다 옅어야 한다.
       const base = subdued ? alpha(theme.palette.info.main, 0.3) : theme.palette.info.main;
       const color = selected ? selectedColor : base;
-      const styles = [
-        new Style({ stroke: new Stroke({ color, width: selected ? 4 : 2.5 }) }),
-      ];
-      const geometry = feature.getGeometry() as LineString;
-      const [x1, y1] = geometry.getFirstCoordinate();
-      const [x2, y2] = geometry.getLastCoordinate();
-      // 링크는 한 방향이다(ADR-072) — 화살표는 from → to 를 향한다. 중간이 아니라
-      // 도착 쪽 60% 에 두어 반대 링크 쌍의 화살표 둘이 겹치지 않게 한다.
-      const angle = Math.atan2(y2 - y1, x2 - x1);
-      styles.push(
+      return [
+        new Style({ geometry: line, stroke: new Stroke({ color, width: selected ? 4 : 2.5 }) }),
         new Style({
-          geometry: new Point([x1 + (x2 - x1) * 0.6, y1 + (y2 - y1) * 0.6]),
+          geometry: new Point(drawing.arrow),
           image: new RegularShape({
             points: 3,
             radius: 7,
             // RegularShape 의 rotation 은 시계방향, 좌표 각도는 반시계 —
             // 삼각형 꼭짓점이 위(+90°)를 보므로 둘을 함께 보정한다.
-            rotation: Math.PI / 2 - angle,
+            rotation: Math.PI / 2 - drawing.angle,
             fill: new Fill({ color }),
           }),
         }),
-      );
-      return styles;
+      ];
     });
 
     layers.nodes.setStyle((feature) => {
