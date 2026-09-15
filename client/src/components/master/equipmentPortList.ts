@@ -58,6 +58,30 @@ export function summarizePorts(ports: EquipmentPort[], t: TFunction<'solution'>)
   return off > 0 ? `${head} · ${t('equipments.instances.ports.disabledCount', { count: off })}` : head;
 }
 
+/** 규약 한 단계의 타임아웃 — 기본값(규약)과 이 포트가 정한 값(없으면 기본을 따른다). */
+export interface StageTimeout {
+  index: number;
+  name: string;
+  base: number;
+  current: number | undefined;
+}
+
+/**
+ * 단계마다 타임아웃 한 줄 — 설비 쪽 편집 조각과 편집기 읽기 행이 같은 줄을 쓴다(디자인 4차
+ * M5). `overrides` 는 계약 `timeout_overrides` 이고 화면 낱말은 「타임아웃」 · 「기본」 · 「설정」이다.
+ */
+export function stageTimeouts(
+  stages: ReadonlyArray<{ name: string; timeout_s: number }>,
+  overrides: Record<string, number> | null | undefined,
+): StageTimeout[] {
+  return stages.map((stage, index) => ({
+    index,
+    name: stage.name,
+    base: stage.timeout_s,
+    current: overrides?.[String(index)],
+  }));
+}
+
 /** `Equipment.ports` 를 목록으로 — 서버가 `EquipmentPort[]` 로 주지만 열린 JSON 이라 방어한다. */
 export function portsOf(raw: unknown): EquipmentPort[] {
   if (!Array.isArray(raw)) return [];

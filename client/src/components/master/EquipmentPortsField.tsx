@@ -151,7 +151,6 @@ export default function EquipmentPortsField({
               value={selected.direct_comm}
               protocols={protocols}
               disabled={!editable}
-              portLabel={selected.label ? `${selected.id} · ${selected.label}` : selected.id}
               onChange={(next) => patch({ direct_comm: next })}
             />
             {usesCommId(selected) && (

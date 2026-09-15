@@ -61,7 +61,9 @@ import {
   type ZoneTaxonomy,
 } from './overlayTypes';
 import { isUnitPort, portEnabled } from './overlayTypes';
-import { directionOf, formatOffset } from '../../components/master/equipmentPortList';
+import { directionOf, portsOf, stageTimeouts } from '../../components/master/equipmentPortList';
+import { PortOffsetField } from '../../components/master/portFields';
+import { applyUnitPortChanges, type UnitPortChange, unitPortChanges } from './unitPortWrites';
 import { type CellArray, listGeometryOf, parseCellArray } from '../../components/master/cellArray';
 import PortLayout from '../../components/master/PortLayout';
 import { PortDirectionField } from '../../components/master/portFields';
@@ -285,8 +287,14 @@ export default function LayoutEditorView() {
       protocolCatalog.protocols.find((p) => p.id === dc.protocol_id)?.name ??
       dc.protocol_name ??
       dc.protocol_id.slice(0, 8);
-    const overrides = Object.keys(dc.timeout_overrides ?? {}).length;
-    return overrides > 0 ? `${name} · ${t('port.protocolOverrideCount', { count: overrides })}` : name;
+    return name;
+  };
+  /** 규약 단계마다 타임아웃 — 규약과 다른 단계만 읽기 행으로 선다(디자인 4차 M5 · 질문 E). */
+  const portTimeoutRows = (port: OverlayPort) => {
+    const dc = port.direct_comm;
+    if (!dc) return [];
+    const protocol = protocolCatalog.protocols.find((p) => p.id === dc.protocol_id);
+    return stageTimeouts(protocol?.body.stages ?? [], dc.timeout_overrides);
   };
   const selectedEquipment =
     selection?.kind === 'equipment' ? (selected as OverlayEquipment | null) : null;
@@ -523,7 +531,42 @@ export default function LayoutEditorView() {
     [history],
   );
 
+  // 편집기에서 고친 개체 값(오프셋 · 통신 ID)은 개체에 먼저 쓴다 — Master #201 「편집기 저장 때 함께」.
+  // 오버레이 저장은 개체 파생 키를 벗기므로 이 단계가 없으면 값이 조용히 사라진다. 두 쓰기는
+  // 원자가 아니다 — 개체 쓰기가 실패하면 오버레이도 쓰지 않고 그 사실을 알린다.
+  const writeUnitPorts = useCallback(
+    async (changes: UnitPortChange[]): Promise<boolean> => {
+      const byUnit = new Map<string, UnitPortChange[]>();
+      for (const change of changes) byUnit.set(change.unitId, [...(byUnit.get(change.unitId) ?? []), change]);
+      try {
+        for (const [unitId, list] of byUnit) {
+          const { data, etag } = await apiClient.getWithMeta<EquipmentUnit>(`/equipments/${unitId}`);
+          await apiClient.put<EquipmentUnit>(
+            `/equipments/${unitId}`,
+            {
+              name: data.name,
+              type_id: data.type_id,
+              properties: data.properties,
+              capabilities: data.capabilities,
+              organization_id: data.organization_id ?? null,
+              ports: applyUnitPortChanges(portsOf(data.ports), list),
+            },
+            etag ? { ifMatch: etag } : undefined,
+          );
+        }
+        return true;
+      } catch (error) {
+        const detail = error instanceof Error ? error.message : String(error);
+        dispatch(notificationEnqueued(t('layoutEditor.unitWriteFailed', { detail }), 'error'));
+        return false;
+      }
+    },
+    [dispatch, t],
+  );
+
   const handleSave = useCallback(async () => {
+    const changes = unitPortChanges(overlay.doc, history.doc);
+    if (changes.length > 0 && !(await writeUnitPorts(changes))) return;
     const outcome = await overlay.save(history.doc);
     if (outcome === 'saved') {
       reset(history.doc);
@@ -531,7 +574,7 @@ export default function LayoutEditorView() {
     } else if (outcome === 'error') {
       dispatch(notificationEnqueued(t('layoutEditor.saveFailed'), 'error'));
     }
-  }, [overlay, history.doc, reset, dispatch, t]);
+  }, [writeUnitPorts, overlay, history.doc, reset, dispatch, t]);
 
   // 키보드 — 도구 단축키, 삭제, Undo/Redo (ui_spec §4.2).
   useEffect(() => {
@@ -1270,12 +1313,80 @@ export default function LayoutEditorView() {
                   오버레이 정리 6차). 개체 포트는 소유 설비 · 방향 · 오프셋 · 규약 · 통신 ID 를 읽기로
                   들고, 여기서 고치는 것은 「사용」과 접점 노드 둘뿐이다(7차 · ADR-066 Amendment 4). */}
               {isUnitPort(selectedPort) && (
-                <Stack spacing={0.5} sx={{ p: 1.25, borderRadius: 1, bgcolor: 'action.hover' }} data-testid="port-unit-card">
-                  <Typography variant="body2" fontWeight={700} noWrap>
-                    {selectedPort.equipment_port_id}
-                    {selectedPort.label ? ` · ${selectedPort.label}` : ''}
+                <>
+                  <Stack spacing={0.5} sx={{ p: 1.25, borderRadius: 1, bgcolor: 'action.hover' }} data-testid="port-unit-card">
+                    <Typography variant="body2" fontWeight={700} noWrap>
+                      {selectedPort.equipment_port_id}
+                      {selectedPort.label ? ` · ${selectedPort.label}` : ''}
+                    </Typography>
+                  </Stack>
+                  {/* 개체 값 — 저장처는 설비 개체다(ADR-066 결정 5). 오프셋 · 통신 ID 는 여기서도 고치고
+                      편집기 「저장」 때 개체에 함께 쓴다(디자인 4차 M2 · Master #201). 나머지는 읽기다. */}
+                  <PropertyRow
+                    label={t('layoutEditor.properties.portOwner')}
+                    value={equipmentName(selectedPort.equip_id)}
+                  />
+                  <PropertyRow
+                    label={t('port.direction')}
+                    value={t(`port.directionOption.${directionOf(selectedPort.direction)}`)}
+                  />
+                  <PortOffsetField
+                    value={selectedPort.offset ?? null}
+                    disabled={readOnly}
+                    onChange={(next) =>
+                      history.run({
+                        kind: 'edit',
+                        collection: 'ports',
+                        id: selectedPort.id,
+                        before: { offset: selectedPort.offset },
+                        after: { offset: next ?? undefined },
+                      })
+                    }
+                  />
+                  <PropertyRow label={t('port.protocol')} value={portProtocolText(selectedPort)} />
+                  {portTimeoutRows(selectedPort).length > 0 && (
+                    <>
+                      <PropertyRow
+                        label={t('port.timeout')}
+                        value={(() => {
+                          const count = portTimeoutRows(selectedPort).filter((row) => row.current !== undefined).length;
+                          return count > 0 ? t('port.timeoutSetCount', { count }) : t('port.timeoutDefault');
+                        })()}
+                      />
+                      {portTimeoutRows(selectedPort)
+                        .filter((row) => row.current !== undefined)
+                        .map((row) => (
+                          <PropertyRow key={row.index} label={row.name} value={`${row.current}s`} />
+                        ))}
+                    </>
+                  )}
+                  {/* 통신 ID 는 RF 규약에서만 뜻이 있다 — IR 은 마주봄이 주소다(규칙 24). */}
+                  {portOwnerMedium(selectedPort) === 'RF' && (
+                    <TextField
+                      size="small"
+                      label={t('layoutEditor.properties.portCommId')}
+                      value={selectedPort.comm_id ?? ''}
+                      disabled={readOnly}
+                      error={!selectedPort.comm_id}
+                      placeholder={t('layoutEditor.properties.portCommIdPlaceholder')}
+                      slotProps={{ htmlInput: { 'data-testid': 'port-comm-id' } }}
+                      onChange={(event) =>
+                        history.run({
+                          kind: 'edit',
+                          collection: 'ports',
+                          id: selectedPort.id,
+                          before: { comm_id: selectedPort.comm_id },
+                          after: { comm_id: event.target.value.trim() || undefined },
+                        })
+                      }
+                    />
+                  )}
+                  {/* 여기부터 이 도면의 값 — 개체 값과 절 머리 한 낱말로 가른다(디자인 4차 질문 A). */}
+                  <Divider />
+                  <Typography variant="caption" fontWeight={700} color="text.secondary">
+                    {t('layoutEditor.properties.thisLayout')}
                   </Typography>
-                </Stack>
+                </>
               )}
               {/* 「사용」 = 이 배치가 덮는 값(ADR-066 Amendment 3 결정 16·17). 실효값 =
                   배치 ?? 개체 설계값이고, 개체와 같은 값으로 되돌리면 오버라이드 자체를
@@ -1322,30 +1433,7 @@ export default function LayoutEditorView() {
                   </>
                 )}
               </UseRow>
-              {isUnitPort(selectedPort) ? (
-                <>
-                  <PropertyRow
-                    label={t('layoutEditor.properties.portOwner')}
-                    value={equipmentName(selectedPort.equip_id)}
-                  />
-                  <PropertyRow
-                    label={t('port.direction')}
-                    value={t(`port.directionOption.${directionOf(selectedPort.direction)}`)}
-                  />
-                  <PropertyRow
-                    label={t('port.offset')}
-                    value={formatOffset(selectedPort.offset) ?? t('port.offsetNone')}
-                  />
-                  <PropertyRow label={t('port.protocol')} value={portProtocolText(selectedPort)} />
-                  {/* 통신 ID 는 RF 규약에서만 뜻이 있다 — IR 은 마주봄이 주소다(규칙 24). */}
-                  {portOwnerMedium(selectedPort) === 'RF' && (
-                    <PropertyRow
-                      label={t('layoutEditor.properties.portCommId')}
-                      value={selectedPort.comm_id ?? t('equipments.instances.ports.commIdMissing')}
-                    />
-                  )}
-                </>
-              ) : (
+              {!isUnitPort(selectedPort) && (
                 <>
                   {/* 물리만 있는 포트(옛 오버레이) — 개체가 없으니 값의 주인이 이 배치다. */}
                   <TextField
@@ -1508,22 +1596,6 @@ export default function LayoutEditorView() {
                   />
                 )}
               />
-              {isUnitPort(selectedPort) && (
-                <Stack direction="row" alignItems="center" spacing={0.5}>
-                  <Typography variant="caption" color="text.disabled" sx={{ flex: 1 }}>
-                    {t('layoutEditor.properties.unitPortFootnote')}
-                  </Typography>
-                  <Button
-                    component={RouterLink}
-                    to="/master/equipments"
-                    size="small"
-                    variant="text"
-                    sx={{ textTransform: 'none', minWidth: 0, px: 0.5, flex: 'none' }}
-                  >
-                    {t('layoutEditor.properties.instanceOpen')}
-                  </Button>
-                </Stack>
-              )}
             </>
           )}
 
