@@ -2,14 +2,20 @@ import { describe, expect, it } from 'vitest';
 import { robotCountOf, updateAvailable } from './solutionMeta';
 
 describe('robotCountOf', () => {
-  it('counts a draft by quantity and a live solution by instances', () => {
-    expect(robotCountOf([{ model_id: 'a', count: 3 }, { model_id: 'b', count: 2 }])).toBe(5);
-    expect(robotCountOf([{ model_id: 'a', instances: ['r1', 'r2'] }])).toBe(2);
+  it('counts the robots a solution names', () => {
+    expect(
+      robotCountOf([
+        { model_id: 'a', instances: ['r1', 'r2'] },
+        { model_id: 'b', instances: ['r3'] },
+      ]),
+    ).toBe(3);
   });
 
   it('reads nothing into a shape it does not know', () => {
     expect(robotCountOf(null)).toBe(0);
     expect(robotCountOf([null, 'x', { model_id: 'a' }])).toBe(0);
+    // 은퇴한 수량 행(ADR-073)은 로봇을 가리키지 않는다.
+    expect(robotCountOf([{ model_id: 'a', count: 3 }])).toBe(0);
   });
 });
 

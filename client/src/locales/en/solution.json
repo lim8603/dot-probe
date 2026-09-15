@@ -1044,20 +1044,15 @@
     },
     "robots": {
       "runModeNote": "The run mode and its simulators change on the composition tab",
-      "simNote": "Simulation assignment mode — set a quantity per robot model",
-      "liveNote": "Instance assignment mode — assign individual robots",
       "retiredNote": "Retired solution — assignments are read-only",
       "model": "Robot model",
-      "count": "Count",
+      "robots": "Robots",
+      "count": "Units",
       "countValue": "{{count}} unit(s)",
-      "instances": "Instances",
-      "instancesPlaceholder": "e.g. R-014, R-015",
-      "assignedInstances": "Assigned instances",
+      "noCandidates": "No robots left to assign",
       "add": "Add assignment",
       "added": "Assignment added",
-      "remove": "Remove",
       "removed": "Assignment removed",
-      "actions": "Actions",
       "empty": "No robots assigned"
     },
     "policies": {

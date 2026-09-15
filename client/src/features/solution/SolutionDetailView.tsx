@@ -66,6 +66,7 @@ type UpdateSolution = components['schemas']['UpdateSolution'];
 type BackgroundMap = components['schemas']['Map'];
 type SwPackage = components['schemas']['SwPackage'];
 type RobotModel = components['schemas']['RobotModel'];
+type RobotUnit = components['schemas']['RobotInstance'];
 type AuditEntry = components['schemas']['AuditEntry'];
 
 /**
@@ -74,11 +75,13 @@ type AuditEntry = components['schemas']['AuditEntry'];
  */
 type TabKey = 'composition' | 'robots' | 'policies' | 'gate' | 'history';
 
-/** 로봇 배정 행 — Draft=모델+수량(시뮬), Live=모델+인스턴스(실물 매핑). */
+/**
+ * 로봇 배정 행 — 모델 하나 + 그 모델의 로봇 개체 id 들. 초안 · 라이브 · 실행 모드와
+ * 상관없이 한 모양이다(ADR-073 — 시뮬레이션과 실물은 접속 주소만 다르다).
+ */
 interface AssignmentRow {
   model_id: string;
-  count?: number;
-  instances?: string[];
+  instances: string[];
 }
 
 function parseAssignments(value: unknown): AssignmentRow[] {
@@ -86,14 +89,11 @@ function parseAssignments(value: unknown): AssignmentRow[] {
   return value.flatMap((item) => {
     if (typeof item !== 'object' || item === null) return [];
     const row = item as Record<string, unknown>;
-    if (typeof row.model_id !== 'string') return [];
+    if (typeof row.model_id !== 'string' || !Array.isArray(row.instances)) return [];
     return [
       {
         model_id: row.model_id,
-        count: typeof row.count === 'number' ? row.count : undefined,
-        instances: Array.isArray(row.instances)
-          ? row.instances.filter((v): v is string => typeof v === 'string')
-          : undefined,
+        instances: row.instances.filter((v): v is string => typeof v === 'string'),
       },
     ];
   });
@@ -259,6 +259,25 @@ export default function SolutionDetailView({ onChanged }: { onChanged?: () => vo
       cancelled = true;
     };
   }, [tab, models]);
+  // 배정할 로봇 개체 — 로봇 탭 전용, 모델 사전과 같은 수명(ADR-073 · 고르기 콤보 하나).
+  const [units, setUnits] = useState<RobotUnit[] | null>(null);
+  useEffect(() => {
+    if (tab !== 'robots' || units !== null) return;
+    let cancelled = false;
+    void apiClient
+      .get<Paged<RobotUnit>>(
+        `/robot-instances${buildPageQuery({ page: 0, pageSize: 200, sort: 'serial_number:asc', filters: {} })}`,
+      )
+      .then((paged) => {
+        if (!cancelled) setUnits(paged.items);
+      })
+      .catch(() => {
+        /* 개체 사전 실패 시 id 로만 표기 — 탭 재진입 때 재시도 */
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [tab, units]);
 
   /**
    * 서버 액션 공통 래퍼 — 성공 여부를 돌려준다.
@@ -557,6 +576,7 @@ export default function SolutionDetailView({ onChanged }: { onChanged?: () => vo
             <RobotsTab
               solution={solution}
               models={models ?? []}
+              units={units ?? []}
               editable={(isDraft || isLive) && canWrite}
               busy={busy}
               saveAssignments={saveAssignments}
@@ -941,9 +961,16 @@ function CompositionTab({
 
 // ── 로봇 배정 탭 (J5) ────────────────────────────────────────────────
 
+/**
+ * 로봇 배정은 한 모양이다(ADR-073) — 초안이든 라이브든, 시뮬레이션이든 실물이든 **로봇
+ * 개체를 고르고**, 대수는 고른 수에서 나온다. 고르기는 콤보 하나에 전체 목록(규칙 23):
+ * 모델을 먼저 고르는 2단 선택 대신 모델로 묶어 보이고, 행은 모델마다 저절로 선다.
+ * 빼는 조작은 칩 하나다(행이 비면 행도 사라진다).
+ */
 function RobotsTab({
   solution,
   models,
+  units,
   editable,
   busy,
   saveAssignments,
@@ -951,37 +978,42 @@ function RobotsTab({
 }: {
   solution: Solution;
   models: RobotModel[];
+  units: RobotUnit[];
   editable: boolean;
   busy: boolean;
   saveAssignments: SaveAssignmentsFn;
   simulators: { items: SwInstanceRow[]; loading: boolean };
 }) {
   const { t } = useTranslation('solution');
-  const isDraft = solution.lifecycle === 'draft';
   const rows = parseAssignments(solution.robot_assignments);
-  const [newModelId, setNewModelId] = useState('');
-  const [newCount, setNewCount] = useState('1');
-  const [newInstances, setNewInstances] = useState('');
+  const [picked, setPicked] = useState<RobotUnit[]>([]);
 
   const modelName = (mid: string) => models.find((m) => m.id === mid)?.name ?? shortHash(mid);
+  const unitName = (id: string) => units.find((u) => u.id === id)?.serial_number ?? shortHash(id);
+  const assigned = new Set(rows.flatMap((row) => row.instances));
+  const candidates = units
+    .filter((u) => !assigned.has(u.id))
+    .sort((a, b) => modelName(a.model_id).localeCompare(modelName(b.model_id)));
 
   const save = (next: AssignmentRow[], message: string) => void saveAssignments(next, message);
 
-  const addRow = () => {
-    if (!newModelId) return;
-    const row: AssignmentRow = isDraft
-      ? { model_id: newModelId, count: Math.max(1, Number(newCount) || 1) }
-      : {
-          model_id: newModelId,
-          instances: newInstances
-            .split(',')
-            .map((s) => s.trim())
-            .filter(Boolean),
-        };
-    save([...rows, row], t('detail.robots.added'));
-    setNewModelId('');
-    setNewCount('1');
-    setNewInstances('');
+  const addPicked = () => {
+    if (picked.length === 0) return;
+    const next = rows.map((row) => ({ ...row, instances: [...row.instances] }));
+    for (const unit of picked) {
+      const row = next.find((r) => r.model_id === unit.model_id);
+      if (row) row.instances.push(unit.id);
+      else next.push({ model_id: unit.model_id, instances: [unit.id] });
+    }
+    save(next, t('detail.robots.added'));
+    setPicked([]);
+  };
+
+  const removeUnit = (unitId: string) => {
+    const next = rows
+      .map((row) => ({ ...row, instances: row.instances.filter((id) => id !== unitId) }))
+      .filter((row) => row.instances.length > 0);
+    save(next, t('detail.robots.removed'));
   };
 
   const runMode = runModeOf(solution.environment_profile);
@@ -1013,51 +1045,29 @@ function RobotsTab({
           {t('detail.robots.runModeNote')}
         </Typography>
       </Stack>
-      <Typography variant="caption" color="text.disabled">
-        {solution.lifecycle === 'retired'
-          ? t('detail.robots.retiredNote')
-          : isDraft
-            ? t('detail.robots.simNote')
-            : t('detail.robots.liveNote')}
-      </Typography>
+      {solution.lifecycle === 'retired' && (
+        <Typography variant="caption" color="text.disabled">
+          {t('detail.robots.retiredNote')}
+        </Typography>
+      )}
 
       {editable && (
-        <Stack direction="row" spacing={1.5} alignItems="center" sx={{ p: 1.5, bgcolor: 'action.hover', borderRadius: 1 }}>
-          <TextField
-            select
+        <Stack direction="row" spacing={1.5} alignItems="center">
+          <Autocomplete
+            multiple
             size="small"
-            label={t('detail.robots.model')}
-            value={newModelId}
-            onChange={(e) => setNewModelId(e.target.value)}
-            sx={{ width: 200 }}
-          >
-            {models.map((m) => (
-              <MenuItem key={m.id} value={m.id}>
-                {m.name}
-              </MenuItem>
-            ))}
-          </TextField>
-          {isDraft ? (
-            <TextField
-              size="small"
-              type="number"
-              label={t('detail.robots.count')}
-              value={newCount}
-              onChange={(e) => setNewCount(e.target.value)}
-              sx={{ width: 100 }}
-              slotProps={{ htmlInput: { min: 1 } }}
-            />
-          ) : (
-            <TextField
-              size="small"
-              label={t('detail.robots.instances')}
-              placeholder={t('detail.robots.instancesPlaceholder')}
-              value={newInstances}
-              onChange={(e) => setNewInstances(e.target.value)}
-              sx={{ flex: 1 }}
-            />
-          )}
-          <Button variant="contained" size="small" disabled={busy || !newModelId} onClick={addRow}>
+            options={candidates}
+            groupBy={(u) => modelName(u.model_id)}
+            getOptionLabel={(u) => u.serial_number}
+            isOptionEqualToValue={(a, b) => a.id === b.id}
+            value={picked}
+            onChange={(_, value) => setPicked(value)}
+            noOptionsText={t('detail.robots.noCandidates')}
+            renderInput={(params) => <TextField {...params} label={t('detail.robots.robots')} />}
+            sx={{ flex: 1 }}
+            data-testid="robot-assign-picker"
+          />
+          <Button variant="contained" size="small" disabled={busy || picked.length === 0} onClick={addPicked}>
             {t('detail.robots.add')}
           </Button>
         </Stack>
@@ -1067,8 +1077,8 @@ function RobotsTab({
         <TableHead>
           <TableRow>
             <TableCell>{t('detail.robots.model')}</TableCell>
-            <TableCell>{isDraft ? t('detail.robots.count') : t('detail.robots.assignedInstances')}</TableCell>
-            <TableCell align="right">{t('detail.robots.actions')}</TableCell>
+            <TableCell>{t('detail.robots.robots')}</TableCell>
+            <TableCell align="right">{t('detail.robots.count')}</TableCell>
           </TableRow>
         </TableHead>
         <TableBody>
@@ -1084,28 +1094,21 @@ function RobotsTab({
           {rows.map((row, index) => (
             <TableRow key={`${row.model_id}-${String(index)}`}>
               <TableCell>{modelName(row.model_id)}</TableCell>
-              <TableCell sx={{ fontFamily: row.instances ? 'monospace' : undefined }}>
-                {row.instances ? row.instances.join(', ') : t('detail.robots.countValue', { count: row.count ?? 0 })}
+              <TableCell>
+                <Stack direction="row" spacing={0.5} flexWrap="wrap" useFlexGap>
+                  {row.instances.map((id) => (
+                    <Chip
+                      key={id}
+                      size="small"
+                      label={unitName(id)}
+                      sx={{ fontFamily: 'monospace' }}
+                      onDelete={editable && !busy ? () => removeUnit(id) : undefined}
+                    />
+                  ))}
+                </Stack>
               </TableCell>
               <TableCell align="right">
-                {editable ? (
-                  <Button
-                    size="small"
-                    disabled={busy}
-                    onClick={() =>
-                      save(
-                        rows.filter((_, i) => i !== index),
-                        t('detail.robots.removed'),
-                      )
-                    }
-                  >
-                    {t('detail.robots.remove')}
-                  </Button>
-                ) : (
-                  <Typography variant="body2" color="text.disabled">
-                    —
-                  </Typography>
-                )}
+                {t('detail.robots.countValue', { count: row.instances.length })}
               </TableCell>
             </TableRow>
           ))}

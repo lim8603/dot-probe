@@ -1044,20 +1044,15 @@
     },
     "robots": {
       "runModeNote": "运行模式与仿真器在构成标签页中修改",
-      "simNote": "仿真分配模式 — 按机器人型号指定数量",
-      "liveNote": "实机分配模式 — 指定具体机器人",
       "retiredNote": "已归档的解决方案 — 分配为只读",
       "model": "机器人型号",
-      "count": "数量",
+      "robots": "机器人",
+      "count": "台数",
       "countValue": "{{count}} 台",
-      "instances": "实例",
-      "instancesPlaceholder": "例：R-014, R-015",
-      "assignedInstances": "已分配实例",
+      "noCandidates": "没有可分配的机器人",
       "add": "添加分配",
       "added": "已添加分配",
-      "remove": "移除",
       "removed": "已移除分配",
-      "actions": "操作",
       "empty": "尚未分配机器人"
     },
     "policies": {

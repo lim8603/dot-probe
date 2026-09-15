@@ -33,9 +33,9 @@ export function robotCountOf(assignments: unknown): number {
   if (!Array.isArray(assignments)) return 0;
   return assignments.reduce<number>((sum, item) => {
     if (!item || typeof item !== 'object') return sum;
-    const row = item as { count?: unknown; instances?: unknown };
-    if (Array.isArray(row.instances)) return sum + row.instances.length;
-    return sum + (typeof row.count === 'number' ? row.count : 0);
+    // 대수 = 배정한 로봇 수(ADR-073 — 수량 행은 은퇴했다).
+    const row = item as { instances?: unknown };
+    return sum + (Array.isArray(row.instances) ? row.instances.length : 0);
   }, 0);
 }
 

@@ -99,13 +99,16 @@ setup('고정 데모 시드 — 아홉 뷰가 항상 볼 것을 갖게 한다', 
     organization_id: organizationId,
   });
   // 시뮬 플릿 결선 (B11) — serial 이 fleet 런너의 시뮬 로봇 이름과 같아야 하는
-  // 이유는 `seed-data.ts` 의 SIM_SERIALS 주석에 있다.
+  // 이유는 `seed-data.ts` 의 SIM_SERIALS 주석에 있다. 배정은 개체 **id** 로 한다(ADR-073).
+  const simInstanceIds: string[] = [];
   for (const serial of SIM_SERIALS) {
-    await ensure(api, token, 'robot-instances', 'serial_number', serial, {
-      model_id: modelId,
-      serial_number: serial,
-      organization_id: organizationId,
-    });
+    simInstanceIds.push(
+      await ensure(api, token, 'robot-instances', 'serial_number', serial, {
+        model_id: modelId,
+        serial_number: serial,
+        organization_id: organizationId,
+      }),
+    );
   }
 
   // 개체는 타입을 가리킨다(ADR-062) — 범용 충전기 시드 행(이름 = kind, 0039).
@@ -134,7 +137,7 @@ setup('고정 데모 시드 — 아홉 뷰가 항상 볼 것을 갖게 한다', 
     name: SEED.map,
     organization_id: organizationId,
   });
-  await ensureDemoWorld(api, token, mapId, modelId, equipmentIds);
+  await ensureDemoWorld(api, token, mapId, modelId, equipmentIds, simInstanceIds);
 
   await ensure(api, token, 'job-templates', 'name', SEED.jobTemplate, {
     name: SEED.jobTemplate,
@@ -213,6 +216,7 @@ async function ensureDemoWorld(
   mapId: string,
   modelId: string,
   equipmentIds: string[],
+  simInstanceIds: string[],
 ) {
   const auth = { headers: { Authorization: `Bearer ${token}` } };
 
@@ -289,7 +293,7 @@ async function ensureDemoWorld(
 
   const assign = await api.put(`/api/v1/solutions/${solution.id}/robot-assignments`, {
     ...auth,
-    data: { robot_assignments: [{ model_id: modelId, instances: [...SIM_SERIALS] }] },
+    data: { robot_assignments: [{ model_id: modelId, instances: simInstanceIds }] },
   });
   expect(assign.ok(), `assignments: ${await assign.text()}`).toBeTruthy();
 
