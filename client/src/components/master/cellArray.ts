@@ -103,6 +103,18 @@ export function fromDims(rows: number, cols: number, levels: number, mode: CellM
   return { rows, cols, levels, mode, cells };
 }
 
+/** 기하를 모를 때(타입을 못 읽었다) 키 순서대로 선 행 목록 — 칸 값은 부르는 쪽이 든다. */
+export function listGeometryOf(ids: string[]): CellArray {
+  const depth = ids.length > 0 ? 1 : 0;
+  return {
+    rows: depth,
+    cols: ids.length,
+    levels: depth,
+    mode: 'list',
+    cells: ids.map((id, col) => ({ id, row: 0, col, level: 0, enabled: true })),
+  };
+}
+
 /** 하나씩 `count` 칸 — 서버 `CellArray::from_list` 와 같다. */
 export function fromList(count: number): CellArray {
   const depth = count > 0 ? 1 : 0;

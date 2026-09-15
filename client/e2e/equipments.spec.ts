@@ -194,12 +194,13 @@ test('설비 타입·개체 2-tier — 범용 시드·포트 배열·치수·일
     dialog.getByText(/포트는 새 타입의 칸을 따르고|실제 모델이 아직 없습니다/),
   ).toBeVisible();
   // 포트는 개체가 소유한다(ADR-066 Amendment 2 · 4) — 등록 때 타입 배열(1×2 · A2 사용 안 함 ·
-  // 출고 · 오프셋)이 채웠다. 표는 여섯 축을 한눈에 보이고, 고친 것은 고른 포트 상세다.
+  // 출고 · 오프셋)이 채웠다. 셀 구조 타입이라 격자 칸으로 선다(디자인 4차 M1 · M6) — 칸은 키만
+  // 보이고 방향 · 사용 여부는 툴팁이 든다. 고친 것은 고른 포트 상세다.
   const portRows = dialog.getByTestId('equipment-port-row');
   await expect(portRows).toHaveCount(2);
   await expect(dialog.getByText('2포트 · 비활성 1')).toBeVisible();
-  await expect(portRows.nth(1)).toContainText('출고');
-  await expect(portRows.nth(1)).toContainText('사용 안 함');
+  await expect(portRows.nth(1)).toHaveAttribute('title', /출고/);
+  await expect(portRows.nth(1)).toHaveAttribute('title', /사용 안 함/);
   // 포트의 수는 타입이 정한다(ADR-066 결정 4) — 개체는 더하거나 지우지 않고 값만 고친다.
   await expect(dialog.getByRole('button', { name: '+ 포트' })).toHaveCount(0);
   await expect(dialog.getByRole('button', { name: '삭제', exact: true })).toHaveCount(0);

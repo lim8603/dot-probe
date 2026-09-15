@@ -23,6 +23,7 @@ import { useProtocolCatalog } from './useProtocols';
 import { formatPortSummary } from './equipmentPorts';
 import EquipmentPortsField from '../../components/master/EquipmentPortsField';
 import { type EquipmentPort, portsOf, summarizePorts } from '../../components/master/equipmentPortList';
+import { parseCellArray } from '../../components/master/cellArray';
 
 type EquipmentType = components['schemas']['EquipmentType'];
 type Equipment = components['schemas']['Equipment'];
@@ -453,6 +454,7 @@ export default function EquipmentInstancePanel({
                 onChange={field.onChange}
                 editable
                 protocols={protocolCatalog.protocols}
+                geometry={parseCellArray(type.ports)}
               />
             )}
           />

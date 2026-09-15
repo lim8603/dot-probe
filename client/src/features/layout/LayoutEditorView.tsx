@@ -62,6 +62,8 @@ import {
 } from './overlayTypes';
 import { isUnitPort, portEnabled } from './overlayTypes';
 import { directionOf, formatOffset } from '../../components/master/equipmentPortList';
+import { type CellArray, listGeometryOf, parseCellArray } from '../../components/master/cellArray';
+import PortLayout from '../../components/master/PortLayout';
 import { PortDirectionField } from '../../components/master/portFields';
 import { useEditorHistory } from './useEditorHistory';
 import { useEquipmentTypeNames } from './useEquipmentTypes';
@@ -75,6 +77,7 @@ const NODE_CONSTRAINT_OPTIONS = ['charging-only', 'bidirectional', 'no-stop'];
 
 /** 기준정보 설비 개체 — 편집기는 이것을 **골라 놓기만** 한다(ADR-062, Master #182). */
 type EquipmentUnit = components['schemas']['Equipment'];
+type EquipmentTypeRow = components['schemas']['EquipmentType'];
 interface EquipmentPlacement {
   solution_id: string;
   solution_name: string;
@@ -194,6 +197,34 @@ export default function LayoutEditorView() {
       alive = false;
     };
   }, [panelTab]);
+  // 개체 → 그 타입의 포트 배열 — 개체 포트를 타입의 기하(격자 / 행 목록)로 그린다(TASK-187 S2).
+  // 오버레이 설비는 개체 id 만 들므로 개체 목록으로 타입을 찾는다.
+  const [unitGeometry, setUnitGeometry] = useState<Map<string, CellArray>>(() => new Map());
+  useEffect(() => {
+    let alive = true;
+    void Promise.all([
+      apiClient.get<{ items: EquipmentTypeRow[] }>('/equipment-types?page=0&page_size=200'),
+      apiClient.get<{ items: EquipmentUnit[] }>('/equipments?page=0&page_size=200'),
+    ])
+      .then(([types, unitRows]) => {
+        if (!alive) return;
+        const byType = new Map(types.items.map((ty) => [ty.id, parseCellArray(ty.ports)]));
+        setUnitGeometry(
+          new Map(
+            unitRows.items.flatMap((unit) => {
+              const geometry = byType.get(unit.type_id);
+              return geometry ? [[unit.id, geometry] as const] : [];
+            }),
+          ),
+        );
+      })
+      .catch(() => {
+        /* 기하를 못 읽으면 키 순서의 행 목록으로 그린다 */
+      });
+    return () => {
+      alive = false;
+    };
+  }, []);
   // Esc = 고른 개체를 내려놓는다. 캔버스의 Esc 는 그리던 것만 멈추므로 설비 도구는 여기서 푼다.
   useEffect(() => {
     if (tool !== 'equipment') return undefined;
@@ -1677,26 +1708,42 @@ export default function LayoutEditorView() {
                     data-testid="unit-ports-no-contact"
                   />
                 </Stack>
-                <Stack spacing={0.5} data-testid="equipment-unit-ports">
-                  {shown.map((port) => (
-                    <Button
-                      key={port.id}
-                      size="small"
-                      variant="outlined"
-                      sx={{ justifyContent: 'space-between', textTransform: 'none' }}
-                      onClick={() => setSelection({ kind: 'port', id: port.id })}
-                    >
-                      <span>
-                        {port.equipment_port_id}
-                        {port.label ? ` · ${port.label}` : ''}
-                        {port.enabled === false ? ` · ${t('layoutEditor.properties.disabledTag')}` : ''}
-                      </span>
+                {/* 표시는 타입 추가 · 설비 속성과 같은 조각이다(디자인 4차 M1 · M4) — 셀 구조 타입이면
+                    격자, 아니면 행 목록이고 꼬리가 접점 노드를 든다. 격자는 칸을 뺄 수 없으므로 필터에
+                    걸리지 않은 칸은 흐리게 선다. */}
+                <PortLayout
+                  geometry={
+                    unitGeometry.get(selectedEquipment.equipment_id) ??
+                    listGeometryOf(unitPorts.map((p) => p.equipment_port_id ?? p.id))
+                  }
+                  viewOf={(key) => {
+                    const port = unitPorts.find((p) => (p.equipment_port_id ?? p.id) === key);
+                    return port
+                      ? {
+                          label: port.label,
+                          enabled: portEnabled(port),
+                          direction: directionOf(port.direction),
+                          offset: port.offset,
+                        }
+                      : undefined;
+                  }}
+                  selectedId={null}
+                  onSelect={(key) => {
+                    const port = unitPorts.find((p) => (p.equipment_port_id ?? p.id) === key);
+                    if (port) setSelection({ kind: 'port', id: port.id });
+                  }}
+                  tailOf={(key) => {
+                    const port = unitPorts.find((p) => (p.equipment_port_id ?? p.id) === key);
+                    if (!port) return null;
+                    return (
                       <Typography variant="caption" color={port.node_id ? 'text.secondary' : 'warning.main'}>
                         {port.node_id ? nodeName(port.node_id) : t('layoutEditor.properties.contactNodeNone')}
                       </Typography>
-                    </Button>
-                  ))}
-                </Stack>
+                    );
+                  }}
+                  dimOf={(key) => !shown.some((p) => (p.equipment_port_id ?? p.id) === key)}
+                  testId="equipment-unit-ports"
+                />
               </>
             );
           })()}

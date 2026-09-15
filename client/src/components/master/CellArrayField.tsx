@@ -1,7 +1,5 @@
-import { useMemo, useState } from 'react';
+import { useState } from 'react';
 import {
-  Box,
-  ButtonBase,
   Chip,
   FormControlLabel,
   IconButton,
@@ -15,14 +13,13 @@ import { Add, Remove } from '../icons';
 import {
   type CellArray,
   MAX_DIM,
-  cellsByLevel,
   resizeCellArray,
   resizeList,
   setCellMode,
   summarizeCellArray,
   updateCell,
 } from './cellArray';
-import { directionOf, formatOffset } from './equipmentPortList';
+import PortLayout from './PortLayout';
 import { PortDirectionField, PortOffsetField } from './portFields';
 
 const DIMS = ['rows', 'cols', 'levels'] as const;
@@ -56,7 +53,6 @@ export default function CellArrayField({
   const { t } = useTranslation('solution');
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const summary = summarizeCellArray(value);
-  const levels = useMemo(() => cellsByLevel(value), [value]);
   const selected = value.cells.find((c) => c.id === selectedId) ?? null;
   const editable = !readOnly && !!onChange;
   const isPort = cellKind === 'port';
@@ -163,77 +159,15 @@ export default function CellArrayField({
                 })) +
             (summary.disabled > 0 ? ` · ${t('cellArray.disabledCount', { count: summary.disabled })}` : '')}
       </Typography>
-      {summary.count === 0 && editable && (
-        <Typography variant="caption" color="text.disabled">
-          {t('cellArray.empty')}
-        </Typography>
-      )}
       {summary.count > 0 && (
-        <Stack direction="row" spacing={2} flexWrap="wrap" useFlexGap alignItems="flex-start">
-          {levels.map((cells, level) => (
-            <Box key={level}>
-              {value.levels > 1 && (
-                <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mb: 0.25 }}>
-                  {t('cellArray.levelLabel', { level: level + 1 })}
-                </Typography>
-              )}
-              <Box
-                sx={{
-                  display: 'grid',
-                  gridTemplateColumns: `repeat(${value.cols}, 46px)`,
-                  gap: 0.5,
-                }}
-                role="group"
-                aria-label={t('cellArray.levelLabel', { level: level + 1 })}
-              >
-                {cells.map((cell) => {
-                  const isSelected = cell.id === selectedId;
-                  // 격자 칸은 키만 보인다 — 나머지는 툴팁이 말한다(46×30 에 더 들어가지 않는다).
-                  const tip = [
-                    cell.label ? `${cell.id} · ${cell.label}` : cell.id,
-                    ...(isPort ? [t(`port.directionOption.${directionOf(cell.direction)}`)] : []),
-                    ...(isPort && cell.offset ? [formatOffset(cell.offset) ?? ''] : []),
-                    ...(cell.enabled ? [] : [t('cellArray.disabledText')]),
-                  ].join(' · ');
-                  return (
-                    <ButtonBase
-                      key={cell.id}
-                      onClick={() => setSelectedId(isSelected ? null : cell.id)}
-                      aria-label={cell.enabled ? cell.id : `${cell.id} ${t('cellArray.disabledText')}`}
-                      aria-pressed={isSelected}
-                      title={tip}
-                      sx={{
-                        height: 30,
-                        border: 1,
-                        borderColor: isSelected ? 'primary.main' : cell.label ? 'text.secondary' : 'divider',
-                        // 비활성 = 점선 테두리 + 빗금 + 취소선 — 색만으로 말하지 않는다(WCAG).
-                        borderStyle: cell.enabled ? 'solid' : 'dashed',
-                        outline: isSelected ? '2px solid' : 'none',
-                        outlineColor: 'primary.main',
-                        borderRadius: 0.75,
-                        fontSize: 10.5,
-                        fontFamily: 'monospace',
-                        color: cell.enabled ? 'text.primary' : 'text.disabled',
-                        textDecoration: cell.enabled ? 'none' : 'line-through',
-                        bgcolor: cell.enabled ? 'background.paper' : 'transparent',
-                        backgroundImage: cell.enabled
-                          ? 'none'
-                          : 'repeating-linear-gradient(135deg, transparent 0 4px, rgba(128,128,128,.25) 4px 6px)',
-                      }}
-                    >
-                      {cell.id}
-                    </ButtonBase>
-                  );
-                })}
-              </Box>
-            </Box>
-          ))}
-        </Stack>
-      )}
-      {summary.count > 0 && !selected && (
-        <Typography variant="caption" color="text.disabled">
-          {t(isPort ? 'cellArray.pickHintPort' : 'cellArray.pickHint')}
-        </Typography>
+        // 표시는 설비 속성 · 편집기와 같은 조각이다(디자인 4차 M1 · M6) — 안내 문장 없이 칸이 말한다.
+        <PortLayout
+          geometry={value}
+          selectedId={selectedId}
+          onSelect={setSelectedId}
+          showDirection={isPort}
+          testId="cell-array-layout"
+        />
       )}
       {selected && (
         <Stack spacing={1} data-testid="cell-array-selected">
@@ -245,7 +179,6 @@ export default function CellArrayField({
               value={selected.label ?? ''}
               onChange={(e) => onChange?.(updateCell(value, selected.id, { label: e.target.value || null }))}
               disabled={!editable}
-              helperText={editable ? t('cellArray.labelHelp') : undefined}
               sx={{ minWidth: 200 }}
             />
             <FormControlLabel

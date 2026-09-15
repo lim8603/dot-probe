@@ -1,45 +1,49 @@
 import { useState } from 'react';
-import { ButtonBase, Chip, FormControlLabel, Stack, Switch, TextField, Typography } from '@mui/material';
+import { Chip, FormControlLabel, Stack, Switch, TextField, Typography } from '@mui/material';
 import { useTranslation } from 'react-i18next';
 
 import { type components } from '../../api/types';
+import { type CellArray, listGeometryOf } from './cellArray';
 import { type EquipmentPort, directionOf, summarizePorts } from './equipmentPortList';
 import { PortDirectionField, PortOffsetField } from './portFields';
+import PortLayout from './PortLayout';
 import PortProtocolField from './PortProtocolField';
 
 type Protocol = components['schemas']['Protocol'];
 
-/** 표의 열 폭 — 키 · 규약은 남는 폭을 나눠 쓰고 나머지는 고정이다. */
-const COL = { key: 80, direction: 52, commId: 84 } as const;
-
 /**
- * 설비 개체의 **포트 절** (ADR-066 Amendment 2 · 4 · ADR-063 Amendment 1) — 개체가 소유하는
- * 포트 목록. 포트가 드는 값이 여섯 축(별칭 · 단 · 방향 · 오프셋 · 규약 · 통신 ID)으로 늘면서
- * 한 행에 다 늘어놓을 수 없게 되었으므로 **두 층**으로 나눈다:
+ * 설비 개체의 **포트 절** (ADR-066 결정 4 · 5 · ADR-063 Amendment 1) — 개체가 소유하는 포트의
+ * 값을 고친다. 포트의 **수와 배치**는 타입이 정한다 — 이 절은 더하거나 지우지 않는다.
  *
- * - **읽기 표** — 키 · 방향 · 규약 · 통신 ID 를 한눈에. 꺼진 포트는 취소선 + 흐림으로
- *   말한다(색만으로 말하지 않는다 · 셀 배열 격자와 같은 어휘).
- * - **고른 포트 상세** — 그 한 포트의 여섯 축을 고친다. 한 번에 하나만 그리므로 포트가
- *   늘어도 폼 길이가 함께 늘지 않는다(규칙 11).
+ * 표시는 타입 추가 · 편집기와 **같은 조각**이다(`PortLayout` · 디자인 4차 M1 · M6): 타입이
+ * 셀 구조면 격자, 아니면 행 목록이고 행 끝 꼬리가 규약을 든다. 고른 포트의 속성은 늘 표시
+ * **바로 아래** 한 자리다(M10).
  *
  * 통신 ID 는 **규약 매체가 RF 일 때만** 선다 — IR 은 마주봄이 주소다(ADR-061 · 규칙 24).
- * 포트의 **수**는 타입이 정한다(ADR-066 결정 4) — 이 절은 더하거나 지우지 않고 값만 고친다.
  */
 export default function EquipmentPortsField({
   value,
   onChange,
   editable,
   protocols,
+  geometry,
 }: {
   value: EquipmentPort[];
   onChange: (next: EquipmentPort[]) => void;
   editable: boolean;
   /** 표준 템플릿 + 이 개체 조직의 규약 (`useProtocolCatalog`). */
   protocols: Protocol[];
+  /** 개체 타입의 포트 배열 — 칸의 위치를 든다. 키가 맞지 않으면 키 순서의 행 목록으로 그린다. */
+  geometry?: CellArray;
 }) {
   const { t } = useTranslation('solution');
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const selected = value.find((p) => p.id === selectedId) ?? null;
+  const portOf = (id: string) => value.find((p) => p.id === id);
+  const layout =
+    geometry && geometry.cells.length === value.length && geometry.cells.every((c) => portOf(c.id))
+      ? geometry
+      : listGeometryOf(value.map((p) => p.id));
 
   const patch = (next: Partial<EquipmentPort>) => {
     if (!selected) return;
@@ -52,13 +56,6 @@ export default function EquipmentPortsField({
   const protocolName = (port: EquipmentPort) =>
     protocolOf(port)?.name ?? (port.direct_comm ? port.direct_comm.protocol_id.slice(0, 8) : null);
   const usesCommId = (port: EquipmentPort) => protocolOf(port)?.medium === 'RF';
-
-  const headCell = (width?: number) => ({
-    width,
-    flex: width ? 'none' : 1,
-    minWidth: 0,
-    textAlign: 'left' as const,
-  });
 
   return (
     <Stack spacing={1} data-testid="equipment-ports">
@@ -74,99 +71,37 @@ export default function EquipmentPortsField({
           {t('equipments.instances.ports.none')}
         </Typography>
       ) : (
-        <Stack spacing={0.25}>
-          {/* 표 머리 — 키 아래 둘째 줄이 별칭이라 별칭 열은 따로 두지 않는다. */}
-          <Stack direction="row" spacing={1} sx={{ px: 1 }}>
-            <Typography variant="caption" color="text.disabled" sx={headCell(COL.key)}>
-              {t('equipments.instances.ports.key')}
-            </Typography>
-            <Typography variant="caption" color="text.disabled" sx={headCell(COL.direction)}>
-              {t('port.direction')}
-            </Typography>
-            <Typography variant="caption" color="text.disabled" sx={headCell()}>
-              {t('port.protocol')}
-            </Typography>
-            <Typography variant="caption" color="text.disabled" sx={headCell(COL.commId)}>
-              {t('equipments.instances.ports.commId')}
-            </Typography>
-          </Stack>
-          {value.map((port) => {
-            const off = port.enabled === false;
-            const isSelected = port.id === selectedId;
+        <PortLayout
+          geometry={layout}
+          viewOf={(id) => {
+            const port = portOf(id);
+            return port
+              ? { label: port.label, enabled: port.enabled !== false, direction: directionOf(port.direction), offset: port.offset }
+              : undefined;
+          }}
+          selectedId={selectedId}
+          onSelect={setSelectedId}
+          tailOf={(id) => {
+            const port = portOf(id);
+            if (!port) return null;
             const name = protocolName(port);
             const commMissing = usesCommId(port) && !port.comm_id;
-            const note = [off ? t('equipments.instances.ports.disabledText') : null, port.label]
-              .filter(Boolean)
-              .join(' · ');
             return (
-              <ButtonBase
-                key={port.id}
-                data-testid="equipment-port-row"
-                onClick={() => setSelectedId(isSelected ? null : port.id)}
-                aria-pressed={isSelected}
-                // 표의 물결은 산만하다 — 고른 행은 테두리와 배경이 말한다.
-                disableRipple
-                title={[port.id, note].filter(Boolean).join(' · ')}
-                sx={{
-                  px: 1,
-                  py: 0.5,
-                  borderRadius: 1,
-                  border: 1,
-                  borderColor: isSelected ? 'primary.main' : 'divider',
-                  // 꺼진 포트 = 점선 + 취소선 + 흐림 (셀 배열 격자와 같은 어휘).
-                  borderStyle: off ? 'dashed' : 'solid',
-                  opacity: off ? 0.6 : 1,
-                  bgcolor: isSelected ? 'action.selected' : 'transparent',
-                  justifyContent: 'flex-start',
-                }}
+              <Typography
+                variant="caption"
+                noWrap
+                color={commMissing ? 'warning.main' : name ? 'text.primary' : 'text.disabled'}
+                fontWeight={commMissing ? 700 : 400}
               >
-                <Stack direction="row" spacing={1} alignItems="center" sx={{ width: '100%', minWidth: 0 }}>
-                  <Stack sx={{ width: COL.key, flex: 'none', minWidth: 0, alignItems: 'flex-start' }}>
-                    <Typography
-                      variant="body2"
-                      noWrap
-                      sx={{ fontFamily: 'monospace', textDecoration: off ? 'line-through' : 'none' }}
-                    >
-                      {port.id}
-                    </Typography>
-                    {note && (
-                      // 꺼짐은 취소선에 **글자를 함께** 붙인다 — 색과 선만으로 말하지 않는다(규칙 19).
-                      <Typography variant="caption" color="text.secondary" noWrap sx={{ maxWidth: '100%' }}>
-                        {note}
-                      </Typography>
-                    )}
-                  </Stack>
-                  <Typography variant="caption" noWrap sx={{ width: COL.direction, flex: 'none', textAlign: 'left' }}>
-                    {t(`port.directionOption.${directionOf(port.direction)}`)}
-                  </Typography>
-                  <Typography
-                    variant="caption"
-                    noWrap
-                    color={name ? 'text.primary' : 'text.disabled'}
-                    sx={{ flex: 1, minWidth: 0, textAlign: 'left' }}
-                  >
-                    {name ?? t('port.protocolNone')}
-                  </Typography>
-                  <Typography
-                    variant="caption"
-                    noWrap
-                    color={commMissing ? 'warning.main' : port.comm_id ? 'text.primary' : 'text.disabled'}
-                    fontWeight={commMissing ? 700 : 400}
-                    sx={{ width: COL.commId, flex: 'none', textAlign: 'left', fontFamily: port.comm_id ? 'monospace' : undefined }}
-                  >
-                    {port.comm_id ?? (commMissing ? t('equipments.instances.ports.commIdMissing') : '—')}
-                  </Typography>
-                </Stack>
-              </ButtonBase>
+                {commMissing
+                  ? `${name ?? ''} · ${t('equipments.instances.ports.commId')} ${t('equipments.instances.ports.commIdMissing')}`
+                  : (name ?? t('port.protocolNone'))}
+              </Typography>
             );
-          })}
-        </Stack>
-      )}
-
-      {value.length > 0 && !selected && (
-        <Typography variant="caption" color="text.disabled">
-          {t('equipments.instances.ports.pickHint')}
-        </Typography>
+          }}
+          testId="equipment-port-layout"
+          rowTestId="equipment-port-row"
+        />
       )}
 
       {selected && (
@@ -185,18 +120,6 @@ export default function EquipmentPortsField({
               onChange={(e) => patch({ label: e.target.value || null })}
               sx={{ flex: 1, minWidth: 160 }}
             />
-            <TextField
-              size="small"
-              type="number"
-              label={t('equipments.instances.ports.level')}
-              value={selected.level ?? ''}
-              disabled={!editable}
-              slotProps={{ htmlInput: { step: 1, inputMode: 'numeric' } }}
-              onChange={(e) =>
-                patch({ level: e.target.value === '' ? null : Math.trunc(Number(e.target.value)) })
-              }
-              sx={{ width: 72, flex: 'none' }}
-            />
             <FormControlLabel
               sx={{ mr: 0 }}
               control={
@@ -205,13 +128,14 @@ export default function EquipmentPortsField({
                   checked={selected.enabled !== false}
                   disabled={!editable}
                   onChange={(e) => patch({ enabled: e.target.checked })}
+                  slotProps={{ input: { role: 'switch', 'aria-label': t('equipments.instances.ports.use') } }}
                 />
               }
               label={t('equipments.instances.ports.use')}
             />
           </Stack>
 
-          {/* 방향 · 오프셋 = 그 실물의 사실이라 개체가 든다(ADR-066 Amendment 4 결정 20·21). */}
+          {/* 방향 · 오프셋 = 그 실물의 사실이라 개체가 든다(ADR-066 결정 5). */}
           <Stack direction="row" spacing={1} alignItems="flex-start" flexWrap="wrap" useFlexGap>
             <PortDirectionField
               value={directionOf(selected.direction)}

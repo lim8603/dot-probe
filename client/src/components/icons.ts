@@ -99,6 +99,9 @@ export {
   SettingsOutlined as Settings,
   SmartToyOutlined as SmartToy,
   StraightenOutlined as Straighten,
+  // 포트 방향 `dir-in` · `dir-out`(icon-map §4) — `dir-both` 는 `SwapHoriz` 를 쓴다.
+  LoginOutlined as DirIn,
+  LogoutOutlined as DirOut,
   SwapHorizOutlined as SwapHoriz,
   UndoOutlined as Undo,
   UploadFileOutlined as UploadFile,
