@@ -750,7 +750,7 @@
       "removeStage": "마지막 단계 삭제",
       "addSignal": "신호 추가",
       "removeSignal": "신호 삭제",
-      "empty": "단계가 없습니다 — 출발 템플릿을 고르거나 단계를 추가하세요"
+      "empty": "단계 없음"
     }
   },
   "port": {

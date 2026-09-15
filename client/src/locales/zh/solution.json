@@ -750,7 +750,7 @@
       "removeStage": "删除最后阶段",
       "addSignal": "添加信号",
       "removeSignal": "删除信号",
-      "empty": "暂无阶段 — 请选择起始模板或添加阶段"
+      "empty": "暂无阶段"
     }
   },
   "port": {

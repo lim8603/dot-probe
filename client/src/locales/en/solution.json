@@ -750,7 +750,7 @@
       "removeStage": "Remove last stage",
       "addSignal": "Add signal",
       "removeSignal": "Remove signal",
-      "empty": "No stages — pick a template or add a stage"
+      "empty": "No stages"
     }
   },
   "port": {

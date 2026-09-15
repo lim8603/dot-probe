@@ -672,9 +672,6 @@ export default function ProtocolsView() {
         editTitle={t('protocols.form.createTitle')}
         onSubmit={(e) => void onSubmit(e)}
       >
-        <Typography variant="body2" color="text.secondary">
-          {t('protocols.form.createSubtitle')}
-        </Typography>
         <Controller
           name="template_id"
           control={form.control}
