@@ -686,7 +686,17 @@ export default function EquipmentsView() {
                     <Typography variant="subtitle2" sx={{ fontWeight: 600, mb: 0.5 }}>
                       {t('equipments.detail.ports')}
                     </Typography>
-                    {summarizeCellArray(selectedPorts).count > 0 ? (
+                    {editing ? (
+                      // 포트 수와 셀 구조는 **타입에서만** 바뀐다 — 기존 개체가 따라간다(ADR-066 결정 4).
+                      // 편집은 타입 추가와 같은 조각이다(디자인 🧭 2026-09-15 · 4차 M6).
+                      <Controller
+                        name="ports"
+                        control={form.control}
+                        render={({ field }) => (
+                          <CellArrayField value={field.value} onChange={field.onChange} cellKind="port" />
+                        )}
+                      />
+                    ) : summarizeCellArray(selectedPorts).count > 0 ? (
                       <CellArrayField key={selected.id} value={selectedPorts} readOnly cellKind="port" />
                     ) : (
                       <Typography variant="caption" color="text.disabled">
