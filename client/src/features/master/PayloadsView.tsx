@@ -352,6 +352,10 @@ export default function PayloadsView() {
             onAdd={canWrite ? openCreate : undefined}
             // 편집은 카드 안(헤더 「편집」) — 목록 행에는 삭제만.
             onDelete={canWrite ? (id) => void edit.openDelete(id) : undefined}
+            deleteHiddenRow={(row) => row.is_system}
+            deleteBlockedReason={(row) =>
+              row.instance_count > 0 ? t('common.deleteBlocked.instances', { count: row.instance_count }) : null
+            }
           />
         }
         detail={

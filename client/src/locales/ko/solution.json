@@ -497,6 +497,10 @@
     }
   },
   "common": {
+    "deleteBlocked": {
+      "instances": "개체 {{count}}개가 이 타입을 씁니다",
+      "solutions": "솔루션 {{count}}개가 이 모델을 배정합니다"
+    },
     "runtimeLink": "운영"
   },
   "robots": {
@@ -1101,7 +1105,7 @@
     }
   },
   "gate": {
-    "transitionAlreadyLive": "이 솔루션은 이미 라이브입니다 — 아래는 올라올 때의 판정 기록입니다.",
+    "transitionAlreadyLive": "아래는 올라올 때의 판정 기록입니다.",
     "transitionPromote": "초안 → 라이브",
     "transitionReactivate": "보관 → 라이브 (재활성화)",
     "subtitle": "게이트 통과 시 이 배경의 라이브가 전환됩니다",
@@ -1352,7 +1356,6 @@
       "namePlaceholder": "예: 야간 반송 임무",
       "descriptionPlaceholder": "이 양식이 무엇을 하는지 한 줄",
       "file": "JSON 파일",
-      "fileFoot": "임포트한 골격이 v1 로 섭니다",
       "blankFoot": "빈 골격이 v1 로 섭니다 — 스텝은 카드의 「편집」에서",
       "errors": {
         "notJson": "JSON 으로 읽을 수 없는 파일입니다",

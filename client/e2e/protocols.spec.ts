@@ -46,9 +46,10 @@ test('규약 마스터-디테일 — 표준 템플릿 읽기 전용 · 템플릿
   // 11단계(0~10) · 설비→로봇 신호 7 — 계약 표 그대로.
   await expect(detail.locator('[data-protocol-stage="10"]')).toBeVisible();
   await expect(detail.locator('[data-protocol-signal="MAT"]')).toBeVisible();
-  // 표준 템플릿에는 편집·삭제가 없다 — 복제만.
+  // 표준 템플릿에는 편집·삭제가 없다 — 복제만. 삭제는 목록 행 끝 휴지통 하나이고(icon-map §18),
+  // 표준 템플릿 행은 그 자리를 비운다.
   await expect(page.locator('[data-protocol-action="clone"]')).toBeVisible();
-  await expect(page.locator('[data-protocol-action="delete"]')).toHaveCount(0);
+  await expect(rowByName(page, '프로브 표준 이재 RF').getByRole('button', { name: '삭제' })).toHaveCount(0);
 
   // ── 템플릿에서 생성: 다이얼로그에는 격자가 없다(회신 A) — 만들면 상세 카드가 열린다 ──
   await page.getByRole('button', { name: '추가' }).click();
@@ -124,8 +125,7 @@ test('규약 마스터-디테일 — 표준 템플릿 읽기 전용 · 템플릿
   await expect(rowByName(page, cloned)).toBeVisible();
 
   // ── 삭제 (참조 없음 → 204) ─────────────────────────────────────────────
-  await page.getByRole('gridcell', { name: cloned, exact: true }).click();
-  await page.locator('[data-protocol-action="delete"]').click();
+  await rowByName(page, cloned).getByRole('button', { name: '삭제' }).click();
   await dialog.getByRole('button', { name: '삭제' }).click();
   await expect(dialog).toBeHidden();
   await expect(rowByName(page, cloned)).toHaveCount(0);

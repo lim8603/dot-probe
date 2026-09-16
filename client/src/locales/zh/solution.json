@@ -497,6 +497,10 @@
     }
   },
   "common": {
+    "deleteBlocked": {
+      "instances": "{{count}} 个实例使用此类型",
+      "solutions": "{{count}} 个解决方案分配了此型号"
+    },
     "runtimeLink": "运行"
   },
   "robots": {
@@ -1101,7 +1105,7 @@
     }
   },
   "gate": {
-    "transitionAlreadyLive": "该解决方案已是 Live — 以下是其晋级时的判定记录。",
+    "transitionAlreadyLive": "以下是其晋级时的判定记录。",
     "transitionPromote": "Draft → Live",
     "transitionReactivate": "归档 → 在线（重新激活）",
     "subtitle": "通过关卡后将切换该背景的 Live 解决方案",
@@ -1352,7 +1356,6 @@
       "namePlaceholder": "例：夜间搬运任务",
       "descriptionPlaceholder": "用一句话说明此模板的用途",
       "file": "JSON 文件",
-      "fileFoot": "导入的骨架将成为 v1",
       "blankFoot": "空骨架将成为 v1 — 步骤在卡片的「编辑」中修改",
       "errors": {
         "notJson": "该文件无法按 JSON 读取",

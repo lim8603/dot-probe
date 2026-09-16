@@ -24,8 +24,15 @@ use crate::page::{
 };
 
 const SPEC: ListSpec = ListSpec {
-    table: "robot_models",
-    sortable: &["name", "robot_type", "created_at", "updated_at"],
+    // `robot_model_rows` (0070) = `robot_models` + `instance_count` + `solution_count`; writes go to the table.
+    table: "robot_model_rows",
+    sortable: &[
+        "name",
+        "robot_type",
+        "instance_count",
+        "created_at",
+        "updated_at",
+    ],
     // 제조사는 **조직처럼** 거른다 (ADR-030 Amendment 1) — 자유 문자열이던 시절의
     // 텍스트 검색이 콤보 선택으로 바뀐다. 이름은 `organizations` 가 든다.
     filter_exact: &[
@@ -162,6 +169,11 @@ pub struct RobotModel {
     /// Serial prefix for units of this model (D6 · 0058); `None` = the
     /// solution-wide setting. Batch creation prefills model > setting.
     pub serial_prefix: Option<String>,
+    /// Robot instances of this model — non-zero refuses the delete (409).
+    pub instance_count: i64,
+    /// Solutions whose roster (`robot_assignments`) names this model — JSON, no FK,
+    /// so this count is the only thing standing between a delete and a dangling roster.
+    pub solution_count: i64,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
 }
@@ -343,12 +355,17 @@ async fn list(
     Ok(Json(fetch_page(&state.pool, &SPEC, &params, None).await?))
 }
 
+async fn fetch_row(state: &AppState, id: Uuid) -> ApiResult<Option<RobotModel>> {
+    Ok(
+        sqlx::query_as::<_, RobotModel>("SELECT * FROM robot_model_rows WHERE id = $1")
+            .bind(id)
+            .fetch_optional(&state.pool)
+            .await?,
+    )
+}
+
 async fn get_one(State(state): State<AppState>, Path(id): Path<Uuid>) -> ApiResult<Response> {
-    let row = sqlx::query_as::<_, RobotModel>("SELECT * FROM robot_models WHERE id = $1")
-        .bind(id)
-        .fetch_optional(&state.pool)
-        .await?
-        .ok_or(ApiError::NotFound)?;
+    let row = fetch_row(&state, id).await?.ok_or(ApiError::NotFound)?;
     Ok(json_with_etag(row.updated_at, row))
 }
 
@@ -358,14 +375,14 @@ async fn create(
 ) -> ApiResult<(StatusCode, Json<RobotModel>)> {
     super::capabilities::validate(&body.capabilities, Subject::Robot)?;
     validate(&body)?;
-    let row = sqlx::query_as::<_, RobotModel>(
+    let id: Uuid = sqlx::query_scalar(
         "INSERT INTO robot_models
             (name, manufacturer_id, robot_type, capabilities, capability_params,
              kinematics_model, localization_strategy, width_mm, depth_mm, height_mm,
              max_payload_kg, battery, comm, robot_kind, payload_slots, reach_mm,
              drive, multi_load, serial_prefix)
          VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19)
-         RETURNING *",
+         RETURNING id",
     )
     .bind(&body.name)
     .bind(body.manufacturer_id)
@@ -388,6 +405,7 @@ async fn create(
     .bind(tidy(body.serial_prefix.as_deref()))
     .fetch_one(&state.pool)
     .await?;
+    let row = fetch_row(&state, id).await?.ok_or(ApiError::NotFound)?;
     Ok((StatusCode::CREATED, Json(row)))
 }
 
@@ -400,7 +418,7 @@ async fn update(
     let expected = expected_updated_at(&headers)?;
     super::capabilities::validate(&body.capabilities, Subject::Robot)?;
     validate(&body)?;
-    let row = sqlx::query_as::<_, RobotModel>(
+    let updated: Option<Uuid> = sqlx::query_scalar(
         "UPDATE robot_models SET
             name = $2, manufacturer_id = $3, robot_type = $4, capabilities = $5,
             capability_params = $6, kinematics_model = $7, localization_strategy = $8,
@@ -409,7 +427,7 @@ async fn update(
             reach_mm = $18, drive = $19, multi_load = $20, serial_prefix = $21,
             updated_at = now()
          WHERE id = $1 AND ($9::timestamptz IS NULL OR updated_at = $9)
-         RETURNING *",
+         RETURNING id",
     )
     .bind(id)
     .bind(&body.name)
@@ -434,15 +452,14 @@ async fn update(
     .bind(tidy(body.serial_prefix.as_deref()))
     .fetch_optional(&state.pool)
     .await?;
-    match row {
-        Some(row) => {
-            // Every unit of this model that does not override inherits the
-            // change, so a running fleet gets it now (ADR-039 ⑦).
-            crate::fleet_client::resync_running_solutions(&state.pool).await;
-            Ok(json_with_etag(row.updated_at, row))
-        }
-        None => Err(stale_or_missing(&state.pool, SPEC.table, id).await),
+    if updated.is_none() {
+        return Err(stale_or_missing(&state.pool, SPEC.table, id).await);
     }
+    // Every unit of this model that does not override inherits the
+    // change, so a running fleet gets it now (ADR-039 ⑦).
+    crate::fleet_client::resync_running_solutions(&state.pool).await;
+    let row = fetch_row(&state, id).await?.ok_or(ApiError::NotFound)?;
+    Ok(json_with_etag(row.updated_at, row))
 }
 
 async fn delete(
@@ -451,43 +468,28 @@ async fn delete(
     headers: HeaderMap,
 ) -> ApiResult<StatusCode> {
     let expected = expected_updated_at(&headers)?;
+    let current = fetch_row(&state, id).await?.ok_or(ApiError::NotFound)?;
     // A generic system model is the seed itself (ADR-069) — like the generic
     // equipment types, it stays.
-    let is_system: Option<bool> =
-        sqlx::query_scalar("SELECT is_system FROM robot_models WHERE id = $1")
-            .bind(id)
-            .fetch_optional(&state.pool)
-            .await?;
-    if is_system == Some(true) {
+    if current.is_system {
         return Err(ApiError::Conflict(
             "a generic system model cannot be deleted".to_owned(),
         ));
     }
     // The same contract as equipment types (TASK-188 S1): a model in use is a
     // state conflict that names the count, not the FK's generic 422. The
-    // solution check has no FK behind it — `robot_assignments` is JSON — so
-    // without this a model under a solution's roster would simply vanish.
-    let instances: i64 =
-        sqlx::query_scalar("SELECT count(*) FROM robot_instances WHERE model_id = $1")
-            .bind(id)
-            .fetch_one(&state.pool)
-            .await?;
-    if instances > 0 {
+    // solution count has no FK behind it — `robot_assignments` is JSON — so
+    // without it a model under a solution's roster would simply vanish.
+    if current.instance_count > 0 {
         return Err(ApiError::Conflict(format!(
-            "robot model is used by {instances} robot instance(s)"
+            "robot model is used by {} robot instance(s)",
+            current.instance_count
         )));
     }
-    let solutions: i64 = sqlx::query_scalar(
-        "SELECT count(DISTINCT s.id)
-         FROM solutions s, jsonb_array_elements(s.robot_assignments) a
-         WHERE a ->> 'model_id' = $1::text",
-    )
-    .bind(id)
-    .fetch_one(&state.pool)
-    .await?;
-    if solutions > 0 {
+    if current.solution_count > 0 {
         return Err(ApiError::Conflict(format!(
-            "robot model is assigned in {solutions} solution(s)"
+            "robot model is assigned in {} solution(s)",
+            current.solution_count
         )));
     }
     let result = sqlx::query(

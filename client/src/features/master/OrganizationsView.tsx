@@ -5,7 +5,6 @@ import { z } from 'zod';
 import {
   Alert,
   Box,
-  Button,
   Chip,
   MenuItem,
   Paper,
@@ -13,7 +12,7 @@ import {
   TextField,
   Typography,
 } from '@mui/material';
-import { ChevronRight, DeleteOutline as DeleteOutlineIcon } from '../../components/icons';
+import { ChevronRight } from '../../components/icons';
 import type { GridColDef } from '@mui/x-data-grid';
 import { useNavigate } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
@@ -77,7 +76,6 @@ const EMPTY_FORM: OrgFormValues = {
  */
 export default function OrganizationsView() {
   const { t, i18n } = useTranslation('solution');
-  const { t: tc } = useTranslation('common');
   const navigate = useNavigate();
   const canWrite = usePermission('solution:write');
   const crud = useCrudResource<Organization, UpsertOrganization>('organizations');
@@ -278,19 +276,6 @@ export default function OrganizationsView() {
               ]
                 .filter(Boolean)
                 .join(' · ')}
-              actions={
-                canWrite ? (
-                  <Button
-                    size="small"
-                    variant="outlined"
-                    color="error"
-                    startIcon={<DeleteOutlineIcon />}
-                    onClick={() => void onDeleteRequested(selected.id)}
-                  >
-                    {tc('action.delete')}
-                  </Button>
-                ) : undefined
-              }
               onEdit={canWrite ? () => void edit.openEdit(selected.id) : undefined}
               attributes={[
                 { label: t('organizations.columns.code'), value: selected.code },

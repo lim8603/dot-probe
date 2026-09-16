@@ -26,8 +26,15 @@ use crate::page::{
 const SUGGESTED_FIELDS: &[&str] = &["material", "handling", "label_rule"];
 
 const SPEC: ListSpec = ListSpec {
-    table: "payloads",
-    sortable: &["name", "material", "created_at", "updated_at"],
+    // `payload_rows` (0070) = `payloads` + `instance_count`; writes go to the table.
+    table: "payload_rows",
+    sortable: &[
+        "name",
+        "material",
+        "instance_count",
+        "created_at",
+        "updated_at",
+    ],
     filter_exact: &[
         ("instance_tracking", ExactKind::Bool),
         ("material", ExactKind::Text),
@@ -61,6 +68,8 @@ pub struct Payload {
     /// Seeded generic payload type (ADR-069 · 0057): undeletable, never the
     /// target of a swap from a real type. Seed rows only — none exist yet.
     pub is_system: bool,
+    /// Payload instances of this type — non-zero refuses the delete (409).
+    pub instance_count: i64,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
 }
@@ -140,12 +149,17 @@ async fn list(
     Ok(Json(fetch_page(&state.pool, &SPEC, &params, None).await?))
 }
 
+async fn fetch_row(state: &AppState, id: Uuid) -> ApiResult<Option<Payload>> {
+    Ok(
+        sqlx::query_as::<_, Payload>("SELECT * FROM payload_rows WHERE id = $1")
+            .bind(id)
+            .fetch_optional(&state.pool)
+            .await?,
+    )
+}
+
 async fn get_one(State(state): State<AppState>, Path(id): Path<Uuid>) -> ApiResult<Response> {
-    let row = sqlx::query_as::<_, Payload>("SELECT * FROM payloads WHERE id = $1")
-        .bind(id)
-        .fetch_optional(&state.pool)
-        .await?
-        .ok_or(ApiError::NotFound)?;
+    let row = fetch_row(&state, id).await?.ok_or(ApiError::NotFound)?;
     Ok(json_with_etag(row.updated_at, row))
 }
 
@@ -154,12 +168,12 @@ async fn create(
     Json(body): Json<UpsertPayload>,
 ) -> ApiResult<(StatusCode, Json<Payload>)> {
     validate(&body)?;
-    let row = sqlx::query_as::<_, Payload>(
+    let id: Uuid = sqlx::query_scalar(
         "INSERT INTO payloads
             (name, weight_kg, volume_m3, material, handling_notes, instance_tracking,
              max_exposure_secs, length_mm, width_mm, height_mm, handling, label_rule)
          VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
-         RETURNING *",
+         RETURNING id",
     )
     .bind(&body.name)
     .bind(body.weight_kg)
@@ -175,6 +189,7 @@ async fn create(
     .bind(&body.label_rule)
     .fetch_one(&state.pool)
     .await?;
+    let row = fetch_row(&state, id).await?.ok_or(ApiError::NotFound)?;
     Ok((StatusCode::CREATED, Json(row)))
 }
 
@@ -186,14 +201,14 @@ async fn update(
 ) -> ApiResult<Response> {
     let expected = expected_updated_at(&headers)?;
     validate(&body)?;
-    let row = sqlx::query_as::<_, Payload>(
+    let updated: Option<Uuid> = sqlx::query_scalar(
         "UPDATE payloads SET
             name = $2, weight_kg = $3, volume_m3 = $4, material = $5,
             handling_notes = $6, instance_tracking = $7, max_exposure_secs = $8,
             length_mm = $10, width_mm = $11, height_mm = $12, handling = $13, label_rule = $14,
             updated_at = now()
          WHERE id = $1 AND ($9::timestamptz IS NULL OR updated_at = $9)
-         RETURNING *",
+         RETURNING id",
     )
     .bind(id)
     .bind(&body.name)
@@ -211,10 +226,11 @@ async fn update(
     .bind(&body.label_rule)
     .fetch_optional(&state.pool)
     .await?;
-    match row {
-        Some(row) => Ok(json_with_etag(row.updated_at, row)),
-        None => Err(stale_or_missing(&state.pool, SPEC.table, id).await),
+    if updated.is_none() {
+        return Err(stale_or_missing(&state.pool, SPEC.table, id).await);
     }
+    let row = fetch_row(&state, id).await?.ok_or(ApiError::NotFound)?;
+    Ok(json_with_etag(row.updated_at, row))
 }
 
 async fn delete(
@@ -223,27 +239,19 @@ async fn delete(
     headers: HeaderMap,
 ) -> ApiResult<StatusCode> {
     let expected = expected_updated_at(&headers)?;
+    let current = fetch_row(&state, id).await?.ok_or(ApiError::NotFound)?;
     // A generic system type is the seed itself (ADR-069) — it stays.
-    let is_system: Option<bool> =
-        sqlx::query_scalar("SELECT is_system FROM payloads WHERE id = $1")
-            .bind(id)
-            .fetch_optional(&state.pool)
-            .await?;
-    if is_system == Some(true) {
+    if current.is_system {
         return Err(ApiError::Conflict(
             "a generic system payload type cannot be deleted".to_owned(),
         ));
     }
     // Same contract as equipment types (TASK-188 S1): in use = 409 naming the
     // count, not the FK's generic 422.
-    let instances: i64 =
-        sqlx::query_scalar("SELECT count(*) FROM payload_instances WHERE payload_id = $1")
-            .bind(id)
-            .fetch_one(&state.pool)
-            .await?;
-    if instances > 0 {
+    if current.instance_count > 0 {
         return Err(ApiError::Conflict(format!(
-            "payload type is used by {instances} payload instance(s)"
+            "payload type is used by {} payload instance(s)",
+            current.instance_count
         )));
     }
     let result = sqlx::query(

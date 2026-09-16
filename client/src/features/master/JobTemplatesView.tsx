@@ -485,19 +485,6 @@ export default function JobTemplatesView() {
                     >
                       {t('jobTemplates.detail.export')}
                     </Button>
-                    {canWrite && (
-                      <Button
-                        size="small"
-                        variant="text"
-                        color="error"
-                        sx={{ textTransform: 'none' }}
-                        disabled={selected.referenced_by_count > 0}
-                        title={selected.referenced_by_count > 0 ? t('jobTemplates.detail.referencedHint') : undefined}
-                        onClick={() => void edit.openDelete(selected.id)}
-                      >
-                        {tc('action.delete')}
-                      </Button>
-                    )}
                   </Stack>
                 ) : null
               }

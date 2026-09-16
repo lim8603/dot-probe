@@ -101,7 +101,8 @@ export default function JobTemplateAddDialog({
       busy={busy}
       submitLabel={tc('action.add')}
       submitDisabled={!canSubmit}
-      footerCaption={t(source === 'file' ? 'jobTemplates.add.fileFoot' : 'jobTemplates.add.blankFoot')}
+      // 파일 임포트에는 안내 줄이 없다(🧭 5차 · P2) — 빈 골격만 「스텝은 카드의 「편집」에서」를 든다.
+      footerCaption={source === 'file' ? undefined : t('jobTemplates.add.blankFoot')}
     >
       <SourceChoice
         label={t('jobTemplates.add.source')}

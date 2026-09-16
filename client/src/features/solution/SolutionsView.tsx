@@ -2,8 +2,8 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Controller, useForm, useWatch } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { z } from 'zod';
-import { Box, Button, Chip, IconButton, MenuItem, Stack, TextField, Tooltip, Typography } from '@mui/material';
-import { DeleteOutline as DeleteIcon } from '../../components/icons';
+import { Box, Chip, IconButton, MenuItem, Stack, TextField, Tooltip, Typography } from '@mui/material';
+import { ContentCopy as CopyIcon, DeleteOutline as DeleteIcon } from '../../components/icons';
 import type { GridColDef } from '@mui/x-data-grid';
 import { useTranslation } from 'react-i18next';
 import { useNavigate, useParams } from 'react-router-dom';
@@ -250,19 +250,23 @@ export default function SolutionsView() {
           const deletable = row.lifecycle !== 'live' && !isRunning(row.state);
           return (
             <Stack direction="row" alignItems="center" sx={{ height: '100%' }}>
-              <Button
-                size="small"
-                variant="text"
-                disabled={cloning}
-                sx={{ minWidth: 0, px: 0.75 }}
-                // 행 선택까지 번지지 않게 — CrudTable 액션 칸과 같은 규칙.
-                onClick={(event) => {
-                  event.stopPropagation();
-                  void cloneRow(row);
-                }}
-              >
-                {t('detail.clone')}
-              </Button>
+              {/* 복제 = 아이콘 버튼(icon-map §18 `copy`) — 다른 원장 행과 같은 벌. 툴팁이 뜻을 든다. */}
+              <Tooltip title={t('detail.clone')}>
+                <span>
+                  <IconButton
+                    size="small"
+                    disabled={cloning}
+                    aria-label={t('detail.clone')}
+                    // 행 선택까지 번지지 않게 — CrudTable 액션 칸과 같은 규칙.
+                    onClick={(event) => {
+                      event.stopPropagation();
+                      void cloneRow(row);
+                    }}
+                  >
+                    <CopyIcon fontSize="small" />
+                  </IconButton>
+                </span>
+              </Tooltip>
               <IconButton
                 size="small"
                 disabled={!deletable}

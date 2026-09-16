@@ -1703,6 +1703,7 @@
           "name",
           "instance_tracking",
           "is_system",
+          "instance_count",
           "created_at",
           "updated_at"
         ],
@@ -1734,6 +1735,11 @@
           "id": {
             "type": "string",
             "format": "uuid"
+          },
+          "instance_count": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Payload instances of this type — non-zero refuses the delete (409)."
           },
           "instance_tracking": {
             "type": "boolean"
@@ -2586,6 +2592,8 @@
           "multi_load",
           "payload_slots",
           "is_system",
+          "instance_count",
+          "solution_count",
           "created_at",
           "updated_at"
         ],
@@ -2632,6 +2640,11 @@
           "id": {
             "type": "string",
             "format": "uuid"
+          },
+          "instance_count": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Robot instances of this model — non-zero refuses the delete (409)."
           },
           "is_system": {
             "type": "boolean",
@@ -2701,6 +2714,11 @@
               "null"
             ],
             "description": "Serial prefix for units of this model (D6 · 0058); `None` = the\nsolution-wide setting. Batch creation prefills model > setting."
+          },
+          "solution_count": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Solutions whose roster (`robot_assignments`) names this model — JSON, no FK,\nso this count is the only thing standing between a delete and a dangling roster."
           },
           "updated_at": {
             "type": "string",

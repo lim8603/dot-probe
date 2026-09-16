@@ -881,6 +881,11 @@ export interface components {
             height_mm?: number | null;
             /** Format: uuid */
             id: string;
+            /**
+             * Format: int64
+             * @description Payload instances of this type — non-zero refuses the delete (409).
+             */
+            instance_count: number;
             instance_tracking: boolean;
             /**
              * @description Seeded generic payload type (ADR-069 · 0057): undeletable, never the
@@ -1275,6 +1280,11 @@ export interface components {
             /** Format: uuid */
             id: string;
             /**
+             * Format: int64
+             * @description Robot instances of this model — non-zero refuses the delete (409).
+             */
+            instance_count: number;
+            /**
              * @description Seeded generic model ("vendor not decided yet", ADR-069 · 0057):
              *     undeletable, and never the target of a swap from a real model. Set by
              *     seed rows only — no seed exists yet, so every row reads `false`.
@@ -1312,6 +1322,12 @@ export interface components {
              *     solution-wide setting. Batch creation prefills model > setting.
              */
             serial_prefix?: string | null;
+            /**
+             * Format: int64
+             * @description Solutions whose roster (`robot_assignments`) names this model — JSON, no FK,
+             *     so this count is the only thing standing between a delete and a dangling roster.
+             */
+            solution_count: number;
             /** Format: date-time */
             updated_at: string;
             /**

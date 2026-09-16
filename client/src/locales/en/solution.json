@@ -497,6 +497,10 @@
     }
   },
   "common": {
+    "deleteBlocked": {
+      "instances": "{{count}} instance(s) use this type",
+      "solutions": "{{count}} solution(s) assign this model"
+    },
     "runtimeLink": "Operations"
   },
   "robots": {
@@ -1101,7 +1105,7 @@
     }
   },
   "gate": {
-    "transitionAlreadyLive": "This solution is already live — below is the verdict it was promoted on.",
+    "transitionAlreadyLive": "Below is the verdict it was promoted on.",
     "transitionPromote": "Draft → Live",
     "transitionReactivate": "Retired → Live (reactivation)",
     "subtitle": "Passing the gate switches this background's live solution",
@@ -1352,7 +1356,6 @@
       "namePlaceholder": "e.g. Night transfer mission",
       "descriptionPlaceholder": "One line on what this template does",
       "file": "JSON file",
-      "fileFoot": "The imported skeleton becomes v1",
       "blankFoot": "An empty skeleton becomes v1 — steps are edited on the card",
       "errors": {
         "notJson": "The file is not readable as JSON",

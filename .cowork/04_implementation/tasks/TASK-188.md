@@ -2,7 +2,7 @@
 
 | 항목 | 값 |
 |---|---|
-| 상태 | **In Progress (#203) — S1 Done** |
+| 상태 | **In Progress (#203) — S1 Done · S2 진행(a · b · d · i 일부 Done)** |
 | 담당 | Forge + Lux |
 | Milestone | MS-007 |
 | Intent | INT-003 |
@@ -34,15 +34,23 @@
 
 | # | 무엇 | 화면 |
 |---|---|---|
-| a | **원장 삭제 = 목록 행 끝 `trash` 28×28 하나** — 설비 타입 · 로봇 모델 · 운반물 타입 · 규약 · SW 계열 · 릴리즈 · 조직. 띠 머리(상세 머리)에는 「편집」만. 막힌 삭제 = 색 걷고 **사유 툴팁**(색 단독 금지) · 시스템 제공 · 「전체」 행 = 비활성 버튼이 아니라 **자리만 비움** | Equip · Robot · Payload · Protocol · SwPackage · Org |
-| b | 승격 게이트 탭 — 「이 솔루션은 이미 라이브입니다 —」 문장을 걷고 **「아래는 올라올 때의 판정 기록입니다」만**(라이브 표시는 제목 옆 하나 · P3) | `PromotionGatePanel` |
+| a ✅ #203 | **원장 삭제 = 목록 행 끝 `trash` 28×28 하나** — 설비 타입 · 로봇 모델 · 운반물 타입 · 규약 · SW 계열 · 릴리즈 · 조직. 띠 머리(상세 머리)에는 「편집」만. 막힌 삭제 = 색 걷고 **사유 툴팁**(색 단독 금지) · 시스템 제공 · 「전체」 행 = 비활성 버튼이 아니라 **자리만 비움** | Equip · Robot · Payload · Protocol · SwPackage · Org |
+| b ✅ #203 | 승격 게이트 탭 — 「이 솔루션은 이미 라이브입니다 —」 문장을 걷고 **「아래는 올라올 때의 판정 기록입니다」만**(라이브 표시는 제목 옆 하나 · P3) | `PromotionGatePanel` |
 | c | 게이트 대상 요약 = 배경 **「이름 · v」**(해시 걷음) · 오버레이 **노드 · 링크 · 영역 · 설비 넷** · 소프트웨어 **「이름 v」** | `PromotionGatePanel` |
-| d | 솔루션 목록 행 「복제」 = `copy` 아이콘 버튼 28(툴팁) | 솔루션 목록 |
+| d ✅ #203 | 솔루션 목록 행 「복제」 = `copy` 아이콘 버튼 28(툴팁) | 솔루션 목록 |
 | e | 관제 「지금 꺼진 것」 = **되감기 줄 라이브 배지 옆 알약 버튼**(「비활성화 n건」 주황 실선 / 0 = 「설계값 그대로」 회색 점선 · 높이 25 · radius 13) + **위로 뜨는 팝오버**(행마다 「되돌리기」). 맵 좌하단 배지는 걷는다. 관제 화면이지만 한 조각이라 여기서 함께 | `FleetMap` · `OffObjectsBadge` |
 | f | 운반물 개체 「운영」 열 → **「위치」 값**(영역 · 든 로봇 · 본 시각 — 지금 있는 셋 · 적재 자리 · 라이브 점은 TASK-169 뒤 `*`) · 인스턴스 추가 「기본값은 설정에서 바꿉니다」 줄 제거 | `PayloadMasterDetail` |
 | g | 규약 구성 탭 — 수를 **판 머리**가 든다(「단계 시퀀스 · n단계」 · 「신호 · 비트 자리 · 신호 n」) · 발 띠 제거 · `min-height` 풀어 내부 스크롤 없음 · 버전 탭 되돌리기 = **`rollback` 아이콘**(작업양식도) | `ProtocolMasterDetail` · `JobTemplateMasterDetail` |
 | h | SW 패키지 배너 = **제조사 · 분류 · 지원 OS** 순 · 「편집」이 여는 것 = 제조사 · 분류(**지원 OS 는 유도값 — 읽기**, 시안 정정 청함) | `SwPackageMasterDetail` |
-| i | 작업양식 추가 「임포트한 골격이 v1 로 섭니다」 줄 제거 · 설비 타입 추가 다이얼로그 포트 격자 · 행 목록 · 속성 카드 **양옆 가득** · 설비 개체 「편집」이 여는 칸 = 「소유 조직」 | `JobTemplate` · `Equip` |
+| i (줄 제거 ✅ #203 · 나머지 남음) | 작업양식 추가 「임포트한 골격이 v1 로 섭니다」 줄 제거 · 설비 타입 추가 다이얼로그 포트 격자 · 행 목록 · 속성 카드 **양옆 가득** · 설비 개체 「편집」이 여는 칸 = 「소유 조직」 | `JobTemplate` · `Equip` |
 | j | `icons.ts` 배럴 — `copy` = `ContentCopy` · `rollback` = `Restore`(`RestoreOutlined`) **둘 다 이미 있다** · 화면이 그 이름을 쓰면 된다 · §18 「위치」 열 `monitor` · `eye` 자리 없음 | `icons.ts` |
 
 계약 셋 답(#203 📥)은 창구에 적었다 — 운반물 `last_seen` 셋 있음 · 둘 없음(TASK-169 뒤) / 분류 = 선언값 · 지원 OS = 유도값 / 소유 조직 = `PUT /equipments/{id}` 있음. **서버 변경 없음.**
+
+### S2-a 기록 (#203)
+
+- 공용 `CrudTable` 에 `deleteHiddenRow`(자리 비움) · `deleteBlockedReason`(비활성 + 툴팁 사유) 두 프롭 — 설비 타입 · 로봇 모델 · 운반물 타입 · 규약 네 목록이 쓴다(시스템 행 = 비움 · 개체/솔루션/참조 수 = 사유).
+- 그 사유를 목록 행이 알도록 **0070 `robot_model_rows`(`instance_count` · `solution_count`) · `payload_rows`(`instance_count`)** 뷰 — 설비 타입 `equipment_type_rows` · 배경 `maps_rows` 와 같은 관용구. 삭제 핸들러도 이 행을 읽는다.
+- 상세 머리의 글자 「삭제」 걷음 = 조직 · 규약 · 작업양식(규칙 「머리에는 편집만」 일반 적용). e2e `protocols.spec` 두 곳을 행 휴지통으로 갱신.
+- 로케일 `common.deleteBlocked.{instances,solutions}` 3벌 · 게이트 `transitionAlreadyLive` 문장 축소 · 작업양식 `fileFoot` 삭제.
+- 게이트: solution 스위트 전체 통과 · clippy 0 · tsc/eslint 0 · vitest 310 · e2e 8 스펙 20/20.
