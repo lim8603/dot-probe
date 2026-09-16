@@ -70,16 +70,28 @@
 
 | # | 무엇 | 화면 |
 |---|---|---|
-| a | 원장 목록 마지막 열 머리 = **「액션」**(조직 · 로봇 모델 · 설비 타입 · 규약 · 운반물 타입 · 작업지시서 · 작업양식 · SW 계열 · 릴리즈) — `CrudTable` 행 액션 열 `headerName` 한 곳 | `CrudTable` |
-| b | 지울 수 없는 행(시스템 제공 · 「전체 타입」) = **꺼진 휴지통 + 사유 툴팁** — `deleteHiddenRow` 소비처 넷(설비 타입 · 로봇 모델 · 운반물 타입 · 규약)을 `deleteBlockedReason` 으로 · 사유 낱말 로케일 3벌 | Equip · Robot · Payload · Protocol |
-| c | 로봇 개체 표 — 칸 최소폭 + 표 가로 스크롤(머리 · 행 같은 폭) · 개체 추가 「기본값은 설정에서 바꿉니다」 줄 제거 | `RobotInstancePanel` |
-| d | 로봇 개체 **편집**에 노드 콤보(`placements` 1 = 그 솔루션 오버레이 노드 · 여럿 = 솔루션 고르기 앞에 · 0 = 직접 입력) → 고르면 x · y 채움 · 손 고침 = 「직접 입력」 · **추가**는 직접 입력만(계약 답) | `RobotInstancePanel` |
-| e | 모델 추가 다중 적재 — 「n칸 · r×c · 1단」 요약 · 「1단」 라벨 · 「칸을 누르면 …」 안내 **셋 제거** · 단 라벨은 2단 이상만 · 칸 고른 뒤 **선택 해제 ✕** | 셀 격자(로봇 모델 · 설비 타입 공용이면 둘 다) |
-| f | 설비 속성의 「타입」 행을 걷고 **타입 정보 배너**(「전체 타입」 보기에서 고른 개체의 타입) | `EquipmentsView` |
-| g | 배경 버전 탭 「편집」 = **`edit` 아이콘 버튼 28×28**(되돌리기 `rollback` 은 5차 g ✅) | 배경 `VersionTab` |
-| h | 운반물 편집 — 치수 **W · D · H 세 칸**(W=`width_mm` · D=`length_mm` · H=`height_mm` · mm 꼬리) · 중량 숫자 + kg · 핸들링 · 라벨 규칙 = `SuggestField`(사이트 값 + 직접 입력 — 시안 정정 청함) | `PayloadsView` |
-| i | 작업지시서 · 작업양식 추가 세그먼트 = **「빈 초안」 · 「빈 골격」이 왼쪽 · 기본값** | `WorkInstructionsView` · `JobTemplatesView` |
-| j | SW — 패키지 목록 **「분류」 열 제거**(배너가 든다) · 지원 OS 「합집합」 근거 줄 제거(구현에 있으면) · 릴리즈 「서명」 = `check-circle`(일부 미검증 `alert-triangle`) · 인스턴스 「상태」 = **아이콘 다섯 + 낱말 툴팁**(`play-circle` · `stop-circle` · `alert-triangle` · `plug-off` · `help-circle`) · 필터 콤보는 낱말 | `SwPackagesPanel` · `SwReleasesPanel` · `SwInstancesPanel` |
-| k | `icons.ts` — §19 새 이름 넷 배럴 확인(`CheckCircleOutlined` · `PlayCircleOutlineOutlined` · `StopCircleOutlined` · `PowerOffOutlined`) | `icons.ts` |
+| a ✅ #203 | 원장 목록 마지막 열 머리 = **「액션」**(조직 · 로봇 모델 · 설비 타입 · 규약 · 운반물 타입 · 작업지시서 · 작업양식 · SW 계열 · 릴리즈) — `CrudTable` 행 액션 열 `headerName` 한 곳 | `CrudTable` |
+| b ✅ #203(5차 a 의 「자리 비움」 되돌림 · `deleteHiddenRow` 은퇴) | 지울 수 없는 행(시스템 제공 · 「전체 타입」) = **꺼진 휴지통 + 사유 툴팁** — `deleteHiddenRow` 소비처 넷(설비 타입 · 로봇 모델 · 운반물 타입 · 규약)을 `deleteBlockedReason` 으로 · 사유 낱말 로케일 3벌 | Equip · Robot · Payload · Protocol |
+| c ✅(구현 = DataGrid `minWidth` + 가로 스크롤 그대로 · 안내 줄은 구현에 없었음) | 로봇 개체 표 — 칸 최소폭 + 표 가로 스크롤(머리 · 행 같은 폭) · 개체 추가 「기본값은 설정에서 바꿉니다」 줄 제거 | `RobotInstancePanel` |
+| d ✅ #203(`SeedNodePicker` — 편집만 · `placements` → `useOverlayDocument` · 추가는 직접 입력) | 로봇 개체 **편집**에 노드 콤보(`placements` 1 = 그 솔루션 오버레이 노드 · 여럿 = 솔루션 고르기 앞에 · 0 = 직접 입력) → 고르면 x · y 채움 · 손 고침 = 「직접 입력」 · **추가**는 직접 입력만(계약 답) | `RobotInstancePanel` |
+| e ✅ #203(단 라벨 2단 이상은 `PortLayout` 이 이미 그랬음) | 모델 추가 다중 적재 — 「n칸 · r×c · 1단」 요약 · 「1단」 라벨 · 「칸을 누르면 …」 안내 **셋 제거** · 단 라벨은 2단 이상만 · 칸 고른 뒤 **선택 해제 ✕** | 셀 격자(로봇 모델 · 설비 타입 공용이면 둘 다) |
+| f —(구현에 「전체 타입」 보기가 없다 — 개체 패널은 타입 아래에 선다 · 대상 아님) | 설비 속성의 「타입」 행을 걷고 **타입 정보 배너**(「전체 타입」 보기에서 고른 개체의 타입) | `EquipmentsView` |
+| g → TASK-175 뒤(배경 에디터가 없어 「편집」 열 자리가 아직 없다 · `rollback` 은 5차 g ✅) | 배경 버전 탭 「편집」 = **`edit` 아이콘 버튼 28×28**(되돌리기 `rollback` 은 5차 g ✅) | 배경 `VersionTab` |
+| h ✅ #203(순서 W · D · H · mm 꼬리 · 라벨 규칙 다섯 = D5 목록 기존 · 핸들링 = `SuggestField` 기존 · `PayloadInstancePanel` 교체 후보 순서도) | 운반물 편집 — 치수 **W · D · H 세 칸**(W=`width_mm` · D=`length_mm` · H=`height_mm` · mm 꼬리) · 중량 숫자 + kg · 핸들링 · 라벨 규칙 = `SuggestField`(사이트 값 + 직접 입력 — 시안 정정 청함) | `PayloadsView` |
+| i ✅ #203 | 작업지시서 · 작업양식 추가 세그먼트 = **「빈 초안」 · 「빈 골격」이 왼쪽 · 기본값** | `WorkInstructionsView` · `JobTemplatesView` |
+| j ✅ #203(「합집합」 줄은 구현에 없었음 · 서명 열 = 상수 체크(BR-SOL-04) · 상태 아이콘 = `SW_STATE_ICON`) | SW — 패키지 목록 **「분류」 열 제거**(배너가 든다) · 지원 OS 「합집합」 근거 줄 제거(구현에 있으면) · 릴리즈 「서명」 = `check-circle`(일부 미검증 `alert-triangle`) · 인스턴스 「상태」 = **아이콘 다섯 + 낱말 툴팁**(`play-circle` · `stop-circle` · `alert-triangle` · `plug-off` · `help-circle`) · 필터 콤보는 낱말 | `SwPackagesPanel` · `SwReleasesPanel` · `SwInstancesPanel` |
+| k ✅ #203(`PlayCircle` · `StopCircle` · `PowerOff` 추가 · 나머지 넷 재사용) | `icons.ts` — §19 새 이름 넷 배럴 확인(`CheckCircleOutlined` · `PlayCircleOutlineOutlined` · `StopCircleOutlined` · `PowerOffOutlined`) | `icons.ts` |
 
-계약 셋 + 되물음 답(#203 📥 2026-09-17)은 창구에 적었다 — 노드 목록 = 오버레이 API 있음(개체는 솔루션에 속하지 않아 추가는 직접 입력) / 개체 편집 = `PUT /robot-instances/{id}` 있음 / 핸들링 · 라벨 규칙 = 고정 목록 없음(`field-values`) / 분류 = `server · robot_controller · charger_fw`. **서버 변경 없음.**
+계약 셋 + 되물음 답(#203 📥 2026-09-17)은 창구에 적었다 — 노드 목록 = 오버레이 API 있음(개체는 솔루션에 속하지 않아 추가는 직접 입력) / 개체 편집 = `PUT /robot-instances/{id}` 있음 / 핸들링 = 고정 목록 없음(`field-values`) · 라벨 규칙 다섯 = 클라이언트 D5 목록이 이미 같음 / 분류 = `server · robot_controller · charger_fw`. **서버 변경 없음.**
+
+### S2-c 기록 (#203 · 6차 a · b · d · e · h · i · j · k)
+
+- `CrudTable` 행 액션 열 머리 = `action.actions`(「액션」 3벌) · `deleteHiddenRow` 프롭 은퇴 — 소비처 넷(설비 타입 · 로봇 모델 · 운반물 타입 · 규약)이 `is_system` 을 `common.deleteBlocked.system` 사유로 돌린다.
+- `RobotInstancePanel` `SeedNodePicker` — 편집 중인 행의 `placements` 가 하나면 그 솔루션 오버레이의 노드(`id · label (x, y)`), 여럿이면 솔루션 콤보 먼저 · 고르면 `seed_x` · `seed_y` 채움(θ 그대로) · 손 값이 어느 노드와도 다르면 「직접 입력」.
+- `CellArrayField` — 요약 줄(「n칸 · r×c · 1단」)을 걷고 「자리 없음」 · 「비활성 n」 만 남김 · 선택 칩 옆 ✕(`cellArray.deselect`) · 로케일 `summary` · `summaryList` · `pickHint` · `pickHintPort` 은퇴.
+- 운반물 — `DIM_KEYS = [width, length, height]`(W · D · H) · 라벨 `length_mm` = D · 세 칸 mm 꼬리 · `formatDims` · `formatSpec` · 교체 후보 메타가 같은 순서.
+- 작업지시서 · 작업양식 추가 = 「빈 초안」 · 「빈 골격」이 왼쪽 · 기본값(배경 추가는 파일이 먼저 — 6차 범위 밖).
+- SW — 패키지 목록 「분류」 열 제거(필터 콤보는 남김) · 릴리즈 「서명」 열 = `CheckCircle` + 툴팁 「검증됨」 · 개체 「상태」 = 아이콘 다섯 + 툴팁(`SW_STATE_ICON` · 색은 `SW_STATE_COLOR` 그대로 · 필터 콤보는 낱말).
+- e2e 갱신 5 — 규약 시스템 행 휴지통 = 보이되 꺼짐 · 셀 격자 문구 「비활성 1」 · 운반물 W · D · H 입력 · `length_mm: 300` · 임포트 스펙은 파일 라디오를 먼저 누른다.
+- 게이트: tsc/eslint 0 · vitest 310 · e2e robots · equipments · protocols · payloads · job-templates · work-instructions 통과. ⚠ `sw-packages.spec` 은 준비 단계(`POST /sw-packages` = Developer 전용)에서 admin 403 — 스펙 결함 · 코드 무관 → B65. 서버 변경 없음.
+
