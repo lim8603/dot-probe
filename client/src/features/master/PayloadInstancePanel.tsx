@@ -8,7 +8,6 @@ import { useTranslation } from 'react-i18next';
 import CrudTable from '../../components/CrudTable/CrudTable';
 import CrudEditFormDialog from '../../components/CrudForm/CrudEditFormDialog';
 import CrudConfirmDeleteDialog from '../../components/CrudForm/CrudConfirmDeleteDialog';
-import InstanceRuntimeLink from '../../components/master/InstanceRuntimeLink';
 import BatchCreateDialog from '../../components/master/BatchCreateDialog';
 import TypeSwapDialog, { type SwapOption } from '../../components/master/TypeSwapDialog';
 import { useCrudResource } from '../../hooks/useCrudResource';
@@ -221,17 +220,30 @@ export default function PayloadInstancePanel({
         valueFormatter: (value: string) => new Date(value).toLocaleString(i18n.language),
       },
       {
-        field: '_runtime',
-        headerName: t('payloads.instances.columns.runtime'),
-        width: 110,
+        // 「위치」 = 값(🧭 5차) — 마지막으로 본 영역 · 본 시각. 든 로봇 · 적재 자리 · 라이브 점은 운반물
+        // 보유 계약(TASK-169) 뒤에 잇는다. 「실시간 위치」 링크는 걷었다(icon-map §18 · 아이콘 없음).
+        field: '_location',
+        headerName: t('payloads.instances.columns.location'),
+        width: 190,
         sortable: false,
         filterable: false,
-        renderCell: (params) => (
-          <InstanceRuntimeLink
-            to={`/fleet?payload=${encodeURIComponent(String(params.row.serial_number))}`}
-            label={t('payloads.instances.columns.runtime')}
-          />
-        ),
+        renderCell: (params) => {
+          const row = params.row as PayloadInstance;
+          const zone = row.last_known_zone_id;
+          const at = row.last_tracked_at;
+          return (
+            <Box sx={{ lineHeight: 1.25, py: 0.5 }}>
+              <Typography variant="body2" noWrap color={zone ? 'text.primary' : 'text.disabled'}>
+                {zone ?? t('payloads.instances.columns.locationUnknown')}
+              </Typography>
+              {at && (
+                <Typography variant="caption" color="text.secondary" noWrap display="block">
+                  {t('payloads.instances.columns.locationSeenAt', { time: new Date(at).toLocaleString(i18n.language) })}
+                </Typography>
+              )}
+            </Box>
+          );
+        },
       },
       ...(canWrite
         ? [

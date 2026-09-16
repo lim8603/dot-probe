@@ -88,8 +88,8 @@ test('운반물 타입→개체 마스터-디테일 + 추적 게이팅 + 운영 
   await dialog.getByLabel('최대 사용횟수').fill('10');
   await dialog.getByRole('button', { name: '저장' }).click();
   await expect(dialog).toBeHidden();
-  // 운반물 행의 링크는 「실시간 위치」(#195 6.2) — 관제 맵에서 위치만 본다.
-  await expect(rowByName(page, serial).getByRole('link', { name: '실시간 위치' })).toBeVisible();
+  // 운반물 행의 「위치」는 값이다(🧭 5차) — 아직 본 적 없는 개체는 「위치 미확인」.
+  await expect(rowByName(page, serial)).toContainText('위치 미확인');
 
   // ── API 확인: 개체가 이 타입에 결속됐다 ───────────────────────────────────
   const token = await apiToken(request);

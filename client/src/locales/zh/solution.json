@@ -753,6 +753,8 @@
       "addStage": "添加阶段",
       "removeStage": "删除最后阶段",
       "addSignal": "添加信号",
+      "signalCount": "信号 {{count}}",
+      "stageCount": "{{count}} 个阶段",
       "removeSignal": "删除信号",
       "empty": "暂无阶段"
     }
@@ -917,7 +919,10 @@
         "serial": "序列号",
         "state": "状态",
         "registeredAt": "登记日期",
-        "runtime": "实时位置"
+        "runtime": "实时位置",
+        "location": "位置",
+        "locationUnknown": "位置未确认",
+        "locationSeenAt": "最近 {{time}}"
       },
       "states": {
         "Active": "启用",
@@ -1108,6 +1113,10 @@
     "transitionAlreadyLive": "以下是其晋级时的判定记录。",
     "transitionPromote": "Draft → Live",
     "transitionReactivate": "归档 → 在线（重新激活）",
+    "overlaySummary": "覆盖层：节点 {{nodes}} · 链路 {{links}} · 区域 {{zones}} · 设备 {{equipments}}",
+    "overlayLoading": "覆盖层：加载中…",
+    "softwareSummary": "软件：{{names}}",
+    "softwareNone": "软件：无",
     "subtitle": "通过关卡后将切换该背景的 Live 解决方案",
     "replaceLive": "当前 Live：{{name}} → 将被切换",
     "firstLive": "这将是该背景的第一个 Live 解决方案",

@@ -250,6 +250,12 @@ export default function SwPackagesPanel({ scope, onDrill }: SwPanelProps) {
                   value: selected.manufacturer_name ?? null,
                 },
                 {
+                  // 배너 순서 = 제조사 · 분류 · (지원 OS) · … (🧭 5차). 지원 OS 는 릴리즈 아티팩트에서
+                  // 유도되는 값이라 계열 행이 아직 들지 않는다 — 서버 집계가 서면 이 뒤에 선다.
+                  label: t('software.packages.columns.target'),
+                  value: t(`swPackages.targets.${selected.target_device_type}`, { defaultValue: selected.target_device_type }),
+                },
+                {
                   label: t('software.packages.columns.releases'),
                   value: String(selected.release_count),
                 },

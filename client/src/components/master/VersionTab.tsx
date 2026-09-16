@@ -7,14 +7,17 @@ import {
   DialogActions,
   DialogContent,
   DialogTitle,
+  IconButton,
   Stack,
   Table,
   TableBody,
   TableCell,
   TableHead,
   TableRow,
+  Tooltip,
   Typography,
 } from '@mui/material';
+import { Restore as RestoreIcon } from '../icons';
 import { useTranslation } from 'react-i18next';
 import type { VersionOrigin, VersionRow } from './versionRows';
 
@@ -144,10 +147,13 @@ export default function VersionTab({
                 <TableCell>{originText(row.origin)}</TableCell>
                 <TableCell align="right">{row.references == null ? '…' : row.references}</TableCell>
                 <TableCell align="right">
+                  {/* 되돌리기 = 아이콘 버튼 28(icon-map §18 `rollback` — 되감기 `history` 와 다른 도형: 이것은 쓰기다). 툴팁이 뜻을 든다. */}
                   {canRestore && !current && (
-                    <Button size="small" onClick={() => setTarget(row)}>
-                      {t('versions.restore')}
-                    </Button>
+                    <Tooltip title={t('versions.restore')}>
+                      <IconButton size="small" aria-label={t('versions.restore')} onClick={() => setTarget(row)}>
+                        <RestoreIcon fontSize="small" />
+                      </IconButton>
+                    </Tooltip>
                   )}
                 </TableCell>
               </TableRow>

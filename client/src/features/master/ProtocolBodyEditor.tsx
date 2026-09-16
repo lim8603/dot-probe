@@ -119,6 +119,8 @@ export default function ProtocolBodyEditor({ body, onChange }: ProtocolBodyEdito
             <Stack direction="row" alignItems="center" spacing={1}>
               <Typography variant="caption" fontWeight={700} color="text.secondary">
                 {t(`protocols.editor.${direction === 'robot_to_equipment' ? 'robotToEquipment' : 'equipmentToRobot'}`)}
+                {' · '}
+                {t('protocols.editor.signalCount', { count: signals.length })}
               </Typography>
               {!readOnly && signals.length < 8 && (
                 <Button size="small" variant="text" sx={{ textTransform: 'none', minWidth: 0 }} onClick={() => addSignal(direction)}>
@@ -229,7 +231,7 @@ export default function ProtocolBodyEditor({ body, onChange }: ProtocolBodyEdito
             <Box component="tr">
               <Box component="td" sx={{ width: LABEL_WIDTH }}>
                 <Typography variant="caption" color="text.disabled">
-                  {t('protocols.editor.signal')} ＼ {t('protocols.editor.stage')}
+                  {t('protocols.editor.signal')} ＼ {t('protocols.editor.stage')} · {t('protocols.editor.stageCount', { count: stages.length })}
                 </Typography>
               </Box>
               {stages.map((stage, index) => (

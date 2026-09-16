@@ -753,6 +753,8 @@
       "addStage": "Add stage",
       "removeStage": "Remove last stage",
       "addSignal": "Add signal",
+      "signalCount": "{{count}} signals",
+      "stageCount": "{{count}} stages",
       "removeSignal": "Remove signal",
       "empty": "No stages"
     }
@@ -917,7 +919,10 @@
         "serial": "Serial",
         "state": "State",
         "registeredAt": "Registered",
-        "runtime": "Live position"
+        "runtime": "Live position",
+        "location": "Location",
+        "locationUnknown": "Location unknown",
+        "locationSeenAt": "Last {{time}}"
       },
       "states": {
         "Active": "Active",
@@ -1108,6 +1113,10 @@
     "transitionAlreadyLive": "Below is the verdict it was promoted on.",
     "transitionPromote": "Draft → Live",
     "transitionReactivate": "Retired → Live (reactivation)",
+    "overlaySummary": "Overlay: {{nodes}} nodes · {{links}} links · {{zones}} areas · {{equipments}} equipment",
+    "overlayLoading": "Overlay: loading…",
+    "softwareSummary": "Software: {{names}}",
+    "softwareNone": "Software: none",
     "subtitle": "Passing the gate switches this background's live solution",
     "replaceLive": "Current live: {{name}} → will be switched out",
     "firstLive": "This will be the first live solution for this background",

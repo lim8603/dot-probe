@@ -30,10 +30,13 @@ import type { Paged } from '../../api/types';
 import { type components } from '../../api/types';
 import { GATE_CHECKS, type GateCheckKey } from './solutionMeta';
 import { useMapVersion } from './useMapVersions';
+import { useOverlayDocument } from '../layout/useOverlayDocument';
+import { asStringArray } from '../master/capabilityList';
 
 type Solution = components['schemas']['Solution'];
 type PromoteOutcome = components['schemas']['PromoteOutcome'];
 type PromotionGate = components['schemas']['PromotionGate'];
+type SwPackage = components['schemas']['SwPackage'];
 
 interface Props {
   solution: Solution;
@@ -43,6 +46,8 @@ interface Props {
   canPromote: boolean;
   /** 상태 때문에 실행할 수 없을 때의 사유 — 없으면 `null`. */
   blockedReason: string | null;
+  /** SW 사전 — 핀한 패키지 id 를 이름으로 읽는다(🧭 5차 · 대상 요약). `null` 이면 id 로 적는다. */
+  swPackages: SwPackage[] | null;
   /** 승격 성공 시 — 상세 · 목록 재조회는 호출자 몫. */
   onPromoted: (outcome: PromoteOutcome) => void;
 }
@@ -70,11 +75,17 @@ export default function PromotionGatePanel({
   backgroundName,
   canPromote,
   blockedReason,
+  swPackages,
   onPromoted,
 }: Props) {
   const { t, i18n } = useTranslation('solution');
   const dispatch = useAppDispatch();
   const pinnedVersion = useMapVersion(solution.map_id, solution.map_version_id);
+  // 대상 요약(🧭 5차) — 사람이 읽는 값만: 배경 「이름 · v」(해시 없음) · 오버레이 넷 · 소프트웨어 이름.
+  const overlay = useOverlayDocument(solution.id);
+  const pinnedSoftware = asStringArray(solution.sw_package_ids).map(
+    (id) => swPackages?.find((p) => p.id === id)?.name ?? id,
+  );
   const [phase, setPhase] = useState<Phase>('idle');
   /**
    * 체크리스트가 무엇을 보여 주는가 — 판정 하나와 **그것이 언제 것인가**를 한 조각으로
@@ -225,6 +236,21 @@ export default function PromotionGatePanel({
           {pinnedVersion
             ? t('gate.candidate', { name: backgroundName ?? '', version: pinnedVersion.version_no })
             : t('gate.candidateNone')}
+        </Typography>
+        <Typography variant="body2" color="text.secondary" data-testid="gate-overlay">
+          {overlay.loading
+            ? t('gate.overlayLoading')
+            : t('gate.overlaySummary', {
+                nodes: overlay.doc.nodes.length,
+                links: overlay.doc.links.length,
+                zones: overlay.doc.zones.length,
+                equipments: overlay.doc.equipments.length,
+              })}
+        </Typography>
+        <Typography variant="body2" color="text.secondary" data-testid="gate-software">
+          {pinnedSoftware.length > 0
+            ? t('gate.softwareSummary', { names: pinnedSoftware.join(' · ') })
+            : t('gate.softwareNone')}
         </Typography>
       </Box>
 

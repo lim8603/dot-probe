@@ -215,7 +215,8 @@ export default function SolutionDetailView({ onChanged }: { onChanged?: () => vo
   const [protocols, setProtocols] = useState<Protocol[] | null>(null);
   const [models, setModels] = useState<RobotModel[] | null>(null);
   useEffect(() => {
-    if (tab !== 'composition' || swPackages !== null) return;
+    // 구성 탭과 승격 게이트 탭(대상 요약의 소프트웨어 이름)이 쓴다.
+    if ((tab !== 'composition' && tab !== 'gate') || swPackages !== null) return;
     let cancelled = false;
     void apiClient
       .get<Paged<SwPackage>>(`/sw-packages${buildPageQuery({ page: 0, pageSize: 100, filters: {} })}`)
@@ -597,6 +598,7 @@ export default function SolutionDetailView({ onChanged }: { onChanged?: () => vo
             <PromotionGatePanel
               solution={solution}
               backgroundName={map?.name ?? null}
+              swPackages={swPackages}
               canPromote={canPromote}
               blockedReason={
                 running

@@ -753,6 +753,8 @@
       "addStage": "단계 추가",
       "removeStage": "마지막 단계 삭제",
       "addSignal": "신호 추가",
+      "signalCount": "신호 {{count}}",
+      "stageCount": "{{count}}단계",
       "removeSignal": "신호 삭제",
       "empty": "단계 없음"
     }
@@ -917,7 +919,10 @@
         "serial": "시리얼",
         "state": "상태",
         "registeredAt": "등록일",
-        "runtime": "실시간 위치"
+        "runtime": "실시간 위치",
+        "location": "위치",
+        "locationUnknown": "위치 미확인",
+        "locationSeenAt": "마지막 {{time}}"
       },
       "states": {
         "Active": "활성",
@@ -1108,6 +1113,10 @@
     "transitionAlreadyLive": "아래는 올라올 때의 판정 기록입니다.",
     "transitionPromote": "초안 → 라이브",
     "transitionReactivate": "보관 → 라이브 (재활성화)",
+    "overlaySummary": "오버레이: 노드 {{nodes}} · 링크 {{links}} · 영역 {{zones}} · 설비 {{equipments}}",
+    "overlayLoading": "오버레이: 불러오는 중…",
+    "softwareSummary": "소프트웨어: {{names}}",
+    "softwareNone": "소프트웨어: 없음",
     "subtitle": "게이트 통과 시 이 배경의 라이브가 전환됩니다",
     "replaceLive": "현재 라이브: {{name}} → 전환됨",
     "firstLive": "이 배경의 첫 라이브입니다",
