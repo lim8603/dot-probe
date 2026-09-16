@@ -1,8 +1,9 @@
 import { useEffect, useState } from 'react';
-import { Box, Button, Chip, Stack, TextField, Typography } from '@mui/material';
+import { Box, Button, Chip, Stack, TextField, Tooltip, Typography } from '@mui/material';
 import type { GridColDef } from '@mui/x-data-grid';
 import { useTranslation } from 'react-i18next';
 import CrudTable from '../../components/CrudTable/CrudTable';
+import { CheckCircle } from '../../components/icons';
 import MasterDetailLayout from '../../components/CrudTable/MasterDetailLayout';
 import MasterDetailShell from '../../components/CrudTable/MasterDetailShell';
 import ConfirmDeleteDialog from '../../components/CrudForm/ConfirmDeleteDialog';
@@ -129,6 +130,22 @@ export default function SwReleasesPanel({ scope, onDrill }: SwPanelProps) {
             />
           ))}
         </Stack>
+      ),
+    },
+    {
+      // 저장된 릴리즈는 전부 서명 검증을 통과했다(BR-SOL-04) — 그래서 이 열은 상수다.
+      // 글자 칩 대신 `check-circle`(icon-map §19) · 낱말은 툴팁이 든다.
+      field: '_signature',
+      headerName: t('software.releases.columns.signature'),
+      width: 72,
+      sortable: false,
+      filterable: false,
+      align: 'center',
+      headerAlign: 'center',
+      renderCell: () => (
+        <Tooltip title={t('swPackages.verified')}>
+          <CheckCircle fontSize="small" color="success" role="img" aria-label={t('swPackages.verified')} />
+        </Tooltip>
       ),
     },
     {

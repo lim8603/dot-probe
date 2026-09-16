@@ -139,6 +139,8 @@ test('작업지시서 — 팩 파일 임포트: 서버 PackDetail JSON 왕복 �
   await page.goto('/master/work-instructions');
   await page.getByRole('button', { name: '추가' }).click();
   await expect(dialog.getByText('작업지시서 추가')).toBeVisible();
+  // 기본값은 「빈 초안」(🧭 6차 16) — 파일 칸은 임포트를 고른 뒤 선다.
+  await dialog.getByRole('radio', { name: '팩 파일 임포트' }).click();
 
   // 잘못된 파일은 그 자리에서 사유를 보이고 제출은 잠긴 채다.
   await dialog.getByTestId('work-instruction-file-input').setInputFiles({

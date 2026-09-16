@@ -73,6 +73,7 @@
     "generic": "범용 · 시스템 제공"
   },
   "action": {
+    "actions": "액션",
     "close": "닫기",
     "add": "추가",
     "edit": "편집",

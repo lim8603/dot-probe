@@ -9,7 +9,7 @@ import {
   Typography,
 } from '@mui/material';
 import { useTranslation } from 'react-i18next';
-import { Add, Remove } from '../icons';
+import { Add, Close, Remove } from '../icons';
 import {
   type CellArray,
   MAX_DIM,
@@ -146,19 +146,15 @@ export default function CellArrayField({
           ))}
         </Stack>
       )}
-      <Typography variant="caption" color="text.secondary">
-        {summary.count === 0
-          ? t('cellArray.none')
-          : (isList
-              ? t('cellArray.summaryList', { count: summary.count })
-              : t('cellArray.summary', {
-                  count: summary.count,
-                  rows: value.rows,
-                  cols: value.cols,
-                  levels: value.levels,
-                })) +
-            (summary.disabled > 0 ? ` · ${t('cellArray.disabledCount', { count: summary.disabled })}` : '')}
-      </Typography>
+      {/* 「n칸 · r×c · 1단」 요약은 걷었다(🧭 6차 6) — 격자가 그 말을 한다. 남는 글은 격자가
+          못 말하는 둘뿐이다: 자리가 없을 때, 꺼진 칸의 수. */}
+      {(summary.count === 0 || summary.disabled > 0) && (
+        <Typography variant="caption" color="text.secondary">
+          {summary.count === 0
+            ? t('cellArray.none')
+            : t('cellArray.disabledCount', { count: summary.disabled })}
+        </Typography>
+      )}
       {summary.count > 0 && (
         // 표시는 설비 속성 · 편집기와 같은 조각이다(디자인 4차 M1 · M6) — 안내 문장 없이 칸이 말한다.
         <PortLayout
@@ -173,6 +169,10 @@ export default function CellArrayField({
         <Stack spacing={1} data-testid="cell-array-selected">
           <Stack direction="row" spacing={1.5} alignItems="center" flexWrap="wrap" useFlexGap>
             <Chip size="small" label={selected.id} sx={{ fontFamily: 'monospace' }} />
+            {/* 선택 해제 ✕(🧭 6차 7) — 같은 칸을 다시 누르는 길은 눈에 보이지 않았다. */}
+            <IconButton size="small" aria-label={t('cellArray.deselect')} onClick={() => setSelectedId(null)}>
+              <Close fontSize="inherit" />
+            </IconButton>
             <TextField
               size="small"
               label={t('cellArray.label')}

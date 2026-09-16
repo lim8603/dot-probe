@@ -62,7 +62,7 @@ test('로봇 모델→인스턴스 마스터-디테일 + 셀 배열 + 일괄 추
   await dialog.getByRole('button', { name: 'A2', exact: true }).click();
   await dialog.getByLabel('별칭').fill('오른쪽');
   await dialog.getByRole('switch', { name: '사용' }).click();
-  await expect(dialog.getByText('2칸 · 1×2 · 1단 · 비활성 1')).toBeVisible();
+  await expect(dialog.getByText('비활성 1', { exact: true })).toBeVisible();
   // 어휘는 카탈로그가 정한다(ADR-038 — 카탈로그 밖 문자열은 422). 하나는
   // 카탈로그에서, 하나는 `x-` 벤더 확장에서 골라 두 경로를 함께 덮는다.
   const caps = dialog.getByLabel('능력', { exact: true });
@@ -78,7 +78,7 @@ test('로봇 모델→인스턴스 마스터-디테일 + 셀 배열 + 일괄 추
   await expect(rowByName(page, model)).toBeVisible();
   await page.getByRole('gridcell', { name: model, exact: true }).click();
   await expect(page.getByText('인스턴스 (실물 유닛)')).toBeVisible();
-  await expect(page.getByText('2칸 · 1×2 · 1단 · 비활성 1')).toBeVisible();
+  await expect(page.getByText('비활성 1', { exact: true })).toBeVisible();
   await expect(page.getByRole('button', { name: 'A2 사용 안 함' })).toBeVisible();
 
   // ── 인스턴스 일괄 추가: 접두어는 모델값으로 미리 채워진다(모델 > 전역 설정, D6) ──
@@ -112,7 +112,7 @@ test('로봇 모델→인스턴스 마스터-디테일 + 셀 배열 + 일괄 추
   await rowByName(page, model).getByRole('button', { name: '편집' }).click();
   await expect(dialog.getByText('로봇 모델 편집')).toBeVisible();
   // 편집 폼이 저장된 셀 배열을 그대로 다시 연다.
-  await expect(dialog.getByText('2칸 · 1×2 · 1단 · 비활성 1')).toBeVisible();
+  await expect(dialog.getByText('비활성 1', { exact: true })).toBeVisible();
   await dialog.getByRole('button', { name: '취소' }).click();
   await expect(dialog).toBeHidden();
   await expect(page.getByText('인스턴스 (실물 유닛)')).toBeVisible();

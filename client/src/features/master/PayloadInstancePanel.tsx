@@ -92,7 +92,7 @@ export default function PayloadInstancePanel({
               generic: p.is_system,
               meta: [
                 p.length_mm != null && p.width_mm != null && p.height_mm != null
-                  ? `${p.length_mm} × ${p.width_mm} × ${p.height_mm} mm`
+                  ? `${p.width_mm} × ${p.length_mm} × ${p.height_mm} mm`
                   : null,
                 p.weight_kg != null ? `${p.weight_kg} kg` : null,
                 p.handling,

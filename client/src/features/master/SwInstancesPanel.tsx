@@ -20,6 +20,7 @@ import {
 import type { GridColDef } from '@mui/x-data-grid';
 import { useTranslation } from 'react-i18next';
 import CrudTable from '../../components/CrudTable/CrudTable';
+import { HelpOutline, PlayCircle, PowerOff, StopCircle, WarningAmber } from '../../components/icons';
 import MasterDetailLayout from '../../components/CrudTable/MasterDetailLayout';
 import MasterDetailShell from '../../components/CrudTable/MasterDetailShell';
 import { useCrudResource } from '../../hooks/useCrudResource';
@@ -40,9 +41,22 @@ import {
   opsGate,
   opsReason,
   type SwControlVerb,
+  type SwInstanceState,
   type SwOpsGate,
 } from './swPackageMeta';
 import type { SwPanelProps } from './softwareScope';
+
+/**
+ * 목록 「상태」는 도형으로 말한다(🧭 6차 23 · icon-map §19) — 원 · 사각 · 삼각 · 플러그 · 물음표가
+ * 서로 다른 실루엣이고 낱말은 툴팁이 든다. 글자 칩이 열 폭을 먹어 호스트 이름이 잘렸다.
+ */
+const SW_STATE_ICON: Record<SwInstanceState, typeof PlayCircle> = {
+  Running: PlayCircle,
+  Stopped: StopCircle,
+  Unresponsive: WarningAmber,
+  Unreachable: PowerOff,
+  Unknown: HelpOutline,
+};
 
 type SwInstance = components['schemas']['SwInstance'];
 type SwPackage = components['schemas']['SwPackage'];
@@ -263,16 +277,18 @@ export default function SwInstancesPanel({ scope, onDrill }: SwPanelProps) {
       {
         field: 'state',
         headerName: t('software.instances.columns.state'),
-        width: 108,
+        width: 72,
+        align: 'center',
+        headerAlign: 'center',
         renderCell: (params) => {
           const value = asInstanceState(String(params.value));
+          const Icon = SW_STATE_ICON[value];
+          const label = t(`software.states.${value}`);
+          const tone = SW_STATE_COLOR[value];
           return (
-            <Chip
-              size="small"
-              variant="outlined"
-              color={SW_STATE_COLOR[value]}
-              label={t(`software.states.${value}`)}
-            />
+            <Tooltip title={label}>
+              <Icon fontSize="small" color={tone === 'default' ? 'action' : tone} role="img" aria-label={label} />
+            </Tooltip>
           );
         },
       },

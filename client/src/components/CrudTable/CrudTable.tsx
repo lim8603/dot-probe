@@ -25,7 +25,6 @@ interface RowActions {
   onDelete?: (id: string | number) => void;
   editableRow?: (row: Record<string, unknown>) => boolean;
   deletableRow?: (row: Record<string, unknown>) => boolean;
-  deleteHiddenRow?: (row: Record<string, unknown>) => boolean;
   deleteBlockedReason?: (row: Record<string, unknown>) => string | null | undefined;
 }
 
@@ -42,14 +41,14 @@ const RowActionsContext = createContext<RowActions>({});
 function RowActionsCell({ id, row }: { id: string | number; row: Record<string, unknown> }) {
   const { t } = useTranslation('common');
   const actions = useContext(RowActionsContext);
-  // 원장 삭제 규칙(icon-map §18): 지울 수 없는 종류(시스템 제공 · 「전체」)는 **자리만 비우고**,
-  // 막힌 삭제는 색을 걷고 **사유를 툴팁**이 든다(색 단독 금지). 비활성 버튼에는 이벤트가 없어
-  // 툴팁이 `span` 을 감싼다.
-  const deleteHidden = actions.deleteHiddenRow?.(row) ?? false;
+  // 원장 삭제 규칙(icon-map §19): 막힌 삭제는 색을 걷고 **사유를 툴팁**이 든다(색 단독 금지) —
+  // 지울 수 없는 종류(시스템 제공 · 「전체」)도 자리를 비우지 않고 같은 꼴로 꺼진다(🧭 6차 8 이
+  // §18 의 「자리만 비운다」를 되돌렸다: 빈 자리는 왜 못 지우는지 말하지 못한다). 비활성 버튼에는
+  // 이벤트가 없어 툴팁이 `span` 을 감싼다.
   const deleteReason = actions.deleteBlockedReason?.(row) ?? null;
   const deleteDisabled =
     deleteReason !== null || (actions.deletableRow ? !actions.deletableRow(row) : false);
-  const deleteButton = actions.onDelete && !deleteHidden && (
+  const deleteButton = actions.onDelete && (
     <IconButton
       size="small"
       onClick={(e) => {
@@ -106,8 +105,6 @@ export interface CrudTableProps<T extends { id: string | number }> {
   editableRow?: (row: T) => boolean;
   /** 행별 삭제 가능 여부 — false 면 삭제 아이콘 비활성 (예: 자기 계정) */
   deletableRow?: (row: T) => boolean;
-  /** 삭제 자리 자체를 비운다 — 시스템 제공 · 「전체」 행처럼 지울 수 없는 종류. */
-  deleteHiddenRow?: (row: T) => boolean;
   /** 막힌 삭제의 사유 — 값이 있으면 버튼이 비활성이 되고 툴팁이 이 문장을 든다. */
   deleteBlockedReason?: (row: T) => string | null | undefined;
   /** 서버사이드 페이지네이션 총 행 수 */
@@ -176,7 +173,6 @@ export default function CrudTable<T extends { id: string | number }>({
   onDelete,
   editableRow,
   deletableRow,
-  deleteHiddenRow,
   deleteBlockedReason,
   rowCount,
   loading = false,
@@ -210,8 +206,9 @@ export default function CrudTable<T extends { id: string | number }>({
   const gridColumns: GridColDef[] = useMemo(() => {
     if (!hasEdit && !hasDelete) return columns;
     const actionColumn: GridColDef = {
+      // 마지막 열에는 이름이 선다(🧭 6차 규칙 1) — 휴지통만 있고 머리가 비어 있던 자리.
       field: '_actions',
-      headerName: '',
+      headerName: t('action.actions'),
       width: 100,
       sortable: false,
       filterable: false,
@@ -221,7 +218,7 @@ export default function CrudTable<T extends { id: string | number }>({
       ),
     };
     return [...columns, actionColumn];
-  }, [columns, hasEdit, hasDelete]);
+  }, [columns, hasEdit, hasDelete, t]);
 
   // 제네릭은 여기서 끝난다 — DataGrid/컨텍스트로는 비제네릭 Record 로 한 번만
   // 좁혀 넘긴다(구 계약이 12개 호출부에 강요하던 이중캐스트의 자리).
@@ -230,7 +227,6 @@ export default function CrudTable<T extends { id: string | number }>({
     onDelete,
     editableRow: editableRow as RowActions['editableRow'],
     deletableRow: deletableRow as RowActions['deletableRow'],
-    deleteHiddenRow: deleteHiddenRow as RowActions['deleteHiddenRow'],
     deleteBlockedReason: deleteBlockedReason as RowActions['deleteBlockedReason'],
   };
 

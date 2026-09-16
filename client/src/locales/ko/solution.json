@@ -499,7 +499,8 @@
   "common": {
     "deleteBlocked": {
       "instances": "개체 {{count}}개가 이 타입을 씁니다",
-      "solutions": "솔루션 {{count}}개가 이 모델을 배정합니다"
+      "solutions": "솔루션 {{count}}개가 이 모델을 배정합니다",
+      "system": "시스템 제공 항목은 지울 수 없습니다"
     },
     "runtimeLink": "운영"
   },
@@ -624,7 +625,11 @@
         "seedPoseTitle": "초기 위치",
         "installPoseTitle": "설치 위치 · 베이스 방향",
         "reachNote": "작업 반경은 모델이 듭니다 — {{reach}} mm",
-        "seedHelp": "비워 두면 미지정 — 관제에서 지정 필요"
+        "seedHelp": "비워 두면 미지정 — 관제에서 지정 필요",
+        "node": "노드",
+        "nodeSolution": "솔루션",
+        "nodeManual": "직접 입력",
+        "nodeHelp": "노드를 고르면 x · y 가 채워집니다 — θ 는 따로 적습니다"
       },
       "validation": {
         "serialRequired": "필수 항목입니다",
@@ -799,13 +804,10 @@
     "add": { "rows": "행 추가", "cols": "열 추가", "levels": "단 추가", "ports": "포트 추가" },
     "remove": { "rows": "행 삭제", "cols": "열 삭제", "levels": "단 삭제", "ports": "포트 삭제" },
     "levelLabel": "{{level}}단",
-    "summary": "{{count}}칸 · {{rows}}×{{cols}} · {{levels}}단",
-    "summaryList": "{{count}}포트",
     "disabledCount": "비활성 {{count}}",
     "none": "자리 없음 (0 × 0 × 0)",
     "empty": "행 · 열 · 단을 늘리면 셀이 생깁니다 — 키는 A1 … 이고 단이 둘 이상이면 A1-L2 처럼 붙습니다",
-    "pickHint": "칸을 누르면 별칭과 사용 여부를 정할 수 있습니다 — 고장난 칸은 끄고, 지우지 않습니다",
-    "pickHintPort": "칸을 누르면 별칭 · 방향 · 오프셋 · 사용을 정할 수 있습니다 — 이 값이 개체 포트의 첫 채움이 됩니다",
+    "deselect": "선택 해제",
     "label": "별칭",
     "labelHelp": "키는 그대로 보이고 별칭은 보조 표시입니다",
     "enabled": "사용",
@@ -893,7 +895,7 @@
       "weight": "중량 (kg)",
       "volume": "부피 (m³)",
       "material": "재질",
-      "length_mm": "L",
+      "length_mm": "D",
       "width_mm": "W",
       "height_mm": "H",
       "handling": "핸들링",
@@ -1649,7 +1651,8 @@
     "releases": {
       "title": "릴리즈 목록",
       "columns": {
-        "name": "계열 · 버전"
+        "name": "계열 · 버전",
+        "signature": "서명"
       },
       "placeholderTitle": "릴리즈를 선택하세요",
       "placeholderDescription": "발행된 릴리즈는 바뀌지 않습니다. 내용을 고치려면 새 버전을 등록합니다.",

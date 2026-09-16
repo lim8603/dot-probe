@@ -36,7 +36,8 @@ export default function WorkInstructionAddDialog({
   const dispatch = useAppDispatch();
   const orgs = useOrganizations();
 
-  const [source, setSource] = useState<'file' | 'blank'>('file');
+  // 「빈 …」이 왼쪽 · 기본값이다(🧭 6차 16~19) — 파일은 있을 때 고르는 쪽.
+  const [source, setSource] = useState<'file' | 'blank'>('blank');
   const [name, setName] = useState('');
   const [organizationId, setOrganizationId] = useState('');
   const [file, setFile] = useState<File | null>(null);
@@ -105,14 +106,14 @@ export default function WorkInstructionAddDialog({
         onChange={setSource}
         options={[
           {
-            key: 'file',
-            label: t('workInstructions.add.sourceFile'),
-            help: t('workInstructions.add.sourceFileHelp'),
-          },
-          {
             key: 'blank',
             label: t('workInstructions.add.sourceBlank'),
             help: t('workInstructions.add.sourceBlankHelp'),
+          },
+          {
+            key: 'file',
+            label: t('workInstructions.add.sourceFile'),
+            help: t('workInstructions.add.sourceFileHelp'),
           },
         ]}
       />

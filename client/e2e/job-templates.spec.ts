@@ -118,6 +118,8 @@ test('작업양식 — JSON 임포트: 골격 배열 파일 → 스텝 · 자리
   await page.goto('/master/job-templates');
   await page.getByRole('button', { name: '추가' }).click();
   await expect(dialog.getByText('작업양식 추가')).toBeVisible();
+  // 기본값은 「빈 골격」(🧭 6차 18) — 파일 칸은 임포트를 고른 뒤 선다.
+  await dialog.getByRole('radio', { name: 'JSON 임포트' }).click();
 
   // 규칙을 어긴 골격은 파일을 고를 때 잡힌다(서버 422 전에).
   await dialog.getByTestId('job-template-file-input').setInputFiles({

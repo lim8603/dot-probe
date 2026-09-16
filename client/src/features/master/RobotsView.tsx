@@ -355,13 +355,14 @@ export default function RobotsView() {
             onAdd={canWrite ? edit.openCreate : undefined}
             onEdit={canWrite ? (id) => void edit.openEdit(id) : undefined}
             onDelete={canWrite ? (id) => void edit.openDelete(id) : undefined}
-            deleteHiddenRow={(row) => row.is_system}
             deleteBlockedReason={(row) =>
-              row.instance_count > 0
-                ? t('common.deleteBlocked.instances', { count: row.instance_count })
-                : row.solution_count > 0
-                  ? t('common.deleteBlocked.solutions', { count: row.solution_count })
-                  : null
+              row.is_system
+                ? t('common.deleteBlocked.system')
+                : row.instance_count > 0
+                  ? t('common.deleteBlocked.instances', { count: row.instance_count })
+                  : row.solution_count > 0
+                    ? t('common.deleteBlocked.solutions', { count: row.solution_count })
+                    : null
             }
           />
         }

@@ -499,7 +499,8 @@
   "common": {
     "deleteBlocked": {
       "instances": "{{count}} instance(s) use this type",
-      "solutions": "{{count}} solution(s) assign this model"
+      "solutions": "{{count}} solution(s) assign this model",
+      "system": "System-provided rows cannot be deleted"
     },
     "runtimeLink": "Operations"
   },
@@ -624,7 +625,11 @@
         "seedPoseTitle": "Initial pose",
         "installPoseTitle": "Install position · base heading",
         "reachNote": "Reach comes from the model — {{reach}} mm",
-        "seedHelp": "Leave empty for unset — place the robot in Operations"
+        "seedHelp": "Leave empty for unset — place the robot in Operations",
+        "node": "Node",
+        "nodeSolution": "Solution",
+        "nodeManual": "Enter manually",
+        "nodeHelp": "Picking a node fills x · y — θ is entered separately"
       },
       "validation": {
         "serialRequired": "This field is required",
@@ -799,13 +804,10 @@
     "add": { "rows": "Add row", "cols": "Add column", "levels": "Add level", "ports": "Add port" },
     "remove": { "rows": "Remove row", "cols": "Remove column", "levels": "Remove level", "ports": "Remove port" },
     "levelLabel": "Level {{level}}",
-    "summary": "{{count}} cells · {{rows}}×{{cols}} · {{levels}} level(s)",
-    "summaryList": "{{count}} port(s)",
     "disabledCount": "{{count}} disabled",
     "none": "No slots (0 × 0 × 0)",
     "empty": "Add rows, columns or levels to create cells — keys are A1 …, with -L2 appended when stacked",
-    "pickHint": "Click a cell to set its label and whether it is in use — a broken cell is disabled, never deleted",
-    "pickHintPort": "Click a cell to set its label, direction, offset and use — these values seed a unit's ports at registration",
+    "deselect": "Deselect",
     "label": "Label",
     "labelHelp": "The key stays visible; the label is a secondary name",
     "enabled": "In use",
@@ -893,7 +895,7 @@
       "weight": "Weight (kg)",
       "volume": "Volume (m³)",
       "material": "Material",
-      "length_mm": "L",
+      "length_mm": "D",
       "width_mm": "W",
       "height_mm": "H",
       "handling": "Handling",
@@ -1649,7 +1651,8 @@
     "releases": {
       "title": "Releases",
       "columns": {
-        "name": "Package · Version"
+        "name": "Package · Version",
+        "signature": "Signature"
       },
       "placeholderTitle": "Select a release",
       "placeholderDescription": "A published release never changes. To alter its contents, register a new version.",

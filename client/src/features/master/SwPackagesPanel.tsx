@@ -96,16 +96,7 @@ export default function SwPackagesPanel({ scope, onDrill }: SwPanelProps) {
           </Typography>
         ),
       },
-      {
-        field: 'target_device_type',
-        headerName: t('software.packages.columns.target'),
-        width: 130,
-        renderCell: (params) => (
-          <Typography sx={{ fontSize: 12.5, color: 'text.secondary' }}>
-            {t(`swPackages.targets.${String(params.value)}`, { defaultValue: String(params.value) })}
-          </Typography>
-        ),
-      },
+      // 「분류」 열은 걷었다(🧭 6차 20) — 배너가 들고, 필터 콤보로 걸러낸다.
       {
         field: 'release_count',
         headerName: t('software.packages.columns.releases'),

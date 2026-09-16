@@ -46,10 +46,12 @@ test('규약 마스터-디테일 — 표준 템플릿 읽기 전용 · 템플릿
   // 11단계(0~10) · 설비→로봇 신호 7 — 계약 표 그대로.
   await expect(detail.locator('[data-protocol-stage="10"]')).toBeVisible();
   await expect(detail.locator('[data-protocol-signal="MAT"]')).toBeVisible();
-  // 표준 템플릿에는 편집·삭제가 없다 — 복제만. 삭제는 목록 행 끝 휴지통 하나이고(icon-map §18),
-  // 표준 템플릿 행은 그 자리를 비운다.
+  // 표준 템플릿에는 편집·삭제가 없다 — 복제만. 삭제는 목록 행 끝 휴지통 하나이고(icon-map §19),
+  // 표준 템플릿 행은 그 휴지통이 **보이되 꺼져** 있다(자리를 비우지 않는다 — 🧭 6차 8).
   await expect(page.locator('[data-protocol-action="clone"]')).toBeVisible();
-  await expect(rowByName(page, '프로브 표준 이재 RF').getByRole('button', { name: '삭제' })).toHaveCount(0);
+  const systemTrash = rowByName(page, '프로브 표준 이재 RF').getByRole('button', { name: '삭제' });
+  await expect(systemTrash).toBeVisible();
+  await expect(systemTrash).toBeDisabled();
 
   // ── 템플릿에서 생성: 다이얼로그에는 격자가 없다(회신 A) — 만들면 상세 카드가 열린다 ──
   await page.getByRole('button', { name: '추가' }).click();

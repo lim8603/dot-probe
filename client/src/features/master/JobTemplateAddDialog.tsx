@@ -37,7 +37,8 @@ export default function JobTemplateAddDialog({
   const dispatch = useAppDispatch();
   const orgs = useOrganizations();
 
-  const [source, setSource] = useState<'file' | 'blank'>('file');
+  // 「빈 …」이 왼쪽 · 기본값이다(🧭 6차 16~19) — 파일은 있을 때 고르는 쪽.
+  const [source, setSource] = useState<'file' | 'blank'>('blank');
   const [name, setName] = useState('');
   const [description, setDescription] = useState('');
   const [organizationId, setOrganizationId] = useState('');
@@ -110,14 +111,14 @@ export default function JobTemplateAddDialog({
         onChange={setSource}
         options={[
           {
-            key: 'file',
-            label: t('jobTemplates.add.sourceFile'),
-            help: t('jobTemplates.add.sourceFileHelp'),
-          },
-          {
             key: 'blank',
             label: t('jobTemplates.add.sourceBlank'),
             help: t('jobTemplates.add.sourceBlankHelp'),
+          },
+          {
+            key: 'file',
+            label: t('jobTemplates.add.sourceFile'),
+            help: t('jobTemplates.add.sourceFileHelp'),
           },
         ]}
       />

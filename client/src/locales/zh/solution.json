@@ -499,7 +499,8 @@
   "common": {
     "deleteBlocked": {
       "instances": "{{count}} 个实例使用此类型",
-      "solutions": "{{count}} 个解决方案分配了此型号"
+      "solutions": "{{count}} 个解决方案分配了此型号",
+      "system": "系统提供的项目不可删除"
     },
     "runtimeLink": "运行"
   },
@@ -624,7 +625,11 @@
         "seedPoseTitle": "初始位置",
         "installPoseTitle": "安装位置 · 基座朝向",
         "reachNote": "作业半径由型号决定 — {{reach}} mm",
-        "seedHelp": "留空表示未指定 — 需在运营中放置"
+        "seedHelp": "留空表示未指定 — 需在运营中放置",
+        "node": "节点",
+        "nodeSolution": "解决方案",
+        "nodeManual": "手动输入",
+        "nodeHelp": "选择节点后自动填入 x · y — θ 需另行填写"
       },
       "validation": {
         "serialRequired": "此项为必填项",
@@ -799,13 +804,10 @@
     "add": { "rows": "添加行", "cols": "添加列", "levels": "添加层", "ports": "添加端口" },
     "remove": { "rows": "删除行", "cols": "删除列", "levels": "删除层", "ports": "删除端口" },
     "levelLabel": "第 {{level}} 层",
-    "summary": "{{count}} 格 · {{rows}}×{{cols}} · {{levels}} 层",
-    "summaryList": "{{count}} 个端口",
     "disabledCount": "停用 {{count}}",
     "none": "无位置 (0 × 0 × 0)",
     "empty": "增加行、列或层即可生成格子 — 键为 A1 …，多层时形如 A1-L2",
-    "pickHint": "点击格子可设置别名与是否使用 — 故障格子停用，不删除",
-    "pickHintPort": "点击格子可设置别名、方向、偏移与是否使用 — 这些值会成为设备端口的初始值",
+    "deselect": "取消选择",
     "label": "别名",
     "labelHelp": "键保持可见，别名为辅助名称",
     "enabled": "使用",
@@ -893,7 +895,7 @@
       "weight": "重量 (kg)",
       "volume": "体积 (m³)",
       "material": "材质",
-      "length_mm": "L",
+      "length_mm": "D",
       "width_mm": "W",
       "height_mm": "H",
       "handling": "搬运方式",
@@ -1649,7 +1651,8 @@
     "releases": {
       "title": "版本列表",
       "columns": {
-        "name": "软件包 · 版本"
+        "name": "软件包 · 版本",
+        "signature": "签名"
       },
       "placeholderTitle": "请选择版本",
       "placeholderDescription": "已发布的版本不会改变。若要修改内容，请注册新版本。",

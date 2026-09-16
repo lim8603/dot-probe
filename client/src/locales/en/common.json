@@ -73,6 +73,7 @@
     "generic": "generic · system"
   },
   "action": {
+    "actions": "Actions",
     "close": "Close",
     "add": "Add",
     "edit": "Edit",

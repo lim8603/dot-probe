@@ -32,8 +32,9 @@ test('운반물 타입→개체 마스터-디테일 + 추적 게이팅 + 운영 
   await page.getByRole('button', { name: '추가' }).click();
   await expect(dialog.getByText('운반물 타입 추가')).toBeVisible();
   await dialog.getByLabel('이름').fill(tracked);
-  await dialog.getByRole('textbox', { name: 'L', exact: true }).fill('400');
-  await dialog.getByRole('textbox', { name: 'W', exact: true }).fill('300');
+  // 치수는 W · D · H 순서(🧭 6차 15) — D 가 서버 `length_mm` 이다.
+  await dialog.getByRole('textbox', { name: 'W', exact: true }).fill('400');
+  await dialog.getByRole('textbox', { name: 'D', exact: true }).fill('300');
   await dialog.getByRole('textbox', { name: 'H', exact: true }).fill('150');
   await dialog.getByLabel('중량 (kg)').fill('12.5');
   await dialog.getByRole('combobox', { name: '핸들링' }).fill('표준 슬롯 · 단일 적재');
@@ -103,7 +104,7 @@ test('운반물 타입→개체 마스터-디테일 + 추적 게이팅 + 운영 
   };
   expect(types.items.length).toBe(1);
   expect(types.items[0].instance_tracking).toBe(true);
-  expect(types.items[0]).toMatchObject({ length_mm: 400, handling: '표준 슬롯 · 단일 적재', weight_kg: 13, label_rule: 'QR' });
+  expect(types.items[0]).toMatchObject({ width_mm: 400, length_mm: 300, handling: '표준 슬롯 · 단일 적재', weight_kg: 13, label_rule: 'QR' });
   const payloadId = types.items[0].id;
   const instRes = await request.get(
     `/api/v1/payload-instances?filter[payload_id]=${payloadId}`,
@@ -133,7 +134,8 @@ test('운반물 타입→개체 마스터-디테일 + 추적 게이팅 + 운영 
   await expect(dialog.getByText(`${serial} 가 가리키는 타입을 바꿉니다`)).toBeVisible();
   await expect(dialog.getByRole('button', { name: '타입을 고르세요' })).toBeDisabled();
   const candidate = dialog.getByRole('radio', { name: new RegExp(otherTracked) });
-  await expect(candidate).toContainText('600 × 400 × 200 mm · 5 kg');
+  // W × D × H = width · length · height.
+  await expect(candidate).toContainText('400 × 600 × 200 mm · 5 kg');
   await candidate.click();
   await dialog.getByRole('button', { name: '타입 교체' }).click();
   await expect(dialog).toBeHidden();

@@ -73,6 +73,7 @@
     "generic": "通用 · 系统提供"
   },
   "action": {
+    "actions": "操作",
     "close": "关闭",
     "add": "添加",
     "edit": "编辑",

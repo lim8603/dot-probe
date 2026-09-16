@@ -432,11 +432,16 @@ export default function ProtocolsView() {
               </Stack>
             }
             onAdd={canWrite ? edit.openCreate : undefined}
-            // 편집은 카드 안(헤더 「편집」) — 목록 행에는 삭제만. 표준 템플릿은 자리를 비우고,
-            // 참조가 있으면 색을 걷고 사유를 툴팁이 든다(icon-map §18).
+            // 편집은 카드 안(헤더 「편집」) — 목록 행에는 삭제만. 표준 템플릿 · 참조가 있는 규약은
+            // 색을 걷고 사유를 툴팁이 든다(icon-map §19 — 자리를 비우지 않는다).
             onDelete={canWrite ? (id) => void edit.openDelete(id) : undefined}
-            deleteHiddenRow={(row) => row.is_system}
-            deleteBlockedReason={(row) => (row.referenced_by_count > 0 ? t('protocols.detail.referencedHint') : null)}
+            deleteBlockedReason={(row) =>
+              row.is_system
+                ? t('common.deleteBlocked.system')
+                : row.referenced_by_count > 0
+                  ? t('protocols.detail.referencedHint')
+                  : null
+            }
           />
         }
         detail={

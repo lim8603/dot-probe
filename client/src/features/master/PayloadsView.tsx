@@ -74,17 +74,18 @@ function optionalNumber(raw: string): number | null {
 
 /** 양의 정수(mm)만 — 서버 CHECK 와 같은 규칙. */
 const DIM_RE = /^[1-9]\d*$/;
-const DIM_KEYS = ['length_mm', 'width_mm', 'height_mm'] as const;
+// 치수는 W · D · H 순서로 읽고 적는다(🧭 6차 15) — D(깊이)가 서버의 `length_mm` 이다.
+const DIM_KEYS = ['width_mm', 'length_mm', 'height_mm'] as const;
 
-/** 「400 × 300 × 150 mm」 — 셋 다 있을 때만. 일부만 있으면 있는 것만 잇는다. */
+/** 「400 × 300 × 150 mm」(W × D × H) — 셋 다 있을 때만. 일부만 있으면 있는 것만 잇는다. */
 function formatDims(p: Payload): string | null {
-  const parts = [p.length_mm, p.width_mm, p.height_mm].filter((v): v is number => v != null);
+  const parts = DIM_KEYS.map((k) => p[k]).filter((v): v is number => v != null);
   return parts.length ? `${parts.join(' × ')} mm` : null;
 }
 
 /** 목록 「규격」 = 치수 · 중량 한 줄(시안 `m.spec`). */
 function formatSpec(p: Payload): string {
-  const dims = [p.length_mm, p.width_mm, p.height_mm].filter((v): v is number => v != null);
+  const dims = DIM_KEYS.map((k) => p[k]).filter((v): v is number => v != null);
   const bits = [dims.length ? `${dims.join('×')} mm` : null, p.weight_kg != null ? `${p.weight_kg} kg` : null];
   return bits.filter(Boolean).join(' · ');
 }
@@ -352,9 +353,12 @@ export default function PayloadsView() {
             onAdd={canWrite ? openCreate : undefined}
             // 편집은 카드 안(헤더 「편집」) — 목록 행에는 삭제만.
             onDelete={canWrite ? (id) => void edit.openDelete(id) : undefined}
-            deleteHiddenRow={(row) => row.is_system}
             deleteBlockedReason={(row) =>
-              row.instance_count > 0 ? t('common.deleteBlocked.instances', { count: row.instance_count }) : null
+              row.is_system
+                ? t('common.deleteBlocked.system')
+                : row.instance_count > 0
+                  ? t('common.deleteBlocked.instances', { count: row.instance_count })
+                  : null
             }
           />
         }
@@ -431,7 +435,16 @@ export default function PayloadsView() {
                           size="small"
                           label={t(`payloads.form.${key}`)}
                           error={!!fieldState.error}
-                          slotProps={{ input: { inputMode: 'numeric' } }}
+                          slotProps={{
+                            input: {
+                              inputMode: 'numeric',
+                              endAdornment: (
+                                <Typography variant="caption" color="text.disabled">
+                                  mm
+                                </Typography>
+                              ),
+                            },
+                          }}
                         />
                       )}
                     />

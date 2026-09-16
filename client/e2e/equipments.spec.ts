@@ -72,7 +72,7 @@ test('설비 타입·개체 2-tier — 범용 시드·포트 배열·치수·일
   await dialog.getByLabel('오프셋 X').fill('0');
   await dialog.getByLabel('오프셋 Y').fill('-300');
   await dialog.getByLabel('오프셋 Z').fill('900');
-  await expect(dialog.getByText('2칸 · 1×2 · 1단 · 비활성 1')).toBeVisible();
+  await expect(dialog.getByText('비활성 1', { exact: true })).toBeVisible();
   await dialog.getByLabel('정격 출력').fill('7.5');
   await dialog.getByLabel('지원 로봇 전압').fill('24');
   await dialog.getByLabel('자동 도킹').check();

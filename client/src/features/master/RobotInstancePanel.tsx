@@ -1,8 +1,8 @@
 import { useCallback, useMemo, useState } from 'react';
-import { Controller, useForm } from 'react-hook-form';
+import { type Control, Controller, useForm, useWatch } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { z } from 'zod';
-import { Autocomplete, Box, Button, Chip, IconButton, Stack, TextField, Typography } from '@mui/material';
+import { Autocomplete, Box, Button, Chip, IconButton, MenuItem, Stack, TextField, Typography } from '@mui/material';
 import type { GridColDef } from '@mui/x-data-grid';
 import { useTranslation } from 'react-i18next';
 import { Link as RouterLink } from 'react-router-dom';
@@ -26,6 +26,7 @@ import { notificationEnqueued } from '../ui/uiSlice';
 import { OrganizationSelect } from './OrganizationField';
 import { useOrganizations } from './useOrganizations';
 import { useBatchPrefix } from '../settings/useSettings';
+import { useOverlayDocument } from '../layout/useOverlayDocument';
 import { isFixedKind, robotKindOf } from './robotKind';
 
 type RobotModel = components['schemas']['RobotModel'];
@@ -94,6 +95,67 @@ interface InstalledSoftware {
   package_name: string;
   version: string;
   state: string;
+}
+
+/**
+ * 편집 다이얼로그의 노드 콤보(🧭 6차 4 · 5) — 개체가 놓인 솔루션(`placements`)의 오버레이 노드를
+ * 「번호 · 이름 (x, y)」로 보이고, 고르면 x · y 칸을 그 값으로 채운다. θ 는 손 값 그대로다.
+ * 여럿에 놓였으면 솔루션부터 고르고, x · y 를 손으로 고치면 「직접 입력」으로 돌아간다.
+ * 추가 다이얼로그에는 서지 않는다 — 새 개체는 아직 어느 솔루션에도 없어 목록의 원천이 없다.
+ */
+function SeedNodePicker({
+  placements,
+  control,
+  onPick,
+}: {
+  placements: Placement[];
+  control: Control<InstanceFormValues>;
+  onPick: (x: number, y: number) => void;
+}) {
+  const { t } = useTranslation('solution');
+  const [solutionId, setSolutionId] = useState(placements[0]?.solution_id);
+  const { doc } = useOverlayDocument(solutionId);
+  const [x, y] = useWatch({ control, name: ['seed_x', 'seed_y'] });
+  const current = doc.nodes.find((n) => String(n.position.x) === x && String(n.position.y) === y)?.id ?? '';
+  return (
+    <Box sx={{ display: 'flex', gap: 1, mb: 1 }}>
+      {placements.length > 1 && (
+        <TextField
+          select
+          size="small"
+          label={t('robots.instances.form.nodeSolution')}
+          value={solutionId ?? ''}
+          onChange={(e) => setSolutionId(e.target.value)}
+          sx={{ minWidth: 160 }}
+        >
+          {placements.map((p) => (
+            <MenuItem key={p.solution_id} value={p.solution_id}>
+              {p.solution_name}
+            </MenuItem>
+          ))}
+        </TextField>
+      )}
+      <TextField
+        select
+        size="small"
+        label={t('robots.instances.form.node')}
+        value={current}
+        onChange={(e) => {
+          const node = doc.nodes.find((n) => n.id === e.target.value);
+          if (node) onPick(node.position.x, node.position.y);
+        }}
+        helperText={t('robots.instances.form.nodeHelp')}
+        sx={{ minWidth: 240 }}
+      >
+        <MenuItem value="">{t('robots.instances.form.nodeManual')}</MenuItem>
+        {doc.nodes.map((n) => (
+          <MenuItem key={n.id} value={n.id}>
+            {n.label ? `${n.id} · ${n.label}` : n.id} ({n.position.x}, {n.position.y})
+          </MenuItem>
+        ))}
+      </TextField>
+    </Box>
+  );
 }
 
 function placementsOf(row: RobotInstance): Placement[] {
@@ -253,6 +315,9 @@ export default function RobotInstancePanel({
   );
   const edit = useCrudEditDialog<RobotInstance, UpsertRobotInstance>(crud, resetForm);
   const orgs = useOrganizations();
+  // 편집 중인 개체가 놓인 솔루션들 — 노드 콤보의 원천(추가 중이면 빈 배열).
+  const editingRow = edit.editing ? crud.items.find((r) => r.id === edit.editing?.id) : undefined;
+  const editingPlacements = editingRow ? placementsOf(editingRow) : [];
 
   const columns: GridColDef[] = useMemo(
     () => [
@@ -537,6 +602,17 @@ export default function RobotInstancePanel({
             {fixed ? t('robots.instances.form.installPoseTitle') : t('robots.instances.form.seedPoseTitle')}
             {fixed && model.reach_mm != null ? ` · ${t('robots.instances.form.reachNote', { reach: model.reach_mm })}` : ''}
           </Typography>
+          {editingPlacements.length > 0 && (
+            <SeedNodePicker
+              key={editingRow?.id}
+              placements={editingPlacements}
+              control={form.control}
+              onPick={(x, y) => {
+                form.setValue('seed_x', String(x), { shouldDirty: true, shouldValidate: true });
+                form.setValue('seed_y', String(y), { shouldDirty: true, shouldValidate: true });
+              }}
+            />
+          )}
           <Box sx={{ display: 'flex', gap: 1 }}>
             {POSE_FIELDS.map(({ name, mobile, fixed: fixedKey }) => (
               <Controller

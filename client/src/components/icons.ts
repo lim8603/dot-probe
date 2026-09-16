@@ -95,6 +95,9 @@ export {
   NotificationsNoneOutlined as NotificationsNone,
   OpenInNewOutlined as OpenInNew,
   PentagonOutlined as Pentagon,
+  // SW 개체 상태 표시(icon-map §19) — 선 글리프. §10 의 채움 `play` · `stop`(조작 버튼)과 다른 자리다.
+  PlayCircleOutlineOutlined as PlayCircle,
+  PowerOffOutlined as PowerOff,
   PublicOutlined as Public,
   PushPinOutlined as PushPin,
   RadioButtonUncheckedOutlined as RadioButtonUnchecked,
@@ -107,6 +110,7 @@ export {
   SensorsOutlined as Sensors,
   SettingsOutlined as Settings,
   SmartToyOutlined as SmartToy,
+  StopCircleOutlined as StopCircle,
   StraightenOutlined as Straighten,
   // 포트 방향 `dir-in` · `dir-out`(icon-map §4) — `dir-both` 는 `SwapHoriz` 를 쓴다.
   LoginOutlined as DirIn,
