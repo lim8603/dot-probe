@@ -1488,6 +1488,10 @@
       "taxonomy": "Taxonomy",
       "vertices": "Vertices",
       "constraints": "Constraints",
+      "constraint": {
+        "charging-only": "Charging only",
+        "no-stop": "No stopping"
+      },
       "position": "Position",
       "level": "Level",
       "levelHint": "Order within the ports stacked on this node — leave blank for a single port",

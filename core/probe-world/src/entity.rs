@@ -338,10 +338,13 @@ where
     Ok(wire.into_iter().flat_map(WireRouteLink::unfold).collect())
 }
 
-/// Well-known node constraint constants.
+/// Well-known node constraint constants. Nothing plans on them yet; the
+/// editor offers them and the overlay stores them.
+///
+/// A `bidirectional` entry once sat here (#203 retired it): direction is a
+/// link's attribute (ADR-072), a node has none.
 pub mod node_constraint {
     pub const CHARGING_ONLY: &str = "charging-only";
-    pub const BIDIRECTIONAL: &str = "bidirectional";
     pub const NO_STOP: &str = "no-stop";
 }
 

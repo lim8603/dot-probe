@@ -296,6 +296,17 @@ async fn require_live(state: &AppState, id: Uuid) -> ApiResult<()> {
     Ok(())
 }
 
+/// What a promotion did with the outgoing live's overrides.
+#[derive(Debug, Default)]
+pub(crate) struct Carried {
+    /// Rows that moved and still point at an object of the new drawing.
+    pub kept: u64,
+    /// Rows the new drawing has no object for. Deleted, and named here
+    /// (`{kind, object_id, reason}`) so the promotion record still says what
+    /// was off and why (ADR-068 Amendment 3).
+    pub dropped: Vec<serde_json::Value>,
+}
+
 /// Hand the overrides to the solution that is taking over the site.
 ///
 /// ADR-068 결정 5ⓐ says a re-promotion keeps them: a repair that is not
@@ -304,9 +315,12 @@ async fn require_live(state: &AppState, id: Uuid) -> ApiResult<()> {
 /// second "지금 꺼진 것" list that nobody can act on.
 ///
 /// Object ids survive because a clone copies the overlay verbatim, ids and all.
-/// A promotion from an unrelated lineage carries rows whose ids match nothing;
-/// those are inert (the effective value falls back to the design one) and the
-/// operator can clear them from the list.
+/// A row whose object the new drawing does not have — deleted in the editor,
+/// a port key the type no longer declares, an unrelated lineage — is dropped
+/// here (ADR-068 Amendment 3, 결정 15). A live drawing is frozen, so this is
+/// the one moment an object can vanish, and an "off" that points at nothing
+/// would only sit in the list as a bare id. Robots are not drawing objects
+/// (they are named by serial, 결정 11) and are kept regardless.
 ///
 /// # Errors
 /// Propagates the transaction's error.
@@ -314,7 +328,7 @@ pub(crate) async fn carry_across_promotion(
     tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
     from: Uuid,
     to: Uuid,
-) -> ApiResult<u64> {
+) -> ApiResult<Carried> {
     // The incoming solution was a draft, and a draft cannot hold overrides —
     // but clearing first makes the move total instead of trusting that.
     sqlx::query("DELETE FROM solution_overrides WHERE solution_id = $1")
@@ -328,7 +342,31 @@ pub(crate) async fn carry_across_promotion(
             .execute(&mut **tx)
             .await?
             .rows_affected();
-    Ok(moved)
+    // The overlay names its collections by the plural of the kind (`zone` →
+    // `zones` … `equipment` → `equipments`), the same spelling the client's
+    // 「지금 꺼진 것」 list resolves names through. A solution with no overlay
+    // row yet is an empty drawing, so every drawing-object row goes.
+    let dropped: Vec<(String, String, Option<String>)> = sqlx::query_as(
+        "DELETE FROM solution_overrides AS o
+         WHERE o.solution_id = $1 AND o.kind <> 'robot'
+           AND NOT EXISTS (
+               SELECT 1
+               FROM overlays AS ov,
+                    jsonb_array_elements(coalesce(ov.data -> (o.kind || 's'), '[]'::jsonb)) AS obj
+               WHERE ov.solution_id = o.solution_id AND obj ->> 'id' = o.object_id)
+         RETURNING o.kind, o.object_id, o.reason",
+    )
+    .bind(to)
+    .fetch_all(&mut **tx)
+    .await?;
+    let kept = moved.saturating_sub(dropped.len() as u64);
+    let dropped = dropped
+        .into_iter()
+        .map(|(kind, object_id, reason)| {
+            serde_json::json!({ "kind": kind, "object_id": object_id, "reason": reason })
+        })
+        .collect();
+    Ok(Carried { kept, dropped })
 }
 
 #[cfg(test)]

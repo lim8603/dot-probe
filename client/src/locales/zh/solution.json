@@ -1488,6 +1488,10 @@
       "taxonomy": "分类",
       "vertices": "顶点数",
       "constraints": "约束",
+      "constraint": {
+        "charging-only": "仅充电",
+        "no-stop": "禁止停车"
+      },
       "position": "位置",
       "level": "层",
       "levelHint": "同一节点上货口的顺序 — 留空表示单个货口",

@@ -1488,6 +1488,10 @@
       "taxonomy": "분류",
       "vertices": "정점 수",
       "constraints": "제약",
+      "constraint": {
+        "charging-only": "충전 전용",
+        "no-stop": "정차 금지"
+      },
       "position": "위치",
       "level": "단",
       "levelHint": "같은 노드에 쌓인 포트의 순서 — 비우면 단일 포트",

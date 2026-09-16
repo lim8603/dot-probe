@@ -1295,11 +1295,12 @@ async fn switch_live(
     // the new design, so the incoming live solution inherits what the outgoing
     // one had turned off. They move rather than copy — a retired solution's
     // overrides would read as a second "지금 꺼진 것" list nobody can act on.
+    // Rows whose object the new drawing lacks are dropped on the way (A3).
     let carried = match displaced {
         Some(from) => {
             super::solution_overrides::carry_across_promotion(tx, from, current.id).await?
         }
-        None => 0,
+        None => super::solution_overrides::Carried::default(),
     };
     audit::record(
         &mut **tx,
@@ -1313,8 +1314,11 @@ async fn switch_live(
             "forced": gate.force_approved,
             "displaced": displaced,
             // How many overrides came across — the promotion record answers
-            // "why is that link still off?" without a second query.
-            "overrides_carried": carried,
+            // "why is that link still off?" without a second query — and which
+            // ones the new drawing had no object for, reason included, so
+            // "what happened to the off I set?" has an answer too.
+            "overrides_carried": carried.kept,
+            "overrides_dropped": carried.dropped,
         }),
         ip.0.as_deref(),
     )

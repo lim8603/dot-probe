@@ -2,12 +2,14 @@
 //!
 //! `enabled` 는 라이브에서 유일하게 실시간으로 바뀌는 속성이고, 두 층으로 산다:
 //! **설계값**(오버레이 → 승격 시 월드팩에 동결)과 **운영 오버라이드**(라이브 솔루션에
-//! 붙고 즉시 적용). 이 스위트가 지키는 규칙 넷:
+//! 붙고 즉시 적용). 이 스위트가 지키는 규칙 다섯:
 //!
 //! 1. **라이브만** — 초안의 `enabled` 는 편집기가 바꾼다. 오버라이드는 운영 표면이다.
 //! 2. **매니저 이상** — 끄고 켜는 것은 운영 행위다(결정 5ⓑ).
 //! 3. **지우면 설계값으로 돌아간다** — 「되돌리기」가 따로 있는 것이 아니라 행이 없으면 설계값이다.
 //! 4. **재승격을 넘어 따라간다** — 수리가 끝나지 않았으면 새 설계에서도 끊긴 채다(결정 5ⓐ).
+//! 5. **본체가 사라진 행은 승격이 지운다** — 새 도면에 없는 객체의 「사용 안 함」은 가리키는 곳이
+//!    없으니 옮기지 않고, 승격 기록이 무엇을 · 왜 껐었는지 남긴다(Amendment 3 · 로봇은 예외).
 //!
 //! `TEST_DATABASE_URL` 이 없으면 건너뛴다(`crud.rs` 와 같은 게이트).
 //!
@@ -253,6 +255,55 @@ async fn an_unknown_kind_names_the_six() {
     }
 }
 
+/// 초안의 오버레이를 통째로 놓는다 — 오버라이드가 가리킬 본체.
+async fn put_overlay(fx: &Fixture, id: &str, data: Value) {
+    let (status, body) = send(
+        &fx.app,
+        "PUT",
+        &format!("/api/v1/solutions/{id}/overlay"),
+        Some(json!({ "data": data })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "overlay: {body}");
+}
+
+/// 라이브에서 객체 하나를 사유와 함께 끈다.
+async fn turn_off(fx: &Fixture, id: &str, kind: &str, object_id: &str, reason: &str) {
+    let (status, body) = send(
+        &fx.app,
+        "PUT",
+        &uri(id, kind, object_id),
+        Some(json!({ "enabled": false, "reason": reason })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{kind}/{object_id}: {body}");
+}
+
+/// 목록을 `(kind, object_id, reason)` 으로 — 순서는 정렬해 비교한다.
+async fn overrides_of(fx: &Fixture, id: &str) -> (Vec<(String, String, String)>, Value) {
+    let (_, list) = send(
+        &fx.app,
+        "GET",
+        &format!("/api/v1/solutions/{id}/overrides"),
+        None,
+    )
+    .await;
+    let mut rows: Vec<(String, String, String)> = list
+        .as_array()
+        .expect("array")
+        .iter()
+        .map(|r| {
+            (
+                r["kind"].as_str().unwrap().to_owned(),
+                r["object_id"].as_str().unwrap().to_owned(),
+                r["reason"].as_str().unwrap_or_default().to_owned(),
+            )
+        })
+        .collect();
+    rows.sort();
+    (rows, list)
+}
+
 /// 규칙 4 — **재승격을 넘어 따라간다** (결정 5ⓐ).
 ///
 /// 수리가 끝나지 않았으면 새 설계에서도 끊긴 채다. 그리고 **옮겨 간다** — 보관된 쪽에
@@ -261,19 +312,28 @@ async fn an_unknown_kind_names_the_six() {
 async fn overrides_follow_the_site_across_a_re_promotion() {
     let Some(fx) = fixture().await else { return };
     let (_, first) = seed_solution(&fx, "ovr-carry").await;
-    promote(&fx, &first).await;
-
-    let equipment = Uuid::new_v4().to_string();
-    let (status, _) = send(
-        &fx.app,
-        "PUT",
-        &uri(&first, "equipment", &equipment),
-        Some(json!({ "enabled": false, "reason": "수리 중" })),
+    // 도면 = 노드 둘 + 링크 하나. 오버라이드가 가리킬 본체다.
+    let node =
+        |id: &str, x: f64| json!({ "id": id, "position": { "x": x, "y": 1.0, "theta": 0.0 } });
+    put_overlay(
+        &fx,
+        &first,
+        json!({
+            "zones": [],
+            "nodes": [node("N-keep", 1.0), node("N-gone", 2.0)],
+            "links": [{ "id": "L-1", "from": "N-keep", "to": "N-gone" }]
+        }),
     )
     .await;
-    assert_eq!(status, StatusCode::OK);
+    promote(&fx, &first).await;
 
-    // 같은 배경의 다음 라이브 = 복제본. 오버레이를 그대로 복사하므로 객체 id 가 산다.
+    turn_off(&fx, &first, "node", "N-keep", "수리 중").await;
+    turn_off(&fx, &first, "node", "N-gone", "바닥 보수").await;
+    turn_off(&fx, &first, "robot", "SN-T1", "배터리 교체").await;
+
+    // 같은 배경의 다음 라이브 = 복제본. 오버레이를 그대로 복사하므로 객체 id 가 산다 —
+    // 그 초안에서 N-gone 을 지운다(링크도 함께). 라이브 도면은 동결이라 본체가 사라지는
+    // 순간은 이 초안이 승격될 때 하나다.
     let (status, copy) = send(
         &fx.app,
         "POST",
@@ -283,37 +343,33 @@ async fn overrides_follow_the_site_across_a_re_promotion() {
     .await;
     assert_eq!(status, StatusCode::CREATED, "body = {copy}");
     let second = copy["id"].as_str().expect("id").to_owned();
-    promote(&fx, &second).await;
-
-    // 새 라이브가 들고 있다 — 사유까지.
-    let (_, list) = send(
-        &fx.app,
-        "GET",
-        &format!("/api/v1/solutions/{second}/overrides"),
-        None,
+    put_overlay(
+        &fx,
+        &second,
+        json!({ "zones": [], "nodes": [node("N-keep", 1.0)], "links": [] }),
     )
     .await;
-    let rows = list.as_array().expect("array");
-    assert_eq!(rows.len(), 1, "carried across: {list}");
-    assert_eq!(rows[0]["object_id"], json!(equipment));
+    promote(&fx, &second).await;
+
+    // 새 라이브가 들고 있다 — 사유까지. 본체가 남은 노드와, 도면 객체가 아닌 로봇.
+    // 지워진 노드의 행은 따라오지 않는다(규칙 5).
+    let (carried, list) = overrides_of(&fx, &second).await;
     assert_eq!(
-        rows[0]["reason"],
-        json!("수리 중"),
-        "the why comes too: {list}"
+        carried,
+        vec![
+            ("node".to_owned(), "N-keep".to_owned(), "수리 중".to_owned()),
+            (
+                "robot".to_owned(),
+                "SN-T1".to_owned(),
+                "배터리 교체".to_owned()
+            ),
+        ],
+        "kept what still points at something, the why included: {list}"
     );
 
     // 보관된 쪽은 **비어 있다** — 목록이 둘이 되지 않는다.
-    let (_, old) = send(
-        &fx.app,
-        "GET",
-        &format!("/api/v1/solutions/{first}/overrides"),
-        None,
-    )
-    .await;
-    assert!(
-        old.as_array().expect("array").is_empty(),
-        "moved, not copied: {old}"
-    );
+    let (old_rows, old) = overrides_of(&fx, &first).await;
+    assert!(old_rows.is_empty(), "moved, not copied: {old}");
 
     // 승격 기록이 몇 건이 따라왔는지 말한다 — 「왜 저 설비가 아직 꺼져 있지」의 답이
     // 이력 탭에 있다.
@@ -325,16 +381,21 @@ async fn overrides_follow_the_site_across_a_re_promotion() {
     )
     .await;
     assert_eq!(status, StatusCode::OK, "body = {history}");
-    let carried = history
+    let promote_detail = history
         .as_array()
         .expect("history rows")
         .iter()
         .find(|e| e["action"] == json!("solution.promote"))
-        .and_then(|e| e["detail"].get("overrides_carried").cloned())
-        .unwrap_or(Value::Null);
+        .map_or(Value::Null, |e| e["detail"].clone());
     assert_eq!(
-        carried,
-        json!(1),
+        promote_detail["overrides_carried"],
+        json!(2),
         "the promotion record counts them: {history}"
+    );
+    // 지운 것도 기록이 든다 — 「내가 걸어 둔 사용 안 함이 어디 갔지」의 답.
+    assert_eq!(
+        promote_detail["overrides_dropped"],
+        json!([{ "kind": "node", "object_id": "N-gone", "reason": "바닥 보수" }]),
+        "the promotion record names what it dropped, reason included: {history}"
     );
 }

@@ -67,8 +67,11 @@ import {
 /** 라벨 열 폭 — 디자인 4차 M16(편집기 카드 84 · 설비 속성 카드 96). */
 const LABEL = 84;
 
-/** probe-world `node_constraint` 의 well-known 값 — freeSolo 라 목록 밖도 허용. */
-const NODE_CONSTRAINT_OPTIONS = ['charging-only', 'bidirectional', 'no-stop'];
+/**
+ * probe-world `node_constraint` 의 well-known 값 — freeSolo 라 목록 밖도 허용.
+ * 화면 낱말은 로케일 `layoutEditor.properties.constraint.*`(규칙 37) · 목록 밖 값은 그대로.
+ */
+const NODE_CONSTRAINT_OPTIONS = ['charging-only', 'no-stop'];
 
 type Run = (command: EditorCommand, options?: { canvasAlreadyUpdated?: boolean }) => void;
 
@@ -482,6 +485,7 @@ export function NodeCard({
   // 제약 — 하나면 자유 입력이 있는 칩 콤보(목록 밖 값 허용), 여럿이면 후보마다 전부 · 일부 · 없음
   // 세 상태 칩(일부 = 점선). 누르면 전부에 넣거나 전부에서 뺀다.
   const constraintOptions = [...new Set([...NODE_CONSTRAINT_OPTIONS, ...nodes.flatMap((n) => n.constraints)])];
+  const constraintLabel = (value: string) => t(`layoutEditor.properties.constraint.${value}`, { defaultValue: value });
   const toggleConstraint = (value: string, on: boolean) => {
     const commands = nodes.flatMap((node): EditorCommand[] => {
       const has = node.constraints.includes(value);
@@ -564,6 +568,7 @@ export function NodeCard({
             size="small"
             fullWidth
             options={NODE_CONSTRAINT_OPTIONS}
+            getOptionLabel={constraintLabel}
             value={single.constraints}
             disabled={readOnly}
             onChange={(_, value) =>
@@ -576,7 +581,9 @@ export function NodeCard({
               })
             }
             renderTags={(value, getTagProps) =>
-              value.map((option, index) => <Chip size="small" label={option} {...getTagProps({ index })} key={option} />)
+              value.map((option, index) => (
+                <Chip size="small" label={constraintLabel(option)} {...getTagProps({ index })} key={option} />
+              ))
             }
             renderInput={(params) => (
               <TextField
@@ -597,7 +604,7 @@ export function NodeCard({
                   size="small"
                   clickable
                   disabled={readOnly}
-                  label={option}
+                  label={constraintLabel(option)}
                   color={all ? 'primary' : 'default'}
                   variant={all ? 'filled' : 'outlined'}
                   aria-pressed={all ? 'true' : some ? 'mixed' : 'false'}
