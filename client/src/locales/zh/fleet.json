@@ -213,6 +213,7 @@
     "offListTitle": "当前停用",
     "offListEmpty": "全部为设计值",
     "offListCount": "当前停用 {{count}}",
+    "offPillCount": "已停用 {{count}} 项",
     "revert": "恢复"
   },
   "popup": {

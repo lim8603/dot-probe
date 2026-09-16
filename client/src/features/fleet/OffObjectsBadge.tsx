@@ -8,7 +8,8 @@
  * 수가 0이면 배지가 스스로 「설계값 그대로」가 되어 조용히 선다 — 지우지 않는 이유는
  * 그 상태 자체가 알아야 하는 사실이기 때문이다(아무것도 꺼져 있지 않다).
  */
-import { useState } from 'react';
+import { useState, useSyncExternalStore } from 'react';
+import { createPortal } from 'react-dom';
 import { Box, Divider, Paper, Popover, Stack, Typography, Button } from '@mui/material';
 import { useTranslation } from 'react-i18next';
 
@@ -27,6 +28,15 @@ export interface OffObjectsBadgeProps {
   onPick?: (kind: OverrideKind, objectId: string) => void;
 }
 
+const SLOT_SELECTOR = '[data-rewind-off-slot]';
+const findSlot = () => document.querySelector<HTMLElement>(SLOT_SELECTOR);
+/** 바가 뒤늦게 서는 것을 DOM 변화로 안다 — 렌더 안에서 상태를 고치지 않기 위해(react-hooks). */
+function subscribeToDom(onChange: () => void) {
+  const observer = new MutationObserver(onChange);
+  observer.observe(document.body, { childList: true, subtree: true });
+  return () => observer.disconnect();
+}
+
 export default function OffObjectsBadge({
   rows,
   canWrite,
@@ -36,13 +46,16 @@ export default function OffObjectsBadge({
 }: OffObjectsBadgeProps) {
   const { t } = useTranslation('fleet');
   const [anchor, setAnchor] = useState<HTMLElement | null>(null);
+  // 자리 = 되감기 줄의 라이브 배지 옆(🧭 5차 · `RewindBar` 의 `data-rewind-off-slot`). 바는 라이브
+  // 프레임이 온 뒤에 서므로 DOM 변화를 구독해 찾는다. 바가 없으면
+  // 맵 좌하단에 그대로 선다 — 어느 자리든 `data-off-badge` 하나다.
+  const slot = useSyncExternalStore(subscribeToDom, findSlot, () => null);
 
   // 꺼진 것만 센다 — 오버라이드는 끄기 전용이 아니어서(ADR-068 결정 1) 설계값이
   // 꺼진 객체를 되살린 행도 이 목록에 있다.
   const off = rows.filter((r) => !r.enabled);
 
-  return (
-    <>
+  const pill = (
       <Paper
         elevation={3}
         data-off-badge={off.length}
@@ -56,30 +69,43 @@ export default function OffObjectsBadge({
           }
         }}
         sx={{
-          position: 'absolute',
-          left: 12,
-          // 미니맵이 좌하단을 쓰고 되감기 바가 그 아래 산다 — 배지는 미니맵 위로.
-          bottom: 250,
-          zIndex: 3,
-          px: 1.25,
-          py: 0.5,
+          ...(slot
+            ? { boxShadow: 'none' }
+            : {
+                // 바가 없을 때의 자리 — 미니맵이 좌하단을 쓰므로 그 위로.
+                position: 'absolute',
+                left: 12,
+                bottom: 250,
+                zIndex: 3,
+              }),
+          height: 25,
+          px: '10px',
           cursor: 'pointer',
           display: 'flex',
           alignItems: 'center',
-          gap: 0.75,
-          borderRadius: 5,
-          // 수가 0이면 조용히 — 색으로 경고하지 않는다(평소가 이 상태다).
+          borderRadius: '13px',
+          fontSize: '11.5px',
+          fontWeight: 700,
+          fontVariantNumeric: 'tabular-nums',
+          bgcolor: 'transparent',
+          // 값이 있으면 주황 실선(상태 축 — 낱말 「비활성화」가 뜻을 들고 색은 거든다) ·
+          // 0 이면 회색 점선으로 조용히(평소가 이 상태다).
           ...(off.length > 0
-            ? { border: '1px dashed', borderColor: 'text.disabled' }
-            : { border: 1, borderColor: 'divider' }),
+            ? { color: 'warning.main', border: '1px solid', borderColor: 'warning.main' }
+            : { color: 'text.secondary', border: '1px dashed', borderColor: 'text.disabled' }),
         }}
       >
-        <Typography sx={{ fontSize: 11.5, fontWeight: off.length > 0 ? 700 : 500 }}>
+        <span>
           {off.length > 0
-            ? t('override.offListCount', { count: off.length })
+            ? t('override.offPillCount', { count: off.length })
             : t('override.offListEmpty')}
-        </Typography>
+        </span>
       </Paper>
+  );
+
+  return (
+    <>
+      {slot ? createPortal(pill, slot) : pill}
 
       <Popover
         open={anchor !== null}

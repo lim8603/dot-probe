@@ -646,8 +646,8 @@ export default function FleetMap({
           ) : null
         }
       />
-      {/* 「지금 꺼진 것」 (ADR-068) — 맵 위에 산다. 오버라이드는 그 객체와 짝지어
-          읽어야 하고, 오른쪽 패널로 보내면 맵에서 눈이 멀어진다(시안 회신 질문 A). */}
+      {/* 「지금 꺼진 것」 (ADR-068) — 되감기 줄의 라이브 배지 옆 알약 버튼(🧭 5차 · 포털).
+          오버라이드는 맵의 객체와 짝지어 읽어야 하므로 상태는 여기 두고 자리만 바에 빌린다. */}
       <OffObjectsBadge
         rows={overrides.rows}
         canWrite={canOverride}

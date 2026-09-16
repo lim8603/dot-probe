@@ -472,6 +472,9 @@ export default function RewindBar({
           {isLive ? <LiveIcon sx={{ fontSize: 13 }} /> : <HistoryIcon sx={{ fontSize: 13 }} />}
           <span>{badgeText}</span>
         </Stack>
+        {/* 「지금 꺼진 것」 알약 버튼의 자리(🧭 5차) — 오버라이드는 맵이 들고 있어 `OffObjectsBadge` 가
+            포털로 여기 들어온다. 라이브 배지와 같은 기하(높이 25 · radius 13). */}
+        <Box data-rewind-off-slot sx={{ display: 'flex', alignItems: 'center' }} />
 
         <Box sx={{ flex: 1 }} />
 

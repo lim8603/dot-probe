@@ -213,6 +213,7 @@
     "offListTitle": "지금 꺼진 것",
     "offListEmpty": "설계값 그대로",
     "offListCount": "지금 꺼진 것 {{count}}",
+    "offPillCount": "비활성화 {{count}}건",
     "revert": "되돌리기"
   },
   "popup": {

@@ -213,6 +213,7 @@
     "offListTitle": "Switched off now",
     "offListEmpty": "All design values",
     "offListCount": "{{count}} switched off",
+    "offPillCount": "{{count}} disabled",
     "revert": "Revert"
   },
   "popup": {
