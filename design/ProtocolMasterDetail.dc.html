@@ -50,6 +50,7 @@
       <div style="{{ listHeadRow }}">
         <div style="{{ headCell }}">이름</div>
         <div style="{{ headCellR }}">참조 · 버전</div>
+        <div style="{{ headCellDel }}"></div>
       </div>
       <div style="{{ rowsBox }}">
         <sc-for list="{{ protoRows }}" as="pr" hint-placeholder-count="6">
@@ -68,6 +69,7 @@
               <span style="{{ pr._refStyle }}">{{ pr.refText }}</span>
               <span style="{{ pr._verStyle }}">{{ pr.version }}</span>
             </div>
+            <button style="{{ pr._delStyle }}" title="{{ pr.delTip }}" onClick="{{ pr._onDel }}">{{ trashIcon14 }}</button>
           </div>
         </sc-for>
         <sc-if value="{{ listEmpty }}" hint-placeholder-val="{{ false }}">
@@ -107,9 +109,6 @@
             </sc-if>
             <sc-if value="{{ showEdit }}" hint-placeholder-val="{{ false }}">
               <button style="{{ editBtn }}" onClick="{{ startEdit }}">편집</button>
-            </sc-if>
-            <sc-if value="{{ showDelete }}" hint-placeholder-val="{{ false }}">
-              <button style="{{ delBtn }}" onClick="{{ onDelete }}" title="{{ delTip }}" disabled="{{ delBlocked }}">삭제</button>
             </sc-if>
           </div>
         </div>
@@ -165,6 +164,7 @@
           <div style="{{ colPane }}">
             <div style="{{ paneHead }}">
               <span style="{{ sectionTitle }}">단계 시퀀스</span>
+              <span style="{{ sectionMeta }}">{{ stageCountLabel }}</span>
               <div style="{{ dirRow }}">
                 <sc-for list="{{ dirOptions }}" as="do2" hint-placeholder-count="2">
                   <div style="{{ do2._style }}" onClick="{{ do2._onClick }}">{{ do2.label }}</div>
@@ -199,15 +199,12 @@
                 <span style="{{ hintText }}">신호 없음</span>
               </sc-if>
             </div>
-            <div style="{{ paneFoot }}">
-              <span style="{{ sectionMeta }}">{{ stageMeta }}</span>
-            </div>
           </div>
 
           <div style="{{ colPaneSig }}">
             <div style="{{ paneHead }}">
               <span style="{{ sectionTitle }}">신호 · 비트 자리</span>
-              <span style="{{ sectionMeta }}">{{ dirLabel }}</span>
+              <span style="{{ sectionMeta }}">{{ sigCountLabel }}</span>
             </div>
             <div style="{{ sigListWrap }}">
               <sc-for list="{{ sigRows }}" as="sg" hint-placeholder-count="8">
@@ -221,11 +218,11 @@
                 </div>
               </sc-for>
             </div>
-            <div style="{{ paneFoot }}">
-              <sc-if value="{{ editing }}" hint-placeholder-val="{{ false }}">
+            <sc-if value="{{ editing }}" hint-placeholder-val="{{ false }}">
+              <div style="{{ paneFoot }}">
                 <span style="{{ dashBtnMute }}" onClick="{{ onAddSig }}">{{ addSigLabel }}</span>
-              </sc-if>
-            </div>
+              </div>
+            </sc-if>
           </div>
         </div>
 
@@ -311,7 +308,7 @@
                 <span style="{{ verRefCell }}">{{ vr.refText }}</span>
                 <div style="{{ verActCell }}">
                   <sc-if value="{{ vr.canRevert }}" hint-placeholder-val="{{ false }}">
-                    <button style="{{ revertBtn }}" onClick="{{ vr._onRevert }}">이 버전으로 되돌리기</button>
+                    <button style="{{ revertBtn }}" onClick="{{ vr._onRevert }}" title="이 버전으로 되돌리기 — 그 내용을 새 버전으로 복원합니다">{{ rollbackIcon14 }}</button>
                   </sc-if>
                 </div>
               </div>
@@ -607,6 +604,7 @@ class Component extends DCLogic {
     if (name === "search") return svg([React.createElement("circle", { key: "c", cx: 11, cy: 11, r: 8 }), p("m21 21-4.35-4.35", "a")]);
     if (name === "trash") return svg([p("M3 6h18", "a"), p("M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2", "b"), p("M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6", "c")]);
     if (name === "chevron") return svg([p("m6 9 6 6 6-6", "a")]);
+    if (name === "rollback") return svg([p("M3 8v5h5", "a"), p("M3.5 13a8.5 8.5 0 1 0 2.2-6.4L3 9", "b"), p("M12 8v4l3 2", "c")]);
     return svg([]);
   }
 
@@ -774,6 +772,13 @@ class Component extends DCLogic {
           version: eff.version,
           _row: "display:flex; align-items:center; gap:10px; padding:11px 14px; cursor:pointer; border-bottom:1px solid " + t.borderSoft + "; background:" + (on ? t.rowSel : "transparent") + ";",
           _onClick: () => this.setState({ selId: pr.id }),
+          // 삭제 = 행 끝 휴지통 하나(2026-09-16 마스터) — 상세 머리의 글자 버튼을 걷었다.
+          // 참조가 있으면 색을 걷고 사유는 툴팁 · 표준 템플릿은 자리만 비운다
+          delTip: pr.isSystem ? "" : ((pr.pins || []).length ? "참조 중인 솔루션이 " + pr.pins.length + "곳 있어 지울 수 없습니다" : "이 규약을 지웁니다"),
+          _delStyle: pr.isSystem
+            ? "flex:none; width:28px; height:28px; visibility:hidden; pointer-events:none;"
+            : "flex:none; width:28px; height:28px; padding:0; display:flex; align-items:center; justify-content:center; box-sizing:border-box; border-radius:5px; border:1px solid " + ((pr.pins || []).length ? t.border : "rgba(211,47,47,.45)") + "; background:transparent; color:" + ((pr.pins || []).length ? t.textFaint : t.error) + "; cursor:" + ((pr.pins || []).length ? "default" : "pointer") + ";",
+          _onDel: (e) => { if (e) e.stopPropagation(); },
           _left: "flex:1; min-width:0; display:flex; flex-direction:column; gap:2px;",
           _nameRow: "display:flex; align-items:center; gap:6px;",
           _nameStyle: "font-size:13px; font-weight:700; color:" + (on ? t.primary : t.text) + "; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;",
@@ -846,7 +851,9 @@ class Component extends DCLogic {
       sectionHead: "display:flex; align-items:center; justify-content:space-between; gap:8px;",
       sectionTitle: "white-space:nowrap; " + "font-size:12.5px; font-weight:700; color:" + t.text + ";",
       sectionMeta: "font-size:11px; font-weight:600; color:" + t.textFaint + ";",
-      stageMeta: curStages.length + "단계 · 신호 " + curSigs.length,
+      // 수는 각 판의 머리가 든다(2026-09-16 마스터) — 아래 발 띠를 걷어 빈 자리가 없다
+      stageCountLabel: curStages.length + "단계",
+      sigCountLabel: "신호 " + curSigs.length + " · " + (dirKey === "a2p" ? "로봇 → 설비" : "설비 → 로봇"),
       dirRow: "flex:none; display:flex; gap:4px;",
       hasBranches: !!branches,
       branchWhenText: branchDef ? branchDef.whenText : "",
@@ -867,7 +874,7 @@ class Component extends DCLogic {
       }),
       dirLabel: dirKey === "a2p" ? "로봇 → 설비" : "설비 → 로봇",
 
-      timingWrap: "flex:1; min-height:232px; display:flex; flex-direction:column; gap:4px; padding:12px; overflow:auto;",
+      timingWrap: "flex:1; min-height:0; display:flex; flex-direction:column; gap:4px; padding:12px; overflow-x:auto;",
       timingHeadRow: "display:flex; align-items:center; gap:2px;",
       timingCorner: "flex:none; width:92px; font-size:11px; font-weight:700; color:" + t.textFaint + ";",
       stageHeads: curStages.map((st, i) => ({
@@ -924,7 +931,7 @@ class Component extends DCLogic {
         { title: "삭제", body: "참조 중인 솔루션이 있으면 지워지지 않는다. 대신 복제해 새 규약을 만든다." },
       ],
 
-      stageListWrap: "flex:1; overflow-y:auto; display:flex; flex-direction:column;",
+      stageListWrap: "flex:1; min-height:0; display:flex; flex-direction:column;",
       stagesEmpty: curStages.length === 0,
       stageRows: curStages.map((st, i) => ({
         n: String(i), name: st.name, to: String(st.to),
@@ -942,6 +949,9 @@ class Component extends DCLogic {
         _onDel: () => { if (locked) return; patchProto(c => { c.stages.splice(i, 1); }); },
       })),
       trashIcon: this.icon("trash", 12),
+      trashIcon14: this.icon("trash", 14),
+      rollbackIcon14: this.icon("rollback", 14),
+      headCellDel: "flex:none; width:28px;",
       btnRow: "display:flex; align-items:center; gap:6px;",
       dashBtn: "font-size:11px; font-weight:700; padding:6px 10px; border-radius:6px; cursor:" + (locked ? "not-allowed" : "pointer") + "; border:1px dashed " + t.primary + "; color:" + t.primary + "; background:transparent;",
       dashBtnMute: "opacity:" + (sigFull ? ".45" : "1") + ";font-size:11px; font-weight:700; padding:6px 10px; border-radius:6px; cursor:" + (locked ? "not-allowed" : "pointer") + "; border:1px dashed " + t.border + "; color:" + t.textMute + "; background:transparent;",
@@ -959,7 +969,7 @@ class Component extends DCLogic {
       },
       addSigLabel: sigFull ? "8비트 모두 사용 중" : "＋ 신호",
 
-      sigListWrap: "flex:1; min-height:232px; overflow-y:auto; overflow-x:hidden; display:flex; flex-direction:column;",
+      sigListWrap: "flex:1; min-height:0; overflow:hidden; display:flex; flex-direction:column;",
       sigRows: [0, 1, 2, 3, 4, 5, 6, 7].map(b => {
         const idx = curSigs.findIndex(sg => sg.bit === b);
         const used = idx !== -1;
@@ -1108,7 +1118,7 @@ class Component extends DCLogic {
       onRefs: tab === "refs",
 
       verTabWrap: "flex:1; min-height:0; overflow-y:auto; padding:16px 20px 20px;",
-      verHeadRow: "display:grid; grid-template-columns:70px 106px 76px minmax(0,1fr) 44px 126px; gap:10px; align-items:center; padding:9px 12px; background:" + t.headBg + "; border:1px solid " + t.border + "; border-radius:6px 6px 0 0;",
+      verHeadRow: "display:grid; grid-template-columns:70px 106px 76px minmax(0,1fr) 44px 40px; gap:10px; align-items:center; padding:9px 12px; background:" + t.headBg + "; border:1px solid " + t.border + "; border-radius:6px 6px 0 0;",
       verTh: "font-size:10.5px; font-weight:700; color:" + t.textFaint + "; text-transform:uppercase; letter-spacing:.03em;",
       verThC: "font-size:10.5px; font-weight:700; color:" + t.textFaint + "; text-align:center;",
       verThR: "",
@@ -1117,11 +1127,11 @@ class Component extends DCLogic {
       verDateCell: "font-size:12px; font-weight:600; color:" + t.textMute + "; font-variant-numeric:tabular-nums;",
       verRefCell: "font-size:12px; font-weight:700; color:" + t.textFaint + "; text-align:center; font-variant-numeric:tabular-nums;",
       verActCell: "display:flex; justify-content:flex-end;",
-      revertBtn: "white-space:nowrap; background:transparent; color:" + t.primary + "; border:1px solid " + t.border + "; border-radius:5px; padding:5px 10px; font:inherit; font-size:11.5px; font-weight:700; cursor:pointer;",
+      revertBtn: "flex:none; width:28px; height:28px; padding:0; display:flex; align-items:center; justify-content:center; box-sizing:border-box; background:transparent; color:" + t.primary + "; border:1px solid " + t.border + "; border-radius:5px; cursor:pointer;",
       verRows: verList.map((v, i) => ({
         ver: v.ver, at: v.at, by: v.by, src: v.src, refText: v.refs ? String(v.refs) : "—",
         isCurrent: i === 0, canRevert: i > 0 && !isSystemSel,
-        _row: "display:grid; grid-template-columns:70px 106px 76px minmax(0,1fr) 44px 126px; gap:10px; align-items:center; padding:10px 12px; border:1px solid " + t.border + "; border-top:none; background:" + (i === 0 ? (dark ? "rgba(66,165,245,.05)" : "rgba(21,101,192,.03)") : "transparent") + ";",
+        _row: "display:grid; grid-template-columns:70px 106px 76px minmax(0,1fr) 44px 40px; gap:10px; align-items:center; padding:10px 12px; border:1px solid " + t.border + "; border-top:none; background:" + (i === 0 ? (dark ? "rgba(66,165,245,.05)" : "rgba(21,101,192,.03)") : "transparent") + ";",
         _verStyle: "font-size:13px; font-weight:700; color:" + t.text + "; font-variant-numeric:tabular-nums;",
         _byStyle: "font-size:12.5px; font-weight:600; color:" + t.text + "; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;",
         _srcStyle: "font-size:12.5px; font-weight:600; color:" + t.textMute + "; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;",

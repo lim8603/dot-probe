@@ -41,6 +41,7 @@
       <div style="{{ typeHeadRow }}">
         <div style="{{ headCell }}">타입</div>
         <div style="{{ headCellRight }}">개체</div>
+        <div></div>
       </div>
       <div style="{{ rowsBox }}">
         <sc-for list="{{ typeRows }}" as="tr" hint-placeholder-count="9">
@@ -54,6 +55,7 @@
               </div>
             </div>
             <span style="{{ tr._countStyle }}">{{ tr.count }}</span>
+            <button style="{{ tr._delStyle }}" title="{{ tr.delTip }}" onClick="{{ tr._onDel }}">{{ trashIconEl }}</button>
           </div>
         </sc-for>
         <sc-if value="{{ typesEmpty }}" hint-placeholder-val="{{ false }}">
@@ -264,7 +266,19 @@
             <sc-for list="{{ selAttrs }}" as="sa" hint-placeholder-count="6">
               <div style="{{ fRow }}">
                 <span style="{{ fLabel }}">{{ sa.k }}</span>
-                <span style="{{ sa._valStyle }}">{{ sa.v }}</span>
+                <sc-if value="{{ sa._editOn }}" hint-placeholder-val="{{ false }}">
+                  <div style="{{ attrSelWrap }}">
+                    <select style="{{ attrSelect }}" value="{{ sa.val }}" onChange="{{ sa._onChange }}">
+                      <sc-for list="{{ sa.options }}" as="ao" hint-placeholder-count="4">
+                        <option value="{{ ao.value }}">{{ ao.label }}</option>
+                      </sc-for>
+                    </select>
+                    <span style="{{ selectChevron }}">{{ chevronIconEl }}</span>
+                  </div>
+                </sc-if>
+                <sc-if value="{{ sa._readOn }}" hint-placeholder-val="{{ true }}">
+                  <span style="{{ sa._valStyle }}">{{ sa.v }}</span>
+                </sc-if>
               </div>
             </sc-for>
           </div>
@@ -527,7 +541,7 @@
                 </sc-for>
               </div>
               <sc-if value="{{ cellModeOn }}" hint-placeholder-val="{{ true }}">
-                <div style="{{ portGridWrap }}">
+                <div style="{{ portGridFlush }}">
                   <sc-for list="{{ portGrid }}" as="lv" hint-placeholder-count="5">
                     <div style="{{ gridLevelBox }}">
                       <span style="{{ gridLevelLabel }}">{{ lv.label }}</span>
@@ -541,7 +555,7 @@
                 </div>
               </sc-if>
               <sc-if value="{{ cellModeOff }}" hint-placeholder-val="{{ false }}">
-                <div style="{{ portListWrap }}">
+                <div style="{{ portListFlush }}">
                   <sc-for list="{{ typeRowList }}" as="tr2" hint-placeholder-count="2">
                     <div style="{{ tr2._row }}" onClick="{{ tr2._onClick }}" title="{{ tr2.tip }}">
                       <span style="{{ tr2._dirStyle }}">{{ tr2._dirIcon }}</span>
@@ -557,7 +571,7 @@
                 <span style="{{ cellSelAllBtn }}" onClick="{{ onCellSelectAll }}">{{ cellSelAllText }}</span>
               </div>
               <sc-if value="{{ hasCellSel }}" hint-placeholder-val="{{ false }}">
-                <div style="{{ subCard }}">
+                <div style="{{ subCardFlush }}">
                   <div style="{{ cardHead }}">
                     <span style="{{ kindChip }}">포트</span>
                     <span style="{{ cardIdRead }}">{{ cellSelKey }}</span>
@@ -963,6 +977,9 @@ class Component extends DCLogic {
     // 편집 중에는 초안(portDraft)을 보고, 저장이 목록을 갈아 끼운다.
     const portsCommitted = sel ? (s.portsByInst[sel.id] || this.seedPorts(selType)) : [];
     const editOn = !!s.edit && !!sel;
+    // 소유 조직은 개체 카드가 고친다 — 편집이 갈아 끼운 값이 목록에도 그대로 선다
+    const instOrgOf = (i) => (s.instOrgs || {})[i.id] || i.org;
+    const instOrg = sel ? instOrgOf(sel) : "";
     const livePorts = editOn && s.portDraft ? s.portDraft : portsCommitted;
     const portOffN = livePorts.filter(p => !p.on).length;
     const typePortN = selType ? selType.ports[0] * selType.ports[1] * selType.ports[2] : 0;
@@ -1332,7 +1349,7 @@ class Component extends DCLogic {
       typeQuery: s.typeQuery,
       onTypeQuery: (e) => this.setState({ typeQuery: e.target.value, typePage: 0 }),
 
-      typeHeadRow: "display:grid; grid-template-columns:1fr 44px; gap:8px; padding:10px 16px; background:" + t.headBg + "; border-bottom:1px solid " + t.border + "; border-left:3px solid transparent;",
+      typeHeadRow: "display:grid; grid-template-columns:1fr 44px 28px; gap:10px; padding:10px 16px; background:" + t.headBg + "; border-bottom:1px solid " + t.border + "; border-left:3px solid transparent;",
       headCell: headCell,
       headCellRight: headCell + " text-align:right;",
       typeCount: typeListAll.length,
@@ -1353,7 +1370,13 @@ class Component extends DCLogic {
           _genStyle: "flex:none; font-size:10px; font-weight:700; padding:1px 6px; border-radius:9px; background:" + t.chipBg + "; color:" + t.chipText + "; white-space:nowrap;",
           _metaStyle: "font-size:11.5px; font-weight:600; color:" + t.textFaint + "; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;",
           _countStyle: "flex:none; width:44px; text-align:right; font-size:13px; font-weight:700; color:" + t.textMute + "; font-variant-numeric:tabular-nums;",
-          _onClick: () => this.setState({ selType: ty.id }),
+          // 삭제 = 행 끝 휴지통 하나(2026-09-16 마스터) — 띠 머리의 글자 버튼을 걷고 다른 원장과 같은 자리를 쓴다.
+          // 개체가 있으면 색을 걷고 사유를 툴팁이 든다(409) · 「전체 타입」 · 시스템 제공은 자리만 비운다.
+          delTip: ty.count ? "개체 " + ty.count + "대가 이 타입을 가리켜 지울 수 없습니다" : "이 타입을 지웁니다",
+          _delStyle: (ty.id === "all" || ty.generic)
+            ? "flex:none; width:28px; height:28px; visibility:hidden; pointer-events:none;"
+            : "flex:none; width:28px; height:28px; padding:0; display:flex; align-items:center; justify-content:center; box-sizing:border-box; border-radius:5px; border:1px solid " + (ty.count ? t.border : "rgba(211,47,47,.45)") + "; background:transparent; color:" + (ty.count ? t.textFaint : "#D32F2F") + "; cursor:" + (ty.count ? "default" : "pointer") + ";",
+          _onDel: (e) => { if (e) e.stopPropagation(); },
         };
       }),
       colFoot: "padding:10px 16px; border-top:1px solid " + t.border + "; background:" + t.headBg + ";",
@@ -1408,6 +1431,13 @@ class Component extends DCLogic {
       // 머리 액션 = 텍스트 버튼(아이콘은 격자 행 안에서만) · 편집 중엔 아래 「취소 · 저장」 막대가 대신 선다 · 시스템 제공은 숨김(권한 없음 = 숨김)
       typeEditShow: !!(selTypeObj && !selTypeObj.generic) && !typeEditOn,
       typeEditTextBtn: "white-space:nowrap; background:transparent; color:" + t.textMute + "; border:1px solid " + t.border + "; border-radius:5px; padding:6px 13px; font:inherit; font-size:12.5px; font-weight:700; cursor:pointer;",
+      // 타입 삭제는 타입 목록 행 끝 휴지통으로 옮겼다(2026-09-16 마스터) — 띠 머리에는 「편집」만 선다
+      typeDelOff: !!(selTypeObj && instancesOf(selTypeObj.id).length),
+      typeDelTitle: selTypeObj && instancesOf(selTypeObj.id).length
+        ? "개체 " + instancesOf(selTypeObj.id).length + "대가 있어 지울 수 없습니다"
+        : "이 타입을 지웁니다",
+      typeDelTextBtn: "white-space:nowrap; background:transparent; color:" + (selTypeObj && instancesOf(selTypeObj.id).length ? t.textFaint : "#D32F2F") + "; border:1px solid " + (selTypeObj && instancesOf(selTypeObj.id).length ? t.borderSoft : "#D32F2F") + "; border-radius:5px; padding:6px 13px; font:inherit; font-size:12.5px; font-weight:700; cursor:" + (selTypeObj && instancesOf(selTypeObj.id).length ? "default" : "pointer") + ";",
+      onTypeDel: () => {},
       // 편집 시작 = 스테퍼 상태(행 · 열 · 단 · 셀 구조 · 포트 수)를 이 타입 값으로 채운다 — 타입 추가와 같은 조각을 쓴다
       toggleTypeEdit: () => {
         if (!selTypeObj || selTypeObj.generic) return;
@@ -1429,7 +1459,7 @@ class Component extends DCLogic {
         const on = i.id === s.selInst;
         const placed = !!i.place;
         return {
-          asset: i.asset, name: i.name, org: i.org || "미지정",
+          asset: i.asset, name: i.name, org: instOrgOf(i) || "미지정",
           where: placed ? i.place[0] : "미배치",
           map: placed ? i.place[1] + " · 라이브" : "",
           _row: "display:grid; " + instCols + " gap:8px; align-items:center; padding:" + (dense ? "7px 20px" : "9px 20px") + "; cursor:pointer; border-bottom:1px solid " + t.borderSoft + "; border-left:3px solid " + (on ? t.primary : "transparent") + "; background:" + (on ? t.rowSel : "transparent") + ";",
@@ -1493,18 +1523,35 @@ class Component extends DCLogic {
       sectionMeta: "margin-left:auto; font-size:11px; font-weight:600; color:" + t.textMute + ";",
       warnLine: "display:flex; align-items:center; gap:6px; margin:0 20px 8px; padding:6px 9px; border-radius:6px; font-size:11.5px; font-weight:700; background:" + t.warnBg + "; color:" + t.warnText + "; border:1px solid " + (dark ? "rgba(255,183,77,.3)" : "rgba(239,108,0,.25)") + ";",
       portGridWrap: "display:flex; flex-direction:column; gap:8px; padding:0 20px 8px;",
+      // 다이얼로그 안에서는 좌우 여백을 걷는다(2026-09-16 마스터) — 상세 화면의 20px 들여쓰기가 겹쳐 격자가 좁아졌다
+      portGridFlush: "display:flex; flex-direction:column; gap:8px;",
+      portListFlush: "display:flex; flex-direction:column; gap:4px; max-height:236px; overflow-y:auto;",
+      subCardFlush: "display:flex; flex-direction:column; gap:6px; padding:11px; border-radius:7px; border:1px solid " + t.border + "; background:" + t.paper + ";",
       gridLevelBox: "display:flex; flex-direction:column; gap:4px;",
       gridLevelLabel: "font-size:11px; font-weight:700; color:" + t.textFaint + ";",
       portListWrap: "display:flex; flex-direction:column; gap:4px; padding:0 20px 8px; max-height:236px; overflow-y:auto;",
       typeRowList: typeRowList,
       cellOffPh: cellSelList.length > 1 ? "여러 값" : "0",
       // 타입 · 제조사 · 치수는 타입 띠가 든다 — 개체 카드는 개체 몫만. 「전체 타입」 보기일 때만 타입 한 줄
+      // 「편집」을 누르면 개체 몫 칸이 열린다(2026-09-16 마스터) — 배치 · 설치 소프트웨어는 다른 화면이 소유하므로 읽기로 남고,
+      // 타입은 옆 「교체」 버튼의 일이다. 그래서 지금 열리는 것은 「소유 조직」 하나다.
       selAttrs: (sel ? [
         ...(selTypeObj ? [] : [{ k: "타입", v: selType.name + (selType.generic ? " (범용)" : "") }]),
-        { k: "소유 조직", v: sel.org },
+        { k: "소유 조직", v: instOrg, edit: true },
         { k: "설치 위치", v: sel.place ? sel.place[0] + " · " + sel.place[1] : null },
         { k: "설치 소프트웨어", v: sel.sw ? sel.sw + "건" : null },
-      ] : []).map(a => ({ k: a.k, v: a.v || (a.k === "설치 위치" ? "미배치" : "없음"), _valStyle: a.v ? fRead : fReadFaint })),
+      ] : []).map(a => ({
+        k: a.k,
+        v: a.v || (a.k === "설치 위치" ? "미배치" : "없음"),
+        _valStyle: a.v ? fRead : fReadFaint,
+        _editOn: !!(a.edit && editOn),
+        _readOn: !(a.edit && editOn),
+        val: a.v || "",
+        options: a.edit ? [{ value: "", label: "미지정" }].concat(this.ORGS.map(o => ({ value: o, label: o }))) : [],
+        _onChange: a.edit ? ((e) => { const v = e.target.value; this.setState(p => ({ instOrgs: Object.assign({}, p.instOrgs, { [sel.id]: v }) })); }) : (() => {}),
+      })),
+      attrSelWrap: "position:relative; flex:1; min-width:0;",
+      attrSelect: "width:100%; box-sizing:border-box; height:30px; padding:0 28px 0 9px; text-align:right; border:1px solid " + t.border + "; border-radius:5px; background:" + t.paper + "; color:" + t.text + "; font:inherit; font-size:12.5px; font-weight:600; appearance:none; cursor:pointer;",
 
       // ===== 개체 포트 절(#194 신설) =====
       editOn: editOn,

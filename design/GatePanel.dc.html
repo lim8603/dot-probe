@@ -22,7 +22,9 @@
       <div style="{{ title }}">{{ candidateNameText }}</div>
       <div style="{{ sub }}">{{ candidateSubText }}</div>
     </div>
-    <div style="{{ overallChip }}"><span style="{{ overallDot }}"></span>{{ overallLabel }}</div>
+    <sc-if value="{{ showOverall }}" hint-placeholder-val="{{ true }}">
+      <div style="{{ overallChip }}"><span style="{{ overallDot }}"></span>{{ overallLabel }}</div>
+    </sc-if>
   </div>
 
   <!-- ===== TARGET SUMMARY (Run Bundle 매니페스트) ===== -->
@@ -67,6 +69,10 @@
   </sc-if>
 
   <!-- checklist -->
+  <div style="{{ listHeadRow }}">
+    <span style="{{ summaryHeadTitle }}">{{ listHeadTitle }}</span>
+    <sc-if value="{{ hasDecidedAt }}" hint-placeholder-val="{{ false }}"><span style="{{ summaryHeadTag }}">{{ decidedAtText }}</span></sc-if>
+  </div>
   <div style="{{ listBox }}">
     <sc-for list="{{ items }}" as="it" hint-placeholder-count="4">
       <div style="{{ it._rowStyle }}">
@@ -87,20 +93,27 @@
     </sc-for>
   </div>
 
-  <!-- footer actions -->
-  <div style="{{ footer }}">
-    <div style="{{ footerNoteCol }}">
-      <div style="{{ footerNoteStyle }}">{{ footerNote }}</div>
-      <div style="{{ invariantRow }}">{{ lockIconEl }}배경당 라이브 솔루션은 최대 1개입니다.</div>
+  <!-- footer actions — 라이브는 실행 줄이 없다 -->
+  <sc-if value="{{ showFooter }}" hint-placeholder-val="{{ true }}">
+    <div style="{{ footer }}">
+      <div style="{{ footerNoteCol }}">
+        <sc-if value="{{ hasFooterNote }}" hint-placeholder-val="{{ true }}"><div style="{{ footerNoteStyle }}">{{ footerNote }}</div></sc-if>
+        <div style="{{ invariantRow }}">{{ lockIconEl }}배경당 라이브 솔루션은 최대 1개입니다.</div>
+      </div>
+      <div style="display:flex; align-items:center; gap:10px; flex:none;">
+        <sc-if value="{{ approved }}" hint-placeholder-val="{{ false }}">
+          <button style="{{ rollbackBtn }}" disabled="{{ actOff }}" title="{{ actTip }}" onClick="{{ onRollback }}">직전 버전으로 롤백</button>
+        </sc-if>
+        <sc-if value="{{ isDraft }}" hint-placeholder-val="{{ true }}">
+          <button style="{{ forceBtn }}" disabled="{{ actOff }}" title="{{ actTip }}" onClick="{{ openDialog }}">강제 승인</button>
+          <button style="{{ approveBtn }}" disabled="{{ actOff }}" title="{{ actTip }}" onClick="{{ onApprove }}">승인 → 라이브로 전환</button>
+        </sc-if>
+        <sc-if value="{{ isArchived }}" hint-placeholder-val="{{ false }}">
+          <button style="{{ reactivateBtn }}" disabled="{{ actOff }}" title="{{ actTip }}" onClick="{{ onReactivate }}">재활성화</button>
+        </sc-if>
+      </div>
     </div>
-    <div style="display:flex; align-items:center; gap:10px; flex:none;">
-      <sc-if value="{{ approved }}" hint-placeholder-val="{{ false }}">
-        <button style="{{ rollbackBtn }}" onClick="{{ onRollback }}">직전 버전으로 롤백</button>
-      </sc-if>
-      <button style="{{ forceBtn }}" onClick="{{ openDialog }}">강제 승인</button>
-      <button style="{{ approveBtn }}" onClick="{{ onApprove }}">승인 → 라이브로 전환</button>
-    </div>
-  </div>
+  </sc-if>
 
   <!-- FORCE-APPROVE DIALOG -->
   <sc-if value="{{ dialogOpen }}" hint-placeholder-val="{{ false }}">
@@ -120,7 +133,7 @@
 
 </div>
 </x-dc>
-<script type="text/x-dc" data-dc-script data-props="{&quot;$preview&quot;:{&quot;width&quot;:640,&quot;height&quot;:560},&quot;dark&quot;:{&quot;editor&quot;:&quot;boolean&quot;,&quot;default&quot;:false,&quot;tsType&quot;:&quot;boolean&quot;},&quot;scenario&quot;:{&quot;editor&quot;:&quot;enum&quot;,&quot;options&quot;:[&quot;pass&quot;,&quot;fail&quot;],&quot;default&quot;:&quot;pass&quot;,&quot;tsType&quot;:&quot;string&quot;},&quot;candidateName&quot;:{&quot;editor&quot;:&quot;text&quot;,&quot;default&quot;:&quot;Zone-A 피킹 라인&quot;,&quot;tsType&quot;:&quot;string&quot;},&quot;candidateSub&quot;:{&quot;editor&quot;:&quot;text&quot;,&quot;default&quot;:&quot;핀한 배경 v3 · a1f9…c2e4 → 프로덕션&quot;,&quot;tsType&quot;:&quot;string&quot;},&quot;triggerLabel&quot;:{&quot;editor&quot;:&quot;text&quot;,&quot;default&quot;:&quot;승격 시 · 배경 업데이트 시&quot;,&quot;tsType&quot;:&quot;string&quot;}}">
+<script type="text/x-dc" data-dc-script data-props="{&quot;$preview&quot;:{&quot;width&quot;:640,&quot;height&quot;:560},&quot;dark&quot;:{&quot;editor&quot;:&quot;boolean&quot;,&quot;default&quot;:false,&quot;tsType&quot;:&quot;boolean&quot;},&quot;state&quot;:{&quot;editor&quot;:&quot;enum&quot;,&quot;options&quot;:[&quot;draft&quot;,&quot;live&quot;,&quot;archived&quot;],&quot;default&quot;:&quot;draft&quot;,&quot;tsType&quot;:&quot;string&quot;},&quot;canAct&quot;:{&quot;editor&quot;:&quot;boolean&quot;,&quot;default&quot;:true,&quot;tsType&quot;:&quot;boolean&quot;},&quot;scenario&quot;:{&quot;editor&quot;:&quot;enum&quot;,&quot;options&quot;:[&quot;pass&quot;,&quot;fail&quot;],&quot;default&quot;:&quot;pass&quot;,&quot;tsType&quot;:&quot;string&quot;},&quot;candidateName&quot;:{&quot;editor&quot;:&quot;text&quot;,&quot;default&quot;:&quot;Zone-A 피킹 라인&quot;,&quot;tsType&quot;:&quot;string&quot;},&quot;candidateSub&quot;:{&quot;editor&quot;:&quot;text&quot;,&quot;default&quot;:&quot;핀한 배경 v3 · a1f9…c2e4 → 프로덕션&quot;,&quot;tsType&quot;:&quot;string&quot;},&quot;triggerLabel&quot;:{&quot;editor&quot;:&quot;text&quot;,&quot;default&quot;:&quot;승격 시 · 배경 업데이트 시&quot;,&quot;tsType&quot;:&quot;string&quot;},&quot;decidedAt&quot;:{&quot;editor&quot;:&quot;text&quot;,&quot;default&quot;:&quot;2026-07-15 09:10&quot;,&quot;tsType&quot;:&quot;string&quot;}}">
 class Component extends DCLogic {
   constructor(props) {
     super(props);
@@ -172,7 +185,13 @@ class Component extends DCLogic {
     const s = this.state;
     const dark = !!this.props.dark;
     const scenario = this.props.scenario || "pass";
-    const items0 = this.items(scenario);
+    const lifecycle = this.props.state || "draft";
+    const isDraft = lifecycle === "draft";
+    const isLive = lifecycle === "live";
+    const isArchived = lifecycle === "archived";
+    const canAct = this.props.canAct !== false;
+    // 라이브 · 보관은 올라올 때의 판정 기록이다 — 시나리오와 무관하게 전건 통과로 읽힌다
+    const items0 = isDraft ? this.items(scenario) : this.items("pass");
     const allPass = items0.every(i => i.kind === "pass");
 
     const statusStyle = (kind) => {
@@ -195,26 +214,30 @@ class Component extends DCLogic {
       _iconWrap: iconWrap(i.kind), _statusStyle: statusStyle(i.kind), _rowStyle: rowBase,
     }));
 
-    const overall = allPass
+    const overall = isLive
+      ? { label: "이미 라이브", bg: "#2E7D32", color: "#fff", dot: "#8BC34A" }
+      : isArchived
+      ? { label: "보관됨", bg: t.chipBg, color: t.chipText, dot: t.textFaint }
+      : allPass
       ? { label: s.approved ? "라이브 전환됨" : "라이브 전환 준비됨", bg: "#2E7D32", color: "#fff", dot: "#8BC34A" }
       : { label: "승격 차단됨", bg: dark ? "#3a2a2a" : "#fdecea", color: "#D32F2F", dot: "#D32F2F" };
 
     // target summary — Run Bundle manifest (this gate promotes ANY changed axis, not just SW)
     const summaryDefs = [
       { label: "솔루션", value: "Zone-A 피킹 라인", changed: false },
-      { label: "핀한 배경", value: "v3 · a1f9…c2e4", changed: true },
-      { label: "오버레이", value: "노드 24 · 링크 31", changed: true },
+      { label: "핀한 배경", value: "B동-1층 · v3", changed: true },
+      { label: "오버레이", value: "노드 24 · 링크 31 · 영역 6 · 설비 9", changed: true },
       { label: "트래픽 정책", value: "Cost-Aware A* · 규칙셋 B", changed: false },
       { label: "로봇 배정", value: "AMR-Lift 300 ×4", changed: false },
-      { label: "소프트웨어", value: "v2.4.1", changed: false },
+      { label: "소프트웨어", value: "관제 v2.4.1", changed: false },
     ];
     const summaryCardBase = "display:flex; flex-direction:column; gap:5px; padding:12px 14px; border:1px solid " + t.border + "; border-radius:8px; background:" + (dark ? "#1a1a1a" : "#fafbfc") + ";";
     const summaryCardChanged = "display:flex; flex-direction:column; gap:5px; padding:12px 14px; border:1px solid " + (dark ? "rgba(66,165,245,.4)" : "rgba(21,101,192,.3)") + "; border-radius:8px; background:" + (dark ? "rgba(66,165,245,.08)" : "rgba(21,101,192,.05)") + ";";
     const summaryItems = summaryDefs.map(c => ({ label: c.label, value: c.value, changed: c.changed, _cardStyle: c.changed ? summaryCardChanged : summaryCardBase }));
 
-    const approveBtn = allPass && !s.approved
-      ? "white-space:nowrap; flex:none; background:" + t.primary + "; color:#fff; border:none; border-radius:4px; padding:10px 22px; font:inherit; font-size:14px; font-weight:600; cursor:pointer;"
-      : "white-space:nowrap; flex:none; background:" + (dark ? "#2a2a2a" : "rgba(0,0,0,.08)") + "; color:" + t.textFaint + "; border:none; border-radius:4px; padding:10px 22px; font:inherit; font-size:14px; font-weight:600; cursor:default;";
+    const btnOn = "white-space:nowrap; flex:none; background:" + t.primary + "; color:#fff; border:none; border-radius:4px; padding:10px 22px; font:inherit; font-size:14px; font-weight:600; cursor:pointer;";
+    const btnDim = "white-space:nowrap; flex:none; background:" + (dark ? "#2a2a2a" : "rgba(0,0,0,.08)") + "; color:" + t.textFaint + "; border:none; border-radius:4px; padding:10px 22px; font:inherit; font-size:14px; font-weight:600; cursor:default;";
+    const approveBtn = allPass && !s.approved && canAct ? btnOn : btnDim;
 
     const reasonOk = s.reason.trim().length > 0;
 
@@ -242,19 +265,25 @@ class Component extends DCLogic {
       summaryLabel: "font-size:11px; font-weight:600; color:" + t.textFaint + "; text-transform:uppercase; letter-spacing:.02em;",
       summaryValue: "font-size:13px; font-weight:600; color:" + t.text + "; line-height:1.4;",
       changedDot: "width:6px; height:6px; border-radius:50%; background:" + t.primary + "; flex:none;",
+      // 라이브는 헤드 제목 옆에서 이미 말한다 — 「이미 라이브」 칩을 걷었다(2026-09-16 마스터)
+      showOverall: !isLive,
       overallDot: "width:7px; height:7px; border-radius:50%; background:" + overall.dot + ";",
       overallLabel: overall.label,
 
-      showWarn: !allPass && !s.approved,
+      showWarn: isDraft && !allPass && !s.approved,
       warnBanner: "display:flex; align-items:center; gap:10px; margin:18px 24px 0; padding:12px 14px; border-radius:6px; background:" + (dark ? "rgba(211,47,47,.14)" : "#fdecea") + "; border:1px solid " + (dark ? "rgba(211,47,47,.4)" : "#f5c6c0") + "; color:#D32F2F; font-size:13.5px; font-weight:500;",
       warnText: "승격 조건 미충족 — " + items0.filter(i => i.kind !== "pass").length + "개 항목이 통과하지 못했습니다.",
 
-      approved: s.approved,
+      approved: isDraft && s.approved,
       okBanner: "display:flex; align-items:center; gap:10px; margin:18px 24px 0; padding:12px 14px; border-radius:6px; background:" + (dark ? "rgba(46,125,50,.16)" : "#e8f5e9") + "; border:1px solid " + (dark ? "rgba(46,125,50,.4)" : "#b8e0ba") + "; color:#2E7D32; font-size:13.5px; font-weight:500;",
       approvedText: s.approvedText,
-      rolledBack: s.rolledBack,
+      rolledBack: isDraft && s.rolledBack,
       rollbackBanner: "display:flex; align-items:center; gap:10px; margin:18px 24px 0; padding:12px 14px; border-radius:6px; background:" + (dark ? "rgba(66,165,245,.12)" : "rgba(21,101,192,.07)") + "; border:1px solid " + (dark ? "rgba(66,165,245,.35)" : "rgba(21,101,192,.2)") + "; color:" + t.primary + "; font-size:13.5px; font-weight:500;",
 
+      listHeadRow: "display:flex; align-items:center; gap:9px; margin:18px 24px 2px;",
+      listHeadTitle: isDraft ? "검증 항목" : "판정 기록",
+      hasDecidedAt: !isDraft,
+      decidedAtText: (this.props.decidedAt || "2026-07-15 09:10") + " 판정",
       listBox: "padding:6px 6px 0;",
       items: items,
       itemTitle: "font-size:15px; font-weight:600; color:" + t.text + "; margin-bottom:3px;",
@@ -264,15 +293,25 @@ class Component extends DCLogic {
       footer: "display:flex; align-items:flex-start; justify-content:space-between; gap:16px; padding:18px 24px; border-top:1px solid " + t.border + "; background:" + t.headBg + "; margin-top:auto;",
       footerNoteCol: "flex:1; min-width:0; display:flex; flex-direction:column; gap:6px;",
       footerNoteStyle: "font-size:13px; line-height:1.5; color:" + t.textMute + ";",
-      footerNote: allPass ? "직전 버전은 롤백용으로 보존됩니다 (원클릭 롤백)." : "모든 항목이 통과되어야 전환할 수 있습니다.",
+      footerNote: isDraft ? (allPass ? "직전 버전은 롤백용으로 보존됩니다 (원클릭 롤백)." : "모든 항목이 통과되어야 전환할 수 있습니다.") : "",
+      hasFooterNote: isDraft,
+      showFooter: !isLive,
+      isDraft: isDraft,
+      isArchived: isArchived,
+      actOff: !canAct,
+      actTip: canAct ? "" : "솔루션 승격 권한이 없습니다",
       invariantRow: "display:flex; align-items:center; gap:6px; font-size:12px; color:" + t.textFaint + ";",
       lockIconEl: this.icon("lock", 12),
-      rollbackBtn: "white-space:nowrap; flex:none; background:transparent; color:" + t.textMute + "; border:1px solid " + t.border + "; border-radius:4px; padding:10px 16px; font:inherit; font-size:14px; font-weight:600; cursor:pointer;",
-      onRollback: () => this.setState({ approved: false, approvedText: "", rolledBack: true }),
-      forceBtn: "white-space:nowrap; flex:none; background:transparent; color:#F57C00; border:1px solid " + (dark ? "rgba(245,124,0,.5)" : "rgba(245,124,0,.55)") + "; border-radius:4px; padding:10px 18px; font:inherit; font-size:14px; font-weight:600; cursor:pointer;",
+      rollbackBtn: "white-space:nowrap; flex:none; background:transparent; color:" + (canAct ? t.textMute : t.textFaint) + "; border:1px solid " + t.border + "; border-radius:4px; padding:10px 16px; font:inherit; font-size:14px; font-weight:600; cursor:" + (canAct ? "pointer" : "default") + ";",
+      onRollback: () => canAct && this.setState({ approved: false, approvedText: "", rolledBack: true }),
+      forceBtn: canAct
+        ? "white-space:nowrap; flex:none; background:transparent; color:#F57C00; border:1px solid " + (dark ? "rgba(245,124,0,.5)" : "rgba(245,124,0,.55)") + "; border-radius:4px; padding:10px 18px; font:inherit; font-size:14px; font-weight:600; cursor:pointer;"
+        : "white-space:nowrap; flex:none; background:transparent; color:" + t.textFaint + "; border:1px solid " + t.border + "; border-radius:4px; padding:10px 18px; font:inherit; font-size:14px; font-weight:600; cursor:default;",
       approveBtn: approveBtn,
-      onApprove: () => allPass && !s.approved && this.setState({ approved: true, rolledBack: false, approvedText: "승격이 승인되었습니다 · " + new Date().toLocaleDateString("ko-KR") }),
-      openDialog: () => this.setState({ dialogOpen: true }),
+      onApprove: () => canAct && allPass && !s.approved && this.setState({ approved: true, rolledBack: false, approvedText: "승격이 승인되었습니다 · " + new Date().toLocaleDateString("ko-KR") }),
+      reactivateBtn: canAct ? btnOn : btnDim,
+      onReactivate: () => {},
+      openDialog: () => canAct && this.setState({ dialogOpen: true }),
 
       dialogOpen: s.dialogOpen,
       overlay: "position:absolute; inset:0; background:rgba(0,0,0," + (dark ? ".6" : ".4") + "); display:flex; align-items:center; justify-content:center; padding:24px; z-index:10;",

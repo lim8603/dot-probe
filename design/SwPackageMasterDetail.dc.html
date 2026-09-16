@@ -64,6 +64,7 @@
           <div style="{{ headCellRight }}">릴리즈</div>
           <div style="{{ headCell }}">최신 버전</div>
           <div style="{{ headCellRight }}">설치본</div>
+          <div></div>
         </div>
         <div style="{{ rowsBox }}">
           <sc-for list="{{ pkgRows }}" as="p" hint-placeholder-count="5">
@@ -73,6 +74,7 @@
               <div style="{{ cellNumStyle }}">{{ p.relCount }}</div>
               <div><span style="{{ chipCap }}">{{ p.latest }}</span></div>
               <div style="{{ cellNumStyle }}">{{ p.instCount }}</div>
+              <button style="{{ p._delStyle }}" title="{{ p.delTip }}" onClick="{{ p._onDel }}">{{ trashIconSm }}</button>
             </div>
           </sc-for>
         </div>
@@ -110,7 +112,7 @@
             </div>
           </div>
           <sc-if value="{{ pkgEditOpen }}" hint-placeholder-val="{{ false }}">
-            <div style="{{ editBar }}">편집 중 — 고칠 수 있는 것은 설명과 제조사입니다. 이름과 분류는 계열의 정체라 여기서 바꾸지 않습니다.</div>
+            <div style="{{ editBar }}">편집 중 — 설명과 아래 세 칸(제조사 · 분류 · 지원 OS)을 고칩니다. 이름은 계열의 정체라 여기서 바꾸지 않습니다.</div>
             <div style="{{ descEditWrap }}">
               <label style="{{ assignLabel }}">설명</label>
               <textarea style="{{ descEditInput }}" value="{{ pkgDesc }}" onChange="{{ onPkgDesc }}"></textarea>
@@ -133,7 +135,33 @@
                 <div style="{{ attrVal }}">{{ pkgMakerValue }}</div>
               </sc-if>
             </div>
-            <sc-for list="{{ pkgAttrs }}" as="a" hint-placeholder-count="5">
+            <div>
+              <div style="{{ attrKey }}">분류 (라벨)</div>
+              <sc-if value="{{ pkgEditOpen }}" hint-placeholder-val="{{ false }}">
+                <div style="{{ attrChipRow }}">
+                  <sc-for list="{{ pkgTargetChips }}" as="tc" hint-placeholder-count="3">
+                    <span style="{{ tc._style }}" onClick="{{ tc._onClick }}">{{ tc.label }}</span>
+                  </sc-for>
+                </div>
+              </sc-if>
+              <sc-if value="{{ pkgReadOnly }}" hint-placeholder-val="{{ true }}">
+                <div style="{{ attrVal }}">{{ pkgTargetValue }}</div>
+              </sc-if>
+            </div>
+            <div>
+              <div style="{{ attrKey }}">지원 OS</div>
+              <sc-if value="{{ pkgEditOpen }}" hint-placeholder-val="{{ false }}">
+                <div style="{{ attrChipRow }}">
+                  <sc-for list="{{ pkgOsChips }}" as="oc" hint-placeholder-count="3">
+                    <span style="{{ oc._style }}" onClick="{{ oc._onClick }}">{{ oc.label }}</span>
+                  </sc-for>
+                </div>
+              </sc-if>
+              <sc-if value="{{ pkgReadOnly }}" hint-placeholder-val="{{ true }}">
+                <div style="{{ attrVal }}">{{ pkgOsValue }}</div>
+              </sc-if>
+            </div>
+            <sc-for list="{{ pkgAttrs }}" as="a" hint-placeholder-count="4">
               <div>
                 <div style="{{ attrKey }}">{{ a.k }}<span style="{{ a._starStyle }}" aria-hidden="true">{{ a.star }}</span></div>
                 <div style="{{ a._valStyle }}">{{ a.v }}</div>
@@ -178,6 +206,7 @@
           <div style="{{ headCell }}">OS</div>
           <div style="{{ headCell }}">서명</div>
           <div style="{{ headCell }}">등록</div>
+          <div></div>
         </div>
         <div style="{{ rowsBox }}">
           <sc-for list="{{ relRows }}" as="r" hint-placeholder-count="6">
@@ -193,6 +222,7 @@
               </div>
               <div><span style="{{ r._sigStyle }}">{{ r.sigLabel }}</span></div>
               <div style="{{ cellMuteStyle }}">{{ r.date }}</div>
+              <button style="{{ r._delStyle }}" title="{{ r.delTip }}" onClick="{{ r._onDel }}">{{ trashIconSm }}</button>
             </div>
           </sc-for>
         </div>
@@ -778,6 +808,7 @@ class Component extends DCLogic {
       instView: "reg", foundSel: null, foundQuery: "", foundPage: 0, assignOrg: "", manualOpen: false, manualHost: "", manualAddr: "",
       instOrgOverride: {}, notice: "",
       pkgEditOpen: false, pkgDescOverride: {}, pkgMakerOverride: {},
+      pkgTargetsOverride: {}, pkgOsOverride: {},
     };
   }
 
@@ -1123,9 +1154,11 @@ class Component extends DCLogic {
 
     // ---------- shared styles ----------
     const headCell = "font-size:11.5px; font-weight:600; color:" + t.textFaint + "; text-transform:uppercase; letter-spacing:.03em;";
+    // 행 액션 휴지통 공통 기하 28×28(다른 원장과 같은 벌 · 2026-09-16 마스터)
+    const rowTrash = (off) => "flex:none; width:28px; height:28px; padding:0; display:flex; align-items:center; justify-content:center; box-sizing:border-box; border-radius:4px; border:1px solid " + (off ? t.border : "rgba(211,47,47,.45)") + "; background:transparent; color:" + (off ? t.textFaint : "#D32F2F") + "; cursor:" + (off ? "default" : "pointer") + ";";
     const gridCols = {
-      pkg: "grid-template-columns:1.5fr 1fr 0.55fr 0.8fr 0.6fr;",
-      rel: "grid-template-columns:1.3fr 0.75fr 0.95fr 0.95fr;",
+      pkg: "grid-template-columns:1.5fr 1fr 0.55fr 0.8fr 0.6fr 28px;",
+      rel: "grid-template-columns:1.3fr 0.75fr 0.95fr 0.95fr 28px;",
       inst: "grid-template-columns:1.35fr 0.95fr 1fr 0.8fr 0.85fr;",
     };
     const foundCols = "grid-template-columns:1.7fr 0.7fr 0.7fr;";
@@ -1152,6 +1185,10 @@ class Component extends DCLogic {
       latest: p.releases[0].ver, instCount: instCountOf(p.id),
       _rowStyle: rowStyle(gridCols.pkg, p.id === s.selPkg),
       _onClick: () => this.setState({ selPkg: p.id, pkgEditOpen: false }),
+      // 삭제 = 행 끝 휴지통 하나(2026-09-16 마스터) · 설치본이 있으면 색을 걷고 사유는 툴팁(409)
+      delTip: instCountOf(p.id) ? ("설치본 " + instCountOf(p.id) + "건이 남아 지울 수 없습니다") : "이 계열을 지웁니다",
+      _delStyle: rowTrash(!!instCountOf(p.id)),
+      _onDel: (e) => { if (e) e.stopPropagation(); },
     }));
     // 「한글 이름」은 걷었다 (S-4, Master #146) — 계약에 없고 생기지도 않는다.
     // 언어 축(ko·en·zh)이라 칸 하나로는 답이 안 서고, 별칭이 필요해지면 그때 alias 로 선다.
@@ -1161,11 +1198,24 @@ class Component extends DCLogic {
     const pkgDesc = selPkgObj
       ? (s.pkgDescOverride[selPkgObj.id] !== undefined ? s.pkgDescOverride[selPkgObj.id] : selPkgObj.desc)
       : "";
+    // 배너 앞 세 칸 = 제조사 · 분류 · 지원 OS(2026-09-16 마스터) — 편집이 여는 것도 이 셋이다.
+    // 분류 · 지원 OS 는 값이 여럿이라 칩 켜고 끄기로 고친다(계열이 선언하는 값이고 릴리즈가 상속한다).
+    const pkgTargets = selPkgObj
+      ? ((s.pkgTargetsOverride || {})[selPkgObj.id] || selPkgObj.targets || [])
+      : [];
+    const pkgOsDefault = selPkgObj
+      ? Array.from(new Set(selPkgObj.releases.reduce((acc, r) => acc.concat(r.builds.map(b => b.os)), [])))
+      : [];
+    const pkgOs = selPkgObj ? ((s.pkgOsOverride || {})[selPkgObj.id] || pkgOsDefault) : [];
+    const toggleIn = (name, key, list, v) => this.setState(p => {
+      const cur = (p[name] || {})[key] || list;
+      const nx = cur.indexOf(v) >= 0 ? cur.filter(x => x !== v) : cur.concat([v]);
+      return { [name]: Object.assign({}, p[name], { [key]: nx }) };
+    });
+    const attrChip = (on) => "display:inline-flex; align-items:center; height:26px; padding:0 10px; border-radius:13px; font-size:12px; font-weight:700; cursor:pointer; box-sizing:border-box; border:1px solid " + (on ? t.primary : t.border) + "; background:" + (on ? (dark ? "rgba(66,165,245,.16)" : "rgba(21,101,192,.08)") : "transparent") + "; color:" + (on ? t.primary : t.textMute) + ";";
     const pkgAttrs = selPkgObj ? [
-      { k: "분류 (라벨)", v: this.targetLabel(selPkgObj), star: "", _starStyle: "", _valStyle: attrVal },
       { k: "릴리즈 수", v: selPkgObj.releases.length + "건", star: "", _starStyle: "", _valStyle: attrVal },
       { k: "최신 버전", v: selPkgObj.releases[0].ver, star: "", _starStyle: "", _valStyle: attrVal },
-      { k: "지원 OS", v: Array.from(new Set(selPkgObj.releases.reduce((acc, r) => acc.concat(r.builds.map(b => b.os)), []))).map(o => this.OSLABEL()[o]).join(" · "), star: "", _starStyle: "", _valStyle: attrVal },
       { k: "최초 등록", v: selPkgObj.first, star: "", _starStyle: "", _valStyle: attrVal },
       { k: "설치본 수", v: instCountOf(selPkgObj.id) + "건", star: "", _starStyle: "", _valStyle: attrVal },
     ] : [];
@@ -1182,6 +1232,12 @@ class Component extends DCLogic {
         _sigStyle: sigChip(allOk),
         _rowStyle: rowStyle(gridCols.rel, r.id === s.selRel),
         _onClick: () => this.setState({ selRel: r.id }),
+        // 발행 후 불변이라 고치는 일은 없고, 지우는 것만 있다 — 깔린 설치본이 있으면 막는다
+        delTip: this.INSTANCES.filter(i => i.pkgId === r.pkgId && i.ver === r.ver).length
+          ? ("이 버전을 쓰는 설치본 " + this.INSTANCES.filter(i => i.pkgId === r.pkgId && i.ver === r.ver).length + "건이 있어 지울 수 없습니다")
+          : "이 릴리즈를 지웁니다",
+        _delStyle: rowTrash(this.INSTANCES.filter(i => i.pkgId === r.pkgId && i.ver === r.ver).length > 0),
+        _onDel: (e) => { if (e) e.stopPropagation(); },
       };
     });
     const selRelObj = allReleases.find(r => r.id === s.selRel) || null;
@@ -1486,7 +1542,20 @@ class Component extends DCLogic {
 
       noPkg: !selPkgObj, hasPkg: !!selPkgObj,
       pkgName: selPkgObj ? selPkgObj.name : "", pkgDesc: pkgDesc,
-      pkgTargetLabel: this.targetLabel(selPkgObj), pkgAttrs: pkgAttrs,
+      pkgTargetLabel: pkgTargets.map(x => this.TARGETS()[x]).join(" · "), pkgAttrs: pkgAttrs,
+      attrChipRow: "display:flex; flex-wrap:wrap; gap:6px; margin-top:5px;",
+      pkgTargetValue: pkgTargets.map(x => this.TARGETS()[x]).join(" · ") || "지정 없음",
+      pkgTargetChips: Object.keys(this.TARGETS()).map(k => ({
+        label: this.TARGETS()[k],
+        _style: attrChip(pkgTargets.indexOf(k) >= 0),
+        _onClick: () => { if (selPkgObj) toggleIn("pkgTargetsOverride", selPkgObj.id, selPkgObj.targets || [], k); },
+      })),
+      pkgOsValue: pkgOs.map(o => this.OSLABEL()[o]).join(" · ") || "지정 없음",
+      pkgOsChips: Object.keys(this.OSLABEL()).map(k => ({
+        label: this.OSLABEL()[k],
+        _style: attrChip(pkgOs.indexOf(k) >= 0),
+        _onClick: () => { if (selPkgObj) toggleIn("pkgOsOverride", selPkgObj.id, pkgOsDefault, k); },
+      })),
       // 계열에서 사람이 정하는 값은 설명과 제조사 둘뿐이다 — 이름·분류는 정체라 열지 않는다.
       pkgEditOpen: !!s.pkgEditOpen && !!selPkgObj,
       pkgReadOnly: !s.pkgEditOpen || !selPkgObj,
@@ -1534,7 +1603,7 @@ class Component extends DCLogic {
       opsWrap: "padding:18px 20px 20px; border-bottom:1px solid " + t.border + "; flex:none;",
       opsRow: "display:flex; gap:8px; flex-wrap:wrap;",
       opButtons: opButtons,
-      installIconEl: this.icon("download", 15), playIconEl: this.icon("play", 15), stopIconEl: this.icon("stop", 13), updateIconEl: this.icon("update", 15), trashIconEl: this.icon("trash", 15),
+      installIconEl: this.icon("download", 15), playIconEl: this.icon("play", 15), stopIconEl: this.icon("stop", 13), updateIconEl: this.icon("update", 15), trashIconEl: this.icon("trash", 15), trashIconSm: this.icon("trash", 14),
       installWrap: "margin-top:12px; display:flex; flex-direction:column; gap:8px;",
       installToggleStyle: "display:inline-flex; align-items:center; gap:6px; background:" + t.primary + "; color:#fff; border:1px solid " + t.primary + "; border-radius:4px; padding:8px 14px; font:inherit; font-size:13px; font-weight:600; cursor:pointer; white-space:nowrap;",
       installForm: "display:flex; align-items:center; gap:8px; padding:12px; border:1px solid " + t.border + "; border-radius:8px; background:" + t.cardBg + ";",

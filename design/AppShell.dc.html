@@ -359,35 +359,6 @@
                   </div>
                 </sc-if>
 
-                <sc-if value="{{ canOverride }}" hint-placeholder-val="{{ true }}">
-                  <div style="{{ offBadgeWrap }}">
-                    <div style="{{ offBadge }}" onClick="{{ toggleOffList }}" title="{{ ttOffList }}">{{ offBadgeText }}</div>
-                    <sc-if value="{{ offListOpen }}" hint-placeholder-val="{{ false }}">
-                      <div style="{{ offListCard }}">
-                        <div style="{{ offListHead }}">
-                          <span style="{{ offListTitle }}">{{ txOffList }}</span>
-                          <span style="{{ popupCloseBtn2 }}" onClick="{{ toggleOffList }}">{{ closeIcon }}</span>
-                        </div>
-                        <div style="{{ offListBody }}">
-                          <sc-for list="{{ offRows }}" as="orow" hint-placeholder-count="2">
-                            <div style="{{ orow._row }}">
-                              <span style="{{ orow._kindStyle }}">{{ orow.kind }}</span>
-                              <div style="{{ orow._mid }}">
-                                <span style="{{ orow._nameStyle }}">{{ orow.name }}</span>
-                                <span style="{{ orow._metaStyle }}">{{ orow.meta }}</span>
-                              </div>
-                              <span style="{{ orow._revertStyle }}" onClick="{{ orow._onRevert }}">{{ txRevertShort }}</span>
-                            </div>
-                          </sc-for>
-                          <sc-if value="{{ offListEmpty }}" hint-placeholder-val="{{ false }}">
-                            <div style="{{ offListEmptyStyle }}">{{ txAsDesigned }}</div>
-                          </sc-if>
-                        </div>
-                      </div>
-                    </sc-if>
-                  </div>
-                </sc-if>
-
                 <div style="{{ minimap }}">
                   <div style="{{ minimapViewport }}"></div>
                 </div>
@@ -435,6 +406,34 @@
                       </sc-for>
                     </div>
                     <span style="{{ modeBadge }}">{{ modeBadgeIconEl }}{{ modeBadgeText }}</span>
+                    <sc-if value="{{ showOffCell }}" hint-placeholder-val="{{ true }}">
+                      <span style="{{ offPillWrap }}">
+                        <span style="{{ offPillStyle }}" onClick="{{ toggleOffList }}" title="{{ ttOffList }}">{{ offPillText }}</span>
+                        <sc-if value="{{ offListOpen }}" hint-placeholder-val="{{ false }}">
+                          <div style="{{ offListCard }}">
+                            <div style="{{ offListHead }}">
+                              <span style="{{ offListTitle }}">{{ txOffList }}</span>
+                              <span style="{{ popupCloseBtn2 }}" onClick="{{ toggleOffList }}">{{ closeIcon }}</span>
+                            </div>
+                            <div style="{{ offListBody }}">
+                              <sc-for list="{{ offRows }}" as="orow" hint-placeholder-count="2">
+                                <div style="{{ orow._row }}">
+                                  <span style="{{ orow._kindStyle }}">{{ orow.kind }}</span>
+                                  <div style="{{ orow._mid }}">
+                                    <span style="{{ orow._nameStyle }}">{{ orow.name }}</span>
+                                    <span style="{{ orow._metaStyle }}">{{ orow.meta }}</span>
+                                  </div>
+                                  <span style="{{ orow._revertStyle }}" onClick="{{ orow._onRevert }}">{{ txRevertShort }}</span>
+                                </div>
+                              </sc-for>
+                              <sc-if value="{{ offListEmpty }}" hint-placeholder-val="{{ false }}">
+                                <div style="{{ offListEmptyStyle }}">{{ txAsDesigned }}</div>
+                              </sc-if>
+                            </div>
+                          </div>
+                        </sc-if>
+                      </span>
+                    </sc-if>
                     <span style="{{ rewindSpacer }}"></span>
                     <sc-if value="{{ showBackToLive }}" hint-placeholder-val="{{ false }}">
                       <button style="{{ backToLiveStyle }}" onClick="{{ onBackToLive }}">{{ backToLiveIcon }}{{ txBackToLive }}</button>
@@ -599,9 +598,6 @@
           </sc-if>
           <sc-if value="{{ isSw }}" hint-placeholder-val="{{ false }}">
             <dc-import name="SwPackageMasterDetail" dark="{{ dark }}" preselect="{{ true }}" hint-size="100%,700px" style="width:100%; height:100%;"></dc-import>
-          </sc-if>
-          <sc-if value="{{ isPromote }}" hint-placeholder-val="{{ false }}">
-            <dc-import name="PromoteView" dark="{{ dark }}" hint-size="100%,780px" style="width:100%; height:100%;"></dc-import>
           </sc-if>
           <sc-if value="{{ isMaps }}" hint-placeholder-val="{{ false }}">
             <dc-import name="MapMasterDetail" dark="{{ dark }}" preselect="{{ true }}" hint-size="100%,700px" style="width:100%; height:100%;"></dc-import>
@@ -980,7 +976,6 @@ class Component extends DCLogic {
       { label: "솔루션", items: [
         { key: "manage", label: "관리", icon: "list", view: "manage" },
         { key: "compare", label: "비교", icon: "compare", view: "compare" },
-        { key: "promote", label: "승격", icon: "verified", view: "promote" },
         { key: "deploy", label: "배포", icon: "rocket", view: "deploy" },
       ]},
       // 시뮬레이터 제어는 운영·솔루션 라이프사이클·기준정보 어디에도 속하지 않는다 → 독립 섹션.
@@ -1149,7 +1144,7 @@ class Component extends DCLogic {
     ];
     this.EN = {
       "운영": "Operations", "솔루션": "Solutions", "시뮬레이션": "Simulation", "기준정보": "Master data", "시스템": "System", "설정": "Settings",
-      "관제": "Control", "규칙": "Rules", "분석": "Analytics", "관리": "Manage", "비교": "Compare", "승격": "Promote", "배포": "Deploy",
+      "관제": "Control", "규칙": "Rules", "분석": "Analytics", "관리": "Manage", "비교": "Compare", "배포": "Deploy",
       "주문": "Orders", "로봇": "Robots", "환경": "Environment", "규약": "Protocols",
       "조직": "Organization", "사용자": "Users", "배경": "Backgrounds", "로봇": "Robots", "설비": "Equipment", "운반물": "Payloads",
       "작업지시서": "Work instructions", "작업양식": "Job templates", "소프트웨어": "Software",
@@ -1545,7 +1540,7 @@ class Component extends DCLogic {
     }));
     const navTip = navCollapsed ? s.navTip : null;
 
-    const wired = ["control", "rules", "analytics", "manage", "compare", "promote", "deploy", "ordersim", "robotsim", "org", "users", "maps", "robots", "equip", "payload", "worksheet", "tasktemplate", "settings", "sw", "protocol"];
+    const wired = ["control", "rules", "analytics", "manage", "compare", "deploy", "ordersim", "robotsim", "org", "users", "maps", "robots", "equip", "payload", "worksheet", "tasktemplate", "settings", "sw", "protocol"];
 
     // live selector bar
     const liveBase = "display:flex; align-items:center; gap:8px; padding:7px 14px; border-radius:8px; font-size:13px; font-weight:600; color:" + t.textMute + "; background:transparent; border:1px solid " + t.border + "; cursor:pointer; white-space:nowrap; flex:none;";
@@ -1848,6 +1843,7 @@ class Component extends DCLogic {
       "robot:R-033": { by: "박관제", at: "13:58", why: "" },
     };
     const enOff = s.enOff || EN_SEED;
+    const offN = Object.keys(enOff).length;
     const isEnOff = (kind, id) => !!enOff[kind + ":" + id];
     const setEnOff = (kind, id, rec) => this.setState(p => {
       const nx = Object.assign({}, p.enOff || EN_SEED);
@@ -2351,7 +2347,6 @@ class Component extends DCLogic {
       onOpenSolutionDetail: (name, life) => this.setState({ manageDetail: { name, life } }),
       onBackToManageList: () => this.setState({ manageDetail: null }),
       isCompare: s.view === "compare",
-      isPromote: s.view === "promote",
       isDeploy: s.view === "deploy",
       isMaps: s.view === "maps",
       isOrg: s.view === "org",
@@ -2375,7 +2370,7 @@ class Component extends DCLogic {
       isSettings: s.view === "settings",
       isPlaceholder: wired.indexOf(s.view) === -1,
 
-      liveBar: "display:flex; flex-wrap:wrap; align-items:center; gap:16px; row-gap:10px; padding:12px 28px; border-bottom:1px solid " + t.border + "; background:" + t.shell + "; flex:none;",
+      liveBar: "position:relative; display:flex; flex-wrap:wrap; align-items:center; gap:16px; row-gap:10px; padding:12px 28px; border-bottom:1px solid " + t.border + "; background:" + t.shell + "; flex:none;",
       liveBarLabel: "font-size:11.5px; font-weight:700; color:" + t.textFaint + "; text-transform:uppercase; letter-spacing:.05em; flex:none; white-space:nowrap;",
 
       // ---- KPI/알람 스트립 ----
@@ -2597,16 +2592,16 @@ class Component extends DCLogic {
       objPopup: "position:absolute; z-index:19; left:34%; top:24%; width:236px; border-radius:10px; overflow:hidden; box-shadow:0 10px 28px rgba(0,0,0,.28); background:" + t.shell + "; border:1px solid " + t.border + ";",
       popupFootBtn: "padding:9px 12px; border-top:1px solid " + t.border + "; font-size:11.5px; font-weight:700; color:" + t.primary + "; cursor:pointer; text-align:center;",
 
-      // 「지금 꺼진 것」 — 맵 옆에서 읽고 그 자리에서 되돌린다(운영 패널 탭을 늘리지 않는다)
-      offBadgeWrap: "position:absolute; z-index:18; left:14px; bottom:14px;",
-      offBadge: "display:inline-flex; align-items:center; gap:6px; height:28px; padding:0 11px; border-radius:14px; cursor:pointer; white-space:nowrap; font-size:11.5px; font-weight:700; background:" + t.shell + "; border:1px " + (Object.keys(enOff).length ? "dashed " + (dark ? "#bdbdbd" : "#616161") : "solid " + t.border) + "; color:" + (Object.keys(enOff).length ? t.text : t.textFaint) + ";",
-      offBadgeText: Object.keys(enOff).length
-        ? T("지금 꺼진 것 " + Object.keys(enOff).length, Object.keys(enOff).length + " disabled now")
-        : T("설계값 그대로", "As designed"),
+      // 「지금 꺼진 것」 = 되감기 띠의 라이브 배지 옆 알약 버튼(2026-09-16 마스터 요청) — KPI 띠 다섯째 칸에서 옮겼다.
+      // 라이브 배지와 같은 기하(25px · radius 13)라 한 벌로 읽히고, 목록은 버튼 위로 올라온다. 0 이면 값이 「설계값 그대로」로 바뀐다.
+      showOffCell: canOverride,
+      offPillWrap: "position:relative; display:inline-flex; flex:none;",
+      offPillStyle: "display:inline-flex; align-items:center; gap:6px; height:25px; padding:0 11px; border-radius:13px; font-size:11.5px; font-weight:700; font-variant-numeric:tabular-nums; white-space:nowrap; box-sizing:border-box; cursor:pointer; color:" + (offN ? "#F57C00" : t.textFaint) + "; background:" + (offN ? (dark ? "rgba(245,124,0,.16)" : "rgba(245,124,0,.10)") : "transparent") + "; border:1px " + (offN ? "solid" : "dashed") + " " + (offN ? "#F57C00" : t.border) + ";",
+      offPillText: offN ? T("비활성화 " + offN + "건", offN + " disabled") : T("설계값 그대로", "As designed"),
       ttOffList: T("라이브 오버라이드 목록", "Live overrides"),
       offListOpen: !!s.offListOpen,
       toggleOffList: () => this.setState(p => ({ offListOpen: !p.offListOpen })),
-      offListCard: "position:absolute; left:0; bottom:36px; width:296px; max-height:280px; display:flex; flex-direction:column; border-radius:10px; overflow:hidden; background:" + t.shell + "; border:1px solid " + t.border + "; box-shadow:0 12px 30px rgba(0,0,0,.28);",
+      offListCard: "position:absolute; z-index:40; left:0; bottom:calc(100% + 8px); width:296px; max-height:280px; display:flex; flex-direction:column; border-radius:10px; overflow:hidden; background:" + t.shell + "; border:1px solid " + t.border + "; box-shadow:0 12px 30px rgba(0,0,0,.28);",
       offListHead: "display:flex; align-items:center; justify-content:space-between; gap:8px; padding:9px 12px; border-bottom:1px solid " + t.border + ";",
       offListTitle: "font-size:12.5px; font-weight:700; color:" + t.text + ";",
       popupCloseBtn2: "display:flex; align-items:center; justify-content:center; width:18px; height:18px; color:" + t.textFaint + "; cursor:pointer;",
@@ -2806,7 +2801,7 @@ class Component extends DCLogic {
       txMoreHint: T("항목 확정 전 · 자리만 예약", "Items TBD · placeholder"),
       txDenyTitle: T("접근 권한이 없습니다", "You don\u2019t have access"),
       txDenyBody: T("시뮬레이션은 Developer · Administrator 권한에서만 열립니다.", "Simulation opens for Developer · Administrator roles only."),
-      txPhSub: T("이 화면은 통합 데모에 포함되지 않았습니다. 좌측에서 로봇, 배경, 승격을 선택해 보세요.", "This screen isn\u2019t part of the integrated demo. Try Robots, Backgrounds or Promote in the left nav."),
+      txPhSub: T("이 화면은 통합 데모에 포함되지 않았습니다. 좌측에서 로봇, 배경, 배포를 선택해 보세요.", "This screen isn\u2019t part of the integrated demo. Try Robots, Backgrounds or Deploy in the left nav."),
       txWs: T("WS 연결됨", "WS connected"),
       txStatusRobots: T("로봇 12대 온라인 · 2대 충전 중", "12 robots online · 2 charging"),
       txLatency: T("지연 24ms", "Latency 24ms"),

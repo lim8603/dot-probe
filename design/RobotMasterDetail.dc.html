@@ -51,6 +51,7 @@
       <div style="{{ headCellSort }}" onClick="{{ sortName }}">모델명 <span style="{{ arrowName }}">{{ arrowNameChar }}</span></div>
       <div style="{{ headCell }}">기능</div>
       <div style="{{ headCellNumSort }}" onClick="{{ sortInst }}"><span style="{{ arrowInst }}">{{ arrowInstChar }}</span> 인스턴스</div>
+      <div></div>
     </div>
 
     <div style="{{ rowsBox }}">
@@ -66,6 +67,7 @@
             </sc-for>
           </div>
           <div style="{{ mCountStyle }}">{{ m.instCount }}</div>
+          <button style="{{ m._delStyle }}" title="{{ m.delTip }}" onClick="{{ m._onDel }}">{{ trashIconEl }}</button>
         </div>
       </sc-for>
     </div>
@@ -102,7 +104,9 @@
           <div style="{{ detSub }}">{{ selSub }}</div>
         </div>
         <sc-if value="{{ notEditing }}" hint-placeholder-val="{{ true }}">
-          <button style="{{ addBtnOutline }}" onClick="{{ startEdit }}">편집</button>
+          <div style="display:flex; align-items:center; gap:6px; flex:none;">
+            <button style="{{ addBtnOutline }}" onClick="{{ startEdit }}">편집</button>
+          </div>
         </sc-if>
         <sc-if value="{{ editing }}" hint-placeholder-val="{{ false }}">
           <div style="display:flex; align-items:center; gap:6px; flex:none;">
@@ -671,6 +675,7 @@ class Component extends DCLogic {
     if (name === "monitor") return svg([rc(2, 3, 20, 14, 2, "a"), p("M8 21h8", "b"), p("M12 17v4", "c")]);
     if (name === "search") return svg([React.createElement("circle", { key: "a", cx: 11, cy: 11, r: 7 }), p("m20 20-3.5-3.5", "b")]);
     if (name === "chevronDown") return svg([p("m6 9 6 6 6-6", "a")]);
+    if (name === "trash") return svg([p("M3 6h18", "a"), p("M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2", "b")]);
     return svg([]);
   }
 
@@ -724,13 +729,17 @@ class Component extends DCLogic {
     const mStart = s.modelPage * PAGE;
     const pageModels = sorted.slice(mStart, mStart + PAGE);
 
-    const rowBase = "display:grid; grid-template-columns:1.5fr 1.7fr 0.8fr; align-items:center; gap:8px; padding:9px 16px; cursor:pointer; border-bottom:1px solid " + t.borderSoft + "; border-left:3px solid transparent; transition:background .1s;";
-    const rowSel = "display:grid; grid-template-columns:1.5fr 1.7fr 0.8fr; align-items:center; gap:8px; padding:9px 16px; cursor:pointer; border-bottom:1px solid " + t.borderSoft + "; border-left:3px solid " + t.rowSelBar + "; background:" + t.rowSel + ";";
+    const rowBase = "display:grid; grid-template-columns:1.5fr 1.7fr 0.8fr 28px; align-items:center; gap:8px; padding:9px 16px; cursor:pointer; border-bottom:1px solid " + t.borderSoft + "; border-left:3px solid transparent; transition:background .1s;";
+    const rowSel = "display:grid; grid-template-columns:1.5fr 1.7fr 0.8fr 28px; align-items:center; gap:8px; padding:9px 16px; cursor:pointer; border-bottom:1px solid " + t.borderSoft + "; border-left:3px solid " + t.rowSelBar + "; background:" + t.rowSel + ";";
 
     const models = pageModels.map(m => ({
       id: m.id, name: m.name, caps: m.caps, instCount: m.instCount,
       _rowStyle: (m.id === s.selected ? rowSel : rowBase),
       _onClick: () => this.setState({ selected: m.id, instPage: 0 }),
+      // 삭제 = 행 끝 휴지통 하나(2026-09-16 마스터) — 모델 띠 머리의 글자 버튼을 걷었다 · 개체가 있으면 색을 걷고 사유는 툴팁(409)
+      delTip: m.instCount ? ("개체 " + m.instCount + "대가 이 모델을 가리켜 지울 수 없습니다") : "이 모델을 지웁니다",
+      _delStyle: "flex:none; width:28px; height:28px; padding:0; display:flex; align-items:center; justify-content:center; box-sizing:border-box; border-radius:4px; border:1px solid " + (m.instCount ? t.border : "rgba(211,47,47,.45)") + "; background:transparent; color:" + (m.instCount ? t.textFaint : "#D32F2F") + "; cursor:" + (m.instCount ? "default" : "pointer") + ";",
+      _onDel: (e) => { if (e) e.stopPropagation(); },
     }));
 
     const chipCap = "display:inline-flex; align-items:center; height:20px; padding:0 8px; border-radius:4px; font-size:11.5px; font-weight:500; background:" + t.chipBg + "; color:" + t.chipText + "; white-space:nowrap;";
@@ -891,7 +900,7 @@ class Component extends DCLogic {
       addBtn: "display:inline-flex; align-items:center; gap:5px; white-space:nowrap; background:" + t.primary + "; color:#fff; border:none; border-radius:4px; padding:6px 13px; font:inherit; font-size:13px; font-weight:600; cursor:pointer;",
       addBtnOutline: "white-space:nowrap; background:" + t.paper + "; color:" + t.primary + "; border:1px solid " + (this.props.dark ? "rgba(66,165,245,.5)" : "rgba(21,101,192,.5)") + "; border-radius:4px; padding:6px 14px; font:inherit; font-size:13px; font-weight:600; cursor:pointer;",
 
-      gridHead: "display:grid; grid-template-columns:1.5fr 1.7fr 0.8fr; gap:8px; padding:10px 16px; background:" + t.headBg + "; border-bottom:1px solid " + t.border + ";",
+      gridHead: "display:grid; grid-template-columns:1.5fr 1.7fr 0.8fr 28px; gap:8px; padding:10px 16px; background:" + t.headBg + "; border-bottom:1px solid " + t.border + ";",
       headCell: headCell,
       headCellRight: headCell + " text-align:right;",
       headCellSort: headCell + " cursor:pointer; user-select:none; display:flex; align-items:center; gap:4px;",
@@ -902,6 +911,7 @@ class Component extends DCLogic {
       arrowInstChar: s.sortDir === "asc" ? "▲" : "▼",
 
       rowsBox: "flex:1; overflow:auto;",
+      trashIconEl: this.icon("trash", 14),
       models: models.map(m => Object.assign({}, m, { kindLabel: (this.MODELS.find(x => x.id === m.id) || {}).kind })),
       mKindStyle: "font-size:11.5px; color:" + t.textFaint + "; margin-top:2px;",
       mNameStyle: "font-size:13.5px; font-weight:600; color:" + t.text + ";",
@@ -1159,6 +1169,11 @@ class Component extends DCLogic {
       dlgCancelBtn: "background:transparent; color:" + t.textMute + "; border:1px solid " + t.border + "; border-radius:4px; padding:7px 14px; font:inherit; font-size:13px; font-weight:600; cursor:pointer;",
       dlgPrimaryBtn: "background:" + t.primary + "; color:#fff; border:none; border-radius:4px; padding:7px 16px; font:inherit; font-size:13px; font-weight:600; cursor:pointer;",
       instances: instances,
+      // 모델 삭제는 모델 목록 행 끝 휴지통으로 옮겼다(2026-09-16 마스터) — 아래 세 값은 그 툴팁 · 사유와 같은 규칙이다
+      modelDelOff: selInstCount > 0,
+      modelDelTitle: selInstCount > 0 ? "개체 " + selInstCount + "대가 있어 지울 수 없습니다" : "이 모델을 지웁니다",
+      modelDelBtn: "white-space:nowrap; background:transparent; color:" + (selInstCount > 0 ? t.textFaint : "#D32F2F") + "; border:1px solid " + (selInstCount > 0 ? t.borderSoft : "#D32F2F") + "; border-radius:4px; padding:6px 13px; font:inherit; font-size:12.5px; font-weight:700; cursor:" + (selInstCount > 0 ? "default" : "pointer") + ";",
+      onModelDel: () => {},
       swapOpen: !!s.swapOpen,
       closeSwap: () => this.setState({ swapOpen: false, swapPick: null }),
       swapSub: s.swapInst ? s.swapInst + " 가 가리키는 모델을 바꿉니다" : "",

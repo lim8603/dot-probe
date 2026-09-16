@@ -13,7 +13,7 @@ SVG다(형태 기준 Lucide, 굵기 2px, viewBox 0 0 24 24). 구현은 아래 MU
 | 운영 | 분석 | `chart` | `BarChartOutlined` |
 | 솔루션 | 관리 | `list` | `FormatListBulletedOutlined` |
 | 솔루션 | 비교 | `compare` | `CompareOutlined` |
-| 솔루션 | 승격 | `verified` | `VerifiedUserOutlined` |
+| ~~솔루션~~ | ~~승격~~ | ~~`verified`~~ | **메뉴 항목 제거(2026-09-15 #201 · ADR-071)** — 승격의 입구는 솔루션 상세 「승격 게이트」 탭 하나다. 글리프 `VerifiedUserOutlined` 는 배럴에서 쓰는 자리가 없어진다 |
 | 솔루션 | 배포 | `rocket` | `RocketLaunchOutlined` |
 | 시뮬레이션 | 가상 주문 | `bolt` | `BoltOutlined` |
 | 시뮬레이션 | 가상 로봇 | `navigation` | `Navigation` (채움) |
@@ -367,9 +367,9 @@ MUI 에 대응이 없고, 시안이 인라인 SVG 로 직접 그린다. 구현�
 
 | 이름 | 쓰이는 곳 | 구현 글리프 |
 | --- | --- | --- |
-| `align-left` · `align-right` | `LayoutEditor` 노드 여럿 고르기 · 정렬 행 | `AlignHorizontalLeftOutlined` · `AlignHorizontalRightOutlined` |
-| `align-top` · `align-bottom` | 같은 행 | `AlignVerticalTopOutlined` · `AlignVerticalBottomOutlined` |
-| `distribute-h` · `distribute-v` | 같은 행 | `HorizontalDistributeOutlined` · `VerticalDistributeOutlined` |
+| `align-left` · `align-right` | `LayoutEditor` 노드 여럿 고르기 · 정렬 행 | `AlignHorizontalLeftOutlined` · `AlignHorizontalRightOutlined` — **변형이 없으면 기본형**(`AlignHorizontalLeft` · `AlignHorizontalRight`). 여섯이 한 행에 나란히 서므로 **여섯 다 같은 변형**이어야 한다 |
+| `align-top` · `align-bottom` | 같은 행 | `AlignVerticalTopOutlined` · `AlignVerticalBottomOutlined` — 위와 같은 규칙 |
+| `distribute-h` · `distribute-v` | 같은 행 | **`HorizontalDistribute` · `VerticalDistribute`**(기본형) — **정정 2026-09-16 #202.** `…Outlined` 변형이 배럴에서 해석되지 않는다(구현 실측). 이 한 벌은 **변형이 하나뿐인 글리프**라 §7 채움 규칙의 예외가 아니라 *「변형이 없어 기본형을 쓴다」* 는 별 항이다. 기본형도 해석되지 않으면 아래 대안 줄을 쓴다 |
 
 | 자리 | 무엇이 바뀌었나 |
 | --- | --- |
@@ -381,6 +381,51 @@ MUI 에 대응이 없고, 시안이 인라인 SVG 로 직접 그린다. 구현�
 | 포트 행 목록 조각(세 자리 공통) | 행 앞에 `dir-in` / `dir-out` / `dir-both` 글리프(§4 재사용) — 편집기 · 설비 속성 · 타입 추가가 같은 행이다 |
 | 콤보박스(모든 속성 패널) | 펼침 표시 `chevron` 을 **왼쪽**에, 글자를 오른쪽에(P5) — 글리프는 §10 `chevron` 그대로 |
 | ~~`LayoutEditor` 「타임아웃 편집」 `edit` 30×30~~ | **제거** — 편집기는 타임아웃을 읽는다(M5). §15 `edit` 행의 편집기 자리는 비었다 |
+
+---
+
+## 17. 승격 메뉴 · 승격 다이얼로그 은퇴 (2026-09-15 #201 · ADR-071)
+
+**새 이름 없음.** 지워진 자리만 적는다.
+
+| 자리 | 무엇 |
+| --- | --- |
+| §1 사이드바 「솔루션 / 승격」 `verified` | **행 제거**(위 §1 표) — 메뉴 항목이 없어졌다. 다만 **이름은 표에 남는다** — `AppShell` 의 「접근 권한이 없습니다」 안내 아이콘이 `verified` 를 쓴다. 배럴에서 지우지 않는다 |
+| `PromotionGateDialog.dc.html` — `schedule` · `swap` · `check` · `cancel` · `unlock` | **시안 은퇴** — 캔버스에서 파일을 치웠다. §6 · §9 의 대응표 행은 기록으로 남기고(구현 `PromotionGateDialog.tsx` 도 #198 에 걷혔다) 대응 시안 칸은 「은퇴」로 읽는다 |
+| `PromoteView.dc.html` | **시안 은퇴** — 아이콘 액션이 없던 화면이라 표에서 지울 행이 없다 |
+| 솔루션 상세 머리 「승격」 버튼 | **버튼 제거**(§5 에서 `up` 글리프는 2026-09-05 에 이미 걷혔다) — 남은 실행 줄은 「승격 게이트」 탭 안이고 글자 버튼뿐이다 |
+| 기준정보 타입 · 모델 띠 머리 「삭제」 | **글자 버튼**(error 외곽선) — 아이콘 없음. 행 안의 삭제만 `trash` 다(§13 · §15 규칙 그대로) |
+
+---
+
+## 18. 5차 마스터 수정 — 행 액션 한 벌 (2026-09-16)
+
+**새 이름 둘 — `copy` · `rollback`.** 둘 다 예전에 자리에서 빠졌던 이름이 **다시 선다**(§5 에서 걷은 `copy`, `rollback`).
+
+| 이름 | 쓰이는 곳 | 구현 글리프 |
+| --- | --- | --- |
+| `copy` | `SolutionListView` 행 「복제」 아이콘 버튼 28×28 | `ContentCopyOutlined` — §5 에서 「관리 페이지 행의 복제와 중복」이라 상세에서 걷은 그 이름이, **그 행 자신**의 아이콘으로 돌아왔다 |
+| `rollback` | `JobTemplateMasterDetail` · `ProtocolMasterDetail` 버전 탭 「이 버전으로 되돌리기」 28×28 | `RestoreOutlined` — 시계 + 반시계 화살. §3 `history`(`HistoryOutlined`, 관제 되감기 진입)와 **다른 도형**이다: 되감기는 보기이고 이것은 쓰기다 |
+
+| 자리 | 무엇이 바뀌었나 |
+| --- | --- |
+| 기준정보 · 규약 · 소프트웨어 **목록 행 끝** | **삭제 = `trash` 아이콘 버튼 28×28**(§2 재사용) — `EquipMasterDetail`(타입) · `RobotMasterDetail`(모델) · `PayloadMasterDetail`(타입) · `ProtocolMasterDetail`(규약) · `SwPackageMasterDetail`(계열 · 릴리즈) · `OrgMasterDetail`(조직). **§17 이 「타입 · 모델 띠 머리 = 글자 버튼」이라 적은 줄은 이 판으로 교체된다** — 머리에는 「편집」만 선다 |
+| 막힌 삭제 · 지울 수 없는 행 | 막히면 **색을 걷고 사유를 툴팁**이 든다(색 단독 금지). 시스템 제공 · 「전체」 행은 **자리만 비운다**(비활성 버튼을 두지 않는다) |
+| 관제 「지금 꺼진 것」 | **되감기 줄의 알약 버튼 + 위로 올라오는 팝오버** — §14 의 「맵 좌하단 점선 배지」와 그 다음 판의 「KPI 띠 다섯째 칸 + `eye`」를 **둘 다 교체한다.** 아이콘 없이 **수와 글자**로 말한다(「비활성화 n건」 / 「설계값 그대로」) — `eye` 자리는 없어졌다 |
+| `PayloadMasterDetail` 개체 「위치」 열 | 「실시간 위치」 링크(`monitor` 글리프) **제거** — 그 자리는 **값 + 라이브 점**(6px 원)이다. 아이콘 없음 |
+| `SwPackageMasterDetail` 타입 정보 배너 | 「분류」 · 「지원 OS」 편집 = **칩 켜고 끄기**(글자 칩 · 아이콘 없음) |
+
+### 18-a. 정렬 여섯의 글리프 정정 (2026-09-16 #202 요청 10 답)
+
+**도형은 바꾸지 않는다** — 「고르게 벌리기」는 *같은 간격의 막대 셋*이라야 읽힌다.
+
+| 자리 | 디자인 답 |
+| --- | --- |
+| `distribute-h` · `distribute-v` | **기본형 `HorizontalDistribute` · `VerticalDistribute`** 를 쓴다(§16 표 정정) |
+| `ViewColumnOutlined` · `ViewStreamOutlined` (구현이 임시로 세운 것) | **쓰지 않는다** — 「열 보기 / 줄 보기」는 **레이아웃 보기 모드**의 낱말이고, 정렬 행의 이웃 넷(align 네 개)과 도형 계열이 갈린다. 여섯이 한 줄에 서는 자리라 한 벌이 아니면 무엇이 정렬인지 안 읽힌다 |
+| 기본형도 배럴에서 해석되지 않으면 | 그때는 **인라인 SVG 두 개**로 든다(시안 `LayoutEditor` 의 path 를 그대로 쓴다) — 뜻이 다른 글리프로 대신하지 않는다 |
+
+💬 **되물음 하나** — align 넷(`Align*Outlined`)은 해석되었나? 넷이 기본형으로 내려갔다면 **여섯 다 기본형**으로 통일한다(한 행에 섞이는 것이 더 나쁘다).
 
 ---
 
