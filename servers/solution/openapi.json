@@ -1312,6 +1312,7 @@
         "required": [
           "id",
           "name",
+          "solution_count",
           "created_at",
           "updated_at",
           "version"
@@ -1360,6 +1361,11 @@
             ],
             "format": "uuid",
             "description": "Organization label (ADR-030) — a filter aid, not an access boundary."
+          },
+          "solution_count": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Solutions pinning this background (any lifecycle). Non-zero means the\ndelete is refused (409) — the list shows the reason before the click."
           },
           "updated_at": {
             "type": "string",

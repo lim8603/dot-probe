@@ -463,6 +463,33 @@ async fn delete(
             "a generic system model cannot be deleted".to_owned(),
         ));
     }
+    // The same contract as equipment types (TASK-188 S1): a model in use is a
+    // state conflict that names the count, not the FK's generic 422. The
+    // solution check has no FK behind it — `robot_assignments` is JSON — so
+    // without this a model under a solution's roster would simply vanish.
+    let instances: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM robot_instances WHERE model_id = $1")
+            .bind(id)
+            .fetch_one(&state.pool)
+            .await?;
+    if instances > 0 {
+        return Err(ApiError::Conflict(format!(
+            "robot model is used by {instances} robot instance(s)"
+        )));
+    }
+    let solutions: i64 = sqlx::query_scalar(
+        "SELECT count(DISTINCT s.id)
+         FROM solutions s, jsonb_array_elements(s.robot_assignments) a
+         WHERE a ->> 'model_id' = $1::text",
+    )
+    .bind(id)
+    .fetch_one(&state.pool)
+    .await?;
+    if solutions > 0 {
+        return Err(ApiError::Conflict(format!(
+            "robot model is assigned in {solutions} solution(s)"
+        )));
+    }
     let result = sqlx::query(
         "DELETE FROM robot_models
          WHERE id = $1 AND ($2::timestamptz IS NULL OR updated_at = $2)",

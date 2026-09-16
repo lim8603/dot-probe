@@ -234,6 +234,18 @@ async fn delete(
             "a generic system payload type cannot be deleted".to_owned(),
         ));
     }
+    // Same contract as equipment types (TASK-188 S1): in use = 409 naming the
+    // count, not the FK's generic 422.
+    let instances: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM payload_instances WHERE payload_id = $1")
+            .bind(id)
+            .fetch_one(&state.pool)
+            .await?;
+    if instances > 0 {
+        return Err(ApiError::Conflict(format!(
+            "payload type is used by {instances} payload instance(s)"
+        )));
+    }
     let result = sqlx::query(
         "DELETE FROM payloads
          WHERE id = $1 AND ($2::timestamptz IS NULL OR updated_at = $2)",

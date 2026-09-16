@@ -694,6 +694,12 @@ export interface components {
              * @description Organization label (ADR-030) — a filter aid, not an access boundary.
              */
             organization_id?: string | null;
+            /**
+             * Format: int64
+             * @description Solutions pinning this background (any lifecycle). Non-zero means the
+             *     delete is refused (409) — the list shows the reason before the click.
+             */
+            solution_count: number;
             /** Format: date-time */
             updated_at: string;
             /** Format: int32 */
