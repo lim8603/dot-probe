@@ -50,7 +50,7 @@
       <div style="{{ listHeadRow }}">
         <div style="{{ headCell }}">이름</div>
         <div style="{{ headCellR }}">참조 · 버전</div>
-        <div style="{{ headCellDel }}"></div>
+        <div style="{{ headCellDel }}">액션</div>
       </div>
       <div style="{{ rowsBox }}">
         <sc-for list="{{ protoRows }}" as="pr" hint-placeholder-count="6">
@@ -754,7 +754,7 @@ class Component extends DCLogic {
         const on = s.mediaFilter === mf.key;
         return { label: mf.label, _style: "flex:none; white-space:nowrap; font-size:11.5px; font-weight:700; padding:4px 10px; border-radius:12px; cursor:pointer; border:1px solid " + (on ? t.primary : t.border) + "; color:" + (on ? "#fff" : t.textMute) + "; background:" + (on ? t.primary : "transparent") + ";", _onClick: () => this.setState({ mediaFilter: mf.key, page: 0 }) };
       }),
-      listHeadRow: "display:flex; align-items:center; gap:8px; padding:8px 14px; background:" + t.headBg + "; border-bottom:1px solid " + t.border + "; font-size:11px; font-weight:700; color:" + t.textFaint + ";",
+      listHeadRow: "display:flex; align-items:center; gap:12px; padding:8px 14px; background:" + t.headBg + "; border-bottom:1px solid " + t.border + "; font-size:11px; font-weight:700; color:" + t.textFaint + ";",
       headCell: "flex:1;",
       headCellR: "flex:none; width:92px; text-align:right;",
       rowsBox: "flex:1; min-height:0; overflow-y:auto;",
@@ -770,7 +770,7 @@ class Component extends DCLogic {
           mediaLabel: mediaLabel(eff.medium),
           refText: (pr.pins || []).length ? (pr.pins.length + "곳 참조") : "참조 없음",
           version: eff.version,
-          _row: "display:flex; align-items:center; gap:10px; padding:11px 14px; cursor:pointer; border-bottom:1px solid " + t.borderSoft + "; background:" + (on ? t.rowSel : "transparent") + ";",
+          _row: "display:flex; align-items:center; gap:12px; padding:11px 14px; cursor:pointer; border-bottom:1px solid " + t.borderSoft + "; background:" + (on ? t.rowSel : "transparent") + ";",
           _onClick: () => this.setState({ selId: pr.id }),
           // 삭제 = 행 끝 휴지통 하나(2026-09-16 마스터) — 상세 머리의 글자 버튼을 걷었다.
           // 참조가 있으면 색을 걷고 사유는 툴팁 · 표준 템플릿은 자리만 비운다
@@ -931,7 +931,7 @@ class Component extends DCLogic {
         { title: "삭제", body: "참조 중인 솔루션이 있으면 지워지지 않는다. 대신 복제해 새 규약을 만든다." },
       ],
 
-      stageListWrap: "flex:1; min-height:0; display:flex; flex-direction:column;",
+      stageListWrap: "flex:1; min-height:0; display:flex; flex-direction:column; margin-bottom:-1px;",
       stagesEmpty: curStages.length === 0,
       stageRows: curStages.map((st, i) => ({
         n: String(i), name: st.name, to: String(st.to),
@@ -951,7 +951,7 @@ class Component extends DCLogic {
       trashIcon: this.icon("trash", 12),
       trashIcon14: this.icon("trash", 14),
       rollbackIcon14: this.icon("rollback", 14),
-      headCellDel: "flex:none; width:28px;",
+      headCellDel: "flex:none; width:28px; font-size:11px; font-weight:700; color:" + t.textFaint + "; text-align:right; white-space:nowrap;",
       btnRow: "display:flex; align-items:center; gap:6px;",
       dashBtn: "font-size:11px; font-weight:700; padding:6px 10px; border-radius:6px; cursor:" + (locked ? "not-allowed" : "pointer") + "; border:1px dashed " + t.primary + "; color:" + t.primary + "; background:transparent;",
       dashBtnMute: "opacity:" + (sigFull ? ".45" : "1") + ";font-size:11px; font-weight:700; padding:6px 10px; border-radius:6px; cursor:" + (locked ? "not-allowed" : "pointer") + "; border:1px dashed " + t.border + "; color:" + t.textMute + "; background:transparent;",
@@ -969,7 +969,8 @@ class Component extends DCLogic {
       },
       addSigLabel: sigFull ? "8비트 모두 사용 중" : "＋ 신호",
 
-      sigListWrap: "flex:1; min-height:0; overflow:hidden; display:flex; flex-direction:column;",
+      // 마지막 행의 아래 선을 걷는다 — 판 테두리와 겹쳐 이중선으로 보였다(2026-09-16 마스터)
+      sigListWrap: "flex:1; min-height:0; overflow:hidden; display:flex; flex-direction:column; margin-bottom:-1px;",
       sigRows: [0, 1, 2, 3, 4, 5, 6, 7].map(b => {
         const idx = curSigs.findIndex(sg => sg.bit === b);
         const used = idx !== -1;

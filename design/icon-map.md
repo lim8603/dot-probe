@@ -367,9 +367,9 @@ MUI 에 대응이 없고, 시안이 인라인 SVG 로 직접 그린다. 구현�
 
 | 이름 | 쓰이는 곳 | 구현 글리프 |
 | --- | --- | --- |
-| `align-left` · `align-right` | `LayoutEditor` 노드 여럿 고르기 · 정렬 행 | `AlignHorizontalLeftOutlined` · `AlignHorizontalRightOutlined` — **변형이 없으면 기본형**(`AlignHorizontalLeft` · `AlignHorizontalRight`). 여섯이 한 행에 나란히 서므로 **여섯 다 같은 변형**이어야 한다 |
-| `align-top` · `align-bottom` | 같은 행 | `AlignVerticalTopOutlined` · `AlignVerticalBottomOutlined` — 위와 같은 규칙 |
-| `distribute-h` · `distribute-v` | 같은 행 | **`HorizontalDistribute` · `VerticalDistribute`**(기본형) — **정정 2026-09-16 #202.** `…Outlined` 변형이 배럴에서 해석되지 않는다(구현 실측). 이 한 벌은 **변형이 하나뿐인 글리프**라 §7 채움 규칙의 예외가 아니라 *「변형이 없어 기본형을 쓴다」* 는 별 항이다. 기본형도 해석되지 않으면 아래 대안 줄을 쓴다 |
+| `align-left` · `align-right` | `LayoutEditor` 노드 여럿 고르기 · 정렬 행 | `AlignHorizontalLeftOutlined` · `AlignHorizontalRightOutlined` — 배럴에서 해석된다(#203 실측) |
+| `align-top` · `align-bottom` | 같은 행 | `AlignVerticalTopOutlined` · `AlignVerticalBottomOutlined` — 같다 |
+| `distribute-h` · `distribute-v` | 같은 행 | **인라인 SVG 둘**(막대 둘 + 가운데 사각 · 시안 `LayoutEditor` 의 path 그대로) — **닫힘 2026-09-16 #203.** `@mui/icons-material` 7.3.9 에 `HorizontalDistribute` · `VerticalDistribute` 가 **기본형 · Outlined 둘 다 없다**(구현 파일 실측). 뜻이 다른 글리프(`ViewColumn` · `ViewStream`)로 대신하지 않는다 — §18-a |
 
 | 자리 | 무엇이 바뀌었나 |
 | --- | --- |
@@ -415,17 +415,42 @@ MUI 에 대응이 없고, 시안이 인라인 SVG 로 직접 그린다. 구현�
 | `PayloadMasterDetail` 개체 「위치」 열 | 「실시간 위치」 링크(`monitor` 글리프) **제거** — 그 자리는 **값 + 라이브 점**(6px 원)이다. 아이콘 없음 |
 | `SwPackageMasterDetail` 타입 정보 배너 | 「분류」 · 「지원 OS」 편집 = **칩 켜고 끄기**(글자 칩 · 아이콘 없음) |
 
-### 18-a. 정렬 여섯의 글리프 정정 (2026-09-16 #202 요청 10 답)
+### 18-a. 정렬 여섯의 글리프 — 닫힘 (2026-09-16 #203)
 
-**도형은 바꾸지 않는다** — 「고르게 벌리기」는 *같은 간격의 막대 셋*이라야 읽힌다.
+**도형은 바꾸지 않았다** — 「고르게 벌리기」는 *같은 간격의 막대 셋*이라야 읽힌다. 그 도형이 배럴에 없으므로 **그 둘만 인라인 SVG** 로 든다.
 
-| 자리 | 디자인 답 |
+| 자리 | 값 |
 | --- | --- |
-| `distribute-h` · `distribute-v` | **기본형 `HorizontalDistribute` · `VerticalDistribute`** 를 쓴다(§16 표 정정) |
-| `ViewColumnOutlined` · `ViewStreamOutlined` (구현이 임시로 세운 것) | **쓰지 않는다** — 「열 보기 / 줄 보기」는 **레이아웃 보기 모드**의 낱말이고, 정렬 행의 이웃 넷(align 네 개)과 도형 계열이 갈린다. 여섯이 한 줄에 서는 자리라 한 벌이 아니면 무엇이 정렬인지 안 읽힌다 |
-| 기본형도 배럴에서 해석되지 않으면 | 그때는 **인라인 SVG 두 개**로 든다(시안 `LayoutEditor` 의 path 를 그대로 쓴다) — 뜻이 다른 글리프로 대신하지 않는다 |
+| `align-left` · `align-right` · `align-top` · `align-bottom` | `Align*Outlined` 넷 — 해석된다(구현 실측 7.3.9) |
+| `distribute-h` · `distribute-v` | **인라인 SVG 둘** — `HorizontalDistribute` · `VerticalDistribute` 는 기본형 · Outlined **둘 다 없다.** 시안 `LayoutEditor` 의 path(막대 둘 + 가운데 사각)를 구현이 그대로 쓴다 |
+| `ViewColumnOutlined` · `ViewStreamOutlined` | **쓰지 않는다** — 「열 보기 / 줄 보기」는 레이아웃 보기 모드의 낱말이고, 한 줄에 선 이웃 넷과 도형 계열이 갈린다 |
 
-💬 **되물음 하나** — align 넷(`Align*Outlined`)은 해석되었나? 넷이 기본형으로 내려갔다면 **여섯 다 기본형**으로 통일한다(한 행에 섞이는 것이 더 나쁘다).
+**여섯이 Outlined 넷 + 인라인 둘로 섞이는 것은 받는다** — 인라인 둘을 같은 굵기(2px) · 같은 24 격자로 그려 도형 계열이 한 벌로 읽히기 때문이다. 배럴에 이름이 없는 것을 뜻이 다른 이름으로 메우는 쪽이 더 나쁘다.
+
+---
+
+## 19. 6차 마스터 수정 — 목록 「액션」 열 · 상태를 아이콘으로 (2026-09-16)
+
+**새 이름 넷 — `check-circle` · `play-circle` · `stop-circle` · `plug-off`.** 소프트웨어 표에서 **글자 칩을 아이콘으로** 바꾼 자리다(마스터 22 · 23) — 칩이 열 폭을 먹어 호스트 이름이 잘렸다.
+
+| 이름 | 쓰이는 곳 | 구현 글리프 |
+| --- | --- | --- |
+| `check-circle` | 릴리즈 목록 「서명」 = 모두 검증됨 | `CheckCircleOutlined` |
+| `alert-triangle` | 릴리즈 「일부 미검증」 · 인스턴스 「무응답」 | `WarningAmberOutlined` — **§3 재사용**(새 이름 아님) |
+| `play-circle` | 인스턴스 상태 「실행 중」 | `PlayCircleOutlineOutlined` — §10 `play`(채움 · 기동 **버튼**)와 **다른 자리**다. 버튼은 조작이고 이건 상태 표시라 선으로 그린다 |
+| `stop-circle` | 인스턴스 상태 「정지」 | `StopCircleOutlined` — 같은 근거로 §10 `stop`(채움 · 버튼)과 가른다 |
+| `plug-off` | 인스턴스 상태 「연결 끊김」 | `PowerOffOutlined` — §10 `kill`(`PowerSettingsNew` · 강제 종료 **버튼**)과 도형이 닮지 않게 **플러그 + 사선**을 쓴다 |
+| `help-circle` | 인스턴스 상태 「알 수 없음」 | `HelpOutlineOutlined` — **§4 `help` 와 같은 글리프**(이름만 자리에 맞춰 적는다) |
+| `rollback` | **배경** 버전 탭 「되돌리기」가 추가됐다 | `RestoreOutlined` — §18 재사용 |
+| `edit` | **배경** 버전 탭 「편집」(편집기 열기) | `EditOutlined` — §15 재사용 |
+
+**상태는 색이 아니라 도형으로 말한다** — 원+삼각형+사각형+플러그+물음표가 서로 다른 실루엣이고, **낱말은 툴팁이 든다**(「실행 중」 · 「정지」 · 「무응답」 · 「연결 끊김」 · 「알 수 없음」). 필터 콤보에는 낱말이 그대로 남아 있어 아이콘을 못 읽어도 상태로 걸러낼 수 있다.
+
+| 자리 | 무엇이 바뀌었나 |
+| --- | --- |
+| 원장 목록 **마지막 열** | 머리에 **「액션」** 글자가 선다(조직 · 로봇 모델 · 설비 타입 · 규약 · 운반물 타입 · 작업지시서 · 작업양식 · 소프트웨어 계열 · 릴리즈) — 휴지통만 있고 이름이 없던 열이다 |
+| 지울 수 없는 행 | **아이콘을 보이고 끈다**(흐림 + 실선 테두리 없음 + 사유 툴팁) — §18 의 「자리만 비운다」를 **되돌린다**(마스터 8: 빈 자리가 아니라 꺼진 버튼이 읽힌다) |
+| 소프트웨어 패키지 목록 「분류」 열 | **제거** — 계열 이름 · 릴리즈 · 최신 버전 · 설치본이 먼저다. 분류는 배너가 든다(마스터 20) |
 
 ---
 

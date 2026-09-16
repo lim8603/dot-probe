@@ -47,7 +47,7 @@
       <div style="{{ headCellCenter }}">스텝</div>
       <div style="{{ headCellCenter }}">버전</div>
       <div style="{{ headCell }}">수정일</div>
-      <div style="{{ headCell }}"></div>
+      <div style="{{ headCellRight }}">액션</div>
     </div>
 
     <div style="{{ rowsBox }}">
@@ -423,7 +423,7 @@ class Component extends DCLogic {
         ] },
     ];
     this.state = { selected: props.preselect === false ? null : this.TEMPLATES[0].id, slotValues: {}, notice: "", orgFilter: "all",
-      guide: props.guide === true, addOpen: false, addSrc: "file", addFile: "",
+      guide: props.guide === true, addOpen: false, addSrc: "blank", addFile: "",
       editing: false, tab: "compose", edits: {}, revertOpen: false, revertVer: "" };
   }
 
@@ -465,8 +465,8 @@ class Component extends DCLogic {
     const s = this.state;
     const dark = !!this.props.dark;
 
-    const rowBase = "display:grid; grid-template-columns:1.5fr 0.45fr 0.45fr 0.75fr 46px; align-items:center; gap:8px; padding:11px 16px; cursor:pointer; border-bottom:1px solid " + t.borderSoft + "; border-left:3px solid transparent;";
-    const rowSel = "display:grid; grid-template-columns:1.5fr 0.45fr 0.45fr 0.75fr 46px; align-items:center; gap:8px; padding:11px 16px; cursor:pointer; border-bottom:1px solid " + t.borderSoft + "; border-left:3px solid " + t.rowSelBar + "; background:" + t.rowSel + ";";
+    const rowBase = "display:grid; grid-template-columns:1.5fr 0.45fr 0.45fr 0.75fr 52px; align-items:center; gap:8px; padding:11px 16px; cursor:pointer; border-bottom:1px solid " + t.borderSoft + "; border-left:3px solid transparent;";
+    const rowSel = "display:grid; grid-template-columns:1.5fr 0.45fr 0.45fr 0.75fr 52px; align-items:center; gap:8px; padding:11px 16px; cursor:pointer; border-bottom:1px solid " + t.borderSoft + "; border-left:3px solid " + t.rowSelBar + "; background:" + t.rowSel + ";";
 
     const visibleTemplates0 = s.orgFilter === "all" ? this.TEMPLATES : this.TEMPLATES.filter(m => m.org === s.orgFilter);
     const tq = (s.query || "").trim().toLowerCase();
@@ -494,7 +494,7 @@ class Component extends DCLogic {
       },
     }));
 
-    const headCell = "font-size:11.5px; font-weight:600; color:" + t.textFaint + "; text-transform:uppercase; letter-spacing:.03em;";
+    const headCell = "font-size:11.5px; font-weight:600; color:" + t.textFaint + "; text-transform:uppercase; letter-spacing:.03em; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;";
 
     const sel = this.TEMPLATES.find(m => m.id === s.selected) || null;
     const editing = !!s.editing && !!sel;
@@ -620,13 +620,14 @@ class Component extends DCLogic {
       closeAddDialog: () => this.setState({ addOpen: false }),
       stopClick: (e) => e.stopPropagation(),
       srcSeg: "display:flex; align-items:center; gap:8px;",
-      srcOptions: [{ k: "file", label: "JSON 임포트" }, { k: "blank", label: "빈 골격" }].map(o => ({
+      // 기본은 빈 골격이다(2026-09-16 마스터) — 세그먼트 왼쪽이 기본값 자리
+      srcOptions: [{ k: "blank", label: "빈 골격" }, { k: "file", label: "JSON 임포트" }].map(o => ({
         label: o.label,
         _onClick: () => this.setState({ addSrc: o.k }),
         _style: "flex:1; text-align:center; padding:7px 12px; border-radius:5px; font-size:12.5px; font-weight:700; cursor:pointer; border:1px solid " +
-          ((s.addSrc || "file") === o.k ? t.primary : t.border) + "; color:" + ((s.addSrc || "file") === o.k ? "#fff" : t.textMute) + "; background:" + ((s.addSrc || "file") === o.k ? t.primary : "transparent") + ";",
+          ((s.addSrc || "blank") === o.k ? t.primary : t.border) + "; color:" + ((s.addSrc || "blank") === o.k ? "#fff" : t.textMute) + "; background:" + ((s.addSrc || "blank") === o.k ? t.primary : "transparent") + ";",
       })),
-      srcIsFile: (s.addSrc || "file") === "file",
+      srcIsFile: (s.addSrc || "blank") === "file",
       fileRow: "display:flex; align-items:center; justify-content:space-between; gap:10px; min-width:0;",
       onExportJson: () => {},
       exportTip: "이 작업양식 골격을 JSON 파일로 내려받습니다",
@@ -696,8 +697,9 @@ class Component extends DCLogic {
         { title: "내보내기", body: "상세에서 JSON 으로 내보낸다. 임포트와 같은 형식이라 다른 서버로 그대로 옮긴다." },
       ],
 
-      gridHead: "display:grid; grid-template-columns:1.5fr 0.45fr 0.45fr 0.75fr 46px; gap:8px; padding:10px 16px; background:" + t.headBg + "; border-bottom:1px solid " + t.border + ";",
+      gridHead: "display:grid; grid-template-columns:1.5fr 0.45fr 0.45fr 0.75fr 52px; gap:8px; padding:10px 16px; background:" + t.headBg + "; border-bottom:1px solid " + t.border + ";",
       headCell: headCell,
+      headCellRight: headCell + " text-align:right;",
       headCellCenter: headCell + " text-align:center;",
 
       rowsBox: "flex:1; overflow:auto;",

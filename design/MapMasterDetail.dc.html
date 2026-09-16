@@ -180,9 +180,9 @@
               <span style="{{ verRefCell }}">{{ vr.refText }}</span>
               <div style="{{ verActCell }}">
                 <sc-if value="{{ vr.canRevert }}" hint-placeholder-val="{{ false }}">
-                  <button style="{{ revertBtn }}" onClick="{{ vr._onRevert }}">되돌리기</button>
+                  <button style="{{ revertBtn }}" onClick="{{ vr._onRevert }}" title="이 버전으로 되돌리기 — 그 배경을 새 버전으로 복원합니다">{{ rollbackIcon14 }}</button>
                 </sc-if>
-                <button style="{{ vEditBtn }}" onClick="{{ openEditor }}">편집</button>
+                <button style="{{ vEditBtn }}" onClick="{{ openEditor }}" title="편집기 열기">{{ editIcon14 }}</button>
               </div>
             </div>
           </sc-for>
@@ -468,6 +468,8 @@ class Component extends DCLogic {
     const rc = (x, y, w, h, rx, k) => React.createElement("rect", { key: k, x: x, y: y, width: w, height: h, rx: rx });
     switch (name) {
       case "plus": return svg([p("M12 5v14", "a"), p("M5 12h14", "b")]);
+      case "rollback": return svg([p("M3 8v5h5", "a"), p("M3.5 13a8.5 8.5 0 1 0 2.2-6.4L3 9", "b"), p("M12 8v4l3 2", "c")]);
+      case "edit": return svg([p("M12 20h9", "a"), p("M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4Z", "b")]);
       case "minus": return svg([p("M5 12h14", "a")]);
       case "maximize": return svg([p("M8 3H5a2 2 0 0 0-2 2v3", "a"), p("M16 3h3a2 2 0 0 1 2 2v3", "b"), p("M21 16v3a2 2 0 0 1-2 2h-3", "c"), p("M8 21H5a2 2 0 0 1-2-2v-3", "d")]);
       case "upload": return svg([p("M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4", "a"), p("M17 8l-5-5-5 5", "b"), p("M12 3v12", "c")]);
@@ -748,7 +750,9 @@ class Component extends DCLogic {
 
       headCellR: headCell + " text-align:right;",
       vActionCell: "text-align:right;",
-      vEditBtn: "white-space:nowrap; border:1px solid " + t.border + "; background:transparent; color:" + t.primary + "; border-radius:4px; padding:3px 9px; font:inherit; font-size:11.5px; font-weight:700; cursor:pointer;",
+      vEditBtn: "flex:none; width:28px; height:28px; padding:0; display:inline-flex; align-items:center; justify-content:center; box-sizing:border-box; white-space:nowrap; border:1px solid " + t.border + "; background:transparent; color:" + t.textMute + "; border-radius:4px; cursor:pointer;",
+      rollbackIcon14: this.icon("rollback", 14),
+      editIcon14: this.icon("edit", 14),
       // 편집기 = 페이지를 교체하는 전면 화면(D-B1) — 카드형 임베드 폐지
       editorOpen: !!s.editorOpen,
       listMode: !s.editorOpen,
@@ -840,7 +844,8 @@ class Component extends DCLogic {
       verDateCell: "font-size:12px; font-weight:600; color:" + t.textMute + "; font-variant-numeric:tabular-nums;",
       verRefCell: "font-size:12px; font-weight:700; color:" + t.textFaint + "; text-align:center; font-variant-numeric:tabular-nums;",
       verActCell: "display:flex; justify-content:flex-end; gap:6px;",
-      revertBtn: "white-space:nowrap; background:transparent; color:" + t.primary + "; border:1px solid " + t.border + "; border-radius:5px; padding:5px 9px; font:inherit; font-size:11.5px; font-weight:700; cursor:pointer;",
+      // 버전 행 액션 = 아이콘 한 벌 28×28(2026-09-16 마스터) — 뜻은 툴팁이 든다
+      revertBtn: "flex:none; width:28px; height:28px; padding:0; display:inline-flex; align-items:center; justify-content:center; box-sizing:border-box; white-space:nowrap; border:1px solid " + t.border + "; background:transparent; color:" + t.primary + "; border-radius:4px; cursor:pointer;",
 
       revertOpen: !!s.revertOpen,
       revertTitle: (s.revertVer || "") + " 로 되돌리기",

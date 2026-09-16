@@ -45,7 +45,7 @@
     <div style="{{ gridHead }}">
       <div style="{{ headCellSort }}" onClick="{{ sortName }}">이름 <span style="{{ arrowName }}">{{ arrowNameChar }}</span></div>
       <div style="{{ headCellSort }}" onClick="{{ sortDate }}"><span style="{{ arrowDate }}">{{ arrowDateChar }}</span> 수정일</div>
-      <div style="{{ headCell }}"></div>
+      <div style="{{ headCellRight }}">액션</div>
     </div>
 
     <div style="{{ rowsBox }}">
@@ -345,7 +345,7 @@ class Component extends DCLogic {
       page: 0, sortKey: "date", sortDir: "desc", notice: "",
       orgFilter: "all",
       guide: props.guide === true,
-      addOpen: false, addSrc: "file", addFile: "", newOrg: "",
+      addOpen: false, addSrc: "blank", addFile: "", newOrg: "",
       editing: false, tab: "compose", edits: {}, revertOpen: false, revertVer: "",
     };
   }
@@ -466,8 +466,8 @@ class Component extends DCLogic {
     const pStart = s.page * PAGE;
     const pagePacks = sorted.slice(pStart, pStart + PAGE);
 
-    const rowBase = "display:grid; grid-template-columns:1.7fr 0.8fr 46px; align-items:center; gap:8px; padding:10px 16px; cursor:pointer; border-bottom:1px solid " + t.borderSoft + "; border-left:3px solid transparent;";
-    const rowSel = "display:grid; grid-template-columns:1.7fr 0.8fr 46px; align-items:center; gap:8px; padding:10px 16px; cursor:pointer; border-bottom:1px solid " + t.borderSoft + "; border-left:3px solid " + t.rowSelBar + "; background:" + t.rowSel + ";";
+    const rowBase = "display:grid; grid-template-columns:1.7fr 0.8fr 52px; align-items:center; gap:8px; padding:10px 16px; cursor:pointer; border-bottom:1px solid " + t.borderSoft + "; border-left:3px solid transparent;";
+    const rowSel = "display:grid; grid-template-columns:1.7fr 0.8fr 52px; align-items:center; gap:8px; padding:10px 16px; cursor:pointer; border-bottom:1px solid " + t.borderSoft + "; border-left:3px solid " + t.rowSelBar + "; background:" + t.rowSel + ";";
 
     const packs = pagePacks.map(m => ({
       id: m.id, name: m.name, ver: m.ver, updated: m.updated,
@@ -481,7 +481,7 @@ class Component extends DCLogic {
       _onDel: (e) => { e.stopPropagation(); this.setState(p => ({ deleted: Object.assign({}, p.deleted, { [m.id]: true }), selected: p.selected === m.id ? null : p.selected })); },
     }));
 
-    const headCell = "font-size:11.5px; font-weight:600; color:" + t.textFaint + "; text-transform:uppercase; letter-spacing:.03em;";
+    const headCell = "font-size:11.5px; font-weight:600; color:" + t.textFaint + "; text-transform:uppercase; letter-spacing:.03em; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;";
     const arrow = (active) => "font-size:10px; color:" + (active ? t.primary : "transparent") + ";";
     const pagerBtn = (enabled) => "width:28px; height:28px; border-radius:4px; border:1px solid " + t.border + "; background:" + t.paper + "; color:" + (enabled ? t.text : t.textFaint) + "; font-size:16px; line-height:1; cursor:" + (enabled ? "pointer" : "default") + "; display:flex; align-items:center; justify-content:center;";
     const pEnd = Math.min(pStart + PAGE, sorted.length);
@@ -562,8 +562,9 @@ class Component extends DCLogic {
       selOrg: sel ? (sel.org || "미지정") : "",
       selOrgStyle: "font-size:14px; font-weight:500; color:" + (sel && sel.org ? t.text : t.textFaint) + ";",
 
-      gridHead: "display:grid; grid-template-columns:1.7fr 0.8fr 46px; gap:8px; padding:10px 16px; background:" + t.headBg + "; border-bottom:1px solid " + t.border + ";",
+      gridHead: "display:grid; grid-template-columns:1.7fr 0.8fr 52px; gap:8px; padding:10px 16px; background:" + t.headBg + "; border-bottom:1px solid " + t.border + ";",
       headCell: headCell,
+      headCellRight: headCell + " text-align:right;",
       headCellSort: headCell + " cursor:pointer; user-select:none; display:flex; align-items:center; gap:4px;",
       arrowName: arrow(s.sortKey === "name"), arrowNameChar: s.sortDir === "asc" ? "▲" : "▼",
       arrowDate: arrow(s.sortKey === "date"), arrowDateChar: s.sortDir === "asc" ? "▲" : "▼",
@@ -605,13 +606,14 @@ class Component extends DCLogic {
       closeAddDialog: () => this.setState({ addOpen: false }),
       stopClick: (e) => e.stopPropagation(),
       srcSeg: "display:flex; align-items:center; gap:8px;",
-      srcOptions: [{ k: "file", label: "팩 파일 임포트" }, { k: "blank", label: "빈 초안" }].map(o => ({
+      // 기본은 빈 초안이다(2026-09-16 마스터) — 세그먼트 왼쪽이 기본값 자리
+      srcOptions: [{ k: "blank", label: "빈 초안" }, { k: "file", label: "팩 파일 임포트" }].map(o => ({
         label: o.label,
         _onClick: () => this.setState({ addSrc: o.k }),
         _style: "flex:1; text-align:center; padding:7px 12px; border-radius:5px; font-size:12.5px; font-weight:700; cursor:pointer; border:1px solid " +
-          ((s.addSrc || "file") === o.k ? t.primary : t.border) + "; color:" + ((s.addSrc || "file") === o.k ? "#fff" : t.textMute) + "; background:" + ((s.addSrc || "file") === o.k ? t.primary : "transparent") + ";",
+          ((s.addSrc || "blank") === o.k ? t.primary : t.border) + "; color:" + ((s.addSrc || "blank") === o.k ? "#fff" : t.textMute) + "; background:" + ((s.addSrc || "blank") === o.k ? t.primary : "transparent") + ";",
       })),
-      srcIsFile: (s.addSrc || "file") === "file",
+      srcIsFile: (s.addSrc || "blank") === "file",
       newOrgValue: s.newOrg || "", onNewOrgSelect: (v) => this.setState({ newOrg: v || "" }),
       fileRow: "display:flex; align-items:center; justify-content:space-between; gap:10px; min-width:0;",
       // 임포트 왕복의 대칭(#195 A 8.1) — 상세에서 JSON 으로 내보낸다
@@ -621,7 +623,7 @@ class Component extends DCLogic {
       onPickFile: () => this.setState({ addFile: "picking-pack-2026-09.zip" }),
       addFileName: s.addFile || "선택된 파일이 없습니다",
       fileNameStyle: "flex:1; min-width:0; font-size:12.5px; font-weight:600; color:" + (s.addFile ? t.text : t.textFaint) + "; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;" + (s.addFile ? "" : " font-style:italic;"),
-      addFootNote: (s.addSrc || "file") === "file" ? "임포트한 팩이 v1 로 섭니다" : "빈 초안이 v1 로 섭니다",
+      addFootNote: (s.addSrc || "blank") === "file" ? "임포트한 팩이 v1 로 섭니다" : "빈 초안이 v1 로 섭니다",
       dlgScrim: "position:absolute; inset:0; z-index:26; display:flex; align-items:center; justify-content:center; padding:24px; background:" + (dark ? "rgba(0,0,0,.6)" : "rgba(33,33,33,.45)") + ";",
       dlgCard: "width:440px; max-width:100%; display:flex; flex-direction:column; background:" + t.paper + "; border-radius:10px; box-shadow:0 12px 36px rgba(0,0,0,.3); overflow:hidden;",
       dlgHead: "padding:18px 20px 12px;",

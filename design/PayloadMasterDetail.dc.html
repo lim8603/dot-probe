@@ -45,7 +45,7 @@
       <div style="{{ headCellSort }}" onClick="{{ sortName }}">타입명 <span style="{{ arrowName }}">{{ arrowNameChar }}</span></div>
       <div style="{{ headCell }}">규격</div>
       <div style="{{ headCellNumSort }}" onClick="{{ sortInst }}"><span style="{{ arrowInst }}">{{ arrowInstChar }}</span> 인스턴스</div>
-      <div></div>
+      <div style="{{ headCellRight }}">액션</div>
     </div>
 
     <div style="{{ rowsBox }}">
@@ -106,8 +106,33 @@
             <sc-if value="{{ a.isText }}" hint-placeholder-val="{{ true }}">
               <div style="{{ attrVal }}">{{ a.v }}</div>
             </sc-if>
-            <sc-if value="{{ a.isInput }}" hint-placeholder-val="{{ false }}">
-              <input style="{{ a._inputStyle }}" value="{{ a.raw }}" onChange="{{ a._onChange }}"></input>
+            <!-- 치수 = 축마다 한 칸(2026-09-16 마스터) — 문자열 한 칸으로 받지 않는다 -->
+            <sc-if value="{{ a.isAxes }}" hint-placeholder-val="{{ false }}">
+              <div style="{{ axesRow }}">
+                <sc-for list="{{ a.axes }}" as="ax" hint-placeholder-count="3">
+                  <div style="{{ axisWrap }}">
+                    <span style="{{ axisTag }}">{{ ax.tag }}</span>
+                    <input style="{{ axisInput }}" value="{{ ax.value }}" onChange="{{ ax._onChange }}"></input>
+                  </div>
+                </sc-for>
+                <span style="{{ unitTag }}">mm</span>
+              </div>
+            </sc-if>
+            <sc-if value="{{ a.isNum }}" hint-placeholder-val="{{ false }}">
+              <div style="{{ axisWrap }}">
+                <input style="{{ numInput }}" value="{{ a.raw }}" onChange="{{ a._onChange }}"></input>
+                <span style="{{ unitTag }}">{{ a.unit }}</span>
+              </div>
+            </sc-if>
+            <sc-if value="{{ a.isSelect }}" hint-placeholder-val="{{ false }}">
+              <div style="{{ attrSelWrap }}">
+                <select style="{{ attrSelect }}" value="{{ a.raw }}" onChange="{{ a._onChange }}">
+                  <sc-for list="{{ a.options }}" as="op" hint-placeholder-count="4">
+                    <option value="{{ op }}">{{ op }}</option>
+                  </sc-for>
+                </select>
+                <span style="{{ filterChevron }}">{{ chevronIconEl }}</span>
+              </div>
             </sc-if>
           </div>
         </sc-for>
@@ -146,10 +171,7 @@
             <div style="{{ r._orgStyle }}">{{ r.org }}</div>
             <div style="{{ lastSeenStyle }}">{{ r.registeredAt }}</div>
             <div style="{{ whereCell }}" title="{{ r.liveTip }}">
-              <div style="{{ whereTopRow }}">
-                <span style="{{ r._whereDot }}"></span>
-                <span style="{{ r._whereStyle }}">{{ r.whereText }}</span>
-              </div>
+              <span style="{{ r._whereStyle }}">{{ r.whereText }}</span>
               <span style="{{ r._whereMetaStyle }}">{{ r.whereMeta }}</span>
             </div>
             <div style="display:flex; gap:4px; justify-content:flex-end; align-items:center;">
@@ -378,6 +400,9 @@ class Component extends DCLogic {
     return ["1공장 운영팀", "그린로지스틱스", "델타 물류센터", "물류사업부", "설비보전팀", "스마트팩토리 코리아", "오션허브 터미널"];
   }
 
+  HANDLING = ["표준 슬롯 · 단일 적재", "표준 슬롯 · 다단 적재", "포크 슬롯 · 다단 적재"];
+  LABEL_RULES = ["QR", "바코드", "RFID 태그", "NFC 태그", "없음 (타입만 추적)"];
+
   buildModels() {
     const raw = [
       ["표준 박스 (소)", "300×200×150 mm · 5 kg", 24, "300 × 200 × 150 mm", "5 kg", "표준 슬롯 · 단일 적재", "QR", true],
@@ -402,21 +427,22 @@ class Component extends DCLogic {
     const orgs = this.activeOrgs();
     const arr = [];
     for (let i = 0; i < model.instCount; i++) {
-      // 위치는 관제가 보낸 마지막 프레임 값이다 — 자리(존 · 노드 / 적재 자리) + 본 시각
+      // 위치 = 계약에 있는 셋뿐이다(#203 구현 답): 마지막 영역 · 든 로봇 · 본 시각.
+      // 적재 자리(슬롯)와 「지금 보이는가」는 계약이 없어 칸을 두지 않는다 — TASK-169 뒤에 청한다.
       const spots = [
-        { where: "B동-1층 · Zone-A", spot: "적재 자리 A3", at: "14:32", live: true },
-        { where: "B동-1층 · 통로 N-12", spot: "AMR-07 적재 중", at: "14:31", live: true },
-        { where: "B동-2층 · Zone-C", spot: "적재 자리 C1", at: "13:58", live: true },
-        { where: null, spot: null, at: "어제 18:20", live: false },
-        { where: "A동-1층 · Zone-B", spot: "입고 버퍼 B2", at: "14:29", live: true },
-        { where: "B동-1층 · 충전 대기", spot: "적재 자리 A1", at: "14:12", live: true },
+        { zone: "작업 영역 A", robot: "R-014", at: "2026-09-16 14:32" },
+        { zone: "통행 영역 N", robot: "R-018", at: "2026-09-16 14:31" },
+        { zone: "작업 영역 C", robot: null, at: "2026-09-16 13:58" },
+        { zone: null, robot: null, at: "2026-09-15 18:20" },
+        { zone: "대기 영역 B", robot: "R-033", at: "2026-09-16 14:29" },
+        { zone: "충전 영역 A", robot: null, at: "2026-09-16 14:12" },
       ];
       const sp = spots[i % spots.length];
       arr.push({
         serial: model.name.slice(0, 2) + "-" + String(9001 + i),
         org: i % 6 === 4 ? "" : orgs[i % orgs.length],
         registeredAt: dates[i % dates.length],
-        where: sp.where, spot: sp.spot, seenAt: sp.at, live: sp.live,
+        zone: sp.zone, holder: sp.robot, seenAt: sp.at,
       });
     }
     return arr;
@@ -466,8 +492,8 @@ class Component extends DCLogic {
     const mStart = s.modelPage * PAGE;
     const pageModels = sorted.slice(mStart, mStart + PAGE);
 
-    const rowBase = "display:grid; grid-template-columns:1.4fr 1.3fr 0.7fr 28px; align-items:center; gap:8px; padding:9px 16px; cursor:pointer; border-bottom:1px solid " + t.borderSoft + "; border-left:3px solid transparent;";
-    const rowSel = "display:grid; grid-template-columns:1.4fr 1.3fr 0.7fr 28px; align-items:center; gap:8px; padding:9px 16px; cursor:pointer; border-bottom:1px solid " + t.borderSoft + "; border-left:3px solid " + t.rowSelBar + "; background:" + t.rowSel + ";";
+    const rowBase = "display:grid; grid-template-columns:1.4fr 1.2fr 0.6fr 56px; align-items:center; gap:12px; padding:9px 16px; cursor:pointer; border-bottom:1px solid " + t.borderSoft + "; border-left:3px solid transparent;";
+    const rowSel = "display:grid; grid-template-columns:1.4fr 1.2fr 0.6fr 56px; align-items:center; gap:12px; padding:9px 16px; cursor:pointer; border-bottom:1px solid " + t.borderSoft + "; border-left:3px solid " + t.rowSelBar + "; background:" + t.rowSel + ";";
 
     const models = pageModels.map(m => ({
       id: m.id, name: m.name, spec: m.spec, instCount: m.instCount,
@@ -475,7 +501,7 @@ class Component extends DCLogic {
       _onClick: () => this.setState({ selected: m.id, instPage: 0 }),
       // 삭제 = 행 끝 휴지통 하나(2026-09-16 마스터) · 개체가 있으면 색을 걷고 사유를 툴팁이 든다(409)
       delTip: m.instCount ? ("개체 " + m.instCount + "개가 이 타입을 가리켜 지울 수 없습니다") : "이 타입을 지웁니다",
-      _delStyle: "flex:none; width:28px; height:28px; padding:0; display:flex; align-items:center; justify-content:center; box-sizing:border-box; border-radius:4px; border:1px solid " + (m.instCount ? t.border : "rgba(211,47,47,.45)") + "; background:transparent; color:" + (m.instCount ? t.textFaint : "#D32F2F") + "; cursor:" + (m.instCount ? "default" : "pointer") + ";",
+      _delStyle: "justify-self:end; flex:none; width:28px; height:28px; padding:0; display:flex; align-items:center; justify-content:center; box-sizing:border-box; border-radius:4px; border:1px solid " + (m.instCount ? t.border : "rgba(211,47,47,.45)") + "; background:transparent; color:" + (m.instCount ? t.textFaint : "#D32F2F") + "; cursor:" + (m.instCount ? "default" : "pointer") + ";",
       _onDel: (e) => { if (e) e.stopPropagation(); },
     }));
 
@@ -492,16 +518,39 @@ class Component extends DCLogic {
       const ov = (s.typeEdits && s.editing ? s.typeEdits : {});
       const saved = (s.typeOverride || {})[sel.id] || {};
       const av = (key, base) => (ov[key] !== undefined ? ov[key] : (saved[key] !== undefined ? saved[key] : base));
+      // 값마다 맞는 편집기를 둔다(2026-09-16 마스터) — 자유 입력은 치수 · 중량 · 핸들링 · 라벨 규칙 어디에도 없다.
+      // 치수 = 축 셋(mm) · 중량 = 숫자 + kg · 핸들링 · 라벨 규칙 = 고른다(원장이 든 값 목록).
+      const dimsText = av("dims", sel.dims);
+      const dimParts = String(dimsText).replace(/mm/g, "").split("×").map(x => x.trim());
+      const setEditKey = (key, val) => this.setState(p => ({ typeEdits: Object.assign({}, p.typeEdits, { [key]: val }) }));
+      const setDim = (idx) => (e) => {
+        const v = e.target.value.replace(/[^0-9]/g, "");
+        const nx = [av("dimW", dimParts[0] || ""), av("dimD", dimParts[1] || ""), av("dimH", dimParts[2] || "")];
+        nx[idx] = v;
+        this.setState(p => ({ typeEdits: Object.assign({}, p.typeEdits, { dimW: nx[0], dimD: nx[1], dimH: nx[2], dims: nx[0] + " × " + nx[1] + " × " + nx[2] + " mm" }) }));
+      };
       attrs = [
-        { k: "치수", v: av("dims", sel.dims), key: "dims" },
-        { k: "중량", v: av("weight", sel.weight), key: "weight" },
-        { k: "핸들링", v: av("handling", sel.handling), key: "handling" },
-        { k: "라벨 규칙", v: av("labelRule", sel.labelRule), key: "labelRule" },
+        { k: "치수", v: dimsText, kind: "axes" },
+        { k: "중량", v: av("weight", sel.weight), key: "weight", kind: "num", unit: "kg" },
+        { k: "핸들링", v: av("handling", sel.handling), key: "handling", kind: "select", options: this.HANDLING },
+        { k: "라벨 규칙", v: av("labelRule", sel.labelRule), key: "labelRule", kind: "select", options: this.LABEL_RULES },
       ].map(a => ({
-        k: a.k, v: a.v, raw: a.v || "",
-        isText: !s.editing, isInput: !!s.editing,
-        _inputStyle: "width:100%; box-sizing:border-box; height:32px; padding:0 9px; border-radius:4px; border:1px solid " + t.border + "; background:" + t.paper + "; color:" + t.text + "; font:inherit; font-size:13px; font-weight:600;",
-        _onChange: (e) => { const val = e.target.value; this.setState(p => ({ typeEdits: Object.assign({}, p.typeEdits, { [a.key]: val }) })); },
+        k: a.k, v: a.v,
+        raw: a.kind === "num" ? String(a.v || "").replace(/[^0-9.]/g, "") : (a.v || ""),
+        unit: a.unit || "",
+        options: a.options || [],
+        isText: !s.editing,
+        isAxes: !!s.editing && a.kind === "axes",
+        isNum: !!s.editing && a.kind === "num",
+        isSelect: !!s.editing && a.kind === "select",
+        axes: a.kind === "axes" ? [
+          { tag: "W", value: av("dimW", dimParts[0] || ""), _onChange: setDim(0) },
+          { tag: "D", value: av("dimD", dimParts[1] || ""), _onChange: setDim(1) },
+          { tag: "H", value: av("dimH", dimParts[2] || ""), _onChange: setDim(2) },
+        ] : [],
+        _onChange: a.kind === "num"
+          ? ((e) => { const v = e.target.value.replace(/[^0-9.]/g, ""); setEditKey(a.key, v ? v + " kg" : ""); })
+          : ((e) => setEditKey(a.key, e.target.value)),
       }));
       const allRaw = trackingOf(sel) ? this.genInstances(sel) : [];
       const all = s.orgFilter === "all" ? allRaw : allRaw.filter(r => r.org === s.orgFilter);
@@ -511,13 +560,15 @@ class Component extends DCLogic {
         serial: r.serial, registeredAt: r.registeredAt,
         org: r.org || "미지정",
         _orgStyle: "font-size:12.5px; color:" + (r.org ? t.textMute : t.textFaint) + "; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;",
-        // 「실시간 위치」 링크를 걷고 값을 그 자리에 적는다(2026-09-16 마스터) — 관제가 보낸 마지막 프레임의 자리 · 본 시각
-        whereText: r.where || "위치 미확인",
-        whereMeta: r.live ? (r.spot + " · " + r.seenAt) : ("마지막 " + r.seenAt),
-        _whereStyle: "font-size:12.5px; font-weight:700; color:" + (r.live ? t.text : t.textFaint) + "; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;",
+        // 「실시간 위치」 링크를 걷고 값을 적는다(2026-09-16 마스터) — 계약이 드는 셋이다:
+        // 마지막 영역 · 그때 든 로봇 · 본 시각(#203). 든 로봇이 없으면 놓인 자리로 읽는다.
+        whereText: r.zone || "위치 기록 없음",
+        whereMeta: (r.holder ? r.holder + " 적재 중 · " : "") + r.seenAt.slice(11) + " · " + r.seenAt.slice(0, 10),
+        _whereStyle: "font-size:12.5px; font-weight:700; color:" + (r.zone ? t.text : t.textFaint) + "; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;",
         _whereMetaStyle: "font-size:11px; font-weight:600; color:" + t.textFaint + "; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;",
-        _whereDot: "flex:none; width:6px; height:6px; border-radius:50%; background:" + (r.live ? "#2E7D32" : t.textFaint) + ";",
-        liveTip: r.where ? ("관제가 보낸 마지막 프레임 — " + r.where + " · " + r.spot + " · " + r.seenAt) : ("최근 프레임에 " + r.serial + " 이 없습니다 — 마지막 " + r.seenAt),
+        liveTip: r.zone
+          ? ("마지막으로 본 자리 — " + r.zone + (r.holder ? " · " + r.holder + " 이 들고 있습니다" : " · 놓여 있습니다") + " · " + r.seenAt)
+          : (r.serial + " 을 본 기록이 없습니다"),
         // 범용 → 실물 타입 교체를 운반물로 확장(D4 · ADR-069)
         swapTip: "타입 교체 — 이 개체가 가리키는 타입을 바꿉니다 · 시리얼 · 이력은 그대로입니다",
         // 행 액션은 아이콘 한 벌이다(icon-map §15 `swap` 재사용)
@@ -531,7 +582,7 @@ class Component extends DCLogic {
     const mEnd = Math.min(mStart + PAGE, sorted.length);
     const modelRange = (sorted.length === 0 ? 0 : mStart + 1) + "–" + mEnd + " / " + sorted.length;
 
-    const headCell = "font-size:11.5px; font-weight:600; color:" + t.textFaint + "; text-transform:uppercase; letter-spacing:.03em;";
+    const headCell = "font-size:11.5px; font-weight:600; color:" + t.textFaint + "; text-transform:uppercase; letter-spacing:.03em; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;";
     const pagerBtn = (enabled) => "width:28px; height:28px; border-radius:4px; border:1px solid " + t.border + "; background:" + t.paper + "; color:" + (enabled ? t.text : t.textFaint) + "; font-size:16px; line-height:1; cursor:" + (enabled ? "pointer" : "default") + "; display:flex; align-items:center; justify-content:center;";
 
     const modelHasPrev = s.modelPage > 0;
@@ -562,7 +613,7 @@ class Component extends DCLogic {
       addBtn: "display:inline-flex; align-items:center; gap:5px; white-space:nowrap; background:" + t.primary + "; color:#fff; border:none; border-radius:4px; padding:6px 13px; font:inherit; font-size:13px; font-weight:600; cursor:pointer;",
       addBtnOutline: "white-space:nowrap; background:" + t.paper + "; color:" + t.primary + "; border:1px solid " + (dark ? "rgba(66,165,245,.5)" : "rgba(21,101,192,.5)") + "; border-radius:4px; padding:6px 14px; font:inherit; font-size:13px; font-weight:600; cursor:pointer; white-space:nowrap;",
 
-      gridHead: "display:grid; grid-template-columns:1.4fr 1.3fr 0.7fr 28px; gap:8px; padding:10px 16px; background:" + t.headBg + "; border-bottom:1px solid " + t.border + ";",
+      gridHead: "display:grid; grid-template-columns:1.4fr 1.2fr 0.6fr 56px; gap:12px; padding:10px 16px; background:" + t.headBg + "; border-bottom:1px solid " + t.border + ";",
       headCell: headCell,
       headCellRight: headCell + " text-align:right;",
       headCellSort: headCell + " cursor:pointer; user-select:none; display:flex; align-items:center; gap:4px;",
@@ -604,6 +655,14 @@ class Component extends DCLogic {
       attrBox: "display:grid; grid-template-columns:repeat(3, 1fr); gap:16px 20px; padding:18px 20px; border-bottom:1px solid " + t.border + "; background:" + (dark ? "#1a1a1a" : "#fafbfc") + ";",
       attrKey: "font-size:11.5px; font-weight:600; color:" + t.textFaint + "; text-transform:uppercase; letter-spacing:.03em; margin-bottom:4px;",
       attrVal: "font-size:14px; font-weight:500; color:" + t.text + ";",
+      axesRow: "display:flex; align-items:stretch; gap:6px; min-width:0;",
+      axisWrap: "display:flex; align-items:stretch; min-width:0;",
+      axisTag: "flex:none; display:flex; align-items:center; justify-content:center; min-width:22px; padding:0 5px; box-sizing:border-box; border:1px solid " + t.border + "; border-right:none; border-radius:4px 0 0 4px; background:" + t.headBg + "; color:" + t.textFaint + "; font-size:11px; font-weight:700;",
+      axisInput: "width:100%; min-width:0; box-sizing:border-box; height:32px; padding:0 7px; border:1px solid " + t.border + "; border-radius:0 4px 4px 0; background:" + t.paper + "; color:" + t.text + "; font:inherit; font-size:13px; font-weight:600; text-align:right; font-variant-numeric:tabular-nums;",
+      numInput: "width:100%; min-width:0; box-sizing:border-box; height:32px; padding:0 9px; border:1px solid " + t.border + "; border-right:none; border-radius:4px 0 0 4px; background:" + t.paper + "; color:" + t.text + "; font:inherit; font-size:13px; font-weight:600; text-align:right; font-variant-numeric:tabular-nums;",
+      unitTag: "flex:none; display:flex; align-items:center; padding:0 8px; box-sizing:border-box; border:1px solid " + t.border + "; border-radius:0 4px 4px 0; background:" + t.headBg + "; color:" + t.textMute + "; font-size:11.5px; font-weight:700; white-space:nowrap;",
+      attrSelWrap: "position:relative; width:100%;",
+      attrSelect: "width:100%; box-sizing:border-box; height:32px; padding:0 28px 0 9px; border-radius:4px; border:1px solid " + t.border + "; background:" + t.paper + "; color:" + t.text + "; font:inherit; font-size:13px; font-weight:600; appearance:none; cursor:pointer;",
       attrs: attrs,
 
       subHead: "display:flex; align-items:center; justify-content:space-between; padding:14px 20px 12px;",
@@ -613,7 +672,6 @@ class Component extends DCLogic {
       instHeadRow: "display:grid; grid-template-columns:1.2fr 1.1fr 0.8fr 1fr 1.4fr; gap:8px; padding:10px 20px; background:" + t.headBg + "; border-top:1px solid " + t.border + "; border-bottom:1px solid " + t.border + ";",
       instRowsBox: "flex:1; overflow:auto;",
       whereCell: "min-width:0; display:flex; flex-direction:column; gap:2px;",
-      whereTopRow: "display:flex; align-items:center; gap:6px; min-width:0;",
       instRow: "display:grid; grid-template-columns:1.2fr 1.1fr 0.8fr 1fr 1.4fr; gap:8px; align-items:center; padding:9px 20px; border-bottom:1px solid " + t.borderSoft + ";",
 
       filterCtrlWrap: "position:relative; width:180px; flex:none;",
@@ -664,9 +722,9 @@ class Component extends DCLogic {
       newLabelRule: s.newLabelRule, onNewLabelRule: (e) => this.setState({ newLabelRule: e.target.value }),
       suggestRow: "display:flex; align-items:center; gap:5px; flex-wrap:wrap; margin-top:2px;",
       suggestChip: "padding:3px 9px; border-radius:11px; font-size:11.5px; font-weight:600; cursor:pointer; white-space:nowrap; border:1px dashed " + t.border + "; color:" + t.textMute + ";",
-      handlingSuggest: ["표준 슬롯 · 단일 적재", "표준 슬롯 · 다단 적재", "포크 슬롯 · 다단 적재"].map(v => ({ label: v, _onClick: () => this.setState({ newHandling: v }) })),
+      handlingSuggest: this.HANDLING.map(v => ({ label: v, _onClick: () => this.setState({ newHandling: v }) })),
       // 라벨 규칙 = 종류만(D5) — 어디에 붙이는지는 현장이 정한다
-      labelSuggest: ["QR", "바코드", "RFID 태그", "NFC 태그", "없음 (타입만 추적)"].map(v => ({ label: v, _onClick: () => this.setState({ newLabelRule: v }) })),
+      labelSuggest: this.LABEL_RULES.map(v => ({ label: v, _onClick: () => this.setState({ newLabelRule: v }) })),
       trackRow: "display:flex; align-items:center; justify-content:space-between; gap:14px; padding:12px 14px; border:1px solid " + t.border + "; border-radius:8px; background:" + t.headBg + ";",
       trackTextCol: "display:flex; flex-direction:column; gap:3px; min-width:0;",
       trackTitle: "font-size:13.5px; font-weight:600; color:" + t.text + ";",

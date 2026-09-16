@@ -60,20 +60,18 @@
         </div>
         <div style="{{ pkgGridHead }}">
           <div style="{{ headCell }}">계열</div>
-          <div style="{{ headCell }}">분류</div>
-          <div style="{{ headCellRight }}">릴리즈</div>
-          <div style="{{ headCell }}">최신 버전</div>
-          <div style="{{ headCellRight }}">설치본</div>
-          <div></div>
+          <div style="{{ headCellCenter2 }}">릴리즈</div>
+          <div style="{{ headCellVer }}">최신 버전</div>
+          <div style="{{ headCellCenter2 }}">설치본</div>
+          <div style="{{ headCellRight }}">액션</div>
         </div>
         <div style="{{ rowsBox }}">
           <sc-for list="{{ pkgRows }}" as="p" hint-placeholder-count="5">
             <div style="{{ p._rowStyle }}" onClick="{{ p._onClick }}">
               <div style="{{ monoNameStyle }}">{{ p.name }}</div>
-              <div style="{{ cellMuteStyle }}">{{ p.targetLabel }}</div>
-              <div style="{{ cellNumStyle }}">{{ p.relCount }}</div>
-              <div><span style="{{ chipCap }}">{{ p.latest }}</span></div>
-              <div style="{{ cellNumStyle }}">{{ p.instCount }}</div>
+              <div style="{{ cellNumCenter }}">{{ p.relCount }}</div>
+              <div style="{{ verCell }}"><span style="{{ chipCap }}">{{ p.latest }}</span></div>
+              <div style="{{ cellNumCenter }}">{{ p.instCount }}</div>
               <button style="{{ p._delStyle }}" title="{{ p.delTip }}" onClick="{{ p._onDel }}">{{ trashIconSm }}</button>
             </div>
           </sc-for>
@@ -112,7 +110,7 @@
             </div>
           </div>
           <sc-if value="{{ pkgEditOpen }}" hint-placeholder-val="{{ false }}">
-            <div style="{{ editBar }}">편집 중 — 설명과 아래 세 칸(제조사 · 분류 · 지원 OS)을 고칩니다. 이름은 계열의 정체라 여기서 바꾸지 않습니다.</div>
+            <div style="{{ editBar }}">편집 중 — 설명 · 제조사 · 분류를 고칩니다. 이름은 계열의 정체라 바꾸지 않고, 지원 OS 는 릴리즈가 선언한 값의 합집합입니다.</div>
             <div style="{{ descEditWrap }}">
               <label style="{{ assignLabel }}">설명</label>
               <textarea style="{{ descEditInput }}" value="{{ pkgDesc }}" onChange="{{ onPkgDesc }}"></textarea>
@@ -150,16 +148,7 @@
             </div>
             <div>
               <div style="{{ attrKey }}">지원 OS</div>
-              <sc-if value="{{ pkgEditOpen }}" hint-placeholder-val="{{ false }}">
-                <div style="{{ attrChipRow }}">
-                  <sc-for list="{{ pkgOsChips }}" as="oc" hint-placeholder-count="3">
-                    <span style="{{ oc._style }}" onClick="{{ oc._onClick }}">{{ oc.label }}</span>
-                  </sc-for>
-                </div>
-              </sc-if>
-              <sc-if value="{{ pkgReadOnly }}" hint-placeholder-val="{{ true }}">
-                <div style="{{ attrVal }}">{{ pkgOsValue }}</div>
-              </sc-if>
+              <div style="{{ attrVal }}">{{ pkgOsValue }}</div>
             </div>
             <sc-for list="{{ pkgAttrs }}" as="a" hint-placeholder-count="4">
               <div>
@@ -204,9 +193,9 @@
         <div style="{{ relGridHead }}">
           <div style="{{ headCell }}">계열 · 버전</div>
           <div style="{{ headCell }}">OS</div>
-          <div style="{{ headCell }}">서명</div>
+          <div style="{{ headCellCenter2 }}">서명</div>
           <div style="{{ headCell }}">등록</div>
-          <div></div>
+          <div style="{{ headCellRight }}">액션</div>
         </div>
         <div style="{{ rowsBox }}">
           <sc-for list="{{ relRows }}" as="r" hint-placeholder-count="6">
@@ -220,7 +209,7 @@
                   <span style="{{ o._style }}" title="{{ o.label }}">{{ o.glyph }}</span>
                 </sc-for>
               </div>
-              <div><span style="{{ r._sigStyle }}">{{ r.sigLabel }}</span></div>
+              <div style="{{ sigCell }}"><span style="{{ r._sigStyle }}" title="{{ r.sigTip }}">{{ r._sigIcon }}</span></div>
               <div style="{{ cellMuteStyle }}">{{ r.date }}</div>
               <button style="{{ r._delStyle }}" title="{{ r.delTip }}" onClick="{{ r._onDel }}">{{ trashIconSm }}</button>
             </div>
@@ -273,7 +262,7 @@
               <div style="{{ headCell }}">OS</div>
               <div style="{{ headCell }}">크기</div>
               <div style="{{ headCell }}">SHA-256</div>
-              <div style="{{ headCell }}">서명</div>
+              <div style="{{ headCellCenter2 }}">서명</div>
             </div>
             <sc-for list="{{ artifacts }}" as="a" hint-placeholder-count="3">
               <div style="{{ artRow }}">
@@ -431,7 +420,7 @@
           <div style="{{ instHeadOrg }}" onClick="{{ sortByOrg }}">조직 · 호스트 <span style="{{ arrowOrgStyle }}">{{ arrowChar }}</span></div>
           <div style="{{ headCell }}">분류</div>
           <div style="{{ headCell }}">계열 · 버전</div>
-          <div style="{{ headCell }}">상태</div>
+          <div style="{{ headCellCenter2 }}">상태</div>
           <div style="{{ instHeadInstalled }}" onClick="{{ sortByInstalled }}">설치 <span style="{{ arrowInstalledStyle }}">{{ arrowChar }}</span></div>
         </div>
         <div style="{{ rowsBox }}">
@@ -449,7 +438,7 @@
                 <div style="{{ monoSmallStyle }}">{{ i.pkgName }}</div>
                 <div style="{{ verLineStyle }}">{{ i.verLine }}</div>
               </div>
-              <div><span style="{{ i._statusStyle }}">{{ i.statusLabel }}</span></div>
+              <div style="{{ sigCell }}"><span style="{{ i._statusStyle }}" title="{{ i.statusLabel }}">{{ i._statusIcon }}</span></div>
               <div style="{{ cellMuteStyle }}">{{ i.installed }}</div>
             </div>
           </sc-for>
@@ -808,7 +797,7 @@ class Component extends DCLogic {
       instView: "reg", foundSel: null, foundQuery: "", foundPage: 0, assignOrg: "", manualOpen: false, manualHost: "", manualAddr: "",
       instOrgOverride: {}, notice: "",
       pkgEditOpen: false, pkgDescOverride: {}, pkgMakerOverride: {},
-      pkgTargetsOverride: {}, pkgOsOverride: {},
+      pkgTargetsOverride: {},
     };
   }
 
@@ -986,6 +975,12 @@ class Component extends DCLogic {
     const svgFill = (children) => React.createElement("svg", { width: s, height: s, viewBox: "0 0 24 24", fill: "currentColor" }, children);
     const p = (d, k) => React.createElement("path", { key: k, d: d });
     const rc = (x, y, w, h, rx, k) => React.createElement("rect", { key: k, x: x, y: y, width: w, height: h, rx: rx });
+    if (name === "check-circle") return svg([React.createElement("circle", { key: "c", cx: 12, cy: 12, r: 9 }), p("m8.5 12.2 2.4 2.4 4.6-4.8", "a")]);
+    if (name === "alert-triangle") return svg([p("M12 4.5 21 19.5H3z", "a"), p("M12 10v4", "b"), p("M12 17h.01", "c")]);
+    if (name === "play-circle") return svg([React.createElement("circle", { key: "c", cx: 12, cy: 12, r: 9 }), p("M10.2 8.6 15.5 12l-5.3 3.4z", "a")]);
+    if (name === "stop-circle") return svg([React.createElement("circle", { key: "c", cx: 12, cy: 12, r: 9 }), rc(9, 9, 6, 6, 1, "a")]);
+    if (name === "plug-off") return svg([p("M6.3 6.3 3 3", "z"), p("M9 5V2", "a"), p("M15 5V2", "b"), p("M6 8h12v3a6 6 0 0 1-6 6 6 6 0 0 1-6-6z", "c"), p("M12 17v5", "d")]);
+    if (name === "help-circle") return svg([React.createElement("circle", { key: "c", cx: 12, cy: 12, r: 9 }), p("M9.6 9.3a2.5 2.5 0 0 1 4.9.8c0 1.7-2.5 2.2-2.5 3.9", "a"), p("M12 17.5h.01", "b")]);
     if (name === "layers") return svg([p("m12.83 2.18a2 2 0 0 0-1.66 0L2.6 6.08a1 1 0 0 0 0 1.83l8.58 3.91a2 2 0 0 0 1.66 0l8.58-3.9a1 1 0 0 0 0-1.83Z", "a"), p("m6.08 9.5-3.48 1.59a1 1 0 0 0 0 1.81l8.58 3.91a2 2 0 0 0 1.66 0l8.58-3.9a1 1 0 0 0 0-1.82L17.92 9.5", "b")]);
     if (name === "tag") return svg([p("M12.6 2.6a2 2 0 0 0-1.4-.6H4a2 2 0 0 0-2 2v7.2a2 2 0 0 0 .6 1.4l8.2 8.2a2 2 0 0 0 2.8 0l7.2-7.2a2 2 0 0 0 0-2.8Z", "a"), p("M7 7h.01", "b")]);
     if (name === "server") return svg([rc(2, 3, 20, 8, 2, "a"), rc(2, 13, 20, 8, 2, "b"), p("M6 7h.01", "c"), p("M6 17h.01", "d")]);
@@ -1014,6 +1009,23 @@ class Component extends DCLogic {
       p("M12.4 5.9c-.2-1.4.7-2.7 2-3.1.3 1.4-.6 2.8-2 3.1Z", "leaf"),
     ]);
     return svg([]);
+  }
+
+  // 상태 아이콘 — 색이 아니라 도형이 뜻을 가른다(툴팁이 낱말을 든다)
+  statusGlyph(kind) {
+    if (kind === "running") return "play-circle";
+    if (kind === "stopped") return "stop-circle";
+    if (kind === "no_response") return "alert-triangle";
+    if (kind === "disconnected") return "plug-off";
+    return "help-circle";
+  }
+
+  statusColor(kind, t) {
+    if (kind === "running") return t.success;
+    if (kind === "stopped") return t.textMute;
+    if (kind === "no_response") return "#D32F2F";
+    if (kind === "disconnected") return "#F57C00";
+    return t.textFaint;
   }
 
   statusChip(kind, t) {
@@ -1153,18 +1165,19 @@ class Component extends DCLogic {
     });
 
     // ---------- shared styles ----------
-    const headCell = "font-size:11.5px; font-weight:600; color:" + t.textFaint + "; text-transform:uppercase; letter-spacing:.03em;";
+    const headCell = "font-size:11.5px; font-weight:600; color:" + t.textFaint + "; text-transform:uppercase; letter-spacing:.03em; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;";
     // 행 액션 휴지통 공통 기하 28×28(다른 원장과 같은 벌 · 2026-09-16 마스터)
-    const rowTrash = (off) => "flex:none; width:28px; height:28px; padding:0; display:flex; align-items:center; justify-content:center; box-sizing:border-box; border-radius:4px; border:1px solid " + (off ? t.border : "rgba(211,47,47,.45)") + "; background:transparent; color:" + (off ? t.textFaint : "#D32F2F") + "; cursor:" + (off ? "default" : "pointer") + ";";
+    const rowTrash = (off) => "justify-self:end; flex:none; width:28px; height:28px; padding:0; display:flex; align-items:center; justify-content:center; box-sizing:border-box; border-radius:4px; border:1px solid " + (off ? t.border : "rgba(211,47,47,.45)") + "; background:transparent; color:" + (off ? t.textFaint : "#D32F2F") + "; cursor:" + (off ? "default" : "pointer") + ";";
     const gridCols = {
-      pkg: "grid-template-columns:1.5fr 1fr 0.55fr 0.8fr 0.6fr 28px;",
-      rel: "grid-template-columns:1.3fr 0.75fr 0.95fr 0.95fr 28px;",
+      pkg: "grid-template-columns:1.7fr 52px minmax(88px,0.9fr) 0.6fr 56px;",
+      rel: "grid-template-columns:1.5fr 0.8fr 44px 0.9fr 56px;",
       inst: "grid-template-columns:1.35fr 0.95fr 1fr 0.8fr 0.85fr;",
     };
     const foundCols = "grid-template-columns:1.7fr 0.7fr 0.7fr;";
-    const rowStyle = (cols, sel) => "display:grid; " + cols + " align-items:center; gap:8px; padding:9px 16px; cursor:pointer; border-bottom:1px solid " + t.borderSoft + "; border-left:3px solid " + (sel ? t.rowSelBar : "transparent") + ";" + (sel ? " background:" + t.rowSel + ";" : "");
+    const rowStyle = (cols, sel) => "display:grid; " + cols + " align-items:center; gap:16px; padding:9px 16px; cursor:pointer; border-bottom:1px solid " + t.borderSoft + "; border-left:3px solid " + (sel ? t.rowSelBar : "transparent") + ";" + (sel ? " background:" + t.rowSel + ";" : "");
     const chipCap = "display:inline-flex; align-items:center; height:20px; padding:0 8px; border-radius:4px; font-size:11px; font-weight:600; background:" + (dark ? "rgba(66,165,245,.16)" : "rgba(21,101,192,.10)") + "; color:" + t.primary + "; white-space:nowrap;";
     const chipMuted = "display:inline-flex; align-items:center; height:20px; padding:0 8px; border-radius:4px; font-size:11px; font-weight:600; background:" + t.chipBg + "; color:" + t.chipText + "; white-space:nowrap;";
+    const sigMark = (ok) => "display:inline-flex; align-items:center; justify-content:center; color:" + (ok ? t.success : t.warnText || "#F57C00") + ";";
     const sigChip = (ok) => "display:inline-flex; align-items:center; height:20px; padding:0 8px; border-radius:10px; font-size:11px; font-weight:600; background:" + (ok ? (dark ? "rgba(102,187,106,.18)" : "rgba(46,125,50,.10)") : (dark ? "rgba(255,183,77,.18)" : "rgba(239,108,0,.10)")) + "; color:" + (ok ? t.success : t.warn) + ";";
     const attrKey = "font-size:11.5px; font-weight:600; color:" + t.textFaint + "; text-transform:uppercase; letter-spacing:.03em; margin-bottom:4px;";
     const attrVal = "font-size:13.5px; font-weight:500; color:" + t.text + "; overflow-wrap:break-word;";
@@ -1206,7 +1219,6 @@ class Component extends DCLogic {
     const pkgOsDefault = selPkgObj
       ? Array.from(new Set(selPkgObj.releases.reduce((acc, r) => acc.concat(r.builds.map(b => b.os)), [])))
       : [];
-    const pkgOs = selPkgObj ? ((s.pkgOsOverride || {})[selPkgObj.id] || pkgOsDefault) : [];
     const toggleIn = (name, key, list, v) => this.setState(p => {
       const cur = (p[name] || {})[key] || list;
       const nx = cur.indexOf(v) >= 0 ? cur.filter(x => x !== v) : cur.concat([v]);
@@ -1228,8 +1240,10 @@ class Component extends DCLogic {
       return {
         pkgName: r.pkgName, ver: r.ver, date: r.date,
         osList: r.builds.map(b => ({ label: OSL[b.os], glyph: OSGLYPH[b.os], _style: osBadge })),
-        sigLabel: allOk ? "모두 검증됨" : "일부 미검증",
-        _sigStyle: sigChip(allOk),
+        // 서명 = 초록 체크 동그라미 / 주의 삼각(2026-09-16 마스터 22) — 도형이 갈리고 뜻은 툴팁이 든다
+        sigTip: allOk ? "서명 모두 검증됨" : "서명 일부 미검증",
+        _sigStyle: sigMark(allOk),
+        _sigIcon: allOk ? this.icon("check-circle", 17) : this.icon("alert-triangle", 17),
         _rowStyle: rowStyle(gridCols.rel, r.id === s.selRel),
         _onClick: () => this.setState({ selRel: r.id }),
         // 발행 후 불변이라 고치는 일은 없고, 지우는 것만 있다 — 깔린 설치본이 있으면 막는다
@@ -1265,7 +1279,9 @@ class Component extends DCLogic {
         kindLabel: MACHINE[i.hostKind] || "—", entityName: i.entity || "—",
         _kindStyle: "font-size:13px; font-weight:600; color:" + t.text + ";",
         _entityStyle: "font-size:11.5px; margin-top:2px; color:" + (i.entity ? t.textMute : t.textFaint) + ";",
-        _statusStyle: this.statusChip(i.status, t),
+        // 상태 = 아이콘(2026-09-16 마스터 23) — 실행 · 정지 · 무응답 · 연결 끊김 · 알 수 없음이 서로 다른 도형이고 낱말은 툴팁이 든다
+        _statusStyle: "display:inline-flex; align-items:center; justify-content:center; color:" + this.statusColor(i.status, t) + ";",
+        _statusIcon: this.icon(this.statusGlyph(i.status), 17),
         _rowStyle: rowStyle(gridCols.inst, i.id === s.selInst),
         _onClick: () => this.selectInst(i.id),
       };
@@ -1422,6 +1438,10 @@ class Component extends DCLogic {
 
       headCell: headCell,
       headCellRight: headCell + " text-align:right;",
+      headCellCenter2: headCell + " text-align:center;",
+      headCellVer: headCell + " padding-left:20px;",
+      verCell: "padding-left:20px;",
+      sigCell: "display:flex; align-items:center; justify-content:center;",
       rowsBox: "flex:1; overflow:auto;",
       monoNameStyle: "font-size:13px; font-weight:600; color:" + t.text + "; font-family:ui-monospace, SFMono-Regular, Menlo, monospace;",
       monoSmallStyle: "font-size:12.5px; font-weight:600; color:" + t.text + "; font-family:ui-monospace, SFMono-Regular, Menlo, monospace;",
@@ -1430,11 +1450,12 @@ class Component extends DCLogic {
       orgNameStyle: "font-size:13px; font-weight:600; color:" + t.text + ";",
       cellMuteStyle: "font-size:12.5px; color:" + t.textMute + "; font-variant-numeric:tabular-nums;",
       cellNumStyle: "font-size:13px; font-weight:600; color:" + t.textMute + "; text-align:right; font-variant-numeric:tabular-nums;",
+      cellNumCenter: "font-size:13px; font-weight:700; color:" + t.text + "; text-align:center; font-variant-numeric:tabular-nums;",
       chipCap: chipCap, chipMuted: chipMuted,
 
       isPkgTab: s.tab === "pkg", isRelTab: s.tab === "rel", isInstTab: s.tab === "inst",
 
-      pkgGridHead: "display:grid; " + gridCols.pkg + " gap:8px; padding:10px 16px; background:" + t.headBg + "; border-bottom:1px solid " + t.border + "; flex:none;",
+      pkgGridHead: "display:grid; " + gridCols.pkg + " gap:16px; padding:10px 16px; background:" + t.headBg + "; border-bottom:1px solid " + t.border + "; flex:none;",
       relGridHead: "display:grid; " + gridCols.rel + " gap:8px; padding:10px 16px; background:" + t.headBg + "; border-bottom:1px solid " + t.border + "; flex:none;",
       instGridHead: "display:grid; " + gridCols.inst + " gap:8px; padding:10px 16px; background:" + t.headBg + "; border-bottom:1px solid " + t.border + "; border-top:1px solid " + t.borderSoft + "; flex:none;",
       pkgRows: pkgRows, relRows: relRows, instRows: instRows,
@@ -1550,12 +1571,10 @@ class Component extends DCLogic {
         _style: attrChip(pkgTargets.indexOf(k) >= 0),
         _onClick: () => { if (selPkgObj) toggleIn("pkgTargetsOverride", selPkgObj.id, selPkgObj.targets || [], k); },
       })),
-      pkgOsValue: pkgOs.map(o => this.OSLABEL()[o]).join(" · ") || "지정 없음",
-      pkgOsChips: Object.keys(this.OSLABEL()).map(k => ({
-        label: this.OSLABEL()[k],
-        _style: attrChip(pkgOs.indexOf(k) >= 0),
-        _onClick: () => { if (selPkgObj) toggleIn("pkgOsOverride", selPkgObj.id, pkgOsDefault, k); },
-      })),
+      // 지원 OS = 유도값(#203 구현 답) — 릴리즈 아티팩트마다 선언한 `os` 의 합집합이라 계열에 적는 칸이 없다.
+      // 그래서 배너 순서(제조사 · 분류 · 지원 OS)는 그대로 두고 편집이 여는 것은 앞의 둘뿐이다.
+      pkgOsValue: pkgOsDefault.map(o => this.OSLABEL()[o]).join(" · ") || "지정 없음",
+      pkgOsNote: "margin-top:3px; font-size:11px; font-weight:600; color:" + t.textFaint + ";",
       // 계열에서 사람이 정하는 값은 설명과 제조사 둘뿐이다 — 이름·분류는 정체라 열지 않는다.
       pkgEditOpen: !!s.pkgEditOpen && !!selPkgObj,
       pkgReadOnly: !s.pkgEditOpen || !selPkgObj,

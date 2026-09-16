@@ -51,7 +51,7 @@
       <div style="{{ headCellSort }}" onClick="{{ sortName }}">모델명 <span style="{{ arrowName }}">{{ arrowNameChar }}</span></div>
       <div style="{{ headCell }}">기능</div>
       <div style="{{ headCellNumSort }}" onClick="{{ sortInst }}"><span style="{{ arrowInst }}">{{ arrowInstChar }}</span> 인스턴스</div>
-      <div></div>
+      <div style="{{ headCellRight }}">액션</div>
     </div>
 
     <div style="{{ rowsBox }}">
@@ -155,6 +155,7 @@
         </div>
       </div>
 
+      <div style="{{ instTableScroll }}">
       <div style="{{ instHeadRow }}">
         <div style="{{ headCell }}">시리얼</div>
         <div style="{{ headCell }}">조직</div>
@@ -185,11 +186,12 @@
             <div style="display:flex; gap:4px; justify-content:flex-end; align-items:center;">
               <button style="{{ r._swapBtn }}" onClick="{{ r._onSwapClick }}" title="{{ r.swapTip }}"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M7 8h13l-3.5-3.5"></path><path d="M17 16H4l3.5 3.5"></path></svg></button>
               <button style="{{ swManageBtn }}" onClick="{{ r._onSwClick }}" title="{{ r.swManageTitle }}">{{ swManageIcon }}</button>
-              <button style="{{ iconBtn }}" title="편집"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M12 20h9"></path><path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4Z"></path></svg></button>
+              <button style="{{ iconBtn }}" title="개체 편집 — 조직 · 자리" onClick="{{ r._onEditClick }}"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M12 20h9"></path><path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4Z"></path></svg></button>
               <button style="{{ iconBtnDanger }}" title="삭제"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M3 6h18"></path><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path></svg></button>
             </div>
           </div>
         </sc-for>
+      </div>
       </div>
 
       <div style="{{ pager }}">
@@ -216,7 +218,6 @@
           <div style="{{ fieldColGrow }}">
             <label style="{{ fieldLabel }}">시리얼 접두어 <span style="{{ reqStar }}">*</span></label>
             <input style="{{ fieldInput }}" value="{{ newSerial }}" onChange="{{ onNewSerial }}"></input>
-            <span style="{{ prefixHint }}">기본값은 <a href="#" style="{{ prefixHintLink }}">설정</a> 에서 바꿉니다</span>
           </div>
           <div style="{{ fieldColNum }}">
             <label style="{{ fieldLabel }}">시작 번호</label>
@@ -255,18 +256,27 @@
             <label style="{{ fieldLabel }}">{{ poseFieldLabel }}</label>
             <span style="{{ chipKind }}">{{ selKindLabel }}</span>
           </div>
+          <!-- 자리는 노드로 집는다(2026-09-16 마스터) — 고른 노드의 좌표가 X · Y 로 들어오고 그 뒤 손으로 고칠 수 있다 -->
+          <div style="{{ selectWrapFull }}">
+            <select style="{{ fieldSelectPlain }}" value="{{ newNode }}" onChange="{{ onNewNode }}">
+              <sc-for list="{{ nodeOptions }}" as="nd" hint-placeholder-count="7">
+                <option value="{{ nd.value }}">{{ nd.label }}</option>
+              </sc-for>
+            </select>
+            <span style="{{ filterChevron }}">{{ chevronIconEl }}</span>
+          </div>
           <div style="{{ dlgRow }}">
             <div style="{{ fieldColXY }}">
               <div style="{{ unitWrap }}">
                 <span style="{{ axisTag }}">X</span>
-                <input style="{{ fieldInputAxis }}" placeholder="0.0"></input>
+                <input style="{{ fieldInputAxis }}" placeholder="0.0" value="{{ newX }}" onChange="{{ onNewX }}"></input>
                 <span style="{{ unitTag }}">m</span>
               </div>
             </div>
             <div style="{{ fieldColXY }}">
               <div style="{{ unitWrap }}">
                 <span style="{{ axisTag }}">Y</span>
-                <input style="{{ fieldInputAxis }}" placeholder="0.0"></input>
+                <input style="{{ fieldInputAxis }}" placeholder="0.0" value="{{ newY }}" onChange="{{ onNewY }}"></input>
                 <span style="{{ unitTag }}">m</span>
               </div>
             </div>
@@ -298,6 +308,61 @@
         <span style="{{ dlgFootNote }}">{{ instFootNote }}</span>
         <button style="{{ dlgCancelBtn }}" onClick="{{ closeInstDialog }}">취소</button>
         <button style="{{ dlgPrimaryBtn }}" onClick="{{ closeInstDialog }}">추가</button>
+      </div>
+    </div>
+  </div>
+</sc-if>
+
+<sc-if value="{{ instEditOpen }}" hint-placeholder-val="{{ false }}">
+  <div style="{{ dlgScrim }}" onClick="{{ closeInstEdit }}">
+    <div style="{{ dlgCard }}" onClick="{{ stopClick }}">
+      <div style="{{ dlgHead }}">
+        <div style="{{ dlgTitle }}">개체 편집</div>
+        <div style="{{ dlgSub }}">{{ instEditSerial }}</div>
+      </div>
+      <div style="{{ dlgBody }}">
+        <div style="{{ fieldCol }}">
+          <label style="{{ fieldLabel }}">조직</label>
+          <div style="{{ selectWrapFull }}">
+            <select style="{{ fieldSelectPlain }}" value="{{ instEditOrg }}" onChange="{{ onInstEditOrg }}">
+              <sc-for list="{{ orgFormOptions }}" as="op" hint-placeholder-count="8">
+                <option value="{{ op.value }}">{{ op.label }}</option>
+              </sc-for>
+            </select>
+            <span style="{{ filterChevron }}">{{ chevronIconEl }}</span>
+          </div>
+        </div>
+        <div style="{{ fieldCol }}">
+          <label style="{{ fieldLabel }}">{{ poseFieldLabel }}</label>
+          <div style="{{ selectWrapFull }}">
+            <select style="{{ fieldSelectPlain }}" value="{{ instEditNode }}" onChange="{{ onInstEditNode }}">
+              <sc-for list="{{ nodeOptions }}" as="nd" hint-placeholder-count="7">
+                <option value="{{ nd.value }}">{{ nd.label }}</option>
+              </sc-for>
+            </select>
+            <span style="{{ filterChevron }}">{{ chevronIconEl }}</span>
+          </div>
+          <div style="{{ dlgRow }}">
+            <div style="{{ fieldColXY }}">
+              <div style="{{ unitWrap }}">
+                <span style="{{ axisTag }}">X</span>
+                <input style="{{ fieldInputAxis }}" placeholder="0.0" value="{{ instEditX }}" onChange="{{ onInstEditX }}"></input>
+                <span style="{{ unitTag }}">m</span>
+              </div>
+            </div>
+            <div style="{{ fieldColXY }}">
+              <div style="{{ unitWrap }}">
+                <span style="{{ axisTag }}">Y</span>
+                <input style="{{ fieldInputAxis }}" placeholder="0.0" value="{{ instEditY }}" onChange="{{ onInstEditY }}"></input>
+                <span style="{{ unitTag }}">m</span>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+      <div style="{{ dlgFoot }}">
+        <button style="{{ dlgCancelBtn }}" onClick="{{ closeInstEdit }}">취소</button>
+        <button style="{{ dlgPrimaryBtn }}" onClick="{{ saveInstEdit }}">저장</button>
       </div>
     </div>
   </div>
@@ -378,11 +443,12 @@
             </div>
           </div>
           <div style="{{ previewBox }}">
-            <span style="{{ previewLabel }}">{{ cellCountLabel }}</span>
             <div style="{{ cellLevelRow }}">
               <sc-for list="{{ cellGrid }}" as="lv" hint-placeholder-count="1">
                 <div style="{{ cellLevelBox }}">
-                  <div style="{{ cellLevelLabel }}">{{ lv.label }}</div>
+                  <sc-if value="{{ lv.showLabel }}" hint-placeholder-val="{{ false }}">
+                    <div style="{{ cellLevelLabel }}">{{ lv.label }}</div>
+                  </sc-if>
                   <div style="{{ lv._gridStyle }}">
                     <sc-for list="{{ lv.cells }}" as="cl" hint-placeholder-count="6">
                       <span style="{{ cl._style }}" onClick="{{ cl._onClick }}" title="{{ cl.tip }}">{{ cl.key }}</span>
@@ -401,10 +467,8 @@
                     <span style="{{ cellUseKnob }}"></span>
                   </div>
                 </div>
+                <button style="{{ cellClearBtn }}" onClick="{{ onClearCellSel }}" title="선택 해제">✕</button>
               </div>
-            </sc-if>
-            <sc-if value="{{ noCellSel }}" hint-placeholder-val="{{ true }}">
-              <span style="{{ aliasHint }}">칸을 누르면 별칭과 사용 여부를 정할 수 있습니다 — 고장난 칸은 끄고, 지우지 않습니다</span>
             </sc-if>
           </div>
           </sc-if>
@@ -571,6 +635,8 @@ class Component extends DCLogic {
       editing: false,
       edits: {},
       newSerial: "RBT-",
+      newNode: "", newX: "", newY: "",
+      instEdit: null,
       newStartNo: "1",
       newQty: "1",
       newCaps: ["운반"],
@@ -649,6 +715,16 @@ class Component extends DCLogic {
     const opts = ["방금", "1분 전", "3분 전", "12분 전", "38분 전", "1시간 전", "2시간 전", "어제"];
     return opts[i % opts.length];
   }
+
+  // 배치 노드 표본 — 레이아웃 편집기와 같은 번호 · 좌표(m)
+  NODES = [
+    { id: "1000", label: "", x: 12.4, y: 33.8 },
+    { id: "2000", label: "피킹 A", x: 19.6, y: 28.5 },
+    { id: "1010", label: "", x: 37.2, y: 24.9 },
+    { id: "2010", label: "피킹 B", x: 28.1, y: 38.6 },
+    { id: "1020", label: "충전 대기", x: 16.0, y: 43.5 },
+    { id: "1030", label: "", x: 32.0, y: 49.7 },
+  ];
 
   genInstances(model) {
     const poses = [["시드 지정", "default"], ["미지정", "dashed"]];
@@ -729,8 +805,8 @@ class Component extends DCLogic {
     const mStart = s.modelPage * PAGE;
     const pageModels = sorted.slice(mStart, mStart + PAGE);
 
-    const rowBase = "display:grid; grid-template-columns:1.5fr 1.7fr 0.8fr 28px; align-items:center; gap:8px; padding:9px 16px; cursor:pointer; border-bottom:1px solid " + t.borderSoft + "; border-left:3px solid transparent; transition:background .1s;";
-    const rowSel = "display:grid; grid-template-columns:1.5fr 1.7fr 0.8fr 28px; align-items:center; gap:8px; padding:9px 16px; cursor:pointer; border-bottom:1px solid " + t.borderSoft + "; border-left:3px solid " + t.rowSelBar + "; background:" + t.rowSel + ";";
+    const rowBase = "display:grid; grid-template-columns:1.4fr 1.4fr 0.55fr 56px; align-items:center; gap:12px; padding:9px 16px; cursor:pointer; border-bottom:1px solid " + t.borderSoft + "; border-left:3px solid transparent; transition:background .1s;";
+    const rowSel = "display:grid; grid-template-columns:1.4fr 1.4fr 0.55fr 56px; align-items:center; gap:12px; padding:9px 16px; cursor:pointer; border-bottom:1px solid " + t.borderSoft + "; border-left:3px solid " + t.rowSelBar + "; background:" + t.rowSel + ";";
 
     const models = pageModels.map(m => ({
       id: m.id, name: m.name, caps: m.caps, instCount: m.instCount,
@@ -738,7 +814,7 @@ class Component extends DCLogic {
       _onClick: () => this.setState({ selected: m.id, instPage: 0 }),
       // 삭제 = 행 끝 휴지통 하나(2026-09-16 마스터) — 모델 띠 머리의 글자 버튼을 걷었다 · 개체가 있으면 색을 걷고 사유는 툴팁(409)
       delTip: m.instCount ? ("개체 " + m.instCount + "대가 이 모델을 가리켜 지울 수 없습니다") : "이 모델을 지웁니다",
-      _delStyle: "flex:none; width:28px; height:28px; padding:0; display:flex; align-items:center; justify-content:center; box-sizing:border-box; border-radius:4px; border:1px solid " + (m.instCount ? t.border : "rgba(211,47,47,.45)") + "; background:transparent; color:" + (m.instCount ? t.textFaint : "#D32F2F") + "; cursor:" + (m.instCount ? "default" : "pointer") + ";",
+      _delStyle: "justify-self:end; flex:none; width:28px; height:28px; padding:0; display:flex; align-items:center; justify-content:center; box-sizing:border-box; border-radius:4px; border:1px solid " + (m.instCount ? t.border : "rgba(211,47,47,.45)") + "; background:transparent; color:" + (m.instCount ? t.textFaint : "#D32F2F") + "; cursor:" + (m.instCount ? "default" : "pointer") + ";",
       _onDel: (e) => { if (e) e.stopPropagation(); },
     }));
 
@@ -759,7 +835,7 @@ class Component extends DCLogic {
     const cellOffSel = !!cellOff[cellSel];
     let cellOffCount = 0;
     const cellGrid = Array.from({ length: cellLevels }).map((_, lv) => ({
-      label: (lv + 1) + "단",
+      label: (lv + 1) + "단", showLabel: cellLevels > 1,
       // 키 규칙은 서버 기본값을 그대로 보인다 — 단이 2 이상이면 -L{n} 접미(probe-world CellArray::default_id · #188)
       cells: Array.from({ length: cellRows * cellCols }).map((__, i) => {
         const key = String.fromCharCode(65 + Math.floor(i / cellCols)) + ((i % cellCols) + 1) + (cellLevels > 1 ? "-L" + (lv + 1) : "");
@@ -797,6 +873,8 @@ class Component extends DCLogic {
       attrs = attrs.concat([
         { k: "최근 업데이트", v: "2026-06-28" },
       ]);
+      // 개체 편집이 갈아 끼운 조직 · 자리를 목록도 그대로 든다
+      const instOrgOf = (r) => (s.instOrg || {})[r.serial] !== undefined ? (s.instOrg || {})[r.serial] : r.org;
       const allRaw = this.genInstances(sel);
       const all = s.orgFilter === "all" ? allRaw : allRaw.filter(r => r.org === s.orgFilter);
       selInstCount = all.length;
@@ -812,7 +890,7 @@ class Component extends DCLogic {
         ];
         const sw = swSets[ri % swSets.length];
         return {
-        serial: r.serial, pose: r.pose, registeredAt: r.registeredAt,
+        serial: r.serial, registeredAt: r.registeredAt,
         swLine: sw.length ? sw[0].split(" · ")[0] : "소프트웨어 미설치",
         _swStyle: "font-size:11.5px; margin-top:2px; color:" + (sw.length ? t.textMute : t.textFaint) + "; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;" + (sw.length ? "" : " font-style:italic;"),
         swManageTitle: "소프트웨어 화면 인스턴스 탭이 로봇 " + r.serial + " 로 필터되어 열립니다",
@@ -822,9 +900,12 @@ class Component extends DCLogic {
         // 행 액션은 아이콘 한 벌이다(icon-map §15 `swap` 재사용) — 뜻은 툴팁 글자가 든다
         _swapBtn: "width:28px; height:28px; display:flex; align-items:center; justify-content:center; border:1px solid " + t.border + "; background:" + t.paper + "; color:" + t.primary + "; border-radius:4px; cursor:pointer; flex:none;",
         _onSwapClick: () => this.setState({ swapOpen: true, swapInst: r.serial, swapPick: null }),
-        org: r.org || "미지정",
-        _orgStyle: "font-size:12.5px; color:" + (r.org ? t.textMute : t.textFaint) + "; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;",
-        _poseStyle: this.chipStatus(r.poseKind, t),
+        // 개체 편집(2026-09-16 마스터) — 개체 몫만 연다: 조직 · 자리. 시리얼 · 모델은 다른 입구가 든다
+        _onEditClick: () => this.setState({ instEdit: { serial: r.serial, org: instOrgOf(r), node: "", x: "", y: "" } }),
+        org: instOrgOf(r) || "미지정",
+        _orgStyle: "font-size:12.5px; color:" + (instOrgOf(r) ? t.textMute : t.textFaint) + "; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;",
+        pose: (s.instPose || {})[r.serial] || r.pose,
+        _poseStyle: this.chipStatus((s.instPose || {})[r.serial] ? "default" : r.poseKind, t),
         _linkStyle: "font-size:12.5px; font-weight:600; color:" + t.primary + "; cursor:pointer; white-space:nowrap; text-decoration:underline; text-underline-offset:2px;",
         _onLinkClick: () => {},
         solution: SOLUTIONS[ri % SOLUTIONS.length],
@@ -870,7 +951,7 @@ class Component extends DCLogic {
       label: (s.newSerial || (sel ? sel.prefix + "-" : "")) + String(instStart + i).padStart(3, "0"),
     })).concat(instQty > 4 ? [{ label: "외 " + (instQty - 4) + "건" }] : []);
 
-    const headCell = "font-size:11.5px; font-weight:600; color:" + t.textFaint + "; text-transform:uppercase; letter-spacing:.03em;";
+    const headCell = "font-size:11.5px; font-weight:600; color:" + t.textFaint + "; text-transform:uppercase; letter-spacing:.03em; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;";
     const pagerBtn = (enabled) => "width:28px; height:28px; border-radius:4px; border:1px solid " + t.border + "; background:" + t.paper + "; color:" + (enabled ? t.text : t.textFaint) + "; font-size:16px; line-height:1; cursor:" + (enabled ? "pointer" : "default") + "; display:flex; align-items:center; justify-content:center;";
 
     const modelHasPrev = s.modelPage > 0;
@@ -900,7 +981,7 @@ class Component extends DCLogic {
       addBtn: "display:inline-flex; align-items:center; gap:5px; white-space:nowrap; background:" + t.primary + "; color:#fff; border:none; border-radius:4px; padding:6px 13px; font:inherit; font-size:13px; font-weight:600; cursor:pointer;",
       addBtnOutline: "white-space:nowrap; background:" + t.paper + "; color:" + t.primary + "; border:1px solid " + (this.props.dark ? "rgba(66,165,245,.5)" : "rgba(21,101,192,.5)") + "; border-radius:4px; padding:6px 14px; font:inherit; font-size:13px; font-weight:600; cursor:pointer;",
 
-      gridHead: "display:grid; grid-template-columns:1.5fr 1.7fr 0.8fr 28px; gap:8px; padding:10px 16px; background:" + t.headBg + "; border-bottom:1px solid " + t.border + ";",
+      gridHead: "display:grid; grid-template-columns:1.4fr 1.4fr 0.55fr 56px; gap:12px; padding:10px 16px; background:" + t.headBg + "; border-bottom:1px solid " + t.border + ";",
       headCell: headCell,
       headCellRight: headCell + " text-align:right;",
       headCellSort: headCell + " cursor:pointer; user-select:none; display:flex; align-items:center; gap:4px;",
@@ -1091,9 +1172,11 @@ class Component extends DCLogic {
       subHeadTitle: "font-size:15px; font-weight:600; color:" + t.text + ";",
       selInstCount: selInstCount,
 
-      instHeadRow: "display:grid; grid-template-columns:1.5fr 1fr 0.85fr 0.8fr 0.7fr 1.5fr; gap:8px; padding:10px 20px; background:" + t.headBg + "; border-top:1px solid " + t.border + "; border-bottom:1px solid " + t.border + ";",
-      instRowsBox: "flex:1; overflow:auto;",
-      instRow: "display:grid; grid-template-columns:1.5fr 1fr 0.85fr 0.8fr 0.7fr 1.5fr; gap:8px; align-items:center; padding:9px 20px; border-bottom:1px solid " + t.borderSoft + ";",
+      instHeadRow: "display:grid; grid-template-columns:minmax(150px,1.5fr) minmax(92px,0.9fr) minmax(104px,1fr) minmax(96px,0.8fr) minmax(80px,0.75fr) 128px; gap:12px; padding:10px 20px; min-width:min-content; background:" + t.headBg + "; border-top:1px solid " + t.border + "; border-bottom:1px solid " + t.border + ";",
+      // 가로 스크롤은 표 전체가 함께 한다(머리 · 행이 같은 폭) · 세로는 행만
+      instTableScroll: "flex:1; min-height:0; display:flex; flex-direction:column; overflow-x:auto; overflow-y:hidden;",
+      instRowsBox: "flex:1; min-height:0; overflow-y:auto; overflow-x:visible;",
+      instRow: "display:grid; grid-template-columns:minmax(150px,1.5fr) minmax(92px,0.9fr) minmax(104px,1fr) minmax(96px,0.8fr) minmax(80px,0.75fr) 128px; gap:12px; align-items:center; padding:9px 20px; min-width:min-content; border-bottom:1px solid " + t.borderSoft + ";",
       swHint: "font-size:11.5px; color:" + t.textFaint + ";",
       swNote: "padding:9px 20px 0; font-size:11.5px; color:" + t.textFaint + "; line-height:1.6;",
       swManageBtn: "width:28px; height:28px; display:flex; align-items:center; justify-content:center; border:1px solid " + t.border + "; background:" + t.paper + "; color:" + t.textMute + "; border-radius:4px; cursor:pointer;",
@@ -1109,6 +1192,32 @@ class Component extends DCLogic {
       orgOptions: [{ value: "all", label: "전체 조직", sel: s.orgFilter === "all" }].concat(this.activeOrgs().map(o => ({ value: o, label: o, sel: s.orgFilter === o }))),
       onOrgFilter: (e) => this.setState({ orgFilter: e.target.value, instPage: 0 }),
 
+      // 개체 편집 다이얼로그 — 조직 · 자리(노드로 집고 좌표로 확인)
+      instEditOpen: !!s.instEdit,
+      instEditSerial: s.instEdit ? s.instEdit.serial : "",
+      closeInstEdit: () => this.setState({ instEdit: null }),
+      instEditOrg: s.instEdit ? s.instEdit.org || "" : "",
+      onInstEditOrg: (e) => { const v = e.target.value; this.setState(p => ({ instEdit: Object.assign({}, p.instEdit, { org: v }) })); },
+      instEditNode: s.instEdit ? s.instEdit.node || "" : "",
+      onInstEditNode: (e) => {
+        const id = e.target.value;
+        const nd = this.NODES.filter(n => n.id === id)[0];
+        this.setState(p => ({ instEdit: Object.assign({}, p.instEdit, nd ? { node: id, x: nd.x.toFixed(1), y: nd.y.toFixed(1) } : { node: "" }) }));
+      },
+      instEditX: s.instEdit ? s.instEdit.x || "" : "",
+      onInstEditX: (e) => { const v = e.target.value; this.setState(p => ({ instEdit: Object.assign({}, p.instEdit, { x: v, node: "" }) })); },
+      instEditY: s.instEdit ? s.instEdit.y || "" : "",
+      onInstEditY: (e) => { const v = e.target.value; this.setState(p => ({ instEdit: Object.assign({}, p.instEdit, { y: v, node: "" }) })); },
+      saveInstEdit: () => this.setState(p => {
+        const ed = p.instEdit || {};
+        const nd = this.NODES.filter(n => n.id === ed.node)[0];
+        const poseText = nd ? ("노드 " + nd.id) : (ed.x && ed.y ? (ed.x + ", " + ed.y) : null);
+        return {
+          instEdit: null,
+          instOrg: Object.assign({}, p.instOrg, { [ed.serial]: ed.org }),
+          instPose: poseText ? Object.assign({}, p.instPose, { [ed.serial]: poseText }) : p.instPose,
+        };
+      }),
       showInstDialog: !!sel && s.instDialog,
       openInstDialog: () => this.setState({ instDialog: true, newSerial: sel ? sel.prefix + "-" : "", newStartNo: "1", newQty: "1" }),
       closeInstDialog: () => this.setState({ instDialog: false }),
@@ -1123,15 +1232,30 @@ class Component extends DCLogic {
       dlgSub: "font-size:12.5px; color:" + t.textMute + "; margin-top:4px;",
       dlgBody: "padding:0 20px 16px; display:flex; flex-direction:column; gap:14px;",
       fieldCol: "display:flex; flex-direction:column; gap:6px;",
-      fieldLabel: "font-size:12.5px; font-weight:600; color:" + t.textMute + ";",
+      fieldLabel: "font-size:12.5px; font-weight:600; color:" + t.textMute + "; white-space:nowrap;",
       reqStar: "color:#D32F2F;",
       fieldInput: "width:100%; box-sizing:border-box; height:34px; padding:0 11px; border-radius:4px; border:1px solid " + t.border + "; background:" + t.paper + "; color:" + t.text + "; font:inherit; font-size:13px; outline:none;",
       fieldSelect: "width:100%; box-sizing:border-box; height:34px; padding:0 28px 0 28px; border-radius:4px; border:1px solid " + t.border + "; background:" + t.paper + "; color:" + t.text + "; font:inherit; font-size:13px; appearance:none; -webkit-appearance:none; cursor:pointer; outline:none;",
       fieldHelp: "font-size:11.5px; color:" + t.textFaint + "; line-height:1.5;",
       newSerial: s.newSerial, onNewSerial: (e) => this.setState({ newSerial: e.target.value }),
-      // 접두어 = 사람 입력(없으면 전역 설정의 기본값) — 판정 8
-      prefixHint: "font-size:11.5px; font-weight:600; color:" + t.textFaint + "; line-height:1.5;",
-      prefixHintLink: "color:" + t.primary + "; font-weight:700; text-decoration:underline; text-underline-offset:2px; cursor:pointer;",
+      // 자리 = 노드로 집는다(2026-09-16 마스터) — 안내 줄은 걷었다(칸이 어긋나 있었다).
+      // 노드를 고르면 그 좌표가 X · Y 에 들어오고, 손으로 고치면 노드 칸은 「직접 입력」으로 돌아간다.
+      nodeOptions: [{ value: "", label: "노드 선택 — 직접 입력" }].concat(this.NODES.map(n => ({
+        value: n.id,
+        label: n.id + (n.label ? " · " + n.label : "") + "  (" + n.x.toFixed(1) + ", " + n.y.toFixed(1) + ")",
+      }))),
+      newNode: s.newNode || "",
+      onNewNode: (e) => {
+        const id = e.target.value;
+        const nd = this.NODES.filter(n => n.id === id)[0];
+        this.setState(nd ? { newNode: id, newX: nd.x.toFixed(1), newY: nd.y.toFixed(1) } : { newNode: "" });
+      },
+      newX: s.newX || "", onNewX: (e) => this.setState({ newX: e.target.value, newNode: "" }),
+      newY: s.newY || "", onNewY: (e) => this.setState({ newY: e.target.value, newNode: "" }),
+      selectWrapFull: "position:relative; width:100%;",
+      fieldSelectPlain: "width:100%; box-sizing:border-box; height:34px; padding:0 30px 0 11px; border-radius:4px; border:1px solid " + t.border + "; background:" + t.paper + "; color:" + t.text + "; font:inherit; font-size:13.5px; appearance:none; cursor:pointer;",
+      cellClearBtn: "flex:none; width:24px; height:24px; padding:0; display:flex; align-items:center; justify-content:center; border-radius:4px; border:1px solid " + t.border + "; background:" + t.paper + "; color:" + t.textMute + "; font-size:12px; cursor:pointer;",
+      onClearCellSel: () => this.setState({ cellSel: "" }),
       newStartNo: s.newStartNo, onNewStartNo: (e) => this.setState({ newStartNo: e.target.value.replace(/[^0-9]/g, "") }),
       newQty: s.newQty, onNewQty: (e) => this.setState({ newQty: e.target.value.replace(/[^0-9]/g, "") }),
       dlgRow: "display:flex; align-items:flex-end; gap:10px; flex-wrap:wrap;",

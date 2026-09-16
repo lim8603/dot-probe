@@ -63,3 +63,23 @@
 - **g** `VersionTab` 되돌리기 = `Restore` 아이콘 버튼 + 툴팁 · `ProtocolBodyEditor` 방향 머리에 「신호 n」 · 격자 머리에 「n단계」.
 - **h** 배너 속성에 「분류」를 제조사 다음에.
 - 게이트: tsc/eslint 0 · vitest 310 · e2e fleet-monitor 28 · payloads · protocols · solutions · backgrounds · job-templates · work-instructions 18.
+
+## 6차 반영 (#203 · 🧭 6차 마스터 수정 재발급판 2026-09-17) — S2 · S3 에 얹는 목록
+
+`design/design-context.md` 맨 아래 🧭 6차 항목(요청 23건)이 출처다. 규칙 셋 = **「액션」 열 머리** · **지울 수 없는 행 = 아이콘 보이고 끔 + 사유 툴팁**(5차 a 의 「자리 비움」 **되돌림**) · **값마다 맞는 입력기**. 요청 9(행 클릭 복구) · 11(이중선) · 열 간격 손질은 시안 결함이라 구현 대상이 아니다.
+
+| # | 무엇 | 화면 |
+|---|---|---|
+| a | 원장 목록 마지막 열 머리 = **「액션」**(조직 · 로봇 모델 · 설비 타입 · 규약 · 운반물 타입 · 작업지시서 · 작업양식 · SW 계열 · 릴리즈) — `CrudTable` 행 액션 열 `headerName` 한 곳 | `CrudTable` |
+| b | 지울 수 없는 행(시스템 제공 · 「전체 타입」) = **꺼진 휴지통 + 사유 툴팁** — `deleteHiddenRow` 소비처 넷(설비 타입 · 로봇 모델 · 운반물 타입 · 규약)을 `deleteBlockedReason` 으로 · 사유 낱말 로케일 3벌 | Equip · Robot · Payload · Protocol |
+| c | 로봇 개체 표 — 칸 최소폭 + 표 가로 스크롤(머리 · 행 같은 폭) · 개체 추가 「기본값은 설정에서 바꿉니다」 줄 제거 | `RobotInstancePanel` |
+| d | 로봇 개체 **편집**에 노드 콤보(`placements` 1 = 그 솔루션 오버레이 노드 · 여럿 = 솔루션 고르기 앞에 · 0 = 직접 입력) → 고르면 x · y 채움 · 손 고침 = 「직접 입력」 · **추가**는 직접 입력만(계약 답) | `RobotInstancePanel` |
+| e | 모델 추가 다중 적재 — 「n칸 · r×c · 1단」 요약 · 「1단」 라벨 · 「칸을 누르면 …」 안내 **셋 제거** · 단 라벨은 2단 이상만 · 칸 고른 뒤 **선택 해제 ✕** | 셀 격자(로봇 모델 · 설비 타입 공용이면 둘 다) |
+| f | 설비 속성의 「타입」 행을 걷고 **타입 정보 배너**(「전체 타입」 보기에서 고른 개체의 타입) | `EquipmentsView` |
+| g | 배경 버전 탭 「편집」 = **`edit` 아이콘 버튼 28×28**(되돌리기 `rollback` 은 5차 g ✅) | 배경 `VersionTab` |
+| h | 운반물 편집 — 치수 **W · D · H 세 칸**(W=`width_mm` · D=`length_mm` · H=`height_mm` · mm 꼬리) · 중량 숫자 + kg · 핸들링 · 라벨 규칙 = `SuggestField`(사이트 값 + 직접 입력 — 시안 정정 청함) | `PayloadsView` |
+| i | 작업지시서 · 작업양식 추가 세그먼트 = **「빈 초안」 · 「빈 골격」이 왼쪽 · 기본값** | `WorkInstructionsView` · `JobTemplatesView` |
+| j | SW — 패키지 목록 **「분류」 열 제거**(배너가 든다) · 지원 OS 「합집합」 근거 줄 제거(구현에 있으면) · 릴리즈 「서명」 = `check-circle`(일부 미검증 `alert-triangle`) · 인스턴스 「상태」 = **아이콘 다섯 + 낱말 툴팁**(`play-circle` · `stop-circle` · `alert-triangle` · `plug-off` · `help-circle`) · 필터 콤보는 낱말 | `SwPackagesPanel` · `SwReleasesPanel` · `SwInstancesPanel` |
+| k | `icons.ts` — §19 새 이름 넷 배럴 확인(`CheckCircleOutlined` · `PlayCircleOutlineOutlined` · `StopCircleOutlined` · `PowerOffOutlined`) | `icons.ts` |
+
+계약 셋 + 되물음 답(#203 📥 2026-09-17)은 창구에 적었다 — 노드 목록 = 오버레이 API 있음(개체는 솔루션에 속하지 않아 추가는 직접 입력) / 개체 편집 = `PUT /robot-instances/{id}` 있음 / 핸들링 · 라벨 규칙 = 고정 목록 없음(`field-values`) / 분류 = `server · robot_controller · charger_fw`. **서버 변경 없음.**
