@@ -13,6 +13,9 @@
  * 규칙 = `design/icon-map.md`.
  * `@mui/icons-material` 을 직접 임포트하는 파일이 생기면 그 순간 혼용이 돌아온다.
  */
+import { createSvgIcon } from '@mui/material/utils';
+import { createElement } from 'react';
+
 export type { SvgIconComponent } from '@mui/icons-material';
 
 export {
@@ -29,15 +32,12 @@ export {
   AccountCircleOutlined as AccountCircle,
   AddOutlined as Add,
   AdjustOutlined as Adjust,
-  // 노드 정렬 여섯 (icon-map §16 `align-*` · `distribute-*`) — 편집기 여러 노드 고르기의 「정렬」 행.
-  // §16 이 적은 `HorizontalDistributeOutlined` · `VerticalDistributeOutlined` 는 이 MUI 판에 없다 —
-  // 세 기둥 · 세 줄 글리프로 대신하고 표 정정은 디자인 창구에 청한다(#202).
+  // 노드 정렬 여섯 중 넷 (icon-map §16 `align-*`) — 편집기 여러 노드 고르기의 「정렬」 행.
+  // `distribute-*` 둘은 이 MUI 판에 없어 아래에서 인라인 SVG 로 든다(§18-a).
   AlignHorizontalLeftOutlined as AlignLeft,
   AlignHorizontalRightOutlined as AlignRight,
   AlignVerticalTopOutlined as AlignTop,
   AlignVerticalBottomOutlined as AlignBottom,
-  ViewColumnOutlined as DistributeH,
-  ViewStreamOutlined as DistributeV,
   AltRouteOutlined as AltRoute,
   ApartmentOutlined as Apartment,
   ArrowBackOutlined as ArrowBack,
@@ -123,3 +123,32 @@ export {
   WifiOffOutlined as WifiOff,
   WifiOutlined as Wifi,
 } from '@mui/icons-material';
+
+// icon-map §18-a — `distribute-h` · `distribute-v` 는 `HorizontalDistribute` · `VerticalDistribute`
+// 기본형도 이 MUI 판(7.3.9)에 없다. 디자인 답대로 시안 `LayoutEditor` 의 path 를 그대로 든다
+// (막대 둘 + 가운데 사각 · 선 2 · 둥근 끝). 뜻이 다른 글리프로 대신하지 않는다(#203).
+const STROKE = {
+  fill: 'none',
+  stroke: 'currentColor',
+  strokeWidth: 2,
+  strokeLinecap: 'round',
+  strokeLinejoin: 'round',
+} as const;
+
+function strokeIcon(name: string, ...shapes: ReturnType<typeof createElement>[]) {
+  return createSvgIcon(createElement('g', STROKE, ...shapes), name);
+}
+
+export const DistributeH = strokeIcon(
+  'DistributeH',
+  createElement('path', { key: 'a', d: 'M4 3v18' }),
+  createElement('path', { key: 'b', d: 'M20 3v18' }),
+  createElement('rect', { key: 'c', x: 9, y: 8, width: 6, height: 8, rx: 1 }),
+);
+
+export const DistributeV = strokeIcon(
+  'DistributeV',
+  createElement('path', { key: 'a', d: 'M3 4h18' }),
+  createElement('path', { key: 'b', d: 'M3 20h18' }),
+  createElement('rect', { key: 'c', x: 8, y: 9, width: 8, height: 6, rx: 1 }),
+);
