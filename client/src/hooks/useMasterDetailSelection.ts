@@ -27,8 +27,10 @@ export interface MasterDetailSelection<T> {
 
 export function useMasterDetailSelection<T extends { id: string }>(
   items: T[],
+  /** 다른 화면에서 돌아올 때 다시 고를 행 — 첫 렌더에만 읽는다. */
+  initialId: string | null = null,
 ): MasterDetailSelection<T> {
-  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [selectedId, setSelectedId] = useState<string | null>(initialId);
 
   const selected = useMemo(
     () => (selectedId ? (items.find((i) => i.id === selectedId) ?? null) : null),

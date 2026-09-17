@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useLocation, useNavigate } from 'react-router-dom';
 import { Controller, useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { z } from 'zod';
@@ -24,6 +25,7 @@ import { useMapVersions } from './useMapVersions';
 import BackgroundImportWizard from './BackgroundImportWizard';
 import BackgroundAddDialog, { type StagedBackground } from './BackgroundAddDialog';
 import { originOf } from './mapVersionJobs';
+import type { BackgroundEditorReturn } from '../background/BackgroundEditorView';
 import { usePermission } from '../auth/usePermission';
 import { useAppDispatch } from '../../app/hooks';
 import { notificationEnqueued } from '../ui/uiSlice';
@@ -103,7 +105,7 @@ function useMapSolutions(mapId: string | null): { rows: Solution[] | null; error
  *
  * 카드는 넷 공통 버전 UX(TASK-177 S2)다: 탭 둘(구성 · 버전) · 「버전」 탭 = `VersionTab`(출처는
  * 잡 원천 `originOf` · 참조 n 은 핀한 솔루션 목록에서 센다) · 참조 솔루션 = `ReferenceTable`.
- * 배경만 「편집」이 「편집기 열기」다 — 편집기(TASK-175 S1)가 서기 전까지 버튼은 잠긴 채 이유를 단다.
+ * 배경만 「편집」이 「편집기 열기」다 — 페이지가 편집기로 교체되고(TASK-175 S1), 돌아오면 같은 행을 다시 고른다.
  *
  * 명명은 ADR-024: UI 라벨 = "배경", 코드·API = `Map`/`maps`. 전역 `Map` 을
  * 가리지 않도록 클라 타입 별칭만 `BackgroundMap` 을 쓴다.
@@ -113,25 +115,45 @@ export default function BackgroundsView() {
   const { t: tc } = useTranslation('common');
   const dispatch = useAppDispatch();
   const canWrite = usePermission('solution:write');
-  const crud = useCrudResource<BackgroundMap, UpsertMap>('maps');
+  const navigate = useNavigate();
+  const location = useLocation();
+  // 편집기에서 돌아오면 같은 행을 다시 고른다(저장했으면 「버전」 탭) — 초기 상태로만 읽는다.
+  // 목록은 페이지로 오므로 이름 필터를 함께 세운다: 그 행이 첫 페이지에 없으면 고를 것이 없다.
+  const returned = location.state as BackgroundEditorReturn | null;
+  const crud = useCrudResource<BackgroundMap, UpsertMap>(
+    'maps',
+    returned?.name ? { filters: { name: returned.name } } : undefined,
+  );
   const grid = useCrudGridModels(crud);
   const {
     selected: selectedBackground,
     selectedId,
     toggle: toggleSelected,
     select: selectBackground,
-  } = useMasterDetailSelection(crud.items);
+  } = useMasterDetailSelection(crud.items, returned?.selectId ?? null);
 
   const [addOpen, setAddOpen] = useState(false);
   const [wizard, setWizard] = useState<{ seq: number; mapId: string | null; staged: StagedBackground | null } | null>(null);
   // 탭은 선택 행에 묶인다 — 다른 행을 고르면 「구성」으로 돌아간다.
-  const [tabFor, setTabFor] = useState<{ id: string; tab: string } | null>(null);
+  const [tabFor, setTabFor] = useState<{ id: string; tab: string } | null>(
+    returned?.tab ? { id: returned.selectId, tab: returned.tab } : null,
+  );
+  // 한 번 쓰고 지운다 — 새로 고침이 되풀이하지 않게.
+  useEffect(() => {
+    if (returned) navigate(location.pathname, { replace: true, state: null });
+  }, [returned, navigate, location.pathname]);
   const tab = selectedId && tabFor?.id === selectedId ? tabFor.tab : 'compose';
 
   // 발행 버전 계보와 참조 솔루션은 **뷰에서 한 번만** 읽는다 — 버전 표 · 상세 속성 ·
   // 참조 표 · 「참조 n」이 같은 순간의 데이터를 본다.
   const mapVersions = useMapVersions(selectedId ? String(selectedId) : null);
   const latestVersion = mapVersions.versions[0] ?? null;
+  // 편집기는 선분을 연다 — 버전이 없거나 래스터(PNG) 원본이면 열 것이 없다.
+  const editorBlocked = !latestVersion
+    ? t('backgrounds.detail.openEditorNoVersion')
+    : latestVersion.source_format.toUpperCase() === 'PNG'
+      ? t('backgrounds.detail.openEditorRaster')
+      : null;
   // 되돌리기 뒤에도 참조 표는 그대로다 — 핀은 움직이지 않는다(ADR-065 결정 5).
   const mapSolutions = useMapSolutions(selectedId ? String(selectedId) : null);
   // 「참조 솔루션」 표와 버전 행의 「참조 n」이 **같은 목록**을 읽는다(숫자 ≠ 목록 모순 없음).
@@ -349,6 +371,7 @@ export default function BackgroundsView() {
                 <TextField
                   size="small"
                   placeholder={t('backgrounds.filterPlaceholder')}
+                  defaultValue={returned?.name ?? ''}
                   onChange={(e) => onNameFilterChange(e.target.value.trim())}
                 />
                 <OrganizationFilter
@@ -393,15 +416,22 @@ export default function BackgroundsView() {
               actions={
                 canWrite ? (
                   <>
-                    {/* 배경만 「편집」 = 「편집기 열기」(시안 C 답) — 편집기는 TASK-175 S1 이라 잠긴 채 이유를 단다. */}
-                    <Tooltip title={t('backgrounds.detail.openEditorPending')}>
+                    {/* 배경만 「편집」 = 「편집기 열기」(시안 C 답) — 최신 버전에서 출발한다. 못 열면 사유를 그 자리에서 말한다. */}
+                    <Tooltip title={editorBlocked ?? ''}>
                       <span>
-                        <Button size="small" variant="outlined" color="inherit" disabled data-testid="background-open-editor">
+                        <Button
+                          size="small"
+                          variant="outlined"
+                          color="inherit"
+                          disabled={mapVersions.loading || editorBlocked !== null}
+                          data-testid="background-open-editor"
+                          onClick={() => navigate(`/master/backgrounds/${selectedBackground.id}/editor`)}
+                        >
                           {t('backgrounds.detail.openEditor')}
                         </Button>
                       </span>
                     </Tooltip>
-                    {/* 기존 배경의 새 버전 = 파일 임포트(위저드) — 칸의 주 액션이라 채운 primary(색 규칙). */}
+                    {/* 기존 배경의 새 버전 = 파일 임포트(위저드) 전용(디자인 D-B3) — 칸의 주 액션이라 채운 primary(색 규칙). */}
                     <Button
                       size="small"
                       variant="contained"

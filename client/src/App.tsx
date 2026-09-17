@@ -32,6 +32,7 @@ import SettingsView from './features/settings/SettingsView';
 // 편집기만 OpenLayers 를 쓴다 — 관제/기준정보 화면이 지도 엔진을 지고 다니지
 // 않도록 이 라우트만 분리 로드한다.
 const LayoutEditorView = lazy(() => import('./features/layout/LayoutEditorView'));
+const BackgroundEditorView = lazy(() => import('./features/background/BackgroundEditorView'));
 
 /** 언어별 MUI 컴포넌트 로케일 (ui_spec §7.2 — i18n 과 동시 전환). */
 const MUI_LOCALES: Record<SupportedLanguage, Localization> = {
@@ -228,6 +229,17 @@ function AppRoutes() {
                 element={
                   <ProtectedRoute permission="solution:read">
                     <BackgroundsView />
+                  </ProtectedRoute>
+                }
+              />
+              {/* 배경 편집기 — 배경 페이지를 교체하는 전면 화면(TASK-175 · ADR-064). 읽기로 열리고 저장만 쓰기다. */}
+              <Route
+                path="master/backgrounds/:id/editor"
+                element={
+                  <ProtectedRoute permission="solution:read">
+                    <Suspense fallback={null}>
+                      <BackgroundEditorView />
+                    </Suspense>
                   </ProtectedRoute>
                 }
               />

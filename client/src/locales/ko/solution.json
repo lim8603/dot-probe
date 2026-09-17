@@ -1212,12 +1212,77 @@
       "createdAt": "등록일",
       "notPublished": "미발행",
       "currentVersion": "현재 v{{version}}",
-      "newVersion": "새 버전 발행",
+      "newVersion": "파일로 새 버전",
       "extent": "현장 범위",
       "scaleValue": "도면 1단위 = {{metres}} m",
       "floor": "층",
       "openEditor": "편집기 열기",
-      "openEditorPending": "배경 편집기(벡터 편집 · 보정 · 편집기 발행)는 준비 중입니다 — 지금 새 버전은 「새 버전 발행」의 파일 위저드로 섭니다"
+      "openEditorNoVersion": "발행된 버전이 없습니다",
+      "openEditorRaster": "래스터(PNG) 원본은 선분이 없어 편집기가 열 수 없습니다"
+    },
+    "editor": {
+      "close": "편집기 닫기",
+      "closeTip": "배경 상세로 돌아갑니다",
+      "from": "v{{version}} 에서 출발",
+      "ghost": "겹쳐 보기",
+      "ghostTag": "v{{version}} 겹쳐 보기",
+      "undo": "되돌리기",
+      "redo": "다시 실행",
+      "save": "저장",
+      "loading": "배경을 불러오는 중…",
+      "loadFailed": "배경을 열지 못했습니다",
+      "rasterOnly": "래스터(PNG) 원본은 선분이 없어 이 편집기가 열 수 없습니다",
+      "noVersion": "발행된 버전이 없습니다",
+      "tools": {
+        "calibrate": "보정 — 원점 · 스케일 · 회전"
+      },
+      "calibrate": {
+        "title": "보정",
+        "origin": "원점",
+        "scale": "스케일",
+        "rotation": "회전",
+        "pickPoint": "맵에서 집기",
+        "pickTwo": "두 점 집기",
+        "cancelPick": "집기 취소",
+        "originX": "원점 X",
+        "originY": "원점 Y",
+        "measured": "실측",
+        "alignTo": "맞출 각도",
+        "span": "P1 ({{x1}}, {{y1}}) → P2 ({{x2}}, {{y2}})",
+        "unit": "도면 1단위",
+        "unitValue": "{{metres}} m",
+        "reset": "보정 초기화",
+        "originMark": "원점"
+      },
+      "hint": {
+        "origin": "현장 원점(0, 0)이 될 자리를 클릭하세요",
+        "scaleFirst": "실측 거리를 아는 두 점 중 첫 점을 클릭하세요",
+        "scaleSecond": "둘째 점을 클릭하세요",
+        "rotateFirst": "현장 축과 나란해야 할 선의 첫 점을 클릭하세요",
+        "rotateSecond": "둘째 점을 클릭하세요"
+      },
+      "saveDialog": {
+        "title": "저장",
+        "sub": "{{name}} · v{{version}} 에서 출발",
+        "outcome": "저장하면 v{{next}} 이 됩니다 — 저장 후에는 고칠 수 없습니다",
+        "changes": "이 버전에 담기는 변경",
+        "kindCalibrate": "보정",
+        "changeOrigin": "원점 ({{fromX}}, {{fromY}}) → ({{toX}}, {{toY}}) m",
+        "changeScale": "도면 1단위 {{from}} → {{to}} m",
+        "changeRotation": "회전 {{from}}° → {{to}}°",
+        "foot": "타일은 저장 뒤 다시 생성됩니다",
+        "rendering": "타일을 만드는 중…",
+        "storing": "저장하는 중…",
+        "saved": "v{{version}} 으로 저장했습니다",
+        "failed": "저장하지 못했습니다",
+        "duplicate": "같은 내용의 버전이 이미 있습니다 — 새 버전을 만들지 않았습니다"
+      },
+      "closeDialog": {
+        "title": "편집기 닫기",
+        "message": "저장하지 않은 변경이 있습니다 — 닫으면 사라집니다",
+        "lost": "{{n}}건이 사라집니다",
+        "discard": "저장하지 않고 닫기"
+      }
     },
     "add": {
       "source": "원본",
@@ -1487,7 +1552,7 @@
       "link": "링크",
       "port": "포트",
       "equipment": "설비",
-      "coordinateElsewhere": "좌표계 — 기준정보 > 배경 임포트에서 설정합니다 (배경 버전에 고정)",
+      "coordinateElsewhere": "좌표계 — 기준정보 > 배경의 편집기에서 보정합니다 (배경 버전에 고정)",
       "coordinate": "좌표계",
       "measure": "측정",
       "comingSoon": "{{name}} — 후속 제공"
@@ -1864,7 +1929,7 @@
           },
           "s6": {
             "title": "아직 없는 것",
-            "body": "받는 파일은 DXF · PNG 다 — PDF 임포트는 준비 중이다. 「편집기 열기」는 배경 편집기(벡터 편집 · 보정 · 편집기 발행)가 서면 풀린다 — 지금 새 버전은 「새 버전 발행」의 파일 위저드로만 선다."
+            "body": "받는 파일은 DXF · PNG 다 — PDF 임포트는 준비 중이다. 「편집기 열기」는 최신 버전에서 출발해 원점 · 스케일 · 회전을 보정하고, 「저장」이 그 결과를 새 버전으로 만든다 — 래스터(PNG) 원본은 선분이 없어 열리지 않는다. 파일로 새 버전을 세우는 길은 「파일로 새 버전」의 위저드다."
           }
         }
       },

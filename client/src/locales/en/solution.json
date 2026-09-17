@@ -1212,12 +1212,77 @@
       "createdAt": "Registered",
       "notPublished": "Not published",
       "currentVersion": "Current v{{version}}",
-      "newVersion": "Publish new version",
+      "newVersion": "New version from file",
       "extent": "Site extent",
       "scaleValue": "1 drawing unit = {{metres}} m",
       "floor": "Floor",
       "openEditor": "Open editor",
-      "openEditorPending": "The background editor (vector edit · correction · publish) is not ready yet — a new version comes from the file wizard under “Publish new version”"
+      "openEditorNoVersion": "No published version yet",
+      "openEditorRaster": "A raster (PNG) source has no segments, so the editor cannot open it"
+    },
+    "editor": {
+      "close": "Close editor",
+      "closeTip": "Back to the background detail",
+      "from": "From v{{version}}",
+      "ghost": "Overlay",
+      "ghostTag": "v{{version}} overlay",
+      "undo": "Undo",
+      "redo": "Redo",
+      "save": "Save",
+      "loading": "Loading the background…",
+      "loadFailed": "Could not open the background",
+      "rasterOnly": "A raster (PNG) source has no segments, so this editor cannot open it",
+      "noVersion": "No published version yet",
+      "tools": {
+        "calibrate": "Calibrate — origin · scale · rotation"
+      },
+      "calibrate": {
+        "title": "Calibrate",
+        "origin": "Origin",
+        "scale": "Scale",
+        "rotation": "Rotation",
+        "pickPoint": "Pick on map",
+        "pickTwo": "Pick two points",
+        "cancelPick": "Cancel picking",
+        "originX": "Origin X",
+        "originY": "Origin Y",
+        "measured": "Measured",
+        "alignTo": "Align to",
+        "span": "P1 ({{x1}}, {{y1}}) → P2 ({{x2}}, {{y2}})",
+        "unit": "1 drawing unit",
+        "unitValue": "{{metres}} m",
+        "reset": "Reset calibration",
+        "originMark": "Origin"
+      },
+      "hint": {
+        "origin": "Click the spot that should become the site origin (0, 0)",
+        "scaleFirst": "Click the first of two points whose real distance you know",
+        "scaleSecond": "Click the second point",
+        "rotateFirst": "Click the first point of a line that should run along a site axis",
+        "rotateSecond": "Click the second point"
+      },
+      "saveDialog": {
+        "title": "Save",
+        "sub": "{{name}} · from v{{version}}",
+        "outcome": "Saving creates v{{next}} — it cannot be changed afterwards",
+        "changes": "Changes in this version",
+        "kindCalibrate": "Calibrate",
+        "changeOrigin": "Origin ({{fromX}}, {{fromY}}) → ({{toX}}, {{toY}}) m",
+        "changeScale": "1 drawing unit {{from}} → {{to}} m",
+        "changeRotation": "Rotation {{from}}° → {{to}}°",
+        "foot": "Tiles are rebuilt after saving",
+        "rendering": "Building tiles…",
+        "storing": "Storing…",
+        "saved": "Saved as v{{version}}",
+        "failed": "Could not save",
+        "duplicate": "A version with exactly this content already exists — no new version was made"
+      },
+      "closeDialog": {
+        "title": "Close editor",
+        "message": "There are unsaved changes — closing discards them",
+        "lost": "{{n}} change(s) will be lost",
+        "discard": "Close without saving"
+      }
     },
     "add": {
       "source": "Source",
@@ -1487,7 +1552,7 @@
       "link": "Link",
       "port": "Port",
       "equipment": "Equipment",
-      "coordinateElsewhere": "Coordinate system — set during background import (fixed to the published version)",
+      "coordinateElsewhere": "Coordinate system — calibrated in the background editor (fixed to the published version)",
       "coordinate": "Coordinate system",
       "measure": "Measure",
       "comingSoon": "{{name}} — coming later"
@@ -1864,7 +1929,7 @@
           },
           "s6": {
             "title": "Not yet",
-            "body": "Accepted files are DXF and PNG — PDF import is in preparation. “Open editor” unlocks once the background editor (vector edits, alignment, editor publishing) lands — until then a new version comes only from the file wizard under “Publish new version”."
+            "body": "Accepted files are DXF and PNG — PDF import is in preparation. “Open editor” starts from the latest version to calibrate origin, scale and rotation, and “Save” turns the result into a new version — a raster (PNG) source has no segments and does not open. A new version from a file comes from the wizard under “New version from file”."
           }
         }
       },

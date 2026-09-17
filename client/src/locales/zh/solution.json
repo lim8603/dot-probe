@@ -1212,12 +1212,77 @@
       "createdAt": "登记日期",
       "notPublished": "未发布",
       "currentVersion": "当前 v{{version}}",
-      "newVersion": "发布新版本",
+      "newVersion": "从文件创建新版本",
       "extent": "现场范围",
       "scaleValue": "图纸 1 单位 = {{metres}} m",
       "floor": "楼层",
       "openEditor": "打开编辑器",
-      "openEditorPending": "背景编辑器（矢量编辑 · 校正 · 编辑器发布）尚在准备中 — 目前新版本通过「发布新版本」的文件向导创建"
+      "openEditorNoVersion": "尚无已发布的版本",
+      "openEditorRaster": "栅格（PNG）原件没有线段，编辑器无法打开"
+    },
+    "editor": {
+      "close": "关闭编辑器",
+      "closeTip": "返回背景详情",
+      "from": "从 v{{version}} 开始",
+      "ghost": "叠加查看",
+      "ghostTag": "v{{version}} 叠加查看",
+      "undo": "撤销",
+      "redo": "重做",
+      "save": "保存",
+      "loading": "正在加载背景…",
+      "loadFailed": "无法打开背景",
+      "rasterOnly": "栅格（PNG）原件没有线段，此编辑器无法打开",
+      "noVersion": "尚无已发布的版本",
+      "tools": {
+        "calibrate": "校正 — 原点 · 比例 · 旋转"
+      },
+      "calibrate": {
+        "title": "校正",
+        "origin": "原点",
+        "scale": "比例",
+        "rotation": "旋转",
+        "pickPoint": "在地图上拾取",
+        "pickTwo": "拾取两点",
+        "cancelPick": "取消拾取",
+        "originX": "原点 X",
+        "originY": "原点 Y",
+        "measured": "实测",
+        "alignTo": "对齐角度",
+        "span": "P1 ({{x1}}, {{y1}}) → P2 ({{x2}}, {{y2}})",
+        "unit": "图纸 1 单位",
+        "unitValue": "{{metres}} m",
+        "reset": "重置校正",
+        "originMark": "原点"
+      },
+      "hint": {
+        "origin": "请点击将成为现场原点 (0, 0) 的位置",
+        "scaleFirst": "请点击已知实测距离的两点中的第一点",
+        "scaleSecond": "请点击第二点",
+        "rotateFirst": "请点击应与现场轴平行的线的第一点",
+        "rotateSecond": "请点击第二点"
+      },
+      "saveDialog": {
+        "title": "保存",
+        "sub": "{{name}} · 从 v{{version}} 开始",
+        "outcome": "保存后将成为 v{{next}} — 保存后无法修改",
+        "changes": "此版本包含的更改",
+        "kindCalibrate": "校正",
+        "changeOrigin": "原点 ({{fromX}}, {{fromY}}) → ({{toX}}, {{toY}}) m",
+        "changeScale": "图纸 1 单位 {{from}} → {{to}} m",
+        "changeRotation": "旋转 {{from}}° → {{to}}°",
+        "foot": "保存后将重新生成瓦片",
+        "rendering": "正在生成瓦片…",
+        "storing": "正在保存…",
+        "saved": "已保存为 v{{version}}",
+        "failed": "保存失败",
+        "duplicate": "已存在内容完全相同的版本 — 未创建新版本"
+      },
+      "closeDialog": {
+        "title": "关闭编辑器",
+        "message": "有未保存的更改 — 关闭后将丢失",
+        "lost": "将丢失 {{n}} 项更改",
+        "discard": "不保存并关闭"
+      }
     },
     "add": {
       "source": "来源",
@@ -1487,7 +1552,7 @@
       "link": "链路",
       "port": "货口",
       "equipment": "设备",
-      "coordinateElsewhere": "坐标系 — 在基准信息 > 背景导入中设置（固定于该背景版本）",
+      "coordinateElsewhere": "坐标系 — 在基准信息 > 背景的编辑器中校正（固定于该背景版本）",
       "coordinate": "坐标系",
       "measure": "测量",
       "comingSoon": "{{name}} — 后续提供"
@@ -1864,7 +1929,7 @@
           },
           "s6": {
             "title": "尚未提供",
-            "body": "接受的文件为 DXF · PNG — PDF 导入准备中。「打开编辑器」在背景编辑器（矢量编辑 · 校正 · 编辑器发布）就绪后启用 — 目前新版本仅通过「发布新版本」的文件向导生成。"
+            "body": "接受的文件为 DXF · PNG — PDF 导入准备中。「打开编辑器」从最新版本出发校正原点 · 比例 · 旋转，「保存」将结果生成为新版本 — 栅格（PNG）原件没有线段，无法打开。通过文件创建新版本请使用「从文件创建新版本」向导。"
           }
         }
       },

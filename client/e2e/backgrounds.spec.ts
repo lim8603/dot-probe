@@ -55,10 +55,10 @@ test('배경 추가 — 빈 배경 v1 + 버전 표 + 편집(배경 설명) + 값
 
   // ── 선택 → 버전 표: v1 현재 · 발행자 · 출처 「빈 배경」 · 설명 열 없음 ─────
   await rowByName(page, name).getByRole('gridcell', { name, exact: true }).click();
-  // 참조 솔루션 표(넷 같은 이름 · 같은 표) — 아직 아무도 핀하지 않았다 · 편집기는 잠겨 있다(TASK-175).
+  // 참조 솔루션 표(넷 같은 이름 · 같은 표) — 아직 아무도 핀하지 않았다 · 빈 배경(프레임 넷)도 편집기가 연다.
   await expect(page.getByRole('heading', { name: '참조 솔루션', exact: true })).toBeVisible();
   await expect(page.getByText('참조하는 솔루션이 없습니다')).toBeVisible();
-  await expect(page.getByTestId('background-open-editor')).toBeDisabled();
+  await expect(page.getByTestId('background-open-editor')).toBeEnabled();
   // 현장 범위 = 빈 프레임 24 × 12.
   await expect(page.getByText('폭 24.0 m × 높이 12.0 m')).toBeVisible();
   await page.getByTestId('detail-tab-versions').click();
@@ -289,9 +289,17 @@ test('배경 추가 — PNG 는 매핑 단계를 건너뛰고 축척으로 발�
 
   const versions = (await (
     await request.get(`/api/v1/maps/${maps.items[0].id}/versions`, auth)
-  ).json()) as { items: Array<{ id: string; layer_mapping: unknown[]; tile_count: number }> };
+  ).json()) as { items: Array<{ id: string; layer_mapping: unknown[]; tile_count: number; source_format: string }> };
   expect(versions.items[0].layer_mapping).toEqual([]);
   expect(versions.items[0].tile_count).toBeGreaterThan(0);
+
+  // 래스터 원본은 선분이 없어 편집기가 열 수 없다 — 잠긴 채 사유를 단다(TASK-175 S1).
+  expect(versions.items[0].source_format).toBe('PNG');
+  await page.getByPlaceholder('이름으로 검색…').fill(name);
+  await rowByName(page, name).getByRole('gridcell', { name, exact: true }).click();
+  await expect(page.getByTestId('background-open-editor')).toBeDisabled();
+  await page.getByTestId('background-open-editor').locator('..').hover();
+  await expect(page.getByText('래스터(PNG) 원본은 선분이 없어 편집기가 열 수 없습니다')).toBeVisible();
 
   await request.delete(`/api/v1/maps/${maps.items[0].id}`, auth);
 });
