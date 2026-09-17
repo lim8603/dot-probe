@@ -222,6 +222,9 @@
 - **오른쪽 패널 요소를 누르면 Playwright 의 scroll-into-view 가 캔버스를 밀 수 있다 (#202)** — 편집기에서 콤보 · 옵션을 누른 뒤 캔버스 위치가 47px 위로 갔다(크기는 그대로). 맵 클릭 좌표를 처음 잰 bounding box 로 들고 있으면 빗나간다 → **누를 때마다 다시 재고 비율 자리로 지목한다**(`at(fx, fy)`).
 - **MUI `TextField select` 의 접근 이름은 `SelectDisplayProps` 에 둔다 (#202)** — `htmlInput` 의 `aria-label` 은 숨은 native input 에 붙어 `getByLabel` 이 못 찾고(콤보 div 는 `aria-labelledby` 로 라벨을 찾는다), 라벨 없는 카드 행 콤보는 `slotProps.select.SelectDisplayProps['aria-label']` 로 이름을 주고 e2e 는 `getByRole('combobox', { name })` 로 집는다. `getByLabel` 은 div 콤보를 못 잡는다.
 - **icon-map 의 MUI 글리프 이름은 배럴에 넣기 전에 `node_modules/@mui/icons-material` 로 실재를 확인한다 (#202)** — §16 `HorizontalDistributeOutlined` · `VerticalDistributeOutlined` 는 이 판(7.x)에 없다. 없으면 가장 가까운 것으로 대신하고 정정을 디자인 창구에 청한다(규칙 20 = 표에 있는 것만, 표가 틀린 것은 표를 고친다).
+- **다른 화면에서 돌아와 목록의 행을 다시 고르려면 그 행이 목록의 「페이지」 안에 있어야 한다 (#205)** — 선택은 `items.find(id)` 라 필터가 풀린 첫 페이지에 그 행이 없으면 조용히 「선택 없음」이 된다(개발 DB 에 행이 많아 e2e 가 잡았다 · 행이 적은 데모에서는 안 보인다). 돌아올 때 id 와 함께 **이름 필터**를 넘겨 `useCrudResource(resource, { filters })` 초기 질의로 세운다. effect 에서 `setState` 로 고르면 린트(`react-hooks/set-state-in-effect`)가 막는다 — 초기 상태로 읽는다.
+- **서버 열거 리터럴은 대소문자까지 실물로 확인한다 (#205)** — `source_format` 은 `"DXF"` · `"PNG"` 대문자 · `"probe-vec"` 소문자다. 생성 타입은 `string` 이라 `=== 'png'` 가 컴파일을 통과하고 늘 거짓이 된다(래스터에서 잠겨야 할 버튼이 열렸다). 비교를 쓰기 전에 서버 상수를 grep 하고, 그 분기를 e2e 한 줄로 고정한다.
+- **픽셀로 찍은 점으로 배율을 재지 않는다 (#205)** — 두 점 스케일은 (실측 ÷ 화면에서 잰 거리)를 현장 전체에 곱한다. 클릭 좌표의 픽셀 오차가 그대로 배율 오차가 되므로 집기는 도면 끝점에 붙인다(10 px). 집은 점은 **도면 좌표**로 들고 있으면 보정이 바뀐 뒤에도 같은 자리를 가리켜 「실측」 칸이 검산이 된다.
 
 ## 외부 참고 자료
 
