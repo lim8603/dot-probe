@@ -42,7 +42,7 @@ test('설정의 접두어 기본값이 일괄 추가 다이얼로그를 미리 �
     await expect(page.getByText('인스턴스 (실물 유닛)')).toBeVisible();
     await page.getByRole('button', { name: '추가' }).last().click();
     const dialog = page.getByRole('dialog');
-    await expect(dialog.getByText('인스턴스 추가')).toBeVisible();
+    await expect(dialog.getByText('개체 추가 · ')).toBeVisible();
     await expect(dialog.getByLabel('시리얼 접두어')).toHaveValue('e2e-RBT-');
     await expect(dialog.getByText('기본값은 설정에서 바꿉니다', { exact: false })).toBeVisible();
     await dialog.getByRole('button', { name: '취소' }).click();

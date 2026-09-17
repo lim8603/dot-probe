@@ -621,6 +621,7 @@ export default function EquipmentsView() {
                   : `${orgLabel(selected.manufacturer_id)} · ${kindLabel(selected.kind)}`
               }
               onEdit={canEditSelected ? startEdit : undefined}
+              attributeMinWidth={150}
               attributes={[
                 {
                   label: t('organizations.field.manufacturerLabel'),

@@ -167,7 +167,7 @@ test('설비 타입·개체 2-tier — 범용 시드·포트 배열·치수·일
 
   // ── 개체 일괄 추가: 자산번호 접두어는 설정 기본값으로 미리 채워진다 ─────────
   await page.getByRole('button', { name: '추가' }).last().click();
-  await expect(dialog.getByText('인스턴스 추가')).toBeVisible();
+  await expect(dialog.getByText('개체 추가 · ')).toBeVisible();
   const prefixField = dialog.getByLabel('자산번호 접두어');
   await expect(prefixField).toHaveValue('EQP-');
   await expect(dialog.getByRole('link', { name: '설정' })).toBeVisible();

@@ -71,7 +71,7 @@ test('운반물 타입→개체 마스터-디테일 + 추적 게이팅 + 운영 
   // ── 개체 생성 = 일괄 다이얼로그(접두어 · 시작 번호 · 수량 — TASK-176 ③, #189) ──
   // 상세 영역의 "추가" = 마지막. `0001` 로 적은 자릿수가 시리얼에 유지된다.
   await page.getByRole('button', { name: '추가' }).last().click();
-  await expect(dialog.getByText('인스턴스 추가')).toBeVisible();
+  await expect(dialog.getByText('개체 추가 · ')).toBeVisible();
   await dialog.getByRole('textbox', { name: '시리얼 접두어', exact: true }).fill('e2e-PL-');
   await dialog.getByRole('textbox', { name: '시작 번호', exact: true }).fill('0001');
   await expect(dialog.getByTestId('batch-preview')).toContainText(serial);

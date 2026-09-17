@@ -51,7 +51,7 @@ export default function BatchCreateDialog({
   /** 서버 본문의 소유 타입 키 — `payload_id` · `model_id` · `type_id`. */
   ownerKey: string;
   ownerId: string;
-  /** 다이얼로그 부제(어느 타입의 개체인가). */
+  /** 어느 타입의 개체인가 — 제목이 든다(「개체 추가 · 타입」 · 디자인 4차 M14). */
   ownerName: string;
   defaultPrefix?: string;
   /** 채번되는 것의 이름 — 로봇 · 운반물은 시리얼, 설비는 자산번호(시안 `EquipMasterDetail`). */
@@ -126,16 +126,13 @@ export default function BatchCreateDialog({
   return (
     <FormDialogFrame
       open={open}
-      title={t('batch.title')}
+      title={t('batch.title', { owner: ownerName })}
       onSubmit={onSubmit}
       onClose={onClose}
       busy={busy}
       submitLabel={tc('action.add')}
       footerCaption={t('batch.footNote')}
     >
-      <Typography variant="body2" color="text.secondary">
-        {ownerName}
-      </Typography>
       <Controller
         name="serial_prefix"
         control={form.control}

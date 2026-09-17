@@ -1,5 +1,6 @@
 import { MenuItem, TextField } from '@mui/material';
 import { useTranslation } from 'react-i18next';
+import { COMBO_CHEVRON_LEFT_SX } from '../../components/master/fieldStyles';
 import { activeOrganizations, type Organization } from './useOrganizations';
 
 /**
@@ -19,6 +20,11 @@ interface OrganizationSelectProps {
   disabled?: boolean;
   error?: boolean;
   helperText?: string;
+  /**
+   * 속성 행(`CardRow`) 안 — 행이 이미 라벨을 들므로 떠 있는 라벨을 걷고(이름은 `aria-label`),
+   * 콤보는 행의 다른 값처럼 오른쪽 끝을 맞춘다(규칙 36).
+   */
+  inRow?: boolean;
 }
 
 /**
@@ -35,6 +41,7 @@ export function OrganizationSelect({
   disabled,
   error,
   helperText,
+  inRow,
 }: OrganizationSelectProps) {
   const { t } = useTranslation('solution');
   const options = activeOrganizations(organizations, value);
@@ -44,7 +51,13 @@ export function OrganizationSelect({
       select
       fullWidth
       size="small"
-      label={t('organizations.field.label')}
+      label={inRow ? undefined : t('organizations.field.label')}
+      sx={inRow ? COMBO_CHEVRON_LEFT_SX : undefined}
+      slotProps={
+        inRow
+          ? { select: { displayEmpty: true, inputProps: { 'aria-label': t('organizations.field.label') } } }
+          : undefined
+      }
       required={required}
       disabled={disabled}
       error={error}

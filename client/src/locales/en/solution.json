@@ -284,7 +284,7 @@
       "on": "On",
       "off": "Off",
       "ports": "Port array",
-      "noPorts": "No ports — placing this type creates none",
+      "noPorts": "No ports",
       "dims": "Size W × D × H"
     },
     "ports": {
@@ -852,7 +852,7 @@
     }
   },
   "batch": {
-    "title": "Add instances",
+    "title": "Add units · {{owner}}",
     "prefix": "Serial prefix",
     "prefixHelp": "e.g. TOTE- (the number follows)",
     "prefixDefaultHelp": "The default comes from <settingsLink>Settings</settingsLink> — edit it here if you like",

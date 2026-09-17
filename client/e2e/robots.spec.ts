@@ -88,7 +88,7 @@ test('로봇 모델→인스턴스 마스터-디테일 + 셀 배열 + 일괄 추
   const auth = { headers: { Authorization: `Bearer ${token}` } };
   await expect(page.getByText('e2e-M-', { exact: true })).toBeVisible();
   await page.getByRole('button', { name: '추가' }).last().click();
-  await expect(dialog.getByText('인스턴스 추가')).toBeVisible();
+  await expect(dialog.getByText('개체 추가 · ')).toBeVisible();
   const prefixField = dialog.getByLabel('시리얼 접두어');
   await expect(prefixField).toHaveValue('e2e-M-');
   await prefixField.fill(prefix);

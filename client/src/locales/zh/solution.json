@@ -284,7 +284,7 @@
       "on": "启用",
       "off": "停用",
       "ports": "端口阵列",
-      "noPorts": "无端口 — 布置该类型不会生成端口",
+      "noPorts": "无端口",
       "dims": "尺寸 W × D × H"
     },
     "ports": {
@@ -852,7 +852,7 @@
     }
   },
   "batch": {
-    "title": "添加个体",
+    "title": "添加个体 · {{owner}}",
     "prefix": "序列号前缀",
     "prefixHelp": "例如 TOTE-（后面接编号）",
     "prefixDefaultHelp": "默认值在<settingsLink>设置</settingsLink>中修改 — 也可在此直接改写",

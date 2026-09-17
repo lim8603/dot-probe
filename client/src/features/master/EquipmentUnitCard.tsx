@@ -260,6 +260,7 @@ export default function EquipmentUnitCard({
                     organizations={orgs.organizations}
                     value={field.value}
                     onChange={(value) => field.onChange(value ?? '')}
+                    inRow
                   />
                 )}
               />

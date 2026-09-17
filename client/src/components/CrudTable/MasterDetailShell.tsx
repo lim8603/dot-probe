@@ -54,6 +54,12 @@ export interface MasterDetailShellProps {
   actions?: ReactNode;
   /** 3열 속성 그리드 (시안 `attrBox`). */
   attributes?: DetailAttribute[];
+  /**
+   * 속성 칸의 최소 폭(px) — 주면 격자가 **카드 폭**에 맞춰 칸 수를 정한다(`auto-fit`).
+   * 기본 3열은 뷰포트 기준이라, 세 칸 배치의 좁은 가운데(280)에서도 3열로 남는다(B62 · 시안 `EquipMasterDetail`).
+   * 아무리 좁아도 **두 칸**은 지킨다 — 한 칸으로 쌓이면 속성이 아래 목록을 화면 밖으로 민다.
+   */
+  attributeMinWidth?: number;
   /** 속성 아래 자유 슬롯 (예: 능력 Chip 행). */
   extra?: ReactNode;
   /**
@@ -93,6 +99,7 @@ export default function MasterDetailShell({
   editLocked,
   actions,
   attributes,
+  attributeMinWidth,
   extra,
   tabs,
   editing,
@@ -110,14 +117,15 @@ export default function MasterDetailShell({
         sx={{ px: 2.5, pt: 2.25, pb: 2, flex: 'none' }}
       >
         <Box sx={{ minWidth: 0, flex: headerEditor ? 1 : undefined }}>
-          <Stack direction="row" alignItems="center" spacing={1.25}>
+          {/* 좁은 카드에서는 칩이 제목 아래 줄로 내려간다 — 제목이 칩과 폭을 다투지 않는다(B62). */}
+          <Stack direction="row" alignItems="center" useFlexGap sx={{ flexWrap: 'wrap', columnGap: 1.25, rowGap: 0.5 }}>
             {headerEditor ? (
               <Box sx={{ flex: 1, minWidth: 0 }}>{headerEditor}</Box>
             ) : (
               // 실제 제목 요소로 낸다(h2). 스타일만 준 <p> 는 크게 보일 뿐
               // 접근성 트리에서는 본문 문단이라, 화면 낭독기의 제목 이동에도
               // 제목으로 행을 찾는 코드에도 잡히지 않는다.
-              <Typography component="h2" noWrap sx={{ fontSize: 19, fontWeight: 600 }}>
+              <Typography component="h2" noWrap sx={{ fontSize: 19, fontWeight: 600, maxWidth: '100%' }}>
                 {title}
               </Typography>
             )}
@@ -189,7 +197,9 @@ export default function MasterDetailShell({
           <Box
             sx={{
               display: 'grid',
-              gridTemplateColumns: { xs: 'repeat(2, 1fr)', sm: 'repeat(3, 1fr)' },
+              gridTemplateColumns: attributeMinWidth
+                ? `repeat(auto-fit, minmax(min(${attributeMinWidth}px, calc(50% - 10px)), 1fr))`
+                : { xs: 'repeat(2, 1fr)', sm: 'repeat(3, 1fr)' },
               gap: '16px 20px',
               px: 2.5,
               py: 2.25,
