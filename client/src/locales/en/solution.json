@@ -876,9 +876,9 @@
     "filterPlaceholder": "Search by name…",
     "columns": {
       "name": "Name",
-      "weight": "Weight",
+      "dimensions": "Dimensions (mm)",
+      "weight": "Weight (kg)",
       "material": "Material",
-      "spec": "Spec",
       "tracking": "Instance tracking",
       "createdAt": "Registered"
     },
@@ -887,7 +887,7 @@
       "off": "Type only"
     },
     "detail": {
-      "dimensions": "Dimensions",
+      "dimensions": "Dimensions (mm)",
       "handling": "Handling",
       "labelRule": "Label rule",
       "weight": "Weight",

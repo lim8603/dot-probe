@@ -51,7 +51,7 @@ function RowActionsCell({ id, row }: { id: string | number; row: Record<string, 
   const deleteDisabled =
     deleteReason !== null || (actions.deletableRow ? !actions.deletableRow(row) : false);
   return (
-    <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5, height: '100%' }}>
+    <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 0.5, height: '100%' }}>
       {actions.rowActions?.(row)}
       {actions.onEdit && (
         <RowIconButton
@@ -211,6 +211,9 @@ export default function CrudTable<T extends { id: string | number }>({
       // 마지막 열에는 이름이 선다(🧭 6차 규칙 1) — 휴지통만 있고 머리가 비어 있던 자리.
       field: '_actions',
       headerName: t('action.actions'),
+      // 제목 · 아이콘 가운데 정렬(🧭 운반물 원장 #204 — 전 목록 공통).
+      align: 'center',
+      headerAlign: 'center',
       // 아이콘 28 + 간격 4 씩 — 셀 여백 24.
       width: 24 + 32 * ((hasRowActions ? 1 : 0) + (hasEdit ? 1 : 0) + (hasDelete ? 1 : 0)),
       sortable: false,

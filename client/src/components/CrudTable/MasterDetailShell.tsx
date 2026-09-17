@@ -204,7 +204,7 @@ export default function MasterDetailShell({
                     fontSize: 11.5,
                     fontWeight: 600,
                     color: 'text.disabled',
-                    textTransform: 'uppercase',
+                    // 대문자 변환 없음 — 단위(「치수(mm)」)가 라벨에 들어간다(🧭 운반물 원장 #204 · 시안 `attrKey` 도 변환 없음).
                     letterSpacing: '.03em',
                     mb: 0.5,
                   }}

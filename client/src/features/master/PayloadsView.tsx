@@ -77,18 +77,12 @@ const DIM_RE = /^[1-9]\d*$/;
 // 치수는 W · D · H 순서로 읽고 적는다(🧭 6차 15) — D(깊이)가 서버의 `length_mm` 이다.
 const DIM_KEYS = ['width_mm', 'length_mm', 'height_mm'] as const;
 
-/** 「400 × 300 × 150 mm」(W × D × H) — 셋 다 있을 때만. 일부만 있으면 있는 것만 잇는다. */
+/** 「400 × 300 × 150」(W × D × H) — 단위는 라벨 「치수(mm)」 가 든다(🧭 운반물 원장). 일부만 있으면 있는 것만 잇는다. */
 function formatDims(p: Payload): string | null {
   const parts = DIM_KEYS.map((k) => p[k]).filter((v): v is number => v != null);
-  return parts.length ? `${parts.join(' × ')} mm` : null;
+  return parts.length ? parts.join(' × ') : null;
 }
 
-/** 목록 「규격」 = 치수 · 중량 한 줄(시안 `m.spec`). */
-function formatSpec(p: Payload): string {
-  const dims = DIM_KEYS.map((k) => p[k]).filter((v): v is number => v != null);
-  const bits = [dims.length ? `${dims.join('×')} mm` : null, p.weight_kg != null ? `${p.weight_kg} kg` : null];
-  return bits.filter(Boolean).join(' · ');
-}
 
 /**
  * 운반물 기준정보 뷰 — Pattern B 레퍼런스+인스턴스 2-tier (ui_spec §3.1.1).
@@ -242,20 +236,33 @@ export default function PayloadsView() {
     patchFilter('name', value);
   });
 
-  // 목록은 고르기 위한 정보만(시안 좌측 452 px): 이름 · 규격(치수 · 중량) · 개체 추적.
+  // 목록은 고르기 위한 정보만(시안 좌측 452 px): 이름 · 치수(mm) · 중량(kg) · 개체 추적.
   // 재질·등록일은 고른 뒤 보는 값이라 상세 속성 격자로 옮겼다.
   const columns: GridColDef[] = useMemo(
     () => [
       { field: 'name', headerName: t('payloads.columns.name'), flex: 1, minWidth: 140 },
+      // 「규격」 한 열 → 「치수(mm)」 · 「중량(kg)」 두 열 — 단위는 열 제목이 들고 값에서 뺀다(🧭 운반물 원장 #204).
       {
-        field: '_spec',
-        headerName: t('payloads.columns.spec'),
-        width: 150,
+        field: '_dims',
+        headerName: t('payloads.columns.dimensions'),
+        width: 130,
         sortable: false,
-        valueGetter: (_v, row) => formatSpec(row as Payload),
+        valueGetter: (_v, row) => formatDims(row as Payload),
         renderCell: (params) => (
-          <Typography variant="caption" color="text.secondary" noWrap>
+          <Typography variant="caption" color="text.secondary" noWrap sx={{ fontVariantNumeric: 'tabular-nums' }}>
             {String(params.value ?? '') || '—'}
+          </Typography>
+        ),
+      },
+      {
+        field: 'weight_kg',
+        headerName: t('payloads.columns.weight'),
+        width: 90,
+        align: 'right',
+        headerAlign: 'right',
+        renderCell: (params) => (
+          <Typography variant="caption" color="text.secondary" sx={{ fontVariantNumeric: 'tabular-nums' }}>
+            {params.value != null ? String(params.value) : '—'}
           </Typography>
         ),
       },
@@ -435,16 +442,7 @@ export default function PayloadsView() {
                           size="small"
                           label={t(`payloads.form.${key}`)}
                           error={!!fieldState.error}
-                          slotProps={{
-                            input: {
-                              inputMode: 'numeric',
-                              endAdornment: (
-                                <Typography variant="caption" color="text.disabled">
-                                  mm
-                                </Typography>
-                              ),
-                            },
-                          }}
+                          slotProps={{ input: { inputMode: 'numeric' } }}
                         />
                       )}
                     />
@@ -544,7 +542,10 @@ export default function PayloadsView() {
             />
           )}
         />
-        {/* 치수 L × W × H (mm) — 시안 축 태그 셋 + 단위. 서버 컬럼 이름이 단위를 든다. */}
+        {/* 치수 W · D · H — 축 태그 셋, 단위는 라벨 「치수(mm)」 하나가 든다(🧭 운반물 원장 #204). */}
+        <Typography variant="caption" color="text.secondary" sx={{ mb: -1 }}>
+          {t('payloads.detail.dimensions')}
+        </Typography>
         <Box sx={{ display: 'flex', gap: 1.5 }}>
           {DIM_KEYS.map((key) => (
             <Controller
@@ -558,7 +559,7 @@ export default function PayloadsView() {
                   fullWidth
                   error={!!fieldState.error}
                   helperText={fieldState.error?.message}
-                  slotProps={{ input: { inputMode: 'numeric', endAdornment: <Typography variant="caption" color="text.disabled">mm</Typography> } }}
+                  slotProps={{ input: { inputMode: 'numeric' } }}
                 />
               )}
             />

@@ -876,9 +876,9 @@
     "filterPlaceholder": "按名称搜索…",
     "columns": {
       "name": "名称",
-      "weight": "重量",
+      "dimensions": "尺寸(mm)",
+      "weight": "重量(kg)",
       "material": "材质",
-      "spec": "规格",
       "tracking": "个体追踪",
       "createdAt": "登记日期"
     },
@@ -887,7 +887,7 @@
       "off": "仅类型"
     },
     "detail": {
-      "dimensions": "尺寸",
+      "dimensions": "尺寸(mm)",
       "handling": "搬运方式",
       "labelRule": "标签规则",
       "weight": "重量",

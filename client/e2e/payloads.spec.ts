@@ -48,7 +48,8 @@ test('운반물 타입→개체 마스터-디테일 + 추적 게이팅 + 운영 
   await page.getByRole('gridcell', { name: tracked, exact: true }).click();
   await expect(page.getByText('개체 (인스턴스)')).toBeVisible();
   // 상세 속성 = 치수 · 중량 · 핸들링 (TASK-176 ⑧).
-  await expect(page.getByText('400 × 300 × 150 mm')).toBeVisible();
+  // 목록 「치수(mm)」 열 + 상세 값 — 둘 다 단위 없이(🧭 운반물 원장 #204).
+  await expect(page.getByText('400 × 300 × 150', { exact: true })).toHaveCount(2);
   await expect(page.getByText('표준 슬롯 · 단일 적재')).toBeVisible();
 
   // ── 타입 편집 = 카드 인라인(TASK-180 S9 · 규칙 13) — 「편집」이 격자를 풀고 저장 막대가 닫는다.

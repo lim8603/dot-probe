@@ -876,9 +876,9 @@
     "filterPlaceholder": "이름으로 검색…",
     "columns": {
       "name": "이름",
-      "weight": "중량",
+      "dimensions": "치수(mm)",
+      "weight": "중량(kg)",
       "material": "재질",
-      "spec": "규격",
       "tracking": "개체 추적",
       "createdAt": "등록일"
     },
@@ -887,7 +887,7 @@
       "off": "타입만"
     },
     "detail": {
-      "dimensions": "치수",
+      "dimensions": "치수(mm)",
       "handling": "핸들링",
       "labelRule": "라벨 규칙",
       "weight": "중량",
