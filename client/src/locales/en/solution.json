@@ -1234,7 +1234,49 @@
       "rasterOnly": "A raster (PNG) source has no segments, so this editor cannot open it",
       "noVersion": "No published version yet",
       "tools": {
+        "select": "Select · move endpoints",
+        "segment": "Draw segment",
+        "layer": "Layers",
+        "snapOn": "Snap on — grid · endpoints",
+        "snapOff": "Snap off",
         "calibrate": "Calibrate — origin · scale · rotation"
+      },
+      "segment": {
+        "title": "Segment",
+        "none": "No segment selected",
+        "layer": "Layer",
+        "start": "Start",
+        "end": "End",
+        "startX": "Start X",
+        "startY": "Start Y",
+        "endX": "End X",
+        "endY": "End Y",
+        "length": "Length",
+        "delete": "Delete segment",
+        "drawTitle": "Draw segment",
+        "drawLayer": "Draw on layer",
+        "snap": "Snap",
+        "snapOn": "Grid {{metres}} m · endpoints",
+        "snapOff": "Off"
+      },
+      "layers": {
+        "title": "Layers",
+        "meta": "{{n}} · {{pattern}}",
+        "name": "Layer name",
+        "semantic": "Class",
+        "add": "Add layer",
+        "newName": "Layer",
+        "delete": "Delete layer",
+        "deleteLast": "The last layer cannot be deleted",
+        "hide": "Hide",
+        "show": "Show",
+        "nameEmpty": "Enter a name",
+        "nameDuplicate": "A layer with this name already exists",
+        "pattern": {
+          "structure": "Solid",
+          "drawing": "Long dash",
+          "excluded": "Dotted"
+        }
       },
       "calibrate": {
         "title": "Calibrate",
@@ -1255,6 +1297,8 @@
         "originMark": "Origin"
       },
       "hint": {
+        "select": "Click a segment to select it, drag an endpoint to move it · Delete removes",
+        "segment": "Click two points to draw a segment · Esc cancels",
         "origin": "Click the spot that should become the site origin (0, 0)",
         "scaleFirst": "Click the first of two points whose real distance you know",
         "scaleSecond": "Click the second point",
@@ -1262,6 +1306,14 @@
         "rotateSecond": "Click the second point"
       },
       "saveDialog": {
+        "kindAdd": "Add",
+        "kindRemove": "Remove",
+        "kindMove": "Move",
+        "kindLayer": "Layer",
+        "segments": "{{n}} segment(s)",
+        "segmentsRelayered": "{{n}} segment(s) to another layer",
+        "layers": "{{n}} layer(s)",
+        "layersChanged": "Name · class of {{n}} layer(s)",
         "title": "Save",
         "sub": "{{name}} · from v{{version}}",
         "outcome": "Saving creates v{{next}} — it cannot be changed afterwards",

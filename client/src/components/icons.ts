@@ -68,6 +68,8 @@ export {
   EditOutlined,
   EditOutlined as Edit,
   ErrorOutlineOutlined as ErrorOutline,
+  // 배경 편집기 스냅 토글 `snap`(icon-map §4-b) — §3 `grid`(카드 격자)와 다른 도형: 이쪽은 모눈이다.
+  GridOnOutlined as GridOn,
   ExpandMoreOutlined as ExpandMore,
   FormatListBulletedOutlined as FormatListBulleted,
   GroupOutlined as Group,
@@ -116,6 +118,8 @@ export {
   LoginOutlined as DirIn,
   LogoutOutlined as DirOut,
   SwapHorizOutlined as SwapHoriz,
+  // 배경 편집기 선분 도구 `segment`(icon-map §4-b) — 끝점 둘 + 그 사이 선. 노드 링크의 `link` 와 가른다.
+  TimelineOutlined as Timeline,
   UndoOutlined as Undo,
   UploadFileOutlined as UploadFile,
   VerifiedUserOutlined as VerifiedUser,

@@ -105,6 +105,12 @@ export function rotateAbout(crs: CrsParams, pivot: Point, deltaDeg: number): Crs
   };
 }
 
+/** 사람이 읽는 수 — 꼬리 0 을 걷는다(0.001 · 0.0254 · 47). */
+export function fmt(value: number, digits = 3): string {
+  const text = value.toFixed(digits).replace(/\.?0+$/, '');
+  return text === '-0' ? '0' : text;
+}
+
 const EPSILON = 1e-9;
 
 function near(a: number, b: number): boolean {

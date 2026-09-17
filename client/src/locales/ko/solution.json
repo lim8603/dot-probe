@@ -1234,7 +1234,49 @@
       "rasterOnly": "래스터(PNG) 원본은 선분이 없어 이 편집기가 열 수 없습니다",
       "noVersion": "발행된 버전이 없습니다",
       "tools": {
+        "select": "선택 · 끝점 이동",
+        "segment": "선분 그리기",
+        "layer": "레이어",
+        "snapOn": "스냅 켜짐 — 격자 · 끝점",
+        "snapOff": "스냅 꺼짐",
         "calibrate": "보정 — 원점 · 스케일 · 회전"
+      },
+      "segment": {
+        "title": "선분",
+        "none": "고른 선분이 없습니다",
+        "layer": "레이어",
+        "start": "시작점",
+        "end": "끝점",
+        "startX": "시작점 X",
+        "startY": "시작점 Y",
+        "endX": "끝점 X",
+        "endY": "끝점 Y",
+        "length": "길이",
+        "delete": "선분 삭제",
+        "drawTitle": "선분 그리기",
+        "drawLayer": "그릴 레이어",
+        "snap": "스냅",
+        "snapOn": "격자 {{metres}} m · 끝점",
+        "snapOff": "꺼짐"
+      },
+      "layers": {
+        "title": "레이어",
+        "meta": "{{n}}개 · {{pattern}}",
+        "name": "레이어 이름",
+        "semantic": "분류",
+        "add": "레이어 추가",
+        "newName": "레이어",
+        "delete": "레이어 삭제",
+        "deleteLast": "마지막 레이어는 지울 수 없습니다",
+        "hide": "숨김",
+        "show": "표시",
+        "nameEmpty": "이름을 적으세요",
+        "nameDuplicate": "같은 이름의 레이어가 있습니다",
+        "pattern": {
+          "structure": "실선",
+          "drawing": "긴 파선",
+          "excluded": "점선"
+        }
       },
       "calibrate": {
         "title": "보정",
@@ -1255,6 +1297,8 @@
         "originMark": "원점"
       },
       "hint": {
+        "select": "선분을 클릭해 고르고, 끝점을 끌어 옮깁니다 · Delete 삭제",
+        "segment": "두 점을 클릭해 선분을 그립니다 · Esc 취소",
         "origin": "현장 원점(0, 0)이 될 자리를 클릭하세요",
         "scaleFirst": "실측 거리를 아는 두 점 중 첫 점을 클릭하세요",
         "scaleSecond": "둘째 점을 클릭하세요",
@@ -1262,6 +1306,14 @@
         "rotateSecond": "둘째 점을 클릭하세요"
       },
       "saveDialog": {
+        "kindAdd": "추가",
+        "kindRemove": "삭제",
+        "kindMove": "이동",
+        "kindLayer": "레이어",
+        "segments": "선분 {{n}}개",
+        "segmentsRelayered": "선분 {{n}}개를 다른 레이어로",
+        "layers": "레이어 {{n}}개",
+        "layersChanged": "레이어 {{n}}개의 이름 · 분류",
         "title": "저장",
         "sub": "{{name}} · v{{version}} 에서 출발",
         "outcome": "저장하면 v{{next}} 이 됩니다 — 저장 후에는 고칠 수 없습니다",

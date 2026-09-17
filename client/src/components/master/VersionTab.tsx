@@ -15,7 +15,7 @@ import {
   TableRow,
   Typography,
 } from '@mui/material';
-import { Restore as RestoreIcon } from '../icons';
+import { Edit as EditIcon, Restore as RestoreIcon } from '../icons';
 import RowIconButton from '../CrudTable/RowIconButton';
 import { useTranslation } from 'react-i18next';
 import type { VersionOrigin, VersionRow } from './versionRows';
@@ -38,6 +38,11 @@ export interface VersionTabProps {
   onRestore: (row: VersionRow) => Promise<void>;
   /** 서버 상한 때문에 목록이 잘렸을 때 한 줄 알림. */
   truncated?: boolean;
+  /**
+   * 행의 「편집」 — 그 버전에서 출발하는 편집기가 있는 도메인만 준다(지금은 배경 · 디자인 6차 g).
+   * `blocked` 가 사유를 돌려주면 꺼진 아이콘 + 그 사유다(지울 수 없는 행과 같은 규칙).
+   */
+  rowEdit?: { onEdit: (row: VersionRow) => void; blocked?: (row: VersionRow) => string | null };
 }
 
 /**
@@ -56,6 +61,7 @@ export default function VersionTab({
   restoreOutcome,
   onRestore,
   truncated,
+  rowEdit,
 }: VersionTabProps) {
   const { t, i18n } = useTranslation('common');
   const [target, setTarget] = useState<VersionRow | null>(null);
@@ -146,6 +152,17 @@ export default function VersionTab({
                 <TableCell>{originText(row.origin)}</TableCell>
                 <TableCell align="right">{row.references == null ? '…' : row.references}</TableCell>
                 <TableCell align="right">
+                  {rowEdit && (
+                    <RowIconButton
+                      title={t('action.edit')}
+                      tooltip={rowEdit.blocked?.(row) ?? undefined}
+                      disabled={!!rowEdit.blocked?.(row)}
+                      onClick={() => rowEdit.onEdit(row)}
+                      sx={{ mr: 0.5 }}
+                    >
+                      <EditIcon />
+                    </RowIconButton>
+                  )}
                   {/* 되돌리기 = 아이콘 버튼 28(icon-map §18 `rollback` — 되감기 `history` 와 다른 도형: 이것은 쓰기다). 툴팁이 뜻을 든다. */}
                   {canRestore && !current && (
                     <RowIconButton title={t('versions.restore')} onClick={() => setTarget(row)}>

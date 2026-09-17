@@ -1234,7 +1234,49 @@
       "rasterOnly": "栅格（PNG）原件没有线段，此编辑器无法打开",
       "noVersion": "尚无已发布的版本",
       "tools": {
+        "select": "选择 · 移动端点",
+        "segment": "绘制线段",
+        "layer": "图层",
+        "snapOn": "吸附开启 — 网格 · 端点",
+        "snapOff": "吸附关闭",
         "calibrate": "校正 — 原点 · 比例 · 旋转"
+      },
+      "segment": {
+        "title": "线段",
+        "none": "未选择线段",
+        "layer": "图层",
+        "start": "起点",
+        "end": "终点",
+        "startX": "起点 X",
+        "startY": "起点 Y",
+        "endX": "终点 X",
+        "endY": "终点 Y",
+        "length": "长度",
+        "delete": "删除线段",
+        "drawTitle": "绘制线段",
+        "drawLayer": "绘制图层",
+        "snap": "吸附",
+        "snapOn": "网格 {{metres}} m · 端点",
+        "snapOff": "关闭"
+      },
+      "layers": {
+        "title": "图层",
+        "meta": "{{n}} 条 · {{pattern}}",
+        "name": "图层名称",
+        "semantic": "分类",
+        "add": "添加图层",
+        "newName": "图层",
+        "delete": "删除图层",
+        "deleteLast": "无法删除最后一个图层",
+        "hide": "隐藏",
+        "show": "显示",
+        "nameEmpty": "请输入名称",
+        "nameDuplicate": "已存在同名图层",
+        "pattern": {
+          "structure": "实线",
+          "drawing": "长虚线",
+          "excluded": "点线"
+        }
       },
       "calibrate": {
         "title": "校正",
@@ -1255,6 +1297,8 @@
         "originMark": "原点"
       },
       "hint": {
+        "select": "点击线段以选择，拖动端点以移动 · Delete 删除",
+        "segment": "点击两点绘制线段 · Esc 取消",
         "origin": "请点击将成为现场原点 (0, 0) 的位置",
         "scaleFirst": "请点击已知实测距离的两点中的第一点",
         "scaleSecond": "请点击第二点",
@@ -1262,6 +1306,14 @@
         "rotateSecond": "请点击第二点"
       },
       "saveDialog": {
+        "kindAdd": "添加",
+        "kindRemove": "删除",
+        "kindMove": "移动",
+        "kindLayer": "图层",
+        "segments": "线段 {{n}} 条",
+        "segmentsRelayered": "{{n}} 条线段移至其他图层",
+        "layers": "图层 {{n}} 个",
+        "layersChanged": "{{n}} 个图层的名称 · 分类",
         "title": "保存",
         "sub": "{{name}} · 从 v{{version}} 开始",
         "outcome": "保存后将成为 v{{next}} — 保存后无法修改",

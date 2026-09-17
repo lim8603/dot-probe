@@ -501,6 +501,20 @@ export default function BackgroundsView() {
                   canRestore={canWrite}
                   restoreOutcome={{ bump: true, next: (latestVersion?.version_no ?? 0) + 1 }}
                   onRestore={restore}
+                  rowEdit={
+                    canWrite
+                      ? {
+                          onEdit: (row) => {
+                            const target = mapVersions.versions.find((v) => v.version_no === row.version);
+                            if (target) navigate(`/master/backgrounds/${selectedBackground.id}/editor?from=${target.id}`);
+                          },
+                          blocked: (row) =>
+                            mapVersions.versions.find((v) => v.version_no === row.version)?.source_format.toUpperCase() === 'PNG'
+                              ? t('backgrounds.detail.openEditorRaster')
+                              : null,
+                        }
+                      : undefined
+                  }
                   truncated={mapVersions.truncated}
                 />
               ) : (

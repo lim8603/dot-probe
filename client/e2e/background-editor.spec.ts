@@ -1,9 +1,12 @@
 /**
- * 배경 편집기 E2E (TASK-175 S1 · ADR-064).
+ * 배경 편집기 E2E (TASK-175 S1 · S2 · ADR-064).
  *
- * 커버 흐름: DXF v1 시드 → 배경 상세 「편집기 열기」 → 페이지가 편집기로 교체 → 보정 셋
+ * 첫 스펙(보정): DXF v1 시드 → 배경 상세 「편집기 열기」 → 페이지가 편집기로 교체 → 보정 셋
  * (θ 직접 입력 · 두 점 스케일 · 원점 집기) → 되돌리기 → 닫기 확인 → 「저장」 = v2 발행 →
  * 같은 행 · 「버전」 탭으로 복귀 → **API 로 CRS 반영 확인** → v2 에서 다시 열기.
+ * 둘째 스펙(벡터 편집): 선분 선택 → 끝점 · 레이어 고치기 → 선분 그리기(격자 스냅) → 레이어
+ * 추가 · 이름 · 분류 · 숨김 · 삭제 → Delete · 되돌리기 → 저장 → **API 로 문서 대조** →
+ * 버전 행 「편집」이 그 버전에서 출발한다.
  *
  * 데이터소스 = `/maps/{id}/versions/{v}/source` · `/maps/{id}/versions/vector`.
  */
@@ -14,6 +17,14 @@ import { publishBackgroundVersion } from './background';
 
 interface BackgroundTestHook {
   map: { getPixelFromCoordinate(coordinate: number[]): number[] | null };
+  drawing: { getFeatures(): unknown[] };
+}
+
+/** 캔버스에 실제로 얹힌 선분 수 — 숨긴 레이어는 그려지지 않는다. */
+async function drawnCount(page: Page): Promise<number> {
+  return page.evaluate(
+    () => (window as unknown as { __probeBackgroundTest?: BackgroundTestHook }).__probeBackgroundTest?.drawing.getFeatures().length ?? -1,
+  );
 }
 
 /** 현장 m 의 화면(page) 좌표 — OL 픽셀은 뷰포트 기준이라 offset 을 더한다. */
@@ -27,6 +38,19 @@ async function siteToScreen(page: Page, site: [number, number]): Promise<[number
   );
   expect(pixel, '캔버스 테스트 훅이 없다 (vite dev 가 아닌가?)').not.toBeNull();
   return [box.x + pixel![0], box.y + pixel![1]];
+}
+
+/** 열자마자 도면 전체가 캔버스 안에 있어야 한다 — 맞춤이 빠지면 도면이 화면 밖으로 잘린다(#205 스크린샷이 잡음). */
+async function expectDrawingFitted(page: Page, corners: [number, number][]): Promise<void> {
+  await page.waitForTimeout(450);
+  const box = (await page.getByTestId('background-canvas').boundingBox())!;
+  for (const corner of corners) {
+    const [x, y] = await siteToScreen(page, corner);
+    expect(x, `x of ${corner.join(',')}`).toBeGreaterThan(box.x);
+    expect(x, `x of ${corner.join(',')}`).toBeLessThan(box.x + box.width);
+    expect(y, `y of ${corner.join(',')}`).toBeGreaterThan(box.y);
+    expect(y, `y of ${corner.join(',')}`).toBeLessThan(box.y + box.height);
+  }
 }
 
 /** 편집기와 같은 식(단위 → 회전 → 원점 · y축 위) — 도면의 모서리가 지금 현장 어디에 있는지 안다. */
@@ -75,9 +99,14 @@ test('배경 편집기 — 보정 셋 + 되돌리기 + 닫기 확인 + 저장 = 
   await expect(page).toHaveURL(new RegExp(`/master/backgrounds/${mapId}/editor$`));
   const editor = page.getByTestId('background-editor');
   await expect(editor.getByTestId('background-editor-from')).toHaveText('v1 에서 출발');
-  await expect(editor.getByTestId('calibrate-unit')).toContainText('0.001 m');
   const save = editor.getByTestId('background-editor-save');
   await expect(save).toBeDisabled();
+  // 열면 「선택」 도구다 — 보정은 도구 열에서 고르고, 그 순간 겹쳐 보기가 켜진다(디자인 B 답).
+  await expect(editor.getByTestId('background-tool-select')).toHaveAttribute('aria-pressed', 'true');
+  await expect(editor.getByTestId('background-editor-ghost')).toHaveAttribute('aria-pressed', 'false');
+  await editor.getByTestId('background-tool-calibrate').click();
+  await expect(editor.getByTestId('background-editor-ghost')).toHaveAttribute('aria-pressed', 'true');
+  await expect(editor.getByTestId('calibrate-unit')).toContainText('0.001 m');
 
   // ── 회전 = θ 직접 입력 · 되돌리면 미저장이 아니다 ─────────────────────────
   const theta = editor.getByTestId('calibrate-rotation');
@@ -155,9 +184,146 @@ test('배경 편집기 — 보정 셋 + 되돌리기 + 닫기 확인 + 저장 = 
   // ── 다시 열면 v2 에서 출발한다 · 고친 것이 없으면 확인 없이 닫힌다 ──────────
   await page.getByTestId('background-open-editor').click();
   await expect(editor.getByTestId('background-editor-from')).toHaveText('v2 에서 출발');
+  await editor.getByTestId('background-tool-calibrate').click();
   await expect(editor.getByTestId('calibrate-rotation')).toHaveValue('-1.4');
   await expect(editor.getByTestId('calibrate-unit')).toContainText('0.002 m');
   await editor.getByTestId('background-editor-close').click();
   await expect(page).toHaveURL(/\/master\/backgrounds$/);
   await expect(page.getByTestId('background-open-editor')).toBeVisible();
+});
+
+test('배경 편집기 — 선분 선택 · 끝점 · 레이어 + 그리기(스냅) + 레이어 패널 + 삭제 · 되돌리기 + 저장 + 버전 행 「편집」', async ({
+  page,
+  request,
+  cleanup,
+}) => {
+  const name = 'e2e-bg-vector';
+  cleanup.track('maps', name);
+  await cleanup.reclaim();
+
+  const auth = { headers: { Authorization: `Bearer ${await apiToken(request)}` } };
+  const mapRes = await request.post('/api/v1/maps', { ...auth, data: { name } });
+  expect(mapRes.ok(), `map seed (${mapRes.status()})`).toBeTruthy();
+  const mapId = ((await mapRes.json()) as { id: string }).id;
+  // WALLS 넷(10 × 6 m 홀) + A-DOOR 하나 — 헬퍼는 둘 다 「도면」으로 발행한다. 서버 문서의 레이어 순서 = A-DOOR(L0) · WALLS(L1).
+  await publishBackgroundVersion(request, auth, mapId);
+
+  await page.goto(`/master/backgrounds/${mapId}/editor`);
+  const editor = page.getByTestId('background-editor');
+  const save = editor.getByTestId('background-editor-save');
+  await expect(editor.getByTestId('background-editor-hint')).toHaveText('선분을 클릭해 고르고, 끝점을 끌어 옮깁니다 · Delete 삭제');
+  await expect(editor.getByText('고른 선분이 없습니다')).toBeVisible();
+  expect(await drawnCount(page)).toBe(5);
+  await expectDrawingFitted(page, [[0, 0], [10, 6]]);
+
+  // ── 선택 = 오른쪽 벽 (10, 0) → (10, 6): 칸은 현장 m 로 읽힌다 ─────────────────
+  await clickSite(page, [10, 3]);
+  await expect(editor.getByTestId('segment-start-x')).toHaveValue('10');
+  await expect(editor.getByTestId('segment-start-y')).toHaveValue('0');
+  await expect(editor.getByTestId('segment-end-y')).toHaveValue('6');
+  await expect(editor.getByTestId('segment-length')).toContainText('6 m');
+
+  // 끝점을 수로 고친다 · 레이어를 옮긴다.
+  const endY = editor.getByTestId('segment-end-y');
+  await endY.fill('5');
+  await endY.press('Enter');
+  await expect(editor.getByTestId('segment-length')).toContainText('5 m');
+  await expect(save).toBeEnabled();
+  await editor.getByTestId('segment-layer').click();
+  await page.getByRole('option', { name: 'A-DOOR' }).click();
+
+  // ── 선분 도구 = 두 점 · 끝점에 붙지 않은 점은 격자 0.1 m 에 맞는다 ─────────────
+  await editor.getByTestId('background-tool-segment').click();
+  await expect(editor.getByTestId('background-editor-hint')).toHaveText('두 점을 클릭해 선분을 그립니다 · Esc 취소');
+  await expect(editor.getByTestId('segment-snap')).toContainText('격자 0.1 m · 끝점');
+  await editor.getByTestId('segment-draw-layer').click();
+  await page.getByRole('option', { name: 'WALLS' }).click();
+  await clickSite(page, [1.02, 0.98]);
+  await clickSite(page, [4.03, 1.01]);
+  expect(await drawnCount(page)).toBe(6);
+
+  // ── 레이어 = 실제 레이어 그대로 · 개수 · 선 패턴 이름 · 분류 · 숨김 · 추가 · 삭제 ──
+  await editor.getByTestId('background-tool-layer').click();
+  await expect(editor.getByTestId('layer-row-L1')).toContainText('4개 · 긴 파선');
+  await expect(editor.getByTestId('layer-row-L0')).toContainText('2개 · 긴 파선');
+  await editor.getByTestId('layer-hide-L1').click();
+  expect(await drawnCount(page)).toBe(2);
+  await editor.getByTestId('layer-hide-L1').click();
+  expect(await drawnCount(page)).toBe(6);
+
+  await editor.getByTestId('layer-add').click();
+  const added = editor.locator('[data-testid^="layer-name-layer-"]');
+  await expect(added).toHaveValue('레이어 1');
+  // 서버 규칙 = 이름 중복 금지 — 어긋나면 반영하지 않고 사유를 단다.
+  await added.fill('WALLS');
+  await added.press('Enter');
+  await expect(editor.getByText('같은 이름의 레이어가 있습니다')).toBeVisible();
+  await added.fill('NOTES');
+  await added.press('Enter');
+  await editor.locator('[data-testid^="layer-semantic-layer-"]').click();
+  await page.getByRole('option', { name: '제외' }).click();
+  await expect(editor.locator('[data-testid^="layer-row-layer-"]')).toContainText('0개 · 점선');
+
+  // 레이어를 지우면 그 위의 선분(문 + 옮겨 둔 오른쪽 벽)이 함께 간다.
+  await editor.getByTestId('layer-delete-L0').click();
+  await expect(editor.getByTestId('layer-row-L0')).toHaveCount(0);
+  expect(await drawnCount(page)).toBe(4);
+
+  // ── Delete = 고른 선분 삭제 · 되돌리기 = 되살린다 ────────────────────────────
+  await editor.getByTestId('background-tool-select').click();
+  await clickSite(page, [2.5, 1]);
+  await expect(editor.getByTestId('segment-start-x')).toHaveValue('1');
+  await expect(editor.getByTestId('segment-start-y')).toHaveValue('1');
+  await expect(editor.getByTestId('segment-end-x')).toHaveValue('4');
+  await page.keyboard.press('Delete');
+  expect(await drawnCount(page)).toBe(3);
+  await editor.getByRole('button', { name: '되돌리기' }).click();
+  expect(await drawnCount(page)).toBe(4);
+
+  // ── 저장 = 종류마다 한 줄 ────────────────────────────────────────────────────
+  await save.click();
+  const dialog = page.getByRole('dialog');
+  await expect(dialog.getByTestId('background-change-segmentsAdded')).toContainText('선분 1개');
+  await expect(dialog.getByTestId('background-change-segmentsRemoved')).toContainText('선분 2개');
+  await expect(dialog.getByTestId('background-change-layersAdded')).toContainText('레이어 1개');
+  await expect(dialog.getByTestId('background-change-layersRemoved')).toContainText('레이어 1개');
+  // 지운 레이어로 옮겼던 선분은 「삭제」로만 센다 — 「이동」 · 「레이어」 줄은 서지 않는다.
+  await expect(dialog.getByTestId('background-change-segmentsMoved')).toHaveCount(0);
+  await expect(dialog.getByTestId('background-change-segmentsRelayered')).toHaveCount(0);
+  await dialog.getByTestId('background-save-confirm').click();
+  await expect(page.getByText('v2 으로 저장했습니다')).toBeVisible({ timeout: 30_000 });
+
+  // ── API: 문서가 그대로 섰다 ──────────────────────────────────────────────────
+  const listed = (await (
+    await request.get(`/api/v1/maps/${mapId}/versions?sort=version_no:desc`, auth)
+  ).json()) as { items: Array<{ id: string; version_no: number }> };
+  expect(listed.items.map((v) => v.version_no)).toEqual([2, 1]);
+  const stored = (await (
+    await request.get(`/api/v1/maps/${mapId}/versions/${listed.items[0].id}/source`, auth)
+  ).json()) as { source: { layers: Array<{ name: string; semantic: string }>; segments: Array<Record<string, number>> } };
+  expect(stored.source.layers).toEqual([
+    { name: 'WALLS', semantic: 'drawing' },
+    { name: 'NOTES', semantic: 'excluded' },
+  ]);
+  expect(stored.source.segments).toHaveLength(4);
+  const drawn = stored.source.segments[3];
+  expect(drawn.layer).toBe(0);
+  expect(drawn.x1).toBeCloseTo(1000, 6);
+  expect(drawn.y1).toBeCloseTo(1000, 6);
+  expect(drawn.x2).toBeCloseTo(4000, 6);
+  expect(drawn.y2).toBeCloseTo(1000, 6);
+
+  // ── 버전 행 「편집」 = 그 버전에서 출발한다(디자인 6차 g) ──────────────────────
+  const versions = page.getByRole('table', { name: '발행 배경 버전' });
+  await versions.locator('[data-version-row="1"]').getByRole('button', { name: '편집' }).click();
+  await expect(page).toHaveURL(new RegExp(`/master/backgrounds/${mapId}/editor\\?from=${listed.items[1].id}$`));
+  await expect(editor.getByTestId('background-editor-from')).toHaveText('v1 에서 출발');
+  expect(await drawnCount(page)).toBe(5);
+  // 저장하면 v1 다음이 아니라 **최신 다음**이 된다.
+  await editor.getByTestId('background-tool-calibrate').click();
+  const theta = editor.getByTestId('calibrate-rotation');
+  await theta.fill('2');
+  await theta.press('Enter');
+  await save.click();
+  await expect(dialog.getByTestId('background-save-outcome')).toHaveText('저장하면 v3 이 됩니다 — 저장 후에는 고칠 수 없습니다');
 });

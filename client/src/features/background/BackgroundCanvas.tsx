@@ -3,25 +3,32 @@
  * 타일은 저장 뒤에 생긴다). 도면 좌표의 선분을 현재 보정(CRS)으로 현장 m 에 옮겨 그리므로,
  * 보정을 고치면 그 자리에서 결과가 보인다. 오버레이(영역 · 노드 · 포트 · 설비)는 보지 않는다 —
  * 그것은 레이아웃 편집기의 것이다.
+ *
+ * 캔버스는 문서를 고치지 않는다 — 집은 점 · 그린 선분 · 옮긴 끝점을 **현장 m 로 알릴 뿐**이고,
+ * 도면 좌표로 되돌려 문서에 쓰는 것은 부르는 쪽이다. 피처는 문서에서 늘 다시 만든다.
  */
 import { useEffect, useRef } from 'react';
 import { Box, useTheme } from '@mui/material';
+import Collection from 'ol/Collection';
 import OlMap from 'ol/Map';
 import View from 'ol/View';
 import Feature from 'ol/Feature';
 import { LineString, Point as OlPoint } from 'ol/geom';
 import VectorLayer from 'ol/layer/Vector';
 import OlVectorSource from 'ol/source/Vector';
+import Draw from 'ol/interaction/Draw';
+import Modify from 'ol/interaction/Modify';
+import Snap from 'ol/interaction/Snap';
+import { never } from 'ol/events/condition';
 import { Circle as CircleStyle, Fill, RegularShape, Stroke, Style, Text } from 'ol/style';
 import { createEmpty, extend, isEmpty } from 'ol/extent';
 import 'ol/ol.css';
 
-import type { components } from '../../api/types';
 import { DEFAULT_SITE_EXTENT, createMapProjection } from '../layout/mapProjection';
+import { type EditorSource, type LayerSemantic, SNAP_GRID_M } from './backgroundDoc';
 import { applyCrs, type CrsParams, type Point } from './crs';
 
-type VectorSource = components['schemas']['VectorSource'];
-type LayerSemantic = components['schemas']['LayerSemantic'];
+export type BackgroundTool = 'select' | 'segment' | 'layer' | 'calibrate';
 
 /** 집은 점 — 한 점이면 표식, 두 점이면 점선 + 가운데 라벨. 좌표는 현장 m. */
 export interface CanvasMark {
@@ -31,14 +38,22 @@ export interface CanvasMark {
 }
 
 export interface BackgroundCanvasProps {
-  source: VectorSource;
+  source: EditorSource;
   crs: CrsParams;
-  /** 겹쳐 볼 옛 보정 — `null` 이면 끈다. 같은 선분을 출발 버전의 CRS 로 한 번 더 그린다. */
-  ghostCrs: CrsParams | null;
+  /** 겹쳐 볼 출발 버전 — `null` 이면 끈다. */
+  ghost: { source: EditorSource; crs: CrsParams } | null;
   ghostLabel: string;
   originLabel: string;
+  hiddenLayers: ReadonlySet<string>;
+  tool: BackgroundTool;
+  /** 격자(`SNAP_GRID_M`) · 끝점 · 변에 붙는다. */
+  snap: boolean;
+  selectedId: string | null;
+  onSelect: (id: string | null) => void;
+  onDrawSegment: (a: Point, b: Point) => void;
+  onMoveSegment: (id: string, a: Point, b: Point) => void;
   marks: CanvasMark[];
-  /** 집기 모드 — 다음 클릭을 `onPickPoint` 로 넘긴다. */
+  /** 집기 모드 — 다음 클릭을 `onPickPoint` 로 넘긴다(도구보다 앞선다). */
   picking: boolean;
   onPickPoint: (site: Point) => void;
   onPointerMove?: (site: Point | null) => void;
@@ -47,29 +62,23 @@ export interface BackgroundCanvasProps {
 
 const FIT_PADDING = [48, 48, 48, 48];
 const SNAP_PX = 10;
+const HIT_PX = 6;
 
-export default function BackgroundCanvas({
-  source,
-  crs,
-  ghostCrs,
-  ghostLabel,
-  originLabel,
-  marks,
-  picking,
-  onPickPoint,
-  onPointerMove,
-  onResolutionChange,
-}: BackgroundCanvasProps) {
+const toGrid = (value: number) => Math.round(value / SNAP_GRID_M) * SNAP_GRID_M;
+
+export default function BackgroundCanvas(props: BackgroundCanvasProps) {
+  const { source, crs, ghost, ghostLabel, originLabel, hiddenLayers, tool, snap, selectedId, marks, picking } = props;
   const theme = useTheme();
   const containerRef = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<OlMap | null>(null);
   const sourcesRef = useRef<{ ghost: OlVectorSource; drawing: OlVectorSource; marks: OlVectorSource } | null>(null);
   const layersRef = useRef<{ ghost: VectorLayer<OlVectorSource>; drawing: VectorLayer<OlVectorSource>; marks: VectorLayer<OlVectorSource> } | null>(null);
-  const callbacksRef = useRef({ picking, onPickPoint, onPointerMove, onResolutionChange });
+  const propsRef = useRef(props);
+  const fittedCrsRef = useRef<CrsParams | null>(null);
 
   useEffect(() => {
-    callbacksRef.current = { picking, onPickPoint, onPointerMove, onResolutionChange };
-  }, [picking, onPickPoint, onPointerMove, onResolutionChange]);
+    propsRef.current = props;
+  });
 
   useEffect(() => {
     const container = containerRef.current;
@@ -90,36 +99,45 @@ export default function BackgroundCanvas({
       view: new View({ projection: createMapProjection(DEFAULT_SITE_EXTENT), center: [0, 0], resolution: 0.05 }),
     });
     mapRef.current = map;
+    // 새 지도는 아직 아무 데도 맞춰지지 않았다 — 이전 지도의 기억을 들고 있으면 맞춤을 건너뛴다.
+    fittedCrsRef.current = null;
 
     map.on('singleclick', (event) => {
-      const { picking: on, onPickPoint: pick } = callbacksRef.current;
-      if (!on) return;
-      // 끝점 스냅 — 보정의 기준점은 대개 도면의 모서리다. 픽셀만큼 빗나간 점으로 배율을 재면
-      // 그 오차가 현장 전체에 곱해진다.
-      let [x, y] = event.coordinate;
-      const nearest = sources.drawing.getClosestFeatureToCoordinate(event.coordinate);
-      const geometry = nearest?.getGeometry();
-      if (geometry instanceof LineString) {
-        for (const end of [geometry.getFirstCoordinate(), geometry.getLastCoordinate()]) {
-          const pixel = map.getPixelFromCoordinate(end);
-          if (pixel && Math.hypot(pixel[0] - event.pixel[0], pixel[1] - event.pixel[1]) <= SNAP_PX) {
-            [x, y] = end;
-            break;
+      const current = propsRef.current;
+      if (current.picking) {
+        // 끝점 스냅 — 보정의 기준점은 대개 도면의 모서리다. 픽셀만큼 빗나간 점으로 배율을 재면
+        // 그 오차가 현장 전체에 곱해진다.
+        let [x, y] = event.coordinate;
+        const nearest = sources.drawing.getClosestFeatureToCoordinate(event.coordinate);
+        const geometry = nearest?.getGeometry();
+        if (geometry instanceof LineString) {
+          for (const end of [geometry.getFirstCoordinate(), geometry.getLastCoordinate()]) {
+            const pixel = map.getPixelFromCoordinate(end);
+            if (pixel && Math.hypot(pixel[0] - event.pixel[0], pixel[1] - event.pixel[1]) <= SNAP_PX) {
+              [x, y] = end;
+              break;
+            }
           }
         }
+        current.onPickPoint({ x, y });
+        return;
       }
-      pick({ x, y });
+      if (current.tool !== 'select') return;
+      const hit = map.forEachFeatureAtPixel(event.pixel, (feature) => feature, {
+        layerFilter: (layer) => layer === layers.drawing,
+        hitTolerance: HIT_PX,
+      });
+      current.onSelect(hit ? String(hit.getId()) : null);
     });
     map.on('pointermove', (event) => {
-      callbacksRef.current.onPointerMove?.({ x: event.coordinate[0], y: event.coordinate[1] });
+      propsRef.current.onPointerMove?.({ x: event.coordinate[0], y: event.coordinate[1] });
     });
-    map.getViewport().addEventListener('pointerleave', () => callbacksRef.current.onPointerMove?.(null));
+    map.getViewport().addEventListener('pointerleave', () => propsRef.current.onPointerMove?.(null));
     const view = map.getView();
-    const reportResolution = () => {
+    view.on('change:resolution', () => {
       const resolution = view.getResolution();
-      if (resolution) callbacksRef.current.onResolutionChange?.(resolution);
-    };
-    view.on('change:resolution', reportResolution);
+      if (resolution) propsRef.current.onResolutionChange?.(resolution);
+    });
 
     // E2E 전용 훅(vite dev 에서만 존재) — 브라우저 테스트가 현장 m → 화면 px 을 읽는다.
     if (import.meta.env.DEV) {
@@ -137,34 +155,124 @@ export default function BackgroundCanvas({
     };
   }, []);
 
-  // 선분 — 문서나 보정이 바뀌면 다시 그리고, 도면이 화면 밖으로 달아나지 않게 다시 맞춘다.
+  // 선분 — 문서 · 보정 · 숨김이 바뀌면 다시 그린다. 화면은 **보정이 바뀔 때만** 다시 맞춘다:
+  // 선분을 하나 고칠 때마다 화면이 움직이면 다음 점을 놓칠 자리를 잃는다.
   useEffect(() => {
     const map = mapRef.current;
     const sources = sourcesRef.current;
     if (!map || !sources) return;
-    const build = (with_: CrsParams) =>
-      source.segments.map((segment) => {
+    const build = (from: EditorSource, with_: CrsParams, skip: ReadonlySet<string>) => {
+      const semantics = new Map(from.layers.map((layer) => [layer.id, layer.semantic]));
+      return from.segments.flatMap((segment) => {
+        if (skip.has(segment.layerId)) return [];
         const a = applyCrs(with_, segment.x1, segment.y1);
         const b = applyCrs(with_, segment.x2, segment.y2);
         const feature = new Feature(new LineString([[a.x, a.y], [b.x, b.y]]));
-        feature.set('semantic', source.layers[segment.layer]?.semantic ?? 'drawing');
-        return feature;
+        feature.setId(segment.id);
+        feature.set('semantic', semantics.get(segment.layerId) ?? 'drawing');
+        return [feature];
       });
+    };
     sources.drawing.clear();
-    sources.drawing.addFeatures(build(crs));
+    sources.drawing.addFeatures(build(source, crs, hiddenLayers));
     sources.ghost.clear();
-    if (ghostCrs) sources.ghost.addFeatures(build(ghostCrs));
+    if (ghost) sources.ghost.addFeatures(build(ghost.source, ghost.crs, new Set()));
 
-    const extent = createEmpty();
-    for (const drawn of [sources.drawing, sources.ghost]) {
-      const bounds = drawn.getExtent();
-      if (bounds && !isEmpty(bounds)) extend(extent, bounds);
+    if (fittedCrsRef.current !== crs) {
+      const extent = createEmpty();
+      for (const drawn of [sources.drawing, sources.ghost]) {
+        const bounds = drawn.getExtent();
+        if (bounds && !isEmpty(bounds)) extend(extent, bounds);
+      }
+      if (!isEmpty(extent)) {
+        map.updateSize();
+        map.getView().fit(extent, { padding: FIT_PADDING, duration: 200 });
+        fittedCrsRef.current = crs;
+      }
     }
-    if (!isEmpty(extent)) {
-      map.updateSize();
-      map.getView().fit(extent, { padding: FIT_PADDING, duration: 200 });
+  }, [source, crs, ghost, hiddenLayers]);
+
+  // 도구의 상호작용 — 그리기(선분) · 끝점 이동(선택). 피처를 다시 만든 뒤에 붙어야 하므로 문서에도 묶인다.
+  useEffect(() => {
+    const map = mapRef.current;
+    const sources = sourcesRef.current;
+    if (!map || !sources || picking) return undefined;
+    const added: (Draw | Modify | Snap)[] = [];
+    const cleanups: (() => void)[] = [];
+    // OL Snap 이 끝점 · 변에 붙였는지 — 붙지 않은 점만 격자에 맞춘다(붙은 점을 격자로 밀면 떨어진다).
+    let snapped = false;
+    const adjust = (coordinate: number[]) => (snap && !snapped ? [toGrid(coordinate[0]), toGrid(coordinate[1])] : coordinate);
+    const asPoint = (coordinate: number[]): Point => ({ x: coordinate[0], y: coordinate[1] });
+
+    if (tool === 'segment') {
+      // 찍은 점은 **찍힌 순간**의 맞춤(스냅 · 격자)으로 굳힌다 — 마지막 좌표만 움직이는 점이다.
+      // OL 은 첫 클릭에 같은 점 둘로 스케치를 열므로, 굳힐 값이 아직 없으면 그 점을 그 자리에서 맞춘다.
+      let committed: number[][] = [];
+      let moving: number[] | null = null;
+      const reset = () => {
+        committed = [];
+        moving = null;
+      };
+      const draw = new Draw({
+        type: 'LineString',
+        maxPoints: 2,
+        stopClick: true,
+        geometryFunction: (coordinates, geometry) => {
+          const raw = coordinates as number[][];
+          while (committed.length < raw.length - 1) committed.push(moving ?? adjust(raw[committed.length]));
+          moving = adjust(raw[raw.length - 1]);
+          const next = [...committed.slice(0, raw.length - 1), moving];
+          const line = (geometry as LineString | undefined) ?? new LineString(next);
+          line.setCoordinates(next);
+          return line;
+        },
+      });
+      draw.on('drawabort', reset);
+      // Esc = 그리던 선분을 버린다(OL Draw 에는 기본 취소 키가 없다).
+      const onKey = (event: KeyboardEvent) => {
+        if (event.key === 'Escape') draw.abortDrawing();
+      };
+      window.addEventListener('keydown', onKey);
+      cleanups.push(() => window.removeEventListener('keydown', onKey));
+      draw.on('drawend', (event) => {
+        reset();
+        const [a, b] = (event.feature.getGeometry() as LineString).getCoordinates();
+        if (a && b && (a[0] !== b[0] || a[1] !== b[1])) propsRef.current.onDrawSegment(asPoint(a), asPoint(b));
+      });
+      added.push(draw);
     }
-  }, [source, crs, ghostCrs]);
+
+    const selected = tool === 'select' && selectedId ? sources.drawing.getFeatureById(selectedId) : null;
+    if (selected instanceof Feature) {
+      const before = (selected.getGeometry() as LineString).getCoordinates();
+      // 선분은 끝점 둘이다 — 가운데를 끌어 꺾는 것은 막는다.
+      const modify = new Modify({ features: new Collection([selected]), insertVertexCondition: never, pixelTolerance: SNAP_PX });
+      modify.on('modifyend', () => {
+        const after = (selected.getGeometry() as LineString).getCoordinates();
+        const [a, b] = after.map((coordinate, index) =>
+          coordinate[0] === before[index][0] && coordinate[1] === before[index][1] ? coordinate : adjust(coordinate),
+        );
+        propsRef.current.onMoveSegment(String(selected.getId()), asPoint(a), asPoint(b));
+      });
+      added.push(modify);
+    }
+
+    if (snap && added.length > 0) {
+      const snapper = new Snap({ source: sources.drawing, pixelTolerance: SNAP_PX });
+      snapper.on('snap', () => {
+        snapped = true;
+      });
+      snapper.on('unsnap', () => {
+        snapped = false;
+      });
+      added.push(snapper);
+    }
+    for (const interaction of added) map.addInteraction(interaction);
+    return () => {
+      for (const interaction of added) map.removeInteraction(interaction);
+      for (const cleanup of cleanups) cleanup();
+    };
+  }, [tool, snap, selectedId, picking, source, crs, hiddenLayers]);
 
   // 표식 — 현장 원점(0, 0)은 늘 보인다: 원점 보정의 결과가 곧 이 표식의 자리다.
   useEffect(() => {
@@ -202,7 +310,17 @@ export default function BackgroundCanvas({
       drawing: new Style({ stroke: new Stroke({ color: dark ? '#7E9AAE' : '#546E7A', width: 1.5, lineDash: [14, 6] }) }),
       excluded: new Style({ stroke: new Stroke({ color: dark ? '#8d8d8d' : '#90A4AE', width: 1, lineDash: [2, 6] }) }),
     };
-    layers.drawing.setStyle((feature) => bySemantic[feature.get('semantic') as LayerSemantic] ?? bySemantic.drawing);
+    const handle = new CircleStyle({ radius: 6, fill: new Fill({ color: primary }), stroke: new Stroke({ color: paper, width: 1.5 }) });
+    const selectedStyle = [
+      new Style({ stroke: new Stroke({ color: primary, width: 5 }) }),
+      new Style({ image: handle, geometry: (feature) => new OlPoint((feature.getGeometry() as LineString).getFirstCoordinate()) }),
+      new Style({ image: handle, geometry: (feature) => new OlPoint((feature.getGeometry() as LineString).getLastCoordinate()) }),
+    ];
+    layers.drawing.setStyle((feature) =>
+      feature.getId() === selectedId && tool === 'select'
+        ? selectedStyle
+        : (bySemantic[feature.get('semantic') as LayerSemantic] ?? bySemantic.drawing),
+    );
     layers.ghost.setStyle(new Style({ stroke: new Stroke({ color: dark ? '#5c6b74' : '#B0BEC5', width: 2, lineDash: [7, 5] }) }));
 
     const label = (text: string, offsetY: number) =>
@@ -226,16 +344,14 @@ export default function BackgroundCanvas({
           }),
         ];
       }
-      if (role === 'pick') {
-        return new Style({ image: new CircleStyle({ radius: 5, fill: new Fill({ color: primary }), stroke: new Stroke({ color: paper, width: 1.5 }) }) });
-      }
+      if (role === 'pick') return new Style({ image: handle });
       const text = String(feature.get('label') ?? '');
       return new Style({
         stroke: new Stroke({ color: primary, width: 1.5, lineDash: [6, 4] }),
         text: text ? label(text, -14) : undefined,
       });
     });
-  }, [theme]);
+  }, [theme, selectedId, tool]);
 
   return (
     <Box sx={{ position: 'absolute', inset: 0 }}>
@@ -245,14 +361,14 @@ export default function BackgroundCanvas({
         sx={{
           position: 'absolute',
           inset: 0,
-          cursor: picking ? 'crosshair' : 'default',
+          cursor: picking || tool === 'segment' ? 'crosshair' : 'default',
           bgcolor: theme.palette.mode === 'dark' ? '#171717' : '#fbfcfd',
-          // 모눈 — 빈 자리도 「평면」으로 읽히게(시안 canvasGridBg).
+          // 모눈 — 빈 자리도 「평면」으로 읽히게(시안 canvasGridBg). 스냅 격자(0.1 m)와는 다른 장식이다.
           backgroundImage: `linear-gradient(${theme.palette.divider} 1px, transparent 1px), linear-gradient(90deg, ${theme.palette.divider} 1px, transparent 1px)`,
           backgroundSize: '24px 24px',
         }}
       />
-      {ghostCrs && (
+      {ghost && (
         <Box
           data-testid="background-ghost-tag"
           sx={{

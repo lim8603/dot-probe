@@ -1,14 +1,6 @@
 import { useCallback, useMemo, useReducer } from 'react';
-import type { components } from '../../api/types';
-import { type CrsParams, sameCrs } from './crs';
-
-type VectorSource = components['schemas']['VectorSource'];
-
-/** 편집기가 드는 초안 — 저장 본문(`PublishVectorVersion`)과 같은 두 칸이다. */
-export interface BackgroundDoc {
-  source: VectorSource;
-  crs: CrsParams;
-}
+import { type BackgroundDoc, type DocChange, docChanges } from './backgroundDoc';
+import { sameCrs } from './crs';
 
 const HISTORY_LIMIT = 100;
 
@@ -20,7 +12,7 @@ interface State {
 
 type Action = { type: 'apply'; doc: BackgroundDoc } | { type: 'undo' } | { type: 'redo' };
 
-export function sameDoc(a: BackgroundDoc, b: BackgroundDoc): boolean {
+function sameDoc(a: BackgroundDoc, b: BackgroundDoc): boolean {
   return a.source === b.source && sameCrs(a.crs, b.crs);
 }
 
@@ -48,7 +40,9 @@ export interface BackgroundHistory {
   doc: BackgroundDoc;
   canUndo: boolean;
   canRedo: boolean;
-  /** 출발 버전과 다른가 — 되돌려서 같아지면 미저장이 아니다. */
+  /** 출발 버전과 무엇이 다른가 — 저장 확인 · 닫기 확인이 그대로 센다. */
+  changes: DocChange[];
+  /** 고쳤다 되돌려서 같아지면 미저장이 아니다. */
   dirty: boolean;
   apply: (doc: BackgroundDoc) => void;
   undo: () => void;
@@ -57,25 +51,27 @@ export interface BackgroundHistory {
 
 /**
  * 배경 초안의 되돌리기 이력 — 범위는 「이 세션」이다(디자인 #187 확인: 저장 전 초안은 닫으면
- * 사라진다). 명령이 아니라 **스냅샷**을 쌓는다: 보정은 값 다섯, 선분 배열은 불변으로 다뤄
- * 참조만 공유하므로 스냅샷이 싸고, 역연산을 명령마다 지을 일이 없다. 출발 버전이 바뀌면
- * 부르는 쪽이 `key` 로 다시 세운다.
+ * 사라진다). 명령이 아니라 **스냅샷**을 쌓는다: 보정은 값 다섯, 선분 · 레이어 배열은 불변으로 다뤄
+ * 고치지 않은 원소는 참조를 공유하므로 스냅샷이 싸고, 역연산을 명령마다 지을 일이 없다. 출발 버전이
+ * 바뀌면 부르는 쪽이 `key` 로 다시 세운다.
  */
 export function useBackgroundHistory(baseline: BackgroundDoc): BackgroundHistory {
   const [state, dispatch] = useReducer(reduce, { doc: baseline, past: [], future: [] });
   const apply = useCallback((doc: BackgroundDoc) => dispatch({ type: 'apply', doc }), []);
   const undo = useCallback(() => dispatch({ type: 'undo' }), []);
   const redo = useCallback(() => dispatch({ type: 'redo' }), []);
+  const changes = useMemo(() => docChanges(baseline, state.doc), [baseline, state.doc]);
   return useMemo(
     () => ({
       doc: state.doc,
       canUndo: state.past.length > 0,
       canRedo: state.future.length > 0,
-      dirty: !sameDoc(state.doc, baseline),
+      changes,
+      dirty: changes.length > 0,
       apply,
       undo,
       redo,
     }),
-    [state, baseline, apply, undo, redo],
+    [state, changes, apply, undo, redo],
   );
 }

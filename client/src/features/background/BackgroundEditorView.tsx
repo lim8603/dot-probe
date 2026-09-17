@@ -16,9 +16,16 @@ import {
   Typography,
 } from '@mui/material';
 import { useTranslation } from 'react-i18next';
-import { MyLocation as CoordinateIcon, Redo as RedoIcon, Straighten as MeasureIcon, Undo as UndoIcon } from '../../components/icons';
-import { CardRow, CardValue } from '../../components/master/CardRow';
-import NumberField from '../../components/master/NumberField';
+import {
+  GridOn as SnapIcon,
+  Layers as LayersIcon,
+  MyLocation as CoordinateIcon,
+  NearMe as CursorIcon,
+  Redo as RedoIcon,
+  type SvgIconComponent,
+  Timeline as SegmentIcon,
+  Undo as UndoIcon,
+} from '../../components/icons';
 import { apiClient } from '../../api/client';
 import { ApiError, type components } from '../../api/types';
 import { useAppDispatch } from '../../app/hooks';
@@ -27,24 +34,21 @@ import { usePermission } from '../auth/usePermission';
 import { formatCoordinate, formatScale } from '../layout/mapProjection';
 import { awaitMapVersionJob } from '../master/mapVersionJobs';
 import { useMapVersions } from '../master/useMapVersions';
-import BackgroundCanvas, { type CanvasMark } from './BackgroundCanvas';
+import BackgroundCanvas, { type BackgroundTool, type CanvasMark } from './BackgroundCanvas';
+import { CalibratePanel, LayerPanel, SegmentDrawPanel, SegmentPanel, type PickKind, type PickState } from './backgroundPanels';
 import {
-  applyCrs,
-  bearing,
-  type CrsChange,
-  crsChanges,
-  distance,
-  invertCrs,
-  moveOrigin,
-  nearestAxis,
-  normalizeDegrees,
-  type Point,
-  rescale,
-  rotateTo,
-  rotationOf,
-  sameCrs,
-} from './crs';
-import { type BackgroundDoc, useBackgroundHistory } from './useBackgroundHistory';
+  addSegment,
+  type BackgroundDoc,
+  type DocChange,
+  type EditorSource,
+  fromVectorSource,
+  newId,
+  removeSegment,
+  toVectorSource,
+  updateSegment,
+} from './backgroundDoc';
+import { applyCrs, bearing, distance, fmt, invertCrs, moveOrigin, type Point, sameCrs } from './crs';
+import { useBackgroundHistory } from './useBackgroundHistory';
 import { useMapVersionSource } from './useMapVersionSource';
 
 type BackgroundMap = components['schemas']['Map'];
@@ -62,25 +66,29 @@ export interface BackgroundEditorReturn {
   tab?: 'versions';
 }
 
-type PickKind = 'origin' | 'scale' | 'rotate';
+/** 도구 열 — 아이콘은 icon-map §4-b. 라벨 키는 리터럴로 병기한다(계산한 키는 타입이 넓어진다). */
+const TOOLS = [
+  { key: 'select', icon: CursorIcon, label: 'backgrounds.editor.tools.select' },
+  { key: 'segment', icon: SegmentIcon, label: 'backgrounds.editor.tools.segment' },
+  { key: 'layer', icon: LayersIcon, label: 'backgrounds.editor.tools.layer' },
+  { key: 'calibrate', icon: CoordinateIcon, label: 'backgrounds.editor.tools.calibrate' },
+] as const satisfies readonly { key: BackgroundTool; icon: SvgIconComponent; label: string }[];
 
-/** 집기 단계별 힌트 — 리터럴로 병기한다(계산한 키는 타입이 넓어진다). */
-const HINT_KEYS = {
+const PICK_HINTS = {
   origin: ['backgrounds.editor.hint.origin', 'backgrounds.editor.hint.origin'],
   scale: ['backgrounds.editor.hint.scaleFirst', 'backgrounds.editor.hint.scaleSecond'],
   rotate: ['backgrounds.editor.hint.rotateFirst', 'backgrounds.editor.hint.rotateSecond'],
 } as const satisfies Record<PickKind, readonly [string, string]>;
 
-/** 사람이 읽는 수 — 꼬리 0 을 걷는다(0.001 · 0.0254 · 47). */
-function fmt(value: number, digits = 3): string {
-  const text = value.toFixed(digits).replace(/\.?0+$/, '');
-  return text === '-0' ? '0' : text;
-}
+const TOOL_HINTS = {
+  select: 'backgrounds.editor.hint.select',
+  segment: 'backgrounds.editor.hint.segment',
+} as const;
 
 /**
- * 배경 편집기 (TASK-175 S1 · ADR-064) — 배경 페이지를 교체하는 전면 화면이다(디자인 D-B1).
- * 버튼은 「저장」 하나이고 저장 = v{n+1} 발행이다(D-B2 · 초안 버전은 서버에 없다). 이 슬라이스는
- * **보정**(원점 · 스케일 · 회전)까지 — 선분 · 레이어 편집은 S2.
+ * 배경 편집기 (TASK-175 · ADR-064) — 배경 페이지를 교체하는 전면 화면이다(디자인 D-B1).
+ * 버튼은 「저장」 하나이고 저장 = v{n+1} 발행이다(D-B2 · 초안 버전은 서버에 없다).
+ * 도구 넷 = 선택(끝점 이동) · 선분 · 레이어 · 보정(원점 · 스케일 · 회전).
  */
 export default function BackgroundEditorView() {
   const { id } = useParams<{ id: string }>();
@@ -108,7 +116,7 @@ export default function BackgroundEditorView() {
   }, [id]);
 
   const baseline = useMemo<BackgroundDoc | null>(
-    () => (source.source ? { source: source.source.source, crs: source.source.crs } : null),
+    () => (source.source ? { source: fromVectorSource(source.source.source), crs: source.source.crs } : null),
     [source.source],
   );
 
@@ -210,12 +218,17 @@ function EditorBody({
   const dispatch = useAppDispatch();
   const canWrite = usePermission('solution:write');
   const history = useBackgroundHistory(baseline);
-  const { doc } = history;
+  const { doc, changes } = history;
 
-  // 겹쳐 보기가 뜻을 갖는 자리는 보정이다(디자인 B 답) — 이 슬라이스의 도구는 보정 하나라 켠 채 연다.
-  const [ghost, setGhost] = useState(true);
+  const [tool, setTool] = useState<BackgroundTool>('select');
+  // 겹쳐 보기가 뜻을 갖는 자리는 보정뿐이다(디자인 B 답) — 상태가 아니라 도구에 물린다. 머리 토글로 언제든 뒤집는다.
+  const [ghost, setGhost] = useState(false);
+  const [snap, setSnap] = useState(true);
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [hiddenLayers, setHiddenLayers] = useState<ReadonlySet<string>>(() => new Set());
+  const [drawLayerId, setDrawLayerId] = useState<string | null>(null);
   // 집은 점은 **도면 좌표**로 든다 — 보정이 바뀌어도(되돌리기 포함) 같은 자리를 가리킨다.
-  const [pick, setPick] = useState<{ kind: PickKind; first: Point | null } | null>(null);
+  const [pick, setPick] = useState<PickState | null>(null);
   const [scalePair, setScalePair] = useState<[Point, Point] | null>(null);
   const [rotatePair, setRotatePair] = useState<[Point, Point] | null>(null);
   const [cursor, setCursor] = useState<Point | null>(null);
@@ -231,7 +244,14 @@ function EditorBody({
     };
   }, []);
 
-  const changes = useMemo(() => crsChanges(baseline.crs, doc.crs), [baseline.crs, doc.crs]);
+  const chooseTool = (next: BackgroundTool) => {
+    setTool(next);
+    setGhost(next === 'calibrate');
+    setPick(null);
+    if (next !== 'select') setSelectedId(null);
+  };
+
+  const setSource = useCallback((source: EditorSource) => history.apply({ ...doc, source }), [history, doc]);
   const setCrs = useCallback(
     (crs: BackgroundDoc['crs'] | null) => {
       if (crs) history.apply({ ...doc, crs });
@@ -239,7 +259,10 @@ function EditorBody({
     [history, doc],
   );
 
-  const togglePick = (kind: PickKind) => setPick((prev) => (prev?.kind === kind ? null : { kind, first: null }));
+  // 되돌리기로 사라진 선분을 고른 채 두지 않는다 — 렌더에서 걸러 읽는다.
+  const selected = selectedId ? (doc.source.segments.find((segment) => segment.id === selectedId) ?? null) : null;
+  // 그릴 레이어 = 고른 것, 없거나 지워졌으면 첫 레이어.
+  const drawLayer = doc.source.layers.find((layer) => layer.id === drawLayerId) ?? doc.source.layers[0] ?? null;
 
   const handlePick = useCallback(
     (site: Point) => {
@@ -262,6 +285,31 @@ function EditorBody({
     [pick, doc.crs, setCrs],
   );
 
+  const handleDraw = useCallback(
+    (a: Point, b: Point) => {
+      if (!drawLayer) return;
+      const p1 = invertCrs(doc.crs, a);
+      const p2 = invertCrs(doc.crs, b);
+      setSource(addSegment(doc.source, { id: newId('segment'), layerId: drawLayer.id, x1: p1.x, y1: p1.y, x2: p2.x, y2: p2.y }));
+    },
+    [doc, drawLayer, setSource],
+  );
+
+  const handleMove = useCallback(
+    (id: string, a: Point, b: Point) => {
+      const p1 = invertCrs(doc.crs, a);
+      const p2 = invertCrs(doc.crs, b);
+      setSource(updateSegment(doc.source, id, { x1: p1.x, y1: p1.y, x2: p2.x, y2: p2.y }));
+    },
+    [doc, setSource],
+  );
+
+  const deleteSelected = useCallback(() => {
+    if (!selected) return;
+    setSource(removeSegment(doc.source, selected.id));
+    setSelectedId(null);
+  }, [selected, doc.source, setSource]);
+
   const scaleSite = useMemo(
     () => (scalePair ? scalePair.map((p) => applyCrs(doc.crs, p.x, p.y)) : null),
     [scalePair, doc.crs],
@@ -271,12 +319,18 @@ function EditorBody({
     [rotatePair, doc.crs],
   );
   const marks = useMemo<CanvasMark[]>(() => {
+    if (tool !== 'calibrate') return [];
     const out: CanvasMark[] = [];
     if (scaleSite) out.push({ id: 'scale', points: scaleSite, label: `${fmt(distance(scaleSite[0], scaleSite[1]))} m` });
     if (rotateSite) out.push({ id: 'rotate', points: rotateSite, label: `${fmt(bearing(rotateSite[0], rotateSite[1]), 2)}°` });
     if (pick?.first) out.push({ id: 'pending', points: [applyCrs(doc.crs, pick.first.x, pick.first.y)] });
     return out;
-  }, [scaleSite, rotateSite, pick, doc.crs]);
+  }, [tool, scaleSite, rotateSite, pick, doc.crs]);
+
+  const ghostDoc = useMemo(
+    () => (ghost && (doc.source !== baseline.source || !sameCrs(doc.crs, baseline.crs)) ? baseline : null),
+    [ghost, doc, baseline],
+  );
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
@@ -284,6 +338,11 @@ function EditorBody({
       if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable)) return;
       if (event.key === 'Escape') {
         setPick(null);
+        setSelectedId(null);
+        return;
+      }
+      if ((event.key === 'Delete' || event.key === 'Backspace') && canWrite) {
+        deleteSelected();
         return;
       }
       if (!(event.ctrlKey || event.metaKey)) return;
@@ -298,7 +357,7 @@ function EditorBody({
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [history]);
+  }, [history, deleteSelected, canWrite]);
 
   // 탭을 닫거나 새로 고칠 때도 초안은 사라진다 — 브라우저의 확인을 빌린다.
   useEffect(() => {
@@ -316,7 +375,7 @@ function EditorBody({
   const save = async () => {
     setSaving('rendering');
     try {
-      const body: PublishVectorVersion = { source: doc.source, crs: doc.crs };
+      const body: PublishVectorVersion = { source: toVectorSource(doc.source), crs: doc.crs };
       const job = await apiClient.post<MapVersionJob>(`/maps/${mapId}/versions/vector`, body);
       const published = await awaitMapVersionJob(mapId, job, {
         onStatus: (status) => {
@@ -341,39 +400,43 @@ function EditorBody({
     }
   };
 
-  const changeText = (change: CrsChange) => {
+  /** 변경 한 줄 = 종류 칩 + 글. 보정만 primary 칩이다(좌표가 아니라 좌표계를 고친 것). */
+  const changeRow = (change: DocChange): { kind: string; text: string; calibrate: boolean } => {
+    const d = 'backgrounds.editor.saveDialog';
     switch (change.kind) {
+      case 'segmentsAdded':
+        return { kind: t(`${d}.kindAdd`), text: t(`${d}.segments`, { n: change.count }), calibrate: false };
+      case 'segmentsRemoved':
+        return { kind: t(`${d}.kindRemove`), text: t(`${d}.segments`, { n: change.count }), calibrate: false };
+      case 'segmentsMoved':
+        return { kind: t(`${d}.kindMove`), text: t(`${d}.segments`, { n: change.count }), calibrate: false };
+      case 'segmentsRelayered':
+        return { kind: t(`${d}.kindLayer`), text: t(`${d}.segmentsRelayered`, { n: change.count }), calibrate: false };
+      case 'layersAdded':
+        return { kind: t(`${d}.kindAdd`), text: t(`${d}.layers`, { n: change.count }), calibrate: false };
+      case 'layersRemoved':
+        return { kind: t(`${d}.kindRemove`), text: t(`${d}.layers`, { n: change.count }), calibrate: false };
+      case 'layersChanged':
+        return { kind: t(`${d}.kindLayer`), text: t(`${d}.layersChanged`, { n: change.count }), calibrate: false };
       case 'origin':
-        return t('backgrounds.editor.saveDialog.changeOrigin', {
-          fromX: fmt(change.from.x),
-          fromY: fmt(change.from.y),
-          toX: fmt(change.to.x),
-          toY: fmt(change.to.y),
-        });
+        return {
+          kind: t(`${d}.kindCalibrate`),
+          text: t(`${d}.changeOrigin`, { fromX: fmt(change.from.x), fromY: fmt(change.from.y), toX: fmt(change.to.x), toY: fmt(change.to.y) }),
+          calibrate: true,
+        };
       case 'scale':
-        return t('backgrounds.editor.saveDialog.changeScale', { from: fmt(change.from, 6), to: fmt(change.to, 6) });
+        return { kind: t(`${d}.kindCalibrate`), text: t(`${d}.changeScale`, { from: fmt(change.from, 6), to: fmt(change.to, 6) }), calibrate: true };
       default:
-        return t('backgrounds.editor.saveDialog.changeRotation', { from: fmt(change.from, 2), to: fmt(change.to, 2) });
+        return { kind: t(`${d}.kindCalibrate`), text: t(`${d}.changeRotation`, { from: fmt(change.from, 2), to: fmt(change.to, 2) }), calibrate: true };
     }
   };
 
   const sub = t('backgrounds.editor.saveDialog.sub', { name: mapName, version: fromVersion.version_no });
-  const hint = pick ? t(HINT_KEYS[pick.kind][pick.first ? 1 : 0]) : null;
-  const pickButton = (kind: PickKind, icon: React.ReactNode, label: string) =>
-    canWrite ? (
-      <Button
-        size="small"
-        variant="outlined"
-        color={pick?.kind === kind ? 'primary' : 'inherit'}
-        startIcon={icon}
-        aria-pressed={pick?.kind === kind}
-        data-testid={`calibrate-pick-${kind}`}
-        onClick={() => togglePick(kind)}
-        sx={{ whiteSpace: 'nowrap', py: 0.125, fontSize: 11.5 }}
-      >
-        {pick?.kind === kind ? t('backgrounds.editor.calibrate.cancelPick') : label}
-      </Button>
-    ) : null;
+  const hint = pick
+    ? t(PICK_HINTS[pick.kind][pick.first ? 1 : 0])
+    : canWrite && (tool === 'select' || tool === 'segment')
+      ? t(TOOL_HINTS[tool])
+      : null;
 
   return (
     <>
@@ -423,13 +486,21 @@ function EditorBody({
       </HeaderBand>
 
       <Stack direction="row" sx={{ flex: 1, minHeight: 0 }}>
-        {/* 도구 열 — 이 슬라이스는 보정 하나(선택 · 선분 · 레이어 = S2). */}
         <Stack alignItems="center" spacing={0.5} sx={{ flex: 'none', width: 52, py: 1.25, borderRight: 1, borderColor: 'divider', bgcolor: 'action.hover' }}>
-          <Tooltip title={t('backgrounds.editor.tools.calibrate')} placement="right">
-            <IconButton size="small" color="primary" aria-pressed aria-label={t('backgrounds.editor.tools.calibrate')} sx={{ border: 1, borderColor: 'primary.main', borderRadius: 1.5 }}>
-              <CoordinateIcon fontSize="small" />
-            </IconButton>
-          </Tooltip>
+          {TOOLS.map(({ key, icon: Icon, label }) => (
+            <RailButton key={key} label={t(label)} on={tool === key} testId={`background-tool-${key}`} onClick={() => chooseTool(key)}>
+              <Icon fontSize="small" />
+            </RailButton>
+          ))}
+          <Box sx={{ width: 24, height: '1px', bgcolor: 'divider', my: 0.5 }} />
+          <RailButton
+            label={snap ? t('backgrounds.editor.tools.snapOn') : t('backgrounds.editor.tools.snapOff')}
+            on={snap}
+            testId="background-tool-snap"
+            onClick={() => setSnap((prev) => !prev)}
+          >
+            <SnapIcon fontSize="small" />
+          </RailButton>
         </Stack>
 
         <Stack sx={{ flex: 1, minWidth: 0 }}>
@@ -437,9 +508,16 @@ function EditorBody({
             <BackgroundCanvas
               source={doc.source}
               crs={doc.crs}
-              ghostCrs={ghost && !sameCrs(doc.crs, baseline.crs) ? baseline.crs : null}
+              ghost={ghostDoc}
               ghostLabel={t('backgrounds.editor.ghostTag', { version: fromVersion.version_no })}
               originLabel={t('backgrounds.editor.calibrate.originMark')}
+              hiddenLayers={hiddenLayers}
+              tool={canWrite ? tool : 'layer'}
+              snap={snap}
+              selectedId={selected?.id ?? null}
+              onSelect={setSelectedId}
+              onDrawSegment={handleDraw}
+              onMoveSegment={handleMove}
               marks={marks}
               picking={!!pick}
               onPickPoint={handlePick}
@@ -461,92 +539,39 @@ function EditorBody({
           </Stack>
         </Stack>
 
-        <Stack sx={{ flex: 'none', width: 300, borderLeft: 1, borderColor: 'divider', overflow: 'auto' }}>
-          <Box sx={{ px: 1.75, py: 1.5, borderBottom: 1, borderColor: 'divider', bgcolor: 'action.hover' }}>
-            <Typography sx={{ fontSize: 13, fontWeight: 700 }}>{t('backgrounds.editor.calibrate.title')}</Typography>
-          </Box>
-
-          <PanelBlock title={t('backgrounds.editor.calibrate.origin')} action={pickButton('origin', <CoordinateIcon sx={{ fontSize: 13 }} />, t('backgrounds.editor.calibrate.pickPoint'))}>
-            <CardRow label="X" labelWidth={84}>
-              <NumberField
-                value={doc.crs.origin_x}
-                unit="m"
-                readOnly={!canWrite}
-                ariaLabel={t('backgrounds.editor.calibrate.originX')}
-                testId="calibrate-origin-x"
-                onCommit={(next) => next !== null && setCrs({ ...doc.crs, origin_x: next })}
-              />
-            </CardRow>
-            <CardRow label="Y" labelWidth={84}>
-              <NumberField
-                value={doc.crs.origin_y}
-                unit="m"
-                readOnly={!canWrite}
-                ariaLabel={t('backgrounds.editor.calibrate.originY')}
-                testId="calibrate-origin-y"
-                onCommit={(next) => next !== null && setCrs({ ...doc.crs, origin_y: next })}
-              />
-            </CardRow>
-          </PanelBlock>
-
-          <PanelBlock title={t('backgrounds.editor.calibrate.scale')} action={pickButton('scale', <MeasureIcon sx={{ fontSize: 13 }} />, t('backgrounds.editor.calibrate.pickTwo'))}>
-            {scaleSite && (
-              <>
-                <SpanLine points={scaleSite} />
-                <CardRow label={t('backgrounds.editor.calibrate.measured')} labelWidth={84}>
-                  <NumberField
-                    value={distance(scaleSite[0], scaleSite[1])}
-                    unit="m"
-                    readOnly={!canWrite}
-                    ariaLabel={t('backgrounds.editor.calibrate.measured')}
-                    testId="calibrate-measured"
-                    onCommit={(next) => next !== null && setCrs(rescale(doc.crs, scaleSite[0], scaleSite[1], next))}
-                  />
-                </CardRow>
-              </>
-            )}
-            <CardRow label={t('backgrounds.editor.calibrate.unit')} labelWidth={84} testId="calibrate-unit">
-              <CardValue>{t('backgrounds.editor.calibrate.unitValue', { metres: fmt(doc.crs.unit_scale, 6) })}</CardValue>
-            </CardRow>
-          </PanelBlock>
-
-          <PanelBlock title={t('backgrounds.editor.calibrate.rotation')} action={pickButton('rotate', <MeasureIcon sx={{ fontSize: 13 }} />, t('backgrounds.editor.calibrate.pickTwo'))}>
-            {rotateSite && (
-              <>
-                <SpanLine points={rotateSite} />
-                <CardRow label={t('backgrounds.editor.calibrate.alignTo')} labelWidth={84}>
-                  <NumberField
-                    // 값을 비워 두고 가장 가까운 현장 축을 자리표시로 — 같은 수를 적어도 반영된다.
-                    key={`${rotationOf(doc.crs)}`}
-                    value={null}
-                    placeholder={fmt(nearestAxis(bearing(rotateSite[0], rotateSite[1])), 2)}
-                    unit="°"
-                    readOnly={!canWrite}
-                    ariaLabel={t('backgrounds.editor.calibrate.alignTo')}
-                    testId="calibrate-align"
-                    onCommit={(next) => next !== null && setCrs(rotateTo(doc.crs, rotateSite[0], rotateSite[1], next))}
-                  />
-                </CardRow>
-              </>
-            )}
-            <CardRow label="θ" labelWidth={84}>
-              <NumberField
-                value={rotationOf(doc.crs)}
-                unit="°"
-                readOnly={!canWrite}
-                ariaLabel={t('backgrounds.editor.calibrate.rotation')}
-                testId="calibrate-rotation"
-                onCommit={(next) => next !== null && setCrs({ ...doc.crs, rotation_deg: normalizeDegrees(next) })}
-              />
-            </CardRow>
-          </PanelBlock>
-
-          {canWrite && (
-            <Box sx={{ p: 1.75 }}>
-              <Button size="small" variant="outlined" color="inherit" disabled={changes.length === 0} onClick={() => setCrs(baseline.crs)} data-testid="calibrate-reset">
-                {t('backgrounds.editor.calibrate.reset')}
-              </Button>
-            </Box>
+        <Stack sx={{ flex: 'none', width: 300, borderLeft: 1, borderColor: 'divider', overflow: 'auto' }} data-testid="background-editor-panel">
+          {tool === 'select' && (
+            <SegmentPanel doc={doc} segment={selected} readOnly={!canWrite} onChange={setSource} onDelete={deleteSelected} />
+          )}
+          {tool === 'segment' && (
+            <SegmentDrawPanel layers={doc.source.layers} layerId={drawLayer?.id ?? ''} snap={snap} onLayer={setDrawLayerId} />
+          )}
+          {tool === 'layer' && (
+            <LayerPanel
+              source={doc.source}
+              hidden={hiddenLayers}
+              readOnly={!canWrite}
+              onChange={setSource}
+              onToggleHidden={(layerId) =>
+                setHiddenLayers((prev) => {
+                  const next = new Set(prev);
+                  if (!next.delete(layerId)) next.add(layerId);
+                  return next;
+                })
+              }
+            />
+          )}
+          {tool === 'calibrate' && (
+            <CalibratePanel
+              crs={doc.crs}
+              baseline={baseline.crs}
+              readOnly={!canWrite}
+              pick={pick}
+              scaleSite={scaleSite}
+              rotateSite={rotateSite}
+              onPick={(kind) => setPick((prev) => (prev?.kind === kind ? null : { kind, first: null }))}
+              onCrs={setCrs}
+            />
           )}
         </Stack>
       </Stack>
@@ -563,14 +588,17 @@ function EditorBody({
           </Typography>
           <Stack spacing={0.75} sx={{ p: 1.5, border: 1, borderColor: 'divider', borderRadius: 1.5, bgcolor: 'action.hover' }}>
             <Typography sx={{ fontSize: 11, fontWeight: 700, color: 'text.secondary' }}>{t('backgrounds.editor.saveDialog.changes')}</Typography>
-            {changes.map((change) => (
-              <Stack key={change.kind} direction="row" spacing={1} alignItems="center" data-testid={`background-change-${change.kind}`}>
-                <Chip size="small" variant="outlined" color="primary" label={t('backgrounds.editor.saveDialog.kindCalibrate')} sx={{ height: 19, fontSize: 11, fontWeight: 700 }} />
-                <Typography variant="body2" noWrap>
-                  {changeText(change)}
-                </Typography>
-              </Stack>
-            ))}
+            {changes.map((change) => {
+              const row = changeRow(change);
+              return (
+                <Stack key={change.kind} direction="row" spacing={1} alignItems="center" data-testid={`background-change-${change.kind}`}>
+                  <Chip size="small" variant="outlined" color={row.calibrate ? 'primary' : 'default'} label={row.kind} sx={{ height: 19, fontSize: 11, fontWeight: 700 }} />
+                  <Typography variant="body2" noWrap>
+                    {row.text}
+                  </Typography>
+                </Stack>
+              );
+            })}
           </Stack>
         </DialogContent>
         <DialogActions sx={{ px: 3, pb: 2 }}>
@@ -616,29 +644,32 @@ function EditorBody({
   );
 }
 
-function PanelBlock({ title, action, children }: { title: string; action: React.ReactNode; children: React.ReactNode }) {
+function RailButton({
+  label,
+  on,
+  testId,
+  onClick,
+  children,
+}: {
+  label: string;
+  on: boolean;
+  testId: string;
+  onClick: () => void;
+  children: React.ReactNode;
+}) {
   return (
-    <Box sx={{ px: 1.75, pt: 1.5, pb: 1, borderBottom: 1, borderColor: 'divider' }}>
-      <Stack direction="row" alignItems="center" justifyContent="space-between" sx={{ mb: 0.5, minHeight: 26 }}>
-        <Typography sx={{ fontSize: 12, fontWeight: 700, color: 'text.secondary' }}>{title}</Typography>
-        {action}
-      </Stack>
-      {children}
-    </Box>
-  );
-}
-
-/** 집은 두 점 — 현장 m 로 읽는다. */
-function SpanLine({ points }: { points: Point[] }) {
-  const { t } = useTranslation('solution');
-  return (
-    <Typography sx={{ fontSize: 12, fontWeight: 600, color: 'primary.main', fontVariantNumeric: 'tabular-nums', py: 0.5 }} data-testid="calibrate-span">
-      {t('backgrounds.editor.calibrate.span', {
-        x1: fmt(points[0].x, 2),
-        y1: fmt(points[0].y, 2),
-        x2: fmt(points[1].x, 2),
-        y2: fmt(points[1].y, 2),
-      })}
-    </Typography>
+    <Tooltip title={label} placement="right">
+      <IconButton
+        size="small"
+        color={on ? 'primary' : 'default'}
+        aria-pressed={on}
+        aria-label={label}
+        data-testid={testId}
+        onClick={onClick}
+        sx={{ border: 1, borderColor: on ? 'primary.main' : 'transparent', borderRadius: 1.5 }}
+      >
+        {children}
+      </IconButton>
+    </Tooltip>
   );
 }
