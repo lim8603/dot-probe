@@ -11,6 +11,12 @@ import { expect, type APIRequestContext, type Page } from '@playwright/test';
 
 export const ADMIN_USER = process.env.E2E_ADMIN_USERNAME ?? 'admin';
 export const ADMIN_PASS = process.env.E2E_ADMIN_PASSWORD ?? 'admin';
+/**
+ * 부트스트랩 Developer 자리(#140) — admin 과 **함께** 시드된다. Administrator 는 Developer 를
+ * 만들 수 없으므로(역할 포함 관계의 위) Developer 전용 경로의 스펙은 이 자리로 들어간다.
+ */
+export const DEVELOPER_USER = process.env.E2E_DEVELOPER_USERNAME ?? 'developer';
+export const DEVELOPER_PASS = process.env.E2E_DEVELOPER_PASSWORD ?? 'developer';
 
 /**
  * auth.setup.ts 가 저장하고 chromium 프로젝트가 물려받는 로그인 세션 (#093).
@@ -20,22 +26,35 @@ export const ADMIN_PASS = process.env.E2E_ADMIN_PASSWORD ?? 'admin';
  */
 export const STORAGE_STATE = fileURLToPath(new URL('.auth/admin.json', import.meta.url));
 
-/** UI 로그인 — auth.setup.ts 전용. spec 은 저장된 storageState 로 바로 시작한다. */
-export async function loginAsAdmin(page: Page) {
+/** UI 로그인 — 빈 세션(`storageState` 를 비운 블록)에서 그 계정으로 들어간다. */
+export async function loginAs(page: Page, username: string, password: string) {
   await page.goto('/login');
-  await page.getByLabel('아이디').fill(ADMIN_USER);
-  await page.getByLabel('비밀번호', { exact: true }).fill(ADMIN_PASS);
+  await page.getByLabel('아이디').fill(username);
+  await page.getByLabel('비밀번호', { exact: true }).fill(password);
   await page.getByRole('button', { name: '로그인', exact: true }).click();
   await page.waitForURL('**/fleet');
 }
 
+/** UI 로그인 — auth.setup.ts 전용. spec 은 저장된 storageState 로 바로 시작한다. */
+export async function loginAsAdmin(page: Page) {
+  await loginAs(page, ADMIN_USER, ADMIN_PASS);
+}
+
+/** 그 계정의 API 토큰 — 실패는 `null`(계정이 없는 DB 를 스펙이 skip 으로 가를 수 있게). */
+export async function apiTokenAs(
+  request: APIRequestContext,
+  username: string,
+  password: string,
+): Promise<string | null> {
+  const res = await request.post('/api/v1/auth/login', { data: { username, password } });
+  if (!res.ok()) return null;
+  return ((await res.json()) as { access_token: string }).access_token;
+}
+
 export async function apiToken(request: APIRequestContext): Promise<string> {
-  const res = await request.post('/api/v1/auth/login', {
-    data: { username: ADMIN_USER, password: ADMIN_PASS },
-  });
-  expect(res.ok(), `admin API login (${res.status()})`).toBeTruthy();
-  const body = (await res.json()) as { access_token: string };
-  return body.access_token;
+  const token = await apiTokenAs(request, ADMIN_USER, ADMIN_PASS);
+  expect(token, 'admin API login').not.toBeNull();
+  return token!;
 }
 
 /** 셀 텍스트가 정확히 일치하는 DataGrid 행 — 부분일치('admin' ⊂ 'smoke-admin')를 배제한다. */
