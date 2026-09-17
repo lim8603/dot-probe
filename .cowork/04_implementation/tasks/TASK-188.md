@@ -2,7 +2,7 @@
 
 | 항목 | 값 |
 |---|---|
-| 상태 | **In Progress (#203) — S1 Done · S2 = 5차 a~h Done(c · f · g · h 는 계약 있는 범위까지) · 남은 것 = i 포트 격자 폭 · RBAC 행렬 · `OrgCombo` 한 키 → S3** |
+| 상태 | **Done (#204) — S1 · S2 · S3 · S4 로컬 게이트 그린.** 미룬 것 = 6차 g(배경 버전 탭 「편집」 = TASK-175 S1 뒤) · SW 지원 OS 배너(서버 집계 = B67) · 9/21 CI 풀런 |
 | 담당 | Forge + Lux |
 | Milestone | MS-007 |
 | Intent | INT-003 |
@@ -24,9 +24,9 @@
 | # | 무엇 | 상태 |
 |---|---|---|
 | S1 | **삭제 계약** — 로봇 모델 · 운반물 타입 = 설비 타입과 같은 409(개체 수) · 로봇 모델은 솔루션 배정 참조도 409 · 배경 삭제가 버전 폴더를 치운다 · 배경 목록 행에 참조 솔루션 수 | **Done (#203)** — 0069 `maps_rows` 뷰(`solution_count` · 정렬 가능) · `maps` 는 뷰를 읽고 표에 쓴다 · 삭제 뒤 `<root>/maps/<id>` 폴더 회수(경고만) · 로봇 모델 409 둘(개체 수 · `robot_assignments` JSON 참조 솔루션 수 — FK 없는 자리) · 운반물 타입 409(개체 수) · 테스트 `delete_contracts.rs` 3 · openapi + generated.ts 재생성 |
-| S2 | **화면** — 행 `trash` 아이콘(배경 · 작업지시서 · 작업양식 · 사용자 · 설비 개체) · 타입(모델) 띠 「삭제」(설비 · 로봇 · 운반물) · RBAC = 권한 × 역할 행렬 한 표 · 폼 컨트롤 한 키(`OrgCombo` 높이 · 반경) | Planned |
-| S3 | **액션 버튼 규칙 · 색 규칙 대조** — 기준정보 10장을 두 표(행 안 = 아이콘 28 · 머리 = 텍스트 외곽선 · 칸 머리 주 액션 = 채운 primary / 색 = 뜻 넷)와 대조해 어긋난 곳을 고친다 | Planned |
-| S4 | 게이트 | Planned |
+| S2 | **화면** — 행 `trash` 아이콘(배경 · 작업지시서 · 작업양식 · 사용자 · 설비 개체) · 타입(모델) 띠 「삭제」(설비 · 로봇 · 운반물) · RBAC = 권한 × 역할 행렬 한 표 · 폼 컨트롤 한 키(`OrgCombo` 높이 · 반경) | **Done (#203 · #204)** — 5차 a~h · 6차 8건(#203 기록) · RBAC 행렬 · `OrgCombo`(#204 S3 기록) |
+| S3 | **액션 버튼 규칙 · 색 규칙 대조** — 기준정보 10장을 두 표(행 안 = 아이콘 28 · 머리 = 텍스트 외곽선 · 칸 머리 주 액션 = 채운 primary / 색 = 뜻 넷)와 대조해 어긋난 곳을 고친다 | **Done (#204)** — 아래 S3 기록 |
+| S4 | 게이트 | **Done (#204)** — tsc/eslint 0 · vitest 310 · e2e 8 스펙(robots · payloads · equipments · work-instructions · job-templates · users · protocols · backgrounds) 통과 · 스크린샷 5 실측 · 서버 변경 없음 |
 
 ## 5차 반영 (#203 · 🧭 5차 마스터 수정 + 요청 19 정정 3 · 8) — S2 · S3 에 얹는 목록
 
@@ -95,3 +95,13 @@
 - e2e 갱신 5 — 규약 시스템 행 휴지통 = 보이되 꺼짐 · 셀 격자 문구 「비활성 1」 · 운반물 W · D · H 입력 · `length_mm: 300` · 임포트 스펙은 파일 라디오를 먼저 누른다.
 - 게이트: tsc/eslint 0 · vitest 310 · e2e robots · equipments · protocols · payloads · job-templates · work-instructions 통과. ⚠ `sw-packages.spec` 은 준비 단계(`POST /sw-packages` = Developer 전용)에서 admin 403 — 스펙 결함 · 코드 무관 → B65. 서버 변경 없음.
 
+### S3 기록 (#204 · 두 표 대조 + S2 잔여)
+
+- **행 액션 한 벌 = `RowIconButton`**(`components/CrudTable/RowIconButton.tsx` — 28×28 · 테두리 1px · radius 4 · 툴팁 = 이름 · `tooltip` 으로 막힌 사유). 소비처 = `CrudTable` 행 편집 · 삭제 · `EquipmentUnitCard` 교체 · 편집 · `VersionTab` 되돌리기 · 로봇 「소프트웨어에서 관리」 · 스텝 편집기 둘(위 · 아래 · 삭제). MUI `IconButton size="small"` 30px 이 곳마다 달랐고 툴팁이 없는 자리가 있었다.
+- **「교체」 = `swap` 아이콘**(icon-map §15 — #195 A 판의 글자 버튼을 되돌림) — 로봇 「모델 교체」 · 운반물 「타입 교체」 가 따로 세운 `_swap` 열(108px 글자 버튼)을 걷고 `CrudTable` 의 새 `rowActions` 슬롯으로 「액션」 열 안에 편집 · 삭제 앞에 선다. 열 폭 = 24 + 32 × 아이콘 수.
+- **머리 글자 버튼 = 회색 외곽선** — 시안 `outlineBtn` · `typeEditTextBtn` 은 `textMute` + `border` 인데 MUI `outlined` 기본은 primary 파랑이었다(색 규칙 위반 · 주 액션과 헷갈림). 테마 `MuiButton.variants` 에 `outlined + inherit` = `text.secondary` · `divider` 한 벌을 세우고, 머리의 「편집」(`MasterDetailShell` 둘) · 「비밀번호 변경」 · 「잠금 해제」 · 규약 「복제」 · 배경 「편집기 열기」 · 「다시 검색」 · SW 드릴 다섯 · 「내보내기」 둘(text → outlined) 을 `color="inherit"` 로. **「새 버전 발행」 = 채운 primary**(표 「파일로 새 버전」). 「계정 잠금」 은 error 그대로.
+- **작업지시서 삭제 = 목록 행 휴지통**(5차 a) — 상세 머리의 error 글자 「삭제」 와 그 확인 다이얼로그 · `remove` · `onDeleted` 프롭을 걷고 `WorkInstructionsView` 가 행에서 `ConfirmDeleteDialog` 를 직접 세운다(SwPackages 관용구 — 상세 GET 이 중첩 `PackDetail` 이라 `useCrudEditDialog.openDelete` 는 행이 아닌 것을 지우려 했다 · e2e 가 잡음). 핀한 솔루션이 있으면 꺼진 휴지통 + 사유(`referencedHint`).
+- **RBAC = 권한 × 역할 행렬 한 표**(`UserPermissionMatrix`) — 열 = 사다리 오름차순(오퍼레이터 → 개발자 · `ROLE_LADDER` 뒤집기) · 이 사용자 열 = primary 6% 바탕 + 「이 사용자」 칩 · 허용 = 「허용」(이 사용자 열은 success 알약) · 아니면 「—」(aria = 「거부」). 행 = `Permission` 유니언 **전건 16**(`satisfies Record<Permission, string>` 라 빠지면 컴파일이 막는다 — 종전 10행은 「전건」 주석과 달리 developer 전용 둘 · `fleet:override` 등 여섯이 빠져 있어 개발자 열과 관리자 열이 같아 보였다). 로케일 3벌 = `users.rbac.permission` · `thisUser` · 권한 라벨 여섯.
+- **`OrgCombo` 한 키 = 변경 없음** — 시안은 `OrgCombo` 에 높이 · 반경 프롭을 더해 폼과 맞췄지만 구현의 `OrganizationSelect` · `ManufacturerSelect` 는 이웃 칸과 같은 `TextField size="small"` 이라 이미 한 키다. 규칙 36 의 콤보 v 왼쪽은 속성 행(`CardRow` · `editorCards` · `portFields`) 규칙이고 다이얼로그 · 편집 폼의 다른 셀렉트도 쓰지 않으므로 조직 콤보만 바꾸지 않는다.
+- **설비 타입 추가 다이얼로그 폭 = 구현에 결함 없음**(스크린샷 실측) — 시안 쪽 결함(상세 화면의 20px 들여쓰기가 다이얼로그에 겹침)이었다. `FormDialogFrame` 의 `DialogContent` 하나뿐이라 격자 · 스테퍼 · 치수 세 칸이 양옆에 가득 찬다.
+- 규칙 38 · 39 를 `frontend_ux_conventions.md` 에 세움(두 표를 한 줄로). e2e `work-instructions.spec` 삭제 단계를 행 휴지통으로. 서버 변경 없음.
