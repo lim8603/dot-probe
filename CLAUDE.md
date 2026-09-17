@@ -170,7 +170,7 @@ red run** 이다(#139 에서 실제로 하나 쌓였다). 〔후속 후보〕 `s
 
 ---
 
-## 디자인 소통 채널 (#138 · #176 재편)
+## 디자인 소통 채널 (#138 · #176 재편 · #205 읽기 경로)
 
 Claude Design 과의 질의·회신 **규약은 [`design-protocol.md`](design/design-protocol.md)
 를 따른다**(디자인이 발급한 규약 문서 · 서식·공통 규칙의 SSOT). 창구는 **`design-context.md`
@@ -179,12 +179,20 @@ Claude Design 과의 질의·회신 **규약은 [`design-protocol.md`](design/de
 
 - ⚠ **내장 `DesignSync` 도구는 이 환경에서 인증 불가**(GitHub `anthropics/claude-code` #75024 —
   데스크톱·웹·터미널 CLI 전 환경 미해결). `/design-login`·`/design-sync` 도 막힌다. 그래서 왕복은
-  **파일로** 한다(#176 확립):
+  **파일로** 한다(#176 확립) — 창구는 그대로이고 #205 에 바뀐 것은 **회신을 나르는 수단**뿐이다(MCP 에는
+  디자인에게 일을 시키는 도구가 없다):
   - **구현 → 디자인**: `design-context.md` 에 `## 🎨 새 요청` 블록을 커밋·푸시(커밋 메시지에
     *"디자인 요청 추가 — 동기화 필요"* 명시) → Master 가 디자인에 "동기화" → 디자인이 저장소를 읽는다.
-  - **디자인 → 구현**: 디자인이 **짧게 사는 URL**(`claudeusercontent.com` · ~1h·소수 회 열림)을 발급 →
-    Master 가 URL 을 넘기면 `curl -sSL <url> -o <제자리>` 로 내려받아 쓴다(회신 조각을
-    `design-context.md` 에 얹고 `*.dc.html` 을 덮어쓰고 **커밋**). **`outbox` 폴더는 저장소에 만들지 않는다.**
+  - **디자인 → 구현 (#205 · Master 승인)**: Master 가 "동기화" 한마디 → **구현이 캔버스 `outbox/` 를 직접 읽는다** —
+    `mcp__claude_design__*`(지연 로드 · `ToolSearch select:` 로 스키마 먼저 · 「프로브」 = `84e1f033-ee53-409c-993d-cc364d666311`).
+    ① `read_file outbox/urls.md` = **이번 판의 정본 표**(파일 · 제자리 · URL) ② 얹을 글(`*-append*.md` · `master-changes.md`)은
+    `read_file` 본문을 엔티티 복원해 `design-context.md` 에 얹는다 ③ 시안은 **바이트 그대로** 들인다 — 큰 파일은 `read_file` 결과가 컨텍스트 한도를
+    넘어 하네스 `tool-results/*.txt` 로 떨어지므로(96 KB 실측 · 경계는 미실측 — 본문이 채팅에 그대로 오면 작은 파일이다) `python design/design_import.py unwrap <txt> <제자리> --size N`,
+    작은 파일은 표의 URL 을 `curl -sSL` 로 받고 `design_import.py strip`(`/serve/` 가 `<head>` 에 끼우는 세 줄 · 20,369 B 제거)
+    ④ **`--size` = `list_files` 가 말한 캔버스 크기** — 안 맞으면 쓰지 않는다 ⑤ 얹고 덮어쓴 뒤 **커밋**.
+    **`outbox` 폴더는 저장소에 만들지 않는다 · 캔버스에는 쓰지 않는다**(쓰기 도구가 있어도 — 캔버스는 디자인 것이다).
+    브리핑 때 `list_files` 의 etag(마이크로초 시각)를 마지막 반입 커밋 시각과 대조해 **미반입 변경**을 먼저 말한다.
+    〔예비〕 읽기 경로가 막히면 옛 절차 = Master 가 URL 표(또는 `urls.md` 직접 URL)를 채팅에 붙인다 → curl → `strip`.
 - **마스터 지시로 바뀐 시안**은 구현 요청의 답이 아니라 `design-protocol.md` §3 **「🧭 마스터 요청」** 서식으로
   `design-context.md` **맨 아래 새 항목**으로 온다(디자인 `outbox/master-changes.md` 누적본 · 붙여넣기 전용). 답할 항목이
   없으니 읽고 계약 요청만 골라내면 닫는다(#187).
