@@ -7,6 +7,8 @@
  * 둘째 스펙(벡터 편집): 선분 선택 → 끝점 · 레이어 고치기 → 선분 그리기(격자 스냅) → 레이어
  * 추가 · 이름 · 분류 · 숨김 · 삭제 → Delete · 되돌리기 → 저장 → **API 로 문서 대조** →
  * 버전 행 「편집」이 그 버전에서 출발한다.
+ * 셋째 스펙(S3 · 끝에서 끝): 끝점 **끌기**(격자 스냅) → 저장 v2 → 솔루션은 v1 에 핀된 채 움직이지 않는다 →
+ * 「배경 업데이트」(재핀) → 레이아웃 편집기의 타일이 **v2** 에서 온다(ADR-064 · 0045 버전 핀).
  *
  * 데이터소스 = `/maps/{id}/versions/{v}/source` · `/maps/{id}/versions/vector`.
  */
@@ -326,4 +328,88 @@ test('배경 편집기 — 선분 선택 · 끝점 · 레이어 + 그리기(스�
   await theta.press('Enter');
   await save.click();
   await expect(dialog.getByTestId('background-save-outcome')).toHaveText('저장하면 v3 이 됩니다 — 저장 후에는 고칠 수 없습니다');
+});
+
+test('배경 편집기 → 재핀 — 끝점 끌기 + 저장 v2 · 솔루션은 핀을 지킨다 · 재핀 뒤 레이아웃 편집기 타일 = v2', async ({
+  page,
+  request,
+  cleanup,
+}) => {
+  const name = 'e2e-bg-repin';
+  const solutionName = 'e2e-bg-repin-sol';
+  cleanup.track('solutions', solutionName);
+  cleanup.track('maps', name);
+  await cleanup.reclaim();
+
+  const auth = { headers: { Authorization: `Bearer ${await apiToken(request)}` } };
+  const mapRes = await request.post('/api/v1/maps', { ...auth, data: { name } });
+  expect(mapRes.ok(), `map seed (${mapRes.status()})`).toBeTruthy();
+  const mapId = ((await mapRes.json()) as { id: string }).id;
+  const v1 = await publishBackgroundVersion(request, auth, mapId);
+  // 솔루션은 만들 때의 최신 버전(v1)을 핀한다(0045).
+  const solRes = await request.post('/api/v1/solutions', {
+    ...auth,
+    data: { name: solutionName, map_id: mapId, environment_profile: 'SIMULATION' },
+  });
+  expect(solRes.ok(), `solution seed (${solRes.status()})`).toBeTruthy();
+  const solution = (await solRes.json()) as { id: string; map_version_id: string };
+  expect(solution.map_version_id).toBe(v1);
+
+  // ── 끝점 끌기 = 왼쪽 벽의 위 끝 (0, 6) → (0.5, 5): 붙을 끝점 · 변이 없으니 격자 0.1 m 에 맞는다 ──
+  await page.goto(`/master/backgrounds/${mapId}/editor`);
+  const editor = page.getByTestId('background-editor');
+  await expect(editor.getByTestId('background-editor-from')).toHaveText('v1 에서 출발');
+  await clickSite(page, [0, 3]);
+  await expect(editor.getByTestId('segment-length')).toContainText('6 m');
+  await page.waitForTimeout(450);
+  const grip = await siteToScreen(page, [0, 6]);
+  const drop = await siteToScreen(page, [0.52, 5.03]);
+  await page.mouse.move(grip[0], grip[1]);
+  await page.mouse.down();
+  await page.mouse.move((grip[0] + drop[0]) / 2, (grip[1] + drop[1]) / 2, { steps: 6 });
+  await page.mouse.move(drop[0], drop[1], { steps: 6 });
+  await page.mouse.up();
+  // 어느 쪽이 「시작점」인지는 도면이 정한다 — 옮긴 끝이 (0.5, 5) 이고 다른 끝은 (0, 0) 그대로다.
+  const ends = async () =>
+    [
+      `${await editor.getByTestId('segment-start-x').inputValue()},${await editor.getByTestId('segment-start-y').inputValue()}`,
+      `${await editor.getByTestId('segment-end-x').inputValue()},${await editor.getByTestId('segment-end-y').inputValue()}`,
+    ].sort();
+  await expect.poll(ends).toEqual(['0,0', '0.5,5']);
+
+  await editor.getByTestId('background-editor-save').click();
+  const dialog = page.getByRole('dialog');
+  await expect(dialog.getByTestId('background-change-segmentsMoved')).toContainText('선분 1개');
+  await dialog.getByTestId('background-save-confirm').click();
+  await expect(page.getByText('v2 으로 저장했습니다')).toBeVisible({ timeout: 30_000 });
+
+  const listed = (await (
+    await request.get(`/api/v1/maps/${mapId}/versions?sort=version_no:desc`, auth)
+  ).json()) as { items: Array<{ id: string; version_no: number }> };
+  const v2 = listed.items[0].id;
+  expect(listed.items.map((v) => v.version_no)).toEqual([2, 1]);
+
+  // ── 무음 전파 없음: 새 버전이 서도 솔루션의 핀은 v1 이다 ───────────────────────
+  const pinned = async () =>
+    ((await (await request.get(`/api/v1/solutions/${solution.id}`, auth)).json()) as { map_version_id: string }).map_version_id;
+  expect(await pinned()).toBe(v1);
+
+  // ── 「배경 업데이트」 = 명시적 재핀 ─────────────────────────────────────────────
+  await page.goto(`/solutions/${solution.id}`);
+  await page.getByRole('button', { name: '배경 업데이트' }).click();
+  await expect(dialog.getByText('배경 업데이트 (재핀)')).toBeVisible();
+  await dialog.getByRole('combobox').click();
+  await page.getByRole('option', { name: /^v2 ·/ }).click();
+  await dialog.getByRole('button', { name: '재핀', exact: true }).click();
+  await expect(page.getByText('배경을 재핀했습니다')).toBeVisible();
+  expect(await pinned()).toBe(v2);
+
+  // ── 레이아웃 편집기의 바닥 타일이 v2 에서 온다 ─────────────────────────────────
+  const tiles: string[] = [];
+  page.on('request', (req) => {
+    if (req.url().includes(`/maps/${mapId}/versions/`) && req.url().includes('/tiles/')) tiles.push(req.url());
+  });
+  await page.goto(`/solutions/${solution.id}/layout`);
+  await expect.poll(() => tiles.some((url) => url.includes(`/versions/${v2}/tiles/`)), { timeout: 20_000 }).toBe(true);
+  expect(tiles.filter((url) => url.includes(`/versions/${v1}/tiles/`))).toEqual([]);
 });
