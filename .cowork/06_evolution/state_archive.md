@@ -3968,3 +3968,49 @@ up -d postgres` → `probe_solution_test` DB 생성 → `TEST_DATABASE_URL=... P
 
 | **#201** | 2026-09-15~16 | **디자인 회신 반입 → 로봇 배정 = 개체(ADR-073) → TASK-186 S1 · S2 → TASK-187 S1 · S2 · S3(설비 세 칸) · S8 · S6 · S4 → 마감** | 0068 · solution · world · SolutionDetailView · 설비 · 편집기 · 규약 · e2e | ✅ TASK-186 S1 · S2 · TASK-187 여섯 슬라이스 · 코드 커밋 11 `[skip ci]` · vitest 304 · 결함 셋(시리얼 조인 · 막힌 타입 포트 입구 · 놓자마자 고친 값 소실) · 마감 푸시 1회 |
 
+## #205 마무리 하베스트 이관분 (2026-09-18 · R1 — 최근 3세션 = #205·#204·#203 유지 · #202 이하 원문 이관 · append-only)
+
+### project_state 활성 Task #202
+
+**〔#202〕 TASK-187 Done**(S5 편집 카드 한 틀 = `editorCards` · 공용 `CardRow` · id 편집 `rename` + 참조 batch · 위치 mm · 링크 시작 · 도착 콤보 + 「맵에서 집기」 · 경고 한 줄 / S7 여러 개 고르기 = `EditorSelection.ids` · Ctrl 클릭 · 「n개 선택」 · 공통 값 · 정렬 여섯 `nodeAlignment` / S9 게이트 tsc · eslint 0 · vitest 310 · e2e 신설 1 · 스크린샷 7) · TASK-188 Planned · 디자인 요청 19 회신 대기(icon-map §16 distribute 글리프 정정 얹음). ▶ 다음 = **B63(노드 제약 `bidirectional` · 고아 오버라이드 — Master 「반영 뒤 같이」) → TASK-188 → TASK-175 S1**.**
+
+### project_state 상태 #201
+
+〔직전〕 **Green — #201(2026-09-15~16, 마감): 디자인 회신 반입 → Master 판정(로봇 배정 = 개체 하나 · 로봇마다 포트는 실측 전까지 · 설비만 세 칸 · M2 = 편집기 저장 때 함께) → ADR-073 · TASK-186 S1 · S2 · TASK-187 S1~S4 · S6 · S8 · 실측이 잡은 결함 셋(커미셔닝 시리얼 조인 = 검증된 배정이 Fleet 에 0대 · 설비 타입 카드의 포트 배열 입구가 막혀 있었다 · 놓자마자 고친 개체 포트 값이 저장에서 사라졌다) · 로컬 게이트 = fmt/clippy 0 · solution **303** · test-support **312** · tsc/eslint 0 · vitest **304** · e2e 전체 99 통과(S1 · S2 뒤 · 실패 2 = sw-packages 기존) + 이후 슬라이스마다 대상 스펙 전부 통과 · 코드 커밋 11 + 문서 전부 `[skip ci]` · 마감 푸시 1회 · **9/21 풀런 전 미검증 코드 커밋 = 82** · 크로스 OS 위험 없음(0068 = JSONB · 나머지 클라).**
+
+### project_state 마지막 갱신일 #202
+
+〔직전〕 2026-09-16 (#202 — TASK-187 S5 · S7 · S9 Done. 상세 = [세션로그 #202](../members/lim8603/workspace/session_logs/session_2026-09-16_001.md).)
+
+### project_state 현재 작업 스트림 #201
+
+- **#201 (2026-09-15~16) — 브리핑 → 디자인 회신 반입(11파일 · 📥 셋 · 7차 📥 누락 보충) → Master 「로봇 배정 = 개체 · 모르게」 → 실사가 커미셔닝 시리얼 조인 결함을 잡음 → ADR-073 · TASK-186~188 → 「TASK-187 까지만」 → TASK-186 S1 · S2(0068 · 배정 탭) → TASK-187 S1(`CellMode`) · S2(`PortLayout`) · S3(Master 「설비만 세 칸」 · 타입 포트 입구 결함) · S8 · S6(`linkDrawing`) · S4(Master 「편집기 저장 때 함께」 · e2e 가 소실 구멍을 잡음) → 마감.** 〔함정〕 프롭 이름 `valueOf` 는 `Object.prototype` 과 겹쳐 JSX 프롭 전체가 거절된다 · 컴포넌트 파일에서 순수 함수를 내보내면 `react-refresh/only-export-components` · 렌더 중 `ref.current = …` = `react-hooks/refs` · 새로 만든 테스트 개체는 정리 목록에 넣는다(FK 422).
+
+### project_state 다음 시작점 ✅ 블록 #202 · #201
+
+✅ **편집 카드 한 틀 · 여러 개 고르기 (#202 · TASK-187 S5 · S7 · S9 → Done)** — 다섯 카드가 `editorCards.tsx` 한 틀(머리 = 종류 · id 입력 · `trash` · 라벨 84 / 값 오른쪽 `CardRow` 공용 · 콤보 v 왼쪽 · 경고는 문제일 때만 한 줄) · id 편집 = `rename` 명령 + 참조 batch(노드 → 링크 시작 · 도착 · 포트 접점) · 중복 id 는 그 칸 오류 · 위치 mm · 링크 끝 콤보 + 「맵에서 집기」 · Ctrl 클릭 = `EditorSelection.ids` · 「n개 선택」 · 공통 값만 · 정렬 여섯(y 는 위가 크다). ⚠ icon-map §16 의 distribute 글리프 이름이 MUI 에 없어 `ViewColumn` · `ViewStream` 으로 대신 — 요청 19 에 정정 얹음. ⚠ e2e 함정 둘(id 변경 직후 프레임의 히트테스트 · 패널 클릭 스크롤로 캔버스 47px 밀림) = knowledge_base.
+
+✅ **로봇 배정 = 개체 하나 (#201 · ADR-073 · TASK-186)** — 커미셔닝은 `instances` 를 시리얼로, 검증 · 0050 · 교체는 개체 id 로 다뤄 **검증된 배정이 Fleet 에 0대**였다(e2e 시드는 데모 솔루션이 있으면 건너뛰어 가려졌다 · CI 에 e2e 없음). id 조인 · `count` 은퇴(생성 · 수정 경로도 검증) · 0068(개발 DB 데모 `SIM-01/02` → id) · 배정 탭 = 콤보 하나에 모델로 묶인 로봇 + 칩. S3 접속 주소 = MS-006(소비처와 함께 · B64).
+
+✅ **포트 표시는 한 조각 (#201 · TASK-187 S1 · S2)** — `CellArray.mode`(격자 / 하나씩 `P1`…) · `PortLayout` 을 타입 추가 · 설비 속성 · 편집기가 쓴다(기하 = 타입 셀 배열 · 꼬리만 자리마다).
+
+✅ **설비만 세 칸 (#201 · S3 · Master)** — `MasterDetailLayout.aside` · `EquipmentUnitCard` · 개체 편집 다이얼로그 은퇴. ⚠ 타입 카드의 포트 배열이 읽기 전용이었다 — ADR-066 결정 4 의 유일한 입구가 막혀 있었다(고침). 손질 남음 = B62.
+
+✅ **편집기 포트 값 · 타임아웃 한 줄 · 링크 쌍 (#201 · S4 · S6 · S8)** — 편집기에서 오프셋 · 통신 ID 를 고치고 편집기 저장이 개체에 먼저 쓴다(Master · `unitPortChanges`) · 타임아웃 = 단계 행 인라인(「오버라이드」 낱말 은퇴) · 반대 링크 쌍 = 오른쪽 5px 두 차선. ⚠ 저장 경로를 e2e 로 지나며 **놓자마자 고친 값이 사라지는 구멍**을 잡았다.
+
+### my_state 활성 Milestone #202
+
+〔직전〕 **MS-005/007/008 병행 — #202(2026-09-16, 마감): 이월 B61 을 이어서 TASK-187 을 닫았다.** 편집기 다섯 카드 한 틀(`editorCards` · 공용 `CardRow`) · id 편집 `rename` + 참조 batch · 위치 mm · 링크 끝 콤보 + 집기 · Ctrl 클릭 여러 개 고르기 + 정렬 여섯 · 게이트 그린 · 스크린샷 7. ▶ 다음 = B63 → TASK-188 → TASK-175 S1. 상세 = [세션로그 #202](session_logs/session_2026-09-16_001.md).
+
+### my_state 마지막 갱신일 #202
+
+〔직전〕 2026-09-16 (#202 마감 — TASK-187 S5 · S7 · S9 Done + R1 하베스트. 상세 = [세션로그 #202](session_logs/session_2026-09-16_001.md))
+
+### my_state 세션 Intent #202
+
+| **#202** | 2026-09-16 | **브리핑 → 「이전 세션에서 못 다한 작업 이어서」 = TASK-187 S5 · S7 · S9(B61) → 명령 층(`rename` · 여럿 삭제 · 정렬) → 캔버스 Ctrl 고르기 → `editorCards` 다섯 카드 한 틀 → 로케일 3벌 → e2e 갱신 + 신설(히트테스트 함정 둘 실측) → 스크린샷 7 → TASK-187 Done → 마감** | editorCards · editorSelection · nodeAlignment · CardRow · fieldStyles · editorCommands · LayoutCanvas · LayoutEditorView · portFields · icons · EquipmentUnitCard · 로케일 3종 · e2e 2 스펙 · knowledge_base 4 | ✅ **TASK-187 Done** · 커밋 2(코드 1 · 문서 1) `[skip ci]` · tsc/eslint 0 · vitest 310 · e2e 18 통과(layout-editor · equipments · protocols) · 스크린샷 7 · 마감 푸시 1회 |
+
+### my_state 다음 시작점 #201 · #200
+
+〔이전〕 **#201 마감 → 다음 = ① TASK-187 S5 · S7 · S9**(편집 카드 한 틀 · 여러 개 고르기 + 정렬). ② 🎨 요청 19 회신 ③ ⏰ 9/21 CI 풀런(미검증 코드 커밋 82). ⚠ **로컬** — `solution-serve-test` · vite 는 마감 때 껐다 · docker `probe-postgres` · `probe-redis` Up · 개발 DB 마이그레이션 **68**. e2e 는 `solution-serve-test` 를 `test-support,insecure-plaintext` 로 빌드해 띄운다(OTA 키는 `solution-sign-package keygen` 으로 새로). 상세 = project_state §다음 시작점.
+〔이전〕 **#200 마감 → 다음 = TASK-175 S1** · 디자인 4차 회신 대기 · 9/21 풀런. 〔#201 보충 — #200 마감이 이 줄을 남기지 않았다〕
