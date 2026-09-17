@@ -3,14 +3,13 @@ import {
   Box,
   Button,
   Chip,
-  IconButton,
   MenuItem,
   Stack,
   TextField,
-  Tooltip,
   Typography,
 } from '@mui/material';
 import { Add as AddIcon, ArrowDownward as ArrowDownwardIcon, ArrowUpward as ArrowUpwardIcon, DeleteOutline as DeleteOutlineIcon } from '../../components/icons';
+import RowIconButton from '../../components/CrudTable/RowIconButton';
 import { useTranslation } from 'react-i18next';
 import {
   type SkeletonStep,
@@ -150,33 +149,19 @@ export default function MissionSkeletonEditor({ steps, onChange, packs }: Props)
                     </TextField>
                   )}
 
-                  <Tooltip title={t('jobTemplates.steps.moveUp')}>
-                    <span>
-                      <IconButton
-                        size="small"
-                        disabled={index === 0}
-                        onClick={() => move(index, -1)}
-                      >
-                        <ArrowUpwardIcon fontSize="inherit" />
-                      </IconButton>
-                    </span>
-                  </Tooltip>
-                  <Tooltip title={t('jobTemplates.steps.moveDown')}>
-                    <span>
-                      <IconButton
-                        size="small"
-                        disabled={index === steps.length - 1}
-                        onClick={() => move(index, 1)}
-                      >
-                        <ArrowDownwardIcon fontSize="inherit" />
-                      </IconButton>
-                    </span>
-                  </Tooltip>
-                  <Tooltip title={t('jobTemplates.steps.delete')}>
-                    <IconButton size="small" color="error" onClick={() => removeStep(index)}>
-                      <DeleteOutlineIcon fontSize="inherit" />
-                    </IconButton>
-                  </Tooltip>
+                  <RowIconButton title={t('jobTemplates.steps.moveUp')} disabled={index === 0} onClick={() => move(index, -1)}>
+                    <ArrowUpwardIcon />
+                  </RowIconButton>
+                  <RowIconButton
+                    title={t('jobTemplates.steps.moveDown')}
+                    disabled={index === steps.length - 1}
+                    onClick={() => move(index, 1)}
+                  >
+                    <ArrowDownwardIcon />
+                  </RowIconButton>
+                  <RowIconButton title={t('jobTemplates.steps.delete')} color="error" onClick={() => removeStep(index)}>
+                    <DeleteOutlineIcon />
+                  </RowIconButton>
                 </Stack>
 
                 {/* 노드 — 리터럴 id 이거나 `{자리}`(오더가 채운다). 빈 자리 `{}` 는 막는다. */}

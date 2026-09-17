@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Controller, useForm, useWatch } from 'react-hook-form';
-import { Autocomplete, Box, Chip, Divider, IconButton, Stack, TextField, Tooltip, Typography } from '@mui/material';
+import { Autocomplete, Box, Chip, Divider, Stack, TextField, Typography } from '@mui/material';
 import { useTranslation } from 'react-i18next';
 
 import { apiClient } from '../../api/client';
@@ -8,6 +8,7 @@ import { ApiError, type Paged, type components } from '../../api/types';
 import { useAppDispatch } from '../../app/hooks';
 import { normalizeChips } from '../../components/chips';
 import { Edit as EditIcon, SwapHoriz } from '../../components/icons';
+import RowIconButton from '../../components/CrudTable/RowIconButton';
 import { CardRow } from '../../components/master/CardRow';
 import { RIGHT_INPUT } from '../../components/master/fieldStyles';
 import EditToggleBar from '../../components/master/EditToggleBar';
@@ -202,8 +203,6 @@ export default function EquipmentUnitCard({
   const placements = placementNames(unit);
   const capabilities = asStringArray(unit.capabilities);
   const props = propertiesOf(unit);
-  const iconSx = { width: 28, height: 28 } as const;
-
   return (
     <Stack sx={{ height: '100%', minHeight: 0 }} data-testid="equipment-unit-card">
       <Stack direction="row" alignItems="center" spacing={0.5} sx={{ px: 2, pt: 1.75, pb: 1.25, flex: 'none' }}>
@@ -217,22 +216,12 @@ export default function EquipmentUnitCard({
         </Box>
         {canWrite && !editing && (
           <>
-            <Tooltip title={t('equipments.instances.swap.action')}>
-              <IconButton size="small" aria-label={t('equipments.instances.swap.action')} onClick={() => void openSwap()} sx={iconSx}>
-                <SwapHoriz fontSize="small" />
-              </IconButton>
-            </Tooltip>
-            <Tooltip title={t('equipments.instances.card.edit')}>
-              <IconButton
-                size="small"
-                aria-label={t('equipments.instances.card.edit')}
-                onClick={() => setEditing(true)}
-                data-testid="unit-card-edit"
-                sx={iconSx}
-              >
-                <EditIcon fontSize="small" />
-              </IconButton>
-            </Tooltip>
+            <RowIconButton title={t('equipments.instances.swap.action')} color="primary" onClick={() => void openSwap()}>
+              <SwapHoriz />
+            </RowIconButton>
+            <RowIconButton title={t('equipments.instances.card.edit')} onClick={() => setEditing(true)} data-testid="unit-card-edit">
+              <EditIcon />
+            </RowIconButton>
           </>
         )}
       </Stack>

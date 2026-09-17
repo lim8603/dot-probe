@@ -2,10 +2,12 @@ import { useCallback, useMemo, useState } from 'react';
 import { Controller, useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { z } from 'zod';
-import { Box, Button, Chip, MenuItem, TextField, Typography } from '@mui/material';
+import { Box, Chip, MenuItem, TextField, Typography } from '@mui/material';
 import type { GridColDef } from '@mui/x-data-grid';
 import { useTranslation } from 'react-i18next';
 import CrudTable from '../../components/CrudTable/CrudTable';
+import RowIconButton from '../../components/CrudTable/RowIconButton';
+import { SwapHoriz } from '../../components/icons';
 import CrudEditFormDialog from '../../components/CrudForm/CrudEditFormDialog';
 import CrudConfirmDeleteDialog from '../../components/CrudForm/CrudConfirmDeleteDialog';
 import BatchCreateDialog from '../../components/master/BatchCreateDialog';
@@ -245,35 +247,8 @@ export default function PayloadInstancePanel({
           );
         },
       },
-      ...(canWrite
-        ? [
-            {
-              // 「타입 교체」 = 행 액션(시안 `PayloadMasterDetail` — 개체 상세 카드가 없다,
-              // design-context #195). 다이얼로그 꼴은 설비 · 로봇과 같다.
-              field: '_swap',
-              headerName: '',
-              width: 108,
-              sortable: false,
-              filterable: false,
-              renderCell: (params) => (
-                <Button
-                  size="small"
-                  variant="outlined"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    void openSwap(params.row as PayloadInstance);
-                  }}
-                  title={t('payloads.instances.swap.tip')}
-                  sx={{ fontSize: 11.5, whiteSpace: 'nowrap' }}
-                >
-                  {t('payloads.instances.swap.action')}
-                </Button>
-              ),
-            } satisfies GridColDef,
-          ]
-        : []),
     ],
-    [t, i18n.language, canWrite, openSwap],
+    [t, i18n.language],
   );
 
   const onSubmit = form.handleSubmit(async (values) => {
@@ -309,6 +284,24 @@ export default function PayloadInstancePanel({
         onAdd={canWrite ? () => setBatchOpen(true) : undefined}
         onEdit={canWrite ? (id) => void edit.openEdit(id) : undefined}
         onDelete={canWrite ? (id) => void edit.openDelete(id) : undefined}
+        rowActions={
+          canWrite
+            ? (row) => (
+                // 「타입 교체」 = 행 액션 아이콘 `swap`(icon-map §15) — 뜻은 툴팁 글자가 든다.
+                <RowIconButton
+                  title={t('payloads.instances.swap.action')}
+                  tooltip={`${t('payloads.instances.swap.action')} — ${t('payloads.instances.swap.tip')}`}
+                  color="primary"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    void openSwap(row);
+                  }}
+                >
+                  <SwapHoriz />
+                </RowIconButton>
+              )
+            : undefined
+        }
       />
 
       <BatchCreateDialog

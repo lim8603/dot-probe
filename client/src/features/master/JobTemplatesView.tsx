@@ -472,8 +472,8 @@ export default function JobTemplatesView() {
                     {/* 내보내기 = 추가 다이얼로그의 파일 임포트와 같은 모양(name · description · mission_skeleton) — 왕복한다(#195 8.3). */}
                     <Button
                       size="small"
-                      variant="text"
-                      sx={{ textTransform: 'none' }}
+                      variant="outlined"
+                      color="inherit"
                       data-testid="job-template-export"
                       onClick={() =>
                         downloadJson(`${fileNameSafe(selected.name)}-v${selected.version}.json`, {

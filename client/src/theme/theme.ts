@@ -56,6 +56,18 @@ function themeOptions(mode: PaletteMode) {
       MuiButton: {
         defaultProps: { disableElevation: true },
         styleOverrides: { root: { textTransform: 'none' as const } }, // 버튼 대문자 변환 비활성화
+        // 기준정보 색 규칙 「회색 외곽선 = 보조 액션」(「편집」 「취소」 「교체」) — 머리의 글자 버튼은
+        // `variant="outlined" color="inherit"` 하나로 세운다. 파랑 외곽선은 주 액션(채운 primary)과 헷갈린다.
+        variants: [
+          {
+            props: { variant: 'outlined' as const, color: 'inherit' as const },
+            style: ({ theme }: { theme: Theme }) => ({
+              color: theme.palette.text.secondary,
+              borderColor: theme.palette.divider,
+              '&:hover': { borderColor: theme.palette.text.secondary, backgroundColor: theme.palette.action.hover },
+            }),
+          },
+        ],
       },
       MuiDataGrid: { defaultProps: { density: 'compact' as const } },
     },

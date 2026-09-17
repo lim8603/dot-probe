@@ -349,7 +349,7 @@ export default function AgentDiscoveryPanel({ onApproved }: Props) {
             value={query}
             onChange={(e) => setQuery(e.target.value)}
           />
-          <Button variant="outlined" size="small" onClick={rescan} disabled={scanning}>
+          <Button variant="outlined" color="inherit" size="small" onClick={rescan} disabled={scanning}>
             {t(scanning ? 'software.discovery.scanning' : 'software.discovery.rescan')}
           </Button>
         </Stack>

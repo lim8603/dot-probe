@@ -2,7 +2,7 @@ import { useCallback, useMemo, useState } from 'react';
 import { type Control, Controller, useForm, useWatch } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { z } from 'zod';
-import { Autocomplete, Box, Button, Chip, IconButton, MenuItem, Stack, TextField, Typography } from '@mui/material';
+import { Autocomplete, Box, Chip, MenuItem, Stack, TextField, Typography } from '@mui/material';
 import type { GridColDef } from '@mui/x-data-grid';
 import { useTranslation } from 'react-i18next';
 import { Link as RouterLink } from 'react-router-dom';
@@ -13,7 +13,8 @@ import BatchCreateDialog from '../../components/master/BatchCreateDialog';
 import InstanceRuntimeLink from '../../components/master/InstanceRuntimeLink';
 import TypeSwapDialog, { type SwapOption } from '../../components/master/TypeSwapDialog';
 import { parseCellArray, summarizeCellArray } from '../../components/master/cellArray';
-import { Dns } from '../../components/icons';
+import { Dns, SwapHoriz } from '../../components/icons';
+import RowIconButton from '../../components/CrudTable/RowIconButton';
 import { useCrudResource } from '../../hooks/useCrudResource';
 import { useCrudEditDialog } from '../../hooks/useCrudEditDialog';
 import { useCrudGridModels } from '../../hooks/useCrudGridModels';
@@ -441,49 +442,20 @@ export default function RobotInstancePanel({
             <InstanceRuntimeLink
               to={`/fleet?robot=${encodeURIComponent(String(params.row.serial_number))}`}
             />
-            <IconButton
-              size="small"
+            <RowIconButton
               component={RouterLink}
               // 소프트웨어 화면은 탭·좁힘을 URL 에 두지 않는다(그 파일 머리의 결정) —
               // 화면 진입까지만 잇고, 인스턴스 탭 딥링크는 그 결정을 바꿀 때 함께.
               to="/master/sw-packages"
-              aria-label={t('robots.instances.softwareLink')}
               title={t('robots.instances.softwareLink')}
             >
-              <Dns fontSize="inherit" />
-            </IconButton>
+              <Dns />
+            </RowIconButton>
           </Stack>
         ),
       },
-      ...(canWrite
-        ? [
-            {
-              // 「모델 교체」 = 행 액션(시안 `RobotMasterDetail` — 개체 상세 카드가 없어 머리에
-              // 둘 자리가 없다, design-context #195). 다이얼로그 꼴은 설비 「타입 교체」와 같다.
-              field: '_swap',
-              headerName: '',
-              width: 108,
-              sortable: false,
-              filterable: false,
-              renderCell: (params) => (
-                <Button
-                  size="small"
-                  variant="outlined"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    void openSwap(params.row as RobotInstance);
-                  }}
-                  title={t('robots.instances.swap.tip')}
-                  sx={{ fontSize: 11.5, whiteSpace: 'nowrap' }}
-                >
-                  {t('robots.instances.swap.action')}
-                </Button>
-              ),
-            } satisfies GridColDef,
-          ]
-        : []),
     ],
-    [t, fixed, canWrite, openSwap],
+    [t, fixed],
   );
 
   const onSubmit = form.handleSubmit(async (values) => {
@@ -526,6 +498,24 @@ export default function RobotInstancePanel({
         onAdd={canWrite ? () => setBatchOpen(true) : undefined}
         onEdit={canWrite ? (id) => void edit.openEdit(id) : undefined}
         onDelete={canWrite ? (id) => void edit.openDelete(id) : undefined}
+        rowActions={
+          canWrite
+            ? (row) => (
+                // 「모델 교체」 = 행 액션 아이콘 `swap`(icon-map §15) — 뜻은 툴팁 글자가 든다.
+                <RowIconButton
+                  title={t('robots.instances.swap.action')}
+                  tooltip={`${t('robots.instances.swap.action')} — ${t('robots.instances.swap.tip')}`}
+                  color="primary"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    void openSwap(row);
+                  }}
+                >
+                  <SwapHoriz />
+                </RowIconButton>
+              )
+            : undefined
+        }
       />
 
       <BatchCreateDialog

@@ -479,6 +479,8 @@
     },
     "rbac": {
       "title": "权限 (RBAC)",
+      "permission": "权限",
+      "thisUser": "此用户",
       "allowed": "允许",
       "denied": "拒绝",
       "caption": "权限由角色决定 — 不支持按用户单独授权。"
@@ -493,7 +495,13 @@
       "fleet_manualTask": "下达手动调度任务",
       "robot_read": "查看机器人",
       "robot_manualControl": "手动控制机器人",
-      "analysis_read": "查看分析"
+      "analysis_read": "查看分析",
+      "solution_package_register": "登记软件包与版本",
+      "solution_forceStop": "强制停止软件",
+      "fleet_override": "关闭/开启调度对象",
+      "fleet_configRetention": "调度保留设置",
+      "settings_write": "更改全局设置",
+      "simulation_read": "查看模拟"
     }
   },
   "common": {

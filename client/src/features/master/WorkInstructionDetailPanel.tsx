@@ -5,7 +5,6 @@ import { useAppDispatch } from '../../app/hooks';
 import { notificationEnqueued } from '../ui/uiSlice';
 import { apiClient } from '../../api/client';
 import { ApiError, type components } from '../../api/types';
-import ConfirmDeleteDialog from '../../components/CrudForm/ConfirmDeleteDialog';
 import MasterDetailShell from '../../components/CrudTable/MasterDetailShell';
 import VersionTab from '../../components/master/VersionTab';
 import EditToggleBar from '../../components/master/EditToggleBar';
@@ -37,8 +36,6 @@ interface Props {
   canWrite: boolean;
   /** 목록에 반영될 변화(명칭 · 버전 · 해시) 후 — 부모가 목록을 재조회. */
   onChanged: () => void;
-  /** 삭제 성공 — 부모가 선택 해제 + 재조회. */
-  onDeleted: () => void;
 }
 
 /** 읽기 스텝 시퀀스 — 편집 밖의 리치 본문. */
@@ -84,7 +81,7 @@ function StepReadList({ steps }: { steps: InstructionStep[] }) {
  * 저장 시 서버가 해시를 재계산하고, 핀 규칙대로 제자리 또는 새 버전이 된다(ADR-065). 승인
  * 워크플로는 없다(0053). 삭제는 참조 솔루션이 있으면 서버 409.
  */
-export default function WorkInstructionDetailPanel({ pack, canWrite, onChanged, onDeleted }: Props) {
+export default function WorkInstructionDetailPanel({ pack, canWrite, onChanged }: Props) {
   const { t, i18n } = useTranslation('solution');
   const { t: tc } = useTranslation('common');
   const dispatch = useAppDispatch();
@@ -98,7 +95,6 @@ export default function WorkInstructionDetailPanel({ pack, canWrite, onChanged, 
   const [steps, setSteps] = useState<InstructionEditStep[]>([]);
   const [dirty, setDirty] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [confirmDelete, setConfirmDelete] = useState(false);
   const [editing, setEditing] = useState(false);
   const [tab, setTab] = useState('compose');
 
@@ -198,26 +194,6 @@ export default function WorkInstructionDetailPanel({ pack, canWrite, onChanged, 
     } catch (e) {
       toastError(e);
       throw e;
-    }
-  };
-
-  const remove = async () => {
-    setBusy(true);
-    try {
-      await apiClient.del(`/work-instructions/${pack.id}`, { ifMatch: etag ?? undefined });
-      setConfirmDelete(false);
-      dispatch(notificationEnqueued(t('workInstructions.detail.deleted'), 'success'));
-      onDeleted();
-    } catch (e) {
-      if (e instanceof ApiError && e.status === 412) {
-        dispatch(notificationEnqueued(t('workInstructions.detail.conflict'), 'warning'));
-        setConfirmDelete(false);
-        await load();
-      } else {
-        toastError(e);
-      }
-    } finally {
-      setBusy(false);
     }
   };
 
@@ -325,8 +301,8 @@ export default function WorkInstructionDetailPanel({ pack, canWrite, onChanged, 
               {/* 내보내기 = 추가 다이얼로그의 파일 임포트와 같은 모양(pack.name · steps[step_type · parameters]) — 왕복한다(#195 8.3). */}
               <Button
                 size="small"
-                variant="text"
-                sx={{ textTransform: 'none' }}
+                variant="outlined"
+                color="inherit"
                 data-testid="work-instruction-export"
                 onClick={() =>
                   downloadJson(`${fileNameSafe(detail.pack.name)}-v${detail.pack.version}.json`, {
@@ -337,19 +313,6 @@ export default function WorkInstructionDetailPanel({ pack, canWrite, onChanged, 
               >
                 {t('workInstructions.detail.export')}
               </Button>
-              {canWrite && (
-                <Button
-                  size="small"
-                  variant="text"
-                  color="error"
-                  sx={{ textTransform: 'none' }}
-                  disabled={busy || detail.pack.referenced_by_count > 0}
-                  title={detail.pack.referenced_by_count > 0 ? t('workInstructions.detail.referencedHint') : undefined}
-                  onClick={() => setConfirmDelete(true)}
-                >
-                  {t('workInstructions.detail.delete')}
-                </Button>
-              )}
             </Stack>
           ) : null
         }
@@ -404,14 +367,6 @@ export default function WorkInstructionDetailPanel({ pack, canWrite, onChanged, 
           </Stack>
         )}
       </MasterDetailShell>
-
-      <ConfirmDeleteDialog
-        open={confirmDelete}
-        targetName={detail.pack.name}
-        onConfirm={() => void remove()}
-        onClose={() => setConfirmDelete(false)}
-        deleting={busy}
-      />
     </>
   );
 }

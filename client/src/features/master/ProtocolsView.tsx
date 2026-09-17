@@ -566,7 +566,7 @@ export default function ProtocolsView() {
               extra={
                 canWrite && !editing && tab === 'compose' ? (
                   <Stack direction="row" spacing={1}>
-                    <Button size="small" variant="outlined" sx={{ textTransform: 'none' }} data-protocol-action="clone" onClick={() => openClone(selected)}>
+                    <Button size="small" variant="outlined" color="inherit" data-protocol-action="clone" onClick={() => openClone(selected)}>
                       {t('protocols.detail.clone')}
                     </Button>
                   </Stack>

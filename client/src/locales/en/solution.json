@@ -479,6 +479,8 @@
     },
     "rbac": {
       "title": "Permissions (RBAC)",
+      "permission": "Permission",
+      "thisUser": "This user",
       "allowed": "Allowed",
       "denied": "Denied",
       "caption": "Permissions come from the role — per-user grants are not supported."
@@ -493,7 +495,13 @@
       "fleet_manualTask": "Issue manual fleet tasks",
       "robot_read": "View robots",
       "robot_manualControl": "Manually control robots",
-      "analysis_read": "View analytics"
+      "analysis_read": "View analytics",
+      "solution_package_register": "Register software packages and releases",
+      "solution_forceStop": "Force-stop software",
+      "fleet_override": "Turn fleet objects off and on",
+      "fleet_configRetention": "Fleet retention settings",
+      "settings_write": "Change global settings",
+      "simulation_read": "View simulation"
     }
   },
   "common": {

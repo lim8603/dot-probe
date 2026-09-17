@@ -16,11 +16,11 @@ import {
   TextField,
   Typography,
 } from '@mui/material';
+import { alpha } from '@mui/material/styles';
 import type { GridColDef } from '@mui/x-data-grid';
 import { useTranslation } from 'react-i18next';
 import CrudTable from '../../components/CrudTable/CrudTable';
 import PageGuide from '../../components/layout/PageGuide';
-import { booleanStateChip } from '../../components/chips';
 import MasterDetailLayout from '../../components/CrudTable/MasterDetailLayout';
 import MasterDetailShell from '../../components/CrudTable/MasterDetailShell';
 import CrudEditFormDialog from '../../components/CrudForm/CrudEditFormDialog';
@@ -38,7 +38,7 @@ import { useDebouncedCallback } from '../../hooks/useDebouncedCallback';
 import { useMasterDetailSelection } from '../../hooks/useMasterDetailSelection';
 import { usePermission } from '../auth/usePermission';
 import { hasPermission, type Permission } from '../auth/rbac';
-import { ROLE_LADDER, normalizeRole } from '../auth/authTypes';
+import { ROLE_LADDER, normalizeRole, type Role } from '../auth/authTypes';
 import { useAppDispatch, useAppSelector } from '../../app/hooks';
 import { type components } from '../../api/types';
 import { OrganizationFilter, OrganizationSelect } from './OrganizationField';
@@ -82,7 +82,8 @@ function isIndefiniteLock(user: User): boolean {
 }
 
 /**
- * 상세에 펼칠 권한 목록 — `rbac.ts` `Permission` 유니언의 전건, 화면 묶음 순서.
+ * 상세에 펼칠 권한 — `rbac.ts` `Permission` 유니언의 **전건**(`satisfies Record` 라 하나라도
+ * 빠지면 컴파일이 막는다), 화면 묶음 순서.
  *
  * 라벨 키를 `permission.replace(':', '_')` 로 만들지 않고 **리터럴로 병기**한다.
  * 두 가지 이유가 겹친다: ① i18next 는 `:` 를 네임스페이스 구분자로 읽어
@@ -90,63 +91,153 @@ function isIndefiniteLock(user: User): boolean {
  * 계산해 넘기면 키 타입이 `string` 으로 넓어져 **타입체크가 오타를 못 잡는다**
  * (#109 가 같은 클래스를 적발). 리터럴이면 없는 키는 컴파일에서 걸린다.
  */
-const PERMISSION_ROWS = [
-  { permission: 'solution:read', labelKey: 'users.permissions.solution_read' },
-  { permission: 'solution:write', labelKey: 'users.permissions.solution_write' },
-  { permission: 'solution:operate', labelKey: 'users.permissions.solution_operate' },
-  { permission: 'solution:promote', labelKey: 'users.permissions.solution_promote' },
-  { permission: 'users:manage', labelKey: 'users.permissions.users_manage' },
-  { permission: 'fleet:read', labelKey: 'users.permissions.fleet_read' },
-  { permission: 'fleet:manualTask', labelKey: 'users.permissions.fleet_manualTask' },
-  { permission: 'robot:read', labelKey: 'users.permissions.robot_read' },
-  { permission: 'robot:manualControl', labelKey: 'users.permissions.robot_manualControl' },
-  { permission: 'analysis:read', labelKey: 'users.permissions.analysis_read' },
-] as const satisfies readonly { permission: Permission; labelKey: string }[];
+const PERMISSION_LABEL_KEYS = {
+  'solution:read': 'users.permissions.solution_read',
+  'solution:write': 'users.permissions.solution_write',
+  'solution:operate': 'users.permissions.solution_operate',
+  'solution:promote': 'users.permissions.solution_promote',
+  'solution:package:register': 'users.permissions.solution_package_register',
+  'solution:forceStop': 'users.permissions.solution_forceStop',
+  'users:manage': 'users.permissions.users_manage',
+  'settings:write': 'users.permissions.settings_write',
+  'fleet:read': 'users.permissions.fleet_read',
+  'fleet:manualTask': 'users.permissions.fleet_manualTask',
+  'fleet:override': 'users.permissions.fleet_override',
+  'fleet:configRetention': 'users.permissions.fleet_configRetention',
+  'robot:read': 'users.permissions.robot_read',
+  'robot:manualControl': 'users.permissions.robot_manualControl',
+  'analysis:read': 'users.permissions.analysis_read',
+  'simulation:read': 'users.permissions.simulation_read',
+} as const satisfies Record<Permission, string>;
+const PERMISSION_ROWS = Object.keys(PERMISSION_LABEL_KEYS) as Permission[];
+
+/** 열 = 사다리 오름차순(오퍼레이터 → 개발자) — 위 역할 ⊃ 아래 역할이 표 모양으로 보인다(시안 `UserMasterDetail`). */
+const ROLE_COLUMNS: readonly Role[] = [...ROLE_LADDER].reverse();
+/** 역할 라벨 키 — 서버 표기(`Operator`)를 쓰는 `users.roles.*` 를 리터럴로 병기한다(계산한 키는 타입이 넓어진다). */
+const ROLE_LABEL_KEYS = {
+  developer: 'users.roles.Developer',
+  administrator: 'users.roles.Administrator',
+  manager: 'users.roles.Manager',
+  operator: 'users.roles.Operator',
+} as const satisfies Record<Role, string>;
+const MATRIX_COLUMNS = 'minmax(180px, 1.6fr) repeat(4, minmax(0, 1fr))';
+const mineBg = (th: { palette: { primary: { main: string } } }) => alpha(th.palette.primary.main, 0.06);
 
 /**
- * 선택한 사용자의 유효 권한 격자 (시안 `UserMasterDetail` 우측 본문).
+ * 선택한 사용자의 권한 행렬 — 권한 행 × 역할 열 **한 표**(🧭 기준정보 UX 통일 · 시안 `UserMasterDetail`).
  *
- * 서버는 역할 문자열만 준다 — 권한 자체는 클라 `ROLE_PERMISSIONS`(ui_spec
- * §7.1)가 SSOT 라 **파생으로 충분하다**. 이 화면이 그 매트릭스를 그대로 읽으
- * 므로, 역할이 실제로 무엇을 할 수 있는지 확인하려고 코드를 열 필요가 없다.
+ * 서버는 역할 문자열만 준다 — 권한 자체는 클라 `MINIMUM_ROLE`(`rbac.ts`)이 SSOT 라 **파생으로
+ * 충분하다**. 이 사용자의 역할 열만 바탕을 강조하고 「이 사용자」 배지를 단다 · 허용 = 「허용」
+ * 글자 · 아니면 「—」(색만으로 말하지 않는다 · 규칙 19).
  */
-function UserPermissionGrid({ role }: { role: string }) {
+function UserPermissionMatrix({ role }: { role: string }) {
   const { t } = useTranslation('solution');
-  const normalized = normalizeRole(role);
+  const mine = normalizeRole(role);
+  const cell = { display: 'flex', alignItems: 'center', justifyContent: 'center', alignSelf: 'stretch' } as const;
   return (
     <Box
-      sx={{
-        display: 'grid',
-        gridTemplateColumns: { xs: '1fr', sm: 'repeat(2, 1fr)' },
-        gap: 1.25,
-      }}
+      sx={{ border: '1px solid', borderColor: 'divider', borderRadius: 2, overflow: 'hidden' }}
+      data-testid="user-permission-matrix"
     >
-      {PERMISSION_ROWS.map(({ permission, labelKey }) => {
-        const allowed = hasPermission(normalized, permission);
-        return (
-          <Stack
-            key={permission}
-            direction="row"
-            alignItems="center"
-            justifyContent="space-between"
-            spacing={1}
-            sx={{
-              px: 1.75,
-              py: 1.25,
-              border: '1px solid',
-              borderColor: 'divider',
-              borderRadius: 1,
-            }}
-          >
-            <Typography sx={{ fontSize: 13 }}>{t(labelKey)}</Typography>
-            <Chip
-              size="small"
-              {...booleanStateChip(allowed)}
-              label={t(allowed ? 'users.rbac.allowed' : 'users.rbac.denied')}
-            />
-          </Stack>
-        );
-      })}
+      <Box
+        sx={{
+          display: 'grid',
+          gridTemplateColumns: MATRIX_COLUMNS,
+          px: 1.75,
+          bgcolor: 'action.hover',
+          borderBottom: '1px solid',
+          borderColor: 'divider',
+          fontSize: 11,
+          fontWeight: 700,
+          textTransform: 'uppercase',
+          letterSpacing: '.03em',
+          color: 'text.disabled',
+        }}
+      >
+        <Box sx={{ display: 'flex', alignItems: 'center', py: 1 }}>{t('users.rbac.permission')}</Box>
+        {ROLE_COLUMNS.map((column) => {
+          const isMine = column === mine;
+          return (
+            <Box
+              key={column}
+              sx={{
+                ...cell,
+                flexDirection: 'column',
+                gap: 0.5,
+                py: 1,
+                px: 0.75,
+                color: isMine ? 'primary.main' : 'text.disabled',
+                bgcolor: isMine ? mineBg : 'transparent',
+              }}
+            >
+              <span>{t(ROLE_LABEL_KEYS[column])}</span>
+              {isMine && (
+                <Chip
+                  size="small"
+                  color="primary"
+                  label={t('users.rbac.thisUser')}
+                  sx={{ height: 16, fontSize: 10, fontWeight: 700, '& .MuiChip-label': { px: 0.75 } }}
+                />
+              )}
+            </Box>
+          );
+        })}
+      </Box>
+      {PERMISSION_ROWS.map((permission) => (
+        <Box
+          key={permission}
+          sx={{
+            display: 'grid',
+            gridTemplateColumns: MATRIX_COLUMNS,
+            alignItems: 'center',
+            px: 1.75,
+            minHeight: 40,
+            borderBottom: '1px solid',
+            borderColor: 'divider',
+            '&:last-of-type': { borderBottom: 0 },
+          }}
+        >
+          <Typography sx={{ fontSize: 13, py: 1.25 }}>{t(PERMISSION_LABEL_KEYS[permission])}</Typography>
+          {ROLE_COLUMNS.map((column) => {
+            const allowed = hasPermission(column, permission);
+            const isMine = column === mine;
+            return (
+              <Box key={column} sx={{ ...cell, bgcolor: isMine ? mineBg : 'transparent' }}>
+                {allowed ? (
+                  <Box
+                    component="span"
+                    sx={
+                      isMine
+                        ? {
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            height: 20,
+                            px: 1,
+                            borderRadius: 1,
+                            fontSize: 11.5,
+                            fontWeight: 600,
+                            color: 'success.main',
+                            bgcolor: (th) => alpha(th.palette.success.main, 0.1),
+                          }
+                        : { fontSize: 11.5, fontWeight: 600, color: 'text.secondary' }
+                    }
+                  >
+                    {t('users.rbac.allowed')}
+                  </Box>
+                ) : (
+                  <Box
+                    component="span"
+                    aria-label={t('users.rbac.denied')}
+                    sx={{ fontSize: 12, fontWeight: 600, color: 'text.disabled' }}
+                  >
+                    —
+                  </Box>
+                )}
+              </Box>
+            );
+          })}
+        </Box>
+      ))}
     </Box>
   );
 }
@@ -834,13 +925,14 @@ export default function UsersView() {
               actions={
                 canEditSelected ? (
                   <>
-                    <Button size="small" variant="outlined" onClick={() => setPasswordTarget(selected)}>
+                    <Button size="small" variant="outlined" color="inherit" onClick={() => setPasswordTarget(selected)}>
                       {t('users.actions.changePassword')}
                     </Button>
                     <Button
                       size="small"
                       variant="outlined"
-                      color={isLocked(selected) ? 'primary' : 'error'}
+                      // 색 = 뜻: 잠금은 되돌릴 수 없는 쪽(error) · 해제는 보조 액션(회색).
+                      color={isLocked(selected) ? 'inherit' : 'error'}
                       startIcon={isLocked(selected) ? <LockOpenIcon /> : <LockIcon />}
                       // 자기 계정 잠금은 서버가 409 로 막는다 — 누르기 전에 비활성.
                       disabled={lockBusy || (!isLocked(selected) && selected.id === selfId)}
@@ -961,7 +1053,7 @@ export default function UsersView() {
                 {t('users.rbac.title')}
               </Typography>
               {/* 편집 중에는 초안 역할의 표 — 「역할을 바꾸면 권한 표가 함께 바뀝니다」(시안). */}
-              <UserPermissionGrid key={selected.id} role={editing ? draftRole : selected.role} />
+              <UserPermissionMatrix key={selected.id} role={editing ? draftRole : selected.role} />
               <Typography
                 variant="caption"
                 color="text.disabled"

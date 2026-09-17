@@ -1,6 +1,7 @@
 import { createContext, useContext, useMemo, useState, type ReactNode } from 'react';
-import { Box, Button, Chip, IconButton, Toolbar, Tooltip, Typography } from '@mui/material';
+import { Box, Button, Chip, Toolbar, Typography } from '@mui/material';
 import { Add as AddIcon, DeleteOutline as DeleteIcon, Edit as EditIcon } from '../icons';
+import RowIconButton from './RowIconButton';
 import {
   DataGrid,
   type GridColDef,
@@ -23,6 +24,7 @@ declare module '@mui/x-data-grid' {
 interface RowActions {
   onEdit?: (id: string | number) => void;
   onDelete?: (id: string | number) => void;
+  rowActions?: (row: Record<string, unknown>) => ReactNode;
   editableRow?: (row: Record<string, unknown>) => boolean;
   deletableRow?: (row: Record<string, unknown>) => boolean;
   deleteBlockedReason?: (row: Record<string, unknown>) => string | null | undefined;
@@ -48,42 +50,35 @@ function RowActionsCell({ id, row }: { id: string | number; row: Record<string, 
   const deleteReason = actions.deleteBlockedReason?.(row) ?? null;
   const deleteDisabled =
     deleteReason !== null || (actions.deletableRow ? !actions.deletableRow(row) : false);
-  const deleteButton = actions.onDelete && (
-    <IconButton
-      size="small"
-      onClick={(e) => {
-        e.stopPropagation();
-        actions.onDelete?.(id);
-      }}
-      disabled={deleteDisabled}
-      aria-label={t('action.delete')}
-    >
-      <DeleteIcon fontSize="small" />
-    </IconButton>
-  );
   return (
-    <Box>
+    <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5, height: '100%' }}>
+      {actions.rowActions?.(row)}
       {actions.onEdit && (
-        <IconButton
-          size="small"
+        <RowIconButton
+          title={t('action.edit')}
+          disabled={actions.editableRow ? !actions.editableRow(row) : false}
           onClick={(e) => {
             e.stopPropagation();
             actions.onEdit?.(id);
           }}
-          disabled={actions.editableRow ? !actions.editableRow(row) : false}
-          aria-label={t('action.edit')}
         >
-          <EditIcon fontSize="small" />
-        </IconButton>
+          <EditIcon />
+        </RowIconButton>
       )}
-      {deleteButton &&
-        (deleteReason ? (
-          <Tooltip title={deleteReason}>
-            <span>{deleteButton}</span>
-          </Tooltip>
-        ) : (
-          deleteButton
-        ))}
+      {actions.onDelete && (
+        <RowIconButton
+          title={t('action.delete')}
+          tooltip={deleteReason ?? undefined}
+          color="error"
+          disabled={deleteDisabled}
+          onClick={(e) => {
+            e.stopPropagation();
+            actions.onDelete?.(id);
+          }}
+        >
+          <DeleteIcon />
+        </RowIconButton>
+      )}
     </Box>
   );
 }
@@ -101,6 +96,11 @@ export interface CrudTableProps<T extends { id: string | number }> {
   onEdit?: (id: string | number) => void;
   /** 삭제 버튼 클릭 — 미지정 시 액션 컬럼에서 숨김 */
   onDelete?: (id: string | number) => void;
+  /**
+   * 편집 · 삭제 앞에 서는 행 액션(「교체」 등) — `RowIconButton` 으로 세운다. 액션은 한 열
+   * 「액션」에 모여야 줄이 흔들리지 않는다(icon-map §15).
+   */
+  rowActions?: (row: T) => ReactNode;
   /** 행별 편집 가능 여부 — false 면 편집 아이콘 비활성 (예: 논리삭제된 행) */
   editableRow?: (row: T) => boolean;
   /** 행별 삭제 가능 여부 — false 면 삭제 아이콘 비활성 (예: 자기 계정) */
@@ -171,6 +171,7 @@ export default function CrudTable<T extends { id: string | number }>({
   onAdd,
   onEdit,
   onDelete,
+  rowActions,
   editableRow,
   deletableRow,
   deleteBlockedReason,
@@ -203,13 +204,15 @@ export default function CrudTable<T extends { id: string | number }>({
   // 메모는 존재 여부(불리언)에만 의존한다.
   const hasEdit = onEdit !== undefined;
   const hasDelete = onDelete !== undefined;
+  const hasRowActions = rowActions !== undefined;
   const gridColumns: GridColDef[] = useMemo(() => {
-    if (!hasEdit && !hasDelete) return columns;
+    if (!hasEdit && !hasDelete && !hasRowActions) return columns;
     const actionColumn: GridColDef = {
       // 마지막 열에는 이름이 선다(🧭 6차 규칙 1) — 휴지통만 있고 머리가 비어 있던 자리.
       field: '_actions',
       headerName: t('action.actions'),
-      width: 100,
+      // 아이콘 28 + 간격 4 씩 — 셀 여백 24.
+      width: 24 + 32 * ((hasRowActions ? 1 : 0) + (hasEdit ? 1 : 0) + (hasDelete ? 1 : 0)),
       sortable: false,
       filterable: false,
       disableColumnMenu: true,
@@ -218,20 +221,21 @@ export default function CrudTable<T extends { id: string | number }>({
       ),
     };
     return [...columns, actionColumn];
-  }, [columns, hasEdit, hasDelete, t]);
+  }, [columns, hasEdit, hasDelete, hasRowActions, t]);
 
   // 제네릭은 여기서 끝난다 — DataGrid/컨텍스트로는 비제네릭 Record 로 한 번만
   // 좁혀 넘긴다(구 계약이 12개 호출부에 강요하던 이중캐스트의 자리).
-  const rowActions: RowActions = {
+  const actionsValue: RowActions = {
     onEdit,
     onDelete,
+    rowActions: rowActions as RowActions['rowActions'],
     editableRow: editableRow as RowActions['editableRow'],
     deletableRow: deletableRow as RowActions['deletableRow'],
     deleteBlockedReason: deleteBlockedReason as RowActions['deleteBlockedReason'],
   };
 
   return (
-    <RowActionsContext.Provider value={rowActions}>
+    <RowActionsContext.Provider value={actionsValue}>
       <Box
         sx={
           fillHeight

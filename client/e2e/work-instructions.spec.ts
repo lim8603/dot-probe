@@ -99,7 +99,7 @@ test('작업지시서 — 빈 초안 추가 → 스텝 저장(v1 제자리) → 
   expect(versions[0].restored_from).toBeNull();
 
   // ── 정리: 삭제 (핀한 솔루션이 없으니 지워진다) ───────────────────────────────
-  await page.getByRole('button', { name: '삭제', exact: true }).click();
+  await rowByName(page, name).getByRole('button', { name: '삭제' }).click();
   await page.getByRole('dialog').getByRole('button', { name: '삭제' }).click();
   await expect(page.getByRole('dialog')).toBeHidden();
   await expect(page.getByTestId('detail-edit')).toHaveCount(0);

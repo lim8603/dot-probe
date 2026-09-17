@@ -479,6 +479,8 @@
     },
     "rbac": {
       "title": "권한 (RBAC)",
+      "permission": "권한",
+      "thisUser": "이 사용자",
       "allowed": "허용",
       "denied": "거부",
       "caption": "권한은 역할에서 결정됩니다 — 사용자별 개별 권한 부여는 지원하지 않습니다."
@@ -493,7 +495,13 @@
       "fleet_manualTask": "관제 수동 작업 지시",
       "robot_read": "주행 조회",
       "robot_manualControl": "주행 수동 제어",
-      "analysis_read": "분석 조회"
+      "analysis_read": "분석 조회",
+      "solution_package_register": "소프트웨어 패키지 · 릴리즈 등록",
+      "solution_forceStop": "소프트웨어 강제 종료",
+      "fleet_override": "관제 객체 끄기 · 켜기",
+      "fleet_configRetention": "관제 보존 설정",
+      "settings_write": "전역 설정 변경",
+      "simulation_read": "시뮬레이션 조회"
     }
   },
   "common": {

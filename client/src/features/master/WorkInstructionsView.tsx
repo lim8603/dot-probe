@@ -9,6 +9,7 @@ import WorkInstructionAddDialog from './WorkInstructionAddDialog';
 import WorkInstructionDetailPanel from './WorkInstructionDetailPanel';
 import { useCrudResource } from '../../hooks/useCrudResource';
 import { useCrudGridModels } from '../../hooks/useCrudGridModels';
+import ConfirmDeleteDialog from '../../components/CrudForm/ConfirmDeleteDialog';
 import { useDebouncedCallback } from '../../hooks/useDebouncedCallback';
 import { useMasterDetailSelection } from '../../hooks/useMasterDetailSelection';
 import { usePermission } from '../auth/usePermission';
@@ -43,6 +44,10 @@ export default function WorkInstructionsView() {
     sort: 'updated_at:desc',
   });
   const grid = useCrudGridModels(crud);
+  // 삭제 = 목록 행 끝 휴지통 하나(🧭 5차 a). 상세 GET 은 중첩 `PackDetail` 이라 `useCrudEditDialog` 의
+  // 삭제 배선(행 재조회)이 맞지 않는다 — 목록 행으로 바로 확인 다이얼로그를 세운다(SwPackages 관용구).
+  const [deleting, setDeleting] = useState<WorkInstructionPack | null>(null);
+  const [removing, setRemoving] = useState(false);
   const { selected, selectedId, toggle } = useMasterDetailSelection(crud.items);
   const [createOpen, setCreateOpen] = useState(false);
 
@@ -136,6 +141,9 @@ export default function WorkInstructionsView() {
               </>
             }
             onAdd={canWrite ? () => setCreateOpen(true) : undefined}
+            onDelete={canWrite ? (id) => setDeleting(crud.items.find((p) => p.id === id) ?? null) : undefined}
+            // 핀한 솔루션이 있으면 지울 수 없다 — 꺼진 휴지통 + 사유(🧭 6차 규칙 2).
+            deleteBlockedReason={(row) => (row.referenced_by_count > 0 ? t('workInstructions.detail.referencedHint') : null)}
           />
         }
         detail={
@@ -145,13 +153,27 @@ export default function WorkInstructionsView() {
               pack={selected}
               canWrite={canWrite}
               onChanged={() => crud.refresh()}
-              onDeleted={() => {
-                if (selectedId) toggle(selectedId);
-                crud.refresh();
-              }}
             />
           ) : null
         }
+      />
+
+      <ConfirmDeleteDialog
+        open={deleting !== null}
+        targetName={deleting?.name ?? ''}
+        onConfirm={() => {
+          if (!deleting) return;
+          setRemoving(true);
+          crud
+            .remove(deleting.id)
+            .then(() => setDeleting(null))
+            .catch(() => {
+              /* 핀한 솔루션이 남아 있으면 서버가 사유를 준다(토스트) — 다이얼로그 유지 */
+            })
+            .finally(() => setRemoving(false));
+        }}
+        onClose={() => setDeleting(null)}
+        deleting={removing}
       />
 
       {createOpen && (

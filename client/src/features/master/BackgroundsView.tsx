@@ -396,15 +396,15 @@ export default function BackgroundsView() {
                     {/* 배경만 「편집」 = 「편집기 열기」(시안 C 답) — 편집기는 TASK-175 S1 이라 잠긴 채 이유를 단다. */}
                     <Tooltip title={t('backgrounds.detail.openEditorPending')}>
                       <span>
-                        <Button size="small" variant="outlined" disabled data-testid="background-open-editor">
+                        <Button size="small" variant="outlined" color="inherit" disabled data-testid="background-open-editor">
                           {t('backgrounds.detail.openEditor')}
                         </Button>
                       </span>
                     </Tooltip>
-                    {/* 기존 배경의 새 버전 = 파일 임포트(위저드). */}
+                    {/* 기존 배경의 새 버전 = 파일 임포트(위저드) — 칸의 주 액션이라 채운 primary(색 규칙). */}
                     <Button
                       size="small"
-                      variant="outlined"
+                      variant="contained"
                       startIcon={<UploadIcon />}
                       onClick={() => openWizard(selectedBackground.id, null)}
                     >

@@ -270,6 +270,7 @@ export default function SwPackagesPanel({ scope, onDrill }: SwPanelProps) {
               <Stack direction="row" spacing={1.25} sx={{ flexWrap: 'wrap', gap: 1.25 }}>
                 <Button
                   variant="outlined"
+                  color="inherit"
                   size="small"
                   onClick={() =>
                     onDrill('releases', {
@@ -284,6 +285,7 @@ export default function SwPackagesPanel({ scope, onDrill }: SwPanelProps) {
                 </Button>
                 <Button
                   variant="outlined"
+                  color="inherit"
                   size="small"
                   onClick={() =>
                     onDrill('instances', {
