@@ -43,17 +43,17 @@
 
     <div style="{{ gridHead }}">
       <div style="{{ headCellSort }}" onClick="{{ sortName }}">타입명 <span style="{{ arrowName }}">{{ arrowNameChar }}</span></div>
-      <div style="{{ headCell }}">규격</div>
-      <div style="{{ headCellNumSort }}" onClick="{{ sortInst }}"><span style="{{ arrowInst }}">{{ arrowInstChar }}</span> 인스턴스</div>
-      <div style="{{ headCellRight }}">액션</div>
+      <div style="{{ headCellPlain }}">치수(mm)</div>
+      <div style="{{ headCellNumPlain }}">중량(kg)</div>
+      <div style="{{ headCellCenter }}">액션</div>
     </div>
 
     <div style="{{ rowsBox }}">
       <sc-for list="{{ models }}" as="m" hint-placeholder-count="5">
         <div style="{{ m._rowStyle }}" onClick="{{ m._onClick }}">
           <div style="{{ mNameStyle }}">{{ m.name }}</div>
-          <div style="{{ mSpecStyle }}">{{ m.spec }}</div>
-          <div style="{{ mCountStyle }}">{{ m.instCount }}</div>
+          <div style="{{ mSpecStyle }}">{{ m.dims }}</div>
+          <div style="{{ mWeightStyle }}">{{ m.weight }}</div>
           <button style="{{ m._delStyle }}" title="{{ m.delTip }}" onClick="{{ m._onDel }}">{{ trashIconEl }}</button>
         </div>
       </sc-for>
@@ -101,8 +101,8 @@
 
       <div style="{{ attrBox }}">
         <sc-for list="{{ attrs }}" as="a" hint-placeholder-count="4">
-          <div style="min-width:0;">
-            <div style="{{ attrKey }}">{{ a.k }}</div>
+          <div style="{{ a._cell }}">
+            <div style="{{ a._keyStyle }}">{{ a.k }}</div>
             <sc-if value="{{ a.isText }}" hint-placeholder-val="{{ true }}">
               <div style="{{ attrVal }}">{{ a.v }}</div>
             </sc-if>
@@ -115,7 +115,6 @@
                     <input style="{{ axisInput }}" value="{{ ax.value }}" onChange="{{ ax._onChange }}"></input>
                   </div>
                 </sc-for>
-                <span style="{{ unitTag }}">mm</span>
               </div>
             </sc-if>
             <sc-if value="{{ a.isNum }}" hint-placeholder-val="{{ false }}">
@@ -125,13 +124,18 @@
               </div>
             </sc-if>
             <sc-if value="{{ a.isSelect }}" hint-placeholder-val="{{ false }}">
-              <div style="{{ attrSelWrap }}">
-                <select style="{{ attrSelect }}" value="{{ a.raw }}" onChange="{{ a._onChange }}">
-                  <sc-for list="{{ a.options }}" as="op" hint-placeholder-count="4">
-                    <option value="{{ op }}">{{ op }}</option>
-                  </sc-for>
-                </select>
-                <span style="{{ filterChevron }}">{{ chevronIconEl }}</span>
+              <div style="{{ attrSelCol }}">
+                <div style="{{ attrSelWrap }}">
+                  <select style="{{ attrSelect }}" value="{{ a.pick }}" onChange="{{ a._onPick }}">
+                    <sc-for list="{{ a.options }}" as="op" hint-placeholder-count="4">
+                      <option value="{{ op }}">{{ op }}</option>
+                    </sc-for>
+                  </select>
+                  <span style="{{ filterChevron }}">{{ chevronIconEl }}</span>
+                </div>
+                <sc-if value="{{ a.isCustom }}" hint-placeholder-val="{{ false }}">
+                  <input style="{{ attrCustomInput }}" value="{{ a.raw }}" onChange="{{ a._onChange }}" placeholder="{{ a.customPlaceholder }}"></input>
+                </sc-if>
               </div>
             </sc-if>
           </div>
@@ -492,16 +496,20 @@ class Component extends DCLogic {
     const mStart = s.modelPage * PAGE;
     const pageModels = sorted.slice(mStart, mStart + PAGE);
 
-    const rowBase = "display:grid; grid-template-columns:1.4fr 1.2fr 0.6fr 56px; align-items:center; gap:12px; padding:9px 16px; cursor:pointer; border-bottom:1px solid " + t.borderSoft + "; border-left:3px solid transparent;";
-    const rowSel = "display:grid; grid-template-columns:1.4fr 1.2fr 0.6fr 56px; align-items:center; gap:12px; padding:9px 16px; cursor:pointer; border-bottom:1px solid " + t.borderSoft + "; border-left:3px solid " + t.rowSelBar + "; background:" + t.rowSel + ";";
+    const rowBase = "display:grid; grid-template-columns:1.15fr 1.45fr 0.5fr 56px; align-items:center; gap:18px; padding:9px 16px; cursor:pointer; border-bottom:1px solid " + t.borderSoft + "; border-left:3px solid transparent;";
+    const rowSel = "display:grid; grid-template-columns:1.15fr 1.45fr 0.5fr 56px; align-items:center; gap:18px; padding:9px 16px; cursor:pointer; border-bottom:1px solid " + t.borderSoft + "; border-left:3px solid " + t.rowSelBar + "; background:" + t.rowSel + ";";
 
     const models = pageModels.map(m => ({
-      id: m.id, name: m.name, spec: m.spec, instCount: m.instCount,
+      // 단위는 열 제목이 든다 — 값에서 뺀다
+      id: m.id, name: m.name, spec: m.spec,
+      dims: String(m.dims).replace(/\s*mm\s*$/, ""),
+      weight: String(m.weight).replace(/\s*kg\s*$/, ""),
+      instCount: m.instCount,
       _rowStyle: m.id === s.selected ? rowSel : rowBase,
       _onClick: () => this.setState({ selected: m.id, instPage: 0 }),
       // 삭제 = 행 끝 휴지통 하나(2026-09-16 마스터) · 개체가 있으면 색을 걷고 사유를 툴팁이 든다(409)
       delTip: m.instCount ? ("개체 " + m.instCount + "개가 이 타입을 가리켜 지울 수 없습니다") : "이 타입을 지웁니다",
-      _delStyle: "justify-self:end; flex:none; width:28px; height:28px; padding:0; display:flex; align-items:center; justify-content:center; box-sizing:border-box; border-radius:4px; border:1px solid " + (m.instCount ? t.border : "rgba(211,47,47,.45)") + "; background:transparent; color:" + (m.instCount ? t.textFaint : "#D32F2F") + "; cursor:" + (m.instCount ? "default" : "pointer") + ";",
+      _delStyle: "justify-self:center; flex:none; width:28px; height:28px; padding:0; display:flex; align-items:center; justify-content:center; box-sizing:border-box; border-radius:4px; border:1px solid " + (m.instCount ? t.border : "rgba(211,47,47,.45)") + "; background:transparent; color:" + (m.instCount ? t.textFaint : "#D32F2F") + "; cursor:" + (m.instCount ? "default" : "pointer") + ";",
       _onDel: (e) => { if (e) e.stopPropagation(); },
     }));
 
@@ -518,8 +526,8 @@ class Component extends DCLogic {
       const ov = (s.typeEdits && s.editing ? s.typeEdits : {});
       const saved = (s.typeOverride || {})[sel.id] || {};
       const av = (key, base) => (ov[key] !== undefined ? ov[key] : (saved[key] !== undefined ? saved[key] : base));
-      // 값마다 맞는 편집기를 둔다(2026-09-16 마스터) — 자유 입력은 치수 · 중량 · 핸들링 · 라벨 규칙 어디에도 없다.
-      // 치수 = 축 셋(mm) · 중량 = 숫자 + kg · 핸들링 · 라벨 규칙 = 고른다(원장이 든 값 목록).
+      // 값마다 맞는 편집기를 둔다(2026-09-16 마스터) — 치수 = 축 셋(mm · W=`width_mm` · D=`length_mm` · H=`height_mm`) · 중량 = 숫자 + kg.
+      // 핸들링 · 라벨 규칙은 **사이트 어휘**다(#203 계약 답 · `GET /payloads/field-values/…`) — 고르기 + 「직접 입력…」 길을 남긴다.
       const dimsText = av("dims", sel.dims);
       const dimParts = String(dimsText).replace(/mm/g, "").split("×").map(x => x.trim());
       const setEditKey = (key, val) => this.setState(p => ({ typeEdits: Object.assign({}, p.typeEdits, { [key]: val }) }));
@@ -530,7 +538,7 @@ class Component extends DCLogic {
         this.setState(p => ({ typeEdits: Object.assign({}, p.typeEdits, { dimW: nx[0], dimD: nx[1], dimH: nx[2], dims: nx[0] + " × " + nx[1] + " × " + nx[2] + " mm" }) }));
       };
       attrs = [
-        { k: "치수", v: dimsText, kind: "axes" },
+        { k: s.editing ? "치수(mm)" : "치수", v: dimsText, kind: "axes", noUpper: true },
         { k: "중량", v: av("weight", sel.weight), key: "weight", kind: "num", unit: "kg" },
         { k: "핸들링", v: av("handling", sel.handling), key: "handling", kind: "select", options: this.HANDLING },
         { k: "라벨 규칙", v: av("labelRule", sel.labelRule), key: "labelRule", kind: "select", options: this.LABEL_RULES },
@@ -538,7 +546,13 @@ class Component extends DCLogic {
         k: a.k, v: a.v,
         raw: a.kind === "num" ? String(a.v || "").replace(/[^0-9.]/g, "") : (a.v || ""),
         unit: a.unit || "",
-        options: a.options || [],
+        options: (a.options || []).concat(a.kind === "select" ? ["직접 입력…"] : []),
+        pick: a.kind === "select" ? ((a.options || []).indexOf(a.v) !== -1 ? a.v : "직접 입력…") : "",
+        isCustom: !!s.editing && a.kind === "select" && (a.options || []).indexOf(a.v) === -1,
+        customPlaceholder: a.k === "핸들링" ? "이 현장의 낱말" : "이 현장의 라벨 규칙",
+        _onPick: (e) => setEditKey(a.key, e.target.value === "직접 입력…" ? "" : e.target.value),
+        _cell: "min-width:0;",
+        _keyStyle: "font-size:11.5px; font-weight:600; color:" + t.textFaint + "; letter-spacing:.03em; margin-bottom:4px;" + (a.noUpper ? "" : " text-transform:uppercase;"),
         isText: !s.editing,
         isAxes: !!s.editing && a.kind === "axes",
         isNum: !!s.editing && a.kind === "num",
@@ -613,9 +627,13 @@ class Component extends DCLogic {
       addBtn: "display:inline-flex; align-items:center; gap:5px; white-space:nowrap; background:" + t.primary + "; color:#fff; border:none; border-radius:4px; padding:6px 13px; font:inherit; font-size:13px; font-weight:600; cursor:pointer;",
       addBtnOutline: "white-space:nowrap; background:" + t.paper + "; color:" + t.primary + "; border:1px solid " + (dark ? "rgba(66,165,245,.5)" : "rgba(21,101,192,.5)") + "; border-radius:4px; padding:6px 14px; font:inherit; font-size:13px; font-weight:600; cursor:pointer; white-space:nowrap;",
 
-      gridHead: "display:grid; grid-template-columns:1.4fr 1.2fr 0.6fr 56px; gap:12px; padding:10px 16px; background:" + t.headBg + "; border-bottom:1px solid " + t.border + ";",
+      gridHead: "display:grid; grid-template-columns:1.15fr 1.45fr 0.5fr 56px; gap:18px; padding:10px 16px; background:" + t.headBg + "; border-bottom:1px solid " + t.border + ";",
       headCell: headCell,
       headCellRight: headCell + " text-align:right;",
+      headCellNum: headCell + " text-align:right;",
+      headCellPlain: headCell.replace("text-transform:uppercase; ", ""),
+      headCellNumPlain: headCell.replace("text-transform:uppercase; ", "") + " text-align:right;",
+      headCellCenter: headCell + " text-align:center;",
       headCellSort: headCell + " cursor:pointer; user-select:none; display:flex; align-items:center; gap:4px;",
       headCellNumSort: headCell + " cursor:pointer; user-select:none; display:flex; align-items:center; justify-content:flex-end; gap:4px;",
       arrowName: arrow(s.sortKey === "name"), arrowInst: arrow(s.sortKey === "inst"),
@@ -624,7 +642,8 @@ class Component extends DCLogic {
       rowsBox: "flex:1; overflow:auto;",
       models: models,
       mNameStyle: "font-size:13.5px; font-weight:600; color:" + t.text + ";",
-      mSpecStyle: "font-size:12.5px; color:" + t.textMute + ";",
+      mSpecStyle: "font-size:12.5px; color:" + t.textMute + "; font-variant-numeric:tabular-nums; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;",
+      mWeightStyle: "font-size:12.5px; text-align:right; color:" + t.textMute + "; font-variant-numeric:tabular-nums;",
       mCountStyle: "font-size:13.5px; font-weight:600; text-align:right; color:" + t.textMute + "; font-variant-numeric:tabular-nums;",
       chipCap: chipCap,
 
@@ -652,16 +671,20 @@ class Component extends DCLogic {
       detTitle: "font-size:16px; font-weight:600; color:" + t.text + ";",
       detSub: "font-size:13px; color:" + t.textMute + "; margin-top:5px;",
 
-      attrBox: "display:grid; grid-template-columns:repeat(3, 1fr); gap:16px 20px; padding:18px 20px; border-bottom:1px solid " + t.border + "; background:" + (dark ? "#1a1a1a" : "#fafbfc") + ";",
+      // 넷이 한 줄이다 — 치수는 축 셋이 들어가 폭을 더 든다(1.6fr)
+      attrBox: "display:grid; grid-template-columns:1.6fr 1fr 1fr 1fr; gap:16px 20px; padding:18px 20px; border-bottom:1px solid " + t.border + "; background:" + (dark ? "#1a1a1a" : "#fafbfc") + ";",
       attrKey: "font-size:11.5px; font-weight:600; color:" + t.textFaint + "; text-transform:uppercase; letter-spacing:.03em; margin-bottom:4px;",
       attrVal: "font-size:14px; font-weight:500; color:" + t.text + ";",
-      axesRow: "display:flex; align-items:stretch; gap:6px; min-width:0;",
-      axisWrap: "display:flex; align-items:stretch; min-width:0;",
+      // 축 셋은 값이 읽히는 폭을 바닥으로 든다 — 좁아지면 줄을 바꾼다(태그 넷이 값 칸을 0 으로 짜부라뜨리지 않게)
+      axesRow: "display:flex; align-items:stretch; gap:6px; min-width:0; flex-wrap:wrap;",
+      axisWrap: "display:flex; align-items:stretch; min-width:0; flex:1 1 84px;",
       axisTag: "flex:none; display:flex; align-items:center; justify-content:center; min-width:22px; padding:0 5px; box-sizing:border-box; border:1px solid " + t.border + "; border-right:none; border-radius:4px 0 0 4px; background:" + t.headBg + "; color:" + t.textFaint + "; font-size:11px; font-weight:700;",
-      axisInput: "width:100%; min-width:0; box-sizing:border-box; height:32px; padding:0 7px; border:1px solid " + t.border + "; border-radius:0 4px 4px 0; background:" + t.paper + "; color:" + t.text + "; font:inherit; font-size:13px; font-weight:600; text-align:right; font-variant-numeric:tabular-nums;",
+      axisInput: "width:100%; min-width:44px; flex:1 1 44px; box-sizing:border-box; height:32px; padding:0 7px; border:1px solid " + t.border + "; border-radius:0 4px 4px 0; background:" + t.paper + "; color:" + t.text + "; font:inherit; font-size:13px; font-weight:600; text-align:right; font-variant-numeric:tabular-nums;",
       numInput: "width:100%; min-width:0; box-sizing:border-box; height:32px; padding:0 9px; border:1px solid " + t.border + "; border-right:none; border-radius:4px 0 0 4px; background:" + t.paper + "; color:" + t.text + "; font:inherit; font-size:13px; font-weight:600; text-align:right; font-variant-numeric:tabular-nums;",
       unitTag: "flex:none; display:flex; align-items:center; padding:0 8px; box-sizing:border-box; border:1px solid " + t.border + "; border-radius:0 4px 4px 0; background:" + t.headBg + "; color:" + t.textMute + "; font-size:11.5px; font-weight:700; white-space:nowrap;",
       attrSelWrap: "position:relative; width:100%;",
+      attrSelCol: "display:flex; flex-direction:column; gap:5px; width:100%;",
+      attrCustomInput: "width:100%; box-sizing:border-box; height:32px; padding:0 9px; border-radius:4px; border:1px solid " + t.border + "; background:" + t.paper + "; color:" + t.text + "; font:inherit; font-size:13px; text-align:right; outline:none;",
       attrSelect: "width:100%; box-sizing:border-box; height:32px; padding:0 28px 0 9px; border-radius:4px; border:1px solid " + t.border + "; background:" + t.paper + "; color:" + t.text + "; font:inherit; font-size:13px; font-weight:600; appearance:none; cursor:pointer;",
       attrs: attrs,
 

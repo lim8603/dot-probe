@@ -29,7 +29,6 @@ a { color: #1565C0; text-decoration: none; } a:hover { color: #0D47A1; }
         </sc-if>
       </div>
       <div style="{{ hdrActions }}">
-        <button style="{{ promoteBtn }}" disabled="{{ promoteOff }}" title="{{ promoteTip }}" onClick="{{ onPromote }}">승격</button>
         <button style="{{ editLayoutBtn }}" disabled="{{ editLayoutOff }}" title="{{ editLayoutTip }}" onClick="{{ onEditLayout }}">레이아웃 편집</button>
         <button style="{{ bgUpdateBtn }}" disabled="{{ bgUpdateOff }}" title="{{ bgUpdateTip }}" onClick="{{ onBgUpdate }}">배경 업데이트</button>
         <button style="{{ runToggleBtn }}" disabled="{{ runToggleOff }}" title="{{ runToggleTip }}" onClick="{{ onRunToggle }}">{{ runToggleLabel }}</button>
@@ -122,7 +121,6 @@ a { color: #1565C0; text-decoration: none; } a:hover { color: #0D47A1; }
         <div style="{{ card }}">
           <div style="{{ cardHead }}">
             <span style="{{ cardTitle }}">배정 추가</span>
-            <span style="{{ modeChip }}">{{ modeChipLabel }}</span>
           </div>
           <div style="{{ assignForm }}">
             <div style="{{ fieldColSm }}">
@@ -133,25 +131,13 @@ a { color: #1565C0; text-decoration: none; } a:hover { color: #0D47A1; }
                 <option>MM-300</option>
               </select>
             </div>
-            <sc-if value="{{ isSimAssign }}" hint-placeholder-val="{{ true }}">
-              <div style="{{ fieldColXs }}">
-                <label style="{{ smallLabel }}">수량</label>
-                <div style="{{ unitWrap }}">
-                  <input style="{{ numInputSm }}" value="4" placeholder="0"></input>
-                  <span style="{{ unitTag }}">대</span>
-                </div>
-              </div>
-            </sc-if>
-            <sc-if value="{{ isInstAssign }}" hint-placeholder-val="{{ false }}">
-              <div style="{{ fieldColMd }}">
-                <label style="{{ smallLabel }}">인스턴스</label>
-                <input style="{{ selectSm }}" placeholder="시리얼 검색" value="{{ instQuery }}" onChange="{{ onInstQuery }}"></input>
-              </div>
-            </sc-if>
+            <div style="{{ fieldColMd }}">
+              <label style="{{ smallLabel }}">인스턴스</label>
+              <input style="{{ selectSm }}" placeholder="시리얼 검색" value="{{ instQuery }}" onChange="{{ onInstQuery }}"></input>
+            </div>
             <button style="{{ primaryBtnSm }}">배정 추가</button>
           </div>
-          <sc-if value="{{ isInstAssign }}" hint-placeholder-val="{{ false }}">
-            <div style="{{ pickerBox }}">
+          <div style="{{ pickerBox }}">
               <div style="{{ pickerHead }}">
                 <span style="{{ pickerHeadLabel }}">미배정 인스턴스</span>
                 <span style="{{ pickerCount }}">{{ pickedLabel }}</span>
@@ -168,8 +154,7 @@ a { color: #1565C0; text-decoration: none; } a:hover { color: #0D47A1; }
                   <div style="{{ emptyBox }}">조건에 맞는 인스턴스가 없습니다</div>
                 </sc-if>
               </div>
-            </div>
-          </sc-if>
+          </div>
         </div>
       </sc-if>
 
@@ -190,7 +175,10 @@ a { color: #1565C0; text-decoration: none; } a:hover { color: #0D47A1; }
           <sc-for list="{{ assignments }}" as="asg" hint-placeholder-count="2">
             <div style="{{ aRow }}">
               <span style="{{ tdCell }}">{{ asg.model }}</span>
-              <span style="{{ asg._valStyle }}">{{ asg.value }}</span>
+              <span style="{{ aValCell }}">
+                <span style="{{ asg._serialStyle }}">{{ asg.value }}</span>
+                <span style="{{ aCountTag }}">{{ asg.countLabel }}</span>
+              </span>
               <span style="{{ tdCellR }}">
                 <sc-if value="{{ canEditRobots }}" hint-placeholder-val="{{ false }}">
                   <button style="{{ textBtn }}">해제</button>
@@ -282,7 +270,7 @@ a { color: #1565C0; text-decoration: none; } a:hover { color: #0D47A1; }
     </sc-if>
 
     <sc-if value="{{ isGates }}" hint-placeholder-val="{{ false }}">
-      <dc-import name="GatePanel" dark="{{ dark }}" scenario="{{ gateScenario }}" candidate-name="{{ solutionName }}" candidate-sub="{{ gateCandidateSub }}" trigger-label="승격 시 · 배경 업데이트 시" hint-size="100%,520px"></dc-import>
+      <dc-import name="GatePanel" dark="{{ dark }}" state="{{ gateState }}" can-act="{{ gateCanAct }}" decided-at="{{ gateDecidedAt }}" scenario="{{ gateScenario }}" candidate-name="{{ solutionName }}" candidate-sub="{{ gateCandidateSub }}" trigger-label="승격 시 · 배경 업데이트 시" hint-size="100%,520px"></dc-import>
     </sc-if>
 
   </div>
@@ -355,7 +343,7 @@ a { color: #1565C0; text-decoration: none; } a:hover { color: #0D47A1; }
   </sc-if>
 </div>
 </x-dc>
-<script type="text/x-dc" data-dc-script data-props="{&quot;$preview&quot;:{&quot;width&quot;:1000,&quot;height&quot;:760},&quot;lifecycle&quot;:{&quot;editor&quot;:&quot;enum&quot;,&quot;default&quot;:&quot;draft&quot;,&quot;options&quot;:[&quot;draft&quot;,&quot;live&quot;,&quot;retired&quot;],&quot;tsType&quot;:&quot;string&quot;,&quot;section&quot;:&quot;상태&quot;},&quot;tab&quot;:{&quot;editor&quot;:&quot;enum&quot;,&quot;default&quot;:&quot;composition&quot;,&quot;options&quot;:[&quot;composition&quot;,&quot;robots&quot;,&quot;policies&quot;,&quot;history&quot;],&quot;tsType&quot;:&quot;string&quot;,&quot;section&quot;:&quot;상태&quot;},&quot;runMode&quot;:{&quot;editor&quot;:&quot;enum&quot;,&quot;default&quot;:&quot;sim&quot;,&quot;options&quot;:[&quot;sim&quot;,&quot;live&quot;],&quot;tsType&quot;:&quot;string&quot;,&quot;section&quot;:&quot;상태&quot;},&quot;dark&quot;:{&quot;editor&quot;:&quot;boolean&quot;,&quot;default&quot;:false,&quot;tsType&quot;:&quot;boolean&quot;,&quot;section&quot;:&quot;테마&quot;}}">
+<script type="text/x-dc" data-dc-script data-props="{&quot;$preview&quot;:{&quot;width&quot;:1000,&quot;height&quot;:760},&quot;lifecycle&quot;:{&quot;editor&quot;:&quot;enum&quot;,&quot;default&quot;:&quot;draft&quot;,&quot;options&quot;:[&quot;draft&quot;,&quot;live&quot;,&quot;retired&quot;],&quot;tsType&quot;:&quot;string&quot;,&quot;section&quot;:&quot;상태&quot;},&quot;tab&quot;:{&quot;editor&quot;:&quot;enum&quot;,&quot;default&quot;:&quot;composition&quot;,&quot;options&quot;:[&quot;composition&quot;,&quot;robots&quot;,&quot;policies&quot;,&quot;history&quot;,&quot;gates&quot;],&quot;tsType&quot;:&quot;string&quot;,&quot;section&quot;:&quot;상태&quot;},&quot;runMode&quot;:{&quot;editor&quot;:&quot;enum&quot;,&quot;default&quot;:&quot;sim&quot;,&quot;options&quot;:[&quot;sim&quot;,&quot;live&quot;],&quot;tsType&quot;:&quot;string&quot;,&quot;section&quot;:&quot;상태&quot;},&quot;canPromote&quot;:{&quot;editor&quot;:&quot;boolean&quot;,&quot;default&quot;:true,&quot;tsType&quot;:&quot;boolean&quot;,&quot;section&quot;:&quot;상태&quot;},&quot;dark&quot;:{&quot;editor&quot;:&quot;boolean&quot;,&quot;default&quot;:false,&quot;tsType&quot;:&quot;boolean&quot;,&quot;section&quot;:&quot;테마&quot;}}">
 class Component extends DCLogic {
   constructor(props) {
     super(props);
@@ -397,9 +385,11 @@ class Component extends DCLogic {
       { name: "야간 속도 제한", type: "운영", enabled: false },
       { name: "도킹 스테이션 예약 순서", type: "트래픽", enabled: true },
     ];
-    const assignments = isDraft
-      ? [{ model: "AMR-L200", value: "6대" }, { model: "AMR-S100", value: "3대" }]
-      : [{ model: "AMR-L200", value: "R-014, R-015, R-018, R-019, R-022, R-023" }, { model: "AMR-S100", value: "R-031, R-032, R-033" }];
+    // 로봇 배정 = 인스턴스 하나다(Master #201 · ADR-073) — 라이프사이클 · 실행 모드와 상관없다
+    const assignments = [
+      { model: "AMR-L200", value: "R-014 · R-015 · R-018 · R-019 · R-022 · R-023", n: 6 },
+      { model: "AMR-S100", value: "R-031 · R-032 · R-033", n: 3 },
+    ];
     const events = [
       { time: "2026-07-17 06:00", kind: "실행", title: "Stopped → Running", detail: "예약 시작", actor: "시스템", result: "정상" },
       { time: "2026-07-16 22:00", kind: "실행", title: "Running → Stopped", detail: "수동 정지", actor: "박제어", result: "정상" },
@@ -442,7 +432,7 @@ class Component extends DCLogic {
       { key: "robots", label: "로봇 배정" },
       { key: "policies", label: "규약 핀" },
       { key: "history", label: "실행 이력" },
-      { key: "gates", label: "게이트" },
+      { key: "gates", label: "승격 게이트" },
     ].map(x => ({
       label: x.label,
       _onClick: () => this.setState({ tab: x.key }),
@@ -535,12 +525,6 @@ class Component extends DCLogic {
       primaryBtn: btnBase + " border:none; background:" + t.primary + "; color:#fff;",
       outlineBtn: btnBase + " border:1px solid " + t.border + "; background:transparent; color:" + t.text + ";",
       dangerOutlineBtn: btnBase + " border:1px solid " + t.error + "; background:transparent; color:" + t.error + ";",
-      promoteOff: !isDraft,
-      promoteTip: isDraft ? "승격 게이트를 확인하고 라이브로 올립니다" : isLive ? "이미 라이브입니다 — 초안만 승격합니다" : "보관된 솔루션은 승격하지 않습니다 — 먼저 재활성화합니다",
-      promoteBtn: btnBase + (isDraft
-        ? " border:none; background:" + t.primary + "; color:#fff;"
-        : " border:none; background:" + (dark ? "#3a3a3a" : "#e0e0e0") + "; color:" + t.textFaint + "; cursor:default;"),
-      onPromote: () => { if (!isDraft) return; this.setState({ tab: "gates", notice: "승격 게이트 탭으로 이동했습니다 — 항목을 모두 통과해야 라이브가 됩니다." }); },
       editLayoutOff: !isDraft,
       editLayoutTip: isDraft ? "이 솔루션의 오버레이를 레이아웃 편집기에서 고칩니다" : "라이브 · 보관 솔루션의 레이아웃은 고치지 않습니다 — 복제해 초안에서 고칩니다",
       editLayoutBtn: btnBase + " border:1px solid " + t.border + "; background:transparent; color:" + (isDraft ? t.text : t.textFaint) + ";" + (isDraft ? "" : " cursor:default;"),
@@ -585,6 +569,10 @@ class Component extends DCLogic {
       isGates: tab === "gates",
       dark: dark,
       gateScenario: isDraft ? "fail" : "pass",
+      // 승격의 입구 = 이 탭 하나다(ADR-071) · 라이부면 실행 줄이 없다
+      gateState: isRetired ? "archived" : lifecycle,
+      gateCanAct: this.props.canPromote !== false,
+      gateDecidedAt: isDraft ? "" : "2026-07-15 09:10",
       // 후보 부제 = 배경 이름 · 버전(#195 C ③)
       gateCandidateSub: (this.props.mapName || "B동-1층") + " · " + (this.props.mapPin || "v3"),
 
@@ -622,8 +610,6 @@ class Component extends DCLogic {
       cardTitle: "font-size:13.5px; font-weight:700; color:" + t.text + ";",
       countBadge: "display:inline-flex; align-items:center; height:19px; padding:0 7px; border-radius:10px; font-size:11.5px; font-weight:700; background:" + (dark ? "rgba(66,165,245,.16)" : "rgba(21,101,192,.10)") + "; color:" + t.primary + ";",
       roChip: "margin-left:auto; display:inline-flex; align-items:center; height:20px; padding:0 9px; border-radius:10px; font-size:11px; font-weight:700; background:" + t.chipBg + "; color:" + t.chipText + ";",
-      modeChip: "margin-left:auto; display:inline-flex; align-items:center; height:20px; padding:0 9px; border-radius:10px; font-size:11px; font-weight:700; background:" + t.chipBg + "; color:" + t.chipText + ";",
-      modeChipLabel: isDraft ? "모델별 수량" : "실 인스턴스",
       thCell: thCell,
       thCellR: thCell + " text-align:right;",
       tdCell: "font-size:13px; font-weight:500; color:" + t.text + "; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;",
@@ -662,7 +648,6 @@ class Component extends DCLogic {
 
       canEditRobots: isDraft || isLive,
       readOnlyRobots: isRetired,
-      isSimAssign: isDraft, isInstAssign: isLive,
       assignForm: "display:flex; align-items:flex-end; gap:12px; flex-wrap:wrap; padding:14px 16px;",
       fieldColSm: "display:flex; flex-direction:column; gap:5px; width:180px;",
       fieldColXs: "display:flex; flex-direction:column; gap:5px; width:112px;",
@@ -717,13 +702,13 @@ class Component extends DCLogic {
 
       aHead: headBar(A_COLS),
       aRow: rowBar(A_COLS),
-      assignColLabel: isDraft ? "수량" : "배정된 인스턴스",
+      assignColLabel: "인스턴스",
       assignCount: d.assignments.length + "건",
+      aValCell: "min-width:0; display:flex; align-items:center; gap:8px;",
+      aCountTag: "flex:none; font-size:11.5px; font-weight:700; color:" + t.textMute + "; font-variant-numeric:tabular-nums;",
       assignments: d.assignments.map(a => ({
-        model: a.model, value: a.value,
-        _valStyle: isDraft
-          ? "font-size:13px; font-weight:600; color:" + t.text + "; font-variant-numeric:tabular-nums;"
-          : "font-size:12.5px; color:" + t.textMute + "; font-family:'SF Mono', 'Roboto Mono', Consolas, monospace; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;",
+        model: a.model, value: a.value, countLabel: a.n + "대",
+        _serialStyle: "min-width:0; font-size:12.5px; color:" + t.textMute + "; font-family:'SF Mono', 'Roboto Mono', Consolas, monospace; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;",
       })),
 
       pHead: headBar(P_COLS),

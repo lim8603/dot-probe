@@ -256,15 +256,7 @@
             <label style="{{ fieldLabel }}">{{ poseFieldLabel }}</label>
             <span style="{{ chipKind }}">{{ selKindLabel }}</span>
           </div>
-          <!-- 자리는 노드로 집는다(2026-09-16 마스터) — 고른 노드의 좌표가 X · Y 로 들어오고 그 뒤 손으로 고칠 수 있다 -->
-          <div style="{{ selectWrapFull }}">
-            <select style="{{ fieldSelectPlain }}" value="{{ newNode }}" onChange="{{ onNewNode }}">
-              <sc-for list="{{ nodeOptions }}" as="nd" hint-placeholder-count="7">
-                <option value="{{ nd.value }}">{{ nd.label }}</option>
-              </sc-for>
-            </select>
-            <span style="{{ filterChevron }}">{{ chevronIconEl }}</span>
-          </div>
+          <!-- 새 개체는 어느 배치에도 없다(#203 계약 답) — 노드 콤보의 원천이 없어 X · Y · θ 직접 입력만 선다 -->
           <div style="{{ dlgRow }}">
             <div style="{{ fieldColXY }}">
               <div style="{{ unitWrap }}">
@@ -284,7 +276,7 @@
               <div style="{{ fieldColXY }}">
                 <div style="{{ unitWrap }}">
                   <span style="{{ axisTag }}">θ</span>
-                  <input style="{{ fieldInputAxis }}" placeholder="0"></input>
+                  <input style="{{ fieldInputAxis }}" placeholder="0" value="{{ newTh }}" onChange="{{ onNewTh }}"></input>
                   <span style="{{ unitTag }}">°</span>
                 </div>
               </div>
@@ -293,7 +285,7 @@
               <div style="{{ fieldColXY }}">
                 <div style="{{ unitWrap }}">
                   <span style="{{ axisTag }}">θ</span>
-                  <input style="{{ fieldInputAxis }}" placeholder="0"></input>
+                  <input style="{{ fieldInputAxis }}" placeholder="0" value="{{ newTh }}" onChange="{{ onNewTh }}"></input>
                   <span style="{{ unitTag }}">°</span>
                 </div>
               </div>
@@ -332,17 +324,38 @@
             <span style="{{ filterChevron }}">{{ chevronIconEl }}</span>
           </div>
         </div>
+        <sc-if value="{{ instEditSolPick }}" hint-placeholder-val="{{ false }}">
+          <div style="{{ fieldCol }}">
+            <label style="{{ fieldLabel }}">솔루션</label>
+            <div style="{{ selectWrapFull }}">
+              <select style="{{ fieldSelectPlain }}" value="{{ instEditSol }}" onChange="{{ onInstEditSol }}">
+                <sc-for list="{{ instEditSolOptions }}" as="op" hint-placeholder-count="3">
+                  <option value="{{ op.value }}">{{ op.label }}</option>
+                </sc-for>
+              </select>
+              <span style="{{ filterChevron }}">{{ chevronIconEl }}</span>
+            </div>
+          </div>
+        </sc-if>
         <div style="{{ fieldCol }}">
           <label style="{{ fieldLabel }}">{{ poseFieldLabel }}</label>
-          <div style="{{ selectWrapFull }}">
-            <select style="{{ fieldSelectPlain }}" value="{{ instEditNode }}" onChange="{{ onInstEditNode }}">
-              <sc-for list="{{ nodeOptions }}" as="nd" hint-placeholder-count="7">
-                <option value="{{ nd.value }}">{{ nd.label }}</option>
-              </sc-for>
-            </select>
-            <span style="{{ filterChevron }}">{{ chevronIconEl }}</span>
-          </div>
-          <div style="{{ dlgRow }}">
+          <sc-if value="{{ instEditSolOne }}" hint-placeholder-val="{{ true }}">
+            <div style="{{ instEditSolRow }}">
+              <span style="{{ instEditSolKey }}">배치</span>
+              <span style="{{ instEditSolVal }}">{{ instEditSolName }}</span>
+            </div>
+          </sc-if>
+          <sc-if value="{{ instEditHasNode }}" hint-placeholder-val="{{ true }}">
+            <div style="{{ selectWrapFull }}">
+              <select style="{{ fieldSelectPlain }}" value="{{ instEditNode }}" onChange="{{ onInstEditNode }}">
+                <sc-for list="{{ instEditNodeOptions }}" as="nd" hint-placeholder-count="7">
+                  <option value="{{ nd.value }}">{{ nd.label }}</option>
+                </sc-for>
+              </select>
+              <span style="{{ filterChevron }}">{{ chevronIconEl }}</span>
+            </div>
+          </sc-if>
+          <div style="{{ dlgRow }}" title="{{ instEditPoseTip }}">
             <div style="{{ fieldColXY }}">
               <div style="{{ unitWrap }}">
                 <span style="{{ axisTag }}">X</span>
@@ -355,6 +368,13 @@
                 <span style="{{ axisTag }}">Y</span>
                 <input style="{{ fieldInputAxis }}" placeholder="0.0" value="{{ instEditY }}" onChange="{{ onInstEditY }}"></input>
                 <span style="{{ unitTag }}">m</span>
+              </div>
+            </div>
+            <div style="{{ fieldColXY }}">
+              <div style="{{ unitWrap }}">
+                <span style="{{ axisTag }}">θ</span>
+                <input style="{{ fieldInputAxis }}" placeholder="0" value="{{ instEditTh }}" onChange="{{ onInstEditTh }}"></input>
+                <span style="{{ unitTag }}">°</span>
               </div>
             </div>
           </div>
@@ -726,6 +746,24 @@ class Component extends DCLogic {
     { id: "1030", label: "", x: 32.0, y: 49.7 },
   ];
 
+  // 로봇 개체는 솔루션에 속하지 않는다(#203 계약 답) — 노드 콤보의 원천 = 그 개체가 실린 배치(`placements`)의 솔루션 오버레이.
+  // 0 = 직접 입력만 · 1 = 그 솔루션의 노드 콤보 · 여럿 = 솔루션 고르기가 앞에 선다.
+  SOLUTIONS = { "SOL-001": "A동 1층 · 라이브", "SOL-014": "A동 2층 · 초안" };
+  SOL_NODES = {
+    "SOL-001": this.NODES,
+    "SOL-014": [
+      { id: "3000", label: "적재 A", x: 8.5, y: 11.2 },
+      { id: "3010", label: "", x: 21.0, y: 14.8 },
+      { id: "3020", label: "충전 대기", x: 26.4, y: 9.6 },
+    ],
+  };
+  placementsOf(serial) {
+    const n = parseInt((String(serial).match(/(\d+)$/) || [0, 0])[1], 10) || 0;
+    if (n % 5 === 0) return [];
+    if (n % 3 === 0) return ["SOL-001", "SOL-014"];
+    return ["SOL-001"];
+  }
+
   genInstances(model) {
     const poses = [["시드 지정", "default"], ["미지정", "dashed"]];
     const dates = ["2026-06-02", "2026-05-14", "2026-04-30", "2026-03-11", "2026-02-08", "2026-01-19", "2025-12-22", "2025-11-05"];
@@ -901,7 +939,10 @@ class Component extends DCLogic {
         _swapBtn: "width:28px; height:28px; display:flex; align-items:center; justify-content:center; border:1px solid " + t.border + "; background:" + t.paper + "; color:" + t.primary + "; border-radius:4px; cursor:pointer; flex:none;",
         _onSwapClick: () => this.setState({ swapOpen: true, swapInst: r.serial, swapPick: null }),
         // 개체 편집(2026-09-16 마스터) — 개체 몫만 연다: 조직 · 자리. 시리얼 · 모델은 다른 입구가 든다
-        _onEditClick: () => this.setState({ instEdit: { serial: r.serial, org: instOrgOf(r), node: "", x: "", y: "" } }),
+        _onEditClick: () => {
+          const sols = this.placementsOf(r.serial);
+          this.setState({ instEdit: { serial: r.serial, org: instOrgOf(r), sols: sols, sol: sols.length === 1 ? sols[0] : "", node: "", x: "", y: "", th: "" } });
+        },
         org: instOrgOf(r) || "미지정",
         _orgStyle: "font-size:12.5px; color:" + (instOrgOf(r) ? t.textMute : t.textFaint) + "; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;",
         pose: (s.instPose || {})[r.serial] || r.pose,
@@ -1192,25 +1233,47 @@ class Component extends DCLogic {
       orgOptions: [{ value: "all", label: "전체 조직", sel: s.orgFilter === "all" }].concat(this.activeOrgs().map(o => ({ value: o, label: o, sel: s.orgFilter === o }))),
       onOrgFilter: (e) => this.setState({ orgFilter: e.target.value, instPage: 0 }),
 
-      // 개체 편집 다이얼로그 — 조직 · 자리(노드로 집고 좌표로 확인)
+      // 개체 편집 다이얼로그 — 조직 · 자리. 자리의 원천은 배치(0 · 1 · 여럿 · #203 계약 답)이고,
+      // 콤보는 X · Y 만 채운다 — θ 는 손 값이고 셋이 함께 서거나 함께 빈다.
       instEditOpen: !!s.instEdit,
       instEditSerial: s.instEdit ? s.instEdit.serial : "",
       closeInstEdit: () => this.setState({ instEdit: null }),
       instEditOrg: s.instEdit ? s.instEdit.org || "" : "",
       onInstEditOrg: (e) => { const v = e.target.value; this.setState(p => ({ instEdit: Object.assign({}, p.instEdit, { org: v }) })); },
+      instEditSolPick: !!(s.instEdit && (s.instEdit.sols || []).length > 1),
+      instEditSolOne: !!(s.instEdit && (s.instEdit.sols || []).length === 1),
+      instEditHasNode: !!(s.instEdit && s.instEdit.sol),
+      instEditSolName: s.instEdit && s.instEdit.sols && s.instEdit.sols.length === 1 ? this.SOLUTIONS[s.instEdit.sols[0]] : "",
+      instEditSol: s.instEdit ? s.instEdit.sol || "" : "",
+      instEditSolOptions: [{ value: "", label: "솔루션 선택" }].concat(((s.instEdit && s.instEdit.sols) || []).map(id => ({
+        value: id, label: id + " · " + (this.SOLUTIONS[id] || ""),
+      }))),
+      onInstEditSol: (e) => { const v = e.target.value; this.setState(p => ({ instEdit: Object.assign({}, p.instEdit, { sol: v, node: "" }) })); },
       instEditNode: s.instEdit ? s.instEdit.node || "" : "",
+      instEditNodeOptions: [{ value: "", label: "노드 선택 — 직접 입력" }].concat(((s.instEdit && this.SOL_NODES[s.instEdit.sol]) || []).map(n => ({
+        value: n.id,
+        label: n.id + (n.label ? " · " + n.label : "") + "  (" + n.x.toFixed(1) + ", " + n.y.toFixed(1) + ")",
+      }))),
       onInstEditNode: (e) => {
         const id = e.target.value;
-        const nd = this.NODES.filter(n => n.id === id)[0];
-        this.setState(p => ({ instEdit: Object.assign({}, p.instEdit, nd ? { node: id, x: nd.x.toFixed(1), y: nd.y.toFixed(1) } : { node: "" }) }));
+        this.setState(p => {
+          const nd = ((this.SOL_NODES[(p.instEdit || {}).sol]) || []).filter(n => n.id === id)[0];
+          return { instEdit: Object.assign({}, p.instEdit, nd ? { node: id, x: nd.x.toFixed(1), y: nd.y.toFixed(1) } : { node: "" }) };
+        });
       },
       instEditX: s.instEdit ? s.instEdit.x || "" : "",
       onInstEditX: (e) => { const v = e.target.value; this.setState(p => ({ instEdit: Object.assign({}, p.instEdit, { x: v, node: "" }) })); },
       instEditY: s.instEdit ? s.instEdit.y || "" : "",
       onInstEditY: (e) => { const v = e.target.value; this.setState(p => ({ instEdit: Object.assign({}, p.instEdit, { y: v, node: "" }) })); },
+      instEditTh: s.instEdit ? s.instEdit.th || "" : "",
+      onInstEditTh: (e) => { const v = e.target.value; this.setState(p => ({ instEdit: Object.assign({}, p.instEdit, { th: v }) })); },
+      instEditPoseTip: "X · Y · θ 는 함께 섭니다 — 하나만 비우면 저장되지 않습니다",
+      instEditSolRow: "display:flex; align-items:baseline; justify-content:space-between; gap:10px; padding:6px 10px; border-radius:4px; background:" + t.headBg + ";",
+      instEditSolKey: "font-size:11.5px; font-weight:600; color:" + t.textFaint + ";",
+      instEditSolVal: "font-size:12.5px; color:" + t.text + "; text-align:right;",
       saveInstEdit: () => this.setState(p => {
         const ed = p.instEdit || {};
-        const nd = this.NODES.filter(n => n.id === ed.node)[0];
+        const nd = ((this.SOL_NODES[ed.sol]) || []).filter(n => n.id === ed.node)[0];
         const poseText = nd ? ("노드 " + nd.id) : (ed.x && ed.y ? (ed.x + ", " + ed.y) : null);
         return {
           instEdit: null,
@@ -1238,20 +1301,11 @@ class Component extends DCLogic {
       fieldSelect: "width:100%; box-sizing:border-box; height:34px; padding:0 28px 0 28px; border-radius:4px; border:1px solid " + t.border + "; background:" + t.paper + "; color:" + t.text + "; font:inherit; font-size:13px; appearance:none; -webkit-appearance:none; cursor:pointer; outline:none;",
       fieldHelp: "font-size:11.5px; color:" + t.textFaint + "; line-height:1.5;",
       newSerial: s.newSerial, onNewSerial: (e) => this.setState({ newSerial: e.target.value }),
-      // 자리 = 노드로 집는다(2026-09-16 마스터) — 안내 줄은 걷었다(칸이 어긋나 있었다).
-      // 노드를 고르면 그 좌표가 X · Y 에 들어오고, 손으로 고치면 노드 칸은 「직접 입력」으로 돌아간다.
-      nodeOptions: [{ value: "", label: "노드 선택 — 직접 입력" }].concat(this.NODES.map(n => ({
-        value: n.id,
-        label: n.id + (n.label ? " · " + n.label : "") + "  (" + n.x.toFixed(1) + ", " + n.y.toFixed(1) + ")",
-      }))),
-      newNode: s.newNode || "",
-      onNewNode: (e) => {
-        const id = e.target.value;
-        const nd = this.NODES.filter(n => n.id === id)[0];
-        this.setState(nd ? { newNode: id, newX: nd.x.toFixed(1), newY: nd.y.toFixed(1) } : { newNode: "" });
-      },
-      newX: s.newX || "", onNewX: (e) => this.setState({ newX: e.target.value, newNode: "" }),
-      newY: s.newY || "", onNewY: (e) => this.setState({ newY: e.target.value, newNode: "" }),
+      // 자리 = X · Y · θ 직접 입력(#203 계약 답) — 새 개체는 어느 배치에도 없어 노드 콤보의 원천이 없다.
+      // 노드로 집는 것은 개체 편집(배치가 선 뒤)이 든다.
+      newX: s.newX || "", onNewX: (e) => this.setState({ newX: e.target.value }),
+      newY: s.newY || "", onNewY: (e) => this.setState({ newY: e.target.value }),
+      newTh: s.newTh || "", onNewTh: (e) => this.setState({ newTh: e.target.value }),
       selectWrapFull: "position:relative; width:100%;",
       fieldSelectPlain: "width:100%; box-sizing:border-box; height:34px; padding:0 30px 0 11px; border-radius:4px; border:1px solid " + t.border + "; background:" + t.paper + "; color:" + t.text + "; font:inherit; font-size:13.5px; appearance:none; cursor:pointer;",
       cellClearBtn: "flex:none; width:24px; height:24px; padding:0; display:flex; align-items:center; justify-content:center; border-radius:4px; border:1px solid " + t.border + "; background:" + t.paper + "; color:" + t.textMute + "; font-size:12px; cursor:pointer;",

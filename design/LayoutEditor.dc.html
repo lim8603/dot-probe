@@ -532,7 +532,7 @@ a { color: #1565C0; } a:hover { color: #0D47A1; }
               <div style="{{ fRow }}">
                 <span style="{{ fLabel }}">제약</span>
                 <div style="{{ chipsRight }}">
-                  <sc-for list="{{ constraintChips }}" as="cc" hint-placeholder-count="3">
+                  <sc-for list="{{ constraintChips }}" as="cc" hint-placeholder-count="2">
                     <div style="{{ cc._style }}" onClick="{{ cc._onClick }}">{{ cc.label }}</div>
                   </sc-for>
                 </div>
@@ -709,7 +709,8 @@ class Component extends DCLogic {
       { id: "5004", from: "1000", to: "1020", speed: 0.6 },
       { id: "5005", from: "2010", to: "1030", speed: 1.2 },
     ];
-    this.CONSTRAINTS = [{ k: "charging-only", l: "충전 전용" }, { k: "bidirectional", l: "양방향" }, { k: "no-stop", l: "정차 금지" }];
+    // 노드 제약 둘(#203 B63) — 「양방향」 칩 은퇴. 방향은 링크의 속성이고(ADR-072) 노드에는 방향이 없다
+    this.CONSTRAINTS = [{ k: "charging-only", l: "충전 전용" }, { k: "no-stop", l: "정차 금지" }];
     // 포트 별칭 표본 — 실제 값은 설비 타입 셀 배열의 label 에서 온다(#189 답 4)
     this.PORT_ALIASES = { p1: "좌측 입고구", p2: "우측 출고구" };
     // 배치(오버레이)는 개체를 가리키기만 한다 — 이름·타입·제조사는 기준정보에서 읽는다(ADR-062).
