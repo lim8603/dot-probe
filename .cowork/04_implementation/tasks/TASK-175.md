@@ -2,7 +2,7 @@
 
 | 항목 | 값 |
 |---|---|
-| 상태 | **In Progress** — ADR-064 Accepted · **S0 서버 계약 Done (#188)** · **S1 화면 골격 + 보정 · S2 벡터 편집 Done (#205)** · 다음 = S3 의 남은 몫(재핀 → 레이아웃 편집기 타일). 〔#195〕 3차 B 회신 수신. 시안 = 페이지 교체형 · 「편집기 닫기」 · 「저장」 하나 = `POST /maps/{id}/versions/vector` · 닫기 확인 · 상세 「파일로 새 버전」(임포트 전용). 계약 요청 2 = 둘 다 이미 있음(design-context §🎨 3차 B 📥) |
+| 상태 | **Done (#205)** — S0 서버 계약(#188) · S1 화면 골격 + 보정 · S2 벡터 편집 · S3 끝에서 끝 e2e(#205). 남긴 것 = B68(래스터 보정 발행 경로) · 위저드 회전 칸. 〔#195〕 3차 B 회신 수신. 시안 = 페이지 교체형 · 「편집기 닫기」 · 「저장」 하나 = `POST /maps/{id}/versions/vector` · 닫기 확인 · 상세 「파일로 새 버전」(임포트 전용). 계약 요청 2 = 둘 다 이미 있음(design-context §🎨 3차 B 📥) |
 | 담당 | Forge + Lux |
 | Milestone | MS-007 (Solution Client) |
 | Intent | INT-005 |
@@ -26,7 +26,7 @@
 | S0 | 서버 계약 — `CrsParams.rotation_deg` + 변환식 · ~~`map_versions.description`(발행 필수, ⑥)~~ **#191 폐지(0052 · ADR-064 Amendment 1 · 발행 본문에 설명 없음 · `restored_from`)** · `source_format='probe-vec'` · `GET /maps/{id}/versions/{v}/source` · 발행 본문 변형(벡터 세트 + CRS + 설명) · 래스터 회전 리샘플(bilinear) · **되돌리기 = 복원 발행**(`POST /maps/{id}/versions/{v}/restore` → v{n+1} · ADR-065 결정 5) · **저장 폴더 = 콘텐츠 해시 기준 공유**(`storage_path` 를 해시로 · 같은 해시 버전은 폴더 공유 · 참조 0 일 때 삭제) + `idx_map_versions_map_content` 유일 인덱스 제거(Master #188 확인) · 테스트 | **Done (#188)** |
 | S1 | 화면 골격 — `MapMasterDetail` 「편집」 진입 · `BackgroundEditorView`(캔버스 + 도구 열 + 속성 패널) · 벡터 미리보기(OL) · 「새 버전 발행」 다이얼로그(~~설명 필수~~ **#190 ADR-064 Amendment 1: 설명 없음** — 변경 목록 + 타일 안내 + 확인) — **보정 도구부터**(원점 집기 · 두 점 스케일 · 두 점 회전) | **Done (#205)** — 벡터 원본(DXF · probe-vec) · PNG 는 잠김(B68) |
 | S2 | 벡터 편집 — 선분 추가/삭제/끝점 이동 · 레이어 이동/추가/삭제 · 스냅(격자·끝점) · 되돌리기 | **Done (#205)** + 버전 행 「편집」(6차 g) |
-| S3 | e2e — DXF 임포트 v1 → 편집기에서 회전 보정 + 벽 추가 → 발행 v2(설명) → 솔루션 재핀 → 편집기 타일이 v2 | **편집기 몫 Done (#205 · `background-editor.spec` 둘)** · 남은 것 = 재핀 → 레이아웃 편집기 타일 v2 |
+| S3 | e2e — DXF 임포트 v1 → 편집기에서 회전 보정 + 벽 추가 → 발행 v2(설명) → 솔루션 재핀 → 편집기 타일이 v2 | **Done (#205)** — `background-editor.spec` 셋: 보정 / 벡터 편집 + 버전 행 「편집」 / **끝점 끌기 → 저장 v2 → 솔루션 핀은 v1 그대로 → 「배경 업데이트」 재핀 → 레이아웃 편집기 타일이 v2 에서만 온다** |
 
 ## 경계
 
