@@ -2,7 +2,7 @@
 
 | 항목 | 값 |
 |---|---|
-| 상태 | **Done (#204) — S1 · S2 · S3 · S4 로컬 게이트 그린.** 미룬 것 = 6차 g(배경 버전 탭 「편집」 = TASK-175 S1 뒤) · SW 지원 OS 배너(서버 집계 = B67) · 9/21 CI 풀런 |
+| 상태 | **Done (#204) — S1 · S2 · S3 · S4 · S5(🧭 운반물 원장) 로컬 게이트 그린.** 미룬 것 = 6차 g(배경 버전 탭 「편집」 = TASK-175 S1 뒤) · SW 지원 OS 배너(서버 집계 = B67) · 9/21 CI 풀런 |
 | 담당 | Forge + Lux |
 | Milestone | MS-007 |
 | Intent | INT-003 |
@@ -27,6 +27,7 @@
 | S2 | **화면** — 행 `trash` 아이콘(배경 · 작업지시서 · 작업양식 · 사용자 · 설비 개체) · 타입(모델) 띠 「삭제」(설비 · 로봇 · 운반물) · RBAC = 권한 × 역할 행렬 한 표 · 폼 컨트롤 한 키(`OrgCombo` 높이 · 반경) | **Done (#203 · #204)** — 5차 a~h · 6차 8건(#203 기록) · RBAC 행렬 · `OrgCombo`(#204 S3 기록) |
 | S3 | **액션 버튼 규칙 · 색 규칙 대조** — 기준정보 10장을 두 표(행 안 = 아이콘 28 · 머리 = 텍스트 외곽선 · 칸 머리 주 액션 = 채운 primary / 색 = 뜻 넷)와 대조해 어긋난 곳을 고친다 | **Done (#204)** — 아래 S3 기록 |
 | S4 | 게이트 | **Done (#204)** — tsc/eslint 0 · vitest 310 · e2e 8 스펙(robots · payloads · equipments · work-instructions · job-templates · users · protocols · backgrounds) 통과 · 스크린샷 5 실측 · 서버 변경 없음 |
+| S5 | **🧭 운반물 원장의 값을 읽히게**(2026-09-17 디자인 마스터 요청 · 같은 판 반입) — 목록 「규격」 → 「치수(mm)」 · 「중량(kg)」 두 열 · 치수 편집 `mm` 꼬리 걷고 라벨이 단위 · 「액션」 가운데 | **Done (#204)** — 아래 S5 기록 |
 
 ## 5차 반영 (#203 · 🧭 5차 마스터 수정 + 요청 19 정정 3 · 8) — S2 · S3 에 얹는 목록
 
@@ -105,3 +106,12 @@
 - **`OrgCombo` 한 키 = 변경 없음** — 시안은 `OrgCombo` 에 높이 · 반경 프롭을 더해 폼과 맞췄지만 구현의 `OrganizationSelect` · `ManufacturerSelect` 는 이웃 칸과 같은 `TextField size="small"` 이라 이미 한 키다. 규칙 36 의 콤보 v 왼쪽은 속성 행(`CardRow` · `editorCards` · `portFields`) 규칙이고 다이얼로그 · 편집 폼의 다른 셀렉트도 쓰지 않으므로 조직 콤보만 바꾸지 않는다.
 - **설비 타입 추가 다이얼로그 폭 = 구현에 결함 없음**(스크린샷 실측) — 시안 쪽 결함(상세 화면의 20px 들여쓰기가 다이얼로그에 겹침)이었다. `FormDialogFrame` 의 `DialogContent` 하나뿐이라 격자 · 스테퍼 · 치수 세 칸이 양옆에 가득 찬다.
 - 규칙 38 · 39 를 `frontend_ux_conventions.md` 에 세움(두 표를 한 줄로). e2e `work-instructions.spec` 삭제 단계를 행 휴지통으로. 서버 변경 없음.
+
+### S5 기록 (#204 · 🧭 운반물 원장 — 디자인 회신 반입과 같은 세션)
+
+- 목록 `_spec`(「규격」 = `400×300×150 mm · 12 kg`) → **`_dims` 「치수(mm)」 + `weight_kg` 「중량(kg)」** — 값에서 단위를 빼고(`formatSpec` 은퇴 · `formatDims` 도 꼬리 없음) 중량은 우측 정렬 · 둘 다 `tabular-nums`. 로케일 `payloads.columns.spec` 은퇴 · `dimensions` 신설 · `weight` 「중량(kg)」 · `payloads.detail.dimensions` 「치수(mm)」 3벌.
+- 치수 세 칸(카드 편집 · 추가 다이얼로그)의 `mm` endAdornment 를 걷었다 — 라벨 「치수(mm)」 가 단위를 든다(축 태그 W · D · H 는 로케일 그대로 · 추가 다이얼로그는 caption 한 줄이 라벨). 중량은 kg 꼬리 그대로(🧭).
+- **「액션」 열 = 제목 · 아이콘 가운데 정렬**(`CrudTable` `align` · `headerAlign` + 셀 `justifyContent`) — 운반물만이 아니라 전 목록(교정은 일반화).
+- **속성 라벨 대문자 변환 걷음**(`MasterDetailShell` attributes `textTransform: uppercase` 은퇴) — 스크린샷에서 「치수(MM)」 로 찍혔다. 🧭 「소문자 · 대문자 변환 없음」 · 시안 `attrKey` 도 변환이 없다. 전 상세 카드 공통.
+- 구현 대상 아님: 「인스턴스」 열(구현 목록에 원래 없음 · 수는 상세 머리 배지) · 속성 넷 한 줄(구현은 속성 행 규칙 36 · 순서는 같음).
+- 게이트: tsc/eslint 0 · vitest 310 · e2e payloads · robots 통과(목록 + 상세 값 둘 = `toHaveCount(2)`) · 스크린샷 2(편집 카드 · 추가 다이얼로그). 서버 변경 없음.
