@@ -807,6 +807,126 @@ async fn a_png_publishes_with_no_layers_and_an_operator_supplied_scale() {
     cleanup(&pool, map_id).await;
 }
 
+/// A picture's only correction is its CRS (B68): republishing the stored PNG
+/// under a new scale yields the next version — same source, new extent — and
+/// republishing under the CRS it already has is the duplicate the lineage
+/// already refuses.
+async fn republish(app: &Router, map_id: Uuid, version_id: &str, crs: Value) -> common::Reply {
+    common::admin_request(
+        app,
+        "POST",
+        &format!("/api/v1/maps/{map_id}/versions/{version_id}/republish"),
+        Some(json!({ "crs": crs })),
+        None,
+    )
+    .await
+}
+
+#[tokio::test]
+async fn a_png_republishes_under_a_new_crs_as_the_next_version() {
+    let Some(Fixture { app, pool }) = common::fixture().await else {
+        return;
+    };
+    let map_id = create_map(&app, "배경-래스터-재발행").await;
+    let image = std::fs::read(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../client/e2e/fixtures/site-plan.png"
+    ))
+    .expect("e2e PNG fixture is readable");
+    let (_, staged) = stage(&app, "floor-plan.png", &image).await;
+    let first = publish_and_wait(
+        &app,
+        map_id,
+        json!({ "import_id": staged["import_id"], "source_filename": "floor-plan.png",
+                "layer_mapping": [],
+                "crs": { "unit_scale": 0.05, "origin_x": 0.0, "origin_y": 0.0,
+                         "y_axis_down": true } }),
+    )
+    .await;
+    assert_eq!(first.status, StatusCode::OK, "{:?}", first.body);
+    let first_id = first.body["id"].as_str().unwrap().to_owned();
+
+    // The editor's starting point for a picture is its frame: the pixel
+    // rectangle on one drawing layer, under the CRS it was published with.
+    let source = common::admin_request(
+        &app,
+        "GET",
+        &format!("/api/v1/maps/{map_id}/versions/{first_id}/source"),
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(source.status, StatusCode::OK, "{:?}", source.body);
+    assert_eq!(source.body["source_format"], "PNG");
+    assert_eq!(source.body["source"]["layers"][0]["name"], "frame");
+    assert_eq!(
+        source.body["source"]["segments"].as_array().unwrap().len(),
+        4
+    );
+    assert!((source.body["source"]["segments"][1]["x1"].as_f64().unwrap() - 400.0).abs() < 1e-9);
+    assert!((source.body["crs"]["unit_scale"].as_f64().unwrap() - 0.05).abs() < 1e-12);
+
+    // Twice the scale: the same 400 px picture is now 40 m wide.
+    let accepted = republish(
+        &app,
+        map_id,
+        &first_id,
+        json!({ "unit_scale": 0.1, "origin_x": 2.0, "origin_y": 0.0, "y_axis_down": true }),
+    )
+    .await;
+    let second = wait_for_version(&app, map_id, accepted).await;
+    assert_eq!(second.status, StatusCode::OK, "{:?}", second.body);
+    assert_eq!(second.body["version_no"], 2);
+    assert_eq!(second.body["source_format"], "PNG");
+    assert_eq!(second.body["source_filename"], "floor-plan.png");
+    assert!((second.body["crs"]["unit_scale"].as_f64().unwrap() - 0.1).abs() < 1e-12);
+    let extent = &second.body["extent"];
+    assert!(
+        (extent["max_x"].as_f64().unwrap() - extent["min_x"].as_f64().unwrap() - 40.0).abs() < 1e-6,
+        "{extent:?}"
+    );
+    assert!(
+        (extent["min_x"].as_f64().unwrap() - 2.0).abs() < 1e-6,
+        "{extent:?}"
+    );
+    assert_ne!(second.body["content_hash"], first.body["content_hash"]);
+    assert!(second.body["tile_count"].as_i64().unwrap() > 0);
+
+    // The CRS it already has is not a new version.
+    let duplicate = republish(
+        &app,
+        map_id,
+        &first_id,
+        json!({ "unit_scale": 0.05, "origin_x": 0.0, "origin_y": 0.0, "y_axis_down": true }),
+    )
+    .await;
+    assert_eq!(
+        duplicate.status,
+        StatusCode::CONFLICT,
+        "{:?}",
+        duplicate.body
+    );
+
+    // And a bad CRS is refused before anything is queued.
+    let bad = republish(
+        &app,
+        map_id,
+        &first_id,
+        json!({ "unit_scale": 0.0, "origin_x": 0.0, "origin_y": 0.0, "y_axis_down": true }),
+    )
+    .await;
+    assert_eq!(
+        bad.status,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "{:?}",
+        bad.body
+    );
+
+    let _ = tokio::fs::remove_dir_all(first.body["storage_path"].as_str().unwrap()).await;
+    let _ = tokio::fs::remove_dir_all(second.body["storage_path"].as_str().unwrap()).await;
+    cleanup(&pool, map_id).await;
+}
+
 #[tokio::test]
 async fn import_requires_the_master_write_tier() {
     let Some(app) = common::router().await else {

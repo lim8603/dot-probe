@@ -92,10 +92,6 @@ const SOURCE_FORMAT_PNG: &str = "PNG";
 /// hash, tiles). Also what a blank background is made of (its frame).
 const SOURCE_FORMAT_VEC: &str = "probe-vec";
 
-/// What the editor may not work on: a picture has no segments to edit.
-const RASTER_HAS_NO_SOURCE: &str =
-    "a raster (PNG) background has no vector source — only its CRS can be corrected";
-
 /// Rejection for re-publishing an identical drawing + mapping + CRS into the
 /// same lineage (an application pre-check since 0046 — the schema allows the
 /// duplicate so that a *restore* can re-publish old content, ADR-065 결정 5).
@@ -243,6 +239,14 @@ pub struct PublishBlankVersion {
     pub height_m: f64,
 }
 
+/// `POST /maps/{id}/versions/{v}/republish` — the same stored source under a
+/// new CRS (B68). What "calibrate only" means for a picture, and the cheap way
+/// to re-place a drawing without touching its segments.
+#[derive(Debug, Deserialize, ToSchema)]
+pub struct RepublishVersion {
+    pub crs: CrsParams,
+}
+
 /// What the editor opens: the version's vector document plus the CRS it was
 /// published with. DXF versions are parsed on demand; `probe-vec` is read back.
 #[derive(Debug, Serialize, ToSchema)]
@@ -318,6 +322,10 @@ pub fn routes() -> Router<AppState> {
         .route(
             "/maps/{map_id}/versions/{version_id}/restore",
             post(restore_version),
+        )
+        .route(
+            "/maps/{map_id}/versions/{version_id}/republish",
+            post(republish_version),
         )
         .route(
             "/maps/{map_id}/versions/{version_id}/tiles/{z}/{x}/{y}",
@@ -571,42 +579,7 @@ async fn publish_blank(
             "width_m and height_m must be positive finite metres".to_owned(),
         ));
     }
-    let document = VectorSource {
-        layers: vec![VectorLayer {
-            name: "frame".to_owned(),
-            semantic: LayerSemantic::Drawing,
-        }],
-        segments: vec![
-            VectorSegment {
-                layer: 0,
-                x1: 0.0,
-                y1: 0.0,
-                x2: w,
-                y2: 0.0,
-            },
-            VectorSegment {
-                layer: 0,
-                x1: w,
-                y1: 0.0,
-                x2: w,
-                y2: h,
-            },
-            VectorSegment {
-                layer: 0,
-                x1: w,
-                y1: h,
-                x2: 0.0,
-                y2: h,
-            },
-            VectorSegment {
-                layer: 0,
-                x1: 0.0,
-                y1: h,
-                x2: 0.0,
-                y2: 0.0,
-            },
-        ],
-    };
+    let document = frame_document(w, h);
     let crs = CrsParams {
         unit_scale: 1.0,
         origin_x: 0.0,
@@ -628,6 +601,101 @@ async fn publish_blank(
         prepared,
     )
     .await
+}
+
+/// `POST /maps/{map_id}/versions/{version_id}/republish` — re-place a stored
+/// source under a new CRS as the next version (B68).
+///
+/// One shape for every format, because the operation is the same: read the
+/// copy the publish kept, derive again with the new CRS, render, record. A
+/// picture keeps no layers; a drawing keeps the mapping it was published with;
+/// an authored set is read back as written. The duplicate check still applies —
+/// the same CRS on the same source is the version that already exists.
+async fn republish_version(
+    State(state): State<AppState>,
+    Path((map_id, version_id)): Path<(Uuid, Uuid)>,
+    user: AuthUser,
+    Json(body): Json<RepublishVersion>,
+) -> ApiResult<(StatusCode, Json<MapVersionJob>)> {
+    let version = fetch(&state, map_id, version_id).await?;
+    body.crs.validate().map_err(ApiError::Validation)?;
+    let path = FsPath::new(&version.storage_path).join(source_file_name(&version.source_format));
+    let source = tokio::fs::read(&path).await.map_err(|_| {
+        ApiError::Conflict(
+            "this version's source is missing on disk — it cannot be republished".to_owned(),
+        )
+    })?;
+    let (source, prepared) = match version.source_format.as_str() {
+        SOURCE_FORMAT_VEC => {
+            let document = serde_json::from_slice::<VectorSource>(&source).map_err(|err| {
+                ApiError::Internal(format!("stored vector source does not parse: {err}"))
+            })?;
+            prepare_vector(&document, &body.crs)?
+        }
+        format => {
+            // The wizard's request, rebuilt from what the version recorded: a
+            // raster carries an empty mapping, a drawing its classified layers.
+            let layer_mapping = if format == SOURCE_FORMAT_PNG {
+                Vec::new()
+            } else {
+                version
+                    .layer_mapping
+                    .0
+                    .iter()
+                    .map(|m| LayerAssignment {
+                        layer: m.layer.clone(),
+                        semantic: m.semantic,
+                    })
+                    .collect()
+            };
+            let request = PublishMapVersion {
+                import_id: Uuid::nil(),
+                source_filename: None,
+                layer_mapping,
+                crs: body.crs,
+            };
+            let prepared = prepare(&source, &request)?;
+            (source, prepared)
+        }
+    };
+    reject_duplicate(&state, map_id, &prepared.content_hash).await?;
+    queue_publish(
+        &state,
+        &user,
+        map_id,
+        Uuid::new_v4(),
+        None,
+        source,
+        version.source_filename,
+        body.crs,
+        prepared,
+    )
+    .await
+}
+
+/// A rectangle `w × h` in source units on a single drawing-class `frame` layer:
+/// what a blank background is made of, and what the editor is handed for a
+/// picture (its pixel bounds — the only geometry a raster has).
+fn frame_document(w: f64, h: f64) -> VectorSource {
+    let seg = |x1, y1, x2, y2| VectorSegment {
+        layer: 0,
+        x1,
+        y1,
+        x2,
+        y2,
+    };
+    VectorSource {
+        layers: vec![VectorLayer {
+            name: "frame".to_owned(),
+            semantic: LayerSemantic::Drawing,
+        }],
+        segments: vec![
+            seg(0.0, 0.0, w, 0.0),
+            seg(w, 0.0, w, h),
+            seg(w, h, 0.0, h),
+            seg(0.0, h, 0.0, 0.0),
+        ],
+    }
 }
 
 async fn require_map(state: &AppState, map_id: Uuid) -> ApiResult<()> {
@@ -1048,7 +1116,10 @@ async fn restore_version(
 /// `GET /maps/{map_id}/versions/{version_id}/source` — the editor's starting
 /// point (ADR-064 결과). A DXF version is parsed from its stored copy and its
 /// layer semantics re-attached from `layer_mapping`; a `probe-vec` version is
-/// read back as written; a raster has no vector source (422).
+/// read back as written; a raster answers its **frame** — the pixel rectangle
+/// as four drawing segments (B68) — so the editor can show where the picture
+/// lands under a corrected CRS. `source_format` tells the caller which it got;
+/// a raster's frame is not a document to publish through `/versions/vector`.
 async fn get_source(
     State(state): State<AppState>,
     Path((map_id, version_id)): Path<(Uuid, Uuid)>,
@@ -1057,7 +1128,12 @@ async fn get_source(
     let path = FsPath::new(&version.storage_path).join(source_file_name(&version.source_format));
     let source = match version.source_format.as_str() {
         SOURCE_FORMAT_PNG => {
-            return Err(ApiError::Validation(RASTER_HAS_NO_SOURCE.to_owned()));
+            let bytes = tokio::fs::read(&path).await.map_err(|err| {
+                ApiError::Internal(format!("version source is missing on disk: {err}"))
+            })?;
+            let image = decode_png(&bytes)
+                .map_err(|err| ApiError::Internal(format!("stored PNG does not decode: {err}")))?;
+            frame_document(f64::from(image.width()), f64::from(image.height()))
         }
         SOURCE_FORMAT_VEC => {
             let bytes = tokio::fs::read(&path).await.map_err(|err| {

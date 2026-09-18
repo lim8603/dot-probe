@@ -347,8 +347,7 @@ fn require_database_url() -> Option<String> {
     };
     let database = url
         .rsplit_once('/')
-        .map(|(_, tail)| tail.split('?').next().unwrap_or(tail))
-        .unwrap_or("");
+        .map_or("", |(_, tail)| tail.split('?').next().unwrap_or(tail));
     assert!(
         database.ends_with("_test"),
         "TEST_DATABASE_URL names `{database}` — the suites write for real, so the database \

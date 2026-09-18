@@ -118,6 +118,11 @@ const EXPECTED: &[(&str, &str, Tier)] = &[
         "/maps/{map_id}/versions/{version_id}/restore",
         Tier::Administrator,
     ),
+    (
+        "POST",
+        "/maps/{map_id}/versions/{version_id}/republish",
+        Tier::Administrator,
+    ),
     // Reclaiming a published background's assets edits master data, and the
     // handler additionally refuses the newest version of a referenced
     // background (ADR-028 §7) — the tier is the outer gate, not the guard.
@@ -471,6 +476,9 @@ fn probe_body(method: &str, path: &str) -> Option<Value> {
         ("POST", "/maps/{map_id}/versions/{version_id}/restore") => {
             Some(json!({ "description": "authz-sweep" }))
         }
+        ("POST", "/maps/{map_id}/versions/{version_id}/republish") => Some(json!({
+            "crs": { "unit_scale": 1.0, "origin_x": 0.0, "origin_y": 0.0, "y_axis_down": false },
+        })),
         // 설치본은 필수 필드가 둘이라 `{}` 로는 **게이트 앞에서** `Json` 추출기가
         // 422 를 낸다 — 그러면 스윕이 인가가 아니라 역직렬화를 재고 있는 셈이다.
         // 존재하지 않는 빌드를 가리켜 게이트 **뒤에서** 죽게 만든다(23503 → 422).

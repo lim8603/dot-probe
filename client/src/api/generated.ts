@@ -1207,6 +1207,14 @@ export interface components {
          * @enum {string}
          */
         ReleaseOs: "linux" | "windows" | "macos";
+        /**
+         * @description `POST /maps/{id}/versions/{v}/republish` — the same stored source under a
+         *     new CRS (B68). What "calibrate only" means for a picture, and the cheap way
+         *     to re-place a drawing without touching its segments.
+         */
+        RepublishVersion: {
+            crs: components["schemas"]["CrsParams"];
+        };
         /** @description `GET /robot-catalog` — the three lists the model form is built from. */
         RobotCatalog: {
             batteries: string[];

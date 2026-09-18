@@ -2451,6 +2451,18 @@
           "macos"
         ]
       },
+      "RepublishVersion": {
+        "type": "object",
+        "description": "`POST /maps/{id}/versions/{v}/republish` — the same stored source under a\nnew CRS (B68). What \"calibrate only\" means for a picture, and the cheap way\nto re-place a drawing without touching its segments.",
+        "required": [
+          "crs"
+        ],
+        "properties": {
+          "crs": {
+            "$ref": "#/components/schemas/CrsParams"
+          }
+        }
+      },
       "RobotCatalog": {
         "type": "object",
         "description": "`GET /robot-catalog` — the three lists the model form is built from.",

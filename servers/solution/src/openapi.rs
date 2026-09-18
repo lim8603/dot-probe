@@ -89,6 +89,7 @@ use crate::entities::{
         map_versions::PublishMapVersion,
         map_versions::PublishVectorVersion,
         map_versions::PublishBlankVersion,
+        map_versions::RepublishVersion,
         map_versions::VectorSource,
         map_versions::VectorLayer,
         map_versions::VectorSegment,
