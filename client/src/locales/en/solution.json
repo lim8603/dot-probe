@@ -1758,6 +1758,7 @@
       "placeholderTitle": "Select a package",
       "placeholderDescription": "Pick a package to review its target, release history, and install count.",
       "manufacturer": "Manufacturer",
+      "supportedOs": "Supported OS",
       "drillTitle": "Go down from this package",
       "drillReleases": "View {{count}} releases",
       "drillInstances": "View {{count}} instances",

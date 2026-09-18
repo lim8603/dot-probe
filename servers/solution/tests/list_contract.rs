@@ -247,6 +247,7 @@ const SWEEP: &[SweepRow] = &[
             ("target_device_type", "robot"),
             ("name", "x"),
             ("description", "x"),
+            ("os_list", "x"),
         ],
     ),
     (

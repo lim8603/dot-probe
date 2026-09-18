@@ -1758,6 +1758,7 @@
       "placeholderTitle": "请选择软件包",
       "placeholderDescription": "选择一个软件包即可查看其分类、版本历史与安装数量。",
       "manufacturer": "制造商",
+      "supportedOs": "支持的操作系统",
       "drillTitle": "从此软件包下钻",
       "drillReleases": "查看 {{count}} 个版本",
       "drillInstances": "查看 {{count}} 个安装实例",

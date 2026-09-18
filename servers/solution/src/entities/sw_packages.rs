@@ -57,7 +57,8 @@ const SPEC: ListSpec = ListSpec {
         // 소유자가 아니라 **제조사**를 든다.
         ("manufacturer_id", ExactKind::Uuid),
     ],
-    filter_like: &["name", "description"],
+    // `os_list` like the release list — "windows" narrows to families that ship one.
+    filter_like: &["name", "description", "os_list"],
 };
 
 /// 목록 행 — 뷰 `sw_packages_list` 의 컬럼과 1:1.
@@ -79,6 +80,10 @@ pub struct SwPackage {
     /// `1.10.0 < 1.9.0` 이라 거짓말을 한다(0031 주석).
     pub latest_version: Option<String>,
     pub instance_count: i64,
+    /// Supported OS set, derived from every release artifact of the family (0071 · B67):
+    /// `"linux,windows"` sorted, `""` when no release exists. Same fold as
+    /// `SwRelease::os_list`, so one client parser reads both.
+    pub os_list: String,
 }
 
 /// 기반 테이블 행 — 쓰기 응답이 이것을 돌려준다(뷰는 `RETURNING *` 가 파생 컬럼을

@@ -1889,6 +1889,12 @@ export interface components {
             manufacturer_name?: string | null;
             /** @description 계열 이름 = 모델. 유일하다. */
             name: string;
+            /**
+             * @description Supported OS set, derived from every release artifact of the family (0071 · B67):
+             *     `"linux,windows"` sorted, `""` when no release exists. Same fold as
+             *     `SwRelease::os_list`, so one client parser reads both.
+             */
+            os_list: string;
             /** Format: int64 */
             release_count: number;
             /** @description 배포 대상 **라벨**(D3) — 설치를 막지 않는다. */

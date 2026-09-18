@@ -3880,7 +3880,8 @@
           "created_at",
           "updated_at",
           "release_count",
-          "instance_count"
+          "instance_count",
+          "os_list"
         ],
         "properties": {
           "created_at": {
@@ -3925,6 +3926,10 @@
           "name": {
             "type": "string",
             "description": "계열 이름 = 모델. 유일하다."
+          },
+          "os_list": {
+            "type": "string",
+            "description": "Supported OS set, derived from every release artifact of the family (0071 · B67):\n`\"linux,windows\"` sorted, `\"\"` when no release exists. Same fold as\n`SwRelease::os_list`, so one client parser reads both."
           },
           "release_count": {
             "type": "integer",

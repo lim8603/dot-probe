@@ -221,6 +221,17 @@ async fn a_second_os_build_joins_the_same_release() {
     assert_eq!(artifacts.len(), 2, "두 OS 빌드가 한 버전에 붙는다");
     assert_eq!(second["os_list"], "linux,windows");
 
+    // 계열 행도 같은 합집합을 든다 (0071 · B67) — 배너의 「지원 OS」 가 여기서 읽는다.
+    let (status, family) = send(
+        &fx.app,
+        "GET",
+        &format!("/api/v1/sw-packages/{package_id}"),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "body = {family}");
+    assert_eq!(family["os_list"], "linux,windows");
+
     // 그리고 두 OS 모두 배포 판정이 선다.
     for os in ["linux", "windows"] {
         let id = second["id"].as_str().unwrap();
