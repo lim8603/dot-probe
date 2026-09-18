@@ -1217,8 +1217,7 @@
       "scaleValue": "1 drawing unit = {{metres}} m",
       "floor": "Floor",
       "openEditor": "Open editor",
-      "openEditorNoVersion": "No published version yet",
-      "openEditorRaster": "A raster (PNG) source has no segments, so the editor cannot open it"
+      "openEditorNoVersion": "No published version yet"
     },
     "editor": {
       "close": "Close editor",
@@ -1231,7 +1230,8 @@
       "save": "Save",
       "loading": "Loading the background…",
       "loadFailed": "Could not open the background",
-      "rasterOnly": "A raster (PNG) source has no segments, so this editor cannot open it",
+      "calibrateOnly": "Calibrate only",
+      "rasterNote": "Raster source — there are no segments to edit",
       "noVersion": "No published version yet",
       "tools": {
         "select": "Select · move endpoints",

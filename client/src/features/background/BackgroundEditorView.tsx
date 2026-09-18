@@ -34,7 +34,7 @@ import { usePermission } from '../auth/usePermission';
 import { formatCoordinate, formatScale } from '../layout/mapProjection';
 import { awaitMapVersionJob } from '../master/mapVersionJobs';
 import { useMapVersions } from '../master/useMapVersions';
-import BackgroundCanvas, { type BackgroundTool, type CanvasMark } from './BackgroundCanvas';
+import BackgroundCanvas, { type BackgroundTiles, type BackgroundTool, type CanvasMark } from './BackgroundCanvas';
 import { CalibratePanel, LayerPanel, SegmentDrawPanel, SegmentPanel, type PickKind, type PickState } from './backgroundPanels';
 import {
   addSegment,
@@ -55,6 +55,7 @@ type BackgroundMap = components['schemas']['Map'];
 type MapVersion = components['schemas']['MapVersion'];
 type MapVersionJob = components['schemas']['MapVersionJob'];
 type PublishVectorVersion = components['schemas']['PublishVectorVersion'];
+type RepublishVersion = components['schemas']['RepublishVersion'];
 
 const LIST_PATH = '/master/backgrounds';
 
@@ -89,6 +90,8 @@ const TOOL_HINTS = {
  * 배경 편집기 (TASK-175 · ADR-064) — 배경 페이지를 교체하는 전면 화면이다(디자인 D-B1).
  * 버튼은 「저장」 하나이고 저장 = v{n+1} 발행이다(D-B2 · 초안 버전은 서버에 없다).
  * 도구 넷 = 선택(끝점 이동) · 선분 · 레이어 · 보정(원점 · 스케일 · 회전).
+ * 래스터(PNG)는 **보정만**이다(B68) — 도구는 보정 하나, 문서는 그림의 틀, 저장은 같은 그림을 새
+ * 보정으로 다시 발행하는 `republish` 다. 타일은 발행 자리에 깔려 집기의 바탕이 된다.
  */
 export default function BackgroundEditorView() {
   const { id } = useParams<{ id: string }>();
@@ -125,8 +128,7 @@ export default function BackgroundEditorView() {
     navigate(LIST_PATH, { state: { ...back, name: map?.name ?? '' } satisfies BackgroundEditorReturn });
 
   let problem: string | null = null;
-  if (versions.error || (source.error && !source.raster)) problem = t('backgrounds.editor.loadFailed');
-  else if (source.raster) problem = t('backgrounds.editor.rasterOnly');
+  if (versions.error || source.error) problem = t('backgrounds.editor.loadFailed');
   else if (!versions.loading && !fromVersion) problem = t('backgrounds.editor.noVersion');
 
   return (
@@ -152,6 +154,7 @@ export default function BackgroundEditorView() {
             fromVersion={fromVersion}
             nextVersionNo={(versions.versions[0]?.version_no ?? fromVersion.version_no) + 1}
             baseline={baseline}
+            raster={source.raster}
             onClose={close}
           />
         ) : (
@@ -166,7 +169,7 @@ export default function BackgroundEditorView() {
             </HeaderBand>
             <Box sx={{ flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center', p: 3 }}>
               {problem ? (
-                <Alert severity={source.raster ? 'info' : 'error'} data-testid="background-editor-problem">
+                <Alert severity="error" data-testid="background-editor-problem">
                   {problem}
                 </Alert>
               ) : (
@@ -204,6 +207,7 @@ function EditorBody({
   fromVersion,
   nextVersionNo,
   baseline,
+  raster,
   onClose,
 }: {
   mapId: string;
@@ -211,6 +215,8 @@ function EditorBody({
   fromVersion: MapVersion;
   nextVersionNo: number;
   baseline: BackgroundDoc;
+  /** 래스터(PNG) — 보정만 · 저장 = republish (B68). */
+  raster: boolean;
   onClose: (back: Omit<BackgroundEditorReturn, 'name'>) => void;
 }) {
   const { t } = useTranslation('solution');
@@ -220,9 +226,9 @@ function EditorBody({
   const history = useBackgroundHistory(baseline);
   const { doc, changes } = history;
 
-  const [tool, setTool] = useState<BackgroundTool>('select');
+  const [tool, setTool] = useState<BackgroundTool>(raster ? 'calibrate' : 'select');
   // 겹쳐 보기가 뜻을 갖는 자리는 보정뿐이다(디자인 B 답) — 상태가 아니라 도구에 물린다. 머리 토글로 언제든 뒤집는다.
-  const [ghost, setGhost] = useState(false);
+  const [ghost, setGhost] = useState(raster);
   const [snap, setSnap] = useState(true);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [hiddenLayers, setHiddenLayers] = useState<ReadonlySet<string>>(() => new Set());
@@ -244,6 +250,9 @@ function EditorBody({
     };
   }, []);
 
+  // 래스터의 도구 열은 보정 하나다 — 선분도 레이어도 없다.
+  const tools = raster ? TOOLS.filter((item) => item.key === 'calibrate') : TOOLS;
+
   const chooseTool = (next: BackgroundTool) => {
     setTool(next);
     setGhost(next === 'calibrate');
@@ -264,15 +273,20 @@ function EditorBody({
   // 그릴 레이어 = 고른 것, 없거나 지워졌으면 첫 레이어.
   const drawLayer = doc.source.layers.find((layer) => layer.id === drawLayerId) ?? doc.source.layers[0] ?? null;
 
+  // 집는 바탕의 보정 — 래스터는 타일이 **발행 자리**에 깔려 있으니 집은 점을 출발 보정으로 되돌려야
+  // 그 픽셀이다. 벡터는 문서가 현재 보정으로 다시 그려지므로 현재 보정이다.
+  const viewCrs = raster ? baseline.crs : doc.crs;
+
   const handlePick = useCallback(
     (site: Point) => {
       if (!pick) return;
+      const at = invertCrs(viewCrs, site);
       if (pick.kind === 'origin') {
-        setCrs(moveOrigin(doc.crs, site));
+        const under = applyCrs(doc.crs, at.x, at.y);
+        setCrs(moveOrigin(doc.crs, under));
         setPick(null);
         return;
       }
-      const at = invertCrs(doc.crs, site);
       if (!pick.first) {
         setPick({ kind: pick.kind, first: at });
         return;
@@ -282,7 +296,7 @@ function EditorBody({
       else setRotatePair([pick.first, at]);
       setPick(null);
     },
-    [pick, doc.crs, setCrs],
+    [pick, doc.crs, viewCrs, setCrs],
   );
 
   const handleDraw = useCallback(
@@ -311,21 +325,34 @@ function EditorBody({
   }, [selected, doc.source, setSource]);
 
   const scaleSite = useMemo(
-    () => (scalePair ? scalePair.map((p) => applyCrs(doc.crs, p.x, p.y)) : null),
-    [scalePair, doc.crs],
+    () => (scalePair ? scalePair.map((p) => applyCrs(viewCrs, p.x, p.y)) : null),
+    [scalePair, viewCrs],
   );
   const rotateSite = useMemo(
-    () => (rotatePair ? rotatePair.map((p) => applyCrs(doc.crs, p.x, p.y)) : null),
-    [rotatePair, doc.crs],
+    () => (rotatePair ? rotatePair.map((p) => applyCrs(viewCrs, p.x, p.y)) : null),
+    [rotatePair, viewCrs],
   );
   const marks = useMemo<CanvasMark[]>(() => {
     if (tool !== 'calibrate') return [];
     const out: CanvasMark[] = [];
     if (scaleSite) out.push({ id: 'scale', points: scaleSite, label: `${fmt(distance(scaleSite[0], scaleSite[1]))} m` });
     if (rotateSite) out.push({ id: 'rotate', points: rotateSite, label: `${fmt(bearing(rotateSite[0], rotateSite[1]), 2)}°` });
-    if (pick?.first) out.push({ id: 'pending', points: [applyCrs(doc.crs, pick.first.x, pick.first.y)] });
+    if (pick?.first) out.push({ id: 'pending', points: [applyCrs(viewCrs, pick.first.x, pick.first.y)] });
     return out;
-  }, [tool, scaleSite, rotateSite, pick, doc.crs]);
+  }, [tool, scaleSite, rotateSite, pick, viewCrs]);
+
+  const tiles = useMemo<BackgroundTiles | null>(
+    () =>
+      raster
+        ? {
+            mapId,
+            versionId: fromVersion.id,
+            maxZoom: fromVersion.tile_max_zoom,
+            extent: [fromVersion.extent.min_x, fromVersion.extent.min_y, fromVersion.extent.max_x, fromVersion.extent.max_y],
+          }
+        : null,
+    [raster, mapId, fromVersion],
+  );
 
   const ghostDoc = useMemo(
     () => (ghost && (doc.source !== baseline.source || !sameCrs(doc.crs, baseline.crs)) ? baseline : null),
@@ -375,8 +402,15 @@ function EditorBody({
   const save = async () => {
     setSaving('rendering');
     try {
-      const body: PublishVectorVersion = { source: toVectorSource(doc.source), crs: doc.crs };
-      const job = await apiClient.post<MapVersionJob>(`/maps/${mapId}/versions/vector`, body);
+      // 래스터는 그림을 다시 싣지 않는다 — 저장된 원본을 새 보정으로 다시 발행한다(B68).
+      const job = raster
+        ? await apiClient.post<MapVersionJob>(`/maps/${mapId}/versions/${fromVersion.id}/republish`, {
+            crs: doc.crs,
+          } satisfies RepublishVersion)
+        : await apiClient.post<MapVersionJob>(`/maps/${mapId}/versions/vector`, {
+            source: toVectorSource(doc.source),
+            crs: doc.crs,
+          } satisfies PublishVectorVersion);
       const published = await awaitMapVersionJob(mapId, job, {
         onStatus: (status) => {
           if (alive.current) setSaving(status);
@@ -450,6 +484,9 @@ function EditorBody({
           {mapName}
         </Typography>
         <Chip size="small" label={t('backgrounds.editor.from', { version: fromVersion.version_no })} data-testid="background-editor-from" />
+        {raster && (
+          <Chip size="small" variant="outlined" label={t('backgrounds.editor.calibrateOnly')} data-testid="background-editor-raster" />
+        )}
         <Box sx={{ flex: 1 }} />
         <Button
           size="small"
@@ -487,20 +524,24 @@ function EditorBody({
 
       <Stack direction="row" sx={{ flex: 1, minHeight: 0 }}>
         <Stack alignItems="center" spacing={0.5} sx={{ flex: 'none', width: 52, py: 1.25, borderRight: 1, borderColor: 'divider', bgcolor: 'action.hover' }}>
-          {TOOLS.map(({ key, icon: Icon, label }) => (
+          {tools.map(({ key, icon: Icon, label }) => (
             <RailButton key={key} label={t(label)} on={tool === key} testId={`background-tool-${key}`} onClick={() => chooseTool(key)}>
               <Icon fontSize="small" />
             </RailButton>
           ))}
-          <Box sx={{ width: 24, height: '1px', bgcolor: 'divider', my: 0.5 }} />
-          <RailButton
-            label={snap ? t('backgrounds.editor.tools.snapOn') : t('backgrounds.editor.tools.snapOff')}
-            on={snap}
-            testId="background-tool-snap"
-            onClick={() => setSnap((prev) => !prev)}
-          >
-            <SnapIcon fontSize="small" />
-          </RailButton>
+          {!raster && (
+            <>
+              <Box sx={{ width: 24, height: '1px', bgcolor: 'divider', my: 0.5 }} />
+              <RailButton
+                label={snap ? t('backgrounds.editor.tools.snapOn') : t('backgrounds.editor.tools.snapOff')}
+                on={snap}
+                testId="background-tool-snap"
+                onClick={() => setSnap((prev) => !prev)}
+              >
+                <SnapIcon fontSize="small" />
+              </RailButton>
+            </>
+          )}
         </Stack>
 
         <Stack sx={{ flex: 1, minWidth: 0 }}>
@@ -523,6 +564,7 @@ function EditorBody({
               onPickPoint={handlePick}
               onPointerMove={setCursor}
               onResolutionChange={setResolution}
+              tiles={tiles}
             />
           </Box>
           <Stack
@@ -572,6 +614,15 @@ function EditorBody({
               onPick={(kind) => setPick((prev) => (prev?.kind === kind ? null : { kind, first: null }))}
               onCrs={setCrs}
             />
+          )}
+          {raster && (
+            <Typography
+              variant="body2"
+              sx={{ m: 1.75, p: 1.25, borderRadius: 1.5, bgcolor: 'action.hover', color: 'text.secondary', fontWeight: 600 }}
+              data-testid="background-editor-raster-note"
+            >
+              {t('backgrounds.editor.rasterNote')}
+            </Typography>
           )}
         </Stack>
       </Stack>

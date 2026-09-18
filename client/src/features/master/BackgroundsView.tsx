@@ -148,12 +148,8 @@ export default function BackgroundsView() {
   // 참조 표 · 「참조 n」이 같은 순간의 데이터를 본다.
   const mapVersions = useMapVersions(selectedId ? String(selectedId) : null);
   const latestVersion = mapVersions.versions[0] ?? null;
-  // 편집기는 선분을 연다 — 버전이 없거나 래스터(PNG) 원본이면 열 것이 없다.
-  const editorBlocked = !latestVersion
-    ? t('backgrounds.detail.openEditorNoVersion')
-    : latestVersion.source_format.toUpperCase() === 'PNG'
-      ? t('backgrounds.detail.openEditorRaster')
-      : null;
+  // 편집기는 버전을 연다 — 없으면 열 것이 없다. 래스터(PNG)도 열린다(보정만 · B68).
+  const editorBlocked = latestVersion ? null : t('backgrounds.detail.openEditorNoVersion');
   // 되돌리기 뒤에도 참조 표는 그대로다 — 핀은 움직이지 않는다(ADR-065 결정 5).
   const mapSolutions = useMapSolutions(selectedId ? String(selectedId) : null);
   // 「참조 솔루션」 표와 버전 행의 「참조 n」이 **같은 목록**을 읽는다(숫자 ≠ 목록 모순 없음).
@@ -508,10 +504,6 @@ export default function BackgroundsView() {
                             const target = mapVersions.versions.find((v) => v.version_no === row.version);
                             if (target) navigate(`/master/backgrounds/${selectedBackground.id}/editor?from=${target.id}`);
                           },
-                          blocked: (row) =>
-                            mapVersions.versions.find((v) => v.version_no === row.version)?.source_format.toUpperCase() === 'PNG'
-                              ? t('backgrounds.detail.openEditorRaster')
-                              : null,
                         }
                       : undefined
                   }

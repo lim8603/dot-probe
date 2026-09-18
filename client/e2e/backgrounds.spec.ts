@@ -293,13 +293,40 @@ test('배경 추가 — PNG 는 매핑 단계를 건너뛰고 축척으로 발�
   expect(versions.items[0].layer_mapping).toEqual([]);
   expect(versions.items[0].tile_count).toBeGreaterThan(0);
 
-  // 래스터 원본은 선분이 없어 편집기가 열 수 없다 — 잠긴 채 사유를 단다(TASK-175 S1).
+  // 래스터 원본은 **보정만** 연다(B68) — 도구는 보정 하나, 그림의 틀이 문서, 저장 = 같은 그림을
+  // 새 보정으로 다시 발행. 원점을 2 m 옮겨 저장하면 v2 가 PNG 그대로 그 자리에 선다.
   expect(versions.items[0].source_format).toBe('PNG');
   await page.getByPlaceholder('이름으로 검색…').fill(name);
   await rowByName(page, name).getByRole('gridcell', { name, exact: true }).click();
-  await expect(page.getByTestId('background-open-editor')).toBeDisabled();
-  await page.getByTestId('background-open-editor').locator('..').hover();
-  await expect(page.getByText('래스터(PNG) 원본은 선분이 없어 편집기가 열 수 없습니다')).toBeVisible();
+  await page.getByTestId('background-open-editor').click();
+  const editor = page.getByTestId('background-editor');
+  await expect(page).toHaveURL(new RegExp(`/master/backgrounds/${maps.items[0].id}/editor$`));
+  await expect(editor.getByTestId('background-editor-raster')).toHaveText('보정만');
+  await expect(editor.getByTestId('background-tool-calibrate')).toHaveAttribute('aria-pressed', 'true');
+  await expect(editor.getByTestId('background-tool-select')).toHaveCount(0);
+  await expect(editor.getByTestId('background-tool-snap')).toHaveCount(0);
+  await expect(editor.getByTestId('background-editor-raster-note')).toBeVisible();
+  await expect(editor.getByTestId('calibrate-unit')).toContainText('0.05 m');
+  const originX = editor.getByTestId('calibrate-origin-x');
+  await originX.fill('2');
+  await originX.press('Enter');
+  await editor.getByTestId('background-editor-save').click();
+  const saveDialog = page.getByRole('dialog');
+  await expect(saveDialog.getByTestId('background-save-outcome')).toHaveText('저장하면 v2 이 됩니다 — 저장 후에는 고칠 수 없습니다');
+  await expect(saveDialog.getByTestId('background-change-origin')).toContainText('(0, 0) → (2, 0) m');
+  await saveDialog.getByTestId('background-save-confirm').click();
+  await expect(page.getByText('v2 으로 저장했습니다')).toBeVisible({ timeout: 30_000 });
+  await expect(page).toHaveURL(/\/master\/backgrounds$/);
+
+  const republished = (await (
+    await request.get(`/api/v1/maps/${maps.items[0].id}/versions?sort=version_no:desc`, auth)
+  ).json()) as { items: Array<{ version_no: number; source_format: string; crs: { origin_x: number; unit_scale: number }; extent: { min_x: number }; tile_count: number }> };
+  expect(republished.items[0].version_no).toBe(2);
+  expect(republished.items[0].source_format).toBe('PNG');
+  expect(republished.items[0].crs.origin_x).toBe(2);
+  expect(republished.items[0].crs.unit_scale).toBe(0.05);
+  expect(republished.items[0].extent.min_x).toBeCloseTo(2, 6);
+  expect(republished.items[0].tile_count).toBeGreaterThan(0);
 
   await request.delete(`/api/v1/maps/${maps.items[0].id}`, auth);
 });

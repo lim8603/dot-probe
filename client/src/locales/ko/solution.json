@@ -1217,8 +1217,7 @@
       "scaleValue": "도면 1단위 = {{metres}} m",
       "floor": "층",
       "openEditor": "편집기 열기",
-      "openEditorNoVersion": "발행된 버전이 없습니다",
-      "openEditorRaster": "래스터(PNG) 원본은 선분이 없어 편집기가 열 수 없습니다"
+      "openEditorNoVersion": "발행된 버전이 없습니다"
     },
     "editor": {
       "close": "편집기 닫기",
@@ -1231,7 +1230,8 @@
       "save": "저장",
       "loading": "배경을 불러오는 중…",
       "loadFailed": "배경을 열지 못했습니다",
-      "rasterOnly": "래스터(PNG) 원본은 선분이 없어 이 편집기가 열 수 없습니다",
+      "calibrateOnly": "보정만",
+      "rasterNote": "래스터 원본 — 선분 편집은 없습니다",
       "noVersion": "발행된 버전이 없습니다",
       "tools": {
         "select": "선택 · 끝점 이동",

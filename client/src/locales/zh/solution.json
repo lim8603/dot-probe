@@ -1217,8 +1217,7 @@
       "scaleValue": "图纸 1 单位 = {{metres}} m",
       "floor": "楼层",
       "openEditor": "打开编辑器",
-      "openEditorNoVersion": "尚无已发布的版本",
-      "openEditorRaster": "栅格（PNG）原件没有线段，编辑器无法打开"
+      "openEditorNoVersion": "尚无已发布的版本"
     },
     "editor": {
       "close": "关闭编辑器",
@@ -1231,7 +1230,8 @@
       "save": "保存",
       "loading": "正在加载背景…",
       "loadFailed": "无法打开背景",
-      "rasterOnly": "栅格（PNG）原件没有线段，此编辑器无法打开",
+      "calibrateOnly": "仅校正",
+      "rasterNote": "栅格原件 — 没有可编辑的线段",
       "noVersion": "尚无已发布的版本",
       "tools": {
         "select": "选择 · 移动端点",

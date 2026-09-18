@@ -6,6 +6,9 @@
  *
  * 캔버스는 문서를 고치지 않는다 — 집은 점 · 그린 선분 · 옮긴 끝점을 **현장 m 로 알릴 뿐**이고,
  * 도면 좌표로 되돌려 문서에 쓰는 것은 부르는 쪽이다. 피처는 문서에서 늘 다시 만든다.
+ *
+ * 래스터(PNG · B68)는 선분이 없다 — 발행된 타일을 **발행 자리에** 깔고(집기의 바탕), 문서는 그림의
+ * 틀(픽셀 사각형)이라 새 보정으로 그림이 어디에 놓일지는 틀이 보여 준다.
  */
 import { useEffect, useRef } from 'react';
 import { Box, useTheme } from '@mui/material';
@@ -15,7 +18,11 @@ import View from 'ol/View';
 import Feature from 'ol/Feature';
 import { LineString, Point as OlPoint } from 'ol/geom';
 import VectorLayer from 'ol/layer/Vector';
+import TileLayer from 'ol/layer/Tile';
 import OlVectorSource from 'ol/source/Vector';
+import TileImage from 'ol/source/TileImage';
+import TileState from 'ol/TileState';
+import type ImageTile from 'ol/ImageTile';
 import Draw from 'ol/interaction/Draw';
 import Modify from 'ol/interaction/Modify';
 import Snap from 'ol/interaction/Snap';
@@ -24,7 +31,8 @@ import { Circle as CircleStyle, Fill, RegularShape, Stroke, Style, Text } from '
 import { createEmpty, extend, isEmpty } from 'ol/extent';
 import 'ol/ol.css';
 
-import { DEFAULT_SITE_EXTENT, createMapProjection } from '../layout/mapProjection';
+import { apiClient } from '../../api/client';
+import { DEFAULT_SITE_EXTENT, createMapProjection, createMapTileGrid } from '../layout/mapProjection';
 import { type EditorSource, type LayerSemantic, SNAP_GRID_M } from './backgroundDoc';
 import { applyCrs, type CrsParams, type Point } from './crs';
 
@@ -58,6 +66,16 @@ export interface BackgroundCanvasProps {
   onPickPoint: (site: Point) => void;
   onPointerMove?: (site: Point | null) => void;
   onResolutionChange?: (resolution: number) => void;
+  /** 발행된 타일을 그 버전의 범위에 깐다(래스터 보정의 바탕). `null` 이면 없다. */
+  tiles?: BackgroundTiles | null;
+}
+
+export interface BackgroundTiles {
+  mapId: string;
+  versionId: string;
+  maxZoom: number;
+  /** 발행 버전의 범위 — 타일 격자의 원점이자 처음 맞출 화면. */
+  extent: [number, number, number, number];
 }
 
 const FIT_PADDING = [48, 48, 48, 48];
@@ -67,12 +85,13 @@ const HIT_PX = 6;
 const toGrid = (value: number) => Math.round(value / SNAP_GRID_M) * SNAP_GRID_M;
 
 export default function BackgroundCanvas(props: BackgroundCanvasProps) {
-  const { source, crs, ghost, ghostLabel, originLabel, hiddenLayers, tool, snap, selectedId, marks, picking } = props;
+  const { source, crs, ghost, ghostLabel, originLabel, hiddenLayers, tool, snap, selectedId, marks, picking, tiles } = props;
   const theme = useTheme();
   const containerRef = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<OlMap | null>(null);
   const sourcesRef = useRef<{ ghost: OlVectorSource; drawing: OlVectorSource; marks: OlVectorSource } | null>(null);
   const layersRef = useRef<{ ghost: VectorLayer<OlVectorSource>; drawing: VectorLayer<OlVectorSource>; marks: VectorLayer<OlVectorSource> } | null>(null);
+  const tileLayerRef = useRef<TileLayer<TileImage> | null>(null);
   const propsRef = useRef(props);
   const fittedCrsRef = useRef<CrsParams | null>(null);
 
@@ -91,10 +110,12 @@ export default function BackgroundCanvas(props: BackgroundCanvasProps) {
     };
     sourcesRef.current = sources;
     layersRef.current = layers;
+    const tileLayer = new TileLayer<TileImage>({ opacity: 0.85 });
+    tileLayerRef.current = tileLayer;
     const map = new OlMap({
       target: container,
       controls: [],
-      layers: [layers.ghost, layers.drawing, layers.marks],
+      layers: [tileLayer, layers.ghost, layers.drawing, layers.marks],
       // 보정이 도면을 옮기고 늘리므로 뷰를 현장 범위에 묶지 않는다(레이아웃 편집기와 다른 점).
       view: new View({ projection: createMapProjection(DEFAULT_SITE_EXTENT), center: [0, 0], resolution: 0.05 }),
     });
@@ -152,8 +173,44 @@ export default function BackgroundCanvas(props: BackgroundCanvasProps) {
       mapRef.current = null;
       sourcesRef.current = null;
       layersRef.current = null;
+      tileLayerRef.current = null;
     };
   }, []);
+
+  // 발행된 타일 — 레이아웃 캔버스와 같은 소스(인증 뒤라 fetch → objectURL). 격자는 그 버전의
+  // 범위로 세우고 투영은 이 뷰의 것을 그대로 쓴다(둘 다 현장 m · 재투영 없음).
+  useEffect(() => {
+    const map = mapRef.current;
+    const layer = tileLayerRef.current;
+    if (!map || !layer) return undefined;
+    if (!tiles) {
+      layer.setSource(null);
+      return undefined;
+    }
+    const { mapId, versionId, maxZoom, extent } = tiles;
+    const tileSource = new TileImage({
+      projection: map.getView().getProjection(),
+      tileGrid: createMapTileGrid(extent, maxZoom),
+      tileUrlFunction: ([z, x, y]) => `/maps/${mapId}/versions/${versionId}/tiles/${z}/${x}/${y}`,
+      tileLoadFunction: (tile, src) => {
+        const image = (tile as ImageTile).getImage() as HTMLImageElement;
+        void apiClient
+          .getBlob(src)
+          .then((blob) => {
+            const objectUrl = URL.createObjectURL(blob);
+            image.onload = () => URL.revokeObjectURL(objectUrl);
+            image.onerror = () => URL.revokeObjectURL(objectUrl);
+            image.src = objectUrl;
+          })
+          .catch(() => tile.setState(TileState.ERROR));
+      },
+    });
+    layer.setSource(tileSource);
+    return () => {
+      layer.setSource(null);
+      tileSource.dispose();
+    };
+  }, [tiles]);
 
   // 선분 — 문서 · 보정 · 숨김이 바뀌면 다시 그린다. 화면은 **보정이 바뀔 때만** 다시 맞춘다:
   // 선분을 하나 고칠 때마다 화면이 움직이면 다음 점을 놓칠 자리를 잃는다.
@@ -184,13 +241,14 @@ export default function BackgroundCanvas(props: BackgroundCanvasProps) {
         const bounds = drawn.getExtent();
         if (bounds && !isEmpty(bounds)) extend(extent, bounds);
       }
+      if (tiles) extend(extent, tiles.extent);
       if (!isEmpty(extent)) {
         map.updateSize();
         map.getView().fit(extent, { padding: FIT_PADDING, duration: 200 });
         fittedCrsRef.current = crs;
       }
     }
-  }, [source, crs, ghost, hiddenLayers]);
+  }, [source, crs, ghost, hiddenLayers, tiles]);
 
   // 도구의 상호작용 — 그리기(선분) · 끝점 이동(선택). 피처를 다시 만든 뒤에 붙어야 하므로 문서에도 묶인다.
   useEffect(() => {
