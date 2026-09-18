@@ -150,6 +150,9 @@ async fn force_delete(
         "work-instructions" => force_delete_wi_pack(&state, id).await?,
         "robot-models" => force_delete_plain(&state, "robot_models", id).await?,
         "robot-instances" => force_delete_plain(&state, "robot_instances", id).await?,
+        // An install points at a build and (optionally) a robot — the sibling that
+        // blocks both `sw-packages` and `robot-instances` until it goes first (B66).
+        "sw-instances" => force_delete_plain(&state, "sw_instances", id).await?,
         "payloads" => force_delete_plain(&state, "payloads", id).await?,
         "payload-instances" => force_delete_plain(&state, "payload_instances", id).await?,
         "equipments" => force_delete_plain(&state, "equipments", id).await?,

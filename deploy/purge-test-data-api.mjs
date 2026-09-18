@@ -52,6 +52,8 @@ const ENTITIES = [
     nameField: 'name',
     prefixes: ['e2e-', 't-', 'wi-', 'smoke-', 'test-support-', 'gov-wi'],
   },
+  // 설치본은 빌드(계열)와 로봇 개체를 가리킨다 — 둘보다 먼저 지워야 409 · 422 가 안 난다.
+  { path: 'sw-instances', order: 15, nameField: 'host_name', prefixes: ['e2e-', 't-', 'test-support-'] },
   { path: 'job-templates', order: 20, nameField: 'name', prefixes: ['e2e-', 't-', 'test-support-'] },
   { path: 'equipments', order: 20, nameField: 'name', prefixes: ['e2e-', 't-', 'test-support-'] },
   {
