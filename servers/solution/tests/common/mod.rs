@@ -329,6 +329,13 @@ pub async fn router() -> Option<Router> {
 /// already happened twice (#109, #112), so any run that means to exercise the
 /// database sets `PROBE_REQUIRE_DB=1` and gets a panic instead of a silent
 /// green.
+///
+/// The URL must name a database ending in `_test`. Every suite writes for real
+/// (no transactions, cleanup on the way in — see `reclaim`), so a URL aimed at
+/// the dev database leaves one run's worth of `t-*` rows in what the UI shows.
+/// That happened once (#203 → B66: 55 users, 62 packages, 16 maps) and the
+/// purge scripts of the day did not even know the prefix. Refuse it here, where
+/// every suite passes, instead of trusting the shell to get it right.
 fn require_database_url() -> Option<String> {
     let Ok(url) = std::env::var("TEST_DATABASE_URL") else {
         assert!(
@@ -338,6 +345,15 @@ fn require_database_url() -> Option<String> {
         );
         return None;
     };
+    let database = url
+        .rsplit_once('/')
+        .map(|(_, tail)| tail.split('?').next().unwrap_or(tail))
+        .unwrap_or("");
+    assert!(
+        database.ends_with("_test"),
+        "TEST_DATABASE_URL names `{database}` — the suites write for real, so the database \
+         must end in `_test` (e.g. probe_solution_test), never the dev database"
+    );
     Some(url)
 }
 

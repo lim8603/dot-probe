@@ -200,9 +200,10 @@ themselves on connect.
 
 Two properties hold together, and both are load-bearing:
 
-- **The dev database is never touched.** Pointing `TEST_DATABASE_URL` back at
-  `probe_solution` still works, but then every run leaves rows in the database
-  you browse.
+- **The dev database is never touched.** The fixture refuses a
+  `TEST_DATABASE_URL` whose database does not end in `_test` — one run aimed
+  at `probe_solution` left 55 users and 62 packages in the UI lists (#203 → B66),
+  and nothing downstream could tell them from real data.
 - **The test database does not grow.** Every row a test creates is named
   through `common::name` / `common::stable_name`, which puts it in that test
   binary's namespace (`t-<suite>-…`), and the fixture reclaims exactly that

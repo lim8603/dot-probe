@@ -35,9 +35,9 @@ const USER = process.env.PROBE_PG_USER ?? 'probe';
  * 여기에 손으로 더해야 한다는 것이 이 방식의 한계이고, #113 의 강제 삭제 API 가
  * 그 한계를 대신한다(테스트가 자기 id 를 알고 지우므로 추측이 없다).
  */
-const TEST_NAME = `(name LIKE 'e2e-%' OR name LIKE 'overlay-sol-%' OR name LIKE 'wi-%' OR name LIKE 'smoke-%'
+const TEST_NAME = `(name LIKE 'e2e-%' OR name LIKE 't-%' OR name LIKE 'zz-shot-%' OR name LIKE 'overlay-sol-%' OR name LIKE 'wi-%' OR name LIKE 'smoke-%'
    OR name LIKE 'test-support-%')`;
-const TEST_USER = `(username LIKE 'e2e-%' OR username LIKE 'login-%' OR username LIKE 'lock%'
+const TEST_USER = `(username LIKE 'e2e-%' OR username LIKE 't-%' OR username LIKE 'login-%' OR username LIKE 'lock%'
    OR username LIKE 'del-%' OR username LIKE 'dup-%' OR username LIKE 'gov-%'
    OR username LIKE 'test-support-%' OR username LIKE 'test-admin' OR username LIKE 'test-gov-%'
    OR username LIKE 'test-sweep-%')`;

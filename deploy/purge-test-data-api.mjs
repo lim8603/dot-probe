@@ -44,47 +44,48 @@ const ENTITIES = [
     path: 'solutions',
     order: 10,
     nameField: 'name',
-    prefixes: ['e2e-', 'overlay-sol-', 'smoke-', 'test-support-', 'lifecycle-sol'],
+    prefixes: ['e2e-', 't-', 'zz-shot-', 'overlay-sol-', 'smoke-', 'test-support-', 'lifecycle-sol'],
   },
   {
     path: 'work-instructions',
     order: 20,
     nameField: 'name',
-    prefixes: ['e2e-', 'wi-', 'smoke-', 'test-support-', 'gov-wi'],
+    prefixes: ['e2e-', 't-', 'wi-', 'smoke-', 'test-support-', 'gov-wi'],
   },
-  { path: 'job-templates', order: 20, nameField: 'name', prefixes: ['e2e-', 'test-support-'] },
-  { path: 'equipments', order: 20, nameField: 'name', prefixes: ['e2e-', 'test-support-'] },
+  { path: 'job-templates', order: 20, nameField: 'name', prefixes: ['e2e-', 't-', 'test-support-'] },
+  { path: 'equipments', order: 20, nameField: 'name', prefixes: ['e2e-', 't-', 'test-support-'] },
   {
     path: 'robot-instances',
     order: 20,
     nameField: 'serial_number',
-    prefixes: ['e2e-', 'test-support-'],
+    prefixes: ['e2e-', 't-', 'test-support-'],
   },
   {
     path: 'payload-instances',
     order: 20,
     nameField: 'serial_number',
-    prefixes: ['e2e-', 'test-support-'],
+    prefixes: ['e2e-', 't-', 'test-support-'],
   },
-  { path: 'sw-packages', order: 20, nameField: 'name', prefixes: ['e2e-', 'test-support-'] },
+  { path: 'sw-packages', order: 20, nameField: 'name', prefixes: ['e2e-', 't-', 'test-support-'] },
   {
     path: 'maps',
     order: 30,
     nameField: 'name',
-    prefixes: ['e2e-', 'smoke-', 'test-support-', 'lifecycle-test', 'overlay-', 'gov-tier-map'],
+    prefixes: ['e2e-', 't-', 'zz-shot-', 'smoke-', 'test-support-', 'lifecycle-test', 'overlay-', 'gov-tier-map'],
   },
-  { path: 'robot-models', order: 40, nameField: 'name', prefixes: ['e2e-', 'test-support-'] },
-  { path: 'equipment-types', order: 40, nameField: 'name', prefixes: ['e2e-', 'test-support-'] },
-  { path: 'payloads', order: 40, nameField: 'name', prefixes: ['e2e-', 'test-support-'] },
+  { path: 'robot-models', order: 40, nameField: 'name', prefixes: ['e2e-', 't-', 'test-support-'] },
+  { path: 'equipment-types', order: 40, nameField: 'name', prefixes: ['e2e-', 't-', 'test-support-'] },
+  { path: 'payloads', order: 40, nameField: 'name', prefixes: ['e2e-', 't-', 'test-support-'] },
   {
-    // Rust 통합 스위트가 만드는 접두사가 대부분이다 — 그쪽 suite 들은 뒷정리
-    // 배선이 없어 실행마다 사용자를 남긴다(#113 실측: 3회 실행에 +30). E2E 와
-    // 달리 아직 구조적으로 닫히지 않았고, 그때까지 이 스크립트가 받아 낸다.
+    // `t-` = Rust 통합 스위트의 이름 공간(A10 #115 · `t-<suite>-<tag>-<8hex>`). 스위트는
+    // 테스트 DB(`…_test`)에서 진입 때 자기 이름 공간을 회수하므로 개발 DB 에 `t-` 가
+    // 보이면 하네스가 개발 DB 로 돌았던 것이다(#203 → B66). 나머지는 A10 이전 어휘.
     path: 'users',
     order: 80,
     nameField: 'username',
     prefixes: [
       'e2e-',
+      't-',
       'login-',
       'lock', // lock- / lockref-
       'del-',
@@ -97,7 +98,7 @@ const ENTITIES = [
       'probe-form-',
     ],
   },
-  { path: 'organizations', order: 90, nameField: 'name', prefixes: ['e2e-', 'test-support-'] },
+  { path: 'organizations', order: 90, nameField: 'name', prefixes: ['e2e-', 't-', 'test-support-'] },
 ];
 
 /** 절대 지우지 않는다 — 지우면 다음 기동이 admin/admin 을 되살린다. */
