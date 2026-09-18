@@ -130,9 +130,6 @@
                   </select>
                   <span style="{{ filterChevron }}">{{ chevronIconEl }}</span>
                 </div>
-                <sc-if value="{{ a.isCustom }}" hint-placeholder-val="{{ false }}">
-                  <input style="{{ attrCustomInput }}" value="{{ a.raw }}" onChange="{{ a._onChange }}" placeholder="{{ a.customPlaceholder }}"></input>
-                </sc-if>
               </div>
             </sc-if>
           </div>
@@ -296,21 +293,25 @@
           </div>
         </div>
         <div style="{{ fieldCol }}">
-          <label style="{{ fieldLabel }}">핸들링</label>
-          <input style="{{ fieldInput }}" value="{{ newHandling }}" onChange="{{ onNewHandling }}" placeholder="표준 슬롯 · 단일 적재"></input>
-          <div style="{{ suggestRow }}">
-            <sc-for list="{{ handlingSuggest }}" as="hs" hint-placeholder-count="3">
-              <div style="{{ suggestChip }}" onClick="{{ hs._onClick }}">{{ hs.label }}</div>
-            </sc-for>
+          <label style="{{ fieldLabel }}">적재 방식</label>
+          <div style="{{ attrSelWrap }}">
+            <select style="{{ fieldSelectPlain }}" value="{{ newHandling }}" onChange="{{ onNewHandling }}">
+              <sc-for list="{{ handlingOptions }}" as="hs" hint-placeholder-count="4">
+                <option value="{{ hs.value }}">{{ hs.label }}</option>
+              </sc-for>
+            </select>
+            <span style="{{ filterChevron }}">{{ chevronIconEl }}</span>
           </div>
         </div>
         <div style="{{ fieldCol }}">
-          <label style="{{ fieldLabel }}">라벨 규칙</label>
-          <input style="{{ fieldInput }}" value="{{ newLabelRule }}" onChange="{{ onNewLabelRule }}" placeholder="예: QR"></input>
-          <div style="{{ suggestRow }}">
-            <sc-for list="{{ labelSuggest }}" as="ls" hint-placeholder-count="3">
-              <div style="{{ suggestChip }}" onClick="{{ ls._onClick }}">{{ ls.label }}</div>
-            </sc-for>
+          <label style="{{ fieldLabel }}">인식 방식</label>
+          <div style="{{ attrSelWrap }}">
+            <select style="{{ fieldSelectPlain }}" value="{{ newLabelRule }}" onChange="{{ onNewLabelRule }}">
+              <sc-for list="{{ labelOptions }}" as="ls" hint-placeholder-count="6">
+                <option value="{{ ls.value }}">{{ ls.label }}</option>
+              </sc-for>
+            </select>
+            <span style="{{ filterChevron }}">{{ chevronIconEl }}</span>
           </div>
         </div>
         <div style="{{ trackRow }}">
@@ -524,7 +525,7 @@ class Component extends DCLogic {
       const saved = (s.typeOverride || {})[sel.id] || {};
       const av = (key, base) => (ov[key] !== undefined ? ov[key] : (saved[key] !== undefined ? saved[key] : base));
       // 값마다 맞는 편집기를 둔다(2026-09-16 마스터) — 치수 = 축 셋(mm · W=`width_mm` · D=`length_mm` · H=`height_mm`) · 중량 = 숫자 + kg.
-      // 핸들링 · 라벨 규칙은 **사이트 어휘**다(#203 계약 답 · `GET /payloads/field-values/…`) — 고르기 + 「직접 입력…」 길을 남긴다.
+      // 적재 방식 · 인식 방식은 **고정 어휘**다(ADR-074 · #206 · 저장값 = 코드 + CHECK) — 콤보만이고 「직접 입력…」 은 없다.
       const dimsText = av("dims", sel.dims);
       const dimParts = String(dimsText).replace(/mm/g, "").split("×").map(x => x.trim());
       const setEditKey = (key, val) => this.setState(p => ({ typeEdits: Object.assign({}, p.typeEdits, { [key]: val }) }));
@@ -537,17 +538,15 @@ class Component extends DCLogic {
       attrs = [
         { k: s.editing ? "치수(mm)" : "치수", v: dimsText, kind: "axes", noUpper: true },
         { k: "중량", v: av("weight", sel.weight), key: "weight", kind: "num", unit: "kg" },
-        { k: "핸들링", v: av("handling", sel.handling), key: "handling", kind: "select", options: this.HANDLING },
-        { k: "라벨 규칙", v: av("labelRule", sel.labelRule), key: "labelRule", kind: "select", options: this.LABEL_RULES },
+        { k: "적재 방식", v: av("handling", sel.handling), key: "handling", kind: "select", options: this.HANDLING },
+        { k: "인식 방식", v: av("labelRule", sel.labelRule), key: "labelRule", kind: "select", options: this.LABEL_RULES },
       ].map(a => ({
         k: a.k, v: a.v,
         raw: a.kind === "num" ? String(a.v || "").replace(/[^0-9.]/g, "") : (a.v || ""),
         unit: a.unit || "",
-        options: (a.options || []).concat(a.kind === "select" ? ["직접 입력…"] : []),
-        pick: a.kind === "select" ? ((a.options || []).indexOf(a.v) !== -1 ? a.v : "직접 입력…") : "",
-        isCustom: !!s.editing && a.kind === "select" && (a.options || []).indexOf(a.v) === -1,
-        customPlaceholder: a.k === "핸들링" ? "이 현장의 낱말" : "이 현장의 라벨 규칙",
-        _onPick: (e) => setEditKey(a.key, e.target.value === "직접 입력…" ? "" : e.target.value),
+        options: a.options || [],
+        pick: a.kind === "select" ? a.v : "",
+        _onPick: (e) => setEditKey(a.key, e.target.value),
         _cell: "min-width:0;",
         _keyStyle: "font-size:11.5px; font-weight:600; color:" + t.textFaint + "; letter-spacing:.03em; margin-bottom:4px;" + (a.noUpper ? "" : " text-transform:uppercase;"),
         isText: !s.editing,
@@ -681,7 +680,7 @@ class Component extends DCLogic {
       unitTag: "flex:none; display:flex; align-items:center; padding:0 8px; box-sizing:border-box; border:1px solid " + t.border + "; border-radius:0 4px 4px 0; background:" + t.headBg + "; color:" + t.textMute + "; font-size:11.5px; font-weight:700; white-space:nowrap;",
       attrSelWrap: "position:relative; width:100%;",
       attrSelCol: "display:flex; flex-direction:column; gap:5px; width:100%;",
-      attrCustomInput: "width:100%; box-sizing:border-box; height:32px; padding:0 9px; border-radius:4px; border:1px solid " + t.border + "; background:" + t.paper + "; color:" + t.text + "; font:inherit; font-size:13px; text-align:right; outline:none;",
+      fieldSelectPlain: "width:100%; box-sizing:border-box; height:34px; padding:0 28px 0 11px; border-radius:4px; border:1px solid " + t.border + "; background:" + t.paper + "; color:" + t.text + "; font:inherit; font-size:13px; appearance:none; cursor:pointer; outline:none;",
       attrSelect: "width:100%; box-sizing:border-box; height:32px; padding:0 28px 0 9px; border-radius:4px; border:1px solid " + t.border + "; background:" + t.paper + "; color:" + t.text + "; font:inherit; font-size:13px; font-weight:600; appearance:none; cursor:pointer;",
       attrs: attrs,
 
@@ -740,11 +739,9 @@ class Component extends DCLogic {
       dlgFootNote: "flex:1; min-width:0; margin-right:auto; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; font-size:11.5px; font-weight:600; color:" + t.textFaint + ";",
       newHandling: s.newHandling, onNewHandling: (e) => this.setState({ newHandling: e.target.value }),
       newLabelRule: s.newLabelRule, onNewLabelRule: (e) => this.setState({ newLabelRule: e.target.value }),
-      suggestRow: "display:flex; align-items:center; gap:5px; flex-wrap:wrap; margin-top:2px;",
-      suggestChip: "padding:3px 9px; border-radius:11px; font-size:11.5px; font-weight:600; cursor:pointer; white-space:nowrap; border:1px dashed " + t.border + "; color:" + t.textMute + ";",
-      handlingSuggest: this.HANDLING.map(v => ({ label: v, _onClick: () => this.setState({ newHandling: v }) })),
-      // 라벨 규칙 = 종류만(D5) — 어디에 붙이는지는 현장이 정한다
-      labelSuggest: this.LABEL_RULES.map(v => ({ label: v, _onClick: () => this.setState({ newLabelRule: v }) })),
+      // 고정 어휘(ADR-074) — 칩 제안 대신 콤보 하나. 「인식 방식」 은 종류만(D5) — 어디에 붙이는지는 현장이 정한다
+      handlingOptions: [{ value: "", label: "고르기…" }].concat(this.HANDLING.map(v => ({ value: v, label: v }))),
+      labelOptions: [{ value: "", label: "고르기…" }].concat(this.LABEL_RULES.map(v => ({ value: v, label: v }))),
       trackRow: "display:flex; align-items:center; justify-content:space-between; gap:14px; padding:12px 14px; border:1px solid " + t.border + "; border-radius:8px; background:" + t.headBg + ";",
       trackTextCol: "display:flex; flex-direction:column; gap:3px; min-width:0;",
       trackTitle: "font-size:13.5px; font-weight:600; color:" + t.text + ";",
