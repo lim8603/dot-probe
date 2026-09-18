@@ -94,8 +94,8 @@ function formatDims(p: Payload): string | null {
  * 사용 이력(usage_count·마지막 위치·마지막 로봇)은 런타임 값이므로 기준정보에
  * 인라인하지 않고 개체의 "운영" 딥링크로만 연결한다(§11.3).
  *
- * **편집은 카드 안**(TASK-180 S9 · 규칙 13): 「편집」이 이름 · 추적 · 치수 · 중량 · 핸들링 ·
- * 라벨 규칙 · 재질 · 부피 · 메모를 풀고 저장 막대가 닫는다. 추가 다이얼로그와 같은 `form`
+ * **편집은 카드 안**(TASK-180 S9 · 규칙 13): 「편집」이 이름 · 추적 · 치수 · 중량 · 적재 방식 ·
+ * 인식 방식 · 재질 · 부피 · 메모를 풀고 저장 막대가 닫는다. 추가 다이얼로그와 같은 `form`
  * 이 초안을 든다 — 다이얼로그를 열면 카드 초안은 버린다.
  */
 export default function PayloadsView() {
@@ -305,7 +305,7 @@ export default function PayloadsView() {
       )}
     />
   );
-  // 라벨 규칙 = 종류만(D5 · 규칙 29) — 목록은 다섯 종류, 「직접 입력…」 탈출구는 남는다(자유 텍스트 유지).
+  // 인식 방식(옛 「라벨 규칙」 · B69) = 종류만(D5 · 규칙 29) — 목록은 다섯 종류, 「직접 입력…」 탈출구는 남는다(자유 텍스트 유지).
   const labelRuleKinds = useMemo(
     () => (['qr', 'barcode', 'rfid', 'nfc', 'none'] as const).map((k) => t(`payloads.form.labelRuleKinds.${k}`)),
     [t],
@@ -425,7 +425,7 @@ export default function PayloadsView() {
             ) : undefined
           }
           attributes={[
-            // 시안 순서 = 치수 · 중량 · 핸들링 · 라벨 규칙. 재질·부피·등록일은 뒤에.
+            // 시안 순서 = 치수 · 중량 · 적재 방식 · 인식 방식(B69 이름). 재질·부피·등록일은 뒤에.
             {
               label: t('payloads.detail.dimensions'),
               value: formatDims(selectedPayload),

@@ -888,8 +888,8 @@
     },
     "detail": {
       "dimensions": "尺寸(mm)",
-      "handling": "搬运方式",
-      "labelRule": "标签规则",
+      "handling": "装载方式",
+      "labelRule": "识别方式",
       "weight": "重量",
       "volume": "体积",
       "material": "材质",
@@ -906,9 +906,9 @@
       "length_mm": "D",
       "width_mm": "W",
       "height_mm": "H",
-      "handling": "搬运方式",
+      "handling": "装载方式",
       "handlingPlaceholder": "标准槽位 · 单件装载",
-      "labelRule": "标签规则",
+      "labelRule": "识别方式",
       "labelRulePlaceholder": "例如 DataMatrix",
       "labelRuleKinds": { "qr": "QR", "barcode": "条码", "rfid": "RFID 标签", "nfc": "NFC 标签", "none": "无（仅按类型追踪）" },
       "suggestHelp": "会提示已使用的值 — 新值可直接输入",
@@ -2081,7 +2081,7 @@
           },
           "s4": {
             "title": "编辑",
-            "body": "类型卡片以只读打开。按「编辑」修改名称、追踪、尺寸、重量、搬运方式、标签规则、材质、体积、备注后保存。关闭追踪后已登记的个体在本页面不再显示 — 不会被删除。"
+            "body": "类型卡片以只读打开。按「编辑」修改名称、追踪、尺寸、重量、装载方式、识别方式、材质、体积、备注后保存。关闭追踪后已登记的个体在本页面不再显示 — 不会被删除。"
           }
         }
       },

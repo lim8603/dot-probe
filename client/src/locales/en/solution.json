@@ -888,8 +888,8 @@
     },
     "detail": {
       "dimensions": "Dimensions (mm)",
-      "handling": "Handling",
-      "labelRule": "Label rule",
+      "handling": "Loading method",
+      "labelRule": "Identification method",
       "weight": "Weight",
       "volume": "Volume",
       "material": "Material",
@@ -906,9 +906,9 @@
       "length_mm": "D",
       "width_mm": "W",
       "height_mm": "H",
-      "handling": "Handling",
+      "handling": "Loading method",
       "handlingPlaceholder": "Standard slot · single load",
-      "labelRule": "Label rule",
+      "labelRule": "Identification method",
       "labelRulePlaceholder": "e.g. DataMatrix",
       "labelRuleKinds": { "qr": "QR", "barcode": "Barcode", "rfid": "RFID tag", "nfc": "NFC tag", "none": "None (type only)" },
       "suggestHelp": "Values already in use are suggested — a new value is accepted as typed",
@@ -2081,7 +2081,7 @@
           },
           "s4": {
             "title": "Editing",
-            "body": "The type card opens read-only. Press Edit to change name, tracking, dimensions, weight, handling, label rule, material, volume and notes, then save. Turning tracking off hides registered units from this screen — they are not deleted."
+            "body": "The type card opens read-only. Press Edit to change name, tracking, dimensions, weight, loading method, identification method, material, volume and notes, then save. Turning tracking off hides registered units from this screen — they are not deleted."
           }
         }
       },

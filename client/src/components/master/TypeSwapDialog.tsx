@@ -7,7 +7,7 @@ import FormDialogFrame from '../CrudForm/FormDialogFrame';
 export interface SwapOption {
   id: string;
   name: string;
-  /** 이름 아래 한 줄 — 제원 요약(구동 방식 · 적재 자리 / 치수 · 중량 · 핸들링). */
+  /** 이름 아래 한 줄 — 제원 요약(구동 방식 · 적재 자리 / 치수 · 중량 · 적재 방식). */
   meta?: string;
   /** 범용(시스템 제공) 행 — 칩으로 표시. */
   generic?: boolean;

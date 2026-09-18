@@ -37,7 +37,7 @@ test('운반물 타입→개체 마스터-디테일 + 추적 게이팅 + 운영 
   await dialog.getByRole('textbox', { name: 'D', exact: true }).fill('300');
   await dialog.getByRole('textbox', { name: 'H', exact: true }).fill('150');
   await dialog.getByLabel('중량 (kg)').fill('12.5');
-  await dialog.getByRole('combobox', { name: '핸들링' }).fill('표준 슬롯 · 단일 적재');
+  await dialog.getByRole('combobox', { name: '적재 방식' }).fill('표준 슬롯 · 단일 적재');
   await dialog.getByLabel('개체를 시리얼로 추적').check();
   await dialog.getByRole('button', { name: '저장' }).click();
   await expect(dialog).toBeHidden();
@@ -47,7 +47,7 @@ test('운반물 타입→개체 마스터-디테일 + 추적 게이팅 + 운영 
   await expect(rowByName(page, tracked)).toBeVisible();
   await page.getByRole('gridcell', { name: tracked, exact: true }).click();
   await expect(page.getByText('개체 (인스턴스)')).toBeVisible();
-  // 상세 속성 = 치수 · 중량 · 핸들링 (TASK-176 ⑧).
+  // 상세 속성 = 치수 · 중량 · 적재 방식 (TASK-176 ⑧ · B69 이름).
   // 목록 「치수(mm)」 열 + 상세 값 — 둘 다 단위 없이(🧭 운반물 원장 #204).
   await expect(page.getByText('400 × 300 × 150', { exact: true })).toHaveCount(2);
   await expect(page.getByText('표준 슬롯 · 단일 적재')).toBeVisible();
@@ -57,8 +57,8 @@ test('운반물 타입→개체 마스터-디테일 + 추적 게이팅 + 운영 
   await page.getByTestId('detail-edit').click();
   await expect(page.getByTestId('detail-editing')).toBeVisible();
   await page.getByLabel('중량 (kg)').fill('13');
-  // 라벨 규칙 = 종류 콤보(D5 · S11) — 다섯 종류 + 「직접 입력…」 탈출구.
-  await page.getByRole('combobox', { name: '라벨 규칙' }).click();
+  // 인식 방식(옛 「라벨 규칙」 · B69) = 종류 콤보(D5 · S11) — 다섯 종류 + 「직접 입력…」 탈출구.
+  await page.getByRole('combobox', { name: '인식 방식' }).click();
   await expect(page.getByRole('option', { name: 'RFID 태그' })).toBeVisible();
   await page.getByRole('option', { name: 'QR', exact: true }).click();
   await page.getByTestId('edit-toggle-save').click();
