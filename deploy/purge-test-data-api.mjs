@@ -187,9 +187,15 @@ async function main() {
 
   console.log('');
   let removed = 0;
-  const failures = [];
-  for (const { entity, doomed } of plan) {
-    for (const row of doomed) {
+  // 한 엔티티 안에서도 행끼리 가리킨다(에이전트 설치본 ← 그것을 쓰는 설치본 · 솔루션 ← 참조 솔루션).
+  // 목록 순서는 그 관계를 모르므로, 막힌 행은 **한 바퀴 더** 돈다 — 가리키던 쪽이 먼저 지워지면
+  // 두 번째에 풀린다. 두 바퀴에도 남으면 정말 경계 밖의 것이 잡고 있다.
+  let pending = plan.flatMap(({ entity, doomed }) => doomed.map((row) => ({ entity, row })));
+  let failures = [];
+  for (let pass = 0; pass < 2 && pending.length > 0; pass += 1) {
+    failures = [];
+    const retry = [];
+    for (const { entity, row } of pending) {
       const res = await fetch(`${BASE}/api/v1/test-support/${entity.path}/${row.id}`, {
         method: 'DELETE',
         headers: { authorization: `Bearer ${token}` },
@@ -199,9 +205,11 @@ async function main() {
       } else {
         // 409 = 소유 경계 밖의 무언가가 막고 있다. 서버가 무엇인지 말해 준다.
         failures.push(`${entity.path}/${row[entity.nameField]} → ${res.status} ${await res.text()}`);
+        retry.push({ entity, row });
       }
     }
-    console.log(`  ${entity.path} 완료`);
+    console.log(`  ${pass === 0 ? '첫' : '둘째'} 바퀴 완료 — 남은 것 ${retry.length}건`);
+    pending = retry;
   }
 
   console.log(`\n삭제 ${removed}건.`);
