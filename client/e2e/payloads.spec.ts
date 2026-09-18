@@ -37,7 +37,10 @@ test('운반물 타입→개체 마스터-디테일 + 추적 게이팅 + 운영 
   await dialog.getByRole('textbox', { name: 'D', exact: true }).fill('300');
   await dialog.getByRole('textbox', { name: 'H', exact: true }).fill('150');
   await dialog.getByLabel('중량 (kg)').fill('12.5');
-  await dialog.getByRole('combobox', { name: '적재 방식' }).fill('표준 슬롯 · 단일 적재');
+  // 적재 방식 = 닫힌 어휘(ADR-074) — 콤보만, 「직접 입력…」 없음. 저장값은 코드, 화면은 라벨.
+  await dialog.getByRole('combobox', { name: '적재 방식' }).click();
+  await expect(page.getByRole('option', { name: '직접 입력…' })).toHaveCount(0);
+  await page.getByRole('option', { name: '표준 슬롯 · 단일 적재' }).click();
   await dialog.getByLabel('개체를 시리얼로 추적').check();
   await dialog.getByRole('button', { name: '저장' }).click();
   await expect(dialog).toBeHidden();
@@ -57,7 +60,7 @@ test('운반물 타입→개체 마스터-디테일 + 추적 게이팅 + 운영 
   await page.getByTestId('detail-edit').click();
   await expect(page.getByTestId('detail-editing')).toBeVisible();
   await page.getByLabel('중량 (kg)').fill('13');
-  // 인식 방식(옛 「라벨 규칙」 · B69) = 종류 콤보(D5 · S11) — 다섯 종류 + 「직접 입력…」 탈출구.
+  // 인식 방식(옛 「라벨 규칙」 · B69) = 종류 콤보(D5 · ADR-074) — 다섯 종류, 탈출구 없음.
   await page.getByRole('combobox', { name: '인식 방식' }).click();
   await expect(page.getByRole('option', { name: 'RFID 태그' })).toBeVisible();
   await page.getByRole('option', { name: 'QR', exact: true }).click();
@@ -105,7 +108,7 @@ test('운반물 타입→개체 마스터-디테일 + 추적 게이팅 + 운영 
   };
   expect(types.items.length).toBe(1);
   expect(types.items[0].instance_tracking).toBe(true);
-  expect(types.items[0]).toMatchObject({ width_mm: 400, length_mm: 300, handling: '표준 슬롯 · 단일 적재', weight_kg: 13, label_rule: 'QR' });
+  expect(types.items[0]).toMatchObject({ width_mm: 400, length_mm: 300, handling: 'standard_single', weight_kg: 13, label_rule: 'qr' });
   const payloadId = types.items[0].id;
   const instRes = await request.get(
     `/api/v1/payload-instances?filter[payload_id]=${payloadId}`,

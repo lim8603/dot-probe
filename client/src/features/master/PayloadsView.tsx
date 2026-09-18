@@ -7,6 +7,7 @@ import {
   Box,
   Chip,
   FormControlLabel,
+  MenuItem,
   Stack,
   Switch,
   TextField,
@@ -22,8 +23,8 @@ import CrudEditFormDialog from '../../components/CrudForm/CrudEditFormDialog';
 import CrudConfirmDeleteDialog from '../../components/CrudForm/CrudConfirmDeleteDialog';
 import EditToggleBar from '../../components/master/EditToggleBar';
 import PayloadInstancePanel from './PayloadInstancePanel';
-import PickOrTypeField from '../../components/master/PickOrTypeField';
 import SuggestField from '../../components/master/SuggestField';
+import { HANDLING_KINDS, LABEL_RULE_KINDS, asHandling, asLabelRule, handlingLabel, labelRuleLabel } from './payloadMeta';
 import { SPEC_NUMBER_RE } from '../../components/CrudForm/schemaSpec';
 import { useCrudResource } from '../../hooks/useCrudResource';
 import { useCrudEditDialog } from '../../hooks/useCrudEditDialog';
@@ -201,8 +202,9 @@ export default function PayloadsView() {
     weight_kg: optionalNumber(values.weight_kg),
     volume_m3: optionalNumber(values.volume_m3),
     material: values.material.trim() || null,
-    handling: values.handling.trim() || null,
-    label_rule: values.label_rule.trim() || null,
+    // 콤보 값은 코드다 — 빈 값은 「없음」. 옛 자유 텍스트가 폼에 들어올 일은 없다(0072 가 정규화했다).
+    handling: asHandling(values.handling),
+    label_rule: asLabelRule(values.label_rule),
     handling_notes: values.handling_notes.trim() || null,
     instance_tracking: values.instance_tracking,
   });
@@ -305,22 +307,36 @@ export default function PayloadsView() {
       )}
     />
   );
-  // 인식 방식(옛 「라벨 규칙」 · B69) = 종류만(D5 · 규칙 29) — 목록은 다섯 종류, 「직접 입력…」 탈출구는 남는다(자유 텍스트 유지).
-  const labelRuleKinds = useMemo(
-    () => (['qr', 'barcode', 'rfid', 'nfc', 'none'] as const).map((k) => t(`payloads.form.labelRuleKinds.${k}`)),
-    [t],
-  );
-  const labelRuleEditor = (field: { value: string; onChange: (next: string) => void }) => (
-    <PickOrTypeField
-      label={t('payloads.form.labelRule')}
-      value={field.value}
-      onChange={field.onChange}
-      options={labelRuleKinds}
-      placeholder={t('payloads.form.labelRulePlaceholder')}
-      testId="payload-label-rule"
+  // 적재 방식 · 인식 방식 = 닫힌 어휘(ADR-074) — 콤보만, 「직접 입력…」 없음. 저장값은 코드(`payloadMeta`).
+  const kindEditor = (name: 'handling' | 'label_rule', label: string, kinds: readonly string[], render: (code: string) => string | null) => (
+    <Controller
+      name={name}
+      control={form.control}
+      render={({ field }) => (
+        <TextField
+          select
+          size="small"
+          fullWidth
+          label={label}
+          value={field.value}
+          onChange={(event) => field.onChange(event.target.value)}
+          inputProps={{ 'data-testid': `payload-${name === 'handling' ? 'handling' : 'label-rule'}` }}
+        >
+          <MenuItem value="">
+            <em>{tc('pickOrType.none')}</em>
+          </MenuItem>
+          {kinds.map((code) => (
+            <MenuItem key={code} value={code}>
+              {render(code)}
+            </MenuItem>
+          ))}
+        </TextField>
+      )}
     />
   );
-  const suggestEditor = (name: 'material' | 'handling', label: string) => (
+  const handlingEditor = () => kindEditor('handling', t('payloads.form.handling'), HANDLING_KINDS, (code) => handlingLabel(t, code));
+  const labelRuleEditor = () => kindEditor('label_rule', t('payloads.form.labelRule'), LABEL_RULE_KINDS, (code) => labelRuleLabel(t, code));
+  const suggestEditor = (name: 'material', label: string) => (
     <Controller
       name={name}
       control={form.control}
@@ -457,15 +473,13 @@ export default function PayloadsView() {
             },
             {
               label: t('payloads.detail.handling'),
-              value: selectedPayload.handling,
-              editor: editing ? suggestEditor('handling', t('payloads.form.handling')) : undefined,
+              value: handlingLabel(t, selectedPayload.handling),
+              editor: editing ? handlingEditor() : undefined,
             },
             {
               label: t('payloads.detail.labelRule'),
-              value: selectedPayload.label_rule,
-              editor: editing ? (
-                <Controller name="label_rule" control={form.control} render={({ field }) => labelRuleEditor(field)} />
-              ) : undefined,
+              value: labelRuleLabel(t, selectedPayload.label_rule),
+              editor: editing ? labelRuleEditor() : undefined,
             },
             {
               label: t('payloads.detail.material'),
@@ -606,22 +620,8 @@ export default function PayloadsView() {
             />
           )}
         />
-        <Controller
-          name="handling"
-          control={form.control}
-          render={({ field }) => (
-            <SuggestField
-              resource="payloads"
-              field="handling"
-              value={field.value}
-              onChange={field.onChange}
-              label={t('payloads.form.handling')}
-              placeholder={t('payloads.form.handlingPlaceholder')}
-              helperText={t('payloads.form.suggestHelp')}
-            />
-          )}
-        />
-        <Controller name="label_rule" control={form.control} render={({ field }) => labelRuleEditor(field)} />
+        {handlingEditor()}
+        {labelRuleEditor()}
         <Controller
           name="handling_notes"
           control={form.control}

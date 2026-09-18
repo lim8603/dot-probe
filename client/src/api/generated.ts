@@ -520,6 +520,12 @@ export interface components {
             /** Format: double */
             min_y: number;
         };
+        /**
+         * @description How a payload type is carried (ADR-074 · 0072). Closed, like
+         *     `TargetDeviceType`: the wire value is the code, the client renders the label.
+         * @enum {string}
+         */
+        HandlingKind: "standard_single" | "standard_stacked" | "fork_stacked";
         /** @description *"이 후보가 저 행일 수 있다"* — 근거와 함께 (TASK-167 ③-b). */
         HostMatch: {
             host_name: string;
@@ -658,6 +664,11 @@ export interface components {
             /** Format: int32 */
             version: number;
         };
+        /**
+         * @description How a payload type is identified on site (ADR-074 · 0072 · #195 D5).
+         * @enum {string}
+         */
+        LabelRuleKind: "qr" | "barcode" | "rfid" | "nfc" | "none";
         LayerAssignment: {
             layer: string;
             semantic: components["schemas"]["LayerSemantic"];
@@ -874,7 +885,7 @@ export interface components {
         Payload: {
             /** Format: date-time */
             created_at: string;
-            /** @description Short handling vocabulary ("표준 슬롯 · 단일 적재") — suggested. */
+            /** @description Handling code (`HandlingKind` · ADR-074), or none recorded. */
             handling?: string | null;
             handling_notes?: string | null;
             /** Format: int32 */
@@ -892,7 +903,7 @@ export interface components {
              *     target of a swap from a real type. Seed rows only — none exist yet.
              */
             is_system: boolean;
-            /** @description Labelling rule ("QR 라벨 · 좌측 상단") — suggested. */
+            /** @description Identification code (`LabelRuleKind` · ADR-074), or none recorded. */
             label_rule?: string | null;
             /**
              * Format: int32
@@ -2165,12 +2176,12 @@ export interface components {
             zone_binding?: unknown;
         };
         UpsertPayload: {
-            handling?: string | null;
+            handling?: null | components["schemas"]["HandlingKind"];
             handling_notes?: string | null;
             /** Format: int32 */
             height_mm?: number | null;
             instance_tracking?: boolean;
-            label_rule?: string | null;
+            label_rule?: null | components["schemas"]["LabelRuleKind"];
             /** Format: int32 */
             length_mm?: number | null;
             material?: string | null;

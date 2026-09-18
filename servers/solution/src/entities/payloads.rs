@@ -22,8 +22,54 @@ use crate::page::{
 
 /// Fields whose existing values are offered as suggestions
 /// (`GET /payloads/field-values/{field}`, design 2nd revision ⑧) — site
-/// vocabulary the operator types once and picks afterwards.
-const SUGGESTED_FIELDS: &[&str] = &["material", "handling", "label_rule"];
+/// vocabulary the operator types once and picks afterwards. `handling` and
+/// `label_rule` left this list with ADR-074: they are closed vocabularies now.
+const SUGGESTED_FIELDS: &[&str] = &["material"];
+
+/// How a payload type is carried (ADR-074 · 0072). Closed, like
+/// `TargetDeviceType`: the wire value is the code, the client renders the label.
+//
+// 산문 주석인 것은 의도적이다 — doc comment 는 OpenAPI description 으로 샌다(#097).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum HandlingKind {
+    StandardSingle,
+    StandardStacked,
+    ForkStacked,
+}
+
+impl HandlingKind {
+    pub(crate) fn as_str(self) -> &'static str {
+        match self {
+            Self::StandardSingle => "standard_single",
+            Self::StandardStacked => "standard_stacked",
+            Self::ForkStacked => "fork_stacked",
+        }
+    }
+}
+
+/// How a payload type is identified on site (ADR-074 · 0072 · #195 D5).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum LabelRuleKind {
+    Qr,
+    Barcode,
+    Rfid,
+    Nfc,
+    None,
+}
+
+impl LabelRuleKind {
+    pub(crate) fn as_str(self) -> &'static str {
+        match self {
+            Self::Qr => "qr",
+            Self::Barcode => "barcode",
+            Self::Rfid => "rfid",
+            Self::Nfc => "nfc",
+            Self::None => "none",
+        }
+    }
+}
 
 const SPEC: ListSpec = ListSpec {
     // `payload_rows` (0070) = `payloads` + `instance_count`; writes go to the table.
@@ -56,9 +102,9 @@ pub struct Payload {
     pub length_mm: Option<i32>,
     pub width_mm: Option<i32>,
     pub height_mm: Option<i32>,
-    /// Short handling vocabulary ("표준 슬롯 · 단일 적재") — suggested.
+    /// Handling code (`HandlingKind` · ADR-074), or none recorded.
     pub handling: Option<String>,
-    /// Labelling rule ("QR 라벨 · 좌측 상단") — suggested.
+    /// Identification code (`LabelRuleKind` · ADR-074), or none recorded.
     pub label_rule: Option<String>,
     pub instance_tracking: bool,
     /// Maximum time (seconds) this payload type may stay exposed before its
@@ -88,9 +134,9 @@ pub struct UpsertPayload {
     #[serde(default)]
     pub height_mm: Option<i32>,
     #[serde(default)]
-    pub handling: Option<String>,
+    pub handling: Option<HandlingKind>,
     #[serde(default)]
-    pub label_rule: Option<String>,
+    pub label_rule: Option<LabelRuleKind>,
     #[serde(default)]
     pub instance_tracking: bool,
     /// Maximum exposure time (seconds), or `None`/omitted for no limit
@@ -185,8 +231,8 @@ async fn create(
     .bind(body.length_mm)
     .bind(body.width_mm)
     .bind(body.height_mm)
-    .bind(&body.handling)
-    .bind(&body.label_rule)
+    .bind(body.handling.map(HandlingKind::as_str))
+    .bind(body.label_rule.map(LabelRuleKind::as_str))
     .fetch_one(&state.pool)
     .await?;
     let row = fetch_row(&state, id).await?.ok_or(ApiError::NotFound)?;
@@ -222,8 +268,8 @@ async fn update(
     .bind(body.length_mm)
     .bind(body.width_mm)
     .bind(body.height_mm)
-    .bind(&body.handling)
-    .bind(&body.label_rule)
+    .bind(body.handling.map(HandlingKind::as_str))
+    .bind(body.label_rule.map(LabelRuleKind::as_str))
     .fetch_optional(&state.pool)
     .await?;
     if updated.is_none() {

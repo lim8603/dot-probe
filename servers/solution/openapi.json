@@ -969,6 +969,15 @@
           }
         }
       },
+      "HandlingKind": {
+        "type": "string",
+        "description": "How a payload type is carried (ADR-074 · 0072). Closed, like\n`TargetDeviceType`: the wire value is the code, the client renders the label.",
+        "enum": [
+          "standard_single",
+          "standard_stacked",
+          "fork_stacked"
+        ]
+      },
       "HostMatch": {
         "type": "object",
         "description": "*\"이 후보가 저 행일 수 있다\"* — 근거와 함께 (TASK-167 ③-b).",
@@ -1260,6 +1269,17 @@
             "format": "int32"
           }
         }
+      },
+      "LabelRuleKind": {
+        "type": "string",
+        "description": "How a payload type is identified on site (ADR-074 · 0072 · #195 D5).",
+        "enum": [
+          "qr",
+          "barcode",
+          "rfid",
+          "nfc",
+          "none"
+        ]
       },
       "LayerAssignment": {
         "type": "object",
@@ -1717,7 +1737,7 @@
               "string",
               "null"
             ],
-            "description": "Short handling vocabulary (\"표준 슬롯 · 단일 적재\") — suggested."
+            "description": "Handling code (`HandlingKind` · ADR-074), or none recorded."
           },
           "handling_notes": {
             "type": [
@@ -1753,7 +1773,7 @@
               "string",
               "null"
             ],
-            "description": "Labelling rule (\"QR 라벨 · 좌측 상단\") — suggested."
+            "description": "Identification code (`LabelRuleKind` · ADR-074), or none recorded."
           },
           "length_mm": {
             "type": [
@@ -4581,9 +4601,13 @@
         ],
         "properties": {
           "handling": {
-            "type": [
-              "string",
-              "null"
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/HandlingKind"
+              }
             ]
           },
           "handling_notes": {
@@ -4603,9 +4627,13 @@
             "type": "boolean"
           },
           "label_rule": {
-            "type": [
-              "string",
-              "null"
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/LabelRuleKind"
+              }
             ]
           },
           "length_mm": {

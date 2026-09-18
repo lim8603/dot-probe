@@ -73,6 +73,8 @@ use crate::entities::{
         protocols::CloneProtocol,
         payloads::Payload,
         payloads::UpsertPayload,
+        payloads::HandlingKind,
+        payloads::LabelRuleKind,
         payload_instances::PayloadInstance,
         payload_instances::UpsertPayloadInstance,
         payload_instances::BatchPayloadInstances,

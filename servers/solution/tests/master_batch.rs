@@ -508,29 +508,40 @@ async fn users_contact_lock_password_and_activity_lanes() {
     );
 }
 
-/// TASK-176 ⑧ (#189): a payload type carries outer dimensions, a handling
-/// vocabulary and a label rule; the two vocabularies are suggested back like
-/// the robot-model fields. Dimensions must be positive. Robot models get
-/// `reach_mm` on the same migration.
+/// TASK-176 ⑧ (#189) · ADR-074 (#206): a payload type carries outer dimensions
+/// and two **closed** vocabularies — handling and identification are codes, a
+/// value outside the set is refused at the request, and neither is suggested
+/// back any more (`field-values` keeps `material` only). Dimensions must be
+/// positive. Robot models get `reach_mm` on the same migration.
 #[tokio::test]
 async fn payload_dimensions_handling_label_rule_and_field_values() {
     let Some(Fixture { app, .. }) = common::fixture().await else {
         return;
     };
-    let handling = common::name("표준 슬롯");
     let (status, created) = common::send(
         &app,
         "POST",
         "/api/v1/payloads",
         Some(json!({
             "name": common::name("tote"), "length_mm": 400, "width_mm": 300, "height_mm": 150,
-            "weight_kg": 5.0, "handling": handling, "label_rule": "QR 라벨 · 좌측 상단"
+            "weight_kg": 5.0, "handling": "standard_single", "label_rule": "qr"
         })),
     )
     .await;
     assert_eq!(status, StatusCode::CREATED, "{created}");
     assert_eq!(created["length_mm"], 400);
-    assert_eq!(created["label_rule"], "QR 라벨 · 좌측 상단");
+    assert_eq!(created["handling"], "standard_single");
+    assert_eq!(created["label_rule"], "qr");
+
+    // A label string is not a code — the enum refuses it before the database does.
+    let (status, body) = common::send(
+        &app,
+        "POST",
+        "/api/v1/payloads",
+        Some(json!({ "name": common::name("free"), "label_rule": "QR 라벨 · 좌측 상단" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
 
     let (status, body) = common::send(
         &app,
@@ -542,22 +553,23 @@ async fn payload_dimensions_handling_label_rule_and_field_values() {
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
 
     let (status, values) =
-        common::send(&app, "GET", "/api/v1/payloads/field-values/handling", None).await;
+        common::send(&app, "GET", "/api/v1/payloads/field-values/material", None).await;
     assert_eq!(status, StatusCode::OK, "{values}");
-    assert!(
-        values
-            .as_array()
-            .unwrap()
-            .iter()
-            .any(|v| v == &Value::String(handling.clone())),
-        "{values}"
-    );
-    let (status, _) = common::send(&app, "GET", "/api/v1/payloads/field-values/name", None).await;
-    assert_eq!(
-        status,
-        StatusCode::NOT_FOUND,
-        "name is not a suggested field"
-    );
+    assert!(values.is_array(), "{values}");
+    for closed in ["handling", "label_rule", "name"] {
+        let (status, _) = common::send(
+            &app,
+            "GET",
+            &format!("/api/v1/payloads/field-values/{closed}"),
+            None,
+        )
+        .await;
+        assert_eq!(
+            status,
+            StatusCode::NOT_FOUND,
+            "{closed} is not a suggested field"
+        );
+    }
 
     let model = create_model(
         &app,

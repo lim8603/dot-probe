@@ -22,6 +22,7 @@ import { notificationEnqueued } from '../ui/uiSlice';
 import { OrganizationSelect } from './OrganizationField';
 import { useOrganizations } from './useOrganizations';
 import { useBatchPrefix } from '../settings/useSettings';
+import { handlingLabel } from './payloadMeta';
 
 type Payload = components['schemas']['Payload'];
 type PayloadInstance = components['schemas']['PayloadInstance'];
@@ -97,7 +98,7 @@ export default function PayloadInstancePanel({
                   ? `${p.width_mm} × ${p.length_mm} × ${p.height_mm} mm`
                   : null,
                 p.weight_kg != null ? `${p.weight_kg} kg` : null,
-                p.handling,
+                handlingLabel(t, p.handling),
               ]
                 .filter(Boolean)
                 .join(' · '),
@@ -108,7 +109,7 @@ export default function PayloadInstancePanel({
         dispatch(notificationEnqueued(tc('crud.failed', { detail }), 'error'));
       }
     },
-    [payload, dispatch, tc],
+    [payload, dispatch, tc, t],
   );
   const applySwap = useCallback(
     async (payloadId: string) => {
