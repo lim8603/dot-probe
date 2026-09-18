@@ -106,7 +106,6 @@ a { color: #1565C0; text-decoration: none; } a:hover { color: #0D47A1; }
         <div style="{{ panelSection }}">
           <div style="{{ panelHead }}">
             <span style="{{ panelTitle }}">보정</span>
-            <span style="{{ panelBadge }}">CRS</span>
           </div>
 
           <div style="{{ fieldBlock }}">
@@ -150,7 +149,7 @@ a { color: #1565C0; text-decoration: none; } a:hover { color: #0D47A1; }
               </div>
             </div>
             <div style="{{ derivedRow }}">
-              <span style="{{ derivedLabel }}">1 px</span>
+              <span style="{{ derivedLabel }}">도면 1단위</span>
               <span style="{{ derivedValue }}">{{ derivedScale }}</span>
             </div>
           </div>
@@ -160,11 +159,23 @@ a { color: #1565C0; text-decoration: none; } a:hover { color: #0D47A1; }
               <span style="{{ fieldLabel }}">회전</span>
               <button style="{{ pickBtn }}">{{ measureIcon }}두 점 집기</button>
             </div>
+            <div style="{{ twoPointRow }}">
+              <span style="{{ twoPointText }}">{{ rotPickLabel }}</span>
+            </div>
+            <div style="{{ axisRow }}">
+              <div style="{{ axisColWide }}">
+                <div style="{{ unitWrap }}">
+                  <span style="{{ axisTagWide }}">맞출 각도</span>
+                  <input style="{{ axisInput }}" placeholder="90" defaultValue="90"></input>
+                  <span style="{{ unitTag }}">°</span>
+                </div>
+              </div>
+            </div>
             <div style="{{ axisRow }}">
               <div style="{{ axisColWide }}">
                 <div style="{{ unitWrap }}">
                   <span style="{{ axisTagWide }}">θ</span>
-                  <input style="{{ axisInput }}" value="-1.4"></input>
+                  <input style="{{ axisInput }}" defaultValue="-1.4"></input>
                   <span style="{{ unitTag }}">°</span>
                 </div>
               </div>
@@ -186,19 +197,25 @@ a { color: #1565C0; text-decoration: none; } a:hover { color: #0D47A1; }
           <div style="{{ layerList }}">
             <sc-for list="{{ layers }}" as="ly" hint-placeholder-count="5">
               <div style="{{ ly._row }}">
-                <span style="{{ ly._swatch }}"></span>
-                <div style="{{ layerNameCol }}">
-                  <span style="{{ layerName }}">{{ ly.name }}</span>
-                  <span style="{{ layerMeta }}">{{ ly.countLabel }}</span>
+                <div style="{{ layerTopRow }}">
+                  <span style="{{ ly._swatch }}"></span>
+                  <input style="{{ layerNameInput }}" defaultValue="{{ ly.name }}"></input>
+                  <button style="{{ ly._trashBtn }}" onClick="{{ ly._onDelete }}" disabled="{{ ly.delBlocked }}" title="{{ ly.delTip }}">{{ trashIcon }}</button>
                 </div>
-                <span style="{{ ly._patternTag }}">{{ ly.pattern }}</span>
-                <button style="{{ textBtnSm }}" onClick="{{ ly._onToggle }}">{{ ly.visLabel }}</button>
+                <div style="{{ layerBotRow }}">
+                  <span style="{{ layerMeta }}">{{ ly.countLabel }}</span>
+                  <select style="{{ layerKindSelect }}">
+                    <sc-for list="{{ ly.kindOptions }}" as="ko" hint-placeholder-count="3">
+                      <option value="{{ ko.value }}" selected="{{ ko.sel }}">{{ ko.label }}</option>
+                    </sc-for>
+                  </select>
+                  <button style="{{ textBtnSm }}" onClick="{{ ly._onToggle }}">{{ ly.visLabel }}</button>
+                </div>
               </div>
             </sc-for>
           </div>
           <div style="{{ layerFootRow }}">
             <button style="{{ textBtn }}">＋ 레이어</button>
-            <button style="{{ textBtnDanger }}">삭제</button>
           </div>
         </div>
       </sc-if>
@@ -309,10 +326,6 @@ a { color: #1565C0; text-decoration: none; } a:hover { color: #0D47A1; }
               </div>
             </sc-for>
           </div>
-          <div style="{{ jobRow }}">
-            <span style="{{ jobLabel }}">타일 재생성</span>
-            <span style="{{ jobValue }}">{{ jobLevels }}</span>
-          </div>
         </div>
         <div style="{{ dlgFoot }}">
           <span style="{{ dlgFootNote }}">{{ publishFoot }}</span>
@@ -382,6 +395,7 @@ class Component extends DCLogic {
       case "measure": return svg([rc(3, 8, 18, 8, 1, "a"), p("M7 8v3", "b"), p("M11 8v3", "c"), p("M15 8v3", "d"), p("M19 8v3", "e")]);
       case "undo": return svg([p("M9 14 4 9l5-5", "a"), p("M4 9h11a5 5 0 0 1 0 10h-1", "b")]);
       case "redo": return svg([p("M15 14l5-5-5-5", "a"), p("M20 9H9a5 5 0 0 0 0 10h1", "b")]);
+      case "trash": return svg([p("M3 6h18", "a"), p("M8 6V4h8v2", "b"), p("M6 6l1 14h10l1-14", "c")]);
       default: return svg([]);
     }
   }
@@ -436,28 +450,40 @@ class Component extends DCLogic {
       _onClick: () => this.setState({ tool: x.k, ghost: x.k === "calibrate" }),
     }));
 
-    const LAYERS = [
-      { k: "wall", name: "벽", n: 128, pattern: "실선", color: t.wall },
-      { k: "struct", name: "구조물", n: 46, pattern: "긴 파선", color: t.struct },
-      { k: "door", name: "도어", n: 8, pattern: "짧은 파선", color: t.door },
-      { k: "aisle", name: "통로 경계", n: 22, pattern: "점선", color: t.aisle },
-      { k: "note", name: "주석", n: 5, pattern: "실선 · 얇게", color: t.textFaint },
+    // 레이어는 도면의 실제 레이어다 — 이름은 자유 · 분류가 셋(#205 S2) · 선 패턴은 분류의 것이다
+    const KINDS = [
+      { k: "struct", label: "벽·구조물", pattern: "실선" },
+      { k: "draw", label: "도면", pattern: "긴 파선" },
+      { k: "excl", label: "제외", pattern: "점선" },
     ];
+    const LAYERS = [
+      { k: "WALLS", name: "WALLS", n: 128, kind: "struct", color: t.wall },
+      { k: "S-COL", name: "S-COL", n: 46, kind: "struct", color: t.struct },
+      { k: "A-DOOR", name: "A-DOOR", n: 8, kind: "draw", color: t.door },
+      { k: "A-AISLE", name: "A-AISLE", n: 22, kind: "draw", color: t.aisle },
+      { k: "A-ANNO-TEXT", name: "A-ANNO-TEXT", n: 5, kind: "excl", color: t.textFaint },
+    ];
+    const lastOne = LAYERS.length <= 1;
     const layers = LAYERS.map(l => {
       const off = !!s.hidden[l.k];
+      const kind = KINDS.find(k => k.k === l.kind) || KINDS[0];
       return {
-        name: l.name, countLabel: l.n + "개", pattern: l.pattern, visLabel: off ? "표시" : "숨김",
-        _row: "display:grid; grid-template-columns:14px minmax(0,1fr) 74px 46px; gap:9px; align-items:center; padding:9px 12px; border-bottom:1px solid " + t.borderSoft + "; opacity:" + (off ? ".5" : "1") + ";",
-        _swatch: "width:14px; height:14px; border-radius:3px; background:" + l.color + ";",
-        _patternTag: "font-size:11px; font-weight:600; color:" + t.textFaint + "; white-space:nowrap;",
+        name: l.name, countLabel: l.n + "개 · " + kind.pattern, visLabel: off ? "표시" : "숨김",
+        kindOptions: KINDS.map(k => ({ value: k.k, label: k.label, sel: k.k === l.kind })),
+        delBlocked: lastOne, delTip: lastOne ? "마지막 레이어는 지울 수 없습니다" : "레이어 삭제",
+        _row: "display:flex; flex-direction:column; gap:7px; padding:10px 12px; border-bottom:1px solid " + t.borderSoft + "; opacity:" + (off ? ".5" : "1") + ";",
+        _swatch: "flex:none; width:14px; height:14px; border-radius:3px; background:" + l.color + ";",
+        _trashBtn: "flex:none; width:26px; height:26px; display:flex; align-items:center; justify-content:center; border:1px solid " + (lastOne ? t.border : t.error) + "; background:transparent; color:" + (lastOne ? t.textFaint : t.error) + "; border-radius:4px; cursor:" + (lastOne ? "not-allowed" : "pointer") + "; opacity:" + (lastOne ? ".5" : "1") + ";",
+        _onDelete: () => {},
         _onToggle: () => this.setState(p => ({ hidden: { ...p.hidden, [l.k]: !p.hidden[l.k] } })),
       };
     });
 
     const changeList = [
-      { kind: "추가", desc: "도어 2곳 (레이어 · 도어)" },
-      { kind: "이동", desc: "벽 끝점 1개 · 0.4 m" },
-      { kind: "보정", desc: "회전 −1.4° · 스케일 1 px = 1.02 cm" },
+      { kind: "추가", desc: "선분 2개 (레이어 · A-DOOR)" },
+      { kind: "레이어", desc: "A-ANNO-TEXT 분류 → 제외" },
+      { kind: "이동", desc: "WALLS 끝점 1개 · 0.4 m" },
+      { kind: "보정", desc: "회전 −1.4° · 스케일 도면 1단위 = 0.001 m" },
     ].map(c => ({
       kind: c.kind, desc: c.desc,
       _kind: "flex:none; display:inline-flex; align-items:center; height:19px; padding:0 7px; border-radius:4px; font-size:11px; font-weight:700; color:" +
@@ -547,18 +573,22 @@ class Component extends DCLogic {
       derivedRow: "display:flex; align-items:center; justify-content:space-between; gap:8px; margin:12px 14px 0; padding:8px 11px; border-radius:5px; background:" + t.headBg + ";",
       derivedLabel: "font-size:11.5px; font-weight:700; color:" + t.textMute + ";",
       derivedValue: "font-size:12.5px; font-weight:700; color:" + t.text + "; font-variant-numeric:tabular-nums;",
-      derivedScale: "1.02 cm",
+      derivedScale: "0.001 m",
+      rotPickLabel: "P1 (13.0, 6.0) → P2 (60.0, 4.9)",
       resetRow: "display:flex; padding:14px;",
       textBtn: "white-space:nowrap; border:1px solid " + t.border + "; background:transparent; color:" + t.textMute + "; border-radius:4px; padding:5px 11px; font:inherit; font-size:12px; font-weight:600; cursor:pointer;",
       textBtnSm: "white-space:nowrap; border:1px solid " + t.border + "; background:transparent; color:" + t.textMute + "; border-radius:4px; padding:3px 7px; font:inherit; font-size:11px; font-weight:600; cursor:pointer;",
       textBtnDanger: "white-space:nowrap; border:1px solid " + t.error + "; background:transparent; color:" + t.error + "; border-radius:4px; padding:5px 11px; font:inherit; font-size:12px; font-weight:600; cursor:pointer;",
 
-      layerCount: LAYERS.length + "종",
+      layerCount: LAYERS.length + "개",
       layers: layers,
+      trashIcon: this.icon("trash", 14),
       layerList: "display:flex; flex-direction:column;",
-      layerNameCol: "min-width:0; display:flex; flex-direction:column; gap:1px;",
-      layerName: "font-size:12.5px; font-weight:600; color:" + t.text + "; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;",
-      layerMeta: "font-size:11px; color:" + t.textFaint + "; font-variant-numeric:tabular-nums;",
+      layerTopRow: "display:flex; align-items:center; gap:8px; min-width:0;",
+      layerBotRow: "display:flex; align-items:center; gap:8px; padding-left:22px;",
+      layerNameInput: "flex:1; min-width:0; box-sizing:border-box; height:28px; padding:0 8px; border-radius:4px; border:1px solid " + t.border + "; background:" + t.pageBg + "; color:" + t.text + "; font:inherit; font-size:12.5px; font-weight:600; outline:none;",
+      layerKindSelect: "flex:none; box-sizing:border-box; width:98px; height:26px; padding:0 6px; border-radius:4px; border:1px solid " + t.border + "; background:" + t.pageBg + "; color:" + t.text + "; font:inherit; font-size:11.5px; cursor:pointer;",
+      layerMeta: "flex:1; min-width:0; font-size:11px; color:" + t.textFaint + "; font-variant-numeric:tabular-nums; white-space:nowrap;",
       layerFootRow: "display:flex; align-items:center; gap:8px; padding:14px;",
       layerOptions: LAYERS.map((l, i) => ({ value: l.k, label: l.name, sel: i === 0 })),
       panelSelect: "box-sizing:border-box; width:100%; height:31px; padding:0 9px; border-radius:4px; border:1px solid " + t.border + "; background:" + t.pageBg + "; color:" + t.text + "; font:inherit; font-size:13px; cursor:pointer;",
@@ -588,10 +618,6 @@ class Component extends DCLogic {
       changeBoxLabel: "font-size:11px; font-weight:700; color:" + t.textFaint + "; text-transform:uppercase; letter-spacing:.04em;",
       changeRow: "display:flex; align-items:center; gap:8px; min-width:0;",
       changeDesc: "min-width:0; font-size:12.5px; font-weight:500; color:" + t.text + "; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;",
-      jobRow: "display:flex; align-items:center; justify-content:space-between; gap:8px;",
-      jobLabel: "flex:none; white-space:nowrap; font-size:11.5px; font-weight:700; color:" + t.textMute + ";",
-      jobValue: "flex:none; white-space:nowrap; font-size:12.5px; font-weight:700; color:" + t.text + "; font-variant-numeric:tabular-nums;",
-      jobLevels: "z0 – z9 (10단계)",
 
       dlgScrim: "position:absolute; inset:0; z-index:20; display:flex; align-items:center; justify-content:center; padding:24px; background:" + (dark ? "rgba(0,0,0,.6)" : "rgba(33,33,33,.45)") + ";",
       dlgCard: "width:460px; max-width:100%; max-height:100%; overflow:auto; display:flex; flex-direction:column; background:" + t.paper + "; border-radius:10px; box-shadow:0 12px 36px rgba(0,0,0,.3);",

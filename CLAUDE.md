@@ -187,12 +187,12 @@ Claude Design 과의 질의·회신 **규약은 [`design-protocol.md`](design/de
     `mcp__claude_design__*`(지연 로드 · `ToolSearch select:` 로 스키마 먼저 · 「프로브」 = `84e1f033-ee53-409c-993d-cc364d666311`).
     ① `read_file outbox/urls.md` = **이번 판의 정본 표**(파일 · 제자리 · URL) ② 얹을 글(`*-append*.md` · `master-changes.md`)은
     `read_file` 본문을 엔티티 복원해 `design-context.md` 에 얹는다 ③ 시안은 **바이트 그대로** 들인다 — 큰 파일은 `read_file` 결과가 컨텍스트 한도를
-    넘어 하네스 `tool-results/*.txt` 로 떨어지므로(96 KB 실측 · 경계는 미실측 — 본문이 채팅에 그대로 오면 작은 파일이다) `python design/design_import.py unwrap <txt> <제자리> --size N`,
-    작은 파일은 표의 URL 을 `curl -sSL` 로 받고 `design_import.py strip`(`/serve/` 가 `<head>` 에 끼우는 세 줄 · 20,369 B 제거)
+    넘어 하네스 `tool-results/*.txt` 로 떨어지므로(96 KB 실측 · **40 KB 는 채팅으로 온다** #206) `python design/design_import.py unwrap <txt> <제자리> --size N`,
+    채팅으로 온 파일은 **지난 판 로컬 사본과의 차이만** 스크립트 치환으로 적용하고(전부 새로 받아 적는 것은 최후) 어느 쪽이든 **캔버스 크기와 바이트 수가 같아야 쓴다**
+    (URL 열은 #206 규약 §2 개정으로 없다 — `curl` · `strip` 경로는 은퇴)
     ④ **`--size` = `list_files` 가 말한 캔버스 크기** — 안 맞으면 쓰지 않는다 ⑤ 얹고 덮어쓴 뒤 **커밋**.
     **`outbox` 폴더는 저장소에 만들지 않는다 · 캔버스에는 쓰지 않는다**(쓰기 도구가 있어도 — 캔버스는 디자인 것이다).
-    브리핑 때 `list_files` 의 etag(마이크로초 시각)를 마지막 반입 커밋 시각과 대조해 **미반입 변경**을 먼저 말한다.
-    〔예비〕 읽기 경로가 막히면 옛 절차 = Master 가 URL 표(또는 `urls.md` 직접 URL)를 채팅에 붙인다 → curl → `strip`.
+    브리핑 때 `list_files` 의 etag(마이크로초 시각)를 마지막 반입 커밋 시각과 대조해 **미반입 변경**을 먼저 말한다 — `outbox/` 는 **이번 판만** 남는다(#206 부터 디자인이 지난 판을 비운다).
 - **마스터 지시로 바뀐 시안**은 구현 요청의 답이 아니라 `design-protocol.md` §3 **「🧭 마스터 요청」** 서식으로
   `design-context.md` **맨 아래 새 항목**으로 온다(디자인 `outbox/master-changes.md` 누적본 · 붙여넣기 전용). 답할 항목이
   없으니 읽고 계약 요청만 골라내면 닫는다(#187).
