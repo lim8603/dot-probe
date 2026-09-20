@@ -840,6 +840,20 @@ test('관제 뷰 — 칩을 바꾸면 통계 행과 주 액션이 함께 바뀐�
     }
   }
 
+  // 꺼진 주 액션은 **이유를 말한다**(규칙 18). 임무와 로봇은 「곧 되는 것」이
+  // 아니라 길이 여기에 없는 것이다 — 임무는 주문이 만들고, 로봇 등록은
+  // 기준정보가 소유한다. 툴팁은 꺼진 버튼을 감싼 span 이 든다.
+  for (const [chip, why] of [
+    ['mission', ko.control.addMissionWhy],
+    ['robot', ko.control.registerRobotWhy],
+  ] as const) {
+    await page.locator(`[data-chip="${chip}"]`).click();
+    await expect(primary).toBeDisabled();
+    await primary.hover({ force: true });
+    await expect(page.getByRole('tooltip')).toHaveText(why);
+    await page.keyboard.press('Escape');
+  }
+
   // 통계 칸은 숫자이자 필터다 — 오류를 고르면 오류 로봇만 남고, 다시 누르면
   // 전체로 돌아온다(프레임에는 Ready 1 + Fault 1).
   await page.locator('[data-chip="robot"]').click();

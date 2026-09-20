@@ -117,6 +117,8 @@
     "addItem": "Add item",
     "addOrder": "Add order",
     "addMission": "Add mission",
+    "addMissionWhy": "Missions come from orders — add one on the Orders tab",
+    "registerRobotWhy": "Robots are registered in master data",
     "registerRobot": "Register robot",
     "markAllRead": "Mark all read",
     "more": "More",

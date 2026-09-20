@@ -117,6 +117,8 @@
     "addItem": "添加项目",
     "addOrder": "添加订单",
     "addMission": "添加任务",
+    "addMissionWhy": "任务由订单生成 — 请在订单页签添加",
+    "registerRobotWhy": "机器人在基准信息中注册",
     "registerRobot": "注册机器人",
     "markAllRead": "全部已读",
     "more": "更多",

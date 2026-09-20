@@ -273,11 +273,17 @@ export default function OperationsPanel({
   const primary = PRIMARY_ACTION[filter];
   // 전체·주문 탭의 주 액션은 SW 업데이트 주문 다이얼로그를 연다 — 콘솔이 주문을
   // 낼 길이 생겼다(Fleet `POST /orders`, TASK-064 ④-d). 알람은 여전히 markAllRead.
-  // 임무·로봇 추가는 이 슬라이스 밖이라 비활성으로 남아 "여기가 작업 명령의 홈"
-  // 이라는 배치 결정(#084 §7.1)을 화면에 남긴다.
+  // 임무·로봇 추가는 비활성으로 남아 "여기가 작업 명령의 홈"이라는 배치 결정
+  // (#084 §7.1)을 화면에 남긴다 — **다만 이유를 말한다**(규칙 18). 꺼진 버튼은
+  // 「곧 되는 것」처럼 읽히고, 이 둘은 그런 자리가 아니다: 임무는 주문이 만드는
+  // 것이고(Fleet 이 분해한다 — 사람이 넣을 라우트가 계약에 없다), 로봇 등록은
+  // 기준정보가 소유한다.
   const opensOrder = (filter === 'order' || filter === 'all') && onAddOrder !== undefined;
   const primaryEnabled = (filter === 'alarm' && unreadAlarms > 0) || opensOrder;
   const onPrimary = filter === 'alarm' ? onAcknowledge : opensOrder ? onAddOrder : undefined;
+  /** 꺼진 이유 — 상태가 아니라 **그 길이 여기에 없다**는 사실이다. */
+  const primaryWhy =
+    filter === 'mission' ? t('control.addMissionWhy') : filter === 'robot' ? t('control.registerRobotWhy') : null;
 
   // 더 보기(⋯) 메뉴 — 담는 기준은 `MENU_LABEL` 주석.
   const [menuAnchor, setMenuAnchor] = useState<HTMLElement | null>(null);
@@ -580,18 +586,24 @@ export default function OperationsPanel({
         spacing={1}
         sx={{ px: 2, py: 1.25, borderTop: '1px solid', borderColor: 'divider', flex: 'none' }}
       >
-        <Button
-          data-primary-action
-          fullWidth
-          size="small"
-          variant="contained"
-          disabled={!primaryEnabled}
-          onClick={primaryEnabled ? onPrimary : undefined}
-          startIcon={primary.icon === 'check' ? <MarkReadIcon /> : <AddIcon />}
-          sx={{ height: 34, borderRadius: 2, fontWeight: 700 }}
-        >
-          {t(primary.key)}
-        </Button>
+        {/* 꺼진 버튼은 포인터 이벤트를 받지 않으므로 툴팁은 감싼 `span` 이 든다. */}
+        {/* 이 버튼은 패널 맨 아래라 아래로 뜨면 창 밖으로 밀린다 — 위로 세운다. */}
+        <Tooltip placement="top" title={!primaryEnabled && primaryWhy ? primaryWhy : ''}>
+          <Box component="span" sx={{ flex: 1, display: 'flex' }}>
+            <Button
+              data-primary-action
+              fullWidth
+              size="small"
+              variant="contained"
+              disabled={!primaryEnabled}
+              onClick={primaryEnabled ? onPrimary : undefined}
+              startIcon={primary.icon === 'check' ? <MarkReadIcon /> : <AddIcon />}
+              sx={{ height: 34, borderRadius: 2, fontWeight: 700 }}
+            >
+              {t(primary.key)}
+            </Button>
+          </Box>
+        </Tooltip>
         <IconButton
           size="small"
           onClick={(e) => setMenuAnchor(e.currentTarget)}

@@ -117,6 +117,8 @@
     "addItem": "새 항목 추가",
     "addOrder": "주문 추가",
     "addMission": "임무 추가",
+    "addMissionWhy": "임무는 주문이 만듭니다 — 주문 탭에서 추가하세요",
+    "registerRobotWhy": "로봇 등록은 기준정보에서 합니다",
     "registerRobot": "로봇 등록",
     "markAllRead": "모두 읽음",
     "more": "더 보기",
