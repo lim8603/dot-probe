@@ -84,6 +84,13 @@ async fn pin(pool: &PgPool, solution_id: Uuid, column: &str, pins: Value, lifecy
 }
 
 async fn teardown_solution(pool: &PgPool, solution_id: Uuid, hash: &str, map_id: Uuid) {
+    // A promoted solution is referenced by its gate row (RESTRICT) — no-op for
+    // the tests that never promote.
+    sqlx::query("DELETE FROM promotion_gates WHERE solution_id = $1")
+        .bind(solution_id)
+        .execute(pool)
+        .await
+        .unwrap();
     sqlx::query("DELETE FROM solutions WHERE id = $1")
         .bind(solution_id)
         .execute(pool)
@@ -480,5 +487,159 @@ async fn protocol_restore_republishes_old_body() {
         None,
     )
     .await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+}
+
+/// TASK-162 ⓑ — the declaration is what promotion turns into a pin.
+///
+/// Every other test in this file reaches for `pin()` and writes the column by
+/// hand, because until now nothing in the product wrote it. That made the whole
+/// ADR-065 version model true only in SQL: `PUT /work-instructions/:id` chooses
+/// between saving in place and cutting `version + 1` by asking whether a
+/// non-draft solution pins the head, and with the column always empty it could only
+/// ever take the first branch.
+///
+/// So this test takes the product path end to end: a draft declares, promotion
+/// freezes the declaration at each head's version, and the head then moves to
+/// v2 on the next save while the live solution keeps pointing at v1.
+#[tokio::test]
+async fn promotion_freezes_the_declaration_at_each_head_version() {
+    let Some(fx) = fixture().await else {
+        eprintln!("skipping: TEST_DATABASE_URL not set");
+        return;
+    };
+    let app = &fx.app;
+
+    let (status, pack) = send(
+        app,
+        "POST",
+        "/api/v1/work-instructions",
+        Some(json!({
+            "name": name("decl-wi"),
+            "steps": [ { "step_type": "move", "parameters": { "body": "one" } } ]
+        })),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "body = {pack}");
+    let pack_id = pack["pack"]["id"].as_str().unwrap().to_owned();
+    let pack_path = format!("/api/v1/work-instructions/{pack_id}");
+
+    let (status, template) = send(
+        app,
+        "POST",
+        "/api/v1/job-templates",
+        Some(json!({
+            "name": name("decl-jt"),
+            "mission_skeleton": [{ "kind": "Primitive", "action": "navigate", "target": "{to}" }]
+        })),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "body = {template}");
+    let template_id = template["id"].as_str().unwrap().to_owned();
+    let template_path = format!("/api/v1/job-templates/{template_id}");
+
+    // ── The draft declares both ───────────────────────────────────────────
+    let (solution_id, hash, map_id) = seed_solution(&fx).await;
+    let (status, declared) = send(
+        app,
+        "PUT",
+        &format!("/api/v1/solutions/{solution_id}"),
+        Some(json!({
+            "name": name("decl-sol"),
+            "work_instruction_ids": [pack_id],
+            "job_template_ids": [template_id],
+        })),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "body = {declared}");
+    assert_eq!(declared["work_instruction_ids"], json!([pack_id]));
+    assert_eq!(
+        declared["work_instruction_pins"],
+        json!([]),
+        "a draft declares; promotion is what pins"
+    );
+
+    // The reference sheet sees a draft's declaration — before 0073 this count
+    // was structurally 0 for both domains, and the delete guard let a pack go
+    // while a draft was built on it.
+    let (status, row) = send(app, "GET", &pack_path, None, None).await;
+    assert_eq!(status, StatusCode::OK, "body = {row}");
+    assert_eq!(row["pack"]["referenced_by"], json!({ "live": 0, "draft": 1 }));
+    let (status, row) = send(app, "GET", &template_path, None, None).await;
+    assert_eq!(status, StatusCode::OK, "body = {row}");
+    assert_eq!(row["referenced_by"], json!({ "live": 0, "draft": 1 }));
+
+    // ── Promotion freezes it ──────────────────────────────────────────────
+    // Forced: this fixture's solution has no overlay, so gate (a) fails on its
+    // own terms. What is under test is the pin, and a forced promotion writes
+    // the same pins a clean one does.
+    let (status, outcome) = send(
+        app,
+        "POST",
+        &format!("/api/v1/solutions/{solution_id}/promote"),
+        Some(json!({ "force_approved": true, "force_reason": "pin test" })),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "body = {outcome}");
+    assert_eq!(outcome["promoted"], true, "gate = {}", outcome["gate"]);
+    assert_eq!(
+        outcome["gate"]["compatibility_passed"], true,
+        "both declarations resolve"
+    );
+    assert_eq!(
+        outcome["solution"]["work_instruction_pins"],
+        json!([{ "pack_id": pack_id, "version": 1 }])
+    );
+    assert_eq!(
+        outcome["solution"]["job_template_pins"],
+        json!([{ "template_id": template_id, "version": 1 }])
+    );
+
+    // ── The pin now has teeth ─────────────────────────────────────────────
+    // The save branch that has never been taken in the product: a live pin
+    // means the edit becomes v2 instead of overwriting v1 in place.
+    let (status, row) = send(app, "GET", &pack_path, None, None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(row["pack"]["referenced_by"], json!({ "live": 1, "draft": 0 }));
+    let (status, saved) = send(
+        app,
+        "PUT",
+        &pack_path,
+        Some(json!({
+            "name": row["pack"]["name"],
+            "steps": [ { "step_type": "move", "parameters": { "body": "two" } } ]
+        })),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "body = {saved}");
+    assert_eq!(saved["pack"]["version"], 2, "a live pin makes the save v2");
+
+    let (status, live) = send(
+        app,
+        "GET",
+        &format!("/api/v1/solutions/{solution_id}"),
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        live["work_instruction_pins"][0]["version"], 1,
+        "the live solution keeps the version it froze"
+    );
+
+    // And a pinned pack cannot be deleted out from under it.
+    let (status, _) = send(app, "DELETE", &pack_path, None, None).await;
+    assert_eq!(status, StatusCode::CONFLICT);
+
+    teardown_solution(&fx.pool, solution_id, &hash, map_id).await;
+    let (status, _) = send(app, "DELETE", &pack_path, None, None).await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    let (status, _) = send(app, "DELETE", &template_path, None, None).await;
     assert_eq!(status, StatusCode::NO_CONTENT);
 }

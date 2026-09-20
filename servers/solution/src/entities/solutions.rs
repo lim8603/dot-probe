@@ -102,11 +102,18 @@ pub struct Solution {
     pub protocol_pins: Value,
     /// Pins on work instructions `[{ pack_id, version }]` and job templates
     /// `[{ template_id, version }]` (ADR-065 결과, 0053) — the same shape as
-    /// `protocol_pins`. Nothing writes them yet: a solution references neither
-    /// domain (orders do, at run time), so they read `[]` until the order axis
-    /// gives promotion something to pin (TASK-060 · TASK-178).
+    /// `protocol_pins`, and written at the same moment: promotion freezes what
+    /// the draft declared at each head's version (TASK-162 ⓑ, 0073).
     pub work_instruction_pins: Value,
     pub job_template_pins: Value,
+    /// What the draft declares it is built on `["<uuid>", …]` (0073) — the
+    /// input side of the two pin columns above. Protocols keep the same split:
+    /// the overlay holds the reference, promotion turns it into a pin. These
+    /// two domains have no overlay to hold it, so the solution does
+    /// (ADR-030 결정 — 조직 → 작업지시서 → 솔루션 과 조직 → 작업양식 → 솔루션,
+    /// 별개 두 루트).
+    pub work_instruction_ids: Value,
+    pub job_template_ids: Value,
     /// The simulators this solution starts (ADR-070 결정 2, 0059). Both are
     /// `sw_instances` rows — installed software on a host, which is what the
     /// solution sends a start request to (concept design SOL-SLN-003).
@@ -158,6 +165,11 @@ pub struct CreateSolution {
     pub robot_assignments: Value,
     pub policy_json: Option<Value>,
     pub sw_package_ids: Option<Value>,
+    /// Declared work instructions / job templates `["<uuid>", …]` (TASK-162 ⓑ).
+    #[serde(default = "empty_array")]
+    pub work_instruction_ids: Value,
+    #[serde(default = "empty_array")]
+    pub job_template_ids: Value,
     #[serde(default = "default_profile")]
     pub environment_profile: String,
     /// Organization label; `null` clears it.
@@ -175,6 +187,12 @@ pub struct UpdateSolution {
     pub robot_assignments: Value,
     pub policy_json: Option<Value>,
     pub sw_package_ids: Option<Value>,
+    /// Declared work instructions / job templates (TASK-162 ⓑ). Absent = clear,
+    /// like `robot_assignments` — this endpoint replaces the definition.
+    #[serde(default = "empty_array")]
+    pub work_instruction_ids: Value,
+    #[serde(default = "empty_array")]
+    pub job_template_ids: Value,
     /// Retired input (ADR-067 결정 4): re-pin is the background **version**
     /// axis only. A present key is refused (422) — see `CreateSolution`.
     #[serde(default)]
@@ -319,11 +337,12 @@ async fn create(
         "INSERT INTO solutions
             (name, map_id, robot_assignments, policy_json,
              sw_package_ids, environment_profile, organization_id, map_version_id,
-             sim_order_sw_instance_id, sim_robot_sw_instance_id)
+             sim_order_sw_instance_id, sim_robot_sw_instance_id,
+             work_instruction_ids, job_template_ids)
          VALUES ($1, $2, $3, $4, $5, $6, $7,
                  COALESCE($8, (SELECT id FROM map_versions WHERE map_id = $2
                                 ORDER BY version_no DESC LIMIT 1)),
-                 $9, $10)
+                 $9, $10, $11, $12)
          RETURNING *",
     )
     .bind(&body.name)
@@ -336,6 +355,8 @@ async fn create(
     .bind(body.map_version_id)
     .bind(body.sim_order_sw_instance_id)
     .bind(body.sim_robot_sw_instance_id)
+    .bind(&body.work_instruction_ids)
+    .bind(&body.job_template_ids)
     .fetch_one(&state.pool)
     .await?;
     Ok((StatusCode::CREATED, Json(row)))
@@ -510,6 +531,7 @@ async fn update(
             organization_id = $7,
             map_version_id = COALESCE($8, map_version_id),
             sim_order_sw_instance_id = $9, sim_robot_sw_instance_id = $10,
+            work_instruction_ids = $11, job_template_ids = $12,
             version = version + 1, updated_at = now()
          WHERE id = $1 AND ($6::integer IS NULL OR version = $6) AND lifecycle = 'draft'
          RETURNING *",
@@ -524,6 +546,8 @@ async fn update(
     .bind(body.map_version_id)
     .bind(body.sim_order_sw_instance_id)
     .bind(body.sim_robot_sw_instance_id)
+    .bind(&body.work_instruction_ids)
+    .bind(&body.job_template_ids)
     .fetch_optional(&state.pool)
     .await?;
     match row {
@@ -1052,8 +1076,9 @@ async fn clone_solution(
     let row = sqlx::query_as::<_, Solution>(
         "INSERT INTO solutions
             (name, map_id, robot_assignments, policy_json,
-             sw_package_ids, environment_profile, map_version_id)
-         VALUES ($1, $2, $3, $4, $5, 'SIMULATION', $6)
+             sw_package_ids, environment_profile, map_version_id,
+             organization_id, work_instruction_ids, job_template_ids)
+         VALUES ($1, $2, $3, $4, $5, 'SIMULATION', $6, $7, $8, $9)
          RETURNING *",
     )
     .bind(&name)
@@ -1062,6 +1087,11 @@ async fn clone_solution(
     .bind(&source.policy_json)
     .bind(&source.sw_package_ids)
     .bind(source.map_version_id)
+    // 조직 · 선언은 정의의 일부라 복사된다 (ADR-020 축 2 = 배경 핀 유지 + 나머지
+    // deep copy). 핀은 복사하지 않는다 — 승격 산출물이고, 복사본은 초안으로 난다.
+    .bind(source.organization_id)
+    .bind(&source.work_instruction_ids)
+    .bind(&source.job_template_ids)
     .fetch_one(&mut *tx)
     .await?;
     // ADR-020 축 2: clone = 배경 핀 유지 + **나머지 deep copy**, and the overlay
@@ -1177,13 +1207,16 @@ async fn promote(
     let (
         (layout_integrity_passed, layout_integrity_detail, assembled),
         sw_pins_ok,
-        (protocol_pins, protocol_pins_ok),
+        (pins, pins_ok),
     ) = tokio::try_join!(
         layout_integrity,
         sw_pins_exist(&state, current.sw_package_ids.as_ref()),
-        protocol_pins_for(&state, &current)
+        promotion_pins_for(&state, &current)
     )?;
-    let compatibility_passed = sw_pins_ok && protocol_pins_ok;
+    // Compatibility already asks "does every pin resolve?" — the two new
+    // domains are the same question, so they join that check rather than a
+    // new box on the gate (whose contents are TASK-165's to settle).
+    let compatibility_passed = sw_pins_ok && pins_ok;
 
     let checks = CreateGate {
         replay_passed: true,
@@ -1227,7 +1260,7 @@ async fn promote(
         &ip,
         &current,
         &gate,
-        &protocol_pins,
+        &pins,
         world_pack_hash.as_deref(),
     )
     .await?;
@@ -1248,7 +1281,7 @@ async fn switch_live(
     ip: &ClientIp,
     current: &Solution,
     gate: &PromotionGate,
-    protocol_pins: &Value,
+    pins: &PromotionPins,
     world_pack_hash: Option<&str>,
 ) -> ApiResult<Solution> {
     // A running live solution must be stopped before it can be switched out —
@@ -1281,13 +1314,16 @@ async fn switch_live(
     let promoted = sqlx::query_as::<_, Solution>(
         "UPDATE solutions SET lifecycle = 'live', environment_profile = 'LIVE',
             protocol_pins = $2, world_pack_hash = COALESCE($3, world_pack_hash),
+            work_instruction_pins = $4, job_template_pins = $5,
             version = version + 1, updated_at = now()
          WHERE id = $1
          RETURNING *",
     )
     .bind(current.id)
-    .bind(protocol_pins)
+    .bind(&pins.protocol)
     .bind(world_pack_hash)
+    .bind(&pins.work_instruction)
+    .bind(&pins.job_template)
     .fetch_one(&mut **tx)
     .await?;
     // ADR-068 결정 5ⓐ — the operational overrides follow the site, not the
@@ -1420,6 +1456,154 @@ async fn protocol_pins_for(state: &AppState, current: &Solution) -> ApiResult<(V
         }
     }
     Ok((pins, true))
+}
+
+/// Which tables one master-data domain's 선언 → 핀 rule reads.
+#[derive(Clone, Copy)]
+struct MasterPinSpec {
+    /// The head row — a draft reads its 머리 버전 here.
+    head_table: &'static str,
+    /// The snapshot table — a non-draft pin is checked against it.
+    version_table: &'static str,
+    /// The column naming the head, and the key inside a pin object. Same word.
+    id_key: &'static str,
+}
+
+const WORK_INSTRUCTION_PINS: MasterPinSpec = MasterPinSpec {
+    head_table: "work_instruction_packs",
+    version_table: "work_instruction_versions",
+    id_key: "pack_id",
+};
+
+const JOB_TEMPLATE_PINS: MasterPinSpec = MasterPinSpec {
+    head_table: "job_templates",
+    version_table: "job_template_versions",
+    id_key: "template_id",
+};
+
+/// 선언 → 핀, shared by work instructions and job templates (TASK-162 ⓑ).
+///
+/// A draft freezes **what it declares now, at each head's current version** —
+/// the same move `protocol_pins_for` makes from overlay references, at the same
+/// moment (promotion). A non-draft carries the pins it already froze: a live
+/// definition is immutable (ADR-020), so all that happens here is re-checking
+/// that each pin still resolves.
+///
+/// The second value answers *"does everything pinned exist?"* and feeds the
+/// `compatibility` gate, exactly as the protocol and SW pins do.
+async fn master_pins_for(
+    state: &AppState,
+    lifecycle: &str,
+    declared: &Value,
+    pins: &Value,
+    spec: MasterPinSpec,
+) -> ApiResult<(Value, bool)> {
+    fn pin_object(key: &str, id: Uuid, version: i32) -> Value {
+        let mut obj = serde_json::Map::new();
+        obj.insert(key.to_owned(), Value::String(id.to_string()));
+        obj.insert("version".to_owned(), Value::from(version));
+        Value::Object(obj)
+    }
+
+    if lifecycle == "draft" {
+        let declared_count = declared.as_array().map_or(0, Vec::len);
+        let ids: Vec<Uuid> = declared
+            .as_array()
+            .map(|items| {
+                items
+                    .iter()
+                    .filter_map(Value::as_str)
+                    .filter_map(|s| Uuid::parse_str(s).ok())
+                    .collect()
+            })
+            .unwrap_or_default();
+        if ids.is_empty() {
+            // 선언이 비었으면 핀도 비고, 그것은 통과다. 선언이 있는데 하나도 파싱되지
+            // 않으면 쓰레기가 들어온 것이므로 게이트가 막아야 한다.
+            return Ok((Value::Array(Vec::new()), declared_count == 0));
+        }
+        let heads: Vec<(Uuid, i32)> = sqlx::query_as(&format!(
+            "SELECT id, version FROM {} WHERE id = ANY($1) ORDER BY id",
+            spec.head_table
+        ))
+        .bind(&ids)
+        .fetch_all(&state.pool)
+        .await?;
+        let frozen: Vec<Value> = heads
+            .iter()
+            .map(|(id, version)| pin_object(spec.id_key, *id, *version))
+            .collect();
+        return Ok((Value::Array(frozen), heads.len() == declared_count));
+    }
+
+    let pins = pins.clone();
+    let Some(items) = pins.as_array() else {
+        return Ok((Value::Array(Vec::new()), false));
+    };
+    for pin in items {
+        let id = pin
+            .get(spec.id_key)
+            .and_then(Value::as_str)
+            .and_then(|s| Uuid::parse_str(s).ok());
+        let version = pin.get("version").and_then(Value::as_i64);
+        let (Some(id), Some(version)) = (id, version) else {
+            return Ok((pins, false));
+        };
+        let resolves: bool = sqlx::query_scalar(&format!(
+            "SELECT EXISTS (SELECT 1 FROM {} WHERE {} = $1 AND version = $2)",
+            spec.version_table, spec.id_key
+        ))
+        .bind(id)
+        .bind(i32::try_from(version).unwrap_or(i32::MAX))
+        .fetch_one(&state.pool)
+        .await?;
+        if !resolves {
+            return Ok((pins, false));
+        }
+    }
+    Ok((pins, true))
+}
+
+/// What promotion freezes — three domains, one rule each, written together.
+struct PromotionPins {
+    protocol: Value,
+    work_instruction: Value,
+    job_template: Value,
+}
+
+/// Gather all three, and say whether every pin resolves (the `compatibility`
+/// input). Separate from [`promote`] because the three run concurrently and
+/// the joined tuple is the whole reason that function would otherwise read as
+/// plumbing.
+async fn promotion_pins_for(
+    state: &AppState,
+    current: &Solution,
+) -> ApiResult<(PromotionPins, bool)> {
+    let ((protocol, protocol_ok), (work_instruction, work_ok), (job_template, job_ok)) = tokio::try_join!(
+        protocol_pins_for(state, current),
+        master_pins_for(
+            state,
+            &current.lifecycle,
+            &current.work_instruction_ids,
+            &current.work_instruction_pins,
+            WORK_INSTRUCTION_PINS,
+        ),
+        master_pins_for(
+            state,
+            &current.lifecycle,
+            &current.job_template_ids,
+            &current.job_template_pins,
+            JOB_TEMPLATE_PINS,
+        )
+    )?;
+    Ok((
+        PromotionPins {
+            protocol,
+            work_instruction,
+            job_template,
+        },
+        protocol_ok && work_ok && job_ok,
+    ))
 }
 
 /// The solution's audit trail (promotions, retires, starts/stops, clone
