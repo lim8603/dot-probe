@@ -251,7 +251,17 @@ async fn a_host_that_lost_its_identity_can_be_bound_back_to_its_ledger_row() {
     // 같은 기계가 **새 정체로** 답한다.
     let port = spawn_agent(&host).await;
     let found = scan(&fx, port).await;
-    let fresh_id = found.as_array().expect("array")[0]["agent_id"]
+    // 스캔 결과는 **이 기계만** 들고 오지 않는다 — UDP 프로브와 mDNS 브라우즈를 합치고
+    // `agent_id` 오름차순으로 세우므로, 같은 바이너리에서 나란히 도는 mDNS 광고 테스트의
+    // 후보가 먼저 설 수 있다. 첫 항목을 집으면 **남의 에이전트에 원장 행을 묶는다**(CI 에서
+    // 실제로 그렇게 됐다 — 링크-로컬 IPv6 주소가 원장에 실렸다). 이 파일의 다른 세 자리가
+    // 쓰는 대로 내가 띄운 호스트 이름으로 고른다.
+    let fresh_id = found
+        .as_array()
+        .expect("array")
+        .iter()
+        .find(|c| c["host_name"] == host.as_str())
+        .unwrap_or_else(|| panic!("agent did not answer the probe: {found}"))["agent_id"]
         .as_str()
         .expect("agent_id")
         .to_owned();
@@ -388,7 +398,17 @@ async fn a_host_running_another_os_is_a_different_machine_not_a_lost_identity() 
 
     let port = spawn_agent(&host).await;
     let found = scan(&fx, port).await;
-    let fresh_id = found.as_array().expect("array")[0]["agent_id"]
+    // 스캔 결과는 **이 기계만** 들고 오지 않는다 — UDP 프로브와 mDNS 브라우즈를 합치고
+    // `agent_id` 오름차순으로 세우므로, 같은 바이너리에서 나란히 도는 mDNS 광고 테스트의
+    // 후보가 먼저 설 수 있다. 첫 항목을 집으면 **남의 에이전트에 원장 행을 묶는다**(CI 에서
+    // 실제로 그렇게 됐다 — 링크-로컬 IPv6 주소가 원장에 실렸다). 이 파일의 다른 세 자리가
+    // 쓰는 대로 내가 띄운 호스트 이름으로 고른다.
+    let fresh_id = found
+        .as_array()
+        .expect("array")
+        .iter()
+        .find(|c| c["host_name"] == host.as_str())
+        .unwrap_or_else(|| panic!("agent did not answer the probe: {found}"))["agent_id"]
         .as_str()
         .expect("agent_id")
         .to_owned();
