@@ -1178,13 +1178,11 @@ export function EquipmentCard({
   const keyOf = (p: OverlayPort) => p.equipment_port_id ?? p.id;
 
   return (
-    <CardFrame
-      kind="equipment"
-      readId={equipment.label ?? equipment.equipment_id?.slice(0, 8) ?? equipment.equipment_type}
-      onDelete={onDelete}
-      readOnly={readOnly}
-      testId="equipment-card"
-    >
+    // 머리에 드는 것은 **고칠 수 있는 id** 다(M16 한 틀). 설비 개체의 id 는 기준정보가
+    // 소유하므로(ADR-062) 여기서 고치지 않고, 읽기 값이라 속성 행으로 내려간다 —
+    // 아래 「이름」 행이 같은 값을 이미 든다(🧭 2026-09-20 답 3). 노드 · 링크 · 영역은
+    // id 를 그 자리에서 고치므로 머리에 남는다.
+    <CardFrame kind="equipment" onDelete={onDelete} readOnly={readOnly} testId="equipment-card">
       {unitRef ? (
         <>
           {/* 개체 참조 배치 — 이름 · 타입 · 속성은 기준정보 소유(읽기 전용). */}

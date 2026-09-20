@@ -37,6 +37,15 @@ import { STORAGE_STATE } from './e2e/helpers';
 export default defineConfig({
   testDir: './e2e',
   fullyParallel: false,
+  // **워커 하나다.** 이 스위트는 실서버 하나를 공유하고, 그 서버에는 **전역 단일 상태**가
+  // 있다 — 라이브 솔루션은 언제나 하나뿐이다(ADR-022). `solutions.spec` 과
+  // `fleet-monitor.spec` 은 둘 다 자기 솔루션을 라이브로 올리므로, 파일이 나란히 돌면
+  // 뒤에 올린 쪽이 앞의 라이브를 Retired 로 밀어낸다. #208 에서 그것이 실제로 났다:
+  // 전체 실행 두 번 중 한 번에서 은퇴 솔루션 삭제가 깨졌고 같은 파일을 단독으로 돌리면
+  // 통과했다 — **판정이 워커 수에 달려 있었다.** 파일 간 상호 배제 장치는 Playwright 에
+  // 없으므로(`fullyParallel: false` 는 파일 **안**만 직렬로 만든다) 워커를 하나로 둔다.
+  // 대가는 실행 시간(1.1분 → 5.9분)이고, 그 값으로 사는 것은 **재현되는 판정**이다.
+  workers: 1,
   retries: process.env.CI ? 1 : 0,
   reporter: process.env.CI ? [['github'], ['list']] : 'list',
   timeout: 60_000,
