@@ -49,7 +49,26 @@ on:
       - '.cowork/**'
   pull_request:
     branches: [main, develop]
+  # A manual run can ask for a single leg. That matters when the included
+  # minutes are nearly gone and one job has to be re-verified against a new
+  # commit: `gh run rerun --job` replays the *old* commit, so it cannot check a
+  # fix, and a full run costs ~288 billed minutes (measured 2026-09-20).
+  #
+  # Only `push`/`pull_request` legs are affected by the default: outside a
+  # dispatch `github.event.inputs.only` is empty, which every guard below reads
+  # as "run everything".
   workflow_dispatch:
+    inputs:
+      only:
+        description: Which legs to run
+        type: choice
+        default: all
+        options:
+          - all
+          - rust-linux
+          - solution-db
+          - client
+          - wasm
 
 # A newer push to the same branch makes the older run's answer obsolete before it
 # arrives. Cancelling it costs nothing and stops the matrix from spending ~50
@@ -67,11 +86,14 @@ jobs:
   # ── Rust ────────���──────────────────────���────────────────────────��───
   rust:
     name: Rust (${{ matrix.os }})
+    if: github.event.inputs.only == '' || github.event.inputs.only == 'all' || github.event.inputs.only == 'rust-linux'
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
+        # `rust-linux` keeps the 1x leg only; the Windows leg is 2x and the
+        # macOS one 10x, which is where a full run's cost actually sits.
+        os: ${{ fromJSON(github.event.inputs.only == 'rust-linux' && '["ubuntu-latest"]' || '["ubuntu-latest", "windows-latest", "macos-latest"]') }}
         rust: [stable]
 
     steps:
@@ -171,6 +193,7 @@ jobs:
   # panics instead.
   solution-db:
     name: Solution integration (postgres)
+    if: github.event.inputs.only == '' || github.event.inputs.only == 'all' || github.event.inputs.only == 'solution-db'
     runs-on: ubuntu-latest
 
     services:
@@ -237,6 +260,7 @@ jobs:
   # ── WASM ──────��────────────────────────────────────────────────────
   wasm:
     name: WASM (wasm-pack)
+    if: github.event.inputs.only == '' || github.event.inputs.only == 'all' || github.event.inputs.only == 'wasm'
     runs-on: ubuntu-latest
 
     steps:
@@ -270,6 +294,7 @@ jobs:
   # ── Client (Node.js) ��────���─────────────────────────────────────────
   client:
     name: Client (lint + build)
+    if: github.event.inputs.only == '' || github.event.inputs.only == 'all' || github.event.inputs.only == 'client'
     runs-on: ubuntu-latest
     defaults:
       run:
