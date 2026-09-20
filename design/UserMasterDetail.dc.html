@@ -39,14 +39,13 @@
       <dc-import name="OrgCombo" value="{{ orgFilterValue }}" options="{{ activeOrgsList }}" all-label="전체 조직" width="180px" dark="{{ dark }}" on-select="{{ onOrgFilterSelect }}" hint-size="180px,30px"></dc-import>
     </div>
 
+<div style="{{ rowsBox }}">
     <div style="{{ gridHead }}">
       <div style="{{ headCellSort }}" onClick="{{ sortName }}">이름 <span style="{{ arrowName }}">{{ arrowNameChar }}</span></div>
       <div style="{{ headCell }}">역할</div>
       <div style="{{ headCell }}">상태</div>
       <div style="{{ headCellR }}">액션</div>
     </div>
-
-    <div style="{{ rowsBox }}">
       <sc-for list="{{ users }}" as="u" hint-placeholder-count="6">
         <div style="{{ u._rowStyle }}" onClick="{{ u._onClick }}">
           <div>
@@ -386,9 +385,9 @@ class Component extends DCLogic {
     const uStart = s.userPage * PAGE;
     const pageUsers = sorted.slice(uStart, uStart + PAGE);
 
-    const COLS = "grid-template-columns:1.6fr 1fr 0.7fr 46px;";
-    const rowBase = "display:grid; " + COLS + " align-items:center; gap:8px; padding:9px 16px; cursor:pointer; border-bottom:1px solid " + t.borderSoft + "; border-left:3px solid transparent;";
-    const rowSel = "display:grid; " + COLS + " align-items:center; gap:8px; padding:9px 16px; cursor:pointer; border-bottom:1px solid " + t.borderSoft + "; border-left:3px solid " + t.rowSelBar + "; background:" + t.rowSel + ";";
+    const COLS = "grid-template-columns:minmax(0,1.6fr) minmax(0,1fr) minmax(0,0.7fr) 56px;";
+    const rowBase = "display:grid; " + COLS + " align-items:center; gap:12px; padding:9px 16px; cursor:pointer; border-bottom:1px solid " + t.borderSoft + "; border-left:3px solid transparent;";
+    const rowSel = "display:grid; " + COLS + " align-items:center; gap:12px; padding:9px 16px; cursor:pointer; border-bottom:1px solid " + t.borderSoft + "; border-left:3px solid " + t.rowSelBar + "; background:" + t.rowSel + ";";
 
     const delReason = (u, st) => st === "deleted" ? "이미 삭제된 계정입니다"
       : u.account === viewerAccount ? "자기 계정은 지울 수 없습니다"
@@ -566,14 +565,14 @@ class Component extends DCLogic {
       onClearOrgFilter: () => this.setState({ orgFilter: "all", userPage: 0 }),
       filterClearBtn: "flex:none; background:transparent; border:none; color:" + t.primary + "; font:inherit; font-size:12px; font-weight:600; cursor:pointer; padding:0;",
 
-      gridHead: "display:grid; " + COLS + " gap:8px; padding:10px 16px; background:" + t.headBg + "; border-bottom:1px solid " + t.border + ";",
+      gridHead: "display:grid; position:sticky; top:0; z-index:2; " + COLS + " gap:12px; padding:10px 16px; border-left:3px solid transparent; background:" + t.headBg + "; border-bottom:1px solid " + t.border + ";",
       headCell: headCell,
       headCellR: headCell + " text-align:right;",
       headCellSort: headCell + " cursor:pointer; user-select:none; display:flex; align-items:center; gap:4px;",
       arrowName: arrow(s.sortKey === "name"), arrowNameChar: s.sortDir === "asc" ? "▲" : "▼",
       sortName: () => this.setState({ sortKey: "name", sortDir: s.sortDir === "asc" ? "desc" : "asc", userPage: 0 }),
 
-      rowsBox: "flex:1; overflow:auto;",
+      rowsBox: "flex:1; min-height:0; overflow-y:auto; overflow-x:hidden; scrollbar-gutter:stable;",
       users: users,
       uNameStyle: "font-size:13.5px; font-weight:600; color:" + t.text + ";",
       uAcctStyle: "font-size:11.5px; color:" + t.textFaint + "; font-family:ui-monospace, SFMono-Regular, Menlo, monospace; margin-top:2px;",
@@ -618,7 +617,7 @@ class Component extends DCLogic {
       selStatusStyle: sel ? this.statusChip(effectiveStatus(sel), t, dark) : "",
       selStatusLabel: sel ? STATUS_LABEL[effectiveStatus(sel)] : "",
 
-      attrBox: "display:grid; grid-template-columns:repeat(3, 1fr); gap:16px 20px; padding:18px 20px; border-bottom:1px solid " + t.border + "; background:" + t.cardBg + ";",
+      attrBox: "display:grid; grid-template-columns:repeat(3, minmax(0,1fr)); gap:16px 20px; padding:18px 20px; border-bottom:1px solid " + t.border + "; background:" + t.cardBg + ";",
       attrKey: "font-size:11.5px; font-weight:600; color:" + t.textFaint + "; text-transform:uppercase; letter-spacing:.03em; margin-bottom:4px;",
       attrVal: "font-size:14px; font-weight:500; color:" + t.text + ";",
       attrs: attrs,

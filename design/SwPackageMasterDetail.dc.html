@@ -55,6 +55,7 @@
           </div>
           <button style="{{ addBtn }}" onClick="{{ openPkgAdd }}"><span style="font-size:15px; line-height:1;">+</span> 추가</button>
         </div>
+        <div style="{{ rowsBox }}">
         <div style="{{ pkgGridHead }}">
           <div style="{{ headCell }}">계열</div>
           <div style="{{ headCellCenter2 }}">릴리즈</div>
@@ -62,7 +63,6 @@
           <div style="{{ headCellCenter2 }}">설치본</div>
           <div style="{{ headCellRight }}">액션</div>
         </div>
-        <div style="{{ rowsBox }}">
           <sc-for list="{{ pkgRows }}" as="p" hint-placeholder-count="5">
             <div style="{{ p._rowStyle }}" onClick="{{ p._onClick }}">
               <div style="{{ monoNameStyle }}">{{ p.name }}</div>
@@ -187,6 +187,7 @@
           </div>
           <button style="{{ addBtn }}" onClick="{{ openRelAdd }}"><span style="font-size:15px; line-height:1;">+</span> 릴리즈 등록</button>
         </div>
+        <div style="{{ rowsBox }}">
         <div style="{{ relGridHead }}">
           <div style="{{ headCell }}">계열 · 버전</div>
           <div style="{{ headCell }}">OS</div>
@@ -194,7 +195,6 @@
           <div style="{{ headCell }}">등록</div>
           <div style="{{ headCellRight }}">액션</div>
         </div>
-        <div style="{{ rowsBox }}">
           <sc-for list="{{ relRows }}" as="r" hint-placeholder-count="6">
             <div style="{{ r._rowStyle }}" onClick="{{ r._onClick }}">
               <div>
@@ -238,7 +238,6 @@
                 <span style="{{ immutableTag }}">발행 후 불변</span>
                 <span style="{{ relSigStyle }}">{{ relSigLabel }}</span>
               </div>
-              <div style="{{ detSub }}">{{ relSubLine }}</div>
             </div>
             <button style="{{ addBtnOutline }}" onClick="{{ goPkgOfRel }}">계열 보기</button>
           </div>
@@ -337,12 +336,12 @@
             </sc-if>
           </div>
 
+          <div style="{{ rowsBox }}">
           <div style="{{ foundGridHead }}">
             <div style="{{ headCell }}">호스트</div>
             <div style="{{ headCell }}">에이전트</div>
             <div style="{{ headCell }}">상태</div>
           </div>
-          <div style="{{ rowsBox }}">
             <sc-for list="{{ foundHosts }}" as="f" hint-placeholder-count="6">
               <div style="{{ f._rowStyle }}" onClick="{{ f._onClick }}">
                 <div>
@@ -413,6 +412,7 @@
           </sc-if>
         </div>
 
+        <div style="{{ rowsBox }}">
         <div style="{{ instGridHead }}">
           <div style="{{ instHeadOrg }}" onClick="{{ sortByOrg }}">조직 · 호스트 <span style="{{ arrowOrgStyle }}">{{ arrowChar }}</span></div>
           <div style="{{ headCell }}">분류</div>
@@ -420,18 +420,17 @@
           <div style="{{ headCellCenter2 }}">상태</div>
           <div style="{{ instHeadInstalled }}" onClick="{{ sortByInstalled }}">설치 <span style="{{ arrowInstalledStyle }}">{{ arrowChar }}</span></div>
         </div>
-        <div style="{{ rowsBox }}">
           <sc-for list="{{ instRows }}" as="i" hint-placeholder-count="7">
             <div style="{{ i._rowStyle }}" onClick="{{ i._onClick }}">
-              <div>
+              <div style="min-width:0;">
                 <div style="{{ orgNameStyle }}">{{ i.org }}</div>
                 <div style="{{ foundAddrStyle }}">{{ i.host }} · {{ i.addr }}</div>
               </div>
-              <div>
+              <div style="min-width:0;">
                 <div style="{{ i._kindStyle }}">{{ i.kindLabel }}</div>
                 <div style="{{ i._entityStyle }}">{{ i.entityName }}</div>
               </div>
-              <div>
+              <div style="min-width:0;">
                 <div style="{{ monoSmallStyle }}">{{ i.pkgName }}</div>
                 <div style="{{ verLineStyle }}">{{ i.verLine }}</div>
               </div>
@@ -583,15 +582,14 @@
               <sc-if value="{{ orgReadOnly }}" hint-placeholder-val="{{ true }}">
                 <div style="{{ attrVal }}">{{ instOrgValue }}</div>
               </sc-if>
-              <sc-if value="{{ orgInherited }}" hint-placeholder-val="{{ false }}">
-                <div style="{{ inheritNote }}">이 호스트의 agent 에서 상속</div>
-                <button style="{{ inheritLink }}" onClick="{{ goAgentInst }}">에이전트 인스턴스로 이동</button>
-              </sc-if>
             </div>
             <sc-for list="{{ instAttrs }}" as="a" hint-placeholder-count="6">
               <div>
                 <div style="{{ a._keyStyle }}">{{ a.k }}<span style="{{ a._starStyle }}" aria-hidden="true">{{ a.star }}</span></div>
                 <div style="{{ a._valStyle }}">{{ a.v }}</div>
+                <sc-if value="{{ a.hasLink }}" hint-placeholder-val="{{ false }}">
+                  <button style="{{ inheritLink }}" onClick="{{ a._onLink }}">{{ a.linkLabel }}</button>
+                </sc-if>
               </div>
             </sc-for>
           </div>
@@ -1166,12 +1164,12 @@ class Component extends DCLogic {
     // 행 액션 휴지통 공통 기하 28×28(다른 원장과 같은 벌 · 2026-09-16 마스터)
     const rowTrash = (off) => "justify-self:end; flex:none; width:28px; height:28px; padding:0; display:flex; align-items:center; justify-content:center; box-sizing:border-box; border-radius:4px; border:1px solid " + (off ? t.border : "rgba(211,47,47,.45)") + "; background:transparent; color:" + (off ? t.textFaint : "#D32F2F") + "; cursor:" + (off ? "default" : "pointer") + ";";
     const gridCols = {
-      pkg: "grid-template-columns:1.7fr 52px minmax(88px,0.9fr) 0.6fr 56px;",
-      rel: "grid-template-columns:1.5fr 0.8fr 44px 0.9fr 56px;",
-      inst: "grid-template-columns:1.35fr 0.95fr 1fr 0.8fr 0.85fr;",
+      pkg: "grid-template-columns:minmax(0,1.7fr) 52px minmax(88px,0.9fr) minmax(0,0.6fr) 56px;",
+      rel: "grid-template-columns:minmax(0,1.5fr) minmax(0,0.8fr) 44px 108px 56px;",
+      inst: "grid-template-columns:minmax(0,1.35fr) minmax(0,0.95fr) minmax(0,1fr) 44px 108px;",
     };
-    const foundCols = "grid-template-columns:1.7fr 0.7fr 0.7fr;";
-    const rowStyle = (cols, sel) => "display:grid; " + cols + " align-items:center; gap:16px; padding:9px 16px; cursor:pointer; border-bottom:1px solid " + t.borderSoft + "; border-left:3px solid " + (sel ? t.rowSelBar : "transparent") + ";" + (sel ? " background:" + t.rowSel + ";" : "");
+    const foundCols = "grid-template-columns:minmax(0,1.7fr) minmax(0,0.7fr) minmax(0,0.7fr);";
+    const rowStyle = (cols, sel) => "display:grid; " + cols + " align-items:center; gap:12px; padding:9px 16px; cursor:pointer; border-bottom:1px solid " + t.borderSoft + "; border-left:3px solid " + (sel ? t.rowSelBar : "transparent") + ";" + (sel ? " background:" + t.rowSel + ";" : "");
     const chipCap = "display:inline-flex; align-items:center; height:20px; padding:0 8px; border-radius:4px; font-size:11px; font-weight:600; background:" + (dark ? "rgba(66,165,245,.16)" : "rgba(21,101,192,.10)") + "; color:" + t.primary + "; white-space:nowrap;";
     const chipMuted = "display:inline-flex; align-items:center; height:20px; padding:0 8px; border-radius:4px; font-size:11px; font-weight:600; background:" + t.chipBg + "; color:" + t.chipText + "; white-space:nowrap;";
     const sigMark = (ok) => "display:inline-flex; align-items:center; justify-content:center; color:" + (ok ? t.success : t.warnText || "#F57C00") + ";";
@@ -1274,8 +1272,8 @@ class Component extends DCLogic {
         org: this.instOrg(i), host: i.host, addr: i.addr, pkgName: p ? p.name : "", ver: i.ver,
         installed: i.installed, statusLabel: STATUS[i.status], verLine: i.ver + " · " + OSL[i.os],
         kindLabel: MACHINE[i.hostKind] || "—", entityName: i.entity || "—",
-        _kindStyle: "font-size:13px; font-weight:600; color:" + t.text + ";",
-        _entityStyle: "font-size:11.5px; margin-top:2px; color:" + (i.entity ? t.textMute : t.textFaint) + ";",
+        _kindStyle: "min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:13px; font-weight:600; color:" + t.text + ";",
+        _entityStyle: "min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:11.5px; margin-top:2px; color:" + (i.entity ? t.textMute : t.textFaint) + ";",
         // 상태 = 아이콘(2026-09-16 마스터 23) — 실행 · 정지 · 무응답 · 연결 끊김 · 알 수 없음이 서로 다른 도형이고 낱말은 툴팁이 든다
         _statusStyle: "display:inline-flex; align-items:center; justify-content:center; color:" + this.statusColor(i.status, t) + ";",
         _statusIcon: this.icon(this.statusGlyph(i.status), 17),
@@ -1305,12 +1303,18 @@ class Component extends DCLogic {
       { k: "호스트 OS", v: OSL[selInstObj.os], star: "", _keyStyle: attrKey, _starStyle: "", _valStyle: attrVal },
       { k: "설치 시각", v: selInstObj.installed, star: "", _keyStyle: attrKey, _starStyle: "", _valStyle: attrVal },
       { k: "최근 응답", v: "계약 준비 중", star: "*", _keyStyle: attrKey, _starStyle: starStyle, _valStyle: attrValPending },
-      { k: "에이전트 버전", v: "계약 준비 중", star: "*", _keyStyle: attrKey, _starStyle: starStyle, _valStyle: attrValPending },
+      // 조직을 상속받는 설치본은 고치는 자리가 그 호스트의 agent 다 — 가는 길을 에이전트 칸 아래에 둔다(마스터)
+      {
+        k: "에이전트 버전", v: "계약 준비 중", star: "*", _keyStyle: attrKey, _starStyle: starStyle, _valStyle: attrValPending,
+        hasLink: !!selInstObj && !this.orgSelfHeld(selInstObj),
+        linkLabel: "에이전트 인스턴스로 이동",
+        _onLink: () => { const a = selInstObj && this.agentOf(selInstObj); if (a) this.selectInst(a.id); },
+      },
     ] : [];
 
     const orgList = this.ORGS();
 
-    const hostSwCols = "grid-template-columns:1.3fr 0.7fr 0.7fr 0.8fr;";
+    const hostSwCols = "grid-template-columns:minmax(0,1.3fr) minmax(0,0.7fr) minmax(0,0.7fr) minmax(0,0.8fr);";
     const hostSwRowStyle = (sel) => "display:grid; " + hostSwCols + " gap:8px; align-items:center; padding:9px 12px; border:1px solid " + t.border + "; border-top:none; cursor:pointer; background:" + (sel ? t.rowSel : t.paper) + ";";
     const hostSwRows = hostInsts.map(i => {
       const p = this.pkgOf(i.pkgId);
@@ -1409,7 +1413,8 @@ class Component extends DCLogic {
       cWrap: "position:relative; display:flex; flex-direction:column; height:100%; min-height:640px; background:" + t.paper + "; border-radius:10px; overflow:hidden; font-family:Pretendard, Roboto, 'Helvetica Neue', Arial, sans-serif; color:" + t.text + "; border:1px solid " + t.border + ";",
       pageHdr: "display:flex; align-items:center; gap:20px; padding:14px 20px 0; border-bottom:1px solid " + t.border + "; flex:none; flex-wrap:wrap;",
       hdrLeft: "display:flex; align-items:center; gap:10px; min-width:0; padding-bottom:10px;",
-      pageTitle: "font-size:16px; font-weight:600; color:" + t.text + "; padding-bottom:10px;",
+      // 제목은 hdrLeft 의 아래 여백만 쓴다 — 제 padding 을 겹쳐 두어 탭보다 위로 떠 있었다(마스터)
+      pageTitle: "font-size:16px; font-weight:600; color:" + t.text + ";",
       tabsRow: "display:flex; align-items:center; gap:4px; margin-bottom:-1px;",
       tabs: tabs,
       layerHintStyle: "margin-left:auto; padding-bottom:12px; font-size:11.5px; color:" + t.textFaint + "; letter-spacing:.01em;",
@@ -1439,22 +1444,23 @@ class Component extends DCLogic {
       headCellVer: headCell + " padding-left:20px;",
       verCell: "padding-left:20px;",
       sigCell: "display:flex; align-items:center; justify-content:center;",
-      rowsBox: "flex:1; overflow:auto;",
-      monoNameStyle: "font-size:13px; font-weight:600; color:" + t.text + "; font-family:ui-monospace, SFMono-Regular, Menlo, monospace;",
-      monoSmallStyle: "font-size:12.5px; font-weight:600; color:" + t.text + "; font-family:ui-monospace, SFMono-Regular, Menlo, monospace;",
-      subLabelStyle: "font-size:11.5px; color:" + t.textFaint + "; margin-top:2px;",
-      verLineStyle: "font-size:11.5px; color:" + t.textMute + "; margin-top:2px; font-variant-numeric:tabular-nums;",
-      orgNameStyle: "font-size:13px; font-weight:600; color:" + t.text + ";",
-      cellMuteStyle: "font-size:12.5px; color:" + t.textMute + "; font-variant-numeric:tabular-nums;",
+      rowsBox: "flex:1; min-height:0; overflow-y:auto; overflow-x:hidden; scrollbar-gutter:stable;",
+      monoNameStyle: "font-size:13px; font-weight:600; color:" + t.text + "; font-family:ui-monospace, SFMono-Regular, Menlo, monospace; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;",
+      monoSmallStyle: "font-size:12.5px; font-weight:600; color:" + t.text + "; font-family:ui-monospace, SFMono-Regular, Menlo, monospace; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;",
+      subLabelStyle: "font-size:11.5px; color:" + t.textFaint + "; margin-top:2px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;",
+      verLineStyle: "font-size:11.5px; color:" + t.textMute + "; margin-top:2px; font-variant-numeric:tabular-nums; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;",
+      orgNameStyle: "font-size:13px; font-weight:600; color:" + t.text + "; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;",
+      cellMuteStyle: "font-size:12.5px; color:" + t.textMute + "; font-variant-numeric:tabular-nums; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;",
       cellNumStyle: "font-size:13px; font-weight:600; color:" + t.textMute + "; text-align:right; font-variant-numeric:tabular-nums;",
       cellNumCenter: "font-size:13px; font-weight:700; color:" + t.text + "; text-align:center; font-variant-numeric:tabular-nums;",
       chipCap: chipCap, chipMuted: chipMuted,
 
       isPkgTab: s.tab === "pkg", isRelTab: s.tab === "rel", isInstTab: s.tab === "inst",
 
-      pkgGridHead: "display:grid; " + gridCols.pkg + " gap:16px; padding:10px 16px; background:" + t.headBg + "; border-bottom:1px solid " + t.border + "; flex:none;",
-      relGridHead: "display:grid; " + gridCols.rel + " gap:8px; padding:10px 16px; background:" + t.headBg + "; border-bottom:1px solid " + t.border + "; flex:none;",
-      instGridHead: "display:grid; " + gridCols.inst + " gap:8px; padding:10px 16px; background:" + t.headBg + "; border-bottom:1px solid " + t.border + "; border-top:1px solid " + t.borderSoft + "; flex:none;",
+      // 제목 열과 본문 열이 같은 세로선에 서야 한다 — 행의 gap 16px · 왼쪽 선택 띠 3px 를 머리도 그대로 든다(마스터)
+      pkgGridHead: "display:grid; position:sticky; top:0; z-index:2; " + gridCols.pkg + " gap:12px; padding:10px 16px; border-left:3px solid transparent; background:" + t.headBg + "; border-bottom:1px solid " + t.border + "; flex:none;",
+      relGridHead: "display:grid; position:sticky; top:0; z-index:2; " + gridCols.rel + " gap:12px; padding:10px 16px; border-left:3px solid transparent; background:" + t.headBg + "; border-bottom:1px solid " + t.border + "; flex:none;",
+      instGridHead: "display:grid; position:sticky; top:0; z-index:2; " + gridCols.inst + " gap:12px; padding:10px 16px; border-left:3px solid transparent; background:" + t.headBg + "; border-bottom:1px solid " + t.border + "; border-top:1px solid " + t.borderSoft + "; flex:none;",
       pkgRows: pkgRows, relRows: relRows, instRows: instRows,
       pkgTotal: this.PACKAGES.length, relTotal: relFiltered.length, instTotal: instFiltered.length,
 
@@ -1524,7 +1530,7 @@ class Component extends DCLogic {
       detSub: "font-size:13px; color:" + t.textMute + "; margin-top:6px; max-width:520px; line-height:1.6;",
       detSubMono: "font-size:12.5px; color:" + t.textMute + "; margin-top:6px; font-family:ui-monospace, SFMono-Regular, Menlo, monospace;",
 
-      attrBox: "display:grid; grid-template-columns:repeat(3, 1fr); gap:16px 20px; padding:18px 20px; border-bottom:1px solid " + t.border + "; background:" + t.cardBg + "; flex:none;",
+      attrBox: "display:grid; grid-template-columns:repeat(3, minmax(0,1fr)); gap:16px 20px; padding:18px 20px; border-bottom:1px solid " + t.border + "; background:" + t.cardBg + "; flex:none;",
       attrKey: attrKey, attrVal: attrVal,
       attrKeyRow: attrKey + " display:flex; align-items:center; gap:6px;",
       attrOrgSelect: "width:100%; box-sizing:border-box; height:32px; padding:0 26px 0 9px; border-radius:4px; border:1px solid " + t.border + "; background:" + t.paper + "; color:" + t.text + "; font:inherit; font-size:13.5px; font-weight:500; appearance:none; -webkit-appearance:none; cursor:pointer; outline:none;",
@@ -1602,8 +1608,8 @@ class Component extends DCLogic {
       artifacts: artifacts,
       osCell: "display:flex; align-items:center; gap:4px;",
 
-      artTableHead: "display:grid; grid-template-columns:0.8fr 0.6fr 1.4fr 0.7fr; gap:8px; padding:8px 12px; background:" + t.headBg + "; border:1px solid " + t.border + "; border-radius:6px 6px 0 0;",
-      artRow: "display:grid; grid-template-columns:0.8fr 0.6fr 1.4fr 0.7fr; gap:8px; align-items:center; padding:9px 12px; border:1px solid " + t.border + "; border-top:none; background:" + t.paper + ";",
+      artTableHead: "display:grid; grid-template-columns:minmax(0,0.8fr) minmax(0,0.6fr) minmax(0,1.4fr) minmax(0,0.7fr); gap:8px; padding:8px 12px; background:" + t.headBg + "; border:1px solid " + t.border + "; border-radius:6px 6px 0 0;",
+      artRow: "display:grid; grid-template-columns:minmax(0,0.8fr) minmax(0,0.6fr) minmax(0,1.4fr) minmax(0,0.7fr); gap:8px; align-items:center; padding:9px 12px; border:1px solid " + t.border + "; border-top:none; background:" + t.paper + ";",
       artOs: "font-size:13px; font-weight:600; color:" + t.text + ";",
       artHash: "font-size:11.5px; color:" + t.textMute + "; font-family:ui-monospace, SFMono-Regular, Menlo, monospace; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;",
       goPkgOfRel: () => selRelObj && this.setState({ tab: "pkg", selPkg: selRelObj.pkgId }),
@@ -1656,7 +1662,7 @@ class Component extends DCLogic {
       regBox: "display:flex; flex-direction:column; gap:10px; padding:12px; border:1px solid " + t.border + "; border-radius:8px; background:" + t.paper + ";",
       regHead: "display:flex; align-items:center; gap:8px; flex-wrap:wrap;",
       regTitle: "font-size:12.5px; font-weight:600; color:" + t.text + ";",
-      regGrid: "display:grid; grid-template-columns:1fr; gap:14px;",
+      regGrid: "display:grid; grid-template-columns:minmax(0,1fr); gap:14px;",
       regSegRow: "display:flex; gap:6px; flex-wrap:wrap;",
       regKinds: regKinds,
       regName: regName,
@@ -1801,7 +1807,7 @@ class Component extends DCLogic {
       hasFoundQuery: !!fq,
       clearFoundQuery: () => this.setState({ foundQuery: "", foundPage: 0 }),
       onFoundQuery: (e) => this.setState({ foundQuery: e.target.value, foundPage: 0, foundSel: null }),
-      foundGridHead: "display:grid; " + foundCols + " gap:8px; padding:10px 16px; background:" + t.headBg + "; border-bottom:1px solid " + t.border + "; border-top:1px solid " + t.borderSoft + "; flex:none;",
+      foundGridHead: "display:grid; position:sticky; top:0; z-index:2; " + foundCols + " gap:8px; padding:10px 16px; background:" + t.headBg + "; border-bottom:1px solid " + t.border + "; border-top:1px solid " + t.borderSoft + "; flex:none;",
       noFoundRows: foundShown.length === 0,
       noFoundRowsText: found.length === 0
         ? "응답한 호스트가 없습니다 — 브로드캐스트는 서브넷·방화벽·L2 경계를 넘지 못합니다. 주소를 알면 아래에서 직접 등록하세요."
@@ -1838,7 +1844,7 @@ class Component extends DCLogic {
       candidateSub: s.manualOpen ? "발견 목록에 없는 호스트" : (selFound ? selFound.addr + " · probe-agent " + selFound.agent : ""),
       regWrap: "flex:1; min-height:0; overflow:auto; display:flex; flex-direction:column; gap:14px; padding:18px 20px 20px;",
       foundNameStyle: "font-size:13px; font-weight:600; color:" + t.text + "; font-family:ui-monospace, SFMono-Regular, Menlo, monospace;",
-      foundAddrStyle: "font-size:11.5px; color:" + t.textFaint + "; margin-top:2px; font-family:ui-monospace, SFMono-Regular, Menlo, monospace;",
+      foundAddrStyle: "font-size:11.5px; color:" + t.textFaint + "; margin-top:2px; font-family:ui-monospace, SFMono-Regular, Menlo, monospace; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;",
       emptyFound: "padding:14px; border:1px dashed " + t.border + "; border-radius:6px; background:" + t.paper + ";",
       emptyFoundTitle: "font-size:13px; font-weight:600; color:" + t.textMute + "; margin-bottom:4px;",
       emptyFoundSub: "font-size:11.5px; color:" + t.textFaint + "; line-height:1.6;",

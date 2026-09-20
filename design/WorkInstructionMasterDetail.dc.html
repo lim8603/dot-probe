@@ -39,13 +39,12 @@
       <dc-import name="OrgCombo" value="{{ orgFilterValue }}" options="{{ activeOrgsList }}" all-label="전체 조직" width="180px" dark="{{ dark }}" on-select="{{ onOrgFilterSelect }}" hint-size="180px,30px"></dc-import>
     </div>
 
+<div style="{{ rowsBox }}">
     <div style="{{ gridHead }}">
       <div style="{{ headCellSort }}" onClick="{{ sortName }}">이름 <span style="{{ arrowName }}">{{ arrowNameChar }}</span></div>
       <div style="{{ headCellSort }}" onClick="{{ sortDate }}"><span style="{{ arrowDate }}">{{ arrowDateChar }}</span> 수정일</div>
       <div style="{{ headCellRight }}">액션</div>
     </div>
-
-    <div style="{{ rowsBox }}">
       <sc-for list="{{ packs }}" as="m" hint-placeholder-count="6">
         <div style="{{ m._rowStyle }}" onClick="{{ m._onClick }}">
           <div style="{{ mNameCell }}">
@@ -463,8 +462,8 @@ class Component extends DCLogic {
     const pStart = s.page * PAGE;
     const pagePacks = sorted.slice(pStart, pStart + PAGE);
 
-    const rowBase = "display:grid; grid-template-columns:1.7fr 0.8fr 52px; align-items:center; gap:8px; padding:10px 16px; cursor:pointer; border-bottom:1px solid " + t.borderSoft + "; border-left:3px solid transparent;";
-    const rowSel = "display:grid; grid-template-columns:1.7fr 0.8fr 52px; align-items:center; gap:8px; padding:10px 16px; cursor:pointer; border-bottom:1px solid " + t.borderSoft + "; border-left:3px solid " + t.rowSelBar + "; background:" + t.rowSel + ";";
+    const rowBase = "display:grid; grid-template-columns:minmax(0,1.7fr) minmax(0,0.8fr) 56px; align-items:center; gap:12px; padding:9px 16px; cursor:pointer; border-bottom:1px solid " + t.borderSoft + "; border-left:3px solid transparent;";
+    const rowSel = "display:grid; grid-template-columns:minmax(0,1.7fr) minmax(0,0.8fr) 56px; align-items:center; gap:12px; padding:9px 16px; cursor:pointer; border-bottom:1px solid " + t.borderSoft + "; border-left:3px solid " + t.rowSelBar + "; background:" + t.rowSel + ";";
 
     const packs = pagePacks.map(m => ({
       id: m.id, name: m.name, ver: m.ver, updated: m.updated,
@@ -553,13 +552,13 @@ class Component extends DCLogic {
       onClearOrgFilter: () => this.setState({ orgFilter: "all", page: 0 }),
       filterClearBtn: "flex:none; background:transparent; border:none; color:" + t.primary + "; font:inherit; font-size:12px; font-weight:600; cursor:pointer; padding:0;",
 
-      attrBox: "display:grid; grid-template-columns:repeat(3, 1fr); gap:16px 20px; padding:14px 20px; border-bottom:1px solid " + t.border + "; background:" + t.cardBg + "; flex:none;",
+      attrBox: "display:grid; grid-template-columns:repeat(3, minmax(0,1fr)); gap:16px 20px; padding:14px 20px; border-bottom:1px solid " + t.border + "; background:" + t.cardBg + "; flex:none;",
       attrKey: "font-size:11.5px; font-weight:600; color:" + t.textFaint + "; text-transform:uppercase; letter-spacing:.03em; margin-bottom:4px;",
       attrVal: "font-size:14px; font-weight:500; color:" + t.text + ";",
       selOrg: sel ? (sel.org || "미지정") : "",
       selOrgStyle: "font-size:14px; font-weight:500; color:" + (sel && sel.org ? t.text : t.textFaint) + ";",
 
-      gridHead: "display:grid; grid-template-columns:1.7fr 0.8fr 52px; gap:8px; padding:10px 16px; background:" + t.headBg + "; border-bottom:1px solid " + t.border + ";",
+      gridHead: "display:grid; position:sticky; top:0; z-index:2; grid-template-columns:minmax(0,1.7fr) minmax(0,0.8fr) 56px; gap:12px; padding:10px 16px; border-left:3px solid transparent; background:" + t.headBg + "; border-bottom:1px solid " + t.border + ";",
       headCell: headCell,
       headCellRight: headCell + " text-align:right;",
       headCellSort: headCell + " cursor:pointer; user-select:none; display:flex; align-items:center; gap:4px;",
@@ -568,7 +567,7 @@ class Component extends DCLogic {
       sortName: () => this.setState({ sortKey: "name", sortDir: s.sortKey === "name" && s.sortDir === "asc" ? "desc" : "asc", page: 0 }),
       sortDate: () => this.setState({ sortKey: "date", sortDir: s.sortKey === "date" && s.sortDir === "asc" ? "desc" : "asc", page: 0 }),
 
-      rowsBox: "flex:1; overflow:auto;",
+      rowsBox: "flex:1; min-height:0; overflow-y:auto; overflow-x:hidden; scrollbar-gutter:stable;",
       packs: packs,
       mNameStyle: "font-size:13.5px; font-weight:600; color:" + t.text + ";",
       mMetaStyle: "font-size:11.5px; color:" + t.textFaint + "; font-family:ui-monospace, SFMono-Regular, Menlo, monospace; margin-top:2px;",
@@ -578,11 +577,11 @@ class Component extends DCLogic {
       pager: "display:flex; align-items:center; justify-content:space-between; padding:10px 16px; border-top:1px solid " + t.border + ";",
       pagerLabel: "font-size:12px; color:" + t.textMute + "; font-variant-numeric:tabular-nums;",
       refTable: "flex:1; display:flex; flex-direction:column; min-height:120px; border:1px solid " + t.border + "; border-radius:7px; overflow:hidden; background:" + t.paper + ";",
-      refHeadRow: "display:grid; grid-template-columns:1fr 62px 58px; gap:8px; padding:8px 12px; background:" + t.headBg + "; border-bottom:1px solid " + t.border + "; flex:none;",
+      refHeadRow: "display:grid; grid-template-columns:minmax(0,1fr) 62px 58px; gap:8px; padding:8px 12px; background:" + t.headBg + "; border-bottom:1px solid " + t.border + "; flex:none;",
       refTh: "font-size:10.5px; font-weight:700; color:" + t.textFaint + "; text-transform:uppercase; letter-spacing:.03em;",
       refThC: "font-size:10.5px; font-weight:700; color:" + t.textFaint + "; text-transform:uppercase; letter-spacing:.03em; text-align:center;",
       refThR: "font-size:10.5px; font-weight:700; color:" + t.textFaint + "; text-transform:uppercase; letter-spacing:.03em; text-align:right;",
-      refRow: "display:grid; grid-template-columns:1fr 62px 58px; gap:8px; align-items:center; padding:9px 12px; border-bottom:1px solid " + t.borderSoft + "; flex:none;",
+      refRow: "display:grid; grid-template-columns:minmax(0,1fr) 62px 58px; gap:8px; align-items:center; padding:9px 12px; border-bottom:1px solid " + t.borderSoft + "; flex:none;",
       refEmptyBox: "flex:1; display:flex; align-items:center; justify-content:center; padding:26px 12px; text-align:center; font-size:12.5px; font-weight:600; color:" + t.textFaint + ";",
       refRows: (sel ? this.genPins(sel) : []).map(pn => {
         const draft = pn.life === "Draft" || pn.life === "초안";

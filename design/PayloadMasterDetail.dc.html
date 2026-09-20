@@ -38,14 +38,13 @@
       </div>
     </div>
 
+<div style="{{ rowsBox }}">
     <div style="{{ gridHead }}">
       <div style="{{ headCellSort }}" onClick="{{ sortName }}">타입명 <span style="{{ arrowName }}">{{ arrowNameChar }}</span></div>
       <div style="{{ headCellPlain }}">치수(mm)</div>
       <div style="{{ headCellNumPlain }}">중량(kg)</div>
-      <div style="{{ headCellCenter }}">액션</div>
+      <div style="{{ headCellRight }}">액션</div>
     </div>
-
-    <div style="{{ rowsBox }}">
       <sc-for list="{{ models }}" as="m" hint-placeholder-count="5">
         <div style="{{ m._rowStyle }}" onClick="{{ m._onClick }}">
           <div style="{{ mNameStyle }}">{{ m.name }}</div>
@@ -494,8 +493,8 @@ class Component extends DCLogic {
     const mStart = s.modelPage * PAGE;
     const pageModels = sorted.slice(mStart, mStart + PAGE);
 
-    const rowBase = "display:grid; grid-template-columns:1.15fr 1.45fr 0.5fr 56px; align-items:center; gap:18px; padding:9px 16px; cursor:pointer; border-bottom:1px solid " + t.borderSoft + "; border-left:3px solid transparent;";
-    const rowSel = "display:grid; grid-template-columns:1.15fr 1.45fr 0.5fr 56px; align-items:center; gap:18px; padding:9px 16px; cursor:pointer; border-bottom:1px solid " + t.borderSoft + "; border-left:3px solid " + t.rowSelBar + "; background:" + t.rowSel + ";";
+    const rowBase = "display:grid; grid-template-columns:minmax(0,1.15fr) minmax(0,1.45fr) minmax(0,0.5fr) 56px; align-items:center; gap:12px; padding:9px 16px; cursor:pointer; border-bottom:1px solid " + t.borderSoft + "; border-left:3px solid transparent;";
+    const rowSel = "display:grid; grid-template-columns:minmax(0,1.15fr) minmax(0,1.45fr) minmax(0,0.5fr) 56px; align-items:center; gap:12px; padding:9px 16px; cursor:pointer; border-bottom:1px solid " + t.borderSoft + "; border-left:3px solid " + t.rowSelBar + "; background:" + t.rowSel + ";";
 
     const models = pageModels.map(m => ({
       // 단위는 열 제목이 든다 — 값에서 뺀다
@@ -507,7 +506,7 @@ class Component extends DCLogic {
       _onClick: () => this.setState({ selected: m.id, instPage: 0 }),
       // 삭제 = 행 끝 휴지통 하나(2026-09-16 마스터) · 개체가 있으면 색을 걷고 사유를 툴팁이 든다(409)
       delTip: m.instCount ? ("개체 " + m.instCount + "개가 이 타입을 가리켜 지울 수 없습니다") : "이 타입을 지웁니다",
-      _delStyle: "justify-self:center; flex:none; width:28px; height:28px; padding:0; display:flex; align-items:center; justify-content:center; box-sizing:border-box; border-radius:4px; border:1px solid " + (m.instCount ? t.border : "rgba(211,47,47,.45)") + "; background:transparent; color:" + (m.instCount ? t.textFaint : "#D32F2F") + "; cursor:" + (m.instCount ? "default" : "pointer") + ";",
+      _delStyle: "justify-self:end; flex:none; width:28px; height:28px; padding:0; display:flex; align-items:center; justify-content:center; box-sizing:border-box; border-radius:4px; border:1px solid " + (m.instCount ? t.border : "rgba(211,47,47,.45)") + "; background:transparent; color:" + (m.instCount ? t.textFaint : "#D32F2F") + "; cursor:" + (m.instCount ? "default" : "pointer") + ";",
       _onDel: (e) => { if (e) e.stopPropagation(); },
     }));
 
@@ -623,7 +622,7 @@ class Component extends DCLogic {
       addBtn: "display:inline-flex; align-items:center; gap:5px; white-space:nowrap; background:" + t.primary + "; color:#fff; border:none; border-radius:4px; padding:6px 13px; font:inherit; font-size:13px; font-weight:600; cursor:pointer;",
       addBtnOutline: "white-space:nowrap; background:" + t.paper + "; color:" + t.primary + "; border:1px solid " + (dark ? "rgba(66,165,245,.5)" : "rgba(21,101,192,.5)") + "; border-radius:4px; padding:6px 14px; font:inherit; font-size:13px; font-weight:600; cursor:pointer; white-space:nowrap;",
 
-      gridHead: "display:grid; grid-template-columns:1.15fr 1.45fr 0.5fr 56px; gap:18px; padding:10px 16px; background:" + t.headBg + "; border-bottom:1px solid " + t.border + ";",
+      gridHead: "display:grid; position:sticky; top:0; z-index:2; grid-template-columns:minmax(0,1.15fr) minmax(0,1.45fr) minmax(0,0.5fr) 56px; gap:12px; padding:10px 16px; border-left:3px solid transparent; background:" + t.headBg + "; border-bottom:1px solid " + t.border + ";",
       headCell: headCell,
       headCellRight: headCell + " text-align:right;",
       headCellNum: headCell + " text-align:right;",
@@ -635,7 +634,7 @@ class Component extends DCLogic {
       arrowName: arrow(s.sortKey === "name"), arrowInst: arrow(s.sortKey === "inst"),
       arrowNameChar: s.sortDir === "asc" ? "▲" : "▼", arrowInstChar: s.sortDir === "asc" ? "▲" : "▼",
 
-      rowsBox: "flex:1; overflow:auto;",
+      rowsBox: "flex:1; min-height:0; overflow-y:auto; overflow-x:hidden; scrollbar-gutter:stable;",
       models: models,
       mNameStyle: "font-size:13.5px; font-weight:600; color:" + t.text + ";",
       mSpecStyle: "font-size:12.5px; color:" + t.textMute + "; font-variant-numeric:tabular-nums; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;",
@@ -668,7 +667,7 @@ class Component extends DCLogic {
       detSub: "font-size:13px; color:" + t.textMute + "; margin-top:5px;",
 
       // 넷이 한 줄이다 — 치수는 축 셋이 들어가 폭을 더 든다(1.6fr)
-      attrBox: "display:grid; grid-template-columns:1.6fr 1fr 1fr 1fr; gap:16px 20px; padding:18px 20px; border-bottom:1px solid " + t.border + "; background:" + (dark ? "#1a1a1a" : "#fafbfc") + ";",
+      attrBox: "display:grid; grid-template-columns:minmax(0,1.6fr) minmax(0,1fr) minmax(0,1fr) minmax(0,1fr); gap:16px 20px; padding:18px 20px; border-bottom:1px solid " + t.border + "; background:" + (dark ? "#1a1a1a" : "#fafbfc") + ";",
       attrKey: "font-size:11.5px; font-weight:600; color:" + t.textFaint + "; text-transform:uppercase; letter-spacing:.03em; margin-bottom:4px;",
       attrVal: "font-size:14px; font-weight:500; color:" + t.text + ";",
       // 축 셋은 값이 읽히는 폭을 바닥으로 든다 — 좁아지면 줄을 바꾼다(태그 넷이 값 칸을 0 으로 짜부라뜨리지 않게)
@@ -688,10 +687,10 @@ class Component extends DCLogic {
       subHeadTitle: "font-size:15px; font-weight:600; color:" + t.text + ";",
       selInstCount: selInstCount,
 
-      instHeadRow: "display:grid; grid-template-columns:1.2fr 1.1fr 0.8fr 1fr 1.4fr; gap:8px; padding:10px 20px; background:" + t.headBg + "; border-top:1px solid " + t.border + "; border-bottom:1px solid " + t.border + ";",
+      instHeadRow: "display:grid; grid-template-columns:minmax(0,1.2fr) minmax(0,1.1fr) minmax(0,0.8fr) minmax(0,1fr) minmax(0,1.4fr); gap:8px; padding:10px 20px; background:" + t.headBg + "; border-top:1px solid " + t.border + "; border-bottom:1px solid " + t.border + ";",
       instRowsBox: "flex:1; overflow:auto;",
       whereCell: "min-width:0; display:flex; flex-direction:column; gap:2px;",
-      instRow: "display:grid; grid-template-columns:1.2fr 1.1fr 0.8fr 1fr 1.4fr; gap:8px; align-items:center; padding:9px 20px; border-bottom:1px solid " + t.borderSoft + ";",
+      instRow: "display:grid; grid-template-columns:minmax(0,1.2fr) minmax(0,1.1fr) minmax(0,0.8fr) minmax(0,1fr) minmax(0,1.4fr); gap:8px; align-items:center; padding:9px 20px; border-bottom:1px solid " + t.borderSoft + ";",
 
       filterCtrlWrap: "position:relative; width:180px; flex:none;",
       filterCtrlWrapWide: "position:relative; width:100%;",

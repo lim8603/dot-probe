@@ -35,12 +35,12 @@
         </div>
         <dc-import name="OrgCombo" value="{{ makerFilterValue }}" options="{{ makerList }}" all-label="전체 제조사" width="180px" dark="{{ dark }}" on-select="{{ onMakerSelect }}" hint-size="180px,30px"></dc-import>
       </div>
+      <div style="{{ rowsBox }}">
       <div style="{{ typeHeadRow }}">
         <div style="{{ headCell }}">타입</div>
         <div style="{{ headCellRight }}">개체</div>
         <div style="{{ headCellRight }}">액션</div>
       </div>
-      <div style="{{ rowsBox }}">
         <sc-for list="{{ typeRows }}" as="tr" hint-placeholder-count="9">
           <div style="{{ tr._row }}" onClick="{{ tr._onClick }}">
             <div style="{{ tr._left }}">
@@ -202,6 +202,7 @@
         </div>
       </div>
 
+      <div style="{{ instTableScroll }}">
       <div style="{{ instHeadRow }}">
         <div style="{{ headCell }}">자산번호</div>
         <div style="{{ headCell }}">개체</div>
@@ -227,6 +228,7 @@
         <sc-if value="{{ instEmpty }}" hint-placeholder-val="{{ false }}">
           <div style="{{ emptyBox }}">{{ instEmptyText }}</div>
         </sc-if>
+      </div>
       </div>
 
       <div style="{{ instPagerRow }}">
@@ -296,16 +298,21 @@
             <!-- 포트 표시 조각 — 셀 구조면 격자, 아니면 행 목록(M6 · M1 과 같은 조각) -->
             <sc-if value="{{ portGridShow }}" hint-placeholder-val="{{ false }}">
               <div style="{{ portGridWrap }}">
+                <div style="{{ portMatrixHeadRow }}">
+                  <span style="{{ gridCorner }}"></span>
+                  <sc-for list="{{ portMatrixCols }}" as="mh" hint-placeholder-count="10">
+                    <span style="{{ mh._style }}" onClick="{{ mh._onClick }}" title="{{ mh.tip }}">{{ mh.label }}</span>
+                  </sc-for>
+                </div>
                 <sc-for list="{{ portMatrix }}" as="ml" hint-placeholder-count="2">
-                  <div style="{{ gridLevelBox }}">
-                    <span style="{{ gridLevelLabel }}">{{ ml.label }}</span>
-                    <div style="{{ ml._grid }}">
-                      <sc-for list="{{ ml.cells }}" as="mc" hint-placeholder-count="10">
-                        <span style="{{ mc._style }}" onClick="{{ mc._onClick }}" title="{{ mc.tip }}">{{ mc.mark }}</span>
-                      </sc-for>
-                    </div>
+                  <div style="{{ ml._row }}">
+                    <span style="{{ ml._labelStyle }}" onClick="{{ ml._onClick }}" title="{{ ml.tip }}">{{ ml.label }}</span>
+                    <sc-for list="{{ ml.cells }}" as="mc" hint-placeholder-count="10">
+                      <span style="{{ mc._style }}" onClick="{{ mc._onClick }}" onMouseDown="{{ mc._onDown }}" onMouseEnter="{{ mc._onEnter }}" title="{{ mc.tip }}">{{ mc.mark }}</span>
+                    </sc-for>
                   </div>
                 </sc-for>
+                <div style="{{ gridHelpStyle }}">{{ gridHelpText }}</div>
               </div>
             </sc-if>
             <sc-if value="{{ portTableShow }}" hint-placeholder-val="{{ true }}">
@@ -539,14 +546,18 @@
               </div>
               <sc-if value="{{ cellModeOn }}" hint-placeholder-val="{{ true }}">
                 <div style="{{ portGridFlush }}">
+                  <div style="{{ levelGridHeadRow }}">
+                    <span style="{{ gridCorner }}"></span>
+                    <sc-for list="{{ levelGridCols }}" as="lh" hint-placeholder-count="6">
+                      <span style="{{ lh._style }}" onClick="{{ lh._onClick }}" title="{{ lh.tip }}">{{ lh.label }}</span>
+                    </sc-for>
+                  </div>
                   <sc-for list="{{ portGrid }}" as="lv" hint-placeholder-count="5">
-                    <div style="{{ gridLevelBox }}">
-                      <span style="{{ gridLevelLabel }}">{{ lv.label }}</span>
-                      <div style="{{ lv._gridStyle }}">
-                        <sc-for list="{{ lv.cells }}" as="cl" hint-placeholder-count="10">
-                          <span style="{{ cl._style }}" onClick="{{ cl._onClick }}" title="{{ cl.tip }}">{{ cl.mark }}</span>
-                        </sc-for>
-                      </div>
+                    <div style="{{ lv._row }}">
+                      <span style="{{ lv._labelStyle }}" onClick="{{ lv._onClick }}" title="{{ lv.tip }}">{{ lv.label }}</span>
+                      <sc-for list="{{ lv.cells }}" as="cl" hint-placeholder-count="10">
+                        <span style="{{ cl._style }}" onClick="{{ cl._onClick }}" onMouseDown="{{ cl._onDown }}" onMouseEnter="{{ cl._onEnter }}" title="{{ cl.tip }}">{{ cl.mark }}</span>
+                      </sc-for>
                     </div>
                   </sc-for>
                 </div>
@@ -838,7 +849,13 @@ class Component extends DCLogic {
       if (el.value !== v) el.value = v;
     }
   }
-  componentDidMount() { this.syncSelects(); }
+  componentDidMount() {
+    this.syncSelects();
+    // 끌어서 영역 선택 — 버튼을 놓는 곳은 격자 밖일 수 있다
+    this._onUp = () => { if (this.state.pmDrag || this.state.tgDrag) this.setState({ pmDrag: null, tgDrag: null }); };
+    window.addEventListener("mouseup", this._onUp);
+  }
+  componentWillUnmount() { window.removeEventListener("mouseup", this._onUp); clearTimeout(this._syncT); }
   componentDidUpdate() { this.syncSelects(); clearTimeout(this._syncT); this._syncT = setTimeout(() => this.syncSelects(), 30); }
 
   // 규약 단계 이름 — 격자 본문은 기준정보 「규약」이 든다. 여기서는 타임아웃만 만진다.
@@ -938,7 +955,7 @@ class Component extends DCLogic {
     const attrValFaint = "font-size:13.5px; font-weight:600; color:" + t.textFaint + "; font-style:italic;";
     const headCell = "font-size:11px; font-weight:600; color:" + t.textFaint + "; text-transform:uppercase; letter-spacing:.03em; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;";
     const chipCap = "display:inline-flex; align-items:center; height:20px; padding:0 8px; border-radius:4px; font-size:11.5px; font-weight:600; background:" + t.chipBg + "; color:" + t.chipText + "; white-space:nowrap; font-variant-numeric:tabular-nums;";
-    const instCols = "grid-template-columns:0.85fr 1fr 1.35fr 1.1fr 46px;";
+    const instCols = "grid-template-columns:minmax(78px,0.85fr) minmax(64px,1fr) minmax(104px,1.35fr) minmax(92px,1.1fr) 46px;";
     // 한 틀(M16 과 같다) — 라벨 왼쪽 고정 폭 · 입력 왼쪽 끝 한 세로선 · 값 글자 오른쪽 끝 한 세로선(P5)
     const fRow = "display:flex; align-items:center; gap:10px; min-height:30px;";
     const fLabel = "flex:none; width:96px; font-size:11.5px; font-weight:600; color:" + t.textMute + "; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;";
@@ -1011,29 +1028,90 @@ class Component extends DCLogic {
     const mLevels = parsedPorts.map(x => x.k.level).filter((v, i, a) => a.indexOf(v) === i).sort((a, b) => b - a);
     const mCols = Math.max.apply(null, parsedPorts.map(x => x.k.col).concat([1]));
     const mRows = parsedPorts.map(x => x.k.row).filter((v, i, a) => a.indexOf(v) === i).sort();
-    const cellBase = "position:relative; display:flex; align-items:center; justify-content:center; height:26px; min-width:20px; border-radius:6px; cursor:pointer; font-size:10px; font-weight:700;";
-    const portMatrix = mLevels.map(lv => ({
-      label: lv + "단",
-      _grid: "display:grid; grid-template-columns:repeat(" + mCols + ", minmax(16px,1fr)); gap:5px;",
-      cells: [].concat.apply([], mRows.map(rl => Array.from({ length: mCols }).map((_, ci) => {
-        const ent = parsedPorts.filter(x => x.k.level === lv && x.k.row === rl && x.k.col === ci + 1)[0];
-        if (!ent) return { mark: "", tip: lv + "단 " + rl + (ci + 1) + " · 비어 있음", _style: cellBase + " border:1px dashed " + t.borderSoft + "; background:transparent; cursor:default;", _onClick: () => {} };
-        const p = ent.p, on = selKeys.indexOf(p.key) !== -1, off = !p.on, dim = !passP(p);
-        const pr = this.protoById(p.proto);
-        return {
-          mark: off ? "✕" : "",
-          tip: p.key + (p.alias ? " · " + p.alias : "") + " · " + DIRL[p.dir || "both"] + " · " + (pr ? pr.name : "규약 없음") + (p.comm ? " · " + p.comm : "") + (off ? " · 사용 안 함" : ""),
-          _style: cellBase + " opacity:" + (dim ? ".3" : "1") + "; color:" + (on ? "#fff" : t.textFaint) + "; border:1px " + (off ? "dashed " + t.border : "solid " + (on ? t.primary : (p.alias ? t.primary : "transparent"))) + "; background:"
-            + (on ? t.primary : off ? "repeating-linear-gradient(-45deg, " + (dark ? "rgba(255,255,255,.13)" : "rgba(33,33,33,.13)") + " 0 2px, transparent 2px 5px), " + t.headBg : (dark ? "rgba(66,165,245,.22)" : "rgba(21,101,192,.20)")) + ";",
-          _onClick: () => this.setState(st => {
-            const cur = (st.portSel || []).slice();
-            const at = cur.indexOf(p.key);
-            if (at === -1) cur.push(p.key); else cur.splice(at, 1);
-            return { portSel: cur };
-          }),
-        };
-      }))),
-    }));
+    // 격자 = 행렬 하나 — 단(· 행)은 왼쪽 머리칸, 열은 위쪽 머리칸. 셀은 붙여 둔다(shift 연속 · ctrl 다중 · 끌어 영역)
+    const cellBase = "position:relative; display:flex; align-items:center; justify-content:center; height:24px; min-width:18px; border-radius:3px; cursor:pointer; font-size:10px; font-weight:700; user-select:none;";
+    const headBase = "display:flex; align-items:center; justify-content:center; height:18px; font-size:9.5px; font-weight:700; border-radius:3px; cursor:pointer; user-select:none;";
+    const gridTemplate = (n, w) => "display:grid; grid-template-columns:" + w + "px repeat(" + n + ", minmax(16px,1fr)); gap:2px; align-items:center;";
+    const rowLabelStyle = (w, lit) => "display:flex; align-items:center; justify-content:flex-end; height:24px; width:" + w + "px; padding-right:5px; box-sizing:border-box; font-size:10px; font-weight:700; cursor:pointer; user-select:none; white-space:nowrap; color:" + (lit ? t.primary : t.textFaint) + ";";
+
+    const mRowDefs = [];
+    mLevels.forEach(lv => mRows.forEach(rl => mRowDefs.push({ lv: lv, rl: rl })));
+    const mHeadW = mRows.length > 1 ? 46 : 32;
+    const entAt = (lv, rl, c) => parsedPorts.filter(x => x.k.level === lv && x.k.row === rl && x.k.col === c)[0];
+    const keysIn = (rA, rB, cA, cB) => {
+      const out = [];
+      for (let ri = Math.min(rA, rB); ri <= Math.max(rA, rB); ri++) {
+        const rd = mRowDefs[ri]; if (!rd) continue;
+        for (let c = Math.min(cA, cB); c <= Math.max(cA, cB); c++) { const e = entAt(rd.lv, rd.rl, c); if (e) out.push(e.p.key); }
+      }
+      return out;
+    };
+    const pmSelect = (rA, cA, rB, cB, additive) => {
+      const keys = keysIn(rA, rB, cA, cB);
+      this.setState(st => ({ portSel: additive ? (st.portSel || []).concat(keys.filter(k => (st.portSel || []).indexOf(k) === -1)) : keys }));
+    };
+    const pmDrag = s.pmDrag;
+    const portMatrixCols = Array.from({ length: mCols }).map((_, ci) => {
+      const c = ci + 1;
+      const colKeys = keysIn(0, mRowDefs.length - 1, c, c);
+      const allOn = colKeys.length > 0 && colKeys.every(k => selKeys.indexOf(k) !== -1);
+      return {
+        label: String(c), tip: c + "열 전체 선택",
+        _style: headBase + " background:" + (allOn ? (dark ? "rgba(66,165,245,.22)" : "rgba(21,101,192,.12)") : "transparent") + "; color:" + (allOn ? t.primary : t.textFaint) + ";",
+        _onClick: (e2) => pmSelect(0, c, mRowDefs.length - 1, c, !!(e2 && (e2.metaKey || e2.ctrlKey))),
+      };
+    });
+    const portMatrix = mRowDefs.map((rd, ri) => {
+      const rowKeys = keysIn(ri, ri, 1, mCols);
+      const rowOn = rowKeys.length > 0 && rowKeys.every(k => selKeys.indexOf(k) !== -1);
+      return {
+        label: rd.lv + "단" + (mRows.length > 1 ? " " + rd.rl : ""),
+        tip: rd.lv + "단" + (mRows.length > 1 ? " " + rd.rl + "행" : "") + " 전체 선택",
+        _row: gridTemplate(mCols, mHeadW),
+        _labelStyle: rowLabelStyle(mHeadW, rowOn),
+        _onClick: (e2) => pmSelect(ri, 1, ri, mCols, !!(e2 && (e2.metaKey || e2.ctrlKey))),
+        cells: Array.from({ length: mCols }).map((_, ci) => {
+          const c = ci + 1;
+          const ent = entAt(rd.lv, rd.rl, c);
+          const inDrag = !!(pmDrag && Math.min(pmDrag.r, pmDrag.cr) <= ri && ri <= Math.max(pmDrag.r, pmDrag.cr) && Math.min(pmDrag.c, pmDrag.cc) <= c && c <= Math.max(pmDrag.c, pmDrag.cc));
+          const onEnter = () => {
+            if (!pmDrag) return;
+            this._pmMoved = true;
+            this.setState({ pmDrag: { r: pmDrag.r, c: pmDrag.c, cr: ri, cc: c } });
+            pmSelect(pmDrag.r, pmDrag.c, ri, c, false);
+          };
+          if (!ent) return {
+            mark: "", tip: rd.lv + "단 " + rd.rl + c + " · 비어 있음",
+            _style: cellBase + " border:1px dashed " + t.borderSoft + "; background:transparent; cursor:default;",
+            _onClick: () => {}, _onDown: () => {}, _onEnter: onEnter,
+          };
+          const p = ent.p, on = selKeys.indexOf(p.key) !== -1, off = !p.on, dim = !passP(p), lit = on || inDrag;
+          const pr = this.protoById(p.proto);
+          return {
+            mark: off ? "✕" : "",
+            tip: p.key + (p.alias ? " · " + p.alias : "") + " · " + DIRL[p.dir || "both"] + " · " + (pr ? pr.name : "규약 없음") + (p.comm ? " · " + p.comm : "") + (off ? " · 사용 안 함" : ""),
+            _style: cellBase + " opacity:" + (dim ? ".3" : "1") + "; color:" + (lit ? "#fff" : t.textFaint) + "; border:1px " + (off ? "dashed " + t.border : "solid " + (lit ? t.primary : (p.alias ? t.primary : "transparent"))) + "; background:"
+              + (lit ? t.primary : off ? "repeating-linear-gradient(-45deg, " + (dark ? "rgba(255,255,255,.13)" : "rgba(33,33,33,.13)") + " 0 2px, transparent 2px 5px), " + t.headBg : (dark ? "rgba(66,165,245,.22)" : "rgba(21,101,192,.20)")) + ";",
+            _onDown: (e2) => { if (e2 && (e2.shiftKey || e2.metaKey || e2.ctrlKey)) return; this._pmMoved = false; this.setState({ pmDrag: { r: ri, c: c, cr: ri, cc: c } }); },
+            _onEnter: onEnter,
+            _onClick: (e2) => {
+              if (this._pmMoved) { this._pmMoved = false; return; }
+              if (e2 && e2.shiftKey && this._pmAnchor) { pmSelect(this._pmAnchor.r, this._pmAnchor.c, ri, c, false); return; }
+              this._pmAnchor = { r: ri, c: c };
+              if (e2 && (e2.metaKey || e2.ctrlKey)) {
+                this.setState(st => {
+                  const cur = (st.portSel || []).slice(), at = cur.indexOf(p.key);
+                  if (at === -1) cur.push(p.key); else cur.splice(at, 1);
+                  return { portSel: cur };
+                });
+                return;
+              }
+              this.setState(st => ({ portSel: ((st.portSel || []).length === 1 && (st.portSel || [])[0] === p.key) ? [] : [p.key] }));
+            },
+          };
+        }),
+      };
+    });
     // 개체 편집에서도 포트를 늘리고 줄인다 — 타입 추가와 같은 조작(마스터 지시 2026-09-13)
     const dimsOf = (list) => {
       const ks = list.map(p => parseKey(p.key));
@@ -1114,12 +1192,74 @@ class Component extends DCLogic {
     };
     const singleCells = cellModeOn ? [] : Array.from({ length: pN }).map((_, i) => mkCell("P" + (i + 1)));
     const singleGrid = [];
-    const levelGrid = !cellModeOn ? [] : Array.from({ length: pL }).map((_, lv) => ({
-      label: (lv + 1) + "단",
-      // 서버 기본 키 규칙 — 단이 2 이상이면 -L{n} 접미(#188)
-      cells: Array.from({ length: pR * pC }).map((__, i) => mkCell(String.fromCharCode(65 + Math.floor(i / pC)) + ((i % pC) + 1) + (pL > 1 ? "-L" + (lv + 1) : ""))),
-      _gridStyle: "display:grid; grid-template-columns:repeat(" + (pR * pC) + ", minmax(16px, 1fr)); gap:5px;",
-    })).reverse();
+    // 타입 격자도 같은 행렬 — 서버 기본 키 규칙: 단이 2 이상이면 -L{n} 접미(#188)
+    const tKey = (r, c, lv) => String.fromCharCode(65 + r) + (c + 1) + (pL > 1 ? "-L" + (lv + 1) : "");
+    const tRowDefs = [];
+    for (let lv = pL - 1; lv >= 0; lv--) for (let r = 0; r < pR; r++) tRowDefs.push({ lv: lv, r: r });
+    const tHeadW = pR > 1 ? 46 : 32;
+    const tKeysIn = (rA, rB, cA, cB) => {
+      const out = [];
+      for (let ri = Math.min(rA, rB); ri <= Math.max(rA, rB); ri++) {
+        const rd = tRowDefs[ri]; if (!rd) continue;
+        for (let c = Math.min(cA, cB); c <= Math.max(cA, cB); c++) out.push(tKey(rd.r, c - 1, rd.lv));
+      }
+      return out;
+    };
+    const tSelect = (rA, cA, rB, cB, additive) => {
+      const keys = tKeysIn(rA, rB, cA, cB);
+      this.setState(st => {
+        const cur = Array.isArray(st.cellSel) ? st.cellSel : (st.cellSel ? [st.cellSel] : []);
+        return { cellSel: additive ? cur.concat(keys.filter(k => cur.indexOf(k) === -1)) : keys };
+      });
+    };
+    const tDrag = s.tgDrag;
+    const levelGridCols = !cellModeOn ? [] : Array.from({ length: pC }).map((_, ci) => {
+      const c = ci + 1;
+      const colKeys = tKeysIn(0, tRowDefs.length - 1, c, c);
+      const allOn = colKeys.length > 0 && colKeys.every(k => cellSelList.indexOf(k) !== -1);
+      return {
+        label: String(c), tip: c + "열 전체 선택",
+        _style: headBase + " background:" + (allOn ? (dark ? "rgba(66,165,245,.22)" : "rgba(21,101,192,.12)") : "transparent") + "; color:" + (allOn ? t.primary : t.textFaint) + ";",
+        _onClick: (e2) => tSelect(0, c, tRowDefs.length - 1, c, !!(e2 && (e2.metaKey || e2.ctrlKey))),
+      };
+    });
+    const levelGrid = !cellModeOn ? [] : tRowDefs.map((rd, ri) => {
+      const rowKeys = tKeysIn(ri, ri, 1, pC);
+      const rowOn = rowKeys.length > 0 && rowKeys.every(k => cellSelList.indexOf(k) !== -1);
+      return {
+        label: (rd.lv + 1) + "단" + (pR > 1 ? " " + String.fromCharCode(65 + rd.r) : ""),
+        tip: (rd.lv + 1) + "단" + (pR > 1 ? " " + String.fromCharCode(65 + rd.r) + "행" : "") + " 전체 선택",
+        _row: gridTemplate(pC, tHeadW),
+        _labelStyle: rowLabelStyle(tHeadW, rowOn),
+        _onClick: (e2) => tSelect(ri, 1, ri, pC, !!(e2 && (e2.metaKey || e2.ctrlKey))),
+        cells: Array.from({ length: pC }).map((_, ci) => {
+          const c = ci + 1;
+          const key = tKey(rd.r, ci, rd.lv);
+          const base = mkCell(key);
+          const inDrag = !!(tDrag && Math.min(tDrag.r, tDrag.cr) <= ri && ri <= Math.max(tDrag.r, tDrag.cr) && Math.min(tDrag.c, tDrag.cc) <= c && c <= Math.max(tDrag.c, tDrag.cc));
+          return Object.assign({}, base, {
+            _style: inDrag ? base._style + " background:" + t.primary + "; color:#fff; border:1px solid " + t.primary + ";" : base._style,
+            _onDown: (e2) => { if (e2 && (e2.shiftKey || e2.metaKey || e2.ctrlKey)) return; this._tgMoved = false; this.setState({ tgDrag: { r: ri, c: c, cr: ri, cc: c } }); },
+            _onEnter: () => {
+              if (!tDrag) return;
+              this._tgMoved = true;
+              this.setState({ tgDrag: { r: tDrag.r, c: tDrag.c, cr: ri, cc: c } });
+              tSelect(tDrag.r, tDrag.c, ri, c, false);
+            },
+            _onClick: (e2) => {
+              if (this._tgMoved) { this._tgMoved = false; return; }
+              if (e2 && e2.shiftKey && this._tgAnchor) { tSelect(this._tgAnchor.r, this._tgAnchor.c, ri, c, false); return; }
+              this._tgAnchor = { r: ri, c: c };
+              if (e2 && (e2.metaKey || e2.ctrlKey)) { base._onClick(); return; }
+              this.setState(st => {
+                const cur = Array.isArray(st.cellSel) ? st.cellSel : (st.cellSel ? [st.cellSel] : []);
+                return { cellSel: (cur.length === 1 && cur[0] === key) ? [] : [key] };
+              });
+            },
+          });
+        }),
+      };
+    });
     // 행 목록 조각 — 편집기 · 설비 속성 · 타입 추가가 같은 것(방향 글리프 · 키 · 별칭 · 꼬리 · 「사용 안 함」)
     const DIR_ICON = { in: "dir-in", out: "dir-out", both: "dir-both" };
     const rowPiece = (o) => ({
@@ -1332,7 +1472,7 @@ class Component extends DCLogic {
       addBtnTip: selTypeObj ? "" : "타입을 먼저 고르세요",
       plusGlyph: "font-size:15px; line-height:1;",
 
-      bodyRow: "flex:1; min-height:0; display:flex; gap:16px; padding:16px 20px 20px;",
+      bodyRow: "flex:1; min-height:0; display:flex; gap:16px; padding:16px 20px 20px; overflow-x:auto; overflow-y:hidden;",
       colTypes: "flex:0 0 452px; min-width:0; display:flex; flex-direction:column; border:1px solid " + t.border + "; border-radius:8px; overflow:hidden;",
       colMain: "flex:1 1 280px; min-width:280px; display:flex; flex-direction:column; min-height:0; background:" + t.paper + "; border:1px solid " + t.border + "; border-radius:8px; overflow:hidden;",
       colHead: "display:flex; align-items:center; gap:8px; padding:10px 16px; min-height:53px; box-sizing:border-box; border-bottom:1px solid " + t.border + ";",
@@ -1346,12 +1486,12 @@ class Component extends DCLogic {
       typeQuery: s.typeQuery,
       onTypeQuery: (e) => this.setState({ typeQuery: e.target.value, typePage: 0 }),
 
-      typeHeadRow: "display:grid; grid-template-columns:1fr 44px 56px; gap:12px; padding:10px 16px; background:" + t.headBg + "; border-bottom:1px solid " + t.border + "; border-left:3px solid transparent;",
+      typeHeadRow: "display:grid; position:sticky; top:0; z-index:2; grid-template-columns:minmax(0,1fr) 44px 56px; gap:12px; padding:10px 16px; background:" + t.headBg + "; border-bottom:1px solid " + t.border + "; border-left:3px solid transparent;",
       headCell: headCell,
       headCellRight: headCell + " text-align:right;",
       typeCount: typeListAll.length,
       typesEmpty: typeListAll.length === 0,
-      rowsBox: "flex:1; min-height:0; overflow-y:auto; overflow-x:hidden;",
+      rowsBox: "flex:1; min-height:0; overflow-y:auto; overflow-x:hidden; scrollbar-gutter:stable;",
       typeRows: [{ id: "all", name: "전체 타입", generic: false, maker: null, kind: "", count: this.INSTANCES.length }].concat(typeList.map(ty => ({
         id: ty.id, name: ty.name, generic: !!ty.generic, maker: ty.maker, kind: ty.kind, count: instancesOf(ty.id).length,
       }))).map(ty => {
@@ -1360,20 +1500,20 @@ class Component extends DCLogic {
           name: ty.name,
           generic: ty.generic,
           count: String(ty.count),
-          _row: "display:flex; align-items:center; gap:12px; padding:" + pad + "; cursor:pointer; border-bottom:1px solid " + t.borderSoft + "; border-left:3px solid " + (on ? t.primary : "transparent") + "; background:" + (on ? t.rowSel : "transparent") + ";",
-          _left: "flex:1; min-width:0; display:flex; align-items:center;",
+          _row: "display:grid; grid-template-columns:minmax(0,1fr) 44px 56px; gap:12px; align-items:center; padding:" + pad + "; cursor:pointer; border-bottom:1px solid " + t.borderSoft + "; border-left:3px solid " + (on ? t.primary : "transparent") + "; background:" + (on ? t.rowSel : "transparent") + ";",
+          _left: "min-width:0; display:flex; align-items:center;",
           _nameRow: "display:flex; align-items:center; gap:6px; min-width:0;",
           _nameStyle: "font-size:13px; font-weight:700; color:" + (on ? t.primary : t.text) + "; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;",
           _genStyle: "flex:none; font-size:10px; font-weight:700; padding:1px 6px; border-radius:9px; background:" + t.chipBg + "; color:" + t.chipText + "; white-space:nowrap;",
           _metaStyle: "font-size:11.5px; font-weight:600; color:" + t.textFaint + "; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;",
-          _countStyle: "flex:none; width:44px; text-align:right; margin-right:8px; font-size:13px; font-weight:700; color:" + t.textMute + "; font-variant-numeric:tabular-nums;",
+          _countStyle: "text-align:right; font-size:13px; font-weight:700; color:" + t.textMute + "; font-variant-numeric:tabular-nums;",
           _onClick: () => this.setState({ selType: ty.id }),
           // 삭제 = 행 끝 휴지통 하나(2026-09-16 마스터) — 띠 머리의 글자 버튼을 걷고 다른 원장과 같은 자리를 쓴다.
           // 개체가 있으면 색을 걷고 사유를 툴팁이 든다(409) · 「전체 타입」 · 시스템 제공은 자리만 비운다.
           delTip: ty.id === "all" ? "타입을 골라야 지울 수 있습니다" : ty.generic ? "범용(시스템 제공) 타입은 지울 수 없습니다" : ty.count ? "개체 " + ty.count + "대가 이 타입을 가리켜 지울 수 없습니다" : "이 타입을 지웁니다",
           _delStyle: (ty.id === "all" || ty.generic)
-            ? "flex:none; width:28px; height:28px; padding:0; display:flex; align-items:center; justify-content:center; box-sizing:border-box; border-radius:5px; border:1px solid " + t.borderSoft + "; background:transparent; color:" + t.textFaint + "; opacity:.45; cursor:default;"
-            : "flex:none; width:28px; height:28px; padding:0; display:flex; align-items:center; justify-content:center; box-sizing:border-box; border-radius:5px; border:1px solid " + (ty.count ? t.border : "rgba(211,47,47,.45)") + "; background:transparent; color:" + (ty.count ? t.textFaint : "#D32F2F") + "; cursor:" + (ty.count ? "default" : "pointer") + ";",
+            ? "justify-self:end; flex:none; width:28px; height:28px; padding:0; display:flex; align-items:center; justify-content:center; box-sizing:border-box; border-radius:4px; border:1px solid " + t.borderSoft + "; background:transparent; color:" + t.textFaint + "; opacity:.45; cursor:default;"
+            : "justify-self:end; flex:none; width:28px; height:28px; padding:0; display:flex; align-items:center; justify-content:center; box-sizing:border-box; border-radius:4px; border:1px solid " + (ty.count ? t.border : "rgba(211,47,47,.45)") + "; background:transparent; color:" + (ty.count ? t.textFaint : "#D32F2F") + "; cursor:" + (ty.count ? "default" : "pointer") + ";",
           _onDel: (e) => { if (e) e.stopPropagation(); },
         };
       }),
@@ -1450,7 +1590,8 @@ class Component extends DCLogic {
         return { typeEdit: false, typeEdits: {}, typeOverride: Object.assign({}, p.typeOverride, { [id]: next }) };
       }),
       instHeadRow: "display:grid; " + instCols + " gap:8px; padding:10px 20px; background:" + t.headBg + "; border-top:1px solid " + t.border + "; border-bottom:1px solid " + t.border + "; border-left:3px solid transparent; flex:none;",
-      instRowsBox: "flex:1; min-height:120px; overflow-y:auto;",
+      instTableScroll: "flex:1; min-height:120px; display:flex; flex-direction:column; overflow-x:auto; overflow-y:hidden;",
+      instRowsBox: "flex:1; min-height:0; overflow-y:auto; overflow-x:visible;",
       instEmpty: shownAll.length === 0,
       instEmptyText: s.place === "unplaced" ? "미배치 개체 없음" : "개체 없음",
       instRows: shown.map(i => {
@@ -1520,13 +1661,20 @@ class Component extends DCLogic {
       sectionTitle: "flex:none; white-space:nowrap; font-size:11.5px; font-weight:700; color:" + t.textFaint + "; letter-spacing:.04em;",
       sectionMeta: "margin-left:auto; font-size:11px; font-weight:600; color:" + t.textMute + ";",
       warnLine: "display:flex; align-items:center; gap:6px; margin:0 20px 8px; padding:6px 9px; border-radius:6px; font-size:11.5px; font-weight:700; background:" + t.warnBg + "; color:" + t.warnText + "; border:1px solid " + (dark ? "rgba(255,183,77,.3)" : "rgba(239,108,0,.25)") + ";",
-      portGridWrap: "display:flex; flex-direction:column; gap:8px; padding:0 20px 8px;",
+      portGridWrap: "display:flex; flex-direction:column; gap:2px; padding:0 20px 8px;",
       // 다이얼로그 안에서는 좌우 여백을 걷는다(2026-09-16 마스터) — 상세 화면의 20px 들여쓰기가 겹쳐 격자가 좁아졌다
-      portGridFlush: "display:flex; flex-direction:column; gap:8px;",
+      portGridFlush: "display:flex; flex-direction:column; gap:2px;",
       portListFlush: "display:flex; flex-direction:column; gap:4px; max-height:236px; overflow-y:auto;",
       subCardFlush: "display:flex; flex-direction:column; gap:6px; padding:11px; border-radius:7px; border:1px solid " + t.border + "; background:" + t.paper + ";",
       gridLevelBox: "display:flex; flex-direction:column; gap:4px;",
       gridLevelLabel: "font-size:11px; font-weight:700; color:" + t.textFaint + ";",
+      portMatrixCols: portMatrixCols,
+      portMatrixHeadRow: gridTemplate(mCols, mHeadW),
+      levelGridCols: levelGridCols,
+      levelGridHeadRow: gridTemplate(pC, tHeadW),
+      gridCorner: "display:block; height:18px;",
+      gridHelpText: "shift 연속 · ctrl 다중 · 끌어서 영역 · 머리칸으로 단 · 열 전체",
+      gridHelpStyle: "margin-top:5px; font-size:10px; font-weight:600; color:" + t.textFaint + ";",
       portListWrap: "display:flex; flex-direction:column; gap:4px; padding:0 20px 8px; max-height:236px; overflow-y:auto;",
       typeRowList: typeRowList,
       cellOffPh: cellSelList.length > 1 ? "여러 값" : "0",

@@ -44,12 +44,14 @@
           </div>
         </div>
       </div>
+      <div style="{{ rowsBox }}">
       <div style="{{ listHeadRow }}">
         <div style="{{ headCell }}">이름</div>
-        <div style="{{ headCellR }}">참조 · 버전</div>
+        <div style="{{ headCellC }}">매체</div>
+        <div style="{{ headCellR }}">참조</div>
+        <div style="{{ headCellR }}">버전</div>
         <div style="{{ headCellDel }}">액션</div>
       </div>
-      <div style="{{ rowsBox }}">
         <sc-for list="{{ protoRows }}" as="pr" hint-placeholder-count="6">
           <div style="{{ pr._row }}" onClick="{{ pr._onClick }}">
             <div style="{{ pr._left }}">
@@ -62,10 +64,8 @@
               <span style="{{ pr._metaStyle }}">{{ pr.flowLabel }} · {{ pr.org }}</span>
             </div>
             <span style="{{ pr._mediaChip }}">{{ pr.mediaLabel }}</span>
-            <div style="{{ pr._right }}">
-              <span style="{{ pr._refStyle }}">{{ pr.refText }}</span>
-              <span style="{{ pr._verStyle }}">{{ pr.version }}</span>
-            </div>
+            <span style="{{ pr._refStyle }}">{{ pr.refText }}</span>
+            <span style="{{ pr._verStyle }}">{{ pr.version }}</span>
             <button style="{{ pr._delStyle }}" title="{{ pr.delTip }}" onClick="{{ pr._onDel }}">{{ trashIcon14 }}</button>
           </div>
         </sc-for>
@@ -95,9 +95,6 @@
             </sc-if>
             <sc-if value="{{ editing }}" hint-placeholder-val="{{ false }}">
               <span style="{{ editingChip }}">편집 중</span>
-            </sc-if>
-            <sc-if value="{{ delBlocked }}" hint-placeholder-val="{{ false }}">
-              <span style="{{ blockNote }}" title="{{ blockTip }}">삭제 불가 · {{ refText2 }}</span>
             </sc-if>
           </div>
           <div style="{{ detActions }}">
@@ -648,6 +645,7 @@ class Component extends DCLogic {
     const mediaLabel = (m) => m === "ir" ? "IR (광)" : "RF (무선)";
 
     const q = (s.query || "").trim().toLowerCase();
+    const listCols = "grid-template-columns:minmax(0,1fr) 52px 56px 48px 56px;";
     const matched = this.PROTOCOLS.filter(pr => {
       const eff = this.effProto(pr.id);
       return (!q || eff.name.toLowerCase().indexOf(q) !== -1)
@@ -751,10 +749,11 @@ class Component extends DCLogic {
         const on = s.mediaFilter === mf.key;
         return { label: mf.label, _style: "flex:none; white-space:nowrap; font-size:11.5px; font-weight:700; padding:4px 10px; border-radius:12px; cursor:pointer; border:1px solid " + (on ? t.primary : t.border) + "; color:" + (on ? "#fff" : t.textMute) + "; background:" + (on ? t.primary : "transparent") + ";", _onClick: () => this.setState({ mediaFilter: mf.key, page: 0 }) };
       }),
-      listHeadRow: "display:flex; align-items:center; gap:12px; padding:8px 14px; background:" + t.headBg + "; border-bottom:1px solid " + t.border + "; font-size:11px; font-weight:700; color:" + t.textFaint + ";",
-      headCell: "flex:1;",
-      headCellR: "flex:none; width:92px; text-align:right;",
-      rowsBox: "flex:1; min-height:0; overflow-y:auto;",
+      listHeadRow: "display:grid; position:sticky; top:0; z-index:2; " + listCols + " gap:12px; align-items:center; padding:10px 16px; border-left:3px solid transparent; background:" + t.headBg + "; border-bottom:1px solid " + t.border + "; font-size:11px; font-weight:700; color:" + t.textFaint + ";",
+      headCell: "min-width:0;",
+      headCellC: "text-align:center;",
+      headCellR: "text-align:right;",
+      rowsBox: "flex:1; min-height:0; overflow-y:auto; overflow-x:hidden; scrollbar-gutter:stable;",
       listEmpty: list.length === 0,
       protoRows: list.map(pr => {
         const eff = this.effProto(pr.id);
@@ -765,26 +764,26 @@ class Component extends DCLogic {
           flowLabel: presetOf(pr.template).flow || presetOf(pr.template).label,
           _flowStyle: "font-size:10.5px; font-weight:600; color:" + t.textFaint + "; white-space:nowrap;",
           mediaLabel: mediaLabel(eff.medium),
-          refText: (pr.pins || []).length ? (pr.pins.length + "곳 참조") : "참조 없음",
+          refText: (pr.pins || []).length ? (pr.pins.length + "곳") : "없음",
           version: eff.version,
-          _row: "display:flex; align-items:center; gap:12px; padding:11px 14px; cursor:pointer; border-bottom:1px solid " + t.borderSoft + "; background:" + (on ? t.rowSel : "transparent") + ";",
+          _row: "display:grid; " + listCols + " align-items:center; gap:12px; padding:9px 16px; cursor:pointer; border-bottom:1px solid " + t.borderSoft + "; border-left:3px solid " + (on ? t.primary : "transparent") + "; background:" + (on ? t.rowSel : "transparent") + ";",
           _onClick: () => this.setState({ selId: pr.id }),
           // 삭제 = 행 끝 휴지통 하나(2026-09-16 마스터) — 상세 머리의 글자 버튼을 걷었다.
           // 참조가 있으면 색을 걷고 사유는 툴팁 · 표준 템플릿은 자리만 비운다
-          delTip: pr.isSystem ? "" : ((pr.pins || []).length ? "참조 중인 솔루션이 " + pr.pins.length + "곳 있어 지울 수 없습니다" : "이 규약을 지웁니다"),
+          delTip: pr.isSystem ? "표준 템플릿은 지울 수 없습니다" : ((pr.pins || []).length ? "참조 중인 솔루션이 " + pr.pins.length + "곳 있어 지울 수 없습니다" : "이 규약을 지웁니다"),
           _delStyle: pr.isSystem
-            ? "flex:none; width:28px; height:28px; visibility:hidden; pointer-events:none;"
-            : "flex:none; width:28px; height:28px; padding:0; display:flex; align-items:center; justify-content:center; box-sizing:border-box; border-radius:5px; border:1px solid " + ((pr.pins || []).length ? t.border : "rgba(211,47,47,.45)") + "; background:transparent; color:" + ((pr.pins || []).length ? t.textFaint : t.error) + "; cursor:" + ((pr.pins || []).length ? "default" : "pointer") + ";",
+            ? "justify-self:end; flex:none; width:28px; height:28px; padding:0; display:flex; align-items:center; justify-content:center; box-sizing:border-box; border-radius:4px; border:1px solid " + t.borderSoft + "; background:transparent; color:" + t.textFaint + "; opacity:.55; cursor:not-allowed; pointer-events:none;"
+            : "justify-self:end; flex:none; width:28px; height:28px; padding:0; display:flex; align-items:center; justify-content:center; box-sizing:border-box; border-radius:4px; border:1px solid " + ((pr.pins || []).length ? t.border : "rgba(211,47,47,.45)") + "; background:transparent; color:" + ((pr.pins || []).length ? t.textFaint : t.error) + "; cursor:" + ((pr.pins || []).length ? "default" : "pointer") + ";",
           _onDel: (e) => { if (e) e.stopPropagation(); },
-          _left: "flex:1; min-width:0; display:flex; flex-direction:column; gap:2px;",
+          _left: "min-width:0; display:flex; flex-direction:column; gap:2px;",
           _nameRow: "display:flex; align-items:center; gap:6px;",
           _nameStyle: "font-size:13px; font-weight:700; color:" + (on ? t.primary : t.text) + "; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;",
           _sysStyle: "flex:none; font-size:10px; font-weight:700; padding:1px 7px; border-radius:9px; border:1px dashed " + t.textFaint + "; color:" + t.textFaint + "; white-space:nowrap;",
           _metaStyle: "font-size:11.5px; color:" + t.textFaint + "; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;",
-          _mediaChip: "flex:none; font-size:10.5px; font-weight:700; padding:2px 8px; border-radius:9px; background:" + t.chipBg + "; color:" + t.chipText + ";",
+          _mediaChip: "justify-self:center; font-size:10.5px; font-weight:700; padding:2px 8px; border-radius:9px; background:" + t.chipBg + "; color:" + t.chipText + ";",
           _right: "flex:none; width:92px; display:flex; flex-direction:column; align-items:flex-end; gap:2px;",
-          _refStyle: "font-size:11px; font-weight:600; color:" + t.textMute + ";",
-          _verStyle: "font-size:10.5px; font-weight:700; color:" + t.textFaint + ";",
+          _refStyle: "font-size:11px; font-weight:600; color:" + t.textMute + "; text-align:right;",
+          _verStyle: "font-size:10.5px; font-weight:700; color:" + t.textFaint + "; text-align:right;",
         };
       }),
       emptyBox: "padding:24px; text-align:center; font-size:12.5px; color:" + t.textFaint + ";",
@@ -812,19 +811,7 @@ class Component extends DCLogic {
         if (!sel) return;
         this.setState({ dupOpen: true, dupName: selEff.name + " 사본", dupOrg: sel.org || this.ORGS[0], dupMedia: selEff.medium || "rf" });
       },
-      showDelete: !isSystemSel && !editing,
-      delBtn: "white-space:nowrap; background:transparent; color:" + t.error + "; border:1px solid " + (sel && (sel.pins || []).length ? t.border : t.error) + "; border-radius:5px; padding:6px 13px; font:inherit; font-size:12.5px; font-weight:700; cursor:" + (sel && (sel.pins || []).length ? "not-allowed" : "pointer") + ";",
-      delTip: sel && (sel.pins || []).length ? "참조 중인 솔루션이 있어 지울 수 없습니다" : "규약 삭제",
-      delBlocked: !!(sel && (sel.pins || []).length),
-      onDelete: () => {
-        if (!sel || (sel.pins || []).length) return;
-        const idx = this.PROTOCOLS.indexOf(sel);
-        if (idx !== -1) this.PROTOCOLS.splice(idx, 1);
-        this.setState({ selId: this.PROTOCOLS[0] ? this.PROTOCOLS[0].id : null });
-      },
-      blockNote: "flex:none; white-space:nowrap; font-size:10.5px; font-weight:700; padding:2px 8px; border-radius:10px; color:" + t.error + "; border:1px solid " + t.error + "; background:" + (dark ? "rgba(239,68,68,.12)" : "rgba(239,68,68,.07)") + ";",
-      blockTip: "참조 중인 솔루션이 있어 지울 수 없습니다 (409)",
-      refText2: sel ? ((sel.pins || []).length + "곳 참조") : "",
+      // 삭제 = 행 끝 휴지통 하나(5차 마스터) — 머리의 삭제 버튼과 「삭제 불가」 배지는 걷었다. 사유는 행 툴팁이 든다
 
       attrRow: "flex:none; display:flex; align-items:flex-start; gap:26px; padding:16px 20px; border-bottom:1px solid " + t.borderSoft + "; flex-wrap:wrap;",
       attrCol: "display:flex; flex-direction:column; gap:6px;",
@@ -873,7 +860,7 @@ class Component extends DCLogic {
 
       timingWrap: "flex:1; min-height:0; display:flex; flex-direction:column; gap:4px; padding:12px; overflow-x:auto;",
       timingHeadRow: "display:flex; align-items:center; gap:2px;",
-      timingCorner: "flex:none; width:92px; font-size:11px; font-weight:700; color:" + t.textFaint + ";",
+      timingCorner: "flex:none; width:92px; font-size:12.5px; font-weight:700; color:" + t.text + ";",
       stageHeads: curStages.map((st, i) => ({
         n: String(i),
         // 갈래 단계는 번호 아래 밑줄로 가른다 — 어디서부터 갈래인지 격자에서 읽힌다(색 단독 아님)
@@ -948,7 +935,7 @@ class Component extends DCLogic {
       trashIcon: this.icon("trash", 12),
       trashIcon14: this.icon("trash", 14),
       rollbackIcon14: this.icon("rollback", 14),
-      headCellDel: "flex:none; width:28px; font-size:11px; font-weight:700; color:" + t.textFaint + "; text-align:right; white-space:nowrap;",
+      headCellDel: "text-align:right; font-size:11px; font-weight:700; color:" + t.textFaint + "; text-align:right; white-space:nowrap;",
       btnRow: "display:flex; align-items:center; gap:6px;",
       dashBtn: "font-size:11px; font-weight:700; padding:6px 10px; border-radius:6px; cursor:" + (locked ? "not-allowed" : "pointer") + "; border:1px dashed " + t.primary + "; color:" + t.primary + "; background:transparent;",
       dashBtnMute: "opacity:" + (sigFull ? ".45" : "1") + ";font-size:11px; font-weight:700; padding:6px 10px; border-radius:6px; cursor:" + (locked ? "not-allowed" : "pointer") + "; border:1px dashed " + t.border + "; color:" + t.textMute + "; background:transparent;",
@@ -967,15 +954,15 @@ class Component extends DCLogic {
       addSigLabel: sigFull ? "8비트 모두 사용 중" : "＋ 신호",
 
       // 마지막 행의 아래 선을 걷는다 — 판 테두리와 겹쳐 이중선으로 보였다(2026-09-16 마스터)
-      sigListWrap: "flex:1; min-height:0; overflow:hidden; display:flex; flex-direction:column; margin-bottom:-1px;",
-      sigRows: [0, 1, 2, 3, 4, 5, 6, 7].map(b => {
+      sigListWrap: "flex:1; min-height:0; overflow:hidden; display:flex; flex-direction:column;",
+      sigRows: [0, 1, 2, 3, 4, 5, 6, 7].map((b, bi, ba) => {
         const idx = curSigs.findIndex(sg => sg.bit === b);
         const used = idx !== -1;
         const sg = used ? curSigs[idx] : null;
         return {
           bit: String(b), used: used, name: used ? sg.name : "",
           note: used ? (SIG_NOTE[sg.name] || "—") : "미사용",
-          _row: "display:flex; align-items:center; gap:6px; padding:5px 12px; border-bottom:1px solid " + t.borderSoft + "; background:transparent; opacity:" + (used ? "1" : ".45") + ";",
+          _row: "display:flex; align-items:center; gap:6px; padding:5px 12px; border-bottom:" + (bi === ba.length - 1 ? "none" : "1px solid " + t.borderSoft) + "; background:transparent; opacity:" + (used ? "1" : ".45") + ";",
           _bitStyle: "flex:none; width:22px; text-align:center; font-size:10.5px; font-weight:700; color:" + t.textFaint + "; font-variant-numeric:tabular-nums;",
           _nameInput: "flex:none; width:110px; box-sizing:border-box; padding:4px 6px; border:1px solid " + (locked ? "transparent" : used ? t.border : t.borderSoft) + "; border-radius:4px; background:" + (locked ? "transparent" : used ? t.paper : t.headBg) + "; font:inherit; font-size:11.5px; font-weight:700; color:" + t.text + "; font-family:ui-monospace, SFMono-Regular, Menlo, monospace;",
           _noteStyle: "min-width:0; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; " + "flex:1; min-width:0; font-size:10.5px; font-weight:600; color:" + t.textFaint + "; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;" + (used ? "" : " font-style:italic;"),
