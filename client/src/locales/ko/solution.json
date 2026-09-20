@@ -1087,6 +1087,7 @@
       "swPlaceholder": "소프트웨어 선택",
       "swUpdated": "SW 핀을 갱신했습니다",
       "swPreserved": "목록에 없는 기존 핀 {{count}}건은 저장 시 유지됩니다",
+      "swDraftNote": "승격 시 각 계열의 최신 버전으로 핀합니다",
       "overlay": "오버레이",
       "overlayLoading": "불러오는 중…",
       "overlayCounts": "노드 {{nodes}} · 링크 {{links}} · 구역 {{zones}} · 설비 {{equipments}} · 포트 {{ports}}",

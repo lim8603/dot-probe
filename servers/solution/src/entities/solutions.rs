@@ -87,7 +87,16 @@ pub struct Solution {
     pub world_pack_hash: Option<String>,
     pub robot_assignments: Value,
     pub policy_json: Option<Value>,
+    /// The families this solution declares it runs on (0012). Until 0031 this
+    /// was a version pin — that table carried the version. The three-tier split
+    /// renamed the versioned table out from under it, so today it names a
+    /// family and `sw_release_pins` below answers "at which version"
+    /// (B47, 0074).
     pub sw_package_ids: Option<Value>,
+    /// What promotion froze: `[{ package_id, release_id, version }]`, each
+    /// declared family's newest release at that moment (ADR-020 §87 —
+    /// 매니페스트는 **SW 패키지 버전들**을 든다, and replay rests on it).
+    pub sw_release_pins: Value,
     pub state: String,
     pub lifecycle: String,
     pub environment_profile: String,
@@ -1315,6 +1324,7 @@ async fn switch_live(
         "UPDATE solutions SET lifecycle = 'live', environment_profile = 'LIVE',
             protocol_pins = $2, world_pack_hash = COALESCE($3, world_pack_hash),
             work_instruction_pins = $4, job_template_pins = $5,
+            sw_release_pins = $6,
             version = version + 1, updated_at = now()
          WHERE id = $1
          RETURNING *",
@@ -1324,6 +1334,7 @@ async fn switch_live(
     .bind(world_pack_hash)
     .bind(&pins.work_instruction)
     .bind(&pins.job_template)
+    .bind(&pins.sw_release)
     .fetch_one(&mut **tx)
     .await?;
     // ADR-068 결정 5ⓐ — the operational overrides follow the site, not the
@@ -1564,11 +1575,94 @@ async fn master_pins_for(
     Ok((pins, true))
 }
 
-/// What promotion freezes — three domains, one rule each, written together.
+/// 선언 → 핀 for software (B47, 0074).
+///
+/// A draft freezes **each declared family's newest release**, by the same order
+/// the family row calls `latest_version` (`created_at DESC, version DESC`,
+/// 0031) — if promotion picked differently from what the screen calls "최신",
+/// the two would disagree about the same word. A non-draft keeps what it
+/// froze and only re-checks that each pin still resolves; a release that was
+/// withdrawn under a live solution fails `compatibility` rather than going
+/// unnoticed.
+///
+/// A family with no release yet pins nothing and is **not** a failure: the
+/// declaration is legitimate, and `sw_pins_exist` already asks whether the
+/// declared families exist at all.
+async fn sw_release_pins_for(state: &AppState, current: &Solution) -> ApiResult<(Value, bool)> {
+    if current.lifecycle == "draft" {
+        let ids: Vec<Uuid> = current
+            .sw_package_ids
+            .as_ref()
+            .and_then(Value::as_array)
+            .map(|items| {
+                items
+                    .iter()
+                    .filter_map(Value::as_str)
+                    .filter_map(|s| Uuid::parse_str(s).ok())
+                    .collect()
+            })
+            .unwrap_or_default();
+        if ids.is_empty() {
+            return Ok((Value::Array(Vec::new()), true));
+        }
+        let newest: Vec<(Uuid, Uuid, String)> = sqlx::query_as(
+            "SELECT DISTINCT ON (r.package_id) r.package_id, r.id, r.version
+               FROM sw_releases r
+              WHERE r.package_id = ANY($1)
+              ORDER BY r.package_id, r.created_at DESC, r.version DESC",
+        )
+        .bind(&ids)
+        .fetch_all(&state.pool)
+        .await?;
+        let pins: Vec<Value> = newest
+            .iter()
+            .map(|(package_id, release_id, version)| {
+                let mut obj = serde_json::Map::new();
+                obj.insert(
+                    "package_id".to_owned(),
+                    Value::String(package_id.to_string()),
+                );
+                obj.insert(
+                    "release_id".to_owned(),
+                    Value::String(release_id.to_string()),
+                );
+                obj.insert("version".to_owned(), Value::String(version.clone()));
+                Value::Object(obj)
+            })
+            .collect();
+        return Ok((Value::Array(pins), true));
+    }
+
+    let pins = current.sw_release_pins.clone();
+    let Some(items) = pins.as_array() else {
+        return Ok((Value::Array(Vec::new()), false));
+    };
+    for pin in items {
+        let Some(release_id) = pin
+            .get("release_id")
+            .and_then(Value::as_str)
+            .and_then(|s| Uuid::parse_str(s).ok())
+        else {
+            return Ok((pins, false));
+        };
+        let resolves: bool =
+            sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM sw_releases WHERE id = $1)")
+                .bind(release_id)
+                .fetch_one(&state.pool)
+                .await?;
+        if !resolves {
+            return Ok((pins, false));
+        }
+    }
+    Ok((pins, true))
+}
+
+/// What promotion freezes — four domains, one rule each, written together.
 struct PromotionPins {
     protocol: Value,
     work_instruction: Value,
     job_template: Value,
+    sw_release: Value,
 }
 
 /// Gather all three, and say whether every pin resolves (the `compatibility`
@@ -1579,7 +1673,12 @@ async fn promotion_pins_for(
     state: &AppState,
     current: &Solution,
 ) -> ApiResult<(PromotionPins, bool)> {
-    let ((protocol, protocol_ok), (work_instruction, work_ok), (job_template, job_ok)) = tokio::try_join!(
+    let (
+        (protocol, protocol_ok),
+        (work_instruction, work_ok),
+        (job_template, job_ok),
+        (sw_release, sw_release_ok),
+    ) = tokio::try_join!(
         protocol_pins_for(state, current),
         master_pins_for(
             state,
@@ -1594,15 +1693,17 @@ async fn promotion_pins_for(
             &current.job_template_ids,
             &current.job_template_pins,
             JOB_TEMPLATE_PINS,
-        )
+        ),
+        sw_release_pins_for(state, current)
     )?;
     Ok((
         PromotionPins {
             protocol,
             work_instruction,
             job_template,
+            sw_release,
         },
-        protocol_ok && work_ok && job_ok,
+        protocol_ok && work_ok && job_ok && sw_release_ok,
     ))
 }
 

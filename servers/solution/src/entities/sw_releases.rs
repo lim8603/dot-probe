@@ -278,6 +278,22 @@ async fn create(
 /// 설치본이 그 빌드를 잡고 있으면 FK `RESTRICT` 가 막는다(409) — **도는 것을 원장에서
 /// 지우면 무엇이 도는지가 증발한다.**
 async fn delete(State(state): State<AppState>, Path(id): Path<Uuid>) -> ApiResult<StatusCode> {
+    // 같은 이유로 **핀도 막는다** (B47, 0074): 라이브 솔루션이 이 판으로 돌았다는
+    // 기록이 릴리즈 행에 매달려 있고, 지우면 「무엇으로 돌았나」가 증발한다.
+    // 초안의 선언은 막지 않는다 — 그것은 아직 아무것도 고정하지 않았다.
+    let pinned: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM solutions
+          WHERE sw_release_pins @> jsonb_build_array(
+                jsonb_build_object('release_id', $1::text))",
+    )
+    .bind(id)
+    .fetch_one(&state.pool)
+    .await?;
+    if pinned > 0 {
+        return Err(ApiError::Conflict(format!(
+            "{pinned} solution(s) pin this release"
+        )));
+    }
     let artifacts = fetch_artifacts(&state, id).await?;
     let result = sqlx::query("DELETE FROM sw_releases WHERE id = $1")
         .bind(id)

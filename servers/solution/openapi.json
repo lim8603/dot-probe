@@ -3395,6 +3395,7 @@
           "name",
           "map_id",
           "robot_assignments",
+          "sw_release_pins",
           "state",
           "lifecycle",
           "environment_profile",
@@ -3471,7 +3472,12 @@
           "state": {
             "type": "string"
           },
-          "sw_package_ids": {},
+          "sw_package_ids": {
+            "description": "The families this solution declares it runs on (0012). Until 0031 this\nwas a version pin — that table carried the version. The three-tier split\nrenamed the versioned table out from under it, so today it names a\nfamily and `sw_release_pins` below answers \"at which version\"\n(B47, 0074)."
+          },
+          "sw_release_pins": {
+            "description": "What promotion froze: `[{ package_id, release_id, version }]`, each\ndeclared family's newest release at that moment (ADR-020 §87 —\n매니페스트는 **SW 패키지 버전들**을 든다, and replay rests on it)."
+          },
           "updated_at": {
             "type": "string",
             "format": "date-time"

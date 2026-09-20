@@ -1087,6 +1087,7 @@
       "swPlaceholder": "选择 SW 包",
       "swUpdated": "SW 固定已更新",
       "swPreserved": "不在列表中的 {{count}} 个现有固定将在保存时保留",
+      "swDraftNote": "升级时按各系列的最新版本固定",
       "overlay": "覆盖层",
       "overlayLoading": "加载中…",
       "overlayCounts": "节点 {{nodes}} · 连线 {{links}} · 区域 {{zones}} · 设备 {{equipments}} · 端口 {{ports}}",

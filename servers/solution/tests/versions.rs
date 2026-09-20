@@ -567,7 +567,10 @@ async fn promotion_freezes_the_declaration_at_each_head_version() {
     // while a draft was built on it.
     let (status, row) = send(app, "GET", &pack_path, None, None).await;
     assert_eq!(status, StatusCode::OK, "body = {row}");
-    assert_eq!(row["pack"]["referenced_by"], json!({ "live": 0, "draft": 1 }));
+    assert_eq!(
+        row["pack"]["referenced_by"],
+        json!({ "live": 0, "draft": 1 })
+    );
     let (status, row) = send(app, "GET", &template_path, None, None).await;
     assert_eq!(status, StatusCode::OK, "body = {row}");
     assert_eq!(row["referenced_by"], json!({ "live": 0, "draft": 1 }));
@@ -604,7 +607,10 @@ async fn promotion_freezes_the_declaration_at_each_head_version() {
     // means the edit becomes v2 instead of overwriting v1 in place.
     let (status, row) = send(app, "GET", &pack_path, None, None).await;
     assert_eq!(status, StatusCode::OK);
-    assert_eq!(row["pack"]["referenced_by"], json!({ "live": 1, "draft": 0 }));
+    assert_eq!(
+        row["pack"]["referenced_by"],
+        json!({ "live": 1, "draft": 0 })
+    );
     let (status, saved) = send(
         app,
         "PUT",
@@ -642,4 +648,127 @@ async fn promotion_freezes_the_declaration_at_each_head_version() {
     assert_eq!(status, StatusCode::NO_CONTENT);
     let (status, _) = send(app, "DELETE", &template_path, None, None).await;
     assert_eq!(status, StatusCode::NO_CONTENT);
+}
+
+/// B47 — the SW pin is a version pin again.
+///
+/// ADR-020 §87 lists "SW 패키지 버전들" in the run bundle and rests replay on
+/// it; 0031 renamed the versioned table out from under `sw_package_ids` and
+/// the pin quietly became a family pointer. 0074 restores the split the other
+/// three domains use: the solution declares the family, promotion freezes that
+/// family's newest release.
+#[tokio::test]
+async fn promotion_freezes_the_declared_family_at_its_newest_release() {
+    let Some(fx) = fixture().await else {
+        eprintln!("skipping: TEST_DATABASE_URL not set");
+        return;
+    };
+    let app = &fx.app;
+
+    let package_id: Uuid = sqlx::query_scalar(
+        "INSERT INTO sw_packages (name, target_device_type) VALUES ($1, 'Server') RETURNING id",
+    )
+    .bind(name("b47-pkg"))
+    .fetch_one(&fx.pool)
+    .await
+    .unwrap();
+    // 시간차를 둔 두 판 — 「최신」의 뜻은 등록 시각이다(0031: DB 문자열 정렬은
+    // `1.10.0 < 1.9.0` 이라 거짓말을 한다).
+    let old_release: Uuid = sqlx::query_scalar(
+        "INSERT INTO sw_releases (package_id, version, created_at)
+         VALUES ($1, '1.0.0', now() - interval '1 day') RETURNING id",
+    )
+    .bind(package_id)
+    .fetch_one(&fx.pool)
+    .await
+    .unwrap();
+    let newest: Uuid = sqlx::query_scalar(
+        "INSERT INTO sw_releases (package_id, version) VALUES ($1, '1.1.0') RETURNING id",
+    )
+    .bind(package_id)
+    .fetch_one(&fx.pool)
+    .await
+    .unwrap();
+
+    let (solution_id, hash, map_id) = seed_solution(&fx).await;
+    let (status, declared) = send(
+        app,
+        "PUT",
+        &format!("/api/v1/solutions/{solution_id}"),
+        Some(json!({ "name": name("b47-sol"), "sw_package_ids": [package_id] })),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "body = {declared}");
+    assert_eq!(
+        declared["sw_release_pins"],
+        json!([]),
+        "a draft declares a family; promotion is what picks the release"
+    );
+
+    let (status, outcome) = send(
+        app,
+        "POST",
+        &format!("/api/v1/solutions/{solution_id}/promote"),
+        Some(json!({ "force_approved": true, "force_reason": "sw pin test" })),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "body = {outcome}");
+    assert_eq!(outcome["promoted"], true, "gate = {}", outcome["gate"]);
+    assert_eq!(
+        outcome["solution"]["sw_release_pins"],
+        json!([{ "package_id": package_id, "release_id": newest, "version": "1.1.0" }]),
+        "the newest release by registration time, not the older row"
+    );
+
+    // 새 판이 나와도 라이브는 자기가 얼린 판을 든다 — 이것이 재현의 근거다.
+    sqlx::query("INSERT INTO sw_releases (package_id, version) VALUES ($1, '1.2.0')")
+        .bind(package_id)
+        .execute(&fx.pool)
+        .await
+        .unwrap();
+    let (status, live) = send(
+        app,
+        "GET",
+        &format!("/api/v1/solutions/{solution_id}"),
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(live["sw_release_pins"][0]["version"], "1.1.0");
+
+    // 핀된 판은 회수되지 않는다 — 지우면 「무엇으로 돌았나」가 증발한다.
+    // 회수는 Developer 자리다(ADR-046 §3-1 — Administrator 는 403).
+    let dev = common::developer_token().await;
+    async fn withdraw(app: &Router, token: &str, id: Uuid) -> StatusCode {
+        common::request(
+            app,
+            "DELETE",
+            &format!("/api/v1/sw-releases/{id}"),
+            None,
+            common::Opts {
+                token: Some(token),
+                ..Default::default()
+            },
+        )
+        .await
+        .status
+    }
+    assert_eq!(withdraw(app, &dev, newest).await, StatusCode::CONFLICT);
+    // 핀되지 않은 판은 그대로 회수된다.
+    assert_eq!(withdraw(app, &dev, old_release).await, StatusCode::NO_CONTENT);
+
+    teardown_solution(&fx.pool, solution_id, &hash, map_id).await;
+    sqlx::query("DELETE FROM sw_releases WHERE package_id = $1")
+        .bind(package_id)
+        .execute(&fx.pool)
+        .await
+        .unwrap();
+    sqlx::query("DELETE FROM sw_packages WHERE id = $1")
+        .bind(package_id)
+        .execute(&fx.pool)
+        .await
+        .unwrap();
 }

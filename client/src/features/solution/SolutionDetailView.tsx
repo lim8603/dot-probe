@@ -830,6 +830,18 @@ function MasterDeclarationRow({
   );
 }
 
+/** `solutions.sw_release_pins` — 승격이 쓴 `[{ package_id, release_id, version }]`. */
+function parseSwReleasePins(value: unknown): Array<{ package_id: string; version: string }> {
+  if (!Array.isArray(value)) return [];
+  return value.flatMap((item) => {
+    if (!item || typeof item !== 'object') return [];
+    const pin = item as Record<string, unknown>;
+    return typeof pin.package_id === 'string' && typeof pin.version === 'string'
+      ? [{ package_id: pin.package_id, version: pin.version }]
+      : [];
+  });
+}
+
 function CompositionTab({
   solution,
   map,
@@ -886,6 +898,10 @@ function CompositionTab({
   const pinned = pinnedIds.map(
     (pid) => swPackages.find((p) => p.id === pid) ?? null,
   );
+  // SW 핀 (B47 · 0074): 초안이 **계열**을 선언하고 승격이 그 계열의 **최신 판**을
+  // 얼린다. 그래서 초안은 고르는 칸을, 라이브 · 은퇴는 `이름@버전` 을 읽는다 —
+  // ADR-020 §87 의 매니페스트가 「SW 패키지 **버전들**」을 요구하는 자리다.
+  const swReleasePins = parseSwReleasePins(solution.sw_release_pins);
   const policyCount = useMemo(() => {
     const value = solution.policy_json;
     if (Array.isArray(value)) return value.length;
@@ -1034,6 +1050,27 @@ function CompositionTab({
                 })}
               </Typography>
             )}
+          {pinnedIds.length > 0 && (
+            <Typography variant="caption" color="text.secondary" fontWeight={600}>
+              {t('detail.manifest.swDraftNote')}
+            </Typography>
+          )}
+        </Stack>
+      ) : solution.lifecycle !== 'draft' ? (
+        <Stack direction="row" spacing={0.75} alignItems="center" flexWrap="wrap" useFlexGap data-testid="solution-sw-pinned">
+          {swReleasePins.length === 0 && (
+            <Typography variant="body2" color="text.disabled">
+              {t('detail.manifest.noSwPins')}
+            </Typography>
+          )}
+          {swReleasePins.map((pin) => (
+            <Chip
+              key={`${pin.package_id}@${pin.version}`}
+              size="small"
+              variant="outlined"
+              label={`${swPackages.find((p) => p.id === pin.package_id)?.name ?? shortHash(pin.package_id)}@${pin.version}`}
+            />
+          ))}
         </Stack>
       ) : (
         <Stack direction="row" spacing={0.5} flexWrap="wrap" useFlexGap>

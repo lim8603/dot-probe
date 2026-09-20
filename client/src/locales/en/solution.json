@@ -1087,6 +1087,7 @@
       "swPlaceholder": "Select SW packages",
       "swUpdated": "SW pins updated",
       "swPreserved": "{{count}} existing pin(s) not in this list are preserved on save",
+      "swDraftNote": "Pinned at each family's newest version on promotion",
       "overlay": "Overlay",
       "overlayLoading": "Loading…",
       "overlayCounts": "{{nodes}} nodes · {{links}} links · {{zones}} zones · {{equipments}} equipment · {{ports}} ports",

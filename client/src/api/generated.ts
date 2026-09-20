@@ -1656,7 +1656,20 @@ export interface components {
              */
             sim_robot_sw_instance_id?: string | null;
             state: string;
+            /**
+             * @description The families this solution declares it runs on (0012). Until 0031 this
+             *     was a version pin — that table carried the version. The three-tier split
+             *     renamed the versioned table out from under it, so today it names a
+             *     family and `sw_release_pins` below answers "at which version"
+             *     (B47, 0074).
+             */
             sw_package_ids?: unknown;
+            /**
+             * @description What promotion froze: `[{ package_id, release_id, version }]`, each
+             *     declared family's newest release at that moment (ADR-020 §87 —
+             *     매니페스트는 **SW 패키지 버전들**을 든다, and replay rests on it).
+             */
+            sw_release_pins: unknown;
             /** Format: date-time */
             updated_at: string;
             /** Format: int32 */
