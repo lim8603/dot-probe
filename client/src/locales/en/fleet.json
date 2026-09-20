@@ -166,6 +166,7 @@
     "zoomIn": "Zoom in",
     "zoomOut": "Zoom out",
     "fit": "Fit to site",
+    "destination": "Dest {{name}}",
     "layers": "Display options",
     "layer": {
       "zones": "Zones",

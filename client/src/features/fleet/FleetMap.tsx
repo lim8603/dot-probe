@@ -410,6 +410,14 @@ export default function FleetMap({
     return remainingRoute(selectedRobot.route, doc.nodes, selectedMarker);
   }, [visibility.paths, selectedMarker, selectedRobot, doc]);
 
+  /** 목적지 칩의 글 — 경로의 마지막 노드 이름. 이름이 없으면 id 가 그 자리를 든다. */
+  const routeDestLabel = useMemo(() => {
+    if (!routeLine || !selectedRobot || !doc) return null;
+    const lastId = selectedRobot.route[selectedRobot.route.length - 1];
+    const node = doc.nodes.find((n) => n.id === lastId);
+    return t('map.destination', { name: node?.label ?? lastId });
+  }, [routeLine, selectedRobot, doc, t]);
+
   const trailLine = useMemo(() => {
     if (!visibility.paths || !selectedMarker || !selectedRobot) return null;
     return selectedRobot.trail.length > 1 ? selectedRobot.trail : null;
@@ -554,6 +562,7 @@ export default function FleetMap({
         zoneStates={zoneStates}
         equipmentStates={equipmentStates}
         routeLine={routeLine}
+        routeDestLabel={routeDestLabel}
         trailLine={trailLine}
         onSelect={(sel) => {
           // 로봇과 자리를 다툰다 — 객체를 고르면 로봇 선택을 놓는다.

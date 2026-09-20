@@ -231,6 +231,11 @@ export interface LayoutCanvasProps {
    * 목적지 링으로 그린다. `null`/빈 배열 = 미표시 (선택 해제·토글 off).
    */
   routeLine?: Array<[number, number]> | null;
+  /**
+   * 목적지 칸의 이름 — 링은 **어디인지**를 가리키지만 **어디 이름인지**는 말하지
+   * 못하고, 그 이름을 내는 표면이 관제에 달리 없다(로봇 팝업에도 없다).
+   */
+  routeDestLabel?: string | null;
   /** 선택 로봇의 이동 궤적 폴리라인 — 실선, 꼬리로 갈수록 페이드. */
   trailLine?: Array<[number, number]> | null;
   /** 로봇 마커 클릭. 빈 곳 클릭이면 `null`. */
@@ -454,6 +459,7 @@ export default function LayoutCanvas({
   zoneStates,
   equipmentStates,
   routeLine = null,
+  routeDestLabel = null,
   trailLine = null,
   onSelectRobot,
   pickPoint = false,
@@ -1208,10 +1214,27 @@ export default function LayoutCanvas({
           }),
         }),
       );
+      // 그 링의 이름표(시안 `destChip`). 도면 위라 글씨만 두면 안 읽혀 배경을 깐다 —
+      // 경로와 같은 색이라 어느 경로의 끝인지가 색으로도 이어진다.
+      if (routeDestLabel) {
+        styles.push(
+          new Style({
+            geometry: new Point(routeLine[routeLine.length - 1]),
+            text: new Text({
+              text: routeDestLabel,
+              font: SMALL_LABEL_FONT,
+              offsetY: 24,
+              fill: new Fill({ color: theme.palette.common.white }),
+              backgroundFill: new Fill({ color }),
+              padding: [2, 5, 2, 5],
+            }),
+          }),
+        );
+      }
       feature.setStyle(styles);
       source.addFeature(feature);
     }
-  }, [routeLine, trailLine, robots, selectedRobotId, theme, extent]);
+  }, [routeLine, routeDestLabel, trailLine, robots, selectedRobotId, theme, extent]);
 
   // 존 점유·설비 상태는 5 Hz — ref 에 담고 다시 칠하라고만 알린다.
   useEffect(() => {

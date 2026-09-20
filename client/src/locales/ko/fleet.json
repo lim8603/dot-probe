@@ -166,6 +166,7 @@
     "zoomIn": "확대",
     "zoomOut": "축소",
     "fit": "화면 맞춤",
+    "destination": "목적지 {{name}}",
     "layers": "표시 옵션",
     "layer": {
       "zones": "영역",
