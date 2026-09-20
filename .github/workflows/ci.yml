@@ -232,8 +232,12 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y libudev-dev pkg-config
 
       # Own key so this job and the Linux matrix leg never race to save the same
-      # entry; the matrix cache is still a fallback so the first run here starts
-      # warm instead of compiling the workspace from scratch.
+      # entry. The matrix cache is deliberately *not* a fallback any more: this
+      # job builds with debug info off (see below) and the matrix leg does not,
+      # so restoring theirs mixes two profiles into one `target` and the first
+      # run back is a full rebuild on top of ~15 GB of artifacts it cannot use.
+      # That is the state the 2026-09-20 run linked in when `rust-lld` died with
+      # SIGBUS. Starting cold costs a few minutes; starting wrong costs the run.
       - name: Cache Cargo registry & build
         uses: actions/cache@v6
         with:
@@ -244,18 +248,33 @@ jobs:
           key: solution-db-cargo-${{ hashFiles('**/Cargo.lock') }}
           restore-keys: |
             solution-db-cargo-
-            Linux-cargo-
 
       # No migrate step: the fixture calls `connect_and_migrate`, so the suites
       # bring the schema up themselves. The service only has to hand them an
       # empty `probe_solution_test` — and the name matters, because the fixture
       # refuses any database not ending in `_test` (#206 B66, after a run wrote
       # into the dev database).
+      # What this job reports is a pass or a fail, never a backtrace someone
+      # steps through — so the debug info is pure weight here. Dropping it cuts
+      # what the linker has to map, which is the half of the 2026-09-20 failure
+      # we can actually control: `rust-lld` took SIGBUS while linking the
+      # `release_delivery` test binary, and a bus error on a link is a mapped
+      # file the process could not read or write to the end of.
       - name: Test (integration suites)
         env:
           TEST_DATABASE_URL: postgres://probe:probe@localhost:5432/probe_solution_test
           PROBE_REQUIRE_DB: "1"
+          CARGO_PROFILE_TEST_DEBUG: "0"
         run: cargo test -p probe-solution-server --tests
+
+      # The `df` above runs before the cache restore, so it says nothing about
+      # the state the linker met. This one does, and `always()` keeps it on the
+      # failing path where it is the whole point.
+      - name: Disk after the build
+        if: always()
+        run: |
+          df -h /
+          du -sh target 2>/dev/null || true
 
   # ── WASM ──────��────────────────────────────────────────────────────
   wasm:
