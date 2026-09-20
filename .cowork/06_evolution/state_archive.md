@@ -4093,3 +4093,9 @@ up -d postgres` → `probe_solution_test` DB 생성 → `TEST_DATABASE_URL=... P
 
 | **#203** | 2026-09-16~17 | **브리핑 → B63(실사 · Master 「본체가 사라질 때 오버라이드도」 → ADR-068 A3 · 은퇴) → 디자인 🧭 5차 반입 → TASK-188 S1 삭제 계약 → S2 5차 a~h → 🧭 6차 재발급판 반입 + 계약 답 7 → S2 6차 8건 → 마감** | solution overrides · maps · robot_models · payloads · CrudTable · RewindBar · PromotionGatePanel · RobotInstancePanel · CellArrayField · Sw 패널 셋 · design/ · e2e | ✅ B63 종결 · TASK-188 S1 + S2 두 판 · 코드 커밋 7 `[skip ci]` · vitest 310 · e2e 7 스펙 · ⚠ 「#203 회신」 표 미수신 · B65 · B66 신설 |
 
+
+## #208 하베스트 이관분 (2026-09-20)
+
+### my_state.md 활성 Milestone — #205 서사
+
+〔직전〕 **MS-005/007/008 병행 — #205(2026-09-17~18, 마감): 디자인 반입 경로를 MCP 직접 읽기로 바꾸고 TASK-175(배경 편집기)를 S1 · S2 · S3 로 닫았다.** `features/background` 신설(보정 셋 = 서버 `apply` 와 같은 식 · id 문서 + 선택 · 선분 · 레이어 도구 · 스냅 · 버전 행 「편집」 · 저장 = v{n+1} 발행) · PNG 는 잠김(B68 신설 — 서버에 래스터 보정 발행 경로 없음) · 마감 직전 B65(`sw-packages` e2e = Developer 자리 + 세 탭) · B62(설비 세 칸 손질 넷) 종결 · 전체 e2e 106 통과. 디자인 회신 대기 = 요청 22(규약 §2). 상세 = [세션로그 #205](session_logs/session_2026-09-17_002.md).
