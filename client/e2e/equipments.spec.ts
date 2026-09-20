@@ -308,8 +308,15 @@ test('셀 격자 — 단 · 열 머리칸 · shift 연속 · ctrl 다중 · 끌�
   // ── ctrl 다중: 떨어진 칸을 더한다 ─────────────────────────────────────
   await cell('A3-L1').click({ modifiers: ['ControlOrMeta'] });
   await expect(selected).toContainText('2개 선택');
-  // 별칭은 여럿일 때 잠긴다 — 칸마다 다른 이름이다.
-  await expect(dialog.getByLabel('별칭')).toBeDisabled();
+  // 별칭은 칸마다 다른 이름이라 한꺼번에 덮어쓸 값이 아니다 — 잠그지 않고 **행째 걷는다**
+  // (🧭 2026-09-20 답 2). 잠긴 칸은 사람이 사유를 찾게 만들고, 한 칸으로 돌아오면 행이
+  // 다시 서는 것이 그 순간의 설명이다.
+  await expect(dialog.getByLabel('별칭')).toHaveCount(0);
+  await cell('A3-L1').click({ modifiers: ['ControlOrMeta'] });
+  await expect(selected).toContainText('A1-L1');
+  await expect(dialog.getByLabel('별칭')).toBeEnabled();
+  await cell('A3-L1').click({ modifiers: ['ControlOrMeta'] });
+  await expect(selected).toContainText('2개 선택');
 
   // ── shift 연속: 기준점(A1-L1)에서 A3-L1 까지 ──────────────────────────
   await cell('A1-L1').click();

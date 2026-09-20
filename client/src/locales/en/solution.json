@@ -825,6 +825,7 @@
     "selectColumn": "Select column {{col}}",
     "selectRow": "Select all of {{name}}",
     "selectedCount": "{{count}} selected",
+    "multipleValues": "Multiple values",
     "deselect": "Deselect",
     "label": "Label",
     "labelHelp": "The key stays visible; the label is a secondary name",

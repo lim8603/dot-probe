@@ -825,6 +825,7 @@
     "selectColumn": "{{col}}열 전체 선택",
     "selectRow": "{{name}} 전체 선택",
     "selectedCount": "{{count}}개 선택",
+    "multipleValues": "여러 값",
     "deselect": "선택 해제",
     "label": "별칭",
     "labelHelp": "키는 그대로 보이고 별칭은 보조 표시입니다",

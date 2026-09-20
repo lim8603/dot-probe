@@ -41,6 +41,10 @@ export default function EquipmentPortsField({
   // 여러 개를 골랐으면 값은 **먼저 고른 칸**이 대표로 보인다 — 고친 것은 고른 전부에 간다.
   const selected = value.find((p) => p.id === selectedIds[0]) ?? null;
   const portOf = (id: string) => value.find((p) => p.id === id);
+  /** 고른 칸들의 오프셋이 갈리는가 — 갈리면 대표값 대신 「여러 값」이 선다(🧭 2026-09-20 답 2). */
+  const offsetMixed =
+    selectedIds.length > 1 &&
+    new Set(selectedIds.map((id) => JSON.stringify(portOf(id)?.offset ?? null))).size > 1;
   const layout =
     geometry && geometry.cells.length === value.length && geometry.cells.every((c) => portOf(c.id))
       ? geometry
@@ -118,15 +122,17 @@ export default function EquipmentPortsField({
               label={selectedIds.length > 1 ? t('cellArray.selectedCount', { count: selectedIds.length }) : selected.id}
               sx={{ fontFamily: 'monospace' }}
             />
-            <TextField
-              size="small"
-              label={t('equipments.instances.ports.alias')}
-              value={selectedIds.length > 1 ? '' : (selected.label ?? '')}
-              // 별칭은 칸마다 다른 이름이라 한꺼번에 덮어쓸 값이 아니다 — 여럿을 골랐으면 잠근다.
-              disabled={!editable || selectedIds.length > 1}
-              onChange={(e) => patch({ label: e.target.value || null })}
-              sx={{ flex: 1, minWidth: 160 }}
-            />
+            {/* 별칭은 한꺼번에 덮어쓸 값이 아니다 — 잠그는 대신 행째로 걷는다(CellArrayField 와 같은 규칙). */}
+            {selectedIds.length === 1 && (
+              <TextField
+                size="small"
+                label={t('equipments.instances.ports.alias')}
+                value={selected.label ?? ''}
+                disabled={!editable}
+                onChange={(e) => patch({ label: e.target.value || null })}
+                sx={{ flex: 1, minWidth: 160 }}
+              />
+            )}
             <FormControlLabel
               sx={{ mr: 0 }}
               control={
@@ -149,7 +155,12 @@ export default function EquipmentPortsField({
               onChange={(next) => patch({ direction: next })}
               disabled={!editable}
             />
-            <PortOffsetField value={selected.offset} onChange={(next) => patch({ offset: next })} disabled={!editable} />
+            <PortOffsetField
+              value={selected.offset}
+              mixed={offsetMixed}
+              onChange={(next) => patch({ offset: next })}
+              disabled={!editable}
+            />
           </Stack>
 
           {/* 규약과 통신 ID 는 한 축이다 — 매체가 RF 인 규약에서만 주소가 뜻을 갖는다. */}

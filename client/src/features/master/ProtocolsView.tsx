@@ -352,16 +352,33 @@ export default function ProtocolsView() {
 
   const columns: GridColDef[] = useMemo(
     () => [
-      { field: 'name', headerName: t('protocols.columns.name'), flex: 1, minWidth: 160 },
       {
-        field: 'is_system',
-        headerName: '',
-        width: 96,
-        sortable: false,
-        renderCell: (params) =>
-          params.value ? (
-            <Chip size="small" variant="outlined" label={t('protocols.system.badge')} sx={{ height: 20, fontSize: 11, borderStyle: 'dashed' }} />
-          ) : null,
+        // 칩은 **이름의 성질**(누가 소유하는가)이라 이름 옆이 자리다. 제목 없는 별도 열로 두면
+        // 그 칸이 무엇인지 말하지 않고, 표본 대부분이 빈칸이라 빈 열이 이름 폭을 상시로 든다
+        // (🧭 2026-09-20 답 1).
+        field: 'name',
+        headerName: t('protocols.columns.name'),
+        flex: 1,
+        minWidth: 180,
+        renderCell: (params) => (
+          <Stack direction="row" spacing={0.75} alignItems="center" sx={{ minWidth: 0, width: '100%' }}>
+            <Box
+              component="span"
+              data-testid="protocol-name"
+              sx={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}
+            >
+              {String(params.value)}
+            </Box>
+            {params.row.is_system && (
+              <Chip
+                size="small"
+                variant="outlined"
+                label={t('protocols.system.badge')}
+                sx={{ height: 20, fontSize: 11, borderStyle: 'dashed', flex: 'none' }}
+              />
+            )}
+          </Stack>
+        ),
       },
       {
         field: 'medium',

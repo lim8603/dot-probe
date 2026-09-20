@@ -1,5 +1,6 @@
+import type { Page } from '@playwright/test';
 import { expect, test } from './fixtures';
-import { apiToken, rowByName } from './helpers';
+import { apiToken } from './helpers';
 
 /**
  * 규약 기준정보 실서버 E2E (ADR-063, TASK-174 ⑤).
@@ -12,6 +13,15 @@ import { apiToken, rowByName } from './helpers';
  *
  * 성공 판정은 토스트 대신 다이얼로그 닫힘 + 행 등장/소멸로 한다.
  */
+
+/**
+ * 이름 칸 안에 「표준 템플릿」 칩이 함께 서므로(🧭 2026-09-20 답 1) 셀 전체 텍스트로는
+ * 정확 일치가 안 된다 — 이름 요소 하나로 행을 고른다(공용 `rowByName` 의 규약 판).
+ */
+function rowByName(page: Page, name: string) {
+  const cell = page.getByTestId('protocol-name').and(page.getByText(name, { exact: true }));
+  return page.getByRole('row').filter({ has: cell });
+}
 
 test('규약 마스터-디테일 — 표준 템플릿 읽기 전용 · 템플릿에서 생성 · 복제 · 삭제', async ({ page, request, cleanup }) => {
   const org = 'e2e-protocol-org';
@@ -40,7 +50,7 @@ test('규약 마스터-디테일 — 표준 템플릿 읽기 전용 · 템플릿
   await expect(rowByName(page, '프로브 표준 이재 RF')).toBeVisible();
   await expect(rowByName(page, '프로브 표준 적재 IR')).toBeVisible();
   await expect(rowByName(page, '프로브 표준 충전기')).toBeVisible();
-  await page.getByRole('gridcell', { name: '프로브 표준 이재 RF', exact: true }).click();
+  await rowByName(page, '프로브 표준 이재 RF').getByTestId('protocol-name').click();
   const detail = page.locator('[data-protocol-editor="readonly"]');
   await expect(detail).toBeVisible();
   // 11단계(0~10) · 설비→로봇 신호 7 — 계약 표 그대로.
@@ -163,7 +173,7 @@ test('양방향 규약 — 공통 열림 + 갈래 격자 · 템플릿에서 만�
   const dialog = page.getByRole('dialog');
   await page.goto('/master/protocols');
   await page.getByPlaceholder('이름으로 검색…').fill('양방향');
-  await page.getByRole('gridcell', { name: '프로브 표준 양방향 RF', exact: true }).click();
+  await rowByName(page, '프로브 표준 양방향 RF').getByTestId('protocol-name').click();
 
   // 방향 · 출발 템플릿이 낱말로 선다 — 원문 `bidirectional` 이 새어 나오지 않는다.
   await expect(page.getByText('양방향', { exact: true }).first()).toBeVisible();
@@ -337,7 +347,7 @@ test('개체 포트의 규약 → 편집기가 읽는다 → 저장 → 솔루�
   // 규약 상세 「참조 솔루션」: 이 초안이 「예정」(점선) 으로 선다.
   await page.goto('/master/protocols');
   await page.getByPlaceholder('이름으로 검색…').fill('프로브 표준 이재 RF');
-  await page.getByRole('gridcell', { name: '프로브 표준 이재 RF', exact: true }).click();
+  await rowByName(page, '프로브 표준 이재 RF').getByTestId('protocol-name').click();
   // 목록의 참조 칸도 그 초안을 센다(뷰의 `total` 은 draft 를 든다) — 0 이 아니면
   // 단위를 붙여 말한다. 다른 스펙이 남긴 초안이 더 있을 수 있어 수는 묶지 않는다.
   await expect(rowByName(page, '프로브 표준 이재 RF')).toContainText(/\d+곳/);

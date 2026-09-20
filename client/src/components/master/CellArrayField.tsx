@@ -56,6 +56,9 @@ export default function CellArrayField({
   // 값은 **먼저 고른 칸**이 대표로 선다 — 고친 것은 고른 전부에 간다.
   const selected = value.cells.find((c) => c.id === selectedIds[0]) ?? null;
   const many = selectedIds.length > 1;
+  /** 고른 칸들의 오프셋이 갈리는가 — 갈리면 대표값 대신 「여러 값」이 선다(🧭 2026-09-20 답 2). */
+  const offsetMixed =
+    many && new Set(selectedIds.map((id) => JSON.stringify(value.cells.find((c) => c.id === id)?.offset ?? null))).size > 1;
   /** 고른 칸 전부를 같은 값으로 고친다. */
   const patchSelected = (next: Parameters<typeof updateCell>[2]) =>
     onChange?.(selectedIds.reduce((arr, id) => updateCell(arr, id, next), value));
@@ -183,15 +186,19 @@ export default function CellArrayField({
             <IconButton size="small" aria-label={t('cellArray.deselect')} onClick={() => setSelectedIds([])}>
               <Close fontSize="inherit" />
             </IconButton>
-            <TextField
-              size="small"
-              label={t('cellArray.label')}
-              value={many ? '' : (selected.label ?? '')}
-              onChange={(e) => patchSelected({ label: e.target.value || null })}
-              // 별칭은 칸마다 다른 이름이라 한꺼번에 덮어쓸 값이 아니다 — 여럿을 골랐으면 잠근다.
-              disabled={!editable || many}
-              sx={{ minWidth: 200 }}
-            />
+            {/* 별칭은 칸마다 다른 이름이라 한꺼번에 덮어쓸 값이 아니다. 잠긴 칸은 「고칠 수 있을 것
+                같은데 안 되는 칸」이라 사람이 사유를 찾게 만드니, 여럿을 골랐으면 행째로 걷는다 —
+                한 칸으로 돌아오면 행이 다시 서는 것이 그 순간의 설명이다(규약 §6). */}
+            {!many && (
+              <TextField
+                size="small"
+                label={t('cellArray.label')}
+                value={selected.label ?? ''}
+                onChange={(e) => patchSelected({ label: e.target.value || null })}
+                disabled={!editable}
+                sx={{ minWidth: 200 }}
+              />
+            )}
             <FormControlLabel
               control={
                 <Switch
@@ -215,6 +222,7 @@ export default function CellArrayField({
               />
               <PortOffsetField
                 value={selected.offset}
+                mixed={offsetMixed}
                 onChange={(next) => patchSelected({ offset: next })}
                 disabled={!editable}
               />

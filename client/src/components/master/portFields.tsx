@@ -68,12 +68,19 @@ export function PortOffsetField({
   value,
   onChange,
   disabled,
+  mixed = false,
   layout = 'row',
   labelWidth = 84,
 }: {
   value: PortOffset | null | undefined;
   onChange: (next: PortOffset | null) => void;
   disabled?: boolean;
+  /**
+   * 고른 칸들의 오프셋이 서로 다른가. 오프셋은 **한 값으로 덮어써도 되는 값**이라 칸을
+   * 남기되, 대표값 하나를 보이면 남의 값이 그 값인 것처럼 읽힌다 — 비우고 「여러 값」을
+   * 자리표시로 세운다(🧭 2026-09-20 답 2. 별칭은 반대로 행째 걷는다).
+   */
+  mixed?: boolean;
   /**
    * `row` = 한 줄에 세 칸(포트 표 · 설비 속성). `stacked` = 축마다 카드 한 행(편집기 카드 —
    * 라벨 왼쪽 · 값 오른쪽, 규칙 36). 같은 값 · 같은 판정이고 배치만 다르다.
@@ -105,7 +112,8 @@ export function PortOffsetField({
               <TextField
                 size="small"
                 fullWidth
-                value={current ? String(current[axis]) : ''}
+                value={mixed || !current ? '' : String(current[axis])}
+                placeholder={mixed ? t('cellArray.multipleValues') : undefined}
                 disabled={disabled}
                 onChange={(event) => patch(axis, event.target.value)}
                 slotProps={{
@@ -140,7 +148,8 @@ export function PortOffsetField({
           // 보이는 라벨은 축 글자 하나 — 「오프셋」을 세 번 되뇌면 칸만 넓어진다. 읽어 주는
           // 이름은 축만으로 모호하므로 `aria-label` 에 전체를 둔다.
           label={t(`port.offsetAxis.${axis}`)}
-          value={current ? String(current[axis]) : ''}
+          value={mixed || !current ? '' : String(current[axis])}
+          placeholder={mixed ? t('cellArray.multipleValues') : undefined}
           disabled={disabled}
           onChange={(event) => patch(axis, event.target.value)}
           slotProps={{
