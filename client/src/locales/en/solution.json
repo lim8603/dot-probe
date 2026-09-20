@@ -683,6 +683,10 @@
     },
     "title": "Protocols",
     "filterPlaceholder": "Search by name…",
+    "list": {
+      "refCount": "{{count}}",
+      "refNone": "None"
+    },
     "columns": {
       "name": "Name",
       "medium": "Medium",
@@ -725,7 +729,8 @@
       "placeholderDescription": "Select a protocol on the left to see its stage sequence and signal map.",
       "clone": "Clone",
       "delete": "Delete",
-      "referencedHint": "Referenced by a solution — cannot be deleted",
+      "referencedHint": "Referenced by {{count}} solution(s) — cannot be deleted",
+      "systemDeleteHint": "Standard templates cannot be deleted",
       "referencesSplit": "live {{live}} · draft {{draft}}",
       "referencePlacements": "{{count}} placed",
       "authorHint": "Press Edit to unlock the stage · signal grid — the save bar says what the save makes"

@@ -52,6 +52,10 @@ test('규약 마스터-디테일 — 표준 템플릿 읽기 전용 · 템플릿
   const systemTrash = rowByName(page, '프로브 표준 이재 RF').getByRole('button', { name: '삭제' });
   await expect(systemTrash).toBeVisible();
   await expect(systemTrash).toBeDisabled();
+  // 꺼진 버튼은 왜 꺼졌는지 말해야 한다 — 사유는 이 화면의 낱말로 든다(🧭 2026-09-20).
+  // 비활성 버튼에는 이벤트가 없어 툴팁을 `span` 이 감싸므로 hover 대상은 그 부모다.
+  await systemTrash.locator('xpath=..').hover();
+  await expect(page.getByRole('tooltip')).toHaveText('표준 템플릿은 지울 수 없습니다');
 
   // ── 템플릿에서 생성: 다이얼로그에는 격자가 없다(회신 A) — 만들면 상세 카드가 열린다 ──
   await page.getByRole('button', { name: '추가' }).click();
@@ -91,6 +95,8 @@ test('규약 마스터-디테일 — 표준 템플릿 읽기 전용 · 템플릿
   await page.getByPlaceholder('이름으로 검색…').fill(created);
   await expect(rowByName(page, created)).toBeVisible();
   await expect(rowByName(page, created)).toContainText('v1');
+  // 참조 칸은 맨 숫자가 아니라 단위를 든다 — 0 은 「없음」(🧭 2026-09-20).
+  await expect(rowByName(page, created)).toContainText('없음');
   // 방금 만든 행은 이미 선택돼 있다(같은 행을 또 누르면 토글로 닫힌다) — 목록에 나타나면
   // 목록 행(서버 최신)이 카드를 채우므로 저장된 240 이 격자에 보인다.
   await expect(page.locator('[data-protocol-editor="readonly"] [data-protocol-stage="2"]')).toContainText('240s');
@@ -332,6 +338,10 @@ test('개체 포트의 규약 → 편집기가 읽는다 → 저장 → 솔루�
   await page.goto('/master/protocols');
   await page.getByPlaceholder('이름으로 검색…').fill('프로브 표준 이재 RF');
   await page.getByRole('gridcell', { name: '프로브 표준 이재 RF', exact: true }).click();
+  // 목록의 참조 칸도 그 초안을 센다(뷰의 `total` 은 draft 를 든다) — 0 이 아니면
+  // 단위를 붙여 말한다. 다른 스펙이 남긴 초안이 더 있을 수 있어 수는 묶지 않는다.
+  await expect(rowByName(page, '프로브 표준 이재 RF')).toContainText(/\d+곳/);
+
   const refRow = page.getByTestId('protocol-references').getByRole('row').filter({ hasText: solutionName });
   await expect(refRow).toBeVisible();
   await expect(refRow).toContainText('예정');

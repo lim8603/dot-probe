@@ -367,6 +367,8 @@ export default function ProtocolsView() {
         field: 'medium',
         headerName: t('protocols.columns.medium'),
         width: 70,
+        align: 'center',
+        headerAlign: 'center',
         renderCell: (params) => <Chip size="small" variant="outlined" label={String(params.value)} sx={{ height: 20, fontSize: 11 }} />,
       },
       {
@@ -375,6 +377,11 @@ export default function ProtocolsView() {
         width: 70,
         align: 'right',
         headerAlign: 'right',
+        // 맨 숫자는 무엇의 수인지 말하지 않는다 — 열 제목과 떨어져 읽히는 자리라 단위를 값이 든다.
+        renderCell: (params) =>
+          Number(params.value) > 0
+            ? t('protocols.list.refCount', { count: Number(params.value) })
+            : t('protocols.list.refNone'),
       },
       {
         field: 'version',
@@ -437,9 +444,11 @@ export default function ProtocolsView() {
             onDelete={canWrite ? (id) => void edit.openDelete(id) : undefined}
             deleteBlockedReason={(row) =>
               row.is_system
-                ? t('common.deleteBlocked.system')
+                ? // 이 화면은 시스템 제공 행을 「표준 템플릿」이라 부른다(칩도 그 낱말) — 공용
+                  // 문구 대신 화면의 어휘로 말한다. 다른 세 화면은 공용 문구 그대로다.
+                  t('protocols.detail.systemDeleteHint')
                 : row.referenced_by_count > 0
-                  ? t('protocols.detail.referencedHint')
+                  ? t('protocols.detail.referencedHint', { count: row.referenced_by_count })
                   : null
             }
           />

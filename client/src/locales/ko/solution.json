@@ -683,6 +683,10 @@
     },
     "title": "규약",
     "filterPlaceholder": "이름으로 검색…",
+    "list": {
+      "refCount": "{{count}}곳",
+      "refNone": "없음"
+    },
     "columns": {
       "name": "이름",
       "medium": "매체",
@@ -725,7 +729,8 @@
       "placeholderDescription": "왼쪽 목록에서 규약을 선택하면 단계 시퀀스와 신호 자리를 확인할 수 있습니다.",
       "clone": "복제",
       "delete": "삭제",
-      "referencedHint": "참조 중인 솔루션이 있어 삭제할 수 없습니다",
+      "referencedHint": "참조 중인 솔루션이 {{count}}곳 있어 지울 수 없습니다",
+      "systemDeleteHint": "표준 템플릿은 지울 수 없습니다",
       "referencesSplit": "라이브 {{live}} · 초안 {{draft}}",
       "referencePlacements": "{{count}}대",
       "authorHint": "「편집」을 누르면 단계 · 신호 격자가 풀립니다 — 저장 막대가 이 저장이 무엇이 되는지 적습니다"
