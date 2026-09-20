@@ -66,7 +66,7 @@ Claude Code는 다음 행동을 **별도 허락 없이 자동으로** 수행한�
 | 설계 결정 발생 | ADR 파일 자동 생성 및 채번 |
 | 기술적 인사이트 발견 | `knowledge_base.md`에 재사용 가능한 요약만 승격 기록 |
 | Phase 전환 | `quality_gate.md` 충족 여부 자동 점검 |
-| `마무리` 선언 | Session End Enrichment Check → 세션 로그 자동 마감 + `my_state.md` 동기화 + **완료 서사 하베스트**(`project_state.md`·`my_state.md` 최근 3세션 초과분 → `state_archive.md` 원문 이관, 재발방지 R1) |
+| `마무리` 선언 | Session End Enrichment Check → **`python .cowork/tools/task_status_check.py`(registry 상태 칸 ↔ Task 문서 대조 · #208 에서 넷이 어긋나 있었다)** → 세션 로그 자동 마감 + `my_state.md` 동기화 + **완료 서사 하베스트**(`project_state.md`·`my_state.md` 최근 3세션 초과분 → `state_archive.md` 원문 이관, 재발방지 R1) |
 | `업그레이드` 키워드 | `tooling_environment_guide.md` + `upgrade_manifest.md` 기준으로 프레임워크 갱신 |
 | 컨텍스트 윈도우 포화 감지 | 맥락 유지 품질 저하 시 세션 전환 권고 → Enrichment Check → 새 세션 안내 |
 | 푸시 | **§CI 실행 정책**에 따라 head 커밋에 `[skip ci]` 를 붙일지 판단한다 (기본 = 붙인다) |
