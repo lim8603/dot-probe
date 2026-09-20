@@ -276,3 +276,61 @@ export function serializeCellArray(arr: CellArray): CellArrayJson {
     })),
   };
 }
+
+/** 행렬 한 줄 — 한 (단, 행) 쌍이다. `cells[c]` 는 c+1 열이고, 비어 있을 수 있다. */
+export interface CellMatrixRow {
+  /** 0-based */
+  level: number;
+  /** 0-based */
+  row: number;
+  cells: (Cell | undefined)[];
+}
+
+/**
+ * 격자를 **한 행렬**로 편다 — 단마다 판을 따로 두지 않는다(🧭 2026-09-20).
+ *
+ * 줄 순서는 **높은 단이 위**다(선반을 보는 대로). 한 단 안에서는 행이 A부터 내려간다 —
+ * 모델은 행 · 열 · 단 셋인데 화면의 행렬은 둘이므로, (단, 행) 쌍 하나가 한 줄이 된다.
+ * 시안도 같은 방식으로 편다(`mRowDefs`).
+ */
+export function cellMatrix(arr: CellArray): CellMatrixRow[] {
+  const out: CellMatrixRow[] = [];
+  for (let level = arr.levels - 1; level >= 0; level -= 1) {
+    for (let row = 0; row < arr.rows; row += 1) {
+      const cells: (Cell | undefined)[] = Array.from({ length: arr.cols }, (_, col) =>
+        arr.cells.find((c) => c.level === level && c.row === row && c.col === col),
+      );
+      out.push({ level, row, cells });
+    }
+  }
+  return out;
+}
+
+/** 행렬 좌표 두 점이 만드는 사각형 안의 칸 키 — 빈 자리는 건너뛴다. */
+export function rectCellIds(
+  matrix: CellMatrixRow[],
+  r0: number,
+  c0: number,
+  r1: number,
+  c1: number,
+): string[] {
+  const ids: string[] = [];
+  for (let r = Math.min(r0, r1); r <= Math.max(r0, r1); r += 1) {
+    const line = matrix[r];
+    if (!line) continue;
+    for (let c = Math.min(c0, c1); c <= Math.max(c0, c1); c += 1) {
+      const cell = line.cells[c];
+      if (cell) ids.push(cell.id);
+    }
+  }
+  return ids;
+}
+
+/**
+ * 고른 것에 새 키를 얹는다 — `additive` 면 없는 것만 더하고, 아니면 통째로 바꾼다.
+ * 더하기에서 순서는 먼저 고른 것이 앞이다(속성 카드가 대표를 첫 키로 잡는다).
+ */
+export function mergeSelection(current: string[], next: string[], additive: boolean): string[] {
+  if (!additive) return next;
+  return current.concat(next.filter((id) => !current.includes(id)));
+}

@@ -37,8 +37,9 @@ export default function EquipmentPortsField({
   geometry?: CellArray;
 }) {
   const { t } = useTranslation('solution');
-  const [selectedId, setSelectedId] = useState<string | null>(null);
-  const selected = value.find((p) => p.id === selectedId) ?? null;
+  const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  // 여러 개를 골랐으면 값은 **먼저 고른 칸**이 대표로 보인다 — 고친 것은 고른 전부에 간다.
+  const selected = value.find((p) => p.id === selectedIds[0]) ?? null;
   const portOf = (id: string) => value.find((p) => p.id === id);
   const layout =
     geometry && geometry.cells.length === value.length && geometry.cells.every((c) => portOf(c.id))
@@ -46,8 +47,8 @@ export default function EquipmentPortsField({
       : listGeometryOf(value.map((p) => p.id));
 
   const patch = (next: Partial<EquipmentPort>) => {
-    if (!selected) return;
-    onChange(value.map((p) => (p.id === selected.id ? { ...p, ...next } : p)));
+    if (selectedIds.length === 0) return;
+    onChange(value.map((p) => (selectedIds.includes(p.id) ? { ...p, ...next } : p)));
   };
 
   const protocolOf = (port: EquipmentPort) =>
@@ -79,8 +80,9 @@ export default function EquipmentPortsField({
               ? { label: port.label, enabled: port.enabled !== false, direction: directionOf(port.direction), offset: port.offset }
               : undefined;
           }}
-          selectedId={selectedId}
-          onSelect={setSelectedId}
+          selectedIds={selectedIds}
+          onSelectionChange={setSelectedIds}
+          showHelp={editable}
           tailOf={(id) => {
             const port = portOf(id);
             if (!port) return null;
@@ -111,12 +113,17 @@ export default function EquipmentPortsField({
           sx={{ p: 1.25, borderRadius: 1, border: 1, borderColor: 'divider' }}
         >
           <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap" useFlexGap>
-            <Chip size="small" label={selected.id} sx={{ fontFamily: 'monospace' }} />
+            <Chip
+              size="small"
+              label={selectedIds.length > 1 ? t('cellArray.selectedCount', { count: selectedIds.length }) : selected.id}
+              sx={{ fontFamily: 'monospace' }}
+            />
             <TextField
               size="small"
               label={t('equipments.instances.ports.alias')}
-              value={selected.label ?? ''}
-              disabled={!editable}
+              value={selectedIds.length > 1 ? '' : (selected.label ?? '')}
+              // 별칭은 칸마다 다른 이름이라 한꺼번에 덮어쓸 값이 아니다 — 여럿을 골랐으면 잠근다.
+              disabled={!editable || selectedIds.length > 1}
               onChange={(e) => patch({ label: e.target.value || null })}
               sx={{ flex: 1, minWidth: 160 }}
             />

@@ -1329,9 +1329,11 @@ export function EquipmentCard({
                 ? { label: port.label, enabled: portEnabled(port), direction: directionOf(port.direction), offset: port.offset }
                 : undefined;
             }}
-            selectedId={null}
-            onSelect={(key) => {
-              const port = unitPorts.find((p) => keyOf(p) === key);
+            // 여기서 고르기는 **이동**이다 — 칸을 누르면 그 포트 카드로 간다. 그래서 고른
+            // 것을 들지 않고(늘 빈 배열), 여러 개가 와도 첫 칸으로 간다.
+            selectedIds={[]}
+            onSelectionChange={(keys) => {
+              const port = unitPorts.find((p) => keyOf(p) === keys[0]);
               if (port) onSelectPort(port.id);
             }}
             tailOf={(key) => {

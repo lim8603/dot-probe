@@ -51,9 +51,14 @@ export default function CellArrayField({
   cellKind?: 'slot' | 'port';
 }) {
   const { t } = useTranslation('solution');
-  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const summary = summarizeCellArray(value);
-  const selected = value.cells.find((c) => c.id === selectedId) ?? null;
+  // 값은 **먼저 고른 칸**이 대표로 선다 — 고친 것은 고른 전부에 간다.
+  const selected = value.cells.find((c) => c.id === selectedIds[0]) ?? null;
+  const many = selectedIds.length > 1;
+  /** 고른 칸 전부를 같은 값으로 고친다. */
+  const patchSelected = (next: Parameters<typeof updateCell>[2]) =>
+    onChange?.(selectedIds.reduce((arr, id) => updateCell(arr, id, next), value));
   const editable = !readOnly && !!onChange;
   const isPort = cellKind === 'port';
   const isList = value.mode === 'list';
@@ -159,8 +164,9 @@ export default function CellArrayField({
         // 표시는 설비 속성 · 편집기와 같은 조각이다(디자인 4차 M1 · M6) — 안내 문장 없이 칸이 말한다.
         <PortLayout
           geometry={value}
-          selectedId={selectedId}
-          onSelect={setSelectedId}
+          selectedIds={selectedIds}
+          onSelectionChange={setSelectedIds}
+          showHelp={editable}
           showDirection={isPort}
           testId="cell-array-layout"
         />
@@ -168,17 +174,22 @@ export default function CellArrayField({
       {selected && (
         <Stack spacing={1} data-testid="cell-array-selected">
           <Stack direction="row" spacing={1.5} alignItems="center" flexWrap="wrap" useFlexGap>
-            <Chip size="small" label={selected.id} sx={{ fontFamily: 'monospace' }} />
+            <Chip
+              size="small"
+              label={many ? t('cellArray.selectedCount', { count: selectedIds.length }) : selected.id}
+              sx={{ fontFamily: 'monospace' }}
+            />
             {/* 선택 해제 ✕(🧭 6차 7) — 같은 칸을 다시 누르는 길은 눈에 보이지 않았다. */}
-            <IconButton size="small" aria-label={t('cellArray.deselect')} onClick={() => setSelectedId(null)}>
+            <IconButton size="small" aria-label={t('cellArray.deselect')} onClick={() => setSelectedIds([])}>
               <Close fontSize="inherit" />
             </IconButton>
             <TextField
               size="small"
               label={t('cellArray.label')}
-              value={selected.label ?? ''}
-              onChange={(e) => onChange?.(updateCell(value, selected.id, { label: e.target.value || null }))}
-              disabled={!editable}
+              value={many ? '' : (selected.label ?? '')}
+              onChange={(e) => patchSelected({ label: e.target.value || null })}
+              // 별칭은 칸마다 다른 이름이라 한꺼번에 덮어쓸 값이 아니다 — 여럿을 골랐으면 잠근다.
+              disabled={!editable || many}
               sx={{ minWidth: 200 }}
             />
             <FormControlLabel
@@ -186,7 +197,7 @@ export default function CellArrayField({
                 <Switch
                   size="small"
                   checked={selected.enabled}
-                  onChange={(e) => onChange?.(updateCell(value, selected.id, { enabled: e.target.checked }))}
+                  onChange={(e) => patchSelected({ enabled: e.target.checked })}
                   disabled={!editable}
                 />
               }
@@ -199,12 +210,12 @@ export default function CellArrayField({
             <Stack direction="row" spacing={1} alignItems="flex-start" flexWrap="wrap" useFlexGap>
               <PortDirectionField
                 value={selected.direction}
-                onChange={(next) => onChange?.(updateCell(value, selected.id, { direction: next }))}
+                onChange={(next) => patchSelected({ direction: next })}
                 disabled={!editable}
               />
               <PortOffsetField
                 value={selected.offset}
-                onChange={(next) => onChange?.(updateCell(value, selected.id, { offset: next }))}
+                onChange={(next) => patchSelected({ offset: next })}
                 disabled={!editable}
               />
             </Stack>

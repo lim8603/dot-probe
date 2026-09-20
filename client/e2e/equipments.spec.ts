@@ -274,3 +274,68 @@ test('설비 타입·개체 2-tier — 범용 시드·포트 배열·치수·일
   await page.getByRole('dialog').getByRole('button', { name: '삭제' }).click();
   await expect(rowByName(page, typeName)).toHaveCount(0);
 });
+
+/**
+ * 셀 격자 = **한 행렬**이고 고르기는 여럿이다 (🧭 2026-09-20 · B70 S2).
+ *
+ * 단마다 판을 따로 두던 것을 한 행렬로 폈다 — 단은 왼쪽 머리칸(높은 단이 위), 열은 위쪽
+ * 머리칸이고 둘 다 눌러서 그 줄 · 그 열을 통째로 고른다. 칸은 shift 연속 · ctrl 다중 ·
+ * 끌어서 영역으로 고르고, 고른 것이 여럿이면 속성 한 벌이 **전부에** 간다(별칭만 잠긴다 —
+ * 칸마다 다른 이름이라 한꺼번에 덮을 값이 아니다).
+ */
+test('셀 격자 — 단 · 열 머리칸 · shift 연속 · ctrl 다중 · 끌어서 영역 · 배치 편집', async ({ page }) => {
+  await page.goto('/master/equipments');
+  await page.getByRole('button', { name: '추가' }).first().click();
+  const dialog = page.getByRole('dialog');
+  await expect(dialog.getByText('설비 타입 추가')).toBeVisible();
+
+  // 1행 × 3열 × 2단 — 줄 둘(2단 · 1단), 열 셋.
+  // 「행 추가」 하나가 0×0×0 을 1×1×1 로 세운다 — 거기서 열 둘 · 단 하나를 더한다.
+  await dialog.getByRole('button', { name: '행 추가' }).click();
+  for (let i = 0; i < 2; i += 1) await dialog.getByRole('button', { name: '열 추가' }).click();
+  await dialog.getByRole('button', { name: '단 추가' }).click();
+
+  const grid = dialog.getByTestId('cell-array-layout');
+  const selected = dialog.getByTestId('cell-array-selected');
+  const cell = (id: string) => grid.getByRole('button', { name: id, exact: true });
+  // 줄 머리는 높은 단이 위다.
+  await expect(dialog.getByTestId('cell-row-head').first()).toHaveText('2단');
+
+  // ── 하나 ──────────────────────────────────────────────────────────────
+  await cell('A1-L1').click();
+  await expect(selected).toContainText('A1-L1');
+
+  // ── ctrl 다중: 떨어진 칸을 더한다 ─────────────────────────────────────
+  await cell('A3-L1').click({ modifiers: ['ControlOrMeta'] });
+  await expect(selected).toContainText('2개 선택');
+  // 별칭은 여럿일 때 잠긴다 — 칸마다 다른 이름이다.
+  await expect(dialog.getByLabel('별칭')).toBeDisabled();
+
+  // ── shift 연속: 기준점(A1-L1)에서 A3-L1 까지 ──────────────────────────
+  await cell('A1-L1').click();
+  await cell('A3-L1').click({ modifiers: ['Shift'] });
+  await expect(selected).toContainText('3개 선택');
+
+  // ── 머리칸: 한 단 전체 · 한 열 전체 ───────────────────────────────────
+  await dialog.getByTestId('cell-row-head').first().click();
+  await expect(selected).toContainText('3개 선택');
+  await dialog.getByTestId('cell-col-head').first().click();
+  await expect(selected).toContainText('2개 선택');
+
+  // ── 끌어서 영역: A1-L2 에서 A2-L1 까지 = 네 칸 ────────────────────────
+  await cell('A1-L2').hover();
+  await page.mouse.down();
+  await cell('A2-L1').hover();
+  await page.mouse.up();
+  await expect(selected).toContainText('4개 선택');
+
+  // ── 배치 편집: 고른 넷을 한 번에 끈다 ─────────────────────────────────
+  await dialog.getByRole('switch', { name: '사용' }).click();
+  for (const id of ['A1-L2', 'A2-L2', 'A1-L1', 'A2-L1']) {
+    await expect(cell(`${id} 사용 안 함`)).toBeVisible();
+  }
+  // 고르지 않은 칸은 그대로다.
+  await expect(cell('A3-L1')).toBeVisible();
+
+  await dialog.getByRole('button', { name: '취소' }).click();
+});
