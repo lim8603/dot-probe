@@ -1018,6 +1018,7 @@
       "name": "Name",
       "background": "Background",
       "backgroundHelp": "The background (map/CAD) this solution pins",
+      "orgNarrowed": "The candidates below are narrowed to this organization — {{n}} labelled elsewhere are not listed",
       "noBackgrounds": "No backgrounds registered",
       "mapVersionLoading": "Loading…",
       "mapVersion": "Background version",

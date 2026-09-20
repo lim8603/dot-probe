@@ -1018,6 +1018,7 @@
       "name": "名称",
       "background": "背景",
       "backgroundHelp": "该解决方案固定引用的背景（地图/CAD）",
+      "orgNarrowed": "下方候选项已按该组织收窄 — 其他组织的 {{n}} 项不在列表中",
       "noBackgrounds": "没有已登记的背景",
       "mapVersionLoading": "加载中…",
       "mapVersion": "背景版本",

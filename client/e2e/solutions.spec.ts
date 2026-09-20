@@ -1,4 +1,5 @@
 import { apiToken, rowByName } from './helpers';
+import { SEED } from './seed-data';
 import { publishBackgroundVersion } from './background';
 import { expect, test } from './fixtures';
 
@@ -56,8 +57,12 @@ test('솔루션 생성→승격→클론→라이브 스위칭 + 이력', async 
   // 조직은 화면 규칙으로 필수다(마스터 1차 수정 시안).
   await dialog.getByLabel('조직').click();
   await page.getByRole('option', { name: orgName }).click();
+  // 고른 조직이 아래 후보를 좁힌다 (TASK-162 ⓐ). 좁힌 뒤에도 이 배경이 남는 것은
+  // 조직 라벨을 안 달고 시드했기 때문이고, 시드 배경은 다른 조직 소속이라 빠진다.
+  await expect(dialog.getByText('다른 조직')).toBeVisible();
   // MUI Select 는 숨은 input 이 라벨을 받아 getByLabel 로는 안 잡힌다 — combobox role 로 연다.
   await dialog.getByRole('combobox', { name: '배경', exact: true }).click();
+  await expect(page.getByRole('option', { name: SEED.map })).toHaveCount(0);
   await page.getByRole('option', { name: mapName }).click();
   // 발행 버전이 있는 배경 — 버전 칸이 최신(v1)으로 채워진다(ADR-020 §4 초안부터 핀).
   // 월드팩 칸은 없다: 승격 산출물이지 고르는 것이 아니다(ADR-067).

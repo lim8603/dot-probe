@@ -1018,6 +1018,7 @@
       "name": "이름",
       "background": "배경",
       "backgroundHelp": "이 솔루션이 핀할 배경(맵/CAD)",
+      "orgNarrowed": "아래 후보를 이 조직으로 좁혔습니다 — 다른 조직 {{n}}건은 목록에 없습니다",
       "noBackgrounds": "등록된 배경이 없습니다",
       "mapVersionLoading": "불러오는 중…",
       "mapVersion": "배경 버전",

@@ -24,6 +24,7 @@ import { type components } from '../../api/types';
 import { OrganizationFilter, OrganizationSelect } from '../master/OrganizationField';
 import { useOrganizationLabel, useOrganizations } from '../master/useOrganizations';
 import { useOrganizationFilter } from '../master/useOrganizationFilter';
+import { narrowByOrganization } from '../master/organizationScope';
 import { isRunning, lifecycleChip, robotCountOf, shortHash, updateAvailable } from './solutionMeta';
 import { SimulatorSelect } from './RunModeFields';
 import { useSimulatorCandidates } from './runMode';
@@ -118,6 +119,32 @@ export default function SolutionsView() {
 
   const simulators = useSimulatorCandidates();
   const mapIdValue = useWatch({ control: form.control, name: 'map_id' });
+
+  // 고른 조직이 아래 후보를 좁힌다 — 폼이 조직을 필수로 받으면서도 배경 · 설치본은
+  // 전부를 싣고 있었다(TASK-162 ⓐ). 좁히는 자리가 폼인 이유와 무엇을 남기는지는
+  // `narrowByOrganization` 이 든다.
+  const orgIdValue = useWatch({ control: form.control, name: 'organization_id' });
+  const simOrderValue = useWatch({ control: form.control, name: 'sim_order_sw_instance_id' });
+  const simRobotValue = useWatch({ control: form.control, name: 'sim_robot_sw_instance_id' });
+  const mapCandidates = useMemo(
+    () => narrowByOrganization(maps, orgIdValue, mapIdValue),
+    [maps, orgIdValue, mapIdValue],
+  );
+  const orderSimCandidates = useMemo(
+    () => narrowByOrganization(simulators.items, orgIdValue, simOrderValue),
+    [simulators.items, orgIdValue, simOrderValue],
+  );
+  const robotSimCandidates = useMemo(
+    () => narrowByOrganization(simulators.items, orgIdValue, simRobotValue),
+    [simulators.items, orgIdValue, simRobotValue],
+  );
+  /** 목록에서 빠진 것이 몇인지 말한다 — 후보가 적은 이유를 사람이 찾아다니지 않게. */
+  const narrowedOut = useMemo(() => {
+    if (!orgIdValue) return 0;
+    const elsewhere = (rows: { organization_id?: string | null }[]) =>
+      rows.filter((row) => row.organization_id && row.organization_id !== orgIdValue).length;
+    return elsewhere(maps) + elsewhere(simulators.items);
+  }, [maps, simulators.items, orgIdValue]);
   // 핀할 배경 버전 — 목록이 오면 최신을 기본으로 채운다(ADR-020 §4: 초안부터 핀).
   const { versions, loading: versionsLoading } = useMapVersions(mapIdValue);
   const mapVersionValue = useWatch({ control: form.control, name: 'map_version_id' });
@@ -390,7 +417,10 @@ export default function SolutionsView() {
               onChange={(value) => field.onChange(value ?? '')}
               required
               error={!!fieldState.error}
-              helperText={fieldState.error?.message}
+              helperText={
+                fieldState.error?.message ??
+                (narrowedOut > 0 ? t('solutions.form.orgNarrowed', { n: narrowedOut }) : undefined)
+              }
             />
           )}
         />
@@ -412,7 +442,7 @@ export default function SolutionsView() {
                   which="order"
                   value={field.value}
                   onChange={field.onChange}
-                  items={simulators.items}
+                  items={orderSimCandidates}
                   loading={simulators.loading}
                 />
               )}
@@ -425,7 +455,7 @@ export default function SolutionsView() {
                   which="robot"
                   value={field.value}
                   onChange={field.onChange}
-                  items={simulators.items}
+                  items={robotSimCandidates}
                   loading={simulators.loading}
                 />
               )}
@@ -448,12 +478,12 @@ export default function SolutionsView() {
                 form.setValue('map_version_id', '');
               }}
             >
-              {maps.length === 0 && (
+              {mapCandidates.length === 0 && (
                 <MenuItem value="" disabled>
                   {t('solutions.form.noBackgrounds')}
                 </MenuItem>
               )}
-              {maps.map((l) => (
+              {mapCandidates.map((l) => (
                 <MenuItem key={l.id} value={l.id}>
                   {l.name}
                 </MenuItem>
