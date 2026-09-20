@@ -277,6 +277,7 @@ export interface components {
         };
         CreateSolution: {
             environment_profile?: string;
+            job_template_ids?: unknown;
             /** Format: uuid */
             map_id: string;
             /**
@@ -303,6 +304,8 @@ export interface components {
             /** Format: uuid */
             sim_robot_sw_instance_id?: string | null;
             sw_package_ids?: unknown;
+            /** @description Declared work instructions / job templates `["<uuid>", …]` (TASK-162 ⓑ). */
+            work_instruction_ids?: unknown;
         };
         CreateUser: {
             contact?: string | null;
@@ -1605,6 +1608,7 @@ export interface components {
             environment_profile: string;
             /** Format: uuid */
             id: string;
+            job_template_ids: unknown;
             job_template_pins: unknown;
             lifecycle: string;
             /** Format: uuid */
@@ -1658,11 +1662,19 @@ export interface components {
             /** Format: int32 */
             version: number;
             /**
+             * @description What the draft declares it is built on `["<uuid>", …]` (0073) — the
+             *     input side of the two pin columns above. Protocols keep the same split:
+             *     the overlay holds the reference, promotion turns it into a pin. These
+             *     two domains have no overlay to hold it, so the solution does
+             *     (ADR-030 결정 — 조직 → 작업지시서 → 솔루션 과 조직 → 작업양식 → 솔루션,
+             *     별개 두 루트).
+             */
+            work_instruction_ids: unknown;
+            /**
              * @description Pins on work instructions `[{ pack_id, version }]` and job templates
              *     `[{ template_id, version }]` (ADR-065 결과, 0053) — the same shape as
-             *     `protocol_pins`. Nothing writes them yet: a solution references neither
-             *     domain (orders do, at run time), so they read `[]` until the order axis
-             *     gives promotion something to pin (TASK-060 · TASK-178).
+             *     `protocol_pins`, and written at the same moment: promotion freezes what
+             *     the draft declared at each head's version (TASK-162 ⓑ, 0073).
              */
             work_instruction_pins: unknown;
             /**
@@ -2048,6 +2060,7 @@ export interface components {
             seed: number;
         };
         UpdateSolution: {
+            job_template_ids?: unknown;
             /**
              * Format: uuid
              * @description ADR-020 "배경 업데이트" for the background version: re-pin to another
@@ -2071,6 +2084,11 @@ export interface components {
             /** Format: uuid */
             sim_robot_sw_instance_id?: string | null;
             sw_package_ids?: unknown;
+            /**
+             * @description Declared work instructions / job templates (TASK-162 ⓑ). Absent = clear,
+             *     like `robot_assignments` — this endpoint replaces the definition.
+             */
+            work_instruction_ids?: unknown;
         };
         UpdateUser: {
             /** @description `null` clears it. */

@@ -23,7 +23,7 @@ describe('narrowByOrganization', () => {
   it('이미 고른 값은 다른 조직이어도 목록에 남는다', () => {
     // 남기지 않으면 화면에서 사라진 값이 그대로 저장된다 — 라벨이 어긋나는 것
     // 자체는 오류가 아니므로(ADR-030 §95) 지우는 쪽이 더 나쁘다.
-    expect(narrowByOrganization(rows, ORG_A, 'b1').map((r) => r.id)).toEqual(['a1', 'b1', 'none']);
+    expect(narrowByOrganization(rows, ORG_A, ['b1']).map((r) => r.id)).toEqual(['a1', 'b1', 'none']);
   });
 
   it('organization_id 칸이 아예 없는 행도 남는다', () => {

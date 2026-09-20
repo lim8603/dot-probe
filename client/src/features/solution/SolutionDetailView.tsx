@@ -34,6 +34,7 @@ import { apiClient, buildPageQuery, type ApiResponse } from '../../api/client';
 import { ApiError, type Paged } from '../../api/types';
 import { type components } from '../../api/types';
 import { asStringArray } from '../master/capabilityList';
+import { narrowByOrganization } from '../master/organizationScope';
 import { usePermission } from '../auth/usePermission';
 import PromotionGatePanel from './PromotionGatePanel';
 import VersionLineagePanel from './VersionLineagePanel';
@@ -66,6 +67,8 @@ type UpdateSolution = components['schemas']['UpdateSolution'];
 type BackgroundMap = components['schemas']['Map'];
 type SwPackage = components['schemas']['SwPackage'];
 type RobotModel = components['schemas']['RobotModel'];
+type WorkInstructionPack = components['schemas']['WorkInstructionPack'];
+type JobTemplate = components['schemas']['JobTemplate'];
 type RobotUnit = components['schemas']['RobotInstance'];
 type AuditEntry = components['schemas']['AuditEntry'];
 
@@ -213,6 +216,10 @@ export default function SolutionDetailView({ onChanged }: { onChanged?: () => vo
   const [swPackages, setSwPackages] = useState<SwPackage[] | null>(null);
   // 규약 사전 — 「규약 핀」 행이 id 를 이름으로 읽는다 (ADR-063). SW 사전과 같은 수명.
   const [protocols, setProtocols] = useState<Protocol[] | null>(null);
+  // 선언 사전 둘 — 구성 탭이 id 를 이름으로 읽고, 초안이면 고르기 후보가 된다
+  // (TASK-162 ⓑ). 규약 사전과 같은 수명·같은 자가회복.
+  const [workInstructions, setWorkInstructions] = useState<WorkInstructionPack[] | null>(null);
+  const [jobTemplates, setJobTemplates] = useState<JobTemplate[] | null>(null);
   const [models, setModels] = useState<RobotModel[] | null>(null);
   useEffect(() => {
     // 구성 탭과 승격 게이트 탭(대상 요약의 소프트웨어 이름)이 쓴다.
@@ -245,6 +252,40 @@ export default function SolutionDetailView({ onChanged }: { onChanged?: () => vo
       cancelled = true;
     };
   }, [tab, protocols]);
+  useEffect(() => {
+    if (tab !== 'composition' || workInstructions !== null) return;
+    let cancelled = false;
+    void apiClient
+      .get<Paged<WorkInstructionPack>>(
+        `/work-instructions${buildPageQuery({ page: 0, pageSize: 100, filters: {} })}`,
+      )
+      .then((paged) => {
+        if (!cancelled) setWorkInstructions(paged.items);
+      })
+      .catch(() => {
+        /* 사전 실패 시 id 로만 표기 — 탭 재진입 때 재시도 */
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [tab, workInstructions]);
+  useEffect(() => {
+    if (tab !== 'composition' || jobTemplates !== null) return;
+    let cancelled = false;
+    void apiClient
+      .get<Paged<JobTemplate>>(
+        `/job-templates${buildPageQuery({ page: 0, pageSize: 100, filters: {} })}`,
+      )
+      .then((paged) => {
+        if (!cancelled) setJobTemplates(paged.items);
+      })
+      .catch(() => {
+        /* 사전 실패 시 id 로만 표기 — 탭 재진입 때 재시도 */
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [tab, jobTemplates]);
   useEffect(() => {
     if (tab !== 'robots' || models !== null) return;
     let cancelled = false;
@@ -566,6 +607,8 @@ export default function SolutionDetailView({ onChanged }: { onChanged?: () => vo
               map={map}
               swPackages={swPackages ?? []}
               protocols={protocols ?? []}
+              workInstructions={workInstructions ?? []}
+              jobTemplates={jobTemplates ?? []}
               editable={isDraft && canWrite}
               busy={busy}
               saveDefinition={saveDefinition}
@@ -657,6 +700,8 @@ function updateBody(solution: Solution, patch: Partial<UpdateSolution>): UpdateS
     organization_id: solution.organization_id,
     sim_order_sw_instance_id: solution.sim_order_sw_instance_id,
     sim_robot_sw_instance_id: solution.sim_robot_sw_instance_id,
+    work_instruction_ids: solution.work_instruction_ids,
+    job_template_ids: solution.job_template_ids,
     ...patch,
   };
 }
@@ -675,11 +720,123 @@ function parseProtocolPins(value: unknown): Array<{ protocol_id: string; version
   });
 }
 
+/** `{ <idKey>, version }` 핀 배열 — 모양이 어긋난 항목은 버린다(규약 핀과 같은 규칙). */
+function parseMasterPins(value: unknown, idKey: string): Array<{ id: string; version: number }> {
+  if (!Array.isArray(value)) return [];
+  return value.flatMap((item) => {
+    if (!item || typeof item !== 'object') return [];
+    const pin = item as Record<string, unknown>;
+    const id = pin[idKey];
+    return typeof id === 'string' && typeof pin.version === 'number' ? [{ id, version: pin.version }] : [];
+  });
+}
+
+/**
+ * 기준정보 선언 한 줄 — 작업지시서와 작업양식이 같은 모양이다 (TASK-162 ⓑ).
+ *
+ * 초안은 **선언**을 고치고, 라이브 · 은퇴는 승격이 얼린 **핀**을 `이름@v{n}` 으로
+ * 읽는다. 규약 핀 줄과 같은 규칙이되 거는 자리가 다르다: 규약은 오버레이가 참조를
+ * 들어 여기서 고칠 것이 없고, 이 둘은 솔루션이 직접 든다.
+ */
+function MasterDeclarationRow({
+  lifecycle,
+  declaredIds,
+  pins,
+  options,
+  editable,
+  busy,
+  onChange,
+  testId,
+}: {
+  lifecycle: string;
+  declaredIds: string[];
+  pins: Array<{ id: string; version: number }>;
+  options: Array<{ id: string; name: string }>;
+  editable: boolean;
+  busy: boolean;
+  onChange: (next: string[]) => void;
+  testId: string;
+}) {
+  const { t } = useTranslation('solution');
+  const nameOf = (id: string) => options.find((o) => o.id === id)?.name ?? shortHash(id);
+
+  if (lifecycle !== 'draft') {
+    return (
+      <Stack direction="row" spacing={0.75} alignItems="center" flexWrap="wrap" useFlexGap data-testid={`${testId}-pinned`}>
+        {pins.length === 0 && (
+          <Typography variant="body2" color="text.disabled">
+            {t('detail.manifest.noMasterPins')}
+          </Typography>
+        )}
+        {pins.map((pin) => (
+          <Chip key={`${pin.id}@${pin.version}`} size="small" variant="outlined" label={`${nameOf(pin.id)}@v${pin.version}`} />
+        ))}
+      </Stack>
+    );
+  }
+
+  if (!editable) {
+    return (
+      <Stack direction="row" spacing={0.75} alignItems="center" flexWrap="wrap" useFlexGap data-testid={`${testId}-declared`}>
+        {declaredIds.length === 0 && (
+          <Typography variant="body2" color="text.disabled">
+            {t('detail.manifest.noDeclaration')}
+          </Typography>
+        )}
+        {declaredIds.map((id) => (
+          <Chip
+            key={id}
+            size="small"
+            variant="outlined"
+            sx={{ borderStyle: 'dashed', color: 'text.secondary' }}
+            label={
+              <>
+                <Box component="span" sx={{ fontSize: 11, fontWeight: 700, mr: 0.5 }}>
+                  {t('detail.manifest.protocolPinsPlanned')}
+                </Box>
+                {nameOf(id)}
+              </>
+            }
+          />
+        ))}
+      </Stack>
+    );
+  }
+
+  return (
+    <Stack spacing={0.5} sx={{ minWidth: 320 }} data-testid={`${testId}-editor`}>
+      <Autocomplete
+        multiple
+        size="small"
+        options={options}
+        getOptionLabel={(o) => o.name}
+        isOptionEqualToValue={(a, b) => a.id === b.id}
+        value={options.filter((o) => declaredIds.includes(o.id))}
+        disabled={busy}
+        onChange={(_, value) => {
+          // 사전 100건 밖의 선언은 저장 시 보존한다 — SW 핀과 같은 규칙.
+          const known = new Set(options.map((o) => o.id));
+          const preserved = declaredIds.filter((id) => !known.has(id));
+          onChange([...new Set([...value.map((o) => o.id), ...preserved])]);
+        }}
+        renderInput={(params) => <TextField {...params} placeholder={t('detail.manifest.declarePlaceholder')} />}
+      />
+      {declaredIds.length > 0 && (
+        <Typography variant="caption" color="text.secondary" fontWeight={600}>
+          {t('detail.manifest.declareNote')}
+        </Typography>
+      )}
+    </Stack>
+  );
+}
+
 function CompositionTab({
   solution,
   map,
   swPackages,
   protocols,
+  workInstructions,
+  jobTemplates,
   editable,
   busy,
   saveDefinition,
@@ -690,6 +847,8 @@ function CompositionTab({
   map: BackgroundMap | null;
   swPackages: SwPackage[];
   protocols: Protocol[];
+  workInstructions: WorkInstructionPack[];
+  jobTemplates: JobTemplate[];
   editable: boolean;
   busy: boolean;
   saveDefinition: SaveDefinitionFn;
@@ -940,6 +1099,48 @@ function CompositionTab({
             ))}
           </Stack>
         ),
+    },
+    {
+      label: t('detail.manifest.workInstructions'),
+      content: (
+        <MasterDeclarationRow
+          lifecycle={solution.lifecycle}
+          declaredIds={asStringArray(solution.work_instruction_ids)}
+          pins={parseMasterPins(solution.work_instruction_pins, 'pack_id')}
+          options={narrowByOrganization(
+            workInstructions,
+            solution.organization_id,
+            asStringArray(solution.work_instruction_ids),
+          )}
+          editable={editable}
+          busy={busy}
+          onChange={(next) =>
+            void saveDefinition({ work_instruction_ids: next }, t('detail.manifest.declarationUpdated'))
+          }
+          testId="solution-work-instructions"
+        />
+      ),
+    },
+    {
+      label: t('detail.manifest.jobTemplates'),
+      content: (
+        <MasterDeclarationRow
+          lifecycle={solution.lifecycle}
+          declaredIds={asStringArray(solution.job_template_ids)}
+          pins={parseMasterPins(solution.job_template_pins, 'template_id')}
+          options={narrowByOrganization(
+            jobTemplates,
+            solution.organization_id,
+            asStringArray(solution.job_template_ids),
+          )}
+          editable={editable}
+          busy={busy}
+          onChange={(next) =>
+            void saveDefinition({ job_template_ids: next }, t('detail.manifest.declarationUpdated'))
+          }
+          testId="solution-job-templates"
+        />
+      ),
     },
   ];
 

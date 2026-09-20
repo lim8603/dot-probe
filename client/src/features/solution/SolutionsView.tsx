@@ -127,15 +127,15 @@ export default function SolutionsView() {
   const simOrderValue = useWatch({ control: form.control, name: 'sim_order_sw_instance_id' });
   const simRobotValue = useWatch({ control: form.control, name: 'sim_robot_sw_instance_id' });
   const mapCandidates = useMemo(
-    () => narrowByOrganization(maps, orgIdValue, mapIdValue),
+    () => narrowByOrganization(maps, orgIdValue, [mapIdValue]),
     [maps, orgIdValue, mapIdValue],
   );
   const orderSimCandidates = useMemo(
-    () => narrowByOrganization(simulators.items, orgIdValue, simOrderValue),
+    () => narrowByOrganization(simulators.items, orgIdValue, [simOrderValue]),
     [simulators.items, orgIdValue, simOrderValue],
   );
   const robotSimCandidates = useMemo(
-    () => narrowByOrganization(simulators.items, orgIdValue, simRobotValue),
+    () => narrowByOrganization(simulators.items, orgIdValue, [simRobotValue]),
     [simulators.items, orgIdValue, simRobotValue],
   );
   /** 목록에서 빠진 것이 몇인지 말한다 — 후보가 적은 이유를 사람이 찾아다니지 않게. */

@@ -25,6 +25,8 @@ test('솔루션 생성→승격→클론→라이브 스위칭 + 이력', async 
   // 라이브가 될 복사본이 이 spec 의 잔재 본체다. 배경은 솔루션이 사라진 뒤에야
   // 지워지므로 순서는 픽스처가 정한다(solutions → maps).
   const orgName = 'e2e-sol-org';
+  const wiName = 'e2e-sol-wi';
+  cleanup.track('work-instructions', wiName);
   cleanup.track('solutions', solName);
   cleanup.track('solutions', cloneName);
   cleanup.track('maps', mapName);
@@ -37,6 +39,18 @@ test('솔루션 생성→승격→클론→라이브 스위칭 + 이력', async 
   const auth = { headers: { Authorization: `Bearer ${token}` } };
   const orgRes = await request.post('/api/v1/organizations', { ...auth, data: { name: orgName } });
   expect(orgRes.ok(), `org seed (${orgRes.status()})`).toBeTruthy();
+  const org = (await orgRes.json()) as { id: string };
+  // 선언 후보 — 시드 작업지시서를 쓰면 이 spec 의 승격이 그것을 핀해 버려서 다른
+  // spec 의 편집이 v2 로 갈린다. 이 spec 이 제 것을 만들고 제가 치운다.
+  const wiRes = await request.post('/api/v1/work-instructions', {
+    ...auth,
+    data: {
+      name: wiName,
+      organization_id: org.id,
+      steps: [{ step_type: 'Move', parameters: { to: 'dock-1' } }],
+    },
+  });
+  expect(wiRes.ok(), `work instruction seed (${wiRes.status()})`).toBeTruthy();
   const mapRes = await request.post('/api/v1/maps', {
     ...auth,
     data: { name: mapName },
@@ -96,6 +110,15 @@ test('솔루션 생성→승격→클론→라이브 스위칭 + 이력', async 
   // 배경 핀은 구성 탭 첫 행 한 자리다(머리의 핀 줄은 마스터 1차 수정으로 걷혔다).
   await expect(page.getByTestId('solution-background-pin')).toContainText(mapName);
 
+  // ── 선언 (TASK-162 ⓑ): 초안이 선언하고, 승격이 그것을 머리 버전으로 얼린다 ──
+  const wiPicker = page.getByTestId('solution-work-instructions-editor');
+  await wiPicker.getByRole('combobox').click();
+  // 후보는 이 솔루션의 조직으로 좁는다 — 시드 작업양식은 다른 조직 소속이라 없다.
+  await expect(page.getByRole('option', { name: SEED.jobTemplate })).toHaveCount(0);
+  await page.getByRole('option', { name: wiName }).click();
+  await page.keyboard.press('Escape');
+  await expect(wiPicker).toContainText('승격 시 head 버전으로 핀합니다');
+
   // ── 승격 전 오버레이 시드 ────────────────────────────────────────────────
   // A3(#106) 이후 Layout Integrity 는 핀 팩뿐 아니라 **저장된 오버레이의 구조
   // 재검증**까지 요구한다 — 레이아웃이 비어 있는 솔루션은 라이브로 못 간다.
@@ -139,6 +162,10 @@ test('솔루션 생성→승격→클론→라이브 스위칭 + 이력', async 
   await expect(page.getByTestId('solution-lifecycle-chip')).toHaveText('라이브');
   // 판정이 남았다 — 탭은 이제 방금 돌린 결과를 들고 있다.
   await expect(page.getByTestId('gate-verdict-age')).toContainText('방금 판정한 결과입니다');
+
+  // 선언이 핀이 됐다: 라이브는 고를 칸이 아니라 얼린 `이름@v{n}` 을 읽는다.
+  await page.getByRole('tab', { name: '구성' }).click();
+  await expect(page.getByTestId('solution-work-instructions-pinned')).toContainText(`${wiName}@v1`);
 
   // ── 복사(clone): 새 Draft 상세로 이동, 배경 핀 유지 ──────────────────────
   // 행에도 같은 버튼이 서므로 상세 머리의 것을 고른다.
