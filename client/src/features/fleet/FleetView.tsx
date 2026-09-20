@@ -319,18 +319,34 @@ export default function FleetView() {
   // 시간축 KPI(오늘 완료 수) — 순간 KPI 와 달리 서버 집계라 스트립에 별도로 싣는다.
   // 창이 달력일이라 라이브 전용(되감기 스크럽 무관), 같은 15초 주기로 갱신한다.
   const [throughput, setThroughput] = useState<TimelineThroughput | null>(null);
+  // 주기 갱신과 알람 즉시 갱신이 겹칠 수 있다 — 늦게 보낸 요청이 먼저 돌아오면
+  // 옛 값이 새 값을 덮으므로, 요청마다 번호를 매겨 최신 것만 반영한다.
+  const opsSeqRef = useRef(0);
   const refreshOpsCounts = useCallback(() => {
     const token = currentAuthToken();
     if (!token) return;
+    const seq = ++opsSeqRef.current;
+    const stale = () => seq !== opsSeqRef.current;
     fetchTimelineSummary(opsBase, token)
-      .then((summary) => dispatch(opsCountsLoaded(foldSeverityCounts(summary))))
-      .catch(() => dispatch(opsCountsLoaded(null)));
+      .then((summary) => {
+        if (!stale()) dispatch(opsCountsLoaded(foldSeverityCounts(summary)));
+      })
+      .catch(() => {
+        if (!stale()) dispatch(opsCountsLoaded(null));
+      });
     fetchTimelineThroughput(opsBase, token)
-      .then(setThroughput)
-      .catch(() => setThroughput(null));
+      .then((next) => {
+        if (!stale()) setThroughput(next);
+      })
+      .catch(() => {
+        if (!stale()) setThroughput(null);
+      });
   }, [opsBase, dispatch]);
   useEffect(() => {
     if (!live) {
+      // 번호를 올려 아직 날아오고 있는 응답을 버린다 — 라이브를 벗어난 뒤
+      // 늦게 도착한 카운트가 비움을 덮지 않게.
+      opsSeqRef.current += 1;
       dispatch(opsCountsLoaded(null));
       return undefined;
     }
