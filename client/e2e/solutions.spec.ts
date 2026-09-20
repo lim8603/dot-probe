@@ -1,5 +1,6 @@
 import { apiToken, rowByName } from './helpers';
 import { SEED } from './seed-data';
+import { createRelease, createSeries, serverUsesFixtureKey } from './software';
 import { publishBackgroundVersion } from './background';
 import { expect, test } from './fixtures';
 
@@ -26,9 +27,13 @@ test('솔루션 생성→승격→클론→라이브 스위칭 + 이력', async 
   // 지워지므로 순서는 픽스처가 정한다(solutions → maps).
   const orgName = 'e2e-sol-org';
   const wiName = 'e2e-sol-wi';
+  const swName = 'e2e-sol-sw';
   cleanup.track('work-instructions', wiName);
   cleanup.track('solutions', solName);
   cleanup.track('solutions', cloneName);
+  // 솔루션 뒤에 등재한다 — 픽스처는 **등재 순서대로** 치우고, 계열을 먼저 지우면
+  // 그 판을 핀한 솔루션이 남은 채 원장이 갈린다.
+  cleanup.track('sw-packages', swName);
   cleanup.track('maps', mapName);
   cleanup.track('organizations', orgName);
   // 고정 이름이므로 이전 실행이 죽으며 남긴 행을 먼저 치운다 (#115, 이월 A9).
@@ -42,6 +47,18 @@ test('솔루션 생성→승격→클론→라이브 스위칭 + 이력', async 
   const org = (await orgRes.json()) as { id: string };
   // 선언 후보 — 시드 작업지시서를 쓰면 이 spec 의 승격이 그것을 핀해 버려서 다른
   // spec 의 편집이 v2 로 갈린다. 이 spec 이 제 것을 만들고 제가 치운다.
+  // SW 핀 (B47) — 계열 하나에 판 둘. 등록은 Developer 자리라 시드가 토큰을 갈아
+  // 끼운다(화면 조작은 admin 세션 그대로). 서버가 픽스처 OTA 키로 떠 있지 않으면
+  // 업로드가 422 이므로 그 단언만 건너뛴다 — spec 전체를 skip 하지 않는다.
+  const swReady = await serverUsesFixtureKey(request);
+  if (swReady) {
+    const seriesId = await createSeries(request, swName, org.id);
+    // 두 판 — 승격이 고르는 것은 **등록 시각 기준 최신**이다(0031: 문자열 정렬은
+    // `1.10.0 < 1.9.0` 이라 거짓말을 한다).
+    await createRelease(request, seriesId, '1.0.0');
+    await createRelease(request, seriesId, '1.1.0');
+  }
+
   const wiRes = await request.post('/api/v1/work-instructions', {
     ...auth,
     data: {
@@ -110,6 +127,17 @@ test('솔루션 생성→승격→클론→라이브 스위칭 + 이력', async 
   // 배경 핀은 구성 탭 첫 행 한 자리다(머리의 핀 줄은 마스터 1차 수정으로 걷혔다).
   await expect(page.getByTestId('solution-background-pin')).toContainText(mapName);
 
+  // SW 는 **계열**을 선언한다 — 판을 고르는 것은 승격이다 (B47 · ADR-020 §4).
+  if (swReady) {
+    const swPicker = page.getByTestId('solution-detail').getByPlaceholder('소프트웨어 선택');
+    await swPicker.click();
+    await page.getByRole('option', { name: swName }).click();
+    await page.keyboard.press('Escape');
+    await expect(page.getByTestId('solution-detail')).toContainText(
+      '승격 시 각 계열의 최신 버전으로 핀합니다',
+    );
+  }
+
   // ── 선언 (TASK-162 ⓑ): 초안이 선언하고, 승격이 그것을 머리 버전으로 얼린다 ──
   const wiPicker = page.getByTestId('solution-work-instructions-editor');
   await wiPicker.getByRole('combobox').click();
@@ -166,6 +194,10 @@ test('솔루션 생성→승격→클론→라이브 스위칭 + 이력', async 
   // 선언이 핀이 됐다: 라이브는 고를 칸이 아니라 얼린 `이름@v{n}` 을 읽는다.
   await page.getByRole('tab', { name: '구성' }).click();
   await expect(page.getByTestId('solution-work-instructions-pinned')).toContainText(`${wiName}@v1`);
+  // SW 도 같다 — 계열 이름만 있던 자리에 **등록 시각 기준 최신 판**이 붙는다.
+  if (swReady) {
+    await expect(page.getByTestId('solution-sw-pinned')).toContainText(`${swName}@1.1.0`);
+  }
 
   // ── 복사(clone): 새 Draft 상세로 이동, 배경 핀 유지 ──────────────────────
   // 행에도 같은 버튼이 서므로 상세 머리의 것을 고른다.

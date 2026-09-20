@@ -1,7 +1,7 @@
-import { createPrivateKey, sign as edSign } from 'node:crypto';
-import type { APIRequestContext, Page } from '@playwright/test';
+import type { Page } from '@playwright/test';
 import { expect, test } from './fixtures';
-import { DEVELOPER_PASS, DEVELOPER_USER, apiTokenAs, loginAs, rowByName } from './helpers';
+import { DEVELOPER_PASS, DEVELOPER_USER, loginAs, rowByName } from './helpers';
+import { createSeries, developerToken, serverUsesFixtureKey, signHex } from './software';
 
 /**
  * 소프트웨어 릴리즈 등록 실서버 E2E (TASK-058C → TASK-160 슬라이스 0).
@@ -22,74 +22,17 @@ import { DEVELOPER_PASS, DEVELOPER_USER, apiTokenAs, loginAs, rowByName } from '
  *
  *   OTA_PUBLIC_KEY=032fcd2723f63c50d7d2838bdfb7030369b4832952e802d6b3e9c02d7e49a5d4
  *
- * 아래 개인키는 위 공개키와 쌍인 **테스트 전용 픽스처**다(비밀 아님 — 운영
- * 키와 무관). 서버가 다른 키로 떠 있으면 성공 경로 테스트는 자동 skip 되고,
+ * 그 키와 쌍인 **테스트 전용 픽스처 개인키**(비밀 아님 — 운영 키와 무관)와 계열 ·
+ * 릴리즈 시드는 [`./software.ts`] 에 있다 — 솔루션 spec 도 SW 핀(B47)을 시드하느라
+ * 같은 것을 쓴다. 서버가 다른 키로 떠 있으면 성공 경로 테스트는 자동 skip 되고,
  * 실패 경로(잘못된 서명 → 422 배너)는 키와 무관하게 항상 돈다.
  */
-
-/** 픽스처 Ed25519 개인키 (PKCS#8) — 공개키는 파일 헤더 참조. */
-const FIXTURE_PRIVATE_KEY = createPrivateKey({
-  key: Buffer.from('MC4CAQAwBQYDK2VwBCIEIHkqwQrp+ywZw1VNr1e/efHPkKCSXToZQFhRiubr/Sty', 'base64'),
-  format: 'der',
-  type: 'pkcs8',
-});
-
-function signHex(data: Buffer): string {
-  return edSign(null, data, FIXTURE_PRIVATE_KEY).toString('hex');
-}
-
-/** 부트스트랩 Developer 의 API 토큰 — 그 자리가 없으면 `null`. */
-function developerToken(request: APIRequestContext): Promise<string | null> {
-  return apiTokenAs(request, DEVELOPER_USER, DEVELOPER_PASS);
-}
-
-/** 계열 하나를 API 로 세우고 그 id 를 돌려준다 — 릴리즈는 계열 아래에만 산다. */
-async function createSeries(request: APIRequestContext, name: string): Promise<string> {
-  const token = await developerToken(request);
-  const res = await request.post('/api/v1/sw-packages', {
-    headers: { Authorization: `Bearer ${token}` },
-    data: { name, target_device_type: 'server' },
-  });
-  expect(res.status(), await res.text()).toBe(201);
-  const created = (await res.json()) as { id: string };
-  return created.id;
-}
-
-/** 계열을 통째로 회수한다(릴리즈·빌드 동반) — 강제 삭제 API 가 세 단을 함께 든다. */
-async function dropSeries(request: APIRequestContext, id: string): Promise<void> {
-  const token = await developerToken(request);
-  await request.delete(`/api/v1/test-support/sw-packages/${id}`, {
-    headers: { Authorization: `Bearer ${token}` },
-  });
-}
 
 /** 소프트웨어 화면의 「릴리즈」 탭으로 간다 — 목록 제목이 설 때까지 기다린다. */
 async function openReleasesTab(page: Page): Promise<void> {
   await page.goto('/master/sw-packages');
   await page.getByRole('tab', { name: '릴리즈', exact: true }).click();
   await expect(page.getByRole('tab', { name: '릴리즈', exact: true })).toHaveAttribute('aria-selected', 'true');
-}
-
-/** 서버가 픽스처 키로 떠 있는지 — 서명 프로브 업로드로 판별 후 정리. */
-async function serverUsesFixtureKey(request: APIRequestContext): Promise<boolean> {
-  const token = await developerToken(request);
-  const bytes = Buffer.from('probe-key-probe');
-  const seriesId = await createSeries(request, 'e2e-key-probe');
-  try {
-    const res = await request.post('/api/v1/sw-releases', {
-      headers: { Authorization: `Bearer ${token}` },
-      multipart: {
-        package_id: seriesId,
-        version: '0.0.0',
-        os: 'linux',
-        signature: signHex(bytes),
-        file: { name: 'probe.bin', mimeType: 'application/octet-stream', buffer: bytes },
-      },
-    });
-    return res.ok();
-  } finally {
-    await dropSeries(request, seriesId);
-  }
 }
 
 // admin storageState 를 물려받으면 「추가」가 잠긴 화면을 본다 — 빈 세션에서 Developer 로 들어간다.
