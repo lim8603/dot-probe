@@ -3,6 +3,7 @@ import { fileURLToPath } from 'node:url';
 import { type APIRequestContext, type Page } from '@playwright/test';
 import { apiToken } from './helpers';
 import { expect, forceDeletePath, test, type Cleanup } from './fixtures';
+import { SEED } from './seed-data';
 // UI 문구는 번들에서 읽는다 — 하드코딩하면 번역을 고칠 때마다 테스트가 깨지고,
 // 그건 회귀가 아니다. 대신 **키와 구조**(data-chip/data-stat/role)를 고정한다.
 // 다국어 자체는 로케일 정합성 단위 테스트가 지킨다(src/locales/locales.test.ts).
@@ -503,10 +504,31 @@ async function seedLiveSolution(request: APIRequestContext, cleanup: Cleanup) {
     },
   });
 
-  await request.post(`/api/v1/solutions/${solution.id}/promote`, {
+  // 승격 게이트는 로봇 0대를 막는다(TASK-165 S1) — 시드 데모 로봇 한 대를 배정한다.
+  const units = (await (
+    await request.get(
+      `/api/v1/robot-instances?filter[serial_number]=${encodeURIComponent(SEED.robotSerial)}`,
+      auth,
+    )
+  ).json()) as { items: Array<{ id: string; model_id: string }> };
+  expect(units.items.length, 'seed demo robot').toBe(1);
+  await request.put(`/api/v1/solutions/${solution.id}/robot-assignments`, {
     ...auth,
-    data: { force_approved: false },
+    data: { robot_assignments: [{ model_id: units.items[0].model_id, instances: [units.items[0].id] }] },
   });
+
+  const promoted = (await (
+    await request.post(`/api/v1/solutions/${solution.id}/promote`, {
+      ...auth,
+      data: { force_approved: false },
+    })
+  ).json()) as { promoted: boolean; gate?: { checks?: Array<{ key: string; status: string; detail?: string | null }> } };
+  // 막히면 어느 항목인지 말한다 — 조용히 초안으로 남아 셀렉터가 비는 것이 종전 증상이었다.
+  const failed = (promoted.gate?.checks ?? [])
+    .filter((c) => c.status === 'failed')
+    .map((c) => `${c.key}: ${c.detail ?? ''}`)
+    .join(' / ');
+  expect(promoted.promoted, `승격 게이트 실패: ${failed}`).toBe(true);
   await request.post(`/api/v1/solutions/${solution.id}/start`, auth);
 
   return { name, solutionId: solution.id, mapId: map.id, auth };
@@ -1321,4 +1343,37 @@ test('관제 뷰 — 되감기 바 톱니 → 보존 설정 저장 왕복 (ADR-0
 
   // 저장 후엔 적용값과 같아져 저장 버튼이 다시 잠긴다(변경 없음).
   await expect(page.getByRole('button', { name: ko.retention.save })).toBeDisabled();
+});
+
+test('관제 맵 — 툴바 검색이 이름으로 찾아 그 자리로 데려간다 (B74)', async ({ page }) => {
+  await mockFleetSocket(page, frame());
+  await page.goto('/fleet');
+  await expect(page.getByRole('heading', { name: ko.title })).toBeVisible();
+
+  // 돋보기 → 표시 옵션과 같은 자리의 팝오버. 비어 있으면 전체가 선다(무엇을 찾을 수 있는지가 먼저).
+  await page.getByTestId('map-search-button').click();
+  const popover = page.getByTestId('map-search-popover');
+  await expect(popover).toBeVisible();
+  await expect(popover.getByTestId('map-search-hit').first()).toBeVisible();
+  await expect(popover.getByText(ko.map.searchKind.robot).first()).toBeVisible();
+
+  // 이름으로 좁힌다 — 데모 월드의 충전 도크 노드 하나.
+  await popover.getByRole('textbox').fill('충전 도크 1');
+  const hits = popover.getByTestId('map-search-hit');
+  await expect(hits).toHaveCount(1);
+  await expect(hits.first()).toContainText('N-CH1');
+  await expect(hits.first()).toContainText(ko.map.searchKind.node);
+
+  // 고르면 ① 팝오버가 닫히고 ② 맵에서 직접 누른 것과 같은 상태 — 그 노드의 객체 팝업이 선다.
+  await hits.first().click();
+  await expect(popover).toBeHidden();
+  const objectPopup = page.locator('[data-object-popup="node"]');
+  await expect(objectPopup).toBeVisible();
+  await expect(objectPopup).toContainText('충전 도크 1');
+
+  // 없는 이름은 글자로 말한다.
+  await page.getByTestId('map-search-button').click();
+  await popover.getByRole('textbox').fill('그런 이름 없음');
+  await expect(popover.getByText(ko.map.searchEmpty)).toBeVisible();
+  await expect(popover.getByTestId('map-search-hit')).toHaveCount(0);
 });

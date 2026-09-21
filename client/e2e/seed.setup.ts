@@ -96,6 +96,8 @@ setup('고정 데모 시드 — 아홉 뷰가 항상 볼 것을 갖게 한다', 
     width_mm: 600,
     depth_mm: 900,
     drive: 'differential',
+    // 적재 자리 하나 — 선언한 운반물을 나를 수 있어야 `payload_handling_covered` 가 돈다(TASK-165 S3).
+    payload_slots: { rows: 1, cols: 1, levels: 1, cells: [{ id: 'A1', row: 0, col: 0, level: 0 }] },
   });
   await ensure(api, token, 'robot-instances', 'serial_number', SEED.robotSerial, {
     model_id: modelId,
@@ -137,11 +139,26 @@ setup('고정 데모 시드 — 아홉 뷰가 항상 볼 것을 갖게 한다', 
     );
   }
 
+  // 운반물은 데모 월드보다 먼저 — 시드 솔루션이 이것을 나른다고 선언한다(TASK-165 S3).
+  const payloadId = await ensure(api, token, 'payloads', 'name', SEED.payload, {
+    name: SEED.payload,
+    material: 'Plastic',
+    weight_kg: 25,
+    instance_tracking: true,
+    // 적재 방식과 치수가 있어야 게이트가 「나를 수 있는가」와 적재 시 폭을 실제로 판정한다.
+    // 쿼터 파렛트(600 × 400) — 데모 AMR(600 폭)에 실려도 봉투가 안 넓어진다. 1,000 폭을 주면
+    // 적재 봉투가 남 회랑의 양방향 링크(1.87 m)에 걸려 시드가 승격되지 않는다(#210 실측).
+    handling: 'standard_single',
+    length_mm: 600,
+    width_mm: 400,
+    height_mm: 150,
+  });
+
   const mapId = await ensure(api, token, 'maps', 'name', SEED.map, {
     name: SEED.map,
     organization_id: organizationId,
   });
-  await ensureDemoWorld(api, token, mapId, modelId, equipmentIds, simInstanceIds);
+  await ensureDemoWorld(api, token, mapId, modelId, equipmentIds, simInstanceIds, payloadId);
 
   await ensure(api, token, 'job-templates', 'name', SEED.jobTemplate, {
     name: SEED.jobTemplate,
@@ -149,12 +166,6 @@ setup('고정 데모 시드 — 아홉 뷰가 항상 볼 것을 갖게 한다', 
     organization_id: organizationId,
   });
 
-  const payloadId = await ensure(api, token, 'payloads', 'name', SEED.payload, {
-    name: SEED.payload,
-    material: 'Plastic',
-    weight_kg: 25,
-    instance_tracking: true,
-  });
   await ensure(api, token, 'payload-instances', 'serial_number', SEED.payloadSerial, {
     payload_id: payloadId,
     serial_number: SEED.payloadSerial,
@@ -221,6 +232,7 @@ async function ensureDemoWorld(
   modelId: string,
   equipmentIds: string[],
   simInstanceIds: string[],
+  payloadId: string,
 ) {
   const auth = { headers: { Authorization: `Bearer ${token}` } };
 
@@ -285,7 +297,7 @@ async function ensureDemoWorld(
   const solution = (await (
     await api.post('/api/v1/solutions', {
       ...auth,
-      data: { name: SEED.solution, map_id: mapId },
+      data: { name: SEED.solution, map_id: mapId, payload_ids: [payloadId] },
     })
   ).json()) as { id: string };
 

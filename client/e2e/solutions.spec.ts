@@ -174,6 +174,13 @@ test('솔루션 생성→승격→클론→라이브 스위칭 + 이력', async 
   await page.keyboard.press('Escape');
   await expect(wiPicker).toContainText('승격 시 head 버전으로 핀합니다');
 
+  // ── 운반물 선언 (TASK-165 S3): 버전이 없어 핀이 없다 — 라이브도 선언을 그대로 읽는다 ──
+  const payloadPicker = page.getByTestId('solution-payloads-editor');
+  await payloadPicker.getByRole('combobox').click();
+  await page.getByRole('option', { name: SEED.payload }).click();
+  await page.keyboard.press('Escape');
+  await expect(payloadPicker).not.toContainText('승격 시 head 버전으로 핀합니다');
+
   // ── 승격 전 오버레이 시드 ────────────────────────────────────────────────
   // A3(#106) 이후 Layout Integrity 는 핀 팩뿐 아니라 **저장된 오버레이의 구조
   // 재검증**까지 요구한다 — 레이아웃이 비어 있는 솔루션은 라이브로 못 간다.
@@ -207,6 +214,7 @@ test('솔루션 생성→승격→클론→라이브 스위칭 + 이력', async 
   // 선언이 핀이 됐다: 라이브는 고를 칸이 아니라 얼린 `이름@v{n}` 을 읽는다.
   await page.getByRole('tab', { name: '구성' }).click();
   await expect(page.getByTestId('solution-work-instructions-pinned')).toContainText(`${wiName}@v1`);
+  await expect(page.getByTestId('solution-payloads-pinned')).toContainText(SEED.payload);
   // SW 도 같다 — 계열 이름만 있던 자리에 **등록 시각 기준 최신 판**이 붙는다.
   if (swReady) {
     await expect(page.getByTestId('solution-sw-pinned')).toContainText(`${swName}@1.1.0`);
