@@ -38,7 +38,7 @@
 |------|------|------|
 | OpenAI Codex / Cursor | `AGENTS.md` | 프로젝트 컨텍스트와 공통 자동화 트리거 |
 | Claude Code | `CLAUDE.md` | CLI 기반 시작 흐름과 설정 예시 |
-| Gemini Code Assist | `GEMINI.md` | IDE 채팅 시작 흐름 |
+| Gemini Antigravity | `GEMINI.md` | 에이전트형 IDE 시작 흐름 (Gemini Code Assist 에서 개명 — Master #209) |
 | GitHub Copilot | `.github/copilot-instructions.md` | IDE/에이전트형 사용 흐름 |
 
 ---

@@ -40,7 +40,7 @@ AI 코딩 도구는 세션이 끊기면 맥락을 잃기 쉽다.
 | OpenAI Codex | `AGENTS.md를 읽고 project_state.md, deliverable_plan.md, 내 my_state.md, 최신 세션 로그를 확인한 뒤 오늘 세션을 시작해줘.` |
 | Cursor | `AGENTS.md를 읽고 project_state.md, deliverable_plan.md, 내 my_state.md, 최신 세션 로그를 확인한 뒤 오늘 작업을 시작해줘.` |
 | Claude Code | `claude "CLAUDE.md를 읽고 오늘 세션을 시작해줘"` |
-| Gemini Code Assist | `GEMINI.md를 읽고 project_state.md, deliverable_plan.md, 내 my_state.md, 최신 세션 로그를 확인한 뒤 오늘 세션을 시작해줘.` |
+| Gemini Antigravity | `GEMINI.md를 읽고 project_state.md, deliverable_plan.md, 내 my_state.md, 최신 세션 로그를 확인한 뒤 오늘 세션을 시작해줘.` |
 | GitHub Copilot | Copilot Chat을 열고 대화를 시작하면 `.github/copilot-instructions.md`가 자동으로 로드된다. |
 
 ---

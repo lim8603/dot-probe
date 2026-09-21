@@ -75,7 +75,7 @@
 |------|------|----------|
 | `AGENTS.md` | ADD | Codex 진입점 추가 |
 | `CLAUDE.md` | ADD | Claude Code 진입점 추가 |
-| `GEMINI.md` | ADD | Gemini Code Assist 진입점 추가 |
+| `GEMINI.md` | ADD | Gemini Antigravity 진입점 추가 |
 | `.github/copilot-instructions.md` | ADD | GitHub Copilot 진입점 추가 |
 
 ### `.cowork` 루트
