@@ -2863,6 +2863,14 @@
             "format": "int64",
             "description": "Solutions whose roster (`robot_assignments`) names this model — JSON, no FK,\nso this count is the only thing standing between a delete and a dangling roster."
           },
+          "turning_radius_mm": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "Minimum turning radius, mm — steering drives only (TASK-165 S2); the\ngate's `turning_radius_fits` reads it. `None` = not entered."
+          },
           "updated_at": {
             "type": "string",
             "format": "date-time"
@@ -5045,6 +5053,14 @@
               "null"
             ],
             "description": "Model-level serial prefix (D6); omitted, `null` or blank = the setting applies."
+          },
+          "turning_radius_mm": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "Steering drives only; ignored (stored as sent) for the rest."
           },
           "width_mm": {
             "type": [

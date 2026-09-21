@@ -57,6 +57,8 @@ interface ModelFormValues {
   height_mm: string;
   max_payload_kg: string;
   reach_mm: string;
+  /** 회전 반경 (mm) — 조향식 구동일 때만 서는 칸 (TASK-165 S2 · 게이트 `turning_radius_fits`). */
+  turning_radius_mm: string;
   battery: string;
   comm: string;
   /** 모델별 시리얼 접두어(D6) — 비우면 전역 설정값. */
@@ -78,6 +80,7 @@ const EMPTY_FORM: ModelFormValues = {
   height_mm: '',
   max_payload_kg: '',
   reach_mm: '',
+  turning_radius_mm: '',
   battery: '',
   comm: '',
   serial_prefix: '',
@@ -141,6 +144,7 @@ export default function RobotsView() {
         depth_mm: positiveInt,
         height_mm: positiveInt,
         reach_mm: positiveInt,
+        turning_radius_mm: positiveInt,
         max_payload_kg: z
           .string()
           .trim()
@@ -181,6 +185,7 @@ export default function RobotsView() {
   const catalog = useRobotCatalog();
   const globalPrefix = useBatchPrefix('robot');
   const driveOptions = drivesFor(catalog, kindInForm);
+  const driveInForm = useWatch({ control: form.control, name: 'drive' });
 
   // 제조사는 같은 명부의 두 번째 역할이다 (ADR-030 Amendment 1) — 조직 조회를
   // 그대로 쓴다. 자유 문자열이던 시절의 텍스트 검색은 콤보 필터가 대신한다.
@@ -212,6 +217,7 @@ export default function RobotsView() {
         height_mm: str(data?.height_mm),
         max_payload_kg: str(data?.max_payload_kg),
         reach_mm: str(data?.reach_mm),
+        turning_radius_mm: str(data?.turning_radius_mm),
         battery: data?.battery ?? '',
         comm: data?.comm ?? '',
         serial_prefix: data?.serial_prefix ?? '',
@@ -286,6 +292,8 @@ export default function RobotsView() {
       max_payload_kg: values.max_payload_kg.trim() ? Number(values.max_payload_kg) : null,
       // 반경은 고정 계열의 모델 속성이다 — 이동 계열로 바꾸면 값도 함께 버린다.
       reach_mm: fixed ? optionalInt(values.reach_mm) : null,
+      // 회전 반경은 조향식만의 속성이다 — 제자리 회전 구동으로 바꾸면 값도 버린다.
+      turning_radius_mm: values.drive === 'steering' ? optionalInt(values.turning_radius_mm) : null,
       battery: values.battery.trim() || null,
       comm: values.comm.trim() || null,
       serial_prefix: values.serial_prefix.trim() || null,
@@ -401,6 +409,15 @@ export default function RobotsView() {
                       {
                         label: t('robots.detail.reach'),
                         value: selectedModel.reach_mm == null ? null : `${selectedModel.reach_mm} mm`,
+                      },
+                    ]
+                  : []),
+                ...(selectedModel.drive === 'steering'
+                  ? [
+                      {
+                        label: t('robots.detail.turningRadius'),
+                        value:
+                          selectedModel.turning_radius_mm == null ? null : `${selectedModel.turning_radius_mm} mm`,
                       },
                     ]
                   : []),
@@ -580,6 +597,22 @@ export default function RobotsView() {
               />
             )}
           />
+          {driveInForm === 'steering' && (
+          <Controller
+            name="turning_radius_mm"
+            control={form.control}
+            render={({ field, fieldState }) => (
+              <TextField
+                {...field}
+                label={t('robots.form.turningRadiusMm')}
+                size="small"
+                error={!!fieldState.error}
+                helperText={fieldState.error?.message ?? t('robots.form.turningRadiusHelp')}
+                slotProps={{ input: { inputMode: 'numeric' } }}
+              />
+            )}
+          />
+          )}
           {isFixedKind(kindInForm) && (
           <Controller
             name="reach_mm"

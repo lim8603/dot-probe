@@ -553,6 +553,7 @@
       "serialPrefix": "序列号前缀",
       "prefixGlobal": "全局设置（{{prefix}}）",
       "reach": "作业半径",
+      "turningRadius": "转弯半径",
       "drive": "驱动方式",
       "slots": "载货位",
       "noSlots": "无载货位 — 该型号不承载物料",
@@ -595,6 +596,8 @@
       "comm": "通信",
       "reachMm": "作业半径 (mm)",
       "reachHelp": "仅固定型 — 同一型号半径相同",
+      "turningRadiusMm": "转弯半径 (mm)",
+      "turningRadiusHelp": "仅转向式 — 晋级门禁会按每个转弯前后的链路长度核对",
       "slots": "载货位",
       "capabilityParamsHelp": "各能力的详细参数 — 保存时校验是否为有效 JSON 对象"
     },
@@ -1174,6 +1177,10 @@
       "link_speed_positive": "链路速度 > 0",
       "links_not_crossing": "链路无交叉 · 重叠",
       "port_reachable": "端口可达",
+      "link_fits_two_robots": "链路长度 vs 两台机器人",
+      "parallel_links_spaced": "平行链路间距",
+      "two_way_link_wide": "双向链路宽度",
+      "turning_radius_fits": "转弯半径",
       "rf_port_has_protocol": "RF 端口协议",
       "instruction_targets_resolve": "作业模板目的地解析",
       "background_assembles": "背景固定 · World IR 组装",
@@ -1216,6 +1223,18 @@
       },
       "port_reachable": {
         "pass": "每个启用端口都在机器人可达的节点上"
+      },
+      "link_fits_two_robots": {
+        "pass": "每条链路都能容纳两台最大的机器人"
+      },
+      "parallel_links_spaced": {
+        "pass": "平行链路间距不小于机器人宽度"
+      },
+      "two_way_link_wide": {
+        "pass": "每条双向链路都有两台机器人交会的宽度"
+      },
+      "turning_radius_fits": {
+        "pass": "所有转弯分配的机器人都能通过"
       },
       "rf_port_has_protocol": {
         "pass": "每个有通信 ID 的端口都有协议"
@@ -1730,6 +1749,8 @@
       "to": "到达节点",
       "speedLimit": "限速",
       "cost": "成本",
+      "width": "宽度",
+      "widthAuto": "由背景推算",
       "theta": "朝向角",
       "posX": "位置 X",
       "posY": "位置 Y",

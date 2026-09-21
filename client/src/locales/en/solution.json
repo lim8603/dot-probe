@@ -553,6 +553,7 @@
       "serialPrefix": "Serial prefix",
       "prefixGlobal": "Solution setting ({{prefix}})",
       "reach": "Working reach",
+      "turningRadius": "Turning radius",
       "drive": "Drive",
       "slots": "Payload slots",
       "noSlots": "No payload slots — this model carries nothing",
@@ -595,6 +596,8 @@
       "comm": "Comms",
       "reachMm": "Working reach (mm)",
       "reachHelp": "Fixed kinds only — same model, same reach",
+      "turningRadiusMm": "Turning radius (mm)",
+      "turningRadiusHelp": "Steering drives only — the promotion gate checks it against the links around each bend",
       "slots": "Payload slots",
       "capabilityParamsHelp": "Per-capability parameters — validated as a JSON object on save"
     },
@@ -1174,6 +1177,10 @@
       "link_speed_positive": "Link speed > 0",
       "links_not_crossing": "No crossing or overlapping links",
       "port_reachable": "Ports reachable",
+      "link_fits_two_robots": "Link length vs two robots",
+      "parallel_links_spaced": "Parallel link spacing",
+      "two_way_link_wide": "Two-way link width",
+      "turning_radius_fits": "Turning radius",
       "rf_port_has_protocol": "RF port protocol",
       "instruction_targets_resolve": "Job template targets resolve",
       "background_assembles": "Background pin · World IR assembly",
@@ -1216,6 +1223,18 @@
       },
       "port_reachable": {
         "pass": "Every enabled port stands on a reachable node"
+      },
+      "link_fits_two_robots": {
+        "pass": "Every link holds two of the largest robot"
+      },
+      "parallel_links_spaced": {
+        "pass": "Parallel links are at least a robot width apart"
+      },
+      "two_way_link_wide": {
+        "pass": "Every two-way link is wide enough for two robots to pass"
+      },
+      "turning_radius_fits": {
+        "pass": "Every bend can be turned by the assigned robots"
       },
       "rf_port_has_protocol": {
         "pass": "Every addressed port has a protocol"
@@ -1730,6 +1749,8 @@
       "to": "To node",
       "speedLimit": "Speed limit",
       "cost": "Cost",
+      "width": "Width",
+      "widthAuto": "from the background",
       "theta": "Heading",
       "posX": "Position X",
       "posY": "Position Y",

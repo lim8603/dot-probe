@@ -1362,13 +1362,80 @@ async fn field_checks(
     };
     let skeletons = declared_skeletons(state, &current.job_template_ids).await?;
     let charger_ratio = super::settings::charger_ratio(&state.pool).await?;
-    Ok(super::gate_checks::evaluate(&super::gate_checks::Inputs {
+    let mut checks = super::gate_checks::evaluate(&super::gate_checks::Inputs {
         assignments: &current.robot_assignments,
         overlay,
         charger_count,
         charger_ratio,
         skeletons: &skeletons,
-    }))
+    });
+    // S2 geometry — the assigned models' envelopes against the drawing, with
+    // the pinned background's walls for lane widths nobody typed in.
+    let robots = assigned_envelopes(state, &current.robot_assignments).await?;
+    let walls = match (overlay, current.map_version_id) {
+        (Some(_), Some(version_id)) => {
+            super::map_versions::structure_segments(state, current.map_id, version_id).await?
+        }
+        _ => None,
+    };
+    checks.extend(super::gate_geometry::evaluate(
+        &super::gate_geometry::Inputs {
+            overlay,
+            robots: &robots,
+            walls: walls.as_deref(),
+        },
+    ));
+    Ok(checks)
+}
+
+/// `(name, width_mm, depth_mm, drive, turning_radius_mm)` of one robot model.
+type EnvelopeRow = (
+    String,
+    Option<i32>,
+    Option<i32>,
+    Option<String>,
+    Option<i32>,
+);
+
+/// The roster's models as envelopes in metres — one per distinct model.
+async fn assigned_envelopes(
+    state: &AppState,
+    assignments: &Value,
+) -> ApiResult<Vec<super::gate_geometry::RobotEnvelope>> {
+    let mut ids: Vec<Uuid> = assignments
+        .as_array()
+        .map(|rows| {
+            rows.iter()
+                .filter_map(|row| row.get("model_id").and_then(Value::as_str))
+                .filter_map(|s| Uuid::parse_str(s).ok())
+                .collect()
+        })
+        .unwrap_or_default();
+    ids.sort_unstable();
+    ids.dedup();
+    if ids.is_empty() {
+        return Ok(Vec::new());
+    }
+    let rows: Vec<EnvelopeRow> = sqlx::query_as(
+        "SELECT name, width_mm, depth_mm, drive, turning_radius_mm
+         FROM robot_models WHERE id = ANY($1) ORDER BY name",
+    )
+    .bind(&ids)
+    .fetch_all(&state.pool)
+    .await?;
+    let metres = |mm: Option<i32>| mm.map(|v| f64::from(v) / 1000.0);
+    Ok(rows
+        .into_iter()
+        .map(
+            |(name, width, depth, drive, radius)| super::gate_geometry::RobotEnvelope {
+                name,
+                width_m: metres(width),
+                depth_m: metres(depth),
+                drive,
+                turning_radius_m: metres(radius),
+            },
+        )
+        .collect())
 }
 
 /// Enabled charger placements: registered units of the `Charger` kind plus

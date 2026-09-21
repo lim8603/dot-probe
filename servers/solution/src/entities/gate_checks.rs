@@ -128,24 +128,27 @@ fn chargers_enough(robots: usize, chargers: usize, ratio: f64) -> CheckResult {
     }
 }
 
-/// The enabled route graph plus the ports on it, read once.
-struct Layout<'a> {
+/// The enabled route graph plus the ports on it, read once. Shared with the
+/// geometry checks (`gate_geometry`).
+pub(crate) struct Layout<'a> {
     /// Enabled node id → position `[x, y]` (absent when not numeric).
-    nodes: HashMap<&'a str, Option<[f64; 2]>>,
+    pub nodes: HashMap<&'a str, Option<[f64; 2]>>,
     /// Enabled links whose endpoints are enabled nodes.
-    links: Vec<Link<'a>>,
-    ports: Vec<&'a Value>,
+    pub links: Vec<Link<'a>>,
+    pub ports: Vec<&'a Value>,
 }
 
-struct Link<'a> {
-    id: &'a str,
-    from: &'a str,
-    to: &'a str,
-    speed_limit: Option<f64>,
+pub(crate) struct Link<'a> {
+    pub id: &'a str,
+    pub from: &'a str,
+    pub to: &'a str,
+    pub speed_limit: Option<f64>,
+    /// The lane width someone measured, metres (link card 「폭」).
+    pub width: Option<f64>,
 }
 
 impl<'a> Layout<'a> {
-    fn read(obj: &'a serde_json::Map<String, Value>) -> Self {
+    pub(crate) fn read(obj: &'a serde_json::Map<String, Value>) -> Self {
         let nodes: HashMap<&str, Option<[f64; 2]>> = items(obj, "nodes")
             .iter()
             .filter(|n| is_enabled(n))
@@ -171,6 +174,7 @@ impl<'a> Layout<'a> {
                     from,
                     to,
                     speed_limit: l.get("speed_limit").and_then(Value::as_f64),
+                    width: l.get("width").and_then(Value::as_f64),
                 })
             })
             .collect();

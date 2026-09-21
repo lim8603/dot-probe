@@ -625,10 +625,10 @@ export function LinkCard({
   const enabled = commonValue(links.map((l) => l.enabled !== false));
   const speed = commonValue(links.map((l) => l.speed_limit ?? null));
   const cost = commonValue(links.map((l) => l.cost ?? null));
+  const width = commonValue(links.map((l) => l.width ?? null));
 
-  const setNumber = (key: 'speed_limit' | 'cost', next: number | null) => {
-    const patch = (value: number | undefined): Partial<OverlayLink> =>
-      key === 'speed_limit' ? { speed_limit: value } : { cost: value };
+  const setNumber = (key: 'speed_limit' | 'cost' | 'width', next: number | null) => {
+    const patch = (value: number | undefined): Partial<OverlayLink> => ({ [key]: value });
     const commands = links.map(
       (link): EditorCommand => ({
         kind: 'edit',
@@ -732,6 +732,20 @@ export function LinkCard({
           testId="link-cost"
           ariaLabel={t('layoutEditor.properties.cost')}
           onCommit={(next) => setNumber('cost', next)}
+        />
+      </Row>
+      {/* 잰 차선 폭 — 비우면 승격 게이트가 배경 벽에서 잰다(TASK-165 S2 · Master #209). */}
+      <Row label={t('layoutEditor.properties.width')}>
+        <NumberField
+          key={`${links.map((l) => l.id).join('|')}-width`}
+          value={width.mixed ? null : width.value}
+          placeholder={width.mixed ? t('layoutEditor.properties.mixed') : t('layoutEditor.properties.widthAuto')}
+          unit="m"
+          min={0}
+          readOnly={readOnly}
+          testId="link-width"
+          ariaLabel={t('layoutEditor.properties.width')}
+          onCommit={(next) => setNumber('width', next)}
         />
       </Row>
       <UseRow

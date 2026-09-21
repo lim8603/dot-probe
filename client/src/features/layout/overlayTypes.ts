@@ -82,6 +82,8 @@ export interface OverlayLink extends Switchable {
   to: string;
   speed_limit?: number;
   cost?: number;
+  /** 잰 차선 폭 (m) — 없으면 게이트가 배경 벽에서 잰다 (TASK-165 S2). */
+  width?: number;
 }
 
 /**
@@ -369,6 +371,7 @@ function parseLink(raw: unknown): OverlayLink[] {
       to: l.to,
       ...(typeof l.speed_limit === 'number' ? { speed_limit: l.speed_limit } : {}),
       ...(typeof l.cost === 'number' ? { cost: l.cost } : {}),
+      ...(typeof l.width === 'number' ? { width: l.width } : {}),
       ...parseEnabled(l.enabled),
     },
   ];

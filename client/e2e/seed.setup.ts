@@ -92,6 +92,10 @@ setup('고정 데모 시드 — 아홉 뷰가 항상 볼 것을 갖게 한다', 
     // 제조사 = 조직 참조 (ADR-030 Amendment 1) — 시드 조직이 제조사 역할도 맡는다.
     manufacturer_id: organizationId,
     robot_type: 'AMR',
+    // 치수와 구동방식이 있어야 승격 게이트의 기하 검사가 「미실행」이 아니라 실제로 돈다(TASK-165 S2).
+    width_mm: 600,
+    depth_mm: 900,
+    drive: 'differential',
   });
   await ensure(api, token, 'robot-instances', 'serial_number', SEED.robotSerial, {
     model_id: modelId,

@@ -153,6 +153,9 @@ pub struct RobotModel {
     /// Working reach, mm — fixed kinds only (arms). A model property: same model,
     /// same reach (design A reply #189). `None` for mobile kinds.
     pub reach_mm: Option<i32>,
+    /// Minimum turning radius, mm — steering drives only (TASK-165 S2); the
+    /// gate's `turning_radius_fits` reads it. `None` = not entered.
+    pub turning_radius_mm: Option<i32>,
     /// One of [`ROBOT_KINDS`].
     pub robot_kind: String,
     /// Drive type from the kind family's set ([`drives_for`]); `None` for fixed kinds.
@@ -204,6 +207,9 @@ pub struct UpsertRobotModel {
     pub comm: Option<String>,
     #[serde(default)]
     pub reach_mm: Option<i32>,
+    /// Steering drives only; ignored (stored as sent) for the rest.
+    #[serde(default)]
+    pub turning_radius_mm: Option<i32>,
     /// Defaults to `amr` — the most common kind (every model before 0047 was mobile).
     #[serde(default = "default_kind")]
     pub robot_kind: String,
@@ -259,6 +265,7 @@ fn validate(body: &UpsertRobotModel) -> ApiResult<()> {
         ("depth_mm", body.depth_mm),
         ("height_mm", body.height_mm),
         ("reach_mm", body.reach_mm),
+        ("turning_radius_mm", body.turning_radius_mm),
     ] {
         if value.is_some_and(|v| v <= 0) {
             return Err(ApiError::Validation(format!("{name} must be positive")));
@@ -380,8 +387,9 @@ async fn create(
             (name, manufacturer_id, robot_type, capabilities, capability_params,
              kinematics_model, localization_strategy, width_mm, depth_mm, height_mm,
              max_payload_kg, battery, comm, robot_kind, payload_slots, reach_mm,
-             drive, multi_load, serial_prefix)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19)
+             drive, multi_load, serial_prefix, turning_radius_mm)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19,
+                 $20)
          RETURNING id",
     )
     .bind(&body.name)
@@ -403,6 +411,7 @@ async fn create(
     .bind(tidy(body.drive.as_deref()))
     .bind(body.multi_load)
     .bind(tidy(body.serial_prefix.as_deref()))
+    .bind(body.turning_radius_mm)
     .fetch_one(&state.pool)
     .await?;
     let row = fetch_row(&state, id).await?.ok_or(ApiError::NotFound)?;
@@ -425,7 +434,7 @@ async fn update(
             width_mm = $10, depth_mm = $11, height_mm = $12, max_payload_kg = $13,
             battery = $14, comm = $15, robot_kind = $16, payload_slots = $17,
             reach_mm = $18, drive = $19, multi_load = $20, serial_prefix = $21,
-            updated_at = now()
+            turning_radius_mm = $22, updated_at = now()
          WHERE id = $1 AND ($9::timestamptz IS NULL OR updated_at = $9)
          RETURNING id",
     )
@@ -450,6 +459,7 @@ async fn update(
     .bind(tidy(body.drive.as_deref()))
     .bind(body.multi_load)
     .bind(tidy(body.serial_prefix.as_deref()))
+    .bind(body.turning_radius_mm)
     .fetch_optional(&state.pool)
     .await?;
     if updated.is_none() {

@@ -553,6 +553,7 @@
       "serialPrefix": "시리얼 접두어",
       "prefixGlobal": "전역 설정 ({{prefix}})",
       "reach": "작업 반경",
+      "turningRadius": "회전 반경",
       "drive": "구동 방식",
       "slots": "적재 자리",
       "noSlots": "적재 자리 없음 — 운반물을 싣지 않는 모델입니다",
@@ -595,6 +596,8 @@
       "comm": "통신",
       "reachMm": "작업 반경 (mm)",
       "reachHelp": "고정 계열만 — 같은 모델은 같은 반경입니다",
+      "turningRadiusMm": "회전 반경 (mm)",
+      "turningRadiusHelp": "조향식만 — 승격 게이트가 꺾임마다 앞뒤 링크 길이와 대조합니다",
       "slots": "적재 자리",
       "capabilityParamsHelp": "능력별 세부 파라미터 — 저장 시 유효한 JSON 객체인지 검사합니다"
     },
@@ -1174,6 +1177,10 @@
       "link_speed_positive": "링크 속도 > 0",
       "links_not_crossing": "링크 교차 · 겹침 없음",
       "port_reachable": "포트 도달 가능",
+      "link_fits_two_robots": "링크 길이 vs 로봇 두 대",
+      "parallel_links_spaced": "나란한 링크 간격",
+      "two_way_link_wide": "양방향 링크 폭",
+      "turning_radius_fits": "회전 반경",
       "rf_port_has_protocol": "RF 포트 규약",
       "instruction_targets_resolve": "작업양식 목적지 해석",
       "background_assembles": "배경 핀 · 월드 IR 조립",
@@ -1216,6 +1223,18 @@
       },
       "port_reachable": {
         "pass": "켜진 포트마다 로봇이 닿는 노드가 있습니다"
+      },
+      "link_fits_two_robots": {
+        "pass": "모든 링크에 가장 큰 로봇 두 대가 설 수 있습니다"
+      },
+      "parallel_links_spaced": {
+        "pass": "나란한 링크가 로봇 폭 이상 떨어져 있습니다"
+      },
+      "two_way_link_wide": {
+        "pass": "양방향 링크마다 로봇 두 대가 교행할 폭이 있습니다"
+      },
+      "turning_radius_fits": {
+        "pass": "모든 꺾임을 배정 로봇이 돌 수 있습니다"
       },
       "rf_port_has_protocol": {
         "pass": "통신 ID 가 있는 포트마다 규약이 있습니다"
@@ -1730,6 +1749,8 @@
       "to": "도착 노드",
       "speedLimit": "제한 속도",
       "cost": "비용",
+      "width": "폭",
+      "widthAuto": "배경에서 자동",
       "theta": "방향각",
       "posX": "위치 X",
       "posY": "위치 Y",

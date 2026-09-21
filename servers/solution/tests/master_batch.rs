@@ -577,6 +577,21 @@ async fn payload_dimensions_handling_label_rule_and_field_values() {
     )
     .await;
     assert_eq!(model["reach_mm"], 1200);
+    // TASK-165 S2 — a steering model's turning radius rides the same path.
+    let truck = create_model(
+        &app,
+        json!({ "name": common::name("truck"), "robot_kind": "amr", "drive": "steering", "turning_radius_mm": 1500 }),
+    )
+    .await;
+    assert_eq!(truck["turning_radius_mm"], 1500);
+    let (status, body) = common::send(
+        &app,
+        "POST",
+        "/api/v1/robot-models",
+        Some(json!({ "name": common::name("truck0"), "turning_radius_mm": 0 })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
     let (status, body) = common::send(
         &app,
         "POST",

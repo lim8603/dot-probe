@@ -1385,6 +1385,12 @@ export interface components {
              *     so this count is the only thing standing between a delete and a dangling roster.
              */
             solution_count: number;
+            /**
+             * Format: int32
+             * @description Minimum turning radius, mm — steering drives only (TASK-165 S2); the
+             *     gate's `turning_radius_fits` reads it. `None` = not entered.
+             */
+            turning_radius_mm?: number | null;
             /** Format: date-time */
             updated_at: string;
             /**
@@ -2360,6 +2366,11 @@ export interface components {
             robot_type?: string | null;
             /** @description Model-level serial prefix (D6); omitted, `null` or blank = the setting applies. */
             serial_prefix?: string | null;
+            /**
+             * Format: int32
+             * @description Steering drives only; ignored (stored as sent) for the rest.
+             */
+            turning_radius_mm?: number | null;
             /** Format: int32 */
             width_mm?: number | null;
         };

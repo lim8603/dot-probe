@@ -568,7 +568,8 @@ fn validate_links(
         }
 
         // probe-world RouteLink: speed_limit(m/s)·cost 는 선택이되 음수 금지.
-        for field in ["speed_limit", "cost"] {
+        // width(m) 는 사람이 잰 차선 폭 — 게이트가 배경 벽 대신 읽는다(TASK-165 S2).
+        for field in ["speed_limit", "cost", "width"] {
             if let Some(value) = l.get(field) {
                 let ok = value.as_f64().is_some_and(|v| v >= 0.0);
                 if !ok {

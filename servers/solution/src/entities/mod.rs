@@ -10,6 +10,7 @@ pub mod equipment_types;
 pub mod equipments;
 pub mod gate_catalog;
 pub mod gate_checks;
+pub mod gate_geometry;
 pub mod job_templates;
 pub mod map_versions;
 pub mod maps;

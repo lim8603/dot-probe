@@ -32,6 +32,10 @@ struct Seed {
 /// A map with one published version, a registered unit of the system
 /// Conveyor type, one payload type, one job template with two slots, and a
 /// draft solution whose overlay places the unit with two ports.
+#[expect(
+    clippy::too_many_lines,
+    reason = "one site seeded end to end — unit, payload, template, solution, overlay"
+)]
 async fn seed(fx: &Fixture) -> Seed {
     let map_id: Uuid = sqlx::query_scalar("INSERT INTO maps (name) VALUES ($1) RETURNING id")
         .bind(name("rs-map"))

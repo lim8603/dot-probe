@@ -1125,28 +1125,40 @@ async fn get_source(
     Path((map_id, version_id)): Path<(Uuid, Uuid)>,
 ) -> ApiResult<Json<MapVersionSource>> {
     let version = fetch(&state, map_id, version_id).await?;
+    let source = load_source(&version).await?;
+    Ok(Json(MapVersionSource {
+        version_id: version.id,
+        version_no: version.version_no,
+        source_format: version.source_format,
+        source,
+        crs: version.crs.0,
+        extent: version.extent.0,
+    }))
+}
+
+/// The version's vector document as [`get_source`] answers it.
+///
+/// # Errors
+///
+/// The stored copy is missing or does not parse.
+pub(crate) async fn load_source(version: &MapVersion) -> ApiResult<VectorSource> {
     let path = FsPath::new(&version.storage_path).join(source_file_name(&version.source_format));
-    let source = match version.source_format.as_str() {
+    let bytes = tokio::fs::read(&path)
+        .await
+        .map_err(|err| ApiError::Internal(format!("version source is missing on disk: {err}")))?;
+    match version.source_format.as_str() {
         SOURCE_FORMAT_PNG => {
-            let bytes = tokio::fs::read(&path).await.map_err(|err| {
-                ApiError::Internal(format!("version source is missing on disk: {err}"))
-            })?;
             let image = decode_png(&bytes)
                 .map_err(|err| ApiError::Internal(format!("stored PNG does not decode: {err}")))?;
-            frame_document(f64::from(image.width()), f64::from(image.height()))
+            Ok(frame_document(
+                f64::from(image.width()),
+                f64::from(image.height()),
+            ))
         }
-        SOURCE_FORMAT_VEC => {
-            let bytes = tokio::fs::read(&path).await.map_err(|err| {
-                ApiError::Internal(format!("version source is missing on disk: {err}"))
-            })?;
-            serde_json::from_slice::<VectorSource>(&bytes).map_err(|err| {
-                ApiError::Internal(format!("stored vector source does not parse: {err}"))
-            })?
-        }
+        SOURCE_FORMAT_VEC => serde_json::from_slice::<VectorSource>(&bytes).map_err(|err| {
+            ApiError::Internal(format!("stored vector source does not parse: {err}"))
+        }),
         _ => {
-            let bytes = tokio::fs::read(&path).await.map_err(|err| {
-                ApiError::Internal(format!("version source is missing on disk: {err}"))
-            })?;
             let document = parse_dxf(&bytes).map_err(|err| cad_error(&err))?;
             let semantics: HashMap<&str, LayerSemantic> = version
                 .layer_mapping
@@ -1154,7 +1166,7 @@ async fn get_source(
                 .iter()
                 .map(|m| (m.layer.as_str(), m.semantic))
                 .collect();
-            VectorSource {
+            Ok(VectorSource {
                 layers: document
                     .layers
                     .iter()
@@ -1177,17 +1189,54 @@ async fn get_source(
                         y2: seg.y2,
                     })
                     .collect(),
-            }
+            })
+        }
+    }
+}
+
+/// The pinned background's structure (wall) segments in site metres — what
+/// the gate measures corridor widths against (TASK-165 S2). `Ok(None)` when
+/// the version's source cannot be read: the walls are then *unknown*, and the
+/// gate says so instead of failing the whole promotion on a stale file.
+///
+/// # Errors
+///
+/// Database errors only.
+pub(crate) async fn structure_segments(
+    state: &AppState,
+    map_id: Uuid,
+    version_id: Uuid,
+) -> ApiResult<Option<Vec<[[f64; 2]; 2]>>> {
+    let version = match fetch(state, map_id, version_id).await {
+        Ok(version) => version,
+        Err(ApiError::NotFound) => return Ok(None),
+        Err(err) => return Err(err),
+    };
+    let source = match load_source(&version).await {
+        Ok(source) => source,
+        Err(err) => {
+            tracing::warn!(%version_id, %err, "background source unreadable — the gate treats its walls as unknown");
+            return Ok(None);
         }
     };
-    Ok(Json(MapVersionSource {
-        version_id: version.id,
-        version_no: version.version_no,
-        source_format: version.source_format,
-        source,
-        crs: version.crs.0,
-        extent: version.extent.0,
-    }))
+    let crs = &version.crs.0;
+    Ok(Some(
+        source
+            .segments
+            .iter()
+            .filter(|seg| {
+                source
+                    .layers
+                    .get(seg.layer as usize)
+                    .is_some_and(|layer| layer.semantic == LayerSemantic::Structure)
+            })
+            .map(|seg| {
+                let (x1, y1) = crs.apply(seg.x1, seg.y1);
+                let (x2, y2) = crs.apply(seg.x2, seg.y2);
+                [[x1, y1], [x2, y2]]
+            })
+            .collect(),
+    ))
 }
 
 /// Close out jobs that a restart orphaned (ADR-028 §7, single instance).

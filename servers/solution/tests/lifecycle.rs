@@ -850,6 +850,10 @@ async fn promote_fails_on_an_unreachable_route_graph_and_names_the_nodes() {
 /// is a blocking failure, a roster larger than the enabled nodes is another,
 /// and the charger ratio is advisory: on record, never in the way.
 #[tokio::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "three verdicts on one solution — splitting would hide that the roster is the only thing that changes"
+)]
 async fn promote_refuses_an_empty_roster_and_names_the_composition_checks() {
     let Some(fx) = fixture().await else {
         eprintln!("skipping: TEST_DATABASE_URL not set");

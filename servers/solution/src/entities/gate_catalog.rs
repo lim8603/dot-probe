@@ -67,6 +67,10 @@ pub const LINKS_UNIQUE: &str = "links_unique";
 pub const LINK_SPEED_POSITIVE: &str = "link_speed_positive";
 pub const LINKS_NOT_CROSSING: &str = "links_not_crossing";
 pub const PORT_REACHABLE: &str = "port_reachable";
+pub const LINK_FITS_TWO_ROBOTS: &str = "link_fits_two_robots";
+pub const PARALLEL_LINKS_SPACED: &str = "parallel_links_spaced";
+pub const TWO_WAY_LINK_WIDE: &str = "two_way_link_wide";
+pub const TURNING_RADIUS_FITS: &str = "turning_radius_fits";
 pub const RF_PORT_HAS_PROTOCOL: &str = "rf_port_has_protocol";
 pub const INSTRUCTION_TARGETS_RESOLVE: &str = "instruction_targets_resolve";
 pub const PINS_RESOLVE: &str = "pins_resolve";
@@ -76,9 +80,10 @@ pub const BENCHMARK: &str = "benchmark";
 pub const CONTRACT: &str = "contract";
 
 /// Everything the gate knows how to record, in display order. The S1 field
-/// checks (`gate_checks`), the layout · pin checks (`solutions::promote`), and
-/// the three MS-006 checks recorded as `skipped` until their engines land.
-/// The rest of the #209 field list joins as its material arrives (TASK-165 S2+).
+/// checks (`gate_checks`), the S2 geometry checks (`gate_geometry`), the
+/// layout · pin checks (`solutions::promote`), and the three MS-006 checks
+/// recorded as `skipped` until their engines land. The rest of the #209 field
+/// list joins as its material arrives (TASK-165 S3+).
 pub const CATALOG: &[CheckSpec] = &[
     spec_of(
         ROBOTS_ASSIGNED,
@@ -114,6 +119,26 @@ pub const CATALOG: &[CheckSpec] = &[
     spec_of(
         PORT_REACHABLE,
         GateGroup::RouteGraph,
+        GateSeverity::Blocking,
+    ),
+    spec_of(
+        LINK_FITS_TWO_ROBOTS,
+        GateGroup::Geometry,
+        GateSeverity::Blocking,
+    ),
+    spec_of(
+        PARALLEL_LINKS_SPACED,
+        GateGroup::Geometry,
+        GateSeverity::Blocking,
+    ),
+    spec_of(
+        TWO_WAY_LINK_WIDE,
+        GateGroup::Geometry,
+        GateSeverity::Blocking,
+    ),
+    spec_of(
+        TURNING_RADIUS_FITS,
+        GateGroup::Geometry,
         GateSeverity::Blocking,
     ),
     spec_of(

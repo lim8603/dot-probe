@@ -1,0 +1,619 @@
+//! Promotion gate — geometry (TASK-165 S2): does the widest assigned robot
+//! actually fit the route drawing?
+//!
+//! Pure over the enriched overlay, the assigned models' envelopes and the
+//! pinned background's structure (wall) segments. The robot envelope is the
+//! model's `width_mm` × `depth_mm`; the loaded footprint joins when the
+//! solution declares what it carries (S3) — until then the envelope is the
+//! robot alone. Nothing here invents a number: a missing dimension, an unknown
+//! corridor width or an undeclared drive records `skipped` with the reason.
+
+use std::collections::HashMap;
+
+use serde_json::Value;
+
+use super::gate_catalog::{self as cat, CheckResult};
+use super::gate_checks::{Layout, Link};
+
+/// One assigned robot model, in metres.
+pub(crate) struct RobotEnvelope {
+    pub name: String,
+    pub width_m: Option<f64>,
+    pub depth_m: Option<f64>,
+    /// `drives_for` vocabulary; `None` = not declared.
+    pub drive: Option<String>,
+    /// Minimum turning radius — meaningful for `steering` drives only.
+    pub turning_radius_m: Option<f64>,
+}
+
+pub(crate) struct Inputs<'a> {
+    pub overlay: Option<&'a Value>,
+    pub robots: &'a [RobotEnvelope],
+    /// Structure segments of the pinned background in site metres. `None` =
+    /// the background could not be read — walls unknown, not absent.
+    pub walls: Option<&'a [[[f64; 2]; 2]]>,
+}
+
+const NO_OVERLAY: &str = "오버레이가 먼저 구조 검증을 통과해야 합니다";
+const NO_DIMENSIONS: &str =
+    "배정 로봇 모델에 폭 · 깊이 치수가 없습니다 — 로봇 모델 기준정보에 입력하세요";
+const IDS_SHOWN: usize = 5;
+/// Links within this angle of each other count as parallel lanes.
+const PARALLEL_DEG: f64 = 15.0;
+/// A bend smaller than this is a straight run.
+const STRAIGHT_DEG: f64 = 5.0;
+const STEERING: &str = "steering";
+
+pub(crate) fn evaluate(inputs: &Inputs<'_>) -> Vec<CheckResult> {
+    let Some(obj) = inputs.overlay.and_then(Value::as_object) else {
+        return [
+            cat::LINK_FITS_TWO_ROBOTS,
+            cat::PARALLEL_LINKS_SPACED,
+            cat::TWO_WAY_LINK_WIDE,
+            cat::TURNING_RADIUS_FITS,
+        ]
+        .into_iter()
+        .map(|key| CheckResult::skipped(key, NO_OVERLAY))
+        .collect();
+    };
+    let layout = Layout::read(obj);
+    let segments: Vec<Seg<'_>> = layout
+        .links
+        .iter()
+        .filter_map(|link| {
+            let a = (*layout.nodes.get(link.from)?)?;
+            let b = (*layout.nodes.get(link.to)?)?;
+            Some(Seg { link, a, b })
+        })
+        .collect();
+    vec![
+        link_fits_two_robots(&segments, inputs.robots),
+        parallel_links_spaced(&segments, inputs.robots),
+        two_way_link_wide(&segments, inputs.robots, inputs.walls),
+        turning_radius_fits(&segments, inputs.robots),
+    ]
+}
+
+/// A drawn link with both node positions known.
+struct Seg<'a> {
+    link: &'a Link<'a>,
+    a: [f64; 2],
+    b: [f64; 2],
+}
+
+impl Seg<'_> {
+    fn len(&self) -> f64 {
+        (self.b[0] - self.a[0]).hypot(self.b[1] - self.a[1])
+    }
+
+    /// Unit direction a → b; `None` for a zero-length link.
+    fn dir(&self) -> Option<[f64; 2]> {
+        let len = self.len();
+        (len > 1e-9).then(|| [(self.b[0] - self.a[0]) / len, (self.b[1] - self.a[1]) / len])
+    }
+
+    fn shares_node(&self, other: &Self) -> bool {
+        self.link.from == other.link.from
+            || self.link.from == other.link.to
+            || self.link.to == other.link.from
+            || self.link.to == other.link.to
+    }
+}
+
+fn dot(u: [f64; 2], v: [f64; 2]) -> f64 {
+    u[0].mul_add(v[0], u[1] * v[1])
+}
+
+fn cross(u: [f64; 2], v: [f64; 2]) -> f64 {
+    u[0].mul_add(v[1], -(u[1] * v[0]))
+}
+
+fn sub(p: [f64; 2], q: [f64; 2]) -> [f64; 2] {
+    [p[0] - q[0], p[1] - q[1]]
+}
+
+fn summarise(items: &[String]) -> String {
+    let head = items
+        .iter()
+        .take(IDS_SHOWN)
+        .cloned()
+        .collect::<Vec<_>>()
+        .join(", ");
+    if items.len() > IDS_SHOWN {
+        format!("{head} 외 {}개", items.len() - IDS_SHOWN)
+    } else {
+        head
+    }
+}
+
+/// The largest circumscribed radius among the assigned models — what a robot
+/// turning in place at a node sweeps — and whose it is.
+fn widest_radius(robots: &[RobotEnvelope]) -> Option<(f64, &str)> {
+    robots
+        .iter()
+        .filter_map(|r| Some((r.width_m?.hypot(r.depth_m?) / 2.0, r.name.as_str())))
+        .max_by(|a, b| a.0.total_cmp(&b.0))
+}
+
+fn widest_width(robots: &[RobotEnvelope]) -> Option<(f64, &str)> {
+    robots
+        .iter()
+        .filter_map(|r| Some((r.width_m?, r.name.as_str())))
+        .max_by(|a, b| a.0.total_cmp(&b.0))
+}
+
+/// Two of the widest robot standing on a link's two nodes must not touch:
+/// link length ≥ 2 × the circumscribed radius (Master #209 — "가장 넓은 로봇
+/// 기준 두 노드에 세워놨을 때 부딪치지 않는지").
+fn link_fits_two_robots(segments: &[Seg<'_>], robots: &[RobotEnvelope]) -> CheckResult {
+    let Some((radius, model)) = widest_radius(robots) else {
+        return CheckResult::skipped(cat::LINK_FITS_TWO_ROBOTS, NO_DIMENSIONS);
+    };
+    let need = 2.0 * radius;
+    let short: Vec<String> = segments
+        .iter()
+        .filter(|s| s.len() < need)
+        .map(|s| format!("{} ({:.2} m)", s.link.id, s.len()))
+        .collect();
+    if short.is_empty() {
+        CheckResult::passed(cat::LINK_FITS_TWO_ROBOTS)
+    } else {
+        CheckResult::failed(
+            cat::LINK_FITS_TWO_ROBOTS,
+            format!(
+                "「{model}」 두 대가 양 끝에 서기엔 짧은 링크 {}개 (필요 {need:.2} m): {} — 노드를 벌리거나 예외로 두세요",
+                short.len(),
+                summarise(&short)
+            ),
+        )
+    }
+}
+
+/// Two lanes side by side closer than the widest robot cannot be used at the
+/// same time — passing robots would meet.
+fn parallel_links_spaced(segments: &[Seg<'_>], robots: &[RobotEnvelope]) -> CheckResult {
+    let Some((width, model)) = widest_width(robots) else {
+        return CheckResult::skipped(cat::PARALLEL_LINKS_SPACED, NO_DIMENSIONS);
+    };
+    let sin_limit = PARALLEL_DEG.to_radians().sin();
+    let mut tight = Vec::new();
+    for (i, first) in segments.iter().enumerate() {
+        let Some(u) = first.dir() else { continue };
+        for second in &segments[i + 1..] {
+            if first.shares_node(second) {
+                continue;
+            }
+            let Some(v) = second.dir() else { continue };
+            if cross(u, v).abs() > sin_limit {
+                continue;
+            }
+            // Where the second lane runs alongside the first.
+            let t1 = dot(sub(second.a, first.a), u);
+            let t2 = dot(sub(second.b, first.a), u);
+            let overlap = t1.max(t2).min(first.len()) - t1.min(t2).max(0.0);
+            if overlap <= 1e-6 {
+                continue;
+            }
+            let gap = f64::midpoint(
+                cross(u, sub(second.a, first.a)).abs(),
+                cross(u, sub(second.b, first.a)).abs(),
+            );
+            if gap < width {
+                tight.push(format!(
+                    "{} ∥ {} ({gap:.2} m)",
+                    first.link.id, second.link.id
+                ));
+            }
+        }
+    }
+    if tight.is_empty() {
+        CheckResult::passed(cat::PARALLEL_LINKS_SPACED)
+    } else {
+        CheckResult::failed(
+            cat::PARALLEL_LINKS_SPACED,
+            format!(
+                "「{model}」 폭 {width:.2} m 보다 좁게 나란한 링크 {}쌍: {} — 한쪽을 옮기거나 예외로 두세요",
+                tight.len(),
+                summarise(&tight)
+            ),
+        )
+    }
+}
+
+/// A reverse pair (`a→b` · `b→a`) is a two-way lane: it needs room for two of
+/// the widest robot to pass. The lane's width is the link card's `width`
+/// when someone measured it, else the corridor the background's walls leave
+/// around the link (Master #209 — nobody types a width the server could
+/// derive); with neither the pair is unknown, and unknown is `skipped`.
+fn two_way_link_wide(
+    segments: &[Seg<'_>],
+    robots: &[RobotEnvelope],
+    walls: Option<&[[[f64; 2]; 2]]>,
+) -> CheckResult {
+    let Some((width, model)) = widest_width(robots) else {
+        return CheckResult::skipped(cat::TWO_WAY_LINK_WIDE, NO_DIMENSIONS);
+    };
+    let need = 2.0 * width;
+    let mut narrow = Vec::new();
+    let mut unknown = Vec::new();
+    for (i, first) in segments.iter().enumerate() {
+        for second in &segments[i + 1..] {
+            if !(first.link.from == second.link.to && first.link.to == second.link.from) {
+                continue;
+            }
+            let pair = format!("{} ⇄ {}", first.link.id, second.link.id);
+            let lane = first
+                .link
+                .width
+                .or(second.link.width)
+                .or_else(|| walls.and_then(|walls| corridor_width(first, walls)));
+            match lane {
+                Some(w) if w < need => narrow.push(format!("{pair} ({w:.2} m)")),
+                Some(_) => {}
+                None => unknown.push(pair),
+            }
+        }
+    }
+    if !narrow.is_empty() {
+        CheckResult::failed(
+            cat::TWO_WAY_LINK_WIDE,
+            format!(
+                "「{model}」 두 대가 교행하기엔 좁은 양방향 링크 {}쌍 (필요 {need:.2} m): {} — 링크 카드 「폭」으로 실측을 적거나 예외로 두세요",
+                narrow.len(),
+                summarise(&narrow)
+            ),
+        )
+    } else if !unknown.is_empty() {
+        CheckResult::skipped(
+            cat::TWO_WAY_LINK_WIDE,
+            format!(
+                "폭을 알 수 없는 양방향 링크 {}쌍: {} — 배경에 양쪽 벽이 없고 링크 카드 「폭」도 비어 있습니다",
+                unknown.len(),
+                summarise(&unknown)
+            ),
+        )
+    } else {
+        CheckResult::passed(cat::TWO_WAY_LINK_WIDE)
+    }
+}
+
+/// The corridor the walls leave around a link: nearest wall on the left plus
+/// nearest on the right, among walls that run alongside the link (their
+/// projection overlaps it). A wall that crosses the link's line is not a side
+/// wall and does not count. Either side missing = unknown.
+fn corridor_width(seg: &Seg<'_>, walls: &[[[f64; 2]; 2]]) -> Option<f64> {
+    let u = seg.dir()?;
+    let len = seg.len();
+    let mut left: Option<f64> = None;
+    let mut right: Option<f64> = None;
+    for [w1, w2] in walls {
+        let (s1, s2) = (dot(sub(*w1, seg.a), u), dot(sub(*w2, seg.a), u));
+        if s1.max(s2) < 0.0 || s1.min(s2) > len {
+            continue;
+        }
+        let (d1, d2) = (cross(u, sub(*w1, seg.a)), cross(u, sub(*w2, seg.a)));
+        if d1 * d2 < 0.0 {
+            continue;
+        }
+        let d = d1.abs().min(d2.abs());
+        if d < 1e-9 {
+            continue;
+        }
+        let side = if d1 + d2 > 0.0 { &mut left } else { &mut right };
+        *side = Some(side.map_or(d, |best: f64| best.min(d)));
+    }
+    Some(left? + right?)
+}
+
+/// A steering robot needs `R · tan(θ/2)` of straight run on both sides of a
+/// bend of angle θ; a link shorter than that cannot host the turn. Drives
+/// that turn in place have nothing to check; an undeclared drive is unknown.
+fn turning_radius_fits(segments: &[Seg<'_>], robots: &[RobotEnvelope]) -> CheckResult {
+    let undeclared: Vec<String> = robots
+        .iter()
+        .filter(|r| r.drive.is_none())
+        .map(|r| r.name.clone())
+        .collect();
+    if !undeclared.is_empty() {
+        return CheckResult::skipped(
+            cat::TURNING_RADIUS_FITS,
+            format!(
+                "구동방식이 없는 로봇 모델 {}개: {} — 조향식이면 회전 반경도 함께 입력하세요",
+                undeclared.len(),
+                summarise(&undeclared)
+            ),
+        );
+    }
+    let steering: Vec<&RobotEnvelope> = robots
+        .iter()
+        .filter(|r| r.drive.as_deref() == Some(STEERING))
+        .collect();
+    let no_radius: Vec<String> = steering
+        .iter()
+        .filter(|r| r.turning_radius_m.is_none())
+        .map(|r| r.name.clone())
+        .collect();
+    if !no_radius.is_empty() {
+        return CheckResult::skipped(
+            cat::TURNING_RADIUS_FITS,
+            format!(
+                "회전 반경이 없는 조향식 로봇 모델 {}개: {} — 로봇 모델 기준정보에 입력하세요",
+                no_radius.len(),
+                summarise(&no_radius)
+            ),
+        );
+    }
+    let Some((radius, model)) = steering
+        .iter()
+        .filter_map(|r| Some((r.turning_radius_m?, r.name.as_str())))
+        .max_by(|a, b| a.0.total_cmp(&b.0))
+    else {
+        return CheckResult::passed(cat::TURNING_RADIUS_FITS);
+    };
+    let mut inbound: HashMap<&str, Vec<&Seg<'_>>> = HashMap::new();
+    let mut outbound: HashMap<&str, Vec<&Seg<'_>>> = HashMap::new();
+    for seg in segments {
+        inbound.entry(seg.link.to).or_default().push(seg);
+        outbound.entry(seg.link.from).or_default().push(seg);
+    }
+    let straight = STRAIGHT_DEG.to_radians();
+    let mut tight = Vec::new();
+    for (node, ins) in &inbound {
+        let Some(outs) = outbound.get(node) else {
+            continue;
+        };
+        for arrive in ins {
+            for leave in outs {
+                // Going straight back is a reversal, not a turn.
+                if arrive.link.from == leave.link.to {
+                    continue;
+                }
+                let (Some(u), Some(v)) = (arrive.dir(), leave.dir()) else {
+                    continue;
+                };
+                let theta = dot(u, v).clamp(-1.0, 1.0).acos();
+                if theta < straight {
+                    continue;
+                }
+                let need = radius * (theta / 2.0).tan();
+                let budget = arrive.len().min(leave.len());
+                if need > budget {
+                    tight.push(format!(
+                        "{node} ({}→{}→{}) 꺾임 {:.0}° · 필요 {need:.2} m > 링크 {budget:.2} m",
+                        arrive.link.from,
+                        node,
+                        leave.link.to,
+                        theta.to_degrees()
+                    ));
+                }
+            }
+        }
+    }
+    if tight.is_empty() {
+        CheckResult::passed(cat::TURNING_RADIUS_FITS)
+    } else {
+        tight.sort();
+        CheckResult::failed(
+            cat::TURNING_RADIUS_FITS,
+            format!(
+                "「{model}」 회전 반경 {radius:.2} m 가 돌지 못하는 꺾임 {}곳: {} — 꺾임 앞뒤 링크를 늘리거나 예외로 두세요",
+                tight.len(),
+                summarise(&tight)
+            ),
+        )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::entities::gate_catalog::CheckStatus;
+    use serde_json::json;
+
+    fn node(id: &str, x: f64, y: f64) -> Value {
+        json!({ "id": id, "position": { "x": x, "y": y, "theta": 0.0 } })
+    }
+
+    fn link(id: &str, from: &str, to: &str) -> Value {
+        json!({ "id": id, "from": from, "to": to })
+    }
+
+    fn robot(
+        name: &str,
+        w: f64,
+        d: f64,
+        drive: Option<&str>,
+        radius: Option<f64>,
+    ) -> RobotEnvelope {
+        RobotEnvelope {
+            name: name.to_owned(),
+            width_m: Some(w),
+            depth_m: Some(d),
+            drive: drive.map(str::to_owned),
+            turning_radius_m: radius,
+        }
+    }
+
+    /// A 1 m square loop.
+    fn square() -> Value {
+        json!({
+            "nodes": [node("a", 0.0, 0.0), node("b", 1.0, 0.0), node("c", 1.0, 1.0), node("d", 0.0, 1.0)],
+            "links": [link("ab", "a", "b"), link("bc", "b", "c"), link("cd", "c", "d"), link("da", "d", "a")]
+        })
+    }
+
+    fn run(
+        overlay: &Value,
+        robots: &[RobotEnvelope],
+        walls: Option<&[[[f64; 2]; 2]]>,
+    ) -> Vec<CheckResult> {
+        evaluate(&Inputs {
+            overlay: Some(overlay),
+            robots,
+            walls,
+        })
+    }
+
+    fn find<'a>(checks: &'a [CheckResult], key: &str) -> &'a CheckResult {
+        checks.iter().find(|c| c.key == key).expect(key)
+    }
+
+    #[test]
+    fn without_dimensions_every_geometry_check_is_skipped_not_passed() {
+        let overlay = square();
+        let checks = run(
+            &overlay,
+            &[robot("bare", 0.0, 0.0, Some("differential"), None)],
+            None,
+        );
+        let robots_without = [RobotEnvelope {
+            name: "bare".to_owned(),
+            width_m: None,
+            depth_m: None,
+            drive: None,
+            turning_radius_m: None,
+        }];
+        let checks_none = run(&overlay, &robots_without, None);
+        for key in [
+            cat::LINK_FITS_TWO_ROBOTS,
+            cat::PARALLEL_LINKS_SPACED,
+            cat::TWO_WAY_LINK_WIDE,
+        ] {
+            assert_eq!(
+                find(&checks_none, key).status,
+                CheckStatus::Skipped,
+                "{key}"
+            );
+        }
+        assert_eq!(
+            find(&checks_none, cat::TURNING_RADIUS_FITS).status,
+            CheckStatus::Skipped
+        );
+        // A declared in-place drive passes the turning check outright.
+        assert_eq!(
+            find(&checks, cat::TURNING_RADIUS_FITS).status,
+            CheckStatus::Passed
+        );
+    }
+
+    #[test]
+    fn a_link_shorter_than_two_robots_fails() {
+        let overlay = square();
+        let small = [robot("s", 0.5, 0.5, Some("differential"), None)];
+        assert_eq!(
+            find(&run(&overlay, &small, None), cat::LINK_FITS_TWO_ROBOTS).status,
+            CheckStatus::Passed
+        );
+        let big = [robot("big", 1.0, 1.0, Some("differential"), None)];
+        let checks = run(&overlay, &big, None);
+        let c = find(&checks, cat::LINK_FITS_TWO_ROBOTS);
+        assert_eq!(c.status, CheckStatus::Failed);
+        assert!(
+            c.detail.as_deref().unwrap_or("").contains("「big」"),
+            "{c:?}"
+        );
+        assert!(
+            c.detail.as_deref().unwrap_or("").contains("필요 1.41 m"),
+            "{c:?}"
+        );
+    }
+
+    #[test]
+    fn parallel_lanes_closer_than_the_robot_width_fail_and_shared_nodes_are_not_lanes() {
+        let lanes = json!({
+            "nodes": [node("a", 0.0, 0.0), node("b", 2.0, 0.0), node("c", 0.0, 0.4), node("d", 2.0, 0.4), node("e", 2.0, 3.0)],
+            "links": [link("ab", "a", "b"), link("cd", "c", "d"), link("be", "b", "e")]
+        });
+        let wide = [robot("w", 0.5, 0.5, Some("omni"), None)];
+        let c = find(&run(&lanes, &wide, None), cat::PARALLEL_LINKS_SPACED).clone();
+        assert_eq!(c.status, CheckStatus::Failed);
+        assert!(
+            c.detail
+                .as_deref()
+                .unwrap_or("")
+                .contains("ab ∥ cd (0.40 m)"),
+            "{c:?}"
+        );
+        let slim = [robot("s", 0.3, 0.5, Some("omni"), None)];
+        assert_eq!(
+            find(&run(&lanes, &slim, None), cat::PARALLEL_LINKS_SPACED).status,
+            CheckStatus::Passed
+        );
+    }
+
+    #[test]
+    fn a_two_way_lane_reads_its_width_from_the_card_then_the_walls_else_is_unknown() {
+        let mut lane = json!({
+            "nodes": [node("a", 0.0, 0.0), node("b", 4.0, 0.0)],
+            "links": [link("ab", "a", "b"), link("ba", "b", "a")]
+        });
+        let robots = [robot("r", 0.6, 0.8, Some("differential"), None)];
+        // No walls, no card width: unknown.
+        let c = find(&run(&lane, &robots, Some(&[])), cat::TWO_WAY_LINK_WIDE).clone();
+        assert_eq!(c.status, CheckStatus::Skipped);
+        assert!(
+            c.detail.as_deref().unwrap_or("").contains("ab ⇄ ba"),
+            "{c:?}"
+        );
+        // Walls 1 m each side: 2.0 m ≥ 2 × 0.6.
+        let walls = [[[-1.0, 1.0], [5.0, 1.0]], [[-1.0, -1.0], [5.0, -1.0]]];
+        assert_eq!(
+            find(&run(&lane, &robots, Some(&walls)), cat::TWO_WAY_LINK_WIDE).status,
+            CheckStatus::Passed
+        );
+        // Closer walls: 1.0 m < 1.2 m. A wall crossing the lane is not a side wall.
+        let tight = [
+            [[-1.0, 0.5], [5.0, 0.5]],
+            [[-1.0, -0.5], [5.0, -0.5]],
+            [[2.0, -3.0], [2.0, 3.0]],
+        ];
+        let c = find(&run(&lane, &robots, Some(&tight)), cat::TWO_WAY_LINK_WIDE).clone();
+        assert_eq!(c.status, CheckStatus::Failed);
+        assert!(
+            c.detail.as_deref().unwrap_or("").contains("(1.00 m)"),
+            "{c:?}"
+        );
+        // The card overrides the drawing.
+        lane["links"][0]["width"] = json!(3.0);
+        assert_eq!(
+            find(&run(&lane, &robots, Some(&tight)), cat::TWO_WAY_LINK_WIDE).status,
+            CheckStatus::Passed
+        );
+    }
+
+    #[test]
+    fn a_steering_robot_needs_straight_run_around_a_bend() {
+        // Right angle at b with 1 m legs: R·tan(45°) = R.
+        let overlay = square();
+        let fits = [robot("s", 0.5, 0.8, Some("steering"), Some(1.0))];
+        assert_eq!(
+            find(&run(&overlay, &fits, None), cat::TURNING_RADIUS_FITS).status,
+            CheckStatus::Passed
+        );
+        let wide = [robot("truck", 0.5, 0.8, Some("steering"), Some(1.5))];
+        let c = find(&run(&overlay, &wide, None), cat::TURNING_RADIUS_FITS).clone();
+        assert_eq!(c.status, CheckStatus::Failed);
+        assert!(
+            c.detail.as_deref().unwrap_or("").contains("꺾임 90°"),
+            "{c:?}"
+        );
+        assert!(
+            c.detail
+                .as_deref()
+                .unwrap_or("")
+                .contains("필요 1.50 m > 링크 1.00 m"),
+            "{c:?}"
+        );
+        // A steering model without a radius is unknown, not fine.
+        let blank = [robot("s", 0.5, 0.8, Some("steering"), None)];
+        let c = find(&run(&overlay, &blank, None), cat::TURNING_RADIUS_FITS).clone();
+        assert_eq!(c.status, CheckStatus::Skipped);
+        assert!(
+            c.detail
+                .as_deref()
+                .unwrap_or("")
+                .contains("회전 반경이 없는"),
+            "{c:?}"
+        );
+    }
+}
