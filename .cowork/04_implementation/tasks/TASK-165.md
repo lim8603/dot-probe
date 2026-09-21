@@ -2,7 +2,7 @@
 
 | 항목 | 값 |
 |---|---|
-| 상태 | **In Progress (#209)** — S0 Done. 다음 = S1(있는 재료로 검사) |
+| 상태 | **In Progress (#209)** — S0 · S1 Done. 다음 = S2(기하) |
 | 담당 | Forge + Lux |
 | Milestone | MS-007 (Solution Client) · S5 는 MS-006 |
 | Intent | INT-001 · INT-002 |
@@ -44,7 +44,7 @@ flowchart LR
 | # | 범위 | 상태 |
 |---|---|---|
 | S0 | **기록 재편** — 0075(`checks` JSONB · bool 다섯 + `layout_integrity_detail` 은퇴 · 옛 행 이관) · `solutions.gate_waivers` · 카탈로그 상수(key · 그룹 · 심각도) · `CreateGate` → 목록 · `passes` = 차단 failed 없음 · 시뮬 셋 = `skipped`(MS-006) · openapi + `generated.ts` · `GATE_CHECKS` 은퇴 → 서버 목록을 그룹으로 렌더(회색 미실행 · 예외 사유 표시 · 항목 「예외」 액션 = 관리자 + 사유 — 승격과 같은 자리) · 통합 테스트(lifecycle · gate · e2e.rs) + e2e 시드 · `solutions.spec` 유지 · `data_model.md` §2.13 | **Done (#209)** — 아래 §S0 실물 |
-| S1 | **있는 재료로 검사** — `robots_assigned` · `robots_fit_nodes` · `chargers_enough`(**기본값 = Master #209 현장 경험 「로봇의 70% 이상이 늘 일하는 것이 생산성에 좋다」 → 동시에 충전할 수 있는 몫은 30% → 충전기 ≥ ⌈0.3 × 배정 로봇 수⌉ · 경고 · 비율은 설정으로 오버라이드**) · `route_connected` 진단 구체화(SCC · 출구 0 노드) · `links_unique` · `link_speed_positive` · `links_not_crossing` · `port_reachable` 사유 · `rf_port_has_protocol` · `instruction_targets_resolve`. 각 항목 = 실패 픽스처 테스트 하나 + 시드 통과 확인 | 대기 |
+| S1 | **있는 재료로 검사** — `robots_assigned` · `robots_fit_nodes` · `chargers_enough`(**기본값 = Master #209 현장 경험 「로봇의 70% 이상이 늘 일하는 것이 생산성에 좋다」 → 동시에 충전할 수 있는 몫은 30% → 충전기 ≥ ⌈0.3 × 배정 로봇 수⌉ · 경고 · 비율은 설정으로 오버라이드**) · `route_connected` 진단 구체화(SCC · 출구 0 노드) · `links_unique` · `link_speed_positive` · `links_not_crossing` · `port_reachable` 사유 · `rf_port_has_protocol` · `instruction_targets_resolve`. 각 항목 = 실패 픽스처 테스트 하나 + 시드 통과 확인 | **Done (#209)** — 아래 §S1 실물 |
 | S2 | **기하** — 적재 풋프린트 계산(운반물 치수 + 슬롯 → 안 되면 칸) · `link_fits_two_robots` · `parallel_links_spaced` · 회전 반경 칸(로봇 모델 0076) + `turning_radius_fits` · 링크 폭 = **배경 벽 선분에서 자동 계산이 기본, 링크 카드 「폭」 칸은 덮어쓰기**(Master #209 「자동으로 안 해주면 입력하는 사용자는 없다」) · 둘 다 없으면 `skipped`(「폭을 알 수 없음」) + `two_way_link_wide`. 예외 허용은 S0 의 waiver 로 | 대기 |
 | S3 | **선언 · 운영 토폴로지** — 솔루션이 다루는 운반물 선언(TASK-162 선언 축과 같은 꼴) + `payload_handling_covered`(슬롯 종류 어휘) · `service_point` 편집기 왕복 손실 수리 + `wait_nodes_enough` | 대기 |
 | S4 | **배터리 대략 모델** — 로봇 모델 용량 · 평균 소비 · 교체장치 설비 종류 · 예비 수량 → `battery_swap_enough`(경고 · 어림셈 공식은 Master 와 확정) | 대기 |
@@ -57,6 +57,28 @@ flowchart LR
 - **검증** — 서버 314(+4 단위) · clippy `-D warnings` 0 · fmt 0 · tsc/eslint 0 · vitest 338 · **e2e 전체 107 통과 / 1 skip** + `solutions.spec` 신설 「게이트 실패 → 항목 예외 → 승격」 통과(7/7). 시드는 `force` 없이 그대로 승격된다.
 - **곁가지** — `tests/versions.rs` 의 문 안 `withdraw` fn 이 `items_after_statements` 라 CI `-D warnings` 에 빨간불이었다(#208 미검증 커밋) → 모듈 수준으로 올림.
 
+## S1 실물 (#209)
+
+- **평가 모듈** `entities/gate_checks.rs`(신설) — 보강 오버레이 · 배정 · 충전기 수 · 비율 · 작업양식 골격을 `Inputs` 로 받아 순수 함수로 판정한다.
+  오버레이가 없거나 구조 검증에 떨어지면 레이아웃을 읽는 항목 전부 `skipped`(사유 = 「오버레이가 먼저 구조 검증을 통과해야 합니다」).
+  항목 아홉 = `robots_assigned`(배정 0대) · `robots_fit_nodes`(로봇 수 > 켜진 노드 수) · `chargers_enough`(경고 · 충전기 ≥ ⌈비율 × 로봇⌉ ·
+  충전기 = `Charger` 종류 개체 배치 + 그 타입의 범용 배치 · 켜진 것만) · `links_unique`(같은 from→to 둘 · 역방향은 별개 차선) ·
+  `link_speed_positive`(`speed_limit` 0 · 미지정은 통과) · `links_not_crossing`(경고 · 엄밀 교차 · T 접합 · 공선 겹침 — 노드를 공유하면 겹침만) ·
+  `port_reachable`(접점 노드가 꺼져 있거나 들어오는 링크 0 · 노드 하나뿐이면 자기 자신) · `rf_port_has_protocol`(통신 ID 있고 규약 없음 —
+  역방향 「규약 RF 인데 ID 없음」은 조립이 잡는다) · `instruction_targets_resolve`(선언 작업양식의 리터럴 `target` 이 노드 id · 포트 id · 포트 별칭
+  중 하나 · `{자리}` 는 제외). 단위 테스트 10(실패 픽스처 항목마다).
+- **`route_connected` 진단** — `overlays::route_graph_defect` 를 Kosaraju SCC 로 바꿨다. 본체 = 가장 큰 강연결 성분, 밖의 노드를 **고립 · 출구 없음 ·
+  진입 없음 · 본체와 오가지 못함** 넷으로 갈라 이름을 적는다(옛 `ids[0]` 기준 편향 소멸).
+- **비율 설정** — `solution_settings` 키 `gate.charger_ratio`(0..=1 · 0076 시드 `0.3` · 행이 없으면 코드 기본 0.3) · 설정 화면 「승격 게이트」 절
+  (백분율 칸 + 계약 키 + 페이지 안내 s5).
+- **결선** — `solutions::evaluate_gate`(레이아웃 쌍 + 핀 + S1 아홉 + 시뮬 셋 → 카탈로그 순 → waiver) · `charger_count`(`equipment_rows` 종류 조회) ·
+  `declared_skeletons`(선언 양식 머리 본문). 카탈로그 15 항목(구성 3 · 경로 그래프 5 · 포트 지시서 4 · 시뮬 3). openapi · `generated.ts` 는 변화 없음(항목은 데이터).
+- **테스트 픽스처** — `common::seed_roster`(모델 + 개체 한 대) · `common::promotable_overlay`(존 + 노드 하나). 승격하는 스위트 전부(lifecycle · protocols ·
+  reference_sheet · e2e) 가 배정을 든다 — 이것이 S1 의 뜻이다(로봇 0대 승격이 픽스처에서도 사라졌다). 신설 통합 테스트 「빈 배정 → 실패 · 2대/1노드 →
+  실패 · 1대/충전기 0 → 경고로 승격」. `client/e2e/solutions.spec` 두 흐름도 시드 데모 로봇 한 대를 배정하고 노드 하나를 둔다.
+- **검증** — 서버 334(+20) · clippy `-D warnings` 0 · fmt 0 · tsc/eslint 0 · vitest 338 · e2e 전체 통과(§검증 표) · **데모 시드 재승격 실측**(라이브 시드를
+  강제 삭제 후 재시드 → 15 항목 중 12 `passed` · 시뮬 셋 `skipped` · 실패 0).
+
 ## 경계
 
 - 항목 신설은 **카탈로그 상수 + 평가 함수 하나 + 실패 픽스처 테스트 하나**로 닫는다. 스키마를 다시 열지 않는다.
@@ -66,11 +88,12 @@ flowchart LR
 
 ## 함정 (실사 #209)
 
-- `robot_assignments` 는 행 안의 `instances` 가 비면 422 지만 배열 자체가 `[]` 면 통과한다 — 로봇 0대 승격의 원인.
-- `validate_links` 는 `speed_limit >= 0` 이라 0 이 통과한다. `None` 은 미지정이므로 통과가 맞다 — 둘을 가른다.
+- ~~`robot_assignments` 는 행 안의 `instances` 가 비면 422 지만 배열 자체가 `[]` 면 통과한다~~ → S1 `robots_assigned` 가 막는다(저장은 그대로 — 초안은 빈 채로 만들어진다).
+- ~~`validate_links` 는 `speed_limit >= 0` 이라 0 이 통과한다~~ → 저장은 그대로 받고 S1 `link_speed_positive` 가 게이트에서 가른다(`None` = 미지정 = 통과).
 - `WorldModel::validate` 는 노드 id 유일성만 보고 링크 id 는 안 본다(오버레이 층에서만 걸린다).
 - `service_point` 는 오버레이 계약에 없어 편집기 `parseNode` 가 복원하지 않는다 — 한 번 저장하면 사라진다(S3 선행).
-- `route_graph_defect` 의 루트가 `ids[0]` 고정이라 사유가 첫 노드 기준으로 치우친다 — S1 진단 구체화의 이유.
+- ~~`route_graph_defect` 의 루트가 `ids[0]` 고정이라 사유가 첫 노드 기준으로 치우친다~~ → S1 에서 SCC 로 교체.
+- e2e `solutions?filter[name]=` 는 LIKE 라 「(복사)」 잔재가 같이 잡힌다 — 시드 솔루션을 찾을 때 `lifecycle` 로 한 번 더 거른다(#209 S1 실측).
 - e2e 시드는 `force` 없이 승격해 `promoted === true` 를 단언한다(`seed.setup.ts`) — S0 · S1 마다 시드부터 돌린다.
 
 ## 이월 · 후속

@@ -57,16 +57,16 @@ MS-006 scope"*). 화면에는 다섯 초록불이 뜨는데 셋은 아무것도 
 
 | key | 무엇을 막는가 | 그룹 | 심각도 | 판정 재료 (#209 실사) |
 |---|---|---|---|---|
-| `robots_assigned` | 배정 로봇 0대 | 구성 | 차단 | ✓ `robot_assignments` (지금은 `[]` 가 승격된다) |
-| `robots_fit_nodes` | 로봇 수 > 켜진 노드 수 | 구성 | 차단 | ✓ 배정 + `nodes[]` `enabled` |
-| `chargers_enough` | 충전기가 터무니없이 부족 | 구성 | 경고 | ✓ `charger` 설비 수 · 로봇 수 / ✗ 비율 임계(솔루션 설정 · 기본값 논의) |
+| `robots_assigned` | 배정 로봇 0대 | 구성 | 차단 | ✓ `robot_assignments` — **S1 ✅ (#209)** |
+| `robots_fit_nodes` | 로봇 수 > 켜진 노드 수 | 구성 | 차단 | ✓ 배정 + `nodes[]` `enabled` — **S1 ✅** |
+| `chargers_enough` | 충전기가 터무니없이 부족 | 구성 | 경고 | ✓ `Charger` 배치 수 · 로봇 수 · 비율 = 설정 `gate.charger_ratio`(기본 0.3 · Master #209) — **S1 ✅** |
 | `payload_handling_covered` | 팔레트(`fork_stacked`) 운반물인데 포크 슬롯/포크 로봇이 없다 | 구성 | 차단 | ✓ 운반물 `handling` · `robot_kind` / ✗ 슬롯 종류 · **솔루션이 다루는 운반물 선언** |
 | `battery_swap_enough` | 배터리 교체장치의 예비 배터리 수량 | 구성 | 경고 | ✗ 용량 · 소비 · 교체장치 종류 · 예비 수(대략 모델 — 로봇 수 × 교체 주기 ÷ 충전 시간) |
-| `route_connected` | 막다른 길 · 들어가면 못 나오는 길 | 경로 그래프 | 차단 | ✓ `route_graph_defect`(강연결) — 진단을 SCC · 「출구 0 노드」로 구체화 |
-| `links_unique` | 같은 노드쌍에 링크 둘(겹쳐서 눈에 안 보인다) | 경로 그래프 | 차단 | ✓ `links[].from/to` (지금은 id 중복만 본다) |
-| `link_speed_positive` | 링크 속도 0 | 경로 그래프 | 차단 | ✓ `speed_limit`(지금은 `>= 0` 이라 0 통과 · `None` = 미지정 = 통과) |
-| `links_not_crossing` | 링크가 기하적으로 겹침 | 경로 그래프 | 경고 | ✓ 노드 좌표 · `segments_intersect` |
-| `port_reachable` | 포트별 명령이 가능한데 (단방향이라) 길이 없다 | 경로 그래프 | 차단 | ✓ 강연결 + 접점 없는 포트 검사가 이미 덮는다 — 사유를 포트 이름으로 |
+| `route_connected` | 막다른 길 · 들어가면 못 나오는 길 | 경로 그래프 | 차단 | ✓ `route_graph_defect` — **S1 ✅** SCC · 고립/출구 없음/진입 없음/오가지 못함 |
+| `links_unique` | 같은 노드쌍에 링크 둘(겹쳐서 눈에 안 보인다) | 경로 그래프 | 차단 | ✓ `links[].from/to` — **S1 ✅** |
+| `link_speed_positive` | 링크 속도 0 | 경로 그래프 | 차단 | ✓ `speed_limit`(`None` = 미지정 = 통과) — **S1 ✅** |
+| `links_not_crossing` | 링크가 기하적으로 겹침 | 경로 그래프 | 경고 | ✓ 노드 좌표 — **S1 ✅** 교차 · T 접합 · 공선 겹침(노드 공유 시 겹침만) |
+| `port_reachable` | 포트별 명령이 가능한데 (단방향이라) 길이 없다 | 경로 그래프 | 차단 | ✓ 접점 노드 꺼짐 · 들어오는 링크 0 을 포트 이름으로 — **S1 ✅** |
 | `wait_nodes_enough` | 대기 가능 노드 부족 | 경로 그래프 | 경고 | △ `service_point` · `wait` 존 / ✗ 용량 · **`service_point` 편집기 왕복 손실 수리 선행** |
 | `evasion_space` | 회피 링크인데 회피 공간이 없다 | 경로 그래프 | 차단 | ✗ 회피 링크 개념 없음(ADR-072 는 일반 링크 둘로) — MS-006 / TASK-134 |
 | `push_chain_finite` | 진행 중 밀기가 꼬리물기 → 무한 이동 | 경로 그래프 | 차단 | ✗ 밀기 개념 없음(`TrafficDecision` = Grant · Deny · Wait) — TASK-134 |
@@ -75,9 +75,9 @@ MS-006 scope"*). 화면에는 다섯 초록불이 뜨는데 셋은 아무것도 
 | `two_way_link_wide` | 교행(역링크 쌍)인데 폭이 좁다 | 기하 | 차단(예외) | ✗ 링크 폭/여유 칸 |
 | `turning_radius_fits` | 회전 반경이 링크 꺾임을 못 돈다 | 기하 | 차단(예외) | ✗ 회전 반경 칸(로봇 모델) |
 | `loaded_width` | 적재 시 폭이 로봇 폭을 넘는다 — 위 셋의 입력 | 기하 | (입력) | ✓ 운반물 치수 / ✗ 슬롯 치수·돌출 |
-| `rf_port_has_protocol` | 규약 없는 RF 포트 | 포트 · 지시서 | 차단 | ✗ 지금은 규약이 없으면 매체를 몰라 **조용히 통과** — `enabled && direct_comm 없음` |
+| `rf_port_has_protocol` | 규약 없는 RF 포트 | 포트 · 지시서 | 차단 | ✓ 통신 ID 가 있는데 규약이 없는 켜진 포트 — **S1 ✅** |
 | `rf_port_has_comm_id` | ID 없는 RF 포트 | 포트 · 지시서 | 차단 | ✓ 있음(`world_ir::ports_of` · TASK-182) |
-| `instruction_targets_resolve` | 작업양식 `target` 리터럴이 오버레이 노드/포트에 없다 | 포트 · 지시서 | 차단 | ✓ `mission_skeleton` · 오버레이 — 자리표시자 `{…}` 는 제외 |
+| `instruction_targets_resolve` | 작업양식 `target` 리터럴이 오버레이 노드/포트에 없다 | 포트 · 지시서 | 차단 | ✓ 선언 양식 `mission_skeleton` × 노드 id · 포트 id · 별칭 — **S1 ✅** |
 | `pins_resolve` | SW · 규약 · 지시서 · 양식 · 릴리즈 핀 해석 | 포트 · 지시서 | 차단 | ✓ 있음(Compatibility) |
 | `background_assembles` | 배경 핀 발행본 + 월드 IR 조립 | 포트 · 지시서 | 차단 | ✓ 있음(Layout Integrity) |
 | `replay` · `benchmark` · `contract` | 재현 · KPI 임계 · 계약 테스트 | 시뮬레이션 | 차단 | ✗ MS-006 — 그때까지 `skipped` |
@@ -85,8 +85,8 @@ MS-006 scope"*). 화면에는 다섯 초록불이 뜨는데 셋은 아무것도 
 ## 결과
 
 - **초록불이 거짓말을 멈춘다.** 시뮬 셋은 회색 「미실행 — MS-006」 이고, 재료 없는 항목도 같은 모양이다.
-- **e2e 시드가 그대로 산다** — 시드 레이아웃은 로봇 · 충전기 · 강연결 그래프를 갖추므로 차단 항목이 실패하지 않는다(S1 착수
-  때 시드로 먼저 확인한다 · 충전기 비율은 경고라 막지 않는다).
+- **e2e 시드가 그대로 산다** — 시드 레이아웃은 로봇 · 충전기 · 강연결 그래프를 갖추므로 차단 항목이 실패하지 않는다(**#209 S1 실측**:
+  라이브 시드를 강제 삭제하고 재시드 → 15 항목 중 12 `passed` · 시뮬 셋 `skipped` · 실패 0).
 - **검사가 늘어도 스키마가 안 바뀐다** — 항목은 카탈로그(서버 상수)와 목록 원소로 는다. MS-006 엔진은 `skipped` 를
   `passed/failed` 로 바꿀 뿐 API 이름을 바꾸지 않는다.
 - **J6 시안 · 클라 `GATE_CHECKS` 고정 다섯 · `PromotionGatePanel` · openapi · 통합 테스트(lifecycle · e2e · gate)** 가 목록
