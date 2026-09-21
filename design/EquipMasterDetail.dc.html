@@ -204,8 +204,7 @@
 
       <div style="{{ instTableScroll }}">
       <div style="{{ instHeadRow }}">
-        <div style="{{ headCell }}">자산번호</div>
-        <div style="{{ headCell }}">개체</div>
+        <div style="{{ headCell }}">이름</div>
         <div style="{{ headCell }}">설치 위치</div>
         <div style="{{ headCell }}">소유 조직</div>
         <div style="{{ headCellRight }}">액션</div>
@@ -214,7 +213,6 @@
         <sc-for list="{{ instRows }}" as="ir" hint-placeholder-count="6">
           <div style="{{ ir._row }}" onClick="{{ ir._onClick }}">
             <div style="{{ ir._assetStyle }}">{{ ir.asset }}</div>
-            <div style="{{ ir._nameStyle }}">{{ ir.name }}</div>
             <div style="{{ ir._whereWrap }}">
               <span style="{{ ir._whereStyle }}">{{ ir.where }}</span>
               <span style="{{ ir._mapStyle }}">{{ ir.map }}</span>
@@ -253,7 +251,6 @@
           <div style="{{ detHead }}">
             <div style="{{ detHeadLeft }}">
               <span style="{{ detTitle }}">{{ selName }}</span>
-              <span style="{{ chipCap }}">{{ selAsset }}</span>
             </div>
             <div style="{{ detActions }}">
               <button style="{{ iconBtn }}" onClick="{{ openSwap }}" title="타입 교체">{{ swapIconEl }}</button>
@@ -796,9 +793,9 @@ class Component extends DCLogic {
       ["EQ-2028", "t_ws", "델타 물류센터", ["2층 출하", "B동 2층"], 0],
       ["EQ-2030", "t_ex", "오션허브 터미널", null, 0],
     ];
+    // 개체를 가리키는 칸은 하나다(#208 답) — 서버의 이름 한 칸이 자산번호를 겸한다.
     this.INSTANCES = raw.map((r, i) => ({
       id: "i" + i, asset: r[0], typeId: r[1], org: r[2], place: r[3], sw: r[4],
-      name: this.instName(r[1], r[0]),
     }));
     this.ORGS = ["1공장 운영팀", "그린로지스틱스", "델타 물류센터", "물류사업부", "설비보전팀", "스마트팩토리 코리아", "오션허브 터미널"];
     // 개체 포트(ADR-066 Amd 2) — 포트 소유자는 배치가 아니라 이 개체다.
@@ -821,11 +818,6 @@ class Component extends DCLogic {
       newStartNo: "2031", newQty: "1",
       portRows: "1", portCols: "2", portLevels: "1", cellMode: false, portCount: "1",
     };
-  }
-
-  instName(typeId, asset) {
-    const short = { t_d200: "도크", t_pc2k: "충전기", t_pc1k: "충전기", t_cv: "컨베이어", t_cv600: "컨베이어", t_stk6: "STK", t_sh: "셔터", t_door: "도어", t_el: "엘리베이터", t_ws: "워크스테이션", t_ex: "교환소", t_chg: "충전기" };
-    return (short[typeId] || "설비") + " " + asset.replace("EQ-", "");
   }
 
   // 개체 등록 때의 첫 채움 — 타입 배열(행 × 열 × 단)이 키를 만든다.
@@ -955,7 +947,7 @@ class Component extends DCLogic {
     const attrValFaint = "font-size:13.5px; font-weight:600; color:" + t.textFaint + "; font-style:italic;";
     const headCell = "font-size:11px; font-weight:600; color:" + t.textFaint + "; text-transform:uppercase; letter-spacing:.03em; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;";
     const chipCap = "display:inline-flex; align-items:center; height:20px; padding:0 8px; border-radius:4px; font-size:11.5px; font-weight:600; background:" + t.chipBg + "; color:" + t.chipText + "; white-space:nowrap; font-variant-numeric:tabular-nums;";
-    const instCols = "grid-template-columns:minmax(78px,0.85fr) minmax(64px,1fr) minmax(104px,1.35fr) minmax(92px,1.1fr) 46px;";
+    const instCols = "grid-template-columns:minmax(120px,1.2fr) minmax(104px,1.35fr) minmax(92px,1.1fr) 46px;";
     // 한 틀(M16 과 같다) — 라벨 왼쪽 고정 폭 · 입력 왼쪽 끝 한 세로선 · 값 글자 오른쪽 끝 한 세로선(P5)
     const fRow = "display:flex; align-items:center; gap:10px; min-height:30px;";
     const fLabel = "flex:none; width:96px; font-size:11.5px; font-weight:600; color:" + t.textMute + "; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;";
@@ -1598,12 +1590,11 @@ class Component extends DCLogic {
         const on = i.id === s.selInst;
         const placed = !!i.place;
         return {
-          asset: i.asset, name: i.name, org: instOrgOf(i) || "미지정",
+          asset: i.asset, org: instOrgOf(i) || "미지정",
           where: placed ? i.place[0] : "미배치",
           map: placed ? i.place[1] + " · 라이브" : "",
           _row: "display:grid; " + instCols + " gap:8px; align-items:center; padding:" + (dense ? "7px 20px" : "9px 20px") + "; cursor:pointer; border-bottom:1px solid " + t.borderSoft + "; border-left:3px solid " + (on ? t.primary : "transparent") + "; background:" + (on ? t.rowSel : "transparent") + ";",
           _assetStyle: "font-size:12.5px; font-weight:700; color:" + t.text + "; font-variant-numeric:tabular-nums;",
-          _nameStyle: "font-size:12.5px; font-weight:600; color:" + t.textMute + "; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;",
           _whereWrap: "display:flex; flex-direction:column; gap:2px; min-width:0;",
           _whereStyle: "font-size:12.5px; font-weight:700; color:" + (placed ? t.text : t.warnText) + "; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;",
           _mapStyle: "font-size:11px; font-weight:600; color:" + t.textFaint + "; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;",
@@ -1627,16 +1618,14 @@ class Component extends DCLogic {
       propsHead: "flex:none; display:flex; align-items:center; justify-content:space-between; gap:8px; padding:10px 20px; min-height:53px; box-sizing:border-box; border-bottom:1px solid " + t.border + "; position:sticky; top:0; background:" + t.paper + "; z-index:1;",
       propsTitle: "설비 속성",
       propsScope: "flex:none; font-size:11.5px; font-weight:700; color:" + t.textFaint + "; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; max-width:190px;",
-      propsScopeText: sel ? sel.asset : "",
+      propsScopeText: sel && selType ? selType.name : "",
       showTypeProps: !sel,
       detailCard: "flex:none; display:flex; flex-direction:column; background:" + t.cardBg + ";",
       hasSel: !!sel, noSel: !sel,
       detHead: "display:flex; align-items:center; justify-content:space-between; gap:12px; padding:10px 20px; min-height:53px; box-sizing:border-box;",
       detHeadLeft: "display:flex; align-items:center; gap:10px; min-width:0;",
       detTitle: "font-size:16px; font-weight:700; color:" + t.text + "; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;",
-      chipCap: chipCap,
-      selName: sel ? sel.name : "",
-      selAsset: sel ? sel.asset : "",
+      selName: sel ? sel.asset : "",
       detActions: "flex:none; display:flex; align-items:center; gap:8px;",
       iconBtn: iconBtn(false, false),
       swapIconEl: this.icon("swap", 15),
@@ -1901,7 +1890,7 @@ class Component extends DCLogic {
       openSwap: () => this.setState({ swapOpen: true, swapPick: null }),
       closeSwap: () => this.setState({ swapOpen: false }),
       stopClick: (e) => e.stopPropagation(),
-      swapSub: sel ? sel.name + " · " + sel.asset + " — 지금 타입은 " + selType.name + (selType.generic ? " (범용)" : "") : "",
+      swapSub: sel ? sel.asset + " — 지금 타입은 " + selType.name + (selType.generic ? " (범용)" : "") : "",
       swapOptions: realTypes.map(ty => {
         const on = s.swapPick === ty.id;
         const cur = selType && selType.id === ty.id;

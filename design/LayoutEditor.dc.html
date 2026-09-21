@@ -303,10 +303,6 @@ a { color: #1565C0; } a:hover { color: #0D47A1; }
               <button style="{{ cardTrashBtn }}" onClick="{{ onDeleteSel }}" title="{{ delTip }}" disabled="{{ isReadonly }}">{{ trashIcon }}</button>
             </div>
             <div style="{{ fRow }}">
-              <span style="{{ fLabel }}">자산번호</span>
-              <span style="{{ fRead }}">{{ eqAssetNo }}</span>
-            </div>
-            <div style="{{ fRow }}">
               <span style="{{ fLabel }}">이름</span>
               <span style="{{ fRead }}">{{ eqName }}</span>
             </div>
@@ -723,17 +719,17 @@ class Component extends DCLogic {
     this.PORT_ALIASES = { p1: "좌측 입고구", p2: "우측 출고구" };
     // 배치(오버레이)는 개체를 가리키기만 한다 — 이름·타입·제조사는 기준정보에서 읽는다(ADR-062).
     this.EQUIPS = [
-      { id: "e1", name: "충전기 CH-01", asset: "EQ-2002", typeLabel: "파워차지 PC-2K", maker: "파워차지", nodeId: "1020", cell: false, x: 31, y: 76, rot: 0, protocolId: "pf3" },
-      { id: "e2", name: "STK-02", asset: "EQ-2022", typeLabel: "STK 크레인 S6", maker: "비로보틱스", nodeId: "1010", cell: false, x: 66, y: 33, rot: 90, protocolId: "pf1", toOverrides: { "2": 240 } },
-      { id: "e3", name: "컨베이어 CV-1", asset: "EQ-2004", typeLabel: "범용 컨베이어", maker: null, generic: true, nodeId: "1000", cell: false, x: 13, y: 44, rot: 270 },
+      { id: "e1", name: "충전기 CH-01", typeLabel: "파워차지 PC-2K", maker: "파워차지", nodeId: "1020", cell: false, x: 31, y: 76, rot: 0, protocolId: "pf3" },
+      { id: "e2", name: "STK-02", typeLabel: "STK 크레인 S6", maker: "비로보틱스", nodeId: "1010", cell: false, x: 66, y: 33, rot: 90, protocolId: "pf1", toOverrides: { "2": 240 } },
+      { id: "e3", name: "컨베이어 CV-1", typeLabel: "범용 컨베이어", maker: null, generic: true, nodeId: "1000", cell: false, x: 13, y: 44, rot: 270 },
     ];
     // 기준정보 개체 명부 — 편집기는 고르기만 한다
     this.INSTANCES = [
-      { id: "i2001", name: "도크 DK-01", asset: "EQ-2001", typeLabel: "프로브 도크 D200", maker: "프로브 시스템즈", where: null },
-      { id: "i2014", name: "충전기 CH-14", asset: "EQ-2014", typeLabel: "파워차지 PC-1K", maker: "파워차지", where: null },
-      { id: "i2019", name: "셔터 SH-03", asset: "EQ-2019", typeLabel: "범용 셔터", maker: null, generic: true, where: null },
-      { id: "i2007", name: "충전기 CH-07", asset: "EQ-2007", typeLabel: "파워차지 PC-2K", maker: "파워차지", where: "B동 2층 · 라이브" },
-      { id: "i2016", name: "컨베이어 CV-6", asset: "EQ-2016", typeLabel: "프로브 CV600", maker: "프로브 시스템즈", where: "C동 1층 · 라이브" },
+      { id: "i2001", name: "도크 DK-01", typeLabel: "프로브 도크 D200", maker: "프로브 시스템즈", where: null },
+      { id: "i2014", name: "충전기 CH-14", typeLabel: "파워차지 PC-1K", maker: "파워차지", where: null },
+      { id: "i2019", name: "셔터 SH-03", typeLabel: "범용 셔터", maker: null, generic: true, where: null },
+      { id: "i2007", name: "충전기 CH-07", typeLabel: "파워차지 PC-2K", maker: "파워차지", where: "B동 2층 · 라이브" },
+      { id: "i2016", name: "컨베이어 CV-6", typeLabel: "프로브 CV600", maker: "프로브 시스템즈", where: "C동 1층 · 라이브" },
     ];
     // 프리셋 = 단계 시퀀스. 규격은 골격이고 편집은 파라미터화다(ADR-061).
     this.PRESETS = {
@@ -804,7 +800,7 @@ class Component extends DCLogic {
       { id: "p5", kind: "pick", label: "CV1-PICK02-P", col: 1, level: 1, dir: "out", equipId: "e3", nodeId: "1000", ox: -0.5, oy: 0.3, oz: 900 },
       { id: "p4", kind: "pick", label: "CV1-PICK01-P", col: 1, level: 1, dir: "out", equipId: "e3", nodeId: null, ox: 0, oy: 0, oz: 900 },
     ];
-    this.GRID_EQUIP = { id: "e4", name: "공급지 GR-1", asset: "EQ-2021", typeLabel: "STK 크레인 S6", nodeId: "1030", cols: 10, rows: 5, pitch: 0.3, pitchZ: 400, baseZ: 200, x: 62, y: 84, rot: 0 };
+    this.GRID_EQUIP = { id: "e4", name: "공급지 GR-1", typeLabel: "STK 크레인 S6", nodeId: "1030", cols: 10, rows: 5, pitch: 0.3, pitchZ: 400, baseZ: 200, x: 62, y: 84, rot: 0 };
 
     this.state = {
       pinnedVersion: "v2", pinnedHash: "7b3e…9d10",
@@ -1076,7 +1072,7 @@ class Component extends DCLogic {
     const patchNode = (id, patch) => this.setState(p => ({ nodeEdits: Object.assign({}, p.nodeEdits, { [id]: Object.assign({}, (p.nodeEdits || {})[id], patch) }), dirty: true }));
     const patchLink = (id, patch) => this.setState(p => ({ linkEdits: Object.assign({}, p.linkEdits, { [id]: Object.assign({}, (p.linkEdits || {})[id], patch) }), dirty: true }));
     const GE = this.GRID_EQUIP;
-    const gridEquip = { id: GE.id, name: GE.name, asset: GE.asset, typeLabel: GE.typeLabel, nodeId: GE.nodeId, grid: true, cell: true, x: GE.x, y: GE.y, rot: GE.rot };
+    const gridEquip = { id: GE.id, name: GE.name, typeLabel: GE.typeLabel, nodeId: GE.nodeId, grid: true, cell: true, x: GE.x, y: GE.y, rot: GE.rot };
     const gridPorts = this.gridPortList();
     const ALL_EQUIPS = this.EQUIPS.concat([gridEquip]).concat(s.newEquips || []).filter(e => !(s.deleted || {})["equip:" + e.id]);
     const removedIds = s.removedPortIds || [];
@@ -2023,7 +2019,6 @@ class Component extends DCLogic {
       onPortCommIdChange: (ev) => { const v = ev.target.value; applyToSelection({ commId: v }); },
       eqTypeLabel: eqSel ? (eqSel.typeLabel || "타입 미지정") : "",
       eqMakerLabel: eqSel ? (eqSel.maker || "제조사 없음 · 범용 타입") : "",
-      eqAssetNo: eqSel ? (eqSel.asset || "자산번호 없음") : "",
       onOpenMaster: () => {},
       onOpenProtocol: () => {},
       instCard: "display:flex; flex-direction:column; gap:5px; padding:10px 11px; border:1px solid " + t.border + "; border-radius:7px; background:" + (dark ? "rgba(255,255,255,.03)" : "#f7f9fa") + ";",
@@ -2033,7 +2028,6 @@ class Component extends DCLogic {
       instMetaRow: "display:flex; align-items:center; gap:6px;",
       instMeta: "font-size:11px; font-weight:600; color:" + t.textMute + "; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;",
       instDot: "font-size:11px; color:" + t.textFaint + ";",
-      instAsset: "margin-left:auto; font-size:10.5px; font-weight:700; color:" + t.textFaint + "; font-variant-numeric:tabular-nums;",
       instHint: "font-size:10.5px; font-weight:600; color:" + t.textFaint + ";",
       isInstPicker: instPicking,
       instListWrap: "display:flex; flex-direction:column; gap:5px; max-height:300px; overflow-y:auto; overflow-x:hidden;",
@@ -2046,7 +2040,7 @@ class Component extends DCLogic {
         const elsewhere = !!inst.where;
         return {
           name: inst.name,
-          meta: inst.typeLabel + (inst.maker ? " · " + inst.maker : "") + " · " + inst.asset,
+          meta: inst.typeLabel + (inst.maker ? " · " + inst.maker : ""),
           badge: placed ? "이 도면에 있음" : (elsewhere ? inst.where + "에 배치됨" : "미배치"),
           tooltip: placed ? "같은 개체를 두 번 놓을 수 없습니다" : (elsewhere ? "다른 솔루션에 배치된 개체입니다 — 이동형이면 그대로 고릅니다" : "미배치 개체"),
           _row: "display:flex; align-items:center; gap:8px; padding:8px 10px; border-radius:7px; border:1px solid " + (placed ? t.borderSoft : t.border) + "; background:" + (placed ? "transparent" : t.paper) + "; cursor:" + (placed || isReadonly ? "not-allowed" : "pointer") + "; opacity:" + (placed ? ".5" : "1") + ";",
@@ -2056,7 +2050,7 @@ class Component extends DCLogic {
           _badgeStyle: "flex:none; font-size:10px; font-weight:700; padding:2px 7px; border-radius:9px; white-space:nowrap; background:" + (elsewhere ? (dark ? "rgba(255,183,77,.16)" : "rgba(239,108,0,.10)") : (dark ? "rgba(102,187,106,.16)" : "rgba(46,125,50,.10)")) + "; color:" + (elsewhere ? t.warn : t.success) + ";",
           _onClick: () => {
             if (placed || isReadonly) return;
-            const e = { id: "pl" + this._nextSeq(), instId: inst.id, name: inst.name, asset: inst.asset, typeLabel: inst.typeLabel, maker: inst.maker, generic: !!inst.generic, nodeId: null, cell: false, x: 44, y: 58, rot: 0 };
+            const e = { id: "pl" + this._nextSeq(), instId: inst.id, name: inst.name, typeLabel: inst.typeLabel, maker: inst.maker, generic: !!inst.generic, nodeId: null, cell: false, x: 44, y: 58, rot: 0 };
             this.setState(p => ({ newEquips: (p.newEquips || []).concat([e]), tool: "select", instPicker: false, selection: { kind: "equip", data: e }, selPortIds: [] }));
           },
         };
@@ -2146,7 +2140,7 @@ class Component extends DCLogic {
         _metaStyle: "font-size:10.5px; font-weight:600; color:" + t.textFaint + ";",
       })),
       portOriginHint: "font-size:10.5px; font-weight:600; line-height:1.5; color:" + t.textFaint + ";",
-      portOriginText: eqSel ? "개체 「" + (eqSel.asset || eqSel.name) + "」 의 포트 — 여기서는 접점 노드와 이 배치의 「사용」만 정합니다" : "",
+      portOriginText: eqSel ? "개체 「" + eqSel.name + "」 의 포트 — 여기서는 접점 노드와 이 배치의 「사용」만 정합니다" : "",
       eqPortsMeta: eqSel ? (eqList.length + "개" + (eqCellMode ? " · " + (eqLevels.length || 1) + "단 × " + eqCols + "열" : "")) : "",
       cellModeHint: eqSel && cellModeOf(eqSel.id) ? "포트를 단·열로 가리킵니다" : "포트를 하나씩 가리킵니다",
       onToggleCell: () => {
@@ -2225,7 +2219,7 @@ class Component extends DCLogic {
       portUseKnob: "width:13px; height:13px; border-radius:50%; background:#fff;",
       // 포트의 「사용」·통신 ID·가감은 개체 화면의 몫이다(#194) — 여기는 읽기다
       portOwnerLink: "align-self:flex-start; font-size:10.5px; font-weight:700; color:" + t.primary + "; cursor:pointer; text-decoration:underline; text-underline-offset:2px;",
-      portOwnerLinkText: eqSel ? "개체 " + (eqSel.asset || eqSel.name) + " 의 포트 편집" : "개체 화면에서 편집",
+      portOwnerLinkText: eqSel ? "개체 " + eqSel.name + " 의 포트 편집" : "개체 화면에서 편집",
       onOpenPortOwner: () => {},
       portOwnerHint: "font-size:10.5px; font-weight:600; line-height:1.5; color:" + t.textFaint + ";",
       portOwnerHintText: "포트 구성 · 방향 · 오프셋 · 규약 · 통신 ID 는 개체 화면에서 정합니다",
