@@ -300,6 +300,71 @@ test('게이트 실패 → 강제 승인 경로 (Layout Integrity)', async ({ pa
 });
 
 /**
+ * 게이트 항목 단위 예외 (ADR-075 결정 4 — Master #209 「옵션으로 예외 허용」).
+ *
+ * 좁은 링크 하나 때문에 게이트 전체를 강제 승인하지 않는다: 실패한 행 하나에 사유를 달아
+ * 예외로 두면 다음 판정에서 그 행은 「예외」로 서고(통과가 아니다 · 실패 사유와 예외 사유가
+ * 함께 남는다) 나머지가 막지 않는 한 승격된다. 시뮬 셋은 「미실행」으로 회색이다.
+ */
+test('게이트 실패 → 항목 예외 → 승격 (예외는 통과가 아니다)', async ({ page, request, cleanup }) => {
+  const solName = 'e2e-waive';
+  cleanup.track('solutions', solName);
+  cleanup.track('maps', 'e2e-waive-a');
+  await cleanup.reclaim();
+
+  const token = await apiToken(request);
+  const auth = { headers: { Authorization: `Bearer ${token}` } };
+  const mapRes = await request.post('/api/v1/maps', { ...auth, data: { name: 'e2e-waive-a' } });
+  expect(mapRes.ok()).toBeTruthy();
+  const map = (await mapRes.json()) as { id: string };
+  const solRes = await request.post('/api/v1/solutions', {
+    ...auth,
+    data: { name: solName, map_id: map.id },
+  });
+  expect(solRes.ok(), `solution seed (${solRes.status()})`).toBeTruthy();
+  const sol = (await solRes.json()) as { id: string };
+  const overlayRes = await request.put(`/api/v1/solutions/${sol.id}/overlay`, {
+    ...auth,
+    data: {
+      data: {
+        zones: [{ id: 'z1', name: 'work-area', taxonomy: 'work', polygon: [[0, 0], [1, 0], [1, 1]] }],
+      },
+    },
+  });
+  expect(overlayRes.ok()).toBeTruthy();
+
+  await page.goto(`/solutions/${sol.id}`);
+  await page.getByRole('tab', { name: '승격 게이트' }).click();
+  const gate = page.getByTestId('solution-gate-panel');
+  // 판정 전에도 카탈로그가 체크리스트를 채운다 — 그룹 머리와 항목이 선다.
+  await expect(gate.getByTestId('gate-group-simulation')).toBeVisible();
+  await expect(gate.getByTestId('gate-check-background_assembles')).toBeVisible();
+
+  await gate.getByRole('button', { name: '승격 실행', exact: true }).click();
+  const failedRow = gate.getByTestId('gate-check-background_assembles');
+  await expect(failedRow).toContainText('실패 — 핀된 배경 버전이 없습니다');
+  // 미실행은 초록이 아니다 — 시뮬 셋이 「미실행 — MS-006 …」 으로 선다.
+  await expect(gate.getByTestId('gate-check-replay')).toContainText('미실행');
+
+  // 실패한 행 하나만 예외로 — 사유 없이는 기록할 수 없다.
+  await failedRow.getByRole('button', { name: '예외 허용' }).click();
+  const form = gate.getByTestId('gate-waive-form');
+  await expect(form.getByRole('button', { name: '예외 기록' })).toBeDisabled();
+  await form.getByLabel('예외 사유').fill('E2E — 배경 발행 전 임시 라이브');
+  await form.getByRole('button', { name: '예외 기록' }).click();
+  await expect(failedRow).toContainText('예외 등록됨 — 다음 판정부터 적용');
+  await expect(failedRow.getByRole('button', { name: '예외 해제' })).toBeVisible();
+
+  // 강제 승인 없이 다시 실행 — 예외 행은 「예외」이고 승격된다.
+  await gate.getByRole('button', { name: '승격 실행', exact: true }).click();
+  await expect(page.getByTestId('solution-lifecycle-chip')).toHaveText('라이브');
+  await expect(failedRow).toContainText('예외 사유: E2E — 배경 발행 전 임시 라이브');
+  await expect(failedRow).toContainText('핀된 배경 버전이 없습니다');
+  // 라이브에서는 예외를 바꾸지 않는다 — 버튼이 사라진다.
+  await expect(failedRow.getByRole('button', { name: '예외 해제' })).toHaveCount(0);
+});
+
+/**
  * 실행 모드 (ADR-070 결정 2 · TASK-180 S13) — 솔루션이 시뮬레이터를 **소유한다**.
  *
  * **모드는 고르는 값이 아니다** (Master #198): 새 솔루션은 초안이고 초안은 시뮬레이션이며,

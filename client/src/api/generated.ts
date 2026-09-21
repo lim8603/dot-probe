@@ -234,6 +234,34 @@ export interface components {
             robot: boolean;
         };
         /**
+         * @description A manually asserted check: key + verdict. Group and severity come from
+         *     the catalogue, never from the caller.
+         */
+        CheckInput: {
+            detail?: string | null;
+            key: string;
+            status: components["schemas"]["CheckStatus"];
+        };
+        /** @description One recorded check — what `promotion_gates.checks` holds per element. */
+        CheckResult: {
+            /** @description Why it failed, or why it could not run — the actionable text. */
+            detail?: string | null;
+            group: components["schemas"]["GateGroup"];
+            key: string;
+            severity: components["schemas"]["GateSeverity"];
+            status: components["schemas"]["CheckStatus"];
+            /** @description The waiver's reason when `status == Waived`. */
+            waiver_reason?: string | null;
+        };
+        /** @description One catalogue entry. `key` is the wire and locale identifier. */
+        CheckSpec: {
+            group: components["schemas"]["GateGroup"];
+            key: string;
+            severity: components["schemas"]["GateSeverity"];
+        };
+        /** @enum {string} */
+        CheckStatus: "passed" | "failed" | "skipped" | "waived";
+        /**
          * @description `POST /protocols/{id}/clone` — the copy takes the source's template,
          *     direction, contact level and body; name and owner are the caller's.
          */
@@ -253,16 +281,13 @@ export interface components {
             /** @description `Start` / `Stop` / `Restart`. */
             verb: string;
         };
+        /** @description `POST /solutions/{id}/promotion-gates` body — a gate recorded by hand. */
         CreateGate: {
             /** Format: uuid */
             approved_by?: string | null;
-            benchmark_passed?: boolean;
-            compatibility_passed?: boolean;
-            contract_test_passed?: boolean;
+            checks?: components["schemas"]["CheckInput"][];
             force_approved?: boolean;
             force_reason?: string | null;
-            layout_integrity_passed?: boolean;
-            replay_passed?: boolean;
         };
         CreateSimulationJob: {
             /** Format: double */
@@ -522,6 +547,25 @@ export interface components {
             min_x: number;
             /** Format: double */
             min_y: number;
+        };
+        /**
+         * @description The five groups the J6 checklist shows (ADR-020 §4 amended by ADR-075).
+         * @enum {string}
+         */
+        GateGroup: "composition" | "route_graph" | "geometry" | "ports_instructions" | "simulation";
+        /**
+         * @description `Blocking` fails the gate; `Advisory` is shown and never blocks.
+         * @enum {string}
+         */
+        GateSeverity: "blocking" | "advisory";
+        /** @description One excused check on a solution (`solutions.gate_waivers` element). */
+        GateWaiver: {
+            key: string;
+            reason: string;
+            /** Format: date-time */
+            waived_at: string;
+            /** Format: uuid */
+            waived_by: string;
         };
         /**
          * @description How a payload type is carried (ADR-074 · 0072). Closed, like
@@ -1010,7 +1054,7 @@ export interface components {
             solution: components["schemas"]["Solution"];
         };
         /**
-         * @description `POST /solutions/{id}/promote` input. The five checks are evaluated by the
+         * @description `POST /solutions/{id}/promote` input. The checks are evaluated by the
          *     server — the client only chooses whether to force-approve a failing gate.
          */
         PromoteRequest: {
@@ -1022,23 +1066,14 @@ export interface components {
             approved_at?: string | null;
             /** Format: uuid */
             approved_by?: string | null;
-            benchmark_passed: boolean;
-            compatibility_passed: boolean;
-            contract_test_passed: boolean;
+            /** @description One element per check, in catalogue order (ADR-075). */
+            checks: components["schemas"]["CheckResult"][];
             /** Format: date-time */
             created_at: string;
             force_approved: boolean;
             force_reason?: string | null;
             /** Format: uuid */
             id: string;
-            /**
-             * @description Why layout integrity failed, when the server can name it (D3: which
-             *     nodes the route graph cannot reach). `None` when the check passed or
-             *     when the record predates the detail column (0025).
-             */
-            layout_integrity_detail?: string | null;
-            layout_integrity_passed: boolean;
-            replay_passed: boolean;
             /** Format: uuid */
             solution_id: string;
         };
@@ -1606,6 +1641,13 @@ export interface components {
             /** Format: date-time */
             created_at: string;
             environment_profile: string;
+            /**
+             * @description Gate checks this solution excuses `[{ key, reason, waived_by, waived_at }]`
+             *     (ADR-075 결정 4, 0075). A failed check with a waiver records as `waived`
+             *     and does not block promotion; a check that passes ignores its waiver.
+             *     Not copied by clone — an exception is a judgment about one solution.
+             */
+            gate_waivers: unknown;
             /** Format: uuid */
             id: string;
             job_template_ids: unknown;
@@ -2462,6 +2504,10 @@ export interface components {
         VectorSource: {
             layers: components["schemas"]["VectorLayer"][];
             segments: components["schemas"]["VectorSegment"][];
+        };
+        /** @description `PUT /solutions/{id}/gate-waivers/{key}` body. */
+        WaiveCheck: {
+            reason: string;
         };
         WorkInstructionPack: {
             /** Format: date-time */

@@ -59,13 +59,11 @@ export function shortHash(hash: string): string {
   return hash.length > 8 ? hash.slice(0, 8) : hash;
 }
 
-/** 게이트 체크 항목 순서 — J6 체크리스트 5항목 고정 (ADR-020). */
-export const GATE_CHECKS = [
-  'replay_passed',
-  'benchmark_passed',
-  'contract_test_passed',
-  'compatibility_passed',
-  'layout_integrity_passed',
+/** 게이트 그룹 표시 순서 — J6 다섯 칸 = 다섯 그룹 (ADR-075). 항목은 서버 카탈로그가 든다. */
+export const GATE_GROUPS = [
+  'composition',
+  'route_graph',
+  'geometry',
+  'ports_instructions',
+  'simulation',
 ] as const;
-
-export type GateCheckKey = (typeof GATE_CHECKS)[number];

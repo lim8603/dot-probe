@@ -1158,34 +1158,47 @@
     "justRan": "방금 판정한 결과입니다.",
     "checkRunning": "검증 진행 중…",
     "checks": {
-      "replay_passed": "Replay",
-      "benchmark_passed": "Benchmark",
-      "contract_test_passed": "Contract",
-      "compatibility_passed": "Compatibility",
-      "layout_integrity_passed": "Layout Integrity"
+      "route_connected": "경로 그래프 연결",
+      "background_assembles": "배경 핀 · 월드 IR 조립",
+      "pins_resolve": "핀 해석",
+      "replay": "Replay 재현",
+      "benchmark": "Benchmark KPI",
+      "contract": "Contract 테스트"
+    },
+    "groups": {
+      "composition": "구성",
+      "route_graph": "경로 그래프",
+      "geometry": "기하",
+      "ports_instructions": "포트 · 지시서",
+      "simulation": "시뮬레이션"
+    },
+    "status": {
+      "passed": "통과",
+      "failed": "실패",
+      "skipped": "미실행",
+      "waived": "예외"
     },
     "results": {
-      "replay_passed": {
-        "pass": "통과",
-        "fail": "실패"
+      "route_connected": {
+        "pass": "모든 노드가 서로 닿습니다"
       },
-      "benchmark_passed": {
-        "pass": "통과",
-        "fail": "실패"
+      "background_assembles": {
+        "pass": "핀된 배경 버전 위에서 월드 IR 조립 확인됨"
       },
-      "contract_test_passed": {
-        "pass": "통과",
-        "fail": "실패"
-      },
-      "compatibility_passed": {
-        "pass": "SW 핀 호환성 확인됨",
-        "fail": "핀된 소프트웨어 중 존재하지 않는 항목이 있습니다"
-      },
-      "layout_integrity_passed": {
-        "pass": "핀된 배경 버전 위에서 월드 IR 조립 확인됨",
-        "fail": "핀된 배경 버전이 없거나 오버레이가 월드 IR 로 조립되지 않습니다"
+      "pins_resolve": {
+        "pass": "소프트웨어 · 규약 · 작업지시서 · 작업양식 · 릴리즈 핀이 모두 해석됩니다"
       }
     },
+    "advisory": "경고 — 승격을 막지 않습니다",
+    "waiverReason": "예외 사유: {{reason}}",
+    "waiverPending": "예외 등록됨 — 다음 판정부터 적용",
+    "waive": "예외 허용",
+    "unwaive": "예외 해제",
+    "waiveCaption": "이 솔루션에서만 이 검사를 예외로 둡니다. 사유는 게이트 기록에 남고, 통과로 표시되지는 않습니다.",
+    "waiveReason": "예외 사유",
+    "waiveConfirm": "예외 기록",
+    "waived": "「{{name}}」 검사를 예외로 기록했습니다",
+    "unwaived": "「{{name}}」 검사의 예외를 해제했습니다",
     "forceTitle": "일부 검증 항목이 실패했습니다",
     "forceCaption": "사유를 입력하고 강제 승인 후에만 승격할 수 있습니다 (실패 {{count}}건)",
     "forceReason": "사유",

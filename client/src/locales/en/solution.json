@@ -1158,34 +1158,47 @@
     "justRan": "This is the verdict that just came back.",
     "checkRunning": "Verifying…",
     "checks": {
-      "replay_passed": "Replay",
-      "benchmark_passed": "Benchmark",
-      "contract_test_passed": "Contract",
-      "compatibility_passed": "Compatibility",
-      "layout_integrity_passed": "Layout Integrity"
+      "route_connected": "Route graph connected",
+      "background_assembles": "Background pin · World IR assembly",
+      "pins_resolve": "Pins resolve",
+      "replay": "Replay",
+      "benchmark": "Benchmark KPI",
+      "contract": "Contract test"
+    },
+    "groups": {
+      "composition": "Composition",
+      "route_graph": "Route graph",
+      "geometry": "Geometry",
+      "ports_instructions": "Ports · instructions",
+      "simulation": "Simulation"
+    },
+    "status": {
+      "passed": "Passed",
+      "failed": "Failed",
+      "skipped": "Not run",
+      "waived": "Waived"
     },
     "results": {
-      "replay_passed": {
-        "pass": "Passed",
-        "fail": "Failed"
+      "route_connected": {
+        "pass": "Every node reaches every other"
       },
-      "benchmark_passed": {
-        "pass": "Passed",
-        "fail": "Failed"
+      "background_assembles": {
+        "pass": "World IR assembles on the pinned background version"
       },
-      "contract_test_passed": {
-        "pass": "Passed",
-        "fail": "Failed"
-      },
-      "compatibility_passed": {
-        "pass": "SW pin compatibility confirmed",
-        "fail": "Some pinned SW packages do not exist"
-      },
-      "layout_integrity_passed": {
-        "pass": "World IR assembles on the pinned background version",
-        "fail": "No pinned background version, or the overlay does not assemble into a World IR"
+      "pins_resolve": {
+        "pass": "Software, protocol, work instruction, job template and release pins all resolve"
       }
     },
+    "advisory": "Advisory — does not block promotion",
+    "waiverReason": "Waiver reason: {{reason}}",
+    "waiverPending": "Waiver recorded — applies from the next verdict",
+    "waive": "Waive",
+    "unwaive": "Remove waiver",
+    "waiveCaption": "Excuses this check for this solution only. The reason stays on the gate record; the check is not shown as passed.",
+    "waiveReason": "Waiver reason",
+    "waiveConfirm": "Record waiver",
+    "waived": "Check \"{{name}}\" waived",
+    "unwaived": "Waiver on \"{{name}}\" removed",
     "forceTitle": "Some checks failed",
     "forceCaption": "Promotion requires a reason and explicit force approval ({{count}} failed)",
     "forceReason": "Reason",

@@ -1158,34 +1158,47 @@
     "justRan": "这是刚刚判定的结果。",
     "checkRunning": "验证进行中…",
     "checks": {
-      "replay_passed": "Replay",
-      "benchmark_passed": "Benchmark",
-      "contract_test_passed": "Contract",
-      "compatibility_passed": "Compatibility",
-      "layout_integrity_passed": "Layout Integrity"
+      "route_connected": "路径图连通",
+      "background_assembles": "背景固定 · World IR 组装",
+      "pins_resolve": "固定解析",
+      "replay": "Replay 复现",
+      "benchmark": "Benchmark KPI",
+      "contract": "Contract 测试"
+    },
+    "groups": {
+      "composition": "构成",
+      "route_graph": "路径图",
+      "geometry": "几何",
+      "ports_instructions": "端口 · 指示",
+      "simulation": "仿真"
+    },
+    "status": {
+      "passed": "通过",
+      "failed": "失败",
+      "skipped": "未执行",
+      "waived": "例外"
     },
     "results": {
-      "replay_passed": {
-        "pass": "通过",
-        "fail": "失败"
+      "route_connected": {
+        "pass": "所有节点互相可达"
       },
-      "benchmark_passed": {
-        "pass": "通过",
-        "fail": "失败"
+      "background_assembles": {
+        "pass": "已在固定的背景版本上完成 World IR 组装"
       },
-      "contract_test_passed": {
-        "pass": "通过",
-        "fail": "失败"
-      },
-      "compatibility_passed": {
-        "pass": "SW 固定兼容性已确认",
-        "fail": "部分固定的 SW 包不存在"
-      },
-      "layout_integrity_passed": {
-        "pass": "已在固定的背景版本上完成 World IR 组装",
-        "fail": "没有固定的背景版本，或叠加层无法组装为 World IR"
+      "pins_resolve": {
+        "pass": "软件、协议、作业指示、作业模板与发布的固定均可解析"
       }
     },
+    "advisory": "提示 — 不阻止晋级",
+    "waiverReason": "例外理由：{{reason}}",
+    "waiverPending": "已登记例外 — 下次判定起生效",
+    "waive": "允许例外",
+    "unwaive": "取消例外",
+    "waiveCaption": "仅对该解决方案将此检查设为例外。理由会保留在门禁记录中，且不会显示为通过。",
+    "waiveReason": "例外理由",
+    "waiveConfirm": "记录例外",
+    "waived": "已将「{{name}}」检查记录为例外",
+    "unwaived": "已取消「{{name}}」检查的例外",
     "forceTitle": "部分验证项失败",
     "forceCaption": "需填写理由并强制批准后才能晋级（失败 {{count}} 项）",
     "forceReason": "理由",

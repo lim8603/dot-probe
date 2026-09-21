@@ -299,10 +299,15 @@ async function ensureDemoWorld(
 
   const promoted = (await (
     await api.post(`/api/v1/solutions/${solution.id}/promote`, { ...auth, data: {} })
-  ).json()) as { promoted: boolean; gate?: { layout_integrity_detail?: string | null } };
-  expect(promoted.promoted, `승격 게이트 실패: ${promoted.gate?.layout_integrity_detail ?? ''}`).toBe(
-    true,
-  );
+  ).json()) as {
+    promoted: boolean;
+    gate?: { checks?: { key: string; status: string; detail?: string | null }[] };
+  };
+  const failed = (promoted.gate?.checks ?? [])
+    .filter((c) => c.status === 'failed')
+    .map((c) => `${c.key}: ${c.detail ?? ''}`)
+    .join(' / ');
+  expect(promoted.promoted, `승격 게이트 실패: ${failed}`).toBe(true);
 
   const started = await api.post(`/api/v1/solutions/${solution.id}/start`, auth);
   expect(started.ok(), `start: ${await started.text()}`).toBeTruthy();
