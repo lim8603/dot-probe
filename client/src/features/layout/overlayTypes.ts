@@ -73,6 +73,12 @@ export interface OverlayNode extends Switchable {
   label?: string;
   position: OverlayPose;
   constraints: string[];
+  /**
+   * 정비 · 대기 지점 (probe-world `RouteNode.service_point`) — 노는 로봇이 서고, SW
+   * 업데이트가 로봇을 세우는 자리. 켜짐만 값을 둔다(없음 = 아님). 승격 게이트
+   * `wait_nodes_enough` 가 센다(TASK-165 S3).
+   */
+  service_point?: boolean;
 }
 
 /** probe-world `RouteLink` — 한 방향 from → to(ADR-072). 양방향은 반대 링크 하나 더. */
@@ -356,7 +362,16 @@ function parseNode(raw: unknown): OverlayNode[] {
   const constraints = Array.isArray(n.constraints)
     ? n.constraints.filter((c): c is string => typeof c === 'string')
     : [];
-  return [{ id: n.id, ...parseLabel(n.label), position, constraints, ...parseEnabled(n.enabled) }];
+  return [
+    {
+      id: n.id,
+      ...parseLabel(n.label),
+      position,
+      constraints,
+      ...(n.service_point === true ? { service_point: true } : {}),
+      ...parseEnabled(n.enabled),
+    },
+  ];
 }
 
 function parseLink(raw: unknown): OverlayLink[] {

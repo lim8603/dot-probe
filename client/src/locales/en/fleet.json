@@ -168,6 +168,22 @@
     "fit": "Fit to site",
     "destination": "Dest {{name}}",
     "layers": "Display options",
+    "search": "Search",
+    "searchPlaceholder": "Find by name…",
+    "searchEmpty": "Nothing on the map by that name.",
+    "searchKind": {
+      "robot": "Robot",
+      "equipment": "Equipment",
+      "node": "Node",
+      "zone": "Zone"
+    },
+    "equipmentState": {
+      "inUse": "In use",
+      "available": "Available",
+      "reserved": "Reserved",
+      "fault": "Fault",
+      "offline": "Offline"
+    },
     "layer": {
       "zones": "Zones",
       "links": "Routes",

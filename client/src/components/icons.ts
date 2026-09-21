@@ -109,6 +109,7 @@ export {
   RestoreOutlined as Restore,
   RocketLaunchOutlined as RocketLaunch,
   ScheduleOutlined as Schedule,
+  SearchOutlined as Search,
   SensorsOutlined as Sensors,
   SettingsOutlined as Settings,
   SmartToyOutlined as SmartToy,

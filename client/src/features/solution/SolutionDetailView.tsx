@@ -69,6 +69,7 @@ type SwPackage = components['schemas']['SwPackage'];
 type RobotModel = components['schemas']['RobotModel'];
 type WorkInstructionPack = components['schemas']['WorkInstructionPack'];
 type JobTemplate = components['schemas']['JobTemplate'];
+type Payload = components['schemas']['Payload'];
 type RobotUnit = components['schemas']['RobotInstance'];
 type AuditEntry = components['schemas']['AuditEntry'];
 
@@ -220,6 +221,8 @@ export default function SolutionDetailView({ onChanged }: { onChanged?: () => vo
   // (TASK-162 ⓑ). 규약 사전과 같은 수명·같은 자가회복.
   const [workInstructions, setWorkInstructions] = useState<WorkInstructionPack[] | null>(null);
   const [jobTemplates, setJobTemplates] = useState<JobTemplate[] | null>(null);
+  // 운반물 선언 사전 (TASK-165 S3) — 같은 수명 · 같은 자가회복.
+  const [payloads, setPayloads] = useState<Payload[] | null>(null);
   const [models, setModels] = useState<RobotModel[] | null>(null);
   useEffect(() => {
     // 구성 탭과 승격 게이트 탭(대상 요약의 소프트웨어 이름)이 쓴다.
@@ -286,6 +289,21 @@ export default function SolutionDetailView({ onChanged }: { onChanged?: () => vo
       cancelled = true;
     };
   }, [tab, jobTemplates]);
+  useEffect(() => {
+    if (tab !== 'composition' || payloads !== null) return;
+    let cancelled = false;
+    void apiClient
+      .get<Paged<Payload>>(`/payloads${buildPageQuery({ page: 0, pageSize: 100, filters: {} })}`)
+      .then((paged) => {
+        if (!cancelled) setPayloads(paged.items);
+      })
+      .catch(() => {
+        /* 사전 실패 시 id 로만 표기 — 탭 재진입 때 재시도 */
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [tab, payloads]);
   useEffect(() => {
     if (tab !== 'robots' || models !== null) return;
     let cancelled = false;
@@ -609,6 +627,7 @@ export default function SolutionDetailView({ onChanged }: { onChanged?: () => vo
               protocols={protocols ?? []}
               workInstructions={workInstructions ?? []}
               jobTemplates={jobTemplates ?? []}
+              payloads={payloads ?? []}
               editable={isDraft && canWrite}
               busy={busy}
               saveDefinition={saveDefinition}
@@ -702,6 +721,7 @@ function updateBody(solution: Solution, patch: Partial<UpdateSolution>): UpdateS
     sim_robot_sw_instance_id: solution.sim_robot_sw_instance_id,
     work_instruction_ids: solution.work_instruction_ids,
     job_template_ids: solution.job_template_ids,
+    payload_ids: solution.payload_ids,
     ...patch,
   };
 }
@@ -750,7 +770,8 @@ function MasterDeclarationRow({
 }: {
   lifecycle: string;
   declaredIds: string[];
-  pins: Array<{ id: string; version: number }>;
+  /** 승격이 얼린 핀. 버전이 없는 기준정보(운반물)는 `null` — 라이브도 선언을 그대로 읽는다. */
+  pins: Array<{ id: string; version: number }> | null;
   options: Array<{ id: string; name: string }>;
   editable: boolean;
   busy: boolean;
@@ -760,7 +781,22 @@ function MasterDeclarationRow({
   const { t } = useTranslation('solution');
   const nameOf = (id: string) => options.find((o) => o.id === id)?.name ?? shortHash(id);
 
-  if (lifecycle !== 'draft') {
+  if (lifecycle !== 'draft' && pins === null) {
+    return (
+      <Stack direction="row" spacing={0.75} alignItems="center" flexWrap="wrap" useFlexGap data-testid={`${testId}-pinned`}>
+        {declaredIds.length === 0 && (
+          <Typography variant="body2" color="text.disabled">
+            {t('detail.manifest.noDeclaration')}
+          </Typography>
+        )}
+        {declaredIds.map((id) => (
+          <Chip key={id} size="small" variant="outlined" label={nameOf(id)} />
+        ))}
+      </Stack>
+    );
+  }
+
+  if (lifecycle !== 'draft' && pins !== null) {
     return (
       <Stack direction="row" spacing={0.75} alignItems="center" flexWrap="wrap" useFlexGap data-testid={`${testId}-pinned`}>
         {pins.length === 0 && (
@@ -821,7 +857,7 @@ function MasterDeclarationRow({
         }}
         renderInput={(params) => <TextField {...params} placeholder={t('detail.manifest.declarePlaceholder')} />}
       />
-      {declaredIds.length > 0 && (
+      {declaredIds.length > 0 && pins !== null && (
         <Typography variant="caption" color="text.secondary" fontWeight={600}>
           {t('detail.manifest.declareNote')}
         </Typography>
@@ -849,6 +885,7 @@ function CompositionTab({
   protocols,
   workInstructions,
   jobTemplates,
+  payloads,
   editable,
   busy,
   saveDefinition,
@@ -861,6 +898,7 @@ function CompositionTab({
   protocols: Protocol[];
   workInstructions: WorkInstructionPack[];
   jobTemplates: JobTemplate[];
+  payloads: Payload[];
   editable: boolean;
   busy: boolean;
   saveDefinition: SaveDefinitionFn;
@@ -1176,6 +1214,25 @@ function CompositionTab({
             void saveDefinition({ job_template_ids: next }, t('detail.manifest.declarationUpdated'))
           }
           testId="solution-job-templates"
+        />
+      ),
+    },
+    {
+      // 운반물은 버전이 없어 핀이 없다 — 라이브도 선언을 그대로 읽는다 (TASK-165 S3).
+      // 게이트가 이 선언으로 「나를 수 있는 로봇이 있는가」와 적재 시 폭을 판정한다.
+      label: t('detail.manifest.payloads'),
+      content: (
+        <MasterDeclarationRow
+          lifecycle={solution.lifecycle}
+          declaredIds={asStringArray(solution.payload_ids)}
+          pins={null}
+          options={payloads}
+          editable={editable}
+          busy={busy}
+          onChange={(next) =>
+            void saveDefinition({ payload_ids: next }, t('detail.manifest.declarationUpdated'))
+          }
+          testId="solution-payloads"
         />
       ),
     },

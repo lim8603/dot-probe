@@ -168,6 +168,22 @@
     "fit": "适应现场",
     "destination": "目的地 {{name}}",
     "layers": "显示选项",
+    "search": "搜索",
+    "searchPlaceholder": "按名称查找…",
+    "searchEmpty": "地图上没有该名称。",
+    "searchKind": {
+      "robot": "机器人",
+      "equipment": "设备",
+      "node": "节点",
+      "zone": "区域"
+    },
+    "equipmentState": {
+      "inUse": "使用中",
+      "available": "可用",
+      "reserved": "已预约",
+      "fault": "故障",
+      "offline": "离线"
+    },
     "layer": {
       "zones": "区域",
       "links": "路径",

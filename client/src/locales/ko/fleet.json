@@ -168,6 +168,22 @@
     "fit": "화면 맞춤",
     "destination": "목적지 {{name}}",
     "layers": "표시 옵션",
+    "search": "검색",
+    "searchPlaceholder": "이름으로 찾기…",
+    "searchEmpty": "맵 위에 그 이름이 없습니다.",
+    "searchKind": {
+      "robot": "로봇",
+      "equipment": "설비",
+      "node": "노드",
+      "zone": "영역"
+    },
+    "equipmentState": {
+      "inUse": "사용 중",
+      "available": "가용",
+      "reserved": "예약",
+      "fault": "고장",
+      "offline": "오프라인"
+    },
     "layer": {
       "zones": "영역",
       "links": "경로",

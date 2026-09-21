@@ -1090,6 +1090,7 @@
       "protocolPinsDraftNone": "叠加层未引用任何协议",
       "workInstructions": "作业指导书",
       "jobTemplates": "作业模板",
+      "payloads": "载荷",
       "declarePlaceholder": "选择",
       "noDeclaration": "尚未声明",
       "noMasterPins": "尚未固定",
@@ -1172,15 +1173,18 @@
       "robots_assigned": "机器人分配",
       "robots_fit_nodes": "机器人数 ≤ 启用节点数",
       "chargers_enough": "充电器数量",
+      "payload_handling_covered": "载荷搬运方式覆盖",
       "route_connected": "路径图连通",
       "links_unique": "每对节点一条链路",
       "link_speed_positive": "链路速度 > 0",
       "links_not_crossing": "链路无交叉 · 重叠",
       "port_reachable": "端口可达",
+      "wait_nodes_enough": "可等待节点数",
       "link_fits_two_robots": "链路长度 vs 两台机器人",
       "parallel_links_spaced": "平行链路间距",
       "two_way_link_wide": "双向链路宽度",
       "turning_radius_fits": "转弯半径",
+      "links_avoid_walls": "无穿墙链路",
       "rf_port_has_protocol": "RF 端口协议",
       "instruction_targets_resolve": "作业模板目的地解析",
       "background_assembles": "背景固定 · World IR 组装",
@@ -1212,6 +1216,9 @@
       "chargers_enough": {
         "pass": "充电器数量满足设定比例"
       },
+      "payload_handling_covered": {
+        "pass": "每个已声明的载荷都有可搬运它的机器人"
+      },
       "links_unique": {
         "pass": "每对节点只有一条链路"
       },
@@ -1224,6 +1231,9 @@
       "port_reachable": {
         "pass": "每个启用端口都在机器人可达的节点上"
       },
+      "wait_nodes_enough": {
+        "pass": "可等待节点数不少于分配的机器人数"
+      },
       "link_fits_two_robots": {
         "pass": "每条链路都能容纳两台最大的机器人"
       },
@@ -1235,6 +1245,9 @@
       },
       "turning_radius_fits": {
         "pass": "所有转弯分配的机器人都能通过"
+      },
+      "links_avoid_walls": {
+        "pass": "没有链路穿过墙体"
       },
       "rf_port_has_protocol": {
         "pass": "每个有通信 ID 的端口都有协议"
@@ -1722,6 +1735,8 @@
       "taxonomy": "分类",
       "vertices": "顶点数",
       "constraints": "约束",
+      "servicePoint": "维护 · 等待点",
+      "servicePointHint": "空闲机器人停靠、软件更新时停车的位置 —— 升级门禁将其计为等待节点",
       "constraint": {
         "charging-only": "仅充电",
         "no-stop": "禁止停车"

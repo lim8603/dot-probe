@@ -318,6 +318,8 @@ export interface components {
              * @description Organization label; `null` clears it.
              */
             organization_id?: string | null;
+            /** @description Declared payload types `["<uuid>", …]` (TASK-165 S3). */
+            payload_ids?: unknown;
             policy_json?: unknown;
             robot_assignments?: unknown;
             /**
@@ -967,6 +969,12 @@ export interface components {
              */
             max_exposure_secs?: number | null;
             name: string;
+            /**
+             * Format: int64
+             * @description Solutions declaring this type (`solutions.payload_ids`, 0078) — JSON, no
+             *     FK, so this count is what keeps a declaration from dangling (409).
+             */
+            solution_count: number;
             /** Format: date-time */
             updated_at: string;
             /** Format: double */
@@ -1683,6 +1691,12 @@ export interface components {
              *     agree, so a mismatch is not an error the UI should flag.
              */
             organization_id?: string | null;
+            /**
+             * @description Declared payload types `["<uuid>", …]` (TASK-165 S3, 0078) — what this
+             *     solution carries. Not versioned, so no pin: the gate reads the rows as
+             *     they are (`payload_handling_covered` · the loaded geometry envelope).
+             */
+            payload_ids: unknown;
             policy_json?: unknown;
             /**
              * @description Manifest protocol pins `[{ protocol_id, version }]` (ADR-063 결정 6) —
@@ -2140,6 +2154,7 @@ export interface components {
              * @description Organization label; `null` clears it.
              */
             organization_id?: string | null;
+            payload_ids?: unknown;
             policy_json?: unknown;
             robot_assignments?: unknown;
             /**

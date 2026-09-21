@@ -285,6 +285,8 @@ export interface MapViewApi {
   zoomOut: () => void;
   /** 현장 전체가 담기게 되돌린다. */
   fit: () => void;
+  /** 현장 좌표 한 점을 화면 가운데로(줌은 그대로) — 툴바 검색이 고른 대상으로 데려간다(B74). */
+  centerOn: (x: number, y: number) => void;
 }
 
 /** 분류별 색. 시안과 같은 매핑 — 5종은 테마 토큰, 대기존만 별도 상수. */
@@ -899,6 +901,9 @@ export default function LayoutCanvas({
       zoomOut: () => stepZoom(-1),
       fit: () => {
         fitToExtent();
+      },
+      centerOn: (x, y) => {
+        map.getView().animate({ center: [x, y], duration: 250 });
       },
     });
 

@@ -1090,6 +1090,7 @@
       "protocolPinsDraftNone": "오버레이가 참조하는 규약이 없습니다",
       "workInstructions": "작업지시서",
       "jobTemplates": "작업양식",
+      "payloads": "운반물",
       "declarePlaceholder": "선택",
       "noDeclaration": "선언된 것이 없습니다",
       "noMasterPins": "핀된 것이 없습니다",
@@ -1172,15 +1173,18 @@
       "robots_assigned": "로봇 배정",
       "robots_fit_nodes": "로봇 수 ≤ 켜진 노드 수",
       "chargers_enough": "충전기 수",
+      "payload_handling_covered": "운반물 적재 방식 커버",
       "route_connected": "경로 그래프 연결",
       "links_unique": "노드쌍당 링크 하나",
       "link_speed_positive": "링크 속도 > 0",
       "links_not_crossing": "링크 교차 · 겹침 없음",
       "port_reachable": "포트 도달 가능",
+      "wait_nodes_enough": "대기 가능 노드 수",
       "link_fits_two_robots": "링크 길이 vs 로봇 두 대",
       "parallel_links_spaced": "나란한 링크 간격",
       "two_way_link_wide": "양방향 링크 폭",
       "turning_radius_fits": "회전 반경",
+      "links_avoid_walls": "벽 통과 링크 없음",
       "rf_port_has_protocol": "RF 포트 규약",
       "instruction_targets_resolve": "작업양식 목적지 해석",
       "background_assembles": "배경 핀 · 월드 IR 조립",
@@ -1212,6 +1216,9 @@
       "chargers_enough": {
         "pass": "충전기가 설정 비율만큼 있습니다"
       },
+      "payload_handling_covered": {
+        "pass": "선언한 운반물마다 나를 수 있는 로봇이 배정되어 있습니다"
+      },
       "links_unique": {
         "pass": "같은 노드쌍에 링크가 하나씩입니다"
       },
@@ -1224,6 +1231,9 @@
       "port_reachable": {
         "pass": "켜진 포트마다 로봇이 닿는 노드가 있습니다"
       },
+      "wait_nodes_enough": {
+        "pass": "배정 로봇 수만큼 대기 가능 노드가 있습니다"
+      },
       "link_fits_two_robots": {
         "pass": "모든 링크에 가장 큰 로봇 두 대가 설 수 있습니다"
       },
@@ -1235,6 +1245,9 @@
       },
       "turning_radius_fits": {
         "pass": "모든 꺾임을 배정 로봇이 돌 수 있습니다"
+      },
+      "links_avoid_walls": {
+        "pass": "벽을 가로지르는 링크가 없습니다"
       },
       "rf_port_has_protocol": {
         "pass": "통신 ID 가 있는 포트마다 규약이 있습니다"
@@ -1722,6 +1735,8 @@
       "taxonomy": "분류",
       "vertices": "정점 수",
       "constraints": "제약",
+      "servicePoint": "정비 · 대기 지점",
+      "servicePointHint": "노는 로봇이 서는 자리 · SW 업데이트가 로봇을 세우는 자리 — 승격 게이트가 대기 노드로 셉니다",
       "constraint": {
         "charging-only": "충전 전용",
         "no-stop": "정차 금지"

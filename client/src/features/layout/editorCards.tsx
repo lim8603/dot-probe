@@ -421,6 +421,16 @@ export function NodeCard({
   const { t } = useTranslation('solution');
   const single = nodes.length === 1 ? nodes[0] : null;
   const enabled = commonValue(nodes.map((n) => n.enabled !== false));
+  const servicePoint = commonValue(nodes.map((n) => n.service_point === true));
+  const setServicePoint = (next: boolean) => {
+    const commands = nodes.flatMap((node): EditorCommand[] =>
+      (node.service_point === true) === next
+        ? []
+        : [{ kind: 'edit', collection: 'nodes', id: node.id, before: { service_point: node.service_point }, after: { service_point: next || undefined } }],
+    );
+    if (commands.length === 0) return;
+    run(commands.length === 1 ? commands[0] : { kind: 'batch', commands });
+  };
   const move = (node: OverlayNode, after: OverlayPose) =>
     run({ kind: 'move', collection: 'nodes', id: node.id, before: node.position, after });
 
@@ -557,6 +567,19 @@ export function NodeCard({
             })}
           </Stack>
         )}
+      </Row>
+      {/* 정비 · 대기 지점 — 노드가 오버레이 계약 밖에 들고 있던 플래그(#155)를 편집기가
+          되돌려 주지 않아 저장 한 번에 사라졌다(TASK-165 S3 왕복 수리). 여럿이면 섞임은 꺼짐으로 보인다. */}
+      <Row label={t('layoutEditor.properties.servicePoint')} testId="node-service-point">
+        <Tooltip title={t('layoutEditor.properties.servicePointHint')}>
+          <Switch
+            size="small"
+            checked={!servicePoint.mixed && servicePoint.value}
+            disabled={readOnly}
+            onChange={(event) => setServicePoint(event.target.checked)}
+            slotProps={{ input: { role: 'switch', 'aria-label': t('layoutEditor.properties.servicePoint') } }}
+          />
+        </Tooltip>
       </Row>
       <UseRow
         checked={!enabled.mixed && enabled.value}

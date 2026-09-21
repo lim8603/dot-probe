@@ -3,12 +3,17 @@ import {
   Box,
   Button,
   Checkbox,
+  Chip,
   Divider,
   IconButton,
+  InputBase,
+  List,
+  ListItemButton,
   ListItemText,
   Menu,
   MenuItem,
   Paper,
+  Popover,
   Stack,
   Tooltip,
   Typography,
@@ -19,6 +24,7 @@ import {
   Add as ZoomInIcon,
   CropFree as FitIcon,
   Remove as ZoomOutIcon,
+  Search as SearchIcon,
   Visibility as LayersIcon,
 } from '../../components/icons';
 import { useTranslation } from 'react-i18next';
@@ -111,6 +117,21 @@ type FleetLayerKey = OverlayLayerKey | 'paths';
 
 const FLEET_LAYER_KEYS: readonly FleetLayerKey[] = [...OVERLAY_LAYER_KEYS, 'paths'];
 
+/** 툴바 검색이 찾는 넷 (디자인 2026-09-20 ⓐ) — 맵 위의 대상을 이름으로 찾아 그 자리로 데려간다. */
+type SearchKind = 'robot' | 'equipment' | 'node' | 'zone';
+
+interface SearchHit {
+  kind: SearchKind;
+  id: string;
+  name: string;
+  /** 로봇 · 설비면 상태, 노드면 id, 영역이면 분류. */
+  sub: string | null;
+  at: [number, number] | null;
+}
+
+/** 시안 `searchMenu` 의 폭 — 표시 옵션 메뉴와 같은 조각이다. */
+const SEARCH_WIDTH = 238;
+
 const ALL_VISIBLE: Record<FleetLayerKey, boolean> = {
   zones: true,
   links: true,
@@ -202,6 +223,9 @@ export default function FleetMap({
   const [view, setView] = useState<MapViewApi | null>(null);
   const [visibility, setVisibility] = useState<Record<FleetLayerKey, boolean>>(ALL_VISIBLE);
   const [layerMenuAt, setLayerMenuAt] = useState<HTMLElement | null>(null);
+  // 툴바 검색 (B74) — 표시 옵션 메뉴와 자리를 다툰다: 하나가 열리면 다른 쪽은 닫힌다.
+  const [searchAt, setSearchAt] = useState<HTMLElement | null>(null);
+  const [query, setQuery] = useState('');
   /**
    * 맵에서 고른 월드 객체 (ADR-068) — **라이브 솔루션에 묶어** 든다.
    *
@@ -426,6 +450,78 @@ export default function FleetMap({
   const toggleLayer = useCallback(
     (key: FleetLayerKey) => setVisibility((prev) => ({ ...prev, [key]: !prev[key] })),
     [],
+  );
+
+  /**
+   * 검색 후보 — 관제가 이미 든 목록 넷 위의 걸러내기(계약 요청 없음). 비어 있으면 전부:
+   * 무엇을 찾을 수 있는지가 먼저 보인다. 이름과 id 둘 다 잡는다(`R-018` · 「충전기 C1」).
+   */
+  const searchHits = useMemo<SearchHit[]>(() => {
+    const q = query.trim().toLowerCase();
+    const matches = (...texts: Array<string | null | undefined>) =>
+      q === '' || texts.some((text) => text != null && text.toLowerCase().includes(q));
+    const hits: SearchHit[] = [];
+    for (const r of robots) {
+      if (matches(r.label, r.robotId)) {
+        hits.push({
+          kind: 'robot',
+          id: r.robotId,
+          name: r.label,
+          sub: r.status ? t(`status.${r.status}`) : t('status.unknown'),
+          at: [r.x, r.y],
+        });
+      }
+    }
+    for (const eq of doc?.equipments ?? []) {
+      const name = eq.label ?? eq.type_name ?? eq.equipment_type;
+      if (matches(name, eq.id)) {
+        const live = equipmentStates?.[eq.id];
+        hits.push({
+          kind: 'equipment',
+          id: eq.id,
+          name,
+          sub: live ? t(`map.equipmentState.${live}`) : (eq.type_name ?? null),
+          at: [eq.pose.x, eq.pose.y],
+        });
+      }
+    }
+    for (const n of doc?.nodes ?? []) {
+      if (matches(n.label, n.id)) {
+        hits.push({ kind: 'node', id: n.id, name: n.label ?? n.id, sub: n.label ? n.id : null, at: [n.position.x, n.position.y] });
+      }
+    }
+    for (const z of doc?.zones ?? []) {
+      if (matches(z.name, z.id)) {
+        const count = z.polygon.length;
+        const at: [number, number] = [
+          z.polygon.reduce((s, [x]) => s + x, 0) / count,
+          z.polygon.reduce((s, [, y]) => s + y, 0) / count,
+        ];
+        hits.push({ kind: 'zone', id: z.id, name: z.name || z.id, sub: t('override.zoneTaxonomy', { taxonomy: z.taxonomy }), at });
+      }
+    }
+    return hits;
+  }, [query, robots, doc, equipmentStates, t]);
+
+  /**
+   * 고른 뒤 = ① 맵이 그 자리로 이동 ② 선택(맵에서 직접 누른 것과 같은 상태 — 로봇은 로봇
+   * 팝업, 나머지는 객체 팝업 + 캔버스 선택 강조) ③ 팝오버는 닫힌다. 시안은 노드 · 영역에
+   * 강조 링만 남기지만 구현에는 이미 다섯 객체의 팝업이 있어 그 관용구를 따른다(#198 방침).
+   */
+  const pickHit = useCallback(
+    (hit: SearchHit) => {
+      setSearchAt(null);
+      setQuery('');
+      if (hit.at) view?.centerOn(hit.at[0], hit.at[1]);
+      if (hit.kind === 'robot') {
+        setObjectPick(null);
+        onSelectRobot(hit.id);
+        return;
+      }
+      onSelectRobot(null);
+      setObjectPick({ solution: solutionId, sel: { kind: hit.kind, id: hit.id } });
+    },
+    [view, solutionId, onSelectRobot],
   );
 
   // 범례 글리프 (시안 문법). 테마색을 써야 캔버스의 실제 표시와 같은 색으로
@@ -748,13 +844,71 @@ export default function FleetMap({
         <Tooltip title={t('map.layers')} placement="right">
           <IconButton
             size="small"
-            onClick={(e) => setLayerMenuAt(e.currentTarget)}
+            onClick={(e) => {
+              setSearchAt(null);
+              setLayerMenuAt(e.currentTarget);
+            }}
             aria-label={t('map.layers')}
           >
             <LayersIcon fontSize="small" />
           </IconButton>
         </Tooltip>
+        <Tooltip title={t('map.search')} placement="right">
+          <IconButton
+            size="small"
+            color={searchAt ? 'primary' : 'default'}
+            onClick={(e) => {
+              setLayerMenuAt(null);
+              setSearchAt(e.currentTarget);
+            }}
+            aria-label={t('map.search')}
+            data-testid="map-search-button"
+          >
+            <SearchIcon fontSize="small" />
+          </IconButton>
+        </Tooltip>
       </Paper>
+      {/* 툴바 검색 (B74 · 시안 `searchMenu`) — 표시 옵션과 같은 자리 · 같은 폭의 팝오버. */}
+      <Popover
+        open={searchAt !== null}
+        anchorEl={searchAt}
+        onClose={() => {
+          setSearchAt(null);
+          setQuery('');
+        }}
+        anchorOrigin={{ vertical: 'top', horizontal: 'right' }}
+        transformOrigin={{ vertical: 'top', horizontal: 'left' }}
+        slotProps={{ paper: { sx: { width: SEARCH_WIDTH, ml: 1, borderRadius: 2 }, 'data-testid': 'map-search-popover' } as never }}
+      >
+        <Box sx={{ px: 1.5, py: 1, borderBottom: 1, borderColor: 'divider' }}>
+          <InputBase
+            autoFocus
+            fullWidth
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            placeholder={t('map.searchPlaceholder')}
+            inputProps={{ 'aria-label': t('map.search') }}
+            sx={{ fontSize: 13 }}
+          />
+        </Box>
+        <List dense disablePadding sx={{ maxHeight: 280, overflowY: 'auto' }}>
+          {searchHits.map((hit) => (
+            <ListItemButton key={`${hit.kind}:${hit.id}`} onClick={() => pickHit(hit)} sx={{ py: 0.5, gap: 1 }} data-testid="map-search-hit">
+              <ListItemText
+                primary={hit.name}
+                secondary={hit.sub}
+                slotProps={{ primary: { noWrap: true, fontSize: 13 }, secondary: { noWrap: true, fontSize: 11 } }}
+              />
+              <Chip size="small" variant="outlined" label={t(`map.searchKind.${hit.kind}`)} sx={{ height: 18, fontSize: 10 }} />
+            </ListItemButton>
+          ))}
+          {searchHits.length === 0 && (
+            <Typography variant="body2" color="text.secondary" sx={{ px: 1.5, py: 1.5 }}>
+              {t('map.searchEmpty')}
+            </Typography>
+          )}
+        </List>
+      </Popover>
       <Menu anchorEl={layerMenuAt} open={layerMenuAt !== null} onClose={() => setLayerMenuAt(null)}>
         {FLEET_LAYER_KEYS.map((key) => (
           <MenuItem key={key} dense onClick={() => toggleLayer(key)}>

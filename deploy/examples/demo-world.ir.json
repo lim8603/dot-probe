@@ -306,6 +306,7 @@
       {
         "id": "N-CH1",
         "label": "충전 도크 1",
+        "service_point": true,
         "position": {
           "x": 45,
           "y": 4.5,
@@ -316,6 +317,7 @@
       {
         "id": "N-CH2",
         "label": "충전 도크 2",
+        "service_point": true,
         "position": {
           "x": 49,
           "y": 4.5,
@@ -326,6 +328,7 @@
       {
         "id": "N-CH3",
         "label": "충전 도크 3",
+        "service_point": true,
         "position": {
           "x": 53,
           "y": 4.5,
