@@ -114,5 +114,6 @@ Claude Code는 다음을 **별도 허락 없이** 수행한다:
 - **기술 스택:** Rust stable + Cargo workspace · Tokio + Axum + tonic (gRPC) · rumqttd(내장)/rumqttc (VDA5050 3.0 over MQTT) · PostgreSQL 16 + TimescaleDB + Redis 7 + SQLite 3 + InfluxDB 2.x · React 19 + TypeScript 5 + Vite + MUI + ECharts + Redux Toolkit + OpenLayers · rustls · OpenTelemetry + Prometheus (상세: `.cowork/03_design_artifacts/tech_stack.md`)
 - **주 언어:** 대화/문서 한국어 · 코드/커밋 영문 · 백엔드 Rust · 프론트엔드 TypeScript · 프로토콜 Protobuf(tonic) / VDA5050 JSON
 - **시각화 모드:** Mermaid (기본 · 그림은 채팅이 아니라 파일에)
+- **현재 Phase / 마일스톤 / 다음 행동:** `.cowork/06_evolution/project_state.md` 참조 — 이곳에 상태 복제본을 두지 않는다.
 - **로컬 검증 요령:** `dev_environment_guide.md` §3 — 통합 스위트는 `TEST_DATABASE_URL`(`probe_solution_test`) + `PROBE_REQUIRE_DB=1`(없으면 스킵이 `passed` 로 세어진다) · e2e 는 `solution-serve-test` 바이너리(`test-support,insecure-plaintext`) · `deploy/doctor.ps1` 이 환경을 점검한다.
 - **핵심 문서:** `.cowork/cowork.md` · `01_cowork_protocol/{document_role_inventory,decision_authority_matrix,communication_convention,tooling_environment_guide}.md` · `06_evolution/project_state.md` · `03_design_artifacts/{tech_stack,adr_registry}.md` · `04_implementation/{coding_convention,frontend_ux_conventions,dev_environment_guide}.md`

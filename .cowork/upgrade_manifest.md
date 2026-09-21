@@ -8,10 +8,10 @@
 
 | 항목 | 내용 |
 |------|------|
-| Version | 1.3.0 |
-| From | 1.2.0 |
-| 날짜 | 2026-07-25 |
-> 이 프로젝트(Probe)는 dot-cowork `v1.3.0`을 적용 완료한 상태다.
+| Version | 1.4.0 |
+| From | 1.3.0 |
+| 날짜 | 2026-09-20 (Probe 흡수 2026-09-21 · #209) |
+> 이 프로젝트(Probe)는 dot-cowork `v1.4.0`을 적용 완료한 상태다.
 > 아래 `## 파일 분류`(ADD 표)는 최초 1.0.0 신규 설치 기준선 기록이며, 신규 도입 시 참조용이다.
 
 ### 1.3.0 적용 기록 (from 1.2.0, 2026-07-25, #108)
@@ -186,6 +186,38 @@
 - `v1.0.0`에서는 과거 `cowork-context-template` 릴리즈 체인, legacy `From` 추론, 과거 zip 이름을 계승하지 않는다.
 - `v1.1.0+`부터는 이 기준선을 기반으로 `From = 직전 버전` 규칙을 강제한다.
 - 영어판 `frameworks/en`은 한국어 기준선 `frameworks/ko`와 같은 릴리즈 라인에서 동기화 배포한다.
+
+---
+
+## 1.4.0 업그레이드 (from 1.3.0)
+
+> 상태·검증 기록을 보존하면서 운영 규칙을 갱신하는 순차 업그레이드다.
+
+### 1.4.0 파일 분류
+
+| 파일 | 분류 | 변경 내용 |
+|------|------|----------|
+| `.cowork/01_cowork_protocol/document_role_inventory.md` | REPLACE | 현재 상태와 아카이브의 역할 정리 |
+| `.cowork/01_cowork_protocol/session_protocol.md` | REPLACE | 세션 크기 점검·무손실 상태 정리·solo 참조·검증 근거 갱신 |
+| `.cowork/01_cowork_protocol/tooling_environment_guide.md` | REPLACE | 공유 상태를 참조하는 진입점 운영 규칙 |
+| `.cowork/05_verification/quality_gate.md` | REPLACE | 게이트 판정 근거의 revision·환경 유효 범위 |
+| `.cowork/05_verification/verification_evidence.md` | MERGE | 범위 규칙과 근거/공백 열만 병합. 모든 EV/GAP 기록과 게이트 이력 보존 |
+| `.cowork/06_evolution/knowledge_base.md` | MERGE | 짧은 요약 승격 규칙 병합. 기존 교훈과 출처 링크 보존 |
+| `.cowork/06_evolution/project_state.md` | MERGE | 유지 규칙만 병합. 활성 ID·승인·제약·백로그·현재 상태 보존 |
+| `.cowork/06_evolution/retrospective.md` | MERGE | 출처·후보 판정 규칙 병합. 기존 회고와 큐 보존 |
+| `.cowork/06_evolution/state_archive.md` | MERGE | 운영 규칙만 병합. 아카이브 원문 전체 보존 |
+| `.cowork/cowork.md` | REPLACE | R1/R2와 측정 가능한 상태 크기 예산 |
+| `.cowork/members/my_state_template.md` | MERGE | solo 안내 병합. 템플릿 커스터마이징 보존. 기존 개인 상태 파일은 교체하지 않음 |
+| `.github/copilot-instructions.md` | MERGE | Phase/마일스톤 복제본을 공유 상태 참조로 교체. 프로젝트 정보와 도구별 지시 보존 |
+| `AGENTS.md` | MERGE | Phase/마일스톤 복제본을 공유 상태 참조로 교체. 프로젝트 정보와 도구별 지시 보존 |
+| `CLAUDE.md` | MERGE | Phase/마일스톤 복제본을 공유 상태 참조로 교체. 프로젝트 정보와 도구별 지시 보존 |
+| `GEMINI.md` | MERGE | Phase/마일스톤 복제본을 공유 상태 참조로 교체. 프로젝트 정보와 도구별 지시 보존 |
+
+> `MERGE`는 기존 프로젝트 데이터·승인·근거를 보존하며 규칙/필드만 병합한다. 과거 검증에 revision/환경이 없으면 추측해 채우지 않는다. `REPLACE` 문서에 프로젝트별 수정이 있으면 MERGE로 전환한다. 상태 정리와 기존 멤버 파일 갱신은 업그레이드 파일 교체와 별개로, 새 R1/R2에 따라 근거를 확인하며 수행한다. 저장소 전용 `scripts/audit-cowork-state.ps1`와 실사용 검토 문서는 소비자 아카이브에 포함되지 않는다.
+
+---
+
+> Probe 적용(#209): 우리 사본이 1.3.0 원본 그대로였던 넷은 REPLACE, 손댄 열둘은 1.4.0 hunk 만 MERGE. 크기 예산 초과는 Master 결정으로 감수(`project_state.md` §작성/유지 규칙).
 
 ---
 
