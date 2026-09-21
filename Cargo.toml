@@ -190,6 +190,20 @@ serde-wasm-bindgen = "0.6"
 js-sys = "0.3"
 getrandom = { version = "0.2", features = ["js"] }
 
+# Build profile — debug info trimmed (#209).
+#
+# The default dev profile writes full debug info for every crate, deps
+# included; on Windows that was 200 GB of .pdb files out of the 311 GB that
+# filled the drive. Line tables keep file:line in panics and backtraces and
+# let a debugger step; only variable inspection in a debugger is lost, and
+# nobody on this project attaches one. Dependencies carry no debug info at
+# all. `cargo test` inherits this (profile.test builds on profile.dev).
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = false
+
 [workspace.lints.rust]
 unsafe_code = "forbid"
 
