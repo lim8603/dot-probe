@@ -173,6 +173,8 @@ powershell -ExecutionPolicy Bypass -File deploy/doctor.ps1
 ```bash
 # 서버 (통합 스위트 — 전용 DB, skip-그린 방지 플래그 필수)
 export TEST_DATABASE_URL=postgresql://probe:probe@localhost:5432/probe_solution_test
+# 멀티캐스트(mDNS) 발견 테스트는 PROBE_REQUIRE_DB=1(아래) 이 서면 함께 돈다 — 그때 방화벽이 한 번 묻는다.
+# 깃발 없이 돌리면 그 한 건만 `skipping` 을 찍고 건너뛴다(#209). 그 한 건만 켜려면 PROBE_TEST_MDNS=1.
 export PROBE_REQUIRE_DB=1
 cargo test -p probe-solution-server --tests
 cargo test -p probe-fleet-server

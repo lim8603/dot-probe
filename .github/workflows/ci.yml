@@ -263,6 +263,10 @@ jobs:
       - name: Test (integration suites)
         env:
           TEST_DATABASE_URL: postgres://probe:probe@localhost:5432/probe_solution_test
+          # The mDNS discovery test joins multicast; a developer run without
+          # PROBE_REQUIRE_DB skips it (host firewall prompt per rebuild). CI
+          # sets PROBE_REQUIRE_DB below, so it runs; this says so explicitly (#209).
+          PROBE_TEST_MDNS: "1"
           PROBE_REQUIRE_DB: "1"
           CARGO_PROFILE_TEST_DEBUG: "0"
         run: cargo test -p probe-solution-server --tests

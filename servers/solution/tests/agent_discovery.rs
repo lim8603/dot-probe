@@ -72,7 +72,9 @@ async fn scan(fx: &Fixture, port: u16) -> serde_json::Value {
         &fx.app,
         "POST",
         "/api/v1/agent-discovery/scan",
-        Some(json!({ "targets": ["127.0.0.1"], "window_ms": 400, "port": port })),
+        // 루프백만 겨누고 mDNS 는 끈다 — 멀티캐스트 가입이 호스트 방화벽 프롬프트를
+        // 부르고, 테스트 빌드마다 새 바이너리라 매번 묻는다(#209).
+        Some(json!({ "targets": ["127.0.0.1"], "window_ms": 400, "port": port, "mdns": false })),
     )
     .await;
     assert_eq!(status, axum::http::StatusCode::OK, "scan: {body}");
@@ -460,8 +462,18 @@ async fn a_target_that_is_not_an_address_is_reported_not_skipped() {
 ///
 /// ⚠ **멀티캐스트는 환경을 탄다.** Windows 에서 확인했고 Linux·macOS 는 CI 쿼터가
 /// 리셋되는 9/1 전까지 미확인이다(TASK-064 §슬라이스 ①-b 참조).
+///
+/// 옵트인이다 — 멀티캐스트 가입이 호스트 방화벽 프롬프트를 부르고 테스트 빌드마다 새
+/// 바이너리라 개발 기계에서는 매번 묻는다(#209). `PROBE_TEST_MDNS=1` 이나, 전수 실행의
+/// 깃발인 `PROBE_REQUIRE_DB=1`(건너뛰기 없는 실행 · #113) 이 서면 돈다. CI 는 둘 다 켠다.
 #[tokio::test]
 async fn a_host_only_multicast_can_reach_still_becomes_a_candidate() {
+    if std::env::var("PROBE_TEST_MDNS").is_err() && std::env::var("PROBE_REQUIRE_DB").is_err() {
+        eprintln!(
+            "skipping: neither PROBE_TEST_MDNS nor PROBE_REQUIRE_DB is set (multicast join prompts the host firewall)"
+        );
+        return;
+    }
     let Some(fx) = fixture().await else {
         eprintln!("skipping: TEST_DATABASE_URL not set");
         return;
@@ -479,7 +491,7 @@ async fn a_host_only_multicast_can_reach_still_becomes_a_candidate() {
         "POST",
         "/api/v1/agent-discovery/scan",
         // 203.0.113.0/24 는 문서용 대역 — 아무도 답하지 않는다 (RFC 5737).
-        Some(json!({ "targets": ["203.0.113.1"], "window_ms": 2500, "port": 47411 })),
+        Some(json!({ "targets": ["203.0.113.1"], "window_ms": 2500, "port": 47411, "mdns": true })),
     )
     .await;
     advert.shutdown();

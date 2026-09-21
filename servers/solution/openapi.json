@@ -2881,6 +2881,13 @@
         "type": "object",
         "description": "스캔 요청 — 비우면 환경 기본값으로 돈다.",
         "properties": {
+          "mdns": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "mDNS 갈래를 돌릴지. 비우면 환경 기본값(`PROBE_AGENT_DISCOVERY_MDNS`, 기본 켜짐).\n멀티캐스트를 막는 현장은 끄고 UDP 갈래만 쓴다 — 멀티캐스트 가입은 호스트\n방화벽이 묻는 동작이라, 루프백만 겨누는 호출(테스트)도 여기서 끈다."
+          },
           "port": {
             "type": [
               "integer",

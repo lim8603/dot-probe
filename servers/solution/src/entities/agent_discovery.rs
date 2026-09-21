@@ -52,6 +52,9 @@ const ENV_PORT: &str = "PROBE_AGENT_DISCOVERY_PORT";
 const ENV_TARGETS: &str = "PROBE_AGENT_DISCOVERY_TARGETS";
 /// 응답을 모으는 창.
 const ENV_WINDOW_MS: &str = "PROBE_AGENT_DISCOVERY_WINDOW_MS";
+/// `0` / `false` turns the mDNS browse off for sites that block multicast
+/// (the UDP probe still runs). A scan request may override per call.
+const ENV_MDNS: &str = "PROBE_AGENT_DISCOVERY_MDNS";
 
 const DEFAULT_PORT: u16 = 27411;
 const DEFAULT_TARGETS: &str = "255.255.255.255";
@@ -201,6 +204,10 @@ pub struct ScanRequest {
     /// agent 가 질의를 듣는 포트. 비우면 환경 기본값 — 현장이 기본 포트를 못 열어
     /// agent 를 다른 포트에 세운 경우를 위해 요청으로도 받는다.
     pub port: Option<u16>,
+    /// mDNS 갈래를 돌릴지. 비우면 환경 기본값(`PROBE_AGENT_DISCOVERY_MDNS`, 기본 켜짐).
+    /// 멀티캐스트를 막는 현장은 끄고 UDP 갈래만 쓴다 — 멀티캐스트 가입은 호스트
+    /// 방화벽이 묻는 동작이라, 루프백만 겨누는 호출(테스트)도 여기서 끈다.
+    pub mdns: Option<bool>,
 }
 
 /// 요청과 환경에서 대상 목록을 정한다. **오타는 그 자리에서 돌려준다** — 조용히
@@ -237,7 +244,15 @@ async fn probe_subnet(
     window: Duration,
     port: u16,
 ) -> Result<Vec<AgentCandidate>, String> {
-    let socket = UdpSocket::bind(SocketAddr::from(([0, 0, 0, 0], 0)))
+    // Loopback targets get a loopback socket: a wildcard bind is what makes
+    // the host firewall ask about this binary, and every test build is a new
+    // binary (the hash in its name) — one prompt per rebuild (#209).
+    let bind_ip: IpAddr = if targets.iter().all(IpAddr::is_loopback) {
+        IpAddr::from([127, 0, 0, 1])
+    } else {
+        IpAddr::from([0, 0, 0, 0])
+    };
+    let socket = UdpSocket::bind(SocketAddr::new(bind_ip, 0))
         .await
         .map_err(|e| format!("cannot open a discovery socket: {e}"))?;
     socket
@@ -475,9 +490,16 @@ async fn scan(
             .unwrap_or_else(|| env_or(ENV_WINDOW_MS, DEFAULT_WINDOW_MS)),
     );
     let port = req.port.unwrap_or_else(|| env_or(ENV_PORT, DEFAULT_PORT));
+    let with_mdns = req.mdns.unwrap_or_else(|| env_or(ENV_MDNS, true));
     // 두 갈래를 **같은 창 안에서 함께** 돈다. 순차로 돌리면 창이 두 배가 되고,
     // 운영자는 스캔 한 번에 두 번 기다린다.
-    let (udp, mdns) = tokio::join!(probe_subnet(&targets, window, port), browse_mdns(window));
+    let (udp, mdns) = tokio::join!(probe_subnet(&targets, window, port), async {
+        if with_mdns {
+            browse_mdns(window).await
+        } else {
+            Vec::new()
+        }
+    });
     let mut found = merge(udp.map_err(ApiError::Internal)?, mdns);
     mark_registered(&state, &mut found).await?;
     state.agents.replace(found.clone());

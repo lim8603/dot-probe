@@ -1396,6 +1396,12 @@ export interface components {
         /** @description 스캔 요청 — 비우면 환경 기본값으로 돈다. */
         ScanRequest: {
             /**
+             * @description mDNS 갈래를 돌릴지. 비우면 환경 기본값(`PROBE_AGENT_DISCOVERY_MDNS`, 기본 켜짐).
+             *     멀티캐스트를 막는 현장은 끄고 UDP 갈래만 쓴다 — 멀티캐스트 가입은 호스트
+             *     방화벽이 묻는 동작이라, 루프백만 겨누는 호출(테스트)도 여기서 끈다.
+             */
+            mdns?: boolean | null;
+            /**
              * Format: int32
              * @description agent 가 질의를 듣는 포트. 비우면 환경 기본값 — 현장이 기본 포트를 못 열어
              *     agent 를 다른 포트에 세운 경우를 위해 요청으로도 받는다.
