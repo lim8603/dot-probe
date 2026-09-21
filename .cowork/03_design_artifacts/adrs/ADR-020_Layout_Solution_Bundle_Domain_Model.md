@@ -88,6 +88,10 @@ MS-007 Solution Client 의 TASK-058A 착수 전, Master 가 Claude Design 으로
 - **무음 전파 없음** — 배경 마스터에 새 버전이 나와도 솔루션들은 자기 핀을 유지(막을 전파 자체가 없음). 새 배경 적용 = **명시적 "배경 업데이트" 액션**(재핀 + Layout Integrity 재검증) → 게이트 → 스위칭.
 - ※ ADR-014 의 "bundle"(robot/fleet-bundle = 크레이트 빌드/배포 단위)과는 다른 개념 — 이쪽은 **런타임 월드 데이터 스냅샷**. 용어 혼동 주의.
 
+#### 게이트 다섯 축 → 다섯 그룹 (Amendment 2026-09-21, #209 — ADR-075)
+
+§4 의 「5개 축」(replay · benchmark · contract · compatibility · layout integrity)은 **다섯 그룹**이 된다 — 구성 · 경로 그래프 · 기하 · 포트·지시서 · 시뮬레이션. 게이트 기록은 bool 다섯 칸이 아니라 **검사 목록**(`promotion_gates.checks`)이고, 항목마다 `passed` · `failed` · `skipped` · `waived` 중 하나다. 재료나 엔진이 없는 항목은 `true` 가 아니라 `skipped` 로 선다(시뮬 셋 = MS-006 까지). 항목 · 심각도 · 재료는 ADR-075 §검사 카탈로그가 정본이다. 이 Amendment 의 Layout Integrity 3겹(아래 D3)과 Compatibility 의 핀 해석은 그 목록의 항목으로 남는다.
+
 #### SW 핀의 드리프트와 복원 (Amendment 2026-09-20, #208 — B47)
 
 위 매니페스트는 **「SW 패키지 *버전들*」** 이라 적었고 재현 균일성이 그 위에 선다. 그 문장이 쓰일 때(0012) `sw_packages` 는 **버전을 든 표**였으므로 `solutions.sw_package_ids` 가 곧 버전 핀이었다.
