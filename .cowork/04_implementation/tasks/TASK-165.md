@@ -45,7 +45,7 @@ flowchart LR
 |---|---|---|
 | S0 | **기록 재편** — 0075(`checks` JSONB · bool 다섯 + `layout_integrity_detail` 은퇴 · 옛 행 이관) · `solutions.gate_waivers` · 카탈로그 상수(key · 그룹 · 심각도) · `CreateGate` → 목록 · `passes` = 차단 failed 없음 · 시뮬 셋 = `skipped`(MS-006) · openapi + `generated.ts` · `GATE_CHECKS` 은퇴 → 서버 목록을 그룹으로 렌더(회색 미실행 · 예외 사유 표시 · 항목 「예외」 액션 = 관리자 + 사유 — 승격과 같은 자리) · 통합 테스트(lifecycle · gate · e2e.rs) + e2e 시드 · `solutions.spec` 유지 · `data_model.md` §2.13 | **Done (#209)** — 아래 §S0 실물 |
 | S1 | **있는 재료로 검사** — `robots_assigned` · `robots_fit_nodes` · `chargers_enough`(**기본값 = Master #209 현장 경험 「로봇의 70% 이상이 늘 일하는 것이 생산성에 좋다」 → 동시에 충전할 수 있는 몫은 30% → 충전기 ≥ ⌈0.3 × 배정 로봇 수⌉ · 경고 · 비율은 설정으로 오버라이드**) · `route_connected` 진단 구체화(SCC · 출구 0 노드) · `links_unique` · `link_speed_positive` · `links_not_crossing` · `port_reachable` 사유 · `rf_port_has_protocol` · `instruction_targets_resolve`. 각 항목 = 실패 픽스처 테스트 하나 + 시드 통과 확인 | 대기 |
-| S2 | **기하** — 적재 풋프린트 계산(운반물 치수 + 슬롯 → 안 되면 칸) · `link_fits_two_robots` · `parallel_links_spaced` · 회전 반경 칸(로봇 모델 0076) + `turning_radius_fits` · 링크 폭/여유 칸 여부 결정 + `two_way_link_wide`. 예외 허용은 S0 의 waiver 로 | 대기 |
+| S2 | **기하** — 적재 풋프린트 계산(운반물 치수 + 슬롯 → 안 되면 칸) · `link_fits_two_robots` · `parallel_links_spaced` · 회전 반경 칸(로봇 모델 0076) + `turning_radius_fits` · 링크 폭 = **배경 벽 선분에서 자동 계산이 기본, 링크 카드 「폭」 칸은 덮어쓰기**(Master #209 「자동으로 안 해주면 입력하는 사용자는 없다」) · 둘 다 없으면 `skipped`(「폭을 알 수 없음」) + `two_way_link_wide`. 예외 허용은 S0 의 waiver 로 | 대기 |
 | S3 | **선언 · 운영 토폴로지** — 솔루션이 다루는 운반물 선언(TASK-162 선언 축과 같은 꼴) + `payload_handling_covered`(슬롯 종류 어휘) · `service_point` 편집기 왕복 손실 수리 + `wait_nodes_enough` | 대기 |
 | S4 | **배터리 대략 모델** — 로봇 모델 용량 · 평균 소비 · 교체장치 설비 종류 · 예비 수량 → `battery_swap_enough`(경고 · 어림셈 공식은 Master 와 확정) | 대기 |
 | S5 | **시뮬 결선** — `replay` · `benchmark` · `contract` 실검사 · `evasion_space` · `push_chain_finite` | MS-006 · TASK-134 트리거 대기 |
@@ -75,5 +75,5 @@ flowchart LR
 
 ## 이월 · 후속
 
-- ~~충전기 비율 기본값~~ → **#209 결정: 가동 70% 휴리스틱 → 충전기 ≥ 30% × 로봇 수(경고 · 설정 오버라이드)**. 배터리 어림셈 공식 · 링크 폭을 칸으로 둘지 존에서 읽을지 — 슬라이스 착수 때 Master 결정.
+- ~~충전기 비율 기본값~~ → **#209 결정: 가동 70% 휴리스틱 → 충전기 ≥ 30% × 로봇 수(경고 · 설정 오버라이드)**. ~~링크 폭~~ → **#209 결정: 배경에서 자동 계산 기본 + 카드 칸 덮어쓰기**. 배터리 어림셈 공식 — S4 착수 때 Master 와 확정.
 - 회전 반경 · 적재 풋프린트는 TASK-163(가상 로봇 속성)과 같은 재료 — 한쪽이 먼저 세우면 다른 쪽이 쓴다.
