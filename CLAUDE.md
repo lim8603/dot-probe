@@ -44,6 +44,7 @@ Claude Code는 다음 행동을 **별도 허락 없이 자동으로** 수행한�
 
 - **세션 시작 시** `.cowork/members/<이름>/workspace/session_logs/session_YYYY-MM-DD_NNN.md`를 생성한다.
 - **세션 시작 시 (1회)** `.gitignore`에 세션 로그 제외 규칙이 없으면 자동 추가한다.
+- **세션 시작 시** `target/` 가 100 GB 를 넘으면 브리핑에 적고 `cargo sweep --maxsize 60` 을 권고한다(#209 — deps 311 GB + incremental 296 GB 가 드라이브를 채웠다. `--time` 은 rust-analyzer 가 fingerprint 를 매번 갱신해 아무것도 못 걷는다 · `deploy/doctor.ps1` 이 같은 경고를 낸다).
 - **주요 상태 변경 시** `.cowork/06_evolution/project_state.md`를 함께 갱신한다.
 - **세션 종료 시** 개인 `my_state.md`의 담당 작업, 다음 시작점, 이월 항목, 참조 세션 로그를 동기화한다. 이때 `project_state.md`·`my_state.md`의 완료 서사는 **최근 3세션만 본문 유지**, 초과분은 `state_archive.md`로 원문 이관한다(재발방지 R1 — `project_state.md` §작성/유지 규칙).
 - **주요 결정, 파일 변경, 승인/거부** 발생 시 세션 로그에 즉시 기록한다.

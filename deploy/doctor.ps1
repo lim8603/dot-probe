@@ -101,6 +101,17 @@ $pwBrowsers = Join-Path $env:LOCALAPPDATA "ms-playwright"
 $chromium = @(Get-ChildItem $pwBrowsers -Directory -Filter "chromium-*" -ErrorAction SilentlyContinue)
 Check "playwright-chromium" ($chromium.Count -gt 0) $(if ($chromium.Count -gt 0) { $chromium[0].Name } else { "missing - cd client; npx playwright install chromium" })
 
+# --- build cache size (#209) -----------------------------------------------
+# target/debug reached 607 GB (deps 311 + incremental 296) and filled the drive.
+# `cargo sweep --time` cannot prune it: rust-analyzer refreshes every fingerprint,
+# so nothing ever looks old. Size is the only honest signal.
+$targetDir = Join-Path $repo "target"
+if (Test-Path $targetDir) {
+    $targetGb = [math]::Round(((Get-ChildItem -LiteralPath $targetDir -Recurse -File -ErrorAction SilentlyContinue | Measure-Object Length -Sum).Sum / 1GB), 1)
+    if ($targetGb -gt 100) { Warn "target-size" "$targetGb GB - cargo sweep --maxsize 60 (then a full rebuild)" }
+    else { Check "target-size" $true "$targetGb GB" }
+}
+
 # --- summary ---------------------------------------------------------------
 Write-Host ""
 if ($script:fail -gt 0) {
