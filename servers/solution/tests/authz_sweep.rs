@@ -226,6 +226,18 @@ const EXPECTED: &[(&str, &str, Tier)] = &[
         "/solutions/{id}/promotion-gates",
         Tier::Administrator,
     ),
+    // ADR-075 결정 4 — an exception to one gate check is a promotion-class
+    // decision, so it sits on the same rung as promotion.
+    (
+        "PUT",
+        "/solutions/{id}/gate-waivers/{key}",
+        Tier::Administrator,
+    ),
+    (
+        "DELETE",
+        "/solutions/{id}/gate-waivers/{key}",
+        Tier::Administrator,
+    ),
     // ADR-046 §3-1 — **두 위험이 두 rung 을 가른다** (Master #141, #142 정정).
     // 카탈로그에 올리는 것은 아무것도 돌리지 않으므로 **Developer 전용**이고,
     // 호스트에 얹는 것은 현장에서 도는 것을 바꾸므로 **Administrator 이상**이다.
@@ -517,6 +529,8 @@ fn probe_body(method: &str, path: &str) -> Option<Value> {
             Some(json!({ "enabled": false }))
         }
         ("DELETE", _) => None,
+        // A waiver needs its reason to get past the extractor to the role check.
+        ("PUT", "/solutions/{id}/gate-waivers/{key}") => Some(json!({ "reason": "authz-sweep" })),
         _ => Some(json!({})),
     }
 }

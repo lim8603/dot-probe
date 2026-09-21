@@ -435,6 +435,95 @@
           }
         }
       },
+      "CheckInput": {
+        "type": "object",
+        "description": "A manually asserted check: key + verdict. Group and severity come from\nthe catalogue, never from the caller.",
+        "required": [
+          "key",
+          "status"
+        ],
+        "properties": {
+          "detail": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "key": {
+            "type": "string"
+          },
+          "status": {
+            "$ref": "#/components/schemas/CheckStatus"
+          }
+        }
+      },
+      "CheckResult": {
+        "type": "object",
+        "description": "One recorded check — what `promotion_gates.checks` holds per element.",
+        "required": [
+          "key",
+          "group",
+          "severity",
+          "status"
+        ],
+        "properties": {
+          "detail": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Why it failed, or why it could not run — the actionable text."
+          },
+          "group": {
+            "$ref": "#/components/schemas/GateGroup"
+          },
+          "key": {
+            "type": "string"
+          },
+          "severity": {
+            "$ref": "#/components/schemas/GateSeverity"
+          },
+          "status": {
+            "$ref": "#/components/schemas/CheckStatus"
+          },
+          "waiver_reason": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The waiver's reason when `status == Waived`."
+          }
+        }
+      },
+      "CheckSpec": {
+        "type": "object",
+        "description": "One catalogue entry. `key` is the wire and locale identifier.",
+        "required": [
+          "key",
+          "group",
+          "severity"
+        ],
+        "properties": {
+          "group": {
+            "$ref": "#/components/schemas/GateGroup"
+          },
+          "key": {
+            "type": "string"
+          },
+          "severity": {
+            "$ref": "#/components/schemas/GateSeverity"
+          }
+        }
+      },
+      "CheckStatus": {
+        "type": "string",
+        "enum": [
+          "passed",
+          "failed",
+          "skipped",
+          "waived"
+        ]
+      },
       "CloneProtocol": {
         "type": "object",
         "description": "`POST /protocols/{id}/clone` — the copy takes the source's template,\ndirection, contact level and body; name and owner are the caller's.",
@@ -486,6 +575,7 @@
       },
       "CreateGate": {
         "type": "object",
+        "description": "`POST /solutions/{id}/promotion-gates` body — a gate recorded by hand.",
         "properties": {
           "approved_by": {
             "type": [
@@ -494,14 +584,11 @@
             ],
             "format": "uuid"
           },
-          "benchmark_passed": {
-            "type": "boolean"
-          },
-          "compatibility_passed": {
-            "type": "boolean"
-          },
-          "contract_test_passed": {
-            "type": "boolean"
+          "checks": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CheckInput"
+            }
           },
           "force_approved": {
             "type": "boolean"
@@ -511,12 +598,6 @@
               "string",
               "null"
             ]
-          },
-          "layout_integrity_passed": {
-            "type": "boolean"
-          },
-          "replay_passed": {
-            "type": "boolean"
           }
         }
       },
@@ -970,6 +1051,51 @@
           "min_y": {
             "type": "number",
             "format": "double"
+          }
+        }
+      },
+      "GateGroup": {
+        "type": "string",
+        "description": "The five groups the J6 checklist shows (ADR-020 §4 amended by ADR-075).",
+        "enum": [
+          "composition",
+          "route_graph",
+          "geometry",
+          "ports_instructions",
+          "simulation"
+        ]
+      },
+      "GateSeverity": {
+        "type": "string",
+        "description": "`Blocking` fails the gate; `Advisory` is shown and never blocks.",
+        "enum": [
+          "blocking",
+          "advisory"
+        ]
+      },
+      "GateWaiver": {
+        "type": "object",
+        "description": "One excused check on a solution (`solutions.gate_waivers` element).",
+        "required": [
+          "key",
+          "reason",
+          "waived_by",
+          "waived_at"
+        ],
+        "properties": {
+          "key": {
+            "type": "string"
+          },
+          "reason": {
+            "type": "string"
+          },
+          "waived_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "waived_by": {
+            "type": "string",
+            "format": "uuid"
           }
         }
       },
@@ -1987,7 +2113,7 @@
       },
       "PromoteRequest": {
         "type": "object",
-        "description": "`POST /solutions/{id}/promote` input. The five checks are evaluated by the\nserver — the client only chooses whether to force-approve a failing gate.",
+        "description": "`POST /solutions/{id}/promote` input. The checks are evaluated by the\nserver — the client only chooses whether to force-approve a failing gate.",
         "properties": {
           "force_approved": {
             "type": "boolean"
@@ -2005,11 +2131,7 @@
         "required": [
           "id",
           "solution_id",
-          "replay_passed",
-          "benchmark_passed",
-          "contract_test_passed",
-          "compatibility_passed",
-          "layout_integrity_passed",
+          "checks",
           "force_approved",
           "created_at"
         ],
@@ -2028,14 +2150,12 @@
             ],
             "format": "uuid"
           },
-          "benchmark_passed": {
-            "type": "boolean"
-          },
-          "compatibility_passed": {
-            "type": "boolean"
-          },
-          "contract_test_passed": {
-            "type": "boolean"
+          "checks": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CheckResult"
+            },
+            "description": "One element per check, in catalogue order (ADR-075)."
           },
           "created_at": {
             "type": "string",
@@ -2053,19 +2173,6 @@
           "id": {
             "type": "string",
             "format": "uuid"
-          },
-          "layout_integrity_detail": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "description": "Why layout integrity failed, when the server can name it (D3: which\nnodes the route graph cannot reach). `None` when the check passed or\nwhen the record predates the detail column (0025)."
-          },
-          "layout_integrity_passed": {
-            "type": "boolean"
-          },
-          "replay_passed": {
-            "type": "boolean"
           },
           "solution_id": {
             "type": "string",
@@ -3404,6 +3511,7 @@
           "job_template_pins",
           "work_instruction_ids",
           "job_template_ids",
+          "gate_waivers",
           "created_at",
           "updated_at",
           "version"
@@ -3415,6 +3523,9 @@
           },
           "environment_profile": {
             "type": "string"
+          },
+          "gate_waivers": {
+            "description": "Gate checks this solution excuses `[{ key, reason, waived_by, waived_at }]`\n(ADR-075 결정 4, 0075). A failed check with a waiver records as `waived`\nand does not block promotion; a check that passes ignores its waiver.\nNot copied by clone — an exception is a judgment about one solution."
           },
           "id": {
             "type": "string",
@@ -5273,6 +5384,18 @@
             "items": {
               "$ref": "#/components/schemas/VectorSegment"
             }
+          }
+        }
+      },
+      "WaiveCheck": {
+        "type": "object",
+        "description": "`PUT /solutions/{id}/gate-waivers/{key}` body.",
+        "required": [
+          "reason"
+        ],
+        "properties": {
+          "reason": {
+            "type": "string"
           }
         }
       },

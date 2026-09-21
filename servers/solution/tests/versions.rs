@@ -13,6 +13,22 @@ use sqlx::PgPool;
 use uuid::Uuid;
 
 mod common;
+
+/// `DELETE /sw-releases/{id}` as the given token; the status is the verdict.
+async fn withdraw(app: &Router, token: &str, id: Uuid) -> StatusCode {
+    common::request(
+        app,
+        "DELETE",
+        &format!("/api/v1/sw-releases/{id}"),
+        None,
+        common::Opts {
+            token: Some(token),
+            ..Default::default()
+        },
+    )
+    .await
+    .status
+}
 use common::{Fixture, fixture};
 
 async fn send(
@@ -742,20 +758,6 @@ async fn promotion_freezes_the_declared_family_at_its_newest_release() {
     // 핀된 판은 회수되지 않는다 — 지우면 「무엇으로 돌았나」가 증발한다.
     // 회수는 Developer 자리다(ADR-046 §3-1 — Administrator 는 403).
     let dev = common::developer_token().await;
-    async fn withdraw(app: &Router, token: &str, id: Uuid) -> StatusCode {
-        common::request(
-            app,
-            "DELETE",
-            &format!("/api/v1/sw-releases/{id}"),
-            None,
-            common::Opts {
-                token: Some(token),
-                ..Default::default()
-            },
-        )
-        .await
-        .status
-    }
     assert_eq!(withdraw(app, &dev, newest).await, StatusCode::CONFLICT);
     // 핀되지 않은 판은 그대로 회수된다.
     assert_eq!(withdraw(app, &dev, old_release).await, StatusCode::NO_CONTENT);

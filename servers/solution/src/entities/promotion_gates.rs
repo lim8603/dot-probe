@@ -1,11 +1,10 @@
 //! `promotion_gates` — per-solution promotion gate records (`data_model.md` §2.13,
-//! TASK-016; fifth check `layout_integrity_passed` per ADR-020, TASK-058E).
+//! TASK-016; list-shaped since ADR-075, 0075).
 //!
-//! A gate passes when all five checks (replay, benchmark, contract,
-//! compatibility, layout integrity) are green, or when it is force-approved.
-//! Force approval requires a reason (BR-SOL-03). Mounted under
-//! `/solutions/{id}/promotion-gates`; the promotion transition itself lives in
-//! [`super::solutions`] (`POST /solutions/{id}/promote`).
+//! A gate passes when no blocking check failed, or when it is force-approved
+//! ([`gate_catalog::passes`]). Force approval requires a reason (BR-SOL-03).
+//! Mounted under `/solutions/{id}/promotion-gates`; the promotion transition
+//! itself lives in [`super::solutions`] (`POST /solutions/{id}/promote`).
 
 use std::collections::HashMap;
 
@@ -16,9 +15,11 @@ use axum::{Json, Router};
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use sqlx::prelude::FromRow;
+use sqlx::types::Json as SqlJson;
 use utoipa::ToSchema;
 use uuid::Uuid;
 
+use super::gate_catalog::{self, CheckResult, CheckSpec, CheckStatus};
 use crate::app::AppState;
 use crate::error::{ApiError, ApiResult};
 use crate::page::{ExactKind, ListSpec, PageParams, Paged, fetch_page};
@@ -30,23 +31,13 @@ const SPEC: ListSpec = ListSpec {
     filter_like: &[],
 };
 
-// RATIONALE: these flags map 1:1 to the promotion_gates columns (data_model.md
-// §2.13). They are independent persisted check results, not a state that would
-// be better expressed as an enum, so the >3-bool lint does not apply here.
-#[allow(clippy::struct_excessive_bools)]
 #[derive(Debug, Serialize, FromRow, ToSchema)]
 pub struct PromotionGate {
     pub id: Uuid,
     pub solution_id: Uuid,
-    pub replay_passed: bool,
-    pub benchmark_passed: bool,
-    pub contract_test_passed: bool,
-    pub compatibility_passed: bool,
-    pub layout_integrity_passed: bool,
-    /// Why layout integrity failed, when the server can name it (D3: which
-    /// nodes the route graph cannot reach). `None` when the check passed or
-    /// when the record predates the detail column (0025).
-    pub layout_integrity_detail: Option<String>,
+    /// One element per check, in catalogue order (ADR-075).
+    #[schema(value_type = Vec<CheckResult>)]
+    pub checks: SqlJson<Vec<CheckResult>>,
     pub force_approved: bool,
     pub force_reason: Option<String>,
     pub approved_by: Option<Uuid>,
@@ -54,48 +45,64 @@ pub struct PromotionGate {
     pub created_at: DateTime<Utc>,
 }
 
-// RATIONALE: mirrors the persisted check flags (see `PromotionGate`); independent
-// inputs, not enum-shaped state.
-#[allow(clippy::struct_excessive_bools)]
+/// A manually asserted check: key + verdict. Group and severity come from
+/// the catalogue, never from the caller.
+#[derive(Debug, Deserialize, ToSchema)]
+pub struct CheckInput {
+    pub key: String,
+    pub status: CheckStatus,
+    pub detail: Option<String>,
+}
+
+/// `POST /solutions/{id}/promotion-gates` body — a gate recorded by hand.
 #[derive(Debug, Deserialize, ToSchema)]
 pub struct CreateGate {
     #[serde(default)]
-    pub replay_passed: bool,
-    #[serde(default)]
-    pub benchmark_passed: bool,
-    #[serde(default)]
-    pub contract_test_passed: bool,
-    #[serde(default)]
-    pub compatibility_passed: bool,
-    #[serde(default)]
-    pub layout_integrity_passed: bool,
-    /// Server-authored explanation for a failed layout-integrity check. Manual
-    /// gate records leave it unset — a human recording a check by hand states
-    /// their reasoning in `force_reason`, not here.
-    #[serde(default, skip_deserializing)]
-    pub layout_integrity_detail: Option<String>,
+    pub checks: Vec<CheckInput>,
     #[serde(default)]
     pub force_approved: bool,
     pub force_reason: Option<String>,
     pub approved_by: Option<Uuid>,
 }
 
-impl CreateGate {
-    /// Same pass rule as [`PromotionGate::passes`], evaluated before
-    /// persistence — the single source both `create` and `promote` use.
+/// What [`insert_gate`] persists — the server-evaluated shape `promote`
+/// builds, and what a manual record resolves to.
+pub(crate) struct NewGate {
+    pub checks: Vec<CheckResult>,
+    pub force_approved: bool,
+    pub force_reason: Option<String>,
+    pub approved_by: Option<Uuid>,
+}
+
+impl NewGate {
+    /// The single pass definition both `create` and `promote` use
+    /// (#092 Sage review) — [`gate_catalog::passes`].
     pub(crate) fn passes(&self) -> bool {
-        self.force_approved
-            || (self.replay_passed
-                && self.benchmark_passed
-                && self.contract_test_passed
-                && self.compatibility_passed
-                && self.layout_integrity_passed)
+        gate_catalog::passes(&self.checks, self.force_approved)
     }
 }
 
-/// Routes nested under the `/solutions/{id}` namespace.
+/// BR-SOL-03: a force approval must carry a non-empty reason.
+pub(crate) fn require_force_reason(force_approved: bool, reason: Option<&String>) -> ApiResult<()> {
+    if force_approved && reason.is_none_or(|r| r.trim().is_empty()) {
+        return Err(ApiError::Validation(
+            "force_reason is required when force_approved is true".to_owned(),
+        ));
+    }
+    Ok(())
+}
+
+/// Routes nested under the `/solutions/{id}` namespace, plus the catalogue.
 pub fn routes() -> Router<AppState> {
-    Router::new().route("/solutions/{id}/promotion-gates", get(list).post(create))
+    Router::new()
+        .route("/solutions/{id}/promotion-gates", get(list).post(create))
+        .route("/promotion-gate-catalog", get(catalog))
+}
+
+/// What the gate knows how to check — the client draws the checklist from
+/// this before any verdict exists.
+async fn catalog() -> Json<&'static [CheckSpec]> {
+    Json(gate_catalog::CATALOG)
 }
 
 async fn list(
@@ -115,7 +122,7 @@ async fn list(
     ))
 }
 
-/// Record a gate manually. Administrator only — the check booleans are
+/// Record a gate manually. Administrator only — the verdicts are
 /// caller-asserted, so an open endpoint would let any authenticated user forge
 /// an all-green gate (#092 Sage review). The promotion transition itself
 /// evaluates checks server-side (`solutions::promote`).
@@ -126,27 +133,29 @@ async fn create(
     Json(body): Json<CreateGate>,
 ) -> ApiResult<(StatusCode, Json<PromotionGate>)> {
     crate::auth::require_administrator(&user)?;
-    // BR-SOL-03: a force approval must carry a non-empty reason.
-    if body.force_approved
-        && body
-            .force_reason
-            .as_ref()
-            .is_none_or(|r| r.trim().is_empty())
-    {
-        return Err(ApiError::Validation(
-            "force_reason is required when force_approved is true".to_owned(),
-        ));
-    }
+    require_force_reason(body.force_approved, body.force_reason.as_ref())?;
+    let mut checks = body
+        .checks
+        .into_iter()
+        .map(|c| {
+            gate_catalog::spec(&c.key)
+                .map(|spec| CheckResult::new(spec, c.status, c.detail))
+                .ok_or_else(|| ApiError::Validation(format!("unknown gate check: {}", c.key)))
+        })
+        .collect::<ApiResult<Vec<_>>>()?;
+    gate_catalog::sort_by_catalog(&mut checks);
 
     // Actor identity derives from the token, never the body (#097 B2 클래스,
     // #101 Sage): a body-supplied approver would let the record blame someone
     // who never acted. `promote` already stamps this way (solutions.rs).
-    let body = CreateGate {
+    let gate = NewGate {
+        checks,
+        force_approved: body.force_approved,
+        force_reason: body.force_reason,
         approved_by: Some(user.user_id),
-        ..body
     };
-    let passes = body.passes();
-    let row = insert_gate(&state.pool, solution_id, &body, passes).await?;
+    let passes = gate.passes();
+    let row = insert_gate(&state.pool, solution_id, &gate, passes).await?;
     Ok((StatusCode::CREATED, Json(row)))
 }
 
@@ -154,7 +163,7 @@ async fn create(
 pub(crate) async fn insert_gate<'e, E>(
     executor: E,
     solution_id: Uuid,
-    body: &CreateGate,
+    gate: &NewGate,
     passes: bool,
 ) -> Result<PromotionGate, sqlx::Error>
 where
@@ -162,22 +171,15 @@ where
 {
     sqlx::query_as::<_, PromotionGate>(
         "INSERT INTO promotion_gates
-            (solution_id, replay_passed, benchmark_passed, contract_test_passed,
-             compatibility_passed, layout_integrity_passed, layout_integrity_detail,
-             force_approved, force_reason, approved_by, approved_at)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, CASE WHEN $11 THEN now() ELSE NULL END)
+            (solution_id, checks, force_approved, force_reason, approved_by, approved_at)
+         VALUES ($1, $2, $3, $4, $5, CASE WHEN $6 THEN now() ELSE NULL END)
          RETURNING *",
     )
     .bind(solution_id)
-    .bind(body.replay_passed)
-    .bind(body.benchmark_passed)
-    .bind(body.contract_test_passed)
-    .bind(body.compatibility_passed)
-    .bind(body.layout_integrity_passed)
-    .bind(&body.layout_integrity_detail)
-    .bind(body.force_approved)
-    .bind(&body.force_reason)
-    .bind(body.approved_by)
+    .bind(SqlJson(&gate.checks))
+    .bind(gate.force_approved)
+    .bind(&gate.force_reason)
+    .bind(gate.approved_by)
     .bind(passes)
     .fetch_one(executor)
     .await

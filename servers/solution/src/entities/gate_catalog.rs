@@ -1,0 +1,263 @@
+//! Promotion gate catalogue (ADR-075) — what the gate checks, and the shape
+//! of one recorded check.
+//!
+//! The gate record is a list, not a fixed set of flags: a new check is one
+//! more [`CheckSpec`] here plus its evaluation in `solutions::promote`, and
+//! the schema stays as it is. A check the server cannot run yet is recorded
+//! `skipped` with the reason — never `passed` (that was the green light
+//! nobody ran, #141).
+
+use chrono::{DateTime, Utc};
+use serde::{Deserialize, Serialize};
+use utoipa::ToSchema;
+use uuid::Uuid;
+
+/// The five groups the J6 checklist shows (ADR-020 §4 amended by ADR-075).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum GateGroup {
+    Composition,
+    RouteGraph,
+    Geometry,
+    PortsInstructions,
+    Simulation,
+}
+
+/// `Blocking` fails the gate; `Advisory` is shown and never blocks.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum GateSeverity {
+    Blocking,
+    Advisory,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum CheckStatus {
+    Passed,
+    Failed,
+    /// No engine or no data to judge with — `detail` says which.
+    Skipped,
+    /// Failed, but this solution excuses this check (`solutions.gate_waivers`).
+    Waived,
+}
+
+/// One catalogue entry. `key` is the wire and locale identifier.
+#[derive(Debug, Clone, Copy, Serialize, ToSchema)]
+pub struct CheckSpec {
+    #[schema(value_type = String)]
+    pub key: &'static str,
+    pub group: GateGroup,
+    pub severity: GateSeverity,
+}
+
+const fn spec_of(key: &'static str, group: GateGroup, severity: GateSeverity) -> CheckSpec {
+    CheckSpec {
+        key,
+        group,
+        severity,
+    }
+}
+
+pub const ROUTE_CONNECTED: &str = "route_connected";
+pub const BACKGROUND_ASSEMBLES: &str = "background_assembles";
+pub const PINS_RESOLVE: &str = "pins_resolve";
+pub const REPLAY: &str = "replay";
+pub const BENCHMARK: &str = "benchmark";
+pub const CONTRACT: &str = "contract";
+
+/// Everything the gate knows how to record, in display order. Items the
+/// server evaluates today plus the three MS-006 checks it records as
+/// `skipped`; the rest of the #209 field list joins as its evaluation lands
+/// (TASK-165 S1+).
+pub const CATALOG: &[CheckSpec] = &[
+    spec_of(
+        ROUTE_CONNECTED,
+        GateGroup::RouteGraph,
+        GateSeverity::Blocking,
+    ),
+    spec_of(
+        BACKGROUND_ASSEMBLES,
+        GateGroup::PortsInstructions,
+        GateSeverity::Blocking,
+    ),
+    spec_of(
+        PINS_RESOLVE,
+        GateGroup::PortsInstructions,
+        GateSeverity::Blocking,
+    ),
+    spec_of(REPLAY, GateGroup::Simulation, GateSeverity::Blocking),
+    spec_of(BENCHMARK, GateGroup::Simulation, GateSeverity::Blocking),
+    spec_of(CONTRACT, GateGroup::Simulation, GateSeverity::Blocking),
+];
+
+#[must_use]
+pub fn spec(key: &str) -> Option<&'static CheckSpec> {
+    CATALOG.iter().find(|s| s.key == key)
+}
+
+fn position(key: &str) -> usize {
+    CATALOG
+        .iter()
+        .position(|s| s.key == key)
+        .unwrap_or(CATALOG.len())
+}
+
+/// One recorded check — what `promotion_gates.checks` holds per element.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct CheckResult {
+    pub key: String,
+    pub group: GateGroup,
+    pub severity: GateSeverity,
+    pub status: CheckStatus,
+    /// Why it failed, or why it could not run — the actionable text.
+    pub detail: Option<String>,
+    /// The waiver's reason when `status == Waived`.
+    pub waiver_reason: Option<String>,
+}
+
+impl CheckResult {
+    #[must_use]
+    pub fn new(spec: &CheckSpec, status: CheckStatus, detail: Option<String>) -> Self {
+        Self {
+            key: spec.key.to_owned(),
+            group: spec.group,
+            severity: spec.severity,
+            status,
+            detail,
+            waiver_reason: None,
+        }
+    }
+
+    #[must_use]
+    pub fn passed(key: &'static str) -> Self {
+        Self::new(known(key), CheckStatus::Passed, None)
+    }
+
+    #[must_use]
+    pub fn failed(key: &'static str, detail: impl Into<String>) -> Self {
+        Self::new(known(key), CheckStatus::Failed, Some(detail.into()))
+    }
+
+    #[must_use]
+    pub fn skipped(key: &'static str, why: impl Into<String>) -> Self {
+        Self::new(known(key), CheckStatus::Skipped, Some(why.into()))
+    }
+}
+
+/// Catalogue lookup for a key the caller spelled as a constant above.
+fn known(key: &'static str) -> &'static CheckSpec {
+    // RATIONALE: the constants above are the only callers, and each one is a
+    // CATALOG entry — a miss is a programming error, not runtime input.
+    #[allow(clippy::expect_used)]
+    spec(key).expect("gate check key is in CATALOG")
+}
+
+/// Gate pass rule (ADR-075 결정 2): force approval, or no blocking check failed.
+/// `skipped` and `waived` never fail the gate; `advisory` never does either.
+#[must_use]
+pub fn passes(checks: &[CheckResult], force_approved: bool) -> bool {
+    force_approved
+        || !checks
+            .iter()
+            .any(|c| c.severity == GateSeverity::Blocking && c.status == CheckStatus::Failed)
+}
+
+/// One excused check on a solution (`solutions.gate_waivers` element).
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct GateWaiver {
+    pub key: String,
+    pub reason: String,
+    pub waived_by: Uuid,
+    pub waived_at: DateTime<Utc>,
+}
+
+/// A failed check the solution excuses becomes `waived`; a waiver on a check
+/// that passed is left unused (the record keeps the honest `passed`).
+pub fn apply_waivers(checks: &mut [CheckResult], waivers: &[GateWaiver]) {
+    for check in checks.iter_mut() {
+        if check.status != CheckStatus::Failed {
+            continue;
+        }
+        if let Some(w) = waivers.iter().find(|w| w.key == check.key) {
+            check.status = CheckStatus::Waived;
+            check.waiver_reason = Some(w.reason.clone());
+        }
+    }
+}
+
+/// Catalogue order, so a record reads the same way the checklist does.
+pub fn sort_by_catalog(checks: &mut [CheckResult]) {
+    checks.sort_by_key(|c| position(&c.key));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_failed_blocking_check_fails_the_gate_unless_forced() {
+        let checks = vec![
+            CheckResult::passed(ROUTE_CONNECTED),
+            CheckResult::failed(PINS_RESOLVE, "x"),
+        ];
+        assert!(!passes(&checks, false));
+        assert!(passes(&checks, true));
+    }
+
+    #[test]
+    fn skipped_and_waived_do_not_fail_the_gate() {
+        let mut checks = vec![
+            CheckResult::skipped(REPLAY, "MS-006"),
+            CheckResult::failed(ROUTE_CONNECTED, "island"),
+        ];
+        assert!(!passes(&checks, false));
+        apply_waivers(
+            &mut checks,
+            &[GateWaiver {
+                key: ROUTE_CONNECTED.to_owned(),
+                reason: "known dead end, fenced".to_owned(),
+                waived_by: Uuid::nil(),
+                waived_at: Utc::now(),
+            }],
+        );
+        assert_eq!(checks[1].status, CheckStatus::Waived);
+        assert_eq!(
+            checks[1].waiver_reason.as_deref(),
+            Some("known dead end, fenced")
+        );
+        assert!(passes(&checks, false));
+    }
+
+    #[test]
+    fn a_waiver_never_upgrades_a_pass_or_a_skip() {
+        let mut checks = vec![
+            CheckResult::passed(PINS_RESOLVE),
+            CheckResult::skipped(REPLAY, "-"),
+        ];
+        apply_waivers(
+            &mut checks,
+            &[GateWaiver {
+                key: PINS_RESOLVE.to_owned(),
+                reason: "r".to_owned(),
+                waived_by: Uuid::nil(),
+                waived_at: Utc::now(),
+            }],
+        );
+        assert_eq!(checks[0].status, CheckStatus::Passed);
+        assert!(checks[0].waiver_reason.is_none());
+        assert_eq!(checks[1].status, CheckStatus::Skipped);
+    }
+
+    #[test]
+    fn catalog_keys_are_unique_and_serialize_snake_case() {
+        let mut keys: Vec<&str> = CATALOG.iter().map(|s| s.key).collect();
+        keys.sort_unstable();
+        keys.dedup();
+        assert_eq!(keys.len(), CATALOG.len());
+        let json = serde_json::to_value(CheckResult::passed(ROUTE_CONNECTED)).unwrap_or_default();
+        assert_eq!(json["group"], "route_graph");
+        assert_eq!(json["severity"], "blocking");
+        assert_eq!(json["status"], "passed");
+    }
+}

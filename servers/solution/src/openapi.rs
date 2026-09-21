@@ -16,8 +16,8 @@ use utoipa::OpenApi;
 use crate::cad;
 use crate::entities::{
     agent_discovery, audit, batch, capabilities, equipment_kinds, equipment_types, equipments,
-    job_templates, map_versions, maps, organizations, overlays, payload_instances, payloads,
-    promotion_gates, protocols, reference_sheet, robot_instances, robot_models, settings,
+    gate_catalog, job_templates, map_versions, maps, organizations, overlays, payload_instances,
+    payloads, promotion_gates, protocols, reference_sheet, robot_instances, robot_models, settings,
     simulation_jobs, solution_overrides, solutions, sw_instances, sw_operations, sw_packages,
     sw_releases, users, work_instruction_packs, world_packs,
 };
@@ -124,6 +124,14 @@ use crate::entities::{
         solution_overrides::SetOverride,
         promotion_gates::PromotionGate,
         promotion_gates::CreateGate,
+        promotion_gates::CheckInput,
+        gate_catalog::CheckSpec,
+        gate_catalog::CheckResult,
+        gate_catalog::CheckStatus,
+        gate_catalog::GateGroup,
+        gate_catalog::GateSeverity,
+        gate_catalog::GateWaiver,
+        solutions::WaiveCheck,
         reference_sheet::ReferenceSheet,
         reference_sheet::SheetSolution,
         reference_sheet::SheetZone,

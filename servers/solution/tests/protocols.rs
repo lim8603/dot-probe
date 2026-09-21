@@ -12,6 +12,14 @@ use sqlx::PgPool;
 use uuid::Uuid;
 
 mod common;
+
+/// One recorded check of a gate (ADR-075 list shape), by catalogue key.
+fn gate_check<'a>(gate: &'a serde_json::Value, key: &str) -> &'a serde_json::Value {
+    gate["checks"]
+        .as_array()
+        .and_then(|items| items.iter().find(|c| c["key"] == key))
+        .unwrap_or(&serde_json::Value::Null)
+}
 use common::{Fixture, fixture};
 
 async fn send(
@@ -788,7 +796,10 @@ async fn promotion_pins_referenced_protocols_at_head_version() {
     .await;
     assert_eq!(status, StatusCode::OK, "body = {outcome}");
     assert_eq!(outcome["promoted"], true, "gate = {}", outcome["gate"]);
-    assert_eq!(outcome["gate"]["compatibility_passed"], true);
+    assert_eq!(
+        gate_check(&outcome["gate"], "pins_resolve")["status"],
+        "passed"
+    );
     assert_eq!(
         outcome["solution"]["protocol_pins"],
         json!([{ "protocol_id": protocol_id, "version": 1 }])
@@ -886,7 +897,10 @@ async fn promotion_pins_referenced_protocols_at_head_version() {
     .await;
     assert_eq!(status, StatusCode::OK, "body = {outcome}");
     assert_eq!(outcome["promoted"], false);
-    assert_eq!(outcome["gate"]["compatibility_passed"], false);
+    assert_eq!(
+        gate_check(&outcome["gate"], "pins_resolve")["status"],
+        "failed"
+    );
     assert_eq!(outcome["solution"]["lifecycle"], "draft");
 
     teardown_solution(&fx.pool, &solution2, &hash2, map2).await;

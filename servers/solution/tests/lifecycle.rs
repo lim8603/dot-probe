@@ -17,6 +17,14 @@ use sqlx::PgPool;
 use uuid::Uuid;
 
 mod common;
+
+/// One recorded check of a gate (ADR-075 list shape), by catalogue key.
+fn check<'a>(gate: &'a serde_json::Value, key: &str) -> &'a serde_json::Value {
+    gate["checks"]
+        .as_array()
+        .and_then(|items| items.iter().find(|c| c["key"] == key))
+        .unwrap_or(&serde_json::Value::Null)
+}
 use common::{Fixture, fixture, send};
 
 /// Insert a map with one published version + an immutable `world_pack` row
@@ -233,11 +241,11 @@ async fn live_start_requires_live_lifecycle() {
         "POST",
         &format!("/api/v1/solutions/{id}/promotion-gates"),
         Some(json!({
-            "replay_passed": true,
-            "benchmark_passed": true,
-            "contract_test_passed": true,
-            "compatibility_passed": true,
-            "layout_integrity_passed": true
+            "checks": [
+                { "key": "route_connected", "status": "passed" },
+                { "key": "background_assembles", "status": "passed" },
+                { "key": "pins_resolve", "status": "passed" }
+            ]
         })),
     )
     .await;
@@ -376,7 +384,13 @@ async fn promote_switches_the_single_live_solution() {
     assert_eq!(outcome["promoted"], true);
     assert_eq!(outcome["solution"]["lifecycle"], "live");
     assert_eq!(outcome["solution"]["environment_profile"], "LIVE");
-    assert_eq!(outcome["gate"]["layout_integrity_passed"], true);
+    assert_eq!(
+        check(&outcome["gate"], "background_assembles")["status"],
+        "passed"
+    );
+    // The three MS-006 checks are on record as skipped — never a green light
+    // nobody ran (ADR-075).
+    assert_eq!(check(&outcome["gate"], "replay")["status"], "skipped");
     assert_eq!(outcome["gate"]["force_approved"], false);
 
     // Promoting A again -> 409 (already live).
@@ -500,9 +514,12 @@ async fn promote_integrity_failure_persists_gate_and_allows_force() {
     .await;
     assert_eq!(status, StatusCode::OK, "body = {outcome}");
     assert_eq!(outcome["promoted"], false);
-    assert_eq!(outcome["gate"]["layout_integrity_passed"], false);
+    assert_eq!(
+        check(&outcome["gate"], "background_assembles")["status"],
+        "failed"
+    );
     assert_eq!(outcome["solution"]["lifecycle"], "draft");
-    let detail = outcome["gate"]["layout_integrity_detail"]
+    let detail = check(&outcome["gate"], "background_assembles")["detail"]
         .as_str()
         .unwrap_or_default();
     assert!(
@@ -601,7 +618,10 @@ async fn promote_requires_a_saved_overlay() {
     .await;
     assert_eq!(status, StatusCode::OK, "body = {outcome}");
     assert_eq!(outcome["promoted"], false);
-    assert_eq!(outcome["gate"]["layout_integrity_passed"], false);
+    assert_eq!(
+        check(&outcome["gate"], "background_assembles")["status"],
+        "failed"
+    );
     assert_eq!(outcome["solution"]["lifecycle"], "draft");
 
     // Saving a valid overlay clears the gate.
@@ -615,7 +635,10 @@ async fn promote_requires_a_saved_overlay() {
     .await;
     assert_eq!(status, StatusCode::OK, "body = {outcome}");
     assert_eq!(outcome["promoted"], true);
-    assert_eq!(outcome["gate"]["layout_integrity_passed"], true);
+    assert_eq!(
+        check(&outcome["gate"], "background_assembles")["status"],
+        "passed"
+    );
     // ADR-067 결정 2: promotion produced the artifact — a 64-hex content hash
     // whose row exists for this map, assembled from the pinned version.
     let produced = outcome["solution"]["world_pack_hash"]
@@ -685,7 +708,10 @@ async fn promote_fails_on_structurally_invalid_overlay() {
     .await;
     assert_eq!(status, StatusCode::OK, "body = {outcome}");
     assert_eq!(outcome["promoted"], false);
-    assert_eq!(outcome["gate"]["layout_integrity_passed"], false);
+    assert_eq!(
+        check(&outcome["gate"], "background_assembles")["status"],
+        "failed"
+    );
 
     sql_cleanup(&fx.pool, &[&id]).await;
     teardown_seed(&fx.pool, &hash).await;
@@ -694,6 +720,10 @@ async fn promote_fails_on_structurally_invalid_overlay() {
 /// A route graph that every structural rule accepts, but that a robot cannot
 /// actually traverse, must not go live (D3 — #108).
 #[tokio::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one layout drawn twice: broken, then closed — splitting it would hide that it is the same drawing"
+)]
 async fn promote_fails_on_an_unreachable_route_graph_and_names_the_nodes() {
     let Some(fx) = fixture().await else {
         eprintln!("skipping: TEST_DATABASE_URL not set");
@@ -751,10 +781,16 @@ async fn promote_fails_on_an_unreachable_route_graph_and_names_the_nodes() {
     .await;
     assert_eq!(status, StatusCode::OK, "body = {outcome}");
     assert_eq!(outcome["promoted"], false);
-    assert_eq!(outcome["gate"]["layout_integrity_passed"], false);
-    // "layout integrity failed" over a layout that looks fine is a dead end —
-    // the record has to name what to fix.
-    let detail = outcome["gate"]["layout_integrity_detail"]
+    assert_eq!(
+        check(&outcome["gate"], "route_connected")["status"],
+        "failed"
+    );
+    // Assembly waits for a connected graph — the route detail is the actionable one.
+    assert_eq!(
+        check(&outcome["gate"], "background_assembles")["status"],
+        "skipped"
+    );
+    let detail = check(&outcome["gate"], "route_connected")["detail"]
         .as_str()
         .expect("a failed reachability check records its reason");
     assert!(detail.contains("dock"), "detail = {detail}");
@@ -790,8 +826,15 @@ async fn promote_fails_on_an_unreachable_route_graph_and_names_the_nodes() {
     )
     .await;
     assert_eq!(status, StatusCode::OK, "body = {outcome}");
-    assert_eq!(outcome["gate"]["layout_integrity_passed"], true);
-    assert!(outcome["gate"]["layout_integrity_detail"].is_null());
+    assert_eq!(
+        check(&outcome["gate"], "route_connected")["status"],
+        "passed"
+    );
+    assert!(check(&outcome["gate"], "route_connected")["detail"].is_null());
+    assert_eq!(
+        check(&outcome["gate"], "background_assembles")["status"],
+        "passed"
+    );
     assert_eq!(outcome["promoted"], true);
 
     sql_cleanup(&fx.pool, &[&id]).await;
@@ -1015,7 +1058,7 @@ async fn promote_requires_administrator_role() {
         &fx.app,
         "POST",
         &format!("/api/v1/solutions/{id}/promotion-gates"),
-        Some(json!({ "replay_passed": true })),
+        Some(json!({ "checks": [{ "key": "replay", "status": "passed" }] })),
         common::Opts {
             token: Some(&operator_token),
             ..common::Opts::default()

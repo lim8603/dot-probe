@@ -33,7 +33,8 @@ use utoipa::ToSchema;
 use uuid::Uuid;
 
 use super::audit::{self, AuditEntry};
-use super::promotion_gates::{CreateGate, PromotionGate, insert_gate};
+use super::gate_catalog::{self, CheckResult, GateWaiver};
+use super::promotion_gates::{NewGate, PromotionGate, insert_gate, require_force_reason};
 use super::{default_profile, empty_array, valid_profile};
 use crate::app::AppState;
 use crate::auth::{
@@ -123,6 +124,11 @@ pub struct Solution {
     /// 별개 두 루트).
     pub work_instruction_ids: Value,
     pub job_template_ids: Value,
+    /// Gate checks this solution excuses `[{ key, reason, waived_by, waived_at }]`
+    /// (ADR-075 결정 4, 0075). A failed check with a waiver records as `waived`
+    /// and does not block promotion; a check that passes ignores its waiver.
+    /// Not copied by clone — an exception is a judgment about one solution.
+    pub gate_waivers: Value,
     /// The simulators this solution starts (ADR-070 결정 2, 0059). Both are
     /// `sw_instances` rows — installed software on a host, which is what the
     /// solution sends a start request to (concept design SOL-SLN-003).
@@ -257,7 +263,7 @@ pub struct CloneSolution {
     pub name: Option<String>,
 }
 
-/// `POST /solutions/{id}/promote` input. The five checks are evaluated by the
+/// `POST /solutions/{id}/promote` input. The checks are evaluated by the
 /// server — the client only chooses whether to force-approve a failing gate.
 #[derive(Debug, Default, Deserialize, ToSchema)]
 pub struct PromoteRequest {
@@ -281,6 +287,128 @@ fn is_running(state: &str) -> bool {
     state.starts_with("Running")
 }
 
+/// `PUT /solutions/{id}/gate-waivers/{key}` body.
+#[derive(Debug, Deserialize, ToSchema)]
+pub struct WaiveCheck {
+    pub reason: String,
+}
+
+fn waivers_of(solution: &Solution) -> Vec<GateWaiver> {
+    serde_json::from_value(solution.gate_waivers.clone()).unwrap_or_default()
+}
+
+/// Excuse one gate check for this solution (ADR-075 결정 4 — Master #209
+/// "옵션으로 예외 허용"). Administrator, like promotion: an exception to the
+/// gate is a promotion-class decision. A live solution's gate is already on
+/// record, so waivers are written on drafts and retired ones.
+async fn waive_check(
+    State(state): State<AppState>,
+    Path((id, key)): Path<(Uuid, String)>,
+    user: AuthUser,
+    ip: ClientIp,
+    Json(body): Json<WaiveCheck>,
+) -> ApiResult<Json<Solution>> {
+    require_administrator(&user)?;
+    if gate_catalog::spec(&key).is_none() {
+        return Err(ApiError::Validation(format!("unknown gate check: {key}")));
+    }
+    let reason = body.reason.trim().to_owned();
+    if reason.is_empty() {
+        return Err(ApiError::Validation(
+            "reason is required to waive a gate check".to_owned(),
+        ));
+    }
+    let current = fetch(&state, id).await?;
+    if current.lifecycle == "live" {
+        return Err(ApiError::Conflict(
+            "a live solution's gate is on record — waive on a draft".to_owned(),
+        ));
+    }
+    let mut waivers = waivers_of(&current);
+    waivers.retain(|w| w.key != key);
+    waivers.push(GateWaiver {
+        key: key.clone(),
+        reason: reason.clone(),
+        waived_by: user.user_id,
+        waived_at: Utc::now(),
+    });
+    write_waivers(
+        &state,
+        &user,
+        &ip,
+        id,
+        &waivers,
+        "solution.gate.waive",
+        serde_json::json!({ "key": key, "reason": reason }),
+    )
+    .await
+}
+
+/// `DELETE /solutions/{id}/gate-waivers/{key}` — the check blocks again.
+async fn unwaive_check(
+    State(state): State<AppState>,
+    Path((id, key)): Path<(Uuid, String)>,
+    user: AuthUser,
+    ip: ClientIp,
+) -> ApiResult<Json<Solution>> {
+    require_administrator(&user)?;
+    let current = fetch(&state, id).await?;
+    if current.lifecycle == "live" {
+        return Err(ApiError::Conflict(
+            "a live solution's gate is on record — waivers change on a draft".to_owned(),
+        ));
+    }
+    let mut waivers = waivers_of(&current);
+    let before = waivers.len();
+    waivers.retain(|w| w.key != key);
+    if waivers.len() == before {
+        return Err(ApiError::NotFound);
+    }
+    write_waivers(
+        &state,
+        &user,
+        &ip,
+        id,
+        &waivers,
+        "solution.gate.unwaive",
+        serde_json::json!({ "key": key }),
+    )
+    .await
+}
+
+async fn write_waivers(
+    state: &AppState,
+    user: &AuthUser,
+    ip: &ClientIp,
+    id: Uuid,
+    waivers: &[GateWaiver],
+    action: &str,
+    detail: Value,
+) -> ApiResult<Json<Solution>> {
+    let mut tx = state.pool.begin().await?;
+    let row = sqlx::query_as::<_, Solution>(
+        "UPDATE solutions SET gate_waivers = $2, version = version + 1, updated_at = now()
+         WHERE id = $1
+         RETURNING *",
+    )
+    .bind(id)
+    .bind(sqlx::types::Json(waivers))
+    .fetch_one(&mut *tx)
+    .await?;
+    audit::record(
+        &mut *tx,
+        user.user_id,
+        action,
+        "solution",
+        id,
+        detail,
+        ip.0.as_deref(),
+    )
+    .await?;
+    tx.commit().await?;
+    Ok(Json(row))
+}
+
 /// `/solutions` CRUD + lifecycle routes.
 pub fn routes() -> Router<AppState> {
     Router::new()
@@ -299,6 +427,10 @@ pub fn routes() -> Router<AppState> {
         .route("/solutions/{id}/sync-simulation", post(sync_simulation))
         .route("/solutions/{id}/clone", post(clone_solution))
         .route("/solutions/{id}/promote", post(promote))
+        .route(
+            "/solutions/{id}/gate-waivers/{key}",
+            put(waive_check).delete(unwaive_check),
+        )
         .route("/solutions/{id}/history", get(history))
 }
 
@@ -1130,6 +1262,82 @@ async fn clone_solution(
     Ok((StatusCode::CREATED, Json(row)))
 }
 
+/// What the three MS-006 checks record until their engines exist.
+const NO_ENGINE: &str = "MS-006 — 시뮬레이션 엔진 착수 전이라 검사하지 않았습니다";
+
+/// The layout side of the gate (ADR-075 items `route_connected` and
+/// `background_assembles`), plus the assembled pack when everything held —
+/// the very pack promotion stores (ADR-067).
+async fn layout_checks(
+    state: &AppState,
+    current: &Solution,
+    id: Uuid,
+) -> ApiResult<(CheckResult, CheckResult, Option<super::world_ir::Assembled>)> {
+    let overlay_data = enriched_overlay(state, id).await?;
+    // (b) a saved overlay whose geometry still passes structural validation
+    // (A3 — #106): rules tightened after it was written must not let it go live.
+    let overlay_ok = overlay_data
+        .as_ref()
+        .is_some_and(|data| super::overlays::validate(data).is_ok());
+    // (c) the route graph actually connects (D3). Structural validation
+    // only proves each link points at a node that exists; a layout can pass
+    // it and still strand a robot in a corner nothing routes back out of.
+    // Checked here rather than at save time because a graph under
+    // construction is disconnected by definition.
+    let route_defect = overlay_data
+        .as_ref()
+        .filter(|_| overlay_ok)
+        .and_then(super::overlays::route_graph_defect);
+    let route = if !overlay_ok {
+        CheckResult::skipped(
+            gate_catalog::ROUTE_CONNECTED,
+            "오버레이가 먼저 구조 검증을 통과해야 합니다",
+        )
+    } else if let Some(defect) = &route_defect {
+        CheckResult::failed(gate_catalog::ROUTE_CONNECTED, defect.clone())
+    } else {
+        CheckResult::passed(gate_catalog::ROUTE_CONNECTED)
+    };
+    // (a) ADR-067: the pinned background version is published and the
+    // overlay assembles into a World IR on top of it (dry-run of the very
+    // pack promotion will store). Only attempted once (b)/(c) hold — their
+    // detail is the more actionable one when they do not.
+    let (assembly, assembled) = match overlay_data.as_ref() {
+        None => (
+            CheckResult::failed(
+                gate_catalog::BACKGROUND_ASSEMBLES,
+                "오버레이가 없습니다 — 레이아웃을 그려야 승격할 수 있습니다",
+            ),
+            None,
+        ),
+        Some(_) if !overlay_ok => (
+            CheckResult::failed(
+                gate_catalog::BACKGROUND_ASSEMBLES,
+                "오버레이가 구조 검증을 통과하지 못했습니다 — 편집기에서 다시 저장해 확인하십시오",
+            ),
+            None,
+        ),
+        Some(_) if route_defect.is_some() => (
+            CheckResult::skipped(
+                gate_catalog::BACKGROUND_ASSEMBLES,
+                "경로 그래프가 이어져야 조립을 시도합니다",
+            ),
+            None,
+        ),
+        Some(data) => match assemble_pack(state, current, data).await? {
+            Ok(pack) => (
+                CheckResult::passed(gate_catalog::BACKGROUND_ASSEMBLES),
+                Some(pack),
+            ),
+            Err(reason) => (
+                CheckResult::failed(gate_catalog::BACKGROUND_ASSEMBLES, reason),
+                None,
+            ),
+        },
+    };
+    Ok((route, assembly, assembled))
+}
+
 /// Promote — evaluate the five ADR-020 gate checks server-side, persist the
 /// gate record, and (when it passes) atomically switch the map's live
 /// solution: the current live one retires, this one goes live. Promoting a
@@ -1145,8 +1353,11 @@ async fn clone_solution(
 /// - `compatibility`: every pinned SW package id exists, and every protocol
 ///   pin resolves (ADR-063 결정 6 — a draft's pins are computed here from its
 ///   overlay; a retired solution's are the ones it went live with).
-/// - `replay` / `benchmark` / `contract`: vacuously true — their engines are
+/// - `replay` / `benchmark` / `contract`: recorded `skipped` — their engines are
 ///   MS-006 scope; they gain teeth as those land, without an API change.
+///
+/// Each verdict is one catalogue item (ADR-075, `gate_catalog`); the
+/// solution's `gate_waivers` turn a failure into `waived`.
 async fn promote(
     State(state): State<AppState>,
     Path(id): Path<Uuid>,
@@ -1155,17 +1366,7 @@ async fn promote(
     Json(body): Json<PromoteRequest>,
 ) -> ApiResult<Json<PromoteOutcome>> {
     require_administrator(&user)?;
-    // BR-SOL-03: force approval must carry a non-empty reason.
-    if body.force_approved
-        && body
-            .force_reason
-            .as_ref()
-            .is_none_or(|r| r.trim().is_empty())
-    {
-        return Err(ApiError::Validation(
-            "force_reason is required when force_approved is true".to_owned(),
-        ));
-    }
+    require_force_reason(body.force_approved, body.force_reason.as_ref())?;
 
     let current = fetch(&state, id).await?;
     if current.lifecycle == "live" {
@@ -1177,70 +1378,45 @@ async fn promote(
         ));
     }
 
-    // The two real checks are independent reads — evaluate them concurrently
-    // (TASK-154 ⑤); the MS-006 engines will slot in as further join arms.
-    let layout_integrity = async {
-        // (b) the solution has a saved overlay whose geometry still passes
-        // structural validation. A solution with no layout, or one whose stored
-        // geometry no longer meets the current structural invariants (e.g.
-        // rules tightened after it was written), must not go live (A3 — #106).
-        let overlay_data = enriched_overlay(&state, id).await?;
-        let overlay_ok = overlay_data
-            .as_ref()
-            .is_some_and(|data| super::overlays::validate(data).is_ok());
-
-        // (c) the route graph actually connects (D3). Structural validation
-        // only proves each link points at a node that exists; a layout can pass
-        // it and still strand a robot in a corner nothing routes back out of.
-        // Checked here rather than at save time because a graph under
-        // construction is disconnected by definition.
-        let route_defect = overlay_data
-            .as_ref()
-            .filter(|_| overlay_ok)
-            .and_then(super::overlays::route_graph_defect);
-
-        // (a) ADR-067: the pinned background version is published and the
-        // overlay assembles into a World IR on top of it (dry-run of the very
-        // pack promotion will store). Only attempted once (b)/(c) hold — their
-        // detail is the more actionable one when they do not.
-        let assembled = match overlay_data.as_ref() {
-            Some(data) if overlay_ok && route_defect.is_none() => {
-                assemble_pack(&state, &current, data).await?
-            }
-            _ => Err(String::new()),
-        };
-        let detail =
-            route_defect.or_else(|| assembled.as_ref().err().cloned().filter(|s| !s.is_empty()));
-        ApiResult::Ok((assembled.is_ok(), detail, assembled.ok()))
-    };
-    let (
-        (layout_integrity_passed, layout_integrity_detail, assembled),
-        sw_pins_ok,
-        (pins, pins_ok),
-    ) = tokio::try_join!(
-        layout_integrity,
+    // Each verdict is one catalogue item (ADR-075). The layout checks share
+    // one overlay read; the pin checks are independent reads — evaluate them
+    // concurrently (TASK-154 ⑤); the MS-006 engines slot in as further join arms.
+    let ((route, assembly, assembled), sw_pins_ok, (pins, pins_ok)) = tokio::try_join!(
+        layout_checks(&state, &current, id),
         sw_pins_exist(&state, current.sw_package_ids.as_ref()),
         promotion_pins_for(&state, &current)
     )?;
-    // Compatibility already asks "does every pin resolve?" — the two new
-    // domains are the same question, so they join that check rather than a
-    // new box on the gate (whose contents are TASK-165's to settle).
-    let compatibility_passed = sw_pins_ok && pins_ok;
+    // One item asks "does every pin resolve?" across all five domains —
+    // SW package · protocol · work instruction · job template · SW release.
+    let pins_check = if sw_pins_ok && pins_ok {
+        CheckResult::passed(gate_catalog::PINS_RESOLVE)
+    } else {
+        CheckResult::failed(
+            gate_catalog::PINS_RESOLVE,
+            "핀된 소프트웨어 · 규약 · 작업지시서 · 작업양식 · 릴리즈 중 해석되지 않는 것이 있습니다",
+        )
+    };
+    let mut checks = vec![
+        route,
+        assembly,
+        pins_check,
+        CheckResult::skipped(gate_catalog::REPLAY, NO_ENGINE),
+        CheckResult::skipped(gate_catalog::BENCHMARK, NO_ENGINE),
+        CheckResult::skipped(gate_catalog::CONTRACT, NO_ENGINE),
+    ];
+    gate_catalog::sort_by_catalog(&mut checks);
+    // The solution's own exceptions (ADR-075 결정 4) turn a failure into
+    // `waived`; the failure's detail stays on record next to the reason.
+    gate_catalog::apply_waivers(&mut checks, &waivers_of(&current));
 
-    let checks = CreateGate {
-        replay_passed: true,
-        benchmark_passed: true,
-        contract_test_passed: true,
-        compatibility_passed,
-        layout_integrity_passed,
-        layout_integrity_detail,
+    let checks = NewGate {
+        checks,
         force_approved: body.force_approved,
         force_reason: body.force_reason,
         approved_by: Some(user.user_id),
     };
     // Single pass definition shared with the manual gate endpoint — an inline
-    // formula here would silently diverge once the MS-006 engines make the
-    // vacuous checks real (#092 Sage review).
+    // formula here would silently diverge (#092 Sage review).
     let passes = checks.passes();
 
     let mut tx = state.pool.begin().await?;
