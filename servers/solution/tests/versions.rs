@@ -29,6 +29,14 @@ async fn withdraw(app: &Router, token: &str, id: Uuid) -> StatusCode {
     .await
     .status
 }
+
+/// One recorded check of a gate (ADR-075 list shape), by catalogue key.
+fn gate_check<'a>(gate: &'a serde_json::Value, key: &str) -> &'a serde_json::Value {
+    gate["checks"]
+        .as_array()
+        .and_then(|items| items.iter().find(|c| c["key"] == key))
+        .unwrap_or(&serde_json::Value::Null)
+}
 use common::{Fixture, fixture};
 
 async fn send(
@@ -606,7 +614,8 @@ async fn promotion_freezes_the_declaration_at_each_head_version() {
     assert_eq!(status, StatusCode::OK, "body = {outcome}");
     assert_eq!(outcome["promoted"], true, "gate = {}", outcome["gate"]);
     assert_eq!(
-        outcome["gate"]["compatibility_passed"], true,
+        gate_check(&outcome["gate"], "pins_resolve")["status"],
+        "passed",
         "both declarations resolve"
     );
     assert_eq!(
@@ -760,7 +769,10 @@ async fn promotion_freezes_the_declared_family_at_its_newest_release() {
     let dev = common::developer_token().await;
     assert_eq!(withdraw(app, &dev, newest).await, StatusCode::CONFLICT);
     // 핀되지 않은 판은 그대로 회수된다.
-    assert_eq!(withdraw(app, &dev, old_release).await, StatusCode::NO_CONTENT);
+    assert_eq!(
+        withdraw(app, &dev, old_release).await,
+        StatusCode::NO_CONTENT
+    );
 
     teardown_solution(&fx.pool, solution_id, &hash, map_id).await;
     sqlx::query("DELETE FROM sw_releases WHERE package_id = $1")
