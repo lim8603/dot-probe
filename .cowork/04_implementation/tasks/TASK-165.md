@@ -2,7 +2,7 @@
 
 | 항목 | 값 |
 |---|---|
-| 상태 | **In Progress (#209)** — S0 · S1 · S2 Done. 다음 = S3(선언 · 운영 토폴로지) |
+| 상태 | **In Progress (#210)** — S0 · S1 · S2 · S3 Done. 다음 = S4(배터리 어림셈 — 공식은 Master 와) |
 | 담당 | Forge + Lux |
 | Milestone | MS-007 (Solution Client) · S5 는 MS-006 |
 | Intent | INT-001 · INT-002 |
@@ -46,7 +46,7 @@ flowchart LR
 | S0 | **기록 재편** — 0075(`checks` JSONB · bool 다섯 + `layout_integrity_detail` 은퇴 · 옛 행 이관) · `solutions.gate_waivers` · 카탈로그 상수(key · 그룹 · 심각도) · `CreateGate` → 목록 · `passes` = 차단 failed 없음 · 시뮬 셋 = `skipped`(MS-006) · openapi + `generated.ts` · `GATE_CHECKS` 은퇴 → 서버 목록을 그룹으로 렌더(회색 미실행 · 예외 사유 표시 · 항목 「예외」 액션 = 관리자 + 사유 — 승격과 같은 자리) · 통합 테스트(lifecycle · gate · e2e.rs) + e2e 시드 · `solutions.spec` 유지 · `data_model.md` §2.13 | **Done (#209)** — 아래 §S0 실물 |
 | S1 | **있는 재료로 검사** — `robots_assigned` · `robots_fit_nodes` · `chargers_enough`(**기본값 = Master #209 현장 경험 「로봇의 70% 이상이 늘 일하는 것이 생산성에 좋다」 → 동시에 충전할 수 있는 몫은 30% → 충전기 ≥ ⌈0.3 × 배정 로봇 수⌉ · 경고 · 비율은 설정으로 오버라이드**) · `route_connected` 진단 구체화(SCC · 출구 0 노드) · `links_unique` · `link_speed_positive` · `links_not_crossing` · `port_reachable` 사유 · `rf_port_has_protocol` · `instruction_targets_resolve`. 각 항목 = 실패 픽스처 테스트 하나 + 시드 통과 확인 | **Done (#209)** — 아래 §S1 실물 |
 | S2 | **기하** — 적재 풋프린트 계산(운반물 치수 + 슬롯 → 안 되면 칸) · `link_fits_two_robots` · `parallel_links_spaced` · 회전 반경 칸(로봇 모델 0076) + `turning_radius_fits` · 링크 폭 = **배경 벽 선분에서 자동 계산이 기본, 링크 카드 「폭」 칸은 덮어쓰기**(Master #209 「자동으로 안 해주면 입력하는 사용자는 없다」) · 둘 다 없으면 `skipped`(「폭을 알 수 없음」) + `two_way_link_wide`. 예외 허용은 S0 의 waiver 로 | **Done (#209)** — 아래 §S2 실물 · 적재 풋프린트는 S3 선언 뒤 |
-| S3 | **선언 · 운영 토폴로지** — 솔루션이 다루는 운반물 선언(TASK-162 선언 축과 같은 꼴) + `payload_handling_covered`(슬롯 종류 어휘) · `service_point` 편집기 왕복 손실 수리 + `wait_nodes_enough` | 대기 |
+| S3 | **선언 · 운영 토폴로지** — 솔루션이 다루는 운반물 선언(TASK-162 선언 축과 같은 꼴) + `payload_handling_covered` · 적재 풋프린트를 S2 봉투에 · `service_point` 편집기 왕복 손실 수리 + `wait_nodes_enough` · B9 `links_avoid_walls` · B74 관제 툴바 검색을 얹었다 | **Done (#210)** — 아래 §S3 실물 |
 | S4 | **배터리 대략 모델** — 로봇 모델 용량 · 평균 소비 · 교체장치 설비 종류 · 예비 수량 → `battery_swap_enough`(경고 · 어림셈 공식은 Master 와 확정) | 대기 |
 | S5 | **시뮬 결선** — `replay` · `benchmark` · `contract` 실검사 · `evasion_space` · `push_chain_finite` | MS-006 · TASK-134 트리거 대기 |
 
@@ -92,6 +92,17 @@ flowchart LR
 - **적재 풋프린트는 넣지 않았다** — 어느 운반물을 이 솔루션이 나르는지의 선언이 없어(S3) 슬롯 × 운반물 치수를 계산할 근거가 없다. 지금 봉투는 로봇 단독이고, S3 선언이 서면 같은 자리에 더한다(모듈 머리 주석에 명시).
 - **검증** — 서버 339(+5) · clippy `-D warnings` 0 · fmt 0 · tsc/eslint 0 · vitest 338 · e2e(§검증 표) · **데모 시드 재승격 실측** — 시드 모델에 치수(600 × 900) · 차동 구동을 주고 재시드 → 링크 길이 · 나란한 간격 · 회전 반경 통과, 양방향 폭은 역링크 3쌍의 양옆에 벽이 없어 「미실행」(데모 배경은 외곽 벽뿐 — 카드 「폭」이 답).
 
+## S3 실물 (#210)
+
+- **선언** — `solutions.payload_ids`(0078 · JSONB id 배열 · 0073 과 같은 꼴). 운반물은 버전이 없어 **핀이 없다** — 라이브도 선언을 그대로 읽는다. `payload_rows.solution_count` 가 선언된 타입의 삭제를 409 로 막는다(로봇 모델 ↔ 로스터와 같은 가드). 구성 탭 「운반물」 행(`MasterDeclarationRow` `pins={null}` — 핀 없는 기준정보의 모양). 복사본은 선언을 가져간다.
+- **`payload_handling_covered`**(구성 · 차단) — `gate_checks.rs`. 선언 운반물마다 나를 로봇: `fork_stacked` → 로스터에 `forklift` 종류 · 그 밖 → `payload_slots` 켜진 셀이 있는 모델. 선언 없음 · 적재 방식 없음 = `skipped`(사유), 선언 id 가 안 풀리면 실패. **슬롯 종류 어휘는 세우지 않았다** — 판정 재료는 이미 있는 두 축(종류 · 슬롯 유무)으로 충분했고, 기계를 하나 더 지을 이유가 없었다(escape hatch 는 waiver).
+- **적재 봉투** — `gate_geometry::loaded(robots, payloads)`: 적재 자리 모델은 `max(w, cols × 운반물 폭)` × `max(d, rows × 운반물 길이)`, `forklift` 는 팔레트가 포크 앞에 실려 `depth + 길이`(폭은 `max`). 이름에 「· 「운반물」 적재」가 붙어 실패 문구가 어느 짐 때문인지 말한다. 운반물 폭이 몸 가로 · 길이가 몸 세로라는 것은 **배치가 아니라 상한**(운반물을 어느 방향으로 싣는지는 칸이 없다 — 필요해지면 슬롯 방향이 재료). 치수 없는 운반물은 봉투를 못 넓히고 로봇 단독 봉투가 남는다.
+- **`wait_nodes_enough`**(경로 그래프 · 경고) — 켜진 `service_point` 노드 ∪ 켜진 `wait` 존 안의 켜진 노드 < 배정 로봇 수. `Layout` 이 `service_points` · `wait_zones` 를 함께 읽는다.
+- **`service_point` 왕복 수리** — 서버 `validate_nodes` 가 bool 검증 · 클라 `OverlayNode.service_point?` + `parseNode` 복원 + 노드 카드 「정비 · 대기 지점」 스위치(여럿이면 batch · 켜짐만 값을 둔다). 데모 월드 IR 은 충전 도크 셋에 플래그(플릿 · 콘솔 한 파일 두 소비자).
+- **`links_avoid_walls`**(기하 · 차단 — B9) — 링크 선분 × `structure_segments` 엄밀 교차(노드에 닿는 벽은 아님). 배경을 못 읽으면 `skipped` · 구조 층이 없으면 통과. 문은 waiver 로.
+- **관제 툴바 검색**(B74 · 디자인 ⓐ) — `FleetMap` 돋보기 → 표시 옵션과 같은 자리 · 같은 폭(238) 팝오버 · 이름/id 로 로봇 · 설비 · 노드 · 영역 · 빈 입력은 전체 · 고르면 `MapViewApi.centerOn` + 선택(로봇 팝업 / 객체 팝업 — 시안의 「강조 링만」 대신 구현이 이미 든 다섯 객체 팝업 관용구를 따랐다 · #198 방침) · 팝오버 닫힘. 계약 요청 없음. `icons.ts` 에 `Search`(icon-map `search` = `SearchOutlined`).
+- **검증** — 단위 +4(handling · wait · loaded · walls) · 통합 신설 「선언 → 포크 로봇 없음 실패 → 삭제 409 → forklift + service_point 로 통과 · 왕복」 · 로케일 3벌(검사 3 · 통과 문구 3 · 「운반물」 · 「정비 · 대기 지점」 · 검색 6) · e2e 시드가 운반물(`standard_single` · 1200 × 1000)과 모델 슬롯 1 을 들고 솔루션이 선언한다 → 데모 재승격 실측(세션 로그 #210).
+
 ## 경계
 
 - 항목 신설은 **카탈로그 상수 + 평가 함수 하나 + 실패 픽스처 테스트 하나**로 닫는다. 스키마를 다시 열지 않는다.
@@ -104,7 +115,7 @@ flowchart LR
 - ~~`robot_assignments` 는 행 안의 `instances` 가 비면 422 지만 배열 자체가 `[]` 면 통과한다~~ → S1 `robots_assigned` 가 막는다(저장은 그대로 — 초안은 빈 채로 만들어진다).
 - ~~`validate_links` 는 `speed_limit >= 0` 이라 0 이 통과한다~~ → 저장은 그대로 받고 S1 `link_speed_positive` 가 게이트에서 가른다(`None` = 미지정 = 통과).
 - `WorldModel::validate` 는 노드 id 유일성만 보고 링크 id 는 안 본다(오버레이 층에서만 걸린다).
-- `service_point` 는 오버레이 계약에 없어 편집기 `parseNode` 가 복원하지 않는다 — 한 번 저장하면 사라진다(S3 선행).
+- ~~`service_point` 는 오버레이 계약에 없어 편집기 `parseNode` 가 복원하지 않는다 — 한 번 저장하면 사라진다~~ → S3 에서 계약 · 카드 · 검증으로 수리.
 - ~~`route_graph_defect` 의 루트가 `ids[0]` 고정이라 사유가 첫 노드 기준으로 치우친다~~ → S1 에서 SCC 로 교체.
 - e2e `solutions?filter[name]=` 는 LIKE 라 「(복사)」 잔재가 같이 잡힌다 — 시드 솔루션을 찾을 때 `lifecycle` 로 한 번 더 거른다(#209 S1 실측).
 - e2e 시드는 `force` 없이 승격해 `promoted === true` 를 단언한다(`seed.setup.ts`) — S0 · S1 마다 시드부터 돌린다.
@@ -112,5 +123,5 @@ flowchart LR
 ## 이월 · 후속
 
 - ~~충전기 비율 기본값~~ → **#209 결정: 가동 70% 휴리스틱 → 충전기 ≥ 30% × 로봇 수(경고 · 설정 오버라이드)**. ~~링크 폭~~ → **#209 결정: 배경에서 자동 계산 기본 + 카드 칸 덮어쓰기**. 배터리 어림셈 공식 — S4 착수 때 Master 와 확정.
-- 회전 반경은 S2 가 세웠다(`turning_radius_mm`) — TASK-163 은 그 칸을 읽는다. 적재 풋프린트는 S3 선언 뒤 `gate_geometry` 봉투에 더한다.
+- 회전 반경은 S2 가 세웠다(`turning_radius_mm`) — TASK-163 은 그 칸을 읽는다. 적재 풋프린트는 S3 이 `gate_geometry::loaded` 로 세웠다 — 슬롯 방향(운반물을 가로로 싣는가)은 칸이 없어 상한으로만 판정한다.
 - 옆벽 판정은 근사다(벽 끝점의 수직 거리 · 투영 겹침만) — 굽은 복도나 기둥은 카드 「폭」으로 실측을 적는 것이 답이다.

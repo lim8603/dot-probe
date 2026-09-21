@@ -377,6 +377,7 @@ BC: Solution (INT-001)
 | policy_json | JSONB | | 관제 정책 (Plugin 선택, 파라미터) |
 | sw_package_ids | JSONB | | **선언** — 이 솔루션이 딛고 서는 소프트웨어 **계열** id 배열 (B47 · 0074). 0012 에 만들어질 때는 `sw_packages` 가 버전을 든 표라 이것이 곧 버전 핀이었고, 0031 의 3층 분리가 그 표를 `sw_releases` 로 개명해 나가면서 계열 포인터가 됐다 |
 | sw_release_pins | JSONB | NOT NULL, DEFAULT '[]' | **핀** — 승격이 얼린 `[{ package_id, release_id, version }]` (0074). 각 선언 계열의 **그 순간 최신 판**이고 「최신」의 뜻은 계열 행의 `latest_version` 과 같다(`created_at DESC, version DESC`). ADR-020 §4 가 매니페스트에 요구하는 「SW 패키지 **버전들**」이 여기 산다 — 핀된 판은 회수되지 않는다(409) |
+| payload_ids | JSONB | NOT NULL, DEFAULT '[]' | **선언** — 이 솔루션이 나르는 운반물 타입 id 배열 (TASK-165 S3 · 0078). 버전이 없어 핀이 없고, 게이트가 `payload_handling_covered` 와 적재 봉투를 이것으로 판정한다. `payload_rows.solution_count` 가 선언된 타입의 삭제를 409 로 막는다 |
 | state | VARCHAR(30) | NOT NULL, DEFAULT 'Created' | 실행 축: Created / Running(Simulation) / Running(Live) / Stopped / Error |
 | lifecycle | VARCHAR(10) | NOT NULL, DEFAULT 'draft' | 승격 축 (ADR-020, #092 0015): draft / live / retired — 실행 축과 직교 |
 | environment_profile | VARCHAR(20) | NOT NULL, DEFAULT 'SIMULATION' | SIMULATION / SHADOW / CANARY / LIVE |

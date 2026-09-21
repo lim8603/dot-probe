@@ -60,21 +60,22 @@ MS-006 scope"*). 화면에는 다섯 초록불이 뜨는데 셋은 아무것도 
 | `robots_assigned` | 배정 로봇 0대 | 구성 | 차단 | ✓ `robot_assignments` — **S1 ✅ (#209)** |
 | `robots_fit_nodes` | 로봇 수 > 켜진 노드 수 | 구성 | 차단 | ✓ 배정 + `nodes[]` `enabled` — **S1 ✅** |
 | `chargers_enough` | 충전기가 터무니없이 부족 | 구성 | 경고 | ✓ `Charger` 배치 수 · 로봇 수 · 비율 = 설정 `gate.charger_ratio`(기본 0.3 · Master #209) — **S1 ✅** |
-| `payload_handling_covered` | 팔레트(`fork_stacked`) 운반물인데 포크 슬롯/포크 로봇이 없다 | 구성 | 차단 | ✓ 운반물 `handling` · `robot_kind` / ✗ 슬롯 종류 · **솔루션이 다루는 운반물 선언** |
+| `payload_handling_covered` | 선언한 운반물을 나를 로봇이 배정에 없다 — 팔레트(`fork_stacked`) 는 `forklift` 종류, 그 밖은 적재 자리(`payload_slots`) 있는 모델 | 구성 | 차단 | ✓ **S3 ✅ (#210)** — 선언 = `solutions.payload_ids`(0078) · 운반물 `handling` · 모델 `robot_kind` · `payload_slots` 셀 수. 선언 없음 · 적재 방식 없음 = `skipped`. 슬롯 종류 어휘는 세우지 않았다 — 종류(`forklift`)와 슬롯 유무가 이미 재료다 |
 | `battery_swap_enough` | 배터리 교체장치의 예비 배터리 수량 | 구성 | 경고 | ✗ 용량 · 소비 · 교체장치 종류 · 예비 수(대략 모델 — 로봇 수 × 교체 주기 ÷ 충전 시간) |
 | `route_connected` | 막다른 길 · 들어가면 못 나오는 길 | 경로 그래프 | 차단 | ✓ `route_graph_defect` — **S1 ✅** SCC · 고립/출구 없음/진입 없음/오가지 못함 |
 | `links_unique` | 같은 노드쌍에 링크 둘(겹쳐서 눈에 안 보인다) | 경로 그래프 | 차단 | ✓ `links[].from/to` — **S1 ✅** |
 | `link_speed_positive` | 링크 속도 0 | 경로 그래프 | 차단 | ✓ `speed_limit`(`None` = 미지정 = 통과) — **S1 ✅** |
 | `links_not_crossing` | 링크가 기하적으로 겹침 | 경로 그래프 | 경고 | ✓ 노드 좌표 — **S1 ✅** 교차 · T 접합 · 공선 겹침(노드 공유 시 겹침만) |
 | `port_reachable` | 포트별 명령이 가능한데 (단방향이라) 길이 없다 | 경로 그래프 | 차단 | ✓ 접점 노드 꺼짐 · 들어오는 링크 0 을 포트 이름으로 — **S1 ✅** |
-| `wait_nodes_enough` | 대기 가능 노드 부족 | 경로 그래프 | 경고 | △ `service_point` · `wait` 존 / ✗ 용량 · **`service_point` 편집기 왕복 손실 수리 선행** |
+| `wait_nodes_enough` | 대기 가능 노드 < 배정 로봇 수 | 경로 그래프 | 경고 | ✓ **S3 ✅ (#210)** — 켜진 `service_point` 노드 ∪ 켜진 `wait` 존 안의 켜진 노드. 편집기 왕복 손실은 노드 카드 「정비 · 대기 지점」 스위치로 수리 |
 | `evasion_space` | 회피 링크인데 회피 공간이 없다 | 경로 그래프 | 차단 | ✗ 회피 링크 개념 없음(ADR-072 는 일반 링크 둘로) — MS-006 / TASK-134 |
 | `push_chain_finite` | 진행 중 밀기가 꼬리물기 → 무한 이동 | 경로 그래프 | 차단 | ✗ 밀기 개념 없음(`TrafficDecision` = Grant · Deny · Wait) — TASK-134 |
-| `link_fits_two_robots` | 링크 길이 < 가장 넓은 로봇 둘이 양 끝에 선 폭 | 기하 | 차단(예외) | ✓ 로봇 치수 · 좌표 — **S2 ✅** (외접 반지름 × 2) / 적재 풋프린트는 S3 선언 뒤 |
-| `parallel_links_spaced` | 병렬 링크 간격 < 로봇 폭(교행 위험) | 기하 | 차단(예외) | ✓ 좌표 · 로봇 폭 — **S2 ✅** / 적재 풋프린트는 S3 뒤 |
+| `link_fits_two_robots` | 링크 길이 < 가장 넓은 로봇 둘이 양 끝에 선 폭 | 기하 | 차단(예외) | ✓ 로봇 치수 · 좌표 — **S2 ✅** (외접 반지름 × 2) · **S3 ✅** 적재 봉투(`gate_geometry::loaded`) |
+| `parallel_links_spaced` | 병렬 링크 간격 < 로봇 폭(교행 위험) | 기하 | 차단(예외) | ✓ 좌표 · 로봇 폭 — **S2 ✅** · **S3 ✅** 적재 봉투 |
 | `two_way_link_wide` | 교행(역링크 쌍)인데 폭이 좁다 | 기하 | 차단(예외) | ✓ 링크 카드 `width` → 배경 벽 자동 → 미상은 `skipped` — **S2 ✅** |
 | `turning_radius_fits` | 회전 반경이 링크 꺾임을 못 돈다 | 기하 | 차단(예외) | ✓ `turning_radius_mm`(0077 · 조향식) × 꺾임 `R·tan(θ/2)` — **S2 ✅** |
-| `loaded_width` | 적재 시 폭이 로봇 폭을 넘는다 — 위 셋의 입력 | 기하 | (입력) | ✓ 운반물 치수 / ✗ **어느 운반물을 나르는지의 선언(S3)** — 선언이 서면 `gate_geometry` 봉투에 더한다 |
+| `loaded_width` | 적재 시 폭이 로봇 폭을 넘는다 — 위 셋의 입력 | 기하 | (입력) | ✓ **S3 ✅ (#210)** `gate_geometry::loaded` — 선언 운반물 × 슬롯: 적재 자리 모델은 `cols × 폭` · `rows × 길이`(폭은 몸 가로, 길이는 몸 세로 — 배치가 아니라 상한), `forklift` 는 팔레트가 앞에 실려 깊이 + 길이. 치수 없는 운반물은 봉투를 못 넓힌다(로봇 단독 봉투 유지) |
+| `links_avoid_walls` | 벽을 가로지르는 링크(B9 · ADR-020 §6) | 기하 | 차단(예외 — 문) | ✓ **S3 ✅ (#210)** `structure_segments` × 링크 선분 엄밀 교차. 배경을 못 읽으면 `skipped`, 구조 층이 없으면 통과 |
 | `rf_port_has_protocol` | 규약 없는 RF 포트 | 포트 · 지시서 | 차단 | ✓ 통신 ID 가 있는데 규약이 없는 켜진 포트 — **S1 ✅** |
 | `rf_port_has_comm_id` | ID 없는 RF 포트 | 포트 · 지시서 | 차단 | ✓ 있음(`world_ir::ports_of` · TASK-182) |
 | `instruction_targets_resolve` | 작업양식 `target` 리터럴이 오버레이 노드/포트에 없다 | 포트 · 지시서 | 차단 | ✓ 선언 양식 `mission_skeleton` × 노드 id · 포트 id · 별칭 — **S1 ✅** |
