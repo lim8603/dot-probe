@@ -1,3 +1,4 @@
+import type { APIRequestContext } from '@playwright/test';
 import { apiToken, rowByName } from './helpers';
 import { SEED } from './seed-data';
 import { createRelease, createSeries, serverUsesFixtureKey } from './software';
@@ -18,6 +19,32 @@ import { expect, test } from './fixtures';
  * 남겨 왔고(#109 시점 솔루션 43건), 그래서 `cleanup` 픽스처의 강제 삭제 경로가
  * 필요하다 — 제품 규칙은 그대로 두고 테스트만 뒷문으로 치운다.
  */
+
+/** 승격 가능한 최소 레이아웃 — 존 하나 + 노드 하나. S1 게이트(TASK-165)는 로봇마다 설 노드를 요구한다. */
+const PROMOTABLE_OVERLAY = {
+  zones: [{ id: 'z1', name: 'work-area', taxonomy: 'work', polygon: [[0, 0], [1, 0], [1, 1]] }],
+  nodes: [{ id: 'N1', position: { x: 0, y: 0, theta: 0 } }],
+};
+
+/** 시드 데모 로봇 한 대를 배정한다 — S1 게이트는 로봇 0대를 막는다(`robots_assigned`). */
+async function assignSeedRobot(
+  request: APIRequestContext,
+  auth: { headers: Record<string, string> },
+  solutionId: string,
+) {
+  const units = (await (
+    await request.get(
+      `/api/v1/robot-instances?filter[serial_number]=${encodeURIComponent(SEED.robotSerial)}`,
+      auth,
+    )
+  ).json()) as { items: Array<{ id: string; model_id: string }> };
+  expect(units.items.length, 'seed demo robot').toBe(1);
+  const res = await request.put(`/api/v1/solutions/${solutionId}/robot-assignments`, {
+    ...auth,
+    data: { robot_assignments: [{ model_id: units.items[0].model_id, instances: [units.items[0].id] }] },
+  });
+  expect(res.ok(), `roster (${res.status()})`).toBeTruthy();
+}
 
 test('솔루션 생성→승격→클론→라이브 스위칭 + 이력', async ({ page, request, cleanup }) => {
   const mapName = 'e2e-sol-bg';
@@ -158,24 +185,10 @@ test('솔루션 생성→승격→클론→라이브 스위칭 + 이력', async 
   const overlayRes = await request.put(`/api/v1/solutions/${solList.items[0].id}/overlay`, {
     ...auth,
     // 봉투는 `{ data: {...} }` 다 (#106 에서 시드가 틀렸던 지점).
-    data: {
-      data: {
-        zones: [
-          {
-            id: 'z1',
-            name: 'work-area',
-            taxonomy: 'work',
-            polygon: [
-              [0, 0],
-              [1, 0],
-              [1, 1],
-            ],
-          },
-        ],
-      },
-    },
+    data: { data: PROMOTABLE_OVERLAY },
   });
   expect(overlayRes.ok(), `overlay seed (${overlayRes.status()})`).toBeTruthy();
+  await assignSeedRobot(request, auth, solList.items[0].id);
 
   // ── 승격 게이트 = 상세 탭 (Master #198): 체크리스트 → 승격 실행 → Live ───
   //    머리에는 승격 버튼이 없다 — 같은 행위의 입구를 둘로 두지 않는다.
@@ -325,13 +338,10 @@ test('게이트 실패 → 항목 예외 → 승격 (예외는 통과가 아니�
   const sol = (await solRes.json()) as { id: string };
   const overlayRes = await request.put(`/api/v1/solutions/${sol.id}/overlay`, {
     ...auth,
-    data: {
-      data: {
-        zones: [{ id: 'z1', name: 'work-area', taxonomy: 'work', polygon: [[0, 0], [1, 0], [1, 1]] }],
-      },
-    },
+    data: { data: PROMOTABLE_OVERLAY },
   });
   expect(overlayRes.ok()).toBeTruthy();
+  await assignSeedRobot(request, auth, sol.id);
 
   await page.goto(`/solutions/${sol.id}`);
   await page.getByRole('tab', { name: '승격 게이트' }).click();

@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Alert, Box, Button, Divider, Paper, Stack, TextField, Typography } from '@mui/material';
+import { Alert, Box, Button, Divider, InputAdornment, Paper, Stack, TextField, Typography } from '@mui/material';
 import { useTranslation } from 'react-i18next';
 import { Lock } from '../../components/icons';
 import PageGuide from '../../components/layout/PageGuide';
@@ -14,12 +14,26 @@ const PREFIX_FIELDS: Array<{ kind: BatchKind; key: string }> = [
   { kind: 'payload', key: SETTING_KEYS.batchPrefixPayload },
 ];
 
+const RATIO_KEY = SETTING_KEYS.gateChargerRatio;
+
+/** 서버는 0..=1 을 들고, 화면은 백분율로 보인다 — 드래프트는 화면 단위 문자열이다. */
+function ratioToDraft(value: unknown): string {
+  return typeof value === 'number' ? String(Math.round(value * 100)) : '';
+}
+
+function draftToRatio(draft: string): number | null {
+  const percent = Number(draft.trim());
+  if (draft.trim() === '' || !Number.isFinite(percent) || percent < 0 || percent > 100) return null;
+  return percent / 100;
+}
+
 /**
  * 솔루션 서버 전역 설정 (TASK-176 ⑨ · Master #190 판정 8 · 시안 `SettingsView` #191).
  *
  * 기준정보와 같은 프레임 하나 — 머리(「설정」 + 범위 한 줄) → 절 「일괄 추가 접두어 기본값」
- * (칸마다 미리보기 + 계약 키) → 하단 막대(사유 한 줄 + 저장 한 버튼). administrator 미만은
- * 읽기 전용 배너 + 잠긴 칸 + 잠긴 저장. 빈 접두어는 저장이 잠기고 사유가 막대에 선다.
+ * (칸마다 미리보기 + 계약 키) → 절 「승격 게이트」(충전기 비율, TASK-165 S1) → 하단 막대(사유
+ * 한 줄 + 저장 한 버튼). administrator 미만은 읽기 전용 배너 + 잠긴 칸 + 잠긴 저장. 빈 접두어 ·
+ * 범위 밖 비율은 저장이 잠기고 사유가 막대에 선다.
  *
  * ⚠ 관제(fleet) 값(운영현황 보존)은 여기 오지 않는다 — 관제마다 다른 값이라 되감기 바
  * 톱니 다이얼로그가 든다(#170 Master 결정). 「?」 안내 드로어는 공통 조각(TASK-176 뒤)에서.
@@ -36,31 +50,41 @@ export default function SettingsView() {
 
   useEffect(() => {
     if (settings.loading) return;
-    setDraft(
-      Object.fromEntries(
+    setDraft({
+      ...Object.fromEntries(
         PREFIX_FIELDS.map(({ key }) => [key, typeof settings.values[key] === 'string' ? (settings.values[key] as string) : '']),
       ),
-    );
+      [RATIO_KEY]: ratioToDraft(settings.values[RATIO_KEY]),
+    });
   }, [settings.loading, settings.values]);
 
-  const changed = useMemo(
+  const changedPrefixes = useMemo(
     () => PREFIX_FIELDS.filter(({ key }) => (draft[key] ?? '') !== (settings.values[key] ?? '')),
     [draft, settings.values],
   );
+  const ratioChanged = (draft[RATIO_KEY] ?? '') !== ratioToDraft(settings.values[RATIO_KEY]);
+  const ratioInvalid = ratioChanged && draftToRatio(draft[RATIO_KEY] ?? '') === null;
+  const changedCount = changedPrefixes.length + (ratioChanged ? 1 : 0);
   const anyEmpty = PREFIX_FIELDS.some(({ key }) => !(draft[key] ?? '').trim());
   const note = !canWrite
     ? t('settings.note.readOnly')
     : anyEmpty
       ? t('settings.note.empty')
-      : saved && changed.length === 0
-        ? t('settings.note.saved')
-        : t('settings.note.idle');
+      : ratioInvalid
+        ? t('settings.gate.invalid')
+        : saved && changedCount === 0
+          ? t('settings.note.saved')
+          : t('settings.note.idle');
 
   const onSave = async () => {
     setBusy(true);
     try {
-      for (const { key } of changed) {
+      for (const { key } of changedPrefixes) {
         await settings.save(key, draft[key].trim());
+      }
+      const ratio = draftToRatio(draft[RATIO_KEY] ?? '');
+      if (ratioChanged && ratio !== null) {
+        await settings.save(RATIO_KEY, ratio);
       }
       setSaved(true);
       dispatch(notificationEnqueued(t('settings.saved'), 'success'));
@@ -149,6 +173,42 @@ export default function SettingsView() {
               );
             })}
           </Stack>
+          <Stack direction="row" alignItems="baseline" spacing={1} sx={{ mt: 4, mb: 0.5 }}>
+            <Typography component="h2" sx={{ fontSize: 16, fontWeight: 600 }}>
+              {t('settings.gate.title')}
+            </Typography>
+            <Typography variant="caption" color="text.disabled" sx={{ fontWeight: 600 }}>
+              {t('settings.sectionMeta')}
+            </Typography>
+          </Stack>
+          <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
+            {t('settings.gate.why')}
+          </Typography>
+          <Box sx={{ maxWidth: 640 }}>
+            <TextField
+              label={t('settings.gate.chargerRatio')}
+              value={draft[RATIO_KEY] ?? ''}
+              onChange={(e) => {
+                setSaved(false);
+                setDraft((d) => ({ ...d, [RATIO_KEY]: e.target.value }));
+              }}
+              disabled={!canWrite || settings.loading}
+              fullWidth
+              size="small"
+              type="number"
+              error={ratioInvalid}
+              helperText={ratioInvalid ? t('settings.gate.invalid') : t('settings.gate.chargerRatioHelp')}
+              slotProps={{
+                htmlInput: { min: 0, max: 100, step: 1, style: { textAlign: 'right' } },
+                input: {
+                  endAdornment: <InputAdornment position="end">{t('settings.gate.unit')}</InputAdornment>,
+                },
+              }}
+            />
+            <Typography variant="caption" color="text.disabled" sx={{ fontFamily: 'monospace', display: 'block', mt: -0.5, ml: 1.75 }}>
+              {RATIO_KEY}
+            </Typography>
+          </Box>
         </Box>
         <Divider />
         <Stack direction="row" alignItems="center" spacing={2} sx={{ px: 3, py: 1.5 }}>
@@ -158,7 +218,7 @@ export default function SettingsView() {
           <Button
             variant="contained"
             onClick={() => void onSave()}
-            disabled={!canWrite || busy || anyEmpty || changed.length === 0}
+            disabled={!canWrite || busy || anyEmpty || ratioInvalid || changedCount === 0}
           >
             {t('settings.save')}
           </Button>

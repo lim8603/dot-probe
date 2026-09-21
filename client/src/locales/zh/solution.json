@@ -855,6 +855,14 @@
       "payload": "载运物实例",
       "why": "批量添加对话框将以此值打开 — 在那里修改只影响那一批。"
     },
+    "gate": {
+      "title": "晋级门禁",
+      "chargerRatio": "充电器与机器人比例",
+      "chargerRatioHelp": "充电器 ≥ ⌈比例 × 分配机器人数⌉ — 不足时记录为提示，不阻止晋级",
+      "why": "现场经验表明约 70% 的机器人持续作业最有利于产能 — 默认值为其余 30% 同时充电留出位置。",
+      "unit": "%",
+      "invalid": "必须是 0 ~ 100 之间的数字"
+    },
     "preview": "例如 {{sample}}",
     "save": "保存",
     "saved": "设置已保存。",
@@ -1158,7 +1166,16 @@
     "justRan": "这是刚刚判定的结果。",
     "checkRunning": "验证进行中…",
     "checks": {
+      "robots_assigned": "机器人分配",
+      "robots_fit_nodes": "机器人数 ≤ 启用节点数",
+      "chargers_enough": "充电器数量",
       "route_connected": "路径图连通",
+      "links_unique": "每对节点一条链路",
+      "link_speed_positive": "链路速度 > 0",
+      "links_not_crossing": "链路无交叉 · 重叠",
+      "port_reachable": "端口可达",
+      "rf_port_has_protocol": "RF 端口协议",
+      "instruction_targets_resolve": "作业模板目的地解析",
       "background_assembles": "背景固定 · World IR 组装",
       "pins_resolve": "固定解析",
       "replay": "Replay 复现",
@@ -1179,6 +1196,33 @@
       "waived": "例外"
     },
     "results": {
+      "robots_assigned": {
+        "pass": "已分配机器人"
+      },
+      "robots_fit_nodes": {
+        "pass": "每台机器人都有可停靠的节点"
+      },
+      "chargers_enough": {
+        "pass": "充电器数量满足设定比例"
+      },
+      "links_unique": {
+        "pass": "每对节点只有一条链路"
+      },
+      "link_speed_positive": {
+        "pass": "没有速度为 0 的链路"
+      },
+      "links_not_crossing": {
+        "pass": "没有在无节点处相遇的链路"
+      },
+      "port_reachable": {
+        "pass": "每个启用端口都在机器人可达的节点上"
+      },
+      "rf_port_has_protocol": {
+        "pass": "每个有通信 ID 的端口都有协议"
+      },
+      "instruction_targets_resolve": {
+        "pass": "作业模板的目的地都在布局中"
+      },
       "route_connected": {
         "pass": "所有节点互相可达"
       },
@@ -2199,6 +2243,10 @@
           "s4": {
             "title": "与监控保留值不同",
             "body": "历史 · 录制保留因监控（fleet）而异，位于回放栏的「保留设置」。本页面仅承载解决方案服务器的全局值。"
+          },
+          "s5": {
+            "title": "晋级门禁比例",
+            "body": "「充电器与机器人比例」是晋级门禁充电器检查使用的值。充电器数少于 ⌈比例 × 分配机器人数⌉ 时记录为提示，不阻止晋级。"
           }
         }
       }

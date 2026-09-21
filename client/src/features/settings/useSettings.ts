@@ -9,6 +9,8 @@ export const SETTING_KEYS = {
   batchPrefixRobot: 'batch.default_prefix.robot',
   batchPrefixEquipment: 'batch.default_prefix.equipment',
   batchPrefixPayload: 'batch.default_prefix.payload',
+  /** 승격 게이트 `chargers_enough` 의 비율 (0..=1) — TASK-165 S1. */
+  gateChargerRatio: 'gate.charger_ratio',
 } as const;
 
 export type BatchKind = 'robot' | 'equipment' | 'payload';

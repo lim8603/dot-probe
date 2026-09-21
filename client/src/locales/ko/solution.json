@@ -855,6 +855,14 @@
       "payload": "운반물 인스턴스",
       "why": "일괄 추가 다이얼로그가 이 값으로 열립니다 — 그 자리에서 고치면 그 번만 바뀝니다."
     },
+    "gate": {
+      "title": "승격 게이트",
+      "chargerRatio": "로봇 대비 충전기 비율",
+      "chargerRatioHelp": "충전기 ≥ ⌈비율 × 배정 로봇 수⌉ — 미달이면 경고로 기록되고 승격은 막지 않습니다",
+      "why": "현장 경험상 로봇의 70% 가 늘 일하는 편이 생산성에 좋습니다 — 나머지 30% 가 동시에 충전할 자리가 기본값입니다.",
+      "unit": "%",
+      "invalid": "0 ~ 100 사이의 숫자여야 합니다"
+    },
     "preview": "예: {{sample}}",
     "save": "저장",
     "saved": "설정을 저장했습니다.",
@@ -1158,7 +1166,16 @@
     "justRan": "방금 판정한 결과입니다.",
     "checkRunning": "검증 진행 중…",
     "checks": {
+      "robots_assigned": "로봇 배정",
+      "robots_fit_nodes": "로봇 수 ≤ 켜진 노드 수",
+      "chargers_enough": "충전기 수",
       "route_connected": "경로 그래프 연결",
+      "links_unique": "노드쌍당 링크 하나",
+      "link_speed_positive": "링크 속도 > 0",
+      "links_not_crossing": "링크 교차 · 겹침 없음",
+      "port_reachable": "포트 도달 가능",
+      "rf_port_has_protocol": "RF 포트 규약",
+      "instruction_targets_resolve": "작업양식 목적지 해석",
       "background_assembles": "배경 핀 · 월드 IR 조립",
       "pins_resolve": "핀 해석",
       "replay": "Replay 재현",
@@ -1179,6 +1196,33 @@
       "waived": "예외"
     },
     "results": {
+      "robots_assigned": {
+        "pass": "로봇이 배정되어 있습니다"
+      },
+      "robots_fit_nodes": {
+        "pass": "로봇마다 설 노드가 있습니다"
+      },
+      "chargers_enough": {
+        "pass": "충전기가 설정 비율만큼 있습니다"
+      },
+      "links_unique": {
+        "pass": "같은 노드쌍에 링크가 하나씩입니다"
+      },
+      "link_speed_positive": {
+        "pass": "속도 0 인 링크가 없습니다"
+      },
+      "links_not_crossing": {
+        "pass": "노드 없이 만나는 링크가 없습니다"
+      },
+      "port_reachable": {
+        "pass": "켜진 포트마다 로봇이 닿는 노드가 있습니다"
+      },
+      "rf_port_has_protocol": {
+        "pass": "통신 ID 가 있는 포트마다 규약이 있습니다"
+      },
+      "instruction_targets_resolve": {
+        "pass": "작업양식의 목적지가 모두 레이아웃에 있습니다"
+      },
       "route_connected": {
         "pass": "모든 노드가 서로 닿습니다"
       },
@@ -2199,6 +2243,10 @@
           "s4": {
             "title": "관제 보존 값과 다르다",
             "body": "이력 · 녹화 보존은 관제(fleet)마다 다른 값이라 되감기 바의 「보존 설정」에 있다. 이 페이지는 솔루션 서버 전역 값만 든다."
+          },
+          "s5": {
+            "title": "승격 게이트 비율",
+            "body": "「로봇 대비 충전기 비율」은 승격 게이트의 충전기 검사가 쓰는 값이다. 충전기 수가 ⌈비율 × 배정 로봇 수⌉ 에 못 미치면 경고로 기록되고, 승격을 막지는 않는다."
           }
         }
       }

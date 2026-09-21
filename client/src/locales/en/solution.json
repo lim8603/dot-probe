@@ -855,6 +855,14 @@
       "payload": "Payload instances",
       "why": "The batch dialog opens with this value — changing it there affects that batch only."
     },
+    "gate": {
+      "title": "Promotion gate",
+      "chargerRatio": "Chargers per robot",
+      "chargerRatioHelp": "Chargers ≥ ⌈ratio × assigned robots⌉ — a shortfall is recorded as advisory and does not block promotion",
+      "why": "In the field about 70% of the robots stay at work, so the default leaves room for the other 30% to charge at once.",
+      "unit": "%",
+      "invalid": "Must be a number between 0 and 100"
+    },
     "preview": "e.g. {{sample}}",
     "save": "Save",
     "saved": "Settings saved.",
@@ -1158,7 +1166,16 @@
     "justRan": "This is the verdict that just came back.",
     "checkRunning": "Verifying…",
     "checks": {
+      "robots_assigned": "Robots assigned",
+      "robots_fit_nodes": "Robots ≤ enabled nodes",
+      "chargers_enough": "Charger count",
       "route_connected": "Route graph connected",
+      "links_unique": "One link per node pair",
+      "link_speed_positive": "Link speed > 0",
+      "links_not_crossing": "No crossing or overlapping links",
+      "port_reachable": "Ports reachable",
+      "rf_port_has_protocol": "RF port protocol",
+      "instruction_targets_resolve": "Job template targets resolve",
       "background_assembles": "Background pin · World IR assembly",
       "pins_resolve": "Pins resolve",
       "replay": "Replay",
@@ -1179,6 +1196,33 @@
       "waived": "Waived"
     },
     "results": {
+      "robots_assigned": {
+        "pass": "Robots are assigned"
+      },
+      "robots_fit_nodes": {
+        "pass": "Every robot has a node to stand on"
+      },
+      "chargers_enough": {
+        "pass": "Chargers meet the configured ratio"
+      },
+      "links_unique": {
+        "pass": "One link per node pair"
+      },
+      "link_speed_positive": {
+        "pass": "No link has a speed of 0"
+      },
+      "links_not_crossing": {
+        "pass": "No links meet without a node"
+      },
+      "port_reachable": {
+        "pass": "Every enabled port stands on a reachable node"
+      },
+      "rf_port_has_protocol": {
+        "pass": "Every addressed port has a protocol"
+      },
+      "instruction_targets_resolve": {
+        "pass": "Every job template target is in the layout"
+      },
       "route_connected": {
         "pass": "Every node reaches every other"
       },
@@ -2199,6 +2243,10 @@
           "s4": {
             "title": "Different from fleet retention",
             "body": "History and recording retention differ per fleet, so they live under \"Retention\" on the rewind bar. This page holds only solution-server-wide values."
+          },
+          "s5": {
+            "title": "Promotion gate ratio",
+            "body": "\"Chargers per robot\" feeds the gate's charger check. Fewer chargers than ⌈ratio × assigned robots⌉ is recorded as advisory; it does not block promotion."
           }
         }
       }
