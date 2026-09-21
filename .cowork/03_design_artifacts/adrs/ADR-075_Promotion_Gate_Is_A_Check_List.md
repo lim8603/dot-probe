@@ -70,11 +70,11 @@ MS-006 scope"*). 화면에는 다섯 초록불이 뜨는데 셋은 아무것도 
 | `wait_nodes_enough` | 대기 가능 노드 부족 | 경로 그래프 | 경고 | △ `service_point` · `wait` 존 / ✗ 용량 · **`service_point` 편집기 왕복 손실 수리 선행** |
 | `evasion_space` | 회피 링크인데 회피 공간이 없다 | 경로 그래프 | 차단 | ✗ 회피 링크 개념 없음(ADR-072 는 일반 링크 둘로) — MS-006 / TASK-134 |
 | `push_chain_finite` | 진행 중 밀기가 꼬리물기 → 무한 이동 | 경로 그래프 | 차단 | ✗ 밀기 개념 없음(`TrafficDecision` = Grant · Deny · Wait) — TASK-134 |
-| `link_fits_two_robots` | 링크 길이 < 가장 넓은 로봇 둘이 양 끝에 선 폭 | 기하 | 차단(예외) | ✓ 로봇 치수 · 좌표 / ✗ **적재 풋프린트** |
-| `parallel_links_spaced` | 병렬 링크 간격 < 로봇 폭(교행 위험) | 기하 | 차단(예외) | ✓ 좌표 / ✗ 적재 풋프린트 |
-| `two_way_link_wide` | 교행(역링크 쌍)인데 폭이 좁다 | 기하 | 차단(예외) | ✗ 링크 폭/여유 칸 |
-| `turning_radius_fits` | 회전 반경이 링크 꺾임을 못 돈다 | 기하 | 차단(예외) | ✗ 회전 반경 칸(로봇 모델) |
-| `loaded_width` | 적재 시 폭이 로봇 폭을 넘는다 — 위 셋의 입력 | 기하 | (입력) | ✓ 운반물 치수 / ✗ 슬롯 치수·돌출 |
+| `link_fits_two_robots` | 링크 길이 < 가장 넓은 로봇 둘이 양 끝에 선 폭 | 기하 | 차단(예외) | ✓ 로봇 치수 · 좌표 — **S2 ✅** (외접 반지름 × 2) / 적재 풋프린트는 S3 선언 뒤 |
+| `parallel_links_spaced` | 병렬 링크 간격 < 로봇 폭(교행 위험) | 기하 | 차단(예외) | ✓ 좌표 · 로봇 폭 — **S2 ✅** / 적재 풋프린트는 S3 뒤 |
+| `two_way_link_wide` | 교행(역링크 쌍)인데 폭이 좁다 | 기하 | 차단(예외) | ✓ 링크 카드 `width` → 배경 벽 자동 → 미상은 `skipped` — **S2 ✅** |
+| `turning_radius_fits` | 회전 반경이 링크 꺾임을 못 돈다 | 기하 | 차단(예외) | ✓ `turning_radius_mm`(0077 · 조향식) × 꺾임 `R·tan(θ/2)` — **S2 ✅** |
+| `loaded_width` | 적재 시 폭이 로봇 폭을 넘는다 — 위 셋의 입력 | 기하 | (입력) | ✓ 운반물 치수 / ✗ **어느 운반물을 나르는지의 선언(S3)** — 선언이 서면 `gate_geometry` 봉투에 더한다 |
 | `rf_port_has_protocol` | 규약 없는 RF 포트 | 포트 · 지시서 | 차단 | ✓ 통신 ID 가 있는데 규약이 없는 켜진 포트 — **S1 ✅** |
 | `rf_port_has_comm_id` | ID 없는 RF 포트 | 포트 · 지시서 | 차단 | ✓ 있음(`world_ir::ports_of` · TASK-182) |
 | `instruction_targets_resolve` | 작업양식 `target` 리터럴이 오버레이 노드/포트에 없다 | 포트 · 지시서 | 차단 | ✓ 선언 양식 `mission_skeleton` × 노드 id · 포트 id · 별칭 — **S1 ✅** |

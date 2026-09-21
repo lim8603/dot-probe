@@ -2,7 +2,7 @@
 
 | 항목 | 값 |
 |---|---|
-| 상태 | **In Progress (#209)** — S0 · S1 Done. 다음 = S2(기하) |
+| 상태 | **In Progress (#209)** — S0 · S1 · S2 Done. 다음 = S3(선언 · 운영 토폴로지) |
 | 담당 | Forge + Lux |
 | Milestone | MS-007 (Solution Client) · S5 는 MS-006 |
 | Intent | INT-001 · INT-002 |
@@ -45,7 +45,7 @@ flowchart LR
 |---|---|---|
 | S0 | **기록 재편** — 0075(`checks` JSONB · bool 다섯 + `layout_integrity_detail` 은퇴 · 옛 행 이관) · `solutions.gate_waivers` · 카탈로그 상수(key · 그룹 · 심각도) · `CreateGate` → 목록 · `passes` = 차단 failed 없음 · 시뮬 셋 = `skipped`(MS-006) · openapi + `generated.ts` · `GATE_CHECKS` 은퇴 → 서버 목록을 그룹으로 렌더(회색 미실행 · 예외 사유 표시 · 항목 「예외」 액션 = 관리자 + 사유 — 승격과 같은 자리) · 통합 테스트(lifecycle · gate · e2e.rs) + e2e 시드 · `solutions.spec` 유지 · `data_model.md` §2.13 | **Done (#209)** — 아래 §S0 실물 |
 | S1 | **있는 재료로 검사** — `robots_assigned` · `robots_fit_nodes` · `chargers_enough`(**기본값 = Master #209 현장 경험 「로봇의 70% 이상이 늘 일하는 것이 생산성에 좋다」 → 동시에 충전할 수 있는 몫은 30% → 충전기 ≥ ⌈0.3 × 배정 로봇 수⌉ · 경고 · 비율은 설정으로 오버라이드**) · `route_connected` 진단 구체화(SCC · 출구 0 노드) · `links_unique` · `link_speed_positive` · `links_not_crossing` · `port_reachable` 사유 · `rf_port_has_protocol` · `instruction_targets_resolve`. 각 항목 = 실패 픽스처 테스트 하나 + 시드 통과 확인 | **Done (#209)** — 아래 §S1 실물 |
-| S2 | **기하** — 적재 풋프린트 계산(운반물 치수 + 슬롯 → 안 되면 칸) · `link_fits_two_robots` · `parallel_links_spaced` · 회전 반경 칸(로봇 모델 0076) + `turning_radius_fits` · 링크 폭 = **배경 벽 선분에서 자동 계산이 기본, 링크 카드 「폭」 칸은 덮어쓰기**(Master #209 「자동으로 안 해주면 입력하는 사용자는 없다」) · 둘 다 없으면 `skipped`(「폭을 알 수 없음」) + `two_way_link_wide`. 예외 허용은 S0 의 waiver 로 | 대기 |
+| S2 | **기하** — 적재 풋프린트 계산(운반물 치수 + 슬롯 → 안 되면 칸) · `link_fits_two_robots` · `parallel_links_spaced` · 회전 반경 칸(로봇 모델 0076) + `turning_radius_fits` · 링크 폭 = **배경 벽 선분에서 자동 계산이 기본, 링크 카드 「폭」 칸은 덮어쓰기**(Master #209 「자동으로 안 해주면 입력하는 사용자는 없다」) · 둘 다 없으면 `skipped`(「폭을 알 수 없음」) + `two_way_link_wide`. 예외 허용은 S0 의 waiver 로 | **Done (#209)** — 아래 §S2 실물 · 적재 풋프린트는 S3 선언 뒤 |
 | S3 | **선언 · 운영 토폴로지** — 솔루션이 다루는 운반물 선언(TASK-162 선언 축과 같은 꼴) + `payload_handling_covered`(슬롯 종류 어휘) · `service_point` 편집기 왕복 손실 수리 + `wait_nodes_enough` | 대기 |
 | S4 | **배터리 대략 모델** — 로봇 모델 용량 · 평균 소비 · 교체장치 설비 종류 · 예비 수량 → `battery_swap_enough`(경고 · 어림셈 공식은 Master 와 확정) | 대기 |
 | S5 | **시뮬 결선** — `replay` · `benchmark` · `contract` 실검사 · `evasion_space` · `push_chain_finite` | MS-006 · TASK-134 트리거 대기 |
@@ -79,6 +79,19 @@ flowchart LR
 - **검증** — 서버 334(+20) · clippy `-D warnings` 0 · fmt 0 · tsc/eslint 0 · vitest 338 · e2e 전체 통과(§검증 표) · **데모 시드 재승격 실측**(라이브 시드를
   강제 삭제 후 재시드 → 15 항목 중 12 `passed` · 시뮬 셋 `skipped` · 실패 0).
 
+## S2 실물 (#209)
+
+- **평가 모듈** `entities/gate_geometry.rs`(신설) — 배정 모델의 봉투(`width_mm` × `depth_mm` → m) · 구동방식 · 회전 반경과, 핀한 배경의 **구조(벽) 선분**을 받아 넷을 판정한다.
+  치수 없는 모델뿐이면 셋은 `skipped`(「폭 · 깊이 치수가 없습니다」). 단위 테스트 5.
+  - `link_fits_two_robots` — 링크 길이 ≥ 2 × 외접 반지름(√(w²+d²)/2 · 제자리 회전이 쓸고 가는 원) · 가장 큰 모델 기준 · 짧은 링크를 길이와 함께 나열.
+  - `parallel_links_spaced` — 노드를 공유하지 않고 15° 안으로 나란하며 투영이 겹치는 링크 쌍의 수직 간격 < 가장 넓은 폭 → 실패.
+  - `two_way_link_wide` — 역링크 쌍마다 폭 = 링크 카드 `width`(m) → 없으면 **배경 벽에서 자동**(링크 양옆에서 가장 가까운 벽 · 투영이 겹치는 벽만 · 선을 가로지르는 벽은 옆벽이 아님) → 둘 다 없으면 쌍을 「알 수 없음」으로 세어 `skipped`. 필요 폭 = 2 × 가장 넓은 폭.
+  - `turning_radius_fits` — 구동방식 미입력 모델이 있으면 `skipped`(이름) · 조향식인데 반경이 없으면 `skipped`(이름) · 제자리 회전 구동만이면 통과 · 조향식은 꺾임 θ(5° 미만 무시 · 되돌아가기 제외)마다 `R·tan(θ/2)` 가 앞뒤 링크 중 짧은 쪽보다 크면 실패.
+- **재료 신설** — 로봇 모델 `turning_radius_mm`(0077 · 양수 · `robot_model_rows` 재정의 — `m.*` 는 생성 시점에 펼쳐진다) · 폼은 구동방식이 조향식일 때만 칸이 선다(규칙 24) · 상세 행도 같다. 링크 카드 「폭」(m · 비우면 「배경에서 자동」 placeholder · `validate_links` 음수 거부).
+- **결선** — `map_versions::load_source`(`get_source` 의 본문을 재사용 함수로) + `structure_segments`(Structure 층 선분을 CRS 로 m 변환 · 원본을 못 읽으면 `Ok(None)` = 벽 미상 → 승격을 500 으로 죽이지 않는다) · `solutions::assigned_envelopes`(로스터 모델 조회) · `field_checks` 가 S1 뒤에 S2 를 잇는다. 카탈로그 19 항목. openapi · `generated.ts` 재생성(모델 칸).
+- **적재 풋프린트는 넣지 않았다** — 어느 운반물을 이 솔루션이 나르는지의 선언이 없어(S3) 슬롯 × 운반물 치수를 계산할 근거가 없다. 지금 봉투는 로봇 단독이고, S3 선언이 서면 같은 자리에 더한다(모듈 머리 주석에 명시).
+- **검증** — 서버 339(+5) · clippy `-D warnings` 0 · fmt 0 · tsc/eslint 0 · vitest 338 · e2e(§검증 표) · **데모 시드 재승격 실측** — 시드 모델에 치수(600 × 900) · 차동 구동을 주고 재시드 → 링크 길이 · 나란한 간격 · 회전 반경 통과, 양방향 폭은 역링크 3쌍의 양옆에 벽이 없어 「미실행」(데모 배경은 외곽 벽뿐 — 카드 「폭」이 답).
+
 ## 경계
 
 - 항목 신설은 **카탈로그 상수 + 평가 함수 하나 + 실패 픽스처 테스트 하나**로 닫는다. 스키마를 다시 열지 않는다.
@@ -99,4 +112,5 @@ flowchart LR
 ## 이월 · 후속
 
 - ~~충전기 비율 기본값~~ → **#209 결정: 가동 70% 휴리스틱 → 충전기 ≥ 30% × 로봇 수(경고 · 설정 오버라이드)**. ~~링크 폭~~ → **#209 결정: 배경에서 자동 계산 기본 + 카드 칸 덮어쓰기**. 배터리 어림셈 공식 — S4 착수 때 Master 와 확정.
-- 회전 반경 · 적재 풋프린트는 TASK-163(가상 로봇 속성)과 같은 재료 — 한쪽이 먼저 세우면 다른 쪽이 쓴다.
+- 회전 반경은 S2 가 세웠다(`turning_radius_mm`) — TASK-163 은 그 칸을 읽는다. 적재 풋프린트는 S3 선언 뒤 `gate_geometry` 봉투에 더한다.
+- 옆벽 판정은 근사다(벽 끝점의 수직 거리 · 투영 겹침만) — 굽은 복도나 기둥은 카드 「폭」으로 실측을 적는 것이 답이다.
