@@ -11,8 +11,8 @@
 | 이름 | lim8603 |
 | 역할 (Role ID) | Master (프로젝트 오너) · solo(Forge/Lux/Sage 겸임) |
 | 활성 Milestone | MS-007 Solution Client · MS-005 Fleet · MS-008 오더 · SW 축 — 현황 = [project_state.md](../../../06_evolution/project_state.md) §핵심 필드 |
-| 마지막 갱신일 | 2026-09-21 (#209 마감) |
-| 참조 세션 로그 | session_2026-09-21_001.md (#209) · session_2026-09-20_002.md (#208) · session_2026-09-20_001.md (#207) |
+| 마지막 갱신일 | 2026-09-21 (#210 마감) |
+| 참조 세션 로그 | session_2026-09-21_002.md (#210) · session_2026-09-21_001.md (#209) · session_2026-09-20_002.md (#208) |
 
 ---
 
@@ -22,8 +22,8 @@
 
 | Task ID | 제목 | 상태 | 블로커 |
 |---------|------|------|--------|
-| **TASK-165** | 승격 게이트 정직화 (ADR-075) | **In Progress — S0 · S1 · S2 Done (#209) · 다음 = S3**(운반물 선언 · 적재 풋프린트 · `service_point` · `wait_nodes_enough`) | 배터리 어림셈 공식은 S4 착수 때 Master |
-| TASK-060 | 관제 뷰 | In Progress — 트리거 대기(잔여 = B74 툴바 검색 · 복수 라이브 · WebRTC) | 없음 |
+| **TASK-165** | 승격 게이트 정직화 (ADR-075) | **In Progress — S0~S3 Done (#210) · 다음 = S4 배터리 어림셈** | 공식은 S4 착수 때 Master 와 확정 |
+| TASK-060 | 관제 뷰 | In Progress — 트리거 대기(잔여 = 복수 라이브 · 실시간 KPI · WebRTC · 툴바 검색은 #210 Done) | 없음 |
 | TASK-059 | 레이아웃 편집기 | In Progress — 잔여 슬라이스 트리거 대기 | 없음 |
 | TASK-152 | ports API 표면 경화 | In Progress — ⑤ 분리 이월 | 첫 실어댑터 착수 전 |
 | TASK-149 · 065 | SW 서명 도구 · OTA 결속 | 도구 · 결속 Done — 잔여 = 키 운영 절차 · 안전 검사 심화 | 없음 |
@@ -33,7 +33,8 @@
 
 ## 다음 시작점
 
-- **TASK-165 S3** — [project_state.md](../../../06_evolution/project_state.md) §다음 시작점 그대로. 시드는 슬라이스마다 재승격 실측(라이브 시드 강제 삭제 → 재시드 · `filter[name]` 은 LIKE).
+- **TASK-165 S4** — [project_state.md](../../../06_evolution/project_state.md) §다음 시작점 그대로. **착수 때 Master 와 배터리 어림셈 공식부터.** 시드는 슬라이스마다 재승격 실측(`ensure()` 는 있는 행을 안 고친다 → 기준정보는 PUT · 라이브 시드 강제 삭제 → `e2e:seed` · `filter[name]` 은 LIKE).
+- 화면 밀도 · 척도(B75)는 시안 · 코드 분리 시점에 — 지금 기준은 「항목이 있는가 · 동작하는가」(Master #210).
 - 미푸시 커밋은 **10/1 리셋 뒤** 첫 푸시로(마커 없이) · 그때 `.github/` 미검증 변경 확인.
 
 ## 이월 항목 (개인)
@@ -43,5 +44,6 @@
 
 ## 참조 세션 로그
 
+- [session_2026-09-21_002.md](session_logs/session_2026-09-21_002.md) (#210) — TASK-165 S3 · B9 · B74 · 관제 e2e 픽스처 수리 · B75 등재
 - [session_2026-09-21_001.md](session_logs/session_2026-09-21_001.md) (#209) — TASK-165 S0~S2 · 용량 다이어트 · 방화벽 · 진입점 · 1.4.0 · project_state 다이어트
 - 그 이전 = [state_archive.md §세션 색인](../../../06_evolution/state_archive.md#세션-색인)
