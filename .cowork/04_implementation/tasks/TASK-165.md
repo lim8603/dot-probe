@@ -2,7 +2,7 @@
 
 | 항목 | 값 |
 |---|---|
-| 상태 | **Planned → 착수 대기 (#209)** — 논의 완료(ADR-075). 다음 = S0 |
+| 상태 | **In Progress (#209)** — S0 Done. 다음 = S1(있는 재료로 검사) |
 | 담당 | Forge + Lux |
 | Milestone | MS-007 (Solution Client) · S5 는 MS-006 |
 | Intent | INT-001 · INT-002 |
@@ -43,12 +43,19 @@ flowchart LR
 
 | # | 범위 | 상태 |
 |---|---|---|
-| S0 | **기록 재편** — 0075(`checks` JSONB · bool 다섯 + `layout_integrity_detail` 은퇴 · 옛 행 이관) · `solutions.gate_waivers` · 카탈로그 상수(key · 그룹 · 심각도) · `CreateGate` → 목록 · `passes` = 차단 failed 없음 · 시뮬 셋 = `skipped`(MS-006) · openapi + `generated.ts` · `GATE_CHECKS` 은퇴 → 서버 목록을 그룹으로 렌더(회색 미실행 · 예외 사유 표시 · 항목 「예외」 액션 = 매니저 이상 + 사유) · 통합 테스트(lifecycle · gate · e2e.rs) + e2e 시드 · `solutions.spec` 유지 · `data_model.md` §2.13 | 대기 |
+| S0 | **기록 재편** — 0075(`checks` JSONB · bool 다섯 + `layout_integrity_detail` 은퇴 · 옛 행 이관) · `solutions.gate_waivers` · 카탈로그 상수(key · 그룹 · 심각도) · `CreateGate` → 목록 · `passes` = 차단 failed 없음 · 시뮬 셋 = `skipped`(MS-006) · openapi + `generated.ts` · `GATE_CHECKS` 은퇴 → 서버 목록을 그룹으로 렌더(회색 미실행 · 예외 사유 표시 · 항목 「예외」 액션 = 관리자 + 사유 — 승격과 같은 자리) · 통합 테스트(lifecycle · gate · e2e.rs) + e2e 시드 · `solutions.spec` 유지 · `data_model.md` §2.13 | **Done (#209)** — 아래 §S0 실물 |
 | S1 | **있는 재료로 검사** — `robots_assigned` · `robots_fit_nodes` · `chargers_enough`(비율 = 솔루션 설정 · 기본값 결정) · `route_connected` 진단 구체화(SCC · 출구 0 노드) · `links_unique` · `link_speed_positive` · `links_not_crossing` · `port_reachable` 사유 · `rf_port_has_protocol` · `instruction_targets_resolve`. 각 항목 = 실패 픽스처 테스트 하나 + 시드 통과 확인 | 대기 |
 | S2 | **기하** — 적재 풋프린트 계산(운반물 치수 + 슬롯 → 안 되면 칸) · `link_fits_two_robots` · `parallel_links_spaced` · 회전 반경 칸(로봇 모델 0076) + `turning_radius_fits` · 링크 폭/여유 칸 여부 결정 + `two_way_link_wide`. 예외 허용은 S0 의 waiver 로 | 대기 |
 | S3 | **선언 · 운영 토폴로지** — 솔루션이 다루는 운반물 선언(TASK-162 선언 축과 같은 꼴) + `payload_handling_covered`(슬롯 종류 어휘) · `service_point` 편집기 왕복 손실 수리 + `wait_nodes_enough` | 대기 |
 | S4 | **배터리 대략 모델** — 로봇 모델 용량 · 평균 소비 · 교체장치 설비 종류 · 예비 수량 → `battery_swap_enough`(경고 · 어림셈 공식은 Master 와 확정) | 대기 |
 | S5 | **시뮬 결선** — `replay` · `benchmark` · `contract` 실검사 · `evasion_space` · `push_chain_finite` | MS-006 · TASK-134 트리거 대기 |
+
+## S0 실물 (#209)
+
+- **서버** — 0075(`promotion_gates.checks` JSONB · bool 다섯 + `layout_integrity_detail` 은퇴 · 옛 행은 목록으로, 시뮬 셋은 `skipped` · `solutions.gate_waivers` · `solution_rows` 뷰 재정의) · `entities/gate_catalog.rs`(`CATALOG` 여섯 · `CheckResult` · `CheckStatus` 넷 · `passes` · `apply_waivers` · 단위 테스트 4) · `promotion_gates.rs`(`checks` 목록 · `CreateGate.checks: [{key, status, detail}]` — 모르는 key 422 · `GET /promotion-gate-catalog`) · `solutions::promote` → `layout_checks` 헬퍼(`route_connected` · `background_assembles` — 오버레이 없음/구조 실패는 실패, 그래프가 끊기면 조립은 `skipped`) + `pins_resolve` + 시뮬 셋 `skipped`(사유 「MS-006」) → `apply_waivers` · `PUT/DELETE /solutions/{id}/gate-waivers/{key}`(관리자 · 사유 필수 · 라이브 409 · 감사 `solution.gate.waive/unwaive`).
+- **클라** — `PromotionGatePanel` 이 카탈로그로 판정 전 행을 세우고 기록이 오면 목록으로 그린다(그룹 다섯 머리 · 통과/실패/미실행(모래시계 회색)/예외(자물쇠) · 실패 사유 · 예외 사유 둘 다) · 실패 행의 「예외 허용」(사유 폼 → PUT) · 「예외 해제」 · 예외 뒤 강제 경로를 닫고 보통 실행으로 · **승격 성공 뒤 행이 「검증 진행 중…」에 머물던 기존 결함 수정** · `GATE_CHECKS` 은퇴 → `GATE_GROUPS` · 로케일 3벌.
+- **검증** — 서버 314(+4 단위) · clippy `-D warnings` 0 · fmt 0 · tsc/eslint 0 · vitest 338 · **e2e 전체 107 통과 / 1 skip** + `solutions.spec` 신설 「게이트 실패 → 항목 예외 → 승격」 통과(7/7). 시드는 `force` 없이 그대로 승격된다.
+- **곁가지** — `tests/versions.rs` 의 문 안 `withdraw` fn 이 `items_after_statements` 라 CI `-D warnings` 에 빨간불이었다(#208 미검증 커밋) → 모듈 수준으로 올림.
 
 ## 경계
 

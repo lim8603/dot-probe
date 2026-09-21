@@ -401,21 +401,20 @@ BC: Solution (INT-001)
 
 ### 2.13 `promotion_gates`
 
+> **ADR-075 (#209, 0075)** — 기록은 bool 다섯 칸이 아니라 **검사 목록**이다. 항목 · 그룹 · 심각도의 정본 = ADR-075 §검사 카탈로그(서버 `gate_catalog::CATALOG`).
+
 | 필드 | 타입 | 제약 | 설명 |
 |------|------|------|------|
 | id | UUID | PK | Gate ID |
 | solution_id | UUID | FK → solutions(id), NOT NULL | 대상 솔루션 |
-| replay_passed | BOOLEAN | NOT NULL, DEFAULT false | Replay 재현성 통과 |
-| benchmark_passed | BOOLEAN | NOT NULL, DEFAULT false | Benchmark KPI 임계치 충족 |
-| contract_test_passed | BOOLEAN | NOT NULL, DEFAULT false | Contract Test 통과 |
-| compatibility_passed | BOOLEAN | NOT NULL, DEFAULT false | Compatibility Manifest 검증 (현행 = SW 핀 전건 존재 실검사) |
-| layout_integrity_passed | BOOLEAN | NOT NULL, DEFAULT false | Layout Integrity (ADR-020 5번째 체크, #092 0015). **현행 판정 3겹** = 핀 무결성(핀 월드팩이 핀 배경 소속) + 오버레이 구조 재검증(#106 A3) + **경로 그래프 강한 연결성**(#108 D3 — 노드 2개 이상일 때) |
-| layout_integrity_detail | TEXT | | 실패 사유(0025, #108) — 도달 불가 노드 이름. 통과 시 NULL. 멀쩡해 보이는 레이아웃에 "실패" 한 줄만 남기면 고칠 자리를 찾을 수 없다 |
-| force_approved | BOOLEAN | NOT NULL, DEFAULT false | 강제 승인 여부 |
+| checks | JSONB | NOT NULL, DEFAULT '[]' | `[{ key, group, severity, status, detail, waiver_reason }]` — `status` = `passed` · `failed` · `skipped`(엔진/재료 없음 · `detail` 이 사유) · `waived`(솔루션의 예외 · `waiver_reason`). `group` = `composition` · `route_graph` · `geometry` · `ports_instructions` · `simulation`. `severity` = `blocking` · `advisory`. 카탈로그 순서로 저장 |
+| force_approved | BOOLEAN | NOT NULL, DEFAULT false | 강제 승인 여부 (전체 예외) |
 | force_reason | TEXT | | 강제 승인 사유 (BR-SOL-03) |
-| approved_by | UUID | FK → users(id) | 승인자 |
-| approved_at | TIMESTAMPTZ | | 승인 시각 |
+| approved_by | UUID | FK → users(id) | 승인자 (토큰에서 · 본문 무시) |
+| approved_at | TIMESTAMPTZ | | 통과 시각 — 통과 규칙 = `force_approved` 이거나 차단(`blocking`) 항목에 `failed` 없음 |
 | created_at | TIMESTAMPTZ | NOT NULL, DEFAULT now() | |
+
+〔은퇴 · 0075〕 `replay_passed` · `benchmark_passed` · `contract_test_passed` · `compatibility_passed` · `layout_integrity_passed` · `layout_integrity_detail` — 옛 행은 목록으로 이관(시뮬 셋은 `skipped`, 기록 당시 검사 없음). 솔루션 쪽 `solutions.gate_waivers` JSONB `[{ key, reason, waived_by, waived_at }]` 가 항목 단위 예외를 든다(복사 시 복제하지 않음).
 
 ---
 
