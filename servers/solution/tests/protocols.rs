@@ -518,6 +518,7 @@ async fn seed_solution_for(fx: &Fixture, org: Option<&str>) -> (String, String, 
             "map_id": map_id,
             "environment_profile": "SIMULATION",
             "organization_id": org,
+            "robot_assignments": common::seed_roster(&fx.pool).await,
         })),
         None,
     )

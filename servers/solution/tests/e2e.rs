@@ -180,21 +180,14 @@ async fn full_solution_lifecycle_flow() {
     .await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
 
-    // 5b. Save a valid overlay — the layout-integrity gate requires the
-    //     solution to have a structurally valid layout before it can go live
-    //     (A3 — #106).
+    // 5b. Save a valid overlay — the layout gate requires the solution to
+    //     have a structurally valid layout before it can go live (A3 — #106),
+    //     with a node for the one robot to stand on (TASK-165 S1).
     let (status, _) = send(
         &fx.app,
         "PUT",
         &format!("{api}/solutions/{solution_id}/overlay"),
-        Some(json!({
-            "data": {
-                "zones": [
-                    { "id": "z1", "name": "work-area", "taxonomy": "work",
-                      "polygon": [[0.0, 0.0], [1.0, 0.0], [1.0, 1.0]] }
-                ]
-            }
-        })),
+        Some(json!({ "data": common::promotable_overlay() })),
     )
     .await;
     assert_eq!(status, StatusCode::OK, "seed overlay");

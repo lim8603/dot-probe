@@ -402,6 +402,42 @@ pub async fn seed_sw_instance(pool: &PgPool, label: &str) -> Uuid {
     .expect("seed instance")
 }
 
+/// One robot model with one instance, as the `robot_assignments` a solution
+/// takes. The gate refuses an empty roster (TASK-165 S1 `robots_assigned`),
+/// so every suite that promotes needs one — and one node to stand it on
+/// ([`promotable_overlay`]).
+pub async fn seed_roster(pool: &PgPool) -> Value {
+    let model_id: Uuid = sqlx::query_scalar(
+        "INSERT INTO robot_models (name, robot_type) VALUES ($1, 'amr') RETURNING id",
+    )
+    .bind(name("gate-model"))
+    .fetch_one(pool)
+    .await
+    .expect("seed robot model");
+    let unit_id: Uuid = sqlx::query_scalar(
+        "INSERT INTO robot_instances (model_id, serial_number) VALUES ($1, $2) RETURNING id",
+    )
+    .bind(model_id)
+    .bind(name("gate-amr"))
+    .fetch_one(pool)
+    .await
+    .expect("seed robot instance");
+    serde_json::json!([{ "model_id": model_id, "instances": [unit_id] }])
+}
+
+/// The smallest overlay that clears every blocking gate check with a one-robot
+/// roster: a zone and one node (a lone node is its own route graph).
+#[must_use]
+pub fn promotable_overlay() -> Value {
+    serde_json::json!({
+        "zones": [
+            { "id": "z1", "name": "work-area", "taxonomy": "work",
+              "polygon": [[0.0, 0.0], [1.0, 0.0], [1.0, 1.0]] }
+        ],
+        "nodes": [ { "id": "N1", "position": { "x": 0.0, "y": 0.0, "theta": 0.0 } } ]
+    })
+}
+
 /// The two simulators a simulation-profile solution starts (ADR-070).
 pub async fn seed_simulators(pool: &PgPool) -> (Uuid, Uuid) {
     (

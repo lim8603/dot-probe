@@ -57,22 +57,16 @@ struct Sol {
     hash: String,
 }
 
-/// Save a minimal valid overlay so the solution can clear the layout-integrity
-/// gate (A3 — #106: promote now requires a saved, structurally valid overlay).
-/// The overlay row cascades away with the solution, so no extra teardown.
+/// Save a minimal valid overlay so the solution can clear the layout gate
+/// (A3 — #106: promote requires a saved, structurally valid overlay; S1: with a
+/// node for the roster to stand on). The overlay row cascades away with the
+/// solution, so no extra teardown.
 async fn seed_overlay(fx: &Fixture, id: &str) {
     let (status, _) = send(
         &fx.app,
         "PUT",
         &format!("/api/v1/solutions/{id}/overlay"),
-        Some(json!({
-            "data": {
-                "zones": [
-                    { "id": "z1", "name": "work-area", "taxonomy": "work",
-                      "polygon": [[0.0, 0.0], [1.0, 0.0], [1.0, 1.0]] }
-                ]
-            }
-        })),
+        Some(json!({ "data": common::promotable_overlay() })),
     )
     .await;
     assert_eq!(status, StatusCode::OK, "seed overlay");
@@ -114,6 +108,7 @@ async fn create_solution(fx: &Fixture, profile: &str) -> Sol {
             "name": "lifecycle-sol",
             "map_id": map_id,
             "environment_profile": profile,
+            "robot_assignments": common::seed_roster(&fx.pool).await,
             "sim_order_sw_instance_id": simulators.map(|(order, _)| order),
             "sim_robot_sw_instance_id": simulators.map(|(_, robot)| robot),
         })),
@@ -325,6 +320,7 @@ async fn create_solution_on(fx: &Fixture, hash: &str, name: &str) -> String {
         Some(json!({
             "name": name,
             "map_id": map_id,
+            "robot_assignments": common::seed_roster(&fx.pool).await,
         })),
     )
     .await;
@@ -603,7 +599,11 @@ async fn promote_requires_a_saved_overlay() {
         &fx.app,
         "POST",
         "/api/v1/solutions",
-        Some(json!({ "name": "no-overlay", "map_id": map_id })),
+        Some(json!({
+            "name": "no-overlay",
+            "map_id": map_id,
+            "robot_assignments": common::seed_roster(&fx.pool).await,
+        })),
     )
     .await;
     assert_eq!(status, StatusCode::CREATED, "body = {sol}");
@@ -740,7 +740,11 @@ async fn promote_fails_on_an_unreachable_route_graph_and_names_the_nodes() {
         &fx.app,
         "POST",
         "/api/v1/solutions",
-        Some(json!({ "name": "stranded-graph", "map_id": map_id })),
+        Some(json!({
+            "name": "stranded-graph",
+            "map_id": map_id,
+            "robot_assignments": common::seed_roster(&fx.pool).await,
+        })),
     )
     .await;
     assert_eq!(status, StatusCode::CREATED, "body = {sol}");
@@ -793,7 +797,7 @@ async fn promote_fails_on_an_unreachable_route_graph_and_names_the_nodes() {
     let detail = check(&outcome["gate"], "route_connected")["detail"]
         .as_str()
         .expect("a failed reachability check records its reason");
-    assert!(detail.contains("dock"), "detail = {detail}");
+    assert!(detail.contains("출구 없음 dock"), "detail = {detail}");
 
     // Closing the loop makes the same layout promotable — the check is about
     // traversability, not about having drawn fewer nodes.
@@ -836,6 +840,133 @@ async fn promote_fails_on_an_unreachable_route_graph_and_names_the_nodes() {
         "passed"
     );
     assert_eq!(outcome["promoted"], true);
+
+    sql_cleanup(&fx.pool, &[&id]).await;
+    teardown_seed(&fx.pool, &hash).await;
+}
+
+/// TASK-165 S1 — the composition group. An empty roster used to promote
+/// (the row validator only refused an empty `instances` inside a row); now it
+/// is a blocking failure, a roster larger than the enabled nodes is another,
+/// and the charger ratio is advisory: on record, never in the way.
+#[tokio::test]
+async fn promote_refuses_an_empty_roster_and_names_the_composition_checks() {
+    let Some(fx) = fixture().await else {
+        eprintln!("skipping: TEST_DATABASE_URL not set");
+        return;
+    };
+    let hash = seed_world_pack(&fx.pool).await;
+    let map_id: Uuid =
+        sqlx::query_scalar("SELECT map_id FROM world_packs WHERE world_pack_hash = $1")
+            .bind(&hash)
+            .fetch_one(&fx.pool)
+            .await
+            .unwrap();
+    let (status, sol) = send(
+        &fx.app,
+        "POST",
+        "/api/v1/solutions",
+        Some(json!({ "name": "no-robots", "map_id": map_id })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "body = {sol}");
+    let id = sol["id"].as_str().unwrap().to_owned();
+    seed_overlay(&fx, &id).await;
+
+    let (status, outcome) = send(
+        &fx.app,
+        "POST",
+        &format!("/api/v1/solutions/{id}/promote"),
+        Some(json!({})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "body = {outcome}");
+    assert_eq!(outcome["promoted"], false, "{outcome}");
+    assert_eq!(
+        check(&outcome["gate"], "robots_assigned")["status"],
+        "failed"
+    );
+    // The layout itself is fine — the failure is the roster, and the record
+    // says so item by item rather than as one red light.
+    assert_eq!(
+        check(&outcome["gate"], "route_connected")["status"],
+        "passed"
+    );
+    assert_eq!(
+        check(&outcome["gate"], "background_assembles")["status"],
+        "passed"
+    );
+
+    // Two robots on a one-node layout: assigned, but nowhere to stand.
+    let roster = common::seed_roster(&fx.pool).await;
+    let second: Uuid = sqlx::query_scalar(
+        "INSERT INTO robot_instances (model_id, serial_number) VALUES ($1, $2) RETURNING id",
+    )
+    .bind(Uuid::parse_str(roster[0]["model_id"].as_str().unwrap()).unwrap())
+    .bind(common::name("gate-amr-2"))
+    .fetch_one(&fx.pool)
+    .await
+    .unwrap();
+    let two = json!([{ "model_id": roster[0]["model_id"],
+                        "instances": [roster[0]["instances"][0], second] }]);
+    let (status, _) = send(
+        &fx.app,
+        "PUT",
+        &format!("/api/v1/solutions/{id}/robot-assignments"),
+        Some(json!({ "robot_assignments": two })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let (_, outcome) = send(
+        &fx.app,
+        "POST",
+        &format!("/api/v1/solutions/{id}/promote"),
+        Some(json!({})),
+    )
+    .await;
+    assert_eq!(outcome["promoted"], false, "{outcome}");
+    assert_eq!(
+        check(&outcome["gate"], "robots_assigned")["status"],
+        "passed"
+    );
+    let fit = check(&outcome["gate"], "robots_fit_nodes");
+    assert_eq!(fit["status"], "failed");
+    assert!(
+        fit["detail"]
+            .as_str()
+            .unwrap()
+            .contains("2대 > 켜진 노드 1개"),
+        "{fit}"
+    );
+
+    // One robot, no charger: the ratio check fails but is advisory — the
+    // solution goes live and the record keeps the warning.
+    let (status, _) = send(
+        &fx.app,
+        "PUT",
+        &format!("/api/v1/solutions/{id}/robot-assignments"),
+        Some(json!({ "robot_assignments": roster })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let (_, outcome) = send(
+        &fx.app,
+        "POST",
+        &format!("/api/v1/solutions/{id}/promote"),
+        Some(json!({})),
+    )
+    .await;
+    assert_eq!(outcome["promoted"], true, "{outcome}");
+    let chargers = check(&outcome["gate"], "chargers_enough");
+    assert_eq!(chargers["status"], "failed", "{chargers}");
+    assert_eq!(chargers["severity"], "advisory");
+    assert!(
+        chargers["detail"]
+            .as_str()
+            .unwrap()
+            .contains("0대 < 필요 1대"),
+        "{chargers}"
+    );
 
     sql_cleanup(&fx.pool, &[&id]).await;
     teardown_seed(&fx.pool, &hash).await;

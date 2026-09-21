@@ -26,12 +26,19 @@ pub const BATCH_PREFIX_ROBOT: &str = "batch.default_prefix.robot";
 pub const BATCH_PREFIX_EQUIPMENT: &str = "batch.default_prefix.equipment";
 /// Same for tracked payload instances.
 pub const BATCH_PREFIX_PAYLOAD: &str = "batch.default_prefix.payload";
+/// Chargers the promotion gate expects per assigned robot, as a 0..=1 fraction
+/// (TASK-165 S1 · `chargers_enough`). Master #209: ~70% of the robots stay at
+/// work, so the chargers take the other ~30% at once.
+pub const GATE_CHARGER_RATIO: &str = "gate.charger_ratio";
+/// What `chargers_enough` uses when the row is gone.
+pub const DEFAULT_CHARGER_RATIO: f64 = 0.3;
 
 /// Every key the server knows, with the shape its value must take.
 const KNOWN: &[(&str, Shape)] = &[
     (BATCH_PREFIX_ROBOT, Shape::Prefix),
     (BATCH_PREFIX_EQUIPMENT, Shape::Prefix),
     (BATCH_PREFIX_PAYLOAD, Shape::Prefix),
+    (GATE_CHARGER_RATIO, Shape::Ratio),
 ];
 
 /// Longest serial prefix accepted — a serial has to stay readable on a label.
@@ -41,6 +48,8 @@ const MAX_PREFIX_LEN: usize = 40;
 enum Shape {
     /// Non-blank string, trimmed, at most [`MAX_PREFIX_LEN`] characters.
     Prefix,
+    /// A number in `0..=1`.
+    Ratio,
 }
 
 #[derive(Debug, Serialize, FromRow, ToSchema)]
@@ -90,7 +99,33 @@ fn normalise(shape: Shape, value: &Value) -> ApiResult<Value> {
             }
             Ok(Value::String(text.to_owned()))
         }
+        Shape::Ratio => {
+            let ratio = value
+                .as_f64()
+                .filter(|v| (0.0..=1.0).contains(v))
+                .ok_or_else(|| {
+                    ApiError::Validation("value must be a number between 0 and 1".to_owned())
+                })?;
+            Ok(Value::from(ratio))
+        }
     }
+}
+
+/// The charger ratio the gate uses — the stored value, or
+/// [`DEFAULT_CHARGER_RATIO`] when the row was deleted by hand.
+///
+/// # Errors
+///
+/// Database errors only.
+pub async fn charger_ratio(pool: &PgPool) -> ApiResult<f64> {
+    let value: Option<Value> =
+        sqlx::query_scalar("SELECT value FROM solution_settings WHERE key = $1")
+            .bind(GATE_CHARGER_RATIO)
+            .fetch_optional(pool)
+            .await?;
+    Ok(value
+        .and_then(|v| v.as_f64())
+        .unwrap_or(DEFAULT_CHARGER_RATIO))
 }
 
 /// The stored value of a prefix key — what a batch uses when its body sends no

@@ -59,30 +59,80 @@ const fn spec_of(key: &'static str, group: GateGroup, severity: GateSeverity) ->
     }
 }
 
+pub const ROBOTS_ASSIGNED: &str = "robots_assigned";
+pub const ROBOTS_FIT_NODES: &str = "robots_fit_nodes";
+pub const CHARGERS_ENOUGH: &str = "chargers_enough";
 pub const ROUTE_CONNECTED: &str = "route_connected";
-pub const BACKGROUND_ASSEMBLES: &str = "background_assembles";
+pub const LINKS_UNIQUE: &str = "links_unique";
+pub const LINK_SPEED_POSITIVE: &str = "link_speed_positive";
+pub const LINKS_NOT_CROSSING: &str = "links_not_crossing";
+pub const PORT_REACHABLE: &str = "port_reachable";
+pub const RF_PORT_HAS_PROTOCOL: &str = "rf_port_has_protocol";
+pub const INSTRUCTION_TARGETS_RESOLVE: &str = "instruction_targets_resolve";
 pub const PINS_RESOLVE: &str = "pins_resolve";
+pub const BACKGROUND_ASSEMBLES: &str = "background_assembles";
 pub const REPLAY: &str = "replay";
 pub const BENCHMARK: &str = "benchmark";
 pub const CONTRACT: &str = "contract";
 
-/// Everything the gate knows how to record, in display order. Items the
-/// server evaluates today plus the three MS-006 checks it records as
-/// `skipped`; the rest of the #209 field list joins as its evaluation lands
-/// (TASK-165 S1+).
+/// Everything the gate knows how to record, in display order. The S1 field
+/// checks (`gate_checks`), the layout · pin checks (`solutions::promote`), and
+/// the three MS-006 checks recorded as `skipped` until their engines land.
+/// The rest of the #209 field list joins as its material arrives (TASK-165 S2+).
 pub const CATALOG: &[CheckSpec] = &[
+    spec_of(
+        ROBOTS_ASSIGNED,
+        GateGroup::Composition,
+        GateSeverity::Blocking,
+    ),
+    spec_of(
+        ROBOTS_FIT_NODES,
+        GateGroup::Composition,
+        GateSeverity::Blocking,
+    ),
+    spec_of(
+        CHARGERS_ENOUGH,
+        GateGroup::Composition,
+        GateSeverity::Advisory,
+    ),
     spec_of(
         ROUTE_CONNECTED,
         GateGroup::RouteGraph,
         GateSeverity::Blocking,
     ),
+    spec_of(LINKS_UNIQUE, GateGroup::RouteGraph, GateSeverity::Blocking),
     spec_of(
-        BACKGROUND_ASSEMBLES,
+        LINK_SPEED_POSITIVE,
+        GateGroup::RouteGraph,
+        GateSeverity::Blocking,
+    ),
+    spec_of(
+        LINKS_NOT_CROSSING,
+        GateGroup::RouteGraph,
+        GateSeverity::Advisory,
+    ),
+    spec_of(
+        PORT_REACHABLE,
+        GateGroup::RouteGraph,
+        GateSeverity::Blocking,
+    ),
+    spec_of(
+        RF_PORT_HAS_PROTOCOL,
+        GateGroup::PortsInstructions,
+        GateSeverity::Blocking,
+    ),
+    spec_of(
+        INSTRUCTION_TARGETS_RESOLVE,
         GateGroup::PortsInstructions,
         GateSeverity::Blocking,
     ),
     spec_of(
         PINS_RESOLVE,
+        GateGroup::PortsInstructions,
+        GateSeverity::Blocking,
+    ),
+    spec_of(
+        BACKGROUND_ASSEMBLES,
         GateGroup::PortsInstructions,
         GateSeverity::Blocking,
     ),

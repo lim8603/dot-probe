@@ -268,52 +268,116 @@ pub(crate) fn route_graph_defect(data: &Value) -> Option<String> {
         backward[to].push(from);
     }
 
-    let reachable = |adjacency: &Vec<Vec<usize>>| {
-        let mut seen = vec![false; ids.len()];
-        let mut stack = vec![0];
-        seen[0] = true;
-        while let Some(at) = stack.pop() {
-            for next in &adjacency[at] {
-                if !seen[*next] {
-                    seen[*next] = true;
-                    stack.push(*next);
-                }
-            }
-        }
-        seen
-    };
-    // 0번 노드에서 나가며 닿는 집합과, 0번 노드로 들어오며 닿는 집합. 둘 다
-    // 전체면 강한 연결(어느 노드든 0번을 거쳐 서로 오갈 수 있다).
-    let out = reachable(&forward);
-    let into = reachable(&backward);
-
-    let unreachable: Vec<&str> = ids
+    // Kosaraju: the largest strongly connected component is the body of the
+    // site; every node outside it is the defect, named by *why* it is outside
+    // (no way out · no way in · isolated · cut off) so the fix is readable.
+    let component = strongly_connected_components(&forward, &backward);
+    let mut sizes = vec![0usize; ids.len()];
+    for &c in &component {
+        sizes[c] += 1;
+    }
+    let (body, body_size) = sizes
         .iter()
-        .zip(out.iter().zip(&into))
-        .filter(|(_, (o, i))| !(**o && **i))
-        .map(|(id, _)| *id)
-        .collect();
-    if unreachable.is_empty() {
+        .enumerate()
+        .max_by_key(|(_, size)| **size)
+        .map(|(c, size)| (c, *size))?;
+    if body_size == ids.len() {
         return None;
     }
+    let mut isolated = Vec::new();
+    let mut no_exit = Vec::new();
+    let mut no_entry = Vec::new();
+    let mut cut_off = Vec::new();
+    for (i, id) in ids.iter().enumerate() {
+        if component[i] == body {
+            continue;
+        }
+        match (forward[i].is_empty(), backward[i].is_empty()) {
+            (true, true) => isolated.push(*id),
+            (true, false) => no_exit.push(*id),
+            (false, true) => no_entry.push(*id),
+            (false, false) => cut_off.push(*id),
+        }
+    }
+    let outside = ids.len() - body_size;
+    let parts: Vec<String> = [
+        ("고립", &isolated),
+        ("출구 없음", &no_exit),
+        ("진입 없음", &no_entry),
+        ("본체와 오가지 못함", &cut_off),
+    ]
+    .into_iter()
+    .filter(|(_, nodes)| !nodes.is_empty())
+    .map(|(why, nodes)| format!("{why} {}", list_nodes(nodes)))
+    .collect();
+    Some(format!(
+        "경로 그래프가 이어져 있지 않습니다 — 본체(노드 {body_size}개) 밖 노드 {outside}개: {} — 링크 연결과 방향을 확인하세요.",
+        parts.join(" · ")
+    ))
+}
 
-    let head = unreachable
+/// Up to [`UNREACHABLE_SHOWN`] ids, then a count.
+fn list_nodes(ids: &[&str]) -> String {
+    let head = ids
         .iter()
         .take(UNREACHABLE_SHOWN)
         .copied()
         .collect::<Vec<_>>()
         .join(", ");
-    let suffix = if unreachable.len() > UNREACHABLE_SHOWN {
-        format!(" 외 {}개", unreachable.len() - UNREACHABLE_SHOWN)
+    if ids.len() > UNREACHABLE_SHOWN {
+        format!("{head} 외 {}개", ids.len() - UNREACHABLE_SHOWN)
     } else {
-        String::new()
-    };
-    Some(format!(
-        "경로 그래프가 이어져 있지 않습니다 — 노드 {head}{suffix} 가 다른 노드와 오갈 수 없습니다 \
-         (도달 불가 {}/{}). 링크 연결과 방향을 확인하세요.",
-        unreachable.len(),
-        ids.len()
-    ))
+        head
+    }
+}
+
+/// Kosaraju's two passes, iterative — component index per node.
+fn strongly_connected_components(forward: &[Vec<usize>], backward: &[Vec<usize>]) -> Vec<usize> {
+    let n = forward.len();
+    // Pass 1: finishing order on the forward graph.
+    let mut seen = vec![false; n];
+    let mut order = Vec::with_capacity(n);
+    for start in 0..n {
+        if seen[start] {
+            continue;
+        }
+        seen[start] = true;
+        let mut stack = vec![(start, 0usize)];
+        while let Some(&(at, next)) = stack.last() {
+            if let Some(&to) = forward[at].get(next) {
+                if let Some(top) = stack.last_mut() {
+                    top.1 = next + 1;
+                }
+                if !seen[to] {
+                    seen[to] = true;
+                    stack.push((to, 0));
+                }
+            } else {
+                order.push(at);
+                stack.pop();
+            }
+        }
+    }
+    // Pass 2: sweep the backward graph in reverse finishing order.
+    let mut component = vec![usize::MAX; n];
+    let mut count = 0;
+    for &start in order.iter().rev() {
+        if component[start] != usize::MAX {
+            continue;
+        }
+        component[start] = count;
+        let mut stack = vec![start];
+        while let Some(at) = stack.pop() {
+            for &to in &backward[at] {
+                if component[to] == usize::MAX {
+                    component[to] = count;
+                    stack.push(to);
+                }
+            }
+        }
+        count += 1;
+    }
+    component
 }
 
 /// `key` 를 배열로 꺼낸다. 없으면 빈 배열 취급, 배열 아닌 값이면 422.

@@ -1268,11 +1268,7 @@ const NO_ENGINE: &str = "MS-006 — 시뮬레이션 엔진 착수 전이라 검�
 /// The layout side of the gate (ADR-075 items `route_connected` and
 /// `background_assembles`), plus the assembled pack when everything held —
 /// the very pack promotion stores (ADR-067).
-async fn layout_checks(
-    state: &AppState,
-    current: &Solution,
-    id: Uuid,
-) -> ApiResult<(CheckResult, CheckResult, Option<super::world_ir::Assembled>)> {
+async fn layout_checks(state: &AppState, current: &Solution, id: Uuid) -> ApiResult<LayoutVerdict> {
     let overlay_data = enriched_overlay(state, id).await?;
     // (b) a saved overlay whose geometry still passes structural validation
     // (A3 — #106): rules tightened after it was written must not let it go live.
@@ -1335,29 +1331,186 @@ async fn layout_checks(
             ),
         },
     };
-    Ok((route, assembly, assembled))
+    Ok(LayoutVerdict {
+        route,
+        assembly,
+        assembled,
+        overlay: overlay_data.filter(|_| overlay_ok),
+    })
 }
 
-/// Promote — evaluate the five ADR-020 gate checks server-side, persist the
+/// What [`layout_checks`] found.
+struct LayoutVerdict {
+    route: CheckResult,
+    assembly: CheckResult,
+    assembled: Option<super::world_ir::Assembled>,
+    /// The enriched overlay when it passed structural validation — the input
+    /// of the field checks (`gate_checks`); `None` makes them `skipped`.
+    overlay: Option<Value>,
+}
+
+/// The S1 field checks (TASK-165): the roster, the chargers, the route graph's
+/// finer defects, the ports and the declared job templates' targets.
+async fn field_checks(
+    state: &AppState,
+    current: &Solution,
+    overlay: Option<&Value>,
+) -> ApiResult<Vec<CheckResult>> {
+    let charger_count = match overlay {
+        Some(data) => charger_count(state, data).await?,
+        None => 0,
+    };
+    let skeletons = declared_skeletons(state, &current.job_template_ids).await?;
+    let charger_ratio = super::settings::charger_ratio(&state.pool).await?;
+    Ok(super::gate_checks::evaluate(&super::gate_checks::Inputs {
+        assignments: &current.robot_assignments,
+        overlay,
+        charger_count,
+        charger_ratio,
+        skeletons: &skeletons,
+    }))
+}
+
+/// Enabled charger placements: registered units of the `Charger` kind plus
+/// generic placements typed as one (a site that has not picked a vendor yet).
+async fn charger_count(state: &AppState, overlay: &Value) -> ApiResult<usize> {
+    let empty = Vec::new();
+    let placements = overlay
+        .get("equipments")
+        .and_then(Value::as_array)
+        .unwrap_or(&empty);
+    let mut generic = 0usize;
+    let mut refs = Vec::new();
+    for placement in placements
+        .iter()
+        .filter(|e| e.get("enabled").and_then(Value::as_bool).unwrap_or(true))
+    {
+        match placement
+            .get("equipment_id")
+            .and_then(Value::as_str)
+            .and_then(|s| Uuid::parse_str(s).ok())
+        {
+            Some(id) => refs.push(id),
+            None => {
+                if placement
+                    .get("equipment_type")
+                    .and_then(Value::as_str)
+                    .is_some_and(|kind| kind.eq_ignore_ascii_case("charger"))
+                {
+                    generic += 1;
+                }
+            }
+        }
+    }
+    if refs.is_empty() {
+        return Ok(generic);
+    }
+    let units: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM equipment_rows
+         WHERE id = ANY($1) AND lower(equipment_type) = 'charger'",
+    )
+    .bind(&refs)
+    .fetch_one(&state.pool)
+    .await?;
+    Ok(generic + usize::try_from(units).unwrap_or(0))
+}
+
+/// The declared job templates' skeletons by name — whose literal step targets
+/// the gate resolves against the layout. Read at the head: a re-promoted
+/// retired solution pins again at promotion time (ADR-065), so the head is
+/// what it would run.
+async fn declared_skeletons(state: &AppState, declared: &Value) -> ApiResult<Vec<(String, Value)>> {
+    let ids: Vec<Uuid> = declared
+        .as_array()
+        .map(|items| {
+            items
+                .iter()
+                .filter_map(Value::as_str)
+                .filter_map(|s| Uuid::parse_str(s).ok())
+                .collect()
+        })
+        .unwrap_or_default();
+    if ids.is_empty() {
+        return Ok(Vec::new());
+    }
+    Ok(sqlx::query_as::<_, (String, Value)>(
+        "SELECT name, mission_skeleton FROM job_templates WHERE id = ANY($1) ORDER BY name",
+    )
+    .bind(&ids)
+    .fetch_all(&state.pool)
+    .await?)
+}
+
+/// Every catalogue verdict for `current` — catalogue order, the solution's
+/// waivers applied — plus what promotion stores when the gate passes.
+async fn evaluate_gate(
+    state: &AppState,
+    current: &Solution,
+    id: Uuid,
+) -> ApiResult<(
+    Vec<CheckResult>,
+    Option<super::world_ir::Assembled>,
+    PromotionPins,
+)> {
+    // The layout checks share one overlay read; the pin checks are independent
+    // reads — evaluate them concurrently (TASK-154 ⑤); the MS-006 engines slot
+    // in as further join arms.
+    let (layout, sw_pins_ok, (pins, pins_ok)) = tokio::try_join!(
+        layout_checks(state, current, id),
+        sw_pins_exist(state, current.sw_package_ids.as_ref()),
+        promotion_pins_for(state, current)
+    )?;
+    let LayoutVerdict {
+        route,
+        assembly,
+        assembled,
+        overlay,
+    } = layout;
+    let mut checks = field_checks(state, current, overlay.as_ref()).await?;
+    // One item asks "does every pin resolve?" across all five domains —
+    // SW package · protocol · work instruction · job template · SW release.
+    let pins_check = if sw_pins_ok && pins_ok {
+        CheckResult::passed(gate_catalog::PINS_RESOLVE)
+    } else {
+        CheckResult::failed(
+            gate_catalog::PINS_RESOLVE,
+            "핀된 소프트웨어 · 규약 · 작업지시서 · 작업양식 · 릴리즈 중 해석되지 않는 것이 있습니다",
+        )
+    };
+    checks.extend([
+        route,
+        assembly,
+        pins_check,
+        CheckResult::skipped(gate_catalog::REPLAY, NO_ENGINE),
+        CheckResult::skipped(gate_catalog::BENCHMARK, NO_ENGINE),
+        CheckResult::skipped(gate_catalog::CONTRACT, NO_ENGINE),
+    ]);
+    gate_catalog::sort_by_catalog(&mut checks);
+    // The solution's own exceptions (ADR-075 결정 4) turn a failure into
+    // `waived`; the failure's detail stays on record next to the reason.
+    gate_catalog::apply_waivers(&mut checks, &waivers_of(current));
+    Ok((checks, assembled, pins))
+}
+
+/// Promote — evaluate the gate catalogue server-side (ADR-075), persist the
 /// gate record, and (when it passes) atomically switch the map's live
 /// solution: the current live one retires, this one goes live. Promoting a
 /// retired solution is the rollback path. Administrator only (#092).
 ///
-/// Check evaluation today:
-/// - `layout_integrity`: the pinned world pack exists and belongs to the
-///   pinned map, the solution has a saved overlay whose geometry still passes
-///   structural validation (A3 — #106), AND its route graph is strongly
-///   connected (D3 — #108). A failure records which nodes cannot be reached in
-///   `layout_integrity_detail`; "layout integrity failed" over a layout that
-///   looks correctly drawn is otherwise a dead end for the operator.
-/// - `compatibility`: every pinned SW package id exists, and every protocol
-///   pin resolves (ADR-063 결정 6 — a draft's pins are computed here from its
-///   overlay; a retired solution's are the ones it went live with).
+/// Check evaluation today ([`evaluate_gate`]):
+/// - the layout pair — `route_connected` (strongly connected enabled graph,
+///   D3 — #108, with the defect named by node) and `background_assembles`
+///   (pinned background version published + the overlay assembles into a
+///   World IR, ADR-067; a structural re-validation on the way, A3 — #106);
+/// - the S1 field checks (`gate_checks`) — roster, chargers, link defects,
+///   port reachability, RF protocol, job-template targets;
+/// - `pins_resolve`: every pinned SW package id exists, and every protocol ·
+///   work-instruction · job-template · release pin resolves (ADR-063 결정 6);
 /// - `replay` / `benchmark` / `contract`: recorded `skipped` — their engines are
 ///   MS-006 scope; they gain teeth as those land, without an API change.
 ///
-/// Each verdict is one catalogue item (ADR-075, `gate_catalog`); the
-/// solution's `gate_waivers` turn a failure into `waived`.
+/// Each verdict is one catalogue item (`gate_catalog`); the solution's
+/// `gate_waivers` turn a failure into `waived`.
 async fn promote(
     State(state): State<AppState>,
     Path(id): Path<Uuid>,
@@ -1378,36 +1531,7 @@ async fn promote(
         ));
     }
 
-    // Each verdict is one catalogue item (ADR-075). The layout checks share
-    // one overlay read; the pin checks are independent reads — evaluate them
-    // concurrently (TASK-154 ⑤); the MS-006 engines slot in as further join arms.
-    let ((route, assembly, assembled), sw_pins_ok, (pins, pins_ok)) = tokio::try_join!(
-        layout_checks(&state, &current, id),
-        sw_pins_exist(&state, current.sw_package_ids.as_ref()),
-        promotion_pins_for(&state, &current)
-    )?;
-    // One item asks "does every pin resolve?" across all five domains —
-    // SW package · protocol · work instruction · job template · SW release.
-    let pins_check = if sw_pins_ok && pins_ok {
-        CheckResult::passed(gate_catalog::PINS_RESOLVE)
-    } else {
-        CheckResult::failed(
-            gate_catalog::PINS_RESOLVE,
-            "핀된 소프트웨어 · 규약 · 작업지시서 · 작업양식 · 릴리즈 중 해석되지 않는 것이 있습니다",
-        )
-    };
-    let mut checks = vec![
-        route,
-        assembly,
-        pins_check,
-        CheckResult::skipped(gate_catalog::REPLAY, NO_ENGINE),
-        CheckResult::skipped(gate_catalog::BENCHMARK, NO_ENGINE),
-        CheckResult::skipped(gate_catalog::CONTRACT, NO_ENGINE),
-    ];
-    gate_catalog::sort_by_catalog(&mut checks);
-    // The solution's own exceptions (ADR-075 결정 4) turn a failure into
-    // `waived`; the failure's detail stays on record next to the reason.
-    gate_catalog::apply_waivers(&mut checks, &waivers_of(&current));
+    let (checks, assembled, pins) = evaluate_gate(&state, &current, id).await?;
 
     let checks = NewGate {
         checks,

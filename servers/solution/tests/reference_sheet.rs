@@ -103,7 +103,11 @@ async fn seed(fx: &Fixture) -> Seed {
         &fx.app,
         "POST",
         "/api/v1/solutions",
-        Some(json!({ "name": name("rs-sol"), "map_id": map_id })),
+        Some(json!({
+            "name": name("rs-sol"),
+            "map_id": map_id,
+            "robot_assignments": common::seed_roster(&fx.pool).await,
+        })),
     )
     .await;
     assert_eq!(status, StatusCode::CREATED, "{sol}");

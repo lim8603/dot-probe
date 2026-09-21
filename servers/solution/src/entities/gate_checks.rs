@@ -1,0 +1,767 @@
+//! Promotion gate — the checks the server can judge from what a solution
+//! already holds (TASK-165 S1 · ADR-075 §검사 카탈로그).
+//!
+//! Every function here is pure over the **enriched** overlay (ADR-075 결정 6 —
+//! the stored copy has its port facts stripped), the roster, and a few counts
+//! the caller reads from the database. A check with nothing to judge records
+//! `skipped` with the reason, never `passed`.
+
+use std::collections::HashMap;
+
+use serde_json::Value;
+
+use super::gate_catalog::{self as cat, CheckResult};
+use super::overlays::port_enabled;
+
+/// What the field checks read. `overlay` is `None` when there is no saved
+/// overlay or it failed structural validation — the layout checks say so, and
+/// everything that reads the layout records `skipped`.
+pub(crate) struct Inputs<'a> {
+    pub assignments: &'a Value,
+    pub overlay: Option<&'a Value>,
+    /// Enabled charger placements in the overlay (a `Charger`-kind unit, or a
+    /// generic placement of that type).
+    pub charger_count: usize,
+    /// Chargers required per assigned robot (`gate.charger_ratio`).
+    pub charger_ratio: f64,
+    /// The declared job templates: `(name, mission_skeleton)`.
+    pub skeletons: &'a [(String, Value)],
+}
+
+const NO_OVERLAY: &str = "오버레이가 먼저 구조 검증을 통과해야 합니다";
+const IDS_SHOWN: usize = 5;
+
+/// The S1 checks, in no particular order — the caller sorts by catalogue.
+pub(crate) fn evaluate(inputs: &Inputs<'_>) -> Vec<CheckResult> {
+    let robots = robot_count(inputs.assignments);
+    let mut out = vec![robots_assigned(robots)];
+    match inputs.overlay.and_then(Value::as_object) {
+        None => {
+            for key in [
+                cat::ROBOTS_FIT_NODES,
+                cat::CHARGERS_ENOUGH,
+                cat::LINKS_UNIQUE,
+                cat::LINK_SPEED_POSITIVE,
+                cat::LINKS_NOT_CROSSING,
+                cat::PORT_REACHABLE,
+                cat::RF_PORT_HAS_PROTOCOL,
+                cat::INSTRUCTION_TARGETS_RESOLVE,
+            ] {
+                out.push(CheckResult::skipped(key, NO_OVERLAY));
+            }
+        }
+        Some(obj) => {
+            let layout = Layout::read(obj);
+            out.push(robots_fit_nodes(robots, layout.nodes.len()));
+            out.push(chargers_enough(
+                robots,
+                inputs.charger_count,
+                inputs.charger_ratio,
+            ));
+            out.push(links_unique(&layout));
+            out.push(link_speed_positive(&layout));
+            out.push(links_not_crossing(&layout));
+            out.push(port_reachable(&layout));
+            out.push(rf_port_has_protocol(&layout));
+            out.push(instruction_targets_resolve(&layout, inputs.skeletons));
+        }
+    }
+    out
+}
+
+/// Assigned units across every roster row (`{ model_id, instances: [...] }`).
+fn robot_count(assignments: &Value) -> usize {
+    assignments.as_array().map_or(0, |rows| {
+        rows.iter()
+            .filter_map(|row| row.get("instances").and_then(Value::as_array))
+            .map(Vec::len)
+            .sum()
+    })
+}
+
+fn robots_assigned(robots: usize) -> CheckResult {
+    if robots == 0 {
+        CheckResult::failed(
+            cat::ROBOTS_ASSIGNED,
+            "배정된 로봇이 없습니다 — 로봇 탭에서 최소 한 대를 배정해야 라이브로 갈 수 있습니다",
+        )
+    } else {
+        CheckResult::passed(cat::ROBOTS_ASSIGNED)
+    }
+}
+
+fn robots_fit_nodes(robots: usize, enabled_nodes: usize) -> CheckResult {
+    if robots > enabled_nodes {
+        CheckResult::failed(
+            cat::ROBOTS_FIT_NODES,
+            format!(
+                "배정 로봇 {robots}대 > 켜진 노드 {enabled_nodes}개 — 로봇마다 설 자리(노드)가 있어야 합니다"
+            ),
+        )
+    } else {
+        CheckResult::passed(cat::ROBOTS_FIT_NODES)
+    }
+}
+
+/// Master #209: ~70% of the robots stay at work, so the chargers must take
+/// the other ~30% at once — `ceil(ratio × robots)`, ratio from settings.
+fn chargers_enough(robots: usize, chargers: usize, ratio: f64) -> CheckResult {
+    // RATIONALE: robots is a roster count (tens, not 2^53) — the conversion is exact.
+    #[allow(clippy::cast_precision_loss)]
+    let need = (ratio * robots as f64).ceil();
+    // RATIONALE: `need` is non-negative and bounded by the roster; the cast is total.
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    let need = need.max(0.0) as usize;
+    if chargers < need {
+        // RATIONALE: display only — a whole-percent rounding of a 0..=1 ratio.
+        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+        let percent = (ratio * 100.0).round() as u32;
+        CheckResult::failed(
+            cat::CHARGERS_ENOUGH,
+            format!(
+                "충전기 {chargers}대 < 필요 {need}대 (로봇 {robots}대 × {percent}%) — \
+                 비율은 설정 `gate.charger_ratio` 로 바꿉니다"
+            ),
+        )
+    } else {
+        CheckResult::passed(cat::CHARGERS_ENOUGH)
+    }
+}
+
+/// The enabled route graph plus the ports on it, read once.
+struct Layout<'a> {
+    /// Enabled node id → position `[x, y]` (absent when not numeric).
+    nodes: HashMap<&'a str, Option<[f64; 2]>>,
+    /// Enabled links whose endpoints are enabled nodes.
+    links: Vec<Link<'a>>,
+    ports: Vec<&'a Value>,
+}
+
+struct Link<'a> {
+    id: &'a str,
+    from: &'a str,
+    to: &'a str,
+    speed_limit: Option<f64>,
+}
+
+impl<'a> Layout<'a> {
+    fn read(obj: &'a serde_json::Map<String, Value>) -> Self {
+        let nodes: HashMap<&str, Option<[f64; 2]>> = items(obj, "nodes")
+            .iter()
+            .filter(|n| is_enabled(n))
+            .filter_map(|n| {
+                let id = n.get("id").and_then(Value::as_str)?;
+                let pos = n
+                    .get("position")
+                    .and_then(|p| Some([p.get("x")?.as_f64()?, p.get("y")?.as_f64()?]));
+                Some((id, pos))
+            })
+            .collect();
+        let links = items(obj, "links")
+            .iter()
+            .filter(|l| is_enabled(l))
+            .filter_map(|l| {
+                let from = l.get("from").and_then(Value::as_str)?;
+                let to = l.get("to").and_then(Value::as_str)?;
+                if !nodes.contains_key(from) || !nodes.contains_key(to) {
+                    return None;
+                }
+                Some(Link {
+                    id: l.get("id").and_then(Value::as_str).unwrap_or("?"),
+                    from,
+                    to,
+                    speed_limit: l.get("speed_limit").and_then(Value::as_f64),
+                })
+            })
+            .collect();
+        let ports = items(obj, "ports")
+            .iter()
+            .filter(|p| port_enabled(p))
+            .collect();
+        Self {
+            nodes,
+            links,
+            ports,
+        }
+    }
+}
+
+/// `key` as a slice; a missing or non-array member reads as empty.
+fn items<'a>(obj: &'a serde_json::Map<String, Value>, key: &str) -> &'a [Value] {
+    obj.get(key)
+        .and_then(Value::as_array)
+        .map_or(&[], Vec::as_slice)
+}
+
+fn is_enabled(item: &Value) -> bool {
+    item.get("enabled").and_then(Value::as_bool).unwrap_or(true)
+}
+
+fn port_name(port: &Value) -> String {
+    port.get("label")
+        .and_then(Value::as_str)
+        .filter(|s| !s.trim().is_empty())
+        .or_else(|| port.get("id").and_then(Value::as_str))
+        .unwrap_or("?")
+        .to_owned()
+}
+
+fn summarise(items: &[String]) -> String {
+    let head = items
+        .iter()
+        .take(IDS_SHOWN)
+        .cloned()
+        .collect::<Vec<_>>()
+        .join(", ");
+    if items.len() > IDS_SHOWN {
+        format!("{head} 외 {}개", items.len() - IDS_SHOWN)
+    } else {
+        head
+    }
+}
+
+/// Two enabled links from the same node to the same node draw on top of each
+/// other — the second is invisible in the editor and doubles the edge.
+fn links_unique(layout: &Layout<'_>) -> CheckResult {
+    let mut seen: HashMap<(&str, &str), &str> = HashMap::new();
+    let mut dupes = Vec::new();
+    for link in &layout.links {
+        match seen.get(&(link.from, link.to)) {
+            Some(first) => dupes.push(format!(
+                "{} = {} ({}→{})",
+                link.id, first, link.from, link.to
+            )),
+            None => {
+                seen.insert((link.from, link.to), link.id);
+            }
+        }
+    }
+    if dupes.is_empty() {
+        CheckResult::passed(cat::LINKS_UNIQUE)
+    } else {
+        CheckResult::failed(
+            cat::LINKS_UNIQUE,
+            format!(
+                "같은 노드쌍에 링크가 둘 이상입니다 ({}건): {} — 하나만 남기세요",
+                dupes.len(),
+                summarise(&dupes)
+            ),
+        )
+    }
+}
+
+/// `speed_limit` absent = unspecified = fine; `0` = a link nothing can drive.
+fn link_speed_positive(layout: &Layout<'_>) -> CheckResult {
+    let zero: Vec<String> = layout
+        .links
+        .iter()
+        .filter(|l| l.speed_limit.is_some_and(|v| v <= 0.0))
+        .map(|l| l.id.to_owned())
+        .collect();
+    if zero.is_empty() {
+        CheckResult::passed(cat::LINK_SPEED_POSITIVE)
+    } else {
+        CheckResult::failed(
+            cat::LINK_SPEED_POSITIVE,
+            format!(
+                "속도 제한이 0 인 링크 {}개: {} — 0 은 통행 불가입니다. 미지정이면 비워 두세요",
+                zero.len(),
+                summarise(&zero)
+            ),
+        )
+    }
+}
+
+/// Two links whose segments cross or overlap without a node at the meeting
+/// point: robots on them meet where nothing routes them. Reverse pairs
+/// (`a→b` · `b→a`) share both nodes and are one lane, not a crossing.
+fn links_not_crossing(layout: &Layout<'_>) -> CheckResult {
+    let segments: Vec<(&Link<'_>, [f64; 2], [f64; 2])> = layout
+        .links
+        .iter()
+        .filter_map(|l| {
+            let a = (*layout.nodes.get(l.from)?)?;
+            let b = (*layout.nodes.get(l.to)?)?;
+            Some((l, a, b))
+        })
+        .collect();
+    let mut crossings = Vec::new();
+    for (i, (l1, a1, a2)) in segments.iter().enumerate() {
+        for (l2, b1, b2) in &segments[i + 1..] {
+            let shared = usize::from(l1.from == l2.from || l1.from == l2.to)
+                + usize::from(l1.to == l2.from || l1.to == l2.to);
+            if shared == 2 {
+                continue;
+            }
+            if segments_meet(*a1, *a2, *b1, *b2, shared == 1) {
+                crossings.push(format!("{} × {}", l1.id, l2.id));
+            }
+        }
+    }
+    if crossings.is_empty() {
+        CheckResult::passed(cat::LINKS_NOT_CROSSING)
+    } else {
+        CheckResult::failed(
+            cat::LINKS_NOT_CROSSING,
+            format!(
+                "노드 없이 겹치거나 교차하는 링크 {}쌍: {} — 만나는 자리에 노드를 두거나 링크를 옮기세요",
+                crossings.len(),
+                summarise(&crossings)
+            ),
+        )
+    }
+}
+
+fn cross(o: [f64; 2], a: [f64; 2], b: [f64; 2]) -> f64 {
+    (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0])
+}
+
+/// Strictly inside the closed bounding box of `p`–`q` (collinearity assumed).
+fn within(p: [f64; 2], q: [f64; 2], r: [f64; 2]) -> bool {
+    r[0] >= p[0].min(q[0])
+        && r[0] <= p[0].max(q[0])
+        && r[1] >= p[1].min(q[1])
+        && r[1] <= p[1].max(q[1])
+}
+
+/// Segment intersection for the gate. `share_node` = the two links have one
+/// node in common — then only a collinear overlap counts (they legitimately
+/// touch at that node), otherwise a proper crossing, a T-junction or an
+/// overlap all do.
+fn segments_meet(a1: [f64; 2], a2: [f64; 2], b1: [f64; 2], b2: [f64; 2], share_node: bool) -> bool {
+    const EPS: f64 = 1e-9;
+    let d1 = cross(a1, a2, b1);
+    let d2 = cross(a1, a2, b2);
+    let d3 = cross(b1, b2, a1);
+    let d4 = cross(b1, b2, a2);
+    let collinear = d1.abs() < EPS && d2.abs() < EPS;
+    if collinear {
+        // Overlap of positive length: some endpoint of one lies inside the other
+        // and it is not merely the shared node.
+        let inside = |r: [f64; 2], p: [f64; 2], q: [f64; 2]| {
+            within(p, q, r)
+                && (r[0] - p[0]).abs() + (r[1] - p[1]).abs() > EPS
+                && (r[0] - q[0]).abs() + (r[1] - q[1]).abs() > EPS
+        };
+        return inside(b1, a1, a2)
+            || inside(b2, a1, a2)
+            || inside(a1, b1, b2)
+            || inside(a2, b1, b2);
+    }
+    if share_node {
+        return false;
+    }
+    let straddle = |x: f64, y: f64| (x > EPS && y < -EPS) || (x < -EPS && y > EPS);
+    if straddle(d1, d2) && straddle(d3, d4) {
+        return true;
+    }
+    // T-junction: an endpoint of one lies on the other segment.
+    (d1.abs() < EPS && within(a1, a2, b1))
+        || (d2.abs() < EPS && within(a1, a2, b2))
+        || (d3.abs() < EPS && within(b1, b2, a1))
+        || (d4.abs() < EPS && within(b1, b2, a2))
+}
+
+/// A port an order can name must stand on a node a robot can drive to: the
+/// node is enabled, and — when the graph has more than one node — some enabled
+/// link arrives there. Node-less ports are the assembly's finding
+/// (`world_ir::ports_of`), not repeated here.
+fn port_reachable(layout: &Layout<'_>) -> CheckResult {
+    let mut inbound: HashMap<&str, usize> = HashMap::new();
+    for l in &layout.links {
+        *inbound.entry(l.to).or_default() += 1;
+    }
+    let lone_node = layout.nodes.len() < 2;
+    let stranded: Vec<String> = layout
+        .ports
+        .iter()
+        .filter_map(|p| {
+            let node = p.get("node_id").and_then(Value::as_str)?;
+            if node.trim().is_empty() {
+                return None;
+            }
+            let reason = if !layout.nodes.contains_key(node) {
+                "노드가 꺼져 있음"
+            } else if !lone_node && inbound.get(node).copied().unwrap_or(0) == 0 {
+                "들어오는 링크 없음"
+            } else {
+                return None;
+            };
+            Some(format!("{} @ {node} ({reason})", port_name(p)))
+        })
+        .collect();
+    if stranded.is_empty() {
+        CheckResult::passed(cat::PORT_REACHABLE)
+    } else {
+        CheckResult::failed(
+            cat::PORT_REACHABLE,
+            format!(
+                "로봇이 닿을 수 없는 포트 {}개: {} — 접점 노드로 들어오는 링크(방향)를 확인하세요",
+                stranded.len(),
+                summarise(&stranded)
+            ),
+        )
+    }
+}
+
+/// A port that carries an RF address is meant to be talked to — without a
+/// protocol nobody knows how. Without the address the port is physical-only
+/// and there is nothing to ask. (The reverse — RF protocol without an
+/// address — is the assembly's finding.)
+fn rf_port_has_protocol(layout: &Layout<'_>) -> CheckResult {
+    let silent: Vec<String> = layout
+        .ports
+        .iter()
+        .filter(|p| {
+            let addressed = p
+                .get("comm_id")
+                .and_then(Value::as_str)
+                .is_some_and(|s| !s.trim().is_empty());
+            let has_protocol = p
+                .get("direct_comm")
+                .and_then(|dc| dc.get("protocol_id"))
+                .and_then(Value::as_str)
+                .is_some_and(|s| !s.trim().is_empty());
+            addressed && !has_protocol
+        })
+        .map(|p| port_name(p))
+        .collect();
+    if silent.is_empty() {
+        CheckResult::passed(cat::RF_PORT_HAS_PROTOCOL)
+    } else {
+        CheckResult::failed(
+            cat::RF_PORT_HAS_PROTOCOL,
+            format!(
+                "통신 ID 는 있는데 규약이 없는 포트 {}개: {} — 설비 타입의 포트에 규약을 지정하세요",
+                silent.len(),
+                summarise(&silent)
+            ),
+        )
+    }
+}
+
+/// A job template step's literal `target` has to be something in this layout —
+/// a node id, a port id or a port alias. `{placeholder}` targets are filled by
+/// the order and are not judged here.
+fn instruction_targets_resolve(layout: &Layout<'_>, skeletons: &[(String, Value)]) -> CheckResult {
+    let mut unresolved = Vec::new();
+    for (name, skeleton) in skeletons {
+        let Some(steps) = skeleton.as_array() else {
+            continue;
+        };
+        for (i, step) in steps.iter().enumerate() {
+            let Some(target) = step.get("target").and_then(Value::as_str) else {
+                continue;
+            };
+            let target = target.trim();
+            if target.is_empty() || target.contains('{') {
+                continue;
+            }
+            if !layout.names(target) {
+                unresolved.push(format!("「{name}」 {}단계 → {target}", i + 1));
+            }
+        }
+    }
+    if unresolved.is_empty() {
+        CheckResult::passed(cat::INSTRUCTION_TARGETS_RESOLVE)
+    } else {
+        CheckResult::failed(
+            cat::INSTRUCTION_TARGETS_RESOLVE,
+            format!(
+                "레이아웃에 없는 목적지를 가리키는 작업양식 단계 {}개: {} — 노드 id · 포트 id · 포트 별칭 중 하나여야 합니다",
+                unresolved.len(),
+                summarise(&unresolved)
+            ),
+        )
+    }
+}
+
+impl Layout<'_> {
+    /// Whether `target` names an enabled node, or an enabled port by id or alias.
+    fn names(&self, target: &str) -> bool {
+        self.nodes.contains_key(target)
+            || self.ports.iter().any(|p| {
+                p.get("id").and_then(Value::as_str) == Some(target)
+                    || p.get("label").and_then(Value::as_str) == Some(target)
+            })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::entities::gate_catalog::CheckStatus;
+    use serde_json::json;
+
+    fn node(id: &str, x: f64, y: f64) -> Value {
+        json!({ "id": id, "position": { "x": x, "y": y, "theta": 0.0 } })
+    }
+
+    fn link(id: &str, from: &str, to: &str) -> Value {
+        json!({ "id": id, "from": from, "to": to })
+    }
+
+    fn roster(units: usize) -> Value {
+        json!([{ "model_id": "m", "instances": (0..units).map(|i| format!("u{i}")).collect::<Vec<_>>() }])
+    }
+
+    /// A square loop with a port on `b` — everything passes.
+    fn square() -> Value {
+        json!({
+            "nodes": [node("a", 0.0, 0.0), node("b", 1.0, 0.0), node("c", 1.0, 1.0), node("d", 0.0, 1.0)],
+            "links": [link("ab", "a", "b"), link("bc", "b", "c"), link("cd", "c", "d"), link("da", "d", "a")],
+            "ports": [{ "id": "P1", "label": "입고", "node_id": "b" }]
+        })
+    }
+
+    fn run(assignments: &Value, overlay: Option<&Value>) -> Vec<CheckResult> {
+        evaluate(&Inputs {
+            assignments,
+            overlay,
+            charger_count: 1,
+            charger_ratio: 0.3,
+            skeletons: &[],
+        })
+    }
+
+    fn status(checks: &[CheckResult], key: &str) -> CheckStatus {
+        checks.iter().find(|c| c.key == key).expect(key).status
+    }
+
+    fn detail(checks: &[CheckResult], key: &str) -> String {
+        checks
+            .iter()
+            .find(|c| c.key == key)
+            .expect(key)
+            .detail
+            .clone()
+            .unwrap_or_default()
+    }
+
+    #[test]
+    fn a_clean_layout_with_a_robot_passes_every_field_check() {
+        let overlay = square();
+        let checks = run(&roster(1), Some(&overlay));
+        for c in &checks {
+            assert_eq!(c.status, CheckStatus::Passed, "{} — {:?}", c.key, c.detail);
+        }
+    }
+
+    #[test]
+    fn no_overlay_skips_the_layout_checks_but_still_judges_the_roster() {
+        let checks = run(&json!([]), None);
+        assert_eq!(status(&checks, cat::ROBOTS_ASSIGNED), CheckStatus::Failed);
+        assert_eq!(status(&checks, cat::ROBOTS_FIT_NODES), CheckStatus::Skipped);
+        assert_eq!(status(&checks, cat::LINKS_UNIQUE), CheckStatus::Skipped);
+        assert_eq!(
+            status(&checks, cat::INSTRUCTION_TARGETS_RESOLVE),
+            CheckStatus::Skipped
+        );
+    }
+
+    #[test]
+    fn an_empty_roster_fails_and_an_oversized_one_fails_the_node_fit() {
+        let overlay = square();
+        let checks = run(&json!([]), Some(&overlay));
+        assert_eq!(status(&checks, cat::ROBOTS_ASSIGNED), CheckStatus::Failed);
+        let checks = run(&roster(5), Some(&overlay));
+        assert_eq!(status(&checks, cat::ROBOTS_FIT_NODES), CheckStatus::Failed);
+        assert!(detail(&checks, cat::ROBOTS_FIT_NODES).contains("5대 > 켜진 노드 4개"));
+        // A disabled node is not a place to stand.
+        let mut off = square();
+        off["nodes"][3]["enabled"] = json!(false);
+        let checks = run(&roster(4), Some(&off));
+        assert_eq!(status(&checks, cat::ROBOTS_FIT_NODES), CheckStatus::Failed);
+    }
+
+    #[test]
+    fn chargers_are_ceil_of_ratio_times_robots() {
+        // 4 robots × 0.3 = 1.2 → 2 chargers needed; one is short, two is enough.
+        let overlay = square();
+        let short = evaluate(&Inputs {
+            assignments: &roster(4),
+            overlay: Some(&overlay),
+            charger_count: 1,
+            charger_ratio: 0.3,
+            skeletons: &[],
+        });
+        assert_eq!(status(&short, cat::CHARGERS_ENOUGH), CheckStatus::Failed);
+        assert!(detail(&short, cat::CHARGERS_ENOUGH).contains("1대 < 필요 2대"));
+        let enough = evaluate(&Inputs {
+            assignments: &roster(4),
+            overlay: Some(&overlay),
+            charger_count: 2,
+            charger_ratio: 0.3,
+            skeletons: &[],
+        });
+        assert_eq!(status(&enough, cat::CHARGERS_ENOUGH), CheckStatus::Passed);
+        assert_eq!(
+            cat::spec(cat::CHARGERS_ENOUGH).unwrap().severity,
+            cat::GateSeverity::Advisory
+        );
+    }
+
+    #[test]
+    fn a_second_link_on_the_same_pair_is_named_with_its_twin() {
+        let mut overlay = square();
+        overlay["links"]
+            .as_array_mut()
+            .unwrap()
+            .push(link("ab2", "a", "b"));
+        let checks = run(&roster(1), Some(&overlay));
+        assert_eq!(status(&checks, cat::LINKS_UNIQUE), CheckStatus::Failed);
+        assert!(detail(&checks, cat::LINKS_UNIQUE).contains("ab2 = ab (a→b)"));
+        // The way back is its own lane, not a duplicate.
+        let mut back = square();
+        back["links"]
+            .as_array_mut()
+            .unwrap()
+            .push(link("ba", "b", "a"));
+        assert_eq!(
+            status(&run(&roster(1), Some(&back)), cat::LINKS_UNIQUE),
+            CheckStatus::Passed
+        );
+    }
+
+    #[test]
+    fn zero_speed_fails_and_unspecified_speed_passes() {
+        let mut overlay = square();
+        overlay["links"][0]["speed_limit"] = json!(0);
+        overlay["links"][1]["speed_limit"] = json!(1.5);
+        let checks = run(&roster(1), Some(&overlay));
+        assert_eq!(
+            status(&checks, cat::LINK_SPEED_POSITIVE),
+            CheckStatus::Failed
+        );
+        assert!(detail(&checks, cat::LINK_SPEED_POSITIVE).contains("ab"));
+        assert!(!detail(&checks, cat::LINK_SPEED_POSITIVE).contains("bc"));
+    }
+
+    #[test]
+    fn crossing_links_are_reported_and_a_shared_node_is_not_a_crossing() {
+        // Diagonals of the square cross at the centre where there is no node.
+        let mut overlay = square();
+        overlay["links"]
+            .as_array_mut()
+            .unwrap()
+            .push(link("ac", "a", "c"));
+        overlay["links"]
+            .as_array_mut()
+            .unwrap()
+            .push(link("bd", "b", "d"));
+        let checks = run(&roster(1), Some(&overlay));
+        assert_eq!(
+            status(&checks, cat::LINKS_NOT_CROSSING),
+            CheckStatus::Failed
+        );
+        assert!(detail(&checks, cat::LINKS_NOT_CROSSING).contains("ac × bd"));
+        // Two links meeting at a node, and a link lying on top of a shorter
+        // collinear one from the same node.
+        let mut lane = json!({
+            "nodes": [node("a", 0.0, 0.0), node("b", 1.0, 0.0), node("c", 2.0, 0.0)],
+            "links": [link("ab", "a", "b"), link("bc", "b", "c"), link("cb", "c", "b"), link("ba", "b", "a")]
+        });
+        assert_eq!(
+            status(&run(&roster(1), Some(&lane)), cat::LINKS_NOT_CROSSING),
+            CheckStatus::Passed
+        );
+        lane["links"]
+            .as_array_mut()
+            .unwrap()
+            .push(link("ac", "a", "c"));
+        let checks = run(&roster(1), Some(&lane));
+        assert_eq!(
+            status(&checks, cat::LINKS_NOT_CROSSING),
+            CheckStatus::Failed
+        );
+        assert!(
+            detail(&checks, cat::LINKS_NOT_CROSSING).contains("ab × ac"),
+            "{}",
+            detail(&checks, cat::LINKS_NOT_CROSSING)
+        );
+    }
+
+    #[test]
+    fn a_port_on_a_node_nothing_drives_into_is_unreachable() {
+        // `e` is enabled and linked only outward — a port there cannot be served.
+        let mut overlay = square();
+        overlay["nodes"]
+            .as_array_mut()
+            .unwrap()
+            .push(node("e", 2.0, 0.0));
+        overlay["links"]
+            .as_array_mut()
+            .unwrap()
+            .push(link("eb", "e", "b"));
+        overlay["ports"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!({ "id": "P2", "node_id": "e" }));
+        let checks = run(&roster(1), Some(&overlay));
+        assert_eq!(status(&checks, cat::PORT_REACHABLE), CheckStatus::Failed);
+        assert!(detail(&checks, cat::PORT_REACHABLE).contains("P2 @ e (들어오는 링크 없음)"));
+        // A port on a switched-off node, and a switched-off port on it (ignored).
+        let mut off = square();
+        off["nodes"][1]["enabled"] = json!(false);
+        off["ports"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!({ "id": "P3", "node_id": "b", "enabled": false }));
+        let checks = run(&roster(1), Some(&off));
+        assert!(detail(&checks, cat::PORT_REACHABLE).contains("입고 @ b (노드가 꺼져 있음)"));
+        assert!(!detail(&checks, cat::PORT_REACHABLE).contains("P3"));
+        // A lone node is its own destination.
+        let lone =
+            json!({ "nodes": [node("a", 0.0, 0.0)], "ports": [{ "id": "P", "node_id": "a" }] });
+        assert_eq!(
+            status(&run(&roster(1), Some(&lone)), cat::PORT_REACHABLE),
+            CheckStatus::Passed
+        );
+    }
+
+    #[test]
+    fn an_addressed_port_without_a_protocol_is_silent() {
+        let mut overlay = square();
+        overlay["ports"] = json!([
+            { "id": "P1", "node_id": "b", "comm_id": "RF-01" },
+            { "id": "P2", "node_id": "b", "comm_id": "RF-02", "direct_comm": { "protocol_id": "p" } },
+            { "id": "P3", "node_id": "b" },
+            { "id": "P4", "node_id": "b", "comm_id": "RF-04", "enabled": false }
+        ]);
+        let checks = run(&roster(1), Some(&overlay));
+        assert_eq!(
+            status(&checks, cat::RF_PORT_HAS_PROTOCOL),
+            CheckStatus::Failed
+        );
+        let d = detail(&checks, cat::RF_PORT_HAS_PROTOCOL);
+        assert!(d.contains("1개: P1"), "{d}");
+    }
+
+    #[test]
+    fn literal_targets_must_name_a_node_or_a_port_and_placeholders_are_not_judged() {
+        let overlay = square();
+        let skeletons = vec![(
+            "입고".to_owned(),
+            json!([
+                { "kind": "Primitive", "action": "move", "target": "{from}" },
+                { "kind": "Primitive", "action": "move", "target": "a" },
+                { "kind": "Primitive", "action": "pick", "target": "입고" },
+                { "kind": "Primitive", "action": "drop", "target": "N-99" }
+            ]),
+        )];
+        let checks = evaluate(&Inputs {
+            assignments: &roster(1),
+            overlay: Some(&overlay),
+            charger_count: 1,
+            charger_ratio: 0.3,
+            skeletons: &skeletons,
+        });
+        assert_eq!(
+            status(&checks, cat::INSTRUCTION_TARGETS_RESOLVE),
+            CheckStatus::Failed
+        );
+        let d = detail(&checks, cat::INSTRUCTION_TARGETS_RESOLVE);
+        assert!(d.contains("「입고」 4단계 → N-99"), "{d}");
+        assert!(!d.contains("3단계"), "{d}");
+    }
+}
