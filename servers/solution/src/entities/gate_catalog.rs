@@ -62,15 +62,18 @@ const fn spec_of(key: &'static str, group: GateGroup, severity: GateSeverity) ->
 pub const ROBOTS_ASSIGNED: &str = "robots_assigned";
 pub const ROBOTS_FIT_NODES: &str = "robots_fit_nodes";
 pub const CHARGERS_ENOUGH: &str = "chargers_enough";
+pub const PAYLOAD_HANDLING_COVERED: &str = "payload_handling_covered";
 pub const ROUTE_CONNECTED: &str = "route_connected";
 pub const LINKS_UNIQUE: &str = "links_unique";
 pub const LINK_SPEED_POSITIVE: &str = "link_speed_positive";
 pub const LINKS_NOT_CROSSING: &str = "links_not_crossing";
 pub const PORT_REACHABLE: &str = "port_reachable";
+pub const WAIT_NODES_ENOUGH: &str = "wait_nodes_enough";
 pub const LINK_FITS_TWO_ROBOTS: &str = "link_fits_two_robots";
 pub const PARALLEL_LINKS_SPACED: &str = "parallel_links_spaced";
 pub const TWO_WAY_LINK_WIDE: &str = "two_way_link_wide";
 pub const TURNING_RADIUS_FITS: &str = "turning_radius_fits";
+pub const LINKS_AVOID_WALLS: &str = "links_avoid_walls";
 pub const RF_PORT_HAS_PROTOCOL: &str = "rf_port_has_protocol";
 pub const INSTRUCTION_TARGETS_RESOLVE: &str = "instruction_targets_resolve";
 pub const PINS_RESOLVE: &str = "pins_resolve";
@@ -81,9 +84,10 @@ pub const CONTRACT: &str = "contract";
 
 /// Everything the gate knows how to record, in display order. The S1 field
 /// checks (`gate_checks`), the S2 geometry checks (`gate_geometry`), the
-/// layout · pin checks (`solutions::promote`), and the three MS-006 checks
-/// recorded as `skipped` until their engines land. The rest of the #209 field
-/// list joins as its material arrives (TASK-165 S3+).
+/// checks (`solutions::promote`), the S3 declaration · topology checks
+/// (`gate_checks` · `gate_geometry`), and the three MS-006 checks recorded as
+/// `skipped` until their engines land. The rest of the #209 field list joins
+/// as its material arrives (TASK-165 S4+).
 pub const CATALOG: &[CheckSpec] = &[
     spec_of(
         ROBOTS_ASSIGNED,
@@ -99,6 +103,11 @@ pub const CATALOG: &[CheckSpec] = &[
         CHARGERS_ENOUGH,
         GateGroup::Composition,
         GateSeverity::Advisory,
+    ),
+    spec_of(
+        PAYLOAD_HANDLING_COVERED,
+        GateGroup::Composition,
+        GateSeverity::Blocking,
     ),
     spec_of(
         ROUTE_CONNECTED,
@@ -122,6 +131,11 @@ pub const CATALOG: &[CheckSpec] = &[
         GateSeverity::Blocking,
     ),
     spec_of(
+        WAIT_NODES_ENOUGH,
+        GateGroup::RouteGraph,
+        GateSeverity::Advisory,
+    ),
+    spec_of(
         LINK_FITS_TWO_ROBOTS,
         GateGroup::Geometry,
         GateSeverity::Blocking,
@@ -138,6 +152,11 @@ pub const CATALOG: &[CheckSpec] = &[
     ),
     spec_of(
         TURNING_RADIUS_FITS,
+        GateGroup::Geometry,
+        GateSeverity::Blocking,
+    ),
+    spec_of(
+        LINKS_AVOID_WALLS,
         GateGroup::Geometry,
         GateSeverity::Blocking,
     ),

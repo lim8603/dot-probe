@@ -72,7 +72,7 @@ impl LabelRuleKind {
 }
 
 const SPEC: ListSpec = ListSpec {
-    // `payload_rows` (0070) = `payloads` + `instance_count`; writes go to the table.
+    // `payload_rows` (0070 · 0078) = `payloads` + `instance_count` + `solution_count`; writes go to the table.
     table: "payload_rows",
     sortable: &[
         "name",
@@ -116,6 +116,9 @@ pub struct Payload {
     pub is_system: bool,
     /// Payload instances of this type — non-zero refuses the delete (409).
     pub instance_count: i64,
+    /// Solutions declaring this type (`solutions.payload_ids`, 0078) — JSON, no
+    /// FK, so this count is what keeps a declaration from dangling (409).
+    pub solution_count: i64,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
 }
@@ -298,6 +301,12 @@ async fn delete(
         return Err(ApiError::Conflict(format!(
             "payload type is used by {} payload instance(s)",
             current.instance_count
+        )));
+    }
+    if current.solution_count > 0 {
+        return Err(ApiError::Conflict(format!(
+            "payload type is declared by {} solution(s)",
+            current.solution_count
         )));
     }
     let result = sqlx::query(

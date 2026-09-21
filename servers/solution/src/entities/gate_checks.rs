@@ -1,5 +1,5 @@
 //! Promotion gate — the checks the server can judge from what a solution
-//! already holds (TASK-165 S1 · ADR-075 §검사 카탈로그).
+//! already holds (TASK-165 S1 · S3 · ADR-075 §검사 카탈로그).
 //!
 //! Every function here is pure over the **enriched** overlay (ADR-075 결정 6 —
 //! the stored copy has its port facts stripped), the roster, and a few counts
@@ -26,7 +26,35 @@ pub(crate) struct Inputs<'a> {
     pub charger_ratio: f64,
     /// The declared job templates: `(name, mission_skeleton)`.
     pub skeletons: &'a [(String, Value)],
+    /// The declared payload types (`solutions.payload_ids`, S3) that exist.
+    pub payloads: &'a [DeclaredPayload],
+    /// Declared payload ids that no longer resolve to a row.
+    pub payloads_missing: usize,
+    /// The roster's models — how each one carries.
+    pub models: &'a [AssignedModel],
 }
+
+/// One declared payload type, in metres (`payloads` row).
+#[derive(Debug, Clone)]
+pub(crate) struct DeclaredPayload {
+    pub name: String,
+    /// `HandlingKind` code (`standard_single` · `standard_stacked` · `fork_stacked`); `None` = not entered.
+    pub handling: Option<String>,
+    pub length_m: Option<f64>,
+    pub width_m: Option<f64>,
+}
+
+/// One assigned robot model's handling facts.
+#[derive(Debug, Clone)]
+pub(crate) struct AssignedModel {
+    /// `robot_kind` (`forklift` carries pallets on its forks).
+    pub kind: String,
+    /// Enabled `payload_slots` cells — zero = carries nothing on board.
+    pub slots: usize,
+}
+
+pub(crate) const FORKLIFT: &str = "forklift";
+pub(crate) const FORK_STACKED: &str = "fork_stacked";
 
 const NO_OVERLAY: &str = "오버레이가 먼저 구조 검증을 통과해야 합니다";
 const IDS_SHOWN: usize = 5;
@@ -34,7 +62,10 @@ const IDS_SHOWN: usize = 5;
 /// The S1 checks, in no particular order — the caller sorts by catalogue.
 pub(crate) fn evaluate(inputs: &Inputs<'_>) -> Vec<CheckResult> {
     let robots = robot_count(inputs.assignments);
-    let mut out = vec![robots_assigned(robots)];
+    let mut out = vec![
+        robots_assigned(robots),
+        payload_handling_covered(inputs.payloads, inputs.payloads_missing, inputs.models),
+    ];
     match inputs.overlay.and_then(Value::as_object) {
         None => {
             for key in [
@@ -44,6 +75,7 @@ pub(crate) fn evaluate(inputs: &Inputs<'_>) -> Vec<CheckResult> {
                 cat::LINK_SPEED_POSITIVE,
                 cat::LINKS_NOT_CROSSING,
                 cat::PORT_REACHABLE,
+                cat::WAIT_NODES_ENOUGH,
                 cat::RF_PORT_HAS_PROTOCOL,
                 cat::INSTRUCTION_TARGETS_RESOLVE,
             ] {
@@ -62,6 +94,7 @@ pub(crate) fn evaluate(inputs: &Inputs<'_>) -> Vec<CheckResult> {
             out.push(link_speed_positive(&layout));
             out.push(links_not_crossing(&layout));
             out.push(port_reachable(&layout));
+            out.push(wait_nodes_enough(&layout, robots));
             out.push(rf_port_has_protocol(&layout));
             out.push(instruction_targets_resolve(&layout, inputs.skeletons));
         }
@@ -136,6 +169,10 @@ pub(crate) struct Layout<'a> {
     /// Enabled links whose endpoints are enabled nodes.
     pub links: Vec<Link<'a>>,
     pub ports: Vec<&'a Value>,
+    /// Enabled nodes flagged `service_point` (parking · maintenance spot).
+    pub service_points: Vec<&'a str>,
+    /// Polygons of enabled `wait` zones.
+    pub wait_zones: Vec<Vec<[f64; 2]>>,
 }
 
 pub(crate) struct Link<'a> {
@@ -182,10 +219,29 @@ impl<'a> Layout<'a> {
             .iter()
             .filter(|p| port_enabled(p))
             .collect();
+        let service_points = items(obj, "nodes")
+            .iter()
+            .filter(|n| is_enabled(n))
+            .filter(|n| n.get("service_point").and_then(Value::as_bool) == Some(true))
+            .filter_map(|n| n.get("id").and_then(Value::as_str))
+            .collect();
+        let wait_zones = items(obj, "zones")
+            .iter()
+            .filter(|z| is_enabled(z))
+            .filter(|z| z.get("taxonomy").and_then(Value::as_str) == Some("wait"))
+            .filter_map(|z| z.get("polygon").and_then(Value::as_array))
+            .map(|ring| {
+                ring.iter()
+                    .filter_map(|p| Some([p.get(0)?.as_f64()?, p.get(1)?.as_f64()?]))
+                    .collect()
+            })
+            .collect();
         Self {
             nodes,
             links,
             ports,
+            service_points,
+            wait_zones,
         }
     }
 }
@@ -226,6 +282,119 @@ fn summarise(items: &[String]) -> String {
 
 /// Two enabled links from the same node to the same node draw on top of each
 /// other — the second is invisible in the editor and doubles the edge.
+/// Master #209 「팔레트 운반 로봇 유무」: every declared payload must have a
+/// robot in the roster that can carry it — a `fork_stacked` payload needs a
+/// forklift, anything else needs a model with at least one payload slot. No
+/// declaration = nothing to judge = `skipped` (the declaration lives on the
+/// composition tab); a payload without a handling code is unknown, not fine.
+fn payload_handling_covered(
+    payloads: &[DeclaredPayload],
+    missing: usize,
+    models: &[AssignedModel],
+) -> CheckResult {
+    if missing > 0 {
+        return CheckResult::failed(
+            cat::PAYLOAD_HANDLING_COVERED,
+            format!(
+                "선언한 운반물 {missing}개가 기준정보에 없습니다 — 구성 탭 「운반물」에서 선언을 고치세요"
+            ),
+        );
+    }
+    if payloads.is_empty() {
+        return CheckResult::skipped(
+            cat::PAYLOAD_HANDLING_COVERED,
+            "이 솔루션이 나르는 운반물을 선언하지 않았습니다 — 구성 탭 「운반물」에서 고르세요",
+        );
+    }
+    let has_forklift = models.iter().any(|m| m.kind == FORKLIFT);
+    let has_slots = models.iter().any(|m| m.slots > 0);
+    let mut uncovered = Vec::new();
+    let mut unknown = Vec::new();
+    for p in payloads {
+        match p.handling.as_deref() {
+            Some(FORK_STACKED) => {
+                if !has_forklift {
+                    uncovered.push(format!("「{}」(팔레트 — 포크 로봇 없음)", p.name));
+                }
+            }
+            Some(_) => {
+                if !has_slots {
+                    uncovered.push(format!("「{}」(적재 자리가 있는 로봇 없음)", p.name));
+                }
+            }
+            None => unknown.push(p.name.clone()),
+        }
+    }
+    if !uncovered.is_empty() {
+        CheckResult::failed(
+            cat::PAYLOAD_HANDLING_COVERED,
+            format!(
+                "배정 로봇이 나를 수 없는 운반물 {}개: {} — 그 운반물을 다루는 로봇 모델을 배정하거나 선언에서 빼세요",
+                uncovered.len(),
+                summarise(&uncovered)
+            ),
+        )
+    } else if !unknown.is_empty() {
+        CheckResult::skipped(
+            cat::PAYLOAD_HANDLING_COVERED,
+            format!(
+                "적재 방식이 없는 운반물 {}개: {} — 운반물 기준정보에 적재 방식을 입력하세요",
+                unknown.len(),
+                summarise(&unknown)
+            ),
+        )
+    } else {
+        CheckResult::passed(cat::PAYLOAD_HANDLING_COVERED)
+    }
+}
+
+/// Master #209 「대기 노드」: an idle robot needs somewhere to stand that is
+/// not a lane. Wait-capable = enabled nodes flagged `service_point`, plus
+/// enabled nodes inside an enabled `wait` zone. Advisory — a site may park on
+/// chargers or work nodes on purpose.
+fn wait_nodes_enough(layout: &Layout<'_>, robots: usize) -> CheckResult {
+    let capable = layout
+        .nodes
+        .iter()
+        .filter(|(id, pos)| {
+            layout.service_points.contains(id)
+                || pos.is_some_and(|p| layout.wait_zones.iter().any(|ring| inside(p, ring)))
+        })
+        .count();
+    if capable < robots {
+        CheckResult::failed(
+            cat::WAIT_NODES_ENOUGH,
+            format!(
+                "대기 가능 노드 {capable}개 < 배정 로봇 {robots}대 — 노드 카드에서 「정비 · 대기 지점」을 켜거나 대기 영역을 그리세요"
+            ),
+        )
+    } else {
+        CheckResult::passed(cat::WAIT_NODES_ENOUGH)
+    }
+}
+
+/// Ray casting; the boundary is not worth a rule of its own here.
+fn inside(point: [f64; 2], ring: &[[f64; 2]]) -> bool {
+    let mut hit = false;
+    let count = ring.len();
+    if count < 3 {
+        return false;
+    }
+    let mut prev = count - 1;
+    for (idx, &here) in ring.iter().enumerate() {
+        let before = ring[prev];
+        if (here[1] > point[1]) != (before[1] > point[1]) {
+            let cross_x =
+                (before[0] - here[0]) * (point[1] - here[1]) / (before[1] - here[1]) + here[0];
+            if point[0] < cross_x {
+                hit = !hit;
+            }
+        }
+        prev = idx;
+    }
+    hit
+}
+
 fn links_unique(layout: &Layout<'_>) -> CheckResult {
     let mut seen: HashMap<(&str, &str), &str> = HashMap::new();
     let mut dupes = Vec::new();
@@ -509,15 +678,20 @@ mod tests {
         json!([{ "model_id": "m", "instances": (0..units).map(|i| format!("u{i}")).collect::<Vec<_>>() }])
     }
 
-    /// A square loop with a port on `b` — everything passes.
+    /// A square loop with a port on `b` and a wait spot on `a` — everything passes.
     fn square() -> Value {
         json!({
-            "nodes": [node("a", 0.0, 0.0), node("b", 1.0, 0.0), node("c", 1.0, 1.0), node("d", 0.0, 1.0)],
+            "nodes": [
+                { "id": "a", "position": { "x": 0.0, "y": 0.0, "theta": 0.0 }, "service_point": true },
+                node("b", 1.0, 0.0), node("c", 1.0, 1.0), node("d", 0.0, 1.0)
+            ],
             "links": [link("ab", "a", "b"), link("bc", "b", "c"), link("cd", "c", "d"), link("da", "d", "a")],
             "ports": [{ "id": "P1", "label": "입고", "node_id": "b" }]
         })
     }
 
+    /// One box declared, one slotted AMR in the roster — the handling check has
+    /// something to pass on.
     fn run(assignments: &Value, overlay: Option<&Value>) -> Vec<CheckResult> {
         evaluate(&Inputs {
             assignments,
@@ -525,7 +699,44 @@ mod tests {
             charger_count: 1,
             charger_ratio: 0.3,
             skeletons: &[],
+            payloads: &[payload("상자", Some("standard_single"))],
+            payloads_missing: 0,
+            models: &[model("amr", 1)],
         })
+    }
+
+    fn payload(name: &str, handling: Option<&str>) -> DeclaredPayload {
+        DeclaredPayload {
+            name: name.to_owned(),
+            handling: handling.map(str::to_owned),
+            length_m: Some(1.2),
+            width_m: Some(1.0),
+        }
+    }
+
+    fn model(kind: &str, slots: usize) -> AssignedModel {
+        AssignedModel {
+            kind: kind.to_owned(),
+            slots,
+        }
+    }
+
+    fn run_handling(payloads: &[DeclaredPayload], models: &[AssignedModel]) -> CheckResult {
+        let overlay = square();
+        let checks = evaluate(&Inputs {
+            assignments: &roster(1),
+            overlay: Some(&overlay),
+            charger_count: 1,
+            charger_ratio: 0.3,
+            skeletons: &[],
+            payloads,
+            payloads_missing: 0,
+            models,
+        });
+        checks
+            .into_iter()
+            .find(|c| c.key == cat::PAYLOAD_HANDLING_COVERED)
+            .expect("handling check")
     }
 
     fn status(checks: &[CheckResult], key: &str) -> CheckStatus {
@@ -588,6 +799,9 @@ mod tests {
             charger_count: 1,
             charger_ratio: 0.3,
             skeletons: &[],
+            payloads: &[],
+            payloads_missing: 0,
+            models: &[],
         });
         assert_eq!(status(&short, cat::CHARGERS_ENOUGH), CheckStatus::Failed);
         assert!(detail(&short, cat::CHARGERS_ENOUGH).contains("1대 < 필요 2대"));
@@ -597,6 +811,9 @@ mod tests {
             charger_count: 2,
             charger_ratio: 0.3,
             skeletons: &[],
+            payloads: &[],
+            payloads_missing: 0,
+            models: &[],
         });
         assert_eq!(status(&enough, cat::CHARGERS_ENOUGH), CheckStatus::Passed);
         assert_eq!(
@@ -759,6 +976,9 @@ mod tests {
             charger_count: 1,
             charger_ratio: 0.3,
             skeletons: &skeletons,
+            payloads: &[],
+            payloads_missing: 0,
+            models: &[],
         });
         assert_eq!(
             status(&checks, cat::INSTRUCTION_TARGETS_RESOLVE),
@@ -767,5 +987,50 @@ mod tests {
         let d = detail(&checks, cat::INSTRUCTION_TARGETS_RESOLVE);
         assert!(d.contains("「입고」 4단계 → N-99"), "{d}");
         assert!(!d.contains("3단계"), "{d}");
+    }
+
+    #[test]
+    fn a_pallet_needs_a_forklift_and_a_box_needs_a_slot_and_no_declaration_is_skipped() {
+        assert_eq!(run_handling(&[], &[]).status, CheckStatus::Skipped);
+        let pallet = [payload("파렛트", Some("fork_stacked"))];
+        let amr = [model("amr", 1)];
+        let c = run_handling(&pallet, &amr);
+        assert_eq!(c.status, CheckStatus::Failed);
+        assert!(
+            c.detail
+                .as_deref()
+                .unwrap_or("")
+                .contains("「파렛트」(팔레트 — 포크 로봇 없음)"),
+            "{c:?}"
+        );
+        let fork = [model("forklift", 0)];
+        assert_eq!(run_handling(&pallet, &fork).status, CheckStatus::Passed);
+        // A box on a forklift with no slots: nothing on board to put it in.
+        let boxed = [payload("상자", Some("standard_single"))];
+        assert_eq!(run_handling(&boxed, &fork).status, CheckStatus::Failed);
+        assert_eq!(run_handling(&boxed, &amr).status, CheckStatus::Passed);
+        // No handling code = unknown, never a pass.
+        let blank = [payload("미상", None)];
+        let c = run_handling(&blank, &amr);
+        assert_eq!(c.status, CheckStatus::Skipped);
+        assert!(c.detail.as_deref().unwrap_or("").contains("미상"), "{c:?}");
+    }
+
+    #[test]
+    fn wait_nodes_are_service_points_or_nodes_inside_wait_zones() {
+        let mut overlay = square();
+        // Two robots, one service point (`a`).
+        let c = run(&roster(2), Some(&overlay));
+        assert_eq!(status(&c, cat::WAIT_NODES_ENOUGH), CheckStatus::Failed);
+        assert!(detail(&c, cat::WAIT_NODES_ENOUGH).contains("1개 < 배정 로봇 2대"));
+        // Plus a wait zone around `c`.
+        overlay["zones"] = json!([{ "id": "w", "taxonomy": "wait",
+            "polygon": [[0.9, 0.9], [1.1, 0.9], [1.1, 1.1], [0.9, 1.1]] }]);
+        let c = run(&roster(2), Some(&overlay));
+        assert_eq!(status(&c, cat::WAIT_NODES_ENOUGH), CheckStatus::Passed);
+        // A disabled zone does not count.
+        overlay["zones"][0]["enabled"] = json!(false);
+        let c = run(&roster(2), Some(&overlay));
+        assert_eq!(status(&c, cat::WAIT_NODES_ENOUGH), CheckStatus::Failed);
     }
 }

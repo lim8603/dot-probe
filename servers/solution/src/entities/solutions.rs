@@ -124,6 +124,10 @@ pub struct Solution {
     /// 별개 두 루트).
     pub work_instruction_ids: Value,
     pub job_template_ids: Value,
+    /// Declared payload types `["<uuid>", …]` (TASK-165 S3, 0078) — what this
+    /// solution carries. Not versioned, so no pin: the gate reads the rows as
+    /// they are (`payload_handling_covered` · the loaded geometry envelope).
+    pub payload_ids: Value,
     /// Gate checks this solution excuses `[{ key, reason, waived_by, waived_at }]`
     /// (ADR-075 결정 4, 0075). A failed check with a waiver records as `waived`
     /// and does not block promotion; a check that passes ignores its waiver.
@@ -185,6 +189,9 @@ pub struct CreateSolution {
     pub work_instruction_ids: Value,
     #[serde(default = "empty_array")]
     pub job_template_ids: Value,
+    /// Declared payload types `["<uuid>", …]` (TASK-165 S3).
+    #[serde(default = "empty_array")]
+    pub payload_ids: Value,
     #[serde(default = "default_profile")]
     pub environment_profile: String,
     /// Organization label; `null` clears it.
@@ -208,6 +215,8 @@ pub struct UpdateSolution {
     pub work_instruction_ids: Value,
     #[serde(default = "empty_array")]
     pub job_template_ids: Value,
+    #[serde(default = "empty_array")]
+    pub payload_ids: Value,
     /// Retired input (ADR-067 결정 4): re-pin is the background **version**
     /// axis only. A present key is refused (422) — see `CreateSolution`.
     #[serde(default)]
@@ -479,11 +488,11 @@ async fn create(
             (name, map_id, robot_assignments, policy_json,
              sw_package_ids, environment_profile, organization_id, map_version_id,
              sim_order_sw_instance_id, sim_robot_sw_instance_id,
-             work_instruction_ids, job_template_ids)
+             work_instruction_ids, job_template_ids, payload_ids)
          VALUES ($1, $2, $3, $4, $5, $6, $7,
                  COALESCE($8, (SELECT id FROM map_versions WHERE map_id = $2
                                 ORDER BY version_no DESC LIMIT 1)),
-                 $9, $10, $11, $12)
+                 $9, $10, $11, $12, $13)
          RETURNING *",
     )
     .bind(&body.name)
@@ -498,6 +507,7 @@ async fn create(
     .bind(body.sim_robot_sw_instance_id)
     .bind(&body.work_instruction_ids)
     .bind(&body.job_template_ids)
+    .bind(&body.payload_ids)
     .fetch_one(&state.pool)
     .await?;
     Ok((StatusCode::CREATED, Json(row)))
@@ -672,7 +682,7 @@ async fn update(
             organization_id = $7,
             map_version_id = COALESCE($8, map_version_id),
             sim_order_sw_instance_id = $9, sim_robot_sw_instance_id = $10,
-            work_instruction_ids = $11, job_template_ids = $12,
+            work_instruction_ids = $11, job_template_ids = $12, payload_ids = $13,
             version = version + 1, updated_at = now()
          WHERE id = $1 AND ($6::integer IS NULL OR version = $6) AND lifecycle = 'draft'
          RETURNING *",
@@ -689,6 +699,7 @@ async fn update(
     .bind(body.sim_robot_sw_instance_id)
     .bind(&body.work_instruction_ids)
     .bind(&body.job_template_ids)
+    .bind(&body.payload_ids)
     .fetch_optional(&state.pool)
     .await?;
     match row {
@@ -1218,8 +1229,8 @@ async fn clone_solution(
         "INSERT INTO solutions
             (name, map_id, robot_assignments, policy_json,
              sw_package_ids, environment_profile, map_version_id,
-             organization_id, work_instruction_ids, job_template_ids)
-         VALUES ($1, $2, $3, $4, $5, 'SIMULATION', $6, $7, $8, $9)
+             organization_id, work_instruction_ids, job_template_ids, payload_ids)
+         VALUES ($1, $2, $3, $4, $5, 'SIMULATION', $6, $7, $8, $9, $10)
          RETURNING *",
     )
     .bind(&name)
@@ -1233,6 +1244,7 @@ async fn clone_solution(
     .bind(source.organization_id)
     .bind(&source.work_instruction_ids)
     .bind(&source.job_template_ids)
+    .bind(&source.payload_ids)
     .fetch_one(&mut *tx)
     .await?;
     // ADR-020 축 2: clone = 배경 핀 유지 + **나머지 deep copy**, and the overlay
@@ -1349,8 +1361,9 @@ struct LayoutVerdict {
     overlay: Option<Value>,
 }
 
-/// The S1 field checks (TASK-165): the roster, the chargers, the route graph's
-/// finer defects, the ports and the declared job templates' targets.
+/// The S1 · S3 field checks (TASK-165): the roster, the chargers, the declared
+/// payloads, the route graph's finer defects, the wait spots, the ports and
+/// the declared job templates' targets.
 async fn field_checks(
     state: &AppState,
     current: &Solution,
@@ -1362,16 +1375,22 @@ async fn field_checks(
     };
     let skeletons = declared_skeletons(state, &current.job_template_ids).await?;
     let charger_ratio = super::settings::charger_ratio(&state.pool).await?;
+    let (payloads, payloads_missing) = declared_payloads(state, &current.payload_ids).await?;
+    let (robots, models) = assigned_envelopes(state, &current.robot_assignments).await?;
     let mut checks = super::gate_checks::evaluate(&super::gate_checks::Inputs {
         assignments: &current.robot_assignments,
         overlay,
         charger_count,
         charger_ratio,
         skeletons: &skeletons,
+        payloads: &payloads,
+        payloads_missing,
+        models: &models,
     });
-    // S2 geometry — the assigned models' envelopes against the drawing, with
-    // the pinned background's walls for lane widths nobody typed in.
-    let robots = assigned_envelopes(state, &current.robot_assignments).await?;
+    // S2 geometry — the assigned models' envelopes, loaded with what the
+    // solution declares it carries (S3), against the drawing, with the pinned
+    // background's walls for lane widths nobody typed in.
+    let robots = super::gate_geometry::loaded(robots, &payloads);
     let walls = match (overlay, current.map_version_id) {
         (Some(_), Some(version_id)) => {
             super::map_versions::structure_segments(state, current.map_id, version_id).await?
@@ -1388,20 +1407,75 @@ async fn field_checks(
     Ok(checks)
 }
 
-/// `(name, width_mm, depth_mm, drive, turning_radius_mm)` of one robot model.
+/// `(name, width_mm, depth_mm, drive, turning_radius_mm, robot_kind, payload_slots)`
+/// of one robot model.
 type EnvelopeRow = (
     String,
     Option<i32>,
     Option<i32>,
     Option<String>,
     Option<i32>,
+    String,
+    Value,
 );
 
-/// The roster's models as envelopes in metres — one per distinct model.
+/// `(name, handling, length_mm, width_mm)` of one payload type.
+type PayloadRow = (String, Option<String>, Option<i32>, Option<i32>);
+
+/// The declared payload types that exist, in metres, and how many declared
+/// ids resolve to nothing (a type deleted from under the declaration — the
+/// 0078 guard refuses that, so this is a belt for a broken brace).
+async fn declared_payloads(
+    state: &AppState,
+    declared: &Value,
+) -> ApiResult<(Vec<super::gate_checks::DeclaredPayload>, usize)> {
+    let mut ids: Vec<Uuid> = declared
+        .as_array()
+        .map(|items| {
+            items
+                .iter()
+                .filter_map(Value::as_str)
+                .filter_map(|s| Uuid::parse_str(s).ok())
+                .collect()
+        })
+        .unwrap_or_default();
+    ids.sort_unstable();
+    ids.dedup();
+    if ids.is_empty() {
+        return Ok((Vec::new(), 0));
+    }
+    let rows: Vec<PayloadRow> = sqlx::query_as(
+        "SELECT name, handling, length_mm, width_mm FROM payloads WHERE id = ANY($1) ORDER BY name",
+    )
+    .bind(&ids)
+    .fetch_all(&state.pool)
+    .await?;
+    let missing = ids.len().saturating_sub(rows.len());
+    let metres = |mm: Option<i32>| mm.map(|v| f64::from(v) / 1000.0);
+    Ok((
+        rows.into_iter()
+            .map(
+                |(name, handling, length, width)| super::gate_checks::DeclaredPayload {
+                    name,
+                    handling,
+                    length_m: metres(length),
+                    width_m: metres(width),
+                },
+            )
+            .collect(),
+        missing,
+    ))
+}
+
+/// The roster's models as envelopes in metres plus their handling facts —
+/// one per distinct model.
 async fn assigned_envelopes(
     state: &AppState,
     assignments: &Value,
-) -> ApiResult<Vec<super::gate_geometry::RobotEnvelope>> {
+) -> ApiResult<(
+    Vec<super::gate_geometry::RobotEnvelope>,
+    Vec<super::gate_checks::AssignedModel>,
+)> {
     let mut ids: Vec<Uuid> = assignments
         .as_array()
         .map(|rows| {
@@ -1414,28 +1488,38 @@ async fn assigned_envelopes(
     ids.sort_unstable();
     ids.dedup();
     if ids.is_empty() {
-        return Ok(Vec::new());
+        return Ok((Vec::new(), Vec::new()));
     }
     let rows: Vec<EnvelopeRow> = sqlx::query_as(
-        "SELECT name, width_mm, depth_mm, drive, turning_radius_mm
+        "SELECT name, width_mm, depth_mm, drive, turning_radius_mm, robot_kind, payload_slots
          FROM robot_models WHERE id = ANY($1) ORDER BY name",
     )
     .bind(&ids)
     .fetch_all(&state.pool)
     .await?;
     let metres = |mm: Option<i32>| mm.map(|v| f64::from(v) / 1000.0);
-    Ok(rows
-        .into_iter()
-        .map(
-            |(name, width, depth, drive, radius)| super::gate_geometry::RobotEnvelope {
-                name,
-                width_m: metres(width),
-                depth_m: metres(depth),
-                drive,
-                turning_radius_m: metres(radius),
-            },
-        )
-        .collect())
+    let mut envelopes = Vec::with_capacity(rows.len());
+    let mut models = Vec::with_capacity(rows.len());
+    for (name, width, depth, drive, radius, kind, slots) in rows {
+        // A stored slot array always deserializes (the write validated it);
+        // a row older than the column reads as no slots.
+        let slots: probe_world::CellArray = serde_json::from_value(slots).unwrap_or_default();
+        envelopes.push(super::gate_geometry::RobotEnvelope {
+            name,
+            width_m: metres(width),
+            depth_m: metres(depth),
+            drive,
+            turning_radius_m: metres(radius),
+            kind: kind.clone(),
+            slot_rows: slots.rows,
+            slot_cols: slots.cols,
+        });
+        models.push(super::gate_checks::AssignedModel {
+            kind,
+            slots: slots.enabled_count(),
+        });
+    }
+    Ok((envelopes, models))
 }
 
 /// Enabled charger placements: registered units of the `Charger` kind plus

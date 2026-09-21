@@ -3,17 +3,18 @@
 //!
 //! Pure over the enriched overlay, the assigned models' envelopes and the
 //! pinned background's structure (wall) segments. The robot envelope is the
-//! model's `width_mm` × `depth_mm`; the loaded footprint joins when the
-//! solution declares what it carries (S3) — until then the envelope is the
-//! robot alone. Nothing here invents a number: a missing dimension, an unknown
-//! corridor width or an undeclared drive records `skipped` with the reason.
+//! model's `width_mm` × `depth_mm`, widened by what the solution declares it
+//! carries ([`loaded`], S3): a payload on board fills its slots side by side,
+//! a pallet on forks rides in front of the body. Nothing here invents a
+//! number: a missing dimension, an unknown corridor width or an undeclared
+//! drive records `skipped` with the reason.
 
 use std::collections::HashMap;
 
 use serde_json::Value;
 
 use super::gate_catalog::{self as cat, CheckResult};
-use super::gate_checks::{Layout, Link};
+use super::gate_checks::{DeclaredPayload, FORK_STACKED, FORKLIFT, Layout, Link};
 
 /// One assigned robot model, in metres.
 pub(crate) struct RobotEnvelope {
@@ -24,6 +25,61 @@ pub(crate) struct RobotEnvelope {
     pub drive: Option<String>,
     /// Minimum turning radius — meaningful for `steering` drives only.
     pub turning_radius_m: Option<f64>,
+    /// `robot_kind` — a forklift carries in front, everything else on board.
+    pub kind: String,
+    /// `payload_slots` grid — cells across (`cols`) and along (`rows`) the body.
+    pub slot_rows: u32,
+    pub slot_cols: u32,
+}
+
+/// The envelopes once loaded with the widest declared payload each model can
+/// carry. A forklift takes `fork_stacked` payloads on its forks: width grows
+/// to the pallet, depth grows by the pallet's length. A model with slots takes
+/// the other kinds on board: `cols` payloads across, `rows` along — the
+/// payload's `width` lies across the body and its `length` along it (the
+/// footprint is a bound, not a placement). A payload without dimensions
+/// cannot widen anything and leaves the robot-only envelope in place; a model
+/// that carries nothing declared keeps its own.
+pub(crate) fn loaded(
+    robots: Vec<RobotEnvelope>,
+    payloads: &[DeclaredPayload],
+) -> Vec<RobotEnvelope> {
+    robots
+        .into_iter()
+        .map(|mut r| {
+            let (Some(w), Some(d)) = (r.width_m, r.depth_m) else {
+                return r;
+            };
+            let mut widest: Option<(f64, f64, &str)> = None;
+            for p in payloads {
+                let (Some(pw), Some(pl)) = (p.width_m, p.length_m) else {
+                    continue;
+                };
+                let fork = p.handling.as_deref() == Some(FORK_STACKED);
+                let (lw, ld) = if fork && r.kind == FORKLIFT {
+                    (w.max(pw), d + pl)
+                } else if !fork && r.slot_rows > 0 && r.slot_cols > 0 {
+                    (
+                        w.max(f64::from(r.slot_cols) * pw),
+                        d.max(f64::from(r.slot_rows) * pl),
+                    )
+                } else {
+                    continue;
+                };
+                if widest.is_none_or(|(bw, bd, _)| lw * ld > bw * bd) {
+                    widest = Some((lw, ld, p.name.as_str()));
+                }
+            }
+            if let Some((lw, ld, name)) = widest
+                && (lw > w || ld > d)
+            {
+                r.width_m = Some(lw);
+                r.depth_m = Some(ld);
+                r.name = format!("{} · 「{name}」 적재", r.name);
+            }
+            r
+        })
+        .collect()
 }
 
 pub(crate) struct Inputs<'a> {
@@ -51,6 +107,7 @@ pub(crate) fn evaluate(inputs: &Inputs<'_>) -> Vec<CheckResult> {
             cat::PARALLEL_LINKS_SPACED,
             cat::TWO_WAY_LINK_WIDE,
             cat::TURNING_RADIUS_FITS,
+            cat::LINKS_AVOID_WALLS,
         ]
         .into_iter()
         .map(|key| CheckResult::skipped(key, NO_OVERLAY))
@@ -71,7 +128,55 @@ pub(crate) fn evaluate(inputs: &Inputs<'_>) -> Vec<CheckResult> {
         parallel_links_spaced(&segments, inputs.robots),
         two_way_link_wide(&segments, inputs.robots, inputs.walls),
         turning_radius_fits(&segments, inputs.robots),
+        links_avoid_walls(&segments, inputs.walls),
     ]
+}
+
+/// B9 (ADR-020 §6): a link drawn through a wall is a route nobody can drive.
+/// A wall the link merely touches at a node is not crossed — the test is a
+/// proper crossing of the two segments. Walls unknown (background unreadable)
+/// is `skipped`; a background with no structure layer has no walls to cross.
+fn links_avoid_walls(segments: &[Seg<'_>], walls: Option<&[[[f64; 2]; 2]]>) -> CheckResult {
+    let Some(walls) = walls else {
+        return CheckResult::skipped(
+            cat::LINKS_AVOID_WALLS,
+            "핀된 배경의 벽을 읽을 수 없습니다 — 배경 버전을 다시 발행하세요",
+        );
+    };
+    let through: Vec<String> = segments
+        .iter()
+        .filter_map(|s| {
+            let hits = walls
+                .iter()
+                .filter(|[w1, w2]| crosses(s.a, s.b, *w1, *w2))
+                .count();
+            (hits > 0).then(|| format!("{} (벽 {hits}곳)", s.link.id))
+        })
+        .collect();
+    if through.is_empty() {
+        CheckResult::passed(cat::LINKS_AVOID_WALLS)
+    } else {
+        CheckResult::failed(
+            cat::LINKS_AVOID_WALLS,
+            format!(
+                "벽을 가로지르는 링크 {}개: {} — 노드를 옮기거나 문이면 예외로 두세요",
+                through.len(),
+                summarise(&through)
+            ),
+        )
+    }
+}
+
+/// Proper crossing of `ab` and `cd` — each segment's endpoints lie strictly
+/// on opposite sides of the other. Touching or collinear is not a crossing.
+fn crosses(a: [f64; 2], b: [f64; 2], c: [f64; 2], d: [f64; 2]) -> bool {
+    let ab = sub(b, a);
+    let cd = sub(d, c);
+    let d1 = cross(ab, sub(c, a));
+    let d2 = cross(ab, sub(d, a));
+    let d3 = cross(cd, sub(a, c));
+    let d4 = cross(cd, sub(b, c));
+    d1 * d2 < 0.0 && d3 * d4 < 0.0
 }
 
 /// A drawn link with both node positions known.
@@ -431,6 +536,18 @@ mod tests {
             depth_m: Some(d),
             drive: drive.map(str::to_owned),
             turning_radius_m: radius,
+            kind: "amr".to_owned(),
+            slot_rows: 1,
+            slot_cols: 1,
+        }
+    }
+
+    fn payload(name: &str, handling: &str, length: f64, width: f64) -> DeclaredPayload {
+        DeclaredPayload {
+            name: name.to_owned(),
+            handling: Some(handling.to_owned()),
+            length_m: Some(length),
+            width_m: Some(width),
         }
     }
 
@@ -472,6 +589,9 @@ mod tests {
             depth_m: None,
             drive: None,
             turning_radius_m: None,
+            kind: "amr".to_owned(),
+            slot_rows: 0,
+            slot_cols: 0,
         }];
         let checks_none = run(&overlay, &robots_without, None);
         for key in [
@@ -615,5 +735,72 @@ mod tests {
                 .contains("회전 반경이 없는"),
             "{c:?}"
         );
+    }
+
+    #[test]
+    fn a_loaded_robot_is_as_wide_as_what_it_carries() {
+        // 0.5 × 0.5 AMR with a 1 × 2 slot grid carrying 0.6 × 0.4 boxes:
+        // two across = 0.8 wide, one along = 0.6 deep.
+        let mut amr = robot("amr", 0.5, 0.5, Some("differential"), None);
+        amr.slot_rows = 1;
+        amr.slot_cols = 2;
+        let boxes = [payload("상자", "standard_single", 0.6, 0.4)];
+        let out = loaded(vec![amr], &boxes);
+        assert!(
+            (out[0].width_m.unwrap_or(0.0) - 0.8).abs() < 1e-9,
+            "{:?}",
+            out[0].width_m
+        );
+        assert!(
+            (out[0].depth_m.unwrap_or(0.0) - 0.6).abs() < 1e-9,
+            "{:?}",
+            out[0].depth_m
+        );
+        assert_eq!(out[0].name, "amr · 「상자」 적재");
+        // A forklift takes the pallet in front: depth grows by the pallet length.
+        let mut fork = robot("fork", 1.0, 2.0, Some("steering"), Some(1.5));
+        fork.kind = "forklift".to_owned();
+        fork.slot_rows = 0;
+        fork.slot_cols = 0;
+        let pallet = [payload("파렛트", "fork_stacked", 1.2, 1.0)];
+        let out = loaded(vec![fork], &pallet);
+        assert!(
+            (out[0].depth_m.unwrap_or(0.0) - 3.2).abs() < 1e-9,
+            "{:?}",
+            out[0].depth_m
+        );
+        assert!((out[0].width_m.unwrap_or(0.0) - 1.0).abs() < 1e-9);
+        // The AMR cannot carry the pallet and the forklift has no slots for the
+        // box — neither envelope moves for the other's payload.
+        let amr = robot("amr", 0.5, 0.5, Some("differential"), None);
+        let out = loaded(vec![amr], &pallet);
+        assert_eq!(out[0].name, "amr");
+        assert!((out[0].width_m.unwrap_or(0.0) - 0.5).abs() < 1e-9);
+    }
+
+    #[test]
+    fn a_link_through_a_wall_fails_and_a_wall_touched_at_a_node_does_not() {
+        let overlay = square();
+        let robots = [robot("r", 0.3, 0.3, Some("differential"), None)];
+        assert_eq!(
+            find(&run(&overlay, &robots, None), cat::LINKS_AVOID_WALLS).status,
+            CheckStatus::Skipped
+        );
+        assert_eq!(
+            find(&run(&overlay, &robots, Some(&[])), cat::LINKS_AVOID_WALLS).status,
+            CheckStatus::Passed
+        );
+        // A wall across `ab` (x = 0.5) and one ending exactly on node `c`.
+        let walls = [[[0.5, -1.0], [0.5, 1.0]], [[1.0, 1.0], [2.0, 2.0]]];
+        let c = find(
+            &run(&overlay, &robots, Some(&walls)),
+            cat::LINKS_AVOID_WALLS,
+        )
+        .clone();
+        assert_eq!(c.status, CheckStatus::Failed);
+        let d = c.detail.as_deref().unwrap_or("");
+        assert!(d.contains("ab (벽 1곳)"), "{d}");
+        assert!(!d.contains("bc"), "{d}");
+        assert!(!d.contains("cd"), "{d}");
     }
 }

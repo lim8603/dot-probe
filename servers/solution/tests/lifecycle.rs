@@ -1241,3 +1241,149 @@ async fn force_approval_requires_reason() {
     send(&fx.app, "DELETE", &format!("/api/v1/solutions/{id}"), None).await;
     teardown_seed(&fx.pool, &sol.hash).await;
 }
+
+/// TASK-165 S3: the declared payloads must have a robot that carries them, the
+/// idle robots need a wait spot, and a declared type cannot be deleted.
+#[tokio::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one solution walked through declaration, roster and overlay — the verdicts only make sense together"
+)]
+async fn promote_judges_declared_payloads_against_the_roster_and_counts_wait_spots() {
+    let Some(fx) = fixture().await else {
+        eprintln!("skipping: TEST_DATABASE_URL not set");
+        return;
+    };
+    let hash = seed_world_pack(&fx.pool).await;
+    let id = create_solution_on(&fx, &hash, "declares-payloads").await;
+    let roster = common::seed_roster(&fx.pool).await;
+    let model_id = Uuid::parse_str(roster[0]["model_id"].as_str().unwrap()).unwrap();
+    let (status, _) = send(
+        &fx.app,
+        "PUT",
+        &format!("/api/v1/solutions/{id}/robot-assignments"),
+        Some(json!({ "robot_assignments": roster })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+
+    // Nothing declared: the handling check is honest about having nothing to
+    // judge, and one robot with no wait spot is an advisory failure.
+    let (_, outcome) = send(
+        &fx.app,
+        "POST",
+        &format!("/api/v1/solutions/{id}/promote"),
+        Some(json!({})),
+    )
+    .await;
+    assert_eq!(outcome["promoted"], true, "{outcome}");
+    assert_eq!(
+        check(&outcome["gate"], "payload_handling_covered")["status"],
+        "skipped"
+    );
+    let wait = check(&outcome["gate"], "wait_nodes_enough");
+    assert_eq!(wait["status"], "failed", "{wait}");
+    assert_eq!(wait["severity"], "advisory");
+    // The seeded background has no readable source, so walls are unknown.
+    assert_eq!(
+        check(&outcome["gate"], "links_avoid_walls")["status"],
+        "skipped"
+    );
+
+    // A second draft on the same map declares a pallet — the roster is an AMR
+    // without slots, so nothing on it carries a pallet.
+    let draft = create_solution_on(&fx, &hash, "declares-pallet").await;
+    let pallet = common::seed_payload(&fx.pool, "fork_stacked").await;
+    let (status, _) = send(
+        &fx.app,
+        "PUT",
+        &format!("/api/v1/solutions/{draft}"),
+        Some(json!({
+            "name": "declares-pallet",
+            "robot_assignments": roster,
+            "payload_ids": [pallet],
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let (_, outcome) = send(
+        &fx.app,
+        "POST",
+        &format!("/api/v1/solutions/{draft}/promote"),
+        Some(json!({})),
+    )
+    .await;
+    assert_eq!(outcome["promoted"], false, "{outcome}");
+    let covered = check(&outcome["gate"], "payload_handling_covered");
+    assert_eq!(covered["status"], "failed", "{covered}");
+    assert!(
+        covered["detail"]
+            .as_str()
+            .unwrap()
+            .contains("포크 로봇 없음"),
+        "{covered}"
+    );
+
+    // A declared type cannot be deleted from under the solution.
+    let (status, body) = send(
+        &fx.app,
+        "DELETE",
+        &format!("/api/v1/payloads/{pallet}"),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+
+    // Make the model a forklift and flag the node as a wait spot: the pallet is
+    // covered, the loaded envelope widens (still fits a lone node), and the
+    // solution goes live with the wait check green.
+    sqlx::query("UPDATE robot_models SET robot_kind = 'forklift', drive = 'steering', turning_radius_mm = 1500, width_mm = 1000, depth_mm = 2000 WHERE id = $1")
+        .bind(model_id)
+        .execute(&fx.pool)
+        .await
+        .unwrap();
+    let mut overlay = common::promotable_overlay();
+    overlay["nodes"][0]["service_point"] = json!(true);
+    let (status, _) = send(
+        &fx.app,
+        "PUT",
+        &format!("/api/v1/solutions/{draft}/overlay"),
+        Some(json!({ "data": overlay })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let (_, outcome) = send(
+        &fx.app,
+        "POST",
+        &format!("/api/v1/solutions/{draft}/promote"),
+        Some(json!({})),
+    )
+    .await;
+    assert_eq!(outcome["promoted"], true, "{outcome}");
+    assert_eq!(
+        check(&outcome["gate"], "payload_handling_covered")["status"],
+        "passed"
+    );
+    assert_eq!(
+        check(&outcome["gate"], "wait_nodes_enough")["status"],
+        "passed"
+    );
+
+    // The overlay round-trips the flag — the editor reads what it saved.
+    let (_, saved) = send(
+        &fx.app,
+        "GET",
+        &format!("/api/v1/solutions/{draft}/overlay"),
+        None,
+    )
+    .await;
+    assert_eq!(saved["data"]["nodes"][0]["service_point"], true, "{saved}");
+
+    sql_cleanup(&fx.pool, &[&id, &draft]).await;
+    sqlx::query("DELETE FROM payloads WHERE id = $1")
+        .bind(pallet)
+        .execute(&fx.pool)
+        .await
+        .unwrap();
+    teardown_seed(&fx.pool, &hash).await;
+}

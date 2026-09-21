@@ -516,6 +516,14 @@ fn validate_nodes(obj: &serde_json::Map<String, Value>) -> Result<Vec<String>, A
         let (n, _) = item_object(node, &ctx, &mut seen)?;
         validate_pose(n, "position", &ctx)?;
         validate_enabled(n, &ctx)?;
+        // 정비 · 대기 지점 플래그 (probe-world `RouteNode.service_point`) — 있으면 bool.
+        if let Some(flag) = n.get("service_point")
+            && !flag.is_boolean()
+        {
+            return Err(ApiError::Validation(format!(
+                "{ctx}.service_point must be a boolean"
+            )));
+        }
         if let Some(constraints) = n.get("constraints") {
             let ok = constraints
                 .as_array()

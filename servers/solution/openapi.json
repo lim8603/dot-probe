@@ -663,6 +663,9 @@
             "format": "uuid",
             "description": "Organization label; `null` clears it."
           },
+          "payload_ids": {
+            "description": "Declared payload types `[\"<uuid>\", …]` (TASK-165 S3)."
+          },
           "policy_json": {},
           "robot_assignments": {},
           "sim_order_sw_instance_id": {
@@ -1854,6 +1857,7 @@
           "instance_tracking",
           "is_system",
           "instance_count",
+          "solution_count",
           "created_at",
           "updated_at"
         ],
@@ -1929,6 +1933,11 @@
           },
           "name": {
             "type": "string"
+          },
+          "solution_count": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Solutions declaring this type (`solutions.payload_ids`, 0078) — JSON, no\nFK, so this count is what keeps a declaration from dangling (409)."
           },
           "updated_at": {
             "type": "string",
@@ -3526,6 +3535,7 @@
           "job_template_pins",
           "work_instruction_ids",
           "job_template_ids",
+          "payload_ids",
           "gate_waivers",
           "created_at",
           "updated_at",
@@ -3573,6 +3583,9 @@
             ],
             "format": "uuid",
             "description": "Organization label (ADR-030). Independent of the pinned map's label —\neach is its own tag on its own object, and nothing requires them to\nagree, so a mismatch is not an error the UI should flag."
+          },
+          "payload_ids": {
+            "description": "Declared payload types `[\"<uuid>\", …]` (TASK-165 S3, 0078) — what this\nsolution carries. Not versioned, so no pin: the gate reads the rows as\nthey are (`payload_handling_covered` · the loaded geometry envelope)."
           },
           "policy_json": {},
           "protocol_pins": {
@@ -4456,6 +4469,7 @@
             "format": "uuid",
             "description": "Organization label; `null` clears it."
           },
+          "payload_ids": {},
           "policy_json": {},
           "robot_assignments": {},
           "sim_order_sw_instance_id": {
