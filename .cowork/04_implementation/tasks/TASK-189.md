@@ -2,7 +2,7 @@
 
 | 항목 | 값 |
 |---|---|
-| 상태 | **In Progress (#211)** — S1 Done · S2 · S3 대기 |
+| 상태 | **In Progress (#211)** — S1 테마 층 마침 · S2 · S3 대기 |
 | 담당 | Lux + Sage |
 | Milestone | MS-007 |
 | Intent | INT-005 |
