@@ -2,7 +2,7 @@
 
 | 항목 | 값 |
 |---|---|
-| 상태 | **Planned (#211)** — Master 승인(2026-09-22) · TASK-165 S4 뒤 착수 |
+| 상태 | **In Progress (#211)** — S1 Done · S2 · S3 대기 |
 | 담당 | Lux + Sage |
 | Milestone | MS-007 |
 | Intent | INT-005 |
@@ -22,7 +22,7 @@
 
 | # | 범위 | 상태 |
 |---|---|---|
-| S1 | **테마 층** — `theme.ts` 에 타이포 스케일(시안 12/13/16px 계열) · 컨트롤 기본 `size="small"`(TextField · Select · Button · Chip · IconButton · Pagination) · 간격 · 표 머리 · 칩 치수 · 페이지네이션 로케일 → 한 파일로 전 화면이 내려간다. 20 경로 × 4 뷰포트 스크린샷을 다시 찍어 시안과 나란히 대조 | 대기 |
+| S1 | **테마 층** — `theme.ts` 에 타이포 스케일(시안 12/13/16px 계열) · 컨트롤 기본 `size="small"`(TextField · Select · Button · Chip · IconButton · Pagination) · 간격 · 표 머리 · 칩 치수 · 페이지네이션 로케일 → 한 파일로 전 화면이 내려간다. 20 경로 × 4 뷰포트 스크린샷을 다시 찍어 시안과 나란히 대조 | **Done (#211)** |
 | S2 | **공통 조각** — 페이지 머리 카드 · 한 줄 필터 행(꺾임 금지) · 빈 상태(크기 · 문구) · 마스터-디테일 프레임(`CrudFormFrame` · `SolutionDetailFrame` 시안)을 `features/ui` 조각으로 세우고 화면들이 그것을 쓴다 | 대기 |
 | S3 | **화면별 잔차** — 33 시안을 화면과 1:1 로 대조해 남는 차이만 고친다(계약 · 관용구 우선 유지). 회귀 게이트 = e2e 전체 · vitest | 대기 |
 
@@ -31,3 +31,13 @@
 - 기능 제거 · 추가는 하지 않는다 — 있는 항목이 시안의 모양을 갖게 한다.
 - 아이콘은 `icon-map.md` 가 SSOT(표에 없는 이름을 추론하지 않는다).
 - 이 Task 가 닫히면 B75 를 종결한다.
+
+## S1 실물 (#211 · 2026-09-22)
+
+- **정본** = `design/design-system/tokens.json` · `README.md`(Master 가 Claude Design 에서 시안 32장 값 + 대비 보정 여덟으로 세움). 사본 = `client/src/theme/tokens.ts` — `tokens.test.ts` 가 JSON 과 항목마다 대조해 갈리면 실패한다(값은 정본에서 먼저 고친다).
+- `theme.ts` 82 → 약 440 줄. 팔레트: 라이트/다크 모두 토큰(주 · 보조 · 상태 넷 · 면 셋 · 글자 셋 · 테두리 둘 · action) + `palette.probe.*` 확장 칸 20(`textFaint` · `bgSubtle` · `chipBg` · `fillSuccess` · `warningText` · `errorText` · `errorBg` · `scrim` …) · 채움 위 글자 = 짝 토큰(`contrastText`, 다크 주색 · 오류 채움 위 `#121212`). 타이포: h5 = page-title 16 · h6 = panel-title 15 · subtitle1 = body-strong · subtitle2 = label · body1 13 · body2 12.5 · caption 12 · overline = table-head(11.5 · 600 · 대문자) · button 13/600 · 커스텀 `help` · `kpi` · `tag` · `badge` · `micro` · `code`. 컨트롤: `size="small"` 기본 10종 · 입력 34px · 버튼 6px 13px · 아이콘 버튼 28 · 칩 22px/pill(중립 = `chip-bg` · 성공 · 경고 = `fill-*`) · 메뉴 항목 32 · 배지 18. 면: Paper elevation1 = 테두리(그림자 없음) · 카드 outlined · 앱바 paper + 아래 선 · 표 머리 `bg-subtle` · 행 구분 `border-soft` · 선택 행 왼쪽 3px 주색 막대(Table · DataGrid · ListItemButton) · 다이얼로그 10px + `shadow-dialog` + `scrim` · 메뉴 · 팝오버 6px + `shadow-popover` · 드로어 `shadow-drawer` · Alert 네 색 = 배너 토큰. 툴팁 `disableInteractive`(열린 메뉴를 가리던 실결함 — e2e 로 잡음).
+- **영문 페이지네이션의 원인** = DataGrid 로케일 미주입(`@mui/x-data-grid/locales` 는 코어 로케일과 별개). 주입했고, koKR 도 「of」를 남기므로 「1–20 / 48」 언어 중립 표기를 로케일 뒤에 얹었다. `App.tsx` 는 `createAppTheme(mode, lang)`.
+- 게이트: tsc 0 · eslint 0 · vitest 341(+3) · e2e 109 통과 / 1 skip(첫 실행에서 툴팁이 열린 메뉴를 가린 실결함 하나 → `disableInteractive` 로 닫고 재실행 그린).
+- 조사 수치(다음 슬라이스 재료): 손지정 `size="small"` 401건/72파일(medium 명시 0 → 전부 중복, 걷어도 됨) · `fontSize` 리터럴 400건/20값(10.5~13 여섯 값이 76%) · Chip 132(sx 척도 손지정 40) · 채움 위 `#fff` 리터럴 16 · 다크 리터럴은 `RewindBar` 집중 · 공통 조각은 `features/ui` 가 아니라 `components/`(`CrudTable` · `MasterDetailLayout/Shell` · `EmptyState` · `CardRow` · `CrudForm/*`).
+- 스크린샷 21 경로 × 4 폭(1920/1536/1366/1280) + 다크 3장 = 세션 스크래치 `shots-after/`(저장소 밖). 시안과의 잔차 목록 = [TASK-189_residuals.md](TASK-189_residuals.md)(S2 공통 12 · S3 화면별 · 제외 · 범위 밖 · 디자인 되물음 7) → S2 · S3 의 입력.
+

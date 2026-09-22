@@ -19,7 +19,7 @@
 | 현재 Phase | Build |
 | 활성 Intent | INT-001 ~ INT-008 (Approved) |
 | 활성 Milestone | **MS-007 Solution Client(In Progress) · MS-005 Fleet · MS-008 오더·SW 축** — 병행. 현황 · 범위 = [milestone_registry.md](../04_implementation/milestone_registry.md) |
-| 활성 Task | **TASK-165 S0~S4 Done(#211 · S5 = MS-006 대기) → 추석 특별 TASK-189 시안 · 구현 디자인 정합(Planned · Master 「동기화」 대기) → TASK-190 전체 주석 정리(Planned).** 상세 = §활성 Task 요약 |
+| 활성 Task | **TASK-189 시안 · 구현 디자인 정합 In Progress(#211 · S1 테마 층 Done · S2 공통 조각 · S3 화면별 잔차 대기) → TASK-190 전체 주석 정리(Planned). TASK-165 는 S5(MS-006) 만 남았다.** 상세 = §활성 Task 요약 |
 | 상태 | **Green — #211(2026-09-22)**: 로컬 게이트 전부 그린(서버 338 · vitest 338 · e2e 109/1 skip · clippy/fmt/tsc/eslint 0) · 미푸시 커밋은 `[skip ci]` 로 쌓는다(10/1 리셋 뒤 첫 푸시는 마커 없이) |
 | 대화 언어 | 한국어 |
 | 작업 문서 언어 | 한국어 |
@@ -43,7 +43,7 @@
 #### 한 줄 상태
 > 현재 프로젝트 상태를 한두 문장으로만 요약한다.
 
-**Build Phase — #211(2026-09-22): 게이트 카탈로그 23 — S4 배터리 어림셈이 Master 공식(A 시간값 순환 모델 · 필요 예비 = ⌈Σ 배정 × 충전 ÷ 가동⌉)으로 섰다(0079 · `SwapStation` 스펙). TASK-165 는 S5(MS-006)만 남았다. 추석 특별 TASK 둘 승인 — TASK-189 시안 · 구현 디자인 정합(B75 발동 · Master 가 Claude Design 에서 시안 · 값 개선 중이라 「동기화」 대기) · TASK-190 전체 주석 정리.**
+**Build Phase — #211(2026-09-22): 게이트 카탈로그 23 — S4 배터리 어림셈이 Master 공식(A 시간값 순환 모델)으로 섰다(0079 · `SwapStation` 스펙). 추석 특별 TASK 둘 승인 — TASK-189 시안 · 구현 디자인 정합은 **S1 테마 층 Done**(정본 = Master 가 세운 `design/design-system/tokens.json` · 요청 24 대비 보정 여덟 시안 33장 반입 · 규약 §2 「디자인은 로컬을 읽는다」 정정) · S2 · S3 이 남았다. TASK-190 전체 주석 정리는 그 뒤.**
 
 ### 현재 작업 스트림
 > 핵심 작업 스트림만 3~5줄 이내로 유지한다.
@@ -61,7 +61,7 @@
 
 | Task ID | 제목 | 담당 | 상태 | 마지막 갱신일 | 다음 액션 |
 |---------|------|------|------|---------------|-----------|
-| **TASK-189** | **시안 · 구현 디자인 정합 (추석 특별 ①)** | Lux + Sage | **Planned (#211)** | 2026-09-22 (#211) | Master 「동기화」 뒤 `outbox/` 반입(요청 24) → S1 테마 층 → S2 공통 조각 → S3 화면별 잔차. 근거 = [tasks/TASK-189.md](../04_implementation/tasks/TASK-189.md) · B75 |
+| **TASK-189** | **시안 · 구현 디자인 정합 (추석 특별 ①)** | Lux + Sage | **In Progress (#211)** | 2026-09-22 (#211) | S1 Done(테마 층 = `tokens.ts` 사본 + `theme.ts` · 정본 `design/design-system/`) → S2 공통 조각(필터 행 · 폼 라벨 위 · 빈 상태 · 상세 머리 · 다이얼로그 폭) → S3 화면별 잔차(세션 로그 #211 목록). 근거 = [tasks/TASK-189.md](../04_implementation/tasks/TASK-189.md) · B75 |
 | **TASK-190** | **전체 소스코드 주석 정리 (추석 특별 ②)** | Forge + Lux + Sage | **Planned (#211)** | 2026-09-22 (#211) | TASK-189 뒤. S0 규칙(`coding_convention.md`) → S1 Rust 크레이트별 병렬 → S2 클라 → S3 측정. 근거 = [tasks/TASK-190.md](../04_implementation/tasks/TASK-190.md) |
 | **TASK-165** | **승격 게이트 정직화 (검사 목록 · 현장 규칙 · 시뮬 결선)** | Forge + Lux | **In Progress (#211) — S0~S4 Done** | 2026-09-22 (#211) | S5 = 시뮬 결선(MS-006 · TASK-134 대기)만 남았다. 카탈로그 23. 근거 = [ADR-075](../03_design_artifacts/adrs/ADR-075_Promotion_Gate_Is_A_Check_List.md) · [tasks/TASK-165.md](../04_implementation/tasks/TASK-165.md) |
 | **TASK-060** | **관제 뷰 (실시간 맵 · KPI 스트립 · 되감기)** | Lux | **In Progress (트리거 대기)** | 2026-08-04 (#134) | 슬라이스 1~2 + 되감기 재생기(ADR-042) + 툴바 검색(B74 · #210) Done. 잔여 = 복수 라이브 + 검색(IA-Q6) · 실시간 KPI · WebRTC(TASK-106) |
@@ -78,7 +78,7 @@
 
 > 다음 세션이 바로 시작할 수 있도록 1~3개 우선 행동만 남긴다.
 
-**▶ 다음 (#211 · TASK-165 S0~S4 Done) = ① TASK-189 시안 · 구현 디자인 정합** — Master 가 Claude Design 에서 시안 · 구현값을 개선 중(요청 24 · 디자인 시스템 대비 보정) → **「동기화」 지시 뒤** `outbox/` 반입 → S1 테마 층(`theme.ts` 밀도 · 타이포 · 컨트롤 small) → S2 공통 조각 → S3 화면별 잔차. ② TASK-190 전체 주석 정리(S0 규칙 → S1 Rust 크레이트별 병렬 → S2 클라 → S3 측정). ③ TASK-165 S5 는 MS-006 · TASK-134 대기. 시드 재승격 요령 = 라이브 시드 SQL 삭제(`promotion_gates` · `audit_log` · `solutions`) → `npx playwright test --project=seed` → `promotion_gates.checks` 로 판정 확인(#211 = 18 통과 · 5 미실행).
+**▶ 다음 (#211 · TASK-189 S1 Done) = ① TASK-189 S2 공통 조각** — 잔차 목록([tasks/TASK-189_residuals.md](../04_implementation/tasks/TASK-189_residuals.md))에서 S2 로 묶인 것부터: 필터 행 한 줄(조직 콤보 라벨 걷기 · 검색 아이콘) · 폼 라벨 위 배치 · 빈 상태(목록 0건 글 한 줄 · 미선택 아이콘 + 제목) · 상세 머리 회색 외곽선 · 다이얼로그 폭 440/560 · 선택 행 3px 바(테마가 이미 내림 — `CrudTable` sx 걷기) · 단위 셀 · 스위치 행 → S3 화면별. 손지정 `size="small"` 401건은 S2 에서 함께 걷는다(전부 중복). ② TASK-190 전체 주석 정리(S0 규칙 → S1 Rust 크레이트별 병렬 → S2 클라 → S3 측정). ③ TASK-165 S5 는 MS-006 · TASK-134 대기. 시드 재승격 요령 = 라이브 시드 SQL 삭제(`promotion_gates` · `audit_log` · `solutions`) → `npx playwright test --project=seed` → `promotion_gates.checks` 로 판정 확인(#211 = 18 통과 · 5 미실행).
 
 상시 —
 💬 **비교 · 배포 · 관제 규칙은 묶어서 나중에 = B60** (Master #198) — 기본 기능이 어느 정도 완료되면 한 번에 재검토한다.
@@ -167,7 +167,7 @@
 ## AI 핸드오프 메모
 > 다음 세션이 바로 이어받는 데 필요한 핵심만 2~5줄로 남긴다.
 
-- **#211 (2026-09-22)** — S4 Done. 이어받을 것 = TASK-189(Master 「동기화」 뒤 — 캔버스 `outbox/` 를 MCP 로 읽어 요청 24(디자인 시스템 대비 보정)부터 반입 · 그 위에서 S1 테마 층) → TASK-190. e2e 서버는 세션 끝에 내린다(`taskkill //IM solution-serve-test.exe //F`). 미푸시 커밋은 10/1 이후. 세션마다 갱신할 곳은 핵심 필드 · 한 줄 상태 · 스트림 3줄 · 다음 시작점 · 백로그 표 · 이 메모뿐.
+- **#211 (2026-09-22)** — S4 Done · 요청 24 반입(33장 · 디자인 시스템 저장소 사본) · TASK-189 S1 테마 층 Done. 이어받을 것 = S2 공통 조각(잔차 목록은 세션 로그 #211) → S3 → TASK-190. e2e 서버는 세션 끝에 내린다(`taskkill //IM solution-serve-test.exe //F`). 미푸시 커밋은 10/1 이후. 세션마다 갱신할 곳은 핵심 필드 · 한 줄 상태 · 스트림 3줄 · 다음 시작점 · 백로그 표 · 이 메모뿐.
 - 지난 세션 핸드오프 = [state_archive.md §세션 색인](state_archive.md#세션-색인).
 
 ---
