@@ -18,7 +18,7 @@ a { color: #1565C0; } a:hover { color: #0D47A1; }
 <div style="{{ overlay }}">
   <div style="{{ card }}">
     <div style="{{ head }}">
-      <span style="{{ title }}">소프트웨어 등록</span>
+      <span style="{{ title }}">릴리즈 등록</span>
       <button style="{{ closeBtn }}" title="닫기">{{ closeIcon }}</button>
     </div>
 
@@ -57,9 +57,18 @@ a { color: #1565C0; } a:hover { color: #0D47A1; }
       <div style="{{ formDim }}">
 
         <div style="{{ fieldCol }}">
-          <label style="{{ label }}">이름 <span style="{{ reqStar }}">*</span></label>
-          <input style="{{ nameInput }}" style-focus="{{ inputFocus }}" value="{{ nameVal }}" onChange="{{ onName }}" placeholder="예: probe-agent">
-          <div style="{{ helpText }}">패키지 식별명 — 대상 장치 타입 내에서 고유해야 합니다</div>
+          <label style="{{ label }}">계열 <span style="{{ reqStar }}">*</span></label>
+          <div style="position:relative;">
+            <select style="{{ selectInput }}" style-focus="{{ inputFocus }}" value="{{ seriesVal }}" onChange="{{ onSeries }}">
+              <option value="p0">probe-agent</option>
+              <option value="p1">fleet-control</option>
+              <option value="p2">order-sim</option>
+              <option value="p3">robot-sim</option>
+              <option value="p4">robot-drive</option>
+            </select>
+            <span style="{{ selectChevron }}">{{ chevronIcon }}</span>
+          </div>
+          <div style="{{ helpText }}">릴리즈는 계열 아래에 등록됩니다 — 새 계열이 필요하면 소프트웨어 화면에서 먼저 만듭니다</div>
         </div>
 
         <div style="display:grid; grid-template-columns:1fr 1fr; gap:16px;">
@@ -69,15 +78,24 @@ a { color: #1565C0; } a:hover { color: #0D47A1; }
             <div style="{{ helpText }}">시맨틱 버전 형식</div>
           </div>
           <div style="{{ fieldCol }}">
-            <label style="{{ label }}">대상 장치 타입 <span style="{{ reqStar }}">*</span></label>
+            <label style="{{ label }}">OS <span style="{{ reqStar }}">*</span></label>
             <div style="position:relative;">
-              <select style="{{ selectInput }}" style-focus="{{ inputFocus }}" value="{{ targetVal }}" onChange="{{ onTarget }}">
-                <option value="server">서버</option>
-                <option value="robot_controller">로봇 컨트롤러</option>
-                <option value="charger_fw">충전기 펌웨어</option>
+              <select style="{{ selectInput }}" style-focus="{{ inputFocus }}" value="{{ osVal }}" onChange="{{ onOs }}">
+                <option value="linux">Linux</option>
+                <option value="windows">Windows</option>
+                <option value="macos">macOS</option>
               </select>
               <span style="{{ selectChevron }}">{{ chevronIcon }}</span>
             </div>
+            <div style="{{ helpText }}">같은 버전의 다른 OS 빌드는 따로 올립니다</div>
+          </div>
+        </div>
+
+        <div style="{{ fieldCol }}">
+          <label style="{{ label }}">배포 대상</label>
+          <div style="{{ inheritBox }}">
+            <span style="{{ inheritValue }}">{{ targetLabel }}</span>
+            <span style="{{ inheritChip }}">계열에서 상속 · 변경 불가</span>
           </div>
         </div>
 
@@ -139,13 +157,23 @@ class Component extends DCLogic {
   defaults(st) {
     const empty = st === "idle";
     return {
-      name: empty ? "" : "probe-agent",
+      series: "p0",
+      os: "linux",
       version: empty ? "" : "2.4.1",
-      target: "robot_controller",
-      fileName: empty ? "" : "probe-agent_2.4.1.bin",
+      fileName: empty ? "" : "probe-agent_2.4.1_linux.bin",
       fileSize: empty ? "" : "48.2 MB",
       sig: empty ? "" : "3f8a91d0c4e7b2a6f5d9013c8e6a2b4f7d0c9e11a3f8a91d0c4e7b2a6f5d9c91e",
       copied: false,
+    };
+  }
+
+  SERIES() {
+    return {
+      p0: { name: "probe-agent", target: "server" },
+      p1: { name: "fleet-control", target: "server" },
+      p2: { name: "order-sim", target: "server" },
+      p3: { name: "robot-sim", target: "server" },
+      p4: { name: "robot-drive", target: "robot_controller" },
     };
   }
 
@@ -156,14 +184,14 @@ class Component extends DCLogic {
   palette() {
     return this.props.dark ? {
       pageBg: "#121212", paper: "#1E1E1E", border: "#3d3d3d", borderSoft: "#2a2a2a",
-      text: "#f5f5f5", textMute: "#9e9e9e", textFaint: "#777", primary: "#42A5F5",
+      text: "#f5f5f5", textMute: "#9e9e9e", onSuccess: "#121212", onPrimary: "#121212", onError: "#121212", onWarning: "#212121", warnInk: "#FFB74D", errInk: "#FF7B72", textFaint: "#8A8A8A", primary: "#42A5F5",
       inputBg: "#242424", headBg: "#242424", chipBg: "#333", chipText: "#cfd8dc",
       error: "#EF5350", errorBg: "#2a1616", errorBorder: "#5c2b2b", errorBody: "#e5a6a3",
       success: "#66BB6A", successBg: "rgba(102,187,106,.12)", successBorder: "#3a5c3d",
       trackOff: "#4a4a4a", scrim: "rgba(0,0,0,.65)", dropBorder: "#4a4a4a", dropBg: "#1a1a1a",
     } : {
       pageBg: "#F5F5F5", paper: "#ffffff", border: "#c9ced4", borderSoft: "#f0f0f0",
-      text: "#212121", textMute: "#666", textFaint: "#9e9e9e", primary: "#1565C0",
+      text: "#212121", textMute: "#666", onSuccess: "#ffffff", onPrimary: "#ffffff", onError: "#ffffff", onWarning: "#212121", warnInk: "#A84E00", errInk: "#C62828", textFaint: "#737373", primary: "#1565C0",
       inputBg: "#ffffff", headBg: "#fafafa", chipBg: "#eceff1", chipText: "#455a64",
       error: "#D32F2F", errorBg: "#FDECEA", errorBorder: "#f5c6c2", errorBody: "#9c4640",
       success: "#2E7D32", successBg: "rgba(46,125,50,.08)", successBorder: "#c8e6c9",
@@ -198,7 +226,9 @@ class Component extends DCLogic {
 
     const inputBase = "width:100%; box-sizing:border-box; height:40px; padding:0 12px; border-radius:4px; border:1px solid " + t.border + "; background:" + t.inputBg + "; color:" + t.text + "; font:inherit; font-size:14px; outline:none;";
     const btnBase = "display:inline-flex; align-items:center; justify-content:center; gap:8px; white-space:nowrap; border-radius:4px; padding:0 16px; height:36px; font:inherit; font-size:13.5px; font-weight:600; cursor:pointer;";
-    const canSave = !isUploading && !isSuccess && this.state.name.trim() && this.state.version.trim() && hasFile && this.state.sig.trim();
+    const canSave = !isUploading && !isSuccess && this.state.version.trim() && hasFile && this.state.sig.trim();
+    const TARGETS = { server: "서버", robot_controller: "로봇 컨트롤러", charger_fw: "충전기 펌웨어" };
+    const series = this.SERIES()[this.state.series] || this.SERIES().p0;
 
     return {
       overlay: "position:relative; width:100%; min-height:100%; box-sizing:border-box; display:flex; align-items:center; justify-content:center; padding:32px 24px; background:" + t.scrim + "; font-family:Pretendard, Roboto, 'Helvetica Neue', Arial, sans-serif;",
@@ -211,16 +241,16 @@ class Component extends DCLogic {
       closeIcon: this.icon("x", 18),
 
       banner: "flex:none; margin:16px 24px 0; padding:12px 14px; border-radius:6px; background:" + t.errorBg + "; border:1px solid " + t.errorBorder + ";",
-      bannerIconWrap: "color:" + t.error + "; display:flex; margin-top:1px;",
+      bannerIconWrap: "color:" + t.errInk + "; display:flex; margin-top:1px;",
       errIcon: this.icon("warn", 18),
-      bannerTitle: "font-size:13.5px; font-weight:600; color:" + t.error + "; line-height:1.45;",
+      bannerTitle: "font-size:13.5px; font-weight:600; color:" + t.errInk + "; line-height:1.45;",
       bannerCaption: "font-size:12px; color:" + t.errorBody + "; margin-top:3px; line-height:1.5;",
 
       successBanner: "flex:none; margin:16px 24px 0; padding:12px 14px; border-radius:6px; background:" + t.successBg + "; border:1px solid " + t.successBorder + ";",
       successIconWrap: "color:" + t.success + "; display:flex; margin-top:1px;",
       checkIcon: this.icon("checkCircle", 18),
       successTitle: "font-size:13.5px; font-weight:600; color:" + t.text + ";",
-      verifiedChip: "display:inline-flex; align-items:center; height:20px; padding:0 8px; border-radius:10px; font-size:11px; font-weight:600; background:" + t.success + "; color:#fff;",
+      verifiedChip: "display:inline-flex; align-items:center; height:20px; padding:0 8px; border-radius:10px; font-size:11px; font-weight:600; background:" + t.success + "; color:" + t.onSuccess + ";",
       hashRow: "display:flex; align-items:center; gap:8px; margin-top:8px;",
       hashLabel: "font-size:11.5px; color:" + t.textFaint + "; font-weight:600;",
       hashVal: "font-family:'SF Mono', 'Roboto Mono', Consolas, monospace; font-size:12.5px; color:" + t.text + ";",
@@ -238,24 +268,30 @@ class Component extends DCLogic {
 
       fieldCol: "display:flex; flex-direction:column; gap:6px;",
       label: "font-size:13px; font-weight:600; color:" + t.textMute + ";",
-      reqStar: "color:" + t.error + ";",
+      reqStar: "color:" + t.errInk + ";",
       helpText: "font-size:12px; color:" + t.textFaint + "; line-height:1.5;",
       inputFocus: "border-color:" + t.primary + "; box-shadow:0 0 0 1px " + t.primary + " inset;",
 
       nameInput: inputBase, nameVal: this.state.name, onName: (e) => this.setState({ name: e.target.value }),
       verInput: inputBase, verVal: this.state.version, onVer: (e) => this.setState({ version: e.target.value }),
+      seriesVal: this.state.series, onSeries: (e) => this.setState({ series: e.target.value }),
+      osVal: this.state.os, onOs: (e) => this.setState({ os: e.target.value }),
+      targetLabel: TARGETS[series.target],
+      inheritBox: "display:flex; align-items:center; gap:10px; height:40px; padding:0 12px; border-radius:4px; border:1px solid " + t.borderSoft + "; background:" + t.headBg + ";",
+      inheritValue: "font-size:14px; font-weight:600; color:" + t.text + ";",
+      inheritChip: "display:inline-flex; align-items:center; height:20px; padding:0 8px; border-radius:10px; font-size:11px; font-weight:600; background:" + t.chipBg + "; color:" + t.chipText + ";",
 
       selectInput: inputBase + " appearance:none; -webkit-appearance:none; padding-right:34px; cursor:pointer;",
       selectChevron: "position:absolute; right:10px; top:50%; transform:translateY(-50%); pointer-events:none; color:" + t.textMute + "; display:flex;",
       chevronIcon: this.icon("chevron", 16),
-      targetVal: this.state.target, onTarget: (e) => this.setState({ target: e.target.value }),
+      targetVal: series.target, onTarget: () => {},
 
       dropzone: "display:flex; flex-direction:column; align-items:center; justify-content:center; gap:6px; padding:24px; border-radius:6px; border:2px dashed " + t.dropBorder + "; background:" + t.dropBg + "; cursor:pointer;",
       dropIconWrap: "color:" + t.textMute + "; display:flex;",
       uploadIcon: this.icon("upload", 24),
       dropTitle: "font-size:13.5px; font-weight:600; color:" + t.text + ";",
       dropSub: "font-size:12px; color:" + t.textFaint + ";",
-      onPickFile: () => this.setState({ fileName: "probe-agent_2.4.1.bin", fileSize: "48.2 MB" }),
+      onPickFile: () => this.setState({ fileName: "probe-agent_2.4.1_linux.bin", fileSize: "48.2 MB" }),
 
       fileRow: "display:flex; align-items:center; gap:12px; padding:10px 14px; border-radius:6px; border:1px solid " + t.border + "; background:" + t.headBg + ";",
       fileIconWrap: "color:" + t.primary + "; display:flex;",

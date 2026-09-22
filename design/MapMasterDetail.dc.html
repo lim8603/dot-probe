@@ -481,13 +481,13 @@ class Component extends DCLogic {
   palette() {
     return this.props.dark ? {
       pageBg: "#121212", paper: "#1E1E1E", border: "#333", borderSoft: "#2a2a2a",
-      text: "#f5f5f5", textMute: "#9e9e9e", textFaint: "#777", primary: "#42A5F5",
+      text: "#f5f5f5", textMute: "#9e9e9e", onSuccess: "#ffffff", onPrimary: "#121212", onError: "#121212", onWarning: "#212121", warnInk: "#FFB74D", errInk: "#FF7B72", textFaint: "#8A8A8A", primary: "#42A5F5",
       rowHover: "#262626", rowSel: "rgba(66,165,245,.14)", rowSelBar: "#42A5F5",
       headBg: "#242424", chipBg: "#333", chipText: "#cfd8dc", cardBg: "#1a1a1a",
-      success: "#2E7D32", warn: "#F57C00", mapBg: "#181c1f", mapLine: "rgba(255,255,255,.05)",
+      success: "#66BB6A", warn: "#F57C00", mapBg: "#181c1f", mapLine: "rgba(255,255,255,.05)",
     } : {
       pageBg: "#F5F5F5", paper: "#ffffff", border: "#e0e0e0", borderSoft: "#f0f0f0",
-      text: "#212121", textMute: "#666", textFaint: "#9e9e9e", primary: "#1565C0",
+      text: "#212121", textMute: "#666", onSuccess: "#121212", onPrimary: "#ffffff", onError: "#ffffff", onWarning: "#212121", warnInk: "#A84E00", errInk: "#C62828", textFaint: "#737373", primary: "#1565C0",
       headBg: "#fafafa", chipBg: "#eceff1", chipText: "#455a64", cardBg: "#fafbfc",
       success: "#2E7D32", warn: "#F57C00", mapBg: "#eef1f4", mapLine: "rgba(0,0,0,.05)",
       rowHover: "#f7f9fc", rowSel: "rgba(21,101,192,.08)", rowSelBar: "#1565C0",
@@ -501,8 +501,8 @@ class Component extends DCLogic {
 
     const chipDefault = "display:inline-flex; align-items:center; height:22px; padding:0 9px; border-radius:11px; font-size:12px; font-weight:500; background:" + (dark ? "#3a3a3a" : "#e0e0e0") + "; color:" + (dark ? "#ddd" : "rgba(0,0,0,.75)") + ";";
     const chipPrimary = "display:inline-flex; align-items:center; height:22px; padding:0 9px; border-radius:11px; font-size:12px; font-weight:600; background:" + (dark ? "rgba(66,165,245,.16)" : "rgba(21,101,192,.10)") + "; color:" + t.primary + ";";
-    const chipSuccess = "display:inline-flex; align-items:center; height:22px; padding:0 9px; border-radius:11px; font-size:12px; font-weight:500; background:" + t.success + "; color:#fff;";
-    const chipWarn = "display:inline-flex; align-items:center; height:22px; padding:0 10px; border-radius:11px; font-size:11.5px; font-weight:600; background:" + (dark ? "rgba(245,124,0,.18)" : "rgba(245,124,0,.12)") + "; color:" + t.warn + "; white-space:nowrap;";
+    const chipSuccess = "display:inline-flex; align-items:center; height:22px; padding:0 9px; border-radius:11px; font-size:12px; font-weight:500; background:" + t.success + "; color:" + t.onSuccess + ";";
+    const chipWarn = "display:inline-flex; align-items:center; height:22px; padding:0 10px; border-radius:11px; font-size:11.5px; font-weight:600; background:" + (dark ? "rgba(245,124,0,.18)" : "rgba(245,124,0,.12)") + "; color:" + t.warnInk + "; white-space:nowrap;";
 
     const alive = this.BGS.filter(m => !(s.deleted || {})[m.id]);
     const orgFiltered = s.orgFilter === "all" ? alive : alive.filter(m => m.org === s.orgFilter);
@@ -587,7 +587,7 @@ class Component extends DCLogic {
       hdr: "display:flex; align-items:center; justify-content:space-between; padding:10px 16px; min-height:53px; box-sizing:border-box; border-bottom:1px solid " + t.border + "; gap:8px;",
       hdrTitle: "font-size:15px; font-weight:600; color:" + t.text + ";",
       countBadge: "display:inline-flex; align-items:center; height:19px; padding:0 7px; border-radius:10px; font-size:11.5px; font-weight:600; background:" + (dark ? "rgba(66,165,245,.16)" : "rgba(21,101,192,.10)") + "; color:" + t.primary + ";",
-      addBtn: "display:inline-flex; align-items:center; gap:5px; white-space:nowrap; background:" + t.primary + "; color:#fff; border:none; border-radius:4px; padding:6px 13px; font:inherit; font-size:13px; font-weight:600; cursor:pointer;",
+      addBtn: "display:inline-flex; align-items:center; gap:5px; white-space:nowrap; background:" + t.primary + "; color:" + t.onPrimary + "; border:none; border-radius:4px; padding:6px 13px; font:inherit; font-size:13px; font-weight:600; cursor:pointer;",
       importBtn: "display:inline-flex; align-items:center; gap:5px; white-space:nowrap; background:transparent; color:" + t.textMute + "; border:1px solid " + t.border + "; border-radius:4px; padding:6px 12px; font:inherit; font-size:13px; font-weight:600; cursor:pointer;",
       uploadIcon: this.icon("upload", 13),
       refTable: "flex:1; display:flex; flex-direction:column; min-height:120px; border:1px solid " + t.border + "; border-radius:7px; overflow:hidden; background:" + t.paper + ";",
@@ -716,7 +716,7 @@ class Component extends DCLogic {
       name: "flex:none; font-size:16px; font-weight:600; color:" + t.text + "; white-space:nowrap;",
       headerActions: "display:flex; align-items:center; gap:8px; flex:none;",
       secondaryBtn: "display:inline-flex; align-items:center; gap:7px; white-space:nowrap; background:transparent; color:" + t.textMute + "; border:1px solid " + t.border + "; border-radius:6px; padding:8px 13px; font:inherit; font-size:13px; font-weight:600; cursor:pointer;",
-      primaryBtn: "display:inline-flex; align-items:center; gap:7px; white-space:nowrap; background:" + t.primary + "; color:#fff; border:none; border-radius:6px; padding:8px 15px; font:inherit; font-size:13px; font-weight:700; cursor:pointer;",
+      primaryBtn: "display:inline-flex; align-items:center; gap:7px; white-space:nowrap; background:" + t.primary + "; color:" + t.onPrimary + "; border:none; border-radius:6px; padding:8px 15px; font:inherit; font-size:13px; font-weight:700; cursor:pointer;",
       publishIcon: this.icon("upload", 14),
       onPublish: () => this.setState({ publishOpen: true, notice: "" }),
       publishOpen: !!s.publishOpen && !!sel,
@@ -788,7 +788,7 @@ class Component extends DCLogic {
       dlgFootD: "display:flex; align-items:center; justify-content:flex-end; gap:8px; padding:13px 20px; border-top:1px solid " + t.borderSoft + "; background:" + t.headBg + ";",
       dlgFootNoteD: "flex:1; min-width:0; margin-right:auto; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; font-size:11.5px; font-weight:600; color:" + t.textFaint + ";",
       dlgCancelD: "flex:none; white-space:nowrap; background:transparent; color:" + t.textMute + "; border:1px solid " + t.border + "; border-radius:5px; padding:7px 14px; font:inherit; font-size:13px; font-weight:600; cursor:pointer;",
-      dlgPrimaryD: "flex:none; white-space:nowrap; background:" + t.primary + "; color:#fff; border:none; border-radius:5px; padding:7px 16px; font:inherit; font-size:13px; font-weight:700; cursor:pointer;",
+      dlgPrimaryD: "flex:none; white-space:nowrap; background:" + t.primary + "; color:" + t.onPrimary + "; border:none; border-radius:5px; padding:7px 16px; font:inherit; font-size:13px; font-weight:700; cursor:pointer;",
       showNotice: !!s.notice, notice: s.notice,
       noticeBar: "padding:10px 20px; font-size:12.5px; font-weight:500; background:" + (dark ? "rgba(66,165,245,.12)" : "rgba(21,101,192,.07)") + "; color:" + t.primary + "; border-bottom:1px solid " + t.border + "; flex:none;",
 

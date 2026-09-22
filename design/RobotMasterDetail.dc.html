@@ -792,12 +792,12 @@ class Component extends DCLogic {
   palette() {
     return this.props.dark ? {
       pageBg: "#121212", paper: "#1E1E1E", border: "#333", borderSoft: "#2a2a2a",
-      text: "#f5f5f5", textMute: "#9e9e9e", textFaint: "#777", primary: "#42A5F5",
+      text: "#f5f5f5", textMute: "#9e9e9e", onSuccess: "#ffffff", onPrimary: "#121212", onError: "#121212", onWarning: "#212121", warnInk: "#FFB74D", errInk: "#FF7B72", textFaint: "#8A8A8A", primary: "#42A5F5",
       rowHover: "#262626", rowSel: "rgba(66,165,245,.14)", rowSelBar: "#42A5F5",
       headBg: "#242424", chipBg: "#333", chipText: "#cfd8dc",
     } : {
       pageBg: "#F5F5F5", paper: "#ffffff", border: "#e0e0e0", borderSoft: "#f0f0f0",
-      text: "#212121", textMute: "#666", textFaint: "#9e9e9e", primary: "#1565C0",
+      text: "#212121", textMute: "#666", onSuccess: "#ffffff", onPrimary: "#ffffff", onError: "#ffffff", onWarning: "#212121", warnInk: "#A84E00", errInk: "#C62828", textFaint: "#737373", primary: "#1565C0",
       rowHover: "#f7f9fc", rowSel: "rgba(21,101,192,.08)", rowSelBar: "#1565C0",
       headBg: "#fafafa", chipBg: "#eceff1", chipText: "#455a64",
     };
@@ -805,7 +805,7 @@ class Component extends DCLogic {
 
   chipStatus(kind, t) {
     if (kind === "success") return "display:inline-flex; align-items:center; height:22px; padding:0 9px; border-radius:11px; font-size:12px; font-weight:500; white-space:nowrap; background:#2E7D32; color:#fff;";
-    if (kind === "warning") return "display:inline-flex; align-items:center; height:22px; padding:0 9px; border-radius:11px; font-size:12px; font-weight:500; white-space:nowrap; background:#F57C00; color:#fff;";
+    if (kind === "warning") return "display:inline-flex; align-items:center; height:22px; padding:0 9px; border-radius:11px; font-size:12px; font-weight:500; white-space:nowrap; background:#F57C00; color:" + t.onWarning + ";";
     if (kind === "offline") return "display:inline-flex; align-items:center; height:22px; padding:0 9px; border-radius:11px; font-size:12px; font-weight:500; white-space:nowrap; background:" + (this.props.dark ? "#2f2f2f" : "#eceff1") + "; color:" + t.textFaint + "; border:1px solid " + t.border + ";";
     if (kind === "dashed") return "display:inline-flex; align-items:center; height:22px; padding:0 9px; border-radius:11px; font-size:12px; font-weight:500; white-space:nowrap; background:transparent; color:" + t.textFaint + "; border:1px dashed " + t.border + ";";
     return "display:inline-flex; align-items:center; height:22px; padding:0 9px; border-radius:11px; font-size:12px; font-weight:500; white-space:nowrap; background:" + (this.props.dark ? "#3a3a3a" : "#e0e0e0") + "; color:" + (this.props.dark ? "#ddd" : "rgba(0,0,0,.8)") + ";";
@@ -1015,7 +1015,7 @@ class Component extends DCLogic {
       hdr: "display:flex; align-items:center; justify-content:space-between; padding:14px 16px; border-bottom:1px solid " + t.border + ";",
       hdrTitle: "font-size:15px; font-weight:600; color:" + t.text + ";",
       countBadge: "display:inline-flex; align-items:center; height:19px; padding:0 7px; border-radius:10px; font-size:11.5px; font-weight:600; background:" + (this.props.dark ? "rgba(66,165,245,.16)" : "rgba(21,101,192,.10)") + "; color:" + t.primary + ";",
-      addBtn: "display:inline-flex; align-items:center; gap:5px; white-space:nowrap; background:" + t.primary + "; color:#fff; border:none; border-radius:4px; padding:6px 13px; font:inherit; font-size:13px; font-weight:600; cursor:pointer;",
+      addBtn: "display:inline-flex; align-items:center; gap:5px; white-space:nowrap; background:" + t.primary + "; color:" + t.onPrimary + "; border:none; border-radius:4px; padding:6px 13px; font:inherit; font-size:13px; font-weight:600; cursor:pointer;",
       addBtnOutline: "white-space:nowrap; background:" + t.paper + "; color:" + t.primary + "; border:1px solid " + (this.props.dark ? "rgba(66,165,245,.5)" : "rgba(21,101,192,.5)") + "; border-radius:4px; padding:6px 14px; font:inherit; font-size:13px; font-weight:600; cursor:pointer;",
 
       gridHead: "display:grid; position:sticky; top:0; z-index:2; grid-template-columns:minmax(0,1.4fr) minmax(0,1.4fr) minmax(0,0.55fr) 56px; gap:12px; padding:10px 16px; border-left:3px solid transparent; background:" + t.headBg + "; border-bottom:1px solid " + t.border + ";",
@@ -1292,7 +1292,7 @@ class Component extends DCLogic {
       dlgBody: "padding:0 20px 16px; display:flex; flex-direction:column; gap:14px;",
       fieldCol: "display:flex; flex-direction:column; gap:6px;",
       fieldLabel: "font-size:12.5px; font-weight:600; color:" + t.textMute + "; white-space:nowrap;",
-      reqStar: "color:#D32F2F;",
+      reqStar: "color:" + t.errInk + ";",
       fieldInput: "width:100%; box-sizing:border-box; height:34px; padding:0 11px; border-radius:4px; border:1px solid " + t.border + "; background:" + t.paper + "; color:" + t.text + "; font:inherit; font-size:13px; outline:none;",
       fieldSelect: "width:100%; box-sizing:border-box; height:34px; padding:0 28px 0 28px; border-radius:4px; border:1px solid " + t.border + "; background:" + t.paper + "; color:" + t.text + "; font:inherit; font-size:13px; appearance:none; -webkit-appearance:none; cursor:pointer; outline:none;",
       fieldHelp: "font-size:11.5px; color:" + t.textFaint + "; line-height:1.5;",
@@ -1341,7 +1341,7 @@ class Component extends DCLogic {
       onNewOrg: (e) => this.setState({ newOrg: e.target.value }),
       dlgFoot: "display:flex; align-items:center; justify-content:flex-end; gap:8px; padding:14px 20px; border-top:1px solid " + t.borderSoft + "; background:" + t.headBg + ";",
       dlgCancelBtn: "background:transparent; color:" + t.textMute + "; border:1px solid " + t.border + "; border-radius:4px; padding:7px 14px; font:inherit; font-size:13px; font-weight:600; cursor:pointer;",
-      dlgPrimaryBtn: "background:" + t.primary + "; color:#fff; border:none; border-radius:4px; padding:7px 16px; font:inherit; font-size:13px; font-weight:600; cursor:pointer;",
+      dlgPrimaryBtn: "background:" + t.primary + "; color:" + t.onPrimary + "; border:none; border-radius:4px; padding:7px 16px; font:inherit; font-size:13px; font-weight:600; cursor:pointer;",
       instances: instances,
       // 모델 삭제는 모델 목록 행 끝 휴지통으로 옮겼다(2026-09-16 마스터) — 아래 세 값은 그 툴팁 · 사유와 같은 규칙이다
       modelDelOff: selInstCount > 0,
@@ -1372,7 +1372,7 @@ class Component extends DCLogic {
       lastSeenStyle: "font-size:13px; color:" + t.textMute + ";",
       liveIcon: this.icon("monitor", 13),
       iconBtn: "width:28px; height:28px; display:flex; align-items:center; justify-content:center; border:1px solid " + t.border + "; background:" + t.paper + "; color:" + t.textMute + "; border-radius:4px; cursor:pointer;",
-      iconBtnDanger: "width:28px; height:28px; display:flex; align-items:center; justify-content:center; border:1px solid " + t.border + "; background:" + t.paper + "; color:#D32F2F; border-radius:4px; cursor:pointer;",
+      iconBtnDanger: "width:28px; height:28px; display:flex; align-items:center; justify-content:center; border:1px solid " + t.border + "; background:" + t.paper + "; color:" + t.errInk + "; border-radius:4px; cursor:pointer;",
 
       instRange: instRange,
       pagerBtnInstPrev: pagerBtn(instHasPrev),

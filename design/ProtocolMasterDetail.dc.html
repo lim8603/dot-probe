@@ -580,12 +580,12 @@ class Component extends DCLogic {
   palette() {
     return this.props.dark ? {
       pageBg: "#121212", paper: "#1E1E1E", border: "#333", borderSoft: "#2a2a2a",
-      text: "#f5f5f5", textMute: "#9e9e9e", textFaint: "#777", primary: "#42A5F5",
+      text: "#f5f5f5", textMute: "#9e9e9e", onSuccess: "#ffffff", onPrimary: "#121212", onError: "#121212", onWarning: "#212121", warnInk: "#FFB74D", errInk: "#FF7B72", textFaint: "#8A8A8A", primary: "#42A5F5",
       rowSel: "rgba(66,165,245,.14)", headBg: "#242424", chipBg: "#333", chipText: "#cfd8dc",
       warn: "#FFB74D", error: "#EF5350", cardBg: "#242424",
     } : {
       pageBg: "#F5F5F5", paper: "#ffffff", border: "#e0e0e0", borderSoft: "#f0f0f0",
-      text: "#212121", textMute: "#666", textFaint: "#9e9e9e", primary: "#1565C0",
+      text: "#212121", textMute: "#666", onSuccess: "#ffffff", onPrimary: "#ffffff", onError: "#ffffff", onWarning: "#212121", warnInk: "#A84E00", errInk: "#C62828", textFaint: "#737373", primary: "#1565C0",
       rowSel: "rgba(21,101,192,.08)", headBg: "#fafafa", chipBg: "#eceff1", chipText: "#455a64",
       warn: "#EF6C00", error: "#D32F2F", cardBg: "#fafbfc",
     };
@@ -696,7 +696,7 @@ class Component extends DCLogic {
       countBadge: "display:inline-flex; align-items:center; height:19px; padding:0 8px; border-radius:10px; font-size:11.5px; font-weight:700; white-space:nowrap; background:" + (dark ? "rgba(66,165,245,.16)" : "rgba(21,101,192,.08)") + "; color:" + t.primary + ";",
       hdrNote: "font-size:11.5px; font-weight:600; color:" + t.textFaint + "; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;",
       protoCount: String(this.PROTOCOLS.length),
-      addBtn: "flex:none; display:inline-flex; align-items:center; gap:5px; white-space:nowrap; background:" + t.primary + "; color:#fff; border:none; border-radius:5px; padding:7px 14px; font:inherit; font-size:13px; font-weight:700; cursor:pointer;",
+      addBtn: "flex:none; display:inline-flex; align-items:center; gap:5px; white-space:nowrap; background:" + t.primary + "; color:" + t.onPrimary + "; border:none; border-radius:5px; padding:7px 14px; font:inherit; font-size:13px; font-weight:700; cursor:pointer;",
       plusGlyph: "font-size:15px; line-height:1;",
       openAdd: () => this.setState({ addOpen: true, newTemplate: "transfer", newName: "", newMedia: "rf" }),
       closeAdd: () => this.setState({ addOpen: false }),
@@ -773,7 +773,7 @@ class Component extends DCLogic {
           delTip: pr.isSystem ? "표준 템플릿은 지울 수 없습니다" : ((pr.pins || []).length ? "참조 중인 솔루션이 " + pr.pins.length + "곳 있어 지울 수 없습니다" : "이 규약을 지웁니다"),
           _delStyle: pr.isSystem
             ? "justify-self:end; flex:none; width:28px; height:28px; padding:0; display:flex; align-items:center; justify-content:center; box-sizing:border-box; border-radius:4px; border:1px solid " + t.borderSoft + "; background:transparent; color:" + t.textFaint + "; opacity:.55; cursor:not-allowed; pointer-events:none;"
-            : "justify-self:end; flex:none; width:28px; height:28px; padding:0; display:flex; align-items:center; justify-content:center; box-sizing:border-box; border-radius:4px; border:1px solid " + ((pr.pins || []).length ? t.border : "rgba(211,47,47,.45)") + "; background:transparent; color:" + ((pr.pins || []).length ? t.textFaint : t.error) + "; cursor:" + ((pr.pins || []).length ? "default" : "pointer") + ";",
+            : "justify-self:end; flex:none; width:28px; height:28px; padding:0; display:flex; align-items:center; justify-content:center; box-sizing:border-box; border-radius:4px; border:1px solid " + ((pr.pins || []).length ? t.border : "rgba(211,47,47,.45)") + "; background:transparent; color:" + ((pr.pins || []).length ? t.textFaint : t.errInk) + "; cursor:" + ((pr.pins || []).length ? "default" : "pointer") + ";",
           _onDel: (e) => { if (e) e.stopPropagation(); },
           _left: "min-width:0; display:flex; flex-direction:column; gap:2px;",
           _nameRow: "display:flex; align-items:center; gap:6px;",
@@ -825,11 +825,11 @@ class Component extends DCLogic {
       mediaSeg: "display:flex; gap:3px; padding:3px; border-radius:7px; background:" + (dark ? "#262626" : "#eef0f2") + ";",
       mediaOptions: [{ key: "rf", label: "RF" }, { key: "ir", label: "IR" }].map(m => {
         const on = selEff && selEff.medium === m.key;
-        return { label: m.label, _style: "padding:5px 12px; text-align:center; font-size:12px; font-weight:700; border-radius:5px; cursor:" + (locked ? "not-allowed" : "pointer") + "; " + (on ? "background:" + t.primary + "; color:#fff;" : "color:" + t.textMute + ";"), _onClick: () => { if (!locked) patchProto(c => { c.medium = m.key; }); } };
+        return { label: m.label, _style: "padding:5px 12px; text-align:center; font-size:12px; font-weight:700; border-radius:5px; cursor:" + (locked ? "not-allowed" : "pointer") + "; " + (on ? "background:" + t.primary + "; color:" + t.onPrimary + ";" : "color:" + t.textMute + ";"), _onClick: () => { if (!locked) patchProto(c => { c.medium = m.key; }); } };
       }),
       levelOptions: [{ key: false, label: "Active High" }, { key: true, label: "Active Low" }].map(l => {
         const on = !!(selEff && selEff.low) === l.key;
-        return { label: l.label, _style: "padding:5px 12px; text-align:center; font-size:12px; font-weight:700; border-radius:5px; cursor:" + (locked ? "not-allowed" : "pointer") + "; " + (on ? "background:" + t.primary + "; color:#fff;" : "color:" + t.textMute + ";"), _onClick: () => { if (!locked) patchProto(c => { c.low = l.key; }); } };
+        return { label: l.label, _style: "padding:5px 12px; text-align:center; font-size:12px; font-weight:700; border-radius:5px; cursor:" + (locked ? "not-allowed" : "pointer") + "; " + (on ? "background:" + t.primary + "; color:" + t.onPrimary + ";" : "color:" + t.textMute + ";"), _onClick: () => { if (!locked) patchProto(c => { c.low = l.key; }); } };
       }),
 
       sectionHead: "display:flex; align-items:center; justify-content:space-between; gap:8px;",
@@ -1021,10 +1021,10 @@ class Component extends DCLogic {
       dlgBody: "padding:0 20px 16px; display:flex; flex-direction:column; gap:12px;",
       dlgFoot: "display:flex; align-items:center; justify-content:flex-end; gap:8px; padding:13px 20px; border-top:1px solid " + t.borderSoft + "; background:" + t.headBg + ";",
       dlgCancel: "flex:none; white-space:nowrap; background:transparent; color:" + t.textMute + "; border:1px solid " + t.border + "; border-radius:5px; padding:7px 14px; font:inherit; font-size:13px; font-weight:700; cursor:pointer;",
-      dlgPrimary: "flex:none; white-space:nowrap; background:" + t.primary + "; color:#fff; border:none; border-radius:5px; padding:7px 16px; font:inherit; font-size:13px; font-weight:700; cursor:pointer;",
+      dlgPrimary: "flex:none; white-space:nowrap; background:" + t.primary + "; color:" + t.onPrimary + "; border:none; border-radius:5px; padding:7px 16px; font:inherit; font-size:13px; font-weight:700; cursor:pointer;",
       fieldCol: "display:flex; flex-direction:column; gap:6px;",
       fieldLabel: "font-size:12.5px; font-weight:700; color:" + t.textMute + ";",
-      reqStar: "color:#D32F2F;",
+      reqStar: "color:" + t.errInk + ";",
       fieldInput: "width:100%; box-sizing:border-box; height:34px; padding:0 11px; border-radius:5px; border:1px solid " + t.border + "; background:" + t.paper + "; color:" + t.text + "; font:inherit; font-size:13px;",
       selectWrap: "position:relative; width:100%;",
       fieldSelect: "width:100%; box-sizing:border-box; height:34px; padding:0 28px 0 11px; border-radius:5px; border:1px solid " + t.border + "; background:" + t.paper + "; color:" + t.text + "; font:inherit; font-size:13px; appearance:none;",
@@ -1037,14 +1037,14 @@ class Component extends DCLogic {
       onNewName: (e) => this.setState({ newName: e.target.value }),
       newMediaOptions: [{ key: "rf", label: "RF" }, { key: "ir", label: "IR" }].map(m => {
         const on = (s.newMedia || "rf") === m.key;
-        return { label: m.label, _style: "padding:5px 12px; text-align:center; font-size:12px; font-weight:700; border-radius:5px; cursor:pointer; " + (on ? "background:" + t.primary + "; color:#fff;" : "color:" + t.textMute + ";"), _onClick: () => this.setState({ newMedia: m.key }) };
+        return { label: m.label, _style: "padding:5px 12px; text-align:center; font-size:12px; font-weight:700; border-radius:5px; cursor:pointer; " + (on ? "background:" + t.primary + "; color:" + t.onPrimary + ";" : "color:" + t.textMute + ";"), _onClick: () => this.setState({ newMedia: m.key }) };
       }),
       orgOptions: this.ORGS,
       newOrg: s.newOrg || this.ORGS[0],
       onNewOrg: (e) => this.setState({ newOrg: e.target.value }),
       newLevelOptions: [{ key: false, label: "Active High" }, { key: true, label: "Active Low" }].map(l => {
         const on = !!s.newLow === l.key;
-        return { label: l.label, _style: "flex:1; padding:5px 10px; text-align:center; white-space:nowrap; font-size:12px; font-weight:700; border-radius:5px; cursor:pointer; " + (on ? "background:" + t.primary + "; color:#fff;" : "color:" + t.textMute + ";"), _onClick: () => this.setState({ newLow: l.key }) };
+        return { label: l.label, _style: "flex:1; padding:5px 10px; text-align:center; white-space:nowrap; font-size:12px; font-weight:700; border-radius:5px; cursor:pointer; " + (on ? "background:" + t.primary + "; color:" + t.onPrimary + ";" : "color:" + t.textMute + ";"), _onClick: () => this.setState({ newLow: l.key }) };
       }),
       dlgTwoCol: "display:flex; gap:12px; flex-wrap:wrap;",
       dlgHint: "font-size:11px; font-weight:600; color:" + t.textFaint + "; line-height:1.5;",
@@ -1067,7 +1067,7 @@ class Component extends DCLogic {
       onDupOrg: (e) => this.setState({ dupOrg: e.target.value }),
       dupMediaOptions: [{ key: "rf", label: "RF" }, { key: "ir", label: "IR" }].map(m => {
         const on = (s.dupMedia || (selEff ? selEff.medium : "rf")) === m.key;
-        return { label: m.label, _style: "flex:1; padding:5px 12px; text-align:center; font-size:12px; font-weight:700; border-radius:5px; cursor:pointer; " + (on ? "background:" + t.primary + "; color:#fff;" : "color:" + t.textMute + ";"), _onClick: () => this.setState({ dupMedia: m.key }) };
+        return { label: m.label, _style: "flex:1; padding:5px 12px; text-align:center; font-size:12px; font-weight:700; border-radius:5px; cursor:pointer; " + (on ? "background:" + t.primary + "; color:" + t.onPrimary + ";" : "color:" + t.textMute + ";"), _onClick: () => this.setState({ dupMedia: m.key }) };
       }),
       onCreateDup: () => {
         if (!sel) return;
@@ -1086,7 +1086,7 @@ class Component extends DCLogic {
       startEdit: () => this.setState({ editing: true, tab: "compose" }),
       cancelEdit: () => this.setState(p => { const e = Object.assign({}, p.edits); if (sel) delete e[sel.id]; return { edits: e, editing: false }; }),
       saveEdit: () => this.setState({ editing: false }),
-      editingChip: "flex:none; font-size:10.5px; font-weight:700; padding:2px 9px; border-radius:10px; color:" + t.warn + "; background:" + (dark ? "rgba(255,183,77,.14)" : "rgba(239,108,0,.07)") + "; border:1px solid " + t.warn + ";",
+      editingChip: "flex:none; font-size:10.5px; font-weight:700; padding:2px 9px; border-radius:10px; color:" + t.warnInk + "; background:" + (dark ? "rgba(255,183,77,.14)" : "rgba(239,108,0,.07)") + "; border:1px solid " + t.warn + ";",
 
       tabRow: "flex:none; display:flex; gap:2px; padding:0 20px; border-bottom:1px solid " + t.border + ";",
       tabs: [{ k: "compose", label: "구성", count: "" }, { k: "versions", label: "버전", count: String(verList.length) }, { k: "refs", label: "참조", count: String(sel ? (sel.pins || []).length : 0) }].map(tb => {
@@ -1127,9 +1127,9 @@ class Component extends DCLogic {
       saveSpacer: "flex:1; min-width:0;",
       hasPinNote: livePins.length > 0,
       pinNoteText: "핀한 솔루션 " + livePins.length + "곳 → 저장하면 v" + (curV + 1),
-      pinNote: "min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:12.5px; font-weight:700; color:" + t.warn + ";",
+      pinNote: "min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:12.5px; font-weight:700; color:" + t.warnInk + ";",
       cancelBtn: "white-space:nowrap; background:transparent; color:" + t.textMute + "; border:1px solid " + t.border + "; border-radius:5px; padding:7px 14px; font:inherit; font-size:12.5px; font-weight:700; cursor:pointer;",
-      saveBtn: "white-space:nowrap; background:" + t.primary + "; color:#fff; border:none; border-radius:5px; padding:7px 16px; font:inherit; font-size:12.5px; font-weight:700; cursor:pointer;",
+      saveBtn: "white-space:nowrap; background:" + t.primary + "; color:" + t.onPrimary + "; border:none; border-radius:5px; padding:7px 16px; font:inherit; font-size:12.5px; font-weight:700; cursor:pointer;",
 
       revertOpen: !!s.revertOpen,
       revertTitle: (s.revertVer || "") + " 로 되돌리기",

@@ -951,13 +951,13 @@ class Component extends DCLogic {
   palette() {
     return this.props.dark ? {
       paper: "#1E1E1E", border: "#333", borderSoft: "#2a2a2a",
-      text: "#f5f5f5", textMute: "#9e9e9e", textFaint: "#777", primary: "#42A5F5",
+      text: "#f5f5f5", textMute: "#9e9e9e", onSuccess: "#121212", onPrimary: "#121212", onError: "#121212", onWarning: "#212121", warnInk: "#FFB74D", errInk: "#FF7B72", textFaint: "#8A8A8A", primary: "#42A5F5",
       rowSel: "rgba(66,165,245,.14)", rowSelBar: "#42A5F5",
       headBg: "#242424", chipBg: "#333", chipText: "#cfd8dc", cardBg: "#1a1a1a",
       success: "#66BB6A", warn: "#FFB74D", error: "#EF5350",
     } : {
       paper: "#ffffff", border: "#e0e0e0", borderSoft: "#f0f0f0",
-      text: "#212121", textMute: "#666", textFaint: "#9e9e9e", primary: "#1565C0",
+      text: "#212121", textMute: "#666", onSuccess: "#ffffff", onPrimary: "#ffffff", onError: "#ffffff", onWarning: "#212121", warnInk: "#A84E00", errInk: "#C62828", textFaint: "#737373", primary: "#1565C0",
       rowSel: "rgba(21,101,192,.08)", rowSelBar: "#1565C0",
       headBg: "#fafafa", chipBg: "#eceff1", chipText: "#455a64", cardBg: "#fafbfc",
       success: "#2E7D32", warn: "#EF6C00", error: "#D32F2F",
@@ -1025,9 +1025,9 @@ class Component extends DCLogic {
 
   statusChip(kind, t) {
     const base = "display:inline-flex; align-items:center; height:22px; padding:0 9px; border-radius:11px; font-size:11.5px; font-weight:600; white-space:nowrap;";
-    if (kind === "running") return base + " background:" + t.success + "; color:#fff;";
-    if (kind === "no_response") return base + " background:" + t.warn + "; color:#fff;";
-    if (kind === "disconnected") return base + " background:" + t.error + "; color:#fff;";
+    if (kind === "running") return base + " background:" + t.success + "; color:" + t.onSuccess + ";";
+    if (kind === "no_response") return base + " background:" + t.warn + "; color:" + t.onWarning + ";";
+    if (kind === "disconnected") return base + " background:" + t.error + "; color:" + t.onError + ";";
     if (kind === "unknown") return base + " background:transparent; color:" + t.textMute + "; border:1px dashed " + t.textFaint + ";";
     return base + " background:" + t.chipBg + "; color:" + t.chipText + ";";
   }
@@ -1172,8 +1172,8 @@ class Component extends DCLogic {
     const rowStyle = (cols, sel) => "display:grid; " + cols + " align-items:center; gap:12px; padding:9px 16px; cursor:pointer; border-bottom:1px solid " + t.borderSoft + "; border-left:3px solid " + (sel ? t.rowSelBar : "transparent") + ";" + (sel ? " background:" + t.rowSel + ";" : "");
     const chipCap = "display:inline-flex; align-items:center; height:20px; padding:0 8px; border-radius:4px; font-size:11px; font-weight:600; background:" + (dark ? "rgba(66,165,245,.16)" : "rgba(21,101,192,.10)") + "; color:" + t.primary + "; white-space:nowrap;";
     const chipMuted = "display:inline-flex; align-items:center; height:20px; padding:0 8px; border-radius:4px; font-size:11px; font-weight:600; background:" + t.chipBg + "; color:" + t.chipText + "; white-space:nowrap;";
-    const sigMark = (ok) => "display:inline-flex; align-items:center; justify-content:center; color:" + (ok ? t.success : t.warnText || "#F57C00") + ";";
-    const sigChip = (ok) => "display:inline-flex; align-items:center; height:20px; padding:0 8px; border-radius:10px; font-size:11px; font-weight:600; background:" + (ok ? (dark ? "rgba(102,187,106,.18)" : "rgba(46,125,50,.10)") : (dark ? "rgba(255,183,77,.18)" : "rgba(239,108,0,.10)")) + "; color:" + (ok ? t.success : t.warn) + ";";
+    const sigMark = (ok) => "display:inline-flex; align-items:center; justify-content:center; color:" + (ok ? t.success : t.warnInk) + ";";
+    const sigChip = (ok) => "display:inline-flex; align-items:center; height:20px; padding:0 8px; border-radius:10px; font-size:11px; font-weight:600; background:" + (ok ? (dark ? "rgba(102,187,106,.18)" : "rgba(46,125,50,.10)") : (dark ? "rgba(255,183,77,.18)" : "rgba(239,108,0,.10)")) + "; color:" + (ok ? t.success : t.warnInk) + ";";
     const attrKey = "font-size:11.5px; font-weight:600; color:" + t.textFaint + "; text-transform:uppercase; letter-spacing:.03em; margin-bottom:4px;";
     const attrVal = "font-size:13.5px; font-weight:500; color:" + t.text + "; overflow-wrap:break-word;";
     const attrValMono = "font-size:12.5px; font-weight:500; color:" + t.text + "; font-family:ui-monospace, SFMono-Regular, Menlo, monospace; overflow-wrap:break-word;";
@@ -1295,7 +1295,7 @@ class Component extends DCLogic {
     const installVerList = installPkgObj ? installPkgObj.releases.filter(r => r.builds.some(b => b.os === hostOs)).map(r => r.ver) : [];
     const installVer = s.installVer || installVerList[0] || "";
     const relNotes = selRelObj && selRelObj.notes ? selRelObj.notes : [];
-    const starStyle = "color:" + t.warn + "; margin-left:2px;";
+    const starStyle = "color:" + t.warnInk + "; margin-left:2px;";
     const instAttrs = selInstObj ? [
       { k: "계열", v: selInstPkg.name, star: "", _keyStyle: attrKey, _starStyle: "", _valStyle: attrVal },
       { k: "버전", v: selInstObj.ver, star: "", _keyStyle: attrKey, _starStyle: "", _valStyle: attrVal },
@@ -1355,7 +1355,7 @@ class Component extends DCLogic {
       const bc = tone === "primary" ? (dark ? "rgba(66,165,245,.5)" : "rgba(21,101,192,.5)") : tone === "danger" ? c : t.border;
       const base = "display:inline-flex; align-items:center; gap:6px; border-radius:4px; padding:8px 14px; font:inherit; font-size:13px; font-weight:600; white-space:nowrap; ";
       if (!level) return base + "background:" + t.paper + "; color:" + t.textFaint + "; border:1px solid " + t.border + "; opacity:.5; cursor:not-allowed;";
-      if (filled || level === 2) return base + "background:" + c + "; color:#fff; border:1px solid " + c + "; cursor:pointer;";
+      if (filled || level === 2) return base + "background:" + c + "; color:" + (c === t.primary ? t.onPrimary : c === t.error ? t.onError : (dark ? "#121212" : "#ffffff")) + "; border:1px solid " + c + "; cursor:pointer;";
       return base + "background:" + t.paper + "; color:" + c + "; border:1px solid " + bc + "; cursor:pointer;";
     };
     const mkBtn = (op, label, icon, tone, level, filled, onClick) => ({
@@ -1435,7 +1435,7 @@ class Component extends DCLogic {
       hdr: "display:flex; align-items:center; justify-content:space-between; gap:10px; padding:14px 16px; border-bottom:1px solid " + t.border + "; flex:none;",
       hdrTitle: "font-size:15px; font-weight:600; color:" + t.text + ";",
       countBadge: "display:inline-flex; align-items:center; height:19px; padding:0 7px; border-radius:10px; font-size:11.5px; font-weight:600; background:" + (dark ? "rgba(66,165,245,.16)" : "rgba(21,101,192,.10)") + "; color:" + t.primary + ";",
-      addBtn: "display:inline-flex; align-items:center; gap:5px; white-space:nowrap; background:" + t.primary + "; color:#fff; border:none; border-radius:4px; padding:6px 13px; font:inherit; font-size:13px; font-weight:600; cursor:pointer;",
+      addBtn: "display:inline-flex; align-items:center; gap:5px; white-space:nowrap; background:" + t.primary + "; color:" + t.onPrimary + "; border:none; border-radius:4px; padding:6px 13px; font:inherit; font-size:13px; font-weight:600; cursor:pointer;",
       addBtnOutline: "white-space:nowrap; background:" + t.paper + "; color:" + t.primary + "; border:1px solid " + (dark ? "rgba(66,165,245,.5)" : "rgba(21,101,192,.5)") + "; border-radius:4px; padding:6px 14px; font:inherit; font-size:13px; font-weight:600; cursor:pointer;",
 
       headCell: headCell,
@@ -1583,7 +1583,7 @@ class Component extends DCLogic {
       pkgReadOnly: !s.pkgEditOpen || !selPkgObj,
       pkgEditBtnLabel: s.pkgEditOpen ? "완료" : "편집",
       pkgEditBtnStyle: s.pkgEditOpen
-        ? "white-space:nowrap; background:" + t.primary + "; color:#fff; border:1px solid " + t.primary + "; border-radius:4px; padding:6px 14px; font:inherit; font-size:13px; font-weight:600; cursor:pointer;"
+        ? "white-space:nowrap; background:" + t.primary + "; color:" + t.onPrimary + "; border:1px solid " + t.primary + "; border-radius:4px; padding:6px 14px; font:inherit; font-size:13px; font-weight:600; cursor:pointer;"
         : "white-space:nowrap; background:" + t.paper + "; color:" + t.primary + "; border:1px solid " + (dark ? "rgba(66,165,245,.5)" : "rgba(21,101,192,.5)") + "; border-radius:4px; padding:6px 14px; font:inherit; font-size:13px; font-weight:600; cursor:pointer;",
       togglePkgEdit: () => this.setState(p => ({ pkgEditOpen: !p.pkgEditOpen })),
       descEditWrap: "display:flex; flex-direction:column; gap:5px; padding:14px 20px; border-bottom:1px solid " + t.border + "; background:" + t.cardBg + "; flex:none;",
@@ -1627,9 +1627,9 @@ class Component extends DCLogic {
       opButtons: opButtons,
       installIconEl: this.icon("download", 15), playIconEl: this.icon("play", 15), stopIconEl: this.icon("stop", 13), updateIconEl: this.icon("update", 15), trashIconEl: this.icon("trash", 15), trashIconSm: this.icon("trash", 14),
       installWrap: "margin-top:12px; display:flex; flex-direction:column; gap:8px;",
-      installToggleStyle: "display:inline-flex; align-items:center; gap:6px; background:" + t.primary + "; color:#fff; border:1px solid " + t.primary + "; border-radius:4px; padding:8px 14px; font:inherit; font-size:13px; font-weight:600; cursor:pointer; white-space:nowrap;",
+      installToggleStyle: "display:inline-flex; align-items:center; gap:6px; background:" + t.primary + "; color:" + t.onPrimary + "; border:1px solid " + t.primary + "; border-radius:4px; padding:8px 14px; font:inherit; font-size:13px; font-weight:600; cursor:pointer; white-space:nowrap;",
       installForm: "display:flex; align-items:center; gap:8px; padding:12px; border:1px solid " + t.border + "; border-radius:8px; background:" + t.cardBg + ";",
-      installGoStyle: "flex:none; background:" + t.primary + "; color:#fff; border:none; border-radius:4px; height:30px; padding:0 14px; font:inherit; font-size:12.5px; font-weight:600; cursor:pointer;",
+      installGoStyle: "flex:none; background:" + t.primary + "; color:" + t.onPrimary + "; border:none; border-radius:4px; height:30px; padding:0 14px; font:inherit; font-size:12.5px; font-weight:600; cursor:pointer;",
       installOpen: !!s.installOpen,
       installFormOpen: !!s.installOpen && isAgentInst,
       toggleInstall: () => this.setState(p => ({ installOpen: !p.installOpen })),
@@ -1692,13 +1692,13 @@ class Component extends DCLogic {
         : "어느 기계에도 붙어 있지 않은 호스트입니다 — 관제 질의 없이 곧바로 종료합니다",
       modalOverlay: "position:absolute; inset:0; z-index:20; display:flex; align-items:center; justify-content:center; background:rgba(0,0,0,.42); padding:24px;",
       modalCard: "width:460px; max-width:100%; display:flex; flex-direction:column; gap:10px; padding:22px; border-radius:10px; background:" + t.paper + "; border:1px solid " + t.border + "; box-shadow:0 12px 40px rgba(0,0,0,.28);",
-      modalTitle: "font-size:17px; font-weight:600; color:" + t.error + ";",
+      modalTitle: "font-size:17px; font-weight:600; color:" + t.errInk + ";",
       modalBody: "font-size:14px; font-weight:500; color:" + t.text + "; line-height:1.6;",
-      modalWarn: "font-size:12.5px; color:" + t.warn + "; line-height:1.6;",
+      modalWarn: "font-size:12.5px; color:" + t.warnInk + "; line-height:1.6;",
       modalNote: "font-size:12px; color:" + t.textMute + "; line-height:1.65;",
       modalActions: "display:flex; justify-content:flex-end; gap:8px; margin-top:6px;",
       modalCancel: "flex:none; white-space:nowrap; background:" + t.paper + "; color:" + t.textMute + "; border:1px solid " + t.border + "; border-radius:4px; padding:8px 16px; font:inherit; font-size:13px; font-weight:600; cursor:pointer;",
-      modalGo: "flex:none; white-space:nowrap; background:" + t.error + "; color:#fff; border:1px solid " + t.error + "; border-radius:4px; padding:8px 16px; font:inherit; font-size:13px; font-weight:600; cursor:pointer;",
+      modalGo: "flex:none; white-space:nowrap; background:" + t.error + "; color:" + t.onError + "; border:1px solid " + t.error + "; border-radius:4px; padding:8px 16px; font:inherit; font-size:13px; font-weight:600; cursor:pointer;",
       opRemove: () => this.setState({ notice: "이 설치본의 제거를 에이전트에 요청했습니다." }),
       opsLegendText: isAgentInst
         ? "* 상태 확인 · 강제 종료 · 원격 조작 API 는 계약 준비 중 · 버튼은 상태에 따라 열리고 닫힙니다(닫힌 사유는 버튼에 대면 나옵니다)"
@@ -1740,12 +1740,12 @@ class Component extends DCLogic {
       dlgFoot: "display:flex; align-items:center; justify-content:flex-end; gap:8px; padding:13px 20px; border-top:1px solid " + t.borderSoft + "; background:" + t.headBg + ";",
       dlgFootNote: "flex:1; min-width:0; margin-right:auto; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; font-size:11.5px; font-weight:600; color:" + t.textFaint + ";",
       dlgCancelBtn: "background:transparent; color:" + t.textMute + "; border:1px solid " + t.border + "; border-radius:4px; padding:7px 14px; font:inherit; font-size:13px; font-weight:600; cursor:pointer;",
-      dlgPrimaryBtn: "background:" + t.primary + "; color:#fff; border:none; border-radius:4px; padding:7px 16px; font:inherit; font-size:13px; font-weight:600; cursor:pointer;",
+      dlgPrimaryBtn: "background:" + t.primary + "; color:" + t.onPrimary + "; border:none; border-radius:4px; padding:7px 16px; font:inherit; font-size:13px; font-weight:600; cursor:pointer;",
       dlgSelect: "width:100%; box-sizing:border-box; height:34px; padding:0 10px; border-radius:4px; border:1px solid " + t.border + "; background:" + t.paper + "; color:" + t.text + "; font:inherit; font-size:13px; font-weight:600; cursor:pointer;",
       fieldCol: "display:flex; flex-direction:column; gap:6px;",
       fieldLabel: "font-size:12.5px; font-weight:600; color:" + t.textMute + ";",
       fieldInput: "width:100%; box-sizing:border-box; height:34px; padding:0 11px; border-radius:4px; border:1px solid " + t.border + "; background:" + t.paper + "; color:" + t.text + "; font:inherit; font-size:13px; font-weight:500;",
-      reqStar: "color:" + t.error + "; font-size:12px;",
+      reqStar: "color:" + t.errInk + "; font-size:12px;",
       guideScrim: "position:absolute; inset:0; z-index:24; background:" + (dark ? "rgba(0,0,0,.6)" : "rgba(33,33,33,.45)") + ";",
       guideDrawer: "position:absolute; top:0; right:0; bottom:0; z-index:25; width:380px; max-width:86%; display:flex; flex-direction:column; background:" + t.paper + "; border-left:1px solid " + t.border + "; box-shadow:-12px 0 32px rgba(0,0,0,.18);",
       guideHead: "display:flex; align-items:center; justify-content:space-between; gap:10px; padding:15px 18px; border-bottom:1px solid " + t.border + "; flex:none;",
@@ -1775,7 +1775,7 @@ class Component extends DCLogic {
       editOpen: !!s.editOpen,
       editBtnLabel: s.editOpen ? "완료" : "편집",
       editBtnStyle: s.editOpen
-        ? "white-space:nowrap; background:" + t.primary + "; color:#fff; border:1px solid " + t.primary + "; border-radius:4px; padding:6px 14px; font:inherit; font-size:13px; font-weight:600; cursor:pointer;"
+        ? "white-space:nowrap; background:" + t.primary + "; color:" + t.onPrimary + "; border:1px solid " + t.primary + "; border-radius:4px; padding:6px 14px; font:inherit; font-size:13px; font-weight:600; cursor:pointer;"
         : "white-space:nowrap; background:" + t.paper + "; color:" + t.primary + "; border:1px solid " + (dark ? "rgba(66,165,245,.5)" : "rgba(21,101,192,.5)") + "; border-radius:4px; padding:6px 14px; font:inherit; font-size:13px; font-weight:600; cursor:pointer;",
       toggleEdit: () => this.setState(p => ({ editOpen: !p.editOpen })),
       detHeadBtns: "display:flex; align-items:center; gap:8px; flex:none;",

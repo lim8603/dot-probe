@@ -117,12 +117,12 @@ class Component extends DCLogic {
   palette() {
     return this.props.dark ? {
       paper: "#1E1E1E", cardBg: "#1a1a1a", headBg: "#181818", border: "#333", borderSoft: "#2a2a2a",
-      text: "#f5f5f5", textMute: "#9e9e9e", textFaint: "#777",
-      primary: "#42A5F5", secondary: "#26A69A", success: "#2E7D32", error: "#EF5350", inputBg: "#141414",
+      text: "#f5f5f5", textMute: "#9e9e9e", onSuccess: "#ffffff", onPrimary: "#121212", onError: "#121212", onWarning: "#212121", warnInk: "#FFB74D", errInk: "#FF7B72", textFaint: "#8A8A8A",
+      primary: "#42A5F5", secondary: "#26A69A", success: "#66BB6A", error: "#EF5350", inputBg: "#141414",
     } : {
       paper: "#ffffff", cardBg: "#fafbfc", headBg: "#fafafa", border: "#e0e0e0", borderSoft: "#eeeeee",
-      text: "#212121", textMute: "#666", textFaint: "#9e9e9e",
-      primary: "#1565C0", secondary: "#00897B", success: "#2E7D32", error: "#D32F2F", inputBg: "#f5f5f5",
+      text: "#212121", textMute: "#666", onSuccess: "#121212", onPrimary: "#ffffff", onError: "#ffffff", onWarning: "#212121", warnInk: "#A84E00", errInk: "#C62828", textFaint: "#737373",
+      primary: "#1565C0", secondary: "#00796B", success: "#2E7D32", error: "#D32F2F", inputBg: "#f5f5f5",
     };
   }
 
@@ -267,7 +267,7 @@ class Component extends DCLogic {
       stepRow: "display:flex; align-items:center; gap:7px; margin-top:2px;",
       minusIconEl: this.icon("minus", 14),
       plusIconEl: this.icon("plus", 14),
-      errRow: "display:flex; align-items:center; gap:6px; font-size:11.5px; font-weight:700; color:" + t.error + ";",
+      errRow: "display:flex; align-items:center; gap:6px; font-size:11.5px; font-weight:700; color:" + t.errInk + ";",
       errIcon: "display:flex; flex:none;",
       warnIconEl: this.icon("alert-triangle", 13),
 
@@ -290,17 +290,17 @@ class Component extends DCLogic {
       foot: "display:flex; align-items:center; gap:10px; flex:none; padding:12px 18px; border-top:1px solid " + t.border + "; background:" + t.headBg + ";",
       footSpacer: "flex:1;",
       showApplied: s.banner === "ok",
-      appliedChip: "display:inline-flex; align-items:center; gap:6px; height:26px; padding:0 11px; border-radius:13px; font-size:12px; font-weight:700; white-space:nowrap; color:#fff; background:" + t.success + ";",
+      appliedChip: "display:inline-flex; align-items:center; gap:6px; height:26px; padding:0 11px; border-radius:13px; font-size:12px; font-weight:700; white-space:nowrap; color:" + t.onSuccess + "; background:" + t.success + ";",
       appliedIcon: "display:flex; flex:none;",
       checkIconEl: this.icon("check", 13),
       txApplied: T("적용됨 · 재시작 불필요 · " + s.stamp, "Applied \u00b7 no restart \u00b7 " + s.stamp),
       showFailed: s.banner === "fail",
-      failedChip: "display:inline-flex; align-items:center; gap:6px; height:26px; padding:0 11px; border-radius:13px; font-size:12px; font-weight:700; white-space:nowrap; color:" + t.error + "; background:" + (dark ? "rgba(239,83,80,.14)" : "rgba(211,47,47,.08)") + ";",
+      failedChip: "display:inline-flex; align-items:center; gap:6px; height:26px; padding:0 11px; border-radius:13px; font-size:12px; font-weight:700; white-space:nowrap; color:" + t.errInk + "; background:" + (dark ? "rgba(239,83,80,.14)" : "rgba(211,47,47,.08)") + ";",
       failedIcon: "display:flex; flex:none;",
       warnIconEl2: this.icon("alert-triangle", 13),
       txFailed: T("저장 실패 — fleet 응답 없음. 다시 시도해 주세요.", "Save failed \u2014 no response from fleet. Try again."),
       showDirty: isDirty && s.banner === "",
-      dirtyText: "font-size:12px; font-weight:600; white-space:nowrap; color:" + (anyBad ? t.error : t.textMute) + ";",
+      dirtyText: "font-size:12px; font-weight:600; white-space:nowrap; color:" + (anyBad ? t.errInk : t.textMute) + ";",
       txDirty: anyBad ? T("입력값을 고쳐야 저장할 수 있다", "Fix the input to save") : T("저장하지 않은 변경 " + dirtyCount + "건", dirtyCount + " unsaved change" + (dirtyCount > 1 ? "s" : "")),
 
       cancelBtn: "height:34px; padding:0 16px; white-space:nowrap; border-radius:8px; border:1px solid " + t.border + "; background:" + t.paper + "; color:" + t.text + "; font:inherit; font-size:12.5px; font-weight:600; cursor:pointer;",

@@ -1478,14 +1478,14 @@ class Component extends DCLogic {
     return this.state.dark ? {
       backdrop: "#0c0c0c", shell: "#1E1E1E", border: "#333", borderSoft: "#2a2a2a",
       appBar: "#1E1E1E", sideNav: "#1a1a1a", main: "#121212", status: "#1a1a1a",
-      text: "#f5f5f5", textMute: "#9e9e9e", textFaint: "#777", primary: "#42A5F5",
-      secondary: "#26A69A", success: "#2E7D32", error: "#EF5350",
+      text: "#f5f5f5", textMute: "#9e9e9e", onSuccess: "#ffffff", onPrimary: "#121212", onError: "#121212", onWarning: "#212121", warnInk: "#FFB74D", errInk: "#FF7B72", textFaint: "#8A8A8A", primary: "#42A5F5",
+      secondary: "#26A69A", success: "#66BB6A", error: "#EF5350",
       navActiveBg: "rgba(66,165,245,.16)", navHover: "#262626", cardBg: "#1a1a1a",
     } : {
       backdrop: "#c9ccd1", shell: "#ffffff", border: "#e0e0e0", borderSoft: "#eeeeee",
       appBar: "#ffffff", sideNav: "#ffffff", main: "#F5F5F5", status: "#ffffff",
-      text: "#212121", textMute: "#666", textFaint: "#9e9e9e", primary: "#1565C0",
-      secondary: "#00897B", success: "#2E7D32", error: "#D32F2F",
+      text: "#212121", textMute: "#666", onSuccess: "#121212", onPrimary: "#ffffff", onError: "#ffffff", onWarning: "#212121", warnInk: "#A84E00", errInk: "#C62828", textFaint: "#737373", primary: "#1565C0",
+      secondary: "#00796B", success: "#2E7D32", error: "#D32F2F",
       navActiveBg: "rgba(21,101,192,.08)", navHover: "#f5f7fa", cardBg: "#fafbfc",
     };
   }
@@ -1567,7 +1567,7 @@ class Component extends DCLogic {
 
     // live selector bar
     const liveBase = "display:flex; align-items:center; gap:8px; padding:7px 14px; border-radius:8px; font-size:13px; font-weight:600; color:" + t.textMute + "; background:transparent; border:1px solid " + t.border + "; cursor:pointer; white-space:nowrap; flex:none;";
-    const liveActive = "display:flex; align-items:center; gap:8px; padding:7px 14px; border-radius:8px; font-size:13px; font-weight:700; color:#fff; background:" + t.primary + "; border:1px solid " + t.primary + "; cursor:pointer; white-space:nowrap; flex:none;";
+    const liveActive = "display:flex; align-items:center; gap:8px; padding:7px 14px; border-radius:8px; font-size:13px; font-weight:700; color:" + t.onPrimary + "; background:" + t.primary + "; border:1px solid " + t.primary + "; cursor:pointer; white-space:nowrap; flex:none;";
     const badgeBase = "display:inline-flex; align-items:center; height:16px; padding:0 6px; border-radius:8px; font-size:10px; font-weight:700; background:" + (dark ? "rgba(38,166,154,.2)" : "rgba(0,137,123,.12)") + "; color:" + t.secondary + ";";
     const badgeActive = "display:inline-flex; align-items:center; height:16px; padding:0 6px; border-radius:8px; font-size:10px; font-weight:700; background:rgba(255,255,255,.22); color:#fff;";
     const liveOpen = !!s.liveDropdownOpen;
@@ -1590,14 +1590,19 @@ class Component extends DCLogic {
     const noLiveResults = filteredLives.length === 0;
 
     // robot list (control view)
+    // 어떤 채움이든 그 위 글자는 짝 토큰이 정한다 — 채움을 변수로 고르는 자리용
+    const textInk = (c) => (c === warn || c === "#F57C00") ? t.warnInk : c === t.error ? t.errInk : c; // 옅은 바탕 위 글자
+    const inkOn = (fill) => fill === t.primary ? t.onPrimary : fill === t.error ? t.onError : fill === warn ? t.onWarning : (dark ? "#121212" : "#ffffff");
     const statusColor = (st) => st === "이동중" ? t.primary : st === "충전중" ? t.secondary : st === "오류" ? t.error : t.textFaint;
     const batteryColor = (pct) => pct > 50 ? t.success : pct > 20 ? "#F57C00" : t.error;
-    const statusChipDot = (status) => {
+    // onDark = 어두운 판(로봇 팝업 머리) 위에 서는 칩 — 판이 정하지, 테마가 정하지 않는다
+    const statusChipDot = (status, onDark) => {
+      const d = onDark || dark;
       const base = "display:inline-flex; align-items:center; height:20px; padding:0 8px; border-radius:10px; font-size:11px; font-weight:600; white-space:nowrap; flex:none;";
-      if (status === "이동중") return base + "background:" + (dark ? "rgba(66,165,245,.18)" : "rgba(21,101,192,.10)") + "; color:" + t.primary + ";";
-      if (status === "충전중") return base + "background:" + (dark ? "rgba(38,166,154,.18)" : "rgba(0,137,123,.10)") + "; color:" + t.secondary + ";";
-      if (status === "오류") return base + "background:" + t.error + "; color:#fff;";
-      return base + "background:" + (dark ? "#333" : "#e0e0e0") + "; color:" + t.textMute + ";";
+      if (status === "이동중") return base + "background:" + (d ? "rgba(66,165,245,.18)" : "rgba(21,101,192,.10)") + "; color:" + (d ? "#64B5F6" : t.primary) + ";";
+      if (status === "충전중") return base + "background:" + (d ? "rgba(38,166,154,.18)" : "rgba(0,137,123,.10)") + "; color:" + (d ? "#4DB6AC" : t.secondary) + ";";
+      if (status === "오류") return base + "background:" + (d ? "#EF5350" : t.error) + "; color:#121212;";
+      return base + "background:" + (d ? "#333" : "#e0e0e0") + "; color:" + (d ? "#cfcfcf" : t.textMute) + ";";
     };
     // 운영 모드 — 색은 보조이고 뜻은 태그 글이 진다. 기존 상태 칩 5종의 색 체계는 건드리지 않는다.
     // 수동 = 보라, 정비 = 청회색, 알 수 없음 = 색 없음(점선). 자동은 기본값이라 표식이 서지 않는다.
@@ -1609,7 +1614,7 @@ class Component extends DCLogic {
       const base = "display:inline-flex; align-items:center; height:17px; padding:0 5px; border-radius:4px; font-size:10px; font-weight:700; letter-spacing:.02em; white-space:nowrap; flex:none;";
       if (m === "수동") return base + "background:#8E24AA; color:#fff;";
       if (m === "정비") return base + "background:#546E7A; color:#fff;";
-      const fc = (onDark || dark) ? "#9e9e9e" : "#8a8a8a";
+      const fc = (onDark || dark) ? "#9e9e9e" : "#737373";
       return base + "background:transparent; border:1px dashed " + fc + "; color:" + fc + ";";
     };
     const selIdx = s.selectedRobotIdx;
@@ -1625,12 +1630,15 @@ class Component extends DCLogic {
     const gradeColor = (g) => (g === "Caution" || g === "Warning") ? (dark ? "#FFB300" : "#F57C00") : t.error;
     const GRADE_LABEL = { Caution: ["주의", "Caution"], Warning: ["경고", "Warning"], Danger: ["위험", "Danger"], Emergency: ["비상", "Emergency"], Critical: ["치명", "Critical"] };
     const gradeLabel = (g) => T(GRADE_LABEL[g][0], GRADE_LABEL[g][1]);
+    // 채움 위 글자 = 짝 토큰(onError · onWarning) · 테두리 칩의 글자 = 옅은 바탕 잉크(errInk · warnInk)
+    const gradeInk = (g) => (g === "Caution" || g === "Warning") ? t.warnInk : t.errInk;
     const gradeChipStyle = (g) => {
       const c = gradeColor(g);
       const base = "display:inline-flex; align-items:center; height:18px; padding:0 6px; border-radius:4px; font-size:10px; font-weight:800; letter-spacing:.02em; white-space:nowrap; flex:none;";
-      if (g === "Critical") return base + "background:" + c + "; color:#fff; box-shadow:0 0 0 2px " + (dark ? "rgba(239,83,80,.3)" : "rgba(211,47,47,.22)") + ";";
-      if (g === "Warning" || g === "Emergency") return base + "background:" + c + "; color:#fff;";
-      return base + "background:transparent; border:1px solid " + c + "; color:" + c + ";";
+      if (g === "Critical") return base + "background:" + c + "; color:" + t.onError + "; box-shadow:0 0 0 2px " + (dark ? "rgba(239,83,80,.3)" : "rgba(211,47,47,.22)") + ";";
+      if (g === "Emergency") return base + "background:" + c + "; color:" + t.onError + ";";
+      if (g === "Warning") return base + "background:" + c + "; color:" + t.onWarning + ";";
+      return base + "background:transparent; border:1px solid " + c + "; color:" + gradeInk(g) + ";";
     };
     const wantAlarms = this.props.activeAlarms === "none" ? 0 : this.props.activeAlarms === "one" ? 1 : 3;
     const activeAlarms = this.ALARMS_ACTIVE.slice(0, wantAlarms)
@@ -1654,7 +1662,7 @@ class Component extends DCLogic {
     const isUnread = (id) => id && !s.readAlarmIds[id];
     const unreadCount = this.ALARMS.filter(a => isUnread(a.id)).length;
     const panelOpen = s.panelOpen !== false;
-    const badgeStyle = "position:absolute; top:-6px; right:-6px; min-width:16px; height:16px; padding:0 4px; border-radius:8px; background:" + t.error + "; color:#fff; font-size:9.5px; font-weight:700; display:flex; align-items:center; justify-content:center; line-height:1;";
+    const badgeStyle = "position:absolute; top:-6px; right:-6px; min-width:16px; height:16px; padding:0 4px; border-radius:8px; background:" + t.error + "; color:" + t.onError + "; font-size:9.5px; font-weight:700; display:flex; align-items:center; justify-content:center; line-height:1;";
     const unreadDotStyle = "width:6px; height:6px; border-radius:50%; background:" + t.error + "; flex:none; display:inline-block;";
 
     const FEED_CHIPS = [
@@ -1662,7 +1670,7 @@ class Component extends DCLogic {
       { key: "robot", label: "로봇" }, { key: "alarm", label: "알람" },
     ];
     const chipBase = "position:relative; padding:6px 12px; border-radius:14px; font-size:11.5px; font-weight:600; color:" + t.textMute + "; background:transparent; border:1px solid " + t.border + "; cursor:pointer; white-space:nowrap;";
-    const chipActive = "position:relative; padding:6px 12px; border-radius:14px; font-size:11.5px; font-weight:700; color:#fff; background:" + t.primary + "; border:1px solid " + t.primary + "; cursor:pointer; white-space:nowrap;";
+    const chipActive = "position:relative; padding:6px 12px; border-radius:14px; font-size:11.5px; font-weight:700; color:" + t.onPrimary + "; background:" + t.primary + "; border:1px solid " + t.primary + "; cursor:pointer; white-space:nowrap;";
     const feedChips = FEED_CHIPS.map(fc => ({
       label: tx(fc.label),
       _style: s.feedFilter === fc.key ? chipActive : chipBase,
@@ -1708,7 +1716,7 @@ class Component extends DCLogic {
       const errorCount = robotsFrame.filter(r => r.status === "오류").length;
       statsItems = [
         { label: T("준비", "Ready"), value: readyCount, _color: t.text, _onClick: () => toggleStatusFilter("대기"), _active: s.statusFilter === "대기" },
-        { label: T("작업중", "Busy"), value: busyCount, _color: "#F57C00", _onClick: () => toggleStatusFilter("이동중"), _active: s.statusFilter === "이동중" },
+        { label: T("작업중", "Busy"), value: busyCount, _color: t.warnInk, _onClick: () => toggleStatusFilter("이동중"), _active: s.statusFilter === "이동중" },
         { label: T("충전중", "Charging"), value: chargeCount, _color: t.secondary, _onClick: () => toggleStatusFilter("충전중"), _active: s.statusFilter === "충전중" },
         { label: T("오류", "Error"), value: errorCount, _color: t.error, _onClick: () => toggleStatusFilter("오류"), _active: s.statusFilter === "오류" },
       ];
@@ -1719,8 +1727,8 @@ class Component extends DCLogic {
       // 활성이 맨 앞이다 — 원천이 달라(상시 로봇 fault) 세 값의 합과 안 맞는 게 정상이다.
       statsItems = [
         { label: T("활성", "Active"), value: activeAlarms.length, _color: activeAlarms.length ? gradeColor(activeAlarms[0].grade) : t.textMute, _onClick: () => toggleStatusFilter("active"), _active: s.statusFilter === "active" },
-        { label: T("심각", "Critical"), value: critCount, _color: t.error, _onClick: () => toggleStatusFilter("error"), _active: s.statusFilter === "error" },
-        { label: T("경고", "Warning"), value: warnCount, _color: "#F57C00", _onClick: () => toggleStatusFilter("warning"), _active: s.statusFilter === "warning" },
+        { label: T("심각", "Critical"), value: critCount, _color: t.errInk, _onClick: () => toggleStatusFilter("error"), _active: s.statusFilter === "error" },
+        { label: T("경고", "Warning"), value: warnCount, _color: t.warnInk, _onClick: () => toggleStatusFilter("warning"), _active: s.statusFilter === "warning" },
         { label: T("정보", "Info"), value: infoCount, _color: t.primary, _onClick: () => toggleStatusFilter("info"), _active: s.statusFilter === "info" },
       ];
     }
@@ -1910,7 +1918,7 @@ class Component extends DCLogic {
       showLabel: !!n.label,
       _wrapStyle: "position:absolute; left:" + n.x + "%; top:" + n.y + "%; transform:translate(-50%,-50%); display:flex; flex-direction:column; align-items:center; gap:3px; pointer-events:none; z-index:2;",
       _dotStyle: "width:" + (n.label ? 10 : 7) + "px; height:" + (n.label ? 10 : 7) + "px; border-radius:50%; box-sizing:border-box; background:" + (dark ? "#181c1f" : "#eef1f4") + "; border:2px solid " + graphNodeColor + ";",
-      _labelStyle: "font-size:9.5px; font-weight:700; letter-spacing:.02em; white-space:nowrap; color:" + (dark ? "rgba(144,202,249,.72)" : "rgba(21,101,192,.62)") + ";",
+      _labelStyle: "font-size:9.5px; font-weight:700; letter-spacing:.02em; white-space:nowrap; color:" + (dark ? "#90CAF9" : t.primary) + ";",
     }));
 
     // 존 점유 — 색 + 비색상 단서(사선 패턴 / 점선 테두리 / 라벨 칩)
@@ -1928,8 +1936,8 @@ class Component extends DCLogic {
         occText: z.occ ? (kind === "occupied" ? T("재실 ", "Occupied ") + z.occ.by : T("예약 ", "Reserved ") + z.occ.by) : "",
         _boxStyle: "position:absolute; left:" + z.x + "%; top:" + z.y + "%; width:" + z.w + "%; height:" + z.h + "%; border-radius:5px; box-sizing:border-box; border:" + border + "; background:" + bg + "; display:flex; align-items:flex-start; justify-content:center; padding-top:6px; z-index:1;",
         _labelRow: "display:flex; flex-direction:column; align-items:center; gap:2px; max-width:96%; padding:2px 5px; border-radius:8px; background:" + (dark ? "rgba(24,28,31,.86)" : "rgba(255,255,255,.88)") + ";",
-        _labelStyle: "font-size:10.5px; font-weight:700; white-space:nowrap; color:" + (kind === "empty" ? t.textMute : col) + ";",
-        _occStyle: "display:inline-flex; align-items:center; height:15px; padding:0 5px; border-radius:7px; font-size:9.5px; font-weight:700; white-space:nowrap; color:#fff; background:" + col + ";",
+        _labelStyle: "font-size:10.5px; font-weight:700; white-space:nowrap; color:" + (kind === "empty" ? t.textMute : textInk(col)) + ";",
+        _occStyle: "display:inline-flex; align-items:center; height:15px; padding:0 5px; border-radius:7px; font-size:9.5px; font-weight:700; white-space:nowrap; color:" + inkOn(col) + "; background:" + col + ";",
       };
     });
 
@@ -2033,8 +2041,8 @@ class Component extends DCLogic {
       _valRow: "display:flex; align-items:baseline; gap:4px;",
       _iconStyle: k.icon ? "display:flex; align-self:center; color:" + k.col + "; margin-right:1px;" : "display:none;",
       _iconEl: k.icon ? this.iconEl(k.icon, 13) : null,
-      _valStyle: "font-size:16.5px; font-weight:700; line-height:1; color:" + k.col + "; font-variant-numeric:tabular-nums;",
-      _unitStyle: "font-size:10.5px; font-weight:700; color:" + k.col + "; opacity:.75;",
+      _valStyle: "font-size:16.5px; font-weight:700; line-height:1; color:" + textInk(k.col) + "; font-variant-numeric:tabular-nums;",
+      _unitStyle: "font-size:10.5px; font-weight:700; color:" + textInk(k.col) + ";",
       _subStyle: "font-size:10px; color:" + t.textMute + "; white-space:nowrap; margin-left:3px;",
       _trackStyle: k.bar == null ? "display:none;" : "height:3px; border-radius:2px; background:" + trackBg + ";",
       _fillStyle: k.bar == null ? "display:none;" : "height:100%; border-radius:2px; width:" + Math.max(2, Math.min(100, k.bar)) + "%; background:" + k.col + ";",
@@ -2046,6 +2054,7 @@ class Component extends DCLogic {
     const alarmRow = (key, leaving) => {
       const a = this.STRIP_ALARMS[key];
       const col = key === "critical" ? t.error : key === "warning" ? warn : t.primary;
+      const ink = key === "critical" ? t.errInk : key === "warning" ? t.warnInk : t.primary; // 옅은 바탕 위 글자
       const ic = key === "critical" ? "x-circle" : key === "warning" ? "alert-triangle" : "info";
       return {
         badge: tx(a.label), time: isLive ? a.time : clock(playT), robot: tx(a.robot), msg: tx(a.msg), contract: tx(a.contract || ""),
@@ -2055,7 +2064,7 @@ class Component extends DCLogic {
           : stripMulti ? " position:absolute; left:0; right:0; top:12px;" : " height:100%;"),
         _iconStyle: "display:flex; color:" + col + "; flex:none;",
         _iconEl: this.iconEl(ic, 16),
-        _badgeStyle: "display:inline-flex; align-items:center; height:19px; padding:0 8px; border-radius:5px; font-size:10.5px; font-weight:800; flex:none; color:" + col + "; background:" + (key === "critical" ? (dark ? "rgba(239,83,80,.16)" : "rgba(211,47,47,.10)") : key === "warning" ? "rgba(245,124,0,.13)" : (dark ? "rgba(66,165,245,.16)" : "rgba(21,101,192,.10)")) + ";",
+        _badgeStyle: "display:inline-flex; align-items:center; height:19px; padding:0 8px; border-radius:5px; font-size:10.5px; font-weight:800; flex:none; color:" + ink + "; background:" + (key === "critical" ? (dark ? "rgba(239,83,80,.16)" : "rgba(211,47,47,.10)") : key === "warning" ? "rgba(245,124,0,.13)" : (dark ? "rgba(66,165,245,.16)" : "rgba(21,101,192,.10)")) + ";",
         _timeStyle: "font-size:11.5px; font-weight:700; color:" + t.textMute + "; font-variant-numeric:tabular-nums; flex:none;",
         _robotStyle: "font-size:12.5px; font-weight:700; color:" + t.text + "; flex:none;",
         _msgStyle: "font-size:12px; color:" + t.textMute + "; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;",
@@ -2326,14 +2335,14 @@ class Component extends DCLogic {
       ordHasRejects: (s.ordRejects || []).length > 0,
       ordRejects: s.ordRejects || [],
       ordRejectBox: "display:flex; flex-direction:column; gap:6px; padding:10px 12px; border-radius:8px; background:" + (dark ? "rgba(239,83,80,.12)" : "rgba(211,47,47,.07)") + "; border:1px solid " + (dark ? "rgba(239,83,80,.38)" : "rgba(211,47,47,.28)") + ";",
-      ordRejectRow: "display:flex; align-items:flex-start; gap:7px; font-size:12px; line-height:1.5; color:" + t.error + ";",
+      ordRejectRow: "display:flex; align-items:flex-start; gap:7px; font-size:12px; line-height:1.5; color:" + t.errInk + ";",
       ordRejectIcon: "display:flex; flex:none; margin-top:1px; color:" + t.error + ";",
       warnIconEl: this.iconEl("alert-triangle", 13),
       ordFoot: "display:flex; align-items:center; justify-content:flex-end; gap:8px; padding:12px 18px; flex:none; border-top:1px solid " + t.border + "; background:" + t.cardBg + ";",
       txOrdCancel: T("취소", "Cancel"),
       txOrdSubmit: T("주문 추가", "Add order"),
       ordCancelBtn: "flex:none; height:33px; min-width:72px; padding:0 14px; border-radius:7px; white-space:nowrap; border:1px solid " + t.border + "; background:transparent; color:" + t.textMute + "; font:inherit; font-size:13px; font-weight:600; cursor:pointer;",
-      ordSubmitBtn: "flex:none; height:33px; padding:0 16px; border-radius:7px; white-space:nowrap; border:none; background:" + t.primary + "; color:#fff; font:inherit; font-size:13px; font-weight:700; cursor:pointer;",
+      ordSubmitBtn: "flex:none; height:33px; padding:0 16px; border-radius:7px; white-space:nowrap; border:none; background:" + t.primary + "; color:" + t.onPrimary + "; font:inherit; font-size:13px; font-weight:700; cursor:pointer;",
       submitOrder: () => this.submitOrder(),
 
       ordNoticeOpen: !!s.ordNotice,
@@ -2390,7 +2399,7 @@ class Component extends DCLogic {
       crumb: "display:flex; align-items:center; gap:8px; height:52px; padding:0 28px; flex:none; box-sizing:border-box;",
       crumbParts: crumbParts,
       crumbCurrent: curLabel,
-      crumbSep: "color:" + t.textFaint + "; font-size:13px;",
+      crumbSep: "color:" + t.textMute + "; font-size:13px;",
 
       contentWrap: "flex:1; overflow-y:auto; padding:0 28px 28px;",
       isControl: s.view === "control",
@@ -2497,7 +2506,7 @@ class Component extends DCLogic {
       trailX1: tHead[0], trailY1: tHead[1], trailX2: tTail[0], trailY2: tTail[1],
       pathArrows: pathArrows,
       destRing: destNode ? "position:absolute; left:" + destNode.x + "%; top:" + destNode.y + "%; transform:translate(-50%,-50%); width:20px; height:20px; border-radius:50%; box-sizing:border-box; border:2px dashed " + trailColor + "; pointer-events:none; z-index:3;" : "display:none;",
-      destChip: destNode ? "position:absolute; left:" + destNode.x + "%; top:" + destNode.y + "%; transform:translate(-50%,-50%) translateY(24px); padding:1px 6px; border-radius:9px; font-size:9.5px; font-weight:700; white-space:nowrap; color:#fff; background:" + trailColor + "; pointer-events:none; z-index:4;" : "display:none;",
+      destChip: destNode ? "position:absolute; left:" + destNode.x + "%; top:" + destNode.y + "%; transform:translate(-50%,-50%) translateY(24px); padding:1px 6px; border-radius:9px; font-size:9.5px; font-weight:700; white-space:nowrap; color:" + inkOn(trailColor) + "; background:" + trailColor + "; pointer-events:none; z-index:4;" : "display:none;",
       destText: route ? T("목적지 ", "Dest ") + tx(route.destText) : "",
 
       equipItems: equipItems,
@@ -2544,7 +2553,7 @@ class Component extends DCLogic {
       modeBadgeText: isLive ? T("라이브 · 최신 프레임", "Live · latest frame") : (T("되감기 — ", "Rewind — ") + clock(playT) + " · " + (rw.mode === "playing" ? rw.speed + T("× 재생", "× playing") : T("일시정지", "paused"))),
       rewindSpacer: "flex:1;",
       showBackToLive: !isLive,
-      backToLiveStyle: "display:inline-flex; align-items:center; gap:6px; height:30px; padding:0 13px; border-radius:7px; border:none; cursor:pointer; font-size:12.5px; font-weight:700; white-space:nowrap; color:#fff; background:" + t.primary + "; box-shadow:0 1px 4px rgba(0,0,0,.18);",
+      backToLiveStyle: "display:inline-flex; align-items:center; gap:6px; height:30px; padding:0 13px; border-radius:7px; border:none; cursor:pointer; font-size:12.5px; font-weight:700; white-space:nowrap; color:" + t.onPrimary + "; background:" + t.primary + "; box-shadow:0 1px 4px rgba(0,0,0,.18);",
       backToLiveIcon: this.iconEl("live", 14),
       liveIdleStyle: "display:inline-flex; align-items:center; gap:6px; font-size:11.5px; color:" + t.textFaint + "; white-space:nowrap;",
       liveIdleText: T("실시간 프레임 수신 중 — 최근 10분 되감기 가능", "Receiving live frames — last 10 min rewindable"),
@@ -2587,10 +2596,10 @@ class Component extends DCLogic {
       liveCapStyle: "position:absolute; right:0; width:2.5px; height:18px; border-radius:2px; z-index:5; background:" + t.success + ";",
 
       rewindFrameOverlay: "position:absolute; inset:0; z-index:15; pointer-events:none; border-radius:10px; border:2px solid " + rwAccent + "; box-shadow:inset 0 0 0 1px " + (dark ? "rgba(245,124,0,.25)" : "rgba(245,124,0,.18)") + ";",
-      rewindTopPill: "position:absolute; z-index:17; top:14px; left:50%; transform:translateX(-50%); display:flex; align-items:center; gap:8px; padding:6px 12px; border-radius:9px; white-space:nowrap; color:#fff; background:" + rwAccent + "; box-shadow:0 4px 14px rgba(0,0,0,.24);",
+      rewindTopPill: "position:absolute; z-index:17; top:14px; left:50%; transform:translateX(-50%); display:flex; align-items:center; gap:8px; padding:6px 12px; border-radius:9px; white-space:nowrap; color:" + t.onWarning + "; background:" + rwAccent + "; box-shadow:0 4px 14px rgba(0,0,0,.24);",
       rewindTopPillIcon: this.iconEl("history", 15),
       rewindTopPillText: T("되감기 " + clock(playT) + " — 라이브 아님", "Rewind " + clock(playT) + " — not live"),
-      rewindTopPillSub: "font-size:10.5px; font-weight:600; opacity:.85; padding-left:8px; border-left:1px solid rgba(255,255,255,.4);",
+      rewindTopPillSub: "font-size:10.5px; font-weight:600; opacity:.85; padding-left:8px; border-left:1px solid rgba(0,0,0,.28);",
       rewindTopPillTextStyle: "font-size:12.5px; font-weight:700; font-variant-numeric:tabular-nums;",
 
       // 라이브에선 표시하지 않는다(상태바·스트립·헤더가 이미 말한다). 되감기일 때만 제목 옆 칩으로 붙어 "이 패널이 과거를 읽는다"를 말한다.
@@ -2655,7 +2664,7 @@ class Component extends DCLogic {
       // 라이브 배지와 같은 기하(25px · radius 13)라 한 벌로 읽히고, 목록은 버튼 위로 올라온다. 0 이면 값이 「설계값 그대로」로 바뀐다.
       showOffCell: canOverride,
       offPillWrap: "position:relative; display:inline-flex; flex:none;",
-      offPillStyle: "display:inline-flex; align-items:center; gap:6px; height:25px; padding:0 11px; border-radius:13px; font-size:11.5px; font-weight:700; font-variant-numeric:tabular-nums; white-space:nowrap; box-sizing:border-box; cursor:pointer; color:" + (offN ? "#F57C00" : t.textFaint) + "; background:" + (offN ? (dark ? "rgba(245,124,0,.16)" : "rgba(245,124,0,.10)") : "transparent") + "; border:1px " + (offN ? "solid" : "dashed") + " " + (offN ? "#F57C00" : t.border) + ";",
+      offPillStyle: "display:inline-flex; align-items:center; gap:6px; height:25px; padding:0 11px; border-radius:13px; font-size:11.5px; font-weight:700; font-variant-numeric:tabular-nums; white-space:nowrap; box-sizing:border-box; cursor:pointer; color:" + (offN ? t.warnInk : t.textFaint) + "; background:" + (offN ? (dark ? "rgba(245,124,0,.16)" : "rgba(245,124,0,.10)") : "transparent") + "; border:1px " + (offN ? "solid" : "dashed") + " " + (offN ? "#F57C00" : t.border) + ";",
       offPillText: offN ? T("비활성화 " + offN + "건", offN + " disabled") : T("설계값 그대로", "As designed"),
       ttOffList: T("라이브 오버라이드 목록", "Live overrides"),
       offListOpen: !!s.offListOpen,
@@ -2717,7 +2726,7 @@ class Component extends DCLogic {
       selRobotHasMode: !!(selRobot && selRobot.mode && selRobot.mode !== "자동"),
       selRobotModeLabel: selRobot ? tx(selRobot.mode || "") : "",
       selRobotModeTagStyle: selRobot ? modeTagStyle(selRobot.mode, true) : "",
-      selRobotChipStyle: selRobot ? statusChipDot(selRobot.status) : "",
+      selRobotChipStyle: selRobot ? statusChipDot(selRobot.status, true) : "",
       selRobotBattery: selRobot ? selRobot.battery + "%" : "",
       selBatteryFillStyle: selRobot ? "height:100%; border-radius:3px; width:" + selRobot.battery + "%; background:" + batteryColor(selRobot.battery) + ";" : "",
       selRobotZone: selRobot ? tx(selRobot.zone) : "",
@@ -2762,7 +2771,7 @@ class Component extends DCLogic {
       panelRailLabel: "writing-mode:vertical-rl; font-size:12px; font-weight:700; letter-spacing:.06em; color:" + t.textMute + "; cursor:pointer;",
       // 접힌 레일 배지는 안 읽은 타임라인 알람만 든다 — 활성 알람 등급 배지는 원복했다(#168, 알람 탭이 정본).
       panelRailHasAlarm: unreadCount > 0,
-      panelRailBadge: "display:flex; align-items:center; justify-content:center; min-width:18px; height:18px; padding:0 4px; border-radius:9px; background:" + t.error + "; color:#fff; font-size:10px; font-weight:700; font-variant-numeric:tabular-nums; flex:none;",
+      panelRailBadge: "display:flex; align-items:center; justify-content:center; min-width:18px; height:18px; padding:0 4px; border-radius:9px; background:" + t.error + "; color:" + t.onError + "; font-size:10px; font-weight:700; font-variant-numeric:tabular-nums; flex:none;",
       panelRailBadgeCount: unreadCount,
       panelRailModeDot: "width:7px; height:7px; border-radius:50%; flex:none; background:" + accent + ";",
       panelRailModeTitle: isLive ? T("실시간", "Live") : T("되감기 ", "Rewind ") + clock(playT),
@@ -2818,7 +2827,7 @@ class Component extends DCLogic {
       feedSubStyle: "font-size:11.5px; color:" + t.textMute + "; margin-top:2px;",
 
       controlBarStyle: "display:flex; align-items:center; gap:8px; padding:10px 16px; border-top:1px solid " + t.border + "; flex:none;",
-      controlPrimaryStyle: "flex:1; display:flex; align-items:center; justify-content:center; gap:6px; height:34px; border-radius:8px; border:none; background:" + t.primary + "; color:#fff; font-size:12.5px; font-weight:700; cursor:pointer;",
+      controlPrimaryStyle: "flex:1; display:flex; align-items:center; justify-content:center; gap:6px; height:34px; border-radius:8px; border:none; background:" + t.primary + "; color:" + t.onPrimary + "; font-size:12.5px; font-weight:700; cursor:pointer;",
       controlPrimaryIcon: controlPrimaryIcon,
       controlPrimaryLabel: controlPrimaryLabel,
       controlPrimaryClick: controlPrimaryClick,
@@ -2890,8 +2899,8 @@ class Component extends DCLogic {
       toggleLang: () => this.setState(p => ({ lang: p.lang === "KO" ? "EN" : "KO" })),
 
       statusBar: "display:flex; align-items:center; justify-content:space-between; height:30px; padding:0 20px; border-top:1px solid " + t.border + "; background:" + t.status + "; flex:none;",
-      wsChip: "display:inline-flex; align-items:center; gap:6px; font-size:12px; font-weight:600; color:#2E7D32;",
-      wsDot: "width:7px; height:7px; border-radius:50%; background:#2E7D32;",
+      wsChip: "display:inline-flex; align-items:center; gap:6px; font-size:12px; font-weight:600; color:" + t.success + ";",
+      wsDot: "width:7px; height:7px; border-radius:50%; background:" + t.success + ";",
       statusText: "font-size:12px; color:" + t.textMute + "; font-variant-numeric:tabular-nums;",
     };
   }

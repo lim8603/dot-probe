@@ -335,13 +335,13 @@ class Component extends DCLogic {
   palette() {
     return this.props.dark ? {
       pageBg: "#121212", paper: "#1E1E1E", border: "#333", borderSoft: "#2a2a2a",
-      text: "#f5f5f5", textMute: "#9e9e9e", textFaint: "#777", primary: "#42A5F5",
+      text: "#f5f5f5", textMute: "#9e9e9e", onSuccess: "#ffffff", onPrimary: "#121212", onError: "#121212", onWarning: "#212121", warnInk: "#FFB74D", errInk: "#FF7B72", textFaint: "#8A8A8A", primary: "#42A5F5",
       rowHover: "#262626", rowSel: "rgba(66,165,245,.14)", rowSelBar: "#42A5F5",
       headBg: "#242424", chipBg: "#333", chipText: "#cfd8dc", cardBg: "#1a1a1a",
-      success: "#2E7D32", error: "#EF5350", scrim: "rgba(0,0,0,.6)",
+      success: "#66BB6A", error: "#EF5350", scrim: "rgba(0,0,0,.6)",
     } : {
       pageBg: "#F5F5F5", paper: "#ffffff", border: "#e0e0e0", borderSoft: "#f0f0f0",
-      text: "#212121", textMute: "#666", textFaint: "#9e9e9e", primary: "#1565C0",
+      text: "#212121", textMute: "#666", onSuccess: "#121212", onPrimary: "#ffffff", onError: "#ffffff", onWarning: "#212121", warnInk: "#A84E00", errInk: "#C62828", textFaint: "#737373", primary: "#1565C0",
       rowHover: "#f7f9fc", rowSel: "rgba(21,101,192,.08)", rowSelBar: "#1565C0",
       headBg: "#fafafa", chipBg: "#eceff1", chipText: "#455a64", cardBg: "#fafbfc",
       success: "#2E7D32", error: "#D32F2F", scrim: "rgba(33,33,33,.45)",
@@ -350,8 +350,8 @@ class Component extends DCLogic {
 
   statusChip(kind, t, dark) {
     const base = "display:inline-flex; align-items:center; height:22px; padding:0 9px; border-radius:11px; font-size:12px; font-weight:600; white-space:nowrap;";
-    if (kind === "active") return base + " background:" + t.success + "; color:#fff;";
-    if (kind === "locked") return base + " background:" + t.error + "; color:#fff;";
+    if (kind === "active") return base + " background:" + t.success + "; color:" + t.onSuccess + ";";
+    if (kind === "locked") return base + " background:" + t.error + "; color:" + t.onError + ";";
     return base + " background:" + (dark ? "#3a3a3a" : "#e0e0e0") + "; color:" + (dark ? "#ddd" : "rgba(0,0,0,.75)") + ";";
   }
 
@@ -526,7 +526,7 @@ class Component extends DCLogic {
       hdr: "display:flex; align-items:center; justify-content:space-between; padding:14px 16px; border-bottom:1px solid " + t.border + ";",
       hdrTitle: "font-size:15px; font-weight:600; color:" + t.text + ";",
       countBadge: "display:inline-flex; align-items:center; height:19px; padding:0 7px; border-radius:10px; font-size:11.5px; font-weight:600; background:" + (dark ? "rgba(66,165,245,.16)" : "rgba(21,101,192,.10)") + "; color:" + t.primary + ";",
-      addBtn: "display:inline-flex; align-items:center; gap:5px; white-space:nowrap; background:" + t.primary + "; color:#fff; border:none; border-radius:4px; padding:6px 13px; font:inherit; font-size:13px; font-weight:600; cursor:pointer;",
+      addBtn: "display:inline-flex; align-items:center; gap:5px; white-space:nowrap; background:" + t.primary + "; color:" + t.onPrimary + "; border:none; border-radius:4px; padding:6px 13px; font:inherit; font-size:13px; font-weight:600; cursor:pointer;",
       addBtnOutline: "white-space:nowrap; background:" + t.paper + "; color:" + t.primary + "; border:1px solid " + (dark ? "rgba(66,165,245,.5)" : "rgba(21,101,192,.5)") + "; border-radius:4px; padding:6px 14px; font:inherit; font-size:13px; font-weight:600; cursor:pointer; white-space:nowrap;",
       onNewUser: () => this.setState({ dialog: "addUser", notice: "" }),
 
@@ -558,7 +558,7 @@ class Component extends DCLogic {
       saveHint: "font-size:12.5px; color:" + t.textMute + ";",
       saveHintText: "역할을 바꾸면 권한 표가 함께 바뀝니다",
       revertBtn: "background:transparent; color:" + t.textMute + "; border:1px solid " + t.border + "; border-radius:4px; padding:6px 14px; font:inherit; font-size:13px; font-weight:600; cursor:pointer;",
-      saveBtn: "background:" + t.primary + "; color:#fff; border:none; border-radius:4px; padding:6px 16px; font:inherit; font-size:13px; font-weight:600; cursor:pointer;",
+      saveBtn: "background:" + t.primary + "; color:" + t.onPrimary + "; border:none; border-radius:4px; padding:6px 16px; font:inherit; font-size:13px; font-weight:600; cursor:pointer;",
       orgFilterValue: s.orgFilter === "all" ? "" : s.orgFilter,
       onOrgFilterSelect: (v) => this.setState({ orgFilter: v || "all", userPage: 0 }),
       orgFilterActive: s.orgFilter !== "all",
@@ -604,7 +604,7 @@ class Component extends DCLogic {
       detActions: "display:flex; align-items:center; gap:8px; flex:none;",
       outlineBtn: "white-space:nowrap; background:transparent; color:" + t.textMute + "; border:1px solid " + t.border + "; border-radius:4px; padding:6px 14px; font:inherit; font-size:13px; font-weight:600; cursor:pointer;",
       onChangePw: () => this.setState({ dialog: "password", pw1: "", pw2: "", notice: "" }),
-      selLockStyle: sel ? "display:inline-flex; align-items:center; gap:5px; background:transparent; color:" + (selIsLocked ? t.success : t.error) + "; border:1px solid " + (selIsLocked ? t.success : t.error) + "; border-radius:4px; padding:6px 14px; font:inherit; font-size:13px; font-weight:600; cursor:pointer; white-space:nowrap;" : "",
+      selLockStyle: sel ? "display:inline-flex; align-items:center; gap:5px; background:transparent; color:" + (selIsLocked ? t.success : t.errInk) + "; border:1px solid " + (selIsLocked ? t.success : t.error) + "; border-radius:4px; padding:6px 14px; font:inherit; font-size:13px; font-weight:600; cursor:pointer; white-space:nowrap;" : "",
       lockIconWrap: "display:flex; flex:none;",
       selLockIconEl: React.createElement("svg", { width: 13, height: 13, viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", strokeWidth: 2, strokeLinecap: "round", strokeLinejoin: "round" },
         React.createElement("rect", { x: 4, y: 11, width: 16, height: 10, rx: 2 }),
@@ -627,7 +627,7 @@ class Component extends DCLogic {
       rbacTable: "display:flex; flex-direction:column; border:1px solid " + t.border + "; border-radius:8px; overflow:hidden; background:" + t.paper + ";",
       rbacHeadRow: "display:grid; grid-template-columns:minmax(180px,1.6fr) repeat(4, minmax(0,1fr)); gap:0; padding:0 14px; background:" + t.headBg + "; border-bottom:1px solid " + t.border + ";",
       rbacTh: "display:flex; align-items:center; padding:8px 0; font-size:11px; font-weight:700; text-transform:uppercase; letter-spacing:.03em; color:" + t.textFaint + ";",
-      rbacNowChip: "display:inline-flex; align-items:center; height:16px; padding:0 6px; border-radius:8px; font-size:10px; font-weight:700; letter-spacing:0; text-transform:none; white-space:nowrap; background:" + t.primary + "; color:#fff;",
+      rbacNowChip: "display:inline-flex; align-items:center; height:16px; padding:0 6px; border-radius:8px; font-size:10px; font-weight:700; letter-spacing:0; text-transform:none; white-space:nowrap; background:" + t.primary + "; color:" + t.onPrimary + ";",
       rbacRow: "display:grid; grid-template-columns:minmax(180px,1.6fr) repeat(4, minmax(0,1fr)); gap:0; align-items:center; padding:0 14px; min-height:40px; border-bottom:1px solid " + t.borderSoft + ";",
       rbacLabel: "font-size:13px; color:" + t.text + "; padding:10px 0;",
       rbacRows: rbacRows, rbacRoles: rbacRoles,
@@ -665,7 +665,7 @@ class Component extends DCLogic {
       fieldWrapWide: "display:flex; flex-direction:column; gap:6px; min-width:0; grid-column:1 / -1;",
       fieldLabel: "font-size:11.5px; font-weight:600; color:" + t.textFaint + "; text-transform:uppercase; letter-spacing:.03em;",
       dlgInput: "width:100%; box-sizing:border-box; height:32px; padding:0 10px; border-radius:4px; border:1px solid " + t.border + "; background:" + t.paper + "; color:" + t.text + "; font:inherit; font-size:13px;",
-      fieldError: "font-size:12px; font-weight:600; color:" + t.error + ";",
+      fieldError: "font-size:12px; font-weight:600; color:" + t.errInk + ";",
       segRow: "display:flex; align-items:center; gap:6px; flex-wrap:wrap;",
       hasLockedRole: ROLES.some(r => ROLE_RANK[r] > viewerRank),
       roleLockNote: "font-size:11.5px; font-weight:600; color:" + t.textFaint + "; margin-top:6px;",
@@ -692,11 +692,11 @@ class Component extends DCLogic {
       pw1: s.pw1 || "", onPw1: (e) => this.setState({ pw1: e.target.value }),
       pw2: s.pw2 || "", onPw2: (e) => this.setState({ pw2: e.target.value }),
       pwMismatch: !!(s.pw1 && s.pw2 && s.pw1 !== s.pw2),
-      pwSubmitStyle: "background:" + t.primary + "; color:#fff; border:none; border-radius:4px; padding:7px 16px; font:inherit; font-size:13px; font-weight:600; cursor:" + (s.pw1 && s.pw1 === s.pw2 ? "pointer" : "default") + "; opacity:" + (s.pw1 && s.pw1 === s.pw2 ? "1" : ".5") + ";",
+      pwSubmitStyle: "background:" + t.primary + "; color:" + t.onPrimary + "; border:none; border-radius:4px; padding:7px 16px; font:inherit; font-size:13px; font-weight:600; cursor:" + (s.pw1 && s.pw1 === s.pw2 ? "pointer" : "default") + "; opacity:" + (s.pw1 && s.pw1 === s.pw2 ? "1" : ".5") + ";",
       onSubmitPw: () => (s.pw1 && s.pw1 === s.pw2) && this.setState({ dialog: "none", notice: "비밀번호가 변경되었습니다." }),
       dlgFoot: "display:flex; align-items:center; justify-content:flex-end; gap:8px; padding:14px 20px; border-top:1px solid " + t.borderSoft + "; background:" + t.headBg + ";",
       dlgCancelBtn: "background:transparent; color:" + t.textMute + "; border:1px solid " + t.border + "; border-radius:4px; padding:7px 14px; font:inherit; font-size:13px; font-weight:600; cursor:pointer;",
-      dlgPrimaryBtn: "background:" + t.primary + "; color:#fff; border:none; border-radius:4px; padding:7px 16px; font:inherit; font-size:13px; font-weight:600; cursor:pointer;",
+      dlgPrimaryBtn: "background:" + t.primary + "; color:" + t.onPrimary + "; border:none; border-radius:4px; padding:7px 16px; font:inherit; font-size:13px; font-weight:600; cursor:pointer;",
       dark: dark,
 
       guideWrap: "position:relative; display:flex; align-items:center; flex:none;",

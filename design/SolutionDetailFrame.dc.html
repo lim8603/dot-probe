@@ -354,12 +354,12 @@ class Component extends DCLogic {
   palette() {
     return this.props.dark ? {
       pageBg: "#121212", paper: "#1E1E1E", border: "#333", borderSoft: "#2a2a2a",
-      text: "#f5f5f5", textMute: "#9e9e9e", textFaint: "#777", primary: "#42A5F5",
+      text: "#f5f5f5", textMute: "#9e9e9e", onSuccess: "#121212", onPrimary: "#121212", onError: "#121212", onWarning: "#212121", warnInk: "#FFB74D", errInk: "#FF7B72", textFaint: "#8A8A8A", primary: "#42A5F5",
       headBg: "#242424", chipBg: "#333", chipText: "#cfd8dc",
       success: "#66BB6A", error: "#EF5350", warn: "#FFA726",
     } : {
       pageBg: "#F5F5F5", paper: "#ffffff", border: "#e0e0e0", borderSoft: "#f0f0f0",
-      text: "#212121", textMute: "#666", textFaint: "#8a8a8a", primary: "#1565C0",
+      text: "#212121", textMute: "#666", onSuccess: "#ffffff", onPrimary: "#ffffff", onError: "#ffffff", onWarning: "#212121", warnInk: "#A84E00", errInk: "#C62828", textFaint: "#737373", primary: "#1565C0",
       headBg: "#fafafa", chipBg: "#eceff1", chipText: "#455a64",
       success: "#2E7D32", error: "#D32F2F", warn: "#EF6C00",
     };
@@ -511,7 +511,7 @@ class Component extends DCLogic {
       solutionName: this.props.solutionName || "1층 피킹",
       lifecycleBadge: "display:inline-flex; align-items:center; height:22px; padding:0 10px; border-radius:11px; font-size:12px; font-weight:700; " +
         (isDraft ? "background:transparent; border:1.5px solid " + t.textMute + "; color:" + t.textMute + ";"
-          : isLive ? "background:" + t.success + "; color:#fff;"
+          : isLive ? "background:" + t.success + "; color:" + t.onSuccess + ";"
           : "background:" + t.chipBg + "; color:" + t.textMute + ";"),
       lifecycleLabel: isDraft ? "Draft" : isLive ? "Live" : "Retired",
       showExecChip: isLive,
@@ -519,9 +519,9 @@ class Component extends DCLogic {
       execDot: "width:7px; height:7px; border-radius:50%; background:" + t.success + "; animation:dcpulse 1.6s ease-in-out infinite;",
 
       // 헤더 액션 = 상시 표시 · 상태 때문에 못 쓰면 비활성 + 사유 툴팁(D8). 숨김은 권한 축에만
-      primaryBtn: btnBase + " border:none; background:" + t.primary + "; color:#fff;",
+      primaryBtn: btnBase + " border:none; background:" + t.primary + "; color:" + t.onPrimary + ";",
       outlineBtn: btnBase + " border:1px solid " + t.border + "; background:transparent; color:" + t.text + ";",
-      dangerOutlineBtn: btnBase + " border:1px solid " + t.error + "; background:transparent; color:" + t.error + ";",
+      dangerOutlineBtn: btnBase + " border:1px solid " + t.error + "; background:transparent; color:" + t.errInk + ";",
       editLayoutOff: !isDraft,
       editLayoutTip: isDraft ? "이 솔루션의 오버레이를 레이아웃 편집기에서 고칩니다" : "라이브 · 보관 솔루션의 레이아웃은 고치지 않습니다 — 복제해 초안에서 고칩니다",
       editLayoutBtn: btnBase + " border:1px solid " + t.border + "; background:transparent; color:" + (isDraft ? t.text : t.textFaint) + ";" + (isDraft ? "" : " cursor:default;"),
@@ -534,8 +534,8 @@ class Component extends DCLogic {
       runToggleOff: isDraft,
       runToggleTip: isDraft ? "초안은 실행 중이 아닙니다 — 승격 후에 정지할 수 있습니다" : isRetired ? "보관을 풀고 초안으로 되돌립니다" : "실행을 멈춥니다 — 발행된 오더는 그대로 끝납니다",
       runToggleBtn: btnBase + (isRetired
-        ? " border:none; background:" + t.primary + "; color:#fff;"
-        : " border:1px solid " + (isDraft ? t.border : t.error) + "; background:transparent; color:" + (isDraft ? t.textFaint : t.error) + ";" + (isDraft ? " cursor:default;" : "")),
+        ? " border:none; background:" + t.primary + "; color:" + t.onPrimary + ";"
+        : " border:1px solid " + (isDraft ? t.border : t.error) + "; background:transparent; color:" + (isDraft ? t.textFaint : t.errInk) + ";" + (isDraft ? " cursor:default;" : "")),
       onRunToggle: () => {
         if (isDraft) return;
         if (isRetired) { this.setState({ lifeOverride: "draft", notice: "재활성화되었습니다 — 초안으로 돌아왔습니다." }); return; }
@@ -554,7 +554,7 @@ class Component extends DCLogic {
       robotTotalLabel: robotTotal + "대",
       // 실행 모드 = 솔루션이 소유한다(ADR-070) — 시뮬레이터 둘은 배정 탭이 읽기로 비춘다
       runModeLabel: (this.props.runMode === "live" ? "라이브" : "시뮬레이션"),
-      gateValue: "font-size:13.5px; font-weight:700; color:" + (isDraft ? t.warn : t.success) + ";",
+      gateValue: "font-size:13.5px; font-weight:700; color:" + (isDraft ? t.warnInk : t.success) + ";",
       gateLabel: isDraft ? "대기" : "통과",
       updatedAt: "2026-07-17 06:00",
 
@@ -655,7 +655,7 @@ class Component extends DCLogic {
       unitWrap: "display:flex; align-items:stretch;",
       numInputSm: "box-sizing:border-box; width:100%; min-width:0; height:32px; padding:0 9px; border-radius:4px 0 0 4px; border:1px solid " + t.border + "; border-right:none; background:" + t.pageBg + "; color:" + t.text + "; font:inherit; font-size:13px; text-align:right; font-variant-numeric:tabular-nums;",
       unitTag: "flex:none; display:flex; align-items:center; padding:0 9px; border:1px solid " + t.border + "; border-radius:0 4px 4px 0; background:" + t.headBg + "; color:" + t.textMute + "; font-size:12px; font-weight:700;",
-      primaryBtnSm: btnBase + " border:none; background:" + t.primary + "; color:#fff;",
+      primaryBtnSm: btnBase + " border:none; background:" + t.primary + "; color:" + t.onPrimary + ";",
       instQuery: s.instQuery || "",
       onInstQuery: (e) => this.setState({ instQuery: e.target.value }),
       pickerBox: "margin:0 16px 14px; display:flex; flex-direction:column; border:1px solid " + t.border + "; border-radius:6px; overflow:hidden;",
@@ -695,7 +695,7 @@ class Component extends DCLogic {
       dlgFoot: "display:flex; align-items:center; justify-content:flex-end; gap:8px; padding:13px 20px; border-top:1px solid " + t.borderSoft + "; background:" + t.headBg + ";",
       dlgFootNote: "flex:1; min-width:0; margin-right:auto; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:11.5px; font-weight:600; color:" + t.textFaint + ";",
       dlgCancel: "flex:none; white-space:nowrap; background:transparent; color:" + t.textMute + "; border:1px solid " + t.border + "; border-radius:5px; padding:7px 14px; font:inherit; font-size:13px; font-weight:600; cursor:pointer;",
-      dlgPrimary: "flex:none; white-space:nowrap; background:" + t.primary + "; color:#fff; border:none; border-radius:5px; padding:7px 16px; font:inherit; font-size:13px; font-weight:700; cursor:pointer;",
+      dlgPrimary: "flex:none; white-space:nowrap; background:" + t.primary + "; color:" + t.onPrimary + "; border:none; border-radius:5px; padding:7px 16px; font:inherit; font-size:13px; font-weight:700; cursor:pointer;",
 
       aHead: headBar(A_COLS),
       aRow: rowBar(A_COLS),

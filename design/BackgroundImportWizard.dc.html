@@ -335,7 +335,7 @@ class Component extends DCLogic {
   palette() {
     return this.props.dark ? {
       pageBg: "#121212", paper: "#1E1E1E", border: "#3d3d3d", borderSoft: "#2a2a2a",
-      text: "#f5f5f5", textMute: "#9e9e9e", textFaint: "#777", primary: "#42A5F5",
+      text: "#f5f5f5", textMute: "#9e9e9e", onSuccess: "#121212", onPrimary: "#121212", onError: "#121212", onWarning: "#212121", warnInk: "#FFB74D", errInk: "#FF7B72", textFaint: "#8A8A8A", primary: "#42A5F5",
       inputBg: "#242424", headBg: "#242424", chipBg: "#333", chipText: "#cfd8dc",
       error: "#EF5350", errorBg: "#2a1616", errorBorder: "#5c2b2b", errorBody: "#e5a6a3",
       success: "#66BB6A", successBg: "rgba(102,187,106,.12)", successBorder: "#3a5c3d",
@@ -343,11 +343,11 @@ class Component extends DCLogic {
       dropBorder: "#4a4a4a", dropBg: "#1a1a1a", silhouette: "#2a2a2a",
     } : {
       pageBg: "#F5F5F5", paper: "#ffffff", border: "#c9ced4", borderSoft: "#f0f0f0",
-      text: "#212121", textMute: "#666", textFaint: "#9e9e9e", primary: "#1565C0",
+      text: "#212121", textMute: "#666", onSuccess: "#ffffff", onPrimary: "#ffffff", onError: "#ffffff", onWarning: "#212121", warnInk: "#A84E00", errInk: "#C62828", textFaint: "#737373", primary: "#1565C0",
       inputBg: "#ffffff", headBg: "#fafafa", chipBg: "#eceff1", chipText: "#455a64",
       error: "#D32F2F", errorBg: "#FDECEA", errorBorder: "#f5c6c2", errorBody: "#9c4640",
       success: "#2E7D32", successBg: "rgba(46,125,50,.08)", successBorder: "#c8e6c9",
-      secondary: "#00897B", trackOff: "#bdbdbd", scrim: "rgba(33,33,33,.5)",
+      secondary: "#00796B", trackOff: "#bdbdbd", scrim: "rgba(33,33,33,.5)",
       dropBorder: "#c9ced4", dropBg: "#fafbfc", silhouette: "#eceff1",
     };
   }
@@ -455,7 +455,7 @@ class Component extends DCLogic {
         labelStyle: "font-size:13.5px; font-weight:600; color:" + (iconStatus === "pending" ? t.textFaint : t.text) + ";",
         label: c.label,
         hasDetail: isFailed && i === 1,
-        detailStyle: "font-size:12px; color:" + t.error + "; margin-top:4px; font-family:'SF Mono','Roboto Mono',Consolas,monospace;",
+        detailStyle: "font-size:12px; color:" + t.errInk + "; margin-top:4px; font-family:'SF Mono','Roboto Mono',Consolas,monospace;",
         detail: "SPLINE 엔티티는 지원되지 않습니다 (레이어 WALLS)",
       };
     });
@@ -489,7 +489,7 @@ class Component extends DCLogic {
 
       fieldCol: "display:flex; flex-direction:column; gap:6px;",
       label: "font-size:13px; font-weight:600; color:" + t.textMute + ";",
-      reqStar: "color:" + t.error + ";",
+      reqStar: "color:" + t.errInk + ";",
       helpText: "font-size:12px; color:" + t.textFaint + "; line-height:1.5;",
       helpCaption: "font-size:12px; color:" + t.textFaint + "; line-height:1.6; padding-top:2px;",
 
@@ -585,9 +585,9 @@ class Component extends DCLogic {
       resultVal: "font-size:14px; font-weight:700; color:" + t.text + "; margin-top:4px;",
 
       errorBanner: "display:flex; align-items:flex-start; gap:10px; padding:14px; border-radius:6px; background:" + t.errorBg + "; border:1px solid " + t.errorBorder + ";",
-      errorIconWrap: "color:" + t.error + "; display:flex; margin-top:1px;",
+      errorIconWrap: "color:" + t.errInk + "; display:flex; margin-top:1px;",
       warnIcon: this.icon("warn", 20),
-      errorTitle: "font-size:14px; font-weight:700; color:" + t.error + ";",
+      errorTitle: "font-size:14px; font-weight:700; color:" + t.errInk + ";",
       errorBody: "font-size:12.5px; color:" + t.errorBody + "; margin-top:4px; font-family:'SF Mono','Roboto Mono',Consolas,monospace;",
 
       checklistWrap: "display:flex; flex-direction:column; border-top:1px solid " + t.borderSoft + ";",
@@ -600,7 +600,7 @@ class Component extends DCLogic {
       footer: "flex:none; display:flex; align-items:center; justify-content:space-between; gap:16px; padding:14px 24px; border-top:1px solid " + t.borderSoft + "; background:" + t.headBg + "; min-height:36px;",
       cancelBtn: btnBase + " border:1px solid " + t.border + "; background:transparent; color:" + t.textMute + ";",
       prevBtn: btnBase + " border:1px solid " + t.border + "; background:transparent; color:" + t.textMute + ";" + (activeIdx === 0 ? " opacity:.4; pointer-events:none;" : ""),
-      nextBtn: btnBase + " border:none; background:" + t.primary + "; color:#fff;",
+      nextBtn: btnBase + " border:none; background:" + t.primary + "; color:" + t.onPrimary + ";",
       nextLabel: step === "crs" ? "임포트 시작" : "다음",
       secondaryLink: "font-size:13px; font-weight:600; align-self:center;",
     };

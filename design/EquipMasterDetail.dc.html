@@ -884,15 +884,15 @@ class Component extends DCLogic {
   palette() {
     return this.props.dark ? {
       pageBg: "#121212", paper: "#1E1E1E", border: "#333", borderSoft: "#2a2a2a",
-      text: "#f5f5f5", textMute: "#9e9e9e", textFaint: "#777", primary: "#42A5F5",
+      text: "#f5f5f5", textMute: "#9e9e9e", onSuccess: "#ffffff", onPrimary: "#121212", onError: "#121212", onWarning: "#212121", warnInk: "#FFB74D", errInk: "#FF7B72", textFaint: "#8A8A8A", primary: "#42A5F5",
       rowSel: "rgba(66,165,245,.14)", headBg: "#242424", chipBg: "#333", chipText: "#cfd8dc",
       okBg: "rgba(102,187,106,.16)", okText: "#81C784", warnBg: "rgba(255,183,77,.16)", warnText: "#FFB74D",
       cardBg: "#242424",
     } : {
       pageBg: "#F5F5F5", paper: "#ffffff", border: "#e0e0e0", borderSoft: "#f0f0f0",
-      text: "#212121", textMute: "#666", textFaint: "#9e9e9e", primary: "#1565C0",
+      text: "#212121", textMute: "#666", onSuccess: "#ffffff", onPrimary: "#ffffff", onError: "#ffffff", onWarning: "#212121", warnInk: "#A84E00", errInk: "#C62828", textFaint: "#737373", primary: "#1565C0",
       rowSel: "rgba(21,101,192,.08)", headBg: "#fafafa", chipBg: "#eceff1", chipText: "#455a64",
-      okBg: "rgba(46,125,50,.10)", okText: "#2E7D32", warnBg: "rgba(239,108,0,.10)", warnText: "#EF6C00",
+      okBg: "rgba(46,125,50,.10)", okText: "#2E7D32", warnBg: "rgba(239,108,0,.10)", warnText: "#A84E00",
       cardBg: "#fafbfc",
     };
   }
@@ -1230,7 +1230,7 @@ class Component extends DCLogic {
           const base = mkCell(key);
           const inDrag = !!(tDrag && Math.min(tDrag.r, tDrag.cr) <= ri && ri <= Math.max(tDrag.r, tDrag.cr) && Math.min(tDrag.c, tDrag.cc) <= c && c <= Math.max(tDrag.c, tDrag.cc));
           return Object.assign({}, base, {
-            _style: inDrag ? base._style + " background:" + t.primary + "; color:#fff; border:1px solid " + t.primary + ";" : base._style,
+            _style: inDrag ? base._style + " background:" + t.primary + "; color:" + t.onPrimary + "; border:1px solid " + t.primary + ";" : base._style,
             _onDown: (e2) => { if (e2 && (e2.shiftKey || e2.metaKey || e2.ctrlKey)) return; this._tgMoved = false; this.setState({ tgDrag: { r: ri, c: c, cr: ri, cc: c } }); },
             _onEnter: () => {
               if (!tDrag) return;
@@ -1295,7 +1295,7 @@ class Component extends DCLogic {
       prevInstPage: () => instHasPrev && this.setState({ instPage: instPage - 1 }),
       nextInstPage: () => instHasNext && this.setState({ instPage: instPage + 1 }),
       countBadge: "display:inline-flex; align-items:center; height:19px; padding:0 8px; border-radius:10px; font-size:11.5px; font-weight:700; white-space:nowrap; background:" + (dark ? "rgba(66,165,245,.16)" : "rgba(21,101,192,.10)") + "; color:" + t.primary + ";",
-      addTypeBtn: "flex:none; margin-left:auto; display:inline-flex; align-items:center; gap:4px; white-space:nowrap; background:" + t.primary + "; color:#fff; border:none; border-radius:5px; padding:6px 11px; font:inherit; font-size:12px; font-weight:700; cursor:pointer;",
+      addTypeBtn: "flex:none; margin-left:auto; display:inline-flex; align-items:center; gap:4px; white-space:nowrap; background:" + t.primary + "; color:" + t.onPrimary + "; border:none; border-radius:5px; padding:6px 11px; font:inherit; font-size:12px; font-weight:700; cursor:pointer;",
       typeAddOpen: !!s.typeAddOpen,
       openAddType: () => this.setState({ typeAddOpen: true }),
       closeAddType: () => this.setState({ typeAddOpen: false }),
@@ -1459,7 +1459,7 @@ class Component extends DCLogic {
       axisTag: "flex:none; display:flex; align-items:center; justify-content:center; width:32px; box-sizing:border-box; padding:0; border:1px solid " + t.border + "; border-radius:5px 0 0 5px; background:" + t.headBg + "; color:" + t.textMute + "; font-size:12px; font-weight:700;",
       unitTag: "flex:none; display:flex; align-items:center; justify-content:center; min-width:40px; box-sizing:border-box; padding:0 8px; border:1px solid " + t.border + "; border-radius:0 5px 5px 0; background:" + t.headBg + "; color:" + t.textMute + "; font-size:11.5px; font-weight:700;",
       dimInput: "width:100%; min-width:0; box-sizing:border-box; height:32px; padding:0 10px; text-align:right; font-variant-numeric:tabular-nums; border-radius:0; border:1px solid " + t.border + "; border-left:none; border-right:none; background:" + t.paper + "; color:" + t.text + "; font:inherit; font-size:13.5px; text-align:right; font-variant-numeric:tabular-nums; outline:none;",
-      addBtn: "flex:none; display:inline-flex; align-items:center; gap:5px; white-space:nowrap; background:" + (selTypeObj ? t.primary : t.chipBg) + "; color:" + (selTypeObj ? "#fff" : t.textFaint) + "; border:none; border-radius:5px; padding:7px 14px; font:inherit; font-size:13px; font-weight:700; cursor:" + (selTypeObj ? "pointer" : "not-allowed") + ";",
+      addBtn: "flex:none; display:inline-flex; align-items:center; gap:5px; white-space:nowrap; background:" + (selTypeObj ? t.primary : t.chipBg) + "; color:" + (selTypeObj ? t.onPrimary : t.textMute) + "; border:none; border-radius:5px; padding:7px 14px; font:inherit; font-size:13px; font-weight:700; cursor:" + (selTypeObj ? "pointer" : "not-allowed") + ";",
       addBtnOff: !selTypeObj,
       addBtnTip: selTypeObj ? "" : "타입을 먼저 고르세요",
       plusGlyph: "font-size:15px; line-height:1;",
@@ -1545,7 +1545,7 @@ class Component extends DCLogic {
       typeEditForm: "flex:none; display:grid; grid-template-columns:repeat(2, minmax(0,1fr)); gap:14px 16px; padding:16px 20px 18px; border-bottom:1px solid " + t.border + "; background:" + t.cardBg + ";",
       fieldColSpan: "grid-column:1 / -1; display:flex; flex-direction:column; gap:6px;",
       fieldLabelRow: "display:flex; align-items:center; justify-content:space-between; gap:10px; min-height:20px;",
-      dlgPrimarySm: "white-space:nowrap; background:" + t.primary + "; color:#fff; border:none; border-radius:5px; padding:6px 14px; font:inherit; font-size:12.5px; font-weight:700; cursor:pointer;",
+      dlgPrimarySm: "white-space:nowrap; background:" + t.primary + "; color:" + t.onPrimary + "; border:none; border-radius:5px; padding:6px 14px; font:inherit; font-size:12.5px; font-weight:700; cursor:pointer;",
       typeEditMaker: selTypeObj ? (tv("maker", selTypeObj.maker) || "") : "",
       onTypeEditMaker: (v) => this.setState(p => ({ typeEdits: Object.assign({}, p.typeEdits, { maker: v || "" }) })),
       typeEditKind: selTypeObj ? (tv("kind", selTypeObj.kind) || "") : "",
@@ -1597,7 +1597,7 @@ class Component extends DCLogic {
           _assetStyle: "font-size:12.5px; font-weight:700; color:" + t.text + "; font-variant-numeric:tabular-nums;",
           _whereWrap: "display:flex; flex-direction:column; gap:2px; min-width:0;",
           _whereStyle: "font-size:12.5px; font-weight:700; color:" + (placed ? t.text : t.warnText) + "; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;",
-          _mapStyle: "font-size:11px; font-weight:600; color:" + t.textFaint + "; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;",
+          _mapStyle: "font-size:11px; font-weight:600; color:" + t.textMute + "; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;",
           _orgStyle: "font-size:12.5px; font-weight:600; color:" + t.textMute + "; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;",
           _onClick: () => this.setState({ selInst: i.id }),
           // 배치된 개체는 오버레이가 가리키고 있어 지울 수 없다 — 비활성 + 사유(규약 §6 ⓑ)
@@ -1936,10 +1936,10 @@ class Component extends DCLogic {
       dlgNote: "font-size:11.5px; font-weight:600; color:" + t.textFaint + "; line-height:1.6; padding:9px 11px; border-radius:6px; background:" + t.headBg + "; border:1px solid " + t.borderSoft + ";",
       dlgFoot: "display:flex; align-items:center; justify-content:flex-end; gap:8px; padding:13px 20px; border-top:1px solid " + t.borderSoft + "; background:" + t.headBg + ";",
       dlgCancel: "white-space:nowrap; background:transparent; color:" + t.textMute + "; border:1px solid " + t.border + "; border-radius:5px; padding:7px 14px; font:inherit; font-size:13px; font-weight:700; cursor:pointer;",
-      dlgPrimary: "white-space:nowrap; background:" + t.primary + "; color:#fff; border:none; border-radius:5px; padding:7px 16px; font:inherit; font-size:13px; font-weight:700; cursor:pointer;",
+      dlgPrimary: "white-space:nowrap; background:" + t.primary + "; color:" + t.onPrimary + "; border:none; border-radius:5px; padding:7px 16px; font:inherit; font-size:13px; font-weight:700; cursor:pointer;",
       fieldCol: "display:flex; flex-direction:column; gap:6px;",
       fieldLabel: "font-size:12px; font-weight:700; color:" + t.textMute + "; line-height:20px;",
-      reqStar: "color:#D32F2F;",
+      reqStar: "color:" + t.errInk + ";",
       fieldInput: "width:100%; box-sizing:border-box; height:32px; padding:0 11px; border-radius:5px; border:1px solid " + t.border + "; background:" + t.paper + "; color:" + t.text + "; font:inherit; font-size:13px; outline:none;",
       selectWrap: "position:relative; width:100%;",
       fieldSelect: "width:100%; box-sizing:border-box; height:32px; padding:0 28px 0 11px; border-radius:5px; border:1px solid " + t.border + "; background:" + t.paper + "; color:" + t.text + "; font:inherit; font-size:13px; appearance:none; -webkit-appearance:none; cursor:pointer; outline:none;",

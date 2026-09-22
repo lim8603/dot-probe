@@ -118,7 +118,7 @@
       <div style="{{ dialog }}">
         <div style="{{ dlgTitle }}">강제 승인</div>
         <div style="{{ dlgBody }}">일부 검증 항목이 통과하지 못했습니다. 강제로 승격하려면 사유를 입력하세요. 이 기록은 감사 로그에 남습니다.</div>
-        <div style="{{ fieldLabel }}">강제 승인 사유 <span style="color:#D32F2F;">*</span></div>
+        <div style="{{ fieldLabel }}">강제 승인 사유 <span style="color:" + t.errInk + ";">*</span></div>
         <textarea style="{{ textarea }}" placeholder="예: 벤치마크 미달은 측정 오류로 확인됨. 재측정 예정." value="{{ reason }}" onInput="{{ onReason }}"></textarea>
         <div style="{{ dlgFooter }}">
           <button style="{{ cancelBtn }}" onClick="{{ closeDialog }}">취소</button>
@@ -149,11 +149,11 @@ class Component extends DCLogic {
   palette() {
     return this.props.dark ? {
       pageBg: "#121212", paper: "#1E1E1E", border: "#333", borderSoft: "#2a2a2a",
-      text: "#f5f5f5", textMute: "#9e9e9e", textFaint: "#777", primary: "#42A5F5",
+      text: "#f5f5f5", textMute: "#9e9e9e", onSuccess: "#ffffff", onPrimary: "#121212", onError: "#121212", onWarning: "#212121", warnInk: "#FFB74D", errInk: "#FF7B72", textFaint: "#8A8A8A", primary: "#42A5F5",
       headBg: "#1a1a1a", field: "#262626", chipBg: "#333", chipText: "#cfd8dc",
     } : {
       pageBg: "#F5F5F5", paper: "#ffffff", border: "#e0e0e0", borderSoft: "#f0f0f0",
-      text: "#212121", textMute: "#666", textFaint: "#9e9e9e", primary: "#1565C0",
+      text: "#212121", textMute: "#666", onSuccess: "#ffffff", onPrimary: "#ffffff", onError: "#ffffff", onWarning: "#212121", warnInk: "#A84E00", errInk: "#C62828", textFaint: "#737373", primary: "#1565C0",
       headBg: "#fafbfc", field: "#ffffff", chipBg: "#eceff1", chipText: "#455a64",
     };
   }
@@ -192,8 +192,8 @@ class Component extends DCLogic {
     const allPass = items0.every(i => i.kind === "pass");
 
     const statusStyle = (kind) => {
-      if (kind === "pass") return "font-size:12px; font-weight:600; color:#2E7D32;";
-      if (kind === "fail") return "font-size:12px; font-weight:600; color:#D32F2F;";
+      if (kind === "pass") return "font-size:12px; font-weight:600; color:" + (dark ? "#66BB6A" : "#2E7D32") + ";";
+      if (kind === "fail") return "font-size:12px; font-weight:600; color:" + t.errInk + ";";
       return "font-size:12px; font-weight:600; color:" + t.textFaint + ";";
     };
     const statusLabel = (kind) => kind === "pass" ? "Pass" : kind === "fail" ? "Fail" : "Pending";
@@ -232,7 +232,7 @@ class Component extends DCLogic {
     const summaryCardChanged = "display:flex; flex-direction:column; gap:5px; padding:12px 14px; border:1px solid " + (dark ? "rgba(66,165,245,.4)" : "rgba(21,101,192,.3)") + "; border-radius:8px; background:" + (dark ? "rgba(66,165,245,.08)" : "rgba(21,101,192,.05)") + ";";
     const summaryItems = summaryDefs.map(c => ({ label: c.label, value: c.value, changed: c.changed, _cardStyle: c.changed ? summaryCardChanged : summaryCardBase }));
 
-    const btnOn = "white-space:nowrap; flex:none; background:" + t.primary + "; color:#fff; border:none; border-radius:4px; padding:10px 22px; font:inherit; font-size:14px; font-weight:600; cursor:pointer;";
+    const btnOn = "white-space:nowrap; flex:none; background:" + t.primary + "; color:" + t.onPrimary + "; border:none; border-radius:4px; padding:10px 22px; font:inherit; font-size:14px; font-weight:600; cursor:pointer;";
     const btnDim = "white-space:nowrap; flex:none; background:" + (dark ? "#2a2a2a" : "rgba(0,0,0,.08)") + "; color:" + t.textFaint + "; border:none; border-radius:4px; padding:10px 22px; font:inherit; font-size:14px; font-weight:600; cursor:default;";
     const approveBtn = allPass && !s.approved && canAct ? btnOn : btnDim;
 
@@ -259,7 +259,7 @@ class Component extends DCLogic {
       summaryGrid: "display:grid; grid-template-columns:repeat(3, 1fr); gap:10px; margin:0 24px 4px;",
       summaryItems: summaryItems,
       summaryCellHead: "display:flex; align-items:center; justify-content:space-between; gap:6px;",
-      summaryLabel: "font-size:11px; font-weight:600; color:" + t.textFaint + "; text-transform:uppercase; letter-spacing:.02em;",
+      summaryLabel: "font-size:11px; font-weight:600; color:" + t.textMute + "; text-transform:uppercase; letter-spacing:.02em;",
       summaryValue: "font-size:13px; font-weight:600; color:" + t.text + "; line-height:1.4;",
       changedDot: "width:6px; height:6px; border-radius:50%; background:" + t.primary + "; flex:none;",
       // 라이브는 헤드 제목 옆에서 이미 말한다 — 「이미 라이브」 칩을 걷었다(2026-09-16 마스터)
@@ -268,7 +268,7 @@ class Component extends DCLogic {
       overallLabel: overall.label,
 
       showWarn: isDraft && !allPass && !s.approved,
-      warnBanner: "display:flex; align-items:center; gap:10px; margin:18px 24px 0; padding:12px 14px; border-radius:6px; background:" + (dark ? "rgba(211,47,47,.14)" : "#fdecea") + "; border:1px solid " + (dark ? "rgba(211,47,47,.4)" : "#f5c6c0") + "; color:#D32F2F; font-size:13.5px; font-weight:500;",
+      warnBanner: "display:flex; align-items:center; gap:10px; margin:18px 24px 0; padding:12px 14px; border-radius:6px; background:" + (dark ? "rgba(211,47,47,.14)" : "#fdecea") + "; border:1px solid " + (dark ? "rgba(211,47,47,.4)" : "#f5c6c0") + "; color:" + t.errInk + "; font-size:13.5px; font-weight:500;",
       warnText: "승격 조건 미충족 — " + items0.filter(i => i.kind !== "pass").length + "개 항목이 통과하지 못했습니다.",
 
       approved: isDraft && s.approved,
@@ -302,7 +302,7 @@ class Component extends DCLogic {
       rollbackBtn: "white-space:nowrap; flex:none; background:transparent; color:" + (canAct ? t.textMute : t.textFaint) + "; border:1px solid " + t.border + "; border-radius:4px; padding:10px 16px; font:inherit; font-size:14px; font-weight:600; cursor:" + (canAct ? "pointer" : "default") + ";",
       onRollback: () => canAct && this.setState({ approved: false, approvedText: "", rolledBack: true }),
       forceBtn: canAct
-        ? "white-space:nowrap; flex:none; background:transparent; color:#F57C00; border:1px solid " + (dark ? "rgba(245,124,0,.5)" : "rgba(245,124,0,.55)") + "; border-radius:4px; padding:10px 18px; font:inherit; font-size:14px; font-weight:600; cursor:pointer;"
+        ? "white-space:nowrap; flex:none; background:transparent; color:" + t.warnInk + "; border:1px solid " + (dark ? "rgba(245,124,0,.5)" : "rgba(245,124,0,.55)") + "; border-radius:4px; padding:10px 18px; font:inherit; font-size:14px; font-weight:600; cursor:pointer;"
         : "white-space:nowrap; flex:none; background:transparent; color:" + t.textFaint + "; border:1px solid " + t.border + "; border-radius:4px; padding:10px 18px; font:inherit; font-size:14px; font-weight:600; cursor:default;",
       approveBtn: approveBtn,
       onApprove: () => canAct && allPass && !s.approved && this.setState({ approved: true, rolledBack: false, approvedText: "승격이 승인되었습니다 · " + new Date().toLocaleDateString("ko-KR") }),

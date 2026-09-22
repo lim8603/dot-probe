@@ -518,11 +518,11 @@ class Component extends DCLogic {
     const dark = this.props.dark === true;
     return dark ? {
       dark: true, shell: "#1E1E1E", main: "#121212", border: "#333", borderSoft: "#2a2a2a",
-      text: "#f5f5f5", textMute: "#9e9e9e", textFaint: "#777", primary: "#42A5F5", secondary: "#26A69A",
-      success: "#2E7D32", error: "#EF5350", warn: "#F57C00", cardBg: "#1a1a1a", hover: "#262626",
+      text: "#f5f5f5", textMute: "#9e9e9e", onSuccess: "#ffffff", onPrimary: "#121212", onError: "#121212", onWarning: "#212121", warnInk: "#FFB74D", errInk: "#FF7B72", textFaint: "#8A8A8A", primary: "#42A5F5", secondary: "#26A69A",
+      success: "#66BB6A", error: "#EF5350", warn: "#F57C00", cardBg: "#1a1a1a", hover: "#262626",
     } : {
       dark: false, shell: "#ffffff", main: "#F5F5F5", border: "#e0e0e0", borderSoft: "#eeeeee",
-      text: "#212121", textMute: "#666", textFaint: "#9e9e9e", primary: "#1565C0", secondary: "#00897B",
+      text: "#212121", textMute: "#666", onSuccess: "#121212", onPrimary: "#ffffff", onError: "#ffffff", onWarning: "#212121", warnInk: "#A84E00", errInk: "#C62828", textFaint: "#737373", primary: "#1565C0", secondary: "#00796B",
       success: "#2E7D32", error: "#D32F2F", warn: "#F57C00", cardBg: "#fafbfc", hover: "#f5f7fa",
     };
   }
@@ -579,7 +579,7 @@ class Component extends DCLogic {
       dot: on ? "width:7px; height:7px; border-radius:50%; background:" + t.primary + ";" : "display:none;",
     });
     const segBase = "display:flex; align-items:center; justify-content:center; height:26px; padding:0 11px; font-size:11.5px; font-weight:700; cursor:pointer; white-space:nowrap; color:" + t.textMute + ";";
-    const segOn = "display:flex; align-items:center; justify-content:center; height:26px; padding:0 11px; font-size:11.5px; font-weight:700; cursor:pointer; white-space:nowrap; color:#fff; background:" + t.primary + ";";
+    const segOn = "display:flex; align-items:center; justify-content:center; height:26px; padding:0 11px; font-size:11.5px; font-weight:700; cursor:pointer; white-space:nowrap; color:" + t.onPrimary + "; background:" + t.primary + ";";
     const modeBadge = (m) => "display:flex; align-items:center; justify-content:center; width:20px; height:20px; flex:none; border-radius:5px; font-size:10.5px; font-weight:800; color:" + (m === "A" ? t.textMute : m === "B" ? t.primary : t.secondary) + "; background:" + (m === "A" ? (dark ? "rgba(255,255,255,.08)" : "rgba(0,0,0,.05)") : m === "B" ? (dark ? "rgba(66,165,245,.16)" : "rgba(21,101,192,.09)") : (dark ? "rgba(38,166,154,.18)" : "rgba(0,137,123,.10)")) + ";";
 
     const cur = this.SIMS.filter(x => x.id === s.sim)[0] || null;
@@ -629,7 +629,7 @@ class Component extends DCLogic {
         _modeStyle: modeBadge(sc.mode),
         _routeStyle: cellBase + " color:" + t.textMute + ";",
         _periodStyle: cellBase + " color:" + t.text + ";",
-        _nextStyle: cellBase + " font-weight:700; color:" + (on && sc.next != null && sc.next < 60 ? t.warn : t.textMute) + ";",
+        _nextStyle: cellBase + " font-weight:700; color:" + (on && sc.next != null && sc.next < 60 ? t.warnInk : t.textMute) + ";",
         _remainStyle: cellBase + " color:" + t.textMute + ";",
         _stateStyle: "display:inline-flex; align-items:center; justify-content:center; height:19px; border-radius:5px; font-size:10.5px; font-weight:700; white-space:nowrap; color:" + (on ? t.success : t.textFaint) + "; background:" + (on ? (dark ? "rgba(46,125,50,.18)" : "rgba(46,125,50,.09)") : (dark ? "rgba(255,255,255,.07)" : "rgba(0,0,0,.05)")) + ";",
         _actWrap: "display:flex; align-items:center; gap:4px; justify-content:flex-end;",
@@ -676,11 +676,11 @@ class Component extends DCLogic {
         _style: "display:flex; flex-direction:column; gap:3px; flex:1 1 104px; min-width:96px; box-sizing:border-box; padding:9px 11px; border-radius:9px; cursor:" + (stopped ? "default" : "pointer") + "; border:1px solid " + (bad ? (dark ? "rgba(239,83,80,.5)" : "rgba(211,47,47,.35)") : active ? t.primary : t.borderSoft) + "; background:" + (bad ? (dark ? "rgba(239,83,80,.11)" : "rgba(211,47,47,.05)") : t.cardBg) + ";",
         _labelRow: "display:flex; align-items:center; gap:2px;",
         _labelStyle: "font-size:10.5px; font-weight:700; color:" + t.textFaint + "; white-space:nowrap;",
-        _starStyle: "font-size:10.5px; font-weight:700; color:" + t.warn + ";",
+        _starStyle: "font-size:10.5px; font-weight:700; color:" + t.warnInk + ";",
         _simStyle: "font-size:19px; font-weight:700; line-height:1.05; font-variant-numeric:tabular-nums; color:" + t.text + ";",
         _cmpStyle: "display:flex; align-items:baseline; gap:7px; flex-wrap:wrap;",
         _ctrlStyle: "font-size:10.5px; font-variant-numeric:tabular-nums; color:" + t.textMute + "; white-space:nowrap;",
-        _diffStyle: "font-size:10.5px; font-weight:800; font-variant-numeric:tabular-nums; white-space:nowrap; color:" + (bad ? t.error : t.textFaint) + ";",
+        _diffStyle: "font-size:10.5px; font-weight:800; font-variant-numeric:tabular-nums; white-space:nowrap; color:" + (bad ? t.errInk : t.textFaint) + ";",
         _onClick: stopped ? undefined : () => this.setState({ filter: { kind: r.key } }),
       };
     });
@@ -822,7 +822,7 @@ class Component extends DCLogic {
         _style: s.speed === v ? segOn : segBase,
         _onClick: () => this.setState({ speed: v }),
       })),
-      injectBadge: "display:inline-flex; align-items:center; gap:6px; height:26px; padding:0 10px; border-radius:7px; cursor:pointer; flex:none; white-space:nowrap; font-size:11.5px; font-weight:700; color:" + (inject ? t.error : t.textFaint) + "; background:" + (inject ? (dark ? "rgba(239,83,80,.14)" : "rgba(211,47,47,.08)") : (dark ? "rgba(255,255,255,.05)" : "rgba(0,0,0,.04)")) + ";",
+      injectBadge: "display:inline-flex; align-items:center; gap:6px; height:26px; padding:0 10px; border-radius:7px; cursor:pointer; flex:none; white-space:nowrap; font-size:11.5px; font-weight:700; color:" + (inject ? t.errInk : t.textFaint) + "; background:" + (inject ? (dark ? "rgba(239,83,80,.14)" : "rgba(211,47,47,.08)") : (dark ? "rgba(255,255,255,.05)" : "rgba(0,0,0,.04)")) + ";",
       injectBadgeIcon: this.icon(inject ? "bolt" : "minus", 13),
       injectBadgeText: injectSummary,
       connChip: "display:inline-flex; align-items:center; gap:7px; margin-left:auto; flex:none; font-size:12px; color:" + t.textMute + "; white-space:nowrap;",
@@ -905,7 +905,7 @@ class Component extends DCLogic {
       emptySchedWrap: "display:flex; flex-direction:column; align-items:flex-start; gap:7px; padding:26px 16px 28px;",
       emptySchedTitle: "font-size:13px; font-weight:700; color:" + t.text + ";",
       emptySchedBody: "font-size:12px; line-height:1.55; color:" + t.textMute + "; text-wrap:pretty;",
-      emptySchedBtn: "display:inline-flex; align-items:center; white-space:nowrap; gap:5px; margin-top:4px; height:30px; padding:0 12px; border-radius:8px; cursor:pointer; font-family:inherit; font-size:12px; font-weight:700; color:#fff; background:" + t.primary + "; border:none;",
+      emptySchedBtn: "display:inline-flex; align-items:center; white-space:nowrap; gap:5px; margin-top:4px; height:30px; padding:0 12px; border-radius:8px; cursor:pointer; font-family:inherit; font-size:12px; font-weight:700; color:" + t.onPrimary + "; background:" + t.primary + "; border:none;",
 
       // ===== 최근 발행 =====
       recentCountText: stopped ? "정지" : (f ? recentFiltered.length + " / " + this.RECENT.length + "건" : "최근 " + this.RECENT.length + "건"),
@@ -974,7 +974,7 @@ class Component extends DCLogic {
       overdueNoteText: OVERDUE_NOTE[s.overdue],
       injectHeadRow: "display:flex; align-items:center; justify-content:space-between; gap:10px;",
       masterToggleWrap: "display:inline-flex; align-items:center; gap:8px; cursor:pointer; flex:none;",
-      masterToggleLabel: "font-size:11px; font-weight:700; color:" + (inject ? t.error : t.textFaint) + ";",
+      masterToggleLabel: "font-size:11px; font-weight:700; color:" + (inject ? t.errInk : t.textFaint) + ";",
       switchTrack: sw(inject, t.error).track,
       switchKnob: sw(inject, t.error).knob,
       injectStateText: inject ? "주입 켜짐 · " + onCount + "/4" : "주입 꺼짐",
@@ -1001,10 +1001,10 @@ class Component extends DCLogic {
           _switchTrack: kk.track + " margin-top:2px;", _switchKnob: kk.knob,
           _bodyStyle: "display:flex; flex-direction:column; gap:2px; flex:1; min-width:0;",
           _labelRow: "display:flex; align-items:center; gap:5px;",
-          _iconStyle: k.danger ? "display:flex; color:" + t.error + "; flex:none;" : "display:none;",
+          _iconStyle: k.danger ? "display:flex; color:" + t.errInk + "; flex:none;" : "display:none;",
           _iconEl: this.icon("alert", 13),
           _labelStyle: "font-size:12.5px; font-weight:" + (k.danger ? "700" : "600") + "; color:" + (on ? t.text : t.textMute) + ";",
-          _subStyle: "font-size:11px; line-height:1.45; color:" + (k.danger && on ? t.error : t.textFaint) + ";",
+          _subStyle: "font-size:11px; line-height:1.45; color:" + (k.danger && on ? t.errInk : t.textFaint) + ";",
           _onToggle: inject ? () => this.setState({ on: { ...s.on, [k.key]: !s.on[k.key] } }) : () => {},
         };
       }),
@@ -1045,7 +1045,7 @@ class Component extends DCLogic {
       modalNote: "font-size:11px; line-height:1.55; padding:8px 10px; border-radius:8px; color:" + t.textMute + "; background:" + (dark ? "rgba(66,165,245,.09)" : "rgba(21,101,192,.05)") + "; text-wrap:pretty;",
       modalNoteText: "전역 설정은 실행 바 ⚙ 에 있습니다",
       modalFoot: "display:flex; align-items:center; justify-content:flex-end; gap:8px; padding:11px 16px; flex:none; border-top:1px solid " + t.borderSoft + "; background:" + t.cardBg + ";",
-      saveBtn: "display:inline-flex; align-items:center; height:32px; padding:0 15px; border-radius:8px; border:none; cursor:pointer; font-family:inherit; font-size:12.5px; font-weight:700; color:#fff; background:" + t.primary + ";",
+      saveBtn: "display:inline-flex; align-items:center; height:32px; padding:0 15px; border-radius:8px; border:none; cursor:pointer; font-family:inherit; font-size:12.5px; font-weight:700; color:" + t.onPrimary + "; background:" + t.primary + ";",
       formOpen: !!s.form,
       onAddSchedule: () => this.setState({ form: { isNew: true, name: "새 예약", mode: "B", from: "1번 포트", to: "4번 포트", period: 600, dev: 60, payload: "표준 토트", priority: 2, ref: "PICK-STD-A", deadline: null } }),
       onCloseForm: () => this.setState({ form: null }),

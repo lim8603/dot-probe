@@ -168,13 +168,13 @@ class Component extends DCLogic {
   palette() {
     return this.props.dark ? {
       pageBg: "#121212", paper: "#1E1E1E", border: "#3d3d3d", borderSoft: "#2a2a2a",
-      text: "#f5f5f5", textMute: "#9e9e9e", textFaint: "#777", primary: "#42A5F5",
+      text: "#f5f5f5", textMute: "#9e9e9e", onSuccess: "#ffffff", onPrimary: "#121212", onError: "#121212", onWarning: "#212121", warnInk: "#FFB74D", errInk: "#FF7B72", textFaint: "#8A8A8A", primary: "#42A5F5",
       inputBg: "#242424", headBg: "#242424", chipBg: "#333", chipText: "#cfd8dc",
       error: "#EF5350", warnBg: "#2a2114", warnText: "#FFB74D", warnBody: "#d7b98c",
       trackOff: "#4a4a4a", scrim: "rgba(0,0,0,.65)",
     } : {
       pageBg: "#F5F5F5", paper: "#ffffff", border: "#c9ced4", borderSoft: "#f0f0f0",
-      text: "#212121", textMute: "#666", textFaint: "#9e9e9e", primary: "#1565C0",
+      text: "#212121", textMute: "#666", onSuccess: "#ffffff", onPrimary: "#ffffff", onError: "#ffffff", onWarning: "#212121", warnInk: "#A84E00", errInk: "#C62828", textFaint: "#737373", primary: "#1565C0",
       inputBg: "#ffffff", headBg: "#fafafa", chipBg: "#eceff1", chipText: "#455a64",
       error: "#D32F2F", warnBg: "#FFF4E5", warnText: "#663C00", warnBody: "#8a6533",
       trackOff: "#bdbdbd", scrim: "rgba(33,33,33,.5)",
@@ -237,9 +237,9 @@ class Component extends DCLogic {
       divider: "height:1px; background:" + t.borderSoft + "; margin-top:4px;",
       fieldCol: "display:flex; flex-direction:column; gap:6px;",
       label: "font-size:13px; font-weight:600; color:" + t.textMute + ";",
-      reqStar: "color:" + t.error + ";",
+      reqStar: "color:" + t.errInk + ";",
       helpText: "font-size:12px; color:" + t.textFaint + "; line-height:1.5;",
-      errText: "font-size:12px; color:" + t.error + "; font-weight:500;",
+      errText: "font-size:12px; color:" + t.errInk + "; font-weight:500;",
       inputFocus: "border-color:" + t.primary + "; box-shadow:0 0 0 1px " + t.primary + " inset;",
 
       nameInput: inputBase(nameErr),
@@ -283,7 +283,7 @@ class Component extends DCLogic {
       metaCaption: "font-size:12px; color:" + t.textFaint + ";",
       lastEdited: isEdit ? "마지막 수정: 김운영 · 2026-07-10 14:22" : "",
       cancelBtn: btnBase + " border:1px solid " + t.border + "; background:transparent; color:" + t.textMute + ";",
-      saveBtn: btnBase + " border:none; background:" + t.primary + "; color:#fff;" + ((isSaving || isConflict) ? " opacity:" + (isConflict ? ".45" : ".85") + ";" + (isConflict ? " cursor:default;" : "") : ""),
+      saveBtn: btnBase + " border:none; background:" + t.primary + "; color:" + t.onPrimary + ";" + ((isSaving || isConflict) ? " opacity:" + (isConflict ? ".45" : ".85") + ";" + (isConflict ? " cursor:default;" : "") : ""),
       saveLabel: isSaving ? "저장 중…" : "저장",
       spinner: "width:14px; height:14px; border-radius:50%; border:2px solid rgba(255,255,255,.4); border-top-color:#fff; animation:dcspin .8s linear infinite; display:inline-block;",
 
@@ -291,7 +291,7 @@ class Component extends DCLogic {
       delHead: "display:flex; align-items:center; justify-content:space-between; padding:16px 16px 12px 24px;",
       delMsg: "font-size:14.5px; color:" + t.text + "; line-height:1.6;",
       delCaption: "font-size:12.5px; color:" + t.textFaint + "; margin-top:8px; line-height:1.5;",
-      dangerBtn: btnBase + " border:none; background:" + t.error + "; color:#fff;",
+      dangerBtn: btnBase + " border:none; background:" + t.error + "; color:" + t.onError + ";",
     };
   }
 }
