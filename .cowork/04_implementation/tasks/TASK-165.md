@@ -2,7 +2,7 @@
 
 | 항목 | 값 |
 |---|---|
-| 상태 | **In Progress (#210)** — S0 · S1 · S2 · S3 Done. 다음 = S4(배터리 어림셈 — 공식은 Master 와) |
+| 상태 | **In Progress (#211)** — S0 · S1 · S2 · S3 · S4 Done. 남은 것 = S5(MS-006 · TASK-134 트리거 대기) |
 | 담당 | Forge + Lux |
 | Milestone | MS-007 (Solution Client) · S5 는 MS-006 |
 | Intent | INT-001 · INT-002 |
@@ -47,7 +47,7 @@ flowchart LR
 | S1 | **있는 재료로 검사** — `robots_assigned` · `robots_fit_nodes` · `chargers_enough`(**기본값 = Master #209 현장 경험 「로봇의 70% 이상이 늘 일하는 것이 생산성에 좋다」 → 동시에 충전할 수 있는 몫은 30% → 충전기 ≥ ⌈0.3 × 배정 로봇 수⌉ · 경고 · 비율은 설정으로 오버라이드**) · `route_connected` 진단 구체화(SCC · 출구 0 노드) · `links_unique` · `link_speed_positive` · `links_not_crossing` · `port_reachable` 사유 · `rf_port_has_protocol` · `instruction_targets_resolve`. 각 항목 = 실패 픽스처 테스트 하나 + 시드 통과 확인 | **Done (#209)** — 아래 §S1 실물 |
 | S2 | **기하** — 적재 풋프린트 계산(운반물 치수 + 슬롯 → 안 되면 칸) · `link_fits_two_robots` · `parallel_links_spaced` · 회전 반경 칸(로봇 모델 0076) + `turning_radius_fits` · 링크 폭 = **배경 벽 선분에서 자동 계산이 기본, 링크 카드 「폭」 칸은 덮어쓰기**(Master #209 「자동으로 안 해주면 입력하는 사용자는 없다」) · 둘 다 없으면 `skipped`(「폭을 알 수 없음」) + `two_way_link_wide`. 예외 허용은 S0 의 waiver 로 | **Done (#209)** — 아래 §S2 실물 · 적재 풋프린트는 S3 선언 뒤 |
 | S3 | **선언 · 운영 토폴로지** — 솔루션이 다루는 운반물 선언(TASK-162 선언 축과 같은 꼴) + `payload_handling_covered` · 적재 풋프린트를 S2 봉투에 · `service_point` 편집기 왕복 손실 수리 + `wait_nodes_enough` · B9 `links_avoid_walls` · B74 관제 툴바 검색을 얹었다 | **Done (#210)** — 아래 §S3 실물 |
-| S4 | **배터리 대략 모델** — 로봇 모델 용량 · 평균 소비 · 교체장치 설비 종류 · 예비 수량 → `battery_swap_enough`(경고 · 어림셈 공식은 Master 와 확정) | 대기 |
+| S4 | **배터리 대략 모델** — 로봇 모델 가동 · 충전 시간 · `SwapStation` 예비 수 → `battery_swap_enough`(경고 · 공식 = Master #211 A 안) | **Done (#211)** — 아래 §S4 실물 |
 | S5 | **시뮬 결선** — `replay` · `benchmark` · `contract` 실검사 · `evasion_space` · `push_chain_finite` | MS-006 · TASK-134 트리거 대기 |
 
 ## S0 실물 (#209)
@@ -103,6 +103,14 @@ flowchart LR
 - **관제 툴바 검색**(B74 · 디자인 ⓐ) — `FleetMap` 돋보기 → 표시 옵션과 같은 자리 · 같은 폭(238) 팝오버 · 이름/id 로 로봇 · 설비 · 노드 · 영역 · 빈 입력은 전체 · 고르면 `MapViewApi.centerOn` + 선택(로봇 팝업 / 객체 팝업 — 시안의 「강조 링만」 대신 구현이 이미 든 다섯 객체 팝업 관용구를 따랐다 · #198 방침) · 팝오버 닫힘. 계약 요청 없음. `icons.ts` 에 `Search`(icon-map `search` = `SearchOutlined`).
 - **검증** — 단위 +4(handling · wait · loaded · walls) · 통합 신설 「선언 → 포크 로봇 없음 실패 → 삭제 409 → forklift + service_point 로 통과 · 왕복」 · 로케일 3벌(검사 3 · 통과 문구 3 · 「운반물」 · 「정비 · 대기 지점」 · 검색 6) · e2e 시드가 운반물(`standard_single` · 1200 × 1000)과 모델 슬롯 1 을 들고 솔루션이 선언한다 → 데모 재승격 실측(세션 로그 #210).
 
+## S4 실물 (#211)
+
+- **공식(Master #211 결정 · A 시간값 순환 모델)** — 로봇마다 `charge_time ÷ runtime` 만큼의 배터리가 늘 충전 중이므로 **필요 예비 = ⌈Σ 배정 수 × 충전 시간 ÷ 가동 시간⌉**. 용량 Wh · 평균 소비 W(B 안)는 현장이 잘 모르는 값이라 두 시간값으로 세웠다. `chargers_enough` 의 30% 는 그대로(#209).
+- **재료 신설** — 로봇 모델 `runtime_min` · `charge_time_min`(0079 · 양수 · `robot_model_rows` 재정의) · `SwapStation` 종류 스키마(`spare_batteries` 필수 · `swap_time_min` 표시용) — 타입 스펙이 기본, 개체 `properties.spare_batteries` 가 덮어쓴다(escape hatch). 로봇 폼 「만충 가동 시간 · 충전 시간」 한 줄 + 상세 「배터리 주기」 행 · 로케일 3벌.
+- **`battery_swap_enough`**(구성 · 경고) — `gate_checks.rs`. 교체장치 배치 0 = `skipped`(충전 방식) · 배정 모델에 시간값 없음 = `skipped`(모델 이름) · 예비 수 없음 = `skipped`(장치 이름 · 범용 배치 포함) · 예비 합 < 필요 = 실패(수식 그대로 문구). `AssignedModel` 이 이름 · 배정 수 · 시간값을 든다(`assigned_envelopes` 가 로스터 행을 모델별로 합산).
+- **검증** — 서버 338(+3: 단위 2 · 통합 1 `promote_estimates_spare_batteries_from_the_battery_cycle` — 범용 배치 → 시간값 없음 skipped · 예비 0 → 실패(경고 · 승격은 된다) · 개체 덮어쓰기 1 → 통과) · clippy `-D warnings` 0 · fmt 0 · tsc/eslint 0 · vitest 338 · e2e = §검증 표.
+- **데모 시드** — 모델에 480 / 120 분을 실었다(새 시드에만 — `ensure()` 는 있는 행을 안 고친다). 데모는 충전 방식이라 게이트 기록은 `skipped`(「교체장치 없음」)가 정직한 값이다.
+
 ## 경계
 
 - 항목 신설은 **카탈로그 상수 + 평가 함수 하나 + 실패 픽스처 테스트 하나**로 닫는다. 스키마를 다시 열지 않는다.
@@ -122,6 +130,6 @@ flowchart LR
 
 ## 이월 · 후속
 
-- ~~충전기 비율 기본값~~ → **#209 결정: 가동 70% 휴리스틱 → 충전기 ≥ 30% × 로봇 수(경고 · 설정 오버라이드)**. ~~링크 폭~~ → **#209 결정: 배경에서 자동 계산 기본 + 카드 칸 덮어쓰기**. 배터리 어림셈 공식 — S4 착수 때 Master 와 확정.
+- ~~충전기 비율 기본값~~ → **#209 결정: 가동 70% 휴리스틱 → 충전기 ≥ 30% × 로봇 수(경고 · 설정 오버라이드)**. ~~링크 폭~~ → **#209 결정: 배경에서 자동 계산 기본 + 카드 칸 덮어쓰기**. ~~배터리 어림셈 공식~~ → **#211 결정: A 시간값 순환 모델**(§S4 실물).
 - 회전 반경은 S2 가 세웠다(`turning_radius_mm`) — TASK-163 은 그 칸을 읽는다. 적재 풋프린트는 S3 이 `gate_geometry::loaded` 로 세웠다 — 슬롯 방향(운반물을 가로로 싣는가)은 칸이 없어 상한으로만 판정한다.
 - 옆벽 판정은 근사다(벽 끝점의 수직 거리 · 투영 겹침만) — 굽은 복도나 기둥은 카드 「폭」으로 실측을 적는 것이 답이다.

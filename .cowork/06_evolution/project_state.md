@@ -19,14 +19,14 @@
 | 현재 Phase | Build |
 | 활성 Intent | INT-001 ~ INT-008 (Approved) |
 | 활성 Milestone | **MS-007 Solution Client(In Progress) · MS-005 Fleet · MS-008 오더·SW 축** — 병행. 현황 · 범위 = [milestone_registry.md](../04_implementation/milestone_registry.md) |
-| 활성 Task | **TASK-165 승격 게이트 정직화 — S0~S3 Done(#210) · 다음 = S4(배터리 어림셈 · 공식은 Master 와).** 상세 = §활성 Task 요약 |
-| 상태 | **Green — #210(2026-09-21)**: 로컬 게이트 전부 그린(서버 335 · vitest 338 · e2e 109/1 skip — #209 부터 빨갰던 관제 픽스처 여섯 수리 · clippy/fmt/tsc/eslint 0) · 미푸시 커밋은 `[skip ci]` 로 쌓는다(10/1 리셋 뒤 첫 푸시는 마커 없이) |
+| 활성 Task | **TASK-165 S0~S4 Done(#211 · S5 = MS-006 대기) → 추석 특별 TASK-189 시안 · 구현 디자인 정합(Planned · Master 「동기화」 대기) → TASK-190 전체 주석 정리(Planned).** 상세 = §활성 Task 요약 |
+| 상태 | **Green — #211(2026-09-22)**: 로컬 게이트 전부 그린(서버 338 · vitest 338 · e2e 109/1 skip · clippy/fmt/tsc/eslint 0) · 미푸시 커밋은 `[skip ci]` 로 쌓는다(10/1 리셋 뒤 첫 푸시는 마커 없이) |
 | 대화 언어 | 한국어 |
 | 작업 문서 언어 | 한국어 |
 | 공식 산출물 문서 언어 | 한국어 |
-| 마지막 갱신일 | 2026-09-21 (#210 · [세션로그](../members/lim8603/workspace/session_logs/session_2026-09-21_002.md)) — 지난 세션 = [state_archive.md §세션 색인](state_archive.md#세션-색인) |
+| 마지막 갱신일 | 2026-09-22 (#211 · [세션로그](../members/lim8603/workspace/session_logs/session_2026-09-22_001.md)) — 지난 세션 = [state_archive.md §세션 색인](state_archive.md#세션-색인) |
 | 마지막 갱신자 | AI |
-| 참조 세션 로그 | session_2026-09-21_002.md (#210) · session_2026-09-21_001.md (#209) · session_2026-09-20_002.md (#208) |
+| 참조 세션 로그 | session_2026-09-22_001.md (#211) · session_2026-09-21_002.md (#210) · session_2026-09-21_001.md (#209) |
 | 팀 구성 | Master(lim8603) + Forge(Backend) + Lux(Frontend) + Sage(Reviewer) |
 
 - `프로젝트 유형`: `Greenfield(신규)` / `Brownfield(기존)`
@@ -43,11 +43,12 @@
 #### 한 줄 상태
 > 현재 프로젝트 상태를 한두 문장으로만 요약한다.
 
-**Build Phase — #210(2026-09-21): 게이트 카탈로그 22 — S3 가 솔루션의 운반물 선언(`payload_ids`)을 세워 「나를 로봇이 있는가」 · 적재 봉투 · 대기 노드 · 벽 통과 링크(B9)를 실제로 판정하고, 관제 툴바 검색(B74)이 들어갔다. 데모 시드 재승격 실측(적재 봉투가 좁은 양방향 링크를 잡아냈다). 다음은 S4(배터리 어림셈 — 공식은 Master 와).**
+**Build Phase — #211(2026-09-22): 게이트 카탈로그 23 — S4 배터리 어림셈이 Master 공식(A 시간값 순환 모델 · 필요 예비 = ⌈Σ 배정 × 충전 ÷ 가동⌉)으로 섰다(0079 · `SwapStation` 스펙). TASK-165 는 S5(MS-006)만 남았다. 추석 특별 TASK 둘 승인 — TASK-189 시안 · 구현 디자인 정합(B75 발동 · Master 가 Claude Design 에서 시안 · 값 개선 중이라 「동기화」 대기) · TASK-190 전체 주석 정리.**
 
 ### 현재 작업 스트림
 > 핵심 작업 스트림만 3~5줄 이내로 유지한다.
 
+- **#211** — TASK-165 S4(0079 `runtime_min` · `charge_time_min` · `SwapStation` 스펙 `spare_batteries` · `battery_swap_enough` 경고 · 재료 없으면 무엇을 입력할지 이름으로 skipped) + TASK-189 · 190 등재. 〔함정〕 `cargo test` 는 첫 실패 바이너리에서 멈춘다 — 전 스위트 판정은 `--no-fail-fast` · auth 스위트의 사용자 수 단언은 병렬 경합으로 한 번 빨갛다(단독 통과). `design/design-context.md` 는 Master 가 Claude Design 에서 고치는 중이라 커밋에서 뺀다.
 - **#210** — TASK-165 S3(운반물 선언 0078 · `payload_handling_covered` · 적재 봉투 · `service_point` 왕복 수리 · `wait_nodes_enough`) + B9 `links_avoid_walls` + B74 관제 툴바 검색. 〔함정〕 `ensure()` 시드는 있는 행을 안 고친다(운반물 · 모델은 PUT 으로 채운 뒤 재시드) · 적재 봉투 1,000 폭이면 데모 남 회랑 양방향 링크(1.87 m)가 걸린다 → 시드 운반물 600 × 400.
 - **#209** — 승격 게이트 정직화 TASK-165 S0 · S1 · S2(ADR-075 · 카탈로그 19) · 용량 다이어트 · 방화벽 프롬프트 · 진입점 넷 재작성 · dot-cowork 1.4.0 · project_state 다이어트. 〔함정〕 승격 스위트 전부가 로봇 0대 · 노드 0개였다 · `filter[name]` 은 LIKE · 8 KB 넘는 편집은 heredoc 대신 파일 · heredoc 뒤 줄바꿈으로 이은 명령은 앞 실패에도 돈다.
 - **#208** — TASK-162 선언 → 핀(0073) · B47 SW 릴리즈 핀(0074) · B11 · B19 · B37 · B72 · B73 해소.
@@ -60,7 +61,9 @@
 
 | Task ID | 제목 | 담당 | 상태 | 마지막 갱신일 | 다음 액션 |
 |---------|------|------|------|---------------|-----------|
-| **TASK-165** | **승격 게이트 정직화 (검사 목록 · 현장 규칙 · 시뮬 결선)** | Forge + Lux | **In Progress (#210) — S0 · S1 · S2 · S3 Done** | 2026-09-21 (#210) | **다음 = S4 배터리 어림셈** — 로봇 모델 용량 · 평균 소비 · 교체장치 설비 종류 · 예비 수량 → `battery_swap_enough`(경고). **공식은 착수 때 Master 와 확정**(대략 모델 — 로봇 수 × 교체 주기 ÷ 충전 시간). S5 = 시뮬 결선(MS-006 · TASK-134 대기). 제약 = 시드는 슬라이스마다 재승격 실측. 근거 = [ADR-075](../03_design_artifacts/adrs/ADR-075_Promotion_Gate_Is_A_Check_List.md) · [tasks/TASK-165.md](../04_implementation/tasks/TASK-165.md) |
+| **TASK-189** | **시안 · 구현 디자인 정합 (추석 특별 ①)** | Lux + Sage | **Planned (#211)** | 2026-09-22 (#211) | Master 「동기화」 뒤 `outbox/` 반입(요청 24) → S1 테마 층 → S2 공통 조각 → S3 화면별 잔차. 근거 = [tasks/TASK-189.md](../04_implementation/tasks/TASK-189.md) · B75 |
+| **TASK-190** | **전체 소스코드 주석 정리 (추석 특별 ②)** | Forge + Lux + Sage | **Planned (#211)** | 2026-09-22 (#211) | TASK-189 뒤. S0 규칙(`coding_convention.md`) → S1 Rust 크레이트별 병렬 → S2 클라 → S3 측정. 근거 = [tasks/TASK-190.md](../04_implementation/tasks/TASK-190.md) |
+| **TASK-165** | **승격 게이트 정직화 (검사 목록 · 현장 규칙 · 시뮬 결선)** | Forge + Lux | **In Progress (#211) — S0~S4 Done** | 2026-09-22 (#211) | S5 = 시뮬 결선(MS-006 · TASK-134 대기)만 남았다. 카탈로그 23. 근거 = [ADR-075](../03_design_artifacts/adrs/ADR-075_Promotion_Gate_Is_A_Check_List.md) · [tasks/TASK-165.md](../04_implementation/tasks/TASK-165.md) |
 | **TASK-060** | **관제 뷰 (실시간 맵 · KPI 스트립 · 되감기)** | Lux | **In Progress (트리거 대기)** | 2026-08-04 (#134) | 슬라이스 1~2 + 되감기 재생기(ADR-042) + 툴바 검색(B74 · #210) Done. 잔여 = 복수 라이브 + 검색(IA-Q6) · 실시간 KPI · WebRTC(TASK-106) |
 | **TASK-059** | **레이아웃 편집기 (CAD 임포트 · Zone/Route 편집)** | Lux | **In Progress** | 2026-07-25 (#107) | 059A · 059B-A · 059B-B tracer Done(#099·#100·#107). 잔여 슬라이스는 트리거 대기 |
 | **TASK-152** | **ports API 표면 경화 (ADR-019 §4 이행 장치)** | Forge | **In Progress** | 2026-07-21 (#104) | ①~④ Done. **⑤ 분리 이월** — 첫 실어댑터 착수 전 |
@@ -75,7 +78,7 @@
 
 > 다음 세션이 바로 시작할 수 있도록 1~3개 우선 행동만 남긴다.
 
-**▶ 다음 (#210 · S0~S3 Done) = ① TASK-165 S4 배터리 어림셈** — 착수 때 **Master 와 공식부터**(로봇 모델 용량 · 평균 소비 · 교체장치 설비 종류 · 예비 수량 → `battery_swap_enough` 경고) · 칸 신설은 계산으로 못 구할 때만. ② S5 시뮬 결선은 MS-006 · TASK-134 트리거 대기. ③ 시드는 슬라이스마다 재승격 실측(라이브 시드 `test-support` 강제 삭제 → `npm run e2e:seed` · `ensure()` 는 있는 행을 안 고치니 기준정보는 PUT 으로 · `filter[name]` 은 LIKE 라 `lifecycle` 로 거른다). ④ 디자인 회신 대기 없음.
+**▶ 다음 (#211 · TASK-165 S0~S4 Done) = ① TASK-189 시안 · 구현 디자인 정합** — Master 가 Claude Design 에서 시안 · 구현값을 개선 중(요청 24 · 디자인 시스템 대비 보정) → **「동기화」 지시 뒤** `outbox/` 반입 → S1 테마 층(`theme.ts` 밀도 · 타이포 · 컨트롤 small) → S2 공통 조각 → S3 화면별 잔차. ② TASK-190 전체 주석 정리(S0 규칙 → S1 Rust 크레이트별 병렬 → S2 클라 → S3 측정). ③ TASK-165 S5 는 MS-006 · TASK-134 대기. 시드 재승격 요령 = 라이브 시드 SQL 삭제(`promotion_gates` · `audit_log` · `solutions`) → `npx playwright test --project=seed` → `promotion_gates.checks` 로 판정 확인(#211 = 18 통과 · 5 미실행).
 
 상시 —
 💬 **비교 · 배포 · 관제 규칙은 묶어서 나중에 = B60** (Master #198) — 기본 기능이 어느 정도 완료되면 한 번에 재검토한다.
@@ -149,7 +152,7 @@
 | **B60** | **비교 · 배포 · 관제 규칙 한 묶음 재검토** — AI 는 개별 제안을 올리지 않는다 | Master 「보자」(기본 기능 완료 시점) | #198 |
 | **B64** | TASK-186 S3 접속 주소 계약 → MS-006(소비처와 함께) | MS-006 착수 | #201 |
 | **B71** | **mDNS 후보 주소를 아무거나 집는다**(링크-로컬 + 존 id 가 원장에 실림) — 선호 순서 · 여럿 표기 | 실 다호스트 발견 또는 B43 | #207 |
-| **B75** | **화면 밀도 · 척도 정렬** — 앱이 MUI 기본 치수(본문 14~16px · 입력 · 버튼 · 칩 1.3~1.5배 · 영문 페이지네이션 · 카드 전면 빈 상태)라 시안(본문 12~13px · 한 줄 필터 · 페이지 머리 카드)과 인상이 다르다(Master #210 「같은 디자인이라 할 수 없다」). 답 = 테마 · 공통 조각에서 한 번에 내린 뒤 화면별 잔차 대조 — **Master #210: 지금은 아니다.** 시안과 코드가 분리되는 시점에 코드 전체 수정으로 따로 계획한다 | 시안 · 코드 분리 결정 시(Master) | #210 |
+| **B75** | 🔼 **TASK-189 (#211 · Master 트리거 발동)** — **화면 밀도 · 척도 정렬** — 앱이 MUI 기본 치수(본문 14~16px · 입력 · 버튼 · 칩 1.3~1.5배 · 영문 페이지네이션 · 카드 전면 빈 상태)라 시안(본문 12~13px · 한 줄 필터 · 페이지 머리 카드)과 인상이 다르다(Master #210 「같은 디자인이라 할 수 없다」). 답 = 테마 · 공통 조각에서 한 번에 내린 뒤 화면별 잔차 대조 — **Master #210: 지금은 아니다.** 시안과 코드가 분리되는 시점에 코드 전체 수정으로 따로 계획한다 | 시안 · 코드 분리 결정 시(Master) | #210 |
 | **B56** | **로봇 초기 위치가 글로벌 개체(`seed_pose`)에 있다** — 배치 성격 → 편집기에서 배정 로봇의 초기 위치 | 복수 솔루션이 같은 로봇을 다른 자리에서 시작할 때 | #182 |
 | **B17** | **2차 뎁스 시안 백로그 트리**(34건 · ★14) — JIT 라 미리 소진하지 않는다 | 해당 화면 착수 직전 | #086 → #117 |
 
@@ -164,7 +167,7 @@
 ## AI 핸드오프 메모
 > 다음 세션이 바로 이어받는 데 필요한 핵심만 2~5줄로 남긴다.
 
-- **#210 (2026-09-21)** — 이어받을 것은 §다음 시작점 하나(TASK-165 S4 — 공식은 Master 와). e2e 서버는 세션 끝에 내린다(`taskkill //IM solution-serve-test.exe //F`). 미푸시 커밋은 10/1 이후. `project_state.md` 는 #209 에 다이어트했다 — 세션마다 갱신할 곳은 핵심 필드 · 한 줄 상태 · 스트림 3줄 · 다음 시작점 · 백로그 표 · 이 메모뿐.
+- **#211 (2026-09-22)** — S4 Done. 이어받을 것 = TASK-189(Master 「동기화」 뒤 — 캔버스 `outbox/` 를 MCP 로 읽어 요청 24(디자인 시스템 대비 보정)부터 반입 · 그 위에서 S1 테마 층) → TASK-190. e2e 서버는 세션 끝에 내린다(`taskkill //IM solution-serve-test.exe //F`). 미푸시 커밋은 10/1 이후. 세션마다 갱신할 곳은 핵심 필드 · 한 줄 상태 · 스트림 3줄 · 다음 시작점 · 백로그 표 · 이 메모뿐.
 - 지난 세션 핸드오프 = [state_archive.md §세션 색인](state_archive.md#세션-색인).
 
 ---

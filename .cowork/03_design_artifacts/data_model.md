@@ -202,6 +202,9 @@ BC: Solution (INT-001)
 | capability_params | JSONB | NOT NULL, DEFAULT '{}' | HashMap\<CapabilityId, Value\> |
 | kinematics_model | VARCHAR(30) | | SingleSteer / Differential / Mecanum |
 | localization_strategy | VARCHAR(30) | | Reflector / SLAM2D / ReflectorSLAMFusion / SLAM3D / VisualSLAM |
+| turning_radius_mm | INTEGER | > 0 | 최소 회전 반경 — 조향식만 (0077 · TASK-165 S2) |
+| runtime_min | INTEGER | > 0 | 만충 가동 시간(분) — 게이트 `battery_swap_enough` (0079 · TASK-165 S4) |
+| charge_time_min | INTEGER | > 0 | 충전 시간(분) — 위와 한 쌍 (0079) |
 | created_at | TIMESTAMPTZ | NOT NULL, DEFAULT now() | |
 | updated_at | TIMESTAMPTZ | NOT NULL, DEFAULT now() | |
 
@@ -243,7 +246,7 @@ BC: Solution (INT-001)
 | name | VARCHAR(200) | NOT NULL, UNIQUE | 벤더 모델명 (시스템 행 = kind 이름) |
 | kind | VARCHAR(30) | NOT NULL | 종류 — Charger / SwapStation / Shutter / Door / Conveyor / Elevator / Workstation (자유 문자열 허용 = escape hatch) |
 | manufacturer_id | UUID | FK organizations, RESTRICT | 제조사 = 조직의 다른 역할 (ADR-030 Amd.1 — 0033 의 개체 컬럼에서 이동) |
-| spec | JSONB | NOT NULL, DEFAULT '{}' | 공유 제원 — 종류의 JSON Schema(`GET /equipment-kinds`)가 모양을 정한다 |
+| spec | JSONB | NOT NULL, DEFAULT '{}' | 공유 제원 — 종류의 JSON Schema(`GET /equipment-kinds`)가 모양을 정한다. `SwapStation` = `spare_batteries`(필수 · 게이트 재료 · 개체 `properties` 가 덮어쓴다) · `swap_time_min` (TASK-165 S4) |
 | is_system | BOOLEAN | NOT NULL, DEFAULT false | 시드 범용 행 — 삭제 불가·종류 변경 불가 |
 | created_at | TIMESTAMPTZ | NOT NULL, DEFAULT now() | |
 | updated_at | TIMESTAMPTZ | NOT NULL, DEFAULT now() | |
