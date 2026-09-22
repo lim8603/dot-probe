@@ -1,7 +1,6 @@
 import { Suspense, lazy, useMemo } from 'react';
 import { CssBaseline } from '@mui/material';
 import { ThemeProvider } from '@mui/material/styles';
-import { koKR, enUS, zhCN, type Localization } from '@mui/material/locale';
 import { Provider } from 'react-redux';
 import { useTranslation } from 'react-i18next';
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
@@ -34,13 +33,6 @@ import SettingsView from './features/settings/SettingsView';
 const LayoutEditorView = lazy(() => import('./features/layout/LayoutEditorView'));
 const BackgroundEditorView = lazy(() => import('./features/background/BackgroundEditorView'));
 
-/** 언어별 MUI 컴포넌트 로케일 (ui_spec §7.2 — i18n 과 동시 전환). */
-const MUI_LOCALES: Record<SupportedLanguage, Localization> = {
-  ko: koKR,
-  en: enUS,
-  zh: zhCN,
-};
-
 /**
  * 라우팅 + 테마 — 현재 언어(MUI 로케일)와 테마 모드(light/dark)를 반영해 테마를 생성한다.
  * Redux Provider 하위, i18n 초기화 이후에 렌더된다.
@@ -50,7 +42,7 @@ function AppRoutes() {
   const lang = (i18n.resolvedLanguage ?? 'ko') as SupportedLanguage;
   const themeMode = useAppSelector((s) => s.ui.themeMode);
   const theme = useMemo(
-    () => createAppTheme(themeMode, MUI_LOCALES[lang] ?? koKR),
+    () => createAppTheme(themeMode, lang),
     [themeMode, lang],
   );
 

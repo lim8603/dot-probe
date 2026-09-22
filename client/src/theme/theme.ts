@@ -1,81 +1,513 @@
-import { createTheme, type Theme } from '@mui/material/styles';
+import { alpha, createTheme, type Theme } from '@mui/material/styles';
 import type { PaletteMode } from '@mui/material';
-import type { Localization } from '@mui/material/locale';
+import { koKR, enUS, zhCN, type Localization } from '@mui/material/locale';
+import {
+  koKR as gridKoKR,
+  enUS as gridEnUS,
+  zhCN as gridZhCN,
+} from '@mui/x-data-grid/locales';
 // Registers MuiDataGrid in the MUI theme `components` type (module augmentation).
 import type {} from '@mui/x-data-grid/themeAugmentation';
+import type { SupportedLanguage } from '../i18n';
+import { color, fontFamily, px, radius, shadow, size, spacing, typeStyle, type ThemeId } from './tokens';
 
 /**
- * Light/Dark 모드 지원. 모드/로케일은 App 에서 주입한다(ui slice themeMode + i18n).
+ * Probe MUI 테마 — `design/design-system/tokens.json`(→ `tokens.ts`)을 MUI 로 내린 밀도 · 척도 층.
+ * 시안의 인상 = 본문 13px · 컨트롤 30~34px · 칩 22px · 표 머리 11.5px · 패널 = paper + 1px 테두리(그림자 없음).
+ * 화면은 `size` · `fontSize` 를 손으로 붙이지 않는다 — 여기서 기본값으로 내려간다(TASK-189 S1).
  */
-function themeOptions(mode: PaletteMode) {
-  const isDark = mode === 'dark';
+
+declare module '@mui/material/styles' {
+  /** 디자인 시스템에만 있는 색 — MUI 팔레트 칸이 없는 토큰. */
+  interface ProbePalette {
+    textFaint: string;
+    borderSoft: string;
+    bgSubtle: string;
+    bgNav: string;
+    bgHover: string;
+    bgSelected: string;
+    chipBg: string;
+    chipText: string;
+    fillSuccess: string;
+    fillWarning: string;
+    fillNeutral: string;
+    textOnNeutral: string;
+    textOnSuccess: string;
+    warningText: string;
+    errorText: string;
+    errorBg: string;
+    errorBorder: string;
+    successBorder: string;
+    primaryOutline: string;
+    scrim: string;
+  }
+  interface Palette {
+    probe: ProbePalette;
+  }
+  interface PaletteOptions {
+    probe?: ProbePalette;
+  }
+  interface TypographyVariants {
+    help: React.CSSProperties;
+    kpi: React.CSSProperties;
+    tag: React.CSSProperties;
+    badge: React.CSSProperties;
+    micro: React.CSSProperties;
+    code: React.CSSProperties;
+  }
+  interface TypographyVariantsOptions {
+    help?: React.CSSProperties;
+    kpi?: React.CSSProperties;
+    tag?: React.CSSProperties;
+    badge?: React.CSSProperties;
+    micro?: React.CSSProperties;
+    code?: React.CSSProperties;
+  }
+}
+
+declare module '@mui/material/Typography' {
+  interface TypographyPropsVariantOverrides {
+    help: true;
+    kpi: true;
+    tag: true;
+    badge: true;
+    micro: true;
+    code: true;
+  }
+}
+
+const MUI_LOCALES: Record<SupportedLanguage, Localization> = { ko: koKR, en: enUS, zh: zhCN };
+const GRID_LOCALES: Record<SupportedLanguage, typeof gridKoKR> = { ko: gridKoKR, en: gridEnUS, zh: gridZhCN };
+
+const R = {
+  xs: px(radius['radius-xs']),
+  sm: px(radius['radius-sm']),
+  md: px(radius['radius-md']),
+  lg: px(radius['radius-lg']),
+  xl: px(radius['radius-xl']),
+  pill: px(radius['radius-pill']),
+};
+const SP = {
+  '0.5': px(spacing['space-0.5']),
+  '1.5': px(spacing['space-1.5']),
+  '2': px(spacing['space-2']),
+  '2.5': px(spacing['space-2.5']),
+  '3': px(spacing['space-3']),
+  '4': px(spacing['space-4']),
+  '5': px(spacing['space-5']),
+};
+const SZ = {
+  controlSm: px(size['control-height-sm']),
+  control: px(size['control-height']),
+  menuItem: px(size['menu-item-height']),
+  chip: px(size['chip-height']),
+  tag: px(size['tag-height']),
+  selectBar: px(size['row-select-bar']),
+};
+
+/** 글자 스타일 토큰 → MUI typography variant 조각(px 숫자). */
+function type(name: keyof typeof typeStyle) {
+  const t = typeStyle[name];
   return {
-    palette: {
-      mode,
-      primary: { main: '#1565C0', light: '#42A5F5', dark: '#0D47A1' }, // 진한 블루 — 산업용 관제 톤
-      secondary: { main: '#00897B', light: '#4DB6AC', dark: '#00695C' }, // 틸 — 상태/보조 액션
-      error: { main: '#D32F2F' }, // E-Stop, 알람 Critical
-      warning: { main: '#F57C00' }, // 알람 Warning
-      success: { main: '#2E7D32' }, // 정상 상태
-      background: isDark
-        ? { default: '#121212', paper: '#1E1E1E' }
-        : { default: '#F5F5F5', paper: '#FFFFFF' },
+    fontSize: px(t.fontSize),
+    fontWeight: t.fontWeight,
+    ...('lineHeight' in t ? { lineHeight: t.lineHeight } : {}),
+    ...('letterSpacing' in t ? { letterSpacing: t.letterSpacing } : {}),
+  };
+}
+
+function palette(mode: ThemeId) {
+  const c = (name: keyof typeof color) => color[name][mode];
+  return {
+    mode,
+    primary: {
+      main: c('primary'),
+      light: c('primary-light'),
+      dark: c('primary-dark'),
+      contrastText: c('text-on-primary'),
     },
-    typography: {
-      // 가변 폰트 패키지의 family 명은 "Pretendard Variable" — main.tsx 가 로드한다.
-      fontFamily: [
-        '"Pretendard Variable"',
-        '"Pretendard"',
-        '"Roboto"',
-        '"Helvetica Neue"',
-        'Arial',
-        'sans-serif',
-      ].join(','),
-      h6: { fontWeight: 600 },
+    secondary: { main: c('secondary') },
+    error: { main: c('error'), contrastText: c('text-on-error') },
+    warning: { main: c('warning'), contrastText: c('text-on-warning') },
+    // 다크의 성공 초록은 밝아(#66BB6A) 채움 위 글자가 짙다 — 칩 채움(fill-success)은 두 테마 모두 진한 초록 + 흰 글자.
+    success: { main: c('success'), contrastText: mode === 'dark' ? '#121212' : c('text-on-success') },
+    info: { main: c('info'), contrastText: c('text-on-primary') },
+    background: { default: c('bg-default'), paper: c('bg-paper') },
+    text: { primary: c('text-primary'), secondary: c('text-secondary'), disabled: c('action-disabled') },
+    divider: c('border'),
+    action: {
+      hover: c('bg-hover'),
+      selected: c('bg-selected'),
+      disabled: c('action-disabled'),
+      disabledBackground: c('action-disabled-bg'),
     },
-    components: {
-      // Chrome paints autofilled inputs with its own blue background, which
-      // bleeds into the outlined label's notch and makes the floated label read
-      // as overlapping the field (it is not a code regression — it appears once
-      // the browser has saved credentials). Repaint the autofill fill with a
-      // themed neutral so the label stays legible in both light and dark.
-      MuiCssBaseline: {
-        styleOverrides: (t: Theme) => ({
-          'input:-webkit-autofill, input:-webkit-autofill:hover, input:-webkit-autofill:focus, input:-webkit-autofill:active':
-            {
-              WebkitBoxShadow: `0 0 0 100px ${t.palette.background.paper} inset`,
-              WebkitTextFillColor: t.palette.text.primary,
-              caretColor: t.palette.text.primary,
-              // Chrome re-applies the yellow/blue fill on an internal timer; a
-              // very long transition keeps our inset shadow winning.
-              transition: 'background-color 9999s ease-out 0s',
-            },
-        }),
-      },
-      MuiAppBar: { defaultProps: { elevation: 1 } },
-      MuiButton: {
-        defaultProps: { disableElevation: true },
-        styleOverrides: { root: { textTransform: 'none' as const } }, // 버튼 대문자 변환 비활성화
-        // 기준정보 색 규칙 「회색 외곽선 = 보조 액션」(「편집」 「취소」 「교체」) — 머리의 글자 버튼은
-        // `variant="outlined" color="inherit"` 하나로 세운다. 파랑 외곽선은 주 액션(채운 primary)과 헷갈린다.
-        variants: [
-          {
-            props: { variant: 'outlined' as const, color: 'inherit' as const },
-            style: ({ theme }: { theme: Theme }) => ({
-              color: theme.palette.text.secondary,
-              borderColor: theme.palette.divider,
-              '&:hover': { borderColor: theme.palette.text.secondary, backgroundColor: theme.palette.action.hover },
-            }),
-          },
-        ],
-      },
-      MuiDataGrid: { defaultProps: { density: 'compact' as const } },
+    probe: {
+      textFaint: c('text-faint'),
+      borderSoft: c('border-soft'),
+      bgSubtle: c('bg-subtle'),
+      bgNav: c('bg-nav'),
+      bgHover: c('bg-hover'),
+      bgSelected: c('bg-selected'),
+      chipBg: c('chip-bg'),
+      chipText: c('chip-text'),
+      fillSuccess: c('fill-success'),
+      fillWarning: c('fill-warning'),
+      fillNeutral: c('fill-neutral'),
+      textOnNeutral: c('text-on-neutral'),
+      textOnSuccess: c('text-on-success'),
+      warningText: c('warning-text'),
+      errorText: c('error-text'),
+      errorBg: c('error-bg'),
+      errorBorder: c('error-border'),
+      successBorder: c('success-border'),
+      primaryOutline: c('primary-outline'),
+      scrim: c('scrim'),
     },
   };
 }
 
-/** 모드(+선택적 MUI 로케일)로 테마 생성. */
-export function createAppTheme(mode: PaletteMode, locale?: Localization): Theme {
-  const options = themeOptions(mode);
-  return locale ? createTheme(options, locale) : createTheme(options);
+/** 타이포 스케일 — MUI variant 이름에 토큰을 맞춘다(h5 = page-title · h6 = panel-title · body1 = body). */
+function typography() {
+  return {
+    fontFamily: fontFamily.sans,
+    fontSize: 13,
+    h1: { fontSize: 22, fontWeight: 600, lineHeight: 1.3 },
+    h2: { fontSize: 20, fontWeight: 600, lineHeight: 1.3 },
+    h3: { fontSize: 18, fontWeight: 600, lineHeight: 1.3 },
+    h4: { fontSize: 17, fontWeight: 600, lineHeight: 1.3 },
+    h5: { ...type('page-title'), lineHeight: 1.35 },
+    h6: { ...type('panel-title'), lineHeight: 1.35 },
+    subtitle1: { ...type('body-strong'), lineHeight: 1.5 },
+    subtitle2: { ...type('label'), lineHeight: 1.5 },
+    body1: type('body'),
+    body2: { fontSize: px(typeStyle.label.fontSize), fontWeight: 400, lineHeight: 1.5 },
+    caption: type('caption'),
+    overline: { ...type('table-head'), lineHeight: 1.5, textTransform: 'uppercase' as const },
+    button: { ...type('button'), lineHeight: 1.4, textTransform: 'none' as const },
+    help: type('help'),
+    kpi: { ...type('kpi-value'), fontVariantNumeric: 'tabular-nums' },
+    tag: { ...type('tag'), lineHeight: 1.4 },
+    badge: { ...type('badge'), lineHeight: 1.4 },
+    micro: { ...type('micro'), lineHeight: 1.4, textTransform: 'uppercase' as const },
+    code: { ...type('code'), fontFamily: fontFamily.mono, lineHeight: 1.5 },
+  };
 }
+
+/** 입력 · 버튼 · 칩 · 메뉴 — 컨트롤 치수. */
+function controls(): Theme['components'] {
+  return {
+    MuiButton: {
+      defaultProps: { size: 'small', disableElevation: true },
+      styleOverrides: {
+        root: { padding: '6px 13px', minWidth: 0, borderRadius: R.sm, whiteSpace: 'nowrap' },
+        sizeSmall: { padding: '6px 13px', fontSize: px(typeStyle.button.fontSize) },
+        sizeMedium: { padding: '7px 16px' },
+        startIcon: { marginRight: SP['1.5'] },
+        endIcon: { marginLeft: SP['1.5'] },
+      },
+      // 회색 외곽선 = 보조 액션(「편집」 「취소」 「교체」) — `variant="outlined" color="inherit"` 하나(규칙 38 · 39).
+      variants: [
+        {
+          props: { variant: 'outlined', color: 'inherit' },
+          style: ({ theme }) => ({
+            color: theme.palette.text.secondary,
+            borderColor: theme.palette.divider,
+            fontSize: px(typeStyle.label.fontSize),
+            padding: '6px 14px',
+            '&:hover': { borderColor: theme.palette.text.secondary, backgroundColor: theme.palette.action.hover },
+          }),
+        },
+      ],
+    },
+    MuiIconButton: {
+      defaultProps: { size: 'small' },
+      styleOverrides: {
+        sizeSmall: { padding: SP['0.5'], borderRadius: R.md, '& .MuiSvgIcon-root': { fontSize: 20 } },
+      },
+    },
+    MuiToggleButtonGroup: { defaultProps: { size: 'small' } },
+    MuiToggleButton: {
+      styleOverrides: {
+        root: { textTransform: 'none', fontSize: px(typeStyle.label.fontSize), fontWeight: 600, padding: '5px 10px' },
+      },
+    },
+    MuiTextField: { defaultProps: { size: 'small' } },
+    MuiFormControl: { defaultProps: { size: 'small' } },
+    MuiAutocomplete: {
+      defaultProps: { size: 'small' },
+      styleOverrides: {
+        inputRoot: { '&.MuiInputBase-sizeSmall': { paddingTop: 4, paddingBottom: 4 } },
+        paper: ({ theme }) => ({ borderRadius: R.md, boxShadow: shadow['shadow-popover'], border: `1px solid ${theme.palette.divider}` }),
+        option: { minHeight: SZ.menuItem, fontSize: px(typeStyle.label.fontSize) },
+      },
+    },
+    MuiInputBase: {
+      styleOverrides: {
+        root: { fontSize: px(typeStyle.body.fontSize) },
+        input: { height: '1.5em' },
+      },
+    },
+    MuiOutlinedInput: {
+      styleOverrides: {
+        root: ({ theme }) => ({ borderRadius: R.sm, backgroundColor: theme.palette.background.paper }),
+        // 34px = 7.5 + 19(=1.5em of 13px) + 7.5 — 폼 입력 · 셀렉트(`control-height`).
+        inputSizeSmall: { padding: '7.5px 10px', height: (SZ.control - 15) / 1 },
+        notchedOutline: ({ theme }) => ({ borderColor: theme.palette.divider }),
+      },
+    },
+    MuiInputLabel: {
+      styleOverrides: {
+        root: { fontSize: px(typeStyle.body.fontSize) },
+        sizeSmall: {
+          '&.MuiInputLabel-outlined': { transform: 'translate(10px, 8px) scale(1)' },
+          '&.MuiInputLabel-outlined.MuiInputLabel-shrink': { transform: 'translate(14px, -8px) scale(0.75)' },
+        },
+      },
+    },
+    MuiFormHelperText: {
+      styleOverrides: {
+        root: ({ theme }) => ({ ...type('help'), color: theme.palette.probe.textFaint, margin: `${SP['0.5']}px 0 0` }),
+      },
+    },
+    MuiFormLabel: { styleOverrides: { root: { fontSize: px(typeStyle.body.fontSize) } } },
+    MuiFormControlLabel: { styleOverrides: { label: { fontSize: px(typeStyle.body.fontSize) } } },
+    MuiCheckbox: { defaultProps: { size: 'small' } },
+    MuiRadio: { defaultProps: { size: 'small' } },
+    MuiSwitch: { defaultProps: { size: 'small' } },
+    MuiSelect: { styleOverrides: { icon: { right: 6 } } },
+    MuiMenuItem: {
+      styleOverrides: {
+        root: {
+          minHeight: SZ.menuItem,
+          fontSize: px(typeStyle.label.fontSize),
+          fontWeight: 500,
+          padding: '6px 12px',
+          '&.Mui-selected': { fontWeight: 600 },
+        },
+      },
+    },
+    MuiChip: {
+      defaultProps: { size: 'small' },
+      styleOverrides: {
+        root: ({ theme }) => ({
+          fontWeight: typeStyle.chip.fontWeight,
+          // 중립 태그(능력 · 종류) — `chip-bg` / `chip-text`. 상태 칩은 색 프롭이 채움을 정한다.
+          '&.MuiChip-filledDefault': { backgroundColor: theme.palette.probe.chipBg, color: theme.palette.probe.chipText },
+          '&.MuiChip-filledSuccess': { backgroundColor: theme.palette.probe.fillSuccess, color: theme.palette.probe.textOnSuccess },
+          '&.MuiChip-filledWarning': { backgroundColor: theme.palette.probe.fillWarning, color: theme.palette.warning.contrastText },
+        }),
+        sizeSmall: { height: SZ.chip, fontSize: px(typeStyle.chip.fontSize), borderRadius: R.pill },
+        labelSmall: { paddingLeft: 9, paddingRight: 9 },
+        iconSmall: { fontSize: 14, marginLeft: 6, marginRight: -4 },
+        deleteIconSmall: { fontSize: 14, marginRight: 4 },
+      },
+    },
+    MuiBadge: {
+      styleOverrides: {
+        badge: { ...type('badge'), height: 18, minWidth: 18, padding: '0 5px', borderRadius: 9 },
+      },
+    },
+    MuiPagination: { defaultProps: { size: 'small' } },
+    MuiTooltip: {
+      // 툴팁은 사유 · 설명 문장뿐이다(규칙 4) — 상호작용을 끄면 포인터가 툴팁 위로 옮겨 가도 닫혀서
+      // 아래 열린 메뉴(포트 소유 설비 콤보)를 가리지 않는다.
+      defaultProps: { disableInteractive: true },
+      styleOverrides: { tooltip: { fontSize: px(typeStyle.help.fontSize), padding: '5px 8px', borderRadius: R.sm } },
+    },
+  };
+}
+
+/** 면 · 표 · 다이얼로그 — 패널 = paper + 1px 테두리, 그림자는 떠 있는 것(다이얼로그 · 메뉴 · 드로어)에만. */
+// DataGrid 의 styleOverrides 콜백은 `BaseTheme` 을 준다 — 팔레트만 받는 헬퍼로 둘 다 받는다.
+type Themed = Pick<Theme, 'palette'>;
+function surfaces(): Theme['components'] {
+  const head = (theme: Themed) => ({
+    ...type('table-head'),
+    color: theme.palette.probe.textFaint,
+    textTransform: 'uppercase' as const,
+    backgroundColor: theme.palette.probe.bgSubtle,
+  });
+  const selectedRow = (theme: Themed) => ({
+    backgroundColor: theme.palette.probe.bgSelected,
+    boxShadow: `inset ${SZ.selectBar}px 0 0 ${theme.palette.primary.main}`,
+  });
+  return {
+    MuiCssBaseline: {
+      styleOverrides: (theme) => ({
+        // Chrome paints autofilled inputs with its own blue; repaint with the paper colour so the
+        // outlined label stays legible (it is not a code regression — it appears with saved credentials).
+        'input:-webkit-autofill, input:-webkit-autofill:hover, input:-webkit-autofill:focus, input:-webkit-autofill:active':
+          {
+            WebkitBoxShadow: `0 0 0 100px ${theme.palette.background.paper} inset`,
+            WebkitTextFillColor: theme.palette.text.primary,
+            caretColor: theme.palette.text.primary,
+            transition: 'background-color 9999s ease-out 0s',
+          },
+      }),
+    },
+    MuiPaper: {
+      styleOverrides: {
+        rounded: { borderRadius: R.lg },
+        elevation1: ({ theme }) => ({ boxShadow: 'none', border: `1px solid ${theme.palette.divider}` }),
+      },
+    },
+    MuiCard: { defaultProps: { variant: 'outlined' } },
+    MuiCardHeader: {
+      styleOverrides: {
+        root: { padding: '14px 16px' },
+        title: type('panel-title'),
+        subheader: ({ theme }) => ({ ...type('caption'), color: theme.palette.text.secondary }),
+      },
+    },
+    MuiCardContent: { styleOverrides: { root: { padding: SP['4'], '&:last-child': { paddingBottom: SP['4'] } } } },
+    MuiAppBar: {
+      defaultProps: { elevation: 0, color: 'default' },
+      styleOverrides: {
+        root: ({ theme }) => ({ backgroundColor: theme.palette.background.paper, borderBottom: `1px solid ${theme.palette.divider}` }),
+      },
+    },
+    MuiTabs: { styleOverrides: { root: { minHeight: 40 } } },
+    MuiTab: {
+      styleOverrides: {
+        root: { minHeight: 40, minWidth: 0, padding: '10px 12px', ...type('body-strong'), textTransform: 'none' },
+      },
+    },
+    MuiTable: { defaultProps: { size: 'small' } },
+    MuiTableCell: {
+      styleOverrides: {
+        root: ({ theme }) => ({ borderBottomColor: theme.palette.probe.borderSoft, padding: '9px 16px', fontSize: px(typeStyle.body.fontSize) }),
+        sizeSmall: { padding: '9px 16px' },
+        head: ({ theme }) => ({ ...head(theme), padding: '10px 16px', borderBottomColor: theme.palette.divider }),
+      },
+    },
+    MuiTableRow: { styleOverrides: { root: ({ theme }) => ({ '&.Mui-selected, &.Mui-selected:hover': selectedRow(theme) }) } },
+    MuiTablePagination: {
+      styleOverrides: {
+        root: ({ theme }) => ({ borderTop: `1px solid ${theme.palette.divider}` }),
+        toolbar: { minHeight: 40, paddingLeft: SP['4'], paddingRight: SP['2'] },
+        selectLabel: { ...type('caption'), margin: 0 },
+        displayedRows: { ...type('caption'), margin: 0, fontVariantNumeric: 'tabular-nums' },
+        select: { fontSize: px(typeStyle.caption.fontSize) },
+      },
+    },
+    MuiDataGrid: {
+      defaultProps: { density: 'compact' },
+      styleOverrides: {
+        root: ({ theme }) => ({
+          fontSize: px(typeStyle.body.fontSize),
+          '--DataGrid-rowBorderColor': theme.palette.probe.borderSoft,
+          '& .MuiDataGrid-columnHeaders, & .MuiDataGrid-columnHeader': { backgroundColor: theme.palette.probe.bgSubtle },
+          '& .MuiDataGrid-columnHeaderTitle': { ...head(theme), backgroundColor: 'transparent' },
+          '& .MuiDataGrid-row.Mui-selected, & .MuiDataGrid-row.Mui-selected:hover': selectedRow(theme),
+          '& .MuiDataGrid-footerContainer': { minHeight: 40, borderTop: `1px solid ${theme.palette.divider}` },
+          '& .MuiTablePagination-root': { borderTop: 0 },
+        }),
+      },
+    },
+    MuiListItemText: {
+      styleOverrides: {
+        primary: { fontSize: px(typeStyle['body-strong'].fontSize), fontWeight: 500 },
+        secondary: type('help'),
+      },
+    },
+    MuiListItemButton: {
+      styleOverrides: {
+        root: ({ theme }) => ({ borderRadius: R.md, '&.Mui-selected, &.Mui-selected:hover': selectedRow(theme) }),
+      },
+    },
+    MuiBreadcrumbs: {
+      styleOverrides: {
+        root: { fontSize: px(typeStyle.body.fontSize) },
+        separator: ({ theme }) => ({ color: theme.palette.text.secondary, marginLeft: 6, marginRight: 6 }),
+      },
+    },
+    MuiDialog: {
+      styleOverrides: {
+        root: ({ theme }) => ({ '& .MuiBackdrop-root': { backgroundColor: theme.palette.probe.scrim } }),
+        paper: { borderRadius: R.xl, boxShadow: shadow['shadow-dialog'] },
+      },
+    },
+    MuiDialogTitle: { styleOverrides: { root: { ...type('page-title'), padding: '18px 20px 12px' } } },
+    MuiDialogContent: { styleOverrides: { root: { padding: '0 20px 16px' } } },
+    MuiDialogContentText: { styleOverrides: { root: { fontSize: px(typeStyle.label.fontSize) } } },
+    MuiDialogActions: {
+      styleOverrides: {
+        root: ({ theme }) => ({
+          padding: '13px 20px',
+          gap: SP['2'],
+          borderTop: `1px solid ${theme.palette.probe.borderSoft}`,
+          backgroundColor: theme.palette.probe.bgSubtle,
+          '& > :not(:first-of-type)': { marginLeft: 0 },
+        }),
+      },
+    },
+    MuiMenu: {
+      styleOverrides: { paper: ({ theme }) => ({ borderRadius: R.md, boxShadow: shadow['shadow-popover'], border: `1px solid ${theme.palette.divider}` }) },
+    },
+    MuiPopover: {
+      styleOverrides: { paper: ({ theme }) => ({ borderRadius: R.md, boxShadow: shadow['shadow-popover'], border: `1px solid ${theme.palette.divider}` }) },
+    },
+    MuiDrawer: {
+      styleOverrides: { paperAnchorRight: { boxShadow: shadow['shadow-drawer'] } },
+    },
+    MuiAlert: {
+      styleOverrides: {
+        root: { fontSize: px(typeStyle.label.fontSize), borderRadius: R.md, padding: '6px 12px', alignItems: 'center' },
+        message: { padding: '4px 0' },
+        icon: { padding: '4px 0', fontSize: 18 },
+        standardError: ({ theme }) => ({
+          backgroundColor: theme.palette.probe.errorBg,
+          color: theme.palette.probe.errorText,
+          border: `1px solid ${theme.palette.probe.errorBorder}`,
+          '& .MuiAlert-icon': { color: theme.palette.error.main },
+        }),
+        standardSuccess: ({ theme }) => ({
+          backgroundColor: alpha(theme.palette.success.main, 0.1),
+          color: theme.palette.text.primary,
+          border: `1px solid ${theme.palette.probe.successBorder}`,
+        }),
+        standardWarning: ({ theme }) => ({
+          backgroundColor: alpha(theme.palette.warning.main, 0.12),
+          color: theme.palette.probe.warningText,
+          border: `1px solid ${alpha(theme.palette.warning.main, 0.35)}`,
+        }),
+        standardInfo: ({ theme }) => ({
+          backgroundColor: alpha(theme.palette.primary.main, 0.08),
+          color: theme.palette.primary.main,
+          border: `1px solid ${theme.palette.probe.primaryOutline}`,
+        }),
+      },
+    },
+    MuiTypography: {
+      defaultProps: {
+        variantMapping: { help: 'span', kpi: 'span', tag: 'span', badge: 'span', micro: 'span', code: 'span' },
+      },
+    },
+  };
+}
+
+function themeOptions(mode: PaletteMode) {
+  return {
+    palette: palette(mode),
+    typography: typography(),
+    shape: { borderRadius: R.sm },
+    components: { ...controls(), ...surfaces() },
+  };
+}
+
+/** 「1–20 / 48」 — 시안의 언어 중립 표기. MUI 로케일(koKR 포함)은 「of」를 남기므로 로케일 **뒤에** 얹는다. */
+const displayedRows = ({ from, to, count }: { from: number; to: number; count: number }) =>
+  `${from}–${to} / ${count < 0 ? `${to}+` : count}`;
+const PAGINATION_TEXT = {
+  components: {
+    MuiTablePagination: { defaultProps: { labelDisplayedRows: displayedRows } },
+    MuiDataGrid: { defaultProps: { localeText: { paginationDisplayedRows: displayedRows } } },
+  },
+};
+
+/** 모드 + 언어로 테마 생성 — MUI 코어 로케일과 DataGrid 로케일을 함께 넣는다(페이지네이션 문구가 한국어로 선다). */
+export function createAppTheme(mode: PaletteMode, lang: SupportedLanguage = 'ko'): Theme {
+  return createTheme(themeOptions(mode), MUI_LOCALES[lang] ?? koKR, GRID_LOCALES[lang] ?? gridKoKR, PAGINATION_TEXT);
+}
+
+export { R as themeRadius, SP as themeSpace, SZ as themeSize };
