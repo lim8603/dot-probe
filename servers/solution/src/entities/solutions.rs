@@ -1361,17 +1361,20 @@ struct LayoutVerdict {
     overlay: Option<Value>,
 }
 
-/// The S1 · S3 field checks (TASK-165): the roster, the chargers, the declared
-/// payloads, the route graph's finer defects, the wait spots, the ports and
-/// the declared job templates' targets.
+/// The S1 · S3 · S4 field checks (TASK-165): the roster, the chargers, the
+/// swap stations' spares, the declared payloads, the route graph's finer
+/// defects, the wait spots, the ports and the declared job templates' targets.
 async fn field_checks(
     state: &AppState,
     current: &Solution,
     overlay: Option<&Value>,
 ) -> ApiResult<Vec<CheckResult>> {
-    let charger_count = match overlay {
-        Some(data) => charger_count(state, data).await?,
-        None => 0,
+    let (charger_count, swap_stations) = match overlay {
+        Some(data) => (
+            charger_count(state, data).await?,
+            swap_stations(state, data).await?,
+        ),
+        None => (0, Vec::new()),
     };
     let skeletons = declared_skeletons(state, &current.job_template_ids).await?;
     let charger_ratio = super::settings::charger_ratio(&state.pool).await?;
@@ -1386,6 +1389,7 @@ async fn field_checks(
         payloads: &payloads,
         payloads_missing,
         models: &models,
+        swap_stations: &swap_stations,
     });
     // S2 geometry — the assigned models' envelopes, loaded with what the
     // solution declares it carries (S3), against the drawing, with the pinned
@@ -1407,9 +1411,10 @@ async fn field_checks(
     Ok(checks)
 }
 
-/// `(name, width_mm, depth_mm, drive, turning_radius_mm, robot_kind, payload_slots)`
-/// of one robot model.
+/// `(id, name, width_mm, depth_mm, drive, turning_radius_mm, robot_kind,
+/// payload_slots, runtime_min, charge_time_min)` of one robot model.
 type EnvelopeRow = (
+    Uuid,
     String,
     Option<i32>,
     Option<i32>,
@@ -1417,6 +1422,8 @@ type EnvelopeRow = (
     Option<i32>,
     String,
     Value,
+    Option<i32>,
+    Option<i32>,
 );
 
 /// `(name, handling, length_mm, width_mm)` of one payload type.
@@ -1476,22 +1483,29 @@ async fn assigned_envelopes(
     Vec<super::gate_geometry::RobotEnvelope>,
     Vec<super::gate_checks::AssignedModel>,
 )> {
-    let mut ids: Vec<Uuid> = assignments
-        .as_array()
-        .map(|rows| {
-            rows.iter()
-                .filter_map(|row| row.get("model_id").and_then(Value::as_str))
-                .filter_map(|s| Uuid::parse_str(s).ok())
-                .collect()
-        })
-        .unwrap_or_default();
-    ids.sort_unstable();
-    ids.dedup();
+    // Units per model — a model may appear on several roster rows.
+    let mut units: HashMap<Uuid, usize> = HashMap::new();
+    for row in assignments.as_array().into_iter().flatten() {
+        let Some(id) = row
+            .get("model_id")
+            .and_then(Value::as_str)
+            .and_then(|s| Uuid::parse_str(s).ok())
+        else {
+            continue;
+        };
+        let n = row
+            .get("instances")
+            .and_then(Value::as_array)
+            .map_or(0, Vec::len);
+        *units.entry(id).or_default() += n;
+    }
+    let ids: Vec<Uuid> = units.keys().copied().collect();
     if ids.is_empty() {
         return Ok((Vec::new(), Vec::new()));
     }
     let rows: Vec<EnvelopeRow> = sqlx::query_as(
-        "SELECT name, width_mm, depth_mm, drive, turning_radius_mm, robot_kind, payload_slots
+        "SELECT id, name, width_mm, depth_mm, drive, turning_radius_mm, robot_kind, payload_slots,
+                runtime_min, charge_time_min
          FROM robot_models WHERE id = ANY($1) ORDER BY name",
     )
     .bind(&ids)
@@ -1500,12 +1514,12 @@ async fn assigned_envelopes(
     let metres = |mm: Option<i32>| mm.map(|v| f64::from(v) / 1000.0);
     let mut envelopes = Vec::with_capacity(rows.len());
     let mut models = Vec::with_capacity(rows.len());
-    for (name, width, depth, drive, radius, kind, slots) in rows {
+    for (id, name, width, depth, drive, radius, kind, slots, runtime, charge) in rows {
         // A stored slot array always deserializes (the write validated it);
         // a row older than the column reads as no slots.
         let slots: probe_world::CellArray = serde_json::from_value(slots).unwrap_or_default();
         envelopes.push(super::gate_geometry::RobotEnvelope {
-            name,
+            name: name.clone(),
             width_m: metres(width),
             depth_m: metres(depth),
             drive,
@@ -1515,8 +1529,12 @@ async fn assigned_envelopes(
             slot_cols: slots.cols,
         });
         models.push(super::gate_checks::AssignedModel {
+            name,
             kind,
             slots: slots.enabled_count(),
+            units: units.get(&id).copied().unwrap_or(0),
+            runtime_min: runtime,
+            charge_time_min: charge,
         });
     }
     Ok((envelopes, models))
@@ -1564,6 +1582,72 @@ async fn charger_count(state: &AppState, overlay: &Value) -> ApiResult<usize> {
     .fetch_one(&state.pool)
     .await?;
     Ok(generic + usize::try_from(units).unwrap_or(0))
+}
+
+/// Enabled swap-station placements: registered `SwapStation` units with the
+/// spares their type spec declares (a unit's `properties` may override), plus
+/// generic placements typed as one, whose spares nobody can know yet.
+async fn swap_stations(
+    state: &AppState,
+    overlay: &Value,
+) -> ApiResult<Vec<super::gate_checks::SwapStation>> {
+    let empty = Vec::new();
+    let placements = overlay
+        .get("equipments")
+        .and_then(Value::as_array)
+        .unwrap_or(&empty);
+    let mut out = Vec::new();
+    let mut refs = Vec::new();
+    for placement in placements
+        .iter()
+        .filter(|e| e.get("enabled").and_then(Value::as_bool).unwrap_or(true))
+    {
+        match placement
+            .get("equipment_id")
+            .and_then(Value::as_str)
+            .and_then(|s| Uuid::parse_str(s).ok())
+        {
+            Some(id) => refs.push(id),
+            None => {
+                if placement
+                    .get("equipment_type")
+                    .and_then(Value::as_str)
+                    .is_some_and(|kind| kind.eq_ignore_ascii_case("swapstation"))
+                {
+                    let label = placement
+                        .get("label")
+                        .and_then(Value::as_str)
+                        .unwrap_or("교체장치 (개체 미지정)");
+                    out.push(super::gate_checks::SwapStation {
+                        name: label.to_owned(),
+                        spares: None,
+                    });
+                }
+            }
+        }
+    }
+    if refs.is_empty() {
+        return Ok(out);
+    }
+    let rows: Vec<(String, Option<i64>)> = sqlx::query_as(
+        "SELECT e.name,
+                COALESCE((e.properties ->> 'spare_batteries')::bigint,
+                         (t.spec ->> 'spare_batteries')::bigint)
+         FROM equipments e JOIN equipment_types t ON t.id = e.type_id
+         WHERE e.id = ANY($1) AND lower(t.kind) = 'swapstation'
+         ORDER BY e.name",
+    )
+    .bind(&refs)
+    .fetch_all(&state.pool)
+    .await?;
+    out.extend(
+        rows.into_iter()
+            .map(|(name, spares)| super::gate_checks::SwapStation {
+                name,
+                spares: spares.and_then(|n| u32::try_from(n).ok()),
+            }),
+    );
+    Ok(out)
 }
 
 /// The declared job templates' skeletons by name — whose literal step targets

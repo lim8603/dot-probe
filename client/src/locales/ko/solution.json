@@ -554,6 +554,8 @@
       "prefixGlobal": "전역 설정 ({{prefix}})",
       "reach": "작업 반경",
       "turningRadius": "회전 반경",
+      "batteryCycle": "배터리 주기",
+      "batteryCycleValue": "가동 {{runtime}}분 · 충전 {{charge}}분",
       "drive": "구동 방식",
       "slots": "적재 자리",
       "noSlots": "적재 자리 없음 — 운반물을 싣지 않는 모델입니다",
@@ -598,6 +600,9 @@
       "reachHelp": "고정 계열만 — 같은 모델은 같은 반경입니다",
       "turningRadiusMm": "회전 반경 (mm)",
       "turningRadiusHelp": "조향식만 — 승격 게이트가 꺾임마다 앞뒤 링크 길이와 대조합니다",
+      "runtimeMin": "만충 가동 시간 (분)",
+      "chargeTimeMin": "충전 시간 (분)",
+      "batteryCycleHelp": "승격 게이트가 교체장치의 예비 배터리 수를 어림하는 재료입니다",
       "slots": "적재 자리",
       "capabilityParamsHelp": "능력별 세부 파라미터 — 저장 시 유효한 JSON 객체인지 검사합니다"
     },
@@ -1174,6 +1179,7 @@
       "robots_fit_nodes": "로봇 수 ≤ 켜진 노드 수",
       "chargers_enough": "충전기 수",
       "payload_handling_covered": "운반물 적재 방식 커버",
+      "battery_swap_enough": "예비 배터리 수",
       "route_connected": "경로 그래프 연결",
       "links_unique": "노드쌍당 링크 하나",
       "link_speed_positive": "링크 속도 > 0",
@@ -1218,6 +1224,9 @@
       },
       "payload_handling_covered": {
         "pass": "선언한 운반물마다 나를 수 있는 로봇이 배정되어 있습니다"
+      },
+      "battery_swap_enough": {
+        "pass": "교체장치의 예비 배터리가 로봇 주기에 충분합니다"
       },
       "links_unique": {
         "pass": "같은 노드쌍에 링크가 하나씩입니다"

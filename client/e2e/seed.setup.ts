@@ -98,6 +98,9 @@ setup('고정 데모 시드 — 아홉 뷰가 항상 볼 것을 갖게 한다', 
     drive: 'differential',
     // 적재 자리 하나 — 선언한 운반물을 나를 수 있어야 `payload_handling_covered` 가 돈다(TASK-165 S3).
     payload_slots: { rows: 1, cols: 1, levels: 1, cells: [{ id: 'A1', row: 0, col: 0, level: 0 }] },
+    // 배터리 주기 — 교체장치가 놓이면 `battery_swap_enough` 가 어림한다(TASK-165 S4). 데모는 충전 방식.
+    runtime_min: 480,
+    charge_time_min: 120,
   });
   await ensure(api, token, 'robot-instances', 'serial_number', SEED.robotSerial, {
     model_id: modelId,

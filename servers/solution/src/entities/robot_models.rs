@@ -156,6 +156,11 @@ pub struct RobotModel {
     /// Minimum turning radius, mm — steering drives only (TASK-165 S2); the
     /// gate's `turning_radius_fits` reads it. `None` = not entered.
     pub turning_radius_mm: Option<i32>,
+    /// Working minutes on a full battery (TASK-165 S4); with
+    /// `charge_time_min` the gate estimates spare batteries. `None` = not entered.
+    pub runtime_min: Option<i32>,
+    /// Minutes to fill an empty battery (TASK-165 S4).
+    pub charge_time_min: Option<i32>,
     /// One of [`ROBOT_KINDS`].
     pub robot_kind: String,
     /// Drive type from the kind family's set ([`drives_for`]); `None` for fixed kinds.
@@ -210,6 +215,10 @@ pub struct UpsertRobotModel {
     /// Steering drives only; ignored (stored as sent) for the rest.
     #[serde(default)]
     pub turning_radius_mm: Option<i32>,
+    #[serde(default)]
+    pub runtime_min: Option<i32>,
+    #[serde(default)]
+    pub charge_time_min: Option<i32>,
     /// Defaults to `amr` — the most common kind (every model before 0047 was mobile).
     #[serde(default = "default_kind")]
     pub robot_kind: String,
@@ -387,9 +396,9 @@ async fn create(
             (name, manufacturer_id, robot_type, capabilities, capability_params,
              kinematics_model, localization_strategy, width_mm, depth_mm, height_mm,
              max_payload_kg, battery, comm, robot_kind, payload_slots, reach_mm,
-             drive, multi_load, serial_prefix, turning_radius_mm)
+             drive, multi_load, serial_prefix, turning_radius_mm, runtime_min, charge_time_min)
          VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19,
-                 $20)
+                 $20, $21, $22)
          RETURNING id",
     )
     .bind(&body.name)
@@ -412,6 +421,8 @@ async fn create(
     .bind(body.multi_load)
     .bind(tidy(body.serial_prefix.as_deref()))
     .bind(body.turning_radius_mm)
+    .bind(body.runtime_min)
+    .bind(body.charge_time_min)
     .fetch_one(&state.pool)
     .await?;
     let row = fetch_row(&state, id).await?.ok_or(ApiError::NotFound)?;
@@ -434,7 +445,8 @@ async fn update(
             width_mm = $10, depth_mm = $11, height_mm = $12, max_payload_kg = $13,
             battery = $14, comm = $15, robot_kind = $16, payload_slots = $17,
             reach_mm = $18, drive = $19, multi_load = $20, serial_prefix = $21,
-            turning_radius_mm = $22, updated_at = now()
+            turning_radius_mm = $22, runtime_min = $23, charge_time_min = $24,
+            updated_at = now()
          WHERE id = $1 AND ($9::timestamptz IS NULL OR updated_at = $9)
          RETURNING id",
     )
@@ -460,6 +472,8 @@ async fn update(
     .bind(body.multi_load)
     .bind(tidy(body.serial_prefix.as_deref()))
     .bind(body.turning_radius_mm)
+    .bind(body.runtime_min)
+    .bind(body.charge_time_min)
     .fetch_optional(&state.pool)
     .await?;
     if updated.is_none() {

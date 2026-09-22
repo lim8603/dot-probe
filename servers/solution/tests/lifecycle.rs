@@ -1387,3 +1387,130 @@ async fn promote_judges_declared_payloads_against_the_roster_and_counts_wait_spo
         .unwrap();
     teardown_seed(&fx.pool, &hash).await;
 }
+
+/// A draft on `hash` with `roster` and `overlay`, promoted — the S4 verdict.
+async fn swap_verdict(
+    fx: &Fixture,
+    hash: &str,
+    name: &str,
+    roster: &serde_json::Value,
+    overlay: &serde_json::Value,
+) -> (String, serde_json::Value) {
+    let id = create_solution_on(fx, hash, name).await;
+    let (status, _) = send(
+        &fx.app,
+        "PUT",
+        &format!("/api/v1/solutions/{id}"),
+        Some(json!({ "name": name, "robot_assignments": roster })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, _) = send(
+        &fx.app,
+        "PUT",
+        &format!("/api/v1/solutions/{id}/overlay"),
+        Some(json!({ "data": overlay })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let (_, outcome) = send(
+        &fx.app,
+        "POST",
+        &format!("/api/v1/solutions/{id}/promote"),
+        Some(json!({})),
+    )
+    .await;
+    assert_eq!(outcome["promoted"], true, "{outcome}");
+    let verdict = check(&outcome["gate"], "battery_swap_enough").clone();
+    (id, verdict)
+}
+
+/// TASK-165 S4: the spare-battery estimate is honest about missing material
+/// (no cycle · no spares = `skipped`, each naming what to enter) and, with
+/// everything present, is the ceiling of Σ units × charge ÷ runtime.
+#[tokio::test]
+async fn promote_estimates_spare_batteries_from_the_battery_cycle() {
+    let Some(fx) = fixture().await else {
+        eprintln!("skipping: TEST_DATABASE_URL not set");
+        return;
+    };
+    let hash = seed_world_pack(&fx.pool).await;
+    let roster = common::seed_roster(&fx.pool).await;
+    let model_id = Uuid::parse_str(roster[0]["model_id"].as_str().unwrap()).unwrap();
+
+    // A generic swap-station placement and a model with no cycle: the reader is
+    // told about the model first.
+    let mut generic = common::promotable_overlay();
+    generic["equipments"] = json!([
+        { "id": "E1", "equipment_type": "SwapStation", "label": "임시 교체기",
+          "pose": { "x": 0.5, "y": 0.5, "theta": 0.0 } }
+    ]);
+    let (first, swap) = swap_verdict(&fx, &hash, "swap-generic", &roster, &generic).await;
+    assert_eq!(swap["status"], "skipped", "{swap}");
+    assert!(
+        swap["detail"]
+            .as_str()
+            .unwrap()
+            .contains("가동 · 충전 시간"),
+        "{swap}"
+    );
+
+    // Give the model its cycle and register a station type with no spares:
+    // one robot × 120 ÷ 480 = 0.25 → one spare needed, none there — advisory.
+    sqlx::query("UPDATE robot_models SET runtime_min = 480, charge_time_min = 120 WHERE id = $1")
+        .bind(model_id)
+        .execute(&fx.pool)
+        .await
+        .unwrap();
+    let type_id: Uuid = sqlx::query_scalar(
+        "INSERT INTO equipment_types (name, kind, spec) VALUES ($1, 'SwapStation', $2) RETURNING id",
+    )
+    .bind(common::name("swap-type"))
+    .bind(json!({ "spare_batteries": 0, "swap_time_min": 3 }))
+    .fetch_one(&fx.pool)
+    .await
+    .unwrap();
+    let station_id: Uuid =
+        sqlx::query_scalar("INSERT INTO equipments (name, type_id) VALUES ($1, $2) RETURNING id")
+            .bind(common::name("swap-unit"))
+            .bind(type_id)
+            .fetch_one(&fx.pool)
+            .await
+            .unwrap();
+    let mut placed = common::promotable_overlay();
+    placed["equipments"] = json!([
+        { "id": "E1", "equipment_id": station_id, "pose": { "x": 0.5, "y": 0.5, "theta": 0.0 } }
+    ]);
+    let (short, swap) = swap_verdict(&fx, &hash, "swap-short", &roster, &placed).await;
+    assert_eq!(swap["status"], "failed", "{swap}");
+    assert_eq!(swap["severity"], "advisory");
+    assert!(
+        swap["detail"]
+            .as_str()
+            .unwrap()
+            .contains("예비 배터리 0개 < 필요 1개"),
+        "{swap}"
+    );
+
+    // The unit overrides its type's spares: one is enough.
+    sqlx::query("UPDATE equipments SET properties = '{\"spare_batteries\": 1}' WHERE id = $1")
+        .bind(station_id)
+        .execute(&fx.pool)
+        .await
+        .unwrap();
+    let (enough, swap) = swap_verdict(&fx, &hash, "swap-enough", &roster, &placed).await;
+    assert_eq!(swap["status"], "passed", "{swap}");
+
+    sql_cleanup(&fx.pool, &[&first, &short, &enough]).await;
+    sqlx::query("DELETE FROM equipments WHERE id = $1")
+        .bind(station_id)
+        .execute(&fx.pool)
+        .await
+        .unwrap();
+    sqlx::query("DELETE FROM equipment_types WHERE id = $1")
+        .bind(type_id)
+        .execute(&fx.pool)
+        .await
+        .unwrap();
+    teardown_seed(&fx.pool, &hash).await;
+}

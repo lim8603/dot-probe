@@ -1333,6 +1333,11 @@ export interface components {
             battery?: string | null;
             capabilities: unknown;
             capability_params: unknown;
+            /**
+             * Format: int32
+             * @description Minutes to fill an empty battery (TASK-165 S4).
+             */
+            charge_time_min?: number | null;
             comm?: string | null;
             /** Format: date-time */
             created_at: string;
@@ -1382,6 +1387,12 @@ export interface components {
             robot_kind: string;
             /** @description Optional vendor label; the kind (`robot_kind`) is the classification since 0056. */
             robot_type?: string | null;
+            /**
+             * Format: int32
+             * @description Working minutes on a full battery (TASK-165 S4); with
+             *     `charge_time_min` the gate estimates spare batteries. `None` = not entered.
+             */
+            runtime_min?: number | null;
             /**
              * @description Serial prefix for units of this model (D6 · 0058); `None` = the
              *     solution-wide setting. Batch creation prefills model > setting.
@@ -2356,6 +2367,8 @@ export interface components {
             battery?: string | null;
             capabilities?: unknown;
             capability_params?: unknown;
+            /** Format: int32 */
+            charge_time_min?: number | null;
             comm?: string | null;
             /** Format: int32 */
             depth_mm?: number | null;
@@ -2379,6 +2392,8 @@ export interface components {
             /** @description Defaults to `amr` — the most common kind (every model before 0047 was mobile). */
             robot_kind?: string;
             robot_type?: string | null;
+            /** Format: int32 */
+            runtime_min?: number | null;
             /** @description Model-level serial prefix (D6); omitted, `null` or blank = the setting applies. */
             serial_prefix?: string | null;
             /**

@@ -84,7 +84,7 @@ pub fn definitions() -> Vec<EquipmentKindDef> {
         },
         EquipmentKindDef {
             kind: "SwapStation".to_owned(),
-            schema: None,
+            schema: Some(swap_station_schema()),
         },
         EquipmentKindDef {
             kind: "Shutter".to_owned(),
@@ -130,6 +130,29 @@ pub fn definitions() -> Vec<EquipmentKindDef> {
             schema: None,
         },
     ]
+}
+
+/// Spares per station feed the gate's spare-battery estimate (TASK-165 S4
+/// `battery_swap_enough`); swap time is for the reader.
+fn swap_station_schema() -> Value {
+    json!({
+        "type": "object",
+        "x-field-order": ["spare_batteries", "swap_time_min"],
+        "properties": {
+            "spare_batteries": {
+                "type": "integer",
+                "title": "예비 배터리 수",
+                "minimum": 0
+            },
+            "swap_time_min": {
+                "type": "number",
+                "title": "교체 소요 시간",
+                "x-unit": "min",
+                "minimum": 0
+            }
+        },
+        "required": ["spare_batteries"]
+    })
 }
 
 #[cfg(test)]

@@ -63,6 +63,7 @@ pub const ROBOTS_ASSIGNED: &str = "robots_assigned";
 pub const ROBOTS_FIT_NODES: &str = "robots_fit_nodes";
 pub const CHARGERS_ENOUGH: &str = "chargers_enough";
 pub const PAYLOAD_HANDLING_COVERED: &str = "payload_handling_covered";
+pub const BATTERY_SWAP_ENOUGH: &str = "battery_swap_enough";
 pub const ROUTE_CONNECTED: &str = "route_connected";
 pub const LINKS_UNIQUE: &str = "links_unique";
 pub const LINK_SPEED_POSITIVE: &str = "link_speed_positive";
@@ -85,9 +86,8 @@ pub const CONTRACT: &str = "contract";
 /// Everything the gate knows how to record, in display order. The S1 field
 /// checks (`gate_checks`), the S2 geometry checks (`gate_geometry`), the
 /// checks (`solutions::promote`), the S3 declaration · topology checks
-/// (`gate_checks` · `gate_geometry`), and the three MS-006 checks recorded as
-/// `skipped` until their engines land. The rest of the #209 field list joins
-/// as its material arrives (TASK-165 S4+).
+/// (`gate_checks` · `gate_geometry`), the S4 battery estimate (`gate_checks`),
+/// and the three MS-006 checks recorded as `skipped` until their engines land.
 pub const CATALOG: &[CheckSpec] = &[
     spec_of(
         ROBOTS_ASSIGNED,
@@ -108,6 +108,11 @@ pub const CATALOG: &[CheckSpec] = &[
         PAYLOAD_HANDLING_COVERED,
         GateGroup::Composition,
         GateSeverity::Blocking,
+    ),
+    spec_of(
+        BATTERY_SWAP_ENOUGH,
+        GateGroup::Composition,
+        GateSeverity::Advisory,
     ),
     spec_of(
         ROUTE_CONNECTED,

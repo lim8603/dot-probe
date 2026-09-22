@@ -60,6 +60,9 @@ interface ModelFormValues {
   /** 회전 반경 (mm) — 조향식 구동일 때만 서는 칸 (TASK-165 S2 · 게이트 `turning_radius_fits`). */
   turning_radius_mm: string;
   battery: string;
+  /** 만충 가동 시간 · 충전 시간 (분) — 게이트 `battery_swap_enough` 의 재료 (TASK-165 S4). */
+  runtime_min: string;
+  charge_time_min: string;
   comm: string;
   /** 모델별 시리얼 접두어(D6) — 비우면 전역 설정값. */
   serial_prefix: string;
@@ -82,6 +85,8 @@ const EMPTY_FORM: ModelFormValues = {
   reach_mm: '',
   turning_radius_mm: '',
   battery: '',
+  runtime_min: '',
+  charge_time_min: '',
   comm: '',
   serial_prefix: '',
   payload_slots: EMPTY_CELL_ARRAY,
@@ -145,6 +150,8 @@ export default function RobotsView() {
         height_mm: positiveInt,
         reach_mm: positiveInt,
         turning_radius_mm: positiveInt,
+        runtime_min: positiveInt,
+        charge_time_min: positiveInt,
         max_payload_kg: z
           .string()
           .trim()
@@ -219,6 +226,8 @@ export default function RobotsView() {
         reach_mm: str(data?.reach_mm),
         turning_radius_mm: str(data?.turning_radius_mm),
         battery: data?.battery ?? '',
+        runtime_min: str(data?.runtime_min),
+        charge_time_min: str(data?.charge_time_min),
         comm: data?.comm ?? '',
         serial_prefix: data?.serial_prefix ?? '',
         payload_slots: parseCellArray(data?.payload_slots),
@@ -295,6 +304,8 @@ export default function RobotsView() {
       // 회전 반경은 조향식만의 속성이다 — 제자리 회전 구동으로 바꾸면 값도 버린다.
       turning_radius_mm: values.drive === 'steering' ? optionalInt(values.turning_radius_mm) : null,
       battery: values.battery.trim() || null,
+      runtime_min: optionalInt(values.runtime_min),
+      charge_time_min: optionalInt(values.charge_time_min),
       comm: values.comm.trim() || null,
       serial_prefix: values.serial_prefix.trim() || null,
       // 다중 적재가 꺼지면 자리는 1 — 셀 배열은 1×1×1 로 보낸다(3차 A 4.1).
@@ -398,6 +409,16 @@ export default function RobotsView() {
                   value: selectedModel.max_payload_kg == null ? null : `${selectedModel.max_payload_kg} kg`,
                 },
                 { label: t('robots.detail.battery'), value: selectedModel.battery },
+                {
+                  label: t('robots.detail.batteryCycle'),
+                  value:
+                    selectedModel.runtime_min == null && selectedModel.charge_time_min == null
+                      ? null
+                      : t('robots.detail.batteryCycleValue', {
+                          runtime: selectedModel.runtime_min ?? '–',
+                          charge: selectedModel.charge_time_min ?? '–',
+                        }),
+                },
                 { label: t('robots.detail.comm'), value: selectedModel.comm },
                 {
                   // 접두어 = 모델 > 전역 설정(D6). 비었으면 전역값을 그렇게 말한다.
@@ -676,6 +697,38 @@ export default function RobotsView() {
                 options={catalog.comms}
                 placeholder={t('robots.form.commPlaceholder')}
                 testId="robot-comm"
+              />
+            )}
+          />
+        </Box>
+        <Box sx={{ display: 'flex', gap: 1.5 }}>
+          <Controller
+            name="runtime_min"
+            control={form.control}
+            render={({ field, fieldState }) => (
+              <TextField
+                {...field}
+                label={t('robots.form.runtimeMin')}
+                size="small"
+                fullWidth
+                error={!!fieldState.error}
+                helperText={fieldState.error?.message ?? t('robots.form.batteryCycleHelp')}
+                slotProps={{ input: { inputMode: 'numeric' } }}
+              />
+            )}
+          />
+          <Controller
+            name="charge_time_min"
+            control={form.control}
+            render={({ field, fieldState }) => (
+              <TextField
+                {...field}
+                label={t('robots.form.chargeTimeMin')}
+                size="small"
+                fullWidth
+                error={!!fieldState.error}
+                helperText={fieldState.error?.message}
+                slotProps={{ input: { inputMode: 'numeric' } }}
               />
             )}
           />

@@ -1,5 +1,5 @@
 //! Promotion gate — the checks the server can judge from what a solution
-//! already holds (TASK-165 S1 · S3 · ADR-075 §검사 카탈로그).
+//! already holds (TASK-165 S1 · S3 · S4 · ADR-075 §검사 카탈로그).
 //!
 //! Every function here is pure over the **enriched** overlay (ADR-075 결정 6 —
 //! the stored copy has its port facts stripped), the roster, and a few counts
@@ -30,8 +30,10 @@ pub(crate) struct Inputs<'a> {
     pub payloads: &'a [DeclaredPayload],
     /// Declared payload ids that no longer resolve to a row.
     pub payloads_missing: usize,
-    /// The roster's models — how each one carries.
+    /// The roster's models — how each one carries, and its battery cycle.
     pub models: &'a [AssignedModel],
+    /// Enabled swap-station placements in the overlay (S4).
+    pub swap_stations: &'a [SwapStation],
 }
 
 /// One declared payload type, in metres (`payloads` row).
@@ -44,13 +46,29 @@ pub(crate) struct DeclaredPayload {
     pub width_m: Option<f64>,
 }
 
-/// One assigned robot model's handling facts.
+/// One assigned robot model's handling facts and battery cycle.
 #[derive(Debug, Clone)]
 pub(crate) struct AssignedModel {
+    pub name: String,
     /// `robot_kind` (`forklift` carries pallets on its forks).
     pub kind: String,
     /// Enabled `payload_slots` cells — zero = carries nothing on board.
     pub slots: usize,
+    /// Assigned units of this model.
+    pub units: usize,
+    /// Working minutes on a full battery; `None` = not entered.
+    pub runtime_min: Option<i32>,
+    /// Minutes to fill an empty battery; `None` = not entered.
+    pub charge_time_min: Option<i32>,
+}
+
+/// One enabled battery swap station in the overlay.
+#[derive(Debug, Clone)]
+pub(crate) struct SwapStation {
+    pub name: String,
+    /// `spare_batteries` of its type spec (a unit's `properties` may override);
+    /// `None` = not entered, or a generic placement with no type yet.
+    pub spares: Option<u32>,
 }
 
 pub(crate) const FORKLIFT: &str = "forklift";
@@ -71,6 +89,7 @@ pub(crate) fn evaluate(inputs: &Inputs<'_>) -> Vec<CheckResult> {
             for key in [
                 cat::ROBOTS_FIT_NODES,
                 cat::CHARGERS_ENOUGH,
+                cat::BATTERY_SWAP_ENOUGH,
                 cat::LINKS_UNIQUE,
                 cat::LINK_SPEED_POSITIVE,
                 cat::LINKS_NOT_CROSSING,
@@ -90,6 +109,7 @@ pub(crate) fn evaluate(inputs: &Inputs<'_>) -> Vec<CheckResult> {
                 inputs.charger_count,
                 inputs.charger_ratio,
             ));
+            out.push(battery_swap_enough(inputs.models, inputs.swap_stations));
             out.push(links_unique(&layout));
             out.push(link_speed_positive(&layout));
             out.push(links_not_crossing(&layout));
@@ -287,6 +307,74 @@ fn summarise(items: &[String]) -> String {
 /// forklift, anything else needs a model with at least one payload slot. No
 /// declaration = nothing to judge = `skipped` (the declaration lives on the
 /// composition tab); a payload without a handling code is unknown, not fine.
+/// Steady-state spare batteries (Master #211): every robot keeps
+/// `charge_time / runtime` batteries on the charger for each one it carries,
+/// so the stations must hold `⌈Σ units × charge_time ÷ runtime⌉` spares.
+/// No station = a charging solution, `chargers_enough` speaks for it.
+fn battery_swap_enough(models: &[AssignedModel], stations: &[SwapStation]) -> CheckResult {
+    if stations.is_empty() {
+        return CheckResult::skipped(
+            cat::BATTERY_SWAP_ENOUGH,
+            "배터리 교체장치가 배치되지 않았습니다 — 충전 방식 솔루션이면 충전기 수 검사가 대신합니다",
+        );
+    }
+    let no_cycle: Vec<String> = models
+        .iter()
+        .filter(|m| m.units > 0 && (m.runtime_min.is_none() || m.charge_time_min.is_none()))
+        .map(|m| format!("「{}」", m.name))
+        .collect();
+    if !no_cycle.is_empty() {
+        return CheckResult::skipped(
+            cat::BATTERY_SWAP_ENOUGH,
+            format!(
+                "가동 · 충전 시간이 없는 로봇 모델 {}개: {} — 로봇 모델 기준정보에 만충 가동 시간과 충전 시간을 입력하세요",
+                no_cycle.len(),
+                summarise(&no_cycle)
+            ),
+        );
+    }
+    let no_spares: Vec<String> = stations
+        .iter()
+        .filter(|s| s.spares.is_none())
+        .map(|s| format!("「{}」", s.name))
+        .collect();
+    if !no_spares.is_empty() {
+        return CheckResult::skipped(
+            cat::BATTERY_SWAP_ENOUGH,
+            format!(
+                "예비 배터리 수가 없는 교체장치 {}개: {} — 설비 타입 제원에 예비 배터리 수를 입력하세요",
+                no_spares.len(),
+                summarise(&no_spares)
+            ),
+        );
+    }
+    let charging: f64 = models
+        .iter()
+        .filter(|m| m.units > 0)
+        .map(|m| {
+            // Both present — checked above; the fallbacks keep the arithmetic total.
+            let runtime = f64::from(m.runtime_min.unwrap_or(1).max(1));
+            let charge = f64::from(m.charge_time_min.unwrap_or(0));
+            f64::from(u32::try_from(m.units).unwrap_or(u32::MAX)) * charge / runtime
+        })
+        .sum();
+    // An exact multiple stays put; anything within 1e-9 over it is float noise.
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    let need = (charging - 1e-9).ceil().max(0.0) as u32;
+    let spares: u32 = stations.iter().filter_map(|s| s.spares).sum();
+    let units: usize = models.iter().map(|m| m.units).sum();
+    if spares < need {
+        CheckResult::failed(
+            cat::BATTERY_SWAP_ENOUGH,
+            format!(
+                "예비 배터리 {spares}개 < 필요 {need}개 (로봇 {units}대 × 충전 시간 ÷ 가동 시간의 합) — 교체장치의 예비 배터리 수를 늘리거나 로봇 모델의 시간값을 확인하세요"
+            ),
+        )
+    } else {
+        CheckResult::passed(cat::BATTERY_SWAP_ENOUGH)
+    }
+}
+
 fn payload_handling_covered(
     payloads: &[DeclaredPayload],
     missing: usize,
@@ -702,6 +790,7 @@ mod tests {
             payloads: &[payload("상자", Some("standard_single"))],
             payloads_missing: 0,
             models: &[model("amr", 1)],
+            swap_stations: &[station(Some(1))],
         })
     }
 
@@ -714,11 +803,101 @@ mod tests {
         }
     }
 
+    /// One unit of `kind` with `slots` cells and a 480 / 120 minute battery cycle.
     fn model(kind: &str, slots: usize) -> AssignedModel {
         AssignedModel {
+            name: kind.to_owned(),
             kind: kind.to_owned(),
             slots,
+            units: 1,
+            runtime_min: Some(480),
+            charge_time_min: Some(120),
         }
+    }
+
+    /// `units` robots of one model that run `runtime` minutes and charge in
+    /// `charge` minutes.
+    fn cycle(units: usize, runtime: i32, charge: i32) -> AssignedModel {
+        AssignedModel {
+            name: "amr".to_owned(),
+            kind: "amr".to_owned(),
+            slots: 0,
+            units,
+            runtime_min: Some(runtime),
+            charge_time_min: Some(charge),
+        }
+    }
+
+    fn station(spares: Option<u32>) -> SwapStation {
+        SwapStation {
+            name: "교체기".to_owned(),
+            spares,
+        }
+    }
+
+    fn run_swap(models: &[AssignedModel], stations: &[SwapStation]) -> CheckResult {
+        let overlay = square();
+        evaluate(&Inputs {
+            assignments: &roster(1),
+            overlay: Some(&overlay),
+            charger_count: 1,
+            charger_ratio: 0.3,
+            skeletons: &[],
+            payloads: &[],
+            payloads_missing: 0,
+            models,
+            swap_stations: stations,
+        })
+        .into_iter()
+        .find(|c| c.key == cat::BATTERY_SWAP_ENOUGH)
+        .expect("swap check")
+    }
+
+    #[test]
+    fn spare_batteries_are_the_ceiling_of_the_charging_share() {
+        // No station: a charging solution, nothing to judge.
+        let none = run_swap(&[cycle(4, 480, 120)], &[]);
+        assert_eq!(none.status, CheckStatus::Skipped);
+        // 4 robots × 120 ÷ 480 = 1.0 → 1 spare is enough; 5 robots → 1.25 → 2.
+        assert_eq!(
+            run_swap(&[cycle(4, 480, 120)], &[station(Some(1))]).status,
+            CheckStatus::Passed
+        );
+        let short = run_swap(&[cycle(5, 480, 120)], &[station(Some(1))]);
+        assert_eq!(short.status, CheckStatus::Failed);
+        assert!(
+            short
+                .detail
+                .as_deref()
+                .unwrap()
+                .contains("예비 배터리 1개 < 필요 2개"),
+            "{short:?}"
+        );
+        // Spares add up across stations.
+        assert_eq!(
+            run_swap(&[cycle(5, 480, 120)], &[station(Some(1)), station(Some(1))]).status,
+            CheckStatus::Passed
+        );
+        assert_eq!(
+            cat::spec(cat::BATTERY_SWAP_ENOUGH).unwrap().severity,
+            cat::GateSeverity::Advisory
+        );
+    }
+
+    #[test]
+    fn swap_check_skips_and_names_what_is_missing() {
+        let no_cycle = run_swap(
+            &[AssignedModel {
+                runtime_min: None,
+                ..model("amr", 0)
+            }],
+            &[station(Some(2))],
+        );
+        assert_eq!(no_cycle.status, CheckStatus::Skipped);
+        assert!(no_cycle.detail.as_deref().unwrap().contains("「amr」"));
+        let no_spares = run_swap(&[cycle(1, 480, 120)], &[station(None)]);
+        assert_eq!(no_spares.status, CheckStatus::Skipped);
+        assert!(no_spares.detail.as_deref().unwrap().contains("「교체기」"));
     }
 
     fn run_handling(payloads: &[DeclaredPayload], models: &[AssignedModel]) -> CheckResult {
@@ -732,6 +911,7 @@ mod tests {
             payloads,
             payloads_missing: 0,
             models,
+            swap_stations: &[],
         });
         checks
             .into_iter()
@@ -802,6 +982,7 @@ mod tests {
             payloads: &[],
             payloads_missing: 0,
             models: &[],
+            swap_stations: &[],
         });
         assert_eq!(status(&short, cat::CHARGERS_ENOUGH), CheckStatus::Failed);
         assert!(detail(&short, cat::CHARGERS_ENOUGH).contains("1대 < 필요 2대"));
@@ -814,6 +995,7 @@ mod tests {
             payloads: &[],
             payloads_missing: 0,
             models: &[],
+            swap_stations: &[],
         });
         assert_eq!(status(&enough, cat::CHARGERS_ENOUGH), CheckStatus::Passed);
         assert_eq!(
@@ -979,6 +1161,7 @@ mod tests {
             payloads: &[],
             payloads_missing: 0,
             models: &[],
+            swap_stations: &[],
         });
         assert_eq!(
             status(&checks, cat::INSTRUCTION_TARGETS_RESOLVE),

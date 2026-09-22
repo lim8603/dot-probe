@@ -554,6 +554,8 @@
       "prefixGlobal": "Solution setting ({{prefix}})",
       "reach": "Working reach",
       "turningRadius": "Turning radius",
+      "batteryCycle": "Battery cycle",
+      "batteryCycleValue": "{{runtime}} min running · {{charge}} min charging",
       "drive": "Drive",
       "slots": "Payload slots",
       "noSlots": "No payload slots — this model carries nothing",
@@ -598,6 +600,9 @@
       "reachHelp": "Fixed kinds only — same model, same reach",
       "turningRadiusMm": "Turning radius (mm)",
       "turningRadiusHelp": "Steering drives only — the promotion gate checks it against the links around each bend",
+      "runtimeMin": "Runtime on a full battery (min)",
+      "chargeTimeMin": "Charge time (min)",
+      "batteryCycleHelp": "The promotion gate estimates the swap stations' spare batteries from these",
       "slots": "Payload slots",
       "capabilityParamsHelp": "Per-capability parameters — validated as a JSON object on save"
     },
@@ -1174,6 +1179,7 @@
       "robots_fit_nodes": "Robots ≤ enabled nodes",
       "chargers_enough": "Charger count",
       "payload_handling_covered": "Payload handling covered",
+      "battery_swap_enough": "Spare batteries",
       "route_connected": "Route graph connected",
       "links_unique": "One link per node pair",
       "link_speed_positive": "Link speed > 0",
@@ -1218,6 +1224,9 @@
       },
       "payload_handling_covered": {
         "pass": "Every declared payload has an assigned robot that carries it"
+      },
+      "battery_swap_enough": {
+        "pass": "The swap stations hold enough spares for the robots' battery cycle"
       },
       "links_unique": {
         "pass": "One link per node pair"
