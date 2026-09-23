@@ -11,7 +11,6 @@ import CrudTable from '../../components/CrudTable/CrudTable';
 import PageGuide from '../../components/layout/PageGuide';
 import MasterDetailLayout from '../../components/CrudTable/MasterDetailLayout';
 import MasterDetailShell from '../../components/CrudTable/MasterDetailShell';
-import CrudEditFormDialog from '../../components/CrudForm/CrudEditFormDialog';
 import CrudConfirmDeleteDialog from '../../components/CrudForm/CrudConfirmDeleteDialog';
 import VersionTab from '../../components/master/VersionTab';
 import ReferenceTable from '../../components/master/ReferenceTable';
@@ -31,7 +30,8 @@ import { useAppDispatch } from '../../app/hooks';
 import { notificationEnqueued } from '../ui/uiSlice';
 import { apiClient, buildPageQuery } from '../../api/client';
 import type { Paged } from '../../api/types';
-import { type components } from '../../api/types';
+import { ApiError, type components } from '../../api/types';
+import EditToggleBar from '../../components/master/EditToggleBar';
 import { OrganizationFilter, OrganizationSelect } from './OrganizationField';
 import { useOrganizations, useOrganizationLabel } from './useOrganizations';
 import { useOrganizationFilter } from './useOrganizationFilter';
@@ -216,7 +216,17 @@ export default function BackgroundsView() {
     },
     [form],
   );
+  // 다이얼로그는 삭제 확인만 — 편집(이름 · 설명 · 조직)은 카드 안이다(규칙 13 · TASK-189 A7).
   const edit = useCrudEditDialog<BackgroundMap, UpsertMap>(crud, resetForm);
+  const [editingFor, setEditingFor] = useState<string | null>(null);
+  const [inlineSaving, setInlineSaving] = useState(false);
+  const editing = !!selectedBackground && editingFor === selectedBackground.id;
+  const startEdit = () => {
+    if (!selectedBackground || !canWrite) return;
+    resetForm(selectedBackground);
+    setEditingFor(selectedBackground.id);
+  };
+  const cancelEdit = () => setEditingFor(null);
   const orgs = useOrganizations();
   const orgFilter = useOrganizationFilter(crud);
   const orgLabel = useOrganizationLabel(orgs.byId);
@@ -264,15 +274,36 @@ export default function BackgroundsView() {
     [t, orgLabel],
   );
 
-  const onSubmit = form.handleSubmit(async (values) => {
-    const body: UpsertMap = {
-      name: values.name,
-      description: values.description.trim() || null,
-      cad_source_type: editingRow?.cad_source_type ?? null,
-      cad_source_filename: editingRow?.cad_source_filename ?? null,
-      organization_id: values.organization_id || null,
-    };
-    await edit.submit(body);
+  const bodyOf = (values: BackgroundFormValues): UpsertMap => ({
+    name: values.name,
+    description: values.description.trim() || null,
+    cad_source_type: editingRow?.cad_source_type ?? null,
+    cad_source_filename: editingRow?.cad_source_filename ?? null,
+    organization_id: values.organization_id || null,
+  });
+  const saveInline = form.handleSubmit(async (values) => {
+    if (!selectedBackground) return;
+    setInlineSaving(true);
+    try {
+      // 낙관적 잠금: 카드가 보여 준 행과 서버 행이 같을 때만 그 ETag 로 쓴다(운반물 카드와 같은 뜻).
+      const { data, etag } = await crud.getForEdit(selectedBackground.id);
+      if (data.updated_at !== selectedBackground.updated_at) {
+        dispatch(notificationEnqueued(tc('crud.conflictTitle'), 'warning'));
+        setEditingFor(null);
+        crud.refresh();
+        return;
+      }
+      await crud.update(selectedBackground.id, bodyOf(values), etag);
+      setEditingFor(null);
+    } catch (error) {
+      if (error instanceof ApiError && error.status === 412) {
+        dispatch(notificationEnqueued(tc('crud.conflictTitle'), 'warning'));
+        setEditingFor(null);
+        crud.refresh();
+      }
+    } finally {
+      setInlineSaving(false);
+    }
   });
 
   const openWizard = (mapId: string | null, staged: StagedBackground | null) =>
@@ -374,7 +405,6 @@ export default function BackgroundsView() {
               </>
             }
             onAdd={canWrite ? () => setAddOpen(true) : undefined}
-            onEdit={canWrite ? (id) => void edit.openEdit(id) : undefined}
             onDelete={canWrite ? (id) => void edit.openDelete(id) : undefined}
           />
         }
@@ -386,9 +416,8 @@ export default function BackgroundsView() {
               // 절대 어긋나지 않는다. 미발행이면 그렇게 말한다.
               titleAdornment={
                 <Chip
-                  size="small"
                   color={latestVersion ? 'primary' : 'default'}
-                  variant={latestVersion ? 'filled' : 'outlined'}
+                  variant="outlined"
                   label={
                     latestVersion
                       ? t('backgrounds.detail.currentVersion', { version: latestVersion.version_no })
@@ -397,6 +426,29 @@ export default function BackgroundsView() {
                 />
               }
               subtitle={selectedBackground.description ?? undefined}
+              headerEditor={
+                editing ? (
+                  <Controller
+                    name="name"
+                    control={form.control}
+                    render={({ field, fieldState }) => (
+                      <TextField
+                        {...field}
+                        fullWidth
+                        label={t('backgrounds.form.name')}
+                        error={!!fieldState.error}
+                        helperText={fieldState.error?.message}
+                      />
+                    )}
+                  />
+                ) : undefined
+              }
+              editing={editing}
+              footer={
+                editing ? (
+                  <EditToggleBar onCancel={cancelEdit} onSave={() => void saveInline()} saving={inlineSaving} />
+                ) : undefined
+              }
               tabs={{
                 value: tab,
                 onChange: (key) => setTabFor({ id: selectedBackground.id, tab: key }),
@@ -435,12 +487,50 @@ export default function BackgroundsView() {
                   </>
                 ) : undefined
               }
-              onEdit={canWrite ? () => void edit.openEdit(selectedBackground.id) : undefined}
+              onEdit={canWrite ? startEdit : undefined}
               attributes={tab !== 'compose' ? undefined : [
                 {
                   label: t('organizations.field.label'),
                   value: orgLabel(selectedBackground.organization_id),
+                  editor: editing ? (
+                    <Controller
+                      name="organization_id"
+                      control={form.control}
+                      render={({ field }) => (
+                        <OrganizationSelect
+                          organizations={orgs.organizations}
+                          value={field.value}
+                          onChange={(value) => field.onChange(value ?? '')}
+                        />
+                      )}
+                    />
+                  ) : undefined,
                 },
+                // 설명은 읽기에서 부제가 들고, 편집 중에만 격자 칸으로 선다.
+                ...(editing
+                  ? [
+                      {
+                        label: t('backgrounds.form.description'),
+                        value: '',
+                        editor: (
+                          <Controller
+                            name="description"
+                            control={form.control}
+                            render={({ field }) => (
+                              <TextField
+                                {...field}
+                                fullWidth
+                                multiline
+                                minRows={2}
+                                label={t('backgrounds.form.description')}
+                                placeholder={t('backgrounds.form.descriptionPlaceholder')}
+                              />
+                            )}
+                          />
+                        ),
+                      },
+                    ]
+                  : []),
                 {
                   label: t('backgrounds.detail.sourceFile'),
                   value: latestVersion?.source_filename ?? selectedBackground.cad_source_filename,
@@ -517,53 +607,6 @@ export default function BackgroundsView() {
           ) : null
         }
       />
-
-      <CrudEditFormDialog
-        edit={edit}
-        createTitle={t('backgrounds.form.createTitle')}
-        editTitle={t('backgrounds.form.editTitle')}
-        onSubmit={(e) => void onSubmit(e)}
-      >
-        <Controller
-          name="name"
-          control={form.control}
-          render={({ field, fieldState }) => (
-            <TextField
-              {...field}
-              label={t('backgrounds.form.name')}
-              required
-              error={!!fieldState.error}
-              helperText={fieldState.error?.message}
-              autoFocus
-            />
-          )}
-        />
-        <Controller
-          name="description"
-          control={form.control}
-          render={({ field }) => (
-            <TextField
-              {...field}
-              label={t('backgrounds.form.description')}
-              placeholder={t('backgrounds.form.descriptionPlaceholder')}
-              helperText={t('backgrounds.form.descriptionHelp')}
-              multiline
-              minRows={2}
-            />
-          )}
-        />
-        <Controller
-          name="organization_id"
-          control={form.control}
-          render={({ field }) => (
-            <OrganizationSelect
-              organizations={orgs.organizations}
-              value={field.value}
-              onChange={(value) => field.onChange(value ?? '')}
-            />
-          )}
-        />
-      </CrudEditFormDialog>
 
       <CrudConfirmDeleteDialog edit={edit} />
     </Box>

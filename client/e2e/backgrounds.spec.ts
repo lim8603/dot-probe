@@ -76,13 +76,15 @@ test('배경 추가 — 빈 배경 v1 + 버전 표 + 편집(배경 설명) + 값
   await page.getByTestId('detail-tab-compose').click();
 
   // ── 편집 (명칭 · 배경 설명) — 소스 종류 칸은 없다(발행이 채운다) ──────────
-  await rowByName(page, name).getByRole('button', { name: '편집' }).click();
-  await expect(dialog.getByText('배경 편집')).toBeVisible();
-  await expect(dialog.getByLabel('소스 종류')).toHaveCount(0);
-  await dialog.getByLabel('명칭').fill(renamed);
-  await dialog.getByLabel('배경 설명').fill('e2e 빈 현장 · 이름 변경');
-  await dialog.getByRole('button', { name: '저장' }).click();
-  await expect(dialog).toBeHidden();
+  // 편집 = 카드 안(규칙 13 · TASK-189 A7) — 행에는 편집 아이콘이 없다.
+  await expect(rowByName(page, name).getByRole('button', { name: '편집' })).toHaveCount(0);
+  await page.getByTestId('detail-edit').click();
+  await expect(page.getByTestId('detail-editing')).toBeVisible();
+  await expect(page.getByLabel('소스 종류')).toHaveCount(0);
+  await page.getByRole('textbox', { name: '명칭' }).fill(renamed);
+  await page.getByRole('textbox', { name: '배경 설명' }).fill('e2e 빈 현장 · 이름 변경');
+  await page.getByTestId('edit-toggle-save').click();
+  await expect(page.getByTestId('detail-editing')).toBeHidden();
   await page.getByPlaceholder('이름으로 검색…').fill(renamed);
   await expect(rowByName(page, renamed)).toBeVisible();
 
