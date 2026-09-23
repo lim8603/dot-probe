@@ -161,22 +161,22 @@ impl SocBand {
 }
 
 /// Hysteresis margin above the entry threshold required to exit a
-/// sticky band. Matches the Q6 specification: Caution 20 ↔ 23 %,
-/// Warning 15 ↔ 18 % (both 3 percentage points of delta).
+/// sticky band: Caution 20 ↔ 23 %, Warning 15 ↔ 18 % (both 3 percentage
+/// points of delta).
 ///
 /// Expressed as a delta so that custom thresholds set via
 /// [`SafetyMonitor::set_battery_thresholds`] keep the same band width.
 const BAND_HYSTERESIS_DELTA: f64 = 0.03;
 
-// ── Thermal band + hysteresis (ADR-005 Amendment #3, TASK-125) ───────
+// ── Thermal band + hysteresis (ADR-005) ───────
 
 /// Thermal band tracked by [`SafetyMonitor`] for Danger→Warning
 /// hysteresis latching.
 ///
-/// Independent of [`SocBand`] because the Q6 Amendment #3 hysteresis
-/// applies only to the thermal axis. Healthy / Warning / Danger /
-/// Emergency roughly mirror [`AlarmGrade`] except that `Caution` is
-/// intentionally absent — `MotionEnvelope::DerateTable` already covers
+/// Independent of [`SocBand`] because this hysteresis applies only to
+/// the thermal axis. Healthy / Warning / Danger / Emergency roughly
+/// mirror [`AlarmGrade`] except that `Caution` is intentionally absent —
+/// [`DerateTable`](crate::power_envelope::DerateTable) already covers
 /// the throughput-reduction role at that severity level; the thermal
 /// `AlarmGrade` axis is reserved for safety-rated speed throttling.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -212,10 +212,9 @@ impl ThermalBand {
 /// Hysteresis margin (°C) required below the Danger entry threshold
 /// before the latched band drops from `Danger` back to `Warning`.
 ///
-/// Applies only to the downward Danger→Warning transition — matches the
-/// Q6 Amendment #3 specification. Warning entry, Warning exit
-/// (downward), and all Emergency transitions (entry and exit) are
-/// immediate.
+/// Applies only to the downward Danger→Warning transition (ADR-005).
+/// Warning entry, Warning exit (downward), and all Emergency transitions
+/// (entry and exit) are immediate.
 ///
 /// Chosen as a fixed 2°C margin rather than a percentage of the
 /// threshold because thermal sensor noise is additive (≈ ±1°C typical)
@@ -253,8 +252,8 @@ pub struct SafetyMonitor {
     /// `SoC` below which an Emergency alarm is raised.
     battery_emergency_threshold: f64,
     /// Cell/pack temperature (°C) at or above which a Warning alarm is
-    /// raised (ADR-005 Amendment #3 / TASK-125). Defaults to `50.0`;
-    /// battery-model specific values are expected to be configured via
+    /// raised (ADR-005). Defaults to `50.0`; battery-model specific values
+    /// are expected to be configured via
     /// [`set_thermal_thresholds`](Self::set_thermal_thresholds).
     thermal_warning_c: f64,
     /// Cell/pack temperature (°C) at or above which a Danger alarm is
@@ -404,7 +403,7 @@ impl SafetyMonitor {
         )
     }
 
-    /// Set thermal thresholds (°C) for the Amendment #3 classifier.
+    /// Set thermal thresholds (°C) for the thermal classifier.
     ///
     /// Defaults follow generic Li-ion / NMC practice (Warning 50 / Danger
     /// 55 / Emergency 60 / Low Emergency -10). Battery chemistry varies
@@ -533,11 +532,10 @@ impl SafetyMonitor {
     /// priority but without short-circuit (worst-wins):
     ///
     /// 1. `SoC` band (with hysteresis on Caution / Warning).
-    /// 2. Thermal band on `battery.max_cell_temp_c` (ADR-005
-    ///    Amendment #3 / TASK-125 — independent of BMS protection flags
-    ///    so that a low-quality BMS IC that fails to raise a thermal
-    ///    flag still produces a safety grade from the continuous
-    ///    temperature reading).
+    /// 2. Thermal band on `battery.max_cell_temp_c` (ADR-005; independent
+    ///    of BMS protection flags so that a low-quality BMS IC that fails
+    ///    to raise a thermal flag still produces a safety grade from the
+    ///    continuous temperature reading).
     /// 3. Interlock rules (`ChargeContactorConducting`, `EmergencyStopInput`,
     ///    `BatteryStateBlocksMotion`).
     /// 4. E-Stop (parameter or latched software E-Stop).
@@ -550,8 +548,8 @@ impl SafetyMonitor {
     /// `SoC` band classifier. NaN / non-finite `max_cell_temp_c`
     /// produces `Emergency` via the thermal classifier. "Missing data"
     /// (e.g. transient serial packet loss) is the driver's
-    /// responsibility to absorb via last-known-good — see the Driver
-    /// contract section of ADR-005 Amendment #3.
+    /// responsibility to absorb via last-known-good — see the driver
+    /// contract in ADR-005.
     ///
     /// **Side effect**: advances the internal `SoC` band latch on every
     /// call, even when a higher-severity signal from another source
@@ -594,9 +592,9 @@ impl SafetyMonitor {
         let mut highest: Option<AlarmGrade> = soc_grade;
 
         // Independent source from `bms_protection_to_grade` (worst-wins
-        // combines them). ADR-005 Amendment #3 / RSK-009: a low-quality
-        // BMS that fails to raise a thermal protection flag must not
-        // silence the safety grade — continuous-value path catches it.
+        // combines them). A low-quality BMS that fails to raise a thermal
+        // protection flag must not silence the safety grade; the
+        // continuous-value path catches it (ADR-005).
         bump(&mut highest, thermal_grade);
         bump(
             &mut highest,
@@ -658,8 +656,8 @@ impl SafetyMonitor {
         };
 
         // Hysteresis applies only on the upward (recovery) transitions
-        // out of Caution / Warning — matching Q6. Danger / Emergency
-        // always use immediate classification (no latching).
+        // out of Caution / Warning. Danger / Emergency always use
+        // immediate classification (no latching).
         let next = match (self.soc_band, pure) {
             (SocBand::Warning, SocBand::Caution | SocBand::Healthy)
                 if soc < self.battery_warning_threshold + BAND_HYSTERESIS_DELTA =>
@@ -682,17 +680,16 @@ impl SafetyMonitor {
     /// hysteresis and update the latched band. Returns the alarm grade
     /// for the new band (if any).
     ///
-    /// ADR-005 Amendment #3 (TASK-125, RSK-009) — independent of BMS
-    /// protection flags; both are combined via worst-wins in
-    /// [`check`](Self::check).
+    /// Independent of BMS protection flags; both are combined via
+    /// worst-wins in [`check`](Self::check). See ADR-005.
     ///
     /// **Sensor fault**: NaN or non-finite `max_cell_temp_c` collapses
     /// to `Emergency` (sensor hardware fault). "Missing data" (transient
     /// serial packet loss, etc.) is the driver's responsibility to
     /// absorb via last-known-good — this classifier does not attempt to
-    /// detect staleness. Per ADR-005 Amendment #3 Driver contract, the
-    /// driver surfaces extended communication loss via
-    /// `BmsProtectionFlags::CommunicationLost` (→ Danger).
+    /// detect staleness. Per the ADR-005 driver contract, the driver
+    /// surfaces extended communication loss via
+    /// `BmsProtectionFlags::COMMUNICATION_LOST` (→ Danger).
     fn classify_thermal(&mut self, max_cell_temp_c: f32) -> Option<AlarmGrade> {
         let temp = f64::from(max_cell_temp_c);
 
@@ -716,10 +713,10 @@ impl SafetyMonitor {
         };
 
         // Hysteresis applies only on the downward Danger → Warning
-        // transition — matching Q6 Amendment #3. Emergency entry/exit
-        // and Warning entry/exit are immediate. The latched band sticks
-        // at Danger until the temperature drops by
-        // `THERMAL_HYSTERESIS_DELTA_C` below the Danger entry.
+        // transition. Emergency entry/exit and Warning entry/exit are
+        // immediate. The latched band sticks at Danger until the
+        // temperature drops by `THERMAL_HYSTERESIS_DELTA_C` below the
+        // Danger entry.
         let next = match (self.thermal_band, pure) {
             (ThermalBand::Danger, ThermalBand::Warning | ThermalBand::Healthy)
                 if temp > self.thermal_danger_c - THERMAL_HYSTERESIS_DELTA_C =>
@@ -1433,7 +1430,7 @@ mod tests {
         );
     }
 
-    // ── Thermal grade independent path (ADR-005 Amendment #3 / TASK-125) ──
+    // ── Thermal grade independent path (ADR-005) ──
 
     /// `BatteryStatus` helper with a configurable temperature. `SoC`
     /// held at a permissive 0.8 so the thermal axis is the only grade
@@ -1510,7 +1507,7 @@ mod tests {
         let mut monitor = SafetyMonitor::new();
         // NaN = "physically impossible reading" — HW-level sensor fault.
         // Distinct from "missing data", which is the driver's
-        // responsibility to absorb (ADR-005 Amendment #3 Driver contract).
+        // responsibility to absorb (ADR-005 driver contract).
         assert_eq!(
             monitor.check(&battery_with_temp(f32::NAN), &healthy_bank(), false),
             Some(AlarmGrade::Emergency),
@@ -1584,9 +1581,8 @@ mod tests {
         let mut monitor = SafetyMonitor::new();
         // Case A: temperature triggers Emergency (62 °C ≥ emergency=60)
         //         while BMS flag reports nothing — classify_thermal
-        //         must lift the grade to Emergency on its own.
-        //         This is the RSK-009 regression scenario: a
-        //         low-quality BMS IC that doesn't raise a thermal flag.
+        //         must lift the grade to Emergency on its own
+        //         (a low-quality BMS IC that doesn't raise a thermal flag).
         let battery_hot_no_flag = BatteryStatus {
             preferred_soc: 0.8,
             max_cell_temp_c: 62.0,
@@ -1597,12 +1593,12 @@ mod tests {
         assert_eq!(
             monitor.check(&battery_hot_no_flag, &healthy_bank(), false),
             Some(AlarmGrade::Emergency),
-            "RSK-009: continuous-value thermal path must lift Emergency \
+            "continuous-value thermal path must lift Emergency \
              when BMS flag is silent"
         );
 
         // Case B: flag triggers Warning (CalibrationInvalid → Warning
-        //         per TASK-103 Q2) while temperature is healthy —
+        //         per `bms_protection_to_grade`) while temperature is healthy —
         //         worst-wins must honor the flag grade.
         let mut monitor = SafetyMonitor::new();
         let battery_cold_with_flag = BatteryStatus {

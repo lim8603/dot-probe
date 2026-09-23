@@ -35,10 +35,9 @@ use probe_device::contactor::{
 /// [`BmsPort`](probe_device::bms::BmsPort) implementation, which
 /// aggregates per-pack telemetry into one [`BmsTelemetry`] frame before
 /// the conversion runs. This keeps the safety / envelope path
-/// pack-count agnostic. A dedicated multi-pack / hot-swap task
-/// (planned for MS-009 / MS-010) will decide the aggregation rules
-/// (min `SoC`, summed `DCL`, worst-case temperature, swap-transient
-/// handling, …) and may introduce a `PackStatus` sub-struct that this
+/// pack-count agnostic. Multi-pack / hot-swap support will decide the
+/// aggregation rules (min `SoC`, summed `DCL`, worst-case temperature,
+/// swap-transient handling, …) and may introduce a `PackStatus` sub-struct that this
 /// type wraps. The current consumers should not assume pack count = 1,
 /// only that the fields describe whatever the adapter layer calls
 /// "the battery".
@@ -128,7 +127,7 @@ pub struct ContactorBankStatus {
     /// Precharge contactor state, if the bank supports it.
     pub precharge_state: Option<ContactorState>,
     /// `true` when at least one snapshot declared
-    /// [`ContactorSnapshot::aux_feedback_matches`] as `Some(false)` —
+    /// `ContactorSnapshot::aux_feedback_matches` as `Some(false)` —
     /// matches the bank-level `AUX_FEEDBACK_MISMATCH` flag semantics but
     /// is derived from per-contactor snapshots so it survives snapshot
     /// aggregation.
@@ -144,7 +143,7 @@ pub struct ContactorBankStatus {
 
 impl ContactorBankStatus {
     /// Neutral placeholder — no contactors wired up, no faults. Motion
-    /// is allowed because `charge_state` is `None` (not `Closed`).
+    /// is allowed because `charge_state` is `None` (not conducting).
     pub const UNKNOWN: Self = Self {
         timestamp_ms: 0,
         main_state: None,
@@ -397,12 +396,11 @@ mod tests {
             last_transition_result: None,
         });
         let s = ContactorBankStatus::from(&frame);
-        // Custom doesn't populate the standard slots…
+        // A custom contactor does not populate the standard slots…
         assert_eq!(s.main_state, Some(ContactorState::Closed));
         assert_eq!(s.charge_state, Some(ContactorState::Open));
-        // …but still counts for weld detection since we scan all three
-        // well-known slots (the Custom is not in that set — weld is bypassed).
-        // Confirm the intent: any_welded only inspects well-known slots.
+        // …and `any_welded` inspects only those slots, so its weld is not
+        // reported.
         assert!(!s.any_welded());
     }
 

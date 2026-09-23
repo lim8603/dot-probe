@@ -9,7 +9,7 @@ use crate::types::{KinematicsModel, Pose, WheelVelocities};
 ///
 /// Sensor-fusion localization (LiDAR/IMU/encoder fusion, SLAM, reflector
 /// triangulation, etc.) is the responsibility of `LocalizationPort`
-/// implementations under `algorithms/localizations/` (ADR-013, ADR-011).
+/// implementations under `plugins/strategies/localizations/` (ADR-013, ADR-011).
 /// This engine produces only the *odometry* estimate that those algorithms
 /// take as input.
 #[derive(Debug)]
@@ -69,7 +69,7 @@ impl OdometryEngine {
     ///
     /// This is the Simulation-First path: the same physics model runs in
     /// simulation and on real hardware.
-    // SAFETY: `delta_ms` is a tick interval (control loop period in ms),
+    // Lossless: `delta_ms` is a tick interval (control loop period in ms),
     // typically ≤ 10^4; `f64` mantissa (2^52 ≈ 4.5×10^15) loses no precision.
     #[allow(clippy::cast_precision_loss)]
     pub fn update_from_wheels(&mut self, wheels: &WheelVelocities, delta_ms: u64) {
@@ -164,7 +164,7 @@ mod tests {
             left: 0.75,
             right: 1.25,
         };
-        // SAFETY: FRAC_PI_2 * 1000 ≈ 1570.8 — well within u64 range and positive.
+        // In range: FRAC_PI_2 * 1000 ≈ 1570.8, positive and well within u64.
         #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
         let dt_ms = (std::f64::consts::FRAC_PI_2 * 1000.0) as u64;
         engine.update_from_wheels(&wv, dt_ms);

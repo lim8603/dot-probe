@@ -48,8 +48,8 @@ pub const DEFAULT_AMPERES_PER_MPS2: f64 = 20.0;
 /// factor is applied multiplicatively to the nominal acceleration cap;
 /// a returned `0.0` instructs the consumer to full-stop.
 ///
-/// Rows are ordered worst → best; the first match wins. The configured
-/// thresholds match the essence decision in TASK-103 / session #032:
+/// Temperature and `SoC` each yield a factor and the smaller wins; a
+/// temperature in the first two rows returns at once. Thresholds:
 ///
 /// | Condition | Factor |
 /// |---|---|
@@ -61,8 +61,8 @@ pub const DEFAULT_AMPERES_PER_MPS2: f64 = 20.0;
 /// | `soc < 20 %`                      | `0.8`               |
 /// | otherwise                         | `1.0`               |
 ///
-/// Temperature rules take precedence over `SoC` rules because thermal
-/// damage is less recoverable than `SoC` depletion.
+/// Only the temperature can force `0.0` or `0.2`: thermal damage is less
+/// recoverable than `SoC` depletion.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct DerateTable;
 
@@ -192,7 +192,7 @@ impl PowerEnvelope {
 
         // Regenerative (motor-braking) deceleration cap from the BMS
         // charge-current limit (CCL), symmetric to the DCL → traction path
-        // (RSK-012 / ADR-005 Amendment #4). A low CCL (cold / full / aged
+        // (ADR-005). A low CCL (cold / full / aged
         // pack) limits how hard the motor may regen-brake. When the BMS does
         // **not** report a CCL we leave regen UNRESTRICTED (INFINITY) rather
         // than guess — gating deceleration without evidence could needlessly
@@ -331,7 +331,7 @@ mod tests {
 
     #[test]
     fn envelope_uses_bms_ccl_for_regen_when_provided() {
-        // RSK-012: CCL = 6 A, 20 A/(m/s²) ⇒ 0.3 m/s² regen cap.
+        // CCL = 6 A, 20 A/(m/s²) ⇒ 0.3 m/s² regen cap.
         let pe = PowerEnvelope::default();
         let b = BatteryStatus {
             preferred_soc: 0.8,

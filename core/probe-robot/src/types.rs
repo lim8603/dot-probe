@@ -2,7 +2,7 @@ use serde::{Deserialize, Serialize};
 
 // ── KinematicsModel ─────────────────────────────────────────────────────
 
-/// Motor kinematics model variant (`domain_model` §3.5).
+/// Motor kinematics model variant.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[non_exhaustive]
 pub enum KinematicsModel {
@@ -74,8 +74,6 @@ pub struct DriveProfile {
     ///
     /// 1. Dead-zone threshold — speeds below this snap to zero when stopping.
     /// 2. Arrival approach speed — minimum speed maintained during final deceleration.
-    ///
-    /// A future profile version may split these into separate fields.
     pub min_linear_speed: f64,
     pub max_angular_speed: f64,
     pub min_angular_speed: f64,
@@ -168,7 +166,7 @@ impl DriveProfile {
 
 // ── LocalizationStrategy ────────────────────────────────────────────────
 
-/// Localization strategy variant (`domain_model` §3.5).
+/// Localization strategy variant.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum LocalizationStrategy {
     /// Retroreflector triangulation (AGV).
@@ -344,7 +342,7 @@ impl VelocityCommand {
     /// Clamp each axis magnitude to the given absolute limits.
     ///
     /// Lateral axis shares `max_linear` limit. For independent lateral
-    /// limiting, use [`clamped_3axis`].
+    /// limiting, use `clamped_3axis`.
     #[must_use]
     pub fn clamped(&self, max_linear: f64, max_angular: f64) -> Self {
         Self {
@@ -490,7 +488,7 @@ pub use probe_device::{
 
 // ── Traversal Constants ─────────────────────────────────────────────────
 
-/// Well-known cost values for [`TraversalGrid`] cells.
+/// Well-known cost values for `TraversalGrid` cells.
 ///
 /// Cell values range 0–255:
 /// - `FREE` (0)         — fully traversable.
@@ -530,13 +528,9 @@ impl GridMetadata {
         if gx < 0.0 || gy < 0.0 {
             return None;
         }
-        // SAFETY: `gx`/`gy` are finite non-negative after the guard above
-        //         (NaN propagates through `<` as false → the guard rejects
-        //         it before we reach here only when compared against 0.0;
-        //         we re-check finiteness to be explicit). The subsequent
-        //         bounds check against `self.width`/`self.height` rejects
-        //         truncation outside the grid. Expected grid sizes (≤ 10^5
-        //         cells per side) fit comfortably in `usize`.
+        // The casts below are in range: the guard above rejects negatives,
+        // this check rejects NaN (which passes `< 0.0`) and infinities, and
+        // the bounds check rejects anything outside the grid.
         if !gx.is_finite() || !gy.is_finite() {
             return None;
         }
@@ -554,8 +548,8 @@ impl GridMetadata {
     #[must_use]
     #[allow(clippy::similar_names)]
     pub fn grid_to_world(&self, gx: usize, gy: usize) -> (f64, f64) {
-        // SAFETY: expected grid sizes (≤ 10^5 cells per side) fit within
-        //         the f64 mantissa (2^52) — precision loss is domain-benign.
+        // Lossless: expected grid sizes (≤ 10^5 cells per side) fit within
+        // the f64 mantissa (2^52).
         // RATIONALE: `gx_f` / `gy_f` mirror the `gx` / `gy` parameter
         //            naming by design (grid X/Y as f64); renaming would
         //            hurt the symmetry with `world_to_grid`.

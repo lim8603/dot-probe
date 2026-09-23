@@ -204,7 +204,8 @@ pub struct SingleSteerFK {
     /// Set to 0.0 for ideal bicycle model.
     pub eccentric_offset: f64,
     /// Maximum steering angle (radians). Default: 45° ≈ 0.785 rad.
-    /// Used by IK (motor.rs) for fallback clamping; FK ignores this field.
+    /// FK ignores this field; the IK in `MotorController` clamps with its own
+    /// fixed 45° limit.
     pub max_steer_angle: f64,
 }
 
@@ -927,9 +928,8 @@ mod tests {
     /// With ω=1 rad/s and pure lateral vy=1 m/s starting at (0,0,0), after
     /// dt=π/2 the robot has rotated a quarter turn CCW while strafing. The
     /// closed-form exact integral gives (−1, 1, π/2), verified against
-    /// a 100k-step midpoint numerical integration. An earlier sign bug in
-    /// the arc formula produced (+1, 1) instead — undetected because prior
-    /// tests only exercised ω=0 or vy=0 separately.
+    /// a 100k-step midpoint numerical integration. A sign error on the `vy`
+    /// term would give (+1, 1); tests with ω=0 or vy=0 alone cannot see it.
     #[test]
     fn arc_integration_with_lateral_velocity() {
         use std::f64::consts::FRAC_PI_2;
@@ -1050,7 +1050,7 @@ mod tests {
         assert!((vel.omega - cmd.angular).abs() < TOL);
     }
 
-    // ── s-4: FK-IK roundtrip for all drive types ────────────────────
+    // ── FK-IK roundtrip for all drive types ────────────────────
 
     #[test]
     fn single_steer_inverse_forward_roundtrip() {

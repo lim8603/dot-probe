@@ -135,7 +135,7 @@ impl SteeringServo {
 
     /// Smooth (linearly interpolated) steering readiness factor.
     ///
-    /// Unlike [`readiness_factor`] which uses discrete steps, this produces
+    /// Unlike `readiness_factor` which uses discrete steps, this produces
     /// continuous output that avoids velocity jumps at threshold boundaries.
     /// Range: 0.0 (stop) → 1.0 (full speed).
     #[must_use]
@@ -663,7 +663,7 @@ mod tests {
         }
     }
 
-    // ── SteeringServo — cable-wrap & readiness (TASK-027B) ──────────
+    // ── SteeringServo — cable-wrap & readiness ──────────
 
     #[test]
     fn servo_cable_wrap_clamps_angle() {
@@ -793,7 +793,7 @@ mod tests {
         );
     }
 
-    // ── m-14: axle_ik boundary continuity test ────────────────────
+    // ── axle_ik boundary continuity test ────────────────────
 
     #[test]
     fn axle_ik_boundary_continuity() {
@@ -815,7 +815,7 @@ mod tests {
         assert!((speed_neg.abs() - 1.0).abs() < 0.01, "got {speed_neg}");
     }
 
-    // ── M-10/M-24: Eccentric offset IK roundtrip tests ─────────────
+    // ── Eccentric offset IK roundtrip tests ─────────────
 
     #[test]
     fn eccentric_offset_ik_roundtrip() {

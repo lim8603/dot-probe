@@ -12,18 +12,18 @@ pub enum RobotError {
         to: RobotRunState,
     },
 
-    /// 작업을 받을 수 없다 — **세 축을 다 들고 온다.**
+    /// Cannot accept work. Carries all three axes.
     ///
-    /// 옛 판은 실행 상태 하나만 실었고(`NotIdle`), 그래서 *"수동이라 못 받는다"* 와
-    /// *"바빠서 못 받는다"* 가 화면에서 같은 말이 됐다. 운영자가 할 일이 정반대인데
-    /// 사유가 하나였다. 어느 축이 막았는지는 [`Self::dispatch_blocker`] 가 고른다.
+    /// Carrying only the run state would make "manual, turn the key" and "busy, wait" read
+    /// the same, though the operator must do opposite things. `Self::dispatch_blocker`
+    /// names the axis that blocked.
     #[error("cannot accept work — blocked by {}", Self::dispatch_blocker(*mode, *fault, *run))]
     NotDispatchable {
-        /// 그때의 운영 모드.
+        /// Operating mode at the time.
         mode: RobotModeState,
-        /// 그때의 이상.
+        /// Fault state at the time.
         fault: RobotFaultState,
-        /// 그때의 실행 상태.
+        /// Run state at the time.
         run: RobotRunState,
     },
 
@@ -38,12 +38,12 @@ pub enum RobotError {
 }
 
 impl RobotError {
-    /// 세 축 중 **무엇이 막았는지** 한 문구로.
+    /// Names in one phrase which of the three axes blocked.
     ///
-    /// 서열은 Fleet 로스터와 같다 — **모드 > 이상 > 실행**. 사람 손에 있는 로봇이면
-    /// 그것이 먼저 알아야 할 사실이고(수동 모드에서는 인체 감지가 꺼질 수 있다),
-    /// 그 다음이 이상, 마지막이 *"그냥 바쁘다"* 다. 이 층에 통신 축이 없는 것만
-    /// 다르다(런타임이 곧 그 로봇이라 자기와 연락이 끊길 수 없다).
+    /// The order matches the Fleet roster: mode, then fault, then run. A robot in human
+    /// hands is what people must know first (personnel detection may be muted in manual
+    /// mode), then a fault, and last "just busy". Unlike the Fleet there is no connectivity
+    /// axis: the runtime is the robot and cannot lose contact with itself.
     fn dispatch_blocker(
         mode: RobotModeState,
         fault: RobotFaultState,
@@ -85,9 +85,8 @@ mod tests {
         }
     }
 
-    /// **거절 사유는 축을 이름으로 말한다.** 옛 판(`NotIdle`)은 실행 상태 하나만 실어서
-    /// *"수동이라 못 받는다"* 와 *"바빠서 못 받는다"* 가 같은 문구로 나왔다 — 운영자가
-    /// 할 일은 정반대다(열쇠를 돌려라 / 기다려라).
+    /// The refusal names the axis that blocked: "manual" and "busy" call for opposite
+    /// operator actions (turn the key or wait).
     #[test]
     fn the_refusal_names_the_axis_that_blocked() {
         let cases = [
@@ -116,8 +115,8 @@ mod tests {
         }
     }
 
-    /// 여럿이 막고 있으면 **모드 > 이상 > 실행** 순으로 고른다 — 사람 손에 있다는
-    /// 사실이 먼저다(그 모드에서는 인체 감지가 꺼질 수 있다).
+    /// When several axes block, the order is mode, fault, run: a robot in human hands
+    /// comes first (personnel detection may be muted in that mode).
     #[test]
     fn the_mode_is_named_first_when_several_block() {
         let err = RobotError::NotDispatchable {

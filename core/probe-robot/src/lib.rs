@@ -1,12 +1,12 @@
-//! `RobotRuntime` domain logic — state machine, kinematics, safety, motion control.
+//! `RobotRuntime` domain logic: state machine, kinematics, safety, motion control.
 //!
-//! This crate is shared by both simulation and real robots (BR-003).
-//! No external I/O — pure domain logic only.
+//! The same crate drives simulated and real robots. No external I/O; pure domain logic
+//! only.
 //!
-//! Per ADR-013, algorithm Port traits (`LocalizationPort`, `NavigationPort`,
-//! `PerceptionPort`) live in separate `core/probe-{slot}/` crates.
-//! Algorithm implementations live under `algorithms/{slot}s/probe-{slot}-{name}/`.
-//! This crate contains domain models and the common control skeleton only.
+//! Algorithm port traits (`LocalizationPort`, `NavigationPort`, `PerceptionPort`) live
+//! in their own `ports/probe-{slot}/` crates and implementations under
+//! `plugins/strategies/{slot}s/probe-{slot}-{name}/` (ADR-013). This crate holds the
+//! domain model and the common control skeleton only.
 
 pub mod charge_progress;
 pub mod envelope;
@@ -55,31 +55,9 @@ pub use snapshot::{BatteryStatus, ContactorBankStatus};
 pub use state::{RobotFaultState, RobotModeState, RobotRunState};
 pub use transform::{StampedTransform, TransformTree, frame};
 pub use types::{
-    AlarmGrade,
-    CameraIntrinsics,
-    DepthImage,
-    DoubleSteerMode,
-    DriveMethod,
-    DriveProfile,
-    GridMetadata,
-    ImuCapability,
-    ImuData,
-    KinematicsModel,
-    LaserScan2D,
-    LocalizationStrategy,
-    ObstaclePoint,
-    Point3D,
-    PointCloud3D,
-    Pose,
-    RobotVelocity,
-    SafetyFieldStatus,
-    ScanData,
-    // Sensor data types (TASK-034)
-    ScannerType,
-    SensorHealth,
-    SensorStatus,
-    VelocityCommand,
-    Waypoint,
-    WheelVelocities,
+    AlarmGrade, CameraIntrinsics, DepthImage, DoubleSteerMode, DriveMethod, DriveProfile,
+    GridMetadata, ImuCapability, ImuData, KinematicsModel, LaserScan2D, LocalizationStrategy,
+    ObstaclePoint, Point3D, PointCloud3D, Pose, RobotVelocity, SafetyFieldStatus, ScanData,
+    ScannerType, SensorHealth, SensorStatus, VelocityCommand, Waypoint, WheelVelocities,
     traversal_cost,
 };

@@ -18,17 +18,17 @@
 //! detection is suppressed above `suppress_above_soc` — the top-of-
 //! charge plateau is expected to be slow.
 //!
-//! A fault, once latched, is cleared by the next state transition out
-//! of `Charging` (`Idle` / `Fault` / `Discharging`) or when the BMS
-//! rises above the suppression band.
+//! Faults are not latched: [`ChargeProgressMonitor::update`] reports one on every tick
+//! while its window stays expired. Leaving `Charging` (`Idle` / `Fault` / `Discharging`)
+//! resets tracking; a `SoC` rise or current flow restarts the matching window, and a
+//! `SoC` above the suppression band silences stagnation detection.
 
 use probe_device::bms::ChargeState;
 
 use crate::snapshot::BatteryStatus;
 use crate::types::AlarmGrade;
 
-/// Configuration for the charge-progress monitor. Defaults are calibrated
-/// from the TASK-103 / session #032 essence decisions.
+/// Configuration for the charge-progress monitor.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ChargeProgressConfig {
     /// `SoC` must rise by at least this much for the stagnation timer to
@@ -270,7 +270,7 @@ mod tests {
         // 4 minutes 59 seconds of flat SoC with meaningful current —
         // stagnation window not yet expired.
         assert_eq!(m.update(&battery_charging(299_000, 0.5, -5.0)), None);
-        // 5 minutes — fault latches.
+        // 5 minutes: the window expires and the fault is reported.
         let fault = m.update(&battery_charging(300_000, 0.5, -5.0));
         assert!(matches!(
             fault,
@@ -319,7 +319,7 @@ mod tests {
         let _ = m.update(&battery_charging(0, 0.5, -5.0));
         // 29 s with near-zero current — still within window.
         assert_eq!(m.update(&battery_charging(29_000, 0.5, 0.1)), None);
-        // 30 s — fault latches.
+        // 30 s: the fault is reported.
         let fault = m.update(&battery_charging(30_000, 0.5, 0.0));
         assert!(matches!(
             fault,

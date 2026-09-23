@@ -26,14 +26,13 @@ pub struct MotionEnvelope {
     /// Maximum allowed angular acceleration magnitude (rad/s²).
     pub max_angular_accel: f64,
     /// Maximum allowed **regenerative** (motor-braking) deceleration
-    /// magnitude (m/s²) — the slowing-down direction, pushing current *into*
-    /// the pack (bounded by the BMS charge-current limit, CCL). RSK-012 /
-    /// ADR-005 Amendment #4.
+    /// magnitude (m/s²): the slowing-down direction, pushing current *into*
+    /// the pack (bounded by the BMS charge-current limit, CCL). See ADR-005.
     ///
     /// **This caps normal regen braking only.** Emergency stops and the
     /// `FULL_STOP` envelope are served by the mechanical brake
     /// (`brake_binding`), which dissipates energy as heat and is *not* bounded
-    /// by the pack's charge acceptance — so this field is `INFINITY` in both
+    /// by the pack's charge acceptance, so this field is `INFINITY` in both
     /// `UNRESTRICTED` and `FULL_STOP`: a robot must always be able to stop,
     /// even when the pack cannot accept regen current.
     pub max_regen_accel: f64,
@@ -42,7 +41,7 @@ pub struct MotionEnvelope {
 }
 
 impl MotionEnvelope {
-    /// No restriction — acts as the additive identity for [`min`](Self::min).
+    /// No restriction: the identity element for [`min`](Self::min).
     ///
     /// Uses `INFINITY` for acceleration caps so `min`-composition leaves
     /// a narrower envelope unchanged, and `1.0` for the velocity factor.
@@ -63,11 +62,10 @@ impl MotionEnvelope {
         velocity_factor: 0.0,
     };
 
-    /// Construct an envelope with **unrestricted** regen (deceleration not
-    /// gated by the pack — preserves the pre-RSK-012 behaviour). Use
-    /// [`new_with_regen`](Self::new_with_regen) to also bound regen braking.
-    /// The caller supplies non-negative, non-NaN values; `VelocityShaper`
-    /// defends against misconfigured values at apply time.
+    /// Constructs an envelope with **unrestricted** regen (deceleration not
+    /// gated by the pack). Use [`new_with_regen`](Self::new_with_regen) to also
+    /// bound regen braking. The caller supplies non-negative, non-NaN values;
+    /// `VelocityShaper` defends against misconfigured values at apply time.
     #[must_use]
     pub const fn new(max_linear_accel: f64, max_angular_accel: f64, velocity_factor: f64) -> Self {
         Self {
@@ -186,12 +184,11 @@ mod tests {
         assert_eq!(MotionEnvelope::default(), MotionEnvelope::UNRESTRICTED);
     }
 
-    // ── Regen (RSK-012) ───────────────────────────────────────────────
+    // ── Regen ─────────────────────────────────────────────────────────
 
     #[test]
     fn new_leaves_regen_unrestricted() {
-        // Preserves pre-RSK-012 behaviour: a 3-arg envelope does not gate
-        // deceleration.
+        // A 3-arg envelope does not gate deceleration.
         let e = MotionEnvelope::new(1.5, 0.8, 0.6);
         assert!(e.max_regen_accel.is_sign_positive() && e.max_regen_accel.is_infinite());
     }

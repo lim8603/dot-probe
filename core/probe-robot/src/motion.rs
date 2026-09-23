@@ -102,9 +102,9 @@ impl VelocityShaper {
     ///
     /// Equivalent to [`shape_with_envelope`](Self::shape_with_envelope) with
     /// [`MotionEnvelope::UNRESTRICTED`]. Callers wired to
-    /// [`SharedHealth`](../../probe_runtime/thread/struct.SharedHealth.html)
+    /// `probe_runtime::thread::SharedHealth`
     /// should prefer `shape_with_envelope` to propagate the power-envelope
-    /// derate (TASK-103 Phase G).
+    /// derate.
     #[must_use]
     pub fn shape(&mut self, target: &VelocityCommand, dt: f64) -> VelocityCommand {
         self.shape_with_envelope(target, MotionEnvelope::UNRESTRICTED, dt)
@@ -121,8 +121,8 @@ impl VelocityShaper {
     ///   jerk-limited S-curve runs stay consistent when the envelope
     ///   tightens between ticks.
     /// - **Deceleration (regen)**: `effective_decel = min(profile.decel,
-    ///   envelope.max_regen_accel)` on the linear / lateral axes (RSK-012 /
-    ///   ADR-005 Amendment #4). A low BMS charge-current limit (CCL) bounds
+    ///   envelope.max_regen_accel)` on the linear / lateral axes (see
+    ///   ADR-005). A low BMS charge-current limit (CCL) bounds
     ///   how hard the **motor** may regen-brake into the pack. This caps
     ///   *normal* deceleration only; emergency stops and the `FULL_STOP`
     ///   envelope keep `max_regen_accel = INFINITY` and are served by the
@@ -142,13 +142,13 @@ impl VelocityShaper {
     /// (`max_*_accel → 0`, `velocity_factor → 0`) so a misconfigured
     /// publisher never amplifies the profile limits.
     /// [`MotionEnvelope::UNRESTRICTED`] is the identity and leaves the
-    /// shaper's behaviour bit-identical to the pre-TASK-103 path.
+    /// shaper's behaviour bit-identical to [`shape`](Self::shape).
     //
     // RATIONALE: shape_with_envelope is a 3-axis (linear/lateral/angular) ×
     //            2-mode (jerk/no-jerk) state machine. Splitting it into
     //            per-axis helpers fragments the sanitize→clamp→ramp→cap
     //            sequence that must read as a single pipeline to stay
-    //            verifiable against ADR-005 Amendment #2. The 105-line
+    //            verifiable against ADR-005. The 105-line
     //            length is intrinsic to the problem shape.
     #[allow(clippy::too_many_lines)]
     #[must_use]
@@ -172,7 +172,7 @@ impl VelocityShaper {
         // Regen (motor-braking) decel cap — bounds normal deceleration by the
         // pack's charge acceptance (CCL). `INFINITY` (UNRESTRICTED / FULL_STOP
         // / 3-arg `new`) leaves the profile decel unchanged; emergency stops
-        // ride the mechanical brake, not this path (RSK-012, ADR-005 #4).
+        // ride the mechanical brake, not this path (ADR-005).
         let effective_linear_decel = self.profile.linear_decel.min(regen_cap);
 
         // Clamp stale internal accel to the new positive cap so the next
@@ -410,7 +410,7 @@ fn ramp_with_jerk(
         max_accel
     };
 
-    // Braking distance estimate (M-16/M-17 improvement):
+    // Braking distance estimate:
     //
     // Phase A: bring cur_accel to zero — Δv_a = a² / (2j)
     // Phase B: full decel jerk phase (ramp to max_rate then back to 0) — Δv_b = rate² / (2j)
@@ -703,7 +703,7 @@ mod tests {
         assert!(v.angular < 0.5, "angular should not jump");
     }
 
-    // ── Zero-crossing ramp tests (TASK-026) ──────────────────────────
+    // ── Zero-crossing ramp tests ──────────────────────────
 
     #[test]
     fn ramp_direction_reversal_uses_decel_then_accel() {
@@ -773,7 +773,7 @@ mod tests {
         assert!((result - expected).abs() < TOL);
     }
 
-    // ── Arrival deceleration tests (TASK-026) ────────────────────────
+    // ── Arrival deceleration tests ────────────────────────
 
     #[test]
     fn arrival_limit_far_away_no_restriction() {
@@ -860,7 +860,7 @@ mod tests {
         );
     }
 
-    // ── S-curve (jerk-limited) tests (TASK-027A) ─────────────────────
+    // ── S-curve (jerk-limited) tests ─────────────────────
 
     /// Helper: create a high-speed profile with jerk limiting enabled.
     fn high_speed_profile() -> DriveProfile {
@@ -1086,7 +1086,7 @@ mod tests {
         assert_eq!(shaper.accel_angular, 0.0);
     }
 
-    // ── MotionEnvelope dynamic cap tests (TASK-103 Step 8) ──────────
+    // ── MotionEnvelope dynamic cap tests ──────────
 
     /// Profile with explicit, easily-distinguishable rates so that
     /// envelope composition is observable without S-curve smoothing
@@ -1110,8 +1110,7 @@ mod tests {
     fn shape_with_envelope_unrestricted_matches_shape() {
         // Delegate parity: shape() and shape_with_envelope(UNRESTRICTED)
         // must produce bit-identical trajectories from the same initial
-        // state, preserving backwards compatibility with all pre-TASK-103
-        // callers.
+        // state, so callers of `shape()` keep their exact trajectories.
         let mut a = VelocityShaper::new(DriveMethod::Straight);
         let mut b = VelocityShaper::new(DriveMethod::Straight);
         a.set_profile(envelope_profile());
@@ -1365,7 +1364,7 @@ mod tests {
 
     #[test]
     fn regen_cap_limits_normal_deceleration() {
-        // RSK-012: a tight regen cap (low CCL) must slow how fast the motor
+        // A tight regen cap (low CCL) must slow how fast the motor
         // decelerates toward a *non-zero* target — but not below the cap.
         // Bring the robot up to ~1.0 m/s first.
         let mut shaper = VelocityShaper::new(DriveMethod::Straight);
@@ -1392,7 +1391,7 @@ mod tests {
     #[test]
     fn unrestricted_regen_keeps_full_profile_deceleration() {
         // Contrast with the previous test: without a regen cap, deceleration
-        // uses the full profile decel — the pre-RSK-012 behaviour.
+        // uses the full profile decel.
         let mut shaper = VelocityShaper::new(DriveMethod::Straight);
         shaper.set_profile(envelope_profile());
         let cruise = VelocityCommand::new(1.0, 0.0);

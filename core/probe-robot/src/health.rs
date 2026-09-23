@@ -4,8 +4,8 @@
 //! its [`AlarmGrade`](crate::types::AlarmGrade). It carries three orthogonal
 //! concerns the fleet can act on independently:
 //!
-//! - [`ChargeDemand`] — "I need charging" requests; fleet orchestrates the
-//!   actual recall and dispatch via TASK-104 (MS-005).
+//! - [`ChargeDemand`] — "I need charging" requests; the fleet orchestrates the
+//!   actual recall and charge task.
 //! - [`ThermalDemand`] — battery thermal situation; fleet may dispatch the
 //!   robot to an isolation zone on `Isolate`, alert operators on
 //!   `Evacuate`.

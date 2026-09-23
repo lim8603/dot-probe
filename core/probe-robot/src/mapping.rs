@@ -186,7 +186,7 @@ pub fn check_interlocks(
 }
 
 /// Whether the active charge-contactor interlock is an **expected charging
-/// session** rather than a fault (RSK-010).
+/// session** rather than a fault.
 ///
 /// True when the charge contactor is conducting *and* the BMS reports an active
 /// charging session ([`ChargeState::Charging`]) — i.e. the robot is parked and
@@ -202,8 +202,7 @@ pub fn check_interlocks(
 /// must never drive while electrically coupled to a charger. This flag does
 /// **not** lower the safety grade or relax the interlock. It lets the fleet /
 /// control UI render a normally-charging robot as "Charging" instead of a red
-/// `Emergency` *fault* alarm (RSK-010: the interlock intent is correct, only
-/// the presentation contract was missing).
+/// `Emergency` *fault* alarm.
 #[must_use]
 pub fn is_expected_charging_interlock(battery: &BatteryStatus, bank: &ContactorBankStatus) -> bool {
     bank.charge_conducting() && battery.charge_state == ChargeState::Charging
@@ -542,7 +541,7 @@ mod tests {
         }
     }
 
-    // ── Expected charging interlock (RSK-010) ─────────────────────────
+    // ── Expected charging interlock ─────────────────────────
 
     #[test]
     fn expected_charging_interlock_true_when_conducting_and_charging() {

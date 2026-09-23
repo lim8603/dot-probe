@@ -17,10 +17,10 @@ use crate::types::{
 
 /// Configuration for creating a [`RobotRuntime`].
 ///
-/// Localization *strategy* selection (reflector / SLAM / fusion / ...) is now
-/// the responsibility of `LocalizationPort` implementations chosen at the
-/// runtime/bundle layer (ADR-013, ADR-014). This config only carries the
-/// kinematics and wheel-odometry initial state needed by [`OdometryEngine`].
+/// Localization strategy (reflector, SLAM, fusion, ...) is chosen by the
+/// `LocalizationPort` implementation at the runtime/bundle layer (ADR-013, ADR-014).
+/// This config carries only the kinematics and the initial wheel-odometry pose that
+/// [`OdometryEngine`] needs.
 #[derive(Debug, Clone)]
 pub struct RobotRuntimeConfig {
     pub robot_id: Uuid,
@@ -75,7 +75,7 @@ impl RobotRuntimeConfig {
         self
     }
 
-    /// Set `SingleSteer` eccentric offset (meters).
+    /// Sets the `SingleSteer` eccentric offset (meters).
     #[must_use]
     pub fn with_eccentric_offset(mut self, offset: f64) -> Self {
         self.eccentric_offset = offset;
@@ -83,23 +83,27 @@ impl RobotRuntimeConfig {
     }
 }
 
-/// Events produced by [`RobotRuntime::tick`].
+/// Events produced by the runtime.
+///
+/// [`RobotRuntime::tick`] returns the events of that tick. Events raised by commands
+/// (`set_mode`, `emergency_stop`, ...) wait for [`RobotRuntime::drain_events`];
+/// `tick` clears that queue first, so drain it before ticking.
 #[derive(Debug, Clone)]
 pub enum RuntimeEvent {
-    /// 실행 축이 옮겨 갔다.
+    /// The run axis moved.
     ///
-    /// **모드와 이상은 이 이벤트를 안 낸다** — 축이 다르고, 각각
-    /// [`RuntimeEvent::ModeChanged`] · [`RuntimeEvent::FaultChanged`] 가 있다.
+    /// Mode and fault changes do not raise this event; they have
+    /// [`RuntimeEvent::ModeChanged`] and [`RuntimeEvent::FaultChanged`].
     StateChanged {
         from: RobotRunState,
         to: RobotRunState,
     },
-    /// 운영 모드가 바뀌었다. **소프트웨어가 정한 것이 아니라 관측한 것**이다.
+    /// The operating mode changed. Observed, not chosen by software.
     ModeChanged {
         from: RobotModeState,
         to: RobotModeState,
     },
-    /// 이상 축이 바뀌었다.
+    /// The fault axis changed.
     FaultChanged {
         from: RobotFaultState,
         to: RobotFaultState,
@@ -117,26 +121,26 @@ pub enum RuntimeEvent {
     },
 }
 
-/// Robot runtime — Aggregate Root (`domain_model` §3.5).
+/// Robot runtime, the aggregate root of the robot domain.
 ///
-/// Shared by both simulation and real robots (BR-003).
-/// Advances via [`tick`](Self::tick), producing [`RuntimeEvent`]s.
+/// The same runtime drives simulated and real robots. It advances via
+/// [`tick`](Self::tick), producing [`RuntimeEvent`]s.
 ///
-/// Fields are `pub(crate)` for test access. Production code should use
-/// accessor methods; direct field mutation may break invariants
-/// (e.g. `state` must go through `transition()`).
+/// Fields are `pub(crate)` for test access. Production code should use the accessor
+/// methods; direct field mutation may break invariants (e.g. `run` must go through
+/// `transition()`).
 pub struct RobotRuntime {
     pub(crate) robot_id: Uuid,
     pub(crate) capabilities: Capabilities,
-    /// 실행 축 — 지금 하고 있는 것.
+    /// Run axis: what the robot is doing.
     pub(crate) run: RobotRunState,
-    /// 모드 축 — **사람이 정한다.** 이 층은 원천이라 기본이 `Automatic` 이고,
-    /// teleop 이 잡으면 `Manual` 로 덮인다 ([`Self::set_teleop_engaged`]).
+    /// Mode axis, set by a person. Defaults to `Automatic` because this layer is the
+    /// source; teleop overrides it with `Manual` ([`Self::set_teleop_engaged`]).
     pub(crate) mode: RobotModeState,
-    /// teleop 이 잡기 **직전**의 모드. 놓으면 여기로 돌아간다 — 무턱대고 `Automatic`
-    /// 으로 되돌리면 나중에 정비 열쇠가 붙었을 때 그 값을 지운다 (#148 `prev_*` 관용구).
+    /// The mode just before teleop engaged; restored on release. Restoring a fixed
+    /// `Automatic` instead would wipe a maintenance key that was set in the meantime.
     pub(crate) mode_before_teleop: Option<RobotModeState>,
-    /// 이상 축 — 로봇이 보고한다.
+    /// Fault axis, reported by the robot.
     pub(crate) fault: RobotFaultState,
     pub(crate) odometry: OdometryEngine,
     pub(crate) path_follower: PathFollower,
@@ -221,33 +225,32 @@ impl RobotRuntime {
         self.robot_id
     }
 
-    /// 실행 축 — 지금 하고 있는 것.
+    /// Run axis: what the robot is doing.
     #[must_use]
     pub fn run_state(&self) -> RobotRunState {
         self.run
     }
 
-    /// 운영 모드 — 사람이 정한 것을 읽기만 한다.
+    /// Operating mode, as set by a person; software only reads it.
     #[must_use]
     pub fn mode(&self) -> RobotModeState {
         self.mode
     }
 
-    /// 이상 축.
+    /// Fault axis.
     #[must_use]
     pub fn fault(&self) -> RobotFaultState {
         self.fault
     }
 
-    /// 작업을 받을 수 있는가 — **허용 한 줄이고 판정자는 여기 하나다.**
+    /// Returns whether the robot can accept work. This is the single decision.
     ///
-    /// 거부 목록이 아니라 허용 조건이라, `#[non_exhaustive]` 축에 값이 붙어도 새 값은
-    /// **안전한 쪽**에 선다. 옛 판은 `RobotInternalState::can_dispatch()`(=`state == Idle`)
-    /// 였는데, 그것은 모드도 이상도 안 보는 판정이었다 — 그래서 **사람이 조이스틱으로
-    /// 몰고 있는 로봇이 「일 받을 수 있음」으로 답했다** (TASK-168 §3-1).
+    /// An allow condition, not a deny-list, so a value added to a `#[non_exhaustive]` axis
+    /// falls on the safe side. Checking the run state alone would let a robot being driven
+    /// by joystick report itself available.
     ///
-    /// Fleet 의 같은 규칙(`mode.is_automatic() && fault.is_clear() && current_task.is_none()`)
-    /// 과 **같은 모양**이고, 마지막 항만 이 층의 어휘로 쓰인다.
+    /// Same shape as the Fleet rule (`mode.is_automatic() && fault.is_clear() &&
+    /// current_task.is_none()`); only the last term uses this layer's vocabulary.
     #[must_use]
     pub fn can_dispatch(&self) -> bool {
         self.mode.is_automatic() && self.fault.is_clear() && self.run.is_idle()
@@ -273,13 +276,12 @@ impl RobotRuntime {
         self.battery
     }
 
-    /// Synthesise a [`BatteryStatus`] for the safety monitor from the
-    /// runtime's scalar `battery` field. Used until TASK-103 Step 7
-    /// wires a real BMS snapshot into the runtime.
+    /// Synthesises a [`BatteryStatus`] for the safety monitor from the runtime's scalar
+    /// `battery` field, until a real BMS snapshot is wired into the runtime.
     ///
-    /// The synthesised status preserves `BatteryStatus::UNKNOWN`'s
-    /// permissive defaults for every field except `SoC`, so the only
-    /// signal the safety monitor will act on is the battery level.
+    /// The synthesised status keeps `BatteryStatus::UNKNOWN`'s permissive defaults for
+    /// every field except `SoC`, so the only signal the safety monitor acts on is the
+    /// battery level.
     fn battery_status(&self) -> BatteryStatus {
         // Cast is safe: `self.battery` is a normalized level in
         // `[0, 1]` and `f32` carries it without meaningful loss; NaN /
@@ -304,53 +306,48 @@ impl RobotRuntime {
 
     // ── Commands ────────────────────────────────────────────────────
 
-    /// Initialize the runtime (Initializing → Idle).
+    /// Initializes the runtime (`Initializing` to `Idle`).
     ///
     /// # Errors
     ///
-    /// Returns error if not in `Initializing` state.
+    /// Returns an error if not in `Initializing` state.
     pub fn initialize(&mut self) -> Result<(), RobotError> {
         self.transition(RobotRunState::Idle)
     }
 
-    /// 수동 조작 장치가 **잡았다/놓았다**를 알린다 (TASK-168 ③).
+    /// Reports that the manual control device was engaged or released.
     ///
-    /// # 이것이 이 Task 가 고친 결함이다
+    /// The teleop path (`probe-runtime::teleop`, ADR-018 two-mode exclusive hold-to-run)
+    /// reports `active` while the deadman is held. Engaging sets the mode to `Manual`, so
+    /// [`Self::can_dispatch`] refuses work while a person drives the robot.
     ///
-    /// 수동 조작 경로는 원래부터 돌고 있었다 — `probe-runtime::teleop` 이 ADR-018 의
-    /// 2모드 배타 hold-to-run 을 구현하고, 조이스틱 스레드가 deadman 이 눌린 동안
-    /// `active` 를 낸다. 그런데 **그 경로가 이 런타임의 상태를 안 건드렸다.** 그래서
-    /// 사람이 로봇을 몰고 있는 동안에도 로봇은 자기가 한가하다고 답했고,
-    /// `can_dispatch()` 가 참이었다.
+    /// # Release restores the previous mode
     ///
-    /// # 놓으면 **직전 모드**로 돌아간다
-    ///
-    /// `Automatic` 으로 되돌리지 않는다. 지금은 그것이 같은 값이지만, 열쇠 판독기가
-    /// 붙어 `Maintenance` 가 서 있는 로봇에서 조이스틱을 한 번 잡았다 놓으면
-    /// **정비 중인 기계가 자동으로 바뀐다** — 규격이 금지하는 바로 그 동작이다
-    /// (IEC 60204-1 §9.2.3.5: 선택기는 잠기고 SW 는 읽기만).
+    /// Not `Automatic`. With a mode-key reader fitted, grabbing and releasing the joystick
+    /// on a robot in `Maintenance` would otherwise switch a machine under maintenance to
+    /// automatic, which the standard forbids (IEC 60204-1 §9.2.3.5: the selector is locked
+    /// and software only reads it).
     pub fn set_teleop_engaged(&mut self, engaged: bool) {
         match (engaged, self.mode_before_teleop) {
-            // 처음 잡았다 — 직전 모드를 적어 두고 수동으로.
+            // First engage: remember the previous mode and switch to manual.
             (true, None) => {
                 self.mode_before_teleop = Some(self.mode);
                 self.set_mode(RobotModeState::Manual);
             }
-            // 놓았다 — 적어 둔 자리로 되돌린다.
+            // Released: restore the remembered mode.
             (false, Some(previous)) => {
                 self.mode_before_teleop = None;
                 self.set_mode(previous);
             }
-            // 잡은 채 유지 / 안 잡은 채 유지 — 할 일 없다.
+            // Still held or still released: nothing to do.
             (true, Some(_)) | (false, None) => {}
         }
     }
 
-    /// 관측된 운영 모드를 적는다. **소프트웨어가 고르는 것이 아니다** — 열쇠 판독기나
-    /// teleop 게이팅처럼 **사람의 손이 만든 사실**을 옮겨 적는 자리다.
+    /// Records an observed operating mode. Software does not choose it: this records a fact
+    /// made by a person's hand, such as a mode-key reader or teleop gating.
     ///
-    /// 거절하지 않는다. 거절할 수 있으면 그것은 *"사람이 돌린 열쇠를 SW 가 무른다"* 는
-    /// 뜻이 되고, 그 문법이 있었던 것이 옛 판의 결함이었다.
+    /// Never refuses. Refusing would mean software overriding a key a person turned.
     pub fn set_mode(&mut self, mode: RobotModeState) {
         if self.mode == mode {
             return;
@@ -361,11 +358,12 @@ impl RobotRuntime {
             .push(RuntimeEvent::ModeChanged { from, to: mode });
     }
 
-    /// Start a navigation task with pre-computed waypoints.
+    /// Starts a navigation task with pre-computed waypoints.
     ///
     /// # Errors
     ///
-    /// Returns error if not `Idle`.
+    /// [`RobotError::NotDispatchable`] if [`Self::can_dispatch`] is false, and
+    /// [`RobotError::NoWaypoints`] if `waypoints` is empty.
     pub fn start_navigation(
         &mut self,
         task: &TaskSpec,
@@ -395,24 +393,23 @@ impl RobotRuntime {
         self.shaper.stop();
         self.path_follower.clear();
         let _task_id = self.current_task_id.take();
-        // **비상정지는 실행 축의 값이 아니다.** 이상 축이 그것을 들고, 실행 축은
-        // "아무것도 안 하고 있다"로 내려온다 — 두 사실이 서로를 덮지 않는다.
+        // Emergency stop is not a run state. The fault axis carries it and the run axis
+        // drops to idle; neither fact hides the other.
         self.set_fault(RobotFaultState::EmergencyStop);
         if self.run.is_active() {
             let _ = self.transition(RobotRunState::Idle);
         }
     }
 
-    /// Clear emergency stop and return to Idle.
+    /// Clears the emergency stop on the fault axis.
     ///
-    /// Verifies that no other alarm condition (battery, critical fault) still
-    /// requires Emergency/Critical before clearing. If conditions are still
-    /// unsafe, the E-Stop is not cleared and an error is returned.
+    /// The run axis is already `Idle` after an emergency stop. Before clearing, verifies
+    /// that no other alarm condition (battery, critical fault) still requires Emergency or
+    /// Critical; if one does, the E-Stop stays active and an error is returned.
     ///
     /// # Errors
     ///
-    /// Returns error if not in `EmergencyStop` state, or if residual alarm
-    /// conditions prevent safe resumption.
+    /// [`RobotError::SafetyAlarm`] if residual alarm conditions prevent safe resumption.
     pub fn clear_emergency_stop(&mut self) -> Result<(), RobotError> {
         // Check residual alarm conditions (excluding E-Stop itself).
         self.safety.clear_estop();
@@ -424,9 +421,7 @@ impl RobotRuntime {
             self.safety.activate_estop();
             return Err(RobotError::SafetyAlarm(grade));
         }
-        // 푸는 것은 **이상 축**이다. 실행 축은 이미 `Idle` 이므로 건드릴 것이 없다 —
-        // 옛 판이 `EmergencyStop → Idle` 을 전이로 적었던 것은 두 축이 한 칸에
-        // 접혀 있었기 때문이다.
+        // Clearing touches only the fault axis; the run axis is already `Idle`.
         self.set_fault(RobotFaultState::None);
         Ok(())
     }
@@ -444,15 +439,14 @@ impl RobotRuntime {
 
     // ── Tick ────────────────────────────────────────────────────────
 
-    /// Advance the runtime by `delta_ms` milliseconds.
+    /// Advances the runtime by `delta_ms` milliseconds.
     ///
     /// Returns events produced during this tick.
     ///
     /// Equivalent to [`tick_with_envelope`](Self::tick_with_envelope) with
-    /// [`MotionEnvelope::UNRESTRICTED`]. Runtime hosts wired to the safety
-    /// thread's [`SharedHealth`](../../probe_runtime/thread/struct.SharedHealth.html)
-    /// should prefer `tick_with_envelope` so that the power-envelope
-    /// derate reaches the motion shaper (TASK-103 Phase G).
+    /// [`MotionEnvelope::UNRESTRICTED`]. Hosts wired to the safety thread's
+    /// `probe_runtime::thread::SharedHealth` should prefer `tick_with_envelope` so that the
+    /// power-envelope derate reaches the motion shaper.
     pub fn tick(&mut self, delta_ms: u64) -> Vec<RuntimeEvent> {
         self.tick_with_envelope(delta_ms, MotionEnvelope::UNRESTRICTED)
     }
@@ -479,9 +473,8 @@ impl RobotRuntime {
 
         // 1. Safety check
         //
-        // The standalone runtime is driven by a scalar SoC until a
-        // full snapshot publisher is wired in (MS-010); the safety
-        // thread variant feeds the real BatteryStatus / ContactorBank.
+        // The standalone runtime is driven by a scalar SoC; the safety thread variant feeds
+        // the real BatteryStatus / ContactorBank.
         let alarm = self
             .safety
             .check(&self.battery_status(), &ContactorBankStatus::UNKNOWN, false);
@@ -508,8 +501,7 @@ impl RobotRuntime {
         }
 
         let safety_limit = SafetyMonitor::speed_limit(alarm);
-        // SAFETY: `delta_ms` is a control-loop tick interval (typically ≤ 10^4
-        // ms); `f64` mantissa (2^52 ≈ 4.5×10^15) loses no precision.
+        // Lossless: `delta_ms` is a control-loop tick (typically <= 10^4 ms), far inside the f64 mantissa.
         #[allow(clippy::cast_precision_loss)]
         let dt = delta_ms as f64 / 1000.0;
 
@@ -544,9 +536,8 @@ impl RobotRuntime {
                 }
             }
             _ => {
-                // Non-navigating active states (Working, Avoiding, ManualControl)
-                // are not yet implemented — safe-stop to prevent stale velocity.
-                // Non-active states (Idle, EmergencyStop, Fault, etc.) also stop.
+                // Other run states (Idle, Initializing, and Working / Avoiding, which have no
+                // motion logic yet) stop, so no stale velocity is left behind.
                 self.current_velocity = VelocityCommand::ZERO;
             }
         }
@@ -573,9 +564,8 @@ impl RobotRuntime {
             .compensate_saturation(&wheel_vel, self.motor.max_linear);
         self.odometry.update_from_wheels(&wheel_vel, delta_ms);
 
-        // 4. Battery drain — base idle drain + load-proportional drain.
-        // SAFETY: delta_ms is a per-tick millisecond budget (realistically
-        //         ≤ 10^4 ms); well within f64 mantissa precision.
+        // 4. Battery drain: base idle drain plus load-proportional drain.
+        // Lossless cast: `delta_ms` is a per-tick budget (realistically <= 10^4 ms).
         #[allow(clippy::cast_precision_loss)]
         let delta_ms_f = delta_ms as f64;
         let base_drain = 0.000_000_5 * delta_ms_f;
@@ -611,8 +601,8 @@ impl RobotRuntime {
         Ok(())
     }
 
-    /// 이상 축을 옮긴다. 실행 축과 달리 **전이표가 없다** — 이상은 어디서든 생기고
-    /// 어디서든 풀린다(그 「어디서든」이 애초에 이 축을 가른 근거다).
+    /// Moves the fault axis. Unlike the run axis there is no transition table: a fault
+    /// can arise and clear from any state, which is why it is a separate axis.
     fn set_fault(&mut self, fault: RobotFaultState) {
         if self.fault == fault {
             return;
@@ -662,34 +652,37 @@ mod tests {
         assert_eq!(rt.run_state(), RobotRunState::Navigating);
     }
 
-    // ── TASK-168 ③ — 수동 조작이 판정에 도달한다 ────────────────────
+    // ── Manual control reaches the dispatch decision ────────────────────
 
-    /// ⚠ **재현 테스트.** 고치기 전에는 이것이 실패한다 — 조이스틱이 잡고 있어도
-    /// 로봇은 자기가 한가하다고 답했고, 관제가 그 로봇에 일을 줄 수 있었다.
+    /// Reproduces the defect where a robot under joystick control still reported itself
+    /// available and could be given work.
     #[test]
     fn a_robot_under_manual_control_does_not_accept_work() {
         let mut rt = make_runtime();
-        assert!(rt.can_dispatch(), "자동·정상·한가 — 받을 수 있어야 한다");
+        assert!(
+            rt.can_dispatch(),
+            "automatic, no fault, idle: must accept work"
+        );
 
         rt.set_teleop_engaged(true);
 
         assert_eq!(rt.mode(), RobotModeState::Manual);
         assert!(
             !rt.can_dispatch(),
-            "사람이 몰고 있는 로봇은 일을 받으면 안 된다"
+            "a robot driven by a person must not accept work"
         );
 
         let task = TaskSpec::new(Uuid::new_v4(), "navigate");
         let err = rt
             .start_navigation(&task, vec![Waypoint::new(5.0, 0.0)])
-            .expect_err("수동 로봇에 주행이 붙으면 안 된다");
+            .expect_err("navigation must not start on a manual robot");
         assert!(
             err.to_string().contains("operating mode (Manual)"),
-            "사유가 축을 말해야 한다: {err}"
+            "the reason must name the axis: {err}"
         );
     }
 
-    /// 놓으면 **직전 모드**로 돌아간다 — 실행 축은 그대로다(모드는 다른 축이다).
+    /// Release restores the previous mode; the run axis is untouched (mode is another axis).
     #[test]
     fn releasing_the_deadman_restores_the_previous_mode() {
         let mut rt = make_runtime();
@@ -697,12 +690,15 @@ mod tests {
         rt.set_teleop_engaged(false);
         assert_eq!(rt.mode(), RobotModeState::Automatic);
         assert!(rt.can_dispatch());
-        assert_eq!(rt.run_state(), RobotRunState::Idle, "실행 축은 안 흔들린다");
+        assert_eq!(
+            rt.run_state(),
+            RobotRunState::Idle,
+            "the run axis is untouched"
+        );
     }
 
-    /// ⚠ **음성 대조** — 정비 중인 로봇에서 조이스틱을 잡았다 놓으면 **자동으로
-    /// 바뀌면 안 된다.** 놓을 때 `Automatic` 으로 되돌리는 구현이면 여기서 걸린다
-    /// (IEC 60204-1 §9.2.3.5 — 소프트웨어가 모드를 고르지 않는다).
+    /// Negative control: grabbing and releasing the joystick on a robot in maintenance must
+    /// not switch it to automatic (IEC 60204-1 §9.2.3.5: software does not choose the mode).
     #[test]
     fn a_teleop_grab_does_not_wipe_a_maintenance_key() {
         let mut rt = make_runtime();
@@ -715,13 +711,13 @@ mod tests {
         assert_eq!(
             rt.mode(),
             RobotModeState::Maintenance,
-            "정비 중인 기계가 조이스틱 한 번에 자동이 되면 안 된다"
+            "one joystick grab must not switch a machine under maintenance to automatic"
         );
         assert!(!rt.can_dispatch());
     }
 
-    /// 같은 값을 다시 쓰면 이벤트를 안 낸다 — 잡은 채로 도는 매 틱마다
-    /// `ModeChanged` 가 나오면 그 채널이 의미를 잃는다.
+    /// Writing the same value again raises no event; a `ModeChanged` on every tick while
+    /// the deadman is held would make the channel meaningless.
     #[test]
     fn holding_the_deadman_does_not_emit_an_event_every_tick() {
         let mut rt = make_runtime();
@@ -744,12 +740,12 @@ mod tests {
             rt.drain_events()
                 .iter()
                 .all(|e| !matches!(e, RuntimeEvent::ModeChanged { .. })),
-            "잡은 채 유지하는 것은 변화가 아니다"
+            "holding the deadman is not a change"
         );
     }
 
-    /// 비상정지는 **이상 축**이 든다. 실행 축은 "아무것도 안 한다"로 내려오고,
-    /// 두 사실이 서로를 덮지 않는다.
+    /// Emergency stop lands on the fault axis. The run axis drops to idle and neither
+    /// fact hides the other.
     #[test]
     fn an_estop_lands_on_the_fault_axis_not_the_run_axis() {
         let mut rt = make_runtime();
@@ -761,8 +757,15 @@ mod tests {
 
         assert_eq!(rt.fault(), RobotFaultState::EmergencyStop);
         assert_eq!(rt.run_state(), RobotRunState::Idle);
-        assert_eq!(rt.mode(), RobotModeState::Automatic, "모드는 안 흔들린다");
-        assert!(!rt.can_dispatch(), "이상이 있으면 일을 안 받는다");
+        assert_eq!(
+            rt.mode(),
+            RobotModeState::Automatic,
+            "the mode is untouched"
+        );
+        assert!(
+            !rt.can_dispatch(),
+            "a robot with a fault does not accept work"
+        );
     }
 
     #[test]
@@ -972,13 +975,12 @@ mod tests {
         assert!(events.is_empty());
     }
 
-    // ── MotionEnvelope plumbing tests (TASK-103 Step 8) ─────────────
+    // ── MotionEnvelope plumbing tests ─────────────
 
     #[test]
     fn tick_and_tick_with_envelope_unrestricted_match() {
-        // Parity: tick() must be bit-identical to
-        // tick_with_envelope(UNRESTRICTED). Guards the delegate so
-        // pre-TASK-103 callers keep their exact trajectories.
+        // Parity: tick() must be bit-identical to tick_with_envelope(UNRESTRICTED), so
+        // callers of the delegate keep their exact trajectories.
         let run = |use_envelope: bool| -> Vec<(f64, f64, f64)> {
             let config = RobotRuntimeConfig::new(Uuid::nil(), Capabilities::new())
                 .with_position(0.0, 0.0, 0.0);

@@ -4,17 +4,17 @@ use crate::types::{DriveProfile, KinematicsModel, VelocityCommand, Waypoint};
 
 /// Path follower — waypoint-following motion controller.
 ///
-/// Despite the historical "planner" naming, this is *path following*, not
-/// path planning. It receives a pre-computed waypoint list (typically from
-/// a `NavigationPort` global planner like A* in the server layer) and
-/// generates velocity commands to follow them sequentially.
+/// This is *path following*, not path planning. It receives a
+/// pre-computed waypoint list (typically from a `NavigationPort` global
+/// planner such as A*) and generates velocity commands to follow them
+/// sequentially.
 ///
 /// For Mecanum robots, the follower exploits omnidirectional movement:
 /// it can strafe laterally instead of always turning first.
 ///
 /// Dynamic obstacle avoidance and local re-planning are the responsibility
 /// of `NavigationPort` implementations (e.g. MPPI under
-/// `algorithms/navigations/`). This module only handles the kinematics-aware
+/// `plugins/strategies/navigations/`). This module only handles the kinematics-aware
 /// waypoint following layer.
 #[derive(Debug)]
 pub struct PathFollower {
@@ -33,7 +33,7 @@ pub struct PathFollower {
     pub angular_gain: f64,
     /// Gentle heading gain for Mecanum facing control. Default: 0.5.
     pub gentle_heading_gain: f64,
-    /// Drive profile for arrival deceleration. When `Some`, the planner
+    /// Drive profile for arrival deceleration. When `Some`, the follower
     /// caps velocity using physics-based arrival deceleration.
     arrival_profile: Option<DriveProfile>,
 }
@@ -373,7 +373,7 @@ mod tests {
         }
     }
 
-    // ── Arrival deceleration tests (TASK-026) ─────────────────────────
+    // ── Arrival deceleration tests ─────────────────────────
 
     #[test]
     fn arrival_decel_reduces_speed_near_goal() {
