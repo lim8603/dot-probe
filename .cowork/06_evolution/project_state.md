@@ -19,7 +19,7 @@
 | 현재 Phase | Build |
 | 활성 Intent | INT-001 ~ INT-008 (Approved) |
 | 활성 Milestone | **MS-007 Solution Client(In Progress) · MS-005 Fleet · MS-008 오더·SW 축** — 병행. 현황 · 범위 = [milestone_registry.md](../04_implementation/milestone_registry.md) |
-| 활성 Task | **TASK-191 자가 등록 + 관리자 활성화(Planned · #212 신설) · TASK-190 전체 주석 정리(Planned). TASK-189 는 #213 에 Done(Master 디자인 검수 = B76 이월). TASK-165 는 S5(MS-006) 만 남았다.** 상세 = §활성 Task 요약 |
+| 활성 Task | **TASK-190 전체 주석 정리(Planned · 계획 승인 #213 · 규칙 = 스킬 `code-comments`) → TASK-192 서버 발 문구 다국어화(Planned · ADR-076 · #213 신설) · TASK-191 자가 등록 + 관리자 활성화(Planned · #212 신설). TASK-189 는 #213 에 Done(Master 디자인 검수 = B76 이월). TASK-165 는 S5(MS-006) 만 남았다.** 상세 = §활성 Task 요약 |
 | 상태 | **Green — #212(2026-09-24)**: 로컬 게이트 전부 그린(서버 전 스위트 `--no-fail-fast` 37 바이너리 · vitest 353 · e2e 130/1 skip · clippy/fmt/tsc/eslint 0) · 미푸시 커밋 61 은 `[skip ci]` 로 쌓아 둔다(10/1 리셋 뒤 첫 푸시는 마커 없이) |
 | 대화 언어 | 한국어 |
 | 작업 문서 언어 | 한국어 |
@@ -77,7 +77,7 @@
 
 > 다음 세션이 바로 시작할 수 있도록 1~3개 우선 행동만 남긴다.
 
-**▶ 다음 (#213 · TASK-189 Done · Master 디자인 검수 = B76) = ① TASK-191 자가 등록 + 관리자 활성화(Plan → Approve 부터 · 로그인 전 쓰기 경로라 보안 먼저). ② TASK-190 전체 주석 정리(S0 규칙 → S1 Rust 크레이트별 병렬 → S2 클라 → S3 측정 · 서브에이전트 = 새 세션이면 `analyst-opus` 정의가 로드된다). ③ TASK-165 S5 는 MS-006 · TASK-134 대기. 시드 재승격 요령 = 라이브 시드 SQL 삭제(`promotion_gates` · `audit_log` · `solutions`) → `npx playwright test --project=seed` → `promotion_gates.checks` 로 판정 확인.
+**▶ 다음 (#213 · TASK-189 Done · TASK-190 계획 승인) = ① TASK-190 S0 — 규칙은 스킬 `code-comments` 로 섰다. 남은 것 = `comment_only_diff.py`(동작 불변 검사) · `comment_lint.py`(재발 방지) · eslint `no-multiple-empty-lines` · 파일럿(`core/probe-math` + `client/src/components/master`) → **Master 가 파일럿 diff 로 밀도 확정** → S1~S5 · S7. ② TASK-192 서버 발 문구 다국어화(ADR-076 · TASK-190 뒤). ③ TASK-191 자가 등록 + 관리자 활성화(Plan → Approve 부터 · 로그인 전 쓰기 경로라 보안 먼저). ④ TASK-165 S5 는 MS-006 · TASK-134 대기. 시드 재승격 요령 = 라이브 시드 SQL 삭제(`promotion_gates` · `audit_log` · `solutions`) → `npx playwright test --project=seed` → `promotion_gates.checks` 로 판정 확인.
 
 상시 —
 💬 **비교 · 배포 · 관제 규칙은 묶어서 나중에 = B60** (Master #198) — 기본 기능이 어느 정도 완료되면 한 번에 재검토한다.
@@ -200,6 +200,8 @@
 ---
 
 ## 최근 승인된 결정
+
+**#213 (2026-09-24)**: **TASK-189 종료** — Master 디자인 검수는 B76 백로그 · **TASK-190 계획 승인**(목표 여섯 · G1~G10 · S0~S7 · 테스트 이름 · 단언 메시지 영문 G8) · **주석 규칙 = 프로젝트 스킬 `.claude/skills/code-comments/`**(`.claude/` 는 `settings.local.json` 만 제외하고 추적) · **ADR-076 서버는 코드 + 인자, 화면이 번역**(→ TASK-192 · TASK-190 에서 분리).
 
 **#212 (2026-09-24)**: **디자인 리뷰 R1~R26 = 권고대로**(「깔끔하고 모던한 UI 가 되는 방향이면」 — 계약 없는 칸 걷기 · 낱말 「개체」/패키지 · 릴리즈 · 설치본 · 날짜 `YYYY-MM-DD` · 단위 셀 한 벌(#204 번복) · 칸 설명 → 툴팁/안내 · 솔루션 편집 토글 · 배경 위저드 전면 · 추가 폼 필수만 등, 표 = 세션 로그 #212 §2) · **관리자는 개발자 계정을 고치지도 지우지도 못한다**(비밀번호 · 잠금 · 삭제 포함) · **자가 등록은 열어 두고 관리자가 사용자 화면에서 활성화**(#140 재확인 → TASK-191 · 규칙 31 에 한 문장) · **서브에이전트 effort 고정**(sonnet = max · opus = medium — 정의 파일 `worker-sonnet` · `analyst-opus`).
 
