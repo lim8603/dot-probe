@@ -40,11 +40,10 @@ pub struct SystemSnapshot {
     /// mounts present".
     pub disks: Option<Vec<DiskIndicators>>,
 
-    /// Storage I/O indicators. Always `None` in the first revision of this
-    /// crate — I/O saturation on Linux requires `/proc/pressure/io` (PSI)
-    /// parsing and on Windows requires direct PDH `PhysicalDisk` queries;
-    /// both live outside `sysinfo` 0.38's surface. Expected to become
-    /// populated in a follow-up task.
+    /// Storage I/O indicators, read outside `sysinfo`: `/proc/pressure/io`
+    /// (PSI) on Linux and a PDH `PhysicalDisk` query on Windows. `None` on
+    /// other platforms, when the source is missing, while the Windows counter
+    /// warms up, or when a read fails.
     pub io: Option<IoIndicators>,
 }
 
@@ -63,8 +62,8 @@ pub struct CpuIndicators {
     /// Excess demand as a fraction of available capacity. Range `[0.0, ∞)`.
     ///
     /// - `0.0` — no waiting work beyond what cores can handle.
-    /// - `1.0` — demand exceeds capacity by one full core-worth of queued
-    ///   work (i.e. the system could absorb `core_count` more threads).
+    /// - `1.0` — queued work equals the full capacity: `core_count` threads
+    ///   waiting beyond what the cores are running.
     /// - `> 1.0` — over-subscribed, latency-sensitive tasks are likely to
     ///   miss deadlines.
     ///
@@ -146,8 +145,8 @@ pub struct DiskIndicators {
 
 /// Storage I/O indicators.
 ///
-/// Not populated in this revision of the crate — see
-/// [`SystemSnapshot::io`].
+/// See [`SystemSnapshot::io`] for where the value comes from and when it is
+/// absent.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct IoIndicators {
     /// Fraction of time storage requests were queued and waiting, averaged
@@ -320,8 +319,7 @@ mod tests {
             pressure: 1.5,
             global_usage_raw_percent: 100.0,
         };
-        // pressure > 1.0 signals "beyond saturation" — this is just a
-        // conformance test for the documented range contract.
+        // Pins the documented range contract: above 1.0 means beyond saturation.
         assert!(c.pressure > 1.0);
     }
 

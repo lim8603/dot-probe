@@ -16,9 +16,8 @@ thiserror = { workspace = true }
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 sysinfo = "0.38"
 
-# TASK-124: Windows-only PDH `PhysicalDisk` query for I/O saturation. Pinned
-# to the same major version sysinfo already pulls transitively to avoid
-# duplicate copies in the dependency graph.
+# Windows-only PDH `PhysicalDisk` query for I/O saturation. Pinned to the
+# version sysinfo already pulls in, so the graph holds one copy.
 [target.'cfg(target_os = "windows")'.dependencies]
 windows = { version = "0.62", features = [
     "Win32_System_Performance",
@@ -29,13 +28,10 @@ windows = { version = "0.62", features = [
 serde_json = { workspace = true }
 
 [lints.rust]
-# NOTE (TASK-124): The crate holds Windows PDH FFI (io_backend::windows_pdh)
-# which requires `unsafe` blocks. Workspace default `unsafe_code = "forbid"`
-# cannot be overridden by `#[allow(unsafe_code)]`, so this crate downgrades
-# the lint to `deny` and gates the specific FFI functions with
-# `#[allow(unsafe_code)]`. All other workspace lints remain in force through
-# the default Rust lint levels. See coding_convention.md Appendix C.9 for
-# the analogous `probe-proto` (tonic-build) precedent.
+# The crate holds Windows PDH FFI (`io_backend::windows_pdh`), which needs
+# `unsafe` blocks. The workspace `unsafe_code = "forbid"` cannot be overridden
+# by `#[allow(unsafe_code)]`, so this crate opts out of the workspace tables,
+# downgrades the lint to `deny` and allows it only on the FFI functions.
 unsafe_code = "deny"
 
 [lints.clippy]
@@ -43,8 +39,8 @@ unsafe_code = "deny"
 # it clippy refuses the table (`lint_groups_priority`).
 all = { level = "deny", priority = -1 }
 pedantic = { level = "warn", priority = -1 }
-# Mirrors `[workspace.lints.clippy]` — this crate opts out of the workspace
-# table only for `unsafe_code`, so the RSK-014 ③ gate has to be restated here
-# or it would have a hole exactly where the OS calls live.
+# Mirrors `[workspace.lints.clippy]`. Opting out of the workspace tables for
+# `unsafe_code` drops these too, so they are restated here; otherwise the
+# no-unwrap gate would have a hole exactly where the OS calls live.
 unwrap_used = "deny"
 expect_used = "deny"

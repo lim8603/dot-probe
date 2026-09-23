@@ -11,7 +11,7 @@
 //!
 //! Any platform-level failure (missing PSI file, PDH open error) degrades
 //! gracefully to `None` so the rest of [`crate::SystemSnapshot`] remains
-//! populated. See TASK-124.
+//! populated.
 //!
 //! This module is `pub(crate)` — consumers interact via
 //! [`crate::SystemSnapshot::io`], never with the backend directly.
@@ -213,17 +213,17 @@ mod windows_pdh {
                 )
             };
             if status != ERROR_SUCCESS.0 {
-                // SAFETY: Release the query handle we successfully opened
-                // above to avoid leaking it when counter-add fails.
+                // SAFETY: `query` was opened above and nothing else holds it;
+                // closing it once here keeps a failed counter-add from leaking it.
                 unsafe {
                     let _ = PdhCloseQuery(query);
                 }
                 return None;
             }
 
-            // First collect primes the counter for delta-based computation
-            // on the second call. The first formatted value is always zero.
-            // SAFETY: FFI call with valid query handle.
+            // The first collect primes the rate counter, whose first formatted
+            // value is always zero.
+            // SAFETY: `query` is a valid handle opened above.
             let _ = unsafe { PdhCollectQueryData(query) };
 
             Some(Self {

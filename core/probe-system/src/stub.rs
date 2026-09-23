@@ -22,7 +22,7 @@ pub struct StubSystemMonitor {
     exhaustion: StubExhaustion,
     platform: PlatformInfo,
     /// `(pid, exe_name)` pairs the stub reports as live, for
-    /// [`process_matches`](SystemMonitorPort::process_matches) (B46). Empty by
+    /// [`process_matches`](SystemMonitorPort::process_matches). Empty by
     /// default — nothing is running unless a test says so.
     live_processes: Vec<(u32, String)>,
 }
@@ -79,7 +79,7 @@ impl StubSystemMonitor {
     }
 
     /// Report `(pid, exe_name)` as a live process — for tests exercising the
-    /// `Unresponsive` recovery path (B46).
+    /// `Unresponsive` recovery path.
     #[must_use]
     pub fn with_live_process(mut self, pid: u32, exe_name: impl Into<String>) -> Self {
         self.live_processes.push((pid, exe_name.into()));
@@ -133,7 +133,7 @@ impl SystemMonitorPort for StubSystemMonitor {
     fn kill_matching(&mut self, pid: u32, exe_name: &str) -> Result<bool, SystemError> {
         // Removing the matching entry models the process dying, so a later
         // `process_matches` reads it as gone — that is what lets a test drive
-        // Unresponsive → force-stop → Stopped (B46-B).
+        // Unresponsive → force-stop → Stopped.
         let before = self.live_processes.len();
         self.live_processes
             .retain(|(p, name)| !(*p == pid && name.eq_ignore_ascii_case(exe_name)));
@@ -252,8 +252,8 @@ mod tests {
 
     #[test]
     fn stub_works_for_wasm_target_compilation() {
-        // Compile-time smoke: StubSystemMonitor has no cfg gates, so this
-        // test exists primarily to document that wasm consumers can use it.
+        // StubSystemMonitor has no cfg gates; this documents that wasm
+        // consumers can use it.
         let mut stub = StubSystemMonitor::repeating(vec![make_snap(0)]);
         assert!(stub.snapshot().is_ok());
     }

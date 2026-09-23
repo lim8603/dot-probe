@@ -65,8 +65,7 @@ impl SysinfoBackend {
         let raw_percent = self.system.global_cpu_usage();
         let utilization = f64::from(raw_percent) / 100.0;
         let la_one = System::load_average().one;
-        // SAFETY: core_count is `usize` with a real CPU upper bound (≪ 2^52),
-        // so precision loss via f64 is impossible.
+        // Core counts are far below 2^52, so the f64 cast is exact.
         #[allow(clippy::cast_precision_loss)]
         let core_f = core_count as f64;
         let pressure = platform_cpu_pressure(la_one, core_f);
@@ -87,9 +86,8 @@ impl SysinfoBackend {
         let available = self.system.available_memory();
         let swap_total = self.system.total_swap();
         let swap_used = self.system.used_swap();
-        // SAFETY: byte counts fit within `u64::MAX`; f64 precision only
-        // degrades above 2^53 bytes (~9 PB) — not reachable on realistic
-        // hosts.
+        // f64 loses precision only above 2^53 bytes (~9 PB), which no host
+        // reaches.
         #[allow(clippy::cast_precision_loss)]
         let available_ratio = available as f64 / total as f64;
         let swap_in_use_ratio = if swap_total == 0 {
@@ -110,10 +108,11 @@ impl SysinfoBackend {
         })
     }
 
-    // `sysinfo` does not signal disk-enumeration failure separately, so this
-    // helper always succeeds; the `SystemSnapshot::disks` field stays
-    // `Option<_>` so future backends can report enumeration failure by
-    // returning `None` at the call site.
+    /// Per-mount disk indicators.
+    ///
+    /// `sysinfo` does not signal disk-enumeration failure separately, so this
+    /// always succeeds; `SystemSnapshot::disks` stays `Option<_>` so other
+    /// backends can report enumeration failure as `None`.
     fn build_disk_indicators(&mut self) -> Vec<DiskIndicators> {
         self.disks.refresh(true);
         self.disks
@@ -125,8 +124,7 @@ impl SysinfoBackend {
                 let available_ratio = if total == 0 {
                     0.0
                 } else {
-                    // SAFETY: byte counts within u64 range, f64 precision
-                    // only degrades above 2^53 bytes — not reachable.
+                    // f64 loses precision only above 2^53 bytes.
                     #[allow(clippy::cast_precision_loss)]
                     let r = available as f64 / total as f64;
                     r
@@ -149,8 +147,7 @@ impl SystemMonitorPort for SysinfoBackend {
         let cpu = self.build_cpu_indicators(core_count);
         let memory = self.build_memory_indicators();
         let disks = Some(self.build_disk_indicators());
-        // SAFETY: elapsed().as_millis() returns u128; Probe process lifetimes
-        // will not exceed u64::MAX milliseconds (~584 million years).
+        // `as_millis()` is u128; u64 milliseconds cover ~584 million years.
         #[allow(clippy::cast_possible_truncation)]
         let timestamp_ms = self.epoch.elapsed().as_millis() as u64;
 
@@ -187,9 +184,10 @@ impl SystemMonitorPort for SysinfoBackend {
             .map(sysinfo::Disk::total_space)
             .sum();
 
-        // 정렬은 계약이다 — 순서가 흔들리면 같은 기계의 두 번 읽기가 달라 보이고,
-        // 지문으로 쓸 수 없게 된다. 루프백·전부 0 인 주소는 어느 기계에나 있어
-        // 판별에 기여하지 않으므로 뺀다.
+        // Sorting is part of the contract: if the order moved, two readings of
+        // the same machine would differ and the list could not serve as a
+        // fingerprint. The all-zero address (loopback and similar) is on every
+        // machine and tells nothing apart, so it is dropped.
         let mut mac_addresses: Vec<String> = sysinfo::Networks::new_with_refreshed_list()
             .values()
             .map(|net| net.mac_address().to_string().to_lowercase())
@@ -244,9 +242,7 @@ impl SystemMonitorPort for SysinfoBackend {
 }
 
 /// Whether `process`'s executable file name matches `exe_name`
-/// (case-insensitive) — the pid-reuse guard shared by
-/// [`SystemMonitorPort::process_matches`] and
-/// [`SystemMonitorPort::kill_matching`].
+/// (case-insensitive) — the pid-reuse guard.
 ///
 /// Matches the file name, not the full path: the agent knows the launch
 /// command's name, and `exe()` may be absolute or (rarely) empty depending on OS
@@ -295,12 +291,12 @@ mod platform_tests {
         assert_eq!(first.core_count, second.core_count);
         assert!(
             first.mac_addresses.windows(2).all(|w| w[0] <= w[1]),
-            "정렬은 계약이다: {:?}",
+            "sorting is part of the contract: {:?}",
             first.mac_addresses
         );
     }
 
-    /// B46 — `process_matches` finds a live process by pid **and** name, and the
+    /// `process_matches` finds a live process by pid **and** name, and the
     /// name check makes a stale pid (reused by something else) read as "not ours"
     /// rather than a false positive that force-kill would act on.
     #[test]
@@ -332,7 +328,7 @@ mod platform_tests {
     #[cfg(not(target_os = "windows"))]
     const SLEEPER: (&str, &[&str], &str) = ("sleep", &["30"], "sleep");
 
-    /// B46-B — `kill_matching` force-kills a real child by pid, but the name
+    /// `kill_matching` force-kills a real child by pid, but the name
     /// guard makes a wrong-name call a no-op (never kills the wrong process), and
     /// a pid nothing holds reads as "already down".
     #[test]
@@ -486,8 +482,8 @@ mod tests {
         }
         #[cfg(target_os = "windows")]
         {
-            // Windows: queue==cores means pressure 1.0 (one core-worth
-            // waiting in addition to running threads).
+            // Windows: queue==cores means pressure 1.0 (one waiting thread
+            // per core on top of the running ones).
             let p = platform_cpu_pressure(4.0, 4.0);
             assert!((p - 1.0).abs() < f64::EPSILON);
         }

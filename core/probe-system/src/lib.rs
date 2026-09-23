@@ -4,9 +4,8 @@
 //! memory, disk, I/O). It is a **pure data producer** in the sense of having
 //! no side effects (no event emission, no threshold evaluation, no alarm
 //! routing), but it is **not** raw: the crate's core responsibility is to
-//! normalize platform-specific semantics at the source so that consumers
-//! (Agent telemetry, Robot Server self-protection) can apply a single
-//! threshold policy without branching on the host OS.
+//! normalize platform-specific semantics at the source so that consumers can
+//! apply a single threshold policy without branching on the host OS.
 //!
 //! # Consumer indicator catalog
 //!
@@ -94,8 +93,8 @@ pub trait SystemMonitorPort {
     /// different lifetimes, not because they come from different places. The
     /// snapshot answers "how busy is it right now" and belongs on a stream;
     /// this answers "what machine is this" and is worth pulling once. Folding
-    /// the static fields into every frame is what today's health report does,
-    /// and it pays for them in standing bandwidth forever.
+    /// the static fields into every frame would pay for them in standing
+    /// bandwidth forever.
     ///
     /// Static is not immutable. RAM gets added, disks get swapped, the OS
     /// gets upgraded. Callers that cache this should carry a revision marker
@@ -107,7 +106,7 @@ pub trait SystemMonitorPort {
     fn platform(&mut self) -> Result<PlatformInfo, SystemError>;
 
     /// Whether an OS process with `pid` is alive **and** its executable's file
-    /// name matches `exe_name` (B46).
+    /// name matches `exe_name`.
     ///
     /// The name check guards against pid reuse: after a crash the OS may hand a
     /// dead process's pid to something unrelated, and a caller that force-kills on
@@ -116,19 +115,20 @@ pub trait SystemMonitorPort {
     /// positive.
     ///
     /// This is how the agent tells *"the process it launched is still running but
-    /// has stopped answering"* (→ a 5th, `Unresponsive` state) apart from *"the
-    /// process is gone"* (`Stopped`) after it has lost the child handle across its
-    /// own restart — the OS process list is the only source that survives that.
+    /// has stopped answering"* (`Unresponsive`) apart from *"the process is gone"*
+    /// (`Stopped`) after it has lost the child handle across its own restart — the
+    /// OS process list is the only source that survives that.
     ///
     /// # Errors
     /// Returns [`SystemError`] when the process table cannot be read at all.
     fn process_matches(&mut self, pid: u32, exe_name: &str) -> Result<bool, SystemError>;
 
     /// Force-kill the OS process `pid`, but **only if** its executable file name
-    /// still matches `exe_name` (B46-B) — the same pid-reuse guard as
+    /// still matches `exe_name` — the same pid-reuse guard as
     /// [`process_matches`](Self::process_matches).
     ///
-    /// This is the force-stop path for an [`Unresponsive`] managed process: its
+    /// This is the force-stop path for an `Unresponsive` managed process (alive in
+    /// the OS but not answering `Alive`): its
     /// handle was lost to an agent restart, so the only way to take it down is by
     /// the persisted pid, and the name check is what keeps a stale (reused) pid
     /// from making force-stop kill an unrelated process.
@@ -138,8 +138,6 @@ pub trait SystemMonitorPort {
     /// something with a different name (a reused pid). In both `false` cases the
     /// managed process is not running, so the caller treats it as "already down"
     /// — never as licence to kill the wrong process.
-    ///
-    /// [`Unresponsive`]: process alive in the OS but not answering `Alive`.
     ///
     /// # Errors
     /// Returns [`SystemError`] when the process table cannot be read at all.
