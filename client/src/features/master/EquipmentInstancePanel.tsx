@@ -11,8 +11,6 @@ import { useCrudGridModels } from '../../hooks/useCrudGridModels';
 import { type components } from '../../api/types';
 import { useOrganizations, useOrganizationLabel } from './useOrganizations';
 import { useBatchPrefix } from '../settings/useSettings';
-import { formatPortSummary } from './equipmentPorts';
-import { portsOf, summarizePorts } from '../../components/master/equipmentPortList';
 
 type EquipmentType = components['schemas']['EquipmentType'];
 type Equipment = components['schemas']['Equipment'];
@@ -63,7 +61,7 @@ export default function EquipmentInstancePanel({
   /** 값이 바뀌면 목록을 다시 읽는다 — 카드가 저장 · 교체한 뒤. */
   refreshToken: number;
 }) {
-  const { t, i18n } = useTranslation('solution');
+  const { t } = useTranslation('solution');
   const crud = useCrudResource<Equipment, UpsertEquipment>('equipments', {
     filters: { type_id: type.id },
   });
@@ -73,7 +71,6 @@ export default function EquipmentInstancePanel({
   const unplacedOnly = crud.query.filters.placed === 'false';
   const [batchOpen, setBatchOpen] = useState(false);
   const defaultPrefix = useBatchPrefix('equipment');
-  const portSummary = formatPortSummary(type.ports, t);
   // 삭제 확인만 쓴다 — 편집은 카드에서 한다.
   const noForm = useCallback(() => undefined, []);
   const edit = useCrudEditDialog<Equipment, UpsertEquipment>(crud, noForm);
@@ -95,24 +92,21 @@ export default function EquipmentInstancePanel({
 
   const columns: GridColDef[] = useMemo(
     () => [
-      { field: 'name', headerName: t('equipments.instances.columns.name'), flex: 1, minWidth: 150 },
+      { field: 'name', headerName: t('equipments.instances.columns.name'), flex: 1, minWidth: 100 },
       {
         // 「설치 위치」 = 이 개체를 가리키는 도면(솔루션 · 라이프사이클). 없으면 「미배치」.
         field: 'placements',
         headerName: t('equipments.instances.columns.placement'),
         flex: 1,
-        minWidth: 140,
+        minWidth: 100,
         sortable: false,
         renderCell: (params) => {
           const placements = placementsOf(params.row as Equipment);
           if (placements.length === 0) {
             return (
-              <Chip
-                color="warning"
-                variant="outlined"
-                label={t('equipments.instances.unplaced')}
-                sx={{ height: 22, fontSize: 11.5 }}
-              />
+              <Typography variant="body2" color="warning.main" noWrap>
+                {t('equipments.instances.unplaced')}
+              </Typography>
             );
           }
           const first = placements[0];
@@ -132,69 +126,44 @@ export default function EquipmentInstancePanel({
         },
       },
       {
-        field: 'ports',
-        headerName: t('equipments.instances.columns.ports'),
-        width: 118,
-        sortable: false,
-        renderCell: (params) => (
-          <Typography variant="body2" noWrap>
-            {summarizePorts(portsOf((params.row as Equipment).ports), t)}
-          </Typography>
-        ),
-      },
-      {
         field: 'organization_id',
         headerName: t('equipments.instances.columns.organization'),
-        width: 140,
+        flex: 1,
+        minWidth: 90,
         sortable: false,
         valueFormatter: (value: string | null) => orgLabel(value),
       },
-      {
-        field: 'created_at',
-        headerName: t('equipments.instances.columns.registeredAt'),
-        width: 150,
-        valueFormatter: (value: string) => new Date(value).toLocaleDateString(i18n.language),
-      },
     ],
-    [t, i18n.language, orgLabel],
+    [t, orgLabel],
   );
 
   return (
     <Box>
       <CrudTable
         header={
-      <Stack direction="row" alignItems="center" spacing={1}>
-        <Typography variant="subtitle2" sx={{ fontWeight: 600 }}>
-          {t('equipments.instances.title')}
-        </Typography>
-        <Chip
-          label={crud.total}
-          color="primary"
-          variant="outlined"
-          sx={{ height: 20, fontSize: 11.5, fontWeight: 700 }}
-        />
-        {/* 「포트」 = 타입의 포트 배열 요약 — 개체 포트가 이 배열을 따른다(ADR-066 결정 4). */}
-        <Chip
-          variant="outlined"
-          label={portSummary ?? t('equipments.ports.none')}
-          sx={{ height: 20, fontSize: 11.5, color: portSummary ? 'text.secondary' : 'text.disabled' }}
-        />
-        <Box sx={{ flex: 1 }} />
-        {/* 「전체 | 미배치」 — 서버 `placed` 그림자 필터(0041). */}
-        {/* 고른 좁힘 칩 = 옅은 primary 바탕 + 외곽선(A1 필터 칩과 같은 꼴). */}
-        <Chip
-          label={t('equipments.instances.filterAll')}
-          color={unplacedOnly ? 'default' : 'primary'}
-          variant="outlined"
-          onClick={() => crud.patchFilter('placed', '')}
-        />
-        <Chip
-          label={t('equipments.instances.filterUnplaced')}
-          color={unplacedOnly ? 'primary' : 'default'}
-          variant="outlined"
-          onClick={() => crud.patchFilter('placed', 'false')}
-        />
-      </Stack>
+          <Stack direction="row" alignItems="center" spacing={1}>
+            <Typography variant="subtitle2">{t('equipments.instances.title')}</Typography>
+            <Chip
+              label={crud.total}
+              color="primary"
+              variant="outlined"
+              sx={{ height: 20, fontSize: 11.5, fontWeight: 700 }}
+            />
+            <Box sx={{ flex: 1 }} />
+            {/* 「전체 | 미배치」 — 서버 `placed` 그림자 필터(0041). 고른 칩 = 옅은 primary(A1). */}
+            <Chip
+              label={t('equipments.instances.filterAll')}
+              color={unplacedOnly ? 'default' : 'primary'}
+              variant="outlined"
+              onClick={() => crud.patchFilter('placed', '')}
+            />
+            <Chip
+              label={t('equipments.instances.filterUnplaced')}
+              color={unplacedOnly ? 'primary' : 'default'}
+              variant="outlined"
+              onClick={() => crud.patchFilter('placed', 'false')}
+            />
+          </Stack>
         }
         columns={columns}
         rows={crud.items}

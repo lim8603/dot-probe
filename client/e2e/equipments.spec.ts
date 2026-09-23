@@ -222,7 +222,7 @@ test('설비 타입·개체 2-tier — 범용 시드·포트 배열·치수·일
   await portDetail.getByLabel('오프셋 Z').fill('900');
   await card.getByTestId('edit-toggle-save').click();
   await expect(card.getByTestId('edit-toggle-save')).toBeHidden();
-  await expect(rowByName(page, unitNames[0]).getByText('2포트 · 비활성 1')).toBeVisible();
+  await expect(card.getByText('2포트 · 비활성 1')).toBeVisible();
 
   // API: 개체는 타입을 가리키고, 종류·타입 이름을 타입에서 읽는다.
   const unitList = (await (

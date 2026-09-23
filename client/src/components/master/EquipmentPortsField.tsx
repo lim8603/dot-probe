@@ -1,9 +1,10 @@
 import { useState } from 'react';
-import { Chip, FormControlLabel, Stack, Switch, TextField, Typography } from '@mui/material';
+import { Button, Chip, FormControlLabel, Stack, Switch, TextField, Typography } from '@mui/material';
 import { useTranslation } from 'react-i18next';
 
 import { type components } from '../../api/types';
 import { type CellArray, listGeometryOf } from './cellArray';
+import { CardRow, CardValue } from './CardRow';
 import { type EquipmentPort, directionOf, summarizePorts } from './equipmentPortList';
 import { PortDirectionField, PortOffsetField } from './portFields';
 import PortLayout from './PortLayout';
@@ -20,6 +21,7 @@ type Protocol = components['schemas']['Protocol'];
  * **바로 아래** 한 자리다(M10).
  *
  * 통신 ID 는 **규약 매체가 RF 일 때만** 선다 — IR 은 마주봄이 주소다(ADR-061 · 규칙 24).
+ * 읽기에서 고른 포트는 라벨 왼쪽 · 값 오른쪽 행으로 읽는다(규칙 36) — 입력칸은 편집 중에만 선다.
  */
 export default function EquipmentPortsField({
   value,
@@ -64,11 +66,15 @@ export default function EquipmentPortsField({
 
   return (
     <Stack spacing={1} data-testid="equipment-ports">
-      <Stack direction="row" alignItems="center" spacing={1}>
-        <Typography variant="subtitle2" sx={{ fontWeight: 600 }}>
+      <Stack direction="row" alignItems="baseline" spacing={1}>
+        <Typography variant="subtitle2" sx={{ flex: 1 }}>
           {t('equipments.instances.ports.title')}
         </Typography>
-        <Chip variant="outlined" label={summarizePorts(value, t)} sx={{ height: 20, fontSize: 11.5 }} />
+        {value.length > 0 && (
+          <Typography variant="caption" color="text.secondary">
+            {summarizePorts(value, t)}
+          </Typography>
+        )}
       </Stack>
 
       {value.length === 0 ? (
@@ -110,7 +116,61 @@ export default function EquipmentPortsField({
         />
       )}
 
-      {selected && (
+      {value.length > 0 && (
+        <Stack direction="row" alignItems="center" spacing={1}>
+          <Typography variant="caption" color={selectedIds.length > 0 ? 'primary' : 'text.secondary'} sx={{ flex: 1 }}>
+            {selectedIds.length > 0
+              ? t('cellArray.selectedCount', { count: selectedIds.length })
+              : t('cellArray.noneSelected')}
+          </Typography>
+          <Button
+            variant="outlined"
+            color="inherit"
+            onClick={() => setSelectedIds(selectedIds.length === value.length ? [] : value.map((p) => p.id))}
+          >
+            {selectedIds.length === value.length ? t('cellArray.deselect') : t('cellArray.selectAll')}
+          </Button>
+        </Stack>
+      )}
+
+      {selected && !editable && (
+        <Stack
+          data-testid="equipment-port-selected"
+          sx={{ px: 1.5, py: 0.75, borderRadius: 1, border: 1, borderColor: 'divider', bgcolor: 'probe.bgSubtle' }}
+        >
+          <CardRow label={<Chip color="primary" variant="outlined" label={t('equipments.instances.ports.title')} />}>
+            <CardValue dim={false}>
+              {selectedIds.length > 1 ? t('cellArray.selectedCount', { count: selectedIds.length }) : selected.id}
+            </CardValue>
+          </CardRow>
+          {selectedIds.length === 1 && (
+            <CardRow label={t('equipments.instances.ports.alias')}>
+              <CardValue>{selected.label || '—'}</CardValue>
+            </CardRow>
+          )}
+          <CardRow label={t('port.direction')}>
+            <CardValue>{t(`port.directionOption.${directionOf(selected.direction)}`)}</CardValue>
+          </CardRow>
+          <CardRow label={t('port.protocol')}>
+            <CardValue>{protocolName(selected) ?? t('port.protocolNone')}</CardValue>
+          </CardRow>
+          {usesCommId(selected) && (
+            <CardRow label={t('equipments.instances.ports.commId')}>
+              <CardValue>{selected.comm_id || '—'}</CardValue>
+            </CardRow>
+          )}
+          {(['x', 'y', 'z'] as const).map((axis) => (
+            <CardRow key={axis} label={`${t('port.offset')} ${t(`port.offsetAxis.${axis}`)} · mm`}>
+              <CardValue>{offsetMixed ? t('cellArray.multipleValues') : (selected.offset?.[axis] ?? '—')}</CardValue>
+            </CardRow>
+          ))}
+          <CardRow label={t('equipments.instances.ports.use')}>
+            <CardValue>{t(selected.enabled !== false ? 'port.useOn' : 'port.useOff')}</CardValue>
+          </CardRow>
+        </Stack>
+      )}
+
+      {selected && editable && (
         <Stack
           spacing={1}
           data-testid="equipment-port-selected"

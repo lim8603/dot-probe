@@ -1,16 +1,13 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Controller, useForm, useWatch } from 'react-hook-form';
-import { Autocomplete, Box, Chip, Divider, Stack, TextField, Typography } from '@mui/material';
+import { Autocomplete, Box, Button, Chip, Divider, Stack, TextField, Typography } from '@mui/material';
 import { useTranslation } from 'react-i18next';
 
 import { apiClient } from '../../api/client';
 import { ApiError, type Paged, type components } from '../../api/types';
 import { useAppDispatch } from '../../app/hooks';
 import { normalizeChips } from '../../components/chips';
-import { Edit as EditIcon, SwapHoriz } from '../../components/icons';
-import RowIconButton from '../../components/CrudTable/RowIconButton';
 import { CardRow } from '../../components/master/CardRow';
-import { RIGHT_INPUT } from '../../components/master/fieldStyles';
 import EditToggleBar from '../../components/master/EditToggleBar';
 import EquipmentPortsField from '../../components/master/EquipmentPortsField';
 import TypeSwapDialog, { type SwapOption } from '../../components/master/TypeSwapDialog';
@@ -206,50 +203,51 @@ export default function EquipmentUnitCard({
   const props = propertiesOf(unit);
   return (
     <Stack sx={{ height: '100%', minHeight: 0 }} data-testid="equipment-unit-card">
-      <Stack direction="row" alignItems="center" spacing={0.5} sx={{ px: 2, pt: 1.75, pb: 1.25, flex: 'none' }}>
-        <Box sx={{ minWidth: 0, flex: 1 }}>
-          <Typography sx={{ fontSize: 11.5, fontWeight: 600, color: 'text.disabled' }}>
-            {t('equipments.instances.card.title')}
-          </Typography>
-          <Typography component="h3" noWrap sx={{ fontSize: 16, fontWeight: 600 }}>
+      <Stack direction="row" alignItems="baseline" spacing={1} sx={{ px: 2, pt: 1.75, pb: 1.25, flex: 'none' }}>
+        <Typography variant="h5" component="h2" sx={{ flex: 1 }}>
+          {t('equipments.instances.card.title')}
+        </Typography>
+        <Typography variant="caption" color="text.secondary" noWrap sx={{ minWidth: 0 }}>
+          {type.name}
+        </Typography>
+      </Stack>
+      <Divider />
+      {/* 개체 머리 = 이름 + 회색 외곽선 글자 버튼(규칙 38 · 디자인 답 7ⓔ). 편집 중에는 이름이 입력으로 풀린다. */}
+      <Stack direction="row" alignItems="center" spacing={1} sx={{ px: 2, pt: 1.5, flex: 'none' }}>
+        {editing ? (
+          <Controller
+            name="name"
+            control={form.control}
+            rules={{ validate: (v) => v.trim().length > 0 || t('equipments.validation.nameRequired') }}
+            render={({ field, fieldState }) => (
+              <TextField
+                {...field}
+                fullWidth
+                error={!!fieldState.error}
+                helperText={fieldState.error?.message}
+                slotProps={{ htmlInput: { 'aria-label': t('equipments.instances.form.name') } }}
+              />
+            )}
+          />
+        ) : (
+          <Typography component="h3" variant="h6" noWrap sx={{ flex: 1, minWidth: 0 }}>
             {unit.name}
           </Typography>
-        </Box>
+        )}
         {canWrite && !editing && (
           <>
-            <RowIconButton title={t('equipments.instances.swap.action')} color="primary" onClick={() => void openSwap()}>
-              <SwapHoriz />
-            </RowIconButton>
-            <RowIconButton title={t('equipments.instances.card.edit')} onClick={() => setEditing(true)} data-testid="unit-card-edit">
-              <EditIcon />
-            </RowIconButton>
+            <Button variant="outlined" color="inherit" onClick={() => void openSwap()}>
+              {t('equipments.instances.swap.action')}
+            </Button>
+            <Button variant="outlined" color="inherit" onClick={() => setEditing(true)} data-testid="unit-card-edit">
+              {t('equipments.instances.card.edit')}
+            </Button>
           </>
         )}
       </Stack>
-      <Divider />
 
       <Box sx={{ flex: 1, minHeight: 0, overflowY: 'auto', px: 2, py: 1.5 }}>
         <Stack spacing={0.25}>
-          <CardRow label={t('equipments.instances.form.name')}>
-            {editing ? (
-              <Controller
-                name="name"
-                control={form.control}
-                rules={{ validate: (v) => v.trim().length > 0 || t('equipments.validation.nameRequired') }}
-                render={({ field, fieldState }) => (
-                  <TextField
-                    {...field}
-                    fullWidth
-                    error={!!fieldState.error}
-                    helperText={fieldState.error?.message}
-                    slotProps={{ htmlInput: { ...RIGHT_INPUT.htmlInput, 'aria-label': t('equipments.instances.form.name') } }}
-                  />
-                )}
-              />
-            ) : (
-              <Typography noWrap>{unit.name}</Typography>
-            )}
-          </CardRow>
           <CardRow label={t('equipments.instances.columns.organization')}>
             {editing ? (
               <Controller
@@ -308,14 +306,14 @@ export default function EquipmentUnitCard({
                 {placements.join(' · ')}
               </Typography>
             ) : (
-              <Chip color="warning" variant="outlined" label={t('equipments.instances.unplaced')} />
+              <Typography color="warning.main">{t('equipments.instances.unplaced')}</Typography>
             )}
           </CardRow>
           <CardRow label={t('equipments.instances.columns.registeredAt')}>
             <Typography color="text.secondary">{new Date(unit.created_at).toLocaleDateString(i18n.language)}</Typography>
           </CardRow>
-          <CardRow label={t('equipments.instances.form.propertiesJson')}>
-            {editing ? (
+          {editing ? (
+            <CardRow label={t('equipments.instances.form.propertiesJson')}>
               <Controller
                 name="propertiesJson"
                 control={form.control}
@@ -331,14 +329,21 @@ export default function EquipmentUnitCard({
                   />
                 )}
               />
-            ) : Object.keys(props).length > 0 ? (
-              <Typography noWrap sx={{ fontFamily: MONO_FONT, fontSize: 12.5 }} title={JSON.stringify(props)}>
-                {JSON.stringify(props)}
-              </Typography>
-            ) : (
-              <Typography color="text.disabled">—</Typography>
-            )}
-          </CardRow>
+            </CardRow>
+          ) : (
+            // 읽기는 키마다 한 행 — 라벨은 타입 제원과 같은 낱말이다(JSON 을 화면 낱말로 쓰지 않는다 · 규칙 37).
+            Object.entries(props).map(([key, value]) => (
+              <CardRow key={key} label={t(`equipments.props.${key}`, { defaultValue: key })}>
+                <Typography noWrap>
+                  {typeof value === 'boolean'
+                    ? t(value ? 'equipments.detail.on' : 'equipments.detail.off')
+                    : typeof value === 'object' && value !== null
+                      ? JSON.stringify(value)
+                      : String(value)}
+                </Typography>
+              </CardRow>
+            ))
+          )}
         </Stack>
 
         <Box sx={{ mt: 2 }}>

@@ -590,23 +590,11 @@ export default function EquipmentsView() {
                   />
                 ) : undefined
               }
+              // 제조사 · 종류는 격자가 든다 — 머리에는 격자에 없는 「범용」 표식만.
               titleAdornment={
-                <Stack direction="row" spacing={0.5}>
-                  <Chip variant="outlined" label={kindLabel(selected.kind)} />
-                  {selected.is_system && (
-                    <Chip
-                      variant="outlined"
-                      label={t('equipments.system.badge')}
-                      sx={{ borderStyle: 'dashed' }}
-                    />
-                  )}
-                </Stack>
-              }
-              subtitle={
-                // 범용 타입 각주는 페이지 안내로 — 부제는 종류만(제조사가 없다).
-                selected.is_system
-                  ? kindLabel(selected.kind)
-                  : `${orgLabel(selected.manufacturer_id)} · ${kindLabel(selected.kind)}`
+                selected.is_system ? (
+                  <Chip variant="outlined" label={t('equipments.system.badge')} sx={{ borderStyle: 'dashed' }} />
+                ) : undefined
               }
               onEdit={canEditSelected ? startEdit : undefined}
               attributeMinWidth={150}
@@ -686,10 +674,8 @@ export default function EquipmentsView() {
                     </Stack>
                   ) : undefined,
                 },
-                {
-                  label: t('equipments.columns.instanceCount'),
-                  value: String(selected.instance_count),
-                },
+                // 제원은 격자 칸으로 읽는다 — 편집 중에는 아래 제원 절이 같은 값을 든다.
+                ...(editing ? [] : selectedSpecs),
                 {
                   label: t('equipments.columns.createdAt'),
                   value: new Date(selected.created_at).toLocaleDateString(i18n.language),
@@ -700,14 +686,14 @@ export default function EquipmentsView() {
                 },
               ]}
               extra={
-                <Stack spacing={1.5}>
-                  <Box>
-                    <Typography variant="subtitle2" sx={{ fontWeight: 600, mb: 0.5 }}>
-                      {t('equipments.detail.ports')}
-                    </Typography>
-                    {editing ? (
-                      // 포트 수와 셀 구조는 **타입에서만** 바뀐다 — 기존 개체가 따라간다(ADR-066 결정 4).
-                      // 편집은 타입 추가와 같은 조각이다(디자인 🧭 2026-09-15 · 4차 M6).
+                editing ? (
+                  <Stack spacing={1.5}>
+                    <Box>
+                      <Typography variant="subtitle2" sx={{ mb: 0.5 }}>
+                        {t('equipments.detail.ports')}
+                      </Typography>
+                      {/* 포트 수와 셀 구조는 **타입에서만** 바뀐다 — 기존 개체가 따라간다(ADR-066 결정 4).
+                          편집은 타입 추가와 같은 조각이다(디자인 🧭 2026-09-15 · 4차 M6). */}
                       <Controller
                         name="ports"
                         control={form.control}
@@ -715,57 +701,21 @@ export default function EquipmentsView() {
                           <CellArrayField value={field.value} onChange={field.onChange} cellKind="port" />
                         )}
                       />
-                    ) : summarizeCellArray(selectedPorts).count > 0 ? (
-                      <CellArrayField key={selected.id} value={selectedPorts} readOnly cellKind="port" />
-                    ) : (
-                      <Typography variant="caption" color="text.disabled">
-                        {t('equipments.detail.noPorts')}
-                      </Typography>
-                    )}
-                  </Box>
-                {editing ? (
-                  <Stack spacing={1.5} data-testid="type-spec-editor">
-                    <Typography variant="subtitle2" sx={{ fontWeight: 600 }}>
-                      {t('equipments.form.specSection')}
-                    </Typography>
-                    {specEditor}
+                    </Box>
+                    <Stack spacing={1.5} data-testid="type-spec-editor">
+                      <Typography variant="subtitle2">{t('equipments.form.specSection')}</Typography>
+                      {specEditor}
+                    </Stack>
                   </Stack>
-                ) : selectedSpecs.length > 0 ? (
-                  <Box
-                    sx={{
-                      display: 'grid',
-                      gridTemplateColumns: { xs: '1fr', sm: 'repeat(2, 1fr)' },
-                      gap: 1.25,
-                    }}
-                  >
-                    {selectedSpecs.map((spec) => (
-                      <Stack
-                        key={spec.label}
-                        direction="row"
-                        alignItems="center"
-                        justifyContent="space-between"
-                        spacing={1}
-                        sx={{
-                          px: 1.75,
-                          py: 1.25,
-                          border: '1px solid',
-                          borderColor: 'divider',
-                          borderRadius: 1,
-                        }}
-                      >
-                        <Typography sx={{ fontSize: 13, color: 'text.secondary' }}>
-                          {spec.label}
-                        </Typography>
-                        <Typography sx={{ fontSize: 13, fontWeight: 600 }}>{spec.value}</Typography>
-                      </Stack>
-                    ))}
+                ) : summarizeCellArray(selectedPorts).count > 0 ? (
+                  // 포트가 없으면 격자의 「포트 배열 —」가 말한다 — 빈 절을 세우지 않는다.
+                  <Box>
+                    <Typography variant="subtitle2" sx={{ mb: 0.5 }}>
+                      {t('equipments.detail.ports')}
+                    </Typography>
+                    <CellArrayField key={selected.id} value={selectedPorts} readOnly cellKind="port" />
                   </Box>
-                ) : (
-                  <Typography variant="body2" color="text.disabled">
-                    {t('equipments.detail.noSpecs')}
-                  </Typography>
-                )}
-                </Stack>
+                ) : undefined
               }
             >
               <EquipmentInstancePanel
