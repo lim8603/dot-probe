@@ -45,7 +45,7 @@ impl SimTime {
     }
 
     #[must_use]
-    #[allow(clippy::cast_precision_loss)] // Lossless up to 2^53 ms (~104 days). Beyond that, sub-ms precision is lost.
+    #[allow(clippy::cast_precision_loss)] // exact up to 2^53 ms (~285,000 years)
     pub fn as_secs_f64(self) -> f64 {
         self.0 as f64 / 1000.0
     }

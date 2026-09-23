@@ -106,16 +106,18 @@ pub struct AlarmStats {
 /// per crossing. This is intentional — dropping transitions at the
 /// manager layer would hide real state from downstream consumers.
 ///
-/// Hysteresis belongs at the **source** (e.g., `SafetyMonitor::check_battery`
-/// applies a dead band around the threshold before re-classifying the
+/// Hysteresis belongs at the **source** (e.g., [`SafetyMonitor`] latches
+/// battery and thermal bands with a dead band before re-classifying the
 /// grade). For observability, the manager records per-key transition
-/// counts via [`AlarmStats`], accessible through [`stats`](Self::stats).
+/// counts via `AlarmStats`, accessible through [`stats`](Self::stats).
 /// Callers can inspect the count and timing to detect chatter before
 /// calling [`raise`](Self::raise) again.
+///
+/// [`SafetyMonitor`]: probe_robot::SafetyMonitor
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct AlarmManager {
     active: HashMap<String, Alarm>,
-    /// Diagnostic counters (S5.2). Distinct from `active` so stats survive
+    /// Diagnostic counters. Kept apart from `active` so stats survive
     /// clear/re-raise cycles within a session.
     stats: HashMap<String, AlarmStats>,
 }
@@ -195,9 +197,7 @@ impl AlarmManager {
         source: &str,
         cleared_at_ms: u64,
     ) -> Option<AlarmTransition> {
-        // Build the key string exactly once and reuse it for both the
-        // `active.remove` and the `stats.entry` lookup — earlier versions
-        // called `Self::key` twice, doubling the allocation on every clear.
+        // Build the key once for both the `active.remove` and the `stats.entry` lookup.
         let key = Self::key(code, source);
         self.active.remove(&key)?;
         let stat = self.stats.entry(key).or_default();
@@ -253,7 +253,7 @@ impl AlarmManager {
     /// Diagnostic stats for a (code, source) pair, if observed.
     ///
     /// Returns `None` if no transition has ever been emitted for this key.
-    /// See [`AlarmStats`] for details and the manager-level doc for the
+    /// See `AlarmStats` for details and the manager-level doc for the
     /// hysteresis policy.
     #[must_use]
     pub fn stats_for(&self, code: &AlarmCode, source: &str) -> Option<AlarmStats> {
@@ -286,20 +286,20 @@ impl AlarmManager {
             .collect()
     }
 
-    /// Reconcile the full active-alarm set for **one source** (B20, ADR-054).
+    /// Reconcile the full active-alarm set for **one source**. See ADR-054.
     ///
-    /// A robot reports its *current* set of active alarms each frame — not
+    /// A robot reports its *current* set of active alarms each frame, not
     /// deltas. This folds that snapshot into the manager: every reported alarm
     /// is [`raise`](Self::raise)d (new → `Raised`, changed grade →
-    /// `Escalated`/`Degraded`, same grade → no transition), and any alarm still
-    /// active **for this source** that the report no longer names is
-    /// [`clear`](Self::clear)ed. Other sources are untouched.
+    /// `Escalated`/`Degraded`, same grade → no transition), and any
+    /// robot-authored alarm still active **for this source** that the report
+    /// no longer names is [`clear`](Self::clear)ed. Control-authored alarms
+    /// and other sources are untouched.
     ///
     /// This is what makes the robot the authority on its own alarms: the
-    /// manager's active set for a source always mirrors that source's last
-    /// report, and the returned transitions are exactly what to publish as
-    /// `AlarmRaised`/`AlarmCleared` — including the **first `AlarmCleared`
-    /// producer** the system has had (the KPI strip's 60s fold can retire).
+    /// manager's robot-authored set for a source always mirrors that source's
+    /// last report, and the returned transitions are exactly what to publish
+    /// as `AlarmRaised`/`AlarmCleared`.
     pub fn reconcile_source(
         &mut self,
         source: &str,
@@ -343,13 +343,13 @@ impl AlarmManager {
         transitions
     }
 
-    /// Active alarms for one source (B20) — what a robot currently has raised.
+    /// Active alarms for one source: what a robot currently has raised.
     pub fn active_for_source<'a>(&'a self, source: &'a str) -> impl Iterator<Item = &'a Alarm> {
         self.active.values().filter(move |a| a.source == source)
     }
 
-    /// Highest active grade for one source, or `None` if it has no active alarms
-    /// — the per-robot roster grade (B20, ADR-054 D2).
+    /// Highest active grade for one source, or `None` if it has no active
+    /// alarms: the per-robot roster grade. See ADR-054.
     #[must_use]
     pub fn highest_grade_for_source(&self, source: &str) -> Option<AlarmGrade> {
         self.active_for_source(source).map(|a| a.grade).max()
@@ -420,8 +420,8 @@ mod tests {
             Some(AlarmGrade::Warning)
         );
 
-        // R-01's next report drops motor_overheat and escalates battery → the
-        // dropped one CLEARS (the first AlarmCleared producer), the other escalates.
+        // R-01's next report drops motor_overheat and escalates battery: the
+        // dropped one clears, the other escalates.
         let t = mgr.reconcile_source(
             "R-01",
             vec![alarm("battery_low", AlarmGrade::Danger, "R-01", 20)],
@@ -484,7 +484,7 @@ mod tests {
         assert!(t.is_none()); // same grade → no transition
         assert_eq!(mgr.active_count(), 1);
         // The original raise time is kept so a re-reported alarm ages instead of
-        // resetting — "how long it has stood" must advance (B20 panel elapsed).
+        // resetting: "how long it has stood" must advance.
         assert_eq!(
             mgr.active_for_source("R-01").next().unwrap().raised_at_ms,
             1000,
@@ -697,7 +697,7 @@ mod tests {
         assert_eq!(restored.highest_grade(), Some(AlarmGrade::Warning));
     }
 
-    // ── S5.2: transition stats / oscillation detection ──────────────
+    // ── Transition stats / oscillation detection ──────────────────
 
     #[test]
     fn stats_track_each_emitted_transition() {

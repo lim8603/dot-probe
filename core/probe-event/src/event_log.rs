@@ -10,7 +10,7 @@ use crate::types::SimTime;
 /// the SSOT for persisted events. Durability guarantees come from:
 ///
 /// - **Tier 1 (SSOT)** — the append-only file with `fdatasync`, written by
-///   the server (TASK-028). Callers MUST persist each event here before
+///   the server. Callers MUST persist each event here before
 ///   acknowledging it to producers.
 /// - **Tier 2 (fan-out)** — `Redis` Streams for real-time subscribers.
 /// - **Tier 3 (analytics)** — `TimescaleDB` for batch queries.
@@ -212,7 +212,7 @@ mod tests {
         log.append(make_event(200, "task")).unwrap();
         log.append(make_event(300, "mission")).unwrap();
 
-        // Only 1 MissionStarted at t=100, the t=300 is also "mission" helper → MissionStarted.
+        // The helper maps "mission" to MissionStarted, so t=100 and t=300 both match.
         let missions = log.events_by_type("MissionStarted");
         assert_eq!(missions.len(), 2);
     }
@@ -252,7 +252,7 @@ mod tests {
 
     #[test]
     fn events_in_range_exact_single_point() {
-        // S3.3: pin that from==to==X includes events exactly at X.
+        // from == to == X must include events exactly at X.
         let mut log = EventLog::new();
         log.append(make_event(100, "mission")).unwrap();
         log.append(make_event(200, "task")).unwrap();
@@ -286,7 +286,7 @@ mod tests {
 
     #[test]
     fn events_in_range_rejects_inverted_bounds() {
-        // S3.1: from > to must surface as InvalidRange, not panic.
+        // from > to must surface as InvalidRange, not panic.
         let mut log = EventLog::new();
         log.append(make_event(100, "mission")).unwrap();
         log.append(make_event(200, "task")).unwrap();

@@ -49,9 +49,9 @@ pub struct Lwma {
     weighted_sum: f64,
 }
 
-/// Deserialization helper — rebuilds `raw_sum` / `weighted_sum` from the
-/// buffer so that old JSON produced before the incremental-state fields
-/// existed still round-trips to a consistent `Lwma` state.
+/// Deserialization helper: rebuilds `raw_sum` / `weighted_sum` from the
+/// buffer so that JSON without the incremental-state fields still loads
+/// into a consistent `Lwma` state.
 #[derive(Deserialize)]
 struct LwmaRepr {
     window_size: usize,
@@ -64,10 +64,9 @@ struct LwmaRepr {
 
 impl From<LwmaRepr> for Lwma {
     fn from(r: LwmaRepr) -> Self {
-        // Accept cached sums if present AND structurally consistent; otherwise
-        // recompute from the buffer. This protects against JSON that was
-        // produced before the incremental fields existed as well as JSON
-        // that was tampered with.
+        // Accept cached sums only if present and consistent with the buffer;
+        // otherwise recompute, so JSON without the fields or with tampered sums
+        // still yields correct output.
         let (raw, weighted) = recompute_sums(&r.buffer);
         let raw_sum = match r.raw_sum {
             Some(v) if (v - raw).abs() < 1e-9 => v,
@@ -86,8 +85,8 @@ impl From<LwmaRepr> for Lwma {
     }
 }
 
-// SAFETY: `i` is bounded by `buffer.len() ≤ Lwma::window_size`. Typical
-// robotics window sizes are 5–50 samples, far below `f64` mantissa (2^52).
+// `i` is bounded by `buffer.len() ≤ window_size`. Typical robotics windows
+// are 5–50 samples, far below the `f64` mantissa (2^52).
 #[allow(clippy::cast_precision_loss)]
 fn recompute_sums(buffer: &VecDeque<f64>) -> (f64, f64) {
     let mut raw = 0.0;
@@ -140,8 +139,8 @@ impl Lwma {
     }
 
     /// Triangular weight total `1 + 2 + … + n = n(n+1)/2` as `f64`.
-    // SAFETY: `n` is `self.buffer.len()` which is bounded by `window_size`.
-    // Typical windows are 5–50 samples, far below `f64` mantissa (2^52).
+    // `n` is bounded by `window_size`. Typical windows are 5–50 samples,
+    // far below the `f64` mantissa (2^52).
     #[allow(clippy::cast_precision_loss)]
     fn weight_total(n: usize) -> f64 {
         (n as f64) * ((n as f64) + 1.0) / 2.0
@@ -172,9 +171,9 @@ impl ScalarFilter for Lwma {
     /// returned. Without this guard a non-finite sample would persist
     /// inside the window for up to `window_size` steps, silently
     /// corrupting every output until it was evicted.
-    // SAFETY: `window_size` and `buffer.len()` are both bounded by the
-    // window size chosen at construction. Typical robotics windows are
-    // 5–50 samples, far below `f64` mantissa (2^52).
+    // `window_size` and `buffer.len()` are bounded by the window size chosen
+    // at construction. Typical robotics windows are 5–50 samples, far below
+    // the `f64` mantissa (2^52).
     #[allow(clippy::cast_precision_loss)]
     fn update(&mut self, value: f64) -> f64 {
         if !value.is_finite() {
@@ -182,20 +181,13 @@ impl ScalarFilter for Lwma {
         }
 
         if self.buffer.len() == self.window_size {
-            // Full window: shift weights down by one, drop the oldest.
-            // Derivation:
-            //   Σᵢ(i+1)·x[i]        (after push, before drop)
-            //   = Σᵢ'(i'+1)·x[i'+1] + 1·x[0]
-            // Shifting indices after drop:
-            //   new weighted_sum = old_weighted_sum - raw_sum + (N-1)·new_value?
-            //
-            // The clean recurrence is:
+            // Full window: evict the oldest sample and shift every weight down by one.
             //   weighted_sum_new = weighted_sum_old - raw_sum_old + N·new_value
-            //   raw_sum_new      = raw_sum_old      - oldest       + new_value
-            // after the oldest sample is evicted.
+            //   raw_sum_new      = raw_sum_old      - oldest      + new_value
             let Some(oldest) = self.buffer.pop_front() else {
-                // Only reachable for a zero window, where "full" and "empty"
-                // are the same state and there is nothing to evict or update.
+                // Only reachable for a zero window (possible through deserialization),
+                // where "full" and "empty" are the same state and there is nothing to
+                // evict or update.
                 return self.weighted_avg();
             };
             let n = self.window_size as f64;
@@ -316,7 +308,7 @@ mod tests {
         let _ = Lwma::new(0);
     }
 
-    // ── S3.2: NaN / Infinity defence ────────────────────────────────
+    // ── NaN / Infinity defence ────────────────────────────────────
 
     #[test]
     fn nan_input_is_ignored() {
@@ -352,11 +344,9 @@ mod tests {
         assert!(f.is_empty());
     }
 
-    // ── S5.6: incremental O(1) update correctness ───────────────────
+    // ── Incremental O(1) update correctness ──────────────────────
 
-    // SAFETY: `i` is bounded by `naive_buffer.len() ≤ 5` (window size),
-    // so `(i + 1) as f64` produces exact values in [1.0, 5.0] — well within
-    // f64 mantissa range. No precision loss possible for such small indices.
+    // `i` is bounded by `naive_buffer.len() ≤ 5`, so `(i + 1) as f64` is exact.
     #[allow(clippy::cast_precision_loss)]
     #[test]
     fn incremental_matches_recomputation_over_many_samples() {

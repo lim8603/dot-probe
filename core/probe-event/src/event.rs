@@ -2,8 +2,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::types::EventEnvelope;
 
-/// serde default for [`ProbeEvent::AlarmRaised`]'s `origin` — events written
-/// before ADR-055 added the field were all robot-reported.
+/// serde default for [`ProbeEvent::AlarmRaised`]'s `origin`: events written
+/// before the field existed were all robot-reported.
 fn default_alarm_origin() -> String {
     "Robot".to_string()
 }
@@ -123,7 +123,7 @@ pub enum ProbeEvent {
         alarm_code: String,
     },
 
-    // ── Energy / Charging (ADR-015 energy policy, TASK-104) ──────────
+    // ── Energy / Charging (ADR-015) ──────────────────────────────
     /// A robot began drawing power at a charge station (fleet energy policy
     /// docked it and commanded the charger to deliver).
     ChargingStarted {
@@ -235,13 +235,12 @@ impl ProbeEvent {
     /// the same variant. `events_by_type` and JSON deserialization on the
     /// client rely on this equality. **When adding a new `ProbeEvent`
     /// variant, update this match arm in the same commit as the variant
-    /// itself** — Rust's exhaustiveness check catches the missing arm at
+    /// itself**: Rust's exhaustiveness check catches the missing arm at
     /// compile time, but a mismatched string (e.g., typo, wrong casing)
     /// is a runtime divergence that the compiler cannot detect.
     ///
-    /// The companion test [`all_variants_match_serde_tag`] walks every
-    /// variant and asserts that `type_name()` equals the serde tag, so a
-    /// drift surfaces immediately in the test suite.
+    /// The test `type_name_matches_serde_tag_for_all_variants` walks every
+    /// variant and asserts that `type_name()` equals the serde tag.
     #[must_use]
     pub fn type_name(&self) -> &'static str {
         match self {
@@ -291,11 +290,10 @@ mod tests {
     }
 
     // RATIONALE: exhaustive coverage of every `ProbeEvent` variant for
-    // serde roundtrip + type tag assertions. The length (112 lines) is
-    // dominated by a flat `Vec<ProbeEvent>` literal that enumerates all
-    // variants — extracting helper builders would spread the variant list
-    // across functions and obscure the "every variant is covered here"
-    // contract that the test name promises.
+    // serde roundtrip + type tag assertions. The length is dominated by a
+    // flat `Vec<ProbeEvent>` literal that enumerates all variants; helper
+    // builders would spread the list across functions and obscure the
+    // "every variant is covered here" contract the test name promises.
     #[allow(clippy::too_many_lines)]
     #[test]
     fn all_variants_serde_roundtrip() {
@@ -436,16 +434,11 @@ mod tests {
     }
 
     /// Guards against silent drift between `type_name()` and the
-    /// `#[serde(tag = "type")]` discriminant string. If a new variant is
-    /// added, the `all_variants_serde_roundtrip` list above must gain an
-    /// entry, which means this test will also cover it — a typo in
-    /// `type_name()` will fail here immediately.
-    // RATIONALE: same exhaustive-variant-enumeration pattern as
-    // `all_variants_serde_roundtrip` — 119 lines dominated by a flat
-    // `Vec<ProbeEvent>` literal that must enumerate every variant so a
-    // missing `type_name()` case or a typo fails compilation or this test.
-    // Extracting helpers would break the same-file guarantee the doc-comment
-    // above describes.
+    /// `#[serde(tag = "type")]` discriminant string. A new variant must be
+    /// added to this test's own list; a typo in `type_name()` then fails here.
+    // RATIONALE: same exhaustive-variant list as
+    // `all_variants_serde_roundtrip`; the flat `Vec<ProbeEvent>` literal
+    // keeps every variant visible in one place.
     #[allow(clippy::too_many_lines)]
     #[test]
     fn type_name_matches_serde_tag_for_all_variants() {

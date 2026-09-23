@@ -4,32 +4,25 @@ use crate::angle::normalize_angle;
 use crate::epsilon::{ANGLE_EPSILON, ZERO_DENOMINATOR_EPSILON};
 
 /// Below this time step the problem is numerically degenerate.
-/// Equivalent to the workspace-level squared-length epsilon scale.
 const DT_EPSILON: f64 = 1e-15;
 
-/// Alias for the shared angle-epsilon — below this `|Δθ|` the arc and
+/// Alias for the shared angle epsilon: below this `|Δθ|` the arc and
 /// straight-line branches agree to floating-point precision.
 const OMEGA_EPSILON: f64 = ANGLE_EPSILON;
 
-/// `find_optimal_icc` historically used a looser ≈1e-6 threshold than
-/// the workspace angle-epsilon because path-follower callers classify
-/// any sub-milliradian turn as "straight" for numerical stability.
+/// Straight-motion cutoff for [`find_optimal_icc`], looser than
+/// [`ANGLE_EPSILON`]: as `|Δθ|` shrinks the turning radius grows without
+/// bound, so turns below 1e-6 rad are reported as straight.
 const ICC_STRAIGHT_LINE_THRESHOLD: f64 = 1e-6;
 
-/// Inverse odometry — given two poses connected by constant-body-velocity
+/// Inverse odometry: given two poses connected by constant-body-velocity
 /// motion over `dt` seconds, return the body-frame velocity `(vx, vy, ω)`
 /// that produces exactly this displacement under the arc integration in
 /// `probe_robot::kinematics::integrate_exact`.
 ///
-/// This is the mathematical inverse of the forward integrator. Callers
-/// use it for scan-time motion compensation in localization and for
-/// sanity-checking simulated trajectories.
-///
-/// Previously named `differentiate_exact` — an older name that suggested
-/// time-differentiation of a continuous signal. The function actually
-/// *inverts* the arc-integration formula, hence the current name. The
-/// old identifier is kept as a deprecated alias to avoid breaking
-/// in-flight branches.
+/// This is the mathematical inverse of the forward integrator, for
+/// scan-time motion compensation in localization and for sanity-checking
+/// simulated trajectories.
 ///
 /// # Method
 ///
@@ -56,7 +49,7 @@ const ICC_STRAIGHT_LINE_THRESHOLD: f64 = 1e-6;
 /// vy = ( ω·dx·dc + ω·dy·ds) / (ds² + dc²)
 /// ```
 ///
-/// For `|ω·dt| < OMEGA_EPSILON` the arc collapses to a straight line and
+/// For `|Δθ| < OMEGA_EPSILON` the arc collapses to a straight line and
 /// the formula reduces to rotating the global displacement into the
 /// starting body frame.
 ///
@@ -108,10 +101,8 @@ pub fn inverse_odometry_exact(
 
 /// Deprecated alias for [`inverse_odometry_exact`].
 ///
-/// The original name misleadingly suggested numerical differentiation of
-/// a continuous signal. Call sites should migrate to
-/// `inverse_odometry_exact`; this alias will be removed once no in-flight
-/// branches depend on it.
+/// The name suggested numerical differentiation of a continuous signal;
+/// the function inverts the arc integration.
 #[deprecated(since = "0.2.0", note = "use `inverse_odometry_exact`")]
 #[must_use]
 pub fn differentiate_exact(
@@ -192,10 +183,9 @@ mod tests {
 
     const TOL: f64 = 1e-9;
 
-    /// Reference forward integrator — kept in sync with
-    /// `probe_robot::kinematics::integrate_exact`. Lives here so the
-    /// round-trip tests are self-contained without pulling in the full
-    /// robot crate.
+    /// Reference forward integrator mirroring
+    /// `probe_robot::kinematics::integrate_exact`, so the round-trip tests
+    /// do not depend on the robot crate. Keep the two in sync.
     fn integrate_reference(
         x0: f64,
         y0: f64,
@@ -335,7 +325,7 @@ mod tests {
     #[test]
     #[allow(deprecated)]
     fn deprecated_alias_forwards_to_inverse_odometry_exact() {
-        // The old name must continue to work while call sites migrate.
+        // The deprecated name must keep forwarding to the new one.
         let dt = FRAC_PI_2;
         let (x1, y1, theta1) = integrate_reference(0.0, 0.0, 0.0, 1.0, 0.0, 1.0, dt);
         let a = inverse_odometry_exact(0.0, 0.0, 0.0, x1, y1, theta1, dt);

@@ -55,13 +55,13 @@ impl std::fmt::Display for AlarmCode {
     }
 }
 
-/// How an active alarm clears — **what the operator must do** (B20, ADR-054).
+/// How an active alarm clears: **what the operator must do**. See ADR-054.
 ///
-/// This is the half of `SafetyZone` the control plane actually needs: not the
-/// zone taxonomy, but *"do I have to walk over and press a reset button, or will
-/// it clear itself?"*. The robot/adapter derives it (`HardwareProtective` →
-/// `Manual`, `SoftwareProtective` → `Auto`); the panel turns it into a one-line
-/// instruction.
+/// The control plane does not need the protective-zone taxonomy, only
+/// *"do I have to walk over and press a reset button, or will it clear
+/// itself?"*. The robot or adapter derives it (hardware protective stop →
+/// `Manual`, software protective stop → `Auto`); the panel turns it into a
+/// one-line instruction.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
 pub enum AlarmRecovery {
     /// Clears on its own once the condition passes (soft protective stop, most
@@ -75,17 +75,16 @@ pub enum AlarmRecovery {
     None,
 }
 
-/// Who authored an alarm — the authoritative layer (ADR-055).
+/// Who authored an alarm: the authoritative layer. See ADR-055.
 ///
 /// Orthogonal to [`Alarm::source`], which says *who the alarm is about*
 /// (a robot/device id): a `robot_state_mismatch` alarm carries
 /// `source = robot_id` but `origin = Control`, because the control plane
-/// detected it — the robot never reported it.
+/// detected it; the robot never reported it.
 ///
 /// `Platform` (host/OS-resource conditions an agent observes) is named in
-/// ADR-055 but deliberately *not* a variant yet — it lands with the agent
-/// OS-resource alarm slice, so the match arms it forces don't appear until
-/// something can construct it.
+/// ADR-055 but deliberately *not* a variant yet, so the match arms it
+/// forces do not appear until something can construct it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
 pub enum AlarmOrigin {
     /// Reported by the robot itself on its state stream — reflected nearly
@@ -126,13 +125,13 @@ pub struct Alarm {
     /// Optional timeout: if set, the alarm auto-clears after this
     /// many ms without being refreshed.
     pub timeout_ms: Option<u64>,
-    /// How this alarm clears — what the operator must do (B20, ADR-054).
+    /// How this alarm clears: what the operator must do. See ADR-054.
     /// `#[serde(default)]` keeps payloads written before this field valid.
     #[serde(default)]
     pub recovery: AlarmRecovery,
-    /// Which layer authored this alarm (ADR-055) — distinct from `source`
+    /// Which layer authored this alarm (ADR-055), distinct from `source`
     /// (who it is *about*). `#[serde(default)]` = `Robot` keeps payloads
-    /// written before this field valid (all historical alarms were
+    /// written before this field valid (all earlier alarms were
     /// robot-reported).
     #[serde(default)]
     pub origin: AlarmOrigin,
@@ -167,7 +166,7 @@ impl Alarm {
         self
     }
 
-    /// Set how this alarm clears (B20, ADR-054).
+    /// Set how this alarm clears. See ADR-054.
     #[must_use]
     pub fn with_recovery(mut self, recovery: AlarmRecovery) -> Self {
         self.recovery = recovery;

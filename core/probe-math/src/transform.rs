@@ -31,8 +31,7 @@ impl Quaternion {
 
     /// Create from components. Normalizes automatically.
     // RATIONALE: `w, x, y, z` is the canonical Hamilton-quaternion component
-    // naming (see §Quaternion convention above). Renaming would harm
-    // readability for every reader familiar with the domain.
+    // naming (see the convention on [`Quaternion`]).
     #[allow(clippy::many_single_char_names)]
     #[must_use]
     pub fn new(w: f64, x: f64, y: f64, z: f64) -> Self {
@@ -256,8 +255,7 @@ impl Transform3D {
         )
     }
 
-    /// Monotonic timestamp (milliseconds) — set externally.
-    /// Not stored in the transform itself; tracked by the tree.
+    /// X component of the translation.
     #[must_use]
     pub fn x(&self) -> f64 {
         self.translation[0]

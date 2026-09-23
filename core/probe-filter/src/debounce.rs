@@ -50,7 +50,7 @@ impl<T: Eq + Clone> Debounce<T> {
     ///
     /// Returns `Some(&confirmed)` if the last `threshold` readings are
     /// identical, `None` otherwise.  Never panics after construction.
-    #[allow(clippy::missing_panics_doc)] // unwrap is guarded by length check
+    #[allow(clippy::missing_panics_doc)] // redundant: update has no panic path
     pub fn update(&mut self, value: T) -> Option<&T> {
         // If the new value differs from the tail of the buffer, reset.
         if self.buffer.back().is_some_and(|last| *last != value) {
@@ -65,9 +65,9 @@ impl<T: Eq + Clone> Debounce<T> {
         }
 
         if self.buffer.len() == self.threshold {
-            // All entries are identical (guaranteed by the reset above). The
-            // `else` arm is reachable only for a zero threshold, where an empty
-            // buffer trivially "meets" it and there is nothing to confirm.
+            // All entries are identical (guaranteed by the reset above). The `?`
+            // fires only for a zero threshold, which deserialization can produce:
+            // the buffer is then empty and there is nothing to confirm.
             let last = self.buffer.back().cloned()?;
             self.confirmed = Some(last);
             self.confirmed.as_ref()

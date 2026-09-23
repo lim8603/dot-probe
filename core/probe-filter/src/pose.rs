@@ -37,11 +37,10 @@ impl Pose2D {
 /// Smooths 2-D poses using pluggable scalar filters for (x, y) and
 /// circular weighted averaging for θ.
 ///
-/// `F` is any [`ScalarFilter`] implementation — the same type is used
-/// for both the x and y axes.  Heading uses a dedicated circular
-/// averaging window whose size matches the scalar filter's behaviour
-/// (EWMA → exponential weighting, LWMA → linear weighting over N
-/// samples).
+/// `F` is any [`ScalarFilter`] implementation; the same type is used
+/// for both the x and y axes. Heading uses its own circular averager
+/// weighted like the scalar filter (EWMA: exponential weighting, LWMA:
+/// linear weighting over N samples).
 ///
 /// # Type parameter
 ///
@@ -288,11 +287,11 @@ mod tests {
 
     #[test]
     fn circular_avg_90_and_270_gives_0_or_180() {
-        // 90° and 270° (= -90°) → average 0° with linear weights
+        // Weights 1 (π/2) and 2 (−π/2) give a mean vector along (sin, cos) ≈ (−1, 0).
         let mut f = PoseFilter::lwma(2);
         f.update(Pose2D::new(0.0, 0.0, PI / 2.0));
         let p = f.update(Pose2D::new(0.0, 0.0, -PI / 2.0));
-        // weighted: w1=1 → π/2, w2=2 → -π/2. Should lean toward -π/2 side
+        // The result sits at −π/2, just inside the asserted bound.
         assert!(
             p.theta.abs() < PI / 2.0,
             "expected angle between -π/2 and π/2, got {}",
@@ -372,7 +371,7 @@ mod tests {
 
     // ── Serde ───────────────────────────────────────────────────────
 
-    // ── S3.2: NaN / Infinity defence ────────────────────────────────
+    // ── NaN / Infinity defence ────────────────────────────────────
 
     #[test]
     fn nan_in_any_component_rejects_whole_update() {

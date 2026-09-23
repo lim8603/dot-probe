@@ -1,7 +1,6 @@
 //! Geometry and math utilities for Probe.
 //!
-//! Pure functions — no I/O, no state, no allocations where possible.
-//! Shared by `probe-robot`, `probe-world`, navigation, and localization.
+//! Pure functions: no I/O, no state, no allocations where possible.
 
 pub mod angle;
 pub mod coord;

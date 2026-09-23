@@ -1,13 +1,11 @@
 //! Numerical tolerance constants shared across `probe-math`.
 //!
-//! Scattering magic numbers (`1e-9`, `1e-12`, `1e-15`, `1e-30`) through
-//! the geometry code made it hard to audit which threshold applied to
-//! which quantity. Centralising them here establishes a single source
-//! of truth and a vocabulary for reviewers.
+//! Keeping every threshold here makes it auditable which tolerance applies
+//! to which quantity.
 //!
 //! All values are chosen for `f64` double precision. At metre / radian
-//! scales, a difference of `1e-9` is roughly a nanometre / nanoradian —
-//! far below any physical measurement in `Probe`'s AGV/AMR domain.
+//! scales, a difference of `1e-9` is roughly a nanometre / nanoradian,
+//! far below any physical measurement in the AGV/AMR domain.
 //!
 //! | constant                   | order | meaning                                                       |
 //! |----------------------------|-------|---------------------------------------------------------------|
@@ -17,7 +15,7 @@
 //! | [`SQUARED_LENGTH_EPSILON`] | 1e-30 | A squared length is effectively zero (avoids sqrt NaN).       |
 //!
 //! Callers that need a looser tolerance (e.g., test assertions at a
-//! specific scale) should define their own local constant — these are
+//! specific scale) should define their own local constant; these are
 //! the library's *strict* defaults.
 
 /// Length-scale equality threshold (≈ 1 nanometre at metre scale).
@@ -38,10 +36,9 @@ pub const SQUARED_LENGTH_EPSILON: f64 = 1e-30;
 mod tests {
     use super::*;
 
-    // Constants are compile-time; `const _: () = assert!(..)` would work
-    // for the ordering but clippy refuses plain `assert!` on constant
-    // expressions in a runtime test. Use equality/order helpers that
-    // ride on the runtime path to keep the intent a proper test case.
+    // `const _: () = assert!(..)` would check the ordering at compile time,
+    // but clippy rejects plain `assert!` on constant expressions, so the
+    // check runs as an ordinary test.
     #[test]
     fn constants_have_expected_relative_ordering() {
         let a = SQUARED_LENGTH_EPSILON;

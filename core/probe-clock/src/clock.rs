@@ -5,7 +5,8 @@ use crate::types::DeterminismLevel;
 ///
 /// Drives `sim_time` via explicit ticks. Supports pause, resume, step,
 /// and rate control. All events and state must reference `sim_time`,
-/// never wall-time (enforced at Level 0).
+/// never wall time; Level 0 runs depend on it. The clock carries the
+/// [`DeterminismLevel`] but does not enforce it.
 #[derive(Debug, Clone)]
 pub struct SimClock {
     /// Current simulation time in milliseconds.
@@ -287,10 +288,10 @@ mod tests {
     fn step_then_tick_consistency() {
         let mut clock = SimClock::new(DeterminismLevel::FullyDeterministic, 50);
         clock.pause().unwrap();
-        let t1 = clock.step(); // 50
+        let t1 = clock.step();
         assert_eq!(t1, 50);
         clock.resume().unwrap();
-        let t2 = clock.tick().unwrap(); // 100
+        let t2 = clock.tick().unwrap();
         assert_eq!(t2, 100);
     }
 

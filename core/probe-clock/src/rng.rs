@@ -5,7 +5,7 @@ use rand_chacha::ChaCha8Rng;
 /// Deterministic seeded RNG.
 ///
 /// All plugins and adapters **must** use this RNG instead of wall-time
-/// random sources (BR-004). Same seed → same sequence. Always.
+/// random sources. Same seed, same sequence.
 #[derive(Debug, Clone)]
 pub struct SeededRng {
     seed: u64,

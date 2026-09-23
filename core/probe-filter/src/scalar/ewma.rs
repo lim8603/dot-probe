@@ -156,7 +156,7 @@ mod tests {
         let _ = Ewma::new(1.1);
     }
 
-    // ── S3.2: NaN / Infinity defence ────────────────────────────────
+    // ── NaN / Infinity defence ────────────────────────────────────
 
     #[test]
     fn nan_input_preserves_state() {
@@ -190,8 +190,7 @@ mod tests {
 
     #[test]
     fn nan_does_not_propagate_through_long_sequence() {
-        // Regression: a non-finite sample used to set state = Some(NaN),
-        // poisoning every subsequent output.
+        // A non-finite sample must not leave state = Some(NaN) and poison every later output.
         let mut f = Ewma::new(0.3);
         f.update(5.0);
         f.update(f64::NAN);
