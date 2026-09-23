@@ -345,10 +345,6 @@ impl RobotStateUpdated {
     /// reading for a payload that stayed silent.
     #[must_use]
     pub fn new(robot_id: Uuid, x: f64, y: f64, theta: f64, run_state: RobotRunState) -> Self {
-        debug_assert!(
-            (0.0..=1.0).contains(&1.0),
-            "battery default is always valid"
-        );
         Self {
             robot_id,
             x,

@@ -50,7 +50,6 @@ impl<T: Eq + Clone> Debounce<T> {
     ///
     /// Returns `Some(&confirmed)` if the last `threshold` readings are
     /// identical, `None` otherwise.  Never panics after construction.
-    #[allow(clippy::missing_panics_doc)] // redundant: update has no panic path
     pub fn update(&mut self, value: T) -> Option<&T> {
         // If the new value differs from the tail of the buffer, reset.
         if self.buffer.back().is_some_and(|last| *last != value) {
