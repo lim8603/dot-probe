@@ -32,21 +32,21 @@ service FleetService {
   // Work Instruction Pack (fetch from Solution Server, cache locally)
   rpc FetchWorkInstructionPack(FetchPackRequest) returns (FetchPackResponse);
 
-  // The completion loopback (TASK-064 ④-c-③). The reverse of the readiness
-  // signal (fleet_signal.proto, Fleet → Solution): once Solution has installed
-  // the release on a parked robot, it tells the fleet to **release the hold** so
-  // the robot returns to the dispatch pool. Solution is already this port's
-  // caller (InitFleet), so this rides that same channel rather than a new one.
+  // Completion loopback, the reverse of the readiness signal in
+  // `fleet_signal.proto` (Fleet → Solution). Once Solution has installed the release
+  // on a parked robot, it tells the fleet to release the hold so the robot returns to
+  // the assignment pool. Solution already calls this port (`InitFleet`), so this rides
+  // the same channel rather than a new one.
   rpc SoftwareUpdateInstalled(SoftwareUpdateInstalledRequest)
       returns (SoftwareUpdateInstalledResponse);
 }
 
-// ── Software-update completion loopback (TASK-064 ④-c-③) ─────────────
+// ── Software-update completion loopback ─────────────────────────────
 
 message SoftwareUpdateInstalledRequest {
   probe.common.MessageEnvelope envelope = 1;
-  // The robot whose software-update order is done — named by its master-data
-  // serial, the same name the fleet signalled ready with (④-c-①).
+  // The robot whose software-update order is done, named by its master-data serial:
+  // the same name the fleet used in its readiness signal.
   string robot_serial = 2;
   // The release that was installed. With the serial it names the exact
   // park-and-hold mission to close (a robot can only hold one at a time, but
@@ -93,34 +93,37 @@ message InitFleetRequest {
   string policy_json = 5;
   probe.solution.EnvironmentProfile profile = 6;
   repeated RobotConfig robot_configs = 7;
-  // 작업양식 — 로스터와 **같은 인계**로 내려온다(새 방향 없음, TASK-064 ④-b-①).
-  // 관제가 JobTemplate 주문을 이 목록의 양식으로 펼친다.
+  // Job templates, delivered in the same hand-over as the roster. The fleet expands a
+  // `JobTemplate` order into the steps of the matching template here.
   repeated JobTemplateConfig job_templates = 8;
-  // 페이로드 기준정보의 최대 노출 시간 — 로스터·양식과 **같은 인계**로 내려온다
-  // (새 방향 없음, TASK-066 ③-a). 운반 주문의 payload_type 이 여기 있으면, 관제는
-  // 접수 시각 + 그 시간을 기한으로 스탬프하고 넘기면 DeadlineExceeded 로 종결한다.
+  // Maximum exposure time per payload type from master data, delivered in the same
+  // hand-over. When a transport order's `payload_type` is listed, the fleet stamps
+  // acceptance time plus that duration as the deadline and ends the order as
+  // `DeadlineExceeded` once it passes.
   repeated PayloadDeadline payloads = 9;
-  // 실효 `enabled` 의 라이브 층 — 로스터·양식·기한과 **같은 인계**로 내려온다
-  // (새 방향 없음, ADR-068). 시작 시점에 동봉하는 것이 곧 **재시작 복원**이다:
-  // 관제는 아무것도 기억하지 않는 새 프로세스일 수 있고, 그 순간 설비가 수리 중이면
-  // 수리 중인 채로 다시 서야 한다. 비어 있으면 현장이 설계값 그대로 도는 것이다.
+  // Live layer of the effective `enabled` flag, delivered in the same hand-over
+  // (ADR-068). Sending it at start is what restores state on restart: the fleet may be
+  // a fresh process that remembers nothing, and equipment under repair must come back
+  // still under repair. Empty = the site runs on design values.
   repeated ObjectOverride overrides = 10;
 }
 
-// 라이브 층 한 행 (ADR-068). `enabled` 는 두 층으로 되어 있는데, **설계값**은 월드 IR
-// 에 실려 승격할 때만 바뀌고, **오버라이드**는 라이브 솔루션의 관제 맵에서 걸어 즉시
-// 듣는다. **실효값 = 오버라이드가 있으면 그것, 없으면 설계값이다.**
+// One row of the live layer (ADR-068). `enabled` has two layers: the design value
+// travels in the world IR and changes only on promotion; the override is set from the
+// live solution's control map and takes effect at once. Effective value = the
+// override when present, otherwise the design value.
 message ObjectOverride {
-  // zone|node|link|port|equipment|robot — 솔루션 DB 의 CHECK 제약, REST 경로,
-  // 그리고 이 자리가 같은 여섯 문자열을 쓴다. 관제가 모르는 종류는 그 행만 버린다
-  // (한 행 때문에 푸시 전체를 거절하면 전방 호환 확장이 장애가 된다).
+  // zone|node|link|port|equipment|robot. The Solution DB CHECK constraint, the REST
+  // path and this field use the same six strings. The fleet drops only the rows whose
+  // kind it does not know; rejecting a whole push for one row would turn a
+  // forward-compatible extension into an outage.
   string kind = 1;
   string object_id = 2;
   bool enabled = 3;
 }
 
-// 라이브 층 전체 (ADR-068). 도착한 목록이 **곧 상태다**: 합치는 방식이라면
-// "이 오버라이드가 지워졌다"를 말할 수 없다.
+// The whole live layer (ADR-068). The received list is the state: a merge could not
+// express "this override was removed".
 message OverrideSet {
   repeated ObjectOverride overrides = 1;
 }
@@ -133,18 +136,18 @@ message RobotConfig {
   map<string, string> capability_params = 5;
 }
 
-// 작업양식 하나 — id 와 스텝 순서 (TASK-064 ④-b-①). 스텝의 target 은 {자리}를 담을
-// 수 있고, JobTemplate 주문의 template_bindings 가 그것을 채운다. 스텝 타입은
-// OrderService 와 한 어휘를 쓴다(같은 StepKind).
+// One job template: its id and ordered steps. A step `target` may hold a `{slot}`
+// placeholder that the `template_bindings` of a `JobTemplate` order fill. Steps use
+// the same `StepKind` vocabulary as `OrderService`.
 message JobTemplateConfig {
   string template_id = 1;
   repeated probe.order.OrderStep steps = 2;
 }
 
-// 페이로드 종류 하나의 최대 노출 시간 (TASK-066 ③-a). payload_type 은 운반 주문이
-// 싣는 그 문자열이고, max_exposure_secs 는 그 종류가 완료 전 노출돼 있어도 되는 최대
-// 시간(초)이다. 0 은 "제한 없음"이 아니라 **보내지 않는다** — 제한 없는 종류는 이
-// 목록에 아예 없다(관제는 없는 payload_type 에 기한을 안 붙인다).
+// Maximum exposure time for one payload type. `payload_type` is the string transport
+// orders carry; `max_exposure_secs` is how long (seconds) a payload of that type may
+// stay exposed before completion. 0 is never sent: a type without a limit is left
+// out of the list, and the fleet sets no deadline for an unlisted type.
 message PayloadDeadline {
   string payload_type = 1;
   uint32 max_exposure_secs = 2;
@@ -195,19 +198,18 @@ message SyncFleetRequest {
   // means no-op, which is what makes re-syncing free.
   string snapshot_hash = 3;
   ApplyMode apply_mode = 4;
-  // One request replaces exactly one scope, whole. A scope enum beside a free
-  // payload would let "robots scope carrying a world" be expressible.
+  // One request replaces exactly one scope, whole. A scope enum beside a free payload
+  // would let "robots scope carrying a world" be expressible.
   //
-  // The other three scopes of ADR-039 ② arrive with their consumers: `world`
-  // once the fleet stops reading `WORLD_IR_PATH` from disk, `equipments` once
-  // the fleet has an equipment concept at all, `policy` once anything reads
-  // `policy_json`. Declaring them here first would put three messages nobody
-  // fills into the contract.
+  // The other scopes of ADR-039 (world, equipments, policy) are added when the fleet
+  // has a consumer for them: today it reads the world from `WORLD_IR_PATH` and nothing
+  // reads `policy_json`. Declaring them first would put messages nobody fills into the
+  // contract.
   oneof snapshot {
     RobotRoster robots = 5;
-    // ADR-039 ② 의 네 스코프와 나란한 자리이지만 출처가 다르다. 이쪽은 기준정보가
-    // 아니라 **현장이 지금 건 것**이고(ADR-068), 그래서 소비자를 기다릴 것 없이
-    // 여기 선다 — 매니저가 설비를 수리로 내리면 그 즉시 도착해야 한다.
+    // Sits beside the master-data scopes but comes from a different source: what the
+    // site has set right now (ADR-068), not master data. A manager taking equipment down
+    // for repair must reach the fleet at once.
     OverrideSet overrides = 6;
   }
 }

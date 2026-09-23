@@ -10,7 +10,7 @@ import "order.proto";
 //
 // Second consumer of the SyncFleet idiom (ADR-039 → ADR-043): whole snapshot,
 // hash no-op, push on save. Deliberately NOT in `probe.simulation` — that
-// package is the robot-simulation axis (MS-006, virtual robots/fidelity);
+// package is the robot-simulation axis (virtual robots, fidelity);
 // folding the order simulator in would put two different simulators behind
 // one name (ADR-017).
 
@@ -63,7 +63,7 @@ message ReservationRule {
   // same reason SubmitOrderRequest.extra_json is).
   string extra_json = 10;
   // Reuses the order vocabulary — these rules become SubmitOrderRequest.steps
-  // verbatim, and a second StepKind would drift from the first (KB #33).
+  // verbatim, and a second StepKind would drift from the first.
   repeated probe.order.OrderStep steps = 11;
 }
 

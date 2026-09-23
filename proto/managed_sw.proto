@@ -14,7 +14,7 @@ package probe.managedsw;
 // vendor needs to correlate a call is one opaque id, so that is what it gets.
 //
 // Everything else an integration needs — install folder, unpack, post-install
-// script, which executable to start — is manifest DATA, not code (TASK-150).
+// script, which executable to start — is manifest DATA, not code.
 // A vendor implements these three calls and writes a manifest.
 //
 // The agent is a delegate, not an errand runner (ADR-048). It calls QuerySafety
@@ -86,8 +86,9 @@ message HostHealth {
 message HostHealthAck {
   string request_id = 1;
   bool accepted = 2;
-  // How often you want this. 0 means "the agent decides". The agent treats this
-  // as a floor, not a promise — it may push less often, never more.
+  // How often you want this. 0 means "the agent decides". Advisory: an agent that
+  // honours it treats it as a floor (it may push less often, never more). The
+  // current agent does not read it yet and pushes at its own interval.
   uint32 preferred_interval_secs = 3;
 }
 

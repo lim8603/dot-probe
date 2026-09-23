@@ -3,20 +3,20 @@ package probe.fleetsignal;
 
 import "common.proto";
 
-// ── Fleet → Solution: the update-ready signal (TASK-064 ④-c-①) ──────────
+// ── Fleet → Solution: the update-ready signal ────────────────────────────
 //
-// A **new direction**. Until now only `Solution → Fleet` existed (`InitFleet`).
-// ADR-048 §B-2 puts the software-update follow-through in Solution's hands —
-// 관제(Fleet) makes the safety (parks and holds the robot, ④-b-②b) and then
-// **hands a signal over**; Solution owns the files, the manifest, and the
-// install.
+// The Fleet-to-Solution direction; the other way is `InitFleet`. ADR-048 §B-2
+// puts the software-update follow-through in Solution's hands: the Fleet makes
+// the robot safe (parks it at its service point and holds it) and then hands a
+// signal over; Solution owns the files, the manifest and the install.
 //
-// This is Solution's inbound surface for that signal, hosted on **its own port**
-// (not the 47420 agent surface): the audience is the Fleet, a different peer
-// with a different certificate. Fleet is the client here.
+// Solution hosts this on its own port (default 27421, not the 27420 agent
+// reporting surface): the audience is the Fleet, a different peer with a
+// different certificate. Fleet is the client here.
 //
-// ④-c-① is the direction only — Solution records the readiness. Acting on it
-// (Stage/Install) is ④-c-②, closing the fleet's hold on completion is ④-c-③.
+// Solution records the readiness and a background worker then runs `Stage` and
+// `Install` on that robot's host with the fleet-prepared safety basis. Releasing
+// the fleet's hold when the install completes is not wired yet.
 service FleetSignalService {
   // Robot `robot_serial` has parked at its service point and is ready to run
   // `release_id`. Solution resolves the serial to its own master data and

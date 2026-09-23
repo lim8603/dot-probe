@@ -3,84 +3,85 @@ package probe.agent;
 
 import "common.proto";
 
-// ── 위 축: Solution ↔ probe-agent ───────────────────────────────────
+// ── Upper axis: Solution <-> probe-agent ─────────────────────────────
 //
-// agent 는 심부름꾼이 아니라 **대리인**이다 (ADR-048): 위로는 위임받고, 아래로는
-// 관리 대상 SW 에게 명령하고 질의한다. 이 파일은 **위 축만** 든다.
+// The agent is a delegate, not a courier (ADR-048): it takes delegated work from
+// above and commands and queries the managed software below. This file holds the
+// upper axis only.
 //
-// 아래 축(agent ↔ 관리 대상 SW)은 **타사 벤더가 구현하는 공개 계약**이라
-// `managed_sw.proto` 로 따로 산다 — 한 파일에 두면 "인터페이스만 맞추면 된다"며
-// 건네는 문서에 우리 내부 원격 명령 표면까지 딸려 간다.
+// The lower axis (agent <-> managed software) is a public contract that third-party
+// vendors implement, so it lives in `managed_sw.proto`. Keeping it separate means the
+// document handed to a vendor does not carry our internal remote-command surface.
 //
-// ⚠ #142 재작성. 이전 판은 **한 서비스에 두 방향이 섞여** 있었다:
-// `ReportHealth(stream …)` 은 클라이언트 스트리밍이라 agent 가 클라이언트여야
-// 성립하는데, `ExecuteUpdate` 는 agent 가 서버여야 성립했다. 헤더는 provider 를
-// 하나로 적어 두어 어느 쪽도 구현할 수 없었다. 방향마다 서비스를 나눈다.
+// Each direction has its own service: a service can only have one provider, and the
+// agent is the server for control but the client for reporting.
 //
-// ⚠ 어휘도 함께 정정했다. 이전 판은 `device_type`·`device_serial` 로 말했으나
-// 원장(`sw_instances`)은 **호스트**로 말한다 — 이 축이 다루는 것은 로봇 개체가
-// 아니라 **소프트웨어가 도는 호스트**다.
+// This axis speaks of hosts, matching the `sw_instances` ledger: the subject is the
+// machine the software runs on, not a robot instance.
 
-// ── 발견 ────────────────────────────────────────────────────────────
+// ── Discovery ─────────────────────────────────────────────────────────
 
-// 발견 응답의 페이로드. **UDP 브로드캐스트 응답과 mDNS TXT 가 같은 것을 나른다** —
-// 갈래가 둘이어도 원장이 보는 모양은 하나여야 한다 (ADR-047 §Decision 1).
+// Discovery reply payload. The UDP broadcast reply and the mDNS TXT record carry the
+// same fields so the ledger sees one shape from both paths (ADR-047 Decision 1).
 //
-// 이것은 **후보**일 뿐 원장이 아니다. `sw_instances` 행이 되는 것은 Administrator
-// 가 승인하는 순간이다 (ADR-047 §Decision 3 — 발견은 신뢰가 아니다).
+// A reply is only a candidate. It becomes an `sw_instances` row when an
+// Administrator approves it; discovery is not trust (ADR-047 Decision 3).
 message AgentAnnouncement {
-  // 호스트에 영속. 재시작해도 같아야 같은 후보로 합쳐진다.
+  // Persisted on the host and stable across restarts, so repeated replies fold into one candidate.
   string agent_id = 1;
   string host_name = 2;
-  // `AgentControlService` 가 듣는 포트. **주소는 싣지 않는다** — 응답자가 주장하는
-  // 주소보다 수신자가 관측한 출처가 낫다(NAT·다중 NIC·거짓 주장). 수신자가
-  // UDP 출처 주소 또는 mDNS A 레코드에서 읽는다.
+  // Port `AgentControlService` listens on. The address is deliberately absent: the
+  // source the receiver observes (UDP source address or mDNS A record) beats an address
+  // the responder claims (NAT, multiple NICs, false claims).
   uint32 control_port = 3;
   string agent_version = 4;
-  // "windows" / "linux" / "macos" — 매니페스트가 고를 설치 절차의 축.
+  // "windows" / "linux" / "macos"; selects the install procedure in a release.
   string os = 5;
-  // 발견 페이로드 자체의 버전. 모르는 버전은 후보에서 조용히 떨어뜨리는 대신
-  // 사유와 함께 남긴다.
+  // Version of the discovery payload itself. The agent answers any readable probe
+  // regardless of version; the receiver keeps the candidate with this value and decides
+  // compatibility.
   uint32 protocol_version = 6;
-  // 질의의 nonce 를 그대로 되돌린다 — 수신자가 **이번 라운드의 응답**만 받아들이게
-  // 한다(앞 라운드의 늦은 응답이 섞이면 이미 사라진 호스트가 후보로 남는다).
-  // mDNS 경로에는 질의가 없으므로 비어 있다.
+  // Echoes the probe's nonce so the receiver accepts only this round's replies; a late
+  // reply from an earlier round would keep a vanished host as a candidate. Empty on the
+  // mDNS path, which has no probe.
   string nonce = 7;
 }
 
-// UDP 브로드캐스트 질의. Solution 이 서브넷에 쏘고 agent 가 `AgentAnnouncement`
-// 로 답한다. 페이로드가 있는 이유는 **에코 방지**다 — 자기가 쏜 질의를 자기
-// 응답으로 되받는 일을 nonce 로 막는다.
+// UDP broadcast probe. Solution sends it to the subnet and agents reply with
+// `AgentAnnouncement`. The nonce marks the round.
 message AgentProbe {
   uint32 protocol_version = 1;
   string nonce = 2;
 }
 
-// ── AgentControlService ─────────────────────────────────────────────
-// Provider: **probe-agent** (호스트에서 듣는다) · Consumer: **Solution**
+// ── AgentControlService ───────────────────────────────────────────────
+// Provider: probe-agent (listens on the host) · Consumer: Solution
 //
-// 승인 뒤의 통신은 ADR-041 을 그대로 탄다 — 새 신뢰 체계를 만들지 않는다.
+// After approval this surface uses the ADR-041 trust model; it adds no new one.
 service AgentControlService {
-  // 살아 있는지 + 무엇을 들고 있는지. 승인 직후 Solution 이 이것으로 원장의
-  // `state` 를 처음 채운다(그 전까지는 `Unknown` 이다 — 아무도 안 본 것을
-  // `Running` 이라 적지 않는다).
+  // Liveness and what the host holds. Right after approval Solution uses this to set
+  // the ledger `state` for the first time; until then it is `Unknown`, never an
+  // unobserved `Running`.
   rpc GetStatus(GetStatusRequest) returns (AgentStatus);
 
-  // **이 호스트가 무엇인가** — 도는 상태가 아니라 기계 자체 (TASK-167 ③, B44).
+  // What this host is: the machine itself, not what runs on it.
   //
-  // 별도 호출인 이유는 **수명이 다르기 때문**이다. 지표는 초 단위로 변해 스트림에
-  // 살고, 이 값들은 사람이 기계를 열 때 변한다. 지금 `HealthReport` 가 정적 셋
-  // (`core_count`·`memory_total_bytes`·`disk_total_bytes`)을 **매 틱** 나르는데,
-  // 그 파일의 주석이 *"프레임 크기가 곧 상시 대역"* 이라 적어 둔 바로 그 자리다.
+  // A separate call because the lifetimes differ. Indicators change every second and
+  // travel on the health stream; these values change when someone opens the machine.
+  // `HostIndicators` carries only their `revision`.
   //
-  // ⚠ **발견 응답에 실으면 안 된다.** 브로드캐스트는 인증 전이라 아무나 듣는다 —
-  // hw 사양과 NIC 목록을 거기 실으면 정찰 정보를 방송하는 것이 된다. 이 호출은
-  // 승인 직전 이미 붙는 **인증된 제어 표면**을 탄다(ADR-041).
+  // Never put this in the discovery reply. Broadcast is unauthenticated, so hardware
+  // specs and a NIC list there would broadcast reconnaissance data. This call runs on the
+  // authenticated control surface (ADR-041).
+  //
+  // Fails rather than returning empty values when the host cannot be read, so callers
+  // can tell "no CPU" from "could not ask".
   rpc GetHostInfo(GetHostInfoRequest) returns (HostInfo);
 
-  // ⚠ 아래 넷은 **계약으로 먼저 선다** — 구현은 슬라이스 ③ (ADR-048 §Decision 1).
-  // 두 국면이 갈린 것이 요점이다: `Stage` 는 파일만 내리고 **설치하지 않는다**
-  // (로봇이 일하는 중에도 돌 수 있다). `Install` 만 안전 조건을 요구한다.
+  // Staging and installing are separate phases: `Stage` only downloads and never
+  // installs, so it may run while the robot works; only `Install` requires the safety
+  // conditions (ADR-048 Decision 1). Progress streams end with a frame carrying the
+  // error on failure.
   rpc Stage(StageCommand) returns (stream TransferProgress);
   rpc Install(InstallCommand) returns (stream InstallProgress);
   rpc Control(ControlCommand) returns (ControlAck);
@@ -95,61 +96,60 @@ message GetHostInfoRequest {
   probe.common.MessageEnvelope envelope = 1;
 }
 
-// 기계의 신원과 사양. **`GetStatus` 와 겹치지 않는다** — 저기는 지금 무엇이
-// 도는가, 여기는 이것이 무슨 기계인가다.
+// Machine identity and specification. Does not overlap `GetStatus`: that answers what
+// runs now, this answers what the machine is.
 message HostInfo {
   probe.common.MessageEnvelope envelope = 1;
 
-  // 릴리즈 카탈로그가 열쇠로 쓰는 둘.
+  // The two keys the release catalogue selects a build by.
   //
-  // ⚠ **`arch` 는 장식이 아니다.** aarch64 호스트에 x86_64 빌드를 깔면 **설치는
-  // 성공하고 기동만 실패한다** — 실패가 압축을 다 푼 뒤에, 일하고 있을지도 모르는
-  // 기계 위에서 난다(#144 실기동에서 본 모양). 빌드를 고르기 전에 읽으면 그
-  // 실패가 아무것도 쓰기 전으로 당겨진다.
+  // `arch` matters: an x86_64 build on an aarch64 host installs successfully and only
+  // fails at startup, after extraction, on a machine that may be working. Reading it
+  // before choosing a build moves that failure to before anything is written.
   string os = 2;    // linux / windows / macos
   string arch = 3;  // x86_64 / aarch64
 
-  string os_version = 4;  // 커널·릴리즈 문자열
-  string os_name = 5;     // 배포판·제품 이름
-  // 호스트가 자기를 부르는 이름. **유일하지 않다** — 한 디스크에서 복제된
-  // 기계들은 전부 같은 것을 알린다(Master #146).
+  string os_version = 4;  // kernel / release string
+  string os_name = 5;     // distribution / product name
+  // Name the host calls itself. Not unique: machines cloned from one disk all report
+  // the same name.
   string host_name = 6;
 
   string cpu_model = 7;
   uint32 core_count = 8;
-  // 총량이다 — 지금 남은 양이 아니라 기계의 성질이다.
+  // Totals: properties of the machine, not what is free now.
   uint64 memory_total_bytes = 9;
   uint64 disk_total_bytes = 10;
 
-  // 인터페이스의 하드웨어 주소. **정렬돼 있다** — 순서가 흔들리면 같은 기계의
-  // 두 번 읽기가 달라 보여 지문으로 쓸 수 없다.
+  // Hardware addresses of the interfaces, sorted so two reads of the same machine
+  // compare equal and can serve as a fingerprint.
   //
-  // 주소(IP)가 아니라 MAC 인 이유: 주소는 DHCP 가 주는 것이고 MAC 은 기계가
-  // 만들어질 때 받은 것이다. 정체 파일을 잃은 호스트에게 묻는 질문이
-  // *"이 기계를 전에 본 적 있는가"* 라서, 주소로는 답이 안 나온다.
+  // MAC rather than IP because DHCP assigns addresses while a MAC comes with the
+  // machine; the question asked of a host that lost its identity file is "have we seen
+  // this machine before", which an address cannot answer.
   repeated string mac_addresses = 11;
 
-  // 위 값들의 짧은 해시. 캐시한 쪽이 **다시 당길지**를 이것 하나로 정한다 —
-  // 정적이라는 말은 불변이라는 뜻이 아니다(RAM 증설·디스크 교체·OS 업그레이드).
-  // `SyncFleet`·`SyncSimulation` 의 해시 no-op 과 같은 장치다.
+  // Short hash of the fields above except `os_name` and `host_name`. A cache decides
+  // whether to fetch again from this value alone; static is not immutable (RAM upgrade,
+  // disk swap, OS upgrade). Produced by the agent only, so every reader compares against
+  // the same hash.
   string revision = 12;
 }
 
 message AgentStatus {
   probe.common.MessageEnvelope envelope = 1;
   AgentAnnouncement identity = 2;
-  // 이 호스트에서 agent 가 관리 중인 소프트웨어. 슬라이스 ② 전까지는 비어 있다
-  // — 아래 축이 서야 채워진다.
+  // Software the agent manages on this host.
   repeated ManagedSoftware managed = 3;
   uint64 uptime_secs = 4;
 }
 
-// 한 호스트에 도는(또는 받아만 둔) 소프트웨어 하나.
+// One piece of software running (or only staged) on a host.
 message ManagedSoftware {
   string package_name = 1;
   string version = 2;
   SoftwareState state = 3;
-  // 받아는 뒀으나 아직 안 깐 릴리즈 (`Stage` 의 산출). 비어 있으면 없다.
+  // Release downloaded but not yet installed (the result of `Stage`). Empty = none.
   string staged_version = 4;
 }
 
@@ -157,30 +157,33 @@ enum SoftwareState {
   SOFTWARE_STATE_UNSPECIFIED = 0;
   SOFTWARE_RUNNING = 1;
   SOFTWARE_STOPPED = 2;
-  // agent 가 프로세스를 보지 못한다 — agent 에 못 닿거나, 이 agent 가 띄운 적이
-  // 없어 손잡이도 프로세스 기록도 없다. **안 돈다는 뜻이 아니다.**
+  // The agent cannot see the process: the agent is unreachable, or it never started
+  // this software and holds neither a handle nor a process record. Does not mean the
+  // software is not running.
   SOFTWARE_UNREACHABLE = 3;
-  // 프로세스는 OS 에 살아 있는데 `Alive` 에 답하지 않는다 (B46). agent 가
-  // 자기 재시작으로 손잡이를 잃은 뒤 OS 프로세스 목록에서 되찾은 경우다 —
-  // `Unreachable`(아예 없음)과 갈라야 **강제 종료**가 열린다.
+  // The process is alive in the OS but does not answer `Alive`. Happens when the agent
+  // lost its handle by restarting and recovered the process from the OS process list.
+  // Kept apart from `Unreachable` (no process at all) because it is the only state that
+  // allows `CONTROL_FORCE_STOP`.
   SOFTWARE_UNRESPONSIVE = 4;
 }
 
-// ── 슬라이스 ③ 계약 (구현 전) ───────────────────────────────────────
+// ── Update phases ─────────────────────────────────────────────────────
 
-// 전송 국면. 대역폭만 쓰고 로봇의 시간은 쓰지 않는다.
+// Transfer phase. Uses bandwidth, not the robot's time.
 message StageCommand {
   probe.common.MessageEnvelope envelope = 1;
   string release_id = 2;
-  // ⚠ **비워 두는 것이 기본이다** (#144, TASK-064 ③ D1). agent 는 바이트를
-  // `ReleaseDeliveryService` 로 **당겨** 받는다 — HTTP 로 받으면 두 번째 인증
-  // 체계(능력 URL·단명 토큰)를 발명하게 되고, agent → Solution 방향은 이미
-  // mTLS 로 서 있다. 이 칸은 외부 미러가 생길 때를 위한 자리로 남는다.
+  // Leave empty. The agent pulls bytes over `ReleaseDeliveryService`; downloading over
+  // HTTP would need a second authentication scheme (capability URLs, short-lived tokens)
+  // while the agent-to-Solution direction already runs on mTLS. The field is reserved
+  // for an external mirror; a non-empty value is rejected as unsupported.
   string download_url = 3;
   string package_hash = 4;  // SHA-256
-  string signature = 5;     // Ed25519 — agent 가 설치 직전 **스스로 재검증**한다
-  // 받아 두는 것이 무엇인지. 원장의 `package_name` 과 같은 이름이라야 설치 때
-  // 어느 관리 대상의 새 판인지 이어진다. 비어 있으면 `release_id` 로 부른다.
+  string signature = 5;     // Ed25519; the agent verifies it again itself before installing
+  // What is being staged. Must match the ledger `package_name` so the install attaches
+  // the new release to the right managed software. Fallback only: the name and
+  // `version` carried by the delivery stream win when present.
   string package_name = 6;
   string version = 7;
 }
@@ -192,32 +195,39 @@ message TransferProgress {
   string error_message = 4;
 }
 
-// 설치 국면. 안전 조건이 선행한다 — 관제가 만든 것 넷(위치·전원·작업·모드)과
-// agent 가 아래 축으로 묻는 것(오류·백업·로그)이 AND 로 걸린다 (ADR-048 §3).
+// Install phase. Safety comes first: the four conditions the fleet establishes
+// (position, power, task, mode) AND the ones the agent asks the lower axis (error,
+// backup, log) (ADR-048 §3).
 message InstallCommand {
   probe.common.MessageEnvelope envelope = 1;
   string release_id = 2;
-  // 설치 폴더·압축 해제·설치 후 배치·기동할 실행파일·살아 있는지 확인하는 법.
-  // **코드가 아니라 데이터**라 타사 SW 도 이것만 쓰면 올라탄다 (TASK-150).
+  // Optional copy of the release manifest (install folder, post-install script,
+  // executable, liveness check). The signed `probe-manifest.json` inside the package is
+  // authoritative; a non-empty field here that disagrees with it rejects the install,
+  // so an authenticated caller cannot make the host run an arbitrary executable.
   InstallManifest manifest = 3;
-  // 호스트마다 다른 값(로봇 번호 등). **서명 밖이다** — 매니페스트에 넣으면 호스트
-  // 수만큼 서로 다른 서명이 필요해지고, 릴리즈 하나에 서명 하나라는 전제가 깨진다.
-  // 지켜 주는 것은 서명이 아니라 **인증된 채널**(mTLS + Administrator)이고, agent 는
-  // 자기가 **실제로 적용한 값을 원장에 남긴다** (TASK-065 결정 2).
+  // Per-host values (robot number and so on), applied as the process environment.
+  // Outside the signature: putting them in the manifest would need one signature per
+  // host and break the one-release-one-signature premise. The authenticated channel
+  // (mTLS plus Administrator) protects them instead, and the agent records the values it
+  // actually applied in its ledger.
   map<string, string> instance_config = 4;
-  // 이 설치의 안전을 **누가 만들었는가** (TASK-064 ③ D2).
+  // Who established the safety for this install.
   SafetyBasis safety_basis = 5;
 }
 
-// 안전 조건은 두 주인이 AND 로 낸다 (ADR-048 §3). 그 중 **관제 쪽 넷을 누가
-// 만들었는지**를 명령이 들고 온다 — 아래 축의 침묵을 어떻게 읽을지가 여기서 갈린다.
+// The safety conditions are the AND of two owners (ADR-048 §3). The command states who
+// established the fleet-side four; it decides how silence on the lower axis is read.
 enum SafetyBasis {
   SAFETY_BASIS_UNSPECIFIED = 0;
-  // **사람이 현장에서** 만들었다 — 첫 설치(채널 2). 관리 대상이 아직 없어 물을
-  // 상대가 없고, 판정자는 방금 그 로봇을 눈으로 본 사람이다 (TASK-065).
+  // A person on site established it (first install). There is no managed software to
+  // ask yet, and the judge is the person who just saw the robot. The only basis that
+  // admits a first install on a host.
   SAFETY_BASIS_HUMAN_AT_SITE = 1;
-  // **관제가** 만들었다 — 로봇을 안전한 곳으로 보내고 배차를 붙잡아 뒀다(채널 1).
-  // 이때 아래 축의 침묵은 **미도달**이라 진행 근거가 되지 못한다.
+  // The fleet established it: it sent the robot somewhere safe and holds task
+  // assignment. Silence on the lower axis then means "not reached", so it cannot justify
+  // proceeding; rejected for a first install because the fleet cannot know the machine
+  // yet.
   SAFETY_BASIS_FLEET_PREPARED = 2;
 }
 
@@ -226,7 +236,8 @@ message InstallManifest {
   string post_install_script = 2;
   string executable = 3;
   repeated string args = 4;
-  // 아래 축에서 `Alive` 를 물을 주소. 비어 있으면 프로세스 존재만 확인한다.
+  // Port on which to ask the lower axis `Alive`. 0 = no lower axis; only process
+  // existence is checked.
   uint32 peer_port = 5;
 }
 
@@ -238,14 +249,14 @@ message InstallProgress {
 
 enum InstallState {
   INSTALL_STATE_UNSPECIFIED = 0;
-  INSTALL_SAFETY_CHECK = 1;    // 아래 축 QuerySafety
-  INSTALL_VERIFYING = 2;       // 서명 재검증 (ADR-047)
+  INSTALL_SAFETY_CHECK = 1;    // lower axis QuerySafety
+  INSTALL_VERIFYING = 2;       // signature verified again (ADR-047)
   INSTALL_EXTRACTING = 3;
   INSTALL_POST_SCRIPT = 4;
   INSTALL_STARTING = 5;
-  INSTALL_HEALTH_CHECK = 6;    // 아래 축 Alive
+  INSTALL_HEALTH_CHECK = 6;    // lower axis Alive
   INSTALL_COMPLETED = 7;
-  INSTALL_ROLLING_BACK = 8;    // BR-AGT-02 — agent 가 **스스로** 한다
+  INSTALL_ROLLING_BACK = 8;    // BR-AGT-02: the agent rolls back on its own
   INSTALL_FAILED = 9;
 }
 
@@ -260,11 +271,11 @@ enum ControlVerb {
   CONTROL_START = 1;
   CONTROL_STOP = 2;
   CONTROL_RESTART = 3;
-  // B46-B — force-kill by OS pid, **bypassing QuerySafety**. Opens only on an
-  // `Unresponsive` instance (process alive but not answering `Alive`), where the
-  // safety veto cannot be asked because there is no one answering. The lower axis
-  // gate that Stop/Restart honor does not run for this verb; the guard is on the
-  // caller (Solution: Developer tier + reject machine-bound instances).
+  // Force-kill by OS pid, bypassing QuerySafety. Meant for an `Unresponsive` instance
+  // (process alive but not answering `Alive`), where there is no one to ask for the
+  // safety veto. The lower-axis gate that Stop and Restart honor does not run for this
+  // verb; the guard is on the caller (Solution: Developer tier, and machine-bound
+  // instances are rejected).
   CONTROL_FORCE_STOP = 4;
 }
 
@@ -279,111 +290,108 @@ message RollbackCommand {
   string package_name = 2;
 }
 
-// ── AgentReportingService ───────────────────────────────────────────
-// Provider: **Solution** · Consumer: **probe-agent**
+// ── AgentReportingService ─────────────────────────────────────────────
+// Provider: Solution · Consumer: probe-agent
 //
-// **방향이 위와 반대다.** `AgentControlService` 는 agent 가 서버지만 여기서는 agent 가
-// 클라이언트이고 Solution 이 듣는다 — 그래서 서비스가 둘이다(#142 가 방향마다 서비스를
-// 가른 이유가 정확히 이 자리였다: 한 서비스에 섞으면 provider 를 하나로 적을 수 없다).
+// The direction is reversed: `AgentControlService` has the agent as server, here the
+// agent is the client and Solution listens. Hence two services.
 //
-// ⚠ **Solution 이 서버가 되는 첫 자리다.** 지금까지 Solution 은 tonic 을 클라이언트로만
-// 썼다. 표면은 axum 과 **다른 포트**에 서고 mTLS 를 요구한다 — 같은 포트에 얹으면
-// `insecure-plaintext` 경계가 흐려진다 (ADR-041 · TASK-064 §착수 결정 2).
+// Solution serves this on a port separate from its axum API and requires mTLS;
+// sharing the port would blur the `insecure-plaintext` boundary (ADR-041).
 
 service AgentReportingService {
-  // 주기 보고. **스트림인 이유는 연결 자체가 생존 신호이기 때문이다** — 끊기면
-  // Solution 은 다음 프레임을 기다리는 대신 *"지금부터는 모른다"* 를 그 순간 안다.
-  // 단발 호출이면 침묵과 지연을 구별하려고 타임아웃을 또 만들어야 한다.
+  // Periodic report. A stream because the connection itself is the liveness signal:
+  // when it drops, Solution knows "unknown from now on" at once instead of waiting for
+  // the next frame. A unary call would need yet another timeout to tell silence from
+  // delay.
   rpc ReportHealth(stream HealthReport) returns (HealthAck);
 }
 
-// 한 호스트의 한 프레임. **집약 1건**이다(ADR-048) — 관리 대상마다 따로 보내지 않는다.
+// One frame for one host: a single aggregate (ADR-048), not one frame per managed software.
 message HealthReport {
   probe.common.MessageEnvelope envelope = 1;
   string agent_id = 2;
   string host_name = 3;
   HostIndicators host = 4;
-  // 이 호스트가 관리하는 것들의 상태. `AgentControlService.GetStatus` 가 돌려주는
-  // 것과 같은 모양이라 **보는 쪽이 두 경로에서 같은 것을 읽는다.**
+  // State of what this host manages, in the same shape `AgentControlService.GetStatus`
+  // returns, so a reader sees the same thing from both paths.
   repeated ManagedSoftware managed = 5;
   uint64 agent_uptime_secs = 6;
 }
 
-// `probe-system` 이 관측한 것 중 원격에서 의미가 있는 것만. 전부 나르지 않는 이유는
-// 프레임이 주기적이라 크기가 곧 상시 대역이기 때문이다.
+// Only what `probe-system` observes that matters remotely. Frames are periodic, so
+// their size is standing bandwidth.
 //
-// ⚠ **정적 셋은 여기 살지 않는다 (TASK-167 잔여 · Master #144 ④).** 총량·코어 수는
-// 사람이 기계를 열 때 변하는데 프레임은 초 단위로 나간다 — **수명이 다른 값을 같은
-// 주기에 실으면 그 차이만큼이 상시 낭비다.** 정본은 `GetHostInfo` 에 있고, 여기서는
-// `host_info_revision` 한 칸이 *"네가 캐시한 그 사양이 아직 맞다"* 를 말한다.
+// Static values (totals, core count) do not live here: they change when someone opens
+// the machine while frames go out every second, and carrying them at that rate is
+// standing waste. The source of truth is `GetHostInfo`; here `host_info_revision`
+// says "the spec you cached is still valid".
 message HostIndicators {
   reserved 2, 4, 6;
   reserved "memory_total_bytes", "disk_total_bytes", "core_count";
 
-  // 0.0 ~ 1.0. 코어 수로 **이미 정규화돼 있다** — 그래서 받는 쪽은 코어 수를
-  // 몰라도 이 값을 읽는다(정적 셋을 뺄 수 있는 이유의 절반이 이것이다).
+  // 0.0 to 1.0, already normalized by core count, so a reader needs no core count to
+  // interpret it.
   double cpu_utilization = 1;
   uint64 memory_used_bytes = 3;
-  // 마운트 전체의 남은 합. 어느 마운트인지는 원격 판단에 필요 없고, 필요해지면
-  // `GetStatus` 로 그 호스트를 직접 본다.
+  // Sum of free space over all mounts. Which mount is irrelevant for remote decisions;
+  // when it matters, query the host with `GetStatus`.
   uint64 disk_free_bytes = 5;
   uint64 host_uptime_secs = 7;
-  // 지표를 못 읽었으면 사유. 비어 있으면 위 값들이 유효하다 — **0 과 「못 읽었다」를
-  // 가르는 칸**이고, 없으면 디스크가 꽉 찬 호스트와 못 읽은 호스트가 같아 보인다.
+  // Why the indicators could not be read. Empty = the values above are valid. Separates
+  // 0 from "could not read"; without it a full disk and an unread one look the same.
   string degraded_reason = 8;
 
-  // `GetHostInfo.revision` 과 **같은 값, 같은 생산자**다. 받는 쪽은 이 한 칸을
-  // 자기가 저장한 `sw_instances.host_info_revision` 과 대면 **다시 물어볼지**를
-  // 왕복 없이 정한다.
+  // Same value and same producer as `HostInfo.revision`. The receiver compares it with
+  // its stored `sw_instances.host_info_revision` to decide, without a round trip,
+  // whether to fetch `GetHostInfo` again.
   //
-  // ⚠ **`degraded_reason` 이 차 있어도 이 칸은 유효하다.** 지표 관측이 고장 난 것과
-  // 기계의 사양은 다른 사실이라, 사유를 든 프레임도 정체는 그대로 말한다.
+  // Valid even when `degraded_reason` is set: a broken indicator read and the machine's
+  // specification are different facts.
   string host_info_revision = 9;
 }
 
-// 스트림이 닫힐 때 한 번. **주기는 agent 가 정한다** — 아래 축의 `HostHealthAck` 는
-// 주기를 되돌려 주지만(관리 대상은 자기 부하를 안다) 여기는 그러지 않는다: Solution 은
-// 이 agent 가 얼마나 자주 말해야 하는지를 agent 보다 잘 알지 못한다.
+// Sent once when the stream closes. The agent sets the reporting interval; unlike the
+// lower axis `HostHealthAck`, this ack returns none, because Solution does not know
+// better than the agent how often it should speak.
 message HealthAck {
   probe.common.MessageEnvelope envelope = 1;
   uint64 accepted_frames = 2;
 }
 
-// ── ReleaseDeliveryService ──────────────────────────────────────────
-// Provider: **Solution** · Consumer: **probe-agent** (TASK-064 ③-a)
+// ── ReleaseDeliveryService ────────────────────────────────────────────
+// Provider: Solution · Consumer: probe-agent
 //
-// **바이트는 당겨 간다.** Solution 이 밀지 않는 이유는 `Stage` 가 이미 agent 를
-// 서버로 두고 있어서가 아니라, **받는 쪽이 언제 받을지를 정해야** 하기 때문이다 —
-// 100대가 동시에 밀려오면 페이싱은 보내는 쪽에만 있고 디스크가 꽉 찬 호스트는
-// 거절할 방법이 없다.
+// Bytes are pulled. The receiver decides when to receive: if Solution pushed to 100
+// hosts at once, pacing would live only on the sender and a host with a full disk
+// could not refuse.
 //
-// 이 축이 이미 있는 축이라는 것이 D1 의 근거다 (#144): agent → Solution 은 ②-b
-// 에서 mTLS 로 섰다. HTTP 다운로드 URL 을 쓰면 **두 번째 인증 체계**(서명된 쿼리
-// 파라미터든 단명 토큰이든)를 만들게 되고, 그것은 새 신뢰 체계를 만들지 않는다는
-// ADR-047 §Decision 4 와 정면으로 어긋난다.
+// The agent-to-Solution channel already runs on mTLS. An HTTP download URL would add a
+// second authentication scheme (signed query parameters or short-lived tokens),
+// contrary to ADR-047 Decision 4, which adds no new trust model.
 
 service ReleaseDeliveryService {
-  // 릴리즈 하나를 청크로 흘린다. **무결성 판정은 받는 쪽이 한다** — 보내는 쪽이
-  // "맞다"고 말해 주는 것은 증거가 아니다 (ADR-047: 보낸 쪽을 믿어서 설치하는
-  // 것이 아니라 서명이 맞아서 설치한다).
+  // Streams one release in chunks. The receiver judges integrity: the sender saying "it
+  // is fine" is not evidence (ADR-047: install because the signature verifies, not
+  // because the sender is trusted).
   rpc DownloadRelease(DownloadReleaseRequest) returns (stream ReleaseChunk);
 }
 
 message DownloadReleaseRequest {
   probe.common.MessageEnvelope envelope = 1;
   string release_id = 2;
-  // 누가 받아 가는지. 원장에 자국을 남기는 용도이고 인가의 근거가 아니다 —
-  // 인가는 mTLS 가 든다.
+  // Who is downloading. Recorded in the ledger; not an authorization basis, which is
+  // mTLS.
   string agent_id = 3;
 }
 
 message ReleaseChunk {
   bytes data = 1;
-  // 첫 청크에만 실린다. 받는 쪽이 **미리 크기를 알아야** 디스크가 모자랄 때
-  // 다 받고 나서가 아니라 시작 전에 거절한다.
+  // First chunk only. The receiver needs the size up front to refuse before starting
+  // rather than after receiving everything when the disk is short.
   uint64 total_bytes = 2;
-  string package_hash = 3;  // SHA-256, 첫 청크
-  string signature = 4;     // Ed25519, 첫 청크
+  string package_hash = 3;  // SHA-256, first chunk
+  string signature = 4;     // Ed25519, first chunk
   string package_name = 5;
   string version = 6;
 }

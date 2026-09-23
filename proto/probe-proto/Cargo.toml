@@ -14,7 +14,6 @@ tonic.workspace = true
 [build-dependencies]
 tonic-build.workspace = true
 
-# NOTE: workspace lints intentionally NOT applied — `probe-proto` is
-# tonic-build auto-generated code that does not conform to clippy pedantic.
-# This is the sole workspace member exempt from `[workspace.lints.clippy]`;
-# see `.cowork/04_implementation/coding_convention.md` Appendix C.8.
+# Workspace lints are intentionally not applied: the crate is tonic-build
+# generated code that does not conform to clippy pedantic. It is the only
+# workspace member exempt from `[workspace.lints.clippy]`.
