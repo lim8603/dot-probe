@@ -19,7 +19,7 @@
 | 현재 Phase | Build |
 | 활성 Intent | INT-001 ~ INT-008 (Approved) |
 | 활성 Milestone | **MS-007 Solution Client(In Progress) · MS-005 Fleet · MS-008 오더·SW 축** — 병행. 현황 · 범위 = [milestone_registry.md](../04_implementation/milestone_registry.md) |
-| 활성 Task | **TASK-189 시안 · 구현 디자인 정합 In Progress(#211 · S1 테마 층 Done · S2 공통 조각 · S3 화면별 잔차 대기) → TASK-190 전체 주석 정리(Planned). TASK-165 는 S5(MS-006) 만 남았다.** 상세 = §활성 Task 요약 |
+| 활성 Task | **TASK-189 시안 · 구현 디자인 정합 In Progress(#212 · S1 테마 층 · S2 공통 조각 Done · S3 화면별 잔차 대기) → TASK-190 전체 주석 정리(Planned). TASK-165 는 S5(MS-006) 만 남았다.** 상세 = §활성 Task 요약 |
 | 상태 | **Green — #211(2026-09-22)**: 로컬 게이트 전부 그린(서버 338 · vitest 338 · e2e 109/1 skip · clippy/fmt/tsc/eslint 0) · 미푸시 커밋은 `[skip ci]` 로 쌓는다(10/1 리셋 뒤 첫 푸시는 마커 없이) |
 | 대화 언어 | 한국어 |
 | 작업 문서 언어 | 한국어 |
@@ -60,7 +60,7 @@
 
 | Task ID | 제목 | 담당 | 상태 | 마지막 갱신일 | 다음 액션 |
 |---------|------|------|------|---------------|-----------|
-| **TASK-189** | **시안 · 구현 디자인 정합 (추석 특별 ①)** | Lux + Sage | **In Progress (#211)** | 2026-09-22 (#211) | S1 Done(테마 층 = `tokens.ts` 사본 + `theme.ts` · 정본 `design/design-system/`) → S2 공통 조각(필터 행 · 폼 라벨 위 · 빈 상태 · 상세 머리 · 다이얼로그 폭) → S3 화면별 잔차(세션 로그 #211 목록). 근거 = [tasks/TASK-189.md](../04_implementation/tasks/TASK-189.md) · B75 |
+| **TASK-189** | **시안 · 구현 디자인 정합 (추석 특별 ①)** | Lux + Sage | **In Progress (#212)** | 2026-09-23 (#212) | S1 · S2 Done → **S3 화면별 잔차**(설비 → 로봇 → 솔루션 → 규약 2열 판 → 레이아웃 편집기 좌측 56 레일(답 6) → 참조 셋째 탭(답 3) → 나머지 · 글자 크기 리터럴은 화면마다). Master 가 미진한 점을 끝에 한 번에 정리해 넘긴다. 근거 = [tasks/TASK-189.md](../04_implementation/tasks/TASK-189.md) · [잔차](../04_implementation/tasks/TASK-189_residuals.md) · B75 |
 | **TASK-190** | **전체 소스코드 주석 정리 (추석 특별 ②)** | Forge + Lux + Sage | **Planned (#211)** | 2026-09-22 (#211) | TASK-189 뒤. S0 규칙(`coding_convention.md`) → S1 Rust 크레이트별 병렬 → S2 클라 → S3 측정. 근거 = [tasks/TASK-190.md](../04_implementation/tasks/TASK-190.md) |
 | **TASK-165** | **승격 게이트 정직화 (검사 목록 · 현장 규칙 · 시뮬 결선)** | Forge + Lux | **In Progress (#211) — S0~S4 Done** | 2026-09-22 (#211) | S5 = 시뮬 결선(MS-006 · TASK-134 대기)만 남았다. 카탈로그 23. 근거 = [ADR-075](../03_design_artifacts/adrs/ADR-075_Promotion_Gate_Is_A_Check_List.md) · [tasks/TASK-165.md](../04_implementation/tasks/TASK-165.md) |
 | **TASK-060** | **관제 뷰 (실시간 맵 · KPI 스트립 · 되감기)** | Lux | **In Progress (트리거 대기)** | 2026-08-04 (#134) | 슬라이스 1~2 + 되감기 재생기(ADR-042) + 툴바 검색(B74 · #210) Done. 잔여 = 복수 라이브 + 검색(IA-Q6) · 실시간 KPI · WebRTC(TASK-106) |
