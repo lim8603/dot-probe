@@ -1,23 +1,20 @@
-//! Read surface for the console's 주문 시뮬레이션 view (TASK-066 ②-a).
+//! Read and control surface for the console's order simulation view.
 //!
-//! The simulator publishes; until now nothing could *look* at it. Its
-//! reservations, its recent publications and the 대조 counters lived in this
-//! process's memory and its stdout, so the view the mockup describes had no
-//! source at all.
+//! Without it nothing could look at the simulator: its reservations, recent
+//! publications and reconciliation counters live in this process's memory.
 //!
-//! The console reaches this server **directly** (`ORDER_SIM_URL`), the same way
-//! it reaches the Fleet's `/ws` and `/rewind` — routing it through the Solution
-//! Server would put us in the middle of a system that is supposed to be outside
-//! us, which is the one property that makes the stand-in worth having (#122).
+//! The console reaches this server directly (`ORDER_SIM_URL`), the same way it reaches
+//! the Fleet's `/ws` and `/rewind`. Routing it through the Solution Server would put
+//! us in the middle of a system that is supposed to be outside us, which is the one
+//! property that makes the stand-in worth having.
 //!
-//! Authentication is the Solution Server's HS256 access token, verified here
-//! exactly as the Fleet verifies it (ADR-029). The CORS header is what lets a
-//! browser on another origin read this at all, and it is why loopback binding
-//! would not be protection: any page the operator visits can reach 127.0.0.1.
+//! Authentication is the Solution Server's HS256 access token, verified exactly as the
+//! Fleet verifies it (ADR-029). The CORS header is what lets a browser on another
+//! origin read this at all, and it is why a loopback bind would not be protection: any
+//! page the operator visits can reach 127.0.0.1.
 //!
-//! ②-b2 added the control half (`POST /orders/{external_id}/cancel`) and, with
-//! it, **authorization** — until now this server verified who you were and
-//! never asked what you were allowed to do (IA-Q9).
+//! The control half (`POST /orders/{external_id}/cancel`, `POST /control/{action}`)
+//! brings authorization with it: every route also checks the caller's role.
 
 use std::sync::Arc;
 
@@ -31,20 +28,18 @@ use serde::Deserialize;
 
 use crate::SimSnapshot;
 
-/// Roles allowed to read or drive the simulator (IA-Q9, Master 승인 #131).
+/// Roles allowed to read or drive the simulator.
 ///
-/// Reading sits at the **same** tier as controlling, deliberately. The console
-/// hides the whole 시뮬레이션 section below this tier (`client/src/features/
-/// auth/rbac.ts`), so guarding only the control routes would leave exactly the
-/// hole IA-Q9 named: an Operator token reading the simulator directly.
+/// Reading sits at the same tier as controlling, deliberately. The console hides the
+/// whole simulation section below this tier, so guarding only the control routes would
+/// leave an Operator token free to read the simulator directly.
 ///
-/// Spelled the way the issuer spells them (`servers/solution/src/auth.rs`
-/// `ROLES`) and compared exactly. A case-insensitive compare here would be a
-/// fourth set of semantics for one fact (이월 B23).
+/// Spelled the way the issuer spells them (the Solution Server's `ROLES`) and compared
+/// exactly; a case-insensitive compare here would be one more set of semantics for one
+/// fact.
 ///
-/// This list is a **rung, not a set**: roles are a total order with inclusion
-/// (Master #142), so it means *Administrator and above*. Narrowing it to one
-/// role would drop Developer — the bug #142 fixed on the Solution side.
+/// This list is a rung, not a set: roles are a total order with inclusion, so it means
+/// Administrator and above. Narrowing it to one role would drop Developer.
 const SIMULATION_ROLES: [&str; 2] = ["Developer", "Administrator"];
 
 /// Anything that can produce a current snapshot — the runner's shared runtime.
@@ -53,7 +48,7 @@ pub trait SnapshotSource: Send + Sync {
     fn snapshot(&self) -> SimSnapshot;
 }
 
-/// What the run bar can do to a run (제어 API ②-b2).
+/// What the run bar can do to a run.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Control {
     /// Resume issuing orders.
@@ -84,14 +79,13 @@ impl Control {
 pub trait RunControl: Send + Sync {
     /// Apply `control`, reporting whether the run bar was allowed to.
     ///
-    /// Idempotent: starting a running simulator is not an error, it is what an
-    /// operator who lost the last response would press.
+    /// Idempotent: starting a running simulator is not an error, it is what an operator
+    /// who lost the last response would press.
     ///
-    /// The one refusal is `Start` on a simulator **no solution has started**
-    /// (ADR-070 결정 4). This bar is pause/resume for a running scenario, not a
-    /// second way to turn simulation on — that door is the solution's, and
-    /// leaving a duplicate here would put the live/simulation split back in the
-    /// hands of whoever is looking at the console.
+    /// The one refusal is `Start` on a simulator no solution has started (ADR-070). This
+    /// bar is pause/resume for a running scenario, not a second way to turn simulation on;
+    /// that door is the solution's, and a duplicate here would put the live/simulation
+    /// split in the hands of whoever is looking at the console.
     fn apply(&self, control: Control) -> ControlOutcome;
 }
 
@@ -133,11 +127,10 @@ enum TokenType {
 
 /// The claims this server needs. Unknown ones are ignored.
 ///
-/// `sub` is required but unused: it makes this verifier accept exactly the same
-/// token set as the Fleet's (`ws_auth.rs`), so a token that works on one works
-/// on the other. Three copies of this check now exist (Solution issues, Fleet
-/// verifies, this verifies) — keeping them literally identical is what makes
-/// the eventual extraction a no-op rather than a merge (이월 B23).
+/// `sub` is required but unused: it makes this verifier accept exactly the same token
+/// set as the Fleet's (`ws_auth.rs`), so a token that works on one works on the other.
+/// The Solution issues and the Fleet and this server verify; keeping the checks
+/// literally identical makes a later extraction a no-op rather than a merge.
 #[derive(Debug, Deserialize)]
 struct Claims {
     #[allow(dead_code)]
@@ -299,23 +292,19 @@ async fn state_handler(State(state): State<AppState>, headers: HeaderMap) -> Res
     with_cors(axum::Json(state.source.snapshot()).into_response())
 }
 
-/// Withdraw one published order — the **aimed** half of cancellation (브리프
-/// §2.4.1). The rate dial is background noise; this is the half that can verify
-/// "does the fleet handle a withdrawal mid-flight", because it can be pointed
-/// at a specific row and reproduced.
+/// Withdraw one published order: the aimed half of cancellation. The rate dial is
+/// background noise; this half can verify "does the fleet handle a withdrawal
+/// mid-flight", because it can be pointed at a specific row and reproduced.
 ///
-/// The id is **not** checked against our journal first: our display ring is
-/// capped, so an order older than the window would be refused for being *old*
-/// rather than for being *unknown* — counting a truncated window says
-/// "아직 아니다", never "없다" (KB #48).
+/// The id is not checked against our journal first: the display ring is capped, so an
+/// order older than the window would be refused for being old rather than unknown. A
+/// truncated window can only say "not yet", never "absent".
 ///
-/// What that leaves is worth saying plainly, because the status code alone
-/// invites the wrong reading: **the fleet does not judge this request either.**
-/// `CancelOrder` queues it for the next tick and answers `accepted: true`
-/// unconditionally (`servers/fleet/src/serve.rs`, by ADR-034 — judging at RPC
-/// time would read a world one tick stale). So nobody, at any layer, tells the
-/// caller whether an order with that id was cancellable. 202 means *the request
-/// landed*, and the row is where the answer shows up.
+/// The fleet does not judge this request either: `CancelOrder` queues it for the next
+/// tick and answers `accepted: true` unconditionally (ADR-034; judging at RPC time
+/// would read a world one tick stale). So no layer tells the caller whether an order
+/// with that id was cancellable. 202 means the request landed, and the row is where
+/// the answer shows up.
 async fn cancel_handler(
     State(state): State<AppState>,
     Path(external_id): Path<String>,
@@ -329,17 +318,16 @@ async fn cancel_handler(
         // arrives on the status stream. Saying "cancelled" here would be a
         // second, earlier, and sometimes wrong answer to the row's question.
         Ok(true) => (StatusCode::ACCEPTED, "withdrawal queued").into_response(),
-        // Unreachable against today's fleet — kept because `accepted` is a
-        // contract field and a build that starts sending `false` must not be
-        // read as success. It is **not** a path this slice verified, and no
-        // screen state should be designed around it firing.
+        // Unreachable against today's fleet. Kept because `accepted` is a contract field and
+        // a build that starts sending `false` must not be read as success; no screen state
+        // should be designed around it firing.
         Ok(false) => (
             StatusCode::CONFLICT,
             "the fleet did not take the withdrawal",
         )
             .into_response(),
-        // Never swallow this: an operator who pressed 취소 and got a quiet 202
-        // would go on believing the order was withdrawn (#125·#130).
+        // Never swallow this: an operator who pressed cancel and got a quiet 202 would go on
+        // believing the order was withdrawn.
         Err(message) => {
             tracing::warn!("cancel {external_id} failed: {message}");
             (StatusCode::BAD_GATEWAY, message).into_response()
@@ -348,11 +336,11 @@ async fn cancel_handler(
     with_cors(response)
 }
 
-/// Start, stop or reset the run (제어 API ②-b2, 시안 실행 바).
+/// Start, stop or reset the run from the console's run bar.
 ///
-/// The response says only that the instruction was applied; **what the run is
-/// now** comes from `/state`, which the console is already polling. Returning a
-/// snapshot here would be a second, immediately-stale copy of the same fact.
+/// The response says only that the instruction was applied; what the run is now comes
+/// from `/state`, which the console already polls. Returning a snapshot here would be
+/// a second, immediately stale copy of the same fact.
 ///
 /// An unknown action is 404 rather than a no-op: a console built against a newer
 /// vocabulary must find out, not silently press a button that does nothing.
@@ -420,9 +408,8 @@ mod tests {
         exp: i64,
     }
 
-    /// A token for `role`. The spelling matters — it is the issuer's
-    /// (`servers/solution/src/auth.rs` `ROLES`), and this fixture carried
-    /// `"developer"` while nothing read the field.
+    /// A token for `role`. The spelling matters: it is the issuer's (the Solution
+    /// Server's `ROLES`).
     fn token_as(role: &str, token_type: &'static str, expires_in_secs: i64) -> String {
         let now = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
@@ -477,9 +464,9 @@ mod tests {
         }
     }
 
-    /// The IA-Q9 case: a perfectly valid token from a role that may not drive
-    /// the simulator. **403, not 401** — telling an Operator to log in again
-    /// sends them round a loop that cannot succeed.
+    /// A perfectly valid token from a role that may not drive the simulator. 403, not
+    /// 401: telling an Operator to log in again sends them round a loop that cannot
+    /// succeed.
     #[test]
     fn a_role_outside_the_tier_is_forbidden() {
         for role in ["Operator", "Manager"] {
@@ -491,8 +478,8 @@ mod tests {
         }
     }
 
-    /// Roles are compared exactly, as the issuer writes them. Spelled loosely
-    /// here, the three copies of this check drift apart in silence (이월 B23).
+    /// Roles are compared exactly, as the issuer writes them. Spelled loosely here, the
+    /// copies of this check drift apart in silence.
     #[test]
     fn a_role_in_the_wrong_case_is_forbidden() {
         assert_eq!(
@@ -558,8 +545,8 @@ mod tests {
         }
     }
 
-    /// Same token set as the Fleet's verifier — a payload the Fleet would
-    /// reject must not slip in here (이월 B23: 세 벌이 조용히 갈라지지 않게).
+    /// Same token set as the Fleet's verifier: a payload the Fleet would reject must not
+    /// slip in here.
     #[test]
     fn a_token_without_the_issuers_shape_is_refused() {
         #[derive(Serialize)]

@@ -1,26 +1,26 @@
 /**
- * SBOM 생성 — CycloneDX (B29 슬라이스 1, #129).
+ * SBOM generation (CycloneDX).
  *
- * 출하되는 산출물마다 부품표를 하나씩 만든다. **출하되지 않는 바이너리는 뺀다** —
- * `solution-serve-test` 는 `test-support` feature 로만 서는 테스트 전용이고
- * (#113), `*-openapi` 는 코드젠 도구다. 부품표에 넣으면 제품이 아닌 것을
- * 제품이라고 신고하는 셈이 된다.
+ * One bill of materials per shipped artifact. Binaries that do not ship are left
+ * out: `solution-serve-test` is a test-only binary that exists only with the
+ * `test-support` feature, and `*-openapi` are code generators. Listing them would
+ * declare as product something that is not.
  *
- * 실행:
- *   node deploy/generate-sbom.mjs            # sbom/ 에 생성
- *   node deploy/generate-sbom.mjs --out DIR  # 출력 위치 지정
+ * Usage:
+ *   node deploy/generate-sbom.mjs            # write to sbom/
+ *   node deploy/generate-sbom.mjs --out DIR  # choose the output directory
  *
- * 선행 조건: `cargo install --locked cargo-cyclonedx` · client `npm ci`
+ * Prerequisites: `cargo install --locked cargo-cyclonedx` · `npm ci` in client/
  *
- * ⚠ **부품표는 출하물의 상위집합이다.** cargo 의 의존성 해석은 feature 로 꺼진
- * 크레이트도 그래프에 남기므로(예: `sqlx-mysql` → `rsa` — 우리는 postgres·sqlite
- * 만 켠다) 컴파일되지 않는 부품이 목록에 들어온다. 이것이 취약점 권고를 자동으로
- * 실패 처리하지 않고 **분류 단계를 두는 이유**다 —
- * `.cowork/04_implementation/vulnerability_management.md` §분류.
+ * The SBOM is a superset of what ships. Cargo's dependency resolution keeps crates
+ * disabled by features in the graph (e.g. `sqlx-mysql` → `rsa`, while we enable only
+ * postgres and sqlite), so parts that are never compiled appear in the list. That is
+ * why vulnerability advisories are triaged rather than failed automatically; see
+ * `.cowork/04_implementation/vulnerability_management.md` (triage).
  *
- * ⚠ **대상 플랫폼이 결과를 바꾼다.** 기본값은 실행 호스트의 타깃이라
- * Windows 에서 만든 것과 Linux 에서 만든 것이 다르다. **정본은 CI(Linux)** 가
- * 만든 것이고, 로컬 실행은 확인용이다.
+ * The target platform changes the result. The default is the host's target, so a
+ * Windows run and a Linux run differ. The CI (Linux) output is authoritative; local
+ * runs are for checking.
  */
 
 import { execFileSync } from 'node:child_process';
@@ -33,14 +33,15 @@ const REPO = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const outIdx = process.argv.indexOf('--out');
 const OUT = resolve(REPO, outIdx !== -1 ? process.argv[outIdx + 1] : 'sbom');
 
-// CycloneDX 스펙 버전이 두 축에서 다르다 — **도구 상한이 다르기 때문**이다.
-// cargo-cyclonedx 는 1.5 가 최고이고 cyclonedx-npm 은 1.6 을 낸다. 낮은 쪽으로
-// 맞추면 얻는 것 없이 클라 부품표만 낡게 만드는 셈이라, 각자 최고를 쓰고 이 차이를
-// 적어 둔다(마이너 버전은 가산적이라 소비 도구는 양쪽을 다 읽는다). — ADR-040
+// The CycloneDX spec version differs between the two sides because the tools cap
+// differently: cargo-cyclonedx tops out at 1.5 and cyclonedx-npm emits 1.6.
+// Matching the lower one would only age the client SBOM for no gain, so each uses its
+// maximum and the difference is recorded here (minor versions are additive, so
+// consumers read both). See ADR-040.
 const SPEC_RUST = '1.5';
 const SPEC_NPM = '1.6';
 
-/** 출하되는 Rust 바이너리 — 이 목록에 없는 산출물의 부품표는 버린다. */
+/** Shipped Rust binaries; SBOMs for any other artifact are discarded. */
 const SHIPPED_BINARIES = [
   'solution-serve',
   'solution-migrate',
@@ -53,7 +54,7 @@ function run(cmd, args, cwd) {
   return execFileSync(cmd, args, { cwd, stdio: ['ignore', 'pipe', 'inherit'], encoding: 'utf8' });
 }
 
-/** node 자신으로 JS 진입점을 직접 실행한다 — 셸도, 플랫폼별 래퍼(.cmd)도 타지 않는다. */
+/** Runs a JS entry point with node itself — no shell and no platform wrapper (.cmd). */
 function runNode(script, args, cwd) {
   return run(process.execPath, [script, ...args], cwd);
 }
@@ -64,8 +65,8 @@ function hostTarget() {
 }
 
 // ── Rust ────────────────────────────────────────────────────────────────
-// cargo-cyclonedx 는 각 매니페스트 **옆에** 파일을 떨어뜨린다. 워크스페이스를
-// 한 번 훑어 전부 만든 뒤, 출하 목록만 거두고 나머지는 지운다.
+// cargo-cyclonedx drops a file next to each manifest. Generate everything in one
+// workspace pass, then keep only the shipped list and delete the rest.
 function generateRust(target) {
   console.log(`[rust] cargo-cyclonedx (spec ${SPEC_RUST}, target ${target})`);
   run('cargo', [
@@ -112,11 +113,12 @@ function generateRust(target) {
 }
 
 // ── Client ──────────────────────────────────────────────────────────────
-// 브라우저로 나가는 것은 `dependencies` 뿐이다. `--omit dev` 로 빌드·테스트
-// 도구를 뺀다 — vite·eslint·playwright 는 고객 손에 가지 않는다.
+// Only `dependencies` reach the browser. `--omit dev` drops build and test tools:
+// vite, eslint and playwright never reach the customer.
 //
-// 도구는 `npx` 로 그때그때 받지 않고 client 의 devDependency 로 **버전을 고정**한다.
-// 부품표가 생성 도구 버전에 따라 흔들리면 두 부품표의 차이가 무엇 때문인지 알 수 없다.
+// The tool is pinned as a client devDependency rather than fetched ad hoc with
+// `npx`. If the SBOM shifted with the generator's version, the cause of a difference
+// between two SBOMs could not be told.
 function generateClient(specVersion) {
   const CLIENT = join(REPO, 'client');
   const cli = join(CLIENT, 'node_modules', '@cyclonedx', 'cyclonedx-npm', 'bin', 'cyclonedx-npm-cli.js');
@@ -142,8 +144,8 @@ const target = hostTarget();
 const rustBoms = generateRust(target);
 generateClient(SPEC_NPM);
 
-// 어떤 조건에서 만든 부품표인지 함께 남긴다. 부품표만 있고 생성 조건이 없으면
-// 나중에 목록이 달라졌을 때 무엇이 바뀐 것인지 판정할 수 없다.
+// Record the conditions the SBOM was made under. Without them, a later change in the
+// list cannot be attributed.
 writeFileSync(
   join(OUT, 'README.md'),
   [

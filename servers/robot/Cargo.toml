@@ -6,8 +6,8 @@ license.workspace = true
 repository.workspace = true
 description = "Robot control server (hexagon): assembles a robot from a ModelConfig.toml via algorithm and device factories and runs it (ADR-006 §4, §5)."
 
-# `<server>-<verb>` (이월 A11) — without this the binary takes the package name
-# and the workspace carries three naming schemes at once.
+# Binaries are named `<server>-<verb>`; without this the binary takes the package
+# name and the workspace carries mixed naming schemes.
 [[bin]]
 name = "robot-serve"
 path = "src/main.rs"

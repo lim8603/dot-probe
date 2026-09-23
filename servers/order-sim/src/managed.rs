@@ -1,23 +1,24 @@
-//! `ManagedSoftwareService` — order-sim 이 **agent 에게 답하는 쪽**
-//! (TASK-064 슬라이스 ②-a, ADR-048 §5).
+//! `ManagedSoftwareService`: the side of order-sim that answers the agent (ADR-048 §5).
 //!
-//! 이 파일이 있는 이유는 order-sim 이 필요해서가 아니라 **계약이 구현 가능한지
-//! 보이기 위해서**다. 타사 벤더가 `proto/managed_sw.proto` 하나만 받고 붙일 수
-//! 있어야 하는데, 그 주장은 우리가 한 번 붙여 보기 전에는 주장일 뿐이다.
+//! This exists less because order-sim needs it than to show the contract can be
+//! implemented: a third-party vendor must be able to integrate from
+//! `proto/managed_sw.proto` alone, and that claim stays a claim until we have done it
+//! once ourselves.
 //!
-//! # 무엇이 여기의 "안전"인가
+//! # What "safe" means here
 //!
-//! order-sim 에게 위험한 순간은 **발행해 둔 주문이 아직 살아 있을 때**다. 그때
-//! 죽으면 Fleet 은 주문을 들고 있는데 그것을 낸 쪽이 사라진 상태가 되고,
-//! 되감기·대조 원장에는 끝을 모르는 행이 남는다. 그래서 판정 기준은 진행 중인
-//! 주문 수 하나다 — *"바쁜가"* 가 아니라 *"잃을 것이 있는가"*.
+//! The dangerous moment for order-sim is while published orders are still open. If it
+//! dies then, the Fleet holds orders whose issuer has vanished, and the rewind and
+//! reconciliation ledger keeps rows with no end. So the verdict rests on one number,
+//! the count of orders in flight: not "is it busy" but "does it have something to lose".
 //!
-//! # 왜 loopback 평문인가
+//! # Why plaintext on loopback
 //!
-//! 이 표면은 **같은 호스트의 agent 만** 부른다. 위 축(ADR-041 · mTLS)과 규칙이
-//! 다른 것은 청중이 달라서다 — 아래 축을 구현하는 쪽은 타사이고, 우리 CA 를
-//! 요구하는 순간 계약 세 줄짜리 통합이 인증서 배포 사업이 된다. 실질 통제는
-//! 인증서가 아니라 **loopback 바인드**다: 호스트 밖에서는 닿지 않는다.
+//! Only the agent on the same host calls this surface. It differs from the upper axis
+//! (ADR-041, mTLS) because the audience differs: the lower axis is implemented by third
+//! parties, and requiring our CA would turn a three-call integration into a certificate
+//! distribution project. The real control is the loopback bind: the surface is
+//! unreachable from outside the host.
 
 use std::sync::Arc;
 
@@ -25,34 +26,35 @@ use probe_proto::managedsw as pb;
 use probe_proto::managedsw::managed_software_service_server::ManagedSoftwareService;
 use tonic::{Request, Response, Status};
 
-/// 이 시뮬레이터가 agent 원장에서 불리는 이름. `managed.json` 의
-/// `package_name` 과 **글자 그대로 같아야 한다** — agent 는 이 이름으로 묻고,
-/// 아래 [`ManagedSurface::query_safety`] 는 다른 이름을 거부한다.
+/// Name of this simulator in the agent's ledger. Must match `package_name` in
+/// `managed.json` character for character: the agent asks by this name and
+/// [`ManagedSurface::query_safety`] refuses any other.
 pub const PACKAGE_NAME: &str = "order-sim";
 
-/// 아래 축 기본 포트. 위 축(`ORDER_SIM_GRPC_ADDR` = 21081)과 다른 포트다 —
-/// 같은 포트에 얹으면 그 포트의 TLS 정책이 이 축까지 끌고 온다. 값은 전 OS 의
-/// 동적 범위(Linux 32768–, Windows/macOS 49152–) 밑이라 F1 충돌을 안 밟는다(ADR-057).
+/// Default lower-axis port, separate from the upper axis (`ORDER_SIM_GRPC_ADDR`, 21081):
+/// sharing a port would drag that port's TLS policy onto this axis. The value sits below
+/// the dynamic port range of every OS (Linux 32768+, Windows and macOS 49152+) so it
+/// cannot collide with ephemeral ports (ADR-057).
 pub const DEFAULT_PEER_PORT: u16 = 21091;
 
-/// agent 의 질문에 답하려면 시뮬레이터에서 무엇을 알아야 하는가.
+/// What the simulator must expose to answer the agent's questions.
 ///
-/// 트레이트인 이유는 [`ManagedSurface`] 를 **러너의 `Runtime` 없이 시험**하기
-/// 위해서다. 안전 판정은 한 줄이지만 그 한 줄이 틀리면 진행 중인 주문을 들고
-/// 죽는다.
+/// A trait so [`ManagedSurface`] can be tested without the runner's `Runtime`: the
+/// safety verdict is one line, but if that line is wrong the process dies holding
+/// orders in flight.
 pub trait SafetySource: Send + Sync + 'static {
-    /// 발행했으나 아직 끝나지 않은 주문의 외부 id.
+    /// External ids of orders published but not yet finished.
     fn outstanding(&self) -> Vec<String>;
 }
 
-/// 이 프로세스의 아래 축 표면.
+/// This process's lower-axis surface.
 pub struct ManagedSurface<S: SafetySource> {
     source: Arc<S>,
     version: String,
 }
 
 impl<S: SafetySource> ManagedSurface<S> {
-    /// 시뮬레이터 상태를 들여다볼 수 있는 것으로 표면을 만든다.
+    /// Builds the surface over something that can inspect the simulator state.
     pub fn new(source: Arc<S>) -> Self {
         Self {
             source,
@@ -61,21 +63,20 @@ impl<S: SafetySource> ManagedSurface<S> {
     }
 }
 
-/// 다시 물어보라고 권하는 간격. **약속이 아니라 힌트다** — 주문이 언제 끝날지는
-/// Fleet 이 정하고 우리는 모른다. 0(추정 없음)을 주면 agent 가 자기 정책으로
-/// 물러서는데 그쪽이 더 거칠다.
+/// Suggested interval before asking again. A hint, not a promise: the Fleet decides
+/// when orders finish and we cannot know. Sending 0 (no estimate) would make the agent
+/// fall back to its own, coarser policy.
 const RETRY_HINT_SECS: u32 = 30;
 
-/// 이 정도면 호스트가 곤란하다 — 자기보호 경고를 낼 선. 정수 퍼센트로 두는
-/// 것은 취향이 아니라 정확도다: 바이트 수는 `f64` 의 가수를 넘길 수 있다.
+/// Thresholds for a self-protection warning. Integer percentages for accuracy, not
+/// taste: byte counts can exceed the `f64` mantissa.
 const MEMORY_PRESSURE_PCT: u64 = 90;
 const DISK_PRESSURE_PCT: u64 = 5;
 
-/// `part / whole` 을 손실 없이 퍼센트로. 분모가 0 이면 `None`.
+/// `part / whole` as a percentage without loss; `None` when the denominator is 0.
 ///
-/// `u128` 로 올려 곱하는 것은 `part * 100` 이 `u64` 를 넘길 수 있어서다
-/// (184 EB 부터). 부동소수를 안 쓰는 이유도 같다 — 바이트 수는 `f64` 의 가수를
-/// 넘긴다.
+/// Widens to `u128` because `part * 100` can overflow `u64` (from 184 EB). Floating
+/// point is avoided for the same reason: byte counts exceed the `f64` mantissa.
 fn percent(part: u64, whole: u64) -> Option<u64> {
     (whole > 0)
         .then(|| u64::try_from(u128::from(part) * 100 / u128::from(whole)).unwrap_or(u64::MAX))
@@ -89,9 +90,9 @@ impl<S: SafetySource> ManagedSoftwareService for ManagedSurface<S> {
     ) -> Result<Response<pb::SafetyVerdict>, Status> {
         let query = request.into_inner();
 
-        // 계약이 시키는 대로 — 한 엔드포인트는 한 소프트웨어를 섬긴다. 이름이
-        // 다르면 agent 의 원장이 어긋난 것이고, 그 상태에서 "안전하다"고 답하면
-        // **다른 프로세스를 대신 죽여도 좋다고 말한 셈**이 된다.
+        // As the contract requires, one endpoint serves one piece of software. A different
+        // name means the agent's ledger is out of step, and answering "safe" then would be
+        // permission to kill some other process.
         if !query.package_name.is_empty() && query.package_name != PACKAGE_NAME {
             return Ok(Response::new(pb::SafetyVerdict {
                 request_id: query.request_id,
@@ -107,9 +108,9 @@ impl<S: SafetySource> ManagedSoftwareService for ManagedSurface<S> {
         let outstanding = self.source.outstanding();
         let intent = pb::Intent::try_from(query.intent).unwrap_or(pb::Intent::Unspecified);
 
-        // 셋 다 같은 것을 잃는다(주문을 들고 사라진다). 중단 길이가 다를 뿐이라
-        // 판정을 나누지 않는다 — 나누면 "재시작은 괜찮다"가 되고, 재시작 중에
-        // 도착한 상태 보고는 똑같이 사라진다.
+        // All three intents lose the same thing (disappearing with orders in hand); only the
+        // outage length differs, so the verdict is not split. Splitting would make "restart
+        // is fine", yet status reports arriving during a restart are lost just the same.
         let verdict = if outstanding.is_empty() {
             pb::SafetyVerdict {
                 request_id: query.request_id,
@@ -121,8 +122,7 @@ impl<S: SafetySource> ManagedSoftwareService for ManagedSurface<S> {
             pb::SafetyVerdict {
                 request_id: query.request_id,
                 safe: false,
-                // 운영자가 그대로 읽는 문장이다 — 코드의 어휘가 아니라 사람의
-                // 어휘로 쓴다.
+                // An operator reads this verbatim, so it uses people's words, not code's.
                 reason: format!("{} order(s) still in flight", outstanding.len()),
                 retry_after_secs: RETRY_HINT_SECS,
             }
@@ -143,9 +143,9 @@ impl<S: SafetySource> ManagedSoftwareService for ManagedSurface<S> {
     ) -> Result<Response<pb::HostHealthAck>, Status> {
         let health = request.into_inner();
 
-        // 자기보호 — 지금은 소리를 내는 데까지다. 발행을 스스로 늦추는 것은
-        // 시뮬레이터의 재현성(seed, hash)을 흔들기 때문에, 그 결정은 여기가
-        // 아니라 시나리오 쪽에서 해야 한다.
+        // Self-protection only goes as far as a warning. Slowing publication here would
+        // shake the simulator's reproducibility (seed, hash); that decision belongs to the
+        // scenario.
         if let Some(used) = percent(health.memory_used_bytes, health.memory_total_bytes)
             && used > MEMORY_PRESSURE_PCT
         {
@@ -173,8 +173,8 @@ impl<S: SafetySource> ManagedSoftwareService for ManagedSurface<S> {
     ) -> Result<Response<pb::AliveReply>, Status> {
         Ok(Response::new(pb::AliveReply {
             request_id: request.into_inner().request_id,
-            // 이 표면이 답한다는 것은 러너가 섰다는 뜻이다 — 발행 루프와 같은
-            // 프로세스이고, 부팅 중에는 아직 바인드하지 않는다.
+            // Answering at all means the runner is up: this surface lives in the same process as
+            // the publish loop and is not bound during boot.
             ready: true,
             version: self.version.clone(),
             detail: String::new(),
@@ -234,7 +234,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_restart_is_not_treated_as_cheaper_than_a_stop() {
-        // 재시작이라고 봐주면, 재시작 중에 도착한 상태 보고는 똑같이 사라진다.
+        // Going easy on a restart would still lose the status reports that arrive during it.
         let verdict = surface(&["o-1"])
             .query_safety(ask(PACKAGE_NAME, pb::Intent::Restart))
             .await
@@ -245,7 +245,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_query_for_someone_else_is_refused() {
-        // 여기서 "안전하다"고 답하면 다른 프로세스를 죽여도 좋다고 말한 것이다.
+        // Answering "safe" here would say another process may be killed.
         let verdict = surface(&[])
             .query_safety(ask("vendor-wcs", pb::Intent::Stop))
             .await

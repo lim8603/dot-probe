@@ -1,24 +1,19 @@
-//! Order Simulation server runner (TASK-066 ①·②-a).
+//! Order Simulation server runner.
 //!
-//! Reads a schedule file, then publishes orders to the Fleet's gRPC
-//! `OrderService` (`proto/order.proto`) as each rule comes due. It is a
-//! **separate process on purpose**: an upstream system that lives outside our
-//! address space is what makes the integration path (clock skew, ordering,
-//! duplicates, reconnection) testable at all — folding it in would make the
-//! stand-in less like the MES it stands for (#122).
+//! Publishes orders to the Fleet's gRPC `OrderService` (`proto/order.proto`) as each
+//! rule comes due. It is a separate process on purpose: an upstream system that lives
+//! outside our address space is what makes the integration path (clock skew,
+//! ordering, duplicates, reconnection) testable at all — folding it in would make the
+//! stand-in less like the MES it stands for.
 //!
-//! ②-a added the console's read surface (`GET /state`, `src/http.rs`): what we
-//! sent, and what the fleet says became of it — without the second half the
-//! 대조 view could only ever show one side.
-//!
-//! ②-b2 changed how that half arrives. The fleet **pushes** it now
-//! (`StreamOrderStatus`), so there is no reconcile pass, no batch size, and no
-//! rotating cursor to keep the tail of a long queue from starving. A state that
-//! came and went between two polls used to be invisible; now it is a frame.
+//! The console's read surface (`GET /state`, `src/http.rs`) shows what we sent and
+//! what the fleet says became of it; without the second half the reconciliation view
+//! could only ever show one side. The fleet pushes that half (`StreamOrderStatus`),
+//! so there is no polling pass: a state that comes and goes is still a frame.
 //!
 //! ```text
 //! ORDER_SIM_SCHEDULE=deploy/examples/demo-order-schedule.json \
-//! JWT_SECRET=<Solution 과 동일> FLEET_GRPC_URL=http://127.0.0.1:21061 \
+//! JWT_SECRET=<same as Solution> FLEET_GRPC_URL=http://127.0.0.1:21061 \
 //! cargo run -p probe-order-sim-server --features serve,dev-schedule --bin order-sim-serve
 //! ```
 //!
@@ -28,7 +23,7 @@
 //!
 //! | Env | Default | Meaning |
 //! |-----|---------|---------|
-//! | `ORDER_SIM_SCHEDULE` | *(unset)* | Schedule file — **`dev-schedule` builds only** (ADR-070 결정 5). The scenario's home is the Solution DB via `SyncSimulation`; a shipped binary refuses this variable rather than ignoring it |
+//! | `ORDER_SIM_SCHEDULE` | *(unset)* | Schedule file — **`dev-schedule` builds only** (ADR-070). The scenario's home is the Solution DB via `SyncSimulation`; a shipped binary refuses this variable rather than ignoring it |
 //! | `JWT_SECRET` | *(required)* | Shared HS256 secret — same value as Solution/Fleet |
 //! | `FLEET_GRPC_URL` | `http://127.0.0.1:21061` | Fleet `OrderService` endpoint |
 //! | `ORDER_SIM_HTTP_ADDR` | `0.0.0.0:21071` | Where the console reads `/state` |
@@ -64,7 +59,7 @@ use probe_proto::ordersim::{SimulationSnapshot, SyncSimulationRequest, SyncSimul
 
 // All defaults sit below every OS's dynamic/ephemeral range — Linux 32768–60999,
 // Windows/macOS 49152–65535 — so no source-port steal or WinNAT/Hyper-V exclusion
-// can break the bind (ADR-057, F1).
+// can break the bind (ADR-057).
 /// Default Fleet endpoint (the runner's `GRPC_ADDR`).
 const DEFAULT_FLEET_URL: &str = "http://127.0.0.1:21061";
 /// Default bind address for the console's read surface.
@@ -93,21 +88,20 @@ struct Runtime {
     journal: Journal,
     rate: f64,
     cancel_rate: f64,
-    /// Sim ms, **accumulated** rather than read off a start instant — that is
-    /// what makes stopping possible. Against a fixed origin a stopped run keeps
-    /// aging, and resuming would fire every rule that came due while it was
-    /// held: an operator who paused for lunch would come back to a burst the
-    /// site never produced (제어 API ②-b2).
+    /// Sim ms, accumulated rather than read off a start instant — that is what makes
+    /// stopping possible. Against a fixed origin a stopped run keeps aging, and resuming
+    /// would fire every rule that came due while it was held: an operator who paused
+    /// for lunch would come back to a burst the site never produced.
     elapsed_ms: u64,
     /// Whether the loop is issuing orders.
     running: bool,
     /// Seed the rules were built from — `reset` reproduces the same run (BR-004).
     seed: u64,
-    /// The solution this instance serves, once a `SyncSimulation` binds it
-    /// (B33 ⓐ). A file/env run never learns one.
+    /// The solution this instance serves, once a `SyncSimulation` binds it. A file/env
+    /// run never learns one.
     solution_id: Option<String>,
-    /// Hash of the scenario in force — stamped on every publication so
-    /// 재현 = (seed, hash) survives runtime edits (ADR-043).
+    /// Hash of the scenario in force — stamped on every publication so a run stays
+    /// reproducible as (seed, hash) across runtime edits (ADR-043).
     snapshot_hash: Option<String>,
     /// Which config is live: file fallback, synced snapshot, or neither.
     config_source: ConfigSource,
@@ -134,22 +128,21 @@ impl SnapshotSource for Runtime {
 impl Runtime {
     /// Apply one control instruction.
     ///
-    /// `reset` does **not** touch the external id counter — that lives in the
-    /// publish loop and keeps counting, because ids the fleet has already seen
-    /// come back as `DuplicateOrder` (#125 실측: restarting the simulator is
-    /// exactly how that trap is sprung).
+    /// `reset` does not touch the external id counter — that lives in the publish loop
+    /// and keeps counting, because ids the fleet has already seen come back as
+    /// `DuplicateOrder`.
     fn control(&mut self, control: Control) -> ControlOutcome {
         match control {
-            // **켜는 것은 솔루션 시작이다** (ADR-070 결정 4). 이 막대는 도는 시나리오를
-            // 멈추고 잇는 자리이므로, 아무 솔루션도 켜지 않은 시뮬레이터에는 이을 것이
-            // 없다 — 여기서 켤 수 있게 두면 라이브/시뮬 구분이 화면을 보는 사람 손에
-            // 다시 놓인다.
+            // Starting is the solution's job (ADR-070). This bar pauses and resumes a running
+            // scenario, so a simulator no solution has started has nothing to resume; allowing
+            // a start here would put the live/simulation split back in the hands of whoever is
+            // looking at the screen.
             //
-            // 판정 기준이 `running` 이 아니라 **시나리오의 출처**인 이유가 둘이다.
-            // ① 멈춰 세운 시나리오는 다시 이을 수 있어야 한다(그것이 이 버튼의 본래
-            // 쓰임이다) ② 개발 경로(`dev-schedule` 파일)도 켤 수 있어야 한다 — 그 파일을
-            // 준 사람이 이미 「돌려라」를 말했고, S1 이 같은 근거로 부팅 예외를 남겼다.
-            // 출하 빌드에는 파일 경로가 없으므로 `None` = 「솔루션이 안 켰다」와 같다.
+            // The check is on the scenario's source rather than `running`, for two reasons:
+            // a stopped scenario must be resumable (the bar's purpose), and the development
+            // path (`dev-schedule` file) must be startable too, since whoever supplied the file
+            // already asked for a run. Shipped builds have no file path, so `None` there means
+            // "no solution started it".
             Control::Start if self.config_source == ConfigSource::None => {
                 return ControlOutcome::NotStartedByASolution;
             }
@@ -164,12 +157,12 @@ impl Runtime {
         ControlOutcome::Applied
     }
 
-    /// Adopt a synced scenario (ADR-043) — 다음 발행 판정부터.
+    /// Adopt a synced scenario (ADR-043), effective from the next publication decision.
     ///
-    /// The new set is rebased to the clock as it stands, so nothing bursts and
-    /// nothing already published is touched: the journal, its pending set and
-    /// the elapsed clock all carry on. `None` = the solution deactivated its
-    /// scenario — the rules clear and the simulator idles, explicitly.
+    /// The new set is rebased to the clock as it stands, so nothing bursts and nothing
+    /// already published is touched: the journal, its pending set and the elapsed clock
+    /// all carry on. `None` = the solution deactivated its scenario — the rules clear and
+    /// the simulator idles, explicitly.
     fn apply_sync(
         &mut self,
         snapshot: Option<(ScheduleSet, f64, f64, u64)>,
@@ -191,13 +184,14 @@ impl Runtime {
         self.solution_id = Some(solution_id);
         self.snapshot_hash = Some(hash);
         self.config_source = ConfigSource::Sync;
-        // **솔루션 시작이 시뮬레이터를 켠다** (ADR-070 결정 3). 스냅샷이 왔다는 것은
-        // 그 솔루션이 `Running(Simulation)` 이라는 뜻이고(`sync_simulation` 의 SQL 필터가
-        // 라이브를 이미 걸러 낸다 — ADR-043), 시나리오를 거둬 가면 멎는다.
+        // A solution start turns the simulator on (ADR-070). A snapshot arriving means that
+        // solution is `Running(Simulation)` (the SQL filter in `sync_simulation` already
+        // excludes live solutions, ADR-043), and withdrawing the scenario stops it.
         //
-        // 그래서 새 계약이 필요 없다: **결속이 곧 발행 게이트다.** 운영자가 실행 바로
-        // 세워 둔 상태는 다음 동기화가 덮는데, 그것이 맞다 — 정지는 「이 시나리오를
-        // 그만」이지 「이 솔루션을 그만」이 아니고, 후자는 솔루션 정지가 말한다.
+        // So no new contract is needed: the binding is the publish gate. A stop the operator
+        // set with the run bar is overridden by the next sync, and that is right — a stop
+        // means "pause this scenario", not "stop this solution"; stopping the solution says
+        // the latter.
         self.running = count > 0;
         count
     }
@@ -382,8 +376,8 @@ fn serve_sync(
     Ok(())
 }
 
-/// [`SafetySource`](probe_order_sim_server::managed::SafetySource) over the
-/// shared runtime — the agent's half of the lower axis (TASK-064 ②-a).
+/// [`SafetySource`](probe_order_sim_server::managed::SafetySource) over the shared
+/// runtime — the agent's half of the lower axis.
 struct SharedSafety(Arc<Mutex<Runtime>>);
 
 impl probe_order_sim_server::managed::SafetySource for SharedSafety {
@@ -491,22 +485,20 @@ fn seed() -> Result<u64, Box<dyn std::error::Error + Send + Sync>> {
 
 /// Build the submit request for one due order.
 ///
-/// The upstream identifier goes in the envelope's `correlation_id`: that is the
-/// id the Fleet echoes back on every status report, so it is what lets this
-/// process match "what I sent" to "what the fleet says happened" — the whole
-/// point of the 대조 view.
+/// The upstream identifier goes in the envelope's `correlation_id`: that is the id
+/// the Fleet echoes back on every status report, so it is what lets this process
+/// match "what I sent" to "what the fleet says happened" — the whole point of the
+/// reconciliation view.
 fn submit_request(external_id: &str, due: &DueOrder) -> SubmitOrderRequest {
     SubmitOrderRequest {
         envelope: Some(envelope(external_id)),
         order_source: "ORDER_SIM".to_string(),
-        // 오더 시뮬은 **운반만** 낸다 — 기본값이 그것이라 값을 고르는 자리가 아니다.
+        // order-sim issues transport orders only; the kind is fixed, not chosen.
         kind: probe_proto::order::OrderKind::Transport as i32,
         source_zone_id: due.origin.clone(),
         dest_zone_id: due.destination.clone(),
         payload_type: due.payload_type.clone(),
         priority: i32::try_from(due.priority).unwrap_or(i32::MAX),
-        // Empty = this station sends nothing. A silent failure here would look
-        // identical, so it says so.
         steps: due
             .steps
             .iter()
@@ -520,16 +512,18 @@ fn submit_request(external_id: &str, due: &DueOrder) -> SubmitOrderRequest {
                 target: s.target.clone(),
             })
             .collect(),
+        // Empty = this station sends nothing. A serialization failure would look
+        // identical, so it is logged.
         extra_json: due.extra_json.as_ref().map_or_else(String::new, |v| {
             serde_json::to_string(v).unwrap_or_else(|e| {
                 tracing::error!("extra_json could not be serialized, sending none: {e}");
                 String::new()
             })
         }),
-        // 오더 시뮬은 작업양식을 안 낸다 — 운반 전용이라 이 둘은 비어 있다 (TASK-064 ④-b-①).
+        // Transport only: no job template.
         template_id: String::new(),
         template_bindings: std::collections::HashMap::new(),
-        // SW 업데이트도 안 낸다 — 운반 전용이라 이 둘도 비어 있다 (TASK-064 ④-b-②b).
+        // Transport only: no software update.
         release_id: String::new(),
         robots: Vec::new(),
     }
@@ -546,9 +540,9 @@ fn cancel_request(external_id: &str) -> CancelOrderRequest {
 
 /// Publish one due order and say what became of it.
 ///
-/// The three outcomes are kept apart on purpose: *refused* is the fleet's
-/// judgement and *unreachable* is nobody's — folding them together would let a
-/// dead network read as a rejected order in the 대조 counters.
+/// The three outcomes are kept apart on purpose: *refused* is the fleet's judgement
+/// and *unreachable* is nobody's — folding them together would let a dead network
+/// read as a rejected order in the reconciliation counters.
 async fn submit_one(
     client: &mut OrderServiceClient<tonic::transport::Channel>,
     external_id: &str,
@@ -595,10 +589,9 @@ async fn submit_one(
 
 /// The fleet client, as the HTTP surface sees it.
 ///
-/// Cancellation has two origins — the rate dial's background noise and the
-/// operator aiming at a row — and **one path out**. Two call sites building
-/// their own request is how the same fact starts being told two ways (KB #33);
-/// the console pressing 취소 must reach the fleet exactly as the injector does.
+/// Cancellation has two origins — the rate dial's background noise and the operator
+/// aiming at a row — and one path out, so the console's cancel reaches the fleet
+/// exactly as the injector's does.
 struct FleetWithdrawer {
     client: OrderServiceClient<tonic::transport::Channel>,
 }
@@ -627,8 +620,8 @@ fn envelope(correlation_id: &str) -> MessageEnvelope {
     }
 }
 
-/// Map the wire state onto ours. An unknown discriminant is left unreported
-/// rather than guessed — a made-up state in the 대조 view is worse than a gap.
+/// Map the wire state onto ours. An unknown discriminant is left unreported rather
+/// than guessed — a made-up state in the reconciliation view is worse than a gap.
 fn progress(state: i32) -> Option<OrderProgress> {
     match OrderState::try_from(state).ok()? {
         OrderState::OrderReceived => Some(OrderProgress::Received),
@@ -656,9 +649,10 @@ fn rejection_reason(raw: i32) -> Option<RejectionReason> {
         ProtoRejectionReason::RejectionNoRoute => Some(RejectionReason::NoRoute),
         ProtoRejectionReason::RejectionNoCapableRobot => Some(RejectionReason::NoCapableRobot),
         ProtoRejectionReason::RejectionPositionUnknown => Some(RejectionReason::PositionUnknown),
-        // 작업양식 거부(④-b-①)·로봇 지목 거부(④-b-②)·service_point 없음(④-b-②b)은 이
-        // 시뮬에 도달할 수 없다 — 오더 시뮬은 운반만 낸다. 그래도 도착하면 `UNSPECIFIED` 와
-        // 같이 다룬다: 거부로는 세되 분포에는 안 넣는다(모르는 사유에 없는 바를 만들지 않는다).
+        // Job-template, robot-targeting and no-service-point refusals cannot reach this
+        // simulator, which issues transport orders only. If one arrives anyway it is treated
+        // like `UNSPECIFIED`: counted as a refusal but kept out of the distribution, so no
+        // bar appears for a reason it has no label for.
         ProtoRejectionReason::RejectionUnspecified
         | ProtoRejectionReason::RejectionUnknownJobTemplate
         | ProtoRejectionReason::RejectionUnboundTemplateBinding
@@ -693,11 +687,11 @@ fn cancel_rate() -> Result<f64, Box<dyn std::error::Error + Send + Sync>> {
 
 /// Everything the process needs before it can talk to anything.
 ///
-/// The scenario's home is the Solution DB, pushed in over `SyncSimulation`
-/// (ADR-043 ⑤). A shipped binary has **no other way in**: `ORDER_SIM_SCHEDULE`
-/// lives behind the `dev-schedule` feature (ADR-070 결정 5), because a file
-/// path is a second entrance that also skips the live/simulation split — the
-/// simulator would publish with no solution having started it.
+/// The scenario's home is the Solution DB, pushed in over `SyncSimulation` (ADR-043).
+/// A shipped binary has no other way in: `ORDER_SIM_SCHEDULE` lives behind the
+/// `dev-schedule` feature (ADR-070), because a file path is a second entrance that
+/// also skips the live/simulation split — the simulator would publish with no
+/// solution having started it.
 ///
 /// Starting empty is said out loud — by the banner and by `config_source` on
 /// `/state` — instead of looking broken.
@@ -722,11 +716,11 @@ fn schedule_from_file()
     )))
 }
 
-/// A shipped binary has no file entrance (ADR-070 결정 5).
+/// A shipped binary has no file entrance (ADR-070).
 ///
-/// The variable is **refused, not ignored**: an operator who set it expects
-/// orders, and a simulator that quietly waits for a solution instead would look
-/// broken in exactly the way that is hardest to diagnose.
+/// The variable is refused, not ignored: an operator who set it expects orders, and
+/// a simulator that quietly waits for a solution instead would look broken in
+/// exactly the way that is hardest to diagnose.
 #[cfg(not(feature = "dev-schedule"))]
 fn schedule_from_file()
 -> Result<Option<(ScheduleSet, ConfigSource)>, Box<dyn std::error::Error + Send + Sync>> {
@@ -762,9 +756,9 @@ fn configure() -> Result<Configured, Box<dyn std::error::Error + Send + Sync>> {
     ))
 }
 
-/// What the operator sees at startup — the reservations and where they came
-/// from, spelled out (#132 port-banner lesson: an empty simulator and a broken
-/// one look identical unless the banner says which).
+/// What the operator sees at startup — the reservations and where they came from,
+/// spelled out: an empty simulator and a broken one look identical unless the banner
+/// says which.
 fn banner(schedules: &ScheduleSet, source: ConfigSource, url: &str, rate: f64) {
     let origin = match source {
         ConfigSource::File => "ORDER_SIM_SCHEDULE file (fallback until a sync arrives)",
@@ -814,12 +808,10 @@ async fn serve_state(
     tokio::spawn(async move {
         let outcome = match transport {
             probe_tls::ServerTransport::Tls(material) => {
-                // client_ca deliberately stripped (fleet WS idiom): with
-                // ADR-043 this process legitimately carries PROBE_TLS_CLIENT_CA
-                // for the SyncSimulation gRPC surface, and passing it through
-                // here would make /state demand a client certificate the
-                // console cannot present — its identity is the bearer token
-                // (실환경 검증이 실제로 잡은 결함, #135).
+                // client_ca is deliberately stripped: this process legitimately carries
+                // PROBE_TLS_CLIENT_CA for the SyncSimulation gRPC surface (ADR-043), and passing it
+                // through here would make /state demand a client certificate the console cannot
+                // present — its identity is the bearer token.
                 let material = probe_tls::ServerTlsMaterial {
                     client_ca_pem: None,
                     ..*material
@@ -843,8 +835,8 @@ async fn serve_state(
     Ok(())
 }
 
-/// Default to info, not ERROR: the plaintext and certificate-expiry warnings are
-/// the whole point of emitting them (#130). Same policy as the other two servers.
+/// Default to info, not ERROR: the plaintext and certificate-expiry warnings are the
+/// whole point of emitting them. Same policy as the other servers.
 fn init_tracing() {
     tracing_subscriber::fmt()
         .with_env_filter(
@@ -885,17 +877,17 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         rate,
         cancel_rate,
         elapsed_ms: 0,
-        // **기동 ≠ 시작** (ADR-070 결정 3). 프로세스가 떠 있는 것과 시뮬레이션이
-        // 도는 것은 다른 사실이고, 켜는 쪽은 **솔루션 시작**이다 — 스냅샷이 도착하면
-        // `apply_sync` 가 올린다.
+        // Booting is not starting (ADR-070). The process being up and the simulation
+        // running are different facts, and starting is the solution's job — `apply_sync`
+        // raises it when a snapshot arrives.
         //
-        // 원래 여기 있던 주석은 *"idle 로 뜨면 기동 실패와 구분이 안 된다"* 였고 그 우려는
-        // 정당했다. 답은 발행을 켜 두는 것이 아니라 **`/state` 가 셋을 함께 말하는 것**이다 —
-        // `running` · `config_source` · 결속(`solution_id`). 「떠 있고 대기 중」과
-        // 「안 떠 있음」은 그 셋으로 갈린다.
+        // An idle boot would be indistinguishable from a failed one if `/state` did not
+        // report three things together: `running`, `config_source` and the binding
+        // (`solution_id`). Those separate "up and waiting" from "not up".
         //
-        // 예외 하나: `ORDER_SIM_SCHEDULE` 로 규칙을 **명시적으로 준** 실행은 개발 경로이고,
-        // 거기서는 기동이 곧 시작이다(그 파일을 준 사람이 이미 「돌려라」를 말했다).
+        // One exception: a run given rules explicitly with `ORDER_SIM_SCHEDULE` is the
+        // development path, where booting is starting — whoever supplied the file already
+        // asked for a run.
         running: matches!(config_source, ConfigSource::File),
         seed,
         solution_id: None,
@@ -916,9 +908,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     // it is safe to take them down.
     serve_managed(Arc::clone(&runtime))?;
 
-    // The fleet pushes status from here on (슬라이스 ②-b2). Spawned rather than
-    // folded into the loop below: publishing and following are independent, and
-    // a reconnect must not hold up the next publication.
+    // The fleet pushes status from here on. Spawned rather than folded into the loop
+    // below: publishing and following are independent, and a reconnect must not hold up
+    // the next publication.
     tokio::spawn(follow_status(Arc::clone(&runtime), url.clone()));
 
     let mut last = std::time::Instant::now();
@@ -942,9 +934,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
                 // still touches the fleet.
                 continue;
             }
-            // The multiplier lives on the runtime, not in a startup variable —
-            // a synced scenario's rate takes effect on the very next poll
-            // (ADR-043: 다음 발행 판정부터). Same for the injection dial below.
+            // The multiplier lives on the runtime, not in a startup variable — a synced
+            // scenario's rate takes effect on the very next tick (ADR-043). Same for the
+            // injection dial below.
             #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
             let delta_ms = (wall * rt.rate * 1_000.0) as u64;
             rt.elapsed_ms = rt.elapsed_ms.saturating_add(delta_ms);
@@ -988,14 +980,12 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
             });
         }
 
-        // Withdrawals ride every poll, not the reconcile cadence: a cancel that
-        // waits ten polls is a cancel the fleet acts on ten polls late, and the
-        // whole point of the injection is to hit a specific moment.
+        // Withdrawals are checked on every tick: a cancel that waited would reach the fleet
+        // late, and the whole point of the injection is to hit a specific moment.
         for external_id in injector.due(elapsed_ms) {
             match withdrawer.withdraw(&external_id).await {
                 Ok(true) => println!("cancel {external_id}"),
-                // Previously this printed `cancel <id>` either way, so a
-                // withdrawal the fleet declined was reported as one it took.
+                // A withdrawal the fleet declined must not be reported as one it took.
                 Ok(false) => tracing::warn!("cancel {external_id}: fleet did not take it"),
                 Err(e) => tracing::warn!("cancel {external_id} failed: {e}"),
             }
@@ -1014,14 +1004,14 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
 /// subscription opens with a snapshot of every order it knows, so a reconnect
 /// resynchronises rather than resuming blind.
 async fn follow_status(runtime: Arc<Mutex<Runtime>>, endpoint: String) {
-    // Transitions are what deserve a line, not attempts. A retry loop that logs
-    // every failure buries the console in noise while the fleet is down; one
-    // that logs none leaves an operator staring at a view that quietly stopped
-    // updating, with nothing to read (#130 실측: 플릿을 재기동해도 로그가 조용했다).
+    // Transitions are what deserve a line, not attempts. A retry loop that logs every
+    // failure buries the console in noise while the fleet is down; one that logs none
+    // leaves an operator staring at a view that quietly stopped updating, with nothing
+    // to read.
     let mut connected = false;
-    // The fleet's identity as of the last subscription. A change across a
-    // reconnect is the only proof the fleet *restarted* (and forgot our orders)
-    // rather than merely dropped the stream (TASK-066 ④).
+    // The fleet's identity as of the last subscription. A change across a reconnect is
+    // the only proof the fleet *restarted* (and forgot our orders) rather than merely
+    // dropped the stream.
     let mut last_epoch: Option<String> = None;
     loop {
         match subscribe_status(&runtime, &endpoint, &mut connected, &mut last_epoch).await {
@@ -1064,11 +1054,11 @@ async fn subscribe_status(
     // "still not up", not "lost what we had".
     *connected = true;
 
-    // The fleet stamps its per-process identity in a response header (TASK-066
-    // ④). Read before consuming the stream, so a restart with zero orders — an
-    // empty snapshot that looks identical to "nothing happened" — is still
-    // detected. A changed epoch means the fleet forgot everything it held, so
-    // every order still in flight on our side is orphaned.
+    // The fleet stamps its per-process identity in a response header. Read before
+    // consuming the stream, so a restart with zero orders — an empty snapshot that looks
+    // identical to "nothing happened" — is still detected. A changed epoch means the
+    // fleet forgot everything it held, so every order still in flight on our side is
+    // orphaned.
     let epoch = response
         .metadata()
         .get("fleet-epoch")
@@ -1129,10 +1119,10 @@ mod tests {
         }
     }
 
-    /// ADR-070 결정 4 — 실행 바는 **켜는 자리가 아니다**.
+    /// ADR-070: the run bar is not a way to start the simulator.
     ///
-    /// 이 거절이 없으면 콘솔의 버튼 하나가 솔루션 시작을 우회하고, 라이브/시뮬 구분이
-    /// 화면을 보는 사람 손에 다시 놓인다.
+    /// Without this refusal one console button would bypass the solution start and put
+    /// the live/simulation split back in the hands of whoever is looking at the screen.
     #[test]
     fn the_run_bar_cannot_start_a_simulator_no_solution_started() {
         let mut rt = waiting();
@@ -1143,11 +1133,11 @@ mod tests {
         assert!(!rt.running, "refused means it did not start");
     }
 
-    /// 솔루션이 켠 뒤에는 **멈추고 다시 잇는 것**이 이 막대의 쓰임이다.
+    /// Once a solution has started it, stopping and resuming is what this bar is for.
     #[test]
     fn a_synced_run_can_be_stopped_and_resumed() {
         let mut rt = waiting();
-        // `SyncSimulation` 이 시나리오를 주면 결속과 출처가 함께 선다.
+        // A `SyncSimulation` scenario sets the binding and the source together.
         rt.apply_sync(None, "sol-1".to_owned(), "hash-1".to_owned());
         assert_eq!(rt.config_source, ConfigSource::Sync);
 
@@ -1157,12 +1147,11 @@ mod tests {
         assert!(rt.running, "resuming a synced run is what this bar is for");
     }
 
-    /// **거둬 가면 멎는다** — 솔루션 정지가 시뮬레이터를 멈추는 경로다 (ADR-070 결정 3 의
-    /// 나머지 반쪽). 새 계약 없이 성립하는 것이 요점이라, 빈 스냅샷이 곧 「그만」이다.
+    /// Withdrawing the scenario stops the simulator — the path by which a solution stop
+    /// halts it (ADR-070). No new contract is needed: an empty snapshot is the stop.
     ///
-    /// #198 실기동이 이 자리를 잡았다: 솔루션 `stop` 이 이 푸시를 보내지 않아 정지한
-    /// 솔루션의 시나리오가 계속 발행됐다. 이 테스트는 **시뮬레이터 쪽 약속**을 못박고,
-    /// 솔루션 쪽 배선은 `release_simulation` 이 든다.
+    /// This pins the simulator's side of that promise; the solution-side wiring is
+    /// `release_simulation`.
     #[test]
     fn taking_the_scenario_back_idles_the_simulator() {
         let mut rt = waiting();
@@ -1199,9 +1188,9 @@ mod tests {
         );
     }
 
-    /// 개발 경로(`dev-schedule` 파일)도 이을 수 있어야 한다 — 그 파일을 준 사람이 이미
-    /// 「돌려라」를 말했고, 부팅 예외(S1)가 같은 근거 위에 있다. 출하 빌드에는 이 출처가
-    /// 없으므로 `None` = 「솔루션이 안 켰다」와 같다.
+    /// The development path (`dev-schedule` file) must be resumable too — whoever
+    /// supplied the file already asked for a run. Shipped builds have no such source, so
+    /// `None` there means "no solution started it".
     #[test]
     fn a_file_run_is_startable_because_someone_asked_for_it() {
         let mut rt = waiting();

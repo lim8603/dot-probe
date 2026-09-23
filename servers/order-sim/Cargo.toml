@@ -15,8 +15,8 @@ thiserror = { workspace = true }
 # gRPC client for the Fleet's `OrderService`. Feature-gated like the Fleet's own
 # edge so the scheduling domain builds and tests without protoc.
 probe-proto = { path = "../../proto/probe-proto", optional = true }
-# `tls-ring` — mTLS between Solution/order-sim and Fleet (ADR-041). ring keeps a
-# single crypto backend in the binary; sqlx already pulls it.
+# `tls-ring`: mTLS to the Fleet (ADR-041), on the same ring backend `probe-tls`
+# uses so the binary carries one crypto provider.
 tonic = { workspace = true, optional = true, features = ["tls-ring"] }
 tokio = { workspace = true, optional = true }
 tracing = { workspace = true, optional = true }
@@ -27,7 +27,7 @@ uuid = { workspace = true, optional = true }
 axum = { workspace = true, optional = true }
 jsonwebtoken = { workspace = true, optional = true }
 # `OrderWithdrawer` is a `dyn` trait with an async method — the HTTP layer must
-# stay free of tonic, so the runner supplies the gRPC half (②-b2 제어 API).
+# stay free of tonic, so the runner supplies the gRPC half.
 async-trait = { workspace = true, optional = true }
 # Transport security for the `/state` surface (ADR-041).
 probe-tls = { path = "../../core/probe-tls", default-features = false, features = ["grpc"], optional = true }
@@ -46,14 +46,15 @@ serve = [
     "dep:probe-tls",
 ]
 
-# Local development without certificates (B29 슬라이스 2, ADR-041) — see the
-# note on the same feature in servers/solution/Cargo.toml.
+# Local development without certificates (ADR-041). With it off, no configuration
+# can make this binary listen in plaintext, because the code that decides to do so
+# is not compiled in.
 insecure-plaintext = ["probe-tls/insecure-plaintext"]
 
 # `ORDER_SIM_SCHEDULE` — rules from a file instead of from the solution
-# (ADR-070 결정 5). Off in a shipped binary: the scenario's home is the
-# Solution DB and `SyncSimulation` carries it, so a file path is a **second way
-# in** that also bypasses the live/simulation split — the simulator would
+# (ADR-070). Off in a shipped binary: the scenario's home is the
+# Solution DB and `SyncSimulation` carries it, so a file path is a second way
+# in that also bypasses the live/simulation split — the simulator would
 # publish without any solution having started it.
 #
 # Kept as a feature rather than deleted because standalone dev and demo runs

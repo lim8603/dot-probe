@@ -1,22 +1,23 @@
 /**
- * 개발 DB 테스트 잔재 정리 (#109).
+ * Cleans test leftovers out of the development DB.
  *
- * 왜 필요한가: E2E 와 서버 통합 테스트가 만든 행이 개발 DB 에 그대로 쌓인다.
- * 특히 **승격된 라이브 솔루션은 설계상 API 로 삭제할 수 없어**(단일 라이브
- * 보호) 스펙이 스스로 치울 방법이 없다. #109 시점에 솔루션 43·배경 87·사용자
- * 439 건이 쌓여 화면이 실제 데이터처럼 보이지 않았다.
+ * E2E and server integration tests leave rows in the development DB. A promoted live
+ * solution in particular cannot be deleted through the API by design (single-live
+ * protection), so specs cannot clean up after themselves that way.
  *
- * 근본 해결은 #113 에서 **테스트 전용 강제 삭제 API** 로 들어갔다
- * (`servers/solution/src/test_support.rs` + `client/e2e/fixtures.ts`) — 이제
- * spec 이 스스로 치우므로 이 스크립트는 **이미 쌓인 잔재의 1회 청소용**이다.
- * 새로 쌓이는 것이 있으면 그건 정리 배선이 빠진 spec 이라는 신호다.
+ * Specs now clean up through the test-only forced-delete API
+ * (`servers/solution/src/test_support.rs` + `client/e2e/fixtures.ts`), so this
+ * script is a one-off sweep for leftovers already accumulated. New leftovers are a
+ * sign of a spec missing its cleanup wiring. Unlike `purge-test-data-api.mjs`, it
+ * deletes rows directly with psql and leaves disk assets behind.
  *
- * 실행:
- *   node deploy/purge-test-data.mjs                 # 무엇이 지워질지만 출력
- *   node deploy/purge-test-data.mjs --apply         # 실제 삭제
- *   node deploy/purge-test-data.mjs --apply --all   # 데모 데이터까지 전부
+ * Usage:
+ *   node deploy/purge-test-data.mjs                 # only print what would be deleted
+ *   node deploy/purge-test-data.mjs --apply         # delete for real
+ *   node deploy/purge-test-data.mjs --apply --all   # include demo data too
  *
- * 기본값은 **드라이런**이다 — 개발 DB라도 남의 작업물을 말없이 지우지 않는다.
+ * The default is a dry run: even on a development DB, nobody's work is deleted
+ * silently.
  */
 import { execFileSync } from 'node:child_process';
 
@@ -27,13 +28,12 @@ const DB = process.env.PROBE_PG_DB ?? 'probe_solution';
 const USER = process.env.PROBE_PG_USER ?? 'probe';
 
 /**
- * 테스트가 만든 것으로 보이는 이름 규칙 — 서버 통합 테스트 + Playwright.
+ * Naming patterns that look test-made (server integration tests + Playwright).
  *
- * 이 규칙은 **추측**이다. 그래서 모르면 지우지 않는다(사람이 만든 데이터를
- * 보호하는 쪽으로 틀린다). #112 에서 조직이 남은 것도 같은 성질이다: 조직은
- * ADR-030 으로 새로 생긴 테이블인데 이 스크립트가 몰랐다. 새 테이블이 생기면
- * 여기에 손으로 더해야 한다는 것이 이 방식의 한계이고, #113 의 강제 삭제 API 가
- * 그 한계를 대신한다(테스트가 자기 id 를 알고 지우므로 추측이 없다).
+ * The patterns are a guess, so when unsure nothing is deleted (erring on the side of
+ * data a person made). The limit of this approach is that every new table must be
+ * added here by hand; the forced-delete API has no such limit, since a test knows
+ * its own ids and guesses nothing.
  */
 const TEST_NAME = `(name LIKE 'e2e-%' OR name LIKE 't-%' OR name LIKE 'zz-shot-%' OR name LIKE 'overlay-sol-%' OR name LIKE 'wi-%' OR name LIKE 'smoke-%'
    OR name LIKE 'test-support-%')`;
@@ -41,9 +41,9 @@ const TEST_USER = `(username LIKE 'e2e-%' OR username LIKE 't-%' OR username LIK
    OR username LIKE 'del-%' OR username LIKE 'dup-%' OR username LIKE 'gov-%'
    OR username LIKE 'test-support-%' OR username LIKE 'test-admin' OR username LIKE 'test-gov-%'
    OR username LIKE 'test-sweep-%')`;
-/** 조직(ADR-030) — 라벨이라 참조를 끊고 지운다. `RESTRICT` 가 순서를 강제한다. */
+/** Organizations (ADR-030) are labels: detach references, then delete. `RESTRICT` enforces the order. */
 const TEST_ORG = `(name LIKE 'e2e-%' OR name LIKE 'test-support-%' OR code LIKE 'E2E-%')`;
-/** 조직 라벨을 지고 있는 8종 (ADR-030 스레딩 대상). */
+/** The eight tables that carry an organization label (ADR-030). */
 const ORG_LABEL_TABLES = [
   'users',
   'maps',
@@ -83,8 +83,9 @@ if (!APPLY) {
   process.exit(0);
 }
 
-// 삭제 순서 = FK 역순. 라이브 솔루션도 여기서는 지워진다(API 가 막는 것은
-// 운영 실수 방지용이고, 개발 DB 정리는 그 보호의 대상이 아니다).
+// Delete order = reverse FK order. Live solutions are deleted here too: the API guard
+// exists to prevent operational mistakes, and cleaning a development DB is not what
+// it protects.
 psql(`
   BEGIN;
   CREATE TEMP TABLE doomed AS SELECT id, map_id FROM solutions WHERE ${solutionFilter};

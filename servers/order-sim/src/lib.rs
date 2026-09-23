@@ -1,28 +1,27 @@
-//! Order Simulation server — the workload side of the simulator split
-//! (TASK-066, MS-008).
+//! Order Simulation server — the workload side of the simulator split.
 //!
 //! It stands in for a customer's MES/WMS: it *issues orders* and nothing else
 //! (ADR-021 — `Order` is a thin trigger; a simulator that also planned missions
 //! would do something no real MES does, and the stand-in would stop standing
 //! for anything). Robot behaviour is the other simulator's job
-//! (`SimulatorControlPort`, MS-006) — ADR-017 warned about folding two concerns
-//! into one word, and #122 confirmed the split: an upstream system that lives
-//! outside our process is exactly what makes the integration path testable.
+//! (`SimulatorControlPort`) — ADR-017 warns about folding two concerns into one
+//! word, and an upstream system that lives outside our process is exactly what
+//! makes the integration path testable.
 //!
 //! # The reservation model
 //!
 //! A site does not have "a generator". It has one publishing rule per source
-//! station, each with that station's own work cycle (Master, #123):
+//! station, each with that station's own work cycle:
 //!
 //! ```text
-//! 1번 포트 → 4번 포트   every 10 min   (1번 포트 설비의 작업 주기)
-//! 2번 포트 → 4번 포트   every 12 min   (2번 포트 설비의 작업 주기)
-//! 3번 포트 → 4번 포트   every 10 min   (3번 포트 설비의 작업 주기)
+//! Port 1 → Port 4   every 10 min   (work cycle of the equipment at port 1)
+//! Port 2 → Port 4   every 12 min   (work cycle of the equipment at port 2)
+//! Port 3 → Port 4   every 10 min   (work cycle of the equipment at port 3)
 //! ```
 //!
 //! Three lines for a three-port site; a real one has dozens. So the unit here is
 //! the [`Schedule`], not a global period, and [`ScheduleSet`] is what the
-//! console's 예약 목록 reads.
+//! console's reservation list reads.
 
 use serde::{Deserialize, Serialize};
 
@@ -62,7 +61,7 @@ pub struct Schedule {
     /// reservation, not the run — the property is the departing station's.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub extra_json: Option<serde_json::Value>,
-    /// Job sequence this station dictates (ADR-037). Empty = 발행 모드 A.
+    /// Job sequence this station dictates (ADR-037). Empty = the fleet plans Move(source) -> Move(dest).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub steps: Vec<ScheduleStep>,
 }
@@ -163,10 +162,8 @@ pub struct ScheduleSet {
 impl ScheduleSet {
     /// A set with no rules — nothing to validate, so no `Result` to unwrap.
     ///
-    /// Callers that start empty and load rules later were reaching for
-    /// [`Self::new`] with an empty `Vec` and then asserting the error away;
-    /// a total constructor says the same thing without the panic
-    /// (RSK-014 (3) / TASK-140).
+    /// A total constructor for callers that start empty and load rules later, instead of
+    /// [`Self::new`] with an empty `Vec` and an asserted-away error.
     #[must_use]
     pub fn empty(seed: u64) -> Self {
         Self {
@@ -208,17 +205,17 @@ impl ScheduleSet {
         })
     }
 
-    /// Put every rule back to its first firing, as if the run had just started
-    /// (제어 API ②-b2 — `reset`).
+    /// Put every rule back to its first firing, as if the run had just started (the
+    /// run bar's `reset`).
     ///
-    /// Reseeded, not merely rewound: BR-004 says the same seed and the same
-    /// elapsed sequence produce the same publications, so a reset that kept the
-    /// drawn-down RNG would make the second run of a scenario differ from the
-    /// first — and comparing two runs is what the simulator is for.
+    /// Reseeded, not merely rewound: BR-004 says the same seed and the same elapsed
+    /// sequence produce the same publications, so a reset that kept the drawn-down RNG
+    /// would make the second run of a scenario differ from the first — and comparing
+    /// two runs is what the simulator is for.
     ///
-    /// The **external id counter is deliberately not part of this** — it lives
-    /// in the runner, and continuing it is what keeps a reset from replaying ids
-    /// the fleet has already seen (it answers `DuplicateOrder`, #125 실측).
+    /// The external id counter is deliberately not part of this: it lives in the runner,
+    /// and continuing it keeps a reset from replaying ids the fleet has already seen
+    /// (the fleet would answer `DuplicateOrder`).
     pub fn reset(&mut self, seed: u64) {
         let mut rng = probe_clock::SeededRng::new(seed);
         self.slots = self
@@ -234,12 +231,11 @@ impl ScheduleSet {
 
     /// Shift every rule's first firing to count from `elapsed_ms` instead of 0.
     ///
-    /// A freshly built set seeds each slot one period out **from zero**; applied
-    /// mid-run (`SyncSimulation`, ADR-043) with an hour on the clock, every rule
-    /// would be an hour overdue and fire at once — a burst the site never
-    /// produced, the exact artefact [`ScheduleSet::new`] exists to avoid at
-    /// start-up. Rebasing keeps "one period out" true from the moment the
-    /// snapshot takes effect (다음 발행 판정부터).
+    /// A freshly built set seeds each slot one period out from zero; applied mid-run
+    /// (`SyncSimulation`, ADR-043) with an hour on the clock, every rule would be an hour
+    /// overdue and fire at once — a burst the site never produced, the exact artefact
+    /// [`ScheduleSet::new`] exists to avoid at start-up. Rebasing keeps "one period out"
+    /// true from the moment the snapshot takes effect.
     pub fn rebase(&mut self, elapsed_ms: u64) {
         for slot in &mut self.slots {
             slot.next_due_ms = slot.next_due_ms.saturating_add(elapsed_ms);
@@ -267,8 +263,8 @@ impl ScheduleSet {
         &self.schedules
     }
 
-    /// How many rules are active (not paused, not exhausted) — the number the
-    /// console's 합계 line reports.
+    /// How many rules are active (not paused, not exhausted) — the number the console's
+    /// total line reports.
     #[must_use]
     pub fn active_count(&self) -> usize {
         self.schedules
@@ -345,7 +341,7 @@ impl ScheduleSet {
 
 // ── What the console reads ──────────────────────────────────────────────
 
-/// One standing rule as the 예약 목록 shows it.
+/// One standing rule as the console's reservation list shows it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct ScheduleView {
     /// Operator-facing name.
@@ -396,8 +392,8 @@ pub enum Outcome {
         order_id: String,
         /// Last state the fleet reported.
         state: OrderProgress,
-        /// Why it was refused, when `state` is `Rejected`. The row has to say
-        /// this: a 최근 발행 list that shows "거부" without the cause makes the
+        /// Why it was refused, when `state` is `Rejected`. The row has to say this: a
+        /// recent-publications list that shows "rejected" without the cause makes the
         /// operator go and read logs to learn something we were told.
         #[serde(skip_serializing_if = "Option::is_none")]
         reason: Option<RejectionReason>,
@@ -408,11 +404,11 @@ pub enum Outcome {
         /// withdrawal that beat the dispatch.
         #[serde(skip_serializing_if = "Option::is_none")]
         cancel_kind: Option<CancelKind>,
-        /// The missions the fleet split this order into (이월 B25).
+        /// The missions the fleet split this order into.
         ///
-        /// Empty while the fleet has not converted it, and empty forever for
-        /// one it refused. An upstream that gets `PartiallyCompleted` asks
-        /// *which leg is left* — these ids are the only thing that can answer.
+        /// Empty while the fleet has not converted it, and empty forever for one it refused.
+        /// An upstream that gets `PartiallyCompleted` asks *which leg is left* — these ids
+        /// are the only thing that can answer.
         #[serde(skip_serializing_if = "Vec::is_empty")]
         mission_ids: Vec<String>,
     },
@@ -432,13 +428,12 @@ pub enum CancelKind {
 
 /// One status report from the fleet, as far as it concerns us.
 ///
-/// These travel together because the fleet sends them together — a state
-/// carrying last report's reason is worse than no reason at all.
+/// These travel together because the fleet sends them together — a state carrying
+/// the last report's reason is worse than no reason at all.
 ///
-/// Not `Copy`: `mission_ids` owns its strings. Holding the ids rather than a
-/// count is the point of 이월 B25 — a count cannot answer *which* leg is left
-/// after a `PartiallyCompleted`, which is the question the partial state exists
-/// to raise.
+/// Not `Copy`: `mission_ids` owns its strings. Holding the ids rather than a count is
+/// the point — a count cannot answer *which* leg is left after a
+/// `PartiallyCompleted`, which is the question the partial state exists to raise.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StatusUpdate {
     /// Where the order stands now.
@@ -489,15 +484,14 @@ pub enum OrderProgress {
     Rejected,
     /// We withdrew it and the fleet acted on that.
     Cancelled,
-    /// The payload outstayed its maximum exposure time before the order
-    /// finished (TASK-066 ③-a). Counted apart from `Failed`: no mission failed,
-    /// the exposure deadline did.
+    /// The payload outstayed its maximum exposure time before the order finished.
+    /// Counted apart from `Failed`: no mission failed, the exposure deadline did.
     DeadlineExceeded,
-    /// The fleet restarted and forgot this order before it finished (TASK-066
-    /// ④). Not a state the fleet reports — it cannot report an order it no
-    /// longer holds. **We** infer it on reconnect when the fleet's identity
-    /// changed, so a lost order stops sitting in flight forever and the 대조
-    /// shows it was lost rather than still running.
+    /// The fleet restarted and forgot this order before it finished. Not a state the
+    /// fleet reports — it cannot report an order it no longer holds. We infer it on
+    /// reconnect when the fleet's identity changed, so a lost order stops sitting in
+    /// flight forever and the reconciliation view shows it was lost rather than still
+    /// running.
     Orphaned,
 }
 
@@ -518,8 +512,10 @@ impl OrderProgress {
     }
 }
 
-/// Why the fleet refused an order — our mirror of the proto vocabulary
-/// (ADR-034). Seven fixed reasons, so the distribution can be counted.
+/// Why the fleet refused an order — the subset of the proto vocabulary (ADR-034)
+/// that transport orders can meet. Seven fixed reasons, so the distribution can be
+/// counted; the job-template, robot-targeting and software-update reasons are
+/// reported without a cause.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum RejectionReason {
@@ -539,7 +535,7 @@ pub enum RejectionReason {
     PositionUnknown,
 }
 
-/// One row of 최근 발행.
+/// One row of the recent-publications list.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Publication {
     /// The id we stamped on the envelope's `correlation_id`.
@@ -554,24 +550,24 @@ pub struct Publication {
     pub payload_type: String,
     /// Sim time at publication.
     pub sim_time_ms: u64,
-    /// Wall clock at publication (Unix epoch ms) — the console shows operator
-    /// local time from this (KB #26: 시각은 표시가 아니라 증거다).
+    /// Wall clock at publication (Unix epoch ms) — the console shows operator local
+    /// time from this. A timestamp is evidence, not decoration.
     pub wall_time_ms: u64,
     /// What became of it.
     pub outcome: Outcome,
-    /// Hash of the scenario snapshot in force when this was published
-    /// (ADR-043). Mutable-at-runtime reservations made "same seed, same
-    /// publications" a half-truth — the journal carries the other half, so
-    /// 재현 = (seed, hash). `None` = running from the file/env fallback.
+    /// Hash of the scenario snapshot in force when this was published (ADR-043).
+    /// Reservations that change at runtime made "same seed, same publications" a
+    /// half-truth — the journal carries the other half, so a run is reproduced by
+    /// (seed, hash). `None` = running from the file/env fallback.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub snapshot_hash: Option<String>,
 }
 
-/// The 대조 counters — cumulative over the whole run.
+/// The reconciliation counters — cumulative over the whole run.
 ///
-/// Deliberately **not** derived from the journal's ring: once the ring evicts
-/// its oldest rows, counting it would report a shrinking history as fact. A
-/// bounded window answers "아직 아니다", never "없다" (KB #48).
+/// Deliberately not derived from the journal's ring: once the ring evicts its oldest
+/// rows, counting it would report a shrinking history as fact. A bounded window can
+/// say "not yet", never "absent".
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
 pub struct Tally {
     /// Orders this process sent.
@@ -588,19 +584,18 @@ pub struct Tally {
     pub partially_completed: u64,
     /// Accepted orders that reached `Failed`.
     pub failed: u64,
-    /// Accepted orders whose payload outstayed its exposure limit (TASK-066
-    /// ③-a). Counted apart from `failed`: the deadline ended these, not a
-    /// mission failure.
+    /// Accepted orders whose payload outstayed its exposure limit. Counted apart from
+    /// `failed`: the deadline ended these, not a mission failure.
     pub deadline_exceeded: u64,
     /// Accepted orders the fleet refused at intake (ADR-034).
     pub rejected: u64,
     /// Accepted orders we withdrew.
     pub cancelled: u64,
-    /// Accepted orders the fleet forgot in a restart, reconciled on reconnect
-    /// (TASK-066 ④). A count that stays 0 in a clean run and jumps by the whole
-    /// in-flight set when the fleet bounces — the visible symptom of a restart.
+    /// Accepted orders the fleet forgot in a restart, reconciled on reconnect. A count
+    /// that stays 0 in a clean run and jumps by the whole in-flight set when the fleet
+    /// bounces — the visible symptom of a restart.
     pub orphaned: u64,
-    /// `rejected`, split by cause — the 사유별 분포 bars read this.
+    /// `rejected`, split by cause — the per-cause distribution bars read this.
     pub by_reason: RejectionTally,
 }
 
@@ -673,22 +668,21 @@ impl Tally {
 
 /// Recent publications plus the cumulative counters.
 ///
-/// Three things live here and **only one of them is bounded**:
+/// Three things live here and only one of them is bounded:
 ///
 /// - `entries` — the display ring. Capped, because a screen shows a window.
-/// - `pending` — accepted orders with no terminal state yet. **Not capped**:
-///   it is the set the reconcile pass must ask about, and an order does not
-///   stop existing because it scrolled off a list.
+/// - `pending` — accepted orders with no terminal state yet. Not capped: the safety
+///   verdict and the orphan pass read it, and an order does not stop existing because
+///   it scrolled off a list.
 /// - `tally` — cumulative counters.
 ///
 /// Binding either of the last two to the ring makes a long run quietly lie: the
-/// counters would shrink as rows aged out, and orders evicted while still in
-/// flight would never be asked about again (KB #48 — 잘린 창을 세면 "없다"가
-/// 아니라 "아직 아니다"를 센다).
+/// counters would shrink as rows aged out, and orders evicted while still in flight
+/// would never be accounted for again.
 #[derive(Debug, Clone)]
 pub struct Journal {
     entries: std::collections::VecDeque<Publication>,
-    /// Accepted, not yet terminal. Insertion order = the order to reconcile in.
+    /// Accepted, not yet terminal, in publication order.
     pending: Vec<String>,
     cap: usize,
     tally: Tally,
@@ -725,12 +719,13 @@ impl Journal {
 
     /// Apply a status report from the fleet.
     ///
-    /// The counters follow `pending`, not the ring — an order that aged off the
-    /// display still counts when it finishes. The ring row is updated too when
-    /// it is still there, which is what the operator sees.
+    /// The counters follow `pending`, not the ring — an order that aged off the display
+    /// still counts when it finishes. The ring row is updated too when it is still
+    /// there, which is what the operator sees.
     ///
-    /// Counters move **once per order**: the reconcile pass is periodic, so a
-    /// terminal state arrives more than once.
+    /// Counters move once per order: a terminal state can arrive more than once, since
+    /// every new status subscription opens with a snapshot of every order the fleet
+    /// knows.
     pub fn report(&mut self, order_id: &str, update: StatusUpdate) -> bool {
         let StatusUpdate {
             state,
@@ -789,13 +784,13 @@ impl Journal {
         true
     }
 
-    /// The fleet restarted and forgot every order it held (TASK-066 ④). Move all
-    /// still-pending orders to [`OrderProgress::Orphaned`] and return how many.
+    /// The fleet restarted and forgot every order it held. Move all still-pending
+    /// orders to [`OrderProgress::Orphaned`] and return how many.
     ///
-    /// The fleet will never report on these — it no longer holds them — so
-    /// leaving them in `pending` would strand them in flight forever and make the
-    /// 대조's 진행 중 count lie. Called on reconnect when the fleet's identity
-    /// changed, which is the only proof it restarted rather than blipped.
+    /// The fleet will never report on these — it no longer holds them — so leaving them
+    /// in `pending` would strand them in flight forever and make the in-flight count lie.
+    /// Called on reconnect when the fleet's identity changed, which is the only proof it
+    /// restarted rather than blipped.
     pub fn orphan_pending(&mut self) -> usize {
         let ids = std::mem::take(&mut self.pending);
         let count = ids.len();
@@ -813,9 +808,8 @@ impl Journal {
 
     /// Accepted orders still awaiting a terminal state.
     ///
-    /// No longer a work list — the fleet pushes status now (슬라이스 ②-b2), so
-    /// nothing asks per order. It stays because *how many are still open* is a
-    /// fact about the run, and the 진행 중 count on screen is that fact.
+    /// What the safety verdict counts before the agent may stop this process, and the
+    /// in-flight count on screen.
     #[must_use]
     pub fn outstanding(&self) -> Vec<String> {
         self.pending.clone()
@@ -834,17 +828,17 @@ impl Journal {
     }
 }
 
-/// Probabilistic cancellation — **background noise, not aim** (브리프 §2.4.1).
+/// Probabilistic cancellation — background noise, not aim.
 ///
-/// The point of a rate is "how rough is this run", so it decides at publication
-/// and fires later: a short delay withdraws the order before a robot takes it,
-/// a long one interrupts a robot already carrying. Both kinds arise from one
-/// dial because both are what a real upstream does — it changes its mind at
-/// whatever moment it changes its mind.
+/// The point of a rate is "how rough is this run", so it decides at publication and
+/// fires later: a short delay withdraws the order before a robot takes it, a long
+/// one interrupts a robot already carrying. Both kinds arise from one dial because
+/// both are what a real upstream does — it changes its mind at whatever moment it
+/// changes its mind.
 ///
-/// Aimed cancellation (the operator picking a row) is the other half and lives
-/// in the control API (②-b2). A rate cannot verify "does the fleet handle a
-/// withdrawal mid-flight" — it cannot be reproduced or pointed at.
+/// Aimed cancellation (the operator picking a row) is the other half and lives in the
+/// control API. A rate cannot verify "does the fleet handle a withdrawal mid-flight"
+/// — it cannot be reproduced or pointed at.
 #[derive(Debug, Clone)]
 pub struct CancelInjector {
     rate: f64,
@@ -879,9 +873,9 @@ impl CancelInjector {
         self.rate
     }
 
-    /// Change the injected share without touching the queue: withdrawals
-    /// already drawn belong to publications already made, and a scenario swap
-    /// must not touch in-flight orders (ADR-043 — 진행 중 주문 불변).
+    /// Change the injected share without touching the queue: withdrawals already drawn
+    /// belong to publications already made, and a scenario swap must not touch in-flight
+    /// orders (ADR-043).
     pub fn set_rate(&mut self, rate: f64) {
         self.rate = rate.clamp(0.0, 1.0);
     }
@@ -919,18 +913,18 @@ impl CancelInjector {
 }
 
 /// One read of the whole simulator — schedules, recent publications and the
-/// 대조 counters **from the same instant**.
+/// reconciliation counters from the same instant.
 ///
-/// One snapshot rather than three endpoints on purpose: 대조 compares numbers
-/// that must be sampled together, and separately-fetched halves would report
+/// One snapshot rather than three endpoints on purpose: reconciliation compares
+/// numbers that must be sampled together, and separately fetched halves would report
 /// their own skew as a mismatch.
 #[derive(Debug, Clone, Serialize)]
 pub struct SimSnapshot {
-    /// Whether the publish loop is currently issuing orders (제어 API ②-b2).
+    /// Whether the publish loop is currently issuing orders.
     ///
-    /// On the snapshot rather than inferred from the counters: a stopped run and
-    /// a run whose rules are simply not due yet look identical from outside, and
-    /// the whole point of the run bar is to tell the operator which one it is.
+    /// On the snapshot rather than inferred from the counters: a stopped run and a run
+    /// whose rules are simply not due yet look identical from outside, and the whole
+    /// point of the run bar is to tell the operator which one it is.
     pub running: bool,
     /// Sim-time multiplier the run was started with.
     pub rate: f64,
@@ -945,18 +939,18 @@ pub struct SimSnapshot {
     pub schedules: Vec<ScheduleView>,
     /// Recent publications, newest first.
     pub recent: Vec<Publication>,
-    /// Cumulative 대조 counters.
+    /// Cumulative reconciliation counters.
     pub tally: Tally,
-    /// The solution this simulator belongs to (B33 ⓐ — `None` until the first
-    /// `SyncSimulation` binds it; a file/env run never learns one).
+    /// The solution this simulator belongs to — `None` until the first `SyncSimulation`
+    /// binds it; a file/env run never learns one.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub solution_id: Option<String>,
-    /// Hash of the scenario in force (ADR-043 재현 좌표). `None` = fallback.
+    /// Hash of the scenario in force (the ADR-043 reproduction key). `None` = fallback.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub snapshot_hash: Option<String>,
-    /// Where the running scenario came from — the banner's answer to "which
-    /// config am I looking at" (R3: two SSOTs drift silently unless the
-    /// surface says which one is live).
+    /// Where the running scenario came from — the banner's answer to "which config am I
+    /// looking at". Two sources of truth drift silently unless the surface says which one
+    /// is live.
     pub config_source: ConfigSource,
 }
 
@@ -980,8 +974,8 @@ pub enum SyncDecision {
     /// Same hash as the one in force — answer `applied: false`, touch nothing.
     NoOp,
     /// A different solution is pushing — one instance serves one solution, and
-    /// rebinding is a restart, not a request (시뮬레이터와 설정의 1:1 은 끊되
-    /// 시뮬레이터와 솔루션의 1:1 은 계약이다).
+    /// rebinding is a restart, not a request. The simulator is not tied to one
+    /// configuration, but it is tied to one solution.
     Refuse,
 }
 
@@ -1028,13 +1022,13 @@ mod tests {
         ScheduleSet::new(schedules, 42).expect("valid schedules")
     }
 
-    /// Master's example (#123) — three source stations, each with its own work
-    /// cycle, all feeding one destination.
+    /// Three source stations, each with its own work cycle, all feeding one
+    /// destination.
     fn three_ports() -> Vec<Schedule> {
         vec![
-            Schedule::new("1번 포트", "P-1", "P-4", "tote", 600),
-            Schedule::new("2번 포트", "P-2", "P-4", "tote", 720),
-            Schedule::new("3번 포트", "P-3", "P-4", "tote", 600),
+            Schedule::new("Port 1", "P-1", "P-4", "tote", 600),
+            Schedule::new("Port 2", "P-2", "P-4", "tote", 720),
+            Schedule::new("Port 3", "P-3", "P-4", "tote", 600),
         ]
     }
 
@@ -1153,7 +1147,7 @@ mod tests {
         );
     }
 
-    /// A reset run counts from zero — otherwise the 대조 would compare this run
+    /// A reset run counts from zero — otherwise reconciliation would compare this run
     /// against the sum of every run before it.
     #[test]
     fn a_reset_clears_the_published_counts() {
@@ -1184,7 +1178,7 @@ mod tests {
         let json = r#"{
             "orders": [
                 {
-                    "name": "1번 포트",
+                    "name": "Port 1",
                     "origin": "P-1",
                     "destination": "P-4",
                     "payload_type": "tote",
@@ -1205,7 +1199,7 @@ mod tests {
         let json = r#"{
             "orders": [
                 {
-                    "name": "1번 포트",
+                    "name": "Port 1",
                     "origin": "P-1",
                     "destination": "P-4",
                     "payload_type": "tote",
@@ -1252,7 +1246,7 @@ mod tests {
         let views = s.views(300_000);
         assert_eq!(views[0].next_due_in_ms, Some(300_000));
         assert_eq!(views[1].next_due_in_ms, Some(420_000));
-        assert_eq!(views[0].name, "1번 포트");
+        assert_eq!(views[0].name, "Port 1");
     }
 
     /// A rule that will never fire again must not show a countdown — a paused
@@ -1273,7 +1267,7 @@ mod tests {
     fn publication(external_id: &str, outcome: Outcome) -> Publication {
         Publication {
             external_id: external_id.to_string(),
-            schedule: "1번 포트".to_string(),
+            schedule: "Port 1".to_string(),
             origin: "P-1".to_string(),
             destination: "P-4".to_string(),
             payload_type: "tote".to_string(),
@@ -1316,9 +1310,9 @@ mod tests {
         assert_eq!(recent[1].external_id, "OSIM-000001");
     }
 
-    /// The whole reason the counters do not live in the ring: a long run evicts
-    /// its early rows, and a 대조 computed from what is left would report a
-    /// shrinking history as the truth (KB #48).
+    /// The whole reason the counters do not live in the ring: a long run evicts its
+    /// early rows, and reconciliation computed from what is left would report a
+    /// shrinking history as the truth.
     #[test]
     fn the_tally_survives_ring_eviction() {
         let mut j = Journal::new(2);
@@ -1393,11 +1387,7 @@ mod tests {
         assert_eq!(j.outstanding(), vec!["o1".to_string()]);
     }
 
-    // 굶주림 방지 회전(#124)은 폴링이 사라지면서 함께 은퇴했다 — 이제 플릿이
-    // 밀어 주므로 물어볼 순서라는 것이 없다. 그 두 테스트가 지키던 성질은
-    // 스트림 쪽 `an_open_stream_names_every_order_it_knows` 로 옮겨 갔다.
-
-    /// 상위는 자기 주문이 **몇 개의 작업으로 갈라졌는지** 알아야 한다(이월 B25).
+    /// The upstream must know how many missions its order was split into.
     #[test]
     fn a_report_names_the_missions_the_order_became() {
         let mut j = Journal::new(8);
@@ -1413,9 +1403,10 @@ mod tests {
         ));
     }
 
-    /// 임무를 모르는 나중 보고가 **이미 안 것을 지우면 안 된다.** 종료 보고는
-    /// 상태만 들고 오는 경우가 있고, 그때 화면이 "임무 없음"으로 되돌아가면
-    /// 부분 완료에서 어느 구간이 남았는지 되물을 근거가 사라진다.
+    /// A later report that does not know the missions must not erase what we already
+    /// know. A terminal report may carry only the state, and if the screen fell back to
+    /// "no missions" there would be nothing left to ask which leg of a partial completion
+    /// remains.
     #[test]
     fn a_later_report_without_missions_does_not_erase_them() {
         let mut j = Journal::new(8);
@@ -1431,14 +1422,15 @@ mod tests {
         ));
     }
 
-    /// 화면에서 밀려난 주문도 **끝나면 세어야 한다.** 링은 표시 창일 뿐이고,
-    /// 주문은 목록에서 스크롤돼 나갔다고 존재를 그만두지 않는다.
+    /// An order pushed off the display must still be counted when it finishes. The ring
+    /// is only a display window; an order does not stop existing because it scrolled off
+    /// the list.
     #[test]
     fn an_order_that_aged_off_the_display_still_counts_when_it_finishes() {
         let mut j = Journal::new(1);
         j.record(accepted("OSIM-000001", "o1"));
         j.record(accepted("OSIM-000002", "o2"));
-        assert_eq!(j.recent().len(), 1, "표시 창은 하나뿐");
+        assert_eq!(j.recent().len(), 1, "one display row");
         assert_eq!(j.outstanding(), vec!["o1".to_string(), "o2".to_string()]);
 
         assert!(j.report("o1", StatusUpdate::plain(OrderProgress::Completed)));
@@ -1446,10 +1438,10 @@ mod tests {
         assert_eq!(j.outstanding(), vec!["o2".to_string()]);
     }
 
-    // ── 거부 · 취소 (ADR-034) ────────────────────────────────────────────
+    // ── Rejection · cancellation (ADR-034) ──────────────────────────────
 
-    /// 거부는 종결이고, **사유별 분포**가 함께 찬다 — 그 분포가 링이 아니라
-    /// 누적 카운터에 사는 이유는 #124 가 두 번 배운 것이다(KB #49).
+    /// A rejection is terminal and fills the per-cause distribution too; that
+    /// distribution lives in the cumulative counters, not the ring.
     #[test]
     fn a_refusal_counts_once_in_the_total_and_once_in_its_reason() {
         let mut j = Journal::new(8);
@@ -1460,12 +1452,13 @@ mod tests {
         assert_eq!(t.rejected, 1);
         assert_eq!(t.by_reason.no_route, 1);
         assert_eq!(t.by_reason.total(), 1);
-        assert_eq!(t.in_flight(), 0, "거부된 주문은 진행 중이 아니다");
-        assert!(j.outstanding().is_empty(), "더 물어볼 것이 없다");
+        assert_eq!(t.in_flight(), 0, "a rejected order is not in flight");
+        assert!(j.outstanding().is_empty(), "nothing left to ask about");
     }
 
-    /// 사유를 말하지 않은 거부도 **거부로는 세되** 분포에는 넣지 않는다 — 두 수의
-    /// 불일치가 곧 계약 구멍의 가시적 증상이다.
+    /// A rejection without a reason still counts as a rejection but stays out of the
+    /// distribution; the two numbers disagreeing is the visible symptom of a contract
+    /// gap.
     #[test]
     fn a_refusal_without_a_reason_still_counts_as_one() {
         let mut j = Journal::new(8);
@@ -1475,8 +1468,8 @@ mod tests {
         assert_eq!(j.tally().by_reason.total(), 0);
     }
 
-    /// 최근 발행 행이 사유를 들고 있어야 "거부 Δ 2" 에서 그 두 건으로 내려갈 수
-    /// 있다(브리프 §1 — 숫자에서 끝나면 대조가 짚어 주지 못한다).
+    /// A recent-publications row must carry the reason so "rejected +2" can be traced
+    /// down to those two orders; numbers alone cannot point at anything.
     #[test]
     fn the_row_carries_the_reason_it_was_refused_for() {
         let mut j = Journal::new(8);
@@ -1493,8 +1486,8 @@ mod tests {
         ));
     }
 
-    /// 취소된 행은 **로봇이 이미 가져갔는지**를 들고 있어야 한다 — 이송에서
-    /// 운반물의 위치가 상위의 다음 수를 가른다(Master #125).
+    /// A cancelled row must say whether a robot had already taken it: where the payload
+    /// is decides the upstream's next move.
     #[test]
     fn a_withdrawal_counts_apart_and_says_how_far_it_got() {
         let mut j = Journal::new(8);
@@ -1519,8 +1512,8 @@ mod tests {
         ));
     }
 
-    /// 기한 초과는 종결이고, **실패와 따로 센다** — 미션이 실패한 게 아니라 노출
-    /// 시계가 넘었다(TASK-066 ③-a). 대조가 이 둘을 섞으면 원인을 못 가른다.
+    /// Deadline exceeded is terminal and counted apart from failure: no mission failed,
+    /// the exposure clock ran out. Mixing the two would hide the cause.
     #[test]
     fn a_deadline_exceeded_report_counts_apart_from_failed() {
         let mut j = Journal::new(8);
@@ -1528,30 +1521,35 @@ mod tests {
         assert!(j.report("o1", StatusUpdate::plain(OrderProgress::DeadlineExceeded)));
         let t = j.tally();
         assert_eq!(t.deadline_exceeded, 1);
-        assert_eq!(t.failed, 0, "기한 초과는 실패가 아니다");
-        assert_eq!(t.in_flight(), 0, "종결이라 더 진행 중이 아니다");
+        assert_eq!(t.failed, 0, "deadline exceeded is not a failure");
+        assert_eq!(t.in_flight(), 0, "terminal, so no longer in flight");
         assert!(j.outstanding().is_empty());
     }
 
-    /// 플릿이 재시작해 오더를 잊으면, 재접속에서 pending 을 전부 Orphaned 로 정리한다
-    /// (TASK-066 ④). 잊힌 오더가 영영 진행 중으로 남으면 대조가 거짓말을 한다.
+    /// When the fleet restarts and forgets its orders, reconnecting moves every pending
+    /// order to Orphaned. A forgotten order left in flight forever would make
+    /// reconciliation lie.
     #[test]
     fn a_restart_orphans_every_pending_order() {
         let mut j = Journal::new(8);
         j.record(accepted("OSIM-000001", "o1"));
         j.record(accepted("OSIM-000002", "o2"));
-        // 하나는 이미 끝나 pending 에서 빠졌다 — 그건 고아가 아니다.
+        // One already finished and left `pending`; it is not an orphan.
         j.report("o1", StatusUpdate::plain(OrderProgress::Completed));
         assert_eq!(j.outstanding(), vec!["o2".to_string()]);
         assert_eq!(j.tally().in_flight(), 1);
 
         let orphaned = j.orphan_pending();
-        assert_eq!(orphaned, 1, "진행 중이던 하나만 고아다");
+        assert_eq!(orphaned, 1, "only the one in flight is orphaned");
         assert_eq!(j.tally().orphaned, 1);
-        assert_eq!(j.tally().completed, 1, "끝난 것은 그대로 완료다");
-        assert_eq!(j.tally().in_flight(), 0, "고아 뒤엔 진행 중이 없다");
+        assert_eq!(j.tally().completed, 1, "the finished one stays completed");
+        assert_eq!(
+            j.tally().in_flight(),
+            0,
+            "nothing in flight after the orphan pass"
+        );
         assert!(j.outstanding().is_empty());
-        // 표시 행도 고아로 바뀐다.
+        // The display row becomes orphaned too.
         assert!(matches!(
             &j.recent()[0].outcome,
             Outcome::Accepted {
@@ -1561,7 +1559,7 @@ mod tests {
         ));
     }
 
-    /// 재시작이 없으면(고아 정리 미호출) 아무것도 안 바뀐다 — 음성 대조.
+    /// Without a restart (no orphan pass) nothing changes — negative control.
     #[test]
     fn orphaning_an_empty_pending_set_counts_nothing() {
         let mut j = Journal::new(4);
@@ -1571,10 +1569,10 @@ mod tests {
         assert_eq!(j.tally().orphaned, 0);
     }
 
-    // ── 취소 주입 (배경 소음) ────────────────────────────────────────────
+    // ── Cancellation injection (background noise) ───────────────────────
 
-    /// rate 0 은 **아무것도 하지 않는다** — 기본값이 조용해야 주입이 켜졌을 때
-    /// 그것이 실험 조건임을 읽을 수 있다.
+    /// Rate 0 does nothing. The default must be quiet so that, when injection is on, it
+    /// reads as an experimental condition.
     #[test]
     fn an_unarmed_injector_never_queues_anything() {
         let mut inj = CancelInjector::new(0.0, 5_000, 7);
@@ -1585,26 +1583,26 @@ mod tests {
         assert!(inj.due(u64::MAX).is_empty());
     }
 
-    /// rate 1.0 이면 전부 걸리고, **예약된 시각이 되어야** 나온다.
+    /// At rate 1.0 everything is drawn, and each withdrawal comes out only at its scheduled time.
     #[test]
     fn a_queued_withdrawal_waits_for_its_moment() {
         let mut inj = CancelInjector::new(1.0, 5_000, 7);
         inj.consider("OSIM-000001", 1_000);
         assert!(
             inj.due(1_000).is_empty() || inj.due(0).is_empty(),
-            "즉시 만기인 경우도 있으나 과거 시점에는 절대 나오지 않는다"
+            "may be due at once, but never in the past"
         );
         let mut inj = CancelInjector::new(1.0, 5_000, 7);
         inj.consider("OSIM-000001", 1_000);
         assert_eq!(inj.due(6_000), vec!["OSIM-000001".to_string()]);
         assert!(
             inj.due(6_000).is_empty(),
-            "한 번 나온 것은 다시 나오지 않는다"
+            "a withdrawal comes out only once"
         );
     }
 
-    /// 같은 seed 는 같은 주입 열을 만든다(BR-004) — 재현되지 않는 주입은 대조를
-    /// 비교 불가능하게 만든다.
+    /// The same seed makes the same injection sequence (BR-004); injection that cannot
+    /// be reproduced makes runs impossible to compare.
     #[test]
     fn injection_is_reproducible_from_its_seed() {
         let run = |seed: u64| {
@@ -1618,7 +1616,7 @@ mod tests {
         assert_ne!(run(3), run(4));
     }
 
-    /// 우리가 보낸 적 없는 주문에 대한 보고는 무시한다.
+    /// Reports about orders we never sent are ignored.
     #[test]
     fn a_report_for_an_unknown_order_is_refused() {
         let mut j = Journal::new(4);
@@ -1640,8 +1638,8 @@ mod tests {
         let hour = 3_600_000;
         let mut s = ScheduleSet::new(
             vec![
-                Schedule::new("1번 포트", "P-1", "P-4", "tote", 600),
-                Schedule::new("2번 포트", "P-2", "P-4", "tote", 720),
+                Schedule::new("Port 1", "P-1", "P-4", "tote", 600),
+                Schedule::new("Port 2", "P-2", "P-4", "tote", 720),
             ],
             7,
         )
@@ -1667,7 +1665,7 @@ mod tests {
         let build = || {
             let mut s = ScheduleSet::new(
                 vec![{
-                    let mut r = Schedule::new("1번 포트", "P-1", "P-4", "tote", 600);
+                    let mut r = Schedule::new("Port 1", "P-1", "P-4", "tote", 600);
                     r.jitter_secs = 60;
                     r
                 }],
@@ -1682,8 +1680,8 @@ mod tests {
         assert_eq!(build(), build());
     }
 
-    /// Changing the dial mid-run keeps the queue: withdrawals already drawn
-    /// belong to publications already made (진행 중 주문 불변).
+    /// Changing the dial mid-run keeps the queue: withdrawals already drawn belong to
+    /// publications already made, and in-flight orders are left untouched.
     #[test]
     fn changing_the_injection_rate_keeps_queued_withdrawals() {
         let mut inj = CancelInjector::new(1.0, 5_000, 7);

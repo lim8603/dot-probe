@@ -1,5 +1,5 @@
 //! Robot Control Server (hexagon) — boots a robot from a `ModelConfig.toml`
-//! (TASK-088, ADR-006 §4/§5).
+//! (ADR-006 §4/§5).
 //!
 //! Flow:
 //!
@@ -7,7 +7,7 @@
 //! ModelConfig.toml
 //!   ── AlgoFactory ──→ localization / navigation / perception (ports)
 //!   ── DeviceFactory ─→ virtual devices (managed by DeviceManager)
-//!   ── AttachmentFactory → Direct-Control sub-runtime (TASK-085)
+//!   ── AttachmentFactory → Direct-Control sub-runtime
 //!        ↓
 //!   RobotProcess::spawn  (RT threads + tokio tasks)
 //!        ↓
@@ -15,7 +15,7 @@
 //!         transition Idle → Active → Holding, then graceful shutdown.
 //! ```
 //!
-//! Every device in the default model is virtual (TASK-087), so the binary
+//! Every device in the default model is virtual, so the binary
 //! boots with no hardware — the Simulation-First payoff: the *real* control,
 //! safety, device, and attachment runtimes all run, only the device layer is
 //! swapped (ADR-017). A model is supplied as `argv[1]`, else the embedded

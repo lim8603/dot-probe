@@ -1,27 +1,30 @@
 /**
- * 개발 DB 테스트 잔재 정리 — **API 경로** (#113).
+ * Cleans test leftovers out of the development DB through the API.
  *
- * 자매 스크립트인 `purge-test-data.mjs` 는 컨테이너 안에서 psql 로 행을 지운다.
- * 빠르지만 **디스크 자산을 남긴다** — 배경 타일(`storages/map/maps/<id>`)과 SW
- * 패키지 업로드는 DB 행이 사라지면 가리키는 것이 없어져 영영 회수되지 않는다.
+ * The sibling script `purge-test-data.mjs` deletes rows with psql inside the
+ * container. It is fast but leaves disk assets behind: background tiles
+ * (`storages/map/maps/<id>`) and SW package uploads lose the row that points at them
+ * and are never reclaimed.
  *
- * 이 스크립트는 대신 #113 이 만든 **테스트 전용 강제 삭제 API** 를 쓴다:
+ * This script uses the test-only forced-delete API instead:
  *
- *   DELETE /api/v1/test-support/{entity}/{id}   (서버 `test-support` feature)
+ *   DELETE /api/v1/test-support/{entity}/{id}   (server `test-support` feature)
  *
- * 서버가 지우므로 자산 회수·FK 순서·라벨 분리가 전부 제품 코드 경로를 탄다.
- * 대신 서버가 떠 있어야 하고, `--features test-support` 로 떠 있어야 한다.
+ * The server deletes, so asset reclamation, FK order and label detachment all take
+ * the product code path. In exchange the server must be running, and running a
+ * `test-support` build (`solution-serve-test`).
  *
- * 실행:
- *   node deploy/purge-test-data-api.mjs                # 무엇이 지워질지만 출력
- *   node deploy/purge-test-data-api.mjs --apply        # 실제 삭제
+ * Usage:
+ *   node deploy/purge-test-data-api.mjs                # only print what would be deleted
+ *   node deploy/purge-test-data-api.mjs --apply        # delete for real
  *
- * 환경:
- *   PROBE_API_BASE   기본 http://localhost:8080
- *   PROBE_ADMIN_USER 기본 admin
- *   PROBE_ADMIN_PASS 기본 admin
+ * Environment:
+ *   PROBE_API_BASE   default http://localhost:8080
+ *   PROBE_ADMIN_USER default admin
+ *   PROBE_ADMIN_PASS default admin
  *
- * 기본값은 **드라이런**이다 — 개발 DB라도 남의 작업물을 말없이 지우지 않는다.
+ * The default is a dry run: even on a development DB, nobody's work is deleted
+ * silently.
  */
 
 const APPLY = process.argv.includes('--apply');
@@ -30,14 +33,15 @@ const ADMIN_USER = process.env.PROBE_ADMIN_USER ?? 'admin';
 const ADMIN_PASS = process.env.PROBE_ADMIN_PASS ?? 'admin';
 
 /**
- * 무엇을 테스트 잔재로 볼 것인가.
+ * What counts as a test leftover.
  *
- * 이 규칙은 **추측**이므로 "모르면 지우지 않는" 쪽으로 틀린다 — 사람이 손으로
- * 만든 데이터가 정확히 "규칙에 없는 것"이기 때문이다. 접두사를 넓히기 전에
- * 드라이런 목록을 눈으로 확인할 것.
+ * The patterns are a guess, so they err towards "when unsure, keep": data a person
+ * made by hand is exactly what the patterns do not cover. Check the dry-run list by
+ * eye before widening a prefix.
  *
- * `order` = 정리 순서(작을수록 먼저). 소유 관계를 거슬러 올라간다: 솔루션이
- * 배경보다 먼저(배경을 핀하고 있다), 조직은 라벨이라 맨 마지막.
+ * `order` = cleanup order (lower first). It walks ownership upwards: solutions before
+ * backgrounds (a solution pins its background), organizations last since they are
+ * labels.
  */
 const ENTITIES = [
   {
@@ -52,7 +56,7 @@ const ENTITIES = [
     nameField: 'name',
     prefixes: ['e2e-', 't-', 'wi-', 'smoke-', 'test-support-', 'gov-wi'],
   },
-  // 설치본은 빌드(계열)와 로봇 개체를 가리킨다 — 둘보다 먼저 지워야 409 · 422 가 안 난다.
+  // Installations point at builds (families) and robot instances; delete them first or those deletes fail with 409 / 422.
   { path: 'sw-instances', order: 15, nameField: 'host_name', prefixes: ['e2e-', 't-', 'test-support-'] },
   { path: 'job-templates', order: 20, nameField: 'name', prefixes: ['e2e-', 't-', 'test-support-'] },
   { path: 'equipments', order: 20, nameField: 'name', prefixes: ['e2e-', 't-', 'test-support-'] },
@@ -79,9 +83,10 @@ const ENTITIES = [
   { path: 'equipment-types', order: 40, nameField: 'name', prefixes: ['e2e-', 't-', 'test-support-'] },
   { path: 'payloads', order: 40, nameField: 'name', prefixes: ['e2e-', 't-', 'test-support-'] },
   {
-    // `t-` = Rust 통합 스위트의 이름 공간(A10 #115 · `t-<suite>-<tag>-<8hex>`). 스위트는
-    // 테스트 DB(`…_test`)에서 진입 때 자기 이름 공간을 회수하므로 개발 DB 에 `t-` 가
-    // 보이면 하네스가 개발 DB 로 돌았던 것이다(#203 → B66). 나머지는 A10 이전 어휘.
+    // `t-` is the Rust integration suites' namespace (`t-<suite>-<tag>-<8hex>`). Suites
+    // reclaim their own namespace on entry in the test DB (`…_test`), so `t-` rows in the
+    // development DB mean the harness ran against it. The other prefixes are older
+    // vocabulary.
     path: 'users',
     order: 80,
     nameField: 'username',
@@ -96,14 +101,14 @@ const ENTITIES = [
       'test-',
       'op-',
       'rsv-',
-      'api-org-', // #112 실서버 검증 스크립트
+      'api-org-', // real-server verification script
       'probe-form-',
     ],
   },
   { path: 'organizations', order: 90, nameField: 'name', prefixes: ['e2e-', 't-', 'test-support-'] },
 ];
 
-/** 절대 지우지 않는다 — 지우면 다음 기동이 admin/admin 을 되살린다. */
+/** Never deleted: deleting it makes the next boot recreate admin/admin. */
 const PROTECTED_USERNAMES = new Set(['admin', ADMIN_USER]);
 
 async function login() {
@@ -116,7 +121,7 @@ async function login() {
   return (await res.json()).access_token;
 }
 
-/** 목록 전체를 페이지로 훑는다 (page_size 상한 100, page 는 0-based). */
+/** Pages through a whole list (page_size capped at 100, page is 0-based). */
 async function listAll(token, path) {
   const items = [];
   for (let page = 0; ; page += 1) {
@@ -134,8 +139,8 @@ async function listAll(token, path) {
 async function main() {
   const token = await login();
 
-  // 강제 삭제 경로가 실제로 있는지 먼저 확인한다. 없으면 아래 DELETE 가 전부
-  // 404 로 조용히 실패하고 "정리했다"는 착각만 남는다.
+  // Check first that the forced-delete route exists. Without it every DELETE below
+  // fails quietly with 404, leaving only the illusion of a cleanup.
   const probe = await fetch(
     `${BASE}/api/v1/test-support/solutions/00000000-0000-0000-0000-000000000000`,
     { method: 'DELETE', headers: { authorization: `Bearer ${token}` } },
@@ -187,9 +192,11 @@ async function main() {
 
   console.log('');
   let removed = 0;
-  // 한 엔티티 안에서도 행끼리 가리킨다(에이전트 설치본 ← 그것을 쓰는 설치본 · 솔루션 ← 참조 솔루션).
-  // 목록 순서는 그 관계를 모르므로, 막힌 행은 **한 바퀴 더** 돈다 — 가리키던 쪽이 먼저 지워지면
-  // 두 번째에 풀린다. 두 바퀴에도 남으면 정말 경계 밖의 것이 잡고 있다.
+  // Rows within one entity point at each other too (an agent installation ← the
+  // installations that use it · a solution ← solutions that reference it). The list
+  // order does not know those relations, so blocked rows get one more pass: once the
+  // referrer is gone they clear on the second. Anything left after two passes is held
+  // by something outside the ownership boundary.
   let pending = plan.flatMap(({ entity, doomed }) => doomed.map((row) => ({ entity, row })));
   let failures = [];
   for (let pass = 0; pass < 2 && pending.length > 0; pass += 1) {
@@ -203,7 +210,7 @@ async function main() {
       if (res.ok) {
         removed += 1;
       } else {
-        // 409 = 소유 경계 밖의 무언가가 막고 있다. 서버가 무엇인지 말해 준다.
+        // 409 = something outside the ownership boundary is blocking; the server says what.
         failures.push(`${entity.path}/${row[entity.nameField]} → ${res.status} ${await res.text()}`);
         retry.push({ entity, row });
       }

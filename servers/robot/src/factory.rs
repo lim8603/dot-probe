@@ -1,5 +1,4 @@
-//! Algo / Device / Attachment factories — the concrete assembly registry
-//! (TASK-086).
+//! Algo / Device / Attachment factories — the concrete assembly registry.
 //!
 //! This is the layer ADR-016 says may depend on `plugins/`: it maps the
 //! plugin-selector strings in a [`ModelConfig`](probe_runtime::ModelConfig)

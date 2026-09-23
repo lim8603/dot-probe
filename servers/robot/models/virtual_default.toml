@@ -1,8 +1,8 @@
 # Default Robot Server model — a fully-virtual robot for Simulation-First boot.
 #
-# `probe-robot-server` reads this (or a path passed as argv[1]) and assembles
-# the robot via the Algo/Device factories (TASK-086/088). Every device is
-# virtual (TASK-087), so it boots with no hardware.
+# `robot-serve` reads this (or a path passed as argv[1]) and assembles the robot
+# via the algorithm and device factories. Every device is virtual, so it boots
+# with no hardware.
 
 [robot]
 name = "virtual-default"
@@ -24,7 +24,7 @@ type = "virtual_battery"
 initial_soc = 0.85
 drain_per_cycle = 0.002
 
-# Direct-Control attachment sub-runtime (TASK-085) on a virtual lift.
+# Direct-control attachment sub-runtime on a virtual lift.
 [attachment]
 id = "fork-1"
 type = "virtual_lift"

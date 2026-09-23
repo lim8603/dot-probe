@@ -1,4 +1,4 @@
-# Grafana datasource provisioning (MS-003 Phase 0)
+# Grafana datasource provisioning.
 # Values are interpolated from the container environment (see docker-compose.yml).
 apiVersion: 1
 

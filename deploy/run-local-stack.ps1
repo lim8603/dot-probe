@@ -1,4 +1,4 @@
-# deploy/run-local-stack.ps1 — bring up the 3-process control stack locally (TASK-067)
+# deploy/run-local-stack.ps1 — bring up the 3-process control stack locally
 #
 # Launches the three shipping server processes against the compose data tier so
 # an order goes out and comes back in one real system:
@@ -13,15 +13,15 @@
 # Fleet's Redis event stream (`probe:fleet:events`) carries OrderReceived →
 # MissionStarted → TaskCompleted → OrderCompleted, which is how you watch it.
 #
-# TLS is the default (this is the "실 mTLS + 다중프로세스 실기동" the ticket asks
-# for). It builds without the `insecure-plaintext` feature and hands each process
+# TLS is the default: real mTLS across multiple processes is what this stack is for.
+# It builds without the `insecure-plaintext` feature and hands each process
 # the certs under deploy/certs. Pass -Plaintext for a cert-free dev loop.
 #
 #   powershell -ExecutionPolicy Bypass -File deploy/run-local-stack.ps1
 #   powershell -ExecutionPolicy Bypass -File deploy/run-local-stack.ps1 -Plaintext
 #   powershell -ExecutionPolicy Bypass -File deploy/run-local-stack.ps1 -Stop
 #
-# Solution-driven shape (ADR-070, TASK-181 S6): -SolutionDriven drops
+# Solution-driven shape (ADR-070): -SolutionDriven drops
 # ORDER_SIM_SCHEDULE so order-sim boots idle. Nothing publishes until a solution
 # with both simulators named is started — and stopping that solution takes the
 # scenario back. This is the shipping trigger; the default loop keeps the file
@@ -29,7 +29,7 @@
 #
 #   powershell -ExecutionPolicy Bypass -File deploy/run-local-stack.ps1 -Plaintext -SolutionDriven
 #
-# Restart-recovery drill (TASK-170 ㉮): with a stack already up, -RestartFleet
+# Restart-recovery drill: with a stack already up, -RestartFleet
 # kills only the Fleet mid-flight and relaunches it against the same
 # FLEET_PERSIST_PATH (Solution + order-sim stay up). The restart banner reports
 # `restored N orders, N missions` and the upstream re-dials and keeps pushing —
@@ -37,35 +37,35 @@
 #
 #   powershell -ExecutionPolicy Bypass -File deploy/run-local-stack.ps1 -RestartFleet
 #
-# Conduit MQTT robot mode (slice B/C, ADR-053): -Conduit swaps order-sim for an
+# Conduit MQTT robot mode (ADR-053): -Conduit swaps order-sim for an
 # out-of-process `conduit-robot` that reaches the Fleet only through the Fleet's
 # embedded MQTT broker. The Fleet embeds the broker (CONDUIT_MQTT_LISTEN), runs
 # 0 stub robots, and tasks the conduit robot from DEMO_PATROL. The broker runs
 # **mTLS** by default (the broker requires client certs; the fleet's adapter and
 # the robot each present one) — add -Plaintext for the cert-free loop. -Alarm
 # additionally raises a latched E-stop standing alarm that reaches the console
-# alarm tab (slice C).
+# alarm tab.
 #
 #   powershell -ExecutionPolicy Bypass -File deploy/run-local-stack.ps1 -Conduit
 #   powershell -ExecutionPolicy Bypass -File deploy/run-local-stack.ps1 -Conduit -Plaintext
 #   powershell -ExecutionPolicy Bypass -File deploy/run-local-stack.ps1 -Conduit -Alarm
 #
-# NOTE on ports (ADR-057, F1 resolved #173): every listener this stack binds now
+# NOTE on ports (ADR-057): every listener this stack binds now
 # sits below every OS's dynamic/ephemeral range — Linux 32768-60999, Windows/macOS
 # 49152-65535 — Fleet gRPC 21061, order-sim 21071/21081/21091, Solution agent 27420
 # / fleet-signal 27421 — so an outbound source-port steal (WSAEADDRINUSE 10048) or
 # a WinNAT/Hyper-V exclusion (WSAEACCES 10013) can never break a bind. These are the
-# binaries' own defaults now, so this script no longer overrides the order-sim
-# ports. Fleet WS 8081 and Solution HTTP 8080 were already below the range.
+# binaries' own defaults, so this script does not override the order-sim ports.
+# Fleet WS 8081 and Solution HTTP 8080 are below the range too.
 
 [CmdletBinding()]
 param(
     [switch]$Plaintext,   # cert-free dev loop (insecure-plaintext feature)
     [switch]$NoBuild,     # skip cargo build (use existing target/debug binaries)
     [switch]$Stop,        # kill a stack started by a previous run and exit
-    [switch]$RestartFleet, # TASK-170 ㉮ recovery drill: kill only the Fleet mid-flight and restart it against the same FLEET_PERSIST_PATH (Solution + order-sim stay up)
-    [switch]$Conduit,     # conduit MQTT robot mode (slice B/C): embedded broker + out-of-process robot, no order-sim
-    [switch]$Alarm,       # (with -Conduit) raise a latched E-stop standing alarm on the robot (slice C)
+    [switch]$RestartFleet, # recovery drill: kill only the Fleet mid-flight and restart it against the same FLEET_PERSIST_PATH (Solution + order-sim stay up)
+    [switch]$Conduit,     # conduit MQTT robot mode: embedded broker + out-of-process robot, no order-sim
+    [switch]$Alarm,       # (with -Conduit) raise a latched E-stop standing alarm on the robot
     [switch]$SolutionDriven, # ADR-070 shape: order-sim boots idle (no ORDER_SIM_SCHEDULE) and only a solution start makes it publish
     [int]$Rate = 10,      # ORDER_SIM_RATE (10 = 10x wall clock, a demo shows quickly)
     [string]$Seed = "42"  # ORDER_SIM_SEED (BR-004: same seed, same sequence)
@@ -73,7 +73,7 @@ param(
 
 $ErrorActionPreference = "Stop"
 
-# -Conduit runs mTLS by default now (ADR-053): the embedded broker requires client
+# -Conduit runs mTLS by default (ADR-053): the embedded broker requires client
 # certs, and the fleet's adapter and the conduit-robot each present one. Pass
 # -Conduit -Plaintext for the cert-free dev loop.
 if ($Alarm -and -not $Conduit) { Write-Host "-Alarm has no effect without -Conduit" -ForegroundColor Yellow }
@@ -140,8 +140,8 @@ if (-not $NoBuild -and -not $RestartFleet) {
         -p probe-solution-server $(if($solFeat){"--features"}) $solFeat --bin solution-serve --bin solution-sign-package
     if ($LASTEXITCODE -ne 0) { Pop-Location; Die "cargo build failed" }
     # order-sim builds on its own because it needs one feature the others do not:
-    # `dev-schedule` is what makes ORDER_SIM_SCHEDULE an entrance at all (ADR-070
-    # 결정 5), and a shipped binary refuses that variable. Keeping it in the
+    # `dev-schedule` is what makes ORDER_SIM_SCHEDULE an entrance at all (ADR-070),
+    # and a shipped binary refuses that variable. Keeping it in the
     # command above would either spread the feature to the other packages or
     # silently drop it — and a dropped feature here fails at *runtime*, when the
     # simulator refuses the schedule this script hands it.
@@ -197,8 +197,8 @@ if (-not $Plaintext) {
 $scheme = if ($Plaintext) { "http" } else { "https" }
 
 # --- Fleet env (single source) ----------------------------------------------
-# FLEET_PERSIST_PATH turns on the durable restart-recovery store (ADR-051 D1
-# FleetPersist, TASK-170 S3b): the Fleet writes its order ledger, missions, and
+# FLEET_PERSIST_PATH turns on the durable restart-recovery store (ADR-051
+# FleetPersist): the Fleet writes its order ledger, missions, and
 # bindings to this SQLite file every tick and reloads them on startup, so a Fleet
 # restart mid-order does not orphan in-flight work. The file lives in the
 # gitignored runtime dir; delete it (or -Stop then remove) for a clean slate.
@@ -213,9 +213,9 @@ function Get-FleetEnv {
         REWIND_DIR        = (Join-Path $runtime "rewind")
         DEMO_PATROL       = "N-C3,N-WH-N,N-SHIP,N-WH-S"
         FLEET_PERSIST_PATH = (Join-Path $runtime "fleet-recovery.sqlite")
-        # Two in-process stub robots for the demo loop. Named explicitly since
-        # ADR-070 flipped the fleet's default to 0 — a deployment that wants
-        # simulated robots now says so, instead of a live site having to
+        # Two in-process stub robots for the demo loop. Named explicitly because
+        # the fleet's default is 0 (ADR-070) — a deployment that wants
+        # simulated robots says so, instead of a live site having to
         # remember to say it does not. This script is a development harness,
         # which is exactly the caller this knob is left for.
         FLEET_STUB_ROBOTS = "2"
@@ -235,7 +235,7 @@ function Get-FleetEnv {
     return $e
 }
 
-# --- -RestartFleet: TASK-170 ㉮ recovery drill ------------------------------
+# --- -RestartFleet: recovery drill -----------------------------------------
 # Kill only the Fleet pid recorded in stack.pids (mid-flight — the store is
 # written every tick) and relaunch it against the same FLEET_PERSIST_PATH under
 # the same TLS posture. Solution + order-sim keep running, so this exercises the
@@ -247,7 +247,7 @@ if ($RestartFleet) {
     # A conduit stack embeds the broker in the fleet (ADR-053), so a restart must
     # keep -Conduit on — otherwise Get-FleetEnv omits the broker env, the fleet
     # relaunches broker-less, and the still-running conduit-robot has nothing to
-    # reconnect to (the TASK-170 hand-off drill hit exactly this). Detect the
+    # reconnect to. Detect the
     # conduit stack from stack.pids so `-RestartFleet` alone suffices.
     if (-not $Conduit -and ($lines | Where-Object { $_ -match "\bconduit-robot$" })) {
         $Conduit = $true
@@ -287,7 +287,7 @@ if (-not $Conduit) {
     $solEnv += $tlsClient
 }
 if (-not $Plaintext) {
-    # F2 mTLS hardening: the agent-reporting (27420) and fleet-signal (27421)
+    # mTLS hardening: the agent-reporting (27420) and fleet-signal (27421)
     # service surfaces require client certs via their own CA, without pulling the
     # browser-facing HTTP API (8080, bearer auth) into mTLS. Peers on those
     # surfaces (host agents, the Fleet) must present a client cert signed by this CA.
@@ -303,12 +303,12 @@ Launch "fleet" (Join-Path $repo "target\debug\fleet-serve.exe") (Get-FleetEnv) (
 Start-Sleep -Seconds 3
 if ($Conduit) {
     # An out-of-process conduit robot that reaches the fleet only through the
-    # embedded broker (ADR-053, slice B/C). It re-dials the broker persistently,
+    # embedded broker (ADR-053). It re-dials the broker persistently,
     # so a `-Stop` + restart of the fleet alone lets it rejoin and be tasked
     # again. The minimal robot acks accept and reports executing_task; it does
     # not drive tasks to completion (which is why conduit mode does not run
     # order-sim — those orders would never come back). -Alarm raises a latched
-    # E-stop standing alarm (slice C) that reaches the console alarm tab.
+    # E-stop standing alarm that reaches the console alarm tab.
     $robotEnv = @{
         CONDUIT_ROBOT_ID      = $conduitRobotId
         CONDUIT_BROKER_HOST   = "127.0.0.1"
@@ -333,7 +333,7 @@ if ($Conduit) {
     # -SolutionDriven is the shipping shape (ADR-070): no schedule file, so order-sim
     # boots idle and the *only* way it publishes is a solution start pushing its
     # scenario over SyncSimulation. Without the switch we keep the demo loop, where
-    # the file is an explicit "run it" from whoever placed it (S1's dev exception).
+    # the file is an explicit "run it" from whoever placed it (the dev exception).
     if (-not $SolutionDriven) {
         $osimEnv["ORDER_SIM_SCHEDULE"] = (Join-Path $repo "deploy\examples\demo-order-schedule.json")
     }
