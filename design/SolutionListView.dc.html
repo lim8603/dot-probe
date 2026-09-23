@@ -14,6 +14,9 @@
       <span style="{{ crumbRoot }}">솔루션</span>
       <span style="{{ crumbSep }}">/</span>
       <span style="{{ crumb }}">솔루션 관리</span>
+      <span style="{{ guideWrap }}">
+        <button style="{{ guideBtn }}" style-hover="{{ guideBtnHover }}" onClick="{{ toggleGuide }}" title="페이지 안내">{{ guideIconEl }}</button>
+      </span>
     </div>
   </div>
 
@@ -88,13 +91,34 @@
         <dc-import name="SolutionDetailFrame" style="width:100%; height:100%;" embedded="true" lifecycle="{{ selLife }}" solution-name="{{ selName }}" org="{{ selOrg }}" map-pin="{{ selMapVer }}" dark="{{ darkVal }}" hint-size="100%,100%"></dc-import>
       </sc-if>
       <sc-if value="{{ noSel }}" hint-placeholder-val="{{ false }}">
-        <div style="{{ phWrap }}"><span style="{{ phText }}">왼쪽 목록에서 솔루션을 선택하세요</span></div>
+        <div style="{{ phWrap }}">
+          <div style="{{ phIcon }}">{{ phIconEl }}</div>
+          <div style="{{ phTitle }}">솔루션을 선택하세요</div>
+        </div>
       </sc-if>
     </div>
   </div>
 
   <sc-if value="{{ showNotice }}" hint-placeholder-val="{{ false }}">
     <div style="{{ noticeBar }}">{{ notice }}</div>
+  </sc-if>
+
+  <sc-if value="{{ showGuide }}" hint-placeholder-val="{{ false }}">
+    <div style="{{ guideScrim }}" onClick="{{ closeGuide }}"></div>
+    <div style="{{ guideDrawer }}">
+      <div style="{{ guideHead }}">
+        <span style="{{ guideHeadTitle }}">페이지 안내</span>
+        <button style="{{ guideCloseBtn }}" onClick="{{ closeGuide }}">✕</button>
+      </div>
+      <div style="{{ guideBody }}">
+        <sc-for list="{{ guideSections }}" as="g" hint-placeholder-count="3">
+          <div style="{{ guideSec }}">
+            <div style="{{ guideSecTitle }}">{{ g.title }}</div>
+            <div style="{{ guideSecBody }}">{{ g.body }}</div>
+          </div>
+        </sc-for>
+      </div>
+    </div>
   </sc-if>
 
   <sc-if value="{{ addOpen }}" hint-placeholder-val="{{ false }}">
@@ -212,7 +236,7 @@ class Component extends DCLogic {
     ];
     this.state = { lifeFilter: "all", search: "", sortDir: "asc", page: 0, notice: "", orgFilter: "all",
       addOpen: false, addName: "", addOrg: "", addMap: "1F 창고", addMapVer: "v3", addSeed: "blank", addSeedSrc: "1장 피킹",
-      addRunMode: "sim", addOrderSim: "", addRobotSim: "" };
+      addRunMode: "sim", addOrderSim: "", addRobotSim: "", guide: false };
   }
 
   // 시뮬레이터 후보 = 소프트웨어 인스턴스(계열 · 버전)
@@ -240,6 +264,8 @@ class Component extends DCLogic {
     const sz = size || 13;
     const svg = (children) => React.createElement("svg", { width: sz, height: sz, viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", strokeWidth: 2.2, strokeLinecap: "round", strokeLinejoin: "round" }, children);
     if (name === "search") return svg([React.createElement("circle", { key: "a", cx: 11, cy: 11, r: 7 }), React.createElement("path", { key: "b", d: "m20 20-3.5-3.5" })]);
+    if (name === "help") return svg([React.createElement("circle", { key: "a", cx: 12, cy: 12, r: 10 }), React.createElement("path", { key: "b", d: "M9.1 9a3 3 0 0 1 5.8 1c0 2-3 3-3 3" }), React.createElement("path", { key: "c", d: "M12 17h.01" })]);
+    if (name === "list") return svg([React.createElement("path", { key: "a", d: "M9 6h11M9 12h11M9 18h11" }), React.createElement("circle", { key: "b", cx: 4.5, cy: 6, r: 1 }), React.createElement("circle", { key: "c", cx: 4.5, cy: 12, r: 1 }), React.createElement("circle", { key: "d", cx: 4.5, cy: 18, r: 1 })]);
     if (name === "copy") return svg([React.createElement("rect", { key: "a", x: 9, y: 9, width: 11, height: 11, rx: 2 }), React.createElement("path", { key: "b", d: "M5 15H4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v1" })]);
     return svg([React.createElement("path", { key: "a", d: "m6 9 6 6 6-6" })]);
   }
@@ -352,8 +378,30 @@ class Component extends DCLogic {
       selOrg: sel ? (sel.org || "미지정") : "",
       selMapVer: sel ? String(sel.mapRef).split(" ").pop() : "v1",
       darkVal: dark,
-      phWrap: "flex:1; display:flex; align-items:center; justify-content:center; padding:40px;",
-      phText: "font-size:13px; font-weight:600; color:" + t.textFaint + ";",
+      phWrap: "flex:1; display:flex; flex-direction:column; align-items:center; justify-content:center; text-align:center; padding:40px;",
+      phIcon: "width:64px; height:64px; border-radius:50%; display:flex; align-items:center; justify-content:center; background:" + (dark ? "#262626" : "#f1f3f5") + "; color:" + t.textMute + "; margin-bottom:14px;",
+      phIconEl: this.icon("list", 28),
+      phTitle: "font-size:16px; font-weight:600; color:" + t.textMute + ";",
+      guideWrap: "position:relative; display:flex; align-items:center; flex:none;",
+      guideBtn: "width:26px; height:26px; padding:0; display:flex; align-items:center; justify-content:center; border-radius:50%; border:1px solid " + t.border + "; background:" + t.paper + "; color:" + t.textMute + "; cursor:pointer;",
+      guideBtnHover: "border-color:" + t.primary + "; color:" + t.primary + ";",
+      guideIconEl: this.icon("help", 14),
+      showGuide: !!s.guide,
+      toggleGuide: () => this.setState({ guide: !s.guide }),
+      closeGuide: () => this.setState({ guide: false }),
+      guideScrim: "position:absolute; inset:0; z-index:24; background:" + (dark ? "rgba(0,0,0,.6)" : "rgba(33,33,33,.45)") + ";",
+      guideDrawer: "position:absolute; top:0; right:0; bottom:0; z-index:25; width:380px; max-width:86%; display:flex; flex-direction:column; background:" + t.paper + "; border-left:1px solid " + t.border + "; box-shadow:-8px 0 24px rgba(0,0,0,.18);",
+      guideHead: "display:flex; align-items:center; justify-content:space-between; gap:10px; padding:15px 18px; border-bottom:1px solid " + t.border + "; flex:none;",
+      guideHeadTitle: "font-size:15px; font-weight:600; color:" + t.text + ";",
+      guideCloseBtn: "width:26px; height:26px; padding:0; display:flex; align-items:center; justify-content:center; border-radius:4px; border:1px solid " + t.border + "; background:" + t.paper + "; color:" + t.textMute + "; cursor:pointer;",
+      guideBody: "flex:1; overflow:auto; padding:16px 18px 22px; display:flex; flex-direction:column; gap:18px;",
+      guideSec: "display:flex; flex-direction:column; gap:5px;",
+      guideSecTitle: "font-size:11.5px; font-weight:700; color:" + t.textMute + "; text-transform:uppercase; letter-spacing:.03em;",
+      guideSecBody: "font-size:13px; color:" + t.textMute + "; line-height:1.7;",
+      guideSections: [
+        { title: "라이프사이클", body: "초안에서 만들고 게이트를 통과하면 라이브가 된다. 라이브를 멈추면 보관된다." },
+        { title: "추가", body: "배경과 발행 버전을 골라 초안으로 시작한다. 복제는 원본의 구성을 가져온다." },
+      ],
       hdr: "display:flex; align-items:center; justify-content:space-between; padding:16px 20px; border-bottom:1px solid " + t.border + ";",
       hdrTitle: "font-size:16px; font-weight:600; color:" + t.text + ";",
       countBadge: "display:inline-flex; align-items:center; height:19px; padding:0 7px; border-radius:10px; font-size:11.5px; font-weight:600; background:" + (dark ? "rgba(66,165,245,.16)" : "rgba(21,101,192,.10)") + "; color:" + t.primary + ";",

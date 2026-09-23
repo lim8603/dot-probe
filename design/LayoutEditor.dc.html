@@ -59,8 +59,8 @@ a { color: #1565C0; } a:hover { color: #0D47A1; }
         </sc-if>
       </div>
       <button style="{{ moveLockBtn }}" onClick="{{ toggleMoveLock }}" title="{{ moveLockTip }}">{{ moveLockIcon }}<span style="{{ moveLockLabelStyle }}">{{ moveLockLabel }}</span></button>
-      <button style="{{ undoBtn }}" title="되돌리기">{{ undoIcon }}</button>
-      <button style="{{ redoBtn }}" title="다시 실행">{{ redoIcon }}</button>
+      <button style="{{ undoBtn }}" style-hover="{{ histBtnHover }}" title="되돌리기">{{ undoIcon }}</button>
+      <button style="{{ redoBtn }}" style-hover="{{ histBtnHover }}" title="다시 실행">{{ redoIcon }}</button>
       <button style="{{ saveBtn }}" disabled="{{ saveDisabled }}">저장</button>
     </sc-if>
   </div>
@@ -1793,8 +1793,9 @@ class Component extends DCLogic {
         const n0 = s.unreachableNodeIds[0];
         if (n0) this.setState({ selection: { kind: "node", data: nodeById[n0] } });
       },
-      undoBtn: "flex:none; width:30px; height:30px; display:flex; align-items:center; justify-content:center; border:1px solid " + t.border + "; background:" + t.paper + "; color:" + t.textMute + "; border-radius:6px; cursor:pointer;",
-      redoBtn: "flex:none; width:30px; height:30px; display:flex; align-items:center; justify-content:center; border:1px solid " + t.border + "; background:" + t.paper + "; color:" + t.textMute + "; border-radius:6px; cursor:pointer;",
+      undoBtn: "flex:none; width:28px; height:28px; padding:0; display:flex; align-items:center; justify-content:center; border:none; border-radius:5px; background:transparent; color:" + t.textMute + "; cursor:pointer;",
+      redoBtn: "flex:none; width:28px; height:28px; padding:0; display:flex; align-items:center; justify-content:center; border:none; border-radius:5px; background:transparent; color:" + t.textMute + "; cursor:pointer;",
+      histBtnHover: "background:" + (dark ? "rgba(255,255,255,.06)" : "rgba(0,0,0,.05)") + "; color:" + t.text + ";",
       undoIcon: this.icon("undo", 15),
       redoIcon: this.icon("redo", 15),
       saveBtn: "flex:none; height:32px; padding:0 16px; border-radius:6px; border:none; font:inherit; font-size:13px; font-weight:700; background:" + (dirty ? t.primary : t.chipBg) + "; color:" + (dirty ? "#fff" : t.textFaint) + "; cursor:" + (dirty ? "pointer" : "default") + ";",

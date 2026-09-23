@@ -1530,7 +1530,7 @@ class Component extends DCLogic {
     const canGoBack = s.historyIndex > 0;
     const canGoForward = s.historyIndex < s.viewHistory.length - 1;
     const navBase = "display:flex; align-items:center; gap:11px; padding:9px " + (navCollapsed ? "0" : "12px") + "; justify-content:" + (navCollapsed ? "center" : "flex-start") + "; margin:1px 8px; border-radius:6px; font-size:13.5px; font-weight:500; color:" + t.textMute + "; cursor:pointer; transition:background .1s;";
-    const navActive = "display:flex; align-items:center; gap:11px; padding:9px " + (navCollapsed ? "0" : "12px") + "; justify-content:" + (navCollapsed ? "center" : "flex-start") + "; margin:1px 8px; border-radius:6px; font-size:13.5px; font-weight:600; color:" + t.primary + "; background:" + t.navActiveBg + "; cursor:pointer;";
+    const navActive = "display:flex; align-items:center; gap:11px; padding:9px " + (navCollapsed ? "0" : "12px") + "; justify-content:" + (navCollapsed ? "center" : "flex-start") + "; margin:1px 8px; border-radius:6px; font-size:13.5px; font-weight:600; color:" + t.primary + "; background:" + t.navActiveBg + "; box-shadow:inset 3px 0 0 " + t.primary + "; cursor:pointer;";
     const navLabelStyle = "white-space:nowrap; overflow:hidden; " + (navCollapsed ? "display:none;" : "display:inline;");
 
     const role = this.props.role || "administrator";

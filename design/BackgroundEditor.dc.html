@@ -24,8 +24,8 @@ a { color: #1565C0; text-decoration: none; } a:hover { color: #0D47A1; }
     </sc-if>
     <span style="{{ headerSpacer }}"></span>
     <button style="{{ ghostBtn }}" onClick="{{ toggleGhost }}">{{ ghostBtnLabel }}</button>
-    <button style="{{ iconBtn }}" title="되돌리기">{{ undoIcon }}</button>
-    <button style="{{ iconBtn }}" title="다시 실행">{{ redoIcon }}</button>
+    <button style="{{ histBtn }}" style-hover="{{ histBtnHover }}" title="되돌리기">{{ undoIcon }}</button>
+    <button style="{{ histBtn }}" style-hover="{{ histBtnHover }}" title="다시 실행">{{ redoIcon }}</button>
     <button style="{{ publishBtn }}" onClick="{{ openPublish }}">저장</button>
   </div>
 
@@ -518,6 +518,8 @@ class Component extends DCLogic {
       snapBtn: railBtn(!!s.snap),
       snapGlyph: "display:flex; color:" + (s.snap ? t.primary : t.textMute) + ";",
       snapIcon: this.icon("snap", 17),
+      histBtn: "flex:none; width:28px; height:28px; padding:0; display:flex; align-items:center; justify-content:center; border:none; border-radius:5px; background:transparent; color:" + t.textMute + "; cursor:pointer;",
+      histBtnHover: "background:" + (dark ? "rgba(255,255,255,.06)" : "rgba(0,0,0,.05)") + "; color:" + t.text + ";",
       undoIcon: this.icon("undo", 15),
       redoIcon: this.icon("redo", 15),
       pickIcon: this.icon("coordinate", 12),

@@ -253,9 +253,9 @@
               <span style="{{ detTitle }}">{{ selName }}</span>
             </div>
             <div style="{{ detActions }}">
-              <button style="{{ iconBtn }}" onClick="{{ openSwap }}" title="타입 교체">{{ swapIconEl }}</button>
-              <button style="{{ editBtn }}" onClick="{{ toggleEdit }}" title="{{ editTitle }}">{{ editIconEl }}</button>
-              <button style="{{ iconBtn }}" onClick="{{ onSw }}" title="{{ swManageTitle }}">{{ swManageIcon }}</button>
+              <button style="{{ typeEditTextBtn }}" onClick="{{ openSwap }}">타입 교체</button>
+              <button style="{{ instEditTextBtn }}" onClick="{{ toggleEdit }}">{{ editTitle }}</button>
+              <button style="{{ typeEditTextBtn }}" onClick="{{ onSw }}" title="{{ swManageTitle }}">소프트웨어</button>
             </div>
           </div>
           <div style="{{ attrList }}">
@@ -1631,6 +1631,7 @@ class Component extends DCLogic {
       swapIconEl: this.icon("swap", 15),
       editIconEl: this.icon("edit", 14),
       editBtn: iconBtn(editOn, false),
+      instEditTextBtn: "white-space:nowrap; background:" + (editOn ? (dark ? "rgba(66,165,245,.14)" : "rgba(21,101,192,.07)") : "transparent") + "; color:" + (editOn ? t.primary : t.textMute) + "; border:1px solid " + (editOn ? t.primary : t.border) + "; border-radius:5px; padding:6px 13px; font:inherit; font-size:12.5px; font-weight:600; cursor:pointer;",
       editTitle: editOn ? "편집 중" : "편집",
       // 한 틀 — 라벨 열 96px · 값 오른쪽 끝 한 세로선(P5) · 절 사이는 여백(M8)
       attrList: "display:flex; flex-direction:column; gap:2px; padding:4px 20px 16px;",

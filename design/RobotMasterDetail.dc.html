@@ -138,6 +138,26 @@
         </sc-for>
       </div>
 
+      <sc-if value="{{ hasSelCells }}" hint-placeholder-val="{{ true }}">
+        <div style="{{ selCellsBox }}">
+          <div style="{{ attrKey }}">적재 자리 · {{ selCellsLabel }}</div>
+          <div style="{{ cellLevelRow }}">
+            <sc-for list="{{ selCellGrid }}" as="lv" hint-placeholder-count="1">
+              <div style="{{ cellLevelBox }}">
+                <sc-if value="{{ lv.showLabel }}" hint-placeholder-val="{{ false }}">
+                  <div style="{{ cellLevelLabel }}">{{ lv.label }}</div>
+                </sc-if>
+                <div style="{{ lv._gridStyle }}">
+                  <sc-for list="{{ lv.cells }}" as="cl" hint-placeholder-count="6">
+                    <span style="{{ selCellChip }}" title="{{ cl.key }}">{{ cl.key }}</span>
+                  </sc-for>
+                </div>
+              </div>
+            </sc-for>
+          </div>
+        </div>
+      </sc-if>
+
       <div style="{{ subHead }}">
         <div style="display:flex; align-items:center; gap:8px;">
           <span style="{{ subHeadTitle }}">로봇 인스턴스</span>
@@ -889,6 +909,13 @@ class Component extends DCLogic {
       _gridStyle: "display:grid; grid-template-columns:repeat(" + cellCols + ", minmax(26px, 1fr)); gap:3px;",
     }));
 
+    const selCellGrid = sel ? Array.from({ length: sel.cells[2] }).map((_, lv) => ({
+      label: (lv + 1) + "단", showLabel: sel.cells[2] > 1,
+      cells: Array.from({ length: sel.cells[0] * sel.cells[1] }).map((__, i) => ({
+        key: String.fromCharCode(65 + Math.floor(i / sel.cells[1])) + ((i % sel.cells[1]) + 1) + (sel.cells[2] > 1 ? "-L" + (lv + 1) : ""),
+      })),
+      _gridStyle: "display:grid; grid-template-columns:repeat(" + sel.cells[1] + ", minmax(30px, max-content)); gap:3px;",
+    })) : [];
     let attrs = [], instances = [], selInstCount = 0, instRange = "", selName = "", selSub = "", selPrefix = "";
     if (sel) {
       selName = sel.name; selPrefix = sel.prefix;
@@ -901,7 +928,6 @@ class Component extends DCLogic {
         { k: "최대 적재", v: sel.payload, key: "payload", kind: "num", unit: "kg" },
         { k: "배터리", v: sel.battery, key: "battery", kind: "text" },
         { k: "통신", v: sel.comms, key: "comms", kind: "text" },
-        { k: "적재 자리", v: sel.cells[0] + "×" + sel.cells[1] + " · " + sel.cells[2] + "단 (" + (sel.cells[0] * sel.cells[1] * sel.cells[2]) + "칸)" },
       ];
       if (this.familyOf(sel.kind) === "고정") attrs.push({ k: "작업 반경", v: sel.reach || "미지정" });
       attrs = attrs.concat([
@@ -1116,6 +1142,10 @@ class Component extends DCLogic {
       cellLevelsVal: s.cellLevels, onCellLevels: (e) => this.setState({ cellLevels: e.target.value.replace(/[^0-9]/g, "") }),
       cellCountLabel: (cellRows * cellCols * cellLevels) + "칸 · " + cellRows + "×" + cellCols + " · " + cellLevels + "단" + (cellOffCount ? " · 비활성 " + cellOffCount : ""),
       cellGrid: cellGrid,
+      selCellGrid: selCellGrid, hasSelCells: selCellGrid.length > 0,
+      selCellsLabel: sel ? (sel.cells[0] * sel.cells[1] * sel.cells[2]) + "칸 · " + sel.cells[0] + "×" + sel.cells[1] + " · " + sel.cells[2] + "단" : "",
+      selCellsBox: "display:flex; flex-direction:column; gap:8px; padding:14px 20px; border-bottom:1px solid " + t.border + "; flex:none;",
+      selCellChip: "display:flex; align-items:center; justify-content:center; height:24px; min-width:30px; padding:0 6px; box-sizing:border-box; border-radius:3px; font-size:11px; font-weight:700; background:" + t.paper + "; color:" + t.text + "; border:1px solid " + t.border + ";",
       // 가감은 행 · 열 · 단 단위만 — 개별 칸 삭제는 없다(ADR-066 Amendment 1)
       stepWrap: "display:flex; align-items:center; gap:0; height:32px;",
       stepBtn: "flex:none; width:28px; height:32px; display:flex; align-items:center; justify-content:center; border:1px solid " + t.border + "; background:" + t.headBg + "; color:" + t.text + "; font:inherit; font-size:13px; font-weight:700; cursor:pointer;",
