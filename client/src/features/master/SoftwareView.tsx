@@ -1,11 +1,43 @@
-import { useCallback, useMemo, useState } from 'react';
-import { Box, Chip, Stack, Tab, Tabs, Typography } from '@mui/material';
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { Box, Button, Chip, Stack, Tab, Tabs, Typography } from '@mui/material';
 import { useTranslation } from 'react-i18next';
 import PageGuide from '../../components/layout/PageGuide';
+import { apiClient, buildPageQuery } from '../../api/client';
+import { Dns, Layers, LocalOffer, type SvgIconComponent } from '../../components/icons';
 import SwPackagesPanel from './SwPackagesPanel';
 import SwReleasesPanel from './SwReleasesPanel';
 import SwInstancesPanel from './SwInstancesPanel';
 import { SW_TABS, type SwScope, type SwTab } from './softwareScope';
+
+// 탭 글리프 = icon-map §10(`layers` · `tag` · `server`).
+const TAB_ICON: Record<SwTab, SvgIconComponent> = { packages: Layers, releases: LocalOffer, instances: Dns };
+const TAB_RESOURCE: Record<SwTab, string> = {
+  packages: 'sw-packages',
+  releases: 'sw-releases',
+  instances: 'sw-instances',
+};
+
+/** 탭 건수 배지 — 좁힘과 무관한 전체 수. 패널에서 추가 · 삭제한 뒤 탭을 갈면 다시 센다. */
+function useTabCounts(tab: SwTab) {
+  const [counts, setCounts] = useState<Partial<Record<SwTab, number>>>({});
+  useEffect(() => {
+    let cancelled = false;
+    for (const key of SW_TABS) {
+      void apiClient
+        .get<{ total: number }>(`/${TAB_RESOURCE[key]}${buildPageQuery({ page: 0, pageSize: 1 })}`)
+        .then((paged) => {
+          if (!cancelled) setCounts((prev) => ({ ...prev, [key]: paged.total }));
+        })
+        .catch(() => {
+          /* 배지는 보조 정보다 — 실패하면 비워 둔다 */
+        });
+    }
+    return () => {
+      cancelled = true;
+    };
+  }, [tab]);
+  return counts;
+}
 
 /**
  * 소프트웨어 화면 (TASK-160 슬라이스 2).
@@ -23,6 +55,7 @@ export default function SoftwareView() {
   const { t } = useTranslation('solution');
   const [tab, setTab] = useState<SwTab>('packages');
   const [scope, setScope] = useState<SwScope>({});
+  const counts = useTabCounts(tab);
 
   // 드릴다운은 **좁힘과 탭을 함께** 세운다. 둘을 따로 두면 탭만 바뀌고 목록은
   // 전체인 상태가 생기고, 그것이 시안이 칩 줄을 그린 이유다.
@@ -65,23 +98,51 @@ export default function SoftwareView() {
     <Box
       sx={{ p: 2, height: '100%', boxSizing: 'border-box', display: 'flex', flexDirection: 'column' }}
     >
+      {/* 머리 = 제목 + 「?」(답 1) + 탭(글리프 · 건수 배지) 한 줄 — 시안 `pageHead`.
+          세 층의 관계 · 원격 조작 규칙 · 소유 조직 상속은 페이지 안내에 있다. */}
       <Stack
         direction="row"
-        sx={{ alignItems: 'center', gap: 2, flexWrap: 'wrap', flex: 'none', mb: 1 }}
+        sx={{ alignItems: 'center', gap: 1, flexWrap: 'wrap', flex: 'none', mb: 1.5, borderBottom: 1, borderColor: 'divider' }}
       >
+        <Typography variant="h5" component="h1">
+          {t('software.title')}
+        </Typography>
+        <PageGuide page="software" />
         <Tabs
           value={tab}
           onChange={(_, next: SwTab) => setTab(next)}
-          sx={{ minHeight: 40, '& .MuiTab-root': { minHeight: 40, fontSize: 13.5 } }}
+          sx={{ ml: 2, minHeight: 44, '& .MuiTab-root': { minHeight: 44, fontSize: 13.5 } }}
         >
-          {SW_TABS.map((key) => (
-            <Tab key={key} value={key} label={t(`software.tabs.${key}`)} />
-          ))}
+          {SW_TABS.map((key) => {
+            const Icon = TAB_ICON[key];
+            return (
+              <Tab
+                key={key}
+                value={key}
+                icon={<Icon sx={{ fontSize: 16 }} />}
+                iconPosition="start"
+                label={
+                  <Stack direction="row" spacing={0.75} sx={{ alignItems: 'center' }}>
+                    <span>{t(`software.tabs.${key}`)}</span>
+                    {counts[key] !== undefined && (
+                      <Chip
+                        aria-hidden
+                        label={counts[key]}
+                        sx={{
+                          height: 18,
+                          fontSize: 11,
+                          fontWeight: 700,
+                          ...(tab === key && { bgcolor: 'probe.bgSelected', color: 'primary.main' }),
+                        }}
+                      />
+                    )}
+                  </Stack>
+                }
+                sx={{ gap: 0.75 }}
+              />
+            );
+          })}
         </Tabs>
-        {/* 세 층의 관계 · 원격 조작 규칙 · 소유 조직 상속은 페이지 안내(공지)에 — 본문 캡션은 걷었다. */}
-        <Box sx={{ ml: 'auto' }}>
-          <PageGuide page="software" />
-        </Box>
       </Stack>
 
       {chips.length > 0 && (
@@ -100,6 +161,9 @@ export default function SoftwareView() {
               onDelete={chip.clear}
             />
           ))}
+          <Button size="small" color="inherit" onClick={() => setScope({})} sx={{ color: 'text.secondary' }}>
+            {t('software.scope.clearAll')}
+          </Button>
         </Stack>
       )}
 

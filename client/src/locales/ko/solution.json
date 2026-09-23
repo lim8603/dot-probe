@@ -358,7 +358,7 @@
       "compatibility": "호환성",
       "endpoint": "MES/WMS 엔드포인트",
       "certification": "인증",
-      "artifactsTitle": "OS별 빌드"
+      "artifactsTitle": "아티팩트"
     },
     "os": {
       "linux": "Linux",
@@ -1870,6 +1870,7 @@
     }
   },
   "software": {
+    "title": "소프트웨어",
     "tabs": {
       "packages": "패키지",
       "releases": "릴리즈",
@@ -1878,7 +1879,8 @@
     "scope": {
       "label": "좁힘",
       "package": "계열",
-      "release": "릴리즈"
+      "release": "릴리즈",
+      "clearAll": "전체 해제"
     },
     "states": {
       "Unknown": "알 수 없음",
@@ -1909,6 +1911,8 @@
       "drillTitle": "이 계열에서 내려가기",
       "drillReleases": "릴리즈 {{count}}건 보기",
       "drillInstances": "인스턴스 {{count}}건 보기",
+      "drillReleasesSub": "버전 · hash · 서명",
+      "drillInstancesSub": "조직 · 호스트 · 상태",
       "noteTargetIsProperty": "분류는 계열의 성질이라 버전이 올라가도 바뀌지 않습니다 — 릴리즈에서는 지정하지 않습니다.",
       "noteTargetIsLabel": "이 분류는 설치를 막지 않는 라벨입니다 — 설치를 가르는 것은 호스트 OS 하나입니다.",
       "form": {
@@ -1925,14 +1929,24 @@
       "title": "릴리즈 목록",
       "columns": {
         "name": "계열 · 버전",
+        "signature": "서명",
+        "artifacts": "아티팩트"
+      },
+      "artifactCount": "{{count}}건",
+      "artifactColumns": {
+        "os": "OS",
+        "size": "크기",
+        "hash": "SHA-256",
         "signature": "서명"
       },
       "placeholderTitle": "릴리즈를 선택하세요",
       "placeholderDescription": "발행된 릴리즈는 바뀌지 않습니다. 내용을 고치려면 새 버전을 등록합니다.",
       "notes": "릴리즈 노트",
       "artifactsHint": "OS별 파일 · 각자 hash · 서명",
-      "drillTitle": "이 릴리즈에서 이동",
-      "drillInstances": "이 버전이 도는 곳 보기",
+      "allVerified": "서명 모두 검증됨",
+      "drillTitle": "이 릴리즈가 도는 곳",
+      "drillInstances": "인스턴스 보기",
+      "drillInstancesSub": "이 버전이 설치된 호스트",
       "drillPackage": "계열 보기",
       "noteOneVersionManyBuilds": "한 버전은 OS별 아티팩트를 따로 들고, 노트는 버전 단위로 한 번만 붙습니다.",
       "noteFrozenAtUpload": "파일과 hash 는 등록 시점에 고정됩니다 · 서명 미검증 아티팩트는 등록되지 않습니다."
@@ -1960,6 +1974,7 @@
       "installOsNote": "이 호스트의 OS 아티팩트가 있는 버전만 고를 수 있습니다 — 설치를 가르는 것은 OS 하나입니다.",
       "drillTitle": "이 설치본이 속한 곳",
       "drillPackage": "{{name}} 계열 보기",
+      "drillPackageSub": "분류 · 릴리즈 이력",
       "noteOrgPerHost": "조직은 소유자이고 호스트마다 한 번 붙습니다 — 같은 호스트의 다른 설치본은 그 agent 에서 상속받아 읽기만 합니다.",
       "noteKindAtApproval": "분류와 개체는 호스트의 성질이라 승인할 때 한 번 정합니다 — 설치할 때마다 묻지 않습니다."
     },

@@ -20,7 +20,8 @@ import {
 import type { GridColDef } from '@mui/x-data-grid';
 import { useTranslation } from 'react-i18next';
 import CrudTable from '../../components/CrudTable/CrudTable';
-import { HelpOutline, PlayCircle, PowerOff, StopCircle, WarningAmber } from '../../components/icons';
+import { HelpOutline, Layers, PlayCircle, PowerOff, StopCircle, WarningAmber } from '../../components/icons';
+import { SwDrillCard } from './swParts';
 import MasterDetailLayout from '../../components/CrudTable/MasterDetailLayout';
 import MasterDetailShell from '../../components/CrudTable/MasterDetailShell';
 import { useCrudResource } from '../../hooks/useCrudResource';
@@ -355,25 +356,38 @@ export default function SwInstancesPanel({ scope, onDrill }: SwPanelProps) {
     );
   }
 
-  return (
-    <Stack sx={{ height: '100%', minHeight: 0 }}>
+  // 목록 카드 머리 = 제목 + 건수 · 오른쪽 세그먼트(등록본 | 발견) — 시안 `instHead`. 두 보기가 같은 머리를 든다.
+  const head = (
+    <Stack direction="row" sx={{ alignItems: 'center', gap: 1, minWidth: 0 }}>
+      <Typography variant="h6" noWrap>
+        {t('software.instances.title')}
+      </Typography>
+      {view === 'registered' && (
+        <Chip label={crud.total} color="primary" variant="outlined" sx={{ height: 20, fontSize: 11.5, fontWeight: 700 }} />
+      )}
       <ToggleButtonGroup
         exclusive
+        size="small"
         value={view}
         onChange={(_, next: 'registered' | 'discovery' | null) => next && setView(next)}
-        sx={{ flex: 'none', mb: 1.25 }}
+        sx={{ ml: 'auto', flex: 'none' }}
       >
-        <ToggleButton value="registered" sx={{ px: 2, textTransform: 'none' }}>
+        <ToggleButton value="registered" sx={{ px: 1.5, textTransform: 'none' }}>
           {t('software.instances.viewRegistered')}
         </ToggleButton>
-        <ToggleButton value="discovery" sx={{ px: 2, textTransform: 'none' }}>
+        <ToggleButton value="discovery" sx={{ px: 1.5, textTransform: 'none' }}>
           {t('software.instances.viewDiscovery')}
         </ToggleButton>
       </ToggleButtonGroup>
+    </Stack>
+  );
 
+  return (
+    <Stack sx={{ height: '100%', minHeight: 0 }}>
       <Box sx={{ flex: 1, minHeight: 0 }}>
         {view === 'discovery' ? (
           <AgentDiscoveryPanel
+            head={head}
             onApproved={() => {
               refresh();
               setView('registered');
@@ -387,8 +401,7 @@ export default function SwInstancesPanel({ scope, onDrill }: SwPanelProps) {
             }}
             list={
               <CrudTable
-                title={t('software.instances.title')}
-                titleBadge={crud.total}
+                header={head}
                 fillHeight
                 columns={columns}
                 rows={crud.items}
@@ -703,9 +716,10 @@ export default function SwInstancesPanel({ scope, onDrill }: SwPanelProps) {
                     {t('software.instances.drillTitle')}
                   </Typography>
                   <Stack direction="row" spacing={1.25} sx={{ flexWrap: 'wrap', gap: 1.25 }}>
-                    <Button
-                      variant="outlined"
-                      color="inherit"
+                    <SwDrillCard
+                      icon={Layers}
+                      label={t('software.instances.drillPackage', { name: selected.package_name })}
+                      sub={t('software.instances.drillPackageSub')}
                       onClick={() =>
                         onDrill('packages', {
                           packageId: selected.package_id,
@@ -714,9 +728,7 @@ export default function SwInstancesPanel({ scope, onDrill }: SwPanelProps) {
                           releaseLabel: undefined,
                         })
                       }
-                    >
-                      {t('software.instances.drillPackage', { name: selected.package_name })}
-                    </Button>
+                    />
                   </Stack>
                   <Stack spacing={0.75} sx={{ mt: 2.5 }}>
                     <Typography sx={{ fontSize: 12, color: 'text.disabled', lineHeight: 1.6 }}>

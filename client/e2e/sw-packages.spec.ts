@@ -80,14 +80,15 @@ test('소프트웨어 릴리즈 등록 — 서명 검증 성공 + 목록 + 삭�
   await expect(dialog.getByText('SHA-256')).toBeVisible();
   await dialog.getByRole('button', { name: '닫기', exact: true }).first().click();
 
-  // 목록에 나타나고, 행을 고르면 상세 헤더(계열 + 버전)에 불변 · 검증됨 칩 + OS별 빌드가 선다.
+  // 목록에 나타나고, 행을 고르면 상세 헤더(계열 + 버전)에 불변 · 서명 칩 + 아티팩트 표(행마다 검증됨)가 선다.
   await page.getByPlaceholder('이름으로 검색…').fill(name);
   await expect(rowByName(page, name)).toBeVisible();
   await rowByName(page, name).click();
   await expect(page.getByRole('heading', { name: `${name} 1.0.0`, exact: true })).toBeVisible();
   await expect(page.getByText('불변 이력', { exact: true })).toBeVisible();
-  await expect(page.getByText('검증됨', { exact: true })).toBeVisible();
-  await expect(page.getByText('OS별 빌드', { exact: true })).toBeVisible();
+  await expect(page.getByText('서명 모두 검증됨', { exact: true })).toBeVisible();
+  const artifactTable = page.getByRole('table', { name: '아티팩트' });
+  await expect(artifactTable.getByRole('row').nth(1).getByText('검증됨', { exact: true })).toBeVisible();
 
   // 정리: 릴리즈를 지운다. 계열은 `cleanup` 이 회수한다.
   await rowByName(page, name).getByRole('button', { name: '삭제' }).click();

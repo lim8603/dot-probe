@@ -358,7 +358,7 @@
       "compatibility": "Compatibility",
       "endpoint": "MES/WMS endpoint",
       "certification": "Certification",
-      "artifactsTitle": "Builds by OS"
+      "artifactsTitle": "Artifacts"
     },
     "os": {
       "linux": "Linux",
@@ -1870,6 +1870,7 @@
     }
   },
   "software": {
+    "title": "Software",
     "tabs": {
       "packages": "Packages",
       "releases": "Releases",
@@ -1878,7 +1879,8 @@
     "scope": {
       "label": "Scoped to",
       "package": "Package",
-      "release": "Release"
+      "release": "Release",
+      "clearAll": "Clear all"
     },
     "states": {
       "Unknown": "Unknown",
@@ -1909,6 +1911,8 @@
       "drillTitle": "Go down from this package",
       "drillReleases": "View {{count}} releases",
       "drillInstances": "View {{count}} instances",
+      "drillReleasesSub": "Versions · hash · signature",
+      "drillInstancesSub": "Organization · host · state",
       "noteTargetIsProperty": "The target belongs to the package and does not change as versions climb — releases do not set it.",
       "noteTargetIsLabel": "The target is a label and does not gate installs — the host OS alone decides that.",
       "form": {
@@ -1925,14 +1929,24 @@
       "title": "Releases",
       "columns": {
         "name": "Package · Version",
+        "signature": "Signature",
+        "artifacts": "Artifacts"
+      },
+      "artifactCount": "{{count}}",
+      "artifactColumns": {
+        "os": "OS",
+        "size": "Size",
+        "hash": "SHA-256",
         "signature": "Signature"
       },
       "placeholderTitle": "Select a release",
       "placeholderDescription": "A published release never changes. To alter its contents, register a new version.",
       "notes": "Release notes",
       "artifactsHint": "One file per OS · each with its own hash and signature",
-      "drillTitle": "Go from this release",
-      "drillInstances": "View where this version runs",
+      "allVerified": "All signatures verified",
+      "drillTitle": "Where this release runs",
+      "drillInstances": "View instances",
+      "drillInstancesSub": "Hosts with this version installed",
       "drillPackage": "View package",
       "noteOneVersionManyBuilds": "One version holds a separate artifact per OS, and notes attach once per version.",
       "noteFrozenAtUpload": "The file and hash are frozen at registration · an artifact that fails signature checks is never stored."
@@ -1960,6 +1974,7 @@
       "installOsNote": "Only versions with a build for this host’s OS can be chosen — the host OS alone decides installs.",
       "drillTitle": "Where this install belongs",
       "drillPackage": "View {{name}} package",
+      "drillPackageSub": "Kind · release history",
       "noteOrgPerHost": "The organization is the owner and attaches once per host — other installs on the same host inherit it and are read-only.",
       "noteKindAtApproval": "Kind and machine belong to the host, so approval sets them once — installing never asks again."
     },

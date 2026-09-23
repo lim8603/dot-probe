@@ -358,7 +358,7 @@
       "compatibility": "兼容性",
       "endpoint": "MES/WMS 端点",
       "certification": "认证",
-      "artifactsTitle": "各操作系统构建"
+      "artifactsTitle": "制品"
     },
     "os": {
       "linux": "Linux",
@@ -1870,6 +1870,7 @@
     }
   },
   "software": {
+    "title": "软件",
     "tabs": {
       "packages": "软件包",
       "releases": "版本",
@@ -1878,7 +1879,8 @@
     "scope": {
       "label": "筛选",
       "package": "软件包",
-      "release": "版本"
+      "release": "版本",
+      "clearAll": "全部清除"
     },
     "states": {
       "Unknown": "未知",
@@ -1909,6 +1911,8 @@
       "drillTitle": "从此软件包下钻",
       "drillReleases": "查看 {{count}} 个版本",
       "drillInstances": "查看 {{count}} 个安装实例",
+      "drillReleasesSub": "版本 · 哈希 · 签名",
+      "drillInstancesSub": "组织 · 主机 · 状态",
       "noteTargetIsProperty": "分类属于软件包本身，版本升级也不会改变 — 版本不再单独指定。",
       "noteTargetIsLabel": "分类只是标签，不会阻止安装 — 决定安装的只有主机操作系统。",
       "form": {
@@ -1925,14 +1929,24 @@
       "title": "版本列表",
       "columns": {
         "name": "软件包 · 版本",
+        "signature": "签名",
+        "artifacts": "制品"
+      },
+      "artifactCount": "{{count}} 个",
+      "artifactColumns": {
+        "os": "操作系统",
+        "size": "大小",
+        "hash": "SHA-256",
         "signature": "签名"
       },
       "placeholderTitle": "请选择版本",
       "placeholderDescription": "已发布的版本不会改变。若要修改内容，请注册新版本。",
       "notes": "版本说明",
       "artifactsHint": "按操作系统分文件 · 各自的哈希与签名",
-      "drillTitle": "从此版本跳转",
-      "drillInstances": "查看运行该版本的主机",
+      "allVerified": "签名全部已验证",
+      "drillTitle": "该版本运行位置",
+      "drillInstances": "查看安装实例",
+      "drillInstancesSub": "安装了该版本的主机",
       "drillPackage": "查看软件包",
       "noteOneVersionManyBuilds": "一个版本按操作系统各自持有构件，说明按版本只附一次。",
       "noteFrozenAtUpload": "文件与哈希在注册时固定 · 签名未通过的构件不会被保存。"
@@ -1960,6 +1974,7 @@
       "installOsNote": "只能选择存在该主机操作系统构件的版本 — 决定安装的只有操作系统。",
       "drillTitle": "该安装实例所属",
       "drillPackage": "查看 {{name}} 软件包",
+      "drillPackageSub": "分类 · 版本历史",
       "noteOrgPerHost": "组织是所有者，每台主机只附一次 — 同一主机上的其他安装实例继承该值且只读。",
       "noteKindAtApproval": "分类与设备属于主机本身，审批时确定一次 — 安装时不再询问。"
     },

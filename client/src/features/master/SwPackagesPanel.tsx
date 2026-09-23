@@ -1,5 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Button, Chip, MenuItem, Stack, TextField, Typography } from '@mui/material';
+import { Chip, MenuItem, Stack, TextField, Typography } from '@mui/material';
+import { Dns, LocalOffer } from '../../components/icons';
+import { SwDrillCard } from './swParts';
 import type { GridColDef } from '@mui/x-data-grid';
 import { useTranslation } from 'react-i18next';
 import CrudTable from '../../components/CrudTable/CrudTable';
@@ -316,9 +318,10 @@ export default function SwPackagesPanel({ scope, onDrill }: SwPanelProps) {
                 {t('software.packages.drillTitle')}
               </Typography>
               <Stack direction="row" spacing={1.25} sx={{ flexWrap: 'wrap', gap: 1.25 }}>
-                <Button
-                  variant="outlined"
-                  color="inherit"
+                <SwDrillCard
+                  icon={LocalOffer}
+                  label={t('software.packages.drillReleases', { count: selected.release_count })}
+                  sub={t('software.packages.drillReleasesSub')}
                   onClick={() =>
                     onDrill('releases', {
                       packageId: selected.id,
@@ -327,12 +330,11 @@ export default function SwPackagesPanel({ scope, onDrill }: SwPanelProps) {
                       releaseLabel: undefined,
                     })
                   }
-                >
-                  {t('software.packages.drillReleases', { count: selected.release_count })}
-                </Button>
-                <Button
-                  variant="outlined"
-                  color="inherit"
+                />
+                <SwDrillCard
+                  icon={Dns}
+                  label={t('software.packages.drillInstances', { count: selected.instance_count })}
+                  sub={t('software.packages.drillInstancesSub')}
                   onClick={() =>
                     onDrill('instances', {
                       packageId: selected.id,
@@ -341,9 +343,7 @@ export default function SwPackagesPanel({ scope, onDrill }: SwPanelProps) {
                       releaseLabel: undefined,
                     })
                   }
-                >
-                  {t('software.packages.drillInstances', { count: selected.instance_count })}
-                </Button>
+                />
               </Stack>
               <Stack spacing={0.75} sx={{ mt: 2.5 }}>
                 <Typography sx={{ fontSize: 12, color: 'text.disabled', lineHeight: 1.6 }}>

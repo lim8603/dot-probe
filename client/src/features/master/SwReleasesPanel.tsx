@@ -3,7 +3,7 @@ import { Box, Button, Chip, Stack, Tooltip, Typography } from '@mui/material';
 import type { GridColDef } from '@mui/x-data-grid';
 import { useTranslation } from 'react-i18next';
 import CrudTable from '../../components/CrudTable/CrudTable';
-import { CheckCircle } from '../../components/icons';
+import { CheckCircle, Dns } from '../../components/icons';
 import MasterDetailLayout from '../../components/CrudTable/MasterDetailLayout';
 import MasterDetailShell from '../../components/CrudTable/MasterDetailShell';
 import ConfirmDeleteDialog from '../../components/CrudForm/ConfirmDeleteDialog';
@@ -16,6 +16,7 @@ import { apiClient } from '../../api/client';
 import { type components } from '../../api/types';
 import SwPackageUploadDialog from './SwPackageUploadDialog';
 import { formatFileSize, parseOsList } from './swPackageMeta';
+import { SwDrillCard, SwOsBadges } from './swParts';
 import type { SwPanelProps } from './softwareScope';
 import { SearchField } from '../../components/master/FilterField';
 import { MONO_FONT } from '../../theme/theme';
@@ -119,19 +120,9 @@ export default function SwReleasesPanel({ scope, onDrill }: SwPanelProps) {
     {
       field: 'os_list',
       headerName: t('swPackages.columns.os'),
-      width: 170,
+      width: 92,
       sortable: false,
-      renderCell: (params) => (
-        <Stack direction="row" spacing={0.5} sx={{ alignItems: 'center', height: '100%' }}>
-          {parseOsList(String(params.value ?? '')).map((os) => (
-            <Chip
-              key={os}
-              variant="outlined"
-              label={t(`swPackages.os.${os}`, { defaultValue: os })}
-            />
-          ))}
-        </Stack>
-      ),
+      renderCell: (params) => <SwOsBadges osList={parseOsList(String(params.value ?? ''))} />,
     },
     {
       // 저장된 릴리즈는 전부 서명 검증을 통과했다(BR-SOL-04) — 그래서 이 열은 상수다.
@@ -207,13 +198,28 @@ export default function SwReleasesPanel({ scope, onDrill }: SwPanelProps) {
                   <Chip variant="outlined" label={t('swPackages.detail.immutable')} />
                   {/* 저장된 빌드는 전부 서명 검증을 통과한 것이다 (BR-SOL-04) —
                       그래서 이 칩은 상수다. 검증 실패는 등록 자체가 안 된다. */}
-                  <Chip color="success" variant="outlined" label={t('swPackages.verified')} />
+                  <Chip color="success" variant="outlined" label={t('software.releases.allVerified')} />
                 </>
               }
-              subtitle={t(`swPackages.targets.${selected.target_device_type}`, {
-                defaultValue: selected.target_device_type,
-              })}
+              // 「계열 보기」 = 머리 글자 버튼(규칙 38 · 시안 `goPkgOfRel`) — 드릴 줄에서 올라왔다.
+              actions={
+                <Button
+                  variant="outlined"
+                  color="inherit"
+                  onClick={() =>
+                    onDrill('packages', {
+                      packageId: selected.package_id,
+                      packageName: selected.package_name,
+                      releaseId: undefined,
+                      releaseLabel: undefined,
+                    })
+                  }
+                >
+                  {t('software.releases.drillPackage')}
+                </Button>
+              }
               attributes={[
+                { label: t('software.packages.columns.name'), value: selected.package_name },
                 {
                   // 계열에서 상속된다 — 릴리즈가 따로 들지 않는다 (§D3).
                   label: t('swPackages.columns.target'),
@@ -221,12 +227,15 @@ export default function SwReleasesPanel({ scope, onDrill }: SwPanelProps) {
                     defaultValue: selected.target_device_type,
                   }),
                 },
-                { label: t('swPackages.columns.version'), value: selected.version },
                 {
                   label: t('swPackages.columns.os'),
                   value: parseOsList(selected.os_list)
                     .map((os) => t(`swPackages.os.${os}`, { defaultValue: os }))
                     .join(' · '),
+                },
+                {
+                  label: t('software.releases.columns.artifacts'),
+                  value: t('software.releases.artifactCount', { count: selected.artifact_count }),
                 },
                 {
                   label: t('swPackages.columns.size'),
@@ -245,56 +254,82 @@ export default function SwReleasesPanel({ scope, onDrill }: SwPanelProps) {
             >
               <Stack direction="row" alignItems="center" spacing={1} sx={{ mb: 1.25 }}>
                 <Typography variant="subtitle2">{t('swPackages.detail.artifactsTitle')}</Typography>
-                <Typography sx={{ fontSize: 11.5, color: 'text.disabled' }}>
-                  {t('software.releases.artifactsHint')}
-                </Typography>
+                <Chip label={t('software.releases.artifactsHint')} sx={{ height: 20, fontSize: 11 }} />
               </Stack>
               {artifacts === null ? (
                 <Typography variant="body2" color="text.secondary">
                   {t('swPackages.detail.familyLoading')}
                 </Typography>
               ) : (
-                <Stack spacing={0.75}>
-                  {artifacts.map((artifact) => (
-                    <Stack
-                      key={artifact.id}
-                      direction="row"
-                      spacing={1.5}
+                // 아티팩트 표 — 머리 띠 + OS · 크기 · SHA-256 · 서명(시안 `artTableHead`).
+                <Box
+                  role="table"
+                  aria-label={t('swPackages.detail.artifactsTitle')}
+                  sx={{ border: 1, borderColor: 'divider', borderRadius: 1.5, overflow: 'hidden' }}
+                >
+                  {[null, ...artifacts].map((artifact) => (
+                    <Box
+                      key={artifact?.id ?? 'head'}
+                      role="row"
                       sx={{
+                        display: 'grid',
+                        gridTemplateColumns: '120px 100px minmax(0, 1fr) 96px',
                         alignItems: 'center',
+                        columnGap: 1.5,
                         px: 1.5,
-                        py: 1,
-                        border: '1px solid',
-                        borderColor: 'divider',
-                        borderRadius: 1.25,
+                        minHeight: artifact ? 40 : 34,
+                        ...(artifact
+                          ? { borderTop: 1, borderColor: 'divider' }
+                          : { bgcolor: 'probe.bgSubtle' }),
+                        '& > [role=columnheader]': { fontSize: 12, fontWeight: 600, color: 'text.secondary' },
                       }}
                     >
-                      <Typography sx={{ fontSize: 12.5, fontWeight: 700, width: 72 }}>
-                        {t(`swPackages.os.${artifact.os}`, { defaultValue: artifact.os })}
-                      </Typography>
-                      <Typography sx={{ fontSize: 11.5, color: 'text.secondary', width: 72 }}>
-                        {artifact.file_size_bytes == null
-                          ? '—'
-                          : formatFileSize(artifact.file_size_bytes)}
-                      </Typography>
-                      <Typography
-                        noWrap
-                        sx={{ fontSize: 11, fontFamily: MONO_FONT, color: 'text.disabled' }}
-                      >
-                        {artifact.package_hash.slice(0, 16)}…
-                      </Typography>
-                    </Stack>
+                      {artifact === null ? (
+                        <>
+                          <Box role="columnheader">{t('software.releases.artifactColumns.os')}</Box>
+                          <Box role="columnheader">{t('software.releases.artifactColumns.size')}</Box>
+                          <Box role="columnheader">{t('software.releases.artifactColumns.hash')}</Box>
+                          <Box role="columnheader" sx={{ textAlign: 'center' }}>
+                            {t('software.releases.artifactColumns.signature')}
+                          </Box>
+                        </>
+                      ) : (
+                        <>
+                          <Typography role="cell" sx={{ fontSize: 13, fontWeight: 600 }}>
+                            {t(`swPackages.os.${artifact.os}`, { defaultValue: artifact.os })}
+                          </Typography>
+                          <Typography role="cell" sx={{ fontSize: 12.5, color: 'text.secondary' }}>
+                            {artifact.file_size_bytes == null ? '—' : formatFileSize(artifact.file_size_bytes)}
+                          </Typography>
+                          {/* 해시는 식별자라 고정폭(답 7ⓒ 과 같은 근거) · 앞뒤만 보이고 전체는 툴팁. */}
+                          <Tooltip title={artifact.package_hash}>
+                            <Typography
+                              role="cell"
+                              noWrap
+                              sx={{ fontSize: 12, fontFamily: MONO_FONT, color: 'text.secondary' }}
+                            >
+                              {artifact.package_hash.slice(0, 12)}⋯{artifact.package_hash.slice(-4)}
+                            </Typography>
+                          </Tooltip>
+                          <Box role="cell" sx={{ textAlign: 'center' }}>
+                            {/* 저장된 빌드는 전부 서명 검증을 통과했다(BR-SOL-04). */}
+                            <Chip color="success" label={t('swPackages.verified')} sx={{ height: 20, fontSize: 11 }} />
+                          </Box>
+                        </>
+                      )}
+                    </Box>
                   ))}
-                </Stack>
+                </Box>
               )}
 
               <Typography variant="subtitle2" sx={{ mt: 2.5, mb: 1.25 }}>
                 {t('software.releases.drillTitle')}
               </Typography>
-              <Stack direction="row" spacing={1.25} sx={{ flexWrap: 'wrap', gap: 1.25 }}>
-                <Button
-                  variant="outlined"
-                  color="inherit"
+              <Stack direction="row" sx={{ flexWrap: 'wrap', gap: 1.25 }}>
+                <SwDrillCard
+                  icon={Dns}
+                  label={t('software.releases.drillInstances')}
+                  sub={t('software.releases.drillInstancesSub')}
                   onClick={() =>
                     onDrill('instances', {
                       packageId: selected.package_id,
@@ -303,23 +338,7 @@ export default function SwReleasesPanel({ scope, onDrill }: SwPanelProps) {
                       releaseLabel: `${selected.package_name} ${selected.version}`,
                     })
                   }
-                >
-                  {t('software.releases.drillInstances')}
-                </Button>
-                <Button
-                  variant="outlined"
-                  color="inherit"
-                  onClick={() =>
-                    onDrill('packages', {
-                      packageId: selected.package_id,
-                      packageName: selected.package_name,
-                      releaseId: undefined,
-                      releaseLabel: undefined,
-                    })
-                  }
-                >
-                  {t('software.releases.drillPackage')}
-                </Button>
+                />
               </Stack>
 
               <Box sx={{ mt: 2.5 }}>
