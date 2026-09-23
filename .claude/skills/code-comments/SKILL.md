@@ -78,7 +78,8 @@ description: Probe 저장소의 코드 주석 · 문서 주석(rustdoc `///` `//
 | TODO | `// TODO: <what, in English>` — 추적은 백로그가 든다(작업 번호를 적지 않는다) |
 | FIXME | `// FIXME: <defect> — <how to reproduce>` |
 | SAFETY | `// SAFETY: <why this is sound>` — 모든 `unsafe` 블록 |
-| allow 근거 | `#[allow(...)]` 직전 줄에 왜 예외인지 · 또는 `#[allow(..., reason = "...")]` |
+| allow 근거 | `#[allow(...)]` 직전 줄에 왜 예외인지 · 또는 `#[allow(..., reason = "...")]` — **`reason` 문자열과 Cargo.toml `description` 도 주석과 같은 규칙**(영문 · 추적 흔적 없음 · 호출처 없음). 동작에 닿지 않는 문서 값이다 |
+| `SAFETY` 는 `unsafe` 에만 | `unsafe` 가 아닌 캐스트 · `#[allow]` 근거에 `SAFETY:` 표식을 쓰지 않는다 — 평문 근거로 |
 
 ## 8. 건드리지 않는 것
 
