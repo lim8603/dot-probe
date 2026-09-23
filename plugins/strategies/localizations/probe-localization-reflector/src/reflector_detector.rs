@@ -124,10 +124,10 @@ fn group_by_intensity(intensities: &[f64], n: usize, threshold: f64) -> Vec<(usi
 /// Computes the reflector center as the intensity-weighted average of its hit
 /// points. Returns `(x, y, center_angle, average_intensity)`.
 ///
-/// Non-finite ranges are skipped in the weighted sums but still counted in the
-/// average intensity divisor.
+/// Beams with a non-finite range are skipped in both the weighted sums and the
+/// average intensity.
 // `wx_sum` / `wy_sum` are the weighted x / y accumulators; `count` and `i` are
-// scan indices (under 10^4), exact in f64.
+// bounded by the scan length (under 10^4), exact in f64.
 #[allow(clippy::similar_names, clippy::cast_precision_loss)]
 fn compute_center(
     ranges: &[f64],
@@ -141,7 +141,7 @@ fn compute_center(
     let mut wy_sum = 0.0;
     let mut weight_sum = 0.0;
     let mut intensity_sum = 0.0;
-    let count = (end - start + 1) as f64;
+    let mut count = 0usize;
 
     for i in start..=end {
         let r = ranges[i];
@@ -155,6 +155,7 @@ fn compute_center(
         wy_sum += r * angle.sin() * w;
         weight_sum += w;
         intensity_sum += intensities[i];
+        count += 1;
     }
 
     if weight_sum < 1e-12 {
@@ -164,7 +165,7 @@ fn compute_center(
     let cx = wx_sum / weight_sum;
     let cy = wy_sum / weight_sum;
     let center_angle = cy.atan2(cx);
-    let avg_intensity = intensity_sum / count;
+    let avg_intensity = intensity_sum / count as f64;
 
     (cx, cy, center_angle, avg_intensity)
 }
@@ -319,6 +320,14 @@ mod tests {
         assert_eq!(result.len(), 1);
         assert!((result[0].distance - 3.0).abs() < 0.5);
         assert_eq!(result[0].hit_count, 6);
+    }
+
+    #[test]
+    fn a_beam_without_a_range_does_not_dilute_the_average_intensity() {
+        let ranges = [3.0, f64::NAN, 3.0, 3.0];
+        let intensities = [800.0, 900.0, 800.0, 800.0];
+        let (_, _, _, avg) = compute_center(&ranges, &intensities, 0.0, 0.01, 0, 3);
+        assert!((avg - 800.0).abs() < 1e-10, "{avg}");
     }
 
     #[test]

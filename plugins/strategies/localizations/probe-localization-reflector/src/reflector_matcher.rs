@@ -19,8 +19,9 @@ use crate::reflector_types::{DetectedReflector, MatchedPair, ReflectorConfig, Re
 /// Algorithm (distance-hash accelerated):
 /// 1. Build a hash map: landmark pair distance (bucketed) → list of `(li, lj)`
 ///    with `li < lj`.
-/// 2. For each pair of detected reflectors, look up landmark pairs of matching
-///    distance in its bucket and the two adjacent ones.
+/// 2. For each pair of detected reflectors, look up landmark pairs within
+///    `max_distance_error` over the buckets that tolerance spans, trying each
+///    pair in both orientations.
 /// 3. For each candidate pair, try every third detected reflector against
 ///    every third landmark, with a side-length pre-filter before full triangle
 ///    validation.
@@ -29,14 +30,12 @@ use crate::reflector_types::{DetectedReflector, MatchedPair, ReflectorConfig, Re
 /// 5. Assign the best-voted landmark to each detected reflector.
 ///
 /// Complexity: O(R³ × B × L) for R detected reflectors, L landmarks and B
-/// landmark pairs per three-bucket window (B ≪ L²).
+/// landmark pairs inside the tolerance window (B ≪ L²).
 ///
 /// Returns an empty list for fewer than three detected reflectors or landmarks.
 #[must_use]
-// `d_ik` / `d_jk` are the usual triangle side names. The hash key is a
-// non-negative distance (typically ≤ 100 m) over a positive bucket size, far
-// inside i64.
-#[allow(clippy::similar_names, clippy::cast_possible_truncation)]
+// `d_ik` / `d_jk` are the usual triangle side names.
+#[allow(clippy::similar_names)]
 pub fn match_by_triangle(
     detected: &[DetectedReflector],
     map: &ReflectorMap,
@@ -53,17 +52,9 @@ pub fn match_by_triangle(
 
     let dist_tol = config.max_distance_error;
     let angle_tol = config.max_angle_error;
-    let bucket_size = config.distance_bucket_size;
 
-    // 1. Build distance-hash: bucket_key → Vec<(li, lj)>
-    let mut dist_hash: HashMap<i64, Vec<(usize, usize)>> = HashMap::new();
-    for li in 0..l {
-        for lj in (li + 1)..l {
-            let d = map.distance(li, lj);
-            let key = (d / bucket_size).round() as i64;
-            dist_hash.entry(key).or_default().push((li, lj));
-        }
-    }
+    // 1. Distance hash over landmark pairs.
+    let dist_hash = distance_hash(map, config.distance_bucket_size);
 
     // Pre-compute detected pairwise distances
     let mut det_dist = vec![vec![0.0f64; r]; r];
@@ -78,61 +69,45 @@ pub fn match_by_triangle(
     // 2. For each detected pair (i, j), look up matching landmark pairs
     for i in 0..r {
         for j in (i + 1)..r {
-            let d_det = det_dist[i][j];
-            let center_key = (d_det / bucket_size).round() as i64;
-
-            // Check adjacent buckets to handle tolerance across bucket boundaries
-            for key_offset in -1i64..=1 {
-                let key = center_key + key_offset;
-                let Some(candidates) = dist_hash.get(&key) else {
-                    continue;
-                };
-
-                for &(li, lj) in candidates {
-                    let d_lmk = map.distance(li, lj);
-                    if (d_det - d_lmk).abs() > dist_tol {
+            for (li, lj) in candidate_pairs(&dist_hash, map, det_dist[i][j], config) {
+                // 3. Try all third detected points with distance pre-filter
+                for k in 0..r {
+                    if k == i || k == j {
                         continue;
                     }
+                    let d_ik = det_dist[i][k];
+                    let d_jk = det_dist[j][k];
 
-                    // 3. Try all third detected points with distance pre-filter
-                    for k in 0..r {
-                        if k == i || k == j {
+                    for lk in 0..l {
+                        if lk == li || lk == lj {
                             continue;
                         }
-                        let d_ik = det_dist[i][k];
-                        let d_jk = det_dist[j][k];
+                        // Distance pre-filter on remaining two sides
+                        if (d_ik - map.distance(li, lk)).abs() > dist_tol {
+                            continue;
+                        }
+                        if (d_jk - map.distance(lj, lk)).abs() > dist_tol {
+                            continue;
+                        }
 
-                        for lk in 0..l {
-                            if lk == li || lk == lj {
-                                continue;
-                            }
-                            // Distance pre-filter on remaining two sides
-                            if (d_ik - map.distance(li, lk)).abs() > dist_tol {
-                                continue;
-                            }
-                            if (d_jk - map.distance(lj, lk)).abs() > dist_tol {
-                                continue;
-                            }
-
-                            if validate_triangle(
-                                [
-                                    (detected[i].x, detected[i].y),
-                                    (detected[j].x, detected[j].y),
-                                    (detected[k].x, detected[k].y),
-                                ],
-                                [
-                                    (map.get(li).x, map.get(li).y),
-                                    (map.get(lj).x, map.get(lj).y),
-                                    (map.get(lk).x, map.get(lk).y),
-                                ],
-                                dist_tol,
-                                angle_tol,
-                            ) {
-                                // One vote per correspondence of the validated triangle.
-                                votes[i][li] += 1;
-                                votes[j][lj] += 1;
-                                votes[k][lk] += 1;
-                            }
+                        if validate_triangle(
+                            [
+                                (detected[i].x, detected[i].y),
+                                (detected[j].x, detected[j].y),
+                                (detected[k].x, detected[k].y),
+                            ],
+                            [
+                                (map.get(li).x, map.get(li).y),
+                                (map.get(lj).x, map.get(lj).y),
+                                (map.get(lk).x, map.get(lk).y),
+                            ],
+                            dist_tol,
+                            angle_tol,
+                        ) {
+                            // One vote per correspondence of the validated triangle.
+                            votes[i][li] += 1;
+                            votes[j][lj] += 1;
+                            votes[k][lk] += 1;
                         }
                     }
                 }
@@ -141,6 +116,51 @@ pub fn match_by_triangle(
     }
 
     assign_matches(detected, map, &votes, config.n_closest)
+}
+
+/// Landmark pairs `(li, lj)` with `li < lj`, keyed by bucketed distance.
+// The key is a non-negative distance (typically ≤ 100 m) over a positive bucket
+// size, far inside i64.
+#[allow(clippy::cast_possible_truncation)]
+fn distance_hash(map: &ReflectorMap, bucket_size: f64) -> HashMap<i64, Vec<(usize, usize)>> {
+    let mut dist_hash: HashMap<i64, Vec<(usize, usize)>> = HashMap::new();
+    for li in 0..map.len() {
+        for lj in (li + 1)..map.len() {
+            let key = (map.distance(li, lj) / bucket_size).round() as i64;
+            dist_hash.entry(key).or_default().push((li, lj));
+        }
+    }
+    dist_hash
+}
+
+/// Landmark pairs whose distance is within `max_distance_error` of `d_det`,
+/// each in both orientations: detection order says nothing about which end of
+/// the pair is which landmark.
+// Same key range as `distance_hash`; the window is a few buckets wide.
+#[allow(clippy::cast_possible_truncation)]
+fn candidate_pairs(
+    dist_hash: &HashMap<i64, Vec<(usize, usize)>>,
+    map: &ReflectorMap,
+    d_det: f64,
+    config: &ReflectorConfig,
+) -> Vec<(usize, usize)> {
+    let center_key = (d_det / config.distance_bucket_size).round() as i64;
+    // Wide enough that no pair inside the tolerance falls outside the window,
+    // with one more bucket for key rounding.
+    let reach = (config.max_distance_error / config.distance_bucket_size).ceil() as i64 + 1;
+    let mut found = Vec::new();
+    for key in (center_key - reach)..=(center_key + reach) {
+        let Some(candidates) = dist_hash.get(&key) else {
+            continue;
+        };
+        for &(li, lj) in candidates {
+            if (d_det - map.distance(li, lj)).abs() <= config.max_distance_error {
+                found.push((li, lj));
+                found.push((lj, li));
+            }
+        }
+    }
+    found
 }
 
 /// Validates that two triangles have matching geometry.
@@ -455,6 +475,61 @@ mod tests {
             "expected 3 matches, got {}",
             matches.len()
         );
+    }
+
+    /// Landmark ids assigned to each detected reflector, by detected index.
+    fn ids_by_detected(matches: &[MatchedPair], r: usize) -> Vec<Option<u32>> {
+        let mut ids = vec![None; r];
+        for m in matches {
+            ids[m.detected_idx] = Some(m.landmark_id);
+        }
+        ids
+    }
+
+    #[test]
+    fn triangle_matching_finds_detections_listed_in_reverse_landmark_order() {
+        let map = ReflectorMap::new(vec![
+            make_landmark(1, 10.0, 0.0),
+            make_landmark(2, 13.0, 0.0),
+            make_landmark(3, 10.0, 4.0),
+        ]);
+        // The same triangle, seen in the order (2, 1, 0).
+        let detected = vec![
+            make_detected(2.0, 4.0),
+            make_detected(5.0, 0.0),
+            make_detected(2.0, 0.0),
+        ];
+        let config = ReflectorConfig {
+            max_distance_error: 0.5,
+            max_angle_error: 0.1,
+            ..Default::default()
+        };
+
+        let matches = match_by_triangle(&detected, &map, &config);
+        assert_eq!(
+            ids_by_detected(&matches, 3),
+            vec![Some(3), Some(2), Some(1)]
+        );
+    }
+
+    #[test]
+    fn a_pair_off_by_more_than_one_bucket_but_within_tolerance_is_a_candidate() {
+        let map = ReflectorMap::new(vec![
+            make_landmark(1, 0.0, 0.0),
+            make_landmark(2, 3.0, 0.0),
+            make_landmark(3, 0.0, 4.0),
+        ]);
+        let config = ReflectorConfig::default();
+        assert!((config.max_distance_error - 0.3).abs() < 1e-12);
+        assert!((config.distance_bucket_size - 0.1).abs() < 1e-12);
+        let hash = distance_hash(&map, config.distance_bucket_size);
+
+        // 3.2 m against the 3 m side: two buckets away, inside the 0.3 m tolerance.
+        let found = candidate_pairs(&hash, &map, 3.2, &config);
+        assert!(found.contains(&(0, 1)), "{found:?}");
+        assert!(found.contains(&(1, 0)), "{found:?}");
+        // Outside the tolerance it is not a candidate.
+        assert!(candidate_pairs(&hash, &map, 3.4, &config).is_empty());
     }
 
     #[test]

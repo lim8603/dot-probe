@@ -151,6 +151,7 @@ pub struct MatchedPair {
 /// Full result from one localization cycle.
 #[derive(Debug, Clone)]
 pub struct ReflectorLocalizationResult {
+    /// Robot pose in map frame (the scanner offset already undone).
     pub pose: Pose,
     pub quality: PoseQuality,
     pub matched_count: usize,
@@ -169,7 +170,8 @@ pub struct ReflectorConfig {
     // ── Detection ──
     /// Minimum number of laser hits to accept a reflector.
     pub min_hit_count: u32,
-    /// Minimum average intensity to accept a reflector.
+    /// Intensity a beam needs to count as a reflector hit; consecutive hits
+    /// form one reflector candidate.
     pub min_intensity: f64,
     /// Minimum gap between distinct reflectors (meters). Closer ones are merged.
     pub min_reflector_gap: f64,
