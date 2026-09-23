@@ -262,7 +262,7 @@ export default function RobotsView() {
         width: 96,
         sortable: false,
         renderCell: (params) => (
-          <Chip size="small" variant="outlined" label={t(`robots.kind.${robotKindOf(params.value)}`)} />
+          <Chip variant="outlined" label={t(`robots.kind.${robotKindOf(params.value)}`)} />
         ),
       },
       {
@@ -277,10 +277,10 @@ export default function RobotsView() {
           return (
             <Stack direction="row" spacing={0.5} sx={{ flexWrap: 'nowrap', overflow: 'hidden' }}>
               {caps.slice(0, 2).map((c) => (
-                <Chip key={c} label={c} size="small" />
+                <Chip key={c} label={c} />
               ))}
               {caps.length > 2 && (
-                <Chip label={`+${caps.length - 2}`} size="small" variant="outlined" />
+                <Chip label={`+${caps.length - 2}`} variant="outlined" />
               )}
             </Stack>
           );
@@ -425,7 +425,6 @@ export default function RobotsView() {
                   sx={{ mr: 0 }}
                   control={
                     <Switch
-                      size="small"
                       checked={field.value}
                       onChange={(e) => {
                         field.onChange(e.target.checked);
@@ -461,7 +460,6 @@ export default function RobotsView() {
             <TextField
               {...field}
               select
-              size="small"
               label={t('robots.form.drive')}
               value={driveOptions.includes(field.value) ? field.value : ''}
               disabled={driveOptions.length === 0}
@@ -487,7 +485,6 @@ export default function RobotsView() {
               <TextField
                 {...field}
                 {...withUnit(t('robots.form.maxPayloadKg'), { input: { inputMode: 'decimal' } })}
-                size="small"
                 fullWidth
                 error={!!fieldState.error}
                 helperText={fieldState.error?.message}
@@ -502,7 +499,6 @@ export default function RobotsView() {
               <TextField
                 {...field}
                 {...withUnit(t('robots.form.turningRadiusMm'), { input: { inputMode: 'numeric' } })}
-                size="small"
                 error={!!fieldState.error}
                 helperText={fieldState.error?.message ?? t('robots.form.turningRadiusHelp')}
               />
@@ -517,7 +513,6 @@ export default function RobotsView() {
               <TextField
                 {...field}
                 {...withUnit(t('robots.form.reachMm'), { input: { inputMode: 'numeric' } })}
-                size="small"
                 error={!!fieldState.error}
                 helperText={fieldState.error?.message ?? t('robots.form.reachHelp')}
               />
@@ -535,7 +530,6 @@ export default function RobotsView() {
                 <TextField
                   {...field}
                   {...withUnit(t(`robots.form.${name}`), { input: { inputMode: 'numeric' } })}
-                  size="small"
                   fullWidth
                   error={!!fieldState.error}
                   helperText={fieldState.error?.message}
@@ -582,7 +576,6 @@ export default function RobotsView() {
               <TextField
                 {...field}
                 {...withUnit(t('robots.form.runtimeMin'), { input: { inputMode: 'numeric' } })}
-                size="small"
                 fullWidth
                 error={!!fieldState.error}
                 helperText={fieldState.error?.message ?? t('robots.form.batteryCycleHelp')}
@@ -596,7 +589,6 @@ export default function RobotsView() {
               <TextField
                 {...field}
                 {...withUnit(t('robots.form.chargeTimeMin'), { input: { inputMode: 'numeric' } })}
-                size="small"
                 fullWidth
                 error={!!fieldState.error}
                 helperText={fieldState.error?.message}
@@ -649,7 +641,7 @@ export default function RobotsView() {
               onChange={(_, value) => field.onChange(normalizeChips(value))}
               renderTags={(value, getTagProps) =>
                 value.map((option, index) => (
-                  <Chip label={option} size="small" {...getTagProps({ index })} key={option} />
+                  <Chip label={option} {...getTagProps({ index })} key={option} />
                 ))
               }
               renderInput={(params) => (
@@ -730,7 +722,7 @@ export default function RobotsView() {
             <MasterDetailShell
               title={selectedModel.name}
               titleAdornment={
-                <Chip size="small" variant="outlined" label={t(`robots.kind.${robotKindOf(selectedModel.robot_kind)}`)} />
+                <Chip variant="outlined" label={t(`robots.kind.${robotKindOf(selectedModel.robot_kind)}`)} />
               }
               subtitle={orgLabel(selectedModel.manufacturer_id)}
               onEdit={canWrite ? startEdit : undefined}
@@ -802,7 +794,7 @@ export default function RobotsView() {
                 editing ? undefined : <Stack spacing={1.5}>
                   <Stack direction="row" spacing={0.5} sx={{ flexWrap: 'wrap', gap: 0.5 }}>
                     {asStringArray(selectedModel.capabilities).map((c) => (
-                      <Chip key={c} label={c} size="small" color="primary" variant="outlined" />
+                      <Chip key={c} label={c} color="primary" variant="outlined" />
                     ))}
                     {asStringArray(selectedModel.capabilities).length === 0 && (
                       <Typography variant="caption" color="text.disabled">

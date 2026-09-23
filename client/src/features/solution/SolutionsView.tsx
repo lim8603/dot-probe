@@ -237,7 +237,6 @@ export default function SolutionsView() {
           return (
             <Stack spacing={0.5} alignItems="flex-start" justifyContent="center" sx={{ height: '100%' }}>
               <Chip
-                size="small"
                 label={t(`solutions.lifecycle.${row.lifecycle}`, { defaultValue: row.lifecycle })}
                 color={chip.color}
                 variant={chip.variant}
@@ -250,7 +249,6 @@ export default function SolutionsView() {
                   })}
                 >
                   <Chip
-                    size="small"
                     color="warning"
                     variant="outlined"
                     label={t('solutions.updateAvailable')}

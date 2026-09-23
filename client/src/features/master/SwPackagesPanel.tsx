@@ -117,7 +117,7 @@ export default function SwPackagesPanel({ scope, onDrill }: SwPanelProps) {
         sortable: false,
         renderCell: (params) =>
           params.value ? (
-            <Chip size="small" color="primary" variant="outlined" label={String(params.value)} />
+            <Chip color="primary" variant="outlined" label={String(params.value)} />
           ) : (
             // 릴리즈가 아직 없는 계열이다 — 부정문 대신 `—` 하나 (시안 A-1).
             <Typography sx={{ fontSize: 13, color: 'text.disabled' }}>—</Typography>
@@ -226,7 +226,6 @@ export default function SwPackagesPanel({ scope, onDrill }: SwPanelProps) {
               }
               titleAdornment={
                 <Chip
-                  size="small"
                   variant="outlined"
                   label={t(`swPackages.targets.${selected.target_device_type}`, {
                     defaultValue: selected.target_device_type,
@@ -320,7 +319,6 @@ export default function SwPackagesPanel({ scope, onDrill }: SwPanelProps) {
                 <Button
                   variant="outlined"
                   color="inherit"
-                  size="small"
                   onClick={() =>
                     onDrill('releases', {
                       packageId: selected.id,
@@ -335,7 +333,6 @@ export default function SwPackagesPanel({ scope, onDrill }: SwPanelProps) {
                 <Button
                   variant="outlined"
                   color="inherit"
-                  size="small"
                   onClick={() =>
                     onDrill('instances', {
                       packageId: selected.id,
@@ -378,7 +375,6 @@ export default function SwPackagesPanel({ scope, onDrill }: SwPanelProps) {
               autoFocus={!editingId}
               required
               fullWidth
-              size="small"
               label={t('software.packages.columns.name')}
               helperText={t('software.packages.form.nameHelp')}
               value={draft.name}
@@ -388,7 +384,6 @@ export default function SwPackagesPanel({ scope, onDrill }: SwPanelProps) {
               select
               required
               fullWidth
-              size="small"
               label={t('software.packages.columns.target')}
               helperText={t('software.packages.form.targetHelp')}
               value={draft.target_device_type}
@@ -412,7 +407,6 @@ export default function SwPackagesPanel({ scope, onDrill }: SwPanelProps) {
               fullWidth
               multiline
               minRows={2}
-              size="small"
               label={t('swPackages.detail.description')}
               value={draft.description}
               onChange={(e) => setDraft({ ...draft, description: e.target.value })}

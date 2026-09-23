@@ -13,7 +13,6 @@ export default function LanguageSwitcher() {
   return (
     <Tooltip title={t('language')}>
       <ToggleButtonGroup
-        size="small"
         exclusive
         value={current}
         onChange={(_, next: SupportedLanguage | null) => {

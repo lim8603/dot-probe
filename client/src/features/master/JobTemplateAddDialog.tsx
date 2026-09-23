@@ -156,7 +156,6 @@ export default function JobTemplateAddDialog({
           summary={
             parsed && (
               <Chip
-                size="small"
                 label={t('jobTemplates.steps.countCaption', { count: parsed.skeleton.length })}
               />
             )

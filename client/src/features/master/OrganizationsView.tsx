@@ -225,7 +225,6 @@ export default function OrganizationsView() {
         sortable: true,
         renderCell: (params) => (
           <Chip
-            size="small"
             label={t(`organizations.states.${stateKey(String(params.value))}`)}
             {...booleanStateChip(params.value === 'Active')}
           />
@@ -313,7 +312,6 @@ export default function OrganizationsView() {
               titleAdornment={
                 !editing ? (
                   <Chip
-                    size="small"
                     label={t(`organizations.states.${stateKey(selected.state)}`)}
                     color={selected.state === 'Active' ? 'success' : 'default'}
                     variant={selected.state === 'Active' ? 'filled' : 'outlined'}

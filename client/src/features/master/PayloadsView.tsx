@@ -288,7 +288,6 @@ export default function PayloadsView() {
       render={({ field, fieldState }) => (
         <TextField
           {...field}
-          size="small"
           fullWidth
           label={label}
           error={!!fieldState.error}
@@ -306,7 +305,6 @@ export default function PayloadsView() {
       render={({ field }) => (
         <TextField
           select
-          size="small"
           fullWidth
           label={label}
           value={field.value}
@@ -380,7 +378,6 @@ export default function PayloadsView() {
           titleAdornment={
             !editing ? (
               <Chip
-                size="small"
                 color={selectedPayload.instance_tracking ? 'primary' : 'default'}
                 variant={selectedPayload.instance_tracking ? 'filled' : 'outlined'}
                 label={t(selectedPayload.instance_tracking ? 'payloads.tracking.on' : 'payloads.tracking.off')}
@@ -397,7 +394,6 @@ export default function PayloadsView() {
                   render={({ field, fieldState }) => (
                     <TextField
                       {...field}
-                      size="small"
                       fullWidth
                       required
                       label={t('payloads.form.name')}
@@ -412,7 +408,7 @@ export default function PayloadsView() {
                   render={({ field }) => (
                     <FormControlLabel
                       sx={{ flex: 'none', mr: 0 }}
-                      control={<Switch size="small" checked={field.value} onChange={(e) => field.onChange(e.target.checked)} />}
+                      control={<Switch checked={field.value} onChange={(e) => field.onChange(e.target.checked)} />}
                       label={<Typography variant="body2">{t('payloads.form.instanceTracking')}</Typography>}
                     />
                   )}
@@ -442,7 +438,6 @@ export default function PayloadsView() {
                       render={({ field, fieldState }) => (
                         <TextField
                           {...field}
-                          size="small"
                           label={t(`payloads.form.${key}`)}
                           error={!!fieldState.error}
                           slotProps={{ input: { inputMode: 'numeric' } }}
@@ -490,7 +485,7 @@ export default function PayloadsView() {
                   name="handling_notes"
                   control={form.control}
                   render={({ field }) => (
-                    <TextField {...field} size="small" label={t('payloads.form.handlingNotes')} multiline minRows={2} />
+                    <TextField {...field} label={t('payloads.form.handlingNotes')} multiline minRows={2} />
                   )}
                 />
                 {/* 추적을 끄면 등록된 개체가 화면에서 사라진다(서버에는 남는다) — 저장 전에 알린다(058D). */}

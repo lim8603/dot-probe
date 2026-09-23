@@ -124,7 +124,7 @@ export default function ProtocolBodyEditor({ body, onChange }: ProtocolBodyEdito
                 {t('protocols.editor.signalCount', { count: signals.length })}
               </Typography>
               {!readOnly && signals.length < 8 && (
-                <Button size="small" variant="text" sx={{ textTransform: 'none', minWidth: 0 }} onClick={() => addSignal(direction)}>
+                <Button variant="text" sx={{ textTransform: 'none', minWidth: 0 }} onClick={() => addSignal(direction)}>
                   {t('protocols.editor.addSignal')}
                 </Button>
               )}
@@ -144,14 +144,12 @@ export default function ProtocolBodyEditor({ body, onChange }: ProtocolBodyEdito
               ) : (
                 <Stack direction="row" spacing={0.5} alignItems="center">
                   <TextField
-                    size="small"
                     value={signal.name}
                     inputProps={{ style: { fontFamily: MONO_FONT, fontSize: 12, padding: '4px 6px' }, 'aria-label': t('protocols.editor.signal') }}
                     sx={{ width: 84 }}
                     onChange={(e) => setSignal(direction, sIndex, { name: e.target.value.trim() })}
                   />
                   <TextField
-                    size="small"
                     type="number"
                     value={signal.bit}
                     inputProps={{ min: 0, max: 7, style: { fontSize: 12, padding: '4px 6px' }, 'aria-label': t('protocols.editor.bit') }}
@@ -160,7 +158,6 @@ export default function ProtocolBodyEditor({ body, onChange }: ProtocolBodyEdito
                   />
                   <TextField
                     select
-                    size="small"
                     value={signal.behavior}
                     inputProps={{ 'aria-label': t('protocols.editor.behavior') }}
                     SelectProps={{ sx: { fontSize: 11 } }}
@@ -174,7 +171,7 @@ export default function ProtocolBodyEditor({ body, onChange }: ProtocolBodyEdito
                     ))}
                   </TextField>
                   <Tooltip title={t('protocols.editor.removeSignal')}>
-                    <IconButton size="small" onClick={() => removeSignal(direction, sIndex)}>
+                    <IconButton onClick={() => removeSignal(direction, sIndex)}>
                       <CloseIcon sx={{ fontSize: 14 }} />
                     </IconButton>
                   </Tooltip>
@@ -277,14 +274,12 @@ export default function ProtocolBodyEditor({ body, onChange }: ProtocolBodyEdito
             ) : (
               <>
                 <TextField
-                  size="small"
                   value={stage.name}
                   inputProps={{ style: { fontSize: 12, padding: '4px 6px' }, 'aria-label': `${t('protocols.editor.stage')} ${index}` }}
                   sx={{ flex: 1 }}
                   onChange={(e) => setStage(index, { name: e.target.value })}
                 />
                 <TextField
-                  size="small"
                   type="number"
                   value={stage.timeout_s}
                   label={t('protocols.editor.timeout')}
@@ -301,10 +296,10 @@ export default function ProtocolBodyEditor({ body, onChange }: ProtocolBodyEdito
 
       {!readOnly && (
         <Stack direction="row" spacing={1}>
-          <Button size="small" variant="outlined" sx={{ textTransform: 'none' }} onClick={addStage}>
+          <Button variant="outlined" sx={{ textTransform: 'none' }} onClick={addStage}>
             {t('protocols.editor.addStage')}
           </Button>
-          <Button size="small" variant="text" sx={{ textTransform: 'none' }} disabled={stages.length === 0} onClick={removeLastStage}>
+          <Button variant="text" sx={{ textTransform: 'none' }} disabled={stages.length === 0} onClick={removeLastStage}>
             {t('protocols.editor.removeStage')}
           </Button>
         </Stack>

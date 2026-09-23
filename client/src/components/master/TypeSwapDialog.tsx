@@ -98,7 +98,7 @@ export default function TypeSwapDialog({
                         {option.name}
                       </Typography>
                       {option.generic && (
-                        <Chip size="small" variant="outlined" label={tc('typeSwap.generic')} sx={{ height: 20, fontSize: 11 }} />
+                        <Chip variant="outlined" label={tc('typeSwap.generic')} sx={{ height: 20, fontSize: 11 }} />
                       )}
                     </Box>
                   }

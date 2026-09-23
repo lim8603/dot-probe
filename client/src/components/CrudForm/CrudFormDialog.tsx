@@ -63,7 +63,7 @@ export default function CrudFormDialog({
             sx={{ mb: 2 }}
             action={
               onReload && (
-                <Button color="inherit" size="small" onClick={onReload}>
+                <Button color="inherit" onClick={onReload}>
                   {t('crud.conflictReload')}
                 </Button>
               )

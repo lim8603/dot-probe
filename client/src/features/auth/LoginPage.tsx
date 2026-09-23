@@ -126,7 +126,6 @@ export default function LoginPage() {
 
           <TextField
             fullWidth
-            size="small"
             label={t('username')}
             value={username}
             onChange={(e) => setUsername(e.target.value)}
@@ -136,7 +135,6 @@ export default function LoginPage() {
 
           <TextField
             fullWidth
-            size="small"
             label={t('password')}
             type={showPw ? 'text' : 'password'}
             value={password}
@@ -145,7 +143,7 @@ export default function LoginPage() {
               input: {
                 endAdornment: (
                   <InputAdornment position="end">
-                    <Button size="small" onClick={() => setShowPw((v) => !v)} sx={{ minWidth: 0 }}>
+                    <Button onClick={() => setShowPw((v) => !v)} sx={{ minWidth: 0 }}>
                       {showPw ? t('hidePassword') : t('showPassword')}
                     </Button>
                   </InputAdornment>

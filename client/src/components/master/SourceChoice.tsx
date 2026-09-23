@@ -49,7 +49,6 @@ export default function SourceChoice<K extends string>({
               }}
             >
               <Radio
-                size="small"
                 checked={active}
                 sx={{ p: 0 }}
                 inputProps={{ 'aria-label': option.label }}

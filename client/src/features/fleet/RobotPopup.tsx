@@ -183,7 +183,6 @@ export default function RobotPopup({
             {robot.status ? t(`status.${robot.status}`) : t('status.unknown')}
           </Box>
           <IconButton
-            size="small"
             onClick={onClose}
             aria-label={t('popup.close')}
             sx={{ color: 'inherit', p: 0.25 }}
@@ -293,7 +292,6 @@ export default function RobotPopup({
         {onStartSeeding && (
           <Stack direction="row" spacing={0.5} sx={{ pt: 0.25 }}>
             <Button
-              size="small"
               variant="outlined"
               fullWidth
               disabled={seedBusy}
@@ -305,7 +303,6 @@ export default function RobotPopup({
             </Button>
             {hasSeed && onClearSeed && (
               <Button
-                size="small"
                 color="inherit"
                 disabled={seedBusy}
                 onClick={onClearSeed}

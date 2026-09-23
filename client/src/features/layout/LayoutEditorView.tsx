@@ -631,7 +631,7 @@ export default function LayoutEditorView() {
           {pin.solutionName || t('layoutEditor.untitled')}
         </Typography>
         {pin.lifecycle && (
-          <Chip size="small" label={t(`solutions.lifecycle.${pin.lifecycle}`, pin.lifecycle)} />
+          <Chip label={t(`solutions.lifecycle.${pin.lifecycle}`, pin.lifecycle)} />
         )}
         <Divider orientation="vertical" flexItem sx={{ my: 1.5 }} />
         <PushPinIcon sx={{ fontSize: 15, color: 'text.disabled' }} />
@@ -639,7 +639,6 @@ export default function LayoutEditorView() {
           {t('layoutEditor.backgroundPin', { name: pin.mapName, hash: pin.shortHash })}
         </Typography>
         <Chip
-          size="small"
           variant="outlined"
           label={t('layoutEditor.backgroundReadOnly')}
           sx={{ height: 20, fontSize: 11 }}
@@ -666,7 +665,6 @@ export default function LayoutEditorView() {
               }
             >
               <Button
-                size="small"
                 variant="outlined"
                 color={moveLocked ? 'warning' : 'inherit'}
                 startIcon={moveLocked ? <LockIcon fontSize="small" /> : <LockOpenIcon fontSize="small" />}
@@ -689,7 +687,6 @@ export default function LayoutEditorView() {
             <Tooltip title={t('layoutEditor.undo')}>
               <span>
                 <IconButton
-                  size="small"
                   aria-label={t('layoutEditor.undo')}
                   disabled={!history.canUndo}
                   onClick={history.undo}
@@ -701,7 +698,6 @@ export default function LayoutEditorView() {
             <Tooltip title={t('layoutEditor.redo')}>
               <span>
                 <IconButton
-                  size="small"
                   aria-label={t('layoutEditor.redo')}
                   disabled={!history.canRedo}
                   onClick={history.redo}
@@ -712,7 +708,6 @@ export default function LayoutEditorView() {
             </Tooltip>
             <Button
               variant="contained"
-              size="small"
               disabled={!history.dirty || overlay.saving}
               onClick={() => void handleSave()}
             >
@@ -770,7 +765,6 @@ export default function LayoutEditorView() {
                 >
                   <span>
                     <IconButton
-                      size="small"
                       aria-label={t(`layoutEditor.tools.${entry.id}`)}
                       disabled={locked}
                       color={active ? 'primary' : 'default'}
@@ -846,7 +840,6 @@ export default function LayoutEditorView() {
                 }}
               >
                 <IconButton
-                  size="small"
                   aria-label={t('layoutEditor.layers.toggle', {
                     name: t(`layoutEditor.layers.${key}`),
                   })}
@@ -921,7 +914,7 @@ export default function LayoutEditorView() {
               severity="warning"
               sx={{ position: 'absolute', top: 14, left: 14, right: 14, zIndex: 3 }}
               action={
-                <Button color="inherit" size="small" onClick={() => void overlay.reload()}>
+                <Button color="inherit" onClick={() => void overlay.reload()}>
                   {t('layoutEditor.conflictReload')}
                 </Button>
               }
@@ -969,7 +962,6 @@ export default function LayoutEditorView() {
           <ToggleButtonGroup
             exclusive
             fullWidth
-            size="small"
             value={panelTab}
             onChange={(_, next: 'place' | 'overlay' | null) => {
               if (next) setPanelTab(next);
@@ -1059,7 +1051,6 @@ export default function LayoutEditorView() {
                           <span>
                             <Button
                               fullWidth
-                              size="small"
                               variant={picked ? 'contained' : 'outlined'}
                               disableElevation
                               disabled={readOnly || placedHere}
@@ -1086,7 +1077,6 @@ export default function LayoutEditorView() {
                                 </Typography>
                               </Stack>
                               <Chip
-                                size="small"
                                 label={badge}
                                 color={placedHere ? 'default' : elsewhere.length > 0 ? 'warning' : 'success'}
                                 variant={picked ? 'filled' : 'outlined'}
@@ -1107,7 +1097,6 @@ export default function LayoutEditorView() {
               <Button
                 component={RouterLink}
                 to="/master/equipments"
-                size="small"
                 variant="text"
                 sx={{ alignSelf: 'flex-start', textTransform: 'none' }}
               >

@@ -34,7 +34,6 @@ export function PortDirectionField({
   return (
     <TextField
       select
-      size="small"
       label={bare ? undefined : t('port.direction')}
       value={directionOf(value)}
       disabled={disabled}
@@ -110,7 +109,6 @@ export function PortOffsetField({
           return (
             <CardRow key={axis} label={label} labelWidth={labelWidth}>
               <TextField
-                size="small"
                 fullWidth
                 value={mixed || !current ? '' : String(current[axis])}
                 placeholder={mixed ? t('cellArray.multipleValues') : undefined}
@@ -142,7 +140,6 @@ export function PortOffsetField({
       {AXES.map((axis) => (
         <TextField
           key={axis}
-          size="small"
           // `type="number"` 를 쓰지 않는다 — 스피너 화살표가 좁은 칸에서 네 자리 음수를
           // 가린다(치수 칸이 쓰는 관용구와 같다).
           // 보이는 라벨은 축 글자 하나 — 「오프셋」을 세 번 되뇌면 칸만 넓어진다. 읽어 주는

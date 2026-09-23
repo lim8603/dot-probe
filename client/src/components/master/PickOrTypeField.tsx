@@ -37,7 +37,6 @@ export default function PickOrTypeField({
     <Stack spacing={1} sx={{ width: '100%' }}>
       <TextField
         select
-        size="small"
         label={label}
         value={showText ? CUSTOM : value}
         disabled={disabled}
@@ -65,7 +64,6 @@ export default function PickOrTypeField({
       </TextField>
       {showText && (
         <TextField
-          size="small"
           label={t('pickOrType.customLabel', { label })}
           value={value}
           placeholder={placeholder}

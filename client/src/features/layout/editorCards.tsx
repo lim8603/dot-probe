@@ -175,7 +175,6 @@ export function CardFrame({
           <Tooltip title={t('layoutEditor.properties.delete')}>
             <span>
               <IconButton
-                size="small"
                 color="error"
                 aria-label={t('layoutEditor.properties.delete')}
                 disabled={readOnly}
@@ -231,7 +230,6 @@ function IdField({
   };
   return (
     <TextField
-      size="small"
       value={draft ?? value}
       disabled={readOnly}
       error={error}
@@ -273,7 +271,6 @@ function TextValueField({
 }) {
   return (
     <TextField
-      size="small"
       fullWidth
       value={value}
       disabled={readOnly}
@@ -326,7 +323,6 @@ export function UseRow({
         )
       )}
       <Switch
-        size="small"
         checked={checked && !mixed}
         disabled={disabled}
         onChange={(event) => onChange(event.target.checked)}
@@ -381,7 +377,6 @@ function AlignRow({ readOnly, onAlign }: { readOnly: boolean; onAlign: (how: Ali
             <Tooltip key={how} title={label}>
               <span>
                 <IconButton
-                  size="small"
                   aria-label={label}
                   disabled={readOnly}
                   onClick={() => onAlign(how)}
@@ -518,7 +513,6 @@ export function NodeCard({
           <Autocomplete
             multiple
             freeSolo
-            size="small"
             fullWidth
             options={NODE_CONSTRAINT_OPTIONS}
             getOptionLabel={constraintLabel}
@@ -535,7 +529,7 @@ export function NodeCard({
             }
             renderTags={(value, getTagProps) =>
               value.map((option, index) => (
-                <Chip size="small" label={constraintLabel(option)} {...getTagProps({ index })} key={option} />
+                <Chip label={constraintLabel(option)} {...getTagProps({ index })} key={option} />
               ))
             }
             renderInput={(params) => (
@@ -554,7 +548,6 @@ export function NodeCard({
               return (
                 <Chip
                   key={option}
-                  size="small"
                   clickable
                   disabled={readOnly}
                   label={constraintLabel(option)}
@@ -574,7 +567,6 @@ export function NodeCard({
       <Row label={t('layoutEditor.properties.servicePoint')} testId="node-service-point">
         <Tooltip title={t('layoutEditor.properties.servicePointHint')}>
           <Switch
-            size="small"
             checked={!servicePoint.mixed && servicePoint.value}
             disabled={readOnly}
             onChange={(event) => setServicePoint(event.target.checked)}
@@ -600,7 +592,6 @@ export function NodeCard({
             {portsOnNode(doc, single.id).map((port) => (
               <Button
                 key={port.id}
-                size="small"
                 variant="outlined"
                 sx={{ justifyContent: 'flex-start' }}
                 onClick={() => onSelectPort(port.id)}
@@ -673,7 +664,6 @@ export function LinkCard({
       <Row label={t(`layoutEditor.properties.${end}`)}>
         <TextField
           select
-          size="small"
           fullWidth
           value={single[end]}
           disabled={readOnly}
@@ -703,7 +693,6 @@ export function LinkCard({
         <Tooltip title={t('layoutEditor.properties.pickFromMap')}>
           <span>
             <IconButton
-              size="small"
               color={pending ? 'primary' : 'default'}
               aria-label={t('layoutEditor.properties.pickFromMap')}
               aria-pressed={pending}
@@ -831,7 +820,6 @@ export function ZoneCard({
       <Row label={t('layoutEditor.properties.taxonomy')}>
         <TextField
           select
-          size="small"
           fullWidth
           value={taxonomy.mixed ? '' : taxonomy.value}
           disabled={readOnly}
@@ -1045,7 +1033,6 @@ export function PortCard({
             <Tooltip title={port.equip_id ? t('layoutEditor.properties.portOwnerHint') : t('layoutEditor.properties.portOwnerMissing')}>
               <TextField
                 select
-                size="small"
                 fullWidth
                 value={port.equip_id && doc.equipments.some((e) => e.id === port.equip_id) ? port.equip_id : ''}
                 disabled={readOnly}
@@ -1107,7 +1094,6 @@ export function PortCard({
           승격 게이트가 거른다. */}
       <Row label={t('layoutEditor.properties.contactNode')}>
         <Autocomplete
-          size="small"
           fullWidth
           options={doc.nodes.map((node) => node.id)}
           getOptionLabel={(id) => nodeName(id)}
@@ -1157,7 +1143,6 @@ export function PortCard({
               {t('port.useOverride', { unit: t(port.equipment_enabled === false ? 'port.useOff' : 'port.useOn') })}
             </Typography>
             <Button
-              size="small"
               variant="text"
               disabled={readOnly}
               sx={{ minWidth: 0, px: 0.5 }}
@@ -1234,7 +1219,6 @@ export function EquipmentCard({
             <Button
               component={RouterLink}
               to="/master/equipments"
-              size="small"
               variant="text"
               sx={{ textTransform: 'none', minWidth: 0, px: 0.5 }}
             >
@@ -1264,7 +1248,6 @@ export function EquipmentCard({
           <Row label={t('layoutEditor.properties.equipmentType')}>
             <TextField
               select
-              size="small"
               fullWidth
               value={equipment.equipment_type}
               disabled={readOnly}
@@ -1335,7 +1318,6 @@ export function EquipmentCard({
           <Divider />
           <Stack direction="row" spacing={0.5} alignItems="center">
             <Chip
-              size="small"
               clickable
               label={t('layoutEditor.properties.portFilterAll', { count: unitPorts.length })}
               color={portFilter === 'all' ? 'primary' : 'default'}
@@ -1343,7 +1325,6 @@ export function EquipmentCard({
               onClick={() => onPortFilter('all')}
             />
             <Chip
-              size="small"
               clickable
               label={t('layoutEditor.properties.unitPortsUnplaced', { count: unplaced.length })}
               color={portFilter === 'noContact' ? 'warning' : 'default'}

@@ -173,7 +173,6 @@ export default function OffObjectsBadge({
                   </Typography>
                   {canWrite && (
                     <Button
-                      size="small"
                       variant="text"
                       onClick={() => onRevert(row.kind as OverrideKind, row.object_id)}
                       sx={{ fontSize: 11, px: 0.5, minWidth: 0, flex: 'none' }}

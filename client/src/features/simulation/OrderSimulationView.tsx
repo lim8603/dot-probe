@@ -201,7 +201,6 @@ function RunBar({
     <Paper variant="outlined" sx={{ px: 2, py: 1.25 }}>
       <Stack direction="row" alignItems="center" sx={{ gap: 2, flexWrap: 'wrap' }}>
         <Chip
-          size="small"
           color={error ? 'warning' : 'success'}
           variant={error ? 'outlined' : 'filled'}
           icon={error ? <UnreachableIcon /> : undefined}
@@ -210,7 +209,6 @@ function RunBar({
         {/* 연결과 **다른 칩**이다 — 숫자가 안 늘 때 시뮬레이터가 죽은 것과 내가
             멈춘 것은 다음 수가 다르다. 한 칩에 합치면 그 둘이 섞인다. */}
         <Chip
-          size="small"
           color={snapshot.running ? 'success' : 'warning'}
           variant="outlined"
           label={t(snapshot.running ? 'runBar.running' : 'runBar.stopped')}
@@ -235,7 +233,6 @@ function RunBar({
           <Tooltip title={cannotStart ? t('runBar.notStartedBySolution') : ''}>
             <span>
               <Button
-                size="small"
                 variant="outlined"
                 disabled={busy || cannotStart}
                 onClick={() => send(snapshot.running ? 'stop' : 'start')}
@@ -244,7 +241,7 @@ function RunBar({
               </Button>
             </span>
           </Tooltip>
-          <Button size="small" disabled={busy} onClick={() => send('reset')}>
+          <Button disabled={busy} onClick={() => send('reset')}>
             {t('runBar.reset')}
           </Button>
         </Stack>
@@ -424,7 +421,6 @@ function Schedules({ snapshot }: { snapshot: SimSnapshot }) {
   const addButton = (
     <span>
       <Button
-        size="small"
         variant="outlined"
         startIcon={<AddIcon />}
         disabled={!bound}
@@ -468,7 +464,7 @@ function Schedules({ snapshot }: { snapshot: SimSnapshot }) {
             </Typography>
           </Stack>
           <Divider />
-          <Table size="small">
+          <Table>
             <TableHead>
               <TableRow>
                 <TableCell>{t('schedules.col.name')}</TableCell>
@@ -544,7 +540,7 @@ function ScheduleRow({
       <TableCell>
         <Stack direction="row" alignItems="center" sx={{ gap: 1 }}>
           <Typography sx={{ fontSize: 13 }}>{schedule.name}</Typography>
-          {schedule.paused && <Chip size="small" label={t('schedules.paused')} />}
+          {schedule.paused && <Chip label={t('schedules.paused')} />}
         </Stack>
         <Typography sx={{ fontSize: 11, color: 'text.secondary' }}>
           {schedule.payload_type}
@@ -571,14 +567,12 @@ function ScheduleRow({
           {editable && (
             <>
               <IconButton
-                size="small"
                 onClick={() => onEdit(editable)}
                 aria-label={t('schedules.edit', { name: schedule.name })}
               >
                 <EditIcon sx={{ fontSize: 16 }} />
               </IconButton>
               <IconButton
-                size="small"
                 onClick={() => onDelete(editable)}
                 aria-label={t('schedules.delete', { name: schedule.name })}
               >
@@ -611,7 +605,7 @@ function RecentPublications({ snapshot }: { snapshot: SimSnapshot }) {
            툴팁으로 숨기면 대조에서 내려온 사람이 왜인지 못 보므로, 표에 제 폭을
            주고 패널이 가로로 밀리게 둔다. */
         <Box sx={{ maxHeight: 420, overflowY: 'auto', overflowX: 'auto' }}>
-          <Table size="small" stickyHeader sx={{ minWidth: 560 }}>
+          <Table stickyHeader sx={{ minWidth: 560 }}>
             <TableHead sx={{ '& th': { whiteSpace: 'nowrap' } }}>
               <TableRow>
                 <TableCell>{t('recent.col.time')}</TableCell>
@@ -691,7 +685,6 @@ function WithdrawAction({
       {/* disabled 버튼은 이벤트를 안 내보내 툴팁이 안 열린다 — span 이 받는다. */}
       <span>
         <IconButton
-          size="small"
           color={failed ? 'error' : 'default'}
           disabled={pending}
           onClick={() => onWithdraw(externalId)}

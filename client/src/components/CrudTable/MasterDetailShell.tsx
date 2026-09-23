@@ -148,7 +148,6 @@ export default function MasterDetailShell({
             {titleAdornment}
             {editing && (
               <Chip
-                size="small"
                 color="warning"
                 variant="outlined"
                 label={t('detail.editing')}
@@ -167,13 +166,13 @@ export default function MasterDetailShell({
           <Stack direction="row" spacing={1} alignItems="center" sx={{ flex: 'none' }}>
             {actions}
             {onEdit ? (
-              <Button size="small" variant="outlined" color="inherit" startIcon={<EditIcon />} onClick={onEdit} data-testid="detail-edit">
+              <Button variant="outlined" color="inherit" startIcon={<EditIcon />} onClick={onEdit} data-testid="detail-edit">
                 {t('action.edit')}
               </Button>
             ) : editLocked ? (
               // 비활성 버튼은 title 을 안 내므로 감싸는 span 이 사유를 든다.
               <Box component="span" title={editLocked} data-testid="detail-edit-locked">
-                <Button size="small" variant="outlined" color="inherit" startIcon={<EditIcon />} disabled>
+                <Button variant="outlined" color="inherit" startIcon={<EditIcon />} disabled>
                   {t('action.edit')}
                 </Button>
               </Box>
@@ -198,7 +197,7 @@ export default function MasterDetailShell({
                 <Stack direction="row" spacing={0.75} alignItems="center">
                   <span>{item.label}</span>
                   {item.count !== undefined && (
-                    <Chip size="small" label={item.count} sx={{ height: 18, fontSize: 10.5, fontWeight: 700 }} />
+                    <Chip label={item.count} sx={{ height: 18, fontSize: 10.5, fontWeight: 700 }} />
                   )}
                 </Stack>
               }

@@ -106,7 +106,6 @@ function LocationSelect({
   return (
     <TextField
       select
-      size="small"
       fullWidth
       value={value}
       helperText={empty ? emptyHint : undefined}
@@ -469,7 +468,6 @@ export default function OrderDialog({ open, onClose, robots, solutionId, onSubmi
       >
         <Typography sx={{ fontSize: 15.5, fontWeight: 700 }}>{t('order.title')}</Typography>
         <IconButton
-          size="small"
           onClick={onClose}
           aria-label={t('order.cancel')}
           sx={{ width: 26, height: 26, borderRadius: '7px', border: '1px solid', borderColor: 'divider' }}
@@ -531,7 +529,6 @@ export default function OrderDialog({ open, onClose, robots, solutionId, onSubmi
                   <Box sx={{ display: 'grid', gridTemplateColumns: '1.4fr 1fr', gap: 1 }}>
                     <TextField
                       select
-                      size="small"
                       value={lineId}
                       error={loadError}
                       helperText={loadError ? t('order.loadError') : undefined}
@@ -555,7 +552,6 @@ export default function OrderDialog({ open, onClose, robots, solutionId, onSubmi
                     </TextField>
                     <TextField
                       select
-                      size="small"
                       value={releaseId}
                       disabled={!currentLine}
                       onChange={(e) => {
@@ -688,7 +684,6 @@ export default function OrderDialog({ open, onClose, robots, solutionId, onSubmi
                           )}
                           <Box sx={{ flex: 1 }} />
                           <Chip
-                            size="small"
                             label={robot.status ? t(`status.${robot.status}`) : t('status.unknown')}
                             color={tone === 'disabled' ? 'default' : tone}
                             variant={tone === 'disabled' ? 'outlined' : 'filled'}
@@ -701,7 +696,6 @@ export default function OrderDialog({ open, onClose, robots, solutionId, onSubmi
 
                   <Stack direction="row" spacing={0.75}>
                     <TextField
-                      size="small"
                       fullWidth
                       value={serial}
                       placeholder={t('order.serialPlaceholder')}
@@ -716,7 +710,6 @@ export default function OrderDialog({ open, onClose, robots, solutionId, onSubmi
                     />
                     <Button
                       variant="outlined"
-                      size="small"
                       onClick={addSerial}
                       startIcon={<AddIcon />}
                       sx={{ flex: 'none' }}
@@ -731,7 +724,6 @@ export default function OrderDialog({ open, onClose, robots, solutionId, onSubmi
                         <Chip
                           key={id}
                           label={id}
-                          size="small"
                           onDelete={() => setTargets((cur) => cur.filter((x) => x !== id))}
                           deleteIcon={<CloseSmIcon />}
                           variant="outlined"
@@ -864,7 +856,6 @@ export default function OrderDialog({ open, onClose, robots, solutionId, onSubmi
                               )}
                               <Box sx={{ flex: 1 }} />
                               <Chip
-                                size="small"
                                 label={robot!.status ? t(`status.${robot!.status}`) : t('status.unknown')}
                                 color={tone === 'disabled' ? 'default' : tone}
                                 variant={tone === 'disabled' ? 'outlined' : 'filled'}
@@ -927,7 +918,6 @@ export default function OrderDialog({ open, onClose, robots, solutionId, onSubmi
                   <FieldLabel text={t('order.carry.payload')} />
                   <TextField
                     select
-                    size="small"
                     fullWidth
                     value={carryPayload}
                     helperText={payloads.length === 0 ? t('order.carry.noPayloads') : undefined}
@@ -959,7 +949,6 @@ export default function OrderDialog({ open, onClose, robots, solutionId, onSubmi
                   <FieldLabel text={t('order.job.template')} />
                   <TextField
                     select
-                    size="small"
                     fullWidth
                     value={jobTemplateId}
                     helperText={jobTemplates.length === 0 ? t('order.job.noTemplates') : undefined}
@@ -992,7 +981,6 @@ export default function OrderDialog({ open, onClose, robots, solutionId, onSubmi
                       {jobPlaceholders.map((name) => (
                         <TextField
                           key={name}
-                          size="small"
                           fullWidth
                           label={name}
                           value={jobBindings[name] ?? ''}

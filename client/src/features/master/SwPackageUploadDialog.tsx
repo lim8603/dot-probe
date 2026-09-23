@@ -211,7 +211,7 @@ export default function SwPackageUploadDialog({
                 <Typography variant="body2" fontWeight={600}>
                   {t('swPackages.upload.successTitle')}
                 </Typography>
-                <Chip size="small" color="success" label={t('swPackages.upload.verifiedChip')} />
+                <Chip color="success" label={t('swPackages.upload.verifiedChip')} />
               </Stack>
               <Stack direction="row" spacing={1} alignItems="center" sx={{ mt: 0.75 }}>
                 <Typography variant="caption" fontWeight={600} color="text.secondary">
@@ -221,7 +221,6 @@ export default function SwPackageUploadDialog({
                   {hashCopied ? tc('action.copied') : hashShort}
                 </Typography>
                 <IconButton
-                  size="small"
                   aria-label={tc('action.copy')}
                   onClick={() => {
                     void navigator.clipboard?.writeText(uploadedHash);
@@ -333,7 +332,6 @@ export default function SwPackageUploadDialog({
               </Typography>
             </Box>
             <IconButton
-              size="small"
               aria-label={t('swPackages.upload.removeFile')}
               onClick={() => setFile(null)}
             >

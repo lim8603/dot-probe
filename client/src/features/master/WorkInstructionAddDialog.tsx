@@ -145,7 +145,6 @@ export default function WorkInstructionAddDialog({
           summary={
             parsed && (
               <Chip
-                size="small"
                 label={t('workInstructions.add.stepCount', { count: parsed.steps.length })}
               />
             )

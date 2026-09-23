@@ -175,7 +175,6 @@ function UserPermissionMatrix({ role }: { role: string }) {
               <span>{t(ROLE_LABEL_KEYS[column])}</span>
               {isMine && (
                 <Chip
-                  size="small"
                   color="primary"
                   label={t('users.rbac.thisUser')}
                   sx={{ height: 16, fontSize: 10, fontWeight: 700, '& .MuiChip-label': { px: 0.75 } }}
@@ -390,7 +389,6 @@ function UserActivityPanel({ userId }: { userId: string }) {
           {ACTIVITY_KINDS.map((k) => (
             <Chip
               key={k}
-              size="small"
               clickable
               variant={kind === k ? 'filled' : 'outlined'}
               color={kind === k ? 'primary' : 'default'}
@@ -402,7 +400,7 @@ function UserActivityPanel({ userId }: { userId: string }) {
         </Stack>
       </Stack>
       <Box sx={{ overflowX: 'auto', border: '1px solid', borderColor: 'divider', borderRadius: 1 }}>
-        <Table size="small" aria-label={t('users.activity.title')}>
+        <Table aria-label={t('users.activity.title')}>
           <TableHead>
             <TableRow>
               <TableCell>{t('users.activity.columns.time')}</TableCell>
@@ -420,7 +418,6 @@ function UserActivityPanel({ userId }: { userId: string }) {
                 </TableCell>
                 <TableCell>
                   <Chip
-                    size="small"
                     variant="outlined"
                     color={row.kind === 'login' ? 'primary' : row.kind === 'permission' ? 'error' : 'default'}
                     label={t(`users.activity.kinds.${row.kind}`, { defaultValue: row.kind })}
@@ -451,7 +448,7 @@ function UserActivityPanel({ userId }: { userId: string }) {
         </Table>
       </Box>
       {rows.length < total && (
-        <Button size="small" sx={{ mt: 1 }} disabled={loading} onClick={() => setPage((p) => p + 1)}>
+        <Button sx={{ mt: 1 }} disabled={loading} onClick={() => setPage((p) => p + 1)}>
           {t('users.activity.more', { shown: rows.length, total })}
         </Button>
       )}
@@ -783,7 +780,6 @@ export default function UsersView() {
         width: 110,
         renderCell: (params) => (
           <Chip
-            size="small"
             variant="outlined"
             label={t(`users.roles.${String(params.value)}`, { defaultValue: String(params.value) })}
           />
@@ -795,7 +791,6 @@ export default function UsersView() {
         width: 100,
         renderCell: (params) => (
           <Chip
-            size="small"
             color={params.value === 'Active' ? 'success' : 'default'}
             variant={params.value === 'Active' ? 'filled' : 'outlined'}
             label={t(`users.states.${params.value}`, { defaultValue: String(params.value) })}
@@ -902,14 +897,13 @@ export default function UsersView() {
                 // 상태 칩 하나 — 삭제됨 > 잠금 > 활성 (시안 `selStatusLabel`).
                 selected.state !== 'Active' ? (
                   <Chip
-                    size="small"
                     variant="outlined"
                     label={t(`users.states.${selected.state}`, { defaultValue: selected.state })}
                   />
                 ) : isLocked(selected) ? (
-                  <Chip size="small" color="error" label={t('users.states.Locked')} />
+                  <Chip color="error" label={t('users.states.Locked')} />
                 ) : (
-                  <Chip size="small" color="success" label={t('users.states.Active')} />
+                  <Chip color="success" label={t('users.states.Active')} />
                 )
               }
               subtitle={t(`users.roles.${selected.role}`, { defaultValue: selected.role })}
@@ -917,11 +911,10 @@ export default function UsersView() {
               actions={
                 canEditSelected ? (
                   <>
-                    <Button size="small" variant="outlined" color="inherit" onClick={() => setPasswordTarget(selected)}>
+                    <Button variant="outlined" color="inherit" onClick={() => setPasswordTarget(selected)}>
                       {t('users.actions.changePassword')}
                     </Button>
                     <Button
-                      size="small"
                       variant="outlined"
                       // 색 = 뜻: 잠금은 되돌릴 수 없는 쪽(error) · 해제는 보조 액션(회색).
                       color={isLocked(selected) ? 'inherit' : 'error'}
@@ -965,7 +958,6 @@ export default function UsersView() {
                       render={({ field }) => (
                         <TextField
                           {...field}
-                          size="small"
                           fullWidth
                           label={t('users.form.contact')}
                           placeholder={t('users.form.contactHelp')}

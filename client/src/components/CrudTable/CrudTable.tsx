@@ -272,7 +272,7 @@ export default function CrudTable<T extends { id: string | number }>({
                 {title}
               </Typography>
               {titleBadge !== undefined && (
-                <Chip size="small" label={titleBadge} color="primary" variant="outlined" sx={{ height: 20, fontSize: 11.5, fontWeight: 700 }} />
+                <Chip label={titleBadge} color="primary" variant="outlined" sx={{ height: 20, fontSize: 11.5, fontWeight: 700 }} />
               )}
               {titleAdornment}
             </Box>

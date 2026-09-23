@@ -121,7 +121,7 @@ export default function VersionTab({
       // 카드 폭(≈560px)에 여섯 칸이 한 줄로 서야 한다 — 칸은 줄바꿈하지 않고, 좁으면 표가
       // 가로로 스크롤한다(시안 verHeadRow: 70 · 106 · 76 · 1fr · 44 · 126).
       <Box sx={{ overflowX: 'auto' }}>
-      <Table size="small" aria-label={label} sx={{ '& td, & th': { whiteSpace: 'nowrap', px: 1.25 } }}>
+      <Table aria-label={label} sx={{ '& td, & th': { whiteSpace: 'nowrap', px: 1.25 } }}>
         <TableHead>
           <TableRow>
             <TableCell>{t('versions.column.version')}</TableCell>
@@ -141,7 +141,7 @@ export default function VersionTab({
                   <Stack direction="row" spacing={0.75} alignItems="center">
                     <span>v{row.version}</span>
                     {current && (
-                      <Chip size="small" color="primary" label={t('versions.current')} sx={{ height: 20, fontSize: 11 }} />
+                      <Chip color="primary" label={t('versions.current')} sx={{ height: 20, fontSize: 11 }} />
                     )}
                   </Stack>
                 </TableCell>

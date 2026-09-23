@@ -31,7 +31,6 @@ export default function RowIconButton({
 }: RowIconButtonProps) {
   const button = (
     <IconButton
-      size="small"
       aria-label={title}
       disabled={disabled}
       sx={{

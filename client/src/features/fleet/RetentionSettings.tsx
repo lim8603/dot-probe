@@ -226,14 +226,12 @@ export default function RetentionSettings({
         </Box>
         {!canEdit && (
           <Chip
-            size="small"
             icon={<LockIcon sx={{ fontSize: 12 }} />}
             label={t('retention.readOnly')}
             sx={{ height: 22, fontSize: 11, fontWeight: 700 }}
           />
         )}
         <IconButton
-          size="small"
           onClick={onClose}
           aria-label={t('retention.close')}
           sx={{ width: 26, height: 26, borderRadius: '7px', border: '1px solid', borderColor: 'divider' }}
@@ -316,7 +314,6 @@ export default function RetentionSettings({
                     <f.Icon sx={{ fontSize: 15, color: f.color, flex: 'none' }} />
                     <Typography sx={{ fontSize: 13.5, fontWeight: 700 }}>{f.label}</Typography>
                     <Chip
-                      size="small"
                       label={f.axis}
                       sx={{
                         ml: 'auto',
@@ -333,7 +330,6 @@ export default function RetentionSettings({
                   </Typography>
                   <Stack direction="row" alignItems="center" spacing={0.875} sx={{ mt: 0.25 }}>
                     <IconButton
-                      size="small"
                       disabled={!canEdit}
                       onClick={() => bump(f.key, -1)}
                       aria-label={t('retention.decrease')}
@@ -372,7 +368,6 @@ export default function RetentionSettings({
                       {f.unit}
                     </Typography>
                     <IconButton
-                      size="small"
                       disabled={!canEdit}
                       onClick={() => bump(f.key, 1)}
                       aria-label={t('retention.increase')}
@@ -449,7 +444,6 @@ export default function RetentionSettings({
         >
           {banner === 'ok' && (
             <Chip
-              size="small"
               color="success"
               data-retention-applied
               icon={<CheckIcon sx={{ fontSize: 13 }} />}
@@ -459,7 +453,6 @@ export default function RetentionSettings({
           )}
           {banner === 'fail' && (
             <Chip
-              size="small"
               icon={<WarnIcon sx={{ fontSize: 13 }} />}
               label={t('retention.saveFailed')}
               sx={{
@@ -479,12 +472,11 @@ export default function RetentionSettings({
             </Typography>
           )}
           <Box sx={{ flex: 1 }} />
-          <Button variant="outlined" size="small" onClick={onClose} sx={{ borderRadius: 2 }}>
+          <Button variant="outlined" onClick={onClose} sx={{ borderRadius: 2 }}>
             {t('retention.cancel')}
           </Button>
           <Button
             variant="contained"
-            size="small"
             disabled={!canEdit || !dirty || anyBad || saving}
             onClick={save}
             sx={{ borderRadius: 2 }}

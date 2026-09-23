@@ -424,14 +424,13 @@ export default function PromotionGatePanel({
                     secondaryAction={
                       showWaive ? (
                         <Button
-                          size="small"
                           color="warning"
                           onClick={() => setWaiving({ key: row.key, reason: '' })}
                         >
                           {t('gate.waive')}
                         </Button>
                       ) : waiver && canWaive ? (
-                        <Button size="small" onClick={() => void removeWaiver(row.key)}>
+                        <Button onClick={() => void removeWaiver(row.key)}>
                           {t('gate.unwaive')}
                         </Button>
                       ) : undefined
@@ -497,13 +496,12 @@ export default function PromotionGatePanel({
             <Button
               variant="contained"
               color="warning"
-              size="small"
               disabled={waiving.reason.trim().length === 0}
               onClick={() => void submitWaiver()}
             >
               {t('gate.waiveConfirm')}
             </Button>
-            <Button size="small" onClick={() => setWaiving(null)}>
+            <Button onClick={() => setWaiving(null)}>
               {tCommon('action.cancel')}
             </Button>
           </Stack>

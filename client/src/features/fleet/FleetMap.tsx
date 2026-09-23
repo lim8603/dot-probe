@@ -796,7 +796,7 @@ export default function FleetMap({
           <Typography variant="body2">
             {t(`seed.hint.${seeding.stage}`, { robot: seeding.label })}
           </Typography>
-          <Button size="small" onClick={onSeedCancel}>
+          <Button onClick={onSeedCancel}>
             {t('seed.cancel')}
           </Button>
         </Paper>
@@ -821,21 +821,21 @@ export default function FleetMap({
       >
         <Tooltip title={t('map.zoomIn')} placement="right">
           <span>
-            <IconButton size="small" disabled={!view} onClick={() => view?.zoomIn()} aria-label={t('map.zoomIn')}>
+            <IconButton disabled={!view} onClick={() => view?.zoomIn()} aria-label={t('map.zoomIn')}>
               <ZoomInIcon fontSize="small" />
             </IconButton>
           </span>
         </Tooltip>
         <Tooltip title={t('map.zoomOut')} placement="right">
           <span>
-            <IconButton size="small" disabled={!view} onClick={() => view?.zoomOut()} aria-label={t('map.zoomOut')}>
+            <IconButton disabled={!view} onClick={() => view?.zoomOut()} aria-label={t('map.zoomOut')}>
               <ZoomOutIcon fontSize="small" />
             </IconButton>
           </span>
         </Tooltip>
         <Tooltip title={t('map.fit')} placement="right">
           <span>
-            <IconButton size="small" disabled={!view} onClick={() => view?.fit()} aria-label={t('map.fit')}>
+            <IconButton disabled={!view} onClick={() => view?.fit()} aria-label={t('map.fit')}>
               <FitIcon fontSize="small" />
             </IconButton>
           </span>
@@ -843,7 +843,6 @@ export default function FleetMap({
         <Divider flexItem />
         <Tooltip title={t('map.layers')} placement="right">
           <IconButton
-            size="small"
             onClick={(e) => {
               setSearchAt(null);
               setLayerMenuAt(e.currentTarget);
@@ -855,7 +854,6 @@ export default function FleetMap({
         </Tooltip>
         <Tooltip title={t('map.search')} placement="right">
           <IconButton
-            size="small"
             color={searchAt ? 'primary' : 'default'}
             onClick={(e) => {
               setLayerMenuAt(null);
@@ -899,7 +897,7 @@ export default function FleetMap({
                 secondary={hit.sub}
                 slotProps={{ primary: { noWrap: true, fontSize: 13 }, secondary: { noWrap: true, fontSize: 11 } }}
               />
-              <Chip size="small" variant="outlined" label={t(`map.searchKind.${hit.kind}`)} sx={{ height: 18, fontSize: 10 }} />
+              <Chip variant="outlined" label={t(`map.searchKind.${hit.kind}`)} sx={{ height: 18, fontSize: 10 }} />
             </ListItemButton>
           ))}
           {searchHits.length === 0 && (
@@ -912,7 +910,7 @@ export default function FleetMap({
       <Menu anchorEl={layerMenuAt} open={layerMenuAt !== null} onClose={() => setLayerMenuAt(null)}>
         {FLEET_LAYER_KEYS.map((key) => (
           <MenuItem key={key} dense onClick={() => toggleLayer(key)}>
-            <Checkbox size="small" checked={visibility[key]} sx={{ mr: 0.5, p: 0.5 }} />
+            <Checkbox checked={visibility[key]} sx={{ mr: 0.5, p: 0.5 }} />
             <ListItemText primary={t(`map.layer.${key}`)} />
           </MenuItem>
         ))}
@@ -920,7 +918,7 @@ export default function FleetMap({
             표시할 것인가"라는 같은 질문이라 같은 메뉴에 산다. */}
         {onToggleEventMarks && (
           <MenuItem dense onClick={onToggleEventMarks}>
-            <Checkbox size="small" checked={showEventMarks} sx={{ mr: 0.5, p: 0.5 }} />
+            <Checkbox checked={showEventMarks} sx={{ mr: 0.5, p: 0.5 }} />
             <ListItemText primary={t('rewind.eventMarks')} />
           </MenuItem>
         )}

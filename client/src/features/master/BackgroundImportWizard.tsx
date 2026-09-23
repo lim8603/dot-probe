@@ -498,7 +498,6 @@ export default function BackgroundImportWizard({
                         }}
                       >
                         <Radio
-                          size="small"
                           checked={active}
                           disabled={disabled}
                           sx={{ p: 0, mt: 0.25 }}
@@ -521,7 +520,6 @@ export default function BackgroundImportWizard({
                           {active &&
                             (option === 'new' ? (
                               <TextField
-                                size="small"
                                 fullWidth
                                 label={t('backgrounds.import.upload.newName')}
                                 placeholder={t('backgrounds.import.upload.newNamePlaceholder')}
@@ -531,7 +529,6 @@ export default function BackgroundImportWizard({
                             ) : (
                               <TextField
                                 select
-                                size="small"
                                 fullWidth
                                 label={t('backgrounds.import.upload.targetMap')}
                                 value={targetMapId}
@@ -556,7 +553,6 @@ export default function BackgroundImportWizard({
                 판별하므로(확장자 아님) 여기 값은 그 결과를 비출 뿐이다. */}
             <TextField
               select
-              size="small"
               label={t('backgrounds.import.upload.format')}
               value={analysis?.source_format ?? 'DXF'}
               sx={{ maxWidth: 260 }}
@@ -592,9 +588,8 @@ export default function BackgroundImportWizard({
                     {analysis.source_filename}
                   </Typography>
                   <Stack direction="row" spacing={0.75} sx={{ mt: 0.75 }} flexWrap="wrap">
-                    <Chip size="small" label={formatFileSize(analysis.source_size_bytes)} />
+                    <Chip label={formatFileSize(analysis.source_size_bytes)} />
                     <Chip
-                      size="small"
                       label={
                         analysis.detected_unit_scale
                           ? t('backgrounds.import.upload.detectedUnit', {
@@ -604,14 +599,13 @@ export default function BackgroundImportWizard({
                       }
                     />
                     <Chip
-                      size="small"
                       label={t('backgrounds.import.upload.layerCount', {
                         count: analysis.layers.length,
                       })}
                     />
                   </Stack>
                 </Box>
-                <Button size="small" onClick={() => fileInput.current?.click()}>
+                <Button onClick={() => fileInput.current?.click()}>
                   {t('backgrounds.import.upload.replace')}
                 </Button>
               </Stack>
@@ -657,7 +651,6 @@ export default function BackgroundImportWizard({
               {SEMANTICS.map((semantic) => (
                 <Chip
                   key={semantic}
-                  size="small"
                   variant={semantic === 'excluded' ? 'filled' : 'outlined'}
                   color={SEMANTIC_COLOR[semantic]}
                   label={`${t(`backgrounds.import.semantics.${semantic}`)} ${counts[semantic]}`}
@@ -667,7 +660,6 @@ export default function BackgroundImportWizard({
               {/* 시안은 단일 버튼("나머지 모두 도면으로")이지만, 나머지 두 구분도
                   같은 규칙으로 필요해 메뉴로 열어 둔다. 기본 항목이 도면이다. */}
               <Button
-                size="small"
                 variant="outlined"
                 endIcon={<ExpandMoreIcon />}
                 onClick={(e) => setBulkAnchor(e.currentTarget)}
@@ -688,7 +680,7 @@ export default function BackgroundImportWizard({
             </Stack>
 
             <Box sx={{ border: 1, borderColor: 'divider', borderRadius: 1.5, overflow: 'hidden' }}>
-              <Table size="small">
+              <Table>
                 <TableHead>
                   <TableRow sx={{ '& th': { bgcolor: 'action.hover' } }}>
                     <TableCell>{t('backgrounds.import.mapping.layer')}</TableCell>
@@ -728,7 +720,6 @@ export default function BackgroundImportWizard({
                         <TableCell>
                           <TextField
                             select
-                            size="small"
                             fullWidth
                             value={semantic}
                             onChange={(e) =>
@@ -855,7 +846,6 @@ export default function BackgroundImportWizard({
                 </Typography>
                 <ToggleButtonGroup
                   exclusive
-                  size="small"
                   value={crs.yAxisDown ? 'down' : 'up'}
                   onChange={(_, value: 'up' | 'down' | null) => {
                     if (value) setCrs((prev) => ({ ...prev, yAxisDown: value === 'down' }));

@@ -95,7 +95,6 @@ export default function SoftwareView() {
           {chips.map((chip) => (
             <Chip
               key={chip.key}
-              size="small"
               variant="outlined"
               label={`${chip.label} · ${chip.value}`}
               onDelete={chip.clear}

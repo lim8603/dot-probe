@@ -68,7 +68,7 @@ export default function EquipmentPortsField({
         <Typography variant="subtitle2" sx={{ fontWeight: 600 }}>
           {t('equipments.instances.ports.title')}
         </Typography>
-        <Chip size="small" variant="outlined" label={summarizePorts(value, t)} sx={{ height: 20, fontSize: 11.5 }} />
+        <Chip variant="outlined" label={summarizePorts(value, t)} sx={{ height: 20, fontSize: 11.5 }} />
       </Stack>
 
       {value.length === 0 ? (
@@ -118,14 +118,12 @@ export default function EquipmentPortsField({
         >
           <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap" useFlexGap>
             <Chip
-              size="small"
               label={selectedIds.length > 1 ? t('cellArray.selectedCount', { count: selectedIds.length }) : selected.id}
 
             />
             {/* 별칭은 한꺼번에 덮어쓸 값이 아니다 — 잠그는 대신 행째로 걷는다(CellArrayField 와 같은 규칙). */}
             {selectedIds.length === 1 && (
               <TextField
-                size="small"
                 label={t('equipments.instances.ports.alias')}
                 value={selected.label ?? ''}
                 disabled={!editable}
@@ -137,7 +135,6 @@ export default function EquipmentPortsField({
               sx={{ mr: 0 }}
               control={
                 <Switch
-                  size="small"
                   checked={selected.enabled !== false}
                   disabled={!editable}
                   onChange={(e) => patch({ enabled: e.target.checked })}
@@ -173,7 +170,6 @@ export default function EquipmentPortsField({
             />
             {usesCommId(selected) && (
               <TextField
-                size="small"
                 label={t('equipments.instances.ports.commId')}
                 value={selected.comm_id ?? ''}
                 disabled={!editable}

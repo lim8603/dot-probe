@@ -94,7 +94,6 @@ export default function CellArrayField({
             <FormControlLabel
               control={
                 <Switch
-                  size="small"
                   checked={!isList}
                   onChange={(e) => onChange?.(setCellMode(value, e.target.checked ? 'grid' : 'list'))}
                   slotProps={{ input: { role: 'switch', 'aria-label': t('cellArray.cellMode') } }}
@@ -112,7 +111,6 @@ export default function CellArrayField({
               sx={{ border: 1, borderColor: 'divider', borderRadius: 1, overflow: 'hidden' }}
             >
               <IconButton
-                size="small"
                 aria-label={isList ? t('cellArray.remove.ports') : t(`cellArray.remove.${dim}`)}
                 onClick={() => setDim(dim, value[dim] - 1)}
                 disabled={value[dim] === 0}
@@ -121,7 +119,6 @@ export default function CellArrayField({
                 <Remove fontSize="inherit" />
               </IconButton>
               <TextField
-                size="small"
                 variant="standard"
                 value={value[dim]}
                 onChange={(e) => {
@@ -142,7 +139,6 @@ export default function CellArrayField({
                 {dimLabel(dim)}
               </Typography>
               <IconButton
-                size="small"
                 aria-label={isList ? t('cellArray.add.ports') : t(`cellArray.add.${dim}`)}
                 onClick={() => setDim(dim, value[dim] + 1)}
                 disabled={value[dim] >= MAX_DIM}
@@ -178,12 +174,11 @@ export default function CellArrayField({
         <Stack spacing={1} data-testid="cell-array-selected">
           <Stack direction="row" spacing={1.5} alignItems="center" flexWrap="wrap" useFlexGap>
             <Chip
-              size="small"
               label={many ? t('cellArray.selectedCount', { count: selectedIds.length }) : selected.id}
 
             />
             {/* 선택 해제 ✕(🧭 6차 7) — 같은 칸을 다시 누르는 길은 눈에 보이지 않았다. */}
-            <IconButton size="small" aria-label={t('cellArray.deselect')} onClick={() => setSelectedIds([])}>
+            <IconButton aria-label={t('cellArray.deselect')} onClick={() => setSelectedIds([])}>
               <Close fontSize="inherit" />
             </IconButton>
             {/* 별칭은 칸마다 다른 이름이라 한꺼번에 덮어쓸 값이 아니다. 잠긴 칸은 「고칠 수 있을 것
@@ -191,7 +186,6 @@ export default function CellArrayField({
                 한 칸으로 돌아오면 행이 다시 서는 것이 그 순간의 설명이다(규약 §6). */}
             {!many && (
               <TextField
-                size="small"
                 label={t('cellArray.label')}
                 value={selected.label ?? ''}
                 onChange={(e) => patchSelected({ label: e.target.value || null })}
@@ -202,7 +196,6 @@ export default function CellArrayField({
             <FormControlLabel
               control={
                 <Switch
-                  size="small"
                   checked={selected.enabled}
                   onChange={(e) => patchSelected({ enabled: e.target.checked })}
                   disabled={!editable}

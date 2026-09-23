@@ -60,7 +60,7 @@ export default function InstructionStepEditor({ steps, onChange }: Props) {
         <Typography variant="subtitle1" sx={{ fontWeight: 600 }}>
           {t('workInstructions.steps.title')}
         </Typography>
-        <Button size="small" variant="outlined" startIcon={<AddIcon />} onClick={addStep}>
+        <Button variant="outlined" startIcon={<AddIcon />} onClick={addStep}>
           {t('workInstructions.steps.add')}
         </Button>
       </Stack>
@@ -91,10 +91,9 @@ export default function InstructionStepEditor({ steps, onChange }: Props) {
               }}
             >
               <Stack direction="row" spacing={1} alignItems="center" sx={{ mb: 1 }}>
-                <Chip size="small" label={index + 1} sx={{ fontWeight: 700 }} />
+                <Chip label={index + 1} sx={{ fontWeight: 700 }} />
                 <TextField
                   select
-                  size="small"
                   label={t('workInstructions.steps.category')}
                   value={step.step_type}
                   onChange={(e) => patchStep(index, { step_type: e.target.value })}
@@ -139,7 +138,6 @@ export default function InstructionStepEditor({ steps, onChange }: Props) {
 
               <Stack direction="row" spacing={1} alignItems="center" sx={{ mt: 1 }}>
                 <Chip
-                  size="small"
                   variant="outlined"
                   icon={<AttachFileIcon />}
                   label={t('workInstructions.steps.attach')}

@@ -67,7 +67,6 @@ export default function PageGuide({ page }: { page: GuidePage }) {
     <>
       <Tooltip title={t('guide.open')}>
         <IconButton
-          size="small"
           aria-label={t('guide.open')}
           onClick={openGuide}
           sx={{ position: 'relative', border: 1, borderColor: 'divider', width: 26, height: 26 }}
@@ -109,7 +108,7 @@ export default function PageGuide({ page }: { page: GuidePage }) {
           sx={{ px: 2, py: 1.5, borderBottom: 1, borderColor: 'divider' }}
         >
           <Typography sx={{ fontSize: 13.5, fontWeight: 700 }}>{t('guide.title')}</Typography>
-          <IconButton size="small" aria-label={t('guide.close')} onClick={() => setOpen(false)}>
+          <IconButton aria-label={t('guide.close')} onClick={() => setOpen(false)}>
             <Close fontSize="small" />
           </IconButton>
         </Stack>
@@ -118,7 +117,7 @@ export default function PageGuide({ page }: { page: GuidePage }) {
             <Box key={notice.id}>
               <Stack direction="row" spacing={1} alignItems="center" sx={{ mb: 0.5 }}>
                 <Typography sx={{ fontSize: 12.5, fontWeight: 700 }}>{notice.title}</Typography>
-                <Chip size="small" color="primary" label={t('guide.notice')} sx={{ height: 18, fontSize: 10.5 }} />
+                <Chip color="primary" label={t('guide.notice')} sx={{ height: 18, fontSize: 10.5 }} />
               </Stack>
               <Typography sx={{ fontSize: 13, color: 'text.secondary', lineHeight: 1.7 }}>
                 {notice.body}

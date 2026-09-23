@@ -53,10 +53,9 @@ function StepReadList({ steps }: { steps: InstructionStep[] }) {
       {steps.map((step, index) => (
         <Box key={step.id} sx={{ border: '1px solid', borderColor: 'divider', borderRadius: 1, p: 1.5 }}>
           <Stack direction="row" spacing={1} alignItems="center">
-            <Chip size="small" label={index + 1} sx={{ fontWeight: 700 }} />
+            <Chip label={index + 1} sx={{ fontWeight: 700 }} />
             {step.step_type && (
               <Chip
-                size="small"
                 color={categoryChipColor(step.step_type)}
                 label={t(`workInstructions.steps.categories.${step.step_type}`, step.step_type)}
               />
@@ -220,7 +219,6 @@ export default function WorkInstructionDetailPanel({ pack, canWrite, onChanged }
         headerEditor={
           editing ? (
             <TextField
-              size="small"
               fullWidth
               required
               label={t('workInstructions.detail.name')}
@@ -239,7 +237,6 @@ export default function WorkInstructionDetailPanel({ pack, canWrite, onChanged }
             <Chip color="primary" variant="outlined" label={`v${detail.pack.version}`} />
             {detail.pack.referenced_by_count > 0 && (
               <Chip
-                size="small"
                 variant="outlined"
                 label={t('workInstructions.detail.pinnedBy', { count: detail.pack.referenced_by_count })}
               />
@@ -300,7 +297,6 @@ export default function WorkInstructionDetailPanel({ pack, canWrite, onChanged }
             <Stack direction="row" spacing={0.5}>
               {/* 내보내기 = 추가 다이얼로그의 파일 임포트와 같은 모양(pack.name · steps[step_type · parameters]) — 왕복한다(#195 8.3). */}
               <Button
-                size="small"
                 variant="outlined"
                 color="inherit"
                 data-testid="work-instruction-export"

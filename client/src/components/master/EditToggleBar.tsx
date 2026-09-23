@@ -69,10 +69,10 @@ export default function EditToggleBar({
         </Typography>
       )}
       <Box sx={{ flex: 1 }} />
-      <Button size="small" variant="outlined" color="inherit" onClick={onCancel} disabled={saving}>
+      <Button variant="outlined" color="inherit" onClick={onCancel} disabled={saving}>
         {t('action.cancel')}
       </Button>
-      <Button size="small" variant="contained" onClick={onSave} disabled={saving || saveDisabled} data-testid="edit-toggle-save">
+      <Button variant="contained" onClick={onSave} disabled={saving || saveDisabled} data-testid="edit-toggle-save">
         {t('action.save')}
       </Button>
     </Stack>

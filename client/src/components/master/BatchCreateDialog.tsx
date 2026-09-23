@@ -200,7 +200,6 @@ export default function BatchCreateDialog({
           {preview.map((serial, i) => (
             <Chip
               key={serial}
-              size="small"
               variant="outlined"
               label={i === PREVIEW_HEAD ? `… ${serial}` : serial}
 

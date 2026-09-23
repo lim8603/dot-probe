@@ -71,7 +71,7 @@ export default function MissionSkeletonEditor({ steps, onChange, packs }: Props)
         <Typography variant="subtitle1" sx={{ fontWeight: 600 }}>
           {t('jobTemplates.steps.title')}
         </Typography>
-        <Button size="small" variant="outlined" startIcon={<AddIcon />} onClick={addStep}>
+        <Button variant="outlined" startIcon={<AddIcon />} onClick={addStep}>
           {t('jobTemplates.steps.add')}
         </Button>
       </Stack>
@@ -105,10 +105,9 @@ export default function MissionSkeletonEditor({ steps, onChange, packs }: Props)
                 }}
               >
                 <Stack direction="row" spacing={1} alignItems="center">
-                  <Chip size="small" label={index + 1} sx={{ fontWeight: 700 }} />
+                  <Chip label={index + 1} sx={{ fontWeight: 700 }} />
                   <TextField
                     select
-                    size="small"
                     label={t('jobTemplates.steps.kind')}
                     value={step.kind}
                     onChange={(e) => patchStep(index, { kind: e.target.value as StepKind })}
@@ -120,7 +119,6 @@ export default function MissionSkeletonEditor({ steps, onChange, packs }: Props)
 
                   {step.kind === 'Primitive' ? (
                     <TextField
-                      size="small"
                       label={t('jobTemplates.steps.action')}
                       placeholder={t('jobTemplates.steps.actionPlaceholder')}
                       value={step.action}
@@ -131,7 +129,6 @@ export default function MissionSkeletonEditor({ steps, onChange, packs }: Props)
                   ) : (
                     <TextField
                       select
-                      size="small"
                       label={t('jobTemplates.steps.pack')}
                       value={step.pack_id}
                       onChange={(e) => patchStep(index, { pack_id: e.target.value })}
@@ -167,7 +164,6 @@ export default function MissionSkeletonEditor({ steps, onChange, packs }: Props)
                 {/* 노드 — 리터럴 id 이거나 `{자리}`(오더가 채운다). 빈 자리 `{}` 는 막는다. */}
                 <TextField
                   fullWidth
-                  size="small"
                   label={t('jobTemplates.steps.target')}
                   placeholder={t('jobTemplates.steps.targetPlaceholder')}
                   value={step.target}

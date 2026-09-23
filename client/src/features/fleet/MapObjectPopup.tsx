@@ -99,7 +99,6 @@ export default function MapObjectPopup({
             </Box>
           )}
           <IconButton
-            size="small"
             onClick={onClose}
             aria-label={t('popup.close')}
             sx={{ color: 'inherit', p: 0.25 }}

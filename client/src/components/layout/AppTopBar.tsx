@@ -53,7 +53,7 @@ export default function AppTopBar() {
         {/* 알림 — 목록 패널은 후속. 지금은 미확인 건수를 배지로만 노출한다
             (숨겨 두면 토스트가 사라진 뒤 알림이 있었다는 사실 자체가 남지 않는다). */}
         <Tooltip title={t('app.notifications')}>
-          <IconButton size="small" aria-label={t('app.notifications')}>
+          <IconButton aria-label={t('app.notifications')}>
             <Badge badgeContent={alerts} color="error">
               <BellIcon fontSize="small" />
             </Badge>

@@ -106,7 +106,6 @@ function MissionSkeletonChain({
           >
             <Stack direction="row" alignItems="center" spacing={1}>
               <Chip
-                size="small"
                 label={index + 1}
                 sx={{ height: 20, minWidth: 20, fontWeight: 700 }}
               />
@@ -387,7 +386,6 @@ export default function JobTemplatesView() {
                 editing ? (
                   <Stack spacing={1}>
                     <TextField
-                      size="small"
                       fullWidth
                       required
                       label={t('jobTemplates.form.name')}
@@ -396,7 +394,6 @@ export default function JobTemplatesView() {
                       onChange={(e) => patchDraft({ name: e.target.value })}
                     />
                     <TextField
-                      size="small"
                       fullWidth
                       label={t('jobTemplates.form.description')}
                       value={current.description}
@@ -409,7 +406,7 @@ export default function JobTemplatesView() {
                 <Stack direction="row" spacing={0.5}>
                   <Chip color="primary" variant="outlined" label={`v${selected.version}`} />
                   {selected.referenced_by_count > 0 && (
-                    <Chip size="small" variant="outlined" label={t('jobTemplates.detail.pinnedBy', { count: selected.referenced_by_count })} />
+                    <Chip variant="outlined" label={t('jobTemplates.detail.pinnedBy', { count: selected.referenced_by_count })} />
                   )}
                 </Stack>
               }
@@ -468,7 +465,6 @@ export default function JobTemplatesView() {
                   <Stack direction="row" spacing={0.5}>
                     {/* 내보내기 = 추가 다이얼로그의 파일 임포트와 같은 모양(name · description · mission_skeleton) — 왕복한다(#195 8.3). */}
                     <Button
-                      size="small"
                       variant="outlined"
                       color="inherit"
                       data-testid="job-template-export"
@@ -549,7 +545,6 @@ export default function JobTemplatesView() {
                         {selected.placeholders.map((name) => (
                           <Chip
                             key={name}
-                            size="small"
                             data-template-slot={name}
                             label={
                               <>

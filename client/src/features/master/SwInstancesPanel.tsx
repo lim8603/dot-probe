@@ -325,7 +325,6 @@ export default function SwInstancesPanel({ scope, onDrill }: SwPanelProps) {
     const button = (
       <span>
         <Button
-          size="small"
           variant={tone === 'primary' ? 'contained' : 'outlined'}
           color={tone === 'inherit' ? 'inherit' : tone}
           disabled={!open || busy || !canOperate}
@@ -360,7 +359,6 @@ export default function SwInstancesPanel({ scope, onDrill }: SwPanelProps) {
     <Stack sx={{ height: '100%', minHeight: 0 }}>
       <ToggleButtonGroup
         exclusive
-        size="small"
         value={view}
         onChange={(_, next: 'registered' | 'discovery' | null) => next && setView(next)}
         sx={{ flex: 'none', mb: 1.25 }}
@@ -429,7 +427,6 @@ export default function SwInstancesPanel({ scope, onDrill }: SwPanelProps) {
                   title={selected.host_name}
                   titleAdornment={
                     <Chip
-                      size="small"
                       variant="outlined"
                       color={SW_STATE_COLOR[state]}
                       label={t(`software.states.${state}`)}
@@ -511,7 +508,6 @@ export default function SwInstancesPanel({ scope, onDrill }: SwPanelProps) {
                         />
                       </Box>
                       <Button
-                        size="small"
                         variant="contained"
                         onClick={() => {
                           setBusy(true);
@@ -529,7 +525,7 @@ export default function SwInstancesPanel({ scope, onDrill }: SwPanelProps) {
                       >
                         {t('common:action.save')}
                       </Button>
-                      <Button size="small" onClick={() => setOrgEdit(null)}>
+                      <Button onClick={() => setOrgEdit(null)}>
                         {t('common:action.cancel')}
                       </Button>
                     </Stack>
@@ -587,7 +583,6 @@ export default function SwInstancesPanel({ scope, onDrill }: SwPanelProps) {
                       >
                         <span>
                           <Button
-                            size="small"
                             variant="outlined"
                             color="error"
                             disabled={!forceStopOpen || busy}
@@ -653,7 +648,6 @@ export default function SwInstancesPanel({ scope, onDrill }: SwPanelProps) {
                       <Stack direction="row" spacing={1.25} sx={{ flexWrap: 'wrap', gap: 1.25 }}>
                         <TextField
                           select
-                          size="small"
                           label={t('software.packages.title')}
                           sx={{ minWidth: 190 }}
                           disabled={install.lockedPackage}
@@ -670,7 +664,6 @@ export default function SwInstancesPanel({ scope, onDrill }: SwPanelProps) {
                         </TextField>
                         <TextField
                           select
-                          size="small"
                           label={t('swPackages.columns.version')}
                           sx={{ minWidth: 150 }}
                           value={install.version}
@@ -713,7 +706,6 @@ export default function SwInstancesPanel({ scope, onDrill }: SwPanelProps) {
                     <Button
                       variant="outlined"
                       color="inherit"
-                      size="small"
                       onClick={() =>
                         onDrill('packages', {
                           packageId: selected.package_id,

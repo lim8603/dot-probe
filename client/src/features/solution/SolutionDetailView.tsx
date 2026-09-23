@@ -501,7 +501,6 @@ export default function SolutionDetailView({ onChanged }: { onChanged?: () => vo
             {/* 뒤로 가기는 없다 — 목록이 바로 왼쪽에 있다(TASK-178 S1). */}
             <Typography variant="h6">{solution.name}</Typography>
             <Chip
-              size="small"
               label={t(`solutions.lifecycle.${lifecycle}`, { defaultValue: lifecycle })}
               color={chip.color}
               variant={chip.variant}
@@ -509,7 +508,6 @@ export default function SolutionDetailView({ onChanged }: { onChanged?: () => vo
             />
             {isLive && (
               <Chip
-                size="small"
                 color={running ? 'success' : 'default'}
                 variant="outlined"
                 label={solution.state}
@@ -521,7 +519,6 @@ export default function SolutionDetailView({ onChanged }: { onChanged?: () => vo
                 말하고 있어, 같은 낱말의 칩 둘은 정보가 아니라 소음이다. */}
             {!isLive && (
               <Chip
-                size="small"
                 variant="outlined"
                 label={t(`solutions.runMode.${runModeOf(solution.environment_profile)}`)}
                 data-testid="solution-run-mode-chip"
@@ -540,7 +537,6 @@ export default function SolutionDetailView({ onChanged }: { onChanged?: () => vo
               {canWrite && (
                 <HeaderAction reason={isDraft ? null : t('detail.reasons.notDraft')}>
                   <Button
-                    size="small"
                     variant="outlined"
                     color="inherit"
                     startIcon={<EditIcon />}
@@ -560,7 +556,6 @@ export default function SolutionDetailView({ onChanged }: { onChanged?: () => vo
               )}
               {canWrite && (
                 <Button
-                  size="small"
                   variant="outlined"
                   color="inherit"
                   startIcon={<ContentCopyIcon />}
@@ -573,7 +568,6 @@ export default function SolutionDetailView({ onChanged }: { onChanged?: () => vo
               {/* 참조표는 라이프사이클과 무관하게 낸다(#195 D9) — 초안은 시트 머리가 「승격 전」을 말한다. */}
               <HeaderAction reason={isDraft ? t('detail.referenceSheetHint') : null} asHint>
                 <Button
-                  size="small"
                   variant="outlined"
                   color="inherit"
                   disabled={sheetBusy}
@@ -593,7 +587,6 @@ export default function SolutionDetailView({ onChanged }: { onChanged?: () => vo
               {canOperate && (
                 <HeaderAction reason={isRetired ? t('detail.reasons.retired') : null}>
                   <Button
-                    size="small"
                     variant="outlined"
                     color={running ? 'error' : 'primary'}
                     startIcon={running ? <StopIcon /> : <PlayArrowIcon />}
@@ -794,7 +787,7 @@ function MasterDeclarationRow({
           </Typography>
         )}
         {declaredIds.map((id) => (
-          <Chip key={id} size="small" variant="outlined" label={nameOf(id)} />
+          <Chip key={id} variant="outlined" label={nameOf(id)} />
         ))}
       </Stack>
     );
@@ -809,7 +802,7 @@ function MasterDeclarationRow({
           </Typography>
         )}
         {pins.map((pin) => (
-          <Chip key={`${pin.id}@${pin.version}`} size="small" variant="outlined" label={`${nameOf(pin.id)}@v${pin.version}`} />
+          <Chip key={`${pin.id}@${pin.version}`} variant="outlined" label={`${nameOf(pin.id)}@v${pin.version}`} />
         ))}
       </Stack>
     );
@@ -826,7 +819,6 @@ function MasterDeclarationRow({
         {declaredIds.map((id) => (
           <Chip
             key={id}
-            size="small"
             variant="outlined"
             sx={{ borderStyle: 'dashed', color: 'text.secondary' }}
             label={
@@ -847,7 +839,6 @@ function MasterDeclarationRow({
     <Stack spacing={0.5} sx={{ minWidth: 320 }} data-testid={`${testId}-editor`}>
       <Autocomplete
         multiple
-        size="small"
         options={options}
         getOptionLabel={(o) => o.name}
         isOptionEqualToValue={(a, b) => a.id === b.id}
@@ -1066,7 +1057,6 @@ function CompositionTab({
         <Stack spacing={0.5} sx={{ minWidth: 320 }}>
           <Autocomplete
             multiple
-            size="small"
             options={swPackages}
             getOptionLabel={(p) => p.name}
             isOptionEqualToValue={(a, b) => a.id === b.id}
@@ -1108,7 +1098,6 @@ function CompositionTab({
           {swReleasePins.map((pin) => (
             <Chip
               key={`${pin.package_id}@${pin.version}`}
-              size="small"
               variant="outlined"
               label={`${swPackages.find((p) => p.id === pin.package_id)?.name ?? shortHash(pin.package_id)}@${pin.version}`}
             />
@@ -1124,7 +1113,6 @@ function CompositionTab({
           {pinned.map((p, index) => (
             <Chip
               key={pinnedIds[index]}
-              size="small"
               label={p ? p.name : shortHash(pinnedIds[index])}
             />
           ))}
@@ -1147,7 +1135,6 @@ function CompositionTab({
             {overlayProtocolRefs.map((id) => (
               <Chip
                 key={id}
-                size="small"
                 variant="outlined"
                 sx={{ borderStyle: 'dashed', color: 'text.secondary' }}
                 label={
@@ -1174,7 +1161,7 @@ function CompositionTab({
               </Typography>
             )}
             {protocolPins.map((pin) => (
-              <Chip key={`${pin.protocol_id}@${pin.version}`} size="small" variant="outlined" label={`${protocolName(pin.protocol_id)}@v${pin.version}`} />
+              <Chip key={`${pin.protocol_id}@${pin.version}`} variant="outlined" label={`${protocolName(pin.protocol_id)}@v${pin.version}`} />
             ))}
           </Stack>
         ),
@@ -1335,7 +1322,7 @@ function RobotsTab({
         useFlexGap
         data-testid="solution-run-mode-mirror"
       >
-        <Chip size="small" variant="outlined" label={t(`solutions.runMode.${runMode}`)} />
+        <Chip variant="outlined" label={t(`solutions.runMode.${runMode}`)} />
         {runMode === 'SIMULATION' && (
           <Typography variant="caption" color={simNames.length > 0 ? 'text.secondary' : 'warning.main'}>
             {simNames.length > 0 ? simNames.join(' · ') : t('detail.manifest.runModeSimulators')}
@@ -1356,7 +1343,6 @@ function RobotsTab({
         <Stack direction="row" spacing={1.5} alignItems="center">
           <Autocomplete
             multiple
-            size="small"
             options={candidates}
             groupBy={(u) => modelName(u.model_id)}
             getOptionLabel={(u) => u.serial_number}
@@ -1368,13 +1354,13 @@ function RobotsTab({
             sx={{ flex: 1 }}
             data-testid="robot-assign-picker"
           />
-          <Button variant="contained" size="small" disabled={busy || picked.length === 0} onClick={addPicked}>
+          <Button variant="contained" disabled={busy || picked.length === 0} onClick={addPicked}>
             {t('detail.robots.add')}
           </Button>
         </Stack>
       )}
 
-      <Table size="small">
+      <Table>
         <TableHead>
           <TableRow>
             <TableCell>{t('detail.robots.model')}</TableCell>
@@ -1400,7 +1386,6 @@ function RobotsTab({
                   {row.instances.map((id) => (
                     <Chip
                       key={id}
-                      size="small"
                       label={unitName(id)}
 
                       onDelete={editable && !busy ? () => removeUnit(id) : undefined}
@@ -1481,7 +1466,7 @@ function PoliciesTab({
         slotProps={{ input: { sx: { fontFamily: MONO_FONT, fontSize: 13 } } }}
       />
       <Box>
-        <Button variant="contained" size="small" disabled={busy} onClick={savePolicies}>
+        <Button variant="contained" disabled={busy} onClick={savePolicies}>
           {t('detail.policies.save')}
         </Button>
       </Box>
@@ -1516,7 +1501,7 @@ function HistoryTab({ solutionId, version }: { solutionId: string; version: numb
   if (loadError) return <Alert severity="error">{loadError}</Alert>;
 
   return (
-    <Table size="small">
+    <Table>
       <TableHead>
         <TableRow>
           <TableCell sx={{ width: 180 }}>{t('detail.history.time')}</TableCell>
@@ -1549,7 +1534,6 @@ function HistoryTab({ solutionId, version }: { solutionId: string; version: numb
               </TableCell>
               <TableCell>
                 <Chip
-                  size="small"
                   variant="outlined"
                   label={t(`detail.history.actions.${entry.action}`, { defaultValue: entry.action })}
                 />
@@ -1605,7 +1589,6 @@ function RepinDialog({
         <TextField
           select
           fullWidth
-          size="small"
           label={t('detail.repin.mapVersion')}
           value={selectedVersion}
           onChange={(e) => setSelectedVersion(e.target.value)}

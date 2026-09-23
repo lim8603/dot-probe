@@ -126,7 +126,6 @@ export default function SwReleasesPanel({ scope, onDrill }: SwPanelProps) {
           {parseOsList(String(params.value ?? '')).map((os) => (
             <Chip
               key={os}
-              size="small"
               variant="outlined"
               label={t(`swPackages.os.${os}`, { defaultValue: os })}
             />
@@ -205,10 +204,10 @@ export default function SwReleasesPanel({ scope, onDrill }: SwPanelProps) {
               title={`${selected.package_name} ${selected.version}`}
               titleAdornment={
                 <>
-                  <Chip size="small" variant="outlined" label={t('swPackages.detail.immutable')} />
+                  <Chip variant="outlined" label={t('swPackages.detail.immutable')} />
                   {/* 저장된 빌드는 전부 서명 검증을 통과한 것이다 (BR-SOL-04) —
                       그래서 이 칩은 상수다. 검증 실패는 등록 자체가 안 된다. */}
-                  <Chip size="small" color="success" variant="outlined" label={t('swPackages.verified')} />
+                  <Chip color="success" variant="outlined" label={t('swPackages.verified')} />
                 </>
               }
               subtitle={t(`swPackages.targets.${selected.target_device_type}`, {
@@ -296,7 +295,6 @@ export default function SwReleasesPanel({ scope, onDrill }: SwPanelProps) {
                 <Button
                   variant="outlined"
                   color="inherit"
-                  size="small"
                   onClick={() =>
                     onDrill('instances', {
                       packageId: selected.package_id,
@@ -311,7 +309,6 @@ export default function SwReleasesPanel({ scope, onDrill }: SwPanelProps) {
                 <Button
                   variant="outlined"
                   color="inherit"
-                  size="small"
                   onClick={() =>
                     onDrill('packages', {
                       packageId: selected.package_id,

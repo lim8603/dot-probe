@@ -98,7 +98,6 @@ export default function OverrideSwitch({
           {/* 비활성 요소는 이벤트를 내지 않아 Tooltip 이 붙지 않는다 — span 으로 싼다. */}
           <Box component="span" sx={{ display: 'inline-flex' }}>
             <Switch
-              size="small"
               checked={enabled}
               disabled={!canWrite || busy}
               onChange={(e) => onToggle(e.target.checked)}
@@ -122,7 +121,6 @@ export default function OverrideSwitch({
           사유 칸을 띄우면 무엇에 대한 사유인지 알 수 없다. */}
       {override && canWrite && (
         <TextField
-          size="small"
           fullWidth
           value={reason}
           placeholder={t('override.reasonPlaceholder')}
@@ -159,7 +157,6 @@ export default function OverrideSwitch({
       {/* 되돌릴 것이 있을 때만 — 설계값과 실효값이 같으면 누를 이유가 없다. */}
       {override && canWrite && (
         <Button
-          size="small"
           variant="text"
           onClick={onRevert}
           disabled={busy}

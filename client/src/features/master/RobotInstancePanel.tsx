@@ -124,7 +124,6 @@ function SeedNodePicker({
       {placements.length > 1 && (
         <TextField
           select
-          size="small"
           label={t('robots.instances.form.nodeSolution')}
           value={solutionId ?? ''}
           onChange={(e) => setSolutionId(e.target.value)}
@@ -139,7 +138,6 @@ function SeedNodePicker({
       )}
       <TextField
         select
-        size="small"
         label={t('robots.instances.form.node')}
         value={current}
         onChange={(e) => {
@@ -359,7 +357,7 @@ export default function RobotInstancePanel({
         renderCell: (params) => {
           const overrides = asStringArray(params.value);
           return overrides.length > 0 ? (
-            <Chip label={t('robots.instances.overridden', { count: overrides.length })} size="small" color="warning" variant="outlined" />
+            <Chip label={t('robots.instances.overridden', { count: overrides.length })} color="warning" variant="outlined" />
           ) : (
             <Typography variant="caption" color="text.disabled">
               {t('robots.instances.inherited')}
@@ -378,13 +376,11 @@ export default function RobotInstancePanel({
           const pose = asSeedPose(params.value);
           return pose ? (
             <Chip
-              size="small"
               label={`(${pose.x.toFixed(1)}, ${pose.y.toFixed(1)})`}
               sx={{ height: 22, fontSize: 11.5 }}
             />
           ) : (
             <Chip
-              size="small"
               variant="outlined"
               label={t('robots.instances.seedUnset')}
               sx={{ height: 22, fontSize: 11.5, color: 'text.disabled', borderStyle: 'dashed' }}
@@ -571,7 +567,7 @@ export default function RobotInstancePanel({
               onChange={(_, value) => field.onChange(normalizeChips(value))}
               renderTags={(value, getTagProps) =>
                 value.map((option, index) => (
-                  <Chip label={option} size="small" {...getTagProps({ index })} key={option} />
+                  <Chip label={option} {...getTagProps({ index })} key={option} />
                 ))
               }
               renderInput={(params) => (
@@ -615,7 +611,6 @@ export default function RobotInstancePanel({
                       fieldState.error?.message ??
                       (name === 'seed_theta' ? t('robots.instances.form.seedHelp') : undefined)
                     }
-                    size="small"
                   />
                 )}
               />

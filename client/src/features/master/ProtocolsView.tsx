@@ -372,7 +372,6 @@ export default function ProtocolsView() {
             </Box>
             {params.row.is_system && (
               <Chip
-                size="small"
                 variant="outlined"
                 label={t('protocols.system.badge')}
                 sx={{ height: 20, fontSize: 11, borderStyle: 'dashed', flex: 'none' }}
@@ -387,7 +386,7 @@ export default function ProtocolsView() {
         width: 70,
         align: 'center',
         headerAlign: 'center',
-        renderCell: (params) => <Chip size="small" variant="outlined" label={String(params.value)} sx={{ height: 20, fontSize: 11 }} />,
+        renderCell: (params) => <Chip variant="outlined" label={String(params.value)} sx={{ height: 20, fontSize: 11 }} />,
       },
       {
         field: 'referenced_by_count',
@@ -471,7 +470,6 @@ export default function ProtocolsView() {
               headerEditor={
                 editing ? (
                   <TextField
-                    size="small"
                     fullWidth
                     required
                     label={t('protocols.form.name')}
@@ -483,10 +481,10 @@ export default function ProtocolsView() {
               }
               titleAdornment={
                 <Stack direction="row" spacing={0.5}>
-                  <Chip size="small" variant="outlined" label={selected.medium} />
+                  <Chip variant="outlined" label={selected.medium} />
                   <Chip color="primary" variant="outlined" label={`v${selected.version}`} />
                   {selected.is_system && (
-                    <Chip size="small" variant="outlined" label={t('protocols.system.badge')} sx={{ borderStyle: 'dashed' }} />
+                    <Chip variant="outlined" label={t('protocols.system.badge')} sx={{ borderStyle: 'dashed' }} />
                   )}
                 </Stack>
               }
@@ -528,7 +526,6 @@ export default function ProtocolsView() {
                         editor: editing ? (
                           <TextField
                             select
-                            size="small"
                             fullWidth
                             label={t('protocols.detail.medium')}
                             value={current.medium}
@@ -548,7 +545,6 @@ export default function ProtocolsView() {
                         editor: editing ? (
                           <TextField
                             select
-                            size="small"
                             fullWidth
                             label={t('protocols.detail.contact')}
                             value={current.active_low ? 'low' : 'high'}
@@ -586,7 +582,7 @@ export default function ProtocolsView() {
               actions={
                 canWrite && !editing && tab === 'compose' ? (
                   <Stack direction="row" spacing={1}>
-                    <Button size="small" variant="outlined" color="inherit" data-protocol-action="clone" onClick={() => openClone(selected)}>
+                    <Button variant="outlined" color="inherit" data-protocol-action="clone" onClick={() => openClone(selected)}>
                       {t('protocols.detail.clone')}
                     </Button>
                   </Stack>

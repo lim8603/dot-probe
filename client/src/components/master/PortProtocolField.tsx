@@ -58,7 +58,6 @@ export default function PortProtocolField({
     <Stack spacing={0.75} sx={{ flex: 1, minWidth: 220 }} data-testid="port-protocol">
       <TextField
         select
-        size="small"
         label={t('port.protocol')}
         value={value?.protocol_id ?? ''}
         disabled={disabled}
@@ -127,7 +126,6 @@ export default function PortProtocolField({
                   {row.name}
                 </Typography>
                 <TextField
-                  size="small"
                   type="number"
                   placeholder={String(row.base)}
                   value={row.current ?? ''}

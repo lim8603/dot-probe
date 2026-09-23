@@ -51,7 +51,6 @@ export function OrganizationSelect({
     <TextField
       select
       fullWidth
-      size="small"
       label={inRow ? undefined : t('organizations.field.label')}
       sx={inRow ? COMBO_CHEVRON_LEFT_SX : undefined}
       slotProps={
@@ -147,7 +146,6 @@ export function ManufacturerSelect({
     <TextField
       select
       fullWidth
-      size="small"
       label={t('organizations.field.manufacturerLabel')}
       required={required}
       disabled={disabled}

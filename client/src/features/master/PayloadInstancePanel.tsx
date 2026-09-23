@@ -211,7 +211,6 @@ export default function PayloadInstancePanel({
             label={t(`payloads.instances.states.${String(params.value)}`, {
               defaultValue: String(params.value),
             })}
-            size="small"
             variant="outlined"
           />
         ),

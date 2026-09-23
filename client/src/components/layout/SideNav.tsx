@@ -76,7 +76,6 @@ export default function SideNav() {
       >
         <Tooltip title={collapsed ? t('nav.expand') : t('nav.collapse')}>
           <IconButton
-            size="small"
             onClick={() => dispatch(navCollapseToggled())}
             aria-label={collapsed ? t('nav.expand') : t('nav.collapse')}
             aria-expanded={!collapsed}
@@ -90,7 +89,6 @@ export default function SideNav() {
             <Tooltip title={t('nav.back')}>
               <span>
                 <IconButton
-                  size="small"
                   disabled={!history.canGoBack}
                   onClick={history.goBack}
                   aria-label={t('nav.back')}
@@ -102,7 +100,6 @@ export default function SideNav() {
             <Tooltip title={t('nav.forward')}>
               <span>
                 <IconButton
-                  size="small"
                   disabled={!history.canGoForward}
                   onClick={history.goForward}
                   aria-label={t('nav.forward')}

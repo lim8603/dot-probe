@@ -70,7 +70,7 @@ export default function FilePickField({
               </Stack>
             )}
           </Box>
-          <Button size="small" onClick={() => input.current?.click()}>
+          <Button onClick={() => input.current?.click()}>
             {t('file.replace')}
           </Button>
         </Stack>
@@ -84,7 +84,7 @@ export default function FilePickField({
           <Typography variant="body2" color="text.secondary" sx={{ flex: 1, minWidth: 0 }}>
             {t('file.none')}
           </Typography>
-          <Button variant="outlined" size="small" startIcon={<UploadIcon />} onClick={() => input.current?.click()}>
+          <Button variant="outlined" startIcon={<UploadIcon />} onClick={() => input.current?.click()}>
             {t('file.pick')}
           </Button>
         </Stack>

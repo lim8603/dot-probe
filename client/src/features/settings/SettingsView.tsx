@@ -157,7 +157,6 @@ export default function SettingsView() {
                     disabled={!canWrite || settings.loading}
                     required
                     fullWidth
-                    size="small"
                     error={!value.trim()}
                     helperText={
                       !value.trim()
@@ -195,7 +194,6 @@ export default function SettingsView() {
               }}
               disabled={!canWrite || settings.loading}
               fullWidth
-              size="small"
               type="number"
               error={ratioInvalid}
               helperText={ratioInvalid ? t('settings.gate.invalid') : t('settings.gate.chargerRatioHelp')}

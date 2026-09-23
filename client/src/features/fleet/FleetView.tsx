@@ -700,7 +700,6 @@ export default function FleetView() {
         {/* 시안 liveDropdown — 검색되는 드롭다운 + 행마다 Live 배지. 고정폭:
             minWidth 만 두면 고른 라이브의 글자 수가 폭을 정해 흔들린다(#133). */}
         <Autocomplete
-          size="small"
           options={lives}
           value={live}
           onChange={(_, picked) => setPickedId(picked?.id ?? null)}
@@ -720,7 +719,6 @@ export default function FleetView() {
               </Typography>
               <Chip
                 label={t('live.badge')}
-                size="small"
                 color="success"
                 variant="outlined"
                 sx={{ height: 18, fontSize: 10.5 }}
@@ -759,7 +757,6 @@ export default function FleetView() {
             <Chip
               label={t(`connection.${connectionStatus}`, { ns: 'common' })}
               color={CONN_COLOR[connectionStatus]}
-              size="small"
             />
             {frame && (
               <Typography variant="body2" sx={{ color: '#F57C00', fontWeight: 700 }}>

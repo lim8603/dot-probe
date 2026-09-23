@@ -160,7 +160,7 @@ export default function BackgroundEditorView() {
         ) : (
           <>
             <HeaderBand>
-              <Button size="small" variant="outlined" color="inherit" onClick={() => close({ selectId: id })} data-testid="background-editor-close">
+              <Button variant="outlined" color="inherit" onClick={() => close({ selectId: id })} data-testid="background-editor-close">
                 {t('backgrounds.editor.close')}
               </Button>
               <Typography variant="subtitle1" fontWeight={700} noWrap>
@@ -476,20 +476,19 @@ function EditorBody({
     <>
       <HeaderBand>
         <Tooltip title={t('backgrounds.editor.closeTip')}>
-          <Button size="small" variant="outlined" color="inherit" onClick={requestClose} data-testid="background-editor-close" sx={{ whiteSpace: 'nowrap' }}>
+          <Button variant="outlined" color="inherit" onClick={requestClose} data-testid="background-editor-close" sx={{ whiteSpace: 'nowrap' }}>
             {t('backgrounds.editor.close')}
           </Button>
         </Tooltip>
         <Typography variant="subtitle1" fontWeight={700} noWrap>
           {mapName}
         </Typography>
-        <Chip size="small" label={t('backgrounds.editor.from', { version: fromVersion.version_no })} data-testid="background-editor-from" />
+        <Chip label={t('backgrounds.editor.from', { version: fromVersion.version_no })} data-testid="background-editor-from" />
         {raster && (
-          <Chip size="small" variant="outlined" label={t('backgrounds.editor.calibrateOnly')} data-testid="background-editor-raster" />
+          <Chip variant="outlined" label={t('backgrounds.editor.calibrateOnly')} data-testid="background-editor-raster" />
         )}
         <Box sx={{ flex: 1 }} />
         <Button
-          size="small"
           variant="outlined"
           color={ghost ? 'primary' : 'inherit'}
           aria-pressed={ghost}
@@ -503,19 +502,19 @@ function EditorBody({
           <>
             <Tooltip title={t('backgrounds.editor.undo')}>
               <span>
-                <IconButton size="small" aria-label={t('backgrounds.editor.undo')} disabled={!history.canUndo} onClick={history.undo}>
+                <IconButton aria-label={t('backgrounds.editor.undo')} disabled={!history.canUndo} onClick={history.undo}>
                   <UndoIcon fontSize="small" />
                 </IconButton>
               </span>
             </Tooltip>
             <Tooltip title={t('backgrounds.editor.redo')}>
               <span>
-                <IconButton size="small" aria-label={t('backgrounds.editor.redo')} disabled={!history.canRedo} onClick={history.redo}>
+                <IconButton aria-label={t('backgrounds.editor.redo')} disabled={!history.canRedo} onClick={history.redo}>
                   <RedoIcon fontSize="small" />
                 </IconButton>
               </span>
             </Tooltip>
-            <Button variant="contained" size="small" disabled={!history.dirty} onClick={() => setSaveOpen(true)} data-testid="background-editor-save">
+            <Button variant="contained" disabled={!history.dirty} onClick={() => setSaveOpen(true)} data-testid="background-editor-save">
               {t('backgrounds.editor.save')}
             </Button>
           </>
@@ -643,7 +642,7 @@ function EditorBody({
               const row = changeRow(change);
               return (
                 <Stack key={change.kind} direction="row" spacing={1} alignItems="center" data-testid={`background-change-${change.kind}`}>
-                  <Chip size="small" variant="outlined" color={row.calibrate ? 'primary' : 'default'} label={row.kind} sx={{ height: 19, fontSize: 11, fontWeight: 700 }} />
+                  <Chip variant="outlined" color={row.calibrate ? 'primary' : 'default'} label={row.kind} sx={{ height: 19, fontSize: 11, fontWeight: 700 }} />
                   <Typography variant="body2" noWrap>
                     {row.text}
                   </Typography>
@@ -711,7 +710,6 @@ function RailButton({
   return (
     <Tooltip title={label} placement="right">
       <IconButton
-        size="small"
         color={on ? 'primary' : 'default'}
         aria-pressed={on}
         aria-label={label}

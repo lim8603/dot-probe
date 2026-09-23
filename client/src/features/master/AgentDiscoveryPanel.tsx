@@ -344,13 +344,12 @@ export default function AgentDiscoveryPanel({ onApproved }: Props) {
       <Stack spacing={1} sx={{ flex: 1, minWidth: 0, minHeight: 0 }}>
         <Stack direction="row" spacing={1} sx={{ alignItems: 'center' }}>
           <TextField
-            size="small"
             fullWidth
             placeholder={t('software.discovery.searchPlaceholder')}
             value={query}
             onChange={(e) => setQuery(e.target.value)}
           />
-          <Button variant="outlined" color="inherit" size="small" onClick={rescan} disabled={scanning}>
+          <Button variant="outlined" color="inherit" onClick={rescan} disabled={scanning}>
             {t(scanning ? 'software.discovery.scanning' : 'software.discovery.rescan')}
           </Button>
         </Stack>
@@ -388,7 +387,6 @@ export default function AgentDiscoveryPanel({ onApproved }: Props) {
                     {candidate.host_name}
                   </Typography>
                   <Chip
-                    size="small"
                     variant="outlined"
                     color={candidate.already_registered ? 'default' : 'primary'}
                     label={t(
@@ -400,12 +398,11 @@ export default function AgentDiscoveryPanel({ onApproved }: Props) {
                   {/* 어느 갈래로 보였는가 — *"mDNS 로만 보인다"* 는 브로드캐스트가
                       막혔다는 뜻이고, 그 반대는 멀티캐스트가 막혔다는 뜻이다. */}
                   {candidate.via.map((via) => (
-                    <Chip key={via} size="small" variant="outlined" label={via} />
+                    <Chip key={via} variant="outlined" label={via} />
                   ))}
                   {/* 같은 id 가 여러 주소에서 답했다 — SSD 를 복제해 만든 기계들이다. */}
                   {candidate.clone_addresses.length > 0 && (
                     <Chip
-                      size="small"
                       color="warning"
                       label={t('software.discovery.clonedChip', {
                         count: candidate.clone_addresses.length + 1,
@@ -617,7 +614,6 @@ export default function AgentDiscoveryPanel({ onApproved }: Props) {
                 </Typography>
                 <ToggleButtonGroup
                   exclusive
-                  size="small"
                   value={rebindTo === null ? 'new' : 'rebind'}
                   onChange={(_, next: 'new' | 'rebind' | null) => {
                     if (!next) return;
@@ -655,7 +651,6 @@ export default function AgentDiscoveryPanel({ onApproved }: Props) {
                 )}
                 <TextField
                   select
-                  size="small"
                   fullWidth
                   required
                   label={t('software.discovery.rebindTarget')}
@@ -698,7 +693,6 @@ export default function AgentDiscoveryPanel({ onApproved }: Props) {
             ) : (
               <>
                 <TextField
-                  size="small"
                   fullWidth
                   required
                   label={t('software.discovery.hostName')}
@@ -708,7 +702,6 @@ export default function AgentDiscoveryPanel({ onApproved }: Props) {
                 />
                 {draft.manual && (
                   <TextField
-                    size="small"
                     fullWidth
                     label={t('software.discovery.hostAddress')}
                     helperText={t('software.discovery.hostAddressHelp')}
@@ -730,7 +723,6 @@ export default function AgentDiscoveryPanel({ onApproved }: Props) {
                   </Typography>
                   <ToggleButtonGroup
                     exclusive
-                    size="small"
                     value={draft.hostKind}
                     onChange={(_, next: SwHostKind | null) =>
                       next &&
@@ -752,7 +744,6 @@ export default function AgentDiscoveryPanel({ onApproved }: Props) {
                 {draft.hostKind === 'Robot' && (
                   <TextField
                     select
-                    size="small"
                     fullWidth
                     required
                     label={t('software.discovery.robot')}
@@ -769,7 +760,6 @@ export default function AgentDiscoveryPanel({ onApproved }: Props) {
                 {draft.hostKind === 'Equipment' && (
                   <TextField
                     select
-                    size="small"
                     fullWidth
                     required
                     label={t('software.discovery.equipment')}
@@ -785,7 +775,6 @@ export default function AgentDiscoveryPanel({ onApproved }: Props) {
                 )}
                 <TextField
                   select
-                  size="small"
                   fullWidth
                   required
                   label={t('software.discovery.release')}
@@ -814,7 +803,6 @@ export default function AgentDiscoveryPanel({ onApproved }: Props) {
                 {draft.manual && (
                   <TextField
                     select
-                    size="small"
                     fullWidth
                     required
                     disabled={!draft.releaseId}

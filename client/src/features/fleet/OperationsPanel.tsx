@@ -359,7 +359,6 @@ export default function OperationsPanel({
         sx={{ height: '100%', minHeight: 0, pt: 1.5, pb: 1.75 }}
       >
         <IconButton
-          size="small"
           onClick={onToggleCollapse}
           aria-label={t('ops.expand')}
           aria-expanded={false}
@@ -446,7 +445,6 @@ export default function OperationsPanel({
         )}
         <Box sx={{ flexGrow: 1 }} />
         <IconButton
-          size="small"
           onClick={onToggleCollapse}
           aria-label={t('ops.collapse')}
           aria-expanded
@@ -464,7 +462,6 @@ export default function OperationsPanel({
         {FILTERS.map((key) => {
           const chip = (
             <Chip
-              size="small"
               data-chip={key}
               label={t(`filter.${key}`)}
               color={filter === key ? 'primary' : 'default'}
@@ -565,7 +562,6 @@ export default function OperationsPanel({
             {onLoadMore && moreAvailable && (
               <Box sx={{ display: 'flex', justifyContent: 'center', pt: 1 }}>
                 <Button
-                  size="small"
                   variant="text"
                   onClick={onLoadMore}
                   disabled={moreLoading}
@@ -593,7 +589,6 @@ export default function OperationsPanel({
             <Button
               data-primary-action
               fullWidth
-              size="small"
               variant="contained"
               disabled={!primaryEnabled}
               onClick={primaryEnabled ? onPrimary : undefined}
@@ -605,7 +600,6 @@ export default function OperationsPanel({
           </Box>
         </Tooltip>
         <IconButton
-          size="small"
           onClick={(e) => setMenuAnchor(e.currentTarget)}
           sx={{ width: 34, height: 34, borderRadius: 2, border: '1px solid', borderColor: 'divider' }}
           aria-label={t('control.more')}
@@ -1071,7 +1065,6 @@ function RobotRoster({
               </Typography>
             </Stack>
             <Chip
-              size="small"
               label={robot.status ? t(`status.${robot.status}`) : t('status.unknown')}
               color={tone === 'disabled' ? 'default' : tone}
               variant={tone === 'disabled' ? 'outlined' : 'filled'}

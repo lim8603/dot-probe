@@ -57,7 +57,7 @@ export default function ReferenceTable({
   return (
     // 참조 표 = 테두리 카드 + 머리(시안 `refTable` · TASK-189 A9) — 카드 본문 위에 맨 표가 떠 있지 않다.
     <Box sx={{ border: 1, borderColor: 'divider', borderRadius: 1.5, overflow: 'hidden' }}>
-    <Table size="small" aria-label={t('references.title')} sx={{ '& td, & th': { whiteSpace: 'nowrap', px: 1.25 } }}>
+    <Table aria-label={t('references.title')} sx={{ '& td, & th': { whiteSpace: 'nowrap', px: 1.25 } }}>
       <TableHead>
         <TableRow>
           <TableCell sx={{ width: '100%' }}>{t('references.solution')}</TableCell>
@@ -83,7 +83,6 @@ export default function ReferenceTable({
               </TableCell>
               <TableCell>
                 <Chip
-                  size="small"
                   label={t(`solutions.lifecycle.${row.lifecycle}`, { defaultValue: row.lifecycle })}
                   color={row.lifecycle === 'live' ? 'success' : 'default'}
                   variant={row.lifecycle === 'live' ? 'filled' : 'outlined'}
@@ -92,7 +91,7 @@ export default function ReferenceTable({
               </TableCell>
               <TableCell align="right">
                 {row.version == null ? (
-                  <Chip size="small" variant="outlined" label={t('references.pending')} sx={{ height: 20, fontSize: 11, borderStyle: 'dashed' }} />
+                  <Chip variant="outlined" label={t('references.pending')} sx={{ height: 20, fontSize: 11, borderStyle: 'dashed' }} />
                 ) : outdated ? (
                   // ↑ = 최신보다 낮은 핀 — 글자로도 말한다(색만으로 뜻을 싣지 않는다).
                   <Tooltip title={t('references.outdatedHint', { latest })}>

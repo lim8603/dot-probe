@@ -44,7 +44,6 @@ export default function NumberField({
   };
   return (
     <TextField
-      size="small"
       fullWidth
       value={shown}
       disabled={readOnly}

@@ -116,7 +116,6 @@ function ReservationForm({
       <DialogContent>
         <Stack sx={{ gap: 2, mt: 0.5 }}>
           <TextField
-            size="small"
             label={t('dialog.name')}
             value={name}
             onChange={(e) => setName(e.target.value)}
@@ -124,14 +123,12 @@ function ReservationForm({
           />
           <Stack direction="row" sx={{ gap: 2 }}>
             <TextField
-              size="small"
               fullWidth
               label={t('dialog.origin')}
               value={origin}
               onChange={(e) => setOrigin(e.target.value)}
             />
             <TextField
-              size="small"
               fullWidth
               label={t('dialog.destination')}
               value={destination}
@@ -140,7 +137,6 @@ function ReservationForm({
           </Stack>
           <Stack direction="row" sx={{ gap: 2 }}>
             <TextField
-              size="small"
               fullWidth
               label={t('dialog.period')}
               value={periodSecs}
@@ -150,7 +146,6 @@ function ReservationForm({
               slotProps={{ htmlInput: { inputMode: 'numeric' } }}
             />
             <TextField
-              size="small"
               fullWidth
               label={t('dialog.jitter')}
               value={jitterSecs}
@@ -161,14 +156,12 @@ function ReservationForm({
           </Stack>
           <Stack direction="row" sx={{ gap: 2 }}>
             <TextField
-              size="small"
               fullWidth
               label={t('dialog.payload')}
               value={payloadType}
               onChange={(e) => setPayloadType(e.target.value)}
             />
             <TextField
-              size="small"
               fullWidth
               select
               label={t('dialog.priority')}

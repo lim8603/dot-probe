@@ -70,7 +70,7 @@ export default function FormDialogFrame({
       <form onSubmit={onSubmit} noValidate>
         <DialogTitle sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
           {title}
-          <IconButton size="small" onClick={onClose} disabled={busy} aria-label={t('action.close')}>
+          <IconButton onClick={onClose} disabled={busy} aria-label={t('action.close')}>
             <CloseIcon fontSize="small" />
           </IconButton>
         </DialogTitle>

@@ -569,7 +569,6 @@ export default function EquipmentsView() {
                     render={({ field, fieldState }) => (
                       <TextField
                         {...field}
-                        size="small"
                         fullWidth
                         required
                         label={t('equipments.form.name')}
@@ -593,10 +592,9 @@ export default function EquipmentsView() {
               }
               titleAdornment={
                 <Stack direction="row" spacing={0.5}>
-                  <Chip size="small" variant="outlined" label={kindLabel(selected.kind)} />
+                  <Chip variant="outlined" label={kindLabel(selected.kind)} />
                   {selected.is_system && (
                     <Chip
-                      size="small"
                       variant="outlined"
                       label={t('equipments.system.badge')}
                       sx={{ borderStyle: 'dashed' }}
@@ -644,7 +642,6 @@ export default function EquipmentsView() {
                         <TextField
                           {...field}
                           select
-                          size="small"
                           fullWidth
                           label={t('equipments.form.kind')}
                           onChange={(e) => {
@@ -677,7 +674,6 @@ export default function EquipmentsView() {
                           render={({ field, fieldState }) => (
                             <TextField
                               {...field}
-                              size="small"
                               label={['W', 'D', 'H'][i]}
                               error={!!fieldState.error}
                               slotProps={{
@@ -855,7 +851,6 @@ export default function EquipmentsView() {
                 <TextField
                   {...field}
                   {...withUnit(t(`equipments.form.${name}`), { input: { inputMode: 'numeric' } })}
-                  size="small"
                   fullWidth
                   error={!!fieldState.error}
                   helperText={fieldState.error?.message}

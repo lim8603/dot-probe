@@ -224,10 +224,9 @@ export default function BackgroundAddDialog({
             summary={
               analysis && (
                 <>
-                  <Chip size="small" label={analysis.source_format} />
-                  <Chip size="small" label={formatFileSize(analysis.source_size_bytes)} />
+                  <Chip label={analysis.source_format} />
+                  <Chip label={formatFileSize(analysis.source_size_bytes)} />
                   <Chip
-                    size="small"
                     label={t('backgrounds.import.upload.layerCount', { count: analysis.layers.length })}
                   />
                 </>
@@ -239,7 +238,6 @@ export default function BackgroundAddDialog({
           <Stack direction="row" alignItems="center" spacing={1}>
             <TextField
               label={t('backgrounds.add.size')}
-              size="small"
               value={
                 analyzedSize
                   ? `${analyzedSize.width} × ${analyzedSize.height} ${analyzedSize.unit}`
@@ -249,7 +247,7 @@ export default function BackgroundAddDialog({
               disabled
               fullWidth
             />
-            <Chip size="small" variant="outlined" label={t('backgrounds.add.sizeLocked')} sx={{ flex: 'none' }} />
+            <Chip variant="outlined" label={t('backgrounds.add.sizeLocked')} sx={{ flex: 'none' }} />
           </Stack>
         </Stack>
       ) : (
@@ -260,7 +258,6 @@ export default function BackgroundAddDialog({
             onChange={(e) => setWidth(e.target.value)}
             required
             fullWidth
-            size="small"
             error={submitted && widthBad}
             helperText={submitted && widthBad ? t('backgrounds.add.validation.positive') : undefined}
           />
@@ -270,7 +267,6 @@ export default function BackgroundAddDialog({
             onChange={(e) => setHeight(e.target.value)}
             required
             fullWidth
-            size="small"
             error={submitted && heightBad}
             helperText={submitted && heightBad ? t('backgrounds.add.validation.positive') : undefined}
           />

@@ -108,7 +108,6 @@ export default function EquipmentInstancePanel({
           if (placements.length === 0) {
             return (
               <Chip
-                size="small"
                 color="warning"
                 variant="outlined"
                 label={t('equipments.instances.unplaced')}
@@ -169,7 +168,6 @@ export default function EquipmentInstancePanel({
           {t('equipments.instances.title')}
         </Typography>
         <Chip
-          size="small"
           label={crud.total}
           color="primary"
           variant="outlined"
@@ -177,7 +175,6 @@ export default function EquipmentInstancePanel({
         />
         {/* 「포트」 = 타입의 포트 배열 요약 — 개체 포트가 이 배열을 따른다(ADR-066 결정 4). */}
         <Chip
-          size="small"
           variant="outlined"
           label={portSummary ?? t('equipments.ports.none')}
           sx={{ height: 20, fontSize: 11.5, color: portSummary ? 'text.secondary' : 'text.disabled' }}

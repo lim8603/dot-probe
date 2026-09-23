@@ -239,7 +239,6 @@ export default function EquipmentUnitCard({
                 render={({ field, fieldState }) => (
                   <TextField
                     {...field}
-                    size="small"
                     fullWidth
                     error={!!fieldState.error}
                     helperText={fieldState.error?.message}
@@ -279,13 +278,12 @@ export default function EquipmentUnitCard({
                     multiple
                     freeSolo
                     fullWidth
-                    size="small"
                     options={capabilityOptions}
                     value={field.value}
                     onChange={(_, value) => field.onChange(normalizeChips(value))}
                     renderTags={(value, getTagProps) =>
                       value.map((option, index) => (
-                        <Chip label={option} size="small" {...getTagProps({ index })} key={option} />
+                        <Chip label={option} {...getTagProps({ index })} key={option} />
                       ))
                     }
                     renderInput={(params) => (
@@ -297,7 +295,7 @@ export default function EquipmentUnitCard({
             ) : capabilities.length > 0 ? (
               <Stack direction="row" spacing={0.5} flexWrap="wrap" useFlexGap justifyContent="flex-end">
                 {capabilities.map((cap) => (
-                  <Chip key={cap} label={cap} size="small" variant="outlined" />
+                  <Chip key={cap} label={cap} variant="outlined" />
                 ))}
               </Stack>
             ) : (
@@ -310,7 +308,7 @@ export default function EquipmentUnitCard({
                 {placements.join(' · ')}
               </Typography>
             ) : (
-              <Chip size="small" color="warning" variant="outlined" label={t('equipments.instances.unplaced')} />
+              <Chip color="warning" variant="outlined" label={t('equipments.instances.unplaced')} />
             )}
           </CardRow>
           <CardRow label={t('equipments.instances.columns.registeredAt')}>
@@ -324,7 +322,6 @@ export default function EquipmentUnitCard({
                 render={({ field, fieldState }) => (
                   <TextField
                     {...field}
-                    size="small"
                     fullWidth
                     multiline
                     minRows={2}

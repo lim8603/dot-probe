@@ -464,7 +464,6 @@ export default function BackgroundsView() {
                     <Tooltip title={editorBlocked ?? ''}>
                       <span>
                         <Button
-                          size="small"
                           variant="outlined"
                           color="inherit"
                           disabled={mapVersions.loading || editorBlocked !== null}
@@ -477,7 +476,6 @@ export default function BackgroundsView() {
                     </Tooltip>
                     {/* 기존 배경의 새 버전 = 파일 임포트(위저드) 전용(디자인 D-B3) — 칸의 주 액션이라 채운 primary(색 규칙). */}
                     <Button
-                      size="small"
                       variant="contained"
                       startIcon={<UploadIcon />}
                       onClick={() => openWizard(selectedBackground.id, null)}

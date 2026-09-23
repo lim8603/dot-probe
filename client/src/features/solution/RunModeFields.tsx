@@ -65,7 +65,6 @@ export function SimulatorSelect({
   return (
     <TextField
       select
-      size="small"
       label={t(`solutions.simulator.${which}`)}
       // 필수는 **라벨의 별**이 말한다 — 아직 아무것도 고르지 않은 사람에게 빨간 칸을
       // 들이대지 않는다. 정말 막는 것은 시작이고, 그때 서버가 빠진 쪽을 이름으로 부른다.

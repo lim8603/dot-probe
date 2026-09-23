@@ -114,7 +114,6 @@ export default function VersionLineagePanel({ map, pinnedHash, open, onClose }: 
                     </Typography>
                     <Tooltip title={t('lineage.copyHash')}>
                       <IconButton
-                        size="small"
                         onClick={() => void navigator.clipboard.writeText(pack.world_pack_hash)}
                         aria-label={t('lineage.copyHash')}
                       >
@@ -131,13 +130,12 @@ export default function VersionLineagePanel({ map, pinnedHash, open, onClose }: 
                         {new Date(pack.created_at).toLocaleString(i18n.language)}
                       </Typography>
                       <Chip
-                        size="small"
                         label={t('lineage.published')}
                         color="success"
                         variant="outlined"
                         icon={<LockOutlinedIcon sx={{ fontSize: 12 }} />}
                       />
-                      {isPinned && <Chip size="small" label={t('lineage.pinnedHere')} color="primary" />}
+                      {isPinned && <Chip label={t('lineage.pinnedHere')} color="primary" />}
                     </Stack>
                   }
                 />
@@ -166,7 +164,7 @@ export default function VersionLineagePanel({ map, pinnedHash, open, onClose }: 
                 }}
               />
               {newestHash && sol.world_pack_hash && sol.world_pack_hash !== newestHash && (
-                <Chip size="small" color="warning" variant="outlined" label={t('lineage.stale')} />
+                <Chip color="warning" variant="outlined" label={t('lineage.stale')} />
               )}
             </ListItem>
           ))}

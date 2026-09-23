@@ -102,7 +102,6 @@ function LayerSelect({
   return (
     <TextField
       select
-      size="small"
       fullWidth
       value={value}
       disabled={readOnly}
@@ -193,7 +192,7 @@ export function SegmentPanel({
       </PanelBlock>
       {!readOnly && (
         <Box sx={{ p: 1.75 }}>
-          <Button size="small" variant="outlined" color="error" onClick={onDelete} data-testid="segment-delete">
+          <Button variant="outlined" color="error" onClick={onDelete} data-testid="segment-delete">
             {t('backgrounds.editor.segment.delete')}
           </Button>
         </Box>
@@ -244,7 +243,6 @@ function LayerNameField({ source, layer, readOnly, onCommit }: { source: EditorS
   };
   return (
     <TextField
-      size="small"
       fullWidth
       value={draft ?? layer.name}
       disabled={readOnly}
@@ -308,7 +306,6 @@ export function LayerPanel({
               </Typography>
               <TextField
                 select
-                size="small"
                 value={layer.semantic}
                 disabled={readOnly}
                 onChange={(event) => onChange(updateLayer(source, layer.id, { semantic: event.target.value as LayerSemantic }))}
@@ -326,7 +323,6 @@ export function LayerPanel({
                 ))}
               </TextField>
               <Button
-                size="small"
                 variant="outlined"
                 color="inherit"
                 aria-pressed={off}
@@ -343,7 +339,6 @@ export function LayerPanel({
       {!readOnly && (
         <Box sx={{ p: 1.75 }}>
           <Button
-            size="small"
             variant="outlined"
             color="inherit"
             startIcon={<AddIcon />}
@@ -394,7 +389,6 @@ export function CalibratePanel({
   const pickButton = (kind: PickKind, icon: ReactNode, label: string) =>
     readOnly ? null : (
       <Button
-        size="small"
         variant="outlined"
         color={pick?.kind === kind ? 'primary' : 'inherit'}
         startIcon={icon}
@@ -486,7 +480,7 @@ export function CalibratePanel({
 
       {!readOnly && (
         <Box sx={{ p: 1.75 }}>
-          <Button size="small" variant="outlined" color="inherit" disabled={sameCrs(crs, baseline)} onClick={() => onCrs(baseline)} data-testid="calibrate-reset">
+          <Button variant="outlined" color="inherit" disabled={sameCrs(crs, baseline)} onClick={() => onCrs(baseline)} data-testid="calibrate-reset">
             {t('backgrounds.editor.calibrate.reset')}
           </Button>
         </Box>
