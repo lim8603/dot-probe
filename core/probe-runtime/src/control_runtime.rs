@@ -14,14 +14,12 @@
 //!
 //! # Relationship to the mobile control loop
 //!
-//! The existing [`ControlThread`](crate::control_thread) +
+//! The [`ControlThread`](crate::control_thread) +
 //! [`RobotRuntime`](probe_robot::runtime::RobotRuntime) pair is the de-facto
-//! reference implementation of `ControlRuntime<MobileProfile>` — it already
-//! drives a mobile base through an equivalent state machine. Folding it onto
-//! this generic skeleton is deferred to MS-009 (when concrete kinematics
-//! bundles land) to avoid a high-churn rewrite of proven hot-path code;
-//! ADR-014 places that work in the `bundles/` layer. This skeleton is built
-//! and exercised now by the attachment sub-runtime.
+//! `ControlRuntime<MobileProfile>` — it drives a mobile base through an
+//! equivalent state machine but does not embed this skeleton. Folding it on
+//! belongs with the kinematics bundles (ADR-014) rather than a rewrite of that
+//! proven hot path; the attachment sub-runtime is the instance that uses it.
 
 use probe_profile::{ControlProfile, ProfileFamily};
 
@@ -172,7 +170,7 @@ impl<P: ControlProfile> ControlRuntime<P> {
         }
     }
 
-    /// Requests a transition to `to`, enforcing [`allows`](Self::allows).
+    /// Requests a transition to `to`, enforcing `allows`.
     ///
     /// # Errors
     /// Returns `Err(current_mode)` (unchanged) if the transition is rejected.

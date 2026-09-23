@@ -5,11 +5,9 @@
 //! performing graceful shutdown.
 //!
 //! The manager does **not** own drivers directly — each spawned thread
-//! owns its driver exclusively (ownership model B, ADR-006 §(3)).
+//! owns its driver exclusively (ownership model B, ADR-006).
 //! Reconnection logic lives inside [`DeviceTask`](crate::device_task)
 //! threads; the manager is a passive lifecycle coordinator.
-//!
-//! See TASK-082 Phase B and ADR-006 Amendment 2026-04-25 §(6).
 
 use probe_device::{Connectable, DeviceDriver};
 

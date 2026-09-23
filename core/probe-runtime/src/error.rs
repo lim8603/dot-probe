@@ -9,8 +9,8 @@ pub enum RuntimeError {
     #[error("thread '{name}' panicked: {message}")]
     ThreadPanic { name: String, message: String },
 
-    /// Reserved for future supervisor integration — will be used when
-    /// supervisor reports stall via Result instead of direct shutdown.
+    /// Not produced yet: the supervisor shuts the process down on a stall
+    /// instead of returning this.
     #[error("thread '{name}' missed heartbeat (last seen {last_seen_ms} ms ago)")]
     HeartbeatTimeout { name: String, last_seen_ms: u64 },
 

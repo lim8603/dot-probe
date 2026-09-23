@@ -1,9 +1,8 @@
 //! `BrakeBinding` — safety-thread consumer that force-engages a holding /
 //! parking brake from the worst-case safety grade.
 //!
-//! TASK-103S (MS-010 — Safety integration). Closes the loop opened by
-//! TASK-089B (`BrakePort`): every safety tick the binding force-engages the
-//! brake whenever safety demands a full stop (software E-Stop /
+//! Every safety tick the binding force-engages the [`BrakePort`] brake
+//! whenever safety demands a full stop (software E-Stop /
 //! [`AlarmGrade::Emergency`] / [`AlarmGrade::Critical`]) and folds any brake
 //! transition fault back into the worst-wins alarm grade, so a brake that
 //! cannot hold escalates the robot's safety state.
@@ -25,7 +24,7 @@
 //!   [`AlarmGrade::Critical`] (terminal, requires service).
 //! - any other brake fault — a stuck-engaged
 //!   [`RELEASE_TIMEOUT`](BrakeProtectionFlags::RELEASE_TIMEOUT), a coil /
-//!   supply fault, or a snapshot reporting [`BrakeState::Fault`] — the
+//!   supply fault, or a snapshot reporting `BrakeState::Fault` — the
 //!   vehicle is still held (`Fault` counts as holding) but the brake is
 //!   degraded → [`AlarmGrade::Danger`].
 //!

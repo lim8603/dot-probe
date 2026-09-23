@@ -16,7 +16,8 @@ use crate::control_thread::{ControlCommand, WatchReceiver};
 /// Configuration for the async bridge.
 #[derive(Debug, Clone)]
 pub struct AsyncBridgeConfig {
-    /// Maximum number of event broadcast subscribers.
+    /// Broadcast buffer depth. A subscriber that falls further behind loses
+    /// the oldest events (`RecvError::Lagged`).
     pub event_capacity: usize,
     /// Polling interval for draining crossbeam channels (ms).
     pub poll_interval_ms: u64,
@@ -122,12 +123,10 @@ async fn bridge_task(mut bridge: AsyncBridge, shutdown: crate::thread::ShutdownS
                     break;
                 }
 
-                // Drain events
                 while let Ok(evt) = bridge.sync_evt_rx.try_recv() {
                     let _ = bridge.event_broadcast_tx.send(evt);
                 }
 
-                // Update pose
                 if let Some(pose) = bridge.sync_pose_rx.latest() {
                     let _ = bridge.async_pose_tx.send(*pose);
                 }
@@ -162,7 +161,6 @@ mod tests {
             shutdown.clone(),
         );
 
-        // Send command via async handle
         handle
             .command_tx
             .send(ControlCommand::Initialize)
@@ -196,7 +194,6 @@ mod tests {
 
         let mut event_rx = handle.subscribe_events();
 
-        // Send event on sync side
         sync_evt_tx
             .send(RuntimeEvent::PositionUpdated {
                 x: 1.0,
@@ -230,7 +227,6 @@ mod tests {
             shutdown.clone(),
         );
 
-        // Send pose on sync side
         pose_send.send_latest(Pose::new(3.0, 4.0, 1.0));
 
         // Wait for bridge to relay

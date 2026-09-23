@@ -1,10 +1,8 @@
-//! Generic best-effort batch-drain task (TASK-089).
+//! Generic best-effort batch-drain task.
 //!
-//! Backs both [`RecordingTask`](crate::recording) and
-//! [`MaintenanceTask`](crate::maintenance): a tokio task drains a bounded
-//! channel, batches items by size / interval, and writes each batch to a
-//! [`BatchSink`]. Factoring it here keeps the best-effort semantics in one
-//! tested place instead of duplicated per observability stream.
+//! A tokio task drains a bounded channel, batches items by size / interval,
+//! and writes each batch to a [`BatchSink`]. Every observability stream goes
+//! through it, so the best-effort semantics live in one tested place.
 //!
 //! # Lifecycle vs. the process shutdown
 //!
@@ -96,7 +94,7 @@ impl<T> BatchHandle<T> {
         self.sender.try_send(item).is_ok()
     }
 
-    /// Heartbeat for supervisor monitoring.
+    /// Heartbeat, advanced once per drain cycle.
     #[must_use]
     pub fn heartbeat(&self) -> &Heartbeat {
         &self.heartbeat
@@ -160,9 +158,9 @@ where
     }
 }
 
-#[allow(clippy::too_many_arguments)]
 // RATIONALE: thread-task body — each argument is an owned resource captured
 // for the task's lifetime (sink, receiver, paced config, stop/wake/heartbeat).
+#[allow(clippy::too_many_arguments)]
 async fn run<T, S>(
     name: &'static str,
     sink: S,

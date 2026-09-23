@@ -1,14 +1,13 @@
 //! `MaintenanceTask` — upserts [`MaintenanceRecord`]s to a [`MaintenanceStore`].
 //!
-//! TASK-089 (MS-010, ADR-006 §2 / §7). Persists the slow-moving cumulative
+//! Persists the slow-moving cumulative
 //! aggregates used for predictive maintenance (operating hours, actuation
 //! cycles, lifetime errors) to the robot-local store.
 //!
-//! Thin typed wrapper over the generic [`batch_task`](crate::batch_task) —
-//! see there for lifecycle and best-effort semantics. A producer (e.g. a
-//! periodic sampler reading each device's
-//! [`maintenance()`](probe_device::DeviceInfo::maintenance)) is expected to
-//! push records; that wiring is a follow-up and not part of this task.
+//! Thin typed wrapper over the generic [`batch_task`] —
+//! see there for lifecycle and best-effort semantics. No producer is wired
+//! yet; the intended one is a periodic sampler reading each device's
+//! [`maintenance()`](probe_device::DeviceInfo::maintenance).
 
 use probe_recording::{MaintenanceRecord, MaintenanceStore};
 

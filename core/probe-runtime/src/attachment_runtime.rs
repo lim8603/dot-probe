@@ -1,4 +1,4 @@
-//! `AttachmentRuntime` — Direct-Control attachment sub-runtime (TASK-085).
+//! `AttachmentRuntime` — Direct-Control attachment sub-runtime.
 //!
 //! The first concrete instance of the [`ControlRuntime<P>`](crate::control_runtime)
 //! skeleton ([`ProfileFamily::Attachment`]). A Direct-Control attachment
@@ -16,20 +16,18 @@
 //! - [`AttachmentRuntime`] — owns the actuator + a
 //!   [`ControlRuntime<AttachmentProfile>`], handles commands under a
 //!   [`TeleopInterlock`], and tracks lifecycle.
-//! - [`spawn`] — runs the runtime as a **tokio task** (ADR-006 §2 thread
-//!   diagram lists `AttachmentRuntime` under the tokio task pool — the three
-//!   fixed RT threads stay Safety / Control / Joystick).
+//! - [`spawn`] — runs the runtime as a **tokio task**, so the dedicated RT
+//!   threads stay Safety / Control / Joystick (ADR-006 §2).
 //!
 //! # Interlock binding
 //!
 //! Per-action interlock is consulted via [`TeleopInterlock::action_permitted`].
-//! The spawned task uses the interlock supplied at [`spawn`] time; the
-//! cross-attachment whole-robot interlock (e.g. "lift blocked while gripper
-//! gripped", which needs *another* attachment's state) is injected by the
-//! control integration when it builds the whole-robot
-//! [`AttachmentSnapshot`](crate::teleop_interlock::AttachmentSnapshot) — the
-//! same deferral the teleop binding documents. In isolation a single
-//! attachment self-interlocks from its own [`DirectActuator::snapshot`].
+//! The spawned task uses only the interlock supplied at [`spawn`] time; it does
+//! not consult its own [`DirectActuator::snapshot`]. That snapshot is exposed
+//! for building the whole-robot
+//! [`AttachmentSnapshot`], since a
+//! rule such as "lift blocked while gripper gripped" needs *another*
+//! attachment's state.
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU8, Ordering};
@@ -128,8 +126,7 @@ pub trait DirectActuator: Send {
 /// Reference [`DirectActuator`] adapter over any [`LiftPort`].
 ///
 /// The hydraulic lift / fork is the canonical Direct-Control attachment
-/// (ADR-006 §1.3). Conveyor / gripper adapters follow the same shape and are
-/// added when their drivers land under `plugins/devices/attachments/`.
+/// (ADR-006 §1.3). Conveyor / gripper adapters follow the same shape.
 pub struct LiftActuator<L: LiftPort + Send> {
     lift: L,
 }
@@ -314,9 +311,9 @@ impl AttachmentRuntime {
             AttachmentState::Idle => RuntimeMode::Idle,
             AttachmentState::Working => RuntimeMode::Active,
             AttachmentState::Holding => RuntimeMode::Holding,
-            // Error — and, since `AttachmentState` is `#[non_exhaustive]`
-            // (ADR-019 semver), any unknown state — maps to Error, held
-            // until an operator `Clear`.
+            // Error — and, since `AttachmentState` is `#[non_exhaustive]`,
+            // any unknown state — maps to Error, held until an operator
+            // `Clear`.
             _ => RuntimeMode::Error,
         };
         // Ignore rejection: target is always reachable from an operational mode.
@@ -400,7 +397,7 @@ impl AttachmentRuntimeHandle {
         self.mode.get()
     }
 
-    /// Heartbeat counter for supervisor monitoring.
+    /// Heartbeat counter, advanced once per cycle.
     #[must_use]
     pub fn heartbeat(&self) -> &Heartbeat {
         &self.heartbeat

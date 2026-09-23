@@ -34,7 +34,7 @@ pub struct RobotProcessConfig {
     pub safety: SafetyThreadConfig,
     pub async_bridge: AsyncBridgeConfig,
     pub supervisor: SupervisorConfig,
-    /// Optional safety brake bound to the safety thread (TASK-103S). The
+    /// Optional safety brake bound to the safety thread. The
     /// safety loop force-engages it on a full-stop condition. `None` for a
     /// vehicle configured without a safety brake.
     pub brake: Option<BrakeBinding>,
@@ -54,7 +54,7 @@ impl RobotProcessConfig {
         }
     }
 
-    /// Bind a safety brake to the safety thread (TASK-103S).
+    /// Bind a safety brake to the safety thread.
     #[must_use]
     pub fn with_brake(mut self, brake: BrakeBinding) -> Self {
         self.brake = Some(brake);
@@ -96,10 +96,10 @@ pub struct RobotProcess {
     /// post-spawn via [`RobotProcess::attach_attachment_runtime`]. A robot may
     /// carry more than one (e.g. a lift + a conveyor).
     attachment_handles: Vec<AttachmentRuntimeHandle>,
-    /// Optional time-series recording task (TASK-089), attached post-spawn
+    /// Optional time-series recording task, attached post-spawn
     /// via [`RobotProcess::attach_recording`].
     recording_handle: Option<RecordingHandle>,
-    /// Optional predictive-maintenance task (TASK-089), attached post-spawn
+    /// Optional predictive-maintenance task, attached post-spawn
     /// via [`RobotProcess::attach_maintenance`].
     maintenance_handle: Option<MaintenanceHandle>,
     pub async_handle: AsyncHandle,
@@ -153,9 +153,8 @@ impl RobotProcess {
         );
 
         // 3. Async bridge — takes ownership of pose_rx from control handle.
-        // `control_thread::spawn` always fills this and we are its only caller,
-        // three lines after it returned, so the `None` arm is unreachable
-        // without an edit to that function (RSK-014 (3) / TASK-140).
+        // `control_thread::spawn` always fills it and nothing has taken it
+        // yet, so the `None` arm is unreachable.
         #[expect(
             clippy::expect_used,
             reason = "unreachable: control_thread::spawn always populates pose_rx and this is its only taker"
@@ -218,9 +217,9 @@ impl RobotProcess {
             tracing::warn!("RobotProcess: joystick already attached — ignoring second attach");
             return;
         }
-        // **제어 루프가 이미 보고 있는 자리**에 쓴다 (TASK-168 ③). 새 자리를 만들면
-        // 조이스틱은 멀쩡히 돌고 루프는 영원히 중립을 읽어, 사람이 로봇을 모는 동안에도
-        // 모드가 `Automatic` 으로 남는다 — 이 Task 가 고친 그 결함이 그대로 되살아난다.
+        // Write into the slot the control loop is **already reading**. A fresh
+        // slot would leave the joystick running while the loop reads neutral
+        // forever, so the mode would stay `Automatic` while a person drives.
         let manual_input = self
             .control_handle
             .as_ref()
@@ -277,7 +276,7 @@ impl RobotProcess {
         &self.attachment_handles
     }
 
-    /// Attach the time-series recording task (TASK-089), spawning its tokio
+    /// Attach the time-series recording task, spawning its tokio
     /// task. Optional and post-spawn. The task shares the process
     /// [`ShutdownSignal`] and is joined last during
     /// [`shutdown`](Self::shutdown) so it drains the final samples produced
@@ -303,7 +302,7 @@ impl RobotProcess {
         self.recording_handle.as_ref()
     }
 
-    /// Attach the predictive-maintenance task (TASK-089), spawning its tokio
+    /// Attach the predictive-maintenance task, spawning its tokio
     /// task. Optional and post-spawn, mirroring
     /// [`attach_recording`](Self::attach_recording).
     ///
@@ -400,7 +399,6 @@ impl RobotProcess {
 
         // Join control thread (includes algorithm threads)
         if let Some(ctrl) = self.control_handle.take() {
-            // Use tokio::task::spawn_blocking to avoid blocking the async runtime
             tokio::task::spawn_blocking(move || ctrl.join())
                 .await
                 .map_err(|e| RuntimeError::ThreadPanic {
@@ -553,8 +551,8 @@ mod tests {
     }
 
     impl DeviceInfo for StubDevice {
-        #[allow(clippy::unnecessary_literal_bound)]
         // RATIONALE: trait signature returns `&str`, literal is acceptable for test stubs.
+        #[allow(clippy::unnecessary_literal_bound)]
         fn device_id(&self) -> &str {
             "stub-dev"
         }
@@ -632,10 +630,10 @@ mod tests {
     }
 
     #[tokio::test]
-    #[allow(clippy::float_cmp)]
     // RATIONALE: literal pass-through — the injected axis literal is
     // republished verbatim through the shared command, so byte-exact
     // equality is the intended assertion.
+    #[allow(clippy::float_cmp)]
     async fn spawn_with_joystick_and_shutdown() {
         use crate::joystick_thread::JoystickThreadConfig;
         use probe_device::{JoyStick, JoystickCapability, JoystickState, StubJoystick};
@@ -781,7 +779,7 @@ mod tests {
         assert_eq!(store.len(), 1);
     }
 
-    // Shared-sink test adapters (mirror the recording/maintenance module tests).
+    // Shared-sink test adapters.
     struct RecSink(std::sync::Arc<probe_recording::MemorySink>);
     #[async_trait::async_trait]
     impl probe_recording::RecordingSink for RecSink {

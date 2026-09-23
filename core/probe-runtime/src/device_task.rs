@@ -9,8 +9,7 @@
 //!   that share a bus connection managed externally.
 //!
 //! Both follow the same core pattern: each tick calls `driver.read()`
-//! then `driver.write()`, advancing a [`Heartbeat`] counter for
-//! supervisor monitoring.
+//! then `driver.write()` and advances a [`Heartbeat`] counter.
 //!
 //! # State Machine (Connectable)
 //!
@@ -22,12 +21,12 @@
 //!      └─────────────────────────┴── disconnect ────┘
 //!                                     + retry
 //!
-//! connect_failures ≥ max_connect_retries → Error
-//! cycle_failures ≥ max_cycle_failures → Error
+//! connect_failures ≥ max_connect_retries → one reset(), then Error
+//! cycle_failures ≥ max_cycle_failures → one reset(), then Error
 //! ShutdownSignal → ShuttingDown → exit
 //! ```
 //!
-//! See TASK-082 Phase B and ADR-006 Amendment 2026-04-25 §(4).
+//! The single `reset()` is shared by both counters. See ADR-006.
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
@@ -85,7 +84,7 @@ impl std::fmt::Display for DeviceState {
 ///
 /// A single `Arc<AtomicU8>`: one value, published and read on its own, so an
 /// atomic is the whole story here. Signals that must agree with each other go
-/// through [`SharedHealth`](crate::thread::SharedHealth) instead (RSK-011).
+/// through [`SharedHealth`](crate::thread::SharedHealth) instead.
 #[derive(Debug, Clone)]
 pub struct SharedDeviceState {
     state: Arc<AtomicU8>,
@@ -215,7 +214,7 @@ impl DeviceTaskHandle {
         self.shared_state.get()
     }
 
-    /// Heartbeat counter for supervisor monitoring.
+    /// Heartbeat counter, advanced on every successful cycle.
     #[must_use]
     pub fn heartbeat(&self) -> &Heartbeat {
         &self.heartbeat
@@ -284,7 +283,7 @@ impl SensorUpdateTaskHandle {
         self.shared_state.get()
     }
 
-    /// Heartbeat counter for supervisor monitoring.
+    /// Heartbeat counter, advanced on every cycle.
     #[must_use]
     pub fn heartbeat(&self) -> &Heartbeat {
         &self.heartbeat
@@ -988,16 +987,16 @@ mod tests {
 
     #[test]
     fn connectable_task_cycle_failures_error_after_reset_exhausted() {
-        // fail_all_reads stays true (reset doesn't clear it because
-        // we use a stub that keeps fail_connect = true after reset fail)
+        // Reads always fail and reset() succeeds without fixing them, so the
+        // one reset is spent and the task ends in Error.
         struct PersistentFailDriver {
             connected: bool,
         }
 
         impl DeviceInfo for PersistentFailDriver {
-            #[allow(clippy::unnecessary_literal_bound)]
             // RATIONALE: trait signature returns `&str`, literal is acceptable
-            // for test stubs (same pattern as StubLocalization/Navigation/Perception).
+            // for test stubs.
+            #[allow(clippy::unnecessary_literal_bound)]
             fn device_id(&self) -> &str {
                 "pf-1"
             }

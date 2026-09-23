@@ -5,10 +5,11 @@
 //! - **`SafetyThread`** (10 ms, RT-high): independent safety monitoring, E-Stop.
 //! - **`ControlThread`** (20 ms, RT-mid): tick loop — reads latest algorithm
 //!   outputs via `watch` channels, drives motor commands.
-//! - **`AlgorithmThreads`**: one per [`AlgorithmPort`](probe_robot::port) plugin
-//!   (localization, navigation, perception), each at its own cadence.
+//! - **Algorithm threads**: one per algorithm port (localization, navigation,
+//!   perception), each at the cadence its plugin reports.
 //! - **`AsyncBridge`** (tokio): command ingress, event/state broadcast.
-//! - **Supervisor** (tokio task): heartbeat monitoring, panic recovery.
+//! - **Supervisor** (tokio task): heartbeat monitoring; shuts the process down
+//!   when a thread stalls.
 //!
 //! # No I/O in domain logic
 //!
@@ -35,7 +36,6 @@ pub mod teleop;
 pub mod teleop_interlock;
 pub mod thread;
 
-// Convenience re-exports for the most commonly used types.
 pub use async_bridge::AsyncHandle;
 pub use attachment_runtime::{
     AttachmentCommand, AttachmentProfile, AttachmentRuntime, AttachmentRuntimeConfig,

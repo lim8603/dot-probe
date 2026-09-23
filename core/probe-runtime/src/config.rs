@@ -1,4 +1,4 @@
-//! `ModelConfig` — per-robot-model assembly configuration (TASK-086, ADR-006 §5).
+//! `ModelConfig` — per-robot-model assembly configuration. See ADR-006.
 //!
 //! A robot model is described by a `ModelConfig.toml`: which algorithm
 //! strategies, devices, attachment, and teleop binding to assemble. This
@@ -6,10 +6,9 @@
 //! strings and carries device params as a flexible map, but does *not* know
 //! which concrete plugin a string maps to. The concrete registry (string →
 //! constructor) lives in the assembly layer (`servers/robot`), because only
-//! that layer may depend on `plugins/` crates (ADR-016 layering). Bundle-level
-//! type assembly is ADR-014 (MS-009); this is the config-driven path (ADR-014
-//! §8 reconciles them: a bundle is the compiled plugin set, this toml selects /
-//! parameterizes within it).
+//! that layer may depend on `plugins/` crates (ADR-016 layering). A bundle is
+//! the compiled plugin set; this toml selects and parameterizes within it. See
+//! ADR-014.
 
 use std::collections::BTreeMap;
 
@@ -39,7 +38,7 @@ pub struct ModelConfig {
     /// Optional Direct-Control attachment sub-runtime.
     #[serde(default)]
     pub attachment: Option<AttachmentSection>,
-    /// Optional manual-input teleop binding (reuses the TASK-133 schema).
+    /// Optional manual-input teleop binding.
     #[serde(default)]
     pub teleop: Option<TeleopBinding>,
 }
@@ -91,8 +90,8 @@ pub struct AlgoChoice {
     #[serde(rename = "type")]
     pub kind: String,
     /// Provenance — `"builtin"` (compiled-in Rust), `"dynamic_lib"`, `"wasm"`,
-    /// `"grpc"` (ADR-006 §1.1). Defaults to builtin; non-builtin sources are a
-    /// follow-up.
+    /// `"grpc"` (ADR-006 §1.1). Parsed but not interpreted yet: every selection
+    /// is built in.
     #[serde(default)]
     pub source: Option<String>,
 }

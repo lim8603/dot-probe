@@ -1,18 +1,16 @@
 //! `AttachmentInterlock` — concrete [`TeleopInterlock`] over attachment state.
 //!
-//! Completes the interlock seam left by ADR-018 Amendment: it encodes the
-//! field / ISO safety interlock rules as a
-//! [`TeleopInterlock`] driven by an [`AttachmentSnapshot`]. The control
-//! integration builds the snapshot each tick from the attachment Ports
-//! (`probe_attachment::{LiftPort, GripperPort, ConveyorPort}` —
-//! `is_up_complete` / `is_gripped` / `is_loaded`), keeping this crate free of
-//! a hard dependency on attachment types.
+//! Encodes the field / ISO safety interlock rules as a [`TeleopInterlock`]
+//! driven by an [`AttachmentSnapshot`]. The snapshot is built from the
+//! attachment ports' queries (`probe_attachment::{LiftPort, GripperPort,
+//! ConveyorPort}` — `is_up_complete` / `is_gripped` / `is_loaded`), so the
+//! rules do not depend on which attachment types are mounted. See ADR-018.
 
 use crate::teleop::{AttachmentAction, TeleopInterlock};
 
 /// Snapshot of the attachment safety state relevant to teleop interlocks.
 ///
-/// Built per tick from attachment Port queries by the control integration.
+/// Built per tick from attachment port queries.
 // RATIONALE: each bool is an independent safety sensor signal (port-load /
 // lift-up / lift-down / grip) read from a distinct attachment Port query —
 // this is a flat sensor snapshot DTO, not state that should be an enum.

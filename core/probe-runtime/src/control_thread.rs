@@ -3,8 +3,8 @@
 //! Reads the latest outputs from algorithm threads (`watch` channels),
 //! applies safety limits, and drives [`RobotRuntime::tick`].
 //!
-//! Also manages [`AlgorithmThread`]s that run port plugins at their own
-//! cadences, publishing results via `tokio::sync::watch`.
+//! Also spawns the algorithm threads that run port plugins at their own
+//! cadences, publishing results through [`WatchSender`].
 
 use std::thread::{self, JoinHandle};
 
@@ -22,8 +22,8 @@ use crate::thread::{Heartbeat, SharedHealth, ShutdownSignal, TickTimer};
 
 /// Sender side of a "latest value" channel.
 ///
-/// Lock-free semantics: `send_latest` always replaces the stored value.
-/// No value is ever silently dropped — the receiver always sees the
+/// Latest-value semantics behind a mutex: `send_latest` replaces the stored
+/// value, so an unread value is overwritten and the receiver sees only the
 /// most recent write.
 #[derive(Clone)]
 pub struct WatchSender<T> {
@@ -110,11 +110,13 @@ pub struct ControlThreadHandle {
     pub command_tx: cbc::Sender<ControlCommand>,
     pub event_rx: cbc::Receiver<RuntimeEvent>,
     pub pose_rx: Option<WatchReceiver<Pose>>,
-    /// 수동 조작 입력이 서는 자리 — **조이스틱보다 먼저 존재한다** (TASK-168 ③).
+    /// The manual-input slot — it **exists before any joystick does**.
     ///
-    /// 조이스틱은 기동 뒤에 붙는데(`RobotProcess::attach_joystick`) 제어 루프는 매 틱
-    /// 이것을 읽어야 하므로, 자리를 **미리 세워 두고** 나중에 붙는 스레드가 같은 자리에
-    /// 쓰게 한다. 조이스틱이 없으면 중립(`active == false`)이라 모드는 안 흔들린다.
+    /// A joystick is attached after start-up (`RobotProcess::attach_joystick`),
+    /// but the control loop reads this every tick, so the slot is created up
+    /// front and the joystick thread attached later writes into the same one.
+    /// Without a joystick it stays neutral (`active == false`) and the mode does
+    /// not move.
     pub manual_input: SharedJoystickState,
 }
 
@@ -157,7 +159,7 @@ impl ControlThreadHandle {
 /// [`MotionEnvelope`](probe_robot::MotionEnvelope) and health demand as one
 /// value. The control loop takes **one** snapshot per tick, so the grade it
 /// stops on and the envelope it shapes with always come from the same safety
-/// cycle (RSK-011); it forwards the envelope to
+/// cycle; it forwards the envelope to
 /// [`RobotRuntime::tick_with_envelope`]. Passing an independent
 /// [`SharedHealth::new()`] leaves the runtime with no alarm under an
 /// `UNRESTRICTED` envelope — useful for tests that do not spin up the safety
@@ -208,7 +210,6 @@ pub fn spawn(
     // Spawn algorithm threads
     let mut algorithm_joins = Vec::new();
 
-    // Localization thread
     let loc_shutdown = shutdown.clone();
     algorithm_joins.push(
         thread::Builder::new()
@@ -219,7 +220,6 @@ pub fn spawn(
             .expect("failed to spawn localization thread"),
     );
 
-    // Navigation thread
     let nav_shutdown = shutdown.clone();
     algorithm_joins.push(
         thread::Builder::new()
@@ -230,7 +230,6 @@ pub fn spawn(
             .expect("failed to spawn navigation thread"),
     );
 
-    // Perception thread
     let per_shutdown = shutdown.clone();
     algorithm_joins.push(
         thread::Builder::new()
@@ -244,7 +243,8 @@ pub fn spawn(
     // Spawn control thread
     let hb = heartbeat.clone();
     let ctrl_shutdown = shutdown.clone();
-    // 수동 조작 입력 자리 — 조이스틱이 나중에 붙어도 루프는 처음부터 읽는다.
+    // The loop reads the manual-input slot from the start, even though a
+    // joystick attaches later.
     let manual_input = SharedJoystickState::new();
     let ctrl_manual = manual_input.clone();
 
@@ -293,9 +293,8 @@ enum NavGoalCommand {
 // RATIONALE: this is the thread body; every by-value argument is owned for
 // the thread's lifetime (shutdown signal, channel endpoints, shared state).
 // Borrowing is not an option across a `thread::spawn` boundary.
-// SAFETY (cast_possible_truncation): `actual_delta.as_millis()` is clamped to
-// `config.interval_ms * 2` (≤ u32 by construction) before the `as u64` cast,
-// so truncation cannot occur in practice.
+// cast_possible_truncation: `actual_delta.as_millis()` is u128 and only
+// exceeds u64 after ~584 million years.
 #[allow(
     clippy::too_many_arguments,
     clippy::needless_pass_by_value,
@@ -324,16 +323,17 @@ fn control_loop(
     let mut last_tick = std::time::Instant::now();
     while !shutdown.is_triggered() {
         let started = timer.begin();
-        // Use actual elapsed time for physics accuracy (M-6).
+        // Use actual elapsed time for physics accuracy.
         let actual_delta = started.duration_since(last_tick);
         let delta_ms = (actual_delta.as_millis() as u64).clamp(1, config.interval_ms * 2);
         last_tick = started;
 
-        // 0. 수동 조작이 잡고 있나 — **명령보다 먼저 읽는다.**
+        // 0. Is a person holding manual control? Read it **before the commands.**
         //
-        //    모드는 판정의 최상위 축이라 이 틱의 명령이 그것을 모르고 처리되면 안 된다.
-        //    그리고 `tick_with_envelope` 이 시작할 때 `pending_events` 를 비우므로,
-        //    여기서 난 `ModeChanged` 는 **아래 1b 드레인이 가져가야** 살아남는다.
+        //    The mode is the top axis of every decision, so this tick's commands
+        //    must not be handled without it. `tick_with_envelope` clears
+        //    `pending_events` when it starts, so a `ModeChanged` raised here
+        //    survives only because the 1b drain below picks it up.
         runtime.set_teleop_engaged(manual_input.is_active());
 
         // 1. Process pending commands
@@ -351,9 +351,8 @@ fn control_loop(
         // 2. Sample the safety thread's latest cycle — **one lock-free load**
         //    for both signals this tick needs. Reading the grade and the
         //    envelope separately would let them come from different safety
-        //    cycles, which is the race RSK-011 named: a robot could stop on
-        //    this cycle's Emergency while still shaped by the previous
-        //    cycle's unrestricted envelope.
+        //    cycles: a robot could stop on this cycle's Emergency while still
+        //    shaped by the previous cycle's unrestricted envelope.
         let health = health.snapshot();
 
         // 3. Act on the grade first — a full-stop grade latches the runtime
@@ -380,7 +379,7 @@ fn control_loop(
         let pose = Pose::new(runtime.x(), runtime.y(), runtime.theta());
         pose_tx.send_latest(pose);
 
-        // 8. Read latest algorithm outputs (informational — future integration)
+        // 8. Read latest algorithm outputs (not consumed yet)
         let _loc = loc_rx.latest();
         let _nav = nav_rx.latest();
         let _per = per_rx.latest();
@@ -432,9 +431,8 @@ fn handle_command(
 // ── Algorithm loops ────────────────────────────────────────────────────
 
 // RATIONALE: thread body — owns `port`, `tx`, `shutdown` for its lifetime.
-// SAFETY (cast_possible_truncation): `epoch.elapsed().as_millis() as u64`
-// would only overflow after ~584M years of process uptime; for our robot
-// lifecycle this is mathematically unreachable.
+// cast_possible_truncation: `epoch.elapsed().as_millis() as u64` only
+// overflows after ~584 million years of uptime.
 #[allow(clippy::needless_pass_by_value, clippy::cast_possible_truncation)]
 fn localization_loop(
     mut port: Box<dyn LocalizationPort>,
@@ -451,19 +449,19 @@ fn localization_loop(
     );
 
     // Dedup cycle errors: a misconfigured algorithm errors every tick, and a
-    // 50 ms loop must not turn that into log spam (TASK-152 ③).
+    // 50 ms loop must not turn that into log spam.
     let mut last_err: Option<String> = None;
     while !shutdown.is_triggered() {
         let started = timer.begin();
 
         let timestamp_ms = epoch.elapsed().as_millis() as u64;
-        // m-5: uses own previous output as odometry placeholder.
+        // Uses its own previous output as an odometry placeholder.
         // TODO: wire actual odometry pose from ControlThread via watch channel.
         let input = LocalizationInput {
             odometry_pose: port.output().pose,
-            scan: None, // TODO(TASK-081): wire ScannerPort data
+            scan: None, // TODO: wire ScannerPort data
             scan_health: None,
-            imu: None, // TODO(TASK-081): wire ImuPort data
+            imu: None, // TODO: wire ImuPort data
             imu_health: None,
             timestamp_ms,
         };
@@ -491,8 +489,7 @@ fn localization_loop(
 }
 
 // RATIONALE: thread body — owns `port`, `tx`, `goal_rx`, `shutdown`.
-// SAFETY (cast_possible_truncation): `epoch.elapsed().as_millis() as u64`
-// unreachable ~584M-year overflow boundary.
+// cast_possible_truncation: overflow needs ~584 million years of uptime.
 #[allow(clippy::needless_pass_by_value, clippy::cast_possible_truncation)]
 fn navigation_loop(
     mut port: Box<dyn NavigationPort>,
@@ -517,8 +514,7 @@ fn navigation_loop(
         while let Ok(cmd) = goal_rx.try_recv() {
             match cmd {
                 NavGoalCommand::SetGoal(goal) => {
-                    // The rejection reason used to be silently dropped
-                    // (`set_goal → bool` discarded) — surface it (TASK-152 ③).
+                    // Log the rejection reason instead of dropping it.
                     if let Err(e) = port.set_goal(goal) {
                         tracing::warn!("NavigationThread: {} rejected goal: {e}", port.name());
                     }
@@ -530,7 +526,7 @@ fn navigation_loop(
         }
 
         let timestamp_ms = epoch.elapsed().as_millis() as u64;
-        // m-6/m-7: placeholder inputs — will be fed from localization/perception.
+        // Placeholder inputs until localization / perception feed them.
         let input = NavigationInput {
             pose: Pose::ORIGIN, // TODO: wire from localization via watch channel
             velocity: probe_robot::types::VelocityCommand::ZERO,
@@ -559,8 +555,7 @@ fn navigation_loop(
 }
 
 // RATIONALE: thread body — owns `port`, `tx`, `shutdown`.
-// SAFETY (cast_possible_truncation): `epoch.elapsed().as_millis() as u64`
-// unreachable ~584M-year overflow boundary.
+// cast_possible_truncation: overflow needs ~584 million years of uptime.
 #[allow(clippy::needless_pass_by_value, clippy::cast_possible_truncation)]
 fn perception_loop(
     mut port: Box<dyn PerceptionPort>,
@@ -583,7 +578,7 @@ fn perception_loop(
         let timestamp_ms = epoch.elapsed().as_millis() as u64;
         let input = PerceptionInput {
             pose: Pose::ORIGIN, // TODO: wire from localization
-            scan: None,         // TODO(TASK-081): wire ScannerPort data
+            scan: None,         // TODO: wire ScannerPort data
             scan_health: None,
             timestamp_ms,
         };
@@ -634,8 +629,7 @@ mod tests {
         tx.send_latest(2);
         tx.send_latest(3);
 
-        // Should always get the latest value (3) — Mutex<Option<T>> guarantees
-        // that send_latest replaces the stored value.
+        // Unread values are overwritten; only the latest survives.
         let val = rx.latest().unwrap();
         assert_eq!(*val, 3, "should always get the latest value");
     }
@@ -709,13 +703,12 @@ mod tests {
         handle.join().unwrap();
     }
 
-    /// ⚠ **끝단 재현 (TASK-168 ③).** 이 결함은 도메인이 아니라 **배선**에 있었다 —
-    /// `RobotRuntime` 은 모드 칸을 가질 수 있었고 teleop 은 잘 돌았는데, **둘 사이에
-    /// 선이 없었다.** 그래서 사람이 조이스틱으로 로봇을 모는 동안에도 제어 루프의
-    /// 런타임은 자기가 자동·한가하다고 알고 있었다.
+    /// Guards the **wiring** between teleop and the runtime's mode, end to end.
+    /// Both halves can work on their own while nothing connects them, leaving
+    /// the runtime believing it is automatic and idle while a person drives.
     ///
-    /// 이 테스트는 그 선을 지킨다: 공유 자리에 `active` 를 세우면 루프가 다음 틱에
-    /// 모드를 옮기고, 놓으면 되돌린다.
+    /// Setting `active` in the shared slot must move the mode on the next tick,
+    /// and releasing it must move it back.
     #[test]
     fn a_held_deadman_moves_the_runtime_into_manual_mode() {
         use crate::joystick_thread::JoystickCommand;
@@ -741,14 +734,14 @@ mod tests {
             seen
         };
 
-        // 아무도 안 잡고 있으면 모드는 안 흔들린다.
+        // Nobody holding the controls: the mode does not move.
         std::thread::sleep(std::time::Duration::from_millis(80));
         assert!(
             drain_modes(&handle).is_empty(),
-            "조이스틱이 없는 동안 모드가 움직이면 안 된다"
+            "the mode must not move while no joystick is held"
         );
 
-        // 잡았다 — 사람이 deadman 을 누르고 있다.
+        // Held: a person presses the deadman.
         handle.manual_input.set(JoystickCommand {
             active: true,
             ..JoystickCommand::NEUTRAL
@@ -756,15 +749,15 @@ mod tests {
         std::thread::sleep(std::time::Duration::from_millis(120));
         assert!(
             drain_modes(&handle).contains(&probe_robot::RobotModeState::Manual),
-            "deadman 을 잡았으면 런타임이 수동으로 서야 한다"
+            "a held deadman must put the runtime into manual"
         );
 
-        // 놓았다 — 직전 모드로 돌아간다.
+        // Released: back to the previous mode.
         handle.manual_input.set(JoystickCommand::NEUTRAL);
         std::thread::sleep(std::time::Duration::from_millis(120));
         assert!(
             drain_modes(&handle).contains(&probe_robot::RobotModeState::Automatic),
-            "놓았으면 직전 모드로 돌아가야 한다"
+            "releasing must restore the previous mode"
         );
 
         shutdown.trigger();
@@ -801,7 +794,7 @@ mod tests {
 
     #[test]
     fn envelope_flows_into_control_loop() {
-        // Smoke test for the Phase G plumbing: once a waypoint is
+        // Smoke test for the envelope plumbing: once a waypoint is
         // dispatched, flipping the shared envelope to FULL_STOP must
         // hold the runtime at zero velocity. The `RobotRuntime` tick
         // path is already unit-tested for envelope behaviour — this

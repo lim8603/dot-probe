@@ -1,14 +1,14 @@
-//! `TeleopBinding` — per-model manual-input binding (ADR-018 ③ + Amendment).
+//! `TeleopBinding` — per-model manual-input binding. See ADR-018.
 //!
-//! This is the layer that "changed every time" in the field: the mapping of a
-//! raw [`JoystickState`] onto vehicle drive + attachment commands varies by
+//! The mapping of a raw [`JoystickState`] onto vehicle drive + attachment
+//! commands changes from model to model: it varies by
 //! **kinematics type** (differential has no lateral axis; omni does;
 //! ackermann steers) and by **mounted attachment** (a lift needs raise/lower
 //! buttons, a conveyor needs run buttons). So the binding is *data*
 //! ([`TeleopBinding`], deserialized from a `ModelConfig.toml` section), not
 //! code — adding a robot model means a new toml, not a recompile.
 //!
-//! # Safety model — 2-mode mutually-exclusive hold-to-run (ADR-018 Amendment)
+//! # Safety model — 2-mode mutually-exclusive hold-to-run
 //!
 //! Mirrors the field convention (ISO 3691-4 hold-to-run + ISO 12100 risk
 //! reduction): two enabling buttons select mutually-exclusive modes.
@@ -20,10 +20,11 @@
 //!   Buttons drive attachments; the robot does not move.
 //! - **Idle** — neither held ⇒ [`TeleopCommand::NEUTRAL`].
 //!
-//! Drive and attachment can never be active at once. An [`TeleopInterlock`]
+//! Drive and attachment can never be active at once. A [`TeleopInterlock`]
 //! can further veto drive or individual attachment actions (e.g. "lift not up
-//! yet") — the concrete conditions bind to attachment state in Phase 2
-//! (`AttachmentPort`); here the default is [`PermissiveInterlock`].
+//! yet"): [`AttachmentInterlock`](crate::teleop_interlock::AttachmentInterlock)
+//! binds the conditions to attachment state, and [`PermissiveInterlock`]
+//! vetoes nothing.
 //!
 //! Converting the normalized drive into actual velocities (kinematics model +
 //! max speeds) and arbitrating auto-vs-manual is the control integration that
@@ -203,7 +204,7 @@ pub struct TeleopBinding {
     /// Vehicle kinematics class.
     pub kinematics: KinematicsKind,
     /// Button held to enable **drive** (default L1 / left bumper). Drive is
-    /// active only when this is held **and** [`attachment_enable`] is not.
+    /// active only when this is held **and** `attachment_enable` is not.
     #[serde(default = "default_drive_enable")]
     pub drive_enable: u8,
     /// Button held to enable **attachment** control (default R1 / right
@@ -352,8 +353,8 @@ impl TeleopBinding {
 
 /// Safety interlock consulted by [`TeleopBinding::apply_with_interlock`].
 ///
-/// Concrete implementations bind to attachment / model state (Phase 2,
-/// `AttachmentPort`) — e.g. forbidding drive until a lift is fully up or a
+/// Concrete implementations bind to attachment / model state — e.g.
+/// forbidding drive until a lift is fully up or a
 /// gripper has gripped, matching field load-handling practice. `Err(reason)`
 /// vetoes with an operator-facing message.
 pub trait TeleopInterlock {
@@ -370,8 +371,8 @@ pub trait TeleopInterlock {
     fn action_permitted(&self, action: &AttachmentAction) -> Result<(), String>;
 }
 
-/// Interlock that permits everything — the pre-Phase-2 default before
-/// attachment state is available to bind real conditions to.
+/// Interlock that permits everything — for robots with no attachment state
+/// to bind conditions to.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct PermissiveInterlock;
 

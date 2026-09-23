@@ -5,7 +5,7 @@
 //! with the auxiliary [`MotionEnvelope`] / [`HealthDemand`] as **one**
 //! [`RuntimeHealthSnapshot`] per cycle, swapped into [`SharedHealth`]
 //! (lock-free). One value per cycle is what keeps a reader from pairing this
-//! cycle's grade with the last cycle's envelope (RSK-011).
+//! cycle's grade with the last cycle's envelope.
 //!
 //! Three independent monitors run every tick:
 //!
@@ -169,7 +169,7 @@ impl SafetyInputs {
             .expect("SafetyInputs::contactor_status mutex poisoned")
     }
 
-    /// Legacy scalar setter — delegates to [`set_battery_status`] using
+    /// Scalar setter — delegates to `set_battery_status` using
     /// a [`BatteryStatus::UNKNOWN`]-derived frame with the given `SoC`.
     ///
     /// Kept for simulation runtimes that drive `SoC` directly rather
@@ -180,7 +180,7 @@ impl SafetyInputs {
         self.set_battery_status(battery_status_from_scalar(level));
     }
 
-    /// Legacy scalar reader — returns the `preferred_soc` field of the
+    /// Scalar reader — returns the `preferred_soc` field of the
     /// current battery snapshot promoted back to `f64`.
     #[must_use]
     pub fn battery(&self) -> f64 {
@@ -254,7 +254,7 @@ impl SafetyThreadHandle {
     }
 
     /// Read the safety thread's whole latest cycle in one load — grade,
-    /// motion envelope and health demand that belong to each other (RSK-011).
+    /// motion envelope and health demand that belong to each other.
     ///
     /// **Callers that need more than one of the three must use this**, not two
     /// of the single-field accessors below: two loads can straddle a publish.
@@ -270,7 +270,7 @@ impl SafetyThreadHandle {
     }
 
     /// Read the latest motion envelope published by the power-envelope
-    /// monitor. Consumers (e.g. `VelocityShaper`) call this each tick.
+    /// monitor.
     #[must_use]
     pub fn motion_envelope(&self) -> MotionEnvelope {
         self.health.envelope()
@@ -334,7 +334,7 @@ impl SafetyThreadHandle {
 /// snapshots and E-Stop requests from other threads.
 ///
 /// `brake` optionally binds a [`BrakePort`](probe_device::brake::BrakePort)
-/// to the safety loop (TASK-103S): the loop force-engages it on every
+/// to the safety loop: the loop force-engages it on every
 /// full-stop tick and folds brake faults back into the published alarm
 /// grade. Pass `None` for vehicles configured without a safety brake.
 ///
@@ -378,7 +378,7 @@ pub fn spawn(
                 // Fail-safe: latch EMERGENCY + FULL_STOP envelope, force the
                 // brake engaged, and trigger shutdown on panic. One publish, so
                 // a reader cannot catch the grade without the envelope that
-                // belongs with it (RSK-011). The demand axis rides along
+                // belongs with it. The demand axis rides along
                 // unchanged — consumers act on the alarm grade first.
                 health_panic.publish_emergency_full_stop();
                 if let Some(brake) = &brake_panic {
@@ -458,7 +458,7 @@ fn safety_loop(
         };
         let demand = HealthDemand::from_signals(&battery, progress_fault, soc_thresholds);
 
-        // Brake binding (TASK-103S): force-engage on a full-stop demand, then
+        // Brake binding: force-engage on a full-stop demand, then
         // fold any brake fault back into the worst-wins grade. The escalation
         // uses `combined_alarm` (pre-brake) for the engage decision and feeds
         // a brake fault forward — a brake that cannot hold latches Critical.
@@ -483,7 +483,7 @@ fn safety_loop(
         }
 
         // Publish the cycle's whole output as one value — a reader can never
-        // pair this grade with the previous cycle's envelope (RSK-011).
+        // pair this grade with the previous cycle's envelope.
         health.publish(RuntimeHealthSnapshot {
             grade: final_alarm,
             envelope,
@@ -658,7 +658,7 @@ mod tests {
 
     #[test]
     fn contactor_snapshot_drives_emergency_interlock() {
-        // Regression guard for Step 7 snapshot plumbing: publishing a
+        // Regression guard for the snapshot plumbing: publishing a
         // contactor bank with the charge contactor closed must flow
         // through to the monitor and raise Emergency without any
         // scalar-battery coupling.

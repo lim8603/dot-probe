@@ -65,7 +65,7 @@ impl Heartbeat {
     /// Called by the owning thread at the end of each cycle.
     ///
     /// Wraps on u64 overflow — practically unreachable at any realistic
-    /// tick rate (~58 billion years at 10ms ticks).
+    /// tick rate (~5.8 billion years at 10 ms ticks).
     pub fn beat(&self) {
         self.counter.fetch_add(1, Ordering::Release);
     }
@@ -87,16 +87,13 @@ impl Default for Heartbeat {
 
 /// The safety thread's whole output for one cycle, as a single value.
 ///
-/// # Why one struct (RSK-011)
+/// # Why one struct
 ///
-/// The three signals used to live in three cells — an `AtomicU8` grade plus a
-/// `Mutex` each for the envelope and the demand — and the safety thread
-/// published them with three separate stores. A reader that wanted more than
-/// one of them read them one at a time, so it could pick up a grade from cycle
-/// *n* and an envelope from cycle *n+1*. `ControlThread` did exactly that: it
-/// read the grade to decide on an emergency stop, then read the envelope to
-/// shape the tick. The mix was rare and benign in simulation, which is why no
-/// test ever showed it, but "rare" is not a property a safety path should rely
+/// The control loop reads the grade to decide on an emergency stop and the
+/// envelope to shape the tick. With one cell per signal, published by
+/// separate stores, a reader could pick up a grade from cycle *n* and an
+/// envelope from cycle *n+1*. The mix is rare and benign in simulation, so no
+/// test would show it, but "rare" is not a property a safety path should rely
 /// on.
 ///
 /// Bundling the three into one value and swapping it as a whole makes the mix
@@ -143,8 +140,8 @@ impl Default for RuntimeHealthSnapshot {
 /// The cell every [`RuntimeHealthSnapshot`] is published into, shared between
 /// `SafetyThread` (the only writer) and its readers.
 ///
-/// Reads are lock-free, which is what the old `AtomicU8` grade bought and what
-/// the E-Stop path still needs: a poisoned mutex must never be what stands
+/// Reads are lock-free, which the E-Stop path needs: a poisoned mutex must
+/// never be what stands
 /// between a critical alarm and the control loop noticing it. A whole `Arc` is
 /// swapped per cycle, so a reader either sees the previous cycle or the next
 /// one, never a blend.
@@ -266,10 +263,10 @@ impl TickTimer {
     /// work overran it.
     ///
     /// Split out from [`Self::wait`] so the compensation rule can be asserted
-    /// without a clock. Measuring the sleep instead only ever measured the OS
-    /// scheduler: on a shared CI runner that reading is noise, and — worse — a
-    /// 50 ms tick after 10 ms of work lands above 45 ms whether or not anything
-    /// was compensated, so the assertion could not fail either way (#130).
+    /// without a clock. Measuring the sleep only measures the OS scheduler: on
+    /// a shared CI runner that reading is noise, and a 50 ms tick after 10 ms
+    /// of work lands above 45 ms whether or not anything was compensated, so
+    /// such an assertion cannot fail either way.
     #[must_use]
     pub fn remaining(&self, elapsed: std::time::Duration) -> Option<std::time::Duration> {
         self.interval.checked_sub(elapsed)
@@ -443,13 +440,12 @@ mod tests {
         );
     }
 
-    /// **The RSK-011 regression test.** A writer alternates between two
-    /// internally coherent cycles; a reader must never observe a field from one
-    /// paired with a field from the other.
+    /// A writer alternates between two internally coherent cycles; a reader
+    /// must never observe a field from one paired with a field from the other.
     ///
-    /// Against the three-cell design this fails: the reader would catch the
-    /// window between the grade store and the envelope store. Against one
-    /// swapped snapshot it cannot, because there is nothing to interleave.
+    /// With one cell per field this fails: the reader catches the window
+    /// between the grade store and the envelope store. With one swapped
+    /// snapshot it cannot, because there is nothing to interleave.
     #[test]
     fn a_reader_never_observes_two_cycles_mixed() {
         use std::sync::atomic::{AtomicBool, Ordering};
@@ -485,7 +481,7 @@ mod tests {
         };
 
         // 200k reads is enough to hit the publish window many times over on any
-        // runner; the old three-store path loses this within a few thousand.
+        // runner; separate stores per field lose this within a few thousand.
         let mut seen_calm = 0_u32;
         let mut seen_alarmed = 0_u32;
         for _ in 0..200_000 {
@@ -529,11 +525,10 @@ mod tests {
         assert_eq!(timer.interval(), std::time::Duration::from_millis(20));
     }
 
-    /// Compensation is arithmetic, so assert the arithmetic. The old version of
-    /// this test slept and measured, which made it fail on loaded macOS CI
-    /// runners — and, less obviously, made it unable to fail at all where it
-    /// mattered: 50 ms of interval after 10 ms of work clears a `>= 45 ms` floor
-    /// whether the timer subtracted the work or slept the whole interval (#130).
+    /// Compensation is arithmetic, so assert the arithmetic. Sleeping and
+    /// measuring fails on loaded CI runners and cannot fail where it matters:
+    /// 50 ms of interval after 10 ms of work clears a `>= 45 ms` floor whether
+    /// the timer subtracted the work or slept the whole interval.
     #[test]
     fn tick_timer_compensates_for_work_already_done() {
         let timer = TickTimer::from_ms(50);
@@ -549,9 +544,8 @@ mod tests {
         );
     }
 
-    /// Work that outlasts the tick has nothing left to wait for, and the
-    /// boundary belongs to the overrun side — sleeping zero is a syscall that
-    /// buys nothing.
+    /// Work that outlasts the tick has nothing left to wait for (`None`);
+    /// finishing exactly on time still leaves a zero remainder.
     #[test]
     fn tick_timer_reports_overrun_rather_than_a_zero_wait() {
         let timer = TickTimer::from_ms(50);

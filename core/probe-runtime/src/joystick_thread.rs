@@ -3,21 +3,20 @@
 //! Runs on a dedicated OS thread (not a tokio task) because manual driving
 //! is latency-sensitive — sharing an async runtime risks scheduling jitter.
 //! Mirrors the [`SafetyThread`](crate::safety_thread) skeleton: a
-//! [`TickTimer`] fixed cadence, a [`Heartbeat`] for the supervisor, and a
-//! `catch_unwind` fail-safe.
+//! [`TickTimer`] fixed cadence, a [`Heartbeat`], and a `catch_unwind`
+//! fail-safe.
 //!
 //! Each tick it polls a [`JoystickPort`] + [`Connectable`] driver and
 //! republishes the latest input via [`SharedJoystickState`], applying the
-//! **staleness / deadman fail-safe** (TASK-083 Essence Q3):
+//! **staleness / deadman fail-safe**:
 //!
 //! > If reads have gone stale (`> stale_ticks` since the last success) **or**
 //! > the deadman switch is released, publish [`JoystickState::NEUTRAL`] with
 //! > `active = false`. A disconnected or released joystick can never latch a
 //! > motion command.
 //!
-//! Auto/manual arbitration (deciding when the control loop *honours* the
-//! manual command) is intentionally out of scope — that lives in the
-//! control-integration follow-up.
+//! Auto/manual arbitration is not decided here: the control loop reads
+//! `active` each tick and switches the runtime's mode from it.
 
 use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
@@ -170,7 +169,7 @@ pub struct JoystickThreadHandle {
 }
 
 impl JoystickThreadHandle {
-    /// Heartbeat for supervisor monitoring.
+    /// Heartbeat, advanced once per tick.
     #[must_use]
     pub fn heartbeat(&self) -> &Heartbeat {
         &self.heartbeat
@@ -238,11 +237,12 @@ where
     spawn_into(driver, config, shutdown, SharedJoystickState::new())
 }
 
-/// [`spawn`] 과 같되 **이미 있는 자리에 쓴다** (TASK-168 ③).
+/// Like [`spawn`], but writes into an **existing** command slot.
 ///
-/// 제어 루프는 조이스틱보다 먼저 서고(`attach_joystick` 은 기동 뒤에 부른다) 매 틱
-/// 수동 조작 여부를 읽어야 한다. 그래서 자리를 루프가 만들어 두고, 나중에 붙는 이
-/// 스레드가 **같은 자리**에 쓴다 — 새 자리를 만들면 루프는 영원히 중립만 읽는다.
+/// The control loop starts before any joystick (`attach_joystick` runs after
+/// start-up) and reads the manual input every tick, so the loop creates the
+/// slot and this thread, attached later, writes into **the same one**. A fresh
+/// slot would leave the loop reading neutral forever.
 ///
 /// # Panics
 /// Panics if the OS rejects spawning the worker thread.
@@ -358,7 +358,7 @@ fn joystick_loop<J>(
             }
         }
 
-        // Staleness / deadman fail-safe (Essence Q3).
+        // Staleness / deadman fail-safe.
         let stale = !have_sample || tick.saturating_sub(last_ok_tick) > stale_threshold;
         let raw = driver.latest_state();
         let cmd = if stale || !raw.deadman {
@@ -545,9 +545,9 @@ mod tests {
     }
 
     #[test]
-    #[allow(clippy::float_cmp)]
     // RATIONALE: literal pass-through — the axis literal injected into the
     // driver is republished verbatim, so byte-exact equality is correct.
+    #[allow(clippy::float_cmp)]
     fn spawn_publishes_active_command_when_engaged() {
         let controls = JoyControls::new();
         controls.set_deadman(true);

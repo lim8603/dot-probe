@@ -1,12 +1,12 @@
 //! `RecordingTask` — batches [`RecordPoint`]s to a [`RecordingSink`].
 //!
-//! TASK-089 (MS-010, ADR-006 §2 / §7). The robot records high-rate time
+//! The robot records high-rate time
 //! series (pose, velocity, sensor values) and ships them off-robot for
 //! analysis. Producers push points through a non-blocking bounded channel; a
 //! tokio task drains, batches, and writes them.
 //!
 //! This is a thin typed wrapper over the generic
-//! [`batch_task`](crate::batch_task) — see there for the lifecycle and
+//! [`batch_task`] — see there for the lifecycle and
 //! best-effort semantics.
 
 use probe_recording::{RecordPoint, RecordingSink};
