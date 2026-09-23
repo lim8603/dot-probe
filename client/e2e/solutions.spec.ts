@@ -449,9 +449,9 @@ test('실행 모드 — 만들 때 묻지 않고 · 구성 탭은 읽기 · 라�
   expect(created.sim_order_sw_instance_id ?? null).toBeNull();
   expect(created.sim_robot_sw_instance_id ?? null).toBeNull();
 
-  // ③ 머리는 모드를 칩으로 말하고, 시작은 **빠진 쪽을 이름으로 부르며** 거절된다.
+  // ③ 머리 속성 줄이 모드를 말하고, 시작은 **빠진 쪽을 이름으로 부르며** 거절된다.
   await page.goto(`/solutions/${created.id}`);
-  await expect(page.getByTestId('solution-run-mode-chip')).toHaveText('시뮬레이션');
+  await expect(page.getByTestId('solution-run-mode-attr')).toHaveText('시뮬레이션');
   const runModeRow = page.getByTestId('solution-run-mode-row');
   await expect(runModeRow).toBeVisible();
   await page.getByRole('button', { name: '시작', exact: true }).click();

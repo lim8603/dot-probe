@@ -1063,7 +1063,13 @@
     "stopped": "解决方案已停止",
     "cloned": "已创建副本",
     "cloneName": "{{name}}（副本）",
-    "rbacCaption": "晋级需要 Admin 权限，其余变更需要 Dev/Admin 权限",
+    "attrs": {
+      "organization": "组织",
+      "runMode": "运行模式",
+      "robots": "机器人分配",
+      "robotsValue": "{{count}} 台",
+      "updatedAt": "最近更新"
+    },
     "reasons": {
       "notDraft": "仅草稿可操作 — 在线 · 归档请复制后修改",
       "running": "运行中无法晋级 — 请先停止",
@@ -1086,7 +1092,10 @@
       "runMode": "运行模式",
       "runModeSimulators": "无仿真器",
       "runModeByPromotion": "只有升级闸门才能将解决方案切换为实机",
-      "caption": "该 Bundle 固定的构成 — Draft 与 Live 以相同形式展示",
+      "title": "固定构成",
+      "count": "{{count}} 项",
+      "colItem": "项目",
+      "colValue": "值",
       "background": "背景",
       "packPending": "World Pack 在晋级时生成",
       "packLive": "晋级产物",
@@ -2277,6 +2286,14 @@
           }
         },
         "sections": {}
+      },
+      "solutions": {
+        "notices": {},
+        "sections": {
+          "s1": { "title": "生命周期", "body": "从草案开始，通过晋级门禁后成为上线。同一背景的另一方案上线时，之前的上线方案会归档——需先停止它。" },
+          "s2": { "title": "添加", "body": "选择背景和发布版本，以草案开始。复制会带上原方案的构成。" },
+          "s3": { "title": "权限", "body": "晋级由 Admin 执行，其余变更由 Dev 或 Admin 执行。没有权限时按钮不显示；因当前状态无法使用的按钮会锁定，原因显示在提示中。" }
+        }
       },
       "settings": {
         "notices": {},

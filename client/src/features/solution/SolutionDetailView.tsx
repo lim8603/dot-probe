@@ -25,7 +25,7 @@ import {
   Tooltip,
   Typography,
 } from '@mui/material';
-import { ArrowBack as ArrowBackIcon, ContentCopy as ContentCopyIcon, Edit as EditIcon, Lock as LockOutlinedIcon, PlayArrow as PlayArrowIcon, PushPin as PushPinOutlinedIcon, Stop as StopIcon } from '../../components/icons';
+import { ArrowBack as ArrowBackIcon, ContentCopy as ContentCopyIcon, Edit as EditIcon, Lock as LockOutlinedIcon, PlayArrow as PlayArrowIcon, Stop as StopIcon } from '../../components/icons';
 import { useTranslation } from 'react-i18next';
 import { useNavigate, useParams } from 'react-router-dom';
 import { useAppDispatch } from '../../app/hooks';
@@ -38,7 +38,8 @@ import { narrowByOrganization } from '../master/organizationScope';
 import { usePermission } from '../auth/usePermission';
 import PromotionGatePanel from './PromotionGatePanel';
 import VersionLineagePanel from './VersionLineagePanel';
-import { isRunning, lifecycleChip, shortHash } from './solutionMeta';
+import { isRunning, lifecycleChip, robotCountOf, shortHash } from './solutionMeta';
+import { useOrganizationLabel, useOrganizations } from '../master/useOrganizations';
 import { RunModeSegment, SimulatorSelect } from './RunModeFields';
 import { type SwInstanceRow, runModeOf, simulatorName, useSimulatorCandidates } from './runMode';
 import { downloadBlob, fileNameSafe } from '../../components/master/downloadFile';
@@ -116,7 +117,7 @@ function parseAssignments(value: unknown): AssignmentRow[] {
  */
 export default function SolutionDetailView({ onChanged }: { onChanged?: () => void }) {
   const { id = '' } = useParams();
-  const { t } = useTranslation('solution');
+  const { t, i18n } = useTranslation('solution');
   const { t: tc } = useTranslation('common');
   const navigate = useNavigate();
   const dispatch = useAppDispatch();
@@ -124,6 +125,8 @@ export default function SolutionDetailView({ onChanged }: { onChanged?: () => vo
   // start/stop 은 운영 액션 — Manager 도 허용(솔루션 편집 불가여도). 서버
   // require_solution_operate 와 1:1 (#101 Sage: canWrite 게이팅이 미러 깨짐).
   const canOperate = usePermission('solution:operate');
+  const orgs = useOrganizations();
+  const orgLabel = useOrganizationLabel(orgs.byId);
   const canPromote = usePermission('solution:promote');
 
   const [solution, setSolution] = useState<Solution | null>(null);
@@ -513,17 +516,6 @@ export default function SolutionDetailView({ onChanged }: { onChanged?: () => vo
                 label={solution.state}
               />
             )}
-            {/* 실행 모드 = 이 솔루션이 무엇을 켜는가(ADR-070) — 신원에 가까운 사실이라
-                머리에 선다. 시뮬레이터 둘은 올리지 않는다: 그것은 구성이다.
-                **승격된 솔루션에는 세우지 않는다** — 라이프사이클 칩이 이미 「라이브」라고
-                말하고 있어, 같은 낱말의 칩 둘은 정보가 아니라 소음이다. */}
-            {!isLive && (
-              <Chip
-                variant="outlined"
-                label={t(`solutions.runMode.${runModeOf(solution.environment_profile)}`)}
-                data-testid="solution-run-mode-chip"
-              />
-            )}
           </Stack>
           <Stack alignItems="flex-end" spacing={0.5}>
             {/*
@@ -598,12 +590,33 @@ export default function SolutionDetailView({ onChanged }: { onChanged?: () => vo
                 </HeaderAction>
               )}
             </Stack>
-            <Typography variant="caption" color="text.secondary">
-              {t('detail.rbacCaption')}
-            </Typography>
           </Stack>
         </Stack>
-        {/* 머리의 배경 핀 줄은 걷었다(마스터 1차 수정) — 같은 값이 구성 탭 첫 행에 선다. */}
+        {/* 속성 한 줄(시안) — 권한 안내는 늘 떠 있지 않고 페이지 안내(「?」)가 든다(규칙 3 · 4).
+            배경 핀은 구성 탭 첫 행이 든다(마스터 1차 수정). 「최근 게이트」 칸은 게이트 결과를 싣는 계약이 없어 두지 않는다. */}
+        <Stack direction="row" spacing={3} flexWrap="wrap" useFlexGap sx={{ mt: 1.25 }} data-testid="solution-attributes">
+          {[
+            { key: 'organization', label: t('detail.attrs.organization'), value: orgLabel(solution.organization_id ?? null) },
+            {
+              // 실행 모드 = 이 솔루션이 무엇을 켜는가(ADR-070). 시뮬레이터 둘은 구성 탭이 든다.
+              key: 'runMode',
+              label: t('detail.attrs.runMode'),
+              value: t(`solutions.runMode.${runModeOf(solution.environment_profile)}`),
+              testId: 'solution-run-mode-attr',
+            },
+            { key: 'robots', label: t('detail.attrs.robots'), value: t('detail.attrs.robotsValue', { count: robotCountOf(solution.robot_assignments) }) },
+            { key: 'updatedAt', label: t('detail.attrs.updatedAt'), value: new Date(solution.updated_at).toLocaleString(i18n.language, { dateStyle: 'medium', timeStyle: 'short' }) },
+          ].map((attr) => (
+            <Box key={attr.key}>
+              <Typography variant="caption" color="text.secondary" component="div">
+                {attr.label}
+              </Typography>
+              <Typography variant="body2" fontWeight={600} data-testid={attr.testId}>
+                {attr.value}
+              </Typography>
+            </Box>
+          ))}
+        </Stack>
       </Box>
 
       {/* ── 탭 ── */}
@@ -612,8 +625,8 @@ export default function SolutionDetailView({ onChanged }: { onChanged?: () => vo
           <Tab value="composition" label={t('detail.tabs.composition')} />
           <Tab value="robots" label={t('detail.tabs.robots')} />
           <Tab value="policies" label={t('detail.tabs.policies')} />
-          <Tab value="gate" label={t('detail.tabs.gate')} />
           <Tab value="history" label={t('detail.tabs.history')} />
+          <Tab value="gate" label={t('detail.tabs.gate')} />
         </Tabs>
         <Box sx={{ p: 2 }}>
           {tab === 'composition' && (
@@ -1229,14 +1242,27 @@ function CompositionTab({
     },
   ];
 
+  // 제목 + 표 머리 띠(시안). 상세 칸이 이미 카드라 테두리를 한 겹 더 두르지 않는다(규칙 8).
   return (
-    <Stack spacing={0.5}>
-      <Typography variant="caption" color="text.disabled" sx={{ mb: 1 }}>
-        {t('detail.manifest.caption')}
-      </Typography>
+    <Stack>
+      <Stack direction="row" alignItems="center" spacing={1} sx={{ mb: 1 }}>
+        <Typography variant="subtitle2">{t('detail.manifest.title')}</Typography>
+        <Chip label={t('detail.manifest.count', { count: rows.length })} color="primary" variant="outlined" sx={{ height: 20, fontSize: 11.5, fontWeight: 700 }} />
+      </Stack>
+      <Stack
+        direction="row"
+        spacing={1.5}
+        sx={{ px: 1, py: 0.75, bgcolor: 'probe.bgSubtle', borderBottom: 1, borderColor: 'divider' }}
+      >
+        <Typography variant="caption" color="text.secondary" sx={{ width: 110, flexShrink: 0 }}>
+          {t('detail.manifest.colItem')}
+        </Typography>
+        <Typography variant="caption" color="text.secondary">
+          {t('detail.manifest.colValue')}
+        </Typography>
+      </Stack>
       {rows.map((row) => (
-        <Stack key={row.label} direction="row" spacing={1.5} alignItems="center" sx={{ py: 1, borderBottom: 1, borderColor: 'divider' }}>
-          <PushPinOutlinedIcon sx={{ fontSize: 14, color: 'text.disabled' }} />
+        <Stack key={row.label} direction="row" spacing={1.5} alignItems="center" sx={{ px: 1, py: 1, borderBottom: 1, borderColor: 'divider' }}>
           <Typography variant="body2" sx={{ width: 110, fontWeight: 600, color: 'text.secondary', flexShrink: 0 }}>
             {row.label}
           </Typography>

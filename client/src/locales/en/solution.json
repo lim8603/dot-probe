@@ -1063,7 +1063,13 @@
     "stopped": "Solution stopped",
     "cloned": "Copy created",
     "cloneName": "{{name}} (copy)",
-    "rbacCaption": "Promotion requires Admin; other changes require Dev/Admin",
+    "attrs": {
+      "organization": "Organization",
+      "runMode": "Run mode",
+      "robots": "Robots",
+      "robotsValue": "{{count}}",
+      "updatedAt": "Last updated"
+    },
     "reasons": {
       "notDraft": "Drafts only — copy a live or archived solution to change it",
       "running": "Stop the solution before promoting",
@@ -1086,7 +1092,10 @@
       "runMode": "Run mode",
       "runModeSimulators": "No simulators",
       "runModeByPromotion": "The promotion gate is what makes a solution live",
-      "caption": "What this bundle pins — shown identically for Draft and Live",
+      "title": "Pinned composition",
+      "count": "{{count}}",
+      "colItem": "Item",
+      "colValue": "Value",
       "background": "Background",
       "packPending": "The world pack is produced at promotion",
       "packLive": "promotion output",
@@ -2277,6 +2286,14 @@
           }
         },
         "sections": {}
+      },
+      "solutions": {
+        "notices": {},
+        "sections": {
+          "s1": { "title": "Lifecycle", "body": "A solution starts as a draft and goes live once it passes the promotion gate. When another solution on the same background goes live, the previous live one is retired — stop it first." },
+          "s2": { "title": "Add", "body": "Pick a background and a published version to start a draft. Copy takes the original composition." },
+          "s3": { "title": "Permissions", "body": "Admin promotes; Dev or Admin makes every other change. Without the permission a button is hidden; a button the current state blocks stays visible, locked, with the reason in its tooltip." }
+        }
       },
       "settings": {
         "notices": {},

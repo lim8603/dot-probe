@@ -32,6 +32,7 @@ import { useSimulatorCandidates } from './runMode';
 import { useMapVersions } from './useMapVersions';
 import SolutionDetailView from './SolutionDetailView';
 import { SearchField } from '../../components/master/FilterField';
+import PageGuide from '../../components/layout/PageGuide';
 
 type Solution = components['schemas']['Solution'];
 type SolutionRow = components['schemas']['SolutionRow'];
@@ -208,13 +209,40 @@ export default function SolutionsView() {
           const row = params.row as SolutionRow;
           const version =
             row.map_version_no != null ? `@ v${row.map_version_no}` : t('solutions.unpinned');
+          const chip = lifecycleChip(row.lifecycle);
           return (
             <Stack sx={{ justifyContent: 'center', height: '100%', minWidth: 0 }}>
-              <Typography noWrap sx={{ fontSize: 13.5, fontWeight: 600, lineHeight: 1.3 }}>
-                {row.name}
-              </Typography>
-              {/* 서브라인은 셀의 접근성 이름에서 뺀다 — 이름으로 행을 찾는 코드(E2E)와
-                  낭독기가 「이름」 하나로 셀을 부르게(배경 목록과 같은 관용구). */}
+              {/* 상태는 이름 옆 인라인(시안) — 칩과 서브라인은 셀의 접근성 이름에서 뺀다: 이름으로 행을
+                  찾는 코드(E2E)와 낭독기가 「이름」 하나로 셀을 부르게(배경 목록과 같은 관용구). 상태는 상세 머리가 읽는다. */}
+              <Stack direction="row" alignItems="center" spacing={0.75} sx={{ minWidth: 0 }}>
+                <Typography noWrap sx={{ fontSize: 13.5, fontWeight: 600, lineHeight: 1.3, minWidth: 0 }}>
+                  {row.name}
+                </Typography>
+                <Chip
+                  aria-hidden
+                  label={t(`solutions.lifecycle.${row.lifecycle}`, { defaultValue: row.lifecycle })}
+                  color={chip.color}
+                  variant={chip.variant}
+                  sx={{ height: 20, fontSize: 11, flex: 'none' }}
+                />
+                {updateAvailable(row) && (
+                  <Tooltip
+                    title={t('solutions.updateAvailableHint', {
+                      latest: row.map_latest_version_no,
+                      pinned: row.map_version_no,
+                    })}
+                  >
+                    <Chip
+                      aria-hidden
+                      color="warning"
+                      variant="outlined"
+                      label={t('solutions.updateAvailable')}
+                      sx={{ height: 20, fontSize: 11, flex: 'none' }}
+                      data-testid="solution-update-available"
+                    />
+                  </Tooltip>
+                )}
+              </Stack>
               <Typography aria-hidden noWrap sx={{ fontSize: 11.5, color: 'text.disabled' }}>
                 {t('solutions.rowMeta', {
                   org: orgLabel(row.organization_id),
@@ -223,40 +251,6 @@ export default function SolutionsView() {
                   count: robotCountOf(row.robot_assignments),
                 })}
               </Typography>
-            </Stack>
-          );
-        },
-      },
-      {
-        field: 'lifecycle',
-        headerName: t('solutions.columns.lifecycle'),
-        width: 88,
-        renderCell: (params) => {
-          const row = params.row as SolutionRow;
-          const chip = lifecycleChip(row.lifecycle);
-          return (
-            <Stack spacing={0.5} alignItems="flex-start" justifyContent="center" sx={{ height: '100%' }}>
-              <Chip
-                label={t(`solutions.lifecycle.${row.lifecycle}`, { defaultValue: row.lifecycle })}
-                color={chip.color}
-                variant={chip.variant}
-              />
-              {updateAvailable(row) && (
-                <Tooltip
-                  title={t('solutions.updateAvailableHint', {
-                    latest: row.map_latest_version_no,
-                    pinned: row.map_version_no,
-                  })}
-                >
-                  <Chip
-                    color="warning"
-                    variant="outlined"
-                    label={t('solutions.updateAvailable')}
-                    sx={{ height: 20, fontSize: 11 }}
-                    data-testid="solution-update-available"
-                  />
-                </Tooltip>
-              )}
             </Stack>
           );
         },
@@ -333,6 +327,7 @@ export default function SolutionsView() {
         list={
           <CrudTable
             title={t('solutions.title')}
+            titleAdornment={<PageGuide page="solutions" />}
             titleBadge={crud.total}
             fillHeight
             columns={columns}
