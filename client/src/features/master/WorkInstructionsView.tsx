@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { Box, Chip, Typography } from '@mui/material';
+import { Box, Chip, Stack, Typography } from '@mui/material';
 import type { GridColDef } from '@mui/x-data-grid';
 import { useTranslation } from 'react-i18next';
 import CrudTable from '../../components/CrudTable/CrudTable';
@@ -82,20 +82,15 @@ export default function WorkInstructionsView() {
         headerName: t('workInstructions.columns.name'),
         flex: 1,
         minWidth: 180,
+        // 머리 버전 `v{n}` 은 이름 옆 회색 배지(시안) — 열을 따로 세우지 않는다. 배지는 접근성 이름에서 뺀다.
         renderCell: (params) => (
-          <Typography noWrap sx={{ fontSize: 13.5, fontWeight: 600, lineHeight: 1.3 }}>
-            {String(params.row.name)}
-          </Typography>
+          <Stack direction="row" spacing={0.75} sx={{ alignItems: 'center', height: '100%', minWidth: 0 }}>
+            <Typography noWrap sx={{ fontSize: 13.5, fontWeight: 600, lineHeight: 1.3 }}>
+              {String(params.row.name)}
+            </Typography>
+            <Chip aria-hidden label={`v${String(params.row.version)}`} sx={{ height: 18, fontSize: 11, fontWeight: 700, flex: 'none' }} />
+          </Stack>
         ),
-      },
-      {
-        // 머리 버전 — 다른 장과 같은 `v{n}`(ADR-065 · 승인 상태 칩은 0053 에서 걷었다).
-        field: 'version',
-        headerName: t('workInstructions.columns.version'),
-        width: 80,
-        align: 'center',
-        headerAlign: 'center',
-        renderCell: (params) => <Chip color="primary" variant="outlined" label={`v${String(params.value)}`} />,
       },
       {
         field: 'updated_at',

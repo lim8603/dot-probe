@@ -49,22 +49,44 @@ function StepReadList({ steps }: { steps: InstructionStep[] }) {
     );
   }
   return (
-    <Stack spacing={1.5}>
+    // 스텝 한 장 = 옅은 바탕 카드 · 번호 원 + (종류 칩) 본문(시안 `stepCard`).
+    <Stack spacing={1}>
       {steps.map((step, index) => (
-        <Box key={step.id} sx={{ border: '1px solid', borderColor: 'divider', borderRadius: 1, p: 1.5 }}>
-          <Stack direction="row" spacing={1} alignItems="center">
-            <Chip label={index + 1} sx={{ fontWeight: 700 }} />
+        <Stack
+          key={step.id}
+          direction="row"
+          spacing={1.5}
+          sx={{ alignItems: 'flex-start', border: 1, borderColor: 'divider', borderRadius: 1.5, bgcolor: 'probe.bgSubtle', px: 1.5, py: 1.25 }}
+        >
+          <Box
+            sx={{
+              flex: 'none',
+              width: 24,
+              height: 24,
+              borderRadius: '50%',
+              bgcolor: 'action.selected',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              fontSize: 12,
+              fontWeight: 700,
+            }}
+          >
+            {index + 1}
+          </Box>
+          <Stack spacing={0.5} sx={{ minWidth: 0, pt: 0.25 }}>
             {step.step_type && (
               <Chip
                 color={categoryChipColor(step.step_type)}
                 label={t(`workInstructions.steps.categories.${step.step_type}`, step.step_type)}
+                sx={{ alignSelf: 'flex-start', height: 20, fontSize: 11 }}
               />
             )}
+            <Typography variant="body2" sx={{ whiteSpace: 'pre-wrap', lineHeight: 1.6 }}>
+              {stepBody(step.parameters)}
+            </Typography>
           </Stack>
-          <Typography variant="body2" sx={{ mt: 1, whiteSpace: 'pre-wrap', lineHeight: 1.6 }}>
-            {stepBody(step.parameters)}
-          </Typography>
-        </Box>
+        </Stack>
       ))}
     </Stack>
   );
@@ -287,7 +309,6 @@ export default function WorkInstructionDetailPanel({ pack, canWrite, onChanged }
                   ) : undefined,
                 },
                 { label: t('workInstructions.columns.version'), value: `v${detail.pack.version}` },
-                { label: t('workInstructions.detail.stepCount'), value: String(detail.steps.length) },
                 {
                   label: t('workInstructions.columns.updatedAt'),
                   value: new Date(detail.pack.updated_at).toLocaleString(i18n.language),
@@ -353,7 +374,16 @@ export default function WorkInstructionDetailPanel({ pack, canWrite, onChanged }
               />
             ) : (
               <Stack spacing={1.5}>
-                <Typography variant="subtitle2">{t('workInstructions.steps.title')}</Typography>
+                {/* 스텝 수는 제목 옆 배지가 든다(속성 칸에서 올라왔다 · 시안). */}
+                <Stack direction="row" spacing={1} sx={{ alignItems: 'center' }}>
+                  <Typography variant="subtitle2">{t('workInstructions.steps.title')}</Typography>
+                  <Chip
+                    label={detail.steps.length}
+                    color="primary"
+                    variant="outlined"
+                    sx={{ height: 20, fontSize: 11.5, fontWeight: 700 }}
+                  />
+                </Stack>
                 <StepReadList steps={detail.steps} />
                 {!canWrite && (
                   <Typography variant="caption" color="text.disabled">

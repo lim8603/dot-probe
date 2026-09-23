@@ -41,7 +41,6 @@
       "lastEdited": "Last edited: {{when}}",
       "readonlyViewer": "Read-only — you do not have edit permission",
       "pinnedBy": "{{count}} pin(s)",
-      "stepCount": "Steps",
       "referencedHint": "A solution references this pack, so it cannot be deleted",
       "placeholderTitle": "Select a work instruction",
       "placeholderDescription": "Pick a work instruction on the left to review its steps and approval state."
@@ -68,6 +67,9 @@
       "attach": "Add attachment",
       "attachHint": "Photo · drawing · checklist (coming later)",
       "moveUp": "Move up",
+        "edit": "Edit step",
+        "collapse": "Collapse",
+        "bodyEmpty": "Enter the instruction",
       "moveDown": "Move down",
       "delete": "Delete step",
       "countCaption": "{{count}} steps total · hash updates on save"

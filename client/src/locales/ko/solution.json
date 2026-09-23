@@ -41,7 +41,6 @@
       "lastEdited": "마지막 수정: {{when}}",
       "readonlyViewer": "읽기 전용 — 편집 권한이 없습니다",
       "pinnedBy": "핀 {{count}}",
-      "stepCount": "스텝 수",
       "referencedHint": "참조 중인 솔루션이 있어 삭제할 수 없습니다",
       "placeholderTitle": "작업지시서를 선택하세요",
       "placeholderDescription": "왼쪽 목록에서 작업지시서를 선택하면 스텝과 승인 상태를 확인할 수 있습니다."
@@ -68,6 +67,9 @@
       "attach": "첨부 추가",
       "attachHint": "사진 · 도면 · 체크리스트 (향후 지원)",
       "moveUp": "위로 이동",
+        "edit": "스텝 편집",
+        "collapse": "접기",
+        "bodyEmpty": "본문을 입력하세요",
       "moveDown": "아래로 이동",
       "delete": "스텝 삭제",
       "countCaption": "총 {{count}} 스텝 · 저장 시 해시 갱신"

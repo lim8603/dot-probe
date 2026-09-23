@@ -41,7 +41,6 @@
       "lastEdited": "最后修改：{{when}}",
       "readonlyViewer": "只读 — 您没有编辑权限",
       "pinnedBy": "固定 {{count}}",
-      "stepCount": "步骤数",
       "referencedHint": "有解决方案引用此指导书，无法删除",
       "placeholderTitle": "请选择作业指导书",
       "placeholderDescription": "在左侧列表中选择作业指导书，即可查看步骤与审批状态。"
@@ -68,6 +67,9 @@
       "attach": "添加附件",
       "attachHint": "照片 · 图纸 · 检查表（后续支持）",
       "moveUp": "上移",
+        "edit": "编辑步骤",
+        "collapse": "收起",
+        "bodyEmpty": "请输入指令正文",
       "moveDown": "下移",
       "delete": "删除步骤",
       "countCaption": "共 {{count}} 步 · 保存时更新哈希"
