@@ -80,6 +80,7 @@ export {
   HelpOutlineOutlined as HelpOutline, // 페이지 안내 「?」 (icon-map §12 = §4 help)
   InsertDriveFileOutlined,
   Inventory2Outlined as Inventory2,
+  LanguageOutlined as Language, // 앱바 언어 선택 (icon-map §2 `globe`)
   LayersOutlined as Layers,
   LightModeOutlined as LightMode,
   LinearScaleOutlined as LinearScale,

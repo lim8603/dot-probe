@@ -677,7 +677,7 @@ export default function RobotsView() {
   );
 
   return (
-    <Box sx={{ p: 2, height: '100%', boxSizing: 'border-box' }}>
+    <Box sx={{ px: 3.5, py: 2, height: '100%', boxSizing: 'border-box' }}>
       <MasterDetailLayout
         placeholder={{
           title: t('robots.detail.placeholderTitle'),

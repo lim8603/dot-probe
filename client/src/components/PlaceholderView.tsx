@@ -20,7 +20,7 @@ interface PlaceholderViewProps {
 export default function PlaceholderView({ titleKey }: PlaceholderViewProps) {
   const { t } = useTranslation();
   return (
-    <Box sx={{ p: 4 }}>
+    <Box sx={{ px: 3.5, py: 4 }}>
       <Typography variant="h5" gutterBottom>
         {t(titleKey)}
       </Typography>

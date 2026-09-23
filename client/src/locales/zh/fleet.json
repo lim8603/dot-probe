@@ -42,7 +42,8 @@
     "badge": "Live",
     "pick": "选择实时方案",
     "barLabel": "运行中方案",
-    "noResults": "没有搜索结果。"
+    "noResults": "没有搜索结果。",
+    "connectedTo": "已连接 {{name}} 管控服务器"
   },
   "filter": {
     "all": "全部",

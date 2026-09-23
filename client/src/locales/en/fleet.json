@@ -42,7 +42,8 @@
     "badge": "Live",
     "pick": "Select live",
     "barLabel": "Live solution",
-    "noResults": "No results."
+    "noResults": "No results.",
+    "connectedTo": "Connected to the {{name}} fleet server"
   },
   "filter": {
     "all": "All",

@@ -50,6 +50,8 @@ export default function AppTopBar() {
           </Stack>
         </Stack>
         <Box sx={{ flexGrow: 1 }} />
+        {/* 오른쪽 순서 = 테마 → 알림 → 언어 → 사용자(시안 `AppShell`). */}
+        <ColorModeToggle />
         {/* 알림 — 목록 패널은 후속. 지금은 미확인 건수를 배지로만 노출한다
             (숨겨 두면 토스트가 사라진 뒤 알림이 있었다는 사실 자체가 남지 않는다). */}
         <Tooltip title={t('app.notifications')}>
@@ -60,7 +62,6 @@ export default function AppTopBar() {
           </IconButton>
         </Tooltip>
         <LanguageSwitcher />
-        <ColorModeToggle />
         <UserMenu />
       </Toolbar>
     </AppBar>

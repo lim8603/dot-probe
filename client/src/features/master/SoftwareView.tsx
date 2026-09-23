@@ -96,7 +96,7 @@ export default function SoftwareView() {
 
   return (
     <Box
-      sx={{ p: 2, height: '100%', boxSizing: 'border-box', display: 'flex', flexDirection: 'column' }}
+      sx={{ px: 3.5, py: 2, height: '100%', boxSizing: 'border-box', display: 'flex', flexDirection: 'column' }}
     >
       {/* 머리 = 제목 + 「?」(답 1) + 탭(글리프 · 건수 배지) 한 줄 — 시안 `pageHead`.
           세 층의 관계 · 원격 조작 규칙 · 소유 조직 상속은 페이지 안내에 있다. */}

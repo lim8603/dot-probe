@@ -108,7 +108,7 @@ const RESULT_LABEL: Record<ResultKey, `result.${ResultKey}`> = {
  */
 function Frame({ children }: { children: ReactNode }) {
   return (
-    <Box sx={{ p: 2, height: '100%', boxSizing: 'border-box', overflow: 'auto' }}>
+    <Box sx={{ px: 3.5, py: 2, height: '100%', boxSizing: 'border-box', overflow: 'auto' }}>
       <Paper
         variant="outlined"
         data-testid="order-simulation-frame"

@@ -42,7 +42,8 @@
     "badge": "Live",
     "pick": "라이브 선택",
     "barLabel": "라이브 솔루션",
-    "noResults": "검색 결과가 없습니다."
+    "noResults": "검색 결과가 없습니다.",
+    "connectedTo": "{{name}} 관제 서버에 연결됨"
   },
   "filter": {
     "all": "전체",

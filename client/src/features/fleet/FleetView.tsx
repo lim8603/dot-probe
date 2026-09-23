@@ -81,10 +81,10 @@ import { useLiveSolutions } from './useLiveSolutions';
 import { useSeedPoses } from './useSeedPoses';
 import type { ConnectionStatus, Pose, Robot, TimelineThroughput } from './fleetTypes';
 
-const CONN_COLOR: Record<ConnectionStatus, 'success' | 'warning' | 'default'> = {
-  connected: 'success',
-  connecting: 'warning',
-  disconnected: 'default',
+const CONN_DOT: Record<ConnectionStatus, string> = {
+  connected: 'success.main',
+  connecting: 'warning.main',
+  disconnected: 'text.disabled',
 };
 
 /**
@@ -675,12 +675,20 @@ export default function FleetView() {
   );
 
   return (
-    <Stack sx={{ height: '100%', p: 2, boxSizing: 'border-box' }} spacing={1.5}>
+    // gap(useFlexGap) — margin 기반 spacing 은 라이브 띠의 음수 좌우 margin 을 0 으로 덮는다.
+    <Stack useFlexGap sx={{ height: '100%', px: 3.5, pb: 2, boxSizing: 'border-box' }} spacing={2}>
       {/* 라이브 셀렉터 바 (ui_spec §3.2.0) + 연결 상태 */}
       {/* useFlexGap: margin 기반 spacing 은 KPI 스트립의 `ml:auto` 를 더 높은
           특이도로 덮는다 — 시안(stripWrap margin-left:auto)의 우측 정렬이
           코드에 있고도 화면에 없던 이유(#133 Master 지적). */}
-      <Stack direction="row" spacing={2} alignItems="center" useFlexGap>
+      {/* 라이브 바 = 콘텐츠 전폭의 흰 띠 + 아래 선(시안 `liveBar`) — 페이지 여백 밖까지 깐다. */}
+      <Stack
+        direction="row"
+        spacing={2}
+        alignItems="center"
+        useFlexGap
+        sx={{ mx: -3.5, px: 3.5, py: 1.25, bgcolor: 'background.paper', borderBottom: 1, borderColor: 'divider', flex: 'none' }}
+      >
         {/* 화면 제목은 시안대로 시각적으로 없다(브레드크럼이 말한다) — 낭독기에만 남긴다. */}
         <Typography component="h1" sx={visuallyHidden}>
           {t('title')}
@@ -754,10 +762,15 @@ export default function FleetView() {
             연결 상태와 되감기 신호만 (#121). 빈 자리는 KPI/알람 스트립(#122). */}
         {live && (
           <>
-            <Chip
-              label={t(`connection.${connectionStatus}`, { ns: 'common' })}
-              color={CONN_COLOR[connectionStatus]}
-            />
+            {/* 연결 = 점 + 글자(시안) — 채움 칩은 KPI 스트립과 무게가 겹쳤다. 색만으로 말하지 않게 글자가 함께 선다. */}
+            <Stack direction="row" spacing={0.75} alignItems="center" data-testid="fleet-connection" sx={{ flex: 'none' }}>
+              <Box sx={{ width: 7, height: 7, borderRadius: '50%', bgcolor: CONN_DOT[connectionStatus] }} />
+              <Typography variant="body2" color="text.secondary" noWrap>
+                {connectionStatus === 'connected'
+                  ? t('live.connectedTo', { name: live.name })
+                  : t(`connection.${connectionStatus}`, { ns: 'common' })}
+              </Typography>
+            </Stack>
             {frame && (
               <Typography variant="body2" sx={{ color: '#F57C00', fontWeight: 700 }}>
                 {t('rewind.connSuffix')}
@@ -829,7 +842,8 @@ export default function FleetView() {
         <Paper
           variant="outlined"
           sx={{
-            width: opsPanelCollapsed ? 44 : 340,
+            // 운영 현황 = 320(시안 `opsPanel`).
+            width: opsPanelCollapsed ? 44 : 320,
             flex: 'none',
             overflow: 'hidden',
             transition: 'width .18s ease',
