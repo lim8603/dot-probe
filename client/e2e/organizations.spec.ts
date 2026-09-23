@@ -33,14 +33,14 @@ test('조직 CRUD — 필수 검증 + 생성/편집/삭제 + 라벨 결속', asy
   // ── 명칭 필수 검증 ────────────────────────────────────────────────────────
   await page.getByRole('button', { name: '추가' }).click();
   await expect(dialog.getByText('조직 추가')).toBeVisible();
-  await dialog.getByRole('button', { name: '저장' }).click();
+  await dialog.getByRole('button', { name: '추가', exact: true }).click();
   await expect(dialog.getByText('필수 항목입니다')).toBeVisible();
 
   // ── 생성 (명칭·코드·위치) ─────────────────────────────────────────────────
   await dialog.getByRole('textbox', { name: '이름', exact: true }).fill(name);
   await dialog.getByLabel('코드').fill(code);
   await dialog.getByLabel('위치').fill('경기 이천 · 3동');
-  await dialog.getByRole('button', { name: '저장' }).click();
+  await dialog.getByRole('button', { name: '추가', exact: true }).click();
   await expect(dialog).toBeHidden();
 
   await page.getByPlaceholder('이름으로 검색…').fill(name);
@@ -103,7 +103,7 @@ test('조직 라벨 스레딩 — 통계 · 삭제 거부 사유 · 비활성 �
   const dialog = page.getByRole('dialog');
   await page.getByRole('button', { name: '추가' }).click();
   await dialog.getByRole('textbox', { name: '이름', exact: true }).fill(orgName);
-  await dialog.getByRole('button', { name: '저장' }).click();
+  await dialog.getByRole('button', { name: '추가', exact: true }).click();
   await expect(dialog).toBeHidden();
 
   await page.getByPlaceholder('이름으로 검색…').fill(orgName);

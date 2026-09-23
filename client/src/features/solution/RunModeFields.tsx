@@ -61,7 +61,6 @@ export function SimulatorSelect({
   required?: boolean;
 }) {
   const { t } = useTranslation('solution');
-  const missing = required && !value;
   return (
     <TextField
       select
@@ -72,16 +71,12 @@ export function SimulatorSelect({
       // 후보 밖의 값(다른 조직 · 지워진 설치본)은 빈 칸으로 두되 저장은 건드리지 않는다.
       value={!value || items.some((r) => r.id === value) ? value : ''}
       disabled={disabled || loading}
-      helperText={
-        loading
-          ? t('solutions.simulator.loading')
-          : missing && !disabled
-            ? t('solutions.simulator.requiredHelp')
-            : undefined
-      }
+      // 필수는 라벨의 「필수」 태그가 말한다 — 같은 말을 칸 밑에 한 번 더 두지 않는다(규칙 3).
+      helperText={loading ? t('solutions.simulator.loading') : undefined}
       onChange={(event) => onChange?.(event.target.value)}
       slotProps={{ htmlInput: { 'data-testid': `solution-sim-${which}` } }}
-      sx={{ flex: 1, minWidth: 200 }}
+      // 테마 기본 `fullWidth` 가 기준 폭을 100% 로 잡는다 — 기준 0 이라야 두 칸이 한 줄에 선다.
+      sx={{ flex: '1 1 0', minWidth: 160 }}
     >
       {items.length === 0 && (
         <MenuItem value="" disabled>

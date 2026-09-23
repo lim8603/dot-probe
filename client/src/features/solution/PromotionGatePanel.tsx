@@ -4,6 +4,7 @@ import {
   Box,
   Button,
   Checkbox,
+  Chip,
   CircularProgress,
   FormControlLabel,
   List,
@@ -340,6 +341,9 @@ export default function PromotionGatePanel({
       ? t('gate.forceSubmit')
       : t('gate.submit');
   const isLive = solution.lifecycle === 'live';
+  // 종합 판정 — 검증 중이거나 판정이 없으면 「판정 전」, 막는 실패가 있으면 「승격 차단됨」.
+  const overall: 'none' | 'blocked' | 'passed' =
+    phase === 'checking' || !gate ? 'none' : failedChecks.length > 0 ? 'blocked' : 'passed';
   // 왜 못 누르는지 — 권한이 먼저고, 그다음이 상태다. **글자로 세운다**: 비활성 버튼
   // 하나만 두면 이유가 어디에도 없고(규칙 18), 툴팁만으로는 짚어 봐야 읽힌다.
   const submitReason = !canPromote ? t('gate.rbacCaption') : blockedReason;
@@ -347,42 +351,75 @@ export default function PromotionGatePanel({
   const canWaive = canPromote && !isLive;
 
   return (
-    <Stack spacing={2} sx={{ maxWidth: 620 }} data-testid="solution-gate-panel">
-      <Box>
-        <Typography variant="body2" color="text.secondary" data-testid="gate-transition">
-          {/* 재활성화(보관 → 라이브, ADR-020 롤백) · 승격(초안 → 라이브) · 이미 라이브 —
-              셋을 갈라 말한다. 라이브에 「초안 → 라이브」를 세우면 화면이 거짓말을 한다. */}
-          {isLive
-            ? t('gate.transitionAlreadyLive')
-            : solution.lifecycle === 'retired'
-              ? t('gate.transitionReactivate')
-              : t('gate.transitionPromote')}
-        </Typography>
-        {!isLive && (
-          <Typography variant="body2" color="text.secondary">
-            {t('gate.subtitle')}
+    <Stack spacing={2} sx={{ maxWidth: 960 }} data-testid="solution-gate-panel">
+      {/* 머리 = 전이(eyebrow) + 종합 판정 칩 — 이름은 상세 머리가 이미 든다. */}
+      <Stack direction="row" alignItems="flex-start" spacing={1}>
+        <Box sx={{ flex: 1, minWidth: 0 }}>
+          <Typography variant="caption" color="text.secondary" fontWeight={600} component="div" data-testid="gate-transition">
+            {/* 재활성화(보관 → 라이브, ADR-020 롤백) · 승격(초안 → 라이브) · 이미 라이브 —
+                셋을 갈라 말한다. 라이브에 「초안 → 라이브」를 세우면 화면이 거짓말을 한다. */}
+            {isLive
+              ? t('gate.transitionAlreadyLive')
+              : solution.lifecycle === 'retired'
+                ? t('gate.transitionReactivate')
+                : t('gate.transitionPromote')}
           </Typography>
-        )}
-        <Typography variant="body2" color="text.secondary" data-testid="gate-candidate">
-          {pinnedVersion
-            ? t('gate.candidate', { name: backgroundName ?? '', version: pinnedVersion.version_no })
-            : t('gate.candidateNone')}
+          {!isLive && (
+            <Typography variant="body2" color="text.secondary">
+              {t('gate.subtitle')}
+            </Typography>
+          )}
+        </Box>
+        <Chip
+          variant="outlined"
+          color={overall === 'blocked' ? 'error' : overall === 'passed' ? 'success' : 'default'}
+          label={t(`gate.overall.${overall}`)}
+          data-testid="gate-overall"
+        />
+      </Stack>
+
+      {/* 대상 요약(🧭 5차) — 칸 셋. 사람이 읽는 값만: 배경 「이름 · v」(해시 없음) · 오버레이 넷 · 소프트웨어 이름. */}
+      <Box>
+        <Typography variant="subtitle2" sx={{ mb: 1 }}>
+          {t('gate.summary.title')}
         </Typography>
-        <Typography variant="body2" color="text.secondary" data-testid="gate-overlay">
-          {overlay.loading
-            ? t('gate.overlayLoading')
-            : t('gate.overlaySummary', {
-                nodes: overlay.doc.nodes.length,
-                links: overlay.doc.links.length,
-                zones: overlay.doc.zones.length,
-                equipments: overlay.doc.equipments.length,
-              })}
-        </Typography>
-        <Typography variant="body2" color="text.secondary" data-testid="gate-software">
-          {pinnedSoftware.length > 0
-            ? t('gate.softwareSummary', { names: pinnedSoftware.join(' · ') })
-            : t('gate.softwareNone')}
-        </Typography>
+        <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', sm: 'repeat(3, minmax(0, 1fr))' }, gap: 1 }}>
+          {[
+            {
+              label: t('gate.summary.background'),
+              testId: 'gate-candidate',
+              value: pinnedVersion
+                ? t('gate.candidate', { name: backgroundName ?? '', version: pinnedVersion.version_no })
+                : t('gate.candidateNone'),
+            },
+            {
+              label: t('gate.summary.overlay'),
+              testId: 'gate-overlay',
+              value: overlay.loading
+                ? t('gate.overlayLoading')
+                : t('gate.overlaySummary', {
+                    nodes: overlay.doc.nodes.length,
+                    links: overlay.doc.links.length,
+                    zones: overlay.doc.zones.length,
+                    equipments: overlay.doc.equipments.length,
+                  }),
+            },
+            {
+              label: t('gate.summary.software'),
+              testId: 'gate-software',
+              value: pinnedSoftware.length > 0 ? t('gate.softwareSummary', { names: pinnedSoftware.join(' · ') }) : t('gate.softwareNone'),
+            },
+          ].map((cell) => (
+            <Box key={cell.testId} sx={{ px: 1.5, py: 1, border: 1, borderColor: 'divider', borderRadius: 1, minWidth: 0 }}>
+              <Typography variant="caption" color="text.secondary" component="div">
+                {cell.label}
+              </Typography>
+              <Typography variant="body2" fontWeight={600} noWrap title={cell.value} data-testid={cell.testId}>
+                {cell.value}
+              </Typography>
+            </Box>
+          ))}
+        </Box>
       </Box>
 
       {/* 대체 안내 — 배경당 단일 라이브(ADR-022). 자기 자신이 그 라이브면 대체할 것이
@@ -403,9 +440,7 @@ export default function PromotionGatePanel({
       )}
 
       <Box>
-        <Typography variant="overline" color="text.secondary">
-          {t('gate.checklist')}
-        </Typography>
+        <Typography variant="subtitle2">{t('gate.checklist')}</Typography>
         {groups.map(({ group, rows: groupRows }) => (
           <Box key={group} sx={{ mb: 0.5 }} data-testid={`gate-group-${group}`}>
             <Typography variant="caption" color="text.disabled" sx={{ display: 'block', mt: 0.5 }}>
@@ -436,7 +471,22 @@ export default function PromotionGatePanel({
                       ) : undefined
                     }
                   >
-                    <ListItemIcon sx={{ minWidth: 34 }}>{checkIcon(row)}</ListItemIcon>
+                    {/* 판정 글리프는 36px 원 안에 선다(시안) — 글리프 자체는 icon-map 그대로. */}
+                    <ListItemIcon sx={{ minWidth: 48 }}>
+                      <Box
+                        sx={{
+                          width: 36,
+                          height: 36,
+                          borderRadius: '50%',
+                          bgcolor: 'probe.bgSubtle',
+                          display: 'flex',
+                          alignItems: 'center',
+                          justifyContent: 'center',
+                        }}
+                      >
+                        {checkIcon(row)}
+                      </Box>
+                    </ListItemIcon>
                     <ListItemText
                       primary={
                         row.severity === 'advisory'
@@ -538,7 +588,15 @@ export default function PromotionGatePanel({
           경우의 규칙이고, 여기는 할 일이 끝난 경우다. 초안으로 되돌리는 길도 없다
           (라이브는 복사해서 고친다). 맨 윗줄이 이미 그 사실을 말하고 있다. */}
       {!isLive && (
-      <Stack direction="row" spacing={1.5} alignItems="center" flexWrap="wrap" useFlexGap>
+      // 실행 줄은 구분선 위 푸터다(시안).
+      <Stack
+        direction="row"
+        spacing={1.5}
+        alignItems="center"
+        flexWrap="wrap"
+        useFlexGap
+        sx={{ pt: 2, borderTop: 1, borderColor: 'divider' }}
+      >
         <GateAction reason={submitReason}>
           <Button
             variant="contained"

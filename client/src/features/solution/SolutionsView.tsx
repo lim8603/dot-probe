@@ -453,6 +453,8 @@ export default function SolutionsView() {
             />
           </Stack>
         </Stack>
+        {/* 배경 + 버전 = 한 줄(시안). 버전 고정의 뜻은 페이지 안내 「추가」 절이 든다(규칙 3). */}
+        <Stack direction="row" spacing={1.5} alignItems="flex-start">
         <Controller
           name="map_id"
           control={form.control}
@@ -463,7 +465,8 @@ export default function SolutionsView() {
               label={t('solutions.form.background')}
               required
               error={!!fieldState.error}
-              helperText={fieldState.error?.message ?? t('solutions.form.backgroundHelp')}
+              helperText={fieldState.error?.message}
+              sx={{ flex: '2 1 0' }}
               onChange={(e) => {
                 field.onChange(e);
                 form.setValue('map_version_id', '');
@@ -491,7 +494,7 @@ export default function SolutionsView() {
               select
               label={t('solutions.form.mapVersion')}
               disabled={!mapIdValue || versionsLoading || versions.length === 0}
-              helperText={t('solutions.form.mapVersionHelp')}
+              sx={{ flex: '1 1 0' }}
               inputProps={{ 'data-testid': 'solution-map-version' }}
             >
               {versions.length === 0 && (
@@ -507,6 +510,7 @@ export default function SolutionsView() {
             </TextField>
           )}
         />
+        </Stack>
       </CrudEditFormDialog>
 
       <CrudConfirmDeleteDialog edit={edit} />

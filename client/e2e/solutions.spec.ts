@@ -110,7 +110,7 @@ test('솔루션 생성→승격→클론→라이브 스위칭 + 이력', async 
 
   // ── 생성: 배경 선택 → 그 배경의 월드팩(버전) 선택 ─────────────────────────
   await page.getByRole('button', { name: '추가' }).click();
-  await expect(dialog.getByText('솔루션 생성')).toBeVisible();
+  await expect(dialog.getByText('솔루션 추가')).toBeVisible();
   await dialog.getByLabel('이름').fill(solName);
   // 조직은 화면 규칙으로 필수다(마스터 1차 수정 시안).
   await dialog.getByLabel('조직').click();
@@ -127,7 +127,7 @@ test('솔루션 생성→승격→클론→라이브 스위칭 + 이력', async 
   await expect(dialog.getByTestId('solution-map-version')).toBeEnabled();
   await expect(dialog.getByRole('combobox', { name: '배경 버전' })).toContainText('v1');
   await expect(dialog.getByRole('combobox', { name: '배경 버전(월드팩)' })).toHaveCount(0);
-  await dialog.getByRole('button', { name: '저장' }).click();
+  await dialog.getByRole('button', { name: '추가', exact: true }).click();
   await expect(dialog).toBeHidden();
 
   // ── 행 등장: 한 줄이 조직 · 배경 @ 버전 · 로봇 수를 든다 (TASK-178 S1) ──────
@@ -431,7 +431,7 @@ test('실행 모드 — 만들 때 묻지 않고 · 구성 탭은 읽기 · 라�
   await page.getByRole('option', { name: orgName }).click();
   await dialog.getByRole('combobox', { name: '배경', exact: true }).click();
   await page.getByRole('option', { name: mapName }).click();
-  await dialog.getByRole('button', { name: '저장' }).click();
+  await dialog.getByRole('button', { name: '추가', exact: true }).click();
   await expect(dialog).toBeHidden();
 
   const list = (await (

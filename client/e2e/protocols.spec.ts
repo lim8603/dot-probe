@@ -77,7 +77,7 @@ test('규약 마스터-디테일 — 표준 템플릿 읽기 전용 · 템플릿
   await dialog.getByLabel('이름').fill(created);
   await dialog.getByLabel('조직').click();
   await page.getByRole('option', { name: org }).click();
-  await dialog.getByRole('button', { name: '저장' }).click();
+  await dialog.getByRole('button', { name: '추가', exact: true }).click();
   await expect(dialog).toBeHidden();
 
   // 상세 카드가 열렸다 — 목록 필터('프로브 표준')에 없는 행인데도. 카드는 **읽기**로 열리고
@@ -188,7 +188,7 @@ test('양방향 규약 — 공통 열림 + 갈래 격자 · 템플릿에서 만�
   await dialog.getByLabel('이름').fill(created);
   await dialog.getByLabel('조직').click();
   await page.getByRole('option', { name: org }).click();
-  await dialog.getByRole('button', { name: '저장' }).click();
+  await dialog.getByRole('button', { name: '추가', exact: true }).click();
   await expect(dialog).toBeHidden();
 
   const list = (await (

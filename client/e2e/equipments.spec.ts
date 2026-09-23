@@ -48,7 +48,7 @@ test('설비 타입·개체 2-tier — 범용 시드·포트 배열·치수·일
   // 검증: 벤더 타입은 제조사 필수 · 숫자 형식 오류 + 필수 누락이 인라인 에러로 표시된다.
   await dialog.getByLabel('타입 이름').fill(typeName);
   await dialog.getByLabel('정격 출력').fill('칠');
-  await dialog.getByRole('button', { name: '저장' }).click();
+  await dialog.getByRole('button', { name: '추가', exact: true }).click();
   await expect(dialog.getByText('벤더 타입은 제조사를 골라야 합니다')).toBeVisible();
   await expect(dialog.getByText('숫자만 입력할 수 있습니다')).toBeVisible();
   await expect(dialog.getByText('필수 항목입니다')).toBeVisible();
@@ -76,7 +76,7 @@ test('설비 타입·개체 2-tier — 범용 시드·포트 배열·치수·일
   await dialog.getByLabel('정격 출력').fill('7.5');
   await dialog.getByLabel('지원 로봇 전압').fill('24');
   await dialog.getByLabel('자동 도킹').check();
-  await dialog.getByRole('button', { name: '저장' }).click();
+  await dialog.getByRole('button', { name: '추가', exact: true }).click();
   await expect(dialog).toBeHidden();
 
   // ── API 확인: 제원 · 치수 · 포트 배열이 타입에 저장됐다 ────────────────

@@ -20,6 +20,8 @@ export interface CrudFormDialogProps {
   footerCaption?: string;
   /** 짧은 추가 다이얼로그 — 440. */
   narrow?: boolean;
+  /** 제출 버튼 글자 — 비우면 「저장」(저장 중에는 늘 「저장 중…」). */
+  submitLabel?: string;
   children: ReactNode;
 }
 
@@ -42,6 +44,7 @@ export default function CrudFormDialog({
   onReload,
   footerCaption,
   narrow,
+  submitLabel,
   children,
 }: CrudFormDialogProps) {
   const { t } = useTranslation('common');
@@ -56,6 +59,7 @@ export default function CrudFormDialog({
       submitDisabled={conflict}
       footerCaption={footerCaption}
       narrow={narrow}
+      submitLabel={saving ? undefined : submitLabel}
       banner={
         conflict && (
           <Alert

@@ -42,7 +42,7 @@ test('운반물 타입→개체 마스터-디테일 + 추적 게이팅 + 운영 
   await expect(page.getByRole('option', { name: '직접 입력…' })).toHaveCount(0);
   await page.getByRole('option', { name: '표준 슬롯 · 단일 적재' }).click();
   await dialog.getByLabel('개체를 시리얼로 추적').check();
-  await dialog.getByRole('button', { name: '저장' }).click();
+  await dialog.getByRole('button', { name: '추가', exact: true }).click();
   await expect(dialog).toBeHidden();
 
   // 선택 → 개체(인스턴스) 섹션 노출.
@@ -165,7 +165,7 @@ test('운반물 타입→개체 마스터-디테일 + 추적 게이팅 + 운영 
   await page.getByRole('button', { name: '추가' }).first().click();
   await expect(dialog.getByText('운반물 타입 추가')).toBeVisible();
   await dialog.getByLabel('이름').fill(untracked);
-  await dialog.getByRole('button', { name: '저장' }).click();
+  await dialog.getByRole('button', { name: '추가', exact: true }).click();
   await expect(dialog).toBeHidden();
   await page.getByPlaceholder('이름으로 검색…').fill(untracked);
   await expect(rowByName(page, untracked)).toBeVisible();

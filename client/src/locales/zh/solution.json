@@ -1008,7 +1008,6 @@
     "simulator": {
       "order": "订单仿真器",
       "robot": "机器人仿真器",
-      "requiredHelp": "必填 — 启动解决方案即启动该软件",
       "loading": "加载中…",
       "none": "没有已登记的软件安装实例"
     },
@@ -1038,15 +1037,13 @@
     },
     "form": {
       "runModeHelp": "新建的解决方案为仿真模式 — 启动即启动下方两个软件，实机由升级闸门切换",
-      "createTitle": "创建解决方案",
+      "createTitle": "添加解决方案",
       "name": "名称",
       "background": "背景",
-      "backgroundHelp": "该解决方案固定引用的背景（地图/CAD）",
       "orgNarrowed": "下方候选项已按该组织收窄 — 其他组织的 {{n}} 项不在列表中",
       "noBackgrounds": "没有已登记的背景",
       "mapVersionLoading": "加载中…",
       "mapVersion": "背景版本",
-      "mapVersionHelp": "自草稿起在此版本上绘制 — 发布新版本也不会移动",
       "noMapVersions": "没有已发布的背景版本 — 请先导入并发布"
     }
   },
@@ -1176,15 +1173,17 @@
     "transitionAlreadyLive": "以下是其晋级时的判定记录。",
     "transitionPromote": "Draft → Live",
     "transitionReactivate": "归档 → 在线（重新激活）",
-    "overlaySummary": "覆盖层：节点 {{nodes}} · 链路 {{links}} · 区域 {{zones}} · 设备 {{equipments}}",
-    "overlayLoading": "覆盖层：加载中…",
-    "softwareSummary": "软件：{{names}}",
-    "softwareNone": "软件：无",
+    "overlaySummary": "节点 {{nodes}} · 链路 {{links}} · 区域 {{zones}} · 设备 {{equipments}}",
+    "overlayLoading": "加载中…",
+    "softwareSummary": "{{names}}",
+    "softwareNone": "无",
+    "summary": { "title": "目标摘要", "background": "已固定底图", "overlay": "覆盖层", "software": "软件" },
+    "overall": { "none": "未判定", "blocked": "晋级受阻", "passed": "通过" },
     "subtitle": "通过关卡后将切换该背景的 Live 解决方案",
     "replaceLive": "当前 Live：{{name}} → 将被切换",
     "firstLive": "这将是该背景的第一个 Live 解决方案",
-    "candidate": "已固定底图：{{name}} · v{{version}}",
-    "candidateNone": "已固定底图：无已发布版本",
+    "candidate": "{{name}} · v{{version}}",
+    "candidateNone": "无已发布版本",
     "checklist": "验证清单",
     "neverRun": "尚未判定过 — 执行晋级时会一并运行验证。",
     "verdictAt": "判定时间：{{when}}",
@@ -2290,8 +2289,8 @@
       "solutions": {
         "notices": {},
         "sections": {
-          "s1": { "title": "生命周期", "body": "从草案开始，通过晋级门禁后成为上线。同一背景的另一方案上线时，之前的上线方案会归档——需先停止它。" },
-          "s2": { "title": "添加", "body": "选择背景和发布版本，以草案开始。复制会带上原方案的构成。" },
+          "s1": { "title": "生命周期", "body": "解决方案从草稿开始，通过晋级关卡后成为在线。同一背景的另一个解决方案上线时，之前在线的解决方案会归档——需先将其停止。" },
+          "s2": { "title": "添加", "body": "选择背景和已发布版本，以草稿开始。草稿绘制在所选版本上，发布新版本也不会移动——要迁移请使用「更新背景」。复制会带上原解决方案的构成。" },
           "s3": { "title": "权限", "body": "晋级由 Admin 执行，其余变更由 Dev 或 Admin 执行。没有权限时按钮不显示；因当前状态无法使用的按钮会锁定，原因显示在提示中。" }
         }
       },

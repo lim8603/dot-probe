@@ -1008,7 +1008,6 @@
     "simulator": {
       "order": "Order simulator",
       "robot": "Robot simulator",
-      "requiredHelp": "Required — starting the solution starts this software",
       "loading": "Loading…",
       "none": "No software installations are registered"
     },
@@ -1038,15 +1037,13 @@
     },
     "form": {
       "runModeHelp": "A new solution is created in simulation — starting it starts the two below, and the promotion gate is what makes it live",
-      "createTitle": "Create solution",
+      "createTitle": "Add solution",
       "name": "Name",
       "background": "Background",
-      "backgroundHelp": "The background (map/CAD) this solution pins",
       "orgNarrowed": "The candidates below are narrowed to this organization — {{n}} labelled elsewhere are not listed",
       "noBackgrounds": "No backgrounds registered",
       "mapVersionLoading": "Loading…",
       "mapVersion": "Background version",
-      "mapVersionHelp": "Drawn on this version from Draft — a newer publish does not move it",
       "noMapVersions": "No published background version — import and publish first"
     }
   },
@@ -1176,15 +1173,17 @@
     "transitionAlreadyLive": "Below is the verdict it was promoted on.",
     "transitionPromote": "Draft → Live",
     "transitionReactivate": "Retired → Live (reactivation)",
-    "overlaySummary": "Overlay: {{nodes}} nodes · {{links}} links · {{zones}} areas · {{equipments}} equipment",
-    "overlayLoading": "Overlay: loading…",
-    "softwareSummary": "Software: {{names}}",
-    "softwareNone": "Software: none",
+    "overlaySummary": "{{nodes}} nodes · {{links}} links · {{zones}} areas · {{equipments}} equipment",
+    "overlayLoading": "Loading…",
+    "softwareSummary": "{{names}}",
+    "softwareNone": "None",
+    "summary": { "title": "Target summary", "background": "Pinned background", "overlay": "Overlay", "software": "Software" },
+    "overall": { "none": "Not checked", "blocked": "Promotion blocked", "passed": "Passed" },
     "subtitle": "Passing the gate switches this background's live solution",
     "replaceLive": "Current live: {{name}} → will be switched out",
     "firstLive": "This will be the first live solution for this background",
-    "candidate": "Pinned background: {{name}} · v{{version}}",
-    "candidateNone": "Pinned background: no published version",
+    "candidate": "{{name}} · v{{version}}",
+    "candidateNone": "No published version",
     "checklist": "Verification checklist",
     "neverRun": "This solution has never been evaluated — promoting runs the checks.",
     "verdictAt": "Evaluated at {{when}}",
@@ -2291,7 +2290,7 @@
         "notices": {},
         "sections": {
           "s1": { "title": "Lifecycle", "body": "A solution starts as a draft and goes live once it passes the promotion gate. When another solution on the same background goes live, the previous live one is retired — stop it first." },
-          "s2": { "title": "Add", "body": "Pick a background and a published version to start a draft. Copy takes the original composition." },
+          "s2": { "title": "Add", "body": "Pick a background and a published version to start a draft. The draft is drawn on that version and does not move when a newer one is published — use \"Update background\" to move it. Copy takes the original composition." },
           "s3": { "title": "Permissions", "body": "Admin promotes; Dev or Admin makes every other change. Without the permission a button is hidden; a button the current state blocks stays visible, locked, with the reason in its tooltip." }
         }
       },

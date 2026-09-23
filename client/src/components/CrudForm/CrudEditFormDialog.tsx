@@ -40,6 +40,8 @@ export default function CrudEditFormDialog<
       onSubmit={onSubmit}
       onClose={edit.closeDialog}
       narrow={narrow}
+      // 추가 다이얼로그의 제출은 여는 버튼과 같은 낱말 「추가」다(시안 · 규칙 1). 편집은 「저장」.
+      submitLabel={edit.dialog === 'create' ? t('action.add') : undefined}
       saving={edit.saving}
       conflict={edit.conflict}
       onReload={() => void edit.reloadConflicted()}

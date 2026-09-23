@@ -59,7 +59,7 @@ test('사용자 CRUD + 412 충돌 + 논리삭제 흐름', async ({ page, request
   // 고른 값이 실제로 폼에 들어갔는지 확인한다 — 메뉴가 닫히기만 하고 값이
   // 비어 있으면 저장은 조용히 "미지정"으로 나간다.
   await expect(dialog.getByRole('combobox', { name: '조직' })).toHaveText(orgName);
-  await dialog.getByRole('button', { name: '저장' }).click();
+  await dialog.getByRole('button', { name: '추가', exact: true }).click();
   await expect(page.getByText('생성되었습니다.')).toBeVisible();
 
   // 목록에서 검색으로 확인 (기본 필터 = 활성).
@@ -135,7 +135,7 @@ test('예약 사용자명은 폼에서 거부된다', async ({ page }) => {
   const dialog = page.getByRole('dialog');
   await dialog.getByLabel('사용자명').fill('administrator');
   await dialog.getByLabel('비밀번호').fill('e2e-password');
-  await dialog.getByRole('button', { name: '저장' }).click();
+  await dialog.getByRole('button', { name: '추가', exact: true }).click();
   await expect(dialog.getByText(/예약된 이름/)).toBeVisible();
   await dialog.getByRole('button', { name: '취소' }).click();
 });
@@ -203,7 +203,7 @@ test('연락처 · 비밀번호 변경 · 잠금 토글 · 이력', async ({ pag
   await dialog.getByLabel('비밀번호').fill('e2e-password');
   await dialog.getByLabel('조직').click();
   await page.getByRole('option', { name: orgName }).click();
-  await dialog.getByRole('button', { name: '저장' }).click();
+  await dialog.getByRole('button', { name: '추가', exact: true }).click();
   await expect(page.getByText('생성되었습니다.')).toBeVisible();
 
   await searchUsername(page, username);

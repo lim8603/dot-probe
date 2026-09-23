@@ -70,7 +70,7 @@ test('로봇 모델→인스턴스 마스터-디테일 + 셀 배열 + 일괄 추
   await caps.press('Enter');
   await caps.fill('x-probe-tow');
   await caps.press('Enter');
-  await dialog.getByRole('button', { name: '저장' }).click();
+  await dialog.getByRole('button', { name: '추가', exact: true }).click();
   await expect(dialog).toBeHidden();
 
   // ── 행 선택 → 상세(factsheet + 자리 격자 + 인스턴스 섹션) ────────────────
