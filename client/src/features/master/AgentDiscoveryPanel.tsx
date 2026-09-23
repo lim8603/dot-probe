@@ -20,6 +20,7 @@ import { OrganizationSelect } from './OrganizationField';
 import { useOrganizations } from './useOrganizations';
 import { SW_HOST_KINDS, formatFileSize, type SwHostKind } from './swPackageMeta';
 import { MONO_FONT } from '../../theme/theme';
+import { fs } from '../../theme/tokens';
 
 type AgentCandidate = components['schemas']['AgentCandidate'];
 type ApproveCandidate = components['schemas']['ApproveCandidate'];
@@ -388,7 +389,7 @@ export default function AgentDiscoveryPanel({ head, onApproved }: Props) {
                     }}
                   >
                     <Stack direction="row" spacing={1} sx={{ alignItems: 'center', flexWrap: 'wrap' }}>
-                      <Typography sx={{ fontSize: 13.5, fontWeight: 600 }}>
+                      <Typography sx={{ fontSize: fs.bodyStrong, fontWeight: 600 }}>
                         {candidate.host_name}
                       </Typography>
                       <Chip
@@ -417,7 +418,7 @@ export default function AgentDiscoveryPanel({ head, onApproved }: Props) {
                     </Stack>
                     <Typography
                       sx={{
-                        fontSize: 11.5,
+                        fontSize: fs.help,
                         color: 'text.disabled',
                         fontFamily: MONO_FONT,
                       }}
@@ -448,10 +449,10 @@ export default function AgentDiscoveryPanel({ head, onApproved }: Props) {
                 flex: 'none',
               }}
             >
-              <Typography sx={{ fontSize: 13, fontWeight: 600 }}>
+              <Typography sx={{ fontSize: fs.body, fontWeight: 600 }}>
                 + {t('software.discovery.manualTitle')}
               </Typography>
-              <Typography sx={{ fontSize: 11.5, color: 'text.disabled' }}>
+              <Typography sx={{ fontSize: fs.help, color: 'text.disabled' }}>
                 {t('software.discovery.manualDescription')}
               </Typography>
             </Box>
@@ -465,10 +466,10 @@ export default function AgentDiscoveryPanel({ head, onApproved }: Props) {
               // 두었다가 마지막에 막으면 운영자는 자기가 뭘 잘못했는지 모른다. 여기서
               // 말하는 것은 진단과 **고치는 법**이다 — 새 코드가 필요 없는 일이다.
               <Stack spacing={1.5}>
-                <Alert severity="warning" variant="outlined" sx={{ fontSize: 13 }}>
+                <Alert severity="warning" variant="outlined" sx={{ fontSize: fs.body }}>
                   {t('software.discovery.clonedTitle')}
                 </Alert>
-                <Typography sx={{ fontSize: 12.5, color: 'text.secondary', lineHeight: 1.7 }}>
+                <Typography sx={{ fontSize: fs.label, color: 'text.secondary', lineHeight: 1.7 }}>
                   {t('software.discovery.clonedBody')}
                 </Typography>
                 <Box
@@ -482,7 +483,7 @@ export default function AgentDiscoveryPanel({ head, onApproved }: Props) {
                 >
                   <Typography
                     sx={{
-                      fontSize: 11.5,
+                      fontSize: fs.help,
                       fontWeight: 600,
                       color: 'text.disabled',
                       mb: 0.5,
@@ -491,19 +492,19 @@ export default function AgentDiscoveryPanel({ head, onApproved }: Props) {
                     {t('software.discovery.clonedAddresses')}
                   </Typography>
                   {[selected.host_address, ...selected.clone_addresses].map((address) => (
-                    <Typography key={address} sx={{ fontSize: 12.5, fontFamily: MONO_FONT }}>
+                    <Typography key={address} sx={{ fontSize: fs.label, fontFamily: MONO_FONT }}>
                       {address}
                     </Typography>
                   ))}
                 </Box>
-                <Typography sx={{ fontSize: 12.5, color: 'text.secondary', lineHeight: 1.7 }}>
+                <Typography sx={{ fontSize: fs.label, color: 'text.secondary', lineHeight: 1.7 }}>
                   {t('software.discovery.clonedFix')}
                 </Typography>
               </Stack>
             ) : (
               <Stack spacing={2}>
                 {error && (
-                  <Alert severity="error" variant="outlined" sx={{ fontSize: 13 }}>
+                  <Alert severity="error" variant="outlined" sx={{ fontSize: fs.body }}>
                     {error}
                   </Alert>
                 )}
@@ -521,11 +522,11 @@ export default function AgentDiscoveryPanel({ head, onApproved }: Props) {
                       bgcolor: 'action.hover',
                     }}
                   >
-                    <Typography sx={{ fontSize: 11.5, fontWeight: 600, color: 'text.disabled', mb: 0.75 }}>
+                    <Typography sx={{ fontSize: fs.help, fontWeight: 600, color: 'text.disabled', mb: 0.75 }}>
                       {t('software.discovery.hostInfoTitle')}
                     </Typography>
                     {hostInfoError ? (
-                      <Typography sx={{ fontSize: 12.5, color: 'text.secondary', lineHeight: 1.6 }}>
+                      <Typography sx={{ fontSize: fs.label, color: 'text.secondary', lineHeight: 1.6 }}>
                         {t('software.discovery.hostInfoUnavailable')}
                       </Typography>
                     ) : (
@@ -553,21 +554,21 @@ export default function AgentDiscoveryPanel({ head, onApproved }: Props) {
                             [t('software.discovery.disk'), formatFileSize(hostInfo.disk_total_bytes)],
                           ].map(([label, value]) => (
                             <Box key={label} sx={{ minWidth: 0 }}>
-                              <Typography sx={{ fontSize: 11, color: 'text.disabled' }}>
+                              <Typography sx={{ fontSize: fs.help, color: 'text.disabled' }}>
                                 {label}
                               </Typography>
-                              <Typography noWrap sx={{ fontSize: 12.5, fontWeight: 500 }}>
+                              <Typography noWrap sx={{ fontSize: fs.label, fontWeight: 500 }}>
                                 {value || '—'}
                               </Typography>
                             </Box>
                           ))}
                           {hostInfo.mac_addresses.length > 0 && (
                             <Box sx={{ gridColumn: '1 / -1', minWidth: 0 }}>
-                              <Typography sx={{ fontSize: 11, color: 'text.disabled' }}>
+                              <Typography sx={{ fontSize: fs.help, color: 'text.disabled' }}>
                                 {t('software.discovery.macs')}
                               </Typography>
                               <Typography
-                                sx={{ fontSize: 11.5, fontFamily: MONO_FONT, wordBreak: 'break-all' }}
+                                sx={{ fontSize: fs.help, fontFamily: MONO_FONT, wordBreak: 'break-all' }}
                               >
                                 {hostInfo.mac_addresses.join(' · ')}
                               </Typography>
@@ -587,7 +588,7 @@ export default function AgentDiscoveryPanel({ head, onApproved }: Props) {
                   <Box>
                     <Typography
                       sx={{
-                        fontSize: 12.5,
+                        fontSize: fs.label,
                         fontWeight: 600,
                         color: 'text.secondary',
                         mb: 0.75,
@@ -619,7 +620,7 @@ export default function AgentDiscoveryPanel({ head, onApproved }: Props) {
                     {/* **서버가 지문으로 짚어 준 행.** 근거를 함께 보여 준다 — 점수만
                         보이면 사람은 그것을 믿을지 말지 판단할 재료가 없다. */}
                     {matches.length > 0 && (
-                      <Alert severity="info" variant="outlined" sx={{ fontSize: 13 }}>
+                      <Alert severity="info" variant="outlined" sx={{ fontSize: fs.body }}>
                         {t('software.discovery.matchFound', {
                           name: matches[0].host_name,
                           reasons: matches[0].reasons
@@ -669,7 +670,7 @@ export default function AgentDiscoveryPanel({ head, onApproved }: Props) {
                         {t(approving ? 'software.discovery.approving' : 'software.discovery.rebind')}
                       </Button>
                     </Stack>
-                    <Typography sx={{ fontSize: 12, color: 'text.disabled', lineHeight: 1.7 }}>
+                    <Typography sx={{ fontSize: fs.caption, color: 'text.disabled', lineHeight: 1.7 }}>
                       {t('software.discovery.rebindNote')}
                     </Typography>
                   </>
@@ -696,7 +697,7 @@ export default function AgentDiscoveryPanel({ head, onApproved }: Props) {
                     <Box>
                       <Typography
                         sx={{
-                          fontSize: 12.5,
+                          fontSize: fs.label,
                           fontWeight: 600,
                           color: 'text.secondary',
                           mb: 0.75,
@@ -823,17 +824,17 @@ export default function AgentDiscoveryPanel({ head, onApproved }: Props) {
                               : 'software.discovery.approve',
                         )}
                       </Button>
-                      <Typography sx={{ fontSize: 11.5, color: 'text.disabled' }}>
+                      <Typography sx={{ fontSize: fs.help, color: 'text.disabled' }}>
                         {t('software.discovery.approveHint')}
                       </Typography>
                     </Stack>
-                    <Typography sx={{ fontSize: 12, color: 'text.disabled', lineHeight: 1.6 }}>
+                    <Typography sx={{ fontSize: fs.caption, color: 'text.disabled', lineHeight: 1.6 }}>
                       {t('software.discovery.noteKindOnce')}
                     </Typography>
                     {draft.manual && (
                       <Typography
                         sx={{
-                          fontSize: 12,
+                          fontSize: fs.caption,
                           color: 'text.disabled',
                           lineHeight: 1.6,
                         }}

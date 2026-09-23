@@ -121,3 +121,24 @@ export const size = {
 export function px(value: string): number {
   return Number.parseFloat(value);
 }
+
+/**
+ * 글자 크기(px 숫자) — `sx` 의 `fontSize` 는 리터럴 대신 이 이름을 쓴다(TASK-189 A12).
+ * 값은 `typeStyle` 에서 온다 — 크기를 바꾸려면 저쪽 한 곳을 고친다. 아이콘 크기는 여기 들지 않는다.
+ */
+export const fs = {
+  micro: px(typeStyle.micro.fontSize),
+  badge: px(typeStyle.badge.fontSize),
+  help: px(typeStyle.help.fontSize),
+  tag: px(typeStyle.tag.fontSize),
+  tableHead: px(typeStyle['table-head'].fontSize),
+  caption: px(typeStyle.caption.fontSize),
+  chip: px(typeStyle.chip.fontSize),
+  code: px(typeStyle.code.fontSize),
+  label: px(typeStyle.label.fontSize),
+  body: px(typeStyle.body.fontSize),
+  bodyStrong: px(typeStyle['body-strong'].fontSize),
+  panelTitle: px(typeStyle['panel-title'].fontSize),
+  pageTitle: px(typeStyle['page-title'].fontSize),
+  kpi: px(typeStyle['kpi-value'].fontSize),
+} as const;

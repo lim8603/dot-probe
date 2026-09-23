@@ -16,6 +16,7 @@ import { apiClient } from '../../api/client';
 import { type components } from '../../api/types';
 import SwPackageUploadDialog from './SwPackageUploadDialog';
 import { formatFileSize, parseOsList } from './swPackageMeta';
+import { fs } from '../../theme/tokens';
 import { SwDrillCard, SwOsBadges } from './swParts';
 import type { SwPanelProps } from './softwareScope';
 import { SearchField } from '../../components/master/FilterField';
@@ -106,12 +107,12 @@ export default function SwReleasesPanel({ scope, onDrill }: SwPanelProps) {
         <Stack sx={{ justifyContent: 'center', height: '100%', minWidth: 0 }}>
           <Typography
             noWrap
-            sx={{ fontSize: 13.5, fontWeight: 600, lineHeight: 1.3 }}
+            sx={{ fontSize: fs.bodyStrong, fontWeight: 600, lineHeight: 1.3 }}
           >
             {String(params.row.package_name)}
           </Typography>
           {/* 서브라인은 셀 접근성 이름에서 제외 (BackgroundsView 와 동일 규율). */}
-          <Typography aria-hidden noWrap sx={{ fontSize: 11.5, color: 'text.disabled' }}>
+          <Typography aria-hidden noWrap sx={{ fontSize: fs.help, color: 'text.disabled' }}>
             {String(params.row.version)}
           </Typography>
         </Stack>
@@ -145,7 +146,7 @@ export default function SwReleasesPanel({ scope, onDrill }: SwPanelProps) {
       headerName: t('swPackages.columns.createdAt'),
       width: 116,
       renderCell: (params) => (
-        <Typography sx={{ fontSize: 12.5, color: 'text.secondary' }}>
+        <Typography sx={{ fontSize: fs.label, color: 'text.secondary' }}>
           {new Date(String(params.value)).toLocaleDateString(i18n.language)}
         </Typography>
       ),
@@ -254,7 +255,7 @@ export default function SwReleasesPanel({ scope, onDrill }: SwPanelProps) {
             >
               <Stack direction="row" alignItems="center" spacing={1} sx={{ mb: 1.25 }}>
                 <Typography variant="subtitle2">{t('swPackages.detail.artifactsTitle')}</Typography>
-                <Chip label={t('software.releases.artifactsHint')} sx={{ height: 20, fontSize: 11 }} />
+                <Chip label={t('software.releases.artifactsHint')} sx={{ height: 20, fontSize: fs.tag }} />
               </Stack>
               {artifacts === null ? (
                 <Typography variant="body2" color="text.secondary">
@@ -281,7 +282,7 @@ export default function SwReleasesPanel({ scope, onDrill }: SwPanelProps) {
                         ...(artifact
                           ? { borderTop: 1, borderColor: 'divider' }
                           : { bgcolor: 'probe.bgSubtle' }),
-                        '& > [role=columnheader]': { fontSize: 12, fontWeight: 600, color: 'text.secondary' },
+                        '& > [role=columnheader]': { fontSize: fs.tableHead, fontWeight: 600, color: 'text.secondary' },
                       }}
                     >
                       {artifact === null ? (
@@ -295,10 +296,10 @@ export default function SwReleasesPanel({ scope, onDrill }: SwPanelProps) {
                         </>
                       ) : (
                         <>
-                          <Typography role="cell" sx={{ fontSize: 13, fontWeight: 600 }}>
+                          <Typography role="cell" sx={{ fontSize: fs.body, fontWeight: 600 }}>
                             {t(`swPackages.os.${artifact.os}`, { defaultValue: artifact.os })}
                           </Typography>
-                          <Typography role="cell" sx={{ fontSize: 12.5, color: 'text.secondary' }}>
+                          <Typography role="cell" sx={{ fontSize: fs.label, color: 'text.secondary' }}>
                             {artifact.file_size_bytes == null ? '—' : formatFileSize(artifact.file_size_bytes)}
                           </Typography>
                           {/* 해시는 식별자라 고정폭(답 7ⓒ 과 같은 근거) · 앞뒤만 보이고 전체는 툴팁. */}
@@ -306,14 +307,14 @@ export default function SwReleasesPanel({ scope, onDrill }: SwPanelProps) {
                             <Typography
                               role="cell"
                               noWrap
-                              sx={{ fontSize: 12, fontFamily: MONO_FONT, color: 'text.secondary' }}
+                              sx={{ fontSize: fs.code, fontFamily: MONO_FONT, color: 'text.secondary' }}
                             >
                               {artifact.package_hash.slice(0, 12)}⋯{artifact.package_hash.slice(-4)}
                             </Typography>
                           </Tooltip>
                           <Box role="cell" sx={{ textAlign: 'center' }}>
                             {/* 저장된 빌드는 전부 서명 검증을 통과했다(BR-SOL-04). */}
-                            <Chip color="success" label={t('swPackages.verified')} sx={{ height: 20, fontSize: 11 }} />
+                            <Chip color="success" label={t('swPackages.verified')} sx={{ height: 20, fontSize: fs.tag }} />
                           </Box>
                         </>
                       )}
@@ -342,10 +343,10 @@ export default function SwReleasesPanel({ scope, onDrill }: SwPanelProps) {
               </Stack>
 
               <Box sx={{ mt: 2.5 }}>
-                <Typography sx={{ fontSize: 12, color: 'text.disabled', lineHeight: 1.6 }}>
+                <Typography sx={{ fontSize: fs.caption, color: 'text.disabled', lineHeight: 1.6 }}>
                   {t('software.releases.noteOneVersionManyBuilds')}
                 </Typography>
-                <Typography sx={{ fontSize: 12, color: 'text.disabled', lineHeight: 1.6 }}>
+                <Typography sx={{ fontSize: fs.caption, color: 'text.disabled', lineHeight: 1.6 }}>
                   {t('software.releases.noteFrozenAtUpload')}
                 </Typography>
               </Box>

@@ -27,6 +27,7 @@ import {
 } from '@mui/material';
 import { Layers as LayersIcon, Lock as LockIcon, LockOpen as LockOpenIcon, PushPin as PushPinIcon, Redo as RedoIcon, Undo as UndoIcon, VisibilityOff as VisibilityOffIcon } from '../../components/icons';
 import { useTranslation } from 'react-i18next';
+import { fs } from '../../theme/tokens';
 
 import { usePermission } from '../auth/usePermission';
 import { useAppDispatch } from '../../app/hooks';
@@ -642,7 +643,7 @@ export default function LayoutEditorView() {
         <Chip
           variant="outlined"
           label={t('layoutEditor.backgroundReadOnly')}
-          sx={{ height: 20, fontSize: 11 }}
+          sx={{ height: 20, fontSize: fs.tag }}
         />
         <Box sx={{ flex: 1 }} />
 
@@ -1070,7 +1071,7 @@ export default function LayoutEditorView() {
                                 label={badge}
                                 color={placedHere ? 'default' : elsewhere.length > 0 ? 'warning' : 'success'}
                                 variant={picked ? 'filled' : 'outlined'}
-                                sx={{ height: 20, fontSize: 10.5, flex: 'none', ml: 1 }}
+                                sx={{ height: 20, fontSize: fs.badge, flex: 'none', ml: 1 }}
                               />
                             </Button>
                           </span>

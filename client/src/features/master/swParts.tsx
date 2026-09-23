@@ -2,6 +2,7 @@ import type { ReactNode } from 'react';
 import { Box, ButtonBase, Stack, Tooltip, Typography } from '@mui/material';
 import { useTranslation } from 'react-i18next';
 import { OsLinux, OsMacos, OsWindows, type SvgIconComponent } from '../../components/icons';
+import { fs } from '../../theme/tokens';
 
 /**
  * 드릴다운 카드 — 아이콘 · 한 줄 제목 · 무엇이 보이는지 한 줄(시안 `drillBtn`).
@@ -71,7 +72,7 @@ export function SwOsBadges({ osList }: { osList: string[] }) {
                 borderRadius: 1,
                 bgcolor: 'action.selected',
                 color: 'text.secondary',
-                fontSize: 10,
+                fontSize: fs.micro,
                 fontWeight: 700,
               }}
             >

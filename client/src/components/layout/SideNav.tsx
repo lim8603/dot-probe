@@ -26,6 +26,7 @@ import { hasPermission } from '../../features/auth/rbac';
 import { NAV_SECTIONS } from './navConfig';
 import { useViewHistory } from './useViewHistory';
 import { STATUS_BAR_HEIGHT } from './StatusBar';
+import { fs } from '../../theme/tokens';
 
 export const DRAWER_WIDTH = 240;
 /** 접힌 폭 — 아이콘(24) + 좌우 여백. 시안 64px. */
@@ -131,7 +132,7 @@ export default function SideNav() {
                   // 그룹 머리 = 11 / 700 · 대문자 · 흐린 글자(시안 `navGroup`).
                   <ListSubheader
                     component="div"
-                    sx={{ lineHeight: '32px', fontSize: 11, fontWeight: 700, letterSpacing: '.04em', textTransform: 'uppercase', color: 'probe.textFaint' }}
+                    sx={{ lineHeight: '32px', fontSize: fs.tableHead, fontWeight: 700, letterSpacing: '.04em', textTransform: 'uppercase', color: 'probe.textFaint' }}
                   >
                     {t(`nav.section.${section.key}`)}
                   </ListSubheader>
@@ -261,7 +262,7 @@ function NavRow({
           {section && (
             <Box
               sx={{
-                fontSize: 10,
+                fontSize: fs.micro,
                 fontWeight: 700,
                 letterSpacing: '.05em',
                 lineHeight: 1.4,
@@ -271,7 +272,7 @@ function NavRow({
               {section}
             </Box>
           )}
-          <Box sx={{ fontSize: 12.5, fontWeight: 600, lineHeight: 1.4 }}>{label}</Box>
+          <Box sx={{ fontSize: fs.label, fontWeight: 600, lineHeight: 1.4 }}>{label}</Box>
         </>
       }
       placement="right"

@@ -11,6 +11,7 @@ import {
 } from '../../components/icons';
 import { useTranslation } from 'react-i18next';
 
+import { fs } from '../../theme/tokens';
 import { batteryTone, type Severity } from './fleetSlice';
 import type { FleetKpi, Ratio, StripAlarm } from './fleetKpi';
 import type { TimelineThroughput } from './fleetTypes';
@@ -122,7 +123,7 @@ export default function KpiStrip({
             color: '#F57C00',
             bgcolor: 'rgba(245,124,0,.10)',
             borderRight: '1px dashed rgba(245,124,0,.5)',
-            fontSize: 10.5,
+            fontSize: fs.badge,
             fontWeight: 700,
             whiteSpace: 'nowrap',
             fontVariantNumeric: 'tabular-nums',
@@ -254,7 +255,7 @@ function KpiCell({ cell, first }: { cell: Cell; first: boolean }) {
         borderColor: 'divider',
       }}
     >
-      <Typography sx={{ fontSize: 10, fontWeight: 700, letterSpacing: '.02em', color: 'text.disabled' }}>
+      <Typography sx={{ fontSize: fs.micro, fontWeight: 700, letterSpacing: '.02em', color: 'text.disabled' }}>
         {cell.label}
       </Typography>
       <Stack direction="row" alignItems="baseline" spacing={0.5}>
@@ -263,7 +264,7 @@ function KpiCell({ cell, first }: { cell: Cell; first: boolean }) {
         )}
         <Typography
           sx={{
-            fontSize: 16.5,
+            fontSize: fs.kpi,
             fontWeight: 700,
             lineHeight: 1,
             color: cell.color,
@@ -272,10 +273,10 @@ function KpiCell({ cell, first }: { cell: Cell; first: boolean }) {
         >
           {cell.value}
         </Typography>
-        <Typography sx={{ fontSize: 10.5, fontWeight: 700, color: cell.color, opacity: 0.75 }}>
+        <Typography sx={{ fontSize: fs.badge, fontWeight: 700, color: cell.color, opacity: 0.75 }}>
           {cell.unit}
         </Typography>
-        <Typography sx={{ fontSize: 10, color: 'text.secondary', ml: 0.4 }}>{cell.sub}</Typography>
+        <Typography sx={{ fontSize: fs.micro, color: 'text.secondary', ml: 0.4 }}>{cell.sub}</Typography>
       </Stack>
       {cell.bar !== null && (
         <Box sx={{ height: 3, borderRadius: '2px', bgcolor: 'action.hover' }}>
@@ -338,7 +339,7 @@ function AlarmOccupancy({
           color,
           borderRight: '1px solid',
           borderColor: alpha(color, 0.3),
-          fontSize: 10.5,
+          fontSize: fs.badge,
           fontWeight: 700,
           whiteSpace: 'nowrap',
         }}
@@ -366,27 +367,27 @@ function AlarmOccupancy({
             flex: 'none',
             color,
             bgcolor: alpha(color, 0.12),
-            fontSize: 10.5,
+            fontSize: fs.badge,
             fontWeight: 800,
           }}
         >
           {t(`severity.${current.severity}`)}
         </Box>
         <Typography
-          sx={{ fontSize: 11.5, fontWeight: 700, color: 'text.secondary', flex: 'none', fontVariantNumeric: 'tabular-nums' }}
+          sx={{ fontSize: fs.help, fontWeight: 700, color: 'text.secondary', flex: 'none', fontVariantNumeric: 'tabular-nums' }}
         >
           {timeOf(current.simTimeMs)}
         </Typography>
         {who && (
-          <Typography sx={{ fontSize: 12.5, fontWeight: 700, flex: 'none' }}>{who}</Typography>
+          <Typography sx={{ fontSize: fs.label, fontWeight: 700, flex: 'none' }}>{who}</Typography>
         )}
-        <Typography noWrap sx={{ fontSize: 12, color: 'text.secondary', minWidth: 0 }}>
+        <Typography noWrap sx={{ fontSize: fs.caption, color: 'text.secondary', minWidth: 0 }}>
           {current.detail ?? t(`event.${current.kind}`, { defaultValue: current.kind })}
         </Typography>
         {pending && (
           <Typography
             sx={{
-              fontSize: 9.5,
+              fontSize: fs.micro,
               fontWeight: 700,
               color: 'text.disabled',
               border: '1px dashed',
@@ -421,7 +422,7 @@ function AlarmOccupancy({
               />
             ))}
           </Stack>
-          <Typography sx={{ fontSize: 9.5, fontWeight: 700, color: 'text.disabled', whiteSpace: 'nowrap' }}>
+          <Typography sx={{ fontSize: fs.micro, fontWeight: 700, color: 'text.disabled', whiteSpace: 'nowrap' }}>
             {t('strip.rotating', { n: alarms.length })}
           </Typography>
         </Stack>

@@ -22,6 +22,7 @@ import {
   toStepInputs,
   type InstructionEditStep,
 } from './workInstructionMeta';
+import { fs } from '../../theme/tokens';
 
 type WorkInstructionPack = components['schemas']['WorkInstructionPack'];
 type InstructionStep = components['schemas']['InstructionStep'];
@@ -68,7 +69,7 @@ function StepReadList({ steps }: { steps: InstructionStep[] }) {
               display: 'flex',
               alignItems: 'center',
               justifyContent: 'center',
-              fontSize: 12,
+              fontSize: fs.caption,
               fontWeight: 700,
             }}
           >
@@ -79,7 +80,7 @@ function StepReadList({ steps }: { steps: InstructionStep[] }) {
               <Chip
                 color={categoryChipColor(step.step_type)}
                 label={t(`workInstructions.steps.categories.${step.step_type}`, step.step_type)}
-                sx={{ alignSelf: 'flex-start', height: 20, fontSize: 11 }}
+                sx={{ alignSelf: 'flex-start', height: 20, fontSize: fs.tag }}
               />
             )}
             <Typography variant="body2" sx={{ whiteSpace: 'pre-wrap', lineHeight: 1.6 }}>
@@ -381,7 +382,7 @@ export default function WorkInstructionDetailPanel({ pack, canWrite, onChanged }
                     label={detail.steps.length}
                     color="primary"
                     variant="outlined"
-                    sx={{ height: 20, fontSize: 11.5, fontWeight: 700 }}
+                    sx={{ height: 20, fontSize: fs.tag, fontWeight: 700 }}
                   />
                 </Stack>
                 <StepReadList steps={detail.steps} />

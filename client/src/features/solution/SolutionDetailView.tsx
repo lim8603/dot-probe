@@ -60,6 +60,7 @@ import { useMapVersion, useMapVersions } from './useMapVersions';
 import { useOverlayDocument } from '../layout/useOverlayDocument';
 import { type Protocol } from '../master/useProtocols';
 import { MONO_FONT } from '../../theme/theme';
+import { fs } from '../../theme/tokens';
 
 type Solution = components['schemas']['Solution'];
 type UpdateSolution = components['schemas']['UpdateSolution'];
@@ -834,7 +835,7 @@ function MasterDeclarationRow({
             sx={{ borderStyle: 'dashed', color: 'text.secondary' }}
             label={
               <>
-                <Box component="span" sx={{ fontSize: 11, fontWeight: 700, mr: 0.5 }}>
+                <Box component="span" sx={{ fontSize: fs.tag, fontWeight: 700, mr: 0.5 }}>
                   {t('detail.manifest.protocolPinsPlanned')}
                 </Box>
                 {nameOf(id)}
@@ -1150,7 +1151,7 @@ function CompositionTab({
                 sx={{ borderStyle: 'dashed', color: 'text.secondary' }}
                 label={
                   <>
-                    <Box component="span" sx={{ fontSize: 11, fontWeight: 700, mr: 0.5 }}>
+                    <Box component="span" sx={{ fontSize: fs.tag, fontWeight: 700, mr: 0.5 }}>
                       {t('detail.manifest.protocolPinsPlanned')}
                     </Box>
                     {protocolName(id)}
@@ -1245,7 +1246,7 @@ function CompositionTab({
     <Stack>
       <Stack direction="row" alignItems="center" spacing={1} sx={{ mb: 1 }}>
         <Typography variant="subtitle2">{t('detail.manifest.title')}</Typography>
-        <Chip label={t('detail.manifest.count', { count: rows.length })} color="primary" variant="outlined" sx={{ height: 20, fontSize: 11.5, fontWeight: 700 }} />
+        <Chip label={t('detail.manifest.count', { count: rows.length })} color="primary" variant="outlined" sx={{ height: 20, fontSize: fs.tag, fontWeight: 700 }} />
       </Stack>
       <Stack
         direction="row"
@@ -1468,7 +1469,7 @@ function PoliciesTab({
               : t('detail.policies.liveLock')}
           </Typography>
         </Stack>
-        <Box component="pre" sx={{ m: 0, p: 1.5, borderRadius: 1, bgcolor: 'action.hover', fontFamily: MONO_FONT, fontSize: 13, overflow: 'auto' }}>
+        <Box component="pre" sx={{ m: 0, p: 1.5, borderRadius: 1, bgcolor: 'action.hover', fontFamily: MONO_FONT, fontSize: fs.body, overflow: 'auto' }}>
           {JSON.stringify(solution.policy_json ?? {}, null, 2)}
         </Box>
       </Stack>
@@ -1487,7 +1488,7 @@ function PoliciesTab({
         onChange={(e) => setDraft(e.target.value)}
         error={!!jsonError}
         helperText={jsonError ?? t('detail.policies.jsonHelp')}
-        slotProps={{ input: { sx: { fontFamily: MONO_FONT, fontSize: 13 } } }}
+        slotProps={{ input: { sx: { fontFamily: MONO_FONT, fontSize: fs.body } } }}
       />
       <Box>
         <Button variant="contained" disabled={busy} onClick={savePolicies}>

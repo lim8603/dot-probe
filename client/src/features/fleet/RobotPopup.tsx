@@ -14,6 +14,7 @@ import type { Robot } from './fleetTypes';
 import OverrideSwitch from './OverrideSwitch';
 import { STATUS_TONE, modeIsTrustworthy, modeMark } from './robotStatus';
 import type { SolutionOverride } from './useSolutionOverrides';
+import { fs } from '../../theme/tokens';
 
 export interface RobotPopupProps {
   robot: Robot;
@@ -122,7 +123,7 @@ export default function RobotPopup({
         spacing={1}
         sx={{ px: 1.5, py: 1.25, bgcolor: 'grey.900', color: 'common.white' }}
       >
-        <Typography noWrap sx={{ fontSize: 13, fontWeight: 700 }}>
+        <Typography noWrap sx={{ fontSize: fs.body, fontWeight: 700 }}>
           {robot.serialNumber ?? robot.robotId.slice(0, 8)}
         </Typography>
         <Stack direction="row" alignItems="center" spacing={1}>
@@ -135,7 +136,7 @@ export default function RobotPopup({
                 height: 18,
                 lineHeight: '18px',
                 borderRadius: 0.75,
-                fontSize: 10.5,
+                fontSize: fs.badge,
                 fontWeight: 700,
                 whiteSpace: 'nowrap',
                 border: '1px dashed',
@@ -154,7 +155,7 @@ export default function RobotPopup({
                 height: 18,
                 lineHeight: '18px',
                 borderRadius: 0.75,
-                fontSize: 10.5,
+                fontSize: fs.badge,
                 fontWeight: 700,
                 whiteSpace: 'nowrap',
                 ...(markColor
@@ -172,7 +173,7 @@ export default function RobotPopup({
               display: 'flex',
               alignItems: 'center',
               borderRadius: 5,
-              fontSize: 11,
+              fontSize: fs.tag,
               fontWeight: 600,
               bgcolor: alpha(
                 tone === 'disabled' ? theme.palette.grey[500] : theme.palette[tone].main,
@@ -194,7 +195,7 @@ export default function RobotPopup({
       <Stack spacing={1.1} sx={{ p: 1.5 }}>
         <Stack direction="row" alignItems="center" spacing={1}>
           <BatteryIcon sx={{ fontSize: 15, color: 'text.disabled' }} />
-          <Typography sx={{ fontSize: 12, color: 'text.secondary', width: 36, flex: 'none' }}>
+          <Typography sx={{ fontSize: fs.caption, color: 'text.secondary', width: 36, flex: 'none' }}>
             {t('popup.battery')}
           </Typography>
           <Box
@@ -211,21 +212,21 @@ export default function RobotPopup({
             )}
           </Box>
           <Typography
-            sx={{ fontSize: 12, fontWeight: 600, flex: 'none', fontVariantNumeric: 'tabular-nums' }}
+            sx={{ fontSize: fs.caption, fontWeight: 600, flex: 'none', fontVariantNumeric: 'tabular-nums' }}
           >
             {battery === null ? '—' : `${battery}%`}
           </Typography>
         </Stack>
         <Stack direction="row" alignItems="center" spacing={1}>
           <ZoneIcon sx={{ fontSize: 15, color: 'text.disabled' }} />
-          <Typography sx={{ fontSize: 12, color: 'text.secondary', width: 36, flex: 'none' }}>
+          <Typography sx={{ fontSize: fs.caption, color: 'text.secondary', width: 36, flex: 'none' }}>
             {poseKnown ? t('popup.zone') : t('popup.pose')}
           </Typography>
           <Typography
             noWrap
             data-pose-unknown={poseKnown ? undefined : ''}
             sx={{
-              fontSize: 12,
+              fontSize: fs.caption,
               fontWeight: 600,
               ml: 'auto',
               color: poseKnown ? undefined : 'warning.main',
@@ -240,10 +241,10 @@ export default function RobotPopup({
           ) : (
             <WifiIcon sx={{ fontSize: 15, color: 'success.main' }} />
           )}
-          <Typography sx={{ fontSize: 12, color: 'text.secondary', width: 36, flex: 'none' }}>
+          <Typography sx={{ fontSize: fs.caption, color: 'text.secondary', width: 36, flex: 'none' }}>
             {t('popup.link')}
           </Typography>
-          <Typography sx={{ fontSize: 12, fontWeight: 600, ml: 'auto' }}>
+          <Typography sx={{ fontSize: fs.caption, fontWeight: 600, ml: 'auto' }}>
             {offline ? t('popup.linkLost') : t('popup.linkUp')}
           </Typography>
         </Stack>
@@ -268,7 +269,7 @@ export default function RobotPopup({
             {/* 꺼도 지금 나르는 것은 계속 나른다 — 그 사실을 글로 말하지 않으면
                 운영자는 껐으니 멈췄다고 읽는다 (B58). */}
             {!inService && (
-              <Typography sx={{ fontSize: 11, color: 'text.secondary' }} data-robot-off-note>
+              <Typography sx={{ fontSize: fs.help, color: 'text.secondary' }} data-robot-off-note>
                 {t('override.robotNote')}
               </Typography>
             )}
@@ -281,10 +282,10 @@ export default function RobotPopup({
         {robot.estopRelease && (
           <Stack direction="row" alignItems="center" spacing={1}>
             <WifiOffIcon sx={{ fontSize: 15, color: 'error.main', visibility: 'hidden' }} />
-            <Typography sx={{ fontSize: 12, color: 'error.main', width: 36, flex: 'none' }}>
+            <Typography sx={{ fontSize: fs.caption, color: 'error.main', width: 36, flex: 'none' }}>
               {t('popup.estop')}
             </Typography>
-            <Typography noWrap sx={{ fontSize: 12, fontWeight: 700, ml: 'auto', color: 'error.main' }}>
+            <Typography noWrap sx={{ fontSize: fs.caption, fontWeight: 700, ml: 'auto', color: 'error.main' }}>
               {robot.estopRelease === 'Remote' ? t('estop.Remote') : t('estop.Manual')}
             </Typography>
           </Stack>
@@ -297,7 +298,7 @@ export default function RobotPopup({
               disabled={seedBusy}
               startIcon={<SeedIcon sx={{ fontSize: 15 }} />}
               onClick={onStartSeeding}
-              sx={{ fontSize: 12 }}
+              sx={{ fontSize: fs.caption }}
             >
               {t(hasSeed ? 'seed.reassign' : 'seed.assign')}
             </Button>
@@ -306,7 +307,7 @@ export default function RobotPopup({
                 color="inherit"
                 disabled={seedBusy}
                 onClick={onClearSeed}
-                sx={{ fontSize: 12, flex: 'none' }}
+                sx={{ fontSize: fs.caption, flex: 'none' }}
               >
                 {t('seed.clear')}
               </Button>

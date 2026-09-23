@@ -13,6 +13,7 @@ import {
   rowLetters,
 } from './cellArray';
 import { type PortDirection, type PortOffset, directionOf, formatOffset } from './equipmentPortList';
+import { fs } from '../../theme/tokens';
 
 /** 한 칸이 화면에 보이는 값 — 출처는 자리마다 다르다(타입 칸 · 개체 포트 · 배치 포트). */
 export interface PortView {
@@ -150,7 +151,7 @@ export default function PortLayout({
               {showDirection && <PortDirectionGlyph direction={view.direction} />}
               <Typography
                 sx={{
-                  fontSize: 12,
+                  fontSize: fs.caption,
                   fontWeight: 600,
                   flex: 'none',
                   textDecoration: off ? 'line-through' : 'none',
@@ -188,7 +189,7 @@ export default function PortLayout({
     height: 18,
     minWidth: 0,
     borderRadius: '3px',
-    fontSize: 9.5,
+    fontSize: fs.micro,
     fontWeight: 700,
     color: on ? 'primary.main' : 'text.secondary',
     bgcolor: on ? 'action.selected' : 'transparent',
@@ -227,7 +228,7 @@ export default function PortLayout({
             title={t('cellArray.selectRow', { name: rowLabel(line) })}
             aria-label={t('cellArray.selectRow', { name: rowLabel(line) })}
             disableRipple
-            sx={{ ...headSx(allOn(rowIds(r))), height: 26, justifyContent: 'flex-end', pr: '5px', fontSize: 10 }}
+            sx={{ ...headSx(allOn(rowIds(r))), height: 26, justifyContent: 'flex-end', pr: '5px', fontSize: fs.micro }}
           >
             {rowLabel(line)}
           </ButtonBase>,
@@ -281,7 +282,7 @@ export default function PortLayout({
                   bgcolor: selected ? 'primary.main' : off ? 'transparent' : 'background.paper',
                   color: selected ? 'primary.contrastText' : off ? 'text.disabled' : 'text.primary',
                   backgroundImage: off && !selected ? HATCH : 'none',
-                  fontSize: 10.5,
+                  fontSize: fs.badge,
                   opacity: dimOf?.(cell.id) ? 0.4 : 1,
                 }}
               >

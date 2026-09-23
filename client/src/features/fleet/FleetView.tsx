@@ -80,6 +80,7 @@ import {
 import { useLiveSolutions } from './useLiveSolutions';
 import { useSeedPoses } from './useSeedPoses';
 import type { ConnectionStatus, Pose, Robot, TimelineThroughput } from './fleetTypes';
+import { fs } from '../../theme/tokens';
 
 const CONN_DOT: Record<ConnectionStatus, string> = {
   connected: 'success.main',
@@ -695,7 +696,7 @@ export default function FleetView() {
         </Typography>
         <Typography
           sx={{
-            fontSize: 11.5,
+            fontSize: fs.tableHead,
             fontWeight: 700,
             color: 'text.disabled',
             textTransform: 'uppercase',
@@ -722,14 +723,14 @@ export default function FleetView() {
               {...optionProps}
               sx={{ display: 'flex', justifyContent: 'space-between', gap: 1 }}
             >
-              <Typography component="span" noWrap sx={{ fontSize: 13.5, flex: 1 }}>
+              <Typography component="span" noWrap sx={{ fontSize: fs.bodyStrong, flex: 1 }}>
                 {option.name}
               </Typography>
               <Chip
                 label={t('live.badge')}
                 color="success"
                 variant="outlined"
-                sx={{ height: 18, fontSize: 10.5 }}
+                sx={{ height: 18, fontSize: fs.badge }}
               />
             </Box>
           )}

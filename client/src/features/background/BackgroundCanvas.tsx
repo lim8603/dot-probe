@@ -35,6 +35,7 @@ import { apiClient } from '../../api/client';
 import { DEFAULT_SITE_EXTENT, createMapProjection, createMapTileGrid } from '../layout/mapProjection';
 import { type EditorSource, type LayerSemantic, SNAP_GRID_M } from './backgroundDoc';
 import { applyCrs, type CrsParams, type Point } from './crs';
+import { fs } from '../../theme/tokens';
 
 export type BackgroundTool = 'select' | 'segment' | 'layer' | 'calibrate';
 
@@ -442,7 +443,7 @@ export default function BackgroundCanvas(props: BackgroundCanvasProps) {
             borderColor: 'text.disabled',
             bgcolor: 'background.paper',
             color: 'text.secondary',
-            fontSize: 11,
+            fontSize: fs.tag,
             fontWeight: 700,
             pointerEvents: 'none',
           }}

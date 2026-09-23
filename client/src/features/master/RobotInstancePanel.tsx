@@ -30,6 +30,7 @@ import { useBatchPrefix } from '../settings/useSettings';
 import { useOverlayDocument } from '../layout/useOverlayDocument';
 import { isFixedKind, robotKindOf } from './robotKind';
 import { withUnit } from '../../components/master/withUnit';
+import { fs } from '../../theme/tokens';
 
 type RobotModel = components['schemas']['RobotModel'];
 type RobotInstance = components['schemas']['RobotInstance'];
@@ -378,13 +379,13 @@ export default function RobotInstancePanel({
           return pose ? (
             <Chip
               label={`(${pose.x.toFixed(1)}, ${pose.y.toFixed(1)})`}
-              sx={{ height: 22, fontSize: 11.5 }}
+              sx={{ height: 22, fontSize: fs.tag }}
             />
           ) : (
             <Chip
               variant="outlined"
               label={t('robots.instances.seedUnset')}
-              sx={{ height: 22, fontSize: 11.5, color: 'text.disabled', borderStyle: 'dashed' }}
+              sx={{ height: 22, fontSize: fs.tag, color: 'text.disabled', borderStyle: 'dashed' }}
             />
           );
         },

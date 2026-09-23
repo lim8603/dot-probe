@@ -33,6 +33,7 @@ import { useMapVersions } from './useMapVersions';
 import SolutionDetailView from './SolutionDetailView';
 import { SearchField } from '../../components/master/FilterField';
 import PageGuide from '../../components/layout/PageGuide';
+import { fs } from '../../theme/tokens';
 
 type Solution = components['schemas']['Solution'];
 type SolutionRow = components['schemas']['SolutionRow'];
@@ -215,7 +216,7 @@ export default function SolutionsView() {
               {/* 상태는 이름 옆 인라인(시안) — 칩과 서브라인은 셀의 접근성 이름에서 뺀다: 이름으로 행을
                   찾는 코드(E2E)와 낭독기가 「이름」 하나로 셀을 부르게(배경 목록과 같은 관용구). 상태는 상세 머리가 읽는다. */}
               <Stack direction="row" alignItems="center" spacing={0.75} sx={{ minWidth: 0 }}>
-                <Typography noWrap sx={{ fontSize: 13.5, fontWeight: 600, lineHeight: 1.3, minWidth: 0 }}>
+                <Typography noWrap sx={{ fontSize: fs.bodyStrong, fontWeight: 600, lineHeight: 1.3, minWidth: 0 }}>
                   {row.name}
                 </Typography>
                 <Chip
@@ -223,7 +224,7 @@ export default function SolutionsView() {
                   label={t(`solutions.lifecycle.${row.lifecycle}`, { defaultValue: row.lifecycle })}
                   color={chip.color}
                   variant={chip.variant}
-                  sx={{ height: 20, fontSize: 11, flex: 'none' }}
+                  sx={{ height: 20, fontSize: fs.tag, flex: 'none' }}
                 />
                 {updateAvailable(row) && (
                   <Tooltip
@@ -237,13 +238,13 @@ export default function SolutionsView() {
                       color="warning"
                       variant="outlined"
                       label={t('solutions.updateAvailable')}
-                      sx={{ height: 20, fontSize: 11, flex: 'none' }}
+                      sx={{ height: 20, fontSize: fs.tag, flex: 'none' }}
                       data-testid="solution-update-available"
                     />
                   </Tooltip>
                 )}
               </Stack>
-              <Typography aria-hidden noWrap sx={{ fontSize: 11.5, color: 'text.disabled' }}>
+              <Typography aria-hidden noWrap sx={{ fontSize: fs.help, color: 'text.disabled' }}>
                 {t('solutions.rowMeta', {
                   org: orgLabel(row.organization_id),
                   map: row.map_name,

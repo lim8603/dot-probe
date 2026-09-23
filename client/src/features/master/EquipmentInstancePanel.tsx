@@ -11,6 +11,7 @@ import { useCrudGridModels } from '../../hooks/useCrudGridModels';
 import { type components } from '../../api/types';
 import { useOrganizations, useOrganizationLabel } from './useOrganizations';
 import { useBatchPrefix } from '../settings/useSettings';
+import { fs } from '../../theme/tokens';
 
 type EquipmentType = components['schemas']['EquipmentType'];
 type Equipment = components['schemas']['Equipment'];
@@ -147,7 +148,7 @@ export default function EquipmentInstancePanel({
               label={crud.total}
               color="primary"
               variant="outlined"
-              sx={{ height: 20, fontSize: 11.5, fontWeight: 700 }}
+              sx={{ height: 20, fontSize: fs.tag, fontWeight: 700 }}
             />
             <Box sx={{ flex: 1 }} />
             {/* 「전체 | 미배치」 — 서버 `placed` 그림자 필터(0041). 고른 칩 = 옅은 primary(A1). */}

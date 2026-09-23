@@ -4,6 +4,7 @@ import { useTranslation } from 'react-i18next';
 
 import { type components } from '../../api/types';
 import { type PortProtocol, stageTimeouts } from './equipmentPortList';
+import { fs } from '../../theme/tokens';
 
 type Protocol = components['schemas']['Protocol'];
 
@@ -134,7 +135,7 @@ export default function PortProtocolField({
                     htmlInput: {
                       min: 1,
                       'aria-label': `${t('protocols.editor.timeout')} ${row.index}`,
-                      style: { fontSize: 12, padding: '3px 6px', textAlign: 'right' },
+                      style: { fontSize: fs.caption, padding: '3px 6px', textAlign: 'right' },
                     },
                   }}
                   sx={{ width: 72, flex: 'none' }}

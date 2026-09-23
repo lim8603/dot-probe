@@ -40,6 +40,7 @@ import {
   rotationOf,
   sameCrs,
 } from './crs';
+import { fs } from '../../theme/tokens';
 
 const LABEL = 84;
 
@@ -60,9 +61,9 @@ const SEMANTICS = [
 function PanelHead({ title, badge }: { title: string; badge?: ReactNode }) {
   return (
     <Stack direction="row" alignItems="center" spacing={1} sx={{ px: 1.75, py: 1.5, borderBottom: 1, borderColor: 'divider', bgcolor: 'action.hover' }}>
-      <Typography sx={{ fontSize: 13, fontWeight: 700 }}>{title}</Typography>
+      <Typography sx={{ fontSize: fs.body, fontWeight: 700 }}>{title}</Typography>
       {badge !== undefined && (
-        <Typography sx={{ fontSize: 11, fontWeight: 700, color: 'primary.main' }} data-testid="panel-badge">
+        <Typography sx={{ fontSize: fs.help, fontWeight: 700, color: 'primary.main' }} data-testid="panel-badge">
           {badge}
         </Typography>
       )}
@@ -75,7 +76,7 @@ function PanelBlock({ title, action, children }: { title?: string; action?: Reac
     <Box sx={{ px: 1.75, pt: 1.5, pb: 1, borderBottom: 1, borderColor: 'divider' }}>
       {(title || action) && (
         <Stack direction="row" alignItems="center" justifyContent="space-between" sx={{ mb: 0.5, minHeight: 26 }}>
-          <Typography sx={{ fontSize: 12, fontWeight: 700, color: 'text.secondary' }}>{title}</Typography>
+          <Typography sx={{ fontSize: fs.caption, fontWeight: 700, color: 'text.secondary' }}>{title}</Typography>
           {action}
         </Stack>
       )}
@@ -254,7 +255,7 @@ function LayerNameField({ source, layer, readOnly, onCommit }: { source: EditorS
         if (event.key === 'Enter') commit();
         else if (event.key === 'Escape') setDraft(null);
       }}
-      slotProps={{ htmlInput: { 'aria-label': t('backgrounds.editor.layers.name'), 'data-testid': `layer-name-${layer.id}`, sx: { py: 0.5, fontSize: 13, fontWeight: 600 } } }}
+      slotProps={{ htmlInput: { 'aria-label': t('backgrounds.editor.layers.name'), 'data-testid': `layer-name-${layer.id}`, sx: { py: 0.5, fontSize: fs.body, fontWeight: 600 } } }}
     />
   );
 }
@@ -301,7 +302,7 @@ export function LayerPanel({
               )}
             </Stack>
             <Stack direction="row" spacing={1} alignItems="center" sx={{ mt: 0.75 }}>
-              <Typography sx={{ flex: 1, minWidth: 0, fontSize: 11.5, color: 'text.secondary', fontVariantNumeric: 'tabular-nums' }} noWrap>
+              <Typography sx={{ flex: 1, minWidth: 0, fontSize: fs.help, color: 'text.secondary', fontVariantNumeric: 'tabular-nums' }} noWrap>
                 {t('backgrounds.editor.layers.meta', { n: counts.get(layer.id) ?? 0, pattern: t(semantic.pattern) })}
               </Typography>
               <TextField
@@ -309,7 +310,7 @@ export function LayerPanel({
                 value={layer.semantic}
                 disabled={readOnly}
                 onChange={(event) => onChange(updateLayer(source, layer.id, { semantic: event.target.value as LayerSemantic }))}
-                sx={{ width: 118, '& .MuiSelect-select': { py: 0.5, fontSize: 12.5 } }}
+                sx={{ width: 118, '& .MuiSelect-select': { py: 0.5, fontSize: fs.label } }}
                 slotProps={{
                   select: {
                     SelectDisplayProps: { 'aria-label': t('backgrounds.editor.layers.semantic'), 'data-testid': `layer-semantic-${layer.id}` } as React.HTMLAttributes<HTMLDivElement>,
@@ -328,7 +329,7 @@ export function LayerPanel({
                 aria-pressed={off}
                 data-testid={`layer-hide-${layer.id}`}
                 onClick={() => onToggleHidden(layer.id)}
-                sx={{ minWidth: 0, px: 1, py: 0.125, fontSize: 11.5, whiteSpace: 'nowrap' }}
+                sx={{ minWidth: 0, px: 1, py: 0.125, fontSize: fs.tag, whiteSpace: 'nowrap' }}
               >
                 {off ? t('backgrounds.editor.layers.show') : t('backgrounds.editor.layers.hide')}
               </Button>
@@ -358,7 +359,7 @@ export function LayerPanel({
 function SpanLine({ points }: { points: Point[] }) {
   const { t } = useTranslation('solution');
   return (
-    <Typography sx={{ fontSize: 12, fontWeight: 600, color: 'primary.main', fontVariantNumeric: 'tabular-nums', py: 0.5 }} data-testid="calibrate-span">
+    <Typography sx={{ fontSize: fs.caption, fontWeight: 600, color: 'primary.main', fontVariantNumeric: 'tabular-nums', py: 0.5 }} data-testid="calibrate-span">
       {t('backgrounds.editor.calibrate.span', { x1: fmt(points[0].x, 2), y1: fmt(points[0].y, 2), x2: fmt(points[1].x, 2), y2: fmt(points[1].y, 2) })}
     </Typography>
   );
@@ -395,7 +396,7 @@ export function CalibratePanel({
         aria-pressed={pick?.kind === kind}
         data-testid={`calibrate-pick-${kind}`}
         onClick={() => onPick(kind)}
-        sx={{ whiteSpace: 'nowrap', py: 0.125, fontSize: 11.5 }}
+        sx={{ whiteSpace: 'nowrap', py: 0.125, fontSize: fs.tag }}
       >
         {pick?.kind === kind ? t('backgrounds.editor.calibrate.cancelPick') : label}
       </Button>

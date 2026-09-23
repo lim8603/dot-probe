@@ -1,6 +1,7 @@
 import { Box, Chip, Table, TableBody, TableCell, TableHead, TableRow, Tooltip, Typography } from '@mui/material';
 import { useTranslation } from 'react-i18next';
 import { Link as RouterLink } from 'react-router-dom';
+import { fs } from '../../theme/tokens';
 
 export interface ReferenceRow {
   solutionId: string;
@@ -86,12 +87,12 @@ export default function ReferenceTable({
                   label={t(`solutions.lifecycle.${row.lifecycle}`, { defaultValue: row.lifecycle })}
                   color={row.lifecycle === 'live' ? 'success' : 'default'}
                   variant={row.lifecycle === 'live' ? 'filled' : 'outlined'}
-                  sx={{ height: 20, fontSize: 11 }}
+                  sx={{ height: 20, fontSize: fs.tag }}
                 />
               </TableCell>
               <TableCell align="right">
                 {row.version == null ? (
-                  <Chip variant="outlined" label={t('references.pending')} sx={{ height: 20, fontSize: 11, borderStyle: 'dashed' }} />
+                  <Chip variant="outlined" label={t('references.pending')} sx={{ height: 20, fontSize: fs.tag, borderStyle: 'dashed' }} />
                 ) : outdated ? (
                   // ↑ = 최신보다 낮은 핀 — 글자로도 말한다(색만으로 뜻을 싣지 않는다).
                   <Tooltip title={t('references.outdatedHint', { latest })}>

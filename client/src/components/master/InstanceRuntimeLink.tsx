@@ -2,6 +2,7 @@ import { Link } from '@mui/material';
 import { OpenInNew as OpenInNewIcon } from '../icons';
 import { Link as RouterLink } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
+import { fs } from '../../theme/tokens';
 
 /**
  * 인스턴스 런타임 링크 — 기준정보 인스턴스(로봇/운반물 개체)에서 운영(관제)
@@ -19,7 +20,7 @@ export default function InstanceRuntimeLink({ to, label }: { to: string; label?:
       to={to}
       onClick={(e) => e.stopPropagation()}
       underline="hover"
-      sx={{ display: 'inline-flex', alignItems: 'center', gap: 0.5, fontSize: 13 }}
+      sx={{ display: 'inline-flex', alignItems: 'center', gap: 0.5, fontSize: fs.body }}
     >
       {label ?? t('common.runtimeLink')}
       <OpenInNewIcon sx={{ fontSize: 15 }} />

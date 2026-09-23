@@ -9,6 +9,7 @@ import {
   type GridSortModel,
 } from '@mui/x-data-grid';
 import { useTranslation } from 'react-i18next';
+import { fs } from '../../theme/tokens';
 
 // DataGrid 의 slotProps 는 기본적으로 오버레이에 추가 prop 을 허용하지 않는다 —
 // 모듈 보강으로 우리 오버레이가 받는 prop 을 계약에 등록한다(캐스트보다 안전).
@@ -278,7 +279,7 @@ export default function CrudTable<T extends { id: string | number }>({
                 {title}
               </Typography>
               {titleBadge !== undefined && (
-                <Chip label={titleBadge} color="primary" variant="outlined" sx={{ height: 20, fontSize: 11.5, fontWeight: 700 }} />
+                <Chip label={titleBadge} color="primary" variant="outlined" sx={{ height: 20, fontSize: fs.tag, fontWeight: 700 }} />
               )}
               {titleAdornment}
             </Box>

@@ -28,6 +28,7 @@ import CrudEditFormDialog from '../../components/CrudForm/CrudEditFormDialog';
 import FormDialogFrame from '../../components/CrudForm/FormDialogFrame';
 import EditToggleBar from '../../components/master/EditToggleBar';
 import { Lock as LockIcon, LockOpen as LockOpenIcon } from '../../components/icons';
+import { fs } from '../../theme/tokens';
 import { apiClient } from '../../api/client';
 import { ApiError, type Paged } from '../../api/types';
 import { notificationEnqueued } from '../ui/uiSlice';
@@ -149,7 +150,7 @@ function UserPermissionMatrix({ role }: { role: string }) {
           bgcolor: 'action.hover',
           borderBottom: '1px solid',
           borderColor: 'divider',
-          fontSize: 11,
+          fontSize: fs.tableHead,
           fontWeight: 700,
           textTransform: 'uppercase',
           letterSpacing: '.03em',
@@ -177,7 +178,7 @@ function UserPermissionMatrix({ role }: { role: string }) {
                 <Chip
                   color="primary"
                   label={t('users.rbac.thisUser')}
-                  sx={{ height: 16, fontSize: 10, fontWeight: 700, '& .MuiChip-label': { px: 0.75 } }}
+                  sx={{ height: 16, fontSize: fs.micro, fontWeight: 700, '& .MuiChip-label': { px: 0.75 } }}
                 />
               )}
             </Box>
@@ -198,7 +199,7 @@ function UserPermissionMatrix({ role }: { role: string }) {
             '&:last-of-type': { borderBottom: 0 },
           }}
         >
-          <Typography sx={{ fontSize: 13, py: 1.25 }}>{t(PERMISSION_LABEL_KEYS[permission])}</Typography>
+          <Typography sx={{ fontSize: fs.body, py: 1.25 }}>{t(PERMISSION_LABEL_KEYS[permission])}</Typography>
           {ROLE_COLUMNS.map((column) => {
             const allowed = hasPermission(column, permission);
             const isMine = column === mine;
@@ -215,12 +216,12 @@ function UserPermissionMatrix({ role }: { role: string }) {
                             height: 20,
                             px: 1,
                             borderRadius: 1,
-                            fontSize: 11.5,
+                            fontSize: fs.help,
                             fontWeight: 600,
                             color: 'success.main',
                             bgcolor: (th) => alpha(th.palette.success.main, 0.1),
                           }
-                        : { fontSize: 11.5, fontWeight: 600, color: 'text.secondary' }
+                        : { fontSize: fs.help, fontWeight: 600, color: 'text.secondary' }
                     }
                   >
                     {t('users.rbac.allowed')}
@@ -229,7 +230,7 @@ function UserPermissionMatrix({ role }: { role: string }) {
                   <Box
                     component="span"
                     aria-label={t('users.rbac.denied')}
-                    sx={{ fontSize: 12, fontWeight: 600, color: 'text.disabled' }}
+                    sx={{ fontSize: fs.caption, fontWeight: 600, color: 'text.disabled' }}
                   >
                     —
                   </Box>
@@ -297,7 +298,7 @@ function RoleChips({
                 <>
                   {t(`users.roles.${role}`)}
                   {locked && (
-                    <Box component="span" sx={{ ml: 0.75, fontSize: 10.5, fontWeight: 700 }}>
+                    <Box component="span" sx={{ ml: 0.75, fontSize: fs.badge, fontWeight: 700 }}>
                       {t('users.form.roleLocked')}
                     </Box>
                   )}

@@ -8,6 +8,7 @@ import SwPackagesPanel from './SwPackagesPanel';
 import SwReleasesPanel from './SwReleasesPanel';
 import SwInstancesPanel from './SwInstancesPanel';
 import { SW_TABS, type SwScope, type SwTab } from './softwareScope';
+import { fs } from '../../theme/tokens';
 
 // 탭 글리프 = icon-map §10(`layers` · `tag` · `server`).
 const TAB_ICON: Record<SwTab, SvgIconComponent> = { packages: Layers, releases: LocalOffer, instances: Dns };
@@ -111,7 +112,7 @@ export default function SoftwareView() {
         <Tabs
           value={tab}
           onChange={(_, next: SwTab) => setTab(next)}
-          sx={{ ml: 2, minHeight: 44, '& .MuiTab-root': { minHeight: 44, fontSize: 13.5 } }}
+          sx={{ ml: 2, minHeight: 44, '& .MuiTab-root': { minHeight: 44, fontSize: fs.bodyStrong } }}
         >
           {SW_TABS.map((key) => {
             const Icon = TAB_ICON[key];
@@ -130,7 +131,7 @@ export default function SoftwareView() {
                         label={counts[key]}
                         sx={{
                           height: 18,
-                          fontSize: 11,
+                          fontSize: fs.tag,
                           fontWeight: 700,
                           ...(tab === key && { bgcolor: 'probe.bgSelected', color: 'primary.main' }),
                         }}
@@ -150,7 +151,7 @@ export default function SoftwareView() {
           direction="row"
           sx={{ alignItems: 'center', gap: 1, flexWrap: 'wrap', flex: 'none', mb: 1 }}
         >
-          <Typography sx={{ fontSize: 11.5, fontWeight: 600, color: 'text.disabled' }}>
+          <Typography sx={{ fontSize: fs.help, fontWeight: 600, color: 'text.disabled' }}>
             {t('software.scope.label')}
           </Typography>
           {chips.map((chip) => (

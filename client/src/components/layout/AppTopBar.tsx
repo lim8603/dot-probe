@@ -8,6 +8,7 @@ import BrandMark from '../BrandMark';
 import LanguageSwitcher from '../LanguageSwitcher';
 import ColorModeToggle from '../../features/ui/ColorModeToggle';
 import UserMenu from './UserMenu';
+import { fs } from '../../theme/tokens';
 
 /**
  * 상단 앱바 (ui_spec §2.2) — 브랜드, 모바일 메뉴, 알림·언어·테마·사용자 컨트롤.
@@ -38,12 +39,12 @@ export default function AppTopBar() {
         <Stack direction="row" alignItems="center" spacing={1.75}>
           <BrandMark size={26} />
           <Stack direction="row" alignItems="baseline" spacing={1.1}>
-            <Typography noWrap sx={{ fontSize: 16, fontWeight: 700, letterSpacing: '.01em' }}>
+            <Typography noWrap sx={{ fontSize: fs.pageTitle, fontWeight: 700, letterSpacing: '.01em' }}>
               {t('app.brand')}
             </Typography>
             <Typography
               noWrap
-              sx={{ fontSize: 12.5, fontWeight: 500, color: 'text.disabled', display: { xs: 'none', sm: 'block' } }}
+              sx={{ fontSize: fs.label, fontWeight: 500, color: 'text.disabled', display: { xs: 'none', sm: 'block' } }}
             >
               {t('app.brandSub')}
             </Typography>

@@ -54,6 +54,7 @@ import {
   type ProtocolBody,
 } from './useProtocols';
 import { FilterSelect, SearchField } from '../../components/master/FilterField';
+import { fs } from '../../theme/tokens';
 
 type UpsertProtocol = components['schemas']['UpsertProtocol'];
 type CloneProtocol = components['schemas']['CloneProtocol'];
@@ -379,11 +380,11 @@ export default function ProtocolsView() {
                 <Chip
                   variant="outlined"
                   label={t('protocols.system.badge')}
-                  sx={{ height: 20, fontSize: 11, borderStyle: 'dashed', flex: 'none' }}
+                  sx={{ height: 20, fontSize: fs.tag, borderStyle: 'dashed', flex: 'none' }}
                 />
               )}
             </Stack>
-            <Typography aria-hidden noWrap sx={{ fontSize: 11.5, color: 'text.disabled' }}>
+            <Typography aria-hidden noWrap sx={{ fontSize: fs.help, color: 'text.disabled' }}>
               {params.row.is_system
                 ? directionLabel(params.row.direction)
                 : `${directionLabel(params.row.direction)} · ${orgLabel(params.row.organization_id)}`}
@@ -397,7 +398,7 @@ export default function ProtocolsView() {
         width: 70,
         align: 'center',
         headerAlign: 'center',
-        renderCell: (params) => <Chip variant="outlined" label={String(params.value)} sx={{ height: 20, fontSize: 11 }} />,
+        renderCell: (params) => <Chip variant="outlined" label={String(params.value)} sx={{ height: 20, fontSize: fs.tag }} />,
       },
       {
         field: 'referenced_by_count',

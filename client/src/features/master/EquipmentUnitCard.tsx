@@ -20,6 +20,7 @@ import { OrganizationSelect } from './OrganizationField';
 import { useOrganizationLabel, useOrganizations } from './useOrganizations';
 import { useProtocolCatalog } from './useProtocols';
 import { MONO_FONT } from '../../theme/theme';
+import { fs } from '../../theme/tokens';
 
 type Equipment = components['schemas']['Equipment'];
 type EquipmentType = components['schemas']['EquipmentType'];
@@ -325,7 +326,7 @@ export default function EquipmentUnitCard({
                     minRows={2}
                     error={!!fieldState.error}
                     helperText={fieldState.error?.message}
-                    slotProps={{ input: { sx: { fontFamily: MONO_FONT, fontSize: 12.5 } } }}
+                    slotProps={{ input: { sx: { fontFamily: MONO_FONT, fontSize: fs.label } } }}
                   />
                 )}
               />

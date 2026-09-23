@@ -29,6 +29,7 @@ import {
 import { useTranslation } from 'react-i18next';
 
 import EmptyState from '../../components/EmptyState';
+import { fs } from '../../theme/tokens';
 import { localClock } from './fleetRewind';
 import { downloadCsv, toCsv } from './fleetExport';
 import {
@@ -389,7 +390,7 @@ export default function OperationsPanel({
                 borderRadius: '9px',
                 bgcolor: 'error.main',
                 color: 'error.contrastText',
-                fontSize: 10,
+                fontSize: fs.micro,
                 fontWeight: 700,
                 fontVariantNumeric: 'tabular-nums',
               }}
@@ -400,7 +401,7 @@ export default function OperationsPanel({
           <Typography
             sx={{
               writingMode: 'vertical-rl',
-              fontSize: 12,
+              fontSize: fs.caption,
               fontWeight: 700,
               letterSpacing: '.06em',
               color: 'text.secondary',
@@ -428,7 +429,7 @@ export default function OperationsPanel({
         justifyContent="space-between"
         sx={{ px: 2, pt: 1.75, pb: 1.25, flex: 'none' }}
       >
-        <Typography sx={{ fontSize: 15, fontWeight: 700 }}>{t('ops.title')}</Typography>
+        <Typography sx={{ fontSize: fs.panelTitle, fontWeight: 700 }}>{t('ops.title')}</Typography>
         {/* 라이브일 때는 아무 표기도 하지 않는다 — 하단 상태바가 이미 연결을
             말하고, 관제의 기본 상태를 굳이 이름 붙이면 소음이다(#122 Master
             지시). 되감기일 때만, 지금 보는 값이 언제 것인지 말한다. */}
@@ -437,7 +438,7 @@ export default function OperationsPanel({
             <Box sx={{ width: 6, height: 6, borderRadius: '50%', bgcolor: '#F57C00' }} />
             <Typography
               data-ops-rewind
-              sx={{ fontSize: 11, fontWeight: 700, color: '#F57C00', fontVariantNumeric: 'tabular-nums' }}
+              sx={{ fontSize: fs.help, fontWeight: 700, color: '#F57C00', fontVariantNumeric: 'tabular-nums' }}
             >
               {t('ops.rewindAt', { time: rewindAt })}
             </Typography>
@@ -528,7 +529,7 @@ export default function OperationsPanel({
             border: '1px dashed rgba(245,124,0,.5)',
             bgcolor: 'rgba(245,124,0,.08)',
             color: '#F57C00',
-            fontSize: 11,
+            fontSize: fs.help,
             fontWeight: 600,
             flex: 'none',
           }}
@@ -622,7 +623,7 @@ export default function OperationsPanel({
               data-menu-item={item.key}
               disabled={item.disabled}
               onClick={item.onClick}
-              sx={{ fontSize: 12.5 }}
+              sx={{ fontSize: fs.label }}
             >
               {t(MENU_LABEL[item.key])}
             </MenuItem>
@@ -729,7 +730,7 @@ function ActiveAlarmList({
                   display: 'inline-flex',
                   alignItems: 'center',
                   borderRadius: 1,
-                  fontSize: 10.5,
+                  fontSize: fs.badge,
                   fontWeight: 700,
                   color: filled ? theme.palette[mark ? mark.tone : 'error'].contrastText : color,
                   bgcolor: filled ? color : 'transparent',
@@ -739,7 +740,7 @@ function ActiveAlarmList({
               >
                 {label}
               </Box>
-              <Typography noWrap sx={{ fontSize: 12.5, fontWeight: 600, minWidth: 0 }}>
+              <Typography noWrap sx={{ fontSize: fs.label, fontWeight: 600, minWidth: 0 }}>
                 {name}
               </Typography>
               {/* recovery 는 행동을 부르는 칸이라 갈라 그린다(시안):
@@ -754,7 +755,7 @@ function ActiveAlarmList({
                     display: 'inline-flex',
                     alignItems: 'center',
                     borderRadius: 999,
-                    fontSize: 10.5,
+                    fontSize: fs.badge,
                     fontWeight: 600,
                     color: theme.palette.error.main,
                     border: `1px solid ${theme.palette.error.main}`,
@@ -764,18 +765,18 @@ function ActiveAlarmList({
                 </Box>
               )}
               {alarm.recovery === 'Auto' && (
-                <Typography sx={{ flex: 'none', fontSize: 11, color: 'text.disabled' }}>
+                <Typography sx={{ flex: 'none', fontSize: fs.help, color: 'text.disabled' }}>
                   {t('alarm.recovery.Auto')}
                 </Typography>
               )}
               <Typography
-                sx={{ ml: 'auto', flex: 'none', fontSize: 11, color: 'text.disabled', fontVariantNumeric: 'tabular-nums' }}
+                sx={{ ml: 'auto', flex: 'none', fontSize: fs.help, color: 'text.disabled', fontVariantNumeric: 'tabular-nums' }}
               >
                 {formatElapsed(nowMs, alarm.raised_at_ms)}
               </Typography>
             </Stack>
             {/* 아랫줄 = 사람이 읽는 사유 */}
-            <Typography sx={{ fontSize: 11.5, color: 'text.secondary' }}>{alarm.message}</Typography>
+            <Typography sx={{ fontSize: fs.help, color: 'text.secondary' }}>{alarm.message}</Typography>
           </Stack>
         );
       })}
@@ -831,11 +832,11 @@ function StatBox({
       }}
     >
       <Typography
-        sx={{ fontSize: dense ? 16 : 20, fontWeight: 700, color, fontVariantNumeric: 'tabular-nums', lineHeight: 1.1 }}
+        sx={{ fontSize: dense ? fs.pageTitle : 20, fontWeight: 700, color, fontVariantNumeric: 'tabular-nums', lineHeight: 1.1 }}
       >
         {stat.value}
       </Typography>
-      <Typography noWrap sx={{ fontSize: 10.5, color: 'text.disabled', maxWidth: '100%' }}>
+      <Typography noWrap sx={{ fontSize: fs.badge, color: 'text.disabled', maxWidth: '100%' }}>
         {stat.label}
       </Typography>
     </Box>
@@ -920,11 +921,11 @@ function Timeline({
             </Stack>
             <Box sx={{ flex: 1, minWidth: 0, pb: 1.75 }}>
               <Stack direction="row" alignItems="baseline" justifyContent="space-between" spacing={1}>
-                <Typography noWrap title={headline} sx={{ fontSize: 12.5, fontWeight: 600 }}>
+                <Typography noWrap title={headline} sx={{ fontSize: fs.label, fontWeight: 600 }}>
                   {headline}
                 </Typography>
                 <Typography
-                  sx={{ fontSize: 10.5, color: 'text.disabled', flex: 'none', fontVariantNumeric: 'tabular-nums' }}
+                  sx={{ fontSize: fs.badge, color: 'text.disabled', flex: 'none', fontVariantNumeric: 'tabular-nums' }}
                 >
                   {timeOf(event.sim_time_ms)}
                 </Typography>
@@ -935,7 +936,7 @@ function Timeline({
                 <Typography
                   noWrap
                   title={extra}
-                  sx={{ fontSize: 11, fontWeight: 400, color: 'text.secondary', mt: 0.5 }}
+                  sx={{ fontSize: fs.help, fontWeight: 400, color: 'text.secondary', mt: 0.5 }}
                 >
                   {extra}
                 </Typography>
@@ -964,7 +965,7 @@ function ModeTag({ mark, color }: { mark: ModeMark; color: string | null }) {
         height: 16,
         lineHeight: '16px',
         borderRadius: 0.75,
-        fontSize: 10.5,
+        fontSize: fs.badge,
         fontWeight: 600,
         whiteSpace: 'nowrap',
         ...(color
@@ -1055,12 +1056,12 @@ function RobotRoster({
                   하나"가 아니라 "누구 손에 있나"라 정체 쪽 사실이고, 오른쪽에
                   칩·배터리와 몰면 좁은 폭에서 세 표식이 서로를 가린다(시안). */}
               <Stack direction="row" spacing={0.75} alignItems="center" sx={{ minWidth: 0 }}>
-                <Typography noWrap sx={{ fontSize: 13, fontWeight: 600 }}>
+                <Typography noWrap sx={{ fontSize: fs.body, fontWeight: 600 }}>
                   {robot.serialNumber ?? robot.robotId.slice(0, 8)}
                 </Typography>
                 {mark && <ModeTag mark={mark} color={markColor} />}
               </Stack>
-              <Typography noWrap sx={{ fontSize: 11.5, color: 'text.disabled' }}>
+              <Typography noWrap sx={{ fontSize: fs.help, color: 'text.disabled' }}>
                 {runStateLabel(robot)}
               </Typography>
             </Stack>
@@ -1068,7 +1069,7 @@ function RobotRoster({
               label={robot.status ? t(`status.${robot.status}`) : t('status.unknown')}
               color={tone === 'disabled' ? 'default' : tone}
               variant={tone === 'disabled' ? 'outlined' : 'filled'}
-              sx={{ flex: 'none', height: 22, fontSize: 11 }}
+              sx={{ flex: 'none', height: 22, fontSize: fs.tag }}
             />
             {battery !== null && (
               <Tooltip title={`${t('battery')} ${battery}%`}>

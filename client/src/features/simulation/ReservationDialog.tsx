@@ -14,6 +14,7 @@ import {
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { SimulationReservation, UpsertReservation } from './useScenario';
+import { fs } from '../../theme/tokens';
 
 /**
  * 예약 행 추가/편집 다이얼로그 (TASK-158 ③ — 시안 `OrderSimulation.dc.html`
@@ -180,7 +181,7 @@ function ReservationForm({
             label={t('dialog.paused')}
           />
           {error && (
-            <Typography sx={{ fontSize: 12, color: 'error.main' }}>{error}</Typography>
+            <Typography sx={{ fontSize: fs.caption, color: 'error.main' }}>{error}</Typography>
           )}
         </Stack>
       </DialogContent>

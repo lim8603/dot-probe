@@ -15,6 +15,7 @@ import { useTranslation } from 'react-i18next';
 import { Close as CloseIcon } from '../../components/icons';
 import OverrideSwitch from './OverrideSwitch';
 import type { OverrideKind, SolutionOverride } from './useSolutionOverrides';
+import { fs } from '../../theme/tokens';
 
 /** 팝업이 다루는 다섯 — 로봇은 제 팝업이 따로 있다. */
 export type MapObjectKind = Exclude<OverrideKind, 'robot'>;
@@ -70,10 +71,10 @@ export default function MapObjectPopup({
         <Stack sx={{ minWidth: 0 }}>
           {/* 종류가 먼저 — 같은 id 가 영역일 수도 노드일 수도 있고, 무엇을 끄는지
               모르고 끄는 것이 이 화면에서 가장 비싼 실수다. */}
-          <Typography sx={{ fontSize: 10.5, opacity: 0.8, lineHeight: 1.2 }}>
+          <Typography sx={{ fontSize: fs.badge, opacity: 0.8, lineHeight: 1.2 }}>
             {t(`override.kind.${kind}`)}
           </Typography>
-          <Typography noWrap sx={{ fontSize: 13, fontWeight: 700 }}>
+          <Typography noWrap sx={{ fontSize: fs.body, fontWeight: 700 }}>
             {name ?? objectId}
           </Typography>
         </Stack>
@@ -88,7 +89,7 @@ export default function MapObjectPopup({
                 display: 'flex',
                 alignItems: 'center',
                 borderRadius: 5,
-                fontSize: 11,
+                fontSize: fs.tag,
                 fontWeight: 600,
                 border: '1px dashed',
                 borderColor: 'grey.500',
@@ -110,7 +111,7 @@ export default function MapObjectPopup({
 
       <Stack spacing={1} sx={{ p: 1.5 }}>
         {detail && (
-          <Typography sx={{ fontSize: 12, color: 'text.secondary' }}>{detail}</Typography>
+          <Typography sx={{ fontSize: fs.caption, color: 'text.secondary' }}>{detail}</Typography>
         )}
         <OverrideSwitch
           enabled={enabled}

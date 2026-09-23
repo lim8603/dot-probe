@@ -15,6 +15,7 @@ import { useTranslation } from 'react-i18next';
 
 import EmptyState from '../../components/EmptyState';
 import type { OverrideKind, SolutionOverride } from './useSolutionOverrides';
+import { fs } from '../../theme/tokens';
 
 export interface OffObjectsBadgeProps {
   /** 오버라이드 전체 — 되살린 것도 포함한다. 목록은 꺼진 것만 그린다. */
@@ -143,7 +144,7 @@ export default function OffObjectsBadge({
                       height: 17,
                       lineHeight: '17px',
                       borderRadius: 0.75,
-                      fontSize: 10,
+                      fontSize: fs.micro,
                       fontWeight: 700,
                       bgcolor: 'action.selected',
                       color: 'text.secondary',
@@ -155,7 +156,7 @@ export default function OffObjectsBadge({
                   <Typography
                     noWrap
                     sx={{
-                      fontSize: 12.5,
+                      fontSize: fs.label,
                       fontWeight: 600,
                       flex: 1,
                       ...(onPick ? { cursor: 'pointer', textDecoration: 'underline' } : null),
@@ -175,19 +176,19 @@ export default function OffObjectsBadge({
                     <Button
                       variant="text"
                       onClick={() => onRevert(row.kind as OverrideKind, row.object_id)}
-                      sx={{ fontSize: 11, px: 0.5, minWidth: 0, flex: 'none' }}
+                      sx={{ fontSize: fs.help, px: 0.5, minWidth: 0, flex: 'none' }}
                     >
                       {t('override.revert')}
                     </Button>
                   )}
                 </Stack>
                 {row.reason && (
-                  <Typography sx={{ fontSize: 11.5, color: 'text.secondary' }}>
+                  <Typography sx={{ fontSize: fs.help, color: 'text.secondary' }}>
                     {row.reason}
                   </Typography>
                 )}
                 {/* 누가 · 언제 — 이것이 「임시임」을 말하는 자리다(시안 회신 B). */}
-                <Typography sx={{ fontSize: 11, color: 'text.disabled' }}>
+                <Typography sx={{ fontSize: fs.help, color: 'text.disabled' }}>
                   {t('override.setBy', {
                     who: row.changed_by_name ?? t('override.unknownWho'),
                     when: new Date(row.changed_at).toLocaleString(),

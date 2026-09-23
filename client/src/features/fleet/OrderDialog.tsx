@@ -25,6 +25,7 @@ import { useOverlayDocument } from '../layout/useOverlayDocument';
 import type { Robot } from './fleetTypes';
 import { STATUS_TONE, modeIsTrustworthy, modeMark } from './robotStatus';
 import { submitOrder, submitSwUpdateOrder } from './orderApi';
+import { fs } from '../../theme/tokens';
 
 type SwRelease = components['schemas']['SwRelease'];
 type Payload = components['schemas']['Payload'];
@@ -63,7 +64,7 @@ function ProvisionalTag({ text }: { text: string }) {
         height: 15,
         lineHeight: '15px',
         borderRadius: '4px',
-        fontSize: 9.5,
+        fontSize: fs.micro,
         fontWeight: 600,
         color: 'text.disabled',
         border: '1px dashed',
@@ -80,7 +81,7 @@ function ProvisionalTag({ text }: { text: string }) {
 function FieldLabel({ text, provisional }: { text: string; provisional?: string }) {
   return (
     <Stack direction="row" alignItems="center">
-      <Typography sx={{ fontSize: 12.5, fontWeight: 700, color: 'text.secondary' }}>{text}</Typography>
+      <Typography sx={{ fontSize: fs.label, fontWeight: 700, color: 'text.secondary' }}>{text}</Typography>
       {provisional && <ProvisionalTag text={provisional} />}
     </Stack>
   );
@@ -113,7 +114,7 @@ function LocationSelect({
       slotProps={{ select: { displayEmpty: true }, htmlInput: { [dataAttr]: true } }}
     >
       <MenuItem value="">
-        <Typography component="span" sx={{ color: 'text.disabled', fontSize: 13 }}>
+        <Typography component="span" sx={{ color: 'text.disabled', fontSize: fs.body }}>
           {placeholder}
         </Typography>
       </MenuItem>
@@ -445,7 +446,7 @@ export default function OrderDialog({ open, onClose, robots, solutionId, onSubmi
       {rejects.map((msg, i) => (
         <Stack key={i} direction="row" alignItems="flex-start" spacing={0.875}>
           <WarnIcon sx={{ fontSize: 14, color: 'error.main', mt: '1px', flex: 'none' }} />
-          <Typography sx={{ fontSize: 12, lineHeight: 1.5, color: 'error.main' }}>{msg}</Typography>
+          <Typography sx={{ fontSize: fs.caption, lineHeight: 1.5, color: 'error.main' }}>{msg}</Typography>
         </Stack>
       ))}
     </Stack>
@@ -466,7 +467,7 @@ export default function OrderDialog({ open, onClose, robots, solutionId, onSubmi
         justifyContent="space-between"
         sx={{ px: 2.25, pt: 2, pb: 1.25 }}
       >
-        <Typography sx={{ fontSize: 15.5, fontWeight: 700 }}>{t('order.title')}</Typography>
+        <Typography sx={{ fontSize: fs.panelTitle, fontWeight: 700 }}>{t('order.title')}</Typography>
         <IconButton
           onClick={onClose}
           aria-label={t('order.cancel')}
@@ -501,7 +502,7 @@ export default function OrderDialog({ open, onClose, robots, solutionId, onSubmi
                 px: 1.5,
                 borderRadius: '7px',
                 cursor: 'pointer',
-                fontSize: 12.5,
+                fontSize: fs.label,
                 fontWeight: on ? 700 : 600,
                 whiteSpace: 'nowrap',
                 color: on ? 'primary.main' : 'text.secondary',
@@ -540,7 +541,7 @@ export default function OrderDialog({ open, onClose, robots, solutionId, onSubmi
                       slotProps={{ select: { displayEmpty: true }, htmlInput: { 'data-order-line': true } }}
                     >
                       <MenuItem value="">
-                        <Typography component="span" sx={{ color: 'text.disabled', fontSize: 13 }}>
+                        <Typography component="span" sx={{ color: 'text.disabled', fontSize: fs.body }}>
                           {t('order.selectLine')}
                         </Typography>
                       </MenuItem>
@@ -561,7 +562,7 @@ export default function OrderDialog({ open, onClose, robots, solutionId, onSubmi
                       slotProps={{ select: { displayEmpty: true }, htmlInput: { 'data-order-version': true } }}
                     >
                       <MenuItem value="">
-                        <Typography component="span" sx={{ color: 'text.disabled', fontSize: 13 }}>
+                        <Typography component="span" sx={{ color: 'text.disabled', fontSize: fs.body }}>
                           {t('order.selectVersion')}
                         </Typography>
                       </MenuItem>
@@ -577,7 +578,7 @@ export default function OrderDialog({ open, onClose, robots, solutionId, onSubmi
                 {/* 대상 로봇 = 체크 목록 + 시리얼 직접 입력 */}
                 <Stack spacing={0.875}>
                   <Stack direction="row" alignItems="center" spacing={0.875}>
-                    <Typography sx={{ fontSize: 12.5, fontWeight: 700, color: 'text.secondary' }}>
+                    <Typography sx={{ fontSize: fs.label, fontWeight: 700, color: 'text.secondary' }}>
                       {t('order.targets')}
                     </Typography>
                     <Box
@@ -587,7 +588,7 @@ export default function OrderDialog({ open, onClose, robots, solutionId, onSubmi
                         height: 17,
                         px: 0.75,
                         borderRadius: '9px',
-                        fontSize: 10.5,
+                        fontSize: fs.badge,
                         fontWeight: 700,
                         bgcolor: targets.length
                           ? alpha(theme.palette.primary.main, 0.14)
@@ -648,7 +649,7 @@ export default function OrderDialog({ open, onClose, robots, solutionId, onSubmi
                               borderColor: on ? 'primary.main' : 'divider',
                               bgcolor: on ? 'primary.main' : 'transparent',
                               color: 'primary.contrastText',
-                              fontSize: 11,
+                              fontSize: fs.tag,
                               lineHeight: 1,
                             }}
                           >
@@ -656,7 +657,7 @@ export default function OrderDialog({ open, onClose, robots, solutionId, onSubmi
                           </Box>
                           <Typography
                             sx={{
-                              fontSize: 12.5,
+                              fontSize: fs.label,
                               fontWeight: 700,
                               fontVariantNumeric: 'tabular-nums',
                               flex: 'none',
@@ -673,7 +674,7 @@ export default function OrderDialog({ open, onClose, robots, solutionId, onSubmi
                                 height: 16,
                                 lineHeight: '16px',
                                 borderRadius: 0.75,
-                                fontSize: 10.5,
+                                fontSize: fs.badge,
                                 fontWeight: 600,
                                 bgcolor: markColor,
                                 color: '#fff',
@@ -687,7 +688,7 @@ export default function OrderDialog({ open, onClose, robots, solutionId, onSubmi
                             label={robot.status ? t(`status.${robot.status}`) : t('status.unknown')}
                             color={tone === 'disabled' ? 'default' : tone}
                             variant={tone === 'disabled' ? 'outlined' : 'filled'}
-                            sx={{ flex: 'none', height: 20, fontSize: 10.5 }}
+                            sx={{ flex: 'none', height: 20, fontSize: fs.badge }}
                           />
                         </Stack>
                       );
@@ -727,7 +728,7 @@ export default function OrderDialog({ open, onClose, robots, solutionId, onSubmi
                           onDelete={() => setTargets((cur) => cur.filter((x) => x !== id))}
                           deleteIcon={<CloseSmIcon />}
                           variant="outlined"
-                          sx={{ height: 22, fontSize: 11.5, fontVariantNumeric: 'tabular-nums' }}
+                          sx={{ height: 22, fontSize: fs.tag, fontVariantNumeric: 'tabular-nums' }}
                         />
                       ))}
                     </Stack>
@@ -821,14 +822,14 @@ export default function OrderDialog({ open, onClose, robots, solutionId, onSubmi
                             )}
                           </Box>
                           {isNone ? (
-                            <Typography sx={{ fontSize: 12.5, color: 'text.secondary' }}>
+                            <Typography sx={{ fontSize: fs.label, color: 'text.secondary' }}>
                               {t('order.move.pinNone')}
                             </Typography>
                           ) : (
                             <>
                               <Typography
                                 sx={{
-                                  fontSize: 12.5,
+                                  fontSize: fs.label,
                                   fontWeight: 700,
                                   fontVariantNumeric: 'tabular-nums',
                                   flex: 'none',
@@ -845,7 +846,7 @@ export default function OrderDialog({ open, onClose, robots, solutionId, onSubmi
                                     height: 16,
                                     lineHeight: '16px',
                                     borderRadius: 0.75,
-                                    fontSize: 10.5,
+                                    fontSize: fs.badge,
                                     fontWeight: 600,
                                     bgcolor: markColor,
                                     color: '#fff',
@@ -859,7 +860,7 @@ export default function OrderDialog({ open, onClose, robots, solutionId, onSubmi
                                 label={robot!.status ? t(`status.${robot!.status}`) : t('status.unknown')}
                                 color={tone === 'disabled' ? 'default' : tone}
                                 variant={tone === 'disabled' ? 'outlined' : 'filled'}
-                                sx={{ flex: 'none', height: 20, fontSize: 10.5 }}
+                                sx={{ flex: 'none', height: 20, fontSize: fs.badge }}
                               />
                             </>
                           )}
@@ -888,7 +889,7 @@ export default function OrderDialog({ open, onClose, robots, solutionId, onSubmi
                       emptyHint={t('order.noLocations')}
                       dataAttr="data-order-origin"
                     />
-                    <Typography sx={{ fontSize: 16, color: 'text.disabled', lineHeight: '40px', flex: 'none' }}>
+                    <Typography sx={{ fontSize: fs.pageTitle, color: 'text.disabled', lineHeight: '40px', flex: 'none' }}>
                       →
                     </Typography>
                     <LocationSelect
@@ -906,7 +907,7 @@ export default function OrderDialog({ open, onClose, robots, solutionId, onSubmi
                   {carrySameLocation && (
                     <Stack direction="row" alignItems="center" spacing={0.75} data-order-same-location>
                       <WarnIcon sx={{ fontSize: 13, color: 'error.main', flex: 'none' }} />
-                      <Typography sx={{ fontSize: 11.5, color: 'error.main' }}>
+                      <Typography sx={{ fontSize: fs.help, color: 'error.main' }}>
                         {t('order.reject.sameLocation')}
                       </Typography>
                     </Stack>
@@ -928,7 +929,7 @@ export default function OrderDialog({ open, onClose, robots, solutionId, onSubmi
                     slotProps={{ select: { displayEmpty: true }, htmlInput: { 'data-order-payload': true } }}
                   >
                     <MenuItem value="">
-                      <Typography component="span" sx={{ color: 'text.disabled', fontSize: 13 }}>
+                      <Typography component="span" sx={{ color: 'text.disabled', fontSize: fs.body }}>
                         {t('order.carry.selectPayload')}
                       </Typography>
                     </MenuItem>
@@ -960,7 +961,7 @@ export default function OrderDialog({ open, onClose, robots, solutionId, onSubmi
                     slotProps={{ select: { displayEmpty: true }, htmlInput: { 'data-order-template': true } }}
                   >
                     <MenuItem value="">
-                      <Typography component="span" sx={{ color: 'text.disabled', fontSize: 13 }}>
+                      <Typography component="span" sx={{ color: 'text.disabled', fontSize: fs.body }}>
                         {t('order.job.selectTemplate')}
                       </Typography>
                     </MenuItem>
@@ -996,7 +997,7 @@ export default function OrderDialog({ open, onClose, robots, solutionId, onSubmi
                   ) : (
                     <Typography
                       data-order-no-bindings
-                      sx={{ fontSize: 12, color: 'text.secondary' }}
+                      sx={{ fontSize: fs.caption, color: 'text.secondary' }}
                     >
                       {t('order.job.noBindings')}
                     </Typography>

@@ -19,6 +19,7 @@ import { Edit as EditIcon, Restore as RestoreIcon } from '../icons';
 import RowIconButton from '../CrudTable/RowIconButton';
 import { useTranslation } from 'react-i18next';
 import type { VersionOrigin, VersionRow } from './versionRows';
+import { fs } from '../../theme/tokens';
 
 export interface VersionTabProps {
   /** 최신이 첫 행이어야 한다([[sortNewestFirst]]) — 첫 행이 「현재」다. `null` = 불러오는 중. */
@@ -141,7 +142,7 @@ export default function VersionTab({
                   <Stack direction="row" spacing={0.75} alignItems="center">
                     <span>v{row.version}</span>
                     {current && (
-                      <Chip color="primary" label={t('versions.current')} sx={{ height: 20, fontSize: 11 }} />
+                      <Chip color="primary" label={t('versions.current')} sx={{ height: 20, fontSize: fs.tag }} />
                     )}
                   </Stack>
                 </TableCell>

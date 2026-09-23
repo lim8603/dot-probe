@@ -18,6 +18,7 @@ import { OrganizationFilter } from './OrganizationField';
 import { useOrganizations } from './useOrganizations';
 import { useOrganizationFilter } from './useOrganizationFilter';
 import { SearchField } from '../../components/master/FilterField';
+import { fs } from '../../theme/tokens';
 
 type WorkInstructionPack = components['schemas']['WorkInstructionPack'];
 type UpsertPack = components['schemas']['UpsertPack'];
@@ -85,10 +86,10 @@ export default function WorkInstructionsView() {
         // 머리 버전 `v{n}` 은 이름 옆 회색 배지(시안) — 열을 따로 세우지 않는다. 배지는 접근성 이름에서 뺀다.
         renderCell: (params) => (
           <Stack direction="row" spacing={0.75} sx={{ alignItems: 'center', height: '100%', minWidth: 0 }}>
-            <Typography noWrap sx={{ fontSize: 13.5, fontWeight: 600, lineHeight: 1.3 }}>
+            <Typography noWrap sx={{ fontSize: fs.bodyStrong, fontWeight: 600, lineHeight: 1.3 }}>
               {String(params.row.name)}
             </Typography>
-            <Chip aria-hidden label={`v${String(params.row.version)}`} sx={{ height: 18, fontSize: 11, fontWeight: 700, flex: 'none' }} />
+            <Chip aria-hidden label={`v${String(params.row.version)}`} sx={{ height: 18, fontSize: fs.tag, fontWeight: 700, flex: 'none' }} />
           </Stack>
         ),
       },

@@ -17,6 +17,7 @@ import { Box, Button, Stack, Switch, TextField, Tooltip, Typography } from '@mui
 import { useTranslation } from 'react-i18next';
 
 import type { SolutionOverride } from './useSolutionOverrides';
+import { fs } from '../../theme/tokens';
 
 export interface OverrideSwitchProps {
   /** 실효값 — 오버라이드가 있으면 그것, 없으면 설계값. */
@@ -84,11 +85,11 @@ export default function OverrideSwitch({
   return (
     <Stack spacing={0.75}>
       <Stack direction="row" alignItems="center" spacing={0.5}>
-        <Typography sx={{ fontSize: 12, color: 'text.secondary', flex: 1 }}>
+        <Typography sx={{ fontSize: fs.caption, color: 'text.secondary', flex: 1 }}>
           {t('override.use')}
         </Typography>
         {/* 규칙 19 — 스위치의 위치(색)만으로 말하지 않고 값을 글자로 적는다. */}
-        <Typography sx={{ fontSize: 12, fontWeight: 600 }}>
+        <Typography sx={{ fontSize: fs.caption, fontWeight: 600 }}>
           {enabled ? t('override.on') : t('override.off')}
         </Typography>
         <Tooltip
@@ -112,7 +113,7 @@ export default function OverrideSwitch({
       {/* 규칙 18 — 못 쓰면 보이되 비활성이고, 사유를 글자로 말한다(툴팁만으로는
           짚어 봐야 읽힌다). */}
       {!canWrite && (
-        <Typography sx={{ fontSize: 11, color: 'text.disabled' }} data-override-blocked>
+        <Typography sx={{ fontSize: fs.help, color: 'text.disabled' }} data-override-blocked>
           {blockedReason ?? t('override.needManager')}
         </Typography>
       )}
@@ -134,19 +135,19 @@ export default function OverrideSwitch({
           }}
           disabled={busy}
           inputProps={{ 'aria-label': t('override.reason'), maxLength: 200 }}
-          sx={{ '& .MuiInputBase-input': { fontSize: 12, py: 0.6 } }}
+          sx={{ '& .MuiInputBase-input': { fontSize: fs.caption, py: 0.6 } }}
         />
       )}
 
       {/* 읽기만 되는 사람에게도 사유는 보여야 한다 — 무엇이 왜 꺼졌는지는
           오퍼레이터도 알아야 하는 사실이다. */}
       {override?.reason && !canWrite && (
-        <Typography sx={{ fontSize: 11, color: 'text.secondary' }}>{override.reason}</Typography>
+        <Typography sx={{ fontSize: fs.help, color: 'text.secondary' }}>{override.reason}</Typography>
       )}
 
       {/* 누가 · 언제 — 임시임을 말하는 자리(시안 회신 B). */}
       {override && (
-        <Typography sx={{ fontSize: 11, color: 'text.disabled' }} data-override-who>
+        <Typography sx={{ fontSize: fs.help, color: 'text.disabled' }} data-override-who>
           {t('override.setBy', {
             who: override.changed_by_name ?? t('override.unknownWho'),
             when: new Date(override.changed_at).toLocaleString(),
@@ -161,7 +162,7 @@ export default function OverrideSwitch({
           onClick={onRevert}
           disabled={busy}
           data-override-revert
-          sx={{ alignSelf: 'flex-start', fontSize: 11, px: 0.5, minWidth: 0 }}
+          sx={{ alignSelf: 'flex-start', fontSize: fs.help, px: 0.5, minWidth: 0 }}
         >
           {t(design ? 'override.revertToOn' : 'override.revertToOff')}
         </Button>

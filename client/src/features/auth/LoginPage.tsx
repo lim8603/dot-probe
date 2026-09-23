@@ -4,6 +4,7 @@ import { useTranslation } from 'react-i18next';
 import { Navigate, useLocation, useNavigate } from 'react-router-dom';
 import { useAppDispatch, useAppSelector } from '../../app/hooks';
 import { login } from './authSlice';
+import { fs } from '../../theme/tokens';
 
 /** 좌측 브랜드 패널의 은은한 펄스 점 (Claude Design 시안 반영). */
 const PULSE_DOTS = [
@@ -96,7 +97,7 @@ export default function LoginPage() {
           <Box sx={{ width: 34, height: 34, borderRadius: 2, bgcolor: '#fff', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
             <Box sx={{ width: 14, height: 14, borderRadius: '50%', border: '3px solid #1565C0' }} />
           </Box>
-          <Typography sx={{ fontSize: 16, fontWeight: 600, letterSpacing: '.02em' }}>Probe</Typography>
+          <Typography sx={{ fontSize: fs.pageTitle, fontWeight: 600, letterSpacing: '.02em' }}>Probe</Typography>
         </Box>
 
         {/* 하단 브랜드 카피 — 제품명은 `common:app` 하나가 정한다(앱바와 같은 출처). */}
@@ -104,11 +105,11 @@ export default function LoginPage() {
           <Typography sx={{ fontSize: 38, fontWeight: 600, lineHeight: 1.2, mb: 1.5, letterSpacing: '-.01em' }}>
             {tCommon('app.brandSub')}
           </Typography>
-          <Typography sx={{ fontSize: 15, lineHeight: 1.6, color: 'rgba(255,255,255,.72)', maxWidth: 380 }}>
+          <Typography sx={{ fontSize: fs.panelTitle, lineHeight: 1.6, color: 'rgba(255,255,255,.72)', maxWidth: 380 }}>
             {t('brandTagline')}
           </Typography>
         </Box>
-        <Typography sx={{ position: 'relative', mt: 5, fontSize: 12, color: 'rgba(255,255,255,.5)' }}>
+        <Typography sx={{ position: 'relative', mt: 5, fontSize: fs.caption, color: 'rgba(255,255,255,.5)' }}>
           {t('copyright')}
         </Typography>
       </Box>
@@ -162,7 +163,7 @@ export default function LoginPage() {
             {t('submit')}
           </Button>
 
-          <Divider sx={{ my: 3, color: 'text.disabled', fontSize: 12 }}>{t('or')}</Divider>
+          <Divider sx={{ my: 3, color: 'text.disabled', fontSize: fs.caption }}>{t('or')}</Divider>
 
           {/* 아직 아무 데도 안 붙는다 — **의도된 보류**(#140 Master): SSO 는 나중에
               솔루션 전역 옵션에서 켜는 기능이 된다. 죽은 버튼으로 보고 지우지 말 것. */}

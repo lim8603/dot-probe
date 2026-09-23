@@ -55,6 +55,7 @@ import { ManufacturerFilter, ManufacturerSelect } from './OrganizationField';
 import { useOrganizations, useOrganizationLabel } from './useOrganizations';
 import { SearchField } from '../../components/master/FilterField';
 import { MONO_FONT } from '../../theme/theme';
+import { fs } from '../../theme/tokens';
 import { withUnit } from '../../components/master/withUnit';
 
 type EquipmentType = components['schemas']['EquipmentType'];
@@ -485,7 +486,7 @@ export default function EquipmentsView() {
             minRows={4}
             error={!!fieldState.error}
             helperText={fieldState.error?.message ?? t('equipments.form.specJsonHelp')}
-            slotProps={{ input: { sx: { fontFamily: MONO_FONT, fontSize: 13 } } }}
+            slotProps={{ input: { sx: { fontFamily: MONO_FONT, fontSize: fs.body } } }}
           />
         )}
       />

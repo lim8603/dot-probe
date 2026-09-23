@@ -3,6 +3,7 @@ import { Button, Menu, MenuItem, Tooltip } from '@mui/material';
 import { useTranslation } from 'react-i18next';
 import { Language as LanguageIcon } from './icons';
 import { LANGUAGE_LABELS, SUPPORTED_LANGUAGES, type SupportedLanguage } from '../i18n';
+import { fs } from '../theme/tokens';
 
 /**
  * 언어 전환기 (ui_spec §7.2) — 한/영/중. i18n.changeLanguage 호출로 전체 UI 즉시 전환.
@@ -24,7 +25,7 @@ export default function LanguageSwitcher() {
           aria-label={`${t('language')} — ${LANGUAGE_LABELS[current]}`}
           aria-haspopup="menu"
           onClick={(e) => setAnchor(e.currentTarget)}
-          sx={{ minWidth: 0, px: 1, color: 'text.secondary', fontSize: 12.5, fontWeight: 600 }}
+          sx={{ minWidth: 0, px: 1, color: 'text.secondary', fontSize: fs.label, fontWeight: 600 }}
         >
           {current.toUpperCase()}
         </Button>

@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react';
 import { Box, Button, Stack, Typography } from '@mui/material';
 import { useTranslation } from 'react-i18next';
+import { fs } from '../../theme/tokens';
 
 export interface EditToggleBarProps {
   /**
@@ -63,7 +64,7 @@ export default function EditToggleBar({
         <Typography
           noWrap
           data-testid="edit-toggle-note"
-          sx={{ fontSize: 12.5, fontWeight: 600, color: pinNote ? 'warning.main' : 'text.secondary', minWidth: 0 }}
+          sx={{ fontSize: fs.label, fontWeight: 600, color: pinNote ? 'warning.main' : 'text.secondary', minWidth: 0 }}
         >
           {note}
         </Typography>

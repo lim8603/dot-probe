@@ -13,6 +13,7 @@ import EditToggleBar from '../../components/master/EditToggleBar';
 import ReferenceTable from '../../components/master/ReferenceTable';
 import { pinNoteFor, sortNewestFirst, toVersionRow, type VersionRow } from '../../components/master/versionRows';
 import { downloadJson, fileNameSafe } from '../../components/master/downloadFile';
+import { fs } from '../../theme/tokens';
 import JobTemplateAddDialog from './JobTemplateAddDialog';
 import MissionSkeletonEditor, { type PackOption } from './MissionSkeletonEditor';
 import {
@@ -111,7 +112,7 @@ function MissionSkeletonChain({
               />
               <Typography
                 sx={{
-                  fontSize: 10.5,
+                  fontSize: fs.badge,
                   fontWeight: 700,
                   letterSpacing: '.03em',
                   textTransform: 'uppercase',
@@ -123,7 +124,7 @@ function MissionSkeletonChain({
                   : t('jobTemplates.detail.kindPrimitive')}
               </Typography>
             </Stack>
-            <Typography sx={{ fontSize: 13, fontWeight: 600 }}>
+            <Typography sx={{ fontSize: fs.body, fontWeight: 600 }}>
               {step.kind === 'PackRef'
                 ? // 참조가 끊긴(삭제된) 팩은 id 를 그대로 보여준다 —
                   // 빈칸이면 "스텝이 비었다"로 읽히지만 실제로는 참조 문제다.
@@ -133,7 +134,7 @@ function MissionSkeletonChain({
             </Typography>
             {step.target && (
               // 노드 = 리터럴 id 또는 `{자리}`. 자리는 오더가 채운다(작업 탭).
-              <Typography sx={{ fontSize: 11.5, color: 'text.secondary' }}>
+              <Typography sx={{ fontSize: fs.help, color: 'text.secondary' }}>
                 @ {step.target}
               </Typography>
             )}
@@ -310,11 +311,11 @@ export default function JobTemplatesView() {
         minWidth: 170,
         renderCell: (params) => (
           <Stack sx={{ justifyContent: 'center', height: '100%', minWidth: 0 }}>
-            <Typography noWrap sx={{ fontSize: 13.5, fontWeight: 600, lineHeight: 1.3 }}>
+            <Typography noWrap sx={{ fontSize: fs.bodyStrong, fontWeight: 600, lineHeight: 1.3 }}>
               {String(params.row.name)}
             </Typography>
             {/* 서브라인은 셀 접근성 이름에서 제외 (BackgroundsView 와 동일 규율). */}
-            <Typography aria-hidden noWrap sx={{ fontSize: 11.5, color: 'text.disabled' }}>
+            <Typography aria-hidden noWrap sx={{ fontSize: fs.help, color: 'text.disabled' }}>
               {typeof params.row.description === 'string' && params.row.description
                 ? params.row.description
                 : '—'}

@@ -28,6 +28,7 @@ import {
   Visibility as LayersIcon,
 } from '../../components/icons';
 import { useTranslation } from 'react-i18next';
+import { fs } from '../../theme/tokens';
 
 import EmptyState from '../../components/EmptyState';
 import LayoutCanvas, {
@@ -886,7 +887,7 @@ export default function FleetMap({
             onChange={(e) => setQuery(e.target.value)}
             placeholder={t('map.searchPlaceholder')}
             inputProps={{ 'aria-label': t('map.search') }}
-            sx={{ fontSize: 13 }}
+            sx={{ fontSize: fs.body }}
           />
         </Box>
         <List dense disablePadding sx={{ maxHeight: 280, overflowY: 'auto' }}>
@@ -895,9 +896,9 @@ export default function FleetMap({
               <ListItemText
                 primary={hit.name}
                 secondary={hit.sub}
-                slotProps={{ primary: { noWrap: true, fontSize: 13 }, secondary: { noWrap: true, fontSize: 11 } }}
+                slotProps={{ primary: { noWrap: true, fontSize: fs.body }, secondary: { noWrap: true, fontSize: fs.help } }}
               />
-              <Chip variant="outlined" label={t(`map.searchKind.${hit.kind}`)} sx={{ height: 18, fontSize: 10 }} />
+              <Chip variant="outlined" label={t(`map.searchKind.${hit.kind}`)} sx={{ height: 18, fontSize: fs.micro }} />
             </ListItemButton>
           ))}
           {searchHits.length === 0 && (

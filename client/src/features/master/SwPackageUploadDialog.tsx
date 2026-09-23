@@ -28,6 +28,7 @@ import type { Paged } from '../../api/types';
 import { type components } from '../../api/types';
 import { SW_RELEASE_OS, formatFileSize } from './swPackageMeta';
 import { MONO_FONT } from '../../theme/theme';
+import { fs } from '../../theme/tokens';
 
 type SwPackage = components['schemas']['SwPackage'];
 type SwReleaseDetail = components['schemas']['SwReleaseDetail'];
@@ -390,7 +391,7 @@ export default function SwPackageUploadDialog({
             placeholder="3f8a…c91e"
             error={!!fieldState.error}
             helperText={fieldState.error?.message ?? t('swPackages.upload.signatureHelp')}
-            slotProps={{ input: { sx: { fontFamily: MONO_FONT, fontSize: 13 } } }}
+            slotProps={{ input: { sx: { fontFamily: MONO_FONT, fontSize: fs.body } } }}
           />
         )}
       />

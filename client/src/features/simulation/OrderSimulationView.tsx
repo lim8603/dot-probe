@@ -33,6 +33,7 @@ import EmptyState from '../../components/EmptyState';
 import ConfirmDeleteDialog from '../../components/CrudForm/ConfirmDeleteDialog';
 import RowIconButton from '../../components/CrudTable/RowIconButton';
 import { localClock } from '../fleet/fleetRewind';
+import { fs } from '../../theme/tokens';
 import {
   useOrderSim,
   useRunControl,
@@ -249,7 +250,7 @@ function RunBar({
           </Button>
         </Stack>
         {failed && (
-          <Typography sx={{ fontSize: 12, color: 'error.main' }}>
+          <Typography sx={{ fontSize: fs.caption, color: 'error.main' }}>
             {t('runBar.controlFailed')}
           </Typography>
         )}
@@ -261,8 +262,8 @@ function RunBar({
 function Field({ label, value }: { label: string; value: string }) {
   return (
     <Stack sx={{ minWidth: 0 }}>
-      <Typography sx={{ fontSize: 11, color: 'text.secondary' }}>{label}</Typography>
-      <Typography sx={{ fontSize: 14, fontWeight: 600, fontVariantNumeric: 'tabular-nums' }}>
+      <Typography sx={{ fontSize: fs.help, color: 'text.secondary' }}>{label}</Typography>
+      <Typography sx={{ fontSize: fs.bodyStrong, fontWeight: 600, fontVariantNumeric: 'tabular-nums' }}>
         {value}
       </Typography>
     </Stack>
@@ -279,7 +280,7 @@ function Reconciliation({ snapshot }: { snapshot: SimSnapshot }) {
     <Paper variant="outlined" sx={{ p: 2 }}>
       <Stack direction="row" alignItems="baseline" sx={{ gap: 1, mb: 1.5 }}>
         <Typography sx={{ fontWeight: 700 }}>{t('simulation:reconcile.title')}</Typography>
-        <Typography sx={{ fontSize: 12, color: 'text.secondary' }}>
+        <Typography sx={{ fontSize: fs.caption, color: 'text.secondary' }}>
           {t('simulation:reconcile.hint')}
         </Typography>
       </Stack>
@@ -291,11 +292,11 @@ function Reconciliation({ snapshot }: { snapshot: SimSnapshot }) {
             sx={{ px: 2, py: 1.25, flex: '1 1 120px', minWidth: 120 }}
           >
             <Stack direction="row" alignItems="baseline" sx={{ gap: 0.5 }}>
-              <Typography sx={{ fontSize: 12, color: 'text.secondary' }}>
+              <Typography sx={{ fontSize: fs.caption, color: 'text.secondary' }}>
                 {t(RECONCILE_LABEL[cell.key])}
               </Typography>
               {cell.pending && (
-                <Typography aria-hidden sx={{ fontSize: 12, color: 'text.disabled' }}>
+                <Typography aria-hidden sx={{ fontSize: fs.caption, color: 'text.disabled' }}>
                   *
                 </Typography>
               )}
@@ -304,7 +305,7 @@ function Reconciliation({ snapshot }: { snapshot: SimSnapshot }) {
               {cell.pending ? '—' : cell.value}
             </Typography>
             {cell.pending && (
-              <Typography sx={{ fontSize: 11, color: 'text.disabled' }}>
+              <Typography sx={{ fontSize: fs.help, color: 'text.disabled' }}>
                 {t('common:pendingContract.value')}
               </Typography>
             )}
@@ -313,13 +314,13 @@ function Reconciliation({ snapshot }: { snapshot: SimSnapshot }) {
       </Stack>
       <RejectionBars tally={snapshot.tally} />
       <Stack sx={{ mt: 1.5, gap: 0.5 }}>
-        <Typography sx={{ fontSize: 12, color: 'text.secondary' }}>
+        <Typography sx={{ fontSize: fs.caption, color: 'text.secondary' }}>
           {t('simulation:reconcile.inFlight', { count: inFlight(snapshot.tally) })}
         </Typography>
         {/* 도달 실패는 거부와 다른 것이다 — 아무도 판정하지 않았다. 0 이 아닐
             때만 말한다(평시에 늘 떠 있으면 경보가 배경이 된다). */}
         {unreachable > 0 && (
-          <Typography sx={{ fontSize: 12, color: 'warning.main' }}>
+          <Typography sx={{ fontSize: fs.caption, color: 'warning.main' }}>
             {t('simulation:reconcile.unreachable', { count: unreachable })}
           </Typography>
         )}
@@ -327,11 +328,11 @@ function Reconciliation({ snapshot }: { snapshot: SimSnapshot }) {
             진행 중 전체만큼 점프한다. 그 점프가 곧 재시작의 증상이라, 늘 떠 있는
             0 칸으로 두면 신호가 배경에 묻힌다(백엔드 `Tally::orphaned`). */}
         {orphaned > 0 && (
-          <Typography sx={{ fontSize: 12, color: 'warning.main' }}>
+          <Typography sx={{ fontSize: fs.caption, color: 'warning.main' }}>
             {t('simulation:reconcile.orphaned', { count: orphaned })}
           </Typography>
         )}
-        <Typography sx={{ fontSize: 11, color: 'text.disabled' }}>
+        <Typography sx={{ fontSize: fs.help, color: 'text.disabled' }}>
           {t('common:pendingContract.legend')}
         </Typography>
       </Stack>
@@ -353,12 +354,12 @@ function RejectionBars({ tally }: { tally: Tally }) {
 
   return (
     <Stack sx={{ mt: 1.5, gap: 0.75 }}>
-      <Typography sx={{ fontSize: 12, fontWeight: 600, color: 'text.secondary' }}>
+      <Typography sx={{ fontSize: fs.caption, fontWeight: 600, color: 'text.secondary' }}>
         {t('reasons.title')}
       </Typography>
       {bars.map(([reason, count]) => (
         <Stack key={reason} direction="row" alignItems="center" sx={{ gap: 1 }}>
-          <Typography sx={{ fontSize: 12, minWidth: 116, color: 'text.secondary' }}>
+          <Typography sx={{ fontSize: fs.caption, minWidth: 116, color: 'text.secondary' }}>
             {t(`reasons.${reason}`)}
           </Typography>
           {/* 막대는 장식이다 — 숫자가 옆에 있고, 낭독기는 글만 읽는다. */}
@@ -372,7 +373,7 @@ function RejectionBars({ tally }: { tally: Tally }) {
               maxWidth: 240,
             }}
           />
-          <Typography sx={{ fontSize: 12, fontVariantNumeric: 'tabular-nums' }}>
+          <Typography sx={{ fontSize: fs.caption, fontVariantNumeric: 'tabular-nums' }}>
             {count}
           </Typography>
         </Stack>
@@ -451,7 +452,7 @@ function Schedules({ snapshot }: { snapshot: SimSnapshot }) {
       ) : (
         <>
           <Stack sx={{ gap: 0.25, mb: 1 }}>
-            <Typography sx={{ fontSize: 13 }}>
+            <Typography sx={{ fontSize: fs.body }}>
               {t('schedules.summary', {
                 total: snapshot.schedules.length,
                 active,
@@ -460,7 +461,7 @@ function Schedules({ snapshot }: { snapshot: SimSnapshot }) {
             </Typography>
             {/* 목적지가 겹치는 것이 정상이다 — 합류 지점의 부하는 예약 줄마다
                 흩어져 있어 여기서 합치지 않으면 보이지 않는다(시안 §2.2). */}
-            <Typography sx={{ fontSize: 12, color: 'text.secondary' }}>
+            <Typography sx={{ fontSize: fs.caption, color: 'text.secondary' }}>
               {inflow
                 .map(([dest, rate]) => `${dest} ${Math.round(rate)}/h`)
                 .join(' · ')}
@@ -495,7 +496,7 @@ function Schedules({ snapshot }: { snapshot: SimSnapshot }) {
         </>
       )}
       {scenario.error && !dialog.open && (
-        <Typography sx={{ mt: 1, fontSize: 12, color: 'error.main' }}>
+        <Typography sx={{ mt: 1, fontSize: fs.caption, color: 'error.main' }}>
           {scenario.error}
         </Typography>
       )}
@@ -542,25 +543,25 @@ function ScheduleRow({
     <TableRow sx={dormant ? { opacity: 0.55 } : undefined}>
       <TableCell>
         <Stack direction="row" alignItems="center" sx={{ gap: 1 }}>
-          <Typography sx={{ fontSize: 13 }}>{schedule.name}</Typography>
+          <Typography sx={{ fontSize: fs.body }}>{schedule.name}</Typography>
           {schedule.paused && <Chip label={t('schedules.paused')} />}
         </Stack>
-        <Typography sx={{ fontSize: 11, color: 'text.secondary' }}>
+        <Typography sx={{ fontSize: fs.help, color: 'text.secondary' }}>
           {schedule.payload_type}
         </Typography>
       </TableCell>
-      <TableCell sx={{ fontSize: 13 }}>
+      <TableCell sx={{ fontSize: fs.body }}>
         {schedule.origin} → {schedule.destination}
       </TableCell>
-      <TableCell align="right" sx={{ fontSize: 13, fontVariantNumeric: 'tabular-nums' }}>
+      <TableCell align="right" sx={{ fontSize: fs.body, fontVariantNumeric: 'tabular-nums' }}>
         {schedule.jitter_secs > 0
           ? `${schedule.period_secs}s ±${schedule.jitter_secs}`
           : `${schedule.period_secs}s`}
       </TableCell>
-      <TableCell align="right" sx={{ fontSize: 13, fontVariantNumeric: 'tabular-nums' }}>
+      <TableCell align="right" sx={{ fontSize: fs.body, fontVariantNumeric: 'tabular-nums' }}>
         {nextDueMs === null ? '—' : countdown(nextDueMs / rate)}
       </TableCell>
-      <TableCell align="right" sx={{ fontSize: 13, fontVariantNumeric: 'tabular-nums' }}>
+      <TableCell align="right" sx={{ fontSize: fs.body, fontVariantNumeric: 'tabular-nums' }}>
         {schedule.limit === null
           ? schedule.published
           : `${schedule.published}/${schedule.limit}`}
@@ -596,7 +597,7 @@ function RecentPublications({ snapshot }: { snapshot: SimSnapshot }) {
     <Paper variant="outlined" sx={{ p: 2, height: '100%' }}>
       <Stack direction="row" alignItems="baseline" sx={{ gap: 1, mb: 1 }}>
         <Typography sx={{ fontWeight: 700 }}>{t('recent.title')}</Typography>
-        <Typography sx={{ fontSize: 12, color: 'text.secondary' }}>
+        <Typography sx={{ fontSize: fs.caption, color: 'text.secondary' }}>
           {t('recent.count', { count: snapshot.recent.length })}
         </Typography>
       </Stack>
@@ -623,12 +624,12 @@ function RecentPublications({ snapshot }: { snapshot: SimSnapshot }) {
             <TableBody>
               {snapshot.recent.map((p) => (
                 <TableRow key={p.external_id}>
-                  <TableCell sx={{ fontSize: 12, fontVariantNumeric: 'tabular-nums' }}>
+                  <TableCell sx={{ fontSize: fs.caption, fontVariantNumeric: 'tabular-nums' }}>
                     {localClock(p.wall_time_ms)}
                   </TableCell>
-                  <TableCell sx={{ fontSize: 12 }}>{p.external_id}</TableCell>
-                  <TableCell sx={{ fontSize: 12 }}>{p.schedule}</TableCell>
-                  <TableCell sx={{ fontSize: 12 }}>
+                  <TableCell sx={{ fontSize: fs.caption }}>{p.external_id}</TableCell>
+                  <TableCell sx={{ fontSize: fs.caption }}>{p.schedule}</TableCell>
+                  <TableCell sx={{ fontSize: fs.caption }}>
                     {p.origin} → {p.destination}
                   </TableCell>
                   <TableCell>
@@ -740,7 +741,7 @@ function Result({ outcome }: { outcome: OrderOutcome }) {
   const label = (
     <Stack direction="row" alignItems="center" sx={{ gap: 0.5 }}>
       <Icon sx={{ fontSize: 15, color: `${tone}.main` }} />
-      <Typography sx={{ fontSize: 12 }}>
+      <Typography sx={{ fontSize: fs.caption }}>
         {t(RESULT_LABEL[key])}
         {rejection && ` · ${rejection}`}
         {legs > 1 && ` · ${t('missionCount', { count: legs })}`}

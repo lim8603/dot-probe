@@ -3,6 +3,7 @@ import { Check } from '@mui/icons-material';
 import { Alert, Box, Chip, List, ListItemButton, ListItemText, Typography } from '@mui/material';
 import { useTranslation } from 'react-i18next';
 import FormDialogFrame from '../CrudForm/FormDialogFrame';
+import { fs } from '../../theme/tokens';
 
 export interface SwapOption {
   id: string;
@@ -98,7 +99,7 @@ export default function TypeSwapDialog({
                         {option.name}
                       </Typography>
                       {option.generic && (
-                        <Chip variant="outlined" label={tc('typeSwap.generic')} sx={{ height: 20, fontSize: 11 }} />
+                        <Chip variant="outlined" label={tc('typeSwap.generic')} sx={{ height: 20, fontSize: fs.tag }} />
                       )}
                     </Box>
                   }

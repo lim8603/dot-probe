@@ -18,6 +18,7 @@ import { useTranslation } from 'react-i18next';
 import { currentAuthToken } from '../../api/client';
 import { usePermission } from '../auth/usePermission';
 import { getRetention, putRetention } from './fleetOpsHistory';
+import { fs } from '../../theme/tokens';
 
 /** 기본값 — 서버 `RETENTION_DAYS_DEFAULT`(30) / `DEFAULT_REWIND_RETENTION_HOURS`(24)와 같다. */
 const DEFAULT_DAYS = 30;
@@ -219,8 +220,8 @@ export default function RetentionSettings({
       >
         <SettingsIcon sx={{ fontSize: 18, color: 'text.secondary', mt: 0.25 }} />
         <Box sx={{ minWidth: 0, flex: 1 }}>
-          <Typography sx={{ fontSize: 15, fontWeight: 700 }}>{t('retention.title')}</Typography>
-          <Typography sx={{ fontSize: 12, color: 'text.secondary' }}>
+          <Typography sx={{ fontSize: fs.panelTitle, fontWeight: 700 }}>{t('retention.title')}</Typography>
+          <Typography sx={{ fontSize: fs.caption, color: 'text.secondary' }}>
             {t('retention.subtitle')}
           </Typography>
         </Box>
@@ -228,7 +229,7 @@ export default function RetentionSettings({
           <Chip
             icon={<LockIcon sx={{ fontSize: 12 }} />}
             label={t('retention.readOnly')}
-            sx={{ height: 22, fontSize: 11, fontWeight: 700 }}
+            sx={{ height: 22, fontSize: fs.tag, fontWeight: 700 }}
           />
         )}
         <IconButton
@@ -242,11 +243,11 @@ export default function RetentionSettings({
 
       <Stack spacing={1.75} sx={{ px: 2.25, py: 2 }}>
         {unavailable ? (
-          <Typography sx={{ fontSize: 13, color: 'text.secondary', py: 2, textAlign: 'center' }}>
+          <Typography sx={{ fontSize: fs.body, color: 'text.secondary', py: 2, textAlign: 'center' }}>
             {t('retention.unavailable')}
           </Typography>
         ) : loading ? (
-          <Typography sx={{ fontSize: 13, color: 'text.secondary', py: 2, textAlign: 'center' }}>
+          <Typography sx={{ fontSize: fs.body, color: 'text.secondary', py: 2, textAlign: 'center' }}>
             {t('retention.loading')}
           </Typography>
         ) : (
@@ -266,10 +267,10 @@ export default function RetentionSettings({
             >
               <InfoIcon sx={{ fontSize: 14, color: 'secondary.main', mt: 0.25, flex: 'none' }} />
               <Box sx={{ minWidth: 0 }}>
-                <Typography sx={{ fontSize: 12.5, fontWeight: 600, lineHeight: 1.5 }}>
+                <Typography sx={{ fontSize: fs.label, fontWeight: 600, lineHeight: 1.5 }}>
                   {t('retention.scope', { solution: solutionName || t('retention.scopeFallback') })}
                 </Typography>
-                <Typography sx={{ fontSize: 11.5, color: 'text.secondary', lineHeight: 1.5 }}>
+                <Typography sx={{ fontSize: fs.help, color: 'text.secondary', lineHeight: 1.5 }}>
                   {t('retention.scopeNote')}
                 </Typography>
               </Box>
@@ -290,7 +291,7 @@ export default function RetentionSettings({
                 }}
               >
                 <LockIcon sx={{ fontSize: 14, color: 'text.secondary', flex: 'none' }} />
-                <Typography sx={{ fontSize: 12.5, color: 'text.secondary' }}>
+                <Typography sx={{ fontSize: fs.label, color: 'text.secondary' }}>
                   {t('retention.readOnlyBody')}
                 </Typography>
               </Stack>
@@ -312,20 +313,20 @@ export default function RetentionSettings({
                 >
                   <Stack direction="row" alignItems="center" spacing={0.875}>
                     <f.Icon sx={{ fontSize: 15, color: f.color, flex: 'none' }} />
-                    <Typography sx={{ fontSize: 13.5, fontWeight: 700 }}>{f.label}</Typography>
+                    <Typography sx={{ fontSize: fs.bodyStrong, fontWeight: 700 }}>{f.label}</Typography>
                     <Chip
                       label={f.axis}
                       sx={{
                         ml: 'auto',
                         height: 18,
-                        fontSize: 10.5,
+                        fontSize: fs.badge,
                         fontWeight: 700,
                         color: f.color,
                         bgcolor: alpha(f.color, dark ? 0.16 : 0.1),
                       }}
                     />
                   </Stack>
-                  <Typography sx={{ fontSize: 12, color: 'text.secondary', lineHeight: 1.5 }}>
+                  <Typography sx={{ fontSize: fs.caption, color: 'text.secondary', lineHeight: 1.5 }}>
                     {f.note}
                   </Typography>
                   <Stack direction="row" alignItems="center" spacing={0.875} sx={{ mt: 0.25 }}>
@@ -358,13 +359,13 @@ export default function RetentionSettings({
                         bgcolor: 'background.default',
                         color: 'text.primary',
                         font: 'inherit',
-                        fontSize: 14.5,
+                        fontSize: fs.bodyStrong,
                         fontWeight: 700,
                         fontVariantNumeric: 'tabular-nums',
                         '&:disabled': { color: 'text.secondary', bgcolor: 'action.disabledBackground' },
                       }}
                     />
-                    <Typography sx={{ fontSize: 12.5, fontWeight: 700, color: 'text.secondary', flex: 'none' }}>
+                    <Typography sx={{ fontSize: fs.label, fontWeight: 700, color: 'text.secondary', flex: 'none' }}>
                       {f.unit}
                     </Typography>
                     <IconButton
@@ -377,14 +378,14 @@ export default function RetentionSettings({
                     </IconButton>
                   </Stack>
                   <Typography
-                    sx={{ fontSize: 11.5, color: 'text.disabled', fontVariantNumeric: 'tabular-nums' }}
+                    sx={{ fontSize: fs.help, color: 'text.disabled', fontVariantNumeric: 'tabular-nums' }}
                   >
                     {f.meta}
                   </Typography>
                   {f.err && (
                     <Stack direction="row" alignItems="center" spacing={0.75}>
                       <WarnIcon sx={{ fontSize: 13, color: 'error.main' }} />
-                      <Typography sx={{ fontSize: 11.5, fontWeight: 700, color: 'error.main' }}>
+                      <Typography sx={{ fontSize: fs.help, fontWeight: 700, color: 'error.main' }}>
                         {t('retention.invalid')}
                       </Typography>
                     </Stack>
@@ -396,7 +397,7 @@ export default function RetentionSettings({
             {/* 왜 두 값이 다른가 */}
             <Stack direction="row" spacing={1} sx={{ alignItems: 'flex-start', px: 0.25 }}>
               <InfoIcon sx={{ fontSize: 14, color: 'text.disabled', mt: 0.125, flex: 'none' }} />
-              <Typography sx={{ fontSize: 12, color: 'text.secondary', lineHeight: 1.55 }}>
+              <Typography sx={{ fontSize: fs.caption, color: 'text.secondary', lineHeight: 1.55 }}>
                 {t('retention.why')}
               </Typography>
             </Stack>
@@ -416,17 +417,17 @@ export default function RetentionSettings({
               }}
             >
               <LockIcon sx={{ fontSize: 13, color: 'text.disabled', flex: 'none' }} />
-              <Typography sx={{ fontSize: 12, fontWeight: 700, color: 'text.secondary' }}>
+              <Typography sx={{ fontSize: fs.caption, fontWeight: 700, color: 'text.secondary' }}>
                 {t('retention.boundary.label')}
               </Typography>
               <Typography
-                sx={{ fontSize: 12.5, fontWeight: 700, fontVariantNumeric: 'tabular-nums' }}
+                sx={{ fontSize: fs.label, fontWeight: 700, fontVariantNumeric: 'tabular-nums' }}
               >
                 {t('retention.boundary.value', {
                   offset: offsetMinutes == null ? '' : formatOffset(offsetMinutes),
                 })}
               </Typography>
-              <Typography sx={{ fontSize: 11.5, color: 'text.disabled' }}>
+              <Typography sx={{ fontSize: fs.help, color: 'text.disabled' }}>
                 {t('retention.boundary.note')}
               </Typography>
             </Stack>
@@ -448,7 +449,7 @@ export default function RetentionSettings({
               data-retention-applied
               icon={<CheckIcon sx={{ fontSize: 13 }} />}
               label={t('retention.applied', { stamp })}
-              sx={{ height: 26, fontSize: 12, fontWeight: 700 }}
+              sx={{ height: 26, fontSize: fs.chip, fontWeight: 700 }}
             />
           )}
           {banner === 'fail' && (
@@ -457,7 +458,7 @@ export default function RetentionSettings({
               label={t('retention.saveFailed')}
               sx={{
                 height: 26,
-                fontSize: 12,
+                fontSize: fs.chip,
                 fontWeight: 700,
                 color: 'error.main',
                 bgcolor: alpha(theme.palette.error.main, dark ? 0.14 : 0.08),
@@ -466,7 +467,7 @@ export default function RetentionSettings({
           )}
           {banner === '' && dirty && (
             <Typography
-              sx={{ fontSize: 12, fontWeight: 600, color: anyBad ? 'error.main' : 'text.secondary' }}
+              sx={{ fontSize: fs.caption, fontWeight: 600, color: anyBad ? 'error.main' : 'text.secondary' }}
             >
               {anyBad ? t('retention.fixToSave') : t('retention.unsaved', { count: dirtyCount })}
             </Typography>

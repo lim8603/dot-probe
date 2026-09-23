@@ -12,6 +12,7 @@ import { Add as AddIcon, ArrowDownward as ArrowDownwardIcon, ArrowUpward as Arro
 import RowIconButton from '../../components/CrudTable/RowIconButton';
 import { useTranslation } from 'react-i18next';
 import { STEP_CATEGORIES, categoryChipColor, type InstructionEditStep } from './workInstructionMeta';
+import { fs } from '../../theme/tokens';
 
 interface Props {
   steps: InstructionEditStep[];
@@ -105,7 +106,7 @@ export default function InstructionStepEditor({ steps, onChange }: Props) {
                       display: 'flex',
                       alignItems: 'center',
                       justifyContent: 'center',
-                      fontSize: 11.5,
+                      fontSize: fs.tag,
                       fontWeight: 700,
                     }}
                   >
@@ -115,7 +116,7 @@ export default function InstructionStepEditor({ steps, onChange }: Props) {
                     <Chip
                       color={categoryChipColor(step.step_type)}
                       label={t(`workInstructions.steps.categories.${step.step_type}`, step.step_type)}
-                      sx={{ flex: 'none', height: 20, fontSize: 11 }}
+                      sx={{ flex: 'none', height: 20, fontSize: fs.tag }}
                     />
                   )}
                   <Typography

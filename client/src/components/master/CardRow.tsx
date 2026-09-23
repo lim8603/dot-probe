@@ -1,5 +1,6 @@
 import { type ReactNode } from 'react';
 import { Box, Stack, Typography } from '@mui/material';
+import { fs } from '../../theme/tokens';
 
 /**
  * 속성 카드 한 행 — 라벨은 왼쪽 고정 폭, 값은 오른쪽 끝을 한 세로선에 맞춘다(규칙 36 · 디자인
@@ -19,7 +20,7 @@ export function CardRow({
 }) {
   return (
     <Stack direction="row" alignItems="center" spacing={1.5} sx={{ minHeight: 36 }} data-testid={testId}>
-      <Typography component="div" sx={{ width: labelWidth, flex: 'none', fontSize: 12.5, color: 'text.secondary' }}>
+      <Typography component="div" sx={{ width: labelWidth, flex: 'none', fontSize: fs.label, color: 'text.secondary' }}>
         {label}
       </Typography>
       <Box sx={{ flex: 1, minWidth: 0, display: 'flex', alignItems: 'center', justifyContent: 'flex-end', textAlign: 'right' }}>

@@ -41,6 +41,7 @@ import { useBatchPrefix } from '../settings/useSettings';
 import { FilterSelect, SearchField } from '../../components/master/FilterField';
 import { MONO_FONT } from '../../theme/theme';
 import { withUnit } from '../../components/master/withUnit';
+import { fs } from '../../theme/tokens';
 
 type RobotModel = components['schemas']['RobotModel'];
 type UpsertRobotModel = components['schemas']['UpsertRobotModel'];
@@ -635,7 +636,7 @@ export default function RobotsView() {
               minRows={2}
               error={!!fieldState.error}
               helperText={fieldState.error?.message ?? t('robots.form.capabilityParamsHelp')}
-              slotProps={{ input: { sx: { fontFamily: MONO_FONT, fontSize: 13 } } }}
+              slotProps={{ input: { sx: { fontFamily: MONO_FONT, fontSize: fs.body } } }}
             />
           )}
         />

@@ -2,6 +2,7 @@ import type { ReactNode } from 'react';
 import { Box, Button, Chip, Divider, Stack, Tab, Tabs, Typography } from '@mui/material';
 import { Edit as EditIcon } from '../icons';
 import { useTranslation } from 'react-i18next';
+import { fs } from '../../theme/tokens';
 
 /** 상세 속성 한 칸 — 시안 `attrBox` 의 키/값 쌍. */
 /**
@@ -155,12 +156,12 @@ export default function MasterDetailShell({
                 variant="outlined"
                 label={t('detail.editing')}
                 data-testid="detail-editing"
-                sx={{ height: 22, fontSize: 11, fontWeight: 700 }}
+                sx={{ height: 22, fontSize: fs.tag, fontWeight: 700 }}
               />
             )}
           </Stack>
           {subtitle && !headerEditor && (
-            <Typography sx={{ fontSize: 13, color: 'text.secondary', mt: 0.6 }}>
+            <Typography sx={{ fontSize: fs.body, color: 'text.secondary', mt: 0.6 }}>
               {subtitle}
             </Typography>
           )}
@@ -195,12 +196,12 @@ export default function MasterDetailShell({
               key={item.key}
               value={item.key}
               data-testid={`detail-tab-${item.key}`}
-              sx={{ minHeight: 40, py: 0, fontSize: 12.5, fontWeight: 700, textTransform: 'none' }}
+              sx={{ minHeight: 40, py: 0, fontSize: fs.label, fontWeight: 700, textTransform: 'none' }}
               label={
                 <Stack direction="row" spacing={0.75} alignItems="center">
                   <span>{item.label}</span>
                   {item.count !== undefined && (
-                    <Chip label={item.count} sx={{ height: 18, fontSize: 10.5, fontWeight: 700 }} />
+                    <Chip label={item.count} sx={{ height: 18, fontSize: fs.badge, fontWeight: 700 }} />
                   )}
                 </Stack>
               }
@@ -230,7 +231,7 @@ export default function MasterDetailShell({
               <Box key={attr.label} sx={{ minWidth: 0 }} data-attr-pending={attr.pending || undefined}>
                 <Typography
                   sx={{
-                    fontSize: 11.5,
+                    fontSize: fs.tableHead,
                     fontWeight: 600,
                     color: 'text.disabled',
                     // 대문자 변환 없음 — 단위(「치수(mm)」)가 라벨에 들어간다(🧭 운반물 원장 #204 · 시안 `attrKey` 도 변환 없음).
@@ -253,7 +254,7 @@ export default function MasterDetailShell({
                   <Typography
                     noWrap
                     sx={{
-                      fontSize: 14,
+                      fontSize: fs.bodyStrong,
                       fontWeight: attr.pending ? 400 : 500,
                       color: attr.pending ? 'text.disabled' : undefined,
                       fontStyle: attr.pending ? 'italic' : undefined,
@@ -270,7 +271,7 @@ export default function MasterDetailShell({
             // 뜻을 알 수 있어야 한다.
             <Typography
               sx={{
-                fontSize: 12,
+                fontSize: fs.caption,
                 color: 'text.disabled',
                 px: 2.5,
                 pb: 1.75,

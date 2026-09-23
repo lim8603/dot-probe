@@ -3,6 +3,7 @@ import { Box, Chip, Drawer, IconButton, Stack, Toolbar, Tooltip, Typography } fr
 import { useTranslation } from 'react-i18next';
 import { Close, HelpOutline } from '../icons';
 import { markNoticesSeen, readSeenNotices } from './pageGuideSeen';
+import { fs } from '../../theme/tokens';
 
 /** 안내를 가진 페이지 — 로케일 `guide.pages.<key>` 와 1:1. */
 export type GuidePage =
@@ -108,7 +109,7 @@ export default function PageGuide({ page }: { page: GuidePage }) {
           justifyContent="space-between"
           sx={{ px: 2, py: 1.5, borderBottom: 1, borderColor: 'divider' }}
         >
-          <Typography sx={{ fontSize: 13.5, fontWeight: 700 }}>{t('guide.title')}</Typography>
+          <Typography sx={{ fontSize: fs.bodyStrong, fontWeight: 700 }}>{t('guide.title')}</Typography>
           <IconButton aria-label={t('guide.close')} onClick={() => setOpen(false)}>
             <Close fontSize="small" />
           </IconButton>
@@ -117,18 +118,18 @@ export default function PageGuide({ page }: { page: GuidePage }) {
           {notices.map((notice) => (
             <Box key={notice.id}>
               <Stack direction="row" spacing={1} alignItems="center" sx={{ mb: 0.5 }}>
-                <Typography sx={{ fontSize: 12.5, fontWeight: 700 }}>{notice.title}</Typography>
-                <Chip color="primary" label={t('guide.notice')} sx={{ height: 18, fontSize: 10.5 }} />
+                <Typography sx={{ fontSize: fs.label, fontWeight: 700 }}>{notice.title}</Typography>
+                <Chip color="primary" label={t('guide.notice')} sx={{ height: 18, fontSize: fs.badge }} />
               </Stack>
-              <Typography sx={{ fontSize: 13, color: 'text.secondary', lineHeight: 1.7 }}>
+              <Typography sx={{ fontSize: fs.body, color: 'text.secondary', lineHeight: 1.7 }}>
                 {notice.body}
               </Typography>
             </Box>
           ))}
           {sections.map((section) => (
             <Box key={section.title}>
-              <Typography sx={{ fontSize: 12.5, fontWeight: 700, mb: 0.5 }}>{section.title}</Typography>
-              <Typography sx={{ fontSize: 13, color: 'text.secondary', lineHeight: 1.7 }}>
+              <Typography sx={{ fontSize: fs.label, fontWeight: 700, mb: 0.5 }}>{section.title}</Typography>
+              <Typography sx={{ fontSize: fs.body, color: 'text.secondary', lineHeight: 1.7 }}>
                 {section.body}
               </Typography>
             </Box>

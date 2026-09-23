@@ -36,6 +36,7 @@ import { OrganizationFilter, OrganizationSelect } from './OrganizationField';
 import { useOrganizations, useOrganizationLabel } from './useOrganizations';
 import { useOrganizationFilter } from './useOrganizationFilter';
 import { SearchField } from '../../components/master/FilterField';
+import { fs } from '../../theme/tokens';
 
 type BackgroundMap = components['schemas']['Map'];
 type UpsertMap = components['schemas']['UpsertMap'];
@@ -251,12 +252,12 @@ export default function BackgroundsView() {
             .join(' · ');
           return (
             <Stack sx={{ justifyContent: 'center', height: '100%', minWidth: 0 }}>
-              <Typography noWrap sx={{ fontSize: 13.5, fontWeight: 600, lineHeight: 1.3 }}>
+              <Typography noWrap sx={{ fontSize: fs.bodyStrong, fontWeight: 600, lineHeight: 1.3 }}>
                 {String(params.row.name)}
               </Typography>
               {/* 서브라인은 셀의 **접근성 이름에서 제외**한다 — 이름으로 행을 찾는
                   코드(E2E 포함)와 낭독기가 「이름」 하나로 셀을 부르게. */}
-              <Typography aria-hidden noWrap sx={{ fontSize: 11.5, color: 'text.disabled' }}>
+              <Typography aria-hidden noWrap sx={{ fontSize: fs.help, color: 'text.disabled' }}>
                 {sub || '—'}
               </Typography>
             </Stack>

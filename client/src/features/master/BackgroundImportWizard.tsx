@@ -47,6 +47,7 @@ import { formatFileSize } from './swPackageMeta';
 import { awaitMapVersionJob } from './mapVersionJobs';
 import { MONO_FONT } from '../../theme/theme';
 import { withUnit } from '../../components/master/withUnit';
+import { fs } from '../../theme/tokens';
 
 type ImportAnalysis = components['schemas']['ImportAnalysis'];
 type MapVersion = components['schemas']['MapVersion'];
@@ -471,7 +472,7 @@ export default function BackgroundImportWizard({
         {step === 'upload' && (
           <Stack spacing={2.5}>
             <Box>
-              <FormLabel sx={{ fontSize: 13, fontWeight: 600 }}>
+              <FormLabel sx={{ fontSize: fs.body, fontWeight: 600 }}>
                 {t('backgrounds.import.upload.mode')}
               </FormLabel>
               {/* 시안 문법: 라디오 "카드" 2장, 선택된 카드 안에서 입력이 이어진다. */}
@@ -696,7 +697,7 @@ export default function BackgroundImportWizard({
                     const semantic = semantics[layer.name] ?? 'drawing';
                     return (
                       <TableRow key={layer.name}>
-                        <TableCell sx={{ fontSize: 12.5 }}>
+                        <TableCell sx={{ fontSize: fs.label }}>
                           {layer.name}
                         </TableCell>
                         <TableCell align="right" sx={{ fontVariantNumeric: 'tabular-nums' }}>

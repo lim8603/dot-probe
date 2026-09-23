@@ -21,6 +21,7 @@ import { useOrganizations } from './useOrganizations';
 import { SW_TARGET_DEVICE_TYPES, parseOsList, type SwTargetDeviceType } from './swPackageMeta';
 import type { SwPanelProps } from './softwareScope';
 import { FilterSelect, SearchField } from '../../components/master/FilterField';
+import { fs } from '../../theme/tokens';
 
 type SwPackage = components['schemas']['SwPackage'];
 type UpsertSwPackage = components['schemas']['UpsertSwPackage'];
@@ -98,7 +99,7 @@ export default function SwPackagesPanel({ scope, onDrill }: SwPanelProps) {
         flex: 1,
         minWidth: 170,
         renderCell: (params) => (
-          <Typography noWrap sx={{ fontSize: 13.5, fontWeight: 600 }}>
+          <Typography noWrap sx={{ fontSize: fs.bodyStrong, fontWeight: 600 }}>
             {String(params.value)}
           </Typography>
         ),
@@ -122,7 +123,7 @@ export default function SwPackagesPanel({ scope, onDrill }: SwPanelProps) {
             <Chip color="primary" variant="outlined" label={String(params.value)} />
           ) : (
             // 릴리즈가 아직 없는 계열이다 — 부정문 대신 `—` 하나 (시안 A-1).
-            <Typography sx={{ fontSize: 13, color: 'text.disabled' }}>—</Typography>
+            <Typography sx={{ fontSize: fs.body, color: 'text.disabled' }}>—</Typography>
           ),
       },
       {
@@ -346,10 +347,10 @@ export default function SwPackagesPanel({ scope, onDrill }: SwPanelProps) {
                 />
               </Stack>
               <Stack spacing={0.75} sx={{ mt: 2.5 }}>
-                <Typography sx={{ fontSize: 12, color: 'text.disabled', lineHeight: 1.6 }}>
+                <Typography sx={{ fontSize: fs.caption, color: 'text.disabled', lineHeight: 1.6 }}>
                   {t('software.packages.noteTargetIsProperty')}
                 </Typography>
-                <Typography sx={{ fontSize: 12, color: 'text.disabled', lineHeight: 1.6 }}>
+                <Typography sx={{ fontSize: fs.caption, color: 'text.disabled', lineHeight: 1.6 }}>
                   {t('software.packages.noteTargetIsLabel')}
                 </Typography>
               </Stack>

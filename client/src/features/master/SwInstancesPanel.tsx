@@ -47,6 +47,7 @@ import {
 } from './swPackageMeta';
 import type { SwPanelProps } from './softwareScope';
 import { FilterSelect, SearchField } from '../../components/master/FilterField';
+import { fs } from '../../theme/tokens';
 
 /**
  * 목록 「상태」는 도형으로 말한다(🧭 6차 23 · icon-map §19) — 원 · 사각 · 삼각 · 플러그 · 물음표가
@@ -228,10 +229,10 @@ export default function SwInstancesPanel({ scope, onDrill }: SwPanelProps) {
         minWidth: 180,
         renderCell: (params) => (
           <Stack sx={{ justifyContent: 'center', height: '100%', minWidth: 0 }}>
-            <Typography noWrap sx={{ fontSize: 13.5, fontWeight: 600, lineHeight: 1.3 }}>
+            <Typography noWrap sx={{ fontSize: fs.bodyStrong, fontWeight: 600, lineHeight: 1.3 }}>
               {String(params.row.organization_name ?? t('organizations.field.unassigned'))}
             </Typography>
-            <Typography aria-hidden noWrap sx={{ fontSize: 11.5, color: 'text.disabled' }}>
+            <Typography aria-hidden noWrap sx={{ fontSize: fs.help, color: 'text.disabled' }}>
               {String(params.row.host_name)}
               {params.row.host_address ? ` · ${String(params.row.host_address)}` : ''}
             </Typography>
@@ -250,11 +251,11 @@ export default function SwInstancesPanel({ scope, onDrill }: SwPanelProps) {
             (params.row.equipment_name as string | null);
           return (
             <Stack sx={{ justifyContent: 'center', height: '100%', minWidth: 0 }}>
-              <Typography noWrap sx={{ fontSize: 12.5 }}>
+              <Typography noWrap sx={{ fontSize: fs.label }}>
                 {kind ? t(`software.hostKinds.${kind}`, { defaultValue: kind }) : '—'}
               </Typography>
               {/* 분류가 서버면 개체가 없어 이 자리가 비어 있다 — 부정문 대신 `—`. */}
-              <Typography aria-hidden noWrap sx={{ fontSize: 11, color: 'text.disabled' }}>
+              <Typography aria-hidden noWrap sx={{ fontSize: fs.help, color: 'text.disabled' }}>
                 {entity ?? '—'}
               </Typography>
             </Stack>
@@ -267,10 +268,10 @@ export default function SwInstancesPanel({ scope, onDrill }: SwPanelProps) {
         width: 170,
         renderCell: (params) => (
           <Stack sx={{ justifyContent: 'center', height: '100%', minWidth: 0 }}>
-            <Typography noWrap sx={{ fontSize: 12.5 }}>
+            <Typography noWrap sx={{ fontSize: fs.label }}>
               {String(params.value)}
             </Typography>
-            <Typography aria-hidden noWrap sx={{ fontSize: 11, color: 'text.disabled' }}>
+            <Typography aria-hidden noWrap sx={{ fontSize: fs.help, color: 'text.disabled' }}>
               {String(params.row.release_version)} · {String(params.row.os)}
             </Typography>
           </Stack>
@@ -363,7 +364,7 @@ export default function SwInstancesPanel({ scope, onDrill }: SwPanelProps) {
         {t('software.instances.title')}
       </Typography>
       {view === 'registered' && (
-        <Chip label={crud.total} color="primary" variant="outlined" sx={{ height: 20, fontSize: 11.5, fontWeight: 700 }} />
+        <Chip label={crud.total} color="primary" variant="outlined" sx={{ height: 20, fontSize: fs.tag, fontWeight: 700 }} />
       )}
       <ToggleButtonGroup
         exclusive
@@ -464,7 +465,7 @@ export default function SwInstancesPanel({ scope, onDrill }: SwPanelProps) {
                           {selected.organization_name ?? '—'}
                           <Box
                             component="span"
-                            sx={{ display: 'block', fontSize: 11, color: 'text.disabled' }}
+                            sx={{ display: 'block', fontSize: fs.help, color: 'text.disabled' }}
                           >
                             {t('software.instances.orgInherited')}
                           </Box>
@@ -504,7 +505,7 @@ export default function SwInstancesPanel({ scope, onDrill }: SwPanelProps) {
                     <Alert
                       severity={notice.tone}
                       variant="outlined"
-                      sx={{ fontSize: 13, mb: 1.75 }}
+                      sx={{ fontSize: fs.body, mb: 1.75 }}
                       onClose={() => setNotice(null)}
                     >
                       {notice.text}
@@ -610,7 +611,7 @@ export default function SwInstancesPanel({ scope, onDrill }: SwPanelProps) {
                         아니라 계약이 없어서 닫혀 있다. */}
                     {opButton(null, t('software.ops.remove'), false, () => {}, 'error')}
                   </Stack>
-                  <Typography sx={{ fontSize: 12, color: 'text.disabled', mt: 1, lineHeight: 1.6 }}>
+                  <Typography sx={{ fontSize: fs.caption, color: 'text.disabled', mt: 1, lineHeight: 1.6 }}>
                     {t('software.instances.opsLegend')}
                   </Typography>
 
@@ -706,7 +707,7 @@ export default function SwInstancesPanel({ scope, onDrill }: SwPanelProps) {
                           {t('common:action.cancel')}
                         </Button>
                       </Stack>
-                      <Typography sx={{ fontSize: 12, color: 'text.disabled', lineHeight: 1.6 }}>
+                      <Typography sx={{ fontSize: fs.caption, color: 'text.disabled', lineHeight: 1.6 }}>
                         {t('software.instances.installOsNote')}
                       </Typography>
                     </Stack>
@@ -731,10 +732,10 @@ export default function SwInstancesPanel({ scope, onDrill }: SwPanelProps) {
                     />
                   </Stack>
                   <Stack spacing={0.75} sx={{ mt: 2.5 }}>
-                    <Typography sx={{ fontSize: 12, color: 'text.disabled', lineHeight: 1.6 }}>
+                    <Typography sx={{ fontSize: fs.caption, color: 'text.disabled', lineHeight: 1.6 }}>
                       {t('software.instances.noteOrgPerHost')}
                     </Typography>
-                    <Typography sx={{ fontSize: 12, color: 'text.disabled', lineHeight: 1.6 }}>
+                    <Typography sx={{ fontSize: fs.caption, color: 'text.disabled', lineHeight: 1.6 }}>
                       {t('software.instances.noteKindAtApproval')}
                     </Typography>
                   </Stack>

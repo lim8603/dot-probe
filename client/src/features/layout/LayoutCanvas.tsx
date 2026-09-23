@@ -58,6 +58,7 @@ import type {
 import { type EditorSelection, type SelectionKind, selectionHas } from './editorSelection';
 import { portEnabled } from './overlayTypes';
 import { linkDrawing } from './linkGeometry';
+import { fs } from '../../theme/tokens';
 
 export type CanvasTool =
   | 'select'
@@ -1892,7 +1893,7 @@ export default function LayoutCanvas({
           borderRadius: 1,
           cursor: 'pointer',
           font: 'inherit',
-          fontSize: 13,
+          fontSize: fs.body,
           lineHeight: '22px',
           color: 'text.secondary',
           bgcolor: alpha(theme.palette.background.paper, 0.92),

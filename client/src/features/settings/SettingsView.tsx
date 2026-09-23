@@ -8,6 +8,7 @@ import { notificationEnqueued } from '../ui/uiSlice';
 import { usePermission } from '../auth/usePermission';
 import { type BatchKind, SETTING_KEYS, useSettings } from './useSettings';
 import { MONO_FONT } from '../../theme/theme';
+import { fs } from '../../theme/tokens';
 
 const PREFIX_FIELDS: Array<{ kind: BatchKind; key: string }> = [
   { kind: 'robot', key: SETTING_KEYS.batchPrefixRobot },
@@ -109,7 +110,7 @@ export default function SettingsView() {
             <Typography variant="h5" component="h1">
               {t('settings.title')}
             </Typography>
-            <Chip label={t('settings.scope')} sx={{ height: 22, fontSize: 11.5 }} />
+            <Chip label={t('settings.scope')} sx={{ height: 22, fontSize: fs.tag }} />
             <PageGuide page="settings" />
           </Stack>
         </Box>
@@ -134,7 +135,7 @@ export default function SettingsView() {
             <Typography variant="subtitle2" component="h2">
               {t('settings.batchPrefix.title')}
             </Typography>
-            <Chip label={t('settings.sectionMeta')} sx={{ height: 20, fontSize: 11 }} />
+            <Chip label={t('settings.sectionMeta')} sx={{ height: 20, fontSize: fs.tag }} />
           </Stack>
           <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
             {t('settings.batchPrefix.why')}
@@ -179,7 +180,7 @@ export default function SettingsView() {
             <Typography variant="subtitle2" component="h2">
               {t('settings.gate.title')}
             </Typography>
-            <Chip label={t('settings.sectionMeta')} sx={{ height: 20, fontSize: 11 }} />
+            <Chip label={t('settings.sectionMeta')} sx={{ height: 20, fontSize: fs.tag }} />
           </Stack>
           <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
             {t('settings.gate.why')}

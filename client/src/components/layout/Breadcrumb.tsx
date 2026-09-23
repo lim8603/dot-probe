@@ -2,6 +2,7 @@ import { Box, Typography } from '@mui/material';
 import { useTranslation } from 'react-i18next';
 import { useLocation } from 'react-router-dom';
 import { NAV_SECTIONS, type NavKey } from './navConfig';
+import { fs } from '../../theme/tokens';
 
 /**
  * 네비 낱말과 화면 이름이 다른 항목 — 마지막 칸은 `nav.page.<key>`.
@@ -59,14 +60,14 @@ export default function Breadcrumb() {
       {parts.map((label, index) => (
         <Box key={label} sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
           {index > 0 && (
-            <Typography component="span" sx={{ fontSize: 13, color: 'text.disabled' }}>
+            <Typography component="span" sx={{ fontSize: fs.body, color: 'text.disabled' }}>
               /
             </Typography>
           )}
           <Typography
             component="span"
             sx={{
-              fontSize: 13,
+              fontSize: fs.body,
               fontWeight: index === parts.length - 1 ? 600 : 400,
               color: index === parts.length - 1 ? 'text.primary' : 'text.secondary',
             }}

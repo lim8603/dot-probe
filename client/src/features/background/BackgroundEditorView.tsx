@@ -50,6 +50,7 @@ import {
 import { applyCrs, bearing, distance, fmt, invertCrs, moveOrigin, type Point, sameCrs } from './crs';
 import { useBackgroundHistory } from './useBackgroundHistory';
 import { useMapVersionSource } from './useMapVersionSource';
+import { fs } from '../../theme/tokens';
 
 type BackgroundMap = components['schemas']['Map'];
 type MapVersion = components['schemas']['MapVersion'];
@@ -570,7 +571,7 @@ function EditorBody({
             direction="row"
             alignItems="center"
             spacing={2}
-            sx={{ flex: 'none', height: 30, px: 1.5, borderTop: 1, borderColor: 'divider', fontSize: 12, color: 'text.secondary' }}
+            sx={{ flex: 'none', height: 30, px: 1.5, borderTop: 1, borderColor: 'divider', fontSize: fs.caption, color: 'text.secondary' }}
           >
             <Box sx={{ flex: 1, minWidth: 0, color: 'primary.main', fontWeight: 600 }} data-testid="background-editor-hint">
               {hint}
@@ -637,12 +638,12 @@ function EditorBody({
             {t('backgrounds.editor.saveDialog.outcome', { next: nextVersionNo })}
           </Typography>
           <Stack spacing={0.75} sx={{ p: 1.5, border: 1, borderColor: 'divider', borderRadius: 1.5, bgcolor: 'action.hover' }}>
-            <Typography sx={{ fontSize: 11, fontWeight: 700, color: 'text.secondary' }}>{t('backgrounds.editor.saveDialog.changes')}</Typography>
+            <Typography sx={{ fontSize: fs.help, fontWeight: 700, color: 'text.secondary' }}>{t('backgrounds.editor.saveDialog.changes')}</Typography>
             {changes.map((change) => {
               const row = changeRow(change);
               return (
                 <Stack key={change.kind} direction="row" spacing={1} alignItems="center" data-testid={`background-change-${change.kind}`}>
-                  <Chip variant="outlined" color={row.calibrate ? 'primary' : 'default'} label={row.kind} sx={{ height: 19, fontSize: 11, fontWeight: 700 }} />
+                  <Chip variant="outlined" color={row.calibrate ? 'primary' : 'default'} label={row.kind} sx={{ height: 19, fontSize: fs.tag, fontWeight: 700 }} />
                   <Typography variant="body2" noWrap>
                     {row.text}
                   </Typography>
