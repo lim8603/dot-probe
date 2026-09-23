@@ -533,7 +533,8 @@ function PasswordDialog({
       onClose={onClose}
       busy={busy}
       submitLabel={t('users.password.submit')}
-      footerCaption={user ? `${user.username} · ${t(`users.roles.${user.role}`, { defaultValue: user.role })}` : undefined}
+      // 누구의 비밀번호인지는 제목 아래 부제가 든다(시안 `dlgSub`).
+      subtitle={user ? `${user.username} · ${t(`users.roles.${user.role}`, { defaultValue: user.role })}` : undefined}
     >
       <Controller
         name="password"
@@ -1045,69 +1046,74 @@ export default function UsersView() {
         editTitle={t('users.form.editTitle')}
         onSubmit={(e) => void onSubmit(e)}
       >
-        <Controller
-          name="username"
-          control={form.control}
-          render={({ field, fieldState }) => (
-            <TextField
-              {...field}
-              label={t('users.form.username')}
-              required
-              error={!!fieldState.error}
-              helperText={fieldState.error?.message ?? t('users.form.usernameHelp')}
-              autoFocus
-              slotProps={{ input: { autoComplete: 'off' } }}
-            />
-          )}
-        />
-        <Controller
-          name="contact"
-          control={form.control}
-          render={({ field }) => (
-            <TextField
-              {...field}
-              label={t('users.form.contact')}
-              helperText={t('users.form.contactHelp')}
-              slotProps={{ input: { autoComplete: 'off' } }}
-            />
-          )}
-        />
-        <Controller
-          name="role"
-          control={form.control}
-          render={({ field }) => (
-            <RoleChips value={field.value} onChange={field.onChange} withinReach={withinReach} selfRoleLabel={selfRoleLabel} />
-          )}
-        />
-        <Controller
-          name="organization_id"
-          control={form.control}
-          render={({ field, fieldState }) => (
-            <OrganizationSelect
-              organizations={orgs.organizations}
-              value={field.value}
-              onChange={(value) => field.onChange(value ?? '')}
-              required
-              error={!!fieldState.error}
-              helperText={fieldState.error?.message}
-            />
-          )}
-        />
-        <Controller
-          name="password"
-          control={form.control}
-          render={({ field, fieldState }) => (
-            <TextField
-              {...field}
-              type="password"
-              label={t('users.form.password')}
-              required
-              error={!!fieldState.error}
-              helperText={fieldState.error?.message ?? t('users.form.passwordHelp', { min: MIN_PASSWORD_LEN })}
-              slotProps={{ input: { autoComplete: 'new-password' } }}
-            />
-          )}
-        />
+        {/* 2열 폼(시안 `formGrid`) — 사용자명 | 연락처 · 역할(전폭) · 조직 | 초기 비밀번호. */}
+        <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', sm: 'repeat(2, minmax(0, 1fr))' }, gap: 2, alignItems: 'start' }}>
+          <Controller
+            name="username"
+            control={form.control}
+            render={({ field, fieldState }) => (
+              <TextField
+                {...field}
+                label={t('users.form.username')}
+                required
+                error={!!fieldState.error}
+                helperText={fieldState.error?.message ?? t('users.form.usernameHelp')}
+                autoFocus
+                slotProps={{ input: { autoComplete: 'off' } }}
+              />
+            )}
+          />
+          <Controller
+            name="contact"
+            control={form.control}
+            render={({ field }) => (
+              <TextField
+                {...field}
+                label={t('users.form.contact')}
+                helperText={t('users.form.contactHelp')}
+                slotProps={{ input: { autoComplete: 'off' } }}
+              />
+            )}
+          />
+          <Controller
+            name="role"
+            control={form.control}
+            render={({ field }) => (
+              <Box sx={{ gridColumn: '1 / -1' }}>
+                <RoleChips value={field.value} onChange={field.onChange} withinReach={withinReach} selfRoleLabel={selfRoleLabel} />
+              </Box>
+            )}
+          />
+          <Controller
+            name="organization_id"
+            control={form.control}
+            render={({ field, fieldState }) => (
+              <OrganizationSelect
+                organizations={orgs.organizations}
+                value={field.value}
+                onChange={(value) => field.onChange(value ?? '')}
+                required
+                error={!!fieldState.error}
+                helperText={fieldState.error?.message}
+              />
+            )}
+          />
+          <Controller
+            name="password"
+            control={form.control}
+            render={({ field, fieldState }) => (
+              <TextField
+                {...field}
+                type="password"
+                label={t('users.form.password')}
+                required
+                error={!!fieldState.error}
+                helperText={fieldState.error?.message ?? t('users.form.passwordHelp', { min: MIN_PASSWORD_LEN })}
+                slotProps={{ input: { autoComplete: 'new-password' } }}
+              />
+            )}
+          />
+        </Box>
       </CrudEditFormDialog>
 
       <CrudConfirmDeleteDialog edit={edit} targetName={(row) => row.username} />
