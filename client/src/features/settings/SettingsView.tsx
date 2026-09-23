@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Alert, Box, Button, Divider, InputAdornment, Paper, Stack, TextField, Typography } from '@mui/material';
+import { Alert, Box, Button, Chip, Divider, InputAdornment, Paper, Stack, TextField, Typography } from '@mui/material';
 import { useTranslation } from 'react-i18next';
 import { Lock } from '../../components/icons';
 import PageGuide from '../../components/layout/PageGuide';
@@ -104,15 +104,14 @@ export default function SettingsView() {
         sx={{ minHeight: 640, display: 'flex', flexDirection: 'column', borderRadius: 2.5 }}
       >
         <Box sx={{ px: 3, pt: 2.5, pb: 2 }}>
+          {/* 머리 = 기준정보 목록 머리와 같은 조각 — 제목 + 범위 태그 + 「?」 한 줄(디자인 답 7ⓑ). */}
           <Stack direction="row" alignItems="center" spacing={1}>
             <Typography variant="h5" component="h1">
               {t('settings.title')}
             </Typography>
+            <Chip label={t('settings.scope')} sx={{ height: 22, fontSize: 11.5 }} />
             <PageGuide page="settings" />
           </Stack>
-          <Typography variant="body2" color="text.secondary">
-            {t('settings.scope')}
-          </Typography>
         </Box>
         <Divider />
         {!canWrite && (
@@ -131,22 +130,21 @@ export default function SettingsView() {
           </Alert>
         )}
         <Box sx={{ px: 3, py: 2.5, flex: 1 }}>
-          <Stack direction="row" alignItems="baseline" spacing={1} sx={{ mb: 0.5 }}>
-            <Typography component="h2" sx={{ fontSize: 16, fontWeight: 600 }}>
+          <Stack direction="row" alignItems="center" spacing={1} sx={{ mb: 0.5 }}>
+            <Typography variant="subtitle2" component="h2">
               {t('settings.batchPrefix.title')}
             </Typography>
-            <Typography variant="caption" color="text.disabled" sx={{ fontWeight: 600 }}>
-              {t('settings.sectionMeta')}
-            </Typography>
+            <Chip label={t('settings.sectionMeta')} sx={{ height: 20, fontSize: 11 }} />
           </Stack>
           <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
             {t('settings.batchPrefix.why')}
           </Typography>
-          <Stack spacing={2} sx={{ maxWidth: 640 }}>
+          {/* 접두어 = 3열 카드(시안) — 입력은 식별자라 고정폭(답 7ⓒ) · 미리보기 칩 · 계약 키. */}
+          <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', md: 'repeat(3, minmax(0, 1fr))' }, gap: 1.5 }}>
             {PREFIX_FIELDS.map(({ kind, key }) => {
               const value = draft[key] ?? '';
               return (
-                <Box key={key}>
+                <Box key={key} sx={{ p: 1.5, border: 1, borderColor: 'divider', borderRadius: 1, bgcolor: 'probe.bgSubtle' }}>
                   <TextField
                     label={t(`settings.batchPrefix.${kind}`)}
                     value={value}
@@ -158,28 +156,30 @@ export default function SettingsView() {
                     required
                     fullWidth
                     error={!value.trim()}
-                    helperText={
-                      !value.trim()
-                        ? t('settings.validation.required')
-                        : `${t('settings.previewLabel')} ${value.trim()}001`
-                    }
-                    
+                    helperText={!value.trim() ? t('settings.validation.required') : undefined}
+                    slotProps={{ htmlInput: { style: { fontFamily: MONO_FONT } } }}
                   />
+                  {value.trim() && (
+                    <Stack direction="row" alignItems="center" spacing={1} sx={{ mt: 1 }}>
+                      <Typography variant="caption" color="text.secondary">
+                        {t('settings.previewLabel')}
+                      </Typography>
+                      <Chip label={`${value.trim()}001`} sx={{ height: 22, fontFamily: MONO_FONT, fontWeight: 700 }} />
+                    </Stack>
+                  )}
                   {/* 계약 키 — API 로 같은 값을 쓰는 사람이 여기서 이름을 읽는다. */}
-                  <Typography variant="caption" color="text.disabled" sx={{ fontFamily: MONO_FONT, display: 'block', mt: -0.5, ml: 1.75 }}>
+                  <Typography variant="caption" color="text.disabled" sx={{ fontFamily: MONO_FONT, display: 'block', mt: 0.75 }}>
                     {key}
                   </Typography>
                 </Box>
               );
             })}
-          </Stack>
-          <Stack direction="row" alignItems="baseline" spacing={1} sx={{ mt: 4, mb: 0.5 }}>
-            <Typography component="h2" sx={{ fontSize: 16, fontWeight: 600 }}>
+          </Box>
+          <Stack direction="row" alignItems="center" spacing={1} sx={{ mt: 4, mb: 0.5 }}>
+            <Typography variant="subtitle2" component="h2">
               {t('settings.gate.title')}
             </Typography>
-            <Typography variant="caption" color="text.disabled" sx={{ fontWeight: 600 }}>
-              {t('settings.sectionMeta')}
-            </Typography>
+            <Chip label={t('settings.sectionMeta')} sx={{ height: 20, fontSize: 11 }} />
           </Stack>
           <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
             {t('settings.gate.why')}
