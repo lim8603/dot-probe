@@ -796,7 +796,7 @@ export default function FleetMap({
           <Typography variant="body2">
             {t(`seed.hint.${seeding.stage}`, { robot: seeding.label })}
           </Typography>
-          <Button onClick={onSeedCancel}>
+          <Button variant="outlined" color="inherit" onClick={onSeedCancel}>
             {t('seed.cancel')}
           </Button>
         </Paper>

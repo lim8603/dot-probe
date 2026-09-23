@@ -71,7 +71,7 @@ export default function MissionSkeletonEditor({ steps, onChange, packs }: Props)
         <Typography variant="subtitle1" sx={{ fontWeight: 600 }}>
           {t('jobTemplates.steps.title')}
         </Typography>
-        <Button variant="outlined" startIcon={<AddIcon />} onClick={addStep}>
+        <Button variant="outlined" color="inherit" startIcon={<AddIcon />} onClick={addStep}>
           {t('jobTemplates.steps.add')}
         </Button>
       </Stack>

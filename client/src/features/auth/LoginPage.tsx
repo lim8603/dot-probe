@@ -143,7 +143,7 @@ export default function LoginPage() {
               input: {
                 endAdornment: (
                   <InputAdornment position="end">
-                    <Button onClick={() => setShowPw((v) => !v)} sx={{ minWidth: 0 }}>
+                    <Button color="inherit" onClick={() => setShowPw((v) => !v)} sx={{ minWidth: 0, color: 'text.secondary' }}>
                       {showPw ? t('hidePassword') : t('showPassword')}
                     </Button>
                   </InputAdornment>

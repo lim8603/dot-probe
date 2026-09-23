@@ -592,7 +592,7 @@ export function NodeCard({
             {portsOnNode(doc, single.id).map((port) => (
               <Button
                 key={port.id}
-                variant="outlined"
+                variant="outlined" color="inherit"
                 sx={{ justifyContent: 'flex-start' }}
                 onClick={() => onSelectPort(port.id)}
               >

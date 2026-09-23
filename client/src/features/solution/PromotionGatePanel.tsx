@@ -551,7 +551,7 @@ export default function PromotionGatePanel({
             >
               {t('gate.waiveConfirm')}
             </Button>
-            <Button onClick={() => setWaiving(null)}>
+            <Button variant="outlined" color="inherit" onClick={() => setWaiving(null)}>
               {tCommon('action.cancel')}
             </Button>
           </Stack>

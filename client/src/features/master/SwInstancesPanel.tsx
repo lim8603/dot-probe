@@ -525,7 +525,7 @@ export default function SwInstancesPanel({ scope, onDrill }: SwPanelProps) {
                       >
                         {t('common:action.save')}
                       </Button>
-                      <Button onClick={() => setOrgEdit(null)}>
+                      <Button variant="outlined" color="inherit" onClick={() => setOrgEdit(null)}>
                         {t('common:action.cancel')}
                       </Button>
                     </Stack>
@@ -614,7 +614,7 @@ export default function SwInstancesPanel({ scope, onDrill }: SwPanelProps) {
                       </DialogContentText>
                     </DialogContent>
                     <DialogActions>
-                      <Button onClick={() => setConfirmKill(false)}>
+                      <Button variant="outlined" color="inherit" onClick={() => setConfirmKill(false)}>
                         {t('common:action.cancel')}
                       </Button>
                       <Button
@@ -689,7 +689,7 @@ export default function SwInstancesPanel({ scope, onDrill }: SwPanelProps) {
                         >
                           {t('software.ops.installGo')}
                         </Button>
-                        <Button onClick={() => setInstall(null)}>
+                        <Button variant="outlined" color="inherit" onClick={() => setInstall(null)}>
                           {t('common:action.cancel')}
                         </Button>
                       </Stack>

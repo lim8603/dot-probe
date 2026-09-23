@@ -709,7 +709,7 @@ export default function OrderDialog({ open, onClose, robots, solutionId, onSubmi
                       slotProps={{ htmlInput: { 'data-order-serial': true } }}
                     />
                     <Button
-                      variant="outlined"
+                      variant="outlined" color="inherit"
                       onClick={addSerial}
                       startIcon={<AddIcon />}
                       sx={{ flex: 'none' }}

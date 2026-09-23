@@ -60,7 +60,7 @@ export default function InstructionStepEditor({ steps, onChange }: Props) {
         <Typography variant="subtitle1" sx={{ fontWeight: 600 }}>
           {t('workInstructions.steps.title')}
         </Typography>
-        <Button variant="outlined" startIcon={<AddIcon />} onClick={addStep}>
+        <Button variant="outlined" color="inherit" startIcon={<AddIcon />} onClick={addStep}>
           {t('workInstructions.steps.add')}
         </Button>
       </Stack>

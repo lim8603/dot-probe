@@ -233,7 +233,9 @@ function RunBar({
           <Tooltip title={cannotStart ? t('runBar.notStartedBySolution') : ''}>
             <span>
               <Button
-                variant="outlined"
+                // 시작 = 주 액션(채움 primary) · 정지 = 보조(회색 외곽선) — 규칙 38 · 39.
+                variant={snapshot.running ? 'outlined' : 'contained'}
+                color={snapshot.running ? 'inherit' : 'primary'}
                 disabled={busy || cannotStart}
                 onClick={() => send(snapshot.running ? 'stop' : 'start')}
               >
@@ -241,7 +243,7 @@ function RunBar({
               </Button>
             </span>
           </Tooltip>
-          <Button disabled={busy} onClick={() => send('reset')}>
+          <Button variant="outlined" color="inherit" disabled={busy} onClick={() => send('reset')}>
             {t('runBar.reset')}
           </Button>
         </Stack>
@@ -421,7 +423,7 @@ function Schedules({ snapshot }: { snapshot: SimSnapshot }) {
   const addButton = (
     <span>
       <Button
-        variant="outlined"
+        variant="outlined" color="inherit"
         startIcon={<AddIcon />}
         disabled={!bound}
         onClick={() => setDialog({ open: true, row: null })}

@@ -292,7 +292,7 @@ export default function RobotPopup({
         {onStartSeeding && (
           <Stack direction="row" spacing={0.5} sx={{ pt: 0.25 }}>
             <Button
-              variant="outlined"
+              variant="outlined" color="inherit"
               fullWidth
               disabled={seedBusy}
               startIcon={<SeedIcon sx={{ fontSize: 15 }} />}

@@ -472,7 +472,7 @@ export default function RetentionSettings({
             </Typography>
           )}
           <Box sx={{ flex: 1 }} />
-          <Button variant="outlined" onClick={onClose} sx={{ borderRadius: 2 }}>
+          <Button variant="outlined" color="inherit" onClick={onClose} sx={{ borderRadius: 2 }}>
             {t('retention.cancel')}
           </Button>
           <Button

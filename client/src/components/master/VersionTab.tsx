@@ -202,7 +202,7 @@ export default function VersionTab({
           </Typography>
         </DialogContent>
         <DialogActions>
-          <Button onClick={() => setTarget(null)} disabled={busy}>
+          <Button variant="outlined" color="inherit" onClick={() => setTarget(null)} disabled={busy}>
             {t('action.cancel')}
           </Button>
           <Button variant="contained" onClick={() => void restore()} disabled={busy}>

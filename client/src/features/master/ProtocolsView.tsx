@@ -784,7 +784,7 @@ export default function ProtocolsView() {
           </Stack>
         </DialogContent>
         <DialogActions>
-          <Button onClick={() => setCloneOf(null)} disabled={cloning}>
+          <Button variant="outlined" color="inherit" onClick={() => setCloneOf(null)} disabled={cloning}>
             {t('protocols.clone.cancel')}
           </Button>
           <Button

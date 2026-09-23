@@ -660,7 +660,7 @@ export default function BackgroundImportWizard({
               {/* 시안은 단일 버튼("나머지 모두 도면으로")이지만, 나머지 두 구분도
                   같은 규칙으로 필요해 메뉴로 열어 둔다. 기본 항목이 도면이다. */}
               <Button
-                variant="outlined"
+                variant="outlined" color="inherit"
                 endIcon={<ExpandMoreIcon />}
                 onClick={(e) => setBulkAnchor(e.currentTarget)}
               >
@@ -1032,7 +1032,7 @@ export default function BackgroundImportWizard({
             </>
           ) : phase === 'failed' ? (
             <>
-              <Button onClick={onClose}>{tc('action.close')}</Button>
+              <Button variant="outlined" color="inherit" onClick={onClose}>{tc('action.close')}</Button>
               <Box sx={{ flex: 1 }} />
               <Button
                 variant="contained"
@@ -1046,7 +1046,7 @@ export default function BackgroundImportWizard({
             </>
           ) : (
             <>
-              <Button onClick={onClose}>{tc('action.cancel')}</Button>
+              <Button variant="outlined" color="inherit" onClick={onClose}>{tc('action.cancel')}</Button>
               <Box sx={{ flex: 1 }} />
               <Button
                 onClick={() => setStep(steps[Math.max(0, stepIndex - 1)])}
