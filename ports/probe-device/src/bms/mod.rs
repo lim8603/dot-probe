@@ -1,9 +1,5 @@
 //! BMS (Battery Management System) Port — Layer 1 trait + types + stub.
 //!
-//! TASK-101 (MS-004 Phase 5). Lives as a module inside `probe-device`
-//! per ADR-013 Amendment 2026-04-18 (device-category Port slots stay in
-//! `probe-device::{slot}` until MS-010 unified split).
-//!
 //! # Quick start
 //!
 //! ```ignore
@@ -163,7 +159,7 @@ mod tests {
     #[test]
     fn capability_empty_and_all() {
         assert_eq!(BmsCapability::empty().bits(), 0);
-        // 12 capabilities: 11 original (TASK-101) + CURRENT_LIMIT_REPORTING (TASK-103).
+        // 12 declared capabilities.
         assert_eq!(BmsCapability::all().bits(), (1 << 12) - 1);
         assert_eq!(BmsCapability::all().bits().count_ones(), 12);
     }
@@ -722,7 +718,7 @@ mod tests {
         assert!(TEMPERATURE_MAX_C.is_finite());
     }
 
-    // ── Current limit (DCL/CCL, TASK-103) ─────────────────────────────
+    // ── Current limit (DCL/CCL) ──────────────────────────────────────
 
     #[test]
     fn current_limit_fields_default_none_without_capability() {

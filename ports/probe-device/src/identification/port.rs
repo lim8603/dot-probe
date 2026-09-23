@@ -4,7 +4,7 @@
 //!
 //! Sources: barcode scanners, QR readers, RFID antennas, NFC readers.
 //!
-//! Consumer: task dispatch (관제 "identify this pallet"), MES integration,
+//! Consumers: fleet management ("identify this pallet"), MES integration,
 //! location tagging.
 
 use super::types::{EntityId, IdentificationCapability};

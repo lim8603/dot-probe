@@ -1,7 +1,7 @@
 //! Vision data types — RGB / RGB-D / Stereo frames + capability flags.
 //!
-//! TASK-081B (MS-010 Phase 1): Layer 1 (ADR-012) read-only behavioural
-//! contract for depth/RGB cameras (`RealSense`, stereo rigs).
+//! Layer 1 (ADR-012) read-only behavioural contract for depth/RGB cameras
+//! (`RealSense`, stereo rigs).
 //!
 //! Scope boundary: distance measurement for SLAM / obstacle avoidance
 //! stays on `scanner::` (`ScannerPort` + `ScanData::Depth`). The Vision

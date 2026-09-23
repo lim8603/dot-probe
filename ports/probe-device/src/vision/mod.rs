@@ -1,10 +1,10 @@
 //! Vision (RGB / RGB-D / Stereo camera) Port — trait + types + stub.
 //!
-//! TASK-081B (MS-010 Phase 1) — Layer 1 behavioural contract per ADR-012.
-//! The Scanner slot (`crate::scanner`) owns distance measurement for SLAM
-//! and obstacle avoidance; the Vision slot covers recognition / visual
-//! servoing / stereo reconstruction. RGB-D sensors (`RealSense`, Azure
-//! `Kinect`) typically implement both ports.
+//! Layer 1 behavioural contract per ADR-012. The Scanner slot
+//! (`crate::scanner`) owns distance measurement for SLAM and obstacle
+//! avoidance; the Vision slot covers recognition / visual servoing / stereo
+//! reconstruction. RGB-D sensors (`RealSense`, Azure `Kinect`) typically
+//! implement both ports.
 //!
 //! # Quick start
 //!

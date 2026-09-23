@@ -1,20 +1,16 @@
 //! Brake Port trait — state-based command interface consumed by safety,
 //! motion-control, and E-Stop code.
 //!
-//! TASK-089B (MS-010 Phase 1 Layer 1). Lives as a module inside
-//! `probe-device` per ADR-013 Amendment 2026-04-18 (device-category Port
-//! slots stay in `probe-device::{slot}` until MS-010 unified split).
-//!
 //! # Command model
 //!
 //! ```text
-//! ┌─────────────────┐     set_desired_state       ┌──────────────────────┐
-//! │  Safety /        │ ────────────────────────▶ │  Brake Driver          │
-//! │  Motion Ctrl     │                           │  (MS-010 scope)        │
-//! │                  │ ◀──── latest_telemetry ── │  writes Telemetry,     │
-//! │  re-asserts      │                           │  drives coil toward    │
-//! │  desired state   │                           │  desired state         │
-//! └─────────────────┘                           └──────────────────────┘
+//! ┌──────────────────┐     set_desired_state      ┌────────────────────────┐
+//! │  Safety /        │ ─────────────────────────▶ │  Brake Driver          │
+//! │  Motion Ctrl     │                            │  writes Telemetry,     │
+//! │                  │ ◀──── latest_telemetry ─── │  drives coil toward    │
+//! │  re-asserts      │                            │  desired state         │
+//! │  desired state   │                            │                        │
+//! └──────────────────┘                            └────────────────────────┘
 //! ```
 //!
 //! Consumers call [`BrakePort::set_desired_state`] to declare the desired
@@ -26,24 +22,23 @@
 //!
 //! The command surface is **meaning-based**: consumers say
 //! `desired=Engaged` or `desired=Released`, not "cut power" or "apply
-//! power". Whether the hardware is fail-safe (off-브레이크,
-//! spring-engaged, power-to-release) or power-engaged (on-브레이크,
-//! power-to-engage) is a driver detail — the driver translates
-//! `Engaged`/`Released` into whichever electrical action engages / releases
-//! its specific hardware.
+//! power". Whether the hardware is fail-safe (spring-engaged,
+//! power-to-release) or power-engaged (power-to-engage) is a driver
+//! detail — the driver translates `Engaged`/`Released` into whichever
+//! electrical action engages / releases its specific hardware.
 //!
-//! This matches ISO 13849 functional-safety practice: off-브레이크 drivers
+//! This matches ISO 13849 functional-safety practice: spring-engaged drivers
 //! treat a lost connection as "caller still wants `desired=Engaged`"
-//! (natural fail-safe); on-브레이크 drivers report
-//! `health = Degraded` and let upstream safety policy decide. Branching
-//! consumer logic on power-logic kind is an abstraction failure.
+//! (natural fail-safe); power-engaged drivers report degraded health and
+//! let upstream safety policy decide. Branching consumer logic on
+//! power-logic kind is an abstraction failure.
 //!
 //! # Scope
 //!
-//! TASK-089B covers only the trait surface + state contract + Stub.
-//! Hardware drivers live in `plugins/devices/brake/*` (MS-010 scope). Wiring
-//! E-Stop / `AlarmGrade::Critical/Emergency` onto `BrakeState::Engaged`
-//! belongs to a later safety-runtime TASK.
+//! This module holds the trait surface, the state contract, and the stub.
+//! Hardware drivers are plugins under `plugins/devices/`. Wiring E-Stop /
+//! `AlarmGrade::Critical/Emergency` onto `BrakeState::Engaged` is the
+//! runtime's `BrakeBinding`.
 
 use thiserror::Error;
 
@@ -109,8 +104,8 @@ pub enum BrakeCommandError {
 
 /// Read-and-command interface to a brake bank.
 ///
-/// Implementations: device-specific drivers (MS-010), virtual bank
-/// (MS-006 simulation), test stubs.
+/// Implementations: device-specific drivers, a virtual bank for
+/// simulation, and test stubs.
 ///
 /// # Contract
 ///

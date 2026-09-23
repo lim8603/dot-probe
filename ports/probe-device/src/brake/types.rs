@@ -1,8 +1,8 @@
 //! Brake (mechanical holding / parking brake) data types.
 //!
-//! Layer 1 (행동 계약) types consumed by
+//! Layer 1 (behavioural contract) types consumed by
 //! [`BrakePort`](super::port::BrakePort) implementations and downstream
-//! safety / motion-control / E-Stop code. TASK-089B (MS-010 Phase 1 Layer 1).
+//! safety / motion-control / E-Stop code.
 //!
 //! # Design principles
 //!
@@ -28,9 +28,8 @@
 //!   contract enforced by
 //!   [`BrakeTelemetry::validate_for_capabilities`].
 //! - **Safety integration is upstream.** Wiring E-Stop / Critical /
-//!   Emergency `AlarmGrade` onto [`BrakeState::Engaged`] is out of scope for
-//!   TASK-089B — that belongs to a later safety-runtime TASK
-//!   (MS-005 / MS-010 / ADR-005 follow-up).
+//!   Emergency `AlarmGrade` onto [`BrakeState::Engaged`] is not this
+//!   module's job — the runtime's `BrakeBinding` does it.
 
 use crate::error::ValidationError;
 
@@ -181,10 +180,10 @@ impl BrakeState {
 /// driver-reported observations, not requestable commands.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum RequestableBrakeState {
-    /// Engage the brake (prevent motion). On off-브레이크 (spring-engaged)
-    /// hardware this typically means cutting coil power; on on-브레이크
-    /// (power-engaged) hardware it means applying coil power. The driver
-    /// hides this wiring from the consumer.
+    /// Engage the brake (prevent motion). On spring-engaged hardware this
+    /// typically means cutting coil power; on power-engaged hardware it
+    /// means applying coil power. The driver hides this wiring from the
+    /// consumer.
     Engaged,
     /// Release the brake (allow motion). Opposite electrical action to
     /// `Engaged`, again hidden by the driver.
@@ -239,11 +238,11 @@ pub enum BrakeMounting {
 /// electrical action engages / releases the particular hardware.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum BrakePowerLogic {
-    /// Off-브레이크 / fail-safe / spring-engaged / power-to-release.
+    /// Fail-safe / spring-engaged / power-to-release.
     /// Power OFF → Engaged. Standard choice for ISO 13849 fail-safe
     /// designs — power loss or wiring failure leaves the vehicle braked.
     SpringEngaged,
-    /// On-브레이크 / power-engaged / power-to-engage.
+    /// Power-engaged / power-to-engage.
     /// Power ON → Engaged. Non-fail-safe — requires an independent UPS or
     /// E-Stop circuit for power loss handling.
     PowerEngaged,
@@ -305,9 +304,9 @@ impl BrakeCapability {
     /// Driver observes a dedicated release-switch (limit switch /
     /// micro-switch / Hall effect sensor on the brake armature) and
     /// populates [`BrakeSnapshot::release_switch_feedback`] on every frame.
-    /// Primarily used to detect "power applied but brake did not actually
-    /// release" (on-브레이크) or "power removed but brake did not
-    /// actually engage" (off-브레이크) conditions.
+    /// Primarily used to detect a brake that did not follow its electrical
+    /// command — e.g. on spring-engaged hardware, "power applied but the brake
+    /// did not release" or "power removed but the brake did not engage".
     pub const RELEASE_SWITCH_FEEDBACK: Self = Self(1 << 2);
     /// Driver reports the hardware power-logic kind in
     /// [`BrakeSnapshot::power_logic`] on every frame. Reporting-only —
@@ -408,8 +407,8 @@ pub struct BrakeProtectionFlags(u16);
 impl BrakeProtectionFlags {
     // ── Coil (group 1) ──
     /// Coil-drive circuit is open — no current flows when the driver
-    /// asserts the release command (on-브레이크) or cannot verify coil
-    /// presence (off-브레이크).
+    /// energises the coil (to release a spring-engaged brake, or to engage a
+    /// power-engaged one).
     pub const COIL_OPEN_CIRCUIT: Self = Self(1 << 0);
     /// Coil / body temperature exceeded
     /// [`COIL_TEMPERATURE_MAX_C`] — drive is inhibited to protect the
@@ -433,9 +432,8 @@ impl BrakeProtectionFlags {
 
     // ── Supply (group 3) ──
     /// Supply voltage feeding the coil driver dropped below operating
-    /// range. On fail-safe (off-브레이크) designs this naturally engages
-    /// the brake; on power-engaged (on-브레이크) designs it is a loss of
-    /// control.
+    /// range. On fail-safe (spring-engaged) designs this naturally engages
+    /// the brake; on power-engaged designs it is a loss of control.
     pub const SUPPLY_VOLTAGE_LOW: Self = Self(1 << 5);
 
     // ── Group masks ──

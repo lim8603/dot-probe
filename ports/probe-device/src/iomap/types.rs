@@ -1,13 +1,12 @@
 //! `IoMap` data types — signal-value container for `SoftPLC` / `ModbusTCP` /
 //! `EtherCAT` I/O maps.
 //!
-//! TASK-081B (MS-010 Phase 1). The `IoMap` is a flat
-//! `signal_name → value` container: drivers publish a single snapshot
-//! per polling cycle, and consumers (including higher-level behavioural
-//! ports such as `ProtectiveStopPort` / `IndicatorPort`) read scalar signals
-//! by name. Signal-key → hardware-address binding is a driver-side
-//! configuration concern and is deliberately **not** part of the Layer 1
-//! contract.
+//! The `IoMap` is a flat `signal_name → value` container: drivers publish a
+//! single snapshot per polling cycle, and consumers (including higher-level
+//! behavioural ports such as `ProtectiveStopPort` / `IndicatorPort`) read
+//! scalar signals by name. Signal-key → hardware-address binding is a
+//! driver-side configuration concern and is deliberately **not** part of
+//! the Layer 1 contract.
 
 use crate::error::ValidationError;
 use std::collections::HashMap;
@@ -256,12 +255,11 @@ pub struct IoMapCapability(u8);
 impl IoMapCapability {
     /// Digital (single-bit) inputs available.
     pub const DIGITAL_IN: Self = Self(0b0000_0001);
-    /// Digital outputs available (write API is future work — see
-    /// TASK-107 / TASK-108 / TASK-082).
+    /// Digital outputs available (no write API yet).
     pub const DIGITAL_OUT: Self = Self(0b0000_0010);
     /// Analog inputs (U16 / U32 / I32 / F32) available.
     pub const ANALOG_IN: Self = Self(0b0000_0100);
-    /// Analog outputs available (write API future work).
+    /// Analog outputs available (no write API yet).
     pub const ANALOG_OUT: Self = Self(0b0000_1000);
     /// Driver guarantees atomic snapshot of the whole map
     /// (`EtherCAT` PDO cycle / `Modbus` function 23 block read).

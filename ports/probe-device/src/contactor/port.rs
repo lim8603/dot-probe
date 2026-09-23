@@ -1,19 +1,16 @@
 //! Contactor Port trait — state-based command interface consumed by
 //! safety, energy-path control, and charge-sequencing algorithms.
 //!
-//! TASK-102 (MS-004 Phase 5) — Layer 1. Lives as a module inside
-//! `probe-device` per ADR-013 Amendment 2026-04-18.
-//!
 //! # Command model
 //!
 //! ```text
-//! ┌─────────────────┐     set_desired_state      ┌──────────────────────┐
-//! │  Safety /        │ ────────────────────────▶ │  Contactor Driver      │
-//! │  Charge Ctrl     │                           │  (MS-010 scope)        │
-//! │                  │ ◀──── latest_telemetry ── │  writes Telemetry,     │
-//! │  re-asserts      │                           │  drives relays toward  │
-//! │  desired state   │                           │  desired state         │
-//! └─────────────────┘                           └──────────────────────┘
+//! ┌──────────────────┐     set_desired_state      ┌────────────────────────┐
+//! │  Safety /        │ ─────────────────────────▶ │  Contactor Driver      │
+//! │  Charge Ctrl     │                            │  writes Telemetry,     │
+//! │                  │ ◀──── latest_telemetry ─── │  drives relays toward  │
+//! │  re-asserts      │                            │  desired state         │
+//! │  desired state   │                            │                        │
+//! └──────────────────┘                            └────────────────────────┘
 //! ```
 //!
 //! Consumers call [`ContactorPort::set_desired_state`] to declare the
@@ -28,10 +25,9 @@
 //!
 //! # Scope
 //!
-//! TASK-102 covers only the trait surface + state contract. Hardware
-//! drivers live in `plugins/devices/contactor/*` (MS-010 scope).
-//! Interlock policy (`SoC` gating, BMS ↔ Safety bridge) is upstream —
-//! see TASK-103.
+//! This module holds the trait surface and the state contract. Hardware
+//! drivers are plugins under `plugins/devices/`. Interlock policy (`SoC`
+//! gating, BMS ↔ Safety bridge) belongs upstream.
 
 use thiserror::Error;
 
@@ -102,8 +98,8 @@ pub enum ContactorCommandError {
 
 /// Read-and-command interface to a contactor (power-relay) bank.
 ///
-/// Implementations: device-specific drivers (MS-010), virtual bank
-/// (MS-006 simulation), test stubs.
+/// Implementations: device-specific drivers, a virtual bank for
+/// simulation, and test stubs.
 ///
 /// # Contract
 ///

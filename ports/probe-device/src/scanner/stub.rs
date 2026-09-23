@@ -1,4 +1,4 @@
-//! Stub scanner — used for unit tests and simulation until real drivers (MS-010).
+//! Stub scanner for unit tests and simulation.
 
 use crate::device_info::DeviceInfo;
 use crate::types::SensorHealth;
@@ -7,8 +7,6 @@ use super::port::ScannerPort;
 use super::types::{ScanData, ScannerType};
 
 /// Stub 2D scanner — returns a configurable static scan.
-///
-/// Used for unit tests and simulation until real drivers (MS-010).
 #[derive(Debug)]
 pub struct StubScanner {
     id: String,

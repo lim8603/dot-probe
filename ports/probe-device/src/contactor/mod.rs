@@ -1,14 +1,10 @@
 //! Contactor (power-relay bank) Port — Layer 1 trait + types + stub.
 //!
-//! TASK-102 (MS-004 Phase 5). Lives as a module inside `probe-device` per
-//! ADR-013 Amendment 2026-04-18 (device-category Port slots stay in
-//! `probe-device::{slot}` until MS-010 unified split).
-//!
 //! # Module boundary
 //!
 //! The port is a faithful relay-driver abstraction: it controls contacts,
 //! reports state, and nothing else. Interlock policy (`SoC` gating, charge
-//! hand-off) is upstream — see TASK-103 for the BMS → Safety bridge.
+//! hand-off) belongs upstream in safety code, not in this port.
 
 pub mod port;
 pub mod stub;

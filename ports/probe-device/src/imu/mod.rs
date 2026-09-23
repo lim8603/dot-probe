@@ -1,10 +1,5 @@
 //! IMU Port — trait + types + stub.
 //!
-//! TASK-034 (MS-004 Phase 4) defined the read-only interface; TASK-081C
-//! (MS-010 Phase 1) split it out of the monolithic `sensor.rs` into the
-//! four-file slot layout used by BMS / Contactor / Brake, and absorbed
-//! the `DeviceInfo` supertrait.
-//!
 //! # Quick start
 //!
 //! ```ignore

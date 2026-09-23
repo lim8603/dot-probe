@@ -1,7 +1,8 @@
 //! BMS (Battery Management System) data types.
 //!
-//! Layer 1 (행동 계약) types consumed by [`BmsPort`](super::port::BmsPort)
-//! implementations and downstream safety/telemetry code.
+//! Layer 1 (behavioural contract) types consumed by
+//! [`BmsPort`](super::port::BmsPort) implementations and downstream
+//! safety/telemetry code.
 //!
 //! # Sign convention
 //!
@@ -157,8 +158,8 @@ impl BmsCapability {
     /// Discharge-side protection (cell UV, OT/UT discharge, discharge OC, SCD).
     pub const DISCHARGE_PROTECTION: Self = Self(1 << 9);
     /// FET / contactor on/off command capability. The command interface
-    /// itself lives in `ContactorPort` (TASK-102) — this flag declares
-    /// only that the BMS *exposes* it.
+    /// itself lives in `ContactorPort` — this flag declares only that the
+    /// BMS *exposes* it.
     pub const CONTACTOR_CONTROL: Self = Self(1 << 10);
     /// BMS publishes real-time discharge / charge current limits
     /// (`discharge_current_limit_a`, `charge_current_limit_a`), typically
@@ -223,8 +224,8 @@ impl std::ops::BitAnd for BmsCapability {
 impl std::ops::Not for BmsCapability {
     type Output = Self;
     /// Complement across declared capability bits only — high bits of `u16`
-    /// outside [`BmsCapability::all`] never flip on. Same convention as
-    /// [`crate::types::ImuCapability::not`].
+    /// outside [`BmsCapability::all`] never flip on. Same convention as the
+    /// `Not` impl of [`ImuCapability`](crate::imu::ImuCapability).
     fn not(self) -> Self {
         Self((!self.0) & Self::ALL_BITS)
     }

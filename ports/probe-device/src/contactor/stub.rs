@@ -1,5 +1,4 @@
-//! Stub contactor bank — used for unit tests and simulation until real
-//! drivers land (MS-010).
+//! Stub contactor bank for unit tests and simulation.
 //!
 //! # Pattern
 //!

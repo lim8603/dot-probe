@@ -1,5 +1,4 @@
-//! Stub `IoMap` port — used for unit tests and simulation until real
-//! drivers (MS-010).
+//! Stub `IoMap` port for unit tests and simulation.
 
 use crate::device_info::DeviceInfo;
 use crate::error::ValidationError;

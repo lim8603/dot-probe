@@ -1,5 +1,4 @@
-//! Stub brake bank — used for unit tests and simulation until real
-//! drivers land (MS-010).
+//! Stub brake bank for unit tests and simulation.
 //!
 //! # Pattern
 //!

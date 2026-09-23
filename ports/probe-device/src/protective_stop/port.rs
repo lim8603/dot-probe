@@ -9,13 +9,12 @@
 //! - Bumper / contact strip — maps to
 //!   [`HardwareProtective`](super::SafetyZone::HardwareProtective) zone.
 //!
-//! The consumer (`SafetyMonitor` / `safety_thread`) collects all
-//! `ProtectiveStopPort` implementations and aggregates them: **any source
-//! returning `true` → protective stop.**
+//! The safety consumer collects all `ProtectiveStopPort` implementations
+//! and aggregates them: **any source returning `true` → protective stop.**
 //!
-//! Layer 2 extensions (`EStopHardware`, `ProximitySensorHardware` — ADR-012)
-//! add diagnostic detail (raw distances, dual-circuit status) for
-//! maintenance UIs.
+//! ADR-012 plans Layer 2 extensions (`EStopHardware`,
+//! `ProximitySensorHardware`) that add diagnostic detail (raw distances,
+//! dual-circuit status) for maintenance UIs; they are not defined yet.
 
 use super::types::{ProtectiveStopCapability, SafetyZone};
 use crate::device_info::DeviceInfo;

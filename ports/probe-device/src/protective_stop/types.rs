@@ -51,7 +51,7 @@ pub enum SafetyZone {
     /// Software controls the resume logic; no manual intervention required.
     SoftwareProtective,
 
-    /// Warning zone �� object detected at a distance that warrants speed
+    /// Warning zone — object detected at a distance that warrants speed
     /// reduction, but does not require a protective stop.
     ///
     /// The system reduces speed while the zone is violated and resumes

@@ -1,12 +1,9 @@
 //! `IoMap` Port trait — read-only interface to a `SoftPLC` / `ModbusTCP` /
 //! `EtherCAT` fieldbus aggregated as a flat `signal_name → value` map.
 //!
-//! TASK-081B (MS-010 Phase 1). Write path (digital / analog outputs) is
-//! deliberately out of scope here; the higher-level behavioural ports
-//! that need to drive outputs (`IndicatorPort` in TASK-108,
-//! `ProtectiveStopPort`-side resets in TASK-107) and the shared
-//! `SensorUpdateTask` that owns the fieldbus cycle (TASK-082) will
-//! introduce it.
+//! There is no write path (digital / analog outputs) yet; it belongs with
+//! the behavioural ports that drive outputs and with the runtime's
+//! `SensorUpdateTask`, which owns the fieldbus cycle.
 
 use crate::device_info::DeviceInfo;
 
@@ -14,8 +11,8 @@ use super::types::{IoMap, IoMapCapability};
 
 /// Read-only interface to a fieldbus signal aggregator.
 ///
-/// Implementations: `ModbusTCP` / `EtherCAT` / `Hilscher` drivers (MS-010),
-/// virtual `IoMap` devices (MS-006), test stubs.
+/// Implementations: `ModbusTCP` / `EtherCAT` / `Hilscher` drivers, virtual
+/// `IoMap` devices for simulation, and test stubs.
 ///
 /// # Contract
 ///
@@ -31,7 +28,7 @@ use super::types::{IoMap, IoMapCapability};
 ///
 /// An `IoMapPort` is expected to act as an **implementation driver** for
 /// higher-level behavioural ports. A `ProtectiveStopPort` implementation
-/// (TASK-107) may internally hold an `IoMapPort` handle and translate
+/// may internally hold an `IoMapPort` handle and translate
 /// `"bumper_front"` + `"estop_loop_a"` signals into its own
 /// `emergency_stop_active()` / `is_zone_violated(..)` contract. That
 /// driver-composition relationship is not part of the Layer 1 contract

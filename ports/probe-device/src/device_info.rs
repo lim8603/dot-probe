@@ -1,38 +1,38 @@
 //! Common metadata trait shared by device-category Port traits.
 //!
-//! TASK-081A (MS-010 Phase 1) — unifies the `device_id()` /
-//! `update_rate_hz()` / `health()` contract that is currently duplicated
-//! across [`BmsPort`](crate::bms::BmsPort),
-//! [`ContactorPort`](crate::contactor::ContactorPort), and
-//! [`BrakePort`](crate::brake::BrakePort). Carries identity and
-//! sensor-level health only — domain-specific capability types
-//! (`BmsCapability`, `ContactorCapability`, `BrakeCapability`) stay on
-//! the category Port because they share no common supertype.
+//! Unifies the `device_id()` / `update_rate_hz()` / `health()` contract so it
+//! is not duplicated across [`BmsPort`](crate::bms::BmsPort),
+//! [`ContactorPort`](crate::contactor::ContactorPort),
+//! [`BrakePort`](crate::brake::BrakePort), and the other slots. Carries
+//! identity and sensor-level health only — domain-specific capability types
+//! (`BmsCapability`, `ContactorCapability`, `BrakeCapability`) stay on the
+//! category Port because they share no common supertype.
 //!
 //! # Relationship to ADR-012 Layer 1
 //!
 //! ADR-012 defines Layer 1 *behavioural* contracts (`ProtectiveStopPort`,
 //! `PowerStatePort`, `IdentificationPort`, ...). `DeviceInfo` is
-//! orthogonal: every Port — Layer 1 behavioural or MS-010 Phase 1
+//! orthogonal: every Port — Layer 1 behavioural or device-category
 //! read/command — inherits `DeviceInfo` to expose common metadata to
 //! infrastructure (`DeviceManager`, `SensorUpdateTask`) without
 //! requiring knowledge of the specific category.
 //!
 //! See ADR-006 (Robot Port Architecture), ADR-012 (2-Layer Device),
-//! ADR-013 Amendment 2026-04-18 (slot module pattern).
+//! ADR-013 (slot module pattern).
 
 use crate::types::SensorHealth;
 
 /// Cumulative lifetime counters for predictive maintenance.
 ///
-/// TASK-089 (MS-010) — aggregated by the runtime's `MaintenanceTask` and
-/// persisted to the robot-local store (`SQLite`). These are **monotonic
-/// lifetime aggregates**, distinct from
+/// Meant for the runtime's `MaintenanceTask`, which persists them to the
+/// robot-local store (`SQLite`). These are **monotonic lifetime
+/// aggregates**, distinct from
 /// [`SensorHealth::error_count`](crate::types::SensorHealth::error_count),
 /// which tracks only the *recent* freshness-error count reset on recovery.
 ///
 /// A device that does not track maintenance data reports
 /// [`MaintenanceCounters::ZERO`] (the [`DeviceInfo::maintenance`] default).
+///
 /// `#[non_exhaustive]`: semver-stable ports API (ADR-019 §4) — drivers
 /// construct via [`new`](Self::new) / [`ZERO`](Self::ZERO).
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -107,7 +107,7 @@ pub trait DeviceInfo: Send + Sync {
     /// domain-level protection flags reported inside telemetry frames).
     fn health(&self) -> SensorHealth;
 
-    /// Cumulative lifetime maintenance counters (TASK-089).
+    /// Cumulative lifetime maintenance counters.
     ///
     /// The default returns [`MaintenanceCounters::ZERO`]; devices that
     /// track operating hours / actuation cycles / lifetime errors override

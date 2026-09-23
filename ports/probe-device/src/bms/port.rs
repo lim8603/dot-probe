@@ -1,18 +1,18 @@
 //! BMS Port trait — read-only interface consumed by safety, telemetry,
 //! and energy-management algorithms.
 //!
-//! TASK-101 scope: read-only interface. Command surface (FET on/off,
-//! charge enable) belongs to `ContactorPort` (TASK-102), and full device
-//! lifecycle (`Connectable`, `DeviceDriver`) is MS-010 scope.
+//! The command surface (FET on/off, charge enable) belongs to
+//! [`ContactorPort`](crate::contactor::ContactorPort); the driver lifecycle
+//! belongs to [`DeviceDriver`](crate::DeviceDriver) /
+//! [`Connectable`](crate::Connectable).
 //!
 //! # Design
 //!
 //! ```text
-//! ┌─────────────────┐     watch channel      ┌──────────────────────┐
-//! │  BMS Driver      │ ──────────────────▶  │  Safety / Telemetry   │
-//! │  (MS-010 scope)  │                      │  (reads via trait)     │
-//! │  writes Telemetry│                      │                        │
-//! └─────────────────┘                      └──────────────────────┘
+//! ┌──────────────────┐     watch channel      ┌────────────────────────┐
+//! │  BMS Driver      │ ─────────────────────▶ │  Safety / Telemetry    │
+//! │  writes Telemetry│                        │  (reads via trait)     │
+//! └──────────────────┘                        └────────────────────────┘
 //! ```
 //!
 //! Drivers MUST publish only frames that pass both
@@ -24,8 +24,8 @@ use super::types::{BmsCapability, BmsTelemetry};
 
 /// Read-only interface to a Battery Management System.
 ///
-/// Implementations: device-specific drivers (MS-010), virtual BMS
-/// (MS-006 simulation), test stubs.
+/// Implementations: device-specific drivers, a virtual BMS for simulation,
+/// and test stubs.
 ///
 /// # Contract
 ///

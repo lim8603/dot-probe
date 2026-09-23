@@ -73,15 +73,15 @@ pub enum ValidationError {
 
     /// `ImuData` field promised by capabilities is `None`.
     ///
-    /// For C2: an IMU driver advertising `GYROSCOPE` in `capabilities()` must
-    /// populate `angular_velocity = Some(_)` on every reading.
+    /// For example, an IMU driver advertising `GYROSCOPE` in `capabilities()`
+    /// must populate `angular_velocity = Some(_)` on every reading.
     #[error("capability {capability} is advertised but `{field}` is None")]
     MissingCapabilityField {
         capability: &'static str,
         field: &'static str,
     },
 
-    // ── BMS variants (TASK-101) ──
+    // ── BMS variants ──
     /// A BMS telemetry value is non-finite or outside its plausibility window.
     /// Used for SoC/SoH (must be in `[0, 1]`), cell/pack temperatures
     /// (must be in `[TEMPERATURE_MIN_C, TEMPERATURE_MAX_C]`), pack/cell
@@ -117,7 +117,7 @@ pub enum ValidationError {
     #[error("BMS derived cell voltages inconsistent: min={min}, avg={avg}, max={max}")]
     BmsDerivedVoltageInconsistent { min: f32, avg: f32, max: f32 },
 
-    // ── Contactor variants (TASK-102) ──
+    // ── Contactor variants ──
     /// A Contactor telemetry value is non-finite or outside its plausibility window.
     /// Used for coil current (must be in `[0, COIL_CURRENT_MAX_MA]`) and
     /// coil / controller temperature (must be in
@@ -150,12 +150,12 @@ pub enum ValidationError {
         field: &'static str,
     },
 
-    // ── IoMap variants (TASK-081B) ──
+    // ── IoMap variants ──
     /// An `IoMap` contains a signal with an empty tag key.
     #[error("IoMap signal key must be non-empty")]
     IoMapEmptySignalKey,
 
-    // ── Vision variants (TASK-081B) ──
+    // ── Vision variants ──
     /// `RgbFrame::data` length disagrees with `width * height *
     /// bytes_per_pixel` (or `width * height * 3 / 2` for YUV420).
     #[error(
@@ -171,7 +171,7 @@ pub enum ValidationError {
     #[error("stereo baseline must be finite and positive, got {0}")]
     StereoBaselineInvalid(f64),
 
-    // ── Brake variants (TASK-089B) ──
+    // ── Brake variants ──
     /// A Brake telemetry value is non-finite or outside its plausibility window.
     /// Used for coil current (must be in `[0, COIL_CURRENT_MAX_MA]`) and
     /// coil temperature (must be in

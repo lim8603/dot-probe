@@ -1,11 +1,10 @@
 //! IMU Port trait — read-only interface consumed by localization
 //! (dead-reckoning fusion, motion compensation) and safety algorithms.
 //!
-//! TASK-034 (MS-004 Phase 4) scope: read-only interface. Full device
-//! lifecycle (`Connectable`, `DeviceDriver`) is MS-010 scope.
-//! TASK-081C (MS-010 Phase 1): absorbed the `DeviceInfo` supertrait
-//! so that `device_id()` / `update_rate_hz()` / `health()` are shared
-//! with every other device-category Port (BMS / Contactor / Brake / Scanner).
+//! The driver lifecycle belongs to [`DeviceDriver`](crate::DeviceDriver) /
+//! [`Connectable`](crate::Connectable). The `DeviceInfo` supertrait shares
+//! `device_id()` / `update_rate_hz()` / `health()` with every other
+//! device-category Port.
 
 use crate::device_info::DeviceInfo;
 
@@ -13,8 +12,8 @@ use super::types::{ImuCapability, ImuData};
 
 /// Read-only interface to an IMU sensor.
 ///
-/// Implementations: device-specific drivers (MS-010), virtual IMU
-/// (MS-006), test stubs.
+/// Implementations: device-specific drivers, a virtual IMU for
+/// simulation, and test stubs.
 ///
 /// # Contract
 ///

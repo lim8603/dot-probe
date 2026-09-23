@@ -5,11 +5,9 @@
 //! This is the only Layer 1 **output (command) port** — all other Layer 1
 //! ports are input (query) ports.
 //!
-//! Sources (consumers that set mode): `SafetyMonitor`, `RobotProcess`,
-//! fleet management.
-//!
-//! Sinks (drivers): tower lamp controllers, buzzer drivers, display
-//! controllers.
+//! Safety, robot-process, and fleet-management code set the mode; drivers
+//! (tower lamp controllers, buzzer drivers, display controllers) translate
+//! it to hardware.
 
 use super::types::{IndicatorCapability, IndicatorMode};
 use crate::device_info::DeviceInfo;
@@ -23,8 +21,8 @@ use crate::device_info::DeviceInfo;
 ///   red lamp blinking + continuous buzzer).
 /// - `current_mode()` returns the actual hardware display mode, which may
 ///   differ from the last `set_mode()` during transitions.
-/// - Uses `&self` with interior mutability (established pattern —
-///   [`BrakePort::set_desired_state`](crate::brake::BrakePort) precedent).
+/// - Uses `&self` with interior mutability, like
+///   [`BrakePort::set_desired_state`](crate::brake::BrakePort::set_desired_state).
 ///
 /// # Capability gating
 ///

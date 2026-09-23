@@ -15,13 +15,11 @@
 //! - [`DeviceDriver`] — periodic `read()` / `write()` cycle
 //! - [`Connectable`] — transport lifecycle (if self-managed connection)
 //!
-//! The runtime ([`DeviceTask`]) owns the driver and calls `read()` /
-//! `write()` each cycle. Cross-thread data delivery uses `SharedState`,
-//! not direct Port trait calls.
+//! The runtime (`DeviceTask` in `probe-runtime`) owns the driver and calls
+//! `read()` / `write()` each cycle. Cross-thread data delivery uses the
+//! runtime's shared device state, not direct Port trait calls.
 //!
-//! See ADR-006 Amendment 2026-04-25 for the full design rationale.
-//!
-//! [`DeviceTask`]: probe-runtime (TASK-082 Phase B)
+//! See ADR-006 for the design rationale.
 
 use crate::device_info::DeviceInfo;
 use thiserror::Error;
@@ -31,8 +29,7 @@ use thiserror::Error;
 /// Error type for device driver operations.
 ///
 /// `#[non_exhaustive]`: ports are semver-stable API (ADR-019 §4) — new
-/// failure modes must not be breaking (TASK-152 ② unified on `thiserror`;
-/// the display strings are unchanged).
+/// failure modes must not be breaking.
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
 #[non_exhaustive]
 pub enum DeviceError {

@@ -1,12 +1,7 @@
 //! Scanner data types — 2D/3D `LiDAR` and depth-camera frames.
 //!
-//! TASK-081C (MS-010 Phase 1): extracted from the monolithic
-//! `sensor.rs` into the `scanner/` slot module to match the
-//! four-file slot layout used by BMS / Contactor / Brake.
-//!
-//! TASK-081B (MS-010 Phase 1): `Point3D` and `CameraIntrinsics`
-//! promoted to `crate::types` — now shared with the Vision slot
-//! (RGB / RGB-D / Stereo frames). Scanner imports them back here.
+//! `Point3D` and `CameraIntrinsics` live in `crate::types` because the
+//! Vision slot (RGB / RGB-D / Stereo frames) shares them.
 
 use crate::error::ValidationError;
 use crate::types::{CameraIntrinsics, Point3D};
@@ -36,7 +31,7 @@ pub enum ScannerType {
 ///
 /// `ranges.is_empty()` is allowed and represents:
 /// - Sensor initialization (before the first sweep completes)
-/// - Sensor error or timeout (accompanied by `SensorHealth::Error`)
+/// - Sensor error or timeout (accompanied by `SensorStatus::Error`)
 ///
 /// Consumers MUST read `SensorHealth` to disambiguate these cases.
 ///

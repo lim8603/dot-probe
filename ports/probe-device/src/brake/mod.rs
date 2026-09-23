@@ -1,18 +1,14 @@
 //! Brake (mechanical holding / parking brake) Port — Layer 1 trait +
 //! types + stub.
 //!
-//! TASK-089B (MS-010 Phase 1 Layer 1). Lives as a module inside
-//! `probe-device` per ADR-013 Amendment 2026-04-18 (device-category Port
-//! slots stay in `probe-device::{slot}` until MS-010 unified split).
-//!
 //! # Module boundary
 //!
 //! The port is a meaning-based brake abstraction: it controls brake
-//! engagement, reports state, and hides the off-브레이크
-//! (spring-engaged / power-to-release) vs on-브레이크
-//! (power-to-engage) wiring distinction from consumers. Safety-runtime
-//! wiring (E-Stop → `BrakeState::Engaged`, Emergency `AlarmGrade` →
-//! parking latch) is upstream — that belongs to a later safety TASK.
+//! engagement, reports state, and hides the spring-engaged
+//! (power-to-release) vs power-engaged (power-to-engage) wiring
+//! distinction from consumers. Safety wiring (E-Stop → `BrakeState::Engaged`,
+//! Emergency `AlarmGrade` → parking latch) is upstream, in the runtime's
+//! `BrakeBinding`.
 
 pub mod port;
 pub mod stub;

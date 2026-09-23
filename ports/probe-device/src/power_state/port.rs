@@ -8,8 +8,9 @@
 //! `BmsPort` + [`ContactorPort`](crate::contactor::ContactorPort) and
 //! provide `PowerStatePort` — driver's choice.
 //!
-//! Layer 2 extension (`BmsHardware` — ADR-012) adds cell voltages,
-//! protection flags, and detailed diagnostics for maintenance UIs.
+//! ADR-012 plans a Layer 2 extension (`BmsHardware`) that adds cell
+//! voltages, protection flags, and detailed diagnostics for maintenance
+//! UIs; it is not defined yet.
 
 use super::types::PowerStateCapability;
 use crate::device_info::DeviceInfo;

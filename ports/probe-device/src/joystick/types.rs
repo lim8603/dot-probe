@@ -66,6 +66,7 @@ pub mod button {
 /// Convention (driver-normalized): `x` is `+` right, `y` is `+` up. Note the
 /// driver flips the gamepad-native `+`down so the port presents the
 /// math-positive `+`up.
+///
 /// `#[non_exhaustive]`: semver-stable ports API (ADR-019 §4) — construct via
 /// [`sanitized`](Self::sanitized) / [`CENTER`](Self::CENTER).
 #[derive(Debug, Clone, Copy, PartialEq)]

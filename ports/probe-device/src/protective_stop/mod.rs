@@ -4,8 +4,8 @@
 //!
 //! Sources: E-Stop relay/button, safety scanners, bumpers, contact strips.
 //!
-//! Consumer: `SafetyMonitor` / `safety_thread` — any source returning
-//! `true` triggers a protective stop.
+//! Contract for consumers: any source returning `true` triggers a
+//! protective stop.
 //!
 //! See [`ProtectiveStopPort`] for the trait contract and
 //! [`StubProtectiveStop`] for the test stub.

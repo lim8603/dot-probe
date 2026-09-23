@@ -1,4 +1,4 @@
-//! Stub IMU — used for unit tests and simulation until real drivers (MS-010).
+//! Stub IMU for unit tests and simulation.
 
 use crate::device_info::DeviceInfo;
 use crate::error::ValidationError;
@@ -8,8 +8,6 @@ use super::port::ImuPort;
 use super::types::{ImuCapability, ImuData};
 
 /// Stub IMU — returns configurable static readings.
-///
-/// Used for unit tests and simulation until real drivers (MS-010).
 #[derive(Debug)]
 pub struct StubImu {
     id: String,

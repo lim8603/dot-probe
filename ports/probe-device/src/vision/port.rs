@@ -1,8 +1,8 @@
 //! Vision Port trait — read-only interface consumed by perception
 //! (recognition, visual servoing) and stereo-reconstruction algorithms.
 //!
-//! TASK-081B (MS-010 Phase 1). Full device lifecycle (`Connectable`,
-//! `DeviceDriver`) is MS-010 Phase 2 scope (TASK-082).
+//! The driver lifecycle belongs to [`DeviceDriver`](crate::DeviceDriver) /
+//! [`Connectable`](crate::Connectable).
 
 use crate::device_info::DeviceInfo;
 
@@ -10,8 +10,8 @@ use super::types::{VisionCapability, VisionFrame};
 
 /// Read-only interface to a vision camera (RGB / RGB-D / Stereo).
 ///
-/// Implementations: device-specific drivers (MS-010), virtual cameras
-/// (MS-006), test stubs.
+/// Implementations: device-specific drivers, virtual cameras for
+/// simulation, and test stubs.
 ///
 /// # Contract
 ///

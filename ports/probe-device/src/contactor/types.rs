@@ -1,8 +1,8 @@
 //! Contactor (power-relay bank) data types.
 //!
-//! Layer 1 (행동 계약) types consumed by
+//! Layer 1 (behavioural contract) types consumed by
 //! [`ContactorPort`](super::port::ContactorPort) implementations and
-//! downstream safety / energy-path control code. TASK-102 (MS-004 Phase 5).
+//! downstream safety / energy-path control code.
 //!
 //! # Design principles
 //!
@@ -13,9 +13,9 @@
 //!   in the Port trait.
 //! - **Interlock policy lives upstream.** `SoC` gating, charge-station
 //!   hand-off, and other safety policies belong to higher-level safety
-//!   modules (TASK-103). This Port is a faithful relay driver abstraction
+//!   modules. This Port is a faithful relay driver abstraction
 //!   — it does not inspect BMS state or other device ports.
-//! - **Bank abstraction.** One [`ContactorPort`] instance represents the
+//! - **Bank abstraction.** One [`ContactorPort`](super::port::ContactorPort) instance represents the
 //!   full relay bank (Main + Charge + optional Precharge + vendor Custom).
 //!   Individual contactors within the bank are addressed by [`ContactorId`].
 //! - **Capability gating.** Optional telemetry fields (coil current, coil

@@ -1,14 +1,11 @@
 //! Shared device types — sensor health, status, physical mounting, and
-//! 3D geometry primitives shared across Scanner / Vision slots.
+//! 3D geometry primitives.
 //!
-//! TASK-081C (MS-010 Phase 1): this module carries the device-agnostic
-//! primitives that every slot (Scanner / IMU / BMS / Contactor / Brake)
-//! shares. Category-specific frame types live in each slot's own
-//! `types.rs` (`scanner::types`, `imu::types`, `bms::types`, ...).
-//!
-//! TASK-081B (MS-010 Phase 1): `Point3D` and `CameraIntrinsics` promoted
-//! from `scanner::types` to this module — now shared by Scanner (depth →
-//! 3D conversion) and Vision (stereo reconstruction / visual servoing).
+//! These are the device-agnostic primitives every slot shares. `Point3D` and
+//! `CameraIntrinsics` live here because both Scanner (depth → 3D conversion)
+//! and Vision (stereo reconstruction / visual servoing) use them.
+//! Category-specific frame types live in each slot's own `types.rs`
+//! (`scanner::types`, `imu::types`, `bms::types`, ...).
 
 use serde::{Deserialize, Serialize};
 
@@ -31,13 +28,13 @@ pub enum SensorStatus {
 
 /// Stamped sensor health snapshot.
 ///
-/// Embedded in algorithm port inputs. MS-010 `DeviceDriver` will write
-/// to this via atomics; algorithm ports only read.
+/// Embedded in algorithm port inputs. Drivers write it; algorithm ports
+/// only read.
 ///
 /// # Why return by value?
 ///
 /// `SensorHealth` is a 16-byte `Copy` struct (`SensorStatus` + `u64` +
-/// `u32`). [`ScannerPort::health`] and [`ImuPort::health`] return it by
+/// `u32`). [`DeviceInfo::health`](crate::DeviceInfo::health) returns it by
 /// value rather than reference because:
 ///
 /// - Drivers update health out-of-band (atomic writes, watch channels).
@@ -47,9 +44,6 @@ pub enum SensorStatus {
 ///   reference would introduce on access.
 /// - Algorithms consume the snapshot once per tick and move on; there
 ///   is no benefit to sharing ownership.
-///
-/// [`ScannerPort::health`]: crate::scanner::ScannerPort
-/// [`ImuPort::health`]: crate::imu::ImuPort
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SensorHealth {
     /// Current status.
@@ -159,6 +153,7 @@ pub struct CameraIntrinsics {
 /// Use [`to_matrix`](Self::to_matrix) for the forward transform and
 /// [`transform_point`](Self::transform_point) to map a sensor-frame
 /// point into `base_link` without building the full matrix.
+///
 /// `#[non_exhaustive]`: semver-stable ports API (ADR-019 §4) — construct via
 /// [`new`](Self::new) / [`ORIGIN`](Self::ORIGIN).
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]

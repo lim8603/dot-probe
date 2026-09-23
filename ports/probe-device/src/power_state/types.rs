@@ -27,7 +27,7 @@ impl PowerStateCapability {
     pub const CHARGING_DETECTION: Self = Self(1 << 1);
 
     /// Temperature-aware operation readiness — `can_operate()` factors in
-    /// thermal state (links to TASK-125 thermal safety grade).
+    /// thermal state.
     pub const TEMPERATURE_AWARE: Self = Self(1 << 2);
 
     /// Returns an empty capability set.

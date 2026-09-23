@@ -92,6 +92,10 @@ for path, edits in spec.items():
         else:
             indent = prefix if own_line else ''
             plan.append((start, end, render(v, new, indent)))
+    # Two keys inside one comment run would produce overlapping ranges and corrupt code.
+    ordered = sorted(plan)
+    for (s0, e0, _), (s1, _, _) in zip(ordered, ordered[1:]):
+        assert e0 <= s1, (path, 'overlapping edits: two keys fall in one comment block', text[s0:s0 + 60])
     for s, e, r in sorted(plan, reverse=True):
         text = text[:s] + r + text[e:]
     open(path, 'w', encoding='utf-8', newline='\n').write(text)

@@ -1,8 +1,4 @@
 //! IMU data types — capability flags + raw reading.
-//!
-//! TASK-081C (MS-010 Phase 1): extracted from the monolithic
-//! `sensor.rs` into the `imu/` slot module to match the four-file
-//! slot layout used by BMS / Contactor / Brake.
 
 use crate::error::ValidationError;
 

@@ -5,6 +5,9 @@
 //! so that device drivers don't need to depend on domain logic (kinematics,
 //! navigation, etc.).
 //!
+//! Each device category is a slot module (`bms`, `brake`, `contactor`, ...)
+//! holding its port trait, data types, and test stub. See ADR-013.
+//!
 //! # Architecture
 //!
 //! ```text

@@ -4,8 +4,8 @@
 //!
 //! Sources: BMS, Contactor, power management unit.
 //!
-//! Consumer: `RobotProcess` / `safety_thread` — `can_operate() == false`
-//! blocks autonomous motion.
+//! Contract for consumers: `can_operate() == false` blocks autonomous
+//! motion.
 //!
 //! See [`PowerStatePort`] for the trait contract and
 //! [`StubPowerState`] for the test stub.
