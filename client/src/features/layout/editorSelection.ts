@@ -17,4 +17,3 @@ export function selectionHas(selection: EditorSelection | null, kind: SelectionK
   if (!selection || selection.kind !== kind) return false;
   return selection.ids ? selection.ids.includes(id) : selection.id === id;
 }
-

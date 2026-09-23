@@ -388,7 +388,6 @@ export default function FleetMap({
     return [(minX + maxX) / 2, (minY + maxY) / 2];
   }, [objectCard, selectedMarker, selectedRobot, background]);
 
-
   /**
    * 오버라이드 한 줄이 가리키는 것의 사람 이름 — 「지금 꺼진 것」 목록이 쓴다.
    *

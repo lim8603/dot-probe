@@ -38,4 +38,3 @@ export function CardValue({ children, dim = true }: { children: ReactNode; dim?:
     </Typography>
   );
 }
-

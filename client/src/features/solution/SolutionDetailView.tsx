@@ -135,7 +135,6 @@ function parseAssignments(value: unknown): AssignmentRow[] {
   });
 }
 
-
 /**
  * 솔루션 상세 — 탭 레이아웃 아키타입 (TASK-058E, J5 시안 / ui_spec §3.1.2 상세 행).
  *

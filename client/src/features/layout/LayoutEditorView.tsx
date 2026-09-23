@@ -1029,7 +1029,6 @@ export default function LayoutEditorView() {
             <ToggleButton value="overlay">{t('layoutEditor.panel.overlay')}</ToggleButton>
           </ToggleButtonGroup>
 
-
           {/* 배치 칸 = 기준정보 개체를 고르고 도면을 눌러 놓는다(시안 §6 · 편집기는 개체를
               만들지 않는다 · ADR-062). 순서는 고르기가 먼저다(C 판단 A). */}
           {panelTab === 'place' && (

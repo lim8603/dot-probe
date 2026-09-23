@@ -214,7 +214,6 @@ test('양방향 규약 — 공통 열림 + 갈래 격자 · 템플릿에서 만�
   expect(made.body.branches?.every((b) => b.stages.length > 0 && b.when.length > 0)).toBe(true);
 });
 
-
 /**
  * 개체 포트의 규약 → 배치가 읽는다 → 솔루션 상세 「규약 핀」 행
  * (ADR-063 Amendment 1 결정 8·9 · 결정 6).

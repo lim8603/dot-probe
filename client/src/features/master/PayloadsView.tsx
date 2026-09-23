@@ -87,7 +87,6 @@ function formatDims(p: Payload): string | null {
   return parts.length ? parts.join(' × ') : null;
 }
 
-
 /**
  * 운반물 기준정보 뷰 — Pattern B 레퍼런스+인스턴스 2-tier (ui_spec §3.1.1).
  *

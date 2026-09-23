@@ -80,7 +80,6 @@ function placementNames(unit: Equipment): string[] {
   );
 }
 
-
 /**
  * 「설비 속성」 카드 — 설비 페이지 세 칸의 오른쪽(Master #201 「설비만 세 칸」 · 7차 Master
  * 스케치 · 디자인 4차 M8 · M13 · 🧭 2026-09-15). 고른 **개체 하나**만 든다 — 타입의 값은

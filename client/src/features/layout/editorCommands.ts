@@ -359,7 +359,6 @@ export function portsOnNode(doc: OverlayDocument, nodeId: string): OverlayPort[]
     .sort((a, b) => (a.level ?? Infinity) - (b.level ?? Infinity));
 }
 
-
 /** 새 개체 ID 의 종류 접두 — 데모 월드 규칙(`N-WH-N` · `L-RING-1` · `Z-WORK-A` · `P-SHIP` · `EQ-CH1`)을 따른다. */
 const ID_PREFIX: Record<CollectionKey, string> = {
   zones: 'Z',
