@@ -2,7 +2,18 @@ import { useCallback, useMemo, useState } from 'react';
 import { Controller, useForm, useWatch } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { z } from 'zod';
-import { Autocomplete, Box, Chip, FormControlLabel, MenuItem, Stack, Switch, TextField, Typography } from '@mui/material';
+import {
+  Autocomplete,
+  Box,
+  Chip,
+  FormControlLabel,
+  MenuItem,
+  Stack,
+  Switch,
+  TextField,
+  Tooltip,
+  Typography,
+} from '@mui/material';
 import type { GridColDef } from '@mui/x-data-grid';
 import { useTranslation } from 'react-i18next';
 import CrudTable from '../../components/CrudTable/CrudTable';
@@ -480,29 +491,33 @@ export default function RobotsView() {
             </Typography>
           )}
         </Box>
-        {/* 구동방식 = 종류별 허용 집합(D2) — 고정 계열은 잠기고 사유 한 줄. */}
+        {/* 구동방식 = 종류별 허용 집합(D2) — 고정 계열은 잠기고 사유는 툴팁(규칙 18). */}
         <Controller
           name="drive"
           control={form.control}
           render={({ field }) => (
-            <TextField
-              {...field}
-              select
-              label={t('robots.form.drive')}
-              value={driveOptions.includes(field.value) ? field.value : ''}
-              disabled={driveOptions.length === 0}
-              helperText={driveOptions.length === 0 ? t('robots.form.driveLocked') : undefined}
-              inputProps={{ 'data-testid': 'robot-drive' }}
-            >
-              <MenuItem value="">
-                <em>{t('robots.form.driveNone')}</em>
-              </MenuItem>
-              {driveOptions.map((drive) => (
-                <MenuItem key={drive} value={drive}>
-                  {t(`robots.drive.${drive}`, drive)}
-                </MenuItem>
-              ))}
-            </TextField>
+            <Tooltip title={driveOptions.length === 0 ? t('robots.form.driveLocked') : ''} describeChild>
+              <Box component="span" sx={{ display: 'block' }}>
+                <TextField
+                  {...field}
+                  select
+                  fullWidth
+                  label={t('robots.form.drive')}
+                  value={driveOptions.includes(field.value) ? field.value : ''}
+                  disabled={driveOptions.length === 0}
+                  inputProps={{ 'data-testid': 'robot-drive' }}
+                >
+                  <MenuItem value="">
+                    <em>{t('robots.form.driveNone')}</em>
+                  </MenuItem>
+                  {driveOptions.map((drive) => (
+                    <MenuItem key={drive} value={drive}>
+                      {t(`robots.drive.${drive}`, drive)}
+                    </MenuItem>
+                  ))}
+                </TextField>
+              </Box>
+            </Tooltip>
           )}
         />
         <Box sx={{ display: 'flex', gap: 1.5 }}>

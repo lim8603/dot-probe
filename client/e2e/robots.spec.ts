@@ -47,7 +47,10 @@ test('로봇 모델→인스턴스 마스터-디테일 + 셀 배열 + 일괄 추
   // 구동방식은 종류가 정한다(D2): 협동로봇을 고르면 칸이 잠기고, AMR 로 돌아오면 이동 계열 넷이 선다.
   await page.getByRole('combobox', { name: /로봇 종류/ }).click();
   await page.getByRole('option', { name: '협동로봇' }).click();
-  await expect(page.getByText('고정형은 구동 방식이 없습니다')).toBeVisible();
+  // 잠긴 사유는 칸 아래 줄이 아니라 툴팁이다(규칙 18).
+  await expect(page.getByText('고정형은 구동 방식이 없습니다')).toHaveCount(0);
+  await page.getByTestId('robot-drive').locator('xpath=ancestor::span[1]').hover();
+  await expect(page.getByRole('tooltip')).toHaveText('고정형은 구동 방식이 없습니다');
   await page.getByRole('combobox', { name: /로봇 종류/ }).click();
   await page.getByRole('option', { name: 'AMR', exact: true }).click();
   await page.getByRole('combobox', { name: '구동 방식' }).click();

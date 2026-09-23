@@ -42,6 +42,8 @@ import { useOrganizationLabel, useOrganizations } from '../master/useOrganizatio
 import { RunModeSegment, SimulatorSelect } from './RunModeFields';
 import { type SwInstanceRow, runModeOf, simulatorName, useSimulatorCandidates } from './runMode';
 import { downloadBlob, fileNameSafe } from '../../components/master/downloadFile';
+import { originLabel } from '../../components/master/versionRows';
+import { originOf } from '../master/mapVersionJobs';
 
 const SHEET_FORMATS = ['json', 'csv', 'xlsx'] as const;
 type SheetFormat = (typeof SHEET_FORMATS)[number];
@@ -1717,6 +1719,7 @@ function RepinDialog({
   saveDefinition: SaveDefinitionFn;
 }) {
   const { t } = useTranslation('solution');
+  const { t: tc } = useTranslation('common');
   const { versions } = useMapVersions(open ? solution.map_id : null);
   // 비어 있으면 최신 버전(현재 핀이 아니면)을 고른 것으로 본다 — 여는 까닭이 대개 「최신으로」다.
   const [picked, setPicked] = useState('');
@@ -1783,7 +1786,8 @@ function RepinDialog({
               version: selected.version_no,
               date: formatDate(selected.created_at),
             })}
-            {selected.created_by_name ? ` · ${selected.created_by_name}` : ''} · {t('detail.repin.caption')}
+            {selected.created_by_name ? ` · ${selected.created_by_name}` : ''} · {originLabel(originOf(selected), tc)} ·{' '}
+            {t('detail.repin.caption')}
           </Typography>
         </Box>
       )}

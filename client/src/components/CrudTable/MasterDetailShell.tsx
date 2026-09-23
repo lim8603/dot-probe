@@ -237,7 +237,8 @@ export default function MasterDetailShell({
                   {attr.editor ? (
                     <Box sx={HIDE_FIELD_LABEL}>{attr.editor}</Box>
                   ) : (
-                    <Typography noWrap sx={{ fontSize: fs.bodyStrong, fontWeight: 500 }}>
+                    // div — 값이 칩 줄(Stack)일 수 있다(<p> 안 <div> 경고).
+                    <Typography component="div" noWrap sx={{ fontSize: fs.bodyStrong, fontWeight: 500 }}>
                       {attr.value || '—'}
                     </Typography>
                   )}

@@ -18,7 +18,7 @@ import {
 import { Edit as EditIcon, Restore as RestoreIcon } from '../icons';
 import RowIconButton from '../CrudTable/RowIconButton';
 import { useTranslation } from 'react-i18next';
-import type { VersionOrigin, VersionRow } from './versionRows';
+import { originLabel, type VersionOrigin, type VersionRow } from './versionRows';
 import { fs } from '../../theme/tokens';
 import { formatDateTime } from '../../lib/dateFormat';
 
@@ -69,22 +69,7 @@ export default function VersionTab({
   const [target, setTarget] = useState<VersionRow | null>(null);
   const [busy, setBusy] = useState(false);
 
-  const originText = (origin: VersionOrigin) => {
-    switch (origin.kind) {
-      case 'restored':
-        return t('versions.origin.restored', { from: origin.from });
-      case 'import':
-        return origin.format
-          ? t('versions.origin.importFormat', { format: origin.format })
-          : t('versions.origin.import');
-      case 'editor':
-        return t('versions.origin.editor');
-      case 'blank':
-        return t('versions.origin.blank');
-      default:
-        return t('versions.origin.save');
-    }
-  };
+  const originText = (origin: VersionOrigin) => originLabel(origin, t);
 
   const restore = async () => {
     if (!target) return;

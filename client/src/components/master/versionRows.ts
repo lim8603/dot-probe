@@ -30,6 +30,22 @@ export interface VersionRow {
   references: number | null;
 }
 
+/** 「출처」 낱말 — 버전 탭과 재핀 다이얼로그가 같이 읽는다. `t` = `common` 네임스페이스. */
+export function originLabel(origin: VersionOrigin, t: (key: string, options?: Record<string, unknown>) => string): string {
+  switch (origin.kind) {
+    case 'restored':
+      return t('versions.origin.restored', { from: origin.from });
+    case 'import':
+      return origin.format ? t('versions.origin.importFormat', { format: origin.format }) : t('versions.origin.import');
+    case 'editor':
+      return t('versions.origin.editor');
+    case 'blank':
+      return t('versions.origin.blank');
+    default:
+      return t('versions.origin.save');
+  }
+}
+
 /** 규약 · 작업지시서 · 작업양식 버전 행이 공통으로 드는 칸. */
 export interface ServerVersionLike {
   version: number;

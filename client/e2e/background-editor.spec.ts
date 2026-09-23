@@ -401,6 +401,8 @@ test('배경 편집기 → 재핀 — 끝점 끌기 + 저장 v2 · 솔루션은 
   await dialog.getByRole('combobox').click();
   // 버전 항목 = 「v{n} · 날짜 (최신)」 — 해시는 싣지 않는다.
   await page.getByRole('option', { name: /^v2 · \d{4}-\d{2}-\d{2} \(최신\)$/ }).click();
+  // 고른 버전 = 발행자 · 출처(시안) — v2 는 편집기가 발행했다.
+  await expect(dialog.getByTestId('repin-selected')).toContainText('· 편집기 ·');
   await dialog.getByRole('button', { name: '배경 바꾸기', exact: true }).click();
   await expect(page.getByText('배경 버전을 바꿨습니다')).toBeVisible();
   expect(await pinned()).toBe(v2);

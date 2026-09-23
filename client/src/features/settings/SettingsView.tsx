@@ -173,14 +173,13 @@ export default function SettingsView() {
                     fullWidth
                     error={!value.trim()}
                     helperText={!value.trim() ? t('settings.validation.required') : undefined}
-                    slotProps={{ htmlInput: { style: { fontFamily: MONO_FONT } } }}
                   />
                   {value.trim() && (
                     <Stack direction="row" alignItems="center" spacing={1} sx={{ mt: 1 }}>
                       <Typography variant="caption" color="text.secondary">
                         {t('settings.previewLabel')}
                       </Typography>
-                      <Chip label={`${value.trim()}001`} sx={{ height: 22, fontFamily: MONO_FONT, fontWeight: 700 }} />
+                      <Chip label={`${value.trim()}001`} sx={{ height: 22, fontWeight: 700 }} />
                     </Stack>
                   )}
                   <ContractKey name={key} />
