@@ -18,13 +18,14 @@ import {
   CircularProgress,
   Divider,
   IconButton,
+  Paper,
   Stack,
   ToggleButton,
   ToggleButtonGroup,
   Tooltip,
   Typography,
 } from '@mui/material';
-import { Layers as LayersIcon, Lock as LockIcon, LockOpen as LockOpenIcon, PushPin as PushPinIcon, Redo as RedoIcon, Undo as UndoIcon, Visibility as VisibilityIcon, VisibilityOff as VisibilityOffIcon } from '../../components/icons';
+import { Layers as LayersIcon, Lock as LockIcon, LockOpen as LockOpenIcon, PushPin as PushPinIcon, Redo as RedoIcon, Undo as UndoIcon, VisibilityOff as VisibilityOffIcon } from '../../components/icons';
 import { useTranslation } from 'react-i18next';
 
 import { usePermission } from '../auth/usePermission';
@@ -40,7 +41,7 @@ import LayoutCanvas, {
 } from './LayoutCanvas';
 import { deleteItemsCommand, isIdTaken, type LinkEnd, linkEndPatch, nextPortLevel, renameCommand } from './editorCommands';
 import { EquipmentCard, LinkCard, NodeCard, PortCard, ZoneCard } from './editorCards';
-import { EDITOR_TOOLS, OVERLAY_LAYER_KEYS, type OverlayLayerKey } from './editorTools';
+import { EDITOR_TOOLS, OVERLAY_LAYER_ICONS, OVERLAY_LAYER_KEYS, type OverlayLayerKey } from './editorTools';
 import { formatCoordinate, formatScale } from './mapProjection';
 import {
   type OverlayPort,
@@ -729,140 +730,55 @@ export default function LayoutEditorView() {
       )}
 
       <Stack direction="row" sx={{ flex: 1, minHeight: 0 }}>
-        {/* 도구 레일 — 9종. 조회 도구(선택·측정)는 읽기 전용에서도 산다 */}
+        {/* 레이어 레일 56 — 배경(잠금 · 한 아이콘) + 오버레이 5종(글리프 + 개수 · 누르면 표시 전환 · 이름은 툴팁).
+            도구는 캔버스 아래 독으로 갔다(디자인 답 6). */}
         <Stack
           alignItems="center"
-          spacing={1}
-          sx={{
-            flex: 'none',
-            width: 60,
-            py: 1.75,
-            borderRight: 1,
-            borderColor: 'divider',
-            bgcolor: 'background.paper',
-          }}
+          spacing={0.75}
+          sx={{ flex: 'none', width: 56, py: 1.5, borderRight: 1, borderColor: 'divider', bgcolor: 'background.paper', overflowY: 'auto' }}
+          data-testid="editor-layer-rail"
         >
-          {EDITOR_TOOLS.map((entry) => {
-            const Icon = entry.icon;
-            const viewOnlyTool = entry.id === 'select' || entry.id === 'measure';
-            const locked = !entry.available || (readOnly && !viewOnlyTool);
-            const active = !locked && entry.id === tool;
-            return (
-              <Stack key={entry.id} alignItems="center" spacing={0.25}>
-                <Tooltip
-                  title={
-                    entry.available
-                      ? t(`layoutEditor.tools.${entry.id}`)
-                      : // 좌표계는 "후속 제공"이 아니라 **다른 화면 소관**이다:
-                        // CRS 는 배경 버전에 고정되고(ADR-028 §6) 배경은 편집기에서
-                        // 읽기 전용이라, 바꾸려면 기준정보에서 새 버전을 발행한다.
-                        entry.id === 'coordinate'
-                        ? t('layoutEditor.tools.coordinateElsewhere')
-                        : t('layoutEditor.tools.comingSoon', {
-                            name: t(`layoutEditor.tools.${entry.id}`),
-                          })
-                  }
-                >
-                  <span>
-                    <IconButton
-                      aria-label={t(`layoutEditor.tools.${entry.id}`)}
-                      disabled={locked}
-                      color={active ? 'primary' : 'default'}
-                      onClick={() => {
-                        if (entry.id === 'delete') handleDelete();
-                        else if (entry.id !== 'coordinate') chooseTool(entry.id);
-                      }}
-                      sx={{
-                        width: 40,
-                        height: 40,
-                        border: 1,
-                        borderColor: active ? 'primary.main' : 'transparent',
-                      }}
-                    >
-                      <Icon fontSize="small" />
-                    </IconButton>
-                  </span>
-                </Tooltip>
-                <Typography variant="caption" color="text.disabled" sx={{ fontSize: 9 }}>
-                  {entry.shortcut}
-                </Typography>
-              </Stack>
-            );
-          })}
-        </Stack>
-
-        {/* 레이어 패널 — 배경(잠금) / 오버레이 5종(가시성 토글 + 개수) */}
-        <Stack
-          spacing={0.25}
-          sx={{
-            flex: 'none',
-            width: 220,
-            p: 1.75,
-            borderRight: 1,
-            borderColor: 'divider',
-            bgcolor: 'background.paper',
-            overflowY: 'auto',
-          }}
-        >
-          <Stack direction="row" alignItems="center" spacing={0.75} sx={{ mb: 0.75 }}>
-            <LockIcon sx={{ fontSize: 12, color: 'text.disabled' }} />
-            <Typography variant="overline" color="text.disabled">
-              {t('layoutEditor.layers.background')}
-            </Typography>
-          </Stack>
-          {(['drawing', 'walls'] as const).map((key) => (
-            <Stack key={key} direction="row" alignItems="center" spacing={1} sx={{ px: 1, py: 0.75, opacity: 0.7 }}>
-              <VisibilityIcon sx={{ fontSize: 15, color: 'text.disabled' }} />
-              <Typography variant="body2" color="text.secondary" sx={{ flex: 1 }}>
-                {t(`layoutEditor.layers.${key}`)}
-              </Typography>
-            </Stack>
-          ))}
-
-          <Typography variant="overline" color="text.disabled" sx={{ mt: 2 }}>
-            {t('layoutEditor.layers.overlay')}
-          </Typography>
+          <Tooltip
+            placement="right"
+            title={`${t('layoutEditor.layers.background')} — ${t('layoutEditor.layers.drawing')} · ${t('layoutEditor.layers.walls')}`}
+          >
+            <Box sx={{ position: 'relative', width: 40, height: 40, display: 'flex', alignItems: 'center', justifyContent: 'center', color: 'text.secondary' }}>
+              <LayersIcon fontSize="small" />
+              <LockIcon sx={{ position: 'absolute', right: 4, bottom: 4, fontSize: 11, color: 'text.disabled' }} />
+            </Box>
+          </Tooltip>
+          <Box sx={{ width: 28, borderTop: 1, borderColor: 'divider' }} />
           {OVERLAY_LAYER_KEYS.map((key) => {
             const visible = visibility[key];
             const activeLayer = selection && `${selection.kind}s` === key;
+            const Glyph = OVERLAY_LAYER_ICONS[key];
+            const name = t(`layoutEditor.layers.${key}`);
             return (
-              <Stack
-                key={key}
-                direction="row"
-                alignItems="center"
-                spacing={1}
-                sx={{
-                  px: 1,
-                  py: 0.25,
-                  borderRadius: 1,
-                  bgcolor: activeLayer ? 'action.selected' : undefined,
-                  opacity: visible ? 1 : 0.45,
-                }}
-              >
-                <IconButton
-                  aria-label={t('layoutEditor.layers.toggle', {
-                    name: t(`layoutEditor.layers.${key}`),
-                  })}
-                  onClick={() => setVisibility((prev) => ({ ...prev, [key]: !prev[key] }))}
+              <Stack key={key} alignItems="center" spacing={0.25}>
+                <Tooltip
+                  placement="right"
+                  title={`${name} ${counts[key]} · ${visible ? t('layoutEditor.layers.shown') : t('layoutEditor.layers.hidden')}`}
                 >
-                  {visible ? (
-                    <VisibilityIcon sx={{ fontSize: 15, color: activeLayer ? 'primary.main' : 'text.secondary' }} />
-                  ) : (
-                    <VisibilityOffIcon sx={{ fontSize: 15, color: 'text.disabled' }} />
-                  )}
-                </IconButton>
-                <Typography
-                  variant="body2"
-                  fontWeight={activeLayer ? 600 : 400}
-                  sx={{ flex: 1 }}
-                  color={visible ? 'text.primary' : 'text.disabled'}
-                >
-                  {t(`layoutEditor.layers.${key}`)}
-                </Typography>
+                  <IconButton
+                    aria-label={t('layoutEditor.layers.toggle', { name })}
+                    aria-pressed={visible}
+                    onClick={() => setVisibility((prev) => ({ ...prev, [key]: !prev[key] }))}
+                    sx={{
+                      width: 40,
+                      height: 40,
+                      border: 1,
+                      borderColor: activeLayer ? 'primary.main' : 'divider',
+                      bgcolor: visible ? 'probe.bgSelected' : 'transparent',
+                      color: visible ? 'primary.main' : 'text.disabled',
+                    }}
+                  >
+                    {visible ? <Glyph fontSize="small" /> : <VisibilityOffIcon fontSize="small" />}
+                  </IconButton>
+                </Tooltip>
                 <Typography
                   variant="caption"
                   fontWeight={700}
-                  color={counts[key] > 0 ? 'primary.main' : 'text.disabled'}
+                  color={counts[key] > 0 ? 'text.secondary' : 'text.disabled'}
                   data-testid={`${key}-layer-count`}
                 >
                   {counts[key]}
@@ -942,6 +858,79 @@ export default function LayoutEditorView() {
               {t(`layoutEditor.hint.${hintKey}`, { name: pin.mapName })}
             </Typography>
           )}
+
+          {/* 도구 독 — 캔버스 아래에 떠 있다(디자인 답 6). 왼쪽 아래 미니맵(168)을 비켜 그 오른쪽 띠의 가운데에 선다 —
+              띠는 클릭을 통과시키고 독만 받는다. 조회 도구(선택 · 측정)는 읽기 전용에서도 산다. */}
+          <Box
+            sx={{
+              position: 'absolute',
+              bottom: 16,
+              left: 196,
+              right: 16,
+              zIndex: 2,
+              display: 'flex',
+              justifyContent: 'center',
+              pointerEvents: 'none',
+            }}
+          >
+          <Paper
+            elevation={3}
+            sx={{
+              pointerEvents: 'auto',
+              display: 'flex',
+              alignItems: 'center',
+              gap: 0.5,
+              p: 0.5,
+              borderRadius: 2,
+            }}
+            data-testid="editor-tool-dock"
+          >
+            {EDITOR_TOOLS.map((entry) => {
+              const Icon = entry.icon;
+              const viewOnlyTool = entry.id === 'select' || entry.id === 'measure';
+              const locked = !entry.available || (readOnly && !viewOnlyTool);
+              const active = !locked && entry.id === tool;
+              return (
+                <Tooltip
+                  key={entry.id}
+                  title={
+                    entry.available
+                      ? `${t(`layoutEditor.tools.${entry.id}`)} (${entry.shortcut})`
+                      : // 좌표계는 "후속 제공"이 아니라 **다른 화면 소관**이다:
+                        // CRS 는 배경 버전에 고정되고(ADR-028 §6) 배경은 편집기에서
+                        // 읽기 전용이라, 바꾸려면 기준정보에서 새 버전을 발행한다.
+                        entry.id === 'coordinate'
+                        ? t('layoutEditor.tools.coordinateElsewhere')
+                        : t('layoutEditor.tools.comingSoon', {
+                            name: t(`layoutEditor.tools.${entry.id}`),
+                          })
+                  }
+                >
+                  <span>
+                    <IconButton
+                      aria-label={t(`layoutEditor.tools.${entry.id}`)}
+                      disabled={locked}
+                      color={active ? 'primary' : 'default'}
+                      onClick={() => {
+                        if (entry.id === 'delete') handleDelete();
+                        else if (entry.id !== 'coordinate') chooseTool(entry.id);
+                      }}
+                      sx={{
+                        width: 36,
+                        height: 36,
+                        border: 1,
+                        borderColor: active ? 'primary.main' : 'transparent',
+                        bgcolor: active ? 'probe.bgSelected' : undefined,
+                      }}
+                    >
+                      <Icon fontSize="small" />
+                    </IconButton>
+                  </span>
+                </Tooltip>
+              );
+            })}
+          </Paper>
+          </Box>
         </Box>
 
         {/* 속성 패널 — 선택 종류별 형태 */}
@@ -949,7 +938,8 @@ export default function LayoutEditorView() {
           spacing={1.5}
           sx={{
             flex: 'none',
-            width: 300,
+            // 348(디자인 답 6).
+            width: 348,
             p: 2.25,
             borderLeft: 1,
             borderColor: 'divider',

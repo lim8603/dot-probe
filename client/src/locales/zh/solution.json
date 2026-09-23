@@ -1761,7 +1761,9 @@
       "links": "链路",
       "ports": "货口",
       "equipments": "设备",
-      "toggle": "切换{{name}}显示"
+      "toggle": "切换{{name}}显示",
+      "shown": "显示",
+      "hidden": "隐藏"
     },
     "properties": {
       "title": "属性",

@@ -749,7 +749,8 @@ test('선택 도구 Modify — 쓰기 모드에서 꼭짓점 드래그가 영역
   await page.getByRole('button', { name: '선택', exact: true }).click();
 
   const before = await zoneRing(page);
-  await dragZoneVertex(page, [100, 100]);
+  // 오른쪽 위 꼭짓점을 끈다 — 왼쪽 아래는 좁은 창에서 미니맵 밑으로 들어갈 수 있다(판정 대상은 「끌기가 영역을 바꾼다」).
+  await dragZoneVertex(page, [260, 220]);
   expect(await zoneRing(page)).not.toEqual(before);
 });
 

@@ -1761,7 +1761,9 @@
       "links": "링크",
       "ports": "포트",
       "equipments": "설비",
-      "toggle": "{{name}} 표시 전환"
+      "toggle": "{{name}} 표시 전환",
+      "shown": "보임",
+      "hidden": "숨김"
     },
     "properties": {
       "title": "속성",

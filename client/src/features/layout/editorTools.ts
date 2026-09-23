@@ -56,3 +56,12 @@ export const EDITOR_TOOLS: EditorToolEntry[] = [
 export const OVERLAY_LAYER_KEYS = ['zones', 'links', 'nodes', 'ports', 'equipments'] as const;
 
 export type OverlayLayerKey = (typeof OVERLAY_LAYER_KEYS)[number];
+
+/** 레이어 레일의 글리프 = 그 레이어를 그리는 도구의 글리프(icon-map §4 재사용 · 디자인 답 6). */
+export const OVERLAY_LAYER_ICONS: Record<OverlayLayerKey, SvgIconComponent> = {
+  zones: PentagonOutlinedIcon,
+  links: LinearScaleIcon,
+  nodes: NodeIcon,
+  ports: InputIcon,
+  equipments: EquipmentIcon,
+};
