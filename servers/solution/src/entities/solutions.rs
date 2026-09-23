@@ -1274,8 +1274,9 @@ async fn clone_solution(
     Ok((StatusCode::CREATED, Json(row)))
 }
 
-/// What the three MS-006 checks record until their engines exist.
-const NO_ENGINE: &str = "MS-006 — 시뮬레이션 엔진 착수 전이라 검사하지 않았습니다";
+/// What the three MS-006 checks record until their engines exist — screen words
+/// only, no work-item id (the client shows this string as is).
+const NO_ENGINE: &str = "시뮬레이션 엔진이 아직 없어 검사하지 않았습니다";
 
 /// The layout side of the gate (ADR-075 items `route_connected` and
 /// `background_assembles`), plus the assembled pack when everything held —
