@@ -17,6 +17,7 @@
 //! | Safety | only a person approves a first install (the fleet does not know the machine yet) |
 //! | Boundary | archive entries cannot leave the install folder |
 //! | Recovery | when the new version does not come up, the agent returns to the old one by itself |
+//! | Recovery | reinstalling the current version is refused, so the running copy is never wiped |
 // Integration-test binary: `clippy.toml`'s allow-*-in-tests reaches `#[test]` functions but
 // not the fixture helpers they call, and a panic in setup is this suite failing.
 #![allow(clippy::expect_used, clippy::unwrap_used)]
@@ -524,6 +525,82 @@ async fn a_requested_rollback_returns_to_the_previous_version() {
     .expect("json");
     assert_eq!(pointer["version"], "1.0.0");
     assert!(pointer["previous_version"].is_null());
+
+    let _ = host.supervisor.stop(PACKAGE).await;
+}
+
+/// Installing the version that is already current is refused before anything is unpacked:
+/// unpacking would wipe the running version's folder and leave nothing to roll back to.
+#[tokio::test]
+async fn reinstalling_the_current_version_is_refused_and_leaves_it_running() {
+    let host = host("same-version");
+    let port = free_port().await;
+    let first = stage(&host.store, "1.0.0", &release_zip(port));
+    let (tx, drain) = sink();
+    install::run(
+        &host.store,
+        &trusted(),
+        &host.supervisor,
+        &host.install_root,
+        &BTreeMap::new(),
+        &command(&first, pb::SafetyBasis::HumanAtSite, port),
+        &tx,
+    )
+    .await
+    .expect("first install");
+    drop(tx);
+    let _ = drain.await;
+
+    let again = stage(&host.store, "1.0.0", &release_zip(port));
+    let (tx, drain) = sink();
+    let err = install::run(
+        &host.store,
+        &trusted(),
+        &host.supervisor,
+        &host.install_root,
+        &BTreeMap::new(),
+        &command(&again, pb::SafetyBasis::HumanAtSite, port),
+        &tx,
+    )
+    .await
+    .expect_err("the same version is already current");
+    drop(tx);
+    let _ = drain.await;
+
+    assert!(matches!(err, InstallError::Invalid(_)), "{err}");
+    assert!(
+        err.to_string().contains("already the current version"),
+        "{err}"
+    );
+
+    // The running version's folder is untouched and the pointer did not move.
+    let site = host.install_root.join(PACKAGE);
+    assert!(
+        site.join("versions")
+            .join("1.0.0")
+            .join(runner_name())
+            .exists()
+    );
+    let pointer: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(site.join("current.json")).expect("pointer"))
+            .expect("json");
+    assert_eq!(pointer["version"], "1.0.0");
+    assert!(pointer["previous_version"].is_null());
+
+    let peer = probe_agent_server::peers::client::PeerClient::connect_lazy(
+        PACKAGE,
+        &format!("http://127.0.0.1:{port}"),
+    )
+    .expect("peer address");
+    let mut answered = false;
+    for _ in 0..150 {
+        if peer.alive().await.is_some() {
+            answered = true;
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert!(answered, "the current version must still be serving");
 
     let _ = host.supervisor.stop(PACKAGE).await;
 }

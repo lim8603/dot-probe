@@ -239,6 +239,7 @@ pub async fn run(
     reconcile_with_command(&manifest, &package, command.manifest.as_ref())?;
     let site = InstallSite::new(&manifest.site_dir(install_root, &package)?);
     let previous = site.current()?;
+    refuse_current_version(&package, previous.as_ref(), &staged.version)?;
     let version_dir = site.version_dir(&staged.version)?;
 
     // (4) Unpack. The new version gets its own folder; overwriting would leave nothing to
@@ -516,6 +517,24 @@ fn reconcile_with_command(
         .into());
     }
     Ok(())
+}
+
+/// Refuses to install the version that is already current.
+///
+/// Unpacking clears the version folder, so the same version would wipe the running copy and
+/// leave nothing to roll back to. The pointer moves only after `Alive`, so a version that
+/// failed to start is not current and can be installed again.
+fn refuse_current_version(
+    package: &str,
+    current: Option<&CurrentInstall>,
+    version: &str,
+) -> Result<(), InstallError> {
+    match current {
+        Some(c) if c.version == version => Err(InstallError::Invalid(format!(
+            "{package} {version} is already the current version — install a different version or roll back"
+        ))),
+        _ => Ok(()),
+    }
 }
 
 /// Unpacks the archive. Every entry is checked to stay inside the install folder.
