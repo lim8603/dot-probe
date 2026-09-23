@@ -479,8 +479,8 @@ async fn first_boot_seeds_both_bootstrap_seats() {
 
 /// Master #189: a role is handed out only by someone at or above it, and an
 /// account is edited only by someone at or above its rung — so the Developer
-/// seat is minted and edited by Developers alone. An Administrator gets 403 on
-/// both sides; a Developer reaches every rung.
+/// seat is minted, edited, re-passworded, locked and deleted by Developers
+/// alone. An Administrator gets 403 on each; a Developer reaches every rung.
 #[tokio::test]
 async fn role_assignment_stays_within_actor_reach() {
     let Some(app) = router().await else {
@@ -513,6 +513,29 @@ async fn role_assignment_stays_within_actor_reach() {
     );
     let id = body["id"].as_str().expect("id").to_owned();
     let uri = format!("/api/v1/users/{id}");
+
+    // Password, lock and delete act on the account too — an Administrator
+    // resetting a Developer's password would otherwise sign in as one.
+    for (method, path, body) in [
+        (
+            "PUT",
+            format!("{uri}/password"),
+            Some(json!({ "password": "pw654321" })),
+        ),
+        (
+            "PUT",
+            format!("{uri}/lock"),
+            Some(json!({ "locked": true })),
+        ),
+        ("DELETE", uri.clone(), None),
+    ] {
+        let (status, resp) = send(&app, method, &path, body, Some(&admin)).await;
+        assert_eq!(
+            status,
+            StatusCode::FORBIDDEN,
+            "admin {method} {path} on a developer: {resp}"
+        );
+    }
 
     // Editing an account above one's own rung is refused even when the new
     // role would be within reach — that is the demotion hole.

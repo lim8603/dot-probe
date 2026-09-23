@@ -46,6 +46,27 @@ const SPEC: ListSpec = ListSpec {
 /// row still exists ⇒ the `If-Match` predicate failed (412); missing or
 /// logically deleted ⇒ 404 (BR-SOL-05 semantics, unlike the generic
 /// `page::stale_or_missing` which would report a deleted user as 412).
+/// Every write that acts on an existing account needs its current rung within
+/// the actor's reach — password and lock included, or an Administrator could
+/// reset a Developer's password and sign in as that Developer.
+async fn require_target_within_reach(
+    conn: &mut sqlx::PgConnection,
+    user: &AuthUser,
+    id: Uuid,
+    what: &str,
+) -> ApiResult<()> {
+    let role: Option<String> = sqlx::query_scalar(
+        "SELECT role FROM users WHERE id = $1 AND state <> 'Deleted' FOR UPDATE",
+    )
+    .bind(id)
+    .fetch_optional(&mut *conn)
+    .await?;
+    match role.as_deref() {
+        Some(role) => require_role_within_reach(user, role, what),
+        None => Ok(()),
+    }
+}
+
 async fn stale_or_missing_user(state: &AppState, id: Uuid) -> ApiError {
     let exists: Result<Option<i32>, sqlx::Error> =
         sqlx::query_scalar("SELECT 1 FROM users WHERE id = $1 AND state <> 'Deleted'")
@@ -178,6 +199,13 @@ async fn set_password(
     validate_password(&body.password)?;
     let hash = hash_password(&body.password)?;
     let mut tx = state.pool.begin().await?;
+    require_target_within_reach(
+        &mut tx,
+        &user,
+        id,
+        "setting the password of an account holding",
+    )
+    .await?;
     let updated = sqlx::query(
         "UPDATE users SET password_hash = $2, updated_at = now()
          WHERE id = $1 AND state <> 'Deleted'",
@@ -218,6 +246,7 @@ async fn set_lock(
         ));
     }
     let mut tx = state.pool.begin().await?;
+    require_target_within_reach(&mut tx, &user, id, "locking an account holding").await?;
     let row = sqlx::query_as::<_, User>(
         "UPDATE users SET locked_until = $2, failed_login_count = 0, updated_at = now()
          WHERE id = $1 AND state <> 'Deleted'
@@ -534,6 +563,7 @@ async fn delete(
         ));
     }
     let mut tx = state.pool.begin().await?;
+    require_target_within_reach(&mut tx, &user, id, "deleting an account holding").await?;
     let deleted: Option<(Uuid, String)> = sqlx::query_as(
         "UPDATE users SET state = 'Deleted', updated_at = now()
          WHERE id = $1 AND state <> 'Deleted'

@@ -425,6 +425,7 @@
       "lockedUntil": "Locked until",
       "contact": "Contact",
       "outOfReach": "A {{role}} account cannot be changed with {{viewer}} rights",
+      "selfBlocked": "You cannot delete or lock your own account",
       "roleNote": "Changing the role changes the permission table with it",
       "lockedIndefinite": "Locked by administrator (indefinite)",
       "notLocked": "Not locked",

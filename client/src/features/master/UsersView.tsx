@@ -888,7 +888,18 @@ export default function UsersView() {
             onAdd={canManage ? openCreate : undefined}
             // 편집은 카드 안(헤더 「편집」) — 목록 행에는 삭제만.
             onDelete={canManage ? (id) => void edit.openDelete(id) : undefined}
-            deletableRow={(row) => row.id !== selfId && row.state !== 'Deleted'}
+            deletableRow={(row) => row.state !== 'Deleted'}
+            // 서버와 같은 선: 자기 계정 · 자기보다 높은 계정은 지울 수 없다 — 사유는 툴팁.
+            deleteBlockedReason={(row) =>
+              row.id === selfId
+                ? t('users.detail.selfBlocked')
+                : !withinReach(row.role)
+                  ? t('users.detail.outOfReach', {
+                      role: t(`users.roles.${row.role}`, { defaultValue: row.role }),
+                      viewer: selfRoleLabel,
+                    })
+                  : null
+            }
           />
         }
         detail={
