@@ -94,7 +94,7 @@
 | # | 범위 | 방법 | 게이트 |
 |---|---|---|---|
 | **S0** | 규칙 · 도구 · 파일럿 | ✅ 규칙 = 스킬 `code-comments`(`5f351159` · 파일럿 뒤 확인 둘 추가 `bdf5e4cd`) · ✅ G3 `comment_only_diff.py` · G5 `comment_lint.py`(기준선 한글 10,377 · 추적 1,984) · G6 eslint 빈 줄(`1ebca917`) · ✅ 파일럿 = `core/probe-tls`(한글 195줄이 있어 `probe-math` 대신 · `badcc31b`) + `client/src/components/master`(`879dd47a`) — 주석 줄 275 → 249 · 420 → 384(각 -10%) · 사실과 다른 주석 둘 · 엉뚱한 선언에 붙은 문서 주석 하나를 고침 · **Master 밀도 확정 대기** | 파일럿 diff Master 승인 |
-| **S1** | `core/*` 11 · `ports/*` 12 | 크레이트 하나 = 에이전트 하나(병렬 4~6) · 크레이트별 커밋 | G3 통과 · `cargo fmt --check` · `clippy --all-targets -D warnings` · `cargo test --doc` · `cargo doc` 링크 0 |
+| **S1** | `core/*` 11 · `ports/*` 12 | ✅ **Done (#213)** — analyst-opus 다섯 병렬(약 120만 토큰) · 커밋 `85c257f7` · `631c5a11` · `c7865634` · `3963ca69` · `93794bb6` · `a1275925` · `d8874bf7` + 저장소 전체 `reason` 문자열 29 · Cargo `description` 19 추적 흔적 걷기 `4043eb10`. 게이트 = clippy 0 · 테스트 1,447 / 48 바이너리 · rustdoc `-D warnings` 0(원래 있던 깨진 링크 16 포함 수정) · fmt. 사실과 달라 고친 주석 약 70건(없는 필드 · 함수 · 테스트 · 경로 인용, 「lock-free」 인 Mutex, 수치 오류 2^53 ms · 5.8 billion years, 뒤바뀐 브레이크 피드백 등). 사고 1 = `recomment.py` 블록 겹침으로 `#[derive` 의 `#` 소실 → 판정기가 잡고 도구가 겹침을 거절하도록 수정 | 판정기 · clippy · test · doc |
 | **S2** | `plugins/*` · `proto/*.proto` · `servers/agent` · `robot` · `order-sim` · `deploy/` | 같은 방식 | S1 과 같음 + order-sim OpenAPI 재생성 |
 | **S3** | `servers/fleet` | 모듈 묶음별 에이전트(38 파일 · 주석 5,146) | S1 + `fleet-openapi` 재생성 · 일치 테스트 |
 | **S4** | `servers/solution` | 모듈 묶음별(`entities` 를 몇 갈래로 · 171 파일 · 주석 8,134) | S1 + `solution-openapi` 재생성 + `gen:api` · 일치 테스트 |
