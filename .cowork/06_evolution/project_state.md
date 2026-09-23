@@ -77,7 +77,7 @@
 
 > 다음 세션이 바로 시작할 수 있도록 1~3개 우선 행동만 남긴다.
 
-**▶ 다음 (#213 · TASK-189 Done · TASK-190 계획 승인) = ① TASK-190 — S0 · S1(core · ports) Done · 밀도 = A + 호출처 목록 금지(Master). 다음 = **S2**(plugins · proto · agent · robot · order-sim · deploy) → S3 fleet → S4 solution(OpenAPI 재생성) → S5 client → S7. 슬라이스마다 소모를 먼저 알린다 · 에이전트는 커밋 없이, 게이트는 오케스트레이터가 모아서. ② TASK-192 서버 발 문구 다국어화(ADR-076 · TASK-190 뒤). ③ TASK-191 자가 등록 + 관리자 활성화(Plan → Approve 부터 · 로그인 전 쓰기 경로라 보안 먼저). ④ TASK-165 S5 는 MS-006 · TASK-134 대기. 시드 재승격 요령 = 라이브 시드 SQL 삭제(`promotion_gates` · `audit_log` · `solutions`) → `npx playwright test --project=seed` → `promotion_gates.checks` 로 판정 확인.
+**▶ 다음 (#213 · TASK-189 Done · TASK-190 계획 승인) = ① TASK-190 — S0 · S1(core · ports) · S2(plugins · proto · agent · robot · order-sim · deploy) Done · 밀도 = A + 호출처 목록 금지(Master). 다음 = **S3 fleet**(fleet-openapi 재생성 · 원래 깨진 rustdoc 링크 9) → S4 solution(OpenAPI 재생성 · 깨진 링크 11) → S5 client → S7. 슬라이스마다 소모를 먼저 알린다 · 에이전트는 커밋 없이, 게이트는 오케스트레이터가 모아서. ② TASK-192 서버 발 문구 다국어화(ADR-076 · TASK-190 뒤). ③ TASK-191 자가 등록 + 관리자 활성화(Plan → Approve 부터 · 로그인 전 쓰기 경로라 보안 먼저). ④ TASK-165 S5 는 MS-006 · TASK-134 대기. 시드 재승격 요령 = 라이브 시드 SQL 삭제(`promotion_gates` · `audit_log` · `solutions`) → `npx playwright test --project=seed` → `promotion_gates.checks` 로 판정 확인.
 
 상시 —
 💬 **비교 · 배포 · 관제 규칙은 묶어서 나중에 = B60** (Master #198) — 기본 기능이 어느 정도 완료되면 한 번에 재검토한다.
@@ -154,6 +154,9 @@
 | **B76** | **TASK-189 Master 디자인 검수** — TASK-189(S1 · S2 · S3 · 리뷰 R1~R26)는 #213 에 닫혔다. Master 가 화면을 보고 미진한 점을 한 번에 넘기면 그 세션이 반영한다. 함께 이월 = 잔차 §F 「남김」 셋: 편집기 브라우저 「뒤로」 막기(data router 전환) · 작업양식 스텝 「동작」 콤보(동작 카탈로그 필요) · 벨 배지는 관제 화면 밖에서 0. 근거 = [TASK-189_residuals.md](../04_implementation/tasks/TASK-189_residuals.md) §F | Master 검수 목록 전달 | #213 |
 | **B77** | **supervisor 가 joystick · attachment · device 스레드의 heartbeat 를 보지 않는다** — `core/probe-runtime/src/process.rs` 는 Safety · Control 둘만 등록한다. 나머지 스레드는 supervisor 기동 뒤에 spawn 되어 등록할 경로가 없다(설계 사안: 늦게 붙는 스레드의 등록 API 또는 기동 순서 변경) | 실 장치 스레드 멈춤 사고 또는 robot 서버 안전 경화 | #213 |
 | **B78** | **PDH(Windows 디스크 I/O) 첫 유효 표본을 한 번 더 버린다** — `core/probe-system/src/io_backend.rs` 의 `try_new` 가 이미 한 번 수집해 두는데 `sample()` 이 `warmed` 로 두 번째 표본까지 버린다. 첫 I/O 수치가 한 주기 늦을 뿐 값은 맞다 | probe-system 을 다시 만질 때 | #213 |
+| **B79** | **Fleet 전체 비상정지가 conduit(gRPC · MQTT) 로봇에 닿지 않는다** — `probe-fleet-interface-conduit` 두 어댑터의 `interrupt` 가 로봇에 아무것도 보내지 않고 `Accepted` 를 돌려준다(`conduit.proto` 에 인터럽트 메시지가 없다). Fleet 는 안전 방송 · 수신 지연(`Lagged`) 때 모든 세션에 `EmergencyStop` 을 부르므로, stub 로봇만 실제로 멈춘다. 필요 = proto 인터럽트 rpc/토픽 · 로봇 쪽 처리 · 전달 실패 시 거절 응답 | 실 로봇 연결 전(안전 경화) — **Master 우선순위 결정** | #213 |
+| **B80** | **hierarchical-mppi 참조 크레이트의 설계 결함 셋**(소비자 0 · 기본 모델 navigation = stub 이라 실행 영향 없음) — ① U턴 필렛(175°–180°)의 중심이 접점에서 r√2 떨어져 호가 끝점을 지나지 않고 거의 한 바퀴를 돈다(`smoother.rs` · 기하 재정의 필요) ② `TwirlingCost` · `ConstraintCost` 가 제어 벡터의 축 뜻을 모른다(DoubleSteer `ω_rear` 만 회전으로 봄 · Mecanum `vy` 를 각속도로 봄 → CostContext 에 kinematics 필요). A* 방향 벌점 근사는 문서화된 절충이라 제외 | 이 크레이트를 로봇 모델에 처음 조립할 때 | #213 |
+| **B81** | **reflector 검출의 저역 필터가 가장자리 빔에 배경 거리를 섞는다** — 기본값 `low_pass_filter: true` 에서 반사판 가장자리 빔이 뒤 배경(20 m)과 평균되어 거리가 크게 부푼다(합성 스캔에서 약 8.75 m). 지금은 런타임이 스캔을 넣지 않아(`control_thread.rs` `scan: None`) 무증상 — 실 스캐너 데이터로 편향이 문제인지 확인 | 스캐너 배선 시 | #213 |
 | **B56** | **로봇 초기 위치가 글로벌 개체(`seed_pose`)에 있다** — 배치 성격 → 편집기에서 배정 로봇의 초기 위치 | 복수 솔루션이 같은 로봇을 다른 자리에서 시작할 때 | #182 |
 | **B17** | **2차 뎁스 시안 백로그 트리**(34건 · ★14) — JIT 라 미리 소진하지 않는다 | 해당 화면 착수 직전 | #086 → #117 |
 
