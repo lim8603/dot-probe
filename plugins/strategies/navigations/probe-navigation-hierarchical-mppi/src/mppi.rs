@@ -519,8 +519,9 @@ impl CostFn for SmoothnessCost {
     }
 }
 
-/// Penalizes backward motion (for non-holonomic robots), only when the
-/// endpoint is within `threshold` (m) of the goal.
+/// Penalizes backward motion (for non-holonomic robots) while the endpoint is
+/// farther than `threshold` (m) from the goal; within it, reversing is free so
+/// the robot can make its final adjustment.
 pub struct PreferForwardCost {
     pub weight: f64,
     pub threshold: f64,
@@ -549,7 +550,7 @@ impl CostFn for PreferForwardCost {
             return 0.0;
         };
         let dist = ((ctx.goal.x - end[0]).powi(2) + (ctx.goal.y - end[1]).powi(2)).sqrt();
-        if dist > self.threshold {
+        if dist <= self.threshold {
             return 0.0;
         }
         let backward: f64 = ctrl
@@ -953,7 +954,7 @@ impl NavigationPort for MppiNavigator {
 
         self.last_output = NavigationOutput {
             velocity: cmd,
-            remaining_waypoints: self.path.len(),
+            remaining_waypoints: remaining_waypoints(state[0], state[1], &self.path),
             goal_reached: false,
             timestamp_ms: input.timestamp_ms,
         };
@@ -997,12 +998,11 @@ fn normalize_angle(a: f64) -> f64 {
     r
 }
 
-/// Returns the direction angle of the path segment nearest to a point.
-fn nearest_segment_angle(x: f64, y: f64, path: &[Waypoint]) -> f64 {
-    debug_assert!(path.len() >= 2);
-    let mut best_dist = f64::INFINITY;
-    let mut best_angle = 0.0;
-    for seg in path.windows(2) {
+/// Index of the path segment (`path[i]` → `path[i + 1]`) nearest to a point,
+/// or `None` for a path with fewer than two waypoints.
+fn nearest_segment(x: f64, y: f64, path: &[Waypoint]) -> Option<usize> {
+    let mut best: Option<(usize, f64)> = None;
+    for (i, seg) in path.windows(2).enumerate() {
         let dx = seg[1].x - seg[0].x;
         let dy = seg[1].y - seg[0].y;
         let seg_len_sq = dx * dx + dy * dy;
@@ -1015,12 +1015,25 @@ fn nearest_segment_angle(x: f64, y: f64, path: &[Waypoint]) -> f64 {
         let px = seg[0].x + t_clamped * dx;
         let py = seg[0].y + t_clamped * dy;
         let dist = (x - px).powi(2) + (y - py).powi(2);
-        if dist < best_dist {
-            best_dist = dist;
-            best_angle = dy.atan2(dx);
+        if best.is_none_or(|(_, d)| dist < d) {
+            best = Some((i, dist));
         }
     }
-    best_angle
+    best.map(|(i, _)| i)
+}
+
+/// Returns the direction angle of the path segment nearest to a point.
+fn nearest_segment_angle(x: f64, y: f64, path: &[Waypoint]) -> f64 {
+    debug_assert!(path.len() >= 2);
+    nearest_segment(x, y, path).map_or(0.0, |i| {
+        (path[i + 1].y - path[i].y).atan2(path[i + 1].x - path[i].x)
+    })
+}
+
+/// Waypoints still ahead of a point: those after the start of the nearest
+/// segment. A path too short to have a segment counts whole.
+fn remaining_waypoints(x: f64, y: f64, path: &[Waypoint]) -> usize {
+    nearest_segment(x, y, path).map_or(path.len(), |i| path.len() - (i + 1))
 }
 
 // ══════════════════════════════════════════════════════════════════════
@@ -1354,6 +1367,36 @@ mod tests {
         assert!(cost_fn.cost(&near, &[[0.0; 3]], &ctx) > 0.0);
     }
 
+    #[test]
+    // A cost that does not apply returns a literal `0.0`.
+    #[allow(clippy::float_cmp)]
+    fn prefer_forward_penalizes_reversing_away_from_the_goal_only() {
+        let cost_fn = PreferForwardCost {
+            weight: 5.0,
+            threshold: 0.5,
+        };
+        let grid = empty_grid();
+        let goal = Pose::new(10.0, 0.0, 0.0);
+        let ctx = CostContext {
+            grid: &grid,
+            path: &[],
+            goal,
+            dt: 0.05,
+            ctrl_dim: 2,
+        };
+        let reverse = [[-0.5, 0.0, 0.0]; 4];
+        let forward = [[0.5, 0.0, 0.0]; 4];
+
+        // Endpoint 10 m from the goal: reversing is penalized, driving forward is not.
+        let far = [[0.0, 0.0, 0.0], [0.0, 0.0, 0.0]];
+        assert!(cost_fn.cost(&far, &reverse, &ctx) > 0.0);
+        assert_eq!(cost_fn.cost(&far, &forward, &ctx), 0.0);
+
+        // Endpoint 0.4 m from the goal: reversing is allowed for the final adjustment.
+        let near = [[0.0, 0.0, 0.0], [9.6, 0.0, 0.0]];
+        assert_eq!(cost_fn.cost(&near, &reverse, &ctx), 0.0);
+    }
+
     // ── MppiNavigator (NavigationPort) tests ──────────────────────────
 
     fn make_navigator() -> MppiNavigator {
@@ -1403,6 +1446,32 @@ mod tests {
         assert!(out.velocity.linear > 0.0, "should move toward goal");
         assert!(!out.goal_reached);
         assert!(nav.has_goal());
+    }
+
+    #[test]
+    fn navigator_remaining_waypoints_shrink_as_the_path_is_followed() {
+        use probe_navigation::NavigationPort;
+        let mut nav = make_navigator();
+        nav.set_goal(Pose::new(3.0, 0.0, 0.0)).expect("set goal");
+        nav.set_path(vec![
+            Waypoint::new(0.0, 0.0),
+            Waypoint::new(1.0, 0.0),
+            Waypoint::new(2.0, 0.0),
+            Waypoint::new(3.0, 0.0),
+        ]);
+        let at = |x: f64| NavigationInput {
+            pose: Pose::new(x, 0.0, 0.0),
+            velocity: VelocityCommand::ZERO,
+            nearest_obstacle: f64::INFINITY,
+            timestamp_ms: 100,
+        };
+
+        // On the first segment every waypoint but the start is still ahead.
+        nav.update(&at(0.2)).expect("nav update");
+        assert_eq!(nav.output().remaining_waypoints, 3);
+        // On the last segment only the goal is left.
+        nav.update(&at(2.5)).expect("nav update");
+        assert_eq!(nav.output().remaining_waypoints, 1);
     }
 
     #[test]

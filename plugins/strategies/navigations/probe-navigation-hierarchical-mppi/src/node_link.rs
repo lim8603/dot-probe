@@ -388,7 +388,8 @@ impl NodeLinkFollower {
     }
 
     fn compute_transition(&self) -> TransitionMode {
-        // First visit: no prior segment to compute angle from — use safe default.
+        // Until the first arrival the robot has not been seen on the route, so
+        // it may not be on the incoming link yet: safe default.
         if self.first_visit {
             return TransitionMode::StopAndTurn;
         }
@@ -691,11 +692,22 @@ mod tests {
     #[test]
     fn follower_transition_stop_and_turn() {
         let mut f = NodeLinkFollower::new(NodeLinkConfig::default());
-        f.set_route(make_angled_route());
+        // A → B → C → D straight, then a 90° turn at D toward E.
+        f.set_route(vec![
+            WindowNode::new("A", 0.0, 0.0, 0.0),
+            WindowNode::new("B", 1.0, 0.0, 0.0),
+            WindowNode::new("C", 2.0, 0.0, 0.0),
+            WindowNode::new("D", 3.0, 0.0, 0.0),
+            WindowNode::new("E", 3.0, 2.0, std::f64::consts::FRAC_PI_2),
+        ]);
 
-        // Targeting B with a 90° bend ahead. Note: still before the first
-        // arrival, so the first-visit default also yields StopAndTurn.
+        // Arriving at B ends the first visit; the bends below come from geometry.
         f.update(&Pose::new(1.0, 0.0, 0.0));
+        f.update(&Pose::new(1.5, 0.0, 0.0)); // B → C, straight on through C
+        assert_ne!(f.link_progress().transition, TransitionMode::StopAndTurn);
+
+        f.update(&Pose::new(2.0, 0.0, 0.0)); // arrive at C
+        f.update(&Pose::new(2.5, 0.0, 0.0)); // C → D, 90° turn at D
         assert_eq!(
             f.link_progress().transition,
             TransitionMode::StopAndTurn,
