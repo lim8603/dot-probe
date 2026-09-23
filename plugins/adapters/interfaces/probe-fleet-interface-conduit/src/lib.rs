@@ -265,7 +265,7 @@ impl FleetInterfacePort for ConduitAdapter {
             .lock()
             .expect("poisoned")
             .take()
-            .expect("subscribe_state called twice (exactly-once contract, TASK-152 ④)")
+            .expect("subscribe_state called twice (exactly-once contract)")
     }
 
     fn subscribe_events(&self) -> mpsc::Receiver<RobotTaskEvent> {
@@ -273,7 +273,7 @@ impl FleetInterfacePort for ConduitAdapter {
             .lock()
             .expect("poisoned")
             .take()
-            .expect("subscribe_events called twice (exactly-once contract, TASK-152 ④)")
+            .expect("subscribe_events called twice (exactly-once contract)")
     }
 }
 
@@ -767,7 +767,7 @@ impl FleetInterfacePort for MqttConduitAdapter {
             .lock()
             .expect("poisoned")
             .take()
-            .expect("subscribe_state called twice (exactly-once contract, TASK-152 ④)")
+            .expect("subscribe_state called twice (exactly-once contract)")
     }
 
     fn subscribe_events(&self) -> mpsc::Receiver<RobotTaskEvent> {
@@ -775,7 +775,7 @@ impl FleetInterfacePort for MqttConduitAdapter {
             .lock()
             .expect("poisoned")
             .take()
-            .expect("subscribe_events called twice (exactly-once contract, TASK-152 ④)")
+            .expect("subscribe_events called twice (exactly-once contract)")
     }
 }
 

@@ -435,14 +435,14 @@ impl FleetInterfacePort for ScriptedPort {
             .lock()
             .unwrap()
             .take()
-            .expect("subscribe_state called twice (exactly-once contract, TASK-152 ④)")
+            .expect("subscribe_state called twice (exactly-once contract)")
     }
     fn subscribe_events(&self) -> Receiver<RobotTaskEvent> {
         self.event_rx
             .lock()
             .unwrap()
             .take()
-            .expect("subscribe_events called twice (exactly-once contract, TASK-152 ④)")
+            .expect("subscribe_events called twice (exactly-once contract)")
     }
 }
 

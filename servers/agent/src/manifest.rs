@@ -180,7 +180,7 @@ pub enum ManifestError {
     /// 압축물에 `probe-manifest.json` 이 없다 — **이건 Probe 릴리즈가 아니다.**
     #[error(
         "the archive has no `{0}` at its root — a Probe release declares its install procedure \
-         there (ADR-048 Amendment 1)"
+         there (ADR-048)"
     )]
     NoManifest(&'static str),
     /// 우리가 모르는 매니페스트 판이다.

@@ -171,7 +171,7 @@ pub async fn run(
         // 받았다고 믿는다 (#144 D1 — 그 칸은 외부 미러를 위한 자리 표시다).
         return Err(StageError::Unsupported(format!(
             "download_url `{}` is not implemented — the agent pulls bytes over \
-             ReleaseDeliveryService (TASK-064 ③ D1)",
+             ReleaseDeliveryService",
             command.download_url.trim()
         )));
     }

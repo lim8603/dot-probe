@@ -146,7 +146,7 @@ pub fn admit(known: bool, basis: SafetyBasis) -> Result<(), InstallError> {
         (false, SafetyBasis::HumanAtSite) => Ok(()),
         (false, SafetyBasis::FleetPrepared) => Err(InstallError::Held {
             reason: "first install on this host: the fleet cannot have prepared safety for a \
-                     machine it does not know yet — a person has to click (ADR-046 §3, TASK-065)"
+                     machine it does not know yet — a person has to click (ADR-046 §3)"
                 .to_owned(),
             retry_after_secs: 0,
         }),

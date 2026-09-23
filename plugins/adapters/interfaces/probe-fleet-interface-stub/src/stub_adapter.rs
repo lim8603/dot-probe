@@ -272,7 +272,7 @@ impl FleetInterfacePort for StubAdapter {
             .lock()
             .expect("poisoned")
             .take()
-            .expect("subscribe_state called twice (exactly-once contract, TASK-152 ④)")
+            .expect("subscribe_state called twice (exactly-once contract)")
     }
 
     fn subscribe_events(&self) -> mpsc::Receiver<RobotTaskEvent> {
@@ -280,7 +280,7 @@ impl FleetInterfacePort for StubAdapter {
             .lock()
             .expect("poisoned")
             .take()
-            .expect("subscribe_events called twice (exactly-once contract, TASK-152 ④)")
+            .expect("subscribe_events called twice (exactly-once contract)")
     }
 
     /// Step the in-process virtual robot so the Fleet runtime can drive a
