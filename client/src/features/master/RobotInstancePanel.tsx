@@ -29,6 +29,7 @@ import { useOrganizations } from './useOrganizations';
 import { useBatchPrefix } from '../settings/useSettings';
 import { useOverlayDocument } from '../layout/useOverlayDocument';
 import { isFixedKind, robotKindOf } from './robotKind';
+import { withUnit } from '../../components/master/withUnit';
 
 type RobotModel = components['schemas']['RobotModel'];
 type RobotInstance = components['schemas']['RobotInstance'];
@@ -612,7 +613,7 @@ export default function RobotInstancePanel({
                 render={({ field, fieldState }) => (
                   <TextField
                     {...field}
-                    label={t(fixed ? fixedKey : mobile)}
+                    {...withUnit(t(fixed ? fixedKey : mobile))}
                     error={!!fieldState.error}
                     helperText={
                       fieldState.error?.message ??

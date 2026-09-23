@@ -36,6 +36,7 @@ import { useAppDispatch } from '../../app/hooks';
 import { notificationEnqueued } from '../ui/uiSlice';
 import { ApiError, type components } from '../../api/types';
 import { SearchField } from '../../components/master/FilterField';
+import { withUnit } from '../../components/master/withUnit';
 
 type Payload = components['schemas']['Payload'];
 type UpsertPayload = components['schemas']['UpsertPayload'];
@@ -571,7 +572,7 @@ export default function PayloadsView() {
             render={({ field, fieldState }) => (
               <TextField
                 {...field}
-                label={t('payloads.form.weight')}
+                {...withUnit(t('payloads.form.weight'))}
                 fullWidth
                 error={!!fieldState.error}
                 helperText={fieldState.error?.message}
@@ -584,7 +585,7 @@ export default function PayloadsView() {
             render={({ field, fieldState }) => (
               <TextField
                 {...field}
-                label={t('payloads.form.volume')}
+                {...withUnit(t('payloads.form.volume'))}
                 fullWidth
                 error={!!fieldState.error}
                 helperText={fieldState.error?.message}

@@ -106,7 +106,7 @@ export default function SchemaFields<T extends FieldValues>({
                       input: {
                         inputMode: field.kind === 'number' ? 'decimal' : undefined,
                         endAdornment: field.unit ? (
-                          <InputAdornment position="end">{field.unit}</InputAdornment>
+                          <InputAdornment position="end" className="probe-unit">{field.unit}</InputAdornment>
                         ) : undefined,
                       },
                     }}

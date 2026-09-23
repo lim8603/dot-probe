@@ -37,6 +37,7 @@ import { ROBOT_KINDS, type RobotKind, drivesFor, familyOf, isFixedKind, robotKin
 import { useBatchPrefix } from '../settings/useSettings';
 import { FilterSelect, SearchField } from '../../components/master/FilterField';
 import { MONO_FONT } from '../../theme/theme';
+import { withUnit } from '../../components/master/withUnit';
 
 type RobotModel = components['schemas']['RobotModel'];
 type UpsertRobotModel = components['schemas']['UpsertRobotModel'];
@@ -603,12 +604,11 @@ export default function RobotsView() {
             render={({ field, fieldState }) => (
               <TextField
                 {...field}
-                label={t('robots.form.maxPayloadKg')}
+                {...withUnit(t('robots.form.maxPayloadKg'), { input: { inputMode: 'decimal' } })}
                 size="small"
                 fullWidth
                 error={!!fieldState.error}
                 helperText={fieldState.error?.message}
-                slotProps={{ input: { inputMode: 'decimal' } }}
               />
             )}
           />
@@ -619,11 +619,10 @@ export default function RobotsView() {
             render={({ field, fieldState }) => (
               <TextField
                 {...field}
-                label={t('robots.form.turningRadiusMm')}
+                {...withUnit(t('robots.form.turningRadiusMm'), { input: { inputMode: 'numeric' } })}
                 size="small"
                 error={!!fieldState.error}
                 helperText={fieldState.error?.message ?? t('robots.form.turningRadiusHelp')}
-                slotProps={{ input: { inputMode: 'numeric' } }}
               />
             )}
           />
@@ -635,11 +634,10 @@ export default function RobotsView() {
             render={({ field, fieldState }) => (
               <TextField
                 {...field}
-                label={t('robots.form.reachMm')}
+                {...withUnit(t('robots.form.reachMm'), { input: { inputMode: 'numeric' } })}
                 size="small"
                 error={!!fieldState.error}
                 helperText={fieldState.error?.message ?? t('robots.form.reachHelp')}
-                slotProps={{ input: { inputMode: 'numeric' } }}
               />
             )}
           />
@@ -654,12 +652,11 @@ export default function RobotsView() {
               render={({ field, fieldState }) => (
                 <TextField
                   {...field}
-                  label={t(`robots.form.${name}`)}
+                  {...withUnit(t(`robots.form.${name}`), { input: { inputMode: 'numeric' } })}
                   size="small"
                   fullWidth
                   error={!!fieldState.error}
                   helperText={fieldState.error?.message}
-                  slotProps={{ input: { inputMode: 'numeric' } }}
                 />
               )}
             />
@@ -702,12 +699,11 @@ export default function RobotsView() {
             render={({ field, fieldState }) => (
               <TextField
                 {...field}
-                label={t('robots.form.runtimeMin')}
+                {...withUnit(t('robots.form.runtimeMin'), { input: { inputMode: 'numeric' } })}
                 size="small"
                 fullWidth
                 error={!!fieldState.error}
                 helperText={fieldState.error?.message ?? t('robots.form.batteryCycleHelp')}
-                slotProps={{ input: { inputMode: 'numeric' } }}
               />
             )}
           />
@@ -717,12 +713,11 @@ export default function RobotsView() {
             render={({ field, fieldState }) => (
               <TextField
                 {...field}
-                label={t('robots.form.chargeTimeMin')}
+                {...withUnit(t('robots.form.chargeTimeMin'), { input: { inputMode: 'numeric' } })}
                 size="small"
                 fullWidth
                 error={!!fieldState.error}
                 helperText={fieldState.error?.message}
-                slotProps={{ input: { inputMode: 'numeric' } }}
               />
             )}
           />

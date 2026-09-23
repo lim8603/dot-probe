@@ -46,6 +46,7 @@ import { type components } from '../../api/types';
 import { formatFileSize } from './swPackageMeta';
 import { awaitMapVersionJob } from './mapVersionJobs';
 import { MONO_FONT } from '../../theme/theme';
+import { withUnit } from '../../components/master/withUnit';
 
 type ImportAnalysis = components['schemas']['ImportAnalysis'];
 type MapVersion = components['schemas']['MapVersion'];
@@ -873,7 +874,7 @@ export default function BackgroundImportWizard({
                 <TextField
                   fullWidth
                   type="number"
-                  label={t('backgrounds.import.crs.originX')}
+                  {...withUnit(t('backgrounds.import.crs.originX'))}
                   value={crs.originX}
                   onChange={(e) => setCrs((prev) => ({ ...prev, originX: Number(e.target.value) }))}
                 />
@@ -882,7 +883,7 @@ export default function BackgroundImportWizard({
                 <TextField
                   fullWidth
                   type="number"
-                  label={t('backgrounds.import.crs.originY')}
+                  {...withUnit(t('backgrounds.import.crs.originY'))}
                   value={crs.originY}
                   onChange={(e) => setCrs((prev) => ({ ...prev, originY: Number(e.target.value) }))}
                 />

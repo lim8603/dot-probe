@@ -82,8 +82,8 @@ declare module '@mui/material/Typography' {
   }
 }
 
-/** 글자 단위 꾸밈 = 버튼 · 아이콘이 없는 끝 꾸밈. */
-const UNIT_ADORNMENT = '.MuiInputAdornment-positionEnd:not(:has(button, svg))';
+/** 글자 단위 꾸밈(`withUnit` · `SchemaFields`) — `:has` 는 겹칠 수 없어 클래스로 가른다. */
+const UNIT_ADORNMENT = '.probe-unit';
 const REQUIRED_TAG: Record<SupportedLanguage, string> = { ko: '필수', en: 'Required', zh: '必填' };
 
 const MUI_LOCALES: Record<SupportedLanguage, Localization> = { ko: koKR, en: enUS, zh: zhCN };
@@ -265,7 +265,7 @@ function controls(lang: SupportedLanguage): Theme['components'] {
           borderRadius: R.sm,
           backgroundColor: theme.palette.background.paper,
           // 글자 단위(㎏ · mm · 분)는 오른쪽 회색 셀이고 값은 오른쪽 끝에 선다(시안 `unitTag` · 규칙 36).
-          [`&.MuiInputBase-adornedEnd:has(> ${UNIT_ADORNMENT})`]: { paddingRight: 0, '& input': { textAlign: 'right' } },
+          [`&:has(> ${UNIT_ADORNMENT})`]: { paddingRight: 0, '& input': { textAlign: 'right' } },
         }),
         // 34px = 7.5 + 19(=1.5em of 13px) + 7.5 — 폼 입력 · 셀렉트(`control-height`).
         inputSizeSmall: { padding: '7.5px 10px', height: (SZ.control - 15) / 1 },

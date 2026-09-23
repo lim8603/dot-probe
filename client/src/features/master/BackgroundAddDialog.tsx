@@ -12,6 +12,7 @@ import { OrganizationSelect } from './OrganizationField';
 import { useOrganizations } from './useOrganizations';
 import { formatFileSize } from './swPackageMeta';
 import { awaitMapVersionJob } from './mapVersionJobs';
+import { withUnit } from '../../components/master/withUnit';
 
 type BackgroundMap = components['schemas']['Map'];
 type ImportAnalysis = components['schemas']['ImportAnalysis'];
@@ -254,7 +255,7 @@ export default function BackgroundAddDialog({
       ) : (
         <Box sx={{ display: 'flex', gap: 1.5 }}>
           <TextField
-            label={t('backgrounds.add.widthM')}
+            {...withUnit(t('backgrounds.add.widthM'), { input: { inputMode: 'decimal' } })}
             value={width}
             onChange={(e) => setWidth(e.target.value)}
             required
@@ -262,10 +263,9 @@ export default function BackgroundAddDialog({
             size="small"
             error={submitted && widthBad}
             helperText={submitted && widthBad ? t('backgrounds.add.validation.positive') : undefined}
-            slotProps={{ input: { inputMode: 'decimal' } }}
           />
           <TextField
-            label={t('backgrounds.add.heightM')}
+            {...withUnit(t('backgrounds.add.heightM'), { input: { inputMode: 'decimal' } })}
             value={height}
             onChange={(e) => setHeight(e.target.value)}
             required
@@ -273,7 +273,6 @@ export default function BackgroundAddDialog({
             size="small"
             error={submitted && heightBad}
             helperText={submitted && heightBad ? t('backgrounds.add.validation.positive') : undefined}
-            slotProps={{ input: { inputMode: 'decimal' } }}
           />
         </Box>
       )}

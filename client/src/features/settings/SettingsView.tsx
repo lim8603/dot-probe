@@ -202,7 +202,7 @@ export default function SettingsView() {
               slotProps={{
                 htmlInput: { min: 0, max: 100, step: 1, style: { textAlign: 'right' } },
                 input: {
-                  endAdornment: <InputAdornment position="end">{t('settings.gate.unit')}</InputAdornment>,
+                  endAdornment: <InputAdornment position="end" className="probe-unit">{t('settings.gate.unit')}</InputAdornment>,
                 },
               }}
             />

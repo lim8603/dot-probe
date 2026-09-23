@@ -55,6 +55,7 @@ import { ManufacturerFilter, ManufacturerSelect } from './OrganizationField';
 import { useOrganizations, useOrganizationLabel } from './useOrganizations';
 import { SearchField } from '../../components/master/FilterField';
 import { MONO_FONT } from '../../theme/theme';
+import { withUnit } from '../../components/master/withUnit';
 
 type EquipmentType = components['schemas']['EquipmentType'];
 type UpsertEquipmentType = components['schemas']['UpsertEquipmentType'];
@@ -853,12 +854,11 @@ export default function EquipmentsView() {
               render={({ field, fieldState }) => (
                 <TextField
                   {...field}
-                  label={t(`equipments.form.${name}`)}
+                  {...withUnit(t(`equipments.form.${name}`), { input: { inputMode: 'numeric' } })}
                   size="small"
                   fullWidth
                   error={!!fieldState.error}
                   helperText={fieldState.error?.message}
-                  slotProps={{ input: { inputMode: 'numeric' } }}
                 />
               )}
             />
