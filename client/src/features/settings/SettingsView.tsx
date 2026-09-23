@@ -105,7 +105,7 @@ export default function SettingsView() {
       >
         <Box sx={{ px: 3, pt: 2.5, pb: 2 }}>
           <Stack direction="row" alignItems="center" spacing={1}>
-            <Typography component="h1" sx={{ fontSize: 22, fontWeight: 600 }}>
+            <Typography variant="h5" component="h1">
               {t('settings.title')}
             </Typography>
             <PageGuide page="settings" />

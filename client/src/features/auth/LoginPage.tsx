@@ -116,7 +116,8 @@ export default function LoginPage() {
       {/* 우측 — 로그인 카드 */}
       <Box sx={{ flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center', p: 5, bgcolor: 'background.default' }}>
         <Box component="form" onSubmit={submit} sx={{ width: '100%', maxWidth: 360 }}>
-          <Typography variant="h5" sx={{ fontWeight: 600, mb: 0.75 }}>
+          {/* 인증 화면만 제목 26 — 토큰 밖 예외(요청 25 답 7ⓐ). */}
+          <Typography variant="h5" sx={{ fontSize: 26, fontWeight: 600, mb: 0.75 }}>
             {t('title')}
           </Typography>
           <Typography variant="body2" color="text.secondary" sx={{ mb: 4 }}>

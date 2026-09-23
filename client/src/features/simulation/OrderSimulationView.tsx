@@ -300,7 +300,7 @@ function Reconciliation({ snapshot }: { snapshot: SimSnapshot }) {
                 </Typography>
               )}
             </Stack>
-            <Typography sx={{ fontSize: 22, fontWeight: 700, fontVariantNumeric: 'tabular-nums' }}>
+            <Typography variant="kpi">
               {cell.pending ? '—' : cell.value}
             </Typography>
             {cell.pending && (

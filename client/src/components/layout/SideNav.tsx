@@ -25,8 +25,9 @@ import { navCollapseToggled, sidebarSet } from '../../features/ui/uiSlice';
 import { hasPermission } from '../../features/auth/rbac';
 import { NAV_SECTIONS } from './navConfig';
 import { useViewHistory } from './useViewHistory';
+import { STATUS_BAR_HEIGHT } from './StatusBar';
 
-export const DRAWER_WIDTH = 220;
+export const DRAWER_WIDTH = 240;
 /** 접힌 폭 — 아이콘(24) + 좌우 여백. 시안 64px. */
 export const DRAWER_WIDTH_COLLAPSED = 64;
 
@@ -130,7 +131,11 @@ export default function SideNav() {
                   // 4섹션 19항목은 낮은 해상도에서 넘친다. 헤더는 sticky 로 남고
                   // 항목만 흐르게 한다 — 통째로 스크롤되면 마지막 섹션이 시야
                   // 밖으로 밀리고 지금 어디를 보는지도 사라진다(시안 §3).
-                  <ListSubheader component="div" sx={{ lineHeight: '32px' }}>
+                  // 그룹 머리 = 11 / 700 · 대문자 · 흐린 글자(시안 `navGroup`).
+                  <ListSubheader
+                    component="div"
+                    sx={{ lineHeight: '32px', fontSize: 11, fontWeight: 700, letterSpacing: '.04em', textTransform: 'uppercase', color: 'probe.textFaint' }}
+                  >
                     {t(`nav.section.${section.key}`)}
                   </ListSubheader>
                 )
@@ -190,6 +195,8 @@ export default function SideNav() {
           display: { xs: 'none', md: 'block' },
           '& .MuiDrawer-paper': {
             width: desktopWidth,
+            // 상태바는 셸 전폭이다 — 서랍은 그 위에서 멈춘다.
+            height: `calc(100% - ${STATUS_BAR_HEIGHT}px)`,
             boxSizing: 'border-box',
             overflowX: 'hidden',
             display: 'flex',

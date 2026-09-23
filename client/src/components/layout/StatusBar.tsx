@@ -31,6 +31,9 @@ function clockLabel(now: Date): string {
  * "로봇 2대 온라인"이라고 말하는데 정작 아무 데도 연결돼 있지 않은,
  * #109 에서 이미 한 번 겪은 자기모순이 된다.
  */
+/** 상태바 높이 — 상시 메뉴 서랍이 이만큼 비켜선다(`SideNav`). */
+export const STATUS_BAR_HEIGHT = 28;
+
 export default function StatusBar() {
   const { t } = useTranslation();
   const connectionStatus = useAppSelector((s) => s.fleet.connectionStatus);
@@ -50,10 +53,14 @@ export default function StatusBar() {
     <Box
       component="footer"
       sx={{
+        // 셸 **전폭** 바닥 줄(시안 `AppShell` — 메뉴 아래까지 깐다). 높이는 서랍이 비켜설 자리라 고정.
+        flex: 'none',
+        height: STATUS_BAR_HEIGHT,
+        boxSizing: 'border-box',
+        bgcolor: 'background.paper',
         borderTop: 1,
         borderColor: 'divider',
         px: 2.5,
-        py: 0.5,
         display: 'flex',
         alignItems: 'center',
         gap: 2.25,

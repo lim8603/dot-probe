@@ -55,6 +55,8 @@ export default function ReferenceTable({
   const hasNote = rows.some((r) => r.note);
 
   return (
+    // 참조 표 = 테두리 카드 + 머리(시안 `refTable` · TASK-189 A9) — 카드 본문 위에 맨 표가 떠 있지 않다.
+    <Box sx={{ border: 1, borderColor: 'divider', borderRadius: 1.5, overflow: 'hidden' }}>
     <Table size="small" aria-label={t('references.title')} sx={{ '& td, & th': { whiteSpace: 'nowrap', px: 1.25 } }}>
       <TableHead>
         <TableRow>
@@ -117,5 +119,6 @@ export default function ReferenceTable({
         })}
       </TableBody>
     </Table>
+    </Box>
   );
 }

@@ -27,26 +27,29 @@ export default function AppShell() {
     // 100%" 로 뷰포트에 맞추려는 화면(관제)이 기준을 잃는다 — 되감기 피드가
     // 길어지자 맵이 피드 높이(수천 px)만큼 늘어나며 화면이 통째로 커졌다(#119
     // Master 실측). 부수 효과로 상태바·브레드크럼이 스크롤에도 항상 보인다.
-    <Box sx={{ display: 'flex', height: '100vh' }}>
-      <AppTopBar />
-      <SideNav />
-      <Box
-        component="main"
-        sx={{
-          flexGrow: 1,
-          width: { md: `calc(100% - ${navWidth}px)` },
-          display: 'flex',
-          flexDirection: 'column',
-          height: '100vh',
-        }}
-      >
-        <Toolbar variant="dense" />
-        <Breadcrumb />
-        <Box sx={{ flexGrow: 1, minHeight: 0, overflow: 'auto' }}>
-          <Outlet />
+    <Box sx={{ display: 'flex', flexDirection: 'column', height: '100vh' }}>
+      <Box sx={{ display: 'flex', flex: 1, minHeight: 0 }}>
+        <AppTopBar />
+        <SideNav />
+        <Box
+          component="main"
+          sx={{
+            flexGrow: 1,
+            width: { md: `calc(100% - ${navWidth}px)` },
+            display: 'flex',
+            flexDirection: 'column',
+            minHeight: 0,
+          }}
+        >
+          <Toolbar variant="dense" />
+          <Breadcrumb />
+          <Box sx={{ flexGrow: 1, minHeight: 0, overflow: 'auto' }}>
+            <Outlet />
+          </Box>
         </Box>
-        <StatusBar />
       </Box>
+      {/* 상태바는 셸 전폭 — 메뉴 아래까지 깐다(TASK-189 A10). */}
+      <StatusBar />
     </Box>
   );
 }
