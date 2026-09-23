@@ -10,8 +10,9 @@
 //! # Architecture
 //!
 //! This module provides the **global path planning** algorithm. The output
-//! is a sequence of [`Waypoint`]s that can be fed into [`PathFollower`]
-//! (waypoint follower) or a future `NavigationPort` implementation.
+//! is a sequence of [`Waypoint`]s that can be fed into
+//! [`PathFollower`](probe_robot::PathFollower) (waypoint follower) or the
+//! path smoother.
 //!
 //! ```text
 //! TraversalGrid + (start, goal)
@@ -23,10 +24,12 @@
 //!   PathFollower::set_waypoints()  →  VelocityCommand
 //! ```
 //!
-//! # References
+//! Direction-dependent costs are charged on a per-cell search (the incoming
+//! direction is not part of the search state), so the result is optimal for
+//! distance and cell cost but only approximately so once the direction change
+//! penalty is non-zero.
 //!
-//! - ADR-007 (Path Planning Algorithm Selection)
-//! - TASK-030 (Cost-Aware A* Path Planner)
+//! See ADR-007.
 
 use std::cmp::Ordering;
 use std::collections::{BinaryHeap, HashMap};
@@ -58,8 +61,9 @@ const NO_DIRECTION: u8 = u8::MAX;
 pub struct AStarConfig {
     /// Weight for traversal cost from the costmap.
     ///
-    /// The traversal penalty for a cell with cost `c` (0–252) is:
-    /// `cost_weight * (c as f64) / 252.0`
+    /// The traversal penalty for entering a cell with cost `c` (0–252) is
+    /// `cost_weight * (c as f64) / 252.0`; an allowed UNKNOWN cell costs
+    /// `cost_weight`.
     ///
     /// Higher values make the planner avoid inflation zones more strongly.
     /// Default: `2.0`.
@@ -70,7 +74,8 @@ pub struct AStarConfig {
     pub direction_change_penalty: f64,
 
     /// Whether to allow planning through UNKNOWN (255) cells.
-    /// When true, UNKNOWN cells are treated as maximum traversal cost.
+    /// When true, UNKNOWN cells are traversable at the maximum traversal
+    /// penalty.
     /// Default: `false`.
     pub allow_unknown: bool,
 
@@ -100,7 +105,8 @@ pub struct PlannedPath {
     /// Collinear intermediate points are removed — only direction-change
     /// points, start, and goal are included.
     pub waypoints: Vec<Waypoint>,
-    /// Total traversal cost (g-cost at goal node).
+    /// Total search cost (g-cost at the goal node): distance in cells plus
+    /// traversal and direction change penalties.
     pub total_cost: f64,
     /// Number of nodes expanded during the search.
     pub expansions: usize,
@@ -136,20 +142,22 @@ pub struct AStarPlanner {
 }
 
 impl AStarPlanner {
+    /// Creates a planner with the given configuration.
     #[must_use]
     pub fn new(config: AStarConfig) -> Self {
         Self { config }
     }
 
-    /// Plan a path from `start` to `goal` on the given traversal grid.
+    /// Plans a path from `start` to `goal` on the given traversal grid.
     ///
     /// Coordinates are in world frame (meters). Returns a simplified
     /// waypoint sequence with collinear points removed.
     ///
     /// # Errors
     ///
-    /// Returns [`PlanError`] if start/goal are out of bounds, blocked,
-    /// or no path exists.
+    /// Returns [`PlanError`] if start/goal are out of bounds, the start is
+    /// UNKNOWN (unless allowed), the goal is INSCRIBED or worse, no path
+    /// exists, or the expansion limit is hit.
     pub fn plan(
         &self,
         grid: &TraversalGrid,
@@ -195,11 +203,9 @@ impl AStarPlanner {
     }
 
     /// Core A* loop.
-    // RATIONALE: A* grid coordinates round-trip through `i32` for bounds-checked
-    // neighbor offsets (x/y ± 1), then back to `usize` after the 3-guard check
-    // (`< 0`, `>= width as i32`, `>= height as i32`). `dir_idx` ranges 0..8
-    // (NEIGHBORS len), safely fits `u8`. `similar_names` covers `sx/sy/gx/gy`
-    // (start/goal grid coordinates) and `nx/ny` (neighbor) — A* convention.
+    // Grid coordinates round-trip through `i32` for neighbor offsets and back
+    // to `usize` after the bounds check; `dir_idx` is 0..8 and fits `u8`.
+    // `sx/sy/gx/gy` (start/goal) and `nx/ny` (neighbor) are the usual names.
     #[allow(
         clippy::similar_names,
         clippy::cast_possible_truncation,
@@ -245,7 +251,7 @@ impl AStarPlanner {
                 continue;
             }
 
-            // Goal reached — guaranteed optimal after stale check.
+            // Goal reached; stale entries were skipped above.
             if current.index == goal_idx {
                 let path = reconstruct_and_simplify(&parents, start_idx, goal_idx, meta);
                 return Ok(PlannedPath {
@@ -385,10 +391,9 @@ impl PartialOrd for Node {
 
 // ── Internal: heuristic ──────────────────────────────────────────────
 
-/// Octile distance heuristic — admissible and consistent for 8-dir grids.
-// SAFETY: grid coordinates `(x, y, gx, gy)` are bounded by `GridMetadata`
-// width/height; typical maps ≤ 10^4 cells per axis, far below `f64`
-// mantissa (2^52).
+/// Octile distance heuristic — admissible and consistent for 8-dir grids,
+/// since every step costs at least its geometric length.
+// Grid coordinates are bounded by the grid size, far below the f64 mantissa.
 #[inline]
 #[allow(clippy::cast_precision_loss)]
 fn octile_heuristic(x: usize, y: usize, gx: usize, gy: usize) -> f64 {
@@ -400,7 +405,7 @@ fn octile_heuristic(x: usize, y: usize, gx: usize, gy: usize) -> f64 {
 
 // ── Internal: path reconstruction + simplification ───────────────────
 
-/// Trace parents from goal to start, then simplify by removing collinear points.
+/// Traces parents from goal to start, then removes collinear points.
 fn reconstruct_and_simplify(
     parents: &HashMap<usize, (usize, u8)>,
     start_idx: usize,
@@ -426,13 +431,10 @@ fn reconstruct_and_simplify(
     simplify_collinear(&indices, meta)
 }
 
-/// Remove collinear intermediate waypoints, keeping only direction-change
+/// Removes collinear intermediate waypoints, keeping only direction-change
 /// points plus start and goal.
-// SAFETY: `dir_of` casts `usize → i32` for grid coordinates. Grids are
-// bounded by `GridMetadata::width × height`, typically ≤ 10^4 cells per
-// axis — well within `i32::MAX` (~2.1×10^9). Deltas `bx - ax` / `by - ay`
-// stay in `{-1, 0, +1}` because consecutive A* waypoints are 8-neighbors,
-// so wrap is impossible.
+// `dir_of` casts grid coordinates to `i32`, far inside its range; the deltas
+// stay in `{-1, 0, +1}` because consecutive cells are 8-neighbors.
 #[allow(clippy::cast_possible_truncation, clippy::cast_possible_wrap)]
 fn simplify_collinear(indices: &[usize], meta: &GridMetadata) -> Vec<Waypoint> {
     let to_waypoint = |idx: usize| {
@@ -468,8 +470,7 @@ fn simplify_collinear(indices: &[usize], meta: &GridMetadata) -> Vec<Waypoint> {
         }
     }
 
-    // Always include goal. (`indices.len() > 2` here — the short cases
-    // returned above — but the total form costs nothing.)
+    // Always include the goal.
     if let Some(&goal) = indices.last() {
         result.push(to_waypoint(goal));
     }
@@ -585,8 +586,8 @@ mod tests {
     }
 
     #[test]
-    // RATIONALE: same-cell short-circuit returns bit-exact `0.0` sentinel
-    // (see `plan()` early-return before `search`) — not a computed float.
+    // The same-cell short-circuit in `plan()` returns a literal `0.0`, not a
+    // computed float.
     #[allow(clippy::float_cmp)]
     fn same_cell_returns_single_waypoint() {
         let grid = grid_from_rows(&[vec![F, F], vec![F, F]]);
@@ -903,8 +904,7 @@ mod tests {
     // ── Integration: PlannedPath feeds into PathFollower ─────────────
 
     #[test]
-    // RATIONALE: `planned`/`planner` share a stem ("plan") by design —
-    // `planner` is the A* planner instance, `planned` is its output.
+    // `planner` is the A* planner, `planned` its output.
     #[allow(clippy::similar_names)]
     fn planned_path_feeds_into_waypoint_planner() {
         use probe_robot::KinematicsModel;

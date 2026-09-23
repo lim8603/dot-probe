@@ -1,4 +1,4 @@
-//! Basic single-occupant [`TrafficPort`] reference implementation (TASK-048).
+//! Basic single-occupant [`TrafficPort`] reference implementation.
 //!
 //! A zone admits at most one robot at a time. For each request, in input order:
 //!
@@ -8,9 +8,10 @@
 //! - the zone held by another robot (or just granted to one) → `Wait`.
 //!
 //! This is a deterministic pure function of `(occupancy, requests)` — it holds
-//! no lock state of its own; the server supplies current occupancy each tick
-//! (ADR-015 §1). `Deny` is reserved for policy violations and is not emitted by
-//! this basic manager. Reservation systems and priority are future strategies.
+//! no lock state of its own; the server supplies current occupancy each tick.
+//! `Deny` is reserved for policy violations and is not emitted by this basic
+//! manager. Reservation systems and priority belong in other strategies.
+//! See ADR-015.
 
 use std::collections::HashMap;
 
@@ -22,7 +23,7 @@ use uuid::Uuid;
 pub struct BasicTrafficManager;
 
 impl BasicTrafficManager {
-    /// Create a new basic traffic manager.
+    /// Creates a new basic traffic manager.
     #[must_use]
     pub fn new() -> Self {
         Self

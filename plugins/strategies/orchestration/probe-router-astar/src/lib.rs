@@ -1,4 +1,4 @@
-//! A* Fleet-routing [`PlannerPort`] reference implementation (TASK-047).
+//! A* Fleet-routing [`PlannerPort`] reference implementation.
 //!
 //! This is a thin adapter, not a new pathfinder: it delegates to the tested A*
 //! in [`probe_world::RouteGraph::shortest_path`] (shared kernel) and maps the
@@ -7,7 +7,7 @@
 //! and avoids a second A* to maintain.
 //!
 //! The route graph is injected at construction; the Fleet Server builds it from
-//! the active `WorldModel` at assembly time (`TASK-049`). The `PlannerPort::plan`
+//! the loaded `WorldModel` at startup. The `PlannerPort::plan`
 //! signature carries only the request, so the graph is held as state.
 
 use probe_orchestration::{ExecutionPlan, PlanError, PlanRequest, PlannerPort};
@@ -20,7 +20,7 @@ pub struct AstarRouter {
 }
 
 impl AstarRouter {
-    /// Build a router over an existing route graph.
+    /// Builds a router over an existing route graph.
     #[must_use]
     pub fn new(graph: RouteGraph) -> Self {
         Self { graph }

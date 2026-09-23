@@ -15,11 +15,8 @@
 //!   PathFollower::set_waypoints()
 //! ```
 //!
-//! # References
-//!
-//! - TASK-031 (Path Smoothing)
-//! - ADR-007 (Algorithm Selection)
-//! - Nav2 Simple Smoother (iterative weighted average)
+//! The iterative phase follows the Nav2 Simple Smoother (weighted average of
+//! a smoothing and a data-retention term). See ADR-007.
 
 use std::f64::consts::PI;
 
@@ -31,7 +28,8 @@ use probe_robot::Waypoint;
 /// Bends below this angle are considered nearly straight (skip arc insertion).
 const NEARLY_STRAIGHT_RAD: f64 = 0.087; // ~5°
 
-/// Bends above this angle are considered near-U-turn (use semicircle arc).
+/// Bends above this angle are considered near-U-turn (reflex arc around the
+/// bend vertex).
 const NEAR_U_TURN_RAD: f64 = 3.054; // ~175°
 
 // ── Configuration ────────────────────────────────────────────────────
@@ -88,25 +86,24 @@ impl Default for SmootherConfig {
 // ── PathSmoother ─────────────────────────────────────────────────────
 
 /// Smooths a waypoint sequence using circular arc insertion followed
-/// by iterative weighted average smoothing.
+/// by iterative weighted average smoothing. Start and goal stay fixed.
 #[derive(Debug, Clone)]
 pub struct PathSmoother {
     config: SmootherConfig,
 }
 
 impl PathSmoother {
+    /// Creates a smoother with the given configuration.
     #[must_use]
     pub fn new(config: SmootherConfig) -> Self {
         Self { config }
     }
 
-    /// Smooth a waypoint sequence.
+    /// Smooths a waypoint sequence.
     ///
     /// 1. Insert fillet arcs at bend points.
-    /// 2. Apply iterative weighted-average smoothing with optional
-    ///    obstacle safety checks against the traversal grid.
-    ///
-    /// Returns the smoothed waypoint sequence.
+    /// 2. Apply iterative weighted-average smoothing. With a grid, a point
+    ///    keeps its previous position whenever the new one is not passable.
     #[must_use]
     pub fn smooth(&self, waypoints: &[Waypoint], grid: Option<&TraversalGrid>) -> Vec<Waypoint> {
         if waypoints.len() < 2 {
@@ -119,7 +116,7 @@ impl PathSmoother {
 
     // ── Phase 1: Circular Arc Insertion ──────────────────────────────
 
-    /// Insert fillet arcs at each interior waypoint (bend point).
+    /// Inserts fillet arcs at each interior waypoint (bend point).
     fn insert_arcs(&self, waypoints: &[Waypoint]) -> Vec<Waypoint> {
         if self.config.arc_radius <= 0.0 || waypoints.len() < 3 {
             return waypoints.to_vec();
@@ -148,11 +145,14 @@ impl PathSmoother {
         result
     }
 
-    /// Compute fillet arc points for the bend at `curr` between
-    /// segments prev→curr and curr→next.
-    // RATIONALE: arc_length ≤ ~10^3 m / arc_step_distance ≥ 10^-2 m → steps ≤ 10^5,
-    // bit-exact round-trip (`.ceil() as usize` then back to `f64`) is precision-safe.
-    // `.ceil().max(2.0/4.0)` guarantees positive value — no sign loss.
+    /// Computes fillet arc points for the bend at `curr` between segments
+    /// prev→curr and curr→next.
+    ///
+    /// The tangent distance `d = r / tan(θ/2)` is clamped to half of each
+    /// adjacent segment, shrinking the radius to fit. Returns no points for a
+    /// nearly straight bend.
+    // Step counts are at most about 10^5 (arc length over step distance) and
+    // the `.max(2.0)` / `.max(4.0)` floor keeps them positive.
     #[allow(
         clippy::cast_possible_truncation,
         clippy::cast_sign_loss,
@@ -295,7 +295,9 @@ impl PathSmoother {
 
     // ── Phase 2: Iterative Weighted Average Smoothing ────────────────
 
-    /// Apply iterative weighted-average smoothing.
+    /// Applies iterative weighted-average smoothing (each pass reads the
+    /// previous pass), stopping at `max_iterations` or when the largest move
+    /// falls below `tolerance`.
     fn iterative_smooth(&self, points: &[Waypoint], grid: Option<&TraversalGrid>) -> Vec<Waypoint> {
         if points.len() < 3 || self.config.max_iterations == 0 {
             return points.to_vec();
@@ -348,7 +350,7 @@ impl PathSmoother {
 
 // ── Sweep normalization helper ───────────────────────────────────────
 
-/// Normalize a raw sweep angle into the correct arc direction.
+/// Normalizes a raw sweep angle into the correct arc direction.
 ///
 /// - `ccw`: true for counter-clockwise, false for clockwise.
 /// - `reflex`: true to force the reflex (long) arc for near-U-turns.
@@ -669,9 +671,7 @@ mod tests {
     }
 
     #[test]
-    // RATIONALE: integration test crosses 3 domains (planner/smoother/follower),
-    // variable names `planned`/`smoothed` mirror the source-of-truth identifiers
-    // `planner`/`smoother` — shared stems are by design.
+    // `planned` / `smoothed` are the outputs of `planner` / `smoother`.
     #[allow(clippy::similar_names)]
     fn astar_output_to_smooth_to_planner() {
         use crate::astar::{AStarConfig, AStarPlanner};

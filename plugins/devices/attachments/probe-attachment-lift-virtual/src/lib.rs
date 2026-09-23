@@ -3,12 +3,10 @@
 //! Models a lift / fork as a height that integrates toward an end-stop at a
 //! fixed rate while a motion is commanded, latching at the limits. Height and
 //! state are computed purely from the last command + elapsed wall-clock time,
-//! so no external ticker is needed: the [`AttachmentRuntime`]'s periodic
-//! `state()` / `snapshot()` queries observe the motion progressing on their
-//! own. Reaching the up limit reports [`AttachmentState::Holding`] (holding the
-//! load raised); the down limit reports [`AttachmentState::Idle`].
-//!
-//! [`AttachmentRuntime`]: probe-runtime (TASK-085)
+//! so no external ticker is needed: the periodic `state()` / `snapshot()`
+//! queries of `probe_runtime::AttachmentRuntime` observe the motion progressing
+//! on their own. Reaching the up limit reports [`AttachmentState::Holding`]
+//! (holding the load raised); the down limit reports [`AttachmentState::Idle`].
 
 use std::time::Instant;
 

@@ -1,11 +1,11 @@
 //! Standard gamepad (Xbox / `PlayStation` / …) `JoystickPort` driver.
 //!
-//! Implements ADR-018 ② — the **universal** driver layer. It uses
+//! The universal driver layer of ADR-018. It uses
 //! [`gilrs`](https://docs.rs/gilrs) to normalize any vendor's pad onto the
 //! standard SDL layout, then maps that onto the raw
 //! [`probe_device::JoystickState`] (sticks / triggers / standard buttons /
 //! deadman). It carries **no** vehicle or attachment semantics — that is the
-//! per-model `TeleopBinding` layer (ADR-018 ③).
+//! per-model `TeleopBinding` layer in `probe-runtime`.
 //!
 //! ```no_run
 //! use probe_device_gamepad::{GamepadDriver, GamepadConfig};
@@ -16,9 +16,9 @@
 //! // ... hand to RobotProcess::attach_joystick, which polls it at 10 ms.
 //! ```
 //!
-//! The deadman / enabling switch maps from a configurable hold button
-//! ([`GamepadConfig::enable_button`], default right bumper) — released ⇒ the
-//! runtime `JoystickThread` neutralizes the command.
+//! The deadman / enabling switch maps from configurable hold buttons
+//! ([`GamepadConfig::enable_buttons`], default both bumpers). When all are
+//! released the runtime joystick thread neutralizes the command.
 
 mod driver;
 mod mapping;

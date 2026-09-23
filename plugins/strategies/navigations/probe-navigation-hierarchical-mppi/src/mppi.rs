@@ -1,4 +1,4 @@
-//! MPPI Local Planner — Model Predictive Path Integral Control (TASK-032).
+//! MPPI Local Planner — Model Predictive Path Integral Control.
 //!
 //! Tier 3 local planner that tracks a global path while avoiding dynamic
 //! obstacles in real-time.  Outputs [`VelocityCommand`] at a configurable
@@ -10,14 +10,14 @@
 //! 1. Sample K perturbed control sequences around the current optimum.
 //! 2. Forward-rollout each through a [`DynamicsModel`] for T timesteps.
 //! 3. Score each trajectory via pluggable [`CostFn`] functions.
-//! 4. Update the control sequence with an exponential-weighted average.
+//! 4. Update the control sequence with an exponential-weighted average of the
+//!    noise, weights `exp(-(S_k - min S) / λ)`.
 //! 5. Execute the first control, shift the rest left (warm-start).
 //!
-//! # References
+//! The control-cost term of the information-theoretic formulation is not
+//! added; trajectory cost comes from the cost functions alone.
 //!
-//! - ADR-010 (algorithm selection)
-//! - ADR-009 (3-Tier Navigation Architecture, Tier 3)
-//! - `docs/algorithms/mppi-local-planner.md`
+//! See ADR-010, ADR-009 (Tier 3) and `docs/algorithms/mppi-local-planner.md`.
 
 use std::f64::consts::PI;
 
@@ -47,7 +47,7 @@ pub trait DynamicsModel: Send + Sync {
     /// Number of control dimensions (2 for Diff/SingleSteer, 3 for Mecanum/DoubleSteer).
     fn control_dim(&self) -> usize;
 
-    /// Forward step: state[x,y,θ] × control × dt → new state.
+    /// Forward step: state `[x, y, θ]` × control × `dt` → new state.
     fn step(&self, state: [f64; STATE_DIM], control: &[f64], dt: f64) -> [f64; STATE_DIM];
 }
 
@@ -75,7 +75,8 @@ impl DynamicsModel for DifferentialModel {
 
 // ── SingleSteer (Ackermann) ───────────────────────────────────────────
 
-/// Ackermann-like: control = [v, ω], with curvature clamped by min turning radius.
+/// Ackermann-like: control = [v, ω], with ω clamped to `|v| / min_turning_radius`
+/// (no turning in place).
 #[derive(Debug, Clone)]
 pub struct SingleSteerModel {
     pub min_turning_radius: f64,
@@ -163,7 +164,11 @@ impl DynamicsModel for MecanumModel {
 
 // ── Factory ───────────────────────────────────────────────────────────
 
-/// Create the appropriate dynamics model for a kinematics type.
+/// Creates the dynamics model for a kinematics type.
+///
+/// `wheelbase` (m) doubles as the single-steer minimum turning radius and
+/// gives the double-steer half wheelbase; double-steer rates are capped at
+/// 2.0 rad/s.
 #[must_use]
 pub fn create_dynamics_model(model: KinematicsModel, wheelbase: f64) -> Box<dyn DynamicsModel> {
     match model {
@@ -175,10 +180,10 @@ pub fn create_dynamics_model(model: KinematicsModel, wheelbase: f64) -> Box<dyn 
             max_steer_rate: 2.0,
         }),
         KinematicsModel::Mecanum => Box::new(MecanumModel),
-        // Differential — and, since `KinematicsModel` is `#[non_exhaustive]`
-        // (ADR-019 semver), any unknown drive: rolling out with the wrong
-        // dynamics would plan infeasible trajectories, so the differential
-        // model is the conservative floor (fewest degrees of freedom).
+        // Differential, and any future drive of the `#[non_exhaustive]` enum:
+        // rolling out with the wrong dynamics would plan infeasible
+        // trajectories, so the differential model is the conservative floor
+        // (fewest degrees of freedom).
         _ => Box::new(DifferentialModel),
     }
 }
@@ -190,7 +195,7 @@ pub trait CostFn: Send + Sync {
     /// Name for diagnostics.
     fn name(&self) -> &str;
 
-    /// Score a single rolled-out trajectory. Lower is better.
+    /// Scores a single rolled-out trajectory. Lower is better.
     ///
     /// - `trajectory`: T+1 states `[x, y, θ]` (index 0 = initial state).
     /// - `controls`:   T controls applied at each step.
@@ -214,6 +219,9 @@ pub struct CostContext<'a> {
 // ── Built-in cost functions ───────────────────────────────────────────
 
 /// Penalizes trajectories passing through high-cost / lethal cells.
+///
+/// Any state on an INSCRIBED, LETHAL or UNKNOWN cell (including outside the
+/// grid) returns `collision_cost`; otherwise the mean cell cost times `weight`.
 pub struct ObstacleCost {
     pub weight: f64,
     pub collision_cost: f64,
@@ -233,7 +241,7 @@ impl CostFn for ObstacleCost {
         "ObstacleCost"
     }
 
-    // RATIONALE: `traj.len() - 1` ≤ MppiConfig time_steps (~100), precision-safe.
+    // `traj.len() - 1` is at most `time_steps` (≤ 128), exact in f64.
     #[allow(clippy::cast_precision_loss)]
     fn cost(&self, traj: &[[f64; 3]], _ctrl: &[[f64; MAX_CTRL]], ctx: &CostContext) -> f64 {
         let mut total = 0.0;
@@ -249,6 +257,9 @@ impl CostFn for ObstacleCost {
 }
 
 /// Encourages the trajectory to make progress along the global path.
+///
+/// Scores the endpoint: distance to its nearest waypoint plus 0.1 per
+/// waypoint still ahead of that one, times `weight`.
 pub struct PathFollowCost {
     pub weight: f64,
 }
@@ -264,14 +275,12 @@ impl CostFn for PathFollowCost {
         "PathFollowCost"
     }
 
-    // RATIONALE: `path.len()` and `nearest_idx` are bounded by waypoint count
-    // (≤ ~thousands), well under f64 mantissa — precision loss impossible.
+    // Waypoint counts are far below the f64 mantissa.
     #[allow(clippy::cast_precision_loss)]
     fn cost(&self, traj: &[[f64; 3]], _ctrl: &[[f64; MAX_CTRL]], ctx: &CostContext) -> f64 {
         if ctx.path.is_empty() {
             return 0.0;
         }
-        // Reward reaching further along the path (index-based progress).
         // An empty rollout carries no information about this cost, so it
         // scores neutral rather than panicking mid-plan.
         let Some(end) = traj.last() else {
@@ -293,13 +302,14 @@ impl CostFn for PathFollowCost {
             // neutral keeps the guard and this line from drifting apart.
             return 0.0;
         };
-        // Cost = lateral deviation + distance to path end (inverse progress).
+        // Distance to the path + waypoints left (inverse progress).
         let remaining = ctx.path.len().saturating_sub(nearest_idx + 1) as f64;
         self.weight * (nearest_dist + remaining * 0.1)
     }
 }
 
-/// Penalizes lateral deviation of trajectory from the global path.
+/// Penalizes deviation from the global path: the mean distance from each
+/// rolled-out state to its nearest waypoint, times `weight`.
 pub struct PathAlignCost {
     pub weight: f64,
 }
@@ -315,7 +325,7 @@ impl CostFn for PathAlignCost {
         "PathAlignCost"
     }
 
-    // RATIONALE: `traj.len() - 1` ≤ MppiConfig time_steps (~100), precision-safe.
+    // `traj.len() - 1` is at most `time_steps` (≤ 128), exact in f64.
     #[allow(clippy::cast_precision_loss)]
     fn cost(&self, traj: &[[f64; 3]], _ctrl: &[[f64; MAX_CTRL]], ctx: &CostContext) -> f64 {
         if ctx.path.is_empty() {
@@ -334,7 +344,7 @@ impl CostFn for PathAlignCost {
     }
 }
 
-/// Penalizes heading deviation from the path direction.
+/// Penalizes heading deviation from the direction of the nearest path segment.
 pub struct PathAngleCost {
     pub weight: f64,
 }
@@ -350,7 +360,7 @@ impl CostFn for PathAngleCost {
         "PathAngleCost"
     }
 
-    // RATIONALE: `traj.len() - 1` ≤ MppiConfig time_steps (~100), precision-safe.
+    // `traj.len() - 1` is at most `time_steps` (≤ 128), exact in f64.
     #[allow(clippy::cast_precision_loss)]
     fn cost(&self, traj: &[[f64; 3]], _ctrl: &[[f64; MAX_CTRL]], ctx: &CostContext) -> f64 {
         if ctx.path.len() < 2 {
@@ -358,7 +368,6 @@ impl CostFn for PathAngleCost {
         }
         let mut total = 0.0;
         for state in &traj[1..] {
-            // Find nearest path segment and use its direction.
             let path_angle = nearest_segment_angle(state[0], state[1], ctx.path);
             let angle_err = normalize_angle(state[2] - path_angle).abs();
             total += angle_err;
@@ -367,7 +376,8 @@ impl CostFn for PathAngleCost {
     }
 }
 
-/// Attracts the trajectory endpoint toward the goal position.
+/// Attracts the trajectory endpoint toward the goal position, only when the
+/// endpoint is within `threshold` (m) of the goal.
 pub struct GoalCost {
     pub weight: f64,
     pub threshold: f64,
@@ -401,7 +411,8 @@ impl CostFn for GoalCost {
     }
 }
 
-/// Aligns robot heading with goal orientation near the goal.
+/// Aligns the endpoint heading with the goal orientation, only when the
+/// endpoint is within `threshold` (m) of the goal.
 pub struct GoalAngleCost {
     pub weight: f64,
     pub threshold: f64,
@@ -436,6 +447,11 @@ impl CostFn for GoalAngleCost {
 }
 
 /// Penalizes kinematic constraint violations as a soft backup.
+///
+/// Squares the excess of `|u[0]|` over `max_linear` and of `|u[1]|` over
+/// `max_angular`. Sampled controls are already clamped to
+/// `MppiConfig::max_velocity`, so this only bites when these limits are
+/// tighter.
 pub struct ConstraintCost {
     pub weight: f64,
     pub max_linear: f64,
@@ -457,7 +473,7 @@ impl CostFn for ConstraintCost {
         "ConstraintCost"
     }
 
-    // RATIONALE: `ctrl.len()` ≤ MppiConfig time_steps (~100), precision-safe.
+    // `ctrl.len()` is at most `time_steps` (≤ 128), exact in f64.
     #[allow(clippy::cast_precision_loss)]
     fn cost(&self, _traj: &[[f64; 3]], ctrl: &[[f64; MAX_CTRL]], _ctx: &CostContext) -> f64 {
         let mut total = 0.0;
@@ -470,8 +486,8 @@ impl CostFn for ConstraintCost {
     }
 }
 
-/// Penalizes abrupt control changes (Δu) for smooth trajectories.
-/// Structurally replaces DWA `OscillationCritic`.
+/// Penalizes abrupt control changes (Δu) for smooth trajectories, covering
+/// what an oscillation critic does in a DWA-style planner.
 pub struct SmoothnessCost {
     pub weight: f64,
 }
@@ -487,7 +503,7 @@ impl CostFn for SmoothnessCost {
         "SmoothnessCost"
     }
 
-    // RATIONALE: `ctrl.len() - 1` ≤ MppiConfig time_steps (~100), precision-safe.
+    // `ctrl.len() - 1` is at most `time_steps` (≤ 128), exact in f64.
     #[allow(clippy::cast_precision_loss)]
     fn cost(&self, _traj: &[[f64; 3]], ctrl: &[[f64; MAX_CTRL]], _ctx: &CostContext) -> f64 {
         if ctrl.len() < 2 {
@@ -503,7 +519,8 @@ impl CostFn for SmoothnessCost {
     }
 }
 
-/// Penalizes backward motion (for non-holonomic robots).
+/// Penalizes backward motion (for non-holonomic robots), only when the
+/// endpoint is within `threshold` (m) of the goal.
 pub struct PreferForwardCost {
     pub weight: f64,
     pub threshold: f64,
@@ -523,7 +540,7 @@ impl CostFn for PreferForwardCost {
         "PreferForwardCost"
     }
 
-    // RATIONALE: `ctrl.len()` ≤ MppiConfig time_steps (~100), precision-safe.
+    // `ctrl.len()` is at most `time_steps` (≤ 128), exact in f64.
     #[allow(clippy::cast_precision_loss)]
     fn cost(&self, traj: &[[f64; 3]], ctrl: &[[f64; MAX_CTRL]], ctx: &CostContext) -> f64 {
         // An empty rollout carries no information about this cost, so it
@@ -543,7 +560,8 @@ impl CostFn for PreferForwardCost {
     }
 }
 
-/// Penalizes excessive rotation (for omnidirectional robots).
+/// Penalizes excessive rotation (for omnidirectional robots): the mean of
+/// `|u[ctrl_dim - 1]|`, which is ω for the Mecanum model.
 pub struct TwirlingCost {
     pub weight: f64,
 }
@@ -559,7 +577,7 @@ impl CostFn for TwirlingCost {
         "TwirlingCost"
     }
 
-    // RATIONALE: `ctrl.len()` ≤ MppiConfig time_steps (~100), precision-safe.
+    // `ctrl.len()` is at most `time_steps` (≤ 128), exact in f64.
     #[allow(clippy::cast_precision_loss)]
     fn cost(&self, _traj: &[[f64; 3]], ctrl: &[[f64; MAX_CTRL]], ctx: &CostContext) -> f64 {
         let omega_idx = ctx.ctrl_dim - 1;
@@ -575,15 +593,18 @@ impl CostFn for TwirlingCost {
 pub struct MppiConfig {
     /// Number of sampled trajectories (K). Default: 2000.
     pub num_samples: usize,
-    /// Number of timesteps per trajectory (T). Default: 40.
+    /// Number of timesteps per trajectory (T). Default: 40. At most 128, the
+    /// size of the per-sample rollout buffer.
     pub time_steps: usize,
     /// Duration of each timestep in seconds. Default: 0.05 (50 ms).
     pub dt: f64,
     /// Temperature (inverse selectiveness). Default: 0.3.
     pub lambda: f64,
-    /// Noise standard deviations per control dimension [v, ω/vy, `ω_rear`].
+    /// Noise standard deviations per control dimension, in control-vector
+    /// order. A non-positive or non-finite value means no noise on that axis.
     pub noise_sigma: [f64; MAX_CTRL],
-    /// Velocity limits [`max_linear`, `max_lateral_or_angular`, `max_angular`].
+    /// Symmetric per-dimension control limits, in control-vector order
+    /// (`[v, ω]`, `[vx, vy, ω]` or `[v, ω_front, ω_rear]`).
     pub max_velocity: [f64; MAX_CTRL],
     /// RNG seed for deterministic simulation. `None` for random.
     pub seed: Option<u64>,
@@ -618,7 +639,7 @@ pub struct MppiPlanner {
 }
 
 impl MppiPlanner {
-    /// Create a new MPPI planner.
+    /// Creates an MPPI planner with a zeroed control sequence.
     #[must_use]
     pub fn new(
         config: MppiConfig,
@@ -641,7 +662,9 @@ impl MppiPlanner {
         }
     }
 
-    /// Run one MPPI cycle: sample → rollout → weight → update → return first control.
+    /// Runs one MPPI cycle: sample → rollout → weight → update → return first
+    /// control. Returns zero velocity and resets the sequence when every
+    /// weight underflows.
     pub fn plan(
         &mut self,
         state: [f64; STATE_DIM],
@@ -659,10 +682,10 @@ impl MppiPlanner {
         let base_seed = self.rng.r#gen::<u64>();
         let noise = self.generate_noise(k, t, ctrl_dim, base_seed);
 
-        // 2. Build perturbed control sequences and snapshot the nominal sequence.
+        // 2. Snapshot the nominal sequence the samples perturb.
         let nominal = self.control_seq.clone();
 
-        // 3. Parallel rollout + cost evaluation (rayon CpuBackend).
+        // 3. Parallel rollout + cost evaluation (rayon).
         let context = CostContext {
             grid,
             path,
@@ -752,7 +775,7 @@ impl MppiPlanner {
         self.to_velocity_command(first)
     }
 
-    /// Reset the control sequence (e.g., after goal change).
+    /// Resets the control sequence to zero (e.g. after a goal change).
     pub fn reset(&mut self) {
         for ctrl in &mut self.control_seq {
             *ctrl = [0.0; MAX_CTRL];
@@ -774,12 +797,11 @@ impl MppiPlanner {
         // Sample `StandardNormal` and scale, rather than building a
         // `Normal { mean: 0, std_dev: sigma }` per dimension: `Normal::new`
         // rejects a non-positive or non-finite sigma, and `noise_sigma` is
-        // operator-supplied config, so that constructor is a real failure the
-        // planner would have had to panic through. `Normal::sample` is
+        // operator-supplied config, so that constructor would be a real
+        // failure to panic through. `Normal::sample` is
         // `mean + std_dev * StandardNormal`, so the draws are bit-identical and
-        // the determinism gate (RSK-014 (2)) still sees the same sequence.
-        // A non-positive or non-finite sigma degrades to "no noise on this
-        // axis", which is what an unusable spread should mean.
+        // seeded runs stay reproducible. An unusable sigma degrades to "no
+        // noise on this axis".
         let scale: Vec<f64> = (0..ctrl_dim)
             .map(|d| {
                 if sigma[d].is_finite() && sigma[d] > 0.0 {
@@ -819,7 +841,7 @@ impl MppiPlanner {
 
 // ── Default cost set builders ─────────────────────────────────────────
 
-/// Build the default cost function set for a given kinematics model.
+/// Builds the default cost function set for a given kinematics model.
 #[must_use]
 pub fn default_costs(model: KinematicsModel) -> Vec<Box<dyn CostFn>> {
     let mut costs: Vec<Box<dyn CostFn>> = vec![
@@ -839,8 +861,8 @@ pub fn default_costs(model: KinematicsModel) -> Vec<Box<dyn CostFn>> {
         KinematicsModel::Mecanum | KinematicsModel::DoubleSteer => {
             costs.push(Box::new(TwirlingCost::default()));
         }
-        // `KinematicsModel` is `#[non_exhaustive]` (ADR-019 semver): an
-        // unknown model gets the base cost stack with no drive-style shaping.
+        // A future model of the `#[non_exhaustive]` enum gets the base cost
+        // stack with no drive-style shaping.
         _ => {}
     }
     costs
@@ -864,6 +886,8 @@ pub struct MppiNavigator {
 }
 
 impl MppiNavigator {
+    /// Creates a navigator over its own traversal grid, with no goal and a
+    /// 0.05 m arrival threshold.
     #[must_use]
     pub fn new(
         config: MppiConfig,
@@ -886,7 +910,7 @@ impl MppiNavigator {
         }
     }
 
-    /// Set the global path for MPPI to follow.
+    /// Sets the global path for MPPI to follow.
     pub fn set_path(&mut self, path: Vec<Waypoint>) {
         self.path = path;
     }
@@ -959,8 +983,9 @@ impl NavigationPort for MppiNavigator {
     }
 }
 
-// ── Angle utility (inline to avoid circular dep on probe-math) ────────
+// ── Angle utility ─────────────────────────────────────────────────────
 
+/// Wraps an angle into `[-π, π]`.
 fn normalize_angle(a: f64) -> f64 {
     let mut r = a % (2.0 * PI);
     if r > PI {
@@ -972,7 +997,7 @@ fn normalize_angle(a: f64) -> f64 {
     r
 }
 
-/// Find the direction angle of the nearest path segment to a point.
+/// Returns the direction angle of the path segment nearest to a point.
 fn nearest_segment_angle(x: f64, y: f64, path: &[Waypoint]) -> f64 {
     debug_assert!(path.len() >= 2);
     let mut best_dist = f64::INFINITY;
@@ -1070,7 +1095,7 @@ mod tests {
             half_wheelbase: 0.5,
             max_steer_rate: 2.0,
         };
-        // Counter-steer: omega_f=1, omega_r=-1 → rotation only, no lateral
+        // Opposite rates: omega_f=1, omega_r=-1 → lateral only, no rotation.
         let s = m.step([0.0, 0.0, 0.0], &[1.0, 1.0, -1.0], 0.1);
         // omega_total = 0, lateral = (1-(-1))*0.5 = 1.0
         // x += 1.0*cos(0)*0.1 - 1.0*sin(0)*0.1 = 0.1
@@ -1084,7 +1109,7 @@ mod tests {
             half_wheelbase: 0.5,
             max_steer_rate: 2.0,
         };
-        // Parallel: omega_f=1, omega_r=1 → rotation, no lateral
+        // Equal rates: omega_f=1, omega_r=1 → rotation, no lateral.
         let s = m.step([0.0, 0.0, 0.0], &[0.0, 1.0, 1.0], 0.1);
         // omega_total = 2, lateral = 0
         assert!((s[2] - 0.2).abs() < 1e-9, "pure rotation");
@@ -1148,9 +1173,8 @@ mod tests {
     }
 
     #[test]
-    // RATIONALE: determinism test — same seed must yield bit-exact identical
-    // f64 outputs (RNG + weighted average is deterministic at bit level).
-    // `float_cmp` is the correct comparison here (not tolerance-based).
+    // Determinism test: the same seed must yield bit-identical outputs, so an
+    // exact float comparison is intended.
     #[allow(clippy::float_cmp)]
     fn planner_deterministic_with_seed() {
         let grid = empty_grid();
@@ -1178,7 +1202,6 @@ mod tests {
         let cmd2 = planner.plan([0.1, 0.0, 0.0], &grid, &path, goal);
         // Second call should still produce forward motion.
         assert!(cmd2.linear > 0.0, "warm-start should still move forward");
-        // And the control seq should have shifted (internal).
         let _ = cmd1;
     }
 
@@ -1305,8 +1328,7 @@ mod tests {
     }
 
     #[test]
-    // RATIONALE: `GoalCost::cost` returns bit-exact `0.0` sentinel when far
-    // from goal (early return before computation). Not tolerance-based.
+    // `GoalCost::cost` returns a literal `0.0` when far from the goal.
     #[allow(clippy::float_cmp)]
     fn goal_cost_activates_near_goal() {
         let cost_fn = GoalCost {
@@ -1327,7 +1349,7 @@ mod tests {
         let far = [[0.0, 0.0, 0.0], [0.0, 0.0, 0.0]];
         assert_eq!(cost_fn.cost(&far, &[[0.0; 3]], &ctx), 0.0);
 
-        // Near goal — active (endpoint 0.5m away).
+        // Near goal — active (endpoint 0.4 m away).
         let near = [[0.0, 0.0, 0.0], [9.6, 0.0, 0.0]];
         assert!(cost_fn.cost(&near, &[[0.0; 3]], &ctx) > 0.0);
     }

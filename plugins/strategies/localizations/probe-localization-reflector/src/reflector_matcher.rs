@@ -1,11 +1,10 @@
-//! Triangle-based reflector matching.
-//!
-//! Uses distance-hash + vote algorithm achieving O(R²×L) average case
-//! (where R = detected count, L = landmark count).
+//! Reflector-to-landmark matching.
 //!
 //! Two matching modes:
-//! - **Triangle matching** (initialization / recovery): geometry-only, no prior pose needed
-//! - **Position-based matching** (tracking): fast nearest-neighbor using known pose
+//! - **Triangle matching** (initialization / recovery): geometry only, no prior
+//!   pose needed; a distance hash plus voting over congruent triangles.
+//! - **Position-based matching** (tracking): nearest neighbor around the known
+//!   pose.
 
 use std::collections::HashMap;
 
@@ -15,28 +14,28 @@ use crate::reflector_types::{DetectedReflector, MatchedPair, ReflectorConfig, Re
 
 // ── Triangle matching ────────────────────────────────────────────────
 
-/// Match detected reflectors to map landmarks using triangle geometry.
+/// Matches detected reflectors to map landmarks using triangle geometry.
 ///
 /// Algorithm (distance-hash accelerated):
-/// 1. Build a hash map: landmark pair distance (bucketed) → list of (li, lj).
-/// 2. For each pair of detected reflectors, look up landmark pairs with
-///    matching distance via hash.
-/// 3. For each candidate pair, try all third detected reflectors — use
-///    distance pre-filter before full triangle validation.
-/// 4. Accumulate votes per validated triangle (each triangle votes once
-///    per `(detected, landmark)` pair to avoid bias).
-/// 5. Assign best-voted landmark to each detected reflector.
+/// 1. Build a hash map: landmark pair distance (bucketed) → list of `(li, lj)`
+///    with `li < lj`.
+/// 2. For each pair of detected reflectors, look up landmark pairs of matching
+///    distance in its bucket and the two adjacent ones.
+/// 3. For each candidate pair, try every third detected reflector against
+///    every third landmark, with a side-length pre-filter before full triangle
+///    validation.
+/// 4. Each validated triangle adds one vote to each of its three
+///    `(detected, landmark)` correspondences.
+/// 5. Assign the best-voted landmark to each detected reflector.
 ///
-/// Average complexity: O(R² × B × R) where B = average bucket size (≪ L²).
+/// Complexity: O(R³ × B × L) for R detected reflectors, L landmarks and B
+/// landmark pairs per three-bucket window (B ≪ L²).
 ///
-/// RATIONALE: `d_ik`/`d_jk` follow the conventional triangle-geometry
-/// notation for pairwise distances — `d_<a><b>` is unambiguous inside this
-/// function.
-///
-/// SAFETY: `.round() as i64` distance-hash key — distances are non-negative
-/// meters (typ. ≤ 100m) divided by positive `bucket_size`; result stays well
-/// inside i64 range.
+/// Returns an empty list for fewer than three detected reflectors or landmarks.
 #[must_use]
+// `d_ik` / `d_jk` are the usual triangle side names. The hash key is a
+// non-negative distance (typically ≤ 100 m) over a positive bucket size, far
+// inside i64.
 #[allow(clippy::similar_names, clippy::cast_possible_truncation)]
 pub fn match_by_triangle(
     detected: &[DetectedReflector],
@@ -100,7 +99,6 @@ pub fn match_by_triangle(
                         if k == i || k == j {
                             continue;
                         }
-                        // Pre-filter: check d(i,k) against at least one landmark pair
                         let d_ik = det_dist[i][k];
                         let d_jk = det_dist[j][k];
 
@@ -130,7 +128,7 @@ pub fn match_by_triangle(
                                 dist_tol,
                                 angle_tol,
                             ) {
-                                // Vote once per validated triangle
+                                // One vote per correspondence of the validated triangle.
                                 votes[i][li] += 1;
                                 votes[j][lj] += 1;
                                 votes[k][lk] += 1;
@@ -145,12 +143,13 @@ pub fn match_by_triangle(
     assign_matches(detected, map, &votes, config.n_closest)
 }
 
-/// Validate that two triangles have matching geometry.
+/// Validates that two triangles have matching geometry.
 ///
 /// Checks:
 /// 1. All three side lengths match within `dist_tol`.
 /// 2. All three interior angles match within `angle_tol`.
-/// 3. Chirality (orientation) matches (cross product sign).
+/// 3. Neither triangle is degenerate (collinear).
+/// 4. Chirality (winding order) matches, by the cross product sign.
 fn validate_triangle(
     det: [(f64, f64); 3],
     lmk: [(f64, f64); 3],
@@ -189,10 +188,12 @@ fn validate_triangle(
 
 // ── Position-based matching ──────────────────────────────────────────
 
-/// Match detected reflectors to landmarks using the current pose estimate.
+/// Matches detected reflectors to landmarks around the current scanner pose
+/// (map frame; m, m, rad).
 ///
-/// Transforms landmarks to scanner frame, then finds nearest neighbor
-/// within `match_radius`. Much faster than triangle matching: O(R × L).
+/// Transforms landmarks to the scanner frame, then takes detected reflectors
+/// closest first and gives each the nearest unused landmark within
+/// `match_radius`, stopping at `n_closest` matches. O(R × L) after the sort.
 #[must_use]
 pub fn match_by_position(
     detected: &[DetectedReflector],
@@ -270,8 +271,11 @@ pub fn match_by_position(
 
 // ── Vote resolution ──────────────────────────────────────────────────
 
-/// From the vote table, assign the best landmark to each detected reflector.
-/// Resolves conflicts (multiple detected → same landmark) by keeping highest vote.
+/// Assigns the best-voted landmark to each detected reflector, up to
+/// `n_closest` matches.
+///
+/// When several detected reflectors pick the same landmark, the one with more
+/// votes wins; ties go to the closer reflector.
 fn assign_matches(
     detected: &[DetectedReflector],
     map: &ReflectorMap,
@@ -297,15 +301,10 @@ fn assign_matches(
         }
     }
 
-    // Resolve conflicts: if multiple detected map to the same landmark,
-    // keep the one with higher votes; ties broken by closer distance
     let mut used_landmarks: Vec<bool> = vec![false; l];
     let mut result = Vec::new();
 
-    // Sort by vote count descending, then by distance ascending for tie-break.
-    // The filter carries `(landmark, votes)` out of the `Option` once, so the
-    // comparator and the loop below read a value rather than re-asserting the
-    // same `is_some()` three more times (RSK-014 (3)).
+    // Vote count descending, then distance ascending.
     let mut ranked: Vec<(usize, usize, u32)> = (0..r)
         .filter_map(|di| best[di].map(|(lj, votes)| (di, lj, votes)))
         .collect();

@@ -1,8 +1,8 @@
-//! Node-Link graph follower — 5-Node sliding window (TASK-033).
+//! Node-Link graph follower — 5-Node sliding window.
 //!
-//! Tier 1 로봇 측 실행기: Fleet이 배정한 노드 시퀀스를 받아서
-//! 5-Node 윈도우로 추종하며, 세그먼트 전환 판정(정지/감속/연속)과
-//! 링크 진행률(Link Progress)을 실시간 보고한다.
+//! Tier 1 robot-side executor: takes the node sequence the Fleet assigned,
+//! follows it through a 5-Node window, decides each junction's transition
+//! (stop / decelerate / continue), and reports link progress.
 //!
 //! # 5-Node Window
 //!
@@ -11,17 +11,15 @@
 //!    0               1              2              3                  4
 //! ```
 //!
-//! # Link Progress (관제 보고)
+//! # Link Progress (fleet report)
 //!
-//! 로봇의 현재 위치를 링크 위에 투영하여 진행률(0.0~1.0)과
-//! 노드 상태(Approaching/OnNode/Departed)를 산출한다.
-//! progress 변화가 `report_interval`(기본 10%)을 초과할 때만 보고하여
-//! 통신 부하를 제어한다.
+//! Projects the robot position onto the current link to get progress
+//! (0.0–1.0) and the node state (`Approaching` / `OnNode` / `Departed`). A report
+//! is due only when progress moved by at least `progress_report_interval`
+//! (default 10%) or the robot is near the target node, which bounds the
+//! message rate.
 //!
-//! # References
-//!
-//! - ADR-009 (3-Tier Navigation Architecture, Tier 1)
-//! - `docs/algorithms/mppi-local-planner.md` §1 (3-Tier 다이어그램)
+//! See ADR-009 (Tier 1) and `docs/algorithms/mppi-local-planner.md` §1.
 
 use probe_math::normalize_angle;
 use probe_navigation::{NavigationError, NavigationInput, NavigationOutput, NavigationPort};
@@ -67,7 +65,7 @@ pub enum NodeState {
     Approaching,
     /// On the node (within arrival radius).
     OnNode,
-    /// Passed through the node, on the next link.
+    /// Outside the approach radius: in transit on the link.
     Departed,
 }
 
@@ -115,7 +113,7 @@ impl Default for LinkProgress {
 
 // ── Route Node (lightweight copy for the window) ──────────────────────
 
-/// Minimal node data stored in the sliding window.
+/// Minimal node data stored in the sliding window (map frame; m, m, rad).
 #[derive(Debug, Clone)]
 pub struct WindowNode {
     pub id: String,
@@ -125,6 +123,7 @@ pub struct WindowNode {
 }
 
 impl WindowNode {
+    /// Creates a window node.
     pub fn new(id: impl Into<String>, x: f64, y: f64, theta: f64) -> Self {
         Self {
             id: id.into(),
@@ -134,6 +133,7 @@ impl WindowNode {
         }
     }
 
+    /// The node as a pose.
     #[must_use]
     pub fn pose(&self) -> Pose {
         Pose::new(self.x, self.y, self.theta)
@@ -142,13 +142,14 @@ impl WindowNode {
 
 // ── Node Window ───────────────────────────────────────────────────────
 
+/// Number of slots in [`NodeWindow`].
+const WINDOW_SIZE: usize = 5;
+
 /// 5-Node sliding window over the route.
 ///
 /// ```text
 /// [0:Passed] → [1:Target] → [2:Next] → [3:Lookahead1] → [4:Lookahead2]
 /// ```
-const WINDOW_SIZE: usize = 5;
-
 #[derive(Debug, Clone)]
 pub struct NodeWindow {
     nodes: [Option<WindowNode>; WINDOW_SIZE],
@@ -161,10 +162,8 @@ impl NodeWindow {
         }
     }
 
-    /// Build window from a route starting at `cursor`.
-    ///
-    /// `cursor` is the index of the current target node in the route.
-    /// `first_visit`: if true, treat cursor-1 as not-yet-visited (Passed = None).
+    /// Builds the window from a route around `cursor`, the index of the
+    /// current target node. At `cursor == 0` the Passed slot stays empty.
     fn from_route(route: &[WindowNode], cursor: usize) -> Self {
         let mut w = Self::empty();
         if cursor == 0 {
@@ -232,6 +231,7 @@ pub struct NodeLinkFollower {
 }
 
 impl NodeLinkFollower {
+    /// Creates a follower with no route (already finished).
     #[must_use]
     pub fn new(config: NodeLinkConfig) -> Self {
         Self {
@@ -246,7 +246,9 @@ impl NodeLinkFollower {
         }
     }
 
-    /// Set a new route (list of nodes to follow in order).
+    /// Sets a new route (nodes to follow in order). The first node is taken as
+    /// the start, so the first target is the second node; a route of fewer
+    /// than two nodes is finished at once.
     pub fn set_route(&mut self, route: Vec<WindowNode>) {
         self.route = route;
         self.cursor = usize::from(self.route.len() > 1);
@@ -267,7 +269,8 @@ impl NodeLinkFollower {
         }
     }
 
-    /// Update with current robot pose. Returns `true` if progress should be reported.
+    /// Updates with the current robot pose and advances on arrival. Returns
+    /// `true` if progress should be reported.
     pub fn update(&mut self, pose: &Pose) -> bool {
         if self.finished || self.route.len() < 2 {
             return false;
@@ -286,8 +289,7 @@ impl NodeLinkFollower {
         } else if dist_to_target < self.config.approach_radius {
             NodeState::Approaching
         } else {
-            // Compute progress on current link.
-            NodeState::Departed // from previous node = in transit
+            NodeState::Departed // in transit on the link
         };
 
         // Compute link progress (projection onto Passed→Target segment).
@@ -326,7 +328,7 @@ impl NodeLinkFollower {
             self.advance();
         }
 
-        // Throttle: report if progress changed by >= interval.
+        // Throttle: report if progress changed by >= interval, or near the node.
         let should_report = (progress - self.last_reported_progress).abs()
             >= self.config.progress_report_interval
             || node_state == NodeState::OnNode
@@ -419,9 +421,9 @@ impl NodeLinkFollower {
 
 /// Node-Link based [`NavigationPort`] implementation.
 ///
-/// Follows a route of node IDs, reporting link progress and
-/// delegating per-segment velocity generation to the underlying
-/// path planner or MPPI.
+/// Follows a pre-resolved route of nodes and reports link progress. Velocity
+/// comes from a simple proportional drive toward the target node, scaled by
+/// the transition mode; it does not avoid obstacles.
 pub struct NodeLinkNavigator {
     follower: NodeLinkFollower,
     last_output: NavigationOutput,
@@ -429,6 +431,7 @@ pub struct NodeLinkNavigator {
 }
 
 impl NodeLinkNavigator {
+    /// Creates a navigator with no route.
     #[must_use]
     pub fn new(config: NodeLinkConfig) -> Self {
         Self {
@@ -443,7 +446,7 @@ impl NodeLinkNavigator {
         }
     }
 
-    /// Set the route to follow (pre-resolved `WindowNodes`).
+    /// Sets the route to follow; its last node becomes the goal.
     pub fn set_route(&mut self, route: Vec<WindowNode>) {
         if let Some(last) = route.last() {
             self.goal = Some(last.pose());
@@ -487,9 +490,7 @@ impl NavigationPort for NodeLinkNavigator {
             return Ok(());
         }
 
-        // Generate velocity toward current target.
-        // Simple proportional drive — in production, this delegates to
-        // Tier 2 (A*) or Tier 3 (MPPI) for obstacle avoidance.
+        // Proportional drive toward the current target, no obstacle avoidance.
         let cmd = if let Some(target) = self.follower.target_pose() {
             let dx = target.x - input.pose.x;
             let dy = target.y - input.pose.y;
@@ -534,9 +535,8 @@ impl NavigationPort for NodeLinkNavigator {
 
     fn set_goal(&mut self, goal: Pose) -> Result<(), NavigationError> {
         self.goal = Some(goal);
-        // Route must be set separately via set_route() — goal alone is
-        // insufficient (same acceptance rule as the old `bool` return, now
-        // with the reason attached).
+        // A goal alone is not enough: the route must already be loaded via
+        // set_route().
         if self.follower.is_finished() {
             return Err(NavigationError::GoalUnreachable {
                 reason: "no route loaded — call set_route() before set_goal()".to_owned(),
@@ -582,7 +582,7 @@ mod tests {
     }
 
     fn make_angled_route() -> Vec<WindowNode> {
-        // N1 → N2 straight, N2 → N3 turns 90°.
+        // A → B straight, B → C turns 90°.
         vec![
             WindowNode::new("A", 0.0, 0.0, 0.0),
             WindowNode::new("B", 2.0, 0.0, 0.0),
@@ -671,7 +671,8 @@ mod tests {
     #[test]
     fn follower_transition_first_visit_is_safe() {
         let mut f = NodeLinkFollower::new(NodeLinkConfig::default());
-        // First visit has no Passed node → safe default StopAndTurn.
+        // Before the first arrival no incoming link has been driven → safe
+        // default StopAndTurn.
         f.set_route(make_route());
         f.update(&Pose::new(0.5, 0.0, 0.0));
         assert_eq!(f.link_progress().transition, TransitionMode::StopAndTurn);
@@ -692,7 +693,8 @@ mod tests {
         let mut f = NodeLinkFollower::new(NodeLinkConfig::default());
         f.set_route(make_angled_route());
 
-        // Advance past A, now targeting B with 90° bend ahead.
+        // Targeting B with a 90° bend ahead. Note: still before the first
+        // arrival, so the first-visit default also yields StopAndTurn.
         f.update(&Pose::new(1.0, 0.0, 0.0));
         assert_eq!(
             f.link_progress().transition,

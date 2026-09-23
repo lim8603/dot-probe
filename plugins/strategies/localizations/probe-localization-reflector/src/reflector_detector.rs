@@ -1,7 +1,8 @@
 //! Reflector detection from 2D laser scans.
 //!
-//! Pipeline: `LaserScan2D` → LPF → cartesian → intensity grouping → coordinate
-//! computation → overlap merge → `Vec<DetectedReflector>`.
+//! Pipeline: `LaserScan2D` → range low-pass filter → grouping of consecutive
+//! high-intensity beams → hit-count filter → intensity-weighted center →
+//! overlap merge → `Vec<DetectedReflector>`.
 //!
 //! Scanner-agnostic throughout — one implementation in meters/radians rather
 //! than one per scanner model.
@@ -12,11 +13,13 @@ use probe_device::LaserScan2D;
 
 use crate::reflector_types::{DetectedReflector, ReflectorConfig};
 
-/// Detect reflectors from a 2D laser scan.
+/// Detects reflectors in a 2D laser scan, in the scanner frame.
 ///
-/// SAFETY: `hit_count = (end - start + 1) as u32` — consecutive scan-index
-/// group size, bounded by scan length (typically < 10^4), well under u32.
+/// Returns an empty list when the scan carries no intensities or has a
+/// non-positive angle increment.
 #[must_use]
+// `hit_count` is a group of consecutive beams, bounded by the scan length
+// (typically under 10^4), so it fits in u32.
 #[allow(clippy::cast_possible_truncation)]
 pub fn detect_reflectors(scan: &LaserScan2D, config: &ReflectorConfig) -> Vec<DetectedReflector> {
     let ranges: Cow<'_, [f64]> = if config.low_pass_filter {
@@ -93,8 +96,8 @@ fn low_pass_filter(ranges: &[f64]) -> Vec<f64> {
     out
 }
 
-/// Find groups of consecutive scan indices where intensity exceeds threshold.
-/// Returns (`start_index`, `end_index`) pairs (inclusive).
+/// Finds runs of consecutive scan indices whose intensity is at least `threshold`.
+/// Returns inclusive `(start_index, end_index)` pairs.
 fn group_by_intensity(intensities: &[f64], n: usize, threshold: f64) -> Vec<(usize, usize)> {
     let mut groups = Vec::new();
     let mut in_group = false;
@@ -118,14 +121,13 @@ fn group_by_intensity(intensities: &[f64], n: usize, threshold: f64) -> Vec<(usi
     groups
 }
 
-/// Compute reflector center using intensity-weighted average of hit points.
-/// Returns (x, y, `center_angle`, `average_intensity`).
+/// Computes the reflector center as the intensity-weighted average of its hit
+/// points. Returns `(x, y, center_angle, average_intensity)`.
 ///
-/// RATIONALE: `wx_sum`/`wy_sum` are the intensity-weighted x/y accumulators
-/// — standard naming for weighted-average integration.
-///
-/// SAFETY: `count as f64` + `i as f64` — both are scan-indices (< 10^4),
-/// inside f64 mantissa.
+/// Non-finite ranges are skipped in the weighted sums but still counted in the
+/// average intensity divisor.
+// `wx_sum` / `wy_sum` are the weighted x / y accumulators; `count` and `i` are
+// scan indices (under 10^4), exact in f64.
 #[allow(clippy::similar_names, clippy::cast_precision_loss)]
 fn compute_center(
     ranges: &[f64],
@@ -167,14 +169,14 @@ fn compute_center(
     (cx, cy, center_angle, avg_intensity)
 }
 
-/// Merge reflectors closer than `min_gap` — keep the one with higher intensity.
+/// Merges reflectors closer than `min_gap`, keeping the one with higher intensity.
 fn merge_overlaps(reflectors: &mut Vec<DetectedReflector>, min_gap: f64) {
     if reflectors.len() < 2 {
         return;
     }
 
-    // Sort by angle (not strictly required for correctness since we compare
-    // all pairs, but produces deterministic output ordering)
+    // Sorting is not needed for correctness (all pairs are compared) but makes
+    // the output order deterministic.
     reflectors.sort_by(|a, b| {
         a.angle
             .partial_cmp(&b.angle)
@@ -207,7 +209,7 @@ mod tests {
     use super::*;
     use std::f64::consts::PI;
 
-    // SAFETY: test fixture — `n = ranges.len()` is a small constant.
+    // Test fixture: `n = ranges.len()` is a small constant.
     #[allow(clippy::cast_precision_loss)]
     fn make_scan(ranges: Vec<f64>, intensities: Vec<f64>) -> LaserScan2D {
         let n = ranges.len();
@@ -301,7 +303,7 @@ mod tests {
         let mut ranges = vec![5.0; n];
         let mut intensities = vec![0.0; n];
 
-        // Place a reflector at indices 90-95 (around 0° for angle_min=-PI)
+        // Reflector at indices 180-185 (around 0° for angle_min = -PI).
         for i in 180..186 {
             ranges[i] = 3.0;
             intensities[i] = 1000.0;

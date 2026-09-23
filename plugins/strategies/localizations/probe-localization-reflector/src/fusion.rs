@@ -4,13 +4,13 @@
 //! output. Itself implements `LocalizationPort` so the runtime sees it as
 //! just another localization algorithm.
 //!
-//! # Current strategy: priority-based source selection
+//! # Strategy: source selection
 //!
 //! Sources are ordered by priority. Each cycle, all sources receive the same
-//! input. The output is taken from the highest-priority source whose
-//! `PoseQuality` is acceptable.
+//! input, and the output is taken whole from one source chosen by
+//! [`FusionPolicy`]; estimates are not blended.
 //!
-//! # Future extensions (MS-012+)
+//! # Not implemented
 //!
 //! - Weighted fusion (EKF / complementary filter)
 //! - Dynamic TF between SLAM and reflector frames
@@ -29,8 +29,9 @@ pub enum FusionPolicy {
     /// Always pick the source with the best `PoseQuality`, breaking ties by
     /// priority order. Switches immediately when a better source appears.
     BestQuality,
-    /// Stick with the current source as long as it reports Tracking.
-    /// Only switch when the active source degrades.
+    /// Stick with the current source while it reports `Tracking` or `Degraded`
+    /// fresh this cycle. Switch (by best quality) only when it errors, reports
+    /// `Lost` or times out.
     Sticky,
     /// Force a specific source by index, regardless of quality.
     /// Useful for operator override, testing, or diagnostics.
@@ -46,11 +47,10 @@ pub struct FusionConfig {
     /// `0` means never hard-skip (always keep the source as a fallback candidate).
     ///
     /// Independent of this timeout, a source in an active error/lost streak is
-    /// demoted in ranking (see [`LocalizationFusion::effective_rank`]) so it can
-    /// never outrank a source that is healthy this cycle. That makes `0` safe:
-    /// the port contract freezes a failed source's last-good pose (and thus its
-    /// stale `PoseQuality`), but a frozen-`Tracking` dead source can no longer
-    /// permanently beat a live backup (A1).
+    /// demoted to the lowest rank so it can never outrank a source that is
+    /// healthy this cycle. That makes `0` safe: the port contract freezes a
+    /// failed source's last-good pose (and thus its stale `PoseQuality`), but a
+    /// frozen-`Tracking` dead source cannot permanently beat a live backup.
     pub lost_timeout_cycles: u32,
 }
 
@@ -102,7 +102,7 @@ pub struct LocalizationFusion {
 }
 
 impl LocalizationFusion {
-    /// Create a fusion with the given sources (priority order: first = highest).
+    /// Creates a fusion over the given sources (priority order: first = highest).
     ///
     /// # Panics
     ///
@@ -166,7 +166,7 @@ impl LocalizationFusion {
             .collect()
     }
 
-    /// Select the best source index based on policy.
+    /// Selects the source index according to the policy.
     fn select_source(&self) -> usize {
         match self.config.policy {
             FusionPolicy::BestQuality => self.select_best_quality(),
@@ -175,7 +175,7 @@ impl LocalizationFusion {
         }
     }
 
-    /// Change the fusion policy at runtime (e.g., operator switches to manual override).
+    /// Changes the fusion policy at runtime (e.g. an operator override).
     pub fn set_policy(&mut self, policy: FusionPolicy) {
         self.config.policy = policy;
     }
@@ -209,7 +209,7 @@ impl LocalizationFusion {
         // Hold the current source only while it is genuinely healthy this cycle.
         // `consecutive_lost == 0` means it neither errored nor reported Lost this
         // cycle, so its quality label is fresh (not a frozen-stale value from the
-        // port's on-error freeze) — otherwise release and re-select (A1).
+        // port's on-error freeze); otherwise release and re-select.
         if current.consecutive_lost == 0
             && matches!(q, PoseQuality::Tracking | PoseQuality::Degraded)
             && !self.is_timed_out(current)
@@ -287,11 +287,10 @@ impl LocalizationPort for LocalizationFusion {
 ///
 /// A source in an active error/lost streak (`consecutive_lost > 0`) is floored
 /// to the lowest rank so it can never outrank a source that is healthy *this*
-/// cycle — even though the port contract (TASK-152 ③) freezes its last-good
-/// pose, and thus its stale `PoseQuality`, on error. The source stays a
-/// selectable fallback (only `is_timed_out` removes it), so when every source
-/// is down we still surface the highest-priority frozen pose rather than
-/// nothing (A1 hybrid).
+/// cycle, even though the port contract freezes its last-good pose, and thus
+/// its stale `PoseQuality`, on error. The source stays a selectable fallback
+/// (only `is_timed_out` removes it), so when every source is down the
+/// highest-priority frozen pose is still surfaced rather than nothing.
 fn effective_rank(entry: &SourceEntry) -> u8 {
     if entry.consecutive_lost > 0 {
         0
@@ -305,8 +304,8 @@ fn quality_rank(q: PoseQuality) -> u8 {
     match q {
         PoseQuality::Tracking => 2,
         PoseQuality::Degraded => 1,
-        // Lost — and, since `PoseQuality` is `#[non_exhaustive]` (ADR-019
-        // semver), any unknown future level — ranks lowest (trust it least).
+        // Lost, and any future level of the `#[non_exhaustive]` enum, ranks
+        // lowest (trust it least).
         _ => 0,
     }
 }
@@ -359,8 +358,8 @@ mod tests {
     }
 
     /// Source that errors every `update` but freezes a high-quality output —
-    /// reproduces the port-contract freeze (TASK-152 ③) where a failed source
-    /// keeps reporting a stale `Tracking`/`Degraded` label (A1).
+    /// reproduces the port-contract freeze where a failed source keeps
+    /// reporting a stale `Tracking`/`Degraded` label.
     struct FrozenErroringSource {
         label: String,
         frozen_quality: PoseQuality,
@@ -605,7 +604,7 @@ mod tests {
 
     #[test]
     fn errored_source_does_not_outrank_live_backup() {
-        // A1: the primary errors every cycle but freezes a stale `Tracking`
+        // The primary errors every cycle but freezes a stale `Tracking`
         // label; the backup is genuinely `Degraded`. Even with
         // `lost_timeout_cycles = 0` (hard-skip disabled — the permanence case),
         // the frozen-Tracking primary must NOT win.
@@ -641,7 +640,7 @@ mod tests {
 
     #[test]
     fn all_sources_down_keeps_highest_priority_fallback() {
-        // A1 hybrid: when every source is in an error streak (all demoted to
+        // When every source is in an error streak (all demoted to
         // rank 0), the highest-priority source is kept as the last-resort
         // fallback rather than dropping the estimate entirely.
         let sources: Vec<Box<dyn LocalizationPort>> = vec![
@@ -671,7 +670,7 @@ mod tests {
 
     #[test]
     fn sticky_releases_errored_frozen_source() {
-        // A1: sticky must not hold a source whose quality label is frozen by an
+        // Sticky must not hold a source whose quality label is frozen by an
         // error streak — it should release to a genuinely-live backup.
         let sources: Vec<Box<dyn LocalizationPort>> = vec![
             Box::new(FrozenErroringSource::new(

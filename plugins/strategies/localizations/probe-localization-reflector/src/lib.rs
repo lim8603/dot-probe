@@ -1,12 +1,10 @@
-//! Localization algorithm implementations for Probe.
-//!
-//! Contains `LocalizationPort` implementations extracted per ADR-006.
+//! Reflector-based `LocalizationPort` implementations. See ADR-006.
 //!
 //! # Crate contents
 //!
-//! - [`ReflectorLocalization`] — reflector-based triangulation (TASK-035)
-//! - [`LocalizationFusion`] — multi-source priority selection framework (TASK-036)
-//! - [`pose_solver`] — SVD rigid-body registration + HDOP
+//! - [`ReflectorLocalization`] — reflector-based triangulation
+//! - [`LocalizationFusion`] — multi-source selection over several ports
+//! - [`pose_solver`] — closed-form rigid-body registration + HDOP
 
 pub mod fusion;
 pub mod pose_solver;

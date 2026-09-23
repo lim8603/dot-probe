@@ -114,7 +114,7 @@ impl DeviceDriver for GamepadDriver {
                 // A poisoned lock means a previous read panicked holding it.
                 // This is a real device driver, so it reports rather than
                 // panics: the supervisor decides whether a joystick that
-                // cannot be read is worth stopping for (RSK-014 (3)).
+                // cannot be read is worth stopping for.
                 DeviceError::InvalidState("gilrs mutex poisoned by a previous panic".into())
             })?;
 

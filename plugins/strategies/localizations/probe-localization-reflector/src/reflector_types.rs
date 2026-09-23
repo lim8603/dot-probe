@@ -6,11 +6,14 @@ use probe_robot::Pose;
 // ── Reflector map ────────────────────────────────────────────────────
 
 /// Reflector physical type.
+///
+/// Carried on the map only: the detector groups high-intensity beams the same
+/// way for both types.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ReflectorType {
-    /// Flat (planar) reflector — detected via line fitting.
+    /// Flat (planar) reflector.
     Flat,
-    /// Cylindrical reflector — detected via peak intensity.
+    /// Cylindrical reflector.
     Cylindrical,
 }
 
@@ -28,13 +31,13 @@ pub struct Landmark {
 pub struct ReflectorMap {
     landmarks: Vec<Landmark>,
     /// `pairwise[i][j]` = Euclidean distance between landmark i and landmark j.
-    /// Symmetric: only j > i entries are meaningful, but both are stored for
-    /// convenience in the matching inner loop.
+    /// Symmetric; both halves are filled so the matching loop can index either
+    /// way.
     pairwise: Vec<Vec<f64>>,
 }
 
 impl ReflectorMap {
-    /// Build a map from a list of landmarks. Computes pairwise distances.
+    /// Builds a map from a list of landmarks and caches their pairwise distances.
     #[must_use]
     pub fn new(landmarks: Vec<Landmark>) -> Self {
         let n = landmarks.len();
@@ -66,7 +69,7 @@ impl ReflectorMap {
         self.landmarks.is_empty()
     }
 
-    /// Access a landmark by index.
+    /// Returns the landmark at `idx`.
     ///
     /// # Panics
     ///
@@ -92,7 +95,7 @@ impl ReflectorMap {
         self.pairwise[i][j]
     }
 
-    /// Find landmark indices within `radius` of `(x, y)`.
+    /// Returns the indices of landmarks within `radius` of `(x, y)`.
     #[must_use]
     pub fn within_radius(&self, x: f64, y: f64, radius: f64) -> Vec<usize> {
         let r2 = radius * radius;
@@ -159,8 +162,8 @@ pub struct ReflectorLocalizationResult {
 
 /// All tunable parameters for reflector-based localization.
 ///
-/// Every threshold this pipeline depends on is an explicit, documented
-/// parameter with a sensible default — no magic numbers in the algorithm.
+/// Every tuning threshold of the pipeline is a parameter here with a default;
+/// the constants left in the algorithm are numerical guards.
 #[derive(Debug, Clone)]
 pub struct ReflectorConfig {
     // ── Detection ──
@@ -196,7 +199,7 @@ pub struct ReflectorConfig {
     pub max_residual: f64,
 
     // ── Motion compensation ──
-    /// Enable scan-time motion compensation.
+    /// Scan-time motion compensation switch. Not read by the pipeline yet.
     pub motion_compensation: bool,
 
     // ── Timing ──
@@ -204,7 +207,7 @@ pub struct ReflectorConfig {
     pub interval_ms: u64,
 
     // ── Scanner geometry ──
-    /// Scanner mounting offset from robot center: (x, y, theta).
+    /// Scanner mounting offset from robot center: (x m, y m, theta rad).
     pub scanner_offset: (f64, f64, f64),
 }
 

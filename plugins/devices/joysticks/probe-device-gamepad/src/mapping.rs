@@ -15,10 +15,10 @@ use probe_device::{JoyButtons, JoyStick, JoyTriggers, JoystickState, button};
 /// Note: this is *device-level* config (deadzone, which physical buttons
 /// count as "operator engaged"). The *semantic* binding (which axis drives
 /// what, drive-vs-attachment modes) is the separate `TeleopBinding` layer
-/// (ADR-018 ③).
+/// in `probe-runtime`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct GamepadConfig {
-    /// Radial/linear deadzone applied to stick axes, `[0, 1)`. Inputs below
+    /// Deadzone applied to each stick axis independently, `[0, 1)`. Inputs below
     /// this magnitude read as `0.0`; above it they rescale to the full range.
     pub deadzone: f64,
     /// Standard button indices (see [`probe_device::button`]) that count as an

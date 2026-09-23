@@ -1,15 +1,14 @@
-//! Greedy first-fit [`SchedulerPort`] reference implementation (TASK-046).
+//! Greedy first-fit [`SchedulerPort`] reference implementation.
 //!
-//! For each eligible task, in input order, the scheduler assigns the first
+//! For each task, in input order, the scheduler assigns the first available,
 //! capable, still-free robot and marks that robot taken for the tick (one task
 //! per robot per allocation round). Tasks that find no robot are left for a
 //! later tick.
 //!
-//! The policy is deterministic (BR-004) — it depends only on the order of
-//! tasks and robots in the [`AllocationContext`]. Distance/cost-aware greedy
-//! (nearest capable robot) needs robot positions, which the seam-first context
-//! does not yet carry; that is a deliberate extension point for when a richer
-//! context proves necessary.
+//! The policy is deterministic: it depends only on the order of tasks and
+//! robots in the [`AllocationContext`]. Distance/cost-aware greedy (nearest
+//! capable robot) needs robot positions, which the context does not carry yet;
+//! that is the extension point for a richer context.
 
 use probe_orchestration::{Allocation, AllocationContext, SchedulerPort};
 
@@ -18,7 +17,7 @@ use probe_orchestration::{Allocation, AllocationContext, SchedulerPort};
 pub struct GreedyScheduler;
 
 impl GreedyScheduler {
-    /// Create a new greedy scheduler.
+    /// Creates a new greedy scheduler.
     #[must_use]
     pub fn new() -> Self {
         Self

@@ -1,24 +1,22 @@
 //! `TraversalGrid` — layered 2D cost grid for path planning and obstacle avoidance.
 //!
-//! The grid is a robot-owned runtime artifact (not part of [`WorldModel`]).
-//! It is built from the world model's geometry/semantic layers at startup,
-//! updated with sensor data every perception cycle, and queried by
-//! navigation algorithms (A*, DWA) and safety checks.
+//! The grid is a robot-owned runtime artifact, not part of
+//! [`WorldModel`](probe_world::WorldModel). It is built from the world model's
+//! geometry/semantic layers at startup, updated with sensor data every
+//! perception cycle, and queried by navigation planners (A*, MPPI).
 //!
 //! # Layer pipeline
 //!
 //! ```text
 //! recompute()
 //!   1. reset all cells to FREE
-//!   2. StaticTraversalLayer  — rasterize walls/obstacles/keepout zones
+//!   2. StaticTraversalLayer  — cached raster: UNKNOWN outside walkable areas,
+//!                              LETHAL walls/obstacles/keepout zones
 //!   3. DynamicObstacleLayer  — stamp sensor-detected obstacles
 //!   4. InflationLayer        — expand LETHAL cells with exponential decay
 //! ```
 //!
-//! # References
-//!
-//! - ADR-006 §1.1 (Algorithm Port architecture)
-//! - TASK-029 plan (session #016)
+//! See ADR-006.
 
 use std::any::Any;
 
@@ -36,13 +34,13 @@ pub trait TraversalLayer: Send + Sync {
     /// Layer name for diagnostics / logging.
     fn name(&self) -> &str;
 
-    /// Paint this layer's costs onto `cells`.
+    /// Paints this layer's costs onto `cells`.
     ///
     /// Implementations should use `cells[i] = cells[i].max(cost)` to avoid
     /// overwriting higher costs from earlier layers.
     fn apply(&self, cells: &mut [u8], meta: &GridMetadata);
 
-    /// Downcast to concrete type for layer-specific mutation.
+    /// Downcasts to the concrete type for layer-specific mutation.
     fn as_any_mut(&mut self) -> &mut dyn Any;
 }
 
@@ -64,7 +62,7 @@ pub struct TraversalConfig {
     /// Half-width of the rolling window in meters. The grid covers a
     /// square of `2 × window_radius` centered on the robot.
     ///
-    /// Set to `0.0` to cover the entire map (legacy behavior).
+    /// Set to `0.0` to cover the entire map (full-map mode).
     /// Default: `25.0` (50 m × 50 m window → 1000×1000 cells at 5 cm).
     pub window_radius: f64,
 }
@@ -90,14 +88,14 @@ pub struct TraversalGrid {
 }
 
 impl TraversalGrid {
-    /// Build a traversal grid from world model layers.
+    /// Builds a traversal grid from world model layers.
     ///
     /// `center` is the initial robot position (world frame). When
     /// `config.window_radius > 0`, the grid covers a rolling window
     /// of `2 × window_radius` centered on this point.
     ///
     /// When `window_radius == 0`, the grid covers the full map bounds
-    /// (legacy behavior, suitable for small maps and tests).
+    /// (suitable for small maps and tests).
     ///
     /// 1. Computes grid bounds (windowed or full).
     /// 2. Creates the three standard layers (static → dynamic → inflation).
@@ -135,7 +133,7 @@ impl TraversalGrid {
         grid
     }
 
-    /// Move the grid window to a new center position.
+    /// Moves the grid window to a new center position.
     ///
     /// Rebuilds the static layer for the new window area and runs
     /// [`recompute`](Self::recompute). Dynamic obstacles outside the
@@ -168,10 +166,8 @@ impl TraversalGrid {
     }
 
     /// Current window center in world coordinates.
-    ///
-    /// SAFETY: `width`/`height` are grid cell counts. Practical grids stay
-    /// well under 10^6 cells, which is inside the f64 mantissa (2^52).
     #[must_use]
+    // `width` / `height` are cell counts, far below the f64 mantissa (2^52).
     #[allow(clippy::cast_precision_loss)]
     pub fn center(&self) -> (f64, f64) {
         let cx = self.meta.origin_x + (self.meta.width as f64 * self.meta.resolution) / 2.0;
@@ -179,12 +175,10 @@ impl TraversalGrid {
         (cx, cy)
     }
 
-    /// Compute grid metadata for a window centered on `center`.
-    ///
-    /// SAFETY: `.ceil() as usize` is applied to non-negative quantities
-    /// (`max - min`, `side = 2r`) divided by a positive `resolution`. Sign-loss
-    /// is impossible (`.ceil()` on non-negative f64); truncation is bounded
-    /// by practical map dimensions (≤ 10^5 cells).
+    /// Computes grid metadata for a window centered on `center`, or for the
+    /// full map bounds when `window_radius <= 0`.
+    // `.ceil() as usize` is applied to non-negative extents over a positive
+    // resolution, so no sign loss; practical sides stay far below usize.
     #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
     fn compute_window_meta(
         geometry: &GeometryLayer,
@@ -192,7 +186,7 @@ impl TraversalGrid {
         center: (f64, f64),
     ) -> GridMetadata {
         if config.window_radius <= 0.0 {
-            // Legacy: full-map bounds.
+            // Full-map mode.
             let (min_x, min_y, max_x, max_y) = compute_bounds(geometry, config.resolution);
             let width = (((max_x - min_x) / config.resolution).ceil() as usize).max(1);
             let height = (((max_y - min_y) / config.resolution).ceil() as usize).max(1);
@@ -218,7 +212,7 @@ impl TraversalGrid {
         }
     }
 
-    /// Build from pre-computed metadata and layers (for testing / custom setups).
+    /// Builds from pre-computed metadata and layers (for testing / custom setups).
     #[must_use]
     pub fn new(meta: GridMetadata, layers: Vec<Box<dyn TraversalLayer>>) -> Self {
         let cells = vec![traversal_cost::FREE; meta.cell_count()];
@@ -281,7 +275,7 @@ impl TraversalGrid {
 
     // ── Mutation ───────────────────────────────────────────────────────
 
-    /// Add dynamic obstacle points (from sensor data).
+    /// Adds dynamic obstacle points (from sensor data).
     ///
     /// Call this before [`recompute`](Self::recompute) each perception cycle.
     pub fn add_dynamic_obstacles(&mut self, obstacles: &[ObstaclePoint]) {
@@ -293,7 +287,7 @@ impl TraversalGrid {
         }
     }
 
-    /// Expire old dynamic obstacles based on the current timestamp.
+    /// Expires dynamic obstacles older than the TTL at `now_ms`.
     pub fn expire_dynamic(&mut self, now_ms: u64) {
         for layer in &mut self.layers {
             if let Some(dynamic) = as_dynamic_mut(layer.as_mut()) {
@@ -303,7 +297,7 @@ impl TraversalGrid {
         }
     }
 
-    /// Reset all cells and re-apply every layer in order.
+    /// Resets all cells to FREE and re-applies every layer in order.
     pub fn recompute(&mut self) {
         self.cells.fill(traversal_cost::FREE);
         for layer in &self.layers {
@@ -312,10 +306,9 @@ impl TraversalGrid {
     }
 }
 
-// RATIONALE: `cells: Vec<u8>` is intentionally omitted from Debug output.
-// A rolling-window grid holds up to ~10^5 cells; dumping the raw buffer
-// would flood diagnostic logs. The summary (width × height × resolution +
-// layer count) gives enough context for debugging.
+// `cells` is left out of the Debug output: the default rolling window holds
+// 10^6 cells, and dumping them would flood diagnostic logs. Width, height,
+// resolution and layer count are enough for debugging.
 #[allow(clippy::missing_fields_in_debug)]
 impl std::fmt::Debug for TraversalGrid {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -330,22 +323,24 @@ impl std::fmt::Debug for TraversalGrid {
 
 // ── StaticTraversalLayer ──────────────────────────────────────────────
 
-/// Rasterizes walls, obstacles, walkable boundaries, and keepout zones
+/// Rasterizes walkable areas, obstacles, structures and safety (keepout) zones
 /// from the world model into a cached cell buffer.
 ///
-/// The cache is rebuilt when the window moves via [`rebuild`](Self::rebuild).
+/// Cells start `UNKNOWN`; walkable areas become `FREE`, and obstacles,
+/// structures and `Safety` zones become `LETHAL`, in that order. The cache is
+/// rebuilt when the window moves via `rebuild`.
 pub struct StaticTraversalLayer {
     cached_cells: Vec<u8>,
 }
 
 impl StaticTraversalLayer {
-    /// Rasterize geometry + semantic layers into a cell buffer.
+    /// Rasterizes the geometry + semantic layers into a cell buffer.
     fn new(geometry: &GeometryLayer, semantic: &SemanticLayer, meta: &GridMetadata) -> Self {
         let cached_cells = Self::rasterize(geometry, semantic, meta);
         Self { cached_cells }
     }
 
-    /// Rebuild the static cache for a new window position.
+    /// Rebuilds the static cache for a new window position.
     fn rebuild(&mut self, geometry: &GeometryLayer, semantic: &SemanticLayer, meta: &GridMetadata) {
         self.cached_cells = Self::rasterize(geometry, semantic, meta);
     }
@@ -431,12 +426,12 @@ impl DynamicObstacleLayer {
         }
     }
 
-    /// Add new obstacle observations.
+    /// Adds new obstacle observations.
     pub fn add_obstacles(&mut self, obstacles: &[ObstaclePoint]) {
         self.points.extend_from_slice(obstacles);
     }
 
-    /// Remove observations older than `now_ms - ttl`.
+    /// Removes observations older than `now_ms - ttl`.
     pub fn expire(&mut self, now_ms: u64) {
         let cutoff = now_ms.saturating_sub(self.ttl_ms);
         self.points.retain(|p| p.timestamp_ms >= cutoff);
@@ -473,7 +468,8 @@ impl TraversalLayer for DynamicObstacleLayer {
 /// Expands LETHAL cells outward with exponential cost decay.
 ///
 /// - Cells within `inscribed_radius` → `INSCRIBED` (253).
-/// - Cells within `inflation_radius` → exponentially decaying (252 → 1).
+/// - Cells within `inflation_radius` → `252·e^(-2r)`, with `r` the position
+///   across the band from 0 to 1, so 252 falling to about 34.
 /// - Cells beyond `inflation_radius` → unchanged.
 ///
 /// The inflation kernel (cell offset → cost) is pre-computed at construction
@@ -485,9 +481,9 @@ pub struct InflationLayer {
 }
 
 impl InflationLayer {
-    // SAFETY: `(inflation_radius / resolution).ceil() as usize` — both inputs
-    // are non-negative meters, `.ceil()` keeps the value non-negative; cell
-    // radius stays well under usize max (practical ≤ 10^3).
+    // `(inflation_radius / resolution).ceil() as usize`: both inputs are
+    // non-negative meters, so no sign loss; the cell radius is practically
+    // ≤ 10^3.
     #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
     fn new(inscribed_radius: f64, inflation_radius: f64, resolution: f64) -> Self {
         let cell_inflation_radius = (inflation_radius / resolution).ceil() as usize;
@@ -500,14 +496,10 @@ impl InflationLayer {
         Self { kernel }
     }
 
-    /// Pre-compute all (dx, dy, cost) entries for the inflation kernel.
-    ///
-    /// SAFETY:
-    /// - `cell_radius as isize`: practical ≤ ~10^3 (inflation radius divided
-    ///   by meter-scale resolution), well under `isize::MAX`.
-    /// - `((2*r + 1)^2) as usize`: `r ≥ 0`, product is non-negative and
-    ///   bounded by `(2*10^3 + 1)^2 ≈ 4×10^6`, inside usize.
-    /// - `dx`/`dy as f64`: range `[-r, r]`, `|r| ≤ 10^3`, inside f64 mantissa.
+    /// Pre-computes all `(dx, dy, cost)` entries for the inflation kernel.
+    // Casts: `cell_radius as isize` is practically ≤ 10^3; `(2r + 1)^2` is
+    // non-negative and about 4×10^6 at most; `dx` / `dy` lie in `[-r, r]`,
+    // exact in f64.
     #[allow(
         clippy::cast_possible_wrap,
         clippy::cast_sign_loss,
@@ -544,10 +536,9 @@ impl TraversalLayer for InflationLayer {
         self
     }
 
-    // SAFETY: `usize ↔ isize` casts are bounded by the grid cell count
-    // (meta.width × meta.height ≤ ~10^5), well within isize range. The
-    // `as usize` casts at the inner loop are guarded by the explicit
-    // `gx >= 0 && gy >= 0 && gx < w && gy < h` range check directly above.
+    // `usize ↔ isize` casts are bounded by the grid side (10^3 cells for the
+    // default window). The inner `as usize` casts are guarded by the
+    // `gx >= 0 && gy >= 0 && gx < w && gy < h` check directly above.
     #[allow(clippy::cast_possible_wrap, clippy::cast_sign_loss)]
     fn apply(&self, cells: &mut [u8], meta: &GridMetadata) {
         // Collect LETHAL cell positions first (avoid aliasing issues).
@@ -579,11 +570,10 @@ impl TraversalLayer for InflationLayer {
 
 // ── Helpers ───────────────────────────────────────────────────────────
 
-/// Compute inflated cost for a cell at `distance` meters from a LETHAL cell.
-///
-/// SAFETY: `(252.0 * decay) as u8` — `decay = exp(-2*ratio)` ∈ (0, 1] for
-/// `ratio ∈ [0, 1]`, so the product is in `(0, 252]`, inside u8 range and
-/// always non-negative.
+/// Computes the inflated cost for a cell at `distance` meters from a LETHAL
+/// cell.
+// `(252.0 * decay) as u8`: `decay = exp(-2 * ratio)` ∈ (0, 1] for
+// `ratio ∈ [0, 1]`, so the product is in `(0, 252]`, inside u8.
 #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
 fn cost_at_distance(inscribed_radius: f64, inflation_radius: f64, distance: f64) -> u8 {
     if distance <= inscribed_radius {
@@ -596,14 +586,16 @@ fn cost_at_distance(inscribed_radius: f64, inflation_radius: f64, distance: f64)
     if denom < 1e-12 {
         return traversal_cost::INSCRIBED;
     }
-    // Exponential decay from INSCRIBED-1 (252) down to 1.
+    // Exponential decay from INSCRIBED - 1 (252) at the inscribed radius to
+    // 252·e⁻² ≈ 34 at the inflation radius.
     let ratio = (distance - inscribed_radius) / denom;
     let decay = (-2.0 * ratio).exp();
     let cost = (252.0 * decay) as u8;
-    cost.max(1) // minimum 1 in inflation zone
+    cost.max(1) // never FREE inside the band
 }
 
-/// Compute grid bounding box from walkable areas (with one-cell padding).
+/// Computes the grid bounding box from walkable areas (with one-cell padding),
+/// falling back to obstacles and structures, then to a 1 m × 1 m box.
 fn compute_bounds(geometry: &GeometryLayer, resolution: f64) -> (f64, f64, f64, f64) {
     let mut min_x = f64::INFINITY;
     let mut min_y = f64::INFINITY;
@@ -653,11 +645,10 @@ fn compute_bounds(geometry: &GeometryLayer, resolution: f64) -> (f64, f64, f64, 
     (min_x, min_y, max_x, max_y)
 }
 
-/// Compute grid-space bounding box for a polygon's vertices.
-///
-/// RATIONALE: `min_wx`/`min_wy`/`max_wx`/`max_wy` follow the conventional
-/// axis-aligned bounding-box naming for 2D world coordinates; the `w`
-/// (world) prefix disambiguates from grid-space indices.
+/// Computes the grid-space bounding box of a polygon's vertices, clamped to
+/// the grid.
+// `min_wx` … `max_wy`: the `w` (world) prefix tells them apart from grid
+// indices.
 #[allow(clippy::similar_names)]
 fn polygon_grid_bounds(
     vertices: &[[f64; 2]],
@@ -683,7 +674,8 @@ fn polygon_grid_bounds(
     (min, max)
 }
 
-/// Rasterize a polygon into cells, setting each covered cell to `cost`.
+/// Rasterizes a polygon into cells, setting each cell whose center lies inside
+/// to `cost`.
 fn stamp_polygon(
     cells: &mut [u8],
     polygon: &probe_world::types::Polygon,
@@ -701,7 +693,7 @@ fn stamp_polygon(
     }
 }
 
-/// Downcast helper — access the dynamic obstacle layer for mutation.
+/// Downcasts to the dynamic obstacle layer for mutation.
 fn as_dynamic_mut(layer: &mut dyn TraversalLayer) -> Option<&mut DynamicObstacleLayer> {
     layer.as_any_mut().downcast_mut::<DynamicObstacleLayer>()
 }
@@ -743,7 +735,7 @@ mod tests {
             inscribed_radius: 0.3,
             inflation_radius: 1.0,
             obstacle_ttl_ms: 3000,
-            window_radius: 0.0, // full-map for legacy tests
+            window_radius: 0.0, // full-map mode
         }
     }
 
@@ -1104,7 +1096,7 @@ mod tests {
         assert!(debug.contains("layers: 3"));
     }
 
-    // ── Rolling window (TASK-030A) ──────────────────────────────────
+    // ── Rolling window ──────────────────────────────────────────────
 
     #[test]
     fn windowed_grid_has_fixed_size() {
@@ -1235,7 +1227,7 @@ mod tests {
 
     #[test]
     fn full_map_mode_when_window_radius_zero() {
-        // window_radius = 0 → legacy full-map behavior.
+        // window_radius = 0 → full-map mode.
         let config = TraversalConfig {
             resolution: 0.5,
             inscribed_radius: 0.0,

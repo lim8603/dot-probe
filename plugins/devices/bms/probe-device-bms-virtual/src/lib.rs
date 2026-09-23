@@ -2,7 +2,7 @@
 //!
 //! Models a battery whose state-of-charge drains by a fixed amount on each
 //! driver `read()` cycle (or rises when charging). As a
-//! [`Connectable`](probe_device::Connectable) device it is owned and cycled by
+//! [`Connectable`] device it is owned and cycled by
 //! the runtime's `DeviceManager`, so a robot booted on virtual devices sees a
 //! plausibly-evolving power state rather than a frozen stub value.
 //!

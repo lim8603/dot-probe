@@ -1,35 +1,29 @@
 //! Pose estimation from matched reflector pairs.
 //!
-//! SVD-based rigid body registration — one closed-form solution over all
-//! matched pairs, rather than an enumeration of geometric cases.
-//!
-//! Also computes HDOP for `PoseQuality` judgment (ADR-011).
+//! Rigid-body registration in closed form (2D Procrustes, equivalent to the SVD
+//! solution) over all matched pairs, rather than an enumeration of geometric
+//! cases. Also computes HDOP for the `PoseQuality` judgment. See ADR-011.
 
 use probe_localization::PoseQuality;
 use probe_robot::Pose;
 
 use crate::reflector_types::{MatchedPair, ReflectorConfig};
 
-/// Solve the optimal 2D rigid-body transform (rotation + translation) that
-/// maps detected reflector positions to their corresponding landmark positions.
+/// Solves the least-squares 2D rigid-body transform (rotation + translation)
+/// that maps detected reflector positions onto their landmark positions.
 ///
-/// Uses the closed-form solution for the 2D Procrustes problem.
-/// H is the cross-covariance matrix `Σ p_centered * q_centered^T`, and
-/// S = H^T gives `θ = atan2(S₁₀ − S₀₁, S₀₀ + S₁₁) = atan2(H₀₁ − H₁₀, H₀₀ + H₁₁)`.
+/// Closed-form 2D Procrustes: with `p` the centered detected points and `q` the
+/// centered landmarks, `H = Σ p qᵀ` and `θ = atan2(H₀₁ − H₁₀, H₀₀ + H₁₁)`
+/// (cross term over dot term); `t` then maps the detected centroid onto the
+/// landmark centroid.
 ///
-/// The returned `Pose` represents the scanner position in map frame:
+/// The returned `Pose` is the scanner pose in the map frame:
 /// `landmark = R(θ) * detected + t`.
 ///
 /// Returns `None` if fewer than 2 matches are provided.
-///
-/// RATIONALE: `cx_d`/`cy_d` (detected centroid) and `cx_l`/`cy_l` (landmark
-/// centroid) follow the 2D Procrustes literature convention — the `_d`/`_l`
-/// suffixes disambiguate the two point sets while preserving the `cx`/`cy`
-/// centroid notation.
-///
-/// SAFETY: `matches.len() as f64` — match counts are typically small
-/// (< 100), well within f64 mantissa.
 #[must_use]
+// `_d` / `_l` tell the detected and landmark centroids apart; match counts are
+// small (under 100), exact in f64.
 #[allow(clippy::similar_names, clippy::cast_precision_loss)]
 pub fn solve_pose(matches: &[MatchedPair]) -> Option<Pose> {
     if matches.len() < 2 {
@@ -65,8 +59,7 @@ pub fn solve_pose(matches: &[MatchedPair]) -> Option<Pose> {
         h11 += py * qy;
     }
 
-    // 3. Optimal rotation angle (2D Procrustes closed-form)
-    //    S = H^T, θ = atan2(S₁₀ − S₀₁, S₀₀ + S₁₁) = atan2(H₀₁ − H₁₀, H₀₀ + H₁₁)
+    // 3. Optimal rotation angle: θ = atan2(H₀₁ − H₁₀, H₀₀ + H₁₁).
     let theta = (h01 - h10).atan2(h00 + h11);
 
     // 4. Translation
@@ -78,8 +71,8 @@ pub fn solve_pose(matches: &[MatchedPair]) -> Option<Pose> {
     Some(Pose::new(tx, ty, theta))
 }
 
-/// Compute per-match residual (distance between transformed detected position
-/// and landmark position).
+/// Returns the per-match residual: distance (m) between the transformed
+/// detected position and the landmark position.
 #[must_use]
 pub fn compute_residuals(matches: &[MatchedPair], pose: &Pose) -> Vec<f64> {
     let cos_t = pose.theta.cos();
@@ -96,10 +89,11 @@ pub fn compute_residuals(matches: &[MatchedPair], pose: &Pose) -> Vec<f64> {
         .collect()
 }
 
-/// Solve pose with iterative outlier rejection: remove matches with
-/// residual > threshold, re-solve, repeat until stable (max 3 iterations).
+/// Solves the pose with iterative outlier rejection: drops matches whose
+/// residual exceeds `max_residual`, re-solves, and repeats until no match is
+/// dropped (at most 3 rounds).
 ///
-/// Returns `None` if fewer than `min_match_count` inliers remain.
+/// Returns `None` if fewer than `max(min_match_count, 2)` inliers remain.
 #[must_use]
 pub fn solve_pose_robust(matches: &[MatchedPair], config: &ReflectorConfig) -> Option<Pose> {
     let mut current = matches.to_vec();
@@ -132,21 +126,23 @@ pub fn solve_pose_robust(matches: &[MatchedPair], config: &ReflectorConfig) -> O
     Some(pose)
 }
 
-/// Compute Horizontal Dilution of Precision from the robot pose and matched
+/// Computes the Horizontal Dilution of Precision from the pose and the matched
 /// landmark positions.
 ///
-/// HDOP measures how the geometric distribution of landmarks affects
-/// position accuracy. Lower HDOP = better landmark geometry.
+/// HDOP measures how the geometric distribution of landmarks affects position
+/// accuracy; lower is better geometry.
 ///
-/// Formula: HDOP = sqrt(trace((Hᵀ H)⁻¹)) where H is the Jacobian matrix
-/// of bearing observations with respect to position.
+/// Formula (as in GNSS DOP): HDOP = sqrt(trace((Hᵀ H)⁻¹)), where each row of H
+/// is the unit line-of-sight vector to a landmark, i.e. the Jacobian of range
+/// observations with respect to position. Returns infinity for fewer than two
+/// usable landmarks or a singular geometry.
 #[must_use]
 pub fn compute_hdop(pose: &Pose, landmark_positions: &[(f64, f64)]) -> f64 {
     if landmark_positions.len() < 2 {
         return f64::INFINITY;
     }
 
-    // Build H^T H (2×2) directly, tracking effective landmark count
+    // Build H^T H (2×2) directly, counting landmarks not at the pose itself.
     let (mut a, mut b, mut d) = (0.0, 0.0, 0.0);
     let mut effective_count = 0usize;
     for &(lx, ly) in landmark_positions {
@@ -189,7 +185,7 @@ pub fn compute_hdop(pose: &Pose, landmark_positions: &[(f64, f64)]) -> f64 {
     trace_of_inv.sqrt()
 }
 
-/// Judge localization quality from match count and HDOP.
+/// Judges localization quality from match count and HDOP.
 ///
 /// Requires `dop_tracking_threshold <= dop_degraded_threshold` in config.
 #[must_use]

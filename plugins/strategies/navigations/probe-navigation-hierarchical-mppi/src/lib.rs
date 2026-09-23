@@ -1,12 +1,10 @@
-//! Navigation algorithm implementations for Probe — default stack.
+//! Default navigation stack: the in-tree `NavigationPort` implementation.
 //!
-//! Per ADR-013, this crate is the in-tree builtin implementation of
-//! `NavigationPort`. Contains a stack of cost-aware A*, path smoothing,
-//! MPPI local planning, and Node-Link graph following.
+//! A stack of cost-aware A*, path smoothing, MPPI local planning, and
+//! Node-Link graph following. See ADR-013.
 //!
-//! `TraversalGrid` (the local costmap used by these planners) is a
-//! `PerceptionPort` implementation and lives in
-//! `algorithms/perceptions/probe-perception-traversal-grid/`.
+//! `TraversalGrid`, the local costmap these planners read, lives in the
+//! `probe-perception-traversal-grid` crate.
 //!
 //! # Crate contents
 //!

@@ -1,13 +1,17 @@
 //! `ReflectorLocalization` — `LocalizationPort` implementation using reflector
 //! triangulation.
 //!
-//! This is the first real localization algorithm in Probe (TASK-035).
-//!
 //! # Pipeline per cycle
 //!
 //! ```text
 //! LaserScan2D → detect → match → solve_pose → HDOP → PoseQuality
 //! ```
+//!
+//! While tracking, matching is position-based around the last pose and falls
+//! back to triangle matching when it finds fewer than `min_match_count`
+//! reflectors; otherwise it is triangle matching. A cycle that yields no pose
+//! reports the odometry pose as `Lost`, and `accuracy` is the RMS residual (m)
+//! when at least three reflectors matched.
 
 use probe_device::ScanData;
 use probe_localization::{
@@ -23,7 +27,7 @@ use crate::reflector_types::{
     LocState, ReflectorConfig, ReflectorLocalizationResult, ReflectorMap,
 };
 
-/// Reflector-based localization using triangle matching and SVD pose estimation.
+/// Reflector-based localization using reflector matching and closed-form pose estimation.
 pub struct ReflectorLocalization {
     config: ReflectorConfig,
     map: ReflectorMap,
@@ -35,7 +39,7 @@ pub struct ReflectorLocalization {
 }
 
 impl ReflectorLocalization {
-    /// Create a new reflector localization instance.
+    /// Creates a localization instance in the `Init` phase.
     #[must_use]
     pub fn new(config: ReflectorConfig, map: ReflectorMap) -> Self {
         Self {
@@ -95,11 +99,10 @@ impl LocalizationPort for ReflectorLocalization {
     }
 
     fn update(&mut self, input: &LocalizationInput) -> Result<(), LocalizationError> {
-        // 1. Extract LaserScan2D from input — without a 2D scan this
-        // algorithm cannot run at all (distinct from "ran but Lost").
-        // Port contract (TASK-152 ③): on error the previous output stays
-        // valid — leave the estimate untouched, timestamp included, so a
-        // frozen pose stays detectably stale to downstream consumers.
+        // 1. Without a 2D scan this algorithm cannot run at all (distinct from
+        // "ran but Lost"). Per the port contract the previous output stays
+        // valid on error: the estimate is left untouched, timestamp included,
+        // so a frozen pose stays detectably stale to downstream consumers.
         let Some(ScanData::Scan2D(scan)) = &input.scan else {
             return Err(LocalizationError::MissingInput { what: "2D scan" });
         };
@@ -114,7 +117,7 @@ impl LocalizationPort for ReflectorLocalization {
                 timestamp_ms: input.timestamp_ms,
             };
             // Keep last_pose in sync with odometry so position-based matching
-            // can search the right area when tracking resumes
+            // can search the right area when tracking resumes.
             self.last_pose = input.odometry_pose;
             if self.state == LocState::Tracking {
                 self.state = LocState::Lost;
@@ -137,7 +140,7 @@ impl LocalizationPort for ReflectorLocalization {
             match_by_triangle(&detected, &self.map, &self.config)
         };
 
-        // 4. Solve pose (need >= 2 matches for SVD)
+        // 4. Solve pose (needs at least 2 matches).
         let solved = if matches.len() >= 2 {
             solve_pose_robust(&matches, &self.config)
         } else {
@@ -153,8 +156,8 @@ impl LocalizationPort for ReflectorLocalization {
 
             let accuracy = if matches.len() >= 3 {
                 let residuals = crate::pose_solver::compute_residuals(&matches, &pose);
-                // SAFETY: `residuals.len() as f64` — residual count equals
-                // matches.len() (typically < 100), inside f64 mantissa.
+                // The residual count equals matches.len() (typically under
+                // 100), exact in f64.
                 #[allow(clippy::cast_precision_loss)]
                 let rms =
                     (residuals.iter().map(|r| r * r).sum::<f64>() / residuals.len() as f64).sqrt();
@@ -261,9 +264,8 @@ mod tests {
         ])
     }
 
-    // SAFETY: test fixture. `n = 360` is a constant; `(angle - angle_min) /
-    // angle_inc` is bounded by the scan range (non-negative after `.round()`),
-    // well within usize.
+    // Test fixture: `n = 360` is a constant and `(angle - angle_min) /
+    // angle_inc` is bounded by the scan range (non-negative after `.round()`).
     #[allow(dead_code)]
     #[allow(
         clippy::cast_precision_loss,
@@ -333,9 +335,9 @@ mod tests {
             imu_health: None,
             timestamp_ms: 100,
         };
-        // No scan is now a reported failure (TASK-152 ③) — and per the port
-        // contract the previous output stays valid **untouched**, timestamp
-        // included, so a frozen pose stays detectably stale (#105 리뷰).
+        // No scan is a reported failure, and per the port contract the previous
+        // output stays untouched, timestamp included, so a frozen pose stays
+        // detectably stale.
         let before = loc.output();
         assert_eq!(
             loc.update(&input),
