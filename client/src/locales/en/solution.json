@@ -1161,8 +1161,12 @@
       }
     },
     "repin": {
-      "title": "Update background (re-pin)",
-      "caption": "Explicitly re-pin to the selected background version. The world pack is rebuilt at promotion.",
+      "title": "Update background",
+      "subtitle": "{{name}} · current pin v{{version}}",
+      "selected": "Selected version",
+      "noNewer": "No published version other than the current pin",
+      "selectedValue": "v{{version}} · {{date}}",
+      "caption": "The world pack is rebuilt at promotion",
       "mapVersion": "Background version",
       "current": "current pin",
       "submit": "Re-pin",

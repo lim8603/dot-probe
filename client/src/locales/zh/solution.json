@@ -1161,8 +1161,12 @@
       }
     },
     "repin": {
-      "title": "更新背景（重新固定）",
-      "caption": "显式重新固定到所选背景版本。World Pack 将在晋级时重新生成。",
+      "title": "更新背景",
+      "subtitle": "{{name}} · 当前固定 v{{version}}",
+      "selected": "所选版本",
+      "noNewer": "除当前固定外没有已发布版本",
+      "selectedValue": "v{{version}} · {{date}}",
+      "caption": "World Pack 将在晋级时重新生成",
       "mapVersion": "背景版本",
       "current": "当前固定",
       "submit": "重新固定",

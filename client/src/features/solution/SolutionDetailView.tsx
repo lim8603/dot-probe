@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEventHandler } from 'react';
 import {
   Alert,
   Autocomplete,
@@ -6,10 +6,6 @@ import {
   Button,
   Chip,
   CircularProgress,
-  Dialog,
-  DialogActions,
-  DialogContent,
-  DialogTitle,
   Link,
   Menu,
   MenuItem,
@@ -38,6 +34,7 @@ import { narrowByOrganization } from '../master/organizationScope';
 import { usePermission } from '../auth/usePermission';
 import PromotionGatePanel from './PromotionGatePanel';
 import VersionLineagePanel from './VersionLineagePanel';
+import FormDialogFrame from '../../components/CrudForm/FormDialogFrame';
 import { isRunning, lifecycleChip, robotCountOf, shortHash } from './solutionMeta';
 import { useOrganizationLabel, useOrganizations } from '../master/useOrganizations';
 import { RunModeSegment, SimulatorSelect } from './RunModeFields';
@@ -701,6 +698,7 @@ export default function SolutionDetailView({ onChanged }: { onChanged?: () => vo
       {repinOpen && (
         <RepinDialog
           solution={solution}
+          mapName={map?.name ?? null}
           open
           onClose={() => setRepinOpen(false)}
           saveDefinition={saveDefinition}
@@ -1582,23 +1580,30 @@ function HistoryTab({ solutionId, version }: { solutionId: string; version: numb
 
 function RepinDialog({
   solution,
+  mapName,
   open,
   onClose,
   saveDefinition,
 }: {
   solution: Solution;
+  mapName: string | null;
   open: boolean;
   onClose: () => void;
   saveDefinition: SaveDefinitionFn;
 }) {
-  const { t } = useTranslation('solution');
-  const { t: tc } = useTranslation('common');
+  const { t, i18n } = useTranslation('solution');
   const { versions } = useMapVersions(open ? solution.map_id : null);
-  const [selectedVersion, setSelectedVersion] = useState('');
+  // 비어 있으면 최신 버전(현재 핀이 아니면)을 고른 것으로 본다 — 여는 까닭이 대개 「최신으로」다.
+  const [picked, setPicked] = useState('');
+  const latest = versions.find((v) => v.id !== solution.map_version_id);
+  const selectedVersion = picked || (latest && versions[0]?.id === latest.id ? latest.id : '');
+  const selected = versions.find((v) => v.id === selectedVersion) ?? null;
+  const current = versions.find((v) => v.id === solution.map_version_id) ?? null;
 
   // 성공했을 때만 닫는다 — 실패를 성공처럼 닫아 선택을 폐기하지 않는다(#092 리뷰).
   // 축은 배경 버전 하나다(ADR-067 결정 4) — 월드팩은 승격이 다시 만든다.
-  const repin = () => {
+  const repin: FormEventHandler<HTMLFormElement> = (event) => {
+    event.preventDefault();
     if (!selectedVersion) return;
     void saveDefinition({ map_version_id: selectedVersion }, t('detail.repin.done')).then((ok) => {
       if (ok) onClose();
@@ -1606,41 +1611,53 @@ function RepinDialog({
   };
 
   return (
-    <Dialog open={open} onClose={onClose} maxWidth="xs" fullWidth>
-      <DialogTitle>{t('detail.repin.title')}</DialogTitle>
-      <DialogContent dividers>
-        <Typography variant="body2" color="text.secondary" sx={{ mb: 1.5 }}>
-          {t('detail.repin.caption')}
-        </Typography>
-        <TextField
-          select
-          fullWidth
-          label={t('detail.repin.mapVersion')}
-          value={selectedVersion}
-          onChange={(e) => setSelectedVersion(e.target.value)}
-          sx={{ mb: 1.5 }}
-          inputProps={{ 'data-testid': 'repin-map-version' }}
-        >
-          {versions.length === 0 && (
-            <MenuItem value="" disabled>
-              {t('solutions.form.noMapVersions')}
-            </MenuItem>
-          )}
-          {versions.map((v) => (
-            <MenuItem key={v.id} value={v.id} disabled={v.id === solution.map_version_id}>
-              v{v.version_no} · {shortHash(v.content_hash)}
-              {v.id === solution.map_version_id ? ` (${t('detail.repin.current')})` : ''}
-            </MenuItem>
-          ))}
-        </TextField>
-      </DialogContent>
-      <DialogActions>
-        {/* 승격 다이얼로그가 탭이 되며(ADR-071) `gate.cancel` 이 사라졌다 — 공용 낱말을 쓴다. */}
-        <Button onClick={onClose}>{tc('action.cancel')}</Button>
-        <Button variant="contained" disabled={!selectedVersion} onClick={repin}>
-          {t('detail.repin.submit')}
-        </Button>
-      </DialogActions>
-    </Dialog>
+    <FormDialogFrame
+      open={open}
+      narrow
+      title={t('detail.repin.title')}
+      subtitle={current ? t('detail.repin.subtitle', { name: mapName ?? '', version: current.version_no }) : mapName}
+      onSubmit={repin}
+      onClose={onClose}
+      submitLabel={t('detail.repin.submit')}
+      submitDisabled={!selectedVersion}
+    >
+      <TextField
+        select
+        fullWidth
+        label={t('detail.repin.mapVersion')}
+        value={selectedVersion}
+        onChange={(e) => setPicked(e.target.value)}
+        // 잠긴 「재핀」의 사유 — 고를 수 있는 버전이 없다(규칙 4).
+        helperText={versions.length > 0 && !latest ? t('detail.repin.noNewer') : undefined}
+        inputProps={{ 'data-testid': 'repin-map-version' }}
+      >
+        {versions.length === 0 && (
+          <MenuItem value="" disabled>
+            {t('solutions.form.noMapVersions')}
+          </MenuItem>
+        )}
+        {versions.map((v) => (
+          <MenuItem key={v.id} value={v.id} disabled={v.id === solution.map_version_id}>
+            v{v.version_no} · {shortHash(v.content_hash)}
+            {v.id === solution.map_version_id ? ` (${t('detail.repin.current')})` : ''}
+          </MenuItem>
+        ))}
+      </TextField>
+      {/* 고른 버전 = 지금 고른 값의 사실만(시안) — 월드팩 안내는 이 선택에 딸린 결과라 여기 선다. */}
+      {selected && (
+        <Box sx={{ px: 1.5, py: 1, borderRadius: 1, bgcolor: 'probe.bgSubtle' }} data-testid="repin-selected">
+          <Typography variant="caption" color="text.secondary" component="div">
+            {t('detail.repin.selected')}
+          </Typography>
+          <Typography variant="body2">
+            {t('detail.repin.selectedValue', {
+              version: selected.version_no,
+              date: new Date(selected.created_at).toLocaleDateString(i18n.language),
+            })}
+            {selected.created_by_name ? ` · ${selected.created_by_name}` : ''} · {t('detail.repin.caption')}
+          </Typography>
+        </Box>
+      )}
+    </FormDialogFrame>
   );
 }

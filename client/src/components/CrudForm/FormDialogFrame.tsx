@@ -16,6 +16,8 @@ import { useTranslation } from 'react-i18next';
 export interface FormDialogFrameProps {
   open: boolean;
   title: string;
+  /** 제목 아래 한 줄 — 무엇을 고치는지(대상 · 현재 값). */
+  subtitle?: ReactNode;
   /** rhf `handleSubmit(onValid)` 래퍼. */
   onSubmit: FormEventHandler<HTMLFormElement>;
   onClose: () => void;
@@ -49,6 +51,7 @@ export interface FormDialogFrameProps {
 export default function FormDialogFrame({
   open,
   title,
+  subtitle,
   onSubmit,
   onClose,
   busy = false,
@@ -69,7 +72,14 @@ export default function FormDialogFrame({
     <Dialog open={open} onClose={busy ? undefined : onClose} maxWidth={narrow ? 'xs' : 'sm'} fullWidth>
       <form onSubmit={onSubmit} noValidate>
         <DialogTitle sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-          {title}
+          <span>
+            <span>{title}</span>
+            {subtitle && (
+              <Typography variant="body2" color="text.secondary" component="span" sx={{ display: 'block' }}>
+                {subtitle}
+              </Typography>
+            )}
+          </span>
           <IconButton onClick={onClose} disabled={busy} aria-label={t('action.close')}>
             <CloseIcon fontSize="small" />
           </IconButton>

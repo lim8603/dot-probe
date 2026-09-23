@@ -397,7 +397,7 @@ test('배경 편집기 → 재핀 — 끝점 끌기 + 저장 v2 · 솔루션은 
   // ── 「배경 업데이트」 = 명시적 재핀 ─────────────────────────────────────────────
   await page.goto(`/solutions/${solution.id}`);
   await page.getByRole('button', { name: '배경 업데이트' }).click();
-  await expect(dialog.getByText('배경 업데이트 (재핀)')).toBeVisible();
+  await expect(dialog.getByText('배경 업데이트', { exact: true })).toBeVisible();
   await dialog.getByRole('combobox').click();
   await page.getByRole('option', { name: /^v2 ·/ }).click();
   await dialog.getByRole('button', { name: '재핀', exact: true }).click();
