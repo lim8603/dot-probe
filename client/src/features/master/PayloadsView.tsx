@@ -269,19 +269,7 @@ export default function PayloadsView() {
           </Typography>
         ),
       },
-      {
-        field: 'instance_tracking',
-        headerName: t('payloads.columns.tracking'),
-        width: 120,
-        renderCell: (params) =>
-          params.value ? (
-            <Chip label={t('payloads.tracking.on')} size="small" color="primary" variant="outlined" />
-          ) : (
-            <Typography variant="caption" color="text.disabled">
-              {t('payloads.tracking.off')}
-            </Typography>
-          ),
-      },
+      // 「개체 추적」 열은 걷었다(시안 · 452 px 안에 액션 열) — 상세 머리 칩이 든다.
     ],
     [t],
   );

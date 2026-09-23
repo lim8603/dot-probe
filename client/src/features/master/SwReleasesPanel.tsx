@@ -18,6 +18,7 @@ import SwPackageUploadDialog from './SwPackageUploadDialog';
 import { formatFileSize, parseOsList } from './swPackageMeta';
 import type { SwPanelProps } from './softwareScope';
 import { SearchField } from '../../components/master/FilterField';
+import { MONO_FONT } from '../../theme/theme';
 
 type SwRelease = components['schemas']['SwRelease'];
 type SwReleaseDetail = components['schemas']['SwReleaseDetail'];
@@ -104,7 +105,7 @@ export default function SwReleasesPanel({ scope, onDrill }: SwPanelProps) {
         <Stack sx={{ justifyContent: 'center', height: '100%', minWidth: 0 }}>
           <Typography
             noWrap
-            sx={{ fontSize: 13.5, fontWeight: 600, lineHeight: 1.3, fontFamily: 'monospace' }}
+            sx={{ fontSize: 13.5, fontWeight: 600, lineHeight: 1.3 }}
           >
             {String(params.row.package_name)}
           </Typography>
@@ -279,7 +280,7 @@ export default function SwReleasesPanel({ scope, onDrill }: SwPanelProps) {
                       </Typography>
                       <Typography
                         noWrap
-                        sx={{ fontSize: 11, fontFamily: 'monospace', color: 'text.disabled' }}
+                        sx={{ fontSize: 11, fontFamily: MONO_FONT, color: 'text.disabled' }}
                       >
                         {artifact.package_hash.slice(0, 16)}…
                       </Typography>

@@ -22,6 +22,7 @@ import { formatPortSummary } from './equipmentPorts';
 import { OrganizationSelect } from './OrganizationField';
 import { useOrganizationLabel, useOrganizations } from './useOrganizations';
 import { useProtocolCatalog } from './useProtocols';
+import { MONO_FONT } from '../../theme/theme';
 
 type Equipment = components['schemas']['Equipment'];
 type EquipmentType = components['schemas']['EquipmentType'];
@@ -329,12 +330,12 @@ export default function EquipmentUnitCard({
                     minRows={2}
                     error={!!fieldState.error}
                     helperText={fieldState.error?.message}
-                    slotProps={{ input: { sx: { fontFamily: 'monospace', fontSize: 12.5 } } }}
+                    slotProps={{ input: { sx: { fontFamily: MONO_FONT, fontSize: 12.5 } } }}
                   />
                 )}
               />
             ) : Object.keys(props).length > 0 ? (
-              <Typography noWrap sx={{ fontFamily: 'monospace', fontSize: 12.5 }} title={JSON.stringify(props)}>
+              <Typography noWrap sx={{ fontFamily: MONO_FONT, fontSize: 12.5 }} title={JSON.stringify(props)}>
                 {JSON.stringify(props)}
               </Typography>
             ) : (

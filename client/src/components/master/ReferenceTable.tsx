@@ -88,7 +88,7 @@ export default function ReferenceTable({
                   sx={{ height: 20, fontSize: 11 }}
                 />
               </TableCell>
-              <TableCell align="right" sx={{ fontFamily: 'monospace' }}>
+              <TableCell align="right">
                 {row.version == null ? (
                   <Chip size="small" variant="outlined" label={t('references.pending')} sx={{ height: 20, fontSize: 11, borderStyle: 'dashed' }} />
                 ) : outdated ? (

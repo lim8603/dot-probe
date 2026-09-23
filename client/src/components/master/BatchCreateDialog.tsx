@@ -202,7 +202,7 @@ export default function BatchCreateDialog({
               size="small"
               variant="outlined"
               label={i === PREVIEW_HEAD ? `… ${serial}` : serial}
-              sx={{ fontFamily: 'monospace' }}
+
             />
           ))}
         </Stack>

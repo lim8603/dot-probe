@@ -64,6 +64,7 @@ import {
   isUnitPort,
   portEnabled,
 } from './overlayTypes';
+import { MONO_FONT } from '../../theme/theme';
 
 /** 라벨 열 폭 — 디자인 4차 M16(편집기 카드 84 · 설비 속성 카드 96). */
 const LABEL = 84;
@@ -164,7 +165,7 @@ export function CardFrame({
             variant="body2"
             color="text.secondary"
             noWrap
-            sx={{ flex: 1, fontFamily: 'monospace' }}
+            sx={{ flex: 1 }}
             data-testid="card-read-id"
           >
             {readId}
@@ -241,7 +242,7 @@ function IdField({
         else if (event.key === 'Escape') setDraft(null);
       }}
       slotProps={{
-        htmlInput: { 'aria-label': t('layoutEditor.properties.id'), 'data-testid': 'card-id', sx: { fontFamily: 'monospace', py: 0.5 } },
+        htmlInput: { 'aria-label': t('layoutEditor.properties.id'), 'data-testid': 'card-id', sx: { py: 0.5 } },
       }}
       sx={{ flex: 1, minWidth: 0 }}
     />
@@ -281,7 +282,7 @@ function TextValueField({
       onChange={(event) => onChange(event.target.value)}
       slotProps={{
         htmlInput: {
-          sx: { textAlign: 'right', ...(mono ? { fontFamily: 'monospace' } : {}) },
+          sx: { textAlign: 'right', ...(mono ? { fontFamily: MONO_FONT } : {}) },
           'aria-label': ariaLabel,
           'data-testid': testId,
         },

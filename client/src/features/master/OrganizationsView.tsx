@@ -189,7 +189,7 @@ export default function OrganizationsView() {
         width: 100,
         renderCell: (params) =>
           params.value ? (
-            <Typography variant="body2" sx={{ fontFamily: 'monospace' }}>
+            <Typography variant="body2">
               {String(params.value)}
             </Typography>
           ) : (
@@ -379,7 +379,7 @@ export default function OrganizationsView() {
               {...field}
               label={t('organizations.form.code')}
               helperText={t('organizations.form.codeHelper')}
-              slotProps={{ input: { sx: { fontFamily: 'monospace' } } }}
+              
             />
           )}
         />

@@ -27,6 +27,7 @@ import { ApiError } from '../../api/types';
 import type { Paged } from '../../api/types';
 import { type components } from '../../api/types';
 import { SW_RELEASE_OS, formatFileSize } from './swPackageMeta';
+import { MONO_FONT } from '../../theme/theme';
 
 type SwPackage = components['schemas']['SwPackage'];
 type SwReleaseDetail = components['schemas']['SwReleaseDetail'];
@@ -216,7 +217,7 @@ export default function SwPackageUploadDialog({
                 <Typography variant="caption" fontWeight={600} color="text.secondary">
                   SHA-256
                 </Typography>
-                <Typography variant="caption" sx={{ fontFamily: 'monospace' }}>
+                <Typography variant="caption" sx={{ fontFamily: MONO_FONT }}>
                   {hashCopied ? tc('action.copied') : hashShort}
                 </Typography>
                 <IconButton
@@ -391,7 +392,7 @@ export default function SwPackageUploadDialog({
             placeholder="3f8a…c91e"
             error={!!fieldState.error}
             helperText={fieldState.error?.message ?? t('swPackages.upload.signatureHelp')}
-            slotProps={{ input: { sx: { fontFamily: 'monospace', fontSize: 13 } } }}
+            slotProps={{ input: { sx: { fontFamily: MONO_FONT, fontSize: 13 } } }}
           />
         )}
       />

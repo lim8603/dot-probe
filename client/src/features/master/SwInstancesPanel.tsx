@@ -266,7 +266,7 @@ export default function SwInstancesPanel({ scope, onDrill }: SwPanelProps) {
         width: 170,
         renderCell: (params) => (
           <Stack sx={{ justifyContent: 'center', height: '100%', minWidth: 0 }}>
-            <Typography noWrap sx={{ fontSize: 12.5, fontFamily: 'monospace' }}>
+            <Typography noWrap sx={{ fontSize: 12.5 }}>
               {String(params.value)}
             </Typography>
             <Typography aria-hidden noWrap sx={{ fontSize: 11, color: 'text.disabled' }}>

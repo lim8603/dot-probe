@@ -45,6 +45,7 @@ import { apiClient } from '../../api/client';
 import { type components } from '../../api/types';
 import { formatFileSize } from './swPackageMeta';
 import { awaitMapVersionJob } from './mapVersionJobs';
+import { MONO_FONT } from '../../theme/theme';
 
 type ImportAnalysis = components['schemas']['ImportAnalysis'];
 type MapVersion = components['schemas']['MapVersion'];
@@ -702,7 +703,7 @@ export default function BackgroundImportWizard({
                     const semantic = semantics[layer.name] ?? 'drawing';
                     return (
                       <TableRow key={layer.name}>
-                        <TableCell sx={{ fontFamily: 'monospace', fontSize: 12.5 }}>
+                        <TableCell sx={{ fontSize: 12.5 }}>
                           {layer.name}
                         </TableCell>
                         <TableCell align="right" sx={{ fontVariantNumeric: 'tabular-nums' }}>
@@ -931,7 +932,7 @@ export default function BackgroundImportWizard({
                   <Typography variant="body2" fontWeight={700}>
                     {t('backgrounds.import.generate.doneTitle')}
                   </Typography>
-                  <Typography variant="body2" sx={{ fontFamily: 'monospace', mt: 0.25 }}>
+                  <Typography variant="body2" sx={{ fontFamily: MONO_FONT, mt: 0.25 }}>
                     v{published.version_no} @{published.content_hash.slice(0, 8)}
                   </Typography>
                 </Alert>
@@ -985,7 +986,7 @@ export default function BackgroundImportWizard({
                 <Typography variant="body2" fontWeight={700}>
                   {t('backgrounds.import.generate.failedTitle')}
                 </Typography>
-                <Typography variant="caption" component="div" sx={{ fontFamily: 'monospace', mt: 0.5 }}>
+                <Typography variant="caption" component="div" sx={{ mt: 0.5 }}>
                   {failure}
                 </Typography>
               </Alert>

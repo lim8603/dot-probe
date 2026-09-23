@@ -61,6 +61,7 @@ function HeaderAction({ reason, asHint, children }: { reason: string | null; asH
 import { useMapVersion, useMapVersions } from './useMapVersions';
 import { useOverlayDocument } from '../layout/useOverlayDocument';
 import { type Protocol } from '../master/useProtocols';
+import { MONO_FONT } from '../../theme/theme';
 
 type Solution = components['schemas']['Solution'];
 type UpdateSolution = components['schemas']['UpdateSolution'];
@@ -1017,7 +1018,7 @@ function CompositionTab({
             {pinnedVersion && <Box component="span" data-testid="solution-pinned-version">v{pinnedVersion.version_no} </Box>}
             {/* 해시 = 승격 산출물(ADR-067): 라이브·보관만 갖고, 초안은 승격 때 생긴다 */}
             {solution.world_pack_hash ? (
-              <Box component="span" sx={{ fontFamily: 'monospace', color: 'text.secondary' }}>
+              <Box component="span" sx={{ fontFamily: MONO_FONT, color: 'text.secondary' }}>
                 @{shortHash(solution.world_pack_hash)}
               </Box>
             ) : (
@@ -1398,7 +1399,7 @@ function RobotsTab({
                       key={id}
                       size="small"
                       label={unitName(id)}
-                      sx={{ fontFamily: 'monospace' }}
+
                       onDelete={editable && !busy ? () => removeUnit(id) : undefined}
                     />
                   ))}
@@ -1455,7 +1456,7 @@ function PoliciesTab({
               : t('detail.policies.liveLock')}
           </Typography>
         </Stack>
-        <Box component="pre" sx={{ m: 0, p: 1.5, borderRadius: 1, bgcolor: 'action.hover', fontFamily: 'monospace', fontSize: 13, overflow: 'auto' }}>
+        <Box component="pre" sx={{ m: 0, p: 1.5, borderRadius: 1, bgcolor: 'action.hover', fontFamily: MONO_FONT, fontSize: 13, overflow: 'auto' }}>
           {JSON.stringify(solution.policy_json ?? {}, null, 2)}
         </Box>
       </Stack>
@@ -1474,7 +1475,7 @@ function PoliciesTab({
         onChange={(e) => setDraft(e.target.value)}
         error={!!jsonError}
         helperText={jsonError ?? t('detail.policies.jsonHelp')}
-        slotProps={{ input: { sx: { fontFamily: 'monospace', fontSize: 13 } } }}
+        slotProps={{ input: { sx: { fontFamily: MONO_FONT, fontSize: 13 } } }}
       />
       <Box>
         <Button variant="contained" size="small" disabled={busy} onClick={savePolicies}>

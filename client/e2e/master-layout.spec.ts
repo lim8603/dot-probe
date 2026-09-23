@@ -139,3 +139,18 @@ for (const path of FILTER_VIEWS) {
     expect(spread, `${path}: 필터 컨트롤 세로 중심 차 ${Math.round(spread)} px — 줄이 꺾였다`).toBeLessThan(4);
   });
 }
+
+/** 목록의 마지막 「액션」 열이 452 px 칸 안에 온전히 든다 — 열 폭 합이 넘치면 조용히 잘린다(#212 설비 목록). */
+for (const path of FILTER_VIEWS) {
+  test(`${path} — 목록의 액션 열이 잘리지 않는다`, async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await page.goto(path);
+    const grid = page.locator('.MuiDataGrid-root').first();
+    await expect(grid.locator('.MuiDataGrid-columnHeader').first()).toBeVisible();
+    const actions = grid.locator('.MuiDataGrid-columnHeader[data-field="_actions"]');
+    if ((await actions.count()) === 0) return; // 읽기 전용 목록 — 액션 열이 없다
+    const g = await grid.boundingBox();
+    const a = await actions.boundingBox();
+    expect(a!.x + a!.width, `${path}: 액션 열 오른쪽 끝이 목록 밖`).toBeLessThanOrEqual(g!.x + g!.width + 1);
+  });
+}

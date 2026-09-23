@@ -54,6 +54,7 @@ import { notificationEnqueued } from '../ui/uiSlice';
 import { ManufacturerFilter, ManufacturerSelect } from './OrganizationField';
 import { useOrganizations, useOrganizationLabel } from './useOrganizations';
 import { SearchField } from '../../components/master/FilterField';
+import { MONO_FONT } from '../../theme/theme';
 
 type EquipmentType = components['schemas']['EquipmentType'];
 type UpsertEquipmentType = components['schemas']['UpsertEquipmentType'];
@@ -356,34 +357,25 @@ export default function EquipmentsView() {
   // 이름 셀은 순수 텍스트로 둔다 — 셀의 접근성 이름이 곧 행 식별자다(e2e `rowByName`).
   const columns: GridColDef[] = useMemo(
     () => [
-      { field: 'name', headerName: t('equipments.columns.name'), flex: 1, minWidth: 150 },
+      // 452 px 안에 액션 열까지 들어가야 한다 — 「범용」 칩은 제목 없는 열 대신 종류 칸에 같이 선다.
+      { field: 'name', headerName: t('equipments.columns.name'), flex: 1, minWidth: 140 },
       {
         field: 'kind',
         headerName: t('equipments.columns.kind'),
-        width: 120,
+        width: 160,
         renderCell: (params) => (
-          <Chip size="small" variant="outlined" label={kindLabel(String(params.value))} />
+          <Stack direction="row" spacing={0.5} sx={{ minWidth: 0 }}>
+            <Chip variant="outlined" label={kindLabel(String(params.value))} />
+            {params.row.is_system && (
+              <Chip variant="outlined" label={t('equipments.system.badge')} sx={{ borderStyle: 'dashed' }} />
+            )}
+          </Stack>
         ),
-      },
-      {
-        field: 'is_system',
-        headerName: '',
-        width: 70,
-        sortable: false,
-        renderCell: (params) =>
-          params.value ? (
-            <Chip
-              size="small"
-              variant="outlined"
-              label={t('equipments.system.badge')}
-              sx={{ height: 20, fontSize: 11, borderStyle: 'dashed' }}
-            />
-          ) : null,
       },
       {
         field: 'instance_count',
         headerName: t('equipments.columns.instanceCount'),
-        width: 90,
+        width: 72,
         align: 'right',
         headerAlign: 'right',
       },
@@ -492,7 +484,7 @@ export default function EquipmentsView() {
             minRows={4}
             error={!!fieldState.error}
             helperText={fieldState.error?.message ?? t('equipments.form.specJsonHelp')}
-            slotProps={{ input: { sx: { fontFamily: 'monospace', fontSize: 13 } } }}
+            slotProps={{ input: { sx: { fontFamily: MONO_FONT, fontSize: 13 } } }}
           />
         )}
       />

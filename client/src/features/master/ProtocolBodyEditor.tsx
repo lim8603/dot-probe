@@ -7,6 +7,7 @@ import {
   type ProtocolSignal,
   type ProtocolStage,
 } from './useProtocols';
+import { MONO_FONT } from '../../theme/theme';
 
 type Direction = 'robot_to_equipment' | 'equipment_to_robot';
 
@@ -135,7 +136,7 @@ export default function ProtocolBodyEditor({ body, onChange }: ProtocolBodyEdito
             <Box component="td" sx={{ pr: 1, py: 0.25, width: LABEL_WIDTH }}>
               {readOnly ? (
                 <Stack direction="row" spacing={1} alignItems="baseline">
-                  <Typography variant="body2" fontFamily="monospace">{signal.name}</Typography>
+                  <Typography variant="body2" fontFamily={MONO_FONT}>{signal.name}</Typography>
                   <Typography variant="caption" color="text.disabled">
                     b{signal.bit} · {signal.behavior}
                   </Typography>
@@ -145,7 +146,7 @@ export default function ProtocolBodyEditor({ body, onChange }: ProtocolBodyEdito
                   <TextField
                     size="small"
                     value={signal.name}
-                    inputProps={{ style: { fontFamily: 'monospace', fontSize: 12, padding: '4px 6px' }, 'aria-label': t('protocols.editor.signal') }}
+                    inputProps={{ style: { fontFamily: MONO_FONT, fontSize: 12, padding: '4px 6px' }, 'aria-label': t('protocols.editor.signal') }}
                     sx={{ width: 84 }}
                     onChange={(e) => setSignal(direction, sIndex, { name: e.target.value.trim() })}
                   />
@@ -264,7 +265,7 @@ export default function ProtocolBodyEditor({ body, onChange }: ProtocolBodyEdito
                 <Typography variant="body2" sx={{ flex: 1 }} noWrap>
                   {stage.name}
                 </Typography>
-                <Typography variant="caption" color="text.secondary" fontFamily="monospace" noWrap sx={{ flex: 2 }}>
+                <Typography variant="caption" color="text.secondary" fontFamily={MONO_FONT} noWrap sx={{ flex: 2 }}>
                   {stage.expect.length ? `← ${stage.expect.join('+')}` : '← ALL_OFF'}
                   {'  '}
                   {stage.output.length ? `→ ${stage.output.join('+')}` : '→ ALL_OFF'}

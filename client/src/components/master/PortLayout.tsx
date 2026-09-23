@@ -150,7 +150,6 @@ export default function PortLayout({
               {showDirection && <PortDirectionGlyph direction={view.direction} />}
               <Typography
                 sx={{
-                  fontFamily: 'monospace',
                   fontSize: 12,
                   fontWeight: 600,
                   flex: 'none',
@@ -283,7 +282,6 @@ export default function PortLayout({
                   color: selected ? 'primary.contrastText' : off ? 'text.disabled' : 'text.primary',
                   backgroundImage: off && !selected ? HATCH : 'none',
                   fontSize: 10.5,
-                  fontFamily: 'monospace',
                   opacity: dimOf?.(cell.id) ? 0.4 : 1,
                 }}
               >

@@ -134,7 +134,7 @@ function MissionSkeletonChain({
             </Typography>
             {step.target && (
               // 노드 = 리터럴 id 또는 `{자리}`. 자리는 오더가 채운다(작업 탭).
-              <Typography sx={{ fontSize: 11.5, color: 'text.secondary', fontFamily: 'monospace' }}>
+              <Typography sx={{ fontSize: 11.5, color: 'text.secondary' }}>
                 @ {step.target}
               </Typography>
             )}

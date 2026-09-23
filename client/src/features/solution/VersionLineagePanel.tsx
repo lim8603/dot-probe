@@ -21,6 +21,7 @@ import type { Paged } from '../../api/types';
 import { type components } from '../../api/types';
 import { shortHash } from './solutionMeta';
 import { useWorldPacks } from './useWorldPacks';
+import { MONO_FONT } from '../../theme/theme';
 
 type BackgroundMap = components['schemas']['Map'];
 type Solution = components['schemas']['Solution'];
@@ -108,7 +109,7 @@ export default function VersionLineagePanel({ map, pinnedHash, open, onClose }: 
                 }}
                 secondaryAction={
                   <Stack direction="row" spacing={0.5} alignItems="center">
-                    <Typography variant="body2" sx={{ fontFamily: 'monospace' }} color="text.secondary">
+                    <Typography variant="body2" sx={{ fontFamily: MONO_FONT }} color="text.secondary">
                       @{shortHash(pack.world_pack_hash)}
                     </Typography>
                     <Tooltip title={t('lineage.copyHash')}>
@@ -161,7 +162,7 @@ export default function VersionLineagePanel({ map, pinnedHash, open, onClose }: 
                     : t('detail.manifest.packPending')
                 }
                 slotProps={{
-                  secondary: { sx: { fontFamily: sol.world_pack_hash ? 'monospace' : undefined } },
+                  secondary: { sx: { fontFamily: sol.world_pack_hash ? MONO_FONT : undefined } },
                 }}
               />
               {newestHash && sol.world_pack_hash && sol.world_pack_hash !== newestHash && (

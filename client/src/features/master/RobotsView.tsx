@@ -36,6 +36,7 @@ import { useOrganizations, useOrganizationLabel } from './useOrganizations';
 import { ROBOT_KINDS, type RobotKind, drivesFor, familyOf, isFixedKind, robotKindOf, useRobotCatalog } from './robotKind';
 import { useBatchPrefix } from '../settings/useSettings';
 import { FilterSelect, SearchField } from '../../components/master/FilterField';
+import { MONO_FONT } from '../../theme/theme';
 
 type RobotModel = components['schemas']['RobotModel'];
 type UpsertRobotModel = components['schemas']['UpsertRobotModel'];
@@ -262,7 +263,7 @@ export default function RobotsView() {
         field: 'capabilities',
         headerName: t('robots.columns.capabilities'),
         flex: 1,
-        minWidth: 140,
+        minWidth: 120,
         sortable: false,
         renderCell: (params) => {
           const caps = asStringArray(params.value);
@@ -751,7 +752,7 @@ export default function RobotsView() {
               minRows={2}
               error={!!fieldState.error}
               helperText={fieldState.error?.message ?? t('robots.form.capabilityParamsHelp')}
-              slotProps={{ input: { sx: { fontFamily: 'monospace', fontSize: 13 } } }}
+              slotProps={{ input: { sx: { fontFamily: MONO_FONT, fontSize: 13 } } }}
             />
           )}
         />

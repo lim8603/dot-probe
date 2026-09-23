@@ -137,7 +137,7 @@ export default function VersionTab({
             const current = index === 0;
             return (
               <TableRow key={row.version} selected={current} data-version-row={row.version}>
-                <TableCell sx={{ fontFamily: 'monospace' }}>
+                <TableCell>
                   <Stack direction="row" spacing={0.75} alignItems="center">
                     <span>v{row.version}</span>
                     {current && (

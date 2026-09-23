@@ -17,6 +17,12 @@ import { color, fontFamily, px, radius, shadow, size, spacing, typeStyle, type T
  * 화면은 `size` · `fontSize` 를 손으로 붙이지 않는다 — 여기서 기본값으로 내려간다(TASK-189 S1).
  */
 
+/**
+ * 고정폭 = 기계가 읽는 값(신호 · 비트 · JSON · 해시 · 주소)에만. 토큰 스택은 Windows 에 맞는 이름이 없어 한국어
+ * 로캘에서 굴림체로 떨어진다(Master #212) — Consolas · Cascadia Mono 를 앞에 둔다.
+ */
+export const MONO_FONT = fontFamily.mono.replace(/monospace$/, "Consolas, 'Cascadia Mono', monospace");
+
 declare module '@mui/material/styles' {
   /** 디자인 시스템에만 있는 색 — MUI 팔레트 칸이 없는 토큰. */
   interface ProbePalette {
@@ -189,7 +195,7 @@ function typography() {
     tag: { ...type('tag'), lineHeight: 1.4 },
     badge: { ...type('badge'), lineHeight: 1.4 },
     micro: { ...type('micro'), lineHeight: 1.4, textTransform: 'uppercase' as const },
-    code: { ...type('code'), fontFamily: fontFamily.mono, lineHeight: 1.5 },
+    code: { ...type('code'), fontFamily: MONO_FONT, lineHeight: 1.5 },
   };
 }
 
@@ -393,7 +399,9 @@ function surfaces(): Theme['components'] {
       },
     },
     MuiDataGrid: {
-      defaultProps: { density: 'compact' },
+      // 행 높이는 전 목록 공통 48(Master #212) — 두 줄 셀(이름 + 보조줄)이 숨 쉴 자리를 갖고, 표마다 리듬이
+      // 갈리지 않는다. 머리는 36 그대로.
+      defaultProps: { density: 'standard', rowHeight: 48, columnHeaderHeight: 36 },
       styleOverrides: {
         root: ({ theme }) => ({
           fontSize: px(typeStyle.body.fontSize),
@@ -401,6 +409,12 @@ function surfaces(): Theme['components'] {
           '& .MuiDataGrid-columnHeaders, & .MuiDataGrid-columnHeader': { backgroundColor: theme.palette.probe.bgSubtle },
           '& .MuiDataGrid-columnHeaderTitle': { ...head(theme), backgroundColor: 'transparent' },
           '& .MuiDataGrid-row.Mui-selected, & .MuiDataGrid-row.Mui-selected:hover': selectedRow(theme),
+          // 글자 셀은 줄 높이로 가운데에 서지만 `renderCell` 이 넣은 블록(`Typography` 등)은 제 줄 높이로
+          // 셀 위에 붙는다 — 요소를 든 셀은 flex 로 세로 가운데 · 열 정렬을 따른다(TASK-189 · Master #212).
+          '& .MuiDataGrid-cell:has(> *)': { display: 'flex', alignItems: 'center' },
+          '& .MuiDataGrid-cell:has(> *) > *': { minWidth: 0 },
+          '& .MuiDataGrid-cell--textRight:has(> *)': { justifyContent: 'flex-end' },
+          '& .MuiDataGrid-cell--textCenter:has(> *)': { justifyContent: 'center' },
           '& .MuiDataGrid-footerContainer': { minHeight: 40, borderTop: `1px solid ${theme.palette.divider}` },
           '& .MuiTablePagination-root': { borderTop: 0 },
         }),
@@ -430,7 +444,14 @@ function surfaces(): Theme['components'] {
       },
     },
     MuiDialogTitle: { styleOverrides: { root: { ...type('page-title'), padding: '18px 20px 12px' } } },
-    MuiDialogContent: { styleOverrides: { root: { padding: '0 20px 16px' } } },
+    // 머리 바로 아래 본문의 위 여백을 0 으로 두면 첫 칸의 떠 있는 라벨이 스크롤 영역에 잘린다(Master #212) —
+    // 구분선 있는 본문은 위아래 16 · 없는 본문도 8 은 남긴다.
+    MuiDialogContent: {
+      styleOverrides: {
+        root: { padding: '8px 20px 16px', '.MuiDialogTitle-root + &': { paddingTop: 8 } },
+        dividers: { padding: '16px 20px' },
+      },
+    },
     MuiDialogContentText: { styleOverrides: { root: { fontSize: px(typeStyle.label.fontSize) } } },
     MuiDialogActions: {
       styleOverrides: {

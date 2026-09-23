@@ -7,6 +7,7 @@ import { useAppDispatch } from '../../app/hooks';
 import { notificationEnqueued } from '../ui/uiSlice';
 import { usePermission } from '../auth/usePermission';
 import { type BatchKind, SETTING_KEYS, useSettings } from './useSettings';
+import { MONO_FONT } from '../../theme/theme';
 
 const PREFIX_FIELDS: Array<{ kind: BatchKind; key: string }> = [
   { kind: 'robot', key: SETTING_KEYS.batchPrefixRobot },
@@ -163,10 +164,10 @@ export default function SettingsView() {
                         ? t('settings.validation.required')
                         : `${t('settings.previewLabel')} ${value.trim()}001`
                     }
-                    slotProps={{ input: { sx: { fontFamily: 'monospace' } } }}
+                    
                   />
                   {/* 계약 키 — API 로 같은 값을 쓰는 사람이 여기서 이름을 읽는다. */}
-                  <Typography variant="caption" color="text.disabled" sx={{ fontFamily: 'monospace', display: 'block', mt: -0.5, ml: 1.75 }}>
+                  <Typography variant="caption" color="text.disabled" sx={{ fontFamily: MONO_FONT, display: 'block', mt: -0.5, ml: 1.75 }}>
                     {key}
                   </Typography>
                 </Box>
@@ -205,7 +206,7 @@ export default function SettingsView() {
                 },
               }}
             />
-            <Typography variant="caption" color="text.disabled" sx={{ fontFamily: 'monospace', display: 'block', mt: -0.5, ml: 1.75 }}>
+            <Typography variant="caption" color="text.disabled" sx={{ fontFamily: MONO_FONT, display: 'block', mt: -0.5, ml: 1.75 }}>
               {RATIO_KEY}
             </Typography>
           </Box>

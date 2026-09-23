@@ -120,7 +120,7 @@ export default function EquipmentPortsField({
             <Chip
               size="small"
               label={selectedIds.length > 1 ? t('cellArray.selectedCount', { count: selectedIds.length }) : selected.id}
-              sx={{ fontFamily: 'monospace' }}
+
             />
             {/* 별칭은 한꺼번에 덮어쓸 값이 아니다 — 잠그는 대신 행째로 걷는다(CellArrayField 와 같은 규칙). */}
             {selectedIds.length === 1 && (

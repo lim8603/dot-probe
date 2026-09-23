@@ -92,7 +92,7 @@ export default function SwPackagesPanel({ scope, onDrill }: SwPanelProps) {
         flex: 1,
         minWidth: 170,
         renderCell: (params) => (
-          <Typography noWrap sx={{ fontSize: 13.5, fontWeight: 600, fontFamily: 'monospace' }}>
+          <Typography noWrap sx={{ fontSize: 13.5, fontWeight: 600 }}>
             {String(params.value)}
           </Typography>
         ),

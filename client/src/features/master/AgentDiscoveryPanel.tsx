@@ -18,6 +18,7 @@ import { type components } from '../../api/types';
 import { OrganizationSelect } from './OrganizationField';
 import { useOrganizations } from './useOrganizations';
 import { SW_HOST_KINDS, formatFileSize, type SwHostKind } from './swPackageMeta';
+import { MONO_FONT } from '../../theme/theme';
 
 type AgentCandidate = components['schemas']['AgentCandidate'];
 type ApproveCandidate = components['schemas']['ApproveCandidate'];
@@ -416,7 +417,7 @@ export default function AgentDiscoveryPanel({ onApproved }: Props) {
                   sx={{
                     fontSize: 11.5,
                     color: 'text.disabled',
-                    fontFamily: 'monospace',
+                    fontFamily: MONO_FONT,
                   }}
                 >
                   {candidate.host_address} · {candidate.os} · agent {candidate.agent_version}
@@ -510,7 +511,7 @@ export default function AgentDiscoveryPanel({ onApproved }: Props) {
                 {t('software.discovery.clonedAddresses')}
               </Typography>
               {[selected.host_address, ...selected.clone_addresses].map((address) => (
-                <Typography key={address} sx={{ fontSize: 12.5, fontFamily: 'monospace' }}>
+                <Typography key={address} sx={{ fontSize: 12.5, fontFamily: MONO_FONT }}>
                   {address}
                 </Typography>
               ))}
@@ -586,7 +587,7 @@ export default function AgentDiscoveryPanel({ onApproved }: Props) {
                             {t('software.discovery.macs')}
                           </Typography>
                           <Typography
-                            sx={{ fontSize: 11.5, fontFamily: 'monospace', wordBreak: 'break-all' }}
+                            sx={{ fontSize: 11.5, fontFamily: MONO_FONT, wordBreak: 'break-all' }}
                           >
                             {hostInfo.mac_addresses.join(' · ')}
                           </Typography>

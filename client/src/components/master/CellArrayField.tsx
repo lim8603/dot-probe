@@ -180,7 +180,7 @@ export default function CellArrayField({
             <Chip
               size="small"
               label={many ? t('cellArray.selectedCount', { count: selectedIds.length }) : selected.id}
-              sx={{ fontFamily: 'monospace' }}
+
             />
             {/* 선택 해제 ✕(🧭 6차 7) — 같은 칸을 다시 누르는 길은 눈에 보이지 않았다. */}
             <IconButton size="small" aria-label={t('cellArray.deselect')} onClick={() => setSelectedIds([])}>
