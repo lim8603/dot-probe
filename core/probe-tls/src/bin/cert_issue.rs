@@ -1,19 +1,16 @@
-//! `probe-cert-issue` — 사이트 CA 와 서버·클라이언트 인증서를 발급한다.
+//! `probe-cert-issue`: issues the site CA and the server and client certificates.
 //!
-//! 현장망에는 공인 CA 도 인터넷도 없을 수 있다. 설치 시점에 **사이트 하나짜리 CA**
-//! 를 만들고, 브라우저와 서비스는 그 CA 를 한 번 신뢰한다. 회전은 같은 CA 아래
-//! 잎사귀만 다시 발급하면 되므로 신뢰 설정을 다시 하지 않는다.
+//! See [`probe_tls::issue`] for why each site gets its own CA.
 //!
 //! ```text
 //! probe-cert-issue --out deploy/certs --host probe.site.local --host 10.0.0.5
-//! probe-cert-issue --out deploy/certs --host probe.site.local --reissue   # 회전
+//! probe-cert-issue --out deploy/certs --host probe.site.local --reissue   # rotate
 //! ```
 //!
-//! 산출물: `ca.crt` · `ca.key` · `server.crt` · `server.key` · `client.crt` · `client.key`
+//! Output: `ca.crt`, `ca.key`, `server.crt`, `server.key`, `client.crt`, `client.key`.
 //!
-//! **`ca.key` 는 배포물이 아니다.** 다른 다섯과 같은 폴더에 떨어지지만, 설치
-//! 절차는 이것을 옮겨 보관해야 한다 — 그 키를 가진 사람은 이 사이트에서
-//! 아무 신원이나 만들 수 있다.
+//! `ca.key` is not a deployment artifact. It lands next to the other five, but the
+//! installation must move it away: whoever holds it can mint any identity for the site.
 
 use std::path::PathBuf;
 
@@ -51,7 +48,7 @@ fn parse_args() -> anyhow::Result<Option<Args>> {
     let mut out = None;
     let mut hosts = Vec::new();
     let mut site = "local".to_owned();
-    let mut leaf_days = 397_u32; // CA/Browser Forum 이 서버 인증서에 두는 상한선
+    let mut leaf_days = 397_u32; // CA/Browser Forum maximum for server certificates
     let mut ca_days = 3650_u32;
     let mut reissue = false;
 
@@ -82,7 +79,7 @@ fn parse_args() -> anyhow::Result<Option<Args>> {
 
     let out = out.context("--out is required")?;
     if hosts.is_empty() {
-        // 조용히 localhost 를 넣으면 현장에 그대로 나갈 수 있다. 말은 하고 넣는다.
+        // Warn loudly: a silent localhost default could ship to a site unnoticed.
         eprintln!(
             "warning: no --host given; issuing for localhost/127.0.0.1 only. \
              A server reached by any other name will fail verification."
@@ -112,8 +109,8 @@ fn main() -> anyhow::Result<()> {
     let ca_key_path = args.out.join("ca.key");
     let ca_exists = ca_cert_path.exists() && ca_key_path.exists();
 
-    // 있는 CA 를 말없이 덮어쓰면 **이미 그 CA 를 신뢰하도록 설정된 모든 기계**가
-    // 조용히 연결을 잃는다. 회전은 의도를 밝혀야 한다.
+    // Overwriting an existing CA silently cuts off every machine that trusts it, so
+    // rotation requires an explicit --reissue.
     let (ca_cert_pem, ca_key_pem) = if ca_exists {
         if !args.reissue {
             bail!(

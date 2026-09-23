@@ -1,13 +1,13 @@
-//! Probe 서버의 전송 보안 — TLS 재료 적재, mTLS 정책, 사이트 CA 발급.
+//! Transport security for Probe servers: TLS material loading, mTLS policy and
+//! site CA issuance.
 //!
-//! **왜 크레이트 하나인가.** 네 수신 표면(Solution HTTP · Fleet gRPC · Fleet WS ·
-//! order-sim HTTP)이 같은 판정을 해야 한다. 각자 구현하면 언젠가 한 곳이 조금
-//! 다르게 판단하고, **다르게 판단한 그 한 곳이 평문으로 뜬다.** B23(JWT 검증이
-//! 세 곳에 복제된 것)이 같은 실패의 앞선 사례다.
+//! One crate serves all four listeners (Solution HTTP, Fleet gRPC, Fleet WS,
+//! order-sim HTTP) so they make the same decision. Separate copies drift, and the
+//! one that drifts is the one that ends up listening in plaintext.
 //!
-//! # 쓰는 법
+//! # Usage
 //!
-//! 수신 쪽(axum):
+//! Listener side (axum):
 //!
 //! ```no_run
 //! # async fn demo(app: axum::Router, addr: std::net::SocketAddr) -> anyhow::Result<()> {
@@ -25,10 +25,10 @@
 //! # Ok(()) }
 //! ```
 //!
-//! [`ServerTransport::Plaintext`] 는 `insecure-plaintext` feature 없이는
-//! **어떤 입력으로도 만들어지지 않는다** — 그 값을 내놓는 함수가 feature 뒤에만
-//! 존재하기 때문이다. 호출부의 분기 자체는 늘 컴파일되므로 서버 코드에 `cfg` 가
-//! 번지지 않고, 대신 **설정 실수로 평문이 되는 경로가 없다**는 성질을 얻는다.
+//! [`ServerTransport::Plaintext`] cannot be produced by any input unless the
+//! `insecure-plaintext` feature is on: the only function that returns it sits
+//! behind that feature. The match arm still compiles everywhere, so servers carry
+//! no `cfg`, yet no misconfiguration can fall back to plaintext.
 
 pub mod expiry;
 #[cfg(feature = "grpc")]

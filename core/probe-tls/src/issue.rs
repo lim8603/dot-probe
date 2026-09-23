@@ -1,10 +1,9 @@
-//! 사이트 전용 CA 와 그 아래 인증서 발급.
+//! Issues a per-site CA and the certificates under it.
 //!
-//! **왜 우리가 CA 를 만드는가.** 현장망에는 공인 CA 도 인터넷도 없을 수 있다.
-//! 자체 서명 + 핀은 브라우저가 매번 경고를 내고 감사에서 약하며, 공인 CA 는
-//! 접근 자체가 안 된다. 그래서 설치 시점에 **사이트 하나짜리 CA** 를 만들고,
-//! 브라우저·클라이언트는 그 CA 를 **한 번** 신뢰한다. 회전은 같은 CA 아래
-//! 잎사귀만 다시 발급하면 되므로 신뢰 설정을 다시 하지 않아도 된다.
+//! Site networks may have neither internet nor a public CA, and self-signed pinned
+//! certificates trigger browser warnings and fare poorly in audits. So installation
+//! creates a CA for the one site, browsers and clients trust it once, and rotation
+//! only reissues leaves under the same CA without touching trust settings.
 
 use std::path::Path;
 
@@ -15,14 +14,14 @@ use rcgen::{
 };
 use time::{Duration, OffsetDateTime};
 
-/// 발급된 인증서 한 벌 (PEM).
+/// An issued certificate and its private key, as PEM.
 pub struct Issued {
     pub cert_pem: String,
     pub key_pem: String,
 }
 
 impl std::fmt::Debug for Issued {
-    // 갓 만든 개인키가 테스트 실패 메시지나 로그로 흘러나가지 않게 한다.
+    // Keeps a fresh private key out of test failure messages and logs.
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Issued")
             .field("cert_pem", &format_args!("{} bytes", self.cert_pem.len()))
@@ -31,14 +30,15 @@ impl std::fmt::Debug for Issued {
     }
 }
 
-/// 잎사귀 인증서의 용도. 하나의 인증서에 두 용도를 다 넣지 않는다 —
-/// 서버 신원과 클라이언트 신원이 같은 파일이면, 그 파일이 새는 순간
-/// **누가 무엇을 사칭할 수 있는지**를 좁혀 말할 수 없게 된다.
+/// Purpose of a leaf certificate.
+///
+/// A leaf never carries both purposes: if one file held both identities, a leak would
+/// no longer tell who could impersonate what.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum LeafKind {
-    /// 수신 표면의 신원 (`serverAuth`).
+    /// Identity of a listener (`serverAuth`).
     Server,
-    /// 서비스 간 호출자의 신원 (`clientAuth`) — Solution → Fleet 의 mTLS.
+    /// Identity of a service caller (`clientAuth`), e.g. Solution to Fleet over mTLS.
     Client,
 }
 
@@ -60,7 +60,7 @@ impl LeafKind {
 
 fn validity(days: u32) -> anyhow::Result<(OffsetDateTime, OffsetDateTime)> {
     let now = OffsetDateTime::now_utc();
-    // 시계가 조금 어긋난 기계에서도 "아직 유효하지 않음"이 나지 않게 어제부터.
+    // Start yesterday so slightly skewed clocks do not see "not yet valid".
     let not_before = now - Duration::days(1);
     let not_after = now
         .checked_add(Duration::days(i64::from(days)))
@@ -68,17 +68,16 @@ fn validity(days: u32) -> anyhow::Result<(OffsetDateTime, OffsetDateTime)> {
     Ok((not_before, not_after))
 }
 
-/// 사이트 CA 를 만든다. 이 CA 는 **잎사귀만** 서명한다(경로 길이 0).
+/// Creates the site CA, which signs leaves only (path length 0).
 ///
 /// # Errors
-/// 키 생성 또는 자기서명에 실패한 경우.
+/// Key generation or self-signing fails.
 pub fn new_ca(site: &str, days: u32) -> anyhow::Result<Issued> {
     let mut params =
         CertificateParams::new(Vec::<String>::new()).context("cannot build CA parameters")?;
     let (not_before, not_after) = validity(days)?;
 
-    // 경로 길이 0 = 이 CA 아래에 **중간 CA 를 만들 수 없다**. 사이트 하나짜리
-    // CA 에 하위 CA 가 생길 일이 없고, 없다고 못 박으면 오용도 못 한다.
+    // Path length 0 forbids intermediate CAs; a site CA never needs one.
     params.is_ca = IsCa::Ca(BasicConstraints::Constrained(0));
     params
         .distinguished_name
@@ -102,14 +101,13 @@ pub fn new_ca(site: &str, days: u32) -> anyhow::Result<Issued> {
     })
 }
 
-/// 기존 CA 로 잎사귀를 발급한다.
+/// Issues a leaf certificate from an existing CA.
 ///
-/// `hosts` 는 서버 인증서의 SAN 이다 — 이름이나 IP 를 그대로 넣으면 rcgen 이
-/// 가려 담는다. 클라이언트 인증서에는 SAN 이 필요 없다(신원은 이름이 아니라
-/// *CA 가 서명했다는 사실*이다).
+/// `hosts` become the SANs of a server certificate (names or IPs; rcgen sorts them).
+/// Client certificates carry no SAN: their identity is the CA signature, not a name.
 ///
 /// # Errors
-/// CA PEM 이 깨졌거나, 호스트 이름이 SAN 으로 쓸 수 없거나, 서명에 실패한 경우.
+/// The CA PEM is malformed, a host is not a valid SAN, or signing fails.
 pub fn new_leaf(
     ca_cert_pem: &str,
     ca_key_pem: &str,
@@ -157,10 +155,10 @@ pub fn new_leaf(
     })
 }
 
-/// PEM 한 벌을 디스크에 쓴다. 개인키는 소유자만 읽게 둔다.
+/// Writes `<stem>.crt` and `<stem>.key` to `dir`, with the key readable by the owner only.
 ///
 /// # Errors
-/// 파일을 쓸 수 없거나 권한을 설정할 수 없는 경우.
+/// A file cannot be written or its permissions cannot be set.
 pub fn write_pair(dir: &Path, stem: &str, issued: &Issued) -> anyhow::Result<()> {
     let cert_path = dir.join(format!("{stem}.crt"));
     let key_path = dir.join(format!("{stem}.key"));
@@ -172,8 +170,8 @@ pub fn write_pair(dir: &Path, stem: &str, issued: &Issued) -> anyhow::Result<()>
     Ok(())
 }
 
-// 개인키를 다른 사용자가 읽을 수 있으면 TLS 를 켠 의미가 절반 사라진다.
-// Windows 는 ACL 축이라 여기서 다루지 않는다 — 설치 절차의 몫으로 문서에 적는다.
+// A key readable by other users defeats half the point of TLS. Windows uses ACLs,
+// which the installation procedure handles instead.
 #[cfg(unix)]
 fn restrict(path: &Path) -> anyhow::Result<()> {
     use std::os::unix::fs::PermissionsExt;
@@ -181,7 +179,7 @@ fn restrict(path: &Path) -> anyhow::Result<()> {
         .with_context(|| format!("cannot restrict permissions on {}", path.display()))
 }
 
-// 시그니처는 unix 판과 같게 유지한다 — 호출부가 플랫폼을 알 필요가 없다.
+// Same signature as the unix variant, so callers need not know the platform.
 #[cfg(not(unix))]
 #[allow(clippy::unnecessary_wraps, clippy::missing_const_for_fn)]
 fn restrict(_path: &Path) -> anyhow::Result<()> {
@@ -214,7 +212,7 @@ mod tests {
         .unwrap();
         let client = new_leaf(&ca.cert_pem, &ca.key_pem, LeafKind::Client, &[], 30).unwrap();
 
-        // 서버 설정이 조립된다 = 인증서와 키가 짝이고, CA 가 신뢰 앵커로 쓰인다.
+        // Building a server config proves the key matches and the CA works as a trust anchor.
         let material = crate::ServerTlsMaterial {
             cert_pem: server.cert_pem.into_bytes(),
             key_pem: server.key_pem.into_bytes(),
@@ -222,7 +220,6 @@ mod tests {
         };
         crate::rustls_server_config(&material).expect("issued material must build a server config");
 
-        // 클라이언트 인증서는 SAN 이 없어야 한다 — 신원은 이름이 아니라 서명이다.
         assert!(!client.cert_pem.is_empty());
     }
 
@@ -230,7 +227,7 @@ mod tests {
     fn a_leaf_cannot_be_issued_from_a_certificate_that_is_not_the_ca_key() {
         let ca = new_ca("test", 365).unwrap();
         let other = new_ca("other", 365).unwrap();
-        // 인증서는 A, 키는 B — 짝이 아니면 발급이 성립하면 안 된다.
+        // Certificate from one CA, key from another.
         let issued = new_leaf(
             &ca.cert_pem,
             &other.key_pem,
@@ -238,8 +235,8 @@ mod tests {
             &["localhost".to_owned()],
             30,
         );
-        // rcgen 은 서명 자체는 만들어 내므로, 성립 여부는 검증기가 판정한다.
-        // 여기서는 "조용히 같은 것이 나오지는 않는다"만 고정한다.
+        // rcgen still produces a signature; a verifier would reject it. This only pins
+        // that the mismatched pair does not silently yield the same certificate.
         if let Ok(leaf) = issued {
             let good = new_leaf(
                 &ca.cert_pem,

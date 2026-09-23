@@ -1,45 +1,43 @@
-//! TLS 재료를 환경에서 읽고, 평문으로 뜰지 말지를 판정한다.
-//!
-//! 판정은 **한 곳에만** 있다. 네 서버가 각자 "인증서가 있으면 TLS" 를 구현하면
-//! 언젠가 한 곳이 조금 다르게 판단하고, 그 한 곳이 평문으로 뜬다.
+//! Reads TLS material from the environment and decides whether a server may listen
+//! in plaintext. The decision lives only here so the four servers cannot diverge.
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use anyhow::{Context, bail};
 
-/// 이 프로세스가 **서버로서** 제시할 신원.
+/// Certificate this process presents as a server.
 pub const ENV_CERT: &str = "PROBE_TLS_CERT";
-/// [`ENV_CERT`] 의 개인키.
+/// Private key for [`ENV_CERT`].
 pub const ENV_KEY: &str = "PROBE_TLS_KEY";
-/// **있으면 mTLS**: 접속하는 클라이언트의 인증서를 이 CA 로 검증하고, 인증서가
-/// 없는 연결은 거절한다. 없으면 클라이언트 인증을 요구하지 않는다.
+/// When set, enables mTLS: clients must present a certificate signed by this CA.
 pub const ENV_CLIENT_CA: &str = "PROBE_TLS_CLIENT_CA";
-/// 서비스 간 표면(agent·fleet-signal)의 **전용** 클라이언트 CA (F2). 브라우저가
-/// 붙는 HTTP API 와 같은 서버 인증서·키를 쓰지만 client-CA 는 이 env 로 따로 받아,
-/// bearer 인증인 HTTP API 를 mTLS 로 끌어들이지 않고 서비스 표면만 클라 인증서를
-/// 강제한다. [`server_transport_with_client_ca`] 로 소비한다.
+/// Client CA for service-to-service listeners only (agent, fleet signal).
+///
+/// Shares the server certificate with the browser-facing API but enforces client
+/// certificates on the service listeners alone, leaving the bearer-token API
+/// untouched. Read via [`server_transport_with_client_ca`].
 pub const ENV_AGENT_CLIENT_CA: &str = "PROBE_TLS_AGENT_CLIENT_CA";
 
-/// 이 프로세스가 **클라이언트로서** 상대 서버를 검증할 CA.
+/// CA this process uses to verify servers it connects to.
 pub const ENV_CA: &str = "PROBE_TLS_CA";
-/// 이 프로세스가 **클라이언트로서** 제시할 신원(상대가 mTLS 를 요구할 때).
+/// Certificate this process presents as a client when the server requires mTLS.
 pub const ENV_CLIENT_CERT: &str = "PROBE_TLS_CLIENT_CERT";
-/// [`ENV_CLIENT_CERT`] 의 개인키.
+/// Private key for [`ENV_CLIENT_CERT`].
 pub const ENV_CLIENT_KEY: &str = "PROBE_TLS_CLIENT_KEY";
 
-/// 서버 신원 + (선택) 클라이언트 검증 CA. PEM 원문을 들고 있다 — rustls 로도,
-/// tonic 의 `Identity` 로도 가야 해서 파싱된 형태로 고정하지 않는다.
+/// Server identity plus an optional client CA, kept as raw PEM because both rustls
+/// and tonic's `Identity` consume it.
 #[derive(Clone)]
 pub struct ServerTlsMaterial {
     pub cert_pem: Vec<u8>,
     pub key_pem: Vec<u8>,
-    /// `Some` 이면 mTLS.
+    /// `Some` enables mTLS.
     pub client_ca_pem: Option<Vec<u8>>,
 }
 
 impl std::fmt::Debug for ServerTlsMaterial {
-    // 개인키가 로그·패닉 메시지로 새지 않게 한다.
+    // Keeps the private key out of logs and panic messages.
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("ServerTlsMaterial")
             .field("cert_pem", &format_args!("{} bytes", self.cert_pem.len()))
@@ -49,11 +47,11 @@ impl std::fmt::Debug for ServerTlsMaterial {
     }
 }
 
-/// 상대 서버를 검증할 CA + (선택) 우리 신원.
+/// CA for verifying the server plus an optional client identity.
 #[derive(Clone)]
 pub struct ClientTlsMaterial {
     pub ca_pem: Vec<u8>,
-    /// `Some` 이면 mTLS 로 우리 신원을 제시한다.
+    /// `Some` presents this certificate and key for mTLS.
     pub identity: Option<(Vec<u8>, Vec<u8>)>,
 }
 
@@ -66,20 +64,19 @@ impl std::fmt::Debug for ClientTlsMaterial {
     }
 }
 
-/// 수신 표면을 어떻게 열 것인가.
+/// How a listener is opened.
 #[derive(Debug)]
 pub enum ServerTransport {
     Tls(Box<ServerTlsMaterial>),
-    /// `insecure-plaintext` feature 없이는 **만들어질 수 없다**.
+    /// Only constructible with the `insecure-plaintext` feature.
     Plaintext,
 }
 
 impl ServerTransport {
-    /// 이 전송으로 열린 표면의 URL 스킴.
+    /// URL scheme of a listener opened with this transport.
     ///
-    /// 기동 배너는 스킴을 따로 적지 말고 여기서 받아야 한다 — 배너에 박아 두면
-    /// **TLS 로 뜬 서버가 평문 주소를 안내한다**(#130 실측: fleet 이
-    /// `ws://…/ws` 를 찍고 있었다). 판정이 한 곳이면 안내도 한 곳이다.
+    /// Startup banners must take the scheme from here; a hard-coded one advertises a
+    /// plaintext address for a TLS server.
     #[must_use]
     pub fn http_scheme(&self) -> &'static str {
         match self {
@@ -88,7 +85,7 @@ impl ServerTransport {
         }
     }
 
-    /// [`Self::http_scheme`] 의 WebSocket 판.
+    /// WebSocket counterpart of [`Self::http_scheme`].
     #[must_use]
     pub fn ws_scheme(&self) -> &'static str {
         match self {
@@ -109,27 +106,25 @@ fn env_path(var: &str) -> Option<PathBuf> {
     }
 }
 
-/// 환경을 읽어 수신 전송을 판정한다.
+/// Decides the listener transport from the environment.
 ///
 /// # Errors
-/// - 인증서와 키 중 **하나만** 설정된 경우 — 설정 실수는 조용히 평문으로 내려가면 안 된다.
-/// - 파일을 읽을 수 없는 경우.
-/// - 둘 다 없고 `insecure-plaintext` feature 가 꺼진 경우 — ADR-029 가
-///   `JWT_SECRET` 부재에 대해 정한 것과 같은 규율(검증할 수 없으면 기동하지 않는다).
+/// - Only one of certificate and key is set; a misconfiguration must not fall back to plaintext.
+/// - A file cannot be read.
+/// - Neither is set and the `insecure-plaintext` feature is off: a server that cannot
+///   secure its listener does not start. See ADR-029.
 pub fn server_transport() -> anyhow::Result<ServerTransport> {
     server_transport_with_client_ca(ENV_CLIENT_CA)
 }
 
-/// [`server_transport`] 와 같되, 클라이언트 CA 를 기본 [`ENV_CLIENT_CA`] 가 아니라
-/// `client_ca_env` 가 가리키는 env 에서 읽는다.
+/// Like [`server_transport`], but reads the client CA from `client_ca_env`.
 ///
-/// 서버 인증서·키는 여전히 [`ENV_CERT`]/[`ENV_KEY`] 공용이다 — 한 프로세스의 여러
-/// 표면이 같은 신원을 제시하되 **클라이언트 검증 정책만 표면별로** 가르기 위해서다.
-/// 서비스 간 표면(agent·fleet-signal)은 [`ENV_AGENT_CLIENT_CA`] 를 넘겨 클라 인증서를
-/// 강제하고, bearer 인증인 HTTP API 는 기본 env 를 그대로 써서 영향을 받지 않는다 (F2).
+/// The server certificate and key still come from [`ENV_CERT`] / [`ENV_KEY`]: all
+/// listeners of a process share one identity and differ only in client verification.
+/// Service listeners pass [`ENV_AGENT_CLIENT_CA`]; the HTTP API keeps the default.
 ///
 /// # Errors
-/// [`server_transport`] 와 동일.
+/// Same as [`server_transport`].
 pub fn server_transport_with_client_ca(client_ca_env: &str) -> anyhow::Result<ServerTransport> {
     match (env_path(ENV_CERT), env_path(ENV_KEY)) {
         (Some(cert), Some(key)) => {
@@ -147,10 +142,10 @@ pub fn server_transport_with_client_ca(client_ca_env: &str) -> anyhow::Result<Se
                 client_ca_env,
                 "TLS enabled"
             );
-            // 인증서를 적재하는 자리가 만료를 볼 수 있는 유일한 자리다 (B31 ⓐ).
+            // Loading is the one place that sees the certificate, so check expiry here.
             crate::expiry::log_expiry("server certificate", &material.cert_pem);
             if let Some(ca) = &material.client_ca_pem {
-                // CA 가 죽으면 잎사귀를 아무리 다시 발급해도 살아나지 않는다.
+                // An expired CA cannot be fixed by reissuing leaves.
                 crate::expiry::log_expiry("client CA", ca);
             }
             Ok(ServerTransport::Tls(Box::new(material)))
@@ -161,7 +156,7 @@ pub fn server_transport_with_client_ca(client_ca_env: &str) -> anyhow::Result<Se
     }
 }
 
-// 시그니처는 거절 판과 같아야 한다 — 호출부가 feature 를 알 필요가 없다.
+// Same signature as the refusing variant, so callers need not know the feature.
 #[cfg(feature = "insecure-plaintext")]
 #[allow(clippy::unnecessary_wraps)]
 fn plaintext_or_refuse() -> anyhow::Result<ServerTransport> {
@@ -181,11 +176,13 @@ fn plaintext_or_refuse() -> anyhow::Result<ServerTransport> {
     )
 }
 
-/// 환경을 읽어 **클라이언트** TLS 재료를 만든다. CA 가 없으면 `None` —
-/// 즉 평문으로 접속한다는 뜻이고, 그 판단은 호출부가 자기 표면의 규칙으로 한다.
+/// Reads client TLS material from the environment.
+///
+/// `None` without a CA means connect in plaintext; whether that is acceptable is the
+/// caller's decision.
 ///
 /// # Errors
-/// 파일을 읽을 수 없거나, 클라이언트 인증서와 키 중 하나만 설정된 경우.
+/// A file cannot be read, or only one of the client certificate and key is set.
 pub fn client_material() -> anyhow::Result<Option<ClientTlsMaterial>> {
     let Some(ca) = env_path(ENV_CA) else {
         return Ok(None);
@@ -198,8 +195,7 @@ pub fn client_material() -> anyhow::Result<Option<ClientTlsMaterial>> {
         (None, None) => None,
         _ => bail!("{ENV_CLIENT_CERT} and {ENV_CLIENT_KEY} must be set together"),
     };
-    // 우리가 mTLS 로 제시하는 신원도 만료된다. 이쪽이 죽으면 화면이 아니라
-    // **Solution → Fleet 이 끊긴다** — 증상이 더 조용하므로 더 말해 두어야 한다.
+    // Our mTLS identity expires too, and then Solution silently loses Fleet.
     if let Some((cert, _)) = &identity {
         crate::expiry::log_expiry("client certificate", cert);
     }
@@ -211,8 +207,8 @@ pub fn client_material() -> anyhow::Result<Option<ClientTlsMaterial>> {
 
 // ── rustls ──────────────────────────────────────────────────────────────
 
-/// 암호 백엔드를 **명시적으로** 고른다. 프로세스 기본 provider 에 기대면 다른
-/// 크레이트(sqlx 등)가 무엇을 설치했는지에 따라 결과가 달라진다.
+/// Picks the crypto backend explicitly; the process default depends on what other
+/// crates (sqlx and others) installed.
 fn provider() -> Arc<rustls::crypto::CryptoProvider> {
     Arc::new(rustls::crypto::ring::default_provider())
 }
@@ -230,10 +226,10 @@ fn parse_key(pem: &[u8]) -> anyhow::Result<rustls::pki_types::PrivateKeyDer<'sta
         .context("PEM contained no private key")
 }
 
-/// mTLS 인지 아닌지까지 반영한 rustls 서버 설정.
+/// Builds the rustls server config, with client verification when mTLS is configured.
 ///
 /// # Errors
-/// PEM 이 깨졌거나, 인증서·키가 짝이 맞지 않거나, 클라이언트 CA 가 유효하지 않은 경우.
+/// Malformed PEM, a certificate and key that do not match, or an unusable client CA.
 pub fn rustls_server_config(
     material: &ServerTlsMaterial,
 ) -> anyhow::Result<Arc<rustls::ServerConfig>> {
@@ -266,18 +262,18 @@ pub fn rustls_server_config(
     }
     .context("certificate and private key do not form a usable identity")?;
 
-    // 브라우저가 HTTP/2 를 쓸 수 있게 알리고, HTTP/1.1 도 남긴다.
+    // Offer HTTP/2 to browsers and keep HTTP/1.1.
     config.alpn_protocols = vec![b"h2".to_vec(), b"http/1.1".to_vec()];
     Ok(Arc::new(config))
 }
 
-/// 상대 서버를 우리 CA 로 검증하는 rustls 클라이언트 설정. 신원이 있으면 제시한다.
+/// Builds a rustls client config that verifies the server with our CA and presents our
+/// identity when one is set.
 ///
-/// tonic 은 자기 타입(`ClientTlsConfig`)으로 같은 일을 하므로 gRPC 호출부는 그쪽을
-/// 쓴다. 이 함수는 **TLS 를 직접 말해야 하는 자리**(테스트·비-gRPC 클라이언트)용이다.
+/// gRPC callers use tonic's `ClientTlsConfig` instead; this is for tests and non-gRPC clients.
 ///
 /// # Errors
-/// PEM 이 깨졌거나 CA 가 신뢰 앵커로 쓸 수 없는 경우.
+/// Malformed PEM or a CA that cannot be a trust anchor.
 pub fn rustls_client_config(
     material: &ClientTlsMaterial,
 ) -> anyhow::Result<Arc<rustls::ClientConfig>> {
@@ -304,9 +300,8 @@ pub fn rustls_client_config(
 mod tests {
     use super::*;
 
-    // 판정 함수는 프로세스 환경을 읽으므로 테스트가 서로를 오염시킨다.
-    // 순수한 부분(PEM 파싱·설정 조립)만 단위로 검증하고, 환경 판정은
-    // `tests/policy.rs` 가 프로세스를 나눠 확인한다.
+    // The transport decision reads process-global env vars, which parallel tests would
+    // race on, so only the pure parts (PEM parsing, config assembly) are unit-tested.
 
     #[test]
     fn empty_pem_is_rejected_rather_than_yielding_an_empty_chain() {

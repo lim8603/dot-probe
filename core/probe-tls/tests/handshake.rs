@@ -1,10 +1,10 @@
-//! 실제 핸드셰이크로 확인한다 — 설정이 조립된다는 것과 연결이 선다는 것은 다르다.
+//! Verifies TLS with real handshakes: a config that builds is not yet a connection that works.
 //!
-//! 특히 **음성 대조**가 요점이다. mTLS 를 켰다고 적어 놓고 실제로는 인증서 없는
-//! 연결을 받아 주면, 우리는 인가가 있다고 믿으면서 없는 상태로 운영하게 된다.
+//! The negative cases matter most. An mTLS listener that still accepts clients
+//! without a certificate would look authenticated while it is not.
 // Integration-test binary: `clippy.toml`'s allow-*-in-tests reaches `#[test]`
 // functions but not the fixture helpers they call, and a panic in setup *is*
-// this suite failing (RSK-014 (3) / TASK-140).
+// this suite failing.
 #![allow(clippy::expect_used, clippy::unwrap_used)]
 
 use std::sync::Arc;
@@ -41,8 +41,7 @@ fn issue_site() -> Site {
     }
 }
 
-/// 한 번 받고 한 줄 돌려주는 최소 서버. axum 을 통과시키지 않는 이유는
-/// 여기서 재는 것이 **전송 계층**이기 때문이다.
+/// Minimal server that answers one line; skips axum because only the transport is under test.
 async fn spawn_echo(site: &Site, mutual: bool) -> std::net::SocketAddr {
     let material = ServerTlsMaterial {
         cert_pem: site.server.0.clone().into_bytes(),
@@ -118,7 +117,7 @@ async fn mutual_tls_accepts_a_client_that_presents_a_certificate() {
     assert_eq!(dial(addr, &site, true).await.as_deref(), Ok("pong"));
 }
 
-/// 음성 대조 — 이것이 통과하면 mTLS 는 이름만 있는 것이다.
+/// Negative case: if this passed, mTLS would exist in name only.
 #[tokio::test]
 async fn mutual_tls_refuses_a_client_that_presents_none() {
     let site = issue_site();
@@ -130,7 +129,7 @@ async fn mutual_tls_refuses_a_client_that_presents_none() {
     );
 }
 
-/// 다른 사이트의 CA 로는 서버를 믿지 못한다 — CA 검증이 실제로 걸려 있다는 확인.
+/// A server certificate from another site's CA is rejected, proving CA verification is on.
 #[tokio::test]
 async fn a_certificate_from_another_site_is_not_trusted() {
     let site = issue_site();

@@ -6,8 +6,8 @@ edition.workspace = true
 license.workspace = true
 repository.workspace = true
 
-# 현장 설치 시 사이트 전용 CA 와 인증서를 발급한다. 이름은 `<주인>-<동사>`
-# (coding_convention §Rust — 워크스페이스의 모든 bin 이 같은 target/ 에 떨어진다).
+# Issues the site CA and certificates at installation. Binaries are named
+# `<owner>-<verb>` because every workspace binary lands in the same target/.
 [[bin]]
 name = "probe-cert-issue"
 path = "src/bin/cert_issue.rs"
@@ -16,16 +16,15 @@ required-features = ["issue"]
 [features]
 default = ["issue"]
 
-# 평문 수신 경로는 **이 feature 가 켜질 때만 컴파일된다**(#113 `test-support` 선례).
-# 런타임 스위치로 두면 그 스위치가 곧 출하 사고 경로가 된다 — 현장에서 문제가 생기면
-# 꺼 보라는 말이 반드시 나온다. 꺼져 있으면 평문으로 뜨는 코드가 바이너리에 없다.
+# The plaintext listener path is compiled only with this feature. A runtime switch
+# would eventually be flipped on site while troubleshooting; without the feature the
+# code does not exist in the binary.
 insecure-plaintext = []
 
-# 인증서 발급기. 서버 런타임에는 필요 없으므로 서버 크레이트는 이걸 켜지 않는다
-# (rcgen 을 출하 바이너리에 넣지 않는다).
+# Certificate issuance. Servers do not enable it, keeping rcgen out of shipped binaries.
 issue = ["dep:rcgen", "dep:time"]
 
-# gRPC 클라이언트 TLS (Solution·order-sim → Fleet). tonic 을 아는 코드는 이 뒤에만 있다.
+# gRPC client TLS (Solution and order-sim to Fleet); all tonic-aware code sits behind it.
 grpc = ["dep:tonic"]
 
 [dependencies]
@@ -35,13 +34,12 @@ rustls-pemfile.workspace = true
 tokio.workspace = true
 tokio-rustls.workspace = true
 tracing.workspace = true
-# 만료 감시(B31 ⓐ). `issue` 뒤에 두지 않는다 — 인증서를 **쓰는** 모든 서버가
-# 자기 신원이 언제 죽는지 알아야 하고, 발급기는 그중 하나가 아니다.
+# Expiry monitoring. Not behind `issue`: every server that uses a certificate must
+# know when it expires.
 x509-parser.workspace = true
 
-# `TlsListener` 가 `axum::serve::Listener` 를 구현한다. core 가 웹 프레임워크를
-# 의존하는 것은 어색하지만, 대안은 **같은 리스너를 서버 세 곳에 복제**하는 것이고
-# 그것이 B23(JWT 검증 3중복)이 이미 보여 준 실패다.
+# `TlsListener` implements `axum::serve::Listener`. A core crate depending on a web
+# framework is unusual, but the alternative is three copies of the same listener.
 axum.workspace = true
 
 rcgen = { workspace = true, optional = true }

@@ -1,8 +1,8 @@
-//! `axum::serve` 에 그대로 끼우는 TLS 리스너.
+//! A TLS listener that plugs straight into `axum::serve`.
 //!
-//! `axum::serve(listener, app)` 를 유지하는 이유가 있다 — graceful shutdown 과
-//! `into_make_service_with_connect_info::<SocketAddr>()`(감사 로그의 클라이언트 IP,
-//! #101 B3)가 거기 붙어 있다. 서브 루프를 새로 짜면 그 둘을 다시 구현하게 된다.
+//! Keeping `axum::serve(listener, app)` preserves graceful shutdown and connect info
+//! (the client IP in the audit log); a hand-written serve loop would have to
+//! reimplement both.
 
 use std::net::SocketAddr;
 use std::sync::Arc;
@@ -13,27 +13,26 @@ use tokio::sync::mpsc;
 use tokio_rustls::TlsAcceptor;
 use tokio_rustls::server::TlsStream;
 
-/// 핸드셰이크가 이 시간을 넘기면 버린다. 느린(또는 악의적인) 상대가 소켓을
-/// 붙잡고 있어도 수용 슬롯이 마르지 않게 한다.
+/// Handshakes longer than this are dropped so slow or hostile peers cannot hold sockets.
 const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
 
-/// 핸드셰이크를 마친 연결의 대기열 깊이.
+/// Queue depth for connections that finished the handshake.
 const READY_BACKLOG: usize = 128;
 
-/// TLS 를 종단하는 [`axum::serve::Listener`].
+/// An [`axum::serve::Listener`] that terminates TLS.
 ///
-/// **핸드셰이크는 수용 루프 밖에서 병렬로 돈다.** 직렬로 하면 한 상대의 느린
-/// 핸드셰이크가 뒤의 모든 연결을 막는다 — 인증서를 붙였는데 가용성을 잃는 셈이다.
+/// Handshakes run concurrently outside the accept loop; done serially, one slow
+/// peer would block every connection behind it.
 pub struct TlsListener {
     local_addr: SocketAddr,
     ready: mpsc::Receiver<(TlsStream<TcpStream>, SocketAddr)>,
 }
 
 impl TlsListener {
-    /// 주소를 잡고 수용 루프를 띄운다.
+    /// Binds `addr` and starts the accept loop.
     ///
     /// # Errors
-    /// 바인딩에 실패하거나 로컬 주소를 알 수 없는 경우.
+    /// Binding fails or the local address cannot be read.
     pub async fn bind(
         addr: SocketAddr,
         config: Arc<rustls::ServerConfig>,
@@ -41,10 +40,10 @@ impl TlsListener {
         Self::from_listener(TcpListener::bind(addr).await?, config)
     }
 
-    /// 이미 잡아 둔 리스너를 감싼다(테스트가 포트 0 을 쓸 때).
+    /// Wraps an already bound listener (tests bind port 0).
     ///
     /// # Errors
-    /// 로컬 주소를 알 수 없는 경우.
+    /// The local address cannot be read.
     pub fn from_listener(
         tcp: TcpListener,
         config: Arc<rustls::ServerConfig>,
@@ -56,14 +55,12 @@ impl TlsListener {
         tokio::spawn(async move {
             loop {
                 let (stream, peer) = tokio::select! {
-                    // 리스너가 버려지면 수용을 멈춘다. 이게 없으면 태스크가
-                    // 프로세스 수명 내내 남는다.
+                    // Stop once the listener is dropped, or the task outlives it.
                     () = tx.closed() => break,
                     accepted = tcp.accept() => match accepted {
                         Ok(v) => v,
                         Err(e) => {
-                            // 연결 하나가 죽은 것과 리스너가 죽은 것을 구분한다.
-                            // 후자에서 바쁜 루프를 돌면 CPU 를 태운다.
+                            // Back off so a broken listener does not spin the CPU.
                             tracing::debug!(error = %e, "TCP accept failed");
                             tokio::time::sleep(Duration::from_millis(50)).await;
                             continue;
@@ -76,12 +73,12 @@ impl TlsListener {
                 tokio::spawn(async move {
                     match tokio::time::timeout(HANDSHAKE_TIMEOUT, acceptor.accept(stream)).await {
                         Ok(Ok(tls)) => {
-                            // 대기열이 가득 차면 여기서 기다린다 — 떨어뜨리는 것보다
-                            // 미는 편이 낫다(상대는 이미 핸드셰이크를 마쳤다).
+                            // Wait when the queue is full rather than drop a peer
+                            // that already completed the handshake.
                             let _ = tx.send((tls, peer)).await;
                         }
-                        // 핸드셰이크 실패는 정상 운영에서도 늘 일어난다(포트 스캔,
-                        // 잘못된 CA, mTLS 인증서 부재). error 로 올리면 로그가 잡음이 된다.
+                        // Handshake failures are routine (port scans, wrong CA, missing
+                        // client certificate); logging them as errors would be noise.
                         Ok(Err(e)) => tracing::debug!(%peer, error = %e, "TLS handshake failed"),
                         Err(_) => tracing::debug!(%peer, "TLS handshake timed out"),
                     }
@@ -101,8 +98,8 @@ impl axum::serve::Listener for TlsListener {
         if let Some(conn) = self.ready.recv().await {
             return conn;
         }
-        // 수용 태스크가 사라졌다. 트레이트가 오류를 돌려줄 자리를 주지 않으므로
-        // (그리고 여기서 반환하면 axum 이 바쁜 루프를 돈다) 소리를 내고 멈춘다.
+        // The accept task is gone. The trait has no error path and returning would
+        // make axum spin, so log loudly and park.
         tracing::error!("TLS accept loop ended — no further connections will be served");
         std::future::pending().await
     }
@@ -112,15 +109,12 @@ impl axum::serve::Listener for TlsListener {
     }
 }
 
-/// 연결 상대의 주소. `ConnectInfo<PeerAddr>` 로 추출한다.
+/// The peer address, extracted as `ConnectInfo<PeerAddr>`.
 ///
-/// **왜 `SocketAddr` 을 그대로 쓰지 않는가.** axum 이 `SocketAddr` 에 대해
-/// 맺어 주는 연결은 `TcpListener` 전용이라 TLS 리스너 위에서는 성립하지 않고,
-/// 고아 규칙 때문에 우리가 `SocketAddr` 에 대신 붙여 줄 수도 없다(E0117 —
-/// 트레이트도 타입도 남의 것이다). 그래서 우리 타입을 하나 세우고 **두 리스너
-/// 모두에 대해** 구현한다. 평문이든 TLS든 추출부가 같은 것을 읽으므로,
-/// TLS 를 켜는 순간 감사 로그의 클라이언트 IP(#101 B3)가 조용히 사라지는 일이 없다 —
-/// 기계류 규정이 요구하는 개입 기록이 정확히 그 필드에 기댄다.
+/// axum only implements `Connected` for `SocketAddr` on `TcpListener`, and the orphan
+/// rule (E0117) forbids adding it for our listener. This newtype implements it for
+/// both listeners, so the audit log keeps the client IP whether or not TLS is on;
+/// machinery regulations rely on that field for intervention records.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct PeerAddr(pub SocketAddr);
 
