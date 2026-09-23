@@ -45,9 +45,9 @@ COPY --from=builder /usr/local/bin/agent-serve /usr/local/bin/agent-serve
 # Where `agent-id` and `managed.json` live. Clone verification shares this
 # directory between containers, the same state as a site cloning a whole disk.
 ENV PROBE_AGENT_DATA_DIR=/data
-ENV PROBE_AGENT_DISCOVERY_PORT=47411
-ENV PROBE_AGENT_CONTROL_ADDR=0.0.0.0:47412
+ENV PROBE_AGENT_DISCOVERY_PORT=27411
+ENV PROBE_AGENT_CONTROL_ADDR=0.0.0.0:27412
 VOLUME ["/data"]
-EXPOSE 47411/udp 47412
+EXPOSE 27411/udp 27412
 
 ENTRYPOINT ["/usr/local/bin/agent-serve"]
