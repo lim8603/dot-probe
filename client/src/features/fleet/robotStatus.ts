@@ -1,4 +1,5 @@
-import type { RobotStatus } from './fleetTypes';
+import { alarmGradeRank } from './fleetSlice';
+import type { AlarmLive, RobotStatus } from './fleetTypes';
 
 /**
  * 로스터 상태 → 색조. **두 벌로 갈라져 있던 것을 한 벌로 모았다**(TASK-166) —
@@ -131,4 +132,16 @@ export function alarmGradeMark(grade: string | null | undefined): AlarmGradeMark
  */
 export function modeIsTrustworthy(runState: string | undefined): boolean {
   return runState !== undefined;
+}
+
+/** 이 로봇에 서 있는 활성 알람 중 최고 등급 하나(같으면 먼저 뜬 것) — 로봇 팝업의 사유 한 줄. */
+export function robotTopAlarm(alarms: readonly AlarmLive[], robotId: string): AlarmLive | null {
+  let top: AlarmLive | null = null;
+  for (const alarm of alarms) {
+    if (alarm.source !== robotId) continue;
+    const rank = alarmGradeRank(alarm.grade);
+    const topRank = top ? alarmGradeRank(top.grade) : -1;
+    if (rank > topRank || (rank === topRank && top && alarm.raised_at_ms < top.raised_at_ms)) top = alarm;
+  }
+  return top;
 }

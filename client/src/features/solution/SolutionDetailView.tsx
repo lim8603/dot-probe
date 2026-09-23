@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type FormEventHandler } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEventHandler, type ReactElement } from 'react';
 import {
   Alert,
   Autocomplete,
@@ -21,7 +21,7 @@ import {
   Tooltip,
   Typography,
 } from '@mui/material';
-import { ArrowBack as ArrowBackIcon, ContentCopy as ContentCopyIcon, Edit as EditIcon, Lock as LockOutlinedIcon, PlayArrow as PlayArrowIcon, Stop as StopIcon } from '../../components/icons';
+import { Add as AddIcon, ArrowBack as ArrowBackIcon, Edit as EditIcon, Lock as LockOutlinedIcon, PlayArrow as PlayArrowIcon, Stop as StopIcon } from '../../components/icons';
 import { useTranslation } from 'react-i18next';
 import { useNavigate, useParams } from 'react-router-dom';
 import { useAppDispatch } from '../../app/hooks';
@@ -35,7 +35,9 @@ import { usePermission } from '../auth/usePermission';
 import PromotionGatePanel from './PromotionGatePanel';
 import VersionLineagePanel from './VersionLineagePanel';
 import FormDialogFrame from '../../components/CrudForm/FormDialogFrame';
-import { isRunning, lifecycleChip, robotCountOf, shortHash } from './solutionMeta';
+import { isRunning, lifecycleChip, robotCountOf, shortHash, stateLabelKey } from './solutionMeta';
+import EditToggleBar from '../../components/master/EditToggleBar';
+import { formatDate, formatDateTime } from '../../lib/dateFormat';
 import { useOrganizationLabel, useOrganizations } from '../master/useOrganizations';
 import { RunModeSegment, SimulatorSelect } from './RunModeFields';
 import { type SwInstanceRow, runModeOf, simulatorName, useSimulatorCandidates } from './runMode';
@@ -48,7 +50,7 @@ type SheetFormat = (typeof SHEET_FORMATS)[number];
  * 헤더 액션 한 칸 — `reason` 이 있으면 툴팁으로 말한다(#195 D8: 잠긴 버튼의 사유는 그 자리에).
  * MUI Tooltip 은 잠긴 버튼에 이벤트가 안 닿으므로 `span` 으로 감싼다. `asHint` 는 잠기지 않은 버튼의 보조 설명.
  */
-function HeaderAction({ reason, asHint, children }: { reason: string | null; asHint?: boolean; children: React.ReactElement }) {
+function HeaderAction({ reason, asHint, children }: { reason: string | null; asHint?: boolean; children: ReactElement }) {
   if (!reason) return children;
   return (
     <Tooltip title={reason} placement="bottom" describeChild={asHint}>
@@ -88,6 +90,34 @@ interface AssignmentRow {
   instances: string[];
 }
 
+/**
+ * 「편집」 토글의 초안 — 카드 안에서 고치는 값 전부(규칙 13). 탭을 오가도 남고, 「저장」이 한 번에 보낸다.
+ * 정책은 적는 동안 글자 그대로 든다(저장 때 JSON 으로 읽는다).
+ */
+interface EditDraft {
+  sim_order_sw_instance_id: string;
+  sim_robot_sw_instance_id: string;
+  sw_package_ids: string[];
+  work_instruction_ids: string[];
+  job_template_ids: string[];
+  payload_ids: string[];
+  robot_assignments: AssignmentRow[];
+  policy: string;
+}
+
+function draftOf(solution: Solution): EditDraft {
+  return {
+    sim_order_sw_instance_id: solution.sim_order_sw_instance_id ?? '',
+    sim_robot_sw_instance_id: solution.sim_robot_sw_instance_id ?? '',
+    sw_package_ids: asStringArray(solution.sw_package_ids),
+    work_instruction_ids: asStringArray(solution.work_instruction_ids),
+    job_template_ids: asStringArray(solution.job_template_ids),
+    payload_ids: asStringArray(solution.payload_ids),
+    robot_assignments: parseAssignments(solution.robot_assignments),
+    policy: JSON.stringify(solution.policy_json ?? {}, null, 2),
+  };
+}
+
 function parseAssignments(value: unknown): AssignmentRow[] {
   if (!Array.isArray(value)) return [];
   return value.flatMap((item) => {
@@ -115,7 +145,7 @@ function parseAssignments(value: unknown): AssignmentRow[] {
  */
 export default function SolutionDetailView({ onChanged }: { onChanged?: () => void }) {
   const { id = '' } = useParams();
-  const { t, i18n } = useTranslation('solution');
+  const { t } = useTranslation('solution');
   const { t: tc } = useTranslation('common');
   const navigate = useNavigate();
   const dispatch = useAppDispatch();
@@ -146,6 +176,15 @@ export default function SolutionDetailView({ onChanged }: { onChanged?: () => vo
   const [repinOpen, setRepinOpen] = useState(false);
   const [sheetAnchor, setSheetAnchor] = useState<HTMLElement | null>(null);
   const [sheetBusy, setSheetBusy] = useState(false);
+  // 「편집」 초안 — 탭 선택처럼 **어느 솔루션의** 초안인지 함께 든다(복사 뒤 새 주소에서 남의 초안이 뜨지 않게).
+  const [edit, setEdit] = useState<{ id: string; draft: EditDraft; policyError: string | null } | null>(null);
+  const draft = edit?.id === id ? edit.draft : null;
+  const policyError = edit?.id === id ? edit.policyError : null;
+  const patchDraft = useCallback(
+    (patch: Partial<EditDraft>) =>
+      setEdit((prev) => (prev ? { ...prev, draft: { ...prev.draft, ...patch }, policyError: null } : prev)),
+    [],
+  );
 
   // 연동 참조표(TASK-178 S0 ③ · #195 D9 초안도) — 서버 바이트를 그대로 파일로. 이름은 솔루션 이름을 따른다.
   const exportSheet = useCallback(
@@ -430,6 +469,11 @@ export default function SolutionDetailView({ onChanged }: { onChanged?: () => vo
     [act, solution, etag],
   );
 
+  const dirty = useMemo(
+    () => (solution && draft ? JSON.stringify(draft) !== JSON.stringify(draftOf(solution)) : false),
+    [solution, draft],
+  );
+
   if (loadError) {
     return (
       <Box sx={{ p: 2 }}>
@@ -493,14 +537,64 @@ export default function SolutionDetailView({ onChanged }: { onChanged?: () => vo
       'none',
     );
 
+  // 「편집」 — 초안은 정의 전부를, 라이브는 로봇 배정만 고친다(ADR-020 · 배정은 라이브도 전용 엔드포인트).
+  const editing = draft !== null;
+  const editLocked = !canWrite
+    ? null
+    : isDraft
+      ? null
+      : isLive
+        ? tab === 'robots'
+          ? null
+          : t('detail.reasons.liveEdit')
+        : t('detail.reasons.notDraft');
+  const startEdit = () => setEdit({ id, draft: draftOf(solution), policyError: null });
+  const cancelEdit = () => setEdit(null);
+  const saveEdit = async () => {
+    if (!draft) return;
+    if (!isDraft) {
+      if (await saveAssignments(draft.robot_assignments, t('detail.saved'))) setEdit(null);
+      return;
+    }
+    let policy: unknown;
+    try {
+      policy = JSON.parse(draft.policy) as unknown;
+    } catch {
+      // 틀린 정책은 그 탭에서 말한다 — 다른 탭에서 저장을 눌렀어도.
+      setEdit({ id, draft, policyError: t('detail.policies.invalidJson') });
+      setTab('policies');
+      return;
+    }
+    const ok = await saveDefinition(
+      {
+        sim_order_sw_instance_id: draft.sim_order_sw_instance_id || null,
+        sim_robot_sw_instance_id: draft.sim_robot_sw_instance_id || null,
+        sw_package_ids: draft.sw_package_ids,
+        work_instruction_ids: draft.work_instruction_ids,
+        job_template_ids: draft.job_template_ids,
+        payload_ids: draft.payload_ids,
+        robot_assignments: draft.robot_assignments,
+        policy_json: policy,
+      },
+      t('detail.saved'),
+    );
+    if (ok) setEdit(null);
+  };
+  // 편집 중에는 화면을 떠나거나 정의를 따로 쓰는 버튼을 잠근다 — 초안이 조용히 사라지지 않게.
+  const editingReason = editing ? t('detail.reasons.editing') : null;
+  const stateKey = stateLabelKey(solution.state);
+
   return (
-    <Box>
-      {/* ── 헤더 밴드 (J5) ── 목록 오른쪽 칸 자체가 카드라 안쪽은 테두리 없이 구분선만 긋는다. */}
-      <Box sx={{ p: 2, borderBottom: 1, borderColor: 'divider' }}>
-        <Stack direction="row" spacing={2} alignItems="flex-start" justifyContent="space-between" flexWrap="wrap" useFlexGap>
-          <Stack direction="row" spacing={1.25} alignItems="center" flexWrap="wrap" useFlexGap>
+    <Stack sx={{ flex: 1, minHeight: 0 }}>
+      {/* ── 머리 ── 첫 줄 = 이름 + 칩 + 「편집」, 둘째 줄 = 액션(늘 한 줄 · 탭 줄이 오르내리지 않는다), 셋째 줄 = 속성. */}
+      <Box sx={{ px: 2.5, pt: 2.25, pb: 2, flex: 'none' }}>
+        {/* 첫 줄 높이는 「편집」 버튼 몫으로 고정 — 편집 중 버튼이 숨어도 아래 줄이 오르내리지 않는다. */}
+        <Stack direction="row" spacing={2} alignItems="center" sx={{ minHeight: 36 }}>
+          <Stack direction="row" alignItems="center" useFlexGap sx={{ flex: 1, minWidth: 0, flexWrap: 'wrap', columnGap: 1.25, rowGap: 0.5 }}>
             {/* 뒤로 가기는 없다 — 목록이 바로 왼쪽에 있다(TASK-178 S1). */}
-            <Typography variant="h6">{solution.name}</Typography>
+            <Typography variant="h5" component="h2" noWrap sx={{ maxWidth: '100%' }}>
+              {solution.name}
+            </Typography>
             <Chip
               label={t(`solutions.lifecycle.${lifecycle}`, { defaultValue: lifecycle })}
               color={chip.color}
@@ -511,88 +605,112 @@ export default function SolutionDetailView({ onChanged }: { onChanged?: () => vo
               <Chip
                 color={running ? 'success' : 'default'}
                 variant="outlined"
-                label={solution.state}
+                label={stateKey ? t(stateKey) : solution.state}
+                data-testid="solution-state-chip"
+              />
+            )}
+            {editing && (
+              <Chip
+                color="warning"
+                variant="outlined"
+                label={tc('detail.editing')}
+                data-testid="detail-editing"
+                sx={{ height: 22, fontSize: fs.tag, fontWeight: 700 }}
               />
             )}
           </Stack>
-          <Stack alignItems="flex-end" spacing={0.5}>
-            {/*
-             * #195 D8 — 권한이 없으면 숨기고, 상태 때문에 못 쓰면 **보이되 잠그고 사유를 툴팁**으로 말한다.
-             * 그래서 라이브 · 보관에서도 「레이아웃 편집」이 보이고, 왜 안 되는지가 그 자리에 있다.
-             */}
-            {/* 승격 버튼은 머리에 없다 (Master #198) — 게이트 탭이 체크리스트와 실행을
-                한자리에 들고, 못 쓰는 사유도 그 버튼 위에서 말한다. 머리에 버튼을 하나
-                더 두면 같은 행위의 입구가 둘이 된다. */}
-            <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap>
-              {canWrite && (
-                <HeaderAction reason={isDraft ? null : t('detail.reasons.notDraft')}>
-                  <Button
-                    variant="outlined"
-                    color="inherit"
-                    startIcon={<EditIcon />}
-                    disabled={busy || !isDraft}
-                    onClick={() => void navigate(`/solutions/${solution.id}/layout`)}
-                  >
-                    {t('detail.editLayout')}
-                  </Button>
-                </HeaderAction>
-              )}
-              {canWrite && (
-                <HeaderAction reason={isDraft ? null : t('detail.reasons.notDraft')}>
-                  <Button variant="outlined" color="inherit" disabled={busy || !isDraft} onClick={() => setRepinOpen(true)}>
-                    {t('detail.updateBackground')}
-                  </Button>
-                </HeaderAction>
-              )}
-              {canWrite && (
-                <Button
-                  variant="outlined"
-                  color="inherit"
-                  startIcon={<ContentCopyIcon />}
-                  disabled={busy}
-                  onClick={cloneSolution}
-                >
-                  {t('detail.clone')}
-                </Button>
-              )}
-              {/* 참조표는 라이프사이클과 무관하게 낸다(#195 D9) — 초안은 시트 머리가 「승격 전」을 말한다. */}
-              <HeaderAction reason={isDraft ? t('detail.referenceSheetHint') : null} asHint>
-                <Button
-                  variant="outlined"
-                  color="inherit"
-                  disabled={sheetBusy}
-                  data-testid="solution-reference-sheet"
-                  onClick={(e) => setSheetAnchor(e.currentTarget)}
-                >
-                  {t('detail.referenceSheet')}
-                </Button>
-              </HeaderAction>
-              <Menu anchorEl={sheetAnchor} open={sheetAnchor !== null} onClose={() => setSheetAnchor(null)}>
-                {SHEET_FORMATS.map((format) => (
-                  <MenuItem key={format} onClick={() => void exportSheet(format)}>
-                    {t(`detail.referenceSheetFormats.${format}`)}
-                  </MenuItem>
-                ))}
-              </Menu>
-              {canOperate && (
-                <HeaderAction reason={isRetired ? t('detail.reasons.retired') : null}>
-                  <Button
-                    variant="outlined"
-                    color={running ? 'error' : 'primary'}
-                    startIcon={running ? <StopIcon /> : <PlayArrowIcon />}
-                    disabled={busy || isRetired}
-                    onClick={startStop}
-                  >
-                    {running ? t('detail.stop') : t('detail.start')}
-                  </Button>
-                </HeaderAction>
-              )}
-            </Stack>
-          </Stack>
+          {canWrite && !editing && (
+            <HeaderAction reason={editLocked}>
+              <Button
+                variant="outlined"
+                color="inherit"
+                startIcon={<EditIcon />}
+                disabled={busy || editLocked !== null}
+                onClick={startEdit}
+                data-testid="detail-edit"
+              >
+                {tc('action.edit')}
+              </Button>
+            </HeaderAction>
+          )}
+        </Stack>
+        {/*
+         * #195 D8 — 권한이 없으면 숨기고, 상태 때문에 못 쓰면 **보이되 잠그고 사유를 툴팁**으로 말한다.
+         * 승격 버튼은 머리에 없다 (Master #198) — 게이트 탭이 체크리스트와 실행을 한자리에 든다.
+         */}
+        <Stack direction="row" spacing={1} sx={{ mt: 1.5, flexWrap: 'nowrap', overflowX: 'auto' }}>
+          {canOperate && (
+            <HeaderAction reason={isRetired ? t('detail.reasons.retired') : editingReason}>
+              {/* 시작 = 채움 · 정지 = 회색 외곽선(주문 시뮬과 같다 · D4). */}
+              <Button
+                variant={running ? 'outlined' : 'contained'}
+                color={running ? 'inherit' : 'primary'}
+                startIcon={running ? <StopIcon /> : <PlayArrowIcon />}
+                disabled={busy || isRetired || editing}
+                onClick={startStop}
+                sx={{ flex: 'none' }}
+              >
+                {running ? t('detail.stop') : t('detail.start')}
+              </Button>
+            </HeaderAction>
+          )}
+          {canWrite && (
+            <HeaderAction reason={isDraft ? editingReason : t('detail.reasons.notDraft')}>
+              <Button
+                variant="outlined"
+                color="inherit"
+                disabled={busy || !isDraft || editing}
+                onClick={() => void navigate(`/solutions/${solution.id}/layout`)}
+                sx={{ flex: 'none' }}
+              >
+                {t('detail.editLayout')}
+              </Button>
+            </HeaderAction>
+          )}
+          {canWrite && (
+            <HeaderAction reason={isDraft ? editingReason : t('detail.reasons.notDraft')}>
+              <Button
+                variant="outlined"
+                color="inherit"
+                disabled={busy || !isDraft || editing}
+                onClick={() => setRepinOpen(true)}
+                sx={{ flex: 'none' }}
+              >
+                {t('detail.updateBackground')}
+              </Button>
+            </HeaderAction>
+          )}
+          {canWrite && (
+            <HeaderAction reason={editingReason}>
+              <Button variant="outlined" color="inherit" disabled={busy || editing} onClick={cloneSolution} sx={{ flex: 'none' }}>
+                {t('detail.clone')}
+              </Button>
+            </HeaderAction>
+          )}
+          {/* 참조표는 라이프사이클과 무관하게 낸다(#195 D9) — 초안은 시트 머리가 「승격 전」을 말한다. */}
+          <HeaderAction reason={isDraft ? t('detail.referenceSheetHint') : null} asHint>
+            <Button
+              variant="outlined"
+              color="inherit"
+              disabled={sheetBusy}
+              data-testid="solution-reference-sheet"
+              onClick={(e) => setSheetAnchor(e.currentTarget)}
+              sx={{ flex: 'none' }}
+            >
+              {t('detail.referenceSheet')}
+            </Button>
+          </HeaderAction>
+          <Menu anchorEl={sheetAnchor} open={sheetAnchor !== null} onClose={() => setSheetAnchor(null)}>
+            {SHEET_FORMATS.map((format) => (
+              <MenuItem key={format} onClick={() => void exportSheet(format)}>
+                {t(`detail.referenceSheetFormats.${format}`)}
+              </MenuItem>
+            ))}
+          </Menu>
         </Stack>
         {/* 속성 한 줄(시안) — 권한 안내는 늘 떠 있지 않고 페이지 안내(「?」)가 든다(규칙 3 · 4).
             배경 핀은 구성 탭 첫 행이 든다(마스터 1차 수정). 「최근 게이트」 칸은 게이트 결과를 싣는 계약이 없어 두지 않는다. */}
-        <Stack direction="row" spacing={3} flexWrap="wrap" useFlexGap sx={{ mt: 1.25 }} data-testid="solution-attributes">
+        <Stack direction="row" spacing={3} flexWrap="wrap" useFlexGap sx={{ mt: 1.75 }} data-testid="solution-attributes">
           {[
             { key: 'organization', label: t('detail.attrs.organization'), value: orgLabel(solution.organization_id ?? null) },
             {
@@ -603,7 +721,7 @@ export default function SolutionDetailView({ onChanged }: { onChanged?: () => vo
               testId: 'solution-run-mode-attr',
             },
             { key: 'robots', label: t('detail.attrs.robots'), value: t('detail.attrs.robotsValue', { count: robotCountOf(solution.robot_assignments) }) },
-            { key: 'updatedAt', label: t('detail.attrs.updatedAt'), value: new Date(solution.updated_at).toLocaleString(i18n.language, { dateStyle: 'medium', timeStyle: 'short' }) },
+            { key: 'updatedAt', label: t('detail.attrs.updatedAt'), value: formatDateTime(solution.updated_at) },
           ].map((attr) => (
             <Box key={attr.key}>
               <Typography variant="caption" color="text.secondary" component="div">
@@ -617,75 +735,87 @@ export default function SolutionDetailView({ onChanged }: { onChanged?: () => vo
         </Stack>
       </Box>
 
-      {/* ── 탭 ── */}
-      <Box>
-        <Tabs value={tab} onChange={(_, value: TabKey) => setTab(value)} sx={{ borderBottom: 1, borderColor: 'divider', px: 2 }}>
-          <Tab value="composition" label={t('detail.tabs.composition')} />
-          <Tab value="robots" label={t('detail.tabs.robots')} />
-          <Tab value="policies" label={t('detail.tabs.policies')} />
-          <Tab value="history" label={t('detail.tabs.history')} />
-          <Tab value="gate" label={t('detail.tabs.gate')} />
-        </Tabs>
-        <Box sx={{ p: 2 }}>
-          {tab === 'composition' && (
-            <CompositionTab
-              solution={solution}
-              map={map}
-              swPackages={swPackages ?? []}
-              protocols={protocols ?? []}
-              workInstructions={workInstructions ?? []}
-              jobTemplates={jobTemplates ?? []}
-              payloads={payloads ?? []}
-              editable={isDraft && canWrite}
-              busy={busy}
-              saveDefinition={saveDefinition}
-              simulators={simulators}
-              onOpenLineage={() => setLineageOpen(true)}
-            />
-          )}
-          {tab === 'robots' && (
-            <RobotsTab
-              solution={solution}
-              models={models ?? []}
-              units={units ?? []}
-              editable={(isDraft || isLive) && canWrite}
-              busy={busy}
-              saveAssignments={saveAssignments}
-              simulators={simulators}
-            />
-          )}
-          {tab === 'policies' && (
-            <PoliciesTab
-              solution={solution}
-              editable={isDraft && canWrite}
-              busy={busy}
-              saveDefinition={saveDefinition}
-            />
-          )}
-          {/* 게이트는 권한이 없어도 **읽을 수 있다** — 「올라갈 수 있는 상태인가」는
-              Manager 도 알아야 하는 사실이고, 막는 것은 실행 버튼이다(규칙 18). */}
-          {tab === 'gate' && (
-            <PromotionGatePanel
-              solution={solution}
-              backgroundName={map?.name ?? null}
-              swPackages={swPackages}
-              canPromote={canPromote}
-              blockedReason={
-                running
+      {/* ── 탭 ── 머리 · 탭은 서 있고, 본문만 스크롤한다(저장 막대는 밖 · 게이트 실행 줄은 바닥에 붙는다). */}
+      <Tabs value={tab} onChange={(_, value: TabKey) => setTab(value)} sx={{ borderBottom: 1, borderColor: 'divider', px: 1.25, flex: 'none' }}>
+        <Tab value="composition" label={t('detail.tabs.composition')} />
+        <Tab value="robots" label={t('detail.tabs.robots')} />
+        <Tab value="policies" label={t('detail.tabs.policies')} />
+        <Tab value="history" label={t('detail.tabs.history')} />
+        <Tab value="gate" label={t('detail.tabs.gate')} />
+      </Tabs>
+      <Box
+        className={editing ? 'probe-form' : undefined}
+        sx={{ flex: 1, minHeight: 0, overflowY: 'auto', px: 2.5, pt: 2, pb: tab === 'gate' ? 0 : 2.5 }}
+      >
+        {tab === 'composition' && (
+          <CompositionTab
+            solution={solution}
+            draft={isDraft ? draft : null}
+            patchDraft={patchDraft}
+            map={map}
+            swPackages={swPackages ?? []}
+            protocols={protocols ?? []}
+            workInstructions={workInstructions ?? []}
+            jobTemplates={jobTemplates ?? []}
+            payloads={payloads ?? []}
+            busy={busy}
+            simulators={simulators}
+            onOpenLineage={() => setLineageOpen(true)}
+          />
+        )}
+        {tab === 'robots' && (
+          <RobotsTab
+            solution={solution}
+            models={models ?? []}
+            units={units ?? []}
+            rows={draft ? draft.robot_assignments : parseAssignments(solution.robot_assignments)}
+            onRowsChange={draft ? (rows) => patchDraft({ robot_assignments: rows }) : null}
+            busy={busy}
+            simulators={simulators}
+          />
+        )}
+        {tab === 'policies' && (
+          <PoliciesTab
+            solution={solution}
+            policy={isDraft && draft ? draft.policy : null}
+            error={policyError}
+            onPolicyChange={(policy) => patchDraft({ policy })}
+          />
+        )}
+        {/* 게이트는 권한이 없어도 **읽을 수 있다** — 「올라갈 수 있는 상태인가」는
+            Manager 도 알아야 하는 사실이고, 막는 것은 실행 버튼이다(규칙 18). */}
+        {tab === 'gate' && (
+          <PromotionGatePanel
+            solution={solution}
+            backgroundName={map?.name ?? null}
+            swPackages={swPackages}
+            canPromote={canPromote}
+            blockedReason={
+              editing
+                ? t('detail.reasons.editing')
+                : running
                   ? t('detail.reasons.running')
                   : !isDraft && !isRetired
                     ? t('detail.reasons.notDraft')
                     : null
-              }
-              onPromoted={() => {
-                void load();
-                onChanged?.();
-              }}
-            />
-          )}
-          {tab === 'history' && <HistoryTab solutionId={solution.id} version={solution.version} />}
-        </Box>
+            }
+            onPromoted={() => {
+              void load();
+              onChanged?.();
+            }}
+          />
+        )}
+        {tab === 'history' && <HistoryTab solutionId={solution.id} version={solution.version} />}
       </Box>
+      {editing && (
+        <EditToggleBar
+          onCancel={cancelEdit}
+          onSave={() => void saveEdit()}
+          saving={busy}
+          saveDisabled={!dirty}
+          note={isLive ? t('detail.liveEditNote') : undefined}
+        />
+      )}
 
       {/* 다이얼로그 상태 리셋 = 열릴 때만 마운트(리마운트 관용구, lint set-state-in-effect 회피) */}
       {lineageOpen && (
@@ -705,7 +835,7 @@ export default function SolutionDetailView({ onChanged }: { onChanged?: () => vo
           saveDefinition={saveDefinition}
         />
       )}
-    </Box>
+    </Stack>
   );
 }
 
@@ -713,7 +843,6 @@ type SaveDefinitionFn = (
   patch: Partial<UpdateSolution>,
   successMessage: string,
 ) => Promise<boolean>;
-type SaveAssignmentsFn = (rows: AssignmentRow[], successMessage: string) => Promise<boolean>;
 
 /** 정의 전체 갱신 바디 — 서버 UpdateSolution은 전체 치환 계약이라 현재 값을 승계한다. */
 function updateBody(solution: Solution, patch: Partial<UpdateSolution>): UpdateSolution {
@@ -887,32 +1016,34 @@ function parseSwReleasePins(value: unknown): Array<{ package_id: string; version
 
 function CompositionTab({
   solution,
+  draft,
+  patchDraft,
   map,
   swPackages,
   protocols,
   workInstructions,
   jobTemplates,
   payloads,
-  editable,
   busy,
-  saveDefinition,
   simulators,
   onOpenLineage,
 }: {
   solution: Solution;
+  /** 편집 중(초안)이면 고치는 값 — `null` 이면 읽기다. */
+  draft: EditDraft | null;
+  patchDraft: (patch: Partial<EditDraft>) => void;
   map: BackgroundMap | null;
   swPackages: SwPackage[];
   protocols: Protocol[];
   workInstructions: WorkInstructionPack[];
   jobTemplates: JobTemplate[];
   payloads: Payload[];
-  editable: boolean;
   busy: boolean;
-  saveDefinition: SaveDefinitionFn;
   simulators: { items: SwInstanceRow[]; loading: boolean };
   onOpenLineage: () => void;
 }) {
   const { t } = useTranslation('solution');
+  const editable = draft !== null;
   const pinnedVersion = useMapVersion(solution.map_id, solution.map_version_id);
 
   // 오버레이는 ADR-020 합성 5요소 중 **솔루션이 유일하게 소유하고 편집하는**
@@ -932,7 +1063,7 @@ function CompositionTab({
   const overlayEmpty =
     overlayCounts !== null && Object.values(overlayCounts).every((n) => n === 0);
 
-  const pinnedIds = asStringArray(solution.sw_package_ids);
+  const pinnedIds = draft ? draft.sw_package_ids : asStringArray(solution.sw_package_ids);
   // 규약 핀 (ADR-063 결정 6): 초안은 승격 때 오버레이 참조를 핀하므로 참조 수만 보이고,
   // 라이브·은퇴는 `{protocol_id, version}` 그대로 — 핀이 곧 스냅샷이다.
   const protocolPins = parseProtocolPins(solution.protocol_pins);
@@ -976,33 +1107,23 @@ function CompositionTab({
             </Typography>
           </Stack>
           {runMode === 'SIMULATION' &&
-            (editable ? (
+            (draft ? (
               <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap>
                 <SimulatorSelect
                   which="order"
-                  value={solution.sim_order_sw_instance_id ?? ''}
+                  value={draft.sim_order_sw_instance_id}
                   items={simulators.items}
                   loading={simulators.loading}
                   disabled={busy}
-                  onChange={(next) =>
-                    void saveDefinition(
-                      { sim_order_sw_instance_id: next || null },
-                      t('solutions.simulator.order'),
-                    )
-                  }
+                  onChange={(next) => patchDraft({ sim_order_sw_instance_id: next })}
                 />
                 <SimulatorSelect
                   which="robot"
-                  value={solution.sim_robot_sw_instance_id ?? ''}
+                  value={draft.sim_robot_sw_instance_id}
                   items={simulators.items}
                   loading={simulators.loading}
                   disabled={busy}
-                  onChange={(next) =>
-                    void saveDefinition(
-                      { sim_robot_sw_instance_id: next || null },
-                      t('solutions.simulator.robot'),
-                    )
-                  }
+                  onChange={(next) => patchDraft({ sim_robot_sw_instance_id: next })}
                 />
               </Stack>
             ) : (
@@ -1079,8 +1200,7 @@ function CompositionTab({
               // 저장 시 원본을 보존한다 — 058D capabilityList 와 동일 규칙.
               const known = new Set(swPackages.map((p) => p.id));
               const preserved = pinnedIds.filter((pid) => !known.has(pid));
-              const next = [...new Set([...value.map((p) => p.id), ...preserved])];
-              void saveDefinition({ sw_package_ids: next }, t('detail.manifest.swUpdated'));
+              patchDraft({ sw_package_ids: [...new Set([...value.map((p) => p.id), ...preserved])] });
             }}
             renderInput={(params) => (
               <TextField {...params} placeholder={t('detail.manifest.swPlaceholder')} />
@@ -1183,7 +1303,7 @@ function CompositionTab({
       content: (
         <MasterDeclarationRow
           lifecycle={solution.lifecycle}
-          declaredIds={asStringArray(solution.work_instruction_ids)}
+          declaredIds={draft ? draft.work_instruction_ids : asStringArray(solution.work_instruction_ids)}
           pins={parseMasterPins(solution.work_instruction_pins, 'pack_id')}
           options={narrowByOrganization(
             workInstructions,
@@ -1192,9 +1312,7 @@ function CompositionTab({
           )}
           editable={editable}
           busy={busy}
-          onChange={(next) =>
-            void saveDefinition({ work_instruction_ids: next }, t('detail.manifest.declarationUpdated'))
-          }
+          onChange={(next) => patchDraft({ work_instruction_ids: next })}
           testId="solution-work-instructions"
         />
       ),
@@ -1204,7 +1322,7 @@ function CompositionTab({
       content: (
         <MasterDeclarationRow
           lifecycle={solution.lifecycle}
-          declaredIds={asStringArray(solution.job_template_ids)}
+          declaredIds={draft ? draft.job_template_ids : asStringArray(solution.job_template_ids)}
           pins={parseMasterPins(solution.job_template_pins, 'template_id')}
           options={narrowByOrganization(
             jobTemplates,
@@ -1213,9 +1331,7 @@ function CompositionTab({
           )}
           editable={editable}
           busy={busy}
-          onChange={(next) =>
-            void saveDefinition({ job_template_ids: next }, t('detail.manifest.declarationUpdated'))
-          }
+          onChange={(next) => patchDraft({ job_template_ids: next })}
           testId="solution-job-templates"
         />
       ),
@@ -1227,14 +1343,12 @@ function CompositionTab({
       content: (
         <MasterDeclarationRow
           lifecycle={solution.lifecycle}
-          declaredIds={asStringArray(solution.payload_ids)}
+          declaredIds={draft ? draft.payload_ids : asStringArray(solution.payload_ids)}
           pins={null}
           options={payloads}
           editable={editable}
           busy={busy}
-          onChange={(next) =>
-            void saveDefinition({ payload_ids: next }, t('detail.manifest.declarationUpdated'))
-          }
+          onChange={(next) => patchDraft({ payload_ids: next })}
           testId="solution-payloads"
         />
       ),
@@ -1274,32 +1388,46 @@ function CompositionTab({
 
 // ── 로봇 배정 탭 (J5) ────────────────────────────────────────────────
 
+/** 탭 안의 절 제목 — 구성 탭과 같은 꼴(테두리 없는 제목 + 건수 칩 · 규칙 8). */
+function SectionTitle({ title, count }: { title: string; count?: string }) {
+  return (
+    <Stack direction="row" alignItems="center" spacing={1} sx={{ mb: 1 }}>
+      <Typography variant="subtitle2">{title}</Typography>
+      {count !== undefined && (
+        <Chip label={count} color="primary" variant="outlined" sx={{ height: 20, fontSize: fs.tag, fontWeight: 700 }} />
+      )}
+    </Stack>
+  );
+}
+
 /**
  * 로봇 배정은 한 모양이다(ADR-073) — 초안이든 라이브든, 시뮬레이션이든 실물이든 **로봇
  * 개체를 고르고**, 대수는 고른 수에서 나온다. 고르기는 콤보 하나에 전체 목록(규칙 23):
- * 모델을 먼저 고르는 2단 선택 대신 모델로 묶어 보이고, 행은 모델마다 저절로 선다.
- * 빼는 조작은 칩 하나다(행이 비면 행도 사라진다).
+ * 모델로 묶어 보이고, 행은 모델마다 저절로 선다. 빼는 조작은 칩 하나다(행이 비면 행도 사라진다).
+ * 고치는 것은 「편집」 중에만이고(`onRowsChange`), 저장은 머리 토글의 저장 막대가 한다.
  */
 function RobotsTab({
   solution,
   models,
   units,
-  editable,
+  rows,
+  onRowsChange,
   busy,
-  saveAssignments,
   simulators,
 }: {
   solution: Solution;
   models: RobotModel[];
   units: RobotUnit[];
-  editable: boolean;
+  rows: AssignmentRow[];
+  /** 편집 중이면 배정을 고친다 — `null` 이면 읽기다. */
+  onRowsChange: ((rows: AssignmentRow[]) => void) | null;
   busy: boolean;
-  saveAssignments: SaveAssignmentsFn;
   simulators: { items: SwInstanceRow[]; loading: boolean };
 }) {
   const { t } = useTranslation('solution');
-  const rows = parseAssignments(solution.robot_assignments);
+  const { t: tc } = useTranslation('common');
   const [picked, setPicked] = useState<RobotUnit[]>([]);
+  const editable = onRowsChange !== null;
 
   const modelName = (mid: string) => models.find((m) => m.id === mid)?.name ?? shortHash(mid);
   const unitName = (id: string) => units.find((u) => u.id === id)?.serial_number ?? shortHash(id);
@@ -1308,26 +1436,24 @@ function RobotsTab({
     .filter((u) => !assigned.has(u.id))
     .sort((a, b) => modelName(a.model_id).localeCompare(modelName(b.model_id)));
 
-  const save = (next: AssignmentRow[], message: string) => void saveAssignments(next, message);
-
   const addPicked = () => {
-    if (picked.length === 0) return;
+    if (!onRowsChange || picked.length === 0) return;
     const next = rows.map((row) => ({ ...row, instances: [...row.instances] }));
     for (const unit of picked) {
       const row = next.find((r) => r.model_id === unit.model_id);
       if (row) row.instances.push(unit.id);
       else next.push({ model_id: unit.model_id, instances: [unit.id] });
     }
-    save(next, t('detail.robots.added'));
+    onRowsChange(next);
     setPicked([]);
   };
 
-  const removeUnit = (unitId: string) => {
-    const next = rows
-      .map((row) => ({ ...row, instances: row.instances.filter((id) => id !== unitId) }))
-      .filter((row) => row.instances.length > 0);
-    save(next, t('detail.robots.removed'));
-  };
+  const removeUnit = (unitId: string) =>
+    onRowsChange?.(
+      rows
+        .map((row) => ({ ...row, instances: row.instances.filter((id) => id !== unitId) }))
+        .filter((row) => row.instances.length > 0),
+    );
 
   const runMode = runModeOf(solution.environment_profile);
   const simNames = [
@@ -1336,7 +1462,7 @@ function RobotsTab({
   ].filter(Boolean);
 
   return (
-    <Stack spacing={2}>
+    <Stack spacing={2.5}>
       {/* 실행 모드와 시뮬레이터는 여기서 **비추기만** 한다 — 배정은 로봇을 정하는 자리이고,
           무엇으로 도는가는 구성이 정한다(ADR-070). 읽기인 이유를 그 자리에서 말한다. */}
       <Stack
@@ -1365,66 +1491,77 @@ function RobotsTab({
       )}
 
       {editable && (
-        <Stack direction="row" spacing={1.5} alignItems="center">
-          <Autocomplete
-            multiple
-            options={candidates}
-            groupBy={(u) => modelName(u.model_id)}
-            getOptionLabel={(u) => u.serial_number}
-            isOptionEqualToValue={(a, b) => a.id === b.id}
-            value={picked}
-            onChange={(_, value) => setPicked(value)}
-            noOptionsText={t('detail.robots.noCandidates')}
-            renderInput={(params) => <TextField {...params} label={t('detail.robots.robots')} />}
-            sx={{ flex: 1 }}
-            data-testid="robot-assign-picker"
-          />
-          <Button variant="contained" disabled={busy || picked.length === 0} onClick={addPicked}>
-            {t('detail.robots.add')}
-          </Button>
-        </Stack>
+        <Box>
+          <SectionTitle title={t('detail.robots.addTitle')} />
+          <Stack direction="row" spacing={1.5} alignItems="center">
+            <Autocomplete
+              multiple
+              options={candidates}
+              groupBy={(u) => modelName(u.model_id)}
+              getOptionLabel={(u) => u.serial_number}
+              isOptionEqualToValue={(a, b) => a.id === b.id}
+              value={picked}
+              onChange={(_, value) => setPicked(value)}
+              noOptionsText={t('detail.robots.noCandidates')}
+              renderInput={(params) => (
+                <TextField
+                  {...params}
+                  placeholder={picked.length === 0 ? t('detail.robots.pickPlaceholder') : undefined}
+                  slotProps={{ htmlInput: { ...params.inputProps, 'aria-label': t('detail.robots.pickPlaceholder') } }}
+                />
+              )}
+              sx={{ flex: 1 }}
+              data-testid="robot-assign-picker"
+            />
+            <Button variant="contained" startIcon={<AddIcon />} disabled={busy || picked.length === 0} onClick={addPicked} sx={{ flex: 'none' }}>
+              {tc('action.add')}
+            </Button>
+          </Stack>
+        </Box>
       )}
 
-      <Table>
-        <TableHead>
-          <TableRow>
-            <TableCell>{t('detail.robots.model')}</TableCell>
-            <TableCell>{t('detail.robots.robots')}</TableCell>
-            <TableCell align="right">{t('detail.robots.count')}</TableCell>
-          </TableRow>
-        </TableHead>
-        <TableBody>
-          {rows.length === 0 && (
+      <Box>
+        <SectionTitle title={t('detail.robots.listTitle')} count={t('detail.manifest.count', { count: rows.length })} />
+        <Table>
+          <TableHead>
             <TableRow>
-              <TableCell colSpan={3}>
-                <Typography variant="body2" color="probe.textFaint">
-                  {t('detail.robots.empty')}
-                </Typography>
-              </TableCell>
+              <TableCell>{t('detail.robots.model')}</TableCell>
+              <TableCell>{t('detail.robots.robots')}</TableCell>
+              <TableCell align="right">{t('detail.robots.count')}</TableCell>
             </TableRow>
-          )}
-          {rows.map((row, index) => (
-            <TableRow key={`${row.model_id}-${String(index)}`}>
-              <TableCell>{modelName(row.model_id)}</TableCell>
-              <TableCell>
-                <Stack direction="row" spacing={0.5} flexWrap="wrap" useFlexGap>
-                  {row.instances.map((id) => (
-                    <Chip
-                      key={id}
-                      label={unitName(id)}
-
-                      onDelete={editable && !busy ? () => removeUnit(id) : undefined}
-                    />
-                  ))}
-                </Stack>
-              </TableCell>
-              <TableCell align="right">
-                {t('detail.robots.countValue', { count: row.instances.length })}
-              </TableCell>
-            </TableRow>
-          ))}
-        </TableBody>
-      </Table>
+          </TableHead>
+          <TableBody>
+            {rows.length === 0 && (
+              <TableRow>
+                <TableCell colSpan={3}>
+                  <Typography variant="body2" color="probe.textFaint">
+                    {t('detail.robots.empty')}
+                  </Typography>
+                </TableCell>
+              </TableRow>
+            )}
+            {rows.map((row, index) => (
+              <TableRow key={`${row.model_id}-${String(index)}`}>
+                <TableCell>{modelName(row.model_id)}</TableCell>
+                <TableCell>
+                  <Stack direction="row" spacing={0.5} flexWrap="wrap" useFlexGap>
+                    {row.instances.map((id) => (
+                      <Chip
+                        key={id}
+                        label={unitName(id)}
+                        onDelete={editable && !busy ? () => removeUnit(id) : undefined}
+                      />
+                    ))}
+                  </Stack>
+                </TableCell>
+                <TableCell align="right">
+                  {t('detail.robots.countValue', { count: row.instances.length })}
+                </TableCell>
+              </TableRow>
+            ))}
+          </TableBody>
+        </Table>
+      </Box>
     </Stack>
   );
 }
@@ -1433,42 +1570,31 @@ function RobotsTab({
 
 function PoliciesTab({
   solution,
-  editable,
-  busy,
-  saveDefinition,
+  policy,
+  error,
+  onPolicyChange,
 }: {
   solution: Solution;
-  editable: boolean;
-  busy: boolean;
-  saveDefinition: SaveDefinitionFn;
+  /** 편집 중(초안)이면 적는 글자 — `null` 이면 읽기다. */
+  policy: string | null;
+  error: string | null;
+  onPolicyChange: (policy: string) => void;
 }) {
   const { t } = useTranslation('solution');
-  const [draft, setDraft] = useState(() => JSON.stringify(solution.policy_json ?? {}, null, 2));
-  const [jsonError, setJsonError] = useState<string | null>(null);
 
-  const savePolicies = () => {
-    let parsed: unknown;
-    try {
-      parsed = JSON.parse(draft) as unknown;
-    } catch {
-      setJsonError(t('detail.policies.invalidJson'));
-      return;
-    }
-    setJsonError(null);
-    void saveDefinition({ policy_json: parsed }, t('detail.policies.saved'));
-  };
-
-  if (!editable) {
+  if (policy === null) {
     return (
       <Stack spacing={1.5}>
-        <Stack direction="row" spacing={1} alignItems="center" sx={{ p: 1.25, borderRadius: 1, bgcolor: 'action.hover' }}>
-          <LockOutlinedIcon sx={{ fontSize: 15, color: 'probe.textFaint' }} />
-          <Typography variant="body2" color="text.secondary">
-            {solution.lifecycle === 'retired'
-              ? t('detail.policies.retiredLock')
-              : t('detail.policies.liveLock')}
-          </Typography>
-        </Stack>
+        {solution.lifecycle !== 'draft' && (
+          <Stack direction="row" spacing={1} alignItems="center" sx={{ p: 1.25, borderRadius: 1, bgcolor: 'action.hover' }}>
+            <LockOutlinedIcon sx={{ fontSize: 15, color: 'probe.textFaint' }} />
+            <Typography variant="body2" color="text.secondary">
+              {solution.lifecycle === 'retired'
+                ? t('detail.policies.retiredLock')
+                : t('detail.policies.liveLock')}
+            </Typography>
+          </Stack>
+        )}
         <Box component="pre" sx={{ m: 0, p: 1.5, borderRadius: 1, bgcolor: 'action.hover', fontFamily: MONO_FONT, fontSize: fs.body, overflow: 'auto' }}>
           {JSON.stringify(solution.policy_json ?? {}, null, 2)}
         </Box>
@@ -1477,32 +1603,31 @@ function PoliciesTab({
   }
 
   return (
-    <Stack spacing={1.5}>
-      <Typography variant="caption" color="probe.textFaint">
-        {t('detail.policies.draftNote')}
-      </Typography>
-      <TextField
-        multiline
-        minRows={8}
-        value={draft}
-        onChange={(e) => setDraft(e.target.value)}
-        error={!!jsonError}
-        helperText={jsonError ?? t('detail.policies.jsonHelp')}
-        slotProps={{ input: { sx: { fontFamily: MONO_FONT, fontSize: fs.body } } }}
-      />
-      <Box>
-        <Button variant="contained" disabled={busy} onClick={savePolicies}>
-          {t('detail.policies.save')}
-        </Button>
-      </Box>
-    </Stack>
+    <TextField
+      fullWidth
+      multiline
+      minRows={10}
+      value={policy}
+      onChange={(e) => onPolicyChange(e.target.value)}
+      error={!!error}
+      helperText={error ?? undefined}
+      slotProps={{
+        htmlInput: { 'aria-label': t('detail.tabs.policies') },
+        input: { sx: { fontFamily: MONO_FONT, fontSize: fs.body } },
+      }}
+    />
   );
 }
 
 // ── 실행 이력 탭 — 감사 타임라인 (J5, 두 축 혼재 #092 확정) ─────────────
 
 function HistoryTab({ solutionId, version }: { solutionId: string; version: number }) {
-  const { t, i18n } = useTranslation('solution');
+  const { t } = useTranslation('solution');
+  // 실행 축 · 라이프사이클 원문을 화면 낱말로 — 모르는 값은 원문 그대로(F4).
+  const label = (value: string) => {
+    const key = stateLabelKey(value);
+    return key ? t(key) : value;
+  };
   const [entries, setEntries] = useState<AuditEntry[]>([]);
   const [loadError, setLoadError] = useState<string | null>(null);
 
@@ -1546,16 +1671,15 @@ function HistoryTab({ solutionId, version }: { solutionId: string; version: numb
         )}
         {entries.map((entry) => {
           const detail = (entry.detail ?? {}) as Record<string, unknown>;
+          // 승격 기록은 `to` 없이 `from` 만 싣는다 — 가는 곳은 늘 라이브다.
           const transition =
-            typeof detail.from === 'string' && typeof detail.to === 'string'
-              ? `${detail.from} → ${detail.to}`
-              : typeof detail.from === 'string'
-                ? `${detail.from} → live`
-                : '';
+            typeof detail.from === 'string'
+              ? `${label(detail.from)} → ${label(typeof detail.to === 'string' ? detail.to : 'live')}`
+              : '';
           return (
             <TableRow key={entry.id}>
               <TableCell sx={{ whiteSpace: 'nowrap' }}>
-                {new Date(entry.created_at).toLocaleString(i18n.language)}
+                {formatDateTime(entry.created_at)}
               </TableCell>
               <TableCell>
                 <Chip
@@ -1592,7 +1716,7 @@ function RepinDialog({
   onClose: () => void;
   saveDefinition: SaveDefinitionFn;
 }) {
-  const { t, i18n } = useTranslation('solution');
+  const { t } = useTranslation('solution');
   const { versions } = useMapVersions(open ? solution.map_id : null);
   // 비어 있으면 최신 버전(현재 핀이 아니면)을 고른 것으로 본다 — 여는 까닭이 대개 「최신으로」다.
   const [picked, setPicked] = useState('');
@@ -1628,7 +1752,7 @@ function RepinDialog({
         label={t('detail.repin.mapVersion')}
         value={selectedVersion}
         onChange={(e) => setPicked(e.target.value)}
-        // 잠긴 「재핀」의 사유 — 고를 수 있는 버전이 없다(규칙 4).
+        // 잠긴 제출의 사유 — 고를 수 있는 버전이 없다(규칙 4).
         helperText={versions.length > 0 && !latest ? t('detail.repin.noNewer') : undefined}
         inputProps={{ 'data-testid': 'repin-map-version' }}
       >
@@ -1637,10 +1761,14 @@ function RepinDialog({
             {t('solutions.form.noMapVersions')}
           </MenuItem>
         )}
-        {versions.map((v) => (
+        {versions.map((v, index) => (
           <MenuItem key={v.id} value={v.id} disabled={v.id === solution.map_version_id}>
-            v{v.version_no} · {shortHash(v.content_hash)}
-            {v.id === solution.map_version_id ? ` (${t('detail.repin.current')})` : ''}
+            v{v.version_no} · {formatDate(v.created_at)}
+            {v.id === solution.map_version_id
+              ? ` (${t('detail.repin.current')})`
+              : index === 0
+                ? ` (${t('detail.repin.latest')})`
+                : ''}
           </MenuItem>
         ))}
       </TextField>
@@ -1653,7 +1781,7 @@ function RepinDialog({
           <Typography variant="body2">
             {t('detail.repin.selectedValue', {
               version: selected.version_no,
-              date: new Date(selected.created_at).toLocaleDateString(i18n.language),
+              date: formatDate(selected.created_at),
             })}
             {selected.created_by_name ? ` · ${selected.created_by_name}` : ''} · {t('detail.repin.caption')}
           </Typography>

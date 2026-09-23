@@ -104,8 +104,7 @@ const RESULT_LABEL: Record<ResultKey, `result.${ResultKey}`> = {
  * 바깥 프레임 하나 — 기준정보 10장 · 솔루션 1페이지와 같은 기하(Master #189 · 시안
  * `OrderSimulation`): 바깥 여백은 셸(p: 2)이 들고, 테두리 · radius 10 · 안쪽 패딩
  * 16/20/20 의 카드 하나가 실행 막대 · 대조 · 예약 · 최근 발행을 전부 감싼다. 로딩 ·
- * 시뮬레이터 없음도 같은 프레임 안에 선다. 안쪽 카드는 자기 테두리 한 겹 그대로 —
- * 배치 · 값 · 동선은 손대지 않았다.
+ * 시뮬레이터 없음도 같은 프레임 안에 선다. 안쪽은 테두리 없이 제목 + 구분선 절이다(규칙 8).
  */
 function Frame({ children }: { children: ReactNode }) {
   return (
@@ -132,7 +131,7 @@ function Frame({ children }: { children: ReactNode }) {
 }
 
 export default function OrderSimulationView() {
-  const { t } = useTranslation(['simulation', 'common']);
+  const { t } = useTranslation(['simulation']);
   const { snapshot, error, loading } = useOrderSim();
 
   if (loading && !snapshot) {
@@ -147,7 +146,7 @@ export default function OrderSimulationView() {
   if (!snapshot) {
     return (
       <Frame>
-        <Box sx={{ flex: 1, display: 'flex', p: 2 }}>
+        <Box sx={{ flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center', p: 2 }}>
           <EmptyState
             variant="panel"
             title={t('simulation:empty.noSimulator.title')}
@@ -162,11 +161,23 @@ export default function OrderSimulationView() {
     <Frame>
       <RunBar snapshot={snapshot} error={error} />
       <Reconciliation snapshot={snapshot} />
-      <Stack direction={{ xs: 'column', lg: 'row' }} sx={{ gap: 2, minWidth: 0 }}>
+      <Stack direction={{ xs: 'column', xl: 'row' }} sx={{ gap: 2.5, minWidth: 0 }}>
         <Box sx={{ flex: 1, minWidth: 0 }}>
           <Schedules snapshot={snapshot} />
         </Box>
-        <Box sx={{ flex: 1, minWidth: 0 }}>
+        {/* 좁으면 위아래 · 넓으면 좌우 — 절 사이는 선 하나다. */}
+        <Box
+          sx={{
+            flex: 1,
+            minWidth: 0,
+            // 폭만 반응형으로 — 테두리 축약을 반응형에 두면 미디어 규칙이 색을 currentColor 로 덮는다.
+            borderStyle: 'solid',
+            borderColor: 'divider',
+            borderWidth: { xs: '1px 0 0 0', xl: '0 0 0 1px' },
+            pt: { xs: 2, xl: 0 },
+            pl: { xs: 0, xl: 2.5 },
+          }}
+        >
           <RecentPublications snapshot={snapshot} />
         </Box>
       </Stack>
@@ -200,7 +211,7 @@ function RunBar({
   const connLabel =
     error === 'unauthorized' ? 'conn.unauthorized' : error ? 'conn.stale' : 'conn.live';
   return (
-    <Paper variant="outlined" sx={{ px: 2, py: 1.25 }}>
+    <Box sx={{ pb: 2, borderBottom: 1, borderColor: 'divider' }}>
       <Stack direction="row" alignItems="center" sx={{ gap: 2, flexWrap: 'wrap' }}>
         <Chip
           color={error ? 'warning' : 'success'}
@@ -255,7 +266,7 @@ function RunBar({
           </Typography>
         )}
       </Stack>
-    </Paper>
+    </Box>
   );
 }
 
@@ -272,46 +283,36 @@ function Field({ label, value }: { label: string; value: string }) {
 
 /** 대조 — 시뮬이 보낸 것과 플릿이 아는 것. */
 function Reconciliation({ snapshot }: { snapshot: SimSnapshot }) {
-  const { t } = useTranslation(['simulation', 'common']);
+  const { t } = useTranslation(['simulation']);
   const cells = tallyCells(snapshot.tally);
   const unreachable = snapshot.tally.unreachable;
   const orphaned = snapshot.tally.orphaned;
   return (
-    <Paper variant="outlined" sx={{ p: 2 }}>
+    <Box component="section" sx={{ pb: 2, borderBottom: 1, borderColor: 'divider' }}>
       <Stack direction="row" alignItems="baseline" sx={{ gap: 1, mb: 1.5 }}>
         <Typography sx={{ fontWeight: 700 }}>{t('simulation:reconcile.title')}</Typography>
         <Typography sx={{ fontSize: fs.caption, color: 'text.secondary' }}>
           {t('simulation:reconcile.hint')}
         </Typography>
       </Stack>
-      <Stack direction="row" sx={{ gap: 1, flexWrap: 'wrap' }}>
+      {/* 일곱 칸 = 테두리 없는 수치 줄(규칙 8 — 프레임 안에 판을 또 세우지 않는다). */}
+      <Box
+        sx={{
+          display: 'grid',
+          gridTemplateColumns: 'repeat(auto-fill, minmax(112px, 1fr))',
+          columnGap: 2,
+          rowGap: 1.5,
+        }}
+      >
         {cells.map((cell) => (
-          <Paper
-            key={cell.key}
-            variant="outlined"
-            sx={{ px: 2, py: 1.25, flex: '1 1 120px', minWidth: 120 }}
-          >
-            <Stack direction="row" alignItems="baseline" sx={{ gap: 0.5 }}>
-              <Typography sx={{ fontSize: fs.caption, color: 'text.secondary' }}>
-                {t(RECONCILE_LABEL[cell.key])}
-              </Typography>
-              {cell.pending && (
-                <Typography aria-hidden sx={{ fontSize: fs.caption, color: 'probe.textFaint' }}>
-                  *
-                </Typography>
-              )}
-            </Stack>
-            <Typography variant="kpi">
-              {cell.pending ? '—' : cell.value}
+          <Stack key={cell.key} data-tally={cell.key} sx={{ minWidth: 0 }}>
+            <Typography noWrap sx={{ fontSize: fs.caption, color: 'text.secondary' }}>
+              {t(RECONCILE_LABEL[cell.key])}
             </Typography>
-            {cell.pending && (
-              <Typography sx={{ fontSize: fs.help, color: 'probe.textFaint' }}>
-                {t('common:pendingContract.value')}
-              </Typography>
-            )}
-          </Paper>
+            <Typography variant="kpi">{cell.value}</Typography>
+          </Stack>
         ))}
-      </Stack>
+      </Box>
       <RejectionBars tally={snapshot.tally} />
       <Stack sx={{ mt: 1.5, gap: 0.5 }}>
         <Typography sx={{ fontSize: fs.caption, color: 'text.secondary' }}>
@@ -332,11 +333,8 @@ function Reconciliation({ snapshot }: { snapshot: SimSnapshot }) {
             {t('simulation:reconcile.orphaned', { count: orphaned })}
           </Typography>
         )}
-        <Typography sx={{ fontSize: fs.help, color: 'probe.textFaint' }}>
-          {t('common:pendingContract.legend')}
-        </Typography>
       </Stack>
-    </Paper>
+    </Box>
   );
 }
 
@@ -437,7 +435,7 @@ function Schedules({ snapshot }: { snapshot: SimSnapshot }) {
   );
 
   return (
-    <Paper variant="outlined" sx={{ p: 2, height: '100%' }}>
+    <Box component="section" sx={{ height: '100%' }}>
       <Stack direction="row" alignItems="center" sx={{ mb: 1, gap: 1 }}>
         <Typography sx={{ fontWeight: 700, flex: 1 }}>{t('schedules.title')}</Typography>
         {/* 미결속이면 이유를 이름에 싣는다 — disabled 버튼은 이벤트가 없어 span 이 받는다. */}
@@ -469,7 +467,7 @@ function Schedules({ snapshot }: { snapshot: SimSnapshot }) {
           </Stack>
           <Divider />
           <Table>
-            <TableHead>
+            <TableHead sx={{ '& th': { whiteSpace: 'nowrap' } }}>
               <TableRow>
                 <TableCell>{t('schedules.col.name')}</TableCell>
                 <TableCell>{t('schedules.col.route')}</TableCell>
@@ -515,7 +513,7 @@ function Schedules({ snapshot }: { snapshot: SimSnapshot }) {
         onConfirm={() => void remove()}
         onClose={() => setDoomed(null)}
       />
-    </Paper>
+    </Box>
   );
 }
 
@@ -550,7 +548,7 @@ function ScheduleRow({
           {schedule.payload_type}
         </Typography>
       </TableCell>
-      <TableCell sx={{ fontSize: fs.body }}>
+      <TableCell sx={{ fontSize: fs.body, whiteSpace: 'nowrap' }}>
         {schedule.origin} → {schedule.destination}
       </TableCell>
       <TableCell align="right" sx={{ fontSize: fs.body, fontVariantNumeric: 'tabular-nums' }}>
@@ -594,7 +592,7 @@ function RecentPublications({ snapshot }: { snapshot: SimSnapshot }) {
   const { t } = useTranslation('simulation');
   const { pending, failed, withdraw } = useWithdraw();
   return (
-    <Paper variant="outlined" sx={{ p: 2, height: '100%' }}>
+    <Box component="section" sx={{ height: '100%' }}>
       <Stack direction="row" alignItems="baseline" sx={{ gap: 1, mb: 1 }}>
         <Typography sx={{ fontWeight: 700 }}>{t('recent.title')}</Typography>
         <Typography sx={{ fontSize: fs.caption, color: 'text.secondary' }}>
@@ -624,12 +622,12 @@ function RecentPublications({ snapshot }: { snapshot: SimSnapshot }) {
             <TableBody>
               {snapshot.recent.map((p) => (
                 <TableRow key={p.external_id}>
-                  <TableCell sx={{ fontSize: fs.caption, fontVariantNumeric: 'tabular-nums' }}>
+                  <TableCell sx={{ fontSize: fs.caption, fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap' }}>
                     {localClock(p.wall_time_ms)}
                   </TableCell>
-                  <TableCell sx={{ fontSize: fs.caption }}>{p.external_id}</TableCell>
-                  <TableCell sx={{ fontSize: fs.caption }}>{p.schedule}</TableCell>
-                  <TableCell sx={{ fontSize: fs.caption }}>
+                  <TableCell sx={{ fontSize: fs.caption, whiteSpace: 'nowrap' }}>{p.external_id}</TableCell>
+                  <TableCell sx={{ fontSize: fs.caption, whiteSpace: 'nowrap' }}>{p.schedule}</TableCell>
+                  <TableCell sx={{ fontSize: fs.caption, whiteSpace: 'nowrap' }}>
                     {p.origin} → {p.destination}
                   </TableCell>
                   <TableCell>
@@ -650,7 +648,7 @@ function RecentPublications({ snapshot }: { snapshot: SimSnapshot }) {
           </Table>
         </Box>
       )}
-    </Paper>
+    </Box>
   );
 }
 

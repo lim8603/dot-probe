@@ -23,6 +23,8 @@ import { OrganizationSelect } from './OrganizationField';
 import { useOrganizationLabel, useOrganizations } from './useOrganizations';
 import { useBatchPrefix } from '../settings/useSettings';
 import { handlingLabel } from './payloadMeta';
+import { formatDate, formatDateTime } from '../../lib/dateFormat';
+import { actionColumnWidth, fitColumns, useElementWidth } from './useElementWidth';
 
 type Payload = components['schemas']['Payload'];
 type PayloadInstance = components['schemas']['PayloadInstance'];
@@ -34,6 +36,9 @@ const STATES = ['Active', 'Quarantined', 'Retired'] as const;
 /** `max_usage` 는 서버가 int32 — 소수/음수를 허용하는 설비 제원용 규칙과 다르다(058D 리뷰). */
 const COUNT_RE = /^\d+$/;
 const INT32_MAX = 2_147_483_647;
+
+/** 좁은 카드에서 먼저 빠지는 열 — 상태 · 등록일 · 조직 순(#212 리뷰 R6). */
+const NARROW_DROP = ['state', 'created_at', 'organization_id'];
 
 interface InstanceFormValues {
   serial_number: string;
@@ -65,13 +70,14 @@ export default function PayloadInstancePanel({
   payload: Payload;
   canWrite: boolean;
 }) {
-  const { t, i18n } = useTranslation('solution');
+  const { t } = useTranslation('solution');
   const { t: tc } = useTranslation('common');
   const dispatch = useAppDispatch();
   const crud = useCrudResource<PayloadInstance, UpsertPayloadInstance>('payload-instances', {
     filters: { payload_id: payload.id },
   });
   const grid = useCrudGridModels(crud);
+  const [boxRef, boxWidth] = useElementWidth();
 
   // 「타입 교체」(ADR-069 · TASK-180 S8) — 후보 = 개체를 추적하는 다른 타입. 범용은 이 개체가
   // 아직 범용 위에 있을 때만 후보다(실물 → 범용은 서버도 409). 열 때 한 번 읽는다.
@@ -202,12 +208,12 @@ export default function PayloadInstancePanel({
 
   const columns: GridColDef[] = useMemo(
     () => [
-      { field: 'serial_number', headerName: t('payloads.instances.columns.serial'), flex: 1, minWidth: 120 },
+      { field: 'serial_number', headerName: t('payloads.instances.columns.serial'), flex: 1, minWidth: 110 },
       {
         field: 'organization_id',
         headerName: t('payloads.instances.columns.organization'),
         flex: 1,
-        minWidth: 100,
+        minWidth: 90,
         sortable: false,
         valueFormatter: (value: string | null) => orgLabel(value),
       },
@@ -228,14 +234,15 @@ export default function PayloadInstancePanel({
         field: 'created_at',
         headerName: t('payloads.instances.columns.registeredAt'),
         width: 110,
-        valueFormatter: (value: string) => new Date(value).toLocaleDateString(i18n.language),
+        valueFormatter: (value: string) => formatDate(value),
       },
       {
         // 「위치」 = 값(🧭 5차) — 마지막으로 본 영역 · 본 시각. 든 로봇 · 적재 자리 · 라이브 점은 운반물
         // 보유 계약(TASK-169) 뒤에 잇는다. 「실시간 위치」 링크는 걷었다(icon-map §18 · 아이콘 없음).
         field: '_location',
         headerName: t('payloads.instances.columns.location'),
-        width: 190,
+        flex: 1,
+        minWidth: 150,
         sortable: false,
         filterable: false,
         renderCell: (params) => {
@@ -249,7 +256,7 @@ export default function PayloadInstancePanel({
               </Typography>
               {at && (
                 <Typography variant="caption" color="text.secondary" noWrap display="block">
-                  {t('payloads.instances.columns.locationSeenAt', { time: new Date(at).toLocaleString(i18n.language) })}
+                  {t('payloads.instances.columns.locationSeenAt', { time: formatDateTime(at) })}
                 </Typography>
               )}
             </Box>
@@ -257,7 +264,12 @@ export default function PayloadInstancePanel({
         },
       },
     ],
-    [t, i18n.language, orgLabel],
+    [t, orgLabel],
+  );
+  // 행 액션 = 교체 · 편집 · 삭제(쓰기 권한).
+  const visibleColumns = useMemo(
+    () => fitColumns(columns, boxWidth - 2, NARROW_DROP, actionColumnWidth(canWrite ? 3 : 0)),
+    [columns, boxWidth, canWrite],
   );
 
   const onSubmit = form.handleSubmit(async (values) => {
@@ -277,7 +289,7 @@ export default function PayloadInstancePanel({
   });
 
   return (
-    <Box>
+    <Box ref={boxRef}>
       <CrudTable
         header={
           // 머리 = 제목 + 건수 한 줄(A2) — 운영이 갱신하는 값의 설명은 「?」 안내(s1)로 옮겼다(규칙 3).
@@ -288,7 +300,7 @@ export default function PayloadInstancePanel({
             <Chip label={crud.total} color="primary" variant="outlined" />
           </Stack>
         }
-        columns={columns}
+        columns={visibleColumns}
         rows={crud.items}
         rowCount={crud.total}
         loading={crud.loading}
@@ -299,11 +311,10 @@ export default function PayloadInstancePanel({
         rowActions={
           canWrite
             ? (row) => (
-                // 「타입 교체」 = 행 액션 아이콘 `swap`(icon-map §15) — 뜻은 툴팁 글자가 든다.
+                // 「타입 교체」 = 행 액션 아이콘 `swap`(icon-map §15) — 보조 액션이라 회색(규칙 39 · 로봇 「모델 교체」와 같다).
                 <RowIconButton
                   title={t('payloads.instances.swap.action')}
                   tooltip={`${t('payloads.instances.swap.action')} — ${t('payloads.instances.swap.tip')}`}
-                  color="primary"
                   onClick={(e) => {
                     e.stopPropagation();
                     void openSwap(row);

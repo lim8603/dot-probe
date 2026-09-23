@@ -20,6 +20,7 @@ import { apiClient, buildPageQuery } from '../../api/client';
 import type { Paged } from '../../api/types';
 import { type components } from '../../api/types';
 import { shortHash } from './solutionMeta';
+import { formatDateTime } from '../../lib/dateFormat';
 import { useWorldPacks } from './useWorldPacks';
 import { MONO_FONT } from '../../theme/theme';
 
@@ -44,7 +45,7 @@ interface Props {
  * SW/작업지시서 변형의 계보(서명 검증·승인 이력)는 해당 도메인 구현 시 확장.
  */
 export default function VersionLineagePanel({ map, pinnedHash, open, onClose }: Props) {
-  const { t, i18n } = useTranslation('solution');
+  const { t } = useTranslation('solution');
   const { packs, error: packsError } = useWorldPacks(open ? map?.id : null);
   const [pins, setPins] = useState<Solution[]>([]);
   const [pinsError, setPinsError] = useState<string | null>(null);
@@ -127,7 +128,7 @@ export default function VersionLineagePanel({ map, pinnedHash, open, onClose }: 
                   primary={
                     <Stack direction="row" spacing={1} alignItems="center">
                       <Typography variant="body2" sx={{ fontWeight: 600 }}>
-                        {new Date(pack.created_at).toLocaleString(i18n.language)}
+                        {formatDateTime(pack.created_at)}
                       </Typography>
                       <Chip
                         label={t('lineage.published')}

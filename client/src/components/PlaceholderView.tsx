@@ -1,6 +1,10 @@
-import { Box, Typography } from '@mui/material';
+import { createElement } from 'react';
+import { Box, Chip } from '@mui/material';
 import { useTranslation } from 'react-i18next';
-import type { NavKey } from './layout/navConfig';
+import { useLocation } from 'react-router-dom';
+import EmptyState from './EmptyState';
+import { navIconFor, type NavKey } from './layout/navConfig';
+import { fs } from '../theme/tokens';
 
 /**
  * common:nav.* 제목 키 (미구현 뷰 자리표시자용) — SideNav 의 NavKey 에서 파생해
@@ -16,15 +20,29 @@ interface PlaceholderViewProps {
   titleKey: NavTitleKey;
 }
 
-/** 미구현 뷰용 자리표시자 — 라우트 골격을 채운다(후속 슬라이스에서 실제 뷰로 교체). */
+/** 미구현 뷰 자리 — 빈 상태 판(그 메뉴의 글리프 · 제목 · 「준비 중」 칩). 설명 문장은 두지 않는다. */
 export default function PlaceholderView({ titleKey }: PlaceholderViewProps) {
   const { t } = useTranslation();
+  const { pathname } = useLocation();
+  const glyph = navIconFor(pathname);
   return (
-    <Box sx={{ px: 3.5, py: 4 }}>
-      <Typography variant="h5" gutterBottom>
-        {t(titleKey)}
-      </Typography>
-      <Typography color="text.secondary">{t('placeholder.comingSoon')}</Typography>
+    <Box
+      component="section"
+      aria-label={t(titleKey)}
+      sx={{ px: 3.5, py: 2, height: '100%', boxSizing: 'border-box', display: 'flex', flexDirection: 'column' }}
+    >
+      <EmptyState
+        title={t(titleKey)}
+        icon={glyph && createElement(glyph, { sx: { fontSize: 30, color: 'text.secondary' } })}
+        action={
+          <Chip
+            data-testid="placeholder-coming-soon"
+            label={t('placeholder.comingSoon')}
+            variant="outlined"
+            sx={{ height: 22, fontSize: fs.tag }}
+          />
+        }
+      />
     </Box>
   );
 }

@@ -16,6 +16,7 @@ import { useTranslation } from 'react-i18next';
 import EmptyState from '../../components/EmptyState';
 import type { OverrideKind, SolutionOverride } from './useSolutionOverrides';
 import { fs } from '../../theme/tokens';
+import { formatDateTime } from '../../lib/dateFormat';
 
 export interface OffObjectsBadgeProps {
   /** 오버라이드 전체 — 되살린 것도 포함한다. 목록은 꺼진 것만 그린다. */
@@ -81,6 +82,8 @@ export default function OffObjectsBadge({
               }),
           height: 25,
           px: '10px',
+          flex: 'none',
+          whiteSpace: 'nowrap',
           cursor: 'pointer',
           display: 'flex',
           alignItems: 'center',
@@ -191,7 +194,7 @@ export default function OffObjectsBadge({
                 <Typography sx={{ fontSize: fs.help, color: 'probe.textFaint' }}>
                   {t('override.setBy', {
                     who: row.changed_by_name ?? t('override.unknownWho'),
-                    when: new Date(row.changed_at).toLocaleString(),
+                    when: formatDateTime(row.changed_at),
                   })}
                 </Typography>
               </Stack>

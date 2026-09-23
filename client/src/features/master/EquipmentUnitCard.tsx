@@ -1,12 +1,16 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Controller, useForm, useWatch } from 'react-hook-form';
-import { Autocomplete, Box, Button, Chip, Divider, Stack, TextField, Typography } from '@mui/material';
+import { Autocomplete, Box, Button, Chip, Divider, IconButton, Stack, TextField, Tooltip, Typography } from '@mui/material';
 import { useTranslation } from 'react-i18next';
 
 import { apiClient } from '../../api/client';
 import { ApiError, type Paged, type components } from '../../api/types';
 import { useAppDispatch } from '../../app/hooks';
 import { normalizeChips } from '../../components/chips';
+import SchemaFields from '../../components/CrudForm/SchemaFields';
+import type { SpecFieldDef, SpecValues } from '../../components/CrudForm/schemaSpec';
+import { SPEC_NUMBER_RE } from '../../components/CrudForm/schemaSpec';
+import { Close } from '../../components/icons';
 import { CardRow } from '../../components/master/CardRow';
 import EditToggleBar from '../../components/master/EditToggleBar';
 import EquipmentPortsField from '../../components/master/EquipmentPortsField';
@@ -21,6 +25,8 @@ import { useOrganizationLabel, useOrganizations } from './useOrganizations';
 import { useProtocolCatalog } from './useProtocols';
 import { MONO_FONT } from '../../theme/theme';
 import { fs } from '../../theme/tokens';
+import { formatDate } from '../../lib/dateFormat';
+import { formatSpecValue, specLabel } from './equipmentSpec';
 
 type Equipment = components['schemas']['Equipment'];
 type EquipmentType = components['schemas']['EquipmentType'];
@@ -30,6 +36,9 @@ interface CardValues {
   name: string;
   organization_id: string;
   capabilities: string[];
+  /** 종류 스키마 칸의 값(숫자 · 선택 = 문자열, 스위치 = boolean) — 빈 값 = 타입 값을 따른다. */
+  specs: SpecValues;
+  /** 스키마 밖 키만 — 원문 JSON(없으면 `{}`). */
   propertiesJson: string;
   ports: EquipmentPort[];
 }
@@ -39,12 +48,24 @@ function propertiesOf(unit: Equipment): Record<string, unknown> {
   return props && typeof props === 'object' && !Array.isArray(props) ? (props as Record<string, unknown>) : {};
 }
 
-function valuesOf(unit: Equipment): CardValues {
+/** 개체 속성 = 타입 제원의 덮어쓰기 — 스키마 칸은 폼으로, 나머지 키만 JSON 칸에 남는다(F16). */
+function valuesOf(unit: Equipment, fields: SpecFieldDef[], typeSpec: Record<string, unknown>): CardValues {
+  const props = propertiesOf(unit);
+  const specs: SpecValues = {};
+  const rest: Record<string, unknown> = { ...props };
+  for (const f of fields) {
+    const v = props[f.key];
+    delete rest[f.key];
+    // 스위치는 빈 값이 없다 — 개체 값이 없으면 타입 값을 보인다(저장은 바뀔 때만 싣는다).
+    if (f.kind === 'boolean') specs[f.key] = typeof v === 'boolean' ? v : typeSpec[f.key] === true;
+    else specs[f.key] = v == null ? '' : String(v);
+  }
   return {
     name: unit.name,
     organization_id: unit.organization_id ?? '',
     capabilities: asStringArray(unit.capabilities),
-    propertiesJson: JSON.stringify(propertiesOf(unit), null, 2),
+    specs,
+    propertiesJson: JSON.stringify(rest, null, 2),
     ports: portsOf(unit.ports),
   };
 }
@@ -72,33 +93,43 @@ function placementNames(unit: Equipment): string[] {
 export default function EquipmentUnitCard({
   unit,
   type,
+  fields = [],
   canWrite,
+  onClose,
   onSaved,
   onSwapped,
 }: {
   unit: Equipment;
   type: EquipmentType;
+  /** 타입 종류의 제원 스키마 칸 — 개체 속성도 같은 칸 · 같은 단위로 읽고 고친다(F16). */
+  fields?: SpecFieldDef[];
   canWrite: boolean;
+  /** 카드를 닫는다(개체 선택 해제) — 세 칸 · 드로어 모두. */
+  onClose: () => void;
   /** 저장 뒤 서버 행 — 부모가 카드와 목록을 새 값으로 세운다. */
   onSaved: (unit: Equipment) => void;
   /** 타입이 바뀌어 이 목록을 떠났다. */
   onSwapped: () => void;
 }) {
-  const { t, i18n } = useTranslation('solution');
+  const { t } = useTranslation('solution');
   const { t: tc } = useTranslation('common');
   const dispatch = useAppDispatch();
   const orgs = useOrganizations();
   const orgLabel = useOrganizationLabel(orgs.byId);
   const capabilityOptions = useCapabilityOptions('equipment');
   const geometry = useMemo(() => parseCellArray(type.ports), [type.ports]);
+  const typeSpec = useMemo(() => propertiesOf({ properties: type.spec } as Equipment), [type.spec]);
+  // 개체 속성은 덮어쓰기라 필수 칸이 없다(빈 값 = 타입 값).
+  const unitFields = useMemo(() => fields.map((f) => ({ ...f, required: false })), [fields]);
+  const initial = useCallback(() => valuesOf(unit, unitFields, typeSpec), [unit, unitFields, typeSpec]);
 
   const [editing, setEditing] = useState(false);
   const [saving, setSaving] = useState(false);
-  const form = useForm<CardValues>({ defaultValues: valuesOf(unit) });
+  const form = useForm<CardValues>({ defaultValues: initial() });
   useEffect(() => {
-    form.reset(valuesOf(unit));
+    form.reset(initial());
     setEditing(false);
-  }, [unit, form]);
+  }, [initial, form]);
   // 포트의 규약 후보 = 표준 템플릿 + **폼이 고른 조직**의 규약(서버는 다른 조직의 규약을 422 로 거절한다).
   const formOrganizationId = useWatch({ control: form.control, name: 'organization_id' });
   const protocolCatalog = useProtocolCatalog(formOrganizationId || null);
@@ -123,6 +154,22 @@ export default function EquipmentUnitCard({
         form.setError('propertiesJson', { message: t('equipments.validation.propertiesJson') });
         return;
       }
+    }
+    const original = propertiesOf(unit);
+    for (const f of unitFields) {
+      const v = values.specs[f.key];
+      if (f.kind === 'boolean') {
+        // 원래 개체 값이 있었거나 타입 값과 다를 때만 싣는다 — 안 건드린 스위치가 덮어쓰기가 되지 않게.
+        if (typeof original[f.key] === 'boolean' || v !== (typeSpec[f.key] === true)) properties[f.key] = v === true;
+        continue;
+      }
+      const text = typeof v === 'string' ? v.trim() : '';
+      if (!text) continue;
+      if (f.kind === 'number' && !SPEC_NUMBER_RE.test(text)) {
+        form.setError(`specs.${f.key}`, { message: t('equipments.validation.specNumber') });
+        return;
+      }
+      properties[f.key] = f.kind === 'number' ? Number(text) : text;
     }
     setSaving(true);
     try {
@@ -202,6 +249,8 @@ export default function EquipmentUnitCard({
   const placements = placementNames(unit);
   const capabilities = asStringArray(unit.capabilities);
   const props = propertiesOf(unit);
+  const fieldOf = (key: string) => unitFields.find((f) => f.key === key);
+  const extraKeys = Object.keys(props).filter((key) => !fieldOf(key));
   return (
     <Stack sx={{ height: '100%', minHeight: 0 }} data-testid="equipment-unit-card">
       <Stack direction="row" alignItems="baseline" spacing={1} sx={{ px: 2, pt: 1.75, pb: 1.25, flex: 'none' }}>
@@ -211,6 +260,11 @@ export default function EquipmentUnitCard({
         <Typography variant="caption" color="text.secondary" noWrap sx={{ minWidth: 0 }}>
           {type.name}
         </Typography>
+        <Tooltip title={tc('action.close')}>
+          <IconButton aria-label={tc('action.close')} onClick={onClose} sx={{ alignSelf: 'center', mr: -0.75 }}>
+            <Close fontSize="small" />
+          </IconButton>
+        </Tooltip>
       </Stack>
       <Divider />
       {/* 개체 머리 = 이름 + 회색 외곽선 글자 버튼(규칙 38 · 디자인 답 7ⓔ). 편집 중에는 이름이 입력으로 풀린다. */}
@@ -311,37 +365,50 @@ export default function EquipmentUnitCard({
             )}
           </CardRow>
           <CardRow label={t('equipments.instances.columns.registeredAt')}>
-            <Typography color="text.secondary">{new Date(unit.created_at).toLocaleDateString(i18n.language)}</Typography>
+            <Typography color="text.secondary">{formatDate(unit.created_at)}</Typography>
           </CardRow>
           {editing ? (
-            <CardRow label={t('equipments.instances.form.propertiesJson')}>
-              <Controller
-                name="propertiesJson"
+            <>
+              {/* 스키마 칸 = 타입 제원과 같은 칸 · 단위 · 선택지(F16). 비우면 타입 값을 따른다. */}
+              <SchemaFields<CardValues>
+                layout="row"
+                fields={unitFields}
                 control={form.control}
-                render={({ field, fieldState }) => (
-                  <TextField
-                    {...field}
-                    fullWidth
-                    multiline
-                    minRows={2}
-                    error={!!fieldState.error}
-                    helperText={fieldState.error?.message}
-                    slotProps={{ input: { sx: { fontFamily: MONO_FONT, fontSize: fs.label } } }}
-                  />
-                )}
+                namePrefix="specs"
+                getLabel={(f) => specLabel(f, f.key, t)}
+                getHelp={(f) => t(`equipments.propHelp.${f.key}`, { defaultValue: '' })}
+                getOptionLabel={(f, option) => formatSpecValue(f, f.key, option, t)}
+                emptyOption="—"
               />
-            </CardRow>
+              {/* 스키마 밖 키만 원문으로 — 있을 때만 선다. */}
+              {extraKeys.length > 0 && (
+                <CardRow label={t('equipments.instances.form.extraProperties')}>
+                  <Controller
+                    name="propertiesJson"
+                    control={form.control}
+                    render={({ field, fieldState }) => (
+                      <TextField
+                        {...field}
+                        fullWidth
+                        multiline
+                        minRows={2}
+                        error={!!fieldState.error}
+                        helperText={fieldState.error?.message}
+                        slotProps={{
+                          htmlInput: { 'aria-label': t('equipments.instances.form.extraProperties') },
+                          input: { sx: { fontFamily: MONO_FONT, fontSize: fs.label } },
+                        }}
+                      />
+                    )}
+                  />
+                </CardRow>
+              )}
+            </>
           ) : (
-            // 읽기는 키마다 한 행 — 라벨은 타입 제원과 같은 낱말이다(JSON 을 화면 낱말로 쓰지 않는다 · 규칙 37).
+            // 읽기는 키마다 한 행 — 라벨 · 단위 · 선택지 낱말은 타입 제원과 같다(규칙 37 · F16).
             Object.entries(props).map(([key, value]) => (
-              <CardRow key={key} label={t(`equipments.props.${key}`, { defaultValue: key })}>
-                <Typography noWrap>
-                  {typeof value === 'boolean'
-                    ? t(value ? 'equipments.detail.on' : 'equipments.detail.off')
-                    : typeof value === 'object' && value !== null
-                      ? JSON.stringify(value)
-                      : String(value)}
-                </Typography>
+              <CardRow key={key} label={specLabel(fieldOf(key), key, t)}>
+                <Typography noWrap>{formatSpecValue(fieldOf(key), key, value, t)}</Typography>
               </CardRow>
             ))
           )}
@@ -367,7 +434,7 @@ export default function EquipmentUnitCard({
       {editing && (
         <EditToggleBar
           onCancel={() => {
-            form.reset(valuesOf(unit));
+            form.reset(initial());
             setEditing(false);
           }}
           onSave={() => void save()}

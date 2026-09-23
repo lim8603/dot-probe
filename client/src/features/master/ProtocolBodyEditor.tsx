@@ -2,6 +2,8 @@ import { useState, type ReactNode } from 'react';
 import {
   Box,
   Button,
+  type SxProps,
+  type Theme,
   IconButton,
   MenuItem,
   Stack,
@@ -20,6 +22,7 @@ import {
   type ProtocolStage,
 } from './useProtocols';
 import { MONO_FONT } from '../../theme/theme';
+import { unitAdornment } from '../../components/master/withUnit';
 
 type Direction = 'robot_to_equipment' | 'equipment_to_robot';
 
@@ -31,6 +34,8 @@ const STAGE_KEY: Record<Direction, 'output' | 'expect'> = {
 
 const CELL = 34;
 const LABEL_WIDTH = 88;
+/** 시퀀스 판 머리(제목 · 단계 수 · 방향 토글)가 한 줄에 드는 폭. */
+const SEQUENCE_HEAD_WIDTH = 360;
 
 export interface ProtocolBodyEditorProps {
   body: ProtocolBody;
@@ -123,6 +128,10 @@ export default function ProtocolBodyEditor({ body, onChange }: ProtocolBodyEdito
   const removeLastStage = () => emit({ ...body, stages: stages.slice(0, -1) });
 
   const signals = body.signals[direction];
+  // 신호 거동은 저장값(원문)이 아니라 화면 낱말로 읽는다(F9).
+  const behaviorLabel = (behavior: string) => t(`protocols.behavior.${behavior}`, { defaultValue: behavior });
+  // 시퀀스 판이 단계를 다 보이는 폭 — 카드가 이보다 좁으면 비트 판이 아래 줄로 내려간다(F8).
+  const sequenceWidth = Math.max(SEQUENCE_HEAD_WIDTH, LABEL_WIDTH + stages.length * CELL + 24);
   const directionLabel =
     direction === 'robot_to_equipment'
       ? t('protocols.direction.robot_to_equipment')
@@ -130,16 +139,19 @@ export default function ProtocolBodyEditor({ body, onChange }: ProtocolBodyEdito
 
   return (
     <Stack spacing={1.5} data-protocol-editor={readOnly ? 'readonly' : 'editable'}>
-      <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', lg: 'minmax(0, 1fr) 320px' }, gap: 1.5, alignItems: 'start' }}>
+      {/* 두 판은 뷰포트가 아니라 카드 폭으로 나란히 선다 — 좁으면 비트 판이 아래 줄로(F8). */}
+      <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 1.5, alignItems: 'flex-start' }}>
         <Panel
           title={t('protocols.editor.sequence')}
           meta={t('protocols.editor.stageCount', { count: stages.length })}
+          sx={{ flex: `1 1 ${sequenceWidth}px` }}
           actions={
             <ToggleButtonGroup
               exclusive
               value={direction}
               onChange={(_, next: Direction | null) => next && setDirection(next)}
               data-protocol-direction-toggle
+              sx={{ flex: 'none', whiteSpace: 'nowrap' }}
             >
               <ToggleButton value="robot_to_equipment">{t('protocols.direction.robot_to_equipment')}</ToggleButton>
               <ToggleButton value="equipment_to_robot">{t('protocols.direction.equipment_to_robot')}</ToggleButton>
@@ -162,7 +174,7 @@ export default function ProtocolBodyEditor({ body, onChange }: ProtocolBodyEdito
                     </Box>
                     {stages.map((stage, index) => (
                       <Box component="th" key={index} sx={{ width: CELL, p: 0.25, verticalAlign: 'bottom', fontWeight: 400 }}>
-                        <Tooltip title={`${index} · ${stage.name} · ${stage.timeout_s}s`}>
+                        <Tooltip title={`${index} · ${stage.name} · ${stage.timeout_s} s`}>
                           <Typography variant="caption" display="block" textAlign="center" color="text.secondary">
                             {index}
                           </Typography>
@@ -217,6 +229,7 @@ export default function ProtocolBodyEditor({ body, onChange }: ProtocolBodyEdito
         <Panel
           title={t('protocols.editor.bits')}
           meta={`${t('protocols.editor.signalCount', { count: signals.length })} · ${directionLabel}`}
+          sx={{ flex: '1 1 320px' }}
           actions={
             !readOnly && signals.length < 8 ? (
               <Button variant="outlined" color="inherit" onClick={() => addSignal(direction)}>
@@ -243,7 +256,7 @@ export default function ProtocolBodyEditor({ body, onChange }: ProtocolBodyEdito
                     {signal.name}
                   </Typography>
                   <Typography variant="caption" color="text.secondary" noWrap sx={{ flex: 1, minWidth: 0 }}>
-                    {signal.behavior}
+                    {behaviorLabel(signal.behavior)}
                   </Typography>
                 </>
               ) : (
@@ -270,7 +283,7 @@ export default function ProtocolBodyEditor({ body, onChange }: ProtocolBodyEdito
                   >
                     {SIGNAL_BEHAVIORS.map((b) => (
                       <MenuItem key={b} value={b}>
-                        {b}
+                        {behaviorLabel(b)}
                       </MenuItem>
                     ))}
                   </TextField>
@@ -343,17 +356,20 @@ export default function ProtocolBodyEditor({ body, onChange }: ProtocolBodyEdito
             <Typography variant="caption" color="text.secondary" fontFamily={MONO_FONT} noWrap sx={{ flex: 2, minWidth: 0 }}>
               {stage.output.length ? stage.output.join(' · ') : 'OFF'} / {stage.expect.length ? stage.expect.join(' · ') : 'OFF'}
             </Typography>
+            {/* 머리 「타임아웃」 + 값 「10 s」 · 편집 칸은 단위 셀(F13 · 규칙 25). */}
             {readOnly ? (
               <Typography variant="body2" fontWeight={600} sx={{ width: 110, textAlign: 'right' }}>
-                {stage.timeout_s}s
+                {stage.timeout_s} s
               </Typography>
             ) : (
               <TextField
-                type="number"
                 value={stage.timeout_s}
-                inputProps={{ min: 1, 'aria-label': t('protocols.editor.timeout'), style: { textAlign: 'right' } }}
+                slotProps={{
+                  htmlInput: { inputMode: 'numeric', 'aria-label': t('protocols.editor.timeout') },
+                  input: { endAdornment: unitAdornment('s') },
+                }}
                 sx={{ width: 110, flex: 'none' }}
-                onChange={(e) => setStage(index, { timeout_s: Math.max(1, Number(e.target.value) || 1) })}
+                onChange={(e) => setStage(index, { timeout_s: Math.max(1, Math.trunc(Number(e.target.value)) || 1) })}
               />
             )}
           </Stack>
@@ -364,16 +380,31 @@ export default function ProtocolBodyEditor({ body, onChange }: ProtocolBodyEdito
 }
 
 /** 판 하나 — 테두리 + 머리 띠(제목 · 메타 · 오른쪽 액션). 규약 본문의 세 판이 같은 꼴이다. */
-function Panel({ title, meta, actions, children }: { title: string; meta?: string; actions?: ReactNode; children: ReactNode }) {
+function Panel({
+  title,
+  meta,
+  actions,
+  sx,
+  children,
+}: {
+  title: string;
+  meta?: string;
+  actions?: ReactNode;
+  sx?: SxProps<Theme>;
+  children: ReactNode;
+}) {
   return (
-    <Box sx={{ border: 1, borderColor: 'divider', borderRadius: 1, minWidth: 0, overflow: 'hidden' }}>
+    <Box sx={[{ border: 1, borderColor: 'divider', borderRadius: 1, minWidth: 0, overflow: 'hidden' }, ...(Array.isArray(sx) ? sx : [sx])]}>
       <Stack
         direction="row"
         alignItems="center"
         spacing={1}
         sx={{ px: 1.5, py: 1, minHeight: 44, bgcolor: 'probe.bgSubtle', borderBottom: 1, borderColor: 'divider' }}
       >
-        <Typography variant="subtitle2">{title}</Typography>
+        {/* 제목은 글자 단위로 꺾이지 않는다 — 좁으면 메타가 먼저 줄어든다(F8). */}
+        <Typography variant="subtitle2" noWrap sx={{ flex: 'none' }}>
+          {title}
+        </Typography>
         {meta ? (
           <Typography variant="caption" color="text.secondary" noWrap sx={{ flex: 1, minWidth: 0 }}>
             {meta}

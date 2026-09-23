@@ -6,9 +6,9 @@ import { SEED } from './seed-data';
  * 설비 2-tier 실서버 E2E (ADR-062 · TASK-173 S1 · TASK-176 설비 슬라이스 — 시안
  * `EquipMasterDetail` #191). 전제/헬퍼 = ./helpers.ts.
  *
- * 커버 흐름: 범용(시스템) 타입이 보인다 → 벤더 타입 추가(제조사 = 조직 선택 **필수** ·
- * 치수 W/D/H · **포트 배열** 셀 배열: 행/열 가감 · 포트 사용 안 함 · 종류 스키마 제원 →
- * 스키마 유래 검증) → 상세에 포트 배열 요약 + 격자 · 치수 → 그 타입 아래 개체 **일괄 추가**
+ * 커버 흐름: 범용(시스템) 타입이 보인다 → 벤더 타입 추가(필수 셋 — 이름 · 종류 · 제조사 = 조직 선택
+ * **필수**, #212 리뷰 R10) → 카드가 편집으로 열려 치수 W/D/H · **포트 배열** 셀 배열(행/열 가감 · 포트
+ * 사용 안 함) · 종류 스키마 제원(스키마 유래 검증)을 채우고 저장 → 상세에 포트 배열 요약 + 격자 · 치수 → 그 타입 아래 개체 **일괄 추가**
  * (자산번호 접두어가 설정 기본값으로 미리 채워진다 · 수량 2) → 「미배치」 · 타입 교체 →
  * API 로 치수 · 포트 · 결속 확인 → 개체가 있는 타입은 삭제 거절(409) → 개체 삭제 → 타입 삭제.
  */
@@ -34,50 +34,58 @@ test('설비 타입·개체 2-tier — 범용 시드·포트 배열·치수·일
   // 범용 타입의 카드는 「편집」이 잠기고 사유가 선다(규칙 18 · S9). 행에 편집 아이콘은 없다.
   await expect(rowByName(page, 'Charger').getByRole('button', { name: '편집' })).toHaveCount(0);
   await rowByName(page, 'Charger').click();
-  await expect(page.getByTestId('detail-edit-locked')).toHaveAttribute('title', '범용(시스템 제공) 타입은 고칠 수 없습니다');
+  await expect(page.getByTestId('detail-edit-locked')).toHaveAttribute('aria-label', '범용(시스템 제공) 타입은 고칠 수 없습니다');
   await rowByName(page, 'Charger').click();
 
-  // ── 타입 생성: 충전기(기본 종류)의 스키마 필드가 렌더된다 ────────────────
+  // ── 타입 추가 = 필수 셋(R10) — 이름 · 종류 · 제조사. 제원 · 치수 · 포트는 카드에서 ─────
   await page.getByRole('button', { name: '추가' }).first().click();
   const dialog = page.getByRole('dialog');
   await expect(dialog.getByText('설비 타입 추가')).toBeVisible();
-  await expect(dialog.getByText('타입 제원')).toBeVisible();
-  await expect(dialog.getByLabel('정격 출력')).toBeVisible();
-  await expect(dialog.getByRole('combobox', { name: '커넥터 타입' })).toBeVisible();
+  await expect(dialog.getByText('타입 제원')).toHaveCount(0);
+  await expect(dialog.getByRole('combobox', { name: /종류/ })).toHaveText('충전기');
 
-  // 검증: 벤더 타입은 제조사 필수 · 숫자 형식 오류 + 필수 누락이 인라인 에러로 표시된다.
+  // 검증: 벤더 타입은 제조사 필수.
   await dialog.getByLabel('타입 이름').fill(typeName);
-  await dialog.getByLabel('정격 출력').fill('칠');
   await dialog.getByRole('button', { name: '추가', exact: true }).click();
   await expect(dialog.getByText('벤더 타입은 제조사를 골라야 합니다')).toBeVisible();
-  await expect(dialog.getByText('숫자만 입력할 수 있습니다')).toBeVisible();
-  await expect(dialog.getByText('필수 항목입니다')).toBeVisible();
-
   // 제조사는 자유 문자열이 아니라 **조직 선택**이다 (ADR-030 Amendment 1).
   await dialog.getByLabel('제조사').click();
   await page.getByRole('option', { name: SEED.organization }).click();
-  // 치수 — 축마다 한 칸, 단위는 라벨.
-  await dialog.getByLabel('폭 W (mm)').fill('250');
-  await dialog.getByLabel('높이 H (mm)').fill('400');
-  // 포트 배열 = 셀 배열: 행 추가 → 1×1×1, 열 추가 → 1×2. 포트는 지우지 않고 끈다.
-  await dialog.getByRole('button', { name: '행 추가' }).click();
-  await dialog.getByRole('button', { name: '열 추가' }).click();
-  await expect(dialog.getByTestId('cell-array-cols')).toHaveValue('2');
-  await dialog.getByRole('button', { name: 'A2', exact: true }).click();
-  await dialog.getByLabel('별칭').fill('우측 입고구');
-  await dialog.getByRole('switch', { name: '사용' }).click();
-  // 칸마다 방향 · 오프셋도 선언한다 — 개체 등록이 이 값을 복사한다(ADR-066 A4 결정 24).
-  await dialog.getByRole('combobox', { name: '방향' }).click();
-  await page.getByRole('option', { name: '출고' }).click();
-  await dialog.getByLabel('오프셋 X').fill('0');
-  await dialog.getByLabel('오프셋 Y').fill('-300');
-  await dialog.getByLabel('오프셋 Z').fill('900');
-  await expect(dialog.getByText('비활성 1', { exact: true })).toBeVisible();
-  await dialog.getByLabel('정격 출력').fill('7.5');
-  await dialog.getByLabel('지원 로봇 전압').fill('24');
-  await dialog.getByLabel('자동 도킹').check();
   await dialog.getByRole('button', { name: '추가', exact: true }).click();
   await expect(dialog).toBeHidden();
+
+  // ── 만든 타입의 카드가 편집으로 열린다 — 충전기(기본 종류)의 스키마 필드가 선다 ──────
+  await expect(page.getByTestId('detail-editing')).toBeVisible();
+  const specEditor = page.getByTestId('type-spec-editor');
+  await expect(specEditor.getByLabel('정격 출력')).toBeVisible();
+  await expect(specEditor.getByRole('combobox', { name: '커넥터 타입' })).toBeVisible();
+  // 검증: 숫자 형식 오류 + 필수 누락이 인라인 에러로 표시된다.
+  await specEditor.getByLabel('정격 출력').fill('칠');
+  await page.getByTestId('edit-toggle-save').click();
+  await expect(specEditor.getByText('숫자만 입력할 수 있습니다')).toBeVisible();
+  await expect(specEditor.getByText('필수 항목입니다')).toBeVisible();
+  // 치수 — 축마다 한 칸 + 단위 셀(R4).
+  await page.getByLabel('폭 W (mm)').fill('250');
+  await page.getByLabel('높이 H (mm)').fill('400');
+  // 포트 배열 = 셀 배열: 행 추가 → 1×1×1, 열 추가 → 1×2. 포트는 지우지 않고 끈다.
+  await page.getByRole('button', { name: '행 추가' }).click();
+  await page.getByRole('button', { name: '열 추가' }).click();
+  await expect(page.getByTestId('cell-array-cols')).toHaveValue('2');
+  await page.getByRole('button', { name: 'A2', exact: true }).click();
+  await page.getByLabel('별칭').fill('우측 입고구');
+  await page.getByRole('switch', { name: '사용' }).click();
+  // 칸마다 방향 · 오프셋도 선언한다 — 개체 등록이 이 값을 복사한다(ADR-066 A4 결정 24).
+  await page.getByRole('combobox', { name: '방향' }).click();
+  await page.getByRole('option', { name: '출고' }).click();
+  await page.getByLabel('오프셋 X').fill('0');
+  await page.getByLabel('오프셋 Y').fill('-300');
+  await page.getByLabel('오프셋 Z').fill('900');
+  await expect(page.getByText('비활성 1', { exact: true })).toBeVisible();
+  await specEditor.getByLabel('정격 출력').fill('7.5');
+  await specEditor.getByLabel('지원 로봇 전압').fill('24');
+  await specEditor.getByLabel('자동 도킹').check();
+  await page.getByTestId('edit-toggle-save').click();
+  await expect(page.getByTestId('detail-editing')).toBeHidden();
 
   // ── API 확인: 제원 · 치수 · 포트 배열이 타입에 저장됐다 ────────────────
   const token = await apiToken(request);
@@ -133,29 +141,30 @@ test('설비 타입·개체 2-tier — 범용 시드·포트 배열·치수·일
   expect(created.ports.cells[0].direction).toBeUndefined();
   expect(created.ports.cells[1]).toMatchObject({ direction: 'Out', offset: { x: 0, y: -300, z: 900 } });
 
-  // ── 행 선택 → 상세(포트 배열 요약 + 격자 · 치수 · 제원) + 개체 하위 목록 ─────
+  // ── 상세(포트 배열 요약 + 격자 · 치수 · 제원) + 개체 하위 목록 — 만든 행은 이미 골라져 있다
+  // (행을 다시 누르면 선택이 풀린다).
   await page.getByPlaceholder('타입 이름으로 검색…').fill(typeName);
   await expect(rowByName(page, typeName)).toBeVisible();
-  await rowByName(page, typeName).click();
   await expect(page.getByRole('heading', { name: typeName })).toBeVisible();
   await expect(page.getByText('2포트 · 1×2 · 비활성 1').first()).toBeVisible();
   await expect(page.getByText('250 × — × 400 mm')).toBeVisible();
   await expect(page.getByRole('button', { name: 'A2 사용 안 함' })).toBeVisible();
   await expect(page.getByText('정격 출력')).toBeVisible();
-  await expect(page.getByText('7.5')).toBeVisible();
+  await expect(page.getByText('7.5 kW', { exact: true })).toBeVisible();
 
   // ── 타입 편집 = 카드 인라인(TASK-180 S9) — 치수 · 제원을 고치고 저장한다. 포트 배열도 여기서
   // 고친다(ADR-066 결정 4 — 포트 수와 셀 구조는 타입에서만 바뀐다).
   await page.getByTestId('detail-edit').click();
   await expect(page.getByTestId('detail-editing')).toBeVisible();
   await expect(page.getByTestId('cell-array-cols')).toHaveValue('2');
-  await page.getByLabel('D', { exact: true }).fill('300');
+  await page.getByLabel('깊이 D (mm)').fill('300');
   await page.getByTestId('type-spec-editor').getByLabel('정격 출력').fill('11');
   await page.getByTestId('edit-toggle-save').click();
   await expect(page.getByText('저장되었습니다.')).toBeVisible();
   await expect(page.getByTestId('detail-editing')).toBeHidden();
   await expect(page.getByText('250 × 300 × 400 mm')).toBeVisible();
-  await expect(page.getByText('11', { exact: true })).toBeVisible();
+  // 제원 값은 단위를 붙여 읽는다(F16).
+  await expect(page.getByText('11 kW', { exact: true })).toBeVisible();
   const afterEdit = (await (await request.get(`/api/v1/equipment-types/${typeId}`, auth)).json()) as {
     depth_mm: number | null;
     spec: Record<string, unknown>;
@@ -186,15 +195,16 @@ test('설비 타입·개체 2-tier — 범용 시드·포트 배열·치수·일
   await expect(rowByName(page, unitNames[0])).toBeVisible();
   await page.getByRole('button', { name: '전체', exact: true }).click();
 
-  // 개체를 고르면 오른쪽 「설비 속성」 카드가 선다(세 칸 · Master #201). 「타입 교체」는 머리 아이콘 —
-  // 같은 종류의 실제 모델만 후보(공통 교체 다이얼로그 · ADR-069).
+  // 개체를 고르면 「설비 속성」 카드가 선다(세 칸 · Master #201 — 좁은 창에서는 오른쪽 드로어 · R6).
+  // 「타입 교체」는 머리 버튼 — 같은 종류의 실제 모델만 후보(공통 교체 다이얼로그 · ADR-069).
   await rowByName(page, unitNames[0]).click();
   const card = page.getByTestId('equipment-unit-card');
   await expect(card).toBeVisible();
   await card.getByRole('button', { name: '타입 교체' }).click();
-  await expect(dialog.getByText('타입 교체', { exact: true }).first()).toBeVisible();
-  await dialog.getByRole('button', { name: '취소' }).click();
-  await expect(dialog).toBeHidden();
+  const swapDialog = page.getByRole('dialog', { name: '타입 교체' });
+  await expect(swapDialog).toBeVisible();
+  await swapDialog.getByRole('button', { name: '취소' }).click();
+  await expect(swapDialog).toBeHidden();
   // 포트는 개체가 소유한다(ADR-066) — 등록 때 타입 배열(1×2 · A2 사용 안 함 · 출고 · 오프셋)이
   // 채웠다. 셀 구조 타입이라 격자 칸으로 선다(디자인 4차 M1 · M6) — 칸은 키만 보이고 방향 · 사용
   // 여부는 툴팁이 든다. 고친 것은 고른 포트 상세다.
@@ -223,6 +233,9 @@ test('설비 타입·개체 2-tier — 범용 시드·포트 배열·치수·일
   await card.getByTestId('edit-toggle-save').click();
   await expect(card.getByTestId('edit-toggle-save')).toBeHidden();
   await expect(card.getByText('2포트 · 비활성 1')).toBeVisible();
+  // 카드를 닫는다 — 드로어면 뒤의 목록을 가린다.
+  await card.getByRole('button', { name: '닫기' }).click();
+  await expect(card).toBeHidden();
 
   // API: 개체는 타입을 가리키고, 종류·타입 이름을 타입에서 읽는다.
   const unitList = (await (
@@ -283,11 +296,24 @@ test('설비 타입·개체 2-tier — 범용 시드·포트 배열·치수·일
  * 끌어서 영역으로 고르고, 고른 것이 여럿이면 속성 한 벌이 **전부에** 간다(별칭만 잠긴다 —
  * 칸마다 다른 이름이라 한꺼번에 덮을 값이 아니다).
  */
-test('셀 격자 — 단 · 열 머리칸 · shift 연속 · ctrl 다중 · 끌어서 영역 · 배치 편집', async ({ page }) => {
+test('셀 격자 — 단 · 열 머리칸 · shift 연속 · ctrl 다중 · 끌어서 영역 · 배치 편집', async ({ page, cleanup }) => {
+  // 포트 배열은 타입 카드 편집에서 고친다(추가 다이얼로그 = 필수 셋 · #212 리뷰 R10) — 타입을 하나 만들고
+  // 열린 편집 카드에서 격자를 다룬 뒤 취소한다. 타입은 cleanup 이 치운다.
+  const typeName = 'e2e-cell-grid-type';
+  cleanup.track('equipment-types', typeName);
+  await cleanup.reclaim();
   await page.goto('/master/equipments');
   await page.getByRole('button', { name: '추가' }).first().click();
-  const dialog = page.getByRole('dialog');
-  await expect(dialog.getByText('설비 타입 추가')).toBeVisible();
+  const addDialog = page.getByRole('dialog');
+  await expect(addDialog.getByText('설비 타입 추가')).toBeVisible();
+  await addDialog.getByLabel('타입 이름').fill(typeName);
+  await addDialog.getByLabel('제조사').click();
+  await page.getByRole('option', { name: SEED.organization }).click();
+  await addDialog.getByRole('button', { name: '추가', exact: true }).click();
+  await expect(addDialog).toBeHidden();
+  await expect(page.getByTestId('detail-editing')).toBeVisible();
+  // 격자 조작은 편집 중인 카드 안 — 페이지에 셀 배열은 이 하나다.
+  const dialog = page;
 
   // 1행 × 3열 × 2단 — 줄 둘(2단 · 1단), 열 셋.
   // 「행 추가」 하나가 0×0×0 을 1×1×1 로 세운다 — 거기서 열 둘 · 단 하나를 더한다.
@@ -344,5 +370,6 @@ test('셀 격자 — 단 · 열 머리칸 · shift 연속 · ctrl 다중 · 끌�
   // 고르지 않은 칸은 그대로다.
   await expect(cell('A3-L1')).toBeVisible();
 
-  await dialog.getByRole('button', { name: '취소' }).click();
+  await page.getByTestId('edit-toggle-bar').getByRole('button', { name: '취소' }).click();
+  await expect(page.getByTestId('detail-editing')).toBeHidden();
 });

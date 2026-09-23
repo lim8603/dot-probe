@@ -48,6 +48,7 @@ import {
 import type { SwPanelProps } from './softwareScope';
 import { FilterSelect, SearchField } from '../../components/master/FilterField';
 import { fs } from '../../theme/tokens';
+import { formatDateTime } from '../../lib/dateFormat';
 
 /**
  * 목록 「상태」는 도형으로 말한다(🧭 6차 23 · icon-map §19) — 원 · 사각 · 삼각 · 플러그 · 물음표가
@@ -95,7 +96,7 @@ interface InstallDraft {
  * 되고, 갈린 뒤에는 어느 쪽이 참인지 정할 방법이 없다. 서버도 거절한다.
  */
 export default function SwInstancesPanel({ scope, onDrill }: SwPanelProps) {
-  const { t, i18n } = useTranslation(['solution', 'common']);
+  const { t } = useTranslation(['solution', 'common']);
   // 설치·기동·정지는 호스트를 바꾼다 — Administrator 이상 (서버 `require_sw_install`).
   const canOperate = usePermission('solution:write');
   // 강제 종료만 한 칸 위다 — 안전 질의를 건너뛰는 유일한 조작이다 (Master #147).
@@ -226,7 +227,7 @@ export default function SwInstancesPanel({ scope, onDrill }: SwPanelProps) {
         field: 'host_name',
         headerName: t('software.instances.columns.host'),
         flex: 1,
-        minWidth: 180,
+        minWidth: 120,
         renderCell: (params) => (
           <Stack sx={{ justifyContent: 'center', height: '100%', minWidth: 0 }}>
             <Typography noWrap sx={{ fontSize: fs.bodyStrong, fontWeight: 600, lineHeight: 1.3 }}>
@@ -242,7 +243,7 @@ export default function SwInstancesPanel({ scope, onDrill }: SwPanelProps) {
       {
         field: 'host_kind',
         headerName: t('software.instances.columns.kind'),
-        width: 130,
+        width: 76,
         sortable: false,
         renderCell: (params) => {
           const kind = params.value ? String(params.value) : null;
@@ -265,14 +266,16 @@ export default function SwInstancesPanel({ scope, onDrill }: SwPanelProps) {
       {
         field: 'package_name',
         headerName: t('software.instances.columns.package'),
-        width: 170,
+        flex: 1,
+        minWidth: 110,
         renderCell: (params) => (
           <Stack sx={{ justifyContent: 'center', height: '100%', minWidth: 0 }}>
             <Typography noWrap sx={{ fontSize: fs.label }}>
               {String(params.value)}
             </Typography>
             <Typography aria-hidden noWrap sx={{ fontSize: fs.help, color: 'probe.textFaint' }}>
-              {String(params.row.release_version)} · {String(params.row.os)}
+              {String(params.row.release_version)} ·{' '}
+              {t(`swPackages.os.${String(params.row.os)}`, { defaultValue: String(params.row.os) })}
             </Typography>
           </Stack>
         ),
@@ -280,7 +283,10 @@ export default function SwInstancesPanel({ scope, onDrill }: SwPanelProps) {
       {
         field: 'state',
         headerName: t('software.instances.columns.state'),
-        width: 72,
+        // 좁은 칸이라 머리 단추(정렬 · 메뉴)를 걷는다 — 칸 밖으로 밀려 가로 스크롤이 생겼다. 거르기는 상태 필터가 한다.
+        width: 64,
+        sortable: false,
+        disableColumnMenu: true,
         align: 'center',
         headerAlign: 'center',
         renderCell: (params) => {
@@ -311,47 +317,30 @@ export default function SwInstancesPanel({ scope, onDrill }: SwPanelProps) {
 
   /**
    * 원격 조작 버튼 하나 — 닫혀 있어도 **감추지 않는다**. 버튼 자리가 흔들리면
-   * 「정지」를 손이 기억하지 못한다(시안 판단 그대로).
-   *
-   * `op` 가 `null` 이면 **계약 자체가 없는 자리**다(강제 종료 · 제거). 그때는
-   * 사유가 상태에 달려 있지 않으므로 툴팁도 다른 문장을 쓴다.
+   * 「정지」를 손이 기억하지 못한다(시안 판단 그대로). 닫힌 사유는 툴팁이 든다.
    */
   function opButton(
-    op: keyof SwOpsGate | null,
+    op: keyof SwOpsGate,
     label: string,
     open: boolean,
     onClick: () => void,
-    tone: 'primary' | 'error' | 'inherit' = 'inherit',
+    tone: 'primary' | 'inherit' = 'inherit',
   ) {
-    const key = op ?? label;
     const button = (
       <span>
         <Button
           variant={tone === 'primary' ? 'contained' : 'outlined'}
-          color={tone === 'inherit' ? 'inherit' : tone}
+          color={tone}
           disabled={!open || busy || !canOperate}
           onClick={onClick}
         >
           {label}
-          {op === null && (
-            // 장식이다 — 뜻은 아래 범례가 진다 (#113 관용구).
-            <Box component="span" aria-hidden sx={{ ml: 0.4, color: 'warning.main' }}>
-              *
-            </Box>
-          )}
         </Button>
       </span>
     );
-    if (open) return <span key={key}>{button}</span>;
+    if (open) return <span key={op}>{button}</span>;
     return (
-      <Tooltip
-        key={key}
-        title={
-          op
-            ? t(`software.opsReason.${opsReason(state, op)}`, { defaultValue: '' })
-            : t('software.opsReason.noContract')
-        }
-      >
+      <Tooltip key={op} title={t(`software.opsReason.${opsReason(state, op)}`, { defaultValue: '' })}>
         {button}
       </Tooltip>
     );
@@ -474,7 +463,7 @@ export default function SwInstancesPanel({ scope, onDrill }: SwPanelProps) {
                         selected.organization_name ?? null
                       ),
                     },
-                    { label: t('software.instances.columns.package'), value: selected.package_name },
+                    { label: t('software.package'), value: selected.package_name },
                     { label: t('swPackages.columns.version'), value: selected.release_version },
                     {
                       label: t('software.instances.columns.kind'),
@@ -488,15 +477,14 @@ export default function SwInstancesPanel({ scope, onDrill }: SwPanelProps) {
                           }`
                         : null,
                     },
-                    { label: t('software.instances.hostOs'), value: selected.os },
+                    {
+                      label: t('software.instances.hostOs'),
+                      value: t(`swPackages.os.${selected.os}`, { defaultValue: selected.os }),
+                    },
                     {
                       label: t('software.instances.installedAt'),
-                      value: selected.installed_at
-                        ? new Date(selected.installed_at).toLocaleString(i18n.language)
-                        : null,
+                      value: selected.installed_at ? formatDateTime(selected.installed_at) : null,
                     },
-                    // agent 가 마지막으로 답한 시각·판 — 헬스 프레임이 채우는 자리이고
-                    // 아직 뷰가 싣지 않는다 (`*` 관용구, #113).
                   ]}
                 >
                   {notice && (
@@ -565,13 +553,8 @@ export default function SwInstancesPanel({ scope, onDrill }: SwPanelProps) {
                         setInstall({ lockedPackage: false, packageId: '', version: '' }),
                       )}
                     {opButton('start', t('software.ops.start'), gate.start, () => runVerb('Start'))}
-                    {opButton(
-                      'stop',
-                      t('software.ops.stop'),
-                      gate.stop,
-                      () => runVerb('Stop'),
-                      'error',
-                    )}
+                    {/* 정지는 되돌릴 수 있다 — 빨강은 강제 종료에만(규칙 39). */}
+                    {opButton('stop', t('software.ops.stop'), gate.stop, () => runVerb('Stop'))}
                     {opButton('update', t('software.ops.update'), gate.update, () =>
                       setInstall({
                         lockedPackage: true,
@@ -605,13 +588,7 @@ export default function SwInstancesPanel({ scope, onDrill }: SwPanelProps) {
                         </span>
                       </Tooltip>
                     )}
-                    {/* 제거는 원장 삭제일 뿐 agent 에 아무것도 안 묻는다 — 등급이
-                        아니라 계약이 없어서 닫혀 있다. */}
-                    {opButton(null, t('software.ops.remove'), false, () => {}, 'error')}
                   </Stack>
-                  <Typography sx={{ fontSize: fs.caption, color: 'probe.textFaint', mt: 1, lineHeight: 1.6 }}>
-                    {t('software.instances.opsLegend')}
-                  </Typography>
 
                   {/* 강제 종료 확인 — 되돌릴 수 없고 안전 질의를 건너뛰므로, 무엇을
                       죽이는지 한 번 더 보여 준 뒤에만 보낸다. */}
@@ -660,7 +637,7 @@ export default function SwInstancesPanel({ scope, onDrill }: SwPanelProps) {
                       <Stack direction="row" spacing={1.25} sx={{ flexWrap: 'wrap', gap: 1.25 }}>
                         <TextField
                           select
-                          label={t('software.packages.title')}
+                          label={t('software.package')}
                           sx={{ minWidth: 190 }}
                           disabled={install.lockedPackage}
                           value={install.packageId}
@@ -705,9 +682,6 @@ export default function SwInstancesPanel({ scope, onDrill }: SwPanelProps) {
                           {t('common:action.cancel')}
                         </Button>
                       </Stack>
-                      <Typography sx={{ fontSize: fs.caption, color: 'probe.textFaint', lineHeight: 1.6 }}>
-                        {t('software.instances.installOsNote')}
-                      </Typography>
                     </Stack>
                   )}
 
@@ -728,14 +702,6 @@ export default function SwInstancesPanel({ scope, onDrill }: SwPanelProps) {
                         })
                       }
                     />
-                  </Stack>
-                  <Stack spacing={0.75} sx={{ mt: 2.5 }}>
-                    <Typography sx={{ fontSize: fs.caption, color: 'probe.textFaint', lineHeight: 1.6 }}>
-                      {t('software.instances.noteOrgPerHost')}
-                    </Typography>
-                    <Typography sx={{ fontSize: fs.caption, color: 'probe.textFaint', lineHeight: 1.6 }}>
-                      {t('software.instances.noteKindAtApproval')}
-                    </Typography>
                   </Stack>
                 </MasterDetailShell>
               ) : null

@@ -33,10 +33,16 @@ describe('auth slice', () => {
     expect(state.user?.role).toBe('operator');
   });
 
-  it('login.rejected 는 error 상태 + 메시지', () => {
-    const state = reducer(initialState(), { type: login.rejected.type, error: { message: 'nope' } });
-    expect(state.status).toBe('error');
-    expect(state.error).toBe('nope');
+  it('login.rejected 는 error 상태 + 실패 종류(서버 문구는 싣지 않는다)', () => {
+    const wrong = reducer(initialState(), {
+      type: login.rejected.type,
+      payload: 'invalidCredentials',
+      error: { message: 'invalid username or password' },
+    });
+    expect(wrong.status).toBe('error');
+    expect(wrong.error).toBe('invalidCredentials');
+    const down = reducer(initialState(), { type: login.rejected.type, error: { message: 'boom' } });
+    expect(down.error).toBe('failed');
   });
 
   it('loggedOut 은 세션을 비운다', () => {

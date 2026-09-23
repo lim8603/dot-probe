@@ -34,6 +34,8 @@ import { GATE_GROUPS } from './solutionMeta';
 import { useMapVersion } from './useMapVersions';
 import { useOverlayDocument } from '../layout/useOverlayDocument';
 import { asStringArray } from '../master/capabilityList';
+import { formatDateTime } from '../../lib/dateFormat';
+import { fs } from '../../theme/tokens';
 
 type Solution = components['schemas']['Solution'];
 type PromoteOutcome = components['schemas']['PromoteOutcome'];
@@ -100,7 +102,7 @@ export default function PromotionGatePanel({
   swPackages,
   onPromoted,
 }: Props) {
-  const { t, i18n } = useTranslation('solution');
+  const { t } = useTranslation('solution');
   const { t: tCommon } = useTranslation('common');
   const dispatch = useAppDispatch();
   const pinnedVersion = useMapVersion(solution.map_id, solution.map_version_id);
@@ -319,8 +321,11 @@ export default function PromotionGatePanel({
         return [detail, waiver_reason ? t('gate.waiverReason', { reason: waiver_reason }) : null]
           .filter(Boolean)
           .join(' · ');
-      case 'failed':
       case 'skipped':
+        // 옛 기록은 작업 식별자(「MS-006 — …」)를 싣는다 — 화면 낱말로 다시 쓴다(규칙 37).
+        if (!detail) return statusWord;
+        return `${statusWord} — ${/MS-\d+/.test(detail) ? t('gate.skippedNoEngine') : detail}`;
+      case 'failed':
       default:
         // 서버가 사유를 적어 보냈으면 그것을 보여준다 — 도달 불가 노드 이름처럼
         // 고칠 자리를 가리키는 정보는 요약문으로 대체할 수 없다(D3).
@@ -351,7 +356,7 @@ export default function PromotionGatePanel({
   const canWaive = canPromote && !isLive;
 
   return (
-    <Stack spacing={2} sx={{ maxWidth: 960 }} data-testid="solution-gate-panel">
+    <Stack spacing={2} useFlexGap data-testid="solution-gate-panel">
       {/* 머리 = 전이(eyebrow) + 종합 판정 칩 — 이름은 상세 머리가 이미 든다. */}
       <Stack direction="row" alignItems="flex-start" spacing={1}>
         <Box sx={{ flex: 1, minWidth: 0 }}>
@@ -364,11 +369,6 @@ export default function PromotionGatePanel({
                 ? t('gate.transitionReactivate')
                 : t('gate.transitionPromote')}
           </Typography>
-          {!isLive && (
-            <Typography variant="body2" color="text.secondary">
-              {t('gate.subtitle')}
-            </Typography>
-          )}
         </Box>
         <Chip
           variant="outlined"
@@ -489,9 +489,17 @@ export default function PromotionGatePanel({
                     </ListItemIcon>
                     <ListItemText
                       primary={
-                        row.severity === 'advisory'
-                          ? `${checkName(row.key)} · ${t('gate.advisory')}`
-                          : checkName(row.key)
+                        row.severity === 'advisory' ? (
+                          // 경고 항목 = 이름 + 작은 회색 칩(뜻은 툴팁) — 행마다 같은 문장을 되풀이하지 않는다.
+                          <Stack direction="row" alignItems="center" spacing={0.75} component="span">
+                            <span>{checkName(row.key)}</span>
+                            <Tooltip title={t('gate.advisoryHint')}>
+                              <Chip component="span" label={t('gate.advisory')} sx={{ height: 18, fontSize: fs.badge, fontWeight: 700 }} />
+                            </Tooltip>
+                          </Stack>
+                        ) : (
+                          checkName(row.key)
+                        )
                       }
                       secondary={
                         // 예외를 방금 등록했는데 판정은 아직 옛것이면 — 다음 판정부터
@@ -516,7 +524,7 @@ export default function PromotionGatePanel({
               ? // 라이브에는 「승격을 실행할 때 다시 검증합니다」가 닿을 곳이 없다 —
                 // 실행 줄 자체가 없으므로 시각만 적는다.
                 t(isLive ? 'gate.verdictAt' : 'gate.lastVerdict', {
-                  when: new Date(verdict.gate.created_at).toLocaleString(i18n.language),
+                  when: formatDateTime(verdict.gate.created_at),
                 })
               : t('gate.justRan')}
         </Typography>
@@ -588,15 +596,34 @@ export default function PromotionGatePanel({
           경우의 규칙이고, 여기는 할 일이 끝난 경우다. 초안으로 되돌리는 길도 없다
           (라이브는 복사해서 고친다). 맨 윗줄이 이미 그 사실을 말하고 있다. */}
       {!isLive && (
-      // 실행 줄은 구분선 위 푸터다(시안).
+      // 실행 줄 = 스크롤 영역 바닥에 붙는 푸터(시안) — 안내 글 왼쪽 · 버튼 오른쪽. 스크롤 칸의 좌우 여백까지 덮는다.
       <Stack
         direction="row"
         spacing={1.5}
         alignItems="center"
-        flexWrap="wrap"
-        useFlexGap
-        sx={{ pt: 2, borderTop: 1, borderColor: 'divider' }}
+        data-testid="gate-footer"
+        sx={{
+          position: 'sticky',
+          bottom: 0,
+          zIndex: 1,
+          mx: -2.5,
+          px: 2.5,
+          py: 1.5,
+          borderTop: 1,
+          borderColor: 'divider',
+          bgcolor: 'background.paper',
+        }}
       >
+        {/* 권한 · 상태 사유는 **막혔을 때만** 선다 — 늘 세워 두면 관리자가 상태 때문에 못 누를 때도
+            「권한이 없어서」로 읽힌다(#198). 막히지 않았으면 이 실행이 무엇을 하는지 한 줄. */}
+        <Typography
+          variant="body2"
+          color="text.secondary"
+          sx={{ flex: 1, minWidth: 0 }}
+          data-testid={submitReason ? 'gate-blocked-reason' : undefined}
+        >
+          {submitReason ?? t('gate.subtitle')}
+        </Typography>
         <GateAction reason={submitReason}>
           <Button
             variant="contained"
@@ -615,13 +642,6 @@ export default function PromotionGatePanel({
             {submitLabel}
           </Button>
         </GateAction>
-        {/* 권한 안내는 **권한이 없을 때만** 선다 — 늘 세워 두면 관리자가 상태 때문에 못
-            누를 때도 「권한이 없어서」로 읽힌다(#198 스크린샷). */}
-        {submitReason && (
-          <Typography variant="body2" color="text.secondary" data-testid="gate-blocked-reason">
-            {submitReason}
-          </Typography>
-        )}
       </Stack>
       )}
     </Stack>

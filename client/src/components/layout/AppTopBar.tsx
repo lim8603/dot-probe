@@ -2,8 +2,10 @@ import { AppBar, Badge, Box, IconButton, Stack, Toolbar, Tooltip, Typography } f
 import { Menu as MenuIcon, NotificationsNone as BellIcon } from '../icons';
 import { useTheme } from '@mui/material/styles';
 import { useTranslation } from 'react-i18next';
+import { useNavigate } from 'react-router-dom';
 import { useAppDispatch, useAppSelector } from '../../app/hooks';
-import { sidebarToggled } from '../../features/ui/uiSlice';
+import { feedFilterChanged, statusFilterToggled } from '../../features/fleet/fleetSlice';
+import { opsPanelCollapseToggled, sidebarToggled } from '../../features/ui/uiSlice';
 import BrandMark from '../BrandMark';
 import LanguageSwitcher from '../LanguageSwitcher';
 import ColorModeToggle from '../../features/ui/ColorModeToggle';
@@ -22,7 +24,20 @@ export default function AppTopBar() {
   const { t } = useTranslation();
   const theme = useTheme();
   const dispatch = useAppDispatch();
-  const alerts = useAppSelector((s) => s.ui.notifications.length);
+  const navigate = useNavigate();
+  // 관제 활성 알람 수 — 소켓은 관제 화면에서만 열리므로 연결된 동안만 센다(끊긴 뒤의 스냅샷은 사실이 아니다).
+  const alarms = useAppSelector((s) =>
+    s.fleet.connectionStatus === 'connected' ? s.fleet.alarms.length : 0,
+  );
+  const opsPanelCollapsed = useAppSelector((s) => s.ui.opsPanelCollapsed);
+
+  // 벨 = 운영 현황의 알람 탭 「활성」으로 간다.
+  const openAlarms = () => {
+    dispatch(feedFilterChanged('alarm'));
+    dispatch(statusFilterToggled('active'));
+    if (opsPanelCollapsed) dispatch(opsPanelCollapseToggled());
+    void navigate('/fleet');
+  };
 
   return (
     <AppBar position="fixed" color="default" sx={{ zIndex: theme.zIndex.drawer + 1 }}>
@@ -53,11 +68,9 @@ export default function AppTopBar() {
         <Box sx={{ flexGrow: 1 }} />
         {/* 오른쪽 순서 = 테마 → 알림 → 언어 → 사용자(시안 `AppShell`). */}
         <ColorModeToggle />
-        {/* 알림 — 목록 패널은 후속. 지금은 미확인 건수를 배지로만 노출한다
-            (숨겨 두면 토스트가 사라진 뒤 알림이 있었다는 사실 자체가 남지 않는다). */}
-        <Tooltip title={t('app.notifications')}>
-          <IconButton aria-label={t('app.notifications')}>
-            <Badge badgeContent={alerts} color="error">
+        <Tooltip title={t('app.alarms')}>
+          <IconButton aria-label={t('app.alarms')} onClick={openAlarms} data-testid="appbar-alarms">
+            <Badge badgeContent={alarms} color="error">
               <BellIcon fontSize="small" />
             </Badge>
           </IconButton>

@@ -18,6 +18,7 @@ export type GuidePage =
   | 'jobTemplates'
   | 'software'
   | 'solutions'
+  | 'layoutEditor'
   | 'settings';
 
 interface GuideSection {

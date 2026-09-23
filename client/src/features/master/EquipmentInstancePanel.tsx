@@ -177,8 +177,11 @@ export default function EquipmentInstancePanel({
         }
         selectedRowId={selectedUnitId}
         onDelete={canWrite ? (id) => void edit.openDelete(id) : undefined}
-        // 도면에 놓인 개체는 지우지 않는다 — 배치를 먼저 걷는다(디자인 🧭 2026-09-15).
-        deletableRow={(unit) => placementsOf(unit).length === 0}
+        // 도면에 놓인 개체는 지우지 않는다 — 배치를 먼저 걷는다(디자인 🧭 2026-09-15). 사유는 툴팁이 든다(F17).
+        deleteBlockedReason={(unit) => {
+          const count = placementsOf(unit).length;
+          return count > 0 ? t('equipments.instances.deleteBlocked', { count }) : null;
+        }}
       />
 
       <BatchCreateDialog

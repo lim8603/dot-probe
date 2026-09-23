@@ -8,7 +8,7 @@ import {
   TextField,
   Typography,
 } from '@mui/material';
-import { Add as AddIcon, ArrowDownward as ArrowDownwardIcon, ArrowUpward as ArrowUpwardIcon, AttachFile as AttachFileIcon, DeleteOutline as DeleteOutlineIcon, Edit as EditIcon } from '../../components/icons';
+import { Add as AddIcon, ArrowDownward as ArrowDownwardIcon, ArrowUpward as ArrowUpwardIcon, DeleteOutline as DeleteOutlineIcon, Edit as EditIcon } from '../../components/icons';
 import RowIconButton from '../../components/CrudTable/RowIconButton';
 import { useTranslation } from 'react-i18next';
 import { STEP_CATEGORIES, categoryChipColor, type InstructionEditStep } from './workInstructionMeta';
@@ -25,7 +25,6 @@ interface Props {
  *
  * 각 스텝의 본체 = 자연어 지시 본문(멀티라인). `step_type` 은 선택적 서술
  * 카테고리(§F). 순서 = sequence 라 재정렬(위/아래 이동)이 곧 해시를 바꾼다.
- * 첨부(사진/도면)는 이월(스코프 A 블롭) — placeholder 힌트만.
  *
  * 시안은 drag 핸들로 재정렬을 표현하나, 의존성 없이 접근 가능·E2E 가능한
  * 위/아래 이동 버튼으로 구현한다(순서 재배정이 곧 목적).
@@ -63,10 +62,15 @@ export default function InstructionStepEditor({ steps, onChange }: Props) {
 
   return (
     <Box>
-      <Stack direction="row" alignItems="center" justifyContent="space-between" sx={{ mb: 1 }}>
-        <Typography variant="subtitle1" sx={{ fontWeight: 600 }}>
-          {t('workInstructions.steps.title')}
-        </Typography>
+      <Stack direction="row" alignItems="center" spacing={1} sx={{ mb: 1 }}>
+        <Typography variant="subtitle2">{t('workInstructions.steps.title')}</Typography>
+        <Chip
+          label={steps.length}
+          color="primary"
+          variant="outlined"
+          sx={{ height: 20, fontSize: fs.tag, fontWeight: 700 }}
+        />
+        <Box sx={{ flex: 1 }} />
         <Button variant="outlined" color="inherit" startIcon={<AddIcon />} onClick={addStep}>
           {t('workInstructions.steps.add')}
         </Button>
@@ -180,18 +184,6 @@ export default function InstructionStepEditor({ steps, onChange }: Props) {
                       onChange={(e) => patchStep(index, { body: e.target.value })}
                       helperText={t('workInstructions.steps.charCount', { count: step.body.length })}
                     />
-
-                    <Stack direction="row" spacing={1} alignItems="center">
-                      <Chip
-                        variant="outlined"
-                        icon={<AttachFileIcon />}
-                        label={t('workInstructions.steps.attach')}
-                        disabled
-                      />
-                      <Typography variant="caption" color="probe.textFaint">
-                        {t('workInstructions.steps.attachHint')}
-                      </Typography>
-                    </Stack>
                   </Stack>
                 )}
               </Box>

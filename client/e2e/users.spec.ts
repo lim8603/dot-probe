@@ -16,7 +16,7 @@ import { expect, test } from './fixtures';
  */
 
 async function searchUsername(page: Page, username: string) {
-  const search = page.getByPlaceholder('사용자명으로 검색…');
+  const search = page.getByPlaceholder('이름으로 검색…');
   await search.fill(username);
 }
 
@@ -192,7 +192,8 @@ test('연락처 · 비밀번호 변경 · 잠금 토글 · 이력', async ({ pag
   await rowByName(page, username).getByRole('gridcell', { name: username, exact: true }).click();
   await expect(page.getByRole('heading', { name: username })).toBeVisible();
   await expect(page.getByText('내선 1234')).toBeVisible();
-  await expect(page.locator('[data-attr-pending]')).toHaveCount(1);
+  // 계약 없는 칸은 그리지 않는다(규칙 30 · R1).
+  await expect(page.locator('[data-attr-pending]')).toHaveCount(0);
 
   // ── 비밀번호 변경: 불일치 → 거부, 일치 → 새 비밀번호로만 로그인된다 ───────
   await page.getByRole('button', { name: '비밀번호 변경' }).click();

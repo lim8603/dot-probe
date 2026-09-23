@@ -1,16 +1,17 @@
-import { Box, Radio, Stack, Typography } from '@mui/material';
+import { ToggleButton, ToggleButtonGroup, Tooltip } from '@mui/material';
 
 export interface SourceOption<K extends string> {
   key: K;
   label: string;
+  /** 칸 설명 — 화면에 쓰지 않고 툴팁으로(규칙 4). */
   help?: string;
 }
 
 /**
- * 「원본」 고르기 — 추가 다이얼로그 첫 칸의 라디오 카드 한 줄 (디자인 2차 A).
+ * 「원본」 고르기 — 추가 다이얼로그 첫 줄의 세그먼트 (#212 리뷰 F16).
  *
- * 배경(파일 | 빈 배경) · 작업지시서(팩 파일 | 빈 초안) · 작업양식(JSON | 빈 골격)이
- * 같은 꼴을 쓴다. 고른 쪽만 아래 칸이 바뀌는 것은 호출자의 몫이다.
+ * 배경 · 작업지시서 · 작업양식이 같은 꼴을 쓴다. 고른 쪽만 아래 칸이 서는 것은 호출자의 몫이다(규칙 24).
+ * `label` 은 화면에 서지 않고 그룹의 접근성 이름이 된다. 하나만 고르는 칸이라 역할은 radiogroup · radio 다.
  */
 export default function SourceChoice<K extends string>({
   label,
@@ -24,49 +25,35 @@ export default function SourceChoice<K extends string>({
   onChange: (key: K) => void;
 }) {
   return (
-    <Box>
-      <Typography variant="caption" sx={{ fontWeight: 600, color: 'text.secondary' }}>
-        {label}
-      </Typography>
-      <Stack direction="row" spacing={1.5} sx={{ mt: 0.5 }}>
-        {options.map((option) => {
-          const active = value === option.key;
-          return (
-            <Box
-              key={option.key}
-              onClick={() => onChange(option.key)}
-              sx={{
-                flex: 1,
-                display: 'flex',
-                alignItems: 'center',
-                gap: 1,
-                p: 1.25,
-                borderRadius: 1.5,
-                border: 1.5,
-                borderColor: active ? 'primary.main' : 'divider',
-                bgcolor: active ? 'action.selected' : 'background.paper',
-                cursor: 'pointer',
-              }}
-            >
-              <Radio
-                checked={active}
-                sx={{ p: 0 }}
-                inputProps={{ 'aria-label': option.label }}
-              />
-              <Box>
-                <Typography variant="body2" fontWeight={600}>
-                  {option.label}
-                </Typography>
-                {option.help && (
-                  <Typography variant="caption" color="text.secondary">
-                    {option.help}
-                  </Typography>
-                )}
-              </Box>
-            </Box>
-          );
-        })}
-      </Stack>
-    </Box>
+    <ToggleButtonGroup
+      exclusive
+      fullWidth
+      role="radiogroup"
+      aria-label={label}
+      value={value}
+      onChange={(_, next: K | null) => next && onChange(next)}
+    >
+      {options.map((option) => {
+        const button = (
+          <ToggleButton
+            key={option.key}
+            value={option.key}
+            role="radio"
+            aria-checked={value === option.key}
+            aria-pressed={undefined}
+          >
+            {option.label}
+          </ToggleButton>
+        );
+        return option.help ? (
+          // describeChild — 설명은 aria-describedby 로 가고 접근성 이름은 버튼 글자 그대로 남는다.
+          <Tooltip key={option.key} title={option.help} describeChild>
+            {button}
+          </Tooltip>
+        ) : (
+          button
+        );
+      })}
+    </ToggleButtonGroup>
   );
 }

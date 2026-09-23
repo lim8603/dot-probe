@@ -55,7 +55,7 @@ import { EMPTY_OVERLAY } from '../layout/overlayTypes';
 import { DEFAULT_SITE_EXTENT } from '../layout/mapProjection';
 import { OVERLAY_LAYER_KEYS, type OverlayLayerKey } from '../layout/editorTools';
 import RobotPopup from './RobotPopup';
-import type { Robot } from './fleetTypes';
+import type { AlarmLive, Robot } from './fleetTypes';
 
 /**
  * 관제 실시간 맵 (ui_spec §3.2.1).
@@ -79,6 +79,8 @@ export interface FleetMapProps {
   selectedRobotId: string | null;
   /** 선택된 로봇의 전체 상태 — 팝업이 배터리·연결까지 보여 준다. */
   selectedRobot: Robot | null;
+  /** 선택된 로봇에 서 있는 최고 등급 활성 알람 — 팝업의 사유 한 줄. */
+  selectedRobotAlarm?: AlarmLive | null;
   /** 존 id → 점유 상태 (B11). 프레임에 없는 존은 빈 존으로 그대로 둔다. */
   zoneStates?: Record<string, ZoneOccupancy>;
   /** 설비 id → 실시간 상태 (B11, 충전기 중심). */
@@ -133,11 +135,12 @@ interface SearchHit {
 /** 시안 `searchMenu` 의 폭 — 표시 옵션 메뉴와 같은 조각이다. */
 const SEARCH_WIDTH = 238;
 
-const ALL_VISIBLE: Record<FleetLayerKey, boolean> = {
+// 포트 개수 배지는 관제에서 로봇 라벨을 가린다 — 기본은 끄고 표시 옵션에서 켠다.
+const DEFAULT_VISIBLE: Record<FleetLayerKey, boolean> = {
   zones: true,
   links: true,
   nodes: true,
-  ports: true,
+  ports: false,
   equipments: true,
   paths: true,
 };
@@ -201,6 +204,7 @@ export default function FleetMap({
   robots,
   selectedRobotId,
   selectedRobot,
+  selectedRobotAlarm = null,
   zoneStates,
   equipmentStates,
   onSelectRobot,
@@ -222,7 +226,7 @@ export default function FleetMap({
   // 무엇이 꺼졌는지는 이 목록이 말한다.
   const overrides = useSolutionOverrides(solutionId ?? undefined);
   const [view, setView] = useState<MapViewApi | null>(null);
-  const [visibility, setVisibility] = useState<Record<FleetLayerKey, boolean>>(ALL_VISIBLE);
+  const [visibility, setVisibility] = useState<Record<FleetLayerKey, boolean>>(DEFAULT_VISIBLE);
   const [layerMenuAt, setLayerMenuAt] = useState<HTMLElement | null>(null);
   // 툴바 검색 (B74) — 표시 옵션 메뉴와 자리를 다툰다: 하나가 열리면 다른 쪽은 닫힌다.
   const [searchAt, setSearchAt] = useState<HTMLElement | null>(null);
@@ -713,6 +717,7 @@ export default function FleetMap({
               robot={selectedRobot}
               zoneLabel={zoneLabel}
               poseKnown={selectedMarker !== null}
+              alarm={selectedRobotAlarm}
               onClose={() => onSelectRobot(null)}
               onStartSeeding={onStartSeeding}
               onClearSeed={onClearSeed}

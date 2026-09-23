@@ -1,5 +1,6 @@
 import { createAsyncThunk, createSlice } from '@reduxjs/toolkit';
 import { apiClient } from '../../api/client';
+import { ApiError } from '../../api/types';
 import {
   normalizeRole,
   type AuthResult,
@@ -21,8 +22,11 @@ interface AuthState {
   refreshToken: string | null;
   user: User | null;
   status: AuthStatus;
-  error: string | null;
+  error: LoginError | null;
 }
+
+/** 로그인 실패의 종류 — 화면 문구는 로케일이 정한다(서버 영문 메시지를 그대로 띄우지 않는다). */
+export type LoginError = 'invalidCredentials' | 'failed';
 
 function restore(): Pick<AuthState, 'token' | 'refreshToken' | 'user'> {
   const empty = { token: null, refreshToken: null, user: null };
@@ -55,13 +59,20 @@ const initialState: AuthState = {
  * 응답에 실어주므로 별도 `/auth/me` 왕복은 없다. 서버엔 표시명이 없어 name 은 입력한
  * username 을 사용한다.
  */
-export const login = createAsyncThunk<AuthResult, LoginCredentials>(
+export const login = createAsyncThunk<AuthResult, LoginCredentials, { rejectValue: LoginError }>(
   'auth/login',
-  async (creds) => {
-    const tokens = await apiClient.post<TokenResponse>('/auth/login', {
-      username: creds.username,
-      password: creds.password,
-    });
+  async (creds, { rejectWithValue }) => {
+    let tokens: TokenResponse;
+    try {
+      tokens = await apiClient.post<TokenResponse>('/auth/login', {
+        username: creds.username,
+        password: creds.password,
+      });
+    } catch (error) {
+      return rejectWithValue(
+        error instanceof ApiError && error.status === 401 ? 'invalidCredentials' : 'failed',
+      );
+    }
     return {
       token: tokens.access_token,
       refreshToken: tokens.refresh_token,
@@ -127,7 +138,7 @@ const authSlice = createSlice({
       })
       .addCase(login.rejected, (state, action) => {
         state.status = 'error';
-        state.error = action.error.message ?? 'login failed';
+        state.error = action.payload ?? 'failed';
       })
       .addCase(refreshSession.fulfilled, (state, action) => {
         // 재발급 실패는 여기서 세션을 건드리지 않는다 — 로그아웃은 api

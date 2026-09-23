@@ -28,6 +28,27 @@ export function isRunning(state: string): boolean {
   return state.startsWith('Running');
 }
 
+type StateWord = 'created' | 'runningSimulation' | 'runningLive' | 'stopped' | 'error';
+type StateLabelKey = `solutions.state.${StateWord}` | `solutions.lifecycle.${'draft' | 'live' | 'retired'}`;
+
+const STATE_KEYS: Record<string, StateWord> = {
+  Created: 'created',
+  'Running(Simulation)': 'runningSimulation',
+  'Running(Live)': 'runningLive',
+  Stopped: 'stopped',
+  Error: 'error',
+};
+
+/**
+ * 실행 축 · 라이프사이클 원문 → 로케일 키(`solutions.state.*` · `solutions.lifecycle.*`). 이력의
+ * `from`/`to` 는 둘 중 하나를 싣는다. 모르는 값은 `null` — 호출자가 원문을 그대로 쓴다.
+ */
+export function stateLabelKey(value: string): StateLabelKey | null {
+  if (value in STATE_KEYS) return `solutions.state.${STATE_KEYS[value]}`;
+  if (value === 'draft' || value === 'live' || value === 'retired') return `solutions.lifecycle.${value}`;
+  return null;
+}
+
 /** 배정된 로봇 수 — 초안은 모델별 수량, 라이브는 개체 목록이다(배정의 두 모양). */
 export function robotCountOf(assignments: unknown): number {
   if (!Array.isArray(assignments)) return 0;

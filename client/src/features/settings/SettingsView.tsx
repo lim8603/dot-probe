@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Alert, Box, Button, Chip, Divider, InputAdornment, Paper, Stack, TextField, Typography } from '@mui/material';
+import { Alert, Box, Button, Chip, Divider, Paper, Stack, TextField, Typography } from '@mui/material';
 import { useTranslation } from 'react-i18next';
 import { Lock } from '../../components/icons';
 import PageGuide from '../../components/layout/PageGuide';
@@ -8,6 +8,8 @@ import { notificationEnqueued } from '../ui/uiSlice';
 import { usePermission } from '../auth/usePermission';
 import { type BatchKind, SETTING_KEYS, useSettings } from './useSettings';
 import { MONO_FONT } from '../../theme/theme';
+import { unitAdornment } from '../../components/master/withUnit';
+import { RIGHT_INPUT } from '../../components/master/fieldStyles';
 import { fs } from '../../theme/tokens';
 
 const PREFIX_FIELDS: Array<{ kind: BatchKind; key: string }> = [
@@ -17,6 +19,19 @@ const PREFIX_FIELDS: Array<{ kind: BatchKind; key: string }> = [
 ];
 
 const RATIO_KEY = SETTING_KEYS.gateChargerRatio;
+
+/** 절 카드 격자 — 두 절이 같은 꼴 · 같은 폭의 카드를 쓴다(시안 접두어 카드). */
+const CARD_GRID_SX = { display: 'grid', gridTemplateColumns: { xs: '1fr', md: 'repeat(3, minmax(0, 1fr))' }, gap: 1.5 } as const;
+const CARD_SX = { p: 1.5, border: 1, borderColor: 'divider', borderRadius: 1, bgcolor: 'probe.bgSubtle' } as const;
+
+/** 계약 키 — API 로 같은 값을 쓰는 사람이 여기서 이름을 읽는다. 두 절이 같은 자리에 둔다. */
+function ContractKey({ name }: { name: string }) {
+  return (
+    <Typography variant="caption" color="probe.textFaint" sx={{ fontFamily: MONO_FONT, display: 'block', mt: 0.75 }}>
+      {name}
+    </Typography>
+  );
+}
 
 /** 서버는 0..=1 을 들고, 화면은 백분율로 보인다 — 드래프트는 화면 단위 문자열이다. */
 function ratioToDraft(value: unknown): string {
@@ -141,11 +156,11 @@ export default function SettingsView() {
             {t('settings.batchPrefix.why')}
           </Typography>
           {/* 접두어 = 3열 카드(시안) — 입력은 식별자라 고정폭(답 7ⓒ) · 미리보기 칩 · 계약 키. */}
-          <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', md: 'repeat(3, minmax(0, 1fr))' }, gap: 1.5 }}>
+          <Box sx={CARD_GRID_SX}>
             {PREFIX_FIELDS.map(({ kind, key }) => {
               const value = draft[key] ?? '';
               return (
-                <Box key={key} sx={{ p: 1.5, border: 1, borderColor: 'divider', borderRadius: 1, bgcolor: 'probe.bgSubtle' }}>
+                <Box key={key} sx={CARD_SX}>
                   <TextField
                     label={t(`settings.batchPrefix.${kind}`)}
                     value={value}
@@ -168,46 +183,38 @@ export default function SettingsView() {
                       <Chip label={`${value.trim()}001`} sx={{ height: 22, fontFamily: MONO_FONT, fontWeight: 700 }} />
                     </Stack>
                   )}
-                  {/* 계약 키 — API 로 같은 값을 쓰는 사람이 여기서 이름을 읽는다. */}
-                  <Typography variant="caption" color="probe.textFaint" sx={{ fontFamily: MONO_FONT, display: 'block', mt: 0.75 }}>
-                    {key}
-                  </Typography>
+                  <ContractKey name={key} />
                 </Box>
               );
             })}
           </Box>
-          <Stack direction="row" alignItems="center" spacing={1} sx={{ mt: 4, mb: 0.5 }}>
+          {/* 승격 게이트 = 앞 절과 같은 카드 꼴 · 같은 폭(두 자리 숫자에 넓은 칸을 주지 않는다). 비율의 뜻은 「?」 안내가 든다. */}
+          <Stack direction="row" alignItems="center" spacing={1} sx={{ mt: 4, mb: 1.5 }}>
             <Typography variant="subtitle2" component="h2">
               {t('settings.gate.title')}
             </Typography>
             <Chip label={t('settings.sectionMeta')} sx={{ height: 20, fontSize: fs.tag }} />
           </Stack>
-          <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
-            {t('settings.gate.why')}
-          </Typography>
-          <Box sx={{ maxWidth: 640 }}>
-            <TextField
-              label={t('settings.gate.chargerRatio')}
-              value={draft[RATIO_KEY] ?? ''}
-              onChange={(e) => {
-                setSaved(false);
-                setDraft((d) => ({ ...d, [RATIO_KEY]: e.target.value }));
-              }}
-              disabled={!canWrite || settings.loading}
-              fullWidth
-              type="number"
-              error={ratioInvalid}
-              helperText={ratioInvalid ? t('settings.gate.invalid') : t('settings.gate.chargerRatioHelp')}
-              slotProps={{
-                htmlInput: { min: 0, max: 100, step: 1, style: { textAlign: 'right' } },
-                input: {
-                  endAdornment: <InputAdornment position="end" className="probe-unit">{t('settings.gate.unit')}</InputAdornment>,
-                },
-              }}
-            />
-            <Typography variant="caption" color="probe.textFaint" sx={{ fontFamily: MONO_FONT, display: 'block', mt: -0.5, ml: 1.75 }}>
-              {RATIO_KEY}
-            </Typography>
+          <Box sx={CARD_GRID_SX}>
+            <Box sx={CARD_SX}>
+              <TextField
+                label={t('settings.gate.chargerRatio')}
+                value={draft[RATIO_KEY] ?? ''}
+                onChange={(e) => {
+                  setSaved(false);
+                  setDraft((d) => ({ ...d, [RATIO_KEY]: e.target.value }));
+                }}
+                disabled={!canWrite || settings.loading}
+                fullWidth
+                error={ratioInvalid}
+                helperText={ratioInvalid ? t('settings.gate.invalid') : undefined}
+                slotProps={{
+                  htmlInput: { ...RIGHT_INPUT.htmlInput, inputMode: 'numeric' },
+                  input: { endAdornment: unitAdornment(t('settings.gate.unit')) },
+                }}
+              />
+              <ContractKey name={RATIO_KEY} />
+            </Box>
           </Box>
         </Box>
         <Divider />

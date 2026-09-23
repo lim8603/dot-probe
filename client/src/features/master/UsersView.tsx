@@ -15,6 +15,7 @@ import {
   TableHead,
   TableRow,
   TextField,
+  Tooltip,
   Typography,
 } from '@mui/material';
 import { alpha } from '@mui/material/styles';
@@ -29,6 +30,7 @@ import FormDialogFrame from '../../components/CrudForm/FormDialogFrame';
 import EditToggleBar from '../../components/master/EditToggleBar';
 import { Lock as LockIcon, LockOpen as LockOpenIcon } from '../../components/icons';
 import { fs } from '../../theme/tokens';
+import { formatDate, formatDateTime } from '../../lib/dateFormat';
 import { apiClient } from '../../api/client';
 import { ApiError, type Paged } from '../../api/types';
 import { notificationEnqueued } from '../ui/uiSlice';
@@ -116,6 +118,8 @@ const PERMISSION_ROWS = Object.keys(PERMISSION_LABEL_KEYS) as Permission[];
 
 /** 열 = 사다리 오름차순(오퍼레이터 → 개발자) — 위 역할 ⊃ 아래 역할이 표 모양으로 보인다(시안 `UserMasterDetail`). */
 const ROLE_COLUMNS: readonly Role[] = [...ROLE_LADDER].reverse();
+/** 역할 칩도 표의 열 순서로 선다 — 서버 표기로 옮긴 것. */
+const ROLE_CHIP_ORDER = ROLE_COLUMNS.map((column) => ROLES.find((role) => normalizeRole(role) === column)!);
 /** 역할 라벨 키 — 서버 표기(`Operator`)를 쓰는 `users.roles.*` 를 리터럴로 병기한다(계산한 키는 타입이 넓어진다). */
 const ROLE_LABEL_KEYS = {
   developer: 'users.roles.Developer',
@@ -169,7 +173,7 @@ function UserPermissionMatrix({ role }: { role: string }) {
                 gap: 0.5,
                 py: 1,
                 px: 0.75,
-                color: isMine ? 'primary.main' : 'text.disabled',
+                color: isMine ? 'primary.main' : 'probe.textFaint',
                 bgcolor: isMine ? mineBg : 'transparent',
               }}
             >
@@ -277,7 +281,7 @@ function RoleChips({
         aria-label={t('users.form.role')}
         sx={{ flexWrap: 'wrap', gap: 0.75, mt: dense ? 0 : 0.5 }}
       >
-        {ROLES.map((role) => {
+        {ROLE_CHIP_ORDER.map((role) => {
           const locked = !withinReach(role);
           const active = value === role;
           return (
@@ -339,7 +343,7 @@ function detailSummary(detail: unknown): string {
  * 페이지는 「더 보기」로 잇는다 — 이력은 훑는 것이지 넘기는 것이 아니다.
  */
 function UserActivityPanel({ userId }: { userId: string }) {
-  const { t, i18n } = useTranslation('solution');
+  const { t } = useTranslation('solution');
   const [kind, setKind] = useState<ActivityKind>('all');
   const [rows, setRows] = useState<UserActivity[]>([]);
   const [total, setTotal] = useState(0);
@@ -415,7 +419,7 @@ function UserActivityPanel({ userId }: { userId: string }) {
             {rows.map((row) => (
               <TableRow key={row.id}>
                 <TableCell sx={{ whiteSpace: 'nowrap' }}>
-                  {new Date(row.created_at).toLocaleString(i18n.language)}
+                  {formatDateTime(row.created_at)}
                 </TableCell>
                 <TableCell>
                   <Chip
@@ -587,7 +591,7 @@ function PasswordDialog({
  * - 예약 사용자명(admin·역할명)은 서버 422 이전에 폼에서 사전 검증한다.
  */
 export default function UsersView() {
-  const { t, i18n } = useTranslation('solution');
+  const { t } = useTranslation('solution');
   const { t: tc } = useTranslation('common');
   const dispatch = useAppDispatch();
   const canManage = usePermission('users:manage');
@@ -926,17 +930,23 @@ export default function UsersView() {
                     <Button variant="outlined" color="inherit" onClick={() => setPasswordTarget(selected)}>
                       {t('users.actions.changePassword')}
                     </Button>
-                    <Button
-                      variant="outlined"
-                      // 색 = 뜻: 잠금은 되돌릴 수 없는 쪽(error) · 해제는 보조 액션(회색).
-                      color={isLocked(selected) ? 'inherit' : 'error'}
-                      startIcon={isLocked(selected) ? <LockOpenIcon /> : <LockIcon />}
-                      // 자기 계정 잠금은 서버가 409 로 막는다 — 누르기 전에 비활성.
-                      disabled={lockBusy || (!isLocked(selected) && selected.id === selfId)}
-                      onClick={() => void toggleLock(selected)}
+                    {/* 자기 계정 잠금은 서버가 409 로 막는다 — 누르기 전에 비활성 + 사유 툴팁(규칙 18). */}
+                    <Tooltip
+                      title={!isLocked(selected) && selected.id === selfId ? t('users.detail.selfBlocked') : ''}
                     >
-                      {t(isLocked(selected) ? 'users.actions.unlock' : 'users.actions.lock')}
-                    </Button>
+                      <span>
+                        <Button
+                          variant="outlined"
+                          // 색 = 뜻: 잠금은 되돌릴 수 없는 쪽(error) · 해제는 보조 액션(회색).
+                          color={isLocked(selected) ? 'inherit' : 'error'}
+                          startIcon={isLocked(selected) ? <LockOpenIcon /> : <LockIcon />}
+                          disabled={lockBusy || (!isLocked(selected) && selected.id === selfId)}
+                          onClick={() => void toggleLock(selected)}
+                        >
+                          {t(isLocked(selected) ? 'users.actions.unlock' : 'users.actions.lock')}
+                        </Button>
+                      </span>
+                    </Tooltip>
                   </>
                 ) : canManage && selected.state !== 'Deleted' ? (
                   // 자기보다 높은 계정 — 액션 대신 그 자리에 사유 한 줄(시안 `reachText` · 403 `require_role_within_reach`).
@@ -972,7 +982,6 @@ export default function UsersView() {
                           {...field}
                           fullWidth
                           label={t('users.form.contact')}
-                          placeholder={t('users.form.contactHelp')}
                           slotProps={{ input: { autoComplete: 'off' } }}
                         />
                       )}
@@ -1014,11 +1023,11 @@ export default function UsersView() {
                 },
                 {
                   label: t('users.columns.createdAt'),
-                  value: new Date(selected.created_at).toLocaleDateString(i18n.language),
+                  value: formatDate(selected.created_at),
                 },
                 {
                   label: t('users.detail.updatedAt'),
-                  value: new Date(selected.updated_at).toLocaleDateString(i18n.language),
+                  value: formatDate(selected.updated_at),
                 },
                 {
                   label: t('users.detail.failedLogins'),
@@ -1033,11 +1042,8 @@ export default function UsersView() {
                     ? t('users.detail.notLocked')
                     : isIndefiniteLock(selected)
                       ? t('users.detail.lockedIndefinite')
-                      : new Date(selected.locked_until!).toLocaleString(i18n.language),
+                      : formatDateTime(selected.locked_until),
                 },
-                // 시안에 있으나 계약에 없는 자리 (#113, 이월 A8) — 표시명·이메일은
-                // 2차 시안이 걷었고(메일 없음 · Master 2.4), 최근 로그인만 남았다.
-                // 이력 절의 「로그인」 행이 같은 사실을 들지만 서버 컬럼은 아직 없다.
               ]}
             >
               <Typography variant="subtitle2" sx={{ mb: 1.25 }}>

@@ -70,7 +70,7 @@ export default function SoftwareView() {
     if (scope.packageId) {
       rows.push({
         key: 'package',
-        label: t('software.scope.package'),
+        label: t('software.package'),
         value: scope.packageName ?? scope.packageId,
         // 계열을 풀면 그 아래 릴리즈 좁힘도 뜻을 잃는다 — 함께 푼다.
         clear: () =>
@@ -86,7 +86,7 @@ export default function SoftwareView() {
     if (scope.releaseId) {
       rows.push({
         key: 'release',
-        label: t('software.scope.release'),
+        label: t('software.release'),
         value: scope.releaseLabel ?? scope.releaseId,
         clear: () =>
           setScope((prev) => ({ ...prev, releaseId: undefined, releaseLabel: undefined })),

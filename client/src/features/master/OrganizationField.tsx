@@ -21,6 +21,8 @@ interface OrganizationSelectProps {
   disabled?: boolean;
   error?: boolean;
   helperText?: string;
+  /** 칸 이름 — 기본 「조직」. 같은 명부를 다른 역할로 고를 때(제조사) 바꾼다. */
+  label?: string;
   /**
    * 속성 행(`CardRow`) 안 — 행이 이미 라벨을 들므로 떠 있는 라벨을 걷고(이름은 `aria-label`),
    * 콤보는 행의 다른 값처럼 오른쪽 끝을 맞춘다(규칙 36).
@@ -42,20 +44,22 @@ export function OrganizationSelect({
   disabled,
   error,
   helperText,
+  label,
   inRow,
 }: OrganizationSelectProps) {
   const { t } = useTranslation('solution');
   const options = activeOrganizations(organizations, value);
+  const name = label ?? t('organizations.field.label');
 
   return (
     <TextField
       select
       fullWidth
-      label={inRow ? undefined : t('organizations.field.label')}
+      label={inRow ? undefined : name}
       sx={inRow ? COMBO_CHEVRON_LEFT_SX : undefined}
       slotProps={
         inRow
-          ? { select: { displayEmpty: true, inputProps: { 'aria-label': t('organizations.field.label') } } }
+          ? { select: { displayEmpty: true, inputProps: { 'aria-label': name } } }
           : undefined
       }
       required={required}

@@ -359,3 +359,31 @@ export function portsOnNode(doc: OverlayDocument, nodeId: string): OverlayPort[]
     .sort((a, b) => (a.level ?? Infinity) - (b.level ?? Infinity));
 }
 
+
+/** 새 개체 ID 의 종류 접두 — 데모 월드 규칙(`N-WH-N` · `L-RING-1` · `Z-WORK-A` · `P-SHIP` · `EQ-CH1`)을 따른다. */
+const ID_PREFIX: Record<CollectionKey, string> = {
+  zones: 'Z',
+  nodes: 'N',
+  links: 'L',
+  ports: 'P',
+  equipments: 'EQ',
+};
+
+/**
+ * 새로 놓는 것의 ID — 종류 접두 + 세 자리 일련번호(`N-017`). 문서 안의 같은 모양 ID 중 가장 큰 번호의
+ * 다음이라 지운 번호를 다시 쓰지 않고, 손으로 붙인 ID 와 겹치면 건너뛴다.
+ */
+export function nextItemId(doc: OverlayDocument, collection: CollectionKey): string {
+  const prefix = ID_PREFIX[collection];
+  const pattern = new RegExp(`^${prefix}-([0-9]+)$`);
+  const items = doc[collection] as { id: string }[];
+  let n = items.reduce((max, it) => Math.max(max, Number(pattern.exec(it.id)?.[1] ?? 0)), 0) + 1;
+  const id = (k: number) => `${prefix}-${String(k).padStart(3, '0')}`;
+  while (isIdTaken(doc, collection, id(n))) n += 1;
+  return id(n);
+}
+
+/** 화면에 쓸 짧은 ID — 옛 UUID 는 앞 8자, 읽히는 ID 는 그대로. */
+export function shortId(id: string): string {
+  return /^[0-9a-f]{8}-[0-9a-f]{4}-/i.test(id) ? id.slice(0, 8) : id;
+}

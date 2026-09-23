@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
-import { STATUS_TONE, alarmGradeMark, modeIsTrustworthy, modeMark } from './robotStatus';
+import { STATUS_TONE, alarmGradeMark, modeIsTrustworthy, modeMark, robotTopAlarm } from './robotStatus';
+import type { AlarmLive } from './fleetTypes';
 
 describe('modeMark', () => {
   it('자동은 표식을 세우지 않는다', () => {
@@ -97,5 +98,31 @@ describe('STATUS_TONE', () => {
       'Ready',
       'Working',
     ]);
+  });
+});
+
+describe('robotTopAlarm', () => {
+  const alarm = (source: string, grade: string, raised: number, code = 'c'): AlarmLive => ({
+    source,
+    code,
+    grade,
+    message: code,
+    recovery: 'Manual',
+    origin: 'Robot',
+    raised_at_ms: raised,
+  });
+
+  it('그 로봇의 활성 알람 중 최고 등급 하나 — 같은 등급이면 먼저 뜬 것', () => {
+    const alarms = [
+      alarm('r1', 'Warning', 10, 'w'),
+      alarm('r2', 'Critical', 5, 'other'),
+      alarm('r1', 'Emergency', 30, 'e-late'),
+      alarm('r1', 'Emergency', 20, 'e-early'),
+    ];
+    expect(robotTopAlarm(alarms, 'r1')?.code).toBe('e-early');
+  });
+
+  it('그 로봇 알람이 없으면 null', () => {
+    expect(robotTopAlarm([alarm('r2', 'Critical', 5)], 'r1')).toBeNull();
   });
 });

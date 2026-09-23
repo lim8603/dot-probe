@@ -5,9 +5,11 @@ import {
   deleteItemsCommand,
   deleteNodeCommand,
   isIdTaken,
+  nextItemId,
   nextPortLevel,
   renameCommand,
   revertCommand,
+  shortId,
   type EditorCommand,
 } from './editorCommands';
 import { EMPTY_OVERLAY, type OverlayDocument, type OverlayNode } from './overlayTypes';
@@ -222,5 +224,26 @@ describe('renameCommand · deleteItemsCommand', () => {
     expect(applied.links).toEqual([]);
     expect(revertCommand(applied, command)).toEqual(doc);
     expect(deleteItemsCommand(doc, 'nodes', ['missing'])).toBeNull();
+  });
+});
+
+describe('nextItemId — 종류 접두 + 일련번호', () => {
+  it('빈 문서는 001 부터, 있으면 가장 큰 번호의 다음', () => {
+    expect(nextItemId(EMPTY_OVERLAY, 'nodes')).toBe('N-001');
+    const doc: OverlayDocument = { ...EMPTY_OVERLAY, nodes: [node('N-WH-N'), node('N-016'), node('N-003')] };
+    expect(nextItemId(doc, 'nodes')).toBe('N-017');
+    expect(nextItemId(EMPTY_OVERLAY, 'equipments')).toBe('EQ-001');
+  });
+
+  it('옛 UUID 는 번호에 셈하지 않는다', () => {
+    const doc: OverlayDocument = { ...EMPTY_OVERLAY, nodes: [node('0f8e0c52-1d2b-4c1a-9b7a-3a5c2d1e0f00')] };
+    expect(nextItemId(doc, 'nodes')).toBe('N-001');
+  });
+});
+
+describe('shortId', () => {
+  it('UUID 는 앞 8자, 읽히는 ID 는 그대로', () => {
+    expect(shortId('0f8e0c52-1d2b-4c1a-9b7a-3a5c2d1e0f00')).toBe('0f8e0c52');
+    expect(shortId('P-WH-N-1F')).toBe('P-WH-N-1F');
   });
 });

@@ -36,20 +36,23 @@ export interface EditorToolEntry {
   icon: SvgIconComponent;
   /** 현재 슬라이스에서 동작하는가. false = 툴바에 보이되 잠김. */
   available: boolean;
+  /** 독의 묶음 — 선택 | 그리기 | 삭제 | 조회. 묶음이 바뀌는 자리에 구분선이 선다. */
+  group: 'select' | 'draw' | 'delete' | 'inspect';
 }
 
+// 순서 = 선택 | 그리기(영역 · 노드 · 링크 · 포트 · 설비) | 삭제 | 조회(좌표계 · 측정).
 export const EDITOR_TOOLS: EditorToolEntry[] = [
-  { id: 'select', shortcut: 'V', icon: NearMeIcon, available: true },
-  { id: 'zone', shortcut: 'Z', icon: PentagonOutlinedIcon, available: true },
-  { id: 'delete', shortcut: 'Del', icon: DeleteOutlineIcon, available: true },
-  { id: 'node', shortcut: 'N', icon: NodeIcon, available: true },
-  { id: 'link', shortcut: 'L', icon: LinearScaleIcon, available: true },
-  { id: 'port', shortcut: 'P', icon: InputIcon, available: true },
+  { id: 'select', shortcut: 'V', icon: NearMeIcon, available: true, group: 'select' },
+  { id: 'zone', shortcut: 'Z', icon: PentagonOutlinedIcon, available: true, group: 'draw' },
+  { id: 'node', shortcut: 'N', icon: NodeIcon, available: true, group: 'draw' },
+  { id: 'link', shortcut: 'L', icon: LinearScaleIcon, available: true, group: 'draw' },
+  { id: 'port', shortcut: 'P', icon: InputIcon, available: true, group: 'draw' },
   // 기준정보 「설비」(`navConfig.ts`)는 `Build` 다 — 저기는 원장, 여기는 맵에 놓는
   // 액션 하나라 디자인이 의도적으로 갈랐다. 통일하지 말 것 (대응표 §1↔§4).
-  { id: 'equipment', shortcut: 'E', icon: EquipmentIcon, available: true },
-  { id: 'coordinate', shortcut: 'C', icon: CoordinateIcon, available: false },
-  { id: 'measure', shortcut: 'M', icon: StraightenIcon, available: true },
+  { id: 'equipment', shortcut: 'E', icon: EquipmentIcon, available: true, group: 'draw' },
+  { id: 'delete', shortcut: 'Del', icon: DeleteOutlineIcon, available: true, group: 'delete' },
+  { id: 'coordinate', shortcut: 'C', icon: CoordinateIcon, available: false, group: 'inspect' },
+  { id: 'measure', shortcut: 'M', icon: StraightenIcon, available: true, group: 'inspect' },
 ];
 
 /** 레이어 패널에 노출되는 오버레이 컬렉션 순서 (렌더 순서와 동일 — 존이 바닥). */

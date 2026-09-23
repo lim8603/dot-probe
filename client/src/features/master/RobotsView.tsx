@@ -36,12 +36,13 @@ import { notificationEnqueued } from '../ui/uiSlice';
 import EditToggleBar from '../../components/master/EditToggleBar';
 import { ManufacturerFilter, ManufacturerSelect } from './OrganizationField';
 import { useOrganizations, useOrganizationLabel } from './useOrganizations';
-import { ROBOT_KINDS, type RobotKind, drivesFor, familyOf, isFixedKind, robotKindOf, useRobotCatalog } from './robotKind';
+import { ROBOT_KINDS, type RobotKind, drivesFor, isFixedKind, robotKindOf, useRobotCatalog } from './robotKind';
 import { useBatchPrefix } from '../settings/useSettings';
 import { FilterSelect, SearchField } from '../../components/master/FilterField';
 import { MONO_FONT } from '../../theme/theme';
 import { withUnit } from '../../components/master/withUnit';
 import { fs } from '../../theme/tokens';
+import { formatDate } from '../../lib/dateFormat';
 
 type RobotModel = components['schemas']['RobotModel'];
 type UpsertRobotModel = components['schemas']['UpsertRobotModel'];
@@ -74,7 +75,7 @@ interface ModelFormValues {
   /** 모델별 시리얼 접두어(D6) — 비우면 전역 설정값. */
   serial_prefix: string;
   payload_slots: CellArray;
-  /** 능력별 파라미터 (JSON) — 고급, 스키마 이전까지 원시 편집. */
+  /** 능력 세부값 (JSON) — 고급, 스키마 이전까지 원시 편집. 편집 폼 맨 끝 칸(규칙 28). */
   capabilityParamsJson: string;
 }
 
@@ -127,9 +128,12 @@ function fmtDim(model: RobotModel): string | null {
  * 스위치가 켜질 때만 셀 배열(ADR-066 Amendment 1) · 구동방식 = 종류별 허용 집합(고정은 잠김) ·
  * 배터리 · 통신 = 카탈로그 콤보 + 「직접 입력…」 · 기능 칩은 폼 마지막. 목록 셋은 `/robot-catalog`.
  * 치수 W/D/H · 최대 적재 · 작업 반경(고정 계열만). 실시간 값은 여기 인라인하지 않는다(§11.2/§11.3).
+ *
+ * 「+ 추가」는 필수 셋(모델명 · 제조사 · 종류)만 받는 440 폼이다(#212 리뷰 R10) — 만들면 카드가 편집으로
+ * 열리고 나머지 칸을 거기서 채운다.
  */
 export default function RobotsView() {
-  const { t, i18n } = useTranslation('solution');
+  const { t } = useTranslation('solution');
   const { t: tc } = useTranslation('common');
   const dispatch = useAppDispatch();
   const canWrite = usePermission('solution:write');
@@ -139,6 +143,7 @@ export default function RobotsView() {
     selected: selectedModel,
     selectedId,
     toggle: toggleSelected,
+    select: selectModel,
   } = useMasterDetailSelection(crud.items);
 
   const formSchema = useMemo(() => {
@@ -337,12 +342,20 @@ export default function RobotsView() {
       ) as unknown as UpsertRobotModel['payload_slots'],
     };
   };
-  const onSubmit = form.handleSubmit(async (values) => {
-    await edit.submit(bodyOf(values));
-  });
-
   // ── 카드 안 편집 — 초안은 같은 `form`, 「저장」이 PUT(운반물 카드와 같은 낙관적 잠금) ──
   const [editingFor, setEditingFor] = useState<string | null>(null);
+  // 추가 = 필수 셋만(R10) — 만든 행을 골라 카드를 편집으로 연다. 실패 토스트는 useCrudResource 몫.
+  const onSubmit = form.handleSubmit(async (values) => {
+    try {
+      const row = await crud.create(bodyOf(values));
+      edit.closeDialog();
+      selectModel(row.id);
+      resetForm(row);
+      setEditingFor(row.id);
+    } catch {
+      // 다이얼로그는 유지한다.
+    }
+  });
   const [inlineSaving, setInlineSaving] = useState(false);
   const editing = !!selectedModel && editingFor === selectedModel.id;
   const startEdit = () => {
@@ -374,9 +387,9 @@ export default function RobotsView() {
     }
   });
 
-  // 생성 다이얼로그와 카드 안 편집이 같은 필드 묶음을 쓴다(규칙 13 · TASK-189 A7) — 모델은 칸이 많고
+  // 추가 다이얼로그 = 필수 셋(R10) · 카드 안 편집 = 전부(규칙 13 · TASK-189 A7) — 모델은 칸이 많고
   // 셀 배열 · JSON · 능력 칩처럼 격자 칸에 맞지 않는 입력이라, 편집 중에는 카드 본문이 이 폼이 된다.
-  const formFields = (
+  const requiredFields = (
     <>
         <Controller
           name="name"
@@ -416,7 +429,6 @@ export default function RobotsView() {
               label={t('robots.form.kind')}
               required
               fullWidth
-              helperText={t(`robots.form.kindHelp.${familyOf(field.value)}`)}
             >
               {ROBOT_KINDS.map((kind) => (
                 <MenuItem key={kind} value={kind}>
@@ -426,25 +438,27 @@ export default function RobotsView() {
             </TextField>
           )}
         />
+    </>
+  );
+  const detailFields = (
+    <>
         <Box>
-          <Stack direction="row" alignItems="center" spacing={1}>
-            <Typography variant="subtitle2" sx={{ fontWeight: 600, flex: 1 }}>
-              {t('robots.form.slots')}
-            </Typography>
-            {/* 다중 적재 스위치 — 켜질 때만 셀 배열이 선다(3차 A 4.1). */}
-            <Controller
+          <Typography variant="subtitle2" sx={{ fontWeight: 600 }}>
+            {t('robots.form.slots')}
+          </Typography>
+          {/* 다중 적재 = 자기 줄(라벨 왼쪽 · 스위치 오른쪽) — 켜질 때만 셀 배열이 선다(3차 A 4.1). */}
+          <Controller
               name="multi_load"
               control={form.control}
               render={({ field }) => (
                 <FormControlLabel
-                  sx={{ mr: 0 }}
                   control={
                     <Switch
                       checked={field.value}
                       onChange={(e) => {
                         field.onChange(e.target.checked);
-                        // 켜는 순간 빈 배열이면 1×2 로 시작한다 — 「다중」의 최소 꼴.
-                        if (e.target.checked && summarizeCellArray(form.getValues('payload_slots')).count === 0) {
+                        // 켜는 순간 자리가 둘 미만(빈 배열 · 단일 적재의 1×1)이면 1×2 로 시작한다 — 「다중」의 최소 꼴.
+                        if (e.target.checked && summarizeCellArray(form.getValues('payload_slots')).count < 2) {
                           form.setValue('payload_slots', fromDims(1, 2, 1));
                         }
                       }}
@@ -454,7 +468,6 @@ export default function RobotsView() {
                 />
               )}
             />
-          </Stack>
           {multiLoadInForm ? (
             <Controller
               name="payload_slots"
@@ -515,7 +528,7 @@ export default function RobotsView() {
                 {...field}
                 {...withUnit(t('robots.form.turningRadiusMm'), { input: { inputMode: 'numeric' } })}
                 error={!!fieldState.error}
-                helperText={fieldState.error?.message ?? t('robots.form.turningRadiusHelp')}
+                helperText={fieldState.error?.message}
               />
             )}
           />
@@ -529,7 +542,7 @@ export default function RobotsView() {
                 {...field}
                 {...withUnit(t('robots.form.reachMm'), { input: { inputMode: 'numeric' } })}
                 error={!!fieldState.error}
-                helperText={fieldState.error?.message ?? t('robots.form.reachHelp')}
+                helperText={fieldState.error?.message}
               />
             )}
           />
@@ -593,7 +606,7 @@ export default function RobotsView() {
                 {...withUnit(t('robots.form.runtimeMin'), { input: { inputMode: 'numeric' } })}
                 fullWidth
                 error={!!fieldState.error}
-                helperText={fieldState.error?.message ?? t('robots.form.batteryCycleHelp')}
+                helperText={fieldState.error?.message}
               />
             )}
           />
@@ -625,22 +638,7 @@ export default function RobotsView() {
             />
           )}
         />
-        <Controller
-          name="capabilityParamsJson"
-          control={form.control}
-          render={({ field, fieldState }) => (
-            <TextField
-              {...field}
-              label={t('robots.form.capabilityParams')}
-              multiline
-              minRows={2}
-              error={!!fieldState.error}
-              helperText={fieldState.error?.message ?? t('robots.form.capabilityParamsHelp')}
-              slotProps={{ input: { sx: { fontFamily: MONO_FONT, fontSize: fs.body } } }}
-            />
-          )}
-        />
-        {/* 기능(능력) 칩은 가장 늘어날 항목 — 폼 마지막에 넓게(3차 A 4.3). */}
+        {/* 능력 칩 · 능력 세부값은 가장 늘어날 항목 — 폼 마지막에 넓게(3차 A 4.3 · 규칙 28). */}
         <Controller
           name="capabilities"
           control={form.control}
@@ -660,12 +658,23 @@ export default function RobotsView() {
                 ))
               }
               renderInput={(params) => (
-                <TextField
-                  {...params}
-                  label={t('robots.form.capabilities')}
-                  helperText={t('robots.form.capabilitiesHelp')}
-                />
+                <TextField {...params} label={t('robots.form.capabilities')} />
               )}
+            />
+          )}
+        />
+        <Controller
+          name="capabilityParamsJson"
+          control={form.control}
+          render={({ field, fieldState }) => (
+            <TextField
+              {...field}
+              label={t('robots.form.capabilityParams')}
+              multiline
+              minRows={2}
+              error={!!fieldState.error}
+              helperText={fieldState.error?.message}
+              slotProps={{ input: { sx: { fontFamily: MONO_FONT, fontSize: fs.body } } }}
             />
           )}
         />
@@ -813,11 +822,11 @@ export default function RobotsView() {
                 },
                 {
                   label: t('robots.columns.createdAt'),
-                  value: new Date(selectedModel.created_at).toLocaleDateString(i18n.language),
+                  value: formatDate(selectedModel.created_at),
                 },
                 {
                   label: t('robots.detail.updatedAt'),
-                  value: new Date(selectedModel.updated_at).toLocaleDateString(i18n.language),
+                  value: formatDate(selectedModel.updated_at),
                 },
               ]}
               extra={
@@ -838,7 +847,11 @@ export default function RobotsView() {
               }
             >
               {editing ? (
-                <Stack spacing={2}>{formFields}</Stack>
+                // 편집 폼은 읽기 격자와 같은 왼쪽 선에서 최대 560 — 카드 전폭 1열은 칸이 너무 길다(D7).
+                <Stack spacing={2} sx={{ maxWidth: 560 }}>
+                  {requiredFields}
+                  {detailFields}
+                </Stack>
               ) : (
                 <RobotInstancePanel key={selectedModel.id} model={selectedModel} canWrite={canWrite} />
               )}
@@ -852,8 +865,9 @@ export default function RobotsView() {
         createTitle={t('robots.form.createTitle')}
         editTitle={t('robots.form.editTitle')}
         onSubmit={(e) => void onSubmit(e)}
+        narrow
       >
-        {formFields}
+        {requiredFields}
       </CrudEditFormDialog>
 
       <CrudConfirmDeleteDialog edit={edit} />

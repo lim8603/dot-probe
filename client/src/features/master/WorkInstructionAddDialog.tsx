@@ -17,7 +17,7 @@ type PackDetail = components['schemas']['PackDetail'];
 /**
  * 작업지시서 「+ 추가」 다이얼로그 (디자인 2차 A · 시안 `WorkInstructionMasterDetail`).
  *
- * 첫 칸 「원본」 = **팩 파일 임포트 | 빈 초안**. 파일이면 서버가 주는 꼴(`PackDetail` ·
+ * 첫 줄 「원본」 = **빈 것에서 시작 | 파일에서 가져오기**. 파일이면 서버가 주는 꼴(`PackDetail` ·
  * `UpsertPack` · 스텝 배열)의 JSON 을 읽어 스텝을 싣고, 이름이 비어 있으면 파일의
  * 이름으로 채운다. 어느 쪽이든 `POST /work-instructions` 한 번으로 초안이 선다 —
  * 서버에 팩 파일 계약은 없어 임포트는 클라이언트 왕복이다(zip 팩 포맷 = `*`).
@@ -106,16 +106,8 @@ export default function WorkInstructionAddDialog({
         value={source}
         onChange={setSource}
         options={[
-          {
-            key: 'blank',
-            label: t('workInstructions.add.sourceBlank'),
-            help: t('workInstructions.add.sourceBlankHelp'),
-          },
-          {
-            key: 'file',
-            label: t('workInstructions.add.sourceFile'),
-            help: t('workInstructions.add.sourceFileHelp'),
-          },
+          { key: 'blank', label: t('workInstructions.add.sourceBlank') },
+          { key: 'file', label: t('workInstructions.add.sourceFile') },
         ]}
       />
       <TextField

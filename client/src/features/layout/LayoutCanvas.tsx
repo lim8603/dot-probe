@@ -1121,7 +1121,7 @@ export default function LayoutCanvas({
       return [
         new Style({
           // 격자를 2배로 래스터화했으므로 1 격자단위 = 1 CSS px.
-          image: new Icon({ src: discSrc, scale: 0.5 }),
+          image: new Icon({ src: discSrc, scale: 0.5, declutterMode: 'obstacle' }),
           text: pointLabel(
             offDuty ? offText(marker.label, offLabel) : marker.label,
             color,
@@ -1135,6 +1135,7 @@ export default function LayoutCanvas({
             // theta 는 수학 CCW, Icon rotation 은 시계방향 + 도형이 북향.
             rotation: Math.PI / 2 - marker.theta,
             rotateWithView: true,
+            declutterMode: 'none',
           }),
         }),
       ];
@@ -1142,6 +1143,16 @@ export default function LayoutCanvas({
     layer.changed();
     // offLabel — 로케일이 바뀌면 꺼진 로봇의 라벨 글자를 다시 그려야 한다.
   }, [selectedRobotId, theme, extent, offLabel]);
+
+  // 관제는 점 라벨(노드 · 설비 · 로봇)끼리 겹치면 비켜 그린다 — 기호는 늘 그리고 라벨만 빠진다. 로봇 원판은
+  // 장애물이라 그 위에 다른 라벨이 앉지 않는다. 영역 이름은 늘 선다. 편집기는 전부 보여야 하므로 끈다.
+  useEffect(() => {
+    const layers = layersRef.current;
+    const robotLayer = robotLayerRef.current;
+    if (!layers || !robotLayer) return;
+    const group = subdued ? 'fleet-labels' : false;
+    for (const layer of [layers.nodes, layers.equipments, robotLayer]) layer.setDeclutter(group);
+  }, [subdued, extent]);
 
   // 계획 경로(점선 + 방향 표식 + 목적지 링) · 이동 궤적(실선, 꼬리 페이드) —
   // 선택 로봇에만 (B11). 색은 마커와 같은 상태색 — 한 몸으로 읽혀야 한다.
@@ -1464,6 +1475,7 @@ export default function LayoutCanvas({
         const color = selected || pending ? selectedColor : offColor;
         return new Style({
           image: new CircleStyle({
+            declutterMode: 'none',
             radius: selected || pending ? 8 : subdued ? 5 : 6,
             fill: new Fill({ color: theme.palette.background.paper }),
             stroke: new Stroke({ color, width: 2, lineDash: [2, 2] }),
@@ -1476,6 +1488,7 @@ export default function LayoutCanvas({
       const color = selected || pending ? selectedColor : base;
       return new Style({
         image: new CircleStyle({
+          declutterMode: 'none',
           radius: selected || pending ? 8 : subdued ? 5 : 6,
           // 관제 톤: 캔버스색 채움 + 옅은 테두리(시안 문법 — 링 위의 작은 원).
           fill: new Fill({
@@ -1511,6 +1524,7 @@ export default function LayoutCanvas({
       if (stack.length > 0 && !anyUsable) {
         return new Style({
           image: new CircleStyle({
+            declutterMode: 'none',
             radius: 7,
             fill: new Fill({ color: alpha(offColor, 0.75) }),
             stroke: new Stroke({ color: theme.palette.background.paper, width: 1.5, lineDash: [2, 2] }),
@@ -1526,13 +1540,14 @@ export default function LayoutCanvas({
         });
       }
 
-      const color = selected ? selectedColor : theme.palette.warning.main;
+      // 개수 배지는 알람이 아니다 — 편집기는 primary, 관제는 회색으로 가라앉힌다.
+      const color = selected ? selectedColor : subdued ? theme.palette.grey[500] : theme.palette.primary.main;
       // 소유 설비 없는 포트가 하나라도 있으면 배지에 붉은 링 — 그 포트는 작업양식이
-      // 가리킬 수 없다(시안 #179 §2, ADR-060 Slice 2). 색만으로 뜻을 두지 않도록
-      // 속성 패널이 같은 사실을 글로 말한다.
-      const unowned = feature.get('unownedPorts') as number | undefined;
+      // 가리킬 수 없다(시안 #179 §2, ADR-060 Slice 2). 편집기에서만 — 관제에서 고칠 일이 아니다.
+      const unowned = subdued ? 0 : (feature.get('unownedPorts') as number | undefined);
       return new Style({
         image: new CircleStyle({
+          declutterMode: 'none',
           radius: 7,
           fill: new Fill({ color: alpha(color, 0.85) }),
           stroke: new Stroke({
@@ -1561,6 +1576,7 @@ export default function LayoutCanvas({
       if (!inUse('equipment', equipment.id, equipment.enabled)) {
         return new Style({
           image: new RegularShape({
+            declutterMode: 'none',
             points: 4,
             radius: selected ? 10 : 8,
             angle: Math.PI / 4,
@@ -1592,6 +1608,7 @@ export default function LayoutCanvas({
         const filled = live === 'inUse';
         return new Style({
           image: new RegularShape({
+            declutterMode: 'none',
             points: 4,
             radius: 9,
             angle: Math.PI / 4,
@@ -1612,6 +1629,7 @@ export default function LayoutCanvas({
       const color = selected ? selectedColor : theme.palette.secondary.main;
       return new Style({
         image: new RegularShape({
+          declutterMode: 'none',
           points: 4,
           radius: selected ? 10 : 8,
           angle: Math.PI / 4,

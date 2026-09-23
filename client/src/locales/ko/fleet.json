@@ -65,8 +65,7 @@
       "Auto": "자동 복귀 대기"
     },
     "empty": {
-      "title": "활성 알람 없음",
-      "description": "이상 없음 — 지금 서 있는 로봇 알람이 없습니다."
+      "title": "활성 알람 없음"
     }
   },
   "stats": {
@@ -133,9 +132,7 @@
     "liveTitle": "연결된 라이브가 없습니다",
     "liveDescription": "솔루션을 승격해 라이브로 만들고 실행하면 여기에서 관제할 수 있습니다.",
     "timelineTitle": "아직 표시할 이벤트가 없습니다",
-    "timelineDescription": "주문·임무·알람이 발생하면 시간순으로 쌓입니다.",
     "rosterTitle": "수신된 로봇이 없습니다",
-    "rosterDescription": "로봇이 관제 서버에 연결되면 현재 상태가 여기에 표시됩니다.",
     "mapTitle": "배경이 아직 없습니다",
     "mapDescription": "기준정보 > 배경에서 도면을 임포트하면 실시간 맵에 깔립니다."
   },
@@ -252,11 +249,12 @@
     "reserved": "예약 {{names}}"
   },
   "rewind": {
-    "windowStart": "{{time}} (창 시작)",
+    "windowStart": "{{time}} 부터",
     "now": "지금 {{time}}",
     "heldSeconds": "라이브 프레임 보류 {{n}}초",
     "badge": {
       "live": "라이브 · 최신 프레임",
+      "offline": "연결 끊김",
       "playing": "되감기 — {{time}} · {{speed}}× 재생",
       "paused": "되감기 — {{time}} · 일시정지"
     },
@@ -270,8 +268,7 @@
     "speedAria": "재생 배속",
     "scrubAria": "되감기 타임라인",
     "eventMarks": "타임라인 이벤트",
-    "connSuffix": "되감기 중 (라이브 프레임 보류)",
-    "unavailable": "되감기를 사용할 수 없습니다 — 서버에 이벤트 스트림이 구성되지 않았습니다 (REDIS_URL)",
+    "unavailable": "되감기를 사용할 수 없습니다 — 관제 서버에 녹화가 켜져 있지 않습니다",
     "loadFailed": "되감기 창을 불러오지 못했습니다"
   },
   "strip": {
@@ -282,7 +279,7 @@
     "lowestBattery": "최저 배터리",
     "stalled": "정지 중",
     "stalledSub": "작업 중 속도 0",
-    "noStall": "스톨 없음",
+    "noStall": "정지 없음",
     "missionProgress": "임무 진척",
     "missionProgressSub": "{{count}}/{{total}} 태스크",
     "noFleet": "로봇 없음",
@@ -293,7 +290,6 @@
     "unitOrders": "주문",
     "throughputSub": "임무 {{missions}} · 태스크 {{tasks}}",
     "recentAlarm": "최근 알람",
-    "pendingEmitter": "발행자 부재 · 계약 준비 중",
     "rotating": "최근 {{n}}건 · 순차 표시"
   },
   "severity": {
@@ -385,25 +381,24 @@
   "retention": {
     "open": "보존 설정",
     "title": "보존 설정",
-    "subtitle": "저장하면 재시작 없이 바로 적용된다.",
-    "close": "닫기",
-    "readOnly": "읽기 전용",
-    "readOnlyBody": "보존 값 편집은 관리자 이상만 가능하다. 지금 권한에서는 값만 볼 수 있다.",
-    "unavailable": "이 관제는 녹화가 꺼져 있어 보존 설정을 제공하지 않는다.",
+    "subtitle": "저장하면 재시작 없이 바로 적용됩니다.",
+    "readOnlyBody": "보존 값은 관리자 이상만 고칠 수 있습니다. 지금 권한에서는 값만 봅니다.",
+    "unavailable": "이 관제는 녹화가 꺼져 있어 보존 설정이 없습니다.",
+    "unreachable": "관제 서버에 연결할 수 없습니다.",
     "loading": "불러오는 중…",
-    "scope": "이 값은 관제마다 다르다. 지금 고치는 대상은 「{{solution}}」의 fleet 서버다.",
+    "scope": "이 값은 관제마다 다릅니다. 지금 고치는 대상은 「{{solution}}」의 관제 서버입니다.",
     "scopeFallback": "현재 관제",
-    "scopeNote": "같은 솔루션의 다른 관제에는 영향이 없다.",
+    "scopeNote": "같은 솔루션의 다른 관제에는 영향이 없습니다.",
     "history": {
       "label": "운영현황 이력 보존",
       "axis": "집계 · 길게",
-      "note": "심각·경고·정보 카운트와 목록을 며칠까지 되돌아 보나",
+      "note": "심각 · 경고 · 정보 카운트와 목록을 며칠까지 되돌아봅니다",
       "meta": "적용값 {{applied}}일 · 기본값 30일 · 최소 1일"
     },
     "recording": {
-      "label": "리와인드 녹화 보존",
+      "label": "되감기 녹화 보존",
       "axis": "재생 · 짧게",
-      "note": "Live Rewind 스크럽으로 되돌아갈 수 있는 시간",
+      "note": "되감기로 돌아갈 수 있는 시간",
       "meta": "적용값 {{applied}}시간 · 기본값 24시간 · 최소 1시간"
     },
     "unit": {
@@ -413,15 +408,15 @@
     "decrease": "1 줄이기",
     "increase": "1 늘리기",
     "invalid": "1 이상의 정수여야 합니다.",
-    "why": "두 값은 목적이 달라 서로 다른 것이 정상이다. 재생(녹화)은 짧게, 이력(집계)은 길게 둔다.",
+    "why": "두 값은 목적이 달라 서로 다른 것이 정상입니다. 재생(녹화)은 짧게, 이력(집계)은 길게 둡니다.",
     "boundary": {
       "label": "「오늘」 경계",
       "value": "매일 00:00 · 서버 시간대 {{offset}}",
-      "note": "달력일로 고정되어 조절 대상이 아니다"
+      "note": "달력일로 고정되어 조절하지 않습니다"
     },
     "applied": "적용됨 · 재시작 불필요 · {{stamp}}",
-    "saveFailed": "저장에 실패했다. fleet 응답이 없으니 다시 시도해 주세요.",
-    "fixToSave": "입력값을 고쳐야 저장할 수 있다",
+    "saveFailed": "저장하지 못했습니다 — 관제 서버가 응답하지 않습니다. 다시 시도하세요.",
+    "fixToSave": "입력값을 고쳐야 저장할 수 있습니다",
     "unsaved": "저장하지 않은 변경 {{count}}건",
     "cancel": "취소",
     "save": "저장"

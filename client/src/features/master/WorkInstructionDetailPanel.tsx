@@ -23,6 +23,7 @@ import {
   type InstructionEditStep,
 } from './workInstructionMeta';
 import { fs } from '../../theme/tokens';
+import { formatDateTime } from '../../lib/dateFormat';
 
 type WorkInstructionPack = components['schemas']['WorkInstructionPack'];
 type InstructionStep = components['schemas']['InstructionStep'];
@@ -104,7 +105,7 @@ function StepReadList({ steps }: { steps: InstructionStep[] }) {
  * 워크플로는 없다(0053). 삭제는 참조 솔루션이 있으면 서버 409.
  */
 export default function WorkInstructionDetailPanel({ pack, canWrite, onChanged }: Props) {
-  const { t, i18n } = useTranslation('solution');
+  const { t } = useTranslation('solution');
   const { t: tc } = useTranslation('common');
   const dispatch = useAppDispatch();
 
@@ -312,7 +313,7 @@ export default function WorkInstructionDetailPanel({ pack, canWrite, onChanged }
                 { label: t('workInstructions.columns.version'), value: `v${detail.pack.version}` },
                 {
                   label: t('workInstructions.columns.updatedAt'),
-                  value: new Date(detail.pack.updated_at).toLocaleString(i18n.language),
+                  value: formatDateTime(detail.pack.updated_at),
                 },
               ]
         }

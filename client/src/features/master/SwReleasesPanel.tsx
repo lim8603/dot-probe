@@ -17,6 +17,7 @@ import { type components } from '../../api/types';
 import SwPackageUploadDialog from './SwPackageUploadDialog';
 import { formatFileSize, parseOsList } from './swPackageMeta';
 import { fs } from '../../theme/tokens';
+import { formatDate } from '../../lib/dateFormat';
 import { SwDrillCard, SwOsBadges } from './swParts';
 import type { SwPanelProps } from './softwareScope';
 import { SearchField } from '../../components/master/FilterField';
@@ -72,7 +73,7 @@ function useArtifacts(releaseId: string | null) {
  * 가 그 이름을 제자리로 돌린다.
  */
 export default function SwReleasesPanel({ scope, onDrill }: SwPanelProps) {
-  const { t, i18n } = useTranslation('solution');
+  const { t } = useTranslation('solution');
   // 릴리즈 등록도 카탈로그 쓰기다 — 사다리 맨 위 한 칸 (ADR-046 §3-1).
   const canRegister = usePermission('solution:package:register');
   const crud = useCrudResource<SwRelease>('sw-releases');
@@ -102,7 +103,7 @@ export default function SwReleasesPanel({ scope, onDrill }: SwPanelProps) {
       field: 'package_name',
       headerName: t('software.releases.columns.name'),
       flex: 1,
-      minWidth: 180,
+      minWidth: 120,
       renderCell: (params) => (
         <Stack sx={{ justifyContent: 'center', height: '100%', minWidth: 0 }}>
           <Typography
@@ -121,7 +122,7 @@ export default function SwReleasesPanel({ scope, onDrill }: SwPanelProps) {
     {
       field: 'os_list',
       headerName: t('swPackages.columns.os'),
-      width: 92,
+      width: 76,
       sortable: false,
       renderCell: (params) => <SwOsBadges osList={parseOsList(String(params.value ?? ''))} />,
     },
@@ -130,7 +131,7 @@ export default function SwReleasesPanel({ scope, onDrill }: SwPanelProps) {
       // 글자 칩 대신 `check-circle`(icon-map §19) · 낱말은 툴팁이 든다.
       field: '_signature',
       headerName: t('software.releases.columns.signature'),
-      width: 72,
+      width: 60,
       sortable: false,
       filterable: false,
       align: 'center',
@@ -144,11 +145,9 @@ export default function SwReleasesPanel({ scope, onDrill }: SwPanelProps) {
     {
       field: 'created_at',
       headerName: t('swPackages.columns.createdAt'),
-      width: 116,
+      width: 100,
       renderCell: (params) => (
-        <Typography sx={{ fontSize: fs.label, color: 'text.secondary' }}>
-          {new Date(String(params.value)).toLocaleDateString(i18n.language)}
-        </Typography>
+        <Typography sx={{ fontSize: fs.label, color: 'text.secondary' }}>{formatDate(String(params.value))}</Typography>
       ),
     },
   ];
@@ -220,10 +219,10 @@ export default function SwReleasesPanel({ scope, onDrill }: SwPanelProps) {
                 </Button>
               }
               attributes={[
-                { label: t('software.packages.columns.name'), value: selected.package_name },
+                { label: t('software.package'), value: selected.package_name },
                 {
                   // 계열에서 상속된다 — 릴리즈가 따로 들지 않는다 (§D3).
-                  label: t('swPackages.columns.target'),
+                  label: t('software.packages.columns.target'),
                   value: t(`swPackages.targets.${selected.target_device_type}`, {
                     defaultValue: selected.target_device_type,
                   }),
@@ -247,15 +246,13 @@ export default function SwReleasesPanel({ scope, onDrill }: SwPanelProps) {
                 },
                 {
                   label: t('swPackages.columns.createdAt'),
-                  value: new Date(selected.created_at).toLocaleDateString(i18n.language),
+                  value: formatDate(selected.created_at),
                 },
-                // 빌드가 실어 오는 값이고 서버 계약이 아직 없다 (#113 관용구).
               ]}
             >
-              <Stack direction="row" alignItems="center" spacing={1} sx={{ mb: 1.25 }}>
-                <Typography variant="subtitle2">{t('swPackages.detail.artifactsTitle')}</Typography>
-                <Chip label={t('software.releases.artifactsHint')} sx={{ height: 20, fontSize: fs.tag }} />
-              </Stack>
+              <Typography variant="subtitle2" sx={{ mb: 1.25 }}>
+                {t('swPackages.detail.artifactsTitle')}
+              </Typography>
               {artifacts === null ? (
                 <Typography variant="body2" color="text.secondary">
                   {t('swPackages.detail.familyLoading')}
@@ -340,15 +337,6 @@ export default function SwReleasesPanel({ scope, onDrill }: SwPanelProps) {
                   }
                 />
               </Stack>
-
-              <Box sx={{ mt: 2.5 }}>
-                <Typography sx={{ fontSize: fs.caption, color: 'probe.textFaint', lineHeight: 1.6 }}>
-                  {t('software.releases.noteOneVersionManyBuilds')}
-                </Typography>
-                <Typography sx={{ fontSize: fs.caption, color: 'probe.textFaint', lineHeight: 1.6 }}>
-                  {t('software.releases.noteFrozenAtUpload')}
-                </Typography>
-              </Box>
             </MasterDetailShell>
           ) : null
         }

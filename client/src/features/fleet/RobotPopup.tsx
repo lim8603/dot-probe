@@ -1,4 +1,4 @@
-import { Box, Button, IconButton, Paper, Stack, Typography } from '@mui/material';
+import { Box, Button, IconButton, Paper, Stack, Tooltip, Typography } from '@mui/material';
 import { alpha, useTheme } from '@mui/material/styles';
 import {
   BatteryStd as BatteryIcon,
@@ -10,9 +10,9 @@ import {
 } from '../../components/icons';
 import { useTranslation } from 'react-i18next';
 
-import type { Robot } from './fleetTypes';
+import type { AlarmLive, Robot } from './fleetTypes';
 import OverrideSwitch from './OverrideSwitch';
-import { STATUS_TONE, modeIsTrustworthy, modeMark } from './robotStatus';
+import { STATUS_TONE, alarmGradeMark, modeIsTrustworthy, modeMark } from './robotStatus';
 import type { SolutionOverride } from './useSolutionOverrides';
 import { fs } from '../../theme/tokens';
 
@@ -28,6 +28,8 @@ export interface RobotPopupProps {
    * "존 밖"과 "위치 자체를 모름"이 구분되지 않는다.
    */
   poseKnown?: boolean;
+  /** 이 로봇에 서 있는 최고 등급 활성 알람 — 있으면 사유 한 줄을 세운다. */
+  alarm?: AlarmLive | null;
   onClose: () => void;
   /**
    * 초기 위치 지정 시작 (#113 A4-b). 미지정이면 버튼을 숨긴다(RBAC 는 호출자 판정).
@@ -70,6 +72,7 @@ export default function RobotPopup({
   robot,
   zoneLabel,
   poseKnown = true,
+  alarm = null,
   onClose,
   onStartSeeding,
   onClearSeed,
@@ -85,7 +88,7 @@ export default function RobotPopup({
 }: RobotPopupProps) {
   const { t } = useTranslation('fleet');
   const theme = useTheme();
-  const tone = robot.status ? STATUS_TONE[robot.status] : 'disabled';
+  const tone = robot.status ? (STATUS_TONE[robot.status] ?? 'disabled') : 'disabled';
   const battery = robot.battery === null ? null : Math.round(robot.battery * 100);
   const batteryColor =
     battery === null || battery >= 40
@@ -110,6 +113,8 @@ export default function RobotPopup({
    */
   const inService = robot.enabled !== false;
   const overrideWired = Boolean(onToggleOverride && onSetOverrideReason && onRevertOverride);
+  const alarmMark = alarm ? alarmGradeMark(alarm.grade) : null;
+  const alarmColor = alarmMark ? theme.palette[alarmMark.tone].main : theme.palette.text.secondary;
 
   return (
     <Paper
@@ -193,6 +198,32 @@ export default function RobotPopup({
         </Stack>
       </Stack>
       <Stack spacing={1.1} sx={{ p: 1.5 }}>
+        {/* 왜 멈췄는가 — 서 있는 알람 중 가장 급한 하나(등급 글자 + 사유). */}
+        {alarm && (
+          <Stack direction="row" alignItems="center" spacing={0.75} data-robot-alarm sx={{ minWidth: 0 }}>
+            <Box
+              component="span"
+              sx={{
+                flex: 'none',
+                px: 0.625,
+                height: 18,
+                lineHeight: '16px',
+                borderRadius: 0.75,
+                fontSize: fs.badge,
+                fontWeight: 700,
+                color: alarmColor,
+                border: `1px solid ${alarmColor}`,
+              }}
+            >
+              {alarmMark ? t(alarmMark.labelKey) : alarm.grade}
+            </Box>
+            <Tooltip title={alarm.message}>
+              <Typography noWrap sx={{ fontSize: fs.caption, fontWeight: 600, minWidth: 0 }}>
+                {alarm.message}
+              </Typography>
+            </Tooltip>
+          </Stack>
+        )}
         <Stack direction="row" alignItems="center" spacing={1}>
           <BatteryIcon sx={{ fontSize: 15, color: 'probe.textFaint' }} />
           <Typography sx={{ fontSize: fs.caption, color: 'text.secondary', width: 36, flex: 'none' }}>

@@ -394,14 +394,15 @@ test('배경 편집기 → 재핀 — 끝점 끌기 + 저장 v2 · 솔루션은 
     ((await (await request.get(`/api/v1/solutions/${solution.id}`, auth)).json()) as { map_version_id: string }).map_version_id;
   expect(await pinned()).toBe(v1);
 
-  // ── 「배경 업데이트」 = 명시적 재핀 ─────────────────────────────────────────────
+  // ── 「배경 업데이트」 = 명시적 재핀(화면 낱말 「배경 바꾸기」) ───────────────────────
   await page.goto(`/solutions/${solution.id}`);
   await page.getByRole('button', { name: '배경 업데이트' }).click();
   await expect(dialog.getByText('배경 업데이트', { exact: true })).toBeVisible();
   await dialog.getByRole('combobox').click();
-  await page.getByRole('option', { name: /^v2 ·/ }).click();
-  await dialog.getByRole('button', { name: '재핀', exact: true }).click();
-  await expect(page.getByText('배경을 재핀했습니다')).toBeVisible();
+  // 버전 항목 = 「v{n} · 날짜 (최신)」 — 해시는 싣지 않는다.
+  await page.getByRole('option', { name: /^v2 · \d{4}-\d{2}-\d{2} \(최신\)$/ }).click();
+  await dialog.getByRole('button', { name: '배경 바꾸기', exact: true }).click();
+  await expect(page.getByText('배경 버전을 바꿨습니다')).toBeVisible();
   expect(await pinned()).toBe(v2);
 
   // ── 레이아웃 편집기의 바닥 타일이 v2 에서 온다 ─────────────────────────────────

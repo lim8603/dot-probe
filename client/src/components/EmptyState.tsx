@@ -16,8 +16,9 @@ export interface EmptyStateProps {
    * 카드 안**. panel 만 점선을 두르지 않는다 — 카드 테두리 안에 점선을 또 그리면
    * 이중 테두리가 되어 빈 상태가 아니라 오류 상자처럼 보인다.
    * `select` = 마스터-디테일의 **미선택 자리** — 64 px 원 안 아이콘 + 제목 한 줄뿐이다(요청 25 답 2).
+   * `line` = 이미 제목이 선 목록 안 — 상자 · 마크 없이 흐린 글 한 줄(제목만).
    */
-  variant?: 'page' | 'dense' | 'panel' | 'select';
+  variant?: 'page' | 'dense' | 'panel' | 'select' | 'line';
 }
 
 /**
@@ -58,6 +59,13 @@ export default function EmptyState({
           {title}
         </Typography>
       </Stack>
+    );
+  }
+  if (variant === 'line') {
+    return (
+      <Typography variant="body2" color="text.secondary" sx={{ px: 2, py: 2.5, textAlign: 'center' }}>
+        {title}
+      </Typography>
     );
   }
   const dense = variant === 'dense';

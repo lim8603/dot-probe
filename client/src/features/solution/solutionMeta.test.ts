@@ -1,5 +1,17 @@
 import { describe, expect, it } from 'vitest';
-import { robotCountOf, updateAvailable } from './solutionMeta';
+import { robotCountOf, stateLabelKey, updateAvailable } from './solutionMeta';
+
+describe('stateLabelKey', () => {
+  it('maps both axes a history entry can carry', () => {
+    expect(stateLabelKey('Running(Live)')).toBe('solutions.state.runningLive');
+    expect(stateLabelKey('Stopped')).toBe('solutions.state.stopped');
+    expect(stateLabelKey('draft')).toBe('solutions.lifecycle.draft');
+  });
+
+  it('leaves an unknown value to the caller', () => {
+    expect(stateLabelKey('SHADOW')).toBeNull();
+  });
+});
 
 describe('robotCountOf', () => {
   it('counts the robots a solution names', () => {

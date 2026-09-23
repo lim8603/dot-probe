@@ -48,7 +48,7 @@ test('작업지시서 — 빈 초안 추가 → 스텝 저장(v1 제자리) → 
   await expect(dialog.getByText('작업지시서 추가')).toBeVisible();
   // 기본 원본 = 팩 파일 — 파일 없이는 제출이 잠긴다.
   await expect(dialog.getByRole('button', { name: '추가' })).toBeDisabled();
-  await dialog.getByRole('radio', { name: '빈 초안' }).click();
+  await dialog.getByRole('radio', { name: '빈 것에서 시작' }).click();
   await dialog.getByRole('textbox', { name: '이름', exact: true }).fill(name);
   await expect(dialog.getByText('빈 초안이 v1 로 섭니다')).toBeVisible();
   await dialog.getByRole('button', { name: '추가' }).click();
@@ -140,7 +140,7 @@ test('작업지시서 — 팩 파일 임포트: 서버 PackDetail JSON 왕복 �
   await page.getByRole('button', { name: '추가' }).click();
   await expect(dialog.getByText('작업지시서 추가')).toBeVisible();
   // 기본값은 「빈 초안」(🧭 6차 16) — 파일 칸은 임포트를 고른 뒤 선다.
-  await dialog.getByRole('radio', { name: '팩 파일 임포트' }).click();
+  await dialog.getByRole('radio', { name: '파일에서 가져오기' }).click();
 
   // 잘못된 파일은 그 자리에서 사유를 보이고 제출은 잠긴 채다.
   await dialog.getByTestId('work-instruction-file-input').setInputFiles({
@@ -159,7 +159,7 @@ test('작업지시서 — 팩 파일 임포트: 서버 PackDetail JSON 왕복 �
   });
   await expect(dialog.getByText('스텝 2개')).toBeVisible();
   await expect(dialog.getByRole('textbox', { name: '이름', exact: true })).toHaveValue(name);
-  await expect(dialog.getByText('임포트한 팩이 v1 로 섭니다')).toBeVisible();
+  await expect(dialog.getByText('가져온 지시서가 v1 로 섭니다')).toBeVisible();
   await dialog.getByRole('button', { name: '추가' }).click();
   await expect(dialog).toBeHidden();
 

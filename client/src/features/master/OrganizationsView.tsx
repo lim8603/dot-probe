@@ -34,6 +34,7 @@ import { ApiError, type components } from '../../api/types';
 import { useAppDispatch } from '../../app/hooks';
 import { notificationEnqueued } from '../ui/uiSlice';
 import EditToggleBar from '../../components/master/EditToggleBar';
+import { formatDate } from '../../lib/dateFormat';
 import OrganizationDeleteBlockedDialog from './OrganizationDeleteBlockedDialog';
 import {
   ORGANIZATION_ENTITIES,
@@ -80,7 +81,7 @@ const EMPTY_FORM: OrgFormValues = {
  * 질문이다.
  */
 export default function OrganizationsView() {
-  const { t, i18n } = useTranslation('solution');
+  const { t } = useTranslation('solution');
   const { t: tc } = useTranslation('common');
   const dispatch = useAppDispatch();
   const navigate = useNavigate();
@@ -364,13 +365,6 @@ export default function OrganizationsView() {
                   <EditToggleBar onCancel={cancelEdit} onSave={() => void saveInline()} saving={inlineSaving} />
                 ) : undefined
               }
-              // 시안 `OrgMasterDetail` 부제 = 「코드 · 생성일 YYYY-MM-DD」.
-              subtitle={[
-                selected.code,
-                `${t('organizations.columns.createdAt')} ${new Date(selected.created_at).toLocaleDateString(i18n.language)}`,
-              ]
-                .filter(Boolean)
-                .join(' · ')}
               onEdit={canWrite ? startEdit : undefined}
               attributes={[
                 {
@@ -403,7 +397,7 @@ export default function OrganizationsView() {
                     }
                   : {
                       label: t('organizations.columns.createdAt'),
-                      value: new Date(selected.created_at).toLocaleDateString(i18n.language),
+                      value: formatDate(selected.created_at),
                     },
                 // 설명은 한 줄이다(시안: "이 조직을 읽는 사람에게 필요한 한 줄") —
                 // 옛 「메모」처럼 본문 절이 아니라 격자의 네 번째 칸.
@@ -456,7 +450,7 @@ export default function OrganizationsView() {
                           cursor: 'pointer',
                           font: 'inherit',
                           color: 'inherit',
-                          bgcolor: 'background.default',
+                          bgcolor: 'probe.bgSubtle',
                           '&:hover': { borderColor: 'primary.main' },
                         }}
                       >

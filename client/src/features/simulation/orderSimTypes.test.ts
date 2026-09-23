@@ -83,7 +83,7 @@ describe('대조', () => {
       }),
     );
     expect(cells).toHaveLength(7);
-    expect(cells.filter((c) => c.pending)).toEqual([]);
+    expect(cells.every((c) => !('pending' in c))).toBe(true);
     expect(cells.find((c) => c.key === 'rejected')?.value).toBe(2);
     expect(cells.find((c) => c.key === 'cancelled')?.value).toBe(1);
     expect(cells.find((c) => c.key === 'deadline_exceeded')?.value).toBe(3);

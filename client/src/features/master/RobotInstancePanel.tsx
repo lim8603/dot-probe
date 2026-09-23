@@ -1,8 +1,8 @@
 import { useCallback, useMemo, useState } from 'react';
-import { type Control, Controller, useForm, useWatch } from 'react-hook-form';
+import { type Control, Controller, useForm, useFormState, useWatch } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { z } from 'zod';
-import { Autocomplete, Box, Chip, MenuItem, Stack, TextField, Typography } from '@mui/material';
+import { Autocomplete, Box, Chip, FormHelperText, MenuItem, Stack, TextField, Typography } from '@mui/material';
 import type { GridColDef } from '@mui/x-data-grid';
 import { useTranslation } from 'react-i18next';
 import { Link as RouterLink } from 'react-router-dom';
@@ -31,6 +31,7 @@ import { useOverlayDocument } from '../layout/useOverlayDocument';
 import { isFixedKind, robotKindOf } from './robotKind';
 import { withUnit } from '../../components/master/withUnit';
 import { fs } from '../../theme/tokens';
+import { actionColumnWidth, fitColumns, useElementWidth } from './useElementWidth';
 
 type RobotModel = components['schemas']['RobotModel'];
 type RobotInstance = components['schemas']['RobotInstance'];
@@ -82,12 +83,15 @@ function selectedPrefix(modelPrefix: string | null | undefined, globalPrefix: st
   return own ? own : globalPrefix;
 }
 
-/** 위치 필드 3종 — 계열이 라벨을 정한다(이동 = 초기 위치 · 고정 = 설치 위치 · 베이스 방향). */
+/** 위치 필드 3종 — 이동 · 고정 계열이 같은 칸이다(절 제목이 「초기 위치」 · 「설치 위치」를 가른다). */
 const POSE_FIELDS = [
-  { name: 'seed_x', mobile: 'robots.instances.form.seedX', fixed: 'robots.instances.form.installX' },
-  { name: 'seed_y', mobile: 'robots.instances.form.seedY', fixed: 'robots.instances.form.installY' },
-  { name: 'seed_theta', mobile: 'robots.instances.form.seedTheta', fixed: 'robots.instances.form.baseTheta' },
+  { name: 'seed_x', label: 'robots.instances.form.seedX' },
+  { name: 'seed_y', label: 'robots.instances.form.seedY' },
+  { name: 'seed_theta', label: 'robots.instances.form.seedTheta' },
 ] as const;
+
+/** 좁은 카드에서 먼저 빠지는 열 — 능력 · 초기 위치 · 조직 순(#212 리뷰 R6). */
+const NARROW_DROP = ['capabilities_override', 'seed_pose', 'organization_id'];
 
 interface Placement {
   solution_id: string;
@@ -145,7 +149,6 @@ function SeedNodePicker({
           const node = doc.nodes.find((n) => n.id === e.target.value);
           if (node) onPick(node.position.x, node.position.y);
         }}
-        helperText={t('robots.instances.form.nodeHelp')}
         sx={{ minWidth: 240 }}
       >
         <MenuItem value="">{t('robots.instances.form.nodeManual')}</MenuItem>
@@ -156,6 +159,18 @@ function SeedNodePicker({
         ))}
       </TextField>
     </Box>
+  );
+}
+
+/** 위치 세 칸 아래 한 줄 — 오류가 있으면 첫 오류, 없으면 「비워 두면 미지정」. */
+function PoseHelpLine({ control }: { control: Control<InstanceFormValues> }) {
+  const { t } = useTranslation('solution');
+  const { errors } = useFormState({ control, name: ['seed_x', 'seed_y', 'seed_theta'] });
+  const message = errors.seed_x?.message ?? errors.seed_y?.message ?? errors.seed_theta?.message;
+  return (
+    <FormHelperText error={!!message} sx={{ mx: 0 }}>
+      {message ?? t('robots.instances.form.seedHelp')}
+    </FormHelperText>
   );
 }
 
@@ -201,6 +216,7 @@ export default function RobotInstancePanel({
     filters: { model_id: model.id },
   });
   const grid = useCrudGridModels(crud);
+  const [boxRef, boxWidth] = useElementWidth();
   const fixed = isFixedKind(robotKindOf(model.robot_kind));
   const [batchOpen, setBatchOpen] = useState(false);
   // 접두어 프리필 순서 = 모델 > 전역 설정(D6 · TASK-180 S10).
@@ -327,7 +343,7 @@ export default function RobotInstancePanel({
         field: 'serial_number',
         headerName: t('robots.instances.columns.serial'),
         flex: 1,
-        minWidth: 170,
+        minWidth: 140,
         renderCell: (params) => {
           const software = softwareOf(params.row as RobotInstance);
           return (
@@ -403,7 +419,7 @@ export default function RobotInstancePanel({
         field: 'placements',
         headerName: t('robots.instances.columns.placement'),
         flex: 1,
-        minWidth: 120,
+        minWidth: 100,
         sortable: false,
         renderCell: (params) => {
           const placements = placementsOf(params.row as RobotInstance);
@@ -450,6 +466,11 @@ export default function RobotInstancePanel({
     ],
     [t, fixed, orgLabel],
   );
+  // 행 액션 = 교체 · 소프트웨어 · 편집 · 삭제(쓰기 권한) 또는 소프트웨어 하나.
+  const visibleColumns = useMemo(
+    () => fitColumns(columns, boxWidth - 2, NARROW_DROP, actionColumnWidth(canWrite ? 4 : 1)),
+    [columns, boxWidth, canWrite],
+  );
 
   const onSubmit = form.handleSubmit(async (values) => {
     // 비문자열 항목까지 합친 결과가 비어 있을 때만 "모델 상속"(null)으로 저장한다.
@@ -469,7 +490,7 @@ export default function RobotInstancePanel({
   });
 
   return (
-    <Box>
+    <Box ref={boxRef}>
       <CrudTable
         header={
           <Stack direction="row" alignItems="center" spacing={1}>
@@ -479,7 +500,7 @@ export default function RobotInstancePanel({
             <Chip label={crud.total} color="primary" variant="outlined" />
           </Stack>
         }
-        columns={columns}
+        columns={visibleColumns}
         rows={crud.items}
         rowCount={crud.total}
         loading={crud.loading}
@@ -541,7 +562,7 @@ export default function RobotInstancePanel({
               label={t('robots.instances.form.serial')}
               required
               error={!!fieldState.error}
-              helperText={fieldState.error?.message ?? t('robots.instances.form.serialHelp')}
+              helperText={fieldState.error?.message}
               autoFocus
             />
           )}
@@ -599,7 +620,7 @@ export default function RobotInstancePanel({
             />
           )}
           <Box sx={{ display: 'flex', gap: 1 }}>
-            {POSE_FIELDS.map(({ name, mobile, fixed: fixedKey }) => (
+            {POSE_FIELDS.map(({ name, label }) => (
               <Controller
                 key={name}
                 name={name}
@@ -607,17 +628,16 @@ export default function RobotInstancePanel({
                 render={({ field, fieldState }) => (
                   <TextField
                     {...field}
-                    {...withUnit(t(fixed ? fixedKey : mobile))}
+                    {...withUnit(t(label), { input: { inputMode: 'decimal' } })}
+                    fullWidth
                     error={!!fieldState.error}
-                    helperText={
-                      fieldState.error?.message ??
-                      (name === 'seed_theta' ? t('robots.instances.form.seedHelp') : undefined)
-                    }
                   />
                 )}
               />
             ))}
           </Box>
+          {/* 세 칸의 도움말 · 오류는 칸 아래 한 줄 — 좁은 칸 안에서 꺾이지 않게(F19). */}
+          <PoseHelpLine control={form.control} />
         </Box>
       </CrudEditFormDialog>
 

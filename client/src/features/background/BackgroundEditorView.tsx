@@ -489,15 +489,16 @@ function EditorBody({
           <Chip variant="outlined" label={t('backgrounds.editor.calibrateOnly')} data-testid="background-editor-raster" />
         )}
         <Box sx={{ flex: 1 }} />
+        {/* 켜짐은 색만이 아니라 글자로도 말한다(규칙 19) — 켜져 있으면 누르는 일이 「끄기」다. */}
         <Button
           variant="outlined"
-          color={ghost ? 'primary' : 'inherit'}
+          color="inherit"
           aria-pressed={ghost}
           data-testid="background-editor-ghost"
           onClick={() => setGhost((prev) => !prev)}
           sx={{ whiteSpace: 'nowrap' }}
         >
-          {t('backgrounds.editor.ghost')}
+          {ghost ? t('backgrounds.editor.ghostOff') : t('backgrounds.editor.ghost')}
         </Button>
         {canWrite && (
           <>
@@ -573,7 +574,7 @@ function EditorBody({
             spacing={2}
             sx={{ flex: 'none', height: 30, px: 1.5, borderTop: 1, borderColor: 'divider', fontSize: fs.caption, color: 'text.secondary' }}
           >
-            <Box sx={{ flex: 1, minWidth: 0, color: 'primary.main', fontWeight: 600 }} data-testid="background-editor-hint">
+            <Box sx={{ flex: 1, minWidth: 0, color: 'text.secondary', fontWeight: 600 }} data-testid="background-editor-hint">
               {hint}
             </Box>
             <Box sx={{ fontVariantNumeric: 'tabular-nums' }}>{formatCoordinate(cursor ? [cursor.x, cursor.y] : undefined)}</Box>

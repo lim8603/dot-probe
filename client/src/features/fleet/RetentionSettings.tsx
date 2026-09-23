@@ -1,17 +1,13 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Box, Button, Chip, Dialog, IconButton, Stack, Typography } from '@mui/material';
+import { Alert, Box, Chip, IconButton, Stack, TextField, Typography } from '@mui/material';
 import { alpha, useTheme } from '@mui/material/styles';
 import {
   Add as AddIcon,
-  CheckCircle as CheckIcon,
-  Close as CloseIcon,
   History as HistoryIcon,
   Info as InfoIcon,
   Lock as LockIcon,
   Remove as RemoveIcon,
   Rewind as RewindIcon,
-  Settings as SettingsIcon,
-  Warning as WarnIcon,
 } from '../../components/icons';
 import { useTranslation } from 'react-i18next';
 
@@ -19,6 +15,12 @@ import { currentAuthToken } from '../../api/client';
 import { usePermission } from '../auth/usePermission';
 import { getRetention, putRetention } from './fleetOpsHistory';
 import { fs } from '../../theme/tokens';
+import FormDialogFrame from '../../components/CrudForm/FormDialogFrame';
+import { unitAdornment } from '../../components/master/withUnit';
+import { RIGHT_INPUT } from '../../components/master/fieldStyles';
+
+/** ± 버튼 — 입력칸과 같은 높이의 외곽선 사각. */
+const STEP_SX = { width: 34, height: 34, border: 1, borderColor: 'divider', borderRadius: 1 } as const;
 
 /** 기본값 — 서버 `RETENTION_DAYS_DEFAULT`(30) / `DEFAULT_REWIND_RETENTION_HOURS`(24)와 같다. */
 const DEFAULT_DAYS = 30;
@@ -73,7 +75,8 @@ export default function RetentionSettings({
   const canEdit = usePermission('fleet:configRetention');
 
   const [loading, setLoading] = useState(true);
-  const [unavailable, setUnavailable] = useState(false);
+  /** 값을 못 읽은 까닭 — `off` = 녹화가 꺼진 관제(503) · `unreachable` = 관제 서버에 닿지 않음. */
+  const [unavailable, setUnavailable] = useState<'off' | 'unreachable' | null>(null);
   const [hist, setHist] = useState('30');
   const [rec, setRec] = useState('24');
   const [appliedDays, setAppliedDays] = useState(DEFAULT_DAYS);
@@ -83,21 +86,21 @@ export default function RetentionSettings({
   const [banner, setBanner] = useState<'' | 'ok' | 'fail'>('');
   const [stamp, setStamp] = useState('');
 
-  // 열릴 때 현재 값을 한 번 읽는다. 503(녹화 미구성)·실패는 unavailable 로 접는다.
+  // 열릴 때 현재 값을 한 번 읽는다. 503 만 「녹화 꺼짐」이고, 나머지 실패는 연결 문제다 — 둘을 섞지 않는다.
   useEffect(() => {
     if (!open) return;
     setBanner('');
     setSaving(false);
     if (!base) {
-      setUnavailable(true);
+      setUnavailable('unreachable');
       setLoading(false);
       return;
     }
     setLoading(true);
-    setUnavailable(false);
+    setUnavailable(null);
     const token = currentAuthToken();
     if (!token) {
-      setUnavailable(true);
+      setUnavailable('unreachable');
       setLoading(false);
       return;
     }
@@ -112,9 +115,10 @@ export default function RetentionSettings({
         setOffsetMinutes(s.boundary_utc_offset_minutes);
         setLoading(false);
       })
-      .catch(() => {
+      .catch((error: unknown) => {
         if (!alive) return;
-        setUnavailable(true);
+        // `getRetention` 은 상태 코드를 `retention:<code>` 로 싣는다 — 연결 거부는 코드가 없다.
+        setUnavailable(error instanceof Error && error.message === 'retention:503' ? 'off' : 'unreachable');
         setLoading(false);
       });
     return () => {
@@ -203,289 +207,120 @@ export default function RetentionSettings({
     [theme, t, hist, rec, histBad, recBad, appliedDays, appliedHours],
   );
 
+  // 푸터 왼쪽 한 줄 — 지금 이 순간의 사유(저장 결과 · 고칠 것 · 저장 안 한 변경).
+  const footerCaption =
+    banner === 'ok' ? (
+      <Box component="span" data-retention-applied sx={{ color: 'success.main', fontWeight: 700 }}>
+        {t('retention.applied', { stamp })}
+      </Box>
+    ) : banner === 'fail' ? (
+      <Box component="span" sx={{ color: 'error.main', fontWeight: 700 }}>
+        {t('retention.saveFailed')}
+      </Box>
+    ) : dirty ? (
+      <Box component="span" sx={{ color: anyBad ? 'error.main' : 'text.secondary', fontWeight: 600 }}>
+        {anyBad ? t('retention.fixToSave') : t('retention.unsaved', { count: dirtyCount })}
+      </Box>
+    ) : undefined;
+
   return (
-    <Dialog
+    <FormDialogFrame
       open={open}
+      title={t('retention.title')}
+      subtitle={t('retention.subtitle')}
+      onSubmit={(e) => {
+        e.preventDefault();
+        void save();
+      }}
       onClose={onClose}
-      maxWidth="sm"
-      fullWidth
-      slotProps={{ paper: { sx: { borderRadius: 3, width: 660, maxWidth: '100%' } } }}
+      busy={saving}
+      footerCaption={footerCaption}
+      cancelLabel={t('retention.cancel')}
+      submitLabel={t('retention.save')}
+      submitDisabled={!canEdit || !dirty || anyBad || unavailable !== null || loading}
     >
-      {/* 헤드 — 톱니 + 제목 + (읽기전용 칩) + 닫기 */}
-      <Stack
-        direction="row"
-        alignItems="flex-start"
-        spacing={1.25}
-        sx={{ px: 2.25, pt: 1.75, pb: 1.5, borderBottom: '1px solid', borderColor: 'divider' }}
-      >
-        <SettingsIcon sx={{ fontSize: 18, color: 'text.secondary', mt: 0.25 }} />
-        <Box sx={{ minWidth: 0, flex: 1 }}>
-          <Typography sx={{ fontSize: fs.panelTitle, fontWeight: 700 }}>{t('retention.title')}</Typography>
-          <Typography sx={{ fontSize: fs.caption, color: 'text.secondary' }}>
-            {t('retention.subtitle')}
-          </Typography>
-        </Box>
-        {!canEdit && (
-          <Chip
-            icon={<LockIcon sx={{ fontSize: 12 }} />}
-            label={t('retention.readOnly')}
-            sx={{ height: 22, fontSize: fs.tag, fontWeight: 700 }}
-          />
-        )}
-        <IconButton
-          onClick={onClose}
-          aria-label={t('retention.close')}
-          sx={{ width: 26, height: 26, borderRadius: '7px', border: '1px solid', borderColor: 'divider' }}
-        >
-          <CloseIcon sx={{ fontSize: 15 }} />
-        </IconButton>
-      </Stack>
+      {unavailable ? (
+        <Typography sx={{ fontSize: fs.body, color: 'text.secondary', py: 3, textAlign: 'center' }} data-retention-unavailable={unavailable}>
+          {unavailable === 'off' ? t('retention.unavailable') : t('retention.unreachable')}
+        </Typography>
+      ) : loading ? (
+        <Typography sx={{ fontSize: fs.body, color: 'text.secondary', py: 3, textAlign: 'center' }}>
+          {t('retention.loading')}
+        </Typography>
+      ) : (
+        <>
+          {/* 스코프 — 어느 관제를 고치는가. 권한이 없으면 같은 자리에서 잠긴 까닭을 말한다. */}
+          <Alert severity="info" icon={<InfoIcon fontSize="inherit" />} sx={{ py: 0.5 }}>
+            <Typography sx={{ fontSize: fs.label, fontWeight: 600 }}>
+              {t('retention.scope', { solution: solutionName || t('retention.scopeFallback') })}
+            </Typography>
+            <Typography sx={{ fontSize: fs.help, color: 'text.secondary' }}>{t('retention.scopeNote')}</Typography>
+          </Alert>
+          {!canEdit && (
+            <Alert severity="warning" icon={<LockIcon fontSize="inherit" />} sx={{ py: 0.5 }}>
+              {t('retention.readOnlyBody')}
+            </Alert>
+          )}
 
-      <Stack spacing={1.75} sx={{ px: 2.25, py: 2 }}>
-        {unavailable ? (
-          <Typography sx={{ fontSize: fs.body, color: 'text.secondary', py: 2, textAlign: 'center' }}>
-            {t('retention.unavailable')}
-          </Typography>
-        ) : loading ? (
-          <Typography sx={{ fontSize: fs.body, color: 'text.secondary', py: 2, textAlign: 'center' }}>
-            {t('retention.loading')}
-          </Typography>
-        ) : (
-          <>
-            {/* 스코프 — 어느 관제(fleet)를 고치는가 */}
-            <Stack
-              direction="row"
-              spacing={1}
-              sx={{
-                alignItems: 'flex-start',
-                p: 1.25,
-                borderRadius: 2,
-                border: '1px solid',
-                borderColor: 'divider',
-                bgcolor: alpha(theme.palette.secondary.main, dark ? 0.1 : 0.06),
-              }}
-            >
-              <InfoIcon sx={{ fontSize: 14, color: 'secondary.main', mt: 0.25, flex: 'none' }} />
-              <Box sx={{ minWidth: 0 }}>
-                <Typography sx={{ fontSize: fs.label, fontWeight: 600, lineHeight: 1.5 }}>
-                  {t('retention.scope', { solution: solutionName || t('retention.scopeFallback') })}
-                </Typography>
-                <Typography sx={{ fontSize: fs.help, color: 'text.secondary', lineHeight: 1.5 }}>
-                  {t('retention.scopeNote')}
-                </Typography>
-              </Box>
-            </Stack>
-
-            {/* 읽기전용 배너 — 관리자 미만 */}
-            {!canEdit && (
-              <Stack
-                direction="row"
-                spacing={1}
-                sx={{
-                  alignItems: 'center',
-                  p: 1.25,
-                  borderRadius: 2,
-                  border: '1px solid',
-                  borderColor: 'divider',
-                  bgcolor: 'action.hover',
-                }}
-              >
-                <LockIcon sx={{ fontSize: 14, color: 'text.secondary', flex: 'none' }} />
-                <Typography sx={{ fontSize: fs.label, color: 'text.secondary' }}>
-                  {t('retention.readOnlyBody')}
+          {/* 두 보존 축 — 같은 꼴의 카드 둘 */}
+          <Box sx={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: 1.5 }}>
+            {fields.map((f) => (
+              <Stack key={f.key} spacing={0.875} sx={{ p: 1.75, borderRadius: 1, border: 1, borderColor: 'divider' }}>
+                <Stack direction="row" alignItems="center" spacing={0.875}>
+                  <f.Icon sx={{ fontSize: 15, color: f.color, flex: 'none' }} />
+                  <Typography sx={{ fontSize: fs.bodyStrong, fontWeight: 700 }}>{f.label}</Typography>
+                  <Chip
+                    label={f.axis}
+                    sx={{ ml: 'auto', height: 18, fontSize: fs.badge, fontWeight: 700, color: f.color, bgcolor: alpha(f.color, dark ? 0.16 : 0.1) }}
+                  />
+                </Stack>
+                <Typography sx={{ fontSize: fs.caption, color: 'text.secondary', lineHeight: 1.5 }}>{f.note}</Typography>
+                <Stack direction="row" alignItems="center" spacing={0.75} sx={{ pt: 0.25 }}>
+                  <IconButton disabled={!canEdit} onClick={() => bump(f.key, -1)} aria-label={t('retention.decrease')} sx={STEP_SX}>
+                    <RemoveIcon sx={{ fontSize: 16 }} />
+                  </IconButton>
+                  <TextField
+                    value={f.value}
+                    disabled={!canEdit}
+                    error={f.err}
+                    onChange={(e) => {
+                      setBanner('');
+                      (f.key === 'hist' ? setHist : setRec)(e.target.value);
+                    }}
+                    sx={{ width: 132 }}
+                    slotProps={{
+                      htmlInput: {
+                        ...RIGHT_INPUT.htmlInput,
+                        inputMode: 'numeric',
+                        'aria-label': f.label,
+                        'data-retention-field': f.key,
+                      },
+                      input: { endAdornment: unitAdornment(f.unit) },
+                    }}
+                  />
+                  <IconButton disabled={!canEdit} onClick={() => bump(f.key, 1)} aria-label={t('retention.increase')} sx={STEP_SX}>
+                    <AddIcon sx={{ fontSize: 16 }} />
+                  </IconButton>
+                </Stack>
+                <Typography sx={{ fontSize: fs.help, color: f.err ? 'error.main' : 'probe.textFaint', fontVariantNumeric: 'tabular-nums' }}>
+                  {f.err ? t('retention.invalid') : f.meta}
                 </Typography>
               </Stack>
-            )}
+            ))}
+          </Box>
 
-            {/* 두 보존 축 — 한 카드 두 필드 */}
-            <Box
-              sx={{
-                display: 'grid',
-                gridTemplateColumns: 'repeat(auto-fit, minmax(272px, 1fr))',
-                gap: 1.5,
-              }}
-            >
-              {fields.map((f) => (
-                <Stack
-                  key={f.key}
-                  spacing={0.875}
-                  sx={{ p: 2, borderRadius: 2.25, border: '1px solid', borderColor: 'divider' }}
-                >
-                  <Stack direction="row" alignItems="center" spacing={0.875}>
-                    <f.Icon sx={{ fontSize: 15, color: f.color, flex: 'none' }} />
-                    <Typography sx={{ fontSize: fs.bodyStrong, fontWeight: 700 }}>{f.label}</Typography>
-                    <Chip
-                      label={f.axis}
-                      sx={{
-                        ml: 'auto',
-                        height: 18,
-                        fontSize: fs.badge,
-                        fontWeight: 700,
-                        color: f.color,
-                        bgcolor: alpha(f.color, dark ? 0.16 : 0.1),
-                      }}
-                    />
-                  </Stack>
-                  <Typography sx={{ fontSize: fs.caption, color: 'text.secondary', lineHeight: 1.5 }}>
-                    {f.note}
-                  </Typography>
-                  <Stack direction="row" alignItems="center" spacing={0.875} sx={{ mt: 0.25 }}>
-                    <IconButton
-                      disabled={!canEdit}
-                      onClick={() => bump(f.key, -1)}
-                      aria-label={t('retention.decrease')}
-                      sx={{ width: 30, height: 34, borderRadius: '7px', border: '1px solid', borderColor: 'divider' }}
-                    >
-                      <RemoveIcon sx={{ fontSize: 14 }} />
-                    </IconButton>
-                    <Box
-                      component="input"
-                      inputMode="numeric"
-                      data-retention-field={f.key}
-                      disabled={!canEdit}
-                      value={f.value}
-                      onChange={(e: React.ChangeEvent<HTMLInputElement>) => {
-                        setBanner('');
-                        (f.key === 'hist' ? setHist : setRec)(e.target.value);
-                      }}
-                      sx={{
-                        width: 74,
-                        height: 34,
-                        px: 1.25,
-                        textAlign: 'right',
-                        borderRadius: '7px',
-                        border: '1px solid',
-                        borderColor: f.err ? 'error.main' : 'divider',
-                        bgcolor: 'background.default',
-                        color: 'text.primary',
-                        font: 'inherit',
-                        fontSize: fs.bodyStrong,
-                        fontWeight: 700,
-                        fontVariantNumeric: 'tabular-nums',
-                        '&:disabled': { color: 'text.secondary', bgcolor: 'action.disabledBackground' },
-                      }}
-                    />
-                    <Typography sx={{ fontSize: fs.label, fontWeight: 700, color: 'text.secondary', flex: 'none' }}>
-                      {f.unit}
-                    </Typography>
-                    <IconButton
-                      disabled={!canEdit}
-                      onClick={() => bump(f.key, 1)}
-                      aria-label={t('retention.increase')}
-                      sx={{ width: 30, height: 34, borderRadius: '7px', border: '1px solid', borderColor: 'divider' }}
-                    >
-                      <AddIcon sx={{ fontSize: 14 }} />
-                    </IconButton>
-                  </Stack>
-                  <Typography
-                    sx={{ fontSize: fs.help, color: 'probe.textFaint', fontVariantNumeric: 'tabular-nums' }}
-                  >
-                    {f.meta}
-                  </Typography>
-                  {f.err && (
-                    <Stack direction="row" alignItems="center" spacing={0.75}>
-                      <WarnIcon sx={{ fontSize: 13, color: 'error.main' }} />
-                      <Typography sx={{ fontSize: fs.help, fontWeight: 700, color: 'error.main' }}>
-                        {t('retention.invalid')}
-                      </Typography>
-                    </Stack>
-                  )}
-                </Stack>
-              ))}
-            </Box>
-
-            {/* 왜 두 값이 다른가 */}
-            <Stack direction="row" spacing={1} sx={{ alignItems: 'flex-start', px: 0.25 }}>
-              <InfoIcon sx={{ fontSize: 14, color: 'probe.textFaint', mt: 0.125, flex: 'none' }} />
-              <Typography sx={{ fontSize: fs.caption, color: 'text.secondary', lineHeight: 1.55 }}>
-                {t('retention.why')}
-              </Typography>
-            </Stack>
-
-            {/* 「오늘」 경계 — 읽기 전용(달력일 고정) */}
-            <Stack
-              direction="row"
-              spacing={1.125}
-              sx={{
-                alignItems: 'center',
-                flexWrap: 'wrap',
-                p: 1.375,
-                borderRadius: 2,
-                border: '1px dashed',
-                borderColor: 'divider',
-                bgcolor: 'action.hover',
-              }}
-            >
-              <LockIcon sx={{ fontSize: 13, color: 'probe.textFaint', flex: 'none' }} />
-              <Typography sx={{ fontSize: fs.caption, fontWeight: 700, color: 'text.secondary' }}>
-                {t('retention.boundary.label')}
-              </Typography>
-              <Typography
-                sx={{ fontSize: fs.label, fontWeight: 700, fontVariantNumeric: 'tabular-nums' }}
-              >
-                {t('retention.boundary.value', {
-                  offset: offsetMinutes == null ? '' : formatOffset(offsetMinutes),
-                })}
-              </Typography>
-              <Typography sx={{ fontSize: fs.help, color: 'probe.textFaint' }}>
-                {t('retention.boundary.note')}
-              </Typography>
-            </Stack>
-          </>
-        )}
-      </Stack>
-
-      {/* 푸터 — 상태 + 취소/저장 */}
-      {!unavailable && !loading && (
-        <Stack
-          direction="row"
-          alignItems="center"
-          spacing={1.25}
-          sx={{ px: 2.25, py: 1.5, borderTop: '1px solid', borderColor: 'divider' }}
-        >
-          {banner === 'ok' && (
-            <Chip
-              color="success"
-              data-retention-applied
-              icon={<CheckIcon sx={{ fontSize: 13 }} />}
-              label={t('retention.applied', { stamp })}
-              sx={{ height: 26, fontSize: fs.chip, fontWeight: 700 }}
-            />
-          )}
-          {banner === 'fail' && (
-            <Chip
-              icon={<WarnIcon sx={{ fontSize: 13 }} />}
-              label={t('retention.saveFailed')}
-              sx={{
-                height: 26,
-                fontSize: fs.chip,
-                fontWeight: 700,
-                color: 'error.main',
-                bgcolor: alpha(theme.palette.error.main, dark ? 0.14 : 0.08),
-              }}
-            />
-          )}
-          {banner === '' && dirty && (
-            <Typography
-              sx={{ fontSize: fs.caption, fontWeight: 600, color: anyBad ? 'error.main' : 'text.secondary' }}
-            >
-              {anyBad ? t('retention.fixToSave') : t('retention.unsaved', { count: dirtyCount })}
+          {/* 「오늘」 경계 — 읽기 전용(달력일 고정). */}
+          <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap" useFlexGap sx={{ px: 1.5, py: 1.25, borderRadius: 1, bgcolor: 'probe.bgSubtle' }}>
+            <LockIcon sx={{ fontSize: 13, color: 'probe.textFaint', flex: 'none' }} />
+            <Typography sx={{ fontSize: fs.caption, fontWeight: 700, color: 'text.secondary' }}>{t('retention.boundary.label')}</Typography>
+            <Typography sx={{ fontSize: fs.label, fontWeight: 700, fontVariantNumeric: 'tabular-nums' }}>
+              {t('retention.boundary.value', { offset: offsetMinutes == null ? '' : formatOffset(offsetMinutes) })}
             </Typography>
-          )}
-          <Box sx={{ flex: 1 }} />
-          <Button variant="outlined" color="inherit" onClick={onClose} sx={{ borderRadius: 2 }}>
-            {t('retention.cancel')}
-          </Button>
-          <Button
-            variant="contained"
-            disabled={!canEdit || !dirty || anyBad || saving}
-            onClick={save}
-            sx={{ borderRadius: 2 }}
-          >
-            {t('retention.save')}
-          </Button>
-        </Stack>
+            <Typography sx={{ fontSize: fs.help, color: 'probe.textFaint' }}>{t('retention.boundary.note')}</Typography>
+          </Stack>
+          <Typography sx={{ fontSize: fs.caption, color: 'text.secondary' }}>{t('retention.why')}</Typography>
+        </>
       )}
-    </Dialog>
+    </FormDialogFrame>
   );
 }

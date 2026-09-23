@@ -9,13 +9,17 @@
  * 좌표계(`C`)만 잠겨 있다 — CRS 는 배경 파이프라인(스트림 B) 소관.
  */
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Link as RouterLink, useParams } from 'react-router-dom';
+import { Link as RouterLink, useNavigate, useParams } from 'react-router-dom';
 import {
   Alert,
   Box,
   Button,
   Chip,
   CircularProgress,
+  Dialog,
+  DialogActions,
+  DialogContent,
+  DialogTitle,
   Divider,
   IconButton,
   Paper,
@@ -29,6 +33,7 @@ import { Layers as LayersIcon, Lock as LockIcon, LockOpen as LockOpenIcon, PushP
 import { useTranslation } from 'react-i18next';
 import { fs } from '../../theme/tokens';
 
+import PageGuide from '../../components/layout/PageGuide';
 import { usePermission } from '../auth/usePermission';
 import { useAppDispatch } from '../../app/hooks';
 import { apiClient } from '../../api/client';
@@ -40,7 +45,16 @@ import LayoutCanvas, {
   type PlaceKind,
   type SelectionKind,
 } from './LayoutCanvas';
-import { deleteItemsCommand, isIdTaken, type LinkEnd, linkEndPatch, nextPortLevel, renameCommand } from './editorCommands';
+import {
+  deleteItemsCommand,
+  isIdTaken,
+  type LinkEnd,
+  linkEndPatch,
+  nextItemId,
+  nextPortLevel,
+  renameCommand,
+  shortId,
+} from './editorCommands';
 import { EquipmentCard, LinkCard, NodeCard, PortCard, ZoneCard } from './editorCards';
 import { EDITOR_TOOLS, OVERLAY_LAYER_ICONS, OVERLAY_LAYER_KEYS, type OverlayLayerKey } from './editorTools';
 import { formatCoordinate, formatScale } from './mapProjection';
@@ -109,7 +123,9 @@ const TOOL_SHORTCUTS: Record<string, CanvasTool> = {
 export default function LayoutEditorView() {
   const { id } = useParams<{ id: string }>();
   const { t } = useTranslation('solution');
+  const { t: tc } = useTranslation('common');
   const dispatch = useAppDispatch();
+  const navigate = useNavigate();
   const canWrite = usePermission('solution:write');
 
   const overlay = useOverlayDocument(id);
@@ -132,6 +148,7 @@ export default function LayoutEditorView() {
         : undefined,
     [background.background, pin.mapId],
   );
+  const backgroundVersion = background.background?.version.version_no ?? null;
   const history = useEditorHistory();
   const { reset } = history;
   const equipmentTypes = useEquipmentTypeNames();
@@ -318,7 +335,7 @@ export default function LayoutEditorView() {
   const nodeName = useCallback(
     (nodeId: string) => {
       const node = doc.nodes.find((n) => n.id === nodeId);
-      return node?.label || nodeId.slice(0, 8);
+      return node?.label || shortId(nodeId);
     },
     [doc.nodes],
   );
@@ -329,11 +346,11 @@ export default function LayoutEditorView() {
       case 'zone':
         return (selected as OverlayZone).name;
       case 'node':
-        return (selected as OverlayNode).label || selection.id.slice(0, 8);
+        return (selected as OverlayNode).label || shortId(selection.id);
       case 'port': {
         const port = selected as OverlayPort;
         const stack = port.level === undefined ? '' : ` · ${port.level}단`;
-        return `${port.label || selection.id.slice(0, 8)}${stack}`;
+        return `${port.label || shortId(selection.id)}${stack}`;
       }
       case 'equipment': {
         const eq = selected as OverlayEquipment;
@@ -349,7 +366,7 @@ export default function LayoutEditorView() {
   const handleDrawZone = useCallback(
     (polygon: Vertex[]) => {
       const zone: OverlayZone = {
-        id: crypto.randomUUID(),
+        id: nextItemId(history.doc, 'zones'),
         name: t('layoutEditor.newZoneName'),
         taxonomy: 'work',
         polygon,
@@ -378,7 +395,7 @@ export default function LayoutEditorView() {
   const placeUnit = useCallback(
     (unit: EquipmentUnit, pose: OverlayPose) => {
       const item: OverlayEquipment = {
-        id: crypto.randomUUID(),
+        id: nextItemId(history.doc, 'equipments'),
         equipment_id: unit.id,
         // 파생값은 화면용 스냅샷 — 저장 봉투에서 벗겨지고 GET 이 다시 채운다.
         label: unit.name,
@@ -429,7 +446,7 @@ export default function LayoutEditorView() {
         if (pickedUnit) placeUnit(pickedUnit, pose);
         return;
       }
-      const itemId = crypto.randomUUID();
+      const itemId = nextItemId(history.doc, 'nodes');
       const item: OverlayNode = { id: itemId, position: pose, constraints: [] };
       history.run({ kind: 'add', collection: 'nodes', item });
       select({ kind, id: itemId });
@@ -459,7 +476,7 @@ export default function LayoutEditorView() {
   const handleAddPort = useCallback(
     (nodeId: string) => {
       const item: OverlayPort = {
-        id: crypto.randomUUID(),
+        id: nextItemId(history.doc, 'ports'),
         node_id: nodeId,
         level: nextPortLevel(history.doc, nodeId),
       };
@@ -471,7 +488,7 @@ export default function LayoutEditorView() {
 
   const handleLink = useCallback(
     (from: string, to: string) => {
-      const item: OverlayLink = { id: crypto.randomUUID(), from, to };
+      const item: OverlayLink = { id: nextItemId(history.doc, 'links'), from, to };
       history.run({ kind: 'add', collection: 'links', item });
       select({ kind: 'link', id: item.id });
     },
@@ -562,6 +579,34 @@ export default function LayoutEditorView() {
     }
   }, [writeUnitPorts, overlay, history.doc, reset, dispatch, t]);
 
+  // 나가기 — 저장하지 않은 변경이 있으면 묻는다(배경 편집기와 같은 셋). 라우터가 data router 가
+  // 아니라 `useBlocker` 가 없으므로, 앱 안 링크(메뉴 · 브레드크럼)는 클릭을 먼저 받아 멈춘다.
+  const [leaveTo, setLeaveTo] = useState<string | null>(null);
+  const requestLeave = (to: string) => {
+    if (history.dirty) setLeaveTo(to);
+    else void navigate(to);
+  };
+  useEffect(() => {
+    if (!history.dirty) return undefined;
+    const warn = (event: BeforeUnloadEvent) => event.preventDefault();
+    const onLinkClick = (event: MouseEvent) => {
+      if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+      const anchor = (event.target as Element | null)?.closest?.('a[href]');
+      if (!(anchor instanceof HTMLAnchorElement) || anchor.target === '_blank') return;
+      const url = new URL(anchor.href);
+      if (url.origin !== window.location.origin || url.pathname === window.location.pathname) return;
+      event.preventDefault();
+      event.stopPropagation();
+      setLeaveTo(`${url.pathname}${url.search}${url.hash}`);
+    };
+    window.addEventListener('beforeunload', warn);
+    document.addEventListener('click', onLinkClick, true);
+    return () => {
+      window.removeEventListener('beforeunload', warn);
+      document.removeEventListener('click', onLinkClick, true);
+    };
+  }, [history.dirty]);
+
   // 키보드 — 도구 단축키, 삭제, Undo/Redo (ui_spec §4.2).
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
@@ -615,7 +660,7 @@ export default function LayoutEditorView() {
 
   return (
     <Stack sx={{ height: '100%', minHeight: 0 }}>
-      {/* 헤더 밴드 — 무엇 위에서 무엇을 편집 중인가 + 저장 상태 */}
+      {/* 헤더 밴드 — 닫기 · 무엇 위에서 무엇을 편집 중인가 + 저장 상태 */}
       <Stack
         direction="row"
         alignItems="center"
@@ -629,28 +674,43 @@ export default function LayoutEditorView() {
           bgcolor: 'background.paper',
         }}
       >
+        <Button
+          variant="outlined"
+          color="inherit"
+          onClick={() => requestLeave(`/solutions/${id}`)}
+          data-testid="layout-editor-close"
+          sx={{ flex: 'none' }}
+        >
+          {tc('action.close')}
+        </Button>
         <Typography variant="subtitle1" fontWeight={700} noWrap>
           {pin.solutionName || t('layoutEditor.untitled')}
         </Typography>
         {pin.lifecycle && (
           <Chip label={t(`solutions.lifecycle.${pin.lifecycle}`, pin.lifecycle)} />
         )}
+        <PageGuide page="layoutEditor" />
         <Divider orientation="vertical" flexItem sx={{ my: 1.5 }} />
         <PushPinIcon sx={{ fontSize: 15, color: 'probe.textFaint' }} />
-        <Typography variant="body2" color="text.secondary" noWrap data-testid="background-pin">
-          {t('layoutEditor.backgroundPin', { name: pin.mapName, hash: pin.shortHash })}
-        </Typography>
+        {/* 배경은 이름 + 버전 번호로 읽는다(규칙 5) — 핀 해시는 툴팁에. */}
+        <Tooltip title={pin.shortHash ? `@${pin.shortHash}` : ''}>
+          <Typography variant="body2" color="text.secondary" noWrap data-testid="background-pin">
+            {backgroundVersion === null
+              ? t('layoutEditor.backgroundPinName', { name: pin.mapName })
+              : t('layoutEditor.backgroundPin', { name: pin.mapName, version: backgroundVersion })}
+          </Typography>
+        </Tooltip>
         <Chip
           variant="outlined"
           label={t('layoutEditor.backgroundReadOnly')}
-          sx={{ height: 20, fontSize: fs.tag }}
+          sx={{ height: 20, fontSize: fs.tag, flex: 'none' }}
         />
         <Box sx={{ flex: 1 }} />
 
         {readOnly ? (
-          <Stack direction="row" alignItems="center" spacing={0.75}>
+          <Stack direction="row" alignItems="center" spacing={0.75} sx={{ minWidth: 0 }} data-testid="layout-editor-locked">
             <LockIcon sx={{ fontSize: 14, color: 'probe.textFaint' }} />
-            <Typography variant="caption" color="probe.textFaint" noWrap>
+            <Typography variant="caption" color="text.secondary" noWrap>
               {lifecycleLocked
                 ? t('layoutEditor.lockedByLifecycle')
                 : t('layoutEditor.lockedByPermission')}
@@ -658,7 +718,8 @@ export default function LayoutEditorView() {
           </Stack>
         ) : (
           <>
-            {/* 이동 잠금 — 열 때마다 잠긴다. 새로 놓기와 영역 꼭짓점 편집은 막지 않는다(C 판단 D). */}
+            {/* 이동 잠금 — 열 때마다 잠긴다. 새로 놓기와 영역 꼭짓점 편집은 막지 않는다(C 판단 D).
+                상태는 자물쇠 모양과 글자가 말한다 — 색은 보조 액션 회색 그대로(규칙 19 · 39). */}
             <Tooltip
               title={
                 moveLocked
@@ -668,12 +729,12 @@ export default function LayoutEditorView() {
             >
               <Button
                 variant="outlined"
-                color={moveLocked ? 'warning' : 'inherit'}
+                color="inherit"
                 startIcon={moveLocked ? <LockIcon fontSize="small" /> : <LockOpenIcon fontSize="small" />}
                 aria-pressed={moveLocked}
                 data-testid="move-lock"
                 onClick={() => setMoveLocked((prev) => !prev)}
-                sx={{ whiteSpace: 'nowrap' }}
+                sx={{ whiteSpace: 'nowrap', flex: 'none' }}
               >
                 {moveLocked ? t('layoutEditor.moveLock.locked') : t('layoutEditor.moveLock.unlocked')}
               </Button>
@@ -683,6 +744,7 @@ export default function LayoutEditorView() {
               fontWeight={600}
               color={history.dirty ? 'warning.main' : 'probe.textFaint'}
               noWrap
+              sx={{ flex: 'none' }}
             >
               {history.dirty ? t('layoutEditor.unsaved') : t('layoutEditor.savedState')}
             </Typography>
@@ -712,6 +774,7 @@ export default function LayoutEditorView() {
               variant="contained"
               disabled={!history.dirty || overlay.saving}
               onClick={() => void handleSave()}
+              sx={{ flex: 'none' }}
             >
               {t('layoutEditor.save')}
             </Button>
@@ -886,48 +949,51 @@ export default function LayoutEditorView() {
             }}
             data-testid="editor-tool-dock"
           >
-            {EDITOR_TOOLS.map((entry) => {
+            {EDITOR_TOOLS.map((entry, index) => {
               const Icon = entry.icon;
+              const groupStart = index > 0 && EDITOR_TOOLS[index - 1].group !== entry.group;
               const viewOnlyTool = entry.id === 'select' || entry.id === 'measure';
               const locked = !entry.available || (readOnly && !viewOnlyTool);
               const active = !locked && entry.id === tool;
               return (
-                <Tooltip
-                  key={entry.id}
-                  title={
-                    entry.available
-                      ? `${t(`layoutEditor.tools.${entry.id}`)} (${entry.shortcut})`
-                      : // 좌표계는 "후속 제공"이 아니라 **다른 화면 소관**이다:
-                        // CRS 는 배경 버전에 고정되고(ADR-028 §6) 배경은 편집기에서
-                        // 읽기 전용이라, 바꾸려면 기준정보에서 새 버전을 발행한다.
-                        entry.id === 'coordinate'
-                        ? t('layoutEditor.tools.coordinateElsewhere')
-                        : t('layoutEditor.tools.comingSoon', {
-                            name: t(`layoutEditor.tools.${entry.id}`),
-                          })
-                  }
-                >
-                  <span>
-                    <IconButton
-                      aria-label={t(`layoutEditor.tools.${entry.id}`)}
-                      disabled={locked}
-                      color={active ? 'primary' : 'default'}
-                      onClick={() => {
-                        if (entry.id === 'delete') handleDelete();
-                        else if (entry.id !== 'coordinate') chooseTool(entry.id);
-                      }}
-                      sx={{
-                        width: 36,
-                        height: 36,
-                        border: 1,
-                        borderColor: active ? 'primary.main' : 'transparent',
-                        bgcolor: active ? 'probe.bgSelected' : undefined,
-                      }}
-                    >
-                      <Icon fontSize="small" />
-                    </IconButton>
-                  </span>
-                </Tooltip>
+                <Stack key={entry.id} direction="row" alignItems="center" sx={{ gap: 0.5 }}>
+                  {groupStart && <Divider orientation="vertical" flexItem sx={{ my: 0.75, mx: 0.25 }} />}
+                  <Tooltip
+                    title={
+                      entry.available
+                        ? `${t(`layoutEditor.tools.${entry.id}`)} (${entry.shortcut})`
+                        : // 좌표계는 "후속 제공"이 아니라 **다른 화면 소관**이다:
+                          // CRS 는 배경 버전에 고정되고(ADR-028 §6) 배경은 편집기에서
+                          // 읽기 전용이라, 바꾸려면 기준정보에서 새 버전을 발행한다.
+                          entry.id === 'coordinate'
+                          ? t('layoutEditor.tools.coordinateElsewhere')
+                          : t('layoutEditor.tools.comingSoon', {
+                              name: t(`layoutEditor.tools.${entry.id}`),
+                            })
+                    }
+                  >
+                    <span>
+                      <IconButton
+                        aria-label={t(`layoutEditor.tools.${entry.id}`)}
+                        disabled={locked}
+                        color={active ? 'primary' : 'default'}
+                        onClick={() => {
+                          if (entry.id === 'delete') handleDelete();
+                          else if (entry.id !== 'coordinate') chooseTool(entry.id);
+                        }}
+                        sx={{
+                          width: 36,
+                          height: 36,
+                          border: 1,
+                          borderColor: active ? 'primary.main' : 'transparent',
+                          bgcolor: active ? 'probe.bgSelected' : undefined,
+                        }}
+                      >
+                        <Icon fontSize="small" />
+                      </IconButton>
+                    </span>
+                  </Tooltip>
+                </Stack>
               );
             })}
           </Paper>
@@ -963,42 +1029,23 @@ export default function LayoutEditorView() {
             <ToggleButton value="overlay">{t('layoutEditor.panel.overlay')}</ToggleButton>
           </ToggleButtonGroup>
 
-          {readOnly && (
-            <Stack
-              direction="row"
-              alignItems="center"
-              spacing={0.75}
-              sx={{ p: 1.25, borderRadius: 1, bgcolor: 'action.hover' }}
-            >
-              <LockIcon sx={{ fontSize: 13, color: 'probe.textFaint' }} />
-              <Typography variant="caption" color="probe.textFaint">
-                {lifecycleLocked
-                  ? t('layoutEditor.lockedByLifecycle')
-                  : t('layoutEditor.lockedByPermission')}
-              </Typography>
-            </Stack>
-          )}
 
           {/* 배치 칸 = 기준정보 개체를 고르고 도면을 눌러 놓는다(시안 §6 · 편집기는 개체를
               만들지 않는다 · ADR-062). 순서는 고르기가 먼저다(C 판단 A). */}
           {panelTab === 'place' && (
-            <Stack spacing={1} data-testid="equipment-picker">
+            <Stack spacing={1} data-testid="equipment-picker" sx={{ flex: 1, minHeight: 0 }}>
               <Typography variant="subtitle2" fontWeight={700}>
                 {t('layoutEditor.picker.title')}
               </Typography>
-              <Typography variant="caption" color="probe.textFaint">
-                {t('layoutEditor.picker.hint')}
-              </Typography>
-              {!readOnly && (
+              {/* 지금 이 순간의 사유만 — 고른 개체가 있을 때 「어디를 누르나」. 방법 설명은 「?」 안내로(규칙 3 · 4). */}
+              {!readOnly && pickedUnit && (
                 <Typography
                   variant="caption"
                   fontWeight={600}
-                  color={pickedUnit ? 'success.main' : 'text.secondary'}
+                  color="primary.main"
                   data-testid="equipment-picker-status"
                 >
-                  {pickedUnit
-                    ? t('layoutEditor.picker.placing', { name: pickedUnit.name })
-                    : t('layoutEditor.picker.pickFirst')}
+                  {t('layoutEditor.picker.placing', { name: pickedUnit.name })}
                 </Typography>
               )}
               {units === null ? (
@@ -1010,7 +1057,7 @@ export default function LayoutEditorView() {
                   {t('layoutEditor.picker.empty')}
                 </Typography>
               ) : (
-                <Stack spacing={0.5} sx={{ maxHeight: 360, overflowY: 'auto' }}>
+                <Stack spacing={0.5} sx={{ flex: 1, minHeight: 0, overflowY: 'auto' }}>
                   {[...units]
                     .map((unit) => {
                       const placedHere = doc.equipments.some((e) => e.equipment_id === unit.id);
@@ -1040,9 +1087,11 @@ export default function LayoutEditorView() {
                           }
                         >
                           <span>
+                            {/* 고른 것만 primary(규칙 39) — 나머지는 회색 외곽선. */}
                             <Button
                               fullWidth
                               variant={picked ? 'contained' : 'outlined'}
+                              color={picked ? 'primary' : 'inherit'}
                               disableElevation
                               disabled={readOnly || placedHere}
                               aria-pressed={picked}
@@ -1051,6 +1100,7 @@ export default function LayoutEditorView() {
                               sx={{
                                 justifyContent: 'space-between',
                                 opacity: placedHere ? 0.55 : 1,
+                                ...(picked ? {} : { borderColor: 'divider' }),
                               }}
                             >
                               {/* 이름이 길면 배지를 덮지 않고 줄임표로 끝난다 — 배지는 제 폭을 지킨다. */}
@@ -1080,15 +1130,18 @@ export default function LayoutEditorView() {
                 </Stack>
               )}
               {moveLocked && !readOnly && (
-                <Typography variant="caption" color="warning.main">
-                  {t('layoutEditor.moveLock.placeHint')}
-                </Typography>
+                <Stack direction="row" alignItems="center" spacing={0.5} sx={{ color: 'text.secondary', flex: 'none' }}>
+                  <LockIcon sx={{ fontSize: 13 }} />
+                  <Typography variant="caption" color="inherit">
+                    {t('layoutEditor.moveLock.placeHint')}
+                  </Typography>
+                </Stack>
               )}
               <Button
                 component={RouterLink}
                 to="/master/equipments"
                 variant="text"
-                sx={{ alignSelf: 'flex-start' }}
+                sx={{ alignSelf: 'flex-start', flex: 'none' }}
               >
                 {t('layoutEditor.picker.register')}
               </Button>
@@ -1242,6 +1295,30 @@ export default function LayoutEditorView() {
               : t('layoutEditor.status.noSelection')}
         </Typography>
       </Stack>
+
+      <Dialog open={leaveTo !== null} onClose={() => setLeaveTo(null)} maxWidth="xs" fullWidth>
+        <DialogTitle sx={{ pb: 0.5 }}>{t('layoutEditor.leaveDialog.title')}</DialogTitle>
+        <DialogContent>
+          <Typography variant="body2">{t('layoutEditor.leaveDialog.message')}</Typography>
+        </DialogContent>
+        <DialogActions sx={{ px: 3, pb: 2 }}>
+          <Button variant="outlined" color="inherit" onClick={() => setLeaveTo(null)}>
+            {tc('action.cancel')}
+          </Button>
+          <Button
+            variant="contained"
+            color="error"
+            data-testid="layout-editor-discard"
+            onClick={() => {
+              const to = leaveTo;
+              setLeaveTo(null);
+              if (to) void navigate(to);
+            }}
+          >
+            {t('layoutEditor.leaveDialog.discard')}
+          </Button>
+        </DialogActions>
+      </Dialog>
     </Stack>
   );
 }

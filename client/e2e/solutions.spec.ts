@@ -154,6 +154,10 @@ test('솔루션 생성→승격→클론→라이브 스위칭 + 이력', async 
   // 배경 핀은 구성 탭 첫 행 한 자리다(머리의 핀 줄은 마스터 1차 수정으로 걷혔다).
   await expect(page.getByTestId('solution-background-pin')).toContainText(mapName);
 
+  // 정의는 「편집」 토글로 카드 안에서 고치고 저장 막대가 한 번에 저장한다(규칙 13 · 14).
+  await detail.getByTestId('detail-edit').click();
+  await expect(detail.getByTestId('detail-editing')).toBeVisible();
+
   // SW 는 **계열**을 선언한다 — 판을 고르는 것은 승격이다 (B47 · ADR-020 §4).
   if (swReady) {
     const swPicker = page.getByTestId('solution-detail').getByPlaceholder('소프트웨어 선택');
@@ -180,6 +184,9 @@ test('솔루션 생성→승격→클론→라이브 스위칭 + 이력', async 
   await page.getByRole('option', { name: SEED.payload }).click();
   await page.keyboard.press('Escape');
   await expect(payloadPicker).not.toContainText('승격 시 head 버전으로 핀합니다');
+  await detail.getByTestId('edit-toggle-save').click();
+  await expect(page.getByText('솔루션을 저장했습니다')).toBeVisible();
+  await expect(detail.getByTestId('edit-toggle-bar')).toHaveCount(0);
 
   // ── 승격 전 오버레이 시드 ────────────────────────────────────────────────
   // A3(#106) 이후 Layout Integrity 는 핀 팩뿐 아니라 **저장된 오버레이의 구조
@@ -462,8 +469,10 @@ test('실행 모드 — 만들 때 묻지 않고 · 구성 탭은 읽기 · 라�
   await expect(segment.getByRole('button', { name: '라이브' })).toBeDisabled();
   await expect(segment.getByRole('button', { name: '시뮬레이션' })).toBeDisabled();
   await expect(runModeRow).toContainText('라이브로 올리는 것은 승격 게이트입니다');
-  // 시뮬레이터는 초안에서 고칠 수 있다(이 개발 DB 에 설치본이 없으면 목록만 비어 있다).
+  // 시뮬레이터는 초안에서 「편집」으로 고친다(이 개발 DB 에 설치본이 없으면 목록만 비어 있다).
+  await page.getByTestId('detail-edit').click();
   await expect(runModeRow.getByRole('combobox', { name: /오더 시뮬레이터/ })).toBeVisible();
+  await page.getByTestId('edit-toggle-bar').getByRole('button', { name: '취소' }).click();
 
   // 배정 탭은 같은 사실을 **읽기로** 비추고, 고치는 자리를 가리킨다.
   await page.getByRole('tab', { name: '로봇 배정' }).click();

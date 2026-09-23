@@ -65,8 +65,7 @@
       "Auto": "等待自动恢复"
     },
     "empty": {
-      "title": "无活动报警",
-      "description": "一切正常 — 当前没有持续的机器人报警。"
+      "title": "无活动报警"
     }
   },
   "stats": {
@@ -133,9 +132,7 @@
     "liveTitle": "未连接实时方案",
     "liveDescription": "将方案升级为实时并启动后，即可在此监控。",
     "timelineTitle": "暂无事件",
-    "timelineDescription": "订单、任务和报警将按时间顺序显示在此处。",
     "rosterTitle": "未收到机器人",
-    "rosterDescription": "机器人连接到车队服务器后，其当前状态将显示在此处。",
     "mapTitle": "尚无底图",
     "mapDescription": "在主数据 > 底图中导入图纸后，将显示在实时地图上。"
   },
@@ -252,11 +249,12 @@
     "reserved": "预约 {{names}}"
   },
   "rewind": {
-    "windowStart": "{{time}}（窗口起点）",
+    "windowStart": "{{time}} 起",
     "now": "现在 {{time}}",
     "heldSeconds": "实时帧暂存 {{n}} 秒",
     "badge": {
       "live": "实时 · 最新帧",
+      "offline": "连接断开",
       "playing": "回放 — {{time}} · {{speed}}× 播放",
       "paused": "回放 — {{time}} · 已暂停"
     },
@@ -270,8 +268,7 @@
     "speedAria": "播放速度",
     "scrubAria": "回放时间轴",
     "eventMarks": "时间轴事件",
-    "connSuffix": "回放中（实时帧暂存）",
-    "unavailable": "回放不可用 — 服务器未配置事件流 (REDIS_URL)",
+    "unavailable": "回放不可用 — 管控服务器未开启录制",
     "loadFailed": "加载回放窗口失败"
   },
   "strip": {
@@ -293,7 +290,6 @@
     "unitOrders": "订单",
     "throughputSub": "任务 {{missions}} · 作业 {{tasks}}",
     "recentAlarm": "最近告警",
-    "pendingEmitter": "无发布方 · 契约待定",
     "rotating": "最近 {{n}} 条 · 轮播"
   },
   "severity": {
@@ -386,12 +382,11 @@
     "open": "保留设置",
     "title": "保留设置",
     "subtitle": "保存后立即生效，无需重启。",
-    "close": "关闭",
-    "readOnly": "只读",
     "readOnlyBody": "修改保留期限需要管理员及以上权限；当前权限只能查看。",
     "unavailable": "该管控视图未开启录制，无法提供保留设置。",
+    "unreachable": "无法连接管控服务器。",
     "loading": "加载中…",
-    "scope": "该值因管控视图而异。当前修改的是「{{solution}}」背后的 fleet 服务器。",
+    "scope": "该值因管控视图而异。当前修改的是「{{solution}}」背后的管控服务器。",
     "scopeFallback": "当前管控视图",
     "scopeNote": "同一方案的其他管控视图不受影响。",
     "history": {
@@ -403,7 +398,7 @@
     "recording": {
       "label": "回放录制保留",
       "axis": "回放 · 短",
-      "note": "Live Rewind 可回溯的时长",
+      "note": "回放可回溯的时长",
       "meta": "生效 {{applied}} 小时 · 默认 24 小时 · 最少 1 小时"
     },
     "unit": {
@@ -420,7 +415,7 @@
       "note": "固定为日历日，不可调整"
     },
     "applied": "已应用 · 无需重启 · {{stamp}}",
-    "saveFailed": "保存失败：fleet 无响应，请重试。",
+    "saveFailed": "保存失败 — 管控服务器无响应，请重试。",
     "fixToSave": "请先修正输入再保存",
     "unsaved": "未保存的更改：{{count}} 项",
     "cancel": "取消",

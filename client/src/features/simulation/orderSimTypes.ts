@@ -305,7 +305,7 @@ export function resultTone(
   }
 }
 
-/** 대조 칸 한 개. `pending` = 계약 부재(#113 A8 관용구 — `*` + "계약 준비 중"). */
+/** 대조 칸 한 개 — 계약에 있는 카운터만 칸이 된다(규칙 30). */
 export type TallyCellKey =
   | 'published'
   | 'accepted'
@@ -318,16 +318,13 @@ export type TallyCellKey =
 export interface TallyCell {
   key: TallyCellKey;
   value: number;
-  pending?: boolean;
 }
 
 /**
  * 대조 7칸.
  *
  * 일곱 칸 전부 실데이터다 — ②-b1(ADR-034)이 `Rejected`·`Cancelled` 를,
- * ③-a(TASK-066)가 `DeadlineExceeded` 를 계약에 넣으면서 `*`(계약 준비 중) 자리가
- * 전부 실수치가 됐다. `pending` 관용구는 구조로 남겨 둔다: 다음에 상설 칸이 될
- * 카운터가 계약보다 화면에 먼저 서야 할 때 이 자리를 쓴다.
+ * ③-a(TASK-066)가 `DeadlineExceeded` 를 계약에 넣었다. 계약보다 먼저 서는 칸은 두지 않는다.
  *
  * `orphaned` 는 여기 없다 — 상설 칸이 아니라 재시작 증상이라(청정 실행에서 0)
  * `unreachable` 처럼 0 이 아닐 때만 뜨는 줄로 뷰가 따로 그린다.

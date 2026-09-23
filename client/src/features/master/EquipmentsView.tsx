@@ -6,10 +6,11 @@ import {
   Alert,
   Box,
   Chip,
-  Divider,
+  Drawer,
   MenuItem,
   Stack,
   TextField,
+  Toolbar,
   Typography,
 } from '@mui/material';
 import type { GridColDef } from '@mui/x-data-grid';
@@ -57,6 +58,9 @@ import { SearchField } from '../../components/master/FilterField';
 import { MONO_FONT } from '../../theme/theme';
 import { fs } from '../../theme/tokens';
 import { withUnit } from '../../components/master/withUnit';
+import { formatDate } from '../../lib/dateFormat';
+import { formatSpecValue, specLabel } from './equipmentSpec';
+import { useElementWidth } from './useElementWidth';
 
 type EquipmentType = components['schemas']['EquipmentType'];
 type UpsertEquipmentType = components['schemas']['UpsertEquipmentType'];
@@ -120,6 +124,18 @@ const EMPTY_FORM: FormValues = {
 const DIM_FIELDS = ['width_mm', 'depth_mm', 'height_mm'] as const;
 const POSITIVE_INT_RE = /^[1-9]\d*$/;
 
+/** 추가 다이얼로그 = 필수 셋(#212 리뷰 R10) — 치수 · 포트 · 제원은 만든 뒤 카드 「편집」에서. */
+interface CreateValues {
+  name: string;
+  kind: string;
+  manufacturer_id: string;
+}
+
+/** 세 칸 폭 — 목록 452 · 속성 카드 440 · 칸 사이 16 둘(`MasterDetailLayout`). */
+const LIST_AND_ASIDE = 452 + 440 + 32;
+/** 가운데 칸(타입 머리 + 개체 표)이 이보다 좁아지면 속성 카드를 오른쪽 드로어로 띄운다(R6). */
+const MIDDLE_MIN = 560;
+
 function optionalInt(raw: string): number | null {
   const s = raw.trim();
   return s ? Number(s) : null;
@@ -161,15 +177,20 @@ function asObject(value: unknown): Record<string, unknown> {
  * 등록된 개체가 따라간다(ADR-066 결정 4). 범용(시스템) 타입은 「편집」이 잠기고 사유가 선다(규칙 18).
  *
  * **세 칸**(Master #201 「설비만 세 칸」 · 7차 Master 스케치): 타입 목록 · 타입 머리 + 개체 목록 ·
- * 고른 개체의 「설비 속성」 카드(`EquipmentUnitCard`, 440 — `MasterDetailLayout.aside`).
+ * 고른 개체의 「설비 속성」 카드(`EquipmentUnitCard`, 440 — `MasterDetailLayout.aside`). 가운데 칸이
+ * 560 보다 좁아지는 창에서는 카드가 오른쪽 드로어로 뜬다(#212 리뷰 R6 — 개체 표의 값 · 액션 열을 지킨다).
+ *
+ * 「+ 추가」는 이름 · 종류 · 제조사만 받는 440 폼이다(R10) — 만들면 카드가 편집으로 열린다.
  */
 export default function EquipmentsView() {
-  const { t, i18n } = useTranslation('solution');
+  const { t } = useTranslation('solution');
   const { t: tc } = useTranslation('common');
   const dispatch = useAppDispatch();
   const canWrite = usePermission('solution:write');
   const crud = useCrudResource<EquipmentType, UpsertEquipmentType>('equipment-types');
-  const { selected, selectedId, toggle } = useMasterDetailSelection(crud.items);
+  const { selected, selectedId, toggle, select } = useMasterDetailSelection(crud.items);
+  const [rootRef, rootWidth] = useElementWidth();
+  const asideAsDrawer = rootWidth > 0 && rootWidth - LIST_AND_ASIDE < MIDDLE_MIN;
   // 세 칸의 오른쪽 = 고른 개체(Master #201 「설비만 세 칸」). 다른 타입을 고르면 카드가 서지 않는다.
   const [selectedUnit, setSelectedUnit] = useState<Equipment | null>(null);
   const [unitRefresh, setUnitRefresh] = useState(0);
@@ -330,10 +351,39 @@ export default function EquipmentsView() {
     setEditingFor(selected.id);
   };
   const cancelEdit = () => setEditingFor(null);
+
+  // ── 추가 = 필수 셋(R10) — 제원 스키마 검증은 카드 편집의 몫이라 폼을 따로 둔다 ──
+  const createSchema = useMemo(
+    () =>
+      z.object({
+        name: z.string().trim().min(1, t('equipments.validation.nameRequired')),
+        kind: z.string().min(1),
+        // 새 타입은 벤더 타입이다 — 범용(시스템) 타입은 시드만 있다.
+        manufacturer_id: z.string().min(1, t('equipments.validation.manufacturerRequired')),
+      }),
+    [t],
+  );
+  const createForm = useForm<CreateValues>({
+    resolver: zodResolver(createSchema),
+    defaultValues: { name: '', kind: 'Charger', manufacturer_id: '' },
+  });
   const openCreate = () => {
     setEditingFor(null);
     edit.openCreate();
+    createForm.reset({ name: '', kind: kindOptions[0], manufacturer_id: '' });
   };
+  // 만든 행을 골라 카드를 편집으로 연다 — 치수 · 포트 · 제원은 거기서. 실패 토스트는 useCrudResource 몫.
+  const onCreate = createForm.handleSubmit(async (values) => {
+    try {
+      const row = await crud.create({ name: values.name.trim(), kind: values.kind, manufacturer_id: values.manufacturer_id });
+      edit.closeDialog();
+      select(row.id);
+      resetForm(row);
+      setEditingFor(row.id);
+    } catch {
+      // 다이얼로그는 유지한다.
+    }
+  });
 
   const { patchFilter } = crud;
   const onNameFilterChange = useDebouncedCallback((value: string) => {
@@ -400,10 +450,8 @@ export default function EquipmentsView() {
           ? '—'
           : String(value);
     if (fields) {
-      return fields.map((f) => ({
-        label: t(`equipments.props.${f.key}`, { defaultValue: f.title ?? f.key }),
-        value: render(spec[f.key]),
-      }));
+      // 숫자는 단위를 붙이고 선택지는 화면 낱말로(F16) — 설비 속성 카드와 같은 글자.
+      return fields.map((f) => ({ label: specLabel(f, f.key, t), value: formatSpecValue(f, f.key, spec[f.key], t) }));
     }
     return Object.entries(spec).map(([key, value]) => ({ label: key, value: render(value) }));
   }, [selected, kindFields, t]);
@@ -425,9 +473,6 @@ export default function EquipmentsView() {
           : {},
     };
   };
-  const onSubmit = form.handleSubmit(async (values) => {
-    await edit.submit(bodyOf(values));
-  });
   const saveInline = form.handleSubmit(async (values) => {
     if (!selected) return;
     setInlineSaving(true);
@@ -485,7 +530,7 @@ export default function EquipmentsView() {
             multiline
             minRows={4}
             error={!!fieldState.error}
-            helperText={fieldState.error?.message ?? t('equipments.form.specJsonHelp')}
+            helperText={fieldState.error?.message}
             slotProps={{ input: { sx: { fontFamily: MONO_FONT, fontSize: fs.body } } }}
           />
         )}
@@ -493,32 +538,57 @@ export default function EquipmentsView() {
     </>
   );
 
+  /** 치수 W · D · H — 축마다 한 칸 + 단위 셀(규칙 25 · R4). 편집 중 격자 칸은 좁아 전폭 줄로 선다. */
+  const dimsEditor = (
+    <Box sx={{ display: 'flex', gap: 1.5, maxWidth: 560 }}>
+      {DIM_FIELDS.map((name) => (
+        <Controller
+          key={name}
+          name={name}
+          control={form.control}
+          render={({ field, fieldState }) => (
+            <TextField
+              {...field}
+              {...withUnit(t(`equipments.form.${name}`), { input: { inputMode: 'numeric' } })}
+              fullWidth
+              error={!!fieldState.error}
+              helperText={fieldState.error?.message}
+            />
+          )}
+        />
+      ))}
+    </Box>
+  );
+
+  const unitCard =
+    selected && unitForType ? (
+      <EquipmentUnitCard
+        key={unitForType.id}
+        unit={unitForType}
+        type={selected}
+        fields={kindFields[selected.kind]}
+        canWrite={canWrite}
+        onClose={() => setSelectedUnit(null)}
+        onSaved={(unit) => {
+          setSelectedUnit(unit);
+          setUnitRefresh((n) => n + 1);
+        }}
+        onSwapped={() => {
+          setSelectedUnit(null);
+          setUnitRefresh((n) => n + 1);
+        }}
+      />
+    ) : null;
+
   const selectedPorts = useMemo(
     () => (selected ? parseCellArray(selected.ports) : EMPTY_CELL_ARRAY),
     [selected],
   );
 
   return (
-    <Box sx={{ px: 3.5, py: 2, height: '100%', boxSizing: 'border-box' }}>
+    <Box ref={rootRef} sx={{ px: 3.5, py: 2, height: '100%', boxSizing: 'border-box' }}>
       <MasterDetailLayout
-        aside={
-          selected && unitForType ? (
-            <EquipmentUnitCard
-              key={unitForType.id}
-              unit={unitForType}
-              type={selected}
-              canWrite={canWrite}
-              onSaved={(unit) => {
-                setSelectedUnit(unit);
-                setUnitRefresh((n) => n + 1);
-              }}
-              onSwapped={() => {
-                setSelectedUnit(null);
-                setUnitRefresh((n) => n + 1);
-              }}
-            />
-          ) : null
-        }
+        aside={asideAsDrawer ? null : unitCard}
         placeholder={{
           title: t('equipments.detail.placeholderTitle'),
           description: t('equipments.detail.placeholderDescription'),
@@ -649,46 +719,15 @@ export default function EquipmentsView() {
                   ) : undefined,
                 },
                 { label: t('equipments.detail.ports'), value: formatPortSummary(selected.ports, t) },
-                {
-                  label: t('equipments.detail.dims'),
-                  value: fmtDim(selected),
-                  editor: editing ? (
-                    // 좁은 칸이라 축 글자 하나 + 단위(운반물 L · W · H 와 같은 꼴). 격자 라벨이 「치수 W × D × H」를 든다.
-                    <Stack direction="row" spacing={0.75}>
-                      {DIM_FIELDS.map((name, i) => (
-                        <Controller
-                          key={name}
-                          name={name}
-                          control={form.control}
-                          render={({ field, fieldState }) => (
-                            <TextField
-                              {...field}
-                              label={['W', 'D', 'H'][i]}
-                              error={!!fieldState.error}
-                              slotProps={{
-                                input: { inputMode: 'numeric', endAdornment: <Typography variant="caption" color="probe.textFaint">mm</Typography> },
-                              }}
-                            />
-                          )}
-                        />
-                      ))}
-                    </Stack>
-                  ) : undefined,
-                },
-                // 제원은 격자 칸으로 읽는다 — 편집 중에는 아래 제원 절이 같은 값을 든다.
-                ...(editing ? [] : selectedSpecs),
-                {
-                  label: t('equipments.columns.createdAt'),
-                  value: new Date(selected.created_at).toLocaleDateString(i18n.language),
-                },
-                {
-                  label: t('equipments.detail.updatedAt'),
-                  value: new Date(selected.updated_at).toLocaleDateString(i18n.language),
-                },
+                // 치수 · 제원은 격자 칸으로 읽는다 — 편집 중에는 아래 전폭 줄 · 제원 절이 같은 값을 든다.
+                ...(editing ? [] : [{ label: t('equipments.detail.dims'), value: fmtDim(selected) }, ...selectedSpecs]),
+                { label: t('equipments.columns.createdAt'), value: formatDate(selected.created_at) },
+                { label: t('equipments.detail.updatedAt'), value: formatDate(selected.updated_at) },
               ]}
               extra={
                 editing ? (
                   <Stack spacing={1.5}>
+                    {dimsEditor}
                     <Box>
                       <Typography variant="subtitle2" sx={{ mb: 0.5 }}>
                         {t('equipments.detail.ports')}
@@ -736,112 +775,64 @@ export default function EquipmentsView() {
         edit={edit}
         createTitle={t('equipments.form.createTitle')}
         editTitle={t('equipments.form.editTitle')}
-        onSubmit={(e) => void onSubmit(e)}
+        onSubmit={(e) => void onCreate(e)}
+        narrow
       >
         <Controller
           name="name"
-          control={form.control}
+          control={createForm.control}
           render={({ field, fieldState }) => (
             <TextField
               {...field}
               label={t('equipments.form.name')}
               required
               error={!!fieldState.error}
-              helperText={fieldState.error?.message ?? t('equipments.form.nameHelp')}
+              helperText={fieldState.error?.message}
               autoFocus
             />
           )}
         />
-        <Box sx={{ display: 'flex', gap: 1.5 }}>
-          <Controller
-            name="kind"
-            control={form.control}
-            render={({ field }) => (
-              <TextField
-                {...field}
-                select
-                fullWidth
-                label={t('equipments.form.kind')}
-                required
-                helperText={t('equipments.form.kindHelp')}
-                onChange={(e) => {
-                  field.onChange(e);
-                  reseedForKind(e.target.value);
-                }}
-              >
-                {kindSelectOptions.map((kind) => (
-                  <MenuItem key={kind} value={kind}>
-                    {kindLabel(kind)}
-                  </MenuItem>
-                ))}
-              </TextField>
-            )}
-          />
-          <Controller
-            name="manufacturer_id"
-            control={form.control}
-            render={({ field, fieldState }) => (
-              <ManufacturerSelect
-                organizations={orgs.organizations}
-                value={field.value}
-                onChange={(value) => field.onChange(value ?? '')}
-                required={!original.isSystem}
-                error={!!fieldState.error}
-                helperText={fieldState.error?.message}
-              />
-            )}
-          />
-        </Box>
-        <Box sx={{ display: 'flex', gap: 1 }}>
-          {DIM_FIELDS.map((name) => (
-            <Controller
-              key={name}
-              name={name}
-              control={form.control}
-              render={({ field, fieldState }) => (
-                <TextField
-                  {...field}
-                  {...withUnit(t(`equipments.form.${name}`), { input: { inputMode: 'numeric' } })}
-                  fullWidth
-                  error={!!fieldState.error}
-                  helperText={fieldState.error?.message}
-                />
-              )}
+        <Controller
+          name="kind"
+          control={createForm.control}
+          render={({ field }) => (
+            <TextField {...field} select fullWidth label={t('equipments.form.kind')} required>
+              {kindOptions.map((kind) => (
+                <MenuItem key={kind} value={kind}>
+                  {kindLabel(kind)}
+                </MenuItem>
+              ))}
+            </TextField>
+          )}
+        />
+        <Controller
+          name="manufacturer_id"
+          control={createForm.control}
+          render={({ field, fieldState }) => (
+            <ManufacturerSelect
+              organizations={orgs.organizations}
+              value={field.value}
+              onChange={(value) => field.onChange(value ?? '')}
+              required
+              error={!!fieldState.error}
+              helperText={fieldState.error?.message}
             />
-          ))}
-        </Box>
-        <Box>
-          {/* 포트 배열의 규칙(가감은 행 · 열 · 단 · 고장은 끈다)은 「?」 드로어 절이 말한다(#195 5.5). */}
-          <Typography variant="subtitle2" sx={{ fontWeight: 600, mb: 0.5 }}>
-            {t('equipments.form.ports')}
-          </Typography>
-          <Controller
-            name="ports"
-            control={form.control}
-            render={({ field }) => (
-              <CellArrayField value={field.value} onChange={field.onChange} cellKind="port" />
-            )}
-          />
-        </Box>
-
-        {/* 타입 제원 섹션 — 스키마 모드 또는 JSON 폴백. */}
-        <Divider sx={{ mt: 0.5 }} />
-        <Box sx={{ display: 'flex', alignItems: 'baseline', gap: 1 }}>
-          <Typography
-            variant="overline"
-            sx={{ fontWeight: 700, letterSpacing: '.06em', color: 'probe.textFaint', lineHeight: 1.6 }}
-          >
-            {t('equipments.form.specSection')}
-          </Typography>
-          <Typography variant="caption" color="probe.textFaint">
-            {t('equipments.form.specSectionCaption')}
-          </Typography>
-        </Box>
-
-        {specEditor}
+          )}
+        />
       </CrudEditFormDialog>
 
       <CrudConfirmDeleteDialog edit={edit} />
+
+      {/* 좁은 창 = 속성 카드가 오른쪽 드로어(R6). 앱 바가 위라 그 높이만큼 비운다(PageGuide 와 같은 관용구). */}
+      <Drawer
+        anchor="right"
+        open={asideAsDrawer && !!unitCard}
+        onClose={() => setSelectedUnit(null)}
+        sx={{ '& .MuiDrawer-paper': { width: 440, maxWidth: '92vw' } }}
+      >
+        <Toolbar />
+        {asideAsDrawer && unitCard}
+      </Drawer>
     </Box>
   );
 }

@@ -31,7 +31,7 @@ test('작업양식 — 빈 골격 추가 → 편집에서 골격 검증 게이�
   // ── 「+ 추가」 = 원본 JSON | 빈 골격. 명칭이 비면 제출이 잠긴다 ──────────────
   await page.getByRole('button', { name: '추가' }).click();
   await expect(dialog.getByText('작업양식 추가')).toBeVisible();
-  await dialog.getByRole('radio', { name: '빈 골격' }).click();
+  await dialog.getByRole('radio', { name: '빈 것에서 시작' }).click();
   await expect(dialog.getByRole('button', { name: '추가' })).toBeDisabled();
   await dialog.getByRole('textbox', { name: '이름', exact: true }).fill(name);
   await dialog.getByRole('button', { name: '추가' }).click();
@@ -51,7 +51,7 @@ test('작업양식 — 빈 골격 추가 → 편집에서 골격 검증 게이�
   await expect(page.getByTestId('edit-toggle-bar')).toBeVisible();
 
   // ── action + 노드({자리}) 채움 → 저장 → 카드가 읽기로 · v2 ───────────────────
-  await page.getByLabel('동작(action)').fill('navigate');
+  await page.getByLabel('동작', { exact: true }).fill('navigate');
   // 노드에 자리를 저작한다 — 서버가 이 target 에서 자리(station)를 파생한다.
   await page.getByLabel('노드').fill('{station}');
   await page.getByTestId('edit-toggle-save').click();
@@ -119,7 +119,7 @@ test('작업양식 — JSON 임포트: 골격 배열 파일 → 스텝 · 자리
   await page.getByRole('button', { name: '추가' }).click();
   await expect(dialog.getByText('작업양식 추가')).toBeVisible();
   // 기본값은 「빈 골격」(🧭 6차 18) — 파일 칸은 임포트를 고른 뒤 선다.
-  await dialog.getByRole('radio', { name: 'JSON 임포트' }).click();
+  await dialog.getByRole('radio', { name: '파일에서 가져오기' }).click();
 
   // 규칙을 어긴 골격은 파일을 고를 때 잡힌다(서버 422 전에).
   await dialog.getByTestId('job-template-file-input').setInputFiles({
@@ -145,7 +145,7 @@ test('작업양식 — JSON 임포트: 골격 배열 파일 → 스텝 · 자리
       }),
     ),
   });
-  await expect(dialog.getByText('총 3개 스텝')).toBeVisible();
+  await expect(dialog.getByText('총 3 스텝')).toBeVisible();
   await expect(dialog.getByRole('textbox', { name: '이름', exact: true })).toHaveValue(name);
   await expect(dialog.getByLabel('설명')).toHaveValue('야간 반송');
   await dialog.getByRole('button', { name: '추가' }).click();

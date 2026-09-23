@@ -65,8 +65,7 @@
       "Auto": "Auto-recovering"
     },
     "empty": {
-      "title": "No active alarms",
-      "description": "All clear — no robot alarms are currently standing."
+      "title": "No active alarms"
     }
   },
   "stats": {
@@ -133,9 +132,7 @@
     "liveTitle": "No live connected",
     "liveDescription": "Promote a solution to live and start it to monitor it here.",
     "timelineTitle": "No events yet",
-    "timelineDescription": "Orders, missions and alarms will stack up here in time order.",
     "rosterTitle": "No robots received",
-    "rosterDescription": "Once robots connect to the fleet server their current state shows up here.",
     "mapTitle": "No background yet",
     "mapDescription": "Import a drawing under Master data > Backgrounds and it will appear on the live map."
   },
@@ -252,11 +249,12 @@
     "reserved": "Reserved {{names}}"
   },
   "rewind": {
-    "windowStart": "{{time}} (window start)",
+    "windowStart": "from {{time}}",
     "now": "Now {{time}}",
     "heldSeconds": "Holding live frames · {{n}}s",
     "badge": {
       "live": "Live · latest frame",
+      "offline": "Disconnected",
       "playing": "Rewind — {{time}} · {{speed}}× playback",
       "paused": "Rewind — {{time}} · paused"
     },
@@ -270,8 +268,7 @@
     "speedAria": "Playback speed",
     "scrubAria": "Rewind timeline",
     "eventMarks": "Timeline events",
-    "connSuffix": "Rewinding (live frames held)",
-    "unavailable": "Rewind unavailable — no event stream configured on the server (REDIS_URL)",
+    "unavailable": "Rewind unavailable — recording is off on the fleet server",
     "loadFailed": "Failed to load the rewind window"
   },
   "strip": {
@@ -282,7 +279,7 @@
     "lowestBattery": "Lowest battery",
     "stalled": "Stalled",
     "stalledSub": "working, zero speed",
-    "noStall": "no stall",
+    "noStall": "none stalled",
     "missionProgress": "Mission progress",
     "missionProgressSub": "{{count}}/{{total}} tasks",
     "noFleet": "no robots",
@@ -293,7 +290,6 @@
     "unitOrders": "orders",
     "throughputSub": "{{missions}} missions · {{tasks}} tasks",
     "recentAlarm": "Recent alarm",
-    "pendingEmitter": "no emitter · contract pending",
     "rotating": "{{n}} recent · rotating"
   },
   "severity": {
@@ -386,12 +382,11 @@
     "open": "Retention settings",
     "title": "Retention settings",
     "subtitle": "Saved values take effect immediately, no restart.",
-    "close": "Close",
-    "readOnly": "Read-only",
     "readOnlyBody": "Editing retention requires Administrator or above; values are visible but locked.",
-    "unavailable": "Recording is off for this control view, so retention settings are unavailable.",
+    "unavailable": "Recording is off for this control view, so there are no retention settings.",
+    "unreachable": "Cannot reach the control server.",
     "loading": "Loading…",
-    "scope": "Per-control-view setting. You are editing the fleet server behind “{{solution}}”.",
+    "scope": "Per-control-view setting. You are editing the control server behind “{{solution}}”.",
     "scopeFallback": "current control view",
     "scopeNote": "Other control views of the same solution are unaffected.",
     "history": {
@@ -403,7 +398,7 @@
     "recording": {
       "label": "Rewind recording retention",
       "axis": "Playback · short",
-      "note": "How far back Live Rewind can scrub",
+      "note": "How far back rewind can go",
       "meta": "In effect {{applied}}h · default 24h · min 1h"
     },
     "unit": {
@@ -420,7 +415,7 @@
       "note": "Fixed to the calendar day, not adjustable"
     },
     "applied": "Applied · no restart · {{stamp}}",
-    "saveFailed": "Save failed: no response from fleet. Please try again.",
+    "saveFailed": "Save failed — the control server did not respond. Please try again.",
     "fixToSave": "Fix the input to save",
     "unsaved": "Unsaved changes: {{count}}",
     "cancel": "Cancel",

@@ -36,6 +36,7 @@ import { OrganizationFilter, OrganizationSelect } from './OrganizationField';
 import { useOrganizations, useOrganizationLabel } from './useOrganizations';
 import { useOrganizationFilter } from './useOrganizationFilter';
 import { SearchField } from '../../components/master/FilterField';
+import { formatDate } from '../../lib/dateFormat';
 import { fs } from '../../theme/tokens';
 
 type BackgroundMap = components['schemas']['Map'];
@@ -113,7 +114,7 @@ function useMapSolutions(mapId: string | null): { rows: Solution[] | null; error
  * 가리지 않도록 클라 타입 별칭만 `BackgroundMap` 을 쓴다.
  */
 export default function BackgroundsView() {
-  const { t, i18n } = useTranslation('solution');
+  const { t } = useTranslation('solution');
   const { t: tc } = useTranslation('common');
   const dispatch = useAppDispatch();
   const canWrite = usePermission('solution:write');
@@ -135,7 +136,14 @@ export default function BackgroundsView() {
   } = useMasterDetailSelection(crud.items, returned?.selectId ?? null);
 
   const [addOpen, setAddOpen] = useState(false);
-  const [wizard, setWizard] = useState<{ seq: number; mapId: string | null; staged: StagedBackground | null } | null>(null);
+  /** 위저드 = 새 버전 전용 전면 화면(규칙 10) — 열려 있으면 목록 · 상세 대신 선다. */
+  const [wizard, setWizard] = useState<{
+    seq: number;
+    mapId: string;
+    mapName: string;
+    nextVersionNo: number;
+    staged: StagedBackground | null;
+  } | null>(null);
   // 탭은 선택 행에 묶인다 — 다른 행을 고르면 「구성」으로 돌아간다.
   const [tabFor, setTabFor] = useState<{ id: string; tab: string } | null>(
     returned?.tab ? { id: returned.selectId, tab: returned.tab } : null,
@@ -307,8 +315,8 @@ export default function BackgroundsView() {
     }
   });
 
-  const openWizard = (mapId: string | null, staged: StagedBackground | null) =>
-    setWizard((prev) => ({ seq: (prev?.seq ?? 0) + 1, mapId, staged }));
+  const openWizard = (target: Omit<NonNullable<typeof wizard>, 'seq'>) =>
+    setWizard((prev) => ({ seq: (prev?.seq ?? 0) + 1, ...target }));
 
   /** 되돌리기 — 배경은 늘 새 버전으로 재발행된다(자산 폴더 공유 · ADR-065 결정 5). */
   const restore = async (row: VersionRow) => {
@@ -345,7 +353,8 @@ export default function BackgroundsView() {
           onStaged={(staged) => {
             setAddOpen(false);
             crud.refresh();
-            openWizard(staged.map.id, staged);
+            // 방금 만든 배경 — 첫 발행이 v1 이다.
+            openWizard({ mapId: staged.map.id, mapName: staged.map.name, nextVersionNo: 1, staged });
           }}
           onBlankCreated={() => {
             setAddOpen(false);
@@ -354,20 +363,20 @@ export default function BackgroundsView() {
         />
       )}
 
-      {wizard && (
+      {wizard ? (
         <BackgroundImportWizard
           // 열 때마다 새로 시작한다 — 리셋 effect 대신 리마운트(J4 선례).
           key={`import-${wizard.seq}`}
-          open
-          maps={crud.items}
-          initialMapId={wizard.mapId}
-          initialStaged={wizard.staged ? { mapId: wizard.staged.map.id, file: wizard.staged.file, analysis: wizard.staged.analysis } : null}
+          mapId={wizard.mapId}
+          mapName={wizard.mapName}
+          nextVersionNo={wizard.nextVersionNo}
+          initialStaged={wizard.staged ? { file: wizard.staged.file, analysis: wizard.staged.analysis } : null}
           onClose={() => setWizard(null)}
           onBrowseList={() => {
             const mapId = wizard.mapId;
             setWizard(null);
             crud.refresh();
-            if (mapId) selectBackground(mapId);
+            selectBackground(mapId);
           }}
           onPublished={() => {
             // 카탈로그 행(소스 종류·파일명·version)이 발행으로 갱신된다.
@@ -375,8 +384,7 @@ export default function BackgroundsView() {
             mapVersions.refresh();
           }}
         />
-      )}
-
+      ) : (
       <MasterDetailLayout
         placeholder={{
           title: t('backgrounds.detail.placeholderTitle'),
@@ -408,6 +416,10 @@ export default function BackgroundsView() {
             }
             onAdd={canWrite ? () => setAddOpen(true) : undefined}
             onDelete={canWrite ? (id) => void edit.openDelete(id) : undefined}
+            // 핀한 솔루션이 있으면 서버가 409 로 막는다 — 누르기 전에 잠그고 사유를 말한다(규칙 18).
+            deleteBlockedReason={(row) =>
+              row.solution_count > 0 ? t('backgrounds.deleteBlocked', { count: row.solution_count }) : null
+            }
           />
         }
         detail={
@@ -482,7 +494,14 @@ export default function BackgroundsView() {
                     <Button
                       variant="contained"
                       startIcon={<UploadIcon />}
-                      onClick={() => openWizard(selectedBackground.id, null)}
+                      onClick={() =>
+                        openWizard({
+                          mapId: selectedBackground.id,
+                          mapName: selectedBackground.name,
+                          nextVersionNo: (latestVersion?.version_no ?? 0) + 1,
+                          staged: null,
+                        })
+                      }
                     >
                       {t('backgrounds.detail.newVersion')}
                     </Button>
@@ -508,31 +527,6 @@ export default function BackgroundsView() {
                     />
                   ) : undefined,
                 },
-                // 설명은 읽기에서 부제가 들고, 편집 중에만 격자 칸으로 선다.
-                ...(editing
-                  ? [
-                      {
-                        label: t('backgrounds.form.description'),
-                        value: '',
-                        editor: (
-                          <Controller
-                            name="description"
-                            control={form.control}
-                            render={({ field }) => (
-                              <TextField
-                                {...field}
-                                fullWidth
-                                multiline
-                                minRows={2}
-                                label={t('backgrounds.form.description')}
-                                placeholder={t('backgrounds.form.descriptionPlaceholder')}
-                              />
-                            )}
-                          />
-                        ),
-                      },
-                    ]
-                  : []),
                 {
                   label: t('backgrounds.detail.sourceFile'),
                   value: latestVersion?.source_filename ?? selectedBackground.cad_source_filename,
@@ -571,10 +565,28 @@ export default function BackgroundsView() {
                 },
                 {
                   label: t('backgrounds.detail.createdAt'),
-                  value: new Date(selectedBackground.created_at).toLocaleDateString(i18n.language),
+                  value: formatDate(selectedBackground.created_at),
                 },
-                // 시안에 있으나 계약에 없는 자리 (#113, 이월 A8).
               ]}
+              // 설명은 읽기에서 부제가 들고, 편집 중에는 격자 뒤 전폭 칸으로 선다(규칙 28 — 늘어나는 칸은 마지막에 넓게).
+              extra={
+                editing ? (
+                  <Controller
+                    name="description"
+                    control={form.control}
+                    render={({ field }) => (
+                      <TextField
+                        {...field}
+                        fullWidth
+                        multiline
+                        minRows={2}
+                        label={t('backgrounds.form.description')}
+                        placeholder={t('backgrounds.form.descriptionPlaceholder')}
+                      />
+                    )}
+                  />
+                ) : undefined
+              }
             >
               {tab === 'versions' ? (
                 <VersionTab
@@ -605,6 +617,7 @@ export default function BackgroundsView() {
           ) : null
         }
       />
+      )}
 
       <CrudConfirmDeleteDialog edit={edit} />
     </Box>

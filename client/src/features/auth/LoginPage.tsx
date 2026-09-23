@@ -155,11 +155,17 @@ export default function LoginPage() {
 
           {status === 'error' && (
             <Typography variant="caption" color="error" sx={{ display: 'block', mt: 2, mb: 1 }}>
-              {authError ?? t('error')}
+              {authError === 'invalidCredentials' ? t('invalidCredentials') : t('error')}
             </Typography>
           )}
 
-          <Button type="submit" fullWidth variant="contained" disabled={status === 'authenticating'} sx={{ mt: 3, py: 1.25, fontWeight: 600 }}>
+          <Button
+            type="submit"
+            fullWidth
+            variant="contained"
+            disabled={status === 'authenticating' || !username.trim() || !password}
+            sx={{ mt: 3, py: 1.25, fontWeight: 600 }}
+          >
             {t('submit')}
           </Button>
 

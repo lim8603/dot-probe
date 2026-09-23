@@ -23,7 +23,7 @@ test('운반물 타입→개체 마스터-디테일 + 추적 게이팅 + 운영 
   cleanup.track('payloads', untracked);
   await cleanup.reclaim();
   await page.goto('/master/payloads');
-  // `exact` — 미선택 안내("운반물를 선택하세요")도 heading 이라 부분일치로는
+  // `exact` — 미선택 안내("운반물을 선택하세요")도 heading 이라 부분일치로는
   // 목록 제목과 구분되지 않는다(#110 2단 마스터-디테일 이후).
   await expect(page.getByRole('heading', { name: '운반물', exact: true })).toBeVisible();
   const dialog = page.getByRole('dialog');
@@ -32,10 +32,10 @@ test('운반물 타입→개체 마스터-디테일 + 추적 게이팅 + 운영 
   await page.getByRole('button', { name: '추가' }).click();
   await expect(dialog.getByText('운반물 타입 추가')).toBeVisible();
   await dialog.getByLabel('이름').fill(tracked);
-  // 치수는 W · D · H 순서(🧭 6차 15) — D 가 서버 `length_mm` 이다.
-  await dialog.getByRole('textbox', { name: 'W', exact: true }).fill('400');
-  await dialog.getByRole('textbox', { name: 'D', exact: true }).fill('300');
-  await dialog.getByRole('textbox', { name: 'H', exact: true }).fill('150');
+  // 치수는 W · D · H 순서(🧭 6차 15) — D 가 서버 `length_mm` 이다. 축마다 단위 셀(R4).
+  await dialog.getByLabel('폭 W (mm)').fill('400');
+  await dialog.getByLabel('깊이 D (mm)').fill('300');
+  await dialog.getByLabel('높이 H (mm)').fill('150');
   await dialog.getByLabel('중량 (kg)').fill('12.5');
   // 적재 방식 = 닫힌 어휘(ADR-074) — 콤보만, 「직접 입력…」 없음. 저장값은 코드, 화면은 라벨.
   await dialog.getByRole('combobox', { name: '적재 방식' }).click();
@@ -45,11 +45,11 @@ test('운반물 타입→개체 마스터-디테일 + 추적 게이팅 + 운영 
   await dialog.getByRole('button', { name: '추가', exact: true }).click();
   await expect(dialog).toBeHidden();
 
-  // 선택 → 개체(인스턴스) 섹션 노출.
+  // 선택 → 개체 섹션 노출.
   await page.getByPlaceholder('이름으로 검색…').fill(tracked);
   await expect(rowByName(page, tracked)).toBeVisible();
   await page.getByRole('gridcell', { name: tracked, exact: true }).click();
-  await expect(page.getByText('개체 (인스턴스)')).toBeVisible();
+  await expect(page.getByRole('heading', { name: '개체', exact: true })).toBeVisible();
   // 상세 속성 = 치수 · 중량 · 적재 방식 (TASK-176 ⑧ · B69 이름).
   // 목록 「치수(mm)」 열 + 상세 값 — 둘 다 단위 없이(🧭 운반물 원장 #204).
   await expect(page.getByText('400 × 300 × 150', { exact: true })).toHaveCount(2);
@@ -171,7 +171,7 @@ test('운반물 타입→개체 마스터-디테일 + 추적 게이팅 + 운영 
   await expect(rowByName(page, untracked)).toBeVisible();
   await page.getByRole('gridcell', { name: untracked, exact: true }).click();
   await expect(page.getByText(/개체 추적을 하지 않습니다/)).toBeVisible();
-  await expect(page.getByText('개체 (인스턴스)')).toHaveCount(0);
+  await expect(page.getByRole('heading', { name: '개체', exact: true })).toHaveCount(0);
 
   // ── 정리: 비추적 타입 삭제 ────────────────────────────────────────────────
   await rowByName(page, untracked).getByRole('button', { name: '삭제' }).click();

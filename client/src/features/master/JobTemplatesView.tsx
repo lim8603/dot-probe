@@ -14,6 +14,7 @@ import ReferenceTable from '../../components/master/ReferenceTable';
 import { pinNoteFor, sortNewestFirst, toVersionRow, type VersionRow } from '../../components/master/versionRows';
 import { downloadJson, fileNameSafe } from '../../components/master/downloadFile';
 import { fs } from '../../theme/tokens';
+import { formatDate } from '../../lib/dateFormat';
 import JobTemplateAddDialog from './JobTemplateAddDialog';
 import MissionSkeletonEditor, { type PackOption } from './MissionSkeletonEditor';
 import {
@@ -119,9 +120,7 @@ function MissionSkeletonChain({
                   color: step.kind === 'PackRef' ? 'secondary.main' : 'text.secondary',
                 }}
               >
-                {step.kind === 'PackRef'
-                  ? t('jobTemplates.detail.kindPackRef')
-                  : t('jobTemplates.detail.kindPrimitive')}
+                {t(`jobTemplates.steps.kinds.${step.kind}`)}
               </Typography>
             </Stack>
             <Typography sx={{ fontSize: fs.body, fontWeight: 600 }}>
@@ -182,7 +181,7 @@ const draftOf = (row: JobTemplate): TemplateDraft => ({
  * 보상)는 TASK-146 이월.
  */
 export default function JobTemplatesView() {
-  const { t, i18n } = useTranslation('solution');
+  const { t } = useTranslation('solution');
   const { t: tc } = useTranslation('common');
   const dispatch = useAppDispatch();
   const canWrite = usePermission('solution:write');
@@ -218,7 +217,8 @@ export default function JobTemplatesView() {
 
   // ── 카드 인라인 편집 — 초안은 로컬(rhf 밖 · 배열/재정렬은 로컬 상태가 단순하다), 「저장」이 PUT ──
   const [draft, setDraft] = useState<TemplateDraft | null>(null);
-  const [stepsTouched, setStepsTouched] = useState(false);
+  // 저장을 한 번 시도한 뒤에만 골격 오류를 보인다(막 추가한 빈 스텝이 붉지 않게).
+  const [saveTried, setSaveTried] = useState(false);
   const [saving, setSaving] = useState(false);
   const dirty = !!selected && draft?.id === selected.id && draft.version === selected.version;
   const current: TemplateDraft | null = selected ? (dirty && draft ? draft : draftOf(selected)) : null;
@@ -236,16 +236,16 @@ export default function JobTemplatesView() {
     if (!selected || !canWrite) return;
     setTabFor({ id: selected.id, tab: 'compose' });
     setEditingFor(selected.id);
-    setStepsTouched(false);
+    setSaveTried(false);
   };
   const cancelEdit = () => {
     setDraft(null);
     setEditingFor(null);
-    setStepsTouched(false);
+    setSaveTried(false);
   };
   const saveInline = async () => {
     if (!selected || !dirty || !draft || !draft.name.trim()) return;
-    setStepsTouched(true);
+    setSaveTried(true);
     if (!isSkeletonValid(draft.steps)) return;
     setSaving(true);
     try {
@@ -454,21 +454,14 @@ export default function JobTemplatesView() {
                         ) : undefined,
                       },
                       { label: t('jobTemplates.columns.version'), value: `v${selected.version}` },
-                      { label: t('jobTemplates.columns.steps'), value: String(current.steps.length) },
-                      {
-                        label: t('jobTemplates.columns.createdAt'),
-                        value: new Date(selected.created_at).toLocaleDateString(i18n.language),
-                      },
-                      {
-                        label: t('jobTemplates.detail.updatedAt'),
-                        value: new Date(selected.updated_at).toLocaleDateString(i18n.language),
-                      },
+                      { label: t('jobTemplates.columns.createdAt'), value: formatDate(selected.created_at) },
+                      { label: t('jobTemplates.detail.updatedAt'), value: formatDate(selected.updated_at) },
                     ]
               }
               actions={
                 !editing && tab === 'compose' ? (
                   <Stack direction="row" spacing={0.5}>
-                    {/* 내보내기 = 추가 다이얼로그의 파일 임포트와 같은 모양(name · description · mission_skeleton) — 왕복한다(#195 8.3). */}
+                    {/* 내보내기 = 추가 다이얼로그의 파일 가져오기와 같은 모양(name · description · mission_skeleton) — 왕복한다(#195 8.3). */}
                     <Button
                       variant="outlined"
                       color="inherit"
@@ -519,13 +512,11 @@ export default function JobTemplatesView() {
                     <Box>
                       <MissionSkeletonEditor
                         steps={current.steps}
-                        onChange={(next) => {
-                          patchDraft({ steps: next });
-                          setStepsTouched(true);
-                        }}
+                        onChange={(next) => patchDraft({ steps: next })}
                         packs={packs}
+                        showErrors={saveTried}
                       />
-                      {stepsTouched && !stepsValid && (
+                      {saveTried && !stepsValid && (
                         <Alert severity="error" sx={{ mt: 1 }}>
                           {t('jobTemplates.steps.invalid')}
                         </Alert>
@@ -533,9 +524,16 @@ export default function JobTemplatesView() {
                     </Box>
                   ) : (
                     <Box>
-                      <Typography variant="subtitle2" sx={{ mb: 1.25 }}>
-                        {t('jobTemplates.detail.skeletonTitle')}
-                      </Typography>
+                      {/* 스텝 수는 제목 옆 배지가 든다(작업지시서와 같은 꼴). */}
+                      <Stack direction="row" spacing={1} sx={{ alignItems: 'center', mb: 1.25 }}>
+                        <Typography variant="subtitle2">{t('jobTemplates.steps.title')}</Typography>
+                        <Chip
+                          label={current.steps.length}
+                          color="primary"
+                          variant="outlined"
+                          sx={{ height: 20, fontSize: fs.tag, fontWeight: 700 }}
+                        />
+                      </Stack>
                       <MissionSkeletonChain key={selected.id} steps={current.steps} packNameById={packNameById} />
                     </Box>
                   )}

@@ -1,4 +1,4 @@
-import { useRef } from 'react';
+import { useRef, useState } from 'react';
 import {
   Box,
   Button,
@@ -11,6 +11,7 @@ import {
 import { Add as AddIcon, ArrowDownward as ArrowDownwardIcon, ArrowUpward as ArrowUpwardIcon, DeleteOutline as DeleteOutlineIcon } from '../../components/icons';
 import RowIconButton from '../../components/CrudTable/RowIconButton';
 import { useTranslation } from 'react-i18next';
+import { fs } from '../../theme/tokens';
 import {
   type SkeletonStep,
   type StepKind,
@@ -28,6 +29,8 @@ interface Props {
   onChange: (steps: SkeletonStep[]) => void;
   /** 선택 가능한 작업지시서(머리 id) — PackRef 스텝의 셀렉트 옵션. */
   packs: PackOption[];
+  /** 저장을 시도했다 — 손대지 않은 스텝의 오류도 보인다. */
+  showErrors?: boolean;
 }
 
 /**
@@ -37,9 +40,11 @@ interface Props {
  * 셀렉트). 재정렬은 #095 `InstructionStepEditor` 와 동일하게 위/아래 이동 버튼
  * (의존성 없이 접근 가능·E2E 가능). 시각적 DAG(분기·동기·보상)는 TASK-146 이월.
  */
-export default function MissionSkeletonEditor({ steps, onChange, packs }: Props) {
+export default function MissionSkeletonEditor({ steps, onChange, packs, showErrors = false }: Props) {
   const { t } = useTranslation('solution');
   const nextKey = useRef(0);
+  // 오류는 손을 댄(포커스가 떠난) 스텝부터 — 막 추가한 빈 스텝이 입력 전부터 붉지 않게.
+  const [touched, setTouched] = useState<ReadonlySet<string>>(new Set());
 
   const addStep = () => {
     nextKey.current += 1;
@@ -67,10 +72,15 @@ export default function MissionSkeletonEditor({ steps, onChange, packs }: Props)
 
   return (
     <Box>
-      <Stack direction="row" alignItems="center" justifyContent="space-between" sx={{ mb: 1 }}>
-        <Typography variant="subtitle1" sx={{ fontWeight: 600 }}>
-          {t('jobTemplates.steps.title')}
-        </Typography>
+      <Stack direction="row" alignItems="center" spacing={1} sx={{ mb: 1 }}>
+        <Typography variant="subtitle2">{t('jobTemplates.steps.title')}</Typography>
+        <Chip
+          label={steps.length}
+          color="primary"
+          variant="outlined"
+          sx={{ height: 20, fontSize: fs.tag, fontWeight: 700 }}
+        />
+        <Box sx={{ flex: 1 }} />
         <Button variant="outlined" color="inherit" startIcon={<AddIcon />} onClick={addStep}>
           {t('jobTemplates.steps.add')}
         </Button>
@@ -92,11 +102,17 @@ export default function MissionSkeletonEditor({ steps, onChange, packs }: Props)
       ) : (
         <Stack spacing={1.5}>
           {steps.map((step, index) => {
-            const invalid = !isStepValid(step);
-            const targetInvalid = targetHasEmptyPlaceholder(step.target);
+            const shown = showErrors || touched.has(step.key);
+            const invalid = shown && !isStepValid(step);
+            const targetInvalid = shown && targetHasEmptyPlaceholder(step.target);
             return (
               <Box
                 key={step.key}
+                onBlur={(e) => {
+                  if (!e.currentTarget.contains(e.relatedTarget as Node | null) && !touched.has(step.key)) {
+                    setTouched(new Set(touched).add(step.key));
+                  }
+                }}
                 sx={{
                   border: '1px solid',
                   borderColor: invalid ? 'error.main' : 'divider',
@@ -120,7 +136,6 @@ export default function MissionSkeletonEditor({ steps, onChange, packs }: Props)
                   {step.kind === 'Primitive' ? (
                     <TextField
                       label={t('jobTemplates.steps.action')}
-                      placeholder={t('jobTemplates.steps.actionPlaceholder')}
                       value={step.action}
                       onChange={(e) => patchStep(index, { action: e.target.value })}
                       error={invalid && !targetInvalid}
@@ -161,7 +176,7 @@ export default function MissionSkeletonEditor({ steps, onChange, packs }: Props)
                   </RowIconButton>
                 </Stack>
 
-                {/* 노드 — 리터럴 id 이거나 `{자리}`(오더가 채운다). 빈 자리 `{}` 는 막는다. */}
+                {/* 노드 — 노드 이름이거나 `{자리}`(오더가 채운다). 빈 자리 `{}` 는 막는다. */}
                 <TextField
                   fullWidth
                   label={t('jobTemplates.steps.target')}

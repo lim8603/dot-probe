@@ -2,7 +2,7 @@
   "app": {
     "brand": "Probe",
     "brandSub": "Fleet Console",
-    "notifications": "Notifications"
+    "alarms": "Active alarms"
   },
   "nav": {
     "section": {
@@ -45,9 +45,9 @@
     "breadcrumb": "Breadcrumb"
   },
   "connection": {
-    "connected": "Connected",
-    "connecting": "Connecting",
-    "disconnected": "Disconnected"
+    "connected": "Fleet server connected",
+    "connecting": "Connecting to fleet server",
+    "disconnected": "Fleet server disconnected"
   },
   "language": "Language",
   "theme": {
@@ -60,11 +60,7 @@
     "retry": "Try again"
   },
   "placeholder": {
-    "comingSoon": "This view is coming soon."
-  },
-  "pendingContract": {
-    "value": "Not in the contract yet",
-    "legend": "* Items marked with an asterisk exist in the screen design but not yet in the server contract — this slot fills in once the contract does."
+    "comingSoon": "Coming soon"
   },
   "user": {
     "menu": "User menu"

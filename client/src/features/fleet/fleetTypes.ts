@@ -16,6 +16,16 @@ export type PoseSource = 'live' | 'seed' | 'unknown';
 /** 로스터 상태 — 판정 주체는 서버(wire.rs `roster_status`). 클라는 표시만 한다. */
 export type RobotStatus = components['schemas']['RobotStatus'];
 
+const ROBOT_STATUSES: readonly RobotStatus[] = ['Ready', 'Working', 'Charging', 'Fault', 'Offline'];
+
+/**
+ * 프레임의 상태 문자열 → 아는 값만 통과, 나머지는 null(「알 수 없음」).
+ * 분리 이전 되감기 세그먼트나 새 서버 값이 색 표를 벗어나면 화면 전체가 넘어진다.
+ */
+export function toRobotStatus(value: unknown): RobotStatus | null {
+  return ROBOT_STATUSES.includes(value as RobotStatus) ? (value as RobotStatus) : null;
+}
+
 /** 타임라인 레인 — 운영현황 필터 칩과 1:1 (ui_spec §3.2.2). */
 export type EventCategory = components['schemas']['EventCategory'];
 

@@ -15,7 +15,7 @@ import { apiToken } from './helpers';
  */
 
 /**
- * 이름 칸 안에 「표준 템플릿」 칩이 함께 서므로(🧭 2026-09-20 답 1) 셀 전체 텍스트로는
+ * 이름 칸 아래 보조 줄(「표준 템플릿 · 방향」 — F10)이 함께 서므로 셀 전체 텍스트로는
  * 정확 일치가 안 된다 — 이름 요소 하나로 행을 고른다(공용 `rowByName` 의 규약 판).
  */
 function rowByName(page: Page, name: string) {
@@ -59,9 +59,11 @@ test('규약 마스터-디테일 — 표준 템플릿 읽기 전용 · 템플릿
   await detail.getByRole('button', { name: '설비 → 로봇' }).click();
   await expect(detail.locator('[data-protocol-signal="MAT"]')).toBeVisible();
   await expect(detail.locator('[data-protocol-bit="MAT"]')).toContainText('b4');
-  // 표준 템플릿에는 편집·삭제가 없다 — 복제만. 삭제는 목록 행 끝 휴지통 하나이고(icon-map §19),
+  // 표준 템플릿은 복제만 — 「편집」은 잠기고 사유 툴팁이 선다(F11). 삭제는 목록 행 끝 휴지통 하나이고(icon-map §19),
   // 표준 템플릿 행은 그 휴지통이 **보이되 꺼져** 있다(자리를 비우지 않는다 — 🧭 6차 8).
   await expect(page.locator('[data-protocol-action="clone"]')).toBeVisible();
+  await expect(page.getByTestId('detail-edit-locked')).toBeVisible();
+  await expect(page.getByTestId('detail-edit')).toHaveCount(0);
   const systemTrash = rowByName(page, '프로브 표준 이재 RF').getByRole('button', { name: '삭제' });
   await expect(systemTrash).toBeVisible();
   await expect(systemTrash).toBeDisabled();
@@ -73,7 +75,6 @@ test('규약 마스터-디테일 — 표준 템플릿 읽기 전용 · 템플릿
   // ── 템플릿에서 생성: 다이얼로그에는 격자가 없다(회신 A) — 만들면 상세 카드가 열린다 ──
   await page.getByRole('button', { name: '추가' }).click();
   await expect(dialog.getByText('규약 추가')).toBeVisible();
-  await expect(dialog.getByText('만들면 상세 카드가 열립니다')).toBeVisible();
   await dialog.getByLabel('출발 템플릿').click();
   await page.getByRole('option', { name: '프로브 표준 이재 RF' }).click();
   await expect(dialog.locator('[data-protocol-stage]')).toHaveCount(0);
@@ -98,7 +99,7 @@ test('규약 마스터-디테일 — 표준 템플릿 읽기 전용 · 템플릿
   await expect(page.getByTestId('edit-toggle-note')).toHaveText('핀한 솔루션이 없어 v1 제자리에서 저장됩니다');
   await expect(page.getByTestId('edit-toggle-save')).toBeDisabled();
   // 최빈 실패 단계(2 · 설비 준비)의 타임아웃을 현장값으로 → 저장 → 카드가 읽기로 돌아온다.
-  await authoring.locator('[data-protocol-stage="2"]').getByLabel('타임아웃(초)').fill('240');
+  await authoring.locator('[data-protocol-stage="2"]').getByLabel('타임아웃').fill('240');
   await expect(page.getByTestId('edit-toggle-save')).toBeEnabled();
   await page.getByTestId('edit-toggle-save').click();
   await expect(page.getByTestId('edit-toggle-bar')).toHaveCount(0);
@@ -112,7 +113,7 @@ test('규약 마스터-디테일 — 표준 템플릿 읽기 전용 · 템플릿
   await expect(rowByName(page, created)).toContainText('없음');
   // 방금 만든 행은 이미 선택돼 있다(같은 행을 또 누르면 토글로 닫힌다) — 목록에 나타나면
   // 목록 행(서버 최신)이 카드를 채우므로 저장된 240 이 격자에 보인다.
-  await expect(page.locator('[data-protocol-editor="readonly"] [data-protocol-stage="2"]')).toContainText('240s');
+  await expect(page.locator('[data-protocol-editor="readonly"] [data-protocol-stage="2"]')).toContainText('240 s');
   // 「버전」 탭 — 제자리 저장이라 v1 한 행(현재 · 발행자 admin · 출처 저장) · 최신 행엔 되돌리기 없음.
   await page.getByTestId('detail-tab-versions').click();
   const versions = page.getByRole('table', { name: '규약 버전' });

@@ -73,8 +73,8 @@ export default function PortLayout({
   /** 로봇 적재 자리처럼 방향이 뜻이 없는 칸이면 끈다. */
   showDirection?: boolean;
   /**
-   * 고르기 손짓을 적은 한 줄 — **고칠 수 있을 때만** 선다. 읽기 화면에서는 칸이 스스로
-   * 말하고 안내 문장을 두지 않는다(디자인 4차 M1 · M6).
+   * 고르기 손짓(shift 연속 · ctrl 다중 …) — **고칠 수 있을 때만** 격자의 툴팁으로 선다. 칸 아래 설명 줄은
+   * 두지 않는다(#212 리뷰 R5 · 디자인 4차 M1 · M6).
    */
   showHelp?: boolean;
   testId?: string;
@@ -200,6 +200,7 @@ export default function PortLayout({
       <Box
         role="grid"
         aria-label={t('cellArray.gridLabel')}
+        title={showHelp ? t('cellArray.gridHelp') : undefined}
         onMouseLeave={() => {
           drag.current = null;
         }}
@@ -293,11 +294,6 @@ export default function PortLayout({
           }),
         ])}
       </Box>
-      {showHelp && (
-        <Typography variant="caption" color="probe.textFaint">
-          {t('cellArray.gridHelp')}
-        </Typography>
-      )}
     </Stack>
   );
 }

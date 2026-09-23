@@ -7,7 +7,6 @@ import {
   Box,
   Chip,
   FormControlLabel,
-  InputAdornment,
   MenuItem,
   Stack,
   Switch,
@@ -37,7 +36,8 @@ import { useAppDispatch } from '../../app/hooks';
 import { notificationEnqueued } from '../ui/uiSlice';
 import { ApiError, type components } from '../../api/types';
 import { SearchField } from '../../components/master/FilterField';
-import { withUnit } from '../../components/master/withUnit';
+import { unitAdornment, withUnit } from '../../components/master/withUnit';
+import { formatDate } from '../../lib/dateFormat';
 
 type Payload = components['schemas']['Payload'];
 type UpsertPayload = components['schemas']['UpsertPayload'];
@@ -103,7 +103,7 @@ function formatDims(p: Payload): string | null {
  * 이 초안을 든다 — 다이얼로그를 열면 카드 초안은 버린다.
  */
 export default function PayloadsView() {
-  const { t, i18n } = useTranslation('solution');
+  const { t } = useTranslation('solution');
   const { t: tc } = useTranslation('common');
   const dispatch = useAppDispatch();
   const canWrite = usePermission('solution:write');
@@ -292,7 +292,7 @@ export default function PayloadsView() {
           label={label}
           error={!!fieldState.error}
           helperText={fieldState.error?.message}
-          slotProps={{ input: { inputMode: 'decimal', endAdornment: <InputAdornment position="end" className="probe-unit">{unit}</InputAdornment> } }}
+          slotProps={{ input: { inputMode: 'decimal', endAdornment: unitAdornment(unit) } }}
         />
       )}
     />
@@ -325,6 +325,27 @@ export default function PayloadsView() {
   );
   const handlingEditor = () => kindEditor('handling', t('payloads.form.handling'), HANDLING_KINDS, (code) => handlingLabel(t, code));
   const labelRuleEditor = () => kindEditor('label_rule', t('payloads.form.labelRule'), LABEL_RULE_KINDS, (code) => labelRuleLabel(t, code));
+  /** 치수 W · D · H — 축마다 한 칸 + 단위 셀(규칙 25 · R4). 추가 다이얼로그와 카드 편집이 같은 꼴이다. */
+  const dimsEditor = (
+    <Box sx={{ display: 'flex', gap: 1.5, maxWidth: 560 }}>
+      {DIM_KEYS.map((key) => (
+        <Controller
+          key={key}
+          name={key}
+          control={form.control}
+          render={({ field, fieldState }) => (
+            <TextField
+              {...field}
+              {...withUnit(t(`payloads.form.${key}`), { input: { inputMode: 'numeric' } })}
+              fullWidth
+              error={!!fieldState.error}
+              helperText={fieldState.error?.message}
+            />
+          )}
+        />
+      ))}
+    </Box>
+  );
   const suggestEditor = (name: 'material', label: string) => (
     <Controller
       name={name}
@@ -424,29 +445,8 @@ export default function PayloadsView() {
           }
           attributes={[
             // 시안 순서 = 치수 · 중량 · 적재 방식 · 인식 방식(B69 이름). 재질·부피·등록일은 뒤에.
-            {
-              label: t('payloads.detail.dimensions'),
-              value: formatDims(selectedPayload),
-              editor: editing ? (
-                <Stack direction="row" spacing={0.75}>
-                  {DIM_KEYS.map((key) => (
-                    <Controller
-                      key={key}
-                      name={key}
-                      control={form.control}
-                      render={({ field, fieldState }) => (
-                        <TextField
-                          {...field}
-                          label={t(`payloads.form.${key}`)}
-                          error={!!fieldState.error}
-                          slotProps={{ input: { inputMode: 'numeric' } }}
-                        />
-                      )}
-                    />
-                  ))}
-                </Stack>
-              ) : undefined,
-            },
+            // 편집 중 치수는 격자 칸이 좁아 아래 전폭 줄이 든다(R4 — 축마다 단위 셀).
+            ...(editing ? [] : [{ label: t('payloads.detail.dimensions'), value: formatDims(selectedPayload) }]),
             {
               label: t('payloads.detail.weight'),
               value: selectedPayload.weight_kg != null ? `${selectedPayload.weight_kg} kg` : null,
@@ -474,12 +474,13 @@ export default function PayloadsView() {
             },
             {
               label: t('payloads.columns.createdAt'),
-              value: new Date(selectedPayload.created_at).toLocaleDateString(i18n.language),
+              value: formatDate(selectedPayload.created_at),
             },
           ]}
           extra={
             editing ? (
-              <Stack spacing={1}>
+              <Stack spacing={1.5}>
+                {dimsEditor}
                 <Controller
                   name="handling_notes"
                   control={form.control}
@@ -538,29 +539,7 @@ export default function PayloadsView() {
             />
           )}
         />
-        {/* 치수 W · D · H — 축 태그 셋, 단위는 라벨 「치수(mm)」 하나가 든다(🧭 운반물 원장 #204). */}
-        <Typography variant="caption" color="text.secondary" sx={{ mb: -1 }}>
-          {t('payloads.detail.dimensions')}
-        </Typography>
-        <Box sx={{ display: 'flex', gap: 1.5 }}>
-          {DIM_KEYS.map((key) => (
-            <Controller
-              key={key}
-              name={key}
-              control={form.control}
-              render={({ field, fieldState }) => (
-                <TextField
-                  {...field}
-                  label={t(`payloads.form.${key}`)}
-                  fullWidth
-                  error={!!fieldState.error}
-                  helperText={fieldState.error?.message}
-                  slotProps={{ input: { inputMode: 'numeric' } }}
-                />
-              )}
-            />
-          ))}
-        </Box>
+        {dimsEditor}
         <Box sx={{ display: 'flex', gap: 1.5 }}>
           <Controller
             name="weight_kg"

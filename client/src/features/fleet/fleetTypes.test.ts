@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { parseFleetUpdate } from './fleetTypes';
+import { parseFleetUpdate, toRobotStatus } from './fleetTypes';
 
 const ROBOT = {
   robot_id: 'a4f0c6f2-0000-0000-0000-000000000001',
@@ -65,5 +65,14 @@ describe('parseFleetUpdate (ADR-025 런타임 가드)', () => {
     ['missions 누락', { sim_time_ms: 1, robots: [], events: [] }],
   ])('형태가 어긋난 프레임(%s)을 버린다', (_label, frame) => {
     expect(parseFleetUpdate(frame)).toBeNull();
+  });
+});
+
+describe('toRobotStatus', () => {
+  it('아는 값만 통과시키고 나머지는 null 로 내린다', () => {
+    expect(toRobotStatus('Working')).toBe('Working');
+    expect(toRobotStatus('Offline')).toBe('Offline');
+    expect(toRobotStatus('Navigating')).toBeNull();
+    expect(toRobotStatus(undefined)).toBeNull();
   });
 });

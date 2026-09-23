@@ -18,7 +18,7 @@ type UpsertJobTemplate = components['schemas']['UpsertJobTemplate'];
 /**
  * 작업양식 「+ 추가」 다이얼로그 (디자인 2차 A · 시안 `JobTemplateMasterDetail`).
  *
- * 첫 칸 「원본」 = **JSON 임포트 | 빈 골격**. 파일이면 서버가 주는 `JobTemplate` 꼴이나
+ * 첫 줄 「원본」 = **빈 것에서 시작 | 파일에서 가져오기**. 파일이면 서버가 주는 `JobTemplate` 꼴이나
  * 골격 배열을 읽어 `mission_skeleton` 을 싣고(빈 이름 · 설명은 파일 값으로), 빈 골격이면
  * 스텝 없는 양식이 선다. 스텝 편집은 상세의 「편집」(`MissionSkeletonEditor`)에서 한다.
  * 「조직」 칸은 시안에 없지만 편집 폼 · 필터가 조직을 이미 다루므로 생성에서도 받는다.
@@ -103,7 +103,7 @@ export default function JobTemplateAddDialog({
       busy={busy}
       submitLabel={tc('action.add')}
       submitDisabled={!canSubmit}
-      // 파일 임포트에는 안내 줄이 없다(🧭 5차 · P2) — 빈 골격만 「스텝은 카드의 「편집」에서」를 든다.
+      // 파일 가져오기에는 안내 줄이 없다(🧭 5차 · P2) — 빈 골격만 「스텝은 카드의 「편집」에서」를 든다.
       footerCaption={source === 'file' ? undefined : t('jobTemplates.add.blankFoot')}
     >
       <SourceChoice
@@ -111,16 +111,8 @@ export default function JobTemplateAddDialog({
         value={source}
         onChange={setSource}
         options={[
-          {
-            key: 'blank',
-            label: t('jobTemplates.add.sourceBlank'),
-            help: t('jobTemplates.add.sourceBlankHelp'),
-          },
-          {
-            key: 'file',
-            label: t('jobTemplates.add.sourceFile'),
-            help: t('jobTemplates.add.sourceFileHelp'),
-          },
+          { key: 'blank', label: t('jobTemplates.add.sourceBlank') },
+          { key: 'file', label: t('jobTemplates.add.sourceFile') },
         ]}
       />
       <TextField

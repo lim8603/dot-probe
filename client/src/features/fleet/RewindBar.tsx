@@ -6,6 +6,7 @@ import {
   PlayArrow as PlayIcon,
   Sensors as LiveIcon,
   Settings as SettingsIcon,
+  WifiOff as OfflineIcon,
 } from '../../components/icons';
 import { useTranslation } from 'react-i18next';
 
@@ -39,6 +40,8 @@ export interface RewindBarProps {
   windowEndMs: number;
   /** 라이브 최신 sim time — "지금" 라벨·보류 카운터. null 이면 프레임 미수신. */
   liveNowMs: number | null;
+  /** 관제 소켓이 붙어 있는가 — 끊기면 라이브 신호(초록 · 「지금」 · 힌트)를 내린다. */
+  connected?: boolean;
   /**
    * sim 시각 → 벽시계(epoch ms) 변환 (#119 Master 지시 — 표기는 로컬시간).
    * null 반환 = 벽시계 미상(구 프레임) → sim 시계로 폴백.
@@ -72,6 +75,7 @@ export default function RewindBar({
   windowStartMs,
   windowEndMs,
   liveNowMs,
+  connected = true,
   toWall,
   robotName,
   events,
@@ -88,6 +92,8 @@ export default function RewindBar({
   const theme = useTheme();
   const dark = theme.palette.mode === 'dark';
   const isLive = mode === 'live';
+  // 끊긴 라이브 — 마지막 프레임이 남아 있어도 「최신」이라고 말하지 않는다.
+  const offline = isLive && !connected;
   const trackRef = useRef<HTMLDivElement | null>(null);
 
   // 트랙이 표현하는 창 — 라이브에서는 "지금"을 우단으로 한 표시용 창이다
@@ -145,7 +151,8 @@ export default function RewindBar({
     [isLive, onEnter, onScrub, playheadMs, trackEnd],
   );
 
-  const accent = isLive ? theme.palette.success.main : REWIND_ACCENT;
+  const liveColor = offline ? theme.palette.text.disabled : theme.palette.success.main;
+  const accent = isLive ? liveColor : REWIND_ACCENT;
   const railBg = theme.palette.probe.fillNeutral;
 
   // 시각 표기 — 로컬시간 우선(#119), 벽시계를 모르면 sim 시계 폴백.
@@ -164,7 +171,9 @@ export default function RewindBar({
     [toWall],
   );
 
-  const badgeText = isLive
+  const badgeText = offline
+    ? t('rewind.badge.offline')
+    : isLive
     ? t('rewind.badge.live')
     : mode === 'playing'
       ? t('rewind.badge.playing', { time: clockOf(playheadMs), speed })
@@ -192,7 +201,7 @@ export default function RewindBar({
     >
       {/* ── 트랙 행 ── */}
       <Stack direction="row" alignItems="center" spacing="10px">
-        <Typography sx={{ fontSize: '10.5px', color: 'probe.textFaint', fontVariantNumeric: 'tabular-nums' }}>
+        <Typography sx={{ fontSize: '10.5px', color: 'probe.textFaint', fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap' }}>
           {t('rewind.windowStart', { time: shortOf(trackStart) })}
         </Typography>
         <Box
@@ -227,9 +236,7 @@ export default function RewindBar({
               top: 10,
               height: 6,
               borderRadius: '3px',
-              bgcolor: isLive
-                ? alpha(theme.palette.success.main, dark ? 0.42 : 0.28)
-                : REWIND_ACCENT,
+              bgcolor: isLive ? alpha(liveColor, dark ? 0.42 : 0.28) : REWIND_ACCENT,
             }}
           />
           {/* 보류 구간(핸들→우단, 되감기만) — 해칭 + 카운터 */}
@@ -356,7 +363,7 @@ export default function RewindBar({
               width: '2.5px',
               height: 18,
               borderRadius: '2px',
-              bgcolor: 'success.main',
+              bgcolor: offline ? 'text.disabled' : 'success.main',
               zIndex: 5,
             }}
           />
@@ -379,16 +386,19 @@ export default function RewindBar({
             }}
           />
         </Box>
-        <Typography
-          sx={{
-            fontSize: '10.5px',
-            fontWeight: 700,
-            color: isLive ? 'success.main' : 'text.disabled',
-            fontVariantNumeric: 'tabular-nums',
-          }}
-        >
-          {t('rewind.now', { time: shortOf(liveNowMs ?? trackEnd) })}
-        </Typography>
+        {!offline && (
+          <Typography
+            sx={{
+              fontSize: '10.5px',
+              fontWeight: 700,
+              color: isLive ? 'success.main' : 'probe.textFaint',
+              fontVariantNumeric: 'tabular-nums',
+              whiteSpace: 'nowrap',
+            }}
+          >
+            {t('rewind.now', { time: shortOf(liveNowMs ?? trackEnd) })}
+          </Typography>
+        )}
       </Stack>
 
       {/* ── 컨트롤 행 ── */}
@@ -435,8 +445,9 @@ export default function RewindBar({
                 fontSize: '11px',
                 fontWeight: 700,
                 fontVariantNumeric: 'tabular-nums',
-                color: speed === value ? 'common.white' : 'text.secondary',
-                bgcolor: speed === value ? REWIND_ACCENT : 'transparent',
+                // 라이브는 배속이 쉬는 상태라 고른 칸도 회색이다 — 주황은 되감기의 색.
+                color: speed === value && !isLive ? 'common.white' : 'text.secondary',
+                bgcolor: speed === value ? (isLive ? 'action.selected' : REWIND_ACCENT) : 'transparent',
               }}
             >
               {value}×
@@ -453,11 +464,19 @@ export default function RewindBar({
             height: 25,
             px: '10px',
             gap: '6px',
+            flex: 'none',
+            whiteSpace: 'nowrap',
             borderRadius: '13px',
             fontSize: '11.5px',
             fontWeight: 700,
             fontVariantNumeric: 'tabular-nums',
-            ...(isLive
+            ...(offline
+              ? {
+                  color: 'text.secondary',
+                  bgcolor: 'action.hover',
+                  border: `1px solid ${theme.palette.divider}`,
+                }
+              : isLive
               ? {
                   color: 'success.main',
                   bgcolor: alpha(theme.palette.success.main, dark ? 0.16 : 0.09),
@@ -470,20 +489,28 @@ export default function RewindBar({
                 }),
           }}
         >
-          {isLive ? <LiveIcon sx={{ fontSize: 13 }} /> : <HistoryIcon sx={{ fontSize: 13 }} />}
+          {offline ? (
+            <OfflineIcon sx={{ fontSize: 13 }} />
+          ) : isLive ? (
+            <LiveIcon sx={{ fontSize: 13 }} />
+          ) : (
+            <HistoryIcon sx={{ fontSize: 13 }} />
+          )}
           <span>{badgeText}</span>
         </Stack>
         {/* 「지금 꺼진 것」 알약 버튼의 자리(🧭 5차) — 오버라이드는 맵이 들고 있어 `OffObjectsBadge` 가
             포털로 여기 들어온다. 라이브 배지와 같은 기하(높이 25 · radius 13). */}
-        <Box data-rewind-off-slot sx={{ display: 'flex', alignItems: 'center' }} />
-
-        <Box sx={{ flex: 1 }} />
+        <Box data-rewind-off-slot sx={{ display: 'flex', alignItems: 'center', flex: 'none' }} />
 
         {isLive ? (
-          <Typography sx={{ fontSize: '11.5px', color: 'probe.textFaint' }}>
-            {t('rewind.liveHint')}
+          <Typography noWrap sx={{ flex: 1, minWidth: 0, textAlign: 'right', fontSize: '11.5px', color: 'probe.textFaint' }}>
+            {offline ? '' : t('rewind.liveHint')}
           </Typography>
         ) : (
+          <Box sx={{ flex: 1 }} />
+        )}
+
+        {!isLive && (
           <ButtonBase
             onClick={onExit}
             sx={{
@@ -496,6 +523,8 @@ export default function RewindBar({
               bgcolor: 'primary.main',
               boxShadow: '0 1px 4px rgba(0,0,0,.18)',
               gap: '6px',
+              flex: 'none',
+              whiteSpace: 'nowrap',
             }}
           >
             <LiveIcon sx={{ fontSize: 14 }} />

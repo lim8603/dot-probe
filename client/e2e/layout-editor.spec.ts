@@ -253,6 +253,8 @@ test('레이아웃 편집기 — OL 캔버스 렌더 + 배경 핀 + 상태바', 
   await expect(page.getByText(seed.solutionName)).toBeVisible();
   await expect(page.getByTestId('background-pin')).toContainText(`배경 ${seed.mapName}`);
   await expect(page.getByText('읽기 전용')).toBeVisible();
+  // 방법 설명은 본문이 아니라 「?」 안내에 있다(규칙 3).
+  await expect(page.getByRole('button', { name: '페이지 안내' })).toBeVisible();
 
   // 레이어 패널이 시드한 영역 개수를 읽는다.
   await expect(page.getByTestId('zones-layer-count')).toHaveText('2');
@@ -374,6 +376,37 @@ test('레이아웃 편집기 — Undo/Redo 가 그리기를 되돌린다', async
 });
 
 
+test('레이아웃 편집기 — 저장하지 않은 변경은 나가기 전에 묻는다 · 「닫기」는 솔루션으로', async ({
+  page,
+  request,
+}) => {
+  const token = await apiToken(request);
+  const auth = { headers: { authorization: `Bearer ${token}` } };
+  const seed = await seedSolution(request, auth, 'leave');
+
+  await page.goto(`/solutions/${seed.solutionId}/layout`);
+  const canvas = page.getByTestId('layout-canvas');
+  await expect(canvas.locator('.ol-viewport canvas').first()).toBeVisible();
+
+  // 새 노드 ID 는 종류 접두 + 일련번호다(R26) — 상태줄이 그 이름을 읽는다.
+  const box = (await canvas.boundingBox())!;
+  await selectTool(page, '노드', '클릭으로 노드 배치, Esc 취소');
+  await page.mouse.click(box.x + box.width * 0.4, box.y + box.height * 0.5);
+  await expect(page.getByTestId('nodes-layer-count')).toHaveText('1');
+  await expect(page.getByText('선택: 노드 "N-001"')).toBeVisible();
+
+  // 메뉴로 나가려 하면 묻는다 — 취소하면 그대로 남는다.
+  await page.getByRole('link', { name: '관제', exact: true }).first().click();
+  await expect(page.getByText('저장하지 않은 변경이 있습니다 — 나가면 사라집니다')).toBeVisible();
+  await page.getByRole('button', { name: '취소' }).click();
+  await expect(page).toHaveURL(new RegExp(`/solutions/${seed.solutionId}/layout$`));
+
+  // 「닫기」도 같은 확인을 거쳐 솔루션 상세로 돌아간다.
+  await page.getByTestId('layout-editor-close').click();
+  await page.getByTestId('layout-editor-discard').click();
+  await expect(page).toHaveURL(new RegExp(`/solutions/${seed.solutionId}$`));
+});
+
 test('레이아웃 편집기 — 노드 배치 → 링크 연결 → 저장 → 서버 반영 (TASK-059B)', async ({
   page,
   request,
@@ -485,7 +518,8 @@ test('레이아웃 편집기 — 포트·설비 배치 → 저장 → 서버 반
   await expect(picker).toBeVisible();
   const unitRow = page.getByTestId('equipment-picker-row').filter({ hasText: unitName });
   await expect(unitRow.getByText('미배치')).toBeVisible();
-  await expect(page.getByTestId('equipment-picker-status')).toContainText('개체를 고른 뒤');
+  // 고르기 전에는 사유 줄이 없다 — 방법 설명은 「?」 안내에 있다(규칙 3 · 4).
+  await expect(page.getByTestId('equipment-picker-status')).toHaveCount(0);
   await unitRow.click();
   await expect(page.getByTestId('equipment-picker-status')).toContainText(unitName);
   await expect(page.getByText('도면을 눌러 고른 개체를 놓습니다, Esc 취소')).toBeVisible();
@@ -944,11 +978,8 @@ test.describe('레이아웃 편집기 — RBAC 읽기 전용', () => {
       // 조회는 산다 — 시드한 영역이 레이어 패널에 읽힌다.
       await expect(page.getByTestId('zones-layer-count')).toHaveText('1');
 
-      // 헤더: 권한 잠금 캡션이 뜨고 저장/Undo/Redo 는 렌더되지 않는다.
-      // (캡션은 헤더 + 속성 패널 두 곳에 정상 렌더 — first 로 strict 중복 회피)
-      await expect(
-        page.getByText('편집 권한이 없습니다 (solution:write 필요)').first(),
-      ).toBeVisible();
+      // 헤더: 권한 잠금 캡션이 한 곳(머리 띠)에 뜨고 저장/Undo/Redo 는 렌더되지 않는다.
+      await expect(page.getByTestId('layout-editor-locked')).toHaveText('편집 권한이 없습니다');
       await expect(page.getByRole('button', { name: '저장', exact: true })).toHaveCount(0);
 
       // 도구 레일: 조회 도구(선택·측정)만 살고 편집 도구는 잠긴다.

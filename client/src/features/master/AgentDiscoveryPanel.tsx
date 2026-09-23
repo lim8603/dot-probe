@@ -20,6 +20,7 @@ import { OrganizationSelect } from './OrganizationField';
 import { useOrganizations } from './useOrganizations';
 import { SW_HOST_KINDS, formatFileSize, type SwHostKind } from './swPackageMeta';
 import { MONO_FONT } from '../../theme/theme';
+import { SearchField } from '../../components/master/FilterField';
 import { fs } from '../../theme/tokens';
 
 type AgentCandidate = components['schemas']['AgentCandidate'];
@@ -66,7 +67,7 @@ interface Props {
 /**
  * agent 발견 · 승인 (TASK-160 슬라이스 2 · ADR-047).
  *
- * 인스턴스 목록을 **손으로 만들지 않는다.** Solution 이 브로드캐스트·mDNS 로
+ * 설치본 목록을 **손으로 만들지 않는다.** Solution 이 브로드캐스트·mDNS 로
  * 묻고, 각 호스트의 `probe-agent` 가 답한다. 목록에 없는 응답자가 여기 뜬다.
  *
  * # 승인이 정하는 셋
@@ -349,12 +350,7 @@ export default function AgentDiscoveryPanel({ head, onApproved }: Props) {
         <Stack spacing={1} sx={{ flex: 1, minHeight: 0, px: 1, py: 1 }}>
           {head}
             <Stack direction="row" spacing={1} sx={{ alignItems: 'center' }}>
-              <TextField
-                fullWidth
-                placeholder={t('software.discovery.searchPlaceholder')}
-                value={query}
-                onChange={(e) => setQuery(e.target.value)}
-              />
+              <SearchField placeholder={t('software.discovery.searchPlaceholder')} onChange={setQuery} />
               <Button variant="outlined" color="inherit" onClick={rescan} disabled={scanning}>
                 {t(scanning ? 'software.discovery.scanning' : 'software.discovery.rescan')}
               </Button>
@@ -791,7 +787,6 @@ export default function AgentDiscoveryPanel({ head, onApproved }: Props) {
                         required
                         disabled={!draft.releaseId}
                         label={t('software.instances.hostOs')}
-                        helperText={t('software.discovery.osHelp')}
                         value={draft.artifactId}
                         onChange={(e) => setDraft({ ...draft, artifactId: e.target.value })}
                       >
@@ -828,9 +823,6 @@ export default function AgentDiscoveryPanel({ head, onApproved }: Props) {
                         {t('software.discovery.approveHint')}
                       </Typography>
                     </Stack>
-                    <Typography sx={{ fontSize: fs.caption, color: 'probe.textFaint', lineHeight: 1.6 }}>
-                      {t('software.discovery.noteKindOnce')}
-                    </Typography>
                     {draft.manual && (
                       <Typography
                         sx={{

@@ -13,14 +13,12 @@
     },
     "add": {
       "source": "来源",
-      "sourceFile": "导入包文件",
-      "sourceFileHelp": "原样回传服务器下发的包 JSON",
-      "sourceBlank": "空白草稿",
-      "sourceBlankHelp": "不带步骤开始，在详情中补充",
+      "sourceFile": "从文件导入",
+      "sourceBlank": "从空白开始",
       "namePlaceholder": "例：拣选标准流程 B",
-      "file": "包文件",
+      "file": "文件",
       "stepCount": "{{count}} 个步骤",
-      "fileFoot": "导入的指导包将成为 v1",
+      "fileFoot": "导入的指导书将成为 v1",
       "blankFoot": "空草稿将成为 v1",
       "errors": {
         "notJson": "该文件无法按 JSON 读取",
@@ -35,10 +33,7 @@
       "name": "名称",
       "save": "保存",
       "saved": "已保存",
-      "delete": "删除",
-      "deleted": "已删除",
       "conflict": "已被他处先行修改 — 已重新加载最新内容",
-      "lastEdited": "最后修改：{{when}}",
       "readonlyViewer": "只读 — 您没有编辑权限",
       "pinnedBy": "固定 {{count}}",
       "referencedHint": "有解决方案引用此指导书，无法删除",
@@ -56,7 +51,7 @@
       "body": "指令正文",
       "bodyPlaceholder": "在指定货架前停车并扫描二维码以确认位置。",
       "charCount": "{{count}} 字 · 机器人以自然语言解释执行",
-      "category": "类别（可选）",
+      "category": "类别",
       "categoryNone": "无",
       "categories": {
         "move": "移动",
@@ -64,15 +59,13 @@
         "manipulate": "操作",
         "verify": "确认"
       },
-      "attach": "添加附件",
-      "attachHint": "照片 · 图纸 · 检查表（后续支持）",
       "moveUp": "上移",
-        "edit": "编辑步骤",
-        "collapse": "收起",
-        "bodyEmpty": "请输入指令正文",
+      "edit": "编辑步骤",
+      "collapse": "收起",
+      "bodyEmpty": "请输入指令正文",
       "moveDown": "下移",
       "delete": "删除步骤",
-      "countCaption": "共 {{count}} 步 · 保存时更新哈希"
+      "countCaption": "共 {{count}} 步"
     }
   },
   "organizations": {
@@ -154,16 +147,10 @@
       "createTitle": "添加设备类型",
       "editTitle": "编辑设备类型",
       "name": "类型名称",
-      "nameHelp": "用于识别厂商型号的名称（例：高速充电器 C2）",
       "kind": "种类",
-      "kindHelp": "下方规格项随种类而变化",
-      "kindLocked": "通用类型的种类不可更改",
       "specSection": "类型规格",
-      "specSectionCaption": "该类型的所有个体共享",
       "noSchema": "该种类没有规格架构 — 请直接编辑 JSON。",
       "specJson": "规格 JSON",
-      "specJsonHelp": "保存时校验是否为有效 JSON",
-      "manufacturerHelp": "厂商类型必须选择制造商 — 仅通用（系统）类型可留空",
       "width_mm": "宽 W (mm)",
       "depth_mm": "深 D (mm)",
       "height_mm": "高 H (mm)",
@@ -188,9 +175,7 @@
       "transfer_direction": "输送方向"
     },
     "propHelp": {
-      "rated_power_kw": "最大充电输出",
       "supported_voltage_v": "兼容机器人的电池电压",
-      "connector_type": "物理连接方式",
       "auto_docking": "允许机器人自动对接此充电器",
       "belt_width_mm": "有效输送宽度",
       "drive_speed_mps": "额定输送速度",
@@ -227,23 +212,13 @@
         "organization": "所属组织",
         "capabilities": "能力",
         "registeredAt": "登记日期",
-        "ports": "货口",
         "placement": "安装位置"
       },
       "form": {
-        "createTitle": "添加 {{type}} 个体",
-        "editTitle": "编辑设备个体",
         "name": "名称",
-        "nameHelp": "现场名称或资产编号（例：STK-02）",
-        "capabilities": "能力",
-        "capabilitiesHelp": "从列表中选择；目录之外的厂商能力请以 x- 开头",
-        "propertiesJson": "个体属性",
-        "propertiesJsonHelp": "仅适用于这一台的值（可选）— 共享规格由类型承载",
-        "typeSwap": "更换类型",
-        "typeSwapHelp": "端口随新类型的格位变化，相同键的设置保留",
-        "typeSwapNone": "该种类（{{kind}}）尚无实际型号 — 请先在基础数据中登记类型",
-        "typeSwapGeneric": "（通用 · 系统提供）"
+        "extraProperties": "其他属性"
       },
+      "deleteBlocked": "已布置在 {{count}} 个布局中",
       "card": {
         "title": "设备属性",
         "edit": "编辑"
@@ -264,13 +239,9 @@
         "disabledCount": "停用 {{count}}",
         "none": "无货口",
         "alias": "别名",
-        "level": "层",
         "commId": "通信 ID",
         "use": "使用",
-    "key": "键",
-    "pickHint": "点击端口可修改别名、层、方向、偏移与协议",
-    "disabledText": "未使用",
-    "commIdMissing": "必填"
+        "commIdMissing": "必填"
       },
       "unplaced": "未布置",
       "morePlacements": "另 {{count}} 处",
@@ -281,29 +252,21 @@
       "placeholderTitle": "请选择设备类型",
       "placeholderDescription": "在左侧列表中选择类型，即可查看其规格和以该类型登记的个体。",
       "updatedAt": "更新日期",
-      "noSpecs": "未登记规格",
       "systemLocked": "通用（系统提供）类型不可修改",
-      "saveNote": "指向该类型的 {{count}} 个个体显示会随之变化 — 端口阵列在添加类型时确定",
       "on": "启用",
       "off": "停用",
       "ports": "端口阵列",
-      "noPorts": "无端口",
       "dims": "尺寸 W × D × H"
     },
     "ports": {
       "summary": "{{count}} 端口 · {{rows}}×{{cols}}",
-      "levels": "{{levels}} 层",
-      "none": "无端口"
+      "levels": "{{levels}} 层"
     }
   },
   "swPackages": {
-    "title": "SW 软件包",
     "verified": "已验证",
     "columns": {
-      "name": "名称",
       "version": "版本",
-      "target": "目标设备类型",
-      "hash": "SHA-256",
       "size": "大小",
       "createdAt": "注册日期",
       "os": "操作系统"
@@ -320,29 +283,21 @@
     },
     "filterPlaceholder": "按名称搜索…",
     "upload": {
-      "title": "注册 SW 软件包",
+      "title": "添加发布",
       "version": "版本",
-      "versionHelp": "语义化版本格式",
+      "versionPlaceholder": "例：2.4.1",
       "file": "软件包文件",
-      "dropTitle": "拖拽文件到此处或点击选择",
-      "dropSub": ".bin, .tar.gz, .zip",
-      "maxSize": "最大 256 MB",
-      "removeFile": "移除",
       "signature": "签名",
-      "signatureHelp": "软件包构建时签发的 Ed25519 签名",
-      "submit": "注册",
-      "submitting": "注册中…",
-      "submitted": "已注册",
-      "permissionNote": "注册需要 Dev/Admin 权限",
-      "failTitle": "签名验证失败 — 软件包未注册",
-      "failCaption": "请检查签名值后重新注册。您输入的内容已保留。",
-      "successTitle": "软件包已注册",
+      "submit": "添加",
+      "submitting": "添加中…",
+      "submitted": "已添加",
+      "failTitle": "签名验证失败 — 发布未添加",
+      "failCaption": "请检查签名值后重新添加。您输入的内容已保留。",
+      "successTitle": "发布已添加",
       "verifiedChip": "签名已验证",
-      "errorTitle": "注册失败",
-      "series": "系列",
-      "seriesHelp": "版本在系列下注册 — 如需新系列，请先在软件页面创建",
-      "os": "操作系统",
-      "osHelp": "同一版本的不同操作系统构建需分别上传"
+      "errorTitle": "添加失败",
+      "series": "软件包",
+      "os": "操作系统"
     },
     "validation": {
       "required": "此项为必填项",
@@ -351,16 +306,9 @@
       "fileTooLarge": "超过 256 MB"
     },
     "detail": {
-      "placeholderTitle": "请选择软件包",
-      "placeholderDescription": "在左侧列表中选择软件包，即可查看其签名信息与同名版本谱系。",
-      "familyTitle": "版本谱系",
       "familyLoading": "加载中…",
       "immutable": "不可变历史",
-      "deploymentsDeferred": "部署实例（各服务器/机器人的安装状态）将随 MS-008 Agent 集成提供 — 目前契约中尚无部署记录。",
       "description": "说明",
-      "compatibility": "兼容性",
-      "endpoint": "MES/WMS 端点",
-      "certification": "认证",
       "artifactsTitle": "制品"
     },
     "os": {
@@ -372,7 +320,7 @@
   "users": {
     "title": "用户",
     "columns": {
-      "username": "用户名",
+      "username": "名称",
       "role": "角色",
       "state": "状态",
       "createdAt": "注册日期"
@@ -400,8 +348,7 @@
       "usernameHelp": "用于登录的唯一名称",
       "role": "角色",
       "password": "密码",
-      "passwordHelp": "至少 {{min}} 个字符",
-      "passwordEditHelp": "留空则保留当前密码"
+      "passwordHelp": "至少 {{min}} 个字符"
     },
     "validation": {
       "usernameRequired": "此项为必填项",
@@ -416,7 +363,7 @@
       "allRoles": "全部角色",
       "allStates": "全部状态"
     },
-    "filterPlaceholder": "按用户名搜索…",
+    "filterPlaceholder": "按名称搜索…",
     "detail": {
       "placeholderTitle": "请选择用户",
       "placeholderDescription": "在左侧列表中选择用户，即可查看账户信息及其角色所具备的权限。",
@@ -428,10 +375,7 @@
       "selfBlocked": "不能删除或锁定自己的账户",
       "roleNote": "更改角色后，权限表会随之变化",
       "lockedIndefinite": "管理员锁定（无限期）",
-      "notLocked": "未锁定",
-      "displayName": "显示名称",
-      "email": "电子邮件",
-      "lastLogin": "最近登录"
+      "notLocked": "未锁定"
     },
     "actions": {
       "changePassword": "修改密码",
@@ -486,7 +430,7 @@
       }
     },
     "rbac": {
-      "title": "权限 (RBAC)",
+      "title": "权限",
       "permission": "权限",
       "thisUser": "此用户",
       "allowed": "允许",
@@ -542,18 +486,12 @@
     "filterPlaceholder": "按型号搜索…",
     "columns": {
       "name": "型号",
-      "manufacturer": "制造商",
-      "type": "类型",
       "capabilities": "能力",
       "kind": "种类",
-      "instanceCount": "实例数",
+      "instanceCount": "个体数",
       "createdAt": "登记日期"
     },
     "detail": {
-      "manufacturer": "制造商",
-      "type": "类型",
-      "kinematics": "运动学",
-      "localization": "定位策略",
       "dims": "尺寸 W × D × H",
       "maxPayload": "最大载重",
       "battery": "电池",
@@ -569,7 +507,7 @@
       "noSlots": "无载货位 — 该型号不承载物料",
       "updatedAt": "更新日期",
       "placeholderTitle": "请选择型号",
-      "placeholderDescription": "在左侧列表中选择机器人型号，即可查看属性与实例。"
+      "placeholderDescription": "在左侧列表中选择机器人型号，即可查看属性与个体。"
     },
     "form": {
       "createTitle": "添加机器人型号",
@@ -578,17 +516,8 @@
       "manufacturer": "制造商",
       "type": "类型",
       "capabilities": "能力",
-      "capabilitiesHelp": "从列表中选择；目录之外的厂商能力请以 x- 开头",
-      "kinematics": "运动学模型",
-      "localization": "定位策略",
-      "capabilityParams": "能力参数 (JSON)",
+      "capabilityParams": "能力细项",
       "kind": "机器人种类",
-      "kindHelp": {
-        "mobile": "移动型 — 实例记录初始位置与航向",
-        "fixed": "固定型 — 实例记录安装位置 · 基座朝向，模型记录作业半径",
-        "humanoid": "人形 — 实例记录初始位置与航向",
-        "quadruped": "四足 — 实例记录初始位置与航向"
-      },
       "drive": "驱动方式",
       "driveNone": "未指定",
       "driveLocked": "固定型没有驱动方式",
@@ -597,7 +526,7 @@
       "batteryPlaceholder": "例如 LiFePO₄ 60V",
       "commPlaceholder": "例如 Wi-Fi 6E",
       "serialPrefix": "序列号前缀",
-      "serialPrefixHelp": "该型号批量添加的默认值 — 留空则使用全局设置（{{prefix}}）",
+      "serialPrefixHelp": "留空则使用全局设置（{{prefix}}）",
       "width_mm": "宽 W (mm)",
       "depth_mm": "深 D (mm)",
       "height_mm": "高 H (mm)",
@@ -605,14 +534,10 @@
       "battery": "电池",
       "comm": "通信",
       "reachMm": "作业半径 (mm)",
-      "reachHelp": "仅固定型 — 同一型号半径相同",
       "turningRadiusMm": "转弯半径 (mm)",
-      "turningRadiusHelp": "仅转向式 — 晋级门禁会按每个转弯前后的链路长度核对",
       "runtimeMin": "满电运行时间 (分)",
       "chargeTimeMin": "充电时间 (分)",
-      "batteryCycleHelp": "晋级门禁据此估算换电站的备用电池数",
-      "slots": "载货位",
-      "capabilityParamsHelp": "各能力的详细参数 — 保存时校验是否为有效 JSON 对象"
+      "slots": "载货位"
     },
     "validation": {
       "required": "此项为必填项",
@@ -621,13 +546,12 @@
       "json": "必须为 JSON 对象格式"
     },
     "instances": {
-      "title": "实例（实物单元）",
+      "title": "个体",
       "inherited": "继承型号",
       "overridden": "覆盖 {{count}}",
       "columns": {
         "serial": "序列号",
         "override": "能力",
-        "registeredAt": "登记日期",
         "organization": "组织",
         "runtime": "运行",
         "installPose": "安装位置",
@@ -635,31 +559,26 @@
         "seedPose": "初始位置"
       },
       "form": {
-        "createTitle": "添加实例 — {{model}}",
-        "editTitle": "编辑实例",
+        "createTitle": "添加个体 — {{model}}",
+        "editTitle": "编辑个体",
         "serial": "序列号",
-        "serialHelp": "标识实物单元的唯一序列号",
         "override": "能力覆盖",
         "overrideHelp": "留空则继承型号能力",
-        "seedX": "种子 x (m)",
-        "seedY": "种子 y (m)",
-        "seedTheta": "种子 θ (rad)",
-        "installX": "安装位置 X (m)",
-        "installY": "安装位置 Y (m)",
-        "baseTheta": "基座朝向 θ (rad)",
+        "seedX": "x (m)",
+        "seedY": "y (m)",
+        "seedTheta": "朝向 (rad)",
         "seedPoseTitle": "初始位置",
         "installPoseTitle": "安装位置 · 基座朝向",
         "reachNote": "作业半径由型号决定 — {{reach}} mm",
         "seedHelp": "留空表示未指定 — 需在运营中放置",
         "node": "节点",
         "nodeSolution": "解决方案",
-        "nodeManual": "手动输入",
-        "nodeHelp": "选择节点后自动填入 x · y — θ 需另行填写"
+        "nodeManual": "手动输入"
       },
       "validation": {
         "serialRequired": "此项为必填项",
         "seedNumber": "请输入数字",
-        "seedAllOrNone": "初始位置须同时填写 x、y、θ，或全部留空"
+        "seedAllOrNone": "x、y、朝向须全部填写或全部留空"
       },
       "unplaced": "未分配",
       "morePlacements": "另 {{count}} 处",
@@ -721,8 +640,14 @@
     "direction": {
       "both": "双向",
       "equipment_to_robot": "设备 → 机器人",
-      "robot_to_equipment": "机器人 → 设备",
-      "none": "—"
+      "robot_to_equipment": "机器人 → 设备"
+    },
+    "behavior": {
+      "LEVEL_HOLD": "电平保持",
+      "REQ": "请求",
+      "STATE_MIRROR": "状态镜像",
+      "FAULT": "故障",
+      "DONT_CARE": "不比较"
     },
     "template": {
       "bidirectional": "双向",
@@ -742,30 +667,24 @@
       "template": "起始模板",
       "organization": "所属组织",
       "references": "引用的方案",
-      "referencesCount": "{{count}} 个",
       "placeholderTitle": "请选择协议",
       "placeholderDescription": "在左侧列表选择协议后，可查看阶段序列与信号位。",
       "clone": "复制",
-      "delete": "删除",
       "referencedHint": "有 {{count}} 个方案正在引用，无法删除",
       "systemDeleteHint": "标准模板不可删除",
+      "systemLocked": "标准模板不可修改 — 复制后作为组织协议使用",
       "referencesSplit": "在线 {{live}} · 草稿 {{draft}}",
-      "referencePlacements": "{{count}} 台",
-      "authorHint": "点击「编辑」解锁阶段 · 信号网格 — 保存栏会说明保存的结果"
+      "referencePlacements": "{{count}} 台"
     },
     "versions": {
       "title": "规约版本"
     },
     "form": {
       "createTitle": "添加协议",
-      "editTitle": "编辑协议",
-      "createSubtitle": "选择起始模板并设置名称、组织、介质与触点电平。阶段与信号在创建后直接在详情卡中编辑。",
-      "createFootnote": "创建后将打开详情卡",
       "name": "名称",
       "template": "起始模板",
       "medium": "介质",
-      "activeLow": "触点 Active Low",
-      "body": "阶段序列"
+      "activeLow": "触点 Active Low"
     },
     "clone": {
       "title": "复制协议 — {{name}}",
@@ -781,9 +700,7 @@
     "editor": {
       "signal": "信号",
       "stage": "阶段",
-      "timeout": "超时（秒）",
-      "robotToEquipment": "机器人 → 设备（输出）",
-      "equipmentToRobot": "设备 → 机器人（期望）",
+      "timeout": "超时",
       "bit": "位",
       "behavior": "行为",
       "addStage": "添加阶段",
@@ -858,7 +775,6 @@
   },
   "settings": {
     "title": "设置",
-    "subtitle": "解决方案服务器全局设置 — 管理员及以上可修改。监控（fleet）的值在监控页面的回放栏修改。",
     "readOnly": "只读",
     "scope": "适用于本服务器上的所有解决方案",
     "sectionMeta": "服务器全局",
@@ -868,12 +784,11 @@
     "note": {
       "readOnly": "只读 — 没有编辑权限",
       "empty": "前缀为空时无法保存",
-      "idle": "保存后，下一次批量添加将以此值打开",
-      "saved": "已保存 — 下一次批量添加将以此值打开"
+      "idle": "保存后，从下一次批量添加 · 升级判定起使用此值",
+      "saved": "已保存 — 从下一次批量添加 · 升级判定起生效"
     },
     "batchPrefix": {
       "title": "批量添加前缀默认值",
-      "caption": "批量创建个体时前缀栏预填的值。可在当前位置修改；未传前缀的 API 调用使用此值。",
       "robot": "机器人实例",
       "equipment": "设备实例",
       "payload": "载运物实例",
@@ -882,8 +797,6 @@
     "gate": {
       "title": "晋级门禁",
       "chargerRatio": "充电器与机器人比例",
-      "chargerRatioHelp": "充电器 ≥ ⌈比例 × 分配机器人数⌉ — 不足时记录为提示，不阻止晋级",
-      "why": "现场经验表明约 70% 的机器人持续作业最有利于产能 — 默认值为其余 30% 同时充电留出位置。",
       "unit": "%",
       "invalid": "必须是 0 ~ 100 之间的数字"
     },
@@ -921,8 +834,6 @@
       "name": "名称",
       "dimensions": "尺寸(mm)",
       "weight": "重量(kg)",
-      "material": "材质",
-      "tracking": "个体追踪",
       "createdAt": "登记日期"
     },
     "tracking": {
@@ -946,14 +857,13 @@
       "weight": "重量 (kg)",
       "volume": "体积 (m³)",
       "material": "材质",
-      "length_mm": "D",
-      "width_mm": "W",
-      "height_mm": "H",
+      "length_mm": "深 D (mm)",
+      "width_mm": "宽 W (mm)",
+      "height_mm": "高 H (mm)",
       "handling": "装载方式",
       "handlingKinds": { "standard_single": "标准槽位 · 单件装载", "standard_stacked": "标准槽位 · 多层装载", "fork_stacked": "叉槽 · 多层装载" },
       "labelRule": "识别方式",
       "labelRuleKinds": { "qr": "QR", "barcode": "条码", "rfid": "RFID 标签", "nfc": "NFC 标签", "none": "无（仅按类型追踪）" },
-      "suggestHelp": "会提示已使用的值 — 新值可直接输入",
       "handlingNotes": "搬运注意事项",
       "instanceTracking": "按序列号追踪个体",
       "trackingOffWarning": "关闭追踪后，已登记的个体将不再显示在此画面。个体不会被删除，重新开启即可恢复。"
@@ -964,14 +874,13 @@
       "dimension": "只能输入 1 以上的整数（mm）"
     },
     "instances": {
-      "title": "个体（实例）",
-      "notTracked": "该类型不追踪个体。若要追踪，请在类型编辑中开启\"按序列号追踪个体\"。",
+      "title": "个体",
+      "notTracked": "该类型不追踪个体",
       "columns": {
         "serial": "序列号",
         "organization": "组织",
         "state": "状态",
         "registeredAt": "登记日期",
-        "runtime": "实时位置",
         "location": "位置",
         "locationUnknown": "位置未确认",
         "locationSeenAt": "最近 {{time}}"
@@ -987,7 +896,7 @@
         "serial": "序列号",
         "state": "状态",
         "maxUsage": "最大使用次数",
-        "maxUsageHelp": "可选 — 用于损耗管理的上限（留空为无限制）"
+        "maxUsageHelp": "留空为无限制"
       },
       "validation": {
         "serialRequired": "此项为必填项",
@@ -1008,7 +917,6 @@
     }
   },
   "solutions": {
-    "runModeLabel": "运行模式",
     "runMode": {
       "SIMULATION": "仿真",
       "LIVE": "实机"
@@ -1020,20 +928,27 @@
       "none": "没有已登记的软件安装实例"
     },
     "title": "解决方案管理",
-    "filterPlaceholder": "按名称搜索",
+    "filterPlaceholder": "按名称搜索…",
     "filterAll": "全部",
     "updateAvailable": "可更新",
     "updateAvailableHint": "背景 v{{latest}} 已发布 — 该解决方案位于 v{{pinned}}",
     "rowMeta": "{{org}} · 背景 {{map}} {{version}} · 机器人 {{count}} 台",
     "unpinned": "无版本",
+    "deleteBlocked": {
+      "live": "在线解决方案无法删除",
+      "running": "运行中无法删除 — 请先停止"
+    },
     "detailPlaceholderTitle": "请选择解决方案",
     "detailPlaceholderDescription": "在左侧列表中选择后，这里显示构成 · 机器人分配 · 闸门",
     "columns": {
-      "name": "名称",
-      "lifecycle": "状态",
-      "state": "运行",
-      "background": "背景引用",
-      "createdAt": "创建时间"
+      "name": "名称"
+    },
+    "state": {
+      "created": "已创建",
+      "runningSimulation": "运行中（仿真）",
+      "runningLive": "运行中（在线）",
+      "stopped": "已停止",
+      "error": "错误"
     },
     "lifecycle": {
       "draft": "草稿",
@@ -1057,8 +972,6 @@
   },
   "detail": {
     "backToList": "返回列表",
-    "promote": "晋级",
-    "reactivate": "重新激活",
     "updateBackground": "更新背景",
     "editLayout": "编辑布局",
     "clone": "复制",
@@ -1068,6 +981,8 @@
     "stopped": "解决方案已停止",
     "cloned": "已创建副本",
     "cloneName": "{{name}}（副本）",
+    "saved": "已保存解决方案",
+    "liveEditNote": "在线解决方案只保存机器人分配",
     "attrs": {
       "organization": "组织",
       "runMode": "运行模式",
@@ -1077,15 +992,15 @@
     },
     "reasons": {
       "notDraft": "仅草稿可操作 — 在线 · 归档请复制后修改",
+      "liveEdit": "在线解决方案只能修改机器人分配 — 其余请复制后修改",
+      "editing": "正在编辑 — 请先保存或取消",
       "running": "运行中无法晋级 — 请先停止",
       "retired": "归档的解决方案无法运行"
     },
-    "referenceSheet": "导出对接参照表",
+    "referenceSheet": "导出参照表",
     "referenceSheetHint": "草稿导出的是晋级前的值 — 表头标有生命周期",
     "referenceSheetFailed": "无法下载参照表",
     "referenceSheetFormats": { "json": "JSON", "csv": "CSV", "xlsx": "Excel (xlsx)" },
-    "backgroundPin": "背景 {{name}}",
-    "repinCaption": "重新固定 + 重新校验 Layout Integrity — 不会自动传播",
     "tabs": {
       "composition": "构成",
       "robots": "机器人分配",
@@ -1103,7 +1018,6 @@
       "colValue": "值",
       "background": "背景",
       "packPending": "World Pack 在晋级时生成",
-      "packLive": "晋级产物",
       "viewLineage": "查看版本谱系",
       "policies": "策略与规则",
       "policyCount": "{{count}} 项",
@@ -1122,9 +1036,7 @@
       "noDeclaration": "尚未声明",
       "noMasterPins": "尚未固定",
       "declareNote": "升级时按head版本固定",
-      "declarationUpdated": "已更新声明",
       "swPlaceholder": "选择 SW 包",
-      "swUpdated": "SW 固定已更新",
       "swPreserved": "不在列表中的 {{count}} 个现有固定将在保存时保留",
       "swDraftNote": "升级时按各系列的最新版本固定",
       "overlay": "覆盖层",
@@ -1140,17 +1052,13 @@
       "count": "台数",
       "countValue": "{{count}} 台",
       "noCandidates": "没有可分配的机器人",
-      "add": "添加分配",
-      "added": "已添加分配",
-      "removed": "已移除分配",
+      "addTitle": "添加分配",
+      "listTitle": "分配记录",
+      "pickPlaceholder": "选择机器人",
       "empty": "尚未分配机器人"
     },
     "policies": {
-      "draftNote": "规则与交通策略 JSON — 规则编辑界面将在 运营 > 规则 中提供",
-      "jsonHelp": "保存时校验 JSON 是否有效",
       "invalidJson": "不是有效的 JSON",
-      "save": "保存",
-      "saved": "策略已保存",
       "liveLock": "Live 解决方案的策略不可编辑 — 请复制后修改",
       "retiredLock": "已归档解决方案的策略为只读"
     },
@@ -1170,15 +1078,16 @@
     },
     "repin": {
       "title": "更新背景",
-      "subtitle": "{{name}} · 当前固定 v{{version}}",
+      "subtitle": "{{name}} · 当前 v{{version}}",
       "selected": "所选版本",
-      "noNewer": "除当前固定外没有已发布版本",
+      "noNewer": "除当前版本外没有已发布的版本",
       "selectedValue": "v{{version}} · {{date}}",
       "caption": "World Pack 将在晋级时重新生成",
       "mapVersion": "背景版本",
-      "current": "当前固定",
-      "submit": "重新固定",
-      "done": "背景已重新固定"
+      "current": "当前",
+      "latest": "最新",
+      "submit": "更换背景",
+      "done": "已更换背景版本"
     }
   },
   "gate": {
@@ -1302,7 +1211,9 @@
         "pass": "软件、协议、作业指示、作业模板与发布的固定均可解析"
       }
     },
-    "advisory": "提示 — 不阻止晋级",
+    "advisory": "警告",
+    "advisoryHint": "此检查不会阻止升级 — 结果会留在记录中",
+    "skippedNoEngine": "尚无仿真引擎",
     "waiverReason": "例外理由：{{reason}}",
     "waiverPending": "已登记例外 — 下次判定起生效",
     "waive": "允许例外",
@@ -1338,16 +1249,12 @@
   "backgrounds": {
     "title": "背景",
     "filterPlaceholder": "按名称搜索…",
+    "deleteBlocked": "有 {{count}} 个解决方案使用此背景",
     "columns": {
-      "name": "名称",
-      "sourceType": "来源类型",
-      "sourceFile": "来源文件",
-      "version": "版本",
-      "createdAt": "创建时间"
+      "name": "名称"
     },
     "detail": {
       "sourceType": "来源类型",
-      "version": "当前版本",
       "placeholderTitle": "请选择背景",
       "placeholderDescription": "在左侧列表中选择背景，即可查看坐标系与已发布版本谱系。",
       "sourceFile": "原始文件",
@@ -1360,7 +1267,6 @@
       "newVersion": "从文件创建新版本",
       "extent": "现场范围",
       "scaleValue": "图纸 1 单位 = {{metres}} m",
-      "floor": "楼层",
       "openEditor": "打开编辑器",
       "openEditorNoVersion": "尚无已发布的版本"
     },
@@ -1369,6 +1275,7 @@
       "closeTip": "返回背景详情",
       "from": "从 v{{version}} 开始",
       "ghost": "叠加查看",
+      "ghostOff": "关闭叠加查看",
       "ghostTag": "v{{version}} 叠加查看",
       "undo": "撤销",
       "redo": "重做",
@@ -1489,13 +1396,10 @@
       "sourceBlankHelp": "无图纸，仅以尺寸创建空白 v1",
       "namePlaceholder": "例：3F 仓库",
       "file": "源文件",
-      "pickFile": "选择文件",
-      "size": "尺寸",
-      "sizePending": "选择文件后自动填写",
       "sizeLocked": "分析值 · 锁定",
       "sourceUnits": "图纸单位",
-      "widthM": "宽 (m)",
-      "heightM": "高 (m)",
+      "width": "宽",
+      "height": "高",
       "fileFoot": "选择文件后继续进行图层映射 · 发布",
       "blankFoot": "添加后以空白 v1 开始 — 原点 (0, 0) · 米",
       "blankDone": "空白背景已创建为 v1。",
@@ -1507,16 +1411,12 @@
       "title": "已发布背景版本"
     },
     "import": {
-      "action": "导入",
       "title": "导入背景",
+      "targetVersion": "{{name}} → v{{version}}",
       "back": "上一步",
       "backToStep": "返回上一步",
       "next": "下一步",
       "start": "开始导入",
-      "target": {
-        "newPlaceholder": "新背景",
-        "nextVersion": "{{name}} → 生成新版本"
-      },
       "steps": {
         "upload": "上传文件",
         "mapping": "图层映射",
@@ -1527,18 +1427,6 @@
         "tooLarge": "文件过大（最大 64 MB）"
       },
       "upload": {
-        "mode": "导入方式",
-        "modeNew": "创建新背景",
-        "modeVersion": "现有背景的新版本",
-        "newName": "背景名称",
-        "newNamePlaceholder": "例如：C 栋地下一层",
-        "targetMap": "现有背景",
-        "format": "来源格式",
-        "formatHelp": "格式由上传的文件决定。PDF 将在后续提供",
-        "laterFormat": "即将推出",
-        "dropTitle": "拖入文件，或点击选择",
-        "dropSub": ".dxf",
-        "replace": "替换",
         "layerCount": "{{count}} 个图层",
         "detectedUnit": "已识别单位（×{{scale}}）",
         "unitlessDrawing": "图纸未指定单位"
@@ -1555,7 +1443,6 @@
         "bulkTo": "其余全部设为{{semantic}}",
         "bulkScope": "批量指定只作用于尚未分类的图层 — 已有选择保持不变。",
         "preview": "图纸预览",
-        "previewScope": "使用与发布相同的渲染器绘制的真实图纸 — 尚未应用导入分类。",
         "unmappedDefault": "未映射的图层默认归类为图纸。"
       },
       "crs": {
@@ -1567,16 +1454,15 @@
           "inch": "in → m（×0.0254）",
           "ft": "ft → m（×0.3048）"
         },
-        "custom": "自定义值",
-        "unitScale": "手动输入",
-        "unitScaleHelp": "取自 DXF 头信息 — 可按需修改",
-        "rasterNotice": "图像背景没有图层，因此跳过映射步骤。图像本身不携带比例尺，请在此设置 — 每像素米数（例如 0.05 = 每像素 5 厘米）。",
+        "custom": "手动输入",
+        "unitScale": "图纸单位 (m)",
+        "rasterNotice": "图像背景没有图层，因此跳过映射步骤 — 请在此设置比例（每像素米数）。",
         "yAxis": "Y 轴方向",
         "yAxisUp": "向上递增",
         "yAxisDown": "向下递增",
-        "originX": "原点偏移 x（m）",
-        "originY": "原点偏移 y（m）",
-        "extentPreview": "预计 extent",
+        "originX": "原点偏移 x (m)",
+        "originY": "原点偏移 y (m)",
+        "extentPreview": "现场范围",
         "extentValue": "宽 {{width}} m × 高 {{height}} m",
         "extentPreviewNote": "仅为预览 — 实际范围由服务器基于未排除的几何图形计算。",
         "fixedNotice": "该坐标系固定于此背景版本。编辑器中所有叠加层坐标均以此为准。"
@@ -1593,7 +1479,7 @@
         "browseList": "在背景列表中查看",
         "tileCountValue": "{{count}} 个",
         "result": {
-          "extent": "extent",
+          "extent": "现场范围",
           "tileLevels": "瓦片层级",
           "tileCount": "瓦片数"
         }
@@ -1601,14 +1487,10 @@
     },
     "form": {
       "createTitle": "添加背景",
-      "editTitle": "编辑背景",
       "name": "名称",
       "description": "背景说明",
       "descriptionPlaceholder": "这个背景是哪里 — 例：3工厂 3层自动化仓库",
-      "descriptionHelp": "背景本身的说明 — 不是每个版本填写",
-      "sourceType": "来源类型",
-      "sourceTypeHelper": "可选 — 例如 DXF、DWG、BIM",
-      "sourceFile": "来源文件名"
+      "descriptionHelp": "背景本身的说明 — 不是每个版本填写"
     },
     "validation": {
       "required": "此项为必填项"
@@ -1625,18 +1507,16 @@
     },
     "form": {
       "createTitle": "添加作业模板",
-            "name": "名称",
+      "name": "名称",
       "description": "说明"
     },
     "add": {
       "source": "来源",
-      "sourceFile": "导入 JSON",
-      "sourceFileHelp": "读取作业模板 JSON 或骨架数组",
-      "sourceBlank": "空白骨架",
-      "sourceBlankHelp": "不带步骤开始，在「编辑」中补充",
+      "sourceFile": "从文件导入",
+      "sourceBlank": "从空白开始",
       "namePlaceholder": "例：夜间搬运任务",
       "descriptionPlaceholder": "用一句话说明此模板的用途",
-      "file": "JSON 文件",
+      "file": "文件",
       "blankFoot": "空骨架将成为 v1 — 步骤在卡片的「编辑」中修改",
       "errors": {
         "notJson": "该文件无法按 JSON 读取",
@@ -1659,18 +1539,17 @@
         "Primitive": "固定作业",
         "PackRef": "作业指示书"
       },
-      "action": "动作(action)",
-      "actionPlaceholder": "例如：navigate、pick、drop",
+      "action": "动作",
       "pack": "作业指示书",
       "noPacks": "尚无已登记的作业指导书",
       "target": "节点",
       "targetPlaceholder": "例如 STK-01 或 {station}",
-      "targetHint": "字面节点 id，或由管制作业订单填写的 {位点}",
+      "targetHint": "节点名称，或由订单填写的 {位点}",
       "targetEmptySlot": "空位点 {} 无法填写 — 请为位点命名",
       "moveUp": "上移",
       "moveDown": "下移",
       "delete": "删除",
-      "countCaption": "共 {{count}} 个步骤",
+      "countCaption": "共 {{count}} 步",
       "invalid": "固定作业需要动作；作业指示书步骤需要选择"
     },
     "detail": {
@@ -1678,12 +1557,9 @@
       "placeholderTitle": "请选择作业模板",
       "placeholderDescription": "在左侧列表中选择作业模板，即可查看其任务骨架的步骤顺序。",
       "updatedAt": "更新日期",
-      "skeletonTitle": "任务骨架",
       "slots": "由订单填充的位点",
       "slotKindNode": "节点",
       "noSteps": "未登记步骤",
-      "kindPrimitive": "标准动作",
-      "kindPackRef": "引用作业指导书",
       "unknownPack": "未找到引用 ({{id}}…)",
       "pinnedBy": "固定 {{count}}",
       "referencedHint": "有解决方案引用此作业样式，无法删除"
@@ -1691,8 +1567,14 @@
   },
   "layoutEditor": {
     "untitled": "未命名方案",
-    "backgroundPin": "背景 {{name}} @{{hash}}",
+    "backgroundPin": "背景 {{name}} · v{{version}}",
+    "backgroundPinName": "背景 {{name}}",
     "backgroundReadOnly": "只读",
+    "leaveDialog": {
+      "title": "未保存的更改",
+      "message": "有未保存的更改 — 离开后将丢失",
+      "discard": "不保存并离开"
+    },
     "newZoneName": "新区域",
     "save": "保存",
     "saved": "已保存叠加层",
@@ -1703,7 +1585,7 @@
     "undo": "撤销",
     "redo": "重做",
     "lockedByLifecycle": "仅可编辑草稿方案 — 请复制后修改",
-    "lockedByPermission": "没有编辑权限（需要 solution:write）",
+    "lockedByPermission": "没有编辑权限",
     "conflictTitle": "其他用户已先保存此布局",
     "conflictReload": "重新加载",
     "panel": {
@@ -1715,7 +1597,7 @@
       "unlocked": "可移动",
       "lockedTip": "解锁后可拖动已放置的节点 · 设备",
       "unlockedTip": "锁定后禁止拖动 — 新放置与区域顶点编辑不受影响",
-      "placeHint": "移动锁已开启 — 仍可放置；要移动已放置的对象，请在工具栏解锁"
+      "placeHint": "移动已锁定 — 要移动已放置的个体，请点击上方标题栏的「移动已锁定」"
     },
     "hint": {
       "drawing": "点击添加顶点，双击完成，Esc 取消",
@@ -1830,7 +1712,7 @@
       "masterData": "基准信息",
       "equipmentType": "设备类型",
       "delete": "删除",
-      "empty": "请选择对象，或选择工具开始绘制",
+      "empty": "在图面上选择个体，或选择工具开始绘制",
       "instanceOpen": "打开",
       "instanceHint": "名称·类型·属性在基础数据中修改",
       "instanceGeneric": "通用类型",
@@ -1860,8 +1742,6 @@
     },
     "picker": {
       "title": "选择个体",
-      "hint": "选择基础数据中已登记的个体放到图纸上 — 编辑器不创建个体",
-      "pickFirst": "选择个体后点击图面，即放置于该处",
       "placing": "{{name}} — 请在图面上点击放置位置",
       "loading": "正在加载个体列表…",
       "empty": "没有已登记的个体 — 请先在基础数据中登记",
@@ -1875,15 +1755,15 @@
   },
   "software": {
     "title": "软件",
+    "package": "软件包",
+    "release": "版本",
     "tabs": {
       "packages": "软件包",
       "releases": "版本",
-      "instances": "安装实例"
+      "instances": "安装"
     },
     "scope": {
       "label": "筛选",
-      "package": "软件包",
-      "release": "版本",
       "clearAll": "全部清除"
     },
     "states": {
@@ -1899,7 +1779,7 @@
       "Equipment": "设备"
     },
     "packages": {
-      "title": "软件包列表",
+      "title": "软件包",
       "columns": {
         "name": "软件包",
         "target": "分类",
@@ -1907,30 +1787,23 @@
         "latest": "最新版本",
         "instances": "安装数"
       },
-      "filterPlaceholder": "按软件包名称搜索…",
+      "filterPlaceholder": "按名称搜索…",
       "placeholderTitle": "请选择软件包",
       "placeholderDescription": "选择一个软件包即可查看其分类、版本历史与安装数量。",
       "manufacturer": "制造商",
       "supportedOs": "支持的操作系统",
-      "drillTitle": "从此软件包下钻",
+      "drillTitle": "从此软件包查看",
       "drillReleases": "查看 {{count}} 个版本",
-      "drillInstances": "查看 {{count}} 个安装实例",
+      "drillInstances": "查看 {{count}} 个安装",
       "drillReleasesSub": "版本 · 哈希 · 签名",
       "drillInstancesSub": "组织 · 主机 · 状态",
-      "noteTargetIsProperty": "分类属于软件包本身，版本升级也不会改变 — 版本不再单独指定。",
-      "noteTargetIsLabel": "分类只是标签，不会阻止安装 — 决定安装的只有主机操作系统。",
       "form": {
-        "addTitle": "新增软件包",
-        "editTitle": "编辑软件包",
-        "editNote": "可修改说明与制造商。名称与分类是软件包的身份，不在此处更改。",
-        "nameHelp": "版本将注册在此名称之下。清单与账本使用同一名称。",
-        "targetHelp": "该软件安装在哪类主机上 — 这是标签，不是安装门槛。",
-        "manufacturerHelp": "开发该软件的组织，与拥有安装实例的组织是不同的维度。",
-        "permissionNote": "目录注册需要 Developer 权限"
+        "addTitle": "添加软件包",
+        "name": "名称"
       }
     },
     "releases": {
-      "title": "版本列表",
+      "title": "版本",
       "columns": {
         "name": "软件包 · 版本",
         "signature": "签名",
@@ -1944,23 +1817,19 @@
         "signature": "签名"
       },
       "placeholderTitle": "请选择版本",
-      "placeholderDescription": "已发布的版本不会改变。若要修改内容，请注册新版本。",
-      "notes": "版本说明",
-      "artifactsHint": "按操作系统分文件 · 各自的哈希与签名",
+      "placeholderDescription": "已发布的版本不会改变。若要修改内容，请添加新版本。",
       "allVerified": "签名全部已验证",
       "drillTitle": "该版本运行位置",
-      "drillInstances": "查看安装实例",
+      "drillInstances": "查看安装",
       "drillInstancesSub": "安装了该版本的主机",
-      "drillPackage": "查看软件包",
-      "noteOneVersionManyBuilds": "一个版本按操作系统各自持有构件，说明按版本只附一次。",
-      "noteFrozenAtUpload": "文件与哈希在注册时固定 · 签名未通过的构件不会被保存。"
+      "drillPackage": "查看软件包"
     },
     "instances": {
-      "title": "安装实例列表",
+      "title": "安装",
       "viewRegistered": "已登记",
       "viewDiscovery": "发现",
       "searchPlaceholder": "按主机、设备名称或地址查找",
-      "placeholderTitle": "请选择安装实例",
+      "placeholderTitle": "请选择安装",
       "placeholderDescription": "选择一个安装实例，即可对其主机执行状态查询、启动、停止与安装。",
       "columns": {
         "host": "组织 · 主机",
@@ -1970,33 +1839,26 @@
       },
       "hostOs": "主机操作系统",
       "installedAt": "安装时间",
-      "lastSeen": "最近响应",
-      "agentVersion": "代理版本",
       "orgInherited": "继承自该主机的 agent",
       "opsTitle": "远程操作",
-      "opsLegend": "标注 * 的项目尚无服务器契约 — 不是留空，而是无法填写。",
-      "installOsNote": "只能选择存在该主机操作系统构件的版本 — 决定安装的只有操作系统。",
-      "drillTitle": "该安装实例所属",
+      "drillTitle": "该安装所属",
       "drillPackage": "查看 {{name}} 软件包",
-      "drillPackageSub": "分类 · 版本历史",
-      "noteOrgPerHost": "组织是所有者，每台主机只附一次 — 同一主机上的其他安装实例继承该值且只读。",
-      "noteKindAtApproval": "分类与设备属于主机本身，审批时确定一次 — 安装时不再询问。"
+      "drillPackageSub": "分类 · 版本历史"
     },
     "ops": {
       "observe": "状态查询",
-      "observed": "已向 agent 询问状态 — 账本已按其响应更新。",
+      "observed": "已查询状态。",
       "install": "安装软件包",
       "installGo": "安装",
-      "installed": "安装完成 — 已再次查询并写入账本。",
+      "installed": "安装完成。",
       "start": "启动",
       "stop": "停止",
       "update": "更新",
       "kill": "强制终止",
-      "killed": "已强制终止进程 — 已再次查询并写入账本。",
+      "killed": "已强制终止进程。",
       "killConfirmTitle": "确定强制终止此进程吗？",
       "killConfirmBody": "将强制终止 {{host}} 上的 {{package}} 进程。\n\n此操作跳过安全查询且无法撤销 — 进程会在无人判定其是否正在执行任务的情况下被终止。",
       "killConfirmGo": "强制终止",
-      "remove": "移除",
       "requested": {
         "Start": "启动请求已被接受。",
         "Stop": "停止请求已被接受。",
@@ -2010,35 +1872,32 @@
       "alreadyStopped": "已处于停止状态",
       "unavailable": "当前状态下无法执行",
       "forceStopState": "强制终止仅在无响应状态下可用",
-      "machineBound": "此安装绑定到机器人或设备 — 强制终止前需先经过管控安全查询",
-      "noContract": "服务器契约尚未建立"
+      "machineBound": "此安装绑定到机器人或设备 — 强制终止前需先经过管控安全查询"
     },
     "discovery": {
       "searchPlaceholder": "按主机名称或地址查找",
       "rescan": "重新搜索",
       "scanning": "搜索中…",
-      "empty": "没有主机响应。广播无法跨越子网，路由化的现场可能需要指定目标子网。",
+      "empty": "没有主机响应",
       "registered": "已登记",
       "unregistered": "未登记",
       "pickTitle": "请选择要登记的主机",
-      "pickDescription": "在左侧选择已发现的主机，指定名称、分类、设备与组织后登记为安装实例。",
+      "pickDescription": "在左侧选择已发现的主机，指定名称、分类、设备与组织后登记为安装。",
       "hostName": "名称",
-      "hostNameHelp": "已预填 agent 上报的操作系统主机名。用同一磁盘镜像克隆出的机器会上报相同名称，此处即是区分它们的位置 — 修改不会破坏账本。",
+      "hostNameHelp": "agent 上报的主机名。克隆出的机器可能名称相同，请在此区分。",
       "robot": "机器人",
       "equipment": "设备",
       "release": "已安装的 agent 版本",
-      "releaseHelp": "账本会依据候选主机上报的操作系统选取构件。",
-      "organizationHelp": "所有者组织。该主机上的其他安装实例会继承此值。",
-      "approve": "登记为实例",
+      "releaseHelp": "构件按该主机上报的操作系统确定。",
+      "organizationHelp": "所有者组织。该主机上的其他安装会继承此值。",
+      "approve": "登记为安装",
       "approving": "登记中…",
       "approveHint": "每台主机一次",
-      "noteKindOnce": "分类与设备属于主机本身，在此确定一次 — 安装时不再询问。",
       "manualTitle": "按地址直接登记",
       "manualDescription": "广播无法到达的主机，只要知道地址即可在此登记",
       "hostAddress": "地址",
       "hostAddressHelp": "agent 控制接口的 `地址:端口`。",
       "releaseManualHelp": "选择该主机上已安装的版本。",
-      "osHelp": "该主机的操作系统构件 — 账本指向的正是其中一个构件。",
       "organizationManualHelp": "由于没有可指向的 agent，此行自行持有组织 — 这是继承规则的唯一例外。",
       "registerManual": "按地址登记",
       "noteManualNoAgent": "此行未绑定任何 agent，因此远程操作保持关闭 — 这是该安装实例的事实，而非缺陷。日后被发现时，可通过审批将两者接上。",
@@ -2048,12 +1907,12 @@
       "clonedAddresses": "作出响应的地址",
       "clonedFix": "处理方法 — 保留一台，在其余主机上删除 agent 安装目录中的 `agent-id` 文件并重启 agent，下次启动时会自行生成新标识。然后重新搜索。",
       "bindMode": "如何登记",
-      "bindNew": "登记为新实例",
-      "bindExisting": "接续到已有记录",
-      "rebindTarget": "要接续的账本记录",
-      "rebindHelp": "只能选择与该主机操作系统相同的监管记录。",
-      "rebind": "接续到此记录",
-      "rebindNote": "更换磁盘或丢失标识文件后，agent 会生成新标识 — 机器未变，但账本已无法识别。若重新登记，旧记录将永远处于连接中断状态，其下的安装实例也随之停摆。在此接续则无需改动即可让它们恢复。",
+      "bindNew": "登记为新安装",
+      "bindExisting": "接续到已有安装",
+      "rebindTarget": "要接续的安装",
+      "rebindHelp": "只能选择与该主机操作系统相同的 agent 安装。",
+      "rebind": "接续到此安装",
+      "rebindNote": "更换磁盘或丢失标识文件后，agent 会生成新标识 — 机器未变，但已无法识别。若重新登记，旧安装将处于连接中断状态；在此接续则它及其下的安装都会恢复。",
       "hostInfoTitle": "这是一台什么机器",
       "hostInfoUnavailable": "未能查询规格 — 该主机可能在搜索后已关闭。仍可正常登记。",
       "arch": "操作系统 · 架构",
@@ -2149,6 +2008,10 @@
           "s6": {
             "title": "尚未提供",
             "body": "接受的文件为 DXF · PNG — PDF 导入准备中。「打开编辑器」从最新版本出发校正原点 · 比例 · 旋转，「保存」将结果生成为新版本 — 栅格（PNG）原件没有线段，无法打开。通过文件创建新版本请使用「从文件创建新版本」向导。"
+          },
+          "s7": {
+            "title": "导入向导",
+            "body": "「从文件创建新版本」以全屏页面打开（新背景由「+ 添加」连同文件一起创建）。图层映射的预览是发布渲染器绘制的真实图纸，尚未反映导入方式。「其余全部设为 …」只作用于尚未分类的图层。坐标系步骤的现场范围是预览，实际范围由服务器基于未排除的几何计算。图像原件以每像素米数填写比例（例如 0.05 = 每像素 5 厘米）。"
           }
         }
       },
@@ -2156,12 +2019,16 @@
         "notices": {},
         "sections": {
           "s1": {
-            "title": "型号与实例",
-            "body": "型号是目录，实例是现场的实物。实例按前缀 · 起始编号 · 数量批量创建。初始位置在此登记，定位状态与实时位置在监控中查看。"
+            "title": "型号与个体",
+            "body": "型号是目录，个体是现场的实物。个体按前缀 · 起始编号 · 数量批量创建。初始位置（x · y · 朝向）在此登记 — 选择个体所在解决方案的节点即可填入 x · y — 定位状态与实时位置在监控中查看。"
           },
           "s2": {
             "title": "机器人种类",
-            "body": "移动 · 固定 · 人形 · 四足。种类决定实例字段 — 移动型有初始位置与航向，固定型有安装位置 · 基座方向 · 作业半径。"
+            "body": "移动 · 固定 · 人形 · 四足。种类决定个体字段 — 移动型有初始位置与朝向，固定型有安装位置 · 基座朝向，作业半径由型号承载。转弯半径仅转向式具有，晋级门禁会按每个转弯前后的链路长度核对。"
+          },
+          "s5": {
+            "title": "添加与编辑",
+            "body": "「+ 添加」只填写型号名 · 制造商 · 种类 — 创建后卡片以编辑状态打开，在那里填写其余字段。满电运行 · 充电时间是晋级门禁估算换电站备用电池数的依据。能力从列表中选择，目录之外的厂商能力以 x- 开头。"
           },
           "s3": {
             "title": "软件",
@@ -2169,7 +2036,7 @@
           },
           "s4": {
             "title": "载货位",
-            "body": "按行 × 列 × 层声明后自动生成单元键 — A1 …，层数超过一层时附加层号如 A1-L2。增减以行 · 列 · 层为单位，不删除单个单元 — 故障单元关闭「使用」即可。与设备类型「端口阵列」为同一组件。"
+            "body": "按行 × 列 × 层声明后自动生成单元键 — A1 …，层数超过一层时附加层号如 A1-L2。增减以行 · 列 · 层为单位，不删除单个单元 — 故障单元关闭「使用」即可。选择单元：shift 连续 · ctrl 多选 · 拖动选区 · 表头选整层 · 整列。与设备类型「端口阵列」为同一组件。"
           }
         }
       },
@@ -2186,7 +2053,7 @@
           },
           "s3": {
             "title": "端口阵列",
-            "body": "增减以行 · 列 · 层为单位，不删除单个端口 — 故障端口关闭「使用」即可。键为 A1 …，层数超过一层时附加层号如 A1-L2。点击单元格可设置别名、方向、偏移与使用，这些值会在登记个体时复制到该个体的端口 — 此后以个体的端口表为准。"
+            "body": "增减以行 · 列 · 层为单位，不删除单个端口 — 故障端口关闭「使用」即可。键为 A1 …，层数超过一层时附加层号如 A1-L2。选择单元：shift 连续 · ctrl 多选 · 拖动选区 · 表头选整层 · 整列。点击单元格可设置别名、方向、偏移与使用，这些值会在登记个体时复制到该个体的端口 — 此后以个体的端口表为准。"
           },
           "s4": {
             "title": "电源与协议",
@@ -2197,8 +2064,8 @@
             "body": "端口是入库还是出库、距设备原点多远，都是该实物本身的事实，放到任何图纸上都随之而行。因此由本画面持有，布局编辑器只读取 — 编辑器决定的是设备的位置、每个端口的接点节点，以及仅在该布置中关闭的「使用」。"
           },
           "s6": {
-            "title": "编辑",
-            "body": "类型卡片以只读打开。按「编辑」修改名称、制造商、种类、尺寸、规格后保存。端口阵列在添加类型时确定 — 个体的端口归个体所有，修改类型不会影响已登记的个体。通用类型不可修改。"
+            "title": "添加与编辑",
+            "body": "「+ 添加」只填写名称 · 种类 · 制造商 — 创建后卡片以编辑状态打开，在那里填写尺寸 · 端口阵列 · 规格。类型规格由该类型的所有个体共享，设备属性卡片中的值只属于那一台 — 留空则沿用类型值。个体的端口归个体所有，修改类型不会影响已登记的个体。通用类型不可修改。"
           }
         }
       },
@@ -2219,7 +2086,7 @@
           },
           "s4": {
             "title": "编辑与版本",
-            "body": "卡片以只读打开。点击「编辑」修改名称 · 介质 · 触点 · 组织与网格后保存 — 若有解决方案固定了它，保存会产生新版本。在线固定保持不变，重新固定在解决方案详情中进行。"
+            "body": "「+ 添加」填写起始模板 · 名称 · 组织 · 介质 · 触点，创建后打开详情卡。卡片以只读打开。点击「编辑」修改名称 · 介质 · 触点 · 组织与网格后保存 — 若有解决方案固定了它，保存会产生新版本。在线固定保持不变，重新固定在解决方案详情中进行。"
           },
           "s5": {
             "title": "删除",
@@ -2235,11 +2102,11 @@
         "notices": {},
         "sections": {
           "s1": {
-            "title": "类型与实例",
-            "body": "仅开启实例追踪的类型登记个体。同一现场 RFID 载具追踪，托盘仅按类型运营。使用次数、最后位置和最后机器人在运行（管控）中更新与查看。"
+            "title": "类型与个体",
+            "body": "仅开启个体追踪的类型登记个体。同一现场 RFID 载具追踪，托盘仅按类型运营。使用次数、最后位置和最后机器人在运行（管控）中更新与查看。"
           },
           "s2": {
-            "title": "添加实例",
+            "title": "添加个体",
             "body": "按前缀 · 起始编号 · 数量批量创建。将生成的序列号可当场预览。"
           },
           "s3": {
@@ -2257,11 +2124,11 @@
         "sections": {
           "s1": {
             "title": "添加",
-            "body": "导入包文件或从空白草稿开始。包文件即服务器下发的 JSON 原样 — 回传即生成带步骤的草稿。"
+            "body": "从空白开始或从文件导入。文件即「导出」下载的 JSON 原样 — 回传即生成带步骤的指导书。"
           },
           "s2": {
             "title": "步骤",
-            "body": "步骤主体是机器人解释的自然语言正文，类别（移动 · 感知 · 操作 · 确认）可选。保存时重新计算内容哈希。"
+            "body": "步骤主体是机器人解释的自然语言正文，类别（移动 · 感知 · 操作 · 确认）可以不选。"
           },
           "s3": {
             "title": "编辑与版本",
@@ -2282,11 +2149,11 @@
           },
           "s2": {
             "title": "添加",
-            "body": "导入 JSON 骨架或从空骨架开始。步骤在卡片的「编辑」中修改 — 固定作业需要动作，作业指导书引用需要指导书。"
+            "body": "从空白开始或从文件导入。步骤在卡片的「编辑」中修改 — 固定作业需要动作，作业指导书步骤需要指导书。节点栏填写节点名称或 {位点}，位点由订单填写。"
           },
           "s3": {
             "title": "导出",
-            "body": "作业模板详情的「导出」将骨架下载为 JSON — 与添加对话框的文件导入往返。"
+            "body": "作业模板详情的「导出」将骨架下载为文件 — 与添加对话框的「从文件导入」往返。"
           },
           "s4": {
             "title": "尚未提供",
@@ -2302,7 +2169,7 @@
         "notices": {
           "layers": {
             "title": "三层",
-            "body": "软件包是系列，发布是版本，实例是实际安装在该主机上的安装本。安装 · 启动 · 停止 · 更新仅在实例标签页进行。"
+            "body": "软件包是系列，版本是其某一版，安装是实际装在主机上的那一份。安装 · 启动 · 停止 · 更新仅在「安装」标签页进行。"
           },
           "remote-ops": {
             "title": "远程操作",
@@ -2310,17 +2177,48 @@
           },
           "org-inherit": {
             "title": "所属组织",
-            "body": "组织在该主机的 probe-agent 上设定一次，同一主机的其他安装本继承之。"
+            "body": "组织在该主机的 probe-agent 上设定一次，同一主机的其他安装继承之。"
           }
         },
-        "sections": {}
+        "sections": {
+          "s1": {
+            "title": "软件包",
+            "body": "名称与分类是软件包的身份，编辑时不更改 — 可改的是说明与制造商。分类不随版本变化，因此版本中不再指定；它只是标签，不会阻止安装 — 决定安装的只有主机操作系统。制造商是开发该软件的组织，与拥有安装的组织是不同的维度。"
+          },
+          "s2": {
+            "title": "版本",
+            "body": "版本添加在软件包之下 — 如需新软件包，请先在「软件包」标签页创建。一个版本按操作系统各自持有文件，同一版本的不同操作系统构建需分别上传。文件与哈希在添加时固定，构建时签发的签名不匹配则不会添加。文件上限 256 MB。"
+          },
+          "s3": {
+            "title": "安装",
+            "body": "分类与设备属于主机本身，登记时确定一次 — 安装时不再询问。安装与更新只能选择存在该主机操作系统文件的版本。"
+          },
+          "s4": {
+            "title": "发现",
+            "body": "发现通过广播 · mDNS 询问，各主机的 agent 作答。广播无法跨越子网，路由化现场若无响应，请使用「按地址直接登记」。"
+          },
+          "s5": {
+            "title": "权限",
+            "body": "添加软件包 · 版本仅限开发者。安装 · 启动 · 停止需要管理员及以上，强制终止仅限开发者。"
+          }
+        }
       },
       "solutions": {
         "notices": {},
         "sections": {
           "s1": { "title": "生命周期", "body": "解决方案从草稿开始，通过晋级关卡后成为在线。同一背景的另一个解决方案上线时，之前在线的解决方案会归档——需先将其停止。" },
           "s2": { "title": "添加", "body": "选择背景和已发布版本，以草稿开始。草稿绘制在所选版本上，发布新版本也不会移动——要迁移请使用「更新背景」。复制会带上原解决方案的构成。" },
-          "s3": { "title": "权限", "body": "晋级由 Admin 执行，其余变更由 Dev 或 Admin 执行。没有权限时按钮不显示；因当前状态无法使用的按钮会锁定，原因显示在提示中。" }
+          "s3": { "title": "权限", "body": "晋级由 Admin 执行，其余变更由 Dev 或 Admin 执行。没有权限时按钮不显示；因当前状态无法使用的按钮会锁定，原因显示在提示中。" },
+          "s4": { "title": "编辑", "body": "组成 · 机器人分配 · 策略通过头部的「编辑」在卡片内修改，底部「保存」一次性保存。在线解决方案只能修改机器人分配。策略为规则与交通策略 JSON — 规则编辑界面位于 运营 > 规则。" }
+        }
+      },
+      "layoutEditor": {
+        "notices": {},
+        "sections": {
+          "s1": { "title": "放置", "body": "在「放置」页选择基础数据中已登记的个体，然后点击图面即放置于该处。编辑器不创建个体——新个体请在基础数据 > 设备中登记。" },
+          "s2": { "title": "移动锁", "body": "每次打开编辑器时移动都会锁定。新放置和编辑区域顶点不受影响。要拖动已放置的节点和设备，请点击标题栏中的「移动已锁定」解锁。" },
+          "s3": { "title": "保存与离开", "body": "保存会重新写入覆盖层。有未保存的更改时，关闭、切换菜单或刷新前会询问一次。" },
+          "s4": { "title": "可编辑的解决方案", "body": "只能修改草稿解决方案。在线和归档的解决方案以只读方式打开——要修改请复制为新草稿。" }
         }
       },
       "settings": {
@@ -2344,7 +2242,7 @@
           },
           "s5": {
             "title": "晋级门禁比例",
-            "body": "「充电器与机器人比例」是晋级门禁充电器检查使用的值。充电器数少于 ⌈比例 × 分配机器人数⌉ 时记录为提示，不阻止晋级。"
+            "body": "「充电器与机器人比例」是晋级门禁充电器检查使用的值。充电器数少于 ⌈比例 × 分配机器人数⌉ 时记录为提示，不阻止晋级。 默认 30% 源自现场经验：70% 的机器人持续工作，其余 30% 可同时充电。"
           }
         }
       }

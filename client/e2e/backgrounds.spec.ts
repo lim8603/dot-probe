@@ -133,33 +133,36 @@ test('배경 추가 — DXF 파일 → 위저드 매핑 · 좌표계 · 발행 �
   await dialog.getByTestId('background-file-input').setInputFiles(fixture);
   await expect(dialog.getByText('site-plan.dxf')).toBeVisible();
   await expect(dialog.getByText('레이어 2개', { exact: false })).toBeVisible();
-  // $INSUNITS=4(mm) 를 읽어 10 m × 6 m — 분석값이고 잠겨 있다.
-  await expect(dialog.getByLabel('크기')).toHaveValue('10.0 × 6.0 m');
-  await expect(dialog.getByLabel('크기')).toBeDisabled();
+  // $INSUNITS=4(mm) 를 읽어 10 m × 6 m — 분석값이고 잠겨 있다(빈 배경과 같은 폭 · 높이 두 칸).
+  await expect(dialog.getByLabel('폭 (m)')).toHaveValue('10.0');
+  await expect(dialog.getByLabel('높이 (m)')).toHaveValue('6.0');
+  await expect(dialog.getByLabel('폭 (m)')).toBeDisabled();
   await expect(dialog.getByText('분석값 · 잠김')).toBeVisible();
   await dialog.getByRole('button', { name: '다음' }).click();
 
-  // ── 위저드는 업로드 단계 없이 레이어 매핑부터 연다 ────────────────────────
-  await expect(dialog.getByRole('heading', { name: '배경 임포트', exact: true })).toBeVisible();
-  await expect(dialog.getByText('파일 업로드')).toHaveCount(0);
-  const wallsRow = dialog.getByRole('row').filter({ hasText: 'WALLS' });
+  // ── 위저드 = 페이지를 교체하는 전면 화면 · 업로드 단계 없이 레이어 매핑부터 연다 ──
+  const wizard = page.getByTestId('background-import');
+  await expect(wizard.getByRole('heading', { name: '배경 임포트', exact: true })).toBeVisible();
+  await expect(wizard.getByTestId('background-import-target')).toHaveText(`${name} → v1`);
+  await expect(wizard.getByText('파일 업로드')).toHaveCount(0);
+  const wallsRow = wizard.getByRole('row').filter({ hasText: 'WALLS' });
   await expect(wallsRow).toBeVisible();
-  await expect(dialog.getByRole('img', { name: '도면 미리보기' })).toBeVisible();
+  await expect(wizard.getByRole('img', { name: '도면 미리보기' })).toBeVisible();
   // 미매핑 기본값은 '도면' — 벽으로 조용히 승격되지 않는다(ADR-028 §5).
-  await expect(dialog.getByText('벽·구조물 0', { exact: false })).toBeVisible();
+  await expect(wizard.getByText('벽·구조물 0', { exact: false })).toBeVisible();
   await wallsRow.getByRole('combobox').click();
   await page.getByRole('option', { name: '벽·구조물' }).click();
-  await expect(dialog.getByText('벽·구조물 1', { exact: false })).toBeVisible();
-  await dialog.getByRole('button', { name: '다음' }).click();
+  await expect(wizard.getByText('벽·구조물 1', { exact: false })).toBeVisible();
+  await wizard.getByRole('button', { name: '다음' }).click();
 
-  // ── 좌표계: 스케일 프리필 → 10 m × 6 m 예상 범위 → 발행 ───────────────────
-  await expect(dialog.getByText('폭 10.0 m × 높이 6.0 m')).toBeVisible();
-  await dialog.getByRole('button', { name: '임포트 시작' }).click();
-  await expect(dialog.getByText('배경 버전이 생성되었습니다')).toBeVisible({ timeout: 30_000 });
-  await expect(dialog.getByText('v1 @', { exact: false })).toBeVisible();
-  // 헤더의 X(aria-label 닫기)와 하단 버튼이 같은 접근성 이름을 갖는다 — 하단 것.
-  await dialog.getByRole('button', { name: '닫기' }).last().click();
-  await expect(dialog).toBeHidden();
+  // ── 좌표계: 스케일 프리필 → 10 m × 6 m 현장 범위 → 발행 ───────────────────
+  await expect(wizard.getByText('폭 10.0 m × 높이 6.0 m')).toBeVisible();
+  await wizard.getByRole('button', { name: '임포트 시작' }).click();
+  await expect(wizard.getByText('배경 버전이 생성되었습니다')).toBeVisible({ timeout: 30_000 });
+  await expect(wizard.getByText('v1 @', { exact: false })).toBeVisible();
+  // 머리 띠의 「닫기」와 푸터의 「닫기」가 같은 이름이다 — 푸터 것.
+  await wizard.getByRole('button', { name: '닫기' }).last().click();
+  await expect(wizard).toBeHidden();
 
   // ── 버전 표: v1 출처 「임포트 · DXF」 ──────────────────────────────────────
   await page.getByPlaceholder('이름으로 검색…').fill(name);
@@ -264,23 +267,26 @@ test('배경 추가 — PNG 는 매핑 단계를 건너뛰고 축척으로 발�
   // 래스터에는 분류할 레이어가 없다 — 그 사실이 매핑 단계를 지운다.
   await expect(dialog.getByText('레이어 0개', { exact: false })).toBeVisible();
   // 이미지는 단위를 모른다 — 크기는 픽셀(도면 단위)로 잠긴다.
-  await expect(dialog.getByLabel('크기')).toHaveValue('400.0 × 200.0 도면 단위');
+  await expect(dialog.getByLabel('폭 (도면 단위)')).toHaveValue('400.0');
+  await expect(dialog.getByLabel('높이 (도면 단위)')).toHaveValue('200.0');
   await dialog.getByRole('button', { name: '다음' }).click();
 
   // 위저드는 곧바로 좌표계 — 매핑 단계 자체가 스테퍼에 없다.
-  await expect(dialog.getByRole('heading', { name: '배경 임포트', exact: true })).toBeVisible();
-  await expect(dialog.getByText('레이어 매핑')).toBeHidden();
-  await expect(dialog.getByText('이미지 배경은 레이어가 없어', { exact: false })).toBeVisible();
+  const wizard = page.getByTestId('background-import');
+  await expect(wizard.getByRole('heading', { name: '배경 임포트', exact: true })).toBeVisible();
+  await expect(wizard.getByText('레이어 매핑')).toBeHidden();
+  await expect(wizard.getByText('이미지 배경은 레이어가 없어', { exact: false })).toBeVisible();
 
-  // 400 x 200 px 이미지에 5 cm/px → 20 m × 10 m.
-  await dialog.getByLabel('직접 입력').fill('0.05');
-  await expect(dialog.getByText('폭 20.0 m × 높이 10.0 m')).toBeVisible();
-  await dialog.getByRole('button', { name: '임포트 시작' }).click();
+  // 400 x 200 px 이미지에 5 cm/px → 20 m × 10 m. 이미지는 「직접 입력」으로 열린다.
+  await expect(wizard.getByRole('combobox', { name: '단위 스케일' })).toContainText('직접 입력');
+  await wizard.getByLabel('도면 1단위 (m)').fill('0.05');
+  await expect(wizard.getByText('폭 20.0 m × 높이 10.0 m')).toBeVisible();
+  await wizard.getByRole('button', { name: '임포트 시작' }).click();
 
-  await expect(dialog.getByText('배경 버전이 생성되었습니다')).toBeVisible({ timeout: 30_000 });
-  await expect(dialog.getByText('v1 @', { exact: false })).toBeVisible();
-  await dialog.getByRole('button', { name: '닫기' }).last().click();
-  await expect(dialog).toBeHidden();
+  await expect(wizard.getByText('배경 버전이 생성되었습니다')).toBeVisible({ timeout: 30_000 });
+  await expect(wizard.getByText('v1 @', { exact: false })).toBeVisible();
+  await wizard.getByRole('button', { name: '닫기' }).last().click();
+  await expect(wizard).toBeHidden();
 
   const token = await apiToken(request);
   const auth = { headers: { Authorization: `Bearer ${token}` } };

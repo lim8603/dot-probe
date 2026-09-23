@@ -62,9 +62,9 @@ test('소프트웨어 릴리즈 등록 — 서명 검증 성공 + 목록 + 삭�
 
   await page.getByRole('button', { name: '추가' }).click();
   const dialog = page.getByRole('dialog');
-  await expect(dialog.getByText('소프트웨어 등록')).toBeVisible();
+  await expect(dialog.getByText('릴리즈 추가')).toBeVisible();
   // 계열은 고르는 것이지 타이핑하는 것이 아니다 (0031).
-  await dialog.getByLabel('계열').click();
+  await dialog.getByRole('combobox', { name: /^패키지/ }).click();
   await page.getByRole('option', { name, exact: true }).click();
   await dialog.getByLabel('버전').fill('1.0.0');
   await dialog
@@ -72,10 +72,10 @@ test('소프트웨어 릴리즈 등록 — 서명 검증 성공 + 목록 + 삭�
     .setInputFiles({ name: `${name}.bin`, mimeType: 'application/octet-stream', buffer: fileBytes });
   await expect(dialog.getByText(`${name}.bin`)).toBeVisible();
   await dialog.getByLabel('서명').fill(signHex(fileBytes));
-  await dialog.getByRole('button', { name: '등록', exact: true }).click();
+  await dialog.getByRole('button', { name: '추가', exact: true }).click();
 
   // 성공 배너: 검증 칩 + SHA-256 축약 해시.
-  await expect(dialog.getByText('패키지가 등록되었습니다')).toBeVisible();
+  await expect(dialog.getByText('릴리즈가 추가되었습니다')).toBeVisible();
   await expect(dialog.getByText('서명 검증됨')).toBeVisible();
   await expect(dialog.getByText('SHA-256')).toBeVisible();
   await dialog.getByRole('button', { name: '닫기', exact: true }).first().click();
@@ -110,7 +110,7 @@ test('소프트웨어 릴리즈 등록 — 서명 검증 실패는 등록되지 
   await openReleasesTab(page);
   await page.getByRole('button', { name: '추가' }).click();
   const dialog = page.getByRole('dialog');
-  await dialog.getByLabel('계열').click();
+  await dialog.getByRole('combobox', { name: /^패키지/ }).click();
   await page.getByRole('option', { name, exact: true }).click();
   await dialog.getByLabel('버전').fill('1.0.0');
   await dialog.locator('input[type="file"]').setInputFiles({
@@ -120,7 +120,7 @@ test('소프트웨어 릴리즈 등록 — 서명 검증 실패는 등록되지 
   });
   // 형식은 유효(hex 128자)하지만 내용과 안 맞는 서명 → 서버 422(BR-SOL-04).
   await dialog.getByLabel('서명').fill('ab'.repeat(64));
-  await dialog.getByRole('button', { name: '등록', exact: true }).click();
+  await dialog.getByRole('button', { name: '추가', exact: true }).click();
   await expect(dialog.getByText(/서명 검증에 실패했습니다/)).toBeVisible();
   // 입력은 유지된다 — 수정 후 재시도 가능.
   await expect(dialog.getByLabel('버전')).toHaveValue('1.0.0');

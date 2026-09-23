@@ -157,15 +157,9 @@ export function PortOffsetField({
               'aria-label': `${t('port.offset')} ${t(`port.offsetAxis.${axis}`)}`,
               'data-testid': `port-offset-${axis}`,
             },
-            input: {
-              endAdornment: (
-                <Typography variant="caption" color="probe.textFaint">
-                  mm
-                </Typography>
-              ),
-            },
+            input: { endAdornment: unitAdornment('mm') },
           }}
-          sx={{ width: 92, flex: 'none' }}
+          sx={{ width: 104, flex: 'none' }}
         />
       ))}
     </Stack>

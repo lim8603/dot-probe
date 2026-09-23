@@ -264,7 +264,8 @@ function controls(lang: SupportedLanguage): Theme['components'] {
     MuiInputBase: {
       styleOverrides: {
         root: { fontSize: px(typeStyle.body.fontSize) },
-        input: { height: '1.5em' },
+        // placeholder 는 값보다 확실히 옅게 — 다크에서 기본 불투명도로는 값처럼 보였다.
+        input: ({ theme }) => ({ height: '1.5em', '&::placeholder': { color: theme.palette.text.disabled, opacity: 1 } }),
       },
     },
     MuiOutlinedInput: {
@@ -498,6 +499,8 @@ function surfaces(): Theme['components'] {
             outlineOffset: -2,
           },
           '& .MuiDataGrid-columnSeparator': { color: 'transparent' },
+          // 마지막 열의 구분선이 5px 밖으로 나가 모든 목록에 가로 스크롤이 생겼다.
+          '& .MuiDataGrid-columnHeader:last-of-type .MuiDataGrid-columnSeparator': { display: 'none' },
           '& .MuiDataGrid-columnHeaders, & .MuiDataGrid-columnHeader': { backgroundColor: theme.palette.probe.bgSubtle },
           '& .MuiDataGrid-columnHeaderTitle': { ...head(theme), backgroundColor: 'transparent' },
           '& .MuiDataGrid-row.Mui-selected, & .MuiDataGrid-row.Mui-selected:hover': selectedRow(theme),

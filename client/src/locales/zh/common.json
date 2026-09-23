@@ -2,7 +2,7 @@
   "app": {
     "brand": "Probe",
     "brandSub": "Fleet Console",
-    "notifications": "通知"
+    "alarms": "活动报警"
   },
   "nav": {
     "section": {
@@ -45,9 +45,9 @@
     "breadcrumb": "当前位置"
   },
   "connection": {
-    "connected": "已连接",
-    "connecting": "连接中",
-    "disconnected": "已断开"
+    "connected": "管控服务器已连接",
+    "connecting": "正在连接管控服务器",
+    "disconnected": "管控服务器已断开"
   },
   "language": "语言",
   "theme": {
@@ -60,11 +60,7 @@
     "retry": "重试"
   },
   "placeholder": {
-    "comingSoon": "此视图正在开发中。"
-  },
-  "pendingContract": {
-    "value": "契约尚未提供",
-    "legend": "* 标记的项目已在界面设计中，但服务器契约尚未提供 — 契约就绪后此处会自动填充。"
+    "comingSoon": "即将推出"
   },
   "user": {
     "menu": "用户菜单"

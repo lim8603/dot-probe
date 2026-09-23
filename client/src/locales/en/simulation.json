@@ -21,7 +21,7 @@
   },
   "reconcile": {
     "title": "Reconciliation",
-    "hint": "Order sim ↔ console",
+    "hint": "Sent orders ↔ fleet",
     "published": "Published",
     "accepted": "Accepted",
     "rejected": "Rejected",
@@ -31,7 +31,7 @@
     "deadline_exceeded": "Deadline exceeded",
     "inFlight": "{{count}} in flight",
     "unreachable": "{{count}} unreachable — the request never arrived; the fleet did not judge them",
-    "orphaned": "{{count}} orphaned — in-flight orders the fleet forgot when it restarted"
+    "orphaned": "{{count}} orders lost to a fleet restart"
   },
   "schedules": {
     "title": "Reservations",
@@ -46,7 +46,7 @@
     },
     "empty": {
       "title": "No reservations",
-      "body": "With no reservations nothing is published. Start a solution to bind a scenario, or check the fallback schedule file (ORDER_SIM_SCHEDULE).",
+      "body": "With no reservations nothing is published — start a solution in simulation to load its scenario.",
       "boundBody": "Starting publishes nothing yet. Add a reservation row first."
     },
     "add": "Add row",
@@ -81,7 +81,7 @@
     "partially_completed": "Partially completed",
     "failed": "Failed",
     "deadline_exceeded": "Deadline exceeded",
-    "orphaned": "Orphaned (lost to restart)",
+    "orphaned": "Lost to restart",
     "rejected": "Rejected",
     "cancelled": "Cancelled",
     "refused": "Refused",
@@ -104,8 +104,8 @@
   },
   "empty": {
     "noSimulator": {
-      "title": "Cannot reach the order simulator",
-      "body": "Check that the order-sim process is running and VITE_ORDER_SIM_URL is correct."
+      "title": "The order simulator is off",
+      "body": "Start a solution in simulation to turn it on."
     }
   },
   "dialog": {

@@ -18,6 +18,7 @@ import { useTranslation } from 'react-i18next';
 
 import type { SolutionOverride } from './useSolutionOverrides';
 import { fs } from '../../theme/tokens';
+import { formatDateTime } from '../../lib/dateFormat';
 
 export interface OverrideSwitchProps {
   /** 실효값 — 오버라이드가 있으면 그것, 없으면 설계값. */
@@ -150,7 +151,7 @@ export default function OverrideSwitch({
         <Typography sx={{ fontSize: fs.help, color: 'probe.textFaint' }} data-override-who>
           {t('override.setBy', {
             who: override.changed_by_name ?? t('override.unknownWho'),
-            when: new Date(override.changed_at).toLocaleString(),
+            when: formatDateTime(override.changed_at),
           })}
         </Typography>
       )}

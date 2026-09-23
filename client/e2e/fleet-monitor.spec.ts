@@ -1168,7 +1168,7 @@ test('관제 헤더 — 스트립이 다른 표면이 말하지 않는 지표만
 test('관제 헤더 — 알람이 나면 스트립을 차지하고 계약 부재를 말한다 (B19·B20)', async ({
   page,
 }) => {
-  // 기본 프레임의 알람은 `AlarmRaised` — 타입은 있지만 **런타임 발행자가 없다**(B20).
+  // 기본 프레임의 알람은 `AlarmRaised` — `AlarmManager` 가 발행한다(ADR-054).
   await mockFleetSocket(page, frame());
   await page.goto('/fleet');
 
@@ -1177,8 +1177,8 @@ test('관제 헤더 — 알람이 나면 스트립을 차지하고 계약 부재
   await expect(strip).toContainText(ko.strip.recentAlarm);
   await expect(strip).toContainText(ko.severity.critical);
   await expect(strip).toContainText(FAULT_ROBOT.serial_number);
-  // 발행자가 있는 종류는 `TaskFailed` 뿐이라, 나머지는 계약 부재를 함께 적는다.
-  await expect(strip).toContainText(ko.strip.pendingEmitter);
+  // 알람 레인은 이제 발행자가 여럿이다(ADR-054) — 「계약 준비 중」 표식은 서지 않는다.
+  await expect(strip).not.toContainText('계약 준비 중');
 
   // 알람이 자리를 차지하는 동안 KPI 는 물러난다 — 한 자리를 둘이 나눠 쓴다.
   await expect(strip.locator('[data-kpi="utilization"]')).toHaveCount(0);

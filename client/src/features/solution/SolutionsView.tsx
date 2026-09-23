@@ -26,7 +26,8 @@ import { OrganizationFilter, OrganizationSelect } from '../master/OrganizationFi
 import { useOrganizationLabel, useOrganizations } from '../master/useOrganizations';
 import { useOrganizationFilter } from '../master/useOrganizationFilter';
 import { narrowByOrganization } from '../master/organizationScope';
-import { isRunning, lifecycleChip, robotCountOf, shortHash, updateAvailable } from './solutionMeta';
+import { isRunning, lifecycleChip, robotCountOf, updateAvailable } from './solutionMeta';
+import { formatDate } from '../../lib/dateFormat';
 import { SimulatorSelect } from './RunModeFields';
 import { useSimulatorCandidates } from './runMode';
 import { useMapVersions } from './useMapVersions';
@@ -271,8 +272,13 @@ export default function SolutionsView() {
         renderCell: (params) => {
           if (!canWrite) return null;
           const row = params.row as SolutionRow;
-          // 라이브 · 실행 중은 서버가 409 로 막는다 — 누르기 전에 잠근다.
-          const deletable = row.lifecycle !== 'live' && !isRunning(row.state);
+          // 라이브 · 실행 중은 서버가 409 로 막는다 — 누르기 전에 잠그고 사유를 툴팁에 세운다(규칙 18).
+          const deleteReason =
+            row.lifecycle === 'live'
+              ? t('solutions.deleteBlocked.live')
+              : isRunning(row.state)
+                ? t('solutions.deleteBlocked.running')
+                : null;
           return (
             // 행 액션 = `RowIconButton`(규칙 38 · icon-map §18 `copy`) — 다른 원장 행과 같은 벌. 클릭은 행 선택까지 번지지 않는다.
             <Stack direction="row" alignItems="center" spacing={0.5} sx={{ height: '100%' }}>
@@ -288,8 +294,9 @@ export default function SolutionsView() {
               </RowIconButton>
               <RowIconButton
                 title={tc('action.delete')}
+                tooltip={deleteReason ?? undefined}
                 color="error"
-                disabled={!deletable}
+                disabled={deleteReason !== null}
                 onClick={(event) => {
                   event.stopPropagation();
                   deleteRow(row.id);
@@ -355,13 +362,14 @@ export default function SolutionsView() {
                     />
                   ))}
                 </Stack>
+                {/* 검색 → 조직 — 다른 목록과 같은 순서(규칙 9). */}
                 <Stack direction="row" spacing={1} sx={{ minWidth: 0 }}>
+                  <SearchField placeholder={t('solutions.filterPlaceholder')} onChange={onNameFilterChange} />
                   <OrganizationFilter
                     organizations={orgs.organizations}
                     value={orgFilter.value}
                     onChange={orgFilter.onChange}
                   />
-                  <SearchField placeholder={t('solutions.filterPlaceholder')} onChange={onNameFilterChange} />
                 </Stack>
               </Stack>
             }
@@ -370,7 +378,8 @@ export default function SolutionsView() {
         }
         detail={
           selectedId ? (
-            <Box sx={{ flex: 1, minHeight: 0, overflowY: 'auto' }} data-testid="solution-detail">
+            // 상세가 제 안에서 스크롤한다 — 머리 · 탭은 서 있고 저장 막대는 바닥에 붙는다.
+            <Box sx={{ flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column' }} data-testid="solution-detail">
               <SolutionDetailView onChanged={refresh} />
             </Box>
           ) : null
@@ -505,7 +514,7 @@ export default function SolutionsView() {
               )}
               {versions.map((v) => (
                 <MenuItem key={v.id} value={v.id}>
-                  v{v.version_no} · {shortHash(v.content_hash)}
+                  v{v.version_no} · {formatDate(v.created_at)}
                 </MenuItem>
               ))}
             </TextField>

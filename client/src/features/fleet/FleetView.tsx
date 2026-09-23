@@ -79,7 +79,8 @@ import {
 } from './fleetOpsHistory';
 import { useLiveSolutions } from './useLiveSolutions';
 import { useSeedPoses } from './useSeedPoses';
-import type { ConnectionStatus, Pose, Robot, TimelineThroughput } from './fleetTypes';
+import { robotTopAlarm } from './robotStatus';
+import { toRobotStatus, type ConnectionStatus, type Pose, type Robot, type TimelineThroughput } from './fleetTypes';
 import { fs } from '../../theme/tokens';
 
 const CONN_DOT: Record<ConnectionStatus, string> = {
@@ -213,7 +214,7 @@ export default function FleetView() {
       livePose: r.localized ? { x: r.x, y: r.y, theta: r.theta } : null,
       seedPose: null,
       lastFrameMs: frame.t,
-      status: r.status,
+      status: toRobotStatus(r.status),
       battery: r.battery,
       velocity: typeof r.velocity === 'number' ? r.velocity : null,
       mode: r.mode,
@@ -232,7 +233,10 @@ export default function FleetView() {
   const displayOrders = frame ? (frame.update.orders ?? []) : orders;
   // 상시 활성 알람(B20) — 알람 탭 「활성」 필터의 원천. 되감기 프레임엔 없을 수
   // 있어(분리 이전) 빈 배열로 접는다.
-  const displayAlarms = frame ? (frame.update.alarms ?? []) : liveAlarms;
+  const displayAlarms = useMemo(
+    () => (frame ? (frame.update.alarms ?? []) : liveAlarms),
+    [frame, liveAlarms],
+  );
 
   // 되감기 피드 — 재생 시점까지의 이벤트(최신순). 초과분은 "아직 일어나지
   // 않음" 배너의 숫자가 된다(시안 hidden-ahead).
@@ -513,6 +517,10 @@ export default function FleetView() {
     () => displayRobots.find((r) => r.robotId === selectedRobotId) ?? null,
     [displayRobots, selectedRobotId],
   );
+  const selectedRobotAlarm = useMemo(
+    () => (selectedRobot ? robotTopAlarm(displayAlarms, selectedRobot.robotId) : null),
+    [displayAlarms, selectedRobot],
+  );
 
   // 존 점유 (B11) — WS 프레임의 로봇 id 를 화면 이름(serial 우선)으로 풀어
   // 점유 칩 문구까지 여기서 만든다. 재실이 예약보다 우선한다(한 존에 둘 다
@@ -715,7 +723,7 @@ export default function FleetView() {
           getOptionLabel={(option) => option.name}
           isOptionEqualToValue={(option, value) => option.id === value.id}
           noOptionsText={t('live.noResults')}
-          sx={{ width: 200 }}
+          sx={{ width: 200, flex: 'none' }}
           renderOption={({ key, ...optionProps }, option) => (
             <Box
               component="li"
@@ -772,11 +780,6 @@ export default function FleetView() {
                   : t(`connection.${connectionStatus}`, { ns: 'common' })}
               </Typography>
             </Stack>
-            {frame && (
-              <Typography variant="body2" sx={{ color: 'probe.fillWarning', fontWeight: 700 }}>
-                {t('rewind.connSuffix')}
-              </Typography>
-            )}
             <KpiStrip
               kpi={kpi}
               throughput={live ? throughput : null}
@@ -799,6 +802,7 @@ export default function FleetView() {
             robots={markers}
             selectedRobotId={selectedRobotId}
             selectedRobot={selectedRobot}
+            selectedRobotAlarm={selectedRobotAlarm}
             zoneStates={zoneStates}
             equipmentStates={equipmentStates}
             onSelectRobot={handleSelectRobot}
@@ -824,6 +828,7 @@ export default function FleetView() {
               windowStartMs={rewind.windowStartMs}
               windowEndMs={rewind.windowEndMs}
               liveNowMs={simTimeMs}
+              connected={connectionStatus === 'connected'}
               toWall={toWall}
               robotName={(id) => displayRobots.find((r) => r.robotId === id)?.serialNumber ?? null}
               events={frame ? rewind.events : timeline}

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Box, Chip, LinearProgress, Stack, TextField } from '@mui/material';
+import { Box, Chip, LinearProgress, Stack, TextField, Typography } from '@mui/material';
 import { useTranslation } from 'react-i18next';
 import FormDialogFrame from '../../components/CrudForm/FormDialogFrame';
 import FilePickField from '../../components/master/FilePickField';
@@ -13,6 +13,7 @@ import { useOrganizations } from './useOrganizations';
 import { formatFileSize } from './swPackageMeta';
 import { awaitMapVersionJob } from './mapVersionJobs';
 import { withUnit } from '../../components/master/withUnit';
+import { RIGHT_INPUT } from '../../components/master/fieldStyles';
 
 type BackgroundMap = components['schemas']['Map'];
 type ImportAnalysis = components['schemas']['ImportAnalysis'];
@@ -21,6 +22,11 @@ type MapVersionJob = components['schemas']['MapVersionJob'];
 /** 서버 `MAX_UPLOAD_BYTES`(64 MiB)보다 살짝 아래 — multipart 헤더 몫. */
 const MAX_FILE_BYTES = 64 * 1024 * 1024 - 64 * 1024;
 const POSITIVE_RE = /^\d+(\.\d+)?$/;
+
+/** 크기 칸 한 벌 — 라벨 + 단위 셀 · 오른쪽 정렬(규칙 25 · 36). 접근성 이름은 「폭 (m)」 원문. */
+function sizeLabel(label: string, unit: string) {
+  return withUnit(`${label} (${unit})`, { htmlInput: { ...RIGHT_INPUT.htmlInput, inputMode: 'decimal' } });
+}
 
 export interface StagedBackground {
   map: BackgroundMap;
@@ -234,26 +240,33 @@ export default function BackgroundAddDialog({
             }
           />
           {staging && <LinearProgress />}
-          {/* 크기 = 분석값 · 잠김 — 파일이 정한다. 사람이 고치는 것은 위저드의 좌표계 단계다. */}
-          <Stack direction="row" alignItems="center" spacing={1}>
-            <TextField
-              label={t('backgrounds.add.size')}
-              value={
-                analyzedSize
-                  ? `${analyzedSize.width} × ${analyzedSize.height} ${analyzedSize.unit}`
-                  : ''
-              }
-              placeholder={t('backgrounds.add.sizePending')}
-              disabled
-              fullWidth
-            />
-            <Chip variant="outlined" label={t('backgrounds.add.sizeLocked')} sx={{ flex: 'none' }} />
+          {/* 크기 = 분석값 · 잠김 — 파일이 정한다(사람이 고치는 것은 위저드의 좌표계 단계). 빈 배경과 같은 두 칸이다(규칙 25). */}
+          <Stack spacing={0.5}>
+            <Box sx={{ display: 'flex', gap: 1.5 }}>
+              <TextField
+                {...sizeLabel(t('backgrounds.add.width'), analyzedSize?.unit ?? 'm')}
+                value={analyzedSize?.width ?? ''}
+                disabled
+                fullWidth
+              />
+              <TextField
+                {...sizeLabel(t('backgrounds.add.height'), analyzedSize?.unit ?? 'm')}
+                value={analyzedSize?.height ?? ''}
+                disabled
+                fullWidth
+              />
+            </Box>
+            {analyzedSize && (
+              <Typography variant="caption" color="text.secondary">
+                {t('backgrounds.add.sizeLocked')}
+              </Typography>
+            )}
           </Stack>
         </Stack>
       ) : (
         <Box sx={{ display: 'flex', gap: 1.5 }}>
           <TextField
-            {...withUnit(t('backgrounds.add.widthM'), { input: { inputMode: 'decimal' } })}
+            {...sizeLabel(t('backgrounds.add.width'), 'm')}
             value={width}
             onChange={(e) => setWidth(e.target.value)}
             required
@@ -262,7 +275,7 @@ export default function BackgroundAddDialog({
             helperText={submitted && widthBad ? t('backgrounds.add.validation.positive') : undefined}
           />
           <TextField
-            {...withUnit(t('backgrounds.add.heightM'), { input: { inputMode: 'decimal' } })}
+            {...sizeLabel(t('backgrounds.add.height'), 'm')}
             value={height}
             onChange={(e) => setHeight(e.target.value)}
             required

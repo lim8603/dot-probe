@@ -21,7 +21,7 @@
   },
   "reconcile": {
     "title": "대조",
-    "hint": "가상 주문 ↔ 관제",
+    "hint": "보낸 주문 ↔ 관제",
     "published": "발행",
     "accepted": "수용",
     "rejected": "거부",
@@ -30,8 +30,8 @@
     "failed": "실패",
     "deadline_exceeded": "기한 초과",
     "inFlight": "진행 중 {{count}}건",
-    "unreachable": "도달 실패 {{count}}건 — 플릿이 판정한 것이 아니라 요청이 닿지 않았습니다",
-    "orphaned": "고아 {{count}}건 — 플릿이 재시작하며 잊은 진행 중 주문입니다"
+    "unreachable": "도달 실패 {{count}}건 — 관제가 거부한 것이 아니라 요청이 닿지 않았습니다",
+    "orphaned": "관제 재시작으로 잃은 주문 {{count}}건"
   },
   "schedules": {
     "title": "예약 목록",
@@ -46,7 +46,7 @@
     },
     "empty": {
       "title": "예약이 없습니다",
-      "body": "예약이 없으면 주문이 나가지 않습니다. 솔루션을 시작해 시나리오를 결속하거나 예약 파일(ORDER_SIM_SCHEDULE 폴백)을 확인해 주세요.",
+      "body": "예약이 없으면 주문이 나가지 않습니다 — 솔루션을 시뮬레이션으로 시작하면 시나리오의 예약이 들어옵니다.",
       "boundBody": "시작해도 주문이 나가지 않습니다. 행 추가로 예약을 먼저 걸어 주세요."
     },
     "add": "행 추가",
@@ -70,8 +70,8 @@
     "withdrawing": "취소 중…",
     "withdrawError": {
       "forbidden": "권한 없음",
-      "refused": "플릿이 받지 않음",
-      "unreachable": "플릿에 닿지 못함"
+      "refused": "관제가 받지 않음",
+      "unreachable": "관제에 닿지 못함"
     }
   },
   "result": {
@@ -81,7 +81,7 @@
     "partially_completed": "부분 완료",
     "failed": "실패",
     "deadline_exceeded": "기한 초과",
-    "orphaned": "고아 (재시작 소실)",
+    "orphaned": "재시작으로 잃음",
     "rejected": "거부됨",
     "cancelled": "취소됨",
     "refused": "거부됨",
@@ -99,13 +99,13 @@
     "no_capable_robot": "능력 맞는 로봇 없음",
     "position_unknown": "위치 미상",
     "queue_overflow": "대기열 초과",
-    "fleet_not_ready": "플릿 미준비",
+    "fleet_not_ready": "관제 미준비",
     "duplicate_order": "중복 주문"
   },
   "empty": {
     "noSimulator": {
-      "title": "주문 시뮬레이터에 연결할 수 없습니다",
-      "body": "order-sim 프로세스가 떠 있는지, VITE_ORDER_SIM_URL 이 맞는지 확인해 주세요."
+      "title": "주문 시뮬레이터가 꺼져 있습니다",
+      "body": "솔루션을 시뮬레이션으로 시작하면 켜집니다."
     }
   },
   "dialog": {

@@ -213,6 +213,13 @@ describe('fleet slice — 초기 위치 시드 vs 실측 우선순위', () => {
     expect(r.serialNumber).toBe('AMR-001');
     expect(r.battery).toBe(0.8);
   });
+
+  it('모르는 상태 값은 알 수 없음(null)으로 내린다 — 색 표를 벗어나 화면이 넘어지지 않게', () => {
+    const frame = update(1, 1, 0);
+    const strange = { ...frame, robots: [{ ...frame.robots[0], status: 'Navigating' as never }] };
+    const state = reducer(initialState(), fleetUpdateReceived(strange));
+    expect(robot(state, ROBOT)!.status).toBeNull();
+  });
 });
 
 describe('fleet slice — 통합 타임라인', () => {

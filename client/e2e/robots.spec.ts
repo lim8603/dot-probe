@@ -6,9 +6,9 @@ import { SEED } from './seed-data';
  * 로봇 Pattern B(레퍼런스+인스턴스) 실서버 E2E (TASK-058D · TASK-176 로봇 슬라이스).
  * 전제/헬퍼 = ./helpers.ts.
  *
- * 커버 흐름: 모델 생성(종류 · 타입 제안 입력 · 능력 Chip · **적재 자리 셀 배열**: 행/열
- * 가감 · 셀 별칭 · 사용 여부) → 행 선택 시 factsheet(종류 칩 · 자리 격자) + 인스턴스
- * 하위 목록 → **일괄 추가**(접두어 기본값이 설정에서 미리 채워진다 · 수량 2) → 목록에
+ * 커버 흐름: 모델 추가(필수 셋 — 모델명 · 제조사 · 종류, #212 리뷰 R10) → 카드가 편집으로 열려
+ * 나머지(구동 · 치수 · 능력 Chip · **적재 자리 셀 배열**: 행/열 가감 · 셀 별칭 · 사용 여부)를 채우고
+ * 저장 → factsheet(종류 칩 · 자리 격자) + 개체 하위 목록 → **일괄 추가**(접두어 기본값이 설정에서 미리 채워진다 · 수량 2) → 목록에
  * 시리얼 + 소프트웨어 줄 + 「미배치」 + "운영" 딥링크 → API 로 결속·셀 배열 확인 → 정리.
  *
  * 성공 판정은 토스트 대신 다이얼로그 닫힘 + 행 등장으로 한다 — 연속 생성 시
@@ -27,57 +27,65 @@ test('로봇 모델→인스턴스 마스터-디테일 + 셀 배열 + 일괄 추
   await expect(page.getByRole('heading', { name: '로봇', exact: true })).toBeVisible();
   const dialog = page.getByRole('dialog');
 
-  // ── 모델(레퍼런스) 생성 ───────────────────────────────────────────────────
+  // ── 모델(레퍼런스) 추가 = 필수 셋만(R10) ────────────────────────────────────
   await page.getByRole('button', { name: '추가' }).click();
   await expect(dialog.getByText('로봇 모델 추가')).toBeVisible();
   await dialog.getByLabel('모델명').fill(model);
-  // 종류는 콤보 하나에 일곱(3차 A 4.2) — 기본 「AMR」. 구동방식은 종류가 정한다(D2):
-  // 협동로봇을 고르면 칸이 잠기고, AMR 로 돌아오면 이동 계열 넷이 선다.
+  // 종류는 콤보 하나에 일곱(3차 A 4.2) — 기본 「AMR」.
   await expect(dialog.getByRole('combobox', { name: /로봇 종류/ })).toHaveText('AMR');
-  await dialog.getByRole('combobox', { name: /로봇 종류/ }).click();
-  await page.getByRole('option', { name: '협동로봇' }).click();
-  await expect(dialog.getByText('고정형은 구동 방식이 없습니다')).toBeVisible();
-  await dialog.getByRole('combobox', { name: /로봇 종류/ }).click();
-  await page.getByRole('option', { name: 'AMR', exact: true }).click();
-  await dialog.getByRole('combobox', { name: '구동 방식' }).click();
-  await page.getByRole('option', { name: '메카넘' }).click();
   // 제조사는 자유 문자열이 아니라 **조직 선택**이다 (ADR-030 Amendment 1).
   await dialog.getByLabel('제조사').click();
   await page.getByRole('option', { name: SEED.organization }).click();
-  await dialog.getByLabel('폭 W (mm)').fill('900');
-  await dialog.getByLabel('최대 적재 (kg)').fill('150');
+  // 나머지 칸은 추가 폼에 없다 — 만든 뒤 카드 「편집」에서.
+  await expect(dialog.getByLabel('폭 W (mm)')).toHaveCount(0);
+  await dialog.getByRole('button', { name: '추가', exact: true }).click();
+  await expect(dialog).toBeHidden();
+
+  // ── 만든 모델의 카드가 편집으로 열린다 — 나머지를 채우고 저장 ──────────────
+  await expect(page.getByTestId('detail-editing')).toBeVisible();
+  await expect(page.getByRole('textbox', { name: '모델명', exact: true })).toHaveValue(model);
+  // 구동방식은 종류가 정한다(D2): 협동로봇을 고르면 칸이 잠기고, AMR 로 돌아오면 이동 계열 넷이 선다.
+  await page.getByRole('combobox', { name: /로봇 종류/ }).click();
+  await page.getByRole('option', { name: '협동로봇' }).click();
+  await expect(page.getByText('고정형은 구동 방식이 없습니다')).toBeVisible();
+  await page.getByRole('combobox', { name: /로봇 종류/ }).click();
+  await page.getByRole('option', { name: 'AMR', exact: true }).click();
+  await page.getByRole('combobox', { name: '구동 방식' }).click();
+  await page.getByRole('option', { name: '메카넘' }).click();
+  await page.getByLabel('폭 W (mm)').fill('900');
+  await page.getByLabel('최대 적재 (kg)').fill('150');
   // 배터리 · 통신 = 카탈로그 콤보 + 「직접 입력…」(D3) — 하나는 목록에서, 하나는 손으로.
-  await dialog.getByRole('combobox', { name: '배터리' }).click();
+  await page.getByRole('combobox', { name: '배터리' }).click();
   await page.getByRole('option', { name: 'LiFePO₄ 48V' }).click();
-  await dialog.getByRole('combobox', { name: '통신' }).click();
+  await page.getByRole('combobox', { name: '통신' }).click();
   await page.getByRole('option', { name: '직접 입력…' }).click();
-  await dialog.getByLabel('통신 직접 입력').fill('Wi-Fi 6E');
+  await page.getByLabel('통신 직접 입력').fill('Wi-Fi 6E');
   // 접두어 = 모델 > 전역 설정(D6 · S10) — 모델에 적으면 일괄 추가가 그것으로 채워진다.
-  await dialog.getByLabel('시리얼 접두어').fill('e2e-M-');
+  await page.getByLabel('시리얼 접두어').fill('e2e-M-');
   // 적재 자리 = 「다중 적재」가 켜질 때만 셀 배열(3차 A 4.1) — 켜는 순간 1×2 로 시작한다.
   // 셀은 지우지 않고 끈다.
-  await expect(dialog.getByText('자리 1 — 한 번에 하나만 싣습니다')).toBeVisible();
-  await dialog.getByRole('switch', { name: '다중 적재' }).click();
-  await expect(dialog.getByTestId('cell-array-cols')).toHaveValue('2');
-  await dialog.getByRole('button', { name: 'A2', exact: true }).click();
-  await dialog.getByLabel('별칭').fill('오른쪽');
-  await dialog.getByRole('switch', { name: '사용' }).click();
-  await expect(dialog.getByText('비활성 1', { exact: true })).toBeVisible();
+  await expect(page.getByText('자리 1 — 한 번에 하나만 싣습니다')).toBeVisible();
+  await page.getByRole('switch', { name: '다중 적재' }).click();
+  await expect(page.getByTestId('cell-array-cols')).toHaveValue('2');
+  await page.getByRole('button', { name: 'A2', exact: true }).click();
+  await page.getByLabel('별칭').fill('오른쪽');
+  await page.getByRole('switch', { name: '사용' }).click();
+  await expect(page.getByText('비활성 1', { exact: true })).toBeVisible();
   // 어휘는 카탈로그가 정한다(ADR-038 — 카탈로그 밖 문자열은 422). 하나는
   // 카탈로그에서, 하나는 `x-` 벤더 확장에서 골라 두 경로를 함께 덮는다.
-  const caps = dialog.getByLabel('능력', { exact: true });
+  const caps = page.getByRole('combobox', { name: '능력', exact: true });
   await caps.fill('navigation');
   await caps.press('Enter');
   await caps.fill('x-probe-tow');
   await caps.press('Enter');
-  await dialog.getByRole('button', { name: '추가', exact: true }).click();
-  await expect(dialog).toBeHidden();
+  await page.getByTestId('edit-toggle-save').click();
+  await expect(page.getByTestId('detail-editing')).toBeHidden();
 
-  // ── 행 선택 → 상세(factsheet + 자리 격자 + 인스턴스 섹션) ────────────────
+  // ── 상세(factsheet + 자리 격자 + 개체 섹션) ────────────────────────────────
   await page.getByPlaceholder('모델명으로 검색…').fill(model);
   await expect(rowByName(page, model)).toBeVisible();
-  await page.getByRole('gridcell', { name: model, exact: true }).click();
-  await expect(page.getByText('인스턴스 (실물 유닛)')).toBeVisible();
+  await expect(page.getByRole('heading', { name: model })).toBeVisible();
+  await expect(page.getByRole('heading', { name: '개체', exact: true })).toBeVisible();
   await expect(page.getByText('비활성 1', { exact: true })).toBeVisible();
   await expect(page.getByRole('button', { name: 'A2 사용 안 함' })).toBeVisible();
 
@@ -115,7 +123,7 @@ test('로봇 모델→인스턴스 마스터-디테일 + 셀 배열 + 일괄 추
   await expect(page.getByText('비활성 1', { exact: true })).toBeVisible();
   await page.getByTestId('edit-toggle-bar').getByRole('button', { name: '취소' }).click();
   await expect(page.getByTestId('detail-editing')).toBeHidden();
-  await expect(page.getByText('인스턴스 (실물 유닛)')).toBeVisible();
+  await expect(page.getByRole('heading', { name: '개체', exact: true })).toBeVisible();
   await expect(rowByName(page, serials[0])).toBeVisible();
 
   // ── API 확인: 종류 · 셀 배열 · 결속 ───────────────────────────────────────

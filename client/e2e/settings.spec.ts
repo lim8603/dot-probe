@@ -39,7 +39,7 @@ test('설정의 접두어 기본값이 일괄 추가 다이얼로그를 미리 �
     await page.goto('/master/robots');
     await page.getByPlaceholder('모델명으로 검색…').fill(SEED.robotModel);
     await page.getByRole('gridcell', { name: SEED.robotModel, exact: true }).click();
-    await expect(page.getByText('인스턴스 (실물 유닛)')).toBeVisible();
+    await expect(page.getByRole('heading', { name: '개체', exact: true })).toBeVisible();
     await page.getByRole('button', { name: '추가' }).last().click();
     const dialog = page.getByRole('dialog');
     await expect(dialog.getByText('개체 추가 · ')).toBeVisible();

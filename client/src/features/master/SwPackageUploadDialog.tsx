@@ -4,7 +4,6 @@ import { zodResolver } from '@hookform/resolvers/zod';
 import { z } from 'zod';
 import {
   Alert,
-  Box,
   Chip,
   Grid,
   IconButton,
@@ -14,14 +13,10 @@ import {
   TextField,
   Typography,
 } from '@mui/material';
-import {
-  ContentCopy as CopyIcon,
-  DeleteOutline as DeleteIcon,
-  InsertDriveFileOutlined as FileIcon,
-  UploadFile as UploadIcon,
-} from '../../components/icons';
+import { ContentCopy as CopyIcon } from '../../components/icons';
 import { useTranslation } from 'react-i18next';
 import FormDialogFrame from '../../components/CrudForm/FormDialogFrame';
+import FilePickField from '../../components/master/FilePickField';
 import { apiClient, buildPageQuery } from '../../api/client';
 import { ApiError } from '../../api/types';
 import type { Paged } from '../../api/types';
@@ -50,11 +45,10 @@ interface SwPackageUploadDialogProps {
 type Phase = 'form' | 'uploading' | 'verify-failed' | 'error' | 'success';
 
 /**
- * 소프트웨어 등록 다이얼로그 (TASK-058C, 시안 J4 `SwPackageUploadDialog`).
+ * 릴리즈 추가 다이얼로그 (TASK-058C, 시안 J4 `SwPackageUploadDialog`).
  *
- * 골격은 [`FormDialogFrame`](../../components/CrudForm/FormDialogFrame.tsx)
- * (#093 슬롯화 — J4 가 CrudFrame 프레임에 정합하도록 설계된 시안)을 쓰고,
- * 여기서는 업로드 고유분(배너·파일 존·문구)만 조립한다.
+ * 골격은 [`FormDialogFrame`](../../components/CrudForm/FormDialogFrame.tsx) 이고,
+ * 파일 줄은 공통 `FilePickField`(규칙 26 — 끌어다 놓기 포함)다. 여기서는 배너 · 문구만 조립한다.
  *
  * multipart 업로드 + Ed25519 서명 검증 결과 표시. 서버는 서명 검증 실패 시
  * 등록 자체를 거부하므로(BR-SOL-04) "실패했지만 저장됨" 상태는 없다 —
@@ -115,13 +109,11 @@ export default function SwPackageUploadDialog({
   const [failDetail, setFailDetail] = useState<string | null>(null);
   const [uploaded, setUploaded] = useState<SwReleaseDetail | null>(null);
   const [hashCopied, setHashCopied] = useState(false);
-  const fileInput = useRef<HTMLInputElement>(null);
   const copyTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
   useEffect(() => () => clearTimeout(copyTimer.current), []);
 
   const pickFile = useCallback(
-    (picked: File | null) => {
-      if (!picked) return;
+    (picked: File) => {
       if (picked.size > MAX_FILE_BYTES) {
         setFile(null);
         setFileError(t('swPackages.validation.fileTooLarge'));
@@ -185,7 +177,6 @@ export default function SwPackageUploadDialog({
             ? t('swPackages.upload.submitted')
             : t('swPackages.upload.submit')
       }
-      footerCaption={t('swPackages.upload.permissionNote')}
       belowFields={busy && <LinearProgress sx={{ mt: 2 }} />}
       banner={
         <>
@@ -249,7 +240,7 @@ export default function SwPackageUploadDialog({
             required
             autoFocus
             error={!!fieldState.error}
-            helperText={fieldState.error?.message ?? t('swPackages.upload.seriesHelp')}
+            helperText={fieldState.error?.message}
           >
             {series.map((pkg) => (
               <MenuItem key={pkg.id} value={pkg.id}>
@@ -270,9 +261,9 @@ export default function SwPackageUploadDialog({
                 fullWidth
                 label={t('swPackages.upload.version')}
                 required
-                placeholder="2.4.1"
+                placeholder={t('swPackages.upload.versionPlaceholder')}
                 error={!!fieldState.error}
-                helperText={fieldState.error?.message ?? t('swPackages.upload.versionHelp')}
+                helperText={fieldState.error?.message}
               />
             )}
           />
@@ -288,7 +279,6 @@ export default function SwPackageUploadDialog({
                 fullWidth
                 label={t('swPackages.upload.os')}
                 required
-                helperText={t('swPackages.upload.osHelp')}
               >
                 {SW_RELEASE_OS.map((os) => (
                   <MenuItem key={os} value={os}>
@@ -301,84 +291,20 @@ export default function SwPackageUploadDialog({
         </Grid>
       </Grid>
 
-      <Box>
-        <Typography variant="caption" fontWeight={600} color="text.secondary">
-          {t('swPackages.upload.file')} *
-        </Typography>
-        <input
-          ref={fileInput}
-          type="file"
-          hidden
-          onChange={(e) => {
-            pickFile(e.target.files?.[0] ?? null);
-            // 같은 파일을 다시 선택해도 change 가 발화하도록 값은 비운다
-            // (제거 후 동일 파일 재선택 데드엔드 방지).
-            e.target.value = '';
-          }}
-        />
-        {file ? (
-          <Stack
-            direction="row"
-            spacing={1.5}
-            alignItems="center"
-            sx={{ mt: 0.75, p: 1.25, border: 1, borderColor: 'divider', borderRadius: 1 }}
-          >
-            <FileIcon color="primary" />
-            <Box sx={{ flex: 1, minWidth: 0 }}>
-              <Typography variant="body2" fontWeight={600} sx={{ wordBreak: 'break-all' }}>
-                {file.name}
-              </Typography>
-              <Typography variant="caption" color="text.secondary">
-                {formatFileSize(file.size)}
-              </Typography>
-            </Box>
-            <IconButton
-              aria-label={t('swPackages.upload.removeFile')}
-              onClick={() => setFile(null)}
-            >
-              <DeleteIcon fontSize="small" />
-            </IconButton>
-          </Stack>
-        ) : (
-          <Box
-            onClick={() => fileInput.current?.click()}
-            onDragOver={(e) => e.preventDefault()}
-            onDrop={(e) => {
-              e.preventDefault();
-              pickFile(e.dataTransfer.files?.[0] ?? null);
-            }}
-            sx={{
-              mt: 0.75,
-              p: 3,
-              display: 'flex',
-              flexDirection: 'column',
-              alignItems: 'center',
-              gap: 0.5,
-              border: 2,
-              borderStyle: 'dashed',
-              borderColor: fileError ? 'error.main' : 'divider',
-              borderRadius: 1,
-              cursor: 'pointer',
-              bgcolor: 'action.hover',
-            }}
-          >
-            <UploadIcon color="action" />
-            <Typography variant="body2" fontWeight={600}>
-              {t('swPackages.upload.dropTitle')}
+      <FilePickField
+        label={t('swPackages.upload.file')}
+        required
+        file={file}
+        error={fileError}
+        onPick={pickFile}
+        summary={
+          file && (
+            <Typography variant="caption" color="text.secondary">
+              {formatFileSize(file.size)}
             </Typography>
-            <Typography variant="caption" color="probe.textFaint">
-              {t('swPackages.upload.dropSub')}
-            </Typography>
-          </Box>
-        )}
-        <Typography
-          variant="caption"
-          color={fileError ? 'error' : 'probe.textFaint'}
-          sx={{ display: 'block', mt: 0.5 }}
-        >
-          {fileError ?? t('swPackages.upload.maxSize')}
-        </Typography>
-      </Box>
+          )
+        }
+      />
 
       <Controller
         name="signature"
@@ -390,7 +316,7 @@ export default function SwPackageUploadDialog({
             required
             placeholder="3f8a…c91e"
             error={!!fieldState.error}
-            helperText={fieldState.error?.message ?? t('swPackages.upload.signatureHelp')}
+            helperText={fieldState.error?.message}
             slotProps={{ input: { sx: { fontFamily: MONO_FONT, fontSize: fs.body } } }}
           />
         )}

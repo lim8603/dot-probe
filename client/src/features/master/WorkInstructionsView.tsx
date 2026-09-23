@@ -19,6 +19,7 @@ import { useOrganizations } from './useOrganizations';
 import { useOrganizationFilter } from './useOrganizationFilter';
 import { SearchField } from '../../components/master/FilterField';
 import { fs } from '../../theme/tokens';
+import { formatDate } from '../../lib/dateFormat';
 
 type WorkInstructionPack = components['schemas']['WorkInstructionPack'];
 type UpsertPack = components['schemas']['UpsertPack'];
@@ -38,7 +39,7 @@ type UpsertPack = components['schemas']['UpsertPack'];
  * 승인 워크플로는 서버 0053 에서 걷었다(ADR-065 결정 7).
  */
 export default function WorkInstructionsView() {
-  const { t, i18n } = useTranslation('solution');
+  const { t } = useTranslation('solution');
   const canWrite = usePermission('solution:write');
   // 수정일 내림차순 기본 정렬 — 방금 만든/편집한 팩이 첫 페이지 최상단에 와
   // 생성·clone 직후 자동 선택(디테일 열림)이 페이지 경계에 걸리지 않는다.
@@ -97,10 +98,10 @@ export default function WorkInstructionsView() {
         field: 'updated_at',
         headerName: t('workInstructions.columns.updatedAt'),
         width: 120,
-        valueFormatter: (value: string) => new Date(value).toLocaleDateString(i18n.language),
+        valueFormatter: (value: string) => formatDate(value),
       },
     ],
-    [t, i18n.language],
+    [t],
   );
 
   return (

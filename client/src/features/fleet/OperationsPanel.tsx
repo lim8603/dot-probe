@@ -427,6 +427,7 @@ export default function OperationsPanel({
         direction="row"
         alignItems="center"
         justifyContent="space-between"
+        spacing={1}
         sx={{ px: 2, pt: 1.75, pb: 1.25, flex: 'none' }}
       >
         <Typography sx={{ fontSize: fs.panelTitle, fontWeight: 700 }}>{t('ops.title')}</Typography>
@@ -681,11 +682,7 @@ function ActiveAlarmList({
 
   if (sorted.length === 0) {
     return (
-      <EmptyState
-        variant="dense"
-        title={t('alarm.empty.title')}
-        description={t('alarm.empty.description')}
-      />
+      <EmptyState variant="line" title={t('alarm.empty.title')} />
     );
   }
 
@@ -874,11 +871,7 @@ function Timeline({
   const theme = useTheme();
   if (events.length === 0) {
     return (
-      <EmptyState
-        variant="dense"
-        title={t('empty.timelineTitle')}
-        description={t('empty.timelineDescription')}
-      />
+      <EmptyState variant="line" title={t('empty.timelineTitle')} />
     );
   }
   return (
@@ -999,18 +992,14 @@ function RobotRoster({
   };
   if (robots.length === 0) {
     return (
-      <EmptyState
-        variant="dense"
-        title={t('empty.rosterTitle')}
-        description={t('empty.rosterDescription')}
-      />
+      <EmptyState variant="line" title={t('empty.rosterTitle')} />
     );
   }
   return (
     <Box role="listbox" aria-label={t('filter.robot')}>
       {robots.map((robot) => {
         const selected = robot.robotId === selectedRobotId;
-        const tone = robot.status ? STATUS_TONE[robot.status] : 'disabled';
+        const tone = robot.status ? (STATUS_TONE[robot.status] ?? 'disabled') : 'disabled';
         // 모드 표식은 이 프레임이 축 분리 이후일 때만 선다 — 옛 되감기
         // 세그먼트의 `mode` 는 활동이 섞인 값이라 태그에 실으면 거짓말이 된다.
         const mark = modeIsTrustworthy(robot.runState) ? modeMark(robot.mode) : null;

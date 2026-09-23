@@ -5,6 +5,7 @@ import { useTranslation } from 'react-i18next';
 import { type components } from '../../api/types';
 import { type PortProtocol, stageTimeouts } from './equipmentPortList';
 import { fs } from '../../theme/tokens';
+import { unitAdornment } from './withUnit';
 
 type Protocol = components['schemas']['Protocol'];
 
@@ -137,8 +138,10 @@ export default function PortProtocolField({
                       'aria-label': `${t('protocols.editor.timeout')} ${row.index}`,
                       style: { fontSize: fs.caption, padding: '3px 6px', textAlign: 'right' },
                     },
+                    // 초 단위 셀 — 규약 판의 타임아웃과 같은 꼴(F13 · 규칙 25).
+                    input: { endAdornment: unitAdornment('s') },
                   }}
-                  sx={{ width: 72, flex: 'none' }}
+                  sx={{ width: 92, flex: 'none' }}
                   onChange={(event) => setStageTimeout(row.index, event.target.value)}
                 />
                 <Typography

@@ -613,7 +613,7 @@ export default function OrderDialog({ open, onClose, robots, solutionId, onSubmi
                   >
                     {roster.map((robot) => {
                       const on = targets.includes(robot.serialNumber);
-                      const tone = robot.status ? STATUS_TONE[robot.status] : 'disabled';
+                      const tone = robot.status ? (STATUS_TONE[robot.status] ?? 'disabled') : 'disabled';
                       const mark = modeIsTrustworthy(robot.runState) ? modeMark(robot.mode) : null;
                       const markColor =
                         mark && (theme.palette.mode === 'dark' ? mark.colorDark : mark.color);
@@ -774,7 +774,7 @@ export default function OrderDialog({ open, onClose, robots, solutionId, onSubmi
                       const on = moveRobot === rowSerial;
                       const isNone = rowSerial === '';
                       const robot = 'robotId' in row ? row : null;
-                      const tone = robot?.status ? STATUS_TONE[robot.status] : 'disabled';
+                      const tone = robot?.status ? (STATUS_TONE[robot.status] ?? 'disabled') : 'disabled';
                       const mark =
                         robot && modeIsTrustworthy(robot.runState) ? modeMark(robot.mode) : null;
                       const markColor =

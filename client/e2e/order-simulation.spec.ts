@@ -21,7 +21,7 @@ const sim = JSON.parse(
 
 const common = JSON.parse(
   readFileSync(fileURLToPath(new URL('../src/locales/ko/common.json', import.meta.url)), 'utf8'),
-) as { nav: Record<string, string> & { section: Record<string, string> }; pendingContract: { value: string } };
+) as { nav: Record<string, string> & { section: Record<string, string> } };
 
 /**
  * 주문 시뮬레이션 뷰 E2E (TASK-066 ②-a).
@@ -258,9 +258,8 @@ test('주문 시뮬 — 대조 일곱 칸이 전부 실수치이고, 거부는 �
   await expect(reconcile).toContainText('25');
   await expect(reconcile).toContainText('24');
 
-  // ②-b1(ADR-034)이 거부·취소를 계약에 넣었다 — `*`(계약 준비 중) 자리가 하나도
-  // 남지 않아야 한다. 남아 있으면 화면이 없는 계약을 광고하는 것이다.
-  await expect(reconcile.getByText(common.pendingContract.value)).toHaveCount(0);
+  // 계약에 없는 칸은 세우지 않는다(규칙 30) — `*` 표식이 하나도 없어야 한다.
+  await expect(reconcile.getByText('*', { exact: true })).toHaveCount(0);
 
   // 실패는 **진짜 0** 이다(`OrderFailed` 는 슬라이스 ①부터 실발행).
   const failedCell = reconcile
@@ -288,7 +287,7 @@ test('주문 시뮬 — 대조 일곱 칸이 전부 실수치이고, 거부는 �
   await expect(reconcile.getByText(/도달 실패 1건/)).toBeVisible();
 
   // 고아는 상설 칸이 아니라 재시작 증상이다 — 0 이 아닐 때만 뜨는 줄로(④).
-  await expect(reconcile.getByText(/고아 1건/)).toBeVisible();
+  await expect(reconcile.getByText(/재시작으로 잃은 주문 1건/)).toBeVisible();
 });
 
 test('주문 시뮬 — 최근 발행은 결과를 글로 말한다 (색만으로 말하지 않는다)', async ({ page }) => {

@@ -61,6 +61,8 @@ export function SimulatorSelect({
   required?: boolean;
 }) {
   const { t } = useTranslation('solution');
+  const nameOf = (row: SwInstanceRow) =>
+    [row.package_name, row.release_version].filter(Boolean).join(' ') || row.host_name;
   return (
     <TextField
       select
@@ -74,7 +76,16 @@ export function SimulatorSelect({
       // 필수는 라벨의 「필수」 태그가 말한다 — 같은 말을 칸 밑에 한 번 더 두지 않는다(규칙 3).
       helperText={loading ? t('solutions.simulator.loading') : undefined}
       onChange={(event) => onChange?.(event.target.value)}
-      slotProps={{ htmlInput: { 'data-testid': `solution-sim-${which}` } }}
+      slotProps={{
+        htmlInput: { 'data-testid': `solution-sim-${which}` },
+        // 닫힌 칸은 이름만 — 좁은 칸에서 호스트가 이름을 밀어내지 않는다(호스트는 펼친 목록이 든다).
+        select: {
+          renderValue: (selected) => {
+            const row = items.find((r) => r.id === selected);
+            return row ? nameOf(row) : '';
+          },
+        },
+      }}
       // 테마 기본 `fullWidth` 가 기준 폭을 100% 로 잡는다 — 기준 0 이라야 두 칸이 한 줄에 선다.
       sx={{ flex: '1 1 0', minWidth: 160 }}
     >
@@ -85,11 +96,12 @@ export function SimulatorSelect({
       )}
       {items.map((row) => (
         <MenuItem key={row.id} value={row.id}>
+          {/* 이름이 먼저 — 폭이 모자라면 호스트가 줄어든다. */}
           <Stack direction="row" alignItems="baseline" spacing={1} sx={{ width: '100%', minWidth: 0 }}>
-            <Typography variant="body2" noWrap sx={{ flex: 1 }}>
-              {[row.package_name, row.release_version].filter(Boolean).join(' ') || row.host_name}
+            <Typography variant="body2" noWrap sx={{ flex: '0 1 auto', minWidth: 0 }}>
+              {nameOf(row)}
             </Typography>
-            <Typography variant="caption" color="probe.textFaint" noWrap>
+            <Typography variant="caption" color="probe.textFaint" noWrap sx={{ flex: '1 1 0', minWidth: 0, textAlign: 'right' }}>
               {row.host_name}
             </Typography>
           </Stack>

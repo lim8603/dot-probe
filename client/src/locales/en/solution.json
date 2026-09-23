@@ -13,14 +13,12 @@
     },
     "add": {
       "source": "Source",
-      "sourceFile": "Import pack file",
-      "sourceFileHelp": "Round-trips the pack JSON the server serves",
-      "sourceBlank": "Blank draft",
-      "sourceBlankHelp": "Start without steps and fill them in the detail",
+      "sourceFile": "Import from file",
+      "sourceBlank": "Start blank",
       "namePlaceholder": "e.g. Picking standard procedure B",
-      "file": "Pack file",
+      "file": "File",
       "stepCount": "{{count}} step(s)",
-      "fileFoot": "The imported pack becomes v1",
+      "fileFoot": "The imported instruction becomes v1",
       "blankFoot": "An empty draft becomes v1",
       "errors": {
         "notJson": "The file is not readable as JSON",
@@ -35,10 +33,7 @@
       "name": "Name",
       "save": "Save",
       "saved": "Saved",
-      "delete": "Delete",
-      "deleted": "Deleted",
       "conflict": "It was changed elsewhere first — the latest content has been reloaded",
-      "lastEdited": "Last edited: {{when}}",
       "readonlyViewer": "Read-only — you do not have edit permission",
       "pinnedBy": "{{count}} pin(s)",
       "referencedHint": "A solution references this pack, so it cannot be deleted",
@@ -56,7 +51,7 @@
       "body": "Instruction body",
       "bodyPlaceholder": "Stop in front of the designated rack and scan the QR code to confirm the location.",
       "charCount": "{{count}} chars · the robot interprets this natural language",
-      "category": "Category (optional)",
+      "category": "Category",
       "categoryNone": "None",
       "categories": {
         "move": "Move",
@@ -64,15 +59,13 @@
         "manipulate": "Manipulate",
         "verify": "Verify"
       },
-      "attach": "Add attachment",
-      "attachHint": "Photo · drawing · checklist (coming later)",
       "moveUp": "Move up",
-        "edit": "Edit step",
-        "collapse": "Collapse",
-        "bodyEmpty": "Enter the instruction",
+      "edit": "Edit step",
+      "collapse": "Collapse",
+      "bodyEmpty": "Enter the instruction",
       "moveDown": "Move down",
       "delete": "Delete step",
-      "countCaption": "{{count}} steps total · hash updates on save"
+      "countCaption": "{{count}} steps total"
     }
   },
   "organizations": {
@@ -154,16 +147,10 @@
       "createTitle": "Add equipment type",
       "editTitle": "Edit equipment type",
       "name": "Type name",
-      "nameHelp": "Identifies the vendor model (e.g. Fast charger C2)",
       "kind": "Kind",
-      "kindHelp": "The spec fields below depend on the kind",
-      "kindLocked": "A generic type keeps its kind",
       "specSection": "Type specs",
-      "specSectionCaption": "Shared by every unit of this type",
       "noSchema": "This kind has no spec schema — edit the JSON directly.",
       "specJson": "Specs JSON",
-      "specJsonHelp": "Validated as JSON on save",
-      "manufacturerHelp": "Vendor types need a manufacturer — only generic (system) types leave it empty",
       "width_mm": "Width W (mm)",
       "depth_mm": "Depth D (mm)",
       "height_mm": "Height H (mm)",
@@ -188,9 +175,7 @@
       "transfer_direction": "Transfer direction"
     },
     "propHelp": {
-      "rated_power_kw": "Maximum charging output",
       "supported_voltage_v": "Battery voltage of compatible robots",
-      "connector_type": "Physical connection method",
       "auto_docking": "Allow robots to dock to this charger automatically",
       "belt_width_mm": "Effective transfer width",
       "drive_speed_mps": "Rated transfer speed",
@@ -227,23 +212,13 @@
         "organization": "Owner",
         "capabilities": "Capabilities",
         "registeredAt": "Registered",
-        "ports": "Ports",
         "placement": "Installed at"
       },
       "form": {
-        "createTitle": "Add {{type}} unit",
-        "editTitle": "Edit equipment unit",
         "name": "Name",
-        "nameHelp": "Site name or asset number (e.g. STK-02)",
-        "capabilities": "Capabilities",
-        "capabilitiesHelp": "Pick from the list, or prefix a vendor capability with x-",
-        "propertiesJson": "Unit properties",
-        "propertiesJsonHelp": "Values specific to this one unit (optional) — shared specs live on the type",
-        "typeSwap": "Swap type",
-        "typeSwapHelp": "Ports follow the new type's cells; settings of shared keys carry over",
-        "typeSwapNone": "No vendor model of this kind ({{kind}}) yet — register a type first",
-        "typeSwapGeneric": "(generic · system)"
+        "extraProperties": "Other properties"
       },
+      "deleteBlocked": "Placed on {{count}} layout(s)",
       "card": {
         "title": "Equipment properties",
         "edit": "Edit"
@@ -264,13 +239,9 @@
         "disabledCount": "{{count}} off",
         "none": "No ports",
         "alias": "Alias",
-        "level": "Level",
         "commId": "Comm ID",
         "use": "In use",
-    "key": "Key",
-    "pickHint": "Pick a port to edit its alias, level, direction, offset and protocol",
-    "disabledText": "Not in use",
-    "commIdMissing": "Required"
+        "commIdMissing": "Required"
       },
       "unplaced": "Unplaced",
       "morePlacements": "+{{count}} more",
@@ -281,29 +252,21 @@
       "placeholderTitle": "Select an equipment type",
       "placeholderDescription": "Pick a type on the left to see its specs and the units registered under it.",
       "updatedAt": "Updated",
-      "noSpecs": "No specs recorded",
       "systemLocked": "A generic (system) type cannot be edited",
-      "saveNote": "{{count}} units pointing at this type change with it — the port array is set when the type is added",
       "on": "On",
       "off": "Off",
       "ports": "Port array",
-      "noPorts": "No ports",
       "dims": "Size W × D × H"
     },
     "ports": {
       "summary": "{{count}} port(s) · {{rows}}×{{cols}}",
-      "levels": "{{levels}} levels",
-      "none": "No ports"
+      "levels": "{{levels}} levels"
     }
   },
   "swPackages": {
-    "title": "SW packages",
     "verified": "Verified",
     "columns": {
-      "name": "Name",
       "version": "Version",
-      "target": "Target device type",
-      "hash": "SHA-256",
       "size": "Size",
       "createdAt": "Registered",
       "os": "OS"
@@ -320,29 +283,21 @@
     },
     "filterPlaceholder": "Search by name…",
     "upload": {
-      "title": "Register SW package",
+      "title": "Add release",
       "version": "Version",
-      "versionHelp": "Semantic version format",
+      "versionPlaceholder": "e.g. 2.4.1",
       "file": "Package file",
-      "dropTitle": "Drag a file here or click to select",
-      "dropSub": ".bin, .tar.gz, .zip",
-      "maxSize": "Up to 256 MB",
-      "removeFile": "Remove",
       "signature": "Signature",
-      "signatureHelp": "Ed25519 signature issued at package build time",
-      "submit": "Register",
-      "submitting": "Registering…",
-      "submitted": "Registered",
-      "permissionNote": "Registration requires Dev/Admin permission",
-      "failTitle": "Signature verification failed — the package was not registered",
-      "failCaption": "Check the signature value and register again. Your input is kept.",
-      "successTitle": "Package registered",
+      "submit": "Add",
+      "submitting": "Adding…",
+      "submitted": "Added",
+      "failTitle": "Signature verification failed — the release was not added",
+      "failCaption": "Check the signature value and add again. Your input is kept.",
+      "successTitle": "Release added",
       "verifiedChip": "Signature verified",
-      "errorTitle": "Registration failed",
-      "series": "Series",
-      "seriesHelp": "Releases are registered under a series — create the series first if it does not exist yet",
-      "os": "OS",
-      "osHelp": "Upload each OS build of the same version separately"
+      "errorTitle": "Adding failed",
+      "series": "Package",
+      "os": "OS"
     },
     "validation": {
       "required": "This field is required",
@@ -351,16 +306,9 @@
       "fileTooLarge": "Exceeds 256 MB"
     },
     "detail": {
-      "placeholderTitle": "Select an SW package",
-      "placeholderDescription": "Pick a package on the left to review its signature details and the version family sharing its name.",
-      "familyTitle": "Version family",
       "familyLoading": "Loading…",
       "immutable": "Immutable history",
-      "deploymentsDeferred": "Deployment instances (per server / robot install state) arrive with the MS-008 agent integration — the contract has no deployment records yet.",
       "description": "Description",
-      "compatibility": "Compatibility",
-      "endpoint": "MES/WMS endpoint",
-      "certification": "Certification",
       "artifactsTitle": "Artifacts"
     },
     "os": {
@@ -372,7 +320,7 @@
   "users": {
     "title": "Users",
     "columns": {
-      "username": "Username",
+      "username": "Name",
       "role": "Role",
       "state": "State",
       "createdAt": "Registered"
@@ -400,8 +348,7 @@
       "usernameHelp": "Unique name used for login",
       "role": "Role",
       "password": "Password",
-      "passwordHelp": "At least {{min}} characters",
-      "passwordEditHelp": "Leave blank to keep the current password"
+      "passwordHelp": "At least {{min}} characters"
     },
     "validation": {
       "usernameRequired": "This field is required",
@@ -416,7 +363,7 @@
       "allRoles": "All roles",
       "allStates": "All states"
     },
-    "filterPlaceholder": "Search by username…",
+    "filterPlaceholder": "Search by name…",
     "detail": {
       "placeholderTitle": "Select a user",
       "placeholderDescription": "Pick a user on the left to review their account details and the permissions their role grants.",
@@ -428,10 +375,7 @@
       "selfBlocked": "You cannot delete or lock your own account",
       "roleNote": "Changing the role changes the permission table with it",
       "lockedIndefinite": "Locked by administrator (indefinite)",
-      "notLocked": "Not locked",
-      "displayName": "Display name",
-      "email": "Email",
-      "lastLogin": "Last sign-in"
+      "notLocked": "Not locked"
     },
     "actions": {
       "changePassword": "Change password",
@@ -486,7 +430,7 @@
       }
     },
     "rbac": {
-      "title": "Permissions (RBAC)",
+      "title": "Permissions",
       "permission": "Permission",
       "thisUser": "This user",
       "allowed": "Allowed",
@@ -542,18 +486,12 @@
     "filterPlaceholder": "Search by model name…",
     "columns": {
       "name": "Model",
-      "manufacturer": "Manufacturer",
-      "type": "Type",
       "capabilities": "Capabilities",
       "kind": "Kind",
-      "instanceCount": "Instances",
+      "instanceCount": "Units",
       "createdAt": "Registered"
     },
     "detail": {
-      "manufacturer": "Manufacturer",
-      "type": "Type",
-      "kinematics": "Kinematics",
-      "localization": "Localization",
       "dims": "Size W × D × H",
       "maxPayload": "Max payload",
       "battery": "Battery",
@@ -569,7 +507,7 @@
       "noSlots": "No payload slots — this model carries nothing",
       "updatedAt": "Updated",
       "placeholderTitle": "Select a model",
-      "placeholderDescription": "Pick a robot model on the left to see its attributes and instances."
+      "placeholderDescription": "Pick a robot model on the left to see its attributes and units."
     },
     "form": {
       "createTitle": "Add robot model",
@@ -578,17 +516,8 @@
       "manufacturer": "Manufacturer",
       "type": "Type",
       "capabilities": "Capabilities",
-      "capabilitiesHelp": "Pick from the list, or prefix a vendor capability with x-",
-      "kinematics": "Kinematics model",
-      "localization": "Localization strategy",
-      "capabilityParams": "Capability parameters (JSON)",
+      "capabilityParams": "Capability details",
       "kind": "Robot kind",
-      "kindHelp": {
-        "mobile": "Mobile — an instance carries an initial pose and heading",
-        "fixed": "Fixed — an instance carries install position · base heading, the model the working reach",
-        "humanoid": "Humanoid — an instance carries an initial pose and heading",
-        "quadruped": "Quadruped — an instance carries an initial pose and heading"
-      },
       "drive": "Drive",
       "driveNone": "Not set",
       "driveLocked": "A fixed robot has no drive type",
@@ -597,7 +526,7 @@
       "batteryPlaceholder": "e.g. LiFePO₄ 60V",
       "commPlaceholder": "e.g. Wi-Fi 6E",
       "serialPrefix": "Serial prefix",
-      "serialPrefixHelp": "Batch-add default for this model — empty = the solution setting ({{prefix}})",
+      "serialPrefixHelp": "Empty = the solution setting ({{prefix}})",
       "width_mm": "Width W (mm)",
       "depth_mm": "Depth D (mm)",
       "height_mm": "Height H (mm)",
@@ -605,14 +534,10 @@
       "battery": "Battery",
       "comm": "Comms",
       "reachMm": "Working reach (mm)",
-      "reachHelp": "Fixed kinds only — same model, same reach",
       "turningRadiusMm": "Turning radius (mm)",
-      "turningRadiusHelp": "Steering drives only — the promotion gate checks it against the links around each bend",
       "runtimeMin": "Runtime on a full battery (min)",
       "chargeTimeMin": "Charge time (min)",
-      "batteryCycleHelp": "The promotion gate estimates the swap stations' spare batteries from these",
-      "slots": "Payload slots",
-      "capabilityParamsHelp": "Per-capability parameters — validated as a JSON object on save"
+      "slots": "Payload slots"
     },
     "validation": {
       "required": "This field is required",
@@ -621,13 +546,12 @@
       "json": "Must be a JSON object"
     },
     "instances": {
-      "title": "Instances (physical units)",
+      "title": "Units",
       "inherited": "Inherits model",
       "overridden": "{{count}} overridden",
       "columns": {
         "serial": "Serial",
         "override": "Capabilities",
-        "registeredAt": "Registered",
         "organization": "Organization",
         "runtime": "Operations",
         "installPose": "Install position",
@@ -635,31 +559,26 @@
         "seedPose": "Initial pose"
       },
       "form": {
-        "createTitle": "Add instance — {{model}}",
-        "editTitle": "Edit instance",
+        "createTitle": "Add unit — {{model}}",
+        "editTitle": "Edit unit",
         "serial": "Serial number",
-        "serialHelp": "Unique serial identifying the physical unit",
         "override": "Capability override",
         "overrideHelp": "Leave empty to inherit the model's capabilities",
-        "seedX": "Seed x (m)",
-        "seedY": "Seed y (m)",
-        "seedTheta": "Seed θ (rad)",
-        "installX": "Install X (m)",
-        "installY": "Install Y (m)",
-        "baseTheta": "Base heading θ (rad)",
+        "seedX": "x (m)",
+        "seedY": "y (m)",
+        "seedTheta": "Heading (rad)",
         "seedPoseTitle": "Initial pose",
         "installPoseTitle": "Install position · base heading",
         "reachNote": "Reach comes from the model — {{reach}} mm",
         "seedHelp": "Leave empty for unset — place the robot in Operations",
         "node": "Node",
         "nodeSolution": "Solution",
-        "nodeManual": "Enter manually",
-        "nodeHelp": "Picking a node fills x · y — θ is entered separately"
+        "nodeManual": "Enter manually"
       },
       "validation": {
         "serialRequired": "This field is required",
         "seedNumber": "Enter a number",
-        "seedAllOrNone": "Initial pose needs all of x, y and θ — or none"
+        "seedAllOrNone": "Fill in all of x, y and heading — or none"
       },
       "unplaced": "Unassigned",
       "morePlacements": "+{{count}} more",
@@ -721,8 +640,14 @@
     "direction": {
       "both": "Both ways",
       "equipment_to_robot": "Equipment → robot",
-      "robot_to_equipment": "Robot → equipment",
-      "none": "—"
+      "robot_to_equipment": "Robot → equipment"
+    },
+    "behavior": {
+      "LEVEL_HOLD": "Level hold",
+      "REQ": "Request",
+      "STATE_MIRROR": "State mirror",
+      "FAULT": "Fault",
+      "DONT_CARE": "Not compared"
     },
     "template": {
       "bidirectional": "Bidirectional",
@@ -742,30 +667,24 @@
       "template": "Template",
       "organization": "Owner organization",
       "references": "Referencing solutions",
-      "referencesCount": "{{count}}",
       "placeholderTitle": "Select a protocol",
       "placeholderDescription": "Select a protocol on the left to see its stage sequence and signal map.",
       "clone": "Clone",
-      "delete": "Delete",
       "referencedHint": "Referenced by {{count}} solution(s) — cannot be deleted",
       "systemDeleteHint": "Standard templates cannot be deleted",
+      "systemLocked": "Standard templates cannot be edited — clone one into an organization protocol",
       "referencesSplit": "live {{live}} · draft {{draft}}",
-      "referencePlacements": "{{count}} placed",
-      "authorHint": "Press Edit to unlock the stage · signal grid — the save bar says what the save makes"
+      "referencePlacements": "{{count}} placed"
     },
     "versions": {
       "title": "Protocol versions"
     },
     "form": {
       "createTitle": "Add protocol",
-      "editTitle": "Edit protocol",
-      "createSubtitle": "Pick a starting template and set the name, organization, medium and contact level. Stages and signals are edited right in the detail card once created.",
-      "createFootnote": "The detail card opens once created",
       "name": "Name",
       "template": "Start from",
       "medium": "Medium",
-      "activeLow": "Contacts active low",
-      "body": "Stage sequence"
+      "activeLow": "Contacts active low"
     },
     "clone": {
       "title": "Clone protocol — {{name}}",
@@ -781,9 +700,7 @@
     "editor": {
       "signal": "Signal",
       "stage": "Stage",
-      "timeout": "Timeout (s)",
-      "robotToEquipment": "Robot → equipment (output)",
-      "equipmentToRobot": "Equipment → robot (expected)",
+      "timeout": "Timeout",
       "bit": "Bit",
       "behavior": "Behavior",
       "addStage": "Add stage",
@@ -858,7 +775,6 @@
   },
   "settings": {
     "title": "Settings",
-    "subtitle": "Solution-wide settings — Administrators edit them. Fleet values live in the fleet view's rewind bar.",
     "readOnly": "Read only",
     "scope": "Applies to every solution on this server",
     "sectionMeta": "Server-wide",
@@ -868,12 +784,11 @@
     "note": {
       "readOnly": "Read only — you cannot edit these",
       "empty": "An empty prefix cannot be saved",
-      "idle": "Saved values open the next batch dialog",
-      "saved": "Saved — the next batch dialog opens with these values"
+      "idle": "Saved values apply from the next batch add and gate check",
+      "saved": "Saved — applies from the next batch add and gate check"
     },
     "batchPrefix": {
       "title": "Default prefixes for batch creation",
-      "caption": "Pre-filled in the prefix field when creating several instances at once. People can change it there; API callers that send no prefix use this value.",
       "robot": "Robot instances",
       "equipment": "Equipment instances",
       "payload": "Payload instances",
@@ -882,8 +797,6 @@
     "gate": {
       "title": "Promotion gate",
       "chargerRatio": "Chargers per robot",
-      "chargerRatioHelp": "Chargers ≥ ⌈ratio × assigned robots⌉ — a shortfall is recorded as advisory and does not block promotion",
-      "why": "In the field about 70% of the robots stay at work, so the default leaves room for the other 30% to charge at once.",
       "unit": "%",
       "invalid": "Must be a number between 0 and 100"
     },
@@ -921,8 +834,6 @@
       "name": "Name",
       "dimensions": "Dimensions (mm)",
       "weight": "Weight (kg)",
-      "material": "Material",
-      "tracking": "Instance tracking",
       "createdAt": "Registered"
     },
     "tracking": {
@@ -946,14 +857,13 @@
       "weight": "Weight (kg)",
       "volume": "Volume (m³)",
       "material": "Material",
-      "length_mm": "D",
-      "width_mm": "W",
-      "height_mm": "H",
+      "length_mm": "Depth D (mm)",
+      "width_mm": "Width W (mm)",
+      "height_mm": "Height H (mm)",
       "handling": "Loading method",
       "handlingKinds": { "standard_single": "Standard slot · single load", "standard_stacked": "Standard slot · stacked load", "fork_stacked": "Fork slot · stacked load" },
       "labelRule": "Identification method",
       "labelRuleKinds": { "qr": "QR", "barcode": "Barcode", "rfid": "RFID tag", "nfc": "NFC tag", "none": "None (type only)" },
-      "suggestHelp": "Values already in use are suggested — a new value is accepted as typed",
       "handlingNotes": "Handling notes",
       "instanceTracking": "Track individual units by serial",
       "trackingOffWarning": "Turning tracking off hides units already registered for this type. They are not deleted — turning it back on restores them."
@@ -964,14 +874,13 @@
       "dimension": "Whole millimetres of 1 or more"
     },
     "instances": {
-      "title": "Units (instances)",
-      "notTracked": "This type does not track individual units. To track them, enable \"Track individual units by serial\" in the type editor.",
+      "title": "Units",
+      "notTracked": "This type does not track individual units",
       "columns": {
         "serial": "Serial",
         "organization": "Organization",
         "state": "State",
         "registeredAt": "Registered",
-        "runtime": "Live position",
         "location": "Location",
         "locationUnknown": "Location unknown",
         "locationSeenAt": "Last {{time}}"
@@ -987,7 +896,7 @@
         "serial": "Serial number",
         "state": "State",
         "maxUsage": "Max usage count",
-        "maxUsageHelp": "Optional — cap for wear management (empty = unlimited)"
+        "maxUsageHelp": "Empty = unlimited"
       },
       "validation": {
         "serialRequired": "This field is required",
@@ -1008,7 +917,6 @@
     }
   },
   "solutions": {
-    "runModeLabel": "Run mode",
     "runMode": {
       "SIMULATION": "Simulation",
       "LIVE": "Live"
@@ -1020,20 +928,27 @@
       "none": "No software installations are registered"
     },
     "title": "Solution management",
-    "filterPlaceholder": "Search by name",
+    "filterPlaceholder": "Search by name…",
     "filterAll": "All",
     "updateAvailable": "Update available",
     "updateAvailableHint": "Background v{{latest}} is published — this solution is on v{{pinned}}",
     "rowMeta": "{{org}} · background {{map}} {{version}} · robots {{count}}",
     "unpinned": "no version",
+    "deleteBlocked": {
+      "live": "A live solution cannot be deleted",
+      "running": "Cannot delete while running — stop it first"
+    },
     "detailPlaceholderTitle": "Pick a solution",
     "detailPlaceholderDescription": "Choose one on the left to see its composition, robot assignment and gate here",
     "columns": {
-      "name": "Name",
-      "lifecycle": "Status",
-      "state": "Execution",
-      "background": "Background pin",
-      "createdAt": "Created"
+      "name": "Name"
+    },
+    "state": {
+      "created": "Created",
+      "runningSimulation": "Running (simulation)",
+      "runningLive": "Running (live)",
+      "stopped": "Stopped",
+      "error": "Error"
     },
     "lifecycle": {
       "draft": "Draft",
@@ -1057,8 +972,6 @@
   },
   "detail": {
     "backToList": "Back to list",
-    "promote": "Promote",
-    "reactivate": "Reactivate",
     "updateBackground": "Update background",
     "editLayout": "Edit layout",
     "clone": "Clone",
@@ -1068,6 +981,8 @@
     "stopped": "Solution stopped",
     "cloned": "Copy created",
     "cloneName": "{{name}} (copy)",
+    "saved": "Solution saved",
+    "liveEditNote": "Only robot assignments are saved on a live solution",
     "attrs": {
       "organization": "Organization",
       "runMode": "Run mode",
@@ -1077,15 +992,15 @@
     },
     "reasons": {
       "notDraft": "Drafts only — copy a live or archived solution to change it",
+      "liveEdit": "A live solution changes robot assignments only — copy it to change the rest",
+      "editing": "Editing — save or cancel first",
       "running": "Stop the solution before promoting",
       "retired": "An archived solution cannot run"
     },
-    "referenceSheet": "Export reference sheet",
+    "referenceSheet": "Reference sheet",
     "referenceSheetHint": "A draft exports pre-promotion values — the sheet header carries the lifecycle",
     "referenceSheetFailed": "Could not download the reference sheet",
     "referenceSheetFormats": { "json": "JSON", "csv": "CSV", "xlsx": "Excel (xlsx)" },
-    "backgroundPin": "Background {{name}}",
-    "repinCaption": "Re-pin + Layout Integrity re-check — no automatic propagation",
     "tabs": {
       "composition": "Composition",
       "robots": "Robot assignment",
@@ -1103,7 +1018,6 @@
       "colValue": "Value",
       "background": "Background",
       "packPending": "The world pack is produced at promotion",
-      "packLive": "promotion output",
       "viewLineage": "View version lineage",
       "policies": "Policies & rules",
       "policyCount": "{{count}} item(s)",
@@ -1122,9 +1036,7 @@
       "noDeclaration": "Nothing declared",
       "noMasterPins": "Nothing pinned",
       "declareNote": "Pinned at the head version on promotion",
-      "declarationUpdated": "Declaration updated",
       "swPlaceholder": "Select SW packages",
-      "swUpdated": "SW pins updated",
       "swPreserved": "{{count}} existing pin(s) not in this list are preserved on save",
       "swDraftNote": "Pinned at each family's newest version on promotion",
       "overlay": "Overlay",
@@ -1140,17 +1052,13 @@
       "count": "Units",
       "countValue": "{{count}} unit(s)",
       "noCandidates": "No robots left to assign",
-      "add": "Add assignment",
-      "added": "Assignment added",
-      "removed": "Assignment removed",
+      "addTitle": "Add assignment",
+      "listTitle": "Assignments",
+      "pickPlaceholder": "Select robots",
       "empty": "No robots assigned"
     },
     "policies": {
-      "draftNote": "Rules & traffic policy JSON — a rule authoring UI will live in Operations > Rules",
-      "jsonHelp": "Validated as JSON on save",
       "invalidJson": "Not valid JSON",
-      "save": "Save",
-      "saved": "Policies saved",
       "liveLock": "A live solution's policies cannot be edited — clone to modify",
       "retiredLock": "A retired solution's policies are read-only"
     },
@@ -1170,15 +1078,16 @@
     },
     "repin": {
       "title": "Update background",
-      "subtitle": "{{name}} · current pin v{{version}}",
+      "subtitle": "{{name}} · now v{{version}}",
       "selected": "Selected version",
-      "noNewer": "No published version other than the current pin",
+      "noNewer": "No published version other than the current one",
       "selectedValue": "v{{version}} · {{date}}",
       "caption": "The world pack is rebuilt at promotion",
       "mapVersion": "Background version",
-      "current": "current pin",
-      "submit": "Re-pin",
-      "done": "Background re-pinned"
+      "current": "current",
+      "latest": "latest",
+      "submit": "Change background",
+      "done": "Background version changed"
     }
   },
   "gate": {
@@ -1302,7 +1211,9 @@
         "pass": "Software, protocol, work instruction, job template and release pins all resolve"
       }
     },
-    "advisory": "Advisory — does not block promotion",
+    "advisory": "Warning",
+    "advisoryHint": "This check does not block promotion — the result stays on record",
+    "skippedNoEngine": "no simulation engine yet",
     "waiverReason": "Waiver reason: {{reason}}",
     "waiverPending": "Waiver recorded — applies from the next verdict",
     "waive": "Waive",
@@ -1338,16 +1249,12 @@
   "backgrounds": {
     "title": "Backgrounds",
     "filterPlaceholder": "Search by name…",
+    "deleteBlocked": "{{count}} solution(s) use this background",
     "columns": {
-      "name": "Name",
-      "sourceType": "Source type",
-      "sourceFile": "Source file",
-      "version": "Version",
-      "createdAt": "Created"
+      "name": "Name"
     },
     "detail": {
       "sourceType": "Source type",
-      "version": "Current version",
       "placeholderTitle": "Select a background",
       "placeholderDescription": "Pick a background on the left to review its coordinate system and published version lineage.",
       "sourceFile": "Source file",
@@ -1360,7 +1267,6 @@
       "newVersion": "New version from file",
       "extent": "Site extent",
       "scaleValue": "1 drawing unit = {{metres}} m",
-      "floor": "Floor",
       "openEditor": "Open editor",
       "openEditorNoVersion": "No published version yet"
     },
@@ -1369,6 +1275,7 @@
       "closeTip": "Back to the background detail",
       "from": "From v{{version}}",
       "ghost": "Overlay",
+      "ghostOff": "Hide overlay",
       "ghostTag": "v{{version}} overlay",
       "undo": "Undo",
       "redo": "Redo",
@@ -1489,13 +1396,10 @@
       "sourceBlankHelp": "A blank v1 from a size alone, no drawing",
       "namePlaceholder": "e.g. 3F warehouse",
       "file": "Source file",
-      "pickFile": "Choose file",
-      "size": "Size",
-      "sizePending": "Filled in once a file is chosen",
       "sizeLocked": "Analyzed · locked",
       "sourceUnits": "drawing units",
-      "widthM": "Width (m)",
-      "heightM": "Height (m)",
+      "width": "Width",
+      "height": "Height",
       "fileFoot": "Choosing a file continues to layer mapping and publish",
       "blankFoot": "Adds a blank v1 — origin (0, 0) · metres",
       "blankDone": "Blank background created as v1.",
@@ -1507,16 +1411,12 @@
       "title": "Published background versions"
     },
     "import": {
-      "action": "Import",
       "title": "Import background",
+      "targetVersion": "{{name}} → v{{version}}",
       "back": "Back",
       "backToStep": "Back a step",
       "next": "Next",
       "start": "Start import",
-      "target": {
-        "newPlaceholder": "New background",
-        "nextVersion": "{{name}} → new version"
-      },
       "steps": {
         "upload": "Upload file",
         "mapping": "Layer mapping",
@@ -1527,18 +1427,6 @@
         "tooLarge": "File is too large (64 MB maximum)"
       },
       "upload": {
-        "mode": "Import mode",
-        "modeNew": "Create a new background",
-        "modeVersion": "New version of an existing background",
-        "newName": "Background name",
-        "newNamePlaceholder": "e.g. Hall C, level B1",
-        "targetMap": "Existing background",
-        "format": "Source format",
-        "formatHelp": "The uploaded file decides the format. PDF arrives in a later stream",
-        "laterFormat": "coming soon",
-        "dropTitle": "Drag a file here, or click to choose",
-        "dropSub": ".dxf",
-        "replace": "Replace",
         "layerCount": "{{count}} layers",
         "detectedUnit": "Unit detected (×{{scale}})",
         "unitlessDrawing": "Unitless drawing"
@@ -1555,7 +1443,6 @@
         "bulkTo": "Set the rest to {{semantic}}",
         "bulkScope": "Bulk assignment only touches layers you have not classified yet — existing choices are kept.",
         "preview": "Drawing preview",
-        "previewScope": "The real drawing, rendered by the same rasterizer the publish uses — import categories are not applied yet.",
         "unmappedDefault": "Unmapped layers default to Drawing."
       },
       "crs": {
@@ -1567,16 +1454,15 @@
           "inch": "in → m (×0.0254)",
           "ft": "ft → m (×0.3048)"
         },
-        "custom": "Custom value",
-        "unitScale": "Custom scale",
-        "unitScaleHelp": "Detected from the DXF header — change it if needed",
-        "rasterNotice": "An image background has no layers, so the mapping step is skipped. The image cannot state its own scale, so set it here — metres per pixel (e.g. 0.05 = 5 cm per pixel).",
+        "custom": "Custom",
+        "unitScale": "Drawing unit (m)",
+        "rasterNotice": "An image background has no layers, so the mapping step is skipped — set its scale (metres per pixel) here.",
         "yAxis": "Y axis direction",
         "yAxisUp": "Increases upward",
         "yAxisDown": "Increases downward",
         "originX": "Origin offset x (m)",
         "originY": "Origin offset y (m)",
-        "extentPreview": "Estimated extent",
+        "extentPreview": "Site extent",
         "extentValue": "{{width}} m wide × {{height}} m high",
         "extentPreviewNote": "Preview only — the server derives the published extent from the non-excluded geometry.",
         "fixedNotice": "This coordinate system is fixed to this background version. Every overlay coordinate in the editor follows it."
@@ -1593,7 +1479,7 @@
         "browseList": "View in the background list",
         "tileCountValue": "{{count}} tiles",
         "result": {
-          "extent": "extent",
+          "extent": "Site extent",
           "tileLevels": "Tile levels",
           "tileCount": "Tiles"
         }
@@ -1601,14 +1487,10 @@
     },
     "form": {
       "createTitle": "Add background",
-      "editTitle": "Edit background",
       "name": "Name",
       "description": "Background description",
       "descriptionPlaceholder": "What this background is — e.g. Plant 3, 3F automated warehouse",
-      "descriptionHelp": "Describes the background itself — not written per version",
-      "sourceType": "Source type",
-      "sourceTypeHelper": "Optional — e.g. DXF, DWG, BIM",
-      "sourceFile": "Source filename"
+      "descriptionHelp": "Describes the background itself — not written per version"
     },
     "validation": {
       "required": "This field is required"
@@ -1625,18 +1507,16 @@
     },
     "form": {
       "createTitle": "Add job template",
-            "name": "Name",
+      "name": "Name",
       "description": "Description"
     },
     "add": {
       "source": "Source",
-      "sourceFile": "Import JSON",
-      "sourceFileHelp": "Reads a job template JSON or a skeleton array",
-      "sourceBlank": "Blank skeleton",
-      "sourceBlankHelp": "Start without steps and fill them under Edit",
+      "sourceFile": "Import from file",
+      "sourceBlank": "Start blank",
       "namePlaceholder": "e.g. Night transfer mission",
       "descriptionPlaceholder": "One line on what this template does",
-      "file": "JSON file",
+      "file": "File",
       "blankFoot": "An empty skeleton becomes v1 — steps are edited on the card",
       "errors": {
         "notJson": "The file is not readable as JSON",
@@ -1660,17 +1540,16 @@
         "PackRef": "Work instruction"
       },
       "action": "Action",
-      "actionPlaceholder": "e.g. navigate, pick, drop",
       "pack": "Work instruction",
       "noPacks": "No work instructions registered",
       "target": "Node",
       "targetPlaceholder": "e.g. STK-01 or {station}",
-      "targetHint": "A literal node id, or a {slot} the console's job order fills",
+      "targetHint": "A node name, or a {slot} the order fills",
       "targetEmptySlot": "An empty {} slot can never be filled — name the slot",
       "moveUp": "Move up",
       "moveDown": "Move down",
       "delete": "Delete",
-      "countCaption": "{{count}} step(s) total",
+      "countCaption": "{{count}} steps total",
       "invalid": "Primitive needs an action; work-instruction step needs a selection"
     },
     "detail": {
@@ -1678,12 +1557,9 @@
       "placeholderTitle": "Select a job template",
       "placeholderDescription": "Pick a job template on the left to review the step order of its mission skeleton.",
       "updatedAt": "Updated",
-      "skeletonTitle": "Mission skeleton",
       "slots": "Slots the order fills",
       "slotKindNode": "node",
       "noSteps": "No steps registered",
-      "kindPrimitive": "Primitive",
-      "kindPackRef": "Work instruction ref",
       "unknownPack": "Reference not found ({{id}}…)",
       "pinnedBy": "Pinned {{count}}",
       "referencedHint": "A solution references this template, so it cannot be deleted"
@@ -1691,8 +1567,14 @@
   },
   "layoutEditor": {
     "untitled": "Untitled solution",
-    "backgroundPin": "Background {{name}} @{{hash}}",
+    "backgroundPin": "Background {{name}} · v{{version}}",
+    "backgroundPinName": "Background {{name}}",
     "backgroundReadOnly": "Read-only",
+    "leaveDialog": {
+      "title": "Unsaved changes",
+      "message": "You have unsaved changes — leaving discards them",
+      "discard": "Leave without saving"
+    },
     "newZoneName": "New zone",
     "save": "Save",
     "saved": "Overlay saved",
@@ -1702,8 +1584,8 @@
     "unsaved": "Unsaved changes",
     "undo": "Undo",
     "redo": "Redo",
-    "lockedByLifecycle": "Only draft solutions can be edited — clone to modify",
-    "lockedByPermission": "You do not have edit permission (solution:write required)",
+    "lockedByLifecycle": "Only draft solutions can be edited — copy it to make changes",
+    "lockedByPermission": "You do not have edit permission",
     "conflictTitle": "Someone else saved this layout first",
     "conflictReload": "Reload latest",
     "panel": {
@@ -1715,7 +1597,7 @@
       "unlocked": "Move unlocked",
       "lockedTip": "Unlock to drag placed nodes and equipment",
       "unlockedTip": "Lock to stop dragging — placing and editing zone vertices still work",
-      "placeHint": "Move lock is on — you can still place; unlock in the toolbar to move what is placed"
+      "placeHint": "Move locked — to move what is placed, press “Move locked” in the header bar"
     },
     "hint": {
       "drawing": "Click to add points, double-click to finish, Esc to cancel",
@@ -1830,7 +1712,7 @@
       "masterData": "Master data",
       "equipmentType": "Equipment type",
       "delete": "Delete",
-      "empty": "Select an object, or pick a tool to start drawing",
+      "empty": "Pick something on the drawing, or pick a tool to start drawing",
       "instanceOpen": "Open",
       "instanceHint": "Name, type and properties are edited in master data",
       "instanceGeneric": "Generic type",
@@ -1860,8 +1742,6 @@
     },
     "picker": {
       "title": "Pick a unit",
-      "hint": "Place a unit registered in master data — the editor does not create units",
-      "pickFirst": "Pick a unit, then click the drawing to place it there",
       "placing": "{{name}} — click where it goes",
       "loading": "Loading units…",
       "empty": "No units registered — register one in master data first",
@@ -1875,15 +1755,15 @@
   },
   "software": {
     "title": "Software",
+    "package": "Package",
+    "release": "Release",
     "tabs": {
       "packages": "Packages",
       "releases": "Releases",
-      "instances": "Instances"
+      "instances": "Installs"
     },
     "scope": {
       "label": "Scoped to",
-      "package": "Package",
-      "release": "Release",
       "clearAll": "Clear all"
     },
     "states": {
@@ -1907,26 +1787,19 @@
         "latest": "Latest",
         "instances": "Installs"
       },
-      "filterPlaceholder": "Search by package name…",
+      "filterPlaceholder": "Search by name…",
       "placeholderTitle": "Select a package",
       "placeholderDescription": "Pick a package to review its target, release history, and install count.",
       "manufacturer": "Manufacturer",
       "supportedOs": "Supported OS",
-      "drillTitle": "Go down from this package",
+      "drillTitle": "From this package",
       "drillReleases": "View {{count}} releases",
-      "drillInstances": "View {{count}} instances",
+      "drillInstances": "View {{count}} installs",
       "drillReleasesSub": "Versions · hash · signature",
       "drillInstancesSub": "Organization · host · state",
-      "noteTargetIsProperty": "The target belongs to the package and does not change as versions climb — releases do not set it.",
-      "noteTargetIsLabel": "The target is a label and does not gate installs — the host OS alone decides that.",
       "form": {
         "addTitle": "Add package",
-        "editTitle": "Edit package",
-        "editNote": "You can change the description and the manufacturer. The name and target are the package’s identity and are not edited here.",
-        "nameHelp": "Releases are registered under this name. The manifest and the ledger share it.",
-        "targetHelp": "Which kind of host this software runs on — a label, not an install gate.",
-        "manufacturerHelp": "The organization that builds this software — a different axis from the organization that owns an install.",
-        "permissionNote": "Catalog registration requires the Developer role"
+        "name": "Name"
       }
     },
     "releases": {
@@ -1944,23 +1817,19 @@
         "signature": "Signature"
       },
       "placeholderTitle": "Select a release",
-      "placeholderDescription": "A published release never changes. To alter its contents, register a new version.",
-      "notes": "Release notes",
-      "artifactsHint": "One file per OS · each with its own hash and signature",
+      "placeholderDescription": "A published release never changes. To alter its contents, add a new version.",
       "allVerified": "All signatures verified",
       "drillTitle": "Where this release runs",
-      "drillInstances": "View instances",
+      "drillInstances": "View installs",
       "drillInstancesSub": "Hosts with this version installed",
-      "drillPackage": "View package",
-      "noteOneVersionManyBuilds": "One version holds a separate artifact per OS, and notes attach once per version.",
-      "noteFrozenAtUpload": "The file and hash are frozen at registration · an artifact that fails signature checks is never stored."
+      "drillPackage": "View package"
     },
     "instances": {
-      "title": "Instances",
+      "title": "Installs",
       "viewRegistered": "Registered",
       "viewDiscovery": "Discovered",
       "searchPlaceholder": "Find by host, machine name, or address",
-      "placeholderTitle": "Select an instance",
+      "placeholderTitle": "Select an install",
       "placeholderDescription": "Pick an install to check its status, start or stop it, or install onto its host.",
       "columns": {
         "host": "Organization · Host",
@@ -1970,33 +1839,26 @@
       },
       "hostOs": "Host OS",
       "installedAt": "Installed",
-      "lastSeen": "Last seen",
-      "agentVersion": "Agent version",
       "orgInherited": "Inherited from this host’s agent",
       "opsTitle": "Remote operations",
-      "opsLegend": "Fields marked * have no server contract yet — they are unfillable, not empty.",
-      "installOsNote": "Only versions with a build for this host’s OS can be chosen — the host OS alone decides installs.",
       "drillTitle": "Where this install belongs",
       "drillPackage": "View {{name}} package",
-      "drillPackageSub": "Kind · release history",
-      "noteOrgPerHost": "The organization is the owner and attaches once per host — other installs on the same host inherit it and are read-only.",
-      "noteKindAtApproval": "Kind and machine belong to the host, so approval sets them once — installing never asks again."
+      "drillPackageSub": "Kind · release history"
     },
     "ops": {
       "observe": "Check status",
-      "observed": "Asked the agent — the ledger now holds what it answered.",
+      "observed": "Status checked.",
       "install": "Install package",
       "installGo": "Install",
-      "installed": "Installed — the host was asked again and the ledger records the result.",
+      "installed": "Installed.",
       "start": "Start",
       "stop": "Stop",
       "update": "Update",
       "kill": "Force stop",
-      "killed": "Force-stopped the process — the host was asked again and the ledger records the result.",
+      "killed": "Force-stopped the process.",
       "killConfirmTitle": "Force stop this process?",
       "killConfirmBody": "This force-kills the {{package}} process on {{host}}.\n\nIt bypasses the safety query and cannot be undone — the process vanishes with no one judging whether it was mid-task.",
       "killConfirmGo": "Force stop",
-      "remove": "Remove",
       "requested": {
         "Start": "The start request was accepted.",
         "Stop": "The stop request was accepted.",
@@ -2010,35 +1872,32 @@
       "alreadyStopped": "Already stopped",
       "unavailable": "Not available in this state",
       "forceStopState": "Force stop is only available when unresponsive",
-      "machineBound": "This instance is bound to a robot or equipment — a control-plane safety check must come first",
-      "noContract": "No server contract yet"
+      "machineBound": "This install is bound to a robot or equipment — a control-plane safety check must come first"
     },
     "discovery": {
       "searchPlaceholder": "Find by host name or address",
       "rescan": "Scan again",
       "scanning": "Scanning…",
-      "empty": "No host answered. Broadcast does not cross subnets, so a routed site may need the target subnet named explicitly.",
+      "empty": "No host answered",
       "registered": "Registered",
       "unregistered": "Unregistered",
       "pickTitle": "Choose a host to register",
-      "pickDescription": "Pick a discovered host on the left, then set its name, kind, machine, and organization to put it on the ledger.",
+      "pickDescription": "Pick a discovered host on the left, then set its name, kind, machine, and organization to register it as an install.",
       "hostName": "Name",
-      "hostNameHelp": "Prefilled with the OS host name the agent reported. Machines cloned from one disk image report the same name, so this is where you tell them apart — editing it does not break the ledger.",
+      "hostNameHelp": "The host name the agent reported. Cloned machines may report the same name, so tell them apart here.",
       "robot": "Robot",
       "equipment": "Equipment",
       "release": "Installed agent release",
-      "releaseHelp": "The ledger picks the OS build from the OS the candidate reported.",
+      "releaseHelp": "The OS build follows the OS this host reported.",
       "organizationHelp": "The owning organization. Other installs on this host inherit it.",
-      "approve": "Register instance",
+      "approve": "Register install",
       "approving": "Registering…",
       "approveHint": "Once per host",
-      "noteKindOnce": "Kind and machine belong to the host, so they are set once here — installing never asks again.",
       "manualTitle": "Register by address",
       "manualDescription": "Hosts that broadcast cannot reach are registered here, by address",
       "hostAddress": "Address",
       "hostAddressHelp": "The `host:port` of the agent’s control surface.",
       "releaseManualHelp": "Pick the build that is installed on this host.",
-      "osHelp": "The OS build for this host — the ledger points at exactly one build.",
       "organizationManualHelp": "With no agent to point at, this row holds its own organization — the one exception to inheritance.",
       "registerManual": "Register by address",
       "noteManualNoAgent": "This row is tied to no host agent, so remote operations stay closed — that is the install’s fact, not a defect. Once discovery reaches it, approval joins the two.",
@@ -2048,12 +1907,12 @@
       "clonedAddresses": "Addresses that answered",
       "clonedFix": "To fix — keep one, then delete the `agent-id` file in the agent install folder on the other hosts and restart the agent there. It issues a fresh identifier on the next start. Then scan again.",
       "bindMode": "How should this be recorded",
-      "bindNew": "As a new instance",
-      "bindExisting": "Bind to an existing row",
-      "rebindTarget": "Ledger row to bind",
-      "rebindHelp": "Only supervisor rows running the same OS as this host can be chosen.",
-      "rebind": "Bind to this row",
-      "rebindNote": "Replacing a disk or losing the identity file makes the agent issue a new identifier — the same machine, no longer recognised. Registering it fresh leaves the old row unreachable forever, and the installs beneath it stop with it. Binding here brings them back untouched.",
+      "bindNew": "As a new install",
+      "bindExisting": "Bind to an existing install",
+      "rebindTarget": "Install to bind",
+      "rebindHelp": "Only agent installs running the same OS as this host can be chosen.",
+      "rebind": "Bind to this install",
+      "rebindNote": "Replacing a disk or losing the identity file makes the agent issue a new identifier — the same machine, no longer recognised. Registering it fresh leaves the old install disconnected; binding here brings it and the installs beneath it back.",
       "hostInfoTitle": "What kind of machine this is",
       "hostInfoUnavailable": "Could not ask for the specs — the host may have gone away since the scan. Approval still works.",
       "arch": "OS · architecture",
@@ -2149,6 +2008,10 @@
           "s6": {
             "title": "Not yet",
             "body": "Accepted files are DXF and PNG — PDF import is in preparation. “Open editor” starts from the latest version to calibrate origin, scale and rotation, and “Save” turns the result into a new version — a raster (PNG) source has no segments and does not open. A new version from a file comes from the wizard under “New version from file”."
+          },
+          "s7": {
+            "title": "Import wizard",
+            "body": "“New version from file” opens it as a full-screen page (a new background takes its file in “+ Add”). The mapping preview is the real drawing from the publishing renderer; the import classes are not applied to it yet. “Set the rest to …” only touches layers you have not classified. The site extent on the coordinate step is a preview — the server measures the real one from the non-excluded geometry. An image source takes its scale in metres per pixel (e.g. 0.05 = 5 cm per pixel)."
           }
         }
       },
@@ -2156,12 +2019,16 @@
         "notices": {},
         "sections": {
           "s1": {
-            "title": "Models and instances",
-            "body": "A model is catalog; an instance is a physical robot. Instances are created in batches by prefix, start number and count. The initial pose is registered here; localization state and live position live in the fleet view."
+            "title": "Models and units",
+            "body": "A model is catalog; a unit is a physical robot. Units are created in batches by prefix, start number and count. The initial pose (x · y · heading) is registered here — picking a node of a solution the unit is placed in fills x · y — while localization state and live position live in the fleet view."
           },
           "s2": {
             "title": "Robot kind",
-            "body": "Mobile · fixed · humanoid · quadruped. The kind decides the instance fields — mobile has an initial pose and heading, fixed has install position, base heading and reach."
+            "body": "Mobile · fixed · humanoid · quadruped. The kind decides the unit fields — mobile has an initial pose and heading, fixed has install position and base heading, with the working reach on the model. Only steering drives carry a turning radius, which the promotion gate checks against the links around each bend."
+          },
+          "s5": {
+            "title": "Adding and editing",
+            "body": "Add takes only model name, manufacturer and kind — the card then opens in edit mode for the rest. Runtime and charge time feed the promotion gate's estimate of spare batteries at swap stations. Pick capabilities from the list; prefix a vendor capability outside the catalog with x-."
           },
           "s3": {
             "title": "Software",
@@ -2169,7 +2036,7 @@
           },
           "s4": {
             "title": "Payload slots",
-            "body": "Declare rows × columns × levels and cell keys are generated — A1 …, with the level appended (A1-L2) when there is more than one. Add/remove by row, column or level; single cells are never deleted — disable a broken cell instead. Same piece as the equipment type \"port array\"."
+            "body": "Declare rows × columns × levels and cell keys are generated — A1 …, with the level appended (A1-L2) when there is more than one. Add/remove by row, column or level; single cells are never deleted — disable a broken cell instead. Select cells with shift for a range, ctrl to add, drag for an area, or a header for a whole level · column. Same piece as the equipment type \"port array\"."
           }
         }
       },
@@ -2186,7 +2053,7 @@
           },
           "s3": {
             "title": "Port array",
-            "body": "Add/remove by row, column or level; single ports are never deleted — disable a broken port instead. Keys are A1 …, with the level appended (A1-L2) when there is more than one. Pick a cell to set its label, direction, offset and use: those values seed a unit's ports at registration, and from then on the unit's port table is the truth."
+            "body": "Add/remove by row, column or level; single ports are never deleted — disable a broken port instead. Keys are A1 …, with the level appended (A1-L2) when there is more than one. Select cells with shift for a range, ctrl to add, drag for an area, or a header for a whole level · column. Pick a cell to set its label, direction, offset and use: those values seed a unit's ports at registration, and from then on the unit's port table is the truth."
           },
           "s4": {
             "title": "Power and protocol",
@@ -2197,8 +2064,8 @@
             "body": "Which way a payload moves through a port, and where that port sits on the machine, are facts of the equipment itself — they follow the unit onto every drawing. So this screen owns them and the layout editor only reads them: what the editor decides is where the unit stands, each port's contact node, and the 「사용」 it switches off for that placement alone."
           },
           "s6": {
-            "title": "Editing",
-            "body": "The type card opens read-only. Press Edit to change name, manufacturer, kind, dimensions and specs, then save. The port array is set when the type is added — a unit owns its ports, so editing the type never touches registered units. Generic types cannot be edited."
+            "title": "Adding and editing",
+            "body": "Add takes only name, kind and manufacturer — the card then opens in edit mode for dimensions, port array and specs. Type specs are shared by every unit of the type; values in the equipment properties card belong to that one unit — leave one empty to follow the type. A unit owns its ports, so editing the type never touches registered units. Generic types cannot be edited."
           }
         }
       },
@@ -2219,7 +2086,7 @@
           },
           "s4": {
             "title": "Editing and versions",
-            "body": "The card opens read-only. Press Edit to change name, medium, contact level, organisation and the grid, then save — if a solution pins it, the save creates a new version. Live pins stay put; re-pin from the solution detail."
+            "body": "Add takes the starting template, name, organization, medium and contact level, and opens the detail card once created. The card opens read-only. Press Edit to change name, medium, contact level, organisation and the grid, then save — if a solution pins it, the save creates a new version. Live pins stay put; re-pin from the solution detail."
           },
           "s5": {
             "title": "Delete",
@@ -2235,11 +2102,11 @@
         "notices": {},
         "sections": {
           "s1": {
-            "title": "Types and instances",
-            "body": "Only types with instance tracking enabled register units. On the same site RFID carriers are tracked while pallets run on type alone. Usage history, last location and last robot are updated and viewed in Operations."
+            "title": "Types and units",
+            "body": "Only types with unit tracking enabled register units. On the same site RFID carriers are tracked while pallets run on type alone. Usage history, last location and last robot are updated and viewed in Operations."
           },
           "s2": {
-            "title": "Adding instances",
+            "title": "Adding units",
             "body": "Created in batches by prefix, start number and count. The serials to be created are previewed in place."
           },
           "s3": {
@@ -2257,11 +2124,11 @@
         "sections": {
           "s1": {
             "title": "Add",
-            "body": "Import a pack file or start from a blank draft. A pack file is exactly the JSON the server serves — feeding it back creates a draft with its steps."
+            "body": "Start blank or import from a file. The file is exactly the JSON that Export downloads — feeding it back creates an instruction with its steps."
           },
           "s2": {
             "title": "Steps",
-            "body": "A step's body is natural language the robot interprets; the category (move · perceive · manipulate · verify) is optional. Saving recomputes the content hash."
+            "body": "A step's body is natural language the robot interprets; the category (move · perceive · manipulate · verify) may be left empty."
           },
           "s3": {
             "title": "Editing and versions",
@@ -2282,11 +2149,11 @@
           },
           "s2": {
             "title": "Add",
-            "body": "Import a JSON skeleton or start empty. Steps are edited on the card via Edit — a primitive needs an action, a pack reference needs a work instruction."
+            "body": "Start blank or import from a file. Steps are edited on the card via Edit — a primitive needs an action, a work-instruction step needs a work instruction. A node field takes a node name or a {slot}, and the order fills the slot."
           },
           "s3": {
             "title": "Export",
-            "body": "「Export」 on the template detail downloads the skeleton as JSON — the same file the add dialog imports."
+            "body": "「Export」 on the template detail downloads the skeleton as a file — the same file 「Import from file」 in the add dialog reads."
           },
           "s4": {
             "title": "Not yet",
@@ -2302,25 +2169,56 @@
         "notices": {
           "layers": {
             "title": "Three layers",
-            "body": "A package is a family, a release is a version, an instance is what is actually installed on a host. Install, start, stop and update happen only in the Instances tab."
+            "body": "A package is a family, a release is one of its versions, an install is what actually sits on a host. Install, start, stop and update happen only in the Installs tab."
           },
           "remote-ops": {
             "title": "Remote operations",
-            "body": "Buttons open and close by observed state. A closed button states its reason in place — force-stop opens only when the instance is unresponsive."
+            "body": "Buttons open and close by observed state. A closed button states its reason in place — force-stop opens only when the install is unresponsive."
           },
           "org-inherit": {
             "title": "Owning organization",
             "body": "The organization is set once on the host's probe-agent; other installs on the same host inherit it."
           }
         },
-        "sections": {}
+        "sections": {
+          "s1": {
+            "title": "Packages",
+            "body": "The name and target are the package's identity and are not edited — only the description and manufacturer change. The target does not change as versions climb, so releases do not set it, and it is a label that never gates installs — the host OS alone decides that. The manufacturer is the organization that builds the software, a different axis from the organization that owns an install."
+          },
+          "s2": {
+            "title": "Releases",
+            "body": "Releases are added under a package — create the package first in the Packages tab. One version holds a separate file per OS; upload each OS build of the same version separately. The file and hash are frozen when added, and a file whose build-time signature does not match is never added. Files are limited to 256 MB."
+          },
+          "s3": {
+            "title": "Installs",
+            "body": "Kind and machine belong to the host, so they are set once at registration — installing never asks again. Install and update offer only versions with a file for that host's OS."
+          },
+          "s4": {
+            "title": "Discovery",
+            "body": "Discovery asks by broadcast and mDNS, and each host's agent answers. Broadcast does not cross subnets, so on a routed site with no answer use 「Register by address」."
+          },
+          "s5": {
+            "title": "Permissions",
+            "body": "Only Developers add packages and releases. Install, start and stop need Administrator or above; force stop is Developer only."
+          }
+        }
       },
       "solutions": {
         "notices": {},
         "sections": {
           "s1": { "title": "Lifecycle", "body": "A solution starts as a draft and goes live once it passes the promotion gate. When another solution on the same background goes live, the previous live one is retired — stop it first." },
           "s2": { "title": "Add", "body": "Pick a background and a published version to start a draft. The draft is drawn on that version and does not move when a newer one is published — use \"Update background\" to move it. Copy takes the original composition." },
-          "s3": { "title": "Permissions", "body": "Admin promotes; Dev or Admin makes every other change. Without the permission a button is hidden; a button the current state blocks stays visible, locked, with the reason in its tooltip." }
+          "s3": { "title": "Permissions", "body": "Admin promotes; Dev or Admin makes every other change. Without the permission a button is hidden; a button the current state blocks stays visible, locked, with the reason in its tooltip." },
+          "s4": { "title": "Editing", "body": "Composition, robot assignments and policies change inside the card after “Edit”; “Save” at the bottom stores them together. A live solution changes robot assignments only. Policies are the rules & traffic policy JSON — rule authoring lives in Operations > Rules." }
+        }
+      },
+      "layoutEditor": {
+        "notices": {},
+        "sections": {
+          "s1": { "title": "Place", "body": "Pick a unit registered in master data on the Place tab, then click the drawing to place it there. The editor does not create units — register new ones in Master Data > Equipment." },
+          "s2": { "title": "Move lock", "body": "Moving is locked every time the editor opens. Placing and editing zone vertices still work. To drag placed nodes and equipment, press “Move locked” in the header bar." },
+          "s3": { "title": "Saving and leaving", "body": "Saving writes the overlay anew. With unsaved changes you are asked once before closing, navigating away or reloading." },
+          "s4": { "title": "Which solutions can be edited", "body": "Only draft solutions can be changed. Live and retired solutions open read-only — copy one to change it as a new draft." }
         }
       },
       "settings": {
@@ -2344,7 +2242,7 @@
           },
           "s5": {
             "title": "Promotion gate ratio",
-            "body": "\"Chargers per robot\" feeds the gate's charger check. Fewer chargers than ⌈ratio × assigned robots⌉ is recorded as advisory; it does not block promotion."
+            "body": "\"Chargers per robot\" feeds the gate's charger check. Fewer chargers than ⌈ratio × assigned robots⌉ is recorded as advisory; it does not block promotion. The 30% default comes from field experience: 70% of the robots keep working while the other 30% can charge at once."
           }
         }
       }

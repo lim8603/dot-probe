@@ -22,6 +22,7 @@ import { SW_TARGET_DEVICE_TYPES, parseOsList, type SwTargetDeviceType } from './
 import type { SwPanelProps } from './softwareScope';
 import { FilterSelect, SearchField } from '../../components/master/FilterField';
 import { fs } from '../../theme/tokens';
+import { formatDate } from '../../lib/dateFormat';
 
 type SwPackage = components['schemas']['SwPackage'];
 type UpsertSwPackage = components['schemas']['UpsertSwPackage'];
@@ -56,6 +57,7 @@ const EMPTY_DRAFT: PackageDraft = {
  */
 export default function SwPackagesPanel({ scope, onDrill }: SwPanelProps) {
   const { t } = useTranslation('solution');
+  const { t: tc } = useTranslation('common');
   // 계열 등록은 **Developer 전용**이다 — Administrator 도 못 한다 (#142, ADR-046 §3-1).
   const canRegister = usePermission('solution:package:register');
   const crud = useCrudResource<SwPackage, UpsertSwPackage>('sw-packages');
@@ -97,7 +99,7 @@ export default function SwPackagesPanel({ scope, onDrill }: SwPanelProps) {
         field: 'name',
         headerName: t('software.packages.columns.name'),
         flex: 1,
-        minWidth: 170,
+        minWidth: 120,
         renderCell: (params) => (
           <Typography noWrap sx={{ fontSize: fs.bodyStrong, fontWeight: 600 }}>
             {String(params.value)}
@@ -108,7 +110,7 @@ export default function SwPackagesPanel({ scope, onDrill }: SwPanelProps) {
       {
         field: 'release_count',
         headerName: t('software.packages.columns.releases'),
-        width: 84,
+        width: 72,
         align: 'right',
         headerAlign: 'right',
         sortable: false,
@@ -116,7 +118,7 @@ export default function SwPackagesPanel({ scope, onDrill }: SwPanelProps) {
       {
         field: 'latest_version',
         headerName: t('software.packages.columns.latest'),
-        width: 110,
+        width: 88,
         sortable: false,
         renderCell: (params) =>
           params.value ? (
@@ -129,7 +131,7 @@ export default function SwPackagesPanel({ scope, onDrill }: SwPanelProps) {
       {
         field: 'instance_count',
         headerName: t('software.packages.columns.instances'),
-        width: 84,
+        width: 72,
         align: 'right',
         headerAlign: 'right',
         sortable: false,
@@ -220,7 +222,6 @@ export default function SwPackagesPanel({ scope, onDrill }: SwPanelProps) {
               footer={
                 inlineEditing ? (
                   <EditToggleBar
-                    note={t('software.packages.form.editNote')}
                     onCancel={closeDraft}
                     onSave={submit}
                     saving={saving}
@@ -258,6 +259,7 @@ export default function SwPackagesPanel({ scope, onDrill }: SwPanelProps) {
                   editor:
                     inlineEditing && draft ? (
                       <OrganizationSelect
+                        label={t('software.packages.manufacturer')}
                         organizations={organizations}
                         value={draft.manufacturer_id}
                         onChange={(value) => setDraft({ ...draft, manufacturer_id: value })}
@@ -292,7 +294,7 @@ export default function SwPackagesPanel({ scope, onDrill }: SwPanelProps) {
                 },
                 {
                   label: t('swPackages.columns.createdAt'),
-                  value: new Date(selected.created_at).toLocaleDateString(),
+                  value: formatDate(selected.created_at),
                 },
                 // 설명은 읽기에서 부제가 들고, 편집 중에만 격자 칸으로 선다.
                 ...(inlineEditing && draft
@@ -346,14 +348,6 @@ export default function SwPackagesPanel({ scope, onDrill }: SwPanelProps) {
                   }
                 />
               </Stack>
-              <Stack spacing={0.75} sx={{ mt: 2.5 }}>
-                <Typography sx={{ fontSize: fs.caption, color: 'probe.textFaint', lineHeight: 1.6 }}>
-                  {t('software.packages.noteTargetIsProperty')}
-                </Typography>
-                <Typography sx={{ fontSize: fs.caption, color: 'probe.textFaint', lineHeight: 1.6 }}>
-                  {t('software.packages.noteTargetIsLabel')}
-                </Typography>
-              </Stack>
             </MasterDetailShell>
           ) : null
         }
@@ -362,8 +356,8 @@ export default function SwPackagesPanel({ scope, onDrill }: SwPanelProps) {
       <CrudFormDialog
         open={draft !== null && editingId === null}
         title={t('software.packages.form.addTitle')}
+        submitLabel={tc('action.add')}
         saving={saving}
-        footerCaption={t('software.packages.form.permissionNote')}
         onClose={closeDraft}
         onSubmit={(e) => {
           e.preventDefault();
@@ -376,8 +370,7 @@ export default function SwPackagesPanel({ scope, onDrill }: SwPanelProps) {
               autoFocus={!editingId}
               required
               fullWidth
-              label={t('software.packages.columns.name')}
-              helperText={t('software.packages.form.nameHelp')}
+              label={t('software.packages.form.name')}
               value={draft.name}
               onChange={(e) => setDraft({ ...draft, name: e.target.value })}
             />
@@ -386,7 +379,6 @@ export default function SwPackagesPanel({ scope, onDrill }: SwPanelProps) {
               required
               fullWidth
               label={t('software.packages.columns.target')}
-              helperText={t('software.packages.form.targetHelp')}
               value={draft.target_device_type}
               onChange={(e) =>
                 setDraft({ ...draft, target_device_type: e.target.value as SwTargetDeviceType })
@@ -399,10 +391,10 @@ export default function SwPackagesPanel({ scope, onDrill }: SwPanelProps) {
               ))}
             </TextField>
             <OrganizationSelect
+              label={t('software.packages.manufacturer')}
               organizations={organizations}
               value={draft.manufacturer_id}
               onChange={(value) => setDraft({ ...draft, manufacturer_id: value })}
-              helperText={t('software.packages.form.manufacturerHelp')}
             />
             <TextField
               fullWidth

@@ -43,7 +43,7 @@ test('로봇 — 공지 없는 페이지는 점이 없고, 캡션은 본문이 �
 
   await page.getByRole('button', { name: '페이지 안내' }).click();
   const body = page.getByTestId('page-guide-body');
-  await expect(body.getByText('모델과 인스턴스')).toBeVisible();
+  await expect(body.getByText('모델과 개체')).toBeVisible();
   await expect(body.getByText('적재 자리')).toBeVisible();
   await page.keyboard.press('Escape');
   await expect(body).toBeHidden();

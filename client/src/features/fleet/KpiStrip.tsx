@@ -19,9 +19,6 @@ import type { TimelineThroughput } from './fleetTypes';
 /** 알람이 여럿일 때 다음 건으로 넘어가는 주기(ms) — 시안. */
 const ROTATE_MS = 4000;
 
-/** 알람 레인이 실제로 발행되는 유일한 이벤트 (이월 B20). */
-const EMITTED_ALARM_KIND = 'TaskFailed';
-
 /** `fleet` 네임스페이스의 `t` — 키가 리터럴로 좁혀져야 오타를 컴파일이 잡는다. */
 type FleetT = ReturnType<typeof useTranslation<'fleet'>>['t'];
 
@@ -323,8 +320,6 @@ function AlarmOccupancy({
 
   const current = alarms[cursor % alarms.length];
   const who = current.robotId ? (robotName(current.robotId) ?? current.robotId.slice(0, 8)) : null;
-  // 발행자가 있는 종류는 하나뿐이다(B20) — 나머지가 뜨면 계약 부재를 함께 말한다.
-  const pending = current.kind !== EMITTED_ALARM_KIND;
 
   return (
     <>
@@ -345,7 +340,7 @@ function AlarmOccupancy({
         }}
       >
         <BellIcon sx={{ fontSize: 13 }} />
-        {/* "최근"이 문구에 있다 — 활성 알람 상태는 계약에 없다(B20). */}
+        {/* 스트립은 최근 알람 **이벤트**를 돈다 — 지금 서 있는 알람은 운영 현황 「활성」이 든다. */}
         <span>{t('strip.recentAlarm')}</span>
       </Stack>
 
@@ -384,23 +379,6 @@ function AlarmOccupancy({
         <Typography noWrap sx={{ fontSize: fs.caption, color: 'text.secondary', minWidth: 0 }}>
           {current.detail ?? t(`event.${current.kind}`, { defaultValue: current.kind })}
         </Typography>
-        {pending && (
-          <Typography
-            sx={{
-              fontSize: fs.micro,
-              fontWeight: 700,
-              color: 'probe.textFaint',
-              border: '1px dashed',
-              borderColor: 'divider',
-              borderRadius: '4px',
-              px: 0.6,
-              flex: 'none',
-              whiteSpace: 'nowrap',
-            }}
-          >
-            {t('strip.pendingEmitter')}
-          </Typography>
-        )}
       </Stack>
 
       {alarms.length > 1 && (

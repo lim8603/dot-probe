@@ -332,7 +332,8 @@ export default function ProtocolsView() {
       if (direction === 'robot_to_equipment') return t('protocols.direction.robot_to_equipment');
       // 양방향(0061) — 로봇이 먼저 말을 걸고, 어느 갈래로 갈지는 설비의 대답이 정한다.
       if (direction === 'both') return t('protocols.direction.both');
-      return t('protocols.direction.none');
+      // 방향 없음 = 조각을 생략한다(「—」 자리표시는 속성 칸이 스스로 세운다).
+      return null;
     },
     [t],
   );
@@ -358,36 +359,28 @@ export default function ProtocolsView() {
   const columns: GridColDef[] = useMemo(
     () => [
       {
-        // 칩은 **이름의 성질**(누가 소유하는가)이라 이름 옆이 자리다. 제목 없는 별도 열로 두면
-        // 그 칸이 무엇인지 말하지 않고, 표본 대부분이 빈칸이라 빈 열이 이름 폭을 상시로 든다
-        // (🧭 2026-09-20 답 1).
         field: 'name',
         headerName: t('protocols.columns.name'),
         flex: 1,
         minWidth: 180,
-        // 이름 + (표준 템플릿) · 보조 줄 = 방향 · 소유 조직(시안) — 보조 줄은 접근성 이름에서 뺀다.
+        // 이름 한 줄 + 보조 줄 = 「표준 템플릿」 또는 소유 조직 · 방향(F10 — 칩이 이름을 6자로 자르던 자리).
+        // 없는 조각은 뺀다. 보조 줄은 접근성 이름에서 뺀다.
         renderCell: (params) => (
           <Stack sx={{ justifyContent: 'center', height: '100%', minWidth: 0, width: '100%' }}>
-            <Stack direction="row" spacing={0.75} alignItems="center" sx={{ minWidth: 0 }}>
-              <Box
-                component="span"
-                data-testid="protocol-name"
-                sx={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', fontWeight: 600, lineHeight: 1.3 }}
-              >
-                {String(params.value)}
-              </Box>
-              {params.row.is_system && (
-                <Chip
-                  variant="outlined"
-                  label={t('protocols.system.badge')}
-                  sx={{ height: 20, fontSize: fs.tag, borderStyle: 'dashed', flex: 'none' }}
-                />
-              )}
-            </Stack>
-            <Typography aria-hidden noWrap sx={{ fontSize: fs.help, color: 'probe.textFaint' }}>
-              {params.row.is_system
-                ? directionLabel(params.row.direction)
-                : `${directionLabel(params.row.direction)} · ${orgLabel(params.row.organization_id)}`}
+            <Box
+              component="span"
+              data-testid="protocol-name"
+              sx={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', fontWeight: 600, lineHeight: 1.3 }}
+            >
+              {String(params.value)}
+            </Box>
+            <Typography aria-hidden noWrap sx={{ fontSize: fs.help, color: 'text.secondary' }}>
+              {[
+                params.row.is_system ? t('protocols.system.badge') : orgLabel(params.row.organization_id),
+                directionLabel(params.row.direction),
+              ]
+                .filter(Boolean)
+                .join(' · ')}
             </Typography>
           </Stack>
         ),
@@ -516,6 +509,8 @@ export default function ProtocolsView() {
                 ],
               }}
               onEdit={canAuthor ? startEdit : undefined}
+              // 표준 템플릿은 「편집」이 잠기고 사유가 선다(규칙 18 · 설비 범용 타입과 같은 꼴 · F11).
+              editLocked={canWrite && selected.is_system ? t('protocols.detail.systemLocked') : undefined}
               footer={
                 editing ? (
                   <EditToggleBar
@@ -591,8 +586,9 @@ export default function ProtocolsView() {
                       },
                     ]
               }
+              // 「복제」는 탭과 무관하게 선다 — 탭을 바꿔도 머리가 움직이지 않는다(F12).
               actions={
-                canWrite && !editing && tab === 'compose' ? (
+                canWrite && !editing ? (
                   <Stack direction="row" spacing={1}>
                     <Button variant="outlined" color="inherit" data-protocol-action="clone" onClick={() => openClone(selected)}>
                       {t('protocols.detail.clone')}
@@ -673,11 +669,6 @@ export default function ProtocolsView() {
                       />
                     </Stack>
                   ))}
-                  {canAuthor && !editing && (
-                    <Typography variant="caption" color="probe.textFaint">
-                      {t('protocols.detail.authorHint')}
-                    </Typography>
-                  )}
                 </Stack>
               )}
             </MasterDetailShell>
@@ -690,6 +681,7 @@ export default function ProtocolsView() {
         createTitle={t('protocols.form.createTitle')}
         editTitle={t('protocols.form.createTitle')}
         onSubmit={(e) => void onSubmit(e)}
+        narrow
       >
         <Controller
           name="template_id"
@@ -726,34 +718,30 @@ export default function ProtocolsView() {
             />
           )}
         />
-        <Stack direction="row" spacing={1.5} alignItems="center">
-          <Controller
-            name="medium"
-            control={form.control}
-            render={({ field }) => (
-              <TextField {...field} select label={t('protocols.form.medium')} sx={{ minWidth: 120 }}>
-                {PROTOCOL_MEDIA.map((m) => (
-                  <MenuItem key={m} value={m}>
-                    {m}
-                  </MenuItem>
-                ))}
-              </TextField>
-            )}
-          />
-          <Controller
-            name="active_low"
-            control={form.control}
-            render={({ field }) => (
-              <FormControlLabel
-                control={<Switch checked={field.value} onChange={(e) => field.onChange(e.target.checked)} />}
-                label={t('protocols.form.activeLow')}
-              />
-            )}
-          />
-        </Stack>
-        <Typography variant="caption" color="probe.textFaint">
-          {t('protocols.form.createFootnote')}
-        </Typography>
+        <Controller
+          name="medium"
+          control={form.control}
+          render={({ field }) => (
+            <TextField {...field} select label={t('protocols.form.medium')}>
+              {PROTOCOL_MEDIA.map((m) => (
+                <MenuItem key={m} value={m}>
+                  {m}
+                </MenuItem>
+              ))}
+            </TextField>
+          )}
+        />
+        {/* 접점 스위치 = 자기 줄(라벨 왼쪽 · 스위치 오른쪽 — 테마 스위치 행 · F4). */}
+        <Controller
+          name="active_low"
+          control={form.control}
+          render={({ field }) => (
+            <FormControlLabel
+              control={<Switch checked={field.value} onChange={(e) => field.onChange(e.target.checked)} />}
+              label={t('protocols.form.activeLow')}
+            />
+          )}
+        />
       </CrudEditFormDialog>
 
       <CrudConfirmDeleteDialog edit={edit} />

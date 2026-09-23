@@ -17,6 +17,7 @@ import type {
   Robot,
   ZoneLive,
 } from './fleetTypes';
+import { toRobotStatus } from './fleetTypes';
 import { frameAt, type RewindFrame, type RewindWindow } from './fleetRewind';
 import type { OpsSeverityCounts } from './fleetOpsHistory';
 
@@ -296,7 +297,7 @@ const fleetSlice = createSlice({
               livePose,
               seedPose: existing?.seedPose ?? null,
               lastFrameMs: sim_time_ms,
-              status: r.status,
+              status: toRobotStatus(r.status),
               battery: r.battery,
               velocity: typeof r.velocity === 'number' ? r.velocity : null,
               mode: r.mode,
