@@ -484,7 +484,7 @@ export default function ProtocolsView() {
               titleAdornment={
                 <Stack direction="row" spacing={0.5}>
                   <Chip size="small" variant="outlined" label={selected.medium} />
-                  <Chip size="small" variant="outlined" label={`v${selected.version}`} />
+                  <Chip color="primary" variant="outlined" label={`v${selected.version}`} />
                   {selected.is_system && (
                     <Chip size="small" variant="outlined" label={t('protocols.system.badge')} sx={{ borderStyle: 'dashed' }} />
                   )}
@@ -583,7 +583,7 @@ export default function ProtocolsView() {
                       },
                     ]
               }
-              extra={
+              actions={
                 canWrite && !editing && tab === 'compose' ? (
                   <Stack direction="row" spacing={1}>
                     <Button size="small" variant="outlined" color="inherit" data-protocol-action="clone" onClick={() => openClone(selected)}>

@@ -125,7 +125,7 @@ export default function MasterDetailShell({
               // 실제 제목 요소로 낸다(h2). 스타일만 준 <p> 는 크게 보일 뿐
               // 접근성 트리에서는 본문 문단이라, 화면 낭독기의 제목 이동에도
               // 제목으로 행을 찾는 코드에도 잡히지 않는다.
-              <Typography component="h2" noWrap sx={{ fontSize: 19, fontWeight: 600, maxWidth: '100%' }}>
+              <Typography variant="h5" component="h2" noWrap sx={{ maxWidth: '100%' }}>
                 {title}
               </Typography>
             )}
@@ -203,7 +203,7 @@ export default function MasterDetailShell({
               gap: '16px 20px',
               px: 2.5,
               py: 2.25,
-              bgcolor: 'action.hover',
+              bgcolor: 'probe.bgSubtle',
               flex: 'none',
             }}
           >
@@ -256,7 +256,7 @@ export default function MasterDetailShell({
                 px: 2.5,
                 pb: 1.75,
                 mt: -1,
-                bgcolor: 'action.hover',
+                bgcolor: 'probe.bgSubtle',
               }}
             >
               {t('pendingContract.legend')}

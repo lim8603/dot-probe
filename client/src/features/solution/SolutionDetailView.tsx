@@ -542,6 +542,7 @@ export default function SolutionDetailView({ onChanged }: { onChanged?: () => vo
                   <Button
                     size="small"
                     variant="outlined"
+                    color="inherit"
                     startIcon={<EditIcon />}
                     disabled={busy || !isDraft}
                     onClick={() => void navigate(`/solutions/${solution.id}/layout`)}
@@ -552,7 +553,7 @@ export default function SolutionDetailView({ onChanged }: { onChanged?: () => vo
               )}
               {canWrite && (
                 <HeaderAction reason={isDraft ? null : t('detail.reasons.notDraft')}>
-                  <Button size="small" variant="outlined" disabled={busy || !isDraft} onClick={() => setRepinOpen(true)}>
+                  <Button variant="outlined" color="inherit" disabled={busy || !isDraft} onClick={() => setRepinOpen(true)}>
                     {t('detail.updateBackground')}
                   </Button>
                 </HeaderAction>
@@ -561,6 +562,7 @@ export default function SolutionDetailView({ onChanged }: { onChanged?: () => vo
                 <Button
                   size="small"
                   variant="outlined"
+                  color="inherit"
                   startIcon={<ContentCopyIcon />}
                   disabled={busy}
                   onClick={cloneSolution}
@@ -573,6 +575,7 @@ export default function SolutionDetailView({ onChanged }: { onChanged?: () => vo
                 <Button
                   size="small"
                   variant="outlined"
+                  color="inherit"
                   disabled={sheetBusy}
                   data-testid="solution-reference-sheet"
                   onClick={(e) => setSheetAnchor(e.currentTarget)}

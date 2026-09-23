@@ -236,7 +236,7 @@ export default function WorkInstructionDetailPanel({ pack, canWrite, onChanged }
         // 머리 = `v{n}` + 핀 n. 해시는 화면에 없다(ADR-065 결정 4).
         titleAdornment={
           <Stack direction="row" spacing={0.5}>
-            <Chip size="small" color="primary" label={`v${detail.pack.version}`} />
+            <Chip color="primary" variant="outlined" label={`v${detail.pack.version}`} />
             {detail.pack.referenced_by_count > 0 && (
               <Chip
                 size="small"
@@ -295,7 +295,7 @@ export default function WorkInstructionDetailPanel({ pack, canWrite, onChanged }
                 },
               ]
         }
-        extra={
+        actions={
           !editing && tab === 'compose' ? (
             <Stack direction="row" spacing={0.5}>
               {/* 내보내기 = 추가 다이얼로그의 파일 임포트와 같은 모양(pack.name · steps[step_type · parameters]) — 왕복한다(#195 8.3). */}

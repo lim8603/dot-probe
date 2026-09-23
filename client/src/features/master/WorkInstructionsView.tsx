@@ -95,7 +95,7 @@ export default function WorkInstructionsView() {
         width: 80,
         align: 'center',
         headerAlign: 'center',
-        renderCell: (params) => <Chip size="small" color="primary" label={`v${String(params.value)}`} />,
+        renderCell: (params) => <Chip color="primary" variant="outlined" label={`v${String(params.value)}`} />,
       },
       {
         field: 'updated_at',

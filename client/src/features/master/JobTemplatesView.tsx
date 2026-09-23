@@ -407,7 +407,7 @@ export default function JobTemplatesView() {
               }
               titleAdornment={
                 <Stack direction="row" spacing={0.5}>
-                  <Chip size="small" color="primary" label={`v${selected.version}`} />
+                  <Chip color="primary" variant="outlined" label={`v${selected.version}`} />
                   {selected.referenced_by_count > 0 && (
                     <Chip size="small" variant="outlined" label={t('jobTemplates.detail.pinnedBy', { count: selected.referenced_by_count })} />
                   )}
@@ -463,7 +463,7 @@ export default function JobTemplatesView() {
                       },
                     ]
               }
-              extra={
+              actions={
                 !editing && tab === 'compose' ? (
                   <Stack direction="row" spacing={0.5}>
                     {/* 내보내기 = 추가 다이얼로그의 파일 임포트와 같은 모양(name · description · mission_skeleton) — 왕복한다(#195 8.3). */}
