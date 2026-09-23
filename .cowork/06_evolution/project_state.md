@@ -19,14 +19,14 @@
 | 현재 Phase | Build |
 | 활성 Intent | INT-001 ~ INT-008 (Approved) |
 | 활성 Milestone | **MS-007 Solution Client(In Progress) · MS-005 Fleet · MS-008 오더·SW 축** — 병행. 현황 · 범위 = [milestone_registry.md](../04_implementation/milestone_registry.md) |
-| 활성 Task | **TASK-189 시안 · 구현 디자인 정합 In Progress(#212 · S1 테마 층 · S2 공통 조각 Done · S3 화면별 잔차 대기) → TASK-190 전체 주석 정리(Planned). TASK-165 는 S5(MS-006) 만 남았다.** 상세 = §활성 Task 요약 |
-| 상태 | **Green — #211(2026-09-22)**: 로컬 게이트 전부 그린(서버 338 · vitest 338 · e2e 109/1 skip · clippy/fmt/tsc/eslint 0) · 미푸시 커밋은 `[skip ci]` 로 쌓는다(10/1 리셋 뒤 첫 푸시는 마커 없이) |
+| 활성 Task | **TASK-189 시안 · 구현 디자인 정합 In Progress(#212 · S1 · S2 · S3 + 디자인 리뷰 R1~R26 반영 Done — Master 미진 사항 정리 대기) → TASK-190 전체 주석 정리(Planned) · TASK-191 자가 등록 + 관리자 활성화(Planned · #212 신설). TASK-165 는 S5(MS-006) 만 남았다.** 상세 = §활성 Task 요약 |
+| 상태 | **Green — #212(2026-09-24)**: 로컬 게이트 전부 그린(서버 전 스위트 `--no-fail-fast` 37 바이너리 · vitest 353 · e2e 130/1 skip · clippy/fmt/tsc/eslint 0) · 미푸시 커밋 61 은 `[skip ci]` 로 쌓아 둔다(10/1 리셋 뒤 첫 푸시는 마커 없이) |
 | 대화 언어 | 한국어 |
 | 작업 문서 언어 | 한국어 |
 | 공식 산출물 문서 언어 | 한국어 |
-| 마지막 갱신일 | 2026-09-22 (#211 · [세션로그](../members/lim8603/workspace/session_logs/session_2026-09-22_001.md)) — 지난 세션 = [state_archive.md §세션 색인](state_archive.md#세션-색인) |
+| 마지막 갱신일 | 2026-09-24 (#212 · [세션로그](../members/lim8603/workspace/session_logs/session_2026-09-23_001.md)) — 지난 세션 = [state_archive.md §세션 색인](state_archive.md#세션-색인) |
 | 마지막 갱신자 | AI |
-| 참조 세션 로그 | session_2026-09-22_001.md (#211) · session_2026-09-21_002.md (#210) · session_2026-09-21_001.md (#209) |
+| 참조 세션 로그 | session_2026-09-23_001.md (#212) · session_2026-09-22_001.md (#211) · session_2026-09-21_002.md (#210) |
 | 팀 구성 | Master(lim8603) + Forge(Backend) + Lux(Frontend) + Sage(Reviewer) |
 
 - `프로젝트 유형`: `Greenfield(신규)` / `Brownfield(기존)`
@@ -43,14 +43,14 @@
 #### 한 줄 상태
 > 현재 프로젝트 상태를 한두 문장으로만 요약한다.
 
-**Build Phase — #211(2026-09-22): 게이트 카탈로그 23 — S4 배터리 어림셈이 Master 공식(A 시간값 순환 모델)으로 섰다(0079 · `SwapStation` 스펙). 추석 특별 TASK 둘 승인 — TASK-189 시안 · 구현 디자인 정합은 **S1 테마 층 Done**(정본 = Master 가 세운 `design/design-system/tokens.json` · 요청 24 대비 보정 여덟 시안 33장 반입 · 규약 §2 「디자인은 로컬을 읽는다」 정정) · S2 · S3 이 남았다. TASK-190 전체 주석 정리는 그 뒤.**
+**Build Phase — #212(2026-09-24): TASK-189 시안 · 구현 디자인 정합이 S2 공통 조각 · S3 화면별 잔차를 닫고, 오퍼스 네 갈래 디자인 리뷰의 결정 26건(R1~R26 · Master 「깔끔하고 모던한 UI 방향이면 권고대로」)과 결함 약 60건까지 반영했다 — 사용자 권한 범위 보안 구멍(관리자 → 개발자 비밀번호) 수정 포함. Master 미진 사항 정리를 기다린다. 자가 등록(#140 확정 · 미구현)은 TASK-191 로 등재.**
 
 ### 현재 작업 스트림
 > 핵심 작업 스트림만 3~5줄 이내로 유지한다.
 
+- **#212** — TASK-189 S2(A1~A12) · S3(화면 열넷) · 디자인 리뷰 R1~R26 반영(공통 층 = 본 세션 · 화면 = 오퍼스 넷 파일 소유 분리) · 보안 `d61dbe12`(사용자 비밀번호 · 잠금 · 삭제에 대상 권한 범위) · TASK-191 등재. 〔함정〕 정의 파일(`.claude/agents/`)은 세션 시작 때만 로드된다 · 리뷰의 「은퇴」 권고는 결정 이력부터(Signup = #140 확정이었다) · e2e 전체를 다른 무거운 일과 겹치면 워커가 `0xC0000142` 로 죽는다(실패 스펙만 워커 2 로 재실행해 가른다) · MUI Tooltip 은 기본으로 감싼 버튼의 접근성 이름을 덮는다(`describeChild`).
 - **#211** — TASK-165 S4(0079 `runtime_min` · `charge_time_min` · `SwapStation` 스펙 `spare_batteries` · `battery_swap_enough` 경고 · 재료 없으면 무엇을 입력할지 이름으로 skipped) + TASK-189 · 190 등재. 〔함정〕 `cargo test` 는 첫 실패 바이너리에서 멈춘다 — 전 스위트 판정은 `--no-fail-fast` · auth 스위트의 사용자 수 단언은 병렬 경합으로 한 번 빨갛다(단독 통과). `design/design-context.md` 는 Master 가 Claude Design 에서 고치는 중이라 커밋에서 뺀다.
 - **#210** — TASK-165 S3(운반물 선언 0078 · `payload_handling_covered` · 적재 봉투 · `service_point` 왕복 수리 · `wait_nodes_enough`) + B9 `links_avoid_walls` + B74 관제 툴바 검색. 〔함정〕 `ensure()` 시드는 있는 행을 안 고친다(운반물 · 모델은 PUT 으로 채운 뒤 재시드) · 적재 봉투 1,000 폭이면 데모 남 회랑 양방향 링크(1.87 m)가 걸린다 → 시드 운반물 600 × 400.
-- **#209** — 승격 게이트 정직화 TASK-165 S0 · S1 · S2(ADR-075 · 카탈로그 19) · 용량 다이어트 · 방화벽 프롬프트 · 진입점 넷 재작성 · dot-cowork 1.4.0 · project_state 다이어트. 〔함정〕 승격 스위트 전부가 로봇 0대 · 노드 0개였다 · `filter[name]` 은 LIKE · 8 KB 넘는 편집은 heredoc 대신 파일 · heredoc 뒤 줄바꿈으로 이은 명령은 앞 실패에도 돈다.
 - 그 이전 = [state_archive.md §세션 색인](state_archive.md#세션-색인) (세션마다 한 줄 + 원문 위치).
 
 ---
@@ -60,8 +60,9 @@
 
 | Task ID | 제목 | 담당 | 상태 | 마지막 갱신일 | 다음 액션 |
 |---------|------|------|------|---------------|-----------|
-| **TASK-189** | **시안 · 구현 디자인 정합 (추석 특별 ①)** | Lux + Sage | **In Progress (#212)** | 2026-09-23 (#212) | S1 · S2 Done → **S3 화면별 잔차**(설비 → 로봇 → 솔루션 → 규약 2열 판 → 레이아웃 편집기 좌측 56 레일(답 6) → 참조 셋째 탭(답 3) → 나머지 · 글자 크기 리터럴은 화면마다). Master 가 미진한 점을 끝에 한 번에 정리해 넘긴다. 근거 = [tasks/TASK-189.md](../04_implementation/tasks/TASK-189.md) · [잔차](../04_implementation/tasks/TASK-189_residuals.md) · B75 |
+| **TASK-189** | **시안 · 구현 디자인 정합 (추석 특별 ①)** | Lux + Sage | **In Progress (#212)** | 2026-09-24 (#212) | S1 · S2 · S3 Done + 디자인 리뷰 R1~R26 반영(잔차 §F). **Master 가 미진한 점을 한 번에 정리해 넘기면 반영 → 닫는다.** 근거 = [tasks/TASK-189.md](../04_implementation/tasks/TASK-189.md) · [잔차](../04_implementation/tasks/TASK-189_residuals.md) · B75 |
 | **TASK-190** | **전체 소스코드 주석 정리 (추석 특별 ②)** | Forge + Lux + Sage | **Planned (#211)** | 2026-09-22 (#211) | TASK-189 뒤. S0 규칙(`coding_convention.md`) → S1 Rust 크레이트별 병렬 → S2 클라 → S3 측정. 근거 = [tasks/TASK-190.md](../04_implementation/tasks/TASK-190.md) |
+| **TASK-191** | **자가 등록 + 관리자 활성화** | Forge + Lux + Sage | **Planned (#212)** | 2026-09-24 (#212) | #140 확정 정책(Inactive 로 등록 · developer/administrator 가 사용자 화면에서 역할 · 조직과 함께 활성화)이 Task 없이 비어 있었다. 등록 API · Inactive 로그인 차단 · 활성화 API · `/signup` · 목록 「대기」. 근거 = [tasks/TASK-191.md](../04_implementation/tasks/TASK-191.md) |
 | **TASK-165** | **승격 게이트 정직화 (검사 목록 · 현장 규칙 · 시뮬 결선)** | Forge + Lux | **In Progress (#211) — S0~S4 Done** | 2026-09-22 (#211) | S5 = 시뮬 결선(MS-006 · TASK-134 대기)만 남았다. 카탈로그 23. 근거 = [ADR-075](../03_design_artifacts/adrs/ADR-075_Promotion_Gate_Is_A_Check_List.md) · [tasks/TASK-165.md](../04_implementation/tasks/TASK-165.md) |
 | **TASK-060** | **관제 뷰 (실시간 맵 · KPI 스트립 · 되감기)** | Lux | **In Progress (트리거 대기)** | 2026-08-04 (#134) | 슬라이스 1~2 + 되감기 재생기(ADR-042) + 툴바 검색(B74 · #210) Done. 잔여 = 복수 라이브 + 검색(IA-Q6) · 실시간 KPI · WebRTC(TASK-106) |
 | **TASK-059** | **레이아웃 편집기 (CAD 임포트 · Zone/Route 편집)** | Lux | **In Progress** | 2026-07-25 (#107) | 059A · 059B-A · 059B-B tracer Done(#099·#100·#107). 잔여 슬라이스는 트리거 대기 |
@@ -77,7 +78,7 @@
 
 > 다음 세션이 바로 시작할 수 있도록 1~3개 우선 행동만 남긴다.
 
-**▶ 다음 (#211 · TASK-189 S1 Done) = ① TASK-189 S2 공통 조각** — 잔차 목록([tasks/TASK-189_residuals.md](../04_implementation/tasks/TASK-189_residuals.md))에서 S2 로 묶인 것부터: 필터 행 한 줄(조직 콤보 라벨 걷기 · 검색 아이콘) · 폼 라벨 위 배치 · 빈 상태(목록 0건 글 한 줄 · 미선택 아이콘 + 제목) · 상세 머리 회색 외곽선 · 다이얼로그 폭 440/560 · 선택 행 3px 바(테마가 이미 내림 — `CrudTable` sx 걷기) · 단위 셀 · 스위치 행 → S3 화면별. 손지정 `size="small"` 401건은 S2 에서 함께 걷는다(전부 중복). ② TASK-190 전체 주석 정리(S0 규칙 → S1 Rust 크레이트별 병렬 → S2 클라 → S3 측정). ③ TASK-165 S5 는 MS-006 · TASK-134 대기. 시드 재승격 요령 = 라이브 시드 SQL 삭제(`promotion_gates` · `audit_log` · `solutions`) → `npx playwright test --project=seed` → `promotion_gates.checks` 로 판정 확인(#211 = 18 통과 · 5 미실행).
+**▶ 다음 (#212 · TASK-189 리뷰 반영 Done) = ① Master 의 TASK-189 미진 사항 정리를 받아 반영 → TASK-189 닫기**(잔차 §F 「남김」 = 편집기 브라우저 뒤로 가기(data router 전환) · 작업양식 「동작」 콤보(동작 카탈로그) · 벨 배지는 관제 화면 밖에서 0 — Master 가 고르면 진행). ② TASK-191 자가 등록 + 관리자 활성화(Plan → Approve 부터 · 로그인 전 쓰기 경로라 보안 먼저). ③ TASK-190 전체 주석 정리(S0 규칙 → S1 Rust 크레이트별 병렬 → S2 클라 → S3 측정 · 서브에이전트 = 새 세션이면 `analyst-opus` 정의가 로드된다). ④ TASK-165 S5 는 MS-006 · TASK-134 대기. 시드 재승격 요령 = 라이브 시드 SQL 삭제(`promotion_gates` · `audit_log` · `solutions`) → `npx playwright test --project=seed` → `promotion_gates.checks` 로 판정 확인.
 
 상시 —
 💬 **비교 · 배포 · 관제 규칙은 묶어서 나중에 = B60** (Master #198) — 기본 기능이 어느 정도 완료되면 한 번에 재검토한다.
@@ -166,7 +167,7 @@
 ## AI 핸드오프 메모
 > 다음 세션이 바로 이어받는 데 필요한 핵심만 2~5줄로 남긴다.
 
-- **#211 (2026-09-22)** — S4 Done · 요청 24 반입(33장 · 디자인 시스템 저장소 사본) · TASK-189 S1 테마 층 Done. 이어받을 것 = S2 공통 조각(잔차 목록은 세션 로그 #211) → S3 → TASK-190. e2e 서버는 세션 끝에 내린다(`taskkill //IM solution-serve-test.exe //F`). 미푸시 커밋은 10/1 이후. 세션마다 갱신할 곳은 핵심 필드 · 한 줄 상태 · 스트림 3줄 · 다음 시작점 · 백로그 표 · 이 메모뿐.
+- **#212 (2026-09-24)** — TASK-189 S2 · S3 · 디자인 리뷰 반영 Done(미진 사항은 Master 가 한 번에 넘긴다) · TASK-191 등재. 디자인 쪽에는 `design-context.md` §🎨 알림 둘(고정폭 글꼴 · 리뷰 결정 26건)이 커밋 없이 놓여 있다 — Master 「동기화」 때 회신을 본다. 리뷰 스크린샷 · 지시서는 세션 scratchpad(`review/`)라 다음 세션엔 없다(결정 원문 = 세션 로그 #212 §2). e2e 서버는 세션 끝에 내린다(`taskkill //IM solution-serve-test.exe //F`). 미푸시 61 은 10/1 이후.
 - 지난 세션 핸드오프 = [state_archive.md §세션 색인](state_archive.md#세션-색인).
 
 ---
@@ -201,11 +202,11 @@
 
 ## 최근 승인된 결정
 
+**#212 (2026-09-24)**: **디자인 리뷰 R1~R26 = 권고대로**(「깔끔하고 모던한 UI 가 되는 방향이면」 — 계약 없는 칸 걷기 · 낱말 「개체」/패키지 · 릴리즈 · 설치본 · 날짜 `YYYY-MM-DD` · 단위 셀 한 벌(#204 번복) · 칸 설명 → 툴팁/안내 · 솔루션 편집 토글 · 배경 위저드 전면 · 추가 폼 필수만 등, 표 = 세션 로그 #212 §2) · **관리자는 개발자 계정을 고치지도 지우지도 못한다**(비밀번호 · 잠금 · 삭제 포함) · **자가 등록은 열어 두고 관리자가 사용자 화면에서 활성화**(#140 재확인 → TASK-191 · 규칙 31 에 한 문장) · **서브에이전트 effort 고정**(sonnet = max · opus = medium — 정의 파일 `worker-sonnet` · `analyst-opus`).
+
 **#211 (2026-09-22)**: **TASK-165 S4 공식 = A 시간값 순환 모델**(로봇 모델 `runtime_min` · `charge_time_min` + 교체장치 스펙 `spare_batteries` · 필요 예비 = ⌈Σ 배정 로봇 × 충전 ÷ 가동⌉ · 교체장치 없으면 미실행 · `chargers_enough` 30% 유지) · **추석 특별 TASK 둘 승인**(TASK-189 시안 · 구현 디자인 정합 = B75 발동 · TASK-190 전체 주석 정리 · 순서 165 S4 → 189 → 190) · **규약 §2 「디자인은 로컬을 읽는다」**(커밋 · 푸시 불필요 — 문서와 실제가 같아짐) · **서브에이전트 모델은 AI 가 일 성격으로 고른다**(전부 Fable 금지 — 기계 작업 sonnet · 조사 opus).
 
 **#209 (2026-09-21)**: **ADR-075** 승격 게이트 = 검사 목록(상태 넷 · 심각도 둘 · 그룹 다섯 · 항목 예외 · Master 축 1 현장 목록 열여덟 · 축 2 「미실행」) · 충전기 비율 기본 30%(현장 휴리스틱 · 설정 오버라이드) · 링크 폭 = 배경 자동 + 카드 덮어쓰기 · 방화벽 프롬프트는 테스트 쪽(되돌릴 수 있게) · 용량 관리 AI 위임 · Gemini Antigravity 개명 · dot-cowork 1.4.0 흡수 · 상태 문서 크기 예산 초과는 규모상 감수.
-
-**#208 (2026-09-20)**: TASK-162 선언 → 핀(0073) · B47 SW 릴리즈 핀(0074) · 「승격 게이트는 논의 후」(#141) 유지.
 
 > ADR 전체 목록 · 상태 · 번복 이력 = **[adr_registry.md](../03_design_artifacts/adr_registry.md)** (ADR-001~075). 그 이전 결정 요약 = 세션 색인 → 원문.
 
