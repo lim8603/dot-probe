@@ -1,6 +1,6 @@
-//! 소켓과 proto — `serve` feature 뒤.
+//! Sockets and proto, behind the `serve` feature.
 //!
-//! [`crate::discovery`] 가 *무엇을 답할지* 정하고, 여기서 *그것을 전선에 올린다*.
+//! [`crate::discovery`] decides *what to answer*; this module puts it on the wire.
 
 use std::io;
 use std::net::SocketAddr;
@@ -13,7 +13,7 @@ use crate::discovery::{Announcement, Probe, answer};
 use crate::identity::AgentIdentity;
 use crate::{MAX_DATAGRAM_BYTES, PROTOCOL_VERSION};
 
-/// 발견 응답을 전선 형식으로.
+/// Converts a discovery reply to its wire form.
 #[must_use]
 pub fn announcement_to_proto(a: &Announcement) -> pb::AgentAnnouncement {
     pb::AgentAnnouncement {
@@ -27,7 +27,7 @@ pub fn announcement_to_proto(a: &Announcement) -> pb::AgentAnnouncement {
     }
 }
 
-/// 질의를 읽는다. 읽을 수 없으면 `None` — 그때는 되돌릴 nonce 조차 없다.
+/// Reads a query. `None` when unreadable; there is not even a nonce to echo then.
 #[must_use]
 pub fn probe_from_bytes(bytes: &[u8]) -> Option<Probe> {
     pb::AgentProbe::decode(bytes).ok().map(|p| Probe {
@@ -36,7 +36,7 @@ pub fn probe_from_bytes(bytes: &[u8]) -> Option<Probe> {
     })
 }
 
-/// 질의를 만든다 — 발견하는 쪽(Solution)과 통합 테스트가 쓴다.
+/// Builds a query, as the discovering side sends it.
 #[must_use]
 pub fn probe_bytes(nonce: &str) -> Vec<u8> {
     pb::AgentProbe {
@@ -46,12 +46,13 @@ pub fn probe_bytes(nonce: &str) -> Vec<u8> {
     .encode_to_vec()
 }
 
-/// UDP 발견 질의를 듣고 답한다. 반환하지 않는다.
+/// Listens for UDP discovery queries and answers them. Never returns normally.
 ///
 /// # Errors
 ///
-/// 소켓을 열 수 없을 때. 읽기·쓰기 실패는 **루프를 끝내지 않는다** — 한 번의
-/// ICMP 거부로 agent 가 영영 안 보이게 되면, 고치러 사람이 현장에 가야 한다.
+/// When the socket cannot be opened. Read and write failures do not end the loop: if one
+/// ICMP rejection made the agent invisible for good, someone would have to go on site to
+/// fix it.
 pub async fn serve_discovery(identity: AgentIdentity, port: u16) -> io::Result<()> {
     let socket = UdpSocket::bind(SocketAddr::from(([0, 0, 0, 0], port))).await?;
     socket.set_broadcast(true)?;
@@ -59,15 +60,15 @@ pub async fn serve_discovery(identity: AgentIdentity, port: u16) -> io::Result<(
     serve_discovery_on(socket, identity).await
 }
 
-/// 이미 열린 소켓 위에서 [`serve_discovery`] 를 돈다.
+/// Runs [`serve_discovery`] on a socket that is already open.
 ///
-/// 포트를 밖에서 정할 수 있어야 하는 이유는 시험 때문만이 아니다 — 현장에서
-/// 소켓을 특권으로 열어 넘겨주는 배치가 있다. 그리고 시험은 **비어 있는 포트를
-/// 고를 수 있어야** 다른 실행과 부딪히지 않는다.
+/// Taking the socket from outside is not only for tests: some deployments open it with
+/// privileges and hand it over. And tests must be able to pick a free port so they do not
+/// collide with other runs.
 ///
 /// # Errors
 ///
-/// 되돌아오지 않는다. 읽기·쓰기 실패는 루프를 끝내지 않는다.
+/// Does not return. Read and write failures do not end the loop.
 pub async fn serve_discovery_on(socket: UdpSocket, identity: AgentIdentity) -> io::Result<()> {
     let mut buf = vec![0_u8; MAX_DATAGRAM_BYTES];
     loop {
@@ -84,8 +85,7 @@ pub async fn serve_discovery_on(socket: UdpSocket, identity: AgentIdentity) -> i
         };
         let payload = announcement_to_proto(&answer(&identity, &probe)).encode_to_vec();
         if payload.len() > MAX_DATAGRAM_BYTES {
-            // 단편화된 응답은 일부 현장에서 조용히 사라진다. 커지려 할 때
-            // 그 자리에서 보이게 남긴다.
+            // Fragmented replies vanish silently on some sites; log it where it happens.
             tracing::error!(
                 bytes = payload.len(),
                 limit = MAX_DATAGRAM_BYTES,
@@ -124,8 +124,8 @@ mod tests {
 
     #[test]
     fn garbage_is_not_a_probe() {
-        // 프로토버프는 관대해서 짧은 쓰레기를 빈 메시지로 읽을 수 있다. 여기서
-        // 지키는 것은 "터지지 않는다"이고, 걸러 내는 판단은 받는 쪽이 nonce 로 한다.
+        // Protobuf is lenient and can read short garbage as an empty message. These bytes are
+        // not a valid message; for the rest, the receiver filters by nonce.
         assert!(probe_from_bytes(&[0xff, 0xff, 0xff, 0xff]).is_none());
     }
 
@@ -138,7 +138,7 @@ mod tests {
         let bytes = announcement_to_proto(&answer(&identity(), &probe)).encode_to_vec();
         assert!(
             bytes.len() <= MAX_DATAGRAM_BYTES,
-            "발견 응답 {}바이트 — 단편화되면 일부 현장에서 조용히 사라진다",
+            "discovery reply is {} bytes; fragmented replies vanish silently on some sites",
             bytes.len()
         );
     }

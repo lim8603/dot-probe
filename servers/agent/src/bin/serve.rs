@@ -1,28 +1,28 @@
-//! `agent-serve` — 호스트에 심는 대리인 (TASK-064 슬라이스 ①).
+//! `agent-serve`: the delegate placed on each host.
 //!
-//! 사람이 손으로 심는 **유일한 물건**이다 (ADR-046 §Decision 3). 심고 나면 이
-//! 호스트는 원격에서 쓸 수 있게 되고, 그 뒤 올라가는 것들은 전부 원격이다.
+//! It is the only thing a person installs by hand (ADR-046). Once it is in place the host
+//! can be used remotely, and everything installed after it arrives remotely.
 //!
-//! 지금 하는 일 — **발견 질의에 답하고**(UDP + mDNS), `AgentControlService` 를
-//! 열고, **관리 대상 소프트웨어를 띄우고 내리고**(아래 축 3 RPC 로 먼저 물어보고
-//! 나서), 헬스를 보고하며, **릴리즈를 당겨 받아 검증까지 한다**(③-a).
-//! 설치 국면(`Install`)은 ③-b.
+//! It answers discovery queries (UDP and mDNS), serves `AgentControlService`, starts and
+//! stops managed software (asking over the three lower-axis RPCs first), reports health,
+//! and pulls, verifies, installs and rolls back releases.
 //!
-//! # 환경변수
+//! # Environment variables
 //!
-//! | 이름 | 기본값 | 무엇 |
+//! | Name | Default | What |
 //! |---|---|---|
-//! | `PROBE_AGENT_DATA_DIR` | `./storages/agent` | `agent-id` 와 `managed.json` 이 사는 곳 |
-//! | `PROBE_AGENT_DISCOVERY_PORT` | `27411` | UDP 질의를 듣는 포트 |
-//! | `PROBE_AGENT_CONTROL_ADDR` | `0.0.0.0:27412` | gRPC 제어 표면 |
-//! | `PROBE_AGENT_REPORT_URL` | `http://127.0.0.1:27420` | Solution 의 `ReportHealth`·`DownloadRelease` 표면 |
-//! | `PROBE_AGENT_REPORT_INTERVAL_SECS` | `15` | 보고 주기 — **주기는 agent 가 정한다** |
-//! | `OTA_PUBLIC_KEY` | (없음) | 믿는 서명 키. 쉼표로 **여러 개**(회전 창). 없으면 `Stage`·`Install` 만 거절한다 |
-//! | `PROBE_AGENT_INSTALL_ROOT` | `<data_dir>/apps` | 설치가 풀릴 뿌리. **호스트가 정한다** — 벤더 매니페스트는 이 아래 폴더 이름만 고른다 |
+//! | `PROBE_AGENT_DATA_DIR` | `./storages/agent` | Where `agent-id` and `managed.json` live |
+//! | `PROBE_AGENT_DISCOVERY_PORT` | `27411` | Port the UDP query listens on |
+//! | `PROBE_AGENT_CONTROL_ADDR` | `0.0.0.0:27412` | gRPC control surface |
+//! | `PROBE_AGENT_REPORT_URL` | `http://127.0.0.1:27420` | Solution's `ReportHealth` and `DownloadRelease` surface |
+//! | `PROBE_AGENT_REPORT_INTERVAL_SECS` | `15` | Reporting interval; the agent decides it |
+//! | `OTA_PUBLIC_KEY` | (none) | Trusted signing keys, several separated by commas (the rotation window). Without it only `Stage`, `Install` and `Rollback` refuse |
+//! | `PROBE_AGENT_INSTALL_ROOT` | `<data_dir>/apps` | Root installs are unpacked under. The host decides it; a vendor manifest only picks a folder name below it |
 //!
-//! TLS 는 `probe-tls` 의 환경변수를 그대로 따른다 (ADR-041) — **위 축만** 그렇다.
-//! 아래 축은 같은 호스트 안이라 기본이 평문이고, 걸어야 하면 `managed.json` 의
-//! `peer_url` 에 `https://…` 를 적는다 (`supervise::ManagedEntry::peer_endpoint`).
+//! TLS follows the `probe-tls` environment variables (ADR-041), for the upper axis only. The
+//! lower axis stays inside the host and is plaintext by default; where it needs TLS, set
+//! `https://...` in the `peer_url` of `managed.json`
+//! (`supervise::ManagedEntry::peer_endpoint`).
 
 use std::net::SocketAddr;
 use std::path::PathBuf;
@@ -33,7 +33,7 @@ use probe_agent_server::{DEFAULT_CONTROL_PORT, DEFAULT_DISCOVERY_PORT, net};
 
 use probe_proto::agent::agent_control_service_server::AgentControlServiceServer;
 
-/// Solution 의 인바운드 표면 기본 주소 (`SOLUTION_AGENT_GRPC_ADDR` 의 짝).
+/// Default address of Solution's inbound surface (the counterpart of `SOLUTION_AGENT_GRPC_ADDR`).
 const DEFAULT_REPORT_URL: &str = "http://127.0.0.1:27420";
 
 fn env_or<T: std::str::FromStr>(name: &str, fallback: T) -> T {
@@ -45,8 +45,8 @@ fn env_or<T: std::str::FromStr>(name: &str, fallback: T) -> T {
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
-    // `fmt::init()` 의 기본값은 ERROR 라, 기동 배너도 경고도 안 보인다 —
-    // #130 이 정확히 그 자리에서 물렸다. info 로 세운다.
+    // `fmt::init()` defaults to ERROR, which hides both the startup banner and warnings. Set
+    // it to info.
     tracing_subscriber::fmt()
         .with_env_filter(
             tracing_subscriber::EnvFilter::try_from_default_env()
@@ -71,9 +71,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         "probe-agent starting"
     );
 
-    // 이 호스트가 무엇을 관리하는지. 없으면 빈 원장이다 — 갓 심은 agent 가
-    // 정상적으로 지나는 상태이고, 여기서 세우면 아직 아무것도 안 깐 호스트에
-    // agent 를 심을 수 없다.
+    // What this host manages. No file means an empty ledger: a freshly placed agent passes
+    // through that state normally, and failing here would make it impossible to place an agent
+    // on a host with nothing installed yet.
     let registry = probe_agent_server::supervise::Registry::load(&data_dir)?;
     for entry in registry.entries() {
         tracing::info!(
@@ -94,9 +94,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
 
     let discovery = tokio::spawn(net::serve_discovery(identity.clone(), discovery_port));
 
-    // 두 번째 갈래. **실패해도 계속 간다** — 멀티캐스트를 막는 현장이 흔하고,
-    // 그 현장에서 UDP 갈래는 멀쩡하다. 여기서 죽으면 사각이 둘인 이유가 사라진다.
-    // 손잡이를 들고 있어야 광고가 유지된다(떨어뜨리면 내려간다).
+    // The second path. Failure does not stop startup: many sites block multicast, and on
+    // those the UDP path works fine. Dying here would defeat the point of having two paths with
+    // different blind spots. The handle must be held for the advertisement to stay up.
     let _mdns = match probe_agent_server::mdns::advertise_service(&identity) {
         Ok(handle) => Some(handle),
         Err(e) => {
@@ -107,12 +107,12 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
 
     let mut builder = control_server(control_addr, discovery_port)?;
 
-    // 헬스 축(슬라이스 ②-b) — 위로 보고하고 아래로 밀어 넣는 한 틱.
+    // Health axis: one tick reports upward and pushes downward.
     //
-    // 샘플러는 전용 스레드에 세운다 — `SysinfoBackend` 는 플랫폼 핸들을 들고 있어
-    // `Send` 가 아니고, 그래서 **스레드 안에서 만든다**. 백엔드가 없어도 루프는 돈다:
-    // 프레임에 사유가 실려 나가고, Solution 은 그 호스트가 죽은 것이 아니라 관측이
-    // 고장 났다는 것을 안다.
+    // The sampler runs on a dedicated thread: `SysinfoBackend` holds platform handles and is
+    // not `Send`, so it is built inside that thread. Without a backend the loop still runs:
+    // frames carry a reason, and Solution learns the host is not dead but its observation is
+    // broken.
     let endpoint =
         std::env::var("PROBE_AGENT_REPORT_URL").unwrap_or_else(|_| DEFAULT_REPORT_URL.to_owned());
     let interval = std::time::Duration::from_secs(env_or(
@@ -130,12 +130,14 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         interval,
     );
 
-    // 제어 표면과 보고 루프가 **같은 `AgentControl` 을 본다.** 갈라 두면 화면이
-    // 묻는 상태와 원장에 흐르는 상태가 서로 다른 관측이 된다.
+    // The control surface and the reporting loop share one `AgentControl`. Split apart, the
+    // state a screen queries and the state flowing into the ledger would be different
+    // observations.
     //
-    // 전송 국면(③-a)의 재료는 **믿는 키가 있을 때만** 붙는다. 없으면 `Stage` 만
-    // 사유와 함께 거절하고 나머지는 그대로 선다 — 키가 없다고 기동을 막으면 갓
-    // 심은 호스트가 발견·헬스까지 잃고, 그 호스트를 고칠 경로가 바로 그것이다.
+    // The transfer material is attached only when trusted keys exist. Without them only the
+    // release calls refuse with a reason and the rest stands: blocking startup over missing
+    // keys would cost a freshly placed host its discovery and health, which are exactly the
+    // paths needed to fix it.
     let mut control_surface =
         AgentControl::new(identity, supervisor).with_host_indicators(host_indicators.clone());
     if let Some(context) = stage_context(&data_dir, &endpoint) {
@@ -155,8 +157,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         .add_service(AgentControlServiceServer::from_arc(control_surface))
         .serve(control_addr);
 
-    // 둘 중 하나가 끝나면 그것이 이유다 — 발견만 죽은 채 제어만 살아 있으면
-    // 호스트는 "보이지 않는데 명령은 받는" 상태가 되고, 그게 가장 헷갈린다.
+    // Whichever of the two ends is the reason to exit. With discovery dead but control alive
+    // the host would be *invisible yet taking commands*, the most confusing state.
     tokio::select! {
         r = control => r?,
         r = discovery => r??,
@@ -164,11 +166,11 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     Ok(())
 }
 
-/// 제어 표면의 전송 계층 (ADR-041).
+/// Transport layer of the control surface (ADR-041).
 ///
-/// 클라이언트 인증서를 요구하지 않는 TLS 는 **경고 대상**이다 — 이 표면은
-/// 설치·기동·정지를 받으므로, 누가 부르는지 확인하지 않으면 우리 CA 를 믿는
-/// 아무나 이 호스트에 소프트웨어를 올린다.
+/// TLS without client certificates earns a warning: this surface accepts installs, starts
+/// and stops, so without checking who calls, anyone trusting our CA could put software on
+/// this host.
 fn control_server(
     control_addr: SocketAddr,
     discovery_port: u16,
@@ -196,11 +198,11 @@ fn control_server(
     Ok(builder)
 }
 
-/// 전송 국면(③-a)의 재료 — **믿는 키가 있을 때만** 선다.
+/// Transfer phase material, built only when trusted keys exist.
 ///
-/// 키가 없다고 기동을 막지 않는 이유: 갓 심은 호스트가 발견·헬스까지 잃고, 그
-/// 호스트를 고칠 경로가 바로 그것이다. 대신 `Stage` 만 사유와 함께 거절하고,
-/// 그 사실을 기동 배너가 말한다 — 조용히 없는 것이 가장 나쁘다.
+/// Startup is not blocked over missing keys: a freshly placed host would lose discovery and
+/// health, which are exactly the paths needed to fix it. Instead the release calls refuse
+/// with a reason, and the startup banner says so: being silently absent is the worst.
 fn stage_context(data_dir: &std::path::Path, endpoint: &str) -> Option<StageContext> {
     match probe_agent_server::trust::TrustedKeys::from_env() {
         Ok(keys) => {
@@ -213,9 +215,9 @@ fn stage_context(data_dir: &std::path::Path, endpoint: &str) -> Option<StageCont
                 store: probe_agent_server::store::ReleaseStore::new(data_dir),
                 keys,
                 delivery_endpoint: endpoint.to_owned(),
-                // **호스트가 정하는 자리다.** 벤더 매니페스트는 이 아래의 폴더
-                // 이름만 고르고, 절대 경로를 적으면 거절된다 — 그러지 않으면
-                // 릴리즈 한 줄이 호스트의 아무 데나 쓸 수 있다.
+                // The host decides this place. A vendor manifest only picks a folder name under it,
+                // and an absolute path is refused; otherwise one line in a release could write
+                // anywhere on the host.
                 install_root: std::env::var("PROBE_AGENT_INSTALL_ROOT")
                     .map_or_else(|_| data_dir.join("apps"), PathBuf::from),
             })

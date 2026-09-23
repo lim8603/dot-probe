@@ -1,12 +1,10 @@
-//! 도는 agent 에게 `Stage` 를 한 번 시킨다 — **손으로 확인하는 용도** (TASK-064 ③-a).
+//! Asks a running agent to `Stage` once, for checking by hand.
 //!
-//! 실제 운영에서 이 호출을 하는 것은 Solution 이다(사람이 화면에서 누른다 —
-//! ADR-046 §Decision 3). 그 화면은 TASK-160 이고, 그때까지 이 표면을 **실기동으로**
-//! 확인할 방법이 필요했다. 시험이 만든 세계에는 없는 조합이 실기동에서 나온다는
-//! 것을 #143 이 이미 한 번 배웠다.
+//! In operation Solution makes this call when a person presses the button (ADR-046). This
+//! exercises the surface against a real running agent, which turns up combinations a
+//! test-built world does not have.
 //!
-//! `[[bin]]` 이 아니라 **example** 인 이유 — 출하 바이너리 목록에 섞이지 않는다.
-//! #113 이 물린 자리가 정확히 *"시험용과 출하용이 같은 이름을 두고 싸운"* 것이었다.
+//! An example rather than a `[[bin]]` so it never mixes into the shipped binaries.
 //!
 //! ```bash
 //! cargo run -p probe-agent-server --features serve,insecure-plaintext \
@@ -29,10 +27,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         .stage(pb::StageCommand {
             envelope: None,
             release_id,
-            // 비운다 — agent 는 `ReleaseDeliveryService` 로 당겨 온다 (D1).
+            // Left empty: the agent pulls the release over `ReleaseDeliveryService`.
             download_url: String::new(),
-            // 해시·서명도 비운다: 스트림이 원장에서 읽어 실어 온다. 둘 다 채우면
-            // agent 가 대조하고, 어긋나면 받지 않는다(`stage::reconcile`).
+            // Hash and signature are left empty too: the stream carries them from the ledger. When
+            // both sides fill them, the agent compares and refuses a mismatch (`stage::reconcile`).
             package_hash: String::new(),
             signature: String::new(),
             package_name: String::new(),

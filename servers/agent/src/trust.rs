@@ -1,76 +1,78 @@
-//! 무결성과 서명 — **보낸 쪽을 믿어서 설치하는 것이 아니다** (ADR-047, TASK-064 ③-a).
+//! Integrity and signatures: the agent installs because the signature is valid, not
+//! because it trusts the sender. See ADR-047.
 //!
-//! agent 는 받은 바이트를 두 번 본다: 받을 때 한 번(썩은 것을 보관하지 않는다),
-//! 설치 직전에 또 한 번(디스크에 있던 사이에 바뀌었을 수 있다). 두 번 다 같은
-//! 함수가 답하므로 *"어느 쪽 판정이 진짜인가"* 라는 질문이 생기지 않는다.
+//! The agent checks received bytes twice: once on receipt (it does not keep something
+//! corrupt) and again right before installing (the file may have changed while it sat on
+//! disk). The same functions answer both times, so the question *which check is the real
+//! one* never arises.
 //!
-//! # 키는 목록이다
+//! # Keys are a list
 //!
-//! `OTA_PUBLIC_KEY` 는 **여러 개**를 받는다(쉼표 또는 공백). 공개키가 하나뿐이면
-//! 회전이 **재설치 순서에 의존한다** — 새 키로 서명한 릴리즈를 아직 옛 키만 아는
-//! agent 가 거부하고, 그 agent 를 고치려면 바로 그 경로가 필요하다. 두 키를 동시에
-//! 믿는 창을 두면 회전이 한 방향 작업이 된다 (TASK-064 §착수 결정 3).
+//! `OTA_PUBLIC_KEY` takes several keys (separated by commas or whitespace). With a single
+//! public key, rotation would depend on reinstall order: an agent that only knows the old key
+//! rejects a release signed with the new one, and fixing that agent needs exactly that path.
+//! A window in which both keys are trusted makes rotation a one-way operation.
 //!
-//! **믿는 키 중 하나라도 맞으면 통과**이고, 어느 키였는지는 남기지 않는다 — 남겨야
-//! 할 사실은 *"우리가 믿는 서명이었다"* 이지 어느 판이었는지가 아니다.
+//! Any trusted key verifying is a pass, and which key it was is not recorded: the fact
+//! worth keeping is *it was a signature we trust*, not which generation.
 
 use ed25519_dalek::{Signature, Verifier as _, VerifyingKey};
 use sha2::{Digest as _, Sha256};
 
-/// 이 릴리즈를 받아들일 수 없는 이유.
+/// Why this release cannot be accepted.
 #[derive(Debug, thiserror::Error)]
 pub enum TrustError {
-    /// 믿는 키가 하나도 없다. **이것은 기동 시점에 걸려야 하는 오류다** — 설치할
-    /// 때 알게 되면 그 호스트는 이미 파일을 다 받아 놓은 뒤다.
+    /// No trusted key at all. This error must surface at startup: discovering it at install
+    /// time means the host has already downloaded every file.
     #[error("no trusted OTA public key configured (set OTA_PUBLIC_KEY)")]
     NoKeys,
-    /// 키 문자열이 Ed25519 공개키가 아니다.
+    /// The key string is not an Ed25519 public key.
     #[error("OTA public key `{key}` is not a 32-byte hex Ed25519 point")]
     BadKey {
-        /// 읽을 수 없던 값.
+        /// The value that could not be read.
         key: String,
     },
-    /// 서명 문자열이 Ed25519 서명이 아니다.
+    /// The signature string is not an Ed25519 signature.
     #[error("signature is not 64-byte hex: {0}")]
     BadSignature(String),
-    /// 받은 것이 기대한 것과 다르다.
+    /// What arrived differs from what was expected.
     #[error("hash mismatch — expected {expected}, got {actual}")]
     HashMismatch {
-        /// 명령이 말한 것.
+        /// What the command said.
         expected: String,
-        /// 실제로 받은 것.
+        /// What actually arrived.
         actual: String,
     },
-    /// 서명이 우리가 믿는 어느 키로도 맞지 않는다.
+    /// The signature does not verify against any key we trust.
     #[error("signature does not verify against any trusted key")]
     Untrusted,
 }
 
-/// 이 agent 가 믿는 서명 키들.
+/// Signing keys this agent trusts.
 #[derive(Debug, Clone, Default)]
 pub struct TrustedKeys {
     keys: Vec<VerifyingKey>,
 }
 
 impl TrustedKeys {
-    /// 환경변수 `OTA_PUBLIC_KEY` 에서 읽는다 (쉼표 또는 공백 구분).
+    /// Reads `OTA_PUBLIC_KEY` from the environment (comma- or whitespace-separated).
     ///
     /// # Errors
     ///
-    /// 값이 없거나 비었으면 [`TrustError::NoKeys`], 읽을 수 없는 값이 섞여 있으면
-    /// [`TrustError::BadKey`].
+    /// [`TrustError::NoKeys`] when unset or empty, [`TrustError::BadKey`] when an unreadable
+    /// value is among them.
     pub fn from_env() -> Result<Self, TrustError> {
         let raw = std::env::var(ENV_PUBLIC_KEY).map_err(|_| TrustError::NoKeys)?;
         Self::parse(&raw)
     }
 
-    /// 구분된 hex 목록에서 만든다.
+    /// Builds from a separated hex list.
     ///
     /// # Errors
     ///
-    /// 유효한 키가 하나도 없으면 [`TrustError::NoKeys`], 하나라도 읽히지 않으면
-    /// [`TrustError::BadKey`] — **조용히 건너뛰지 않는다.** 오타 하나가 회전 창을
-    /// 반으로 줄여 놓고 아무 말도 안 하는 것이 가장 나쁘다.
+    /// [`TrustError::NoKeys`] when there is no valid key, [`TrustError::BadKey`] when any entry
+    /// cannot be read. Nothing is skipped silently: the worst outcome is a typo halving the
+    /// rotation window without a word.
     pub fn parse(raw: &str) -> Result<Self, TrustError> {
         let mut keys = Vec::new();
         for token in raw.split([',', ' ', '\t', '\n']).filter(|t| !t.is_empty()) {
@@ -82,25 +84,25 @@ impl TrustedKeys {
         Ok(Self { keys })
     }
 
-    /// 믿는 키 수. 회전 창이 열려 있는지를 기동 배너가 말할 때 쓴다.
+    /// Number of trusted keys, which tells whether a rotation window is open.
     #[must_use]
     pub fn len(&self) -> usize {
         self.keys.len()
     }
 
-    /// 비었는가. [`Self::parse`] 가 빈 것을 만들지 않으므로 항상 `false` 다 —
-    /// `len` 이 있으면 clippy 가 이것도 요구한다.
+    /// Whether there are no keys. Always `false`, since [`Self::parse`] never builds an empty
+    /// set; clippy asks for it alongside `len`.
     #[must_use]
     pub fn is_empty(&self) -> bool {
         self.keys.is_empty()
     }
 
-    /// 이 바이트가 **우리가 믿는 서명**을 달고 있는지.
+    /// Whether these bytes carry a signature we trust.
     ///
     /// # Errors
     ///
-    /// 서명 형식이 아니면 [`TrustError::BadSignature`], 어느 키로도 맞지 않으면
-    /// [`TrustError::Untrusted`].
+    /// [`TrustError::BadSignature`] when it is not a signature, [`TrustError::Untrusted`] when
+    /// no key verifies it.
     pub fn verify(&self, bytes: &[u8], signature_hex: &str) -> Result<(), TrustError> {
         let raw = hex::decode(signature_hex.trim())
             .map_err(|e| TrustError::BadSignature(e.to_string()))?;
@@ -121,8 +123,8 @@ impl TrustedKeys {
     }
 }
 
-/// 믿는 서명 키를 싣는 환경변수. **Solution 과 같은 이름이다** — 같은 사실이라
-/// 이름이 둘이면 배포할 때 한쪽만 바뀐다.
+/// Environment variable holding the trusted signing keys. Same name as in Solution: it is
+/// the same fact, and two names would let a deployment change only one.
 pub const ENV_PUBLIC_KEY: &str = "OTA_PUBLIC_KEY";
 
 fn parse_key(token: &str) -> Result<VerifyingKey, TrustError> {
@@ -134,21 +136,22 @@ fn parse_key(token: &str) -> Result<VerifyingKey, TrustError> {
     VerifyingKey::from_bytes(&raw).map_err(|_| bad())
 }
 
-/// SHA-256 을 hex 로. Solution 이 업로드 때 계산해 원장에 적은 것과 같은 함수다.
+/// SHA-256 as hex; the same function Solution uses when it records an upload in the ledger.
 #[must_use]
 pub fn sha256_hex(bytes: &[u8]) -> String {
     hex::encode(Sha256::digest(bytes))
 }
 
-/// 스트리밍 해셔 — 받으면서 계산한다.
+/// Streaming hasher that computes while receiving.
 ///
-/// 다 받은 뒤 파일을 다시 읽어 해시하면 **디스크를 두 번 읽는다.** 서명 검증은
-/// 전체 바이트가 필요해 어차피 한 번 더 읽지만(⚠ 아래), 해시만은 받는 김에 끝난다.
+/// Hashing the file after it has fully arrived would read the disk twice. Signature
+/// verification needs all bytes and reads once more anyway (see below), but the hash is done
+/// by the time receipt ends.
 ///
-/// ⚠ **서명 검증은 전체를 메모리에 든다.** Ed25519 는 순수 서명이라 부분 검증이
-/// 없고, 업로드 상한이 256 MiB 라(Solution `sw_packages`) 지금은 성립한다. 더
-/// 큰 물건을 다루게 되면 **사전해시 서명**(Ed25519ph)으로 바꿔야 하고, 그것은
-/// 서명을 만드는 쪽(TASK-149)과 검증하는 쪽 셋이 함께 움직이는 변경이다.
+/// Signature verification holds the whole release in memory. Ed25519 is a pure signature
+/// with no partial verification, and that holds up while uploads are capped at 256 MiB
+/// (Solution `sw_releases`). Handling larger artifacts would mean switching to prehashed
+/// signatures (Ed25519ph), a change the signing side and every verifier must make together.
 #[derive(Debug, Default)]
 pub struct Hasher {
     inner: Sha256,
@@ -156,36 +159,36 @@ pub struct Hasher {
 }
 
 impl Hasher {
-    /// 새 해셔.
+    /// A new hasher.
     #[must_use]
     pub fn new() -> Self {
         Self::default()
     }
 
-    /// 청크 하나를 먹인다.
+    /// Feeds one chunk.
     pub fn update(&mut self, chunk: &[u8]) {
         self.inner.update(chunk);
         self.received += chunk.len() as u64;
     }
 
-    /// 지금까지 받은 바이트 수.
+    /// Bytes received so far.
     #[must_use]
     pub fn received(&self) -> u64 {
         self.received
     }
 
-    /// 마무리해서 hex 로.
+    /// Finishes and returns hex.
     #[must_use]
     pub fn finish(self) -> String {
         hex::encode(self.inner.finalize())
     }
 }
 
-/// 받은 것이 기대한 것과 같은지.
+/// Whether what arrived matches what was expected.
 ///
 /// # Errors
 ///
-/// 다르면 [`TrustError::HashMismatch`].
+/// [`TrustError::HashMismatch`] when they differ.
 pub fn expect_hash(expected: &str, actual: &str) -> Result<(), TrustError> {
     if expected.trim().eq_ignore_ascii_case(actual) {
         Ok(())
@@ -218,8 +221,7 @@ mod tests {
         assert!(keys.verify(payload, &signature).is_ok());
     }
 
-    /// 양성 대조 — 검증이 실제로 **거절도 한다**는 것을 확인하지 않으면
-    /// "통과했다"는 사실에 의미가 없다.
+    /// Negative control: a pass means nothing unless verification is shown to reject too.
     #[test]
     fn a_signature_from_an_unknown_key_is_refused() {
         let (_, trusted) = key_pair(7);
@@ -246,8 +248,9 @@ mod tests {
         ));
     }
 
-    /// 회전 창 — **두 키를 동시에 믿는다.** 이것이 없으면 새 키로 서명한 릴리즈를
-    /// 옛 키만 아는 agent 가 거부하고, 그 agent 를 고칠 경로가 바로 그 경로다.
+    /// Rotation window: two keys are trusted at once. Without it, an agent that knows only
+    /// the old key rejects a release signed with the new one, and that release path is the very
+    /// one needed to fix the agent.
     #[test]
     fn either_key_in_the_rotation_window_passes() {
         let (old, old_pub) = key_pair(1);
@@ -261,8 +264,8 @@ mod tests {
         }
     }
 
-    /// 오타는 **조용히 건너뛰지 않는다** — 그랬다면 회전 창이 반으로 줄어든 채
-    /// 기동하고, 아무도 그 사실을 모른다.
+    /// A typo is not skipped silently; otherwise the agent would start with half the rotation
+    /// window and nobody would know.
     #[test]
     fn one_unreadable_key_fails_the_whole_list() {
         let (_, good) = key_pair(3);

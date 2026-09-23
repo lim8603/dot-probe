@@ -1,100 +1,101 @@
-//! 받아 둔 릴리즈가 사는 곳 (TASK-064 ③-a).
+//! Where staged releases live.
 //!
 //! ```text
 //! <data_dir>/releases/
-//!   staging/<release_id>.part     ← 받는 중. 여기 있는 것은 **아직 아무것도 아니다**
-//!   <release_id>/artifact.bin     ← 해시·서명이 맞은 것만 여기로 온다
-//!   <release_id>/meta.json        ← 무엇을 받아 뒀는지
+//!   staging/<release_id>.part     <- being received; nothing here counts yet
+//!   <release_id>/artifact.bin     <- only what passed hash and signature checks
+//!   <release_id>/meta.json        <- what was staged
 //! ```
 //!
-//! # 왜 받는 자리와 보관하는 자리가 다른가
+//! # Why receiving and keeping are separate places
 //!
-//! 전송은 끊긴다. 같은 자리에 쓰면 **반쯤 받은 파일이 받아 둔 릴리즈처럼 보이고**,
-//! 다음 설치가 그것을 푼다. 검증을 통과한 순간에만 자리를 옮기므로, `releases/<id>/`
-//! 에 있다는 사실 자체가 *"이건 검증됐다"* 를 뜻한다.
+//! Transfers break. Writing in place would make a half-received file look like a staged
+//! release, and the next install would unpack it. A file moves only at the moment it passes
+//! verification, so being under `releases/<id>/` itself means *this was verified*.
 //!
-//! ⚠ 그래도 **설치 직전에 또 검증한다** — 디스크에 있던 사이에 바뀌었을 수 있고,
-//! 우리는 우리 자신의 디렉터리도 증거로 삼지 않는다 (ADR-047).
+//! It is still verified again right before installing: it may have changed while on disk,
+//! and the agent does not take even its own directory as evidence (ADR-047).
 //!
-//! # 설치 자리는 여기가 아니다
+//! # Installs do not live here
 //!
-//! 설치본은 매니페스트의 `install_dir` 아래 **버전 디렉터리 + `current` 포인터**로
-//! 선다(③-b, D3). 롤백이 파일 복사가 아니라 포인터 되돌리기가 되게 하려는 것이고,
-//! 심링크를 안 쓰는 이유는 Windows 에서 권한이 필요해서다 — 설치가 OS 정책에
-//! 걸리면 그 호스트는 고칠 수단까지 잃는다.
+//! An install goes under the host's install root as version directories plus a pointer file
+//! (see [`crate::manifest`]). That makes rollback a pointer move rather than a file copy.
+//! Symlinks are not used because Windows needs privileges for them: if installing tripped
+//! over OS policy, the host would lose its means of repair.
 
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
-/// 받아 둔 릴리즈들이 사는 디렉터리 이름 (데이터 디렉터리 기준).
+/// Directory, under the data directory, where staged releases live.
 pub const RELEASES_DIR: &str = "releases";
 
-/// 받는 중인 것이 머무는 곳.
+/// Where a release sits while it is being received.
 pub const STAGING_DIR: &str = "staging";
 
-/// 릴리즈 하나의 메타 파일 이름.
+/// Metadata file name of one release.
 pub const META_FILE: &str = "meta.json";
 
-/// 릴리즈 하나의 실물 이름.
+/// Artifact file name of one release.
 pub const ARTIFACT_FILE: &str = "artifact.bin";
 
-/// 받아 둔 릴리즈 하나.
+/// One staged release.
 ///
-/// **서명을 함께 보관한다.** 설치 직전 재검증이 이것을 쓰고, 그때 Solution 이
-/// 닿지 않을 수도 있다 — 대리인은 상위와 끊겨도 위임 범위를 끝낸다(ADR-048).
+/// The signature is kept with it. The re-verification right before installing uses it, and
+/// Solution may be unreachable by then: the delegate finishes what it was delegated even
+/// when cut off from above (ADR-048).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct StagedRelease {
-    /// 어느 릴리즈인지.
+    /// Which release.
     pub release_id: String,
-    /// 어느 관리 대상의 새 판인지. 비어 있으면 설치 때 명령이 정한다.
+    /// Which managed program this is a new version of. When empty, the install command decides.
     #[serde(default)]
     pub package_name: String,
-    /// 받아 둔 판의 버전.
+    /// Version of the staged release.
     #[serde(default)]
     pub version: String,
     /// SHA-256 (hex).
     pub package_hash: String,
-    /// Ed25519 서명 (hex).
+    /// Ed25519 signature (hex).
     pub signature: String,
-    /// 크기.
+    /// Size in bytes.
     pub size_bytes: u64,
-    /// 받은 시각 (RFC 3339). 같은 패키지가 둘 받아져 있을 때 최신을 고른다.
+    /// When it was received (RFC 3339). Picks the newest when one package is staged twice.
     pub staged_at: String,
 }
 
-/// 저장소를 다루다 생긴 문제.
+/// A problem while handling the store.
 #[derive(Debug, thiserror::Error)]
 pub enum StoreError {
-    /// 파일 계층을 만들거나 옮기지 못했다.
+    /// The file tree could not be created or moved.
     #[error("release store at {path}: {source}")]
     Io {
-        /// 어느 경로인지.
+        /// Which path.
         path: PathBuf,
-        /// 원인.
+        /// Cause.
         source: std::io::Error,
     },
-    /// 메타가 읽히지 않는다.
+    /// The metadata cannot be read.
     #[error("release metadata at {path} is not valid JSON: {source}")]
     Malformed {
-        /// 어느 파일인지.
+        /// Which file.
         path: PathBuf,
-        /// 원인.
+        /// Cause.
         source: serde_json::Error,
     },
-    /// 릴리즈 식별자가 경로가 될 수 없다.
+    /// The release id cannot be used as a path.
     #[error("release id `{0}` cannot be used as a directory name")]
     BadReleaseId(String),
 }
 
-/// 받아 둔 릴리즈들.
+/// The staged releases.
 #[derive(Debug, Clone)]
 pub struct ReleaseStore {
     root: PathBuf,
 }
 
 impl ReleaseStore {
-    /// 데이터 디렉터리 아래에 연다. 디렉터리는 필요할 때 만든다.
+    /// Opens under the data directory. Directories are created when needed.
     #[must_use]
     pub fn new(data_dir: &Path) -> Self {
         Self {
@@ -102,40 +103,40 @@ impl ReleaseStore {
         }
     }
 
-    /// 뿌리 경로.
+    /// Root path.
     #[must_use]
     pub fn root(&self) -> &Path {
         &self.root
     }
 
-    /// 받는 중인 파일이 놓일 자리.
+    /// Where a file being received goes.
     ///
     /// # Errors
     ///
-    /// 식별자가 경로 조각으로 쓸 수 없으면 [`StoreError::BadReleaseId`].
+    /// [`StoreError::BadReleaseId`] when the id cannot be used as a path segment.
     pub fn staging_path(&self, release_id: &str) -> Result<PathBuf, StoreError> {
         let id = safe_id(release_id)?;
         Ok(self.root.join(STAGING_DIR).join(format!("{id}.part")))
     }
 
-    /// 검증을 통과한 릴리즈가 사는 디렉터리.
+    /// Directory where a verified release lives.
     ///
     /// # Errors
     ///
-    /// 식별자가 경로 조각으로 쓸 수 없으면 [`StoreError::BadReleaseId`].
+    /// [`StoreError::BadReleaseId`] when the id cannot be used as a path segment.
     pub fn release_dir(&self, release_id: &str) -> Result<PathBuf, StoreError> {
         Ok(self.root.join(safe_id(release_id)?))
     }
 
-    /// 받을 준비 — `staging/` 을 만들고 남아 있던 조각을 치운다.
+    /// Prepares to receive: creates `staging/` and clears any leftover piece.
     ///
-    /// **남은 조각을 이어받지 않는다.** 이어받기는 중단 지점이 어디였는지를 믿는
-    /// 일인데, 그 믿음이 틀리면 해시는 마지막에야 그 사실을 말한다. 다시 받는
-    /// 비용은 대역폭이고, 틀리게 이어받는 비용은 **설치된 잘못된 바이트**다.
+    /// A leftover is never resumed. Resuming trusts where the interruption happened, and if that
+    /// trust is wrong the hash says so only at the very end. Receiving again costs bandwidth;
+    /// resuming wrongly costs wrong bytes installed.
     ///
     /// # Errors
     ///
-    /// 디렉터리를 만들지 못하면 [`StoreError::Io`].
+    /// [`StoreError::Io`] when the directory cannot be created.
     pub fn begin(&self, release_id: &str) -> Result<PathBuf, StoreError> {
         let staging = self.root.join(STAGING_DIR);
         std::fs::create_dir_all(&staging).map_err(|source| StoreError::Io {
@@ -152,11 +153,11 @@ impl ReleaseStore {
         Ok(path)
     }
 
-    /// 검증이 끝난 조각을 제자리로 옮기고 메타를 남긴다.
+    /// Moves a verified piece into place and writes its metadata.
     ///
     /// # Errors
     ///
-    /// 옮기지 못하거나 메타를 쓰지 못하면 [`StoreError::Io`].
+    /// [`StoreError::Io`] when it cannot be moved or the metadata cannot be written.
     pub fn commit(&self, meta: &StagedRelease) -> Result<PathBuf, StoreError> {
         let staged = self.staging_path(&meta.release_id)?;
         let dir = self.release_dir(&meta.release_id)?;
@@ -166,8 +167,8 @@ impl ReleaseStore {
         })?;
 
         let artifact = dir.join(ARTIFACT_FILE);
-        // 같은 릴리즈를 다시 받는 경우가 있다(앞의 설치가 실패했다든지).
-        // `rename` 은 대상이 있으면 Windows 에서 실패하므로 먼저 치운다.
+        // The same release can be received again (say, after a failed install). `rename` fails
+        // on Windows when the target exists, so it is cleared first.
         if artifact.exists() {
             std::fs::remove_file(&artifact).map_err(|source| StoreError::Io {
                 path: artifact.clone(),
@@ -191,26 +192,26 @@ impl ReleaseStore {
         Ok(artifact)
     }
 
-    /// 받다 만 것을 치운다. **실패해도 조용하다** — 이미 실패를 보고하는 중이고,
-    /// 그 위에 청소 실패를 얹으면 원래 사유가 묻힌다.
+    /// Clears a partial receipt. Stays quiet on failure: a failure is already being reported,
+    /// and piling a cleanup failure on top would bury the original reason.
     pub fn discard(&self, release_id: &str) {
         if let Ok(path) = self.staging_path(release_id) {
             let _ = std::fs::remove_file(path);
         }
     }
 
-    /// 이 릴리즈를 받아 뒀는가.
+    /// Whether this release is staged.
     ///
     /// # Errors
     ///
-    /// 메타가 읽히지 않으면 [`StoreError::Malformed`].
+    /// [`StoreError::Malformed`] when the metadata cannot be read.
     pub fn staged(&self, release_id: &str) -> Result<Option<StagedRelease>, StoreError> {
         let dir = self.release_dir(release_id)?;
         read_meta(&dir.join(META_FILE))
     }
 
-    /// 받아 둔 것 전부. 읽히지 않는 항목은 **건너뛰되 남긴다** — 하나가 깨졌다고
-    /// 나머지를 못 보면 그 호스트는 설치도 진단도 못 한다.
+    /// Every staged release, oldest first. Unreadable entries are skipped but logged: if one
+    /// broken entry hid the rest, the host could neither install nor be diagnosed.
     #[must_use]
     pub fn all(&self) -> Vec<StagedRelease> {
         let Ok(entries) = std::fs::read_dir(&self.root) else {
@@ -234,9 +235,7 @@ impl ReleaseStore {
         staged
     }
 
-    /// 이 패키지 이름으로 받아 둔 것 중 **가장 최근**.
-    ///
-    /// `GetStatus`·헬스 프레임의 `staged_version` 이 여기서 나온다.
+    /// The most recently staged release with this package name.
     #[must_use]
     pub fn latest_for(&self, package_name: &str) -> Option<StagedRelease> {
         self.all()
@@ -264,11 +263,11 @@ fn read_meta(path: &Path) -> Result<Option<StagedRelease>, StoreError> {
         })
 }
 
-/// 경로 조각으로 쓸 수 있는 식별자인지.
+/// Whether the id can be used as a path segment.
 ///
-/// **원격에서 온 문자열이 경로가 되는 자리**라 여기가 관문이다. `..` 하나면
-/// 데이터 디렉터리 밖에 파일을 떨어뜨릴 수 있고, 그 명령을 보내는 쪽이 인증돼
-/// 있다는 사실은 이 검사를 면제해 주지 않는다 — 인증된 쪽의 실수도 실수다.
+/// This is the gate where a remote string becomes a path. A single `..` could drop files
+/// outside the data directory, and the sender being authenticated does not exempt it from
+/// this check: an authenticated side's mistake is still a mistake.
 fn safe_id(release_id: &str) -> Result<&str, StoreError> {
     let id = release_id.trim();
     let bad = id.is_empty()
@@ -357,7 +356,7 @@ mod tests {
             store.latest_for("probe-robot").expect("staged").version,
             "1.1.0"
         );
-        // 다른 패키지의 것을 섞어 오지 않는다.
+        // Nothing from another package is mixed in.
         assert!(store.latest_for("probe-fleet").is_none());
     }
 
@@ -372,7 +371,7 @@ mod tests {
         assert!(!store.staging_path("rel-2").expect("path").exists());
     }
 
-    /// 원격 문자열이 데이터 디렉터리 밖으로 나가지 못한다.
+    /// A remote string cannot leave the data directory.
     #[test]
     fn a_release_id_cannot_escape_the_data_directory() {
         let dir = temp_dir("escape");

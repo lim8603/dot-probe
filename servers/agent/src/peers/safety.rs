@@ -1,31 +1,31 @@
-//! 안전 판정 — **소켓 없이 서는 부분** (TASK-064 슬라이스 ②-a).
+//! Safety decision: the part that stands without sockets.
 //!
-//! 아래 축의 어려운 부분은 호출이 아니라 **답을 못 받았을 때 무엇을 할 것인가**
-//! 이고, 그것은 네트워크가 아니라 판단이다. 그래서 여기 있다.
+//! The hard part of the lower axis is not the call but *what to do when no answer came*,
+//! and that is a judgement, not networking. That is why it lives here.
 //!
-//! # 닫히는 쪽으로 실패한다
+//! # Fail closed
 //!
-//! BR-AGT-01 은 *"안전 미충족 시 절대 진행하지 않는다"* 고 적는다. 관리 대상이
-//! **응답하지 않는 것은 허가가 아니다** — 죽은 프로세스와 바쁜 프로세스는
-//! agent 에게 같은 침묵으로 보이고, 둘 중 하나는 지금 로봇을 움직이고 있다.
-//! 그래서 [`PeerVerdict::Unreachable`] 은 [`SafetyDecision::Hold`] 로 접힌다.
+//! BR-AGT-01 says the agent never proceeds when safety is not met. A managed program that
+//! does not answer has not given permission: a dead process and a busy one look like the
+//! same silence to the agent, and one of them may be moving a robot right now. So
+//! [`PeerVerdict::Unreachable`] folds into [`SafetyDecision::Hold`].
 //!
-//! **물어볼 상대가 없는 것은 침묵이 아니다.** 매니페스트가 `peer_port` 를 0 으로
-//! 두면 그 소프트웨어는 아래 축을 구현하지 않겠다고 **선언한** 것이고, 선언은
-//! 답이다 — 그때는 진행한다. 구별이 사라지면 계약을 구현하지 않은 모든 SW 가
-//! 영원히 업데이트되지 않는다.
+//! Having nobody to ask is not silence. When a manifest sets `peer_port` to 0, the software
+//! has declared that it does not implement the lower axis, and a declaration is an answer:
+//! the agent proceeds. Without that distinction, every program that does not implement the
+//! contract would never be updated.
 
 use std::fmt;
 
-/// agent 가 무엇을 하려는지. *"멈춰도 되나"* 와 *"4분간 없어도 되나"* 는 다른
-/// 질문이라 같은 호출로 묻지 않는다.
+/// What the agent is about to do. *May it stop?* and *may it be gone for four minutes?*
+/// are different questions, so they are not asked with the same call.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SafetyIntent {
-    /// 정지.
+    /// Stop.
     Stop,
-    /// 재시작 — 정지보다 짧고, 끝나면 같은 버전이 돌아온다.
+    /// Restart: shorter than a stop, and the same version comes back.
     Restart,
-    /// 업데이트 — 가장 길고, 끝나면 다른 버전이 돌아온다.
+    /// Update: the longest, and a different version comes back.
     Update,
 }
 
@@ -39,64 +39,64 @@ impl fmt::Display for SafetyIntent {
     }
 }
 
-/// 관리 대상 하나에게 물은 결과.
+/// Result of asking one managed program.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PeerVerdict {
-    /// 해도 된다고 답했다.
+    /// It answered that the action is fine.
     Clear,
-    /// **거부했다.** 사유는 운영자가 그대로 읽는다.
+    /// It refused. The operator reads the reason as given.
     Refused {
-        /// 거부 사유 — 벤더가 준 문장.
+        /// Reason for refusing, the vendor's sentence.
         reason: String,
-        /// 다시 물을 때까지의 초. 0 = 벤더가 추정을 주지 않았다.
+        /// Seconds until asking again. 0 = the vendor gave no estimate.
         retry_after_secs: u32,
     },
-    /// **답이 없었다** — 죽었는지 바쁜지 구별하지 않는다. 진행하지 않는다.
+    /// No answer came. Dead and busy are not told apart; the agent does not proceed.
     Unreachable {
-        /// 무엇이 막았는지(전송 오류·타임아웃).
+        /// What blocked it (transport error, timeout).
         detail: String,
     },
 }
 
-/// 물어본 상대 하나와 그 답.
+/// One program asked and its answer.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PeerAnswer {
-    /// 어느 소프트웨어인지 — 사유 문장이 여럿일 때 누가 막았는지 말해야 한다.
+    /// Which program it is: with several reasons, the operator must see who blocked.
     pub package_name: String,
-    /// 그 답.
+    /// The answer.
     pub verdict: PeerVerdict,
 }
 
-/// 판정 결과.
+/// Outcome of the decision.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SafetyDecision {
-    /// 진행한다.
+    /// Proceed.
     Proceed,
-    /// 진행하지 않는다.
+    /// Do not proceed.
     Hold {
-        /// 운영자가 읽을 사유. 막은 상대가 여럿이면 전부 든다.
+        /// Reason for the operator. When several programs blocked, all of them are listed.
         reason: String,
-        /// 다시 시도할 때까지의 초 — 여럿이면 **가장 긴 것**. 짧은 쪽에 맞추면
-        /// 아직 바쁜 상대를 한 번 더 깨우기만 한다.
+        /// Seconds before retrying; with several, the longest. Going by the shortest would only
+        /// wake a program that is still busy once more.
         retry_after_secs: u32,
     },
 }
 
 impl SafetyDecision {
-    /// 진행해도 되는가.
+    /// Whether it may proceed.
     #[must_use]
     pub fn is_proceed(&self) -> bool {
         matches!(self, Self::Proceed)
     }
 }
 
-/// 답들을 하나의 판정으로 접는다.
+/// Folds the answers into one decision.
 ///
-/// 아무에게도 안 물었으면 진행한다 — **비어 있음은 침묵이 아니라 부재다**
-/// (모듈 문서 참조). 하나라도 막으면 막힌다.
+/// With nobody asked, it proceeds: an empty list is an absence, not silence (see the module
+/// docs). Any single block holds.
 ///
-/// 순서 — 거부가 먼저 오고 침묵이 뒤에 온다. 둘 다 진행을 막지만 운영자에게는
-/// *"3건 작업 중"* 이 *"응답 없음"* 보다 먼저 쓸모 있다.
+/// Refusals come before silences in the reason. Both hold, but *3 orders in flight* is more
+/// useful to an operator than *no answer*.
 #[must_use]
 pub fn decide(answers: &[PeerAnswer]) -> SafetyDecision {
     let mut refusals = Vec::new();
@@ -111,8 +111,8 @@ pub fn decide(answers: &[PeerAnswer]) -> SafetyDecision {
                 retry_after_secs: retry,
             } => {
                 let reason = if reason.trim().is_empty() {
-                    // 계약은 사유를 요구하지만 강제할 수는 없다. 빈 문장을 그대로
-                    // 올리면 운영자는 화면에서 아무것도 못 읽는다.
+                    // The contract requires a reason but cannot enforce it. An empty sentence would
+                    // leave the operator nothing to read.
                     "refused without a reason".to_owned()
                 } else {
                     reason.trim().to_owned()
@@ -169,7 +169,7 @@ mod tests {
 
     #[test]
     fn nobody_to_ask_proceeds() {
-        // 아래 축을 구현하지 않겠다고 선언한 SW 를 영원히 막아서는 안 된다.
+        // Software that declared it does not implement the lower axis must not be blocked forever.
         assert_eq!(decide(&[]), SafetyDecision::Proceed);
     }
 
@@ -180,7 +180,7 @@ mod tests {
 
     #[test]
     fn silence_holds() {
-        // 이 크레이트에서 가장 중요한 한 줄. 응답 없음은 허가가 아니다.
+        // The most important line in this crate: no answer is not permission.
         let decision = decide(&[silent("vendor-wcs")]);
         assert!(!decision.is_proceed());
         let SafetyDecision::Hold { reason, .. } = decision else {

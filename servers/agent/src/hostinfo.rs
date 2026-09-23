@@ -1,22 +1,19 @@
-//! 호스트의 **정적 정보** 한 자리 (TASK-167 ③ · 잔여).
+//! Static information about the host, produced in one place.
 //!
-//! # 왜 모듈이 됐나 — 두 경로가 같은 값을 말해야 한다
-//!
-//! `GetHostInfo` 는 사양 전체를 돌려주고, 헬스 프레임은 그 사양의 **해시 한 칸**만
-//! 나른다. 둘이 다른 곳에서 해시를 만들면 **말이 갈린다** — 프레임은 *"안 바뀌었다"*
-//! 하고 조회는 다른 `revision` 을 돌려주는 순간, 받는 쪽은 어느 쪽도 못 믿는다.
-//!
-//! #144 가 남긴 ⚠ *"이름이 세 곳에서 같아야 한다"* 와 같은 부류이고, 여기서는
-//! **생산자를 하나로 두는 것**으로 그 자리를 없앤다.
+//! `GetHostInfo` returns the full spec, while the health frame carries only a hash of it.
+//! If the two computed the hash in different places they would disagree: the moment the
+//! frame says *unchanged* and the query returns a different `revision`, the receiver can
+//! trust neither. One producer removes that possibility.
 
-/// 정적 정보의 짧은 해시.
+/// Short hash of the static information.
 ///
-/// **답하는 쪽이 만든다** — 부르는 쪽이 자기 방식으로 해싱하면, 캐시가 맞는지를
-/// 판단하는 기준이 읽는 쪽마다 달라진다. 값이 아니라 **자리**만 정하는 계약이라
-/// 해시 함수를 바꿔도 계약은 안 깨진다(한 릴리즈 안에서 한 번 다시 당길 뿐이다).
+/// The answering side computes it: if each caller hashed in its own way, the test for a
+/// valid cache would differ per reader. The contract fixes only where the value comes from,
+/// not the value, so changing the hash function does not break it (readers re-fetch once
+/// after an upgrade).
 ///
-/// ⚠ **`host_name` 은 일부러 안 넣는다.** 승인자가 고칠 수 있는 값이고(§F-1R),
-/// 복제 디스크에서는 여러 기계가 같은 것을 알린다 — 정체를 가르는 재료가 아니다.
+/// `host_name` is left out on purpose. The approver can edit it, and on cloned disks
+/// several machines report the same one, so it does not distinguish identity.
 #[must_use]
 pub fn revision(info: &probe_system::PlatformInfo) -> String {
     use std::hash::{Hash as _, Hasher as _};
@@ -33,10 +30,10 @@ pub fn revision(info: &probe_system::PlatformInfo) -> String {
     format!("{:016x}", hasher.finish())
 }
 
-/// 포트의 정적 정보를 전선 모양으로 옮긴다.
+/// Converts the static information to its wire shape.
 ///
-/// `revision` 은 [`revision`] 이 만든다 — 프레임이 나르는 그 값과 **같은 함수**여야
-/// 두 경로가 같은 말을 한다.
+/// `revision` comes from [`revision`], the same function the health frame uses, so both
+/// paths say the same thing.
 #[cfg(feature = "serve")]
 #[must_use]
 pub fn to_proto(info: &probe_system::PlatformInfo) -> probe_proto::agent::HostInfo {
@@ -78,22 +75,22 @@ mod tests {
     #[cfg(feature = "serve")]
     #[test]
     fn the_frame_and_the_query_say_the_same_revision() {
-        // 이 단언이 이 모듈의 존재 이유다. 두 경로가 각자 해싱하면 프레임은
-        // "안 바뀌었다" 하고 조회는 다른 값을 돌려준다.
+        // This assertion is why the module exists. If the two paths hashed separately, the
+        // frame would say unchanged while the query returned a different value.
         assert_eq!(to_proto(&info()).revision, revision(&info()));
     }
 
     #[test]
     fn a_changed_spec_changes_the_revision() {
         let mut grown = info();
-        grown.memory_total_bytes *= 2; // RAM 증설
+        grown.memory_total_bytes *= 2;
         assert_ne!(revision(&info()), revision(&grown));
     }
 
     #[test]
     fn renaming_the_host_does_not_change_the_revision() {
-        // 이름은 승인자가 고칠 수 있고 복제 디스크에서는 여러 기계가 같은 것을
-        // 알린다 — 정체를 가르는 재료가 아니므로 해시에 안 든다.
+        // The name is editable by the approver and shared by clones of one disk, so it is not
+        // part of the identity hash.
         let mut renamed = info();
         renamed.host_name = Some("LOST-SRV-09".to_owned());
         assert_eq!(revision(&info()), revision(&renamed));

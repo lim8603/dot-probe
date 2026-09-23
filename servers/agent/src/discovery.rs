@@ -1,44 +1,46 @@
-//! 발견 — 무엇을 답할지 정하는 부분.
+//! Discovery: deciding what to answer.
 //!
-//! 소켓은 [`crate::net`] 에 있다. 여기 있는 것은 **네트워크 없이 시험되는 판단**뿐이다.
+//! The sockets are in `crate::net`. Only the decisions, testable without a network, are
+//! here.
 //!
-//! # 누가 판정하는가
+//! # Who judges
 //!
-//! agent 는 **읽을 수 있는 질의라면 답한다** — 질의의 프로토콜 버전이 자기 것과
-//! 달라도 그렇다. 대신 응답에 **자기 버전을 실어** 보내고, 맞출지 버릴지는 받는
-//! 쪽이 정한다.
+//! The agent answers any query it can read, even when the query's protocol version differs
+//! from its own. It puts its own version in the reply and leaves the receiver to decide
+//! whether to accept it.
 //!
-//! 반대로 하면(agent 가 모르는 버전을 무시하면) **새 Solution 이 낡은 agent 를
-//! 영영 못 본다.** 그런데 낡은 agent 야말로 업데이트가 필요한 쪽이다. 판정을
-//! 새것 쪽에 두면 그 막다른 길이 생기지 않는다.
+//! The other way round (the agent ignoring versions it does not know), a new Solution would
+//! never see an old agent, and the old agent is exactly the one that needs updating.
+//! Leaving the judgement to the newer side avoids that dead end.
 //!
-//! 읽을 수 없는 질의만 버린다 — 그때는 되돌릴 nonce 조차 없다.
+//! Only unreadable queries are dropped; there is not even a nonce to echo then.
 
 use crate::identity::AgentIdentity;
 
-/// 이 호스트가 질의에 되돌려 보내는 것.
+/// What this host sends back in answer to a query.
 ///
-/// proto 로의 변환은 [`crate::net`] 에 있다 — 이 타입은 protoc 없이 선다.
+/// The conversion to proto is in `crate::net`, so this type builds without protoc.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Announcement {
-    /// 이 호스트의 정체.
+    /// Identity of this host.
     pub identity: AgentIdentity,
-    /// 질의에서 그대로 되돌리는 값. mDNS 경로에는 질의가 없어 비어 있다.
+    /// Echoed unchanged from the query. Empty on the mDNS path, which has no query.
     pub nonce: String,
-    /// 이 agent 가 말하는 발견 계약의 버전.
+    /// Version of the discovery contract this agent speaks.
     pub protocol_version: u32,
 }
 
-/// 읽어 낸 질의.
+/// A query that was read successfully.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Probe {
-    /// 질의자가 말하는 계약 버전. **답할지 말지를 가르지 않는다**(모듈 문서 참조).
+    /// The contract version the querier speaks. It does not decide whether to answer (see the
+    /// module docs).
     pub protocol_version: u32,
-    /// 이번 라운드의 표식.
+    /// Marker for this round.
     pub nonce: String,
 }
 
-/// 질의 하나에 대한 응답을 만든다.
+/// Builds the reply to one query.
 #[must_use]
 pub fn answer(identity: &AgentIdentity, probe: &Probe) -> Announcement {
     Announcement {
@@ -48,7 +50,7 @@ pub fn answer(identity: &AgentIdentity, probe: &Probe) -> Announcement {
     }
 }
 
-/// 질의 없이 스스로 알릴 때(mDNS). 되돌릴 nonce 가 없다.
+/// Builds an unsolicited announcement (mDNS). There is no nonce to echo.
 #[must_use]
 pub fn advertise(identity: &AgentIdentity) -> Announcement {
     Announcement {
@@ -58,34 +60,32 @@ pub fn advertise(identity: &AgentIdentity) -> Announcement {
     }
 }
 
-/// mDNS 로 광고할 서비스 종류.
+/// Service type advertised over mDNS.
 pub const SERVICE_TYPE: &str = "_probe-agent._tcp.local.";
 
-/// mDNS TXT 레코드의 키.
+/// Keys of the mDNS TXT record.
 ///
-/// **읽을 수 있는 키를 쓴다.** 같은 내용을 protobuf 로 접어 한 칸에 넣는 편이
-/// 드리프트가 원천적으로 없지만, 그러면 `dns-sd -B` 같은 현장 도구로 들여다볼 때
-/// 불투명한 바이트만 보인다 — ADR-047 이 mDNS 의 강점으로 꼽은 *"도구가 많다"* 가
-/// 바로 그 자리에서 사라진다.
+/// Keys are human-readable. Folding the same content into one protobuf field would rule out
+/// drift entirely, but then site tools such as `dns-sd -B` would show only opaque bytes, and
+/// the tooling that ADR-047 counts as a strength of mDNS would be lost at exactly that point.
 ///
-/// ⚠ **이 상수들은 Solution 쪽에도 복제된다**(`entities::agent_discovery`).
-/// 서버 크레이트끼리 런타임 의존을 만들지 않으려는 선택이고, 대신 그쪽 스위트가
-/// dev-dependency 로 이 모듈을 읽어 **값이 같은지 단언한다** — 복제는 남기되
-/// 어긋남은 못 남게 (이월 B23 의 관용구에 가드를 붙인 형태).
+/// These constants are duplicated on the Solution side (`entities::agent_discovery`) to
+/// avoid a runtime dependency between server crates. Solution's suite reads this module as
+/// a dev-dependency and asserts the values match, so the copy stays but cannot diverge.
 pub mod txt {
-    /// 호스트에 영속하는 식별자.
+    /// Identifier persisted on the host.
     pub const AGENT_ID: &str = "id";
-    /// 운영자가 알아볼 이름.
+    /// Name an operator recognises.
     pub const HOST_NAME: &str = "host";
-    /// agent 바이너리 버전.
+    /// Version of the agent binary.
     pub const AGENT_VERSION: &str = "ver";
-    /// 플랫폼.
+    /// Platform.
     pub const OS: &str = "os";
-    /// 발견 계약의 버전.
+    /// Version of the discovery contract.
     pub const PROTOCOL_VERSION: &str = "proto";
 }
 
-/// 광고를 TXT 속성으로.
+/// Converts an announcement to TXT properties.
 #[must_use]
 pub fn to_txt(a: &Announcement) -> Vec<(&'static str, String)> {
     vec![
@@ -119,8 +119,8 @@ mod tests {
 
     #[test]
     fn an_unknown_probe_version_still_gets_an_answer() {
-        // 낡은 agent 가 새 Solution 에게 안 보이면, 정작 업데이트가 필요한 쪽이
-        // 영영 발견되지 않는다. 판정은 받는 쪽이 한다.
+        // If an old agent is invisible to a new Solution, the side that needs the update is
+        // never found. The receiver does the judging.
         let probe = Probe {
             protocol_version: PROTOCOL_VERSION + 99,
             nonce: "future".to_owned(),
@@ -129,7 +129,7 @@ mod tests {
         assert_eq!(reply.nonce, "future");
         assert_eq!(
             reply.protocol_version, PROTOCOL_VERSION,
-            "우리가 말하는 버전을 실어 보내야 받는 쪽이 판정할 수 있다"
+            "the reply must carry our version so the receiver can judge"
         );
     }
 

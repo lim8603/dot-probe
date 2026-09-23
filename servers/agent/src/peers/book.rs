@@ -1,16 +1,16 @@
-//! 아래 축 손잡이 묶음 — **설치가 이 목록을 바꾼다** (TASK-064 ③-b).
+//! The set of lower-axis handles, which installs change.
 //!
-//! ②까지는 기동 시점의 `managed.json` 이 전부였고 목록은 불변이었다. 설치가 서면
-//! 그렇지 않다: 방금 깐 소프트웨어가 아래 축을 열면 **그 손잡이를 그 자리에서
-//! 잡아야 한다.** 안 잡으면 다음 정지 명령이 *"물어볼 상대가 없다"* 로 읽혀
-//! **거부권 없이 멈춘다** — BR-AGT-01 이 조용히 무력해지는 자리다.
+//! Installing software can open a lower axis, and the handle has to be taken right then. If
+//! it were not, the next stop command would read as *nobody to ask* and stop without a veto:
+//! the place where BR-AGT-01 would silently stop working.
 //!
-//! # 없음의 두 종류가 여기서도 나온다
+//! # The two kinds of absence show up here too
 //!
-//! `peer_port = 0` 인 항목은 **목록에 넣지 않는다.** 그것은 못 잡은 손잡이가
-//! 아니라 *"아래 축을 구현하지 않겠다"* 는 선언이고, 판정은 그 차이를 본다(KB #48).
-//! 그래서 갱신은 **넣기와 빼기 둘 다** 한다: 새 판이 계약을 접었으면 옛 손잡이를
-//! 남겨 두면 안 된다(있지도 않은 상대에게 물으며 5초씩 기다린다).
+//! An entry with `peer_port = 0` is not put in the list. It is not a handle that failed to
+//! connect but a declaration that the lower axis is not implemented, and the decision tells
+//! the two apart. So a refresh both adds and removes: if a new version drops the contract,
+//! the old handle must not linger (it would wait out the timeout asking a peer that is not
+//! there).
 
 use std::collections::BTreeMap;
 use std::sync::{PoisonError, RwLock};
@@ -18,22 +18,22 @@ use std::sync::{PoisonError, RwLock};
 use crate::peers::client::PeerClient;
 use crate::supervise::{ManagedEntry, Registry};
 
-/// 관리 대상별 아래 축 손잡이.
+/// Lower-axis handles per managed program.
 ///
-/// **잠금이 오염돼도 세우지 않는다**([`PoisonError::into_inner`]). 오염은 이 맵을
-/// 들고 있던 스레드가 패닉했다는 뜻인데, 담긴 것은 평범한 손잡이 맵이라 값이 깨질
-/// 일이 없다. 여기서 agent 를 죽이면 **그 호스트는 고칠 수단까지 잃는다** — 이
-/// 크레이트가 기동 실패를 피하는 것과 같은 이유다.
+/// A poisoned lock does not stop the agent ([`PoisonError::into_inner`]). Poisoning means a
+/// thread holding the map panicked, but the map holds plain handles that cannot be left
+/// broken. Killing the agent here would cost the host its means of repair, the same reason
+/// this crate avoids failing at startup.
 #[derive(Default)]
 pub struct PeerBook {
     peers: RwLock<BTreeMap<String, PeerClient>>,
 }
 
 impl PeerBook {
-    /// 원장 한 벌로 손잡이를 잡는다.
+    /// Takes handles for a whole registry.
     ///
-    /// 주소가 엉망인 항목은 **기동을 막지 않고 경고만 남긴다** — 관리 대상 하나의
-    /// 오타가 agent 전체를 세우면 그 호스트는 고칠 수단까지 잃는다.
+    /// An entry with a malformed address logs a warning instead of blocking startup: if one
+    /// managed program's typo stopped the whole agent, the host would lose its means of repair.
     #[must_use]
     pub fn from_registry(registry: &Registry) -> Self {
         let book = Self::default();
@@ -43,11 +43,11 @@ impl PeerBook {
         book
     }
 
-    /// 한 관리 대상의 손잡이를 다시 잡는다(또는 놓는다).
+    /// Takes the handle of one managed program again (or lets it go).
     pub fn refresh(&self, entry: &ManagedEntry) {
         let mut peers = self.peers.write().unwrap_or_else(PoisonError::into_inner);
         let Some(endpoint) = entry.peer_endpoint() else {
-            // 계약을 구현하지 않겠다는 선언. 옛 손잡이가 있었다면 놓는다.
+            // A declaration that the contract is not implemented. Drop any old handle.
             peers.remove(&entry.package_name);
             return;
         };
@@ -67,7 +67,7 @@ impl PeerBook {
         }
     }
 
-    /// 한 관리 대상의 손잡이.
+    /// Handle of one managed program.
     #[must_use]
     pub fn get(&self, package_name: &str) -> Option<PeerClient> {
         self.peers
@@ -77,7 +77,7 @@ impl PeerBook {
             .cloned()
     }
 
-    /// 지금 목록의 사본. 헬스 틱이 호스트 지표를 밀어 넣을 때 쓴다.
+    /// Copy of the current list, taken without holding the lock across calls.
     #[must_use]
     pub fn snapshot(&self) -> BTreeMap<String, PeerClient> {
         self.peers
@@ -86,7 +86,7 @@ impl PeerBook {
             .clone()
     }
 
-    /// 손잡이 수.
+    /// Number of handles.
     #[must_use]
     pub fn len(&self) -> usize {
         self.peers
@@ -95,7 +95,7 @@ impl PeerBook {
             .len()
     }
 
-    /// 비었는가.
+    /// Whether there are no handles.
     #[must_use]
     pub fn is_empty(&self) -> bool {
         self.len() == 0
@@ -138,8 +138,8 @@ mod tests {
         assert_eq!(book.len(), 1);
     }
 
-    /// **새 판이 계약을 접으면 옛 손잡이를 놓는다.** 남겨 두면 있지도 않은 상대에게
-    /// 물으며 매번 상한까지 기다린다.
+    /// A new version that drops the contract lets go of the old handle. Keeping it would wait
+    /// out the timeout every time, asking a peer that is not there.
     #[tokio::test]
     async fn an_update_that_drops_the_lower_axis_drops_the_handle() {
         let book = PeerBook::default();

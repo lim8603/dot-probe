@@ -1,54 +1,57 @@
-//! 설치 절차는 **코드가 아니라 데이터**다 (ADR-048 §Decision 5, TASK-064 ③-b).
+//! Install procedures are data, not code. See ADR-048.
 //!
-//! 타사 SW 가 구현할 것은 아래 축 3 RPC 뿐이고, *"어디에 풀고 무엇을 실행하고 어떻게
-//! 살아 있는지 확인하는가"* 는 **매니페스트가 선언**한다. 그래서 이 파일에는 특정
-//! 소프트웨어의 이름이 하나도 없다.
+//! Third-party software implements only the three lower-axis RPCs; *where to unpack, what
+//! to run and how to confirm it is alive* is declared by the manifest. So this file names no
+//! particular software.
 //!
-//! # 자리 배치 — 롤백이 복사가 아니라 포인터 되돌리기가 되게
+//! # Layout: rollback as a pointer move, not a copy
 //!
 //! ```text
-//! <install_dir>/
-//!   versions/1.2.0/…        ← 압축을 푼 그대로
-//!   versions/1.3.0/…        ← 새 판. 옛 판을 지우지 않는다
-//!   current.json            ← 지금 도는 것이 무엇이고 **직전이 무엇이었는지**
+//! <install_root>/<install_dir>/
+//!   versions/1.2.0/...      <- unpacked as is
+//!   versions/1.3.0/...      <- the new version; the old one is not deleted
+//!   current.json            <- what runs now and what ran before it
 //! ```
 //!
-//! 덮어쓰기로 설치하면 롤백이 *"옛 판을 다시 받아서 다시 푼다"* 가 되고, 그 경로는
-//! **Solution 이 닿지 않을 때 쓸 수 없다.** 대리인은 상위와 끊겨도 위임 범위를
-//! 끝내야 하므로(ADR-048 §Decision 4) 되돌릴 것은 **이미 디스크에 있어야** 한다.
+//! Installing by overwriting would make rollback *download the old version and unpack it
+//! again*, and that path is unusable when Solution is unreachable. The delegate must finish
+//! what it was delegated even when cut off from above (ADR-048), so what it rolls back to
+//! must already be on disk.
 //!
-//! 심링크를 쓰지 않는 이유는 Windows 에서 권한(개발자 모드 또는 관리자)이 필요해서다.
-//! 설치가 OS 정책에 걸리면 **그 호스트는 고칠 수단까지 잃는다.**
+//! Symlinks are not used because Windows needs privileges for them (developer mode or
+//! administrator). If installing tripped over OS policy, the host would lose its means of
+//! repair.
 //!
-//! # 매니페스트는 릴리즈 **안에** 산다 (Master #144, ADR-048 Amendment 1)
+//! # The manifest lives inside the release
 //!
-//! 압축물의 루트에 **`probe-manifest.json` 이 정확히 하나** 있어야 하고, 없으면
-//! *"이건 Probe 릴리즈가 아니다"* 로 **풀기 전에** 거절한다(zip 은 항목 하나만 골라
-//! 읽을 수 있어 실제로 그 순서가 가능하다).
+//! The archive root must hold `probe-manifest.json`; without it the release is refused as
+//! *not a Probe release* before anything is unpacked (zip can read one entry on its own, so
+//! that order is actually possible).
 //!
-//! 이름을 고정하는 이유 — 찾아다니게 만들면 두 개가 있을 때 어느 것인지 정하는
-//! 규칙이 필요해지고, **그 규칙이 곧 두 번째 계약**이 된다.
+//! The name is fixed because searching for it would need a rule for picking one of two, and
+//! that rule would be a second contract.
 //!
-//! 안에 두는 이유 셋:
+//! Three reasons for keeping it inside:
 //!
-//! | | 왜 |
+//! | | Why |
 //! |---|---|
-//! | **서명이 절차까지 덮는다** | 원장 칸으로 나르면 설치 절차는 **서명 밖**이다. 안에 있으면 위조가 불가능하다 |
-//! | 벤더가 우리 스키마를 안 배운다 | 자기 물건에 자기 절차를 적는다 (ADR-048 §5 — *"타사가 구현할 것은 작아야 한다"*) |
-//! | 원장에 칸이 없다 | 실제로 `sw_packages` 에는 설치 절차를 담을 칸이 **하나도 없다**(#144 실사) |
+//! | The signature covers the procedure | Carried in a ledger column, the install procedure would sit outside the signature. Inside, it cannot be forged |
+//! | Vendors do not learn our schema | They write their own procedure into their own artifact (ADR-048: what a third party implements must stay small) |
+//! | The ledger has no column for it | `sw_packages` has no column that could hold an install procedure |
 //!
-//! **누가 무엇을 정하는가**
+//! **Who decides what**
 //!
-//! | 정하는 쪽 | 무엇 |
+//! | Decided by | What |
 //! |---|---|
-//! | **벤더** (아티팩트 안 · 서명됨) | 실행파일 · 인자 · post-install · `peer_port` · 폴더 **이름**(상대) |
-//! | **호스트** (agent 설정) | 설치 **루트** — 벤더가 절대 경로로 호스트 아무 데나 쓰지 못하게 |
-//! | **운영자** (명령 · 서명 밖) | 개체값 `instance_config` (TASK-065) |
+//! | Vendor (inside the artifact, signed) | executable, arguments, post-install, `peer_port`, folder name (relative) |
+//! | Host (agent configuration) | install root, so a vendor cannot write anywhere on the host with an absolute path |
+//! | Operator (command, outside the signature) | instance values, `instance_config` |
 //!
-//! # 이 층은 소켓도 프로세스도 모른다
+//! # This layer knows neither sockets nor processes
 //!
-//! 경로 계산 · 압축 항목 검사 · 포인터 읽고 쓰기는 전부 순수하다. 그래서 **경로
-//! 탈출 판정을 네트워크 없이 시험**할 수 있고, 그 판정이 zip 해제에서 가장 중요하다.
+//! Path computation, archive entry checks and pointer reads and writes are all pure. That
+//! makes the path-escape check, the most important one in unpacking a zip, testable without
+//! a network.
 
 use std::collections::BTreeMap;
 use std::path::{Component, Path, PathBuf};
@@ -57,63 +60,63 @@ use serde::{Deserialize, Serialize};
 
 use crate::supervise::ManagedEntry;
 
-/// 지금 무엇이 깔려 있는지를 적는 파일.
+/// File that records what is installed now.
 pub const POINTER_FILE: &str = "current.json";
 
-/// 판별로 나뉘는 디렉터리.
+/// Directory split by version.
 pub const VERSIONS_DIR: &str = "versions";
 
-/// **릴리즈 압축물의 루트에 반드시 있어야 하는 파일 이름** (Master #144).
+/// File name that must sit at the root of every release archive.
 ///
-/// 벤더가 받는 계약의 일부다 — `managed_sw.proto` 의 3 RPC 와 이 파일 하나가
-/// *"Probe 배포 체계에 올라타려면 무엇을 해야 하는가"* 의 전부다.
+/// Part of the vendor contract: the three RPCs of `managed_sw.proto` and this one file are
+/// all it takes to ride on Probe deployment.
 pub const MANIFEST_FILE: &str = "probe-manifest.json";
 
-/// 이 agent 가 읽을 수 있는 매니페스트 판.
+/// Manifest schema version this agent can read.
 ///
-/// 모르는 판을 **조용히 최선 추측으로 읽지 않는다** — 새 칸이 생겼는데 옛 agent 가
-/// 그것을 무시하고 설치하면, 벤더는 자기가 적은 절차가 지켜졌다고 믿는다.
+/// An unknown version is never read by best guess: if a new field appeared and an old agent
+/// ignored it while installing, the vendor would believe its procedure had been followed.
 pub const SCHEMA_VERSION: u32 = 1;
 
-/// 릴리즈가 선언한 설치 절차 — **압축물 안의 `probe-manifest.json`**.
+/// Install procedure a release declares: `probe-manifest.json` inside the archive.
 ///
-/// `agent.proto` 의 `InstallManifest` 와 같은 것을 말하되 **proto 타입이 아니다**:
-/// 이 층은 `serve` 없이 서야 하고, 무엇보다 **정본은 아티팩트 안**이다.
+/// Says the same as `InstallManifest` in `agent.proto` but is not a proto type: this layer
+/// must build without `serve`, and above all the authoritative copy is inside the artifact.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Manifest {
-    /// 매니페스트 판. 모르는 판은 거절한다.
+    /// Manifest schema version. Unknown versions are refused.
     pub schema_version: u32,
-    /// 이 릴리즈가 자기를 부르는 이름. 원장이 부르는 이름과 **다르면 거절**한다
-    /// (③-a 의 해시 대조와 같은 규칙 — 어긋나면 고르지 않는다). 비어 있으면
-    /// 원장의 이름을 쓴다.
+    /// The name this release calls itself. Refused when it differs from the ledger's name
+    /// (the same rule as the hash comparison when staging: on disagreement nothing is picked).
+    /// When empty, the ledger's name is used.
     #[serde(default)]
     pub package_name: String,
-    /// 설치 루트 **아래**에 쓸 폴더 이름. **상대 경로만** — 절대 경로를 허용하면
-    /// 벤더 매니페스트 한 줄이 호스트의 아무 데나 쓸 수 있게 된다. 비어 있으면
-    /// 패키지 이름을 쓴다.
+    /// Folder name under the install root. Relative paths only: allowing absolute ones would
+    /// let one line in a vendor manifest write anywhere on the host. When empty, the package
+    /// name is used.
     #[serde(default)]
     pub install_dir: PathBuf,
-    /// 압축을 푼 뒤 한 번 실행할 것 (버전 디렉터리 기준 상대 경로). 없으면 건너뛴다.
+    /// Run once after unpacking (relative to the version directory). Skipped when absent.
     #[serde(default)]
     pub post_install_script: Option<PathBuf>,
-    /// 기동할 실행파일. **버전 디렉터리 기준 상대 경로**다.
+    /// Executable to start, relative to the version directory.
     pub executable: PathBuf,
-    /// 실행 인자.
+    /// Arguments.
     #[serde(default)]
     pub args: Vec<String>,
-    /// 아래 축(`managed_sw.proto`)을 들을 포트. **0 = 구현하지 않겠다는 선언**이고
-    /// 그것은 침묵이 아니라 답이다 (KB #48).
+    /// Port the lower axis (`managed_sw.proto`) listens on. 0 declares the axis is not
+    /// implemented, which is an answer rather than silence.
     #[serde(default)]
     pub peer_port: u16,
 }
 
 impl Manifest {
-    /// 아티팩트에서 읽은 바이트를 매니페스트로.
+    /// Parses bytes read from the artifact into a manifest.
     ///
     /// # Errors
     ///
-    /// JSON 이 아니거나, 모르는 판이거나, 필수 칸이 비었거나, 경로가 탈출하면.
+    /// When it is not JSON, has an unknown version, lacks a required field, or a path escapes.
     pub fn parse(raw: &[u8]) -> Result<Self, ManifestError> {
         let manifest: Self =
             serde_json::from_slice(raw).map_err(|source| ManifestError::Malformed {
@@ -124,12 +127,12 @@ impl Manifest {
         Ok(manifest)
     }
 
-    /// 읽은 매니페스트가 쓸 수 있는 것인지.
+    /// Whether a parsed manifest is usable.
     ///
     /// # Errors
     ///
-    /// 모르는 판([`ManifestError::UnknownSchema`]) · 실행파일 없음
-    /// ([`ManifestError::Invalid`]) · 경로 탈출([`ManifestError::Escapes`]).
+    /// Unknown version ([`ManifestError::UnknownSchema`]), no executable
+    /// ([`ManifestError::Invalid`]), or a path that escapes ([`ManifestError::Escapes`]).
     pub fn validate(&self) -> Result<(), ManifestError> {
         if self.schema_version != SCHEMA_VERSION {
             return Err(ManifestError::UnknownSchema {
@@ -152,11 +155,11 @@ impl Manifest {
         Ok(())
     }
 
-    /// 이 릴리즈가 설치 루트 아래에서 쓸 폴더.
+    /// Folder this release uses under the install root.
     ///
     /// # Errors
     ///
-    /// 이름이 경로를 탈출하면 [`ManifestError::Escapes`].
+    /// [`ManifestError::Escapes`] when the name escapes.
     pub fn site_dir(
         &self,
         install_root: &Path,
@@ -171,88 +174,88 @@ impl Manifest {
     }
 }
 
-/// 매니페스트를 따르다 생긴 문제.
+/// A problem while following the manifest.
 #[derive(Debug, thiserror::Error)]
 pub enum ManifestError {
-    /// 필수 칸이 비었다.
+    /// A required field is empty.
     #[error("{0}")]
     Invalid(String),
-    /// 압축물에 `probe-manifest.json` 이 없다 — **이건 Probe 릴리즈가 아니다.**
+    /// The archive has no `probe-manifest.json`: this is not a Probe release.
     #[error(
         "the archive has no `{0}` at its root — a Probe release declares its install procedure \
          there (ADR-048)"
     )]
     NoManifest(&'static str),
-    /// 우리가 모르는 매니페스트 판이다.
+    /// A manifest version this agent does not know.
     #[error(
         "manifest schema_version {found} is not supported (this agent reads {supported}) — \
          refusing rather than guessing which fields it meant"
     )]
     UnknownSchema {
-        /// 아티팩트가 말한 판.
+        /// Version the artifact declared.
         found: u32,
-        /// 이 agent 가 읽는 판.
+        /// Version this agent reads.
         supported: u32,
     },
-    /// 아티팩트와 명령이 다른 말을 한다.
+    /// The artifact and the command say different things.
     #[error("the release and the command disagree on {field} (`{in_release}` vs `{in_command}`)")]
     Disagreement {
-        /// 어느 칸인지.
+        /// Which field.
         field: &'static str,
-        /// 아티팩트가 말한 것.
+        /// What the artifact said.
         in_release: String,
-        /// 명령이 말한 것.
+        /// What the command said.
         in_command: String,
     },
-    /// 경로가 설치 폴더 밖을 가리킨다.
+    /// A path points outside the install folder.
     #[error("`{path}` escapes the install directory — refusing to write outside it")]
     Escapes {
-        /// 문제의 경로.
+        /// The offending path.
         path: String,
     },
-    /// 포인터를 읽고 쓰지 못했다.
+    /// The pointer could not be read or written.
     #[error("install pointer at {path}: {source}")]
     Io {
-        /// 어느 파일인지.
+        /// Which file.
         path: PathBuf,
-        /// 원인.
+        /// Cause.
         source: std::io::Error,
     },
-    /// 포인터가 JSON 이 아니다.
+    /// The pointer is not valid JSON.
     #[error("install pointer at {path} is not valid JSON: {source}")]
     Malformed {
-        /// 어느 파일인지.
+        /// Which file.
         path: PathBuf,
-        /// 원인.
+        /// Cause.
         source: serde_json::Error,
     },
 }
 
-/// 지금 도는 판과 **직전 판**.
+/// The version running now and the one before it.
 ///
-/// 직전을 함께 적는 이유가 이 파일의 존재 이유다 — 롤백은 *"무엇으로 되돌릴 것인가"*
-/// 를 알아야 하고, 그 답을 상위에 물어야 한다면 **끊긴 상태에서 롤백할 수 없다.**
+/// Recording the previous one is why this file exists: rollback must know *what to go back
+/// to*, and if it had to ask upward for that it could not roll back while cut off.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CurrentInstall {
-    /// 지금 도는 판.
+    /// The version running now.
     pub version: String,
-    /// 그 판의 릴리즈 식별자.
+    /// Release id of that version.
     pub release_id: String,
-    /// 언제 이 판으로 바뀌었는지 (RFC 3339).
+    /// When it switched to this version (RFC 3339).
     pub installed_at: String,
-    /// 직전 판. 첫 설치면 없다.
+    /// The previous version. Absent on a first install.
     #[serde(default)]
     pub previous_version: Option<String>,
 }
 
-/// 한 소프트웨어가 사는 자리.
+/// Where one program lives.
 #[derive(Debug, Clone)]
 pub struct InstallSite {
     root: PathBuf,
 }
 
 impl InstallSite {
-    /// 설치 뿌리로 연다.
+    /// Opens at the program's site directory.
     #[must_use]
     pub fn new(install_dir: &Path) -> Self {
         Self {
@@ -260,17 +263,17 @@ impl InstallSite {
         }
     }
 
-    /// 뿌리.
+    /// Site directory.
     #[must_use]
     pub fn root(&self) -> &Path {
         &self.root
     }
 
-    /// 이 판이 풀릴 자리.
+    /// Where this version is unpacked.
     ///
     /// # Errors
     ///
-    /// 버전 문자열이 경로 조각이 될 수 없으면 [`ManifestError::Escapes`].
+    /// [`ManifestError::Escapes`] when the version string cannot be a path segment.
     pub fn version_dir(&self, version: &str) -> Result<PathBuf, ManifestError> {
         let version = version.trim();
         let bad = version.is_empty()
@@ -287,17 +290,18 @@ impl InstallSite {
         Ok(self.root.join(VERSIONS_DIR).join(version))
     }
 
-    /// 포인터 파일 경로.
+    /// Path of the pointer file.
     #[must_use]
     pub fn pointer_path(&self) -> PathBuf {
         self.root.join(POINTER_FILE)
     }
 
-    /// 지금 무엇이 도는지. 파일이 없으면 **첫 설치**다.
+    /// What runs now. No file means a first install.
     ///
     /// # Errors
     ///
-    /// 읽히지 않거나([`ManifestError::Io`]) JSON 이 아니면([`ManifestError::Malformed`]).
+    /// When it cannot be read ([`ManifestError::Io`]) or is not JSON
+    /// ([`ManifestError::Malformed`]).
     pub fn current(&self) -> Result<Option<CurrentInstall>, ManifestError> {
         let path = self.pointer_path();
         let raw = match std::fs::read_to_string(&path) {
@@ -310,12 +314,12 @@ impl InstallSite {
             .map_err(|source| ManifestError::Malformed { path, source })
     }
 
-    /// 포인터를 옮긴다. **설치의 마지막 동작**이다 — 이 줄 앞에서 실패하면 도는 것은
-    /// 여전히 옛 판이고, 그것이 롤백의 기본 상태다.
+    /// Moves the pointer. It is the last step of an install: failing before it leaves the old
+    /// version running, which is the default state for rollback.
     ///
     /// # Errors
     ///
-    /// 쓰지 못하면 [`ManifestError::Io`].
+    /// [`ManifestError::Io`] when it cannot be written.
     pub fn set_current(&self, pointer: &CurrentInstall) -> Result<(), ManifestError> {
         let path = self.pointer_path();
         if let Some(parent) = path.parent() {
@@ -333,21 +337,22 @@ impl InstallSite {
     }
 }
 
-/// 압축 항목 하나가 **설치 폴더 안에 머무는지**.
+/// Whether one archive entry stays inside the install folder.
 ///
-/// zip 해제의 고전적 사고가 이 자리다(`../../windows/system32/…`). 서명이 맞아도
-/// 이 검사는 필요하다 — **서명은 "우리가 만든 것"을 말할 뿐 "안전한 내용"을 말하지
-/// 않는다.** 우리 빌드 파이프라인이 실수로 상대 경로를 밖으로 낸 경우도 같이 막힌다.
+/// This is where the classic zip-extraction accident happens (`../../windows/system32/...`).
+/// The check is needed even when the signature is valid: a signature says *we made this*,
+/// not *the contents are safe*. It also stops our own build pipeline from accidentally
+/// emitting a relative path that leaves the folder.
 ///
 /// # Errors
 ///
-/// 절대 경로 · 드라이브 문자 · `..` 이 섞이면 [`ManifestError::Escapes`].
+/// [`ManifestError::Escapes`] for an absolute path, a drive letter or `..`.
 pub fn safe_entry_path(entry: &str) -> Result<PathBuf, ManifestError> {
     let escaped = || ManifestError::Escapes {
         path: entry.to_owned(),
     };
-    // zip 은 `/` 로 말한다. Windows 에서 만들어진 물건이 `\` 를 섞는 경우가 있어
-    // 둘 다 구분자로 본다 — 한쪽만 보면 다른 쪽으로 탈출한다.
+    // Zip speaks `/`, but archives made on Windows sometimes mix in `\`. Both count as
+    // separators; checking only one would let an entry escape through the other.
     let normalized = entry.replace('\\', "/");
     if normalized.trim().is_empty() {
         return Err(escaped());
@@ -356,32 +361,32 @@ pub fn safe_entry_path(entry: &str) -> Result<PathBuf, ManifestError> {
     let mut safe = PathBuf::new();
     for component in path.components() {
         match component {
-            // 드라이브 접두사(`C:`)는 **Windows 에서만** `Prefix` 로 파싱된다 —
-            // Unix 에서는 평범한 `Normal("C:")` 가 되어 아래 arm 을 그냥 통과한다.
-            // 아카이브가 어디서 풀리든 드라이브가 붙은 항목은 탈출이므로, 콜론을
-            // 문 `Normal` 을 전 OS 에서 명시적으로 거절한다(ADS `name:stream` 도 함께).
+            // A drive prefix (`C:`) parses as `Prefix` only on Windows; on Unix it becomes a plain
+            // `Normal("C:")` that would pass the arm below. An entry with a drive escapes wherever
+            // the archive is unpacked, so a `Normal` containing a colon is refused on every OS
+            // (NTFS alternate data streams, `name:stream`, too).
             Component::Normal(part) if part.to_string_lossy().contains(':') => {
                 return Err(escaped());
             }
             Component::Normal(part) => safe.push(part),
-            // 드라이브(`C:`) · 루트(`/`) · `..` · `.` 전부 거절한다. `.` 을 조용히
-            // 건너뛰지 않는 이유 — 그것을 허용하기 시작하면 어디까지가 정상인지
-            // 판단이 흐려지고, 정상 압축물에는 애초에 없다.
+            // Drive (`C:`), root (`/`), `..` and `.` are all refused. `.` is not skipped silently:
+            // once it is allowed the line between normal and not blurs, and a normal archive never
+            // has it.
             _ => return Err(escaped()),
         }
     }
     Ok(safe)
 }
 
-/// 매니페스트 + 개체값으로 감독자 원장 한 줄을 만든다.
+/// Builds a supervisor ledger entry from the manifest plus instance values.
 ///
-/// **개체값(`instance_config`)은 서명 밖에서 온다**(TASK-065 결정 2) — 매니페스트에
-/// 넣으면 호스트 수만큼 서로 다른 서명이 필요해지고, 릴리즈 하나에 서명 하나라는
-/// 전제가 깨진다. 여기서 환경변수로 흘려 자식에게 준다.
+/// Instance values (`instance_config`) come from outside the signature. In the manifest they
+/// would need one signature per host, breaking the premise of one signature per release.
+/// They are handed to the child as environment variables.
 ///
 /// # Errors
 ///
-/// 실행파일이 비었거나 버전이 경로가 될 수 없으면.
+/// When the executable is empty or the version cannot be a path.
 pub fn to_entry(
     package_name: &str,
     version: &str,
@@ -408,8 +413,8 @@ pub fn to_entry(
         executable: version_dir.join(relative),
         args: manifest.args.clone(),
         env: instance_config.clone(),
-        // 작업 디렉터리는 **그 판의 폴더**다. 상대 경로로 자기 자원을 읽는
-        // 프로그램이 흔하고, agent 의 작업 디렉터리를 물려주면 그 경로가 어긋난다.
+        // The working directory is that version's folder. Programs often read their own resources
+        // by relative path, and inheriting the agent's working directory would break them.
         working_dir: Some(version_dir),
         peer_port: manifest.peer_port,
         peer_host: "127.0.0.1".to_owned(),
@@ -440,7 +445,7 @@ mod tests {
         }
     }
 
-    /// 벤더가 쓸 최소 매니페스트가 실제로 읽히는가 — **계약 문서의 예시가 곧 이것**이다.
+    /// The smallest manifest a vendor can write must parse.
     #[test]
     fn the_smallest_manifest_a_vendor_can_write_parses() {
         let raw = br#"{ "schema_version": 1, "executable": "bin/app.exe" }"#;
@@ -453,8 +458,8 @@ mod tests {
         assert!(manifest.args.is_empty());
     }
 
-    /// 모르는 판은 **최선 추측으로 읽지 않는다** — 새 칸이 생겼는데 옛 agent 가
-    /// 무시하고 설치하면 벤더는 자기 절차가 지켜졌다고 믿는다.
+    /// An unknown version is not read by best guess: if a new field appeared and an old agent
+    /// ignored it while installing, the vendor would believe its procedure had been followed.
     #[test]
     fn an_unknown_schema_version_is_refused() {
         let raw = br#"{ "schema_version": 99, "executable": "app" }"#;
@@ -464,8 +469,8 @@ mod tests {
         ));
     }
 
-    /// 모르는 칸도 거절한다 — 오타(`excutable`)가 조용히 기본값이 되면 그 릴리즈는
-    /// **다른 것을 실행한다**.
+    /// Unknown fields are refused too: if a typo (`excutable`) silently fell back to a default,
+    /// the release would run something else.
     #[test]
     fn an_unknown_field_is_refused_rather_than_ignored() {
         let raw = br#"{ "schema_version": 1, "executable": "app", "excutable": "typo" }"#;
@@ -505,7 +510,7 @@ mod tests {
         );
     }
 
-    /// 경로 탈출은 **한 형태만 막으면 다른 형태로 들어온다.**
+    /// Path escapes come in many forms; blocking one lets another in.
     #[test]
     fn an_archive_entry_cannot_leave_the_install_directory() {
         for evil in [
@@ -530,7 +535,7 @@ mod tests {
             safe_entry_path("bin/app.exe").expect("ok"),
             PathBuf::from("bin").join("app.exe")
         );
-        // Windows 에서 만들어진 zip 이 역슬래시를 싣는 경우.
+        // A zip made on Windows carrying backslashes.
         assert_eq!(
             safe_entry_path(r"bin\app.exe").expect("ok"),
             PathBuf::from("bin").join("app.exe")
@@ -559,7 +564,8 @@ mod tests {
         assert!(site.current().expect("read").is_none());
     }
 
-    /// 포인터는 **직전 판을 함께** 든다 — 그것이 없으면 끊긴 상태에서 롤백할 수 없다.
+    /// The pointer carries the previous version too; without it, rollback while cut off is
+    /// impossible.
     #[test]
     fn the_pointer_remembers_what_it_replaced() {
         let (site, _dir) = site("pointer");
@@ -587,7 +593,7 @@ mod tests {
         let expected = dir.join("versions").join("1.2.0");
         assert_eq!(entry.working_dir.as_deref(), Some(expected.as_path()));
         assert_eq!(entry.executable, expected.join("bin").join("app.exe"));
-        // 개체값이 자식 환경으로 흐른다 (TASK-065 결정 2).
+        // Instance values flow into the child's environment.
         assert_eq!(
             entry.env.get("ROBOT_SERIAL").map(String::as_str),
             Some("SN-00123")

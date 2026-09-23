@@ -1,16 +1,16 @@
-//! 도는 agent 에게 `Install` 을 한 번 시킨다 — **손으로 확인하는 용도** (③-b).
+//! Asks a running agent to `Install` once, for checking by hand.
 //!
-//! `stage_once` 의 짝이다. 실제 호출자는 Solution 이고 그 화면은 TASK-160 이지만,
-//! 그때까지 이 표면을 **실기동으로** 확인할 방법이 필요하다 — #143 이 배운 대로
-//! 시험이 만든 세계에는 없는 조합이 실기동에서 나온다.
+//! The counterpart of `stage_once`. In operation Solution makes this call; this exercises
+//! the surface against a real running agent, which turns up combinations a test-built world
+//! does not have.
 //!
 //! ```bash
 //! cargo run -p probe-agent-server --features serve,insecure-plaintext \
 //!     --example install_once -- http://127.0.0.1:27412 <release-uuid> [KEY=VALUE]...
 //! ```
 //!
-//! 첫 설치는 **사람이 그 자리에 있었다는 것**이 유일한 안전 근거라
-//! `SAFETY_BASIS_HUMAN_AT_SITE` 로 보낸다 (ADR-046 §3 · TASK-065).
+//! A first install has no evidence of safety other than a person being on site, so it is
+//! sent as `SAFETY_BASIS_HUMAN_AT_SITE`. See ADR-046.
 
 use probe_proto::agent as pb;
 use probe_proto::agent::agent_control_service_client::AgentControlServiceClient;
@@ -22,7 +22,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         eprintln!("usage: install_once <agent-control-url> <release-id> [KEY=VALUE]...");
         std::process::exit(2);
     };
-    // 개체값 — 호스트마다 다른 것(로봇 번호 등)이고 **서명 밖**이다 (TASK-065 결정 2).
+    // Instance values differ per host (a robot number, say) and sit outside the signature.
     let instance_config: std::collections::HashMap<String, String> = argv
         .filter_map(|pair| {
             pair.split_once('=')
@@ -35,7 +35,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         .install(pb::InstallCommand {
             envelope: None,
             release_id,
-            // 비운다 — **정본은 아티팩트 안의 `probe-manifest.json`** 이다.
+            // Left empty: the authoritative manifest is `probe-manifest.json` inside the artifact.
             manifest: None,
             instance_config,
             safety_basis: pb::SafetyBasis::HumanAtSite as i32,

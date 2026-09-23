@@ -1,17 +1,15 @@
-//! 아래 축 — agent 가 관리 대상에게 묻고, 그 답을 존중한다 (TASK-064 슬라이스 ②-a).
+//! The lower axis: the agent asks the managed software and respects its answer.
 //!
-//! **진짜 order-sim 의 표면을 세운다.** 손으로 만든 응답자를 쓰면 우리 클라이언트가
-//! 우리 스텁과 맞는다는 것만 증명되고, `managed_sw.proto` 가 실제로 구현 가능한
-//! 계약인지는 아무것도 말하지 못한다 — 이 슬라이스의 주장이 정확히 그것이라
-//! 스텁으로 대신하면 시험할 것이 남지 않는다 (슬라이스 ① 이 진짜 agent 를 세운
-//! 것과 같은 이유).
+//! The real order-sim surface is stood up. A hand-made responder would prove only that our
+//! client matches our stub and say nothing about whether `managed_sw.proto` is a contract
+//! that can actually be implemented; that is exactly the claim under test, so a stub would
+//! leave nothing to test.
 //!
-//! 프로세스를 띄우는 시험에는 **이 테스트 바이너리 자신**을 쓴다. `sleep` 은
-//! Windows 에 없고 `ping` 은 인자가 OS 마다 다르다 — 크로스 OS 를 못 도는 시험은
-//! 정확히 #128 이 2주 동안 숨겼던 종류다.
-// Integration-test binary: `clippy.toml`'s allow-*-in-tests reaches `#[test]`
-// functions but not the fixture helpers they call, and a panic in setup *is*
-// this suite failing (RSK-014 (3) / TASK-140).
+//! Tests that start processes use this test binary itself. `sleep` does not exist on
+//! Windows and `ping` takes different arguments per OS; a test that cannot run on every OS
+//! hides exactly the defects it is meant to catch.
+// Integration-test binary: `clippy.toml`'s allow-*-in-tests reaches `#[test]` functions but
+// not the fixture helpers they call, and a panic in setup is this suite failing.
 #![allow(clippy::expect_used, clippy::unwrap_used)]
 #![cfg(feature = "serve")]
 
@@ -30,19 +28,20 @@ use probe_agent_server::identity::AgentIdentity;
 use probe_agent_server::supervise::{ManagedEntry, Registry, Supervisor};
 use probe_order_sim_server::managed::{ManagedSurface, PACKAGE_NAME, SafetySource};
 
-/// 자식이 아래 축을 열 포트. 없으면 아래 [`linger`] 는 즉시 끝난다 —
-/// `cargo test -- --ignored` 를 누른 사람이 1분을 기다리게 두지 않는다.
+/// Port the child opens the lower axis on. When unset, [`linger`] below returns at once so
+/// nobody running `cargo test -- --ignored` waits a minute.
 const PORT_ENV: &str = "PROBE_AGENT_TEST_PEER_PORT";
-/// 자식이 *"진행 중"* 이라고 답할 주문 수.
+/// Number of orders the child reports as in flight.
 const OUTSTANDING_ENV: &str = "PROBE_AGENT_TEST_OUTSTANDING";
-/// 자식이 버티는 시간. 시험이 실패해 정지에 도달하지 못해도 스스로 물러난다.
+/// How long the child lingers. It leaves on its own even if a failed test never reaches the
+/// stop.
 const LINGER_SECS: u64 = 60;
 
-/// **관리 대상 소프트웨어 대역 — 프로세스이자 아래 축 엔드포인트다.**
+/// Stand-in for managed software: both the process and the lower-axis endpoint.
 ///
-/// 둘을 갈라 놓으면(프로세스는 자식, 표면은 테스트 안 태스크) 정지 시험이
-/// 거짓 통과한다: 자식을 죽여도 표면은 살아서 `Alive` 에 답하고, agent 는
-/// 정직하게 *"돌고 있다"* 고 보고한다. 실제 배치에서 그 둘은 한 프로세스다.
+/// Splitting the two (the process a child, the surface a task inside the test) would let
+/// the stop tests pass falsely: kill the child and the surface still answers `Alive`, so
+/// the agent honestly reports *running*. In a real deployment the two are one process.
 #[test]
 #[ignore = "helper — spawned as a child by the supervise tests, not run on its own"]
 fn linger() {
@@ -57,7 +56,7 @@ fn linger() {
 
     let runtime = tokio::runtime::Runtime::new().expect("child runtime");
     runtime.block_on(async move {
-        // 0 이면 아래 축을 아예 열지 않는다 — "침묵" 시험이 쓰는 대역이다.
+        // 0 means the lower axis is never opened: the stand-in the silence test uses.
         if port != 0 {
             let surface = ManagedSurface::new(Arc::new(Outstanding(
                 (0..outstanding).map(|i| format!("o-{i}")).collect(),
@@ -73,7 +72,7 @@ fn linger() {
     });
 }
 
-/// 시험이 정한 만큼 주문이 떠 있는 시뮬레이터.
+/// Simulator with as many orders in flight as the test sets.
 struct Outstanding(Vec<String>);
 
 impl SafetySource for Outstanding {
@@ -82,7 +81,7 @@ impl SafetySource for Outstanding {
     }
 }
 
-/// 아무도 안 쓰는 포트 하나.
+/// A port nobody uses.
 async fn free_port() -> u16 {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
         .await
@@ -92,10 +91,10 @@ async fn free_port() -> u16 {
     port
 }
 
-/// 자식의 아래 축이 답하기 시작할 때까지 기다린다.
+/// Waits until the child's lower axis starts answering.
 ///
-/// 기다리지 않으면 첫 호출이 연결 거부로 떨어져 `Unreachable` 이 되고, 그러면
-/// 모든 시험이 *"침묵은 보류"* 만 반복 확인한다.
+/// Without waiting, the first call would fail with connection refused and become
+/// `Unreachable`, and every test would only re-check *silence holds*.
 async fn wait_ready(port: u16) {
     let probe = probe_agent_server::peers::client::PeerClient::connect_lazy(
         PACKAGE_NAME,
@@ -111,10 +110,10 @@ async fn wait_ready(port: u16) {
     panic!("the managed surface never came up on {port}");
 }
 
-/// `linger` 를 자식으로 띄우는 원장 한 줄.
+/// Ledger line that starts `linger` as a child.
 ///
-/// `serve_port` 는 자식이 **실제로 열** 포트, `peer_port` 는 원장이 agent 에게
-/// **알려 주는** 포트다. 보통 같지만, 침묵 시험은 일부러 어긋나게 둔다.
+/// `serve_port` is the port the child actually opens; `peer_port` is the port the ledger
+/// tells the agent. Usually equal, but the silence test sets them apart on purpose.
 fn linger_entry(
     package_name: &str,
     peer_port: u16,
@@ -130,9 +129,8 @@ fn linger_entry(
             "--exact".to_owned(),
             "linger".to_owned(),
         ],
-        // 자식에게만 준다 — `set_var` 는 프로세스 전역이라 병렬로 도는 다른
-        // 테스트까지 물들이고, 워크스페이스 린트가 `unsafe` 를 막는 이유도
-        // 그것이다.
+        // Given to the child only: `set_var` is process-wide and would taint other tests running
+        // in parallel, which is also why the workspace lints forbid `unsafe`.
         env: [
             (PORT_ENV.to_owned(), serve_port.to_string()),
             (OUTSTANDING_ENV.to_owned(), outstanding.to_string()),
@@ -149,8 +147,8 @@ fn linger_entry(
 fn agent_with(entries: Vec<ManagedEntry>) -> AgentControl {
     let registry = Registry::from_entries(entries, Path::new("test")).expect("registry");
     let identity = AgentIdentity::new(Uuid::new_v4(), "test-host".to_owned(), 47412);
-    // 데이터 디렉터리는 **설치가 원장을 되쓸 곳**이다(③-b). 이 스위트는 설치를
-    // 시키지 않으므로 임시 폴더면 충분하고, 그래서 아무것도 쓰이지 않는다.
+    // The data directory is where installs write the ledger back. This suite runs no
+    // install, so a temporary folder is enough and nothing is written there.
     let data_dir = std::env::temp_dir().join(format!("probe-agent-lower-axis-{}", Uuid::new_v4()));
     AgentControl::new(identity, Supervisor::new(registry, &data_dir))
 }
@@ -167,10 +165,11 @@ async fn control(agent: &AgentControl, package: &str, verb: pb::ControlVerb) -> 
         .into_inner()
 }
 
-/// 안전 게이트를 지나지 않고 자식을 거둔다 — **시험 뒷정리 전용**이다.
+/// Reaps the child without going through the safety gate; for test cleanup only.
 ///
-/// 거부를 확인한 시험은 정의상 `Control(Stop)` 으로 못 내린다(그게 확인한
-/// 내용이다). 그대로 두면 자식이 [`LINGER_SECS`] 동안 포트를 물고 남는다.
+/// A test that confirmed a refusal cannot, by definition, stop it with `Control(Stop)`
+/// (that is what it confirmed). Left alone, the child would hold the port for
+/// [`LINGER_SECS`].
 async fn kill(agent: &AgentControl, package: &str) {
     let _ = agent.supervisor().stop(package).await;
 }
@@ -191,7 +190,7 @@ async fn state_of(agent: &AgentControl, package: &str) -> pb::SoftwareState {
 
 #[tokio::test]
 async fn a_refusal_from_the_managed_software_stops_the_stop() {
-    // 이 시험이 이 슬라이스의 주장 전부다 — agent 는 심부름꾼이 아니다.
+    // This test is the whole claim of the lower axis: the agent is not an errand runner.
     let port = free_port().await;
     let agent = agent_with(vec![linger_entry(PACKAGE_NAME, port, port, 2)]);
 
@@ -215,8 +214,8 @@ async fn a_refusal_from_the_managed_software_stops_the_stop() {
         ack.error_message
     );
 
-    // 그리고 **정말로 안 멈췄다** — 거부가 메시지에만 반영되고 프로세스는 죽는
-    // 것이 이 계약에서 가능한 최악의 결함이다.
+    // And it really did not stop. A refusal reflected only in the message while the process
+    // dies anyway is the worst defect this contract could have.
     assert_eq!(
         state_of(&agent, PACKAGE_NAME).await,
         pb::SoftwareState::SoftwareRunning
@@ -243,8 +242,8 @@ async fn an_idle_peer_lets_the_stop_through() {
 
     let ack = control(&agent, PACKAGE_NAME, pb::ControlVerb::ControlStop).await;
     assert!(ack.accepted, "idle should clear: {}", ack.error_message);
-    // 프로세스와 표면이 하나라 정지는 둘 다 가져간다 — `Alive` 승격이 여기서
-    // 살아나면 그것은 우리가 안 죽였다는 뜻이다.
+    // Process and surface are one, so the stop takes both. If `Alive` promotion revived it
+    // here, that would mean we did not kill it.
     assert_eq!(
         state_of(&agent, PACKAGE_NAME).await,
         pb::SoftwareState::SoftwareStopped
@@ -253,12 +252,11 @@ async fn an_idle_peer_lets_the_stop_through() {
 
 #[tokio::test]
 async fn silence_holds_the_stop() {
-    // 닫히는 쪽으로 실패한다. 원장이 가리키는 포트에서 아무도 안 들으면, 그 SW 는
-    // 죽었을 수도 있고 바쁠 수도 있다 — agent 에게는 같은 침묵이고, 둘 중 하나는
-    // 지금 로봇을 움직이고 있다.
+    // Fail closed. If nobody listens on the port the ledger names, the software may be dead or
+    // busy; to the agent it is the same silence, and one of them may be moving a robot now.
     //
-    // 자식은 **살아 있되 아래 축을 열지 않는다**(`serve_port = 0`). 프로세스가
-    // 없으면 침묵이 아니라 그냥 죽은 것이고, 그러면 시험이 무르다.
+    // The child is alive but does not open the lower axis (`serve_port = 0`). Without a
+    // process it would not be silence but plain death, and the test would be weak.
     let unheard = free_port().await;
     let agent = agent_with(vec![linger_entry("quiet-vendor", unheard, 0, 0)]);
 
@@ -285,8 +283,8 @@ async fn silence_holds_the_stop() {
 
 #[tokio::test]
 async fn a_package_with_no_lower_axis_is_not_blocked_forever() {
-    // `peer_port = 0` 은 침묵이 아니라 **선언**이다. 이것을 침묵과 같이 다루면
-    // 계약을 구현하지 않은 모든 SW 가 영원히 멈추지 않는다.
+    // `peer_port = 0` is a declaration, not silence. Treated like silence, every program that
+    // does not implement the contract could never be stopped.
     let agent = agent_with(vec![linger_entry("legacy-wcs", 0, 0, 0)]);
 
     assert!(
@@ -304,8 +302,8 @@ async fn a_package_with_no_lower_axis_is_not_blocked_forever() {
 
 #[tokio::test]
 async fn starting_needs_no_permission() {
-    // 아직 아무것도 안 돌고 있으니 위험에 빠뜨릴 작업이 없다. 물어봐야 한다면
-    // 기동은 **정의상 답할 수 없는 상대**에게 허락을 구하는 셈이 된다.
+    // Nothing is running yet, so there is no work to endanger. If it had to ask, a start
+    // would seek permission from a peer that by definition cannot answer.
     let port = free_port().await;
     let agent = agent_with(vec![linger_entry(PACKAGE_NAME, port, port, 5)]);
 
@@ -317,10 +315,11 @@ async fn starting_needs_no_permission() {
 
 #[tokio::test]
 async fn alive_promotes_what_the_agent_did_not_start() {
-    // agent 가 띄우지 않은 것은 `Unreachable` 이 정직한 답이지만, 상대가 `Alive`
-    // 에 답하면 그 순간 돌고 있음이 확인된다. 아래 축이 값을 하는 자리다.
+    // For what the agent did not start, `Unreachable` is the honest answer, but a peer
+    // answering `Alive` confirms at that moment that it runs. This is where the lower axis
+    // earns its keep.
     //
-    // **agent 를 거치지 않고** 손으로 띄운다 — 그게 이 시험이 재현하려는 상황이다.
+    // It is started by hand, bypassing the agent: that is the situation this test reproduces.
     let port = free_port().await;
     let entry = linger_entry(PACKAGE_NAME, port, port, 0);
     let mut child = std::process::Command::new(&entry.executable)
@@ -333,14 +332,13 @@ async fn alive_promotes_what_the_agent_did_not_start() {
     let agent = agent_with(vec![entry]);
     let observed = state_of(&agent, PACKAGE_NAME).await;
 
-    // 그리고 **그것을 멈출 수 있다고 말하지 않는다.** 이 조합이 #143 실기동에서
-    // 나온 자리다 — 화면에는 `Running` 이라 뜨는데 정지 버튼은 아무 일도 하지
-    // 않고 성공을 답했다.
+    // And the agent does not claim it can stop it: a screen showing `Running` whose stop
+    // button did nothing yet answered success is exactly the failure this pins down.
     let ack = control(&agent, PACKAGE_NAME, pb::ControlVerb::ControlStop).await;
     let ack_message = ack.error_message.clone();
     let ack_accepted = ack.accepted;
-    // 죽이고 **거둔다** — 거두지 않으면 좀비가 남고, 그 상태에서 다음 시험이
-    // 프로세스 표를 읽으면 무엇이 살아 있는지 알 수 없다.
+    // Kill and reap it. Otherwise a zombie remains, and a later test reading the process
+    // table cannot tell what is alive.
     let _ = child.kill();
     let _ = child.wait();
 
@@ -358,8 +356,8 @@ async fn alive_promotes_what_the_agent_did_not_start() {
 
 #[tokio::test]
 async fn a_package_this_host_does_not_manage_is_an_error_not_a_refusal() {
-    // 거부와 오류는 다르다 — 이것은 부르는 쪽의 원장과 이 호스트의 원장이
-    // 어긋났다는 뜻이고, 사유 칸에 담아 보내면 운영자가 안전 거부로 읽는다.
+    // A refusal and an error differ. This means the caller's ledger and this host's ledger
+    // disagree; sent in the reason field, an operator would read it as a safety refusal.
     let agent = agent_with(vec![]);
     let status = agent
         .control(Request::new(pb::ControlCommand {

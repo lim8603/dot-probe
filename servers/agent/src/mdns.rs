@@ -1,11 +1,11 @@
-//! 두 번째 발견 갈래 — mDNS 광고 (ADR-047 §Decision 1).
+//! The second discovery path: mDNS advertisement. See ADR-047.
 //!
-//! UDP 브로드캐스트와 **사각이 서로 다르다**: 브로드캐스트는 서브넷을 못 넘고,
-//! 멀티캐스트를 막는 현장이 흔하다. 둘을 같이 도는 이유가 그것이고, 그래도 안 닿는
-//! 곳을 위해 **수동 등록이 영구 경로로 남는다.**
+//! Its blind spots differ from UDP broadcast: broadcast cannot cross a subnet, and many
+//! sites block multicast. That is why both run, and why manual registration stays as a
+//! permanent path for hosts neither reaches.
 //!
-//! 여기서는 **알리기만** 한다 — 질의가 없으므로 되돌릴 nonce 도 없고, 브라우즈는
-//! 발견하는 쪽(Solution)이 한다.
+//! This side only advertises. There is no query, so no nonce to echo; browsing is done by
+//! the discovering side (Solution).
 
 use std::collections::HashMap;
 
@@ -14,34 +14,34 @@ use mdns_sd::{ServiceDaemon, ServiceInfo};
 use crate::discovery::{SERVICE_TYPE, advertise, to_txt};
 use crate::identity::AgentIdentity;
 
-/// 광고를 유지하는 손잡이. 떨어뜨리면 광고가 내려간다.
+/// Handle that keeps the advertisement up.
 ///
-/// 값을 들고 있어야 하는 이유가 계약이다 — `ServiceDaemon` 을 임시값으로 쓰면
-/// 등록 직후 종료되어 **아무도 못 보는 광고**가 된다.
+/// It must be held: with a temporary `ServiceDaemon`, the daemon ends right after
+/// registering and the advertisement is one nobody sees.
 pub struct Advertisement {
     daemon: ServiceDaemon,
     full_name: String,
 }
 
 impl Advertisement {
-    /// 광고를 내리고 데몬을 닫는다. `Drop` 으로도 내려가지만, 내려간 것을
-    /// 확인해야 하는 자리에서는 이쪽을 부른다.
+    /// Takes the advertisement down and closes the daemon. Call it where the advertisement
+    /// must be known to be gone.
     pub fn shutdown(self) {
         let _ = self.daemon.unregister(&self.full_name);
         let _ = self.daemon.shutdown();
     }
 }
 
-/// `_probe-agent._tcp` 로 이 호스트를 알린다.
+/// Advertises this host as `_probe-agent._tcp`.
 ///
-/// 인스턴스 이름은 **`agent_id`** 다. 호스트 이름을 쓰면 같은 이름의 기계가 둘
-/// 있는 현장에서 광고가 서로를 덮어쓴다 — 그리고 `agent_id` 야말로 재시작을 넘어
-/// 같은 값이라 후보를 합치는 열쇠다.
+/// The instance name is the `agent_id`. With the host name, two machines of the same name
+/// on one site would overwrite each other's advertisement; and `agent_id` is exactly the
+/// value that survives restarts, which makes it the key for merging candidates.
 ///
 /// # Errors
 ///
-/// 데몬을 못 띄우거나 등록이 거절될 때. **멀티캐스트가 막힌 현장에서 이것이
-/// 실패하는 것은 정상**이고, 호출자는 UDP 갈래를 계속 돌려야 한다.
+/// When the daemon cannot start or registration is refused. On a site that blocks
+/// multicast this failure is normal, and the caller must keep the UDP path running.
 pub fn advertise_service(identity: &AgentIdentity) -> Result<Advertisement, mdns_sd::Error> {
     let daemon = ServiceDaemon::new()?;
     let announcement = advertise(identity);
@@ -54,8 +54,8 @@ pub fn advertise_service(identity: &AgentIdentity) -> Result<Advertisement, mdns
     let info = ServiceInfo::new(
         SERVICE_TYPE,
         &instance,
-        // mDNS 호스트 이름은 `.local.` 로 끝나야 한다. 주소는 아래에서 자동으로
-        // 채운다 — 어느 NIC 로 보일지는 우리가 고를 일이 아니다.
+        // mDNS host names must end in `.local.`. Addresses are filled in automatically: which
+        // NIC the host is seen on is not ours to choose.
         &format!("{instance}.local."),
         "",
         identity.control_port,
@@ -77,8 +77,7 @@ mod tests {
 
     #[test]
     fn txt_carries_everything_the_udp_reply_does() {
-        // 두 갈래가 같은 것을 날라야 원장이 보는 모양이 하나가 된다
-        // (ADR-047 §1 — "둘은 같은 등록 표면으로 들어온다").
+        // Both paths must carry the same fields so the ledger sees a single shape (ADR-047).
         let id = AgentIdentity::new(Uuid::new_v4(), "host-b".to_owned(), 47412);
         let props: std::collections::HashMap<_, _> = to_txt(&advertise(&id)).into_iter().collect();
 
@@ -90,7 +89,7 @@ mod tests {
             props[txt::PROTOCOL_VERSION],
             crate::PROTOCOL_VERSION.to_string()
         );
-        // 포트는 TXT 가 아니라 SRV 레코드가 나른다 — 중복해서 실으면 둘이 갈린다.
+        // The port travels in the SRV record, not TXT; carrying it twice lets the two diverge.
         assert!(!props.contains_key("port"));
     }
 }

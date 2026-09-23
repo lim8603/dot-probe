@@ -1,18 +1,18 @@
-//! 아래 축 — agent 가 관리 대상 소프트웨어에게 말을 거는 쪽 (ADR-048 §5).
+//! The lower axis: the side where the agent talks to the software it manages. See ADR-048.
 //!
-//! 위 축이 *"우리끼리"* 라면 이 축은 **밖으로 나간다**: 계약은
-//! `proto/managed_sw.proto` 이고, 그것을 구현하는 쪽은 타사일 수 있다. 그래서
-//! 파일이 따로 있고, 아무것도 import 하지 않는다.
+//! The upper axis is between our own components; this one goes outward. Its contract is
+//! `proto/managed_sw.proto`, and the other side may be a third party. That is why it has a
+//! file of its own and imports nothing else.
 //!
-//! 층은 둘로 갈라져 있다 —
+//! The layer is split in two:
 //!
-//! | 모듈 | 무엇 | feature |
+//! | Module | What | Feature |
 //! |---|---|---|
-//! | [`safety`] | **판정** — 답들을 진행/보류로 접는다. 닫히는 쪽으로 실패한다 | 없음 (순수) |
-//! | [`client`] | **호출** — tonic 으로 세 RPC 를 부른다 | `serve` |
+//! | [`safety`] | Decision: folds answers into proceed or hold, failing closed | none (pure) |
+//! | `client` | Calls: the three RPCs over tonic | `serve` |
 //!
-//! 어려운 부분은 호출이 아니라 *"답을 못 받았을 때 무엇을 할 것인가"* 라서
-//! 그 부분이 소켓 없는 쪽에 있다.
+//! The hard part is not the call but *what to do when no answer came*, so that part lives
+//! on the side without sockets.
 
 pub mod safety;
 

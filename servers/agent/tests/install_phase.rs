@@ -1,25 +1,24 @@
-//! 설치 국면 — 압축을 풀고 띄우고 확인하고, 안 되면 되돌린다 (TASK-064 ③-b).
+//! The install phase: unpack, start, confirm, and roll back when that fails.
 //!
-//! **진짜 zip 을 만들고 진짜 프로세스를 띄운다.** 압축 해제를 흉내 내면 경로 탈출
-//! 판정이 우리 흉내에만 걸리고, 기동을 흉내 내면 `Alive` 왕복이 사라진다 — 이
-//! 슬라이스의 주장이 정확히 그 둘이다.
+//! It builds a real zip and starts a real process. Faking the unpack would test the
+//! path-escape check only against our fake, and faking the start would drop the `Alive`
+//! round trip; those two are exactly what this suite claims.
 //!
-//! 깔리는 물건은 **이 테스트 바이너리 자신의 사본**이다. `sleep` 은 Windows 에
-//! 없고 `ping` 은 인자가 OS 마다 다르다(②-a 가 같은 이유로 같은 선택을 했다).
-//! 사본이 `--ignored --exact serve_lower_axis` 로 불리면 아래 축을 연다.
+//! What gets installed is a copy of this test binary. `sleep` does not exist on Windows and
+//! `ping` takes different arguments per OS. Called as `--ignored --exact serve_lower_axis`,
+//! the copy opens the lower axis.
 //!
-//! # 이 스위트가 지키는 것
+//! # What this suite guards
 //!
-//! | | 무엇 |
+//! | | What |
 //! |---|---|
-//! | 관통 | 서명된 zip → 압축 해제 → 기동 → **`Alive` 응답** → 포인터 이동 |
-//! | 계약 | `probe-manifest.json` 이 **없으면 Probe 릴리즈가 아니다** |
-//! | 안전 | **첫 설치는 사람만** 승인한다(관제는 그 기계를 아직 모른다) |
-//! | 경계 | 압축 항목이 설치 폴더를 **못 벗어난다** |
-//! | 회복 | 새 판이 안 뜨면 **스스로 옛 판으로** 돌아간다 |
-// Integration-test binary: `clippy.toml`'s allow-*-in-tests reaches `#[test]`
-// functions but not the fixture helpers they call, and a panic in setup *is*
-// this suite failing (RSK-014 (3) / TASK-140).
+//! | End to end | signed zip, unpack, start, `Alive` answer, pointer move |
+//! | Contract | without `probe-manifest.json` it is not a Probe release |
+//! | Safety | only a person approves a first install (the fleet does not know the machine yet) |
+//! | Boundary | archive entries cannot leave the install folder |
+//! | Recovery | when the new version does not come up, the agent returns to the old one by itself |
+// Integration-test binary: `clippy.toml`'s allow-*-in-tests reaches `#[test]` functions but
+// not the fixture helpers they call, and a panic in setup is this suite failing.
 #![allow(clippy::expect_used, clippy::unwrap_used)]
 #![cfg(feature = "serve")]
 
@@ -38,14 +37,14 @@ use probe_agent_server::store::{ReleaseStore, StagedRelease};
 use probe_agent_server::supervise::{Registry, Supervisor};
 use probe_agent_server::trust::TrustedKeys;
 
-/// 깔린 사본이 아래 축을 열 포트. 없으면 즉시 끝난다.
+/// Port the installed copy opens the lower axis on. When unset it returns at once.
 const PORT_ENV: &str = "PROBE_AGENT_INSTALL_TEST_PORT";
-/// 사본이 버티는 시간. 시험이 정지에 도달하지 못해도 스스로 물러난다.
+/// How long the copy lingers. It leaves on its own even if a test never reaches the stop.
 const LINGER_SECS: u64 = 60;
-/// 이 스위트가 깔았다고 말하는 패키지 이름.
+/// Package name this suite installs.
 const PACKAGE: &str = "probe-install-fixture";
 
-/// **깔린 소프트웨어 대역.** 압축에 들어가 설치 폴더에서 실행된다.
+/// Stand-in for installed software: packed into the archive and run from the install folder.
 #[test]
 #[ignore = "helper — unpacked and started by the install tests, not run on its own"]
 fn serve_lower_axis() {
@@ -56,8 +55,8 @@ fn serve_lower_axis() {
     let runtime = tokio::runtime::Runtime::new().expect("child runtime");
     runtime.block_on(async move {
         if port != 0 {
-            // order-sim 의 진짜 표면을 쓴다 — 계약이 구현 가능하다는 것은 ②-a 가
-            // 증명했고, 여기서 보려는 것은 **설치된 것이 대답한다**는 사실이다.
+            // The real order-sim surface. That the contract can be implemented is proven by the
+            // lower-axis suite; what matters here is that the installed thing answers.
             let surface = probe_order_sim_server::managed::ManagedSurface::new(
                 std::sync::Arc::new(NoWork),
             );
@@ -82,7 +81,7 @@ impl probe_order_sim_server::managed::SafetySource for NoWork {
     }
 }
 
-// --- 픽스처 ----------------------------------------------------------------
+// --- fixtures ---------------------------------------------------------------
 
 const SEED: [u8; 32] = [21_u8; 32];
 
@@ -100,7 +99,7 @@ fn temp(tag: &str) -> PathBuf {
     dir
 }
 
-/// 실행파일 이름 — 사본이므로 이 플랫폼의 확장자를 따른다.
+/// Executable name. A copy, so it takes this platform's extension.
 fn runner_name() -> String {
     format!("runner{}", std::env::consts::EXE_SUFFIX)
 }
@@ -117,7 +116,7 @@ fn manifest_json(peer_port: u16, executable: &str) -> String {
     )
 }
 
-/// 릴리즈 zip 하나. `entries` 는 매니페스트 **외에** 넣을 것들이다.
+/// One release zip. `entries` are what goes in besides the manifest.
 fn build_zip(manifest: Option<&str>, entries: &[(&str, Vec<u8>)]) -> Vec<u8> {
     let mut buffer = std::io::Cursor::new(Vec::new());
     {
@@ -137,7 +136,7 @@ fn build_zip(manifest: Option<&str>, entries: &[(&str, Vec<u8>)]) -> Vec<u8> {
     buffer.into_inner()
 }
 
-/// 이 테스트 바이너리의 사본을 실행파일로 싣는 정상 릴리즈.
+/// A normal release carrying a copy of this test binary as its executable.
 fn release_zip(peer_port: u16) -> Vec<u8> {
     let me = std::env::current_exe().expect("test binary");
     let bytes = std::fs::read(me).expect("read test binary");
@@ -148,7 +147,8 @@ fn release_zip(peer_port: u16) -> Vec<u8> {
     )
 }
 
-/// 받아 둔 것처럼 원장에 넣는다 — 전송 국면은 ③-a 스위트가 덮는다.
+/// Puts a release in the store as if it had been staged; the transfer phase is not
+/// exercised here.
 fn stage(store: &ReleaseStore, version: &str, artifact: &[u8]) -> String {
     let release_id = Uuid::new_v4().to_string();
     let path = store.begin(&release_id).expect("staging");
@@ -171,9 +171,9 @@ fn command(release_id: &str, basis: pb::SafetyBasis, port: u16) -> pb::InstallCo
     pb::InstallCommand {
         envelope: None,
         release_id: release_id.to_owned(),
-        // 명령은 매니페스트를 말하지 않는다 — **정본은 아티팩트 안**이다.
+        // The command says nothing about the manifest: the authoritative one is in the artifact.
         manifest: None,
-        // 개체값이 자식 환경으로 흐른다 (TASK-065 결정 2).
+        // Instance values flow into the child's environment.
         instance_config: [(PORT_ENV.to_owned(), port.to_string())]
             .into_iter()
             .collect(),
@@ -222,9 +222,9 @@ async fn free_port() -> u16 {
     port
 }
 
-// --- 시험 ------------------------------------------------------------------
+// --- tests ------------------------------------------------------------------
 
-/// **관통.** 서명된 zip 이 풀리고, 떠서, `Alive` 에 답하고, 포인터가 옮겨진다.
+/// End to end: a signed zip unpacks, starts, answers `Alive`, and the pointer moves.
 #[tokio::test]
 async fn a_signed_release_unpacks_starts_and_answers_before_it_counts_as_installed() {
     let host = host("through");
@@ -249,8 +249,8 @@ async fn a_signed_release_unpacks_starts_and_answers_before_it_counts_as_install
     assert_eq!(installed.version, "1.0.0");
     assert_eq!(installed.previous_version, None);
 
-    // 자리 배치 — 판별 폴더 + 포인터. 롤백이 복사가 아니라 포인터 되돌리기가
-    // 되려면 이 모양이어야 한다.
+    // Layout: version folders plus a pointer. This shape is what makes rollback a pointer
+    // move rather than a copy.
     let site = host.install_root.join(PACKAGE);
     assert!(
         site.join("versions")
@@ -263,10 +263,10 @@ async fn a_signed_release_unpacks_starts_and_answers_before_it_counts_as_install
             .expect("json");
     assert_eq!(pointer["version"], "1.0.0");
 
-    // 설치는 **재시작을 넘어야 한다** — 원장이 파일에 남는다.
+    // The installed entry is in the supervisor ledger.
     assert!(host.supervisor.registry().get(PACKAGE).is_some());
 
-    // 진행 보고가 안전 → 검증 → 해제 → 기동 → 확인 → 완료 순으로 흐른다.
+    // Progress starts at the safety check, passes the health check and ends completed.
     let states = drain.await.expect("drain");
     assert_eq!(states.first(), Some(&pb::InstallState::InstallSafetyCheck));
     assert_eq!(states.last(), Some(&pb::InstallState::InstallCompleted));
@@ -275,8 +275,8 @@ async fn a_signed_release_unpacks_starts_and_answers_before_it_counts_as_install
     let _ = host.supervisor.stop(PACKAGE).await;
 }
 
-/// **첫 설치는 사람만 승인한다.** 관제는 그 기계를 아직 모르므로 안전을 만들 수 없다
-/// (KB #48 · TASK-065 §왜 첫 설치만 하나하나인가).
+/// Only a person approves a first install. The fleet does not know the machine yet, so it
+/// cannot have established safety.
 #[tokio::test]
 async fn the_fleet_cannot_vouch_for_a_host_it_has_never_seen() {
     let host = host("first-install");
@@ -305,7 +305,7 @@ async fn the_fleet_cannot_vouch_for_a_host_it_has_never_seen() {
     );
 }
 
-/// 매니페스트가 없는 압축물은 **Probe 릴리즈가 아니다** (ADR-048 Amendment 1).
+/// An archive without the manifest is not a Probe release (ADR-048).
 #[tokio::test]
 async fn an_archive_without_the_manifest_is_not_a_release() {
     let host = host("no-manifest");
@@ -336,8 +336,8 @@ async fn an_archive_without_the_manifest_is_not_a_release() {
     );
 }
 
-/// 압축 항목은 설치 폴더를 **벗어나지 못한다.** 서명이 맞아도 이 검사는 필요하다 —
-/// 서명은 *"우리가 만든 것"* 을 말할 뿐 *"안전한 내용"* 을 말하지 않는다.
+/// Archive entries cannot leave the install folder. The check is needed even with a valid
+/// signature: a signature says *we made this*, not *the contents are safe*.
 #[tokio::test]
 async fn an_entry_that_escapes_the_install_directory_stops_the_install() {
     let host = host("escape");
@@ -382,8 +382,8 @@ async fn an_entry_that_escapes_the_install_directory_stops_the_install() {
     );
 }
 
-/// **회복.** 두 번째 판이 뜨지 않으면 agent 가 스스로 옛 판으로 돌아가고,
-/// 옛 판은 다시 답한다.
+/// Recovery: when the second version does not come up, the agent returns to the old one by
+/// itself, and the old one answers again.
 #[tokio::test]
 async fn a_version_that_cannot_start_is_rolled_back_to_the_one_that_could() {
     let host = host("rollback");
@@ -404,8 +404,8 @@ async fn a_version_that_cannot_start_is_rolled_back_to_the_one_that_could() {
     drop(tx);
     let _ = drain.await;
 
-    // 두 번째 판은 매니페스트가 **없는 실행파일**을 가리킨다 — 압축은 정상이고
-    // 기동에서 실패한다. 설치 절차가 어디까지 갔다가 되돌아오는지를 본다.
+    // The second version's manifest points at an executable that is not there: the archive
+    // is fine and the start fails. This shows how far the install goes before coming back.
     let broken = build_zip(
         Some(&manifest_json(port, "missing-binary")),
         &[("readme.txt", b"no executable here".to_vec())],
@@ -431,7 +431,7 @@ async fn a_version_that_cannot_start_is_rolled_back_to_the_one_that_could() {
         "the operator has to see that it rolled back: {states:?} ({err})"
     );
 
-    // 원장은 옛 판을 다시 든다 …
+    // The ledger holds the old version again...
     let entry = host
         .supervisor
         .registry()
@@ -440,8 +440,8 @@ async fn a_version_that_cannot_start_is_rolled_back_to_the_one_that_could() {
         .expect("the previous entry is restored");
     assert_eq!(entry.version, "1.0.0");
 
-    // … 그리고 포인터는 **처음부터 옮겨진 적이 없다**: 포인터 이동은 설치의
-    // 마지막 동작이고, 우리는 거기까지 가지 못했다.
+    // ...and the pointer never moved: moving it is the last step of an install, which was
+    // never reached.
     let pointer: serde_json::Value = serde_json::from_str(
         &std::fs::read_to_string(host.install_root.join(PACKAGE).join("current.json"))
             .expect("pointer"),
@@ -449,7 +449,8 @@ async fn a_version_that_cannot_start_is_rolled_back_to_the_one_that_could() {
     .expect("json");
     assert_eq!(pointer["version"], "1.0.0");
 
-    // 옛 판이 실제로 다시 돌고 있다 — 되돌렸다는 말이 아니라 **답하는 것**이 증거다.
+    // The old version really runs again; the evidence is that it answers, not that we say it
+    // rolled back.
     let peer = probe_agent_server::peers::client::PeerClient::connect_lazy(
         PACKAGE,
         &format!("http://127.0.0.1:{port}"),
@@ -468,7 +469,7 @@ async fn a_version_that_cannot_start_is_rolled_back_to_the_one_that_could() {
     let _ = host.supervisor.stop(PACKAGE).await;
 }
 
-/// 사람이 시키는 되돌리기는 **직전 판**으로 간다.
+/// An operator-requested rollback goes to the previous version.
 #[tokio::test]
 async fn a_requested_rollback_returns_to_the_previous_version() {
     let host = host("requested");
@@ -515,7 +516,7 @@ async fn a_requested_rollback_returns_to_the_previous_version() {
             .expect("working dir")
             .ends_with(Path::new("versions").join("1.0.0"))
     );
-    // 포인터는 **한 걸음만** 기억한다 — 되돌린 판의 앞은 우리가 모른다.
+    // The pointer remembers only one step back: what preceded the restored version is unknown.
     let pointer: serde_json::Value = serde_json::from_str(
         &std::fs::read_to_string(host.install_root.join(PACKAGE).join("current.json"))
             .expect("pointer"),
