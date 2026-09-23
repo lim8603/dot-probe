@@ -19,7 +19,7 @@
 | 현재 Phase | Build |
 | 활성 Intent | INT-001 ~ INT-008 (Approved) |
 | 활성 Milestone | **MS-007 Solution Client(In Progress) · MS-005 Fleet · MS-008 오더·SW 축** — 병행. 현황 · 범위 = [milestone_registry.md](../04_implementation/milestone_registry.md) |
-| 활성 Task | **TASK-189 시안 · 구현 디자인 정합 In Progress(#212 · S1 · S2 · S3 + 디자인 리뷰 R1~R26 반영 Done — Master 미진 사항 정리 대기) → TASK-190 전체 주석 정리(Planned) · TASK-191 자가 등록 + 관리자 활성화(Planned · #212 신설). TASK-165 는 S5(MS-006) 만 남았다.** 상세 = §활성 Task 요약 |
+| 활성 Task | **TASK-191 자가 등록 + 관리자 활성화(Planned · #212 신설) · TASK-190 전체 주석 정리(Planned). TASK-189 는 #213 에 Done(Master 디자인 검수 = B76 이월). TASK-165 는 S5(MS-006) 만 남았다.** 상세 = §활성 Task 요약 |
 | 상태 | **Green — #212(2026-09-24)**: 로컬 게이트 전부 그린(서버 전 스위트 `--no-fail-fast` 37 바이너리 · vitest 353 · e2e 130/1 skip · clippy/fmt/tsc/eslint 0) · 미푸시 커밋 61 은 `[skip ci]` 로 쌓아 둔다(10/1 리셋 뒤 첫 푸시는 마커 없이) |
 | 대화 언어 | 한국어 |
 | 작업 문서 언어 | 한국어 |
@@ -60,7 +60,6 @@
 
 | Task ID | 제목 | 담당 | 상태 | 마지막 갱신일 | 다음 액션 |
 |---------|------|------|------|---------------|-----------|
-| **TASK-189** | **시안 · 구현 디자인 정합 (추석 특별 ①)** | Lux + Sage | **In Progress (#212)** | 2026-09-24 (#212) | S1 · S2 · S3 Done + 디자인 리뷰 R1~R26 반영(잔차 §F). **Master 가 미진한 점을 한 번에 정리해 넘기면 반영 → 닫는다.** 근거 = [tasks/TASK-189.md](../04_implementation/tasks/TASK-189.md) · [잔차](../04_implementation/tasks/TASK-189_residuals.md) · B75 |
 | **TASK-190** | **전체 소스코드 주석 정리 (추석 특별 ②)** | Forge + Lux + Sage | **Planned (#211)** | 2026-09-22 (#211) | TASK-189 뒤. S0 규칙(`coding_convention.md`) → S1 Rust 크레이트별 병렬 → S2 클라 → S3 측정. 근거 = [tasks/TASK-190.md](../04_implementation/tasks/TASK-190.md) |
 | **TASK-191** | **자가 등록 + 관리자 활성화** | Forge + Lux + Sage | **Planned (#212)** | 2026-09-24 (#212) | #140 확정 정책(Inactive 로 등록 · developer/administrator 가 사용자 화면에서 역할 · 조직과 함께 활성화)이 Task 없이 비어 있었다. 등록 API · Inactive 로그인 차단 · 활성화 API · `/signup` · 목록 「대기」. 근거 = [tasks/TASK-191.md](../04_implementation/tasks/TASK-191.md) |
 | **TASK-165** | **승격 게이트 정직화 (검사 목록 · 현장 규칙 · 시뮬 결선)** | Forge + Lux | **In Progress (#211) — S0~S4 Done** | 2026-09-22 (#211) | S5 = 시뮬 결선(MS-006 · TASK-134 대기)만 남았다. 카탈로그 23. 근거 = [ADR-075](../03_design_artifacts/adrs/ADR-075_Promotion_Gate_Is_A_Check_List.md) · [tasks/TASK-165.md](../04_implementation/tasks/TASK-165.md) |
@@ -68,7 +67,7 @@
 | **TASK-059** | **레이아웃 편집기 (CAD 임포트 · Zone/Route 편집)** | Lux | **In Progress** | 2026-07-25 (#107) | 059A · 059B-A · 059B-B tracer Done(#099·#100·#107). 잔여 슬라이스는 트리거 대기 |
 | **TASK-152** | **ports API 표면 경화 (ADR-019 §4 이행 장치)** | Forge | **In Progress** | 2026-07-21 (#104) | ①~④ Done. **⑤ 분리 이월** — 첫 실어댑터 착수 전 |
 
-> 완료 행은 이 표에서 퇴장한다(#209: TASK-175(#205) · TASK-180(#198) · TASK-181(#198) · TASK-183(#198) · TASK-182(#198) · TASK-178(#199) · TASK-179(#198) · TASK-064(#157) · TASK-160(#165) · TASK-166(#148) · TASK-161(#141) · TASK-066(#159) · TASK-058E(#092) → 원문 `#209 다이어트 이관분`). 현재 상태 SSOT = [task_registry.md](../04_implementation/task_registry.md) · 전수 현황 = [work_status_snapshot.md](work_status_snapshot.md).
+> 완료 행은 이 표에서 퇴장한다(#213: TASK-189 · #209: TASK-175(#205) · TASK-180(#198) · TASK-181(#198) · TASK-183(#198) · TASK-182(#198) · TASK-178(#199) · TASK-179(#198) · TASK-064(#157) · TASK-160(#165) · TASK-166(#148) · TASK-161(#141) · TASK-066(#159) · TASK-058E(#092) → 원문 `#209 다이어트 이관분`). 현재 상태 SSOT = [task_registry.md](../04_implementation/task_registry.md) · 전수 현황 = [work_status_snapshot.md](work_status_snapshot.md).
 
 - `상태` 값은 `Planned` / `In Progress` / `Review` / `Done`. `담당` · `상태` · `마지막 갱신일` · `다음 액션`은 `task_registry.md` / `tasks/TASK-*.md`와 같은 의미로 유지한다.
 
@@ -78,7 +77,7 @@
 
 > 다음 세션이 바로 시작할 수 있도록 1~3개 우선 행동만 남긴다.
 
-**▶ 다음 (#212 · TASK-189 리뷰 반영 Done) = ① Master 의 TASK-189 미진 사항 정리를 받아 반영 → TASK-189 닫기**(잔차 §F 「남김」 = 편집기 브라우저 뒤로 가기(data router 전환) · 작업양식 「동작」 콤보(동작 카탈로그) · 벨 배지는 관제 화면 밖에서 0 — Master 가 고르면 진행). ② TASK-191 자가 등록 + 관리자 활성화(Plan → Approve 부터 · 로그인 전 쓰기 경로라 보안 먼저). ③ TASK-190 전체 주석 정리(S0 규칙 → S1 Rust 크레이트별 병렬 → S2 클라 → S3 측정 · 서브에이전트 = 새 세션이면 `analyst-opus` 정의가 로드된다). ④ TASK-165 S5 는 MS-006 · TASK-134 대기. 시드 재승격 요령 = 라이브 시드 SQL 삭제(`promotion_gates` · `audit_log` · `solutions`) → `npx playwright test --project=seed` → `promotion_gates.checks` 로 판정 확인.
+**▶ 다음 (#213 · TASK-189 Done · Master 디자인 검수 = B76) = ① TASK-191 자가 등록 + 관리자 활성화(Plan → Approve 부터 · 로그인 전 쓰기 경로라 보안 먼저). ② TASK-190 전체 주석 정리(S0 규칙 → S1 Rust 크레이트별 병렬 → S2 클라 → S3 측정 · 서브에이전트 = 새 세션이면 `analyst-opus` 정의가 로드된다). ③ TASK-165 S5 는 MS-006 · TASK-134 대기. 시드 재승격 요령 = 라이브 시드 SQL 삭제(`promotion_gates` · `audit_log` · `solutions`) → `npx playwright test --project=seed` → `promotion_gates.checks` 로 판정 확인.
 
 상시 —
 💬 **비교 · 배포 · 관제 규칙은 묶어서 나중에 = B60** (Master #198) — 기본 기능이 어느 정도 완료되면 한 번에 재검토한다.
@@ -152,11 +151,11 @@
 | **B60** | **비교 · 배포 · 관제 규칙 한 묶음 재검토** — AI 는 개별 제안을 올리지 않는다 | Master 「보자」(기본 기능 완료 시점) | #198 |
 | **B64** | TASK-186 S3 접속 주소 계약 → MS-006(소비처와 함께) | MS-006 착수 | #201 |
 | **B71** | **mDNS 후보 주소를 아무거나 집는다**(링크-로컬 + 존 id 가 원장에 실림) — 선호 순서 · 여럿 표기 | 실 다호스트 발견 또는 B43 | #207 |
-| **B75** | 🔼 **TASK-189 (#211 · Master 트리거 발동)** — **화면 밀도 · 척도 정렬** — 앱이 MUI 기본 치수(본문 14~16px · 입력 · 버튼 · 칩 1.3~1.5배 · 영문 페이지네이션 · 카드 전면 빈 상태)라 시안(본문 12~13px · 한 줄 필터 · 페이지 머리 카드)과 인상이 다르다(Master #210 「같은 디자인이라 할 수 없다」). 답 = 테마 · 공통 조각에서 한 번에 내린 뒤 화면별 잔차 대조 — **Master #210: 지금은 아니다.** 시안과 코드가 분리되는 시점에 코드 전체 수정으로 따로 계획한다 | 시안 · 코드 분리 결정 시(Master) | #210 |
+| **B76** | **TASK-189 Master 디자인 검수** — TASK-189(S1 · S2 · S3 · 리뷰 R1~R26)는 #213 에 닫혔다. Master 가 화면을 보고 미진한 점을 한 번에 넘기면 그 세션이 반영한다. 함께 이월 = 잔차 §F 「남김」 셋: 편집기 브라우저 「뒤로」 막기(data router 전환) · 작업양식 스텝 「동작」 콤보(동작 카탈로그 필요) · 벨 배지는 관제 화면 밖에서 0. 근거 = [TASK-189_residuals.md](../04_implementation/tasks/TASK-189_residuals.md) §F | Master 검수 목록 전달 | #213 |
 | **B56** | **로봇 초기 위치가 글로벌 개체(`seed_pose`)에 있다** — 배치 성격 → 편집기에서 배정 로봇의 초기 위치 | 복수 솔루션이 같은 로봇을 다른 자리에서 시작할 때 | #182 |
 | **B17** | **2차 뎁스 시안 백로그 트리**(34건 · ★14) — JIT 라 미리 소진하지 않는다 | 해당 화면 착수 직전 | #086 → #117 |
 
-종결 목록: B3(#109) · B9(#210) · B11(#208) · B19(#208) · B24(#125) · B30(#129) · B25(#130) · B35(#134) · B36(#136) · B37(#208) · B47(#208) · B48(#207) · B51(#146) · B55(#207) · B59(#198) · B61(#202) · B62(#205) · B63(#203) · B65(#205) · B67(#206) · B68(#206) · B66(#206) · B69(#206) · B70(#207) · B72(#208) · B73(#208) · B74(#210)
+종결 목록: B3(#109) · B9(#210) · B11(#208) · B19(#208) · B24(#125) · B30(#129) · B25(#130) · B35(#134) · B36(#136) · B37(#208) · B47(#208) · B48(#207) · B51(#146) · B55(#207) · B59(#198) · B61(#202) · B62(#205) · B63(#203) · B65(#205) · B67(#206) · B68(#206) · B66(#206) · B69(#206) · B70(#207) · B72(#208) · B73(#208) · B74(#210) · B75(#213 · TASK-189 Done)
 
 **저심각·기록 (지시 시에만)**
 
