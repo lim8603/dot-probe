@@ -70,7 +70,7 @@ export default function KpiStrip({
     severity === 'critical'
       ? theme.palette.error.main
       : severity === 'warning'
-        ? '#F57C00'
+        ? theme.palette.probe.fillWarning
         : theme.palette.primary.main;
 
   const cells = useMemo(() => {
@@ -120,7 +120,7 @@ export default function KpiStrip({
           sx={{
             px: 1.4,
             flex: 'none',
-            color: '#F57C00',
+            color: 'probe.fillWarning',
             bgcolor: 'rgba(245,124,0,.10)',
             borderRight: '1px dashed rgba(245,124,0,.5)',
             fontSize: fs.badge,

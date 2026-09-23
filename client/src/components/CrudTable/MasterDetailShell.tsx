@@ -196,7 +196,7 @@ export default function MasterDetailShell({
               key={item.key}
               value={item.key}
               data-testid={`detail-tab-${item.key}`}
-              sx={{ minHeight: 40, py: 0, fontSize: fs.label, fontWeight: 700, textTransform: 'none' }}
+              sx={{ minHeight: 40, py: 0, fontSize: fs.label, fontWeight: 700 }}
               label={
                 <Stack direction="row" spacing={0.75} alignItems="center">
                   <span>{item.label}</span>

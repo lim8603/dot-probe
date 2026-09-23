@@ -605,10 +605,10 @@ export default function AgentDiscoveryPanel({ head, onApproved }: Props) {
                         setRebindTo(next === 'new' ? null : '');
                       }}
                     >
-                      <ToggleButton value="new" sx={{ px: 2, textTransform: 'none' }}>
+                      <ToggleButton value="new" sx={{ px: 2 }}>
                         {t('software.discovery.bindNew')}
                       </ToggleButton>
-                      <ToggleButton value="rebind" sx={{ px: 2, textTransform: 'none' }}>
+                      <ToggleButton value="rebind" sx={{ px: 2 }}>
                         {t('software.discovery.bindExisting')}
                       </ToggleButton>
                     </ToggleButtonGroup>
@@ -719,7 +719,7 @@ export default function AgentDiscoveryPanel({ head, onApproved }: Props) {
                         }
                       >
                         {SW_HOST_KINDS.map((kind) => (
-                          <ToggleButton key={kind} value={kind} sx={{ px: 2, textTransform: 'none' }}>
+                          <ToggleButton key={kind} value={kind} sx={{ px: 2 }}>
                             {t(`software.hostKinds.${kind}`)}
                           </ToggleButton>
                         ))}

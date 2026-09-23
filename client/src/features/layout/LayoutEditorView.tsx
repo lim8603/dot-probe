@@ -1050,7 +1050,6 @@ export default function LayoutEditorView() {
                               data-testid="equipment-picker-row"
                               sx={{
                                 justifyContent: 'space-between',
-                                textTransform: 'none',
                                 opacity: placedHere ? 0.55 : 1,
                               }}
                             >
@@ -1089,7 +1088,7 @@ export default function LayoutEditorView() {
                 component={RouterLink}
                 to="/master/equipments"
                 variant="text"
-                sx={{ alignSelf: 'flex-start', textTransform: 'none' }}
+                sx={{ alignSelf: 'flex-start' }}
               >
                 {t('layoutEditor.picker.register')}
               </Button>

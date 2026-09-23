@@ -1,3 +1,4 @@
+import { color } from '../../theme/tokens';
 import {
   REWIND_FRAME_KIND,
   parseFleetUpdate,
@@ -20,8 +21,8 @@ import {
  * 하나 적다.
  */
 
-/** 되감기 액센트 — 시안 `rwAccent`. 라이트/다크 동일(#F57C00). */
-export const REWIND_ACCENT = '#F57C00';
+/** 되감기 액센트 — 시안 `rwAccent` = 토큰 `fill-warning`(라이트/다크 동일). 캔버스 · 그림자 문자열이 쓰므로 값으로 꺼낸다. */
+export const REWIND_ACCENT = color['fill-warning'].light;
 
 /** sim ms → `h:mm:ss` (시 패딩 없음, 시안 clock 포맷). 벽시계 부재 시 폴백. */
 export function rewindClock(ms: number): string {

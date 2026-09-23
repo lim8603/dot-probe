@@ -146,7 +146,7 @@ export default function RewindBar({
   );
 
   const accent = isLive ? theme.palette.success.main : REWIND_ACCENT;
-  const railBg = dark ? '#303030' : '#e4e7eb';
+  const railBg = theme.palette.probe.fillNeutral;
 
   // 시각 표기 — 로컬시간 우선(#119), 벽시계를 모르면 sim 시계 폴백.
   const clockOf = useCallback(
@@ -185,7 +185,8 @@ export default function RewindBar({
         px: '14px',
         pt: '11px',
         pb: '12px',
-        bgcolor: dark ? 'rgba(20,22,24,.95)' : 'rgba(255,255,255,.96)',
+        // 지도 위에 뜨는 반투명 판 — 바탕 토큰에 알파만 준다.
+        bgcolor: alpha(theme.palette.background.paper, 0.96),
         borderTop: isLive ? `1px solid ${theme.palette.divider}` : `2px solid ${REWIND_ACCENT}`,
       }}
     >
@@ -261,7 +262,7 @@ export default function RewindBar({
                     // border, so a translucent fill let the border show through the
                     // text. A solid bar-colored fill + accent outline reads as a
                     // labeled tab on the edge instead of overlapping the line.
-                    bgcolor: dark ? '#141618' : '#ffffff',
+                    bgcolor: 'background.paper',
                     border: `1px solid ${alpha(REWIND_ACCENT, 0.5)}`,
                     zIndex: 1,
                     px: '5px',
@@ -339,7 +340,7 @@ export default function RewindBar({
                         height: level === 'error' ? 17 : 12,
                         borderRadius: '2px',
                         bgcolor: color,
-                        boxShadow: `0 0 0 1.5px ${dark ? 'rgba(20,22,24,.95)' : 'rgba(255,255,255,.96)'}`,
+                        boxShadow: `0 0 0 1.5px ${alpha(theme.palette.background.paper, 0.96)}`,
                       }}
                     />
                   </Box>
@@ -371,7 +372,7 @@ export default function RewindBar({
               borderRadius: '50%',
               transform: 'translateX(-50%)',
               bgcolor: accent,
-              border: `2.5px solid ${dark ? '#1a1a1a' : '#fff'}`,
+              border: `2.5px solid ${theme.palette.background.paper}`,
               boxShadow: '0 1px 5px rgba(0,0,0,.35)',
               boxSizing: 'border-box',
               zIndex: 6,
@@ -402,7 +403,7 @@ export default function RewindBar({
             borderRadius: '7px',
             border: isLive ? `1px solid ${theme.palette.divider}` : `1px solid ${REWIND_ACCENT}`,
             bgcolor: isLive ? 'transparent' : REWIND_ACCENT,
-            color: isLive ? 'text.secondary' : '#fff',
+            color: isLive ? 'text.secondary' : 'common.white',
           }}
         >
           {isLive || mode === 'playing' ? <PauseIcon sx={{ fontSize: 18 }} /> : <PlayIcon sx={{ fontSize: 18 }} />}
@@ -417,7 +418,7 @@ export default function RewindBar({
             gap: '2px',
             p: '2px',
             borderRadius: '7px',
-            bgcolor: dark ? '#262626' : '#f1f3f5',
+            bgcolor: 'probe.bgHover',
             opacity: isLive ? 0.4 : 1,
             pointerEvents: isLive ? 'none' : 'auto',
           }}
@@ -434,7 +435,7 @@ export default function RewindBar({
                 fontSize: '11px',
                 fontWeight: 700,
                 fontVariantNumeric: 'tabular-nums',
-                color: speed === value ? '#fff' : 'text.secondary',
+                color: speed === value ? 'common.white' : 'text.secondary',
                 bgcolor: speed === value ? REWIND_ACCENT : 'transparent',
               }}
             >
@@ -463,7 +464,7 @@ export default function RewindBar({
                   border: `1px solid ${theme.palette.success.main}`,
                 }
               : {
-                  color: '#fff',
+                  color: 'common.white',
                   bgcolor: REWIND_ACCENT,
                   border: `1px solid ${REWIND_ACCENT}`,
                 }),
@@ -557,7 +558,7 @@ export function RewindModeOverlay({ clockText }: { clockText: string }) {
           transform: 'translateX(-50%)',
           zIndex: 17,
           bgcolor: REWIND_ACCENT,
-          color: '#fff',
+          color: 'common.white',
           borderRadius: '9px',
           px: '12px',
           py: '6px',

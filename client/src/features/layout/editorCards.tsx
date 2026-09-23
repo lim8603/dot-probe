@@ -1220,7 +1220,7 @@ export function EquipmentCard({
               component={RouterLink}
               to="/master/equipments"
               variant="text"
-              sx={{ textTransform: 'none', minWidth: 0, px: 0.5 }}
+              sx={{ minWidth: 0, px: 0.5 }}
             >
               {t('layoutEditor.properties.instanceOpen')}
             </Button>

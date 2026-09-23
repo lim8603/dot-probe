@@ -30,7 +30,7 @@ export function RunModeSegment({
       data-testid="solution-run-mode"
     >
       {RUN_MODES.map((mode) => (
-        <ToggleButton key={mode} value={mode} sx={{ textTransform: 'none', px: 1.5 }}>
+        <ToggleButton key={mode} value={mode} sx={{ px: 1.5 }}>
           {t(`solutions.runMode.${mode}`)}
         </ToggleButton>
       ))}

@@ -773,7 +773,7 @@ export default function FleetView() {
               </Typography>
             </Stack>
             {frame && (
-              <Typography variant="body2" sx={{ color: '#F57C00', fontWeight: 700 }}>
+              <Typography variant="body2" sx={{ color: 'probe.fillWarning', fontWeight: 700 }}>
                 {t('rewind.connSuffix')}
               </Typography>
             )}

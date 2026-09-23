@@ -373,10 +373,10 @@ export default function SwInstancesPanel({ scope, onDrill }: SwPanelProps) {
         onChange={(_, next: 'registered' | 'discovery' | null) => next && setView(next)}
         sx={{ ml: 'auto', flex: 'none' }}
       >
-        <ToggleButton value="registered" sx={{ px: 1.5, textTransform: 'none' }}>
+        <ToggleButton value="registered" sx={{ px: 1.5 }}>
           {t('software.instances.viewRegistered')}
         </ToggleButton>
-        <ToggleButton value="discovery" sx={{ px: 1.5, textTransform: 'none' }}>
+        <ToggleButton value="discovery" sx={{ px: 1.5 }}>
           {t('software.instances.viewDiscovery')}
         </ToggleButton>
       </ToggleButtonGroup>

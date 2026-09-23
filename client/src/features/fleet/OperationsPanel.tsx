@@ -375,7 +375,7 @@ export default function OperationsPanel({
         >
           <Box
             title={rewindAt ? t('ops.rewindAt', { time: rewindAt }) : t('ops.title')}
-            sx={{ width: 7, height: 7, borderRadius: '50%', bgcolor: rewindAt ? '#F57C00' : 'success.main' }}
+            sx={{ width: 7, height: 7, borderRadius: '50%', bgcolor: rewindAt ? 'probe.fillWarning' : 'success.main' }}
           />
           {unreadAlarms > 0 && (
             <Box
@@ -435,10 +435,10 @@ export default function OperationsPanel({
             지시). 되감기일 때만, 지금 보는 값이 언제 것인지 말한다. */}
         {rewindAt && (
           <Stack direction="row" alignItems="center" spacing={0.6}>
-            <Box sx={{ width: 6, height: 6, borderRadius: '50%', bgcolor: '#F57C00' }} />
+            <Box sx={{ width: 6, height: 6, borderRadius: '50%', bgcolor: 'probe.fillWarning' }} />
             <Typography
               data-ops-rewind
-              sx={{ fontSize: fs.help, fontWeight: 700, color: '#F57C00', fontVariantNumeric: 'tabular-nums' }}
+              sx={{ fontSize: fs.help, fontWeight: 700, color: 'probe.fillWarning', fontVariantNumeric: 'tabular-nums' }}
             >
               {t('ops.rewindAt', { time: rewindAt })}
             </Typography>
@@ -528,7 +528,7 @@ export default function OperationsPanel({
             borderRadius: '7px',
             border: '1px dashed rgba(245,124,0,.5)',
             bgcolor: 'rgba(245,124,0,.08)',
-            color: '#F57C00',
+            color: 'probe.fillWarning',
             fontSize: fs.help,
             fontWeight: 600,
             flex: 'none',
