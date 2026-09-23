@@ -42,7 +42,7 @@ test('배경 추가 — 빈 배경 v1 + 버전 표 + 편집(배경 설명) + 값
   // 명칭 · 크기가 서기 전에는 「추가」가 잠겨 있다.
   await expect(dialog.getByRole('button', { name: '추가' })).toBeDisabled();
 
-  await dialog.getByLabel('명칭').fill(name);
+  await dialog.getByRole('textbox', { name: '이름', exact: true }).fill(name);
   await dialog.getByLabel('배경 설명').fill('e2e 빈 현장');
   await dialog.getByLabel('폭 (m)').fill('24');
   await dialog.getByLabel('높이 (m)').fill('12');
@@ -81,7 +81,7 @@ test('배경 추가 — 빈 배경 v1 + 버전 표 + 편집(배경 설명) + 값
   await page.getByTestId('detail-edit').click();
   await expect(page.getByTestId('detail-editing')).toBeVisible();
   await expect(page.getByLabel('소스 종류')).toHaveCount(0);
-  await page.getByRole('textbox', { name: '명칭' }).fill(renamed);
+  await page.getByRole('textbox', { name: '이름', exact: true }).fill(renamed);
   await page.getByRole('textbox', { name: '배경 설명' }).fill('e2e 빈 현장 · 이름 변경');
   await page.getByTestId('edit-toggle-save').click();
   await expect(page.getByTestId('detail-editing')).toBeHidden();
@@ -128,7 +128,7 @@ test('배경 추가 — DXF 파일 → 위저드 매핑 · 좌표계 · 발행 �
   // ── 「+ 추가」 원본 = 파일: 이름 → 파일 선택 → 크기 분석값 · 잠김 → 「다음」 ─
   await page.getByRole('button', { name: '추가' }).click();
   await expect(dialog.getByText('배경 추가')).toBeVisible();
-  await dialog.getByLabel('명칭').fill(name);
+  await dialog.getByRole('textbox', { name: '이름', exact: true }).fill(name);
   await dialog.getByTestId('background-file-input').setInputFiles(fixture);
   await expect(dialog.getByText('site-plan.dxf')).toBeVisible();
   await expect(dialog.getByText('레이어 2개', { exact: false })).toBeVisible();
@@ -257,7 +257,7 @@ test('배경 추가 — PNG 는 매핑 단계를 건너뛰고 축척으로 발�
   const dialog = page.getByRole('dialog');
 
   await page.getByRole('button', { name: '추가' }).click();
-  await dialog.getByLabel('명칭').fill(name);
+  await dialog.getByRole('textbox', { name: '이름', exact: true }).fill(name);
   await dialog.getByTestId('background-file-input').setInputFiles(fixture);
   await expect(dialog.getByText('site-plan.png')).toBeVisible();
   // 래스터에는 분류할 레이어가 없다 — 그 사실이 매핑 단계를 지운다.

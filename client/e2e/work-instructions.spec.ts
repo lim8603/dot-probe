@@ -49,7 +49,7 @@ test('작업지시서 — 빈 초안 추가 → 스텝 저장(v1 제자리) → 
   // 기본 원본 = 팩 파일 — 파일 없이는 제출이 잠긴다.
   await expect(dialog.getByRole('button', { name: '추가' })).toBeDisabled();
   await dialog.getByRole('radio', { name: '빈 초안' }).click();
-  await dialog.getByLabel('명칭').fill(name);
+  await dialog.getByRole('textbox', { name: '이름', exact: true }).fill(name);
   await expect(dialog.getByText('빈 초안이 v1 로 섭니다')).toBeVisible();
   await dialog.getByRole('button', { name: '추가' }).click();
   await expect(dialog).toBeHidden();
@@ -158,7 +158,7 @@ test('작업지시서 — 팩 파일 임포트: 서버 PackDetail JSON 왕복 �
     buffer: Buffer.from(JSON.stringify(packFile)),
   });
   await expect(dialog.getByText('스텝 2개')).toBeVisible();
-  await expect(dialog.getByLabel('명칭')).toHaveValue(name);
+  await expect(dialog.getByRole('textbox', { name: '이름', exact: true })).toHaveValue(name);
   await expect(dialog.getByText('임포트한 팩이 v1 로 섭니다')).toBeVisible();
   await dialog.getByRole('button', { name: '추가' }).click();
   await expect(dialog).toBeHidden();

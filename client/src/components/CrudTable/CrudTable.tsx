@@ -343,9 +343,10 @@ export default function CrudTable<T extends { id: string | number }>({
             ...(onRowClick && {
               '& .MuiDataGrid-row': { cursor: 'pointer' },
             }),
-            '& .crud-row--selected': {
-              bgcolor: 'action.selected',
-              '&:hover': { bgcolor: 'action.selected' },
+            // 선택 행 = 옅은 primary 바탕 + 왼쪽 3px 막대(디자인 시스템 `row-select-bar` · 테마의 Mui-selected 와 같은 꼴).
+            '& .crud-row--selected, & .crud-row--selected:hover': {
+              bgcolor: 'probe.bgSelected',
+              boxShadow: (theme) => `inset 3px 0 0 ${theme.palette.primary.main}`,
             },
           }}
         />

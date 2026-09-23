@@ -2,7 +2,8 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Controller, useForm, useWatch } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { z } from 'zod';
-import { Box, Chip, IconButton, MenuItem, Stack, TextField, Tooltip, Typography } from '@mui/material';
+import { Box, Chip, MenuItem, Stack, TextField, Tooltip, Typography } from '@mui/material';
+import RowIconButton from '../../components/CrudTable/RowIconButton';
 import { ContentCopy as CopyIcon, DeleteOutline as DeleteIcon } from '../../components/icons';
 import type { GridColDef } from '@mui/x-data-grid';
 import { useTranslation } from 'react-i18next';
@@ -266,7 +267,10 @@ export default function SolutionsView() {
         // 행 액션 = 복사 · 삭제 한 칸. CrudTable 의 아이콘 칸은 편집 자리까지 100px 을
         // 잡아 452 목록에서 이름 줄을 먹었다 — 이 목록의 편집은 상세 소관이라 둘만 선다.
         field: '_actions',
-        headerName: '',
+        // 마지막 열에는 이름이 선다(🧭 6차 규칙 1) — 다른 원장 목록과 같다.
+        headerName: tc('action.actions'),
+        align: 'center',
+        headerAlign: 'center',
         width: 92,
         sortable: false,
         filterable: false,
@@ -277,35 +281,29 @@ export default function SolutionsView() {
           // 라이브 · 실행 중은 서버가 409 로 막는다 — 누르기 전에 잠근다.
           const deletable = row.lifecycle !== 'live' && !isRunning(row.state);
           return (
-            <Stack direction="row" alignItems="center" sx={{ height: '100%' }}>
-              {/* 복제 = 아이콘 버튼(icon-map §18 `copy`) — 다른 원장 행과 같은 벌. 툴팁이 뜻을 든다. */}
-              <Tooltip title={t('detail.clone')}>
-                <span>
-                  <IconButton
-                    size="small"
-                    disabled={cloning}
-                    aria-label={t('detail.clone')}
-                    // 행 선택까지 번지지 않게 — CrudTable 액션 칸과 같은 규칙.
-                    onClick={(event) => {
-                      event.stopPropagation();
-                      void cloneRow(row);
-                    }}
-                  >
-                    <CopyIcon fontSize="small" />
-                  </IconButton>
-                </span>
-              </Tooltip>
-              <IconButton
-                size="small"
+            // 행 액션 = `RowIconButton`(규칙 38 · icon-map §18 `copy`) — 다른 원장 행과 같은 벌. 클릭은 행 선택까지 번지지 않는다.
+            <Stack direction="row" alignItems="center" spacing={0.5} sx={{ height: '100%' }}>
+              <RowIconButton
+                title={t('detail.clone')}
+                disabled={cloning}
+                onClick={(event) => {
+                  event.stopPropagation();
+                  void cloneRow(row);
+                }}
+              >
+                <CopyIcon />
+              </RowIconButton>
+              <RowIconButton
+                title={tc('action.delete')}
+                color="error"
                 disabled={!deletable}
-                aria-label={tc('action.delete')}
                 onClick={(event) => {
                   event.stopPropagation();
                   deleteRow(row.id);
                 }}
               >
-                <DeleteIcon fontSize="small" />
-              </IconButton>
+                <DeleteIcon />
+              </RowIconButton>
             </Stack>
           );
         },

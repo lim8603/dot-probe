@@ -33,7 +33,7 @@ test('작업양식 — 빈 골격 추가 → 편집에서 골격 검증 게이�
   await expect(dialog.getByText('작업양식 추가')).toBeVisible();
   await dialog.getByRole('radio', { name: '빈 골격' }).click();
   await expect(dialog.getByRole('button', { name: '추가' })).toBeDisabled();
-  await dialog.getByLabel('명칭').fill(name);
+  await dialog.getByRole('textbox', { name: '이름', exact: true }).fill(name);
   await dialog.getByRole('button', { name: '추가' }).click();
   await expect(dialog).toBeHidden();
 
@@ -146,7 +146,7 @@ test('작업양식 — JSON 임포트: 골격 배열 파일 → 스텝 · 자리
     ),
   });
   await expect(dialog.getByText('총 3개 스텝')).toBeVisible();
-  await expect(dialog.getByLabel('명칭')).toHaveValue(name);
+  await expect(dialog.getByRole('textbox', { name: '이름', exact: true })).toHaveValue(name);
   await expect(dialog.getByLabel('설명')).toHaveValue('야간 반송');
   await dialog.getByRole('button', { name: '추가' }).click();
   await expect(dialog).toBeHidden();
