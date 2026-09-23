@@ -491,7 +491,7 @@ export default function RewindBar({
               borderRadius: '7px',
               fontSize: '12.5px',
               fontWeight: 700,
-              color: '#fff',
+              color: 'primary.contrastText',
               bgcolor: 'primary.main',
               boxShadow: '0 1px 4px rgba(0,0,0,.18)',
               gap: '6px',

@@ -448,7 +448,7 @@ export default function RetentionSettings({
               data-retention-applied
               icon={<CheckIcon sx={{ fontSize: 13 }} />}
               label={t('retention.applied', { stamp })}
-              sx={{ height: 26, fontSize: 12, fontWeight: 700, color: '#fff' }}
+              sx={{ height: 26, fontSize: 12, fontWeight: 700 }}
             />
           )}
           {banner === 'fail' && (

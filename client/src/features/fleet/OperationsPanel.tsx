@@ -388,7 +388,7 @@ export default function OperationsPanel({
                 px: 0.5,
                 borderRadius: '9px',
                 bgcolor: 'error.main',
-                color: '#fff',
+                color: 'error.contrastText',
                 fontSize: 10,
                 fontWeight: 700,
                 fontVariantNumeric: 'tabular-nums',

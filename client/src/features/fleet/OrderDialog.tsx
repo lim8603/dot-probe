@@ -647,7 +647,7 @@ export default function OrderDialog({ open, onClose, robots, solutionId, onSubmi
                               border: '1px solid',
                               borderColor: on ? 'primary.main' : 'divider',
                               bgcolor: on ? 'primary.main' : 'transparent',
-                              color: '#fff',
+                              color: 'primary.contrastText',
                               fontSize: 11,
                               lineHeight: 1,
                             }}
