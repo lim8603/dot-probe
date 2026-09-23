@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Box, Button, Chip, MenuItem, Stack, TextField, Typography } from '@mui/material';
+import { Button, Chip, MenuItem, Stack, TextField, Typography } from '@mui/material';
 import type { GridColDef } from '@mui/x-data-grid';
 import { useTranslation } from 'react-i18next';
 import CrudTable from '../../components/CrudTable/CrudTable';
@@ -7,6 +7,7 @@ import MasterDetailLayout from '../../components/CrudTable/MasterDetailLayout';
 import MasterDetailShell from '../../components/CrudTable/MasterDetailShell';
 import CrudFormDialog from '../../components/CrudForm/CrudFormDialog';
 import ConfirmDeleteDialog from '../../components/CrudForm/ConfirmDeleteDialog';
+import EditToggleBar from '../../components/master/EditToggleBar';
 import { useCrudResource } from '../../hooks/useCrudResource';
 import { useCrudGridModels } from '../../hooks/useCrudGridModels';
 import { useDebouncedCallback } from '../../hooks/useDebouncedCallback';
@@ -61,7 +62,10 @@ export default function SwPackagesPanel({ scope, onDrill }: SwPanelProps) {
   const { organizations } = useOrganizations();
 
   const [draft, setDraft] = useState<PackageDraft | null>(null);
-  /** 편집 중인 계열 id — `null` 이면 신규 등록이다. */
+  /**
+   * 편집 중인 계열 id — `null` 이면 신규 등록(다이얼로그)이다. 편집은 카드 안이다(규칙 13 · TASK-189 A7):
+   * 같은 초안을 쓰고, 격자의 제조사 · 설명 칸이 입력으로 풀린다.
+   */
   const [editingId, setEditingId] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [deleting, setDeleting] = useState<SwPackage | null>(null);
@@ -131,6 +135,11 @@ export default function SwPackagesPanel({ scope, onDrill }: SwPanelProps) {
     [t],
   );
 
+  const inlineEditing = !!selected && editingId === selected.id && draft !== null;
+  function closeDraft() {
+    setDraft(null);
+    setEditingId(null);
+  }
   function submit() {
     if (!draft) return;
     setSaving(true);
@@ -142,7 +151,7 @@ export default function SwPackagesPanel({ scope, onDrill }: SwPanelProps) {
     };
     const done = editingId ? crud.update(editingId, body) : crud.create(body);
     done
-      .then(() => setDraft(null))
+      .then(closeDraft)
       .catch(() => {
         /* 실패 토스트는 useCrudResource 가 낸다 — 입력은 유지한다 */
       })
@@ -204,6 +213,17 @@ export default function SwPackagesPanel({ scope, onDrill }: SwPanelProps) {
           selected ? (
             <MasterDetailShell
               title={selected.name}
+              editing={inlineEditing}
+              footer={
+                inlineEditing ? (
+                  <EditToggleBar
+                    note={t('software.packages.form.editNote')}
+                    onCancel={closeDraft}
+                    onSave={submit}
+                    saving={saving}
+                  />
+                ) : undefined
+              }
               titleAdornment={
                 <Chip
                   size="small"
@@ -233,6 +253,14 @@ export default function SwPackagesPanel({ scope, onDrill }: SwPanelProps) {
                   // 그 둘을 겹쳐 두었던 것이 「조직이 섞인다」를 만들었다 (#146).
                   label: t('software.packages.manufacturer'),
                   value: selected.manufacturer_name ?? null,
+                  editor:
+                    inlineEditing && draft ? (
+                      <OrganizationSelect
+                        organizations={organizations}
+                        value={draft.manufacturer_id}
+                        onChange={(value) => setDraft({ ...draft, manufacturer_id: value })}
+                      />
+                    ) : undefined,
                 },
                 {
                   // 배너 순서 = 제조사 · 분류 · 지원 OS · … (🧭 5차).
@@ -264,6 +292,25 @@ export default function SwPackagesPanel({ scope, onDrill }: SwPanelProps) {
                   label: t('swPackages.columns.createdAt'),
                   value: new Date(selected.created_at).toLocaleDateString(),
                 },
+                // 설명은 읽기에서 부제가 들고, 편집 중에만 격자 칸으로 선다.
+                ...(inlineEditing && draft
+                  ? [
+                      {
+                        label: t('swPackages.detail.description'),
+                        value: '',
+                        editor: (
+                          <TextField
+                            fullWidth
+                            multiline
+                            minRows={2}
+                            label={t('swPackages.detail.description')}
+                            value={draft.description}
+                            onChange={(e) => setDraft({ ...draft, description: e.target.value })}
+                          />
+                        ),
+                      },
+                    ]
+                  : []),
               ]}
             >
               <Typography variant="subtitle2" sx={{ mb: 1.25 }}>
@@ -315,11 +362,11 @@ export default function SwPackagesPanel({ scope, onDrill }: SwPanelProps) {
       />
 
       <CrudFormDialog
-        open={draft !== null}
-        title={t(editingId ? 'software.packages.form.editTitle' : 'software.packages.form.addTitle')}
+        open={draft !== null && editingId === null}
+        title={t('software.packages.form.addTitle')}
         saving={saving}
         footerCaption={t('software.packages.form.permissionNote')}
-        onClose={() => setDraft(null)}
+        onClose={closeDraft}
         onSubmit={(e) => {
           e.preventDefault();
           submit();
@@ -327,21 +374,6 @@ export default function SwPackagesPanel({ scope, onDrill }: SwPanelProps) {
       >
         {draft && (
           <Stack spacing={2}>
-            {editingId && (
-              <Box
-                sx={{
-                  px: 1.5,
-                  py: 1,
-                  borderRadius: 1,
-                  bgcolor: 'action.hover',
-                  fontSize: 12.5,
-                  color: 'text.secondary',
-                  lineHeight: 1.6,
-                }}
-              >
-                {t('software.packages.form.editNote')}
-              </Box>
-            )}
             <TextField
               autoFocus={!editingId}
               required
@@ -349,8 +381,6 @@ export default function SwPackagesPanel({ scope, onDrill }: SwPanelProps) {
               size="small"
               label={t('software.packages.columns.name')}
               helperText={t('software.packages.form.nameHelp')}
-              // 계열 이름은 정체다 — 편집에서는 읽기만 한다.
-              disabled={editingId !== null}
               value={draft.name}
               onChange={(e) => setDraft({ ...draft, name: e.target.value })}
             />
@@ -361,7 +391,6 @@ export default function SwPackagesPanel({ scope, onDrill }: SwPanelProps) {
               size="small"
               label={t('software.packages.columns.target')}
               helperText={t('software.packages.form.targetHelp')}
-              disabled={editingId !== null}
               value={draft.target_device_type}
               onChange={(e) =>
                 setDraft({ ...draft, target_device_type: e.target.value as SwTargetDeviceType })
