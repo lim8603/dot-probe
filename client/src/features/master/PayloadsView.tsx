@@ -7,6 +7,7 @@ import {
   Box,
   Chip,
   FormControlLabel,
+  InputAdornment,
   MenuItem,
   Stack,
   Switch,
@@ -292,7 +293,7 @@ export default function PayloadsView() {
           label={label}
           error={!!fieldState.error}
           helperText={fieldState.error?.message}
-          slotProps={{ input: { inputMode: 'decimal', endAdornment: <Typography variant="caption" color="text.disabled">{unit}</Typography> } }}
+          slotProps={{ input: { inputMode: 'decimal', endAdornment: <InputAdornment position="end" className="probe-unit">{unit}</InputAdornment> } }}
         />
       )}
     />

@@ -4,6 +4,22 @@ import { Edit as EditIcon } from '../icons';
 import { useTranslation } from 'react-i18next';
 
 /** 상세 속성 한 칸 — 시안 `attrBox` 의 키/값 쌍. */
+/**
+ * 격자 칸 · 머리 편집기 안의 입력 라벨은 **보이지 않게만** 숨긴다 — 칸 라벨이 이미 위에 서 있어 둘이면
+ * 겹쳐 읽힌다(A8 라벨-위 뒤 #212). 접근성 이름은 남는다(낭독기 · `getByLabel`).
+ */
+const HIDE_FIELD_LABEL = {
+  '& .MuiFormControl-root > .MuiInputLabel-root': {
+    position: 'absolute',
+    width: 1,
+    height: 1,
+    overflow: 'hidden',
+    clip: 'rect(0 0 0 0)',
+    whiteSpace: 'nowrap',
+    m: 0,
+  },
+} as const;
+
 export interface DetailAttribute {
   label: string;
   /** 값이 없으면 `—` 로 자리를 지킨다 — 칸이 사라지면 다른 모델과 줄이 어긋난다. */
@@ -120,7 +136,7 @@ export default function MasterDetailShell({
           {/* 좁은 카드에서는 칩이 제목 아래 줄로 내려간다 — 제목이 칩과 폭을 다투지 않는다(B62). */}
           <Stack direction="row" alignItems="center" useFlexGap sx={{ flexWrap: 'wrap', columnGap: 1.25, rowGap: 0.5 }}>
             {headerEditor ? (
-              <Box sx={{ flex: 1, minWidth: 0 }}>{headerEditor}</Box>
+              <Box sx={{ flex: 1, minWidth: 0, ...HIDE_FIELD_LABEL }}>{headerEditor}</Box>
             ) : (
               // 실제 제목 요소로 낸다(h2). 스타일만 준 <p> 는 크게 보일 뿐
               // 접근성 트리에서는 본문 문단이라, 화면 낭독기의 제목 이동에도
@@ -229,7 +245,7 @@ export default function MasterDetailShell({
                   )}
                 </Typography>
                 {attr.editor ? (
-                  <Box>{attr.editor}</Box>
+                  <Box sx={HIDE_FIELD_LABEL}>{attr.editor}</Box>
                 ) : (
                   <Typography
                     noWrap

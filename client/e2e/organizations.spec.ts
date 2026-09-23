@@ -47,11 +47,14 @@ test('조직 CRUD — 필수 검증 + 생성/편집/삭제 + 라벨 결속', asy
   await expect(rowByName(page, name)).toBeVisible();
 
   // ── 편집 (명칭 변경) ──────────────────────────────────────────────────────
-  await rowByName(page, name).getByRole('button', { name: '편집' }).click();
-  await expect(dialog.getByText('조직 편집')).toBeVisible();
-  await dialog.getByLabel('명칭').fill(renamed);
-  await dialog.getByRole('button', { name: '저장' }).click();
-  await expect(dialog).toBeHidden();
+  // 편집 = 카드 안(규칙 13 · TASK-189 A7) — 행에는 편집 아이콘이 없다.
+  await expect(rowByName(page, name).getByRole('button', { name: '편집' })).toHaveCount(0);
+  await rowByName(page, name).click();
+  await page.getByTestId('detail-edit').click();
+  await expect(page.getByTestId('detail-editing')).toBeVisible();
+  await page.getByRole('textbox', { name: '명칭' }).fill(renamed);
+  await page.getByTestId('edit-toggle-save').click();
+  await expect(page.getByTestId('detail-editing')).toBeHidden();
   await page.getByPlaceholder('이름으로 검색…').fill(renamed);
   await expect(rowByName(page, renamed)).toBeVisible();
 

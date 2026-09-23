@@ -29,7 +29,10 @@ import { useCrudGridModels } from '../../hooks/useCrudGridModels';
 import { useDebouncedCallback } from '../../hooks/useDebouncedCallback';
 import { useMasterDetailSelection } from '../../hooks/useMasterDetailSelection';
 import { usePermission } from '../auth/usePermission';
-import { type components } from '../../api/types';
+import { ApiError, type components } from '../../api/types';
+import { useAppDispatch } from '../../app/hooks';
+import { notificationEnqueued } from '../ui/uiSlice';
+import EditToggleBar from '../../components/master/EditToggleBar';
 import OrganizationDeleteBlockedDialog from './OrganizationDeleteBlockedDialog';
 import {
   ORGANIZATION_ENTITIES,
@@ -77,6 +80,8 @@ const EMPTY_FORM: OrgFormValues = {
  */
 export default function OrganizationsView() {
   const { t, i18n } = useTranslation('solution');
+  const { t: tc } = useTranslation('common');
+  const dispatch = useAppDispatch();
   const navigate = useNavigate();
   const canWrite = usePermission('solution:write');
   const crud = useCrudResource<Organization, UpsertOrganization>('organizations');
@@ -112,7 +117,22 @@ export default function OrganizationsView() {
     },
     [form],
   );
+  // 다이얼로그는 생성 · 삭제 확인만 — 편집은 카드 안이다(규칙 13 · TASK-189 A7).
   const edit = useCrudEditDialog<Organization, UpsertOrganization>(crud, resetForm);
+
+  const [editingFor, setEditingFor] = useState<string | null>(null);
+  const [inlineSaving, setInlineSaving] = useState(false);
+  const editing = !!selected && editingFor === selected.id;
+  const startEdit = () => {
+    if (!selected || !canWrite) return;
+    resetForm(selected);
+    setEditingFor(selected.id);
+  };
+  const cancelEdit = () => setEditingFor(null);
+  const openCreate = () => {
+    setEditingFor(null);
+    edit.openCreate();
+  };
 
   const { patchFilter } = crud;
   const onNameFilterChange = useDebouncedCallback((value: string) => {
@@ -215,16 +235,49 @@ export default function OrganizationsView() {
     [t],
   );
 
-  const onSubmit = form.handleSubmit(async (values) => {
-    const body: UpsertOrganization = {
-      name: values.name,
-      code: values.code.trim() || null,
-      location: values.location.trim() || null,
-      description: values.description.trim() || null,
-      state: values.state,
-    };
-    await edit.submit(body);
+  const bodyOf = (values: OrgFormValues): UpsertOrganization => ({
+    name: values.name,
+    code: values.code.trim() || null,
+    location: values.location.trim() || null,
+    description: values.description.trim() || null,
+    state: values.state,
   });
+  const onSubmit = form.handleSubmit(async (values) => {
+    await edit.submit(bodyOf(values));
+  });
+  const saveInline = form.handleSubmit(async (values) => {
+    if (!selected) return;
+    setInlineSaving(true);
+    try {
+      // 낙관적 잠금: 카드가 보여 준 행과 서버 행이 같을 때만 그 ETag 로 쓴다(운반물 카드와 같은 뜻).
+      const { data, etag } = await crud.getForEdit(selected.id);
+      if (data.updated_at !== selected.updated_at) {
+        dispatch(notificationEnqueued(tc('crud.conflictTitle'), 'warning'));
+        setEditingFor(null);
+        crud.refresh();
+        return;
+      }
+      await crud.update(selected.id, bodyOf(values), etag);
+      setEditingFor(null);
+    } catch (error) {
+      if (error instanceof ApiError && error.status === 412) {
+        dispatch(notificationEnqueued(tc('crud.conflictTitle'), 'warning'));
+        setEditingFor(null);
+        crud.refresh();
+      }
+    } finally {
+      setInlineSaving(false);
+    }
+  });
+
+  /** 편집 중 격자 칸의 입력 — 라벨은 칸이 든다(셸이 입력 라벨을 보이지 않게 둔다). */
+  const textEditor = (name: 'code' | 'location' | 'description', label: string) => (
+    <Controller
+      name={name}
+      control={form.control}
+      render={({ field }) => <TextField {...field} fullWidth label={label} />}
+    />
+  );
 
   return (
     <Box sx={{ p: 2, height: '100%', boxSizing: 'border-box' }}>
@@ -249,8 +302,7 @@ export default function OrganizationsView() {
             toolbarSlot={
               <SearchField placeholder={t('organizations.filterPlaceholder')} onChange={onNameFilterChange} />
             }
-            onAdd={canWrite ? edit.openCreate : undefined}
-            onEdit={canWrite ? (id) => void edit.openEdit(id) : undefined}
+            onAdd={canWrite ? openCreate : undefined}
             onDelete={canWrite ? (id) => void onDeleteRequested(String(id)) : undefined}
           />
         }
@@ -259,12 +311,37 @@ export default function OrganizationsView() {
             <MasterDetailShell
               title={selected.name}
               titleAdornment={
-                <Chip
-                  size="small"
-                  label={t(`organizations.states.${stateKey(selected.state)}`)}
-                  color={selected.state === 'Active' ? 'success' : 'default'}
-                  variant={selected.state === 'Active' ? 'filled' : 'outlined'}
-                />
+                !editing ? (
+                  <Chip
+                    size="small"
+                    label={t(`organizations.states.${stateKey(selected.state)}`)}
+                    color={selected.state === 'Active' ? 'success' : 'default'}
+                    variant={selected.state === 'Active' ? 'filled' : 'outlined'}
+                  />
+                ) : undefined
+              }
+              headerEditor={
+                editing ? (
+                  <Controller
+                    name="name"
+                    control={form.control}
+                    render={({ field, fieldState }) => (
+                      <TextField
+                        {...field}
+                        fullWidth
+                        label={t('organizations.form.name')}
+                        error={!!fieldState.error}
+                        helperText={fieldState.error?.message}
+                      />
+                    )}
+                  />
+                ) : undefined
+              }
+              editing={editing}
+              footer={
+                editing ? (
+                  <EditToggleBar onCancel={cancelEdit} onSave={() => void saveInline()} saving={inlineSaving} />
+                ) : undefined
               }
               // 시안 `OrgMasterDetail` 부제 = 「코드 · 생성일 YYYY-MM-DD」.
               subtitle={[
@@ -273,17 +350,47 @@ export default function OrganizationsView() {
               ]
                 .filter(Boolean)
                 .join(' · ')}
-              onEdit={canWrite ? () => void edit.openEdit(selected.id) : undefined}
+              onEdit={canWrite ? startEdit : undefined}
               attributes={[
-                { label: t('organizations.columns.code'), value: selected.code },
-                { label: t('organizations.columns.location'), value: selected.location },
                 {
-                  label: t('organizations.columns.createdAt'),
-                  value: new Date(selected.created_at).toLocaleDateString(i18n.language),
+                  label: t('organizations.columns.code'),
+                  value: selected.code,
+                  editor: editing ? textEditor('code', t('organizations.form.code')) : undefined,
                 },
+                {
+                  label: t('organizations.columns.location'),
+                  value: selected.location,
+                  editor: editing ? textEditor('location', t('organizations.form.location')) : undefined,
+                },
+                // 상태는 편집 중에만 칸으로 선다(읽기는 제목 옆 칩) — 비활성 조직을 다시 살리는 자리다.
+                editing
+                  ? {
+                      label: t('organizations.form.state'),
+                      value: '',
+                      editor: (
+                        <Controller
+                          name="state"
+                          control={form.control}
+                          render={({ field }) => (
+                            <TextField {...field} select fullWidth label={t('organizations.form.state')}>
+                              <MenuItem value="Active">{t('organizations.states.Active')}</MenuItem>
+                              <MenuItem value="Inactive">{t('organizations.states.Inactive')}</MenuItem>
+                            </TextField>
+                          )}
+                        />
+                      ),
+                    }
+                  : {
+                      label: t('organizations.columns.createdAt'),
+                      value: new Date(selected.created_at).toLocaleDateString(i18n.language),
+                    },
                 // 설명은 한 줄이다(시안: "이 조직을 읽는 사람에게 필요한 한 줄") —
                 // 옛 「메모」처럼 본문 절이 아니라 격자의 네 번째 칸.
-                { label: t('organizations.form.description'), value: selected.description },
+                {
+                  label: t('organizations.form.description'),
+                  value: selected.description,
+                  editor: editing ? textEditor('description', t('organizations.form.description')) : undefined,
+                },
               ]}
             >
 
