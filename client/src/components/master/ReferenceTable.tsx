@@ -6,28 +6,29 @@ import { fs } from '../../theme/tokens';
 export interface ReferenceRow {
   solutionId: string;
   solutionName: string;
-  /** `draft` | `live` | `retired` */
+  /** `draft` | `live` | `retired`. */
   lifecycle: string;
-  /** 핀한 버전 — 초안은 `null`(승격 때 머리를 핀한다 → 「예정」). */
+  /** Pinned version; `null` for drafts, which pin the head on promotion (shown as planned). */
   version: number | null;
-  /** 행 끝 한 마디(규약 = 「n대」 배치 수). */
+  /** Trailing note, e.g. a protocol's placement count. */
   note?: string;
 }
 
 /**
- * 「참조 솔루션」 표 — 넷(배경 · 규약 · 작업지시서 · 작업양식)이 같은 표를 쓴다
- * (디자인 A 답: 솔루션 · 상태 · 핀 버전). 핀이 최신보다 낮으면 ↑(경고색 + 글자)가 붙는다 —
- * 재핀은 솔루션 상세에서 한다. 버전 탭의 「참조 n」과 **같은 목록**에서 나온 숫자여야 한다.
+ * Referencing-solutions table shared by backgrounds, protocols, work instructions and job
+ * templates: solution, state, pinned version. A pin older than the latest gets an up arrow;
+ * re-pinning happens on the solution. Counts must come from the same list as the version
+ * tab's reference column.
  */
 export default function ReferenceTable({
   rows,
   error,
   latest,
 }: {
-  /** `null` = 불러오는 중. */
+  /** `null` while loading. */
   rows: ReferenceRow[] | null;
   error?: string | null;
-  /** 최신(머리) 버전 — 이보다 낮은 핀에 ↑. */
+  /** Latest (head) version; lower pins get the up arrow. */
   latest?: number | null;
 }) {
   const { t } = useTranslation('solution');
@@ -56,7 +57,6 @@ export default function ReferenceTable({
   const hasNote = rows.some((r) => r.note);
 
   return (
-    // 참조 표 = 테두리 카드 + 머리(시안 `refTable` · TASK-189 A9) — 카드 본문 위에 맨 표가 떠 있지 않다.
     <Box sx={{ border: 1, borderColor: 'divider', borderRadius: 1.5, overflow: 'hidden' }}>
     <Table aria-label={t('references.title')} sx={{ '& td, & th': { whiteSpace: 'nowrap', px: 1.25 } }}>
       <TableHead>
@@ -94,7 +94,7 @@ export default function ReferenceTable({
                 {row.version == null ? (
                   <Chip variant="outlined" label={t('references.pending')} sx={{ height: 20, fontSize: fs.tag, borderStyle: 'dashed' }} />
                 ) : outdated ? (
-                  // ↑ = 최신보다 낮은 핀 — 글자로도 말한다(색만으로 뜻을 싣지 않는다).
+                  // The arrow is also spelled out; color alone never carries meaning.
                   <Tooltip title={t('references.outdatedHint', { latest })}>
                     <Box component="span" sx={{ color: 'warning.main', fontWeight: 700 }}>
                       v{row.version} ↑

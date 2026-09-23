@@ -8,17 +8,16 @@ import { fs } from '../../theme/tokens';
 export interface SwapOption {
   id: string;
   name: string;
-  /** 이름 아래 한 줄 — 제원 요약(구동 방식 · 적재 자리 / 치수 · 중량 · 적재 방식). */
+  /** One line under the name: a spec summary (drive and load slots, or dimensions, weight and handling). */
   meta?: string;
-  /** 범용(시스템 제공) 행 — 칩으로 표시. */
+  /** Generic (system-provided) row, shown with a chip. */
   generic?: boolean;
 }
 
 /**
- * 개체의 타입을 바꾸는 다이얼로그(ADR-069 · 시안 `RobotMasterDetail` · `PayloadMasterDetail`
- * 「모델 교체」 · 「타입 교체」 — 설비 「타입 교체」와 같은 꼴). 후보 목록에서 하나를 고르면
- * 주 버튼이 「교체」로 바뀐다. 무엇이 후보인지(같은 종류 · 실물만)는 호출자가 거른다 —
- * 서버가 같은 규칙으로 다시 거부하므로 여기서는 고르기만 한다.
+ * Dialog that swaps an instance's type or model. Picking a candidate turns the primary
+ * button into "Swap". The caller filters candidates (same kind, real types only); the server
+ * enforces the same rule, so this dialog only picks. See ADR-069.
  */
 export default function TypeSwapDialog({
   open,
@@ -36,10 +35,10 @@ export default function TypeSwapDialog({
   open: boolean;
   title: string;
   subtitle: string;
-  /** 바뀌지 않는 것 · 호환돼야 하는 것을 한 줄로. */
+  /** One line on what stays and what must be compatible. */
   note: string;
   emptyText: string;
-  /** 고른 것이 없을 때의 주 버튼 라벨. */
+  /** Primary button label while nothing is picked. */
   pickLabel: string;
   applyLabel: string;
   options: SwapOption[];
@@ -48,7 +47,7 @@ export default function TypeSwapDialog({
   onApply: (id: string) => void;
 }) {
   const { t: tc } = useTranslation('common');
-  // 고른 것은 닫히거나 적용될 때 지운다 — 다음에 열 때 지난 선택이 남지 않게.
+  // Clear the pick on close or apply so the next open starts fresh.
   const [picked, setPicked] = useState<string | null>(null);
   const close = () => {
     setPicked(null);

@@ -23,37 +23,36 @@ import { fs } from '../../theme/tokens';
 import { formatDateTime } from '../../lib/dateFormat';
 
 export interface VersionTabProps {
-  /** 최신이 첫 행이어야 한다([[sortNewestFirst]]) — 첫 행이 「현재」다. `null` = 불러오는 중. */
+  /** Newest first ({@link sortNewestFirst}); the first row is the current version. `null` while loading. */
   rows: VersionRow[] | null;
   error?: string | null;
-  /** 표의 접근성 이름 — 「발행 배경 버전」처럼 도메인이 정한다. */
+  /** Accessible name of the table, chosen by the domain. */
   label: string;
-  /** 되돌리기를 내놓을지 — 권한 + 시스템 규약 아님은 호출자가 판정한다. */
+  /** Whether to offer restore; the caller checks permission and that the item is not a system template. */
   canRestore: boolean;
   /**
-   * 되돌린 결과가 무엇이 되는지 — 다이얼로그가 그대로 말한다. 규약 · 작업지시서는
-   * 핀 없으면 머리 번호 그대로 제자리(`bump: false`), 핀 있으면 `v{next}`. 배경 ·
-   * 작업양식은 늘 `bump: true`(서버 규칙 — 화면은 알릴 뿐이다).
+   * What a restore produces, stated as-is by the dialog. Protocols and work instructions stay
+   * in place (`bump: false`) unless pinned, then become `v{next}`; backgrounds and job
+   * templates always bump. The server decides; the UI only announces.
    */
   restoreOutcome: { bump: true; next: number } | { bump: false; head: number };
-  /** 되돌리기 실행 — 실패 토스트는 호출자가, 다이얼로그는 성공 시 닫힌다. */
+  /** Runs the restore. The caller shows failure toasts; the dialog closes on success. */
   onRestore: (row: VersionRow) => Promise<void>;
-  /** 서버 상한 때문에 목록이 잘렸을 때 한 줄 알림. */
+  /** One-line notice when the server capped the list. */
   truncated?: boolean;
   /**
-   * 행의 「편집」 — 그 버전에서 출발하는 편집기가 있는 도메인만 준다(지금은 배경 · 디자인 6차 g).
-   * `blocked` 가 사유를 돌려주면 꺼진 아이콘 + 그 사유다(지울 수 없는 행과 같은 규칙).
+   * Row "edit" action, for domains with an editor that starts from a version (backgrounds).
+   * When `blocked` returns a reason, the icon is disabled with that reason as tooltip.
    */
   rowEdit?: { onEdit: (row: VersionRow) => void; blocked?: (row: VersionRow) => string | null };
 }
 
 /**
- * 「버전」 탭 — 넷(배경 · 규약 · 작업지시서 · 작업양식)이 같은 표를 쓴다 (ADR-065 Amendment 1 ·
- * 시안 `*MasterDetail` 버전 탭 · TASK-177 S1).
+ * Version tab shared by backgrounds, protocols, work instructions and job templates.
  *
- * 열 = 버전 · 발행 시각 · 발행자 · 출처 · 참조 n. 첫 행은 「현재」 칩, 옛 행은
- * 「이 버전으로 되돌리기」 — 확인만 받는다(결정 9: 설명 칸 없음). 되돌리면 옛 본문이
- * 머리가 되고 출처에 「v{n} 에서 복원」이 선다. 옛 행은 지워지지 않는다.
+ * Columns: version, published at, published by, origin, references. The first row carries a
+ * "current" chip; older rows offer a confirm-only restore. Restoring makes the old content
+ * the head with origin "restored from v{n}"; old rows are never deleted. See ADR-065.
  */
 export default function VersionTab({
   rows,
@@ -78,7 +77,7 @@ export default function VersionTab({
       await onRestore(target);
       setTarget(null);
     } catch {
-      // 실패는 호출자의 토스트 — 다이얼로그는 남겨 다시 시도할 수 있게 한다.
+      // Failures are toasted by the caller; the dialog stays open for a retry.
     } finally {
       setBusy(false);
     }
@@ -105,8 +104,7 @@ export default function VersionTab({
     );
   } else {
     body = (
-      // 카드 폭(≈560px)에 여섯 칸이 한 줄로 서야 한다 — 칸은 줄바꿈하지 않고, 좁으면 표가
-      // 가로로 스크롤한다(시안 verHeadRow: 70 · 106 · 76 · 1fr · 44 · 126).
+      // Six columns must fit the ~560px card on one line: cells never wrap, the table scrolls sideways.
       <Box sx={{ overflowX: 'auto' }}>
       <Table aria-label={label} sx={{ '& td, & th': { whiteSpace: 'nowrap', px: 1.25 } }}>
         <TableHead>
@@ -150,7 +148,6 @@ export default function VersionTab({
                       <EditIcon />
                     </RowIconButton>
                   )}
-                  {/* 되돌리기 = 아이콘 버튼 28(icon-map §18 `rollback` — 되감기 `history` 와 다른 도형: 이것은 쓰기다). 툴팁이 뜻을 든다. */}
                   {canRestore && !current && (
                     <RowIconButton title={t('versions.restore')} onClick={() => setTarget(row)}>
                       <RestoreIcon />
@@ -175,7 +172,6 @@ export default function VersionTab({
         </Typography>
       )}
 
-      {/* 되돌리기 = 확인만(결정 9) — 입력 칸 없이, 결과가 무엇이 되는지 한 줄. */}
       <Dialog open={!!target} onClose={busy ? undefined : () => setTarget(null)} maxWidth="xs" fullWidth>
         <DialogTitle>{t('versions.restoreTitle', { version: target?.version })}</DialogTitle>
         <DialogContent>

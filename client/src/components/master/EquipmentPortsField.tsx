@@ -13,15 +13,15 @@ import PortProtocolField from './PortProtocolField';
 type Protocol = components['schemas']['Protocol'];
 
 /**
- * 설비 개체의 **포트 절** (ADR-066 결정 4 · 5 · ADR-063 Amendment 1) — 개체가 소유하는 포트의
- * 값을 고친다. 포트의 **수와 배치**는 타입이 정한다 — 이 절은 더하거나 지우지 않는다.
+ * Port section of an equipment instance: edits the values of ports the instance owns.
+ * The number and layout of ports come from the type; this section never adds or removes one.
  *
- * 표시는 타입 추가 · 편집기와 **같은 조각**이다(`PortLayout` · 디자인 4차 M1 · M6): 타입이
- * 셀 구조면 격자, 아니면 행 목록이고 행 끝 꼬리가 규약을 든다. 고른 포트의 속성은 늘 표시
- * **바로 아래** 한 자리다(M10).
+ * Renders through the same `PortLayout` as the type editor and layout editor: a grid for cell
+ * structures, otherwise rows whose tail shows the protocol. The picked port's properties sit
+ * directly below.
  *
- * 통신 ID 는 **규약 매체가 RF 일 때만** 선다 — IR 은 마주봄이 주소다(ADR-061 · 규칙 24).
- * 읽기에서 고른 포트는 라벨 왼쪽 · 값 오른쪽 행으로 읽는다(규칙 36) — 입력칸은 편집 중에만 선다.
+ * The communication ID appears only when the protocol's medium is RF; for IR, facing each
+ * other is the address. See ADR-066 and ADR-063.
  */
 export default function EquipmentPortsField({
   value,
@@ -33,17 +33,17 @@ export default function EquipmentPortsField({
   value: EquipmentPort[];
   onChange: (next: EquipmentPort[]) => void;
   editable: boolean;
-  /** 표준 템플릿 + 이 개체 조직의 규약 (`useProtocolCatalog`). */
+  /** Standard templates plus the protocols of this instance's organization (`useProtocolCatalog`). */
   protocols: Protocol[];
-  /** 개체 타입의 포트 배열 — 칸의 위치를 든다. 키가 맞지 않으면 키 순서의 행 목록으로 그린다. */
+  /** Port array of the instance's type, which carries cell positions. Falls back to rows in key order when keys do not match. */
   geometry?: CellArray;
 }) {
   const { t } = useTranslation('solution');
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
-  // 여러 개를 골랐으면 값은 **먼저 고른 칸**이 대표로 보인다 — 고친 것은 고른 전부에 간다.
+  // The first picked port represents the selection; edits apply to every picked port.
   const selected = value.find((p) => p.id === selectedIds[0]) ?? null;
   const portOf = (id: string) => value.find((p) => p.id === id);
-  /** 고른 칸들의 오프셋이 갈리는가 — 갈리면 대표값 대신 「여러 값」이 선다(🧭 2026-09-20 답 2). */
+  /** Whether picked ports disagree on offset; if so the field shows "multiple values". */
   const offsetMixed =
     selectedIds.length > 1 &&
     new Set(selectedIds.map((id) => JSON.stringify(portOf(id)?.offset ?? null))).size > 1;
@@ -59,7 +59,7 @@ export default function EquipmentPortsField({
 
   const protocolOf = (port: EquipmentPort) =>
     port.direct_comm ? protocols.find((p) => p.id === port.direct_comm?.protocol_id) : undefined;
-  /** 카탈로그를 못 읽었어도 규약이 붙어 있으면 그 사실은 말한다(이름 대신 축약 id). */
+  /** Names an attached protocol even when the catalog failed to load (short id instead of name). */
   const protocolName = (port: EquipmentPort) =>
     protocolOf(port)?.name ?? (port.direct_comm ? port.direct_comm.protocol_id.slice(0, 8) : null);
   const usesCommId = (port: EquipmentPort) => protocolOf(port)?.medium === 'RF';
@@ -181,7 +181,7 @@ export default function EquipmentPortsField({
               label={selectedIds.length > 1 ? t('cellArray.selectedCount', { count: selectedIds.length }) : selected.id}
 
             />
-            {/* 별칭은 한꺼번에 덮어쓸 값이 아니다 — 잠그는 대신 행째로 걷는다(CellArrayField 와 같은 규칙). */}
+            {/* Labels are not bulk-editable, so the row hides while several ports are picked (as in CellArrayField). */}
             {selectedIds.length === 1 && (
               <TextField
                 label={t('equipments.instances.ports.alias')}
@@ -205,7 +205,6 @@ export default function EquipmentPortsField({
             />
           </Stack>
 
-          {/* 방향 · 오프셋 = 그 실물의 사실이라 개체가 든다(ADR-066 결정 5). */}
           <Stack direction="row" spacing={1} alignItems="flex-start" flexWrap="wrap" useFlexGap>
             <PortDirectionField
               value={directionOf(selected.direction)}
@@ -220,7 +219,7 @@ export default function EquipmentPortsField({
             />
           </Stack>
 
-          {/* 규약과 통신 ID 는 한 축이다 — 매체가 RF 인 규약에서만 주소가 뜻을 갖는다. */}
+          {/* Protocol and communication ID go together: an address only means something for RF protocols. */}
           <Stack direction="row" spacing={1} alignItems="flex-start" flexWrap="wrap" useFlexGap>
             <PortProtocolField
               value={selected.direct_comm}

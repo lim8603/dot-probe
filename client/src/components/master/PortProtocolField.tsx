@@ -10,13 +10,13 @@ import { unitAdornment } from './withUnit';
 type Protocol = components['schemas']['Protocol'];
 
 /**
- * 한 포트의 **규약** (ADR-063 Amendment 1 결정 8) — 규약 하나를 고르고, 단계별 타임아웃을
- * 이 포트에만 다르게 둘 수 있다. 규약 **본문**은 기준정보 「규약」이 들고 여기서는 참조만
- * 한다: 콤보 항목 꼬리에 매체 · 버전 · 단계 수를 흐리게 적는다.
+ * Protocol of one port: pick a protocol and optionally override stage timeouts for this port.
+ * The protocol body lives in master data; here it is only referenced, with medium, version
+ * and stage count dimmed in each option.
  *
- * 타임아웃은 **단계마다 한 줄**을 그 자리에서 고친다(디자인 4차 M5 · 질문 E 답): 입력의
- * placeholder 가 규약 기본값이고, 값을 적으면 행이 강조되며 꼬리가 「설정」, 비우면 「기본」이다.
- * 되돌리기는 입력을 비우는 것 하나다. 화면 낱말에 「오버라이드」가 없다(규칙 37).
+ * Each stage's timeout is edited in place: the placeholder is the protocol default, a typed
+ * value highlights the row and marks it as set, and clearing the field reverts to the default.
+ * See ADR-063.
  */
 export default function PortProtocolField({
   value,
@@ -25,7 +25,7 @@ export default function PortProtocolField({
   disabled = false,
 }: {
   value: PortProtocol | null | undefined;
-  /** 표준 템플릿 + 이 개체 조직의 규약 (`useProtocolCatalog`). */
+  /** Standard templates plus the protocols of this instance's organization (`useProtocolCatalog`). */
   protocols: Protocol[];
   onChange: (next: PortProtocol | null) => void;
   disabled?: boolean;
@@ -37,7 +37,7 @@ export default function PortProtocolField({
   const setCount = rows.filter((row) => row.current !== undefined).length;
 
   const pick = (protocolId: string) => {
-    // 규약이 바뀌면 단계 인덱스의 뜻도 바뀐다 — 정한 타임아웃은 비운다.
+    // A new protocol changes what stage indices mean, so set timeouts are cleared.
     onChange(protocolId ? { protocol_id: protocolId } : null);
   };
 
@@ -64,8 +64,7 @@ export default function PortProtocolField({
         value={value?.protocol_id ?? ''}
         disabled={disabled}
         onChange={(event) => pick(event.target.value)}
-        // 닫힌 콤보는 **이름만** 보인다 — 매체 · 버전 · 단계 수는 고를 때의 판단 재료이지
-        // 고르고 난 뒤에도 칸을 차지할 값이 아니다.
+        // The closed select shows only the name; medium, version and stage count help while picking.
         slotProps={{
           htmlInput: { 'data-testid': 'port-protocol-select' },
           select: {
@@ -84,14 +83,13 @@ export default function PortProtocolField({
                 {p.name}
                 {p.is_system ? ` · ${t('protocols.system.badge')}` : ''}
               </Typography>
-              {/* 매체 · 버전 · 단계 수는 항목 꼬리에 흐리게 — 요약 박스를 따로 두지 않는다. */}
               <Typography variant="caption" color="probe.textFaint" noWrap>
                 {tail(p)}
               </Typography>
             </Stack>
           </MenuItem>
         ))}
-        {/* 카탈로그 밖 참조(다른 조직 · 삭제됨)도 항목으로 남긴다 — 저장이 참조를 지우지 않게. */}
+        {/* Keep references outside the catalog (another organization, deleted) as an option so saving does not drop them. */}
         {value && !protocol && <MenuItem value={value.protocol_id}>{value.protocol_id.slice(0, 8)}</MenuItem>}
       </TextField>
 
@@ -138,7 +136,7 @@ export default function PortProtocolField({
                       'aria-label': `${t('protocols.editor.timeout')} ${row.index}`,
                       style: { fontSize: fs.caption, padding: '3px 6px', textAlign: 'right' },
                     },
-                    // 초 단위 셀 — 규약 판의 타임아웃과 같은 꼴(F13 · 규칙 25).
+                    // Seconds unit cell, as on the protocol stage table.
                     input: { endAdornment: unitAdornment('s') },
                   }}
                   sx={{ width: 92, flex: 'none' }}

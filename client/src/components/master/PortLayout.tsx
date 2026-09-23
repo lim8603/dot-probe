@@ -15,7 +15,7 @@ import {
 import { type PortDirection, type PortOffset, directionOf, formatOffset } from './equipmentPortList';
 import { fs } from '../../theme/tokens';
 
-/** 한 칸이 화면에 보이는 값 — 출처는 자리마다 다르다(타입 칸 · 개체 포트 · 배치 포트). */
+/** What one cell shows; the source differs by context (type cell, instance port, placement port). */
 export interface PortView {
   label?: string | null;
   enabled: boolean;
@@ -23,14 +23,14 @@ export interface PortView {
   offset?: PortOffset | null;
 }
 
-/** 방향 글리프 — `icon-map` §4 `dir-in` · `dir-out` · `dir-both`. 뜻은 도형과 툴팁이 든다. */
+/** Direction glyph (`dir-in`, `dir-out`, `dir-both` in icon-map). Shape and tooltip carry the meaning. */
 export function PortDirectionGlyph({ direction }: { direction?: PortDirection | null }) {
   const { t } = useTranslation('solution');
   const d = directionOf(direction);
   const title = t(`port.directionOption.${d}`);
   const sx = { color: 'text.secondary', flex: 'none' } as const;
   if (d === 'In') return <DirIn fontSize="small" titleAccess={title} sx={sx} />;
-  // `dir-out` = `dir-in` 과 같은 오른쪽 틀 + 반대 화살표 — MUI 기본형은 틀이 왼쪽이라 뒤집는다.
+  // `dir-out` mirrors `dir-in`: MUI draws the frame on the left, so flip it.
   if (d === 'Out') return <DirOut fontSize="small" titleAccess={title} sx={{ ...sx, transform: 'scaleX(-1)' }} />;
   return <SwapHoriz fontSize="small" titleAccess={title} sx={sx} />;
 }
@@ -38,15 +38,16 @@ export function PortDirectionGlyph({ direction }: { direction?: PortDirection | 
 const HATCH = 'repeating-linear-gradient(135deg, transparent 0 4px, rgba(128,128,128,.25) 4px 6px)';
 
 /**
- * 포트 표시 조각 — 디자인 4차 M1 · M4 · M6 · M10 (P1 「같은 대상은 한 조각」).
+ * Port layout shared by the type editor, equipment properties and the layout editor.
  *
- * 모드 둘 · 자리 셋: 셀 배열이 `grid` 면 단마다 격자 한 판, `list` 면 행 목록이다. 타입 추가 ·
- * 설비 속성 · 편집기가 이 조각 하나를 쓰고, 자리마다 다른 것은 **꼬리**(행 끝 — 편집기 = 접점
- * 노드 · 설비 속성 = 규약)뿐이다. 기하는 늘 타입의 셀 배열에서 온다 — 개체 포트는 위치를
- * 들지 않고 키가 타입 칸과 같다(ADR-066 결정 4).
+ * A `grid` cell array renders one board per level, a `list` renders rows. Contexts differ
+ * only in the row tail (layout editor: contact node; equipment properties: protocol).
+ * Geometry always comes from the type's cell array: instance ports carry no position and
+ * share keys with the type cells (ADR-066).
  *
- * 꺼진 칸 = 점선 + 빗금 + ✕(격자) / 점선 + 취소선 + 「사용 안 함」(행) — 색만으로 말하지 않는다.
- * 고른 칸 = 강조색 채움(격자) / 강조 테두리(행). 고른 칸의 속성은 부르는 쪽이 **바로 아래**에 둔다.
+ * Disabled cells: dashed border, hatching and a cross in the grid; dashed border,
+ * strikethrough and "not used" in rows, never color alone. Selected cells are filled in the
+ * grid and outlined in rows. Callers render the selected cells' properties directly below.
  */
 export default function PortLayout({
   geometry,
@@ -61,21 +62,18 @@ export default function PortLayout({
   rowTestId,
 }: {
   geometry: CellArray;
-  /** 키 → 보이는 값. 없으면 칸 자체의 값(타입 추가)을 쓴다. */
+  /** Key to displayed values; falls back to the cell's own values (type editor). */
   viewOf?: (id: string) => PortView | undefined;
-  /** 고른 칸들 — 순서는 고른 차례다(부르는 쪽은 첫 키를 대표로 쓴다). */
+  /** Picked cells in pick order; callers treat the first key as representative. */
   selectedIds: string[];
   onSelectionChange: (ids: string[]) => void;
-  /** 행 끝에 붙는 것 — 행 목록에서만 선다. */
+  /** Content at the end of a row; list mode only. */
   tailOf?: (id: string) => ReactNode;
-  /** 필터에 걸리지 않은 칸 — 흐리게(격자는 칸을 뺄 수 없다). */
+  /** Cells filtered out; dimmed because grid cells cannot be hidden. */
   dimOf?: (id: string) => boolean;
-  /** 로봇 적재 자리처럼 방향이 뜻이 없는 칸이면 끈다. */
+  /** Turn off where direction has no meaning, such as robot load slots. */
   showDirection?: boolean;
-  /**
-   * 고르기 손짓(shift 연속 · ctrl 다중 …) — **고칠 수 있을 때만** 격자의 툴팁으로 선다. 칸 아래 설명 줄은
-   * 두지 않는다(#212 리뷰 R5 · 디자인 4차 M1 · M6).
-   */
+  /** Selection gestures (shift range, ctrl multi-select) as a grid tooltip; only when editable. */
   showHelp?: boolean;
   testId?: string;
   rowTestId?: string;
@@ -83,16 +81,14 @@ export default function PortLayout({
   const { t } = useTranslation('solution');
   const levels = cellsByLevel(geometry);
   const matrix = cellMatrix(geometry);
-  // 마지막으로 **직접 고른** 칸 — shift 연속의 기준점이다. 머리칸 · 끌기로 고른 것은
-  // 기준점을 옮기지 않는다(엑셀 계열의 관용구).
+  // Last directly clicked cell, the anchor for shift ranges. Header and drag picks do not move it.
   const anchor = useRef<{ r: number; c: number } | null>(null);
-  // 끌어서 고르는 동안의 시작점. 끌기가 실제로 움직였으면 뒤따르는 click 은 버린다
-  // — 안 그러면 놓은 칸 하나만 남는다.
+  // Drag start. A drag that moved swallows the following click, which would keep only the drop cell.
   const drag = useRef<{ r: number; c: number } | null>(null);
   const dragMoved = useRef(false);
   const isSelected = (id: string) => selectedIds.includes(id);
   const additive = (e: MouseEvent) => e.metaKey || e.ctrlKey;
-  /** 한 칸을 누른 결과 — 고르기 규칙은 격자와 행 목록이 같다. */
+  /** Handles a click on one cell; grid and list share the selection rules. */
   const clickCell = (id: string, at: { r: number; c: number } | null, e: MouseEvent) => {
     if (e.shiftKey && anchor.current && at) {
       onSelectionChange(rectCellIds(matrix, anchor.current.r, anchor.current.c, at.r, at.c));
@@ -105,7 +101,7 @@ export default function PortLayout({
       );
       return;
     }
-    // 하나만 골라 둔 칸을 다시 누르면 닫힌다 — 선택 해제로 가는 길이 눈에 보이지 않았다.
+    // Clicking the only picked cell again deselects it.
     onSelectionChange(selectedIds.length === 1 && isSelected(id) ? [] : [id]);
   };
   const tipOf = (id: string, view: PortView) =>
@@ -175,7 +171,7 @@ export default function PortLayout({
     );
   }
 
-  // 머리칸 = 단 · 행을 고르는 손잡이다. 왼쪽 30px 는 시안 치수 그대로.
+  // Header cells select a whole level or row.
   const HEAD_W = 30;
   const template = `${HEAD_W}px repeat(${geometry.cols}, 46px)`;
   const rowLabel = (line: CellMatrixRow) =>
@@ -206,7 +202,6 @@ export default function PortLayout({
         }}
         sx={{ display: 'grid', gridTemplateColumns: template, gap: '2px', alignItems: 'center', width: 'fit-content' }}
       >
-        {/* 모서리 — 빈 칸이지만 자리를 지켜야 열이 머리와 맞는다. */}
         <Box sx={{ height: 18 }} />
         {Array.from({ length: geometry.cols }, (_, col) => (
           <ButtonBase
@@ -235,7 +230,7 @@ export default function PortLayout({
           </ButtonBase>,
           ...line.cells.map((cell, col) => {
             if (!cell) {
-              // 빈 자리도 칸을 차지한다 — 안 그러면 뒤 열이 머리와 어긋난다.
+              // Empty positions still take a cell so later columns stay aligned with the header.
               return (
                 <Box
                   key={`empty-${line.level}-${line.row}-${col}`}

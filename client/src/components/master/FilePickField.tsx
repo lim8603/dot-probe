@@ -4,11 +4,10 @@ import { useTranslation } from 'react-i18next';
 import { InsertDriveFileOutlined as FileIcon, UploadFile as UploadIcon } from '../icons';
 
 /**
- * 파일 한 개 고르기 — 추가 다이얼로그의 「파일 선택」 줄 (디자인 2차 A · #195 3.1 재배치).
- *
- * 한 줄 = 왼쪽 글(고르기 전 「선택된 파일이 없습니다」 · 고른 뒤 이름 + `summary`) · 오른쪽 버튼(「파일 선택」 · 「교체」).
- * 줄 위로 파일을 끌어다 놓아도 고른다. 읽기 · 분석 · 검증은 호출자가 `onPick` 에서 한다.
- * 같은 파일을 다시 고를 수 있게 input 값은 매번 비운다.
+ * Single-file picker row: text on the left (placeholder, or the name plus `summary`) and a
+ * pick/replace button on the right. Dropping a file on the row also picks it. The caller
+ * reads, parses and validates in `onPick`. The input value is cleared each time so the same
+ * file can be picked again.
  */
 export default function FilePickField({
   label,
@@ -23,12 +22,12 @@ export default function FilePickField({
 }: {
   label: string;
   required?: boolean;
-  /** 고를 수 있는 형식 — 생략하면 모든 파일. */
+  /** Accepted formats; any file when omitted. */
   accept?: string;
   file: File | null;
-  /** 표시 이름 — 기본은 `file.name`(서버 분석값으로 바꿔 보일 때 쓴다). */
+  /** Displayed name; defaults to `file.name` (callers may show a server-parsed name). */
   fileName?: string;
-  /** 이름 아래 한 줄(칩 · 크기 등). */
+  /** One line under the name (chips, size and so on). */
   summary?: ReactNode;
   error?: string | null;
   testId?: string;

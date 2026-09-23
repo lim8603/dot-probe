@@ -5,10 +5,9 @@ import { useTranslation } from 'react-i18next';
 const CUSTOM = '__custom__';
 
 /**
- * 콤보 + 「직접 입력…」 탈출구 하나 (규칙 23 · 디자인 D3 · 시안 `RobotMasterDetail` 배터리 · 통신).
- *
- * 목록은 계약(카탈로그)이 주고, 목록 밖 값은 반드시 나오므로 마지막 항목 「직접 입력…」이
- * 텍스트 칸을 연다. 저장 값은 문자열 하나 — 목록 값이든 손으로 친 값이든 같은 자리에 산다.
+ * Select with one escape hatch, a final "Enter manually..." option that opens a text field.
+ * The catalog supplies the list, and values outside it always turn up. Either way the stored
+ * value is a single string.
  */
 export default function PickOrTypeField({
   label,
@@ -29,7 +28,7 @@ export default function PickOrTypeField({
 }) {
   const { t } = useTranslation('common');
   const inList = value === '' || options.includes(value);
-  // 목록 밖 값으로 열렸거나 「직접 입력…」을 골랐으면 텍스트 칸이 선다.
+  // Show the text field when opened with an off-list value or after choosing manual entry.
   const [custom, setCustom] = useState(!inList);
   const showText = custom || !inList;
 

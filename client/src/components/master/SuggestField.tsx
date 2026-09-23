@@ -3,12 +3,11 @@ import { Autocomplete, TextField } from '@mui/material';
 import { apiClient } from '../../api/client';
 
 /**
- * 「제안 + 새 값 입력」 한 칸 (디자인 2차 A · TASK-176 ②⑧).
+ * Text field that suggests values already in use and accepts new ones (freeSolo).
  *
- * 서버가 `GET /{resource}/field-values/{field}` 로 돌려주는 **이미 쓴 값**을
- * 제안으로 보이고, 목록에 없는 값도 그대로 받는다(freeSolo). 어휘를 코드에
- * 못 박지 않는다 — 현장이 처음 쓰는 낱말이 다음 사람의 제안이 된다.
- * 목록을 못 받으면 빈 제안으로 조용히 선다(입력은 막히지 않는다).
+ * Suggestions come from `GET /{resource}/field-values/{field}`, so the vocabulary is not
+ * hard-coded: the first use of a site term becomes the next person's suggestion. When the
+ * list fails to load the field stays usable with no suggestions.
  */
 export default function SuggestField({
   resource,
@@ -19,9 +18,9 @@ export default function SuggestField({
   helperText,
   placeholder,
 }: {
-  /** API 자원 경로 조각 — `payloads` · `robot-models`. */
+  /** API resource path segment: `payloads` or `robot-models`. */
   resource: string;
-  /** 서버 화이트리스트에 있는 필드 이름. */
+  /** Field name on the server's allow list. */
   field: string;
   value: string;
   onChange: (value: string) => void;

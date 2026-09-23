@@ -5,32 +5,28 @@ import { fs } from '../../theme/tokens';
 
 export interface EditToggleBarProps {
   /**
-   * 핀 안내 — 초안 아닌 솔루션이 머리를 핀한 수와 저장이 낳을 버전([[pinNoteFor]]).
-   * `null` 이면 제자리 저장이라 그렇게 말한다. `undefined` = 이 도메인은 안내가 없다
-   * (작업양식은 저장마다 새 버전이라 늘 `{ count: 0, next }` 꼴로 넘긴다).
+   * Pin note: non-draft solutions pinning the head and the version a save creates
+   * ({@link pinNoteFor}). `null` announces an in-place save; `undefined` means the domain has
+   * no note (job templates always pass `{ count: 0, next }` since every save is a new version).
    */
   pinNote?: { count: number; next: number } | null;
-  /**
-   * 버전 없는 도메인의 안내 한 줄(시안 `saveHintText` — 사용자 「역할을 바꾸면 권한 표가
-   * 함께 바뀝니다」 · 설비 타입 「개체 n대의 표시가 함께 바뀝니다」). `pinNote` 가 없을 때 그 자리.
-   */
+  /** One-line note for domains without versions, shown where `pinNote` would be. */
   note?: ReactNode;
-  /** 머리 버전 — 제자리 안내 문구에 쓴다. 버전 없는 도메인은 생략. */
+  /** Head version, used in the in-place note; omitted for domains without versions. */
   head?: number;
   onCancel: () => void;
   onSave: () => void;
   saving?: boolean;
-  /** 고친 것이 없거나 검증에 걸려 저장할 수 없을 때. */
+  /** Nothing changed, or validation blocks saving. */
   saveDisabled?: boolean;
 }
 
 /**
- * 「편집」 토글의 **저장 막대** — 카드 바닥에 서는 한 줄(디자인 B 답: 핀 안내는 저장
- * 막대 · 낱말은 「취소 / 저장」 — 「되돌리기」는 버전 복원 전용이다 · TASK-177 S1).
+ * Save bar of the edit toggle, a single line at the bottom of the card.
  *
- * 카드는 읽기로 열리고 「편집」을 눌러야 값이 풀린다. 이 막대는 편집 중에만 서며,
- * 왼쪽에 이 저장이 무엇을 낳는지(제자리 / v{n+1})를 적는다 — 되돌릴 수 없는 갈림을
- * 알리는 유일한 자리다. 호출자는 `MasterDetailShell.footer` 에 꽂는다.
+ * Cards open read-only and unlock on "Edit"; this bar shows only while editing. Its left side
+ * states what the save produces (in place or v{n+1}), the one place that announces this
+ * irreversible split. Callers put it in `MasterDetailShell.footer`.
  */
 export default function EditToggleBar({
   pinNote,

@@ -26,17 +26,16 @@ const DIMS = ['rows', 'cols', 'levels'] as const;
 type Dim = (typeof DIMS)[number];
 
 /**
- * 셀 배열 조각 (디자인 A 판단 D · ADR-066 Amendment 1 · 시안 #191) — 로봇 「적재 자리」와
- * 설비 타입 「포트 배열」이 같은 조각을 쓴다.
+ * Cell array editor shared by robot load slots and equipment type port arrays.
  *
- * 행 · 열 · 단은 스테퍼(－ / 숫자 칸 / ＋)로만 늘고 준다 — 개별 셀 삭제 UI 는 없다. 격자
- * 썸네일은 **키 그대로** 보이고(별칭이 키를 가리면 표에서 못 찾는다), 셀을 누르면 아래
- * 한 줄에서 별칭과 「사용」 여부를 고친다. 비활성 셀은 빗금 + 점선 테두리 + 취소선 +
- * 글자로 말한다 — 빗금 하나는 24px 에서 회색 판처럼 보인다(디자인 판단 #191).
+ * Rows, columns and levels change only through steppers; single cells are never deleted.
+ * The grid thumbnail shows keys as-is (labels would hide them); clicking a cell edits its
+ * label and enabled flag below. Disabled cells combine hatching, a dashed border,
+ * strikethrough and text, because hatching alone reads as a grey tile at 24px.
  *
- * `cellKind="port"` 는 **설비 타입의 포트 배열**이다 — 칸마다 방향과 오프셋을 더 선언하고
- * (ADR-066 Amendment 4 결정 24), 그 값이 개체 등록 때 그 개체의 포트로 복사된다. 로봇
- * 「적재 자리」에는 두 값이 뜻이 없어 칸도 서지 않는다(규칙 24 · 30).
+ * `cellKind="port"` edits an equipment type's port array: each cell also declares direction
+ * and offset, copied to an instance's ports when it is registered. Robot load slots have no
+ * such values. See ADR-066.
  */
 export default function CellArrayField({
   value,
@@ -47,25 +46,25 @@ export default function CellArrayField({
   value: CellArray;
   onChange?: (next: CellArray) => void;
   readOnly?: boolean;
-  /** `port` = 설비 타입의 포트 배열(방향 · 오프셋을 함께 선언한다). */
+  /** `port` = equipment type port array, which also declares direction and offset. */
   cellKind?: 'slot' | 'port';
 }) {
   const { t } = useTranslation('solution');
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const summary = summarizeCellArray(value);
-  // 값은 **먼저 고른 칸**이 대표로 선다 — 고친 것은 고른 전부에 간다.
+  // The first picked cell represents the selection; edits apply to every picked cell.
   const selected = value.cells.find((c) => c.id === selectedIds[0]) ?? null;
   const many = selectedIds.length > 1;
-  /** 고른 칸들의 오프셋이 갈리는가 — 갈리면 대표값 대신 「여러 값」이 선다(🧭 2026-09-20 답 2). */
+  /** Whether picked cells disagree on offset; if so the field shows "multiple values". */
   const offsetMixed =
     many && new Set(selectedIds.map((id) => JSON.stringify(value.cells.find((c) => c.id === id)?.offset ?? null))).size > 1;
-  /** 고른 칸 전부를 같은 값으로 고친다. */
+  /** Applies the same values to every picked cell. */
   const patchSelected = (next: Parameters<typeof updateCell>[2]) =>
     onChange?.(selectedIds.reduce((arr, id) => updateCell(arr, id, next), value));
   const editable = !readOnly && !!onChange;
   const isPort = cellKind === 'port';
   const isList = value.mode === 'list';
-  // 하나씩 배열은 열(= 포트 수) 하나만 움직인다 — 행 · 단은 늘 1 이다(TASK-187 S1).
+  // Lists move only the column count (port count); rows and levels stay 1.
   const dims: readonly Dim[] = isList ? ['cols'] : DIMS;
   const dimLabel = (dim: Dim) => (isList ? t('cellArray.ports') : t(`cellArray.${dim}`));
 
@@ -77,7 +76,7 @@ export default function CellArrayField({
     }
     const next = { rows: value.rows, cols: value.cols, levels: value.levels };
     next[dim] = Math.max(0, Math.min(MAX_DIM, Math.floor(raw)));
-    // 0 은 셋이 함께다 — 한 축만 0 이면 서버가 「선언만 있고 셀 없음」으로 거절한다.
+    // Zero applies to all three axes: the server rejects a declaration with no cells.
     if (next[dim] === 0) onChange(resizeCellArray(value, 0, 0, 0));
     else if (value.rows === 0 || value.cols === 0 || value.levels === 0) {
       onChange(resizeCellArray(value, 1, 1, 1));
@@ -89,8 +88,6 @@ export default function CellArrayField({
       {editable && (
         <Stack direction="row" spacing={1.5} flexWrap="wrap" useFlexGap alignItems="center">
           {isPort && (
-            // 셀 구조 = 행 · 열 · 단 · 끄면 하나씩(P1 …). 토글이 상태를 말한다 — 옆에 상태
-            // 글자를 두지 않는다(디자인 4차 M11).
             <FormControlLabel
               control={
                 <Switch
@@ -103,7 +100,6 @@ export default function CellArrayField({
             />
           )}
           {dims.map((dim) => (
-            // 스테퍼 = 시안의 「－ | 숫자 | 단위 | ＋」 한 덩어리 — 숫자 칸에 직접 적어도 된다.
             <Stack
               key={dim}
               direction="row"
@@ -150,8 +146,7 @@ export default function CellArrayField({
           ))}
         </Stack>
       )}
-      {/* 「n칸 · r×c · 1단」 요약은 걷었다(🧭 6차 6) — 격자가 그 말을 한다. 남는 글은 격자가
-          못 말하는 둘뿐이다: 자리가 없을 때, 꺼진 칸의 수. */}
+      {/* Only what the grid cannot show: no cells at all, or how many are disabled. */}
       {(summary.count === 0 || summary.disabled > 0) && (
         <Typography variant="caption" color="text.secondary">
           {summary.count === 0
@@ -160,7 +155,6 @@ export default function CellArrayField({
         </Typography>
       )}
       {summary.count > 0 && (
-        // 표시는 설비 속성 · 편집기와 같은 조각이다(디자인 4차 M1 · M6) — 안내 문장 없이 칸이 말한다.
         <PortLayout
           geometry={value}
           selectedIds={selectedIds}
@@ -177,13 +171,10 @@ export default function CellArrayField({
               label={many ? t('cellArray.selectedCount', { count: selectedIds.length }) : selected.id}
 
             />
-            {/* 선택 해제 ✕(🧭 6차 7) — 같은 칸을 다시 누르는 길은 눈에 보이지 않았다. */}
             <IconButton aria-label={t('cellArray.deselect')} onClick={() => setSelectedIds([])}>
               <Close fontSize="inherit" />
             </IconButton>
-            {/* 별칭은 칸마다 다른 이름이라 한꺼번에 덮어쓸 값이 아니다. 잠긴 칸은 「고칠 수 있을 것
-                같은데 안 되는 칸」이라 사람이 사유를 찾게 만드니, 여럿을 골랐으면 행째로 걷는다 —
-                한 칸으로 돌아오면 행이 다시 서는 것이 그 순간의 설명이다(규약 §6). */}
+            {/* Labels differ per cell and are not bulk-editable, so the row hides while several cells are picked. */}
             {!many && (
               <TextField
                 label={t('cellArray.label')}
@@ -204,8 +195,7 @@ export default function CellArrayField({
               label={selected.enabled ? t('cellArray.enabled') : t('cellArray.disabledText')}
             />
           </Stack>
-          {/* 포트 칸의 둘째 층 — 방향 · 오프셋. 첫 층과 갈라 두는 이유는 칸이 여섯이
-              되면 좁은 폼에서 줄이 엉키기 때문이다(별칭이 오프셋 사이에 끼어든다). */}
+          {/* Second row for port cells (direction, offset) so a narrow form does not tangle six fields. */}
           {isPort && (
             <Stack direction="row" spacing={1} alignItems="flex-start" flexWrap="wrap" useFlexGap>
               <PortDirectionField

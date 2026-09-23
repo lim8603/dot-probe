@@ -1,17 +1,12 @@
 import { InputAdornment } from '@mui/material';
 
-/** 단위 셀을 붙일 수 있는 `TextField` 슬롯 — 호출부의 기존 슬롯은 합쳐진다. */
+/** `TextField` slots a unit cell can be added to; the caller's existing slots are merged. */
 interface UnitSlots {
   input?: Record<string, unknown>;
   htmlInput?: Record<string, unknown>;
 }
 
-/**
- * 「최대 적재 (kg)」 → 보이는 라벨 「최대 적재」 + 오른쪽 단위 셀 「kg」(TASK-189 A8 · 시안 `unitTag`).
- * 접근성 이름은 단위가 든 원문 그대로다 — 읽는 사람도 테스트도 같은 이름을 찾는다. 괄호 단위가 없는
- * 라벨은 그대로 돌려준다. 셀 모양은 테마가 `probe-unit` 클래스로 입힌다. `TextField` 에 `{...withUnit(label, slotProps)}` 로 편다.
- */
-/** 입력 오른쪽 단위 셀 한 벌(#212 리뷰 R4) — 라벨에 괄호 단위가 없는 칸(편집기 수치 · 포트 치수)도 같은 셀을 쓴다. */
+/** Unit cell at the right edge of an input; also used by fields without a unit in their label. */
 export function unitAdornment(unit: string) {
   return (
     <InputAdornment position="end" className="probe-unit">
@@ -20,6 +15,12 @@ export function unitAdornment(unit: string) {
   );
 }
 
+/**
+ * Splits "Max payload (kg)" into the visible label "Max payload" and a "kg" unit cell.
+ * The accessible name keeps the full text, so readers and tests find the same name. Labels
+ * without a parenthesised unit are returned as-is; the theme styles the `probe-unit` cell.
+ * Spread into a `TextField` as `{...withUnit(label, slotProps)}`.
+ */
 export function withUnit(label: string, slotProps: UnitSlots = {}) {
   const match = /^(.*?)\s*\(([^()]+)\)\s*$/.exec(label);
   if (!match) return { label, slotProps };

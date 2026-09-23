@@ -3,9 +3,9 @@ import { Box, Stack, Typography } from '@mui/material';
 import { fs } from '../../theme/tokens';
 
 /**
- * 속성 카드 한 행 — 라벨은 왼쪽 고정 폭, 값은 오른쪽 끝을 한 세로선에 맞춘다(규칙 36 · 디자인
- * 4차 M8 · M16). 설비 속성 카드(96)와 편집기 카드(84)가 같은 조각을 쓴다 — 틀이 둘이 되지
- * 않게 폭만 프롭이다.
+ * One property card row: fixed-width label on the left, values right-aligned on one vertical
+ * line. Equipment property cards (96) and layout editor cards (84) share it; only the width
+ * is a prop so the layout does not fork.
  */
 export function CardRow({
   label,
@@ -30,7 +30,7 @@ export function CardRow({
   );
 }
 
-/** 읽기 값 — 보조 색 한 단계(규칙 M8: 읽기 정보는 보조 색). */
+/** Read-only value in the secondary text color. */
 export function CardValue({ children, dim = true }: { children: ReactNode; dim?: boolean }) {
   return (
     <Typography variant="body2" noWrap color={dim ? 'text.secondary' : 'text.primary'} sx={{ minWidth: 0 }}>

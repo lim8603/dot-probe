@@ -78,8 +78,7 @@ describe('cellArray', () => {
     expect(json.cells[1]).toEqual({ id: 'A2', row: 0, col: 1, level: 0, enabled: true });
   });
 
-  // ADR-066 Amendment 4 결정 24 — 설비 포트 칸은 방향 · 오프셋까지 선언하고, 그 값이
-  // 개체 등록 때 그 개체의 포트로 복사된다.
+  // Port cells declare direction and offset, which registration copies to the instance's ports.
   it('carries a port cell direction and offset through read, resize and save', () => {
     const read = parseCellArray({
       rows: 1,
@@ -92,11 +91,11 @@ describe('cellArray', () => {
     });
     expect(read.cells[0].direction).toBe('In');
     expect(read.cells[0].offset).toEqual({ x: 0, y: -300, z: 900 });
-    // 어휘 밖 방향과 반쪽 좌표는 「없음」으로 읽는다 — 서버가 캐노니컬 기본으로 읽는 것과 같다.
+    // Unknown directions and partial coordinates read as none, as on the server.
     expect(read.cells[1].direction).toBeNull();
     expect(read.cells[1].offset).toBeNull();
 
-    // 열을 늘려도 남는 자리는 제 방향 · 오프셋을 지킨다.
+    // Growing the columns keeps each surviving cell's direction and offset.
     const grown = resizeCellArray(read, 1, 3, 1);
     expect(grown.cells[0].direction).toBe('In');
     expect(grown.cells[0].offset).toEqual({ x: 0, y: -300, z: 900 });
@@ -112,17 +111,17 @@ describe('cellArray', () => {
       direction: 'In',
       offset: { x: 0, y: -300, z: 900 },
     });
-    // 빈 값은 **키째로** 빠진다 — `null` 을 실으면 「없음」을 값으로 굳히는 셈이 된다.
+    // Empty values are omitted; sending `null` would pin "none" as a value.
     expect(json.cells[1]).toEqual({ id: 'A2', row: 0, col: 1, level: 0, enabled: true });
   });
 
-  // `0, 0, 0` 은 설비 원점 그 자리를 가리키는 실측값이라 「재본 적 없음」과 같지 않다.
+  // `0, 0, 0` is a measurement at the equipment origin, not "never measured".
   it('keeps a zero offset as a measurement', () => {
     const arr = updateCell(fromDims(1, 1, 1), 'A1', { offset: { x: 0, y: 0, z: 0 } });
     expect(serializeCellArray(arr).cells[0].offset).toEqual({ x: 0, y: 0, z: 0 });
   });
 
-  // TASK-187 S1 — 하나씩 배열은 1행 · 1단의 P1 … 이고, 격자와 오갈 때 칸 값이 순서대로 따라간다.
+  // A list is one row of P1 ... and cell values follow in order when switching modes.
   it('lays a list out as one row of P1 … and switches mode without losing cell values', () => {
     const list = fromList(3);
     expect(list).toMatchObject({ rows: 1, cols: 3, levels: 1, mode: 'list' });
@@ -150,7 +149,7 @@ describe('격자를 한 행렬로 편다 (🧭 2026-09-20)', () => {
   it('높은 단이 위에 서고, 한 단 안에서 행은 A부터 내려간다', () => {
     const arr = fromDims(2, 3, 2);
     const matrix = cellMatrix(arr);
-    // 단 2 의 두 행이 먼저, 그 다음 단 1 의 두 행 — 줄은 넷이고 줄마다 3열이다.
+    // Level 2's two rows first, then level 1's: four lines of three columns.
     expect(matrix.map((m) => [m.level, m.row])).toEqual([
       [1, 0],
       [1, 1],

@@ -4,10 +4,11 @@ import { unitAdornment } from './withUnit';
 import { RIGHT_INPUT } from './fieldStyles';
 
 /**
- * 수치 한 칸 — 적는 동안은 초안 문자열을 들고 Enter · 포커스 이탈에 한 번 반영한다. 제어 숫자 칸은
- * 「1.」을 치는 순간 점을 지우고 키마다 이력이 쌓인다. `type="number"` 는 쓰지 않는다(스피너가
- * 좁은 칸의 값을 가린다). `value` 가 null 이면 빈 칸이고, 비워서 반영하면 `onCommit(null)`.
- * 레이아웃 편집기 카드와 배경 편집기 보정 패널이 같은 조각을 쓴다.
+ * Numeric field that keeps a draft string while typing and commits once on Enter or blur.
+ * A controlled number input would drop the dot of "1." and record history on every key, and
+ * `type="number"` spinners hide values in narrow fields. `null` renders empty; committing an
+ * empty field calls `onCommit(null)`. Shared by the layout editor cards and the background
+ * editor's calibration panel.
  */
 export default function NumberField({
   value,

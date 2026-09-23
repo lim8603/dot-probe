@@ -12,7 +12,7 @@ import { notificationEnqueued } from '../../features/ui/uiSlice';
 import { OrganizationSelect } from '../../features/master/OrganizationField';
 import { useOrganizations } from '../../features/master/useOrganizations';
 
-/** 서버 `MAX_BATCH` 와 같은 상한 — 넘기면 서버도 422 다. */
+/** Same cap as the server's `MAX_BATCH`; larger requests get a 422. */
 const MAX_BATCH = 500;
 const PREVIEW_HEAD = 3;
 
@@ -24,12 +24,12 @@ interface Values {
 }
 
 /**
- * 시리얼 접두어 + 시작 번호 + 수량으로 개체를 한 번에 만드는 다이얼로그
- * (디자인 2차 A ③ · TASK-176 · 서버 `POST /{resource}/batch`, 전부 아니면 전무).
+ * Creates instances in bulk from a serial prefix, start number and count via
+ * `POST /{resource}/batch` (all or nothing).
  *
- * 로봇 · 설비 · 운반물 개체가 같은 조각을 쓴다 — 다른 것은 자원 경로와 소유
- * 타입의 키 이름(`payload_id` · `model_id` · `type_id`)뿐이다. 시작 번호를
- * `0001` 처럼 적으면 그 자릿수를 서버에 `digits` 로 넘겨 0 채움을 지킨다.
+ * Shared by robot, equipment and payload instances, which differ only in the resource path
+ * and the owning type key (`payload_id`, `model_id`, `type_id`). A start number written as
+ * `0001` sends its width as `digits` so zero padding is kept.
  */
 export default function BatchCreateDialog({
   open,
@@ -44,17 +44,17 @@ export default function BatchCreateDialog({
 }: {
   open: boolean;
   onClose: () => void;
-  /** 생성 뒤(목록 새로고침은 호출자 몫). */
+  /** Called after creation; the caller refreshes the list. */
   onCreated: (count: number) => void;
-  /** `payload-instances` · `robot-instances` · `equipments`. */
+  /** `payload-instances`, `robot-instances` or `equipments`. */
   resource: string;
-  /** 서버 본문의 소유 타입 키 — `payload_id` · `model_id` · `type_id`. */
+  /** Owning type key in the request body: `payload_id`, `model_id` or `type_id`. */
   ownerKey: string;
   ownerId: string;
-  /** 어느 타입의 개체인가 — 제목이 든다(「개체 추가 · 타입」 · 디자인 4차 M14). */
+  /** Name of the owning type, shown in the title. */
   ownerName: string;
   defaultPrefix?: string;
-  /** 채번되는 것의 이름 — 로봇 · 운반물은 시리얼, 설비는 자산번호(시안 `EquipMasterDetail`). */
+  /** What gets numbered: serial for robots and payloads, asset number for equipment. */
   noun?: 'serial' | 'asset';
 }) {
   const { t } = useTranslation('solution');
@@ -83,7 +83,7 @@ export default function BatchCreateDialog({
   const startRaw = form.watch('start_no');
   const countRaw = form.watch('count');
 
-  // 생성될 시리얼 미리보기 — 서버와 같은 규칙(적은 자릿수를 지킨다).
+  // Preview of the generated serials, following the server's padding rule.
   const preview = useMemo(() => {
     const start = Number(startRaw);
     const count = Number(countRaw);
@@ -147,7 +147,6 @@ export default function BatchCreateDialog({
             helperText={
               fieldState.error?.message ??
               (defaultPrefix ? (
-                // 「기본값은 **설정** 에서 바꿉니다」 — 설정은 링크다(시안 ②).
                 <Trans
                   t={t}
                   i18nKey="batch.prefixDefaultHelp"
