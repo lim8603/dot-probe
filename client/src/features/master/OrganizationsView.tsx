@@ -12,7 +12,8 @@ import {
   TextField,
   Typography,
 } from '@mui/material';
-import { ChevronRight } from '../../components/icons';
+import { alpha } from '@mui/material/styles';
+import { ChevronRight, ErrorOutline } from '../../components/icons';
 import type { GridColDef } from '@mui/x-data-grid';
 import { useNavigate } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
@@ -316,6 +317,28 @@ export default function OrganizationsView() {
                     color={selected.state === 'Active' ? 'success' : 'default'}
                     variant={selected.state === 'Active' ? 'filled' : 'outlined'}
                   />
+                ) : undefined
+              }
+              notice={
+                // 비활성 = 새 데이터에 지정할 수 없다는 지금의 사유(시안 `inactiveBar` · 규칙 4).
+                selected.state === 'Inactive' && !editing ? (
+                  <Stack
+                    direction="row"
+                    spacing={1}
+                    data-testid="organization-inactive-notice"
+                    sx={{
+                      alignItems: 'flex-start',
+                      px: 2.5,
+                      py: 1.25,
+                      bgcolor: (theme) => alpha(theme.palette.warning.main, 0.12),
+                      borderBottom: 1,
+                      borderColor: (theme) => alpha(theme.palette.warning.main, 0.35),
+                      color: 'probe.warningText',
+                    }}
+                  >
+                    <ErrorOutline sx={{ fontSize: 16, mt: 0.25, flex: 'none' }} />
+                    <Typography variant="body2">{t('organizations.inactiveNotice')}</Typography>
+                  </Stack>
                 ) : undefined
               }
               headerEditor={

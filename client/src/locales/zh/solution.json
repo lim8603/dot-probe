@@ -133,6 +133,7 @@
       "protocols": "协议",
       "sw_instances": "软件"
     },
+    "inactiveNotice": "已停用 — 新数据不能指定此组织。已指定的数据保持不变。",
     "delete": {
       "blockedTitle": "仍有数据引用该组织，无法删除",
       "blockedRefsLabel": "引用中的数据",

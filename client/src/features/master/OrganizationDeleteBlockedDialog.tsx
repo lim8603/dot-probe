@@ -8,6 +8,7 @@ import {
   Typography,
 } from '@mui/material';
 import { useTranslation } from 'react-i18next';
+import { WarningAmber } from '../../components/icons';
 import {
   ORGANIZATION_ENTITIES,
   type OrganizationReferences,
@@ -45,14 +46,18 @@ export default function OrganizationDeleteBlockedDialog({
 
   return (
     <Dialog open onClose={onClose} maxWidth="xs" fullWidth>
-      <DialogTitle sx={{ pb: 1 }}>
-        <Typography variant="subtitle1" fontWeight={700} lineHeight={1.45}>
-          {t('organizations.delete.blockedTitle')}
-        </Typography>
-        <Typography variant="caption" color="text.secondary">
-          {organization.name}
-          {organization.code ? ` · ${organization.code}` : ''}
-        </Typography>
+      {/* 머리 = 경고 삼각(icon-map §3 `alert-triangle` · 시안 `dlgIconEl`) + 제목 + 조직 한 줄. */}
+      <DialogTitle sx={{ pb: 1, display: 'flex', alignItems: 'flex-start', gap: 1.25 }}>
+        <WarningAmber color="error" sx={{ fontSize: 20, mt: 0.25, flex: 'none' }} />
+        <span>
+          <Typography variant="subtitle1" component="span" fontWeight={700} lineHeight={1.45} display="block">
+            {t('organizations.delete.blockedTitle')}
+          </Typography>
+          <Typography variant="caption" component="span" color="text.secondary" display="block">
+            {organization.name}
+            {organization.code ? ` · ${organization.code}` : ''}
+          </Typography>
+        </span>
       </DialogTitle>
       <DialogContent>
         <Stack spacing={1.5}>
@@ -86,7 +91,7 @@ export default function OrganizationDeleteBlockedDialog({
         </Stack>
       </DialogContent>
       <DialogActions>
-        <Button onClick={onClose} color="inherit">
+        <Button onClick={onClose} variant="outlined" color="inherit">
           {t('organizations.delete.close')}
         </Button>
         {onDeactivate && (

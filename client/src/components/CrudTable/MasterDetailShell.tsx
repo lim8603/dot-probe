@@ -68,6 +68,8 @@ export interface MasterDetailShellProps {
    * 손이 외운다.
    */
   actions?: ReactNode;
+  /** 머리 바로 아래 전폭 띠 — 지금 이 항목의 상태 사유(예: 비활성 조직 · 시안 `inactiveBar`). */
+  notice?: ReactNode;
   /** 3열 속성 그리드 (시안 `attrBox`). */
   attributes?: DetailAttribute[];
   /**
@@ -114,6 +116,7 @@ export default function MasterDetailShell({
   onEdit,
   editLocked,
   actions,
+  notice,
   attributes,
   attributeMinWidth,
   extra,
@@ -207,6 +210,7 @@ export default function MasterDetailShell({
       ) : (
         <Divider />
       )}
+      {notice}
       {attributes && attributes.length > 0 && (
         <>
           <Box

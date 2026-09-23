@@ -133,6 +133,7 @@
       "protocols": "Protocols",
       "sw_instances": "Software"
     },
+    "inactiveNotice": "Inactive — this organization cannot be assigned to new data. Existing assignments stay as they are.",
     "delete": {
       "blockedTitle": "This organization cannot be deleted while data still references it",
       "blockedRefsLabel": "Referencing data",

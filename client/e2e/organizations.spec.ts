@@ -146,10 +146,10 @@ test('조직 라벨 스레딩 — 통계 · 삭제 거부 사유 · 비활성 �
   // ── 대안: 비활성 전환 ─────────────────────────────────────────────────────
   await dialog.getByRole('button', { name: '비활성으로 전환' }).click();
   await expect(dialog).toBeHidden();
-  // 비활성 설명 줄은 페이지 안내로 옮겼다(#192) — 상태는 행 · 상세의 칩이 말한다.
+  // 상태는 행 · 상세의 칩이 말하고, 상세 머리 아래 띠가 지금의 사유(새 데이터에 지정 불가)를 든다(규칙 4 · 시안 `inactiveBar`).
   await expect(rowByName(page, orgName).getByText('비활성')).toBeVisible();
   await rowByName(page, orgName).click();
-  await expect(page.getByText('비활성').nth(1)).toBeVisible();
+  await expect(page.getByTestId('organization-inactive-notice')).toContainText('새로운 데이터에 이 조직을 지정할 수 없습니다');
 
   // 정리는 `cleanup` 픽스처가 한다 — 여기 인라인으로 두면 위 단언 중 하나만
   // 실패해도 정리가 실행되지 않고, 그게 #112 의 잔재 2건이 남은 경로였다.
