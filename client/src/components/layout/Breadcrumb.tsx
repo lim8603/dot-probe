@@ -60,7 +60,7 @@ export default function Breadcrumb() {
       {parts.map((label, index) => (
         <Box key={label} sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
           {index > 0 && (
-            <Typography component="span" sx={{ fontSize: fs.body, color: 'text.disabled' }}>
+            <Typography component="span" sx={{ fontSize: fs.body, color: 'probe.textFaint' }}>
               /
             </Typography>
           )}

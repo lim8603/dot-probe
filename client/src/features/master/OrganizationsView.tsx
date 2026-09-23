@@ -214,7 +214,7 @@ export default function OrganizationsView() {
               {String(params.value)}
             </Typography>
           ) : (
-            <Typography variant="caption" color="text.disabled">
+            <Typography variant="caption" color="probe.textFaint">
               —
             </Typography>
           ),
@@ -467,7 +467,7 @@ export default function OrganizationsView() {
                           <Typography variant="caption" color="text.secondary">
                             {t(`organizations.entities.${entity}`)}
                           </Typography>
-                          <ChevronRight fontSize="small" sx={{ color: 'text.disabled' }} />
+                          <ChevronRight fontSize="small" sx={{ color: 'probe.textFaint' }} />
                         </Stack>
                       </Paper>
                     ))}

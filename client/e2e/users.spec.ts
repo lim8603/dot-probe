@@ -152,32 +152,14 @@ test('자기 계정 행의 삭제 아이콘은 비활성', async ({ page }) => {
   await expect(page.getByTestId('detail-edit')).toBeVisible();
 });
 
-/**
- * 계약 부재 항목의 `*` 표식 (#113, 이월 A8).
- *
- * 이 표식은 **조용히 사라진다** — 누가 속성 배열에서 한 줄을 지워도 화면은
- * 멀쩡히 그려지고 다른 테스트는 전부 통과한다. 그러면 "왜 이 값이 없지"를
- * 다음 사람이 처음부터 다시 조사하게 되고, 그게 A8 이 없애려던 비용이다.
- * 그래서 개수와 범례를 기하가 아니라 존재로 못 박는다.
- */
-test('계약에 없는 항목은 사라지지 않고 * 로 표시된다', async ({ page }) => {
+/** 계약 없는 칸은 세우지 않는다(규칙 30 · #212 리뷰 R1) — 「계약 준비 중 *」 칸 · 범례가 돌아오면 잡는다. */
+test('계약에 없는 항목은 상세 격자에 서지 않는다', async ({ page }) => {
   await page.goto('/master/users');
   await searchUsername(page, ADMIN_USER);
   await rowByName(page, ADMIN_USER).getByRole('gridcell', { name: ADMIN_USER, exact: true }).click();
-
-  // 시안에 있으나 계약에 없는 것은 이제 1종 — 최근 로그인. 표시명·이메일은
-  // 2차 시안이 걷었고(메일 없음), 연락처는 #188 계약 · #189 화면으로 찼다.
-  await expect(page.locator('[data-attr-pending]')).toHaveCount(1);
-  // 값 자리가 비어 있지 않다 — 별표만으로는 낭독기가 뜻을 못 읽는다.
-  await expect(page.locator('[data-attr-pending]').first()).toContainText('계약 준비 중');
-  // 범례는 격자당 한 번.
-  await expect(page.getByText('* 표시 항목은', { exact: false })).toHaveCount(1);
-
-  // 별표는 **장식**이라 접근성 트리에서 빠져 있어야 한다. 뜻은 값과 범례가
-  // 지고, 별표는 격자를 훑을 때의 시각적 축약일 뿐이다 — 접근성 이름에 섞이면
-  // 이름으로 항목을 찾는 코드가 어긋난다(#111 서브라인 사고와 같은 클래스).
-  const marker = page.locator('[data-attr-pending] [aria-hidden="true"]').first();
-  await expect(marker).toHaveText('*');
+  await expect(page.getByTestId('detail-edit')).toBeVisible();
+  await expect(page.getByText('계약 준비 중')).toHaveCount(0);
+  await expect(page.getByText('* 표시 항목은', { exact: false })).toHaveCount(0);
 });
 
 /**

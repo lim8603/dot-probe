@@ -281,7 +281,7 @@ export default function RobotsView() {
         sortable: false,
         renderCell: (params) => {
           const caps = asStringArray(params.value);
-          if (caps.length === 0) return <Typography variant="caption" color="text.disabled">—</Typography>;
+          if (caps.length === 0) return <Typography variant="caption" color="probe.textFaint">—</Typography>;
           return (
             <Stack direction="row" spacing={0.5} sx={{ flexWrap: 'nowrap', overflow: 'hidden' }}>
               {caps.slice(0, 2).map((c) => (
@@ -829,7 +829,7 @@ export default function RobotsView() {
                     {summarizeCellArray(selectedSlots).count > 0 ? (
                       <CellArrayField key={selectedModel.id} value={selectedSlots} readOnly />
                     ) : (
-                      <Typography variant="caption" color="text.disabled">
+                      <Typography variant="caption" color="probe.textFaint">
                         {t('robots.detail.noSlots')}
                       </Typography>
                     )}

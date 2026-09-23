@@ -78,7 +78,7 @@ export default function EquipmentPortsField({
       </Stack>
 
       {value.length === 0 ? (
-        <Typography variant="body2" color="text.disabled">
+        <Typography variant="body2" color="probe.textFaint">
           {t('equipments.instances.ports.none')}
         </Typography>
       ) : (
@@ -102,7 +102,7 @@ export default function EquipmentPortsField({
               <Typography
                 variant="caption"
                 noWrap
-                color={commMissing ? 'warning.main' : name ? 'text.primary' : 'text.disabled'}
+                color={commMissing ? 'warning.main' : name ? 'text.primary' : 'probe.textFaint'}
                 fontWeight={commMissing ? 700 : 400}
               >
                 {commMissing

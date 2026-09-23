@@ -39,11 +39,3 @@ export function CardValue({ children, dim = true }: { children: ReactNode; dim?:
   );
 }
 
-/** 수치 칸의 단위 태그(규칙 25) — 입력 끝에 흐리게. */
-export function UnitTag({ children }: { children: ReactNode }) {
-  return (
-    <Typography variant="caption" color="text.disabled" sx={{ flex: 'none', ml: 0.5 }}>
-      {children}
-    </Typography>
-  );
-}

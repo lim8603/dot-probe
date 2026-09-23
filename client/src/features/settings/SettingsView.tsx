@@ -169,7 +169,7 @@ export default function SettingsView() {
                     </Stack>
                   )}
                   {/* 계약 키 — API 로 같은 값을 쓰는 사람이 여기서 이름을 읽는다. */}
-                  <Typography variant="caption" color="text.disabled" sx={{ fontFamily: MONO_FONT, display: 'block', mt: 0.75 }}>
+                  <Typography variant="caption" color="probe.textFaint" sx={{ fontFamily: MONO_FONT, display: 'block', mt: 0.75 }}>
                     {key}
                   </Typography>
                 </Box>
@@ -205,7 +205,7 @@ export default function SettingsView() {
                 },
               }}
             />
-            <Typography variant="caption" color="text.disabled" sx={{ fontFamily: MONO_FONT, display: 'block', mt: -0.5, ml: 1.75 }}>
+            <Typography variant="caption" color="probe.textFaint" sx={{ fontFamily: MONO_FONT, display: 'block', mt: -0.5, ml: 1.75 }}>
               {RATIO_KEY}
             </Typography>
           </Box>

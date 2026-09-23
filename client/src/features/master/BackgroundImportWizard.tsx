@@ -160,7 +160,7 @@ function DrawingPreview({ importId, caption }: { importId: string; caption: stri
           <CircularProgress size={20} />
         )}
       </Box>
-      <Typography variant="caption" color="text.disabled" align="center">
+      <Typography variant="caption" color="probe.textFaint" align="center">
         {caption}
       </Typography>
     </Stack>
@@ -636,7 +636,7 @@ export default function BackgroundImportWizard({
                 <Typography variant="body2" fontWeight={600}>
                   {t('backgrounds.import.upload.dropTitle')}
                 </Typography>
-                <Typography variant="caption" color="text.disabled">
+                <Typography variant="caption" color="probe.textFaint">
                   {t('backgrounds.import.upload.dropSub')}
                 </Typography>
               </Box>
@@ -895,7 +895,7 @@ export default function BackgroundImportWizard({
                     bgcolor: 'action.hover',
                   }}
                 >
-                  <Typography variant="caption" fontWeight={600} color="text.disabled">
+                  <Typography variant="caption" fontWeight={600} color="probe.textFaint">
                     {t('backgrounds.import.crs.extentPreview')}
                   </Typography>
                   <Typography variant="subtitle1" fontWeight={700} sx={{ fontVariantNumeric: 'tabular-nums' }}>
@@ -905,12 +905,12 @@ export default function BackgroundImportWizard({
                     })}
                   </Typography>
                 </Stack>
-                <Typography variant="caption" color="text.disabled">
+                <Typography variant="caption" color="probe.textFaint">
                   {t('backgrounds.import.crs.extentPreviewNote')}
                 </Typography>
               </Stack>
             )}
-            <Typography variant="caption" color="text.disabled">
+            <Typography variant="caption" color="probe.textFaint">
               {t('backgrounds.import.crs.fixedNotice')}
             </Typography>
           </Stack>
@@ -961,7 +961,7 @@ export default function BackgroundImportWizard({
                           bgcolor: 'action.hover',
                         }}
                       >
-                        <Typography variant="caption" fontWeight={600} color="text.disabled">
+                        <Typography variant="caption" fontWeight={600} color="probe.textFaint">
                           {t(`backgrounds.import.generate.result.${item.key}`)}
                         </Typography>
                         <Typography variant="subtitle1" fontWeight={700}>
@@ -1000,7 +1000,7 @@ export default function BackgroundImportWizard({
                     )}
                     <Typography
                       variant="body2"
-                      color={state === 'waiting' ? 'text.disabled' : 'text.primary'}
+                      color={state === 'waiting' ? 'probe.textFaint' : 'text.primary'}
                     >
                       {t(`backgrounds.import.generate.tasks.${task}`)}
                     </Typography>
@@ -1011,7 +1011,7 @@ export default function BackgroundImportWizard({
             {phase === 'running' && (
               <>
                 <LinearProgress />
-                <Typography variant="caption" color="text.disabled" align="center">
+                <Typography variant="caption" color="probe.textFaint" align="center">
                   {t('backgrounds.import.generate.runningCaption')}
                 </Typography>
               </>

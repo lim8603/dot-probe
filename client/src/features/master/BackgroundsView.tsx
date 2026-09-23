@@ -257,7 +257,7 @@ export default function BackgroundsView() {
               </Typography>
               {/* 서브라인은 셀의 **접근성 이름에서 제외**한다 — 이름으로 행을 찾는
                   코드(E2E 포함)와 낭독기가 「이름」 하나로 셀을 부르게. */}
-              <Typography aria-hidden noWrap sx={{ fontSize: fs.help, color: 'text.disabled' }}>
+              <Typography aria-hidden noWrap sx={{ fontSize: fs.help, color: 'probe.textFaint' }}>
                 {sub || '—'}
               </Typography>
             </Stack>
@@ -574,7 +574,6 @@ export default function BackgroundsView() {
                   value: new Date(selectedBackground.created_at).toLocaleDateString(i18n.language),
                 },
                 // 시안에 있으나 계약에 없는 자리 (#113, 이월 A8).
-                { label: t('backgrounds.detail.floor'), value: null, pending: true },
               ]}
             >
               {tab === 'versions' ? (

@@ -113,7 +113,7 @@ export default function OverrideSwitch({
       {/* 규칙 18 — 못 쓰면 보이되 비활성이고, 사유를 글자로 말한다(툴팁만으로는
           짚어 봐야 읽힌다). */}
       {!canWrite && (
-        <Typography sx={{ fontSize: fs.help, color: 'text.disabled' }} data-override-blocked>
+        <Typography sx={{ fontSize: fs.help, color: 'probe.textFaint' }} data-override-blocked>
           {blockedReason ?? t('override.needManager')}
         </Typography>
       )}
@@ -147,7 +147,7 @@ export default function OverrideSwitch({
 
       {/* 누가 · 언제 — 임시임을 말하는 자리(시안 회신 B). */}
       {override && (
-        <Typography sx={{ fontSize: fs.help, color: 'text.disabled' }} data-override-who>
+        <Typography sx={{ fontSize: fs.help, color: 'probe.textFaint' }} data-override-who>
           {t('override.setBy', {
             who: override.changed_by_name ?? t('override.unknownWho'),
             when: new Date(override.changed_at).toLocaleString(),

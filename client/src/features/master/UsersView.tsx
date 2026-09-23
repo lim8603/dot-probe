@@ -154,7 +154,7 @@ function UserPermissionMatrix({ role }: { role: string }) {
           fontWeight: 700,
           textTransform: 'uppercase',
           letterSpacing: '.03em',
-          color: 'text.disabled',
+          color: 'probe.textFaint',
         }}
       >
         <Box sx={{ display: 'flex', alignItems: 'center', py: 1 }}>{t('users.rbac.permission')}</Box>
@@ -230,7 +230,7 @@ function UserPermissionMatrix({ role }: { role: string }) {
                   <Box
                     component="span"
                     aria-label={t('users.rbac.denied')}
-                    sx={{ fontSize: fs.caption, fontWeight: 600, color: 'text.disabled' }}
+                    sx={{ fontSize: fs.caption, fontWeight: 600, color: 'probe.textFaint' }}
                   >
                     —
                   </Box>
@@ -309,7 +309,7 @@ function RoleChips({
         })}
       </Stack>
       {!dense && ROLES.some((role) => !withinReach(role)) && (
-        <Typography variant="caption" sx={{ display: 'block', mt: 0.75, fontWeight: 600, color: 'text.disabled' }}>
+        <Typography variant="caption" sx={{ display: 'block', mt: 0.75, fontWeight: 600, color: 'probe.textFaint' }}>
           {t('users.form.roleLockNote', { role: selfRoleLabel })}
         </Typography>
       )}
@@ -440,7 +440,7 @@ function UserActivityPanel({ userId }: { userId: string }) {
             ))}
             {!loading && rows.length === 0 && (
               <TableRow>
-                <TableCell colSpan={5} sx={{ color: 'text.disabled', textAlign: 'center', py: 2.5 }}>
+                <TableCell colSpan={5} sx={{ color: 'probe.textFaint', textAlign: 'center', py: 2.5 }}>
                   {t('users.activity.empty')}
                 </TableCell>
               </TableRow>
@@ -940,7 +940,7 @@ export default function UsersView() {
                   </>
                 ) : canManage && selected.state !== 'Deleted' ? (
                   // 자기보다 높은 계정 — 액션 대신 그 자리에 사유 한 줄(시안 `reachText` · 403 `require_role_within_reach`).
-                  <Typography variant="caption" sx={{ fontWeight: 700, color: 'text.disabled', whiteSpace: 'nowrap' }}>
+                  <Typography variant="caption" sx={{ fontWeight: 700, color: 'probe.textFaint', whiteSpace: 'nowrap' }}>
                     {t('users.detail.outOfReach', {
                       role: t(`users.roles.${selected.role}`, { defaultValue: selected.role }),
                       viewer: selfRoleLabel,
@@ -1038,7 +1038,6 @@ export default function UsersView() {
                 // 시안에 있으나 계약에 없는 자리 (#113, 이월 A8) — 표시명·이메일은
                 // 2차 시안이 걷었고(메일 없음 · Master 2.4), 최근 로그인만 남았다.
                 // 이력 절의 「로그인」 행이 같은 사실을 들지만 서버 컬럼은 아직 없다.
-                { label: t('users.detail.lastLogin'), value: null, pending: true },
               ]}
             >
               <Typography variant="subtitle2" sx={{ mb: 1.25 }}>

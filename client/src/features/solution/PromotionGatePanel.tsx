@@ -443,7 +443,7 @@ export default function PromotionGatePanel({
         <Typography variant="subtitle2">{t('gate.checklist')}</Typography>
         {groups.map(({ group, rows: groupRows }) => (
           <Box key={group} sx={{ mb: 0.5 }} data-testid={`gate-group-${group}`}>
-            <Typography variant="caption" color="text.disabled" sx={{ display: 'block', mt: 0.5 }}>
+            <Typography variant="caption" color="probe.textFaint" sx={{ display: 'block', mt: 0.5 }}>
               {t(`gate.groups.${group}`)}
             </Typography>
             <List dense disablePadding>
@@ -509,7 +509,7 @@ export default function PromotionGatePanel({
           </Box>
         ))}
         {/* 판정이 언제 것인지 말한다 — 기록은 스냅샷이고, 그 사이 구성이 바뀌었을 수 있다. */}
-        <Typography variant="caption" color="text.disabled" data-testid="gate-verdict-age">
+        <Typography variant="caption" color="probe.textFaint" data-testid="gate-verdict-age">
           {!verdict
             ? t('gate.neverRun')
             : verdict.historic

@@ -92,7 +92,7 @@ function MissionSkeletonChain({
   const { t } = useTranslation('solution');
   if (steps.length === 0) {
     return (
-      <Typography variant="body2" color="text.disabled">
+      <Typography variant="body2" color="probe.textFaint">
         {t('jobTemplates.detail.noSteps')}
       </Typography>
     );
@@ -140,7 +140,7 @@ function MissionSkeletonChain({
             )}
           </Stack>
           {index < steps.length - 1 && (
-            <ArrowDownIcon sx={{ fontSize: 18, color: 'text.disabled', ml: 2, my: 0.25 }} />
+            <ArrowDownIcon sx={{ fontSize: 18, color: 'probe.textFaint', ml: 2, my: 0.25 }} />
           )}
         </Box>
       ))}
@@ -315,7 +315,7 @@ export default function JobTemplatesView() {
               {String(params.row.name)}
             </Typography>
             {/* 서브라인은 셀 접근성 이름에서 제외 (BackgroundsView 와 동일 규율). */}
-            <Typography aria-hidden noWrap sx={{ fontSize: fs.help, color: 'text.disabled' }}>
+            <Typography aria-hidden noWrap sx={{ fontSize: fs.help, color: 'probe.textFaint' }}>
               {typeof params.row.description === 'string' && params.row.description
                 ? params.row.description
                 : '—'}

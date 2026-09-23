@@ -41,7 +41,7 @@ export function SwDrillCard({
       <Typography variant="subtitle2" component="span">
         {label}
       </Typography>
-      <Typography variant="caption" component="span" color="text.disabled">
+      <Typography variant="caption" component="span" color="probe.textFaint">
         {sub}
       </Typography>
     </ButtonBase>

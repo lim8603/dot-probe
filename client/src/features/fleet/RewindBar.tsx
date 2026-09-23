@@ -192,7 +192,7 @@ export default function RewindBar({
     >
       {/* ── 트랙 행 ── */}
       <Stack direction="row" alignItems="center" spacing="10px">
-        <Typography sx={{ fontSize: '10.5px', color: 'text.disabled', fontVariantNumeric: 'tabular-nums' }}>
+        <Typography sx={{ fontSize: '10.5px', color: 'probe.textFaint', fontVariantNumeric: 'tabular-nums' }}>
           {t('rewind.windowStart', { time: shortOf(trackStart) })}
         </Typography>
         <Box
@@ -480,7 +480,7 @@ export default function RewindBar({
         <Box sx={{ flex: 1 }} />
 
         {isLive ? (
-          <Typography sx={{ fontSize: '11.5px', color: 'text.disabled' }}>
+          <Typography sx={{ fontSize: '11.5px', color: 'probe.textFaint' }}>
             {t('rewind.liveHint')}
           </Typography>
         ) : (

@@ -765,12 +765,12 @@ function ActiveAlarmList({
                 </Box>
               )}
               {alarm.recovery === 'Auto' && (
-                <Typography sx={{ flex: 'none', fontSize: fs.help, color: 'text.disabled' }}>
+                <Typography sx={{ flex: 'none', fontSize: fs.help, color: 'probe.textFaint' }}>
                   {t('alarm.recovery.Auto')}
                 </Typography>
               )}
               <Typography
-                sx={{ ml: 'auto', flex: 'none', fontSize: fs.help, color: 'text.disabled', fontVariantNumeric: 'tabular-nums' }}
+                sx={{ ml: 'auto', flex: 'none', fontSize: fs.help, color: 'probe.textFaint', fontVariantNumeric: 'tabular-nums' }}
               >
                 {formatElapsed(nowMs, alarm.raised_at_ms)}
               </Typography>
@@ -836,7 +836,7 @@ function StatBox({
       >
         {stat.value}
       </Typography>
-      <Typography noWrap sx={{ fontSize: fs.badge, color: 'text.disabled', maxWidth: '100%' }}>
+      <Typography noWrap sx={{ fontSize: fs.badge, color: 'probe.textFaint', maxWidth: '100%' }}>
         {stat.label}
       </Typography>
     </Box>
@@ -925,7 +925,7 @@ function Timeline({
                   {headline}
                 </Typography>
                 <Typography
-                  sx={{ fontSize: fs.badge, color: 'text.disabled', flex: 'none', fontVariantNumeric: 'tabular-nums' }}
+                  sx={{ fontSize: fs.badge, color: 'probe.textFaint', flex: 'none', fontVariantNumeric: 'tabular-nums' }}
                 >
                   {timeOf(event.sim_time_ms)}
                 </Typography>
@@ -1061,7 +1061,7 @@ function RobotRoster({
                 </Typography>
                 {mark && <ModeTag mark={mark} color={markColor} />}
               </Stack>
-              <Typography noWrap sx={{ fontSize: fs.help, color: 'text.disabled' }}>
+              <Typography noWrap sx={{ fontSize: fs.help, color: 'probe.textFaint' }}>
                 {runStateLabel(robot)}
               </Typography>
             </Stack>

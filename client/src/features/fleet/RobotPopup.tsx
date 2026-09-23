@@ -194,7 +194,7 @@ export default function RobotPopup({
       </Stack>
       <Stack spacing={1.1} sx={{ p: 1.5 }}>
         <Stack direction="row" alignItems="center" spacing={1}>
-          <BatteryIcon sx={{ fontSize: 15, color: 'text.disabled' }} />
+          <BatteryIcon sx={{ fontSize: 15, color: 'probe.textFaint' }} />
           <Typography sx={{ fontSize: fs.caption, color: 'text.secondary', width: 36, flex: 'none' }}>
             {t('popup.battery')}
           </Typography>
@@ -218,7 +218,7 @@ export default function RobotPopup({
           </Typography>
         </Stack>
         <Stack direction="row" alignItems="center" spacing={1}>
-          <ZoneIcon sx={{ fontSize: 15, color: 'text.disabled' }} />
+          <ZoneIcon sx={{ fontSize: 15, color: 'probe.textFaint' }} />
           <Typography sx={{ fontSize: fs.caption, color: 'text.secondary', width: 36, flex: 'none' }}>
             {poseKnown ? t('popup.zone') : t('popup.pose')}
           </Typography>

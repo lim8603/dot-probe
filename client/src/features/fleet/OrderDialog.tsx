@@ -66,7 +66,7 @@ function ProvisionalTag({ text }: { text: string }) {
         borderRadius: '4px',
         fontSize: fs.micro,
         fontWeight: 600,
-        color: 'text.disabled',
+        color: 'probe.textFaint',
         border: '1px dashed',
         borderColor: 'divider',
         whiteSpace: 'nowrap',
@@ -114,7 +114,7 @@ function LocationSelect({
       slotProps={{ select: { displayEmpty: true }, htmlInput: { [dataAttr]: true } }}
     >
       <MenuItem value="">
-        <Typography component="span" sx={{ color: 'text.disabled', fontSize: fs.body }}>
+        <Typography component="span" sx={{ color: 'probe.textFaint', fontSize: fs.body }}>
           {placeholder}
         </Typography>
       </MenuItem>
@@ -541,7 +541,7 @@ export default function OrderDialog({ open, onClose, robots, solutionId, onSubmi
                       slotProps={{ select: { displayEmpty: true }, htmlInput: { 'data-order-line': true } }}
                     >
                       <MenuItem value="">
-                        <Typography component="span" sx={{ color: 'text.disabled', fontSize: fs.body }}>
+                        <Typography component="span" sx={{ color: 'probe.textFaint', fontSize: fs.body }}>
                           {t('order.selectLine')}
                         </Typography>
                       </MenuItem>
@@ -562,7 +562,7 @@ export default function OrderDialog({ open, onClose, robots, solutionId, onSubmi
                       slotProps={{ select: { displayEmpty: true }, htmlInput: { 'data-order-version': true } }}
                     >
                       <MenuItem value="">
-                        <Typography component="span" sx={{ color: 'text.disabled', fontSize: fs.body }}>
+                        <Typography component="span" sx={{ color: 'probe.textFaint', fontSize: fs.body }}>
                           {t('order.selectVersion')}
                         </Typography>
                       </MenuItem>
@@ -889,7 +889,7 @@ export default function OrderDialog({ open, onClose, robots, solutionId, onSubmi
                       emptyHint={t('order.noLocations')}
                       dataAttr="data-order-origin"
                     />
-                    <Typography sx={{ fontSize: fs.pageTitle, color: 'text.disabled', lineHeight: '40px', flex: 'none' }}>
+                    <Typography sx={{ fontSize: fs.pageTitle, color: 'probe.textFaint', lineHeight: '40px', flex: 'none' }}>
                       →
                     </Typography>
                     <LocationSelect
@@ -929,7 +929,7 @@ export default function OrderDialog({ open, onClose, robots, solutionId, onSubmi
                     slotProps={{ select: { displayEmpty: true }, htmlInput: { 'data-order-payload': true } }}
                   >
                     <MenuItem value="">
-                      <Typography component="span" sx={{ color: 'text.disabled', fontSize: fs.body }}>
+                      <Typography component="span" sx={{ color: 'probe.textFaint', fontSize: fs.body }}>
                         {t('order.carry.selectPayload')}
                       </Typography>
                     </MenuItem>
@@ -961,7 +961,7 @@ export default function OrderDialog({ open, onClose, robots, solutionId, onSubmi
                     slotProps={{ select: { displayEmpty: true }, htmlInput: { 'data-order-template': true } }}
                   >
                     <MenuItem value="">
-                      <Typography component="span" sx={{ color: 'text.disabled', fontSize: fs.body }}>
+                      <Typography component="span" sx={{ color: 'probe.textFaint', fontSize: fs.body }}>
                         {t('order.job.selectTemplate')}
                       </Typography>
                     </MenuItem>

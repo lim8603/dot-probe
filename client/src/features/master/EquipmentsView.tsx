@@ -666,7 +666,7 @@ export default function EquipmentsView() {
                               label={['W', 'D', 'H'][i]}
                               error={!!fieldState.error}
                               slotProps={{
-                                input: { inputMode: 'numeric', endAdornment: <Typography variant="caption" color="text.disabled">mm</Typography> },
+                                input: { inputMode: 'numeric', endAdornment: <Typography variant="caption" color="probe.textFaint">mm</Typography> },
                               }}
                             />
                           )}
@@ -829,11 +829,11 @@ export default function EquipmentsView() {
         <Box sx={{ display: 'flex', alignItems: 'baseline', gap: 1 }}>
           <Typography
             variant="overline"
-            sx={{ fontWeight: 700, letterSpacing: '.06em', color: 'text.disabled', lineHeight: 1.6 }}
+            sx={{ fontWeight: 700, letterSpacing: '.06em', color: 'probe.textFaint', lineHeight: 1.6 }}
           >
             {t('equipments.form.specSection')}
           </Typography>
-          <Typography variant="caption" color="text.disabled">
+          <Typography variant="caption" color="probe.textFaint">
             {t('equipments.form.specSectionCaption')}
           </Typography>
         </Box>

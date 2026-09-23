@@ -1,7 +1,8 @@
 import { MenuItem, Stack, TextField, Typography } from '@mui/material';
 import { useTranslation } from 'react-i18next';
 
-import { CardRow, UnitTag } from './CardRow';
+import { CardRow } from './CardRow';
+import { unitAdornment } from './withUnit';
 import { COMBO_CHEVRON_LEFT_SX, RIGHT_INPUT } from './fieldStyles';
 import { PORT_DIRECTIONS, type PortDirection, type PortOffset, directionOf } from './equipmentPortList';
 
@@ -122,7 +123,7 @@ export function PortOffsetField({
                     'aria-label': label,
                     'data-testid': `port-offset-${axis}`,
                   },
-                  input: { endAdornment: <UnitTag>mm</UnitTag> },
+                  input: { endAdornment: unitAdornment('mm') },
                 }}
               />
             </CardRow>
@@ -158,7 +159,7 @@ export function PortOffsetField({
             },
             input: {
               endAdornment: (
-                <Typography variant="caption" color="text.disabled">
+                <Typography variant="caption" color="probe.textFaint">
                   mm
                 </Typography>
               ),

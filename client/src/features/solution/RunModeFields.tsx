@@ -89,7 +89,7 @@ export function SimulatorSelect({
             <Typography variant="body2" noWrap sx={{ flex: 1 }}>
               {[row.package_name, row.release_version].filter(Boolean).join(' ') || row.host_name}
             </Typography>
-            <Typography variant="caption" color="text.disabled" noWrap>
+            <Typography variant="caption" color="probe.textFaint" noWrap>
               {row.host_name}
             </Typography>
           </Stack>

@@ -238,7 +238,17 @@ function controls(lang: SupportedLanguage): Theme['components'] {
     MuiToggleButtonGroup: { defaultProps: { size: 'small' } },
     MuiToggleButton: {
       styleOverrides: {
-        root: { textTransform: 'none', fontSize: px(typeStyle.label.fontSize), fontWeight: 600, padding: '5px 10px' },
+        root: ({ theme }) => ({
+          textTransform: 'none',
+          fontSize: px(typeStyle.label.fontSize),
+          fontWeight: 600,
+          padding: '5px 10px',
+          // 고른 칸 = 고른 필터 칩과 같은 꼴(옅은 primary 바탕 + primary 글자 · 규칙 39 · #212 리뷰 R7).
+          '&.Mui-selected, &.Mui-selected:hover': {
+            backgroundColor: theme.palette.probe.bgSelected,
+            color: theme.palette.primary.main,
+          },
+        }),
       },
     },
     MuiTextField: { defaultProps: { size: 'small' } },
@@ -269,7 +279,9 @@ function controls(lang: SupportedLanguage): Theme['components'] {
         }),
         // 34px = 7.5 + 19(=1.5em of 13px) + 7.5 — 폼 입력 · 셀렉트(`control-height`).
         inputSizeSmall: { padding: '7.5px 10px', height: (SZ.control - 15) / 1 },
-        notchedOutline: ({ theme }) => ({ borderColor: theme.palette.divider, '& legend': { display: 'none' } }),
+        multiline: { padding: 0 },
+        // 라벨 틈(legend)을 숨겨도 fieldset 은 제 자리(top -5px)에 남아 테두리가 입력보다 5px 위로 떴다.
+        notchedOutline: ({ theme }) => ({ top: 0, borderColor: theme.palette.divider, '& legend': { display: 'none' } }),
       },
     },
     MuiInputAdornment: {
@@ -335,10 +347,11 @@ function controls(lang: SupportedLanguage): Theme['components'] {
     MuiFormControlLabel: {
       styleOverrides: {
         root: {
-          // 다이얼로그 안 스위치 행 = 라벨 왼쪽 · 스위치 오른쪽(시안 `switchRow`).
-          '.MuiDialogContent-root &:has(.MuiSwitch-root)': {
+          // 폼 안 스위치 행 = 라벨 왼쪽 · 스위치 오른쪽(시안 `switchRow`) — 다이얼로그와 편집 중인 카드(`probe-form`).
+          '.MuiDialogContent-root &:has(.MuiSwitch-root), .probe-form &:has(.MuiSwitch-root)': {
             flexDirection: 'row-reverse',
             justifyContent: 'space-between',
+            width: '100%',
             marginLeft: 0,
             marginRight: 0,
           },
@@ -401,7 +414,6 @@ function surfaces(): Theme['components'] {
   const head = (theme: Themed) => ({
     ...type('table-head'),
     color: theme.palette.probe.textFaint,
-    textTransform: 'uppercase' as const,
     backgroundColor: theme.palette.probe.bgSubtle,
   });
   const selectedRow = (theme: Themed) => ({
@@ -424,6 +436,7 @@ function surfaces(): Theme['components'] {
     },
     MuiPaper: {
       styleOverrides: {
+        root: { backgroundImage: 'none' },
         rounded: { borderRadius: R.lg },
         elevation1: ({ theme }) => ({ boxShadow: 'none', border: `1px solid ${theme.palette.divider}` }),
       },
@@ -474,7 +487,17 @@ function surfaces(): Theme['components'] {
       styleOverrides: {
         root: ({ theme }) => ({
           fontSize: px(typeStyle.body.fontSize),
+          backgroundColor: theme.palette.background.paper,
+          '--DataGrid-containerBackground': theme.palette.probe.bgSubtle,
           '--DataGrid-rowBorderColor': theme.palette.probe.borderSoft,
+          // 행을 누르면 셀 하나에 파란 상자가 남아 행 절반만 고른 것처럼 보였다 — 표시는 키보드 포커스에만.
+          '& .MuiDataGrid-cell:focus, & .MuiDataGrid-cell:focus-within, & .MuiDataGrid-columnHeader:focus, & .MuiDataGrid-columnHeader:focus-within':
+            { outline: 'none' },
+          '& .MuiDataGrid-cell:focus-visible, & .MuiDataGrid-columnHeader:focus-visible': {
+            outline: `2px solid ${theme.palette.primary.main}`,
+            outlineOffset: -2,
+          },
+          '& .MuiDataGrid-columnSeparator': { color: 'transparent' },
           '& .MuiDataGrid-columnHeaders, & .MuiDataGrid-columnHeader': { backgroundColor: theme.palette.probe.bgSubtle },
           '& .MuiDataGrid-columnHeaderTitle': { ...head(theme), backgroundColor: 'transparent' },
           '& .MuiDataGrid-row.Mui-selected, & .MuiDataGrid-row.Mui-selected:hover': selectedRow(theme),

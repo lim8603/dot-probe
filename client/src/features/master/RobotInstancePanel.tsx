@@ -339,7 +339,7 @@ export default function RobotInstancePanel({
                   낭독기가 「시리얼」 하나로 셀을 부르게. 뜻은 아래 글자가 그대로 진다. */}
               <Typography
                 variant="caption"
-                color={software.length ? 'text.secondary' : 'text.disabled'}
+                color={software.length ? 'text.secondary' : 'probe.textFaint'}
                 noWrap
                 aria-hidden
               >
@@ -361,7 +361,7 @@ export default function RobotInstancePanel({
           return overrides.length > 0 ? (
             <Chip label={t('robots.instances.overridden', { count: overrides.length })} color="warning" variant="outlined" />
           ) : (
-            <Typography variant="caption" color="text.disabled">
+            <Typography variant="caption" color="probe.textFaint">
               {t('robots.instances.inherited')}
             </Typography>
           );
@@ -385,7 +385,7 @@ export default function RobotInstancePanel({
             <Chip
               variant="outlined"
               label={t('robots.instances.seedUnset')}
-              sx={{ height: 22, fontSize: fs.tag, color: 'text.disabled', borderStyle: 'dashed' }}
+              sx={{ height: 22, fontSize: fs.tag, color: 'probe.textFaint', borderStyle: 'dashed' }}
             />
           );
         },
@@ -409,7 +409,7 @@ export default function RobotInstancePanel({
           const placements = placementsOf(params.row as RobotInstance);
           if (placements.length === 0) {
             return (
-              <Typography variant="caption" color="text.disabled">
+              <Typography variant="caption" color="probe.textFaint">
                 {t('robots.instances.unplaced')}
               </Typography>
             );

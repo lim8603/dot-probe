@@ -90,7 +90,7 @@ export default function VersionLineagePanel({ map, pinnedHash, open, onClose }: 
         )}
         <List dense disablePadding>
           {packs.length === 0 && !loadError && (
-            <Typography variant="body2" color="text.disabled" sx={{ py: 1 }}>
+            <Typography variant="body2" color="probe.textFaint" sx={{ py: 1 }}>
               {t('lineage.empty')}
             </Typography>
           )}
@@ -169,7 +169,7 @@ export default function VersionLineagePanel({ map, pinnedHash, open, onClose }: 
             </ListItem>
           ))}
           {pins.length === 0 && (
-            <Typography variant="body2" color="text.disabled" sx={{ py: 1 }}>
+            <Typography variant="body2" color="probe.textFaint" sx={{ py: 1 }}>
               {t('lineage.noPins')}
             </Typography>
           )}

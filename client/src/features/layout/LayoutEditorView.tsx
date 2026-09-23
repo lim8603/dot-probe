@@ -636,7 +636,7 @@ export default function LayoutEditorView() {
           <Chip label={t(`solutions.lifecycle.${pin.lifecycle}`, pin.lifecycle)} />
         )}
         <Divider orientation="vertical" flexItem sx={{ my: 1.5 }} />
-        <PushPinIcon sx={{ fontSize: 15, color: 'text.disabled' }} />
+        <PushPinIcon sx={{ fontSize: 15, color: 'probe.textFaint' }} />
         <Typography variant="body2" color="text.secondary" noWrap data-testid="background-pin">
           {t('layoutEditor.backgroundPin', { name: pin.mapName, hash: pin.shortHash })}
         </Typography>
@@ -649,8 +649,8 @@ export default function LayoutEditorView() {
 
         {readOnly ? (
           <Stack direction="row" alignItems="center" spacing={0.75}>
-            <LockIcon sx={{ fontSize: 14, color: 'text.disabled' }} />
-            <Typography variant="caption" color="text.disabled" noWrap>
+            <LockIcon sx={{ fontSize: 14, color: 'probe.textFaint' }} />
+            <Typography variant="caption" color="probe.textFaint" noWrap>
               {lifecycleLocked
                 ? t('layoutEditor.lockedByLifecycle')
                 : t('layoutEditor.lockedByPermission')}
@@ -681,7 +681,7 @@ export default function LayoutEditorView() {
             <Typography
               variant="caption"
               fontWeight={600}
-              color={history.dirty ? 'warning.main' : 'text.disabled'}
+              color={history.dirty ? 'warning.main' : 'probe.textFaint'}
               noWrap
             >
               {history.dirty ? t('layoutEditor.unsaved') : t('layoutEditor.savedState')}
@@ -745,7 +745,7 @@ export default function LayoutEditorView() {
           >
             <Box sx={{ position: 'relative', width: 40, height: 40, display: 'flex', alignItems: 'center', justifyContent: 'center', color: 'text.secondary' }}>
               <LayersIcon fontSize="small" />
-              <LockIcon sx={{ position: 'absolute', right: 4, bottom: 4, fontSize: 11, color: 'text.disabled' }} />
+              <LockIcon sx={{ position: 'absolute', right: 4, bottom: 4, fontSize: 11, color: 'probe.textFaint' }} />
             </Box>
           </Tooltip>
           <Box sx={{ width: 28, borderTop: 1, borderColor: 'divider' }} />
@@ -779,7 +779,7 @@ export default function LayoutEditorView() {
                 <Typography
                   variant="caption"
                   fontWeight={700}
-                  color={counts[key] > 0 ? 'text.secondary' : 'text.disabled'}
+                  color={counts[key] > 0 ? 'text.secondary' : 'probe.textFaint'}
                   data-testid={`${key}-layer-count`}
                 >
                   {counts[key]}
@@ -852,7 +852,7 @@ export default function LayoutEditorView() {
                 py: 0.5,
                 borderRadius: 1,
                 bgcolor: 'background.paper',
-                color: 'text.disabled',
+                color: 'probe.textFaint',
                 fontWeight: 600,
               }}
             >
@@ -970,8 +970,8 @@ export default function LayoutEditorView() {
               spacing={0.75}
               sx={{ p: 1.25, borderRadius: 1, bgcolor: 'action.hover' }}
             >
-              <LockIcon sx={{ fontSize: 13, color: 'text.disabled' }} />
-              <Typography variant="caption" color="text.disabled">
+              <LockIcon sx={{ fontSize: 13, color: 'probe.textFaint' }} />
+              <Typography variant="caption" color="probe.textFaint">
                 {lifecycleLocked
                   ? t('layoutEditor.lockedByLifecycle')
                   : t('layoutEditor.lockedByPermission')}
@@ -986,7 +986,7 @@ export default function LayoutEditorView() {
               <Typography variant="subtitle2" fontWeight={700}>
                 {t('layoutEditor.picker.title')}
               </Typography>
-              <Typography variant="caption" color="text.disabled">
+              <Typography variant="caption" color="probe.textFaint">
                 {t('layoutEditor.picker.hint')}
               </Typography>
               {!readOnly && (
@@ -1002,11 +1002,11 @@ export default function LayoutEditorView() {
                 </Typography>
               )}
               {units === null ? (
-                <Typography variant="caption" color="text.disabled">
+                <Typography variant="caption" color="probe.textFaint">
                   {t('layoutEditor.picker.loading')}
                 </Typography>
               ) : units.length === 0 ? (
-                <Typography variant="caption" color="text.disabled">
+                <Typography variant="caption" color="probe.textFaint">
                   {t('layoutEditor.picker.empty')}
                 </Typography>
               ) : (
@@ -1058,7 +1058,7 @@ export default function LayoutEditorView() {
                                 <Typography variant="body2" fontWeight={700} noWrap sx={{ maxWidth: '100%' }}>
                                   {unit.name}
                                 </Typography>
-                                <Typography variant="caption" color={picked ? 'inherit' : 'text.disabled'} noWrap sx={{ maxWidth: '100%' }}>
+                                <Typography variant="caption" color={picked ? 'inherit' : 'probe.textFaint'} noWrap sx={{ maxWidth: '100%' }}>
                                   {unit.type_is_system
                                     ? t('layoutEditor.properties.instanceGeneric')
                                     : unit.type_name}
@@ -1097,7 +1097,7 @@ export default function LayoutEditorView() {
 
           {panelTab === 'overlay' && (
           <>
-          <Typography variant="overline" color="text.disabled">
+          <Typography variant="overline" color="probe.textFaint">
             {t('layoutEditor.properties.title')}
           </Typography>
 
@@ -1175,8 +1175,8 @@ export default function LayoutEditorView() {
               spacing={1.25}
               sx={{ py: 4.5, px: 2, border: 1, borderStyle: 'dashed', borderColor: 'divider', borderRadius: 1 }}
             >
-              <LayersIcon sx={{ color: 'text.disabled' }} />
-              <Typography variant="caption" color="text.disabled" textAlign="center">
+              <LayersIcon sx={{ color: 'probe.textFaint' }} />
+              <Typography variant="caption" color="probe.textFaint" textAlign="center">
                 {t('layoutEditor.properties.empty')}
               </Typography>
             </Stack>
@@ -1204,7 +1204,7 @@ export default function LayoutEditorView() {
         <Typography variant="caption" color="text.secondary" noWrap>
           {formatCoordinate(pointer)}
         </Typography>
-        <Typography variant="caption" color="text.disabled">
+        <Typography variant="caption" color="probe.textFaint">
           ·
         </Typography>
         <Typography variant="caption" color="text.secondary" noWrap>
@@ -1212,7 +1212,7 @@ export default function LayoutEditorView() {
         </Typography>
         {measure !== null && (
           <>
-            <Typography variant="caption" color="text.disabled">
+            <Typography variant="caption" color="probe.textFaint">
               ·
             </Typography>
             <Typography variant="caption" color="text.secondary" noWrap>
@@ -1220,7 +1220,7 @@ export default function LayoutEditorView() {
             </Typography>
           </>
         )}
-        <Typography variant="caption" color="text.disabled">
+        <Typography variant="caption" color="probe.textFaint">
           ·
         </Typography>
         <Typography variant="caption" color="text.secondary" noWrap>

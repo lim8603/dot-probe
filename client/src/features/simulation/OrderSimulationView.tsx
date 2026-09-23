@@ -296,7 +296,7 @@ function Reconciliation({ snapshot }: { snapshot: SimSnapshot }) {
                 {t(RECONCILE_LABEL[cell.key])}
               </Typography>
               {cell.pending && (
-                <Typography aria-hidden sx={{ fontSize: fs.caption, color: 'text.disabled' }}>
+                <Typography aria-hidden sx={{ fontSize: fs.caption, color: 'probe.textFaint' }}>
                   *
                 </Typography>
               )}
@@ -305,7 +305,7 @@ function Reconciliation({ snapshot }: { snapshot: SimSnapshot }) {
               {cell.pending ? '—' : cell.value}
             </Typography>
             {cell.pending && (
-              <Typography sx={{ fontSize: fs.help, color: 'text.disabled' }}>
+              <Typography sx={{ fontSize: fs.help, color: 'probe.textFaint' }}>
                 {t('common:pendingContract.value')}
               </Typography>
             )}
@@ -332,7 +332,7 @@ function Reconciliation({ snapshot }: { snapshot: SimSnapshot }) {
             {t('simulation:reconcile.orphaned', { count: orphaned })}
           </Typography>
         )}
-        <Typography sx={{ fontSize: fs.help, color: 'text.disabled' }}>
+        <Typography sx={{ fontSize: fs.help, color: 'probe.textFaint' }}>
           {t('common:pendingContract.legend')}
         </Typography>
       </Stack>

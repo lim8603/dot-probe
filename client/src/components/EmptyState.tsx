@@ -95,7 +95,7 @@ export default function EmptyState({
         {title}
       </Typography>
       {description && (
-        <Typography variant="body2" color="text.disabled" sx={{ maxWidth: 360, lineHeight: 1.7 }}>
+        <Typography variant="body2" color="probe.textFaint" sx={{ maxWidth: 360, lineHeight: 1.7 }}>
           {description}
         </Typography>
       )}

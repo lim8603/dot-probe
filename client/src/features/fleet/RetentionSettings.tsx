@@ -378,7 +378,7 @@ export default function RetentionSettings({
                     </IconButton>
                   </Stack>
                   <Typography
-                    sx={{ fontSize: fs.help, color: 'text.disabled', fontVariantNumeric: 'tabular-nums' }}
+                    sx={{ fontSize: fs.help, color: 'probe.textFaint', fontVariantNumeric: 'tabular-nums' }}
                   >
                     {f.meta}
                   </Typography>
@@ -396,7 +396,7 @@ export default function RetentionSettings({
 
             {/* 왜 두 값이 다른가 */}
             <Stack direction="row" spacing={1} sx={{ alignItems: 'flex-start', px: 0.25 }}>
-              <InfoIcon sx={{ fontSize: 14, color: 'text.disabled', mt: 0.125, flex: 'none' }} />
+              <InfoIcon sx={{ fontSize: 14, color: 'probe.textFaint', mt: 0.125, flex: 'none' }} />
               <Typography sx={{ fontSize: fs.caption, color: 'text.secondary', lineHeight: 1.55 }}>
                 {t('retention.why')}
               </Typography>
@@ -416,7 +416,7 @@ export default function RetentionSettings({
                 bgcolor: 'action.hover',
               }}
             >
-              <LockIcon sx={{ fontSize: 13, color: 'text.disabled', flex: 'none' }} />
+              <LockIcon sx={{ fontSize: 13, color: 'probe.textFaint', flex: 'none' }} />
               <Typography sx={{ fontSize: fs.caption, fontWeight: 700, color: 'text.secondary' }}>
                 {t('retention.boundary.label')}
               </Typography>
@@ -427,7 +427,7 @@ export default function RetentionSettings({
                   offset: offsetMinutes == null ? '' : formatOffset(offsetMinutes),
                 })}
               </Typography>
-              <Typography sx={{ fontSize: fs.help, color: 'text.disabled' }}>
+              <Typography sx={{ fontSize: fs.help, color: 'probe.textFaint' }}>
                 {t('retention.boundary.note')}
               </Typography>
             </Stack>

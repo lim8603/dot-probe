@@ -44,7 +44,7 @@ function StepReadList({ steps }: { steps: InstructionStep[] }) {
   const { t } = useTranslation('solution');
   if (steps.length === 0) {
     return (
-      <Typography variant="body2" color="text.disabled">
+      <Typography variant="body2" color="probe.textFaint">
         {t('workInstructions.steps.emptyRead')}
       </Typography>
     );
@@ -387,7 +387,7 @@ export default function WorkInstructionDetailPanel({ pack, canWrite, onChanged }
                 </Stack>
                 <StepReadList steps={detail.steps} />
                 {!canWrite && (
-                  <Typography variant="caption" color="text.disabled">
+                  <Typography variant="caption" color="probe.textFaint">
                     {t('workInstructions.detail.readonlyViewer')}
                   </Typography>
                 )}

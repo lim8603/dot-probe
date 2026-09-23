@@ -163,7 +163,7 @@ export default function LoginPage() {
             {t('submit')}
           </Button>
 
-          <Divider sx={{ my: 3, color: 'text.disabled', fontSize: fs.caption }}>{t('or')}</Divider>
+          <Divider sx={{ my: 3, color: 'probe.textFaint', fontSize: fs.caption }}>{t('or')}</Divider>
 
           {/* 아직 아무 데도 안 붙는다 — **의도된 보류**(#140 Master): SSO 는 나중에
               솔루션 전역 옵션에서 켜는 기능이 된다. 죽은 버튼으로 보고 지우지 말 것. */}

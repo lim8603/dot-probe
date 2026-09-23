@@ -255,7 +255,7 @@ function KpiCell({ cell, first }: { cell: Cell; first: boolean }) {
         borderColor: 'divider',
       }}
     >
-      <Typography sx={{ fontSize: fs.micro, fontWeight: 700, letterSpacing: '.02em', color: 'text.disabled' }}>
+      <Typography sx={{ fontSize: fs.micro, fontWeight: 700, letterSpacing: '.02em', color: 'probe.textFaint' }}>
         {cell.label}
       </Typography>
       <Stack direction="row" alignItems="baseline" spacing={0.5}>
@@ -389,7 +389,7 @@ function AlarmOccupancy({
             sx={{
               fontSize: fs.micro,
               fontWeight: 700,
-              color: 'text.disabled',
+              color: 'probe.textFaint',
               border: '1px dashed',
               borderColor: 'divider',
               borderRadius: '4px',
@@ -422,7 +422,7 @@ function AlarmOccupancy({
               />
             ))}
           </Stack>
-          <Typography sx={{ fontSize: fs.micro, fontWeight: 700, color: 'text.disabled', whiteSpace: 'nowrap' }}>
+          <Typography sx={{ fontSize: fs.micro, fontWeight: 700, color: 'probe.textFaint', whiteSpace: 'nowrap' }}>
             {t('strip.rotating', { n: alarms.length })}
           </Typography>
         </Stack>

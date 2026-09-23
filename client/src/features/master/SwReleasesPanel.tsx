@@ -112,7 +112,7 @@ export default function SwReleasesPanel({ scope, onDrill }: SwPanelProps) {
             {String(params.row.package_name)}
           </Typography>
           {/* 서브라인은 셀 접근성 이름에서 제외 (BackgroundsView 와 동일 규율). */}
-          <Typography aria-hidden noWrap sx={{ fontSize: fs.help, color: 'text.disabled' }}>
+          <Typography aria-hidden noWrap sx={{ fontSize: fs.help, color: 'probe.textFaint' }}>
             {String(params.row.version)}
           </Typography>
         </Stack>
@@ -250,7 +250,6 @@ export default function SwReleasesPanel({ scope, onDrill }: SwPanelProps) {
                   value: new Date(selected.created_at).toLocaleDateString(i18n.language),
                 },
                 // 빌드가 실어 오는 값이고 서버 계약이 아직 없다 (#113 관용구).
-                { label: t('software.releases.notes'), value: null, pending: true },
               ]}
             >
               <Stack direction="row" alignItems="center" spacing={1} sx={{ mb: 1.25 }}>
@@ -343,10 +342,10 @@ export default function SwReleasesPanel({ scope, onDrill }: SwPanelProps) {
               </Stack>
 
               <Box sx={{ mt: 2.5 }}>
-                <Typography sx={{ fontSize: fs.caption, color: 'text.disabled', lineHeight: 1.6 }}>
+                <Typography sx={{ fontSize: fs.caption, color: 'probe.textFaint', lineHeight: 1.6 }}>
                   {t('software.releases.noteOneVersionManyBuilds')}
                 </Typography>
-                <Typography sx={{ fontSize: fs.caption, color: 'text.disabled', lineHeight: 1.6 }}>
+                <Typography sx={{ fontSize: fs.caption, color: 'probe.textFaint', lineHeight: 1.6 }}>
                   {t('software.releases.noteFrozenAtUpload')}
                 </Typography>
               </Box>

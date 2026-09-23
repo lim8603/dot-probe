@@ -261,7 +261,8 @@ export default function CrudTable<T extends { id: string | number }>({
         <Toolbar
           disableGutters
           sx={{
-            px: 1,
+            // 하위 목록 머리(`header`)는 카드 안 절 제목과 같은 선에 선다 — 8px 들여쓰기 없음(#212 리뷰).
+            px: header ? 0 : 1,
             justifyContent: 'space-between',
             gap: 2,
             ...(fillHeight && {

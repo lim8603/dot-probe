@@ -163,7 +163,7 @@ export default function PortLayout({
                 {view.label ?? ''}
               </Typography>
               {off && (
-                <Typography variant="caption" color="text.disabled" sx={{ flex: 'none' }}>
+                <Typography variant="caption" color="probe.textFaint" sx={{ flex: 'none' }}>
                   {t('cellArray.disabledText')}
                 </Typography>
               )}
@@ -294,7 +294,7 @@ export default function PortLayout({
         ])}
       </Box>
       {showHelp && (
-        <Typography variant="caption" color="text.disabled">
+        <Typography variant="caption" color="probe.textFaint">
           {t('cellArray.gridHelp')}
         </Typography>
       )}

@@ -244,7 +244,7 @@ export default function PayloadInstancePanel({
           const at = row.last_tracked_at;
           return (
             <Box sx={{ lineHeight: 1.25, py: 0.5 }}>
-              <Typography variant="body2" noWrap color={zone ? 'text.primary' : 'text.disabled'}>
+              <Typography variant="body2" noWrap color={zone ? 'text.primary' : 'probe.textFaint'}>
                 {zone ?? t('payloads.instances.columns.locationUnknown')}
               </Typography>
               {at && (

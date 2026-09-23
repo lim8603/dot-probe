@@ -44,7 +44,7 @@ export default function AppTopBar() {
             </Typography>
             <Typography
               noWrap
-              sx={{ fontSize: fs.label, fontWeight: 500, color: 'text.disabled', display: { xs: 'none', sm: 'block' } }}
+              sx={{ fontSize: fs.label, fontWeight: 500, color: 'probe.textFaint', display: { xs: 'none', sm: 'block' } }}
             >
               {t('app.brandSub')}
             </Typography>

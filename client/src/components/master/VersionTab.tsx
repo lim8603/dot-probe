@@ -20,6 +20,7 @@ import RowIconButton from '../CrudTable/RowIconButton';
 import { useTranslation } from 'react-i18next';
 import type { VersionOrigin, VersionRow } from './versionRows';
 import { fs } from '../../theme/tokens';
+import { formatDateTime } from '../../lib/dateFormat';
 
 export interface VersionTabProps {
   /** 최신이 첫 행이어야 한다([[sortNewestFirst]]) — 첫 행이 「현재」다. `null` = 불러오는 중. */
@@ -64,7 +65,7 @@ export default function VersionTab({
   truncated,
   rowEdit,
 }: VersionTabProps) {
-  const { t, i18n } = useTranslation('common');
+  const { t } = useTranslation('common');
   const [target, setTarget] = useState<VersionRow | null>(null);
   const [busy, setBusy] = useState(false);
 
@@ -113,7 +114,7 @@ export default function VersionTab({
     );
   } else if (rows.length === 0) {
     body = (
-      <Typography variant="body2" color="text.disabled">
+      <Typography variant="body2" color="probe.textFaint">
         {t('versions.empty')}
       </Typography>
     );
@@ -147,7 +148,7 @@ export default function VersionTab({
                   </Stack>
                 </TableCell>
                 <TableCell>
-                  {new Date(row.publishedAt).toLocaleString(i18n.language, { dateStyle: 'short', timeStyle: 'short' })}
+                  {formatDateTime(row.publishedAt)}
                 </TableCell>
                 <TableCell>{row.publishedBy ?? '—'}</TableCell>
                 <TableCell>{originText(row.origin)}</TableCell>

@@ -794,7 +794,7 @@ function MasterDeclarationRow({
     return (
       <Stack direction="row" spacing={0.75} alignItems="center" flexWrap="wrap" useFlexGap data-testid={`${testId}-pinned`}>
         {declaredIds.length === 0 && (
-          <Typography variant="body2" color="text.disabled">
+          <Typography variant="body2" color="probe.textFaint">
             {t('detail.manifest.noDeclaration')}
           </Typography>
         )}
@@ -809,7 +809,7 @@ function MasterDeclarationRow({
     return (
       <Stack direction="row" spacing={0.75} alignItems="center" flexWrap="wrap" useFlexGap data-testid={`${testId}-pinned`}>
         {pins.length === 0 && (
-          <Typography variant="body2" color="text.disabled">
+          <Typography variant="body2" color="probe.textFaint">
             {t('detail.manifest.noMasterPins')}
           </Typography>
         )}
@@ -824,7 +824,7 @@ function MasterDeclarationRow({
     return (
       <Stack direction="row" spacing={0.75} alignItems="center" flexWrap="wrap" useFlexGap data-testid={`${testId}-declared`}>
         {declaredIds.length === 0 && (
-          <Typography variant="body2" color="text.disabled">
+          <Typography variant="body2" color="probe.textFaint">
             {t('detail.manifest.noDeclaration')}
           </Typography>
         )}
@@ -971,7 +971,7 @@ function CompositionTab({
               바꾸는 길이 어디인지 옆에서 말한다. */}
           <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap" useFlexGap>
             <RunModeSegment value={runMode} />
-            <Typography variant="caption" color="text.disabled">
+            <Typography variant="caption" color="probe.textFaint">
               {t('detail.manifest.runModeByPromotion')}
             </Typography>
           </Stack>
@@ -1006,7 +1006,7 @@ function CompositionTab({
                 />
               </Stack>
             ) : (
-              <Typography variant="body2" color={simNames.some(Boolean) ? undefined : 'text.disabled'}>
+              <Typography variant="body2" color={simNames.some(Boolean) ? undefined : 'probe.textFaint'}>
                 {simNames.some(Boolean)
                   ? simNames.map((n) => n ?? '—').join(' · ')
                   : t('detail.manifest.runModeSimulators')}
@@ -1046,7 +1046,7 @@ function CompositionTab({
           {t('detail.manifest.overlayLoading')}
         </Typography>
       ) : (
-        <Typography variant="body2" color={overlayEmpty ? 'text.disabled' : undefined}>
+        <Typography variant="body2" color={overlayEmpty ? 'probe.textFaint' : undefined}>
           {overlayEmpty
             ? t('detail.manifest.overlayEmpty')
             : t('detail.manifest.overlayCounts', overlayCounts)}
@@ -1088,7 +1088,7 @@ function CompositionTab({
           />
           {pinnedIds.some((pid) => !swPackages.some((p) => p.id === pid)) &&
             swPackages.length > 0 && (
-              <Typography variant="caption" color="text.disabled">
+              <Typography variant="caption" color="probe.textFaint">
                 {t('detail.manifest.swPreserved', {
                   count: pinnedIds.filter((pid) => !swPackages.some((p) => p.id === pid)).length,
                 })}
@@ -1103,7 +1103,7 @@ function CompositionTab({
       ) : solution.lifecycle !== 'draft' ? (
         <Stack direction="row" spacing={0.75} alignItems="center" flexWrap="wrap" useFlexGap data-testid="solution-sw-pinned">
           {swReleasePins.length === 0 && (
-            <Typography variant="body2" color="text.disabled">
+            <Typography variant="body2" color="probe.textFaint">
               {t('detail.manifest.noSwPins')}
             </Typography>
           )}
@@ -1118,7 +1118,7 @@ function CompositionTab({
       ) : (
         <Stack direction="row" spacing={0.5} flexWrap="wrap" useFlexGap>
           {pinned.length === 0 && (
-            <Typography variant="body2" color="text.disabled">
+            <Typography variant="body2" color="probe.textFaint">
               {t('detail.manifest.noSwPins')}
             </Typography>
           )}
@@ -1140,7 +1140,7 @@ function CompositionTab({
         solution.lifecycle === 'draft' ? (
           <Stack direction="row" spacing={0.75} alignItems="center" flexWrap="wrap" useFlexGap data-protocol-pins="draft">
             {overlayProtocolRefs.length === 0 && (
-              <Typography variant="body2" color="text.disabled">
+              <Typography variant="body2" color="probe.textFaint">
                 {t('detail.manifest.protocolPinsDraftNone')}
               </Typography>
             )}
@@ -1168,7 +1168,7 @@ function CompositionTab({
         ) : (
           <Stack direction="row" spacing={0.75} alignItems="center" flexWrap="wrap" useFlexGap data-protocol-pins="pinned">
             {protocolPins.length === 0 && (
-              <Typography variant="body2" color="text.disabled">
+              <Typography variant="body2" color="probe.textFaint">
                 {t('detail.manifest.noProtocolPins')}
               </Typography>
             )}
@@ -1354,12 +1354,12 @@ function RobotsTab({
           </Typography>
         )}
         <Box sx={{ flex: 1 }} />
-        <Typography variant="caption" color="text.disabled">
+        <Typography variant="caption" color="probe.textFaint">
           {t('detail.robots.runModeNote')}
         </Typography>
       </Stack>
       {solution.lifecycle === 'retired' && (
-        <Typography variant="caption" color="text.disabled">
+        <Typography variant="caption" color="probe.textFaint">
           {t('detail.robots.retiredNote')}
         </Typography>
       )}
@@ -1397,7 +1397,7 @@ function RobotsTab({
           {rows.length === 0 && (
             <TableRow>
               <TableCell colSpan={3}>
-                <Typography variant="body2" color="text.disabled">
+                <Typography variant="body2" color="probe.textFaint">
                   {t('detail.robots.empty')}
                 </Typography>
               </TableCell>
@@ -1462,7 +1462,7 @@ function PoliciesTab({
     return (
       <Stack spacing={1.5}>
         <Stack direction="row" spacing={1} alignItems="center" sx={{ p: 1.25, borderRadius: 1, bgcolor: 'action.hover' }}>
-          <LockOutlinedIcon sx={{ fontSize: 15, color: 'text.disabled' }} />
+          <LockOutlinedIcon sx={{ fontSize: 15, color: 'probe.textFaint' }} />
           <Typography variant="body2" color="text.secondary">
             {solution.lifecycle === 'retired'
               ? t('detail.policies.retiredLock')
@@ -1478,7 +1478,7 @@ function PoliciesTab({
 
   return (
     <Stack spacing={1.5}>
-      <Typography variant="caption" color="text.disabled">
+      <Typography variant="caption" color="probe.textFaint">
         {t('detail.policies.draftNote')}
       </Typography>
       <TextField
@@ -1538,7 +1538,7 @@ function HistoryTab({ solutionId, version }: { solutionId: string; version: numb
         {entries.length === 0 && (
           <TableRow>
             <TableCell colSpan={3}>
-              <Typography variant="body2" color="text.disabled">
+              <Typography variant="body2" color="probe.textFaint">
                 {t('detail.history.empty')}
               </Typography>
             </TableCell>

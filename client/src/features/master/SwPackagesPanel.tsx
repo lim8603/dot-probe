@@ -123,7 +123,7 @@ export default function SwPackagesPanel({ scope, onDrill }: SwPanelProps) {
             <Chip color="primary" variant="outlined" label={String(params.value)} />
           ) : (
             // 릴리즈가 아직 없는 계열이다 — 부정문 대신 `—` 하나 (시안 A-1).
-            <Typography sx={{ fontSize: fs.body, color: 'text.disabled' }}>—</Typography>
+            <Typography sx={{ fontSize: fs.body, color: 'probe.textFaint' }}>—</Typography>
           ),
       },
       {
@@ -347,10 +347,10 @@ export default function SwPackagesPanel({ scope, onDrill }: SwPanelProps) {
                 />
               </Stack>
               <Stack spacing={0.75} sx={{ mt: 2.5 }}>
-                <Typography sx={{ fontSize: fs.caption, color: 'text.disabled', lineHeight: 1.6 }}>
+                <Typography sx={{ fontSize: fs.caption, color: 'probe.textFaint', lineHeight: 1.6 }}>
                   {t('software.packages.noteTargetIsProperty')}
                 </Typography>
-                <Typography sx={{ fontSize: fs.caption, color: 'text.disabled', lineHeight: 1.6 }}>
+                <Typography sx={{ fontSize: fs.caption, color: 'probe.textFaint', lineHeight: 1.6 }}>
                   {t('software.packages.noteTargetIsLabel')}
                 </Typography>
               </Stack>

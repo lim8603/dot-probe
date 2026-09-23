@@ -244,7 +244,7 @@ export default function SolutionsView() {
                   </Tooltip>
                 )}
               </Stack>
-              <Typography aria-hidden noWrap sx={{ fontSize: fs.help, color: 'text.disabled' }}>
+              <Typography aria-hidden noWrap sx={{ fontSize: fs.help, color: 'probe.textFaint' }}>
                 {t('solutions.rowMeta', {
                   org: orgLabel(row.organization_id),
                   map: row.map_name,
@@ -422,7 +422,7 @@ export default function SolutionsView() {
             설치본이 아직 없는 현장에서 솔루션을 못 만들게 하는 것은 화면이 서버보다
             엄해지는 일이라, 칸은 필수 표시만 세우고 길은 열어 둔다. */}
         <Stack spacing={0.75}>
-          <Typography variant="caption" color="text.disabled">
+          <Typography variant="caption" color="probe.textFaint">
             {t('solutions.form.runModeHelp')}
           </Typography>
           <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap>

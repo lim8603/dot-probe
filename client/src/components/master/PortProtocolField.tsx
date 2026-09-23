@@ -84,7 +84,7 @@ export default function PortProtocolField({
                 {p.is_system ? ` · ${t('protocols.system.badge')}` : ''}
               </Typography>
               {/* 매체 · 버전 · 단계 수는 항목 꼬리에 흐리게 — 요약 박스를 따로 두지 않는다. */}
-              <Typography variant="caption" color="text.disabled" noWrap>
+              <Typography variant="caption" color="probe.textFaint" noWrap>
                 {tail(p)}
               </Typography>
             </Stack>
@@ -103,7 +103,7 @@ export default function PortProtocolField({
             <Typography
               variant="caption"
               fontWeight={setCount > 0 ? 700 : 400}
-              color={setCount > 0 ? 'warning.main' : 'text.disabled'}
+              color={setCount > 0 ? 'warning.main' : 'probe.textFaint'}
             >
               {setCount > 0 ? t('port.timeoutSetCount', { count: setCount }) : t('port.timeoutDefault')}
             </Typography>
@@ -144,7 +144,7 @@ export default function PortProtocolField({
                 <Typography
                   variant="caption"
                   fontWeight={set ? 700 : 400}
-                  color={set ? 'warning.main' : 'text.disabled'}
+                  color={set ? 'warning.main' : 'probe.textFaint'}
                   sx={{ width: 28, flex: 'none', textAlign: 'right' }}
                 >
                   {set ? t('port.timeoutSet') : t('port.timeoutDefault')}

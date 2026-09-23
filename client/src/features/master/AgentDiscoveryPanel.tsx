@@ -419,7 +419,7 @@ export default function AgentDiscoveryPanel({ head, onApproved }: Props) {
                     <Typography
                       sx={{
                         fontSize: fs.help,
-                        color: 'text.disabled',
+                        color: 'probe.textFaint',
                         fontFamily: MONO_FONT,
                       }}
                     >
@@ -452,7 +452,7 @@ export default function AgentDiscoveryPanel({ head, onApproved }: Props) {
               <Typography sx={{ fontSize: fs.body, fontWeight: 600 }}>
                 + {t('software.discovery.manualTitle')}
               </Typography>
-              <Typography sx={{ fontSize: fs.help, color: 'text.disabled' }}>
+              <Typography sx={{ fontSize: fs.help, color: 'probe.textFaint' }}>
                 {t('software.discovery.manualDescription')}
               </Typography>
             </Box>
@@ -485,7 +485,7 @@ export default function AgentDiscoveryPanel({ head, onApproved }: Props) {
                     sx={{
                       fontSize: fs.help,
                       fontWeight: 600,
-                      color: 'text.disabled',
+                      color: 'probe.textFaint',
                       mb: 0.5,
                     }}
                   >
@@ -522,7 +522,7 @@ export default function AgentDiscoveryPanel({ head, onApproved }: Props) {
                       bgcolor: 'action.hover',
                     }}
                   >
-                    <Typography sx={{ fontSize: fs.help, fontWeight: 600, color: 'text.disabled', mb: 0.75 }}>
+                    <Typography sx={{ fontSize: fs.help, fontWeight: 600, color: 'probe.textFaint', mb: 0.75 }}>
                       {t('software.discovery.hostInfoTitle')}
                     </Typography>
                     {hostInfoError ? (
@@ -554,7 +554,7 @@ export default function AgentDiscoveryPanel({ head, onApproved }: Props) {
                             [t('software.discovery.disk'), formatFileSize(hostInfo.disk_total_bytes)],
                           ].map(([label, value]) => (
                             <Box key={label} sx={{ minWidth: 0 }}>
-                              <Typography sx={{ fontSize: fs.help, color: 'text.disabled' }}>
+                              <Typography sx={{ fontSize: fs.help, color: 'probe.textFaint' }}>
                                 {label}
                               </Typography>
                               <Typography noWrap sx={{ fontSize: fs.label, fontWeight: 500 }}>
@@ -564,7 +564,7 @@ export default function AgentDiscoveryPanel({ head, onApproved }: Props) {
                           ))}
                           {hostInfo.mac_addresses.length > 0 && (
                             <Box sx={{ gridColumn: '1 / -1', minWidth: 0 }}>
-                              <Typography sx={{ fontSize: fs.help, color: 'text.disabled' }}>
+                              <Typography sx={{ fontSize: fs.help, color: 'probe.textFaint' }}>
                                 {t('software.discovery.macs')}
                               </Typography>
                               <Typography
@@ -670,7 +670,7 @@ export default function AgentDiscoveryPanel({ head, onApproved }: Props) {
                         {t(approving ? 'software.discovery.approving' : 'software.discovery.rebind')}
                       </Button>
                     </Stack>
-                    <Typography sx={{ fontSize: fs.caption, color: 'text.disabled', lineHeight: 1.7 }}>
+                    <Typography sx={{ fontSize: fs.caption, color: 'probe.textFaint', lineHeight: 1.7 }}>
                       {t('software.discovery.rebindNote')}
                     </Typography>
                   </>
@@ -824,18 +824,18 @@ export default function AgentDiscoveryPanel({ head, onApproved }: Props) {
                               : 'software.discovery.approve',
                         )}
                       </Button>
-                      <Typography sx={{ fontSize: fs.help, color: 'text.disabled' }}>
+                      <Typography sx={{ fontSize: fs.help, color: 'probe.textFaint' }}>
                         {t('software.discovery.approveHint')}
                       </Typography>
                     </Stack>
-                    <Typography sx={{ fontSize: fs.caption, color: 'text.disabled', lineHeight: 1.6 }}>
+                    <Typography sx={{ fontSize: fs.caption, color: 'probe.textFaint', lineHeight: 1.6 }}>
                       {t('software.discovery.noteKindOnce')}
                     </Typography>
                     {draft.manual && (
                       <Typography
                         sx={{
                           fontSize: fs.caption,
-                          color: 'text.disabled',
+                          color: 'probe.textFaint',
                           lineHeight: 1.6,
                         }}
                       >

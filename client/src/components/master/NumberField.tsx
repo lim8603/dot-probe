@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { TextField } from '@mui/material';
-import { UnitTag } from './CardRow';
+import { unitAdornment } from './withUnit';
 import { RIGHT_INPUT } from './fieldStyles';
 
 /**
@@ -56,7 +56,7 @@ export default function NumberField({
       }}
       slotProps={{
         htmlInput: { ...RIGHT_INPUT.htmlInput, inputMode: 'decimal', 'aria-label': ariaLabel, 'data-testid': testId },
-        input: unit ? { endAdornment: <UnitTag>{unit}</UnitTag> } : undefined,
+        input: unit ? { endAdornment: unitAdornment(unit) } : undefined,
       }}
     />
   );

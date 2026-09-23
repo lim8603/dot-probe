@@ -84,7 +84,7 @@ export default function MissionSkeletonEditor({ steps, onChange, packs }: Props)
             borderRadius: 1,
             p: 4,
             textAlign: 'center',
-            color: 'text.disabled',
+            color: 'probe.textFaint',
           }}
         >
           <Typography variant="body2">{t('jobTemplates.steps.empty')}</Typography>
@@ -183,7 +183,7 @@ export default function MissionSkeletonEditor({ steps, onChange, packs }: Props)
         </Stack>
       )}
 
-      <Typography variant="caption" color="text.disabled" sx={{ display: 'block', mt: 1.5 }}>
+      <Typography variant="caption" color="probe.textFaint" sx={{ display: 'block', mt: 1.5 }}>
         {t('jobTemplates.steps.countCaption', { count: steps.length })}
       </Typography>
     </Box>

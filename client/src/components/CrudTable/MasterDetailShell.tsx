@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react';
-import { Box, Button, Chip, Divider, Stack, Tab, Tabs, Typography } from '@mui/material';
+import { Box, Button, Chip, Divider, Stack, Tab, Tabs, Tooltip, Typography } from '@mui/material';
 import { Edit as EditIcon } from '../icons';
 import { useTranslation } from 'react-i18next';
 import { fs } from '../../theme/tokens';
@@ -25,18 +25,6 @@ export interface DetailAttribute {
   label: string;
   /** 값이 없으면 `—` 로 자리를 지킨다 — 칸이 사라지면 다른 모델과 줄이 어긋난다. */
   value: ReactNode;
-  /**
-   * 시안에는 있으나 **아직 서버 계약에 없는 자리** (#113, 이월 A8 — 릴리즈
-   * 1.0.0 전까지의 방침). 라벨에 `*` 를 달고 값 자리에 사유를 적는다.
-   *
-   * 항목을 아예 빼면 다음 사람이 "이건 왜 없지"를 처음부터 다시 조사하고,
-   * 빈칸만 두면 "값이 없음"인지 "못 읽음"인지 구분되지 않는다. `*` 는 격자를
-   * 훑을 때의 시각적 축약일 뿐이라 **값에도 같은 뜻을 글로 적는다** — 낭독기는
-   * 별표만으로 어느 항목이 미구현인지 알 수 없다.
-   *
-   * `value` 는 무시된다(계약에 없으니 넣을 값도 없다).
-   */
-  pending?: boolean;
   /**
    * 편집 중 이 칸에 세울 입력(TASK-177 S2 — 속성은 카드 안에서 고친다). 있으면 `value`
    * 대신 이 노드를 그린다 — 라벨 · 자리는 그대로라 읽기 ↔ 편집 사이에 격자가 움직이지 않는다.
@@ -174,12 +162,14 @@ export default function MasterDetailShell({
                 {t('action.edit')}
               </Button>
             ) : editLocked ? (
-              // 비활성 버튼은 title 을 안 내므로 감싸는 span 이 사유를 든다.
-              <Box component="span" title={editLocked} data-testid="detail-edit-locked">
-                <Button variant="outlined" color="inherit" startIcon={<EditIcon />} disabled>
-                  {t('action.edit')}
-                </Button>
-              </Box>
+              // 비활성 버튼은 이벤트가 없어 감싸는 span 이 사유 툴팁을 든다.
+              <Tooltip title={editLocked}>
+                <Box component="span" data-testid="detail-edit-locked">
+                  <Button variant="outlined" color="inherit" startIcon={<EditIcon />} disabled>
+                    {t('action.edit')}
+                  </Button>
+                </Box>
+              </Tooltip>
             ) : null}
           </Stack>
         )}
@@ -212,82 +202,53 @@ export default function MasterDetailShell({
         <Divider />
       )}
       {notice}
-      {attributes && attributes.length > 0 && (
-        <>
-          <Box
-            sx={{
-              display: 'grid',
-              gridTemplateColumns: attributeMinWidth
-                ? `repeat(auto-fit, minmax(min(${attributeMinWidth}px, calc(50% - 10px)), 1fr))`
-                : { xs: 'repeat(2, 1fr)', sm: 'repeat(3, 1fr)' },
-              gap: '16px 20px',
-              px: 2.5,
-              py: 2.25,
-              bgcolor: 'probe.bgSubtle',
-              flex: 'none',
-            }}
-          >
-            {attributes.map((attr) => (
-              <Box key={attr.label} sx={{ minWidth: 0 }} data-attr-pending={attr.pending || undefined}>
-                <Typography
-                  sx={{
-                    fontSize: fs.tableHead,
-                    fontWeight: 600,
-                    color: 'text.disabled',
-                    // 대문자 변환 없음 — 단위(「치수(mm)」)가 라벨에 들어간다(🧭 운반물 원장 #204 · 시안 `attrKey` 도 변환 없음).
-                    letterSpacing: '.03em',
-                    mb: 0.5,
-                  }}
-                >
-                  {attr.label}
-                  {attr.pending && (
-                    // 장식이다 — 뜻은 아래 값과 범례가 진다. 접근성 이름에
-                    // 섞이면 라벨로 항목을 찾는 코드가 전부 어긋난다(#111).
-                    <Box component="span" aria-hidden sx={{ ml: 0.4, color: 'warning.main' }}>
-                      *
-                    </Box>
-                  )}
-                </Typography>
-                {attr.editor ? (
-                  <Box sx={HIDE_FIELD_LABEL}>{attr.editor}</Box>
-                ) : (
-                  <Typography
-                    noWrap
-                    sx={{
-                      fontSize: fs.bodyStrong,
-                      fontWeight: attr.pending ? 400 : 500,
-                      color: attr.pending ? 'text.disabled' : undefined,
-                      fontStyle: attr.pending ? 'italic' : undefined,
-                    }}
-                  >
-                    {attr.pending ? t('pendingContract.value') : attr.value || '—'}
-                  </Typography>
-                )}
-              </Box>
-            ))}
-          </Box>
-          {attributes.some((attr) => attr.pending) && (
-            // 범례는 한 번만. 별표를 처음 본 사람이 격자를 벗어나지 않고
-            // 뜻을 알 수 있어야 한다.
-            <Typography
+      {/* 격자 · 보조 슬롯 · 본문이 한 스크롤이다 — 편집기가 길어져도 저장 막대(footer)는 밖에서 늘 보인다
+          (좁은 창에서 줄지 않는 격자 · 편집기가 본문을 0 으로 누르던 자리 · #212 리뷰). 편집 중에는
+          `probe-form` 이 스위치 행을 다이얼로그와 같은 꼴(라벨 왼쪽 · 스위치 오른쪽)로 세운다. */}
+      <Box className={editing ? 'probe-form' : undefined} sx={{ flex: 1, minHeight: 0, overflowY: 'auto' }}>
+        {attributes && attributes.length > 0 && (
+          <>
+            <Box
               sx={{
-                fontSize: fs.caption,
-                color: 'text.disabled',
+                display: 'grid',
+                gridTemplateColumns: attributeMinWidth
+                  ? `repeat(auto-fit, minmax(min(${attributeMinWidth}px, calc(50% - 10px)), 1fr))`
+                  : { xs: 'repeat(2, 1fr)', sm: 'repeat(3, 1fr)' },
+                gap: '16px 20px',
                 px: 2.5,
-                pb: 1.75,
-                mt: -1,
+                py: 2.25,
                 bgcolor: 'probe.bgSubtle',
               }}
             >
-              {t('pendingContract.legend')}
-            </Typography>
-          )}
-          <Divider />
-        </>
-      )}
-      {extra && <Box sx={{ px: 2.5, pt: 1.75, flex: 'none' }}>{extra}</Box>}
-      <Box sx={{ flex: 1, minHeight: 0, overflowY: 'auto', px: 2.5, pt: 1.75, pb: 2.5 }}>
-        {children}
+              {attributes.map((attr) => (
+                <Box key={attr.label} sx={{ minWidth: 0 }}>
+                  <Typography
+                    sx={{
+                      fontSize: fs.tableHead,
+                      fontWeight: 600,
+                      color: 'probe.textFaint',
+                      // 대문자 변환 없음 — 단위(「치수(mm)」)가 라벨에 들어간다(🧭 운반물 원장 #204 · 시안 `attrKey` 도 변환 없음).
+                      letterSpacing: '.03em',
+                      mb: 0.5,
+                    }}
+                  >
+                    {attr.label}
+                  </Typography>
+                  {attr.editor ? (
+                    <Box sx={HIDE_FIELD_LABEL}>{attr.editor}</Box>
+                  ) : (
+                    <Typography noWrap sx={{ fontSize: fs.bodyStrong, fontWeight: 500 }}>
+                      {attr.value || '—'}
+                    </Typography>
+                  )}
+                </Box>
+              ))}
+            </Box>
+            <Divider />
+          </>
+        )}
+        {extra && <Box sx={{ px: 2.5, pt: 1.75 }}>{extra}</Box>}
+        <Box sx={{ px: 2.5, pt: 1.75, pb: 2.5 }}>{children}</Box>
       </Box>
       {footer}
     </Stack>

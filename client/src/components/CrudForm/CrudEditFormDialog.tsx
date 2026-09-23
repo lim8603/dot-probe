@@ -1,6 +1,7 @@
 import type { FormEventHandler, ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import CrudFormDialog from './CrudFormDialog';
+import { formatDateTime } from '../../lib/dateFormat';
 import type { UseCrudEditDialogResult } from '../../hooks/useCrudEditDialog';
 
 export interface CrudEditFormDialogProps<
@@ -31,7 +32,7 @@ export default function CrudEditFormDialog<
   T extends { id: string; updated_at: string },
   TUpsert,
 >({ edit, createTitle, editTitle, onSubmit, narrow, children }: CrudEditFormDialogProps<T, TUpsert>) {
-  const { t, i18n } = useTranslation('common');
+  const { t } = useTranslation('common');
 
   return (
     <CrudFormDialog
@@ -48,7 +49,7 @@ export default function CrudEditFormDialog<
       footerCaption={
         edit.dialog === 'edit' && edit.editing
           ? t('crud.lastEdited', {
-              when: new Date(edit.editing.updatedAt).toLocaleString(i18n.language),
+              when: formatDateTime(edit.editing.updatedAt),
             })
           : undefined
       }

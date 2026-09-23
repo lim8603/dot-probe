@@ -188,7 +188,7 @@ export default function OffObjectsBadge({
                   </Typography>
                 )}
                 {/* 누가 · 언제 — 이것이 「임시임」을 말하는 자리다(시안 회신 B). */}
-                <Typography sx={{ fontSize: fs.help, color: 'text.disabled' }}>
+                <Typography sx={{ fontSize: fs.help, color: 'probe.textFaint' }}>
                   {t('override.setBy', {
                     who: row.changed_by_name ?? t('override.unknownWho'),
                     when: new Date(row.changed_at).toLocaleString(),

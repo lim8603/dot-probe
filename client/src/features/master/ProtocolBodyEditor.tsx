@@ -147,7 +147,7 @@ export default function ProtocolBodyEditor({ body, onChange }: ProtocolBodyEdito
           }
         >
           {stages.length === 0 ? (
-            <Typography variant="caption" color="text.disabled" sx={{ display: 'block', p: 1.5 }}>
+            <Typography variant="caption" color="probe.textFaint" sx={{ display: 'block', p: 1.5 }}>
               {t('protocols.editor.empty')}
             </Typography>
           ) : (

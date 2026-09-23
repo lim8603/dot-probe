@@ -366,14 +366,14 @@ export default function SwPackageUploadDialog({
             <Typography variant="body2" fontWeight={600}>
               {t('swPackages.upload.dropTitle')}
             </Typography>
-            <Typography variant="caption" color="text.disabled">
+            <Typography variant="caption" color="probe.textFaint">
               {t('swPackages.upload.dropSub')}
             </Typography>
           </Box>
         )}
         <Typography
           variant="caption"
-          color={fileError ? 'error' : 'text.disabled'}
+          color={fileError ? 'error' : 'probe.textFaint'}
           sx={{ display: 'block', mt: 0.5 }}
         >
           {fileError ?? t('swPackages.upload.maxSize')}

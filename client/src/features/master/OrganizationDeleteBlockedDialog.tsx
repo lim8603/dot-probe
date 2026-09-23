@@ -62,7 +62,7 @@ export default function OrganizationDeleteBlockedDialog({
       <DialogContent>
         <Stack spacing={1.5}>
           <Stack spacing={0.5}>
-            <Typography variant="overline" color="text.disabled">
+            <Typography variant="overline" color="probe.textFaint">
               {t('organizations.delete.blockedRefsLabel')}
             </Typography>
             <Stack

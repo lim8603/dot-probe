@@ -384,7 +384,7 @@ export default function ProtocolsView() {
                 />
               )}
             </Stack>
-            <Typography aria-hidden noWrap sx={{ fontSize: fs.help, color: 'text.disabled' }}>
+            <Typography aria-hidden noWrap sx={{ fontSize: fs.help, color: 'probe.textFaint' }}>
               {params.row.is_system
                 ? directionLabel(params.row.direction)
                 : `${directionLabel(params.row.direction)} · ${orgLabel(params.row.organization_id)}`}
@@ -674,7 +674,7 @@ export default function ProtocolsView() {
                     </Stack>
                   ))}
                   {canAuthor && !editing && (
-                    <Typography variant="caption" color="text.disabled">
+                    <Typography variant="caption" color="probe.textFaint">
                       {t('protocols.detail.authorHint')}
                     </Typography>
                   )}
@@ -751,7 +751,7 @@ export default function ProtocolsView() {
             )}
           />
         </Stack>
-        <Typography variant="caption" color="text.disabled">
+        <Typography variant="caption" color="probe.textFaint">
           {t('protocols.form.createFootnote')}
         </Typography>
       </CrudEditFormDialog>

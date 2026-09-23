@@ -698,7 +698,7 @@ export default function FleetView() {
           sx={{
             fontSize: fs.tableHead,
             fontWeight: 700,
-            color: 'text.disabled',
+            color: 'probe.textFaint',
             textTransform: 'uppercase',
             letterSpacing: '.05em',
             whiteSpace: 'nowrap',

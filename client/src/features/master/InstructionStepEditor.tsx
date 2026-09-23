@@ -80,7 +80,7 @@ export default function InstructionStepEditor({ steps, onChange }: Props) {
             borderRadius: 1,
             p: 4,
             textAlign: 'center',
-            color: 'text.disabled',
+            color: 'probe.textFaint',
           }}
         >
           <Typography variant="body2">{t('workInstructions.steps.empty')}</Typography>
@@ -188,7 +188,7 @@ export default function InstructionStepEditor({ steps, onChange }: Props) {
                         label={t('workInstructions.steps.attach')}
                         disabled
                       />
-                      <Typography variant="caption" color="text.disabled">
+                      <Typography variant="caption" color="probe.textFaint">
                         {t('workInstructions.steps.attachHint')}
                       </Typography>
                     </Stack>
@@ -200,7 +200,7 @@ export default function InstructionStepEditor({ steps, onChange }: Props) {
         </Stack>
       )}
 
-      <Typography variant="caption" color="text.disabled" sx={{ display: 'block', mt: 1.5 }}>
+      <Typography variant="caption" color="probe.textFaint" sx={{ display: 'block', mt: 1.5 }}>
         {t('workInstructions.steps.countCaption', { count: steps.length })}
       </Typography>
     </Box>

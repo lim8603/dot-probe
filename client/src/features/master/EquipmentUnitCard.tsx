@@ -298,7 +298,7 @@ export default function EquipmentUnitCard({
                 ))}
               </Stack>
             ) : (
-              <Typography color="text.disabled">—</Typography>
+              <Typography color="probe.textFaint">—</Typography>
             )}
           </CardRow>
           <CardRow label={t('equipments.instances.columns.placement')}>

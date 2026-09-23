@@ -138,7 +138,7 @@ export function SegmentPanel({
     return (
       <>
         <PanelHead title={t('backgrounds.editor.segment.title')} />
-        <Typography variant="body2" color="text.disabled" sx={{ p: 1.75 }}>
+        <Typography variant="body2" color="probe.textFaint" sx={{ p: 1.75 }}>
           {t('backgrounds.editor.segment.none')}
         </Typography>
       </>

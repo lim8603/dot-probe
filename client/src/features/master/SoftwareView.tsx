@@ -151,7 +151,7 @@ export default function SoftwareView() {
           direction="row"
           sx={{ alignItems: 'center', gap: 1, flexWrap: 'wrap', flex: 'none', mb: 1 }}
         >
-          <Typography sx={{ fontSize: fs.help, fontWeight: 600, color: 'text.disabled' }}>
+          <Typography sx={{ fontSize: fs.help, fontWeight: 600, color: 'probe.textFaint' }}>
             {t('software.scope.label')}
           </Typography>
           {chips.map((chip) => (

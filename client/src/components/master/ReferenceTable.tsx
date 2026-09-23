@@ -48,7 +48,7 @@ export default function ReferenceTable({
   }
   if (rows.length === 0) {
     return (
-      <Typography variant="body2" color="text.disabled">
+      <Typography variant="body2" color="probe.textFaint">
         {t('references.empty')}
       </Typography>
     );
