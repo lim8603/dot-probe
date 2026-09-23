@@ -108,7 +108,7 @@ pub struct MemoryStream {
 
 #[expect(
     clippy::expect_used,
-    reason = "in-memory test double: a poisoned mutex means another thread panicked holding it, and snapshot()/len()/is_empty() are infallible accessors with no Result to carry it. RSK-014 (3) / TASK-140"
+    reason = "in-memory test double: a poisoned mutex means another thread panicked holding it, and snapshot()/len()/is_empty() are infallible accessors with no Result to carry it."
 )]
 impl MemoryStream {
     /// Create an empty stream.
@@ -150,7 +150,7 @@ impl MemoryStream {
 
 #[expect(
     clippy::expect_used,
-    reason = "in-memory test double: a poisoned mutex means another thread panicked holding it, and snapshot()/len()/is_empty() are infallible accessors with no Result to carry it. RSK-014 (3) / TASK-140"
+    reason = "in-memory test double: a poisoned mutex means another thread panicked holding it, and snapshot()/len()/is_empty() are infallible accessors with no Result to carry it."
 )]
 #[async_trait::async_trait]
 impl EventStream for MemoryStream {

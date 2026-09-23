@@ -107,7 +107,7 @@ pub struct MemoryStore {
 
 #[expect(
     clippy::expect_used,
-    reason = "in-memory test double: a poisoned mutex means another thread panicked holding it, and the inherent accessors are infallible. RSK-014 (3) / TASK-140"
+    reason = "in-memory test double: a poisoned mutex means another thread panicked holding it, and the inherent accessors are infallible."
 )]
 impl MemoryStore {
     /// Create an empty store.
@@ -156,7 +156,7 @@ impl MemoryStore {
 
 #[expect(
     clippy::expect_used,
-    reason = "in-memory test double: a poisoned mutex means another thread panicked holding it — there is no consistent state left to report and the trait method's error type describes storage failures, not that. RSK-014 (3) / TASK-140"
+    reason = "in-memory test double: a poisoned mutex means another thread panicked holding it — there is no consistent state left to report and the trait method's error type describes storage failures, not that."
 )]
 #[async_trait::async_trait]
 impl MaintenanceStore for MemoryStore {

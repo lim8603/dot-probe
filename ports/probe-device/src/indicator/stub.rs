@@ -25,7 +25,7 @@ pub struct StubIndicator {
 
 #[expect(
     clippy::expect_used,
-    reason = "simulation stub: a poisoned mutex means another thread panicked holding it, and the port methods here are infallible or return domain errors that do not describe a poisoned lock. Real device drivers get no such allowance — that is the point of the gate. RSK-014 (3) / TASK-140"
+    reason = "simulation stub: a poisoned mutex means another thread panicked holding it, and the port methods here are infallible or return domain errors that do not describe a poisoned lock. Real device drivers get no such allowance — that is the point of the gate."
 )]
 impl StubIndicator {
     /// Creates a new stub. Initial mode: `Off`.
@@ -75,7 +75,7 @@ impl DeviceInfo for StubIndicator {
 
 #[expect(
     clippy::expect_used,
-    reason = "simulation stub: a poisoned mutex means another thread panicked holding it, and the port methods here are infallible or return domain errors that do not describe a poisoned lock. Real device drivers get no such allowance — that is the point of the gate. RSK-014 (3) / TASK-140"
+    reason = "simulation stub: a poisoned mutex means another thread panicked holding it, and the port methods here are infallible or return domain errors that do not describe a poisoned lock. Real device drivers get no such allowance — that is the point of the gate."
 )]
 impl IndicatorPort for StubIndicator {
     fn capabilities(&self) -> IndicatorCapability {

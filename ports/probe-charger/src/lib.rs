@@ -226,7 +226,7 @@ struct StubState {
 
 #[expect(
     clippy::expect_used,
-    reason = "in-memory simulation stub: the poisoned-mutex arm is unreachable unless another thread already panicked mid-update, and the port's readout()/desired() are infallible by contract, so there is no Result to return. RSK-014 (3) / TASK-140"
+    reason = "in-memory simulation stub: the poisoned-mutex arm is unreachable unless another thread already panicked mid-update, and the port's readout()/desired() are infallible by contract, so there is no Result to return."
 )]
 impl StubCharger {
     /// Create an `Available` stub at `position` delivering `charge_power_w`
@@ -288,7 +288,7 @@ impl StubCharger {
 
 #[expect(
     clippy::expect_used,
-    reason = "in-memory simulation stub: the poisoned-mutex arm is unreachable unless another thread already panicked mid-update, and the port's readout()/desired() are infallible by contract, so there is no Result to return. RSK-014 (3) / TASK-140"
+    reason = "in-memory simulation stub: the poisoned-mutex arm is unreachable unless another thread already panicked mid-update, and the port's readout()/desired() are infallible by contract, so there is no Result to return."
 )]
 impl ChargerPort for StubCharger {
     fn id(&self) -> &ChargerId {

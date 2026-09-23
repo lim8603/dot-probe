@@ -168,7 +168,7 @@ pub(crate) fn validate_password(password: &str) -> ApiResult<()> {
 /// distinguished by response latency (username enumeration). Computed once.
 #[expect(
     clippy::expect_used,
-    reason = "unreachable: bcrypt::hash fails only on an out-of-range cost, and DEFAULT_COST is in range by construction. A LazyLock initialiser has no Result to return. RSK-014 (3) / TASK-140"
+    reason = "unreachable: bcrypt::hash fails only on an out-of-range cost, and DEFAULT_COST is in range by construction. A LazyLock initialiser has no Result to return."
 )]
 static DUMMY_HASH: LazyLock<String> = LazyLock::new(|| {
     bcrypt::hash("timing-equalizer-not-a-real-password", bcrypt::DEFAULT_COST)

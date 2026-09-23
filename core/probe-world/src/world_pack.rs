@@ -61,7 +61,7 @@ impl WorldPack {
     #[must_use]
     #[expect(
         clippy::expect_used,
-        reason = "unreachable: the manifest is all String fields, so serde_json cannot fail. RSK-014 (3) / TASK-140"
+        reason = "unreachable: the manifest is all String fields, so serde_json cannot fail."
     )]
     pub fn compute_hash(&self) -> WorldPackHash {
         let mut hasher = Sha256::new();

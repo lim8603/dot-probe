@@ -172,7 +172,7 @@ mod linux_psi {
     unsafe_code,
     reason = "Windows PDH FFI for \\PhysicalDisk(_Total)\\% Disk Time — all \
               calls operate on handles owned by PdhBackend with documented \
-              safety invariants. See Cargo.toml lints note and TASK-124."
+              safety invariants. See the Cargo.toml lints note."
 )]
 mod windows_pdh {
     use crate::IoIndicators;

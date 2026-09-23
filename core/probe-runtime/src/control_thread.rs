@@ -177,7 +177,7 @@ impl ControlThreadHandle {
 #[allow(clippy::too_many_arguments, clippy::needless_pass_by_value)]
 #[expect(
     clippy::expect_used,
-    reason = "thread spawn at process start-up: the OS refusing a thread means the robot process cannot run at all, and there is no degraded mode to return to a caller that has not finished starting. Documented under # Panics. RSK-014 (3) / TASK-140"
+    reason = "thread spawn at process start-up: the OS refusing a thread means the robot process cannot run at all, and there is no degraded mode to return to a caller that has not finished starting. Documented under # Panics."
 )]
 pub fn spawn(
     config: ControlThreadConfig,

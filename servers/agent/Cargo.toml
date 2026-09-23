@@ -4,7 +4,7 @@ version = "0.1.0"
 edition.workspace = true
 license.workspace = true
 repository.workspace = true
-description = "probe-agent — the delegate on each host: discovery, remote install, and coordination with the software it manages (TASK-064, MS-008)."
+description = "probe-agent: the delegate on each host for discovery, remote install and coordination with the software it manages."
 
 [dependencies]
 serde = { workspace = true }

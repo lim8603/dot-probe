@@ -4,7 +4,7 @@ version = "0.1.0"
 edition.workspace = true
 license.workspace = true
 repository.workspace = true
-description = "Order Simulation server — stands in for an upstream MES/WMS by publishing orders on a schedule (TASK-066, MS-008)."
+description = "Order simulation server: stands in for an upstream MES/WMS by publishing orders on a schedule."
 
 [dependencies]
 probe-clock = { path = "../../core/probe-clock" }

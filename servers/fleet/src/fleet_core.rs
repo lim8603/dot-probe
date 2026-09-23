@@ -1446,7 +1446,7 @@ impl FleetCore {
             .with_dependency(nav.id());
         #[expect(
             clippy::expect_used,
-            reason = "unreachable: two tasks with a single forward dependency cannot form a cycle. RSK-014 (3) / TASK-140"
+            reason = "unreachable: two tasks with a single forward dependency cannot form a cycle."
         )]
         let dag = TaskDag::new(vec![nav, hold]).expect("linear two-task DAG is acyclic");
         let source = serde_json::json!({

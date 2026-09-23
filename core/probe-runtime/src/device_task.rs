@@ -199,7 +199,7 @@ pub struct DeviceTaskHandle {
 
 #[expect(
     clippy::expect_used,
-    reason = "joining twice is a caller bug, not a runtime condition: the handle owns the JoinHandle once and std::thread::Result carries the thread's panic payload, not our misuse. RSK-014 (3) / TASK-140"
+    reason = "joining twice is a caller bug, not a runtime condition: the handle owns the JoinHandle once and std::thread::Result carries the thread's panic payload, not our misuse."
 )]
 impl DeviceTaskHandle {
     /// The device identifier from [`DeviceTaskConfig`].
@@ -268,7 +268,7 @@ pub struct SensorUpdateTaskHandle {
 
 #[expect(
     clippy::expect_used,
-    reason = "joining twice is a caller bug, not a runtime condition: the handle owns the JoinHandle once and std::thread::Result carries the thread's panic payload, not our misuse. RSK-014 (3) / TASK-140"
+    reason = "joining twice is a caller bug, not a runtime condition: the handle owns the JoinHandle once and std::thread::Result carries the thread's panic payload, not our misuse."
 )]
 impl SensorUpdateTaskHandle {
     /// The task identifier from [`SensorUpdateTaskConfig`].
@@ -319,7 +319,7 @@ impl SensorUpdateTaskHandle {
 #[must_use]
 #[expect(
     clippy::expect_used,
-    reason = "thread spawn at process start-up: the OS refusing a thread means the robot process cannot run at all, and there is no degraded mode to return to a caller that has not finished starting. Documented under # Panics. RSK-014 (3) / TASK-140"
+    reason = "thread spawn at process start-up: the OS refusing a thread means the robot process cannot run at all, and there is no degraded mode to return to a caller that has not finished starting. Documented under # Panics."
 )]
 pub fn spawn_connectable(
     driver: Box<dyn Connectable + Send>,
@@ -529,7 +529,7 @@ fn device_task_loop(
 #[must_use]
 #[expect(
     clippy::expect_used,
-    reason = "thread spawn at process start-up: the OS refusing a thread means the robot process cannot run at all, and there is no degraded mode to return to a caller that has not finished starting. Documented under # Panics. RSK-014 (3) / TASK-140"
+    reason = "thread spawn at process start-up: the OS refusing a thread means the robot process cannot run at all, and there is no degraded mode to return to a caller that has not finished starting. Documented under # Panics."
 )]
 pub fn spawn_relay(
     driver: Box<dyn DeviceDriver + Send>,

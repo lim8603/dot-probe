@@ -235,7 +235,7 @@ impl StubAdapter {
 
 #[expect(
     clippy::expect_used,
-    reason = "simulation stub: the receiver handles are taken once and a poisoned lock means a previous taker panicked, which is a test-harness failure, not a runtime condition. RSK-014 (3) / TASK-140"
+    reason = "simulation stub: the receiver handles are taken once and a poisoned lock means a previous taker panicked, which is a test-harness failure, not a runtime condition."
 )]
 impl FleetInterfacePort for StubAdapter {
     fn adapter_id(&self) -> Uuid {
@@ -292,7 +292,7 @@ impl FleetInterfacePort for StubAdapter {
 
 #[expect(
     clippy::expect_used,
-    reason = "simulation stub: the receiver handles are taken once and a poisoned lock means a previous taker panicked, which is a test-harness failure, not a runtime condition. RSK-014 (3) / TASK-140"
+    reason = "simulation stub: the receiver handles are taken once and a poisoned lock means a previous taker panicked, which is a test-harness failure, not a runtime condition."
 )]
 impl StubAdapter {
     /// Take the state receiver. Can only be called once.
