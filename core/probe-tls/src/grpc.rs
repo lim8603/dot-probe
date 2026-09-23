@@ -1,7 +1,7 @@
-//! Client-side TLS for gRPC connections to Fleet, shared by Solution and order-sim.
+//! Client-side TLS for gRPC connections to Fleet.
 //!
-//! Kept in one place so both callers agree on mTLS: if only one of them presented
-//! a client certificate, the other would fail silently once Fleet requires it.
+//! Kept in one place so every caller agrees on mTLS: a caller that did not present a
+//! client certificate would fail silently once Fleet requires it.
 
 use anyhow::{Context, bail};
 use tonic::transport::{Certificate, ClientTlsConfig, Endpoint, Identity};

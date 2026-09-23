@@ -7,7 +7,7 @@ import { COMBO_CHEVRON_LEFT_SX, RIGHT_INPUT } from './fieldStyles';
 import { PORT_DIRECTIONS, type PortDirection, type PortOffset, directionOf } from './equipmentPortList';
 
 /**
- * Direction and offset inputs shared by equipment type cells and equipment instance ports.
+ * Direction and offset inputs for a port (equipment type cell or instance port).
  * Both describe what a port is, so they are edited in master data; the layout editor shows
  * them read-only.
  */

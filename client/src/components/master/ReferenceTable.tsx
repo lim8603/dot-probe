@@ -15,8 +15,8 @@ export interface ReferenceRow {
 }
 
 /**
- * Referencing-solutions table shared by backgrounds, protocols, work instructions and job
- * templates: solution, state, pinned version. A pin older than the latest gets an up arrow;
+ * Referencing-solutions table for every versioned master-data domain: solution, state,
+ * pinned version. A pin older than the latest gets an up arrow;
  * re-pinning happens on the solution. Counts must come from the same list as the version
  * tab's reference column.
  */

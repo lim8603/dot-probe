@@ -16,8 +16,8 @@ type Protocol = components['schemas']['Protocol'];
  * Port section of an equipment instance: edits the values of ports the instance owns.
  * The number and layout of ports come from the type; this section never adds or removes one.
  *
- * Renders through the same `PortLayout` as the type editor and layout editor: a grid for cell
- * structures, otherwise rows whose tail shows the protocol. The picked port's properties sit
+ * Renders through `PortLayout`: a grid for cell structures, otherwise rows whose tail shows
+ * the protocol. The picked port's properties sit
  * directly below.
  *
  * The communication ID appears only when the protocol's medium is RF; for IR, facing each

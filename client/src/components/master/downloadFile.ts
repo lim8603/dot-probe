@@ -1,6 +1,5 @@
 /**
- * Triggers a browser download; shared by master-data JSON export and the solution's
- * integration reference table. Uses the same anchor-click idiom as `fleetExport.downloadCsv`.
+ * Triggers a browser download of `blob` with an anchor click.
  */
 export function downloadBlob(filename: string, blob: Blob): void {
   const url = URL.createObjectURL(blob);

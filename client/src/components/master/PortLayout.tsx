@@ -38,10 +38,10 @@ export function PortDirectionGlyph({ direction }: { direction?: PortDirection | 
 const HATCH = 'repeating-linear-gradient(135deg, transparent 0 4px, rgba(128,128,128,.25) 4px 6px)';
 
 /**
- * Port layout shared by the type editor, equipment properties and the layout editor.
+ * The one port layout for every screen that shows ports, so a port looks the same everywhere.
  *
- * A `grid` cell array renders one board per level, a `list` renders rows. Contexts differ
- * only in the row tail (layout editor: contact node; equipment properties: protocol).
+ * A `grid` cell array renders one board per level, a `list` renders rows. Screens differ
+ * only in the row tail (`tailOf`).
  * Geometry always comes from the type's cell array: instance ports carry no position and
  * share keys with the type cells (ADR-066).
  *

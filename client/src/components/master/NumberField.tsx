@@ -7,8 +7,7 @@ import { RIGHT_INPUT } from './fieldStyles';
  * Numeric field that keeps a draft string while typing and commits once on Enter or blur.
  * A controlled number input would drop the dot of "1." and record history on every key, and
  * `type="number"` spinners hide values in narrow fields. `null` renders empty; committing an
- * empty field calls `onCommit(null)`. Shared by the layout editor cards and the background
- * editor's calibration panel.
+ * empty field calls `onCommit(null)`.
  */
 export default function NumberField({
   value,

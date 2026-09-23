@@ -50,7 +50,7 @@ export function nextPortKey(ports: EquipmentPort[]): string {
   }
 }
 
-/** "n ports, m disabled"; shared by the instance table's port column and the port section header. */
+/** "n ports, m disabled" summary. */
 export function summarizePorts(ports: EquipmentPort[], t: TFunction<'solution'>): string {
   if (ports.length === 0) return t('equipments.instances.ports.none');
   const off = ports.filter((p) => p.enabled === false).length;
@@ -67,8 +67,7 @@ export interface StageTimeout {
 }
 
 /**
- * One timeout line per stage, shared by the equipment port editor and the layout editor's
- * read rows. `overrides` is the contract field `timeout_overrides`.
+ * One timeout line per stage. `overrides` is the contract field `timeout_overrides`.
  */
 export function stageTimeouts(
   stages: ReadonlyArray<{ name: string; timeout_s: number }>,

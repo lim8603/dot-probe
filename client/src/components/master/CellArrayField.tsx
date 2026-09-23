@@ -26,7 +26,7 @@ const DIMS = ['rows', 'cols', 'levels'] as const;
 type Dim = (typeof DIMS)[number];
 
 /**
- * Cell array editor shared by robot load slots and equipment type port arrays.
+ * Cell array editor for robot load slots and equipment type port arrays.
  *
  * Rows, columns and levels change only through steppers; single cells are never deleted.
  * The grid thumbnail shows keys as-is (labels would hide them); clicking a cell edits its

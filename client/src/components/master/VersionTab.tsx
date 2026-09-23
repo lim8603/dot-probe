@@ -48,7 +48,7 @@ export interface VersionTabProps {
 }
 
 /**
- * Version tab shared by backgrounds, protocols, work instructions and job templates.
+ * Version tab for every versioned master-data domain.
  *
  * Columns: version, published at, published by, origin, references. The first row carries a
  * "current" chip; older rows offer a confirm-only restore. Restoring makes the old content

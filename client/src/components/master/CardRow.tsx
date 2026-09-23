@@ -4,8 +4,7 @@ import { fs } from '../../theme/tokens';
 
 /**
  * One property card row: fixed-width label on the left, values right-aligned on one vertical
- * line. Equipment property cards (96) and layout editor cards (84) share it; only the width
- * is a prop so the layout does not fork.
+ * line. Only the label width is a prop, so every property card keeps one layout.
  */
 export function CardRow({
   label,

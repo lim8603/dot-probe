@@ -39,6 +39,8 @@ description: Probe 저장소의 코드 주석 · 문서 주석(rustdoc `///` `//
 
 반드시 있어야 한다고 판단한 계약 · 함정 주석은 **길어도 된다.** 짧게 줄이는 것이 목적이 아니라 읽는 사람이 필요한 것만 남기는 것이 목적이다.
 
+**밀도 기준(Master #213 · 파일럿 `core/probe-tls` · `client/src/components/master`)** — 선언 머리의 목적 · 사유 · 함정은 필요한 만큼 문단으로 남긴다. 줄 수를 줄이려고 사유를 한 줄 요약으로 깎지 않는다. 줄어드는 것은 추적 흔적 · 서사 · 호출처 · 코드 되풀이다.
+
 ## 4. 걷는다
 
 | 종류 | 예 |
@@ -49,6 +51,7 @@ description: Probe 저장소의 코드 주석 · 문서 주석(rustdoc `///` `//
 | 타입을 적은 JSDoc | `@param {string} name` 의 `{string}` |
 | 고객사 · 다른 회사 제품의 고유명 | 제품 · 시스템을 특정하는 이름 |
 | 주석 처리된 코드 | 되살릴 일이 있으면 git 이 기억한다 |
+| **호출처 목록** | 「설비 속성과 편집기가 같이 쓴다」 · 「A · B 에서 쓴다」 · 「`x` 와 같은 관용구」 — 개발이 진행되면 낡고 갱신되지 않는다(찾기는 IDE 의 참조 찾기가 한다). 단 **공유 자체가 설계 사유**면 목록 없이 사유만 남긴다: 「Every listener goes through this crate so they all make the same decision.」 |
 
 결정 경위는 ADR · 세션 로그의 몫이다. 이 저장소의 `.cowork/` 문서는 `docs/` 로 정제되므로, 코드에서 TASK · 세션 번호를 가리켜도 읽는 사람에게 닿지 않는다. ADR 만 한 줄 포인터로 남긴다.
 
@@ -114,5 +117,6 @@ pub fn run_checks(ctx: &GateContext) -> Vec<CheckResult> {
 
 - 동작 불변: 주석 · 공백만 바뀌었는지 기계로 확인한다(`.cowork/tools/comment_only_diff.py` — TASK-190 S0 에서 세운다). 문자열 리터럴 변경(테스트 메시지 · OpenAPI 설명)은 목록으로 보고, 코드 토큰이 바뀌면 실패다.
 - 재발 방지: `.cowork/tools/comment_lint.py` 가 주석 안의 한글 · 추적 흔적을 잡는다(S0).
+- 손 도구: `.cowork/tools/dump_comments.py <file>…` = 주석마다 시작 줄 + 뒤따르는 코드 한 줄 · `.cowork/tools/recomment.py <spec.py>` = `COMMENTS = {path: {시작 줄: 새 글 | None}}` 로 표식 · 들여쓰기를 맞춰 바꾼다(`None` = 지움, JSX `{/* */}` 는 괄호째). 주석을 **옮기는** 일(엉뚱한 선언 위의 문서 주석)은 손으로 한다.
 - Rust 게이트: `cargo fmt --check` · `cargo clippy --all-targets -- -D warnings` · `cargo test --doc` · `cargo doc` 깨진 링크 0.
 - TS 게이트: `tsc` · `eslint .` · vitest.

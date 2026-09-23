@@ -27,8 +27,8 @@ interface Values {
  * Creates instances in bulk from a serial prefix, start number and count via
  * `POST /{resource}/batch` (all or nothing).
  *
- * Shared by robot, equipment and payload instances, which differ only in the resource path
- * and the owning type key (`payload_id`, `model_id`, `type_id`). A start number written as
+ * Instance kinds differ only in the resource path and the owning type key, hence the
+ * `resource` and `ownerKey` props. A start number written as
  * `0001` sends its width as `digits` so zero padding is kept.
  */
 export default function BatchCreateDialog({

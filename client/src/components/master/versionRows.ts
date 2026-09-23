@@ -1,6 +1,6 @@
 /**
- * One row of the version tab, normalised so backgrounds, protocols, work instructions and
- * job templates share a table: version, published at, published by, origin, references.
+ * One row of the version tab, normalised so every versioned domain shares one table:
+ * version, published at, published by, origin, references.
  *
  * The three server rows (`ProtocolVersion`, `WorkInstructionVersion`, `JobTemplateVersion`)
  * share these fields and go through {@link toVersionRow}. Background versions name them
@@ -30,7 +30,7 @@ export interface VersionRow {
   references: number | null;
 }
 
-/** Origin label shared by the version tab and the re-pin dialog; `t` is the `common` namespace. */
+/** Display label of a version's origin; `t` is the `common` namespace. */
 export function originLabel(origin: VersionOrigin, t: (key: string, options?: Record<string, unknown>) => string): string {
   switch (origin.kind) {
     case 'restored':

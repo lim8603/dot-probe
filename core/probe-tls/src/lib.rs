@@ -1,9 +1,8 @@
 //! Transport security for Probe servers: TLS material loading, mTLS policy and
 //! site CA issuance.
 //!
-//! One crate serves all four listeners (Solution HTTP, Fleet gRPC, Fleet WS,
-//! order-sim HTTP) so they make the same decision. Separate copies drift, and the
-//! one that drifts is the one that ends up listening in plaintext.
+//! Every listener goes through this crate so they all make the same decision. Separate
+//! copies drift, and the one that drifts is the one that ends up listening in plaintext.
 //!
 //! # Usage
 //!
