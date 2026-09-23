@@ -5,35 +5,33 @@ use crate::types::CapabilityId;
 
 // ── RobotModeState ──────────────────────────────────────────────────
 
-/// A robot's operating mode — **set by a person turning a physical key; software
-/// only reads it** (`domain_model` §3.5, TASK-166).
+/// A robot's operating mode, **set by a person turning a physical key; software
+/// only reads it** (`domain_model` §3.5).
 ///
 /// The vocabulary is not ours. ISO 3691-4 (driverless industrial trucks, which
 /// names AMRs explicitly) defines `automatic` / `manual` / `maintenance`, and
 /// IEC 60204-1 §9.2.3.5 requires the mode selector to be **lockable in each
 /// position** with **each position corresponding to exactly one mode**. That is
-/// why this axis is exclusive and why we cannot write to it — there is no
+/// why this axis is exclusive and why we cannot write to it: there is no
 /// "switch it back to automatic" for us to build. Survey:
 /// `docs/safety/machine_safety_requirements.md`.
 ///
-/// Until TASK-166 this enum's name promised one axis and its values carried
-/// three (mode, run state, fault). The run-state values moved to
-/// [`RobotRunState`] and the fault values to [`RobotFaultState`].
+/// Run state and faults are separate axes: [`RobotRunState`] and
+/// [`RobotFaultState`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
 #[non_exhaustive]
 pub enum RobotModeState {
-    /// Not reported yet. **Not automatic** — "I don't know" must never
-    /// impersonate "it is automatic", the same reason `localized` defaults the
-    /// way it does. This is the default so a silent producer cannot open work
-    /// assignment by omission.
+    /// Not reported yet. **Not automatic**: "I don't know" must never
+    /// impersonate "it is automatic". This is the default so a silent producer
+    /// cannot open work assignment by omission.
     #[default]
     Unknown,
     /// Automatic. The **only** value that opens work assignment.
     Automatic,
-    /// Semi-automatic (hybrid) — moves autonomously but around human
+    /// Semi-automatic (hybrid): moves autonomously but around human
     /// confirmation. ISO 3691-4:2023 covers hybrid trucks and VDA5050 reports it
     /// as `SEMIAUTOMATIC`. Deliberately **not** folded into
-    /// [`Automatic`](Self::Automatic): folding is what this Task fixes.
+    /// [`Automatic`](Self::Automatic), so it does not open work assignment.
     SemiAutomatic,
     /// Manual — *"all operations under the control of an operator"* (ISO 3691-4).
     /// Personnel detection may be overridden in this mode, so a person can be
@@ -59,22 +57,22 @@ impl RobotModeState {
 
 // ── RobotRunState ───────────────────────────────────────────────────────
 
-/// What a robot is doing right now — the Fleet assigns it, the robot performs it.
+/// What a robot is doing right now: the Fleet assigns it, the robot performs it.
 ///
 /// Independent of [`RobotModeState`]: the key turns mid-task, so *"manual while
-/// holding a task"* is a real state (Master, ADR-048 ⑥). One field cannot name it,
-/// which is why these are separate.
+/// holding a task"* is a real state (ADR-048). One field cannot name it, which
+/// is why these are separate.
 ///
-/// **Every value is progressive** — it names something in progress (`Idle` reads
-/// as *idling*). That is the test for membership (Master #148): `Paused` is a past
-/// participle, a condition the robot is *held in* rather than something it is
-/// doing, so it rides [`RobotStateUpdated::paused`] as a flag — which is also how
-/// VDA5050 models it. `Avoiding` left for a different reason: nothing on this side
-/// of the contract could produce it, VDA5050 cannot express it (an avoiding robot
-/// is simply `driving`), and the Fleet takes no decision from it. Local obstacle
+/// **Every value is progressive**: it names something in progress (`Idle` reads
+/// as *idling*). That is the test for membership. `Paused` is a past participle,
+/// a condition the robot is *held in* rather than something it is doing, so it
+/// rides [`RobotStateUpdated::paused`] as a flag, which is also how VDA5050
+/// models it. There is no `Avoiding` either: nothing on this side of the
+/// contract could produce it, VDA5050 cannot express it (an avoiding robot is
+/// simply `driving`), and the Fleet takes no decision from it. Local obstacle
 /// handling lives in `probe-robot`, and the fleet-relevant fact is not *"it is
-/// avoiding"* but *"it is not progressing"* — a graded condition, which belongs to
-/// the alarm axis (이월 B20).
+/// avoiding"* but *"it is not progressing"*, a graded condition that belongs to
+/// the alarm axis ([`ReportedAlarm`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
 #[non_exhaustive]
 pub enum RobotRunState {
@@ -92,10 +90,11 @@ pub enum RobotRunState {
 /// Separate from [`RobotModeState`] because a maintenance key is not a failure
 /// and an emergency stop is not a mode.
 ///
-/// **One value, not a set.** A robot can hold several abnormalities at once —
-/// VDA5050 carries them as `errors[]` for that reason — but this axis answers only
-/// *"may we use this robot"*, and that answer is one bit. *"What is wrong"* belongs
-/// to the alarm axis (이월 B20), where the grades live.
+/// **One value, not a set.** A robot can hold several abnormalities at once
+/// (VDA5050 carries them as `errors[]` for that reason), but this axis answers
+/// only *"may we use this robot"*, and that answer is one bit. *"What is wrong"*
+/// belongs to the alarm axis ([`RobotStateUpdated::alarms`]), where the grades
+/// live.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
 #[non_exhaustive]
 pub enum RobotFaultState {
@@ -116,13 +115,13 @@ impl RobotFaultState {
 // ── EmergencyStopRelease ────────────────────────────────────────────────
 
 /// **Who has to release** an active emergency stop (VDA5050 §7.8
-/// `safetyState.activeEmergencyStop`, TASK-166 ③).
+/// `safetyState.activeEmergencyStop`).
 ///
 /// Rides beside [`RobotFaultState::EmergencyStop`] rather than inside it. The
-/// fault axis answers one question — *"may we use this robot"* — and that answer
+/// fault axis answers one question, *"may we use this robot"*, and that answer
 /// is one bit; splitting the bit into two variants would put an operational
-/// detail into a judgement enum and every reader of the judgement would then have
-/// to match two arms to learn nothing new.
+/// detail into a judgement enum, and every reader of the judgement would then
+/// have to match two arms to learn nothing new.
 ///
 /// It is carried because the protocol hands it over for free and the two cases
 /// are **different operator actions**: a stop pressed on the vehicle is cleared by
@@ -136,17 +135,17 @@ pub enum EmergencyStopRelease {
     Remote,
 }
 
-// ── Alarms (B20, ADR-054) ───────────────────────────────────────────────
+// ── Alarms (ADR-054) ───────────────────────────────────────────────
 
-/// Alarm severity on the reporting contract (B20, ADR-054).
+/// Alarm severity on the reporting contract (ADR-054).
 ///
-/// A contract-local copy of `probe_robot::AlarmGrade` — this crate deliberately
+/// A contract-local copy of `probe_robot::AlarmGrade`: this crate deliberately
 /// does not depend on the domain (same reason as [`RobotFaultState`]); the fleet
 /// translates to the domain enum when it folds a report into its `AlarmManager`.
 ///
 /// **Ordering is load-bearing:** `Critical > Emergency`. `Emergency` is a full
 /// stop the robot can recover from; `Critical` means it needs service and will
-/// not clear on its own — so it ranks highest even though `Emergency` sounds
+/// not clear on its own, so it ranks highest even though `Emergency` sounds
 /// louder.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 #[non_exhaustive]
@@ -163,7 +162,7 @@ pub enum AlarmGrade {
     Critical,
 }
 
-/// How an active alarm clears — **what the operator must do** (B20, ADR-054).
+/// How an active alarm clears: **what the operator must do** (ADR-054).
 ///
 /// The half of `SafetyZone` the control plane needs: not the zone taxonomy, but
 /// *"do I walk over and press reset, or does it clear itself?"*.
@@ -181,7 +180,7 @@ pub enum AlarmRecovery {
     None,
 }
 
-/// One active alarm a robot reports (B20, ADR-054) — the detail behind the
+/// One active alarm a robot reports (ADR-054): the detail behind the
 /// one-bit [`RobotFaultState`] summary.
 ///
 /// The robot is the authority on its own alarms (it sets its own speed limit and
@@ -220,10 +219,10 @@ pub struct RobotStateUpdated {
     /// Battery level (0.0 – 1.0).
     pub battery: f64,
     /// Whether `x`/`y`/`theta` are resolved against the site map (VDA5050
-    /// `agvPosition.localized`, 이월 A4-a).
+    /// `agvPosition.localized`).
     ///
     /// `false` means the robot has not localized yet: it still reports numbers
-    /// — the protocol has no way not to — but they carry no map meaning. The
+    /// (the protocol has no way not to), but they carry no map meaning. The
     /// distinction has to survive this hop, because a robot that has not
     /// localized reports the **origin**, and the origin is a real place on the
     /// map. Dropping the flag makes "I don't know where I am" indistinguishable
@@ -233,7 +232,7 @@ pub struct RobotStateUpdated {
     /// `true`, which is what [`RobotStateUpdated::new`] sets.
     #[serde(default = "localized_default")]
     pub localized: bool,
-    /// Operating mode — what the physical key says (TASK-166).
+    /// Operating mode: what the physical key says.
     ///
     /// Defaults to [`RobotModeState::Unknown`] when absent, because a payload
     /// that never mentioned the mode did not claim the robot was automatic.
@@ -242,16 +241,16 @@ pub struct RobotStateUpdated {
     /// What the robot is doing.
     #[serde(default)]
     pub run_state: RobotRunState,
-    /// Whether the robot is **held** — by an interrupt we sent or by its own pause
+    /// Whether the robot is **held**, by an interrupt we sent or by its own pause
     /// flag (VDA5050 `paused`).
     ///
     /// A flag rather than a [`RobotRunState`] value, for two reasons. It is a
-    /// condition the robot is held *in*, not something it is doing — every run
-    /// state names something in progress, and `Paused` is a past participle
-    /// (Master #148). And keeping it beside the run state preserves **what it was
-    /// doing when it stopped**: `run_state: Navigating, paused: true` and
+    /// condition the robot is held *in*, not something it is doing: every run
+    /// state names something in progress, and `Paused` is a past participle.
+    /// And keeping it beside the run state preserves **what it was doing when it
+    /// stopped**: `run_state: Navigating, paused: true` and
     /// `run_state: Working, paused: true` are different situations that a single
-    /// `Paused` value flattened into one.
+    /// `Paused` value would flatten into one.
     #[serde(default)]
     pub paused: bool,
     /// Reported abnormality, if any.
@@ -260,11 +259,11 @@ pub struct RobotStateUpdated {
     /// Who must release the emergency stop, when one is active.
     ///
     /// Invariant: `Some` exactly when [`fault`](Self::fault) is
-    /// [`EmergencyStop`](RobotFaultState::EmergencyStop) — the fault axis carries
+    /// [`EmergencyStop`](RobotFaultState::EmergencyStop). The fault axis carries
     /// the judgement, this carries the operator's next action.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub estop_release: Option<EmergencyStopRelease>,
-    /// A protective field (scanner, bumper) is violated — **an observation, not an
+    /// A protective field (scanner, bumper) is violated: **an observation, not an
     /// abnormality**.
     ///
     /// A vehicle halts this way because a person is standing in front of it, which
@@ -279,20 +278,20 @@ pub struct RobotStateUpdated {
     /// The task the robot is currently executing, when it reports one.
     ///
     /// Lets the fleet **reconstruct the `task_robot` binding after a restart**
-    /// (ADR-051 D2): the binding lives only in fleet memory, but the robot keeps
+    /// (ADR-051): the binding lives only in fleet memory, but the robot keeps
     /// driving its task across a fleet bounce and re-reports it here, so the fleet
     /// re-pins from the report rather than from a dispatch it no longer remembers
-    /// sending. `None` when the robot is idle or the adapter does not report it —
+    /// sending. `None` when the robot is idle or the adapter does not report it;
     /// the fleet's own `TaskStarted` path still sets the executing task in that
-    /// case; this field is what makes the fact **survive a fleet restart**. Maps
-    /// to VDA5050 `state.orderId`.
+    /// case, and this field is what makes the fact **survive a fleet restart**.
+    /// Maps to VDA5050 `state.orderId`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub executing_task: Option<Uuid>,
-    /// The mission the robot reports it is executing, when it names one (ADR-051
-    /// D2, TASK-170 S3).
+    /// The mission the robot reports it is executing, when it names one
+    /// (ADR-051).
     ///
     /// Lets the fleet reconstruct the `mission_robot` binding and scope reported
-    /// progress to a mission after a restart — even when the robot is momentarily
+    /// progress to a mission after a restart, even when the robot is momentarily
     /// between tasks and [`executing_task`](Self::executing_task) is `None`. Maps
     /// to a conduit `RobotState.executing_mission`; VDA5050 has no mission concept
     /// (an order is a flat node/edge graph), so a VDA5050 robot leaves it `None`.
@@ -300,19 +299,19 @@ pub struct RobotStateUpdated {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub executing_mission: Option<Uuid>,
     /// Tasks of the current mission the robot reports it has **already finished**
-    /// (ADR-051 D2, TASK-170 S3).
+    /// (ADR-051).
     ///
     /// The robot holds the execution truth, so after a fleet restart this advances
     /// the fleet's mission frontier: tasks listed here are marked done so their
     /// successors dispatch and the fleet does not re-run work the robot completed
-    /// during the outage. Idempotent and forward-only on the fleet side — a task
+    /// during the outage. Idempotent and forward-only on the fleet side: a task
     /// already done stays done, an unknown task is ignored. Empty in the common
     /// case (nothing to reconcile). A full-fidelity channel (conduit) can carry
     /// it; a VDA5050 robot cannot, and the fleet then leans on `FleetPersist`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub completed_tasks: Vec<Uuid>,
-    /// The robot's **current** active-alarm set (B20, ADR-054) — the detail
-    /// behind [`fault`](Self::fault).
+    /// The robot's **current** active-alarm set (ADR-054): the detail behind
+    /// [`fault`](Self::fault).
     ///
     /// A snapshot, not a delta: the fleet reconciles this set into its
     /// `AlarmManager` each frame (new codes raise, dropped codes clear), so the
@@ -339,11 +338,11 @@ const fn localized_default() -> bool {
 impl RobotStateUpdated {
     /// A healthy report from an automatic robot at a localized pose.
     ///
-    /// The constructor asserts a normal robot — the same optimism it already
-    /// applies to `localized` and a full battery. Adapters reporting anything
-    /// else set [`mode`](Self::mode) / [`fault`](Self::fault) explicitly
-    /// afterwards; the *serde* default is [`RobotModeState::Unknown`], which
-    /// is the conservative reading for a payload that stayed silent.
+    /// The constructor asserts a normal robot: automatic mode, no fault, a
+    /// localized pose and a full battery. Adapters reporting anything else set
+    /// [`mode`](Self::mode) / [`fault`](Self::fault) explicitly afterwards; the
+    /// *serde* default is [`RobotModeState::Unknown`], which is the conservative
+    /// reading for a payload that stayed silent.
     #[must_use]
     pub fn new(robot_id: Uuid, x: f64, y: f64, theta: f64, run_state: RobotRunState) -> Self {
         debug_assert!(
@@ -460,12 +459,12 @@ impl RobotTaskEvent {
 mod tests {
     use super::*;
 
-    /// Tripwire (#105 리뷰): `RobotTaskEvent` 는 `#[non_exhaustive]` 라 fleet
-    /// 서버가 미지 variant 를 wildcard 로 흡수한다(`fleet_core` 충전 사이클·임무
-    /// 진행, `session` 포워딩). 흡수는 진행성 이벤트에만 보수적이다 — 미래의
-    /// **종결성** variant(거부/취소 등)가 조용히 흡수되면 해당 임무가 영구
-    /// in-flight 로 남는다. variant 를 추가하면 이 전수 match 가 컴파일을
-    /// 깨뜨린다: 위 흡수 지점들의 폴백을 리뷰한 뒤 여기 인벤토리를 갱신하라.
+    /// Tripwire: `RobotTaskEvent` is `#[non_exhaustive]`, so the fleet server
+    /// absorbs unknown variants with a wildcard arm. Absorbing is safe only for
+    /// progress-like events: a future **terminal** variant (rejected, cancelled)
+    /// absorbed silently would leave its mission in flight forever. Adding a
+    /// variant breaks this exhaustive match at compile time; review the fleet's
+    /// wildcard fallbacks, then update the inventory here.
     #[test]
     fn robot_task_event_variant_inventory_is_reviewed() {
         fn inventory(event: &RobotTaskEvent) -> &'static str {
@@ -522,8 +521,8 @@ mod tests {
         }
     }
 
-    /// TASK-166 — only `Automatic` opens work assignment. Written as a positive
-    /// test so a new variant is excluded by default rather than by memory.
+    /// Only `Automatic` opens work assignment. Written as a positive test so a
+    /// new variant is excluded by default rather than by memory.
     #[test]
     fn only_automatic_is_automatic() {
         assert!(RobotModeState::Automatic.is_automatic());
@@ -571,8 +570,8 @@ mod tests {
         assert!(state.fault.is_clear());
     }
 
-    /// 이월 A4-a — the constructor asserts a pose, so it is localized. Adapters
-    /// that cannot resolve one clear the flag explicitly.
+    /// The constructor asserts a pose, so it is localized. Adapters that cannot
+    /// resolve one clear the flag explicitly.
     #[test]
     fn robot_state_updated_new_is_localized() {
         let state = RobotStateUpdated::new(Uuid::nil(), 0.0, 0.0, 0.0, RobotRunState::Idle);
@@ -589,9 +588,9 @@ mod tests {
         assert!(parsed.localized);
     }
 
-    /// TASK-166 — a payload that omits the mode reads back as `Unknown`, and an
-    /// omitted fault as clear. The asymmetry is deliberate: silence about the key
-    /// is not a claim, but silence about a fault is (a robot in trouble says so).
+    /// A payload that omits the mode reads back as `Unknown`, and an omitted
+    /// fault as clear. The asymmetry is deliberate: silence about the key is not a
+    /// claim, but silence about a fault is (a robot in trouble says so).
     #[test]
     fn missing_mode_deserializes_as_unknown() {
         let json = r#"{"robot_id":"00000000-0000-0000-0000-000000000000",

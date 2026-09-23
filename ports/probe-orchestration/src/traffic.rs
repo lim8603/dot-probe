@@ -27,7 +27,7 @@ pub struct ZoneOccupancy {
 /// `occupancy` (recomputed each tick from robot positions during
 /// Gather/Reconcile, ADR-015 §1) alongside the pending `requests`. This keeps
 /// the traffic plugin a deterministic pure function of (occupancy, requests)
-/// rather than holding lock state of its own (TASK-048).
+/// rather than holding lock state of its own.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TrafficContext {
     /// Zones already held by a robot at the start of this tick.
@@ -79,7 +79,7 @@ mod tests {
     use super::*;
 
     /// A minimal in-test strategy proves the trait is object-safe and
-    /// implementable; the real traffic manager is `TASK-048`.
+    /// implementable.
     #[test]
     fn port_is_object_safe_and_implementable() {
         /// Grants the first request for each zone, makes the rest wait.

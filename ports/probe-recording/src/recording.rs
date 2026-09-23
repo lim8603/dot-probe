@@ -1,11 +1,11 @@
-//! Time-series recording port — [`RecordingSink`] + [`RecordPoint`].
+//! Time-series recording port: [`RecordingSink`] + [`RecordPoint`].
 //!
-//! TASK-089 (MS-010, ADR-006 §7). A [`RecordPoint`] is a single
-//! measurement sample (pose, velocity, a sensor reading) modelled directly
-//! on the `InfluxDB` data model — a `measurement` name, string `tags`, typed
-//! `fields`, and an optional millisecond `timestamp`. The production
-//! driver encodes these to `InfluxDB` line protocol; the runtime batches
-//! them through a [`RecordingSink`].
+//! See ADR-006 §7. A [`RecordPoint`] is a single measurement sample (pose,
+//! velocity, a sensor reading) modelled directly on the `InfluxDB` data
+//! model: a `measurement` name, string `tags`, typed `fields`, and an
+//! optional millisecond `timestamp`. The production driver encodes these to
+//! `InfluxDB` line protocol; the runtime batches them through a
+//! [`RecordingSink`].
 
 use thiserror::Error;
 
@@ -139,10 +139,10 @@ pub enum RecordingError {
 /// A sink that durably records batches of [`RecordPoint`]s.
 ///
 /// Implementations: the `InfluxDB` line-protocol driver
-/// (`plugins/adapters/recording`), the in-memory [`MemorySink`] used for
-/// tests, and simulation/no-op sinks.
+/// (`plugins/adapters/recording`) and the in-memory [`MemorySink`] used for
+/// tests.
 ///
-/// `write` SHOULD be batch-efficient — the runtime accumulates points and
+/// `write` SHOULD be batch-efficient: the runtime accumulates points and
 /// flushes a slice at a time.
 #[async_trait::async_trait]
 pub trait RecordingSink: Send + Sync {

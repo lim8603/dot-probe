@@ -19,8 +19,8 @@ pub struct PlanRequest {
 
 /// A planned route: an ordered list of node identifiers.
 ///
-/// Seam-first: waypoints are opaque node ids. The graph model and richer plan
-/// metadata are introduced by the reference planner (`TASK-047`).
+/// Seam-first: waypoints are opaque node ids; the graph model stays inside the
+/// planner implementation.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ExecutionPlan {
     /// The planned task.
@@ -53,9 +53,9 @@ pub enum PlanError {
 /// Strategy that converts a task into an execution plan (Tier 1 routing,
 /// ADR-009).
 ///
-/// Dispatched to `spawn_blocking` by the Fleet Server (ADR-015 §6) because
-/// planning can exceed the tick budget; the trait method is synchronous.
-/// Implementations must be deterministic (BR-004).
+/// The trait method is synchronous. ADR-015 §6 allows the Fleet Server to move
+/// planning to `spawn_blocking` when it can exceed the tick budget; today the
+/// server calls it directly. Implementations must be deterministic (BR-004).
 pub trait PlannerPort: Send {
     /// Plan a route for `req`.
     ///
@@ -79,7 +79,7 @@ mod tests {
     }
 
     /// A minimal in-test strategy proves the trait is object-safe and
-    /// implementable; the real A* planner is `TASK-047`.
+    /// implementable.
     #[test]
     fn port_is_object_safe_and_implementable() {
         struct DirectPlanner;

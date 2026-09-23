@@ -1,12 +1,12 @@
 //! Manipulator (cobot) attachment Port.
 //!
-//! A cooperating manipulator is typically **Command-controlled** — the robot
+//! A cooperating manipulator is typically **Command-controlled**: the robot
 //! delegates to the manipulator's own controller (UR / Doosan SDK) rather than
-//! driving joints directly. Full joint-level / cooperative kinematics is
-//! MS-009; this Port is the minimal command surface (run/stop a named program,
-//! query running state). Cobots that cooperate with the base as one kinematic
-//! body are out of scope here (they fold into the `KinematicsModel`, ADR-006
-//! §2.3).
+//! driving joints directly. This Port is the minimal command surface (run a
+//! named program, query running state); joint-level control and cooperative
+//! kinematics are not specified yet. Cobots that move with the base as one
+//! kinematic body are out of scope here; they fold into the `KinematicsModel`
+//! (ADR-006 §2.3).
 
 use std::ops::{BitAnd, BitOr};
 
@@ -20,14 +20,14 @@ use crate::types::{AttachmentError, AttachmentState, AttachmentType, ControlMode
 /// | Flag | Meaning |
 /// |------|---------|
 /// | `PROGRAM_EXECUTION` | Can run named controller programs |
-/// | `JOINT_FEEDBACK` | Reports joint positions (reserved for MS-009) |
+/// | `JOINT_FEEDBACK` | Reports joint positions (reserved; no method reads it yet) |
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct ManipulatorCapability(u8);
 
 impl ManipulatorCapability {
     /// Can run named controller programs.
     pub const PROGRAM_EXECUTION: Self = Self(1 << 0);
-    /// Reports joint feedback (reserved — full use in MS-009).
+    /// Reports joint feedback (reserved; no method reads it yet).
     pub const JOINT_FEEDBACK: Self = Self(1 << 1);
 
     /// Empty capability set.

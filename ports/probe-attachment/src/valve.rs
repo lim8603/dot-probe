@@ -8,7 +8,7 @@
 //!
 //! This is ADR-012 **Layer 2** (hardware detail): it is *used inside* an
 //! attachment driver, not exposed to the fleet/teleop layers, which see only
-//! the Layer-1 behavioural [`LiftPort`].
+//! the Layer-1 behavioural `LiftPort`.
 
 use std::ops::{BitAnd, BitOr};
 
@@ -221,9 +221,8 @@ mod tests {
     }
 
     #[test]
+    // RATIONALE: setpoints are stored verbatim or clamped to an exact `0.0` / `1.0` bound.
     #[allow(clippy::float_cmp)]
-    // RATIONALE: literal pass-through / clamp to exact bounds — setpoint is
-    // stored verbatim or clamped to an exact `0.0`/`1.0`/`-1.0` boundary.
     fn unipolar_setpoint_clamps_to_0_1() {
         let mut v = StubValveController::new("valve-1", ValveControllerCapability::empty());
         v.set_setpoint(0.5).unwrap();
@@ -235,8 +234,8 @@ mod tests {
     }
 
     #[test]
+    // RATIONALE: clamps to the exact bidirectional bound `-1.0`.
     #[allow(clippy::float_cmp)]
-    // RATIONALE: clamp to exact bidirectional bound `-1.0`.
     fn bidirectional_setpoint_allows_negative() {
         let mut v = StubValveController::new("valve-1", ValveControllerCapability::BIDIRECTIONAL);
         v.set_setpoint(-0.5).unwrap();

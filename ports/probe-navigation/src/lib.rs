@@ -1,17 +1,18 @@
-//! `NavigationPort` trait — pluggable robot navigation/path planning algorithms.
+//! `NavigationPort` trait: pluggable robot navigation / path planning algorithms.
 //!
-//! Per ADR-013, each Port trait lives in its own `core/probe-{slot}/`
-//! crate. Implementations live under `algorithms/navigations/probe-navigation-{name}/`.
+//! Each algorithm Port trait lives in its own crate (ADR-013);
+//! implementations live under `plugins/strategies/navigations/`.
 //!
 //! # Design
 //!
+//! The robot runtime's algorithm thread (`probe-runtime`) drives a port like this:
+//!
 //! ```text
-//! AlgorithmThread<P: NavigationPort>
-//!   loop {
-//!     port.update(&input);            // heavy computation
-//!     watch_tx.send(port.output());   // publish latest result
-//!     sleep(interval - elapsed);
-//!   }
+//! loop {
+//!   port.update(&input);            // heavy computation
+//!   watch_tx.send(port.output());   // publish latest result
+//!   sleep(interval - elapsed);
+//! }
 //! ```
 
 use probe_robot::{Pose, VelocityCommand};
@@ -19,10 +20,10 @@ use thiserror::Error;
 
 // ── Shared types ──────────────────────────────────────────────────────
 
-/// Failure surfaced by a navigation cycle or goal command (TASK-152 ③ —
-/// `set_goal → bool` lost the rejection reason; this carries it).
+/// Failure surfaced by a navigation cycle or goal command, carrying the
+/// reason a goal was rejected.
 ///
-/// `#[non_exhaustive]`: ports are semver-stable API (ADR-019 §4) — new
+/// `#[non_exhaustive]`: ports are semver-stable API (ADR-019 §4); new
 /// failure modes must not be breaking. Downstream must keep a wildcard arm.
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
 #[non_exhaustive]
@@ -69,8 +70,8 @@ pub struct NavigationInput {
 
 /// Port trait for navigation / path planning algorithms.
 ///
-/// Implementations: A* (TASK-030), MPPI (TASK-032), SMAC Lattice (TASK-040),
-/// Node-Link graph following (TASK-033).
+/// Implementations: MPPI and node-link graph following
+/// (`probe-navigation-hierarchical-mppi`), plus [`StubNavigation`].
 pub trait NavigationPort: Send + Sync {
     /// Algorithm name for diagnostics.
     fn name(&self) -> &str;
@@ -92,8 +93,8 @@ pub trait NavigationPort: Send + Sync {
     /// Set a new navigation goal.
     ///
     /// # Errors
-    /// [`NavigationError::GoalUnreachable`] (with the reason — TASK-152 ③,
-    /// OQ-DM-002) when the implementation cannot accept the goal.
+    /// [`NavigationError::GoalUnreachable`], with the reason, when the
+    /// implementation cannot accept the goal.
     fn set_goal(&mut self, goal: Pose) -> Result<(), NavigationError>;
 
     /// Cancel the current goal and stop planning.
@@ -105,9 +106,9 @@ pub trait NavigationPort: Send + Sync {
 
 // ── Stub implementation ───────────────────────────────────────────────
 
-/// Stub navigation — returns zero velocity (no planning).
+/// Stub navigation: returns zero velocity (no planning).
 ///
-/// Used until a real planner is implemented (TASK-030+).
+/// The robot server's `stub` navigation choice; also used as a test double.
 #[derive(Debug)]
 pub struct StubNavigation {
     out: NavigationOutput,

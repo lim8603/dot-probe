@@ -1,17 +1,18 @@
-//! `PerceptionPort` trait — pluggable robot perception/obstacle detection algorithms.
+//! `PerceptionPort` trait: pluggable robot perception / obstacle detection algorithms.
 //!
-//! Per ADR-013, each Port trait lives in its own `core/probe-{slot}/`
-//! crate. Implementations live under `algorithms/perceptions/probe-perception-{name}/`.
+//! Each algorithm Port trait lives in its own crate (ADR-013);
+//! implementations live under `plugins/strategies/perceptions/`.
 //!
 //! # Design
 //!
+//! The robot runtime's algorithm thread (`probe-runtime`) drives a port like this:
+//!
 //! ```text
-//! AlgorithmThread<P: PerceptionPort>
-//!   loop {
-//!     port.update(&input);            // heavy computation
-//!     watch_tx.send(port.output());   // publish latest result
-//!     sleep(interval - elapsed);
-//!   }
+//! loop {
+//!   port.update(&input);            // heavy computation
+//!   watch_tx.send(port.output());   // publish latest result
+//!   sleep(interval - elapsed);
+//! }
 //! ```
 
 use probe_device::{ScanData, SensorHealth};
@@ -20,10 +21,9 @@ use thiserror::Error;
 
 // ── Shared types ──────────────────────────────────────────────────────
 
-/// Failure surfaced by a perception cycle (TASK-152 ③ — error-free design
-/// left algorithm failures unreportable).
+/// Failure surfaced by a perception cycle.
 ///
-/// `#[non_exhaustive]`: ports are semver-stable API (ADR-019 §4) — new
+/// `#[non_exhaustive]`: ports are semver-stable API (ADR-019 §4); new
 /// failure modes must not be breaking. Downstream must keep a wildcard arm.
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
 #[non_exhaustive]
@@ -66,7 +66,9 @@ pub struct PerceptionInput {
 
 /// Port trait for perception / obstacle detection algorithms.
 ///
-/// Implementations: `TraversalGrid` (TASK-029), safety scanner zones (MS-010).
+/// The only implementation is [`StubPerception`]. `TraversalGrid`
+/// (`probe-perception-traversal-grid`) is the perception cost grid but does
+/// not implement this trait.
 pub trait PerceptionPort: Send + Sync {
     /// Algorithm name for diagnostics.
     fn name(&self) -> &str;
@@ -87,9 +89,9 @@ pub trait PerceptionPort: Send + Sync {
 
 // ── Stub implementation ───────────────────────────────────────────────
 
-/// Stub perception — reports no obstacles.
+/// Stub perception: reports no obstacles.
 ///
-/// Used until sensor interfaces are implemented (TASK-034+).
+/// The robot server's `stub` perception choice; also used as a test double.
 #[derive(Debug)]
 pub struct StubPerception {
     out: PerceptionOutput,

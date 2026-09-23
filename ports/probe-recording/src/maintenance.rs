@@ -1,12 +1,11 @@
-//! Predictive-maintenance port — [`MaintenanceStore`] + [`MaintenanceRecord`].
+//! Predictive-maintenance port: [`MaintenanceStore`] + [`MaintenanceRecord`].
 //!
-//! TASK-089 (MS-010, ADR-006 §7). Where [`recording`](crate::recording)
-//! captures high-rate time series, this captures the slow-moving
-//! **cumulative aggregates** used for predictive maintenance: operating
-//! hours, actuation cycles, and lifetime error counts per device. The
-//! runtime's `MaintenanceTask` periodically upserts one
-//! [`MaintenanceRecord`] per device to the robot-local store (`SQLite` in
-//! production), keyed by [`MaintenanceRecord::device_id`].
+//! See ADR-006 §7. Where [`recording`](crate::recording) captures high-rate
+//! time series, this captures the slow-moving **cumulative aggregates** used
+//! for predictive maintenance: operating hours, actuation cycles, and lifetime
+//! error counts per device. The runtime's `MaintenanceTask` periodically
+//! upserts one [`MaintenanceRecord`] per device to the robot-local store
+//! (`SQLite` in production), keyed by [`MaintenanceRecord::device_id`].
 
 use thiserror::Error;
 
@@ -16,13 +15,13 @@ use thiserror::Error;
 /// its id and a capture timestamp. Defined independently of `probe-device`
 /// so this port crate stays dependency-light.
 ///
-/// A producer — e.g. a runtime sampler that reads each device's
-/// `device_id()` + `maintenance()` counters + a clock — builds these and
-/// pushes them to the runtime's `MaintenanceTask`. **That sampler wiring is a
-/// follow-up and does not yet exist in the runtime**; today only tests
-/// construct records, so a deployed `MaintenanceTask` persists nothing until
-/// the sampler lands.
-/// `#[non_exhaustive]`: semver-stable ports API (ADR-019 §4) — construct via
+/// A producer (e.g. a runtime sampler that reads each device's
+/// `device_id()` + `maintenance()` counters + a clock) builds these and
+/// pushes them to the runtime's `MaintenanceTask`. **That sampler does not
+/// exist in the runtime yet**; today only tests construct records, so a
+/// deployed `MaintenanceTask` persists nothing.
+///
+/// `#[non_exhaustive]`: semver-stable ports API (ADR-019 §4); construct via
 /// [`new`](Self::new).
 #[derive(Debug, Clone, PartialEq)]
 #[non_exhaustive]
@@ -73,10 +72,10 @@ pub enum MaintenanceError {
 
 /// A store that persists the latest [`MaintenanceRecord`] per device.
 ///
-/// Implementations: the `SQLite` driver (`plugins/adapters/maintenance`),
-/// the in-memory [`MemoryStore`] for tests, and no-op/simulation stores.
+/// Implementations: the `SQLite` driver (`plugins/adapters/maintenance`)
+/// and the in-memory [`MemoryStore`] for tests.
 ///
-/// `upsert` is keyed by [`MaintenanceRecord::device_id`] — a later record
+/// `upsert` is keyed by [`MaintenanceRecord::device_id`]: a later record
 /// for the same device replaces the earlier one.
 #[async_trait::async_trait]
 pub trait MaintenanceStore: Send + Sync {

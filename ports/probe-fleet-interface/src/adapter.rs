@@ -43,9 +43,8 @@ pub trait FleetInterfacePort: Send + Sync {
     /// Returns [`AdapterError`] if the adapter is disconnected or the dispatch fails.
     fn dispatch(&mut self, task: &TaskSpec) -> Result<AdapterAck, AdapterError>;
 
-    /// Reverse command: intervene in an ongoing operation.
-    ///
-    /// `Interrupt::CancelTask` replaces the former `cancel_task` method.
+    /// Reverse command: intervene in an ongoing operation, including
+    /// cancelling a task (`Interrupt::CancelTask`).
     ///
     /// # Errors
     ///
@@ -54,7 +53,9 @@ pub trait FleetInterfacePort: Send + Sync {
 
     /// Take the robot state receiver (position, battery, mode).
     ///
-    /// # Contract (normative — TASK-152 ④, ADR-019 semver-stable ports)
+    /// # Contract
+    ///
+    /// Normative, part of the semver-stable ports API (ADR-019).
     ///
     /// **Exactly-once**: the underlying `mpsc::Receiver` is created at
     /// construction and taken here. The host calls this once per adapter
@@ -65,10 +66,8 @@ pub trait FleetInterfacePort: Send + Sync {
     ///
     /// A second call is a host-side contract violation, not a recoverable
     /// condition: implementations **must panic** (with a message naming the
-    /// method) rather than silently mint a fresh channel — a second receiver
-    /// would split the event stream and lose updates undetectably. Formerly
-    /// the re-call behaviour was implementation-defined ("may panic"); it is
-    /// now pinned so downstream adapters and hosts agree.
+    /// method) rather than silently mint a fresh channel. A second receiver
+    /// would split the event stream and lose updates undetectably.
     fn subscribe_state(&self) -> mpsc::Receiver<RobotStateUpdated>;
 
     /// Take the task-event receiver (started, progress, completed, failed).

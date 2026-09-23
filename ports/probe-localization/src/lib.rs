@@ -1,22 +1,22 @@
-//! `LocalizationPort` trait — pluggable robot localization algorithms.
+//! `LocalizationPort` trait: pluggable robot localization algorithms.
 //!
-//! Per ADR-013, each Port trait lives in its own `core/probe-{slot}/`
-//! crate. Implementations live under `algorithms/localizations/probe-localization-{name}/`.
+//! Each algorithm Port trait lives in its own crate (ADR-013);
+//! implementations live under `plugins/strategies/localizations/`.
 //!
 //! # Design
 //!
+//! The robot runtime's algorithm thread (`probe-runtime`) drives a port like this:
+//!
 //! ```text
-//! AlgorithmThread<P: LocalizationPort>
-//!   loop {
-//!     port.update(&input);            // heavy computation
-//!     watch_tx.send(port.output());   // publish latest result
-//!     sleep(interval - elapsed);
-//!   }
+//! loop {
+//!   port.update(&input);            // heavy computation
+//!   watch_tx.send(port.output());   // publish latest result
+//!   sleep(interval - elapsed);
+//! }
 //! ```
 //!
-//! Per ADR-011, every implementation must report `PoseQuality`. Optional
-//! covariance is provided via the separate `CovarianceProvider` trait
-//! (defined elsewhere).
+//! Every implementation must report [`PoseQuality`] (ADR-011). Full covariance
+//! is not part of this port.
 
 use probe_device::{ImuData, ScanData, SensorHealth};
 use probe_robot::Pose;
@@ -24,12 +24,12 @@ use thiserror::Error;
 
 // ── Shared types ──────────────────────────────────────────────────────
 
-/// Failure surfaced by a localization cycle (TASK-152 ③ — the algorithm
-/// ports were error-free by design, so a diverged or mis-fed algorithm had
-/// no channel to say so; `PoseQuality` covers estimate *confidence*, not
-/// algorithm *failure*).
+/// Failure surfaced by a localization cycle.
 ///
-/// `#[non_exhaustive]`: ports are semver-stable API (ADR-019 §4) — new
+/// [`PoseQuality`] covers estimate *confidence*, not algorithm *failure*; this
+/// is the channel for a diverged or mis-fed algorithm to say so.
+///
+/// `#[non_exhaustive]`: ports are semver-stable API (ADR-019 §4); new
 /// failure modes must not be breaking. Downstream must keep a wildcard arm.
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
 #[non_exhaustive]
@@ -95,8 +95,8 @@ pub struct LocalizationInput {
 
 /// Port trait for localization algorithms.
 ///
-/// Implementations: reflector triangulation (TASK-035), SBRH hybrid
-/// (TASK-036), 2D/3D LIO (TASK-042/043).
+/// Implementations: reflector triangulation and its fusion
+/// (`probe-localization-reflector`), plus [`StubLocalization`].
 pub trait LocalizationPort: Send + Sync {
     /// Algorithm name for diagnostics.
     fn name(&self) -> &str;
@@ -122,9 +122,9 @@ pub trait LocalizationPort: Send + Sync {
 
 // ── Stub implementation ───────────────────────────────────────────────
 
-/// Stub localization — passes through odometry unchanged.
+/// Stub localization: passes odometry through unchanged.
 ///
-/// Used until a real localization algorithm is implemented (TASK-035+).
+/// The robot server's `stub` localization choice; also used as a test double.
 #[derive(Debug)]
 pub struct StubLocalization {
     estimate: LocalizationEstimate,

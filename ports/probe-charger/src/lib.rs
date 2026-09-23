@@ -1,18 +1,17 @@
-//! Charge-station port — [`ChargerPort`] + [`WirelessChargerPort`].
+//! Charge-station port: [`ChargerPort`] and [`WirelessChargerPort`].
 //!
-//! TASK-104 (MS-005). The Fleet server talks to charge stations as *facility*
-//! infrastructure (not robot devices): it reads a station's [`ChargerReadout`]
-//! and declares a desired [`ChargeCommand`]. The command surface is
-//! **state-based and idempotent** — the Fleet re-asserts the desired state each
-//! tick and the driver drives the station toward it. This mirrors the
-//! `ContactorPort` philosophy (ISO 13849: a missed edge must never strand the
-//! station in the wrong state) and keeps the synchronous fleet decision core
-//! free of async plumbing — a charger is reconciled like a robot snapshot, not
-//! wrapped in a per-station actor.
+//! The Fleet server talks to charge stations as *facility* infrastructure, not
+//! robot devices: it reads a station's [`ChargerReadout`] and declares a desired
+//! [`ChargeCommand`]. The command surface is **state-based and idempotent**: the
+//! Fleet re-asserts the desired state each tick and the driver drives the station
+//! toward it. This follows the `ContactorPort` design (ISO 13849: a missed edge
+//! must never strand the station in the wrong state) and keeps the synchronous
+//! fleet decision core free of async plumbing; a charger is reconciled like a
+//! robot snapshot, not wrapped in a per-station actor.
 //!
-//! Scope: the trait surface + state contract + an in-memory [`StubCharger`].
-//! Real drivers (`FINETECH` TCP, `In2Power` wireless) and the virtual charger
-//! used by the fleet example are separate plugins.
+//! Scope: the trait surface, the state contract and an in-memory [`StubCharger`].
+//! Hardware drivers (e.g. `FINETECH` TCP, `In2Power` wireless) do not exist yet; the
+//! Fleet server registers a [`StubCharger`] per charger equipment.
 
 use std::sync::Mutex;
 
@@ -163,8 +162,8 @@ pub trait ChargerPort: Send + Sync {
     /// Stable identifier.
     fn id(&self) -> &ChargerId;
 
-    /// World position `(x, y)` in metres — the fleet snaps it to the nearest
-    /// route node to dispatch a robot there.
+    /// World position `(x, y)` in metres. The fleet snaps it to the nearest
+    /// route node to send a robot there.
     fn position(&self) -> (f64, f64);
 
     /// Latest readout (synchronous snapshot of the last driver update).
@@ -203,10 +202,10 @@ pub trait WirelessChargerPort: ChargerPort {
     }
 }
 
-/// In-memory [`ChargerPort`] for tests and the fleet example. Models the
-/// `desired → status` state machine directly: `set_desired` transitions the
-/// observed status synchronously (no driver lag), so tests can assert the full
-/// reserve → charge → release cycle deterministically.
+/// In-memory [`ChargerPort`] for tests and for the Fleet server until hardware
+/// drivers exist. Models the `desired → status` state machine directly:
+/// `set_desired` transitions the observed status synchronously (no driver lag),
+/// so tests can assert the full reserve → charge → release cycle deterministically.
 #[derive(Debug)]
 pub struct StubCharger {
     id: ChargerId,

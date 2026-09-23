@@ -1,9 +1,8 @@
-//! Upstream-system port — [`HostInterfacePort`] (ADR-006 §1.7, TASK-066).
+//! Upstream-system port: [`HostInterfacePort`] (ADR-006 §1.7).
 //!
-//! The Fleet talks to whatever sits above it — a customer MES, an MCS, a WMS,
-//! or the Order Simulation server we ship — through one trait. Whichever it is,
-//! the contract is the same: **orders come down, status goes up** (ADR-006 §1.7
-//! "주문 계약은 동일").
+//! The Fleet talks to whatever sits above it (an MES, an MCS, a WMS, or the
+//! Order Simulation server we ship) through one trait. Whichever it is, the
+//! contract is the same: **orders come down, status goes up**.
 //!
 //! # Why polling, not a subscription
 //!
@@ -11,10 +10,11 @@
 //! arrives continuously and the runtime drains it per tick. Orders are different:
 //! the Fleet decides *when* an order enters its world, and that instant is what
 //! every later duration is measured against. So the adapter buffers internally
-//! and the Fleet [`poll_orders`](HostInterfacePort::poll_orders) once per tick —
+//! and the Fleet [`poll_orders`](HostInterfacePort::poll_orders) once per tick:
 //! the arrival timestamp is then the Fleet's own clock reading, not the upstream
-//! system's (#122: "내 시스템이 측정한 시간이 권위"). A real REST/MQTT adapter
-//! still receives asynchronously; it just answers the poll from its buffer.
+//! system's, because the time our own system measured is the authority. A real
+//! REST/MQTT adapter still receives asynchronously; it just answers the poll
+//! from its buffer.
 //!
 //! The trait is synchronous and I/O-free at the call site for the same reason
 //! [`ChargerPort`] is: the Fleet decision core must stay sans-IO (ADR-015 §1).
@@ -36,9 +36,9 @@ pub enum HostStepKind {
     Move,
     Pick,
     Drop,
-    /// Execute a work instruction at the target — VDA5050 has no standard
+    /// Execute a work instruction at the target. VDA5050 has no standard
     /// action for this, so the task type is ours. Judged by capability
-    /// (`work_instruction_execution`); pack delivery is MS-008.
+    /// (`work_instruction_execution`).
     WorkInstruction,
 }
 
@@ -62,75 +62,79 @@ impl HostOrderStep {
     }
 }
 
-/// **원하는 것.** 푸는 방법은 여기 없다 — 그것은 미션이 든다 (Master #151).
+/// **What the upstream wants.** How to achieve it is not here; that is
+/// the mission's job.
 ///
-/// > *"주문은 고객이 원하는 걸 말하는 게 주문이지, 어떻게 누가 만드냐는 우리가
-/// > 해결해야 할 일이고."*
+/// An order states what the customer wants; how it gets done, and by whom, is
+/// ours to solve. So each kind carries **only its own parameters**. Requiring
+/// `origin`, `destination` and `payload_type` on every order would bake in one
+/// kind of solution (transport). Sites also issue a **move only**, e.g. an MES
+/// that knows equipment A releases a load in 20 seconds and wants a robot
+/// waiting there; such an order has no payload and must still be expressible.
 ///
-/// 그래서 종류마다 **자기 파라미터만** 든다. 옛 판은 `origin`·`destination`·
-/// `payload_type` 셋을 **모든 주문에 필수**로 두었는데, 그것은 운반이라는 **한 종류의
-/// 해법 모양**이었다. 현장은 그렇지 않다 — MES 가 *"A설비에서 20초 뒤 물건이 나오니
-/// 미리 이동해 있어"* 라는 **이동만** 내리기도 하고(Master #151 현장 지식), 그 주문은
-/// 운반물이 없어서 옛 계약에서는 **문법이 없어 거절당했다.**
-///
-/// 직렬화는 `kind` 로 갈린다. **기본값이 없다** — 다만 전선 호환은 상위 층
-/// (`SubmitOrderRequest`)이 지고, 거기서 `kind` 를 안 실으면 운반으로 읽는다.
+/// Serialization is tagged by `kind`, with **no default** here. Wire
+/// compatibility is the upper layer's job (`SubmitOrderRequest`), which reads a
+/// missing `kind` as a transport.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind")]
 #[non_exhaustive]
 pub enum OrderIntent {
-    /// **운반** — *"이 운반물이 목적지에 있기를."*
+    /// **Transport**: "this payload should be at the destination."
     Transport {
-        /// 집는 곳.
+        /// Where to pick up.
         origin: String,
-        /// 놓는 곳.
+        /// Where to drop off.
         destination: String,
-        /// 무엇을 옮기나.
+        /// What is carried.
         payload_type: String,
     },
-    /// **이동** — *"로봇이 거기 있기를."* 운반물이 없다.
+    /// **Move**: "a robot should be there." No payload.
     ///
-    /// 현장에서 실재하는 주문이다 (Master #151): 상위 시스템이 설비 산출 시점을 알고
-    /// **미리 로봇을 붙여 둔다.** 옛 계약은 `payload_type` 이 필수라 이것을 표현할 수
-    /// 없었다.
+    /// A real order on site: the upstream system knows when equipment will
+    /// release a load and **stations a robot there in advance**.
     Move {
-        /// 가 있을 곳.
+        /// Where to be.
         destination: String,
-        /// 특정 로봇을 지목했으면 그 로봇. **비어 있는 것이 정상**이다 — 누가 갈지는
-        /// 대개 우리가 정한다.
+        /// The robot the order pinned, if any. **Empty is the normal case**: we
+        /// usually decide who goes.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         robot: Option<String>,
     },
-    /// **작업양식** — *"이 코스로 해줘."* (Master #151: *"코스요리 시키듯이"*)
+    /// **Job template**: "run this course", like ordering a set course.
     ///
-    /// 스텝은 주문이 아니라 **양식이 든다.** 양식은 `InitFleet` 이 세계·로봇 기준정보와
-    /// **같은 자리에서** 넘겨준 것이라, 펼치는 데 새 방향이 필요 없다.
+    /// The steps come from the **template**, not the order. Templates arrive
+    /// through `InitFleet` **in the same place** as the world and robot master
+    /// data, so expanding one needs no new direction of data flow.
     JobTemplate {
-        /// 어느 양식인가.
+        /// Which template.
         template_id: String,
-        /// 양식이 비워 둔 자리를 채우는 값. 같은 코스라도 *"오늘은 STK-01 에서"* 가
-        /// 바뀐다. 양식이 자리를 안 비웠으면 빈 맵이다.
+        /// Values filling the placeholders the template left open. The same
+        /// course can change, e.g. "from STK-01 today". Empty when the template
+        /// leaves no placeholders.
         #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
         bindings: std::collections::BTreeMap<String, String>,
     },
-    /// **SW 업데이트** — *"이 로봇들이 이 릴리즈를 돌기를"* (ADR-048 §2 채널 1).
+    /// **Software update**: "these robots should run this release"
+    /// (ADR-048 §2, channel 1).
     ///
-    /// ⚠ **계약만 서 있고 미션 변환은 아직이다** (TASK-064 ④-b). 로봇을 어디에 세울지는
-    /// **원하는 것이 아니라 푸는 방법**이라 여기 없다 — 우리가 고른다.
+    /// Where to park each robot is **how, not what**, so it is not here; the
+    /// Fleet picks a service point.
     SoftwareUpdate {
-        /// 깔 릴리즈.
+        /// The release to install.
         release_id: String,
-        /// 대상 로봇. 비어 있으면 **조건으로 고른다**(그 조건도 우리 몫이다).
+        /// Target robots. Empty is meant to let **the Fleet select them by
+        /// condition** (that condition is ours too); the selection is not
+        /// implemented yet, so an empty list starts no update.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         robots: Vec<String>,
     },
 }
 
 impl OrderIntent {
-    /// 운반의 세 값 — 운반이 아니면 `None`.
+    /// The three transport values; `None` for any other kind.
     ///
-    /// 옛 필드를 읽던 자리가 한 번에 옮겨 갈 수 있게 둔다. **판정에 쓰지 말 것** —
-    /// *"운반인가"* 를 묻고 싶으면 `matches!` 로 물어야 종류가 늘어도 안전하다.
+    /// **Do not use it to classify.** To ask "is this a transport", use
+    /// `matches!` so the answer stays correct as kinds are added.
     #[must_use]
     pub fn transport_parts(&self) -> Option<(&str, &str, &str)> {
         match self {
@@ -143,7 +147,7 @@ impl OrderIntent {
         }
     }
 
-    /// 이 주문이 로봇을 지목했는가.
+    /// The robot this order pinned, if it names one.
     #[must_use]
     pub fn pinned_robot(&self) -> Option<&str> {
         match self {
@@ -156,13 +160,12 @@ impl OrderIntent {
 /// One order handed down by an upstream system.
 ///
 /// Deliberately **thin** (ADR-021: `Order` is a trigger, not a plan). It says
-/// *what the upstream wants moved*, never which robot or route does it — that
-/// is the Fleet's decision, and an upstream that could name a robot would be
-/// doing the Fleet's job.
+/// *what the upstream wants*, never which robot or route does it: that is the
+/// Fleet's decision, and an upstream that could name a robot would be doing
+/// the Fleet's job. The one exception is an explicit pin
+/// ([`OrderIntent::Move`]'s `robot`), which the Fleet honours or refuses.
 ///
-/// `#[non_exhaustive]`: publishing modes B (job template) and C (work
-/// instruction pack) add fields here without breaking implementors
-/// (TASK-066 슬라이스 ②).
+/// `#[non_exhaustive]`: fields can be added without breaking implementors.
 ///
 /// No `Eq`: `serde_json::Value` is only `PartialEq`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -174,10 +177,8 @@ pub struct HostOrder {
     /// upstream cannot look up a Probe-issued id, and status that it cannot
     /// join to its own record is status it cannot act on.
     pub external_id: String,
-    /// **원하는 것** — 종류마다 파라미터가 다르다 ([`OrderIntent`]).
-    ///
-    /// 옛 판은 `origin`·`destination`·`payload_type` 셋을 **모든 주문에 필수**로
-    /// 두었고, 그래서 상위가 이동만 내리는 주문을 표현할 수 없었다.
+    /// **What the upstream wants**; each kind has its own parameters
+    /// ([`OrderIntent`]).
     #[serde(flatten)]
     pub intent: OrderIntent,
     /// Priority — higher values are more urgent.
@@ -185,8 +186,9 @@ pub struct HostOrder {
     /// The upstream's own data, a JSON object carried verbatim (ADR-036).
     /// The Fleet reads none of its keys — not to admit, not to route.
     pub extra_json: Option<serde_json::Value>,
-    /// Job sequence, if the upstream dictates one (ADR-037). Empty = 발행 모드
-    /// A, planned as `[Move(origin), Move(destination)]`.
+    /// Job sequence, if the upstream dictates one (ADR-037). Empty = the Fleet
+    /// derives the default sequence from the intent (a transport becomes
+    /// `[Move(origin), Move(destination)]`).
     ///
     /// Typed where `extra_json` is opaque: we execute this, we never read that.
     pub steps: Vec<HostOrderStep>,
@@ -205,7 +207,7 @@ impl HostOrder {
         }
     }
 
-    /// 운반 주문 — 가장 흔한 모양이라 지름길을 둔다.
+    /// A transport order, the most common shape, so it gets a shortcut.
     #[must_use]
     pub fn new(
         external_id: impl Into<String>,
@@ -223,7 +225,7 @@ impl HostOrder {
         )
     }
 
-    /// 이동 주문 — *"거기 가 있어."* 운반물이 없다.
+    /// A move order: "go and be there." No payload.
     #[must_use]
     pub fn moving(external_id: impl Into<String>, destination: impl Into<String>) -> Self {
         Self::from_intent(
@@ -249,7 +251,7 @@ impl HostOrder {
         self
     }
 
-    /// Dictate the job sequence rather than leaving it to 발행 모드 A.
+    /// Dictate the job sequence rather than leaving it to the Fleet's default.
     #[must_use]
     pub fn with_steps(mut self, steps: Vec<HostOrderStep>) -> Self {
         self.steps = steps;
@@ -283,18 +285,17 @@ pub enum HostOrderState {
     /// The upstream withdrew it and the Fleet acted on that.
     Cancelled,
     /// The payload outstayed its maximum exposure time before the order
-    /// finished (TASK-066 ③-a). Distinct from [`Failed`](Self::Failed): no
-    /// mission failed — the deadline the payload's master data set did. The
-    /// upstream counts it apart because the next move differs (the payload is
-    /// somewhere past its limit).
+    /// finished. Distinct from [`Failed`](Self::Failed): no mission failed; the
+    /// deadline the payload's master data set did. The upstream counts it apart
+    /// because the next move differs (the payload is somewhere past its limit).
     DeadlineExceeded,
 }
 
 /// Why the Fleet refused an order (ADR-034).
 ///
 /// Mirrors the Fleet's own `RejectionReason` at the boundary. A **closed
-/// vocabulary of seven** rather than a message: the upstream counts these per
-/// reason, and a count keyed on free text is a count that silently splits.
+/// vocabulary** rather than a message: the upstream counts these per reason,
+/// and a count keyed on free text is a count that silently splits.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[non_exhaustive]
 pub enum HostRejectionReason {
@@ -312,22 +313,22 @@ pub enum HostRejectionReason {
     NoCapableRobot,
     /// Robots exist, but not one of them knows where it is.
     PositionUnknown,
-    /// The order named a job template the fleet does not hold (TASK-064 ④-b-①).
+    /// The order named a job template the fleet does not hold.
     /// The upstream's fix differs from a bad binding's: register the template,
-    /// not supply a value — so it counts as its own reason.
+    /// not supply a value, so it counts as its own reason.
     UnknownJobTemplate,
     /// A job template placeholder had no value in the order's bindings. The
     /// template exists; the order under-specified it.
     UnboundTemplateBinding,
-    /// The order pinned a robot the fleet does not have (TASK-064 ④-b-②). An
-    /// order that names a robot ([`OrderIntent::Move`]'s `robot`) is refused, not
-    /// diverted to whoever is free — the upstream's fix is to name a robot that
-    /// is connected, not to re-issue and hope.
+    /// The order pinned a robot the fleet does not have. An order that names
+    /// a robot ([`OrderIntent::Move`]'s `robot`) is refused, not diverted to
+    /// whoever is free: the upstream's fix is to name a robot that is connected,
+    /// not to re-issue and hope.
     UnknownRobot,
     /// A software-update order ([`OrderIntent::SoftwareUpdate`]) named target
-    /// robots, but there is no service point in the world to park them at — or a
-    /// target cannot reach one (TASK-064 ④-b-②b). The fleet will not start an
-    /// update with nowhere safe to stand the robot.
+    /// robots, but there is no service point in the world to park them at, or a
+    /// target cannot reach one. The fleet will not start an update with nowhere
+    /// safe to stand the robot.
     NoServicePoint,
 }
 
@@ -372,10 +373,9 @@ pub struct OrderStatusReport {
     /// The missions this order became, once it has been split into any.
     ///
     /// Empty until the Fleet converts the order, and empty forever for one it
-    /// refused — a rejected order never became work. This is how an upstream
+    /// refused: a rejected order never became work. This is how an upstream
     /// asks *"which legs are left"* after a `PartiallyCompleted`: without it,
-    /// the partial state names a problem the caller has no way to look into
-    /// (이월 B25).
+    /// the partial state names a problem the caller has no way to look into.
     pub mission_ids: Vec<Uuid>,
 }
 
@@ -472,11 +472,11 @@ pub enum HostInterfaceError {
 
 /// Which kind of upstream an adapter speaks for.
 ///
-/// **Declared by the adapter, not read off each message** (#140 Master
-/// decision). A per-message field would let a simulator claim it is an MES,
-/// and the whole point of recording provenance is answering *"you people
-/// entered those orders, didn't you?"* — a claim the claimant controls proves
-/// nothing. The adapter declares once, at the boundary it was installed at.
+/// **Declared by the adapter, not read off each message.** A per-message
+/// field would let a simulator claim it is an MES, and the whole point of
+/// recording provenance is answering *"you people entered those orders,
+/// didn't you?"*: a claim the claimant controls proves nothing. The adapter
+/// declares once, at the boundary it was installed at.
 ///
 /// `#[non_exhaustive]`: more upstream kinds will arrive (WCS, ERP).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -497,17 +497,15 @@ pub enum HostSystem {
 /// server speaks gRPC (`proto/order.proto`), a customer MES might speak REST or
 /// OPC-UA. The Fleet programs against this trait and never learns which.
 pub trait HostInterfacePort: Send + Sync {
-    /// Label for logs and the console's 대조 view (e.g. `"order-sim"`).
+    /// Label for logs and the console (e.g. `"order-sim"`).
     fn host_id(&self) -> &str;
 
-    /// Which upstream this adapter speaks for — stamped on every order it hands in.
+    /// Which upstream this adapter speaks for, stamped on every order it hands in.
     ///
     /// **No default on purpose.** A default would be a value some future
     /// adapter forgets to override, and the ledger would then record orders as
-    /// coming from whatever that default happened to be — which is exactly the
-    /// state this method exists to end (the Fleet used to hard-code
-    /// `OrderSimulator` at intake). Adding an adapter must not compile until it
-    /// has said who it speaks for.
+    /// coming from whatever that default happened to be. Adding an adapter must
+    /// not compile until it has said who it speaks for.
     fn system(&self) -> HostSystem;
 
     /// Take every order the upstream has issued since the last poll.
@@ -676,8 +674,8 @@ mod tests {
             fn host_id(&self) -> &str {
                 &self.1
             }
-            // Required, not defaulted — this compile error is the point: an
-            // adapter cannot exist without saying who it speaks for (#140).
+            // Required, not defaulted: an adapter cannot exist without saying who
+            // it speaks for.
             fn system(&self) -> HostSystem {
                 HostSystem::Mes
             }

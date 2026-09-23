@@ -6,10 +6,11 @@ use uuid::Uuid;
 
 // ── CapabilityId ────────────────────────────────────────────────────────
 
-/// Identifier for a robot capability (Well-Known constant or custom).
+/// Identifier for a robot capability (Well-Known constant or vendor extension).
 ///
-/// Well-Known IDs are defined in the [`capability`] module.
-/// Device providers may define custom IDs using the `custom:<vendor>` namespace.
+/// Well-Known IDs are defined in the [`capability`] module. A vendor's own ID
+/// carries the [`capability::VENDOR_PREFIX`] (`x-`) prefix so validation can
+/// tell a deliberate extension from a typo.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct CapabilityId(pub String);
 
@@ -67,20 +68,18 @@ pub mod capability {
     pub const PAYLOAD_PRESENCE_DETECTION: &str = "payload_presence_detection";
 
     // ── conduit-tier capabilities (ADR-052) ──────────────────────────
-    // Rich capabilities the VDA5050 channel cannot carry (its ceiling,
-    // [`VDA5050_CEILING`] in the vda5050 adapter). A robot reaches them only
-    // over a full-fidelity channel such as `conduit`. See ADR-051 §D2 for the
+    // Rich capabilities the VDA5050 channel cannot carry (its ceiling is
+    // `VDA5050_CEILING` in the vda5050 adapter). A robot reaches them only over a
+    // full-fidelity channel such as `conduit`. See ADR-051 for the
     // expressiveness table these three name.
 
-    /// The channel round-trips the robot's **full** execution state — the
+    /// The channel round-trips the robot's **full** execution state: the
     /// Probe-specific mission/task detail (3-tier order→mission→task, the
     /// verbatim mission source, the order wrapper) that a VDA5050 projection
     /// drops. A [`Grain::Fidelity`] capability: a property of the
     /// (robot, adapter) pair, not the robot alone. When a robot has it the
     /// fleet can recover in-flight work from the robot's report without
-    /// persisting (ADR-051 D2, ADR-052) — [`recovery_policy_for`] keys on it.
-    ///
-    /// [`recovery_policy_for`]: crate
+    /// persisting (ADR-051, ADR-052); the fleet's `recovery_policy_for` keys on it.
     pub const FULL_FIDELITY_STATE: &str = "full_fidelity_state";
     /// The robot executes a **non-linear** mission — an arbitrary task
     /// dependency graph (fan-in / fan-out), not the linear node sequence
@@ -205,12 +204,12 @@ pub mod capability {
 /// `entries` declares which capabilities the robot has.
 /// `parameters` attaches supplementary info per capability (e.g. max payload).
 ///
-/// `#[non_exhaustive]`: semver-stable ports API (ADR-019 §4) — construct via
+/// `#[non_exhaustive]`: semver-stable ports API (ADR-019 §4); construct via
 /// [`new`](Self::new) + [`add`](Self::add).
 ///
 /// `PartialEq` but not `Eq`: `parameters` holds `serde_json::Value`, which has
 /// no total equality. Reconciliation needs to tell "this declaration changed"
-/// from "the fleet had never heard of it" (ADR-039 ②).
+/// from "the fleet had never heard of it" (ADR-039).
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct Capabilities {
@@ -274,34 +273,34 @@ pub struct TaskSpec {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub required_capabilities: Vec<CapabilityId>,
     /// The mission this task belongs to, when the dispatch carries the grouping
-    /// (ADR-052 §4 — the port's full-fidelity extension).
+    /// (ADR-052 §4, the port's full-fidelity extension).
     ///
     /// A VDA5050 Order is flat: one order = one task, with no place for the
-    /// mission that groups a robot's tasks (ADR-051 §D2). A conduit dispatch
+    /// mission that groups a robot's tasks (ADR-051). A conduit dispatch
     /// carries it, so a full-fidelity robot knows which mission its task serves.
     /// `None` when the dispatch has no mission grouping (a charge task) or the
-    /// producer does not set it — a VDA5050 adapter drops it either way, which
+    /// producer does not set it; a VDA5050 adapter drops it either way, which
     /// is the ceiling, not a bug.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mission_id: Option<Uuid>,
-    /// The task's DAG dependencies — the tasks that must finish before it
+    /// The task's DAG dependencies: the tasks that must finish before it
     /// (ADR-052 §4). VDA5050's `sequenceId` is a linear chain and cannot express
-    /// fan-in / fan-out (ADR-051 §D2), so a VDA5050 adapter drops this; a conduit
+    /// fan-in / fan-out (ADR-051), so a VDA5050 adapter drops this; a conduit
     /// dispatch carries it. Empty for a task with no dependencies.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub depends_on: Vec<Uuid>,
-    /// The verbatim source of the mission this task belongs to — the original
-    /// mission JSON a flat VDA5050 Order has no place for (ADR-051 §D2). `None`
+    /// The verbatim source of the mission this task belongs to: the original
+    /// mission JSON a flat VDA5050 Order has no place for (ADR-051). `None`
     /// when the dispatch carries no mission source; a VDA5050 adapter drops it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mission_source: Option<serde_json::Value>,
-    /// The upstream order's external identity — the id the MES/WMS (or console)
-    /// gave the order this task ultimately serves (ADR-052 §4, the last ✗ of the
-    /// ADR-051 §D2 asymmetry table). VDA5050 collapses the order wrapper (its
-    /// `orderId` is the task's own id), losing the upstream identity; a conduit
-    /// dispatch carries it, so a full-fidelity robot or a partner system can
-    /// correlate its work back to the originating order. `None` when unknown or
-    /// when the producer does not set it; a VDA5050 adapter drops it.
+    /// The upstream order's external identity: the id the MES/WMS (or console)
+    /// gave the order this task ultimately serves (ADR-052 §4, ADR-051). VDA5050
+    /// collapses the order wrapper (its `orderId` is the task's own id), losing
+    /// the upstream identity; a conduit dispatch carries it, so a full-fidelity
+    /// robot or a partner system can correlate its work back to the originating
+    /// order. `None` when unknown or when the producer does not set it; a VDA5050
+    /// adapter drops it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub external_id: Option<String>,
     /// Task-specific parameters.
@@ -341,9 +340,8 @@ impl TaskSpec {
         self
     }
 
-    /// Attach the upstream order's external id — the order-wrapper identity a
-    /// conduit dispatch carries and a VDA5050 one collapses (ADR-052 §4, ADR-051
-    /// §D2).
+    /// Attach the upstream order's external id: the order-wrapper identity a
+    /// conduit dispatch carries and a VDA5050 one collapses (ADR-052 §4).
     #[must_use]
     pub fn with_external_id(mut self, external_id: impl Into<String>) -> Self {
         self.external_id = Some(external_id.into());
@@ -437,8 +435,8 @@ mod tests {
     #[test]
     fn conduit_tier_capabilities_are_catalogued_with_the_right_grain() {
         use capability::{DAG_EXECUTION, FULL_FIDELITY_STATE, Grain, MULTI_ROBOT_COUPLING};
-        // full-fidelity-state is a channel property (§5), the DAG and coupling
-        // ones are robot abilities.
+        // full-fidelity-state is a channel property (ADR-052 §5), the DAG and
+        // coupling ones are robot abilities.
         let fidelity = capability::definition(FULL_FIDELITY_STATE).unwrap();
         assert_eq!(fidelity.grain, Grain::Fidelity);
         for id in [DAG_EXECUTION, MULTI_ROBOT_COUPLING] {

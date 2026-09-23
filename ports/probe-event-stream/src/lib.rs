@@ -1,16 +1,16 @@
-//! Real-time event streaming port — [`EventStream`] + [`StreamEvent`].
+//! Real-time event streaming port: [`EventStream`] and [`StreamEvent`].
 //!
-//! TASK-050 (MS-005, ADR-003 layer 2). The Fleet server publishes each domain
-//! event to a bounded, time-ordered stream so independent consumers — the
-//! WebSocket fanout, **Live Rewind** ("replay the last N minutes"), and a later
-//! `TimescaleDB` micro-batch consumer — can read it without touching the SSOT
-//! file or the tick loop.
+//! See ADR-003 (layer 2). The Fleet server publishes each domain event to a
+//! bounded, time-ordered stream so independent consumers (the WebSocket fanout,
+//! **Live Rewind** ("replay the last N minutes"), a future `TimescaleDB`
+//! micro-batch consumer) can read it without touching the SSOT file or the tick
+//! loop.
 //!
 //! The port is transport- and event-type agnostic: a [`StreamEvent`] carries a
 //! logical `sim_time_ms` ordering key, a `kind` tag for filtering, and an opaque
 //! JSON `payload`. The fleet maps its `ProbeEvent`s onto this shape, so the port
-//! stays free of any domain dependency (mirrors `probe-recording`'s neutral
-//! `RecordPoint`). The production driver is a Redis Stream
+//! stays free of any domain dependency, like `probe-recording`'s neutral
+//! `RecordPoint`. The production driver is a Redis Stream
 //! (`plugins/adapters/eventstream/probe-event-stream-redis`, XADD/XRANGE); the
 //! in-memory [`MemoryStream`] backs unit tests.
 

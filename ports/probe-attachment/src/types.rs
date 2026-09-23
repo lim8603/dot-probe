@@ -65,8 +65,8 @@ impl fmt::Display for AttachmentState {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum ControlMode {
-    /// The robot software drives the actuator directly — needs a sub
-    /// `ControlRuntime` (state machine + motion + safety). Set by TASK-085.
+    /// The robot software drives the actuator directly, which needs a sub-runtime
+    /// (state machine + motion + safety).
     Direct,
     /// A command is delegated to the attachment's own controller.
     Command,
@@ -84,9 +84,8 @@ impl fmt::Display for ControlMode {
 
 /// Error returned by an attachment command.
 ///
-/// `#[non_exhaustive]`: ports are semver-stable API (ADR-019 §4) — new
-/// failure modes must not be breaking (TASK-152 ② unified on `thiserror`;
-/// the display strings are unchanged).
+/// `#[non_exhaustive]` because ports are semver-stable API (ADR-019 §4): new
+/// failure modes must not be breaking changes.
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
 #[non_exhaustive]
 pub enum AttachmentError {

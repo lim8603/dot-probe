@@ -106,7 +106,7 @@ mod tests {
     }
 
     /// A minimal in-test strategy proves the trait is object-safe and
-    /// implementable; the real Greedy scheduler is `TASK-046`.
+    /// implementable.
     #[test]
     fn port_is_object_safe_and_implementable() {
         struct FirstFit;
