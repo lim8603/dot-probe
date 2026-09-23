@@ -11,8 +11,8 @@ pub struct RouteGraph {
     nodes: HashMap<String, RouteNode>,
     /// The links as authored, kept so a subgraph can be rebuilt from them
     /// ([`retain_enabled`](Self::retain_enabled)). The adjacency below is the
-    /// flattened form A* walks; rebuilding from it would lose `direction` and
-    /// double-count a bidirectional link.
+    /// flattened form A* walks and keeps only neighbour, cost and link id, so a
+    /// link cannot be rebuilt from it.
     links: Vec<RouteLink>,
     /// Adjacency list: node ID → list of (neighbor, cost, link).
     adjacency: HashMap<String, Vec<Neighbor>>,
@@ -239,8 +239,7 @@ impl RouteGraph {
 
     /// The graph node whose position is closest to `(x, y)`, if any.
     ///
-    /// Used to snap a continuous robot pose onto the topological graph (e.g. the
-    /// Fleet tick mapping a robot position to a route origin / current node).
+    /// Snaps a continuous robot pose onto the topological graph.
     /// `None` only when the graph has no nodes.
     #[must_use]
     pub fn nearest_node(&self, x: f64, y: f64) -> Option<&RouteNode> {
@@ -253,14 +252,13 @@ impl RouteGraph {
     }
 
     /// The **service-point** node nearest `from` by graph distance (shortest-path
-    /// cost), for parking a robot during a software update (TASK-064 ④-b-②b).
+    /// cost), for parking a robot during a software update.
     ///
     /// `None` when the graph declares no service point, or none is reachable from
     /// `from`. `from` itself counts at zero cost when it is a service point.
     ///
     /// Ties break on node id so the choice does not ride on `HashMap` iteration
-    /// order — the same reason the fleet sorts its charge cycles (determinism
-    /// gate, TASK-139).
+    /// order: runs must stay deterministic.
     #[must_use]
     pub fn nearest_service_point(&self, from: &str) -> Option<&str> {
         self.nodes

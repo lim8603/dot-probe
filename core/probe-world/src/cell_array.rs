@@ -1,16 +1,15 @@
-//! Cell array — the one primitive behind a robot model's payload slots and an
+//! Cell array: the one primitive behind a robot model's payload slots and an
 //! equipment type's port layout (ADR-066).
 //!
 //! `rows × cols × levels` is the declaration; `cells` is that declaration
 //! unrolled into named positions. The two are kept together so the common case
 //! (a regular grid) is three integers, while an irregular rack (a blocked
-//! position, a custom name) is still expressible by editing `cells` directly —
+//! position, a custom name) is still expressible by editing `cells` directly:
 //! default plus override, not one or the other.
 //!
-//! Cells are never deleted (ADR-066 Amendment 1): the array always holds every
-//! position of its grid, and a position the site cannot use is `enabled: false`
-//! rather than absent. Growing or shrinking happens by whole rows, columns or
-//! levels.
+//! Cells are never deleted (ADR-066): the array always holds every position of
+//! its grid, and a position the site cannot use is `enabled: false` rather than
+//! absent. Growing or shrinking happens by whole rows, columns or levels.
 //!
 //! A port stack already orders ports by [`Port::level`](crate::Port::level),
 //! low to high; a cell's `level` means the same thing, which is what lets a
@@ -20,10 +19,9 @@ use serde::{Deserialize, Serialize};
 
 use crate::entity::{PortDirection, PortOffset};
 
-/// How a [`CellArray`]'s cells are addressed (TASK-187 S1 — the design's
-/// `cell_mode`, #201).
+/// How a [`CellArray`]'s cells are addressed.
 ///
-/// `List` is still a grid — one row of `n` columns on one level — so every
+/// `List` is still a grid, one row of `n` columns on one level, so every
 /// rule about positions holds unchanged; only the ids and the screen differ.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -78,8 +76,7 @@ pub struct Cell {
     #[serde(default = "enabled_by_default")]
     pub enabled: bool,
     /// Which way payloads move through the port this cell becomes. Absent =
-    /// never declared, which the port reads as `Both` (ADR-066 Amendment 4
-    /// 결정 24).
+    /// never declared, which the port reads as `Both` (ADR-066).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub direction: Option<PortDirection>,
     /// Where the port sits on the equipment, from its origin in mm. Absent =
@@ -142,8 +139,8 @@ impl CellArray {
                             level,
                             label: None,
                             enabled: true,
-                            // 칸별 값은 선언하지 않은 채로 난다 — 타입을 만든
-                            // 사람이 채우고, 개체 등록이 그것을 복사한다.
+                            // Per-cell values start undeclared: the type's author fills them and
+                            // instance registration copies them.
                             direction: None,
                             offset: None,
                         });
@@ -202,7 +199,8 @@ impl CellArray {
         self.cells.len()
     }
 
-    /// `2포트 · 1×2` style summary input — `(count, rows, cols, levels)`.
+    /// Compact summary `count/rowsxcols`, with `xlevels` appended when the
+    /// array is stacked.
     #[must_use]
     pub fn summary(&self) -> String {
         if self.levels > 1 {
@@ -256,8 +254,8 @@ impl CellArray {
                 ));
             }
         }
-        // Every position exactly once (ADR-066 Amendment 1): with duplicates
-        // already rejected, the count alone says whether one is missing.
+        // Every position exactly once (ADR-066): with duplicates already
+        // rejected, the count alone says whether one is missing.
         let expected = (self.rows as usize) * (self.cols as usize) * (self.levels as usize);
         if self.cells.len() != expected {
             return Err(CellArrayError::MissingCells {
@@ -330,7 +328,7 @@ mod tests {
         assert_eq!(grid.count(), 4);
         assert_eq!(grid.enabled_count(), 3);
 
-        // Dropping the cell instead is the mistake the amendment forbids.
+        // Dropping the cell instead is what ADR-066 forbids.
         grid.cells.retain(|c| c.id != "B2");
         assert_eq!(
             grid.validate(),
@@ -391,7 +389,7 @@ mod tests {
         assert_eq!(declared.validate(), Err(CellArrayError::EmptyButDeclared));
     }
 
-    /// TASK-187 S1 — a list is one row of `P1` … `Pn`, and says so in its JSON.
+    /// A list is one row of `P1` … `Pn`, and says so in its JSON.
     #[test]
     fn a_list_is_one_row_of_numbered_cells() {
         let list = CellArray::from_list(3);

@@ -1,15 +1,14 @@
-//! Fail-closed guard on third-party dependency licenses (ADR-045, 이월 B41).
+//! Fail-closed guard on third-party dependency licenses (ADR-045).
 //!
 //! Probe is dual-licensed: AGPL-3.0-or-later for everyone, and a commercial
 //! license that waives the source-disclosure obligation. **The commercial half
 //! only exists as long as the copyright holder can relicense the whole tree.**
-//! A single strong-copyleft dependency ends that — it cannot be sublicensed
+//! A single strong-copyleft dependency ends that: it cannot be sublicensed
 //! under commercial terms, so the product can no longer be sold that way.
 //!
-//! ADR-045 wrote this down as *"새 의존성을 넣을 때 확인한다"*. That sentence is a
-//! declaration, not an effect — nothing was checking. This test is the check.
-//! It is deliberately placed next to [`super::plugin_inventory`], the other
-//! tripwire that guards a rule no document opens on its own.
+//! ADR-045 requires checking every new dependency; this test is the check.
+//! It sits next to [`super::plugin_inventory`], the other tripwire for a
+//! rule nothing else enforces.
 //!
 //! ## When this test fails
 //!
@@ -18,10 +17,10 @@
 //!
 //! 1. Drop the dependency, or replace it with a permissively licensed one.
 //! 2. Confirm it is dual-licensed with a permissive alternative (`MIT OR
-//!    Apache-2.0 OR LGPL-2.1-or-later` is fine — we take the permissive branch;
+//!    Apache-2.0 OR LGPL-2.1-or-later` is fine: we take the permissive branch;
 //!    such disjunctions already pass and need no change).
 //! 3. If it genuinely must stay, that is a **licensing decision, not a test
-//!    fix** — it retires the commercial half of ADR-045 and needs a new ADR.
+//!    fix**: it retires the commercial half of ADR-045 and needs a new ADR.
 //!
 //! ## Scope
 //!
@@ -119,8 +118,8 @@ fn no_third_party_dependency_blocks_commercial_relicensing() {
 
 #[test]
 fn probe_crates_declare_the_agpl() {
-    // The workspace `[workspace.package] license` is what puts AGPL on all 40+
-    // in-tree crates. If a crate opts out (its own `license = ...`), the
+    // The workspace `[workspace.package] license` is what puts AGPL on every
+    // in-tree crate. If a crate opts out (its own `license = ...`), the
     // published metadata stops matching LICENSE and NOTICE.
     let out = Command::new(env!("CARGO"))
         .args(["metadata", "--format-version", "1", "--no-deps"])

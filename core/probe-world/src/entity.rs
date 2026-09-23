@@ -19,8 +19,8 @@ pub struct Zone {
     /// Reference to work instruction pack.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub work_instruction_ref: Option<String>,
-    /// Design-time switch (ADR-066 Amendment 2 / ADR-068): `false` = drawn but
-    /// not in use — the zone's rules do not apply, the area stays. Absent on the wire means enabled; the live
+    /// Design-time switch (ADR-066, ADR-068): `false` = drawn but not in use;
+    /// the zone's rules do not apply, the area stays. Absent on the wire means enabled; the live
     /// override layer (ADR-068) sits on top of this value, never inside it.
     #[serde(default = "enabled_by_default", skip_serializing_if = "is_true")]
     pub enabled: bool,
@@ -31,9 +31,9 @@ pub struct Zone {
 pub struct Equipment {
     pub id: String,
     /// The registered instance this placement stands for (`equipments.id` of
-    /// the Solution master data, ADR-062 ③→②). Absent on IR files compiled by
-    /// hand and on legacy overlays; the Solution server fills `label`,
-    /// `equipment_type` and `properties` from the instance when it is set.
+    /// the Solution master data, ADR-062). Absent on hand-compiled IR files and
+    /// on older overlays; the Solution server fills `label`, `equipment_type`
+    /// and `properties` from the instance when it is set.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub equipment_id: Option<String>,
     /// Human-readable display name.
@@ -45,17 +45,17 @@ pub struct Equipment {
     /// Free-form properties as JSON value.
     #[serde(default)]
     pub properties: serde_json::Value,
-    /// Design-time switch (ADR-066 Amendment 2 / ADR-068): `false` = drawn but
-    /// not in use — the placement is out of service and so are all its ports. Absent on the wire means enabled; the live
+    /// Design-time switch (ADR-066, ADR-068): `false` = drawn but not in use;
+    /// the placement is out of service and so are all its ports. Absent on the wire means enabled; the live
     /// override layer (ADR-068) sits on top of this value, never inside it.
     #[serde(default = "enabled_by_default", skip_serializing_if = "is_true")]
     pub enabled: bool,
 }
 
-/// A port's protocol reference (ADR-063 결정 3 · Amendment 1 결정 8).
+/// A port's protocol reference. See ADR-063.
 ///
 /// One equipment's inbound and outbound ports run **different** protocols, so
-/// the reference sits on the port rather than on the equipment — the same place
+/// the reference sits on the port rather than on the equipment, the same place
 /// as [`Port::comm_id`], because medium, address and procedure are one axis.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct DirectComm {
@@ -68,17 +68,17 @@ pub struct DirectComm {
     pub timeout_overrides: BTreeMap<u32, u32>,
 }
 
-/// A place the site hands a payload over — a rack level, a conveyor end, a
+/// A place the site hands a payload over: a rack level, a conveyor end, a
 /// station's load port.
 ///
-/// A port always names its **접점 노드**: the route node a robot stands on to
-/// work it. Without that reference a port names a place the router cannot
+/// A port always names its **contact node**: the route node a robot stands on
+/// to work it. Without that reference a port names a place the router cannot
 /// reach, which is why [`node_id`](Self::node_id) is not optional.
 ///
-/// Several ports share one node. A multi-level rack's 1층 and 2층 sit at the
-/// same `(x, y)` and differ only in height, and a [`RouteNode`] carries no z —
-/// so both name node `100`, and [`level`](Self::level) is what tells them
-/// apart (Master #132).
+/// Several ports share one node. A multi-level rack's first and second levels
+/// sit at the same `(x, y)` and differ only in height, and a [`RouteNode`]
+/// carries no z, so both name node `100` and [`level`](Self::level) is what
+/// tells them apart.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Port {
     pub id: String,
@@ -102,52 +102,51 @@ pub struct Port {
     /// dispenses, `Both` (default) does either. A port authored before this
     /// field existed round-trips as `Both`.
     ///
-    /// The **unit** owns this (ADR-066 Amendment 4 결정 20) — it is the same axis
-    /// as the protocol's direction, and a layout that could set one without the
-    /// other would let the two disagree.
+    /// The **unit** owns this (ADR-066): it is the same axis as the protocol's
+    /// direction, and a layout that could set one without the other would let
+    /// the two disagree.
     #[serde(default, skip_serializing_if = "PortDirection::is_both")]
     pub direction: PortDirection,
     /// The equipment placement this port belongs to (an [`Equipment::id`] in the
     /// same overlay), so a job template can name "port N of equipment X"
-    /// (ADR-060 Slice 2). `None` is not a gap: it means the port is physical
-    /// only and no direct-communication target (ADR-061).
+    /// (ADR-060). `None` is not a gap: it means the port is physical only and no
+    /// direct-communication target (ADR-061).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub equip_id: Option<String>,
-    /// How this port talks to a robot (ADR-063 Amendment 1 결정 8): a
-    /// **reference** to the protocol plus per-stage timeout overrides. Absent =
-    /// physical only, no direct-communication target. The protocol body lives in
-    /// Solution master data and is pinned by version at promotion; it is never
-    /// copied here.
+    /// How this port talks to a robot (ADR-063): a **reference** to the
+    /// protocol plus per-stage timeout overrides. Absent = physical only, no
+    /// direct-communication target. The protocol body lives in Solution master
+    /// data and is pinned by version at promotion; it is never copied here.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub direct_comm: Option<DirectComm>,
     /// The address a robot names this port by over a **wireless (RF)** direct
-    /// link — each port has its own sensor, so IN and OUT of one equipment
-    /// differ (ADR-061 결정 1: 통신 ID lives on the port). Meaningful only when
-    /// [`direct_comm`](Self::direct_comm)'s protocol medium is RF; an IR link addresses by
-    /// line of sight and carries none. `None` on an RF port is a gap the
-    /// editor flags, not a value.
+    /// link. Each port has its own sensor, so IN and OUT of one equipment
+    /// differ (ADR-061: the communication ID lives on the port). Meaningful only
+    /// when [`direct_comm`](Self::direct_comm)'s protocol medium is RF; an IR link
+    /// addresses by line of sight and carries none. `None` on an RF port is a gap
+    /// the editor flags, not a value.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub comm_id: Option<String>,
     /// Where this port sits on its equipment, from the equipment's origin in mm
-    /// (ADR-066 Amendment 4 결정 21). A fact of the unit, so it follows the unit
-    /// into every layout; absent = never measured.
+    /// (ADR-066). A fact of the unit, so it follows the unit into every layout;
+    /// absent = never measured.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub offset: Option<PortOffset>,
     /// Workspace polygon around the port (optional).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub workspace: Option<Polygon>,
-    /// Design-time switch (ADR-066 Amendment 2 / ADR-068): `false` = drawn but
-    /// not in use — nothing is handed over here. Absent on the wire means enabled; the live
+    /// Design-time switch (ADR-066, ADR-068): `false` = drawn but not in use;
+    /// nothing is handed over here. Absent on the wire means enabled; the live
     /// override layer (ADR-068) sits on top of this value, never inside it.
     #[serde(default = "enabled_by_default", skip_serializing_if = "is_true")]
     pub enabled: bool,
 }
 
 /// Where a port sits on its equipment, measured from the equipment's own
-/// origin (ADR-066 Amendment 4 결정 21).
+/// origin (ADR-066).
 ///
 /// **Not [`Port::pose`].** That is a position on the site plane in metres; this
-/// is a fact of the machine in **millimetres** — the same stocker put on another
+/// is a fact of the machine in **millimetres**: the same stocker put on another
 /// drawing has its doors in the same places. Millimetres are integers because
 /// that is the precision a site drawing carries; a tenth of a millimetre here
 /// would be a measurement nobody took.
@@ -173,9 +172,9 @@ pub enum PortDirection {
 }
 
 impl PortDirection {
-    /// The wire spelling — what serde writes and what the Solution server stores
+    /// The wire spelling: what serde writes and what the Solution server stores
     /// on a unit's port. Named rather than derived from `Debug`, which is a
-    /// developer convenience and not a contract (`HostSystem::as_wire` idiom).
+    /// developer convenience and not a contract.
     #[must_use]
     pub const fn as_wire(self) -> &'static str {
         match self {
@@ -208,9 +207,8 @@ pub struct RouteNode {
     /// Consider using [`node_constraint`] constants for well-known values.
     #[serde(default)]
     pub constraints: Vec<String>,
-    /// Whether operators marked this a **service point** — a safe place to send a
-    /// robot to sit for a software update or maintenance (TASK-064 ④-b-②b,
-    /// `service_point`).
+    /// Whether operators marked this a **service point**: a safe place to send a
+    /// robot to sit for a software update or maintenance.
     ///
     /// A **dedicated axis**, not a `constraints` string nor a `Safety` zone: a
     /// constraint says *where a robot may not go* and `Safety` a keep-out, while
@@ -218,8 +216,8 @@ pub struct RouteNode {
     /// omitted from serialization when unset so existing IR round-trips unchanged.
     #[serde(default, skip_serializing_if = "is_false")]
     pub service_point: bool,
-    /// Design-time switch (ADR-066 Amendment 2 / ADR-068): `false` = drawn but
-    /// not in use — no robot stops here and routing leaves it out. Absent on the wire means enabled; the live
+    /// Design-time switch (ADR-066, ADR-068): `false` = drawn but not in use;
+    /// no robot stops here and routing leaves it out. Absent on the wire means enabled; the live
     /// override layer (ADR-068) sits on top of this value, never inside it.
     #[serde(default = "enabled_by_default", skip_serializing_if = "is_true")]
     pub enabled: bool,
@@ -258,8 +256,8 @@ pub struct RouteLink {
     /// Negative costs may produce incorrect A* results.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub cost: Option<f64>,
-    /// Design-time switch (ADR-066 Amendment 2 / ADR-068): `false` = drawn but
-    /// not in use — no traffic, connectivity checks see only enabled links. Absent on the wire means enabled; the live
+    /// Design-time switch (ADR-066, ADR-068): `false` = drawn but not in use;
+    /// no traffic, connectivity checks see only enabled links. Absent on the wire means enabled; the live
     /// override layer (ADR-068) sits on top of this value, never inside it.
     #[serde(default = "enabled_by_default", skip_serializing_if = "is_true")]
     pub enabled: bool,
@@ -267,8 +265,9 @@ pub struct RouteLink {
 
 /// Id of the reverse half a retired `Bidirectional` link unfolds into
 /// (ADR-072). Deterministic on purpose: frozen world packs unfold on read and
-/// the solution migration (0066) unfolds stored overlays — both must name the
-/// reverse half alike, or a live override of the old link misses one side.
+/// the Solution migration `0066_a_link_has_one_direction` unfolds stored
+/// overlays; both must name the reverse half alike, or a live override of the
+/// old link misses one side.
 pub const REVERSE_LINK_SUFFIX: &str = "~r";
 
 /// The retired `direction` field, still carried by frozen world packs and
@@ -341,8 +340,8 @@ where
 /// Well-known node constraint constants. Nothing plans on them yet; the
 /// editor offers them and the overlay stores them.
 ///
-/// A `bidirectional` entry once sat here (#203 retired it): direction is a
-/// link's attribute (ADR-072), a node has none.
+/// Direction is a link's attribute (ADR-072), so there is no `bidirectional`
+/// node constraint.
 pub mod node_constraint {
     pub const CHARGING_ONLY: &str = "charging-only";
     pub const NO_STOP: &str = "no-stop";
@@ -406,8 +405,7 @@ mod tests {
     }
 
     /// A port's protocol reference round-trips with its overrides keyed by
-    /// stage index; no overrides means the key is omitted. Absent on the
-    /// equipment now — the owner moved (ADR-063 Amendment 1 결정 8).
+    /// stage index; no overrides means the key is omitted. See ADR-063.
     #[test]
     fn port_direct_comm_roundtrip() {
         let json = r#"{"id":"P-1","node_id":"N-1",
@@ -444,8 +442,9 @@ mod tests {
         assert!(eq.properties.is_null());
     }
 
-    /// `as_wire` 가 계약인 이유는 serde 와 같은 낱말을 쓰기 때문이다 — 한쪽만
-    /// 고치면 개체 포트가 저장한 방향을 IR 이 못 읽는다.
+    /// `as_wire` is a contract because it must spell directions the way serde
+    /// does: if only one side changes, IR cannot read the direction an
+    /// instance's port stored.
     #[test]
     fn port_direction_wire_spelling_matches_serde() {
         for direction in [PortDirection::In, PortDirection::Out, PortDirection::Both] {
@@ -517,8 +516,8 @@ mod tests {
         assert_eq!(serde_json::to_value(&port).unwrap().get("equip_id"), None);
     }
 
-    /// A port without its 접점 노드 must not parse — that is the one field the
-    /// site alone can supply, so silently defaulting it would invent a place.
+    /// A port without its contact node must not parse: that is the one field
+    /// the site alone can supply, so silently defaulting it would invent a place.
     #[test]
     fn port_requires_node() {
         let json = r#"{"id":"P-1","pose":{"x":0,"y":0,"theta":0}}"#;
@@ -558,8 +557,8 @@ mod tests {
         assert_eq!(parsed.cost, Some(10.0));
     }
 
-    /// `enabled` (ADR-066 Amendment 2): absent reads as true on all five, true
-    /// never serializes, false round-trips — disabling is not a deletion.
+    /// `enabled` (ADR-066): absent reads as true on all five, true never
+    /// serializes, false round-trips; disabling is not a deletion.
     #[test]
     fn enabled_defaults_true_and_only_false_is_written() {
         let node: RouteNode =

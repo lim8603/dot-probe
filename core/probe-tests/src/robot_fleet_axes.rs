@@ -1,50 +1,55 @@
-//! 로봇 층 ↔ Fleet 축 **번역이 한 곳에 서 있다** (TASK-168 §7-1).
+//! The robot-layer to Fleet-axis **translation lives in one place**.
 //!
-//! # 왜 열거가 둘인가
+//! # Why two enums
 //!
-//! 낱말은 같다 — 양쪽 다 ISO 3691-4 · IEC 60204-1 에서 왔다. 그런데 **열거는 각자
-//! 든다**: `probe-robot` 이 `probe-fleet-interface` 를 당기면 로봇 도메인이 관제 포트에
-//! 매여 층 방향이 뒤집힌다 (Master #151).
+//! The words are the same: both sides take them from ISO 3691-4 and
+//! IEC 60204-1. But **each side owns its enum**: if `probe-robot` pulled in
+//! `probe-fleet-interface`, the robot domain would be tied to the control
+//! port and the layer direction would invert.
 //!
-//! 대신 값이 갈리는 것은 막아야 한다. 갈리면 조용히 일어나고, 드러나는 자리는 **실제
-//! 로봇이 잘못 보고될 때**다. 그래서 번역을 **여기 한 곳**에 두고 전수 테스트로 지킨다 —
-//! 두 크레이트가 다 보이는 유일한 자리이기 때문이다.
+//! What must not happen is the values drifting apart. Drift is silent and
+//! shows up only when **a real robot is reported wrongly**. So the
+//! translation sits **here, in one place**, guarded by exhaustive tests,
+//! because this is the only crate that sees both.
 //!
-//! ⚠ **오늘 이 번역을 부르는 생산 코드는 없다.** 로봇 층은 아직 Fleet 에 직접 보고하지
-//! 않고, 그 자리는 첫 실어댑터가 만든다(이월 B2). 이 모듈이 지금 하는 일은 **두 어휘가
-//! 이을 수 있는 상태로 남아 있는지**를 매 빌드 확인하는 것이다.
+//! ⚠ **No production code calls this translation today.** The robot layer
+//! does not report to Fleet directly yet; the first real adapter will. For
+//! now this module checks on every build that **the two vocabularies can
+//! still be joined**.
 
-// RATIONALE(`match_same_arms`): 아래 세 함수의 `_ =>` 는 **앞으로 붙을 값**을 위한
-// 가드다(양쪽 축이 다 `#[non_exhaustive]`). 그 몸통이 기존 팔과 같아 보이는 것은
-// 우연이 아니라 **안전한 쪽이 하나뿐**이기 때문이고, 합치면 *"모르는 값"* 과
-// *"아는 값"* 이 한 줄이 되어 나중에 값이 붙었을 때 어디를 고쳐야 하는지가 사라진다.
+// RATIONALE(`match_same_arms`): the `_ =>` arms in the three functions below
+// guard **values added later** (both axes are `#[non_exhaustive]`). Their
+// bodies match an existing arm because **only one side is safe**, not by
+// accident; merging them would put *"unknown value"* and *"known value"* on
+// one line and hide where to edit when a value is added.
 #![allow(clippy::match_same_arms)]
 
 use probe_fleet_interface::state as fleet;
 use probe_robot as robot;
 
-/// 실행 축 — 로봇 → Fleet.
+/// Run axis, robot to Fleet.
 ///
-/// ⚠ **`Avoiding` 이 접힌다.** Fleet 축에는 그 값이 없다 — 관제에게 회피 중인 로봇은
-/// 그냥 주행 중이고, VDA5050 도 `driving` 하나로 말한다 (#148 §4-D). 접는 것은 정보
-/// 손실이지만 **관제가 그것으로 내리는 결정이 없다**: 「진행하지 못하고 있다」는 사실이
-/// 필요해지면 그것은 등급이 있는 조건이라 알람 축이 든다(이월 B20).
+/// ⚠ **`Avoiding` is folded.** The Fleet axis has no such value: to the
+/// control plane an avoiding robot is simply driving, and VDA5050 also says
+/// just `driving`. Folding loses information, but **the control plane makes
+/// no decision on it**: if "cannot make progress" is ever needed, it is a
+/// graded condition and belongs on the alarm axis.
 #[must_use]
 pub fn run_state_to_fleet(run: robot::RobotRunState) -> fleet::RobotRunState {
     match run {
         robot::RobotRunState::Initializing => fleet::RobotRunState::Initializing,
         robot::RobotRunState::Idle => fleet::RobotRunState::Idle,
-        // 회피는 주행의 한 국면이다.
+        // Avoiding is a phase of driving.
         robot::RobotRunState::Navigating | robot::RobotRunState::Avoiding => {
             fleet::RobotRunState::Navigating
         }
         robot::RobotRunState::Working => fleet::RobotRunState::Working,
-        // `#[non_exhaustive]` — 새 값이 붙으면 여기서 잡는다.
+        // `#[non_exhaustive]`: a newly added value lands here.
         _ => fleet::RobotRunState::Idle,
     }
 }
 
-/// 모드 축 — 로봇 → Fleet. **값이 1:1 이다.**
+/// Mode axis, robot to Fleet. **Values map 1:1.**
 #[must_use]
 pub fn mode_to_fleet(mode: robot::RobotModeState) -> fleet::RobotModeState {
     match mode {
@@ -57,7 +62,7 @@ pub fn mode_to_fleet(mode: robot::RobotModeState) -> fleet::RobotModeState {
     }
 }
 
-/// 이상 축 — 로봇 → Fleet. **값이 1:1 이다.**
+/// Fault axis, robot to Fleet. **Values map 1:1.**
 #[must_use]
 pub fn fault_to_fleet(fault: robot::RobotFaultState) -> fleet::RobotFaultState {
     match fault {
@@ -72,7 +77,7 @@ pub fn fault_to_fleet(fault: robot::RobotFaultState) -> fleet::RobotFaultState {
 mod tests {
     use super::*;
 
-    /// 로봇 층의 **모든** 실행 값이 Fleet 값으로 간다.
+    /// **Every** run value of the robot layer translates to a Fleet value.
     #[test]
     fn every_run_value_translates() {
         let cases = [
@@ -96,9 +101,10 @@ mod tests {
         }
     }
 
-    /// 모드는 **한 값도 접히지 않는다.** 접히면 판정이 갈린다 — 예를 들어
-    /// `SemiAutomatic` 을 `Automatic` 으로 접으면 사람의 확인을 끼고 도는 로봇이
-    /// 관제에서 완전 자동으로 읽히고, 그것이 #148 이 고친 바로 그 부류의 결함이다.
+    /// **No mode is folded into another.** Folding would split verdicts: folding
+    /// `SemiAutomatic` into `Automatic`, for example, would make a robot that
+    /// runs with human confirmation read as fully automatic in the control
+    /// plane.
     #[test]
     fn no_mode_is_folded_into_another() {
         let all = [
@@ -111,13 +117,14 @@ mod tests {
         let translated: Vec<_> = all.iter().map(|m| mode_to_fleet(*m)).collect();
         for (i, a) in translated.iter().enumerate() {
             for b in translated.iter().skip(i + 1) {
-                assert_ne!(a, b, "두 모드가 같은 값으로 접혔다: {a:?}");
+                assert_ne!(a, b, "two modes folded into the same value: {a:?}");
             }
         }
     }
 
-    /// **작업 할당 판정이 양쪽에서 같은 답을 낸다.** 이것이 두 어휘를 유지하는 값을
-    /// 치르는 이유이고, 갈리면 로봇은 거절하는데 관제는 준다(또는 반대).
+    /// **The work-assignment verdict is the same on both sides.** That is what
+    /// keeping two vocabularies must buy; if they diverge, the robot refuses
+    /// while the control plane assigns (or the reverse).
     #[test]
     fn the_work_assignment_verdict_survives_translation() {
         let modes = [
@@ -131,7 +138,7 @@ mod tests {
             assert_eq!(
                 m.is_automatic(),
                 mode_to_fleet(m).is_automatic(),
-                "{m} 의 자동 판정이 번역에서 갈렸다"
+                "automatic verdict for {m} diverged in translation"
             );
         }
 
@@ -144,13 +151,13 @@ mod tests {
             assert_eq!(
                 f.is_clear(),
                 fault_to_fleet(f).is_clear(),
-                "{f} 의 이상 판정이 번역에서 갈렸다"
+                "fault verdict for {f} diverged in translation"
             );
         }
     }
 
-    /// 로봇이 수동으로 서면 **번역된 뒤에도** 일을 받을 수 없다 — 이 Task 가 고친
-    /// 결함이 층을 건너가서도 유지되는지.
+    /// A robot stopped in manual mode cannot take work **even after
+    /// translation**.
     #[test]
     fn a_manual_robot_stays_unassignable_after_translation() {
         use probe_fleet_interface::types::{Capabilities, capability};

@@ -55,9 +55,9 @@ impl WorldPack {
     /// Panics if `WorldPackManifest` serialization fails, which it cannot:
     /// every field is a `String` or `Option<String>`, and `serde_json` fails
     /// only on non-string map keys, non-finite floats, or a custom `Serialize`
-    /// that errors — none of which this struct can produce. A hash that can
+    /// that errors, none of which this struct can produce. A hash that can
     /// fail is a worse contract than one that cannot, so the signature stays
-    /// total (RSK-014 (3) / TASK-140).
+    /// total.
     #[must_use]
     #[expect(
         clippy::expect_used,

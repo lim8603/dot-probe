@@ -52,10 +52,10 @@ pub struct SemanticLayer {
     pub zones: Vec<Zone>,
     #[serde(default)]
     pub equipments: Vec<Equipment>,
-    /// `alias` so a world written before #132 is still *read* rather than
-    /// silently dropped — it then fails loudly on the missing `node_id`, which
-    /// is the right outcome: an old anchor has no node to point at and only
-    /// the site can say which one it is.
+    /// `alias` so a world written with `anchors` (before ports named a node) is
+    /// still *read* rather than silently dropped. It then fails loudly on the
+    /// missing `node_id`, which is the right outcome: an old anchor has no node
+    /// to point at and only the site can say which one it is.
     #[serde(default, alias = "anchors")]
     pub ports: Vec<Port>,
 }
@@ -102,7 +102,7 @@ pub struct NavigationLayer {
     /// pack or an older IR file unfolds here into two.
     #[serde(default, deserialize_with = "crate::entity::unfold_route_links")]
     pub route_links: Vec<RouteLink>,
-    // NavMesh will be added in a future task.
+    // TODO: add the nav mesh (geometric truth).
 }
 
 #[cfg(test)]

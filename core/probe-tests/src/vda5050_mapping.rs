@@ -66,7 +66,8 @@ fn host_extra_becomes_action_parameters() {
     assert!(!keys.contains(&HOST_EXTRA_KEY));
 }
 
-/// Pins a known limit: 발행 모드 A extras reach no real AGV (ADR-036).
+/// Pins a known limit: extras on a navigate-only order (publishing mode A)
+/// reach no real AGV (ADR-036).
 #[test]
 fn a_navigate_task_has_nowhere_to_carry_extras() {
     let task = TaskSpec::new(Uuid::new_v4(), "navigate")
@@ -217,11 +218,10 @@ fn run_state_roundtrip_consistency() {
     }
 }
 
-/// Emergency-stop consistency through **actual JSON**, which is the hop that hid
-/// the defect: the field existed in the protocol and not in our type, so no Rust
-/// test could have failed. A vendor frame carrying `safetyState` and no error at
-/// all must arrive as an emergency stop with its release authority intact
-/// (TASK-166 ③ ⓐ).
+/// Emergency-stop consistency through **actual JSON**, the hop where a
+/// field can exist in the protocol but not in our type, so no Rust-only
+/// test would fail. A vendor frame carrying `safetyState` and no error at
+/// all must arrive as an emergency stop with its release authority intact.
 #[test]
 fn emergency_stop_survives_the_json_hop() {
     let json = r#"{

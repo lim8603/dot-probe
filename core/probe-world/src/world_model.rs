@@ -235,11 +235,11 @@ impl WorldModel {
         Ok(())
     }
 
-    /// Every port's 접점 노드 must exist.
+    /// Every port's contact node must exist.
     ///
     /// A port pointing at a node this world does not have is a destination
     /// nothing can reach, and the failure would otherwise surface as a routing
-    /// rejection at order time — far from the layout that caused it.
+    /// rejection at order time, far from the layout that caused it.
     fn check_port_node_references(&self) -> Result<(), WorldError> {
         let node_ids: std::collections::HashSet<&str> = self
             .navigation
@@ -436,7 +436,7 @@ mod tests {
         assert!(model.port_by_id("nonexistent").is_none());
     }
 
-    /// The stacked rack (Master #132): two ports, one node, level orders them.
+    /// The stacked rack: two ports, one node, level orders them.
     fn stacked_rack_json() -> &'static str {
         r#"{
             "geometry": { "structures": [], "obstacles": [], "walkable_areas": [] },
@@ -505,8 +505,8 @@ mod tests {
         assert!(WorldModel::from_json(stacked_rack_json()).is_ok());
     }
 
-    /// A world written before #132 is read, not silently emptied — and then
-    /// rejected on the field only the site can fill.
+    /// A world written with `anchors` (before ports named a node) is read, not
+    /// silently emptied, and then rejected on the field only the site can fill.
     #[test]
     fn pre_port_anchors_fail_loudly_rather_than_vanish() {
         let json = r#"{

@@ -18,7 +18,7 @@ mod determinism;
 #[cfg(test)]
 mod adapter_robot;
 
-/// 로봇 층 ↔ Fleet 축 번역 (TASK-168). 두 크레이트가 다 보이는 유일한 자리다.
+/// Robot-layer to Fleet-axis translation. This is the only crate that sees both.
 #[cfg(test)]
 mod robot_fleet_axes;
 

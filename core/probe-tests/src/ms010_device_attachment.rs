@@ -1,22 +1,22 @@
-//! MS-010 integration — Device + Attachment + Safety + Recording +
-//! Maintenance composed in one running [`RobotProcess`] (TASK-110).
+//! Device + Attachment + Safety + Recording + Maintenance composed in one
+//! running [`RobotProcess`].
 //!
-//! Boots the full MS-010 runtime composition and verifies the pieces work
+//! Boots the full robot runtime composition and verifies the pieces work
 //! together end-to-end:
 //!
-//! - **Device** — a virtual battery ([`VirtualBattery`], TASK-087) cycled by
-//!   the device manager.
-//! - **Attachment** — a virtual lift ([`VirtualLift`], TASK-087) driven via
-//!   the Direct-Control attachment sub-runtime (TASK-085); a `LiftUp`
-//!   command must carry it `Active → Holding`.
-//! - **Safety brake** — a [`BrakePort`] bound to the safety thread
-//!   (TASK-103S); on graceful shutdown the safety loop leaves it engaged.
+//! - **Device** — a virtual battery ([`VirtualBattery`]) cycled by the
+//!   device manager.
+//! - **Attachment** — a virtual lift ([`VirtualLift`]) driven via the
+//!   Direct-Control attachment sub-runtime; a `LiftUp` command must carry
+//!   it `Active → Holding`.
+//! - **Safety brake** — a [`BrakePort`] bound to the safety thread; on
+//!   graceful shutdown the safety loop leaves it engaged.
 //! - **Recording** — a [`RecordingTask`](probe_runtime::recording) draining
-//!   pushed [`RecordPoint`]s to a sink (TASK-089).
+//!   pushed [`RecordPoint`]s to a sink.
 //! - **Maintenance** — a [`MaintenanceTask`](probe_runtime::maintenance)
-//!   upserting to the **real** `SQLite` store
-//!   ([`SqliteStore`], TASK-089) so the embedded driver is exercised in the
-//!   live runtime, not just its own unit tests.
+//!   upserting to the **real** `SQLite` store ([`SqliteStore`]) so the
+//!   embedded driver is exercised in the live runtime, not just its own
+//!   unit tests.
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -178,7 +178,7 @@ async fn ms010_full_stack_boots_runs_and_shuts_down() {
     assert_eq!(record.cycle_count, 3);
     assert_eq!(record.timestamp_ms, 2_000);
 
-    // Safety brake left engaged on shutdown (TASK-103S safe rest).
+    // Safety brake left engaged on shutdown as a safe rest.
     assert_eq!(
         brake.desired_state(BrakeId::Parking),
         Some(RequestableBrakeState::Engaged),

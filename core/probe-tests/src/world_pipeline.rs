@@ -84,7 +84,7 @@ fn world_pack_to_model_full_pipeline() {
     assert_eq!(model.equipments_by_type("charger").len(), 1);
     assert_eq!(model.equipments_by_type("door").len(), 1);
 
-    // 5. Port queries — and the 접점 노드 it routes through.
+    // 5. Port queries, and the contact node it routes through.
     assert!(model.port_by_id("dock-1").is_some());
     assert_eq!(model.port_node("dock-1"), Some("N-dock"));
 

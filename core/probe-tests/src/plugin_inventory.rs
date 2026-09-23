@@ -1,22 +1,20 @@
-//! Fail-closed inventory of plugin crates (A2 — #106).
+//! Fail-closed inventory of plugin crates.
 //!
-//! Some carry-over work is gated on "before the first real driver / adapter
-//! lands", but no document opens automatically when a *new plugin crate* is
-//! added — that trigger class is otherwise unguarded (`project_state` §이월 백로그
-//! 표 B2, #105 논의). This test is that tripwire: it enumerates the plugin
-//! crates on disk and asserts they exactly match a known, acknowledged
-//! inventory. Adding (or removing) a `plugins/**` crate breaks it, forcing a
-//! look at the B2 checklist before the driver merges.
+//! Some work is due "before the first real driver or adapter lands", but
+//! nothing reminds anyone when a *new plugin crate* is added. This test is
+//! that tripwire: it enumerates the plugin crates on disk and asserts they
+//! exactly match a known, acknowledged inventory. Adding (or removing) a
+//! `plugins/**` crate breaks it, forcing a look at the checklist below
+//! before the driver merges.
 //!
 //! ## When this test fails
 //!
 //! You added or removed a `plugins/**` crate. Before updating [`EXPECTED`]:
 //!
-//! - Handle the "first real driver" bundle (`project_state` §이월 백로그 표 B2):
-//!   - TASK-140 clippy `unwrap` gate (RSK-014 ③)
-//!   - ports constructor-accompanied `#[non_exhaustive]` (~15 sites, #104/#105 audit)
-//!   - sensor-output struct constructors provided ahead of the driver
-//!   - `IoSignalValue` etc. enum `#[non_exhaustive]` asymmetry
+//! - Check what a real driver needs from the ports:
+//!   - constructors to go with `#[non_exhaustive]` on port structs a driver builds
+//!   - constructors for sensor-output structs
+//!   - `#[non_exhaustive]` on port enums such as `IoSignalValue`
 //! - Wire the crate into `servers/robot/src/factory.rs` if it is runtime-selectable.
 //! - Then add its workspace-relative path to [`EXPECTED`] and confirm it is a
 //!   `[workspace] members` entry in the root `Cargo.toml`.
@@ -28,21 +26,21 @@ use std::path::{Path, PathBuf};
 ///
 /// Kept in sync with the root `Cargo.toml` `[workspace] members` list.
 const EXPECTED: &[&str] = &[
-    // adapters — communication + storage drivers (ADR-016 R3)
+    // adapters — communication + storage drivers (ADR-016)
     "plugins/adapters/interfaces/probe-fleet-interface-stub",
     "plugins/adapters/interfaces/probe-fleet-interface-vda5050",
     "plugins/adapters/interfaces/probe-fleet-interface-conduit",
     "plugins/adapters/recording/probe-recording-influxdb",
     "plugins/adapters/maintenance/probe-maintenance-sqlite",
     "plugins/adapters/eventstream/probe-event-stream-redis",
-    // strategies — policy-swap algorithms (ADR-016 R3)
+    // strategies — policy-swap algorithms (ADR-016)
     "plugins/strategies/localizations/probe-localization-reflector",
     "plugins/strategies/navigations/probe-navigation-hierarchical-mppi",
     "plugins/strategies/perceptions/probe-perception-traversal-grid",
     "plugins/strategies/orchestration/probe-scheduler-greedy",
     "plugins/strategies/orchestration/probe-router-astar",
     "plugins/strategies/orchestration/probe-traffic-basic",
-    // devices — hardware drivers (ADR-016 R3)
+    // devices — hardware drivers (ADR-016)
     "plugins/devices/joysticks/probe-device-gamepad",
     "plugins/devices/bms/probe-device-bms-virtual",
     "plugins/devices/attachments/probe-attachment-lift-virtual",
@@ -99,12 +97,10 @@ fn plugin_crate_inventory_is_fail_closed() {
         added.is_empty() && removed.is_empty(),
         "plugin crate inventory drift.\n  unexpected (new on disk): {added:?}\n  \
          missing (expected, not found): {removed:?}\n\n\
-         A new plugin crate means the \"first real driver\" carry-over bundle \
-         (`project_state` §이월 백로그 표 B2) may be due: TASK-140 clippy unwrap gate, \
-         ports constructor-accompanied #[non_exhaustive] (~15 sites), sensor-output \
-         struct constructors, enum #[non_exhaustive] asymmetry. Handle those and wire \
-         the crate into servers/robot/src/factory.rs if runtime-selectable, then update \
-         EXPECTED in this file (see module docs)."
+         A new plugin crate may be the first real driver: check the port constructors \
+         and #[non_exhaustive] items in the module docs, wire the crate into \
+         servers/robot/src/factory.rs if runtime-selectable, then update EXPECTED \
+         in this file."
     );
 }
 
