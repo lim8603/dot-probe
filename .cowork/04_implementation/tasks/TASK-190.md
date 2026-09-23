@@ -93,7 +93,7 @@
 
 | # | 범위 | 방법 | 게이트 |
 |---|---|---|---|
-| **S0** | 규칙 · 도구 · 파일럿 | ✅ 규칙 = 스킬 `code-comments` + `coding_convention.md` 요지 · 네 진입점 한 줄 · G7(#213) · 남은 것 = G3 `comment_only_diff.py` · G5 `comment_lint.py` · G6 eslint 규칙 · 파일럿 = `core/probe-math`(주석 273) + `client/src/components/master`. **Master 가 파일럿 diff 를 보고 밀도를 확정** | 파일럿 diff Master 승인 |
+| **S0** | 규칙 · 도구 · 파일럿 | ✅ 규칙 = 스킬 `code-comments`(`5f351159` · 파일럿 뒤 확인 둘 추가 `bdf5e4cd`) · ✅ G3 `comment_only_diff.py` · G5 `comment_lint.py`(기준선 한글 10,377 · 추적 1,984) · G6 eslint 빈 줄(`1ebca917`) · ✅ 파일럿 = `core/probe-tls`(한글 195줄이 있어 `probe-math` 대신 · `badcc31b`) + `client/src/components/master`(`879dd47a`) — 주석 줄 275 → 249 · 420 → 384(각 -10%) · 사실과 다른 주석 둘 · 엉뚱한 선언에 붙은 문서 주석 하나를 고침 · **Master 밀도 확정 대기** | 파일럿 diff Master 승인 |
 | **S1** | `core/*` 11 · `ports/*` 12 | 크레이트 하나 = 에이전트 하나(병렬 4~6) · 크레이트별 커밋 | G3 통과 · `cargo fmt --check` · `clippy --all-targets -D warnings` · `cargo test --doc` · `cargo doc` 링크 0 |
 | **S2** | `plugins/*` · `proto/*.proto` · `servers/agent` · `robot` · `order-sim` · `deploy/` | 같은 방식 | S1 과 같음 + order-sim OpenAPI 재생성 |
 | **S3** | `servers/fleet` | 모듈 묶음별 에이전트(38 파일 · 주석 5,146) | S1 + `fleet-openapi` 재생성 · 일치 테스트 |

@@ -77,7 +77,7 @@
 
 > 다음 세션이 바로 시작할 수 있도록 1~3개 우선 행동만 남긴다.
 
-**▶ 다음 (#213 · TASK-189 Done · TASK-190 계획 승인) = ① TASK-190 S0 — 규칙은 스킬 `code-comments` 로 섰다. 남은 것 = `comment_only_diff.py`(동작 불변 검사) · `comment_lint.py`(재발 방지) · eslint `no-multiple-empty-lines` · 파일럿(`core/probe-math` + `client/src/components/master`) → **Master 가 파일럿 diff 로 밀도 확정** → S1~S5 · S7. ② TASK-192 서버 발 문구 다국어화(ADR-076 · TASK-190 뒤). ③ TASK-191 자가 등록 + 관리자 활성화(Plan → Approve 부터 · 로그인 전 쓰기 경로라 보안 먼저). ④ TASK-165 S5 는 MS-006 · TASK-134 대기. 시드 재승격 요령 = 라이브 시드 SQL 삭제(`promotion_gates` · `audit_log` · `solutions`) → `npx playwright test --project=seed` → `promotion_gates.checks` 로 판정 확인.
+**▶ 다음 (#213 · TASK-189 Done · TASK-190 계획 승인) = ① TASK-190 S0 — 규칙(스킬) · 도구 셋 · 파일럿(`core/probe-tls` · `client/src/components/master`) Done. **Master 가 파일럿 diff(`badcc31b` · `879dd47a`)로 밀도를 확정**하면 S1~S5 · S7(에이전트 병렬 · 슬라이스마다 소모 먼저 알림). ② TASK-192 서버 발 문구 다국어화(ADR-076 · TASK-190 뒤). ③ TASK-191 자가 등록 + 관리자 활성화(Plan → Approve 부터 · 로그인 전 쓰기 경로라 보안 먼저). ④ TASK-165 S5 는 MS-006 · TASK-134 대기. 시드 재승격 요령 = 라이브 시드 SQL 삭제(`promotion_gates` · `audit_log` · `solutions`) → `npx playwright test --project=seed` → `promotion_gates.checks` 로 판정 확인.
 
 상시 —
 💬 **비교 · 배포 · 관제 규칙은 묶어서 나중에 = B60** (Master #198) — 기본 기능이 어느 정도 완료되면 한 번에 재검토한다.
