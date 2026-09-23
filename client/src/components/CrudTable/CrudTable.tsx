@@ -131,6 +131,11 @@ export interface CrudTableProps<T extends { id: string | number }> {
   /** 제목 오른쪽 한 자리 — 페이지 안내 「?」(`PageGuide`)가 선다. */
   titleAdornment?: ReactNode;
   /**
+   * 제목 없는 하위 목록(개체 표)의 머리 — 제목 · 건수 · 좁힘 칩이 「+ 추가」와 **한 줄**에 선다
+   * (TASK-189 A2 · 시안 `instHead`). 두 줄로 쌓던 자리다.
+   */
+  header?: ReactNode;
+  /**
    * 부모가 준 높이를 채운다(2단 마스터-디테일의 좌측 목록). 기본은 `autoHeight` —
    * 행 수만큼만 차지하므로 페이지 흐름 안에서 자연스럽다.
    */
@@ -184,6 +189,7 @@ export default function CrudTable<T extends { id: string | number }>({
   emptyDescription,
   titleBadge,
   titleAdornment,
+  header,
   fillHeight = false,
 }: CrudTableProps<T>) {
   const { t } = useTranslation('common');
@@ -270,6 +276,8 @@ export default function CrudTable<T extends { id: string | number }>({
               )}
               {titleAdornment}
             </Box>
+          ) : header ? (
+            <Box sx={{ flex: 1, minWidth: 0 }}>{header}</Box>
           ) : (
             <Box />
           )}

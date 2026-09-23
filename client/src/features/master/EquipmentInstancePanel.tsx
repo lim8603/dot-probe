@@ -162,6 +162,8 @@ export default function EquipmentInstancePanel({
 
   return (
     <Box>
+      <CrudTable
+        header={
       <Stack direction="row" alignItems="center" spacing={1}>
         <Typography variant="subtitle2" sx={{ fontWeight: 600 }}>
           {t('equipments.instances.title')}
@@ -182,24 +184,21 @@ export default function EquipmentInstancePanel({
         />
         <Box sx={{ flex: 1 }} />
         {/* 「전체 | 미배치」 — 서버 `placed` 그림자 필터(0041). */}
+        {/* 고른 좁힘 칩 = 옅은 primary 바탕 + 외곽선(A1 필터 칩과 같은 꼴). */}
         <Chip
-          size="small"
           label={t('equipments.instances.filterAll')}
           color={unplacedOnly ? 'default' : 'primary'}
-          variant={unplacedOnly ? 'outlined' : 'filled'}
+          variant="outlined"
           onClick={() => crud.patchFilter('placed', '')}
-          sx={{ height: 22, fontSize: 11.5 }}
         />
         <Chip
-          size="small"
           label={t('equipments.instances.filterUnplaced')}
           color={unplacedOnly ? 'primary' : 'default'}
-          variant={unplacedOnly ? 'filled' : 'outlined'}
+          variant="outlined"
           onClick={() => crud.patchFilter('placed', 'false')}
-          sx={{ height: 22, fontSize: 11.5 }}
         />
       </Stack>
-      <CrudTable
+        }
         columns={columns}
         rows={crud.items}
         rowCount={crud.total}

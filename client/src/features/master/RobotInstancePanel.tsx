@@ -478,19 +478,15 @@ export default function RobotInstancePanel({
 
   return (
     <Box>
-      <Stack direction="row" alignItems="center" spacing={1}>
-        <Typography variant="subtitle2" sx={{ fontWeight: 600 }}>
-          {t('robots.instances.title')}
-        </Typography>
-        <Chip
-          size="small"
-          label={crud.total}
-          color="primary"
-          variant="outlined"
-          sx={{ height: 20, fontSize: 11.5, fontWeight: 700 }}
-        />
-      </Stack>
       <CrudTable
+        header={
+          <Stack direction="row" alignItems="center" spacing={1}>
+            <Typography variant="subtitle2" sx={{ fontWeight: 600 }}>
+              {t('robots.instances.title')}
+            </Typography>
+            <Chip label={crud.total} color="primary" variant="outlined" />
+          </Stack>
+        }
         columns={columns}
         rows={crud.items}
         rowCount={crud.total}

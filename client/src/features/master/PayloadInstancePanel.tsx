@@ -2,7 +2,7 @@ import { useCallback, useMemo, useState } from 'react';
 import { Controller, useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { z } from 'zod';
-import { Box, Chip, MenuItem, TextField, Typography } from '@mui/material';
+import { Box, Chip, MenuItem, Stack, TextField, Typography } from '@mui/material';
 import type { GridColDef } from '@mui/x-data-grid';
 import { useTranslation } from 'react-i18next';
 import CrudTable from '../../components/CrudTable/CrudTable';
@@ -270,13 +270,20 @@ export default function PayloadInstancePanel({
 
   return (
     <Box>
-      <Typography variant="subtitle2" sx={{ fontWeight: 600 }}>
-        {t('payloads.instances.title')}
-      </Typography>
-      <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mb: 0.5 }}>
-        {t('payloads.instances.caption')}
-      </Typography>
       <CrudTable
+        header={
+          <Box sx={{ minWidth: 0 }}>
+            <Stack direction="row" alignItems="center" spacing={1}>
+              <Typography variant="subtitle2" sx={{ fontWeight: 600 }}>
+                {t('payloads.instances.title')}
+              </Typography>
+              <Chip label={crud.total} color="primary" variant="outlined" />
+            </Stack>
+            <Typography variant="caption" color="text.secondary" noWrap sx={{ display: 'block' }}>
+              {t('payloads.instances.caption')}
+            </Typography>
+          </Box>
+        }
         columns={columns}
         rows={crud.items}
         rowCount={crud.total}
