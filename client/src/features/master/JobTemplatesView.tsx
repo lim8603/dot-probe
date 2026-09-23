@@ -376,6 +376,8 @@ export default function JobTemplatesView() {
             onAdd={canWrite ? () => setAddOpen(true) : undefined}
             // 편집은 카드 안(헤더 「편집」) — 목록 행에는 삭제만.
             onDelete={canWrite ? (id) => void edit.openDelete(id) : undefined}
+            // 참조 중이면 서버가 409 로 막는다 — 누르기 전에 색을 걷고 사유를 툴팁이 든다(작업지시서와 같은 꼴).
+            deleteBlockedReason={(row) => (row.referenced_by_count > 0 ? t('jobTemplates.detail.referencedHint') : null)}
           />
         }
         detail={

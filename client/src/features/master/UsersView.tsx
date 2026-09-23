@@ -906,7 +906,6 @@ export default function UsersView() {
                   <Chip color="success" label={t('users.states.Active')} />
                 )
               }
-              subtitle={t(`users.roles.${selected.role}`, { defaultValue: selected.role })}
               editing={editing}
               actions={
                 canEditSelected ? (
@@ -1001,10 +1000,6 @@ export default function UsersView() {
                   ) : undefined,
                 },
                 {
-                  label: t('users.columns.state'),
-                  value: t(`users.states.${selected.state}`, { defaultValue: selected.state }),
-                },
-                {
                   label: t('users.columns.createdAt'),
                   value: new Date(selected.created_at).toLocaleDateString(i18n.language),
                 },
@@ -1038,13 +1033,6 @@ export default function UsersView() {
               </Typography>
               {/* 편집 중에는 초안 역할의 표 — 「역할을 바꾸면 권한 표가 함께 바뀝니다」(시안). */}
               <UserPermissionMatrix key={selected.id} role={editing ? draftRole : selected.role} />
-              <Typography
-                variant="caption"
-                color="text.disabled"
-                sx={{ display: 'block', mt: 1.5 }}
-              >
-                {t('users.rbac.caption')}
-              </Typography>
               <UserActivityPanel key={`act-${selected.id}`} userId={selected.id} />
             </MasterDetailShell>
           ) : null

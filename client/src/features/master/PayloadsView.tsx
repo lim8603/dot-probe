@@ -509,9 +509,10 @@ export default function PayloadsView() {
               canWrite={canWrite}
             />
           ) : (
-            <Alert severity="info" icon={false} sx={{ py: 0.5 }}>
-              <Typography variant="caption">{t('payloads.instances.notTracked')}</Typography>
-            </Alert>
+            // 비추적 타입 = 개체 목록 자리의 글 한 줄(시안 — 빈 목록과 같은 표면).
+            <Typography variant="body2" sx={{ py: 2, textAlign: 'center', color: 'probe.textFaint' }}>
+              {t('payloads.instances.notTracked')}
+            </Typography>
           )}
         </MasterDetailShell>
           ) : null

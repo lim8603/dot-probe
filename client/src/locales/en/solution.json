@@ -486,8 +486,7 @@
       "permission": "Permission",
       "thisUser": "This user",
       "allowed": "Allowed",
-      "denied": "Denied",
-      "caption": "Permissions come from the role — per-user grants are not supported."
+      "denied": "Denied"
     },
     "permissions": {
       "solution_read": "View solutions",
@@ -2089,7 +2088,7 @@
           },
           "s2": {
             "title": "Four roles",
-            "body": "The ladder is a total order — developer ⊃ administrator ⊃ manager ⊃ operator; a higher role holds every lower permission. Registering software packages/releases and force-stop are developer-only — administrators cannot."
+            "body": "The ladder is a total order — developer ⊃ administrator ⊃ manager ⊃ operator; a higher role holds every lower permission. Registering software packages/releases and force-stop are developer-only — administrators cannot. Permissions come from the role; there are no per-user grants."
           },
           "s3": {
             "title": "Password",
