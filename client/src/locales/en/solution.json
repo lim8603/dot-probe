@@ -678,6 +678,7 @@
     }
   },
   "references": {
+    "tab": "References",
     "title": "Referencing solutions",
     "loading": "Loading…",
     "error": "Could not load referencing solutions",
@@ -746,7 +747,6 @@
       "referencedHint": "Referenced by {{count}} solution(s) — cannot be deleted",
       "systemDeleteHint": "Standard templates cannot be deleted",
       "referencesSplit": "live {{live}} · draft {{draft}}",
-      "referencesTab": "References",
       "referencePlacements": "{{count}} placed",
       "authorHint": "Press Edit to unlock the stage · signal grid — the save bar says what the save makes"
     },

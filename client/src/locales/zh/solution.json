@@ -678,6 +678,7 @@
     }
   },
   "references": {
+    "tab": "引用",
     "title": "引用的解决方案",
     "loading": "加载中…",
     "error": "无法加载引用的解决方案",
@@ -746,7 +747,6 @@
       "referencedHint": "有 {{count}} 个方案正在引用，无法删除",
       "systemDeleteHint": "标准模板不可删除",
       "referencesSplit": "在线 {{live}} · 草稿 {{draft}}",
-      "referencesTab": "引用",
       "referencePlacements": "{{count}} 台",
       "authorHint": "点击「编辑」解锁阶段 · 信号网格 — 保存栏会说明保存的结果"
     },

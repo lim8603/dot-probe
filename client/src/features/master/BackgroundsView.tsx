@@ -455,6 +455,8 @@ export default function BackgroundsView() {
                 items: [
                   { key: 'compose', label: tc('detail.compose') },
                   { key: 'versions', label: tc('versions.tab'), count: versionRows?.length },
+                  // 참조 = 셋째 탭(디자인 답 3 · 규약 · 작업양식 · 작업지시서와 같은 자리). 구성 = 속성 격자만.
+                  { key: 'references', label: t('references.tab'), count: referenceRows?.length },
                 ],
               }}
               actions={
@@ -593,14 +595,11 @@ export default function BackgroundsView() {
                   }
                   truncated={mapVersions.truncated}
                 />
-              ) : (
+              ) : tab === 'references' ? (
                 <Box data-testid="background-references">
-                  <Typography variant="subtitle2" sx={{ mb: 1 }}>
-                    {t('references.title')}
-                  </Typography>
                   <ReferenceTable rows={referenceRows} error={mapSolutions.error} latest={latestVersion?.version_no ?? null} />
                 </Box>
-              )}
+              ) : null}
             </MasterDetailShell>
           ) : null
         }

@@ -504,7 +504,7 @@ export default function ProtocolsView() {
                   // 참조 = 셋째 탭(디자인 답 3) — 작업양식 · 작업지시서 · 배경과 같은 자리.
                   {
                     key: 'references',
-                    label: t('protocols.detail.referencesTab'),
+                    label: t('references.tab'),
                     count: references.loading ? undefined : references.references.length,
                   },
                 ],

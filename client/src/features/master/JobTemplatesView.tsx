@@ -418,6 +418,8 @@ export default function JobTemplatesView() {
                 items: [
                   { key: 'compose', label: tc('detail.compose') },
                   { key: 'versions', label: tc('versions.tab'), count: versionRows?.length },
+                  // 참조 = 셋째 탭(디자인 답 3 · 규약 · 작업지시서 · 배경과 같은 자리).
+                  { key: 'references', label: t('references.tab'), count: references.items?.length },
                 ],
               }}
               onEdit={canWrite ? startEdit : undefined}
@@ -491,10 +493,8 @@ export default function JobTemplatesView() {
                   restoreOutcome={{ bump: true, next: selected.version + 1 }}
                   onRestore={restoreVersion}
                 />
-              ) : (
-                <Stack spacing={2}>
-                  <Stack spacing={0.5} data-testid="job-template-references">
-                    <Typography variant="subtitle2">{t('references.title')}</Typography>
+              ) : tab === 'references' ? (
+                <Box data-testid="job-template-references">
                     <ReferenceTable
                       rows={
                         references.items
@@ -509,7 +509,9 @@ export default function JobTemplatesView() {
                       error={references.error}
                       latest={selected.version}
                     />
-                  </Stack>
+                </Box>
+              ) : (
+                <Stack spacing={2}>
                   {editing ? (
                     <Box>
                       <MissionSkeletonEditor

@@ -251,6 +251,8 @@ export default function WorkInstructionDetailPanel({ pack, canWrite, onChanged }
           items: [
             { key: 'compose', label: tc('detail.compose') },
             { key: 'versions', label: tc('versions.tab'), count: versionRows?.length },
+            // 참조 = 셋째 탭(디자인 답 3 · 규약 · 작업양식 · 배경과 같은 자리).
+            { key: 'references', label: t('references.tab'), count: references.items?.length },
           ],
         }}
         onEdit={canWrite ? startEdit : undefined}
@@ -322,10 +324,8 @@ export default function WorkInstructionDetailPanel({ pack, canWrite, onChanged }
             restoreOutcome={pinNote ? { bump: true, next: head + 1 } : { bump: false, head }}
             onRestore={restoreVersion}
           />
-        ) : (
-          <Stack spacing={2}>
-            <Stack spacing={0.5} data-testid="work-instruction-references">
-              <Typography variant="subtitle2">{t('references.title')}</Typography>
+        ) : tab === 'references' ? (
+          <Box data-testid="work-instruction-references">
               <ReferenceTable
                 rows={
                   references.items
@@ -340,7 +340,9 @@ export default function WorkInstructionDetailPanel({ pack, canWrite, onChanged }
                 error={references.error}
                 latest={head}
               />
-            </Stack>
+          </Box>
+        ) : (
+          <Stack spacing={2}>
             {editing ? (
               <InstructionStepEditor
                 steps={steps}

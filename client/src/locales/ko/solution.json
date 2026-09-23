@@ -678,6 +678,7 @@
     }
   },
   "references": {
+    "tab": "참조",
     "title": "참조 솔루션",
     "loading": "불러오는 중…",
     "error": "참조 솔루션을 불러오지 못했습니다",
@@ -746,7 +747,6 @@
       "referencedHint": "참조 중인 솔루션이 {{count}}곳 있어 지울 수 없습니다",
       "systemDeleteHint": "표준 템플릿은 지울 수 없습니다",
       "referencesSplit": "라이브 {{live}} · 초안 {{draft}}",
-      "referencesTab": "참조",
       "referencePlacements": "{{count}}대",
       "authorHint": "「편집」을 누르면 단계 · 신호 격자가 풀립니다 — 저장 막대가 이 저장이 무엇이 되는지 적습니다"
     },

@@ -55,9 +55,10 @@ test('배경 추가 — 빈 배경 v1 + 버전 표 + 편집(배경 설명) + 값
 
   // ── 선택 → 버전 표: v1 현재 · 발행자 · 출처 「빈 배경」 · 설명 열 없음 ─────
   await rowByName(page, name).getByRole('gridcell', { name, exact: true }).click();
-  // 참조 솔루션 표(넷 같은 이름 · 같은 표) — 아직 아무도 핀하지 않았다 · 빈 배경(프레임 넷)도 편집기가 연다.
-  await expect(page.getByRole('heading', { name: '참조 솔루션', exact: true })).toBeVisible();
-  await expect(page.getByText('참조하는 솔루션이 없습니다')).toBeVisible();
+  // 참조 솔루션 표(넷 같은 셋째 탭 · 같은 표 — 디자인 답 3) — 아직 아무도 핀하지 않았다 · 빈 배경(프레임 넷)도 편집기가 연다.
+  await page.getByTestId('detail-tab-references').click();
+  await expect(page.getByTestId('background-references')).toContainText('참조하는 솔루션이 없습니다');
+  await page.getByTestId('detail-tab-compose').click();
   await expect(page.getByTestId('background-open-editor')).toBeEnabled();
   // 현장 범위 = 빈 프레임 24 × 12.
   await expect(page.getByText('폭 24.0 m × 높이 12.0 m')).toBeVisible();
