@@ -252,17 +252,24 @@ export default function RobotsView() {
     patchFilter('name', value);
   });
 
-  // 목록은 **고르기 위한 정보**만 싣는다(시안 좌측 452 px): 이름 + 종류 + 능력.
+  // 목록은 **고르기 위한 정보**만 싣는다(시안 좌측 452 px): 이름(+ 종류 보조 줄) · 능력 · 인스턴스 수.
   const columns: GridColDef[] = useMemo(
     () => [
-      { field: 'name', headerName: t('robots.columns.name'), flex: 1, minWidth: 130 },
       {
-        field: 'robot_kind',
-        headerName: t('robots.columns.kind'),
-        width: 96,
-        sortable: false,
+        field: 'name',
+        headerName: t('robots.columns.name'),
+        flex: 1,
+        minWidth: 130,
+        // 종류 줄은 보조 표시다 — 셀의 접근 이름은 이름 그대로(행 식별자 · e2e `rowByName`), 종류는 상세 머리가 읽는다.
         renderCell: (params) => (
-          <Chip variant="outlined" label={t(`robots.kind.${robotKindOf(params.value)}`)} />
+          <Stack sx={{ minWidth: 0 }}>
+            <Typography variant="body2" noWrap>
+              {params.value}
+            </Typography>
+            <Typography variant="caption" color="text.secondary" noWrap aria-hidden>
+              {t(`robots.kind.${robotKindOf(params.row.robot_kind)}`)}
+            </Typography>
+          </Stack>
         ),
       },
       {
@@ -285,6 +292,13 @@ export default function RobotsView() {
             </Stack>
           );
         },
+      },
+      {
+        field: 'instance_count',
+        headerName: t('robots.columns.instanceCount'),
+        width: 76,
+        align: 'right',
+        headerAlign: 'right',
       },
     ],
     [t],
@@ -724,7 +738,6 @@ export default function RobotsView() {
               titleAdornment={
                 <Chip variant="outlined" label={t(`robots.kind.${robotKindOf(selectedModel.robot_kind)}`)} />
               }
-              subtitle={orgLabel(selectedModel.manufacturer_id)}
               onEdit={canWrite ? startEdit : undefined}
               editing={editing}
               footer={
@@ -786,24 +799,30 @@ export default function RobotsView() {
                     ]
                   : []),
                 {
+                  // 능력은 데이터라 회색 칩이다(primary = 주 액션 · 고른 것 — 규칙 39). 없으면 격자의 「—」.
+                  label: t('robots.columns.capabilities'),
+                  value:
+                    asStringArray(selectedModel.capabilities).length > 0 ? (
+                      <Stack direction="row" sx={{ flexWrap: 'wrap', gap: 0.5 }}>
+                        {asStringArray(selectedModel.capabilities).map((c) => (
+                          <Chip key={c} label={c} />
+                        ))}
+                      </Stack>
+                    ) : null,
+                },
+                {
                   label: t('robots.columns.createdAt'),
                   value: new Date(selectedModel.created_at).toLocaleDateString(i18n.language),
                 },
+                {
+                  label: t('robots.detail.updatedAt'),
+                  value: new Date(selectedModel.updated_at).toLocaleDateString(i18n.language),
+                },
               ]}
               extra={
-                editing ? undefined : <Stack spacing={1.5}>
-                  <Stack direction="row" spacing={0.5} sx={{ flexWrap: 'wrap', gap: 0.5 }}>
-                    {asStringArray(selectedModel.capabilities).map((c) => (
-                      <Chip key={c} label={c} color="primary" variant="outlined" />
-                    ))}
-                    {asStringArray(selectedModel.capabilities).length === 0 && (
-                      <Typography variant="caption" color="text.disabled">
-                        {t('robots.detail.noCapabilities')}
-                      </Typography>
-                    )}
-                  </Stack>
+                editing ? undefined : (
                   <Box>
-                    <Typography variant="subtitle2" sx={{ fontWeight: 600, mb: 0.5 }}>
+                    <Typography variant="subtitle2" sx={{ mb: 0.5 }}>
                       {t('robots.detail.slots')}
                     </Typography>
                     {summarizeCellArray(selectedSlots).count > 0 ? (
@@ -814,7 +833,7 @@ export default function RobotsView() {
                       </Typography>
                     )}
                   </Box>
-                </Stack>
+                )
               }
             >
               {editing ? (

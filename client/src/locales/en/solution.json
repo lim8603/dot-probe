@@ -543,6 +543,7 @@
       "type": "Type",
       "capabilities": "Capabilities",
       "kind": "Kind",
+      "instanceCount": "Instances",
       "createdAt": "Registered"
     },
     "detail": {
@@ -563,7 +564,7 @@
       "drive": "Drive",
       "slots": "Payload slots",
       "noSlots": "No payload slots — this model carries nothing",
-      "noCapabilities": "No capabilities registered",
+      "updatedAt": "Updated",
       "placeholderTitle": "Select a model",
       "placeholderDescription": "Pick a robot model on the left to see its attributes and instances."
     },
@@ -624,6 +625,7 @@
         "serial": "Serial",
         "override": "Capabilities",
         "registeredAt": "Registered",
+        "organization": "Organization",
         "runtime": "Operations",
         "installPose": "Install position",
         "placement": "Assigned solution",

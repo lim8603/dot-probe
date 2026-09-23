@@ -100,6 +100,8 @@ export interface CrudTableProps<T extends { id: string | number }> {
    * 「액션」에 모여야 줄이 흔들리지 않는다(icon-map §15).
    */
   rowActions?: (row: T) => ReactNode;
+  /** `rowActions` 가 세우는 아이콘 수 — 액션 열 폭을 정한다(기본 1). */
+  rowActionCount?: number;
   /** 행별 편집 가능 여부 — false 면 편집 아이콘 비활성 (예: 논리삭제된 행) */
   editableRow?: (row: T) => boolean;
   /** 행별 삭제 가능 여부 — false 면 삭제 아이콘 비활성 (예: 자기 계정) */
@@ -173,6 +175,7 @@ export default function CrudTable<T extends { id: string | number }>({
   onEdit,
   onDelete,
   rowActions,
+  rowActionCount = 1,
   editableRow,
   deletableRow,
   deleteBlockedReason,
@@ -217,7 +220,7 @@ export default function CrudTable<T extends { id: string | number }>({
       align: 'center',
       headerAlign: 'center',
       // 아이콘 28 + 간격 4 씩 — 셀 여백 24.
-      width: 24 + 32 * ((hasRowActions ? 1 : 0) + (hasEdit ? 1 : 0) + (hasDelete ? 1 : 0)),
+      width: 24 + 32 * ((hasRowActions ? rowActionCount : 0) + (hasEdit ? 1 : 0) + (hasDelete ? 1 : 0)),
       sortable: false,
       filterable: false,
       disableColumnMenu: true,
@@ -226,7 +229,7 @@ export default function CrudTable<T extends { id: string | number }>({
       ),
     };
     return [...columns, actionColumn];
-  }, [columns, hasEdit, hasDelete, hasRowActions, t]);
+  }, [columns, hasEdit, hasDelete, hasRowActions, rowActionCount, t]);
 
   // 제네릭은 여기서 끝난다 — DataGrid/컨텍스트로는 비제네릭 Record 로 한 번만
   // 좁혀 넘긴다(구 계약이 12개 호출부에 강요하던 이중캐스트의 자리).

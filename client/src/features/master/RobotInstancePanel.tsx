@@ -25,7 +25,7 @@ import { type Paged, type components } from '../../api/types';
 import { useAppDispatch } from '../../app/hooks';
 import { notificationEnqueued } from '../ui/uiSlice';
 import { OrganizationSelect } from './OrganizationField';
-import { useOrganizations } from './useOrganizations';
+import { useOrganizationLabel, useOrganizations } from './useOrganizations';
 import { useBatchPrefix } from '../settings/useSettings';
 import { useOverlayDocument } from '../layout/useOverlayDocument';
 import { isFixedKind, robotKindOf } from './robotKind';
@@ -315,6 +315,7 @@ export default function RobotInstancePanel({
   );
   const edit = useCrudEditDialog<RobotInstance, UpsertRobotInstance>(crud, resetForm);
   const orgs = useOrganizations();
+  const orgLabel = useOrganizationLabel(orgs.byId);
   // 편집 중인 개체가 놓인 솔루션들 — 노드 콤보의 원천(추가 중이면 빈 배열).
   const editingRow = edit.editing ? crud.items.find((r) => r.id === edit.editing?.id) : undefined;
   const editingPlacements = editingRow ? placementsOf(editingRow) : [];
@@ -389,6 +390,14 @@ export default function RobotInstancePanel({
         },
       },
       {
+        field: 'organization_id',
+        headerName: t('robots.instances.columns.organization'),
+        flex: 1,
+        minWidth: 100,
+        sortable: false,
+        valueFormatter: (value: string | null) => orgLabel(value),
+      },
+      {
         // 「배치 솔루션」(디자인 A) — 배정 행이 이 개체를 지목한 솔루션(뷰 0050).
         field: 'placements',
         headerName: t('robots.instances.columns.placement'),
@@ -427,32 +436,18 @@ export default function RobotInstancePanel({
         },
       },
       {
-        // §11.2: 헤더 = "운영"(≠"상태"). 실시간 상태는 복제하지 않고 링크만 —
-        // 옆에 「소프트웨어에서 관리」 아이콘 버튼(icon-map §10 `server`).
+        // §11.2: 헤더 = "운영"(≠"상태"). 실시간 상태는 복제하지 않고 링크만.
         field: '_runtime',
         headerName: t('robots.instances.columns.runtime'),
-        width: 96,
+        width: 72,
         sortable: false,
         filterable: false,
         renderCell: (params) => (
-          <Stack direction="row" alignItems="center" spacing={0.5} sx={{ height: '100%' }}>
-            <InstanceRuntimeLink
-              to={`/fleet?robot=${encodeURIComponent(String(params.row.serial_number))}`}
-            />
-            <RowIconButton
-              component={RouterLink}
-              // 소프트웨어 화면은 탭·좁힘을 URL 에 두지 않는다(그 파일 머리의 결정) —
-              // 화면 진입까지만 잇고, 인스턴스 탭 딥링크는 그 결정을 바꿀 때 함께.
-              to="/master/sw-packages"
-              title={t('robots.instances.softwareLink')}
-            >
-              <Dns />
-            </RowIconButton>
-          </Stack>
+          <InstanceRuntimeLink to={`/fleet?robot=${encodeURIComponent(String(params.row.serial_number))}`} />
         ),
       },
     ],
-    [t, fixed],
+    [t, fixed, orgLabel],
   );
 
   const onSubmit = form.handleSubmit(async (values) => {
@@ -491,24 +486,30 @@ export default function RobotInstancePanel({
         onAdd={canWrite ? () => setBatchOpen(true) : undefined}
         onEdit={canWrite ? (id) => void edit.openEdit(id) : undefined}
         onDelete={canWrite ? (id) => void edit.openDelete(id) : undefined}
-        rowActions={
-          canWrite
-            ? (row) => (
-                // 「모델 교체」 = 행 액션 아이콘 `swap`(icon-map §15) — 뜻은 툴팁 글자가 든다.
-                <RowIconButton
-                  title={t('robots.instances.swap.action')}
-                  tooltip={`${t('robots.instances.swap.action')} — ${t('robots.instances.swap.tip')}`}
-                  color="primary"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    void openSwap(row);
-                  }}
-                >
-                  <SwapHoriz />
-                </RowIconButton>
-              )
-            : undefined
-        }
+        // 행 액션 = 교체 · 소프트웨어 · 편집 · 삭제(시안 순서). 교체는 보조 액션이라 회색이다(규칙 39).
+        rowActionCount={canWrite ? 2 : 1}
+        rowActions={(row) => (
+          <>
+            {canWrite && (
+              // 「모델 교체」 = `swap`(icon-map §15) — 뜻은 툴팁 글자가 든다.
+              <RowIconButton
+                title={t('robots.instances.swap.action')}
+                tooltip={`${t('robots.instances.swap.action')} — ${t('robots.instances.swap.tip')}`}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  void openSwap(row);
+                }}
+              >
+                <SwapHoriz />
+              </RowIconButton>
+            )}
+            {/* 「소프트웨어에서 관리」(icon-map §10 `server`). 소프트웨어 화면은 탭 · 좁힘을 URL 에 두지 않아
+                화면 진입까지만 잇는다 — 인스턴스 탭 딥링크는 그 결정을 바꿀 때 함께. */}
+            <RowIconButton component={RouterLink} to="/master/sw-packages" title={t('robots.instances.softwareLink')}>
+              <Dns />
+            </RowIconButton>
+          </>
+        )}
       />
 
       <BatchCreateDialog

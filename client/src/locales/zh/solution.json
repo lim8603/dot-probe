@@ -543,6 +543,7 @@
       "type": "类型",
       "capabilities": "能力",
       "kind": "种类",
+      "instanceCount": "实例数",
       "createdAt": "登记日期"
     },
     "detail": {
@@ -563,7 +564,7 @@
       "drive": "驱动方式",
       "slots": "载货位",
       "noSlots": "无载货位 — 该型号不承载物料",
-      "noCapabilities": "未登记能力",
+      "updatedAt": "更新日期",
       "placeholderTitle": "请选择型号",
       "placeholderDescription": "在左侧列表中选择机器人型号，即可查看属性与实例。"
     },
@@ -624,6 +625,7 @@
         "serial": "序列号",
         "override": "能力",
         "registeredAt": "登记日期",
+        "organization": "组织",
         "runtime": "运行",
         "installPose": "安装位置",
         "placement": "分配的方案",
