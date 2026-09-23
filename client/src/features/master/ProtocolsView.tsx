@@ -325,13 +325,16 @@ export default function ProtocolsView() {
   };
 
   // i18n 키는 정적으로 검사된다 — 서버 어휘를 키로 곧장 잇지 않고 표로 잇는다.
-  const directionLabel = (direction: string | null | undefined) => {
-    if (direction === 'equipment_to_robot') return t('protocols.direction.equipment_to_robot');
-    if (direction === 'robot_to_equipment') return t('protocols.direction.robot_to_equipment');
-    // 양방향(0061) — 로봇이 먼저 말을 걸고, 어느 갈래로 갈지는 설비의 대답이 정한다.
-    if (direction === 'both') return t('protocols.direction.both');
-    return t('protocols.direction.none');
-  };
+  const directionLabel = useCallback(
+    (direction: string | null | undefined) => {
+      if (direction === 'equipment_to_robot') return t('protocols.direction.equipment_to_robot');
+      if (direction === 'robot_to_equipment') return t('protocols.direction.robot_to_equipment');
+      // 양방향(0061) — 로봇이 먼저 말을 걸고, 어느 갈래로 갈지는 설비의 대답이 정한다.
+      if (direction === 'both') return t('protocols.direction.both');
+      return t('protocols.direction.none');
+    },
+    [t],
+  );
   const templateLabel = (template: string) => {
     switch (template) {
       case 'transfer':
@@ -361,22 +364,30 @@ export default function ProtocolsView() {
         headerName: t('protocols.columns.name'),
         flex: 1,
         minWidth: 180,
+        // 이름 + (표준 템플릿) · 보조 줄 = 방향 · 소유 조직(시안) — 보조 줄은 접근성 이름에서 뺀다.
         renderCell: (params) => (
-          <Stack direction="row" spacing={0.75} alignItems="center" sx={{ minWidth: 0, width: '100%' }}>
-            <Box
-              component="span"
-              data-testid="protocol-name"
-              sx={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}
-            >
-              {String(params.value)}
-            </Box>
-            {params.row.is_system && (
-              <Chip
-                variant="outlined"
-                label={t('protocols.system.badge')}
-                sx={{ height: 20, fontSize: 11, borderStyle: 'dashed', flex: 'none' }}
-              />
-            )}
+          <Stack sx={{ justifyContent: 'center', height: '100%', minWidth: 0, width: '100%' }}>
+            <Stack direction="row" spacing={0.75} alignItems="center" sx={{ minWidth: 0 }}>
+              <Box
+                component="span"
+                data-testid="protocol-name"
+                sx={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', fontWeight: 600, lineHeight: 1.3 }}
+              >
+                {String(params.value)}
+              </Box>
+              {params.row.is_system && (
+                <Chip
+                  variant="outlined"
+                  label={t('protocols.system.badge')}
+                  sx={{ height: 20, fontSize: 11, borderStyle: 'dashed', flex: 'none' }}
+                />
+              )}
+            </Stack>
+            <Typography aria-hidden noWrap sx={{ fontSize: 11.5, color: 'text.disabled' }}>
+              {params.row.is_system
+                ? directionLabel(params.row.direction)
+                : `${directionLabel(params.row.direction)} · ${orgLabel(params.row.organization_id)}`}
+            </Typography>
           </Stack>
         ),
       },
@@ -407,7 +418,7 @@ export default function ProtocolsView() {
         renderCell: (params) => `v${String(params.value)}`,
       },
     ],
-    [t],
+    [t, directionLabel, orgLabel],
   );
 
   return (
@@ -480,19 +491,13 @@ export default function ProtocolsView() {
                 ) : undefined
               }
               titleAdornment={
+                // 매체 · 방향 · 소유 조직은 속성 칸이 든다 — 머리에 다시 적지 않는다(시안).
                 <Stack direction="row" spacing={0.5}>
-                  <Chip variant="outlined" label={selected.medium} />
                   <Chip color="primary" variant="outlined" label={`v${selected.version}`} />
                   {selected.is_system && (
                     <Chip variant="outlined" label={t('protocols.system.badge')} sx={{ borderStyle: 'dashed' }} />
                   )}
                 </Stack>
-              }
-              subtitle={
-                // 「규약은 고객사의 것」 줄은 페이지 안내로 — 시스템 템플릿의 부제는 방향만.
-                selected.is_system
-                  ? directionLabel(selected.direction)
-                  : `${orgLabel(selected.organization_id)} · ${directionLabel(selected.direction)}`
               }
               editing={editing}
               tabs={{
