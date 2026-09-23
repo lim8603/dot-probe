@@ -20,7 +20,7 @@ import { type Paged, type components } from '../../api/types';
 import { useAppDispatch } from '../../app/hooks';
 import { notificationEnqueued } from '../ui/uiSlice';
 import { OrganizationSelect } from './OrganizationField';
-import { useOrganizations } from './useOrganizations';
+import { useOrganizationLabel, useOrganizations } from './useOrganizations';
 import { useBatchPrefix } from '../settings/useSettings';
 import { handlingLabel } from './payloadMeta';
 
@@ -194,6 +194,7 @@ export default function PayloadInstancePanel({
   );
   const edit = useCrudEditDialog<PayloadInstance, UpsertPayloadInstance>(crud, resetForm);
   const orgs = useOrganizations();
+  const orgLabel = useOrganizationLabel(orgs.byId);
   // 개체 추가 = 일괄 다이얼로그(접두어 · 시작 번호 · 수량 · 조직 — 시안 「인스턴스
   // 추가」). 한 개도 수량 1 로 만든다. 상태 · 최대 사용횟수는 만든 뒤 편집에서.
   const [batchOpen, setBatchOpen] = useState(false);
@@ -201,11 +202,19 @@ export default function PayloadInstancePanel({
 
   const columns: GridColDef[] = useMemo(
     () => [
-      { field: 'serial_number', headerName: t('payloads.instances.columns.serial'), flex: 1, minWidth: 160 },
+      { field: 'serial_number', headerName: t('payloads.instances.columns.serial'), flex: 1, minWidth: 120 },
+      {
+        field: 'organization_id',
+        headerName: t('payloads.instances.columns.organization'),
+        flex: 1,
+        minWidth: 100,
+        sortable: false,
+        valueFormatter: (value: string | null) => orgLabel(value),
+      },
       {
         field: 'state',
         headerName: t('payloads.instances.columns.state'),
-        width: 130,
+        width: 96,
         renderCell: (params) => (
           <Chip
             label={t(`payloads.instances.states.${String(params.value)}`, {
@@ -218,8 +227,8 @@ export default function PayloadInstancePanel({
       {
         field: 'created_at',
         headerName: t('payloads.instances.columns.registeredAt'),
-        width: 170,
-        valueFormatter: (value: string) => new Date(value).toLocaleString(i18n.language),
+        width: 110,
+        valueFormatter: (value: string) => new Date(value).toLocaleDateString(i18n.language),
       },
       {
         // 「위치」 = 값(🧭 5차) — 마지막으로 본 영역 · 본 시각. 든 로봇 · 적재 자리 · 라이브 점은 운반물
@@ -248,7 +257,7 @@ export default function PayloadInstancePanel({
         },
       },
     ],
-    [t, i18n.language],
+    [t, i18n.language, orgLabel],
   );
 
   const onSubmit = form.handleSubmit(async (values) => {
@@ -271,17 +280,13 @@ export default function PayloadInstancePanel({
     <Box>
       <CrudTable
         header={
-          <Box sx={{ minWidth: 0 }}>
-            <Stack direction="row" alignItems="center" spacing={1}>
-              <Typography variant="subtitle2" sx={{ fontWeight: 600 }}>
-                {t('payloads.instances.title')}
-              </Typography>
-              <Chip label={crud.total} color="primary" variant="outlined" />
-            </Stack>
-            <Typography variant="caption" color="text.secondary" noWrap sx={{ display: 'block' }}>
-              {t('payloads.instances.caption')}
+          // 머리 = 제목 + 건수 한 줄(A2) — 운영이 갱신하는 값의 설명은 「?」 안내(s1)로 옮겼다(규칙 3).
+          <Stack direction="row" alignItems="center" spacing={1}>
+            <Typography variant="subtitle2" sx={{ fontWeight: 600 }}>
+              {t('payloads.instances.title')}
             </Typography>
-          </Box>
+            <Chip label={crud.total} color="primary" variant="outlined" />
+          </Stack>
         }
         columns={columns}
         rows={crud.items}

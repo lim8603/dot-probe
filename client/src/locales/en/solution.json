@@ -963,10 +963,10 @@
     },
     "instances": {
       "title": "Units (instances)",
-      "caption": "Register tracked units. Usage history, last location, and last robot are updated and viewed in Operations.",
       "notTracked": "This type does not track individual units. To track them, enable \"Track individual units by serial\" in the type editor.",
       "columns": {
         "serial": "Serial",
+        "organization": "Organization",
         "state": "State",
         "registeredAt": "Registered",
         "runtime": "Live position",
@@ -2234,7 +2234,7 @@
         "sections": {
           "s1": {
             "title": "Types and instances",
-            "body": "Only types with instance tracking enabled register units. On the same site RFID carriers are tracked while pallets run on type alone."
+            "body": "Only types with instance tracking enabled register units. On the same site RFID carriers are tracked while pallets run on type alone. Usage history, last location and last robot are updated and viewed in Operations."
           },
           "s2": {
             "title": "Adding instances",

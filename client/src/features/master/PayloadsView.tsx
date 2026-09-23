@@ -378,8 +378,7 @@ export default function PayloadsView() {
           titleAdornment={
             !editing ? (
               <Chip
-                color={selectedPayload.instance_tracking ? 'primary' : 'default'}
-                variant={selectedPayload.instance_tracking ? 'filled' : 'outlined'}
+                variant="outlined"
                 label={t(selectedPayload.instance_tracking ? 'payloads.tracking.on' : 'payloads.tracking.off')}
               />
             ) : undefined
