@@ -1,5 +1,7 @@
-import type { ReactNode } from 'react';
+import { createElement, type ReactNode } from 'react';
 import { Box, Paper } from '@mui/material';
+import { useLocation } from 'react-router-dom';
+import { navIconFor } from '../layout/navConfig';
 
 import EmptyState from '../EmptyState';
 
@@ -39,6 +41,8 @@ export default function MasterDetailLayout({
   placeholder,
   aside,
 }: MasterDetailLayoutProps) {
+  // 미선택 자리 = 그 화면의 메뉴 글리프(배럴의 정적 컴포넌트 — 렌더마다 새로 만드는 것이 아니다).
+  const navIcon = navIconFor(useLocation().pathname);
   return (
     <Box
       sx={{
@@ -75,15 +79,7 @@ export default function MasterDetailLayout({
           overflow: 'hidden',
         }}
       >
-        {detail ?? (
-          <Box sx={{ flex: 1, display: 'flex', p: 2 }}>
-            <EmptyState
-              variant="panel"
-              title={placeholder.title}
-              description={placeholder.description}
-            />
-          </Box>
-        )}
+        {detail ?? <EmptyState variant="select" title={placeholder.title} icon={navIcon && createElement(navIcon)} />}
       </Paper>
       {aside && (
         <Paper

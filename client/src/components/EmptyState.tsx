@@ -15,8 +15,9 @@ export interface EmptyStateProps {
    * `page` = 화면 전체 / `dense` = 패널 안에 얇게 / `panel` = **이미 테두리가 있는
    * 카드 안**. panel 만 점선을 두르지 않는다 — 카드 테두리 안에 점선을 또 그리면
    * 이중 테두리가 되어 빈 상태가 아니라 오류 상자처럼 보인다.
+   * `select` = 마스터-디테일의 **미선택 자리** — 64 px 원 안 아이콘 + 제목 한 줄뿐이다(요청 25 답 2).
    */
-  variant?: 'page' | 'dense' | 'panel';
+  variant?: 'page' | 'dense' | 'panel' | 'select';
 }
 
 /**
@@ -34,6 +35,31 @@ export default function EmptyState({
   action,
   variant = 'page',
 }: EmptyStateProps) {
+  if (variant === 'select') {
+    return (
+      <Stack alignItems="center" justifyContent="center" sx={{ flex: 1, height: '100%', p: 5, textAlign: 'center' }}>
+        <Box
+          sx={{
+            width: 64,
+            height: 64,
+            mb: 1.75,
+            borderRadius: '50%',
+            bgcolor: 'probe.bgSubtle',
+            color: 'text.secondary',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            '& .MuiSvgIcon-root': { fontSize: 28 },
+          }}
+        >
+          {icon ?? <BrandMark size={28} />}
+        </Box>
+        <Typography variant="h5" component="h3" color="text.secondary">
+          {title}
+        </Typography>
+      </Stack>
+    );
+  }
   const dense = variant === 'dense';
   const bordered = variant !== 'panel';
   return (

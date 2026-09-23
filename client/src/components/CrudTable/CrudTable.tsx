@@ -9,7 +9,6 @@ import {
   type GridSortModel,
 } from '@mui/x-data-grid';
 import { useTranslation } from 'react-i18next';
-import EmptyState from '../EmptyState';
 
 // DataGrid 의 slotProps 는 기본적으로 오버레이에 추가 prop 을 허용하지 않는다 —
 // 모듈 보강으로 우리 오버레이가 받는 prop 을 계약에 등록한다(캐스트보다 안전).
@@ -144,16 +143,13 @@ export interface CrudTableProps<T extends { id: string | number }> {
  * 여기 한 곳에 두면 설치 직후의 **모든 기준정보 화면**이 같은 빈 상태를 얻는다 —
  * 뷰마다 따로 붙이면 반드시 몇 개는 빈 여백으로 남는다.
  */
-function CrudNoRows({ title, description }: { title?: string; description?: ReactNode }) {
+function CrudNoRows({ title }: { title?: string; description?: ReactNode }) {
   const { t } = useTranslation('common');
+  // 시안 `emptyBox` — 글 한 줄(24 px 여백 · 흐린 글자). 다음 행동은 옆의 「+ 추가」가 말한다.
   return (
-    <Box sx={{ height: '100%', p: 2 }}>
-      <EmptyState
-        variant="dense"
-        title={title ?? t('empty.title')}
-        description={description ?? t('empty.description')}
-      />
-    </Box>
+    <Typography variant="body2" sx={{ p: 3, textAlign: 'center', fontWeight: 600, color: 'probe.textFaint' }}>
+      {title ?? t('empty.title')}
+    </Typography>
   );
 }
 
@@ -341,9 +337,9 @@ export default function CrudTable<T extends { id: string | number }>({
           sx={{
             border: 0,
             ...(fillHeight && { flex: 1, minHeight: 0 }),
-            // autoHeight 는 행이 0건이면 오버레이 영역을 거의 0으로 접는다 —
-            // 빈 상태를 세우려면 높이를 명시해야 한다(MUI X v8 CSS 변수).
-            '--DataGrid-overlayHeight': '260px',
+            // autoHeight 는 행이 0건이면 오버레이 영역을 거의 0으로 접는다 — 빈 상태 한 줄(24 px 여백)이
+            // 들어갈 높이를 명시한다(MUI X v8 CSS 변수).
+            '--DataGrid-overlayHeight': '72px',
             ...(onRowClick && {
               '& .MuiDataGrid-row': { cursor: 'pointer' },
             }),

@@ -169,3 +169,13 @@ export const NAV_SECTIONS: NavSection[] = [
     items: [{ key: 'settings', path: '/settings', Icon: Settings }],
   },
 ];
+
+/** 경로에 가장 길게 맞는 메뉴 항목의 아이콘 — 미선택 자리가 제 메뉴 글리프를 든다(icon-map §20). */
+export function navIconFor(pathname: string): ComponentType<SvgIconProps> | undefined {
+  let best: NavItem | undefined;
+  for (const item of NAV_SECTIONS.flatMap((section) => section.items)) {
+    const hit = pathname === item.path || pathname.startsWith(`${item.path}/`);
+    if (hit && (!best || item.path.length > best.path.length)) best = item;
+  }
+  return best?.Icon;
+}
