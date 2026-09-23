@@ -33,6 +33,8 @@ export interface UseCrudResourceResult<T, TUpsert> {
   /** 목록 로드 실패 메시지 (표시는 뷰 몫). */
   listError: string | null;
   query: CrudQuery;
+  /** 사람이 건 필터가 있는가 — 마운트 때의 기본 필터(예: 타입 id)는 치지 않는다. 빈 목록 문구가 가른다. */
+  narrowed: boolean;
   setPage: (page: number) => void;
   setPageSize: (pageSize: number) => void;
   setSort: (sort: string | undefined) => void;
@@ -80,6 +82,9 @@ export function useCrudResource<T, TUpsert = Partial<T>>(
   const [loading, setLoading] = useState(true);
   const [listError, setListError] = useState<string | null>(null);
   const [query, setQuery] = useState<CrudQuery>({ ...INITIAL_QUERY, ...initialQuery });
+  // 기본 필터는 마운트 때 한 번 정해진다 — 그것과 다르면 사람이 좁힌 것이다.
+  const [baseFilters] = useState(() => JSON.stringify(initialQuery?.filters ?? {}));
+  const narrowed = JSON.stringify(query.filters) !== baseFilters;
   // 응답 역전 방지 — 최신 요청만 상태에 반영한다.
   const requestSeq = useRef(0);
 
@@ -152,6 +157,7 @@ export function useCrudResource<T, TUpsert = Partial<T>>(
     loading,
     listError,
     query,
+    narrowed,
     setPage: useCallback((page: number) => setQuery((q) => ({ ...q, page })), []),
     setPageSize: useCallback(
       (pageSize: number) => setQuery((q) => ({ ...q, pageSize, page: 0 })),

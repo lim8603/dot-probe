@@ -5,6 +5,7 @@ import type { CrudQuery } from './useCrudResource';
 /** `useCrudResource` 결과 중 그리드 모델 도출에 필요한 부분. */
 interface CrudGridSource {
   query: CrudQuery;
+  narrowed?: boolean;
   setPage: (page: number) => void;
   setPageSize: (pageSize: number) => void;
   setSort: (sort: string | undefined) => void;
@@ -15,6 +16,8 @@ export interface CrudGridModels {
   paginationModel: GridPaginationModel;
   onSortModelChange: (model: GridSortModel) => void;
   onPaginationModelChange: (model: GridPaginationModel) => void;
+  /** 빈 목록이 「조건에 맞는 … 없음」인가(필터) · 「아직 없음」인가. */
+  narrowed: boolean;
 }
 
 /**
@@ -61,5 +64,5 @@ export function useCrudGridModels(crud: CrudGridSource): CrudGridModels {
     [setSort],
   );
 
-  return { sortModel, paginationModel, onSortModelChange, onPaginationModelChange };
+  return { sortModel, paginationModel, onSortModelChange, onPaginationModelChange, narrowed: crud.narrowed ?? false };
 }

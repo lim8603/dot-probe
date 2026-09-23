@@ -126,6 +126,8 @@ export interface CrudTableProps<T extends { id: string | number }> {
   selectedRowId?: string | number | null;
   /** 빈 상태 제목 — 미지정 시 공통 문구. 목록마다 "무엇이" 없는지 말해 준다. */
   emptyTitle?: string;
+  /** 사람이 건 필터가 있다 — 빈 목록이면 「조건에 맞는 항목이 없습니다」(`useCrudGridModels` 가 채운다). */
+  narrowed?: boolean;
   /** 빈 상태 설명 — 미지정 시 추가 버튼 유무에 따른 공통 문구. */
   emptyDescription?: ReactNode;
   /** 제목 옆 건수 배지 (시안 `countBadge`) — 목록이 얼마나 큰지가 제목 옆에 있어야 읽힌다. */
@@ -190,6 +192,7 @@ export default function CrudTable<T extends { id: string | number }>({
   selectedRowId,
   emptyTitle,
   emptyDescription,
+  narrowed = false,
   titleBadge,
   titleAdornment,
   header,
@@ -340,7 +343,7 @@ export default function CrudTable<T extends { id: string | number }>({
           disableRowSelectionOnClick
           autoHeight={!fillHeight}
           slots={{ noRowsOverlay: CrudNoRows }}
-          slotProps={{ noRowsOverlay: { title: emptyTitle, description: emptyDescription } }}
+          slotProps={{ noRowsOverlay: { title: narrowed ? t('empty.filtered') : emptyTitle, description: emptyDescription } }}
           onRowClick={onRowClick ? (params) => onRowClick(params.id) : undefined}
           getRowClassName={(params) =>
             selectedRowId != null && params.id === selectedRowId ? 'crud-row--selected' : ''

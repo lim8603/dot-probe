@@ -104,6 +104,7 @@
   },
   "empty": {
     "title": "Nothing here yet",
+    "filtered": "Nothing matches these filters",
     "description": "Add an item and it will show up in this list."
   },
   "detail": {
