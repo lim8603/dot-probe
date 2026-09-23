@@ -30,11 +30,14 @@
 
 ### 주석 규칙 (공통)
 
+정본 = 프로젝트 스킬 [`.claude/skills/code-comments/SKILL.md`](../../.claude/skills/code-comments/SKILL.md)(Master #213). 요지만 적는다.
+
 | 항목 | 규칙 |
 |------|------|
-| 공개 API | 반드시 문서 주석 작성 |
-| 복잡한 로직 | Why 중심 주석 (What은 코드가 설명) |
-| TODO | `// TODO(담당자): 설명` |
+| 언어 · 형식 | 주석은 **영문만** · Rust = rustdoc(`///` · `//!`) · TS/JS = TSDoc/JSDoc(타입 표기 없이) |
+| 남긴다 | 선언 머리의 목적 · 사유 · 불변조건 · 단위 · 알고리즘 · 수식 · 약어 · 어려운 조건 · 단락 구분 · `SAFETY` · allow 근거 · ADR 한 줄 포인터 |
+| 걷는다 | TASK · 세션 · 마일스톤 · 슬라이스 · 백로그 번호 · Master 인용 · 결정 경위 서사 · 코드 되풀이 · 고객사 고유명 |
+| TODO | `// TODO: 설명`(작업 번호 없이 — 추적은 백로그) |
 | FIXME | `// FIXME: 설명 + 재현 조건` |
 
 ### Git 컨벤션 (공통)
@@ -227,7 +230,7 @@ strategy:
 2. **필수 rationale 원칙** — 모든 `#[allow(...)]` 직전 줄에 주석. 경계조건 / 관용 표기 / 성능 근거 등 **왜 예외인지** 를 명시.
 3. **증명 가능성 원칙** — 경계조건이 증명되지 않은 cast 는 `#[allow]` 금지. 실제 bound check 또는 `.try_into()` 로 해결.
 4. **검토 단위 원칙** — PR 리뷰어는 rationale 누락 시 reject. 신규 `#[allow]` 는 TASK-123 Appendix C 기준 matrix 에 부합해야 함.
-5. **만료 원칙** — 임시 허용 (예: legacy migration 기간) 은 `TODO(TASK-xxx):` 주석과 함께 사용하고, 해당 TASK 완료 시 제거.
+5. **만료 원칙** — 임시 허용 (예: legacy migration 기간) 은 `TODO:` 주석(무엇이 끝나면 걷는지 영문 한 줄)과 함께 사용하고, 추적은 백로그가 든다(#213 — 주석에 작업 번호를 적지 않는다).
 
 **기본 템플릿**:
 

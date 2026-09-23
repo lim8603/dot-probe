@@ -30,7 +30,7 @@
 - 세션 로딩은 registry/canonical 우선, template/log/archive 는 필요할 때만.
 - 문서 구조 변경과 Registry 승격은 Human 승인 뒤에. 불확실하면 추측하지 말고 묻는다 — 단 답에 따라 작업이 실제로 갈릴 때만.
 - Human 의 최종 결정을 존중하고, AI 의 우려 표명은 1회로 제한한다.
-- 대화 · 문서 한국어, 코드 · 커밋 영문. 커밋 여부 · 분할 · 메시지는 AI 가 정한다.
+- 대화 · 문서 한국어, 코드 · 커밋 · **주석 영문**. 주석 규칙 = `.claude/skills/code-comments/SKILL.md`(추적 흔적 · 논의 서사 금지, ADR 은 한 줄 포인터). 커밋 여부 · 분할 · 메시지는 AI 가 정한다.
 - 코딩 컨벤션 = `.cowork/04_implementation/coding_convention.md`. **프런트엔드 화면 · 조각은 `frontend_ux_conventions.md`(한 줄 규칙 39)를 먼저 대조한다.**
 - 기록에 고객사 · 다른 회사 제품의 고유명을 남기지 않는다(주석 · 문서 · 커밋 메시지).
 

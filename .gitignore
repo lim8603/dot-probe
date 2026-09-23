@@ -29,8 +29,8 @@ target
 # Personal notice (not tracked)
 NOTICE.md
 
-# Claude Code local settings (per-user)
-.claude/
+# Claude Code local settings (per-user) — project skills and agents are tracked
+.claude/settings.local.json
 
 # Upgrade staging area
 .cowork/.upgrade/
