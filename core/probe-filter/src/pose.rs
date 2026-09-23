@@ -286,15 +286,14 @@ mod tests {
     }
 
     #[test]
-    fn circular_avg_90_and_270_gives_0_or_180() {
+    fn circular_avg_opposite_headings_follow_heavier_weight() {
         // Weights 1 (π/2) and 2 (−π/2) give a mean vector along (sin, cos) ≈ (−1, 0).
         let mut f = PoseFilter::lwma(2);
         f.update(Pose2D::new(0.0, 0.0, PI / 2.0));
         let p = f.update(Pose2D::new(0.0, 0.0, -PI / 2.0));
-        // The result sits at −π/2, just inside the asserted bound.
         assert!(
-            p.theta.abs() < PI / 2.0,
-            "expected angle between -π/2 and π/2, got {}",
+            (p.theta + PI / 2.0).abs() < TOL,
+            "expected -π/2, got {}",
             p.theta
         );
     }
