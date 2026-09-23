@@ -746,6 +746,7 @@
       "referencedHint": "Referenced by {{count}} solution(s) — cannot be deleted",
       "systemDeleteHint": "Standard templates cannot be deleted",
       "referencesSplit": "live {{live}} · draft {{draft}}",
+      "referencesTab": "References",
       "referencePlacements": "{{count}} placed",
       "authorHint": "Press Edit to unlock the stage · signal grid — the save bar says what the save makes"
     },
@@ -788,6 +789,10 @@
       "signalCount": "{{count}} signals",
       "stageCount": "{{count}} stages",
       "removeSignal": "Remove signal",
+      "sequence": "Stage sequence",
+      "bits": "Signals · bits",
+      "stages": "Stage settings",
+      "combo": "Signal combination",
       "empty": "No stages"
     }
   },

@@ -501,6 +501,12 @@ export default function ProtocolsView() {
                 items: [
                   { key: 'compose', label: tc('detail.compose') },
                   { key: 'versions', label: tc('versions.tab'), count: versionRows?.length },
+                  // 참조 = 셋째 탭(디자인 답 3) — 작업양식 · 작업지시서 · 배경과 같은 자리.
+                  {
+                    key: 'references',
+                    label: t('protocols.detail.referencesTab'),
+                    count: references.loading ? undefined : references.references.length,
+                  },
                 ],
               }}
               onEdit={canAuthor ? startEdit : undefined}
@@ -598,77 +604,74 @@ export default function ProtocolsView() {
                   restoreOutcome={pinNote ? { bump: true, next: selected.version + 1 } : { bump: false, head: selected.version }}
                   onRestore={restoreVersion}
                 />
+              ) : tab === 'references' ? (
+                // 참조 솔루션 — 라이브는 핀한 버전, 초안은 「예정」(승격 시 head 핀). 배치 수를 꼬리에.
+                <Box data-testid="protocol-references">
+                  <ReferenceTable
+                    rows={
+                      references.loading
+                        ? null
+                        : references.references.map((ref) => ({
+                            solutionId: ref.solution_id,
+                            solutionName: ref.solution_name,
+                            lifecycle: ref.lifecycle,
+                            version: ref.version ?? null,
+                            note: t('protocols.detail.referencePlacements', { count: ref.placements }),
+                          }))
+                    }
+                    latest={selected.version}
+                  />
+                </Box>
               ) : (
                 <Stack spacing={1.5}>
-                  {/* 참조 솔루션 — 라이브는 핀한 버전, 초안은 「예정」(승격 시 head 핀). 배치 수를 꼬리에. */}
-                  <Stack spacing={0.5} data-testid="protocol-references">
-                    <Typography variant="subtitle2">{t('references.title')}</Typography>
-                    <ReferenceTable
-                      rows={
-                        references.loading
-                          ? null
-                          : references.references.map((ref) => ({
-                              solutionId: ref.solution_id,
-                              solutionName: ref.solution_name,
-                              lifecycle: ref.lifecycle,
-                              version: ref.version ?? null,
-                              note: t('protocols.detail.referencePlacements', { count: ref.placements }),
-                            }))
-                      }
-                      latest={selected.version}
-                    />
-                  </Stack>
-                  <Stack spacing={0.5}>
-                    <Typography variant="subtitle2">
-                      {current.body.branches?.length
-                        ? t('protocols.branch.shared')
-                        : t('protocols.form.body')}
-                    </Typography>
-                    {/* 편집 밖에서는 잠긴 격자(읽기) — 「편집」이 풀고 저장 막대가 닫는다. */}
-                    <ProtocolBodyEditor
-                      key={`${selected.id}@${selected.version}`}
-                      body={current.body}
-                      onChange={editing ? (next) => patchDraft({ body: next }) : undefined}
-                    />
-                    {/* 양방향 규약은 공통 열림 뒤로 갈래가 둘 이상 갈린다(ADR-063 Amendment 1
-                        결정 13) — 갈래마다 같은 격자를 세우고, 어느 신호가 그 갈래를 고르는지
-                        머리에 적는다. 신호 자리는 규약에 한 벌이라 어느 격자에서 고쳐도 같다. */}
-                    {current.body.branches?.map((branch, index) => (
-                      <Stack key={branch.key} spacing={0.5} sx={{ pt: 1 }}>
-                        <Stack direction="row" alignItems="baseline" spacing={1}>
-                          <Typography variant="subtitle2">
-                            {t('protocols.branch.title', { name: branch.name })}
-                          </Typography>
-                          <Typography variant="caption" color="text.secondary">
-                            {t('protocols.branch.when', { signals: branch.when.join(' · ') })}
-                          </Typography>
-                        </Stack>
-                        <ProtocolBodyEditor
-                          key={`${selected.id}@${selected.version}#${branch.key}`}
-                          body={{ signals: current.body.signals, stages: branch.stages }}
-                          onChange={
-                            editing
-                              ? (next) =>
-                                  patchDraft({
-                                    body: {
-                                      ...current.body,
-                                      signals: next.signals,
-                                      branches: (current.body.branches ?? []).map((b, i) =>
-                                        i === index ? { ...b, stages: next.stages } : b,
-                                      ),
-                                    },
-                                  })
-                              : undefined
-                          }
-                        />
+                  {/* 공통 열림 제목은 갈래가 있을 때만 — 없으면 판 머리(「단계 시퀀스」)가 제목이다. */}
+                  {current.body.branches?.length ? (
+                    <Typography variant="subtitle2">{t('protocols.branch.shared')}</Typography>
+                  ) : null}
+                  {/* 편집 밖에서는 잠긴 판(읽기) — 「편집」이 풀고 저장 막대가 닫는다. */}
+                  <ProtocolBodyEditor
+                    key={`${selected.id}@${selected.version}`}
+                    body={current.body}
+                    onChange={editing ? (next) => patchDraft({ body: next }) : undefined}
+                  />
+                  {/* 양방향 규약은 공통 열림 뒤로 갈래가 둘 이상 갈린다(ADR-063 Amendment 1
+                      결정 13) — 갈래마다 같은 판을 세우고, 어느 신호가 그 갈래를 고르는지
+                      머리에 적는다. 신호 자리는 규약에 한 벌이라 어느 판에서 고쳐도 같다. */}
+                  {current.body.branches?.map((branch, index) => (
+                    <Stack key={branch.key} spacing={0.5} sx={{ pt: 1 }}>
+                      <Stack direction="row" alignItems="baseline" spacing={1}>
+                        <Typography variant="subtitle2">
+                          {t('protocols.branch.title', { name: branch.name })}
+                        </Typography>
+                        <Typography variant="caption" color="text.secondary">
+                          {t('protocols.branch.when', { signals: branch.when.join(' · ') })}
+                        </Typography>
                       </Stack>
-                    ))}
-                    {canAuthor && !editing && (
-                      <Typography variant="caption" color="text.disabled">
-                        {t('protocols.detail.authorHint')}
-                      </Typography>
-                    )}
-                  </Stack>
+                      <ProtocolBodyEditor
+                        key={`${selected.id}@${selected.version}#${branch.key}`}
+                        body={{ signals: current.body.signals, stages: branch.stages }}
+                        onChange={
+                          editing
+                            ? (next) =>
+                                patchDraft({
+                                  body: {
+                                    ...current.body,
+                                    signals: next.signals,
+                                    branches: (current.body.branches ?? []).map((b, i) =>
+                                      i === index ? { ...b, stages: next.stages } : b,
+                                    ),
+                                  },
+                                })
+                            : undefined
+                        }
+                      />
+                    </Stack>
+                  ))}
+                  {canAuthor && !editing && (
+                    <Typography variant="caption" color="text.disabled">
+                      {t('protocols.detail.authorHint')}
+                    </Typography>
+                  )}
                 </Stack>
               )}
             </MasterDetailShell>

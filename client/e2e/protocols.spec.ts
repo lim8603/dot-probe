@@ -53,9 +53,12 @@ test('규약 마스터-디테일 — 표준 템플릿 읽기 전용 · 템플릿
   await rowByName(page, '프로브 표준 이재 RF').getByTestId('protocol-name').click();
   const detail = page.locator('[data-protocol-editor="readonly"]');
   await expect(detail).toBeVisible();
-  // 11단계(0~10) · 설비→로봇 신호 7 — 계약 표 그대로.
+  // 11단계(0~10) · 설비→로봇 신호 7 — 계약 표 그대로. 판은 방향을 한 번에 하나 보인다(시안 2열 판).
   await expect(detail.locator('[data-protocol-stage="10"]')).toBeVisible();
+  await expect(detail.locator('[data-protocol-signal="MAT"]')).toHaveCount(0);
+  await detail.getByRole('button', { name: '설비 → 로봇' }).click();
   await expect(detail.locator('[data-protocol-signal="MAT"]')).toBeVisible();
+  await expect(detail.locator('[data-protocol-bit="MAT"]')).toContainText('b4');
   // 표준 템플릿에는 편집·삭제가 없다 — 복제만. 삭제는 목록 행 끝 휴지통 하나이고(icon-map §19),
   // 표준 템플릿 행은 그 휴지통이 **보이되 꺼져** 있다(자리를 비우지 않는다 — 🧭 6차 8).
   await expect(page.locator('[data-protocol-action="clone"]')).toBeVisible();
@@ -120,9 +123,11 @@ test('규약 마스터-디테일 — 표준 템플릿 읽기 전용 · 템플릿
   await expect(versions.getByText('admin')).toBeVisible();
   await expect(versions.getByText('저장', { exact: true })).toBeVisible();
   await expect(versions.getByRole('button', { name: '되돌리기' })).toHaveCount(0);
+  // 참조 = 셋째 탭(디자인 답 3).
+  await page.getByTestId('detail-tab-references').click();
+  await expect(page.getByTestId('protocol-references')).toContainText('참조하는 솔루션이 없습니다');
   await page.getByTestId('detail-tab-compose').click();
   // 참조가 없는 조직 규약 — 속성(이름 · 매체 · 접점 · 조직)도 카드 안에서 풀린다(S2) · 취소는 원복.
-  await expect(page.getByTestId('protocol-references')).toContainText('참조하는 솔루션이 없습니다');
   await page.getByTestId('detail-edit').click();
   const nameInput = page.getByRole('textbox', { name: '이름', exact: true });
   await expect(nameInput).toHaveValue(created);
@@ -352,6 +357,7 @@ test('개체 포트의 규약 → 편집기가 읽는다 → 저장 → 솔루�
   // 단위를 붙여 말한다. 다른 스펙이 남긴 초안이 더 있을 수 있어 수는 묶지 않는다.
   await expect(rowByName(page, '프로브 표준 이재 RF')).toContainText(/\d+곳/);
 
+  await page.getByTestId('detail-tab-references').click();
   const refRow = page.getByTestId('protocol-references').getByRole('row').filter({ hasText: solutionName });
   await expect(refRow).toBeVisible();
   await expect(refRow).toContainText('예정');
