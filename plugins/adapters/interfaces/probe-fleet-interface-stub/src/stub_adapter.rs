@@ -147,7 +147,7 @@ impl StubAdapter {
     ///
     /// There is no `mode()` accessor: a simulated robot has no physical key, so
     /// its operating mode is always
-    /// [`Automatic`](probe_fleet_interface::RobotModeState::Automatic) (TASK-166).
+    /// [`Automatic`](probe_fleet_interface::RobotModeState::Automatic).
     #[must_use]
     pub fn run_state(&self) -> RobotRunState {
         self.robot.run_state
@@ -190,8 +190,9 @@ impl StubAdapter {
                         self.robot.theta,
                         self.robot.run_state,
                     );
-                    // `new()` asserts an automatic robot with no fault, which is
-                    // true of a simulated one until it is emergency-stopped.
+                    // `new()` fills in an automatic robot with no fault, which holds for a
+                    // simulated one until it is emergency-stopped; the live fault and hold flag
+                    // are copied over it.
                     state.fault = self.robot.fault;
                     state.paused = self.robot.paused;
                     // Report the live battery + velocity so the Fleet's digital
@@ -346,9 +347,8 @@ mod tests {
         assert_ne!(adapter.adapter_id(), adapter.robot_id());
     }
 
-    // exactly-once 계약(TASK-152 ④)의 위반 검출을 실제로 실행한다 — 이 두
-    // 테스트가 없으면 receiver 를 복제해 돌려주는 위반 구현이 조용히
-    // 통과한다(#105 리뷰).
+    // These two tests exercise the exactly-once contract's violation check: without
+    // them an implementation that hands out a cloned receiver would pass silently.
     #[test]
     #[should_panic(expected = "subscribe_state called twice")]
     fn subscribe_state_twice_panics() {
@@ -516,8 +516,8 @@ mod tests {
         assert_eq!(a, b, "same seed must produce identical trajectory");
 
         let c = run(99);
-        // Navigation is deterministic regardless of seed (no RNG in navigate).
-        // But different seeds should still produce same nav path since nav is pure math.
+        // Navigation draws nothing from the RNG, so the path is the same for any
+        // seed.
         assert_eq!(a, c, "navigation path is deterministic regardless of seed");
     }
 }

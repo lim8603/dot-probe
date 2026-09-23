@@ -31,7 +31,7 @@ pub struct InfluxConfig {
     /// Write precision (`ms`, `s`, `us`, `ns`). Records carry millisecond
     /// timestamps, so `ms` is the natural default.
     pub precision: String,
-    /// Per-request timeout applied to the default client (see [`DEFAULT_TIMEOUT`]).
+    /// Per-request timeout applied to the default client (see `DEFAULT_TIMEOUT`).
     pub timeout: Duration,
 }
 

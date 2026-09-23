@@ -231,11 +231,10 @@ pub enum ActiveEmergencyStop {
 
 /// VDA5050 safety state (§7.8).
 ///
-/// **This is where an AGV says it is emergency-stopped** — not in `errors`. Until
-/// TASK-166 ③ the field was missing from [`Vda5050State`] entirely, so
-/// `RobotFaultState::EmergencyStop` could only ever be produced by the simulator's
-/// interrupt path: a real vehicle's emergency stop **could not reach the ledger**,
-/// and with no accompanying error the fleet read it as healthy and idle.
+/// **This is where an AGV says it is emergency-stopped** — not in `errors`. A
+/// reader that looks only at `errors` never produces
+/// `RobotFaultState::EmergencyStop` for a real vehicle, and one stopped with no
+/// accompanying error reads as healthy and idle.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SafetyState {

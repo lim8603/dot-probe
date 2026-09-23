@@ -1,11 +1,11 @@
-//! Redis Stream [`EventStream`] driver (ADR-003 layer 2, TASK-050).
+//! Redis Stream [`EventStream`] driver (ADR-003 layer 2).
 //!
 //! Each event is appended with `XADD key MAXLEN ~ <maxlen> <sim_time_ms>-* …`,
 //! so the stream is **time-ordered by sim time** and `XRANGE <from> <to>`
 //! becomes a Live-Rewind time-range read. `MAXLEN ~` keeps the buffer bounded
 //! (approximate trim — the cheap, amortised variant). The two payload fields
 //! are stored verbatim: `kind` (the event discriminant) and `payload` (opaque
-//! JSON). No TLS — plaintext to an on-prem Redis (mirrors the `InfluxDB` driver).
+//! JSON). No TLS — plaintext to an on-prem Redis.
 
 use probe_event_stream::{EventStream, EventStreamError, StreamEvent};
 use redis::aio::ConnectionManager;
@@ -23,10 +23,9 @@ const FIELD_PAYLOAD: &str = "payload";
 /// not dial, so construction never blocks. The first operation opens **one**
 /// managed connection and caches it; a [`ConnectionManager`] multiplexes every
 /// later command over that socket **and re-dials when it drops** — a Redis
-/// restart must cost only the operations issued while it was down, not the
-/// rest of the server's lifetime (#119: a recreated container left a plain
-/// multiplexed connection permanently broken, and `/rewind` answered 502
-/// until the Fleet server itself was restarted).
+/// restart must cost only the operations issued while it was down. A plain
+/// multiplexed connection stays broken after the server restarts, and every
+/// later read fails until this process restarts too.
 pub struct RedisEventStream {
     client: redis::Client,
     conn: OnceCell<ConnectionManager>,
@@ -188,8 +187,7 @@ mod tests {
     }
 
     /// Round-trips publish → range read against a live Redis. Gated on
-    /// `REDIS_URL` (e.g. `redis://127.0.0.1:6379`) — skipped when unset, like
-    /// the `TEST_DATABASE_URL` integration tests.
+    /// `REDIS_URL` (e.g. `redis://127.0.0.1:6379`) — skipped when unset.
     #[tokio::test]
     async fn publish_then_read_range_roundtrip() {
         let Ok(url) = std::env::var("REDIS_URL") else {

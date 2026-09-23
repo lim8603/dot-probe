@@ -4,11 +4,11 @@ version = "0.1.0"
 edition.workspace = true
 license.workspace = true
 repository.workspace = true
-description = "conduit — Probe's native, full-fidelity robot interface adapter (ADR-052). gRPC L0 sibling of the VDA5050 adapter."
+description = "conduit — Probe's native, full-fidelity robot interface adapter over gRPC and MQTT (ADR-052); the full-fidelity sibling of the VDA5050 adapter."
 
-# A real out-of-process conduit robot (ADR-053, TASK-067 slice B) — connects to
-# the fleet's MQTT broker and drives the fidelity round trip from a separate OS
-# process, the counterpart to the fleet's `MqttConduitAdapter`.
+# A real out-of-process conduit robot (ADR-053) — connects to the fleet's MQTT
+# broker and drives the fidelity round trip from a separate OS process, the
+# counterpart to the fleet's `MqttConduitAdapter`.
 [[bin]]
 name = "conduit-robot"
 path = "src/bin/conduit-robot.rs"
@@ -20,9 +20,9 @@ tonic = { workspace = true }
 prost = { workspace = true }
 tokio = { workspace = true }
 tokio-stream = { workspace = true, features = ["net", "sync"] }
-# conduit production transport = B (ADR-052 §D6): protobuf over MQTT. The pb
-# messages tonic-build already generates are prost types, so the same wire
-# contract rides MQTT — only the transport swaps (§D6 "adapter axis = transport").
+# The production transport is protobuf over MQTT (ADR-052 §D6). The pb messages
+# tonic-build generates are prost types, so the same wire contract rides MQTT —
+# only the transport swaps.
 rumqttc = { workspace = true }
 # mTLS material for the MQTT transport (ADR-041). Only the `rustls::ClientConfig`
 # type appears in the library — the adapter takes a ready config a `probe-tls`
@@ -42,8 +42,8 @@ tonic-build = { workspace = true }
 
 [dev-dependencies]
 serde_json = { workspace = true }
-# The embeddable MQTT broker the B2 tracer stands up in-process, the way the
-# gRPC tracer stands up a loopback tonic server. A real deployment embeds it in
+# The embeddable MQTT broker the MQTT tests stand up in-process, the way the
+# gRPC tests stand up a loopback tonic server. A real deployment embeds it in
 # the fleet; here it is test-only. `verify-client-cert` makes the broker actually
 # require and verify client certificates when a CA is configured — without it the
 # `capath` is ignored and mTLS would not be enforced (rumqttd defaults it off).

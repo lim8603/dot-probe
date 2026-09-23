@@ -1,10 +1,9 @@
-//! `SQLite` [`MaintenanceStore`](probe_recording::MaintenanceStore) driver
-//! (ADR-006 §7, TASK-089).
+//! `SQLite` [`MaintenanceStore`] driver
+//! (ADR-006 §7).
 //!
-//! Concrete `plugins/adapters/maintenance` driver for the robot-local
-//! predictive-maintenance store. One row per device holds the latest
-//! cumulative counters (operating hours, actuation cycles, lifetime
-//! errors); the fleet pulls or the robot exports them off-line. `SQLite` is
+//! The robot-local predictive-maintenance store. One row per device holds the
+//! latest cumulative counters (operating hours, actuation cycles, lifetime
+//! errors), kept for the fleet to pull or for off-line export. `SQLite` is
 //! embedded, so this is a real driver with no external service — the
 //! `bundled` feature compiles `SQLite` in-tree.
 //!

@@ -4,7 +4,7 @@
 //! converters between Probe internal types (`TaskSpec`, `RobotStateUpdated`)
 //! and VDA5050 protocol messages (`order`, `state`, `instantActions`).
 //!
-//! **Draft (MS-002):** No MQTT I/O — actual publishing lives in `servers/`.
+//! It does no MQTT I/O — nothing in the workspace publishes these messages yet.
 
 pub mod error;
 pub mod mapper;
@@ -30,13 +30,11 @@ pub use types::{
 /// channel cannot exercise these however its master data reads, because a
 /// VDA5050 Order is a flat, linear node sequence that drops Probe's 3-tier
 /// mission structure, task DAG, and order wrapper on the wire. `conduit`, the
-/// full-fidelity sibling adapter, carries all three; that difference is what
-/// [`recovery_policy_for`] keys on.
+/// full-fidelity sibling adapter, carries all three; that difference is what the
+/// fleet's `recovery_policy_for` keys on.
 ///
-/// Phase 0 declares the ceiling; enforcement (the matcher gating rich features
-/// on the capability) is Phase 2 — for now nothing reads this.
-///
-/// [`recovery_policy_for`]: probe_fleet_interface
+/// Nothing reads this constant yet: the fleet gates rich features on the
+/// capabilities a robot declares, not on this list.
 pub const VDA5050_CEILING: &[&str] = &[
     probe_fleet_interface::capability::FULL_FIDELITY_STATE,
     probe_fleet_interface::capability::DAG_EXECUTION,

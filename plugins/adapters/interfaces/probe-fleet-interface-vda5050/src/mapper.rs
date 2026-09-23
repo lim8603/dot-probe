@@ -15,9 +15,12 @@ use crate::types::{
 
 /// Convert a [`TaskSpec`] into a [`Vda5050Order`].
 ///
-/// The order contains a single destination node extracted from `TaskSpec.parameters`
-/// (`target_x`, `target_y`) or `TaskSpec.target`. Edges are generated for
-/// the path between origin and destination.
+/// The order has two nodes joined by one edge: a placeholder `ORIGIN` node with no
+/// position, and the destination. The destination's node id is `TaskSpec.target`
+/// (or `TARGET-<first 8 chars of the task id>`), its position `target_x` /
+/// `target_y` from `TaskSpec.parameters` (0 when absent). A task other than
+/// `navigate` becomes one hard-blocking action on the destination node. The order
+/// id is the task id.
 #[must_use]
 pub fn task_spec_to_order(task: &TaskSpec, header: Vda5050Header) -> Vda5050Order {
     let target_node_id = task
@@ -90,11 +93,10 @@ pub fn task_spec_to_order(task: &TaskSpec, header: Vda5050Header) -> Vda5050Orde
 ///
 /// Flattened, not nested: `actionParameters` names belong to the upstream and
 /// the vendor, and we author none of our own here. Sorted because
-/// `TaskSpec.parameters` is a `HashMap` and the determinism gate reads
-/// unordered emission as a behaviour change.
+/// `TaskSpec.parameters` is a `HashMap`, and the parameter order must be deterministic.
 ///
-/// A `navigate` task has no action, so 발행 모드 A extras reach no real AGV —
-/// the carrier arrives with the 발행 모드 B/C actions.
+/// A `navigate` task has no action, so the extras of a plain transfer order reach
+/// no real AGV — they travel only on tasks that carry an action.
 fn host_extra_parameters(task: &TaskSpec) -> Vec<ActionParameter> {
     let Some(extra) = task.parameters.get(HOST_EXTRA_KEY) else {
         return Vec::new();
@@ -155,11 +157,9 @@ pub fn interrupt_to_instant_actions(
 
 /// Convert Probe [`RobotModeState`] to the VDA5050 [`OperatingMode`] field.
 ///
-/// One axis to one field (TASK-166). Before the split this function received the
-/// conflated eight-value enum and had to guess: `EmergencyStop` came out as
-/// `(Automatic, false)`, so **an emergency-stopped robot went out on the wire as
-/// "automatic and fine"**. The fault axis now travels in `errors`, where the
-/// protocol puts it.
+/// One axis to one field: the fault axis is not an input, so an emergency-stopped
+/// robot cannot go out on the wire as "automatic and fine". Faults travel in
+/// `errors` and `safetyState`, where the protocol puts them.
 #[must_use]
 #[allow(
     clippy::match_same_arms,
@@ -185,14 +185,14 @@ pub const fn operating_mode_to_vda5050(mode: RobotModeState) -> OperatingMode {
 /// Convert Probe [`RobotRunState`] to the VDA5050 `driving` flag.
 ///
 /// One flag, because the other one is not derived from this axis: `paused` is its
-/// own field on both sides (TASK-166). VDA5050 has no way to say "idle vs working"
-/// — only whether the vehicle is moving.
+/// own field on both sides. VDA5050 has no way to say "idle vs working" — only
+/// whether the vehicle is moving.
 #[must_use]
 pub const fn run_state_to_vda5050_driving(run_state: RobotRunState) -> bool {
     matches!(run_state, RobotRunState::Navigating)
 }
 
-/// Build the VDA5050 [`SafetyState`] a Probe fault axis implies (TASK-166 ③).
+/// Build the VDA5050 [`SafetyState`] a Probe fault axis implies.
 ///
 /// The counterpart of [`fault_from_vda5050`], so an emergency stop leaves by the
 /// same door it arrives through. `Fault` produces **no** emergency stop here — a
@@ -226,9 +226,9 @@ pub const fn safety_state_to_vda5050(
 #[must_use]
 pub fn state_to_robot_state_updated(state: &Vda5050State, robot_id: Uuid) -> RobotStateUpdated {
     // A missing `agvPosition` and a present-but-`localized: false` one mean the
-    // same thing downstream: the coordinates carry no map meaning yet (이월
-    // A4-a). Both must stay distinguishable from a genuine pose at the origin —
-    // an un-localized robot reports (0, 0), and the origin is a real place.
+    // same thing downstream: the coordinates carry no map meaning yet. Both must
+    // stay distinguishable from a genuine pose at the origin — an un-localized
+    // robot reports (0, 0), and the origin is a real place.
     let (x, y, theta, localized) = state
         .agv_position
         .as_ref()
@@ -249,9 +249,9 @@ pub fn state_to_robot_state_updated(state: &Vda5050State, robot_id: Uuid) -> Rob
         localized,
         mode: operating_mode_from_vda5050(state.operating_mode),
         run_state: run_state_from_vda5050(state.driving),
-        // Carried straight through: the vehicle's own flag, not something we derive
-        // (TASK-166). Keeping it beside the run state is what preserves *what the
-        // robot was doing when it was held*.
+        // Carried straight through: the vehicle's own flag, not something we derive.
+        // Keeping it beside the run state is what preserves *what the robot was doing
+        // when it was held*.
         paused: state.paused,
         fault: fault_from_vda5050(&state.errors, state.safety_state),
         estop_release: estop_release_from_vda5050(state.safety_state),
@@ -265,21 +265,20 @@ pub fn state_to_robot_state_updated(state: &Vda5050State, robot_id: Uuid) -> Rob
         // reconstructed after a fleet restart (ADR-051 D2). Empty (no active order)
         // or a foreign master's non-UUID id parses to `None`.
         executing_task: Uuid::parse_str(&state.order_id).ok(),
-        // VDA5050 cannot carry these (ADR-051 D2, TASK-170 S3): it has no mission
-        // concept (an order is a flat node/edge graph, `orderId` = the task id),
-        // and its `nodeStates` drop off as nodes are traversed rather than naming
-        // finished Probe tasks. So a VDA5050 robot reports no mission and no
-        // completed frontier — this is exactly the expressiveness gap that makes
-        // `FleetPersist` (not robot-reported progress) the recovery path for a
-        // lossy channel (`recovery_policy_for` returns `FleetPersist` for it).
+        // VDA5050 cannot carry these (ADR-051 D2): it has no mission concept (an
+        // order is a flat node/edge graph, `orderId` = the task id), and its
+        // `nodeStates` drop off as nodes are traversed rather than naming finished
+        // Probe tasks. So a VDA5050 robot reports no mission and no completed frontier
+        // — this is exactly the expressiveness gap that makes `FleetPersist` (not
+        // robot-reported progress) the recovery path for a lossy channel (the fleet's
+        // `recovery_policy_for` returns `FleetPersist` for it).
         executing_mission: None,
         completed_tasks: vec![],
-        // No graded alarm list from VDA5050 (B20, ADR-054 D4): the protocol
-        // carries only two error levels (WARNING/FATAL) and no recovery kind, so
-        // it cannot express the grade + `AlarmRecovery` the alarm axis needs. The
-        // one bit it does carry rides `fault` above; conduit is the authority for
-        // the graded detail. Synthesizing an approximate grade from `errors` is a
-        // later increment, not this slice.
+        // No graded alarm list from VDA5050 (ADR-054 D4): the protocol carries only
+        // two error levels (WARNING/FATAL) and no recovery kind, so it cannot express
+        // the grade + `AlarmRecovery` the alarm axis needs. The one bit it does carry
+        // rides `fault` above; conduit is the authority for the graded detail. Nothing
+        // synthesizes an approximate grade from `errors`.
         alarms: vec![],
         extra: None,
     }
@@ -287,11 +286,10 @@ pub fn state_to_robot_state_updated(state: &Vda5050State, robot_id: Uuid) -> Rob
 
 /// Convert the VDA5050 `operatingMode` field to Probe [`RobotModeState`].
 ///
-/// One field to one axis (TASK-166). The flags are **not** read here: before the
-/// split this function took `driving`/`paused` too and `paused: true` returned
-/// early with `Idle` **without looking at the mode at all** — a robot held with
-/// the key turned to manual landed in the ledger as idle, and idle robots get
-/// work assigned to them.
+/// One field to one axis. The `driving` / `paused` flags are **not** read here:
+/// folding `paused: true` into the mode would lose the mode itself — a robot held
+/// with the key turned to manual would land in the ledger as idle, and idle
+/// robots get work assigned to them.
 #[must_use]
 pub const fn operating_mode_from_vda5050(mode: OperatingMode) -> RobotModeState {
     match mode {
@@ -310,7 +308,7 @@ pub const fn operating_mode_from_vda5050(mode: OperatingMode) -> RobotModeState 
 ///
 /// `paused` is **not** read here — it travels as its own flag, so a vehicle held
 /// mid-drive keeps `Navigating` and says `paused: true` beside it. Folding the two
-/// (as this function did before TASK-166) threw away what the robot was doing.
+/// would throw away what the robot was doing.
 ///
 /// The flag cannot distinguish idle from working either, so a stationary robot reads
 /// as [`Idle`](RobotRunState::Idle) — the Fleet knows better from its own task
@@ -332,11 +330,9 @@ pub const fn run_state_from_vda5050(driving: bool) -> RobotRunState {
 /// entry is a fault; warnings are not.
 ///
 /// ⚠ **An emergency stop is not in that list.** The protocol says it in
-/// `safetyState.activeEmergencyStop` (§7.8), and until TASK-166 ③ our state type
-/// had no such field — so a real AGV standing on its emergency stop with no
-/// accompanying error reached the ledger as `None`, `is_available()` said yes, and
-/// **the fleet assigned it work**. `RobotFaultState::EmergencyStop` existed but
-/// only the simulator's interrupt path could produce it.
+/// `safetyState.activeEmergencyStop` (§7.8). A reader of `errors` alone would see
+/// a real AGV standing on its emergency stop with no accompanying error as
+/// healthy, and the fleet would assign it work.
 ///
 /// The emergency stop **outranks** a fatal error when both arrive: they are
 /// cleared by different procedures, and the one that needs a person to walk over
@@ -538,10 +534,9 @@ mod tests {
         }
     }
 
-    /// TASK-166 결함 ⓓ — an emergency-stopped robot used to go out as
-    /// `(Automatic, false)`: **"automatic and fine"**. The mode axis can no longer
-    /// carry a fault, so the only way to state one is `errors`, and `Automatic`
-    /// now means only what it says.
+    /// An emergency-stopped robot must not go out as `(Automatic, false)`:
+    /// **"automatic and fine"**. The mode axis cannot carry a fault, so the only way to
+    /// state one is `errors`, and `Automatic` means only what it says.
     #[test]
     fn a_fault_cannot_be_reported_as_automatic() {
         // The fault axis is not an input to the mode mapping at all — there is no
@@ -581,9 +576,9 @@ mod tests {
         );
     }
 
-    /// TASK-166 결함 ⓑ — ISO 3691-4 defines `maintenance mode` as manual
-    /// operation for maintenance reasons. It is not a fault, and reporting it as
-    /// one sends a person to repair a machine already being serviced.
+    /// ISO 3691-4 defines `maintenance mode` as manual operation for maintenance
+    /// reasons. It is not a fault, and reporting it as one sends a person to repair a
+    /// machine already being serviced.
     #[test]
     fn service_key_is_maintenance_not_a_fault() {
         for mode in [OperatingMode::Service, OperatingMode::TeachIn] {
@@ -595,9 +590,9 @@ mod tests {
         }
     }
 
-    /// TASK-166 결함 ⓐ — `paused: true` used to return `Idle` **without reading
-    /// the mode**, so a robot held with the key turned to manual reached the
-    /// ledger as an idle robot. Idle robots get work assigned to them.
+    /// `paused: true` must not erase the mode: a robot held with the key turned to
+    /// manual must not reach the ledger as an idle robot. Idle robots get work
+    /// assigned to them.
     #[test]
     fn paused_does_not_erase_the_mode() {
         let mut state = sample_state();
@@ -616,8 +611,8 @@ mod tests {
     }
 
     /// The hold and what it interrupted are separate facts, so a robot held
-    /// mid-drive keeps `Navigating`. Folding them (as this mapper did before
-    /// TASK-166) threw away what the robot was doing.
+    /// mid-drive keeps `Navigating`. Folding them would throw away what the robot was
+    /// doing.
     #[test]
     fn a_held_robot_keeps_what_it_was_doing() {
         let mut state = sample_state();
@@ -673,12 +668,12 @@ mod tests {
         );
     }
 
-    // ── TASK-166 ③ ⓐ: the emergency stop arrives at last ────────────
+    // ── Emergency stop via safetyState ─────────────────────────────
 
-    /// 결함 ⓐ — **the defect this slice exists for.** A real AGV standing on its
-    /// emergency stop sends `safetyState`, not an error, and we had no field for
-    /// it: the ledger read `None`, `is_available()` said yes, and the fleet drove
-    /// work at a stopped vehicle. Both release authorities must produce the fault.
+    /// A real AGV standing on its emergency stop sends `safetyState`, not an error.
+    /// Without reading it the ledger reads `None`, the robot looks available, and the
+    /// fleet drives work at a stopped vehicle. Both release authorities must produce
+    /// the fault.
     #[test]
     fn a_real_emergency_stop_reaches_the_ledger() {
         for (wire, expected) in [
@@ -710,7 +705,7 @@ mod tests {
     }
 
     /// A vehicle that never sends `safetyState` must not be reported as
-    /// emergency-stopped — silence is not a claim (D12).
+    /// emergency-stopped — silence is not a claim.
     #[test]
     fn a_silent_vehicle_reports_no_emergency_stop() {
         let mut state = sample_state();
@@ -725,8 +720,8 @@ mod tests {
         assert_eq!(updated.estop_release, None);
     }
 
-    /// D13 — the two clear by different procedures, and the one that needs a
-    /// person to walk over and turn a button is the one to report.
+    /// The two clear by different procedures, and the one that needs a person to
+    /// walk over and turn a button is the one to report.
     #[test]
     fn an_emergency_stop_outranks_a_fatal_error() {
         let mut state = sample_state();
@@ -880,10 +875,10 @@ mod tests {
         );
     }
 
-    /// 이월 A4-a — an AGV that reports a position it has not localized must not
-    /// arrive downstream looking like a robot parked at those coordinates.
-    /// VDA5050 keeps sending x/y/theta in that state; only the flag separates
-    /// "here" from "I don't know yet".
+    /// An AGV that reports a position it has not localized must not arrive
+    /// downstream looking like a robot parked at those coordinates. VDA5050 keeps
+    /// sending x/y/theta in that state; only the flag separates "here" from "I don't
+    /// know yet".
     #[test]
     fn unlocalized_position_is_not_a_pose() {
         let state = Vda5050State {

@@ -48,20 +48,20 @@ message RobotState {
   // execution state that survives a fleet restart (ADR-051 D2). Empty when idle.
   string executing_task = 5;      // uuid or empty
   string executing_mission = 6;   // uuid or empty
-  // Tasks of the current mission the robot has already finished (ADR-051 D2,
-  // TASK-170 S3). After a fleet restart this advances the fleet's frontier so
-  // finished legs are not re-run — the mission progress a flat VDA5050 State
-  // cannot carry (its nodeStates drop off as nodes are traversed). Empty in the
-  // common case; a recovering robot lists what it completed while the fleet was down.
+  // Tasks of the current mission the robot has already finished (ADR-051 D2).
+  // After a fleet restart this advances the fleet's frontier so finished legs are
+  // not re-run — the mission progress a flat VDA5050 State cannot carry (its
+  // nodeStates drop off as nodes are traversed). Empty in the common case; a
+  // recovering robot lists what it completed while the fleet was down.
   repeated string completed_tasks = 7;  // uuids
-  // The robot's current active-alarm set (B20, ADR-054) — the detail behind the
+  // The robot's current active-alarm set (ADR-054) — the detail behind the
   // one-bit fault. conduit carries the full grade + recovery kind that a flat
   // VDA5050 State cannot (two error levels, no recovery hint). A snapshot, not a
   // delta: the fleet reconciles this set each frame. Empty when the robot has none.
   repeated Alarm alarms = 8;
 }
 
-// One active alarm a robot reports (B20, ADR-054).
+// One active alarm a robot reports (ADR-054).
 message Alarm {
   string code = 1;      // e.g. estop_activated, motor_overheat
   string grade = 2;     // AlarmGrade name: Caution/Warning/Danger/Emergency/Critical

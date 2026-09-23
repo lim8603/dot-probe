@@ -1,32 +1,27 @@
 //! `conduit` — Probe's native, full-fidelity robot interface adapter (ADR-052).
 //!
-//! A gRPC L0 sibling of the VDA5050 adapter. Where VDA5050 is the compatibility
-//! floor (any standard AGV attaches), conduit is the full-fidelity ceiling: a
-//! [`ConduitAdapter`] declares [`capability::FULL_FIDELITY_STATE`] and its wire
-//! round-trips the robot's executing task and mission — the execution state a
-//! VDA5050 projection drops (ADR-051 §D2). That fidelity is what lets the fleet
-//! recover in-flight work from the robot's report after a restart, with no store
-//! ([`recovery_policy_for`] keys on the capability).
+//! Where VDA5050 is the compatibility floor (any standard AGV attaches), conduit is
+//! the full-fidelity ceiling: its adapters declare [`capability::FULL_FIDELITY_STATE`]
+//! and the wire round-trips the robot's executing task and mission — the execution
+//! state a VDA5050 projection drops (ADR-051 §D2). That fidelity is what lets the
+//! fleet recover in-flight work from the robot's report after a restart, with no
+//! store (the fleet's `recovery_policy_for` keys on the capability).
 //!
-//! **Phase 1 (TASK-171) — MVP tracer.** This crate stands the protocol up over a
-//! real gRPC loopback: the adapter (client) plus a minimal [`ConduitRobotServer`]
-//! (the robot) prove the full-fidelity round-trip end to end. The adapter bridges
-//! async gRPC to the sync [`FleetInterfacePort`] through its own tokio runtime and
-//! `std::sync::mpsc` channels; a production adapter moves that I/O to a dedicated
-//! thread (Phase 2), but the tracer drives it from a plain thread.
+//! The same `pb` contract rides two transports:
 //!
-//! **Phase 2 (B2) — MQTT+protobuf transport (ADR-052 §D6).** [`MqttConduitAdapter`]
-//! is the sibling of [`ConduitAdapter`] over the confirmed production transport:
-//! the same `pb` contract, but the connection direction reverses to robot→broker,
-//! so a roaming robot on a shifting IP stays reachable. Dispatch/state/ack ride
-//! per-robot topics; [`MqttConduitRobot`] is its loopback robot. The broker
-//! ([`rumqttd`](https://docs.rs/rumqttd)) is embeddable — a deployment runs it in
-//! the fleet process (§D6 "zero marginal cost"), and the tracer embeds one too.
-//! Unlike the gRPC tracer, the MQTT adapter drives its event loop on a dedicated
-//! I/O thread, so the sync port methods enqueue and wait on a channel rather than
-//! blocking a fleet tick on a runtime; mTLS (ADR-041) rides a `probe-tls` config.
-//!
-//! [`recovery_policy_for`]: probe_fleet_interface
+//! - **gRPC** — [`ConduitAdapter`] dials a robot that serves the contract
+//!   ([`ConduitRobotServer`] is the loopback one). The adapter bridges async gRPC to
+//!   the sync [`FleetInterfacePort`] through its own tokio runtime and
+//!   `std::sync::mpsc` channels, so `dispatch` blocks the calling thread on the RPC.
+//! - **MQTT + protobuf** (the production transport, ADR-052 §D6) —
+//!   [`MqttConduitAdapter`] and [`MqttConduitRobot`] both dial a broker, so the
+//!   connection direction is robot→broker and a roaming robot on a shifting IP
+//!   stays reachable. Dispatch, state and ack ride per-robot topics. The broker
+//!   ([`rumqttd`](https://docs.rs/rumqttd)) is embeddable: a deployment runs it in
+//!   the fleet process and the tests embed one too. The adapter drives its event
+//!   loop on a dedicated I/O thread, so the sync port methods enqueue and wait on a
+//!   channel instead of blocking a fleet tick on a runtime. mTLS (ADR-041) rides a
+//!   `rustls::ClientConfig` built by `probe-tls`.
 
 use std::sync::{Mutex, mpsc};
 
@@ -39,9 +34,9 @@ use probe_fleet_interface::state::{
 use probe_fleet_interface::types::{AdapterAck, Capabilities, Interrupt, TaskSpec, capability};
 use uuid::Uuid;
 
-/// The tonic-generated `conduit` protocol module. Exempt from the workspace's
-/// clippy pedantic lints — it is generated code, the same exemption
-/// `probe-proto` carries (coding_convention Appendix C.8).
+/// The tonic-generated `conduit` protocol module.
+///
+/// Exempt from the workspace's clippy lints because it is generated code.
 #[allow(clippy::all, clippy::pedantic, clippy::nursery, missing_docs)]
 pub mod pb {
     tonic::include_proto!("conduit");
@@ -128,6 +123,8 @@ impl ConduitAdapter {
             runtime,
             client,
             state_rx: Mutex::new(Some(state_rx)),
+            // Task progress rides the state stream (`executing_task`, `completed_tasks`),
+            // so this port never emits separate task events.
             event_rx: Mutex::new(Some(mpsc::channel().1)),
         })
     }
@@ -159,8 +156,11 @@ fn to_pb_dispatch(task: &TaskSpec) -> pb::DispatchRequest {
 /// Map a wire [`pb::RobotState`] to the port's [`RobotStateUpdated`], carrying
 /// the full-fidelity execution state through: the executing task and mission the
 /// fleet re-pins bindings from, and the completed-task frontier it reconstructs
-/// mission progress from after a restart (ADR-051 D2, TASK-170 S3). Empty wire
-/// strings map to `None`/empty — an idle robot reports nothing to reconcile.
+/// mission progress from after a restart (ADR-051 D2).
+///
+/// Empty or unparsable id strings map to `None` / nothing — an idle robot reports
+/// nothing to reconcile. A robot with an executing task reads as `Navigating`,
+/// otherwise `Idle`.
 fn from_pb_state(msg: &pb::RobotState) -> RobotStateUpdated {
     let robot_id = Uuid::parse_str(&msg.robot_id).unwrap_or_default();
     let mut state = RobotStateUpdated::new(robot_id, msg.x, msg.y, msg.theta, RobotRunState::Idle);
@@ -197,11 +197,11 @@ fn from_pb_state(msg: &pb::RobotState) -> RobotStateUpdated {
     state
 }
 
-/// Parse a conduit `Alarm` into the contract's [`ReportedAlarm`] (B20, ADR-054).
+/// Parse a conduit `Alarm` into the contract's [`ReportedAlarm`] (ADR-054).
 ///
 /// Grade and recovery ride as strings on the wire (the schema is public, so it
-/// stays language-neutral); unknown values fall back the same conservative way
-/// the fleet's own mapper does — an unrecognised grade is a `Warning`, an
+/// stays language-neutral). Unknown values take the same conservative fallbacks the
+/// fleet uses for its own wire alarms: an unrecognised grade is a `Warning`, an
 /// unrecognised recovery is `Auto`.
 fn alarm_from_pb(a: &pb::Alarm) -> ReportedAlarm {
     let grade = match a.grade.as_str() {
@@ -256,7 +256,8 @@ impl FleetInterfacePort for ConduitAdapter {
     }
 
     fn interrupt(&mut self, _interrupt: &Interrupt) -> Result<AdapterAck, AdapterError> {
-        // Phase 1 tracer carries dispatch + state only; interrupts are Phase 2.
+        // The contract has no interrupt message yet: interrupts are acknowledged and
+        // not forwarded to the robot.
         Ok(AdapterAck::Accepted)
     }
 
@@ -298,12 +299,12 @@ pub struct ConduitRobotServer {
     dispatch_seen: watch::Sender<Option<pb::DispatchRequest>>,
     dispatch_rx: watch::Receiver<Option<pb::DispatchRequest>>,
     /// The recovery frontier the robot reports: the mission it is executing and
-    /// the tasks it already finished (ADR-051 D2, TASK-170 S3). Read at each state
-    /// emission; a plain dispatch leaves it empty, [`report_recovery`] fills it.
+    /// the tasks it already finished (ADR-051 D2). Read at each state emission; a
+    /// plain dispatch leaves it empty, [`report_recovery`] fills it.
     ///
     /// [`report_recovery`]: Self::report_recovery
     progress: std::sync::Arc<std::sync::Mutex<(Option<Uuid>, Vec<Uuid>)>>,
-    /// The robot's current active-alarm set (B20, ADR-054), read at each state
+    /// The robot's current active-alarm set (ADR-054), read at each state
     /// emission. Empty until [`report_alarms`](Self::report_alarms) fills it.
     alarms: std::sync::Arc<std::sync::Mutex<Vec<pb::Alarm>>>,
 }
@@ -325,7 +326,7 @@ impl ConduitRobotServer {
         }
     }
 
-    /// Report the robot's current active-alarm set (B20, ADR-054). Drives one
+    /// Report the robot's current active-alarm set (ADR-054). Drives one
     /// `RobotState` emission carrying the set — new codes the fleet will raise,
     /// dropped codes it will clear. Pass an empty vec to clear everything. Call
     /// after [`serve`](Self::serve) has a subscriber.
@@ -338,11 +339,11 @@ impl ConduitRobotServer {
         self.executing.send_modify(|_| {});
     }
 
-    /// Report a restart-recovery frontier (ADR-051 D2, TASK-170 S3): the mission
-    /// the robot is executing and the tasks it already finished, alongside the
-    /// task it is on now. Drives one `RobotState` carrying the full progress the
-    /// fleet reconstructs mission state from — the fidelity a flat VDA5050 State
-    /// cannot express. Call after [`serve`](Self::serve) has a subscriber.
+    /// Report a restart-recovery frontier (ADR-051 D2): the mission the robot is
+    /// executing and the tasks it already finished, alongside the task it is on now.
+    /// Drives one `RobotState` carrying the full progress the fleet reconstructs
+    /// mission state from — the fidelity a flat VDA5050 State cannot express. Call
+    /// after [`serve`](Self::serve) has a subscriber.
     pub fn report_recovery(&self, executing: Uuid, mission: Uuid, completed: Vec<Uuid>) {
         if let Ok(mut p) = self.progress.lock() {
             *p = (Some(mission), completed);
@@ -360,8 +361,11 @@ impl ConduitRobotServer {
         self.dispatch_rx.clone()
     }
 
-    /// Serve this robot on `addr` until the returned handle is dropped. Returns
-    /// the bound address (useful when `addr` uses port 0).
+    /// Serve this robot on `addr` from a spawned task and return the bound address
+    /// (useful when `addr` uses port 0).
+    ///
+    /// The server runs until the tokio runtime that called this shuts down; there is
+    /// no handle to stop it earlier.
     ///
     /// # Errors
     ///
@@ -425,8 +429,8 @@ impl pb::conduit_server::Conduit for ConduitRobotServer {
         let progress = self.progress.clone();
         let alarms = self.alarms.clone();
         // Emit a RobotState every time the executing task changes (and once now).
-        // Each emission reads the recovery frontier (mission + completed tasks)
-        // set by `report_recovery`; a plain dispatch leaves it empty (TASK-170 S3).
+        // Each emission reads the recovery frontier (mission + completed tasks) set by
+        // `report_recovery`; a plain dispatch leaves it empty.
         let stream = WatchStream::new(self.subscribe.clone()).map(move |executing| {
             let (mission, completed) = progress.lock().map_or((None, Vec::new()), |p| p.clone());
             let alarms = alarms.lock().map(|a| a.clone()).unwrap_or_default();
@@ -447,14 +451,14 @@ impl pb::conduit_server::Conduit for ConduitRobotServer {
 
 use tokio_stream::StreamExt as _;
 
-// ── MQTT transport (conduit production transport = B, ADR-052 §D6) ────────
+// ── MQTT transport (production transport, ADR-052 §D6) ──────────────────
 //
-// The same `pb` contract as the gRPC adapter above — only the transport swaps
-// (§D6 "adapter axis = transport"). The decisive difference is the connection
-// direction: gRPC has the fleet dial the robot (robot = server), so the fleet
-// must know the robot's address; MQTT has both the fleet and the robot dial a
-// broker, so a roaming robot on a shifting IP (5G / Wi-Fi, a DHCP Class-B
-// subnet) stays reachable — it connects out, the fleet never dials in.
+// The same `pb` contract as the gRPC adapter above — only the transport swaps.
+// The decisive difference is the connection direction: gRPC has the fleet dial the
+// robot (robot = server), so the fleet must know the robot's address; MQTT has both
+// the fleet and the robot dial a broker, so a roaming robot on a shifting IP
+// (5G / Wi-Fi, a DHCP Class-B subnet) stays reachable — it connects out, the fleet
+// never dials in.
 //
 // Topics are per robot: the fleet publishes a dispatch to `conduit/{robot}/cmd`
 // and subscribes to `conduit/{robot}/state`; the robot mirrors it. protobuf is
@@ -485,14 +489,14 @@ fn ack_topic(robot_id: Uuid) -> String {
     format!("conduit/{robot_id}/ack")
 }
 
-/// A conduit robot adapter over MQTT — [`FleetInterfacePort`] with the transport
-/// reversed from [`ConduitAdapter`]'s gRPC (ADR-052 §D6).
+/// A conduit robot adapter over MQTT — [`FleetInterfacePort`] with the connection
+/// direction reversed from [`ConduitAdapter`]'s gRPC (ADR-052 §D6).
 ///
-/// Owns the tokio runtime driving its MQTT client. `connect` establishes the
-/// session and its subscriptions synchronously (failing fast like the gRPC
-/// adapter); a **dedicated I/O thread** then drives the MQTT event loop, forwarding
-/// state reports into the channel `subscribe_state` hands out and dispatch acks
-/// into `ack_rx` that `dispatch` blocks on.
+/// `connect` establishes the session and its subscriptions before returning
+/// (failing fast like the gRPC adapter); a **dedicated I/O thread** with its own
+/// current-thread runtime then drives the MQTT event loop, forwarding state reports
+/// into the channel `subscribe_state` hands out and dispatch acks into `ack_rx`,
+/// which `dispatch` blocks on.
 ///
 /// The event loop lives on one thread of its own (not on a shared multi-thread
 /// runtime), so a fleet fielding many robots pays one I/O thread per channel
@@ -553,9 +557,9 @@ impl MqttConduitAdapter {
     }
 
     /// Connect to the broker over mTLS with `tls` — the production transport
-    /// posture (ADR-041): the robot dials the broker out and both present
+    /// posture (ADR-041): the fleet dials the broker out and both sides present
     /// certificates. Build `tls` from a [`probe_tls::ClientTlsMaterial`] with
-    /// `probe_tls::rustls_client_config` (site CA to verify the broker, plus this
+    /// [`probe_tls::rustls_client_config`] (site CA to verify the broker, plus this
     /// fleet's client identity). Otherwise identical to [`connect`](Self::connect).
     ///
     /// # Errors
@@ -563,9 +567,6 @@ impl MqttConduitAdapter {
     /// Returns [`AdapterError::NotConnected`] if the broker is unreachable, the
     /// TLS handshake fails (e.g. the broker rejects a missing/untrusted client
     /// certificate), or the initial subscription fails.
-    ///
-    /// [`probe_tls::ClientTlsMaterial`]: https://docs.rs/probe-tls
-    /// [`probe_tls::rustls_client_config`]: https://docs.rs/probe-tls
     pub fn connect_mtls(
         broker_host: String,
         broker_port: u16,
@@ -694,6 +695,8 @@ impl MqttConduitAdapter {
             capabilities,
             client,
             state_rx: Mutex::new(Some(state_rx)),
+            // Task progress rides the state stream (`executing_task`, `completed_tasks`),
+            // so this port never emits separate task events.
             event_rx: Mutex::new(Some(mpsc::channel().1)),
             ack_rx: Mutex::new(ack_rx),
             _shutdown: shutdown_tx,
@@ -758,7 +761,8 @@ impl FleetInterfacePort for MqttConduitAdapter {
     }
 
     fn interrupt(&mut self, _interrupt: &Interrupt) -> Result<AdapterAck, AdapterError> {
-        // Phase 2 tracer carries dispatch + state only; interrupts are a later slice.
+        // The contract has no interrupt message yet: interrupts are acknowledged and
+        // not forwarded to the robot.
         Ok(AdapterAck::Accepted)
     }
 
@@ -779,10 +783,10 @@ impl FleetInterfacePort for MqttConduitAdapter {
     }
 }
 
-/// The robot's live execution frontier (ADR-051 D2, TASK-170): the task and
-/// mission it is on now and the tasks of that mission it already finished. A plain
-/// dispatch advances it; on reconnect the robot re-announces it so a restarted
-/// fleet reconciles the binding instead of re-dispatching (the MQTT sibling of
+/// The robot's live execution frontier (ADR-051 D2): the task and mission it is
+/// on now and the tasks of that mission it already finished. A plain dispatch
+/// advances it; on reconnect the robot re-announces it so a restarted fleet
+/// reconciles the binding instead of re-dispatching (the MQTT sibling of
 /// [`ConduitRobotServer::report_recovery`]). Empty = idle.
 #[derive(Default, Clone)]
 struct Frontier {
@@ -795,7 +799,7 @@ impl Frontier {
     /// Advance the frontier as the robot takes `task` within `mission`: within the
     /// same mission the task it was on becomes a finished leg; a new mission resets
     /// the finished-leg list. This is how accepted dispatches build the frontier a
-    /// reconnect re-announces (ADR-051 D2, TASK-170).
+    /// reconnect re-announces.
     fn advance(&mut self, task: String, mission: String) {
         if self.executing_mission == mission {
             if !self.executing_task.is_empty() {
@@ -813,7 +817,7 @@ impl Frontier {
 /// Build a `RobotState` report for the MQTT robot — an idle report when the
 /// frontier is empty, an executing/recovery report otherwise. Carries the mission
 /// frontier (`executing_mission` + finished tasks, ADR-051 D2 — the fidelity a
-/// flat VDA5050 State drops), the pose, and any standing alarms (B20 · ADR-054).
+/// flat VDA5050 State drops), the pose, and any standing alarms (ADR-054).
 fn robot_state(
     robot_id: Uuid,
     pose: (f64, f64, f64),
@@ -833,8 +837,8 @@ fn robot_state(
     }
 }
 
-/// A minimal conduit robot over MQTT — the loopback robot for the B2 tracer, the
-/// MQTT sibling of [`ConduitRobotServer`].
+/// A minimal conduit robot over MQTT — the MQTT sibling of
+/// [`ConduitRobotServer`], used by the tests and the `conduit-robot` binary.
 ///
 /// It connects to the broker, subscribes to its command topic, and on each
 /// dispatch acks it (accept or reject) on the ack topic; on accept it also
@@ -851,16 +855,16 @@ pub struct MqttConduitRobot {
     /// Pose the robot reports as its initial idle state on connect, so the fleet
     /// sees it as a localized, available robot before any task arrives.
     start_pose: (f64, f64, f64),
-    /// Active alarms this robot reports as standing (B20 · ADR-054). They ride
-    /// the state topic — the initial idle report and every reconnect re-announce
-    /// — so the fleet's `AlarmManager` raises them and they stand until the robot
-    /// reports an empty set. Empty = no alarm.
+    /// Active alarms this robot reports as standing (ADR-054). They ride the state
+    /// topic — the initial idle report and every reconnect re-announce — so the
+    /// fleet's `AlarmManager` raises them and they stand until the robot reports an
+    /// empty set. Empty = no alarm.
     alarms: Vec<pb::Alarm>,
-    /// The execution frontier the robot starts already holding (ADR-051 D2,
-    /// TASK-170). Empty in the common case — a fresh robot is idle and builds its
-    /// frontier from the dispatches it accepts. A restart drill seeds it so the
-    /// robot presents as already in-flight the moment it connects, exercising the
-    /// re-announce path deterministically ([`executing`](Self::executing)).
+    /// The execution frontier the robot starts already holding (ADR-051 D2).
+    /// Empty in the common case — a fresh robot is idle and builds its frontier from
+    /// the dispatches it accepts. A restart drill seeds it so the robot presents as
+    /// already in-flight the moment it connects, exercising the re-announce path
+    /// deterministically ([`executing`](Self::executing)).
     start_frontier: Frontier,
     dispatch_seen: watch::Sender<Option<pb::DispatchRequest>>,
     dispatch_rx: watch::Receiver<Option<pb::DispatchRequest>>,
@@ -882,13 +886,12 @@ impl MqttConduitRobot {
         }
     }
 
-    /// Seed the execution frontier this robot holds on connect (ADR-051 D2,
-    /// TASK-170): the task and mission it is already executing and the tasks of
-    /// that mission it already finished. The robot re-announces this frontier on
-    /// every reconnect, so a fleet that restarts under a mid-flight robot recovers
-    /// the binding from the report and reconciles it instead of re-dispatching.
-    /// The natural path builds the same frontier from accepted dispatches; this
-    /// seeds it up front so a restart drill is deterministic.
+    /// Seed the execution frontier this robot holds on connect (ADR-051 D2): the
+    /// task and mission it is already executing and the tasks of that mission it
+    /// already finished. The robot re-announces this frontier on every reconnect, so a
+    /// fleet that restarts under a mid-flight robot recovers the binding from the
+    /// report and reconciles it instead of re-dispatching. Accepted dispatches build
+    /// the same frontier; this seeds it up front so a restart drill is deterministic.
     #[must_use]
     pub fn executing(mut self, task: Uuid, mission: Uuid, completed: Vec<Uuid>) -> Self {
         self.start_frontier = Frontier {
@@ -917,12 +920,11 @@ impl MqttConduitRobot {
         self
     }
 
-    /// Report a standing active alarm set (B20 · ADR-054). The alarms ride the
-    /// state topic — the initial idle report and every reconnect re-announce — so
-    /// the fleet's `AlarmManager` raises them and they stand until this robot
-    /// reports an empty set. This is how a real robot latches an E-stop or a fault
-    /// over MQTT (`grade`/`recovery` per conduit §D6); the in-crate gRPC loopback
-    /// robot's [`ConduitRobotServer::report_alarms`] is the streaming equivalent.
+    /// Report a standing active alarm set (ADR-054). The alarms ride the state
+    /// topic — the initial idle report and every reconnect re-announce — so the
+    /// fleet's `AlarmManager` raises them and they stand until this robot reports an
+    /// empty set. The set is fixed for the robot's lifetime; the gRPC loopback
+    /// robot's [`ConduitRobotServer::report_alarms`] can change it while serving.
     #[must_use]
     pub fn with_alarms(mut self, alarms: Vec<pb::Alarm>) -> Self {
         self.alarms = alarms;
@@ -1000,19 +1002,18 @@ impl MqttConduitRobot {
 
         let robot_id = self.robot_id;
 
-        // Report the initial state so the fleet registers this robot. An idle
-        // robot maps to a localized, available report (`from_pb_state` maps an
-        // empty `executing_task` to a localized idle report); the scheduler only
-        // allocates to robots it has heard from, so without this the robot would
-        // sit unheard and never be given a task. A robot seeded mid-flight
-        // announces its frontier instead, so a fleet that restarted under it
-        // recovers the binding from this report (ADR-051 D2, TASK-170).
+        // Report the initial state so the fleet registers this robot. An idle robot
+        // maps to a localized, available report (`from_pb_state` maps an empty
+        // `executing_task` to a localized idle report); the scheduler only allocates to
+        // robots it has heard from, so without this the robot would sit unheard and
+        // never be given a task. A robot seeded mid-flight announces its frontier
+        // instead, so a fleet that restarted under it recovers the binding from this
+        // report (ADR-051 D2).
         let pose = self.start_pose;
         let alarms = self.alarms;
         // The robot's live execution frontier — empty for a fresh robot, seeded by
-        // `executing(..)` for a restart drill. Each accepted dispatch advances it
-        // and each reconnect re-announces it (the MQTT sibling of the gRPC
-        // `ConduitRobotServer::report_recovery`, ADR-051 D2 / TASK-170).
+        // `executing(..)` for a restart drill. Each accepted dispatch advances it and
+        // each reconnect re-announces it.
         let inflight = Arc::new(std::sync::Mutex::new(self.start_frontier));
         let initial = {
             let f = inflight.lock().unwrap_or_else(PoisonError::into_inner);
@@ -1038,17 +1039,16 @@ impl MqttConduitRobot {
             loop {
                 match eventloop.poll().await {
                     Ok(Event::Incoming(Packet::ConnAck(_))) => {
-                        // (Re)connected. A fresh broker (the fleet just restarted)
-                        // has neither our command subscription nor our retained
-                        // state, so re-subscribe and re-announce our current
-                        // frontier. A robot mid-flight re-announces its true
-                        // executing state (task + mission + finished legs), so the
-                        // restarted fleet reconciles the binding from persistence
-                        // and this report (ADR-051 D2 / TASK-170) instead of
-                        // re-dispatching; an idle robot re-announces idle and is
+                        // (Re)connected. A fresh broker (the fleet just restarted) has
+                        // neither our command subscription nor our retained state, so
+                        // re-subscribe and re-announce our current frontier. A robot
+                        // mid-flight re-announces its true executing state (task +
+                        // mission + finished legs), so the restarted fleet reconciles the
+                        // binding from persistence and this report (ADR-051 D2) instead
+                        // of re-dispatching; an idle robot re-announces idle and is
                         // taskable again ("robots stay on, restart the fleet, same
                         // result"). On the very first connect this repeats the
-                        // pre-subscribe above, harmlessly.
+                        // subscription made above, harmlessly.
                         let _ = client.subscribe(&cmd_topic, QoS::AtLeastOnce).await;
                         let report = {
                             let f = inflight.lock().unwrap_or_else(PoisonError::into_inner);
@@ -1125,10 +1125,10 @@ mod tracer {
     use super::*;
     use std::time::{Duration, Instant};
 
-    /// Phase 1 tracer — the full-fidelity execution state round-trips over a
-    /// real gRPC loopback: dispatch a task, and the robot's report (over the
-    /// wire) names it as `executing_task`. That is the field the fleet
-    /// reconstructs a binding from after a restart (ADR-051 D2).
+    /// The full-fidelity execution state round-trips over a real gRPC loopback:
+    /// dispatch a task, and the robot's report (over the wire) names it as
+    /// `executing_task`. That is the field the fleet reconstructs a binding from
+    /// after a restart (ADR-051 D2).
     #[test]
     fn executing_task_round_trips_over_a_real_grpc_loopback() {
         // A dedicated runtime brings the loopback robot up; the adapter owns its
@@ -1174,10 +1174,10 @@ mod tracer {
         assert_eq!(recovered, task_id, "the executing task survived the hop");
     }
 
-    /// Phase 2 (ADR-052 §4) — the port's dispatch extension carries the full
-    /// mission fidelity a flat VDA5050 Order drops (ADR-051 §D2): the mission
-    /// grouping, the DAG dependencies (fan-in/out), and the verbatim source. The
-    /// robot receives all three over the wire.
+    /// The dispatch carries the full mission fidelity a flat VDA5050 Order drops
+    /// (ADR-052 §4, ADR-051 §D2): the mission grouping, the DAG dependencies
+    /// (fan-in/out), the verbatim source and the upstream order's external id. The
+    /// robot receives all of them over the wire.
     #[test]
     fn dispatch_carries_full_mission_fidelity_over_the_wire() {
         let boot = tokio::runtime::Runtime::new().unwrap();
@@ -1235,12 +1235,11 @@ mod tracer {
 
 #[cfg(test)]
 mod mqtt_tracer {
-    //! B2 tracer (ADR-052 §D6) — the conduit contract over MQTT+protobuf, the
-    //! confirmed production transport. Each test stands up an embedded `rumqttd`
-    //! broker in-process (a real deployment embeds it in the fleet), the way the
-    //! gRPC tracer stands up a loopback tonic server, then proves the same
-    //! full-fidelity round-trip rides MQTT with the connection direction reversed
-    //! to robot->broker.
+    //! The conduit contract over MQTT + protobuf, the production transport
+    //! (ADR-052 §D6). Each test stands up an embedded `rumqttd` broker in-process (a
+    //! real deployment embeds it in the fleet), the way the gRPC tracer stands up a
+    //! loopback tonic server, then proves the same full-fidelity round-trip rides MQTT
+    //! with the connection direction reversed to robot->broker.
     use super::*;
     use std::collections::HashMap;
     use std::time::{Duration, Instant};
@@ -1363,11 +1362,10 @@ mod mqtt_tracer {
         );
     }
 
-    /// A standing alarm rides MQTT (B20 · ADR-054): a robot with a latched E-stop
+    /// A standing alarm rides MQTT (ADR-054): a robot with a latched E-stop
     /// carries it on its retained state report, and the adapter recovers the grade
     /// and recovery kind over the wire — the graded, recovery-tagged detail the
-    /// fleet's `AlarmManager` needs, now over the production transport (the gRPC
-    /// tracer's `report_alarms` claim on MQTT).
+    /// fleet's `AlarmManager` needs, over the production transport.
     #[test]
     fn standing_alarm_round_trips_over_mqtt() {
         let port = start_broker();
@@ -1441,12 +1439,11 @@ mod mqtt_tracer {
     }
 
     /// A robot mid-flight re-announces its execution frontier on connect
-    /// (ADR-051 D2, TASK-170): a robot seeded as executing a task within a fan-in
-    /// mission, with two legs already finished, carries the whole frontier on its
-    /// retained state report. This is the live hand-off the drill needs — a fleet
-    /// that restarts under this robot recovers the binding from this report and
-    /// reconciles it (finished legs stay done, the executing leg is pinned) rather
-    /// than re-dispatching. The MQTT sibling of the gRPC `report_recovery` tracer.
+    /// (ADR-051 D2): a robot seeded as executing a task within a mission, with two
+    /// legs already finished, carries the whole frontier on its retained state
+    /// report. A fleet that restarts under this robot recovers the binding from this
+    /// report and reconciles it (finished legs stay done, the executing leg is
+    /// pinned) rather than re-dispatching.
     #[test]
     fn a_seeded_frontier_is_reannounced_on_connect_over_mqtt() {
         let port = start_broker();
@@ -1507,10 +1504,9 @@ mod mqtt_tracer {
     }
 
     /// Accepted dispatches advance the robot's recovery frontier over MQTT
-    /// (ADR-051 D2, TASK-170): a second task in the same mission carries the first
-    /// as a finished leg, so a reconnect after a restart re-announces exactly where
-    /// the robot is — not just the current task but the progress behind it. The
-    /// natural path to the frontier the drill seeds up front.
+    /// (ADR-051 D2): a second task in the same mission carries the first as a
+    /// finished leg, so a reconnect after a restart re-announces exactly where the
+    /// robot is — not just the current task but the progress behind it.
     #[test]
     fn dispatches_advance_the_recovery_frontier_over_mqtt() {
         let port = start_broker();
@@ -1574,10 +1570,10 @@ mod mqtt_tracer {
         );
     }
 
-    /// The port's dispatch fidelity (ADR-052 §4) rides MQTT intact: the mission
-    /// grouping, the DAG dependencies (fan-in/out), and the verbatim source all
+    /// The dispatch fidelity (ADR-052 §4) rides MQTT intact: the mission grouping,
+    /// the DAG dependencies (fan-in/out), the verbatim source and the external id all
     /// reach the robot over the wire — the same fidelity the gRPC tracer proves,
-    /// now over the production transport.
+    /// over the production transport.
     #[test]
     fn dispatch_carries_full_mission_fidelity_over_mqtt() {
         let port = start_broker();
@@ -1683,13 +1679,12 @@ mod mqtt_tracer {
 
 #[cfg(test)]
 mod mqtt_mtls_tracer {
-    //! B2 mTLS tracer (ADR-052 §D6, ADR-041) — the conduit MQTT transport with
-    //! transport security. A throwaway site PKI (CA + server + client leaves) is
-    //! issued with probe-tls's issuer, the embedded broker requires client certs
-    //! (mTLS), and both the fleet adapter and the robot dial out presenting their
-    //! client identity. Proves the full-fidelity round-trip holds over mTLS, and
-    //! that a client without a certificate is refused — the security is enforced,
-    //! not decorative.
+    //! The conduit MQTT transport with mTLS (ADR-052 §D6, ADR-041). A throwaway
+    //! site PKI (CA + server + client leaves) is issued with probe-tls's issuer, the
+    //! embedded broker requires client certs, and both the fleet adapter and the
+    //! robot dial out presenting their client identity. Proves the full-fidelity
+    //! round-trip holds over mTLS, and that a client without a certificate is
+    //! refused — the security is enforced, not decorative.
     use super::*;
     use std::time::{Duration, Instant};
 

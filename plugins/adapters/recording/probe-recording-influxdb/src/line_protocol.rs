@@ -13,9 +13,9 @@
 //! - string field values: wrapped in `"`, escaping `"` and `\`
 //!
 //! Field type suffixes: integer `i`, unsigned `u`, boolean `t`/`f`,
-//! float none, string quoted. The timestamp is emitted verbatim — the
-//! sink configures `InfluxDB` `precision=ms`, so the millisecond value maps
-//! directly.
+//! float none, string quoted. The timestamp is emitted verbatim, so it must
+//! match the sink's write precision — [`InfluxConfig::new`](crate::InfluxConfig::new)
+//! defaults to `precision=ms`, which matches the millisecond `timestamp_ms`.
 
 use probe_recording::{FieldValue, RecordPoint, RecordingError};
 

@@ -47,10 +47,10 @@ pub struct StubRobot {
     // Runtime
     pub(crate) battery: f64,
     /// What this robot is doing. **Not its operating mode** — a simulated robot
-    /// has no physical key, so it is always automatic (TASK-166).
+    /// has no physical key, so it is always automatic.
     pub(crate) run_state: RobotRunState,
-    /// Whether the robot is held by an interrupt. Separate axis (TASK-166) — the
-    /// run state survives the hold, so resuming needs no guess.
+    /// Whether the robot is held by an interrupt. A separate axis — the run state
+    /// survives the hold, so resuming needs no guess.
     pub(crate) paused: bool,
     /// Reported abnormality — set by an emergency stop and sticky afterwards.
     pub(crate) fault: RobotFaultState,
@@ -66,11 +66,11 @@ pub(crate) struct ActiveTask {
     pub target_x: f64,
     pub target_y: f64,
     /// Remaining route waypoints (world coords, final point included) when the
-    /// dispatcher attached a `route_points` parameter (B11). Empty = legacy
-    /// straight-line drive to `target_x`/`target_y`. Following the chain makes
-    /// the sim's *travelled* trail bend through the corridors the fleet
-    /// planned — a straight-line sim under a bent plan would paint the console
-    /// trail through walls the route was computed to avoid.
+    /// dispatcher attached a `route_points` parameter. Empty = straight-line drive
+    /// to `target_x`/`target_y`. Following the chain makes the sim's *travelled*
+    /// trail bend through the corridors the fleet planned — a straight-line sim
+    /// under a bent plan would paint the console trail through walls the route was
+    /// computed to avoid.
     pub waypoints: VecDeque<(f64, f64)>,
     /// How many waypoints the route started with (progress denominator).
     pub waypoints_total: usize,
@@ -110,18 +110,19 @@ impl StubRobot {
         }
     }
 
-    /// Accept a dispatched task. Returns `false` if already busy.
+    /// Accept a dispatched task. Returns `false` when the robot already has a task
+    /// or reports a fault.
     pub fn accept_task(&mut self, task: &TaskSpec) -> bool {
-        // TASK-166: refuse unless the robot is normal — a task in hand or any
-        // reported fault closes the door. Stated positively so a new fault
-        // variant does not need to be remembered here.
+        // Refuse unless the robot is normal — a task in hand or any reported fault
+        // closes the door. Stated positively so a new fault variant does not need to
+        // be remembered here.
         if self.current_task.is_some() || !self.fault.is_clear() {
             return false;
         }
 
         let waypoints = Self::parse_route_points(task);
-        // A routed task's destination is the route's last point — the
-        // `target_x`/`target_y` parameters stay the legacy straight-line path.
+        // A routed task's destination is the route's last point; without a route
+        // the `target_x`/`target_y` parameters give a straight-line path.
         let (target_x, target_y) = waypoints
             .back()
             .copied()
@@ -155,8 +156,8 @@ impl StubRobot {
                     || self.run_state == RobotRunState::Working
                 {
                     self.velocity = 0.0;
-                    // The run state is **kept** and the hold is a flag (TASK-166),
-                    // so resuming needs no guess about what it was doing.
+                    // The run state is **kept** and the hold is a flag, so resuming needs no
+                    // guess about what it was doing.
                     self.paused = true;
                 }
             }
@@ -166,8 +167,8 @@ impl StubRobot {
             }
             Interrupt::EmergencyStop => {
                 self.velocity = 0.0;
-                // An emergency stop is a fault, not a mode and not a run state
-                // (TASK-166). The robot stops doing anything and says why.
+                // An emergency stop is a fault, not a mode and not a run state. The robot
+                // stops doing anything and says why.
                 self.fault = RobotFaultState::EmergencyStop;
                 self.run_state = RobotRunState::Idle;
                 if let Some(task) = self.current_task.take() {
@@ -204,8 +205,8 @@ impl StubRobot {
     /// Advance the simulation by `delta_ms` milliseconds.
     ///
     /// Produces events in `pending_events` that the caller should drain.
-    // SAFETY: `delta_ms` is a simulation tick interval (typically ≤ 10^4 ms);
-    // `f64` mantissa (2^52 ≈ 4.5×10^15) loses no precision.
+    // `delta_ms` is a simulation tick interval (typically <= 10^4 ms), far below
+    // the 2^52 an `f64` mantissa holds exactly.
     #[allow(clippy::cast_precision_loss)]
     pub fn tick(&mut self, delta_ms: u64) {
         if delta_ms == 0 {
@@ -251,8 +252,8 @@ impl StubRobot {
 
     // ── Private ─────────────────────────────────────────────────────
 
-    // SAFETY: `delta_ms` is a simulation tick interval (typically ≤ 10^4 ms);
-    // `f64` mantissa (2^52 ≈ 4.5×10^15) loses no precision.
+    // `delta_ms` is a simulation tick interval (typically <= 10^4 ms), far below
+    // the 2^52 an `f64` mantissa holds exactly.
     #[allow(clippy::cast_precision_loss)]
     fn tick_navigate(&mut self, delta_ms: u64) {
         let Some(task) = self.current_task.as_mut() else {
@@ -327,7 +328,9 @@ impl StubRobot {
         task.elapsed_ms += delta_ms;
         self.velocity = 0.0;
 
-        // Work tasks complete after a fixed duration (3000ms + rng jitter).
+        // A work task completes after 3000 ms plus a jitter below 1000 ms. The jitter
+        // is drawn again on every tick, so completion lands somewhere between 3000 and
+        // 4000 ms of elapsed time.
         let work_duration_ms = 3000 + u64::from(self.rng.next_u32_below(1000));
 
         if task.elapsed_ms >= work_duration_ms {
@@ -337,9 +340,8 @@ impl StubRobot {
             self.pending_events
                 .push(SimEvent::TaskCompleted { task_id });
         } else {
-            // SAFETY: `elapsed_ms` and `work_duration_ms` are ms counters
-            // bounded by the 3000ms + ≤1000ms jitter work duration; far
-            // below `f64` mantissa (2^52).
+            // `elapsed_ms` and `work_duration_ms` stay below the 4000 ms work bound, far
+            // below the 2^52 an `f64` mantissa holds exactly.
             #[allow(clippy::cast_precision_loss)]
             let progress = task.elapsed_ms as f64 / work_duration_ms as f64;
             self.pending_events.push(SimEvent::TaskProgress {
@@ -366,8 +368,8 @@ impl StubRobot {
         });
     }
 
-    /// The dispatcher-attached route as world coordinates (`route_points`,
-    /// B11). Malformed or absent → empty (legacy straight-line behaviour).
+    /// The dispatcher-attached route as world coordinates (`route_points`).
+    /// Malformed or absent → empty (straight-line behaviour).
     fn parse_route_points(task: &TaskSpec) -> VecDeque<(f64, f64)> {
         let Some(serde_json::Value::Array(points)) = task.parameters.get("route_points") else {
             return VecDeque::new();
@@ -532,9 +534,9 @@ mod tests {
         let x_before = robot.x;
 
         robot.handle_interrupt(&Interrupt::Pause);
-        // TASK-166 — the hold is its own axis, so the run state survives it. That
-        // is what lets Resume put the robot back without guessing, and it keeps
-        // "held mid-drive" distinguishable from "held mid-work".
+        // The hold is its own axis, so the run state survives it. That is what lets
+        // Resume put the robot back without guessing, and it keeps "held mid-drive"
+        // distinguishable from "held mid-work".
         assert!(robot.paused);
         assert_eq!(robot.run_state, RobotRunState::Navigating);
         assert!(
@@ -559,8 +561,8 @@ mod tests {
         robot.drain_events();
 
         robot.handle_interrupt(&Interrupt::EmergencyStop);
-        // TASK-166 — an emergency stop is a fault, and the robot stops doing
-        // anything. Two axes, two assertions.
+        // An emergency stop is a fault, and the robot stops doing anything. Two axes,
+        // two assertions.
         assert_eq!(robot.fault, RobotFaultState::EmergencyStop);
         assert_eq!(robot.run_state, RobotRunState::Idle);
         assert!(robot.current_task.is_none());

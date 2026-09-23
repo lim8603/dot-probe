@@ -1,9 +1,9 @@
-//! `conduit-robot` — a real out-of-process conduit robot (ADR-053, TASK-067 slice B).
+//! `conduit-robot` — a real out-of-process conduit robot (ADR-053).
 //!
 //! Connects to the fleet's MQTT broker, subscribes to its command topic, and on
 //! each dispatch acks (accept/reject) and reports the accepted task as its
 //! `executing_task` — the minimal robot the conduit protocol's fidelity round
-//! trip needs. Unlike the in-crate loopback robot the B2 tracer drives, this is a
+//! trip needs. Unlike the in-crate loopback robot the tests drive, this is a
 //! separate OS process reaching the fleet only through the broker (robot→broker,
 //! the reversed connection direction of ADR-052 §D6).
 //!
@@ -17,10 +17,6 @@ use std::time::{Duration, Instant};
 use probe_fleet_interface_conduit::{MqttConduitRobot, pb};
 use uuid::Uuid;
 
-/// Optional standing alarm (B20 · ADR-054) from `CONDUIT_ROBOT_ALARM`, formatted
-/// `code|grade|message|recovery` (e.g. `estop_activated|Emergency|E-stop|Manual`).
-/// Unknown grade/recovery are normalized by the fleet's `alarm_from_pb`. Unset or
-/// empty = no alarm.
 type BoxErr = Box<dyn std::error::Error + Send + Sync>;
 
 /// Pose the robot reports on connect (`CONDUIT_ROBOT_START_X/Y/THETA`, default 0)
@@ -40,7 +36,7 @@ fn start_pose_from_env() -> Result<(f64, f64, f64), BoxErr> {
     ))
 }
 
-/// Optional seeded execution frontier (ADR-051 D2, TASK-170) from
+/// Optional seeded execution frontier (ADR-051 D2) from
 /// `CONDUIT_ROBOT_EXECUTING_TASK` / `CONDUIT_ROBOT_EXECUTING_MISSION` /
 /// `CONDUIT_ROBOT_COMPLETED_TASKS` (comma-separated uuids). Presents the robot as
 /// already mid-flight the moment it connects, so a restart drill re-announces a
@@ -78,6 +74,11 @@ fn executing_from_env() -> Result<Option<(Uuid, Uuid, Vec<Uuid>)>, BoxErr> {
     }
 }
 
+/// Optional standing alarm (ADR-054) from `CONDUIT_ROBOT_ALARM`, formatted
+/// `code|grade|message|recovery` (e.g. `estop_activated|Emergency|E-stop|Manual`).
+/// Missing parts default to grade `Warning` and recovery `None`; unknown values are
+/// normalized when the fleet-side adapter decodes the alarm. Unset or empty = no
+/// alarm.
 fn alarm_from_env() -> Vec<pb::Alarm> {
     match std::env::var("CONDUIT_ROBOT_ALARM") {
         Ok(spec) if !spec.trim().is_empty() => {
@@ -130,7 +131,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     // otherwise. The fleet's embedded broker requires client certificates when it
     // runs mTLS (ADR-053), so a cert-configured stack must present a client
     // identity here — `client_material` reads PROBE_TLS_CA + PROBE_TLS_CLIENT_CERT
-    // / PROBE_TLS_CLIENT_KEY. This bin is the crate's only probe-tls caller.
+    // / PROBE_TLS_CLIENT_KEY.
     let tls =
         match probe_tls::client_material().map_err(|e| format!("conduit TLS material: {e}"))? {
             Some(material) => Some(
