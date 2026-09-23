@@ -30,7 +30,10 @@ import { useMasterDetailSelection } from '../../hooks/useMasterDetailSelection';
 import { asStringArray, mergeCapabilities, useCapabilityOptions } from './capabilityList';
 import { normalizeChips } from '../../components/chips';
 import { usePermission } from '../auth/usePermission';
-import { type components } from '../../api/types';
+import { ApiError, type components } from '../../api/types';
+import { useAppDispatch } from '../../app/hooks';
+import { notificationEnqueued } from '../ui/uiSlice';
+import EditToggleBar from '../../components/master/EditToggleBar';
 import { ManufacturerFilter, ManufacturerSelect } from './OrganizationField';
 import { useOrganizations, useOrganizationLabel } from './useOrganizations';
 import { ROBOT_KINDS, type RobotKind, drivesFor, familyOf, isFixedKind, robotKindOf, useRobotCatalog } from './robotKind';
@@ -126,6 +129,8 @@ function fmtDim(model: RobotModel): string | null {
  */
 export default function RobotsView() {
   const { t, i18n } = useTranslation('solution');
+  const { t: tc } = useTranslation('common');
+  const dispatch = useAppDispatch();
   const canWrite = usePermission('solution:write');
   const crud = useCrudResource<RobotModel, UpsertRobotModel>('robot-models');
   const grid = useCrudGridModels(crud);
@@ -285,9 +290,9 @@ export default function RobotsView() {
     [t],
   );
 
-  const onSubmit = form.handleSubmit(async (values) => {
+  const bodyOf = (values: ModelFormValues): UpsertRobotModel => {
     const fixed = isFixedKind(values.robot_kind);
-    const body: UpsertRobotModel = {
+    return {
       name: values.name,
       manufacturer_id: values.manufacturer_id,
       robot_kind: values.robot_kind,
@@ -316,171 +321,48 @@ export default function RobotsView() {
         values.multi_load ? values.payload_slots : fromDims(1, 1, 1),
       ) as unknown as UpsertRobotModel['payload_slots'],
     };
-    await edit.submit(body);
+  };
+  const onSubmit = form.handleSubmit(async (values) => {
+    await edit.submit(bodyOf(values));
   });
 
-  const selectedSlots = useMemo(
-    () => (selectedModel ? parseCellArray(selectedModel.payload_slots) : EMPTY_CELL_ARRAY),
-    [selectedModel],
-  );
+  // ── 카드 안 편집 — 초안은 같은 `form`, 「저장」이 PUT(운반물 카드와 같은 낙관적 잠금) ──
+  const [editingFor, setEditingFor] = useState<string | null>(null);
+  const [inlineSaving, setInlineSaving] = useState(false);
+  const editing = !!selectedModel && editingFor === selectedModel.id;
+  const startEdit = () => {
+    if (!selectedModel || !canWrite) return;
+    resetForm(selectedModel);
+    setEditingFor(selectedModel.id);
+  };
+  const saveInline = form.handleSubmit(async (values) => {
+    if (!selectedModel) return;
+    setInlineSaving(true);
+    try {
+      const { data, etag } = await crud.getForEdit(selectedModel.id);
+      if (data.updated_at !== selectedModel.updated_at) {
+        dispatch(notificationEnqueued(tc('crud.conflictTitle'), 'warning'));
+        setEditingFor(null);
+        crud.refresh();
+        return;
+      }
+      await crud.update(selectedModel.id, bodyOf(values), etag);
+      setEditingFor(null);
+    } catch (error) {
+      if (error instanceof ApiError && error.status === 412) {
+        dispatch(notificationEnqueued(tc('crud.conflictTitle'), 'warning'));
+        setEditingFor(null);
+        crud.refresh();
+      }
+    } finally {
+      setInlineSaving(false);
+    }
+  });
 
-  return (
-    <Box sx={{ p: 2, height: '100%', boxSizing: 'border-box' }}>
-      <MasterDetailLayout
-        placeholder={{
-          title: t('robots.detail.placeholderTitle'),
-          description: t('robots.detail.placeholderDescription'),
-        }}
-        list={
-          <CrudTable
-            title={t('robots.title')}
-            titleAdornment={<PageGuide page="robots" />}
-            titleBadge={crud.total}
-            fillHeight
-            columns={columns}
-            rows={crud.items}
-            rowCount={crud.total}
-            loading={crud.loading}
-            {...grid}
-            onRowClick={toggleSelected}
-            selectedRowId={selectedId}
-            toolbarSlot={
-              <>
-                <SearchField placeholder={t('robots.filterPlaceholder')} onChange={onNameFilterChange} />
-                <ManufacturerFilter
-                  organizations={orgs.organizations}
-                  value={crud.query.filters.manufacturer_id ?? ''}
-                  onChange={(value) => crud.patchFilter('manufacturer_id', value)}
-                />
-                <FilterSelect
-                  label={t('robots.columns.kind')}
-                  value={crud.query.filters.robot_kind ?? ''}
-                  onChange={(value) => crud.patchFilter('robot_kind', value)}
-                >
-                  <MenuItem value="">{t('robots.kind.all')}</MenuItem>
-                  {ROBOT_KINDS.map((kind) => (
-                    <MenuItem key={kind} value={kind}>
-                      {t(`robots.kind.${kind}`)}
-                    </MenuItem>
-                  ))}
-                </FilterSelect>
-              </>
-            }
-            onAdd={canWrite ? edit.openCreate : undefined}
-            onEdit={canWrite ? (id) => void edit.openEdit(id) : undefined}
-            onDelete={canWrite ? (id) => void edit.openDelete(id) : undefined}
-            deleteBlockedReason={(row) =>
-              row.is_system
-                ? t('common.deleteBlocked.system')
-                : row.instance_count > 0
-                  ? t('common.deleteBlocked.instances', { count: row.instance_count })
-                  : row.solution_count > 0
-                    ? t('common.deleteBlocked.solutions', { count: row.solution_count })
-                    : null
-            }
-          />
-        }
-        detail={
-          selectedModel ? (
-            <MasterDetailShell
-              title={selectedModel.name}
-              titleAdornment={
-                <Chip size="small" variant="outlined" label={t(`robots.kind.${robotKindOf(selectedModel.robot_kind)}`)} />
-              }
-              subtitle={orgLabel(selectedModel.manufacturer_id)}
-              onEdit={canWrite ? () => void edit.openEdit(selectedModel.id) : undefined}
-              attributes={[
-                {
-                  label: t('organizations.field.manufacturerLabel'),
-                  value: orgLabel(selectedModel.manufacturer_id),
-                },
-                {
-                  label: t('robots.detail.drive'),
-                  value: selectedModel.drive ? t(`robots.drive.${selectedModel.drive}`, selectedModel.drive) : null,
-                },
-                { label: t('robots.detail.dims'), value: fmtDim(selectedModel) },
-                {
-                  label: t('robots.detail.maxPayload'),
-                  value: selectedModel.max_payload_kg == null ? null : `${selectedModel.max_payload_kg} kg`,
-                },
-                { label: t('robots.detail.battery'), value: selectedModel.battery },
-                {
-                  label: t('robots.detail.batteryCycle'),
-                  value:
-                    selectedModel.runtime_min == null && selectedModel.charge_time_min == null
-                      ? null
-                      : t('robots.detail.batteryCycleValue', {
-                          runtime: selectedModel.runtime_min ?? '–',
-                          charge: selectedModel.charge_time_min ?? '–',
-                        }),
-                },
-                { label: t('robots.detail.comm'), value: selectedModel.comm },
-                {
-                  // 접두어 = 모델 > 전역 설정(D6). 비었으면 전역값을 그렇게 말한다.
-                  label: t('robots.detail.serialPrefix'),
-                  value: selectedModel.serial_prefix ?? t('robots.detail.prefixGlobal', { prefix: globalPrefix ?? '' }),
-                },
-                ...(isFixedKind(robotKindOf(selectedModel.robot_kind))
-                  ? [
-                      {
-                        label: t('robots.detail.reach'),
-                        value: selectedModel.reach_mm == null ? null : `${selectedModel.reach_mm} mm`,
-                      },
-                    ]
-                  : []),
-                ...(selectedModel.drive === 'steering'
-                  ? [
-                      {
-                        label: t('robots.detail.turningRadius'),
-                        value:
-                          selectedModel.turning_radius_mm == null ? null : `${selectedModel.turning_radius_mm} mm`,
-                      },
-                    ]
-                  : []),
-                {
-                  label: t('robots.columns.createdAt'),
-                  value: new Date(selectedModel.created_at).toLocaleDateString(i18n.language),
-                },
-              ]}
-              extra={
-                <Stack spacing={1.5}>
-                  <Stack direction="row" spacing={0.5} sx={{ flexWrap: 'wrap', gap: 0.5 }}>
-                    {asStringArray(selectedModel.capabilities).map((c) => (
-                      <Chip key={c} label={c} size="small" color="primary" variant="outlined" />
-                    ))}
-                    {asStringArray(selectedModel.capabilities).length === 0 && (
-                      <Typography variant="caption" color="text.disabled">
-                        {t('robots.detail.noCapabilities')}
-                      </Typography>
-                    )}
-                  </Stack>
-                  <Box>
-                    <Typography variant="subtitle2" sx={{ fontWeight: 600, mb: 0.5 }}>
-                      {t('robots.detail.slots')}
-                    </Typography>
-                    {summarizeCellArray(selectedSlots).count > 0 ? (
-                      <CellArrayField key={selectedModel.id} value={selectedSlots} readOnly />
-                    ) : (
-                      <Typography variant="caption" color="text.disabled">
-                        {t('robots.detail.noSlots')}
-                      </Typography>
-                    )}
-                  </Box>
-                </Stack>
-              }
-            >
-              <RobotInstancePanel key={selectedModel.id} model={selectedModel} canWrite={canWrite} />
-            </MasterDetailShell>
-          ) : null
-        }
-      />
-
-      <CrudEditFormDialog
-        edit={edit}
-        createTitle={t('robots.form.createTitle')}
-        editTitle={t('robots.form.editTitle')}
-        onSubmit={(e) => void onSubmit(e)}
-      >
+  // 생성 다이얼로그와 카드 안 편집이 같은 필드 묶음을 쓴다(규칙 13 · TASK-189 A7) — 모델은 칸이 많고
+  // 셀 배열 · JSON · 능력 칩처럼 격자 칸에 맞지 않는 입력이라, 편집 중에는 카드 본문이 이 폼이 된다.
+  const formFields = (
+    <>
         <Controller
           name="name"
           control={form.control}
@@ -780,6 +662,186 @@ export default function RobotsView() {
             />
           )}
         />
+    </>
+  );
+
+  const selectedSlots = useMemo(
+    () => (selectedModel ? parseCellArray(selectedModel.payload_slots) : EMPTY_CELL_ARRAY),
+    [selectedModel],
+  );
+
+  return (
+    <Box sx={{ p: 2, height: '100%', boxSizing: 'border-box' }}>
+      <MasterDetailLayout
+        placeholder={{
+          title: t('robots.detail.placeholderTitle'),
+          description: t('robots.detail.placeholderDescription'),
+        }}
+        list={
+          <CrudTable
+            title={t('robots.title')}
+            titleAdornment={<PageGuide page="robots" />}
+            titleBadge={crud.total}
+            fillHeight
+            columns={columns}
+            rows={crud.items}
+            rowCount={crud.total}
+            loading={crud.loading}
+            {...grid}
+            onRowClick={toggleSelected}
+            selectedRowId={selectedId}
+            toolbarSlot={
+              <>
+                <SearchField placeholder={t('robots.filterPlaceholder')} onChange={onNameFilterChange} />
+                <ManufacturerFilter
+                  organizations={orgs.organizations}
+                  value={crud.query.filters.manufacturer_id ?? ''}
+                  onChange={(value) => crud.patchFilter('manufacturer_id', value)}
+                />
+                <FilterSelect
+                  label={t('robots.columns.kind')}
+                  value={crud.query.filters.robot_kind ?? ''}
+                  onChange={(value) => crud.patchFilter('robot_kind', value)}
+                >
+                  <MenuItem value="">{t('robots.kind.all')}</MenuItem>
+                  {ROBOT_KINDS.map((kind) => (
+                    <MenuItem key={kind} value={kind}>
+                      {t(`robots.kind.${kind}`)}
+                    </MenuItem>
+                  ))}
+                </FilterSelect>
+              </>
+            }
+            onAdd={canWrite ? edit.openCreate : undefined}
+            onDelete={canWrite ? (id) => void edit.openDelete(id) : undefined}
+            deleteBlockedReason={(row) =>
+              row.is_system
+                ? t('common.deleteBlocked.system')
+                : row.instance_count > 0
+                  ? t('common.deleteBlocked.instances', { count: row.instance_count })
+                  : row.solution_count > 0
+                    ? t('common.deleteBlocked.solutions', { count: row.solution_count })
+                    : null
+            }
+          />
+        }
+        detail={
+          selectedModel ? (
+            <MasterDetailShell
+              title={selectedModel.name}
+              titleAdornment={
+                <Chip size="small" variant="outlined" label={t(`robots.kind.${robotKindOf(selectedModel.robot_kind)}`)} />
+              }
+              subtitle={orgLabel(selectedModel.manufacturer_id)}
+              onEdit={canWrite ? startEdit : undefined}
+              editing={editing}
+              footer={
+                editing ? (
+                  <EditToggleBar
+                    onCancel={() => setEditingFor(null)}
+                    onSave={() => void saveInline()}
+                    saving={inlineSaving}
+                  />
+                ) : undefined
+              }
+              // 편집 중에는 아래 폼이 같은 값을 든다 — 읽기 격자를 두 번 보이지 않는다.
+              attributes={editing ? undefined : [
+                {
+                  label: t('organizations.field.manufacturerLabel'),
+                  value: orgLabel(selectedModel.manufacturer_id),
+                },
+                {
+                  label: t('robots.detail.drive'),
+                  value: selectedModel.drive ? t(`robots.drive.${selectedModel.drive}`, selectedModel.drive) : null,
+                },
+                { label: t('robots.detail.dims'), value: fmtDim(selectedModel) },
+                {
+                  label: t('robots.detail.maxPayload'),
+                  value: selectedModel.max_payload_kg == null ? null : `${selectedModel.max_payload_kg} kg`,
+                },
+                { label: t('robots.detail.battery'), value: selectedModel.battery },
+                {
+                  label: t('robots.detail.batteryCycle'),
+                  value:
+                    selectedModel.runtime_min == null && selectedModel.charge_time_min == null
+                      ? null
+                      : t('robots.detail.batteryCycleValue', {
+                          runtime: selectedModel.runtime_min ?? '–',
+                          charge: selectedModel.charge_time_min ?? '–',
+                        }),
+                },
+                { label: t('robots.detail.comm'), value: selectedModel.comm },
+                {
+                  // 접두어 = 모델 > 전역 설정(D6). 비었으면 전역값을 그렇게 말한다.
+                  label: t('robots.detail.serialPrefix'),
+                  value: selectedModel.serial_prefix ?? t('robots.detail.prefixGlobal', { prefix: globalPrefix ?? '' }),
+                },
+                ...(isFixedKind(robotKindOf(selectedModel.robot_kind))
+                  ? [
+                      {
+                        label: t('robots.detail.reach'),
+                        value: selectedModel.reach_mm == null ? null : `${selectedModel.reach_mm} mm`,
+                      },
+                    ]
+                  : []),
+                ...(selectedModel.drive === 'steering'
+                  ? [
+                      {
+                        label: t('robots.detail.turningRadius'),
+                        value:
+                          selectedModel.turning_radius_mm == null ? null : `${selectedModel.turning_radius_mm} mm`,
+                      },
+                    ]
+                  : []),
+                {
+                  label: t('robots.columns.createdAt'),
+                  value: new Date(selectedModel.created_at).toLocaleDateString(i18n.language),
+                },
+              ]}
+              extra={
+                editing ? undefined : <Stack spacing={1.5}>
+                  <Stack direction="row" spacing={0.5} sx={{ flexWrap: 'wrap', gap: 0.5 }}>
+                    {asStringArray(selectedModel.capabilities).map((c) => (
+                      <Chip key={c} label={c} size="small" color="primary" variant="outlined" />
+                    ))}
+                    {asStringArray(selectedModel.capabilities).length === 0 && (
+                      <Typography variant="caption" color="text.disabled">
+                        {t('robots.detail.noCapabilities')}
+                      </Typography>
+                    )}
+                  </Stack>
+                  <Box>
+                    <Typography variant="subtitle2" sx={{ fontWeight: 600, mb: 0.5 }}>
+                      {t('robots.detail.slots')}
+                    </Typography>
+                    {summarizeCellArray(selectedSlots).count > 0 ? (
+                      <CellArrayField key={selectedModel.id} value={selectedSlots} readOnly />
+                    ) : (
+                      <Typography variant="caption" color="text.disabled">
+                        {t('robots.detail.noSlots')}
+                      </Typography>
+                    )}
+                  </Box>
+                </Stack>
+              }
+            >
+              {editing ? (
+                <Stack spacing={2}>{formFields}</Stack>
+              ) : (
+                <RobotInstancePanel key={selectedModel.id} model={selectedModel} canWrite={canWrite} />
+              )}
+            </MasterDetailShell>
+          ) : null
+        }
+      />
+
+      <CrudEditFormDialog
+        edit={edit}
+        createTitle={t('robots.form.createTitle')}
+        editTitle={t('robots.form.editTitle')}
+        onSubmit={(e) => void onSubmit(e)}
+      >
+        {formFields}
       </CrudEditFormDialog>
 
       <CrudConfirmDeleteDialog edit={edit} />

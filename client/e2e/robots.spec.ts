@@ -107,14 +107,14 @@ test('로봇 모델→인스턴스 마스터-디테일 + 셀 배열 + 일괄 추
   await expect(first.getByRole('link', { name: '운영' })).toBeVisible();
   await expect(first.getByRole('link', { name: '소프트웨어에서 관리' })).toBeVisible();
 
-  // 058D 리뷰 회귀: 레퍼런스 행의 편집 아이콘 클릭이 행 선택까지 토글해
-  // 상세 패널을 닫아버리면 안 된다(액션 셀 stopPropagation).
-  await rowByName(page, model).getByRole('button', { name: '편집' }).click();
-  await expect(dialog.getByText('로봇 모델 편집')).toBeVisible();
+  // 편집 = 카드 안(규칙 13 · TASK-189 A7) — 행에는 편집 아이콘이 없고, 머리 「편집」이 카드 본문을 폼으로 바꾼다.
+  await expect(rowByName(page, model).getByRole('button', { name: '편집' })).toHaveCount(0);
+  await page.getByTestId('detail-edit').click();
+  await expect(page.getByTestId('detail-editing')).toBeVisible();
   // 편집 폼이 저장된 셀 배열을 그대로 다시 연다.
-  await expect(dialog.getByText('비활성 1', { exact: true })).toBeVisible();
-  await dialog.getByRole('button', { name: '취소' }).click();
-  await expect(dialog).toBeHidden();
+  await expect(page.getByText('비활성 1', { exact: true })).toBeVisible();
+  await page.getByTestId('edit-toggle-bar').getByRole('button', { name: '취소' }).click();
+  await expect(page.getByTestId('detail-editing')).toBeHidden();
   await expect(page.getByText('인스턴스 (실물 유닛)')).toBeVisible();
   await expect(rowByName(page, serials[0])).toBeVisible();
 
