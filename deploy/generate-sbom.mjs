@@ -48,6 +48,7 @@ const SHIPPED_BINARIES = [
   'fleet-serve',
   'robot-serve',
   'order-sim-serve',
+  'agent-serve',
 ];
 
 function run(cmd, args, cwd) {
