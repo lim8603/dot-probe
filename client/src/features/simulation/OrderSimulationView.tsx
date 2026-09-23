@@ -31,6 +31,7 @@ import { useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import EmptyState from '../../components/EmptyState';
 import ConfirmDeleteDialog from '../../components/CrudForm/ConfirmDeleteDialog';
+import RowIconButton from '../../components/CrudTable/RowIconButton';
 import { localClock } from '../fleet/fleetRewind';
 import {
   useOrderSim,
@@ -565,22 +566,21 @@ function ScheduleRow({
           : `${schedule.published}/${schedule.limit}`}
       </TableCell>
       {showActions && (
-        <TableCell align="right" sx={{ p: 0.25, whiteSpace: 'nowrap' }}>
+        <TableCell align="right" sx={{ py: 0.5, px: 1, whiteSpace: 'nowrap' }}>
+          {/* 행 액션 = 기준정보 목록과 같은 28px 테두리 아이콘(icon-map §15 · 뜻은 툴팁 글자). */}
           {editable && (
-            <>
-              <IconButton
-                onClick={() => onEdit(editable)}
-                aria-label={t('schedules.edit', { name: schedule.name })}
-              >
-                <EditIcon sx={{ fontSize: 16 }} />
-              </IconButton>
-              <IconButton
+            <Stack direction="row" spacing={0.5} sx={{ justifyContent: 'flex-end' }}>
+              <RowIconButton title={t('schedules.edit', { name: schedule.name })} onClick={() => onEdit(editable)}>
+                <EditIcon />
+              </RowIconButton>
+              <RowIconButton
+                title={t('schedules.delete', { name: schedule.name })}
+                color="error"
                 onClick={() => onDelete(editable)}
-                aria-label={t('schedules.delete', { name: schedule.name })}
               >
-                <DeleteIcon sx={{ fontSize: 16 }} />
-              </IconButton>
-            </>
+                <DeleteIcon />
+              </RowIconButton>
+            </Stack>
           )}
         </TableCell>
       )}
