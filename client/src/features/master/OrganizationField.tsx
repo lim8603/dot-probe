@@ -1,6 +1,7 @@
 import { MenuItem, TextField } from '@mui/material';
 import { useTranslation } from 'react-i18next';
 import { COMBO_CHEVRON_LEFT_SX } from '../../components/master/fieldStyles';
+import { FilterSelect } from '../../components/master/FilterField';
 import { activeOrganizations, type Organization } from './useOrganizations';
 
 /**
@@ -99,21 +100,14 @@ export function OrganizationFilter({
 }: OrganizationFilterProps) {
   const { t } = useTranslation('solution');
   return (
-    <TextField
-      select
-      size="small"
-      sx={{ minWidth: 180 }}
-      label={label ?? t('organizations.field.label')}
-      value={value}
-      onChange={(e) => onChange(e.target.value)}
-    >
+    <FilterSelect label={label ?? t('organizations.field.label')} value={value} onChange={onChange}>
       <MenuItem value="">{t('organizations.filter.all')}</MenuItem>
       {organizations.map((org) => (
         <MenuItem key={org.id} value={org.id}>
           {org.name}
         </MenuItem>
       ))}
-    </TextField>
+    </FilterSelect>
   );
 }
 
@@ -187,20 +181,13 @@ export function ManufacturerFilter({
 }: ManufacturerFilterProps) {
   const { t } = useTranslation('solution');
   return (
-    <TextField
-      select
-      size="small"
-      sx={{ minWidth: 180 }}
-      label={t('organizations.field.manufacturerLabel')}
-      value={value}
-      onChange={(e) => onChange(e.target.value)}
-    >
+    <FilterSelect label={t('organizations.field.manufacturerLabel')} value={value} onChange={onChange}>
       <MenuItem value="">{t('organizations.filter.allManufacturers')}</MenuItem>
       {organizations.map((org) => (
         <MenuItem key={org.id} value={org.id}>
           {org.name}
         </MenuItem>
       ))}
-    </TextField>
+    </FilterSelect>
   );
 }

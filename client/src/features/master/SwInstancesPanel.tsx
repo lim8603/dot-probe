@@ -45,6 +45,7 @@ import {
   type SwOpsGate,
 } from './swPackageMeta';
 import type { SwPanelProps } from './softwareScope';
+import { FilterSelect, SearchField } from '../../components/master/FilterField';
 
 /**
  * 목록 「상태」는 도형으로 말한다(🧭 6차 23 · icon-map §19) — 원 · 사각 · 삼각 · 플러그 · 물음표가
@@ -400,31 +401,24 @@ export default function SwInstancesPanel({ scope, onDrill }: SwPanelProps) {
                 selectedRowId={selectedId}
                 toolbarSlot={
                   <>
-                    <TextField
-                      size="small"
-                      placeholder={t('software.instances.searchPlaceholder')}
-                      onChange={(e) => onSearchChange(e.target.value.trim())}
-                    />
+                    <SearchField placeholder={t('software.instances.searchPlaceholder')} onChange={onSearchChange} />
                     <OrganizationFilter
                       organizations={organizations}
                       value={crud.query.filters.organization_id ?? ''}
                       onChange={(value) => patchFilter('organization_id', value)}
                     />
-                    <TextField
-                      size="small"
-                      select
+                    <FilterSelect
                       label={t('software.instances.columns.state')}
-                      sx={{ minWidth: 130 }}
                       value={crud.query.filters.state ?? ''}
-                      onChange={(e) => patchFilter('state', e.target.value)}
+                      onChange={(value) => patchFilter('state', value)}
                     >
-                      <MenuItem value="">{t('swPackages.filter.all')}</MenuItem>
+                      <MenuItem value="">{t('swPackages.filter.allStates')}</MenuItem>
                       {SW_INSTANCE_STATES.map((value) => (
                         <MenuItem key={value} value={value}>
                           {t(`software.states.${value}`)}
                         </MenuItem>
                       ))}
-                    </TextField>
+                    </FilterSelect>
                   </>
                 }
               />

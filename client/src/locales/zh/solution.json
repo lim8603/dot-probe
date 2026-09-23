@@ -311,7 +311,9 @@
       "charger_fw": "充电器固件"
     },
     "filter": {
-      "all": "全部"
+      "all": "全部",
+      "allTargets": "全部目标",
+      "allStates": "全部状态"
     },
     "filterPlaceholder": "按名称搜索…",
     "upload": {
@@ -407,7 +409,9 @@
       "organizationRequired": "请选择组织"
     },
     "filter": {
-      "all": "全部"
+      "all": "全部",
+      "allRoles": "全部角色",
+      "allStates": "全部状态"
     },
     "filterPlaceholder": "按用户名搜索…",
     "detail": {

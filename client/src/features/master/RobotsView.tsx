@@ -35,6 +35,7 @@ import { ManufacturerFilter, ManufacturerSelect } from './OrganizationField';
 import { useOrganizations, useOrganizationLabel } from './useOrganizations';
 import { ROBOT_KINDS, type RobotKind, drivesFor, familyOf, isFixedKind, robotKindOf, useRobotCatalog } from './robotKind';
 import { useBatchPrefix } from '../settings/useSettings';
+import { FilterSelect, SearchField } from '../../components/master/FilterField';
 
 type RobotModel = components['schemas']['RobotModel'];
 type UpsertRobotModel = components['schemas']['UpsertRobotModel'];
@@ -342,20 +343,17 @@ export default function RobotsView() {
             onRowClick={toggleSelected}
             selectedRowId={selectedId}
             toolbarSlot={
-              <Stack direction="row" spacing={1}>
-                <TextField
-                  size="small"
-                  placeholder={t('robots.filterPlaceholder')}
-                  onChange={(e) => onNameFilterChange(e.target.value.trim())}
+              <>
+                <SearchField placeholder={t('robots.filterPlaceholder')} onChange={onNameFilterChange} />
+                <ManufacturerFilter
+                  organizations={orgs.organizations}
+                  value={crud.query.filters.manufacturer_id ?? ''}
+                  onChange={(value) => crud.patchFilter('manufacturer_id', value)}
                 />
-                <TextField
-                  select
-                  size="small"
+                <FilterSelect
+                  label={t('robots.columns.kind')}
                   value={crud.query.filters.robot_kind ?? ''}
-                  onChange={(e) => crud.patchFilter('robot_kind', e.target.value)}
-                  slotProps={{ select: { displayEmpty: true } }}
-                  sx={{ minWidth: 120 }}
-                  inputProps={{ 'aria-label': t('robots.columns.kind') }}
+                  onChange={(value) => crud.patchFilter('robot_kind', value)}
                 >
                   <MenuItem value="">{t('robots.kind.all')}</MenuItem>
                   {ROBOT_KINDS.map((kind) => (
@@ -363,13 +361,8 @@ export default function RobotsView() {
                       {t(`robots.kind.${kind}`)}
                     </MenuItem>
                   ))}
-                </TextField>
-                <ManufacturerFilter
-                  organizations={orgs.organizations}
-                  value={crud.query.filters.manufacturer_id ?? ''}
-                  onChange={(value) => crud.patchFilter('manufacturer_id', value)}
-                />
-              </Stack>
+                </FilterSelect>
+              </>
             }
             onAdd={canWrite ? edit.openCreate : undefined}
             onEdit={canWrite ? (id) => void edit.openEdit(id) : undefined}

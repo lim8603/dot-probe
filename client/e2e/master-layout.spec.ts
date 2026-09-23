@@ -102,3 +102,40 @@ test('좁은 목록 패널에서도 툴바 버튼이 세로로 쪼개지지 않�
     `임포트 버튼이 ${Math.round(box!.width)}x${Math.round(box!.height)} px — 높이가 폭을 넘으면 라벨이 세로로 쪼개진 것이다`,
   ).toBeLessThan(box!.width);
 });
+
+/**
+ * 필터 행은 **한 줄**이다(TASK-189 A1). 떠 있는 라벨 콤보가 452 px 목록에서 2~3줄로 꺾이던 자리 —
+ * 꺾여도 요소는 전부 보이므로 뷰별 테스트로는 안 잡힌다. 가장 좁은 폭에서 검색 칸과 콤보의
+ * 세로 중심이 같은지를 잰다.
+ */
+const FILTER_VIEWS = [
+  '/master/robots',
+  '/master/users',
+  '/master/organizations',
+  '/master/equipments',
+  '/master/backgrounds',
+  '/master/job-templates',
+  '/master/work-instructions',
+  '/master/protocols',
+  '/master/payloads',
+  '/solutions',
+];
+
+for (const path of FILTER_VIEWS) {
+  test(`${path} — 필터 행이 한 줄로 선다`, async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await page.goto(path);
+    // 목록 툴바 = 검색 칸을 든 툴바(앱바 툴바에는 입력이 없다).
+    const toolbar = page.locator('.MuiToolbar-root').filter({ has: page.getByRole('textbox') }).first();
+    const controls = toolbar.locator('input[type="text"], [role="combobox"]');
+    await expect(controls.first()).toBeVisible();
+    const centers: number[] = [];
+    for (const control of await controls.all()) {
+      const box = await control.boundingBox();
+      if (box) centers.push(box.y + box.height / 2);
+    }
+    expect(centers.length, `${path}: 필터 컨트롤이 없다`).toBeGreaterThan(0);
+    const spread = Math.max(...centers) - Math.min(...centers);
+    expect(spread, `${path}: 필터 컨트롤 세로 중심 차 ${Math.round(spread)} px — 줄이 꺾였다`).toBeLessThan(4);
+  });
+}

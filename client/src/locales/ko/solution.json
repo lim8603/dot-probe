@@ -311,7 +311,9 @@
       "charger_fw": "충전기 펌웨어"
     },
     "filter": {
-      "all": "전체"
+      "all": "전체",
+      "allTargets": "전체 대상",
+      "allStates": "전체 상태"
     },
     "filterPlaceholder": "이름으로 검색…",
     "upload": {
@@ -407,7 +409,9 @@
       "organizationRequired": "조직을 선택하세요"
     },
     "filter": {
-      "all": "전체"
+      "all": "전체",
+      "allRoles": "전체 역할",
+      "allStates": "전체 상태"
     },
     "filterPlaceholder": "사용자명으로 검색…",
     "detail": {

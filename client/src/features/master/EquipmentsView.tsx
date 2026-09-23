@@ -53,6 +53,7 @@ import { useAppDispatch } from '../../app/hooks';
 import { notificationEnqueued } from '../ui/uiSlice';
 import { ManufacturerFilter, ManufacturerSelect } from './OrganizationField';
 import { useOrganizations, useOrganizationLabel } from './useOrganizations';
+import { SearchField } from '../../components/master/FilterField';
 
 type EquipmentType = components['schemas']['EquipmentType'];
 type UpsertEquipmentType = components['schemas']['UpsertEquipmentType'];
@@ -542,18 +543,14 @@ export default function EquipmentsView() {
             onRowClick={toggle}
             selectedRowId={selectedId}
             toolbarSlot={
-              <Stack direction="row" spacing={1}>
-                <TextField
-                  size="small"
-                  placeholder={t('equipments.filterPlaceholder')}
-                  onChange={(e) => onNameFilterChange(e.target.value.trim())}
-                />
+              <>
+                <SearchField placeholder={t('equipments.filterPlaceholder')} onChange={onNameFilterChange} />
                 <ManufacturerFilter
                   organizations={orgs.organizations}
                   value={crud.query.filters.manufacturer_id ?? ''}
                   onChange={(value) => crud.patchFilter('manufacturer_id', value)}
                 />
-              </Stack>
+              </>
             }
             onAdd={canWrite && ready ? openCreate : undefined}
             // 편집은 카드 안(헤더 「편집」) — 목록 행에는 삭제만.

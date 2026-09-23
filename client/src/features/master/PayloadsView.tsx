@@ -35,6 +35,7 @@ import { usePermission } from '../auth/usePermission';
 import { useAppDispatch } from '../../app/hooks';
 import { notificationEnqueued } from '../ui/uiSlice';
 import { ApiError, type components } from '../../api/types';
+import { SearchField } from '../../components/master/FilterField';
 
 type Payload = components['schemas']['Payload'];
 type UpsertPayload = components['schemas']['UpsertPayload'];
@@ -367,11 +368,7 @@ export default function PayloadsView() {
             onRowClick={toggleSelected}
             selectedRowId={selectedId}
             toolbarSlot={
-              <TextField
-                size="small"
-                placeholder={t('payloads.filterPlaceholder')}
-                onChange={(e) => onNameFilterChange(e.target.value.trim())}
-              />
+              <SearchField placeholder={t('payloads.filterPlaceholder')} onChange={onNameFilterChange} />
             }
             onAdd={canWrite ? openCreate : undefined}
             // 편집은 카드 안(헤더 「편집」) — 목록 행에는 삭제만.

@@ -36,6 +36,7 @@ import { ApiError, type components } from '../../api/types';
 import { OrganizationFilter, OrganizationSelect } from './OrganizationField';
 import { useOrganizations, useOrganizationLabel } from './useOrganizations';
 import { useOrganizationFilter } from './useOrganizationFilter';
+import { SearchField } from '../../components/master/FilterField';
 
 type JobTemplate = components['schemas']['JobTemplate'];
 type UpsertJobTemplate = components['schemas']['UpsertJobTemplate'];
@@ -365,11 +366,7 @@ export default function JobTemplatesView() {
             selectedRowId={selectedId}
             toolbarSlot={
               <>
-                <TextField
-                  size="small"
-                  placeholder={t('jobTemplates.filterPlaceholder')}
-                  onChange={(e) => onNameFilterChange(e.target.value.trim())}
-                />
+                <SearchField placeholder={t('jobTemplates.filterPlaceholder')} onChange={onNameFilterChange} />
                 <OrganizationFilter
                   organizations={orgs.organizations}
                   value={orgFilter.value}

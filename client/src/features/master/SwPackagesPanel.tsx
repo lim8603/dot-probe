@@ -17,6 +17,7 @@ import { OrganizationSelect } from './OrganizationField';
 import { useOrganizations } from './useOrganizations';
 import { SW_TARGET_DEVICE_TYPES, parseOsList, type SwTargetDeviceType } from './swPackageMeta';
 import type { SwPanelProps } from './softwareScope';
+import { FilterSelect, SearchField } from '../../components/master/FilterField';
 
 type SwPackage = components['schemas']['SwPackage'];
 type UpsertSwPackage = components['schemas']['UpsertSwPackage'];
@@ -169,26 +170,19 @@ export default function SwPackagesPanel({ scope, onDrill }: SwPanelProps) {
             selectedRowId={selectedId}
             toolbarSlot={
               <>
-                <TextField
-                  size="small"
-                  placeholder={t('software.packages.filterPlaceholder')}
-                  onChange={(e) => onNameFilterChange(e.target.value.trim())}
-                />
-                <TextField
-                  size="small"
-                  select
-                  value={crud.query.filters.target_device_type ?? ''}
+                <SearchField placeholder={t('software.packages.filterPlaceholder')} onChange={onNameFilterChange} />
+                <FilterSelect
                   label={t('software.packages.columns.target')}
-                  sx={{ minWidth: 150 }}
-                  onChange={(e) => patchFilter('target_device_type', e.target.value)}
+                  value={crud.query.filters.target_device_type ?? ''}
+                  onChange={(value) => patchFilter('target_device_type', value)}
                 >
-                  <MenuItem value="">{t('swPackages.filter.all')}</MenuItem>
+                  <MenuItem value="">{t('swPackages.filter.allTargets')}</MenuItem>
                   {SW_TARGET_DEVICE_TYPES.map((target) => (
                     <MenuItem key={target} value={target}>
                       {t(`swPackages.targets.${target}`)}
                     </MenuItem>
                   ))}
-                </TextField>
+                </FilterSelect>
               </>
             }
             onAdd={

@@ -30,6 +30,7 @@ import { SimulatorSelect } from './RunModeFields';
 import { useSimulatorCandidates } from './runMode';
 import { useMapVersions } from './useMapVersions';
 import SolutionDetailView from './SolutionDetailView';
+import { SearchField } from '../../components/master/FilterField';
 
 type Solution = components['schemas']['Solution'];
 type SolutionRow = components['schemas']['SolutionRow'];
@@ -348,31 +349,29 @@ export default function SolutionsView() {
             }
             selectedRowId={selectedId}
             toolbarSlot={
-              <>
-                <Stack direction="row" spacing={0.5} data-testid="solution-lifecycle-filter">
+              // 시안대로 두 줄 — 상태 칩 줄 · 컨트롤 줄(각 줄은 꺾지 않는다).
+              <Stack spacing={1} sx={{ flex: 1, minWidth: 0 }}>
+                <Stack direction="row" spacing={0.75} data-testid="solution-lifecycle-filter">
                   {LIFECYCLE_FILTERS.map((value) => (
                     <Chip
                       key={value || 'all'}
-                      size="small"
                       clickable
                       label={value ? t(`solutions.lifecycle.${value}`) : t('solutions.filterAll')}
                       color={lifecycleFilter === value ? 'primary' : 'default'}
-                      variant={lifecycleFilter === value ? 'filled' : 'outlined'}
+                      variant="outlined"
                       onClick={() => patchFilter('lifecycle', value)}
                     />
                   ))}
                 </Stack>
-                <OrganizationFilter
-                  organizations={orgs.organizations}
-                  value={orgFilter.value}
-                  onChange={orgFilter.onChange}
-                />
-                <TextField
-                  size="small"
-                  placeholder={t('solutions.filterPlaceholder')}
-                  onChange={(e) => onNameFilterChange(e.target.value.trim())}
-                />
-              </>
+                <Stack direction="row" spacing={1} sx={{ minWidth: 0 }}>
+                  <OrganizationFilter
+                    organizations={orgs.organizations}
+                    value={orgFilter.value}
+                    onChange={orgFilter.onChange}
+                  />
+                  <SearchField placeholder={t('solutions.filterPlaceholder')} onChange={onNameFilterChange} />
+                </Stack>
+              </Stack>
             }
             onAdd={canWrite ? edit.openCreate : undefined}
           />

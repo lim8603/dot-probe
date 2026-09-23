@@ -38,6 +38,7 @@ import {
   useOrganizationReferences,
   type OrganizationReferences,
 } from './useOrganizationReferences';
+import { SearchField } from '../../components/master/FilterField';
 
 type Organization = components['schemas']['Organization'];
 type UpsertOrganization = components['schemas']['UpsertOrganization'];
@@ -246,11 +247,7 @@ export default function OrganizationsView() {
             onRowClick={toggle}
             selectedRowId={selectedId}
             toolbarSlot={
-              <TextField
-                size="small"
-                placeholder={t('organizations.filterPlaceholder')}
-                onChange={(e) => onNameFilterChange(e.target.value.trim())}
-              />
+              <SearchField placeholder={t('organizations.filterPlaceholder')} onChange={onNameFilterChange} />
             }
             onAdd={canWrite ? edit.openCreate : undefined}
             onEdit={canWrite ? (id) => void edit.openEdit(id) : undefined}

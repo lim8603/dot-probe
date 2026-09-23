@@ -311,7 +311,9 @@
       "charger_fw": "Charger firmware"
     },
     "filter": {
-      "all": "All"
+      "all": "All",
+      "allTargets": "All targets",
+      "allStates": "All states"
     },
     "filterPlaceholder": "Search by name…",
     "upload": {
@@ -407,7 +409,9 @@
       "organizationRequired": "Select an organization"
     },
     "filter": {
-      "all": "All"
+      "all": "All",
+      "allRoles": "All roles",
+      "allStates": "All states"
     },
     "filterPlaceholder": "Search by username…",
     "detail": {

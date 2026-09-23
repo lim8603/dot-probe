@@ -53,6 +53,7 @@ import {
   type Protocol,
   type ProtocolBody,
 } from './useProtocols';
+import { FilterSelect, SearchField } from '../../components/master/FilterField';
 
 type UpsertProtocol = components['schemas']['UpsertProtocol'];
 type CloneProtocol = components['schemas']['CloneProtocol'];
@@ -431,20 +432,13 @@ export default function ProtocolsView() {
             onRowClick={toggleSelected}
             selectedRowId={selectedId}
             toolbarSlot={
-              <Stack direction="row" spacing={1} alignItems="center">
-                <TextField
-                  size="small"
-                  placeholder={t('protocols.filterPlaceholder')}
-                  onChange={(e) => onNameFilterChange(e.target.value.trim())}
-                />
+              <>
+                <SearchField placeholder={t('protocols.filterPlaceholder')} onChange={onNameFilterChange} />
                 <OrganizationFilter organizations={organizations.organizations} value={orgFilter.value} onChange={orgFilter.onChange} />
-                <TextField
-                  select
-                  size="small"
-                  sx={{ minWidth: 110 }}
+                <FilterSelect
                   label={t('protocols.columns.medium')}
                   value={crud.query.filters.medium ?? ''}
-                  onChange={(e) => patchFilter('medium', e.target.value)}
+                  onChange={(value) => patchFilter('medium', value)}
                 >
                   <MenuItem value="">{t('protocols.medium.all')}</MenuItem>
                   {PROTOCOL_MEDIA.map((m) => (
@@ -452,8 +446,8 @@ export default function ProtocolsView() {
                       {m}
                     </MenuItem>
                   ))}
-                </TextField>
-              </Stack>
+                </FilterSelect>
+              </>
             }
             onAdd={canWrite ? edit.openCreate : undefined}
             // 편집은 카드 안(헤더 「편집」) — 목록 행에는 삭제만. 표준 템플릿 · 참조가 있는 규약은

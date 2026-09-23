@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Box, Button, Chip, Stack, TextField, Tooltip, Typography } from '@mui/material';
+import { Box, Button, Chip, Stack, Tooltip, Typography } from '@mui/material';
 import type { GridColDef } from '@mui/x-data-grid';
 import { useTranslation } from 'react-i18next';
 import CrudTable from '../../components/CrudTable/CrudTable';
@@ -17,6 +17,7 @@ import { type components } from '../../api/types';
 import SwPackageUploadDialog from './SwPackageUploadDialog';
 import { formatFileSize, parseOsList } from './swPackageMeta';
 import type { SwPanelProps } from './softwareScope';
+import { SearchField } from '../../components/master/FilterField';
 
 type SwRelease = components['schemas']['SwRelease'];
 type SwReleaseDetail = components['schemas']['SwReleaseDetail'];
@@ -180,11 +181,7 @@ export default function SwReleasesPanel({ scope, onDrill }: SwPanelProps) {
             onRowClick={toggle}
             selectedRowId={selectedId}
             toolbarSlot={
-              <TextField
-                size="small"
-                placeholder={t('swPackages.filterPlaceholder')}
-                onChange={(e) => onNameFilterChange(e.target.value.trim())}
-              />
+              <SearchField placeholder={t('swPackages.filterPlaceholder')} onChange={onNameFilterChange} />
             }
             onAdd={
               canRegister

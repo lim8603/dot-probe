@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { Box, Chip, TextField, Typography } from '@mui/material';
+import { Box, Chip, Typography } from '@mui/material';
 import type { GridColDef } from '@mui/x-data-grid';
 import { useTranslation } from 'react-i18next';
 import CrudTable from '../../components/CrudTable/CrudTable';
@@ -17,6 +17,7 @@ import { type components } from '../../api/types';
 import { OrganizationFilter } from './OrganizationField';
 import { useOrganizations } from './useOrganizations';
 import { useOrganizationFilter } from './useOrganizationFilter';
+import { SearchField } from '../../components/master/FilterField';
 
 type WorkInstructionPack = components['schemas']['WorkInstructionPack'];
 type UpsertPack = components['schemas']['UpsertPack'];
@@ -128,11 +129,7 @@ export default function WorkInstructionsView() {
             selectedRowId={selectedId}
             toolbarSlot={
               <>
-                <TextField
-                  size="small"
-                  placeholder={t('workInstructions.filterPlaceholder')}
-                  onChange={(e) => onNameFilterChange(e.target.value.trim())}
-                />
+                <SearchField placeholder={t('workInstructions.filterPlaceholder')} onChange={onNameFilterChange} />
                 <OrganizationFilter
                   organizations={orgs.organizations}
                   value={orgFilter.value}

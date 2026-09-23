@@ -44,6 +44,7 @@ import { type components } from '../../api/types';
 import { OrganizationFilter, OrganizationSelect } from './OrganizationField';
 import { useOrganizations, useOrganizationLabel } from './useOrganizations';
 import { useOrganizationFilter } from './useOrganizationFilter';
+import { FilterSelect, SearchField } from '../../components/master/FilterField';
 
 type User = components['schemas']['User'];
 type CreateUser = components['schemas']['CreateUser'];
@@ -857,38 +858,28 @@ export default function UsersView() {
             selectedRowId={selectedId}
             toolbarSlot={
               <>
-                <TextField
-                  size="small"
-                  placeholder={t('users.filterPlaceholder')}
-                  onChange={(e) => onUsernameFilterChange(e.target.value.trim())}
-                />
-                <TextField
-                  size="small"
-                  select
-                  value={crud.query.filters.role ?? ''}
+                <SearchField placeholder={t('users.filterPlaceholder')} onChange={onUsernameFilterChange} />
+                <FilterSelect
                   label={t('users.columns.role')}
-                  sx={{ minWidth: 120 }}
-                  onChange={(e) => patchFilter('role', e.target.value)}
+                  value={crud.query.filters.role ?? ''}
+                  onChange={(value) => patchFilter('role', value)}
                 >
-                  <MenuItem value="">{t('users.filter.all')}</MenuItem>
+                  <MenuItem value="">{t('users.filter.allRoles')}</MenuItem>
                   {ROLES.map((role) => (
                     <MenuItem key={role} value={role}>
                       {t(`users.roles.${role}`)}
                     </MenuItem>
                   ))}
-                </TextField>
-                <TextField
-                  size="small"
-                  select
-                  value={crud.query.filters.state ?? ''}
+                </FilterSelect>
+                <FilterSelect
                   label={t('users.columns.state')}
-                  sx={{ minWidth: 110 }}
-                  onChange={(e) => patchFilter('state', e.target.value)}
+                  value={crud.query.filters.state ?? ''}
+                  onChange={(value) => patchFilter('state', value)}
                 >
                   <MenuItem value="Active">{t('users.states.Active')}</MenuItem>
                   <MenuItem value="Deleted">{t('users.states.Deleted')}</MenuItem>
-                  <MenuItem value="">{t('users.filter.all')}</MenuItem>
-                </TextField>
+                  <MenuItem value="">{t('users.filter.allStates')}</MenuItem>
+                </FilterSelect>
                 <OrganizationFilter
                   organizations={orgs.organizations}
                   value={orgFilter.value}

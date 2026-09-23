@@ -35,6 +35,7 @@ import { type components } from '../../api/types';
 import { OrganizationFilter, OrganizationSelect } from './OrganizationField';
 import { useOrganizations, useOrganizationLabel } from './useOrganizations';
 import { useOrganizationFilter } from './useOrganizationFilter';
+import { SearchField } from '../../components/master/FilterField';
 
 type BackgroundMap = components['schemas']['Map'];
 type UpsertMap = components['schemas']['UpsertMap'];
@@ -364,12 +365,7 @@ export default function BackgroundsView() {
             toolbarSlot={
               // 다른 여덟 뷰와 같이 **감싸지 않고** 그대로 넘긴다(#113 — `fillHeight` 규칙).
               <>
-                <TextField
-                  size="small"
-                  placeholder={t('backgrounds.filterPlaceholder')}
-                  defaultValue={returned?.name ?? ''}
-                  onChange={(e) => onNameFilterChange(e.target.value.trim())}
-                />
+                <SearchField placeholder={t('backgrounds.filterPlaceholder')} defaultValue={returned?.name ?? ''} onChange={onNameFilterChange} />
                 <OrganizationFilter
                   organizations={orgs.organizations}
                   value={orgFilter.value}

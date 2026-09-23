@@ -295,6 +295,8 @@ function controls(): Theme['components'] {
           '&.MuiChip-filledDefault': { backgroundColor: theme.palette.probe.chipBg, color: theme.palette.probe.chipText },
           '&.MuiChip-filledSuccess': { backgroundColor: theme.palette.probe.fillSuccess, color: theme.palette.probe.textOnSuccess },
           '&.MuiChip-filledWarning': { backgroundColor: theme.palette.probe.fillWarning, color: theme.palette.warning.contrastText },
+          // 고른 필터 칩 · 건수 배지 — 채움이 아니라 옅은 primary 바탕 + primary 외곽선(TASK-189 A1).
+          '&.MuiChip-outlinedPrimary': { backgroundColor: theme.palette.probe.bgSelected },
         }),
         sizeSmall: { height: SZ.chip, fontSize: px(typeStyle.chip.fontSize), borderRadius: R.pill },
         labelSmall: { paddingLeft: 9, paddingRight: 9 },
