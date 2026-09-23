@@ -82,6 +82,10 @@ declare module '@mui/material/Typography' {
   }
 }
 
+/** 글자 단위 꾸밈 = 버튼 · 아이콘이 없는 끝 꾸밈. */
+const UNIT_ADORNMENT = '.MuiInputAdornment-positionEnd:not(:has(button, svg))';
+const REQUIRED_TAG: Record<SupportedLanguage, string> = { ko: '필수', en: 'Required', zh: '必填' };
+
 const MUI_LOCALES: Record<SupportedLanguage, Localization> = { ko: koKR, en: enUS, zh: zhCN };
 const GRID_LOCALES: Record<SupportedLanguage, typeof gridKoKR> = { ko: gridKoKR, en: gridEnUS, zh: gridZhCN };
 
@@ -200,7 +204,7 @@ function typography() {
 }
 
 /** 입력 · 버튼 · 칩 · 메뉴 — 컨트롤 치수. */
-function controls(): Theme['components'] {
+function controls(lang: SupportedLanguage): Theme['components'] {
   return {
     MuiButton: {
       defaultProps: { size: 'small', disableElevation: true },
@@ -254,20 +258,52 @@ function controls(): Theme['components'] {
       },
     },
     MuiOutlinedInput: {
+      // 라벨은 칸 위에 선다(TASK-189 A8) — 외곽선의 라벨 틈을 두지 않는다.
+      defaultProps: { notched: false },
       styleOverrides: {
-        root: ({ theme }) => ({ borderRadius: R.sm, backgroundColor: theme.palette.background.paper }),
+        root: ({ theme }) => ({
+          borderRadius: R.sm,
+          backgroundColor: theme.palette.background.paper,
+          // 글자 단위(㎏ · mm · 분)는 오른쪽 회색 셀이고 값은 오른쪽 끝에 선다(시안 `unitTag` · 규칙 36).
+          [`&.MuiInputBase-adornedEnd:has(> ${UNIT_ADORNMENT})`]: { paddingRight: 0, '& input': { textAlign: 'right' } },
+        }),
         // 34px = 7.5 + 19(=1.5em of 13px) + 7.5 — 폼 입력 · 셀렉트(`control-height`).
         inputSizeSmall: { padding: '7.5px 10px', height: (SZ.control - 15) / 1 },
-        notchedOutline: ({ theme }) => ({ borderColor: theme.palette.divider }),
+        notchedOutline: ({ theme }) => ({ borderColor: theme.palette.divider, '& legend': { display: 'none' } }),
+      },
+    },
+    MuiInputAdornment: {
+      styleOverrides: {
+        positionEnd: ({ theme }) => ({
+          [`&${UNIT_ADORNMENT}`]: {
+            alignSelf: 'stretch',
+            height: 'auto',
+            maxHeight: 'none',
+            margin: `0 0 0 ${SP['2']}px`,
+            padding: '0 10px',
+            borderLeft: `1px solid ${theme.palette.divider}`,
+            borderRadius: `0 ${R.sm}px ${R.sm}px 0`,
+            backgroundColor: theme.palette.probe.bgSubtle,
+            '& .MuiTypography-root': { ...type('label'), fontWeight: 600, color: theme.palette.text.secondary },
+          },
+        }),
       },
     },
     MuiInputLabel: {
+      // 라벨 = 칸 위(12.5 / 600 · 시안 `dlgLabel`) — 떠 있는 라벨이 첫 칸에서 잘리고 칸마다 간격이 갈리던 자리.
+      defaultProps: { shrink: true },
       styleOverrides: {
-        root: { fontSize: px(typeStyle.body.fontSize) },
-        sizeSmall: {
-          '&.MuiInputLabel-outlined': { transform: 'translate(10px, 8px) scale(1)' },
-          '&.MuiInputLabel-outlined.MuiInputLabel-shrink': { transform: 'translate(14px, -8px) scale(0.75)' },
-        },
+        root: ({ theme }) => ({
+          ...type('label'),
+          fontWeight: 600,
+          color: theme.palette.text.secondary,
+          position: 'relative',
+          transform: 'none',
+          marginBottom: SP['1.5'],
+          maxWidth: '100%',
+          '&.Mui-focused': { color: theme.palette.text.secondary },
+          '&.Mui-error': { color: theme.palette.error.main },
+        }),
       },
     },
     MuiFormHelperText: {
@@ -275,8 +311,41 @@ function controls(): Theme['components'] {
         root: ({ theme }) => ({ ...type('help'), color: theme.palette.probe.textFaint, margin: `${SP['0.5']}px 0 0` }),
       },
     },
-    MuiFormLabel: { styleOverrides: { root: { fontSize: px(typeStyle.body.fontSize) } } },
-    MuiFormControlLabel: { styleOverrides: { label: { fontSize: px(typeStyle.body.fontSize) } } },
+    MuiFormLabel: {
+      styleOverrides: {
+        root: ({ theme }) => ({
+          fontSize: px(typeStyle.body.fontSize),
+          // 필수 = 별표가 아니라 글자 태그(시안 `reqMark`).
+          '&.Mui-required::after': {
+            // 대체 텍스트 "" — 보이는 태그일 뿐 접근성 이름(「배경」)에는 섞이지 않는다.
+            content: `"${REQUIRED_TAG[lang]}" / ""`,
+            marginLeft: SP['1.5'],
+            padding: '0 4px',
+            fontSize: 10,
+            fontWeight: 700,
+            lineHeight: 1.5,
+            color: theme.palette.primary.main,
+            border: `1px solid ${theme.palette.primary.main}`,
+            borderRadius: R.xs,
+          },
+        }),
+        asterisk: { display: 'none' },
+      },
+    },
+    MuiFormControlLabel: {
+      styleOverrides: {
+        root: {
+          // 다이얼로그 안 스위치 행 = 라벨 왼쪽 · 스위치 오른쪽(시안 `switchRow`).
+          '.MuiDialogContent-root &:has(.MuiSwitch-root)': {
+            flexDirection: 'row-reverse',
+            justifyContent: 'space-between',
+            marginLeft: 0,
+            marginRight: 0,
+          },
+        },
+        label: { fontSize: px(typeStyle.body.fontSize) },
+      },
+    },
     MuiCheckbox: { defaultProps: { size: 'small' } },
     MuiRadio: { defaultProps: { size: 'small' } },
     MuiSwitch: { defaultProps: { size: 'small' } },
@@ -441,6 +510,9 @@ function surfaces(): Theme['components'] {
       styleOverrides: {
         root: ({ theme }) => ({ '& .MuiBackdrop-root': { backgroundColor: theme.palette.probe.scrim } }),
         paper: { borderRadius: R.xl, boxShadow: shadow['shadow-dialog'] },
+        // 추가 다이얼로그 440 · 폼 560(요청 25 답 2).
+        paperWidthXs: { maxWidth: 440 },
+        paperWidthSm: { maxWidth: 560 },
       },
     },
     MuiDialogTitle: { styleOverrides: { root: { ...type('page-title'), padding: '18px 20px 12px' } } },
@@ -509,12 +581,12 @@ function surfaces(): Theme['components'] {
   };
 }
 
-function themeOptions(mode: PaletteMode) {
+function themeOptions(mode: PaletteMode, lang: SupportedLanguage) {
   return {
     palette: palette(mode),
     typography: typography(),
     shape: { borderRadius: R.sm },
-    components: { ...controls(), ...surfaces() },
+    components: { ...controls(lang), ...surfaces() },
   };
 }
 
@@ -530,7 +602,7 @@ const PAGINATION_TEXT = {
 
 /** 모드 + 언어로 테마 생성 — MUI 코어 로케일과 DataGrid 로케일을 함께 넣는다(페이지네이션 문구가 한국어로 선다). */
 export function createAppTheme(mode: PaletteMode, lang: SupportedLanguage = 'ko'): Theme {
-  return createTheme(themeOptions(mode), MUI_LOCALES[lang] ?? koKR, GRID_LOCALES[lang] ?? gridKoKR, PAGINATION_TEXT);
+  return createTheme(themeOptions(mode, lang), MUI_LOCALES[lang] ?? koKR, GRID_LOCALES[lang] ?? gridKoKR, PAGINATION_TEXT);
 }
 
 export { R as themeRadius, SP as themeSpace, SZ as themeSize };

@@ -387,6 +387,7 @@ export default function SolutionsView() {
 
       {/* 생성 전용(편집은 상세 소관) — edit 상태에 도달하지 않아 두 제목이 같다. */}
       <CrudEditFormDialog
+        narrow
         edit={edit}
         createTitle={t('solutions.form.createTitle')}
         editTitle={t('solutions.form.createTitle')}

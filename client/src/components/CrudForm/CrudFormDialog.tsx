@@ -18,6 +18,8 @@ export interface CrudFormDialogProps {
   onReload?: () => void;
   /** 편집 모드 푸터 좌측 캡션 (예: "마지막 수정: … "). */
   footerCaption?: string;
+  /** 짧은 추가 다이얼로그 — 440. */
+  narrow?: boolean;
   children: ReactNode;
 }
 
@@ -39,6 +41,7 @@ export default function CrudFormDialog({
   conflict = false,
   onReload,
   footerCaption,
+  narrow,
   children,
 }: CrudFormDialogProps) {
   const { t } = useTranslation('common');
@@ -52,6 +55,7 @@ export default function CrudFormDialog({
       busy={saving}
       submitDisabled={conflict}
       footerCaption={footerCaption}
+      narrow={narrow}
       banner={
         conflict && (
           <Alert

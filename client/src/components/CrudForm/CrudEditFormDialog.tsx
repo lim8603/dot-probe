@@ -13,6 +13,8 @@ export interface CrudEditFormDialogProps<
   editTitle: string;
   /** rhf `handleSubmit(onValid)` 래퍼. */
   onSubmit: FormEventHandler<HTMLFormElement>;
+  /** 짧은 추가 다이얼로그 — 440. */
+  narrow?: boolean;
   children: ReactNode;
 }
 
@@ -28,7 +30,7 @@ export interface CrudEditFormDialogProps<
 export default function CrudEditFormDialog<
   T extends { id: string; updated_at: string },
   TUpsert,
->({ edit, createTitle, editTitle, onSubmit, children }: CrudEditFormDialogProps<T, TUpsert>) {
+>({ edit, createTitle, editTitle, onSubmit, narrow, children }: CrudEditFormDialogProps<T, TUpsert>) {
   const { t, i18n } = useTranslation('common');
 
   return (
@@ -37,6 +39,7 @@ export default function CrudEditFormDialog<
       title={edit.dialog === 'edit' ? editTitle : createTitle}
       onSubmit={onSubmit}
       onClose={edit.closeDialog}
+      narrow={narrow}
       saving={edit.saving}
       conflict={edit.conflict}
       onReload={() => void edit.reloadConflicted()}

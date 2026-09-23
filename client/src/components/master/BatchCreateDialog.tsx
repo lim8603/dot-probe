@@ -125,6 +125,7 @@ export default function BatchCreateDialog({
 
   return (
     <FormDialogFrame
+      narrow
       open={open}
       title={t('batch.title', { owner: ownerName })}
       onSubmit={onSubmit}

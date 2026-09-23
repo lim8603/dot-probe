@@ -6,6 +6,7 @@ import {
   Box,
   Button,
   Chip,
+  FormLabel,
   MenuItem,
   Stack,
   Table,
@@ -266,9 +267,9 @@ function RoleChips({
   return (
     <Box>
       {!dense && (
-        <Typography variant="caption" sx={{ fontWeight: 600, color: 'text.secondary' }}>
-          {t('users.form.role')} *
-        </Typography>
+        <FormLabel required component="div" sx={{ typography: 'subtitle2', mb: 0.75 }}>
+          {t('users.form.role')}
+        </FormLabel>
       )}
       <Stack
         direction="row"

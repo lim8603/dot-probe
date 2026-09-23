@@ -1,5 +1,5 @@
 import { useRef, type ReactNode } from 'react';
-import { Alert, Box, Button, Stack, Typography } from '@mui/material';
+import { Alert, Box, Button, FormLabel, Stack, Typography } from '@mui/material';
 import { useTranslation } from 'react-i18next';
 import { InsertDriveFileOutlined as FileIcon, UploadFile as UploadIcon } from '../icons';
 
@@ -37,10 +37,9 @@ export default function FilePickField({
   const input = useRef<HTMLInputElement>(null);
   return (
     <Stack spacing={1}>
-      <Typography variant="caption" sx={{ fontWeight: 600, color: 'text.secondary' }}>
+      <FormLabel required={required} component="div" sx={{ typography: 'subtitle2' }}>
         {label}
-        {required ? ' *' : ''}
-      </Typography>
+      </FormLabel>
       <input
         ref={input}
         type="file"

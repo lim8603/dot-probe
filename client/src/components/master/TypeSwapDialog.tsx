@@ -56,6 +56,7 @@ export default function TypeSwapDialog({
 
   return (
     <FormDialogFrame
+      narrow
       open={open}
       title={title}
       onSubmit={(e) => {

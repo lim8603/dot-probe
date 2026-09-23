@@ -91,6 +91,7 @@ export default function WorkInstructionAddDialog({
 
   return (
     <FormDialogFrame
+      narrow
       open={open}
       title={t('workInstructions.create.title')}
       onSubmit={(e) => void onSubmit(e)}

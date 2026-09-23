@@ -32,6 +32,8 @@ export interface FormDialogFrameProps {
   cancelLabel?: string;
   submitLabel?: string;
   submitDisabled?: boolean;
+  /** 필드가 몇 안 되는 추가 다이얼로그 — 440(폼은 560 · 요청 25 답 2). */
+  narrow?: boolean;
   children: ReactNode;
 }
 
@@ -57,13 +59,14 @@ export default function FormDialogFrame({
   cancelLabel,
   submitLabel,
   submitDisabled = false,
+  narrow = false,
   children,
 }: FormDialogFrameProps) {
   const { t } = useTranslation('common');
   const dimmed = contentDimmed ?? busy;
 
   return (
-    <Dialog open={open} onClose={busy ? undefined : onClose} maxWidth="sm" fullWidth>
+    <Dialog open={open} onClose={busy ? undefined : onClose} maxWidth={narrow ? 'xs' : 'sm'} fullWidth>
       <form onSubmit={onSubmit} noValidate>
         <DialogTitle sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
           {title}

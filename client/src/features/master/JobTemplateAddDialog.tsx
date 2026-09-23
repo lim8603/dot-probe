@@ -95,6 +95,7 @@ export default function JobTemplateAddDialog({
 
   return (
     <FormDialogFrame
+      narrow
       open={open}
       title={t('jobTemplates.form.createTitle')}
       onSubmit={(e) => void onSubmit(e)}
