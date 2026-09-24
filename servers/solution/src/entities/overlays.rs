@@ -1,23 +1,29 @@
-//! `overlays` — 솔루션이 소유한 오버레이 기하 (ADR-020 축1, `domain_model.md`
-//! §Solution/Overlay). 배경(`maps`)은 전역 불변 마스터이고, 그 위에 얹히는
-//! 존·노드·링크·포트·배치는 솔루션 소유다. **레이아웃 = 이 둘의 합성**이며
-//! 레이아웃 편집기(TASK-059)가 편집하는 대상이 이 행이다.
+//! `overlays`: the overlay geometry a solution owns. See ADR-020.
 //!
-//! 오버레이는 솔루션당 1개(1:1)라 컬렉션 CRUD 가 아니라 **단일 문서 GET/PUT**
-//! 이다. 행이 아직 없는 솔루션은 `version: 0` 의 빈 오버레이로 읽히고, 첫
-//! PUT 이 행을 만든다 — 읽기가 쓰기를 유발하지 않게 하려는 의도.
+//! The background (`maps`) is global, immutable master data; the zones, nodes,
+//! links, ports and equipment placements drawn on top of it belong to the
+//! solution. A **layout** is the composition of the two, and the layout editor
+//! edits this row.
 //!
-//! 쓰기는 **draft 전용**(ADR-020: live/retired 번들은 불변, 고치려면 clone).
-//! 가드는 `solutions::update` 선례대로 SQL 술어에 태워 버전 검사와 같은
-//! 원자성을 갖는다.
+//! There is one overlay per solution (1:1), so the API is a **single document
+//! GET/PUT**, not collection CRUD. A solution with no row yet reads as an empty
+//! overlay at `version: 0`, and the first PUT creates the row, so a read never
+//! causes a write.
 //!
-//! **포트는 설비 개체가 소유한다**(ADR-066 Amendment 2). 개체 참조 배치를 저장하면
-//! 그 개체의 포트 목록(`equipments.ports`)이 오버레이 포트로 **하나씩 서고**
-//! (`equipment_port_id` 참조 · [`reconcile_unit_ports`]), 배치가 정하는 것은 접점
-//! 노드 · 방향 · 위치뿐이다. 별칭 · 단 · 통신 ID · `enabled` 는 저장 때 벗기고 읽을 때
-//! 개체에서 채운다(배치의 이름 · 타입과 같은 규칙). 접점 노드는 **선택**이다 —
-//! 켜진 포트의 접점 누락은 승격 게이트(`world_ir`)가 거른다. 다섯 컬렉션 전부
-//! `enabled`(설계값 · 기본 true · ADR-068)를 가진다.
+//! Writes are **draft only**: live and retired bundles are immutable and must be
+//! cloned to change. The guard rides in the SQL predicate, so it is as atomic as
+//! the version check.
+//!
+//! **Ports are owned by the equipment unit** (ADR-066). Saving a placement that
+//! references a unit stands up one overlay port per entry in the unit's port
+//! list (`equipments.ports`), each referencing it through `equipment_port_id`
+//! (`reconcile_unit_ports`); the placement decides only the contact node and
+//! the port's `enabled` override. Label, level, communication ID, direction,
+//! offset and protocol are stripped on save and filled from the unit on read,
+//! the same rule as a placement's name and type. The contact node is
+//! **optional**: an enabled port without one is caught by the promotion gate
+//! (`world_ir`). All five collections carry `enabled` (design value, default
+//! true; ADR-068).
 
 use axum::extract::{Path, State};
 use axum::http::HeaderMap;
@@ -34,52 +40,73 @@ use crate::app::AppState;
 use crate::error::{ApiError, ApiResult};
 use crate::page::{expected_version, json_with_version_etag};
 
-/// 존 분류 — 운영 용도축 6종 (`domain_model` §`ZoneTaxonomy`, #099 개정판).
+/// Zone taxonomy: the six operational-use values. Mirrors `probe_world::ZoneTaxonomy`.
 const ZONE_TAXONOMY: [&str; 6] = ["work", "route", "restricted", "charge", "wait", "safety"];
 
-/// 폴리곤 최소 정점 수 — 2점 이하는 면적이 없어 존이 될 수 없다.
+/// Minimum polygon vertices: two points or fewer enclose no area and cannot be a zone.
 const MIN_POLYGON_VERTICES: usize = 3;
 
-/// 도달 불가 노드를 사유 문구에 몇 개까지 이름으로 적을지. 전부 열거하면 사유가
-/// 화면을 넘긴다 — 앞의 몇 개와 총계면 찾아가기에 충분하다.
+/// How many unreachable nodes a reason names before it falls back to a count.
+/// Listing them all would overflow the screen; the first few plus the total are
+/// enough to find them.
 const UNREACHABLE_SHOWN: usize = 5;
 
+/// A solution's overlay document and its optimistic-lock version.
+///
+/// `version` is 0 for a solution that has never saved one.
 #[derive(Debug, Serialize, FromRow, ToSchema)]
 pub struct Overlay {
     pub solution_id: Uuid,
-    /// `{ "zones": [ { id, name, taxonomy, polygon: [[x, y], ...] } ],
-    ///    "nodes": [ { id, label?, position: { x, y, theta }, constraints? } ],
-    ///    "links": [ { id, from, to, speed_limit?, cost? } ],   — 한 방향 from → to (ADR-072)
+    /// The overlay document:
+    ///
+    /// `{ "zones": [ { id, name, taxonomy, polygon: [[x, y], ...], enabled? } ],
+    ///    "nodes": [ { id, label?, position: { x, y, theta }, constraints?, service_point?,
+    ///                 enabled? } ],
+    ///    "links": [ { id, from, to, speed_limit?, cost?, width?, enabled? } ],
     ///    "ports": [ { id, equip_id?, equipment_port_id?, node_id?, pose?, workspace?,
     ///                 label?, level?, comm_id?, direction?, offset?, direct_comm?,
     ///                 enabled?, equipment_enabled? } ],
     ///    "equipments": [ { id, equipment_id?, label?, equipment_type?, pose, properties?,
-    ///                       enabled? } ] }`
-    /// — 노드·링크·포트·설비 형태는 `probe_world::entity` 캐노니컬을 따른다. 포트가
-    /// `equipment_port_id` 로 개체 포트를 가리키면 `label`·`level`·`comm_id`·`direction`·
-    /// `offset`·`direct_comm` 은 **읽을 때 개체에서 채우고** 저장할 때 벗긴다
-    /// (ADR-066 Amendment 2 · **Amendment 4** · ADR-063 Amendment 1); 없으면 물리만
-    /// 있는 포트로 제 값을 든다. **배치가 쓰는 것은 접점 노드와 「사용」 둘뿐이다**
-    /// (Amendment 4 결정 22). 포트의 「사용」만 두 층이다(ADR-066 Amendment 3): `enabled` = **이 배치의 오버라이드**(있을 때만
-    /// 덮는다 · 저장된다) · `equipment_enabled` = 개체 설계값의 **읽기 전용 파생**.
-    /// 실효값은 `port_enabled` 가 정한다. 나머지 네 컬렉션의 `enabled` 는 설계값
-    /// (없으면 true). 설비는 `equipment_id`(기준정보 개체 참조,
-    /// ADR-062)가 있으면 `label`·`equipment_type`·`properties`·`type_name`·
-    /// `manufacturer_id`·`type_is_system` 을 **읽을 때 채워 주고** 저장할 때 벗긴다;
-    /// 없으면 옛 오버레이(종류 문자열)다. `direct_comm` 은 그 **포트**가 든 규약
-    /// 참조(ADR-063 Amendment 1 결정 8 — 배치는 읽기 전용)로, 읽을 때
-    /// `protocol_name`·`protocol_medium`·`protocol_version`·`protocol_stage_count`·
-    /// `protocol_is_system` 을 채워 주고 저장할 때 벗긴다.
+    ///                      enabled? } ] }`
+    ///
+    /// Coordinates are site metres and `theta` is radians; a link's `speed_limit` is
+    /// m/s and `width` metres; a port's `offset` is mm from the equipment's origin.
+    /// Node, link, port and equipment shapes follow `probe_world::entity`. A link goes
+    /// one way, `from` -> `to` (ADR-072). Unknown top-level keys are kept.
+    ///
+    /// A port with `equipment_port_id` references a port of the placed unit: `label`,
+    /// `level`, `comm_id`, `direction`, `offset` and `direct_comm` are **filled from
+    /// the unit on read** and stripped on save (ADR-066, ADR-063). Without it the port
+    /// is physical only and carries its own values. A placement writes only the
+    /// contact node and `enabled`.
+    ///
+    /// A port's `enabled` has two layers: `enabled` is **this placement's override**
+    /// (stored, applies only when present) and `equipment_enabled` is the unit's
+    /// design value, a **read-only derived** field. The effective value is the
+    /// override, else the design value, else true. The other four collections'
+    /// `enabled` is the design value (absent = true).
+    ///
+    /// An equipment placement with `equipment_id` references a master-data unit
+    /// (ADR-062): `label`, `equipment_type`, `properties`, `type_name`,
+    /// `manufacturer_id` and `type_is_system` are filled on read and stripped on
+    /// save. Without it the placement is a legacy one that carries its own
+    /// `equipment_type` string.
+    ///
+    /// `direct_comm` is the protocol reference the **port** carries (read-only on a
+    /// placement): on read it gains `protocol_name`, `protocol_medium`,
+    /// `protocol_version`, `protocol_stage_count` and `protocol_is_system`, which are
+    /// stripped on save.
     pub data: Value,
     pub version: i32,
 }
 
+/// Body of `PUT /solutions/{id}/overlay`: the whole document, replacing the stored one.
 #[derive(Debug, Deserialize, ToSchema)]
 pub struct UpsertOverlay {
     pub data: Value,
 }
 
-/// `/solutions/{id}/overlay` — 단일 문서 GET/PUT.
+/// `/solutions/{id}/overlay`: single-document GET/PUT.
 pub fn routes() -> Router<AppState> {
     Router::new().route("/solutions/{id}/overlay", get(get_one).put(upsert))
 }
@@ -101,14 +128,15 @@ async fn get_one(State(state): State<AppState>, Path(id): Path<Uuid>) -> ApiResu
     .fetch_optional(&state.pool)
     .await?;
 
-    // 행이 없는 솔루션 = 아직 아무것도 그리지 않은 상태. 404 대신 version 0 의
-    // 빈 오버레이로 답해, 편집기가 "없음"과 "빈 것"을 구분하지 않아도 되게 한다.
+    // A solution with no row has drawn nothing yet. Answer with an empty overlay
+    // at version 0 instead of 404, so the editor need not tell "missing" from
+    // "empty".
     let mut row = row.unwrap_or(Overlay {
         solution_id: id,
         data: json!({ "zones": [] }),
         version: 0,
     });
-    // 개체 참조 배치는 읽을 때 개체·타입의 사실을 입는다 (ADR-062 결정 3).
+    // Placements that reference a unit are dressed in the unit's and type's facts on read.
     enrich(&state.pool, &mut row.data).await?;
     Ok(json_with_version_etag(row.version, row))
 }
@@ -123,20 +151,22 @@ async fn upsert(
     validate(&body.data)?;
     check_refs_exist(&state.pool, &body.data).await?;
     let mut data = body.data;
-    // 개체 참조 배치의 포트는 개체 목록이 정본이다 — 빠진 참조를 세우고 사라진
-    // 참조를 걷은 뒤(멱등), 개체에서 오는 값을 벗기고 저장한다.
+    // The unit's port list is authoritative for a referencing placement: stand up
+    // missing references and drop vanished ones (idempotent), then strip the values
+    // that come from the unit before saving.
     let units = unit_ports(&state.pool, &equipment_refs(&data)).await?;
     reconcile_unit_ports(&mut data, &units)?;
     strip_derived(&mut data);
 
-    // draft 가드는 solutions 를 건 SELECT 가, 버전 검사는 ON CONFLICT 의
-    // WHERE 가 맡는다.
+    // The SELECT over `solutions` carries the draft guard; the ON CONFLICT
+    // WHERE carries the version check.
     //
-    // SELECT 의 마지막 절이 미묘하다: `INSERT ... SELECT` 가 행을 제안하지
-    // **않으면** 충돌 자체가 없어 `DO UPDATE` 도 발화하지 않는다. 그래서 이미
-    // 행이 있는 경우(EXISTS)는 버전 기대값과 무관하게 일단 제안시키고 판정을
-    // ON CONFLICT 로 넘긴다. 행이 없을 때만 "빈 오버레이를 전제한 If-Match"
-    // (없음 또는 0)로 좁혀, stale 한 기대값이 새 행을 만들지 못하게 한다.
+    // The last clause of the SELECT is subtle: if `INSERT ... SELECT` proposes
+    // **no** row, there is no conflict and `DO UPDATE` never fires. So when a row
+    // already exists (EXISTS) the row is proposed regardless of the expected
+    // version, and the verdict is left to ON CONFLICT. Only when no row exists is
+    // the If-Match narrowed to "assumes the empty overlay" (absent or 0), so a
+    // stale expectation cannot create a new row.
     let row = sqlx::query_as::<_, Overlay>(
         "INSERT INTO overlays (solution_id, data)
          SELECT $1, $2 FROM solutions s
@@ -165,9 +195,8 @@ async fn upsert(
     }
 }
 
-/// 가드된 upsert 가 0행을 맞췄을 때의 이유 판별. 되돌릴 수 없는 조건
-/// (없는 솔루션 / draft 아님)이 재시도 가능한 stale 버전보다 우선한다
-/// — `solutions::refusal` 과 같은 규칙.
+/// Why a guarded upsert matched zero rows. The non-retryable conditions
+/// (missing solution, not a draft) take precedence over a retryable stale version.
 async fn refusal(state: &AppState, id: Uuid, expected: Option<i32>) -> ApiError {
     let lifecycle: Option<String> =
         match sqlx::query_scalar("SELECT lifecycle FROM solutions WHERE id = $1")
@@ -183,8 +212,8 @@ async fn refusal(state: &AppState, id: Uuid, expected: Option<i32>) -> ApiError 
         Some(lc) if lc != "draft" => ApiError::Conflict(format!(
             "a {lc} solution refuses overlay edits — clone it to modify (ADR-020)"
         )),
-        // draft 인데도 0행이면 남은 원인은 버전 불일치뿐. 행이 없는데 If-Match
-        // 가 0이 아닌 경우도 여기로 떨어진다 (동일하게 재시도 대상).
+        // A draft that still matched zero rows has only a version mismatch left. An
+        // If-Match other than 0 with no row lands here too, and is equally retryable.
         Some(_) => {
             let _ = expected;
             ApiError::PreconditionFailed
@@ -192,15 +221,16 @@ async fn refusal(state: &AppState, id: Uuid, expected: Option<i32>) -> ApiError 
     }
 }
 
-/// 오버레이 구조 검증 (422). 편집기가 보내는 기하라 서버가 형태를 안 보면
-/// 렌더 시점에야 깨진다 — `job_templates` 의 골격 검증과 같은 자리다.
+/// Structural validation of an overlay (422). The editor sends this geometry, so
+/// a server that did not check its shape would only find it broken at render time.
 ///
-/// 아는 컬렉션 5종(zones·nodes·links·ports·equipments)만 검증하고, 그 밖의
-/// 키는 통과시킨다 — 봉투는 열려 있고 클라이언트도 모르는 키를 보존한다.
+/// Only the five known collections (zones, nodes, links, ports, equipments) are
+/// checked; any other key passes: the envelope is open, and the client keeps
+/// keys it does not know.
 ///
-/// `pub(crate)`: promote 게이트(`solutions::promote`)가 라이브 전환 직전 저장된
-/// 오버레이 기하를 같은 규칙으로 재검증한다(A3 — #106). 쓰기 시점과 게이트가
-/// 단일 정의를 공유해, 검증 규칙이 조여질 때 둘이 조용히 어긋나지 않게 한다.
+/// Shared with the promotion gate, which re-validates the stored overlay just
+/// before a solution goes live: one definition keeps the write path and the gate
+/// from drifting apart when a rule is tightened.
 pub(crate) fn validate(data: &Value) -> Result<(), ApiError> {
     let obj = data
         .as_object()
@@ -209,34 +239,37 @@ pub(crate) fn validate(data: &Value) -> Result<(), ApiError> {
     validate_zones(obj)?;
     let node_ids = validate_nodes(obj)?;
     validate_links(obj, &node_ids)?;
-    // 설비가 포트보다 먼저다 — 포트의 소유(`equip_id`)가 같은 오버레이의 설비
-    // 배치 id 를 가리키는지 검사하려면 그 목록이 먼저 서 있어야 한다.
+    // Equipment before ports: checking that a port's owner (`equip_id`) is a
+    // placement in the same overlay needs that list first.
     let equipment_ids = validate_equipments(obj)?;
     validate_ports(obj, &node_ids, &equipment_ids)?;
     Ok(())
 }
 
-/// 저장된 오버레이의 **경로 그래프 도달성** 검사 — 결함이 있으면 사람이 읽을
-/// 사유를 돌려준다 (D3, ADR-020 Layout Integrity).
+/// Checks the stored overlay's **route graph reachability** and returns a
+/// human-readable reason when it fails. See ADR-020.
 ///
-/// [`validate`] 와 **의도적으로 분리한다**. 구조 검증은 쓰기 시점(PUT)에도
-/// 걸리는데, 편집기는 노드를 하나씩 찍어 나가므로 그리는 도중의 그래프는 거의
-/// 항상 끊겨 있다 — 도달성을 저장에 걸면 편집 자체가 불가능해진다. 그래서
-/// 도달성은 **승격 게이트에서만** 본다: 그 시점이 "이 레이아웃으로 로봇을
-/// 굴리겠다"고 선언하는 자리다.
+/// Kept **deliberately apart** from [`validate`]. Structural validation also runs
+/// on every save (PUT), and the editor places nodes one at a time, so a graph
+/// under construction is almost always disconnected; enforcing reachability on
+/// save would make editing impossible. Reachability is therefore checked **only
+/// at the promotion gate**, the point where someone declares "robots will run on
+/// this layout".
 ///
-/// 판정 = **강한 연결성**(모든 노드가 모든 노드에 도달 가능). 약한 연결성만
-/// 보면 일방통행 함정을 놓친다 — 들어갈 수는 있으나 나오는 간선이 없는 노드에
-/// 로봇이 들어가면 그대로 갇힌다. 반대로 도달 자체가 안 되는 노드는 그려 두고
-/// 못 쓰는 구역이다. 둘 다 "그림은 멀쩡한데 현장에서 멈춘다"는 같은 부류다.
+/// The criterion is **strong connectivity** (every node reaches every node). Weak
+/// connectivity misses the one-way trap: a robot that enters a node with an
+/// inbound link and no outbound one is stuck there. A node nothing reaches, in
+/// turn, is an area drawn but unusable. Both are the same class of defect: the
+/// drawing looks fine and the site stops.
 ///
-/// 노드가 0~1개면 통과시킨다 — 검사할 경로가 없다. 특히 **노드 0개는 정상**
-/// 이다: 존만 그린 레이아웃도 이 마일스톤의 유효한 산출물이라, 여기서 막으면
-/// 게이트가 아니라 기능 제한이 된다.
+/// Zero or one node passes: there is no route to check. In particular **zero
+/// nodes is normal**: a zone-only layout is a valid product, and rejecting it
+/// here would be a feature restriction, not a gate.
 ///
-/// **켜진 그래프만 본다**(ADR-068 결정 4): 꺼진 노드는 로봇이 서지 못하는 자리라
-/// 집합에서 빠지고, 꺼진 링크는 통행 불가라 간선이 되지 않는다. 그려 두고 끈 것을
-/// 도달 불가라고 되묻으면 「끄는 것」이 불가능해진다.
+/// **Only the enabled graph counts** (ADR-068): a disabled node is a place no
+/// robot stands and leaves the set, and a disabled link is impassable and adds
+/// no edge. Reporting what was drawn and switched off as unreachable would make
+/// switching off impossible.
 pub(crate) fn route_graph_defect(data: &Value) -> Option<String> {
     let obj = data.as_object()?;
     let nodes = obj.get("nodes")?.as_array()?;
@@ -263,7 +296,7 @@ pub(crate) fn route_graph_defect(data: &Value) -> Option<String> {
         ) else {
             continue;
         };
-        // 링크 하나 = 간선 하나(ADR-072).
+        // One link is one edge (ADR-072).
         forward[from].push(to);
         backward[to].push(from);
     }
@@ -380,7 +413,7 @@ fn strongly_connected_components(forward: &[Vec<usize>], backward: &[Vec<usize>]
     component
 }
 
-/// `key` 를 배열로 꺼낸다. 없으면 빈 배열 취급, 배열 아닌 값이면 422.
+/// Reads `key` as an array. Absent reads as empty; a non-array value is a 422.
 fn collection<'a>(
     obj: &'a serde_json::Map<String, Value>,
     key: &str,
@@ -392,7 +425,7 @@ fn collection<'a>(
     }
 }
 
-/// 항목 공통 골격: 객체 + 비어있지 않은 유일 `id`.
+/// Common item skeleton: an object with a non-empty, unique `id`.
 fn item_object<'a>(
     item: &'a Value,
     ctx: &str,
@@ -415,8 +448,9 @@ fn item_object<'a>(
     Ok((o, id))
 }
 
-/// 설계값 `enabled`(ADR-066 Amendment 2 · ADR-068) — 있으면 bool. 없으면 켜짐이다.
-/// 문자열 `"false"` 같은 값을 통과시키면 IR 에서 켜짐으로 읽혀 조용히 어긋난다.
+/// The design value `enabled`: a bool when present, enabled when absent
+/// (ADR-066, ADR-068). Letting a string such as `"false"` through would read as
+/// enabled in the IR and drift silently.
 fn validate_enabled(o: &serde_json::Map<String, Value>, ctx: &str) -> Result<(), ApiError> {
     match o.get("enabled") {
         None | Some(Value::Bool(_)) => Ok(()),
@@ -426,14 +460,16 @@ fn validate_enabled(o: &serde_json::Map<String, Value>, ctx: &str) -> Result<(),
     }
 }
 
-/// 포트의 「사용」 실효값 — **배치 오버라이드 ?? 개체 설계값 ?? 켜짐**
-/// (ADR-066 Amendment 3 결정 16 · ADR-068 사다리에 배치 층을 끼운 것).
+/// A port's effective `enabled`: **placement override, else the unit's design
+/// value, else enabled**. This inserts the placement layer into the ADR-068
+/// ladder. See ADR-066.
 ///
-/// 두 이름을 가르는 이유가 여기 있다(결정 18): 파생을 `enabled` 라는 같은 이름으로
-/// 내려보내면 화면이 받은 값을 되돌려 보내는 순간 **파생이 오버라이드로 굳는다.**
-/// 그래서 개체 값은 `equipment_enabled` 로 따로 가고, 저장에서 벗긴다.
+/// The two names are why this works: sending the derived value down under the
+/// same name `enabled` would turn it into an override the moment the screen sent
+/// back what it received. So the unit's value travels as `equipment_enabled` and
+/// is stripped on save.
 ///
-/// 운영 오버라이드 층(ADR-068 · TASK-179)이 서면 그 층이 이 위에 얹힌다.
+/// The live operational override layer (ADR-068) is not applied here.
 #[must_use]
 pub(crate) fn port_enabled(port: &Value) -> bool {
     port.get("enabled")
@@ -442,12 +478,12 @@ pub(crate) fn port_enabled(port: &Value) -> bool {
         .unwrap_or(true)
 }
 
-/// 설계값 읽기 — 없으면 켜짐 (`world_ir::is_enabled` 와 같은 규칙).
+/// Reads the design value; absent means enabled.
 fn is_enabled(item: &Value) -> bool {
     item.get("enabled").and_then(Value::as_bool).unwrap_or(true)
 }
 
-/// probe-world `Pose` — `{ x, y, theta }` 숫자 3필드 (`super::validate_pose_value` 공유).
+/// Validates a probe-world `Pose`: `{ x, y, theta }`, three numbers.
 fn validate_pose(o: &serde_json::Map<String, Value>, key: &str, ctx: &str) -> Result<(), ApiError> {
     let value = o.get(key).unwrap_or(&Value::Null);
     super::validate_pose_value(value, &format!("{ctx}.{key}"))
@@ -507,7 +543,7 @@ fn validate_zones(obj: &serde_json::Map<String, Value>) -> Result<(), ApiError> 
     Ok(())
 }
 
-/// 노드 검증 + 링크 교차참조용 id 집합 반환.
+/// Validates nodes and returns their ids for the link cross-reference.
 fn validate_nodes(obj: &serde_json::Map<String, Value>) -> Result<Vec<String>, ApiError> {
     let nodes = collection(obj, "nodes")?;
     let mut seen: Vec<&str> = Vec::with_capacity(nodes.len());
@@ -516,7 +552,8 @@ fn validate_nodes(obj: &serde_json::Map<String, Value>) -> Result<Vec<String>, A
         let (n, _) = item_object(node, &ctx, &mut seen)?;
         validate_pose(n, "position", &ctx)?;
         validate_enabled(n, &ctx)?;
-        // 정비 · 대기 지점 플래그 (probe-world `RouteNode.service_point`) — 있으면 bool.
+        // Service and waiting point flag (probe-world `RouteNode.service_point`):
+        // a bool when present.
         if let Some(flag) = n.get("service_point")
             && !flag.is_boolean()
         {
@@ -538,8 +575,8 @@ fn validate_nodes(obj: &serde_json::Map<String, Value>) -> Result<Vec<String>, A
     Ok(seen.into_iter().map(str::to_owned).collect())
 }
 
-/// 링크 검증 — from/to 는 **같은 문서의 노드**를 가리켜야 한다. 끊어진 링크는
-/// 렌더도 라우팅도 못 하므로 저장 자체를 거부한다.
+/// Validates links: `from` / `to` must name **nodes in the same document**. A
+/// dangling link can be neither rendered nor routed, so the save is refused.
 fn validate_links(
     obj: &serde_json::Map<String, Value>,
     node_ids: &[String],
@@ -566,8 +603,9 @@ fn validate_links(
             }
         }
 
-        // 링크는 방향 하나다(ADR-072) — from → to 가 곧 방향이다. 옛 `direction` 을
-        // 조용히 버리면 양방향 링크가 한 방향으로 줄어드니 저장에서 막는다.
+        // A link has one direction (ADR-072): `from` -> `to` is the direction. Silently
+        // dropping a legacy `direction` would shrink a two-way link to one way, so the
+        // save refuses it.
         if l.contains_key("direction") {
             return Err(ApiError::Validation(format!(
                 "{ctx}.direction is retired — a link goes from → to only; \
@@ -575,8 +613,9 @@ fn validate_links(
             )));
         }
 
-        // probe-world RouteLink: speed_limit(m/s)·cost 는 선택이되 음수 금지.
-        // width(m) 는 사람이 잰 차선 폭 — 게이트가 배경 벽 대신 읽는다(TASK-165 S2).
+        // probe-world `RouteLink`: `speed_limit` (m/s) and `cost` are optional but
+        // non-negative. `width` (m) is the measured lane width, which the promotion gate
+        // reads instead of the background walls.
         for field in ["speed_limit", "cost", "width"] {
             if let Some(value) = l.get(field) {
                 let ok = value.as_f64().is_some_and(|v| v >= 0.0);
@@ -591,19 +630,20 @@ fn validate_links(
     Ok(())
 }
 
-/// 포트 검증 — 접점 노드는 **선택**이되, 있으면 그 노드가 실재해야 한다
-/// (ADR-066 Amendment 2 결정 11).
+/// Validates ports. The contact node is **optional**, but when present it must
+/// exist. See ADR-066.
 ///
-/// 없는 노드를 가리키는 포트를 저장에서 막는 이유: 포트는 주문이 지목하는
-/// 목적지이고, 그것은 **저장 시점에는 조용하다가 주문 발행 때
-/// `DestinationUnavailable` 로** 드러난다 — 원인(레이아웃)에서 가장 먼 자리다.
-/// 반면 접점이 **아직 없는** 포트는 정상이다 — 개체를 놓으면 그 개체의 포트가
-/// 노드 없이 따라오고(트레이), 사람이 편집기에서 접점을 준다. 켜진 포트의 접점
-/// 누락은 승격 게이트(`world_ir`)가 거른다.
+/// A port naming a missing node is refused at save because a port is the
+/// destination an order names, and that defect stays **silent at save and
+/// surfaces only when an order is issued, as `DestinationUnavailable`**: the
+/// point furthest from its cause, the layout. A port with **no** contact node
+/// yet is normal: placing a unit brings its ports along without nodes (the tray)
+/// and a person assigns the contact in the editor. An enabled port without a
+/// contact node is caught by the promotion gate (`world_ir`).
 ///
-/// 같은 노드를 여러 포트가 가리키는 것은 **정상**이다(다단 적재 랙의 1층·2층은
-/// x·y 가 같고 노드는 z 를 갖지 않는다). 그래서 `node_id` 중복은 막지 않고,
-/// `level` 이 그 스택의 순서를 준다.
+/// Several ports on the same node is **normal** (levels 1 and 2 of a multi-level
+/// rack share x and y, and nodes have no z). So a duplicate `node_id` is not
+/// refused, and `level` gives the order within that stack.
 fn validate_ports(
     obj: &serde_json::Map<String, Value>,
     node_ids: &[String],
@@ -632,22 +672,22 @@ fn validate_ports(
         }
         validate_enabled(p, &ctx)?;
 
-        // `level` 은 스택 순서라 정수여야 한다. 없으면 그 노드의 단일 포트다.
+        // `level` is a stack order, so it must be an integer. Absent means the node's only port.
         if let Some(level) = p.get("level")
             && !level.is_i64()
         {
             return Err(ApiError::Validation(format!("{ctx}.level must be integer")));
         }
 
-        // 포트 고유 좌표는 선택 — 없으면 접점 노드의 위치가 대신한다.
+        // The port's own pose is optional; without one, the contact node's position stands in.
         if p.contains_key("pose") {
             validate_pose(p, "pose", &ctx)?;
         }
 
-        // 방향은 있으면 In/Out/Both 중 하나 — 없으면 Both(양방향)로 읽힌다
-        // (`probe_world::PortDirection`). 오타를 저장 시점에 막는다. 참조 포트에서는
-        // 개체가 드는 값이라 저장에서 벗겨지므로, 이 검증이 남는 자리는 물리 포트다
-        // (ADR-066 Amendment 4 결정 22).
+        // A direction, when present, is one of In / Out / Both; absent reads as Both
+        // (`probe_world::PortDirection`). Typos are refused at save. A referenced port
+        // has its direction stripped on save (the unit carries it), so this check
+        // matters for physical ports. See ADR-066.
         if let Some(direction) = p.get("direction")
             && !direction
                 .as_str()
@@ -658,8 +698,9 @@ fn validate_ports(
             )));
         }
 
-        // 소유는 있으면 같은 오버레이의 설비 배치 id — 없으면 물리만 있는 포트다
-        // (ADR-060 Slice 2 D2: `None` 은 누락이 아니라 "직접 통신 대상이 아니다").
+        // The owner, when present, is an equipment placement id in the same overlay.
+        // Absent means a physical-only port: not a gap but "no direct-communication
+        // target". See ADR-060.
         match p.get("equip_id") {
             None | Some(Value::Null) => {}
             Some(Value::String(equip)) => {
@@ -676,9 +717,10 @@ fn validate_ports(
             }
         }
 
-        // 통신 ID(RF 주소)는 있으면 비어 있지 않은 문자열 — 없으면 없는 것이다.
-        // RF 포트에 비어 있는 것은 저장 거부가 아니라 편집기 경고다(시안): 결선
-        // 전에 도면을 그리는 것이 정상이고, 실효는 실행 구동(ADR-061 범위 밖)에서.
+        // A communication ID (the RF address), when present, is a non-empty string.
+        // An RF port without one is an editor warning, not a save refusal: drawing
+        // before wiring is normal. The promotion gate (`world_ir`) refuses an enabled RF
+        // port without one.
         match p.get("comm_id") {
             None | Some(Value::Null) => {}
             Some(Value::String(comm)) if !comm.trim().is_empty() => {}
@@ -689,9 +731,9 @@ fn validate_ports(
             }
         }
 
-        // 개체 포트 참조(ADR-066 Amendment 2)는 소유 배치와 함께 온다 — 어느 개체의
-        // 포트인지는 배치가 말한다. 그 개체에 실제로 있는 키인지는 DB 를 봐야 하므로
-        // `reconcile_unit_ports` 가 본다.
+        // A unit port reference (ADR-066) comes with its owning placement, which says
+        // whose port it is. Whether the unit really has that key needs the database, so
+        // [`reconcile_unit_ports`] checks it.
         match p.get("equipment_port_id") {
             None | Some(Value::Null) => {}
             Some(Value::String(key)) if !key.trim().is_empty() => {
@@ -711,12 +753,14 @@ fn validate_ports(
     Ok(())
 }
 
-/// 설비 배치는 둘 중 하나다 (ADR-062 ③): **개체 참조**(`equipment_id` = 기준정보
-/// `equipments.id`, 한 오버레이에 같은 개체는 한 번) 또는 **옛 오버레이**(IR 유래 —
-/// 종류 문자열 `equipment_type` 만 든다). 참조가 실제로 있는 개체인지는 DB 를
-/// 봐야 하므로 핸들러(`upsert`)가 따로 확인한다 — 이 함수는 순수하다(승격 게이트도
-/// 같은 함수를 쓴다).
-/// 검증을 통과한 설비 배치 id 목록을 돌려준다 — 포트 소유 검사의 입력이다.
+/// Validates equipment placements and returns their ids, the input to the port
+/// owner check.
+///
+/// A placement is one of two kinds (ADR-062): a **unit reference**
+/// (`equipment_id` = master-data `equipments.id`; one unit appears at most once
+/// per overlay) or a **legacy placement** (IR-derived, carrying only an
+/// `equipment_type` string). Whether a referenced unit exists needs the database,
+/// so the handler (`upsert`) checks that separately and this function stays pure.
 fn validate_equipments(obj: &serde_json::Map<String, Value>) -> Result<Vec<String>, ApiError> {
     let equipments = collection(obj, "equipments")?;
     let mut seen: Vec<&str> = Vec::with_capacity(equipments.len());
@@ -758,7 +802,7 @@ fn validate_equipments(obj: &serde_json::Map<String, Value>) -> Result<Vec<Strin
     Ok(seen.into_iter().map(str::to_owned).collect())
 }
 
-/// 파생 키 — 개체·타입이 소유하고 GET 이 채워 주는 값. 저장 봉투에서 벗긴다.
+/// Derived keys: values the unit and its type own and GET fills in. Stripped on save.
 const DERIVED_EQUIPMENT_KEYS: [&str; 6] = [
     "label",
     "equipment_type",
@@ -768,18 +812,12 @@ const DERIVED_EQUIPMENT_KEYS: [&str; 6] = [
     "type_is_system",
 ];
 
-// `direct_comm` 안의 파생 키(`protocol_name` · `protocol_medium` ·
-// `protocol_version` · `protocol_stage_count` · `protocol_is_system`)는
-// `enrich_protocols` 가 읽기에서 채운다. 저장에서는 따로 벗기지 않는다 —
-// `strip_derived` 가 `direct_comm` 을 통째로 걷기 때문이다(규약의 소유자는 개체
-// 포트다, ADR-063 Amendment 1 결정 8).
-
-/// 이 오버레이가 참조하는 규약 id (중복 제거 · 정렬) — 승격이 핀을 만드는 재료
-/// (ADR-063 결정 6, `solutions::protocol_pins_for`).
+/// The protocol ids this overlay references (deduplicated, sorted): the input
+/// promotion builds its protocol pins from. See ADR-063.
 ///
-/// ⚠ **보강된 문서를 넘겨야 한다.** 규약은 개체 포트가 들고(Amendment 1 결정 8)
-/// 저장본에는 없으므로, 저장본을 그대로 세면 언제나 빈 목록이 나온다 —
-/// 승격 핀이 조용히 사라지는 자리다.
+/// **Pass the enriched document.** Protocols are carried by the unit's ports and
+/// are absent from the stored overlay, so counting the stored copy always yields
+/// an empty list, and the promotion pins silently disappear.
 pub(crate) fn referenced_protocol_ids(data: &Value) -> Vec<Uuid> {
     let mut ids: Vec<Uuid> = protocol_refs(data)
         .into_iter()
@@ -790,8 +828,9 @@ pub(crate) fn referenced_protocol_ids(data: &Value) -> Vec<Uuid> {
     ids
 }
 
-/// 규약 참조 목록 — `(포트 index, protocol_id, 오버라이드 최대 단계 인덱스)`. 개체
-/// 포트에서 보강된 값이라 전부 UUID 다.
+/// Protocol references as `(port index, protocol_id, highest overridden stage
+/// index)`. The values come from the unit's ports during enrichment, so every id
+/// is a UUID.
 fn protocol_refs(data: &Value) -> Vec<(usize, Uuid, Option<u32>)> {
     data.get("ports")
         .and_then(Value::as_array)
@@ -813,8 +852,7 @@ fn protocol_refs(data: &Value) -> Vec<(usize, Uuid, Option<u32>)> {
         .unwrap_or_default()
 }
 
-/// 개체 참조 배치의 id 목록 (검증 뒤라 전부 UUID 다). 승격의 IR 조립도 쓴다
-/// (`solutions::assemble_pack`, ADR-067).
+/// Ids of the placements that reference a unit. Runs after validation, so all are UUIDs.
 pub(crate) fn equipment_refs(data: &Value) -> Vec<Uuid> {
     data.get("equipments")
         .and_then(Value::as_array)
@@ -828,12 +866,13 @@ pub(crate) fn equipment_refs(data: &Value) -> Vec<Uuid> {
         .unwrap_or_default()
 }
 
-/// 개체 포트에서 오는 키 — 참조 포트(`equipment_port_id`)는 저장 때 벗기고 읽을 때
-/// 채운다. `enabled` 는 **여기 없다**: 포트의 「사용」은 배치가 드는 오버라이드이고
-/// (ADR-066 Amendment 3 결정 16) 개체 값은 `equipment_enabled` 로 따로 내려간다.
+/// Keys that come from the unit's port: stripped from a referenced port
+/// (`equipment_port_id`) on save and filled on read. `enabled` is **not** here:
+/// a port's `enabled` is the placement's override (ADR-066), and the unit's value
+/// travels separately as `equipment_enabled`.
 ///
-/// 방향과 오프셋이 합류한 것은 Amendment 4 결정 20·21 이다 — 배치가 쓰는 것은
-/// 접점 노드(`node_id`)와 「사용」(`enabled`) 둘뿐이다.
+/// A placement writes only two things on a referenced port: the contact node
+/// (`node_id`) and `enabled`.
 const DERIVED_PORT_KEYS: [&str; 7] = [
     "label",
     "level",
@@ -844,15 +883,18 @@ const DERIVED_PORT_KEYS: [&str; 7] = [
     "equipment_enabled",
 ];
 
-/// 저장 전: 개체 참조 배치는 참조·포즈·배치 속성만 남긴다 — 오버레이가 이름·타입을
-/// 복제하면 기준정보와 어긋난 채로 살아남는다(ADR-062 결정 3). 개체 포트 참조도
-/// 같다 — 별칭 · 단 · 통신 ID · 규약은 개체의 사실이다(ADR-066 Amendment 2 ·
-/// ADR-063 Amendment 1). **「사용」은 예외다**: `enabled` 는 이 배치가 든 값이라
-/// 그대로 저장하고, 개체 값인 `equipment_enabled` 만 벗긴다(Amendment 3 결정 16).
+/// Before saving: a placement that references a unit keeps only its reference,
+/// pose and placement attributes. An overlay that copied the name and type would
+/// keep them after the master data changed (ADR-062). A unit port reference is
+/// the same: label, level, communication ID, direction, offset and protocol are
+/// facts of the unit (ADR-066, ADR-063). **`enabled` is the exception**: it is
+/// the placement's own value and is saved, and only the unit's
+/// `equipment_enabled` is stripped.
 ///
-/// 규약은 **어느 포트에서든** 벗긴다: 개체를 가리키지 않는 물리 전용 포트는 규약을
-/// 들 자리가 없고(소유자가 개체 포트다), 은퇴한 설비 배치의 `direct_comm` 도 같이
-/// 걷는다 — 옛 편집기가 보내 오더라도 저장본에 남지 않는다.
+/// The protocol is stripped from **every** port: a physical-only port that
+/// references no unit has no place to carry one (the unit's port owns it), and a
+/// legacy placement's `direct_comm` goes too, so nothing an older editor sends
+/// survives in the stored copy.
 fn strip_derived(data: &mut Value) {
     if let Some(items) = data.get_mut("equipments").and_then(Value::as_array_mut) {
         for item in items.iter_mut() {
@@ -887,14 +929,14 @@ fn strip_derived(data: &mut Value) {
     }
 }
 
-/// 한 개체의 포트 목록 — 정합과 보강의 입력.
+/// One unit's port list: the input to reconciliation and enrichment.
 #[derive(Debug, Clone, FromRow)]
 pub(crate) struct UnitPorts {
     pub id: Uuid,
     pub ports: Value,
 }
 
-/// 참조된 개체들의 포트 목록.
+/// The port lists of the referenced units.
 async fn unit_ports(pool: &sqlx::PgPool, refs: &[Uuid]) -> ApiResult<Vec<UnitPorts>> {
     if refs.is_empty() {
         return Ok(Vec::new());
@@ -907,7 +949,7 @@ async fn unit_ports(pool: &sqlx::PgPool, refs: &[Uuid]) -> ApiResult<Vec<UnitPor
     )
 }
 
-/// `(배치 id, 개체 id)` — 개체 참조 배치만.
+/// `(placement id, unit id)` for placements that reference a unit.
 fn unit_placements(data: &Value) -> Vec<(String, Uuid)> {
     data.get("equipments")
         .and_then(Value::as_array)
@@ -924,17 +966,21 @@ fn unit_placements(data: &Value) -> Vec<(String, Uuid)> {
         .unwrap_or_default()
 }
 
-/// 저장 전: 개체 참조 배치마다 그 개체의 포트가 오버레이 포트로 **하나씩** 서게
-/// 한다(ADR-066 Amendment 2 결정 10 — 「놓으면 그 개체의 포트가 따라온다」).
+/// Before saving: every placement that references a unit gets **exactly one**
+/// overlay port per port of that unit ("place it and its ports follow"). See
+/// ADR-066.
 ///
-/// - 개체 포트 P 를 가리키는 행(`equip_id` = 배치 · `equipment_port_id` = P)이 있으면
-///   그대로(접점 · 방향 · 위치는 사람이 정한 값). 없으면 `{배치}-{P}` 로 새로 선다 —
-///   접점 없이(트레이). 옛 이름 규칙으로 이미 있던 물리 포트 `{배치}-{P}` 는 참조로
-///   **승격**한다(이행 · 손으로 준 접점을 잃지 않는다).
-/// - 개체에서 사라진 포트를 가리키는 행은 걷는다(「지우면 배치의 접점도 함께
-///   풀린다」 — 시안 문구). 개체가 없는 배치의 포트 참조는 422.
+/// - A row pointing at unit port P (`equip_id` = the placement,
+///   `equipment_port_id` = P) stays as it is (contact node, direction and pose
+///   are what a person set). Otherwise a new row `{placement}-{P}` stands up
+///   without a contact node (the tray). A physical port already named
+///   `{placement}-{P}` by the older naming rule is **adopted** as the reference,
+///   so a contact assigned by hand is not lost.
+/// - A row pointing at a port the unit no longer has is dropped (removing the
+///   port also releases the placement's contact). A port reference on a
+///   placement that references no unit is a 422.
 ///
-/// 같은 문서를 다시 저장하면 아무것도 바뀌지 않는다(멱등).
+/// Saving the same document again changes nothing (idempotent).
 pub(crate) fn reconcile_unit_ports(data: &mut Value, units: &[UnitPorts]) -> Result<(), ApiError> {
     let placements = unit_placements(data);
     let placement_of = |equip: &str| placements.iter().find(|(id, _)| id == equip);
@@ -957,7 +1003,8 @@ pub(crate) fn reconcile_unit_ports(data: &mut Value, units: &[UnitPorts]) -> Res
         return Ok(());
     };
 
-    // 걷기 — 참조가 더는 가리킬 것이 없는 행. 배치가 개체를 참조하지 않으면 422.
+    // Drop rows whose reference no longer points at anything. A reference on a
+    // placement that carries no unit is a 422.
     let mut orphan = None;
     let mut keep = Vec::with_capacity(ports.len());
     for (i, port) in ports.iter().enumerate() {
@@ -983,7 +1030,7 @@ pub(crate) fn reconcile_unit_ports(data: &mut Value, units: &[UnitPorts]) -> Res
     let mut kept = keep.into_iter();
     ports.retain(|_| kept.next().unwrap_or(true));
 
-    // 세우기 — 배치마다 개체 포트 하나씩.
+    // Stand up one unit port per placement.
     for (placement, unit) in &placements {
         for unit_port in ports_of(*unit) {
             let referenced = ports.iter().any(|p| {
@@ -1047,9 +1094,11 @@ async fn protocol_facts(pool: &sqlx::PgPool, ids: &[Uuid]) -> ApiResult<Vec<Prot
     .await?)
 }
 
-/// 읽기 후: 규약 참조에 규약의 사실(이름·매체·head 버전·단계 수·표준 여부)을 채운다 —
-/// 편집기가 요약을 보여 주되 본문은 기준정보에서만 고친다. `apply_unit_ports` 가
-/// 개체 포트의 `direct_comm` 을 먼저 얹어 두어야 셀 것이 있다.
+/// After reading: fills each protocol reference with the protocol's facts (name,
+/// medium, head version, stage count, whether it is a system protocol), so the
+/// editor can show a summary while the body is edited only in master data.
+/// `apply_unit_ports` must first put the unit ports' `direct_comm` in place, or
+/// there is nothing to fill.
 async fn enrich_protocols(pool: &sqlx::PgPool, data: &mut Value) -> ApiResult<()> {
     let refs = protocol_refs(data);
     if refs.is_empty() {
@@ -1089,19 +1138,23 @@ struct EquipmentFacts {
     ports: Value,
 }
 
-/// 읽기 후: 개체 참조 배치에 개체·타입의 사실을 채운다. `properties` 는 개체
-/// 속성이다(공유 제원은 타입이 든다 — 필요해지면 그때 실어 나른다). 지워진 개체를
-/// 가리키는 배치는 그대로 두되 채우지 않는다(삭제는 배치가 있으면 409 라 정상
-/// 경로에선 생기지 않는다). 개체 포트 참조는 별칭 · 단 · 통신 ID · `enabled` 를
-/// 개체에서 채우고, 개체에 더는 없는 포트를 가리키는 행은 걷는다.
+/// After reading: fills each unit-referencing placement with the unit's and its
+/// type's facts. `properties` are the unit's own attributes; shared
+/// specifications live on the type and are not carried. A placement whose unit
+/// was deleted stays but is not filled (deleting a placed unit is refused with
+/// 409, so the normal path never produces one). Unit port references get their
+/// label, level, communication ID, direction, offset, protocol and
+/// `equipment_enabled` from the unit, and rows pointing at a port the unit no
+/// longer has are dropped.
 ///
-/// `pub(crate)`: 승격 게이트 · 참조표 · 승격 핀도 **보강된** 오버레이를 읽어야 한다 —
-/// 저장본의 참조 포트에는 `enabled` 도 규약도 없어, 그대로 읽으면 꺼진 포트가 켜진
-/// 것으로 조립되고 규약 핀이 빈 채로 선다.
+/// Everything that reads a stored overlay for its meaning must read it
+/// **enriched**: a stored referenced port carries neither `equipment_enabled` nor
+/// a protocol, so an unenriched read assembles a switched-off port as enabled and
+/// pins no protocols.
 pub(crate) async fn enrich(pool: &sqlx::PgPool, data: &mut Value) -> ApiResult<()> {
     let refs = equipment_refs(data);
     if refs.is_empty() {
-        // 개체를 참조하지 않는 오버레이에는 개체 포트도 규약도 없다.
+        // An overlay that references no unit has no unit ports and no protocols.
         return Ok(());
     }
     let facts = sqlx::query_as::<_, EquipmentFacts>(
@@ -1150,10 +1203,11 @@ pub(crate) async fn enrich(pool: &sqlx::PgPool, data: &mut Value) -> ApiResult<(
     Ok(())
 }
 
-/// 읽기 후: 개체 포트 참조에 개체의 사실을 채운다(`reconcile_unit_ports` 의 읽기 짝).
-/// 개체에 없는 키를 가리키는 행은 걷는다 — 다음 저장이 같은 결론을 내므로 읽기가
-/// 먼저 그 모습을 보여 준다. 규약 참조(`direct_comm`)도 여기서 얹는다; 그 규약의
-/// 사실은 `enrich_protocols` 가 이어서 채운다.
+/// After reading: fills unit port references with the unit's facts, the read-side
+/// counterpart of [`reconcile_unit_ports`]. Rows pointing at a key the unit no
+/// longer has are dropped: the next save would reach the same conclusion, so the
+/// read shows it first. The protocol reference (`direct_comm`) is put in place
+/// here too; `enrich_protocols` then fills in the protocol's facts.
 fn apply_unit_ports(data: &mut Value, units: &[UnitPorts]) {
     let placements = unit_placements(data);
     let unit_ports: Vec<(Uuid, Vec<super::equipments::EquipmentPort>)> = units
@@ -1207,15 +1261,15 @@ fn apply_unit_ports(data: &mut Value, units: &[UnitPorts]) {
             if let Some(dc) = &fact.direct_comm {
                 obj.insert("direct_comm".into(), json!(dc));
             }
-            // 개체 설계값은 읽기 전용 파생이다 — 배치가 든 `enabled` 는 건드리지
-            // 않는다(그것이 오버라이드다, Amendment 3 결정 16·18).
+            // The unit's design value is a read-only derived field; the placement's
+            // `enabled` is left alone, because that is the override. See ADR-066.
             obj.insert("equipment_enabled".into(), Value::Bool(fact.enabled));
         }
         true
     });
 }
 
-/// 쓰기 전: 참조한 개체가 전부 기준정보에 있어야 한다.
+/// Before writing: every referenced unit must exist in master data.
 async fn check_refs_exist(pool: &sqlx::PgPool, data: &Value) -> ApiResult<()> {
     let refs = equipment_refs(data);
     if refs.is_empty() {
@@ -1244,10 +1298,10 @@ async fn check_refs_exist(pool: &sqlx::PgPool, data: &Value) -> ApiResult<()> {
 mod tests {
     use super::ZONE_TAXONOMY;
 
-    /// The taxonomy is defined in three places (probe-world enum, this server
-    /// array, client `overlayTypes.ZONE_TAXONOMY`); this pins the two Rust
-    /// definitions to each other so they cannot drift silently (#102 Sage —
-    /// the client side is pinned by its own vitest against the same strings).
+    /// The taxonomy is defined in three places (the probe-world enum, this server
+    /// array, the client's `overlayTypes.ZONE_TAXONOMY`); this pins the two Rust
+    /// definitions to each other so they cannot drift silently. Nothing pins the
+    /// client copy.
     #[test]
     fn zone_taxonomy_mirrors_probe_world_enum() {
         use probe_world::ZoneTaxonomy as T;
@@ -1279,7 +1333,7 @@ mod tests {
         assert_eq!(serialized, ZONE_TAXONOMY);
     }
 
-    /// 링크 하나 = 한 방향(ADR-072) — 양방향은 쌍으로 적는다.
+    /// One link is one direction (ADR-072); a two-way connection is written as a pair.
     fn graph(nodes: &[&str], links: &[(&str, &str)]) -> serde_json::Value {
         serde_json::json!({
             "nodes": nodes
@@ -1294,8 +1348,9 @@ mod tests {
         })
     }
 
-    /// ADR-068 결정 4 — 꺼진 링크는 간선이 아니고 꺼진 노드는 집합 밖이다. 링크
-    /// 하나를 끄면 그 너머가 도달 불가가 되고, 그 너머의 노드까지 끄면 다시 통과한다.
+    /// A disabled link is not an edge and a disabled node is outside the set
+    /// (ADR-068). Disabling one link makes what lies beyond it unreachable;
+    /// disabling the node beyond it too makes the check pass again.
     #[test]
     fn disabled_links_and_nodes_leave_the_checked_graph() {
         let mut doc = graph(
@@ -1321,10 +1376,9 @@ mod tests {
         }
     }
 
-    /// ADR-066 Amendment 2 — placing a unit stands its ports up as references
-    /// (node-less), a re-save changes nothing, a legacy `{placement}-{key}` port
-    /// is adopted instead of duplicated, and a port the unit no longer has is
-    /// dropped.
+    /// Placing a unit stands its ports up as references (node-less), a re-save
+    /// changes nothing, a legacy `{placement}-{key}` port is adopted instead of
+    /// duplicated, and a port the unit no longer has is dropped. See ADR-066.
     #[test]
     fn unit_ports_follow_the_placement_and_nothing_else_moves() {
         let unit_id = uuid::Uuid::from_u128(7);
@@ -1374,8 +1428,8 @@ mod tests {
 
     #[test]
     fn a_layout_with_no_route_graph_is_not_a_reachability_failure() {
-        // Zone-only layouts are a legitimate product of this milestone; a gate
-        // that rejected them would be a feature restriction, not a check.
+        // Zone-only layouts are a legitimate product; a gate that rejected them would
+        // be a feature restriction, not a check.
         assert!(super::route_graph_defect(&serde_json::json!({ "zones": [] })).is_none());
         assert!(super::route_graph_defect(&graph(&[], &[])).is_none());
         assert!(super::route_graph_defect(&graph(&["a"], &[])).is_none());

@@ -1,19 +1,19 @@
-//! `world_packs` — World Pack rows (`data_model.md` §2.3, TASK-018, S-SOL-REF-01).
+//! `world_packs`: World Pack rows.
 //!
 //! A World Pack is the single source of truth a simulation and a live site both
 //! reference: `manifest + world.ir + meta_mapping` with a reproducible content
 //! hash computed by the shared [`probe_world`] crate, so every server derives
 //! the *same* hash for the same content.
 //!
-//! **Packs are a promotion output (ADR-067).** `solutions::promote` assembles
-//! one from the pinned background version + the solution's overlay
-//! (`world_ir::assemble`) and stores it through [`store`]. There is no public
-//! route that creates a pack: the old `POST /maps/{id}/world-packs` lives
-//! behind the `test-support` feature (`crate::test_support`) for suites that
-//! need a pack without a promotion. The read routes stay for lineage displays.
+//! Packs are a promotion output. `solutions::promote` assembles one from the
+//! pinned background version and the solution's overlay (`world_ir::assemble`)
+//! and stores it through [`store`]. No public route creates a pack: the
+//! `POST /maps/{map_id}/world-packs` route exists only behind the `test-support`
+//! feature (`crate::test_support`), for suites that need a pack without a
+//! promotion. The read routes serve lineage displays. See ADR-067.
 //!
-//! World Packs are immutable (BR-SOL-07): the same content yields the same
-//! hash, so [`store`] reuses the existing row instead of conflicting. There is
+//! World Packs are immutable: the same content yields the same hash, so
+//! [`store`] keeps the existing row instead of conflicting. There is
 //! deliberately no update or delete route.
 
 use std::collections::HashMap;
@@ -44,6 +44,10 @@ const SPEC: ListSpec = ListSpec {
     filter_like: &[],
 };
 
+/// A stored World Pack, immutable once written.
+///
+/// `world_pack_hash` is the SHA-256 content hash (hex) over the manifest, the
+/// World IR and `meta_mapping`; the same content always yields the same hash.
 #[derive(Debug, Serialize, FromRow, ToSchema)]
 pub struct WorldPackRow {
     pub id: Uuid,
@@ -53,10 +57,10 @@ pub struct WorldPackRow {
     pub world_ir: Value,
     pub meta_mapping: Option<Value>,
     pub created_at: DateTime<Utc>,
-    // `pack_data` (BYTEA) is left NULL in the MVP — the JSONB IR is sufficient.
+    // `pack_data` (BYTEA) is always NULL: the JSONB IR carries the pack.
 }
 
-/// `/world-packs` + nested `/maps/{id}/world-packs` read routes (ADR-024).
+/// `/world-packs` and nested `/maps/{map_id}/world-packs` read routes. See ADR-024.
 pub fn routes() -> Router<AppState> {
     Router::new()
         .route("/world-packs", get(list_all))
@@ -95,14 +99,15 @@ async fn get_one(
     Ok(Json(row))
 }
 
-/// Store an assembled pack for `map_id` and return its hash. Same content =
-/// same hash = the existing row is kept (ADR-067 결정 2 — promotion must not
-/// 409 on "we already made exactly this"). Runs on the caller's executor so
-/// promotion can put it in its transaction.
+/// Stores an assembled pack for `map_id` and returns its hash.
+///
+/// Same content means same hash, and the existing row is kept: promotion must not
+/// answer 409 for "we already made exactly this". Runs on the caller's executor
+/// so promotion can put it in its transaction. See ADR-067.
 ///
 /// # Errors
 ///
-/// Database errors only — a duplicate hash is not one.
+/// Database errors only; a duplicate hash is not one.
 pub async fn store<'e, E>(executor: E, map_id: Uuid, pack: &Assembled) -> ApiResult<String>
 where
     E: sqlx::Executor<'e, Database = sqlx::Postgres>,

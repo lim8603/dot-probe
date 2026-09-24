@@ -1,12 +1,13 @@
-//! `maps` — 배경(Map) 마스터: CAD/도면/BIM 원본 + 파생 타일 + CRS
-//! (`data_model.md` §2.2, ADR-020 배경 애그리거트).
+//! `maps`: the background master data, the lineage header its published
+//! versions hang off (`map_versions`). See ADR-020.
 //!
-//! 명명은 ADR-024 를 따른다: UI 라벨 = "배경", 도메인·코드·API = `Map`/`maps`,
-//! "레이아웃"은 솔루션의 합성(배경 핀 + 오버레이)에만 쓴다.
+//! Naming follows ADR-024: the UI label is "background", the domain, code and API
+//! say `Map` / `maps`, and "layout" means only a solution's composition (pinned
+//! background version + overlay).
 //!
 //! `version` is an optimistic-lock counter managed server-side: it starts at 1
-//! and is incremented on each update. World Pack generation (TASK-018) consumes
-//! maps but is out of scope here.
+//! and is incremented on each update, and also on each version publish or
+//! restore, which rewrite `cad_source_type` / `cad_source_filename`.
 
 use std::collections::HashMap;
 
@@ -29,7 +30,7 @@ use crate::page::{
     stale_or_missing,
 };
 
-// `maps_rows` (0069) = `maps` + `solution_count`; writes still go to `maps`.
+// `maps_rows` (migration 0069) is `maps` plus `solution_count`; writes still go to `maps`.
 const SPEC: ListSpec = ListSpec {
     table: "maps_rows",
     sortable: &[
@@ -46,6 +47,9 @@ const SPEC: ListSpec = ListSpec {
     filter_like: &["name"],
 };
 
+/// A background as the catalog lists it.
+///
+/// `cad_source_type` / `cad_source_filename` mirror the newest published version.
 #[derive(Debug, Serialize, FromRow, ToSchema)]
 pub struct Map {
     pub id: Uuid,
@@ -54,10 +58,10 @@ pub struct Map {
     pub cad_source_type: Option<String>,
     pub cad_source_filename: Option<String>,
     pub created_by: Option<Uuid>,
-    /// Organization label (ADR-030) — a filter aid, not an access boundary.
+    /// Organization label: a filter aid, not an access boundary. See ADR-030.
     pub organization_id: Option<Uuid>,
-    /// Solutions pinning this background (any lifecycle). Non-zero means the
-    /// delete is refused (409) — the list shows the reason before the click.
+    /// Solutions built on this background (any lifecycle). Non-zero means the
+    /// delete is refused (409), so the list can show the reason before the click.
     pub solution_count: i64,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
@@ -73,9 +77,11 @@ async fn fetch(state: &AppState, id: Uuid) -> ApiResult<Option<Map>> {
     )
 }
 
+/// Create and update body for a background.
+///
 /// `created_by` is deliberately absent: it derives from the caller's token on
-/// create and is never writable afterwards (#097 B2 — a body-supplied value
-/// allowed actor forgery and forced the client to echo it back on every save).
+/// create and is never writable afterwards. A body-supplied value would let a
+/// client forge the actor.
 #[derive(Debug, Deserialize, ToSchema)]
 pub struct UpsertMap {
     pub name: String,
@@ -103,8 +109,8 @@ async fn list(
 
 async fn get_one(State(state): State<AppState>, Path(id): Path<Uuid>) -> ApiResult<Response> {
     let row = fetch(&state, id).await?.ok_or(ApiError::NotFound)?;
-    // Maps carry a `version` optimistic-lock counter — derive the ETag from it
-    // (exact, monotonic) instead of the updated_at timestamp.
+    // Maps carry a `version` optimistic-lock counter, so the ETag derives from it
+    // (exact, monotonic) instead of the `updated_at` timestamp.
     Ok(json_with_version_etag(row.version, row))
 }
 
@@ -139,8 +145,7 @@ async fn update(
     Json(body): Json<UpsertMap>,
 ) -> ApiResult<Response> {
     let expected = expected_version(&headers)?;
-    // `created_by` is untouched on update — creation provenance, not a
-    // mutable attribute (#097 B2, same idiom as the WI zone_binding fix).
+    // `created_by` is creation provenance, not a mutable attribute, so it is untouched.
     let updated: Option<Uuid> = sqlx::query_scalar(
         "UPDATE maps SET
             name = $2, description = $3, cad_source_type = $4,
@@ -171,10 +176,10 @@ async fn delete(
     headers: HeaderMap,
 ) -> ApiResult<StatusCode> {
     let expected = expected_version(&headers)?;
-    // A refused delete is a state conflict, not a payload problem: 0022 lets
-    // the map's world packs cascade, but a solution pinning the map (or one of
-    // its packs) blocks the whole delete via NO ACTION FKs — contract it as
-    // 409 instead of the generic FK 422 (#102 Sage).
+    // A refused delete is a state conflict, not a payload problem: the map's
+    // versions and world packs cascade, but a solution built on the map (or pinning
+    // one of its packs) blocks the whole delete via NO ACTION FKs. Answer that as
+    // 409 instead of the generic FK 422.
     let result = sqlx::query(
         "DELETE FROM maps
          WHERE id = $1 AND ($2::integer IS NULL OR version = $2)",
@@ -194,12 +199,12 @@ async fn delete(
     if result.rows_affected() == 0 {
         return Err(stale_or_missing(&state.pool, SPEC.table, id).await);
     }
-    // The version assets go after the rows (TASK-188 S1). Every version of
-    // this background lives under `<storage_root>/maps/<map_id>/<hash>`
-    // (`map_versions::version_dir`) and the rows just cascaded, so the whole
-    // folder is unreferenced — the single-version delete reclaims one hash
-    // directory, this reclaims the parent. A leftover folder is reclaimable
-    // and not worth failing a delete that already happened, so it is a warning.
+    // The version assets go after the rows. Every version of this background
+    // lives under `<storage_root>/maps/<map_id>/<hash>` (`map_versions::version_dir`)
+    // and the rows just cascaded, so the whole folder is unreferenced: the
+    // single-version delete reclaims one hash directory, this reclaims the parent.
+    // A leftover folder is reclaimable and not worth failing a delete that already
+    // happened, so it is a warning.
     let folder = state.maps.storage_root.join("maps").join(id.to_string());
     if let Err(err) = tokio::fs::remove_dir_all(&folder).await
         && err.kind() != std::io::ErrorKind::NotFound

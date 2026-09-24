@@ -1,38 +1,40 @@
-//! `map_versions` — background import + publish pipeline (ADR-028, TASK-059B).
+//! `map_versions`: background import and publish pipeline. See ADR-028.
 //!
 //! A background (`maps` row, ADR-024) is a *lineage header*; what a solution
 //! actually pins is a **published version**: source drawing + layer semantics +
 //! CRS + derived extent + rendered tile pyramid, addressed by content hash
-//! (`domain_model` §3.7 `MapVersion`, ADR-020 축 5). Published versions are
-//! immutable — a re-import or a CRS change publishes v(n+1).
+//! (ADR-020). Published versions are immutable: a re-import or a CRS change
+//! publishes v(n+1).
 //!
-//! Two steps, matching the import wizard:
+//! The import wizard works in two steps:
 //!
 //! 1. `POST /map-imports` stages an upload and answers with its layer
 //!    inventory, so the operator can classify layers and set the CRS against
 //!    real values instead of guessing.
-//! 2. `POST /maps/{id}/versions` re-parses the staged file, applies the chosen
-//!    mapping/CRS, rasterizes the pyramid and publishes.
+//! 2. `POST /maps/{map_id}/versions` re-parses the staged file, applies the
+//!    chosen mapping and CRS, rasterizes the pyramid and publishes.
 //!
-//! Two source formats (D2, #108): a **DXF** drawing, or a **PNG** raster for
-//! sites whose plan only exists as an image. The raster path differs in exactly
-//! two places — it has no layers to classify, and its scale comes from the
-//! operator rather than a file header — and shares everything else, including
-//! the derived extent, the content hash and the tile pyramid. PDF stays out:
-//! rasterizing it would mean shipping a native library with the server.
+//! Three source formats reach a version: a **DXF** drawing, a **PNG** raster for
+//! sites whose plan only exists as an image, and **`probe-vec`**, the background
+//! editor's authored vector set (also what a blank background is made of). They
+//! differ only in how geometry and scale arrive; the derived extent, the content
+//! hash and the tile pyramid are shared. Besides the wizard, a version can be
+//! published from the editor (`/versions/vector`), as a blank frame
+//! (`/versions/blank`), by re-placing a stored source under a new CRS
+//! (`/republish`), or by restoring an older version (`/restore`).
 //!
 //! Step 2 deliberately **re-parses rather than trusting step 1's output**: the
-//! server is the sole producer of the content hash (ADR-028 축 A), so no part of
-//! the hashed input may arrive from the client except the mapping and CRS it
-//! actually chose.
+//! server is the sole producer of the content hash, so no part of the hashed
+//! input may arrive from the client except the mapping and CRS it actually
+//! chose.
 //!
-//! Publishing is **half synchronous by design** (ADR-028 §7, #108). Parsing,
-//! layer resolution, extent derivation, the content hash and the duplicate
-//! check all happen inside the request, so bad input still answers `404` /
-//! `422` / `409` instead of leaking those meanings into a job that the client
-//! would have to poll to discover. Only the expensive half — rasterizing the
-//! pyramid and writing the assets — runs in the background against a
-//! `map_version_jobs` row, which the wizard polls for server-reported stages.
+//! Publishing is **half synchronous by design**. Parsing, layer resolution,
+//! extent derivation, the content hash and the duplicate check all happen inside
+//! the request, so bad input still answers `404` / `422` / `409` instead of
+//! leaking those meanings into a job that the client would have to poll to
+//! discover. Only the expensive half, rasterizing the pyramid and writing the
+//! assets, runs in the background against a `map_version_jobs` row, which the
+//! wizard polls for server-reported stages.
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path as FsPath, PathBuf};
@@ -65,8 +67,8 @@ use crate::cad::{CrsParams, Extent, LayerSemantic};
 use crate::error::{ApiError, ApiResult};
 use crate::page::{ExactKind, ListSpec, PageParams, Paged, fetch_page};
 
-/// Reads go through `map_version_rows` (0052) — the table plus the publisher's
-/// username, so 「발행자」 costs no second query.
+/// Reads go through the `map_version_rows` view (migration 0052): the table
+/// plus the publisher's username, so showing the publisher costs no second query.
 const SPEC: ListSpec = ListSpec {
     table: "map_version_rows",
     sortable: &["version_no", "created_at"],
@@ -81,27 +83,28 @@ const MAX_UPLOAD_BYTES: usize = 64 * 1024 * 1024;
 /// Vector source format — a CAD drawing with classifiable layers.
 const SOURCE_FORMAT_DXF: &str = "DXF";
 
-/// Raster background source (D2, #108). PDF stays out — Rust has no native
-/// rasterizer for it, so it would mean shipping a native library with the
-/// server, which is a deployment decision rather than an import feature.
+/// Raster background source. PDF stays out: Rust has no native rasterizer for
+/// it, so it would mean shipping a native library with the server, which is a
+/// deployment decision rather than an import feature.
 const SOURCE_FORMAT_PNG: &str = "PNG";
 
-/// Authored vector set (ADR-064 결정 2): the background editor's document —
-/// layers with semantics plus straight segments in **source units** — stored
-/// as canonical JSON and treated exactly like a drawing downstream (extent,
-/// hash, tiles). Also what a blank background is made of (its frame).
+/// Authored vector set: the background editor's document (layers with
+/// semantics plus straight segments in **source units**), stored as canonical
+/// JSON and treated exactly like a drawing downstream (extent, hash, tiles). Also
+/// what a blank background is made of (its frame). See ADR-064.
 const SOURCE_FORMAT_VEC: &str = "probe-vec";
 
 /// Rejection for re-publishing an identical drawing + mapping + CRS into the
-/// same lineage (an application pre-check since 0046 — the schema allows the
-/// duplicate so that a *restore* can re-publish old content, ADR-065 결정 5).
+/// same lineage. An application pre-check ([`reject_duplicate`]), not a schema
+/// constraint: the schema allows the duplicate so that a *restore* can
+/// re-publish old content. See ADR-065.
 const DUPLICATE_PUBLISH: &str = "this background already has a version published from that exact \
                                  drawing, layer mapping and CRS";
 
-/// A 256×256 fully transparent PNG, served for tiles the sparse pyramid never
-/// rendered. ADR-028 §4: a missing tile is *empty space*, not an error — a 404
-/// would make the client's console (and the `OpenLayers` error path) treat
-/// blank floor as a failure.
+/// A 256x256 fully transparent PNG, served for tiles the sparse pyramid never
+/// rendered. A missing tile is *empty space*, not an error: a 404 would make the
+/// client's console (and the `OpenLayers` error path) treat blank floor as a
+/// failure. See ADR-028.
 static EMPTY_TILE_PNG: LazyLock<Vec<u8>> = LazyLock::new(|| {
     tiny_skia::Pixmap::new(TILE_SIZE, TILE_SIZE)
         .and_then(|pixmap| pixmap.encode_png().ok())
@@ -133,8 +136,8 @@ pub struct MapVersion {
     /// never produced.
     pub tile_max_zoom: i32,
     pub tile_count: i32,
-    /// Set on a restore: the `version_no` whose content this row re-published
-    /// (ADR-065 Amendment 1 결정 7 — origin is a machine fact, not a note).
+    /// Set on a restore: the `version_no` whose content this row re-published.
+    /// The origin is a machine fact, not a note. See ADR-065.
     pub restored_from: Option<i32>,
     pub created_by: Option<Uuid>,
     /// Publisher's username (view join) — `None` for a deleted user.
@@ -220,8 +223,8 @@ pub struct VectorSegment {
     pub y2: f64,
 }
 
-/// `POST /maps/{id}/versions/vector` — publish an authored vector set as the
-/// next version (ADR-064 결정 1·2). No staging: the document is the body.
+/// Body of `POST /maps/{map_id}/versions/vector`: publishes an authored vector
+/// set as the next version. No staging: the document is the body. See ADR-064.
 #[derive(Debug, Deserialize, ToSchema)]
 pub struct PublishVectorVersion {
     pub source: VectorSource,
@@ -231,17 +234,18 @@ pub struct PublishVectorVersion {
     pub source_filename: Option<String>,
 }
 
-/// `POST /maps/{id}/versions/blank` — a first version with nothing on it but
-/// its frame, sized by hand (design 2nd revision 3.2: a site with no drawing).
+/// Body of `POST /maps/{map_id}/versions/blank`: a version with nothing on it
+/// but its frame, sized by hand in metres, for a site with no drawing.
 #[derive(Debug, Deserialize, ToSchema)]
 pub struct PublishBlankVersion {
     pub width_m: f64,
     pub height_m: f64,
 }
 
-/// `POST /maps/{id}/versions/{v}/republish` — the same stored source under a
-/// new CRS (B68). What "calibrate only" means for a picture, and the cheap way
-/// to re-place a drawing without touching its segments.
+/// Body of `POST /maps/{map_id}/versions/{version_id}/republish`: the same
+/// stored source under a new CRS. This is what "calibrate only" means for a
+/// picture, and the cheap way to re-place a drawing without touching its
+/// segments.
 #[derive(Debug, Deserialize, ToSchema)]
 pub struct RepublishVersion {
     pub crs: CrsParams,
@@ -259,10 +263,10 @@ pub struct MapVersionSource {
     pub extent: Extent,
 }
 
-/// A background publish in flight (ADR-028 §7).
+/// A background publish in flight. See ADR-028.
 ///
 /// The wizard polls this instead of holding a request open for the length of a
-/// pyramid render. `status` is the server's own stage — the client displays it
+/// pyramid render. `status` is the server's own stage; the client displays it
 /// rather than estimating progress from elapsed time.
 #[derive(Debug, Serialize, FromRow, ToSchema)]
 pub struct MapVersionJob {
@@ -284,8 +288,8 @@ pub struct MapVersionJob {
 }
 
 /// Job stages. Kept as `&str` constants rather than an enum because the value
-/// crosses the database and the wire, and the set is closed by the schema
-/// comment on `map_version_jobs.status`.
+/// crosses the database and the wire. The column has no CHECK constraint; the
+/// migration's column comment lists the same four values.
 const JOB_RENDERING: &str = "rendering";
 const JOB_STORING: &str = "storing";
 const JOB_COMPLETED: &str = "completed";
@@ -355,10 +359,10 @@ async fn stage_import(
     let bytes = bytes.ok_or_else(|| ApiError::BadRequest("missing file field".to_owned()))?;
     let filename = sanitize_filename(filename.as_deref().unwrap_or("drawing.dxf"));
 
-    // Format follows the bytes, not the extension (D2). A raster has no layers
-    // and no declared unit, so the wizard gets an empty inventory and no
-    // suggested scale — which is exactly what tells it to skip its mapping step
-    // and ask the operator for metres per pixel.
+    // Format follows the bytes, not the extension. A raster has no layers and no
+    // declared unit, so the wizard gets an empty inventory and no suggested scale,
+    // which is exactly what tells it to skip its mapping step and ask the operator
+    // for metres per pixel.
     let analysis_source = if is_png(&bytes) {
         let image = decode_png(&bytes).map_err(|err| ApiError::Validation(err.to_string()))?;
         (SOURCE_FORMAT_PNG, None, Vec::new(), image.source_bounds())
@@ -485,12 +489,12 @@ async fn get_import_preview(
         .map_err(|e| ApiError::Internal(format!("preview response: {e}")))
 }
 
-/// Accept a publish: validate everything decidable now, then hand the render
-/// off to a background job (ADR-028 §7).
+/// Accepts a publish: validates everything decidable now, then hands the render
+/// off to a background job. See ADR-028.
 ///
-/// Everything that can answer with a status code — the background exists, the
+/// Everything that can answer with a status code (the background exists, the
 /// CRS is sane, the staged file is still there, the drawing parses, the layer
-/// mapping resolves, the result is not a duplicate — happens here. What is left
+/// mapping resolves, the result is not a duplicate) happens here. What is left
 /// for the job is rasterizing and writing, the part that actually takes time.
 async fn publish_version(
     State(state): State<AppState>,
@@ -603,13 +607,13 @@ async fn publish_blank(
     .await
 }
 
-/// `POST /maps/{map_id}/versions/{version_id}/republish` — re-place a stored
-/// source under a new CRS as the next version (B68).
+/// `POST /maps/{map_id}/versions/{version_id}/republish`: re-places a stored
+/// source under a new CRS as the next version.
 ///
 /// One shape for every format, because the operation is the same: read the
 /// copy the publish kept, derive again with the new CRS, render, record. A
 /// picture keeps no layers; a drawing keeps the mapping it was published with;
-/// an authored set is read back as written. The duplicate check still applies —
+/// an authored set is read back as written. The duplicate check still applies:
 /// the same CRS on the same source is the version that already exists.
 async fn republish_version(
     State(state): State<AppState>,
@@ -972,20 +976,20 @@ async fn get_job(
     .ok_or(ApiError::NotFound)
 }
 
-/// Delete a published version and reclaim its assets (ADR-028 §7).
+/// Deletes a published version and reclaims its assets. See ADR-028.
 ///
-/// The newest version of a background that solutions are built on is protected:
-/// the editor floors a map with its latest published version, so deleting that
-/// version silently swaps the CRS and extent underneath overlay coordinates
-/// that were drawn against it.
+/// A version a solution pins is refused (409). So is the newest version of a
+/// background that solutions are built on: the editor floors a map with its
+/// latest published version, so deleting that version silently swaps the CRS and
+/// extent underneath overlay coordinates that were drawn against it.
 async fn delete_version(
     State(state): State<AppState>,
     Path((map_id, version_id)): Path<(Uuid, Uuid)>,
 ) -> ApiResult<StatusCode> {
     let version = fetch(&state, map_id, version_id).await?;
 
-    // A pinned version is what some solution's layout is drawn on (0045) —
-    // deleting it would silently re-base that layout.
+    // A pinned version is what some solution's layout is drawn on; deleting it
+    // would silently re-base that layout.
     let pinned: bool =
         sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM solutions WHERE map_version_id = $1)")
             .bind(version.id)
@@ -1024,9 +1028,9 @@ async fn delete_version(
         .await?;
 
     // Assets go after the row: a leftover directory is reclaimable, but a row
-    // pointing at deleted tiles is a background that renders blank. The
-    // directory is keyed by content hash and shared with any restored copy of
-    // this content (ADR-065 결정 5) — it goes only when no row points at it.
+    // pointing at deleted tiles is a background that renders blank. The directory
+    // is keyed by content hash and shared with any restored copy of this content
+    // (ADR-065), so it goes only when no row points at it.
     let still_referenced: bool =
         sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM map_versions WHERE storage_path = $1)")
             .bind(&version.storage_path)
@@ -1042,14 +1046,13 @@ async fn delete_version(
     Ok(StatusCode::NO_CONTENT)
 }
 
-/// `POST /maps/{map_id}/versions/{version_id}/restore` — the newest version
-/// becomes a copy of this one (ADR-065 결정 5: rollback is a re-publish).
+/// `POST /maps/{map_id}/versions/{version_id}/restore`: the newest version
+/// becomes a copy of this one. Rollback is a re-publish. See ADR-065.
 ///
 /// Synchronous: nothing is rendered. The content hash, CRS, layer mapping,
-/// extent and tile ladder are the old row's, and the asset directory is
-/// shared — the only new facts are the version number, `restored_from` and
-/// who did it (ADR-065 Amendment 1: no note, the origin is a field). No body.
-/// Solutions pinned to any version stay where they are.
+/// extent and tile ladder are the old row's, and the asset directory is shared;
+/// the only new facts are the version number, `restored_from` and who did it.
+/// No body. Solutions pinned to any version stay where they are.
 async fn restore_version(
     State(state): State<AppState>,
     Path((map_id, version_id)): Path<(Uuid, Uuid)>,
@@ -1113,13 +1116,15 @@ async fn restore_version(
     Ok((StatusCode::CREATED, Json(row)))
 }
 
-/// `GET /maps/{map_id}/versions/{version_id}/source` — the editor's starting
-/// point (ADR-064 결과). A DXF version is parsed from its stored copy and its
-/// layer semantics re-attached from `layer_mapping`; a `probe-vec` version is
-/// read back as written; a raster answers its **frame** — the pixel rectangle
-/// as four drawing segments (B68) — so the editor can show where the picture
-/// lands under a corrected CRS. `source_format` tells the caller which it got;
-/// a raster's frame is not a document to publish through `/versions/vector`.
+/// `GET /maps/{map_id}/versions/{version_id}/source`: the editor's starting
+/// point. See ADR-064.
+///
+/// A DXF version is parsed from its stored copy and its layer semantics
+/// re-attached from `layer_mapping`; a `probe-vec` version is read back as
+/// written; a raster answers its **frame**, the pixel rectangle as four drawing
+/// segments, so the editor can show where the picture lands under a corrected
+/// CRS. `source_format` tells the caller which it got; a raster's frame is not a
+/// document to publish through `/versions/vector`.
 async fn get_source(
     State(state): State<AppState>,
     Path((map_id, version_id)): Path<(Uuid, Uuid)>,
@@ -1194,9 +1199,9 @@ pub(crate) async fn load_source(version: &MapVersion) -> ApiResult<VectorSource>
     }
 }
 
-/// The pinned background's structure (wall) segments in site metres — what
-/// the gate measures corridor widths against (TASK-165 S2). `Ok(None)` when
-/// the version's source cannot be read: the walls are then *unknown*, and the
+/// The pinned background's structure (wall) segments in site metres: what the
+/// promotion gate measures corridor widths against. `Ok(None)` when the version
+/// is gone or its source cannot be read: the walls are then *unknown*, and the
 /// gate says so instead of failing the whole promotion on a stale file.
 ///
 /// # Errors
@@ -1239,11 +1244,12 @@ pub(crate) async fn structure_segments(
     ))
 }
 
-/// Close out jobs that a restart orphaned (ADR-028 §7, single instance).
+/// Closes out jobs that a restart orphaned. Assumes a single server instance.
+/// See ADR-028.
 ///
 /// A job row only advances while the process that owns it is alive. After a
 /// restart nothing will ever move a `rendering` / `storing` row again, and a
-/// wizard polling one would wait forever — so a restart declares them failed.
+/// wizard polling one would wait forever, so a restart declares them failed.
 ///
 /// # Errors
 ///
@@ -1264,13 +1270,13 @@ pub async fn fail_orphaned_jobs(pool: &sqlx::PgPool) -> anyhow::Result<u64> {
     Ok(result.rows_affected())
 }
 
-/// Remove staged uploads older than [`STAGING_TTL`] (ADR-028 §7).
+/// Removes staged uploads older than `STAGING_TTL`. See ADR-028.
 ///
 /// Staging is only reachable through the `import_id` a publish request carries,
-/// so once the wizard is gone the file is unreferenced. Publishing used to
-/// delete it at the end of the request; with the render moved into a job that
-/// implicit lifetime no longer holds, which is what makes the sweep a rule
-/// rather than a nicety.
+/// so once the wizard is gone the file is unreferenced. A successful publish
+/// removes its staged file when the job completes; an abandoned wizard or a
+/// failed publish (kept so the operator can retry) leaves it, and only this
+/// sweep reclaims it.
 ///
 /// Returns how many files it reclaimed. A storage root that does not exist yet
 /// simply has nothing to sweep.
@@ -1315,7 +1321,7 @@ async fn get_one(
     Ok(Json(fetch(&state, map_id, version_id).await?))
 }
 
-/// Serve one tile. Missing tiles are empty space, not errors (ADR-028 §4).
+/// Serves one tile. Missing tiles are empty space, not errors. See ADR-028.
 async fn get_tile(
     State(state): State<AppState>,
     Path((map_id, version_id, z, x, y)): Path<(Uuid, Uuid, u32, u32, u32)>,
@@ -1355,11 +1361,11 @@ struct Prepared {
     source_format: &'static str,
 }
 
-/// What the pyramid gets rasterized from — the one place the two source formats
-/// actually differ (D2). Everything downstream (extent, hash, tiles, storage,
-/// serving) is shared.
+/// What the pyramid gets rasterized from: the one place the source formats
+/// actually differ. Everything downstream (extent, hash, tiles, storage, serving)
+/// is shared.
 enum Geometry {
-    /// Placed linework from a DXF.
+    /// Placed linework from a DXF or an authored vector set.
     Vector(Vec<PlacedSegment>),
     /// A decoded raster stretched across the extent.
     Raster(RasterImage),
@@ -1374,8 +1380,8 @@ const fn source_file_name(format: &str) -> &'static str {
     }
 }
 
-/// Validate and place an authored vector set (ADR-064 결정 2), answering the
-/// canonical bytes that become the version's source file and hash input.
+/// Validates and places an authored vector set, answering the canonical bytes
+/// that become the version's source file and hash input. See ADR-064.
 ///
 /// Canonical = `serde_json` of the normalized document (trimmed layer names,
 /// declaration-order fields), so the same drawing hashes the same however the
@@ -1440,11 +1446,11 @@ fn prepare_vector(document: &VectorSource, crs: &CrsParams) -> ApiResult<(Vec<u8
     ))
 }
 
-/// Derive the publishable form of a staged source: classify layers, apply the
+/// Derives the publishable form of a staged source: classify layers, apply the
 /// CRS, place the geometry, and address the result by content hash.
 ///
-/// Re-parses the source rather than trusting the staging response — everything
-/// that feeds the content hash must be server-derived (ADR-028 축 A).
+/// Re-parses the source rather than trusting the staging response: everything
+/// that feeds the content hash must be server-derived. See ADR-028.
 fn prepare(source: &[u8], body: &PublishMapVersion) -> ApiResult<Prepared> {
     if is_png(source) {
         return prepare_raster(source, body);
@@ -1505,11 +1511,11 @@ fn prepare(source: &[u8], body: &PublishMapVersion) -> ApiResult<Prepared> {
     })
 }
 
-/// The raster half of [`prepare`] (D2).
+/// The raster half of [`prepare`].
 ///
 /// Shorter than the vector path for one reason: an image has nothing to
 /// classify. The extent is the image corners through the CRS, and the CRS is
-/// the only place the physical size of the picture is stated at all — so a
+/// the only place the physical size of the picture is stated at all, so a
 /// wrong `unit_scale` here is not a rendering detail, it is a site that is the
 /// wrong size. That is why the wizard makes the operator type it.
 fn prepare_raster(source: &[u8], body: &PublishMapVersion) -> ApiResult<Prepared> {
@@ -1643,10 +1649,10 @@ fn resolve_semantics(
 }
 
 /// Content hash over everything that determines the rendered result: the source
-/// bytes, the layer classification, and the CRS. Identical inputs therefore
-/// collide on the per-lineage unique index instead of forking that lineage
-/// (ADR-020 축 5) — while the *same* drawing may still start a different
-/// background's lineage.
+/// bytes, the layer classification, and the CRS. Identical inputs therefore hash
+/// alike, which is how [`reject_duplicate`] refuses a second publish of the same
+/// content into one lineage (ADR-020), while the *same* drawing may still start
+/// a different background's lineage.
 fn content_hash(source: &[u8], layer_mapping: &[LayerMapping], crs: &CrsParams) -> String {
     let mut hasher = Sha256::new();
     hasher.update(source);
@@ -1722,7 +1728,7 @@ fn cad_error(err: &CadError) -> ApiError {
     ApiError::Validation(err.to_string())
 }
 
-// RATIONALE: used as a `map_err` argument, which must take the error by value.
+// Takes the error by value because it is passed straight to `map_err`.
 #[allow(clippy::needless_pass_by_value)]
 fn bad_multipart(err: MultipartError) -> ApiError {
     ApiError::BadRequest(format!("invalid multipart upload: {err}"))
@@ -1856,9 +1862,8 @@ mod tests {
     }
 
     /// The name arrives over HTTP, so the separators in it are the *client's*,
-    /// not the server's — every case here must hold on every platform we build
-    /// for (the Windows one passed for weeks while Linux read it as one long
-    /// file name).
+    /// not the server's: every case here must hold on every platform we build for.
+    /// `Path::file_name` on Linux would read a Windows path as one long file name.
     #[test]
     fn upload_names_cannot_carry_a_path() {
         assert_eq!(sanitize_filename("../../etc/passwd"), "passwd");

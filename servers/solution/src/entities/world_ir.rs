@@ -1,32 +1,34 @@
-//! Overlay + pinned background version → World IR → world pack (ADR-067).
+//! Overlay + pinned background version -> World IR -> world pack. See ADR-067.
 //!
-//! Promotion is the only producer of a world pack now. This module is the pure
-//! half of that: given the facts promotion already holds (the pinned
-//! `map_versions` row, the solution's stored overlay, the master-data units the
-//! overlay places), it builds the `probe_world::WorldModel` JSON, validates it
-//! through the shared crate, and computes the reproducible content hash. No I/O
-//! here — the caller (`solutions::promote`) reads and writes.
+//! Promotion is the only producer of a world pack. This module is the pure half
+//! of that: given the facts promotion already holds (the pinned `map_versions`
+//! row, the solution's enriched overlay, the master-data units the overlay
+//! places), it builds the `probe_world::WorldModel` JSON, validates it through
+//! the shared crate, and computes the reproducible content hash. No I/O here:
+//! the caller (`solutions::assemble_pack`) reads and writes.
 //!
 //! Shape mapping is deliberately thin. The overlay already uses the canonical
-//! `probe_world::entity` field names for nodes · links · ports · equipment
-//! (`overlays::Overlay` doc), so those collections pass through with only the
-//! keys the IR does not know stripped. Zones differ (`name`/`taxonomy`/`[[x,y]]`
-//! vs `label`/`tags`/`{vertices}`) and are re-shaped. The geometry and
+//! `probe_world::entity` field names for nodes, links, ports and equipment (see
+//! `overlays::Overlay`), so those collections pass through with only the keys
+//! the IR does not know stripped. Zones differ (`name` / `taxonomy` / `[[x, y]]`
+//! vs `label` / `tags` / `{vertices}`) and are re-shaped. The geometry and
 //! operational layers stay empty: background linework is a display asset, and
-//! the fleet reads the IR for topology, not walls (#182).
+//! the fleet reads the IR for topology, not walls.
 //!
-//! `enabled` (ADR-066 Amendment 2 / ADR-068) rides through on every object when
-//! the overlay carries it — the IR keeps the design value; disabling is never a
-//! deletion. Only one rule is enforced here because only the IR can enforce it:
-//! an **enabled** port must know its contact node (`node_id`), or the fleet has
-//! nowhere to send a robot. A disabled port without a node is dropped from the
-//! IR — the type cannot express it and nothing may route to it anyway.
+//! `enabled` rides through on every object when the overlay carries it: the IR
+//! keeps the design value, and disabling is never a deletion (ADR-066, ADR-068).
+//! The port rules are enforced here because only the IR can enforce them: an
+//! **enabled** port must know its contact node (`node_id`), or the fleet has
+//! nowhere to send a robot, and an enabled RF port must carry its address. A
+//! disabled port without a node is dropped from the IR: the type cannot express
+//! it and nothing may route to it anyway.
 
 use probe_world::{WorldModel, WorldPack, WorldPackManifest};
 use serde_json::{Map, Value, json};
 use uuid::Uuid;
 
-/// The pinned background version, as promotion reads it from `map_version_rows`.
+/// The pinned background version, as promotion reads it from `map_versions`.
+///
 /// Everything that identifies the drawing a solution was promoted on goes into
 /// `meta_mapping`, so a re-pin to another version yields another hash.
 #[derive(Debug, Clone)]
@@ -40,9 +42,11 @@ pub struct Background {
     pub layer_mapping: Value,
 }
 
-/// A placed unit's master-data facts (`equipment_rows`), needed because the
-/// stored overlay strips `label`/`equipment_type` for referenced placements
-/// (ADR-062 결정 3) and the IR `Equipment` requires an `equipment_type`.
+/// A placed unit's master-data facts (`equipment_rows`).
+///
+/// Needed because the stored overlay strips `label` / `equipment_type` from
+/// referenced placements, and the IR `Equipment` requires an `equipment_type`.
+/// See ADR-062.
 #[derive(Debug, Clone)]
 pub struct UnitFact {
     pub id: Uuid,
@@ -62,14 +66,17 @@ pub struct Assembled {
 /// How many offending ids a failure detail names before it summarises.
 const IDS_SHOWN: usize = 5;
 
-/// Assemble and hash. `Err` carries the human-readable gate detail
-/// (`layout_integrity_detail`), in the same register as
+/// Assembles the pack and hashes it.
+///
+/// `Err` carries the human-readable reason the promotion gate records for its
+/// `background_assembles` check, in the same register as
 /// `overlays::route_graph_defect`.
 ///
 /// # Errors
 ///
-/// The gate detail: a placement whose unit is gone, an enabled port without a
-/// contact node, or a World IR the shared crate refuses to validate.
+/// The gate detail: a non-object overlay, a placement whose unit is gone, an
+/// enabled port without a contact node, an enabled RF port without a
+/// communication ID, or a World IR the shared crate refuses to validate.
 pub fn assemble(
     background: &Background,
     overlay: &Value,
@@ -91,7 +98,7 @@ pub fn assemble(
         "navigation": { "route_nodes": route_nodes, "route_links": route_links },
     });
     // `serde_json::Value` objects are sorted-key maps, so `to_string` is the
-    // canonical form the hash keys on (same rule as the old generate route).
+    // canonical form the hash keys on.
     let world_ir_json = world_ir.to_string();
     WorldModel::from_json(&world_ir_json).map_err(|e| format!("월드 IR 조립 실패: {e}"))?;
 
@@ -104,7 +111,7 @@ pub fn assemble(
         "layer_mapping": background.layer_mapping,
     });
     // `created_at` stays empty on purpose: the hash keys on content, not on
-    // wall-clock time (the DB row records when it was generated).
+    // wall-clock time (the DB row records when it was stored).
     let manifest = WorldPackManifest {
         version: "1.0".to_owned(),
         layout_id: background.map_id.to_string(),
@@ -147,8 +154,8 @@ const PORT_KEYS: [&str; 12] = [
     "direction",
     "equip_id",
     "comm_id",
-    // 규약 · 오프셋은 포트가 나른다 (ADR-063 Amendment 1 결정 8 · ADR-066
-    // Amendment 4 결정 21) — 보강된 오버레이에서 온다.
+    // The protocol reference and the offset travel on the port; they come from the
+    // enriched overlay. See ADR-063 and ADR-066.
     "direct_comm",
     "offset",
     "workspace",
@@ -181,7 +188,7 @@ fn pass_through(obj: &Map<String, Value>, key: &str, keys: &[&str]) -> Vec<Value
         .collect()
 }
 
-/// Overlay zone `{id, name, taxonomy, polygon: [[x,y]…]}` → IR `Zone`.
+/// Overlay zone `{id, name, taxonomy, polygon: [[x, y], ...]}` -> IR `Zone`.
 fn zones_of(obj: &Map<String, Value>) -> Vec<Value> {
     items(obj, "zones")
         .iter()
@@ -211,7 +218,7 @@ fn zones_of(obj: &Map<String, Value>) -> Vec<Value> {
         .collect()
 }
 
-/// Placement → IR `Equipment`. A referenced placement takes `label` and
+/// Placement -> IR `Equipment`. A referenced placement takes `label` and
 /// `equipment_type` from its unit; a legacy placement keeps its own strings.
 fn equipments_of(obj: &Map<String, Value>, units: &[UnitFact]) -> Result<Vec<Value>, String> {
     let mut missing = Vec::new();
@@ -258,11 +265,11 @@ fn equipments_of(obj: &Map<String, Value>, units: &[UnitFact]) -> Result<Vec<Val
     }
 }
 
-/// The protocol reference as the IR carries it — `protocol_id` and
-/// `timeout_overrides`, nothing else (ADR-063 결정 6: the body is pinned by
-/// version, never copied). The facts a read fills in (`protocol_name` ·
-/// `protocol_medium` · …) are stripped here: leaving them in would make the
-/// pack hash move when someone renames a protocol.
+/// The protocol reference as the IR carries it: `protocol_id` and
+/// `timeout_overrides`, nothing else (the body is pinned by version, never
+/// copied). The facts a read fills in (`protocol_name`, `protocol_medium`, ...)
+/// are stripped here: leaving them in would move the pack hash whenever someone
+/// renames a protocol. See ADR-063.
 fn protocol_ref(port: &Value) -> Option<Value> {
     let dc = port.get("direct_comm")?.as_object()?;
     let mut out = Map::new();
@@ -273,16 +280,19 @@ fn protocol_ref(port: &Value) -> Option<Value> {
     Some(Value::Object(out))
 }
 
-/// Ports: an enabled port must have a contact node (ADR-066 Amendment 2
-/// 결정 11 — the gate is where "node optional in the overlay" gets enforced),
-/// and one that talks over RF must carry the address a robot names it by
-/// (ADR-063 Amendment 1 결정 10 — the medium lives on the port's protocol now,
-/// so the judgement is per port). Disabled node-less ports are dropped: the IR
+/// Ports -> IR ports, enforcing the two per-port gate rules.
+///
+/// An enabled port must have a contact node: the overlay may leave the node
+/// unset while it is being drawn, and this gate is where that gets enforced
+/// (ADR-066). An enabled port whose protocol talks over RF must carry the
+/// address a robot names it by; the medium lives on the port's protocol, so the
+/// judgement is per port (ADR-063). Disabled node-less ports are dropped: the IR
 /// cannot hold them.
 ///
-/// 「Enabled」 here is the **effective** value — placement override over the
-/// unit's design value (ADR-066 Amendment 3 결정 16·17). The IR knows one value
-/// per port, so the two layers are folded into `enabled` on the way out.
+/// "Enabled" here is the **effective** value, the placement override over the
+/// unit's design value (`overlays::port_enabled`). The IR
+/// knows one value per port, so the two layers are folded into `enabled` on the
+/// way out.
 fn ports_of(obj: &Map<String, Value>) -> Result<Vec<Value>, String> {
     let mut no_node = Vec::new();
     let mut no_address = Vec::new();
@@ -304,7 +314,7 @@ fn ports_of(obj: &Map<String, Value>) -> Result<Vec<Value>, String> {
             }
             continue;
         }
-        // An RF link addresses a port by name; an IR one by line of sight and
+        // An RF link addresses a port by name; an IR one uses line of sight and
         // carries none. A switched-off port is not on the air, so it is not asked.
         let rf = p
             .get("direct_comm")
@@ -441,9 +451,9 @@ mod tests {
         assert!(err.contains("p-tray"), "{err}");
     }
 
-    /// ADR-066 Amendment 3 결정 17 — the gate counts the **effective** value: a
-    /// port the unit switched off is not asked for a contact node, and a
-    /// placement override can switch it back on (and then it is asked).
+    /// The gate counts the **effective** value: a port the unit switched off is
+    /// not asked for a contact node, and a placement override can switch it back on
+    /// (and then it is asked). See ADR-066.
     #[test]
     fn the_gate_reads_the_effective_enabled() {
         let mut ov = overlay();
@@ -458,8 +468,8 @@ mod tests {
         let err = assemble(&background(), &ov, &[unit()]).unwrap_err();
         assert!(err.contains("접점 없는 포트 1"), "{err}");
 
-        // The one value the IR carries is the effective one, and the derived
-        // key does not travel.
+        // The one value the IR carries is the effective one, and the derived key does
+        // not travel.
         ov["ports"] = json!([{ "id": "pl-1-A1", "node_id": "N1", "equip_id": "pl-1",
                                "equipment_enabled": true, "enabled": false }]);
         let port =
@@ -468,10 +478,9 @@ mod tests {
         assert!(port.get("equipment_enabled").is_none(), "{port}");
     }
 
-    /// ADR-063 Amendment 1 결정 10 — an enabled RF port must carry the address a
-    /// robot names it by. An IR one carries none, and a switched-off port is not
-    /// on the air. 결정 6 — only the reference travels into the pack, so a
-    /// protocol's name cannot move the hash.
+    /// An enabled RF port must carry the address a robot names it by. An IR one
+    /// carries none, and a switched-off port is not on the air. Only the reference
+    /// travels into the pack, so a protocol's name cannot move the hash. See ADR-063.
     #[test]
     fn an_rf_port_without_an_address_fails_the_gate() {
         let rf = |extra: Value| {
@@ -479,7 +488,7 @@ mod tests {
             let mut port = json!({ "id": "pl-1-A1", "node_id": "N1", "equip_id": "pl-1",
                                    "direct_comm": { "protocol_id": "p-1",
                                                     "timeout_overrides": { "2": 240 },
-                                                    "protocol_name": "프로브 표준 이재 RF",
+                                                    "protocol_name": "Probe standard transfer RF",
                                                     "protocol_medium": "RF" } });
             for (key, value) in extra.as_object().unwrap() {
                 port[key] = value.clone();
@@ -511,14 +520,14 @@ mod tests {
             "the pack carries the reference only: {dc}"
         );
 
-        // An IR protocol addresses by line of sight — no comm id needed.
+        // An IR protocol addresses by line of sight, so no comm ID is needed.
         let mut ov = rf(json!({}));
         ov["ports"][0]["direct_comm"]["protocol_medium"] = json!("IR");
         assert!(assemble(&background(), &ov, &[unit()]).is_ok());
     }
 
-    /// ADR-066 Amendment 4 결정 21 — the offset travels into the pack: it is a
-    /// fact of the machine, and a robot that has to reach the door needs it.
+    /// The offset travels into the pack: it is a fact of the machine, and a robot
+    /// that has to reach the door needs it. See ADR-066.
     #[test]
     fn a_ports_offset_travels_into_the_pack() {
         let mut ov = overlay();
