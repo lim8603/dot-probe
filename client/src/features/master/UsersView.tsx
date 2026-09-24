@@ -1051,7 +1051,10 @@ export default function UsersView() {
               </Typography>
               {/* 편집 중에는 초안 역할의 표 — 「역할을 바꾸면 권한 표가 함께 바뀝니다」(시안). */}
               <UserPermissionMatrix key={selected.id} role={editing ? draftRole : selected.role} />
-              <UserActivityPanel key={`act-${selected.id}`} userId={selected.id} />
+              {/* Another account's trail (failed logins, role changes) is for user administrators; the server guards it too. */}
+              {(canManage || selected.id === selfId) && (
+                <UserActivityPanel key={`act-${selected.id}`} userId={selected.id} />
+              )}
             </MasterDetailShell>
           ) : null
         }

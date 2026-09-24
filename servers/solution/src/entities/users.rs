@@ -25,9 +25,8 @@ use uuid::Uuid;
 use super::audit;
 use crate::app::AppState;
 use crate::auth::{
-    AuthUser, ClientIp, MIN_ADMINISTRATOR, hash_password, require_role_within_reach,
-    require_user_admin, reserved_username, role_at_least, roles_at_least, valid_role,
-    validate_password, validate_username,
+    AuthUser, ClientIp, hash_password, require_role_within_reach, require_user_admin,
+    reserved_username, valid_role, validate_password, validate_username,
 };
 use crate::error::{ApiError, ApiResult};
 use crate::page::{
@@ -295,11 +294,18 @@ async fn set_lock(
 /// from `audit_log` (`user_id` = actor; logins, failed ones included, are recorded
 /// with the account as its own actor). The lane is derived in SQL
 /// ([`ACTIVITY_LANE`]) so the filter and the label cannot disagree.
+///
+/// The trail holds failed logins and role changes, so another account's trail is
+/// for user administrators (Administrator and above); everyone may read their own.
 async fn activities(
     State(state): State<AppState>,
+    user: AuthUser,
     Path(id): Path<Uuid>,
     Query(raw): Query<HashMap<String, String>>,
 ) -> ApiResult<Json<Paged<UserActivity>>> {
+    if id != user.user_id {
+        require_user_admin(&user)?;
+    }
     let params = PageParams::from_query(&raw)?;
     let kind = match raw.get("kind").map(String::as_str) {
         None | Some("") => None,
@@ -409,8 +415,8 @@ async fn create(
     Ok((StatusCode::CREATED, Json(row)))
 }
 
-/// Whether `id` is currently the last active admin-capable account: the
-/// non-retryable reason a guarded users UPDATE can match zero rows.
+/// Whether `id` is currently the last active Administrator: the non-retryable
+/// reason a guarded users UPDATE can match zero rows.
 ///
 /// Run only on that rare zero-row path, since a pre-check on the happy path would be
 /// both racy and an extra round trip. One combined query, so the two facts cannot
@@ -423,15 +429,20 @@ async fn is_last_active_admin(state: &AppState, id: Uuid) -> ApiResult<bool> {
                             WHERE id <> $1 AND state <> 'Deleted' AND role = ANY($2))",
     )
     .bind(id)
-    .bind(admin_roles())
+    .bind(guarded_roles())
     .fetch_one(&state.pool)
     .await?)
 }
 
-/// Every admin-capable role, bindable as a `TEXT[]` parameter. Derived from the
-/// role ladder so a new rung cannot leave this guard behind.
-fn admin_roles() -> Vec<String> {
-    roles_at_least(MIN_ADMINISTRATOR)
+/// The role whose last active holder cannot be deleted or moved to another role,
+/// bindable as a `TEXT[]` parameter.
+///
+/// It is exactly the role the bootstrap re-seeder counts
+/// ([`crate::BOOTSTRAP_GUARD_ROLE`]): without it the next start would seed the
+/// default account again. Developer does not count, even though it outranks
+/// Administrator: it is the supplier seat that leaves at handover.
+fn guarded_roles() -> Vec<String> {
+    vec![crate::BOOTSTRAP_GUARD_ROLE.to_owned()]
 }
 
 async fn update(
@@ -475,10 +486,10 @@ async fn update(
     // statement with COALESCE keeps this to one round trip. The `state <> 'Deleted'`
     // guard prevents reviving a logically deleted user.
     //
-    // The last predicate is the atomic demotion guard: the new role keeps admin
-    // capability, or the target never had it, or another active admin remains.
-    // Demoting the last admin-capable account would strand user management behind the
-    // bootstrap re-seeder.
+    // The last predicate is the atomic role-change guard: the new role is still
+    // Administrator, or the target never was one, or another active Administrator
+    // remains. Moving the last Administrator off the role would make the next start
+    // seed the default account again.
     let new_hash = body.password.as_deref().map(hash_password).transpose()?;
     let password_rotated = new_hash.is_some();
     let mut tx = state.pool.begin().await?;
@@ -516,7 +527,7 @@ async fn update(
     .bind(&body.role)
     .bind(new_hash)
     .bind(expected)
-    .bind(admin_roles())
+    .bind(guarded_roles())
     .bind(body.organization_id)
     .bind(tidy(body.contact.clone()))
     .fetch_optional(&mut *tx)
@@ -526,10 +537,9 @@ async fn update(
         // Zero rows: the demotion guard, a stale If-Match, or a gone row. Report the
         // guard first: it is the non-retryable condition, and a 412 would send the client
         // into a refetch-and-retry loop against a guard that never lifts.
-        if !role_at_least(&body.role, MIN_ADMINISTRATOR) && is_last_active_admin(&state, id).await?
-        {
+        if body.role != crate::BOOTSTRAP_GUARD_ROLE && is_last_active_admin(&state, id).await? {
             return Err(ApiError::Conflict(
-                "cannot demote the last administrator-capable account".to_owned(),
+                "cannot move the last Administrator to another role".to_owned(),
             ));
         }
         return Err(stale_or_missing_user(&state, id).await);
@@ -565,8 +575,8 @@ async fn delete(
     require_user_admin(&user)?;
     let expected = expected_updated_at(&headers)?;
     // Guarded on the server, not only by the console's disabled icons: no
-    // self-delete, and no deleting the last admin-capable account (the bootstrap
-    // re-seeder would bring back admin/admin, a downgrade disguised as recovery).
+    // self-delete, and no deleting the last Administrator (the bootstrap re-seeder
+    // would bring back the default account, a downgrade disguised as recovery).
     if id == user.user_id {
         return Err(ApiError::Conflict(
             "cannot delete your own account".to_owned(),
@@ -586,7 +596,7 @@ async fn delete(
     )
     .bind(id)
     .bind(expected)
-    .bind(admin_roles())
+    .bind(guarded_roles())
     .fetch_optional(&mut *tx)
     .await?;
     let Some((_, username)) = deleted else {
@@ -595,7 +605,7 @@ async fn delete(
         // guard first: it is the non-retryable condition.
         if is_last_active_admin(&state, id).await? {
             return Err(ApiError::Conflict(
-                "cannot delete the last administrator-capable account".to_owned(),
+                "cannot delete the last Administrator".to_owned(),
             ));
         }
         return Err(stale_or_missing_user(&state, id).await);

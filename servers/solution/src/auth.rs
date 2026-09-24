@@ -96,15 +96,6 @@ pub(crate) fn role_at_least(role: &str, minimum: &str) -> bool {
     }
 }
 
-/// Every role at or above `minimum`, owned — for binding a SQL `TEXT[]` (the
-/// "last admin-capable account" guard in [`crate::entities::users`]).
-pub(crate) fn roles_at_least(minimum: &str) -> Vec<String> {
-    let Some(floor) = rank(minimum) else {
-        return Vec::new();
-    };
-    ROLES[..=floor].iter().map(|r| (*r).to_owned()).collect()
-}
-
 /// The single place a role meets a tier. Every named guard below delegates here,
 /// so inclusion holds by construction rather than by each author remembering it.
 ///

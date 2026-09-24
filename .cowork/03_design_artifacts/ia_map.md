@@ -139,7 +139,7 @@ SideNav는 **운영 / 솔루션 / 시뮬레이션 / 기준정보** 4섹션이다
 | 배포 | 전 역할 | 배포 실행 = Developer/Administrator(잠정) · 서명 검증 실패 = 무조건 거부(BR-SOL-04) | |
 | **시뮬레이션 (3종)** | **Developer/Administrator 만** | 지목형 취소 = 같은 등급(#131) · 시작/정지는 후속 슬라이스 | **서버 강제됨(#131, IA-Q9 해소)** — order-sim 이 `SIMULATION_ROLES` 로 **읽기·제어 모두** 판정(401/403 분리). 클라 `simulation:read` 는 이제 서버 등급의 거울이다 |
 | 기준정보 공통 | 전 역할 | `solution:write` = Developer/Administrator (Manager/Operator 조회만) | `require_auth` + 클라 `usePermission` |
-| 기준정보 > 사용자 | 전 역할 | **Developer/Administrator만** | `require_user_admin`(TASK-136) → 403 |
+| 기준정보 > 사용자 | 전 역할(목록 · 상세) · **활동 이력 = Administrator 이상 + 본인**(#213 Master — 실패한 로그인 · 권한 변경 감사가 들어 있다) | **Developer/Administrator만** · **마지막 Administrator 는 Developer 가 있어도 삭제 · 역할 변경 불가**(#213 Master — 재시드 조건과 같은 `BOOTSTRAP_GUARD_ROLE` · Developer 는 인계 때 빠지는 공급사 자리) | `require_user_admin`(TASK-136) → 403 · 활동 이력은 남의 것일 때만 같은 가드 · 콘솔 패널도 `users:manage` 또는 본인일 때만 |
 
 - 클라: 쓰기 액션(추가/편집/삭제 버튼)은 `usePermission`으로 가림(hide), 라우트 진입은 조회 권한으로 허용.
 - **시뮬레이션만 조회가 전 역할이 아니다** — 권한 없는 역할에게는 항목이 전부 걸러져 **섹션 자체가 사라진다**(비활성 자리표시자를 남기지 않는다). 시안은 축을 `Engineer · Developer` 로 적었으나 우리 역할 4종에 **Engineer 는 없다**(§7 IA-Q8).

@@ -593,3 +593,67 @@ async fn every_mutation_route_enforces_its_role_tier() {
         }
     }
 }
+
+/// A user's activity trail (failed logins, role changes) is readable by its owner
+/// and by Administrator and above; anyone else gets 403.
+#[tokio::test]
+async fn activity_trail_is_for_its_owner_and_administrators() {
+    let Some(fx) = fixture().await else {
+        eprintln!("skipping: TEST_DATABASE_URL not set");
+        return;
+    };
+    let operator = common::role_token(&fx, "trail-operator", "Operator").await;
+    let manager = common::role_token(&fx, "trail-manager", "Manager").await;
+    let admin = common::role_token(&fx, "trail-admin", "Administrator").await;
+    let id_of = |tag: &str| {
+        let pool = fx.pool.clone();
+        let username = common::stable_name(tag);
+        async move {
+            sqlx::query_scalar::<_, Uuid>("SELECT id FROM users WHERE username = $1")
+                .bind(username)
+                .fetch_one(&pool)
+                .await
+                .expect("seeded user id")
+        }
+    };
+    let operator_id = id_of("trail-operator").await;
+    let manager_id = id_of("trail-manager").await;
+    let get = |token: &str, id: Uuid| {
+        let app = fx.app.clone();
+        let token = token.to_owned();
+        async move {
+            common::request(
+                &app,
+                "GET",
+                &format!("/api/v1/users/{id}/activities"),
+                None,
+                common::Opts {
+                    token: Some(&token),
+                    ..common::Opts::default()
+                },
+            )
+            .await
+            .status
+        }
+    };
+    assert_eq!(
+        get(&operator, operator_id).await,
+        StatusCode::OK,
+        "own trail"
+    );
+    assert_eq!(
+        get(&operator, manager_id).await,
+        StatusCode::FORBIDDEN,
+        "another's trail"
+    );
+    assert_eq!(
+        get(&manager, operator_id).await,
+        StatusCode::FORBIDDEN,
+        "Manager is below the tier"
+    );
+    assert_eq!(
+        get(&admin, operator_id).await,
+        StatusCode::OK,
+        "Administrator reads any trail"
+    );
+}

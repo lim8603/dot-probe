@@ -8,7 +8,7 @@
 //!
 //! Gated on `TEST_DATABASE_URL` (skips when unset, like `crud.rs`).
 //!
-//! Not covered here: the "last admin-capable account" delete/demote guard.
+//! Not covered here: the "last Administrator" delete/role-change guard.
 //! Triggering it needs a users table with exactly one admin, which a shared test
 //! database cannot safely reach. The ordinary user deletes here still run through
 //! the guarded delete statement.

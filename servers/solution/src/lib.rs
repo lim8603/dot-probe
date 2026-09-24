@@ -61,6 +61,13 @@ const DEFAULT_ADMIN_PASSWORD: &str = "admin";
 pub const DEFAULT_DEVELOPER_USERNAME: &str = "developer";
 const DEFAULT_DEVELOPER_PASSWORD: &str = "developer";
 
+/// The role whose absence makes the next start seed the bootstrap accounts.
+///
+/// The user endpoints guard the last active holder of the same role against
+/// deletion and role change, so the two conditions cannot drift apart. Developer
+/// is not counted: it is the supplier seat that leaves at handover.
+pub(crate) const BOOTSTRAP_GUARD_ROLE: &str = auth::MIN_ADMINISTRATOR;
+
 /// Seed the two bootstrap seats — an `Administrator` and a `Developer` — when a
 /// database has no active administrator yet. Credentials come from
 /// `BOOTSTRAP_ADMIN_*` / `BOOTSTRAP_DEVELOPER_*`, defaulting to `admin`/`admin`
@@ -70,8 +77,9 @@ const DEFAULT_DEVELOPER_PASSWORD: &str = "developer";
 /// create its first account through the API. Seeding is gated on "no active
 /// administrator exists" rather than username conflict alone — otherwise
 /// renaming the bootstrap account would free its username and the next restart
-/// would silently resurrect a default-credential admin. The same gate makes a
-/// restart recover a deployment whose last admin was deleted.
+/// would silently resurrect a default-credential admin. The user endpoints refuse
+/// to delete or re-role the last Administrator against the same
+/// `BOOTSTRAP_GUARD_ROLE`, so a running deployment cannot reach that state.
 ///
 /// The developer seat rides that same gate instead of one of its own: a
 /// database that already has an administrator is past first boot, and a
@@ -85,8 +93,9 @@ const DEFAULT_DEVELOPER_PASSWORD: &str = "developer";
 /// fails.
 pub async fn ensure_bootstrap_accounts(pool: &PgPool) -> anyhow::Result<()> {
     let has_admin: bool = sqlx::query_scalar(
-        "SELECT EXISTS(SELECT 1 FROM users WHERE role = 'Administrator' AND state <> 'Deleted')",
+        "SELECT EXISTS(SELECT 1 FROM users WHERE role = $1 AND state <> 'Deleted')",
     )
+    .bind(BOOTSTRAP_GUARD_ROLE)
     .fetch_one(pool)
     .await?;
     if has_admin {
