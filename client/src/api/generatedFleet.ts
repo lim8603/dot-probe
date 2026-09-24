@@ -895,6 +895,13 @@ export interface operations {
                 };
                 content?: never;
             };
+            /** @description The recording could not be read */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
             /** @description Rewind recording not configured */
             503: {
                 headers: {
@@ -929,6 +936,13 @@ export interface operations {
             };
             /** @description Missing, invalid, or non-access bearer token */
             401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The recording could not be read */
+            500: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -975,6 +989,13 @@ export interface operations {
                 };
                 content?: never;
             };
+            /** @description The ops-history query failed */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
             /** @description Ops-history indexing not configured */
             503: {
                 headers: {
@@ -1012,6 +1033,13 @@ export interface operations {
                 };
                 content?: never;
             };
+            /** @description The ops-history query failed */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
             /** @description Ops-history indexing not configured */
             503: {
                 headers: {
@@ -1044,6 +1072,13 @@ export interface operations {
             };
             /** @description Missing, invalid, or non-access bearer token */
             401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The ops-history query failed */
+            500: {
                 headers: {
                     [name: string]: unknown;
                 };

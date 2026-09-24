@@ -97,6 +97,9 @@
           "401": {
             "description": "Missing, invalid, or non-access bearer token"
           },
+          "500": {
+            "description": "The recording could not be read"
+          },
           "503": {
             "description": "Rewind recording not configured"
           }
@@ -146,6 +149,9 @@
           },
           "401": {
             "description": "Missing, invalid, or non-access bearer token"
+          },
+          "500": {
+            "description": "The recording could not be read"
           },
           "503": {
             "description": "Rewind recording not configured"
@@ -205,6 +211,9 @@
           "401": {
             "description": "Missing, invalid, or non-access bearer token"
           },
+          "500": {
+            "description": "The ops-history query failed"
+          },
           "503": {
             "description": "Ops-history indexing not configured"
           }
@@ -242,6 +251,9 @@
           "401": {
             "description": "Missing, invalid, or non-access bearer token"
           },
+          "500": {
+            "description": "The ops-history query failed"
+          },
           "503": {
             "description": "Ops-history indexing not configured"
           }
@@ -278,6 +290,9 @@
           },
           "401": {
             "description": "Missing, invalid, or non-access bearer token"
+          },
+          "500": {
+            "description": "The ops-history query failed"
           },
           "503": {
             "description": "Ops-history indexing not configured"

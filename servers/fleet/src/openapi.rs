@@ -29,6 +29,7 @@ use crate::wire;
             body = wire::RewindManifest
         ),
         (status = 401, description = "Missing, invalid, or non-access bearer token"),
+        (status = 500, description = "The recording could not be read"),
         (status = 503, description = "Rewind recording not configured")
     )
 )]
@@ -60,6 +61,7 @@ fn rewind_manifest_doc() {}
             body = wire::RewindWindow
         ),
         (status = 401, description = "Missing, invalid, or non-access bearer token"),
+        (status = 500, description = "The recording could not be read"),
         (status = 503, description = "Rewind recording not configured")
     )
 )]
@@ -80,6 +82,7 @@ fn rewind_window_doc() {}
     responses(
         (status = 200, description = "Per-(category, grade) counts within the day window.", body = wire::TimelineSummary),
         (status = 401, description = "Missing, invalid, or non-access bearer token"),
+        (status = 500, description = "The ops-history query failed"),
         (status = 503, description = "Ops-history indexing not configured")
     )
 )]
@@ -102,6 +105,7 @@ fn timeline_summary_doc() {}
     responses(
         (status = 200, description = "A page of events newest-first plus `next_cursor` (null on the last page).", body = wire::TimelineList),
         (status = 401, description = "Missing, invalid, or non-access bearer token"),
+        (status = 500, description = "The ops-history query failed"),
         (status = 503, description = "Ops-history indexing not configured")
     )
 )]
@@ -121,6 +125,7 @@ fn timeline_list_doc() {}
     responses(
         (status = 200, description = "The day's completed order/mission/task counts plus the window.", body = wire::TimelineThroughput),
         (status = 401, description = "Missing, invalid, or non-access bearer token"),
+        (status = 500, description = "The ops-history query failed"),
         (status = 503, description = "Ops-history indexing not configured")
     )
 )]
