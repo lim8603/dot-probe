@@ -1718,7 +1718,7 @@ impl FleetService for FleetGrpc {
         _request: Request<GetRunBundleRequest>,
     ) -> Result<Response<RunBundleResponse>, Status> {
         Err(Status::unimplemented(
-            "GetRunBundle: Replay artifact (MS-006), not TASK-049",
+            "GetRunBundle: run bundles are not stored yet",
         ))
     }
 
@@ -1727,7 +1727,7 @@ impl FleetService for FleetGrpc {
         _request: Request<ListRunBundlesRequest>,
     ) -> Result<Response<ListRunBundlesResponse>, Status> {
         Err(Status::unimplemented(
-            "ListRunBundles: Replay artifact (MS-006), not TASK-049",
+            "ListRunBundles: run bundles are not stored yet",
         ))
     }
 
@@ -1736,7 +1736,7 @@ impl FleetService for FleetGrpc {
         _request: Request<FetchPackRequest>,
     ) -> Result<Response<FetchPackResponse>, Status> {
         Err(Status::unimplemented(
-            "FetchWorkInstructionPack: Solution pack distribution, not TASK-049",
+            "FetchWorkInstructionPack: work instruction packs are distributed by the Solution server",
         ))
     }
 }
