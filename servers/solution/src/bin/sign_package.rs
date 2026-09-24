@@ -21,10 +21,10 @@
 //!
 //! # Rotation
 //!
-//! The agent reads `OTA_PUBLIC_KEY` as a **list** (commas or whitespace). Create a new
-//! key, trust both at once, and drop the old one after every release signed with
-//! the new key is installed. Trusting a single key would make rotation depend on
-//! reinstall order. The Solution server's `OTA_PUBLIC_KEY` holds one key.
+//! The Solution server and the agent both read `OTA_PUBLIC_KEY` as a **list** (commas
+//! or whitespace). Create a new key, trust both at once, and drop the old one after
+//! every release signed with the new key is installed. Trusting a single key would
+//! make rotation depend on reinstall order.
 
 use std::path::{Path, PathBuf};
 
@@ -50,8 +50,8 @@ COMMANDS:
 NOTES:
     The private key is written to <FILE> and never printed. Set the printed
     public key as OTA_PUBLIC_KEY on the Solution server and on every agent.
-    OTA_PUBLIC_KEY accepts a comma-separated list so two keys can be trusted
-    at once while rotating.
+    OTA_PUBLIC_KEY accepts a comma- or space-separated list so two keys can be
+    trusted at once while rotating.
 ";
 
 fn main() -> anyhow::Result<()> {

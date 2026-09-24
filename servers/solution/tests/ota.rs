@@ -39,7 +39,7 @@ fn signing_key() -> SigningKey {
 async fn fixture() -> Option<Fixture> {
     common::fixture_with_ota(OtaConfig {
         storage_root: std::env::temp_dir().join("probe-ota-test"),
-        verifying_key: signing_key().verifying_key(),
+        verifying_keys: vec![signing_key().verifying_key()],
     })
     .await
 }
@@ -343,4 +343,108 @@ async fn duplicate_build_conflicts() {
         0,
         "a conflicting upload must not persist a row"
     );
+}
+
+/// Re-uploading a file whose hash is already registered is refused *before* the
+/// store is touched: the stored file belongs to the first artifact, and removing
+/// it on the refusal would break that artifact's deploy.
+#[tokio::test]
+async fn reupload_of_a_registered_file_keeps_the_first_build_deployable() {
+    let Some(fx) = fixture().await else {
+        eprintln!("skipping: TEST_DATABASE_URL not set");
+        return;
+    };
+    let (status, pkg) = create_package(&fx.app, "robot_controller").await;
+    assert_eq!(status, StatusCode::CREATED, "body = {pkg}");
+    let package_id = pkg["id"].as_str().unwrap().to_owned();
+
+    let (file, signature) = unique_firmware();
+    let (status, rel) = upload(&fx.app, &package_id, "1.0.0", "linux", &signature, &file).await;
+    assert_eq!(status, StatusCode::CREATED, "body = {rel}");
+    let id = rel["id"].as_str().unwrap().to_owned();
+
+    let (status, _) = upload(&fx.app, &package_id, "1.0.0", "linux", &signature, &file).await;
+    assert_eq!(status, StatusCode::CONFLICT);
+
+    let (status, body) = send(
+        &fx.app,
+        "POST",
+        &format!("/api/v1/sw-releases/{id}/deploy"),
+        Some(json!({ "os": "linux" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "body = {body}");
+}
+
+/// A new version carrying an already registered file is refused, and the refusal
+/// leaves no empty version row behind.
+#[tokio::test]
+async fn registered_file_under_a_new_version_leaves_no_release_row() {
+    let Some(fx) = fixture().await else {
+        eprintln!("skipping: TEST_DATABASE_URL not set");
+        return;
+    };
+    let (status, pkg) = create_package(&fx.app, "robot_controller").await;
+    assert_eq!(status, StatusCode::CREATED, "body = {pkg}");
+    let package_id = pkg["id"].as_str().unwrap().to_owned();
+
+    let (file, signature) = unique_firmware();
+    let (status, rel) = upload(&fx.app, &package_id, "1.0.0", "linux", &signature, &file).await;
+    assert_eq!(status, StatusCode::CREATED, "body = {rel}");
+    let first = rel["id"].as_str().unwrap().to_owned();
+
+    let (status, _) = upload(&fx.app, &package_id, "2.0.0", "linux", &signature, &file).await;
+    assert_eq!(status, StatusCode::CONFLICT);
+
+    let versions: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM sw_releases WHERE package_id = $1 AND version = '2.0.0'",
+    )
+    .bind(Uuid::parse_str(&package_id).unwrap())
+    .fetch_one(&fx.pool)
+    .await
+    .unwrap();
+    assert_eq!(versions, 0, "a refused upload must not leave a release row");
+
+    let (status, body) = send(
+        &fx.app,
+        "POST",
+        &format!("/api/v1/sw-releases/{first}/deploy"),
+        Some(json!({ "os": "linux" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "body = {body}");
+}
+
+/// While a key rotates, both keys are trusted: a build signed with the second key of
+/// the list uploads and passes the deploy check.
+#[tokio::test]
+async fn second_trusted_key_verifies() {
+    let rotated = SigningKey::from_bytes(&[9u8; 32]);
+    let Some(fx) = common::fixture_with_ota(OtaConfig {
+        storage_root: std::env::temp_dir().join("probe-ota-test"),
+        verifying_keys: vec![signing_key().verifying_key(), rotated.verifying_key()],
+    })
+    .await
+    else {
+        eprintln!("skipping: TEST_DATABASE_URL not set");
+        return;
+    };
+    let (status, pkg) = create_package(&fx.app, "robot_controller").await;
+    assert_eq!(status, StatusCode::CREATED, "body = {pkg}");
+    let package_id = pkg["id"].as_str().unwrap().to_owned();
+
+    let file = format!("firmware-{}", Uuid::new_v4()).into_bytes();
+    let signature = hex::encode(rotated.sign(&file).to_bytes());
+    let (status, rel) = upload(&fx.app, &package_id, "1.0.0", "linux", &signature, &file).await;
+    assert_eq!(status, StatusCode::CREATED, "body = {rel}");
+    let id = rel["id"].as_str().unwrap().to_owned();
+
+    let (status, body) = send(
+        &fx.app,
+        "POST",
+        &format!("/api/v1/sw-releases/{id}/deploy"),
+        Some(json!({ "os": "linux" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "body = {body}");
 }

@@ -181,13 +181,13 @@ async fn get_one(
     Ok(Json(SwReleaseDetail { release, artifacts }))
 }
 
-/// Uploads one OS build of a release: verify the signature (BR-SOL-04), hash, store the file,
-/// find or create the `(family, version)` row, insert the artifact.
+/// Uploads one OS build of a release: verify the signature (BR-SOL-04), hash, find or create the
+/// `(family, version)` row and insert the artifact in one transaction, store the file, commit.
 ///
 /// The version row is reused when it exists, because a second OS build of the same version is
 /// not a new release but another build of the same one. Uploading the same `(release, OS)` twice
 /// is refused with 409 by a unique index (immutable once published); so is a file whose SHA-256
-/// is already registered.
+/// is already registered, before the store is touched.
 async fn create(
     State(state): State<AppState>,
     mut multipart: Multipart,
@@ -230,9 +230,26 @@ async fn create(
     verify_signature(&state, &file, &signature_hex)?;
 
     let package_hash = sha256_hex(&file);
+    // The stored file is named by its hash, so a registered hash means the file already belongs
+    // to another artifact: refuse before touching the store.
+    let registered: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM sw_release_artifacts WHERE package_hash = $1)",
+    )
+    .bind(&package_hash)
+    .fetch_one(&state.pool)
+    .await?;
+    if registered {
+        return Err(ApiError::Conflict(
+            "a build with this SHA-256 is already registered".to_owned(),
+        ));
+    }
     let storage_path = state.ota.storage_root.join(format!("{package_hash}.bin"));
-    write_package(&storage_path, &file).await?;
 
+    // The version row and the artifact go in together, so a refused artifact leaves no empty
+    // version behind. The file is written only once the artifact row is held by this
+    // transaction: a concurrent upload of the same bytes waits on the unique index and is
+    // refused without reaching the store.
+    let mut tx = state.pool.begin().await?;
     let release = sqlx::query_as::<_, SwReleaseRow>(
         "INSERT INTO sw_releases (package_id, version)
          VALUES ($1, $2)
@@ -241,14 +258,13 @@ async fn create(
     )
     .bind(package_id)
     .bind(version.trim())
-    .fetch_one(&state.pool)
+    .fetch_one(&mut *tx)
     .await?;
 
-    let inserted = sqlx::query_as::<_, SwReleaseArtifact>(
+    sqlx::query(
         "INSERT INTO sw_release_artifacts
             (release_id, os, package_hash, signature, file_size_bytes, storage_path)
-         VALUES ($1, $2, $3, $4, $5, $6)
-         RETURNING *",
+         VALUES ($1, $2, $3, $4, $5, $6)",
     )
     .bind(release.id)
     .bind(os.as_str())
@@ -256,17 +272,22 @@ async fn create(
     .bind(&signature_hex)
     .bind(i64::try_from(file.len()).ok())
     .bind(storage_path.to_string_lossy().as_ref())
-    .fetch_one(&state.pool)
-    .await;
+    .execute(&mut *tx)
+    .await?;
 
-    if inserted.is_err() {
-        // No row went in, so the file just written has no owner.
-        // FIXME: the path is derived from the hash, so when the insert failed because the hash is
-        // already registered, this removes the stored file of the existing artifact — reproduce
-        // by uploading the same file twice, then deploying the first artifact.
-        let _ = tokio::fs::remove_file(&storage_path).await;
+    let created = !tokio::fs::try_exists(&storage_path).await.unwrap_or(false);
+    let stored = match write_package(&storage_path, &file).await {
+        Ok(()) => tx.commit().await.map_err(ApiError::from),
+        Err(e) => Err(e),
+    };
+    if let Err(e) = stored {
+        // Only a file this call created is ownerless now; a file that was already there is
+        // left alone.
+        if created {
+            let _ = tokio::fs::remove_file(&storage_path).await;
+        }
+        return Err(e);
     }
-    inserted?;
 
     let detail = SwReleaseDetail {
         release: fetch(&state, release.id).await?,
@@ -399,7 +420,8 @@ fn bad_multipart(err: MultipartError) -> ApiError {
     ApiError::BadRequest(format!("invalid multipart upload: {err}"))
 }
 
-/// Verifies a hex-encoded Ed25519 signature against the trusted key. A malformed signature
+/// Verifies a hex-encoded Ed25519 signature against the trusted keys; any one verifying is a
+/// pass. A malformed signature
 /// and a failed verification both fold into 422 (BR-SOL-04).
 fn verify_signature(state: &AppState, bytes: &[u8], signature_hex: &str) -> ApiResult<()> {
     let sig_bytes = hex::decode(signature_hex.trim())
@@ -409,11 +431,18 @@ fn verify_signature(state: &AppState, bytes: &[u8], signature_hex: &str) -> ApiR
         .try_into()
         .map_err(|_| ApiError::Validation("signature must be 64 bytes".to_owned()))?;
     let signature = Signature::from_bytes(&sig_arr);
-    state
+    if state
         .ota
-        .verifying_key
-        .verify(bytes, &signature)
-        .map_err(|_| ApiError::Validation("signature verification failed (BR-SOL-04)".to_owned()))
+        .verifying_keys
+        .iter()
+        .any(|key| key.verify(bytes, &signature).is_ok())
+    {
+        Ok(())
+    } else {
+        Err(ApiError::Validation(
+            "signature verification failed (BR-SOL-04)".to_owned(),
+        ))
+    }
 }
 
 fn sha256_hex(bytes: &[u8]) -> String {

@@ -5,7 +5,7 @@
 //!
 //! ```bash
 //! export DATABASE_URL=postgresql://probe:probe@localhost:5432/probe_solution
-//! export OTA_PUBLIC_KEY=<64 hex chars, Ed25519 public key>   # required
+//! export OTA_PUBLIC_KEY=<64 hex chars, Ed25519 public key>   # required; a list while rotating
 //! export JWT_SECRET=<≥ 32-byte HMAC secret>                  # required
 //! cargo run -p probe-solution-server --bin solution-serve   # listens on 0.0.0.0:8080
 //! ```
@@ -14,7 +14,7 @@
 //! |---|---|---|
 //! | `DATABASE_URL` | required | `PostgreSQL` connection string |
 //! | `JWT_SECRET` | required (≥ 32 bytes) | token HMAC key; `AUTH_*` overrides in `AuthConfig` |
-//! | `OTA_PUBLIC_KEY` | required | trusted Ed25519 public key, 64 hex chars |
+//! | `OTA_PUBLIC_KEY` | required | trusted Ed25519 public keys, 64 hex chars each, comma- or space-separated |
 //! | `BIND_ADDR` | `0.0.0.0:8080` | HTTP listener (API, and the console when served) |
 //! | `OTA_STORAGE_ROOT` | `./storages/ota` | uploaded package files |
 //! | `MAP_STORAGE_ROOT` | `./storages/map` | background (map) sources and tiles |

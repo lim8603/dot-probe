@@ -2,8 +2,8 @@
 //! package handling and background (map) asset storage.
 //!
 //! Every OTA upload and deploy verifies the package signature against
-//! [`OtaConfig::verifying_key`]; a failed check rejects the request with no
-//! exception (BR-SOL-04). The key is the OTA signing authority's public key,
+//! [`OtaConfig::verifying_keys`]; a failed check rejects the request with no
+//! exception (BR-SOL-04). The keys are the OTA signing authority's public keys,
 //! supplied out of band — the server never holds a private key.
 
 use std::path::PathBuf;
@@ -126,28 +126,30 @@ fn env_i64(key: &str, default: i64) -> anyhow::Result<i64> {
 pub struct OtaConfig {
     /// Directory under which uploaded package files are written.
     pub storage_root: PathBuf,
-    /// Trusted signing-authority public key; uploads/deploys verify against it.
-    pub verifying_key: VerifyingKey,
+    /// Trusted signing-authority public keys; an upload or deploy passes when any of them
+    /// verifies the signature. More than one is trusted while a key is being rotated.
+    pub verifying_keys: Vec<VerifyingKey>,
 }
 
 impl OtaConfig {
     /// Build from the environment: `OTA_STORAGE_ROOT` (default `./storages/ota`)
-    /// and `OTA_PUBLIC_KEY` (64 hex chars = 32-byte Ed25519 public key, required).
+    /// and `OTA_PUBLIC_KEY` (required): one or more 64-hex-char Ed25519 public keys separated
+    /// by commas or whitespace, the same list the agent reads.
     ///
     /// # Errors
     ///
-    /// Returns an error if `OTA_PUBLIC_KEY` is unset or is not a valid 32-byte
-    /// hex-encoded Ed25519 public key.
+    /// Returns an error if `OTA_PUBLIC_KEY` is unset, holds no key, or any entry is not a
+    /// valid 32-byte hex-encoded Ed25519 public key.
     pub fn from_env() -> anyhow::Result<Self> {
         let storage_root = std::env::var("OTA_STORAGE_ROOT")
             .unwrap_or_else(|_| "./storages/ota".to_owned())
             .into();
         let key_hex = std::env::var("OTA_PUBLIC_KEY")
             .context("OTA_PUBLIC_KEY must be set (64 hex chars, Ed25519 public key)")?;
-        let verifying_key = verifying_key_from_hex(&key_hex)?;
+        let verifying_keys = verifying_keys_from_list(&key_hex)?;
         Ok(Self {
             storage_root,
-            verifying_key,
+            verifying_keys,
         })
     }
 
@@ -161,7 +163,7 @@ impl OtaConfig {
         let signing = ed25519_dalek::SigningKey::from_bytes(&[7u8; 32]);
         Self {
             storage_root: storage_root.into(),
-            verifying_key: signing.verifying_key(),
+            verifying_keys: vec![signing.verifying_key()],
         }
     }
 }
@@ -198,6 +200,24 @@ impl MapConfig {
     }
 }
 
+/// Decode a list of Ed25519 public keys separated by commas or whitespace.
+///
+/// # Errors
+///
+/// Returns an error if the list is empty or any entry fails [`verifying_key_from_hex`]. No
+/// entry is skipped: a typo would otherwise shrink a rotation window without a word.
+pub fn verifying_keys_from_list(raw: &str) -> anyhow::Result<Vec<VerifyingKey>> {
+    let keys = raw
+        .split([',', ' ', '\t', '\r', '\n'])
+        .filter(|t| !t.is_empty())
+        .map(verifying_key_from_hex)
+        .collect::<anyhow::Result<Vec<_>>>()?;
+    if keys.is_empty() {
+        anyhow::bail!("OTA_PUBLIC_KEY holds no key");
+    }
+    Ok(keys)
+}
+
 /// Decode a 32-byte Ed25519 public key from a hex string.
 ///
 /// # Errors
@@ -215,7 +235,9 @@ pub fn verifying_key_from_hex(hex_str: &str) -> anyhow::Result<VerifyingKey> {
 
 #[cfg(test)]
 mod tests {
-    use super::{OtaConfig, parse_trusted_proxies, verifying_key_from_hex};
+    use super::{
+        OtaConfig, parse_trusted_proxies, verifying_key_from_hex, verifying_keys_from_list,
+    };
 
     #[test]
     fn trusted_proxies_accept_cidrs_and_bare_ips() {
@@ -237,7 +259,7 @@ mod tests {
     /// `from_env` would build.
     #[test]
     fn valid_hex_round_trips() {
-        let expected = OtaConfig::for_tests(".").verifying_key;
+        let expected = OtaConfig::for_tests(".").verifying_keys[0];
         let hex_key = hex::encode(expected.to_bytes());
         let parsed = verifying_key_from_hex(&hex_key).expect("valid key");
         assert_eq!(parsed.to_bytes(), expected.to_bytes());
@@ -245,7 +267,7 @@ mod tests {
 
     #[test]
     fn whitespace_is_tolerated() {
-        let hex_key = hex::encode(OtaConfig::for_tests(".").verifying_key.to_bytes());
+        let hex_key = hex::encode(OtaConfig::for_tests(".").verifying_keys[0].to_bytes());
         assert!(verifying_key_from_hex(&format!("  {hex_key}\n")).is_ok());
     }
 
@@ -258,5 +280,44 @@ mod tests {
     fn wrong_length_is_rejected() {
         // 16 bytes of hex — too short for a 32-byte key.
         assert!(verifying_key_from_hex(&"ab".repeat(16)).is_err());
+    }
+
+    #[test]
+    fn key_list_takes_commas_and_whitespace() {
+        let a = hex::encode(
+            ed25519_dalek::SigningKey::from_bytes(&[1u8; 32])
+                .verifying_key()
+                .to_bytes(),
+        );
+        let b = hex::encode(
+            ed25519_dalek::SigningKey::from_bytes(&[2u8; 32])
+                .verifying_key()
+                .to_bytes(),
+        );
+        assert_eq!(verifying_keys_from_list(&a).expect("one key").len(), 1);
+        assert_eq!(
+            verifying_keys_from_list(&format!("{a},{b}"))
+                .expect("comma")
+                .len(),
+            2
+        );
+        assert_eq!(
+            verifying_keys_from_list(&format!(" {a} ,\n{b}\t"))
+                .expect("mixed")
+                .len(),
+            2
+        );
+    }
+
+    #[test]
+    fn key_list_refuses_empty_and_bad_entries() {
+        let a = hex::encode(
+            ed25519_dalek::SigningKey::from_bytes(&[1u8; 32])
+                .verifying_key()
+                .to_bytes(),
+        );
+        assert!(verifying_keys_from_list("").is_err());
+        assert!(verifying_keys_from_list(" , ").is_err());
+        assert!(verifying_keys_from_list(&format!("{a},not-hex")).is_err());
     }
 }
