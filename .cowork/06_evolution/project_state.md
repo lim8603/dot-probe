@@ -20,7 +20,7 @@
 | 활성 Intent | INT-001 ~ INT-008 (Approved) |
 | 활성 Milestone | **MS-007 Solution Client(In Progress) · MS-005 Fleet · MS-008 오더·SW 축** — 병행. 현황 · 범위 = [milestone_registry.md](../04_implementation/milestone_registry.md) |
 | 활성 Task | **TASK-190 전체 주석 정리(**In Progress #213 — S0~S4 Done · 백엔드 주석 한글 · 추적 흔적 0** · 다음 S5 client · 규칙 = 스킬 `code-comments`) → TASK-192 서버 발 문구 다국어화(Planned · ADR-076 · #213 신설) · TASK-191 자가 등록 + 관리자 활성화(Planned · #212 신설). TASK-189 는 #213 에 Done(Master 디자인 검수 = B76 이월). TASK-165 는 S5(MS-006) 만 남았다.** 상세 = §활성 Task 요약 |
-| 상태 | **Green — #213(2026-09-24)**: 로컬 게이트 그린(fmt · clippy 0 기본/serve/test-support · rustdoc 저장소 전체 0 · 전 스위트 2,508 `PROBE_REQUIRE_DB=1` · fleet serve 310 · tsc 0 · 관련 vitest) · **e2e 는 이번 세션에 돌리지 않았다**(S5 에서 전체 1회 — `solution-serve-test` 재빌드 필요) · 미푸시 커밋은 `[skip ci]` 로 푸시(10/1 리셋 뒤 첫 푸시는 마커 없이) |
+| 상태 | **Green — #213(2026-09-24)**: 로컬 게이트 그린(fmt · clippy 0 기본/serve/test-support · rustdoc 저장소 전체 0 · 전 스위트 2,508 `PROBE_REQUIRE_DB=1` · fleet serve 310 · tsc 0 · 관련 vitest) · **e2e 는 이번 세션에 돌리지 않았다**(S5 에서 전체 1회 — `solution-serve-test` 재빌드 필요) · 미푸시 커밋 139 는 `[skip ci]` 로 쌓아 둔다(10/1 리셋 뒤 첫 푸시는 마커 없이) |
 | 대화 언어 | 한국어 |
 | 작업 문서 언어 | 한국어 |
 | 공식 산출물 문서 언어 | 한국어 |

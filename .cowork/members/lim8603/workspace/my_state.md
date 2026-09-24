@@ -39,7 +39,7 @@
 - **TASK-190 S5 client** — 여덟 갈래(fleet · master ×2 · layout · solution 외 · components 외 · e2e ×2) · 예상 약 220만 + 검증 · 수정 약 40만 토큰을 **먼저 고지**. 방식 = [TASK-190.md](../../../04_implementation/tasks/TASK-190.md) · project_state §AI 핸드오프 메모. 그 뒤 S6 i18n 5곳 · S7 측정 · 독립 리뷰 → TASK-192.
 - **TASK-189** 디자인 검수는 B76(Master 목록 전달 시) · **TASK-191** 자가 등록은 Plan → Approve 부터.
 - 시드 재승격 요령은 [project_state.md](../../../06_evolution/project_state.md) §다음 시작점.
-- #213 커밋은 `[skip ci]` 로 푸시했다 — **10/1 리셋 뒤 첫 푸시는 마커 없이** · 그때 `.github/` 미검증 변경 확인.
+- 미푸시 커밋(139)은 **10/1 리셋 뒤** 첫 푸시로(마커 없이) · 그때 `.github/` 미검증 변경 확인.
 
 ## 이월 항목 (개인)
 
