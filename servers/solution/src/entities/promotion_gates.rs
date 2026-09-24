@@ -1,10 +1,14 @@
-//! `promotion_gates` — per-solution promotion gate records (`data_model.md` §2.13,
-//! TASK-016; list-shaped since ADR-075, 0075).
+//! `promotion_gates`: per-solution promotion gate records, each a list of
+//! check results.
 //!
 //! A gate passes when no blocking check failed, or when it is force-approved
-//! ([`gate_catalog::passes`]). Force approval requires a reason (BR-SOL-03).
-//! Mounted under `/solutions/{id}/promotion-gates`; the promotion transition
-//! itself lives in [`super::solutions`] (`POST /solutions/{id}/promote`).
+//! ([`gate_catalog::passes`]). Force approval requires a non-empty reason. Mounted
+//! under `/solutions/{id}/promotion-gates`; the promotion transition itself lives
+//! in [`super::solutions`] (`POST /solutions/{id}/promote`).
+//!
+//! Gate rows are audit records, not a live authorization bit: starting a solution
+//! live checks `lifecycle == "live"`, and promotion is the only way there. A
+//! failed promotion attempt stays on record without revoking anything.
 
 use std::collections::HashMap;
 
@@ -35,7 +39,7 @@ const SPEC: ListSpec = ListSpec {
 pub struct PromotionGate {
     pub id: Uuid,
     pub solution_id: Uuid,
-    /// One element per check, in catalogue order (ADR-075).
+    /// One element per check, in catalogue order.
     #[schema(value_type = Vec<CheckResult>)]
     pub checks: SqlJson<Vec<CheckResult>>,
     pub force_approved: bool,
@@ -45,7 +49,7 @@ pub struct PromotionGate {
     pub created_at: DateTime<Utc>,
 }
 
-/// A manually asserted check: key + verdict. Group and severity come from
+/// A manually asserted check: key and verdict. Group and severity come from
 /// the catalogue, never from the caller.
 #[derive(Debug, Deserialize, ToSchema)]
 pub struct CheckInput {
@@ -54,7 +58,7 @@ pub struct CheckInput {
     pub detail: Option<String>,
 }
 
-/// `POST /solutions/{id}/promotion-gates` body — a gate recorded by hand.
+/// `POST /solutions/{id}/promotion-gates` body: a gate recorded by hand.
 #[derive(Debug, Deserialize, ToSchema)]
 pub struct CreateGate {
     #[serde(default)]
@@ -62,11 +66,12 @@ pub struct CreateGate {
     #[serde(default)]
     pub force_approved: bool,
     pub force_reason: Option<String>,
+    /// Ignored: the approver is always the caller.
     pub approved_by: Option<Uuid>,
 }
 
-/// What [`insert_gate`] persists — the server-evaluated shape `promote`
-/// builds, and what a manual record resolves to.
+/// What [`insert_gate`] persists: the server-evaluated shape promotion builds,
+/// and what a manual record resolves to.
 pub(crate) struct NewGate {
     pub checks: Vec<CheckResult>,
     pub force_approved: bool,
@@ -75,14 +80,14 @@ pub(crate) struct NewGate {
 }
 
 impl NewGate {
-    /// The single pass definition both `create` and `promote` use
-    /// (#092 Sage review) — [`gate_catalog::passes`].
+    /// The single pass definition both the manual record and promotion use:
+    /// [`gate_catalog::passes`].
     pub(crate) fn passes(&self) -> bool {
         gate_catalog::passes(&self.checks, self.force_approved)
     }
 }
 
-/// BR-SOL-03: a force approval must carry a non-empty reason.
+/// A force approval must carry a non-empty reason.
 pub(crate) fn require_force_reason(force_approved: bool, reason: Option<&String>) -> ApiResult<()> {
     if force_approved && reason.is_none_or(|r| r.trim().is_empty()) {
         return Err(ApiError::Validation(
@@ -99,8 +104,8 @@ pub fn routes() -> Router<AppState> {
         .route("/promotion-gate-catalog", get(catalog))
 }
 
-/// What the gate knows how to check — the client draws the checklist from
-/// this before any verdict exists.
+/// What the gate knows how to check; the client draws the checklist from this
+/// before any verdict exists.
 async fn catalog() -> Json<&'static [CheckSpec]> {
     Json(gate_catalog::CATALOG)
 }
@@ -122,10 +127,10 @@ async fn list(
     ))
 }
 
-/// Record a gate manually. Administrator only — the verdicts are
-/// caller-asserted, so an open endpoint would let any authenticated user forge
-/// an all-green gate (#092 Sage review). The promotion transition itself
-/// evaluates checks server-side (`solutions::promote`).
+/// Record a gate manually. Administrator only: the verdicts are
+/// caller-asserted, so an open endpoint would let any authenticated user forge an
+/// all-green gate. The promotion transition evaluates its checks server-side
+/// (`solutions::promote`).
 async fn create(
     State(state): State<AppState>,
     Path(solution_id): Path<Uuid>,
@@ -145,9 +150,8 @@ async fn create(
         .collect::<ApiResult<Vec<_>>>()?;
     gate_catalog::sort_by_catalog(&mut checks);
 
-    // Actor identity derives from the token, never the body (#097 B2 클래스,
-    // #101 Sage): a body-supplied approver would let the record blame someone
-    // who never acted. `promote` already stamps this way (solutions.rs).
+    // Actor identity derives from the token, never the body: a body-supplied
+    // approver would let the record blame someone who never acted.
     let gate = NewGate {
         checks,
         force_approved: body.force_approved,
@@ -184,9 +188,3 @@ where
     .fetch_one(executor)
     .await
 }
-
-// NOTE: the former `latest_gate_passes` start-guard is gone (#092 Sage review):
-// a failed promote attempt persisting as the newest gate was silently revoking
-// startability. `Running(Live)` eligibility is now the promotion axis itself —
-// `solutions::start` checks `lifecycle == "live"`, and promotion is the only
-// way to get there. Gate rows are audit records, not a live authorization bit.

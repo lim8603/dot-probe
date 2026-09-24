@@ -1,13 +1,13 @@
-//! Promotion gate — geometry (TASK-165 S2): does the widest assigned robot
-//! actually fit the route drawing?
+//! Promotion gate, geometry: does the widest assigned robot actually fit the
+//! route drawing?
 //!
-//! Pure over the enriched overlay, the assigned models' envelopes and the
-//! pinned background's structure (wall) segments. The robot envelope is the
-//! model's `width_mm` × `depth_mm`, widened by what the solution declares it
-//! carries ([`loaded`], S3): a payload on board fills its slots side by side,
-//! a pallet on forks rides in front of the body. Nothing here invents a
-//! number: a missing dimension, an unknown corridor width or an undeclared
-//! drive records `skipped` with the reason.
+//! Pure over the enriched overlay, the assigned models' envelopes and the pinned
+//! background's structure (wall) segments. The robot envelope is the model's
+//! `width_mm` × `depth_mm` (converted to metres by the caller), grown by what the
+//! solution declares it carries (`loaded`): a payload on board fills its slots
+//! side by side, a pallet on forks rides in front of the body. Nothing here
+//! invents a number: a missing dimension, an unknown corridor width or an
+//! undeclared drive records `skipped` with the reason.
 
 use std::collections::HashMap;
 
@@ -21,25 +21,27 @@ pub(crate) struct RobotEnvelope {
     pub name: String,
     pub width_m: Option<f64>,
     pub depth_m: Option<f64>,
-    /// `drives_for` vocabulary; `None` = not declared.
+    /// Drive type from the robot model's kind family; `None` = not declared.
     pub drive: Option<String>,
     /// Minimum turning radius — meaningful for `steering` drives only.
     pub turning_radius_m: Option<f64>,
-    /// `robot_kind` — a forklift carries in front, everything else on board.
+    /// `robot_kind`: a forklift carries in front, everything else on board.
     pub kind: String,
-    /// `payload_slots` grid — cells across (`cols`) and along (`rows`) the body.
+    /// `payload_slots` grid: cells across (`cols`) and along (`rows`) the body.
     pub slot_rows: u32,
     pub slot_cols: u32,
 }
 
-/// The envelopes once loaded with the widest declared payload each model can
-/// carry. A forklift takes `fork_stacked` payloads on its forks: width grows
-/// to the pallet, depth grows by the pallet's length. A model with slots takes
-/// the other kinds on board: `cols` payloads across, `rows` along — the
-/// payload's `width` lies across the body and its `length` along it (the
-/// footprint is a bound, not a placement). A payload without dimensions
-/// cannot widen anything and leaves the robot-only envelope in place; a model
-/// that carries nothing declared keeps its own.
+/// The envelopes once loaded with the declared payload that gives each model
+/// its largest footprint.
+///
+/// A forklift takes `fork_stacked` payloads on its forks: width grows to the
+/// pallet, depth grows by the pallet's length. A model with slots takes the other
+/// kinds on board, `cols` payloads across and `rows` along, with the payload's
+/// `width` across the body and its `length` along it (the footprint is a bound,
+/// not a placement). A payload without dimensions cannot widen anything and leaves
+/// the robot-only envelope in place; a model that carries nothing declared keeps
+/// its own.
 pub(crate) fn loaded(
     robots: Vec<RobotEnvelope>,
     payloads: &[DeclaredPayload],
@@ -82,11 +84,12 @@ pub(crate) fn loaded(
         .collect()
 }
 
+/// What the geometry checks read.
 pub(crate) struct Inputs<'a> {
     pub overlay: Option<&'a Value>,
     pub robots: &'a [RobotEnvelope],
-    /// Structure segments of the pinned background in site metres. `None` =
-    /// the background could not be read — walls unknown, not absent.
+    /// Structure segments of the pinned background in site metres. `None` means
+    /// the background could not be read: walls unknown, not absent.
     pub walls: Option<&'a [[[f64; 2]; 2]]>,
 }
 
@@ -100,6 +103,8 @@ const PARALLEL_DEG: f64 = 15.0;
 const STRAIGHT_DEG: f64 = 5.0;
 const STEERING: &str = "steering";
 
+/// The geometry checks. Without an overlay that passed structural validation
+/// every one records `skipped`.
 pub(crate) fn evaluate(inputs: &Inputs<'_>) -> Vec<CheckResult> {
     let Some(obj) = inputs.overlay.and_then(Value::as_object) else {
         return [
@@ -132,10 +137,12 @@ pub(crate) fn evaluate(inputs: &Inputs<'_>) -> Vec<CheckResult> {
     ]
 }
 
-/// B9 (ADR-020 §6): a link drawn through a wall is a route nobody can drive.
-/// A wall the link merely touches at a node is not crossed — the test is a
-/// proper crossing of the two segments. Walls unknown (background unreadable)
-/// is `skipped`; a background with no structure layer has no walls to cross.
+/// A link drawn through a wall is a route nobody can drive. See ADR-020.
+///
+/// A wall the link merely touches at a node is not crossed: the test is a proper
+/// crossing of the two segments. Unknown walls (background unreadable) record
+/// `skipped`; a background with no structure layer has no walls to cross and
+/// passes.
 fn links_avoid_walls(segments: &[Seg<'_>], walls: Option<&[[[f64; 2]; 2]]>) -> CheckResult {
     let Some(walls) = walls else {
         return CheckResult::skipped(
@@ -167,8 +174,8 @@ fn links_avoid_walls(segments: &[Seg<'_>], walls: Option<&[[[f64; 2]; 2]]>) -> C
     }
 }
 
-/// Proper crossing of `ab` and `cd` — each segment's endpoints lie strictly
-/// on opposite sides of the other. Touching or collinear is not a crossing.
+/// Proper crossing of `ab` and `cd`: each segment's endpoints lie strictly on
+/// opposite sides of the other. Touching or collinear is not a crossing.
 fn crosses(a: [f64; 2], b: [f64; 2], c: [f64; 2], d: [f64; 2]) -> bool {
     let ab = sub(b, a);
     let cd = sub(d, c);
@@ -231,8 +238,8 @@ fn summarise(items: &[String]) -> String {
     }
 }
 
-/// The largest circumscribed radius among the assigned models — what a robot
-/// turning in place at a node sweeps — and whose it is.
+/// The largest circumscribed radius among the assigned models (what a robot
+/// turning in place at a node sweeps) and whose it is.
 fn widest_radius(robots: &[RobotEnvelope]) -> Option<(f64, &str)> {
     robots
         .iter()
@@ -247,9 +254,8 @@ fn widest_width(robots: &[RobotEnvelope]) -> Option<(f64, &str)> {
         .max_by(|a, b| a.0.total_cmp(&b.0))
 }
 
-/// Two of the widest robot standing on a link's two nodes must not touch:
-/// link length ≥ 2 × the circumscribed radius (Master #209 — "가장 넓은 로봇
-/// 기준 두 노드에 세워놨을 때 부딪치지 않는지").
+/// Two of the widest robot standing on a link's two nodes must not touch: link
+/// length ≥ 2 × the largest circumscribed radius.
 fn link_fits_two_robots(segments: &[Seg<'_>], robots: &[RobotEnvelope]) -> CheckResult {
     let Some((radius, model)) = widest_radius(robots) else {
         return CheckResult::skipped(cat::LINK_FITS_TWO_ROBOTS, NO_DIMENSIONS);
@@ -275,7 +281,7 @@ fn link_fits_two_robots(segments: &[Seg<'_>], robots: &[RobotEnvelope]) -> Check
 }
 
 /// Two lanes side by side closer than the widest robot cannot be used at the
-/// same time — passing robots would meet.
+/// same time: passing robots would meet. Links sharing a node are not lanes.
 fn parallel_links_spaced(segments: &[Seg<'_>], robots: &[RobotEnvelope]) -> CheckResult {
     let Some((width, model)) = widest_width(robots) else {
         return CheckResult::skipped(cat::PARALLEL_LINKS_SPACED, NO_DIMENSIONS);
@@ -325,11 +331,13 @@ fn parallel_links_spaced(segments: &[Seg<'_>], robots: &[RobotEnvelope]) -> Chec
     }
 }
 
-/// A reverse pair (`a→b` · `b→a`) is a two-way lane: it needs room for two of
-/// the widest robot to pass. The lane's width is the link card's `width`
-/// when someone measured it, else the corridor the background's walls leave
-/// around the link (Master #209 — nobody types a width the server could
-/// derive); with neither the pair is unknown, and unknown is `skipped`.
+/// A reverse pair (`a→b` · `b→a`) is a two-way lane and needs room for two of
+/// the widest robot to pass.
+///
+/// The lane's width is the link card's `width` when someone measured it on either
+/// link, else the corridor the background's walls leave around the link, since
+/// nobody should type a width the server can derive. With neither the pair is
+/// unknown, and unknown is `skipped`.
 fn two_way_link_wide(
     segments: &[Seg<'_>],
     robots: &[RobotEnvelope],
@@ -411,7 +419,7 @@ fn corridor_width(seg: &Seg<'_>, walls: &[[[f64; 2]; 2]]) -> Option<f64> {
 }
 
 /// A steering robot needs `R · tan(θ/2)` of straight run on both sides of a
-/// bend of angle θ; a link shorter than that cannot host the turn. Drives
+/// bend of angle θ, and a link shorter than that cannot host the turn. Drives
 /// that turn in place have nothing to check; an undeclared drive is unknown.
 fn turning_radius_fits(segments: &[Seg<'_>], robots: &[RobotEnvelope]) -> CheckResult {
     let undeclared: Vec<String> = robots
@@ -744,7 +752,7 @@ mod tests {
         let mut amr = robot("amr", 0.5, 0.5, Some("differential"), None);
         amr.slot_rows = 1;
         amr.slot_cols = 2;
-        let boxes = [payload("상자", "standard_single", 0.6, 0.4)];
+        let boxes = [payload("box", "standard_single", 0.6, 0.4)];
         let out = loaded(vec![amr], &boxes);
         assert!(
             (out[0].width_m.unwrap_or(0.0) - 0.8).abs() < 1e-9,
@@ -756,13 +764,13 @@ mod tests {
             "{:?}",
             out[0].depth_m
         );
-        assert_eq!(out[0].name, "amr · 「상자」 적재");
+        assert_eq!(out[0].name, "amr · 「box」 적재");
         // A forklift takes the pallet in front: depth grows by the pallet length.
         let mut fork = robot("fork", 1.0, 2.0, Some("steering"), Some(1.5));
         fork.kind = "forklift".to_owned();
         fork.slot_rows = 0;
         fork.slot_cols = 0;
-        let pallet = [payload("파렛트", "fork_stacked", 1.2, 1.0)];
+        let pallet = [payload("pallet", "fork_stacked", 1.2, 1.0)];
         let out = loaded(vec![fork], &pallet);
         assert!(
             (out[0].depth_m.unwrap_or(0.0) - 3.2).abs() < 1e-9,

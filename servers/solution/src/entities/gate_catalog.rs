@@ -1,18 +1,18 @@
-//! Promotion gate catalogue (ADR-075) — what the gate checks, and the shape
-//! of one recorded check.
+//! Promotion gate catalogue: what the gate checks, and the shape of one
+//! recorded check.
 //!
-//! The gate record is a list, not a fixed set of flags: a new check is one
-//! more [`CheckSpec`] here plus its evaluation in `solutions::promote`, and
-//! the schema stays as it is. A check the server cannot run yet is recorded
-//! `skipped` with the reason — never `passed` (that was the green light
-//! nobody ran, #141).
+//! The gate record is a list, not a fixed set of flags: a new check is one more
+//! [`CheckSpec`] here plus its evaluation (`gate_checks`, `gate_geometry` or
+//! `solutions::evaluate_gate`), and the schema stays as it is. A check the server
+//! cannot run yet is recorded `skipped` with the reason, never `passed`: a green
+//! light nobody ran is worse than an honest gap. See ADR-075.
 
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 use uuid::Uuid;
 
-/// The five groups the J6 checklist shows (ADR-020 §4 amended by ADR-075).
+/// The five groups the promotion checklist shows. See ADR-075.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum GateGroup {
@@ -36,7 +36,7 @@ pub enum GateSeverity {
 pub enum CheckStatus {
     Passed,
     Failed,
-    /// No engine or no data to judge with — `detail` says which.
+    /// No engine or no data to judge with; `detail` says which.
     Skipped,
     /// Failed, but this solution excuses this check (`solutions.gate_waivers`).
     Waived,
@@ -83,11 +83,12 @@ pub const REPLAY: &str = "replay";
 pub const BENCHMARK: &str = "benchmark";
 pub const CONTRACT: &str = "contract";
 
-/// Everything the gate knows how to record, in display order. The S1 field
-/// checks (`gate_checks`), the S2 geometry checks (`gate_geometry`), the
-/// checks (`solutions::promote`), the S3 declaration · topology checks
-/// (`gate_checks` · `gate_geometry`), the S4 battery estimate (`gate_checks`),
-/// and the three MS-006 checks recorded as `skipped` until their engines land.
+/// Everything the gate knows how to record, in display order.
+///
+/// The field checks are evaluated in `gate_checks`, the geometry checks in
+/// `gate_geometry`, and `route_connected`, `background_assembles` and
+/// `pins_resolve` in `solutions::evaluate_gate`. `replay`, `benchmark` and
+/// `contract` are recorded `skipped` until the simulation engines exist.
 pub const CATALOG: &[CheckSpec] = &[
     spec_of(
         ROBOTS_ASSIGNED,
@@ -202,14 +203,14 @@ fn position(key: &str) -> usize {
         .unwrap_or(CATALOG.len())
 }
 
-/// One recorded check — what `promotion_gates.checks` holds per element.
+/// One recorded check: one element of `promotion_gates.checks`.
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct CheckResult {
     pub key: String,
     pub group: GateGroup,
     pub severity: GateSeverity,
     pub status: CheckStatus,
-    /// Why it failed, or why it could not run — the actionable text.
+    /// Why it failed, or why it could not run: the actionable text.
     pub detail: Option<String>,
     /// The waiver's reason when `status == Waived`.
     pub waiver_reason: Option<String>,
@@ -252,8 +253,9 @@ fn known(key: &'static str) -> &'static CheckSpec {
     spec(key).expect("gate check key is in CATALOG")
 }
 
-/// Gate pass rule (ADR-075 결정 2): force approval, or no blocking check failed.
+/// Gate pass rule: force approval, or no blocking check failed.
 /// `skipped` and `waived` never fail the gate; `advisory` never does either.
+/// See ADR-075.
 #[must_use]
 pub fn passes(checks: &[CheckResult], force_approved: bool) -> bool {
     force_approved
@@ -307,7 +309,7 @@ mod tests {
     #[test]
     fn skipped_and_waived_do_not_fail_the_gate() {
         let mut checks = vec![
-            CheckResult::skipped(REPLAY, "MS-006"),
+            CheckResult::skipped(REPLAY, "no engine"),
             CheckResult::failed(ROUTE_CONNECTED, "island"),
         ];
         assert!(!passes(&checks, false));

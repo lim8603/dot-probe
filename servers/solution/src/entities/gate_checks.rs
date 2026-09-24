@@ -1,10 +1,11 @@
-//! Promotion gate — the checks the server can judge from what a solution
-//! already holds (TASK-165 S1 · S3 · S4 · ADR-075 §검사 카탈로그).
+//! Promotion gate: the checks the server can judge from what a solution
+//! already holds.
 //!
-//! Every function here is pure over the **enriched** overlay (ADR-075 결정 6 —
-//! the stored copy has its port facts stripped), the roster, and a few counts
-//! the caller reads from the database. A check with nothing to judge records
-//! `skipped` with the reason, never `passed`.
+//! Every function here is pure over the **enriched** overlay (the stored copy has
+//! its unit ports' facts stripped, so reading it would treat a switched-off port as
+//! live), the roster, and a few counts the caller reads from the database. A check
+//! with nothing to judge records `skipped` with the reason, never `passed`.
+//! See ADR-075.
 
 use std::collections::HashMap;
 
@@ -26,13 +27,13 @@ pub(crate) struct Inputs<'a> {
     pub charger_ratio: f64,
     /// The declared job templates: `(name, mission_skeleton)`.
     pub skeletons: &'a [(String, Value)],
-    /// The declared payload types (`solutions.payload_ids`, S3) that exist.
+    /// The declared payload types (`solutions.payload_ids`) that exist.
     pub payloads: &'a [DeclaredPayload],
     /// Declared payload ids that no longer resolve to a row.
     pub payloads_missing: usize,
     /// The roster's models — how each one carries, and its battery cycle.
     pub models: &'a [AssignedModel],
-    /// Enabled swap-station placements in the overlay (S4).
+    /// Enabled swap-station placements in the overlay.
     pub swap_stations: &'a [SwapStation],
 }
 
@@ -40,7 +41,8 @@ pub(crate) struct Inputs<'a> {
 #[derive(Debug, Clone)]
 pub(crate) struct DeclaredPayload {
     pub name: String,
-    /// `HandlingKind` code (`standard_single` · `standard_stacked` · `fork_stacked`); `None` = not entered.
+    /// `HandlingKind` code (`standard_single` · `standard_stacked` ·
+    /// `fork_stacked`); `None` = not entered.
     pub handling: Option<String>,
     pub length_m: Option<f64>,
     pub width_m: Option<f64>,
@@ -77,7 +79,7 @@ pub(crate) const FORK_STACKED: &str = "fork_stacked";
 const NO_OVERLAY: &str = "오버레이가 먼저 구조 검증을 통과해야 합니다";
 const IDS_SHOWN: usize = 5;
 
-/// The S1 checks, in no particular order — the caller sorts by catalogue.
+/// The field checks, in no particular order; the caller sorts by catalogue.
 pub(crate) fn evaluate(inputs: &Inputs<'_>) -> Vec<CheckResult> {
     let robots = robot_count(inputs.assignments);
     let mut out = vec![
@@ -156,8 +158,9 @@ fn robots_fit_nodes(robots: usize, enabled_nodes: usize) -> CheckResult {
     }
 }
 
-/// Master #209: ~70% of the robots stay at work, so the chargers must take
-/// the other ~30% at once — `ceil(ratio × robots)`, ratio from settings.
+/// About 70% of the robots stay at work, so the chargers must take the other
+/// 30% at once: `ceil(ratio × robots)`, with the ratio from the
+/// `gate.charger_ratio` setting.
 fn chargers_enough(robots: usize, chargers: usize, ratio: f64) -> CheckResult {
     // RATIONALE: robots is a roster count (tens, not 2^53) — the conversion is exact.
     #[allow(clippy::cast_precision_loss)]
@@ -181,8 +184,8 @@ fn chargers_enough(robots: usize, chargers: usize, ratio: f64) -> CheckResult {
     }
 }
 
-/// The enabled route graph plus the ports on it, read once. Shared with the
-/// geometry checks (`gate_geometry`).
+/// The enabled route graph plus the ports on it, read once so the field and
+/// geometry checks judge the same graph.
 pub(crate) struct Layout<'a> {
     /// Enabled node id → position `[x, y]` (absent when not numeric).
     pub nodes: HashMap<&'a str, Option<[f64; 2]>>,
@@ -200,7 +203,7 @@ pub(crate) struct Link<'a> {
     pub from: &'a str,
     pub to: &'a str,
     pub speed_limit: Option<f64>,
-    /// The lane width someone measured, metres (link card 「폭」).
+    /// The lane width someone measured on the link card, in metres.
     pub width: Option<f64>,
 }
 
@@ -300,17 +303,13 @@ fn summarise(items: &[String]) -> String {
     }
 }
 
-/// Two enabled links from the same node to the same node draw on top of each
-/// other — the second is invisible in the editor and doubles the edge.
-/// Master #209 「팔레트 운반 로봇 유무」: every declared payload must have a
-/// robot in the roster that can carry it — a `fork_stacked` payload needs a
-/// forklift, anything else needs a model with at least one payload slot. No
-/// declaration = nothing to judge = `skipped` (the declaration lives on the
-/// composition tab); a payload without a handling code is unknown, not fine.
-/// Steady-state spare batteries (Master #211): every robot keeps
-/// `charge_time / runtime` batteries on the charger for each one it carries,
-/// so the stations must hold `⌈Σ units × charge_time ÷ runtime⌉` spares.
-/// No station = a charging solution, `chargers_enough` speaks for it.
+/// Steady-state spare batteries: every robot keeps `charge_time / runtime`
+/// batteries on the charger for each one it carries, so the stations must hold
+/// `⌈Σ units × charge_time ÷ runtime⌉` spares.
+///
+/// No station means a charging solution, and `chargers_enough` speaks for it.
+/// A model without both times, or a station without a spare count, makes the
+/// check `skipped` rather than guessed.
 fn battery_swap_enough(models: &[AssignedModel], stations: &[SwapStation]) -> CheckResult {
     if stations.is_empty() {
         return CheckResult::skipped(
@@ -375,6 +374,13 @@ fn battery_swap_enough(models: &[AssignedModel], stations: &[SwapStation]) -> Ch
     }
 }
 
+/// Every declared payload must have a robot in the roster that can carry it: a
+/// `fork_stacked` payload needs a forklift, anything else needs a model with at
+/// least one enabled payload slot.
+///
+/// A declared id that no longer resolves fails. No declaration means nothing to
+/// judge and records `skipped` (the declaration lives on the composition tab);
+/// a payload without a handling code is unknown, not fine, and also `skipped`.
 fn payload_handling_covered(
     payloads: &[DeclaredPayload],
     missing: usize,
@@ -436,10 +442,11 @@ fn payload_handling_covered(
     }
 }
 
-/// Master #209 「대기 노드」: an idle robot needs somewhere to stand that is
-/// not a lane. Wait-capable = enabled nodes flagged `service_point`, plus
-/// enabled nodes inside an enabled `wait` zone. Advisory — a site may park on
-/// chargers or work nodes on purpose.
+/// An idle robot needs somewhere to stand that is not a lane.
+///
+/// Wait-capable nodes are enabled nodes flagged `service_point`, plus enabled
+/// nodes inside an enabled `wait` zone. Advisory: a site may park on chargers or
+/// work nodes on purpose.
 fn wait_nodes_enough(layout: &Layout<'_>, robots: usize) -> CheckResult {
     let capable = layout
         .nodes
@@ -483,6 +490,9 @@ fn inside(point: [f64; 2], ring: &[[f64; 2]]) -> bool {
     hit
 }
 
+/// Two enabled links from the same node to the same node draw on top of each
+/// other: the second is invisible in the editor and doubles the edge. The
+/// reverse link (`b→a` beside `a→b`) is its own lane, not a duplicate.
 fn links_unique(layout: &Layout<'_>) -> CheckResult {
     let mut seen: HashMap<(&str, &str), &str> = HashMap::new();
     let mut dupes = Vec::new();
@@ -577,7 +587,7 @@ fn cross(o: [f64; 2], a: [f64; 2], b: [f64; 2]) -> f64 {
     (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0])
 }
 
-/// Strictly inside the closed bounding box of `p`–`q` (collinearity assumed).
+/// Whether `r` lies in the closed bounding box of `p`–`q` (collinearity assumed).
 fn within(p: [f64; 2], q: [f64; 2], r: [f64; 2]) -> bool {
     r[0] >= p[0].min(q[0])
         && r[0] <= p[0].max(q[0])
@@ -586,9 +596,8 @@ fn within(p: [f64; 2], q: [f64; 2], r: [f64; 2]) -> bool {
 }
 
 /// Segment intersection for the gate. `share_node` = the two links have one
-/// node in common — then only a collinear overlap counts (they legitimately
-/// touch at that node), otherwise a proper crossing, a T-junction or an
-/// overlap all do.
+/// node in common: then only a collinear overlap counts (they legitimately touch
+/// at that node); otherwise a proper crossing, a T-junction or an overlap all do.
 fn segments_meet(a1: [f64; 2], a2: [f64; 2], b1: [f64; 2], b2: [f64; 2], share_node: bool) -> bool {
     const EPS: f64 = 1e-9;
     let d1 = cross(a1, a2, b1);
@@ -624,9 +633,9 @@ fn segments_meet(a1: [f64; 2], a2: [f64; 2], b1: [f64; 2], b2: [f64; 2], share_n
 }
 
 /// A port an order can name must stand on a node a robot can drive to: the
-/// node is enabled, and — when the graph has more than one node — some enabled
-/// link arrives there. Node-less ports are the assembly's finding
-/// (`world_ir::ports_of`), not repeated here.
+/// node is enabled and, when the graph has more than one node, some enabled link
+/// arrives there. Node-less ports are the assembly's finding (`world_ir::ports_of`)
+/// and are not repeated here.
 fn port_reachable(layout: &Layout<'_>) -> CheckResult {
     let mut inbound: HashMap<&str, usize> = HashMap::new();
     for l in &layout.links {
@@ -665,10 +674,10 @@ fn port_reachable(layout: &Layout<'_>) -> CheckResult {
     }
 }
 
-/// A port that carries an RF address is meant to be talked to — without a
-/// protocol nobody knows how. Without the address the port is physical-only
-/// and there is nothing to ask. (The reverse — RF protocol without an
-/// address — is the assembly's finding.)
+/// A port that carries an RF address is meant to be talked to, and without a
+/// protocol nobody knows how. Without the address the port is physical-only and
+/// there is nothing to ask. The reverse (an RF protocol without an address) is
+/// the assembly's finding.
 fn rf_port_has_protocol(layout: &Layout<'_>) -> CheckResult {
     let silent: Vec<String> = layout
         .ports
@@ -701,9 +710,9 @@ fn rf_port_has_protocol(layout: &Layout<'_>) -> CheckResult {
     }
 }
 
-/// A job template step's literal `target` has to be something in this layout —
-/// a node id, a port id or a port alias. `{placeholder}` targets are filled by
-/// the order and are not judged here.
+/// A job template step's literal `target` has to be something in this layout:
+/// a node id, a port id or a port alias. `{placeholder}` targets are filled by the
+/// order and are not judged here.
 fn instruction_targets_resolve(layout: &Layout<'_>, skeletons: &[(String, Value)]) -> CheckResult {
     let mut unresolved = Vec::new();
     for (name, skeleton) in skeletons {
@@ -766,7 +775,7 @@ mod tests {
         json!([{ "model_id": "m", "instances": (0..units).map(|i| format!("u{i}")).collect::<Vec<_>>() }])
     }
 
-    /// A square loop with a port on `b` and a wait spot on `a` — everything passes.
+    /// A square loop with a port on `b` and a wait spot on `a`: everything passes.
     fn square() -> Value {
         json!({
             "nodes": [
@@ -774,12 +783,12 @@ mod tests {
                 node("b", 1.0, 0.0), node("c", 1.0, 1.0), node("d", 0.0, 1.0)
             ],
             "links": [link("ab", "a", "b"), link("bc", "b", "c"), link("cd", "c", "d"), link("da", "d", "a")],
-            "ports": [{ "id": "P1", "label": "입고", "node_id": "b" }]
+            "ports": [{ "id": "P1", "label": "inbound", "node_id": "b" }]
         })
     }
 
-    /// One box declared, one slotted AMR in the roster — the handling check has
-    /// something to pass on.
+    /// One box declared and one slotted AMR in the roster, so the handling check
+    /// has something to pass on.
     fn run(assignments: &Value, overlay: Option<&Value>) -> Vec<CheckResult> {
         evaluate(&Inputs {
             assignments,
@@ -787,7 +796,7 @@ mod tests {
             charger_count: 1,
             charger_ratio: 0.3,
             skeletons: &[],
-            payloads: &[payload("상자", Some("standard_single"))],
+            payloads: &[payload("box", Some("standard_single"))],
             payloads_missing: 0,
             models: &[model("amr", 1)],
             swap_stations: &[station(Some(1))],
@@ -830,7 +839,7 @@ mod tests {
 
     fn station(spares: Option<u32>) -> SwapStation {
         SwapStation {
-            name: "교체기".to_owned(),
+            name: "swapper".to_owned(),
             spares,
         }
     }
@@ -897,7 +906,7 @@ mod tests {
         assert!(no_cycle.detail.as_deref().unwrap().contains("「amr」"));
         let no_spares = run_swap(&[cycle(1, 480, 120)], &[station(None)]);
         assert_eq!(no_spares.status, CheckStatus::Skipped);
-        assert!(no_spares.detail.as_deref().unwrap().contains("「교체기」"));
+        assert!(no_spares.detail.as_deref().unwrap().contains("「swapper」"));
     }
 
     fn run_handling(payloads: &[DeclaredPayload], models: &[AssignedModel]) -> CheckResult {
@@ -1086,7 +1095,7 @@ mod tests {
 
     #[test]
     fn a_port_on_a_node_nothing_drives_into_is_unreachable() {
-        // `e` is enabled and linked only outward — a port there cannot be served.
+        // `e` is enabled and linked only outward, so a port there cannot be served.
         let mut overlay = square();
         overlay["nodes"]
             .as_array_mut()
@@ -1111,7 +1120,7 @@ mod tests {
             .unwrap()
             .push(json!({ "id": "P3", "node_id": "b", "enabled": false }));
         let checks = run(&roster(1), Some(&off));
-        assert!(detail(&checks, cat::PORT_REACHABLE).contains("입고 @ b (노드가 꺼져 있음)"));
+        assert!(detail(&checks, cat::PORT_REACHABLE).contains("inbound @ b (노드가 꺼져 있음)"));
         assert!(!detail(&checks, cat::PORT_REACHABLE).contains("P3"));
         // A lone node is its own destination.
         let lone =
@@ -1144,11 +1153,11 @@ mod tests {
     fn literal_targets_must_name_a_node_or_a_port_and_placeholders_are_not_judged() {
         let overlay = square();
         let skeletons = vec![(
-            "입고".to_owned(),
+            "inbound".to_owned(),
             json!([
                 { "kind": "Primitive", "action": "move", "target": "{from}" },
                 { "kind": "Primitive", "action": "move", "target": "a" },
-                { "kind": "Primitive", "action": "pick", "target": "입고" },
+                { "kind": "Primitive", "action": "pick", "target": "inbound" },
                 { "kind": "Primitive", "action": "drop", "target": "N-99" }
             ]),
         )];
@@ -1168,14 +1177,14 @@ mod tests {
             CheckStatus::Failed
         );
         let d = detail(&checks, cat::INSTRUCTION_TARGETS_RESOLVE);
-        assert!(d.contains("「입고」 4단계 → N-99"), "{d}");
+        assert!(d.contains("「inbound」 4단계 → N-99"), "{d}");
         assert!(!d.contains("3단계"), "{d}");
     }
 
     #[test]
     fn a_pallet_needs_a_forklift_and_a_box_needs_a_slot_and_no_declaration_is_skipped() {
         assert_eq!(run_handling(&[], &[]).status, CheckStatus::Skipped);
-        let pallet = [payload("파렛트", Some("fork_stacked"))];
+        let pallet = [payload("pallet", Some("fork_stacked"))];
         let amr = [model("amr", 1)];
         let c = run_handling(&pallet, &amr);
         assert_eq!(c.status, CheckStatus::Failed);
@@ -1183,20 +1192,23 @@ mod tests {
             c.detail
                 .as_deref()
                 .unwrap_or("")
-                .contains("「파렛트」(팔레트 — 포크 로봇 없음)"),
+                .contains("「pallet」(팔레트 — 포크 로봇 없음)"),
             "{c:?}"
         );
         let fork = [model("forklift", 0)];
         assert_eq!(run_handling(&pallet, &fork).status, CheckStatus::Passed);
         // A box on a forklift with no slots: nothing on board to put it in.
-        let boxed = [payload("상자", Some("standard_single"))];
+        let boxed = [payload("box", Some("standard_single"))];
         assert_eq!(run_handling(&boxed, &fork).status, CheckStatus::Failed);
         assert_eq!(run_handling(&boxed, &amr).status, CheckStatus::Passed);
         // No handling code = unknown, never a pass.
-        let blank = [payload("미상", None)];
+        let blank = [payload("unnamed", None)];
         let c = run_handling(&blank, &amr);
         assert_eq!(c.status, CheckStatus::Skipped);
-        assert!(c.detail.as_deref().unwrap_or("").contains("미상"), "{c:?}");
+        assert!(
+            c.detail.as_deref().unwrap_or("").contains("unnamed"),
+            "{c:?}"
+        );
     }
 
     #[test]

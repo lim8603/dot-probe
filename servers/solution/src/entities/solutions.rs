@@ -1,22 +1,21 @@
-//! `solutions` — solution lifecycle (`data_model.md` §2.12, TASK-016; promotion
-//! axis per ADR-020, TASK-058E).
+//! `solutions`: the solution lifecycle.
 //!
-//! Beyond plain CRUD this module owns two orthogonal state machines:
+//! Beyond plain CRUD this module owns two orthogonal state machines and the
+//! profile beside them:
 //!
 //! - execution axis `state`: `Created` -> `Running(Simulation)` |
 //!   `Running(Live)` -> `Stopped`, plus a fault `Error` state.
 //! - promotion axis `lifecycle`: `draft` -> (gate) -> `live` <-> (switch) ->
-//!   `retired`. Promoting from `retired` is the ADR-020 rollback (re-activate
-//!   the previous bundle). At most one `live` per map (ADR-022, enforced by
-//!   a partial unique index).
+//!   `retired`. Promoting from `retired` is the rollback (re-activate the previous
+//!   bundle). At most one `live` per map, enforced by a partial unique index.
 //! - `environment_profile`: `SIMULATION` / `SHADOW` / `CANARY` / `LIVE`.
 //!
-//! Guards: a running solution cannot be deleted (BR-SOL-01); the environment
-//! profile can only change while not running (BR-SOL-02) and only on a draft;
-//! `Running(Live)` requires `lifecycle == live` — promotion (the server-side
-//! gate, see [`super::promotion_gates`]) is the only way there; a live/retired
-//! solution's definition is immutable — clone to modify (ADR-020), with robot
-//! assignments as the one operational exception.
+//! Guards: a running solution cannot be deleted; the environment profile can only
+//! change while not running and only on a draft; `Running(Live)` requires
+//! `lifecycle == live`, and promotion (the server-side gate, see
+//! [`super::promotion_gates`]) is the only way there; a live or retired
+//! solution's definition is immutable (clone to modify), with robot assignments
+//! as the one operational exception. See ADR-020 and ADR-022.
 
 use std::collections::HashMap;
 
@@ -47,8 +46,8 @@ use crate::page::{
 };
 
 const SPEC: ListSpec = ListSpec {
-    // The list reads the view so each row can say what it is built on (0065);
-    // every other route reads the table.
+    // The list reads the view so each row can say what it is built on; every
+    // other route reads the table.
     table: "solution_rows",
     sortable: &[
         "name",
@@ -76,82 +75,82 @@ pub struct Solution {
     pub id: Uuid,
     pub name: String,
     pub map_id: Uuid,
-    /// The published background version this solution is built on (ADR-020
-    /// §4 `MapPin`, migration 0045) — the editor and the fleet view read tiles
-    /// and extent from *this* version, never from "the newest". `None` only
-    /// while the background has no published version.
+    /// The published background version this solution is built on. The editor
+    /// and the fleet view read tiles and extent from *this* version, never from "the
+    /// newest". `None` only while the background has no published version.
+    /// See ADR-020.
     pub map_version_id: Option<Uuid>,
-    /// Promotion output (ADR-067): the immutable world pack assembled from the
-    /// pinned background version + this overlay when the solution went live.
-    /// `None` for a draft that has not been promoted (a clone starts `None`;
-    /// artifacts are not copied). A live solution always has one (BR-SOL-07).
+    /// Promotion output: the immutable world pack assembled from the pinned
+    /// background version and this overlay when the solution went live.
+    ///
+    /// `None` for a draft that has not been promoted (a clone starts `None`; artifacts
+    /// are not copied). A live solution has one unless it was force-promoted past a
+    /// failed `background_assembles` check. See ADR-067.
     pub world_pack_hash: Option<String>,
     pub robot_assignments: Value,
     pub policy_json: Option<Value>,
-    /// The families this solution declares it runs on (0012). Until 0031 this
-    /// was a version pin — that table carried the version. The three-tier split
-    /// renamed the versioned table out from under it, so today it names a
-    /// family and `sw_release_pins` below answers "at which version"
-    /// (B47, 0074).
+    /// The SW package families this solution declares it runs on;
+    /// `sw_release_pins` answers "at which version".
     pub sw_package_ids: Option<Value>,
-    /// What promotion froze: `[{ package_id, release_id, version }]`, each
-    /// declared family's newest release at that moment (ADR-020 §87 —
-    /// 매니페스트는 **SW 패키지 버전들**을 든다, and replay rests on it).
+    /// What promotion froze: `[{ package_id, release_id, version }]`, each declared
+    /// family's newest release at that moment. The manifest carries these versions,
+    /// and replay rests on them. See ADR-020.
     pub sw_release_pins: Value,
     pub state: String,
     pub lifecycle: String,
     pub environment_profile: String,
-    /// Organization label (ADR-030). Independent of the pinned map's label —
-    /// each is its own tag on its own object, and nothing requires them to
-    /// agree, so a mismatch is not an error the UI should flag.
+    /// Organization label. Independent of the pinned map's label: each is its own
+    /// tag on its own object, and nothing requires them to agree, so a mismatch is not
+    /// an error the UI should flag. See ADR-030.
     pub organization_id: Option<Uuid>,
-    /// Manifest protocol pins `[{ protocol_id, version }]` (ADR-063 결정 6) —
-    /// written at promotion from the overlay's `direct_comm` references at each
-    /// protocol's head version. A retired solution keeps its pins so a rollback
-    /// re-promotes exactly what it ran; a draft has none (`[]`).
+    /// Manifest protocol pins `[{ protocol_id, version }]`, written at promotion
+    /// from the overlay's `direct_comm` references at each protocol's head version. A
+    /// retired solution keeps its pins so a rollback re-promotes exactly what it ran;
+    /// a draft has none (`[]`). See ADR-063.
     pub protocol_pins: Value,
     /// Pins on work instructions `[{ pack_id, version }]` and job templates
-    /// `[{ template_id, version }]` (ADR-065 결과, 0053) — the same shape as
-    /// `protocol_pins`, and written at the same moment: promotion freezes what
-    /// the draft declared at each head's version (TASK-162 ⓑ, 0073).
+    /// `[{ template_id, version }]`, the same shape as `protocol_pins` and written at
+    /// the same moment: promotion freezes what the draft declared at each head's
+    /// version. See ADR-065.
     pub work_instruction_pins: Value,
     pub job_template_pins: Value,
-    /// What the draft declares it is built on `["<uuid>", …]` (0073) — the
-    /// input side of the two pin columns above. Protocols keep the same split:
-    /// the overlay holds the reference, promotion turns it into a pin. These
-    /// two domains have no overlay to hold it, so the solution does
-    /// (ADR-030 결정 — 조직 → 작업지시서 → 솔루션 과 조직 → 작업양식 → 솔루션,
-    /// 별개 두 루트).
+    /// What the draft declares it is built on `["<uuid>", …]`: the input side of
+    /// the two pin columns above.
+    ///
+    /// Protocols keep the same split: the overlay holds the reference, promotion turns
+    /// it into a pin. Work instructions and job templates have no overlay to hold it,
+    /// so the solution does; each hangs off the organization as its own root.
+    /// See ADR-030.
     pub work_instruction_ids: Value,
     pub job_template_ids: Value,
-    /// Declared payload types `["<uuid>", …]` (TASK-165 S3, 0078) — what this
-    /// solution carries. Not versioned, so no pin: the gate reads the rows as
-    /// they are (`payload_handling_covered` · the loaded geometry envelope).
+    /// Declared payload types `["<uuid>", …]`: what this solution carries. Not
+    /// versioned, so no pin: the gate reads the rows as they are
+    /// (`payload_handling_covered` and the loaded geometry envelope).
     pub payload_ids: Value,
-    /// Gate checks this solution excuses `[{ key, reason, waived_by, waived_at }]`
-    /// (ADR-075 결정 4, 0075). A failed check with a waiver records as `waived`
-    /// and does not block promotion; a check that passes ignores its waiver.
-    /// Not copied by clone — an exception is a judgment about one solution.
+    /// Gate checks this solution excuses `[{ key, reason, waived_by, waived_at }]`.
+    /// A failed check with a waiver records as `waived` and does not block promotion;
+    /// a check that passes ignores its waiver. Not copied by clone: an exception is a
+    /// judgment about one solution. See ADR-075.
     pub gate_waivers: Value,
-    /// The simulators this solution starts (ADR-070 결정 2, 0059). Both are
-    /// `sw_instances` rows — installed software on a host, which is what the
-    /// solution sends a start request to (concept design SOL-SLN-003).
+    /// The order simulator this solution starts. Both simulator columns are
+    /// `sw_instances` rows (installed software on a host), which is what the solution
+    /// sends a start request to.
     ///
-    /// A `LIVE`-profile solution has both empty, and that is enforced: live is
-    /// defined by the absence of this path, not by a flag that asks nicely.
+    /// A `LIVE`-profile solution has both empty, and that is enforced: live is defined
+    /// by the absence of this path, not by a flag that asks nicely. See ADR-070.
     pub sim_order_sw_instance_id: Option<Uuid>,
-    /// One row, not one per robot — the drive simulation server carries N
-    /// virtual robots (SIM-002). See 0059 for why splitting it per robot breaks
-    /// the address, ledger and supervision axes at once.
+    /// The drive simulator. One row, not one per robot: the drive simulation
+    /// server carries N virtual robots. Migration 0059 records why a per-robot split
+    /// does not work.
     pub sim_robot_sw_instance_id: Option<Uuid>,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
     pub version: i32,
 }
 
-/// One line of the solution list (TASK-178 S1-a, view `solution_rows` 0065):
-/// the solution plus what its line says about the background. List-only —
-/// every other route answers with [`Solution`] and reads the table.
+/// One line of the solution list (view `solution_rows`): the solution plus what
+/// its line says about the background. List-only: every other route answers with
+/// [`Solution`] and reads the table.
 #[derive(Debug, Serialize, FromRow, ToSchema)]
 pub struct SolutionRow {
     #[serde(flatten)]
@@ -173,10 +172,10 @@ pub struct CreateSolution {
     /// map's newest published version *at creation time* (still a pin —
     /// later publishes do not move it).
     pub map_version_id: Option<Uuid>,
-    /// Retired input (ADR-067 결정 1). The world pack is a promotion output;
-    /// a client still sending this key is running the old contract, so the
-    /// request is refused (422) rather than silently ignored. Not part of the
-    /// schema — the key is gone, this only catches stragglers.
+    /// Retired input. The world pack is a promotion output; a client still
+    /// sending this key is running the old contract, so the request is refused (422)
+    /// rather than silently ignored. Not part of the schema: the key is gone, and this
+    /// only catches stragglers. See ADR-067.
     #[serde(default)]
     #[schema(ignore)]
     pub world_pack_hash: Option<Value>,
@@ -184,20 +183,20 @@ pub struct CreateSolution {
     pub robot_assignments: Value,
     pub policy_json: Option<Value>,
     pub sw_package_ids: Option<Value>,
-    /// Declared work instructions / job templates `["<uuid>", …]` (TASK-162 ⓑ).
+    /// Declared work instructions and job templates `["<uuid>", …]`.
     #[serde(default = "empty_array")]
     pub work_instruction_ids: Value,
     #[serde(default = "empty_array")]
     pub job_template_ids: Value,
-    /// Declared payload types `["<uuid>", …]` (TASK-165 S3).
+    /// Declared payload types `["<uuid>", …]`.
     #[serde(default = "empty_array")]
     pub payload_ids: Value,
     #[serde(default = "default_profile")]
     pub environment_profile: String,
     /// Organization label; `null` clears it.
     pub organization_id: Option<Uuid>,
-    /// Simulators this solution starts (ADR-070). Only meaningful when the
-    /// profile is a simulation one; sending either with `LIVE` is refused.
+    /// Simulators this solution starts. Only meaningful when the profile is a
+    /// simulation one; sending either with `LIVE` is refused (409). See ADR-070.
     pub sim_order_sw_instance_id: Option<Uuid>,
     pub sim_robot_sw_instance_id: Option<Uuid>,
 }
@@ -209,26 +208,26 @@ pub struct UpdateSolution {
     pub robot_assignments: Value,
     pub policy_json: Option<Value>,
     pub sw_package_ids: Option<Value>,
-    /// Declared work instructions / job templates (TASK-162 ⓑ). Absent = clear,
-    /// like `robot_assignments` — this endpoint replaces the definition.
+    /// Declared work instructions, job templates and payload types. Absent =
+    /// clear, like `robot_assignments`: this endpoint replaces the definition.
     #[serde(default = "empty_array")]
     pub work_instruction_ids: Value,
     #[serde(default = "empty_array")]
     pub job_template_ids: Value,
     #[serde(default = "empty_array")]
     pub payload_ids: Value,
-    /// Retired input (ADR-067 결정 4): re-pin is the background **version**
-    /// axis only. A present key is refused (422) — see `CreateSolution`.
+    /// Retired input: re-pinning moves only the background version. A present key
+    /// is refused (422), as on `CreateSolution`. See ADR-067.
     #[serde(default)]
     #[schema(ignore)]
     pub world_pack_hash: Option<Value>,
-    /// ADR-020 "배경 업데이트" for the background version: re-pin to another
-    /// published version of the same map. Absent = keep.
+    /// Re-pin to another published version of the same map (a background update).
+    /// Absent = keep.
     pub map_version_id: Option<Uuid>,
     /// Organization label; `null` clears it.
     pub organization_id: Option<Uuid>,
-    /// Simulators this solution starts (ADR-070); `null` clears either. Refused
-    /// while the profile is `LIVE` — see [`check_simulator_profile`].
+    /// Simulators this solution starts; `null` clears either. Refused (409) while
+    /// the profile is `LIVE`.
     pub sim_order_sw_instance_id: Option<Uuid>,
     pub sim_robot_sw_instance_id: Option<Uuid>,
 }
@@ -238,12 +237,12 @@ pub struct SetProfile {
     pub profile: String,
 }
 
-/// ADR-070 결정 2 — a `LIVE` profile owns no simulators.
+/// A `LIVE` profile owns no simulators. See ADR-070.
 ///
 /// Enforced in code rather than as a CHECK constraint: the profile itself is
-/// editable (BR-SOL-02), so a three-column constraint would refuse the middle
-/// of a two-step edit. Here the two moves are ordered instead — setting a
-/// simulator while live is refused, and going live clears both.
+/// editable, so a three-column constraint would refuse the middle of a two-step
+/// edit. Here the two moves are ordered instead: setting a simulator while live is
+/// refused, and going live clears both.
 fn check_simulator_profile(
     profile: &str,
     order_sw: Option<Uuid>,
@@ -259,8 +258,9 @@ fn check_simulator_profile(
     Ok(())
 }
 
-/// `PUT /solutions/{id}/robot-assignments` — the one field that stays writable
-/// on a live solution (operational instance mapping, not a pinned definition).
+/// `PUT /solutions/{id}/robot-assignments` body: the one field that stays
+/// writable on a live solution (operational instance mapping, not a pinned
+/// definition).
 #[derive(Debug, Deserialize, ToSchema)]
 pub struct SetAssignments {
     pub robot_assignments: Value,
@@ -306,10 +306,10 @@ fn waivers_of(solution: &Solution) -> Vec<GateWaiver> {
     serde_json::from_value(solution.gate_waivers.clone()).unwrap_or_default()
 }
 
-/// Excuse one gate check for this solution (ADR-075 결정 4 — Master #209
-/// "옵션으로 예외 허용"). Administrator, like promotion: an exception to the
-/// gate is a promotion-class decision. A live solution's gate is already on
-/// record, so waivers are written on drafts and retired ones.
+/// Excuse one gate check for this solution. Administrator, like promotion: an
+/// exception to the gate is a promotion-class decision. A live solution's gate is
+/// already on record, so waivers are written on drafts and retired ones.
+/// See ADR-075.
 async fn waive_check(
     State(state): State<AppState>,
     Path((id, key)): Path<(Uuid, String)>,
@@ -425,7 +425,7 @@ pub fn routes() -> Router<AppState> {
         .route("/solutions/{id}", get(get_one).put(update).delete(delete))
         .route("/solutions/{id}/start", post(start))
         .route("/solutions/{id}/stop", post(stop))
-        // 연동 참조표 (TASK-178 S0 ③) — 라이브만, 형식 json/csv/xlsx.
+        // Integration reference sheet (json, csv or xlsx); every lifecycle exports.
         .route(
             "/solutions/{id}/reference-sheet",
             get(super::reference_sheet::export),
@@ -453,8 +453,8 @@ async fn list(
 
 async fn get_one(State(state): State<AppState>, Path(id): Path<Uuid>) -> ApiResult<Response> {
     let row = fetch(&state, id).await?;
-    // Solutions carry a `version` optimistic-lock counter — derive the ETag
-    // from it (exact, monotonic) instead of the updated_at timestamp.
+    // Solutions carry a `version` optimistic-lock counter; the ETag derives from
+    // it (exact, monotonic) instead of the `updated_at` timestamp.
     Ok(json_with_version_etag(row.version, row))
 }
 
@@ -480,9 +480,9 @@ async fn create(
     if let Some(version_id) = body.map_version_id {
         check_map_version(&state, body.map_id, version_id).await?;
     }
-    // No version given = pin the newest published one *now* (ADR-020 §4: a
-    // draft pins from day one; there is no "follow the latest" state).
-    // `world_pack_hash` is not written: promotion produces it (ADR-067).
+    // No version given pins the newest published one *now*: a draft pins from day
+    // one, and there is no "follow the latest" state (ADR-020). `world_pack_hash`
+    // is not written: promotion produces it (ADR-067).
     let row = sqlx::query_as::<_, Solution>(
         "INSERT INTO solutions
             (name, map_id, robot_assignments, policy_json,
@@ -513,9 +513,9 @@ async fn create(
     Ok((StatusCode::CREATED, Json(row)))
 }
 
-/// ADR-067 결정 1: the world pack is not an input any more. A request that still
-/// carries the key is an old client — refuse loudly instead of letting it run
-/// on a contract it does not have.
+/// The world pack is no longer an input. A request that still carries the key
+/// is an old client: refuse loudly instead of letting it run on a contract it
+/// does not have. See ADR-067.
 fn reject_world_pack_hash(present: Option<&Value>) -> ApiResult<()> {
     match present {
         None => Ok(()),
@@ -527,8 +527,8 @@ fn reject_world_pack_hash(present: Option<&Value>) -> ApiResult<()> {
     }
 }
 
-/// The pinned background version as gate (a) reads it (`map_versions`, not the
-/// view — no user join needed here).
+/// The pinned background version as the assembly check reads it
+/// (`map_versions`, not the view: no user join is needed here).
 #[derive(sqlx::FromRow)]
 struct BackgroundRow {
     id: Uuid,
@@ -548,9 +548,9 @@ struct UnitRow {
 }
 
 /// The stored overlay as the gate must read it. The stored document does not
-/// carry a unit port's `enabled` (it is filled on read, ADR-066 Amendment 2),
-/// so the gate assembles from the enriched copy or it would treat a switched-off
-/// port as live.
+/// carry a unit port's `enabled` (it is filled on read), so the gate assembles
+/// from the enriched copy or it would treat a switched-off port as live.
+/// See ADR-066.
 async fn enriched_overlay(state: &AppState, id: Uuid) -> ApiResult<Option<Value>> {
     let data = sqlx::query_scalar::<_, Value>("SELECT data FROM overlays WHERE solution_id = $1")
         .bind(id)
@@ -565,10 +565,10 @@ async fn enriched_overlay(state: &AppState, id: Uuid) -> ApiResult<Option<Value>
     }
 }
 
-/// Gate (a) and the promotion artifact in one step (ADR-067 결정 3): the
-/// pinned background version must be published (a row of this map), and the
-/// overlay must assemble into a valid World IR on top of it. `Ok(Err(detail))`
-/// is a gate failure with its reason; `Err(_)` is a database error.
+/// The `background_assembles` check and the promotion artifact in one step:
+/// the pinned background version must be published (a row of this map), and the
+/// overlay must assemble into a valid World IR on top of it. `Ok(Err(detail))` is
+/// a check failure with its reason; `Err(_)` is a database error. See ADR-067.
 async fn assemble_pack(
     state: &AppState,
     current: &Solution,
@@ -644,8 +644,8 @@ async fn check_map_version(state: &AppState, map_id: Uuid, version_id: Uuid) -> 
     }
 }
 
-/// Update the definition — draft only (ADR-020: live/retired bundles are
-/// immutable; clone to modify). The lifecycle predicate rides in the UPDATE so
+/// Update the definition, draft only: live and retired bundles are immutable,
+/// so clone to modify (ADR-020). The lifecycle predicate rides in the UPDATE so
 /// the guard is as atomic as the version check.
 async fn update(
     State(state): State<AppState>,
@@ -658,8 +658,8 @@ async fn update(
     let expected = expected_version(&headers)?;
     reject_world_pack_hash(body.world_pack_hash.as_ref())?;
     validate_assignments(&state, &body.robot_assignments).await?;
-    // Re-pin ("배경 업데이트") is the background-version axis only (ADR-067
-    // 결정 4) and must stay within the solution's own map.
+    // Re-pinning moves only the background version and must stay within the
+    // solution's own map. See ADR-067.
     if body.map_version_id.is_some()
         || body.sim_order_sw_instance_id.is_some()
         || body.sim_robot_sw_instance_id.is_some()
@@ -710,7 +710,7 @@ async fn update(
 
 /// Why did a lifecycle-guarded UPDATE match zero rows? A disallowed lifecycle
 /// beats stale-version in the message because it is the non-retryable
-/// condition. Shared by every guarded write (update/assignments/profile).
+/// condition.
 async fn refusal(state: &AppState, id: Uuid, editable: &[&str], hint: &str) -> ApiError {
     match fetch(state, id).await {
         Ok(current) if !editable.contains(&current.lifecycle.as_str()) => {
@@ -763,13 +763,13 @@ async fn set_assignments(
     }
 }
 
-/// A robot assignment row names robot instances — `{ model_id, instances:
-/// [robot_instance_id] }` in every lifecycle and mode (ADR-073: simulation and
-/// live differ only by address). The instances are **master-data robot
-/// instances** (design ④ — the picker reads `GET /robot-instances`), so a row
-/// may only name ones that exist and belong to that model; anything else would
-/// persist silently and only fail at fleet sync. The retired `count` form is
-/// refused: it never named a unit, so it commissioned nothing.
+/// A robot assignment row names robot instances: `{ model_id, instances:
+/// [robot_instance_id] }` in every lifecycle and mode (simulation and live differ
+/// only by address, ADR-073). The instances are **master-data robot instances**
+/// (the picker reads `GET /robot-instances`), so a row may only name ones that
+/// exist and belong to that model; anything else would persist silently and only
+/// fail at fleet sync. The retired `count` form is refused: it never named a unit,
+/// so it commissioned nothing.
 async fn validate_assignments(state: &AppState, value: &Value) -> ApiResult<()> {
     let Some(rows) = value.as_array() else {
         return Err(ApiError::Validation(
@@ -852,12 +852,11 @@ pub struct SyncFleetOutcome {
     pub deferred: u32,
 }
 
-/// Push this solution's robot roster to its fleet again (ADR-039).
+/// Push this solution's robot roster to its fleet again. See ADR-039.
 ///
-/// Master-data saves do this on their own; this is the retry when one could
-/// not reach the fleet. Before it existed the only way to re-commission a
-/// running fleet was to stop and start the solution — which #127 hit for real,
-/// with the solution already `Running(Live)` and the restart therefore a line
+/// Master-data saves do this on their own; this is the retry when one could not
+/// reach the fleet. Without it the only way to re-commission a running fleet is to
+/// stop and start the solution, which on a `Running(Live)` solution is a line
 /// stoppage.
 ///
 /// Safe to press twice: an unchanged roster is a no-op by hash.
@@ -898,13 +897,13 @@ pub struct SyncSimulationOutcome {
 }
 
 /// Push this solution's active scenario to its order simulator again
-/// (ADR-043). Saves in the simulation domain do this on their own; this is
-/// the retry when one could not reach the simulator.
+/// (ADR-043). Saves in the simulation domain do this on their own; this is the
+/// retry when one could not reach the simulator.
 ///
-/// Gated to Developer/Administrator — the whole simulation surface is
-/// (IA-Q9, #131), which is why this is not `require_solution_operate` like
-/// its sync-fleet sibling: a Manager may run a solution but does not touch
-/// simulation scenarios.
+/// Requires the solution-write rung (Administrator or above) rather than
+/// `require_solution_operate` like `sync_fleet`: the whole simulation surface sits
+/// there, and a Manager may run a solution but does not touch simulation
+/// scenarios.
 async fn sync_simulation(
     State(state): State<AppState>,
     Path(id): Path<Uuid>,
@@ -912,8 +911,8 @@ async fn sync_simulation(
 ) -> ApiResult<Json<SyncSimulationOutcome>> {
     require_solution_write(&user)?;
     let current = fetch(&state, id).await?;
-    // Exactly `Running(Simulation)` — a live solution has no simulator to
-    // sync, structurally (B33 first half).
+    // Exactly `Running(Simulation)`: a live solution has no simulator to sync,
+    // structurally.
     if current.state != "Running(Simulation)" {
         return Err(ApiError::Conflict(
             "only a solution running in simulation has a simulator to sync — start it first"
@@ -932,8 +931,8 @@ async fn sync_simulation(
     }
 }
 
-/// Delete — refused while running (BR-SOL-01). Promotion gates belong to the
-/// solution, so they are removed in the same transaction.
+/// Delete, refused while running. Promotion gates belong to the solution, so
+/// they are removed in the same transaction.
 async fn delete(
     State(state): State<AppState>,
     user: AuthUser,
@@ -951,8 +950,8 @@ async fn delete(
             "cannot delete a running solution".to_owned(),
         ));
     }
-    // ADR-022: deleting the live solution would silently drop the map's
-    // single live "관제 연결" — switch live to another solution first.
+    // Deleting the live solution would silently drop the map's single live
+    // solution; switch live to another solution first. See ADR-022.
     if current.lifecycle == "live" {
         return Err(ApiError::Conflict(
             "cannot delete the live solution — promote another solution first".to_owned(),
@@ -978,11 +977,10 @@ async fn delete(
     Ok(StatusCode::NO_CONTENT)
 }
 
-/// Start — `Created`/`Stopped`/`Error` -> running. `Running(Live)` eligibility
-/// is the promotion axis itself: only a `live` solution runs live, and
-/// promotion (the gate) is the only way there — gate rows are audit records,
-/// not a separate authorization bit (#092 Sage review). Retired solutions are
-/// archives and cannot start.
+/// Start: `Created`/`Stopped`/`Error` -> running. `Running(Live)` eligibility
+/// is the promotion axis itself: only a `live` solution runs live, and promotion
+/// (the gate) is the only way there; gate rows are audit records, not a separate
+/// authorization bit. Retired solutions are archives and cannot start.
 async fn start(
     State(state): State<AppState>,
     Path(id): Path<Uuid>,
@@ -1011,12 +1009,9 @@ async fn start(
                     .to_owned(),
             ));
         }
-        // ADR-070 결정 2 — starting in simulation mode *is* starting the two
-        // simulators, so a solution that names neither has nothing to start.
-        // The concept design says the same in one parenthesis (§8.2 Step 5:
-        // "시뮬레이션 모드를 위해 주행 시뮬레이션 SW 가 솔루션에 등록되어 있어야 한다").
-        // Naming what is missing beats a generic refusal: the operator fixes one
-        // field, not two.
+        // Starting in simulation mode *is* starting the two simulators, so a
+        // solution that names neither has nothing to start (ADR-070). Naming what is
+        // missing beats a generic refusal: the operator fixes one field, not two.
         let missing: Vec<&str> = [
             current
                 .sim_order_sw_instance_id
@@ -1069,10 +1064,9 @@ async fn start(
         Err(e) => return Err(ApiError::Conflict(format!("solution started, but {e}"))),
     }
 
-    // A simulation start carries its scenario (ADR-043, #133 Master 확인 —
-    // "시뮬레이션 솔루션일 경우 주문 시뮬레이터한테 전송하여 시작"). Same
-    // stance as commissioning: a simulator left running last week's scenario
-    // for a start that reported success would be a lie.
+    // A simulation start carries its scenario (ADR-043). Same stance as
+    // commissioning: a simulator left running last week's scenario for a start that
+    // reported success would be a lie.
     if target == "Running(Simulation)" {
         match crate::ordersim_client::sync_simulation(&state.pool, id).await {
             Ok(Some(o)) => tracing::info!(
@@ -1086,9 +1080,9 @@ async fn start(
         }
     }
 
-    // Transitions bump `version`, so the response carries the fresh ETag —
-    // without it the client's optimistic-lock cache went stale after every
-    // start/stop/profile change (#093 Sage, TASK-154 ⑥).
+    // Transitions bump `version`, so the response carries the fresh ETag; without
+    // it the client's optimistic-lock cache goes stale after every start, stop or
+    // profile change.
     Ok(json_with_version_etag(row.version, row))
 }
 
@@ -1104,9 +1098,9 @@ async fn stop(
     let expected = expected_version(&headers)?;
     // Surface 404 for an unknown id rather than silently updating zero rows.
     let current = fetch(&state, id).await?;
-    // Idempotent no-op: already stopped — do not bump `version` (#101 Sage:
-    // a semantic no-op was invalidating every other client's cached ETag).
-    // The If-Match still gets an honest answer against the current version.
+    // Idempotent no-op when already stopped: do not bump `version`, or a semantic
+    // no-op would invalidate every other client's cached ETag. The If-Match still
+    // gets an honest answer against the current version.
     if current.state == "Stopped" {
         if expected.is_some_and(|version| version != current.version) {
             return Err(ApiError::PreconditionFailed);
@@ -1130,11 +1124,10 @@ async fn stop(
     .await?;
     tx.commit().await?;
 
-    // Stopping the solution is what stops the simulator — the other half of
-    // ADR-070 결정 3. Without this the simulator keeps publishing against a
-    // solution that is no longer running (#198 실기동: 정지 뒤에도 `running=true`
-    // · 예약 1). Only a simulation run has a scenario out there; a live one
-    // never reached the simulator in the first place.
+    // Stopping the solution is what stops the simulator (ADR-070). Without this
+    // the simulator keeps publishing against a solution that is no longer running,
+    // with its reservations still held. Only a simulation run has a scenario out
+    // there; a live one never reached the simulator in the first place.
     if current.state == "Running(Simulation)" {
         match crate::ordersim_client::release_simulation(id).await {
             Ok(Some(o)) => tracing::info!(
@@ -1150,9 +1143,9 @@ async fn stop(
     Ok(json_with_version_etag(row.version, row))
 }
 
-/// Change the environment profile — only while not running (BR-SOL-02) and
-/// only on a draft: a live solution's profile is coupled to the promotion
-/// axis (promote sets LIVE), and retired solutions are read-only (#092).
+/// Change the environment profile, only while not running and only on a
+/// draft: a live solution's profile is coupled to the promotion axis (promotion
+/// sets `LIVE`), and retired solutions are read-only.
 async fn set_profile(
     State(state): State<AppState>,
     user: AuthUser,
@@ -1174,10 +1167,10 @@ async fn set_profile(
             "cannot change environment profile while running".to_owned(),
         ));
     }
-    // Going LIVE clears the simulators rather than refusing (ADR-070 결정 2):
-    // the operator's instruction is unambiguous — this solution is live now —
-    // and making them undo two other fields first would be ceremony. The other
-    // direction is the one that must be explicit, so `update` refuses instead.
+    // Going `LIVE` clears the simulators rather than refusing (ADR-070): the
+    // operator's instruction is unambiguous (this solution is live now), and making
+    // them undo two other fields first would be ceremony. The other direction is the
+    // one that must be explicit, so `update` refuses instead.
     let row = sqlx::query_as::<_, Solution>(
         "UPDATE solutions SET environment_profile = $2,
             sim_order_sw_instance_id = CASE WHEN $2 = 'LIVE' THEN NULL ELSE sim_order_sw_instance_id END,
@@ -1204,10 +1197,11 @@ async fn set_profile(
     }
 }
 
-/// Clone — ADR-020 "재사용 = 복사": keep the background pin (map + version),
-/// deep-copy the owned composition (assignments, policy, SW pins), and start
-/// the copy as a fresh draft. The world pack is **not** copied (ADR-067
-/// 결정 2): it is a promotion output, and the clone has not been promoted.
+/// Clone: reuse is copying (ADR-020). Keeps the background pin (map and
+/// version), deep-copies the owned definition (assignments, policy, SW package and
+/// master-data declarations, organization, overlay) and starts the copy as a fresh
+/// `SIMULATION` draft. Pins, waivers and the world pack are **not** copied: they
+/// are promotion outputs or judgments about the source (ADR-067).
 async fn clone_solution(
     State(state): State<AppState>,
     Path(id): Path<Uuid>,
@@ -1221,10 +1215,10 @@ async fn clone_solution(
         .name
         .unwrap_or_else(|| format!("{} (copy)", source.name));
     let mut tx = state.pool.begin().await?;
-    // The simulators are deliberately not copied (ADR-070 · ADR-043): one
-    // simulator instance binds to one solution, so a clone that inherited them
-    // would name software already spoken for — and the copy would look ready to
-    // start when it is not. The clone names its own.
+    // The simulators are deliberately not copied (ADR-070, ADR-043): one
+    // simulator instance binds to one solution, so a clone that inherited them would
+    // name software already spoken for, and the copy would look ready to start when
+    // it is not. The clone names its own.
     let row = sqlx::query_as::<_, Solution>(
         "INSERT INTO solutions
             (name, map_id, robot_assignments, policy_json,
@@ -1239,19 +1233,17 @@ async fn clone_solution(
     .bind(&source.policy_json)
     .bind(&source.sw_package_ids)
     .bind(source.map_version_id)
-    // 조직 · 선언은 정의의 일부라 복사된다 (ADR-020 축 2 = 배경 핀 유지 + 나머지
-    // deep copy). 핀은 복사하지 않는다 — 승격 산출물이고, 복사본은 초안으로 난다.
+    // The organization and the declarations are part of the definition and are
+    // copied; the pins are promotion outputs and the copy starts as a draft.
     .bind(source.organization_id)
     .bind(&source.work_instruction_ids)
     .bind(&source.job_template_ids)
     .bind(&source.payload_ids)
     .fetch_one(&mut *tx)
     .await?;
-    // ADR-020 축 2: clone = 배경 핀 유지 + **나머지 deep copy**, and the overlay
-    // is the solution's own geometry. Copying it in the same transaction keeps
-    // a clone from starting life with an empty layout — which, since A3 (#106)
-    // made Layout Integrity re-check the overlay, would also make the clone
-    // unpromotable (surfaced by the browser E2E, #107).
+    // The overlay is the solution's own geometry and part of the deep copy.
+    // Copying it in the same transaction keeps a clone from starting life with an
+    // empty layout, which promotion's structural re-validation would also refuse.
     sqlx::query(
         "INSERT INTO overlays (solution_id, data)
          SELECT $1, data FROM overlays WHERE solution_id = $2",
@@ -1274,25 +1266,24 @@ async fn clone_solution(
     Ok((StatusCode::CREATED, Json(row)))
 }
 
-/// What the three MS-006 checks record until their engines exist — screen words
-/// only, no work-item id (the client shows this string as is).
+/// What the three simulation checks record until their engines exist. Screen
+/// words only: the client shows this string as is.
 const NO_ENGINE: &str = "시뮬레이션 엔진이 아직 없어 검사하지 않았습니다";
 
-/// The layout side of the gate (ADR-075 items `route_connected` and
-/// `background_assembles`), plus the assembled pack when everything held —
-/// the very pack promotion stores (ADR-067).
+/// The layout side of the gate (`route_connected` and `background_assembles`),
+/// plus the assembled pack when everything held: the very pack promotion stores
+/// (ADR-067).
 async fn layout_checks(state: &AppState, current: &Solution, id: Uuid) -> ApiResult<LayoutVerdict> {
     let overlay_data = enriched_overlay(state, id).await?;
-    // (b) a saved overlay whose geometry still passes structural validation
-    // (A3 — #106): rules tightened after it was written must not let it go live.
+    // A saved overlay whose geometry still passes structural validation: rules
+    // tightened after it was written must not let it go live.
     let overlay_ok = overlay_data
         .as_ref()
         .is_some_and(|data| super::overlays::validate(data).is_ok());
-    // (c) the route graph actually connects (D3). Structural validation
-    // only proves each link points at a node that exists; a layout can pass
-    // it and still strand a robot in a corner nothing routes back out of.
-    // Checked here rather than at save time because a graph under
-    // construction is disconnected by definition.
+    // The route graph actually connects. Structural validation only proves each
+    // link points at a node that exists; a layout can pass it and still strand a
+    // robot in a corner nothing routes back out of. Checked here rather than at save
+    // time because a graph under construction is disconnected by definition.
     let route_defect = overlay_data
         .as_ref()
         .filter(|_| overlay_ok)
@@ -1307,10 +1298,10 @@ async fn layout_checks(state: &AppState, current: &Solution, id: Uuid) -> ApiRes
     } else {
         CheckResult::passed(gate_catalog::ROUTE_CONNECTED)
     };
-    // (a) ADR-067: the pinned background version is published and the
-    // overlay assembles into a World IR on top of it (dry-run of the very
-    // pack promotion will store). Only attempted once (b)/(c) hold — their
-    // detail is the more actionable one when they do not.
+    // The pinned background version is published and the overlay assembles into
+    // a World IR on top of it (a dry run of the very pack promotion will store,
+    // ADR-067). Only attempted once the two checks above hold: their detail is the
+    // more actionable one when they do not.
     let (assembly, assembled) = match overlay_data.as_ref() {
         None => (
             CheckResult::failed(
@@ -1362,9 +1353,10 @@ struct LayoutVerdict {
     overlay: Option<Value>,
 }
 
-/// The S1 · S3 · S4 field checks (TASK-165): the roster, the chargers, the
-/// swap stations' spares, the declared payloads, the route graph's finer
-/// defects, the wait spots, the ports and the declared job templates' targets.
+/// The field checks (`gate_checks`) and the geometry checks (`gate_geometry`):
+/// the roster, the chargers, the swap stations' spares, the declared payloads,
+/// the route graph's finer defects, the wait spots, the ports, the declared job
+/// templates' targets, and whether the loaded robots fit the drawing.
 async fn field_checks(
     state: &AppState,
     current: &Solution,
@@ -1392,9 +1384,9 @@ async fn field_checks(
         models: &models,
         swap_stations: &swap_stations,
     });
-    // S2 geometry — the assigned models' envelopes, loaded with what the
-    // solution declares it carries (S3), against the drawing, with the pinned
-    // background's walls for lane widths nobody typed in.
+    // The assigned models' envelopes, loaded with what the solution declares it
+    // carries, against the drawing, with the pinned background's walls for lane
+    // widths nobody typed in.
     let robots = super::gate_geometry::loaded(robots, &payloads);
     let walls = match (overlay, current.map_version_id) {
         (Some(_), Some(version_id)) => {
@@ -1430,9 +1422,9 @@ type EnvelopeRow = (
 /// `(name, handling, length_mm, width_mm)` of one payload type.
 type PayloadRow = (String, Option<String>, Option<i32>, Option<i32>);
 
-/// The declared payload types that exist, in metres, and how many declared
-/// ids resolve to nothing (a type deleted from under the declaration — the
-/// 0078 guard refuses that, so this is a belt for a broken brace).
+/// The declared payload types that exist, in metres, and how many declared ids
+/// resolve to nothing (a type deleted from under the declaration; the delete
+/// guard on payload types refuses that, so this is a second line of defence).
 async fn declared_payloads(
     state: &AppState,
     declared: &Value,
@@ -1651,10 +1643,10 @@ async fn swap_stations(
     Ok(out)
 }
 
-/// The declared job templates' skeletons by name — whose literal step targets
-/// the gate resolves against the layout. Read at the head: a re-promoted
-/// retired solution pins again at promotion time (ADR-065), so the head is
-/// what it would run.
+/// The declared job templates' skeletons by name, whose literal step targets
+/// the gate resolves against the layout. Read at the head version, which is what
+/// a draft pins at promotion; a retired solution keeps its old pins, so for a
+/// rollback this judges the head rather than the pinned version.
 async fn declared_skeletons(state: &AppState, declared: &Value) -> ApiResult<Vec<(String, Value)>> {
     let ids: Vec<Uuid> = declared
         .as_array()
@@ -1689,8 +1681,7 @@ async fn evaluate_gate(
     PromotionPins,
 )> {
     // The layout checks share one overlay read; the pin checks are independent
-    // reads — evaluate them concurrently (TASK-154 ⑤); the MS-006 engines slot
-    // in as further join arms.
+    // reads, so they run concurrently.
     let (layout, sw_pins_ok, (pins, pins_ok)) = tokio::try_join!(
         layout_checks(state, current, id),
         sw_pins_exist(state, current.sw_package_ids.as_ref()),
@@ -1703,8 +1694,8 @@ async fn evaluate_gate(
         overlay,
     } = layout;
     let mut checks = field_checks(state, current, overlay.as_ref()).await?;
-    // One item asks "does every pin resolve?" across all five domains —
-    // SW package · protocol · work instruction · job template · SW release.
+    // One item asks "does every pin resolve?" across all five domains: SW
+    // package, protocol, work instruction, job template and SW release.
     let pins_check = if sw_pins_ok && pins_ok {
         CheckResult::passed(gate_catalog::PINS_RESOLVE)
     } else {
@@ -1722,28 +1713,31 @@ async fn evaluate_gate(
         CheckResult::skipped(gate_catalog::CONTRACT, NO_ENGINE),
     ]);
     gate_catalog::sort_by_catalog(&mut checks);
-    // The solution's own exceptions (ADR-075 결정 4) turn a failure into
-    // `waived`; the failure's detail stays on record next to the reason.
+    // The solution's own exceptions (ADR-075) turn a failure into `waived`; the
+    // failure's detail stays on record next to the reason.
     gate_catalog::apply_waivers(&mut checks, &waivers_of(current));
     Ok((checks, assembled, pins))
 }
 
-/// Promote — evaluate the gate catalogue server-side (ADR-075), persist the
-/// gate record, and (when it passes) atomically switch the map's live
-/// solution: the current live one retires, this one goes live. Promoting a
-/// retired solution is the rollback path. Administrator only (#092).
+/// Promote: evaluate the gate catalogue server-side, persist the gate record,
+/// and (when it passes) atomically switch the map's live solution: the current
+/// live one retires, this one goes live. Promoting a retired solution is the
+/// rollback path. Administrator only. See ADR-075.
 ///
-/// Check evaluation today ([`evaluate_gate`]):
-/// - the layout pair — `route_connected` (strongly connected enabled graph,
-///   D3 — #108, with the defect named by node) and `background_assembles`
-///   (pinned background version published + the overlay assembles into a
-///   World IR, ADR-067; a structural re-validation on the way, A3 — #106);
-/// - the S1 field checks (`gate_checks`) — roster, chargers, link defects,
-///   port reachability, RF protocol, job-template targets;
-/// - `pins_resolve`: every pinned SW package id exists, and every protocol ·
-///   work-instruction · job-template · release pin resolves (ADR-063 결정 6);
-/// - `replay` / `benchmark` / `contract`: recorded `skipped` — their engines are
-///   MS-006 scope; they gain teeth as those land, without an API change.
+/// Check evaluation ([`evaluate_gate`]):
+/// - the layout pair: `route_connected` (strongly connected enabled graph, with
+///   the defect named by node) and `background_assembles` (pinned background
+///   version published and the overlay assembles into a World IR, ADR-067, after
+///   a structural re-validation);
+/// - the field checks (`gate_checks`): roster, chargers, swap-station spares,
+///   payload handling, link defects, port reachability, wait spots, RF protocol,
+///   job-template targets;
+/// - the geometry checks (`gate_geometry`): link length, lane spacing, two-way
+///   width, turning radius, walls;
+/// - `pins_resolve`: every declared SW package id exists, and every protocol,
+///   work-instruction, job-template and release pin resolves;
+/// - `replay` / `benchmark` / `contract`: recorded `skipped` until their engines
+///   exist; they gain teeth without an API change.
 ///
 /// Each verdict is one catalogue item (`gate_catalog`); the solution's
 /// `gate_waivers` turn a failure into `waived`.
@@ -1775,8 +1769,8 @@ async fn promote(
         force_reason: body.force_reason,
         approved_by: Some(user.user_id),
     };
-    // Single pass definition shared with the manual gate endpoint — an inline
-    // formula here would silently diverge (#092 Sage review).
+    // Single pass definition shared with the manual gate endpoint: an inline
+    // formula here would silently diverge.
     let passes = checks.passes();
 
     let mut tx = state.pool.begin().await?;
@@ -1791,10 +1785,10 @@ async fn promote(
         }));
     }
 
-    // ADR-067 결정 2: promotion writes the artifact. Same content = same hash =
-    // the existing row is reused (never a 409 here). A *forced* promotion whose
-    // gate (a) failed has nothing to store — the hash stays NULL and the gate
-    // row on record says why; that is the one live shape without a pack.
+    // Promotion writes the artifact (ADR-067). Same content = same hash = the
+    // existing row is reused (never a 409 here). A *forced* promotion whose
+    // `background_assembles` failed has nothing to store: the hash stays as it was
+    // (NULL for a first promotion) and the gate row on record says why.
     let world_pack_hash = match &assembled {
         Some(pack) => Some(super::world_packs::store(&mut *tx, current.map_id, pack).await?),
         None => None,
@@ -1829,10 +1823,10 @@ async fn switch_live(
     pins: &PromotionPins,
     world_pack_hash: Option<&str>,
 ) -> ApiResult<Solution> {
-    // A running live solution must be stopped before it can be switched out —
-    // retiring it mid-run would leave a retired-but-Running(Live) orphan the
-    // UI can no longer stop, and two live executions on one map (#092 Sage
-    // review). Atomic runtime switchover is Fleet (MS-005+) territory.
+    // A running live solution must be stopped before it can be switched out:
+    // retiring it mid-run would leave a retired-but-`Running(Live)` orphan the UI can
+    // no longer stop, and two live executions on one map. An atomic runtime
+    // switchover would be the fleet's job.
     let displaced_running: Option<String> = sqlx::query_scalar(
         "SELECT state FROM solutions
          WHERE map_id = $1 AND lifecycle = 'live' AND id <> $2
@@ -1873,12 +1867,12 @@ async fn switch_live(
     .bind(&pins.sw_release)
     .fetch_one(&mut **tx)
     .await?;
-    // ADR-068 결정 5ⓐ — the operational overrides follow the site, not the
-    // solution row: a repair that is not finished is still not finished under
-    // the new design, so the incoming live solution inherits what the outgoing
-    // one had turned off. They move rather than copy — a retired solution's
-    // overrides would read as a second "지금 꺼진 것" list nobody can act on.
-    // Rows whose object the new drawing lacks are dropped on the way (A3).
+    // The operational overrides follow the site, not the solution row
+    // (ADR-068): a repair that is not finished is still not finished under the new
+    // design, so the incoming live solution inherits what the outgoing one had
+    // turned off. They move rather than copy: a retired solution's overrides would
+    // read as a second "currently off" list nobody can act on. Rows whose object the
+    // new drawing lacks are dropped on the way.
     let carried = match displaced {
         Some(from) => {
             super::solution_overrides::carry_across_promotion(tx, from, current.id).await?
@@ -1950,15 +1944,16 @@ async fn sw_pins_exist(state: &AppState, pins: Option<&Value>) -> ApiResult<bool
 }
 
 /// The protocol pins this promotion writes, and whether they all resolve
-/// (ADR-063 결정 6). A **draft** pins every protocol its overlay references,
-/// at the protocol's head version — a protocol edited after this point
-/// becomes a new version and the pin keeps the old one. A **retired**
-/// solution (rollback) keeps the pins it went live with; resolution then
-/// means every `{protocol_id, version}` still has its snapshot row.
+/// (ADR-063). A **draft** pins every protocol its overlay references, at the
+/// protocol's head version: a protocol edited after this point becomes a new
+/// version and the pin keeps the old one. A **retired** solution (rollback) keeps
+/// the pins it went live with; resolution then means every
+/// `{protocol_id, version}` still has its snapshot row.
 async fn protocol_pins_for(state: &AppState, current: &Solution) -> ApiResult<(Value, bool)> {
     if current.lifecycle == "draft" {
-        // 보강본이어야 한다 — 규약은 배치된 개체의 포트가 들고(ADR-063 Amendment 1
-        // 결정 8) 저장본에는 없으므로, 저장본을 세면 핀이 늘 빈 배열로 선다.
+        // Must be the enriched copy: the protocol is carried by the placed
+        // instance's port and is absent from the stored document, so counting the stored
+        // copy would always pin an empty list.
         let overlay = enriched_overlay(state, current.id).await?;
         let ids = overlay
             .as_ref()
@@ -2005,10 +2000,10 @@ async fn protocol_pins_for(state: &AppState, current: &Solution) -> ApiResult<(V
     Ok((pins, true))
 }
 
-/// Which tables one master-data domain's 선언 → 핀 rule reads.
+/// Which tables one master-data domain's declaration-to-pin rule reads.
 #[derive(Clone, Copy)]
 struct MasterPinSpec {
-    /// The head row — a draft reads its 머리 버전 here.
+    /// The head row: a draft reads its head version here.
     head_table: &'static str,
     /// The snapshot table — a non-draft pin is checked against it.
     version_table: &'static str,
@@ -2028,16 +2023,16 @@ const JOB_TEMPLATE_PINS: MasterPinSpec = MasterPinSpec {
     id_key: "template_id",
 };
 
-/// 선언 → 핀, shared by work instructions and job templates (TASK-162 ⓑ).
+/// Declaration to pin, shared by work instructions and job templates.
 ///
-/// A draft freezes **what it declares now, at each head's current version** —
-/// the same move `protocol_pins_for` makes from overlay references, at the same
-/// moment (promotion). A non-draft carries the pins it already froze: a live
-/// definition is immutable (ADR-020), so all that happens here is re-checking
-/// that each pin still resolves.
+/// A draft freezes **what it declares now, at each head's current version**: the
+/// same move `protocol_pins_for` makes from overlay references, at the same moment
+/// (promotion). A non-draft carries the pins it already froze: a live definition
+/// is immutable (ADR-020), so all that happens here is re-checking that each pin
+/// still resolves.
 ///
 /// The second value answers *"does everything pinned exist?"* and feeds the
-/// `compatibility` gate, exactly as the protocol and SW pins do.
+/// `pins_resolve` check, exactly as the protocol and SW pins do.
 async fn master_pins_for(
     state: &AppState,
     lifecycle: &str,
@@ -2065,8 +2060,8 @@ async fn master_pins_for(
             })
             .unwrap_or_default();
         if ids.is_empty() {
-            // 선언이 비었으면 핀도 비고, 그것은 통과다. 선언이 있는데 하나도 파싱되지
-            // 않으면 쓰레기가 들어온 것이므로 게이트가 막아야 한다.
+            // An empty declaration pins nothing, and that passes. A declaration none of
+            // whose entries parse is garbage the gate must block.
             return Ok((Value::Array(Vec::new()), declared_count == 0));
         }
         let heads: Vec<(Uuid, i32)> = sqlx::query_as(&format!(
@@ -2111,15 +2106,14 @@ async fn master_pins_for(
     Ok((pins, true))
 }
 
-/// 선언 → 핀 for software (B47, 0074).
+/// Declaration to pin for software.
 ///
 /// A draft freezes **each declared family's newest release**, by the same order
-/// the family row calls `latest_version` (`created_at DESC, version DESC`,
-/// 0031) — if promotion picked differently from what the screen calls "최신",
-/// the two would disagree about the same word. A non-draft keeps what it
-/// froze and only re-checks that each pin still resolves; a release that was
-/// withdrawn under a live solution fails `compatibility` rather than going
-/// unnoticed.
+/// the family row uses for `latest_version` (`created_at DESC, version DESC`): if
+/// promotion picked differently from what the screen calls "latest", the two would
+/// disagree about the same word. A non-draft keeps what it froze and only
+/// re-checks that each pin still resolves; a release withdrawn under a live
+/// solution fails `pins_resolve` rather than going unnoticed.
 ///
 /// A family with no release yet pins nothing and is **not** a failure: the
 /// declaration is legitimate, and `sw_pins_exist` already asks whether the
@@ -2193,7 +2187,7 @@ async fn sw_release_pins_for(state: &AppState, current: &Solution) -> ApiResult<
     Ok((pins, true))
 }
 
-/// What promotion freezes — four domains, one rule each, written together.
+/// What promotion freezes: four domains, one rule each, written together.
 struct PromotionPins {
     protocol: Value,
     work_instruction: Value,
@@ -2201,10 +2195,8 @@ struct PromotionPins {
     sw_release: Value,
 }
 
-/// Gather all three, and say whether every pin resolves (the `compatibility`
-/// input). Separate from [`promote`] because the three run concurrently and
-/// the joined tuple is the whole reason that function would otherwise read as
-/// plumbing.
+/// Gather the four pin sets concurrently, and say whether every pin resolves
+/// (an input of `pins_resolve`).
 async fn promotion_pins_for(
     state: &AppState,
     current: &Solution,
@@ -2271,13 +2263,13 @@ pub(crate) async fn fetch(state: &AppState, id: Uuid) -> ApiResult<Solution> {
 }
 
 /// Apply a state transition inside the caller's transaction so it commits
-/// together with its audit row. `expected` rides in the predicate so an
-/// If-Match on start/stop is as atomic as the CRUD writes (#097 B4).
-/// `None` = the predicate matched no row; the caller disambiguates (a stale
-/// If-Match vs the row vanishing since its fetch — #101 Sage: an
-/// unconditional 412 mislabeled a no-precondition request whose row was
-/// concurrently deleted, sending clients into a 412-recovery loop against a
-/// 404).
+/// together with its audit row. `expected` rides in the predicate so an If-Match
+/// on start/stop is as atomic as the CRUD writes.
+///
+/// `None` = the predicate matched no row, and the caller disambiguates between a
+/// stale If-Match and the row vanishing since its fetch: an unconditional 412
+/// would mislabel a request without a precondition whose row was concurrently
+/// deleted, sending clients into a 412-recovery loop against a 404.
 async fn set_state(
     tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
     id: Uuid,
