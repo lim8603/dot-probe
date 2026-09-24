@@ -58,7 +58,8 @@ pub struct CheckInput {
     pub detail: Option<String>,
 }
 
-/// `POST /solutions/{id}/promotion-gates` body: a gate recorded by hand.
+/// `POST /solutions/{id}/promotion-gates` body: a gate recorded by hand. The approver is
+/// not a field: it is always the caller.
 #[derive(Debug, Deserialize, ToSchema)]
 pub struct CreateGate {
     #[serde(default)]
@@ -66,8 +67,6 @@ pub struct CreateGate {
     #[serde(default)]
     pub force_approved: bool,
     pub force_reason: Option<String>,
-    /// Ignored: the approver is always the caller.
-    pub approved_by: Option<Uuid>,
 }
 
 /// What [`insert_gate`] persists: the server-evaluated shape promotion builds,

@@ -275,13 +275,14 @@ async fn live_start_requires_live_lifecycle() {
     assert_eq!(started["state"], "Running(Live)");
 
     // Stopping and restarting a live solution works without a gate re-check.
-    send(
+    let (status, stopped) = send(
         &fx.app,
         "POST",
         &format!("/api/v1/solutions/{id}/stop"),
         None,
     )
     .await;
+    assert_eq!(status, StatusCode::OK, "body = {stopped}");
     let (status, restarted) = send(
         &fx.app,
         "POST",
@@ -1220,20 +1221,28 @@ async fn force_approval_requires_reason() {
     .await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
 
-    // With a reason it is accepted and the gate passes.
+    // With a reason it is accepted and the gate passes. The approver is the
+    // caller: an `approved_by` in the body is not part of the schema and is ignored.
+    let someone_else = Uuid::new_v4();
     let (status, gate) = send(
         &fx.app,
         "POST",
         &format!("/api/v1/solutions/{id}/promotion-gates"),
-        Some(json!({ "force_approved": true, "force_reason": "manual override for demo" })),
+        Some(
+            json!({ "force_approved": true, "force_reason": "manual override for demo",
+                     "approved_by": someone_else }),
+        ),
     )
     .await;
-    assert_eq!(status, StatusCode::CREATED);
+    assert_eq!(status, StatusCode::CREATED, "body = {gate}");
     assert_eq!(gate["force_approved"], true);
     assert!(gate["approved_at"].is_string());
+    assert!(gate["approved_by"].is_string(), "body = {gate}");
+    assert_ne!(gate["approved_by"], json!(someone_else));
 
     // Cleanup.
-    send(&fx.app, "DELETE", &format!("/api/v1/solutions/{id}"), None).await;
+    let (status, body) = send(&fx.app, "DELETE", &format!("/api/v1/solutions/{id}"), None).await;
+    assert_eq!(status, StatusCode::NO_CONTENT, "body = {body}");
     teardown_seed(&fx.pool, &sol.hash).await;
 }
 

@@ -278,13 +278,11 @@ export interface components {
             /** @description `Start`, `Stop` or `Restart`. */
             verb: string;
         };
-        /** @description `POST /solutions/{id}/promotion-gates` body: a gate recorded by hand. */
+        /**
+         * @description `POST /solutions/{id}/promotion-gates` body: a gate recorded by hand. The approver is
+         *     not a field: it is always the caller.
+         */
         CreateGate: {
-            /**
-             * Format: uuid
-             * @description Ignored: the approver is always the caller.
-             */
-            approved_by?: string | null;
             checks?: components["schemas"]["CheckInput"][];
             force_approved?: boolean;
             force_reason?: string | null;
@@ -2428,7 +2426,11 @@ export interface components {
              * @description Organization label; `null` clears it.
              */
             organization_id?: string | null;
-            /** Format: uuid */
+            /**
+             * Format: uuid
+             * @description An instance-tracked payload type. On update it must be the unit's current
+             *     type; moving a unit to another type is `PUT /payload-instances/{id}/type`.
+             */
             payload_id: string;
             serial_number: string;
             state?: string;
