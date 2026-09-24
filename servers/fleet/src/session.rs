@@ -134,7 +134,8 @@ impl RobotSession {
     /// Dispatch a task to the robot. Returns whether the adapter accepted it.
     ///
     /// On acceptance the snapshot's `current_task` is set, so the robot is not offered
-    /// work again until a `TaskCompleted` or `TaskFailed` event clears it.
+    /// work again until a `TaskCompleted` or `TaskFailed` event clears it, or a state
+    /// report lists the task as completed.
     ///
     /// # Errors
     /// Propagates [`AdapterError`] from the underlying interface.

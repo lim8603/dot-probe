@@ -401,6 +401,35 @@ mod tests {
         );
     }
 
+    /// A robot that reports progress only on the state stream, as a conduit robot
+    /// does, becomes assignable again once it lists its task as completed.
+    #[test]
+    fn a_state_only_robot_is_reassigned_after_reporting_completion() {
+        let robot_id = Uuid::new_v4();
+        let (port, handles) = scripted_port(robot_id, nav_caps());
+        let mut server = fleet();
+        server.register_robot(RobotSession::new(Box::new(port)));
+        handles.state_tx.send(idle_state(robot_id)).unwrap();
+
+        let (first, first_task) = one_nav_mission();
+        server.submit_mission(first).unwrap();
+        assert_eq!(server.tick().dispatched, 1);
+
+        let mut done = idle_state(robot_id);
+        done.completed_tasks = vec![first_task];
+        handles.state_tx.send(done).unwrap();
+        server.tick();
+
+        let (second, second_task) = one_nav_mission();
+        server.submit_mission(second).unwrap();
+        server.tick();
+        assert_eq!(
+            handles.dispatched.lock().unwrap().as_slice(),
+            &[first_task, second_task],
+            "the second mission reaches the same robot"
+        );
+    }
+
     #[test]
     fn no_capable_robot_means_no_dispatch() {
         let robot_id = Uuid::new_v4();

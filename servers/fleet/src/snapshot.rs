@@ -91,8 +91,8 @@ pub struct RobotSnapshot {
     ///
     /// Carried beside [`current_task`](Self::current_task) so the fleet can
     /// reconstruct the `mission_robot` binding on reconnect even when the robot is
-    /// momentarily between tasks. `None` when idle or the adapter does not report
-    /// it (VDA5050 has no mission concept).
+    /// momentarily between tasks. Replaced on every fold. `None` when idle or the
+    /// adapter does not report it (VDA5050 has no mission concept).
     pub reported_mission: Option<Uuid>,
     /// Tasks of its current mission the robot reports it has already finished: the
     /// robot's latest assertion, replaced on every fold.
@@ -180,25 +180,29 @@ impl RobotSnapshot {
         // When the report names the task the robot is executing, fill that gap so the
         // fleet can reconstruct the binding on reconnect. **Only a gap**: a task already
         // known is not overwritten, and a lagging report that omits the field does not
-        // clear it; clearing is the `TaskCompleted`/`TaskFailed` events' job
-        // (`RobotSession::reconcile`).
+        // clear it.
         if self.current_task.is_none()
             && let Some(task) = state.executing_task
         {
             self.current_task = Some(task);
         }
-
-        // Mission progress the robot asserts. `reported_mission` is a gap-fill like
-        // `current_task`: a lagging report that omits it must not lose the mission the
-        // fleet is reconciling against. `reported_completed` is overwritten: it is the
-        // robot's current claim of what it has finished, the fleet applies it
-        // idempotently, and an empty list simply means "nothing new to reconcile this
-        // tick".
-        if self.reported_mission.is_none()
-            && let Some(mission) = state.executing_mission
+        // Clearing is the `TaskCompleted`/`TaskFailed` events' job
+        // (`RobotSession::reconcile`), but a robot that reports progress only on the
+        // state stream (conduit) never sends them: it says a task is done by listing
+        // it here. Without this the robot is never offered work again. That stream
+        // carries no failure or cancellation, so a task that ends that way is not
+        // released here.
+        if let Some(task) = self.current_task
+            && state.completed_tasks.contains(&task)
         {
-            self.reported_mission = Some(mission);
+            self.current_task = None;
         }
+
+        // Mission progress the robot asserts, both mirrored from the report: the
+        // robot's current claim, so the mission follows it onto its next mission and
+        // back to idle. The fleet applies them idempotently, and an empty list simply
+        // means "nothing new to reconcile this tick".
+        self.reported_mission = state.executing_mission;
         self.reported_completed.clone_from(&state.completed_tasks);
         // The robot's current alarm set, mirrored verbatim like `reported_completed`:
         // it is the robot's latest assertion of what is active, and the fleet
@@ -206,14 +210,6 @@ impl RobotSnapshot {
         // active alarms now", a real fact the reconcile must see (it clears stale
         // ones).
         self.reported_alarms.clone_from(&state.alarms);
-    }
-
-    /// Whether this fold crossed **into** a fault — the rising edge, not the level.
-    ///
-    /// A latched fault reports every poll; an event should fire once.
-    #[must_use]
-    pub fn entered_fault(&self) -> bool {
-        !self.fault.is_clear() && self.prev_fault.is_clear()
     }
 
     /// Whether the key has just come back to automatic.
@@ -340,6 +336,53 @@ mod tests {
         );
     }
 
+    /// A conduit robot emits no task events: it says it finished a task only by
+    /// listing it in `completed_tasks`. That report must release the task, or the
+    /// robot is never offered work again after its first dispatch.
+    #[test]
+    fn a_reported_completion_releases_the_current_task() {
+        let task = Uuid::new_v4();
+        let mut snap = RobotSnapshot::initial(Uuid::new_v4());
+        snap.apply_state(&state(RobotRunState::Idle, 0.9));
+        // Set by an accepted dispatch.
+        snap.current_task = Some(task);
+        assert!(!snap.is_available());
+
+        // A report listing some other task leaves the current one alone.
+        let mut unrelated = state(RobotRunState::Working, 0.9);
+        unrelated.completed_tasks = vec![Uuid::new_v4()];
+        snap.apply_state(&unrelated);
+        assert_eq!(snap.current_task, Some(task));
+
+        let mut done = state(RobotRunState::Idle, 0.9);
+        done.completed_tasks = vec![task];
+        snap.apply_state(&done);
+        assert_eq!(snap.current_task, None, "a reported completion releases it");
+        assert!(snap.is_available());
+    }
+
+    /// `reported_mission` is the robot's current claim, so it follows the robot
+    /// onto its next mission and back to idle rather than sticking to the first.
+    #[test]
+    fn the_reported_mission_mirrors_every_report() {
+        let first = Uuid::new_v4();
+        let second = Uuid::new_v4();
+        let mut snap = RobotSnapshot::initial(Uuid::new_v4());
+
+        let mut report = state(RobotRunState::Working, 0.9);
+        report.executing_mission = Some(first);
+        snap.apply_state(&report);
+        assert_eq!(snap.reported_mission, Some(first));
+
+        report.executing_mission = Some(second);
+        snap.apply_state(&report);
+        assert_eq!(snap.reported_mission, Some(second), "the next mission");
+
+        let idle = state(RobotRunState::Idle, 0.9);
+        snap.apply_state(&idle);
+        assert_eq!(snap.reported_mission, None, "an idle report");
+    }
+
     #[test]
     fn initial_is_offline_and_unavailable() {
         let snap = RobotSnapshot::initial(Uuid::new_v4());
@@ -464,7 +507,6 @@ mod tests {
         assert_eq!(snap.fault, RobotFaultState::EmergencyStop);
         assert_eq!(snap.estop_release, Some(EmergencyStopRelease::Remote));
         assert!(!snap.is_available());
-        assert!(snap.entered_fault(), "the rising edge fires once");
     }
 
     /// A person stepping in front of a robot is traffic, not a failure. The fact

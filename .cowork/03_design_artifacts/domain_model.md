@@ -479,7 +479,7 @@ Simulation-First 원칙에 따라 실로봇과 시뮬레이션이 **동일한 �
 **각 축의 이전 값은 원장이 든다** — `RobotSnapshot` 이 `prev_mode`·`prev_run_state`·
 `prev_paused`·`prev_fault` 를 보유하고 `apply_state` 가 밀어 넣는다. **보고에는 넣지 않는다**:
 어댑터는 현재 사실만 말하고 이력은 받는 쪽의 기억이다. 엣지를 읽어야 하는 판정이 실재한다 —
-비상정지 이벤트 **1회** 발화(`entered_fault`), *"열쇠가 자동으로 돌아왔다"*
+비상정지 이벤트 **1회** 발화(Fleet 런타임 Actor 의 `last_fault` 래치 — 스냅샷의 `entered_fault` 는 호출처가 없어 #213 에 걷었다), *"열쇠가 자동으로 돌아왔다"*
 (`returned_to_automatic` — 의도적으로 아직 아무 곳에도 배선하지 않았다: IEC 60204-1 §9.2.3.5 가
 *"모드 선택만으로 기동해선 안 된다"* 고 하므로 그 엣지에 무엇을 할지는 **결정**이다).
 
