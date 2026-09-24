@@ -1,11 +1,11 @@
-//! Example-site DXF generator (#117, B11 맵 표현 심화 무대).
+//! Example-site DXF generator.
 //!
 //! Emits the repo's canonical background drawing: an anonymized automotive
 //! parts/assembly floor, 60 × 40 m, drawn in metres (`$INSUNITS` = Meters so
 //! the import wizard prefill is ×1.0). Generated instead of sourced: a real
-//! site drawing can't be checked in (anonymization rule, #106) and a licensed
-//! sample pins us to someone else's units and extent. Regenerate any time —
-//! same input, same file.
+//! site drawing can't be checked in (records must stay anonymous) and a
+//! licensed sample pins us to someone else's units and extent. Regenerate any
+//! time — same input, same file.
 //!
 //! ```bash
 //! cargo run -p probe-solution-server --example gen_example_dxf
@@ -14,16 +14,16 @@
 //! ```
 //!
 //! Layers exercise all three import-mapping buckets (ADR-028 wizard):
-//! - `WALLS`  → 벽·구조물 (주행 불가): outer wall, partition + door gaps, columns
-//! - `EQUIP-FIX` → 도면 (시각 전용): conveyors + U-return arc, line-side
+//! - `WALLS`  → structure (not drivable): outer wall, partition + door gaps, columns
+//! - `EQUIP-FIX` → drawing (visual only): conveyors + U-return arc, line-side
 //!   stations, racks, charging docks, shipping-dock marks
-//! - `TEXT`   → 제외: area labels (no geometry contribution, counted by layer)
+//! - `TEXT`   → excluded: area labels (no geometry contribution, counted by layer)
 //!
 //! The floor plan leaves a perimeter corridor and cross aisles on purpose —
-//! the editor's route graph goes on top as a **loop** (milk-run circulation,
-//! Master's call #117), so planned paths bend through nodes and cycles exist.
+//! the editor's route graph goes on top as a **loop** (milk-run circulation),
+//! so planned paths bend through nodes and cycles exist.
 // Developer-run example binary, not shipped: a panic here is the tool telling
-// the person who ran it that the input was wrong (RSK-014 (3) / TASK-140).
+// the person who ran it that the input was wrong.
 #![allow(clippy::expect_used, clippy::unwrap_used)]
 
 use dxf::entities::{Arc, Circle, Entity, EntityType, Line, LwPolyline, Text};
@@ -93,7 +93,7 @@ fn main() {
     drawing.header.version = AcadVersion::R2013;
     drawing.header.default_drawing_units = Units::Meters;
 
-    // ── WALLS — 벽·구조물 ────────────────────────────────────────────────
+    // ── WALLS — structure ───────────────────────────────────────────────
     // Outer wall, 60 × 40.
     rect(&mut drawing, WALLS, 0.0, 0.0, 60.0, 40.0);
     // Warehouse partition at x = 15 with two door gaps (y 8–12 and 28–32).
@@ -107,11 +107,11 @@ fn main() {
         }
     }
 
-    // ── EQUIP-FIX — 도면(시각 전용) ─────────────────────────────────────
+    // ── EQUIP-FIX — drawing (visual only) ───────────────────────────────
     // Two assembly conveyors joined by a U-return at the east end: the flow
     // itself is a loop, matching the route graph that goes on top.
-    rect(&mut drawing, EQUIP, 22.0, 26.0, 52.0, 29.0); // 조립 라인 A (서→동)
-    rect(&mut drawing, EQUIP, 22.0, 12.0, 52.0, 15.0); // 조립 라인 B (동→서)
+    rect(&mut drawing, EQUIP, 22.0, 26.0, 52.0, 29.0); // assembly line A (west → east)
+    rect(&mut drawing, EQUIP, 22.0, 12.0, 52.0, 15.0); // assembly line B (east → west)
     add(
         &mut drawing,
         EQUIP,
@@ -119,8 +119,8 @@ fn main() {
     );
     // Line-side stations (kitting buffers) along the central corridor.
     for x in [24.0, 30.0, 36.0, 42.0, 48.0] {
-        rect(&mut drawing, EQUIP, x, 23.5, x + 1.5, 25.0); // A 라인사이드
-        rect(&mut drawing, EQUIP, x, 16.5, x + 1.5, 18.0); // B 라인사이드
+        rect(&mut drawing, EQUIP, x, 23.5, x + 1.5, 25.0); // line A side
+        rect(&mut drawing, EQUIP, x, 16.5, x + 1.5, 18.0); // line B side
     }
     // Warehouse racks (supermarket), clear bands kept in front of both doors.
     for y in [2.0, 6.0, 20.0, 24.0, 34.0] {
@@ -134,7 +134,7 @@ fn main() {
     rect(&mut drawing, EQUIP, 57.5, 31.0, 59.5, 34.0);
     rect(&mut drawing, EQUIP, 57.5, 25.0, 59.5, 28.0);
 
-    // ── TEXT — 제외 대상(라벨) ──────────────────────────────────────────
+    // ── TEXT — excluded (labels) ────────────────────────────────────────
     label(&mut drawing, 30.0, 27.3, "조립 라인 A");
     label(&mut drawing, 30.0, 13.3, "조립 라인 B");
     label(&mut drawing, 4.0, 14.0, "자재 창고");

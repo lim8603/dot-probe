@@ -1,15 +1,16 @@
 //! `OpenAPI` component-schema export — the schema-first half of the list
-//! contract (gap G1, TASK-058A).
+//! contract.
 //!
 //! Entity DTOs derive `utoipa::ToSchema` and are registered here; the
-//! `solution-openapi` bin prints the document, and the client turns it into TypeScript
-//! types (`npm run gen:api` → `client/src/api/generated.ts`). That makes the
-//! Rust structs the single source of truth for entity shapes — the drift that
-//! produced G1 cannot silently recur.
+//! `solution-openapi` bin prints the document, and the client turns it into
+//! TypeScript types (`npm run gen:api` → `client/src/api/generated.ts`). That
+//! makes the Rust structs the single source of truth for entity shapes, so a
+//! hand-mirrored client type cannot drift from the server.
 //!
-//! Deliberately schemas-only for now: the generic `Paged<T>` envelope stays a
-//! hand-written client generic (guarded by `page::tests::envelope_field_names`)
-//! and path annotations can be added per-endpoint when they start paying rent.
+//! Deliberately schemas-only: no `paths(...)` are registered, the generic
+//! `Paged<T>` envelope stays a hand-written client generic (guarded by
+//! `page::tests::envelope_field_names`), and paths can be added per endpoint
+//! when they start paying rent.
 
 use utoipa::OpenApi;
 
@@ -157,9 +158,9 @@ use crate::entities::{
         sw_instances::UpsertSwInstance,
         sw_operations::ControlRequest,
         sw_operations::InstallRequest,
-        // 발견·승인 (#147) — 이 셋은 `ToSchema` 를 달고도 등재되지 않아 클라가
-        // 타입을 **손으로 미러링**할 뻔했다. 그것이 정확히 `swPackageMeta` 가
-        // Record 전수성으로 막아 둔 부류의 드리프트다.
+        // Discovery and approval. A `ToSchema` type left unregistered here would push
+        // the client into mirroring it by hand — the kind of drift the generated
+        // types exist to prevent.
         agent_discovery::AgentCandidate,
         agent_discovery::ApproveCandidate,
         agent_discovery::RebindCandidate,
@@ -231,9 +232,9 @@ mod tests {
     }
 
     /// The committed `openapi.json` must match the live `ApiDoc` — otherwise a
-    /// DTO change that skipped regeneration silently reintroduces the very
-    /// schema drift (gap G1) this module exists to prevent. The client-side
-    /// half (`generated.ts`) is guarded by a CI `gen:api` diff step.
+    /// DTO change that skipped regeneration silently reintroduces the schema drift
+    /// this module exists to prevent. The client-side half (`generated.ts`) is
+    /// guarded by a CI `gen:api` diff step.
     #[test]
     fn committed_openapi_json_is_current() {
         let committed: serde_json::Value = serde_json::from_str(include_str!("../openapi.json"))

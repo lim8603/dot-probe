@@ -1,9 +1,9 @@
-//! `solution-sign-package` — 릴리즈에 서명하는 쪽 (TASK-149).
+//! `solution-sign-package` — the side that signs releases.
 //!
-//! 지금까지 이 리포에는 **서명을 검증하는 쪽만** 있었다: Solution 이 업로드와
-//! 배포에서 `OTA_PUBLIC_KEY` 로 확인하고(BR-SOL-04), agent 가 설치 직전에 다시
-//! 확인한다(ADR-047). 만드는 쪽이 없으면 **검증 경로가 테스트 픽스처에서만 참**이
-//! 된다 — 실제로 서명된 물건이 하나도 없기 때문이다. 그래서 ③-a 와 한 몸이다.
+//! Verification happens twice: the Solution checks uploads and deploys against
+//! `OTA_PUBLIC_KEY` (BR-SOL-04), and the agent checks again just before
+//! installing (ADR-047). Without a signer, **the verification path would only be
+//! true of test fixtures** — nothing actually signed would exist.
 //!
 //! ```text
 //! solution-sign-package keygen --out deploy/keys/ota-signing.key
@@ -11,18 +11,20 @@
 //! solution-sign-package verify --public <hex> --signature <hex> probe-robot-1.2.0.zip
 //! ```
 //!
-//! # 개인키는 배포물이 아니다
+//! # The private key is not a deliverable
 //!
-//! `keygen` 은 개인키를 **파일로만** 쓴다(표준출력으로 흘리지 않는다 — 셸 이력과
-//! CI 로그에 남는다). 확장자를 `.key` 로 두는 것은 리포의 `.gitignore` 가 이미 그
-//! 확장자를 막고 있기 때문이고, 이미 있는 파일은 **덮지 않는다**: 서명 키를 잃으면
-//! 그 키로 서명한 릴리즈 전부의 계보가 끊긴다.
+//! `keygen` writes the private key **to a file only** (never to stdout — that
+//! ends up in shell history and CI logs). The `.key` extension is suggested
+//! because the repository's `.gitignore` already blocks it, and an existing file
+//! is **never overwritten**: losing a signing key breaks the lineage of every
+//! release signed with it.
 //!
-//! # 회전
+//! # Rotation
 //!
-//! agent 는 `OTA_PUBLIC_KEY` 를 **목록**으로 읽는다(쉼표 구분). 새 키를 만들어
-//! 두 개를 동시에 신뢰시키고, 새 키로 서명한 릴리즈가 전부 깔린 뒤 옛 키를 뺀다.
-//! 한 개만 신뢰하면 회전이 재설치 순서에 의존한다 (TASK-064 §착수 결정 3).
+//! The agent reads `OTA_PUBLIC_KEY` as a **list** (commas or whitespace). Create a new
+//! key, trust both at once, and drop the old one after every release signed with
+//! the new key is installed. Trusting a single key would make rotation depend on
+//! reinstall order. The Solution server's `OTA_PUBLIC_KEY` holds one key.
 
 use std::path::{Path, PathBuf};
 
@@ -88,7 +90,7 @@ fn main() -> anyhow::Result<()> {
     Ok(())
 }
 
-/// `--name value` 를 찾는다. 없으면 `None`, 값이 빠졌으면 오류.
+/// Finds `--name value`. `None` when absent, an error when the value is missing.
 fn flag(argv: &[String], name: &str) -> anyhow::Result<Option<String>> {
     let Some(index) = argv.iter().position(|arg| arg == name) else {
         return Ok(None);
@@ -99,7 +101,8 @@ fn flag(argv: &[String], name: &str) -> anyhow::Result<Option<String>> {
         .map(Some)
 }
 
-/// 이름 없는 인자 하나 — 명령 이름과 `--flag value` 쌍을 걷어낸 나머지.
+/// The one unnamed argument — what remains after the command name and the
+/// `--flag value` pairs are removed.
 fn positional(argv: &[String]) -> Option<String> {
     let mut rest = Vec::new();
     let mut index = 1;
@@ -116,8 +119,9 @@ fn positional(argv: &[String]) -> Option<String> {
 
 fn keygen(out: &Path) -> anyhow::Result<()> {
     if out.exists() {
-        // 덮어쓰기를 막는 것이 이 도구의 유일한 파괴적 동작 방어선이다. 서명 키를
-        // 잃으면 그 키로 서명한 릴리즈들의 계보가 끊기고, 되돌릴 방법이 없다.
+        // Refusing to overwrite is this tool's only guard against a destructive act.
+        // Losing a signing key breaks the lineage of the releases it signed, with no
+        // way back.
         bail!(
             "{} already exists — refusing to overwrite a signing key. Move it aside if you \
              really mean to replace it.",
@@ -145,8 +149,9 @@ fn sign(key_path: &Path, artifact: &Path) -> anyhow::Result<()> {
     let bytes =
         std::fs::read(artifact).with_context(|| format!("reading {}", artifact.display()))?;
 
-    // 서명 대상은 **원본 바이트 전부**다. Solution 의 업로드 검증과 agent 의 설치 전
-    // 재검증이 같은 것을 본다 — 어느 한쪽이 해시에 서명했다면 두 검증은 영영 어긋난다.
+    // The signature covers **the raw bytes in full**. The Solution's upload check
+    // and the agent's pre-install check verify the same thing — had either side
+    // signed a hash, the two checks would never agree.
     println!("artifact:  {}", artifact.display());
     println!("size:      {} bytes", bytes.len());
     println!("sha256:    {}", hex::encode(Sha256::digest(&bytes)));
@@ -178,7 +183,7 @@ fn verify(public_hex: &str, signature_hex: &str, artifact: &Path) -> anyhow::Res
             println!("OK — {} verifies against that key", artifact.display());
             Ok(())
         }
-        // 종료 코드로도 말한다. 스크립트가 이 도구를 게이트로 쓸 수 있어야 한다.
+        // Also reported by exit code, so scripts can use this tool as a gate.
         Err(_) => bail!("REFUSED — {} does not verify", artifact.display()),
     }
 }
@@ -193,8 +198,9 @@ fn load_key(path: &Path) -> anyhow::Result<SigningKey> {
     Ok(SigningKey::from_bytes(&seed))
 }
 
-/// 새 키의 씨앗. **OS 엔트로피만 쓴다** — 시드를 받는 생성기를 두면 언젠가 고정
-/// 시드로 불리고(테스트가 그렇게 부른다), 그 키로 서명한 물건이 출하된다.
+/// Seed for a new key. **OS entropy only** — a generator that takes a seed
+/// would one day be called with a fixed one (tests do exactly that), and
+/// something signed with that key would ship.
 fn random_seed() -> [u8; 32] {
     use rand::RngCore as _;
     let mut seed = [0_u8; 32];
@@ -202,8 +208,9 @@ fn random_seed() -> [u8; 32] {
     seed
 }
 
-/// 개인키 파일의 권한을 좁힌다. **최선 노력**이다 — 못 좁혀도 키는 이미 쓰였고,
-/// 여기서 실패시키면 키만 남고 안내는 안 나온 상태가 된다.
+/// Narrows the private key file's permissions. **Best-effort** — the key is
+/// already written, and failing here would leave the key without the
+/// instructions that follow.
 fn restrict(path: &Path) {
     #[cfg(unix)]
     {
@@ -212,8 +219,8 @@ fn restrict(path: &Path) {
     }
     #[cfg(not(unix))]
     {
-        // Windows 의 ACL 은 표준 라이브러리로 좁힐 수 없다. 대신 말한다 — 조용히
-        // 넘어가면 운영자는 좁혀졌다고 믿는다.
+        // Windows ACLs cannot be narrowed with the standard library. Say so instead —
+        // passing silently would make the operator believe they were narrowed.
         let _ = path;
         eprintln!(
             "note: file permissions were not narrowed on this platform — keep the signing key \

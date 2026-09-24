@@ -1,14 +1,14 @@
 //! Authentication — password hashing, JWT issuance/verification, the
-//! `AuthUser` request extractor, and the `/auth/*` routes (TASK-136).
+//! `AuthUser` request extractor, and the `/auth/*` routes.
 //!
 //! Tokens are stateless HS256 JWTs (`interface_contract` §5.2.1). Passwords are
 //! bcrypt-hashed (`requirement_spec` §1.2.1). Repeated failures lock an account
 //! for a configured window (BR-SOL-06).
 //!
 //! Logout is client-side token discard: a stateless JWT cannot be revoked
-//! server-side without a denylist, which is a documented follow-up (a `jti`
-//! blocklist or per-user token version). The endpoint exists so clients have a
-//! single place to call and so the follow-up is additive.
+//! server-side without a denylist (a `jti` blocklist or per-user token version),
+//! which is not built yet. The endpoint exists so clients have a single place to
+//! call and so adding revocation later is additive.
 
 use std::sync::LazyLock;
 
@@ -32,23 +32,21 @@ use crate::error::{ApiError, ApiResult};
 /// The four roles of the RBAC model (`requirement_spec` SOL-USR-007), ordered
 /// **from most to least privileged**.
 ///
-/// The model is a total order with inclusion (Master #142): Developer ⊃
-/// Administrator ⊃ Manager ⊃ Operator. Master chose four inclusive tiers to keep
-/// authorization simple, and the payoff is that every rule in this file is one
-/// **minimum rank** — no exception vocabulary is needed. "Developer only" is not
-/// a special case either; it is the minimum rank that happens to sit at the top.
+/// The model is a total order with inclusion: Developer ⊃ Administrator ⊃
+/// Manager ⊃ Operator. Four inclusive tiers keep authorization simple: every rule
+/// in this file is one **minimum rank**, so no exception vocabulary is needed.
+/// "Developer only" is not a special case either; it is the minimum rank that
+/// happens to sit at the top.
 ///
 /// ⚠ **The order of this array is the ladder.** Writing `role == "X"` bypasses
-/// it and silently drops every role above X — which is exactly how promotion
-/// (#092) and host install (#141) both came to exclude Developer.
+/// it and silently drops every role above X. Compare through [`role_at_least`].
 pub(crate) const ROLES: [&str; 4] = ["Developer", "Administrator", "Manager", "Operator"];
 
 /// Managing users, promoting a solution, and installing software on a host share
 /// one rung: **Administrator and above**.
 ///
 /// Promotion is not stricter than master-data write. Under inclusion,
-/// "Administrator only" *means* Administrator and Developer — #142 corrects the
-/// #092/#141 reading that took the phrase literally.
+/// "Administrator only" *means* Administrator and Developer.
 pub(crate) const MIN_ADMINISTRATOR: &str = "Administrator";
 
 /// Operating a solution (start/stop) reaches one rung lower: a Manager may run a
@@ -56,9 +54,9 @@ pub(crate) const MIN_ADMINISTRATOR: &str = "Administrator";
 pub(crate) const MIN_MANAGER: &str = "Manager";
 
 /// Registering a package or release into the catalog is the one action an
-/// **Administrator cannot** do (Master #141: *"패키지 등록은 dev 까지만"*).
-/// Nothing runs as a result of it — it is a development artifact reaching the
-/// shelf, which is why the ladder's top rung owns it.
+/// **Administrator cannot** do. Nothing runs as a result of it — it is a
+/// development artifact reaching the shelf, which is why the ladder's top rung
+/// owns it.
 pub(crate) const MIN_DEVELOPER: &str = "Developer";
 
 /// Minimum accepted password length.
@@ -68,11 +66,11 @@ pub(crate) const MIN_PASSWORD_LEN: usize = 8;
 /// silently truncated, so we reject them rather than accept a weakened secret.
 pub(crate) const MAX_PASSWORD_BYTES: usize = 72;
 
-/// Usernames that cannot be claimed through the API (TASK-058B): the bootstrap
-/// admin account name plus the four role names, which would invite privilege
+/// Usernames that cannot be claimed through the API: the default bootstrap seat
+/// names (`admin`, `developer`) plus the role names, which would invite privilege
 /// confusion (a user literally named `Administrator`). Compared
-/// case-insensitively. The bootstrap seeder inserts `admin` directly via SQL,
-/// so reserving it here makes that identity unsquattable.
+/// case-insensitively. The bootstrap seeder inserts its seats directly via SQL,
+/// so reserving the default names here keeps those identities unsquattable.
 pub(crate) const RESERVED_USERNAMES: [&str; 5] =
     ["admin", "administrator", "developer", "manager", "operator"];
 
@@ -112,7 +110,7 @@ pub(crate) fn roles_at_least(minimum: &str) -> Vec<String> {
 ///
 /// `message` stays per-caller because the wording is part of the contract: an
 /// operator told *"promotion requires…"* while trying to install would go looking
-/// in the wrong place (#130 — 안내 문자열도 계약이다).
+/// in the wrong place.
 fn require_min_role(user: &AuthUser, minimum: &str, message: &str) -> ApiResult<()> {
     if role_at_least(&user.role, minimum) {
         Ok(())
@@ -390,9 +388,8 @@ pub(crate) fn require_user_admin(user: &AuthUser) -> ApiResult<()> {
 }
 
 /// Authorize handing out `role`, or touching an account that holds it: the
-/// target rung must sit at or below the actor's own (Master #189 — 자기 등급
-/// 이하만 부여 · 개발자 등급은 개발자만). An Administrator can neither mint a
-/// Developer nor edit one; a Developer reaches every rung. `what` names the
+/// target rung must sit at or below the actor's own. An Administrator can neither
+/// mint a Developer nor edit one; a Developer reaches every rung. `what` names the
 /// attempt ("assigning" / "editing an account holding") so the 403 says which
 /// side of the rule was hit.
 pub(crate) fn require_role_within_reach(user: &AuthUser, role: &str, what: &str) -> ApiResult<()> {
@@ -406,11 +403,10 @@ pub(crate) fn require_role_within_reach(user: &AuthUser, role: &str, what: &str)
 }
 
 /// Authorize a promotion or manual gate record: switching which solution is live
-/// takes [`MIN_ADMINISTRATOR`] (#092 Master decision).
+/// takes [`MIN_ADMINISTRATOR`] or above.
 ///
-/// ⚠ **#142 정정** — this used to compare `role == "Administrator"`, which
-/// excluded Developer and inverted the ladder. Master's "Administrator 전용"
-/// names a *rung*, not a single role.
+/// The phrase "Administrator only" names a *rung*, not a single role — a
+/// `role == "Administrator"` comparison here would lock Developer out.
 ///
 /// # Errors
 ///
@@ -423,15 +419,13 @@ pub(crate) fn require_administrator(user: &AuthUser) -> ApiResult<()> {
     )
 }
 
-/// Authorize installing, updating or reclaiming software on a host (ADR-046,
-/// Master #141): [`MIN_ADMINISTRATOR`].
+/// Authorize installing, updating or reclaiming software on a host:
+/// [`MIN_ADMINISTRATOR`] or above. See ADR-046.
 ///
 /// The split this guard marks is between two risks — **registering a release
 /// into the catalog** runs nothing (and is Developer's alone, see
 /// [`require_package_register`]), while **putting it on a host** changes what is
 /// running in the field.
-///
-/// ⚠ **#142 정정** — same literal-reading bug as [`require_administrator`].
 ///
 /// # Errors
 ///
@@ -445,7 +439,7 @@ pub(crate) fn require_sw_install(user: &AuthUser) -> ApiResult<()> {
 }
 
 /// Authorize putting a package or release into the catalog: [`MIN_DEVELOPER`] —
-/// the one tier an Administrator does not reach (Master #141).
+/// the one tier an Administrator does not reach.
 ///
 /// # Errors
 ///
@@ -458,9 +452,9 @@ pub(crate) fn require_package_register(user: &AuthUser) -> ApiResult<()> {
     )
 }
 
-/// Authorize a **force-stop** of a host process (B46-B): [`MIN_DEVELOPER`] — the
-/// same top rung an Administrator does not reach as [`require_package_register`],
-/// mirroring the client `solution:forceStop` permission (Master #147).
+/// Authorize a **force-stop** of a host process: [`MIN_DEVELOPER`] — the same
+/// top rung as [`require_package_register`], mirroring the client
+/// `solution:forceStop` permission.
 ///
 /// Force-stop is stricter than [`require_sw_install`] (Administrator) on purpose:
 /// graceful stop asks the lower axis for a safety verdict and honors a refusal,
@@ -480,7 +474,7 @@ pub(crate) fn require_force_stop(user: &AuthUser) -> ApiResult<()> {
 }
 
 /// Authorize a master-data / solution-definition write: the server mirror of the
-/// client `solution:write` permission (#101).
+/// client `solution:write` permission.
 ///
 /// # Errors
 ///
@@ -494,7 +488,7 @@ pub(crate) fn require_solution_write(user: &AuthUser) -> ApiResult<()> {
 }
 
 /// Authorize a solution operation (start/stop): the server mirror of the client
-/// `solution:operate` permission (#101).
+/// `solution:operate` permission.
 ///
 /// # Errors
 ///
@@ -507,9 +501,9 @@ pub(crate) fn require_solution_operate(user: &AuthUser) -> ApiResult<()> {
     )
 }
 
-/// Authorize an operational override (ADR-068 결정 5ⓑ): turning an object off
-/// on a live site is an operating action, so it sits at the same rung as
-/// start/stop rather than at the solution-write tier that edits designs.
+/// Authorize an operational override: turning an object off on a live site is an
+/// operating action, so it sits at the same rung as start/stop rather than at the
+/// solution-write tier that edits designs. See ADR-068.
 ///
 /// Its own wrapper rather than a reuse of [`require_solution_operate`] because
 /// the refusal is what the operator reads — "operating a solution" would not
@@ -527,10 +521,10 @@ pub(crate) fn require_override_write(user: &AuthUser) -> ApiResult<()> {
 }
 
 /// Middleware gating every mutating method on the master-data routers behind
-/// the solution-write tier, so the ~30 write handlers don't each repeat the
-/// check (#101). Reads the [`AuthUser`] stashed by [`require_auth`], which must
-/// therefore be layered outside this middleware. GET/HEAD/OPTIONS pass through
-/// — reads are open to every authenticated role (`ui_spec` §7.1).
+/// the solution-write tier, so the write handlers don't each repeat the check.
+/// Reads the [`AuthUser`] stashed by [`require_auth`], which must therefore be
+/// layered outside this middleware. GET/HEAD/OPTIONS pass through — reads are
+/// open to every authenticated role (`ui_spec` §7.1).
 ///
 /// # Errors
 ///
@@ -557,7 +551,6 @@ pub(crate) async fn require_master_write(
 /// `Multipart`, and **extractors run before the handler body** — so a
 /// handler-level check would let a rejected caller upload the whole package
 /// first, and would answer 400 on a malformed body where the contract says 403.
-/// `authz_sweep` caught exactly that (#142).
 ///
 /// # Errors
 ///
@@ -575,8 +568,8 @@ pub(crate) async fn require_package_register_layer(
 }
 
 /// Middleware gating **every** method — reads included — on the simulation
-/// domain routers at [`MIN_ADMINISTRATOR`] (IA-Q9, #131: 시뮬레이션 표면은
-/// 읽기·제어 동일 등급). This is why those routers sit outside the
+/// domain routers at [`MIN_ADMINISTRATOR`]: the simulation surface gates reads
+/// and control at one rung. This is why those routers sit outside the
 /// [`require_master_write`] group, whose GET pass-through would open reads to
 /// every authenticated role.
 ///
@@ -599,18 +592,20 @@ pub(crate) async fn require_simulation_domain(
     Ok(next.run(request).await)
 }
 
-/// Best-effort client IP for audit records (#097 B3): the rightmost
-/// `X-Forwarded-For` hop that is not itself a trusted proxy, honored only when
-/// the connecting peer is inside [`AuthConfig::trusted_proxies`] (#102 — an
-/// untrusted peer can no longer spoof the audit trail by sending the header).
+/// Best-effort client IP for audit records: the rightmost `X-Forwarded-For` hop
+/// that is not itself a trusted proxy, honored only when the connecting peer is
+/// inside [`AuthConfig::trusted_proxies`], so an untrusted peer cannot spoof the
+/// audit trail by sending the header.
+///
 /// Falls back to the socket peer address stamped by
 /// `into_make_service_with_connect_info`; `None` in test harnesses that drive
 /// the router without a connection (there the header is honored — no peer
-/// exists to distrust). Forensic context only, not a security control. Each
-/// hop must parse as a real `IpAddr` (#101 Sage): arbitrary header text
-/// otherwise flows into `audit_log.ip_address VARCHAR(45)`, and an oversized
-/// value would abort the audited transaction — turning every audited mutation
-/// into a header-triggerable 500.
+/// exists to distrust). Forensic context only, not a security control.
+///
+/// Each hop must parse as a real `IpAddr`: arbitrary header text would otherwise
+/// flow into `audit_log.ip_address VARCHAR(45)`, and an oversized value would
+/// abort the audited transaction — turning every audited mutation into a
+/// header-triggerable 500.
 #[derive(Debug, Clone)]
 pub(crate) struct ClientIp(pub Option<String>);
 
@@ -624,9 +619,9 @@ where
         let config = <AuthConfig as axum::extract::FromRef<S>>::from_ref(state);
         let peer = parts
             .extensions
-            // `PeerAddr` 은 평문 리스너와 TLS 리스너 양쪽에 대해 구현돼 있다 —
-            // `SocketAddr` 을 쓰면 TLS 를 켠 순간 이 값이 비고, 감사 기록이
-            // 조용히 클라이언트 IP 를 잃는다 (ADR-041).
+            // `PeerAddr` is implemented for both the plaintext and the TLS listener.
+            // Reading `SocketAddr` instead would come back empty once TLS is on, and the
+            // audit trail would silently lose the client IP (ADR-041).
             .get::<ConnectInfo<probe_tls::PeerAddr>>()
             .map(|info| info.0.0.ip());
         let forwarded = parts
@@ -647,9 +642,9 @@ where
 /// harness case); the client is then the rightmost hop that is not itself a
 /// trusted proxy. An unparseable hop stops the walk (nothing beyond it can be
 /// trusted), falling back to the peer. Every address is canonicalized before
-/// matching and recording (#102 Sage): a dual-stack listener (`[::]`) hands
-/// IPv4 peers over as IPv4-mapped IPv6 (`::ffff:10.0.0.5`), which would never
-/// match an IPv4 CIDR entry and silently disable the whole feature.
+/// matching and recording: a dual-stack listener (`[::]`) hands IPv4 peers over
+/// as IPv4-mapped IPv6 (`::ffff:10.0.0.5`), which would never match an IPv4 CIDR
+/// entry and silently disable the whole feature.
 fn resolve_client_ip(
     peer: Option<std::net::IpAddr>,
     forwarded: Option<&str>,
@@ -677,7 +672,7 @@ fn resolve_client_ip(
 }
 
 /// `GET /api/v1/auth/me` — the authenticated caller's identity, resolved from
-/// the access token (SOL-USR-002 "본인 정보"). Requires a valid Bearer token.
+/// the access token (SOL-USR-002, own profile). Requires a valid Bearer token.
 async fn me(user: AuthUser) -> Json<serde_json::Value> {
     Json(serde_json::json!({ "user_id": user.user_id, "role": user.role }))
 }
@@ -745,8 +740,8 @@ async fn login(
         .await?;
 
         // A failed attempt against a real account is part of that account's
-        // history (design ⑤ — the 「로그인」 lane of 「사용자 이력」). An unknown
-        // username has no account to attribute it to and is not recorded.
+        // history (the login lane of the user history view). An unknown username has
+        // no account to attribute it to and is not recorded.
         let locked = failures >= state.auth.max_failed_logins;
         crate::entities::audit::record(
             &state.pool,
@@ -834,7 +829,7 @@ async fn refresh(
 }
 
 /// `POST /api/v1/auth/logout` — stateless: the client discards its tokens.
-/// Server-side revocation is a documented follow-up (see module docs).
+/// Server-side revocation is not built yet (see module docs).
 async fn logout() -> StatusCode {
     StatusCode::NO_CONTENT
 }
@@ -885,8 +880,8 @@ mod tests {
         assert_eq!(resolve_client_ip(None, None, &[]), None);
     }
 
-    /// An unparseable hop stops the walk (#101 Sage: header text must never
-    /// reach `audit_log.ip_address`), falling back to the peer.
+    /// An unparseable hop stops the walk (header text must never reach
+    /// `audit_log.ip_address`), falling back to the peer.
     #[test]
     fn garbage_forwarded_for_falls_back_to_peer() {
         let trusted = nets(&["10.0.0.0/8"]);
@@ -896,7 +891,7 @@ mod tests {
 
     /// A dual-stack listener hands IPv4 peers over as IPv4-mapped IPv6 —
     /// matching and recording must canonicalize, or an IPv4 CIDR entry never
-    /// matches and the feature silently no-ops (#102 Sage).
+    /// matches and the feature silently no-ops.
     #[test]
     fn ipv4_mapped_peer_and_hops_are_canonicalized() {
         let trusted = nets(&["127.0.0.1"]);

@@ -1,9 +1,9 @@
-//! Solution (site) management server — MS-003.
+//! Solution (site) management server.
 //!
-//! This crate owns the Solution-server `PostgreSQL` schema (`data_model.md` §2) as a
-//! set of `sqlx` migrations and provides the plumbing to apply them. Baseline-data
-//! CRUD (TASK-015), solution lifecycle (TASK-016), OTA (TASK-017) and World Pack
-//! generation (TASK-018) build on top of this schema in later tasks.
+//! This crate owns the Solution-server `PostgreSQL` schema (`data_model.md` §2) as
+//! a set of `sqlx` migrations and serves the REST API over it: baseline-data CRUD,
+//! the solution lifecycle, OTA, World Pack generation and users + auth, plus the
+//! gRPC surfaces the agents and the Fleet call in on.
 
 use sqlx::PgPool;
 use sqlx::migrate::Migrator;
@@ -23,16 +23,15 @@ pub mod ordersim_client;
 pub mod page;
 pub mod release_delivery;
 pub mod serve;
-/// Signal-triggered install coordinator (TASK-064 ④-c-②): consumes the
-/// Fleet→Solution update-ready signals and drives `Stage`+`Install` on the
-/// robot's host agent.
+/// Signal-triggered install coordinator: consumes the Fleet→Solution
+/// update-ready signals and drives `Stage`+`Install` on the robot's host agent.
 pub mod sw_update_installer;
-/// Test-only forced deletion (#113). Absent from any build without the
+/// Test-only forced deletion. Absent from any build without the
 /// `test-support` feature — see the module docs before enabling it.
 #[cfg(feature = "test-support")]
 pub mod test_support;
 
-/// Embedded schema migrations (`migrations/0001`–`0014`, `data_model.md` §2).
+/// Embedded schema migrations (`migrations/`, `data_model.md` §2).
 ///
 /// `sqlx::migrate!` validates the migration directory at compile time, so a
 /// malformed or missing file is a build error rather than a runtime surprise.
@@ -55,19 +54,17 @@ pub async fn connect_and_migrate(database_url: &str) -> anyhow::Result<PgPool> {
 }
 
 /// Default bootstrap credentials, used when the matching `BOOTSTRAP_*` env vars
-/// are unset (TASK-058B, Master decision #088; the developer seat added #140).
-/// Both names are reserved (`auth::RESERVED_USERNAMES`), so the API cannot
-/// create a competing account.
+/// are unset. Both default names are reserved (`auth::RESERVED_USERNAMES`), so
+/// the API cannot create a competing account.
 pub const DEFAULT_ADMIN_USERNAME: &str = "admin";
 const DEFAULT_ADMIN_PASSWORD: &str = "admin";
 pub const DEFAULT_DEVELOPER_USERNAME: &str = "developer";
 const DEFAULT_DEVELOPER_PASSWORD: &str = "developer";
 
 /// Seed the two bootstrap seats — an `Administrator` and a `Developer` — when a
-/// database has none yet (TASK-136, defaults + guard in TASK-058B, developer
-/// seat #140). Credentials come from `BOOTSTRAP_ADMIN_*` /
-/// `BOOTSTRAP_DEVELOPER_*`, defaulting to `admin`/`admin` and
-/// `developer`/`developer`.
+/// database has no active administrator yet. Credentials come from
+/// `BOOTSTRAP_ADMIN_*` / `BOOTSTRAP_DEVELOPER_*`, defaulting to `admin`/`admin`
+/// and `developer`/`developer`.
 ///
 /// User-management endpoints are admin-gated, so a fresh database has no way to
 /// create its first account through the API. Seeding is gated on "no active
@@ -166,42 +163,9 @@ async fn seed_bootstrap_account(
 mod tests {
     use super::MIGRATOR;
 
-    /// Current embedded set = the 14 baseline-data tables of `data_model.md` §2,
-    /// the 0015 promotion-axis alteration (ADR-020, TASK-058E), 0016
-    /// organizations (TASK-155), 0017 WI-pack family/supersede (TASK-137), 0018
-    /// `job_templates` (ADR-021), 0019 `layouts` -> `maps` rename (ADR-024),
-    /// 0020 `overlays` (ADR-020 축1, TASK-059A), 0021
-    /// `robot_instances.seed_pose` (TASK-154 ②) and 0022 world-pack map
-    /// cascade (#102 A7) and 0023 `map_versions` (ADR-028, TASK-059B) and 0026
-    /// organization state + label threading (ADR-030) and 0028
-    /// `simulation_jobs` + `simulation_reservations` (ADR-043, TASK-158 ①) and
-    /// 0029 `sw_instances` + `sw_instances_list` view (ADR-046, TASK-159) and
-    /// 0030 machine binding on `sw_instances` (TASK-065 §결정 1) and 0031 the
-    /// software three tiers + OS axis — `sw_packages` becomes the series, the old
-    /// table becomes `sw_releases`, and per-OS builds move to
-    /// `sw_release_artifacts` (TASK-160 슬라이스 0) and 0032 `host_kind` on
-    /// `sw_instances` — what the host *is*, decided at approval because a
-    /// background service installed by winget/apt has nowhere to ask, and 0033
-    /// manufacturer as an organization reference on the catalog tier plus
-    /// organization inheritance from the host agent (ADR-030 Amendment 1), and
-    /// 0034 the host fingerprint recorded on the supervisor row so a machine
-    /// that loses its identity file can still be recognised (TASK-167 ③-b), and
-    /// 0035 `sw_update_signals` — the audit of the Fleet→Solution update-ready
-    /// signal (TASK-064 ④-c-①), and 0036 the status axis on that table —
-    /// `pending`→`installing`→`installed`/`failed` — so the install coordinator
-    /// can claim a signal and record how far its install got (TASK-064 ④-c-②).
-    /// 0037 payload max exposure, 0038 the `Unresponsive` state on `sw_instances`
-    /// (TASK-160 B46-A), and 0039 the equipment reference tier — `equipment_types`
-    /// with the seven generic system rows, `equipments.type_id`, and the two read
-    /// views (ADR-062, TASK-173 S1), and 0040 the `placements` column on `equipment_rows`
-    /// (which overlays place a unit) plus the GIN index that makes that lookup cheap
-    /// (TASK-173 S2), and 0041 the `placed` boolean shadow of that column so the list
-    /// filter 「미배치」 can bind to it (TASK-173 S3), and 0042 `protocols` +
-    /// `protocol_versions` + `solutions.protocol_pins` with the six standard templates
-    /// (ADR-063, TASK-174 slice 1), and 0043 the `protocol_rows` reference count that
-    /// also sees overlay `direct_comm` references (slice 3).
-    /// Bump when a migration is added. Guards against an accidentally dropped or
-    /// duplicated migration file without needing a live database.
+    /// Number of embedded migrations (`migrations/0001` onward). Bump when a
+    /// migration is added. Guards against an accidentally dropped or duplicated
+    /// migration file without needing a live database.
     const MIGRATION_COUNT: usize = 79;
 
     #[test]

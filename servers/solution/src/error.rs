@@ -16,16 +16,16 @@ pub enum ApiError {
     #[error("{0}")]
     BadRequest(String),
 
-    /// Authentication failed — missing/invalid credentials or token (TASK-136).
+    /// Authentication failed — missing/invalid credentials or token.
     #[error("{0}")]
     Unauthorized(String),
 
-    /// Authenticated but not permitted to perform the action (TASK-136).
+    /// Authenticated but not permitted to perform the action.
     #[error("{0}")]
     Forbidden(String),
 
     /// The account is temporarily locked after too many failed logins
-    /// (BR-SOL-06, TASK-136).
+    /// (BR-SOL-06).
     #[error("{0}")]
     Locked(String),
 
@@ -34,7 +34,7 @@ pub enum ApiError {
     Conflict(String),
 
     /// Optimistic-lock failure — the `If-Match` `ETag` no longer matches the row
-    /// (`ui_spec` §7.4, TASK-058A).
+    /// (`ui_spec` §7.4).
     #[error("precondition failed: the resource was modified by someone else")]
     PreconditionFailed,
 
@@ -57,8 +57,8 @@ pub type ApiResult<T> = Result<T, ApiError>;
 impl From<sqlx::Error> for ApiError {
     fn from(err: sqlx::Error) -> Self {
         // Constraint-class errors surface the constraint NAME, never the raw
-        // Postgres sentence (#102 Sage) — the driver message embeds column
-        // values and table internals that do not belong in an API body.
+        // Postgres sentence — the driver message embeds column values and table
+        // internals that do not belong in an API body.
         match &err {
             sqlx::Error::RowNotFound => Self::NotFound,
             sqlx::Error::Database(db) => {

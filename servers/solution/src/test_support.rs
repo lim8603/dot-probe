@@ -1,4 +1,4 @@
-//! Test-only forced deletion (#113, 이월 A3).
+//! Test-only forced deletion, plus a direct World Pack producer.
 //!
 //! **This module is compiled only under the `test-support` cargo feature and
 //! must never ship.** It removes rows the public API deliberately refuses to
@@ -18,13 +18,16 @@
 //!
 //! A test cannot opt out of these through the public API, so accumulation is
 //! structural rather than sloppiness. This module gives the suite a back door
-//! that bypasses exactly those three rules and nothing else.
+//! that bypasses exactly those three rules. The one non-delete route is the
+//! World Pack producer: a pack is a promotion output (ADR-067), so suites that
+//! need a pack row without a promotion get it here.
 //!
 //! # Blast radius
 //!
 //! Force-delete removes the target row plus **only what the target owns**
 //! (a solution's overlays and gates, a background's versions/jobs/world packs,
-//! a pack's steps, an organization's label references — detached, not deleted).
+//! a pack's steps, a software series' releases and files, an organization's
+//! protocols). Label references to an organization are detached, not deleted.
 //! It never deletes a sibling row that merely points at the target: on a shared
 //! dev database that would let one spec's cleanup destroy data it did not
 //! create. When something outside that ownership boundary still blocks the
@@ -45,7 +48,7 @@ use crate::app::AppState;
 use crate::entities::world_packs::WorldPackRow;
 use crate::error::{ApiError, ApiResult};
 
-/// Tables carrying an `organization_id` label (ADR-030 — 9종). Detached rather
+/// Tables carrying an `organization_id` label (ADR-030). Detached rather
 /// than deleted: the label is not an owner, so dropping it must not take the
 /// labelled data with it.
 const ORGANIZATION_LABEL_TABLES: [&str; 9] = [
@@ -57,24 +60,25 @@ const ORGANIZATION_LABEL_TABLES: [&str; 9] = [
     "work_instruction_packs",
     "job_templates",
     "solutions",
-    // ADR-046 — 설치본. 3층 중 조직이 붙는 유일한 표다.
+    // Installations — the only software tier that carries an organization (ADR-046).
     "sw_instances",
 ];
 
-/// Forced-deletion routes, mounted behind the normal auth gate.
+/// Test-only routes, mounted behind the normal auth gate: forced deletion and
+/// the direct World Pack producer.
 ///
 /// Path segments mirror the public API (`/solutions`, `/work-instructions`, …)
 /// so callers do not have to learn a second vocabulary for the same entities.
 pub fn routes() -> Router<AppState> {
     Router::new()
         .route("/test-support/{entity}/{id}", delete(force_delete))
-        // ADR-067 결정 5: a pack is a promotion output, so the direct producer
-        // is test-only — suites that need a pack row without a promotion.
+        // A pack is a promotion output (ADR-067), so the direct producer is
+        // test-only — for suites that need a pack row without a promotion.
         .route("/maps/{map_id}/world-packs", post(generate_world_pack))
 }
 
-/// Request body of the test-only pack producer (was the public
-/// `GenerateWorldPack` before ADR-067).
+/// Request body of the test-only pack producer. The public API has no direct
+/// producer: a pack is a promotion output (ADR-067).
 #[derive(Debug, Deserialize, ToSchema)]
 pub struct GenerateWorldPack {
     /// The world IR (a `probe_world::WorldModel` shape).
@@ -151,7 +155,7 @@ async fn force_delete(
         "robot-models" => force_delete_plain(&state, "robot_models", id).await?,
         "robot-instances" => force_delete_plain(&state, "robot_instances", id).await?,
         // An install points at a build and (optionally) a robot — the sibling that
-        // blocks both `sw-packages` and `robot-instances` until it goes first (B66).
+        // blocks both `sw-packages` and `robot-instances` until it goes first.
         "sw-instances" => force_delete_plain(&state, "sw_instances", id).await?,
         "payloads" => force_delete_plain(&state, "payloads", id).await?,
         "payload-instances" => force_delete_plain(&state, "payload_instances", id).await?,
@@ -173,10 +177,11 @@ async fn force_delete(
     Ok(StatusCode::NO_CONTENT)
 }
 
-/// Detach the label from all 8 threaded tables, then drop the organization.
+/// Detach the label from every table in [`ORGANIZATION_LABEL_TABLES`], delete
+/// the organization's own protocols, then drop the organization.
 ///
 /// The `RESTRICT` FKs exist so an operator cannot silently orphan labels
-/// (ADR-030 ④); here the caller *is* the operator and has already decided.
+/// (ADR-030); here the caller *is* the operator and has already decided.
 async fn force_delete_organization(state: &AppState, id: Uuid) -> ApiResult<bool> {
     let mut tx = state.pool.begin().await?;
     for table in ORGANIZATION_LABEL_TABLES {
@@ -206,7 +211,8 @@ const USER_AUTHORSHIP_STAMPS: [(&str, &str); 7] = [
     ("maps", "created_by"),
     ("map_versions", "created_by"),
     ("map_version_jobs", "created_by"),
-    // 0053 — who saved each version of the three head + snapshot domains.
+    // Who saved each version of the three head + snapshot domains (protocols,
+    // work instructions, job templates).
     ("protocol_versions", "created_by"),
     ("work_instruction_versions", "created_by"),
     ("job_template_versions", "created_by"),
@@ -221,8 +227,7 @@ const USER_AUTHORSHIP_STAMPS: [(&str, &str); 7] = [
 /// - **Authorship stamps are about other rows** ([`USER_AUTHORSHIP_STAMPS`]) and
 ///   those rows survive, so the stamp is nulled. Without this a user who once
 ///   approved a pack could not be removed at all, which is exactly the kind of
-///   quiet dead end this module exists to remove (found by running the cleanup
-///   over the accumulated backlog, #113).
+///   quiet dead end this module exists to remove.
 async fn force_delete_user(state: &AppState, id: Uuid) -> ApiResult<bool> {
     let mut tx = state.pool.begin().await?;
     sqlx::query("DELETE FROM audit_log WHERE user_id = $1")
@@ -341,10 +346,11 @@ async fn force_delete_wi_pack(state: &AppState, id: Uuid) -> ApiResult<bool> {
 
 /// Drop a **series** and everything under it, reclaiming the uploaded files.
 ///
-/// 0031 이 소프트웨어를 세 층으로 갈랐으므로 소유 경계도 세 단이 됐다 —
-/// 계열 → 릴리즈 → OS 빌드. 아티팩트는 릴리즈에서 CASCADE 로 따라가지만
-/// **파일은 안 따라간다**, 그래서 경로를 먼저 걷어 둔다. 설치본이 그 빌드를
-/// 잡고 있으면 FK 가 옳게 막고, 호출자는 설치본을 먼저 지우면 된다.
+/// Software has three tiers, so the ownership boundary has three levels:
+/// series → release → OS build. Artifacts follow their release by `CASCADE`,
+/// but **the files do not**, so their paths are collected first. An
+/// installation still holding a build is rightly blocked by its FK; the caller
+/// deletes the installation first.
 async fn force_delete_sw_package(state: &AppState, id: Uuid) -> ApiResult<bool> {
     let storage_paths: Vec<String> = sqlx::query_scalar(
         "SELECT a.storage_path

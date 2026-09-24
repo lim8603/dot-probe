@@ -1,4 +1,4 @@
-//! Raster background sources — PNG decode (ADR-028 §7 D2, #108).
+//! Raster background sources — PNG decode (ADR-028 §7).
 //!
 //! Some sites hand over a floor plan as an image rather than a drawing: a scan,
 //! an export, a screenshot of a plan nobody has the CAD for any more. Those go

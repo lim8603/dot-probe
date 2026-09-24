@@ -10,11 +10,10 @@ description = "Solution (site) management server (hexagon): master data CRUD, so
 name = "probe_solution_server"
 path = "src/lib.rs"
 
-# Binaries are named `<server>-<verb>` (이월 A11). Cargo drops every crate's
-# binaries into the same `target/debug/`, so a bare verb like `serve` is both
-# unattributable in a process list and one `[[bin]]` declaration away from being
-# overwritten by another crate — the exact class of accident that `serve` and
-# `serve-test` hit in #113.
+# Binaries are named `<server>-<verb>`. Cargo drops every crate's binaries into
+# the same `target/debug/`, so a bare verb like `serve` is both unattributable in
+# a process list and one `[[bin]]` declaration away from being overwritten by
+# another crate.
 [[bin]]
 name = "solution-migrate"
 path = "src/bin/migrate.rs"
@@ -23,12 +22,11 @@ path = "src/bin/migrate.rs"
 name = "solution-serve"
 path = "src/bin/serve.rs"
 
-# Same server plus the test-only forced-delete routes (#113). `required-features`
-# is what makes this safe: a default `cargo build`/`cargo test` skips the target
+# Same server plus the test-only forced-delete routes. `required-features` is
+# what makes this safe: a default `cargo build`/`cargo test` skips the target
 # entirely, so it can never be rebuilt without the feature and can never
-# overwrite `solution-serve`. Sharing one binary between the two roles meant
-# `cargo test` silently produced a feature-less server that came up looking
-# healthy.
+# overwrite `solution-serve`. Were one binary to serve both roles, `cargo test`
+# would silently produce a feature-less server that came up looking healthy.
 [[bin]]
 name = "solution-serve-test"
 path = "src/bin/serve_test.rs"
@@ -38,15 +36,15 @@ required-features = ["test-support"]
 name = "solution-openapi"
 path = "src/bin/openapi.rs"
 
-# 서명을 **만드는** 쪽 (TASK-149). 서버가 아니라 도구지만 같은 크레이트에 두는
-# 이유는 키 형식과 서명 대상을 **검증하는 쪽과 한 파일 거리**에 두기 위해서다 —
-# 갈라 두면 언젠가 한쪽만 바뀐다.
+# The side that **creates** signatures. A tool rather than a server, but it lives
+# in this crate to keep the key format and the signed bytes **one file away from
+# the verifying side** — split apart, one side would eventually change alone.
 [[bin]]
 name = "solution-sign-package"
 path = "src/bin/sign_package.rs"
 
 [features]
-# Test-only forced deletion (#113, 이월 A3) — see `src/test_support.rs`.
+# Test-only forced deletion — see `src/test_support.rs`.
 #
 # NEVER enable this for a shipped build. It compiles in routes that bypass the
 # logical delete, the single-live protection and the organization RESTRICT
@@ -58,7 +56,7 @@ path = "src/bin/sign_package.rs"
 # in. Build shipped artifacts with the default feature set.
 test-support = []
 
-# Local development without certificates (B29 슬라이스 2, ADR-041). Same rule as
+# Local development without certificates (ADR-041). Same rule as
 # `test-support`: with it off, no configuration can make this binary listen in
 # the clear, because the code that decides to do so is not compiled in.
 insecure-plaintext = ["probe-tls/insecure-plaintext"]
@@ -79,8 +77,8 @@ anyhow = { workspace = true }
 tracing = { workspace = true }
 tracing-subscriber = { workspace = true }
 ed25519-dalek = { workspace = true }
-# `solution-sign-package` 의 키 생성에만 쓴다 (TASK-149) — OS 엔트로피(`OsRng`).
-# 트리에 새로 드는 크레이트는 없다(bcrypt·sqlx 가 이미 끌고 있다).
+# Only for `solution-sign-package` key generation — OS entropy (`OsRng`).
+# Adds no crate to the tree: sqlx already pulls `rand`.
 rand = { workspace = true }
 sha2 = { workspace = true }
 hex = { workspace = true }
@@ -88,7 +86,7 @@ jsonwebtoken = { workspace = true }
 bcrypt = { workspace = true }
 ipnet = { workspace = true }
 utoipa = { workspace = true }
-# 연동 참조표 xlsx (TASK-178 S0 ③) — 라이브 솔루션 상세의 「내보내기」 한 자리.
+# The integration reference sheet as xlsx — the export on a live solution's detail.
 rust_xlsxwriter = { workspace = true }
 probe-world = { path = "../../core/probe-world" }
 # Transport security — one place decides whether a surface listens over TLS
@@ -101,18 +99,19 @@ probe-tls = { path = "../../core/probe-tls", default-features = false, features 
 probe-fleet-interface = { path = "../../ports/probe-fleet-interface" }
 # Solution starts the fleet, so it speaks the fleet's gRPC (ADR-038 §InitFleet).
 probe-proto = { path = "../../proto/probe-proto" }
-# 인바운드 헬스 스트림을 소비한다 (TASK-064 ②-b) — tonic 의 `Streaming` 은
-# `Stream` 이라 어댑터가 필요하다.
+# Consumes the inbound health stream — tonic's `Streaming` is a `Stream`, so it
+# needs the adapter.
 futures-util = { workspace = true }
-# 릴리즈 바이트를 청크로 흘린다 (TASK-064 ③-a) — mpsc 를 서버 스트림으로.
+# Streams release bytes in chunks — an mpsc turned into a server stream.
 tokio-stream = { workspace = true }
 # The agent discovery payload rides UDP, not gRPC, so this edge encodes and
-# decodes the protobuf itself (TASK-064 ①).
+# decodes the protobuf itself.
 prost = { workspace = true }
 # The browsing half of the second discovery path (ADR-047 §1); the agent
 # advertises with the same crate.
 mdns-sd = "0.20"
-# `tls-ring` — mTLS client identity for the Fleet gRPC calls (ADR-041).
+# `tls-ring` — TLS/mTLS for the outbound gRPC clients and the inbound agent and
+# Fleet surfaces (ADR-041).
 tonic = { workspace = true, features = ["tls-ring"] }
 dxf = { workspace = true }
 tiny-skia = { workspace = true }
@@ -120,7 +119,7 @@ tiny-skia = { workspace = true }
 [dev-dependencies]
 # The discovery loop is an integration between two crates, and a hand-rolled
 # responder in the test would only prove our decoder agrees with our encoder.
-# Standing the real agent up is what catches the two sides drifting (TASK-064 ①).
+# Standing the real agent up is what catches the two sides drifting.
 probe-agent-server = { path = "../agent", features = ["serve"] }
 tokio = { workspace = true, features = ["macros", "rt-multi-thread", "sync"] }
 bcrypt = { workspace = true }
@@ -129,7 +128,7 @@ http-body-util = "0.1"
 ed25519-dalek = { workspace = true }
 hex = { workspace = true }
 # Integration tests build their DXF and PNG fixtures in memory rather than
-# committing opaque binaries (TASK-059B).
+# committing opaque binaries.
 dxf = { workspace = true }
 tiny-skia = { workspace = true }
 

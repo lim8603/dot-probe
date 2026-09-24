@@ -7,13 +7,13 @@
 //! | `solution-serve` | default | the real server; what ships |
 //! | `solution-serve-test` | **requires** `test-support` | local E2E, carries the forced-delete routes |
 //!
-//! They exist as separate binaries on purpose (#113). When both roles shared one
-//! executable, `cargo test` — which builds with the default feature set —
-//! silently overwrote the feature-enabled build, and the next start came up
-//! looking healthy with the forced-delete routes missing. `required-features` on
+//! They are separate binaries on purpose. If both roles shared one executable,
+//! `cargo test` — which builds with the default feature set — would silently
+//! overwrite the feature-enabled build, and the next start would come up looking
+//! healthy with the forced-delete routes missing. `required-features` on
 //! `solution-serve-test` means a default build skips that target entirely, so the
-//! two can never clobber each other. The fix is structural rather than a warning
-//! in a README, because a warning only works on someone who is already
+//! two can never clobber each other. The guard is structural rather than a
+//! warning in a README, because a warning only works on someone who is already
 //! suspicious.
 
 use anyhow::Context as _;
@@ -37,11 +37,10 @@ pub async fn run() -> anyhow::Result<()> {
         )
         .init();
 
-    // A build carrying the test-only forced-delete routes must announce itself
-    // (#113, 이월 A3). Normally this is `solution-serve-test` and the line is
-    // expected; seeing it from `solution-serve` means that deployment has no
-    // single-live protection, no deletion audit trail and no organization
-    // reference guard.
+    // A build carrying the test-only forced-delete routes must announce itself.
+    // Normally this is `solution-serve-test` and the line is expected; seeing it
+    // from `solution-serve` means that deployment has no single-live protection,
+    // no deletion audit trail and no organization reference guard.
     #[cfg(feature = "test-support")]
     tracing::warn!(
         "built with `test-support`: forced-delete routes are mounted at \
@@ -91,24 +90,25 @@ pub async fn run() -> anyhow::Result<()> {
     // is set, so dev (vite) and API-only deployments are unaffected.
     let app = mount_console(app);
 
-    // agent 들이 헬스를 밀어 넣고 릴리즈를 당겨 가는 표면 (TASK-064 ②-b · ③-a).
-    // axum 과 **다른 포트**다 — 근거는 `agent_reporting` 모듈 문서.
+    // The surface agents push health into and pull releases from. It is on **a
+    // different port from axum** — see the `agent_reporting` module docs.
     serve_agent_grpc(app_pool)?;
 
-    // 관제(Fleet)가 업데이트 준비 신호를 넘기는 표면 (TASK-064 ④-c-①). **agent 표면과
-    // 또 다른 포트**다 — 청중이 agent 가 아니라 Fleet 이다(Master #155).
+    // The surface the Fleet passes update-ready signals over. **Yet another port,
+    // separate from the agent surface** — its audience is the Fleet, not the agent.
     serve_fleet_grpc(signal_pool)?;
 
-    // 그 신호를 집어 **실제로 설치를 거는** 워커 (TASK-064 ④-c-②). 핸들러가 원장에
-    // 적기만 하고(fire-and-forget 신호는 ack 를 설치로 막지 않는다), 이 워커가 pending
-    // 을 집어 그 로봇 호스트 agent 에 Stage+Install 을 민다.
+    // The worker that picks those signals up and **actually installs**. The
+    // handler only writes the ledger (a fire-and-forget signal's ack must not wait
+    // on an install); this worker claims `pending` rows and pushes Stage+Install to
+    // that robot's host agent.
     tokio::spawn(crate::sw_update_installer::run(installer_pool));
 
     let listener = tokio::net::TcpListener::bind(&bind_addr)
         .await
         .with_context(|| format!("failed to bind {bind_addr}"))?;
     // connect_info makes the peer address available to the audit-trail
-    // `ClientIp` extractor (#101 B3).
+    // `ClientIp` extractor.
     let service = app.into_make_service_with_connect_info::<probe_tls::PeerAddr>();
 
     // TLS wraps the listener rather than replacing the serve call, so graceful
@@ -164,7 +164,7 @@ fn mount_console(app: axum::Router) -> axum::Router {
     app.fallback_service(ServeDir::new(&dir).fallback(ServeFile::new(index)))
 }
 
-/// Open the inbound gRPC surface agents use (TASK-064 ②-b · ③-a).
+/// Open the inbound gRPC surface agents use.
 ///
 /// Two services share it: `AgentReportingService` (health frames in) and
 /// `ReleaseDeliveryService` (release bytes out). **One port, because one
@@ -177,10 +177,10 @@ fn mount_console(app: axum::Router) -> axum::Router {
 /// connected yet would be worse than one that serves the console while the
 /// reporting port is down.
 ///
-/// **Its own port, not axum's.** `SOLUTION_AGENT_GRPC_ADDR` overrides it. TLS
-/// follows ADR-041 exactly as the other edges do, and the missing-client-CA
-/// warning is loud here because this surface *writes the ledger* — and now also
-/// *hands out release artifacts*.
+/// **Its own port, not axum's.** `SOLUTION_AGENT_GRPC_ADDR` overrides the
+/// default (`0.0.0.0:27420`). TLS follows ADR-041 exactly as the other edges do,
+/// and the missing-client-CA warning is loud here because this surface *writes
+/// the ledger* and *hands out release artifacts*.
 fn serve_agent_grpc(pool: sqlx::PgPool) -> anyhow::Result<()> {
     use probe_proto::agent::agent_reporting_service_server::AgentReportingServiceServer;
     use probe_proto::agent::release_delivery_service_server::ReleaseDeliveryServiceServer;
@@ -191,7 +191,7 @@ fn serve_agent_grpc(pool: sqlx::PgPool) -> anyhow::Result<()> {
         .parse()
         .with_context(|| format!("SOLUTION_AGENT_GRPC_ADDR `{addr}`"))?;
 
-    // Dedicated client CA (F2): this service surface requires client certs when
+    // Dedicated client CA: this service surface requires client certs when
     // PROBE_TLS_AGENT_CLIENT_CA is set, without pulling the browser-facing HTTP
     // API (same server cert/key, bearer auth) into mTLS.
     let transport = probe_tls::server_transport_with_client_ca(probe_tls::ENV_AGENT_CLIENT_CA)?;
@@ -231,17 +231,17 @@ fn serve_agent_grpc(pool: sqlx::PgPool) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// Open the inbound gRPC surface the **Fleet** signals over (TASK-064 ④-c-①).
+/// Open the inbound gRPC surface the **Fleet** signals over.
 ///
-/// **Its own port, not the agent surface's** (Master #155). 27420 is *for the
-/// agent* — one client certificate, one audience; the Fleet is a different peer,
-/// and mixing them would blur who a certificate on that port speaks for. TLS
-/// follows ADR-041 exactly as the agent surface does, and reuses the same trust
+/// **Its own port, not the agent surface's.** 27420 is *for the agent* — one
+/// client certificate, one audience; the Fleet is a different peer, and mixing
+/// them would blur who a certificate on that port speaks for. TLS follows
+/// ADR-041 exactly as the agent surface does, and reuses the same trust
 /// (ADR-047 §4 — no new trust system): the missing-client-CA warning is loud
 /// here too because this surface *writes the ledger*.
 ///
-/// `SOLUTION_FLEET_GRPC_ADDR` overrides the default. Spawned, not awaited — the
-/// same reason as the agent surface.
+/// `SOLUTION_FLEET_GRPC_ADDR` overrides the default (`0.0.0.0:27421`). Spawned,
+/// not awaited — the same reason as the agent surface.
 fn serve_fleet_grpc(pool: sqlx::PgPool) -> anyhow::Result<()> {
     use probe_proto::fleetsignal::fleet_signal_service_server::FleetSignalServiceServer;
 
@@ -251,7 +251,7 @@ fn serve_fleet_grpc(pool: sqlx::PgPool) -> anyhow::Result<()> {
         .parse()
         .with_context(|| format!("SOLUTION_FLEET_GRPC_ADDR `{addr}`"))?;
 
-    // Dedicated client CA (F2) — same as the agent surface: require client certs
+    // Dedicated client CA — same as the agent surface: require client certs
     // via PROBE_TLS_AGENT_CLIENT_CA without forcing mTLS on the HTTP API.
     let transport = probe_tls::server_transport_with_client_ca(probe_tls::ENV_AGENT_CLIENT_CA)?;
     let mut builder = tonic::transport::Server::builder();

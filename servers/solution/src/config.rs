@@ -1,5 +1,5 @@
-//! OTA configuration — package storage root + trusted Ed25519 verifying key
-//! (TASK-017, CON-010).
+//! Runtime configuration read from the environment: authentication, OTA
+//! package handling and background (map) asset storage.
 //!
 //! Every OTA upload and deploy verifies the package signature against
 //! [`OtaConfig::verifying_key`]; a failed check rejects the request with no
@@ -11,12 +11,12 @@ use std::path::PathBuf;
 use anyhow::Context as _;
 use ed25519_dalek::VerifyingKey;
 
-/// Runtime configuration for authentication (TASK-136).
+/// Runtime configuration for authentication.
 ///
 /// Backs JWT issuance/verification (`interface_contract` §5.2.1) and the
 /// account-lock policy (BR-SOL-06): after [`AuthConfig::max_failed_logins`]
-/// consecutive failures an account is locked for [`AuthConfig::lock_duration`]
-/// seconds.
+/// consecutive failures an account is locked for
+/// [`AuthConfig::lock_duration_secs`] seconds.
 #[derive(Clone)]
 pub struct AuthConfig {
     /// HMAC secret used to sign/verify JWTs. Never leaves the server.
@@ -30,12 +30,12 @@ pub struct AuthConfig {
     /// How long an account stays locked once tripped, in seconds.
     pub lock_duration_secs: i64,
     /// Reverse proxies whose `X-Forwarded-For` is honored when resolving the
-    /// audit client IP (#102). Empty (the default) = never trust the header
-    /// from a connected peer; a deployment behind a proxy lists that proxy's
-    /// address here (e.g. `127.0.0.1/32` for a local vite/nginx front).
+    /// audit client IP. Empty (the default) = never trust the header from a
+    /// connected peer; a deployment behind a proxy lists that proxy's address here
+    /// (e.g. `127.0.0.1/32` for a local vite/nginx front).
     /// List **proxy host addresses only** — a range that also covers clients
     /// (e.g. a whole `10.0.0.0/8` VPC) lets any client inside it spoof the
-    /// audit IP, because its own hop gets skipped as "trusted" (#102 Sage).
+    /// audit IP, because its own hop gets skipped as "trusted".
     pub trusted_proxies: Vec<ipnet::IpNet>,
 }
 
@@ -166,7 +166,7 @@ impl OtaConfig {
     }
 }
 
-/// Runtime configuration for background (map) assets — ADR-028 축 B.
+/// Runtime configuration for background (map) assets (ADR-028).
 ///
 /// Source drawings and rendered tiles are filesystem assets; the database only
 /// keeps the pointer (`map_versions.storage_path`), the same split

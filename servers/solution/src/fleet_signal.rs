@@ -1,34 +1,38 @@
-//! `FleetSignalService` — Fleet 가 말하고 **Solution 이 듣는다** (TASK-064 ④-c-①).
+//! `FleetSignalService` — the Fleet talks and **the Solution listens**.
 //!
-//! 새 방향(ADR-048 §B-2): ④-b-②b 가 로봇을 안전한 곳에 세우고 붙들면, 관제(Fleet)는 그
-//! 사실을 **신호로 넘기고** Solution 이 받아 원장에 세운다 — 파일·매니페스트·설치는
-//! Solution 이 소유한다. 이 표면은 **방향만** 세운다(④-c-①): 신호를 받아 `sw_update_signals`
-//! 에 남긴다. 그 신호로 실제 Stage/Install 을 거는 것은 ④-c-②, 설치가 끝나 관제의 hold 를
-//! 푸는 것은 ④-c-③ 이다.
+//! Direction (ADR-048 §B-2): once the Fleet has parked a robot somewhere safe and
+//! holds it, it **passes that fact on as a signal**, and the Solution records it
+//! in its ledger — files, manifests and installation stay owned by the Solution.
+//! This surface only records: a signal becomes a `sw_update_signals` row.
+//! [`crate::sw_update_installer`] picks the row up, runs Stage/Install, and tells
+//! the Fleet to release the hold once installed.
 //!
-//! **agent 표면(27420)과 다른 포트**에 산다 — 청중이 agent 가 아니라 Fleet 이다(Master #155).
-//! serial→로봇 해소는 여기서, `agent_id` 해소(어느 호스트가 까나)는 ④-c-② 몫이다.
+//! It lives on **a different port from the agent surface (27420)** — its
+//! audience is the Fleet, not the agent. Serial → robot resolution happens here;
+//! which host's agent installs is resolved by the installer.
 
 use probe_proto::fleetsignal as pb;
 use probe_proto::fleetsignal::fleet_signal_service_server::FleetSignalService;
 use sqlx::PgPool;
 use tonic::{Request, Response, Status};
 
-/// Fleet 신호 표면의 기본 주소. **agent 표면(27420)과 다른 포트** — 청중이 다르다
-/// (Master #155). 같은 47xxx 묶음의 다음 자리.
+/// Default address of the Fleet signal surface. **A different port from the
+/// agent surface (27420)** because the audience differs; the next slot in the
+/// same 27xxx group.
 pub const DEFAULT_FLEET_SIGNAL_ADDR: &str = "0.0.0.0:27421";
 
-/// 거절 사유 토큰 — 자유 문장이 아니라 닫힌 토큰(Fleet 의 `RejectionReason` 과 같은 규율:
-/// 부르는 쪽이 이 값으로 분기하지 문장을 파싱하지 않는다).
+/// Rejection reason token — a closed token, not free text (the same discipline
+/// as the Fleet's `RejectionReason`: callers branch on the value, never parse a
+/// sentence).
 const REASON_UNKNOWN_ROBOT: &str = "unknown_robot";
 
-/// Fleet 의 업데이트 준비 신호를 받는 쪽.
+/// Receiving end of the Fleet's update-ready signals.
 pub struct FleetSignal {
     pool: PgPool,
 }
 
 impl FleetSignal {
-    /// 원장에 쓰는 풀로 표면을 연다.
+    /// Opens the surface over the pool that writes the ledger.
     #[must_use]
     pub fn new(pool: PgPool) -> Self {
         Self { pool }
@@ -51,9 +55,10 @@ impl FleetSignalService for FleetSignal {
             return Err(Status::invalid_argument("release_id is required"));
         }
 
-        // 시리얼을 원장의 로봇으로 해소한다 — 모르는 로봇이면 신호를 세우지 않는다
-        // (accepted = false). Fleet 과 Solution 이 로스터를 다르게 아는 것은 운영자가
-        // 고칠 일이지, 유령에 대한 신호를 원장에 남길 이유가 아니다.
+        // Resolve the serial to a robot in the ledger; an unknown robot records no
+        // signal (`accepted = false`). The Fleet and the Solution disagreeing on the
+        // roster is for an operator to fix, not a reason to record a signal about a
+        // ghost.
         let instance_id: Option<uuid::Uuid> =
             sqlx::query_scalar("SELECT id FROM robot_instances WHERE serial_number = $1")
                 .bind(serial)

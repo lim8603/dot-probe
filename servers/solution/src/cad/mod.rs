@@ -7,9 +7,9 @@
 //! published content hash reproducible: the same source + mapping + CRS always
 //! produces the same tiles and the same hash, on any server.
 //!
-//! ADR-028 축 A places parsing and rasterization on the **server**: the
-//! background content hash must have a single producer, or ADR-020's
-//! content-addressed pinning loses its meaning.
+//! ADR-028 places parsing and rasterization on the **server**: the background
+//! content hash must have a single producer, or ADR-020's content-addressed
+//! pinning loses its meaning.
 
 pub mod parse;
 pub mod raster;
@@ -53,13 +53,15 @@ impl LayerSemantic {
 /// published background version (ADR-028 §6).
 ///
 /// Application order is `scale, then flip, then rotate, then offset`
-/// (ADR-064 결정 3): the drawing is brought to metres, its Y axis oriented,
-/// turned by `rotation_deg` about the drawing origin (counter-clockwise
-/// positive, in the site plane), and finally shifted by the origin offset.
-/// With `rotation_deg = 0` this is exactly the pre-ADR-064 transform.
+/// (ADR-064): the drawing is brought to metres, its Y axis oriented, turned by
+/// `rotation_deg` about the drawing origin (counter-clockwise positive, in the
+/// site plane), and finally shifted by the origin offset. With
+/// `rotation_deg = 0` this is the transform of versions published without a
+/// rotation.
 ///
 /// The offset is expressed in **metres** (post-scale) because that is what the
-/// operator reads off the site plan; the wizard labels it `원점 오프셋 (m)`.
+/// operator reads off the site plan; the wizard labels it as the origin offset
+/// in metres.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, ToSchema)]
 pub struct CrsParams {
     /// Drawing unit → metre factor (e.g. `0.001` for a millimetre drawing).
@@ -102,7 +104,7 @@ impl CrsParams {
     /// # Errors
     ///
     /// Returns a human-readable reason when the scale is not a positive finite
-    /// number or an offset is not finite.
+    /// number, or an offset or the rotation is not finite.
     pub fn validate(&self) -> Result<(), String> {
         if !self.unit_scale.is_finite() || self.unit_scale <= 0.0 {
             return Err("unit_scale must be a positive finite number".to_owned());

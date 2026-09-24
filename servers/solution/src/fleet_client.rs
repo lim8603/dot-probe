@@ -3,20 +3,19 @@
 //! travels).
 //!
 //! `InitFleet` starts the fleet with the first snapshot aboard; `SyncFleet`
-//! carries every snapshot after it. Before ADR-039 there was only the first,
-//! so changing a capability meant stopping and starting the solution — which
-//! is a line stoppage for what the field treats as routine (swapping a broken
-//! robot, adding a line).
+//! carries every snapshot after it. Without the second, changing a capability
+//! would mean stopping and starting the solution — a line stoppage for what the
+//! field treats as routine (swapping a broken robot, adding a line).
 //!
-//! What is declared is **ownership**, not the roster that will work
-//! (ADR-039 ③): `solutions.robot_assignments` says which units are this
-//! solution's, and which of them can be commanded right now is the fleet's to
-//! know, moment by moment. The two are not the same set — a unit lent from
-//! another floor works here without ever appearing here, and a unit powered
-//! off for repair stays here without working.
+//! What is declared is **ownership**, not the roster that will work (ADR-039):
+//! `solutions.robot_assignments` says which units are this solution's, and which
+//! of them can be commanded right now is the fleet's to know, moment by moment.
+//! The two are not the same set — a unit lent from another floor works here
+//! without ever appearing here, and a unit powered off for repair stays here
+//! without working.
 //!
-//! So only the solution's own units go. Pushing the whole site let one
-//! stranger's bad capability refuse a start it had no part in (#127).
+//! So only the solution's own units go. Pushing the whole site would let one
+//! stranger's bad capability refuse a start it had no part in.
 
 use probe_proto::fleet::fleet_service_client::FleetServiceClient;
 use probe_proto::fleet::{
@@ -72,9 +71,8 @@ impl RobotRow {
 /// Robot instances a solution assigns to itself (ADR-073).
 ///
 /// `instances` holds instance **ids** — what validation, the placement views
-/// and the model swap use. This joined on serials until #201, so a validated
-/// assignment declared nobody. A value that is not an id names nothing rather
-/// than being guessed at. `model_id` only groups the row for the operator.
+/// and the model swap use. A value that is not an id names nothing rather than
+/// being guessed at. `model_id` only groups the row for the operator.
 fn assigned_instances(assignments: &Value) -> Vec<Uuid> {
     let Some(rows) = assignments.as_array() else {
         return Vec::new();
@@ -98,9 +96,9 @@ fn assigned_instances(assignments: &Value) -> Vec<Uuid> {
 }
 
 /// Content hash of a roster — what lets the fleet answer "same as before" and
-/// makes re-sending free (ADR-039 ②).
+/// makes re-sending free (ADR-039).
 ///
-/// Over the fields the fleet acts on, in a fixed order. Position must not
+/// Covers the serial and the capability ids, in a fixed order. Position must not
 /// matter: two rosters that declare the same thing have to hash the same, or
 /// the no-op never fires and every save re-applies.
 fn roster_hash(configs: &[RobotConfig]) -> String {
@@ -124,12 +122,11 @@ fn roster_hash(configs: &[RobotConfig]) -> String {
 
 /// The robots master data says this solution owns, as the fleet wants them.
 ///
-/// `None` when the solution assigns no units. That is said out loud rather
-/// than quietly standing in for it with the whole site, which is what
-/// declaring robots we do not own was (#127 F2).
+/// `None` when the solution assigns no units. That is said out loud rather than
+/// quietly substituting the whole site, which would declare robots this solution
+/// does not own.
 ///
-/// Public so the join is checked against a real database — it once joined on
-/// serials and declared nobody for a validated assignment (#201).
+/// Public so an integration test can check the join against a real database.
 ///
 /// # Errors
 /// The database's message.
@@ -149,8 +146,9 @@ pub async fn own_roster(
     }
 
     let rows = sqlx::query_as::<_, RobotRow>(
-        // 제조사는 **조직 이름**이다 (ADR-030 Amendment 1) — 참조는 uuid 라 개명이
-        // 참조를 끊지 않고, VDA5050 헤더로 나가는 문자열은 그 이름을 따라간다.
+        // The manufacturer is the **organization's name** (ADR-030): the reference is
+        // a uuid, so a rename does not break it, and the string sent in the VDA5050
+        // header follows the current name.
         "SELECT i.id, i.serial_number, mo.name AS manufacturer,
                 m.capabilities AS model_capabilities, i.capabilities_override
          FROM robot_instances i
@@ -195,7 +193,7 @@ async fn connect(endpoint: &str) -> Result<FleetServiceClient<tonic::transport::
     // `probe_tls::grpc::endpoint` decides TLS from the environment, so the
     // Solution and order-sim clients cannot drift into speaking differently to
     // the same fleet (ADR-041). With mTLS configured, this is where the
-    // solution presents the service identity the fleet checks (B30).
+    // Solution presents the service identity the fleet checks.
     let channel = probe_tls::grpc::endpoint(endpoint)
         .map_err(|e| format!("{FLEET_GRPC_URL} `{endpoint}`: {e:#}"))?
         .connect_timeout(FLEET_CONNECT_TIMEOUT)
@@ -235,15 +233,15 @@ async fn own_overrides(pool: &PgPool, solution_id: Uuid) -> Result<Vec<ObjectOve
         .collect())
 }
 
-/// Commission this solution's own robots as the fleet starts (ADR-039 ①).
+/// Commission this solution's own robots as the fleet starts (ADR-039).
 ///
 /// `Ok(None)` when no fleet is configured — the solution still starts, and the
 /// log says the declarations went nowhere. `Ok(Some(0))` when the solution
 /// assigns no units.
 ///
 /// An empty roster does not refuse the start. The fleet then runs on whatever
-/// its adapters report, which is exactly where it stood before ADR-038 — a
-/// gap to fill, not a reason to keep a running solution down.
+/// its adapters report — a gap to fill, not a reason to keep a running solution
+/// down.
 ///
 /// # Errors
 /// The fleet's message if it is unreachable or refuses a declaration. A start
@@ -263,12 +261,13 @@ pub async fn commission_robots(pool: &PgPool, solution_id: Uuid) -> Result<Optio
         return Ok(Some(0));
     };
     let declared = robot_configs.len();
-    // 작업양식도 로스터와 **같은 인계**로 내려보낸다 — 새 방향 없음 (TASK-064 ④-b-①).
+    // Job templates travel in the same handoff as the roster — no new direction.
     let job_templates = job_template_configs(pool).await?;
-    // 페이로드 기한도 같은 인계로 내려보낸다 — 새 방향 없음 (TASK-066 ③-a).
+    // Payload deadlines travel in the same handoff too.
     let payloads = payload_deadline_configs(pool).await?;
-    // 라이브 층도 같은 인계로 내려보낸다 (ADR-068). 여기서 동봉하는 것이 **재시작
-    // 복원**이다: 관제가 다시 떠도 수리 중인 설비는 수리 중인 채로 서야 한다.
+    // The live override layer travels in the same handoff (ADR-068). Bundling it
+    // here is **restart recovery**: after the fleet restarts, equipment under
+    // repair must still come up as under repair.
     let overrides = own_overrides(pool, solution_id).await?;
     let switched = overrides.len();
 
@@ -300,9 +299,9 @@ pub async fn commission_robots(pool: &PgPool, solution_id: Uuid) -> Result<Optio
 }
 
 /// Tell the fleet a robot's software update is installed, so it releases the
-/// hold and the robot returns to the dispatch pool (TASK-064 ④-c-③) — the
-/// reverse of the readiness signal, riding the same channel Solution already
-/// uses for `InitFleet` (the fleet is already this client's peer).
+/// hold and the robot returns to the assignment pool — the reverse of the
+/// readiness signal, riding the same channel the Solution already uses for
+/// `InitFleet` (the fleet is already this client's peer).
 ///
 /// **Best-effort.** The install already succeeded and its `sw_update_signals`
 /// row stands at `installed`; an unreachable fleet leaves the robot held for a
@@ -310,11 +309,11 @@ pub async fn commission_robots(pool: &PgPool, solution_id: Uuid) -> Result<Optio
 /// `Ok(false)`, not an error.
 ///
 /// `Ok(true)` = the fleet released a held update; `Ok(false)` = nothing was held
-/// to close (a stale/duplicate loopback) or no fleet is configured. `Err` = the
-/// fleet was reachable but refused the call.
+/// to close (a stale/duplicate report) or no fleet is configured. `Err` = the
+/// fleet was unreachable or refused the call.
 ///
 /// # Errors
-/// The fleet's message when it is reachable but the loopback call fails.
+/// The fleet's message when it is unreachable or the call fails.
 pub async fn report_software_update_installed(
     robot_serial: &str,
     release_id: &str,
@@ -340,8 +339,8 @@ pub async fn report_software_update_installed(
     Ok(response.released)
 }
 
-/// The reusable job templates the fleet expands a `JobTemplate` order into
-/// (TASK-064 ④-b-①), delivered with the roster at `InitFleet`.
+/// The reusable job templates the fleet expands a `JobTemplate` order into,
+/// delivered with the roster at `InitFleet`.
 ///
 /// `mission_skeleton` steps map to order steps: a `Primitive` by its VDA5050
 /// action (the same words `ordersim_client` reads), a `PackRef` to a
@@ -349,9 +348,9 @@ pub async fn report_software_update_installed(
 /// the order fills — rides through unchanged; the Fleet substitutes the order's
 /// bindings.
 ///
-/// ⚠ The skeleton is validated for structure only (tracer scope, `job_templates`
-/// entity), so a step's `target` is read best-effort here. Formalizing the
-/// skeleton's target/placeholder shape is a follow-up (TASK-146).
+/// ⚠ The `job_templates` entity validates the skeleton's structure only, so a
+/// step's `target` is read best-effort here. The skeleton's target/placeholder
+/// shape has no formal schema yet.
 async fn job_template_configs(pool: &PgPool) -> Result<Vec<JobTemplateConfig>, String> {
     let rows: Vec<(Uuid, Value)> =
         sqlx::query_as("SELECT id, mission_skeleton FROM job_templates ORDER BY id")
@@ -367,8 +366,8 @@ async fn job_template_configs(pool: &PgPool) -> Result<Vec<JobTemplateConfig>, S
         .collect())
 }
 
-/// Read the payload types that declare a maximum exposure time (TASK-066 ③-a),
-/// keyed by the `name` an order's `payload_type` joins on.
+/// Read the payload types that declare a maximum exposure time, keyed by the
+/// `name` an order's `payload_type` joins on.
 ///
 /// Unlimited types (NULL `max_exposure_secs`) are **omitted**, not sent as
 /// zero: the fleet stamps a deadline only for types present here, so absence is
@@ -447,8 +446,9 @@ pub struct SyncOutcome {
 /// roster costs one round trip and no work.
 ///
 /// A solution assigning no units still syncs, with an empty roster. Saying
-/// nothing would leave withdrawn declarations alive in the fleet, which is the
-/// bug ADR-039 ④ closes.
+/// nothing would leave withdrawn declarations alive in the fleet.
+///
+/// `Ok(None)` when no fleet is configured.
 ///
 /// # Errors
 /// The fleet's message if it is unreachable or refuses the roster.
@@ -534,8 +534,8 @@ pub async fn sync_overrides(
 /// committed and the row is the record; a 500 on a saved change would be a lie,
 /// and the next `InitFleet` or override write re-sends the whole snapshot
 /// anyway. But a failure here means the console shows an object as off while
-/// robots still use it, which is the exact gap this task closes — so it is a
-/// warning with the reason in it, not a silent drop.
+/// robots still use it — so it is a warning with the reason in it, not a silent
+/// drop.
 pub async fn notify_overrides_changed(pool: &PgPool, solution_id: Uuid) {
     match sync_overrides(pool, solution_id).await {
         Ok(Some(outcome)) if outcome.applied => tracing::info!(
@@ -555,9 +555,9 @@ pub async fn notify_overrides_changed(pool: &PgPool, solution_id: Uuid) {
     }
 }
 
-/// Re-sync every running solution after a master-data write (ADR-039 ⑦ — the
-/// robots scope reconciles at save time, because swapping a broken robot is
-/// not something the field stops a line for).
+/// Re-sync every running solution after a master-data write (ADR-039: the
+/// robots scope reconciles at save time, because swapping a broken robot is not
+/// something the field stops a line for).
 ///
 /// Deliberately coarse: it does not work out which solutions a given row
 /// touched, because the hash no-op makes an unnecessary sync nearly free, and
@@ -566,8 +566,8 @@ pub async fn notify_overrides_changed(pool: &PgPool, solution_id: Uuid) {
 ///
 /// Failures are logged, never propagated — the write already committed, and a
 /// 500 on a successful save would be a lie. Recovery is the explicit
-/// `POST /solutions/{id}/sync-fleet`, which exists because #127 found a fleet
-/// that could only be re-commissioned by stopping the solution.
+/// `POST /solutions/{id}/sync-fleet`, which re-sends without stopping the
+/// solution.
 pub async fn resync_running_solutions(pool: &PgPool) {
     if std::env::var(FLEET_GRPC_URL).is_err() {
         return;
@@ -650,7 +650,7 @@ mod tests {
     }
 
     /// A solution names its units, and those are the ones declared — the rest
-    /// of the site is somebody else's (#127).
+    /// of the site is somebody else's.
     #[test]
     fn only_the_named_instances_are_assigned() {
         let a = serde_json::json!([
@@ -667,17 +667,17 @@ mod tests {
         assert!(assigned_instances(&a).is_empty());
     }
 
-    /// A serial where an id belongs is not guessed at (ADR-073 — 0068 turns
-    /// stored serials into ids; anything still here names nobody).
+    /// A serial where an id belongs is not guessed at (ADR-073: migration 0068
+    /// turned stored serials into ids; a serial still here names nobody).
     #[test]
     fn a_serial_is_not_an_instance_id() {
         let a = serde_json::json!([{ "model_id": "m-1", "instances": ["SIM-01", SIM_02] }]);
         assert_eq!(assigned_instances(&a), ids(&[SIM_02]));
     }
 
-    /// A `mission_skeleton` maps to order steps (TASK-064 ④-b-①): a `Primitive`
-    /// by its VDA5050 action, a `PackRef` to a work instruction, each at its
-    /// target. The `{placeholder}` targets ride through — the Fleet fills them.
+    /// A `mission_skeleton` maps to order steps: a `Primitive` by its VDA5050
+    /// action, a `PackRef` to a work instruction, each at its target. The
+    /// `{placeholder}` targets ride through — the Fleet fills them.
     #[test]
     fn a_skeleton_maps_to_order_steps() {
         let skeleton = serde_json::json!([
@@ -761,7 +761,7 @@ mod tests {
     }
 
     /// Withdrawing the last robot must not hash like "nothing changed" — an
-    /// empty roster is a statement, and it is the one that recalls (ADR-039 ④).
+    /// empty roster is a statement, and it is the one that recalls (ADR-039).
     #[test]
     fn an_empty_roster_hashes_unlike_a_populated_one() {
         assert_ne!(roster_hash(&[]), roster_hash(&[config("SIM-01", &[])]));

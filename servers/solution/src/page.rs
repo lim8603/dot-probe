@@ -1,5 +1,5 @@
 //! Server-side list contract — pagination / sort / filter + optimistic locking
-//! (`ui_spec` §7.4, gap G1, TASK-058A; hardened per Sage review #087).
+//! (`ui_spec` §7.4).
 //!
 //! Every list endpoint accepts `?page=0&page_size=20&sort=field:asc&filter[f]=v`
 //! and returns a [`Paged`] envelope. Sort and filter fields are validated
@@ -12,11 +12,11 @@
 //!
 //! Optimistic locking: `GET /{id}` (and update responses) carry an `ETag`
 //! derived from `updated_at` micros — or from the `version` counter where the
-//! table has one (maps, solutions). Writes enforce `If-Match` **atomically**:
-//! the parsed expectation becomes a predicate inside the `UPDATE`/`DELETE`
-//! itself (`AND updated_at = $n` / `AND version = $n`), so there is no
-//! check-then-act window. A zero-row write is disambiguated afterwards via
-//! [`stale_or_missing`] (row exists ⇒ 412, gone ⇒ 404).
+//! table has one. Writes enforce `If-Match` **atomically**: the parsed
+//! expectation becomes a predicate inside the `UPDATE`/`DELETE` itself
+//! (`AND updated_at = $n` / `AND version = $n`), so there is no check-then-act
+//! window. A zero-row write is disambiguated afterwards via [`stale_or_missing`]
+//! (row exists ⇒ 412, gone ⇒ 404).
 
 use std::collections::HashMap;
 
@@ -201,8 +201,8 @@ impl ListSpec {
     }
 
     fn order_by(&self, params: &PageParams) -> ApiResult<String> {
-        // Default preserves the pre-G1 behaviour (`ORDER BY created_at`); `id`
-        // breaks ties so pages are stable under equal timestamps.
+        // Default order is `created_at`; `id` breaks ties so pages are stable under
+        // equal timestamps.
         let Some((field, ascending)) = &params.sort else {
             return Ok(" ORDER BY created_at ASC, id ASC".to_owned());
         };
@@ -283,9 +283,8 @@ pub fn etag_for(updated_at: &DateTime<Utc>) -> String {
     format!("\"{}\"", updated_at.timestamp_micros())
 }
 
-/// Strong `ETag` for a row that carries a `version` optimistic-lock counter
-/// (maps, solutions) — exact and monotonic, immune to same-microsecond
-/// timestamp collisions.
+/// Strong `ETag` for a row that carries a `version` optimistic-lock counter —
+/// exact and monotonic, immune to same-microsecond timestamp collisions.
 #[must_use]
 pub fn etag_for_version(version: i32) -> String {
     format!("\"{version}\"")

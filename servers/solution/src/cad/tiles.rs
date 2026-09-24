@@ -187,10 +187,10 @@ pub fn raster_max_zoom(extent: &Extent, image_width: u32, image_height: u32) -> 
     levels.min(target_max_zoom(extent))
 }
 
-/// Rasterize the pyramid for an image background (ADR-028 §7 D2).
+/// Rasterize the pyramid for an image background (ADR-028 §7).
 ///
 /// The picture is placed on the site plane **through the CRS** — scale, Y
-/// orientation, rotation (ADR-064 결정 3), origin — and each tile samples it
+/// orientation, rotation (ADR-064), origin — and each tile samples it
 /// bilinearly under that transform. `extent` is the bounding box of the placed
 /// picture (see `RasterImage::extent_for`); tiles the picture does not reach
 /// stay unrendered, so a rotated or non-square site still produces a sparse
@@ -335,7 +335,7 @@ fn render_raster_tile(
             // Bilinear: a plan scaled down to a tile is otherwise a mess of
             // dropped pixels — thin printed lines vanish entirely at z0 — and
             // a rotated plan needs the interpolation to stay legible at all
-            // (ADR-064 결정 3 「보간」).
+            // (ADR-064).
             tiny_skia::FilterQuality::Bilinear,
             1.0,
             transform,

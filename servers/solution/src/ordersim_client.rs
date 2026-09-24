@@ -1,6 +1,6 @@
 //! Solution → order-sim gRPC — keeping the running simulator's scenario in
-//! step with the simulation domain (ADR-043, the `SyncFleet` idiom's second
-//! consumer).
+//! step with the simulation domain (ADR-043; the same whole-snapshot + hash
+//! idiom as `SyncFleet`).
 //!
 //! What travels is the **active** simulation job — settings plus reservations,
 //! whole, in list order. Order is part of publication determinism (BR-004):
@@ -8,8 +8,8 @@
 //! must move when the order does, unlike the fleet roster's.
 //!
 //! Push goes to `Running(Simulation)` solutions only — a live solution never
-//! reaches the simulator from here, which is the structural half of B33's
-//! ban (the screen and the fleet-side refusal are B33's remainder).
+//! reaches the simulator from here, so a live site cannot be handed a simulated
+//! scenario by this path.
 
 use probe_proto::order::{OrderStep, StepKind};
 use probe_proto::ordersim::order_sim_sync_service_client::OrderSimSyncServiceClient;
@@ -29,7 +29,7 @@ const ORDER_SIM_GRPC_URL: &str = "ORDER_SIM_GRPC_URL";
 /// is explicit (`POST /solutions/{id}/sync-simulation`).
 const ORDER_SIM_CONNECT_TIMEOUT: Duration = Duration::from_secs(3);
 
-/// The active job's execution settings, as stored (ADR-043 slice ①).
+/// The active job's execution settings, as stored (ADR-043).
 #[derive(Debug, sqlx::FromRow)]
 struct JobRow {
     id: Uuid,
@@ -108,7 +108,7 @@ impl ReservationRow {
 }
 
 /// Content hash of the scenario — what lets the simulator answer "same as
-/// before" and makes pushing on every save free (ADR-039 ② idiom).
+/// before" and makes pushing on every save free (the ADR-039 idiom).
 ///
 /// Deliberately **order-preserving**, unlike the fleet roster hash: reordering
 /// reservations reorders the simulator's RNG draws, so two lists with the same
@@ -258,7 +258,7 @@ async fn push(
 ///
 /// `Ok(None)` when no simulator is configured. The caller decides whether the
 /// solution should be pushed at all — this function carries, it does not
-/// judge (판정은 호출자·SQL 의 `Running(Simulation)` 필터가 한다).
+/// judge (the `Running(Simulation)` filter in the caller's query does).
 ///
 /// # Errors
 /// The simulator's message if it is unreachable or refuses the snapshot.
@@ -272,7 +272,7 @@ pub async fn sync_simulation(
         .map_err(|e| format!("order-sim refused SyncSimulation: {}", e.message()))
 }
 
-/// Take the scenario back — **the other half of ADR-070 결정 3**.
+/// Take the scenario back — **the other half of ADR-070**.
 ///
 /// Starting the solution is what starts the simulator, so stopping it has to be
 /// what stops the simulator; `apply_sync` already reads an empty snapshot as
@@ -298,11 +298,11 @@ pub async fn release_simulation(solution_id: Uuid) -> Result<Option<SyncSimOutco
 }
 
 /// Re-sync every `Running(Simulation)` solution after a simulation-domain
-/// write (ADR-039 ⑦ idiom — the hash no-op is the impact analysis).
+/// write (the ADR-039 idiom — the hash no-op is the impact analysis).
 ///
 /// The state filter **is** the live exclusion: `Running(Live)` never matches,
 /// so a live site's simulator — if one were even reachable — cannot be handed
-/// a scenario from here (B33 first half).
+/// a scenario from here.
 ///
 /// Failures are logged, never propagated — the write already committed, and
 /// recovery is the explicit `POST /solutions/{id}/sync-simulation`.
