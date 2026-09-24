@@ -1,5 +1,8 @@
-//! Baseline-data entities (`data_model.md` §2) — one module per table, each
-//! exposing a `routes()` Router with list/get/create/update/delete handlers.
+//! Master-data entities, one module per table or shared concern.
+//!
+//! A table module exposes a `routes()` router with its list, get, create, update and
+//! delete handlers; the app mounts them under `/api/v1`. The helpers below are the
+//! checks and defaults several tables must agree on.
 
 pub mod agent_discovery;
 pub mod audit;
@@ -36,11 +39,11 @@ pub mod work_instruction_packs;
 pub mod world_ir;
 pub mod world_packs;
 
-/// probe-world `Pose` shape check — `{ x, y, theta }` with numeric members.
-/// Shared by the overlay structure validation (node position, port/equipment
-/// pose) and `robot_instances.seed_pose` so the accepted shape cannot drift
-/// between the two write paths (#101 Sage 이월 ④). `path` prefixes the error
-/// (e.g. `zones[3].pose.x must be a number`).
+/// Checks the probe-world `Pose` shape: an object with numeric `x`, `y` and `theta`.
+///
+/// Every write path that stores a pose goes through this one check, so the accepted
+/// shape cannot drift between them. `path` prefixes the error message, e.g.
+/// `zones[3].pose.x must be a number`.
 pub(crate) fn validate_pose_value(
     value: &serde_json::Value,
     path: &str,
@@ -58,10 +61,11 @@ pub(crate) fn validate_pose_value(
     Ok(())
 }
 
-/// The record a unit keeps of its last type swap (ADR-069 — `type_swapped_from`
-/// on `robot_instances` · `payload_instances` · `equipments`): the type it
-/// pointed at before, when, and who. One record, overwritten by the next
-/// swap — there is no undo, one swaps again.
+/// The record a unit keeps of its last type swap (`type_swapped_from`): the type it
+/// pointed at before, when, and by whom. See ADR-069.
+///
+/// One record, overwritten by the next swap. There is no undo; going back is
+/// another swap.
 pub(crate) fn type_swap_record(
     from_id: uuid::Uuid,
     from_name: &str,
@@ -76,7 +80,7 @@ pub(crate) fn type_swap_record(
 }
 
 /// The refusal every swap shares: a unit on a real type does not go back to a
-/// generic one (ADR-069 §4 — the way back to a simulation run is a clone).
+/// generic one. The way back to a simulation run is a clone. See ADR-069.
 pub(crate) fn refuse_real_to_generic(
     from_is_system: bool,
     to_is_system: bool,
@@ -91,8 +95,8 @@ pub(crate) fn refuse_real_to_generic(
     Ok(())
 }
 
-/// Parse and validate a `CellArray` (ADR-066) arriving as JSON — a robot
-/// model's payload slots or an equipment type's port layout.
+/// Parses and validates a `CellArray` arriving as JSON: a robot model's payload
+/// slots or an equipment type's port layout. See ADR-066.
 pub(crate) fn validate_cell_array(
     value: &serde_json::Value,
     field: &str,
@@ -105,11 +109,12 @@ pub(crate) fn validate_cell_array(
     Ok(array)
 }
 
-/// The JSON of an empty `CellArray` — default for the two slot columns.
+/// The JSON of an empty `CellArray`, the default for an omitted cell-array field.
 pub(crate) fn empty_cell_array() -> serde_json::Value {
     serde_json::to_value(probe_world::CellArray::none()).unwrap_or_default()
 }
 
+/// Default JSON value `[]` for optional JSONB array columns.
 pub(crate) fn empty_array() -> serde_json::Value {
     serde_json::json!([])
 }
@@ -119,12 +124,12 @@ pub(crate) fn empty_object() -> serde_json::Value {
     serde_json::json!({})
 }
 
-/// Default solution environment profile (`data_model.md` §2.12).
+/// Default solution environment profile.
 pub(crate) fn default_profile() -> String {
     "SIMULATION".to_owned()
 }
 
-/// Allowed `environment_profile` values (`data_model.md` §2.12).
+/// Allowed `environment_profile` values.
 pub(crate) fn valid_profile(profile: &str) -> bool {
     matches!(profile, "SIMULATION" | "SHADOW" | "CANARY" | "LIVE")
 }

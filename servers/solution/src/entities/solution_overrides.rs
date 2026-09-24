@@ -1,27 +1,25 @@
-//! `solution_overrides` — the live layer of `enabled` (ADR-068, TASK-179 S0).
+//! `solution_overrides`: the live layer of `enabled`. See ADR-068.
 //!
-//! `enabled` is the one attribute a running site changes without a promotion.
-//! Master's case (#194): a piece of equipment goes in for repair and the link
-//! past it has to be cut so robots stop going near it — today that means
-//! editing the layout and promoting, which is a release for a repair.
+//! `enabled` is the one attribute a running site changes without a promotion. When a
+//! piece of equipment goes in for repair, the link past it has to be cut so robots
+//! stop going near it; without this layer that means editing the layout and
+//! promoting, which is a release for a repair.
 //!
-//! So it lives in two layers. The **design value** sits in the overlay, freezes
-//! into the world pack at promotion and changes in the editor; this
-//! **operational override** attaches to the live solution, changes from the
-//! fleet map and takes effect at once. The effective value is the override when
-//! one exists and the design value otherwise, which makes `DELETE` the way back
-//! to the design rather than a second "restore" verb.
+//! So it lives in two layers. The **design value** sits in the overlay, freezes into
+//! the world pack at promotion and changes in the editor; this **operational
+//! override** attaches to the live solution, changes from the fleet map and takes
+//! effect at once. The effective value is the override when one exists and the
+//! design value otherwise, which makes `DELETE` the way back to the design rather
+//! than a second "restore" verb.
 //!
-//! The live overlay is never touched: the world-pack hash stays the identity of
-//! the design, and "지금 꺼진 것 n건" is this list.
+//! The live overlay is never touched: the world-pack hash stays the identity of the
+//! design, and "what is off right now" is this list.
 //!
-//! **Six kinds** (ADR-068 결정 3): zone · node · link · port · equipment ·
-//! robot. Only `robot` has no design layer — robots reach a solution by
-//! assignment, not by layout.
+//! **Six kinds**: zone, node, link, port, equipment and robot. Only `robot` has no
+//! design layer; robots reach a solution by assignment, not by layout.
 //!
-//! **Who and when**: Manager or above (결정 5ⓑ), live solutions only, and every
-//! write lands in `audit_log`. Pushing the change to the Fleet is TASK-179 S1;
-//! this slice owns the record.
+//! **Who and when**: Manager or above, live solutions only, and every write lands in
+//! `audit_log`. Each committed change is then pushed to the running Fleet.
 
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
@@ -39,26 +37,25 @@ use crate::app::AppState;
 use crate::auth::{AuthUser, ClientIp, require_override_write};
 use crate::error::{ApiError, ApiResult};
 
-/// The objects an override may name (ADR-068 결정 3). Mirrored by the DB CHECK
-/// in 0064 — the constraint is the backstop, this is the 422 message.
+/// The objects an override may name. Mirrored by the DB CHECK; the constraint is
+/// the backstop, this gives the 422 message.
 const KINDS: [&str; 6] = ["zone", "node", "link", "port", "equipment", "robot"];
 
 /// One override, as the fleet console lists it.
 #[derive(Debug, Serialize, FromRow, ToSchema)]
 pub struct SolutionOverride {
     pub solution_id: Uuid,
-    /// One of [`KINDS`].
+    /// One of `KINDS`.
     pub kind: String,
     /// What the override names, and it differs by kind.
     ///
-    /// For the five layout objects it is the **overlay object's id** — the uuid
-    /// the editor stamps, which is what the fleet's world IR carries.
+    /// For the five layout objects it is the **overlay object's id**: the uuid the editor
+    /// stamps, which is what the fleet's world IR carries.
     ///
-    /// For a robot it is the **serial number**, not the instance uuid
-    /// (ADR-068 Amendment 2 결정 11). The fleet drops the declared instance id
-    /// and joins its roster on the serial, so an override keyed by uuid would
-    /// be stored here and then match nothing. The serial is also the name an
-    /// order pins a robot by, so the two agree.
+    /// For a robot it is the **serial number**, not the instance uuid. The fleet drops
+    /// the declared instance id and joins its roster on the serial, so an override keyed
+    /// by uuid would be stored here and then match nothing. The serial is also the name
+    /// an order pins a robot by, so the two agree.
     pub object_id: String,
     /// The value that overrides the design one. Usually `false`, but a design
     /// value of `false` can be overridden back on.
@@ -68,13 +65,14 @@ pub struct SolutionOverride {
     /// nothing useful.
     pub reason: Option<String>,
     pub changed_by: Option<Uuid>,
-    /// Derived — the list shows a name, not an id. `NULL` when the account is
-    /// gone; the audit log still has the name it was set under.
+    /// Derived: the list shows a name, not an id. `null` when the account is gone;
+    /// the audit log still has the name it was set under.
     pub changed_by_name: Option<String>,
     pub changed_at: DateTime<Utc>,
 }
 
-/// `PUT` body — the value and, optionally, why.
+/// Body of `PUT /solutions/{id}/overrides/{kind}/{object_id}`: the value and,
+/// optionally, why. A blank `reason` is stored as none.
 #[derive(Debug, Deserialize, ToSchema)]
 pub struct SetOverride {
     pub enabled: bool,
@@ -82,6 +80,7 @@ pub struct SetOverride {
     pub reason: Option<String>,
 }
 
+/// `/solutions/{id}/overrides` routes: the list, and set or clear one override.
 pub fn routes() -> Router<AppState> {
     Router::new()
         .route("/solutions/{id}/overrides", get(list))
@@ -100,8 +99,8 @@ async fn list(
     Path(id): Path<Uuid>,
     _user: AuthUser,
 ) -> ApiResult<Json<Vec<SolutionOverride>>> {
-    // 404 for an unknown solution rather than an empty list — "no overrides"
-    // and "no such solution" are different answers.
+    // 404 for an unknown solution rather than an empty list: "no overrides" and "no
+    // such solution" are different answers.
     fetch_solution(&state, id).await?;
     let rows = sqlx::query_as::<_, SolutionOverride>(
         "SELECT o.solution_id, o.kind, o.object_id, o.enabled, o.reason,
@@ -173,9 +172,10 @@ async fn set(
     )
     .await?;
     tx.commit().await?;
-    // 커밋 뒤에 알린다 — 관제가 받아들였는지가 이 쓰기의 성패를 가르지는 않지만,
-    // 알리지 못하면 화면은 꺼진 것으로 그리면서 로봇은 계속 쓰는 상태가 된다
-    // (그것이 이 작업이 닫는 구멍이다). 그래서 실패는 사유와 함께 경고로 남는다.
+    // Notify after the commit. Whether the fleet accepts it does not decide this
+    // write, but a lost notice would leave the screen drawing the object as off while
+    // robots keep using it, the very gap this layer closes. A failure is therefore
+    // logged as a warning with its reason.
     crate::fleet_client::notify_overrides_changed(&state.pool, id).await;
 
     Ok(Json(read_one(&state, id, kind, &object_id).await?))
@@ -222,7 +222,7 @@ async fn clear(
         .await?;
     }
     tx.commit().await?;
-    // 지운 것이 없으면 알릴 것도 없다 — 라이브 층이 그대로이기 때문이다.
+    // Nothing removed, nothing to notify: the live layer is unchanged.
     if removed > 0 {
         crate::fleet_client::notify_overrides_changed(&state.pool, id).await;
     }
@@ -251,7 +251,7 @@ async fn read_one(
     .ok_or(ApiError::NotFound)
 }
 
-/// Name the vocabulary in the refusal — an unknown kind is a typo or an old
+/// Names the vocabulary in the refusal: an unknown kind is a typo or an old
 /// client, and either way the caller needs to see the six.
 fn check_kind(kind: &str) -> ApiResult<&'static str> {
     KINDS
@@ -302,35 +302,35 @@ pub(crate) struct Carried {
     /// Rows that moved and still point at an object of the new drawing.
     pub kept: u64,
     /// Rows the new drawing has no object for. Deleted, and named here
-    /// (`{kind, object_id, reason}`) so the promotion record still says what
-    /// was off and why (ADR-068 Amendment 3).
+    /// (`{kind, object_id, reason}`) so the promotion record still says what was off and
+    /// why.
     pub dropped: Vec<serde_json::Value>,
 }
 
-/// Hand the overrides to the solution that is taking over the site.
+/// Hands the overrides to the solution that is taking over the site.
 ///
-/// ADR-068 결정 5ⓐ says a re-promotion keeps them: a repair that is not
-/// finished is still not finished under the new design. They **move** rather
-/// than copy — a retired solution's overrides would otherwise show up as a
-/// second "지금 꺼진 것" list that nobody can act on.
+/// A re-promotion keeps them: a repair that is not finished is still not finished
+/// under the new design. They **move** rather than copy; a retired solution's
+/// overrides would otherwise show up as a second "off right now" list that nobody
+/// can act on.
 ///
-/// Object ids survive because a clone copies the overlay verbatim, ids and all.
-/// A row whose object the new drawing does not have — deleted in the editor,
-/// a port key the type no longer declares, an unrelated lineage — is dropped
-/// here (ADR-068 Amendment 3, 결정 15). A live drawing is frozen, so this is
-/// the one moment an object can vanish, and an "off" that points at nothing
-/// would only sit in the list as a bare id. Robots are not drawing objects
-/// (they are named by serial, 결정 11) and are kept regardless.
+/// Object ids survive because a clone copies the overlay verbatim, ids and all. A
+/// row whose object the new drawing does not have (deleted in the editor, a port key
+/// the type no longer declares, an unrelated lineage) is dropped here. A live
+/// drawing is frozen, so this is the one moment an object can vanish, and an "off"
+/// that points at nothing would only sit in the list as a bare id. Robots are not
+/// drawing objects (they are named by serial) and are kept regardless. See ADR-068.
 ///
 /// # Errors
+///
 /// Propagates the transaction's error.
 pub(crate) async fn carry_across_promotion(
     tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
     from: Uuid,
     to: Uuid,
 ) -> ApiResult<Carried> {
-    // The incoming solution was a draft, and a draft cannot hold overrides —
-    // but clearing first makes the move total instead of trusting that.
+    // The incoming solution was a draft, and a draft cannot hold overrides, but
+    // clearing first makes the move total instead of trusting that.
     sqlx::query("DELETE FROM solution_overrides WHERE solution_id = $1")
         .bind(to)
         .execute(&mut **tx)
@@ -342,10 +342,9 @@ pub(crate) async fn carry_across_promotion(
             .execute(&mut **tx)
             .await?
             .rows_affected();
-    // The overlay names its collections by the plural of the kind (`zone` →
-    // `zones` … `equipment` → `equipments`), the same spelling the client's
-    // 「지금 꺼진 것」 list resolves names through. A solution with no overlay
-    // row yet is an empty drawing, so every drawing-object row goes.
+    // The overlay names its collections by the plural of the kind (`zone` to
+    // `zones`, `equipment` to `equipments`). A solution with no overlay row yet is an
+    // empty drawing, so every drawing-object row goes.
     let dropped: Vec<(String, String, Option<String>)> = sqlx::query_as(
         "DELETE FROM solution_overrides AS o
          WHERE o.solution_id = $1 AND o.kind <> 'robot'

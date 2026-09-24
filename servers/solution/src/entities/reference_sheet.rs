@@ -1,26 +1,26 @@
-//! `GET /solutions/{id}/reference-sheet?format=json|csv|xlsx` — the
-//! **integration reference sheet** (TASK-178 S0 ③ · design C 「연동 참조표 내보내기」).
+//! `GET /solutions/{id}/reference-sheet?format=json|csv|xlsx`: the **integration
+//! reference sheet**.
 //!
-//! An upstream system (MES · WMS) that fills order parameters needs the names
-//! and ids a live solution actually runs on: zones · nodes · equipment
-//! placements · ports (key · direction · alias) · payload types · the `{slot}`
-//! names each job template expects. This route hands all of that out in one
-//! file so nobody transcribes ids off a screen.
+//! An upstream system (MES, WMS) that fills order parameters needs the names and ids a
+//! solution actually runs on: zones, nodes, equipment placements, ports (key,
+//! direction, alias), payload types, and the `{slot}` names each job template
+//! expects. This route hands all of that out in one file so nobody transcribes ids
+//! off a screen.
 //!
-//! **Every lifecycle exports** (#195 D9 — the Master's point: the sheet goes to
-//! other teams *before* go-live, so waiting for live defeats it). The header
-//! carries the lifecycle and the overlay version so a reader knows whether the
-//! names are pre-promotion values; the console says the same next to the button.
+//! **Every lifecycle exports**: the sheet goes to other teams *before* go-live, so
+//! waiting for live would defeat it. The header carries the lifecycle and the overlay
+//! version so a reader knows whether the names are pre-promotion values.
 //!
-//! Scope of the master-data sections: payload types are a global catalogue
-//! (no organization label — ADR-030 threads the label through instances, not
-//! types); job templates follow the solution's organization when it has one
-//! (`job_template_pins` is not written yet — when it is, the pins narrow this).
+//! Scope of the master-data sections: payload types are a global catalogue (the
+//! organization label goes on instances, not types; see ADR-030). Job templates are
+//! every template of the solution's organization, or every template when the
+//! solution has none; the sheet does not narrow them to the templates the solution
+//! declares or pins.
 //!
 //! Formats: `json` = the [`ReferenceSheet`] object; `csv` = **one file** with a
-//! `section` column first (UTF-8 BOM + CRLF + RFC 4180 quoting — the same rules
-//! the console's own CSV export uses, so Excel opens Korean headers intact);
-//! `xlsx` = one sheet per section.
+//! `section` column first (UTF-8 BOM, CRLF and RFC 4180 quoting, the same rules as
+//! the console's own CSV export, so Excel opens non-ASCII text intact); `xlsx` = one
+//! sheet per section.
 
 use std::collections::HashMap;
 
@@ -36,6 +36,8 @@ use super::solutions::{Solution, fetch as fetch_solution};
 use crate::app::AppState;
 use crate::error::{ApiError, ApiResult};
 
+/// The names and ids an upstream system needs to fill order parameters for one
+/// solution, one list per section.
 #[derive(Debug, Serialize, ToSchema)]
 pub struct ReferenceSheet {
     pub solution: SheetSolution,
@@ -47,6 +49,7 @@ pub struct ReferenceSheet {
     pub job_templates: Vec<SheetJobTemplate>,
 }
 
+/// The solution the sheet describes.
 #[derive(Debug, Serialize, ToSchema)]
 pub struct SheetSolution {
     pub id: Uuid,
@@ -58,10 +61,11 @@ pub struct SheetSolution {
     pub lifecycle: String,
     /// Overlay revision the sections were read from (0 = nothing drawn yet).
     pub overlay_version: i32,
-    /// The promotion artifact this sheet describes (ADR-067) — absent on a draft.
+    /// The promotion artifact this sheet describes; absent on a draft. See ADR-067.
     pub world_pack_hash: Option<String>,
 }
 
+/// A zone of the solution's overlay.
 #[derive(Debug, Serialize, ToSchema)]
 pub struct SheetZone {
     pub id: String,
@@ -70,6 +74,7 @@ pub struct SheetZone {
     pub enabled: bool,
 }
 
+/// A node of the solution's overlay.
 #[derive(Debug, Serialize, ToSchema)]
 pub struct SheetNode {
     pub id: String,
@@ -77,11 +82,13 @@ pub struct SheetNode {
     pub enabled: bool,
 }
 
+/// An equipment placement of the solution's overlay.
 #[derive(Debug, Serialize, ToSchema)]
 pub struct SheetEquipment {
     /// Placement id — what ports and orders name.
     pub id: String,
-    /// Unit name from master data (or the legacy label on the placement).
+    /// Unit name from master data, or the placement's own label when it references
+    /// no unit.
     pub name: Option<String>,
     /// Master-data unit (`equipments.id`) when the placement references one.
     pub equipment_id: Option<Uuid>,
@@ -90,26 +97,30 @@ pub struct SheetEquipment {
     pub enabled: bool,
 }
 
+/// A port of the solution's overlay.
 #[derive(Debug, Serialize, ToSchema)]
 pub struct SheetPort {
     /// Port key — the order parameter value.
     pub id: String,
-    /// Alias (`Port.label`, copied from the unit's cell array).
+    /// Alias (`Port.label`), filled from the unit's cell array.
     pub alias: Option<String>,
-    /// `In` · `Out` · `Both`.
+    /// `In`, `Out` or `Both`.
     pub direction: String,
     pub equip_id: Option<String>,
     pub node_id: Option<String>,
     pub level: Option<i64>,
+    /// The placement's override when set, else the unit's design value.
     pub enabled: bool,
 }
 
+/// A payload type from the global catalogue.
 #[derive(Debug, Serialize, ToSchema)]
 pub struct SheetPayloadType {
     pub id: Uuid,
     pub name: String,
 }
 
+/// A job template with the slots an order must fill.
 #[derive(Debug, Serialize, ToSchema)]
 pub struct SheetJobTemplate {
     pub id: Uuid,
@@ -122,10 +133,10 @@ pub struct SheetJobTemplate {
 #[derive(Debug, Serialize, ToSchema)]
 pub struct SheetSlot {
     pub name: String,
-    /// The step's `kind` (`Primitive` · `PackRef`).
+    /// The step's `kind` (`Primitive` or `PackRef`).
     pub step_kind: Option<String>,
-    /// The step target the slot sits in, e.g. `{from_port}` — what shape of
-    /// value it wants is read off the target (ADR-060 slots stay names).
+    /// The step target the slot sits in, e.g. `{from_port}`. Slots stay names
+    /// (ADR-060), so what shape of value a slot wants is read off its target.
     pub target: String,
 }
 
@@ -165,7 +176,8 @@ impl Format {
     }
 }
 
-/// `GET /solutions/{id}/reference-sheet` — see the module docs.
+/// `GET /solutions/{id}/reference-sheet`: see the module docs. `format` defaults
+/// to `json`; a value other than `json`, `csv` or `xlsx` is refused.
 pub(crate) async fn export(
     State(state): State<AppState>,
     Path(id): Path<Uuid>,
@@ -180,9 +192,9 @@ pub(crate) async fn export(
         Format::Csv => csv(&sheet).into_bytes(),
         Format::Xlsx => xlsx(&sheet)?,
     };
-    // ASCII-only file name on purpose: the console names the download after
-    // the solution itself; a header carrying Korean would need RFC 5987 and
-    // buys nothing here.
+    // ASCII-only file name on purpose: the console names the download after the
+    // solution itself, and a header carrying non-ASCII would need RFC 5987 for
+    // nothing.
     Response::builder()
         .header(header::CONTENT_TYPE, format.content_type())
         .header(
@@ -229,7 +241,8 @@ async fn collect(state: &AppState, solution: &Solution) -> ApiResult<ReferenceSh
     .fetch_optional(&state.pool)
     .await?
     .unwrap_or((Value::Null, 0));
-    // 별칭 · `enabled` 는 개체 포트의 사실이라 읽을 때 채워진다(ADR-066 Amendment 2).
+    // Aliases and `enabled` are facts of the unit's ports, so they are filled in on
+    // read. See ADR-066.
     super::overlays::enrich(&state.pool, &mut overlay).await?;
     let refs = super::overlays::equipment_refs(&overlay);
     let units = if refs.is_empty() {
@@ -345,8 +358,8 @@ fn ports_of(overlay: &Value) -> Vec<SheetPort> {
             equip_id: text(p, "equip_id"),
             node_id: text(p, "node_id"),
             level: p.get("level").and_then(Value::as_i64),
-            // 포트는 두 층이다 — 배치 오버라이드 ?? 개체 설계값
-            // (ADR-066 Amendment 3 결정 16).
+            // A port has two layers: the placement's override, else the unit's design
+            // value. See ADR-066.
             enabled: super::overlays::port_enabled(p),
         })
         .collect()
@@ -367,9 +380,8 @@ fn enabled(item: &Value) -> bool {
     item.get("enabled").and_then(Value::as_bool).unwrap_or(true)
 }
 
-/// Distinct `{name}` slots across the skeleton's step targets, first
-/// appearance wins — the same scan `job_templates::skeleton_placeholders`
-/// does, kept here with the step that carries each slot.
+/// Distinct `{name}` slots across the skeleton's step targets, first appearance
+/// wins, each with the step that carries it.
 fn slots_of(skeleton: &Value) -> Vec<SheetSlot> {
     let mut out: Vec<SheetSlot> = Vec::new();
     let Some(steps) = skeleton.as_array() else {
@@ -410,8 +422,8 @@ const CSV_HEADER: [&str; 11] = [
     "detail",
 ];
 
-/// RFC 4180 cell: quote when the value holds a comma, a quote, or a line
-/// break; double inner quotes. Mirrors `client/src/features/fleet/fleetExport.ts`.
+/// RFC 4180 cell: quote when the value holds a comma, a quote or a line break;
+/// double inner quotes.
 fn csv_cell(value: &str) -> String {
     if value.contains([',', '"', '\n', '\r']) {
         format!("\"{}\"", value.replace('"', "\"\""))
@@ -436,11 +448,9 @@ fn flag(value: bool) -> String {
     if value { "true" } else { "false" }.to_owned()
 }
 
-/// One file, `section` first. UTF-8 BOM so Excel reads Korean headers; CRLF
-/// line ends per RFC 4180.
-/// First data row of the CSV — the sheet's own header, so a reader sees the
-/// lifecycle before any name (`kind` = lifecycle · `version` = solution version ·
-/// `detail` = overlay revision + pack hash).
+/// First data row of the CSV: the sheet's own header, so a reader sees the
+/// lifecycle before any name (`kind` = lifecycle, `version` = solution version,
+/// `detail` = overlay revision and pack hash).
 fn solution_row(s: &SheetSolution) -> Vec<String> {
     let blank = String::new();
     vec![
@@ -462,7 +472,10 @@ fn solution_row(s: &SheetSolution) -> Vec<String> {
     ]
 }
 
-// One section per loop, eleven fixed columns — splitting it would hide the column order.
+/// One file, `section` first. UTF-8 BOM so Excel reads non-ASCII text; CRLF line
+/// ends per RFC 4180.
+// One section per loop, eleven fixed columns: splitting it would hide the column
+// order.
 #[allow(clippy::too_many_lines)]
 fn csv(sheet: &ReferenceSheet) -> String {
     let mut lines: Vec<String> = vec![csv_row(
@@ -568,11 +581,11 @@ fn csv(sheet: &ReferenceSheet) -> String {
     format!("\u{FEFF}{}\r\n", lines.join("\r\n"))
 }
 
-/// One worksheet per section. Sheet names are ASCII (Excel's 31-char limit and
-/// the console's locale both stay out of the file).
-// RATIONALE: the seven sheets and their column contracts are listed in one
-// place on purpose — splitting them across helpers would hide which columns
-// an integrator gets, which is the whole point of this file.
+/// One worksheet per section. Sheet names are ASCII, which keeps them within
+/// Excel's 31-character limit and keeps the console's locale out of the file.
+// The seven sheets and their column contracts are listed in one place on
+// purpose: splitting them across helpers would hide which columns an integrator
+// gets, which is the whole point of this file.
 #[allow(clippy::too_many_lines)]
 fn xlsx(sheet: &ReferenceSheet) -> ApiResult<Vec<u8>> {
     use rust_xlsxwriter::Workbook;
@@ -759,7 +772,7 @@ mod tests {
             },
             zones: vec![SheetZone {
                 id: "z1".into(),
-                name: Some("작업 \"A\"".into()),
+                name: Some("Work \"A\"".into()),
                 taxonomy: Some("work".into()),
                 enabled: true,
             }],
@@ -767,7 +780,7 @@ mod tests {
             equipments: vec![],
             ports: vec![SheetPort {
                 id: "pl-1-A1".into(),
-                alias: Some("좌측 입고구".into()),
+                alias: Some("Left inbound".into()),
                 direction: "In".into(),
                 equip_id: Some("pl-1".into()),
                 node_id: Some("N1".into()),
@@ -777,7 +790,7 @@ mod tests {
             payload_types: vec![],
             job_templates: vec![SheetJobTemplate {
                 id: Uuid::nil(),
-                name: "밀크런".into(),
+                name: "Milk run".into(),
                 version: 2,
                 slots: slots_of(&json!([
                     { "kind": "Primitive", "target": "{from_port}" },
@@ -801,11 +814,11 @@ mod tests {
             lines[1],
             "solution,00000000-0000-0000-0000-000000000000,\"line, 1\",live,,,,,,3,overlay v2 · world_pack abc"
         );
-        assert_eq!(lines[2], "zone,z1,\"작업 \"\"A\"\"\",work,,,,,true,,");
-        assert_eq!(lines[3], "port,pl-1-A1,좌측 입고구,,In,pl-1,N1,0,false,,");
+        assert_eq!(lines[2], "zone,z1,\"Work \"\"A\"\"\",work,,,,,true,,");
+        assert_eq!(lines[3], "port,pl-1-A1,Left inbound,,In,pl-1,N1,0,false,,");
         assert_eq!(
             lines[4],
-            "job_template_slot,from_port,밀크런,Primitive,,00000000-0000-0000-0000-000000000000,,,,2,{from_port}"
+            "job_template_slot,from_port,Milk run,Primitive,,00000000-0000-0000-0000-000000000000,,,,2,{from_port}"
         );
         assert_eq!(lines.len(), 6, "{out}");
     }

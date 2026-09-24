@@ -1,22 +1,25 @@
-//! `simulation_jobs` + `simulation_reservations` — 시뮬레이션 작업 도메인
-//! (ADR-043, TASK-158 ①).
+//! `simulation_jobs` and `simulation_reservations`: the simulation job domain. See
+//! ADR-043.
 //!
-//! order-sim 의 예약(발행 규칙)·실행 설정을 Solution DB 의 1급 도메인으로 올린다
-//! — 참조키 = 솔루션, 잡은 솔루션당 N개(시나리오) + **활성 1**. push
-//! (`SyncSimulation`, TASK-158 ②)는 활성 잡만 나가므로 비활성 시나리오 편집은
-//! 시뮬레이터에 닿지 않는다.
+//! The order simulator's reservations (publication rules) and run settings are
+//! first-class data in the Solution database, keyed by solution. A solution has any
+//! number of jobs (scenarios), at most one of them active. The push
+//! (`SyncSimulation`) sends only the active job, so editing an inactive scenario does
+//! not reach the simulator.
 //!
-//! 예약 행은 order-sim `Schedule` 의 전수 사상이다(#135 ⓪ 실사). `position` 은
-//! 표시 순서이자 **발행 결정론의 일부** — order-sim 의 시드 RNG 가 예약 순서대로
-//! 소모되므로(BR-004) 순서가 바뀌면 같은 시드도 다른 발행이 된다.
+//! A reservation row maps the order simulator's `Schedule` field for field.
+//! `position` is the display order and **part of publication determinism**: the
+//! simulator's seeded RNG is consumed in reservation order, so reordering makes the
+//! same seed publish differently.
 //!
-//! 전 메서드(읽기 포함)가 Developer/Administrator 게이트 뒤에 있다 — IA-Q9
-//! (#131): 시뮬레이션 표면은 읽기·제어 동일 등급. 기준정보의 "읽기 개방" 관례와
-//! 다른 이유가 이것이라 `require_master_write` 그룹 밖에 마운트된다.
+//! Every method, reads included, needs Administrator or above: the simulation
+//! surface has one grade for reading and control. That is why these routes are
+//! mounted outside the `require_master_write` group, whose reads are open.
 //!
-//! 모든 변이는 커밋 뒤 `resync_simulation_solutions` 를 부른다(ADR-039 ⑦ 관용구)
-//! — 해시 no-op 이 영향 분석을 대신하므로 비활성 시나리오 편집은 싼 왕복 한 번이고,
-//! 라이브 솔루션은 그 함수의 `Running(Simulation)` SQL 필터가 구조로 제외한다(B33).
+//! Every mutation calls `resync_simulation_solutions` after commit. The hash no-op
+//! stands in for an impact analysis, so editing an inactive scenario costs one cheap
+//! round trip, and live solutions are excluded by that function's
+//! `Running(Simulation)` filter. See ADR-039.
 
 use std::collections::HashMap;
 
@@ -48,30 +51,32 @@ const SPEC: ListSpec = ListSpec {
     filter_like: &["name"],
 };
 
-/// Step kinds a reservation may dictate (ADR-037). Mirrors the order-sim →
-/// proto mapping, which folds *unknown* kinds into `move` silently — this
-/// closed list at the editing surface is what keeps a typo from becoming a
-/// surprise `move`.
+/// Step kinds a reservation may dictate (ADR-037). The order simulator's mapping
+/// to proto folds *unknown* kinds into `move` silently; this closed list at the
+/// editing surface keeps a typo from becoming a surprise `move`.
 const STEP_KINDS: [&str; 4] = ["move", "pick", "drop", "work_instruction"];
 
+/// A simulation job (scenario) of one solution.
 #[derive(Debug, Serialize, FromRow, ToSchema)]
 pub struct SimulationJob {
     pub id: Uuid,
     pub solution_id: Uuid,
     pub name: String,
-    /// Exactly one job per solution may be active — the push target (TASK-158 ②).
+    /// At most one job per solution is active: the one the push sends.
     pub active: bool,
-    /// Speed multiplier (구 `ORDER_SIM_RATE`).
+    /// Speed multiplier; `10` runs a 10-minute cycle in 1 minute.
     pub rate: f64,
-    /// RNG seed (구 `ORDER_SIM_SEED`) — 재현 = seed + snapshot (BR-004).
+    /// RNG seed. The seed plus the reservation snapshot reproduces a run.
     pub seed: i64,
-    /// Share of publications withdrawn on purpose (구 `ORDER_SIM_CANCEL_RATE`).
+    /// Share of publications withdrawn on purpose, `0..=1`.
     pub cancel_rate: f64,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
     pub version: i32,
 }
 
+/// Body of `POST /simulation-jobs`. `rate` defaults to 1.0, `seed` to 1 and
+/// `cancel_rate` to 0; a new job starts inactive.
 #[derive(Debug, Deserialize, ToSchema)]
 pub struct CreateSimulationJob {
     pub solution_id: Uuid,
@@ -84,6 +89,7 @@ pub struct CreateSimulationJob {
     pub cancel_rate: f64,
 }
 
+/// Body of `PUT /simulation-jobs/{id}`.
 #[derive(Debug, Deserialize, ToSchema)]
 pub struct UpdateSimulationJob {
     pub name: String,
@@ -100,6 +106,7 @@ fn default_seed() -> i64 {
     1
 }
 
+/// One publication rule of a simulation job.
 #[derive(Debug, Serialize, FromRow, ToSchema)]
 pub struct SimulationReservation {
     pub id: Uuid,
@@ -117,9 +124,11 @@ pub struct SimulationReservation {
     #[serde(rename = "limit")]
     pub limit_count: Option<i64>,
     pub paused: bool,
-    /// Extra data the station sends with every order (ADR-036) — object or null.
+    /// Extra data the station sends with every order: an object or `null`. See
+    /// ADR-036.
     pub extra_json: Option<Value>,
-    /// Dictated step sequence (ADR-037); `[]` = 발행 모드 A.
+    /// Dictated step sequence (ADR-037); `[]` = the fleet plans the move from origin
+    /// to destination itself.
     pub steps: Value,
     /// Display order **and** publication determinism (see module doc).
     pub position: i32,
@@ -128,6 +137,8 @@ pub struct SimulationReservation {
     pub version: i32,
 }
 
+/// Body of `POST /simulation-jobs/{id}/reservations` and of
+/// `PUT /simulation-reservations/{id}`.
 #[derive(Debug, Deserialize, ToSchema)]
 pub struct UpsertSimulationReservation {
     pub name: String,
@@ -152,8 +163,9 @@ pub struct UpsertSimulationReservation {
     pub position: Option<i32>,
 }
 
-/// 실행 설정 검증 — order-sim 의 env 파서와 같은 규칙(양수 `rate` · 0..=1
-/// `cancel_rate`)이 저장 시점에 걸린다. DB CHECK 는 최후의 벨트, 여기는 422 메시지.
+/// Run-setting checks: the order simulator's env parser rules (positive `rate`,
+/// `cancel_rate` in `0..=1`) plus a non-negative seed, applied when saved. The DB
+/// CHECK is the last belt; this gives the 422 message.
 fn validate_job(name: &str, rate: f64, seed: i64, cancel_rate: f64) -> ApiResult<()> {
     if name.trim().is_empty() {
         return Err(ApiError::Validation("name must not be empty".to_owned()));
@@ -174,9 +186,10 @@ fn validate_job(name: &str, rate: f64, seed: i64, cancel_rate: f64) -> ApiResult
     Ok(())
 }
 
-/// 예약 검증 — order-sim `ScheduleError` 의 사상(Incomplete·ZeroPeriod) + 스텝
-/// kind 닫힌 어휘 + `extra_json` 은 객체(ADR-036: Fleet 이 비객체를 거부하는
-/// 규칙의 편집 표면판).
+/// Reservation checks: the order simulator's `ScheduleError` cases (incomplete
+/// rule, zero period), the closed step-kind vocabulary, and `extra_json` as an object
+/// (the editing-surface side of the rule by which Fleet refuses a non-object; see
+/// ADR-036).
 fn validate_reservation(body: &UpsertSimulationReservation) -> ApiResult<()> {
     for (field, value) in [
         ("name", &body.name),
@@ -237,10 +250,10 @@ fn validate_reservation(body: &UpsertSimulationReservation) -> ApiResult<()> {
     Ok(())
 }
 
-/// `/simulation-jobs` + `/simulation-reservations` routes.
+/// `/simulation-jobs` and `/simulation-reservations` routes.
 ///
-/// Mounted **outside** the `require_master_write` group: that middleware lets
-/// GET through, and this domain gates reads too (IA-Q9 — module doc).
+/// Mounted **outside** the `require_master_write` group: that middleware lets GET
+/// through, and this domain gates reads too (see the module docs).
 pub fn routes() -> Router<AppState> {
     Router::new()
         .route("/simulation-jobs", get(list).post(create))
@@ -495,9 +508,9 @@ async fn deactivate(
     Ok(json_with_version_etag(row.version, row))
 }
 
-/// The whole ordered set, not a page — the edit surface reads and the snapshot
-/// push (TASK-158 ②) sends a job's reservations as one unit, and the set is
-/// bounded by site size (발행 스테이션 수), not robot count.
+/// The whole ordered set, not a page: the edit surface reads and the snapshot push
+/// sends a job's reservations as one unit, and the set is bounded by the number of
+/// publishing stations, not by robot count.
 async fn list_reservations(
     State(state): State<AppState>,
     Path(id): Path<Uuid>,

@@ -1,17 +1,19 @@
-//! `organizations` — organization master data (`domain_model.md` §Organization).
+//! `organizations`: organization master data, the directory of companies.
 //!
-//! **회사 명부다** (ADR-030 Amendment 1). 한 행이 두 역할로 불린다 —
-//! `organization_id` 는 *"누가 갖고 있나"*(소유자), `manufacturer_id` 는 *"누가
-//! 만들었나"*(제조사). **같은 회사가 둘을 겸할 수 있어** 표가 하나인 것이고, 그래서
-//! 소유자 선택기에서 제조사를 거르지 않는다.
+//! One row answers to two roles: `organization_id` says who owns a thing and
+//! `manufacturer_id` says who built it. The same company can be both, which is why
+//! there is one table, and why the owner picker does not filter manufacturers out.
+//! See ADR-030.
 //!
-//! **격리·권한·과금 경계가 아니다** — 어떤 쿼리도 조직으로 행을 숨기지 않고, 접근
-//! 통제는 전적으로 사용자 역할이 한다(ADR-030 §Decision 1, Amendment 가 뜻만 좁히고
-//! 집행은 그대로 뒀다). 조직 참조는 오직 **필터링 편의**를 위해 존재한다.
+//! It is **not** an isolation, permission or billing boundary. No query hides rows by
+//! organization, and access control is entirely the user's role; the references
+//! exist for filtering only.
 //!
-//! **소유자**는 현장·고객 데이터 9종(개체 층)에 붙고 벤더 카탈로그에는 안 붙는다 —
-//! 로봇·운반물은 **개체(instance)** 에만 붙는다. **제조사**는 반대로 카탈로그 층
-//! 3종(로봇 모델 · 설비 · SW 계열)에 붙는다. 상세는 [`REFERENCING_TABLES`].
+//! The owner goes on the site-side instance layer (ten tables, users and solutions
+//! included), never on a vendor catalogue entry, so robots and payloads carry it on
+//! their instances only. The manufacturer goes the other way, on the three catalogue
+//! tables (robot models, equipment types, software packages).
+//! `REFERENCING_TABLES` lists both.
 
 use std::collections::HashMap;
 
@@ -40,15 +42,14 @@ const SPEC: ListSpec = ListSpec {
     filter_like: &["name", "code"],
 };
 
-/// Every reference to an organization — `(table, console label, column)` —
-/// across **both of its roles** (ADR-030 Amendment 1): `organization_id` says
-/// who owns it, `manufacturer_id` says who built it. This list is the single
-/// source for both the reference summary and the delete guard — a new reference
-/// added in one place and not the other would make the guard silently
-/// incomplete, which is the failure mode that deletes data behind a "nothing
-/// references this" screen.
+/// Every reference to an organization, as `(table, console label, column)`,
+/// across **both of its roles**: `organization_id` says who owns it,
+/// `manufacturer_id` says who built it. This list is the single source for both the
+/// reference summary and the delete guard. A reference added in one place and not
+/// the other would make the guard silently incomplete, which is the failure mode
+/// that deletes data behind a "nothing references this" screen.
 const REFERENCING_TABLES: [(&str, &str, &str); 13] = [
-    // ── 소유자 (organization_id) ──
+    // Owner (`organization_id`).
     ("users", "users", "organization_id"),
     ("maps", "maps", "organization_id"),
     ("robot_instances", "robot_instances", "organization_id"),
@@ -61,22 +62,24 @@ const REFERENCING_TABLES: [(&str, &str, &str); 13] = [
     ),
     ("job_templates", "job_templates", "organization_id"),
     ("solutions", "solutions", "organization_id"),
-    // ADR-046 — 소프트웨어 3층 중 **소유자**가 붙는 것은 설치본뿐이다. 이 행이 있어야
-    // *"이 조직에서 무엇이 도는가"* 가 통계 카드에 서고, 도는 것이 남은 조직을
-    // 지우려는 시도가 막힌다.
+    // Of the three software layers only the installed instance has an owner. This
+    // row puts *"what runs in this organization"* on the statistics card, and refuses
+    // deleting an organization that still has something running. See ADR-046.
     ("sw_instances", "sw_instances", "organization_id"),
-    // ADR-063 — 규약은 고객사 조직이 소유한다(표준 템플릿은 소유자 없음).
+    // A protocol is owned by the customer organization; the standard templates have
+    // no owner. See ADR-063.
     ("protocols", "protocols", "organization_id"),
-    // ── 제조사 (manufacturer_id) — 카탈로그 층 ──
+    // Manufacturer (`manufacturer_id`): the catalogue layer.
     //
-    // 같은 명부의 다른 역할이라 `equipments` 가 두 번 나온다. 라벨이 갈라져 있어야
-    // 거부 다이얼로그가 *"소유한 설비 3"* 과 *"만든 설비 12"* 를 따로 말한다.
+    // The labels carry a `_manufacturer` suffix so the refusal dialog tells *"owns 3
+    // equipment"* apart from *"built 12 equipment types"*.
     (
         "robot_models",
         "robot_models_manufacturer",
         "manufacturer_id",
     ),
-    // ADR-062 — 제조사는 타입(레퍼런스)이 든다. 개체는 소유 조직만.
+    // The manufacturer sits on the equipment type (the reference), not on the unit;
+    // a unit only has an owner. See ADR-062.
     (
         "equipment_types",
         "equipment_types_manufacturer",
@@ -90,29 +93,32 @@ const REFERENCING_TABLES: [(&str, &str, &str); 13] = [
 /// the history of what wore it.
 pub(crate) const ORG_STATES: [&str; 2] = ["Active", "Inactive"];
 
+/// An organization as the list and detail reads return it.
 #[derive(Debug, Serialize, FromRow, ToSchema)]
 pub struct Organization {
     pub id: Uuid,
     pub name: String,
     pub code: Option<String>,
-    /// Free-text site / building (0048 renamed from `contact` — who to call
-    /// lives on users).
+    /// Free-text site or building. Who to call lives on users.
     pub location: Option<String>,
-    /// One line for the reader of the card (0048 renamed from `notes`).
+    /// One line for the reader of the card.
     pub description: Option<String>,
-    /// `Active` | `Inactive` — see [`ORG_STATES`].
+    /// `Active` | `Inactive` — see `ORG_STATES`.
     pub state: String,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
 }
 
+/// Body of `POST /organizations` and of `PUT /organizations/{id}`, which replaces
+/// the whole row.
 #[derive(Debug, Deserialize, ToSchema)]
 pub struct UpsertOrganization {
     pub name: String,
     pub code: Option<String>,
     pub location: Option<String>,
     pub description: Option<String>,
-    /// Omitted on create means `Active`; a label nobody asked to retire is live.
+    /// Omitted means `Active`, on update too; a label nobody asked to retire is
+    /// live.
     pub state: Option<String>,
 }
 
@@ -138,7 +144,7 @@ pub struct ReferenceCount {
     pub count: i64,
 }
 
-/// `/organizations` CRUD routes.
+/// `/organizations` routes: CRUD and the reference summary.
 pub fn routes() -> Router<AppState> {
     Router::new()
         .route("/organizations", get(list).post(create))
@@ -173,8 +179,8 @@ async fn reference_counts(
     pool: &sqlx::PgPool,
     id: Uuid,
 ) -> Result<OrganizationReferences, sqlx::Error> {
-    // Table names are `&'static` literals from REFERENCING_TABLES — never
-    // caller input — which is the same rule `ListSpec` follows for SQL text.
+    // Table names are `&'static` literals from `REFERENCING_TABLES`, never caller
+    // input: the same rule `ListSpec` follows for SQL text.
     let selects: Vec<String> = REFERENCING_TABLES
         .iter()
         .map(|(table, label, column)| {
@@ -284,11 +290,10 @@ async fn delete(
 ) -> ApiResult<StatusCode> {
     let expected = expected_updated_at(&headers)?;
 
-    // Checked before the DELETE rather than left to the FK: the constraint
-    // violation names one table and stops, so the operator would clear a
-    // reference, retry, and be refused again by the next one. The counts also
-    // become the dialog's text — "cannot delete" with no subject sends people
-    // hunting through nine screens (#111: 빈칸 대신 사유).
+    // Checked before the DELETE rather than left to the FK: the constraint violation
+    // names one table and stops, so the operator would clear a reference, retry, and be
+    // refused again by the next one. The counts also become the dialog's text;
+    // "cannot delete" with no subject sends people hunting through every screen.
     let refs = reference_counts(&state.pool, id).await?;
     if refs.total > 0 {
         let detail = refs

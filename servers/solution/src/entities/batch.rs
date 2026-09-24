@@ -1,8 +1,8 @@
-//! Batch instance creation (design 2nd revision ③, TASK-176).
+//! Batch instance creation: a prefix, a start number and a count give `count`
+//! serials, all inserted in one transaction or none at all.
 //!
-//! Prefix + start number + count → `count` serials, all inserted in one
-//! transaction or none at all. The contract every instance kind shares lives
-//! here; the per-table insert stays with the table.
+//! The contract every instance kind shares lives here; the per-table insert stays
+//! with the table.
 
 use serde::Deserialize;
 use utoipa::ToSchema;
@@ -13,13 +13,16 @@ use crate::error::{ApiError, ApiResult};
 /// anything past this is a typo in `count`.
 pub const MAX_BATCH: u32 = 500;
 
-/// How serials are generated. `digits` zero-pads the running number; when
-/// omitted it is the width `start_no` was typed with (`start_no = 7, count = 3`
-/// → `7, 8, 9`; the operator who wants `007` passes `digits: 3`).
+/// How batch serials are generated.
 ///
-/// `serial_prefix` is the operator's choice; a caller that has none (an API
-/// client with nobody to ask) leaves it out and the solution-wide default from
-/// [`super::settings`] applies (Master #190 verdict 8).
+/// Each serial is the prefix followed by the running number, zero-padded to at least
+/// `digits` characters. When `digits` is omitted the width is the digit count of
+/// `start_no` (`start_no = 7, count = 3` gives `7, 8, 9`; pass `digits: 3` for
+/// `007`). A number wider than that keeps all its digits (`98, 99, 100`).
+///
+/// `count` is 1 to 500. `serial_prefix` is optional: when it is omitted or blank the
+/// server's default applies (for robots the model's own prefix first, then the
+/// solution-wide setting), and the batch is refused when neither exists.
 #[derive(Debug, Clone, Deserialize, ToSchema)]
 pub struct SerialSpec {
     #[serde(default)]

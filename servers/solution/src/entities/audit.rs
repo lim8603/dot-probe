@@ -1,9 +1,8 @@
-//! `audit_log` writes + per-target reads (`data_model.md` §2.14).
+//! `audit_log` writes and per-target reads.
 //!
-//! The table existed since TASK-016 but nothing wrote to it; TASK-058E wires
-//! solution lifecycle transitions (start/stop/promote/retire/clone) through
-//! [`record`] so the solution detail view has a real history source. Other
-//! target types can adopt the same helper later.
+//! A change worth a governance trail appends a row through `record`, inside the
+//! same transaction as the change itself; `for_target` reads one target's history
+//! back, newest first.
 
 use chrono::{DateTime, Utc};
 use serde::Serialize;
@@ -24,10 +23,11 @@ pub struct AuditEntry {
     pub created_at: DateTime<Utc>,
 }
 
-/// Append one audit row. Generic over the executor so callers can write inside
-/// the same transaction as the state change they are recording. `ip` is the
-/// best-effort client address ([`crate::auth::ClientIp`]) — the column existed
-/// since 0014 but was never written until #101 (B3).
+/// Appends one audit row.
+///
+/// Generic over the executor so a caller can write inside the same transaction as
+/// the state change it records. `ip` is the best-effort client address
+/// ([`crate::auth::ClientIp`]); `None` when it is unknown.
 pub(crate) async fn record<'e, E>(
     executor: E,
     user_id: Uuid,

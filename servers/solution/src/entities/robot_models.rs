@@ -1,4 +1,5 @@
-//! `robot_models` — robot model master data (`data_model.md` §2.4).
+//! `robot_models`: robot model master data, the vendor catalogue entry a robot
+//! instance points at.
 
 use std::collections::HashMap;
 
@@ -24,7 +25,8 @@ use crate::page::{
 };
 
 const SPEC: ListSpec = ListSpec {
-    // `robot_model_rows` (0070) = `robot_models` + `instance_count` + `solution_count`; writes go to the table.
+    // `robot_model_rows` is `robot_models` plus `instance_count` and `solution_count`;
+    // writes go to the table.
     table: "robot_model_rows",
     sortable: &[
         "name",
@@ -33,8 +35,8 @@ const SPEC: ListSpec = ListSpec {
         "created_at",
         "updated_at",
     ],
-    // 제조사는 **조직처럼** 거른다 (ADR-030 Amendment 1) — 자유 문자열이던 시절의
-    // 텍스트 검색이 콤보 선택으로 바뀐다. 이름은 `organizations` 가 든다.
+    // The manufacturer is filtered like an organization, by id; its name lives in
+    // `organizations`. See ADR-030.
     filter_exact: &[
         ("robot_type", ExactKind::Text),
         ("robot_kind", ExactKind::Text),
@@ -44,10 +46,11 @@ const SPEC: ListSpec = ListSpec {
     filter_like: &["name"],
 };
 
-/// The seven robot kinds one combo offers (design 3rd revision 4.2, 0056).
-/// The **family** derived from a kind ([`family_of`]) is what decides which
-/// instance fields make sense (a fixed robot has no seed pose to drive to) and
-/// which drive types the model may declare (D2).
+/// The seven robot kinds the model form offers.
+///
+/// The **family** derived from a kind ([`family_of`]) decides which instance fields
+/// make sense (a fixed robot has no seed pose to drive to) and which drive types the
+/// model may declare.
 pub const ROBOT_KINDS: &[&str] = &[
     "agv",
     "amr",
@@ -58,7 +61,7 @@ pub const ROBOT_KINDS: &[&str] = &[
     "quadruped",
 ];
 
-/// Kind family — the axis instance fields and drive options follow.
+/// Kind family: the axis that instance fields and drive options follow.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, ToSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum RobotFamily {
@@ -68,8 +71,8 @@ pub enum RobotFamily {
     Quadruped,
 }
 
-/// `kind` → family. Unknown strings read as mobile (the validated column
-/// never holds one; the fallback is for the client's own mirror).
+/// `kind` to family. Unknown strings read as mobile; the validated column never
+/// holds one.
 #[must_use]
 pub fn family_of(kind: &str) -> RobotFamily {
     match kind {
@@ -80,8 +83,8 @@ pub fn family_of(kind: &str) -> RobotFamily {
     }
 }
 
-/// Drive types a family allows (D2). A fixed robot has none — the column
-/// stays NULL and the form locks the field.
+/// Drive types a family allows. A fixed robot has none: the column stays NULL and
+/// the form locks the field.
 #[must_use]
 pub fn drives_for(family: RobotFamily) -> &'static [&'static str] {
     match family {
@@ -92,9 +95,9 @@ pub fn drives_for(family: RobotFamily) -> &'static [&'static str] {
     }
 }
 
-/// Battery and comm catalogues the form offers (D3). A value outside the
-/// list is typed in and stored as is — the escape hatch is the contract, so
-/// these are suggestions, not validation.
+/// Battery and comm suggestions the form offers. A value outside the list is typed
+/// in and stored as is: the escape hatch is the contract, so these are suggestions,
+/// not validation.
 pub const BATTERIES: &[&str] = &[
     "LiFePO₄ 48V",
     "LiFePO₄ 72V",
@@ -116,7 +119,7 @@ pub struct RobotKindEntry {
     pub drives: Vec<String>,
 }
 
-/// `GET /robot-catalog` — the three lists the model form is built from.
+/// Body of `GET /robot-catalog`: the three lists the model form is built from.
 #[derive(Debug, Serialize, ToSchema)]
 pub struct RobotCatalog {
     pub kinds: Vec<RobotKindEntry>,
@@ -124,42 +127,47 @@ pub struct RobotCatalog {
     pub comms: Vec<String>,
 }
 
-/// Free-vocabulary columns whose existing values the form offers as
-/// suggestions (`GET /robot-models/field-values/{field}`) — the capability
-/// catalogue idiom (ADR-038) applied to plain text, so "Li-ion" and "li-ion"
-/// stop accumulating as two batteries.
+/// Free-vocabulary columns whose existing values the form offers as suggestions
+/// (`GET /robot-models/field-values/{field}`). The capability catalogue idiom
+/// (ADR-038) applied to plain text, so "Li-ion" and "li-ion" stop accumulating as two
+/// batteries.
 const SUGGESTED_FIELDS: &[&str] = &["battery", "comm", "robot_type"];
 
+/// A robot model as the list and detail reads return it.
 #[derive(Debug, Serialize, FromRow, ToSchema)]
 pub struct RobotModel {
     pub id: Uuid,
     pub name: String,
-    /// 제조사 = 조직 (ADR-030 Amendment 1). 이름은 `organizations` 가 든다.
+    /// The manufacturer, an organization; its name lives in `organizations`. See
+    /// ADR-030.
     pub manufacturer_id: Option<Uuid>,
-    /// Optional vendor label; the kind (`robot_kind`) is the classification since 0056.
+    /// Optional vendor label; `robot_kind` is the classification.
     pub robot_type: Option<String>,
     pub capabilities: Value,
     pub capability_params: Value,
     pub kinematics_model: Option<String>,
     pub localization_strategy: Option<String>,
-    /// Physical envelope, millimetres (design ②: number + unit stored apart).
+    /// Width of the physical envelope, mm.
     pub width_mm: Option<i32>,
+    /// Depth of the physical envelope, mm.
     pub depth_mm: Option<i32>,
+    /// Height of the physical envelope, mm.
     pub height_mm: Option<i32>,
-    /// Total payload across all slots.
+    /// Total payload across all slots, kg.
     pub max_payload_kg: Option<f64>,
     pub battery: Option<String>,
     pub comm: Option<String>,
-    /// Working reach, mm — fixed kinds only (arms). A model property: same model,
-    /// same reach (design A reply #189). `None` for mobile kinds.
+    /// Working reach, mm; fixed kinds (arms) only, `None` for mobile kinds. A model
+    /// property: the same model has the same reach.
     pub reach_mm: Option<i32>,
-    /// Minimum turning radius, mm — steering drives only (TASK-165 S2); the
-    /// gate's `turning_radius_fits` reads it. `None` = not entered.
+    /// Minimum turning radius, mm; steering drives only. The promotion gate's
+    /// `turning_radius_fits` check reads it. `None` = not entered.
     pub turning_radius_mm: Option<i32>,
-    /// Working minutes on a full battery (TASK-165 S4); with
-    /// `charge_time_min` the gate estimates spare batteries. `None` = not entered.
+    /// Working minutes on a full battery. With `charge_time_min` it feeds the
+    /// promotion gate's spare-battery estimate (`battery_swap_enough`). `None` = not
+    /// entered.
     pub runtime_min: Option<i32>,
-    /// Minutes to fill an empty battery (TASK-165 S4).
+    /// Minutes to charge an empty battery full. `None` = not entered.
     pub charge_time_min: Option<i32>,
     /// One of [`ROBOT_KINDS`].
     pub robot_kind: String,
@@ -167,25 +175,28 @@ pub struct RobotModel {
     pub drive: Option<String>,
     /// Carries more than one payload at a time; off = at most one slot.
     pub multi_load: bool,
-    /// What the robot carries — a `CellArray` (ADR-066).
+    /// What the robot carries: a `CellArray` of payload slots. See ADR-066.
     #[schema(value_type = Object)]
     pub payload_slots: Value,
-    /// Seeded generic model ("vendor not decided yet", ADR-069 · 0057):
-    /// undeletable, and never the target of a swap from a real model. Set by
-    /// seed rows only — no seed exists yet, so every row reads `false`.
+    /// A seeded generic model ("vendor not decided yet"), one per kind: undeletable,
+    /// and never the target of a swap from a real model. See ADR-069.
     pub is_system: bool,
-    /// Serial prefix for units of this model (D6 · 0058); `None` = the
-    /// solution-wide setting. Batch creation prefills model > setting.
+    /// Serial prefix for units of this model; `None` = the solution-wide setting
+    /// applies. A batch prefers the model's prefix to the setting.
     pub serial_prefix: Option<String>,
-    /// Robot instances of this model — non-zero refuses the delete (409).
+    /// Robot instances of this model; non-zero refuses the delete (409).
     pub instance_count: i64,
-    /// Solutions whose roster (`robot_assignments`) names this model — JSON, no FK,
-    /// so this count is the only thing standing between a delete and a dangling roster.
+    /// Solutions whose roster (`robot_assignments`) names this model. The roster is
+    /// JSON with no FK, so this count is the only thing standing between a delete and a
+    /// dangling roster.
     pub solution_count: i64,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
 }
 
+/// Body of `POST /robot-models` and of `PUT /robot-models/{id}`, which replaces the
+/// whole row. Sizes and the turning radius are positive mm; `max_payload_kg` is
+/// non-negative.
 #[derive(Debug, Deserialize, ToSchema)]
 pub struct UpsertRobotModel {
     pub name: String,
@@ -212,17 +223,19 @@ pub struct UpsertRobotModel {
     pub comm: Option<String>,
     #[serde(default)]
     pub reach_mm: Option<i32>,
-    /// Steering drives only; ignored (stored as sent) for the rest.
+    /// Minimum turning radius, mm, positive. Only steering drives use it; for the
+    /// rest it is stored as sent.
     #[serde(default)]
     pub turning_radius_mm: Option<i32>,
     #[serde(default)]
     pub runtime_min: Option<i32>,
     #[serde(default)]
     pub charge_time_min: Option<i32>,
-    /// Defaults to `amr` — the most common kind (every model before 0047 was mobile).
+    /// Defaults to `amr`, the most common kind.
     #[serde(default = "default_kind")]
     pub robot_kind: String,
-    /// Drive type; must belong to the kind's family (D2). Omitted or `null` = not declared.
+    /// Drive type; must belong to the kind's family. Omitted, `null` or blank = not
+    /// declared.
     #[serde(default)]
     pub drive: Option<String>,
     /// Off (default) = the slot array holds at most one cell.
@@ -232,7 +245,7 @@ pub struct UpsertRobotModel {
     #[serde(default = "empty_cell_array")]
     #[schema(value_type = Object)]
     pub payload_slots: Value,
-    /// Model-level serial prefix (D6); omitted, `null` or blank = the setting applies.
+    /// Model-level serial prefix; omitted, `null` or blank = the setting applies.
     #[serde(default)]
     pub serial_prefix: Option<String>,
 }
@@ -289,8 +302,8 @@ fn validate(body: &UpsertRobotModel) -> ApiResult<()> {
         ));
     }
     let slots = validate_cell_array(&body.payload_slots, "payload_slots")?;
-    // Off = one payload at a time (design 3rd revision 4.1): a bigger array
-    // with the switch off is a form slip, not a second way to say "multi".
+    // Off means one payload at a time: a bigger array with the switch off is a form
+    // slip, not a second way to say "multi".
     if !body.multi_load && slots.count() > 1 {
         return Err(ApiError::Validation(format!(
             "payload_slots declares {} slots but multi_load is off",
@@ -308,7 +321,8 @@ fn tidy(value: Option<&str>) -> Option<String> {
         .map(str::to_owned)
 }
 
-/// `/robot-models` CRUD routes.
+/// `/robot-models` CRUD routes, plus the catalogue and field-value suggestion
+/// reads.
 pub fn routes() -> Router<AppState> {
     Router::new()
         .route("/robot-catalog", get(catalog))
@@ -320,8 +334,9 @@ pub fn routes() -> Router<AppState> {
         .route("/robot-models/field-values/{field}", get(field_values))
 }
 
-/// The lists the model form is built from — served, not mirrored, so the
-/// seven kinds · drive sets · battery and comm suggestions have one home.
+/// The lists the model form is built from: the seven kinds with their families
+/// and drive types, and the battery and comm suggestions. Served rather than
+/// mirrored in the client, so they have one home.
 #[utoipa::path(
     get, path = "/robot-catalog", tag = "robot-models",
     responses((status = 200, body = RobotCatalog)),
@@ -479,8 +494,8 @@ async fn update(
     if updated.is_none() {
         return Err(stale_or_missing(&state.pool, SPEC.table, id).await);
     }
-    // Every unit of this model that does not override inherits the
-    // change, so a running fleet gets it now (ADR-039 ⑦).
+    // Every unit of this model that does not override a field inherits the change,
+    // so a running fleet gets it now. See ADR-039.
     crate::fleet_client::resync_running_solutions(&state.pool).await;
     let row = fetch_row(&state, id).await?.ok_or(ApiError::NotFound)?;
     Ok(json_with_etag(row.updated_at, row))
@@ -493,17 +508,16 @@ async fn delete(
 ) -> ApiResult<StatusCode> {
     let expected = expected_updated_at(&headers)?;
     let current = fetch_row(&state, id).await?.ok_or(ApiError::NotFound)?;
-    // A generic system model is the seed itself (ADR-069) — like the generic
-    // equipment types, it stays.
+    // A generic system model is seed data; like the generic equipment types, it
+    // stays.
     if current.is_system {
         return Err(ApiError::Conflict(
             "a generic system model cannot be deleted".to_owned(),
         ));
     }
-    // The same contract as equipment types (TASK-188 S1): a model in use is a
-    // state conflict that names the count, not the FK's generic 422. The
-    // solution count has no FK behind it — `robot_assignments` is JSON — so
-    // without it a model under a solution's roster would simply vanish.
+    // A model in use is a state conflict that names the count, not the FK's generic
+    // 422. The solution count has no FK behind it (`robot_assignments` is JSON), so
+    // without this check a model under a solution's roster would simply vanish.
     if current.instance_count > 0 {
         return Err(ApiError::Conflict(format!(
             "robot model is used by {} robot instance(s)",

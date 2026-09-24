@@ -1,9 +1,9 @@
-//! `robot_instances` — per-unit robot instances (`data_model.md` §2.5).
+//! `robot_instances`: per-unit robot instances.
 //!
-//! Reads go through the `robot_instance_rows` view (0050), which adds what the
-//! instance table shows next to a unit (design A): the solutions whose
-//! assignment rows name it (`placements`) and the software instances bound to
-//! it (`software`). Writes hit the base table and re-read the view.
+//! Reads go through the `robot_instance_rows` view, which adds what the instance
+//! table shows next to a unit: the solutions whose assignment rows name it
+//! (`placements`) and the software instances bound to it (`software`). Writes hit the
+//! base table and re-read the view.
 
 use std::collections::HashMap;
 
@@ -38,6 +38,7 @@ const SPEC: ListSpec = ListSpec {
     filter_like: &["serial_number"],
 };
 
+/// A robot instance, one physical unit, as the list and detail reads return it.
 #[derive(Debug, Serialize, FromRow, ToSchema)]
 pub struct RobotInstance {
     pub id: Uuid,
@@ -45,29 +46,29 @@ pub struct RobotInstance {
     pub serial_number: String,
     pub capabilities_override: Option<Value>,
     pub capability_params_override: Option<Value>,
-    /// Persisted initial pose `{x, y, theta}` in map meters/radians;
-    /// `None` = 미지정 (an operator places the robot in the fleet view).
+    /// Initial pose `{x, y, theta}` in map metres and radians; `None` = not set (an
+    /// operator places the robot in the fleet view).
     pub seed_pose: Option<Value>,
-    /// Organization label (ADR-030). Instances carry it, models do not — a
-    /// model is a vendor catalog entry, an instance is a machine on a site.
+    /// Owning organization. Instances carry it and models do not: a model is a vendor
+    /// catalogue entry, an instance is a machine on a site. See ADR-030.
     pub organization_id: Option<Uuid>,
-    /// `[{solution_id, solution_name, lifecycle}]` — solutions whose live
-    /// assignment rows name this unit (view 0050). Empty = 미배치.
+    /// `[{solution_id, solution_name, lifecycle}]`: solutions of any lifecycle whose
+    /// assignment rows name this unit. Empty = not placed in any solution.
     #[schema(value_type = Vec<Object>)]
     pub placements: Value,
-    /// `[{package_name, version, state}]` — software instances bound to this
-    /// unit. Read-only here; install · start · stop live in the software view.
+    /// `[{package_name, version, state}]`: software instances bound to this unit.
+    /// Read-only here; install, start and stop live in the software view.
     #[schema(value_type = Vec<Object>)]
     pub software: Value,
-    /// `{ id, name, at, by }` of the model this unit pointed at before its last
-    /// 「모델 교체」 (ADR-069, `PUT /robot-instances/{id}/model`); `None` = never.
+    /// `{ id, name, at, by }` of the model this unit pointed at before its last model
+    /// swap (`PUT /robot-instances/{id}/model`); `None` = never swapped. See ADR-069.
     #[schema(value_type = Option<Object>)]
     pub type_swapped_from: Option<Value>,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
 }
 
-/// `PUT /robot-instances/{id}/model` body.
+/// Body of `PUT /robot-instances/{id}/model`.
 #[derive(Debug, Deserialize, ToSchema)]
 pub struct SwapRobotModel {
     /// The model the unit points at from now on — same kind as the current
@@ -75,25 +76,25 @@ pub struct SwapRobotModel {
     pub model_id: Uuid,
 }
 
+/// Body of `POST /robot-instances` and of `PUT /robot-instances/{id}`, which
+/// replaces the whole row.
 #[derive(Debug, Deserialize, ToSchema)]
 pub struct UpsertRobotInstance {
     pub model_id: Uuid,
     pub serial_number: String,
     pub capabilities_override: Option<Value>,
     pub capability_params_override: Option<Value>,
-    /// PUT is full-replace: absent = `null` (clears a stored pose). No PATCH
-    /// tri-state (absent=keep / null=clear) — with a single form as the only
-    /// consumer it is overdesign, and the client already re-sends unseen
-    /// fields it fetched (058D preservation rule). Convention:
-    /// `coding_convention.md` §API 계약 "PUT 의미론" (#102 D1, Master 승인).
+    /// PUT replaces the whole row: absent = `null`, which clears a stored pose. There is
+    /// no PATCH-style tri-state (absent = keep, `null` = clear): a single form is the only
+    /// writer, and it re-sends the fields it fetched and did not show.
     #[serde(default)]
     pub seed_pose: Option<Value>,
     /// Organization label; `null` clears it.
     pub organization_id: Option<Uuid>,
 }
 
-/// `seed_pose` must be `{x, y, theta}` with numeric members when present —
-/// same shape the overlay ports/equipment use (`super::validate_pose_value`).
+/// `seed_pose` must be `{x, y, theta}` with numeric members when present: the same
+/// shape check as the overlay's poses ([`super::validate_pose_value`]).
 fn validate_seed_pose(pose: Option<&Value>) -> ApiResult<()> {
     match pose {
         None => Ok(()),
@@ -101,7 +102,7 @@ fn validate_seed_pose(pose: Option<&Value>) -> ApiResult<()> {
     }
 }
 
-/// `/robot-instances` CRUD routes.
+/// `/robot-instances` routes: CRUD, batch creation and the model swap.
 pub fn routes() -> Router<AppState> {
     Router::new()
         .route("/robot-instances", get(list).post(create))
@@ -169,7 +170,8 @@ async fn move_assignment_rows(
             let before = ids.len();
             ids.retain(|v| v.as_str() != Some(unit_id.as_str()));
             pulled |= ids.len() != before;
-            // An emptied row names nobody any more (ADR-073 — rows only name units).
+            // An emptied row names nobody any more, so it goes: rows only name units. See
+            // ADR-073.
             !ids.is_empty()
         });
         if !pulled {
@@ -199,16 +201,15 @@ async fn move_assignment_rows(
     Ok(touched)
 }
 
-/// `PUT /robot-instances/{id}/model` — 「모델 교체」 (ADR-069): the unit keeps
-/// its id, serial, pose, software and assignments and points at another model.
-/// Refused (409) when the kind differs (instance fields and drive options
-/// follow the kind), when a real unit would go back to a generic model, or
-/// when the body names the model it already has. The record of the swap
-/// lands in `type_swapped_from`.
+/// `PUT /robot-instances/{id}/model`: the model swap. The unit keeps its id,
+/// serial, pose, software and assignments and points at another model. See ADR-069.
 ///
-/// The ADR's slot check — the new model must offer at least the slots the
-/// unit is holding — has no ledger to read yet: which slot holds which
-/// payload is TASK-169 (운반물 보유 잠금). It joins here when that exists.
+/// Refused (409) when the kind differs (instance fields and drive options follow the
+/// kind), when a real unit would go back to a generic model, or when the body names
+/// the model it already has. The record of the swap lands in `type_swapped_from`.
+///
+/// The ADR's slot check (the new model must offer at least the slots the unit is
+/// holding) is not enforced: nothing records yet which slot holds which payload.
 async fn swap_model(
     State(state): State<AppState>,
     Path(id): Path<Uuid>,
@@ -259,9 +260,9 @@ async fn swap_model(
     .execute(&mut *tx)
     .await?;
     tx.commit().await?;
-    // The unit's model (and with it its declared capabilities) changed under
-    // any fleet that runs it (ADR-039 ⑦) — same as an instance edit. `moved`
-    // is only for the log: a unit on no roster resyncs to a no-op by hash.
+    // The unit's model, and with it its declared capabilities, changed under any
+    // fleet that runs it, the same as an instance edit (ADR-039). `moved` is only for
+    // the log: a unit on no roster resyncs to a no-op by hash.
     tracing::debug!(unit = %id, from = %old_model, to = %body.model_id, solutions = moved, "robot model swapped");
     crate::fleet_client::resync_running_solutions(&state.pool).await;
     let row = fetch(&state, id).await?.ok_or(ApiError::NotFound)?;
@@ -290,17 +291,17 @@ async fn get_one(State(state): State<AppState>, Path(id): Path<Uuid>) -> ApiResu
     Ok(json_with_etag(row.updated_at, row))
 }
 
-/// `POST /robot-instances/batch` — `count` units of one model in one go
-/// (design ③). All rows or none: a taken serial answers 409 with the list and
-/// leaves nothing behind. Without a `serial_prefix` the model's own prefix
-/// applies, and without that the solution-wide default
-/// (`settings::BATCH_PREFIX_ROBOT`) — D6: model > setting.
+/// Body of `POST /robot-instances/batch`: `count` units of one model in one go.
+///
+/// All rows or none: a taken serial answers 409 with the list and leaves nothing
+/// behind. Without a `serial_prefix` the model's own prefix applies, and without that
+/// the solution-wide default setting.
 #[derive(Debug, Deserialize, ToSchema)]
 pub struct BatchRobotInstances {
     pub model_id: Uuid,
     /// Organization label for every unit; `null` = none.
     pub organization_id: Option<Uuid>,
-    /// Applied to every unit; `null` = 미지정.
+    /// Initial pose for every unit; `null` = not set.
     #[serde(default)]
     pub seed_pose: Option<Value>,
     #[serde(flatten)]
@@ -415,8 +416,8 @@ async fn update(
     .await?;
     match updated {
         Some(id) => {
-            // A unit's declared capabilities just changed; a running fleet
-            // learns it now, not at the next restart (ADR-039 ⑦).
+            // A unit's declared capabilities just changed; a running fleet learns it now,
+            // not at the next restart. See ADR-039.
             crate::fleet_client::resync_running_solutions(&state.pool).await;
             let row = fetch(&state, id).await?.ok_or(ApiError::NotFound)?;
             Ok(json_with_etag(row.updated_at, row))
@@ -442,8 +443,8 @@ async fn delete(
     if result.rows_affected() == 0 {
         return Err(stale_or_missing(&state.pool, "robot_instances", id).await);
     }
-    // The unit is gone from master data, so its declaration goes with it —
-    // this is the recall ADR-039 ④ added.
+    // The unit is gone from master data, so its declaration leaves the running
+    // fleets too. See ADR-039.
     crate::fleet_client::resync_running_solutions(&state.pool).await;
     Ok(StatusCode::NO_CONTENT)
 }

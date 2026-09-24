@@ -1,9 +1,8 @@
-//! `solution_settings` — solution-wide key/value settings (TASK-176 ⑨, Master
-//! #190 verdict 8).
+//! `solution_settings`: server-wide key/value settings.
 //!
-//! Values that belong to the whole server, not to one row of master data. The
-//! table stores JSON; what a key means, and what shape its value must have,
-//! lives in [`KNOWN`] — an unknown key is a 404, not a new row.
+//! Values that belong to the whole server, not to one row of master data. The table
+//! stores JSON; what a key means, and what shape its value must have, lives in
+//! `KNOWN`. A write to an unknown key is a 404, not a new row.
 
 use axum::extract::{Path, State};
 use axum::routing::get;
@@ -26,11 +25,13 @@ pub const BATCH_PREFIX_ROBOT: &str = "batch.default_prefix.robot";
 pub const BATCH_PREFIX_EQUIPMENT: &str = "batch.default_prefix.equipment";
 /// Same for tracked payload instances.
 pub const BATCH_PREFIX_PAYLOAD: &str = "batch.default_prefix.payload";
-/// Chargers the promotion gate expects per assigned robot, as a 0..=1 fraction
-/// (TASK-165 S1 · `chargers_enough`). Master #209: ~70% of the robots stay at
-/// work, so the chargers take the other ~30% at once.
+/// Chargers the promotion gate's `chargers_enough` check expects per assigned
+/// robot, as a fraction in `0..=1`.
+///
+/// The seeded 0.3 assumes about 70% of the robots are at work at any moment, so the
+/// chargers must take the other 30% at once.
 pub const GATE_CHARGER_RATIO: &str = "gate.charger_ratio";
-/// What `chargers_enough` uses when the row is gone.
+/// What `chargers_enough` uses when the row is missing.
 pub const DEFAULT_CHARGER_RATIO: f64 = 0.3;
 
 /// Every key the server knows, with the shape its value must take.
@@ -52,6 +53,7 @@ enum Shape {
     Ratio,
 }
 
+/// One stored setting; `updated_by` is the account that last wrote it, `null` for a seeded value.
 #[derive(Debug, Serialize, FromRow, ToSchema)]
 pub struct Setting {
     pub key: String,
@@ -60,14 +62,17 @@ pub struct Setting {
     pub updated_at: DateTime<Utc>,
 }
 
-/// `PUT /settings/{key}` body.
+/// Body of `PUT /settings/{key}`.
+///
+/// `value` must match the key's shape: a non-blank serial prefix of at most 40
+/// characters (stored trimmed), or a ratio between 0 and 1.
 #[derive(Debug, Deserialize, ToSchema)]
 pub struct SetSetting {
     pub value: Value,
 }
 
-/// `/settings` routes — reads open to every role, writes Administrator+ via
-/// the master-data group's middleware.
+/// `/settings` routes. Reads are open to every authenticated role; writes need
+/// Administrator or above, enforced by the master-data group's middleware.
 pub fn routes() -> Router<AppState> {
     Router::new()
         .route("/settings", get(list))
@@ -128,9 +133,10 @@ pub async fn charger_ratio(pool: &PgPool) -> ApiResult<f64> {
         .unwrap_or(DEFAULT_CHARGER_RATIO))
 }
 
-/// The stored value of a prefix key — what a batch uses when its body sends no
-/// `serial_prefix`. Missing row (a site that deleted it by hand) reads as empty,
-/// and [`super::batch::SerialSpec::serials`] then rejects the batch.
+/// The stored value of a prefix key: what a batch uses when its body sends no
+/// `serial_prefix`. A missing row (a site that deleted it by hand) reads as empty,
+/// and [`super::batch::SerialSpec::serials`] then refuses a batch without a prefix
+/// of its own.
 ///
 /// # Errors
 ///

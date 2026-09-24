@@ -1,10 +1,13 @@
-//! `users` — user master data + credentials (`data_model.md` §2.1).
+//! `users`: user master data and credentials.
 //!
-//! Passwords are accepted in plaintext on write and immediately bcrypt-hashed;
-//! the hash is never serialized back out. Delete is logical (BR-SOL-05): the row
-//! moves to state `Deleted` and its username stays taken. Authentication and the
-//! account-lock fields (`failed_login_count`, `locked_until`) are handled in
-//! [`crate::auth`].
+//! Passwords are accepted in plaintext on write and bcrypt-hashed at once; the hash
+//! is never serialized back out. Delete is logical: the row moves to state `Deleted`
+//! and its username stays taken. Authentication and the account-lock fields
+//! (`failed_login_count`, `locked_until`) are handled in [`crate::auth`].
+//!
+//! Reads are open to every authenticated role. Every write needs Administrator or
+//! above, and the actor must reach both the role it assigns and the target's current
+//! role: an Administrator can neither create nor act on a Developer.
 
 use std::collections::HashMap;
 
@@ -42,13 +45,12 @@ const SPEC: ListSpec = ListSpec {
     filter_like: &["username"],
 };
 
-/// Disambiguate a zero-row conditional write on `users`: a live (non-deleted)
-/// row still exists ⇒ the `If-Match` predicate failed (412); missing or
-/// logically deleted ⇒ 404 (BR-SOL-05 semantics, unlike the generic
-/// `page::stale_or_missing` which would report a deleted user as 412).
-/// Every write that acts on an existing account needs its current rung within
-/// the actor's reach — password and lock included, or an Administrator could
-/// reset a Developer's password and sign in as that Developer.
+/// Requires the target account's current role to be within the actor's reach.
+///
+/// Every write that acts on an existing account needs it, password and lock
+/// included, or an Administrator could reset a Developer's password and sign in as
+/// that Developer. A missing or deleted target passes here; the write that follows
+/// answers 404.
 async fn require_target_within_reach(
     conn: &mut sqlx::PgConnection,
     user: &AuthUser,
@@ -67,6 +69,10 @@ async fn require_target_within_reach(
     }
 }
 
+/// Disambiguates a zero-row conditional write on `users`: a live (non-deleted) row
+/// still exists, so the `If-Match` predicate failed (412); a missing or logically
+/// deleted row is 404. The generic `page::stale_or_missing` would report a deleted
+/// user as 412.
 async fn stale_or_missing_user(state: &AppState, id: Uuid) -> ApiError {
     let exists: Result<Option<i32>, sqlx::Error> =
         sqlx::query_scalar("SELECT 1 FROM users WHERE id = $1 AND state <> 'Deleted'")
@@ -80,6 +86,7 @@ async fn stale_or_missing_user(state: &AppState, id: Uuid) -> ApiError {
     }
 }
 
+/// A user account as the reads return it; the password hash never leaves the server.
 #[derive(Debug, Serialize, FromRow, ToSchema)]
 pub struct User {
     pub id: Uuid,
@@ -90,21 +97,23 @@ pub struct User {
     pub password_hash: String,
     pub role: String,
     pub state: String,
-    /// Organization label (ADR-030). Nullable in the database — the console
-    /// requires it on the user form, but that is an operating policy, not a
-    /// schema invariant, and a NOT NULL here would force a sentinel
-    /// organization onto every future import path.
+    /// Organization the account belongs to. Nullable in the database: the console
+    /// requires it on the user form, but that is an operating policy, not a schema
+    /// invariant, and a NOT NULL here would force a sentinel organization onto every
+    /// future import path.
     pub organization_id: Option<Uuid>,
-    /// Free-text contact (extension, phone, mail) — design 2nd revision 2.2.
+    /// Free-text contact (extension, phone, mail).
     pub contact: Option<String>,
     pub failed_login_count: i32,
-    /// Auto-lock window after repeated failures (BR-SOL-06), or the
-    /// administrator's indefinite lock (`PUT /users/{id}/lock`, far future).
+    /// End of the auto-lock window after repeated failed logins, or the far-future
+    /// end of an administrator's lock (`PUT /users/{id}/lock`). `null` or past = not
+    /// locked.
     pub locked_until: Option<DateTime<Utc>>,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
 }
 
+/// Body of `POST /users`. `role` must be one the caller can assign.
 #[derive(Debug, Deserialize, ToSchema)]
 pub struct CreateUser {
     pub username: String,
@@ -116,11 +125,13 @@ pub struct CreateUser {
     pub contact: Option<String>,
 }
 
+/// Body of `PUT /users/{id}`: replaces the account's fields, the password only when
+/// one is sent.
 #[derive(Debug, Deserialize, ToSchema)]
 pub struct UpdateUser {
     pub username: String,
     pub role: String,
-    /// Optional — when present, the password is rotated; when absent, kept.
+    /// Optional: when present the password is rotated, when absent it is kept.
     pub password: Option<String>,
     /// Organization label; `null` clears it.
     pub organization_id: Option<Uuid>,
@@ -129,25 +140,27 @@ pub struct UpdateUser {
     pub contact: Option<String>,
 }
 
-/// `PUT /users/{id}/password` — an administrator sets a new password. There
-/// is no reset mail: sites are intranets (Master, design 2nd revision 2.4).
+/// Body of `PUT /users/{id}/password`: an administrator sets a new password.
+/// There is no reset mail; sites are intranets.
 #[derive(Debug, Deserialize, ToSchema)]
 pub struct SetPassword {
     pub password: String,
 }
 
-/// `PUT /users/{id}/lock` — lock or unlock an account by hand.
+/// Body of `PUT /users/{id}/lock`: lock or unlock an account by hand. Either way
+/// the failed-login count restarts at zero.
 #[derive(Debug, Deserialize, ToSchema)]
 pub struct SetLock {
     pub locked: bool,
 }
 
-/// One row of a user's history (`GET /users/{id}/activities`, design ⑤):
-/// what this account did, newest first, with the lane the console filters by.
+/// One row of a user's history (`GET /users/{id}/activities`): what this account
+/// did, newest first, with the lane the console filters by.
 #[derive(Debug, Serialize, FromRow, ToSchema)]
 pub struct UserActivity {
     pub id: i64,
-    /// `login` (auth.*) · `permission` (a role change) · `action` (the rest).
+    /// `login` (`auth.*` actions), `permission` (an update that changed the role) or
+    /// `action` (the rest).
     pub kind: String,
     pub action: String,
     pub target_type: String,
@@ -168,7 +181,7 @@ const ACTIVITY_LANE: &str = "CASE
         ELSE 'action'
      END";
 
-/// `/users` CRUD routes.
+/// `/users` routes: CRUD, password, lock and activity history.
 pub fn routes() -> Router<AppState> {
     Router::new()
         .route("/users", get(list).post(create))
@@ -278,10 +291,10 @@ async fn set_lock(
     Ok(json_with_etag(row.updated_at, row))
 }
 
-/// `GET /users/{id}/activities?page&page_size&kind=` — the account's own
-/// trail from `audit_log` (`user_id` = actor; logins are recorded with the
-/// account as its own actor). Lane derivation lives in SQL so the filter and
-/// the label cannot disagree.
+/// `GET /users/{id}/activities?page&page_size&kind=`: the account's own trail
+/// from `audit_log` (`user_id` = actor; logins, failed ones included, are recorded
+/// with the account as its own actor). The lane is derived in SQL
+/// ([`ACTIVITY_LANE`]) so the filter and the label cannot disagree.
 async fn activities(
     State(state): State<AppState>,
     Path(id): Path<Uuid>,
@@ -366,9 +379,9 @@ async fn create(
     validate_username(&body.username)?;
     validate_password(&body.password)?;
     let password_hash = hash_password(&body.password)?;
-    // Account change + its audit row commit together (#097 B1) — user
-    // management is a privilege-granting surface, so it gets the same
-    // governance trail as solution lifecycle transitions.
+    // The account change and its audit row commit together: user management is a
+    // privilege-granting surface, so it gets the same governance trail as solution
+    // lifecycle transitions.
     let mut tx = state.pool.begin().await?;
     let row = sqlx::query_as::<_, User>(
         "INSERT INTO users (username, password_hash, role, organization_id, contact)
@@ -396,11 +409,12 @@ async fn create(
     Ok((StatusCode::CREATED, Json(row)))
 }
 
-/// Whether `id` is currently the last active admin-capable account — the
-/// non-retryable reason a guarded users UPDATE can match zero rows (#088
-/// carry-over). Run only on that rare zero-row path (#101 Sage — a happy-path
-/// pre-check was both racy and an extra round-trip); one combined query so
-/// the two facts cannot disagree with each other under concurrency.
+/// Whether `id` is currently the last active admin-capable account: the
+/// non-retryable reason a guarded users UPDATE can match zero rows.
+///
+/// Run only on that rare zero-row path, since a pre-check on the happy path would be
+/// both racy and an extra round trip. One combined query, so the two facts cannot
+/// disagree with each other under concurrency.
 async fn is_last_active_admin(state: &AppState, id: Uuid) -> ApiResult<bool> {
     Ok(sqlx::query_scalar(
         "SELECT (SELECT role = ANY($2) FROM users WHERE id = $1 AND state <> 'Deleted')
@@ -415,7 +429,7 @@ async fn is_last_active_admin(state: &AppState, id: Uuid) -> ApiResult<bool> {
 }
 
 /// Every admin-capable role, bindable as a `TEXT[]` parameter. Derived from the
-/// ladder so a new rung cannot leave this guard behind (#142).
+/// role ladder so a new rung cannot leave this guard behind.
 fn admin_roles() -> Vec<String> {
     roles_at_least(MIN_ADMINISTRATOR)
 }
@@ -434,13 +448,12 @@ async fn update(
         return Err(ApiError::Validation(format!("unknown role: {}", body.role)));
     }
     require_role_within_reach(&user, &body.role, "assigning")?;
-    // Renaming TO a reserved name is rejected, but a row that already holds
-    // one (the bootstrap `admin`) may keep it — otherwise rotating that
-    // account's password would be impossible. The exemption is exact-match
-    // only: login and the unique index are case-sensitive, so a case-changed
-    // variant ('admin' → 'ADMIN') is a real rename and must be rejected.
-    // Deleted rows are excluded so this pre-check keeps the 404 contract of
-    // `stale_or_missing_user` (BR-SOL-05).
+    // Renaming TO a reserved name is rejected, but a row that already holds one (the
+    // bootstrap `admin`) may keep it; otherwise rotating that account's password would
+    // be impossible. The exemption is exact-match only: login and the unique index are
+    // case-sensitive, so a case-changed variant ('admin' to 'ADMIN') is a real rename
+    // and must be rejected. Deleted rows are excluded so this pre-check keeps the 404
+    // contract of `stale_or_missing_user`.
     if reserved_username(&body.username) {
         let current: Option<String> =
             sqlx::query_scalar("SELECT username FROM users WHERE id = $1 AND state <> 'Deleted'")
@@ -449,7 +462,7 @@ async fn update(
                 .await?;
         match current {
             Some(current) if current == body.username => {}
-            // Always an error here — this branch is only reached for reserved names.
+            // Always an error here: this branch is only reached for reserved names.
             Some(_) => validate_username(&body.username)?,
             None => return Err(ApiError::NotFound),
         }
@@ -458,27 +471,27 @@ async fn update(
         validate_password(password)?;
     }
 
-    // Rotate the password only when one was supplied; otherwise leave it. A
-    // single statement with COALESCE keeps this to one round-trip. The
-    // `state <> 'Deleted'` guard prevents reviving a logically-deleted user
-    // (BR-SOL-05). The last predicate is the atomic demotion guard (#088
-    // carry-over): the new role keeps admin capability, or the target never
-    // had it, or another active admin remains — demoting the last
-    // admin-capable account would strand user management behind the
+    // Rotate the password only when one was supplied; otherwise leave it. A single
+    // statement with COALESCE keeps this to one round trip. The `state <> 'Deleted'`
+    // guard prevents reviving a logically deleted user.
+    //
+    // The last predicate is the atomic demotion guard: the new role keeps admin
+    // capability, or the target never had it, or another active admin remains.
+    // Demoting the last admin-capable account would strand user management behind the
     // bootstrap re-seeder.
     let new_hash = body.password.as_deref().map(hash_password).transpose()?;
     let password_rotated = new_hash.is_some();
     let mut tx = state.pool.begin().await?;
     // The role before the write, so the audit row can say whether this was a
-    // permission change (the 「권한」 lane of the user's history, design ⑤).
+    // permission change (the `permission` lane of the user's history).
     let previous_role: Option<String> =
         sqlx::query_scalar("SELECT role FROM users WHERE id = $1 AND state <> 'Deleted'")
             .bind(id)
             .fetch_optional(&mut *tx)
             .await?;
-    // The account's *current* rung must also be within reach — otherwise an
-    // Administrator could demote a Developer to Operator and the assignment
-    // rule above would be hollow.
+    // The account's *current* role must also be within reach; otherwise an
+    // Administrator could demote a Developer to Operator and the assignment rule above
+    // would be hollow.
     if let Some(previous) = previous_role.as_deref() {
         require_role_within_reach(&user, previous, "editing an account holding")?;
     }
@@ -510,10 +523,9 @@ async fn update(
     .await?;
     let Some(row) = row else {
         tx.rollback().await?;
-        // Zero rows: the demotion guard, a stale If-Match, or a gone row.
-        // Report the guard first — it is the non-retryable condition (#101
-        // Sage: falling straight to 412 sent clients into a futile
-        // refetch-and-retry loop against a guard that never lifts).
+        // Zero rows: the demotion guard, a stale If-Match, or a gone row. Report the
+        // guard first: it is the non-retryable condition, and a 412 would send the client
+        // into a refetch-and-retry loop against a guard that never lifts.
         if !role_at_least(&body.role, MIN_ADMINISTRATOR) && is_last_active_admin(&state, id).await?
         {
             return Err(ApiError::Conflict(
@@ -541,9 +553,8 @@ async fn update(
     Ok(json_with_etag(row.updated_at, row))
 }
 
-/// Logical delete (BR-SOL-05): move to state `Deleted`; the username stays taken
-/// so the same id/username cannot be re-registered. A no-op on an already
-/// deleted or missing row is a 404.
+/// Logical delete: the row moves to state `Deleted` and the username stays taken,
+/// so it cannot be registered again. A missing or already deleted row is a 404.
 async fn delete(
     State(state): State<AppState>,
     user: AuthUser,
@@ -553,10 +564,9 @@ async fn delete(
 ) -> ApiResult<StatusCode> {
     require_user_admin(&user)?;
     let expected = expected_updated_at(&headers)?;
-    // Server-side guards the client only mirrored as disabled icons until now
-    // (#088 carry-over): no self-delete, and no deleting the last
-    // admin-capable account (the bootstrap re-seeder would resurrect
-    // admin/admin — a downgrade disguised as recovery).
+    // Guarded on the server, not only by the console's disabled icons: no
+    // self-delete, and no deleting the last admin-capable account (the bootstrap
+    // re-seeder would bring back admin/admin, a downgrade disguised as recovery).
     if id == user.user_id {
         return Err(ApiError::Conflict(
             "cannot delete your own account".to_owned(),
@@ -581,8 +591,8 @@ async fn delete(
     .await?;
     let Some((_, username)) = deleted else {
         tx.rollback().await?;
-        // Zero rows: the guard predicate, a stale If-Match, or a gone row.
-        // Report the guard first — it is the non-retryable condition.
+        // Zero rows: the guard predicate, a stale If-Match, or a gone row. Report the
+        // guard first: it is the non-retryable condition.
         if is_last_active_admin(&state, id).await? {
             return Err(ApiError::Conflict(
                 "cannot delete the last administrator-capable account".to_owned(),
