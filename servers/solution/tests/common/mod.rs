@@ -1,17 +1,17 @@
-//! Shared test support (TASK-136; suite helpers promoted in #102).
+//! Shared support for the solution integration suites.
 //!
-//! Since master-data and users routes are behind the auth gate, integration
-//! tests must present a Bearer token. This seeds an `Administrator` directly
-//! (bypassing the gated create endpoint) and logs in once per test binary,
-//! caching the access token. Callers attach it via `Authorization: Bearer`.
+//! Master-data and user routes sit behind the auth gate, so integration tests
+//! present a Bearer token. This module seeds an `Administrator` directly
+//! (bypassing the gated create endpoint), logs in once per test binary and caches
+//! the access token. Callers attach it via `Authorization: Bearer`.
 //!
-//! It also hosts the fixture and request helpers every suite used to copy:
-//! [`fixture`] / [`router`] (gated on `TEST_DATABASE_URL` — unset ⇒ `None` ⇒
-//! caller skips), [`request`]/[`raw`] returning a full [`Reply`], and the
+//! It also hosts the fixture and request helpers:
+//! [`fixture`] / [`router`] (gated on `TEST_DATABASE_URL`: unset means `None` and
+//! the caller skips), [`request`] / [`raw`] returning a full [`Reply`], and the
 //! admin-token conveniences [`send`] / [`admin_request`].
 // Integration-test binary: `clippy.toml`'s allow-*-in-tests reaches `#[test]`
 // functions but not the fixture helpers they call, and a panic in setup *is*
-// this suite failing (RSK-014 (3) / TASK-140).
+// this suite failing.
 #![allow(clippy::expect_used, clippy::unwrap_used)]
 // Each test binary compiles this module independently and uses its own subset
 // of the helpers, so a per-binary dead-code lint is expected noise here.
@@ -30,7 +30,7 @@ use tokio::sync::OnceCell;
 use tower::ServiceExt as _;
 use uuid::Uuid;
 
-// --- suite namespace (A10) --------------------------------------------------
+// --- suite namespace ---------------------------------------------------------
 
 /// This test binary's namespace.
 ///
@@ -58,15 +58,14 @@ pub fn name(tag: &str) -> String {
     )
 }
 
-/// A *stable* name inside this suite's namespace — `t-<suite>-<tag>`, no random
-/// part.
+/// A *stable* name inside this suite's namespace: `t-<suite>-<tag>`, with no
+/// random part.
 ///
 /// For rows that are seeded idempotently (`ON CONFLICT DO UPDATE`) and reused
 /// by every test in the binary, such as the suite's administrator. They must
 /// keep the same name within a run, but they still belong to the namespace so
-/// [`reclaim`] takes them — and, crucially, takes their `audit_log` trail with
-/// them. Leaving the seeds outside the namespace was what kept audit rows
-/// growing even after the randomized users stopped leaking (A10).
+/// [`reclaim`] takes them, together with their `audit_log` trail; a seed outside
+/// the namespace would let audit rows grow without bound.
 #[must_use]
 pub fn stable_name(tag: &str) -> String {
     format!("t-{SUITE}-{tag}")
@@ -84,7 +83,7 @@ const USER_AUTHORSHIP_STAMPS: [(&str, &str); 7] = [
     ("maps", "created_by"),
     ("map_versions", "created_by"),
     ("map_version_jobs", "created_by"),
-    // 0053 — who saved each version of the three head + snapshot domains.
+    // Who saved each version of the three head-and-snapshot domains.
     ("protocol_versions", "created_by"),
     ("work_instruction_versions", "created_by"),
     ("job_template_versions", "created_by"),
@@ -102,35 +101,30 @@ const ORGANIZATION_LABEL_TABLES: [&str; 9] = [
     "work_instruction_packs",
     "job_templates",
     "solutions",
-    // ADR-046 — 설치본. 3층 중 조직이 붙는 유일한 표다.
+    // Installed software; the only software tier that carries an organization (ADR-046).
     "sw_instances",
 ];
 
 /// Plain tables whose rows this suite owns outright, with the column carrying
-/// the minted name. Instances are identified by serial number, not name —
-/// assuming `name` everywhere is what made the first reclaim blow up on
-/// `robot_instances` (column does not exist), which is the right way for that
-/// mistake to surface.
-/// ⚠ **순서가 계약이다** — 삭제는 이 배열 순으로 돈다. `sw_instances.artifact_id` 는
-/// 빌드를, 빌드는 릴리즈를, 릴리즈는 계열(`sw_packages`)을 RESTRICT 로 물고 있으므로
-/// **설치본이 가장 먼저** 지워져야 한다. 뒤집으면 회수가 23503 으로 죽는다(제약이
-/// 옳게 막는 것이라 더 헷갈린다). 가운데 두 층은 이름이 없어 이 배열에 못 들어가고,
-/// [`reclaim`] 이 그 앞에서 따로 지운다(0031).
+/// the minted name. Instances are identified by serial number, not name.
 ///
-/// ⚠ **#144 교정** — `robot_models` 가 `robot_instances` **앞**에 있었다. 개체가 모델을
-/// 물고 있으므로 그 순서로는 회수가 죽는데, **한 스위트가 둘 다 심은 적이 없어서**
-/// 여태 안 터졌다. TASK-065 결속 시험이 처음으로 둘을 함께 심었다. 여기 적힌
-/// *"순서가 계약이다"* 는 옳았고, **배열이 그 계약을 어기고 있었다.**
+/// **The order is the contract**: deletion walks this array in order.
+/// `sw_instances.artifact_id` holds the artifact, the artifact its release and
+/// the release its package (`sw_packages`), all RESTRICT, so **installs go
+/// first**. Reversed, the reclaim dies on 23503. The two middle tiers (release
+/// and artifact) carry no name and cannot be listed here; [`reclaim`] deletes
+/// them separately beforehand. Likewise an instance holds its model, and an
+/// equipment its type, so each instance precedes its model or type.
 const PLAIN_OWNED_TABLES: [(&str, &str); 9] = [
-    // 설치본이 가장 먼저 — 릴리즈와 개체 둘 다 물고 있다.
+    // Installs first: they hold both a release artifact and a robot instance.
     ("sw_instances", "host_name"),
-    // 개체가 모델보다 먼저.
+    // Instances before their model.
     ("robot_instances", "serial_number"),
     ("robot_models", "name"),
     ("payload_instances", "serial_number"),
     ("payloads", "name"),
     ("equipments", "name"),
-    // 개체가 타입보다 먼저 (ADR-062 — RESTRICT).
+    // Equipments before their type (ADR-062, RESTRICT).
     ("equipment_types", "name"),
     ("job_templates", "name"),
     ("sw_packages", "name"),
@@ -138,18 +132,18 @@ const PLAIN_OWNED_TABLES: [(&str, &str); 9] = [
 
 static RECLAIMED: OnceCell<()> = OnceCell::const_new();
 
-/// Reclaim this suite's namespace once per test binary, **before** the first
-/// test runs (A10).
+/// Reclaims this suite's namespace once per test binary, **before** the first
+/// test runs.
 ///
 /// Cleanup runs on the way *in*, not at teardown, deliberately. Rust has no
-/// async `Drop`, so a teardown is an explicit trailing call — and a
+/// async `Drop`, so a teardown is an explicit trailing call, and a
 /// `#[tokio::test]` that panics never reaches it. Teardown-based purging
 /// therefore leaks precisely when a run fails, which is when stray rows are
 /// most confusing. Reclaiming on entry is idempotent, survives panics, and
 /// needs nothing from the individual test.
 ///
 /// The consequence to expect: the database is **flat, not empty**. After a run
-/// it holds exactly one run's worth of rows, and the next run replaces them —
+/// it holds exactly one run's worth of rows, and the next run replaces them,
 /// so the pass criterion is `delta 0` between runs, not `0 rows`.
 ///
 /// Deletion order follows ownership, children first, mirroring the cascades in
@@ -240,7 +234,8 @@ async fn reclaim(pool: &PgPool) {
         "DELETE FROM work_instruction_packs WHERE name LIKE $1",
         "DELETE FROM maps WHERE name LIKE $1",
         "DELETE FROM users WHERE username LIKE $1",
-        // 규약은 조직이 소유한다 (ADR-063 — RESTRICT): 라벨보다 먼저.
+        // Protocols are owned by an organization (ADR-063, RESTRICT), so they go
+        // before the label.
         "DELETE FROM protocols WHERE name LIKE $1",
         "DELETE FROM organizations WHERE name LIKE $1",
     ] {
@@ -250,9 +245,10 @@ async fn reclaim(pool: &PgPool) {
             .await
             .expect("reclaim owned root rows");
     }
-    // 소프트웨어 3층 (0031). 이름을 든 것은 **계열 하나뿐**이라 아래 두 층은
-    // `(table, column)` 관용구로 못 잡는다 — 버전과 빌드는 이름이 없다.
-    // 순서: 설치본 → 릴리즈(→ 아티팩트 CASCADE). 계열은 `PLAIN_OWNED_TABLES` 가 든다.
+    // Software tiers. Only the package carries a name, so the two tiers below it
+    // cannot use the `(table, column)` form: releases and artifacts are nameless.
+    // Order: installs, then releases (artifacts go by CASCADE). Packages are taken
+    // by `PLAIN_OWNED_TABLES`.
     for sql in [
         "DELETE FROM sw_instances WHERE host_name LIKE $1",
         "DELETE FROM sw_releases WHERE package_id IN
@@ -279,7 +275,7 @@ async fn reclaim(pool: &PgPool) {
 
 // --- fixtures ---------------------------------------------------------------
 
-/// Filesystem root for background assets under test (ADR-028 축 B). Everything
+/// Filesystem root for background assets under test (ADR-028). Everything
 /// beneath it is keyed by UUID or content hash, so parallel suites sharing the
 /// directory cannot collide.
 pub fn map_storage_root() -> std::path::PathBuf {
@@ -320,22 +316,20 @@ pub async fn router() -> Option<Router> {
     Some(fixture().await?.app)
 }
 
-/// `TEST_DATABASE_URL`, or `None` to let the caller skip — unless
-/// `PROBE_REQUIRE_DB` says the run was supposed to have a database (#113).
+/// `TEST_DATABASE_URL`, or `None` to let the caller skip, unless
+/// `PROBE_REQUIRE_DB` says the run was supposed to have a database.
 ///
 /// Skipping on an unset variable is what keeps `cargo test --workspace` green
 /// without Postgres, but it also means a verification run that simply forgot to
-/// export the variable reports every integration suite as passing. That has
-/// already happened twice (#109, #112), so any run that means to exercise the
-/// database sets `PROBE_REQUIRE_DB=1` and gets a panic instead of a silent
-/// green.
+/// export the variable reports every integration suite as passing. Any run that
+/// means to exercise the database therefore sets `PROBE_REQUIRE_DB` (any value)
+/// and gets a panic instead of a silent green.
 ///
 /// The URL must name a database ending in `_test`. Every suite writes for real
-/// (no transactions, cleanup on the way in — see `reclaim`), so a URL aimed at
-/// the dev database leaves one run's worth of `t-*` rows in what the UI shows.
-/// That happened once (#203 → B66: 55 users, 62 packages, 16 maps) and the
-/// purge scripts of the day did not even know the prefix. Refuse it here, where
-/// every suite passes, instead of trusting the shell to get it right.
+/// (no transactions, cleanup on the way in; see `reclaim`), so a URL aimed at
+/// the dev database would leave one run's worth of `t-*` rows in what the UI
+/// shows. Refuse it here, where every suite passes, instead of trusting the shell
+/// to get it right.
 fn require_database_url() -> Option<String> {
     let Ok(url) = std::env::var("TEST_DATABASE_URL") else {
         assert!(
@@ -357,11 +351,11 @@ fn require_database_url() -> Option<String> {
 }
 
 /// One installed-software row (`sw_instances`), seeded through the four tiers
-/// the FKs require: 계열 → 릴리즈 → 아티팩트 → 설치본 (0031 이후 설치본은
-/// **아티팩트**를 가리킨다).
+/// the FKs require: package, release, artifact, install (an install points at an
+/// **artifact**).
 ///
 /// A simulation-profile solution must name two of these or it cannot start
-/// (ADR-070 결정 2), so every suite that starts one needs this fixture even when
+/// (ADR-070), so every suite that starts one needs this fixture even when
 /// simulators are not what it is testing.
 pub async fn seed_sw_instance(pool: &PgPool, label: &str) -> Uuid {
     let package_id: Uuid = sqlx::query_scalar(
@@ -385,7 +379,7 @@ pub async fn seed_sw_instance(pool: &PgPool, label: &str) -> Uuid {
          VALUES ($1, 'linux', $2, 'sig', '/dev/null') RETURNING id",
     )
     .bind(release_id)
-    // `package_hash` 는 UNIQUE — 한 스위트가 여럿 심어도 충돌하면 안 된다.
+    // `package_hash` is UNIQUE, so several seeds in one suite must not collide.
     .bind(Uuid::new_v4().simple().to_string())
     .fetch_one(pool)
     .await
@@ -402,9 +396,9 @@ pub async fn seed_sw_instance(pool: &PgPool, label: &str) -> Uuid {
     .expect("seed instance")
 }
 
-/// One robot model with one instance, as the `robot_assignments` a solution
-/// takes. The gate refuses an empty roster (TASK-165 S1 `robots_assigned`),
-/// so every suite that promotes needs one — and one node to stand it on
+/// One robot model with one instance, in the `robot_assignments` shape a
+/// solution takes. The gate refuses an empty roster (`robots_assigned`), so every
+/// suite that promotes needs one, plus one node to stand it on
 /// ([`promotable_overlay`]).
 pub async fn seed_roster(pool: &PgPool) -> Value {
     let model_id: Uuid = sqlx::query_scalar(
@@ -604,9 +598,8 @@ static DEV_TOKEN: OnceCell<String> = OnceCell::const_new();
 /// A Bearer access token for a seeded `Developer`, cached for the test binary.
 ///
 /// Putting an artifact on the catalog shelf (`POST`/`DELETE /sw-packages`) sits
-/// at the **top rung** of the role ladder — an Administrator cannot do it
-/// (Master #141, ladder corrected in #142). Suites that register software need
-/// this identity rather than [`auth_token`].
+/// at the **top rung** of the role ladder; an Administrator cannot do it.
+/// Suites that register software need this identity rather than [`auth_token`].
 pub async fn developer_token() -> String {
     DEV_TOKEN
         .get_or_init(|| mint_token("developer", "Developer"))
@@ -701,8 +694,8 @@ pub async fn role_token(fx: &Fixture, tag: &str, role: &str) -> String {
         .to_owned()
 }
 
-/// A payload type with a handling code and outer size (TASK-165 S3) — what a
-/// solution declares it carries. Returns the id.
+/// A payload type with a handling code and outer size, which a solution
+/// declares it carries. Returns the id.
 pub async fn seed_payload(pool: &PgPool, handling: &str) -> Uuid {
     sqlx::query_scalar(
         "INSERT INTO payloads (name, handling, length_mm, width_mm, height_mm)

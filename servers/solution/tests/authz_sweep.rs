@@ -1,12 +1,11 @@
-//! Exhaustive role × mutation authorization sweep (#101 Sage 이월 ⑤ / #102).
+//! Exhaustive role x mutation authorization sweep.
 //!
 //! Two layers:
 //!
 //! 1. **Inventory** — every `.route()` declaration under `src/entities/` is
 //!    extracted from source and must equal the [`EXPECTED`] table. Adding a
-//!    mutation route without classifying its tier here fails the build's test
-//!    run, which is the structural-enforcement half of the finding: a new
-//!    route cannot silently ship ungated/unclassified.
+//!    mutation route without classifying its tier here fails the test run, so a
+//!    new route cannot silently ship ungated or unclassified.
 //! 2. **Probe** — every expected mutation is fired as all four roles. A role
 //!    outside the tier must get exactly 403; a role inside the tier must get
 //!    past the gate (never 401/403) yet never actually succeed — probe bodies
@@ -20,7 +19,7 @@
 //! Gated on `TEST_DATABASE_URL` like the other suites (probe half only).
 // Integration-test binary: `clippy.toml`'s allow-*-in-tests reaches `#[test]`
 // functions but not the fixture helpers they call, and a panic in setup *is*
-// this suite failing (RSK-014 (3) / TASK-140).
+// this suite failing.
 #![allow(clippy::expect_used, clippy::unwrap_used)]
 
 use axum::http::StatusCode;
@@ -30,22 +29,18 @@ use uuid::Uuid;
 mod common;
 use common::fixture;
 
-/// Server role tiers (#101 — canonical mirror of the client RBAC matrix), each
-/// named for the **minimum rung** it demands (#142).
+/// Server role tiers, mirroring the client RBAC matrix, each named for the
+/// **minimum rung** it demands.
 ///
-/// The role model is a total order with inclusion (Master #142): Developer ⊃
-/// Administrator ⊃ Manager ⊃ Operator. A tier is therefore a *floor*, never a
-/// set, and [`Tier::allows`] is the only place a role meets one.
-///
-/// ⚠ **#142 정정** — the old `Admin` variant meant "Administrator and nobody
-/// else", which dropped Developer and inverted the ladder for promotion (#092)
-/// and host install (#141). The old `Write` / `UserAdmin` / `Admin` variants
-/// were three names for one rung; they are merged here so the ladder is legible
-/// and a fourth name cannot drift away from the other three.
+/// The role model is a total order with inclusion: Developer ⊃ Administrator ⊃
+/// Manager ⊃ Operator. A tier is therefore a *floor*, never a set, and
+/// [`Tier::allows`] is the only place a role meets one. One name per rung keeps
+/// the ladder legible; an "Administrator only" tier would drop Developer and
+/// invert the ladder.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Tier {
-    /// Putting a release on the shelf — the one rung an Administrator does not
-    /// reach (Master #141: *"패키지 등록은 dev 까지만"*).
+    /// Putting a release on the shelf: the one rung an Administrator does not
+    /// reach.
     Developer,
     /// Master data, solution definitions, user management, promotion, host
     /// install, simulation domain: **Administrator and above**.
@@ -81,7 +76,7 @@ impl Tier {
 /// pairing.
 const EXPECTED: &[(&str, &str, Tier)] = &[
     ("POST", "/equipments", Tier::Administrator),
-    // 배치 생성 3종 (TASK-176 ③, #188) — 단건 생성과 같은 티어.
+    // Batch creation takes the same tier as single creation.
     ("POST", "/equipments/batch", Tier::Administrator),
     ("POST", "/robot-instances/batch", Tier::Administrator),
     ("POST", "/payload-instances/batch", Tier::Administrator),
@@ -101,12 +96,12 @@ const EXPECTED: &[(&str, &str, Tier)] = &[
     ("POST", "/maps", Tier::Administrator),
     ("PUT", "/maps/{id}", Tier::Administrator),
     ("DELETE", "/maps/{id}", Tier::Administrator),
-    // 배경 임포트 (ADR-028, TASK-059B) — 기준정보 쓰기 티어. 스테이징도 파일을
-    // 디스크에 남기므로 조회 티어에 두지 않는다.
+    // Background import (ADR-028) takes the master-data write tier. Staging
+    // also leaves files on disk, so it does not sit in the read tier.
     ("POST", "/map-imports", Tier::Administrator),
     ("POST", "/maps/{map_id}/versions", Tier::Administrator),
-    // 배경 에디터 발행 · 빈 배경 · 복원 발행 (ADR-064 · ADR-065, #188) — 위저드
-    // 발행과 같은 버전 표에 행을 만든다.
+    // Background editor publish, blank background and restore publish (ADR-064,
+    // ADR-065) add rows to the same version table as the import wizard.
     (
         "POST",
         "/maps/{map_id}/versions/vector",
@@ -136,7 +131,7 @@ const EXPECTED: &[(&str, &str, Tier)] = &[
     ("DELETE", "/organizations/{id}", Tier::Administrator),
     ("POST", "/payload-instances", Tier::Administrator),
     ("PUT", "/payload-instances/{id}", Tier::Administrator),
-    // 「타입 교체」(ADR-069) — an instance edit with its own rules, same tier.
+    // Payload type swap (ADR-069): an instance edit with its own rules, same tier.
     ("PUT", "/payload-instances/{id}/type", Tier::Administrator),
     ("DELETE", "/payload-instances/{id}", Tier::Administrator),
     ("POST", "/payloads", Tier::Administrator),
@@ -144,15 +139,15 @@ const EXPECTED: &[(&str, &str, Tier)] = &[
     ("DELETE", "/payloads/{id}", Tier::Administrator),
     ("POST", "/robot-instances", Tier::Administrator),
     ("PUT", "/robot-instances/{id}", Tier::Administrator),
-    // 「모델 교체」(ADR-069) — an instance edit with its own rules, same tier.
+    // Robot model swap (ADR-069): an instance edit with its own rules, same tier.
     ("PUT", "/robot-instances/{id}/model", Tier::Administrator),
     ("DELETE", "/robot-instances/{id}", Tier::Administrator),
     ("POST", "/robot-models", Tier::Administrator),
     ("PUT", "/robot-models/{id}", Tier::Administrator),
     ("DELETE", "/robot-models/{id}", Tier::Administrator),
-    // 시뮬레이션 작업 도메인 (ADR-043, IA-Q9). Mutations sit in the Write tier;
+    // Simulation job domain (ADR-043). Mutations sit in the Administrator tier;
     // the domain's *reads* are additionally gated to the same roles by
-    // `require_simulation_domain` — stricter than this sweep checks, covered by
+    // `require_simulation_domain`, stricter than this sweep checks and covered by
     // `simulation_jobs::the_simulation_domain_gates_reads_too`.
     ("POST", "/simulation-jobs", Tier::Administrator),
     ("PUT", "/simulation-jobs/{id}", Tier::Administrator),
@@ -196,8 +191,8 @@ const EXPECTED: &[(&str, &str, Tier)] = &[
     ("POST", "/solutions/{id}/start", Tier::Manager),
     ("POST", "/solutions/{id}/stop", Tier::Manager),
     // Turning one object off on a live site is operating, not designing
-    // (ADR-068 결정 5ⓑ) — the same rung as start/stop, a rung below the
-    // solution-write tier that edits the layout it overrides.
+    // (ADR-068): the same rung as start/stop, a rung below the solution-write tier
+    // that edits the layout it overrides.
     (
         "PUT",
         "/solutions/{id}/overrides/{kind}/{object_id}",
@@ -212,9 +207,9 @@ const EXPECTED: &[(&str, &str, Tier)] = &[
     // saved, and the manager who restarts a solution is the one who retries a
     // sync that could not reach it (ADR-039).
     ("POST", "/solutions/{id}/sync-fleet", Tier::Manager),
-    // Not Operate like its sync-fleet sibling: the whole simulation surface is
-    // Developer/Administrator (IA-Q9) — a Manager runs solutions but does not
-    // touch scenarios.
+    // Not Manager like its sync-fleet sibling: the whole simulation surface is
+    // Administrator and above, so a Manager runs solutions but does not touch
+    // scenarios.
     (
         "POST",
         "/solutions/{id}/sync-simulation",
@@ -226,8 +221,8 @@ const EXPECTED: &[(&str, &str, Tier)] = &[
         "/solutions/{id}/promotion-gates",
         Tier::Administrator,
     ),
-    // ADR-075 결정 4 — an exception to one gate check is a promotion-class
-    // decision, so it sits on the same rung as promotion.
+    // An exception to one gate check is a promotion-class decision (ADR-075), so it
+    // sits on the same rung as promotion.
     (
         "PUT",
         "/solutions/{id}/gate-waivers/{key}",
@@ -238,66 +233,69 @@ const EXPECTED: &[(&str, &str, Tier)] = &[
         "/solutions/{id}/gate-waivers/{key}",
         Tier::Administrator,
     ),
-    // ADR-046 §3-1 — **두 위험이 두 rung 을 가른다** (Master #141, #142 정정).
-    // 카탈로그에 올리는 것은 아무것도 돌리지 않으므로 **Developer 전용**이고,
-    // 호스트에 얹는 것은 현장에서 도는 것을 바꾸므로 **Administrator 이상**이다.
-    // 라우터의 master-write 미들웨어가 Administrator rung 을 이미 걸어 두므로
-    // `sw-packages` 쪽은 핸들러가 **더 좁히고**(Developer 만), `sw-instances`
-    // 쪽은 그 rung 을 그대로 쓴다.
+    // Two risks split two rungs (ADR-046). Putting software on the catalog runs
+    // nothing, so it is **Developer only**; putting it on a host changes what runs
+    // in the field, so it is **Administrator and above**. The router's master-write
+    // middleware already enforces the Administrator rung, so the `sw-packages`
+    // handlers **narrow further** (Developer only) while `sw-instances` keeps that
+    // rung.
     ("POST", "/sw-instances", Tier::Administrator),
     ("PUT", "/sw-instances/{id}", Tier::Administrator),
     ("DELETE", "/sw-instances/{id}", Tier::Administrator),
-    // 원격 조작 (TASK-160 슬라이스 1) — 같은 rung 이다. 조작은 **현장에서 도는 것을
-    // 바꾸므로** 위 셋과 같은 위험이고, 관측(`observe`)은 아무것도 안 바꾸지만 지금은
-    // 같은 선을 쓴다 — 낮추는 것은 권한 모델 전면 재정립(이월 B34)과 함께 한다.
+    // Remote operation: same rung. Control and install **change what runs in the
+    // field**, the same risk as the three above; observing changes nothing but
+    // shares the rung for now.
     ("POST", "/sw-instances/{id}/observe", Tier::Administrator),
     ("POST", "/sw-instances/{id}/control", Tier::Administrator),
     ("POST", "/sw-instances/{id}/install", Tier::Administrator),
-    // 강제 종료(B46-B)만 한 칸 위다 — `require_force_stop` 이 Developer 로 좁힌다.
-    // 정상 조작이 안전을 묻고 거부를 존중하는 데 반해 이것은 그 질의를 건너뛰므로,
-    // 사다리 맨 위(Administrator 도 닿지 않는 칸)에 둔다 (Master #147).
+    // Only force-stop sits a rung higher: `require_force_stop` narrows it to
+    // Developer. A graceful operation asks for a safety verdict and honors a
+    // refusal, while force-stop skips that query, so it sits at the top of the
+    // ladder, where an Administrator does not reach.
     ("POST", "/sw-instances/{id}/force-stop", Tier::Developer),
-    // 발견은 원장 쓰기가 아니지만 **원장 진입의 입구**다 (ADR-047 §3). 스캔은
-    // 그룹의 Administrator rung 을 그대로 쓰고, 승인은 핸들러가 `require_sw_install`
-    // 로 한 번 더 좁힌다 — 같은 rung 이지만 안내 문구가 다르다(#130).
+    // Discovery is not a ledger write but it is **the ledger's entrance** (ADR-047
+    // §3). Scan uses the group's Administrator rung as is, and approval narrows
+    // once more in the handler with `require_sw_install`: the same rung, with a
+    // different refusal message.
     ("POST", "/agent-discovery/scan", Tier::Administrator),
     (
         "POST",
         "/agent-discovery/candidates/{agent_id}/approve",
         Tier::Administrator,
     ),
-    // 재바인딩은 **원장의 정체를 바꾼다** — 승인과 같은 문이다 (TASK-167 ②).
+    // Rebinding **changes the ledger entry's identity**: the same gate as approval.
     (
         "POST",
         "/agent-discovery/candidates/{agent_id}/rebind",
         Tier::Administrator,
     ),
-    // 승인을 판단하는 사람이 보는 값이라 승인과 같은 문이다 (TASK-167 ③).
+    // The person deciding an approval reads this value, so it takes the same gate as approval.
     (
         "POST",
         "/agent-discovery/candidates/{agent_id}/host-info",
         Tier::Administrator,
     ),
-    // 0031 이 카탈로그를 두 층으로 갈랐다 — 계열과 릴리즈. 둘 다 **선반**이라
-    // 같은 rung 을 쓴다.
+    // The catalog has two tiers, package and release. Both are **the shelf** and
+    // share a rung.
     ("POST", "/sw-packages", Tier::Developer),
     ("PUT", "/sw-packages/{id}", Tier::Developer),
     ("DELETE", "/sw-packages/{id}", Tier::Developer),
     ("POST", "/sw-releases", Tier::Developer),
     ("DELETE", "/sw-releases/{id}", Tier::Developer),
-    // deploy 는 카탈로그 조작이 아니라 설치 축이다 — 지금은 검증만 하지만
-    // ADR-048 이 이 엔드포인트를 실제 배포로 만든다.
+    // Deploy is the install axis, not a catalog operation. It validates a build
+    // for deployment today; ADR-048 makes it an actual deployment.
     ("POST", "/sw-releases/{id}/deploy", Tier::Administrator),
     ("POST", "/users", Tier::Administrator),
     ("PUT", "/users/{id}", Tier::Administrator),
-    // 관리자 잠금/해제 · 비밀번호 지정 (TASK-176 ⑤, #188) — 사용자 관리 권한.
+    // Admin lock/unlock and password reset: the user-management tier.
     ("PUT", "/users/{id}/lock", Tier::Administrator),
     ("PUT", "/users/{id}/password", Tier::Administrator),
     ("DELETE", "/users/{id}", Tier::Administrator),
     ("POST", "/work-instructions", Tier::Administrator),
     ("PUT", "/work-instructions/{id}", Tier::Administrator),
     ("DELETE", "/work-instructions/{id}", Tier::Administrator),
-    // 복원 발행(ADR-065 결정 5, 0053) — 머리를 고치는 저장이라 편집과 같은 문이다.
+    // Restore publish (ADR-065) edits the head, so it takes the same gate as an
+    // edit.
     (
         "POST",
         "/work-instructions/{id}/versions/{version}/restore",
@@ -342,7 +340,7 @@ fn has_verb(chunk: &str, verb: &str) -> bool {
 /// routes-fn closing brace at column 0), so handler bodies — where `fn delete(`
 /// would false-match — are never scanned.
 ///
-/// The scanner fails CLOSED (#102 Sage): a registration form it cannot
+/// The scanner fails CLOSED: a registration form it cannot
 /// classify — no recognizable method token, an `on(...)`/`*_service(...)`
 /// registration, a non-literal handler variable, or a nested subdirectory —
 /// panics instead of silently dropping the route from the sweep. Extend the
@@ -461,8 +459,9 @@ fn probe_body(method: &str, path: &str) -> Option<Value> {
         ("PUT", "/users/{id}") => {
             Some(json!({ "username": "authz-sweep-none", "role": "Operator" }))
         }
-        // 필수 칸이 있는 새 본문들 — `{}` 면 추출기가 게이트 **앞에서** 422 를 내므로
-        // 모양은 맞추고 대상은 없는 것을 가리켜 게이트 **뒤에서** 죽게 한다.
+        // Bodies with required fields: with `{}` the extractor answers 422 **before**
+        // the gate, so give the right shape pointing at nothing, and the request dies
+        // **after** the gate.
         ("PUT", "/users/{id}/lock") => Some(json!({ "locked": true })),
         ("PUT", "/settings/{key}") => Some(json!({ "value": "authz-" })),
         ("PUT", "/users/{id}/password") => Some(json!({ "password": "authz-sweep-pw-long" })),
@@ -491,40 +490,42 @@ fn probe_body(method: &str, path: &str) -> Option<Value> {
         ("POST", "/maps/{map_id}/versions/{version_id}/republish") => Some(json!({
             "crs": { "unit_scale": 1.0, "origin_x": 0.0, "origin_y": 0.0, "y_axis_down": false },
         })),
-        // 설치본은 필수 필드가 둘이라 `{}` 로는 **게이트 앞에서** `Json` 추출기가
-        // 422 를 낸다 — 그러면 스윕이 인가가 아니라 역직렬화를 재고 있는 셈이다.
-        // 존재하지 않는 빌드를 가리켜 게이트 **뒤에서** 죽게 만든다(23503 → 422).
+        // An install has two required fields, so with `{}` the `Json` extractor
+        // answers 422 **before** the gate, and the sweep would be measuring
+        // deserialization rather than authorization. Point at a build that does not
+        // exist so it dies **after** the gate (23503 becomes 422).
         ("POST" | "PUT", "/sw-instances" | "/sw-instances/{id}") => Some(json!({
             "artifact_id": Uuid::new_v4(),
             "host_name": "authz-sweep-none",
         })),
-        // 조작도 같은 함정을 판다 — 본문이 `{}` 면 `verb` 가 없어 추출기가 게이트
-        // **앞에서** 422 를 낸다. 어휘에 맞는 값을 줘서 게이트에 닿게 한다(없는
-        // 설치본이라 그 뒤에서 404 로 죽는다).
+        // Control falls into the same trap: with `{}` there is no `verb`, so the
+        // extractor answers 422 **before** the gate. Give a value from the vocabulary
+        // to reach the gate (the install does not exist, so it then dies with 404).
         ("POST", "/sw-instances/{id}/control") => Some(json!({ "verb": "Stop" })),
         ("POST", "/sw-instances/{id}/install") => {
             Some(json!({ "package_id": uuid::Uuid::nil(), "version": "0.0.0" }))
         }
-        // 계열도 같은 함정을 판다 — 닫힌 enum 이라 빠지면 추출기가 먼저 죽는다.
+        // Packages fall into the same trap: a closed enum, so without it the extractor fails first.
         ("POST" | "PUT", "/sw-packages" | "/sw-packages/{id}") => Some(json!({
             "name": "",
             "target_device_type": "server",
         })),
-        // 스캔은 게이트를 지나면 **성공해 버린다**(원장을 안 건드리므로 옳은
-        // 동작이다). 스윕의 "허용 역할도 성공하지 않는다" 규칙을 지키려면 게이트
-        // **뒤에서** 죽어야 하므로, 주소가 아닌 대상을 준다 → 422.
+        // Scan **succeeds** once past the gate (correctly, since it does not touch the
+        // ledger). To keep the sweep's "allowed roles never succeed" rule it must die
+        // **after** the gate, so give a target that is not an address (422).
         ("POST", "/agent-discovery/scan") => Some(json!({ "targets": ["not-an-address"] })),
-        // `release_id` 가 없으면 `Json` 추출기가 **게이트 앞에서** 422 를 내고,
-        // 그러면 스윕이 인가가 아니라 역직렬화를 재게 된다(`sw-instances` 와 같은 함정).
+        // Without `release_id` the `Json` extractor answers 422 **before** the gate, and
+        // the sweep would measure deserialization rather than authorization (the same
+        // trap as `sw-instances`).
         ("POST", "/agent-discovery/candidates/{agent_id}/approve") => {
             Some(json!({ "release_id": Uuid::new_v4() }))
         }
         ("POST", "/agent-discovery/candidates/{agent_id}/rebind") => {
             Some(json!({ "instance_id": Uuid::new_v4() }))
         }
-        // 오버라이드도 같은 함정 — `enabled` 가 없으면 `Json` 추출기가 게이트
-        // **앞에서** 422 를 낸다. 값을 줘야 인가를 재게 된다(허용 역할은 게이트를
-        // 지난 뒤 「라이브가 아니다」로 죽는다).
+        // Overrides fall into the same trap: without `enabled` the `Json` extractor
+        // answers 422 **before** the gate. A value is needed to measure authorization
+        // (allowed roles then die past the gate because the solution is not live).
         ("PUT", "/solutions/{id}/overrides/{kind}/{object_id}") => {
             Some(json!({ "enabled": false }))
         }
@@ -535,8 +536,8 @@ fn probe_body(method: &str, path: &str) -> Option<Value> {
     }
 }
 
-/// Both directions of the mirror (#101 교훈): denied roles get exactly 403,
-/// allowed roles pass the gate (never 401/403) and still never succeed.
+/// Both directions of the mirror: denied roles get exactly 403, allowed roles
+/// pass the gate (never 401/403) and still never succeed.
 #[tokio::test]
 async fn every_mutation_route_enforces_its_role_tier() {
     let Some(fx) = fixture().await else {

@@ -1,11 +1,10 @@
-//! Solution Server end-to-end integration test (TASK-019).
+//! Solution Server end-to-end integration test.
 //!
 //! The other suites (`crud`, `lifecycle`, `ota`, `world_packs`) each exercise one
-//! slice. This drives a single realistic flow across all of them — map ->
-//! World Pack -> baseline data -> solution -> promotion gate -> start/stop ->
-//! OTA — so cross-entity wiring (a solution referencing a freshly generated
-//! `world_pack_hash`, the LIVE gate path, and an OTA deploy in one run) is
-//! covered.
+//! area. This drives a single flow across them: map -> background version ->
+//! baseline data -> solution -> overlay -> promotion -> start/stop -> OTA, so the
+//! cross-entity wiring (promotion assembling the World Pack on the pinned version,
+//! the LIVE start path, and an OTA deploy validation) is covered in one run.
 //!
 //! Gated on `TEST_DATABASE_URL` (skips when unset, like `crud.rs`).
 //!
@@ -15,7 +14,7 @@
 //! ```
 // Integration-test binary: `clippy.toml`'s allow-*-in-tests reaches `#[test]`
 // functions but not the fixture helpers they call, and a panic in setup *is*
-// this suite failing (RSK-014 (3) / TASK-140).
+// this suite failing.
 #![allow(clippy::expect_used, clippy::unwrap_used)]
 
 use axum::Router;
@@ -40,8 +39,9 @@ async fn fixture() -> Option<Fixture> {
     .await
 }
 
-/// 계열을 세우고 그 아래에 **OS 빌드** 하나를 올린다 (0031 — 등록이 두 걸음이 됐다).
-/// 돌려주는 것은 릴리즈 상세이고, 계열 id 는 그 안의 `package_id` 다.
+/// Creates a software package, then uploads one signed OS build under it.
+///
+/// Returns the release detail; the package id is its `package_id`.
 async fn upload_package(app: &Router, file: &[u8], target: &str) -> (StatusCode, Value) {
     let dev = common::developer_token().await;
     let pkg_request = Request::builder()
@@ -82,8 +82,8 @@ async fn upload_package(app: &Router, file: &[u8], target: &str) -> (StatusCode,
     body.extend_from_slice(b"\r\n");
     body.extend_from_slice(format!("--{boundary}--\r\n").as_bytes());
 
-    // Catalog registration is Developer-only (#141/#142): the suite's
-    // Administrator identity is refused here on purpose.
+    // Catalog registration is Developer-only: the suite's Administrator identity
+    // would be refused here.
     let token = common::developer_token().await;
     let request = Request::builder()
         .method("POST")
@@ -99,9 +99,8 @@ async fn upload_package(app: &Router, file: &[u8], target: &str) -> (StatusCode,
     (reply.status, reply.body)
 }
 
-// RATIONALE: a single end-to-end flow that walks every MS-003 entity in order
-// is inherently long; splitting it into smaller fns would obscure the one
-// linear scenario this test exists to document.
+// A single end-to-end flow is inherently long; splitting it into smaller fns
+// would obscure the one linear scenario this test documents.
 #[allow(clippy::too_many_lines)]
 #[tokio::test]
 async fn full_solution_lifecycle_flow() {
@@ -122,9 +121,9 @@ async fn full_solution_lifecycle_flow() {
     assert_eq!(status, StatusCode::CREATED, "map: {map}");
     let map_id = map["id"].as_str().unwrap().to_owned();
 
-    // 2. Publish one background version (seeded straight into the table — the
-    //    import pipeline is `map_versions`' own suite). The World Pack is no
-    //    longer made here: promotion assembles it on this version (ADR-067).
+    // 2. Publish one background version, seeded straight into the table (the
+    //    import pipeline has its own suite in `map_versions`). Promotion assembles
+    //    the World Pack on this version (ADR-067).
     let map_uuid = Uuid::parse_str(&map_id).unwrap();
     common::seed_map_version(&fx.pool, map_uuid, 1).await;
 
@@ -152,7 +151,7 @@ async fn full_solution_lifecycle_flow() {
     assert_eq!(status, StatusCode::CREATED, "unit: {unit}");
     let unit_id = unit["id"].as_str().unwrap().to_owned();
 
-    // 4. Create a LIVE solution referencing the generated World Pack.
+    // 4. Create a LIVE solution on that map with the one robot assigned.
     let (status, sol) = send(
         &fx.app,
         "POST",
@@ -180,9 +179,8 @@ async fn full_solution_lifecycle_flow() {
     .await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
 
-    // 5b. Save a valid overlay — the layout gate requires the solution to
-    //     have a structurally valid layout before it can go live (A3 — #106),
-    //     with a node for the one robot to stand on (TASK-165 S1).
+    // 5b. Save an overlay: the layout gate requires a structurally valid layout
+    //     before the solution can go live, with a node for the one robot to stand on.
     let (status, _) = send(
         &fx.app,
         "PUT",
@@ -271,8 +269,9 @@ async fn full_solution_lifecycle_flow() {
         .execute(&fx.pool)
         .await
         .unwrap();
-    // Taking it off the shelf is the same rung as putting it there — Developer.
-    // 순서가 계약이다: 릴리즈가 계열을 RESTRICT 로 물고 있으므로 버전이 먼저 나간다.
+    // Taking it off the shelf is the same rung as putting it there: Developer.
+    // Order matters: a release holds its package through RESTRICT, so the release
+    // leaves first.
     let dev = common::developer_token().await;
     for uri in [
         format!("{api}/sw-releases/{sw_id}"),

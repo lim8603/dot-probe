@@ -1,6 +1,6 @@
-//! Equipment reference tier (ADR-062, TASK-173 S1) — the seeded generic
-//! types, an instance pointing at a type, and the two refusals that keep the
-//! tier honest (system rows stay; a type with instances stays).
+//! Equipment reference tier (ADR-062): the seeded generic types, an instance
+//! pointing at a type, and the two refusals that keep the tier honest (system
+//! rows stay; a type with instances stays).
 //!
 //! Gated on `TEST_DATABASE_URL` like the other suites: unset ⇒ skip.
 #![allow(clippy::expect_used, clippy::unwrap_used)]
@@ -33,7 +33,7 @@ async fn system_type(app: &Router, kind: &str) -> Value {
     page["items"][0].clone()
 }
 
-/// Migration 0039 seeds one generic system type per catalogue kind, and the
+/// The seed migration plants one generic system type per catalogue kind, and the
 /// catalogue (`/equipment-kinds`) and the seed must name the same kinds.
 #[tokio::test]
 async fn seeded_system_types_mirror_the_kind_catalogue() {
@@ -71,9 +71,9 @@ async fn seeded_system_types_mirror_the_kind_catalogue() {
     assert_eq!(seeded, expected, "seed and catalogue drifted");
 }
 
-/// Type → instance: the instance row reads its kind, type name and
+/// Type to instance: the instance row reads its kind, type name and
 /// manufacturer from the type; a type in use cannot be deleted; the instance
-/// can move to another type (vendor decided later — ADR-062 결정 4).
+/// can move to another type (the vendor decided later, ADR-062).
 #[tokio::test]
 #[allow(clippy::too_many_lines)]
 async fn instance_points_at_a_type_and_protects_it() {
@@ -136,7 +136,7 @@ async fn instance_points_at_a_type_and_protects_it() {
     assert_eq!(status, StatusCode::CONFLICT, "body = {body}");
 
     // `filter[type_id]` lists the instances of a type; `filter[placed]=false`
-    // is the 「미배치」 view — a freshly registered unit is on no drawing yet.
+    // is the "unplaced" view, and a freshly registered unit is on no drawing yet.
     let (status, page) = send(
         &app,
         "GET",

@@ -1,7 +1,7 @@
-//! One version model across the head + snapshot domains (ADR-065, TASK-177
-//! S0): a head pinned by a non-draft solution moves to a new version on save,
-//! a restore re-publishes an old snapshot with `restored_from`, and every
-//! version row says who published it and how many solutions pin it.
+//! One version model across the head + snapshot domains (ADR-065): a head
+//! pinned by a non-draft solution moves to a new version on save, a restore
+//! re-publishes an old snapshot with `restored_from`, and every version row says
+//! who published it and how many solutions pin it.
 //!
 //! Gated on `TEST_DATABASE_URL` like the other suites: unset ⇒ skip.
 #![allow(clippy::expect_used, clippy::unwrap_used, clippy::too_many_lines)]
@@ -318,8 +318,9 @@ async fn work_instruction_pinned_head_bumps_and_restore_republishes() {
     assert_eq!(status, StatusCode::NO_CONTENT);
 }
 
-/// Job template: every save is a version (ADR-065 결정 8 — the lock number is
-/// the head number) and a restore re-publishes the old skeleton as the next.
+/// Job template: every save is a version (the `If-Match` value is the head
+/// version, ADR-065), a restore re-publishes the old skeleton as the next version,
+/// and a pinned template cannot be deleted.
 #[tokio::test]
 async fn job_template_every_save_is_a_version_and_restore_republishes() {
     let Some(fx) = fixture().await else {
@@ -410,9 +411,9 @@ async fn job_template_every_save_is_a_version_and_restore_republishes() {
     assert_eq!(status, StatusCode::NO_CONTENT);
 }
 
-/// Protocol: the version rows now say who saved them; restoring an old
-/// version re-publishes its body (in place when unpinned, as the next version
-/// when the head is pinned live).
+/// Protocol: version rows say who saved them, a save over a live-pinned head
+/// becomes the next version, and restoring an old version while the head is
+/// unpinned rewrites the head in place with the old body.
 #[tokio::test]
 async fn protocol_restore_republishes_old_body() {
     let Some(fx) = fixture().await else {
@@ -514,18 +515,12 @@ async fn protocol_restore_republishes_old_body() {
     assert_eq!(status, StatusCode::NO_CONTENT);
 }
 
-/// TASK-162 ⓑ — the declaration is what promotion turns into a pin.
+/// The declaration is what promotion turns into a pin.
 ///
-/// Every other test in this file reaches for `pin()` and writes the column by
-/// hand, because until now nothing in the product wrote it. That made the whole
-/// ADR-065 version model true only in SQL: `PUT /work-instructions/:id` chooses
-/// between saving in place and cutting `version + 1` by asking whether a
-/// non-draft solution pins the head, and with the column always empty it could only
-/// ever take the first branch.
-///
-/// So this test takes the product path end to end: a draft declares, promotion
-/// freezes the declaration at each head's version, and the head then moves to
-/// v2 on the next save while the live solution keeps pointing at v1.
+/// The other tests in this file write the pin columns by hand with `pin()`. This
+/// one takes the product path end to end: a draft declares, promotion freezes the
+/// declaration at each head's version, and the head then moves to v2 on the next
+/// save while the live solution keeps pointing at v1.
 #[tokio::test]
 async fn promotion_freezes_the_declaration_at_each_head_version() {
     let Some(fx) = fixture().await else {
@@ -586,9 +581,7 @@ async fn promotion_freezes_the_declaration_at_each_head_version() {
         "a draft declares; promotion is what pins"
     );
 
-    // The reference sheet sees a draft's declaration — before 0073 this count
-    // was structurally 0 for both domains, and the delete guard let a pack go
-    // while a draft was built on it.
+    // The reference sheet counts a draft's declaration.
     let (status, row) = send(app, "GET", &pack_path, None, None).await;
     assert_eq!(status, StatusCode::OK, "body = {row}");
     assert_eq!(
@@ -600,9 +593,9 @@ async fn promotion_freezes_the_declaration_at_each_head_version() {
     assert_eq!(row["referenced_by"], json!({ "live": 0, "draft": 1 }));
 
     // ── Promotion freezes it ──────────────────────────────────────────────
-    // Forced: this fixture's solution has no overlay, so gate (a) fails on its
-    // own terms. What is under test is the pin, and a forced promotion writes
-    // the same pins a clean one does.
+    // Forced: this fixture's solution has no overlay or robots, so the layout
+    // checks fail on their own terms. What is under test is the pin, and a forced
+    // promotion writes the same pins a clean one does.
     let (status, outcome) = send(
         app,
         "POST",
@@ -628,8 +621,7 @@ async fn promotion_freezes_the_declaration_at_each_head_version() {
     );
 
     // ── The pin now has teeth ─────────────────────────────────────────────
-    // The save branch that has never been taken in the product: a live pin
-    // means the edit becomes v2 instead of overwriting v1 in place.
+    // A live pin means the edit becomes v2 instead of overwriting v1 in place.
     let (status, row) = send(app, "GET", &pack_path, None, None).await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(
@@ -675,13 +667,11 @@ async fn promotion_freezes_the_declaration_at_each_head_version() {
     assert_eq!(status, StatusCode::NO_CONTENT);
 }
 
-/// B47 — the SW pin is a version pin again.
+/// A software pin freezes a release, not just a package.
 ///
-/// ADR-020 §87 lists "SW 패키지 버전들" in the run bundle and rests replay on
-/// it; 0031 renamed the versioned table out from under `sw_package_ids` and
-/// the pin quietly became a family pointer. 0074 restores the split the other
-/// three domains use: the solution declares the family, promotion freezes that
-/// family's newest release.
+/// The solution declares the package (`sw_package_ids`) and promotion freezes that
+/// package's newest release, the same declare/pin split the other pinned domains
+/// use. Replay rests on knowing which release ran (ADR-020).
 #[tokio::test]
 async fn promotion_freezes_the_declared_family_at_its_newest_release() {
     let Some(fx) = fixture().await else {
@@ -693,12 +683,12 @@ async fn promotion_freezes_the_declared_family_at_its_newest_release() {
     let package_id: Uuid = sqlx::query_scalar(
         "INSERT INTO sw_packages (name, target_device_type) VALUES ($1, 'Server') RETURNING id",
     )
-    .bind(name("b47-pkg"))
+    .bind(name("pin-pkg"))
     .fetch_one(&fx.pool)
     .await
     .unwrap();
-    // 시간차를 둔 두 판 — 「최신」의 뜻은 등록 시각이다(0031: DB 문자열 정렬은
-    // `1.10.0 < 1.9.0` 이라 거짓말을 한다).
+    // Two releases apart in time: "newest" means registration time, since sorting
+    // version strings would put `1.10.0` before `1.9.0`.
     let old_release: Uuid = sqlx::query_scalar(
         "INSERT INTO sw_releases (package_id, version, created_at)
          VALUES ($1, '1.0.0', now() - interval '1 day') RETURNING id",
@@ -720,7 +710,7 @@ async fn promotion_freezes_the_declared_family_at_its_newest_release() {
         app,
         "PUT",
         &format!("/api/v1/solutions/{solution_id}"),
-        Some(json!({ "name": name("b47-sol"), "sw_package_ids": [package_id] })),
+        Some(json!({ "name": name("pin-sol"), "sw_package_ids": [package_id] })),
         None,
     )
     .await;
@@ -747,7 +737,7 @@ async fn promotion_freezes_the_declared_family_at_its_newest_release() {
         "the newest release by registration time, not the older row"
     );
 
-    // 새 판이 나와도 라이브는 자기가 얼린 판을 든다 — 이것이 재현의 근거다.
+    // A newer release does not move the live pin; replay rests on the frozen one.
     sqlx::query("INSERT INTO sw_releases (package_id, version) VALUES ($1, '1.2.0')")
         .bind(package_id)
         .execute(&fx.pool)
@@ -764,11 +754,11 @@ async fn promotion_freezes_the_declared_family_at_its_newest_release() {
     assert_eq!(status, StatusCode::OK);
     assert_eq!(live["sw_release_pins"][0]["version"], "1.1.0");
 
-    // 핀된 판은 회수되지 않는다 — 지우면 「무엇으로 돌았나」가 증발한다.
-    // 회수는 Developer 자리다(ADR-046 §3-1 — Administrator 는 403).
+    // A pinned release cannot be withdrawn: removing it would lose what the
+    // solution ran with. Withdrawal is a Developer action (ADR-046).
     let dev = common::developer_token().await;
     assert_eq!(withdraw(app, &dev, newest).await, StatusCode::CONFLICT);
-    // 핀되지 않은 판은 그대로 회수된다.
+    // An unpinned release is withdrawn as usual.
     assert_eq!(
         withdraw(app, &dev, old_release).await,
         StatusCode::NO_CONTENT

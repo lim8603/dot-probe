@@ -1,14 +1,18 @@
-//! 삭제 계약 — TASK-188 S1.
+//! Delete contracts.
 //!
-//! 원장 행의 삭제는 **막힐 때 이유와 수를 말한다**(설비 타입이 선례 · `equipment_types.rs`):
+//! Deleting a ledger row **says why and how many when it is refused** (equipment
+//! types set the precedent, see `equipment_types.rs`):
 //!
-//! 1. **로봇 모델** — 개체가 있으면 409(개체 수) · 솔루션 로봇 배정이 가리키면 409(솔루션 수).
-//!    배정은 JSON 이라 FK 가 없고, 이 검사가 없으면 로스터 밑의 모델이 조용히 사라진다.
-//! 2. **운반물 타입** — 개체가 있으면 409(개체 수). FK 의 일반 422 가 아니다.
-//! 3. **배경** — 목록 행이 `solution_count` 를 들고(뷰 `maps_rows` · 0069), 삭제가 버전 폴더
-//!    (`<root>/maps/<map_id>`)를 함께 치운다.
+//! 1. **Robot model**: 409 with the instance count while instances exist, and 409
+//!    with the solution count while a solution's robot assignment points at it.
+//!    Assignments are JSON with no FK, so without this check a model under a
+//!    roster would silently disappear.
+//! 2. **Payload type**: 409 with the instance count while instances exist, not the
+//!    FK's generic 422.
+//! 3. **Background**: the row carries `solution_count` (view `maps_rows`), and the
+//!    delete also removes the version folder (`<root>/maps/<map_id>`).
 //!
-//! `TEST_DATABASE_URL` 이 없으면 건너뛴다.
+//! Skips without `TEST_DATABASE_URL`.
 //!
 //! ```bash
 //! cargo test -p probe-solution-server --test delete_contracts
@@ -37,7 +41,8 @@ async fn delete(app: &Router, uri: &str) -> (StatusCode, Value) {
     send(app, "DELETE", uri, None).await
 }
 
-/// 규칙 1 — 로봇 모델은 개체가 있으면, 그리고 솔루션 배정이 가리키면 지워지지 않는다.
+/// Rule 1: a robot model is not deleted while instances exist or a solution
+/// assignment points at it.
 #[tokio::test]
 async fn a_robot_model_in_use_refuses_deletion_and_names_what_holds_it() {
     let Some(fx) = fixture().await else { return };
@@ -55,7 +60,7 @@ async fn a_robot_model_in_use_refuses_deletion_and_names_what_holds_it() {
     )
     .await;
 
-    // ① 개체가 든다 → 409 + 수.
+    // 1. Instances hold it: 409 with the count.
     let (status, body) = delete(app, &format!("/api/v1/robot-models/{model}")).await;
     assert_eq!(status, StatusCode::CONFLICT, "body = {body}");
     assert!(
@@ -63,7 +68,8 @@ async fn a_robot_model_in_use_refuses_deletion_and_names_what_holds_it() {
         "names the count: {body}"
     );
 
-    // ② 솔루션 배정이 가리킨다 → 개체를 지운 뒤에도 409 + 솔루션 수.
+    // 2. A solution assignment points at it: still 409, with the solution count,
+    //    after the instance goes.
     let map = create(app, "/api/v1/maps", json!({ "name": name("del-map") })).await;
     let solution = create(
         app,
@@ -84,7 +90,7 @@ async fn a_robot_model_in_use_refuses_deletion_and_names_what_holds_it() {
         "names the solution count: {body}"
     );
 
-    // ③ 가리키는 것이 없어지면 지워진다.
+    // 3. Once nothing points at it, it is deleted.
     let (status, _) = delete(app, &format!("/api/v1/solutions/{solution}")).await;
     assert_eq!(status, StatusCode::NO_CONTENT);
     let (status, body) = delete(app, &format!("/api/v1/robot-models/{model}")).await;
@@ -93,7 +99,7 @@ async fn a_robot_model_in_use_refuses_deletion_and_names_what_holds_it() {
     assert_eq!(status, StatusCode::NO_CONTENT);
 }
 
-/// 규칙 2 — 운반물 타입은 개체가 있으면 409 + 수.
+/// Rule 2: a payload type with instances answers 409 with the count.
 #[tokio::test]
 async fn a_payload_type_in_use_refuses_deletion_with_the_count() {
     let Some(fx) = fixture().await else { return };
@@ -124,14 +130,15 @@ async fn a_payload_type_in_use_refuses_deletion_with_the_count() {
     assert_eq!(status, StatusCode::NO_CONTENT, "body = {body}");
 }
 
-/// 규칙 3 — 배경 행은 참조 솔루션 수를 들고, 삭제가 버전 폴더를 치운다.
+/// Rule 3: a background row carries its referencing solution count, and the delete
+/// removes the version folder.
 #[tokio::test]
 async fn a_background_row_counts_its_solutions_and_its_delete_reclaims_the_folder() {
     let Some(fx) = fixture().await else { return };
     let app = &fx.app;
     let map = create(app, "/api/v1/maps", json!({ "name": name("del-bg") })).await;
 
-    // 버전 폴더 흉내 — `map_versions::version_dir` 과 같은 자리.
+    // A stand-in version folder, in the same place as `map_versions::version_dir`.
     let folder = common::map_storage_root().join("maps").join(&map);
     let hash_dir = folder.join("hash-a");
     std::fs::create_dir_all(&hash_dir).expect("mkdir");
@@ -179,7 +186,7 @@ async fn a_background_row_counts_its_solutions_and_its_delete_reclaims_the_folde
         "the list row too: {list}"
     );
 
-    // 핀이 남아 있으면 409 — 폴더도 그대로다.
+    // While the pin remains: 409, and the folder stays.
     let (status, body) = delete(app, &format!("/api/v1/maps/{map}")).await;
     assert_eq!(status, StatusCode::CONFLICT, "body = {body}");
     assert!(

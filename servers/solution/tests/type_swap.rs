@@ -1,5 +1,5 @@
-//! The generic → real type swap on robot and payload units (ADR-069, TASK-180
-//! S8): `PUT /robot-instances/{id}/model` · `PUT /payload-instances/{id}/type`.
+//! The generic-to-real type swap on robot and payload units (ADR-069):
+//! `PUT /robot-instances/{id}/model` and `PUT /payload-instances/{id}/type`.
 //! The unit keeps its id and references; the swap is recorded; the kind stays;
 //! a real unit never goes back to a generic type; a generic type cannot be
 //! deleted. The equipment side of the same rule is in `equipment_types.rs`.
@@ -311,12 +311,12 @@ async fn payload_unit_swaps_type_onto_a_tracked_real_type_only() {
     }
 }
 
-/// 범용 시드가 인계 축을 **실제로 연다** (0060, HC-2026-09-12-001 Master 결정).
+/// The generic seeds **actually open** the handover.
 ///
-/// 0057 은 표식만 세우고 행은 비워 두었다. 시드가 없으면 ADR-069 의 전제
-/// (「범용으로 시뮬을 돌리고, 실물이 정해지면 교체한다」)가 화면에서 성립하지 않는다 —
-/// 교체는 **같은 종류 안에서만** 되므로, 종류마다 범용이 하나씩 있어야 어느 종류로
-/// 시작하든 출발점이 있다.
+/// Without the seeds the premise of ADR-069 (run the simulation on generics, swap
+/// in the real thing once it is decided) does not hold on screen. A swap works
+/// **only within one kind**, so each kind needs one generic for any kind to have
+/// a starting point.
 #[tokio::test]
 async fn the_generic_seeds_open_the_handover_for_every_kind() {
     let Some(Fixture { app, pool: _ }) = fixture().await else {
@@ -333,10 +333,10 @@ async fn the_generic_seeds_open_the_handover_for_every_kind() {
     )
     .await;
     assert_eq!(status, StatusCode::OK, "body = {page}");
-    // **시드 행만** 센다. 이 스위트의 다른 테스트가 표식을 잠시 켰다 끄므로
-    // (`UPDATE ... SET is_system = true` → 되돌림), `is_system` 전체를 세면 병렬
-    // 실행 타이밍에 따라 남의 행이 섞인다 — 여기서 고정하려는 것은 **0060 이 심은
-    // 것**이지 표식이 켜진 모든 행이 아니다.
+    // Count **only the seed rows**. Other tests in this suite briefly turn the flag
+    // on and off (`UPDATE ... SET is_system = true`, then back), so counting every
+    // `is_system` row would mix in other rows depending on parallel timing. What
+    // this pins is **what the seed migration planted**, not every flagged row.
     let rows: Vec<&Value> = page["items"]
         .as_array()
         .expect("items")
@@ -359,11 +359,11 @@ async fn the_generic_seeds_open_the_handover_for_every_kind() {
             "manipulator",
             "quadruped"
         ],
-        "one generic per kind, all seven (0056 종류)"
+        "one generic per kind, all seven robot kinds"
     );
 
-    // 적재 자리 한 칸 — 자리 없는 모델은 아무것도 못 싣고, 운반물을 못 옮기는
-    // 시뮬레이션은 현장의 예행이 아니다.
+    // One load slot: a model without a slot carries nothing, and a simulation that
+    // cannot move payloads is no rehearsal of the site.
     for row in rows {
         assert_eq!(row["multi_load"], json!(false), "row = {row}");
         let cells = row["payload_slots"]["cells"].as_array().expect("cells");
@@ -378,7 +378,7 @@ async fn the_generic_seeds_open_the_handover_for_every_kind() {
     )
     .await;
     assert_eq!(status, StatusCode::OK, "body = {page}");
-    // 로봇 쪽과 같은 이유로 시드 행만 센다.
+    // Count only the seed rows, for the same reason as the robot side.
     let rows: Vec<&Value> = page["items"]
         .as_array()
         .expect("items")
@@ -393,11 +393,11 @@ async fn the_generic_seeds_open_the_handover_for_every_kind() {
     assert_eq!(
         tracking,
         [false, true],
-        "추적 · 비추적 하나씩 — `instance_tracking` 이 교체 가능 여부를 가르므로 \
-         한쪽만 있으면 나머지 절반이 시작조차 못 한다"
+        "one tracked and one untracked: `instance_tracking` decides whether a swap is \
+         possible, so with only one the other half could not even start"
     );
 
-    // 시드는 지워지지 않는다 — 지워지면 다음 시뮬레이션이 출발점을 잃는다.
+    // A seed cannot be deleted: without it the next simulation loses its starting point.
     let generic = &rows[0];
     let (status, body) = send(
         app,
@@ -409,8 +409,8 @@ async fn the_generic_seeds_open_the_handover_for_every_kind() {
     assert_eq!(status, StatusCode::CONFLICT, "body = {body}");
 }
 
-/// 시드 위에서 인계가 **끝까지 돈다**: 범용 모델로 만든 개체가 실물 모델로 옮겨 가고,
-/// 그 뒤로는 범용으로 되돌아가지 않는다 (ADR-069 결정 4).
+/// On the seeds the handover **runs to the end**: a unit made on a generic model
+/// moves to a real model and never goes back to the generic one (ADR-069).
 #[tokio::test]
 async fn a_unit_started_on_a_generic_model_moves_to_a_real_one() {
     let Some(Fixture { app, pool: _ }) = fixture().await else {
@@ -430,11 +430,11 @@ async fn a_unit_started_on_a_generic_model_moves_to_a_real_one() {
     let generic = page["items"][0].clone();
     assert_eq!(generic["is_system"], json!(true), "seeded: {generic}");
 
-    // 시뮬레이션은 범용 위에서 시작한다.
+    // The simulation starts on the generic model.
     let unit = create_robot(app, &id_of(&generic), "seed-handover").await;
     let unit_id = id_of(&unit);
 
-    // 실물이 정해졌다 — 같은 종류의 실제 모델로 옮긴다.
+    // The real model is decided: move to a real model of the same kind.
     let real = create_model(app, "seed-handover-real", "amr").await;
     let (status, moved) = send(
         app,
@@ -445,13 +445,14 @@ async fn a_unit_started_on_a_generic_model_moves_to_a_real_one() {
     .await;
     assert_eq!(status, StatusCode::OK, "body = {moved}");
     assert_eq!(moved["model_id"], real["id"]);
-    assert_eq!(moved["id"], json!(unit_id), "개체 id 는 그대로다");
+    assert_eq!(moved["id"], json!(unit_id), "the instance keeps its id");
     assert_eq!(
         moved["type_swapped_from"]["id"], generic["id"],
-        "어디서 왔는지 남는다: {moved}"
+        "where it came from is recorded: {moved}"
     );
 
-    // 되돌아가지 않는다 — 범용은 「아직 안 정해짐」이고 실물이 정해진 뒤의 상태가 아니다.
+    // No going back: generic means "not decided yet", not a state after the real
+    // model is decided.
     let (status, body) = send(
         app,
         "PUT",
@@ -461,7 +462,7 @@ async fn a_unit_started_on_a_generic_model_moves_to_a_real_one() {
     .await;
     assert_eq!(status, StatusCode::CONFLICT, "body = {body}");
 
-    // 정리 — 시드는 남기고 이 테스트가 만든 것만 지운다.
+    // Cleanup: keep the seeds, delete only what this test made.
     let (status, _) = send(
         app,
         "DELETE",

@@ -1,11 +1,13 @@
-//! Fleet → Solution 신호 관통 (TASK-064 ④-c-①).
+//! The Fleet-to-Solution signal end to end.
 //!
-//! **진짜 서비스를 빈 포트에 세우고 진짜 클라이언트로 부른다** — 새 방향(Fleet →
-//! Solution)이 실제로 닿는지, 그리고 받은 쪽이 원장에 세우는지를 함께 본다.
+//! **A real service on a free port, called by a real client**: checks that the
+//! Fleet-to-Solution direction actually arrives, and that the receiving side
+//! records it on the ledger.
 //!
-//! 그리고 **양성 대조가 핵심이다.** 아는 로봇의 신호가 서는 것만 봐서는 아무것도
-//! 증명하지 못한다 — 모르는 로봇의 신호가 실제로 거절되고(그 자리 원장에 아무것도 안
-//! 남고), 아는 로봇의 신호는 정확히 그 릴리즈로 남는지를 함께 본다.
+//! And **the positive control is the core.** Seeing a known robot's signal land
+//! proves nothing on its own: a phantom robot's signal must actually be refused
+//! (leaving nothing on the ledger), and a known robot's signal must be recorded
+//! with exactly its release.
 //!
 //! ```bash
 //! export TEST_DATABASE_URL=postgresql://probe:probe@localhost:5432/probe_solution_test
@@ -13,7 +15,7 @@
 //! ```
 // Integration-test binary: `clippy.toml`'s allow-*-in-tests reaches `#[test]`
 // functions but not the fixture helpers they call, and a panic in setup *is*
-// this suite failing (RSK-014 (3) / TASK-140).
+// this suite failing.
 #![allow(clippy::expect_used, clippy::unwrap_used)]
 
 use probe_proto::fleetsignal::RobotReadyForUpdateRequest;
@@ -26,8 +28,9 @@ use uuid::Uuid;
 mod common;
 use common::{fixture, name};
 
-/// 진짜 신호 표면을 빈 포트에 띄운다. 평문인 이유 — 이 스위트가 보는 것은 **방향과
-/// 판정**이고, TLS 는 `probe-tls` 가 자기 스위트에서 증명한다.
+/// Serves the real signal surface on a free port. Plaintext because this suite
+/// checks **the direction and the verdicts**; `probe-tls` proves TLS in its own
+/// suite.
 async fn spawn_signal(pool: PgPool) -> String {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
         .await

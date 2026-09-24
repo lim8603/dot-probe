@@ -1,8 +1,11 @@
-//! 소프트웨어 설치본 통합 테스트 (ADR-046, TASK-159).
+//! Software instance integration test (ADR-046).
 //!
-//! 실DB 라우터 관통: 설치본 CRUD + `ETag`, 3층 조인이 목록에 실려 오는가
-//! (*"어느 조직에서 어떤 모델·버전이 도는가"*), 조직 필터, 호스트×릴리즈 유일성,
-//! 어휘 422, **조직 삭제 가드의 양성 대조**(설치본이 실제로 막고, 치우면 풀린다).
+//! Through the router on a real database: instance CRUD, the three-tier join on
+//! each row (*which organization runs which package and version*), the
+//! organization filter and its inheritance from the host agent, host × build
+//! uniqueness, vocabulary 422s, machine binding and its host kind, the delete
+//! guards with **positive controls** (the instance really blocks, and clearing it
+//! unblocks), and the gates in front of operating an instance through its agent.
 //!
 //! ```bash
 //! export TEST_DATABASE_URL=postgresql://probe:probe@localhost:5432/probe_solution_test
@@ -10,7 +13,7 @@
 //! ```
 // Integration-test binary: `clippy.toml`'s allow-*-in-tests reaches `#[test]`
 // functions but not the fixture helpers they call, and a panic in setup *is*
-// this suite failing (RSK-014 (3) / TASK-140).
+// this suite failing.
 #![allow(clippy::expect_used, clippy::unwrap_used)]
 
 use axum::http::StatusCode;
@@ -19,11 +22,11 @@ use serde_json::json;
 mod common;
 use common::{Fixture, fixture, name, send};
 
-/// 계열 → 릴리즈 → **OS 빌드** 한 줄을 직접 심고, 설치본이 가리킬 **아티팩트 id** 를
-/// 돌려준다(0031 · TASK-160 §D2).
+/// Seeds a package → release → one **linux build** directly and returns the
+/// **artifact id** an instance points at.
 ///
-/// 업로드 경로는 multipart + Ed25519 서명이라 `ota.rs` 소관이고, 이 스위트가 보려는
-/// 것은 그 위에 서는 3층이다 — `lifecycle.rs` 가 맵·월드팩을 직접 심는 것과 같은 관용구.
+/// The upload path is multipart + Ed25519 signing and belongs to `ota.rs`; this
+/// suite is about the three tiers standing on it.
 async fn seed_release(fx: &Fixture, version: &str) -> uuid::Uuid {
     let package_id: uuid::Uuid = sqlx::query_scalar(
         "INSERT INTO sw_packages (name, target_device_type) VALUES ($1, 'server') RETURNING id",
@@ -49,7 +52,7 @@ async fn seed_release(fx: &Fixture, version: &str) -> uuid::Uuid {
          RETURNING id",
     )
     .bind(release_id)
-    // `package_hash` 는 UNIQUE 라 스위트가 여러 빌드를 심을 때 충돌하면 안 된다.
+    // `package_hash` is UNIQUE, so builds seeded by one suite must not collide.
     .bind(uuid::Uuid::new_v4().simple().to_string())
     .fetch_one(&fx.pool)
     .await
@@ -68,7 +71,7 @@ async fn seed_org(fx: &Fixture) -> String {
     org["id"].as_str().expect("org id").to_owned()
 }
 
-/// 목록 한 행이 *조직 × 모델 × 버전* 을 스스로 말한다 — 뷰가 하는 일 전부.
+/// A row names *organization × package × version* by itself; that is the view's whole job.
 #[tokio::test]
 async fn list_row_carries_org_model_version() {
     let Some(fx) = fixture().await else {
@@ -95,26 +98,27 @@ async fn list_row_carries_org_model_version() {
     assert_eq!(status, StatusCode::CREATED, "body = {created}");
     let id = created["id"].as_str().expect("id").to_owned();
 
-    // 등록은 사람이 하고 상태는 agent 가 말해 주는데 아직 agent 가 없다 — 그래서
-    // 기본값이 `Unknown` 이다. 아무도 안 본 것을 `Running` 이라 적지 않는다.
+    // Registration is manual and the state comes from an agent, of which there is
+    // none yet, so the default is `Unknown`. Nothing unseen is recorded as `Running`.
     assert_eq!(created["source"], "Manual");
     assert_eq!(created["state"], "Unknown");
 
     let (status, got) = send(&fx.app, "GET", &format!("/api/v1/sw-instances/{id}"), None).await;
     assert_eq!(status, StatusCode::OK);
-    // 3층 조인 — 이 셋이 없으면 목록 화면이 릴리즈를 따로 조회해야 한다.
+    // The three-tier join: without it the list screen would look up the release separately.
     assert_eq!(got["release_version"], "1.0.0");
     assert_eq!(got["target_device_type"], "server");
     assert!(
         got["package_name"].as_str().is_some_and(|n| !n.is_empty()),
-        "계열 이름이 실려 와야 한다: {got}"
+        "the package name must be carried: {got}"
     );
     assert!(
         got["organization_name"].as_str().is_some(),
-        "조직 이름이 실려 와야 한다: {got}"
+        "the organization name must be carried: {got}"
     );
 
-    // 조직 필터 — 조직 라벨의 용도가 이것이다(ADR-030: 필터는 사용자가 거는 것).
+    // The organization filter is what the organization label is for (ADR-030: the
+    // user sets filters).
     let (status, page) = send(
         &fx.app,
         "GET",
@@ -127,8 +131,9 @@ async fn list_row_carries_org_model_version() {
     assert_eq!(page["items"][0]["id"], id);
 }
 
-/// 같은 호스트에 같은 릴리즈가 두 번 설치될 수는 없다. 버전이 다르면 다른 릴리즈이므로
-/// 이 제약은 업그레이드를 막지 않는다 — 업그레이드는 행의 `artifact_id` 를 옮기는 일이다.
+/// The same build cannot be installed twice on one host. A different version is a
+/// different build, so a second version may stand on the same host; moving a row
+/// onto a build the host already has is refused like a duplicate.
 #[tokio::test]
 async fn same_host_same_release_rejected_but_upgrade_allowed() {
     let Some(fx) = fixture().await else {
@@ -149,12 +154,12 @@ async fn same_host_same_release_rejected_but_upgrade_allowed() {
     let (status, dup) = send(&fx.app, "POST", "/api/v1/sw-instances", Some(body(v1))).await;
     assert_eq!(status, StatusCode::CONFLICT, "body = {dup}");
 
-    // 양성 대조 — 제약이 *같은 릴리즈*만 막는지 확인한다. 다른 버전이 같은 호스트에
-    // 서는 것까지 막혔다면 업그레이드 경로가 없는 셈이고, 그건 제약이 과한 것이다.
+    // Positive control: the constraint blocks only the *same* build. If another
+    // version on the same host were blocked too, there would be no upgrade path.
     let (status, other) = send(&fx.app, "POST", "/api/v1/sw-instances", Some(body(v2))).await;
     assert_eq!(status, StatusCode::CREATED, "body = {other}");
 
-    // 그리고 업그레이드 본체 — 기존 행의 릴리즈를 옮긴다.
+    // Then move the existing row onto v2, as an upgrade would.
     let (status, got) = send(&fx.app, "GET", &format!("/api/v1/sw-instances/{id}"), None).await;
     assert_eq!(status, StatusCode::OK);
     let (status, moved) = send(
@@ -164,11 +169,12 @@ async fn same_host_same_release_rejected_but_upgrade_allowed() {
         Some(json!({ "artifact_id": v2, "host_name": got["host_name"], "state": "Running" })),
     )
     .await;
-    // v2 는 방금 다른 행이 같은 호스트에 세웠으므로 유일 제약이 옳게 막는다.
+    // Another row just put v2 on the same host, so the unique constraint rightly refuses.
     assert_eq!(status, StatusCode::CONFLICT, "body = {moved}");
 }
 
-/// CHECK 제약에 닿기 전에 고를 값을 돌려준다 — 호출자가 제약 이름 대신 어휘를 본다.
+/// An out-of-vocabulary value is refused with a 422 naming the field before the
+/// CHECK constraint is reached; a blank host name is refused too.
 #[tokio::test]
 async fn vocabulary_is_validated_before_the_constraint() {
     let Some(fx) = fixture().await else {
@@ -184,7 +190,10 @@ async fn vocabulary_is_validated_before_the_constraint() {
         let (status, err) = send(&fx.app, "POST", "/api/v1/sw-instances", Some(body)).await;
         assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "body = {err}");
         let detail = err.to_string();
-        assert!(detail.contains(field), "어휘를 돌려줘야 한다: {detail}");
+        assert!(
+            detail.contains(field),
+            "the refusal must name the field: {detail}"
+        );
     }
 
     let (status, err) = send(
@@ -197,11 +206,12 @@ async fn vocabulary_is_validated_before_the_constraint() {
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "body = {err}");
 }
 
-/// 조직 삭제 가드가 설치본을 실제로 세는가 — **양성 대조 포함**.
+/// The organization delete guard counts instances, **with a positive control**.
 ///
-/// 참조 표에 행 하나를 더하는 일은 조용히 빠뜨리기 쉽고, 빠지면 *"아무것도 참조하지
-/// 않습니다"* 라고 말하는 화면 뒤에서 데이터가 지워진다. 그래서 막히는 것과
-/// **치우면 풀리는 것**을 함께 본다 — 앞만 보면 항상 막히는 버그와 구별되지 않는다.
+/// A row added to the reference table is easy to miss silently, and a missing one
+/// lets data be deleted behind a screen that says nothing references it. So the
+/// test checks both the block and that **clearing the instance unblocks it**: the
+/// first half alone cannot tell this apart from a guard that always blocks.
 #[tokio::test]
 async fn organization_delete_guard_counts_instances() {
     let Some(fx) = fixture().await else {
@@ -226,7 +236,7 @@ async fn organization_delete_guard_counts_instances() {
     assert_eq!(status, StatusCode::CREATED, "body = {created}");
     let instance_id = created["id"].as_str().expect("id").to_owned();
 
-    // 통계 카드가 읽는 자리 — 9번째 항목이 여기 서야 화면에 칸이 생긴다.
+    // What the statistics card reads: the entity must be listed here to get a cell on screen.
     let (status, refs) = send(
         &fx.app,
         "GET",
@@ -239,7 +249,7 @@ async fn organization_delete_guard_counts_instances() {
     let sw = counts
         .iter()
         .find(|c| c["entity"] == "sw_instances")
-        .unwrap_or_else(|| panic!("sw_instances 행이 없다: {refs}"));
+        .unwrap_or_else(|| panic!("no sw_instances row: {refs}"));
     assert_eq!(sw["count"], 1);
 
     let (status, blocked) = send(
@@ -252,10 +262,10 @@ async fn organization_delete_guard_counts_instances() {
     assert_eq!(status, StatusCode::CONFLICT, "body = {blocked}");
     assert!(
         blocked.to_string().contains("sw_instances"),
-        "무엇이 막는지 말해야 한다: {blocked}"
+        "the refusal must say what blocks it: {blocked}"
     );
 
-    // 양성 대조 — 설치본을 치우면 같은 삭제가 통과한다.
+    // Positive control: once the instance is removed the same delete passes.
     let (status, _) = send(
         &fx.app,
         "DELETE",
@@ -275,8 +285,8 @@ async fn organization_delete_guard_counts_instances() {
     assert_eq!(status, StatusCode::NO_CONTENT, "body = {freed:?}");
 }
 
-/// 살아 있는 설치본이 물고 있는 릴리즈는 지울 수 없다 — 지우면 *"무엇이 도는지"* 가
-/// 증발한다. 회수는 설치본을 먼저 지우는 순서로만 성립한다.
+/// A build an instance holds cannot be deleted (foreign key): deleting it would
+/// lose what is running there.
 #[tokio::test]
 async fn release_with_live_instance_cannot_be_deleted() {
     let Some(fx) = fixture().await else {
@@ -299,17 +309,17 @@ async fn release_with_live_instance_cannot_be_deleted() {
             .bind(artifact_id)
             .execute(&fx.pool)
             .await;
-    let err = result.expect_err("설치본이 물고 있는 빌드 삭제는 막혀야 한다");
+    let err = result.expect_err("deleting a build an instance holds must be refused");
     assert_eq!(
         err.as_database_error()
             .and_then(sqlx::error::DatabaseError::code)
             .as_deref(),
         Some("23503"),
-        "foreign key 위반이어야 한다: {err}"
+        "must be a foreign key violation: {err}"
     );
 }
 
-/// 로봇 모델·개체를 하나씩 심는다 — 결속 시험의 상대편.
+/// Seeds one robot model and one robot instance, the other side of the binding tests.
 async fn seed_robot(fx: &Fixture) -> (uuid::Uuid, String) {
     let model_id: uuid::Uuid = sqlx::query_scalar(
         "INSERT INTO robot_models (name, robot_type) VALUES ($1, 'amr') RETURNING id",
@@ -331,10 +341,12 @@ async fn seed_robot(fx: &Fixture) -> (uuid::Uuid, String) {
     (robot_id, serial)
 }
 
-/// B46-B — 강제 종료는 **Developer 전용**이고 **개체 결속분을 지킨다**: 로봇·설비에
-/// 매인 프로세스는 관제-안전 질의 없이 강제로 죽일 수 없다. 비결속(호스트) 프로세스만
-/// 결속 게이트를 지나 agent 에 닿고 — 죽은 주소의 실패가 곧 *"게이트를 통과했다"* 의
-/// 증거다(`sw_update_install` 의 양성 대조와 같은 관용구).
+/// Force stop is **Developer only** and **spares machine-bound instances**.
+///
+/// A process bound to a machine (here a robot) cannot be force-killed without the
+/// fleet's safety check. Only an unbound host process passes the binding gate and
+/// reaches the agent, and the failure at the dead address is the proof that it
+/// passed.
 #[tokio::test]
 async fn force_stop_is_developer_only_and_spares_machine_bound_instances() {
     let Some(fx) = fixture().await else {
@@ -342,11 +354,11 @@ async fn force_stop_is_developer_only_and_spares_machine_bound_instances() {
         return;
     };
     let dev = common::developer_token().await;
-    // 아무도 안 듣는 포트 — 붙기가 반드시 실패한다. 그 실패가 *"결속 게이트를
-    // 지나 connect 까지 왔다"* 를 증명한다.
+    // A port nobody listens on, so connecting always fails. That failure proves the
+    // request got past the binding gate as far as connect.
     let dead_addr = "127.0.0.1:59";
 
-    // ── 로봇에 결속된 설치본(그 로봇의 호스트 agent 를 겸한다) ──
+    // ── An instance bound to a robot (it doubles as that robot's host agent) ──
     let bound_artifact = seed_release(&fx, "1.0.0").await;
     let (robot_id, _serial) = seed_robot(&fx).await;
     let bound_id: uuid::Uuid = sqlx::query_scalar(
@@ -363,7 +375,7 @@ async fn force_stop_is_developer_only_and_spares_machine_bound_instances() {
     .await
     .expect("seed robot-bound host agent");
 
-    // Developer 지만 로봇에 매여 있다 → agent 에 닿기도 전에 거절된다.
+    // A Developer, but bound to a robot → refused before the agent is reached.
     let reply = common::request(
         &fx.app,
         "POST",
@@ -381,11 +393,11 @@ async fn force_stop_is_developer_only_and_spares_machine_bound_instances() {
             .as_str()
             .unwrap_or_default()
             .contains("bound to a robot"),
-        "거절이 안전 경계를 이름으로 밝혀야 한다: {}",
+        "the refusal must name the safety boundary: {}",
         reply.body
     );
 
-    // ── 개체에 매이지 않은 호스트 프로세스(server) — 죽은 agent 주소 ──
+    // ── A host process bound to no machine (server), at a dead agent address ──
     let free_artifact = seed_release(&fx, "2.0.0").await;
     let free_id: uuid::Uuid = sqlx::query_scalar(
         "INSERT INTO sw_instances
@@ -400,7 +412,7 @@ async fn force_stop_is_developer_only_and_spares_machine_bound_instances() {
     .await
     .expect("seed unbound host agent");
 
-    // Developer + 비결속 → 결속 게이트를 지나 agent 에 닿고, 죽은 주소가 실패시킨다.
+    // Developer + unbound → past the binding gate to the agent; the dead address fails it.
     let reply = common::request(
         &fx.app,
         "POST",
@@ -418,11 +430,11 @@ async fn force_stop_is_developer_only_and_spares_machine_bound_instances() {
             .as_str()
             .unwrap_or_default()
             .contains("did not answer"),
-        "비결속 설치본은 connect 까지 닿는다(결속 게이트 통과): {}",
+        "an unbound instance reaches connect (binding gate passed): {}",
         reply.body
     );
 
-    // ── 게이트는 Developer 전용이다: Administrator 는 거절된다(사다리 맨 위 칸). ──
+    // ── The action is Developer only: an Administrator, one rung below, is refused. ──
     let admin = common::auth_token().await;
     let reply = common::request(
         &fx.app,
@@ -438,14 +450,14 @@ async fn force_stop_is_developer_only_and_spares_machine_bound_instances() {
     assert_eq!(
         reply.status,
         StatusCode::FORBIDDEN,
-        "Administrator 는 강제 종료를 못 한다: {}",
+        "an Administrator cannot force stop: {}",
         reply.body
     );
 }
 
-/// **결속이 붙으면 「어느 기계인가」에 답이 생긴다** (TASK-065 §결정 1).
+/// **A binding answers "which machine is it".**
 ///
-/// 목록이 시리얼을 실어 오는 것이 요점 — 사람이 고르는 것은 UUID 가 아니다.
+/// The point is that the list carries the serial: people pick machines, not UUIDs.
 #[tokio::test]
 async fn an_instance_bound_to_a_robot_says_which_machine_it_is() {
     let Some(fx) = fixture().await else {
@@ -487,10 +499,10 @@ async fn an_instance_bound_to_a_robot_says_which_machine_it_is() {
     );
     assert!(row["equipment_name"].is_null());
 
-    // **시리얼로도 찾을 수 있어야 한다** (Master #145). 로봇 200대 현장에서 인스턴스는
-    // 400+ 이고 호스트 이름은 *"110번 로봇"* 과 이어지지 않는다 — id 로만 걸 수 있으면
-    // 사람이 IP 를 눈으로 대조하게 된다. 부분 문자열로도 걸려야 한다: 사람이 치는 것은
-    // 전체 시리얼이 아니라 번호다.
+    // **The serial must be searchable too.** On a site with 200 robots there are 400+
+    // instances and host names do not map to "robot 110"; with an id-only filter people
+    // end up matching IPs by eye. A fragment must match as well: people type the
+    // number, not the whole serial.
     let fragment = &serial[serial.len() - 4..];
     let (status, searched) = send(
         &fx.app,
@@ -510,9 +522,10 @@ async fn an_instance_bound_to_a_robot_says_which_machine_it_is() {
     );
 }
 
-/// **결속은 분류를 따른다** (0032). 어긋나면 둘 중 하나가 거짓인데 어느 쪽인지 알 방법이
-/// 없으므로, 두 칸이 서로를 지킨다. 반대 방향은 강제하지 않는다 — 분류만 정하고 어느
-/// 개체인지는 나중에 붙어도 된다(그 로봇이 아직 기준정보에 없을 수 있다).
+/// **A binding follows the host kind.** A mismatch means one of the two is false
+/// with no way to tell which, so the two fields guard each other. The reverse is
+/// not enforced: a kind may be set and the machine attached later (the robot may
+/// not be in the master data yet).
 #[tokio::test]
 async fn binding_requires_the_matching_host_kind() {
     let Some(fx) = fixture().await else {
@@ -522,7 +535,7 @@ async fn binding_requires_the_matching_host_kind() {
     let artifact_id = seed_release(&fx, "1.0.0").await;
     let (robot_id, _serial) = seed_robot(&fx).await;
 
-    // 로봇을 물렸는데 분류가 `Server` — 거절.
+    // A robot is bound but the kind is `Server`: refused.
     let (status, body) = send(
         &fx.app,
         "POST",
@@ -537,7 +550,7 @@ async fn binding_requires_the_matching_host_kind() {
     .await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "body = {body}");
 
-    // 분류를 안 적어도 거절 — 결속이 있는데 그것이 무엇인지 원장이 모른다.
+    // No kind at all is refused too: there is a binding, but the record cannot say what it is.
     let (status, body) = send(
         &fx.app,
         "POST",
@@ -551,7 +564,7 @@ async fn binding_requires_the_matching_host_kind() {
     .await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "body = {body}");
 
-    // 맞춰 주면 통과.
+    // Matching them passes.
     let (status, created) = send(
         &fx.app,
         "POST",
@@ -566,8 +579,8 @@ async fn binding_requires_the_matching_host_kind() {
     .await;
     assert_eq!(status, StatusCode::CREATED, "body = {created}");
 
-    // **양성 대조** — 분류만 있고 결속이 없는 것은 정상이다. 그 로봇이 아직 원장에
-    // 없을 수 있고, 분류는 승인 때 정해지지만 결속은 나중에 붙는다.
+    // **Positive control**: a kind without a binding is fine. The robot may not be
+    // in the records yet; the kind is set at approval and the binding attaches later.
     let (status, later) = send(
         &fx.app,
         "POST",
@@ -581,7 +594,7 @@ async fn binding_requires_the_matching_host_kind() {
     .await;
     assert_eq!(status, StatusCode::CREATED, "body = {later}");
 
-    // 어휘 밖의 값은 CHECK 에 닿기 전에 고를 값을 돌려준다.
+    // A value outside the vocabulary is refused before the CHECK constraint.
     let (status, body) = send(
         &fx.app,
         "POST",
@@ -596,7 +609,8 @@ async fn binding_requires_the_matching_host_kind() {
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "body = {body}");
 }
 
-/// **한 설치본은 최대 한 대를 든다.** 둘 다 주면 DB CHECK 에 닿기 전에 사유를 돌려준다.
+/// **One instance holds at most one machine.** Given both, the reason comes back
+/// before the DB CHECK.
 #[tokio::test]
 async fn an_instance_cannot_be_two_machines_at_once() {
     let Some(fx) = fixture().await else {
@@ -638,7 +652,7 @@ async fn an_instance_cannot_be_two_machines_at_once() {
     );
 }
 
-/// 결속된 로봇은 **지워지지 않는다** — 그 소프트웨어가 어디 깔렸는지가 증발한다.
+/// A bound robot **cannot be deleted**: where its software is installed would be lost.
 #[tokio::test]
 async fn a_robot_with_installed_software_cannot_be_deleted() {
     let Some(fx) = fixture().await else {
@@ -666,16 +680,16 @@ async fn a_robot_with_installed_software_cannot_be_deleted() {
         .bind(robot_id)
         .execute(&fx.pool)
         .await;
-    let err = result.expect_err("결속된 로봇 삭제는 막혀야 한다");
+    let err = result.expect_err("deleting a bound robot must be refused");
     assert_eq!(
         err.as_database_error()
             .and_then(sqlx::error::DatabaseError::code)
             .as_deref(),
         Some("23503"),
-        "foreign key 위반이어야 한다: {err}"
+        "must be a foreign key violation: {err}"
     );
 
-    // 양성 대조 — 설치본을 치우면 풀린다.
+    // Positive control: clearing the instance unblocks it.
     sqlx::query("DELETE FROM sw_instances WHERE robot_instance_id = $1")
         .bind(robot_id)
         .execute(&fx.pool)
@@ -688,8 +702,10 @@ async fn a_robot_with_installed_software_cannot_be_deleted() {
         .expect("the robot is deletable once nothing is installed on it");
 }
 
-/// **조직은 호스트당 한 번이다** (ADR-030 Amendment 1) — 감독자 행이 들고, 같은
-/// 호스트의 다른 설치본은 상속한다. 그리고 상속받는 행이 자기 조직을 들면 거절된다.
+/// **An organization is set once per host** (ADR-030).
+///
+/// The supervisor (host agent) row holds it and the other instances on that host
+/// inherit it. An inheriting row that holds its own organization is refused.
 #[tokio::test]
 async fn an_instance_inherits_its_organization_from_the_host_agent() {
     let Some(fx) = fixture().await else {
@@ -702,7 +718,7 @@ async fn an_instance_inherits_its_organization_from_the_host_agent() {
     let org_id = seed_org(&fx).await;
     let host = name("host");
 
-    // 감독자 행 — 조직을 **직접** 든다.
+    // The supervisor row holds the organization **directly**.
     let (status, agent_row) = send(
         &fx.app,
         "POST",
@@ -718,7 +734,8 @@ async fn an_instance_inherits_its_organization_from_the_host_agent() {
     assert_eq!(status, StatusCode::CREATED, "body = {agent_row}");
     let agent_instance_id = agent_row["id"].as_str().expect("id").to_owned();
 
-    // 같은 호스트의 다른 설치본 — 조직 칸을 **비우고** 감독자를 가리킨다.
+    // Another instance on the same host leaves the organization **empty** and points
+    // at the supervisor.
     let (status, child) = send(
         &fx.app,
         "POST",
@@ -734,11 +751,11 @@ async fn an_instance_inherits_its_organization_from_the_host_agent() {
     assert_eq!(status, StatusCode::CREATED, "body = {child}");
     assert!(
         child["organization_id"].is_null(),
-        "기반 행은 자기 칸이 비어 있어야 한다: {child}"
+        "the inheriting row's own field must be empty: {child}"
     );
     let child_id = child["id"].as_str().expect("id").to_owned();
 
-    // 목록(뷰)은 **실효값**을 말한다 — 그리고 상속이라고 밝힌다.
+    // The read (view) reports the **effective** value, and says it is inherited.
     let (status, listed) = send(
         &fx.app,
         "GET",
@@ -750,11 +767,12 @@ async fn an_instance_inherits_its_organization_from_the_host_agent() {
     assert_eq!(
         listed["organization_id"].as_str(),
         Some(org_id.as_str()),
-        "상속분이 감독자의 조직을 말해야 한다: {listed}"
+        "the inherited value must be the supervisor's organization: {listed}"
     );
     assert_eq!(listed["organization_inherited"], true, "{listed}");
 
-    // 조직 필터가 상속분까지 데려온다 — *"A고객사에서 도는 소프트웨어"* 가 이것이다.
+    // The organization filter brings the inherited rows along: that is what
+    // "software running at a customer" means.
     let (status, page) = send(
         &fx.app,
         "GET",
@@ -771,10 +789,10 @@ async fn an_instance_inherits_its_organization_from_the_host_agent() {
         .collect();
     assert!(
         ids.contains(&child_id.as_str()),
-        "상속분이 조직 필터에 나와야 한다: {page}"
+        "the inheriting row must show under the organization filter: {page}"
     );
 
-    // 양성 대조 — 두 곳에 적으려 하면 거절된다.
+    // Holding the organization in both places is refused.
     let (status, refused) = send(
         &fx.app,
         "POST",
@@ -791,12 +809,12 @@ async fn an_instance_inherits_its_organization_from_the_host_agent() {
     assert_eq!(
         status,
         StatusCode::UNPROCESSABLE_ENTITY,
-        "상속받는 행이 자기 조직을 들면 안 된다: {refused}"
+        "an inheriting row must not hold its own organization: {refused}"
     );
 }
 
-/// **감독자를 지우려면 그 호스트의 설치본을 먼저 치운다** — 순서가 반대면 남은
-/// 설치본이 조직을 잃는다.
+/// **Removing the supervisor requires clearing that host's instances first**; in
+/// the other order the remaining instances would lose their organization.
 #[tokio::test]
 async fn the_host_agent_cannot_be_removed_while_software_still_points_at_it() {
     let Some(fx) = fixture().await else {
@@ -835,16 +853,16 @@ async fn the_host_agent_cannot_be_removed_while_software_still_points_at_it() {
         .bind(agent_uuid)
         .execute(&fx.pool)
         .await;
-    let err = result.expect_err("감독자 삭제는 막혀야 한다");
+    let err = result.expect_err("deleting the supervisor must be refused");
     assert_eq!(
         err.as_database_error()
             .and_then(sqlx::error::DatabaseError::code)
             .as_deref(),
         Some("23503"),
-        "foreign key 위반이어야 한다: {err}"
+        "must be a foreign key violation: {err}"
     );
 
-    // 양성 대조 — 딸린 설치본을 치우면 풀린다.
+    // Positive control: clearing the dependent instance unblocks it.
     let child_uuid: uuid::Uuid = child_id.parse().expect("uuid");
     sqlx::query("DELETE FROM sw_instances WHERE id = $1")
         .bind(child_uuid)
@@ -858,10 +876,11 @@ async fn the_host_agent_cannot_be_removed_while_software_still_points_at_it() {
         .expect("the agent row is removable once nothing points at it");
 }
 
-/// **매이지 않은 설치본은 조작할 수 없다** (TASK-160 슬라이스 1).
+/// **An instance with no host agent cannot be operated.**
 ///
-/// 원격은 agent 를 통해서만 존재하므로(ADR-046) 이것은 결함이 아니라 그 설치본의
-/// 사실이다 — 브로드캐스트가 안 닿는 현장의 수동 등록분이 정확히 이 상태다.
+/// Remote control exists only through an agent (ADR-046), so this is a fact about
+/// the instance, not a defect: manual registrations on a site the discovery
+/// broadcast does not reach are exactly this state.
 #[tokio::test]
 async fn an_instance_with_no_host_agent_cannot_be_operated() {
     let Some(fx) = fixture().await else {
@@ -894,11 +913,12 @@ async fn an_instance_with_no_host_agent_cannot_be_operated() {
         assert_eq!(
             status,
             StatusCode::CONFLICT,
-            "매이지 않은 설치본은 409 여야 한다 ({path}): {refused}"
+            "an instance with no host agent must be a 409 ({path}): {refused}"
         );
     }
 
-    // 없는 설치본은 **404** 다 — 409 로 답하면 *"있는데 못 한다"* 로 읽힌다.
+    // A missing instance is **404**: a 409 would read as "it exists but cannot be
+    // done".
     let (status, _) = send(
         &fx.app,
         "POST",
@@ -908,7 +928,7 @@ async fn an_instance_with_no_host_agent_cannot_be_operated() {
     .await;
     assert_eq!(status, StatusCode::NOT_FOUND);
 
-    // 모르는 verb 는 **어휘를 돌려준다** — 게이트에 닿기 전에 걸린다.
+    // An unknown verb **returns the vocabulary**, before the gate is reached.
     let (status, err) = send(
         &fx.app,
         "POST",
@@ -919,14 +939,15 @@ async fn an_instance_with_no_host_agent_cannot_be_operated() {
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "body = {err}");
     assert!(
         err.to_string().contains("Start"),
-        "고를 값을 말해 줘야 한다: {err}"
+        "the refusal must list the allowed values: {err}"
     );
 }
 
-/// **닿지 않는 agent 는 그 호스트 전체를 `Unreachable` 로 적는다.**
+/// **An agent that does not answer marks its whole host `Unreachable`.**
 ///
-/// 옛 상태를 그대로 두면 화면은 *"실행 중"* 이라 말하는데 확인할 방법은 없는 상태가
-/// 된다. 그리고 그 판정이 **상속받는 행까지** 간다 — 같은 호스트이므로.
+/// Keeping the old state would leave the screen saying "running" with no way to
+/// check it. The verdict reaches **the inheriting rows** too, since they share the
+/// host.
 #[tokio::test]
 async fn an_agent_that_does_not_answer_marks_its_whole_host_unreachable() {
     let Some(fx) = fixture().await else {
@@ -939,7 +960,7 @@ async fn an_agent_that_does_not_answer_marks_its_whole_host_unreachable() {
     let host = name("host");
     let agent_key = format!("agent-{}", uuid::Uuid::new_v4().simple());
 
-    // 아무도 안 듣는 포트를 준다 — 이 스위트는 제어 표면을 띄우지 않는다.
+    // A port nobody listens on: this suite does not start a control surface.
     let agent_row: uuid::Uuid = sqlx::query_scalar(
         "INSERT INTO sw_instances (artifact_id, host_name, host_address, agent_id, state)
          VALUES ($1, $2, '127.0.0.1:1', $3, 'Running') RETURNING id",
@@ -962,7 +983,7 @@ async fn an_agent_that_does_not_answer_marks_its_whole_host_unreachable() {
     .await
     .expect("seed supervised row");
 
-    // 상속받는 행으로 물어도 **그 호스트의 agent** 에게 간다.
+    // Asking through an inheriting row still goes to **that host's agent**.
     let (status, observed) = send(
         &fx.app,
         "POST",
@@ -970,10 +991,14 @@ async fn an_agent_that_does_not_answer_marks_its_whole_host_unreachable() {
         None,
     )
     .await;
-    assert_eq!(status, StatusCode::OK, "질의는 성공한다: {observed}");
+    assert_eq!(
+        status,
+        StatusCode::OK,
+        "the query itself succeeds: {observed}"
+    );
     assert_eq!(
         observed["state"], "Unreachable",
-        "닿지 않았다는 사실이 적혀야 한다: {observed}"
+        "the unreachable agent must be recorded: {observed}"
     );
 
     let agent_state: String = sqlx::query_scalar("SELECT state FROM sw_instances WHERE id = $1")
@@ -983,10 +1008,10 @@ async fn an_agent_that_does_not_answer_marks_its_whole_host_unreachable() {
         .expect("read back");
     assert_eq!(
         agent_state, "Unreachable",
-        "감독자 행도 함께 내려가야 한다 — 같은 호스트다"
+        "the supervisor row goes down too: same host"
     );
 
-    // 조작은 **409** 다. 질의와 달리 아무것도 요청되지 않았다.
+    // Operating is **409**: unlike the query, nothing was requested.
     let (status, refused) = send(
         &fx.app,
         "POST",
@@ -997,17 +1022,18 @@ async fn an_agent_that_does_not_answer_marks_its_whole_host_unreachable() {
     assert_eq!(status, StatusCode::CONFLICT, "body = {refused}");
     assert!(
         refused.to_string().contains("nothing was requested"),
-        "요청조차 못 갔다는 것을 말해야 한다: {refused}"
+        "the refusal must say the request never went out: {refused}"
     );
 }
 
-/// **설치를 가르는 것은 호스트 OS 하나다** (TASK-160 §D3, 슬라이스 2).
+/// **The host OS alone decides which build to install.**
 ///
-/// 화면은 계열과 버전만 고른다 — OS 는 원장이 든다. 그 버전이 이 호스트의 OS 로
-/// 빌드되지 않았으면 **고를 것이 없고**, 사유가 OS 를 말해야 운영자가 *"Linux
-/// 빌드를 올려야겠구나"* 를 안다.
+/// The screen picks only the package and version; the record holds the OS. If that
+/// version has no build for this host's OS there is **nothing to pick**, and the
+/// reason must name the OS so the operator knows to upload a Linux build.
 ///
-/// 이 판정은 **agent 에 붙기 전에** 난다 — 그래서 제어 표면 없이 검증된다.
+/// The verdict comes **before connecting to the agent**, so it is checked without
+/// a control surface.
 #[tokio::test]
 async fn installing_a_version_with_no_build_for_this_host_os_is_refused_by_os() {
     let Some(fx) = fixture().await else {
@@ -1015,7 +1041,7 @@ async fn installing_a_version_with_no_build_for_this_host_os_is_refused_by_os() 
         return;
     };
 
-    // 호스트에 깔린 감독자는 **linux** 빌드다 — `seed_release` 가 linux 를 심는다.
+    // The supervisor on the host is a **linux** build: `seed_release` seeds linux.
     let agent_artifact = seed_release(&fx, "8.0.0").await;
     let host = name("host");
     let agent_key = format!("agent-{}", uuid::Uuid::new_v4().simple());
@@ -1030,7 +1056,7 @@ async fn installing_a_version_with_no_build_for_this_host_os_is_refused_by_os() 
     .await
     .expect("seed agent row");
 
-    // 깔려는 계열은 **windows 빌드만** 들고 있다.
+    // The package to install holds **only a windows build**.
     let package_id: uuid::Uuid = sqlx::query_scalar(
         "INSERT INTO sw_packages (name, target_device_type) VALUES ($1, 'server') RETURNING id",
     )
@@ -1065,11 +1091,12 @@ async fn installing_a_version_with_no_build_for_this_host_os_is_refused_by_os() 
     assert_eq!(status, StatusCode::CONFLICT, "body = {refused}");
     assert!(
         refused.to_string().contains("linux"),
-        "어느 OS 빌드가 없는지를 말해야 한다: {refused}"
+        "the refusal must name the missing OS build: {refused}"
     );
 
-    // **양성 대조** — 같은 버전에 linux 빌드를 얹으면 OS 관문은 통과하고, 그 다음
-    // 관문(닿지 않는 agent)에서 걸린다. 두 사유가 갈리는 것이 요점이다.
+    // **Positive control**: with a linux build added to the same version the OS check
+    // passes and the next one (unreachable agent) refuses. The two reasons differing
+    // is the point.
     sqlx::query(
         "INSERT INTO sw_release_artifacts (release_id, os, package_hash, signature, storage_path)
          VALUES ($1, 'linux', $2, 'sig', '/dev/null')",
@@ -1090,6 +1117,6 @@ async fn installing_a_version_with_no_build_for_this_host_os_is_refused_by_os() 
     assert_eq!(status, StatusCode::CONFLICT, "body = {refused}");
     assert!(
         refused.to_string().contains("nothing was installed"),
-        "이제는 OS 가 아니라 **닿지 않는다**가 사유여야 한다: {refused}"
+        "now the reason must be the unreachable agent, not the OS: {refused}"
     );
 }

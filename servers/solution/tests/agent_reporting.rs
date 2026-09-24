@@ -1,9 +1,9 @@
-//! 헬스 프레임이 원장에 실제로 닿는가 (TASK-064 ②-b · ADR-030 Amendment 1).
+//! Does a health frame actually reach the ledger?
 //!
-//! **이 스위트가 없어서 조용했다.** `apply_frame` 의 상태 갱신은 0031(#145)이 설치본을
-//! 아티팩트 참조로 바꾼 뒤 `si.release_id` · `p.version` 이라는 **없는 컬럼**을 계속
-//! 가리켰다. 프레임 실패는 `report_health` 가 로그 한 줄로 삼키는 구조라(스트림을 끊지
-//! 않는 것이 옳다) 화면에는 *"응답 없음"* 만 남았다. 컴파일도 통과했다 — raw SQL 이라.
+//! `apply_frame` updates the ledger with raw SQL, so a column that no longer
+//! exists still compiles. A failed frame is swallowed by `report_health` as one
+//! log line (not cutting the stream is right), so the screen only shows *"no
+//! response"*. Only a run against a real database catches that drift.
 //!
 //! ```bash
 //! export TEST_DATABASE_URL=postgresql://probe:probe@localhost:5432/probe_solution_test
@@ -11,7 +11,7 @@
 //! ```
 // Integration-test binary: `clippy.toml`'s allow-*-in-tests reaches `#[test]`
 // functions but not the fixture helpers they call, and a panic in setup *is*
-// this suite failing (RSK-014 (3) / TASK-140).
+// this suite failing.
 #![allow(clippy::expect_used, clippy::unwrap_used)]
 
 use probe_proto::agent as pb;
@@ -20,7 +20,7 @@ use probe_solution_server::agent_reporting::{apply_frame, fingerprint_is_stale};
 mod common;
 use common::{Fixture, fixture, name};
 
-/// 계열·릴리즈·빌드 한 줄. 이름과 버전으로 프레임이 이 행을 찾아온다.
+/// One package, release and build. A frame finds this row by name and version.
 async fn seed_artifact(fx: &Fixture, package: &str, version: &str) -> uuid::Uuid {
     let package_id: uuid::Uuid = sqlx::query_scalar(
         "INSERT INTO sw_packages (name, target_device_type) VALUES ($1, 'server') RETURNING id",
@@ -61,8 +61,8 @@ fn frame(agent_id: &str, host_name: &str, managed: Vec<pb::ManagedSoftware>) -> 
     }
 }
 
-/// 프레임 하나가 **연락 사실**과 **상태** 둘 다 원장에 남긴다 — 그리고 그 대상은
-/// 감독자 행과 그 호스트의 설치본 전부다.
+/// One frame leaves both **the contact** and **the state** on the ledger, for the
+/// supervisor row and every install on that host.
 #[tokio::test]
 async fn a_frame_lands_on_the_agent_row_and_everything_it_supervises() {
     let Some(fx) = fixture().await else {
@@ -124,7 +124,7 @@ async fn a_frame_lands_on_the_agent_row_and_everything_it_supervises() {
     .await
     .expect("the frame applies");
 
-    assert_eq!(applied, 2, "두 행 다 이름이 불렸다");
+    assert_eq!(applied, 2, "both rows were named");
 
     let rows: Vec<(uuid::Uuid, String, Option<chrono::DateTime<chrono::Utc>>)> = sqlx::query_as(
         "SELECT id, state, last_seen_at FROM sw_instances WHERE id = ANY($1) ORDER BY id",
@@ -135,20 +135,20 @@ async fn a_frame_lands_on_the_agent_row_and_everything_it_supervises() {
     .expect("read back");
 
     for (id, state, last_seen) in &rows {
-        assert!(last_seen.is_some(), "연락 사실이 남아야 한다: {id}");
+        assert!(last_seen.is_some(), "the contact must be recorded: {id}");
         let expected = if *id == agent_row {
             "Running"
         } else {
             "Stopped"
         };
-        assert_eq!(state, expected, "상태가 반영돼야 한다: {id}");
+        assert_eq!(state, expected, "the state must be applied: {id}");
     }
 }
 
-/// 프레임은 사양을 안 싣고 **해시 한 칸**만 싣는다 — 원장이 든 지문과 대면
-/// 왕복 없이 *"그새 부품이 바뀌었다"* 를 안다 (TASK-167 잔여).
+/// A frame carries no spec, only **one hash**: comparing it with the ledger's
+/// fingerprint tells *"the hardware changed meanwhile"* without a round trip.
 ///
-/// **빈 값은 「모른다」이지 「달라졌다」가 아니다** — 양쪽 다 그렇다.
+/// **An empty value means "unknown", not "changed"**, on either side.
 #[tokio::test]
 async fn a_changed_revision_marks_the_stored_fingerprint_stale() {
     let Some(fx) = fixture().await else {
@@ -177,24 +177,24 @@ async fn a_changed_revision_marks_the_stored_fingerprint_stale() {
         !fingerprint_is_stale(&fx.pool, &agent_key, "aaaaaaaaaaaaaaaa")
             .await
             .expect("compare"),
-        "같은 리비전은 낡은 것이 아니다"
+        "the same revision is not stale"
     );
 
     assert!(
         fingerprint_is_stale(&fx.pool, &agent_key, "bbbbbbbbbbbbbbbb")
             .await
             .expect("compare"),
-        "RAM 을 늘렸으면 원장의 지문은 그 기계를 더 이상 설명하지 않는다"
+        "after a RAM upgrade the stored fingerprint no longer describes the machine"
     );
 
     assert!(
         !fingerprint_is_stale(&fx.pool, &agent_key, "")
             .await
             .expect("compare"),
-        "agent 가 자기를 설명 못 한 프레임이 멀쩡한 캐시를 의심하게 만들면 안 된다"
+        "a frame where the agent could not describe itself must not cast doubt on a sound cache"
     );
 
-    // 원장 쪽이 비어 있는 호스트 — 아직 한 번도 안 물어봤다는 뜻이지 낡은 게 아니다.
+    // A host with an empty ledger side: never asked yet, not stale.
     let never_asked = format!("agent-{}", uuid::Uuid::new_v4().simple());
     sqlx::query(
         "INSERT INTO sw_instances (artifact_id, host_name, host_kind, agent_id)
@@ -211,12 +211,12 @@ async fn a_changed_revision_marks_the_stored_fingerprint_stale() {
         !fingerprint_is_stale(&fx.pool, &never_asked, "bbbbbbbbbbbbbbbb")
             .await
             .expect("compare"),
-        "지문이 없는 것은 「낡음」이 아니라 「아직 안 물어봄」이다"
+        "no fingerprint means \"never asked\", not \"stale\""
     );
 }
 
-/// **이름이 아니라 `agent_id` 로 맞춘다.** 원장의 호스트 이름이 무엇이든, 열쇠가
-/// 맞으면 닿고 안 맞으면 안 닿는다.
+/// **Matched by `agent_id`, not by name.** Whatever the ledger's host name is,
+/// a matching key lands and a different key does not.
 #[tokio::test]
 async fn the_key_is_the_agent_id_not_the_host_name() {
     let Some(fx) = fixture().await else {
@@ -246,23 +246,23 @@ async fn the_key_is_the_agent_id_not_the_host_name() {
         ..Default::default()
     }];
 
-    // 프레임의 호스트 이름은 원장의 것과 다르다 — 그래도 닿아야 한다.
+    // The frame's host name differs from the ledger's; it must land anyway.
     let applied = apply_frame(
         &fx.pool,
         &frame(&agent_key, "DESKTOP-A1B2C3D", managed.clone()),
     )
     .await
     .expect("applies");
-    assert_eq!(applied, 1, "이름이 달라도 열쇠가 맞으면 닿는다");
+    assert_eq!(applied, 1, "the key matches, so a new name still lands");
 
-    // 양성 대조 — 이름이 같아도 열쇠가 다르면 안 닿는다.
+    // Positive control: the same name with a different key does not land.
     let applied = apply_frame(
         &fx.pool,
         &frame("agent-someone-else", "ledger-name", managed),
     )
     .await
     .expect("applies");
-    assert_eq!(applied, 0, "남의 열쇠는 남의 행을 못 건드린다");
+    assert_eq!(applied, 0, "another agent's key cannot touch this row");
 
     let state: String = sqlx::query_scalar("SELECT state FROM sw_instances WHERE id = $1")
         .bind(row)

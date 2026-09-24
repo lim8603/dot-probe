@@ -1,4 +1,4 @@
-//! Baseline-data CRUD integration test (TASK-015).
+//! Baseline-data CRUD integration tests.
 //!
 //! Exercises the router end-to-end against a live `PostgreSQL` database via
 //! tower's `oneshot`. Gated on `TEST_DATABASE_URL`: if unset, the test skips
@@ -74,8 +74,8 @@ async fn robot_models_full_lifecycle() {
     assert_eq!(updated["name"], "test-amr-v2");
     assert_eq!(updated["capabilities"], json!(["navigation"]));
 
-    // List contains it (paged envelope, TASK-058A). Sort newest-first so the
-    // just-created row is on page 0 even when a shared test DB has leftovers.
+    // List contains it (paged envelope). Sort newest-first so the just-created
+    // row is on page 0 even when a shared test DB has leftovers.
     let (status, list) = send(
         &app,
         "GET",
@@ -117,12 +117,12 @@ async fn organization_full_lifecycle_and_unique_code() {
         &app,
         "POST",
         "/api/v1/organizations",
-        Some(json!({ "name": format!("물류1센터 {code}"), "code": code, "location": "경기 이천 · 3동" })),
+        Some(json!({ "name": format!("Center 1 {code}"), "code": code, "location": "Site A, Bldg 3" })),
     )
     .await;
     assert_eq!(status, StatusCode::CREATED, "body = {created}");
     let id = created["id"].as_str().expect("id").to_owned();
-    assert_eq!(created["name"], format!("물류1센터 {code}"));
+    assert_eq!(created["name"], format!("Center 1 {code}"));
     assert_eq!(created["code"], code);
 
     // Get.
@@ -135,7 +135,7 @@ async fn organization_full_lifecycle_and_unique_code() {
         &app,
         "POST",
         "/api/v1/organizations",
-        Some(json!({ "name": format!("다른 조직 {code}"), "code": code })),
+        Some(json!({ "name": format!("Other organization {code}"), "code": code })),
     )
     .await;
     assert_eq!(status, StatusCode::CONFLICT, "body = {dup}");
@@ -145,13 +145,13 @@ async fn organization_full_lifecycle_and_unique_code() {
         &app,
         "PUT",
         &format!("/api/v1/organizations/{id}"),
-        Some(json!({ "name": format!("물류1센터(개편) {code}"), "description": "라벨 전용" })),
+        Some(json!({ "name": format!("Center 1 v2 {code}"), "description": "label only" })),
     )
     .await;
     assert_eq!(status, StatusCode::OK);
-    assert_eq!(updated["name"], format!("물류1센터(개편) {code}"));
+    assert_eq!(updated["name"], format!("Center 1 v2 {code}"));
     assert_eq!(updated["code"], Value::Null);
-    assert_eq!(updated["description"], "라벨 전용");
+    assert_eq!(updated["description"], "label only");
     // Full replace: the location was not resent, so it is cleared.
     assert_eq!(updated["location"], Value::Null);
 
@@ -178,7 +178,7 @@ async fn organization_state_reference_counts_and_delete_guard() {
         &app,
         "POST",
         "/api/v1/organizations",
-        Some(json!({ "name": format!("라벨 시험 조직 {code}"), "code": code })),
+        Some(json!({ "name": format!("Label test organization {code}"), "code": code })),
     )
     .await;
     assert_eq!(status, StatusCode::CREATED, "body = {org}");
@@ -191,7 +191,7 @@ async fn organization_state_reference_counts_and_delete_guard() {
         &app,
         "POST",
         "/api/v1/organizations",
-        Some(json!({ "name": "잘못된 상태", "state": "Archived" })),
+        Some(json!({ "name": "Bad state", "state": "Archived" })),
     )
     .await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "body = {body}");
@@ -209,11 +209,11 @@ async fn organization_state_reference_counts_and_delete_guard() {
     assert_eq!(refs["total"], 0);
     assert_eq!(
         refs["counts"].as_array().expect("counts").len(),
-        // 13 = **소유자** 10종(ADR-030 스레딩 8 + ADR-046 설치본 + ADR-063 규약) + **제조사** 3종
-        // (로봇 모델 · 설비 타입 · SW 계열, ADR-030 Amendment 1). 설비는 소유자를
-        // 개체(`equipments`)가, 제조사를 타입(`equipment_types`)이 든다(ADR-062) —
-        // 라벨이 갈라져 있어 거부 다이얼로그가 *"소유한 설비"* 와 *"만든 설비 타입"* 을
-        // 따로 말한다.
+        // 13 = 10 owner references (8 threaded by ADR-030, installs by ADR-046,
+        // protocols by ADR-063) + 3 manufacturer references (robot models, equipment
+        // types, software packages). An equipment's owner sits on the instance
+        // (`equipments`) and its manufacturer on the type (`equipment_types`)
+        // (ADR-062), so the two roles report separately.
         13,
         "both roles report, including the empty ones"
     );
@@ -223,7 +223,7 @@ async fn organization_state_reference_counts_and_delete_guard() {
         &app,
         "POST",
         "/api/v1/maps",
-        Some(json!({ "name": "라벨 시험 배경", "organization_id": org_id })),
+        Some(json!({ "name": "Label test background", "organization_id": org_id })),
     )
     .await;
     assert_eq!(status, StatusCode::CREATED, "body = {map}");
@@ -252,8 +252,8 @@ async fn organization_state_reference_counts_and_delete_guard() {
     assert_eq!(items.len(), 1, "only the tagged map: {page}");
     assert_eq!(items[0]["id"], map_id);
 
-    // Deleting a worn label is refused, and the refusal names what wears it —
-    // "cannot delete" alone would send the operator hunting through nine views.
+    // Deleting a worn label is refused, and the refusal names what wears it:
+    // "cannot delete" alone would send the operator hunting through every view.
     let (status, err) = send(
         &app,
         "DELETE",
@@ -273,7 +273,7 @@ async fn organization_state_reference_counts_and_delete_guard() {
         &app,
         "PUT",
         &format!("/api/v1/organizations/{org_id}"),
-        Some(json!({ "name": format!("라벨 시험 조직 {code}"), "state": "Inactive" })),
+        Some(json!({ "name": format!("Label test organization {code}"), "state": "Inactive" })),
     )
     .await;
     assert_eq!(status, StatusCode::OK, "body = {updated}");
@@ -351,8 +351,8 @@ async fn work_instruction_pack_is_a_head_with_snapshots() {
     assert!(rows[0]["restored_from"].is_null());
     assert_eq!(rows[0]["referenced_by"], 0);
 
-    // Unpinned head: the edit lands in place — still v1, the snapshot refreshed
-    // (ADR-065 결정 2), content edit rehashes.
+    // Unpinned head: the edit lands in place (still v1, the snapshot refreshed;
+    // ADR-065), and the content edit rehashes.
     let (status, edited) = send(
         &app,
         "PUT",
@@ -414,9 +414,9 @@ async fn work_instruction_pack_is_a_head_with_snapshots() {
     assert_eq!(status, StatusCode::NO_CONTENT);
 }
 
-/// Regression (#097): a content edit (name/steps) must NOT wipe `zone_binding`.
+/// A content edit (name/steps) must NOT wipe `zone_binding`.
 /// The edit form does not carry `zone_binding`, so `UpsertPack.zone_binding`
-/// arrives as `None`; `update()` must leave the create-time value intact rather
+/// arrives as `None`; the update must leave the create-time value intact rather
 /// than binding NULL over it.
 #[tokio::test]
 async fn work_instruction_pack_update_preserves_zone_binding() {
@@ -426,7 +426,7 @@ async fn work_instruction_pack_update_preserves_zone_binding() {
     };
     let name = common::name("wi-zb");
 
-    // Create a Draft pack WITH a zone_binding.
+    // Create a pack WITH a zone_binding.
     let (status, created) = send(
         &app,
         "POST",
@@ -469,7 +469,7 @@ async fn work_instruction_pack_update_preserves_zone_binding() {
     .await;
     assert_eq!(fetched["pack"]["zone_binding"]["mode"], "exclusive");
 
-    // Cleanup (Draft -> deletable).
+    // Cleanup.
     send(
         &app,
         "DELETE",
@@ -495,7 +495,7 @@ async fn job_template_lifecycle_and_skeleton_validation() {
         "/api/v1/job-templates",
         Some(json!({
             "name": "pick-and-place",
-            "description": "샘플 임무 골격",
+            "description": "Sample mission skeleton",
             "mission_skeleton": [
                 { "kind": "Primitive", "action": "navigate", "params": { "to": "A1" } },
                 { "kind": "PackRef", "pack_id": pack_ref }

@@ -1,7 +1,7 @@
-//! Background-version pin (ADR-020 §4 `MapPin`, migration 0045): a solution
-//! pins the published version it is built on — chosen or defaulted to the
-//! newest at creation, re-pinned explicitly, kept by clone, and protecting
-//! the version from deletion.
+//! Background-version pin (ADR-020 §4 `MapPin`): a solution pins the published
+//! version it is built on, chosen or defaulted to the newest at creation,
+//! re-pinned explicitly, kept by clone, and protecting the version from
+//! deletion.
 //!
 //! Gated on `TEST_DATABASE_URL` like the other suites: unset ⇒ skip.
 #![allow(clippy::expect_used, clippy::unwrap_used)]
@@ -79,9 +79,9 @@ async fn teardown(pool: &PgPool, map_id: Uuid, hash: &str) {
         .unwrap();
 }
 
-/// The list row says what it is built on (TASK-178 S1-a, 0065): background
-/// name, pinned number and the newest number, so the list can flag a solution
-/// whose background has moved on without fetching every version list.
+/// The list row says what it is built on: background name, pinned number and
+/// the newest number, so the list can flag a solution whose background has moved
+/// on without fetching every version list.
 #[tokio::test]
 async fn a_list_row_names_its_background_and_whether_it_moved_on() {
     let Some(fx) = fixture().await else {
@@ -115,7 +115,7 @@ async fn a_list_row_names_its_background_and_whether_it_moved_on() {
     assert_eq!(rows[0]["map_name"], json!(map_name));
     assert_eq!(rows[0]["map_version_no"], 2);
     assert_eq!(rows[0]["map_latest_version_no"], 2);
-    // Pinned to v1 while v2 exists — the row the list calls 「업데이트 가능」.
+    // Pinned to v1 while v2 exists: the row the list marks "update available".
     assert_eq!(rows[1]["map_version_no"], 1);
     assert_eq!(rows[1]["map_latest_version_no"], 2);
     // Flattened, not nested: the row is still a solution.
@@ -182,7 +182,7 @@ async fn a_solution_pins_a_background_version_and_keeps_it() {
     .await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "body = {body}");
 
-    // Re-pin ("배경 업데이트") moves a draft to v2; absent keeps it.
+    // Re-pin ("update background") moves a draft to v2; absent keeps it.
     let (status, repinned) = send(
         app,
         "PUT",
@@ -210,7 +210,7 @@ async fn a_solution_pins_a_background_version_and_keeps_it() {
     .await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "body = {body}");
 
-    // Clone keeps the pin (ADR-020 축 2).
+    // Clone keeps the pin (ADR-020).
     let (status, cloned) = send(
         app,
         "POST",

@@ -1,4 +1,4 @@
-//! Solution overlay integration tests (TASK-059A, ADR-020 축1).
+//! Solution overlay integration tests (ADR-020).
 //!
 //! Gated on `TEST_DATABASE_URL` (skips when unset, like `crud.rs`).
 //!
@@ -8,7 +8,7 @@
 //! ```
 // Integration-test binary: `clippy.toml`'s allow-*-in-tests reaches `#[test]`
 // functions but not the fixture helpers they call, and a panic in setup *is*
-// this suite failing (RSK-014 (3) / TASK-140).
+// this suite failing.
 #![allow(clippy::expect_used, clippy::unwrap_used)]
 
 use axum::Router;
@@ -101,7 +101,7 @@ async fn teardown(pool: &PgPool, seed: &Seed) {
 fn zone(id: &str, taxonomy: &str) -> Value {
     json!({
         "id": id,
-        "name": "픽존 A",
+        "name": "pick zone A",
         "taxonomy": taxonomy,
         "polygon": [[0.0, 0.0], [10.0, 0.0], [10.0, 8.0], [0.0, 8.0]],
     })
@@ -296,9 +296,9 @@ async fn live_solution_refuses_overlay_edits() {
     teardown(&fx.pool, &seed).await;
 }
 
-/// TASK-059B 스트림 A — 노드·링크·앵커·설비를 담은 문서가 그대로 저장/조회되고,
-/// 서버가 모르는 키(`annotations`)도 보존된다. 형태는 `probe_world::entity`
-/// 캐노니컬을 따른다.
+/// A document with nodes, links, ports and equipment is stored and read back as
+/// is, and a key the server does not know (`annotations`) is preserved. The shape
+/// follows the `probe_world::entity` canonical form.
 #[tokio::test]
 async fn full_document_roundtrip_preserves_unknown_keys() {
     let Some(fx) = fixture().await else { return };
@@ -308,7 +308,7 @@ async fn full_document_roundtrip_preserves_unknown_keys() {
     let data = json!({
         "zones": [zone("z1", "work")],
         "nodes": [
-            { "id": "n1", "label": "픽업", "position": { "x": 10.0, "y": 20.0, "theta": 0.0 },
+            { "id": "n1", "label": "pickup", "position": { "x": 10.0, "y": 20.0, "theta": 0.0 },
               "constraints": ["charging-only"] },
             { "id": "n2", "position": { "x": 50.0, "y": 20.0, "theta": 1.57 } }
         ],
@@ -316,9 +316,9 @@ async fn full_document_roundtrip_preserves_unknown_keys() {
             { "id": "l1", "from": "n1", "to": "n2", "speed_limit": 1.5, "cost": 40.0 }
         ],
         "ports": [
-            { "id": "p1", "label": "도킹", "node_id": "n1",
+            { "id": "p1", "label": "dock", "node_id": "n1",
               "pose": { "x": 5.0, "y": 5.0, "theta": 2.5 } },
-            { "id": "p1-2f", "label": "도킹 2층", "node_id": "n1", "level": 2 }
+            { "id": "p1-2f", "label": "dock level 2", "node_id": "n1", "level": 2 }
         ],
         "equipments": [
             { "id": "e1", "equipment_type": "Charger", "pose": { "x": 1.0, "y": 2.0, "theta": 0.0 } }
@@ -334,7 +334,7 @@ async fn full_document_roundtrip_preserves_unknown_keys() {
     assert_eq!(body["data"]["ports"][0]["pose"]["theta"], 2.5);
     assert_eq!(
         body["data"]["ports"][1]["node_id"], "n1",
-        "두 포트가 한 노드를 공유하는 것이 다단 랙의 정상 형태다"
+        "two ports sharing one node is the normal shape of a multi-level rack"
     );
     assert_eq!(body["data"]["equipments"][0]["equipment_type"], "Charger");
     assert_eq!(
@@ -345,9 +345,11 @@ async fn full_document_roundtrip_preserves_unknown_keys() {
     teardown(&fx.pool, &seed).await;
 }
 
-/// ADR-072 · 0066 — 옛 모양(`direction`)의 오버레이를 이행하면 양방향 링크는 둘로
-/// (역방향 = `{id}~r`), `Backward` 는 뒤집혀, `Forward` 는 키만 빠진다. 옛 양방향
-/// 링크에 걸린 운영 오버라이드는 역방향 반쪽에도 선다. 두 번 돌려도 그대로다.
+/// Migration 0066 on an old-shape (`direction`) overlay (ADR-072).
+///
+/// A bidirectional link splits in two (reverse = `{id}~r`), `Backward` is flipped
+/// and `Forward` only loses the key. An operating override on an old bidirectional
+/// link also stands on the reverse half. A second run changes nothing.
 #[tokio::test]
 async fn migration_0066_unfolds_legacy_links_and_carries_their_overrides() {
     use sqlx::Executor;
@@ -377,7 +379,7 @@ async fn migration_0066_unfolds_legacy_links_and_carries_their_overrides() {
     .unwrap();
     sqlx::query(
         "INSERT INTO solution_overrides (solution_id, kind, object_id, enabled, reason)
-         VALUES ($1, 'link', 'l1', false, '수리')",
+         VALUES ($1, 'link', 'l1', false, 'repair')",
     )
     .bind(solution_id)
     .execute(&fx.pool)
@@ -446,8 +448,8 @@ async fn migration_0066_unfolds_legacy_links_and_carries_their_overrides() {
     teardown(&fx.pool, &seed).await;
 }
 
-/// 새 컬렉션 4종의 구조 검증 — 특히 **끊어진 링크**(없는 노드 참조)는 렌더도
-/// 라우팅도 못 하므로 저장 자체가 422 다.
+/// Structure validation of the newer collections: in particular a **dangling
+/// link** (unknown node) can be neither rendered nor routed, so saving it is a 422.
 #[tokio::test]
 async fn malformed_collections_are_rejected() {
     let Some(fx) = fixture().await else { return };
@@ -466,7 +468,8 @@ async fn malformed_collections_are_rejected() {
             json!({ "links": [{ "id": "l1", "from": "n1", "to": "n2" }] }),
         ),
         (
-            // ADR-072 — 링크는 방향 하나다. 옛 칸을 조용히 버리면 양방향이 한 방향으로 준다.
+            // ADR-072: a link has one direction. Silently dropping the retired field would
+            // turn a bidirectional link into a one-way one.
             "retired link direction",
             json!({ "nodes": [node, { "id": "n2", "position": { "x": 1.0, "y": 1.0, "theta": 0.0 } }],
                     "links": [{ "id": "l1", "from": "n1", "to": "n2", "direction": "Bidirectional" }] }),
@@ -486,8 +489,8 @@ async fn malformed_collections_are_rejected() {
             json!({ "nodes": [{ "id": "n1", "position": { "x": 0.0, "y": 0.0, "theta": 0.0 },
                                 "constraints": [1, 2] }] }),
         ),
-        // A port *without* a node is fine since ADR-066 Amendment 2 (the tray);
-        // a node that is not a string, or names nothing, is not.
+        // A port *without* a node is fine (the tray, ADR-066); a node that is not a
+        // string, or names nothing, is not.
         (
             "port node_id that is not a string",
             json!({ "ports": [{ "id": "p1", "node_id": 7 }] }),
@@ -498,7 +501,7 @@ async fn malformed_collections_are_rejected() {
         ),
         (
             "port with non-integer level",
-            json!({ "nodes": [node], "ports": [{ "id": "p1", "node_id": "n1", "level": "1층" }] }),
+            json!({ "nodes": [node], "ports": [{ "id": "p1", "node_id": "n1", "level": "level 1" }] }),
         ),
         (
             "equipment with neither unit reference nor type",
@@ -553,9 +556,11 @@ async fn unknown_solution_is_404() {
     assert_eq!(status, StatusCode::NOT_FOUND);
 }
 
-/// ADR-062 ③→② — 설비 배치는 기준정보 개체를 가리킨다. 저장은 참조만 남기고,
-/// 읽기는 개체·타입의 사실을 채우며, 놓인 개체는 지울 수 없고, 없는 개체는
-/// 가리킬 수 없다.
+/// An equipment placement points at a registered master-data unit (ADR-062).
+///
+/// Saving keeps only the reference, reading fills in the unit's and its type's
+/// facts, a missing unit cannot be referenced, and a placed unit cannot be deleted
+/// until the layout lets it go.
 #[tokio::test]
 #[allow(clippy::too_many_lines)]
 async fn equipment_placement_references_a_registered_unit() {
@@ -563,7 +568,7 @@ async fn equipment_placement_references_a_registered_unit() {
     let seed = seed_solution(&fx).await;
     let uri = format!("/api/v1/solutions/{}/overlay", seed.solution_id);
 
-    // 범용 충전기 타입 아래 개체 하나 (S1 계약).
+    // One unit under the generic system charger type.
     let (status, types, _) = send(
         &fx.app,
         "GET",
@@ -591,7 +596,7 @@ async fn equipment_placement_references_a_registered_unit() {
     let unit_id = unit["id"].as_str().unwrap().to_owned();
     assert_eq!(unit["placements"], json!([]), "registered, not yet placed");
 
-    // 없는 개체를 가리키면 422.
+    // Referencing a missing unit is a 422.
     let ghost = Uuid::new_v4();
     let (status, body, _) = send(
         &fx.app,
@@ -605,8 +610,8 @@ async fn equipment_placement_references_a_registered_unit() {
     .await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "body = {body}");
 
-    // 참조 배치 저장: 클라가 실어 보낸 파생값(이름·타입)은 벗겨지고, 응답과 GET 은
-    // 개체의 사실로 다시 채운다.
+    // Saving a referencing placement: derived values the client sent (name, type)
+    // are stripped, and the response and GET fill them back from the unit's facts.
     let (status, body, _) = send(
         &fx.app,
         "PUT",
@@ -645,7 +650,7 @@ async fn equipment_placement_references_a_registered_unit() {
     assert!(stored_eq.get("equipment_type").is_none(), "{stored_eq}");
     assert_eq!(stored_eq["equipment_id"], unit_id);
 
-    // 개체 행이 배치를 안다 — 편집기 피커와 기준정보 「설치 위치」의 원천.
+    // The unit row knows where it is placed.
     let (status, unit, _) = send(
         &fx.app,
         "GET",
@@ -658,7 +663,7 @@ async fn equipment_placement_references_a_registered_unit() {
     assert_eq!(unit["placements"][0]["solution_id"], seed.solution_id);
     assert_eq!(unit["placements"][0]["lifecycle"], "draft");
 
-    // 놓인 개체는 지울 수 없다.
+    // A placed unit cannot be deleted.
     let (status, body, _) = send(
         &fx.app,
         "DELETE",
@@ -669,7 +674,7 @@ async fn equipment_placement_references_a_registered_unit() {
     .await;
     assert_eq!(status, StatusCode::CONFLICT, "body = {body}");
 
-    // 도면에서 빼면 지워진다.
+    // Once it leaves the layout, it can be.
     let (status, _, _) = send(
         &fx.app,
         "PUT",
@@ -690,7 +695,8 @@ async fn equipment_placement_references_a_registered_unit() {
     assert_eq!(status, StatusCode::NO_CONTENT);
 }
 
-/// ADR-063 Amendment 1 결정 8·9·10: the **unit's port** references a protocol.
+/// The **unit's port** references a protocol (ADR-063).
+///
 /// The equipment master data refuses a ghost, another organization's protocol,
 /// an override past the last stage and a zero-second one; a placement only
 /// **reads** the reference, gets the protocol's facts filled in on every GET,
@@ -740,7 +746,7 @@ async fn a_unit_port_references_a_protocol() {
     let port = |protocol_id: &str, overrides: Value| {
         json!([{ "id": "A1", "direct_comm": {
             "protocol_id": protocol_id, "timeout_overrides": overrides,
-            // 파생 키를 되돌려 보내도 저장본에는 들어가지 않는다.
+            // Derived keys sent back are not stored.
             "protocol_name": "stale" } }])
     };
     let unit_body = |ports: Value, organization_id: Option<&str>| {
@@ -951,15 +957,16 @@ async fn a_unit_port_references_a_protocol() {
     assert_eq!(status, StatusCode::NO_CONTENT);
 }
 
-/// ADR-066 Amendment 2 — placing a unit stands its ports up in the overlay as
-/// references: node-less at first, with alias · level · comm id read from the
-/// unit on every GET and never stored. Editing the unit changes what every
+/// Placing a unit stands its ports up in the overlay as references (ADR-066).
+///
+/// They start node-less, with the alias, direction, offset and comm id read from
+/// the unit on every GET and never stored. Editing the unit changes what the
 /// placement reads; a port the unit drops leaves the overlay.
 ///
-/// Amendment 3 — the 「사용」 is the one value the **placement** owns: `enabled`
-/// is its override and is stored, while the unit's design value comes down as
-/// the read-only `equipment_enabled`. Sending an enriched document straight back
-/// must not freeze the derived value into an override (결정 18).
+/// The enabled switch is the one value the **placement** owns: `enabled` is its
+/// override and is stored, while the unit's design value comes down as the
+/// read-only `equipment_enabled`. Sending an enriched document straight back must
+/// not freeze the derived value into an override.
 #[tokio::test]
 #[allow(clippy::too_many_lines)]
 async fn unit_ports_follow_the_placement() {
@@ -969,7 +976,7 @@ async fn unit_ports_follow_the_placement() {
     let pose = json!({ "x": 0.0, "y": 0.0, "theta": 0.0 });
 
     // A type of its own, one cell `A1`: the test resizes it (ports come from the
-    // type, ADR-066 결정 4), which must not reach the shared system rows.
+    // type, ADR-066), which must not reach the shared system rows.
     let type_name = format!(
         "{}-{}",
         common::stable_name("ovl-port-type"),
@@ -1053,9 +1060,9 @@ async fn unit_ports_follow_the_placement() {
         stored["ports"][0]
     );
 
-    // The placement's share is the contact node (ADR-066 Amendment 4 결정 22 — the
-    // 「사용」 override is the other half). A direction or an alias sent by the
-    // client is dropped: both belong to the unit.
+    // The placement's share is the contact node (the `enabled` override is the
+    // other half, ADR-066). A direction or an alias sent by the client is dropped:
+    // both belong to the unit.
     let mut doc = body["data"].clone();
     doc["ports"][0]["node_id"] = json!("N1");
     doc["ports"][0]["direction"] = json!("In");
@@ -1123,7 +1130,7 @@ async fn unit_ports_follow_the_placement() {
         "PUT",
         &unit_uri,
         Some(unit_body(json!([
-            { "id": "A1", "label": "좌측 입고구", "enabled": false },
+            { "id": "A1", "label": "left inbound", "enabled": false },
             { "id": "A2", "comm_id": "STK-A2" }
         ]))),
         None,
@@ -1138,15 +1145,15 @@ async fn unit_ports_follow_the_placement() {
         1,
         "GET enriches, it does not reconcile: {ports:?}"
     );
-    assert_eq!(ports[0]["label"], "좌측 입고구");
+    assert_eq!(ports[0]["label"], "left inbound");
     assert_eq!(
         ports[0]["equipment_enabled"], false,
         "the unit switched it off"
     );
     assert!(ports[0].get("enabled").is_none(), "{}", ports[0]);
     assert_eq!(ports[0]["node_id"], "N1", "the placement's share survives");
-    // 결정 18: the enriched document goes straight back — the derived value must
-    // not land as an override.
+    // The enriched document goes straight back: the derived value must not land as
+    // an override.
     let (status, body, _) = send(
         &fx.app,
         "PUT",
@@ -1168,9 +1175,9 @@ async fn unit_ports_follow_the_placement() {
     assert_eq!(ports[1]["comm_id"], "STK-A2");
     assert!(ports[1].get("node_id").is_none());
 
-    // 결정 16 — the placement overrides: the unit says off, this layout uses it.
-    // (The ladder runs 운영 ?? 배치 ?? 개체, so a stored `true` wins over a
-    // unit's `false`; clearing it falls back to the unit's value.)
+    // The placement overrides: the unit says off, this layout uses it. (The ladder
+    // runs operation ?? placement ?? unit, so a stored `true` wins over the unit's
+    // `false`; clearing it falls back to the unit's value.)
     let mut doc = body["data"].clone();
     doc["ports"][0]["enabled"] = json!(true);
     let (status, body, _) = send(&fx.app, "PUT", &uri, Some(json!({ "data": doc })), None).await;

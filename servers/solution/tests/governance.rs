@@ -1,20 +1,20 @@
-//! Governance sweep integration test (#101 — TASK-153/154 + #097 B1/B2/B3/B4).
+//! Governance integration test.
 //!
 //! Covers the server-side role tiers (write/operate mirror of the client RBAC
-//! matrix), the users guards (self-delete), token-derived `maps.created_by`,
-//! audit-trail coverage for user management and WI approval transitions
-//! (including `ip_address`), transition If-Match/ETag, and
-//! `robot_instances.seed_pose`.
+//! matrix), the self-delete guard, token-derived `maps.created_by`, the audit
+//! trail for user management with its client ip (forwarded header, trusted-proxy
+//! boundary, real-socket peer), If-Match/ETag on solution transitions and work
+//! instruction saves, and `robot_instances.seed_pose`.
 //!
 //! Gated on `TEST_DATABASE_URL` (skips when unset, like `crud.rs`).
 //!
-//! Not covered here: the "last admin-capable account" delete/demote guard —
-//! triggering it needs a users table with exactly one admin, which a shared
-//! test database cannot safely reach. The atomic SQL predicate is exercised
-//! implicitly (deletes of non-last admins still match rows).
+//! Not covered here: the "last admin-capable account" delete/demote guard.
+//! Triggering it needs a users table with exactly one admin, which a shared test
+//! database cannot safely reach. The ordinary user deletes here still run through
+//! the guarded delete statement.
 // Integration-test binary: `clippy.toml`'s allow-*-in-tests reaches `#[test]`
 // functions but not the fixture helpers they call, and a panic in setup *is*
-// this suite failing (RSK-014 (3) / TASK-140).
+// this suite failing.
 #![allow(clippy::expect_used, clippy::unwrap_used)]
 
 use axum::Router;
@@ -81,9 +81,7 @@ async fn admin(app: &Router, method: &str, uri: &str, body: Option<Value>) -> Re
 ///
 /// Takes the token first so the seed is guaranteed to have run: tests in a
 /// binary execute concurrently, and this one may reach the lookup before any
-/// admin request has minted it. That was previously hidden by a `test-admin`
-/// row left behind by an earlier run — the accumulation A10 removes was also
-/// masking this ordering dependency.
+/// admin request has minted it.
 async fn admin_user_id(pool: &PgPool) -> Uuid {
     let _seeded = common::auth_token().await;
     sqlx::query_scalar(&format!(
@@ -110,7 +108,7 @@ async fn audit_rows(pool: &PgPool, target_id: Uuid) -> Vec<(String, Option<Strin
 // --- tests -----------------------------------------------------------------
 
 /// Master-data mutations are Developer/Administrator only; reads stay open to
-/// every authenticated role (#101 tier middleware).
+/// every authenticated role.
 #[tokio::test]
 async fn master_write_requires_write_tier() {
     let Some(fx) = fixture().await else {
@@ -172,8 +170,8 @@ async fn master_write_requires_write_tier() {
 }
 
 /// start/stop = operate tier (Manager allowed, Operator not); solution
-/// definition writes stay write-tier; transition responses carry an `ETag`
-/// (TASK-154 ⑥) and honor If-Match (#097 B4).
+/// definition writes stay write-tier; transition responses carry an `ETag` and
+/// honor If-Match, and an idempotent no-op keeps it.
 #[tokio::test]
 // One linear scenario — splitting would hide the tier story.
 #[allow(clippy::too_many_lines)]
@@ -185,7 +183,7 @@ async fn solution_operate_tier_and_transition_etag() {
     let operator = operator_token(&fx).await;
     let manager = manager_token(&fx).await;
 
-    // Seed a map + world pack directly (same idiom as lifecycle.rs).
+    // Seed a map + world pack directly.
     let map_id: Uuid = sqlx::query_scalar(&format!(
         "INSERT INTO maps (name) VALUES ('{}') RETURNING id",
         common::name("tier-map")
@@ -205,9 +203,9 @@ async fn solution_operate_tier_and_transition_etag() {
     .unwrap();
 
     // A simulation-profile solution names its two simulators or it cannot start
-    // (ADR-070 결정 2). This suite is about the role tiers and the transition
-    // ETag, so the simulators are fixture, not subject — seeded once here so the
-    // start below is refused for the reason this test is actually asserting.
+    // (ADR-070). This suite is about the role tiers and the transition ETag, so the
+    // simulators are fixture, not subject: seeded here so the starts below turn on
+    // the role alone.
     let (order_sw, robot_sw) = common::seed_simulators(&fx.pool).await;
 
     // Manager cannot create a solution (definition write)...
@@ -308,7 +306,7 @@ async fn solution_operate_tier_and_transition_etag() {
     assert_ne!(stopped.etag(), Some(start_etag));
 
     // Idempotent no-op: stopping again must not bump the version (a semantic
-    // no-op would invalidate every other client's cached ETag — #101 Sage).
+    // no-op would invalidate every other client's cached ETag).
     let noop = send_as(
         &fx.app,
         &manager,
@@ -331,7 +329,7 @@ async fn solution_operate_tier_and_transition_etag() {
 }
 
 /// `maps.created_by` derives from the caller's token; a body-supplied value is
-/// ignored and updates never touch it (#097 B2).
+/// ignored and updates never touch it.
 #[tokio::test]
 async fn map_created_by_comes_from_token() {
     let Some(fx) = fixture().await else {
@@ -376,8 +374,8 @@ async fn map_created_by_comes_from_token() {
     assert_eq!(gone.status, StatusCode::NO_CONTENT);
 }
 
-/// Self-delete is refused server-side (#088 carry-over), and user management
-/// writes an audit trail with the forwarded client ip (#097 B1 + B3).
+/// Self-delete is refused server-side, and user management writes an audit trail
+/// with the forwarded client ip; a forwarded value that is not an IP is dropped.
 #[tokio::test]
 async fn user_guards_and_audit_trail() {
     let Some(fx) = fixture().await else {
@@ -431,9 +429,9 @@ async fn user_guards_and_audit_trail() {
         Some("203.0.113.9")
     );
 
-    // A garbage/oversized X-Forwarded-For must never break the mutation —
-    // the hop is dropped unless it parses as a real IP (#101 Sage: an
-    // unvalidated 50-char value aborted the audited transaction with a 500).
+    // A garbage or oversized X-Forwarded-For must never break the mutation: the
+    // hop is dropped unless it parses as an IP (an unvalidated value longer than the
+    // audit column would abort the audited transaction with a 500).
     let updated = send_as(
         &fx.app,
         &token,
@@ -456,9 +454,9 @@ async fn user_guards_and_audit_trail() {
     assert_eq!(rows.first().map(|r| r.0.as_str()), Some("user.delete"));
 }
 
-/// WI head saves honor If-Match (#097 B4) under the version model (0053 ·
-/// ADR-065): a stale `ETag` is refused with 412, a fresh one lands in place, and
-/// the approval routes are gone.
+/// Work instruction head saves honor If-Match under the version model (ADR-065):
+/// a stale `ETag` is refused with 412, a fresh one lands in place, and the
+/// approval routes are gone.
 #[tokio::test]
 async fn wi_saves_honor_if_match() {
     let Some(fx) = fixture().await else {
@@ -533,7 +531,7 @@ async fn wi_saves_honor_if_match() {
     .await;
     assert_eq!(again.status, StatusCode::OK, "body = {}", again.body);
 
-    // The approval workflow is gone (ADR-065 결정 7).
+    // The approval workflow is gone (ADR-065).
     let submit = send_as(
         &fx.app,
         &token,
@@ -551,7 +549,7 @@ async fn wi_saves_honor_if_match() {
 }
 
 /// `seed_pose` persists through create/update, validates shape (422), and
-/// clears back to NULL (TASK-154 ②).
+/// clears back to NULL.
 #[tokio::test]
 async fn robot_instance_seed_pose_roundtrip() {
     let Some(fx) = fixture().await else {
@@ -646,19 +644,21 @@ async fn robot_instance_seed_pose_roundtrip() {
     assert_eq!(gone.status, StatusCode::NO_CONTENT);
 }
 
-/// `ClientIp` 통합 (#102 Sage): `resolve_client_ip` 단위 테스트만으로는 추출기의
-/// `ConnectInfo` 조회와 신뢰 경계 배선이 무테스트다. peer 를 실은 실요청으로
-/// (신뢰 peer → XFF 의 우측 비신뢰 홉 기록 / 비신뢰 peer → XFF 무시하고 peer
-/// 기록)을 `audit_log` 에서 단언한다. `serve.rs` 의
-/// `into_make_service_with_connect_info` 배선 자체는 실소켓이 필요해 남은
-/// 리스크로 기록(#102 세션 로그).
+/// `ClientIp` end to end through `audit_log`.
+///
+/// The `resolve_client_ip` unit tests do not reach the extractor's `ConnectInfo`
+/// lookup or the trust-boundary wiring. Real requests carrying a peer show that a
+/// trusted peer records the rightmost untrusted `X-Forwarded-For` hop and an
+/// untrusted peer ignores the header and records the peer. The `serve.rs`
+/// `into_make_service_with_connect_info` wiring needs a real socket; see
+/// `connect_info_wiring_records_real_socket_peer`.
 #[tokio::test]
 async fn audit_ip_honors_trusted_proxy_boundary() {
     let Some(fx) = fixture().await else {
         eprintln!("skipping: TEST_DATABASE_URL not set");
         return;
     };
-    // 신뢰 프록시 = 127.0.0.1 로 좁힌 전용 앱 (for_tests 는 빈 목록).
+    // A dedicated app trusting only 127.0.0.1 (`for_tests` trusts no proxy).
     let mut auth = probe_solution_server::config::AuthConfig::for_tests();
     auth.trusted_proxies =
         probe_solution_server::config::parse_trusted_proxies("127.0.0.1").expect("cidr");
@@ -688,10 +688,10 @@ async fn audit_ip_honors_trusted_proxy_boundary() {
                 .header("x-forwarded-for", "203.0.113.77")
                 .body(axum::body::Body::from(body.to_string()))
                 .unwrap();
-            // `PeerAddr`, not `SocketAddr` — ADR-041 이 추출기를 그쪽으로 옮겼고
-            // (`auth.rs` `ClientIp`), 여기가 따라가지 않으면 peer 가 `None` 이라
-            // **하네스 예외 경로**를 타서 XFF 가 언제나 채택된다. 즉 이 테스트가
-            // 잡으려는 스푸핑을 정확히 못 잡게 된다.
+            // `PeerAddr`, not `SocketAddr`: the `ClientIp` extractor reads that type
+            // (ADR-041). With the wrong type the peer is `None`, the harness path honors
+            // X-Forwarded-For every time, and this test would miss the very spoofing it
+            // guards against.
             request
                 .extensions_mut()
                 .insert(axum::extract::ConnectInfo(probe_tls::PeerAddr(peer)));
@@ -699,7 +699,7 @@ async fn audit_ip_honors_trusted_proxy_boundary() {
         }
     };
 
-    // 신뢰 peer(127.0.0.1) → XFF 의 비신뢰 홉이 기록된다.
+    // Trusted peer (127.0.0.1): the untrusted hop in X-Forwarded-For is recorded.
     let trusted_peer = std::net::SocketAddr::from(([127, 0, 0, 1], 5000));
     let name = common::name("ipwire-t");
     let created = create_as(trusted_peer, name).await;
@@ -717,7 +717,7 @@ async fn audit_ip_honors_trusted_proxy_boundary() {
         "trusted peer must surface the forwarded client hop: {rows:?}"
     );
 
-    // 비신뢰 peer → 같은 XFF 는 무시되고 peer 가 기록된다 (스푸핑 차단).
+    // Untrusted peer: the same header is ignored and the peer is recorded.
     let untrusted_peer = std::net::SocketAddr::from(([198, 51, 100, 7], 6000));
     let name = common::name("ipwire-u");
     let created = create_as(untrusted_peer, name).await;
@@ -736,11 +736,13 @@ async fn audit_ip_honors_trusted_proxy_boundary() {
     );
 }
 
-/// `serve.rs` 배선 스모크 (#102 잔여 리스크 해소, #104): in-process 하네스는
-/// peer 가 없어 `into_make_service_with_connect_info` 배선 자체를 통과하지
-/// 못한다. 실소켓으로 서빙해 `ConnectInfo` 가 실제 peer 주소를 싣고 audit
-/// `ip_address` 까지 도달함을 고정한다. `for_tests` 는 신뢰 프록시가 빈
-/// 목록이므로 XFF 는 무시되고 peer(127.0.0.1)가 기록되어야 한다.
+/// `serve.rs` wiring smoke over a real socket.
+///
+/// The in-process harness has no peer, so it never passes through
+/// `into_make_service_with_connect_info`. Serving over a real socket pins that
+/// `ConnectInfo` carries the real peer address all the way to the audit
+/// `ip_address`. `for_tests` trusts no proxy, so X-Forwarded-For is ignored and
+/// the peer (127.0.0.1) must be recorded.
 #[tokio::test]
 async fn connect_info_wiring_records_real_socket_peer() {
     use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
@@ -756,9 +758,9 @@ async fn connect_info_wiring_records_real_socket_peer() {
         .expect("bind ephemeral port");
     let addr = listener.local_addr().expect("local addr");
     let app = fx.app.clone();
-    // serve.rs 와 **같은 타입**으로 배선해야 한다 — 이 테스트의 값어치가 거기
-    // 있다(ADR-041 이 `SocketAddr` → `PeerAddr` 로 옮긴 뒤 여기가 안 따라와,
-    // 추출기가 peer 를 못 찾고 두 단언이 조용히 반대를 증명하고 있었다).
+    // Wire it with the same peer type as `serve.rs`; that is what this test is
+    // worth. With another type the extractor finds no peer and the forwarded header
+    // would be recorded instead.
     tokio::spawn(async move {
         axum::serve(
             listener,
@@ -786,8 +788,9 @@ async fn connect_info_wiring_records_real_socket_peer() {
         body.len()
     );
 
-    // 타임아웃 필수: 서버가 `Connection: close` 를 지키지 않게 되는 회귀는
-    // `read_to_end` 를 영원히 기다리게 해 실패 대신 CI 행이 된다(#105 리뷰).
+    // The timeout is required: a regression where the server stops honoring
+    // `Connection: close` would leave `read_to_end` waiting forever and hang CI
+    // instead of failing.
     let response = tokio::time::timeout(std::time::Duration::from_secs(10), async {
         let mut stream = tokio::net::TcpStream::connect(addr)
             .await

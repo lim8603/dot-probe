@@ -1,5 +1,5 @@
-//! Unit ports: which ports exist is the type's, what each port is the unit's
-//! (ADR-066 결정 4 · 5, TASK-185).
+//! Unit ports: which ports exist belongs to the type, what each port is belongs
+//! to the unit (ADR-066).
 //!
 //! Gated on `TEST_DATABASE_URL` (skips when unset, like `crud.rs`).
 //!
@@ -25,7 +25,7 @@ fn cells(n: u32) -> Value {
             let mut cell = json!({ "id": format!("A{}", i + 1), "row": 0, "col": i, "level": 0,
                                    "enabled": true });
             if i == 0 {
-                cell["label"] = json!("입고");
+                cell["label"] = json!("Inbound");
                 cell["direction"] = json!("In");
                 cell["offset"] = json!({ "x": 0, "y": -300, "z": 900 });
             }
@@ -121,7 +121,7 @@ async fn delete(app: &axum::Router, path: &str, row: &Value) {
 }
 
 /// Registration fills the list from the cells; after that a unit edits its
-/// ports' values — alias, 사용, comm id — but never their number, and whatever
+/// ports' values (alias, `enabled`, comm id) but never their number, and whatever
 /// order it sends them in, they stay in the type's order.
 #[tokio::test]
 async fn a_unit_edits_its_ports_but_not_their_number() {
@@ -132,7 +132,7 @@ async fn a_unit_edits_its_ports_but_not_their_number() {
     assert_eq!(status, StatusCode::CREATED, "{unit}");
     assert_eq!(keys(&unit), ["A1", "A2"]);
     assert_eq!(
-        unit["ports"][0]["label"], "입고",
+        unit["ports"][0]["label"], "Inbound",
         "the cell's initial value"
     );
     assert_eq!(unit["ports"][0]["direction"], "In");
@@ -158,14 +158,14 @@ async fn a_unit_edits_its_ports_but_not_their_number() {
             &ty["id"],
             Some(json!([
                 { "id": "A2", "comm_id": "STK-A2", "enabled": false },
-                { "id": "A1", "label": "좌측" }
+                { "id": "A1", "label": "Left" }
             ])),
         ),
     )
     .await;
     assert_eq!(status, StatusCode::OK, "{edited}");
     assert_eq!(keys(&edited), ["A1", "A2"]);
-    assert_eq!(edited["ports"][0]["label"], "좌측");
+    assert_eq!(edited["ports"][0]["label"], "Left");
     assert_eq!(edited["ports"][1]["comm_id"], "STK-A2");
     assert_eq!(edited["ports"][1]["enabled"], false);
 
@@ -208,7 +208,7 @@ async fn a_types_cells_reach_its_units() {
         upsert_body(
             &unit,
             &ty["id"],
-            Some(json!([{ "id": "A1", "label": "좌측" }, { "id": "A2" }])),
+            Some(json!([{ "id": "A1", "label": "Left" }, { "id": "A2" }])),
         ),
     )
     .await;
@@ -219,7 +219,7 @@ async fn a_types_cells_reach_its_units() {
     let after = get_unit(&fx.app, &unit).await;
     assert_eq!(keys(&after), ["A1", "A2", "A3"]);
     assert_eq!(
-        after["ports"][0]["label"], "좌측",
+        after["ports"][0]["label"], "Left",
         "the unit's value, not the cell's"
     );
     assert_eq!(after["ports"][2]["enabled"], true);
@@ -228,14 +228,15 @@ async fn a_types_cells_reach_its_units() {
     assert_eq!(status, StatusCode::OK);
     let after = get_unit(&fx.app, &unit).await;
     assert_eq!(keys(&after), ["A1"]);
-    assert_eq!(after["ports"][0]["label"], "좌측");
+    assert_eq!(after["ports"][0]["label"], "Left");
 
     delete(&fx.app, "equipments", &unit).await;
     delete(&fx.app, "equipment-types", &ty).await;
 }
 
 /// Cutting a cell whose port a layout wires to a node is refused and names the
-/// unit, the port and the solution (결정 4 「사유를 보인다」); once unwired it goes.
+/// unit, the port and the solution, so the reason is visible; once unwired it
+/// goes.
 #[tokio::test]
 async fn cutting_a_wired_cell_is_refused_and_named() {
     let Some(fx) = fixture().await else { return };
@@ -332,7 +333,7 @@ async fn a_type_swap_takes_the_new_cells_and_keeps_shared_values() {
         upsert_body(
             &unit,
             &two["id"],
-            Some(json!([{ "id": "A1", "label": "좌측" }, { "id": "A2" }])),
+            Some(json!([{ "id": "A1", "label": "Left" }, { "id": "A2" }])),
         ),
     )
     .await;
@@ -341,7 +342,7 @@ async fn a_type_swap_takes_the_new_cells_and_keeps_shared_values() {
     let (status, swapped) = put_unit(&fx.app, &unit, upsert_body(&unit, &three["id"], None)).await;
     assert_eq!(status, StatusCode::OK, "{swapped}");
     assert_eq!(keys(&swapped), ["A1", "A2", "A3"]);
-    assert_eq!(swapped["ports"][0]["label"], "좌측");
+    assert_eq!(swapped["ports"][0]["label"], "Left");
 
     let (status, back) = put_unit(&fx.app, &unit, upsert_body(&unit, &two["id"], None)).await;
     assert_eq!(status, StatusCode::OK, "{back}");
@@ -352,7 +353,7 @@ async fn a_type_swap_takes_the_new_cells_and_keeps_shared_values() {
     delete(&fx.app, "equipment-types", &three).await;
 }
 
-/// 0067 fits a list written under the old rule to its type: a shared key keeps
+/// Migration 0067 fits a list written under the old rule to its type: a shared key keeps
 /// its values, a missing cell is filled, a stray key goes. Replayed up to the
 /// view change only — the DDL would disturb the other tests running alongside.
 #[tokio::test]
@@ -363,7 +364,7 @@ async fn migration_0067_fits_old_lists_to_their_types() {
     let unit_id = Uuid::parse_str(unit["id"].as_str().unwrap()).unwrap();
     sqlx::query("UPDATE equipments SET ports = $2::jsonb WHERE id = $1")
         .bind(unit_id)
-        .bind(json!([{ "id": "A1", "label": "옛" }, { "id": "X9", "comm_id": "OLD" }]).to_string())
+        .bind(json!([{ "id": "A1", "label": "Old" }, { "id": "X9", "comm_id": "OLD" }]).to_string())
         .execute(&fx.pool)
         .await
         .unwrap();
@@ -377,7 +378,7 @@ async fn migration_0067_fits_old_lists_to_their_types() {
     let after = get_unit(&fx.app, &unit).await;
     assert_eq!(keys(&after), ["A1", "A2"]);
     assert_eq!(
-        after["ports"][0]["label"], "옛",
+        after["ports"][0]["label"], "Old",
         "a shared key keeps the unit's value"
     );
     assert_eq!(
@@ -389,9 +390,9 @@ async fn migration_0067_fits_old_lists_to_their_types() {
     delete(&fx.app, "equipment-types", &ty).await;
 }
 
-/// TASK-187 S1 — a type may lay its ports out one after another (`P1` …, the
-/// design's 「셀 구조」 off). Units take those keys, and switching the type
-/// between the two modes re-keys its units like any other change of cells.
+/// A type may lay its ports out one after another (`P1` …, `mode: "list"`
+/// instead of a grid). Units take those keys, and switching the type between the
+/// two modes re-keys its units like any other change of cells.
 #[tokio::test]
 async fn a_list_type_gives_its_units_numbered_ports() {
     let Some(fx) = fixture().await else { return };

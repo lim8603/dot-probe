@@ -1,8 +1,9 @@
-//! 시뮬레이션 작업 도메인 통합 테스트 (ADR-043, TASK-158 ①).
+//! Simulation job domain integration tests (ADR-043).
 //!
-//! 실DB 라우터 관통: 잡 CRUD + `ETag`, 활성 1 불변식, 예약 순서(발행 결정론의
-//! 일부 — BR-004), order-sim 규칙을 사상한 422, 읽기까지 걸리는 역할 게이트
-//! (IA-Q9), 감사 행, 솔루션 삭제 CASCADE.
+//! Through the router on a real database: job CRUD with `ETag`, the single-active
+//! invariant, reservation order (part of publication determinism, BR-004), the
+//! 422s mapped from the order-sim rules, the role gate that covers reads too, the
+//! audit rows, and the CASCADE on solution delete.
 //!
 //! ```bash
 //! export TEST_DATABASE_URL=postgresql://probe:probe@localhost:5432/probe_solution_test
@@ -10,7 +11,7 @@
 //! ```
 // Integration-test binary: `clippy.toml`'s allow-*-in-tests reaches `#[test]`
 // functions but not the fixture helpers they call, and a panic in setup *is*
-// this suite failing (RSK-014 (3) / TASK-140).
+// this suite failing.
 #![allow(clippy::expect_used, clippy::unwrap_used)]
 
 use axum::http::StatusCode;
@@ -19,9 +20,9 @@ use serde_json::{Value, json};
 mod common;
 use common::{Fixture, Opts, admin_request, fixture, name, request, role_token, send};
 
-/// A fresh Draft solution to hang scenarios off. Solutions pin a world pack,
-/// so a map + pack are seeded directly first (their CRUD paths belong to other
-/// suites — lifecycle.rs idiom).
+/// A fresh draft solution to hang scenarios off, on a map seeded directly (map
+/// CRUD belongs to other suites). Creation does not need the world pack row
+/// seeded here: the world pack is produced at promotion (ADR-067).
 async fn seed_solution(fx: &Fixture) -> String {
     let map_id: uuid::Uuid = sqlx::query_scalar("INSERT INTO maps (name) VALUES ($1) RETURNING id")
         .bind(name("map"))
@@ -69,7 +70,7 @@ async fn job_crud_roundtrip_with_etag() {
     };
     let solution_id = seed_solution(&fx).await;
 
-    // Create — 실행 설정은 order-sim env 기본값과 같은 기본을 갖는다.
+    // Create: the run settings default to the same values as the order-sim env defaults.
     let created = seed_job(&fx, &solution_id).await;
     let id = created["id"].as_str().expect("id").to_owned();
     assert_eq!(created["active"], json!(false), "scenarios start inactive");
@@ -334,7 +335,7 @@ async fn validation_mirrors_order_sim_rules() {
         .expect("id")
         .to_owned();
 
-    // Job settings — the env parser's rules, now at the storage edge.
+    // Job settings: the env parser's rules, enforced at the storage edge.
     for bad in [
         json!({ "solution_id": solution_id, "name": name("j"), "rate": 0.0 }),
         json!({ "solution_id": solution_id, "name": name("j"), "cancel_rate": 1.5 }),
@@ -345,7 +346,8 @@ async fn validation_mirrors_order_sim_rules() {
         assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "body = {body}");
     }
 
-    // Reservations — ScheduleError 의 사상 + 스텝 어휘 + ADR-036 객체 규칙.
+    // Reservations: the `ScheduleError` mapping, the step vocabulary and the
+    // ADR-036 object rules.
     let base = json!({
         "name": "r", "origin": "port-1", "destination": "port-4",
         "payload_type": "pallet", "period_secs": 600
@@ -377,9 +379,9 @@ async fn validation_mirrors_order_sim_rules() {
     }
 }
 
-/// IA-Q9 (#131): 시뮬레이션 표면은 읽기까지 Developer/Administrator 다 —
-/// Manager 는 솔루션을 **운영**할 수 있는 역할인데도 여기는 못 읽는다는 것이
-/// 이 게이트가 operate 등급이 아니라는 음성 대조다.
+/// The simulation surface is gated down to its reads: an Operator and a Manager
+/// get 403 on both. A Manager can **operate** solutions yet cannot read here,
+/// which is the negative control showing this gate is not the operate tier.
 #[tokio::test]
 async fn the_simulation_domain_gates_reads_too() {
     let Some(fx) = fixture().await else {
@@ -465,9 +467,10 @@ async fn mutations_leave_an_audit_trail() {
     );
 }
 
-/// 소유 관계의 계약: 솔루션이 지면 그 시나리오와 예약도 진다 (overlays 관례와
-/// 같은 CASCADE). 마이그레이션의 FK 가 실제로 그렇게 걸렸는지를 DB 에서 직접
-/// 본다 — 제품 삭제 API 의 가드와 무관하게 성립해야 하는 계약이다.
+/// The ownership contract: when a solution goes, its scenarios and reservations
+/// go too (the same CASCADE as overlays). This checks in the database that the
+/// migration's FKs really are set that way; the contract must hold regardless of
+/// the guards in the product's delete API.
 #[tokio::test]
 async fn deleting_the_solution_cascades_the_scenarios() {
     let Some(fx) = fixture().await else {

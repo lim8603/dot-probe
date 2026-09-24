@@ -1,11 +1,11 @@
-//! List-contract integration test (TASK-058A, gap G1) — pagination, sort,
-//! filter and the `ETag` / `If-Match` optimistic-locking flow, exercised end-to-end
-//! on `equipments` (the reference entity; all others share the same helper).
+//! List-contract integration test: pagination, sort, filter and the `ETag` /
+//! `If-Match` optimistic-locking flow, exercised end-to-end on `equipments` (the
+//! reference entity; all others share the same helper).
 //!
 //! Gated on `TEST_DATABASE_URL` like the other suites: unset ⇒ skip.
 // Integration-test binary: `clippy.toml`'s allow-*-in-tests reaches `#[test]`
 // functions but not the fixture helpers they call, and a panic in setup *is*
-// this suite failing (RSK-014 (3) / TASK-140).
+// this suite failing.
 #![allow(clippy::expect_used, clippy::unwrap_used)]
 
 use axum::Router;
@@ -28,7 +28,7 @@ async fn send(
     (reply.status, reply.headers, reply.body)
 }
 
-/// The seeded generic type of `kind` (migration 0039) — every instance needs a type.
+/// The seeded generic type of `kind`: every instance needs a type.
 async fn system_type_id(app: &Router, kind: &str) -> String {
     let uri = format!("/api/v1/equipment-types?filter[kind]={kind}&filter[is_system]=true");
     let (status, _, page) = send(app, "GET", &uri, None, None).await;
@@ -156,8 +156,8 @@ const SWEEP: &[SweepRow] = &[
     (
         "/api/v1/robot-models",
         &["name", "robot_type", "created_at", "updated_at"],
-        // 제조사는 조직 참조라 **콤보 필터**다 (ADR-030 Amendment 1) — 자유 문자열
-        // 시절의 텍스트 검색이 uuid 로 좁히는 것으로 바뀌었다.
+        // The manufacturer is an organization reference, so it is an exact uuid
+        // filter (ADR-030), not a text search.
         &[
             ("robot_type", "AMR"),
             ("name", "x"),
@@ -341,8 +341,8 @@ async fn every_whitelisted_sort_and_filter_column_works() {
     assert_eq!(status, StatusCode::BAD_REQUEST);
 }
 
-/// Uppercase-UUID exact filter must match rows (regression: `col::text = $v`
-/// compared strings case-sensitively and silently returned zero rows).
+/// Uppercase-UUID exact filter must match rows: comparing as text
+/// (`col::text = $v`) would be case-sensitive and silently return zero rows.
 #[tokio::test]
 async fn uuid_filter_matches_case_insensitively() {
     let Some(app) = router().await else {

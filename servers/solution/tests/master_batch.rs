@@ -1,8 +1,7 @@
-//! Master-data additions from the design 2nd revision (TASK-176 server
-//! contracts, ADR-066): robot model envelope · kind · payload slots and the
-//! field-value suggestions; batch instance creation for robots, equipment and
-//! tracked payloads (all-or-nothing); user contact · manual lock · password
-//! change · the account's activity lanes.
+//! Master-data contracts (ADR-066): robot model envelope, kind, drive and
+//! payload slots with the field-value suggestions; all-or-nothing batch creation
+//! of robot, equipment and tracked payload instances with the default serial
+//! prefix; user contact, manual lock, password change and activity lanes.
 //!
 //! Skips when `TEST_DATABASE_URL` is unset, like every other suite here.
 #![allow(clippy::expect_used, clippy::unwrap_used)]
@@ -61,10 +60,10 @@ async fn robot_model_carries_envelope_kind_and_slots_and_suggests_field_values()
                     "cells": [ { "id": "B1", "row": 1, "col": 0, "level": 0 } ] } }),
         json!({ "name": common::name("bad"), "robot_type": "ARM", "robot_kind": "flying" }),
         json!({ "name": common::name("bad"), "robot_type": "AMR", "width_mm": 0 }),
-        // D2: a fixed kind has no drive; a mobile kind only its family's drives.
+        // A fixed kind has no drive; a mobile kind only its family's drives.
         json!({ "name": common::name("bad"), "robot_kind": "cobot", "drive": "differential" }),
         json!({ "name": common::name("bad"), "robot_kind": "amr", "drive": "bipedal" }),
-        // 4.1: two slots with multi-load off is a slip.
+        // Two slots with multi-load off is a slip.
         json!({ "name": common::name("bad"), "robot_kind": "amr",
                 "payload_slots": { "rows": 1, "cols": 2, "levels": 1,
                     "cells": [ { "id": "A1", "row": 0, "col": 0, "level": 0 },
@@ -75,7 +74,7 @@ async fn robot_model_carries_envelope_kind_and_slots_and_suggests_field_values()
     }
 
     // A fixed robot: no slots at all, no drive, and its kind filters. A mobile
-    // kind stores its drive; `robot_type` is optional since 0056.
+    // kind stores its drive; `robot_type` is optional.
     let fixed = create_model(
         &app,
         json!({ "name": common::name("cobot"), "robot_kind": "cobot" }),
@@ -224,8 +223,8 @@ async fn robot_instances_batch_is_all_or_nothing() {
             .unwrap();
     assert_eq!(before, after, "a refused batch creates nothing");
 
-    // A blank prefix is no longer a 422 — it falls back to the solution setting
-    // (`a_batch_without_a_prefix_uses_the_solution_setting`, Master #190).
+    // A zero count or an unknown model is a 422. A missing prefix is not: it falls
+    // back to the solution setting (`a_batch_without_a_prefix_uses_the_solution_setting`).
     for bad in [
         json!({ "model_id": model["id"], "serial_prefix": prefix, "start_no": 1, "count": 0 }),
         json!({ "model_id": uuid::Uuid::nil(), "serial_prefix": prefix, "start_no": 1, "count": 1 }),
@@ -256,8 +255,8 @@ async fn equipments_batch_names_units_from_a_prefix() {
     .await;
     assert_eq!(status, StatusCode::CREATED, "{kind}");
     assert_eq!(kind["ports"]["cells"].as_array().unwrap().len(), 2);
-    // Envelope (0051): per-axis columns, an unset axis reads as null; a
-    // non-positive axis is a 422 like the robot model's.
+    // Envelope: per-axis columns, an unset axis reads as null; a non-positive axis
+    // is a 422 like the robot model's.
     assert_eq!(kind["width_mm"], 3000);
     assert_eq!(kind["depth_mm"], 600);
     assert!(kind["height_mm"].is_null());
@@ -442,7 +441,7 @@ async fn users_contact_lock_password_and_activity_lanes() {
     assert_eq!(promoted.status, StatusCode::OK, "{:?}", promoted.body);
     assert_eq!(promoted.body["contact"], "ext. 4021");
 
-    // The operator's own lanes: two logins (plus failed ones) — no actions.
+    // The operator's own lanes: its logins (successful and failed), no actions.
     let (status, page) = common::send(
         &app,
         "GET",
@@ -508,11 +507,12 @@ async fn users_contact_lock_password_and_activity_lanes() {
     );
 }
 
-/// TASK-176 ⑧ (#189) · ADR-074 (#206): a payload type carries outer dimensions
-/// and two **closed** vocabularies — handling and identification are codes, a
-/// value outside the set is refused at the request, and neither is suggested
-/// back any more (`field-values` keeps `material` only). Dimensions must be
-/// positive. Robot models get `reach_mm` on the same migration.
+/// A payload type carries outer dimensions and two **closed** vocabularies.
+///
+/// Handling and identification are codes: a value outside the set is refused at the
+/// request, and neither is suggested back (`field-values` answers `material`, not
+/// these). Dimensions must be positive, as must a robot model's `reach_mm` and
+/// `turning_radius_mm`. See ADR-074.
 #[tokio::test]
 async fn payload_dimensions_handling_label_rule_and_field_values() {
     let Some(Fixture { app, .. }) = common::fixture().await else {
@@ -538,7 +538,7 @@ async fn payload_dimensions_handling_label_rule_and_field_values() {
         &app,
         "POST",
         "/api/v1/payloads",
-        Some(json!({ "name": common::name("free"), "label_rule": "QR 라벨 · 좌측 상단" })),
+        Some(json!({ "name": common::name("free"), "label_rule": "QR label, top left" })),
     )
     .await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
@@ -577,7 +577,7 @@ async fn payload_dimensions_handling_label_rule_and_field_values() {
     )
     .await;
     assert_eq!(model["reach_mm"], 1200);
-    // TASK-165 S2 — a steering model's turning radius rides the same path.
+    // A steering model's turning radius is stored the same way.
     let truck = create_model(
         &app,
         json!({ "name": common::name("truck"), "robot_kind": "amr", "drive": "steering", "turning_radius_mm": 1500 }),
@@ -602,9 +602,10 @@ async fn payload_dimensions_handling_label_rule_and_field_values() {
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
 }
 
-/// TASK-176 ⑨ (Master #190 verdict 8): a batch without `serial_prefix` takes the
-/// solution-wide default, the default is a setting an Administrator edits, and
-/// only known keys with a usable value are accepted.
+/// A batch without `serial_prefix` takes the solution-wide default.
+///
+/// The default is a setting an Administrator edits, only known keys with a usable
+/// value are accepted, and a model's own prefix outranks the setting.
 #[tokio::test]
 #[allow(clippy::too_many_lines)]
 async fn a_batch_without_a_prefix_uses_the_solution_setting() {
@@ -690,8 +691,8 @@ async fn a_batch_without_a_prefix_uses_the_solution_setting() {
     .await;
     assert_eq!(status, StatusCode::OK);
 
-    // D6 (TASK-180 S10): a model's own prefix sits between the body and the
-    // setting — model > setting; a prefix in the body still wins.
+    // A model's own prefix sits between the body and the setting: model > setting,
+    // and a prefix in the body still wins.
     let own = common::name("mdl-");
     let branded = create_model(
         &app,

@@ -1,4 +1,4 @@
-//! `GET /solutions/{id}/reference-sheet` (TASK-178 S0 ③ — 연동 참조표).
+//! `GET /solutions/{id}/reference-sheet`, the integration reference sheet.
 //!
 //! Gated on `TEST_DATABASE_URL` (skips when unset, like `crud.rs`).
 //!
@@ -8,7 +8,7 @@
 //! ```
 // Integration-test binary: `clippy.toml`'s allow-*-in-tests reaches `#[test]`
 // functions but not the fixture helpers they call, and a panic in setup *is*
-// this suite failing (RSK-014 (3) / TASK-140).
+// this suite failing.
 #![allow(clippy::expect_used, clippy::unwrap_used)]
 
 use axum::body::Body;
@@ -62,16 +62,15 @@ async fn seed(fx: &Fixture) -> Seed {
     .await;
     assert_eq!(status, StatusCode::CREATED, "{unit}");
     let unit_id = unit["id"].as_str().unwrap().to_owned();
-    // The alias is the unit port's (ADR-066 Amendment 2) — the placement only
-    // references `A1`; what the sheet prints for it comes from here.
+    // The alias is the unit port's (ADR-066): the placement only references `A1`;
+    // what the sheet prints for it comes from here.
     let (status, unit) = send(
         &fx.app,
         "PUT",
         &format!("/api/v1/equipments/{unit_id}"),
         Some(json!({ "name": unit["name"], "type_id": unit["type_id"],
-                     // 방향은 개체 포트가 든다(ADR-066 Amendment 4 결정 20) —
-                     // 배치가 보내던 값이 여기로 왔다.
-                     "ports": [ { "id": "A1", "label": "좌측 입고구", "direction": "In" } ] })),
+                     // The unit port carries the direction (ADR-066).
+                     "ports": [ { "id": "A1", "label": "Left inbound", "direction": "In" } ] })),
     )
     .await;
     assert_eq!(status, StatusCode::OK, "{unit}");
@@ -123,15 +122,15 @@ async fn seed(fx: &Fixture) -> Seed {
         "PUT",
         &format!("/api/v1/solutions/{solution_id}/overlay"),
         Some(json!({ "data": {
-            "zones": [ { "id": "z1", "name": "작업, A", "taxonomy": "work",
+            "zones": [ { "id": "z1", "name": "Work, A", "taxonomy": "work",
                          "polygon": [[0.0, 0.0], [1.0, 0.0], [1.0, 1.0]] } ],
-            "nodes": [ { "id": "N1", "label": "입고", "position": pose(0.0) },
+            "nodes": [ { "id": "N1", "label": "Inbound", "position": pose(0.0) },
                        { "id": "N2", "position": pose(2.0) } ],
             "links": [ { "id": "L1", "from": "N1", "to": "N2" },
                        { "id": "L1~r", "from": "N2", "to": "N1" } ],
             "equipments": [ { "id": "pl-1", "equipment_id": unit_id, "pose": pose(1.0) } ],
             "ports": [
-                // Adopted as the unit's `A1` on save — alias · enabled read from the unit.
+                // Adopted as the unit's `A1` on save; alias and enabled are read from the unit.
                 { "id": "pl-1-A1", "node_id": "N1", "equip_id": "pl-1" },
                 // A physical-only port of the placement (the unit has no `A2`).
                 { "id": "pl-1-A2", "node_id": "N2", "level": 0, "equip_id": "pl-1", "enabled": false }
@@ -159,7 +158,7 @@ async fn teardown(fx: &Fixture, seed: &Seed) {
     ] {
         sqlx::query(sql).bind(sol).execute(&fx.pool).await.unwrap();
     }
-    // Map delete cascades versions + the promotion's pack (0022).
+    // Map delete cascades the versions and the promotion's pack.
     sqlx::query("DELETE FROM maps WHERE id = $1")
         .bind(seed.map)
         .execute(&fx.pool)
@@ -205,7 +204,7 @@ async fn draft_then_live_three_formats() {
     let seed = seed(&fx).await;
     let base = format!("/api/v1/solutions/{}/reference-sheet", seed.solution);
 
-    // A draft exports too (#195 D9) — the header says so, and there is no pack yet.
+    // A draft exports too: the header says so, and there is no pack yet.
     let (status, body) = send(&fx.app, "GET", &base, None).await;
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!(body["solution"]["lifecycle"], "draft", "{body}");
@@ -238,9 +237,9 @@ async fn draft_then_live_three_formats() {
     assert_eq!(status, StatusCode::OK, "{sheet}");
     assert_eq!(sheet["solution"]["world_pack_hash"], hash);
     assert_eq!(sheet["solution"]["lifecycle"], "live");
-    assert_eq!(sheet["zones"][0]["name"], "작업, A");
+    assert_eq!(sheet["zones"][0]["name"], "Work, A");
     assert_eq!(sheet["nodes"].as_array().unwrap().len(), 2);
-    assert_eq!(sheet["nodes"][0]["label"], "입고");
+    assert_eq!(sheet["nodes"][0]["label"], "Inbound");
     let eq = &sheet["equipments"][0];
     assert_eq!(eq["id"], "pl-1");
     assert_eq!(eq["equipment_id"], seed.unit);
@@ -248,7 +247,7 @@ async fn draft_then_live_three_formats() {
     assert!(eq["name"].as_str().unwrap().starts_with("t-"), "{eq}");
     let ports = sheet["ports"].as_array().unwrap();
     assert_eq!(ports.len(), 2);
-    assert_eq!(ports[0]["alias"], "좌측 입고구");
+    assert_eq!(ports[0]["alias"], "Left inbound");
     assert_eq!(ports[0]["direction"], "In");
     assert_eq!(ports[1]["direction"], "Both");
     assert_eq!(ports[1]["enabled"], false);
@@ -286,9 +285,9 @@ async fn draft_then_live_three_formats() {
         text.contains(&format!("\r\nsolution,{},", seed.solution)) && text.contains(",live,,,,,,"),
         "{text}"
     );
-    assert!(text.contains("\r\nzone,z1,\"작업, A\",work,"), "{text}");
+    assert!(text.contains("\r\nzone,z1,\"Work, A\",work,"), "{text}");
     assert!(
-        text.contains("\r\nport,pl-1-A1,좌측 입고구,,In,pl-1,N1,,true,,"),
+        text.contains("\r\nport,pl-1-A1,Left inbound,,In,pl-1,N1,,true,,"),
         "{text}"
     );
     assert!(text.contains("job_template_slot,from_port,"), "{text}");

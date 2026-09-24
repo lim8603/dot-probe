@@ -1,14 +1,16 @@
-//! 신호 → 설치 트리거의 해소·상태 기계 (TASK-064 ④-c-②).
+//! Resolution and state machine of the signal-to-install trigger.
 //!
-//! **여기서 볼 수 있는 것은 상태 기계다.** 실제 설치가 agent 를 띄우고 `Alive` 까지 가는
-//! 관통은 로봇 호스트 agent 프로세스가 필요해 인프라 게이트다(④-c-①·②b 와 같은 부류).
-//! 그 앞까지 — 신호를 claim 하고, (로봇 시리얼 + 릴리즈)를 그 로봇의 설치본과 호스트
-//! agent 와 OS 빌드로 **해소**하고, agent 에 붙기를 시도해 그 결과를 원장에 적는 것 — 는
-//! DB 만으로 전부 볼 수 있고, 그것이 이 슬라이스가 새로 세운 것이다.
+//! **What this suite can see is the state machine.** A real install that spawns an
+//! agent and reaches `Alive` needs a robot-host agent process, so it is gated on
+//! infrastructure. Everything before that (claiming the signal, **resolving**
+//! robot serial + release into that robot's install, its host agent and the OS
+//! build, trying to connect to the agent and recording the result on the ledger)
+//! is visible with the database alone.
 //!
-//! **양성 대조가 핵심이다.** 해소가 agent 붙기까지 갔다는 것은 *"agent 가 안 답했다"* 로
-//! 실패한다는 사실로 증명된다 — 그 자리에 닿았다는 뜻이다. 그 앞에서 끊기는 두 경우(로봇이
-//! 이 계열을 안 돌린다 · 릴리즈가 릴리즈가 아니다)는 **다른 사유**로 실패해야 한다.
+//! **The positive control is the core.** That resolution got as far as the agent
+//! connect is proven by failing with *"the agent did not answer"*: it reached
+//! that point. The two cases that stop earlier (the robot does not run this
+//! package, the release is not a release) must fail with **other reasons**.
 //!
 //! ```bash
 //! export TEST_DATABASE_URL=postgresql://probe:probe@localhost:5432/probe_solution_test
@@ -16,7 +18,7 @@
 //! ```
 // Integration-test binary: `clippy.toml`'s allow-*-in-tests reaches `#[test]`
 // functions but not the fixture helpers they call, and a panic in setup *is*
-// this suite failing (RSK-014 (3) / TASK-140).
+// this suite failing.
 #![allow(clippy::expect_used, clippy::unwrap_used)]
 
 use probe_solution_server::sw_update_installer::{install_signal, reclaim_orphaned};
@@ -26,7 +28,7 @@ use uuid::Uuid;
 mod common;
 use common::{fixture, name};
 
-/// 로봇 하나를 심고 `(instance_id, serial)` 을 돌려준다 — 신호가 시리얼로 지목한다.
+/// Seeds one robot and returns `(instance_id, serial)`; a signal names the robot by serial.
 async fn seed_robot(pool: &PgPool) -> (Uuid, String) {
     let model_id: Uuid = sqlx::query_scalar(
         "INSERT INTO robot_models (name, robot_type) VALUES ($1, 'amr') RETURNING id",
@@ -47,7 +49,7 @@ async fn seed_robot(pool: &PgPool) -> (Uuid, String) {
     (instance_id, serial)
 }
 
-/// 한 계열 아래 한 릴리즈 + 리눅스 빌드를 심고 `(release_id, artifact_id)` 를 돌려준다.
+/// Seeds one release with a Linux build under a package and returns `(release_id, artifact_id)`.
 async fn seed_release(pool: &PgPool, package_id: Uuid, version: &str) -> (Uuid, Uuid) {
     let release_id: Uuid = sqlx::query_scalar(
         "INSERT INTO sw_releases (package_id, version) VALUES ($1, $2) RETURNING id",
@@ -64,7 +66,7 @@ async fn seed_release(pool: &PgPool, package_id: Uuid, version: &str) -> (Uuid, 
          RETURNING id",
     )
     .bind(release_id)
-    // package_hash 는 UNIQUE — 스위트가 여러 빌드를 심어도 안 부딪히게 매번 새 값.
+    // `package_hash` is UNIQUE, so each seed takes a fresh value.
     .bind(Uuid::new_v4().simple().to_string())
     .fetch_one(pool)
     .await
@@ -72,7 +74,7 @@ async fn seed_release(pool: &PgPool, package_id: Uuid, version: &str) -> (Uuid, 
     (release_id, artifact_id)
 }
 
-/// 대기 신호 하나를 심고 그 id 를 돌려준다.
+/// Seeds one pending signal and returns its id.
 async fn seed_signal(pool: &PgPool, serial: &str, robot_id: Uuid, release_id: &str) -> Uuid {
     sqlx::query_scalar(
         "INSERT INTO sw_update_signals (robot_serial, robot_instance_id, release_id)
@@ -86,7 +88,7 @@ async fn seed_signal(pool: &PgPool, serial: &str, robot_id: Uuid, release_id: &s
     .expect("seed signal")
 }
 
-/// 신호 한 줄의 결말(상태 · 사유).
+/// How one signal ended (status, reason).
 async fn outcome(pool: &PgPool, id: Uuid) -> (String, Option<String>) {
     sqlx::query_as("SELECT status, failure_reason FROM sw_update_signals WHERE id = $1")
         .bind(id)
@@ -102,7 +104,7 @@ async fn resolution_reaches_the_agent_and_records_each_outcome() {
     };
     let pool = fx.pool.clone();
 
-    // ── 준비: 로봇 + 그 로봇이 이미 돌리는 계열 P(v1) + 그 로봇의 호스트 agent ──
+    // Setup: a robot, package P (v1) the robot already runs, and the robot's host agent.
     let (robot_id, serial) = seed_robot(&pool).await;
     let package_id: Uuid = sqlx::query_scalar(
         "INSERT INTO sw_packages (name, target_device_type) VALUES ($1, 'robot') RETURNING id",
@@ -114,10 +116,11 @@ async fn resolution_reaches_the_agent_and_records_each_outcome() {
     let (_v1, v1_artifact) = seed_release(&pool, package_id, "1.0.0").await;
     let (v2_release, _v2_artifact) = seed_release(&pool, package_id, "2.0.0").await;
 
-    // 이 로봇의 설치본이자 호스트 agent(둘을 한 행이 겸한다 — probe-agent 가 로봇 위에
-    // 산다). `agent_id` 가 있어 `resolve` 의 COALESCE 가 자기를 agent 로 집고, 주소는
-    // **아무도 안 듣는 포트**라 붙기가 반드시 실패한다 — 그 실패가 곧 *"해소가 여기까지
-    // 왔다"* 의 증거다.
+    // This robot's install doubles as its host agent (one row, since probe-agent lives
+    // on the robot). It has an `agent_id`, so the COALESCE in `sw_operations::resolve`
+    // picks the row itself as the agent, and its address is **a port nobody listens
+    // on**, so the connect always fails; that failure is the evidence that
+    // *"resolution got this far"*.
     let dead_addr = "127.0.0.1:59";
     sqlx::query(
         "INSERT INTO sw_instances
@@ -133,8 +136,9 @@ async fn resolution_reaches_the_agent_and_records_each_outcome() {
     .await
     .expect("seed the robot's host agent instance");
 
-    // ① 준비된 로봇: 해소가 agent 붙기까지 가고 — 죽은 주소라 실패하지만 그 사유가
-    //    *"agent 가 안 답했다"* 다. 즉 릴리즈·설치본·agent·OS 빌드가 다 풀렸다.
+    // 1. A ready robot: resolution reaches the agent connect, which fails on the dead
+    //    address with *"the agent did not answer"*, so release, install, agent and OS
+    //    build all resolved.
     let ready = seed_signal(&pool, &serial, robot_id, &v2_release.to_string()).await;
     assert!(
         install_signal(&pool, ready).await,
@@ -148,7 +152,7 @@ async fn resolution_reaches_the_agent_and_records_each_outcome() {
         "resolution reached the agent (release·instance·agent·os all resolved): {reason}"
     );
 
-    // ② 이 계열을 안 돌리는 로봇: 그 앞에서 끊긴다 — **다른 사유**로.
+    // 2. A robot that does not run this package stops earlier, **for another reason**.
     let (other_robot, other_serial) = seed_robot(&pool).await;
     let not_running = seed_signal(&pool, &other_serial, other_robot, &v2_release.to_string()).await;
     assert!(install_signal(&pool, not_running).await);
@@ -161,20 +165,20 @@ async fn resolution_reaches_the_agent_and_records_each_outcome() {
         "a robot without this family is refused before any agent is contacted"
     );
 
-    // ③ 릴리즈가 릴리즈가 아니다(UUID 조차 아니다): DB 를 치기도 전에 끊긴다.
+    // 3. The release is not a release (not even a UUID): refused for its own reason.
     let bad = seed_signal(&pool, &serial, robot_id, "not-a-release").await;
     assert!(install_signal(&pool, bad).await);
     let (status, reason) = outcome(&pool, bad).await;
     assert_eq!(status, "failed");
     assert!(reason.expect("reason").contains("not a valid release"));
 
-    // ④ 없는 신호를 밀라 하면 집을 게 없다.
+    // 4. An unknown signal has nothing to claim.
     assert!(
         !install_signal(&pool, Uuid::new_v4()).await,
         "there is nothing to claim for an unknown id"
     );
 
-    // ⑤ 한 번 민 신호는 다시 안 밀린다(더 이상 pending 이 아니다).
+    // 5. A signal already driven is not driven again (it is no longer pending).
     assert!(
         !install_signal(&pool, ready).await,
         "a signal already driven is not pending, so it is not claimed again"
@@ -188,8 +192,8 @@ async fn a_restart_closes_an_orphaned_install() {
     };
     let pool = fx.pool.clone();
 
-    // 재시작 직전에 설치를 밀던 신호 = `installing` 인 채 남은 행. 그것을 밀던 프로세스는
-    // 죽었으니 다시는 안 움직인다.
+    // A signal that was driving an install just before the restart is a row left in
+    // `installing`. The process driving it died, so it never moves again.
     let (robot_id, serial) = seed_robot(&pool).await;
     let orphan = seed_signal(&pool, &serial, robot_id, &Uuid::new_v4().to_string()).await;
     sqlx::query(

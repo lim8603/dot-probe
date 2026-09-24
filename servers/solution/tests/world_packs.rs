@@ -1,7 +1,7 @@
-//! World Pack rows (TASK-018 → ADR-067).
+//! World pack rows (ADR-067).
 //!
-//! Since ADR-067 a pack is a promotion output: the public API only *reads*
-//! packs (`GET /world-packs`, `GET /world-packs/{id}`, `GET /maps/{id}/world-packs`).
+//! A pack is a promotion output: the public API only *reads* packs
+//! (`GET /world-packs`, `GET /world-packs/{id}`, `GET /maps/{id}/world-packs`).
 //! The direct producer `POST /maps/{id}/world-packs` exists only behind the
 //! `test-support` feature, so this suite has two halves:
 //!
@@ -19,7 +19,7 @@
 //! ```
 // Integration-test binary: `clippy.toml`'s allow-*-in-tests reaches `#[test]`
 // functions but not the fixture helpers they call, and a panic in setup *is*
-// this suite failing (RSK-014 (3) / TASK-140).
+// this suite failing.
 #![allow(clippy::expect_used, clippy::unwrap_used)]
 
 use axum::http::StatusCode;
@@ -101,7 +101,7 @@ async fn read_routes_serve_a_stored_pack() {
     let map_id = seed_map(&fx.pool).await;
     let hash = seed_pack(&fx.pool, map_id).await;
 
-    // Listed under the map (paged envelope, TASK-058A).
+    // Listed under the map (paged envelope).
     let (status, list) = send(
         &fx.app,
         "GET",
@@ -126,7 +126,7 @@ async fn read_routes_serve_a_stored_pack() {
     teardown(&fx.pool, map_id).await;
 }
 
-/// ADR-067 결정 5: the producer is not in a shipped build.
+/// The producer is not in a shipped build (ADR-067).
 #[cfg(not(feature = "test-support"))]
 #[tokio::test]
 async fn producer_route_is_absent_without_test_support() {
@@ -151,11 +151,10 @@ async fn producer_route_is_absent_without_test_support() {
     teardown(&fx.pool, map_id).await;
 }
 
-/// Migration 0022 (#102 A7): deleting a map cascades its world packs — unless
-/// a solution still holds one (its promotion artifact), in which case the
-/// `solutions` NO ACTION FK refuses the whole delete as a 409 state conflict
-/// (#102 Sage 이월 반영). The pin is written straight to the column here: how
-/// a solution earns its hash is the promotion suite's business.
+/// Deleting a map cascades its world packs, unless a solution still holds one
+/// (its promotion artifact), in which case the `solutions` NO ACTION FK refuses
+/// the whole delete as a 409 state conflict. The pin is written straight to the
+/// column here: how a solution earns its hash is the promotion suite's business.
 #[tokio::test]
 async fn map_delete_cascades_packs_unless_pinned() {
     let Some(fx) = fixture().await else {
@@ -190,7 +189,7 @@ async fn map_delete_cascades_packs_unless_pinned() {
         StatusCode::CONFLICT,
         "pinned map delete must be a 409 state conflict, got {status}: {body}"
     );
-    // The refusal must not leak driver internals (#102 Sage).
+    // The refusal must not leak driver internals.
     let message = body["error"].as_str().unwrap_or_default();
     assert!(
         message.contains("still referenced"),

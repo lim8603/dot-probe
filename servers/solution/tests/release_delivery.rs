@@ -1,12 +1,15 @@
-//! 전송 국면 관통 — 서명된 릴리즈가 Solution 에서 agent 의 디스크까지 (TASK-064 ③-a).
+//! The transfer phase end to end: a signed release travels from the Solution to
+//! the agent's disk.
 //!
-//! **진짜 둘을 세운다.** Solution 의 `ReleaseDeliveryService` 와 agent 의 `stage`
-//! 를 함께 돌린다 — 한쪽을 손으로 흉내 내면 *"우리 인코더가 우리 디코더와 맞는다"*
-//! 만 증명되고, 두 크레이트가 갈라지는 순간을 못 잡는다(①·② 가 세운 관용구).
+//! **Both real sides run.** The Solution's `ReleaseDeliveryService` and the
+//! agent's `stage` run together: imitating one side by hand would only prove
+//! *"our encoder matches our decoder"* and would miss the moment the two crates
+//! drift.
 //!
-//! 그리고 **양성 대조가 이 스위트의 핵심이다.** 서명 검증은 통과하는 것만 봐서는
-//! 아무것도 증명하지 못한다 — 남의 키로 서명한 것이 실제로 거절되는지, 거절된 뒤
-//! 받다 만 조각이 남지 않는지를 함께 본다.
+//! And **the positive control is the heart of this suite.** Watching a signature
+//! check pass proves nothing on its own; it also checks that a release signed by
+//! someone else's key is actually refused, and that no half-received piece is
+//! left behind.
 //!
 //! ```bash
 //! export TEST_DATABASE_URL=postgresql://probe:probe@localhost:5432/probe_solution_test
@@ -14,7 +17,7 @@
 //! ```
 // Integration-test binary: `clippy.toml`'s allow-*-in-tests reaches `#[test]`
 // functions but not the fixture helpers they call, and a panic in setup *is*
-// this suite failing (RSK-014 (3) / TASK-140).
+// this suite failing.
 #![allow(clippy::expect_used, clippy::unwrap_used)]
 
 use ed25519_dalek::{Signer as _, SigningKey};
@@ -32,8 +35,8 @@ use probe_agent_server::trust::{TrustError, TrustedKeys};
 mod common;
 use common::{Fixture, fixture, name};
 
-/// 이 스위트가 믿는 키. `ota.rs` 와 같은 씨앗을 쓸 이유가 없어 따로 둔다 —
-/// 이 스위트는 **키가 다르면 거절된다**를 시험하므로 키를 두 개 다룬다.
+/// The keys this suite trusts, separate from the `ota.rs` seed. This suite tests
+/// that **a different key is refused**, so it handles two keys.
 const TRUSTED_SEED: [u8; 32] = [11_u8; 32];
 const STRANGER_SEED: [u8; 32] = [12_u8; 32];
 
@@ -45,11 +48,11 @@ fn trusted_keys() -> TrustedKeys {
     TrustedKeys::parse(&hex::encode(key(TRUSTED_SEED).verifying_key())).expect("one trusted key")
 }
 
-/// 계열 → 릴리즈 → **OS 빌드** 하나를 원장과 디스크에 올린다. 서명자를 고를 수
-/// 있어야 **남의 키로 서명된 릴리즈**를 만들 수 있다.
+/// Puts one package, release and **OS build** on the ledger and on disk. The
+/// signer is a parameter so that **a release signed by someone else's key** can
+/// be made.
 ///
-/// ⚠ 돌려주는 id 는 **아티팩트**의 것이다 — wire 의 `release_id` 가 가리키는 것이
-/// 그것이다(0031 · TASK-160 §D2, 이름 정리는 후속).
+/// The returned id is the **artifact's**: the wire's `release_id` points at it.
 async fn seed_release(pool: &PgPool, bytes: &[u8], signer: &SigningKey) -> (Uuid, String) {
     let package = name("rel");
     let hash = hex::encode(Sha256::digest(bytes));
@@ -92,8 +95,9 @@ async fn seed_release(pool: &PgPool, bytes: &[u8], signer: &SigningKey) -> (Uuid
     (artifact_id, package)
 }
 
-/// 진짜 배달 표면을 빈 포트에 띄운다. 평문인 이유 — 이 스위트가 보는 것은
-/// **전송 국면의 판정**이고, TLS 는 `probe-tls` 가 자기 스위트에서 증명한다.
+/// Serves the real delivery surface on a free port. Plaintext because this
+/// suite checks **the transfer phase's verdicts**; `probe-tls` proves TLS in its
+/// own suite.
 async fn spawn_delivery(pool: PgPool) -> String {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
         .await
@@ -121,8 +125,9 @@ fn command(release_id: Uuid, package: &str) -> pb::StageCommand {
         envelope: None,
         release_id: release_id.to_string(),
         download_url: String::new(),
-        // 해시·서명은 **일부러 비운다** — 스트림이 실어 오는 것으로 판정되는지를
-        // 보려는 것이고, 둘 다 채우는 경로는 `stage::reconcile` 의 단위 시험이 덮는다.
+        // Hash and signature are **left empty on purpose**: the point is that the
+        // verdict comes from what the stream carries. The path with both filled is
+        // covered by the unit tests of `stage::reconcile`.
         package_hash: String::new(),
         signature: String::new(),
         package_name: package.to_owned(),
@@ -130,7 +135,7 @@ fn command(release_id: Uuid, package: &str) -> pb::StageCommand {
     }
 }
 
-/// 진행 보고를 받아 두는 채널. 받는 쪽이 없으면 전송이 첫 보고에서 막힌다.
+/// Collects progress reports. Without a receiver the transfer blocks on the first report.
 fn progress() -> (stage::ProgressSink, tokio::task::JoinHandle<Vec<u64>>) {
     let (tx, mut rx) = tokio::sync::mpsc::channel::<Result<pb::TransferProgress, tonic::Status>>(8);
     let drain = tokio::spawn(async move {
@@ -171,15 +176,17 @@ async fn a_signed_release_reaches_the_agent_disk_and_only_then_counts_as_staged(
     assert_eq!(meta.version, "2.0.0", "the version comes from the ledger");
     assert_eq!(meta.size_bytes, bytes.len() as u64);
 
-    // 받아 둔 것이 **바이트 단위로** 같은가. 해시가 맞다고 파일이 맞는 것은 아니다
-    // — 옮기는 단계가 하나 더 있고, 거기서 틀리면 해시는 이미 지나갔다.
+    // Is what was received the same **byte for byte**? A matching hash does not
+    // mean a matching file: there is one more step (the move), and an error there
+    // comes after the hash has passed.
     let artifact = store
         .release_dir(&release_id.to_string())
         .expect("release dir")
         .join(probe_agent_server::store::ARTIFACT_FILE);
     assert_eq!(std::fs::read(artifact).expect("artifact"), bytes);
 
-    // 원장이 *"받아는 놨다"* 를 말할 수 있어야 한다 — `staged_version` 이 여기서 나온다.
+    // The ledger must be able to say *"received"*: `staged_version` comes from
+    // here.
     assert_eq!(store.latest_for(&package).expect("staged").version, "2.0.0");
 
     let reported = drain.await.expect("drain");
@@ -190,8 +197,9 @@ async fn a_signed_release_reaches_the_agent_disk_and_only_then_counts_as_staged(
     );
 }
 
-/// **양성 대조.** 남의 키로 서명된 릴리즈는 거절되고, 받다 만 조각도 남지 않는다.
-/// 이것이 없으면 위 시험은 *"파일이 옮겨진다"* 만 증명한다.
+/// **Positive control.** A release signed by someone else's key is refused, and
+/// no half-received piece is left. Without this the test above only proves
+/// *"the file gets moved"*.
 #[tokio::test]
 async fn a_release_signed_by_a_stranger_is_refused_and_leaves_nothing_behind() {
     let Some(Fixture { pool, .. }) = fixture().await else {
@@ -238,8 +246,9 @@ async fn a_release_signed_by_a_stranger_is_refused_and_leaves_nothing_behind() {
     assert!(store.latest_for(&package).is_none());
 }
 
-/// 명령과 스트림이 **다른 해시를 말하면 받지 않는다.** 어느 쪽이 맞는지 agent 는
-/// 알 수 없고, 반반의 확률로 옳은 것을 설치하는 것은 안전 판정이 아니다.
+/// When the command and the stream **name different hashes, nothing is
+/// accepted.** The agent cannot know which is right, and installing the right
+/// one half the time is not a safety verdict.
 #[tokio::test]
 async fn the_command_and_the_stream_disagreeing_stops_the_transfer() {
     let Some(Fixture { pool, .. }) = fixture().await else {
@@ -277,8 +286,8 @@ async fn the_command_and_the_stream_disagreeing_stops_the_transfer() {
     );
 }
 
-/// 자리가 모자라면 **받기 전에** 거절한다. 다 받고 나서 아는 것은 그 호스트의
-/// 디스크를 한 번 더 채운 뒤에 아는 것이다.
+/// Out of room is refused **before receiving**. Finding out after receiving it
+/// all means the host's disk has been filled once more.
 #[tokio::test]
 async fn a_host_without_room_refuses_before_it_starts() {
     let Some(Fixture { pool, .. }) = fixture().await else {

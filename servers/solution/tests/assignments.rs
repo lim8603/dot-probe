@@ -1,7 +1,6 @@
-//! Design reply #187: robot assignment rows name master-data robot instances
-//! (④ — validated on write · ADR-073 — the only form, and commissioning reads
-//! the same ids), and a login leaves an audit row (⑤ — the 「로그인」 lane of a
-//! user's history).
+//! Robot assignment rows name master-data robot instances (validated on write;
+//! the only form, ADR-073; commissioning reads the same ids), and a login leaves
+//! an audit row (the "login" lane of a user's history).
 //!
 //! Gated on `TEST_DATABASE_URL` like the other suites: unset ⇒ skip.
 #![allow(clippy::expect_used, clippy::unwrap_used)]
@@ -101,8 +100,7 @@ async fn assignment_rows_must_name_existing_instances_of_their_model() {
     assert_eq!(status, StatusCode::OK, "body = {row}");
     assert_eq!(row["robot_assignments"][0]["instances"][0], mine);
 
-    // …and commissioning declares exactly that unit (ADR-073). It joined on
-    // serials and declared nobody for a validated row until #201.
+    // …and commissioning declares exactly that unit (ADR-073).
     let sol_uuid = Uuid::parse_str(&sol_id).unwrap();
     let roster = fleet_client::own_roster(&fx.pool, sol_uuid)
         .await
@@ -208,8 +206,8 @@ async fn assignment_rows_must_name_existing_instances_of_their_model() {
     }
 }
 
-/// ⑤ — a login (and a failed one against a real account) is audited on the
-/// user, so a user's history has a 「로그인」 lane.
+/// A login (and a failed one against a real account) is audited on the user,
+/// so a user's history has a "login" lane.
 #[tokio::test]
 async fn login_success_and_failure_are_audited_on_the_user() {
     let Some(fx) = fixture().await else {

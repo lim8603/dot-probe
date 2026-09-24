@@ -1,4 +1,4 @@
-//! The `test-support` feature boundary (#113, 이월 A3).
+//! The `test-support` feature boundary.
 //!
 //! Two halves that never compile together. The default-feature half is the one
 //! that matters for shipping: it asserts the forced-delete route is **not
@@ -7,8 +7,8 @@
 //!
 //! The feature-on half proves the route actually removes what the public API
 //! refuses to remove — a promoted `live` solution (ADR-020/022) — because a
-//! cleanup back door that quietly does nothing would put us straight back into
-//! the accumulation this work exists to stop.
+//! cleanup back door that quietly does nothing would let test rows accumulate
+//! again.
 //!
 //! ```bash
 //! export TEST_DATABASE_URL=postgresql://probe:probe@localhost:5432/probe_solution_test
@@ -17,7 +17,7 @@
 //! ```
 
 // Integration-test binary: `clippy.toml`'s allow-*-in-tests reaches `#[test]`
-// functions but not the fixture helpers they call (RSK-014 (3) / TASK-140).
+// functions but not the fixture helpers they call.
 #![allow(clippy::expect_used, clippy::unwrap_used)]
 
 mod common;
@@ -54,8 +54,8 @@ mod enabled {
     use crate::common::{self, Fixture, Opts, fixture, request, send};
     use serde_json::json;
 
-    /// A map + its immutable world pack, seeded directly (those paths belong to
-    /// other suites) so a solution has something valid to reference.
+    /// A map and a world pack row, seeded directly (those paths belong to other
+    /// suites). Solution creation needs only the map; callers ignore the pack hash.
     async fn seed_map_and_pack(fx: &Fixture, label: &str) -> (Uuid, String) {
         let map_id: Uuid = sqlx::query_scalar("INSERT INTO maps (name) VALUES ($1) RETURNING id")
             .bind(format!("test-support-{label}-{}", Uuid::new_v4().simple()))
@@ -200,9 +200,8 @@ mod enabled {
     /// A user who left an authorship stamp on a surviving row is still
     /// removable, and the row they stamped survives unstamped.
     ///
-    /// Found by running the cleanup over the accumulated backlog (#113): the
-    /// seeded `test-admin` had approved a work-instruction pack and could not be
-    /// deleted at all — a dead end in a tool whose whole job is not to have one.
+    /// Without the detach, a user who once stamped a row could not be deleted at
+    /// all, a dead end in a tool whose whole job is not to have one.
     #[tokio::test]
     async fn force_delete_user_detaches_authorship_stamps() {
         let Some(fx) = fixture().await else {
@@ -219,7 +218,7 @@ mod enabled {
         assert_eq!(status, StatusCode::CREATED, "user create: {body}");
         let user_id = Uuid::parse_str(body["id"].as_str().expect("user id")).expect("uuid");
 
-        // A surviving row stamped with that user (the shape the real cleanup hit).
+        // A surviving row stamped with that user.
         let map_id: Uuid =
             sqlx::query_scalar("INSERT INTO maps (name, created_by) VALUES ($1, $2) RETURNING id")
                 .bind(format!("test-support-stamped-{}", Uuid::new_v4().simple()))

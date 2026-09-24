@@ -1,16 +1,19 @@
-//! Background import + publish pipeline (ADR-028, TASK-059B stream B).
+//! Background import + publish pipeline (ADR-028) and authored versions
+//! (ADR-064, ADR-065).
 //!
-//! Covers the two-step wizard contract end to end against a real database:
-//! stage an upload, publish a version from it, and read the tiles back. The
-//! properties under test are the ones the design leans on — the published
-//! version is content-addressed, its extent is derived (never client-supplied),
-//! and a missing tile is empty space rather than an error.
+//! Covers the two-step wizard contract end to end against a real database: stage
+//! an upload, publish a version from it through a background job, and read the
+//! tiles back; then raster and CRS republish, editor (vector) and blank
+//! publishes, source read-back, restore and version deletion. The properties
+//! under test are the ones the design leans on: the published version is
+//! content-addressed, its extent is derived (never client-supplied), and a
+//! missing tile is empty space rather than an error.
 //!
 //! Skips (returns early) when `TEST_DATABASE_URL` is unset, like every other
 //! suite here.
 // Integration-test binary: `clippy.toml`'s allow-*-in-tests reaches `#[test]`
 // functions but not the fixture helpers they call, and a panic in setup *is*
-// this suite failing (RSK-014 (3) / TASK-140).
+// this suite failing.
 #![allow(clippy::expect_used, clippy::unwrap_used)]
 
 mod common;
@@ -117,13 +120,13 @@ async fn publish(app: &Router, map_id: Uuid, body: Value) -> common::Reply {
     .await
 }
 
-/// Publish and wait for the background job, then answer with the published
-/// version — the shape the synchronous contract used to return directly.
+/// Publishes, waits for the background job, then answers with the published
+/// version.
 ///
-/// Publishing is `202 + job` since ADR-028 §7: everything decidable is still
+/// Publishing answers `202 + job` (ADR-028 §7): everything decidable is still
 /// answered by the request (so a 4xx here is a real rejection), and only the
-/// render runs in the background. Tests that care about the *result* go
-/// through this; tests that care about the *rejection* call `publish` directly.
+/// render runs in the background. Tests that care about the *result* go through
+/// this; tests that care about the *rejection* call `publish` directly.
 async fn publish_and_wait(app: &Router, map_id: Uuid, body: Value) -> common::Reply {
     let accepted = publish(app, map_id, body).await;
     assert_eq!(accepted.status, StatusCode::ACCEPTED, "{:?}", accepted.body);
@@ -209,7 +212,7 @@ async fn publish_derives_extent_and_renders_a_sparse_pyramid() {
     let Some(Fixture { app, pool }) = common::fixture().await else {
         return;
     };
-    let map_id = create_map(&app, "배경-임포트-발행").await;
+    let map_id = create_map(&app, "bg-import-publish").await;
 
     let (_, staged) = stage(&app, "site-plan.dxf", &drawing(None)).await;
     let reply = publish_and_wait(
@@ -253,7 +256,7 @@ async fn identical_input_conflicts_and_a_different_crs_publishes_the_next_versio
     let Some(Fixture { app, pool }) = common::fixture().await else {
         return;
     };
-    let map_id = create_map(&app, "배경-임포트-계보").await;
+    let map_id = create_map(&app, "bg-import-lineage").await;
     let file = drawing(None);
 
     let (_, first_staged) = stage(&app, "plan.dxf", &file).await;
@@ -267,7 +270,7 @@ async fn identical_input_conflicts_and_a_different_crs_publishes_the_next_versio
     assert_eq!(first.status, StatusCode::OK);
 
     // Same bytes, same mapping, same CRS -> same content hash. Re-publishing
-    // must not fork the lineage (ADR-020 축 5).
+    // must not fork the lineage (ADR-020).
     let (_, again) = stage(&app, "plan.dxf", &file).await;
     let duplicate = publish(
         &app,
@@ -299,10 +302,10 @@ async fn identical_input_conflicts_and_a_different_crs_publishes_the_next_versio
     assert_ne!(next.body["content_hash"], first.body["content_hash"]);
 
     // ...but the same drawing may legitimately start *another* background's
-    // lineage — an identical hall at a second site, or a re-import under a new
+    // lineage: an identical hall at a second site, or a re-import under a new
     // background. A globally unique content hash would reject this with a
-    // baffling 409 (found by the browser E2E, #107).
-    let other_map = create_map(&app, "배경-임포트-동일도면-다른배경").await;
+    // baffling 409.
+    let other_map = create_map(&app, "bg-import-same-drawing-other-bg").await;
     let (_, elsewhere) = stage(&app, "plan.dxf", &file).await;
     let reused = publish_and_wait(
         &app,
@@ -338,7 +341,7 @@ async fn tiles_are_served_and_missing_tiles_are_transparent_not_404() {
     let Some(Fixture { app, pool }) = common::fixture().await else {
         return;
     };
-    let map_id = create_map(&app, "배경-임포트-타일").await;
+    let map_id = create_map(&app, "bg-import-tiles").await;
 
     let (_, staged) = stage(&app, "plan.dxf", &drawing(Some("EQUIP"))).await;
     let published = publish_and_wait(
@@ -394,7 +397,7 @@ async fn publish_rejects_unknown_layers_and_a_fully_excluded_drawing() {
     let Some(Fixture { app, pool }) = common::fixture().await else {
         return;
     };
-    let map_id = create_map(&app, "배경-임포트-거부").await;
+    let map_id = create_map(&app, "bg-import-reject").await;
     let file = drawing(None);
 
     let (_, staged) = stage(&app, "plan.dxf", &file).await;
@@ -461,7 +464,7 @@ async fn publishing_to_a_missing_background_is_404_and_a_stale_import_is_422() {
     .await;
     assert_eq!(missing_map.status, StatusCode::NOT_FOUND);
 
-    let map_id = create_map(&app, "배경-임포트-스테이징").await;
+    let map_id = create_map(&app, "bg-import-staging").await;
     let stale = publish(
         &app,
         map_id,
@@ -503,7 +506,7 @@ async fn the_browser_e2e_fixture_drawing_publishes() {
         "got {layers:?}"
     );
 
-    let map_id = create_map(&app, "배경-E2E-픽스처").await;
+    let map_id = create_map(&app, "bg-e2e-fixture").await;
     let published = publish_and_wait(
         &app,
         map_id,
@@ -529,7 +532,7 @@ async fn publishing_answers_with_a_job_that_completes_into_a_version() {
     let Some(Fixture { app, pool }) = common::fixture().await else {
         return;
     };
-    let map_id = create_map(&app, "배경-임포트-작업").await;
+    let map_id = create_map(&app, "bg-import-job").await;
 
     let (_, staged) = stage(&app, "plan.dxf", &drawing(None)).await;
     let accepted = publish(
@@ -590,7 +593,7 @@ async fn publishing_answers_with_a_job_that_completes_into_a_version() {
 
     // A job belongs to its background: asking another one for it is a 404, not
     // a peek across lineages.
-    let other = create_map(&app, "배경-임포트-작업-남의것").await;
+    let other = create_map(&app, "bg-import-job-other").await;
     let cross = common::admin_request(
         &app,
         "GET",
@@ -612,7 +615,7 @@ async fn deleting_a_version_reclaims_assets_and_spares_the_referenced_newest() {
     let Some(Fixture { app, pool }) = common::fixture().await else {
         return;
     };
-    let map_id = create_map(&app, "배경-임포트-삭제").await;
+    let map_id = create_map(&app, "bg-import-delete").await;
     let file = drawing(None);
 
     let (_, first_staged) = stage(&app, "plan.dxf", &file).await;
@@ -712,14 +715,14 @@ async fn deleting_a_version_reclaims_assets_and_spares_the_referenced_newest() {
     cleanup(&pool, map_id).await;
 }
 
-/// A raster background (D2, #108): no layers to classify, scale supplied by the
-/// operator, and otherwise the same published version as a drawing.
+/// A raster background: no layers to classify, scale supplied by the operator,
+/// and otherwise the same published version as a drawing.
 #[tokio::test]
 async fn a_png_publishes_with_no_layers_and_an_operator_supplied_scale() {
     let Some(Fixture { app, pool }) = common::fixture().await else {
         return;
     };
-    let map_id = create_map(&app, "배경-임포트-래스터").await;
+    let map_id = create_map(&app, "bg-import-raster").await;
 
     // The same file the browser E2E drives the wizard with, so a fixture that
     // stops decoding fails here — with a message that names it — rather than as
@@ -807,10 +810,7 @@ async fn a_png_publishes_with_no_layers_and_an_operator_supplied_scale() {
     cleanup(&pool, map_id).await;
 }
 
-/// A picture's only correction is its CRS (B68): republishing the stored PNG
-/// under a new scale yields the next version — same source, new extent — and
-/// republishing under the CRS it already has is the duplicate the lineage
-/// already refuses.
+/// `POST .../republish`: publishes a stored version's source again under `crs`.
 async fn republish(app: &Router, map_id: Uuid, version_id: &str, crs: Value) -> common::Reply {
     common::admin_request(
         app,
@@ -822,12 +822,16 @@ async fn republish(app: &Router, map_id: Uuid, version_id: &str, crs: Value) -> 
     .await
 }
 
+/// A picture's only correction is its CRS: republishing the stored PNG under a
+/// new scale yields the next version (same source, new extent), republishing
+/// under the CRS it already has is the duplicate the lineage already refuses,
+/// and a bad CRS is refused before anything is queued.
 #[tokio::test]
 async fn a_png_republishes_under_a_new_crs_as_the_next_version() {
     let Some(Fixture { app, pool }) = common::fixture().await else {
         return;
     };
-    let map_id = create_map(&app, "배경-래스터-재발행").await;
+    let map_id = create_map(&app, "bg-raster-republish").await;
     let image = std::fs::read(concat!(
         env!("CARGO_MANIFEST_DIR"),
         "/../../client/e2e/fixtures/site-plan.png"
@@ -964,7 +968,7 @@ async fn import_requires_the_master_write_tier() {
     assert_eq!(publish_anonymous.status, StatusCode::UNAUTHORIZED);
 }
 
-// --- ADR-064 / ADR-065 (#188): authored versions, source, restore ------------
+// --- Authored versions, source, restore (ADR-064, ADR-065) --------------------
 
 /// The editor's document: two layers, a 10 m × 6 m outline in metres plus one
 /// drawing-class reference line.
@@ -1037,7 +1041,7 @@ async fn a_vector_publish_stores_probe_vec_and_answers_its_source() {
     let Some(Fixture { app, pool }) = common::fixture().await else {
         return;
     };
-    let map_id = create_map(&app, "배경-벡터-발행").await;
+    let map_id = create_map(&app, "bg-vector-publish").await;
 
     let version = wait_for_version(
         &app,
@@ -1053,8 +1057,8 @@ async fn a_vector_publish_stores_probe_vec_and_answers_its_source() {
     assert_eq!(version.status, StatusCode::OK, "{:?}", version.body);
     assert_eq!(version.body["version_no"], 1);
     assert_eq!(version.body["source_format"], "probe-vec");
-    // No human note on a version (ADR-065 Amendment 1) — the row says who
-    // published it and where it came from.
+    // No human note on a version (ADR-065): the row says who published it and
+    // where it came from.
     assert!(
         version.body.get("description").is_none(),
         "{:?}",
@@ -1090,8 +1094,8 @@ async fn a_vector_publish_stores_probe_vec_and_answers_its_source() {
     assert_eq!(source.body["crs"]["rotation_deg"], 0.0);
     assert_eq!(source.body["source_format"], "probe-vec");
 
-    // Publishing the same document again is "nothing changed" (409); a
-    // dangling layer index or a nameless layer is a 422.
+    // Publishing the same document again is "nothing changed" (409); a dangling
+    // layer index is a 422.
     let again = publish_vector(
         &app,
         map_id,
@@ -1123,7 +1127,7 @@ async fn a_blank_background_is_a_frame_of_the_given_size() {
     let Some(Fixture { app, pool }) = common::fixture().await else {
         return;
     };
-    let map_id = create_map(&app, "배경-빈-배경").await;
+    let map_id = create_map(&app, "bg-blank").await;
 
     let rejected = common::admin_request(
         &app,
@@ -1176,7 +1180,7 @@ async fn restoring_an_older_version_republishes_it_as_the_newest_and_shares_its_
     let Some(Fixture { app, pool }) = common::fixture().await else {
         return;
     };
-    let map_id = create_map(&app, "배경-되돌리기").await;
+    let map_id = create_map(&app, "bg-restore").await;
 
     let v1 = wait_for_version(
         &app,
@@ -1280,7 +1284,7 @@ async fn a_dxf_version_answers_its_parsed_source_and_a_rotated_crs_turns_the_ext
     let Some(Fixture { app, pool }) = common::fixture().await else {
         return;
     };
-    let map_id = create_map(&app, "배경-DXF-소스-회전").await;
+    let map_id = create_map(&app, "bg-dxf-source-rotation").await;
 
     let (_, staged) = stage(&app, "site-plan.dxf", &drawing(None)).await;
     let version = publish_and_wait(

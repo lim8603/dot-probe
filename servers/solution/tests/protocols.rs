@@ -1,6 +1,6 @@
-//! Protocols (ADR-063, TASK-174 slice 1) — the seeded standard templates, an
-//! organization's own protocol, and the version rule that keeps a live pin
-//! pointing at what it pinned.
+//! Protocols (ADR-063): the seeded standard templates, an organization's own
+//! protocol, and the version rule that keeps a live pin pointing at what it
+//! pinned.
 //!
 //! Gated on `TEST_DATABASE_URL` like the other suites: unset ⇒ skip.
 #![allow(clippy::expect_used, clippy::unwrap_used)]
@@ -116,13 +116,14 @@ fn upsert(name: &str, org: &str, body: &Value) -> Value {
     })
 }
 
-/// 프로브 표준 양방향 (0061, ADR-063 Amendment 1 결정 13) — the robot speaks
-/// first, so the opening is shared and the equipment's answer is the fork.
+/// The standard bidirectional template: the robot speaks first, so the opening
+/// is shared and the equipment's answer is the fork.
 ///
-/// What this pins down is that the branches are **the one-way sequences**, not
-/// a new handshake: 적재 is 프로브 표준 적재's stages from 설비 준비 on, 이재
-/// likewise. If someone re-authors one of those and forgets this one, the
-/// stage names stop matching and this test says so.
+/// What this pins down is that the branches are **the one-way sequences**, not a
+/// new handshake: the load branch is the standard load template's stages after its
+/// two-stage opening, the transfer branch likewise. If someone re-authors one of
+/// those and forgets this one, the stage names stop matching and this test says
+/// so. See ADR-063.
 #[tokio::test]
 async fn the_bidirectional_template_forks_on_the_equipments_answer() {
     let Some(fx) = fixture().await else {
@@ -159,7 +160,7 @@ async fn the_bidirectional_template_forks_on_the_equipments_answer() {
     assert_eq!(load["when"], json!(["L_REQ"]));
     assert_eq!(transfer["when"], json!(["U_REQ"]));
 
-    // Each branch is its one-way twin from 설비 준비 on — nine of the eleven.
+    // Each branch is its one-way twin without the two opening stages.
     for (branch, twin) in [
         (&load, "프로브 표준 적재 RF"),
         (&transfer, "프로브 표준 이재 RF"),
@@ -182,9 +183,9 @@ async fn the_bidirectional_template_forks_on_the_equipments_answer() {
     }
 }
 
-/// Migration 0042 seeds six standard templates (이재/적재 in both media, door
-/// and charger) and 0061 adds 양방향 in both media. They are read-only and
-/// clone-only; the clone is the organization's own v1 with the same body.
+/// Migrations seed eight standard templates (transfer, load and bidirectional in
+/// both media, door and charger). They are read-only and clone-only; the clone is
+/// the organization's own v1 with the same body.
 #[tokio::test]
 #[allow(clippy::too_many_lines)]
 async fn standard_templates_are_seeded_read_only_and_cloneable() {
@@ -230,7 +231,7 @@ async fn standard_templates_are_seeded_read_only_and_cloneable() {
         assert!(row["organization_id"].is_null());
     }
 
-    // 이재 = equipment → robot, 11 stages, and the equipment declares
+    // Transfer = equipment → robot, 11 stages, and the equipment declares
     // completion first: stage 6 drops SEND/MAT while the robot still holds RCV.
     let transfer = system_protocol(app, "프로브 표준 이재 RF").await;
     assert_eq!(transfer["direction"], "equipment_to_robot");
@@ -485,8 +486,8 @@ async fn authored_protocol_is_validated_and_edited_in_place() {
     delete_org(app, &org).await;
 }
 
-/// A minimal solution the test can point a pin from — map + world pack seeded
-/// directly, the solution through the API (the same shape `lifecycle.rs` uses).
+/// A minimal solution the test can point a pin from: map, background version
+/// and world pack seeded directly, the solution through the API.
 async fn seed_solution(fx: &Fixture) -> (String, String, Uuid) {
     seed_solution_for(fx, None).await
 }
@@ -497,7 +498,7 @@ async fn seed_solution_for(fx: &Fixture, org: Option<&str>) -> (String, String, 
         .fetch_one(&fx.pool)
         .await
         .unwrap();
-    // Promotion assembles its pack on the pinned version (ADR-067 gate (a)).
+    // Promotion assembles its pack on the pinned version (ADR-067).
     common::seed_map_version(&fx.pool, map_id, 1).await;
     let hash = format!("test-{}", Uuid::new_v4().simple());
     sqlx::query(
@@ -527,10 +528,11 @@ async fn seed_solution_for(fx: &Fixture, org: Option<&str>) -> (String, String, 
     (sol["id"].as_str().unwrap().to_owned(), hash, map_id)
 }
 
-/// A registered unit of `org` whose single port talks `protocol_id`. The
-/// protocol belongs to the **port** (ADR-063 Amendment 1 결정 8), so placing
-/// this unit is how a solution comes to reference one. The caller deletes it in
-/// teardown — an organization a unit still points at cannot be deleted.
+/// A registered unit of `org` whose single port talks `protocol_id`.
+///
+/// The protocol belongs to the **port** (ADR-063), so placing this unit is how a
+/// solution comes to reference one. The caller deletes it in teardown: an
+/// organization a unit still points at cannot be deleted.
 async fn unit_talking(fx: &Fixture, org: &str, protocol_id: &str) -> String {
     let (status, types) = send(
         &fx.app,
@@ -546,8 +548,8 @@ async fn unit_talking(fx: &Fixture, org: &str, protocol_id: &str) -> String {
         &fx.app,
         "POST",
         "/api/v1/equipments",
-        // 통신 ID 가 함께 온다 — 규약 매체가 RF 라, 없으면 승격 게이트가 막는다
-        // (ADR-063 Amendment 1 결정 10).
+        // The port carries a communication ID: the protocol's medium is RF, and
+        // without one the promotion gate refuses (ADR-063).
         Some(
             json!({ "name": name("pin-unit"), "type_id": type_id, "organization_id": org,
                      "ports": [ { "id": "A1", "comm_id": "PIN-A1", "direct_comm": {
@@ -622,9 +624,9 @@ async fn teardown_solution(pool: &PgPool, solution_id: &str, hash: &str, map_id:
         .unwrap();
 }
 
-/// ADR-063 결정 6: a head pinned by a non-draft solution is not rewritten —
-/// the edit becomes the next version, the old pin still resolves, and the
-/// protocol cannot be deleted while pinned.
+/// A head pinned by a non-draft solution is not rewritten: the edit becomes the
+/// next version, the old pin still resolves, and the protocol cannot be deleted
+/// while pinned (ADR-063).
 #[tokio::test]
 async fn pinned_head_moves_to_a_new_version_and_refuses_delete() {
     let Some(fx) = fixture().await else {
@@ -723,10 +725,11 @@ async fn pinned_head_moves_to_a_new_version_and_refuses_delete() {
     delete_org(app, &org).await;
 }
 
-/// ADR-063 결정 6: promotion pins the overlay's protocols at their head
-/// version; the pin survives a later edit (which becomes v2), the pinned
-/// protocol cannot be deleted, and a reference that no longer resolves fails
-/// the compatibility gate instead of going live.
+/// Promotion pins the overlay's protocols at their head version (ADR-063).
+///
+/// The pin survives a later edit (which becomes v2), the pinned protocol cannot be
+/// deleted, and a reference that no longer resolves fails the `pins_resolve` gate
+/// check instead of going live.
 #[tokio::test]
 #[allow(clippy::too_many_lines)]
 async fn promotion_pins_referenced_protocols_at_head_version() {
@@ -860,8 +863,8 @@ async fn promotion_pins_referenced_protocols_at_head_version() {
     let (status, body) = send(app, "DELETE", &path, None, None).await;
     assert_eq!(status, StatusCode::CONFLICT, "body = {body}");
 
-    // A second draft references a protocol that vanishes underneath it
-    // (bypassing the guard): the compatibility gate refuses, nothing goes live.
+    // A second draft references a protocol that vanishes underneath it (bypassing
+    // the guard): the `pins_resolve` check fails and nothing goes live.
     let (status, doomed) = send(
         app,
         "POST",

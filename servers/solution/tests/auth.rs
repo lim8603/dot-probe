@@ -1,14 +1,14 @@
-//! Users + auth integration test (TASK-136).
+//! Users and auth integration tests.
 //!
 //! Drives user CRUD, login/refresh/me, and the account-lock policy end-to-end
 //! against a live `PostgreSQL` database via tower's `oneshot`. Gated on
 //! `TEST_DATABASE_URL`: if unset, the tests skip (so `cargo test --workspace`
 //! stays green without a database).
 //!
-//! Usernames are randomized because delete is logical (BR-SOL-05) — a fixed
+//! Usernames are randomized because delete is logical (BR-SOL-05): a fixed
 //! name would stay taken across re-runs. They are minted by [`common::name`]
 //! so they land in this suite's namespace and the fixture reclaims them on the
-//! next run (A10); building one by hand would leak.
+//! next run; building one by hand would leak.
 //!
 //! ```bash
 //! export TEST_DATABASE_URL=postgresql://probe:probe@localhost:5432/probe_solution_test
@@ -17,7 +17,7 @@
 //! ```
 // Integration-test binary: `clippy.toml`'s allow-*-in-tests reaches `#[test]`
 // functions but not the fixture helpers they call, and a panic in setup *is*
-// this suite failing (RSK-014 (3) / TASK-140).
+// this suite failing.
 #![allow(clippy::expect_used, clippy::unwrap_used)]
 
 use axum::Router;
@@ -384,12 +384,13 @@ async fn update_cannot_revive_deleted_user() {
 }
 
 /// The bootstrap seeder must be a no-op while an active `Administrator`
-/// exists (TASK-058B) — otherwise renaming the bootstrap account would let a
-/// restart silently resurrect a default-credential admin. `common::auth_token`
-/// guarantees the shared DB already has an active administrator (`test-admin`).
+/// exists; otherwise renaming the bootstrap account would let a restart
+/// silently resurrect a default-credential admin. `common::auth_token`
+/// guarantees the shared DB already has an active administrator (the suite's
+/// `t-auth-admin`).
 ///
-/// This also pins the developer seat's gate (#140): it rides the admin gate, so
-/// a database past first boot gains **no** `developer` account — otherwise every
+/// This also pins the developer seat's gate: it rides the admin gate, so a
+/// database past first boot gains **no** `developer` account; otherwise every
 /// restart of an established deployment would mint default credentials.
 #[tokio::test]
 async fn bootstrap_seeder_noops_while_an_active_admin_exists() {
@@ -418,8 +419,8 @@ async fn bootstrap_seeder_noops_while_an_active_admin_exists() {
     );
 }
 
-/// First boot seeds **both** seats — `admin`/Administrator and
-/// `developer`/Developer (#140, Master: *"admin 과 같이 ID 사전 포함"*).
+/// First boot seeds **both** seats: `admin`/Administrator and
+/// `developer`/Developer.
 ///
 /// Needs a database of its own: the gate is "no active administrator", and the
 /// shared test database cannot be put into that state without wrecking every
@@ -477,10 +478,11 @@ async fn first_boot_seeds_both_bootstrap_seats() {
     );
 }
 
-/// Master #189: a role is handed out only by someone at or above it, and an
-/// account is edited only by someone at or above its rung — so the Developer
-/// seat is minted, edited, re-passworded, locked and deleted by Developers
-/// alone. An Administrator gets 403 on each; a Developer reaches every rung.
+/// A role is handed out only by someone at or above it, and an account is
+/// edited only by someone at or above its rung. An Administrator gets 403
+/// minting, editing, re-passwording, locking or deleting a Developer, while a
+/// Developer may mint and edit one; once demoted to Operator the account is back
+/// within the Administrator's reach.
 #[tokio::test]
 async fn role_assignment_stays_within_actor_reach() {
     let Some(app) = router().await else {
@@ -562,10 +564,10 @@ async fn role_assignment_stays_within_actor_reach() {
 }
 
 /// Usernames colliding with the bootstrap admin or a role name are rejected
-/// with 422 on create and on rename, case-insensitively — but a row that
-/// already holds a reserved name may keep it EXACTLY as-is (TASK-058B): a
-/// case-changed variant is a real rename (login + unique index are
-/// case-sensitive) and must be rejected too.
+/// with 422 on create and on rename, case-insensitively, but a row that
+/// already holds a reserved name may keep it EXACTLY as-is: a case-changed
+/// variant is a real rename (login and the unique index are case-sensitive)
+/// and must be rejected too.
 #[tokio::test]
 async fn reserved_usernames_are_rejected() {
     let Some(app) = router().await else {

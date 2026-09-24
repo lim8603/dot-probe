@@ -1,4 +1,4 @@
-//! Solution lifecycle + promotion gate integration test (TASK-016).
+//! Solution lifecycle + promotion gate integration test.
 //!
 //! Gated on `TEST_DATABASE_URL` (skips when unset, like `crud.rs`).
 //!
@@ -8,7 +8,7 @@
 //! ```
 // Integration-test binary: `clippy.toml`'s allow-*-in-tests reaches `#[test]`
 // functions but not the fixture helpers they call, and a panic in setup *is*
-// this suite failing (RSK-014 (3) / TASK-140).
+// this suite failing.
 #![allow(clippy::expect_used, clippy::unwrap_used)]
 
 use axum::http::StatusCode;
@@ -27,10 +27,11 @@ fn check<'a>(gate: &'a serde_json::Value, key: &str) -> &'a serde_json::Value {
 }
 use common::{Fixture, fixture, send};
 
-/// Insert a map with one published version + an immutable `world_pack` row
-/// directly (those CRUD paths belong to other tasks). The hash is only the
-/// teardown key now — a solution no longer references it (ADR-067); the map
-/// version is what a created solution pins and promotion assembles on.
+/// Inserts a map with one published version + an immutable `world_pack` row
+/// directly (those CRUD paths have their own suites).
+///
+/// The hash is only the teardown key: a solution does not reference it (ADR-067).
+/// The map version is what a created solution pins and promotion assembles on.
 async fn seed_world_pack(pool: &PgPool) -> String {
     let map_id: Uuid =
         sqlx::query_scalar("INSERT INTO maps (name) VALUES ('lifecycle-test') RETURNING id")
@@ -57,10 +58,10 @@ struct Sol {
     hash: String,
 }
 
-/// Save a minimal valid overlay so the solution can clear the layout gate
-/// (A3 — #106: promote requires a saved, structurally valid overlay; S1: with a
-/// node for the roster to stand on). The overlay row cascades away with the
-/// solution, so no extra teardown.
+/// Saves a minimal valid overlay so the solution can clear the layout gate:
+/// promotion requires a saved, structurally valid overlay with a node for the
+/// roster to stand on. The overlay row cascades away with the solution, so no
+/// extra teardown.
 async fn seed_overlay(fx: &Fixture, id: &str) {
     let (status, _) = send(
         &fx.app,
@@ -92,9 +93,8 @@ async fn create_solution(fx: &Fixture, profile: &str) -> Sol {
             .await
             .unwrap();
     // A simulation-profile solution names its two simulators or `start` refuses
-    // (ADR-070 결정 2). Seeded for every profile — a LIVE one ignores them
-    // (`create` refuses only when they are *sent* with LIVE), and this suite
-    // starts solutions in both modes.
+    // (ADR-070). Seeded for every profile but LIVE, which `create` refuses them on;
+    // this suite starts solutions in both modes.
     let simulators = if profile == "LIVE" {
         None
     } else {
@@ -168,7 +168,7 @@ async fn start_stop_simulation_cycle() {
     .await;
     assert_eq!(status, StatusCode::CONFLICT);
 
-    // Profile change blocked while running (BR-SOL-02) -> 409.
+    // Profile change blocked while running -> 409.
     let (status, _) = send(
         &fx.app,
         "PUT",
@@ -178,7 +178,7 @@ async fn start_stop_simulation_cycle() {
     .await;
     assert_eq!(status, StatusCode::CONFLICT);
 
-    // Delete blocked while running (BR-SOL-01) -> 409.
+    // Delete blocked while running -> 409.
     let (status, _) = send(&fx.app, "DELETE", &format!("/api/v1/solutions/{id}"), None).await;
     assert_eq!(status, StatusCode::CONFLICT);
 
@@ -274,8 +274,7 @@ async fn live_start_requires_live_lifecycle() {
     assert_eq!(status, StatusCode::OK);
     assert_eq!(started["state"], "Running(Live)");
 
-    // A failed later promote attempt on some other draft must not affect this
-    // one; and stopping + restarting live still works (no gate re-check).
+    // Stopping and restarting a live solution works without a gate re-check.
     send(
         &fx.app,
         "POST",
@@ -367,8 +366,8 @@ async fn promote_switches_the_single_live_solution() {
     let (_, row) = send(&fx.app, "GET", &format!("/api/v1/solutions/{a}"), None).await;
     assert_eq!(row["lifecycle"], "draft");
 
-    // Promote A — server-evaluated checks pass (pack belongs to map, no SW
-    // pins), so it goes live and the profile flips to LIVE.
+    // Promote A: the server-evaluated checks pass, so it goes live and the
+    // profile flips to LIVE.
     let (status, outcome) = send(
         &fx.app,
         "POST",
@@ -384,8 +383,7 @@ async fn promote_switches_the_single_live_solution() {
         check(&outcome["gate"], "background_assembles")["status"],
         "passed"
     );
-    // The three MS-006 checks are on record as skipped — never a green light
-    // nobody ran (ADR-075).
+    // The replay check is on record as skipped, never a green light nobody ran (ADR-075).
     assert_eq!(check(&outcome["gate"], "replay")["status"], "skipped");
     assert_eq!(outcome["gate"]["force_approved"], false);
 
@@ -476,9 +474,9 @@ async fn promote_integrity_failure_persists_gate_and_allows_force() {
         eprintln!("skipping: TEST_DATABASE_URL not set");
         return;
     };
-    // A map with **no published version**: the solution pins nothing, so gate
-    // (a) — "pinned background version published + IR assembles" (ADR-067) —
-    // must fail with a detail that says so.
+    // A map with **no published version**: the solution pins nothing, so the
+    // `background_assembles` check (pinned background version published and IR
+    // assembles, ADR-067) must fail with a detail that says so.
     let map_id: Uuid =
         sqlx::query_scalar("INSERT INTO maps (name) VALUES ('lifecycle-unpublished') RETURNING id")
             .fetch_one(&fx.pool)
@@ -520,10 +518,10 @@ async fn promote_integrity_failure_persists_gate_and_allows_force() {
         .unwrap_or_default();
     assert!(
         detail.contains("핀된 배경 버전이 없습니다"),
-        "gate (a) names the missing version: {outcome}"
+        "background_assembles names the missing version: {outcome}"
     );
 
-    // Force without a reason -> 422 (BR-SOL-03).
+    // Force without a reason -> 422.
     let (status, _) = send(
         &fx.app,
         "POST",
@@ -533,9 +531,9 @@ async fn promote_integrity_failure_persists_gate_and_allows_force() {
     .await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
 
-    // The world pack is not an input any more (ADR-067 결정 1·4): a client
-    // still sending the key — on update as on create — is refused at write
-    // time (422) rather than silently ignored.
+    // The world pack is not an input any more (ADR-067): a client still sending
+    // the key, on update as on create, is refused at write time (422) rather than
+    // silently ignored.
     let (status, _) = send(
         &fx.app,
         "PUT",
@@ -586,8 +584,8 @@ async fn promote_requires_a_saved_overlay() {
         eprintln!("skipping: TEST_DATABASE_URL not set");
         return;
     };
-    // Valid pack/map pin (pack check passes) but no overlay saved — the layout
-    // integrity gate must fail purely on the missing overlay (A3 — #106).
+    // Valid map pin but no overlay saved: the layout check must fail, and saving a
+    // valid overlay clears it.
     let hash = seed_world_pack(&fx.pool).await;
     let map_id: Uuid =
         sqlx::query_scalar("SELECT map_id FROM world_packs WHERE world_pack_hash = $1")
@@ -639,8 +637,8 @@ async fn promote_requires_a_saved_overlay() {
         check(&outcome["gate"], "background_assembles")["status"],
         "passed"
     );
-    // ADR-067 결정 2: promotion produced the artifact — a 64-hex content hash
-    // whose row exists for this map, assembled from the pinned version.
+    // Promotion produced the artifact (ADR-067): a 64-hex content hash whose row
+    // exists for this map, assembled from the pinned version.
     let produced = outcome["solution"]["world_pack_hash"]
         .as_str()
         .expect("live solution carries its world pack hash");
@@ -669,8 +667,7 @@ async fn promote_fails_on_structurally_invalid_overlay() {
     };
     // Inject a structurally invalid overlay directly (a link referencing an
     // unknown node), bypassing the write-time validator, to prove the gate
-    // re-validates stored geometry rather than trusting write-time checks
-    // (A3 — #106 defense-in-depth).
+    // re-validates stored geometry rather than trusting write-time checks.
     let hash = seed_world_pack(&fx.pool).await;
     let map_id: Uuid =
         sqlx::query_scalar("SELECT map_id FROM world_packs WHERE world_pack_hash = $1")
@@ -718,7 +715,7 @@ async fn promote_fails_on_structurally_invalid_overlay() {
 }
 
 /// A route graph that every structural rule accepts, but that a robot cannot
-/// actually traverse, must not go live (D3 — #108).
+/// actually traverse, must not go live.
 #[tokio::test]
 #[expect(
     clippy::too_many_lines,
@@ -845,10 +842,9 @@ async fn promote_fails_on_an_unreachable_route_graph_and_names_the_nodes() {
     teardown_seed(&fx.pool, &hash).await;
 }
 
-/// TASK-165 S1 — the composition group. An empty roster used to promote
-/// (the row validator only refused an empty `instances` inside a row); now it
-/// is a blocking failure, a roster larger than the enabled nodes is another,
-/// and the charger ratio is advisory: on record, never in the way.
+/// The composition checks: an empty roster is a blocking failure, a roster
+/// larger than the enabled nodes is another, and the charger ratio is advisory:
+/// on record, never in the way.
 #[tokio::test]
 #[expect(
     clippy::too_many_lines,
@@ -1004,7 +1000,7 @@ async fn live_definition_is_immutable_except_assignments() {
     assert_eq!(status, StatusCode::CONFLICT);
 
     // Robot assignments stay writable on live (operational mapping). The row
-    // must name a real model (design ④ validation) — seed one.
+    // must name a real model, so seed one.
     let (status, model) = send(
         &fx.app,
         "POST",
@@ -1060,15 +1056,14 @@ async fn live_definition_is_immutable_except_assignments() {
     assert_eq!(status, StatusCode::CREATED, "body = {copy}");
     assert_eq!(copy["lifecycle"], "draft");
     assert_eq!(copy["state"], "Created");
-    // ADR-067 결정 2: the artifact is not copied — a clone starts without one.
+    // The artifact is not copied (ADR-067): a clone starts without one.
     assert!(copy["world_pack_hash"].is_null(), "{copy}");
     assert_eq!(copy["map_version_id"], sol_row_version(&fx, id).await);
     assert_eq!(copy["name"], "lifecycle-sol (copy)");
     let copy_id = copy["id"].as_str().unwrap().to_owned();
 
-    // ADR-020 축 2: the clone carries the source's overlay, not an empty layout.
-    // Before #107 it started blank, which A3's overlay-aware Layout Integrity
-    // gate (#106) then rejected — the clone could never be promoted.
+    // The clone carries the source's overlay, not an empty layout (ADR-020): a
+    // blank one would fail the layout gate and the clone could never be promoted.
     let (status, overlay) = send(
         &fx.app,
         "GET",
@@ -1215,7 +1210,7 @@ async fn force_approval_requires_reason() {
     let sol = create_solution(&fx, "SIMULATION").await;
     let id = &sol.id;
 
-    // force_approved without a reason -> 422 (BR-SOL-03).
+    // force_approved without a reason -> 422.
     let (status, _) = send(
         &fx.app,
         "POST",
@@ -1242,8 +1237,8 @@ async fn force_approval_requires_reason() {
     teardown_seed(&fx.pool, &sol.hash).await;
 }
 
-/// TASK-165 S3: the declared payloads must have a robot that carries them, the
-/// idle robots need a wait spot, and a declared type cannot be deleted.
+/// The declared payloads must have a robot that carries them, the idle robots
+/// need a wait spot, and a declared type cannot be deleted.
 #[tokio::test]
 #[expect(
     clippy::too_many_lines,
@@ -1388,7 +1383,8 @@ async fn promote_judges_declared_payloads_against_the_roster_and_counts_wait_spo
     teardown_seed(&fx.pool, &hash).await;
 }
 
-/// A draft on `hash` with `roster` and `overlay`, promoted — the S4 verdict.
+/// Creates a draft on `hash` with `roster` and `overlay`, promotes it, and
+/// returns its id with the `battery_swap_enough` verdict.
 async fn swap_verdict(
     fx: &Fixture,
     hash: &str,
@@ -1425,9 +1421,12 @@ async fn swap_verdict(
     (id, verdict)
 }
 
-/// TASK-165 S4: the spare-battery estimate is honest about missing material
-/// (no cycle · no spares = `skipped`, each naming what to enter) and, with
-/// everything present, is the ceiling of Σ units × charge ÷ runtime.
+/// The spare-battery estimate is honest about missing material and otherwise
+/// the ceiling of Σ units × charge ÷ runtime.
+///
+/// A model without a battery cycle is `skipped`, naming what to enter; with the
+/// cycle and a station, too few spares is an advisory failure, and a unit's own
+/// spare count overrides its type's.
 #[tokio::test]
 async fn promote_estimates_spare_batteries_from_the_battery_cycle() {
     let Some(fx) = fixture().await else {
@@ -1442,7 +1441,7 @@ async fn promote_estimates_spare_batteries_from_the_battery_cycle() {
     // told about the model first.
     let mut generic = common::promotable_overlay();
     generic["equipments"] = json!([
-        { "id": "E1", "equipment_type": "SwapStation", "label": "임시 교체기",
+        { "id": "E1", "equipment_type": "SwapStation", "label": "temp swap station",
           "pose": { "x": 0.5, "y": 0.5, "theta": 0.0 } }
     ]);
     let (first, swap) = swap_verdict(&fx, &hash, "swap-generic", &roster, &generic).await;
