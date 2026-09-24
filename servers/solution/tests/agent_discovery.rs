@@ -137,6 +137,11 @@ async fn a_discovered_host_reaches_the_ledger_only_through_approval() {
         axum::http::StatusCode::CREATED,
         "approve: {approved}"
     );
+    assert_eq!(
+        approved["host_name"],
+        renamed.as_str(),
+        "answers the stored name"
+    );
 
     let (source, state, address, kind): (String, String, Option<String>, Option<String>) =
         sqlx::query_as(

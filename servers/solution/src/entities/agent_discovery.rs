@@ -698,7 +698,7 @@ async fn approve(
         StatusCode::CREATED,
         Json(serde_json::json!({
             "id": id,
-            "host_name": candidate.host_name,
+            "host_name": host_name,
             "state": observed,
             "source": "Discovered",
         })),
@@ -929,7 +929,7 @@ async fn remember_host_info(
     post, path = "/api/v1/agent-discovery/candidates/{agent_id}/host-info",
     tag = "agent-discovery",
     responses(
-        (status = 200, description = "What kind of machine this host is", body = CandidateHostInfo),
+        (status = 200, description = "What kind of machine this host is", body = CandidateHostReport),
         (status = 404, description = "no such candidate"),
         (status = 409, description = "the host did not answer"),
     )
