@@ -54,25 +54,14 @@ mod enabled {
     use crate::common::{self, Fixture, Opts, fixture, request, send};
     use serde_json::json;
 
-    /// A map and a world pack row, seeded directly (those paths belong to other
-    /// suites). Solution creation needs only the map; callers ignore the pack hash.
-    async fn seed_map_and_pack(fx: &Fixture, label: &str) -> (Uuid, String) {
-        let map_id: Uuid = sqlx::query_scalar("INSERT INTO maps (name) VALUES ($1) RETURNING id")
-            .bind(format!("test-support-{label}-{}", Uuid::new_v4().simple()))
+    /// A map seeded directly (map CRUD belongs to other suites); solution
+    /// creation needs nothing else.
+    async fn seed_map(fx: &Fixture, label: &str) -> Uuid {
+        sqlx::query_scalar("INSERT INTO maps (name) VALUES ($1) RETURNING id")
+            .bind(common::name(label))
             .fetch_one(&fx.pool)
             .await
-            .expect("seed map");
-        let hash = format!("test-support-{}", Uuid::new_v4().simple());
-        sqlx::query(
-            "INSERT INTO world_packs (map_id, world_pack_hash, manifest, world_ir)
-             VALUES ($1, $2, '{}', '{}')",
-        )
-        .bind(map_id)
-        .bind(&hash)
-        .execute(&fx.pool)
-        .await
-        .expect("seed world pack");
-        (map_id, hash)
+            .expect("seed map")
     }
 
     async fn create_solution(fx: &Fixture, name: &str, map_id: Uuid) -> String {
@@ -104,8 +93,8 @@ mod enabled {
         let Some(fx) = fixture().await else {
             return;
         };
-        let (map_id, _hash) = seed_map_and_pack(&fx, "live").await;
-        let name = format!("test-support-sol-{}", Uuid::new_v4().simple());
+        let map_id = seed_map(&fx, "live").await;
+        let name = common::name("sol");
         let solution_id = create_solution(&fx, &name, map_id).await;
         let solution_uuid = Uuid::parse_str(&solution_id).expect("uuid");
 
@@ -156,7 +145,7 @@ mod enabled {
         let Some(fx) = fixture().await else {
             return;
         };
-        let username = format!("test-support-user-{}", Uuid::new_v4().simple());
+        let username = common::name("user");
         let (status, body) = send(
             &fx.app,
             "POST",
@@ -207,7 +196,7 @@ mod enabled {
         let Some(fx) = fixture().await else {
             return;
         };
-        let username = format!("test-support-author-{}", Uuid::new_v4().simple());
+        let username = common::name("author");
         let (status, body) = send(
             &fx.app,
             "POST",
@@ -221,7 +210,7 @@ mod enabled {
         // A surviving row stamped with that user.
         let map_id: Uuid =
             sqlx::query_scalar("INSERT INTO maps (name, created_by) VALUES ($1, $2) RETURNING id")
-                .bind(format!("test-support-stamped-{}", Uuid::new_v4().simple()))
+                .bind(common::name("stamped"))
                 .bind(user_id)
                 .fetch_one(&fx.pool)
                 .await
@@ -248,7 +237,7 @@ mod enabled {
         let Some(fx) = fixture().await else {
             return;
         };
-        let org_name = format!("test-support-org-{}", Uuid::new_v4().simple());
+        let org_name = common::name("org");
         let (status, org) = send(
             &fx.app,
             "POST",
@@ -263,7 +252,7 @@ mod enabled {
         let map_id: Uuid = sqlx::query_scalar(
             "INSERT INTO maps (name, organization_id) VALUES ($1, $2) RETURNING id",
         )
-        .bind(format!("test-support-labelled-{}", Uuid::new_v4().simple()))
+        .bind(common::name("labelled"))
         .bind(org_uuid)
         .fetch_one(&fx.pool)
         .await
@@ -304,8 +293,8 @@ mod enabled {
         let Some(fx) = fixture().await else {
             return;
         };
-        let (map_id, _hash) = seed_map_and_pack(&fx, "pinned").await;
-        let name = format!("test-support-pin-sol-{}", Uuid::new_v4().simple());
+        let map_id = seed_map(&fx, "pinned").await;
+        let name = common::name("pin-sol");
         let solution_id = create_solution(&fx, &name, map_id).await;
 
         let reply = force_delete(&fx, "maps", &map_id.to_string()).await;

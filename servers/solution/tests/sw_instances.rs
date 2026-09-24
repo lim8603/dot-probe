@@ -171,6 +171,26 @@ async fn same_host_same_release_rejected_but_upgrade_allowed() {
     .await;
     // Another row just put v2 on the same host, so the unique constraint rightly refuses.
     assert_eq!(status, StatusCode::CONFLICT, "body = {moved}");
+
+    // Once that row is gone, the upgrade in place goes through.
+    let other_id = other["id"].as_str().expect("id");
+    let (status, _) = send(
+        &fx.app,
+        "DELETE",
+        &format!("/api/v1/sw-instances/{other_id}"),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    let (status, moved) = send(
+        &fx.app,
+        "PUT",
+        &format!("/api/v1/sw-instances/{id}"),
+        Some(json!({ "artifact_id": v2, "host_name": got["host_name"], "state": "Running" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "body = {moved}");
+    assert_eq!(moved["artifact_id"], json!(v2));
 }
 
 /// An out-of-vocabulary value is refused with a 422 naming the field before the

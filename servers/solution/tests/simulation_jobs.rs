@@ -21,24 +21,14 @@ mod common;
 use common::{Fixture, Opts, admin_request, fixture, name, request, role_token, send};
 
 /// A fresh draft solution to hang scenarios off, on a map seeded directly (map
-/// CRUD belongs to other suites). Creation does not need the world pack row
-/// seeded here: the world pack is produced at promotion (ADR-067).
+/// CRUD belongs to other suites). Creation needs no world pack: it is produced
+/// at promotion (ADR-067).
 async fn seed_solution(fx: &Fixture) -> String {
     let map_id: uuid::Uuid = sqlx::query_scalar("INSERT INTO maps (name) VALUES ($1) RETURNING id")
         .bind(name("map"))
         .fetch_one(&fx.pool)
         .await
         .expect("seed map");
-    let hash = format!("t-simulation_jobs-{}", uuid::Uuid::new_v4().simple());
-    sqlx::query(
-        "INSERT INTO world_packs (map_id, world_pack_hash, manifest, world_ir)
-         VALUES ($1, $2, '{}', '{}')",
-    )
-    .bind(map_id)
-    .bind(&hash)
-    .execute(&fx.pool)
-    .await
-    .expect("seed world pack");
     let (status, body) = send(
         &fx.app,
         "POST",
