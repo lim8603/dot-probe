@@ -776,3 +776,81 @@ async fn promotion_freezes_the_declared_family_at_its_newest_release() {
         .await
         .unwrap();
 }
+
+/// A declaration names each head once: a write that repeats an id is refused,
+/// and a repeat that is already stored freezes into one pin without failing
+/// `pins_resolve`.
+#[tokio::test]
+async fn a_repeated_declaration_is_refused_and_does_not_fail_the_gate() {
+    let Some(fx) = fixture().await else {
+        eprintln!("skipping: TEST_DATABASE_URL not set");
+        return;
+    };
+    let app = &fx.app;
+
+    let (status, pack) = send(
+        app,
+        "POST",
+        "/api/v1/work-instructions",
+        Some(json!({
+            "name": name("dup-wi"),
+            "steps": [ { "step_type": "move", "parameters": { "body": "one" } } ]
+        })),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "body = {pack}");
+    let pack_id = pack["pack"]["id"].as_str().unwrap().to_owned();
+
+    let (solution_id, hash, map_id) = seed_solution(&fx).await;
+    let (status, body) = send(
+        app,
+        "PUT",
+        &format!("/api/v1/solutions/{solution_id}"),
+        Some(json!({
+            "name": name("dup-sol"),
+            "work_instruction_ids": [pack_id, pack_id],
+        })),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "body = {body}");
+
+    // A repeat stored before the write check existed.
+    sqlx::query("UPDATE solutions SET work_instruction_ids = $2 WHERE id = $1")
+        .bind(solution_id)
+        .bind(json!([pack_id, pack_id]))
+        .execute(&fx.pool)
+        .await
+        .unwrap();
+    let (status, outcome) = send(
+        app,
+        "POST",
+        &format!("/api/v1/solutions/{solution_id}/promote"),
+        Some(json!({ "force_approved": true, "force_reason": "pin test" })),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "body = {outcome}");
+    assert_eq!(
+        gate_check(&outcome["gate"], "pins_resolve")["status"],
+        "passed",
+        "gate = {}",
+        outcome["gate"]
+    );
+    assert_eq!(
+        outcome["solution"]["work_instruction_pins"],
+        json!([{ "pack_id": pack_id, "version": 1 }])
+    );
+
+    teardown_solution(&fx.pool, solution_id, &hash, map_id).await;
+    let (status, _) = send(
+        app,
+        "DELETE",
+        &format!("/api/v1/work-instructions/{pack_id}"),
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+}

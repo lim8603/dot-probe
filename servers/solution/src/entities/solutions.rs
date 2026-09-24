@@ -471,6 +471,11 @@ async fn create(
         )));
     }
     reject_world_pack_hash(body.world_pack_hash.as_ref())?;
+    reject_repeated_declarations(&[
+        ("work_instruction_ids", &body.work_instruction_ids),
+        ("job_template_ids", &body.job_template_ids),
+        ("payload_ids", &body.payload_ids),
+    ])?;
     check_simulator_profile(
         &body.environment_profile,
         body.sim_order_sw_instance_id,
@@ -644,6 +649,26 @@ async fn check_map_version(state: &AppState, map_id: Uuid, version_id: Uuid) -> 
     }
 }
 
+/// Refuses a declaration that names the same entry twice (422): a declaration is a
+/// set of heads, and a repeat would read as two pins of one head.
+fn reject_repeated_declarations(fields: &[(&str, &Value)]) -> ApiResult<()> {
+    for (field, declared) in fields {
+        let Some(items) = declared.as_array() else {
+            continue;
+        };
+        let mut seen: Vec<&Value> = Vec::with_capacity(items.len());
+        for item in items {
+            if seen.contains(&item) {
+                return Err(ApiError::Validation(format!(
+                    "{field} names {item} more than once"
+                )));
+            }
+            seen.push(item);
+        }
+    }
+    Ok(())
+}
+
 /// Update the definition, draft only: live and retired bundles are immutable,
 /// so clone to modify (ADR-020). The lifecycle predicate rides in the UPDATE so
 /// the guard is as atomic as the version check.
@@ -657,6 +682,11 @@ async fn update(
     require_solution_write(&user)?;
     let expected = expected_version(&headers)?;
     reject_world_pack_hash(body.world_pack_hash.as_ref())?;
+    reject_repeated_declarations(&[
+        ("work_instruction_ids", &body.work_instruction_ids),
+        ("job_template_ids", &body.job_template_ids),
+        ("payload_ids", &body.payload_ids),
+    ])?;
     validate_assignments(&state, &body.robot_assignments).await?;
     // Re-pinning moves only the background version and must stay within the
     // solution's own map. See ADR-067.
@@ -2049,7 +2079,7 @@ async fn master_pins_for(
 
     if lifecycle == "draft" {
         let declared_count = declared.as_array().map_or(0, Vec::len);
-        let ids: Vec<Uuid> = declared
+        let mut ids: Vec<Uuid> = declared
             .as_array()
             .map(|items| {
                 items
@@ -2059,10 +2089,14 @@ async fn master_pins_for(
                     .collect()
             })
             .unwrap_or_default();
+        // An entry that does not parse is garbage the gate must block. A repeated id
+        // is one head, so it is compared once.
+        let all_parsed = ids.len() == declared_count;
+        ids.sort_unstable();
+        ids.dedup();
         if ids.is_empty() {
-            // An empty declaration pins nothing, and that passes. A declaration none of
-            // whose entries parse is garbage the gate must block.
-            return Ok((Value::Array(Vec::new()), declared_count == 0));
+            // An empty declaration pins nothing, and that passes.
+            return Ok((Value::Array(Vec::new()), all_parsed));
         }
         let heads: Vec<(Uuid, i32)> = sqlx::query_as(&format!(
             "SELECT id, version FROM {} WHERE id = ANY($1) ORDER BY id",
@@ -2075,7 +2109,7 @@ async fn master_pins_for(
             .iter()
             .map(|(id, version)| pin_object(spec.id_key, *id, *version))
             .collect();
-        return Ok((Value::Array(frozen), heads.len() == declared_count));
+        return Ok((Value::Array(frozen), all_parsed && heads.len() == ids.len()));
     }
 
     let pins = pins.clone();
