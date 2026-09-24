@@ -1,21 +1,20 @@
-//! `OpenAPI` component-schema export for the realtime channel (ADR-025,
-//! TASK-153).
+//! `OpenAPI` export for the realtime channel and the Fleet REST reads (ADR-025).
 //!
-//! Schemas-only, like the Solution server's `openapi` module: the WebSocket
-//! channel has no REST paths to annotate, but its payload shapes belong in a
-//! contract the client codegen consumes (`servers/fleet/openapi.json` →
-//! `npm run gen:api:fleet` → `client/src/api/generatedFleet.ts`). The drift
-//! guard below makes a payload change that skipped regeneration fail CI —
-//! the hand-maintained `fleetTypes.ts` mirror this replaces cannot recur.
+//! The WebSocket channel has no REST paths to annotate, but its payload shapes
+//! belong in a contract the client codegen consumes (`servers/fleet/openapi.json`
+//! → `npm run gen:api:fleet` → `client/src/api/generatedFleet.ts`). The drift
+//! guard below makes a payload change that skipped regeneration fail CI.
+//!
+//! The paths are documentation stubs: the real handlers live behind the `serve`
+//! feature (`crate::serve`), while the contract must export from the default
+//! build. Their doc comments become the operation descriptions.
 
 use utoipa::OpenApi;
 
 use crate::wire;
 
-/// `GET /rewind/manifest` — the recording's shape (ADR-042 ②).
+/// `GET /rewind/manifest` — the recording's shape (ADR-042).
 ///
-/// A documentation stub: the real handler lives behind the `serve` feature
-/// (`crate::serve`), while the contract must export from the default build.
 /// Takes the same access token as `/ws`, as a plain `Authorization: Bearer`
 /// header (REST can set one; the subprotocol detour is WebSocket-only).
 /// The timeline bar's material: closed-segment ranges and counts, no frames.
@@ -36,7 +35,7 @@ use crate::wire;
 #[allow(dead_code, clippy::unused_unit)]
 fn rewind_manifest_doc() {}
 
-/// `GET /rewind/window` — the frames covering one playback head (ADR-042 ②).
+/// `GET /rewind/window` — the frames covering one playback head (ADR-042).
 ///
 /// The server seeks: the segment's summary chunk index picks the chunks that
 /// cover `at_ms`, only those are decompressed, and the transfer scales with
@@ -50,7 +49,7 @@ fn rewind_manifest_doc() {}
         (
             "span_secs" = Option<u32>,
             Query,
-            description = "Window length in seconds; clamped to the manifest's `max_span_secs`, absent = `default_span_secs`"
+            description = "Window length in seconds; absent = the manifest's `default_span_secs`, clamped to 1..=`max_span_secs`"
         )
     ),
     responses(
@@ -69,14 +68,14 @@ fn rewind_window_doc() {}
 
 /// `GET /timeline/summary` — the day's counts by category/grade (ADR-056).
 ///
-/// The window is a **server-local calendar day** (`day=YYYY-MM-DD`, absent =
-/// today). Counts and the list read one index, so a chip's number matches the
-/// list it opens. Same bearer credential as the rewind reads.
+/// The window is a **server-local calendar day** (`day=YYYY-MM-DD`; absent or
+/// malformed = today). Counts and the list read one index, so a chip's number
+/// matches the list it opens. Same bearer credential as the rewind reads.
 #[utoipa::path(
     get,
     path = "/timeline/summary",
     params(
-        ("day" = Option<String>, Query, description = "Calendar day `YYYY-MM-DD` (server local TZ); absent = today")
+        ("day" = Option<String>, Query, description = "Calendar day `YYYY-MM-DD` (server local TZ); absent or malformed = today")
     ),
     responses(
         (status = 200, description = "Per-(category, grade) counts within the day window.", body = wire::TimelineSummary),
@@ -90,14 +89,15 @@ fn timeline_summary_doc() {}
 /// `GET /timeline/list` — a page of the day's events, newest first (ADR-056).
 ///
 /// Pages the same index the summary counts. `cursor` (a prior response's
-/// `next_cursor`) reads older; `limit` caps the page (default 100, max 500).
+/// `next_cursor`) reads older; `limit` caps the page (default 100, clamped to
+/// 1..=500).
 #[utoipa::path(
     get,
     path = "/timeline/list",
     params(
-        ("day" = Option<String>, Query, description = "Calendar day `YYYY-MM-DD` (server local TZ); absent = today"),
+        ("day" = Option<String>, Query, description = "Calendar day `YYYY-MM-DD` (server local TZ); absent or malformed = today"),
         ("cursor" = Option<i64>, Query, description = "Page cursor from a prior response's `next_cursor`"),
-        ("limit" = Option<u32>, Query, description = "Max rows (default 100, max 500)")
+        ("limit" = Option<u32>, Query, description = "Max rows (default 100, clamped to 1..=500)")
     ),
     responses(
         (status = 200, description = "A page of events newest-first plus `next_cursor` (null on the last page).", body = wire::TimelineList),
@@ -108,7 +108,7 @@ fn timeline_summary_doc() {}
 #[allow(dead_code, clippy::unused_unit)]
 fn timeline_list_doc() {}
 
-/// `GET /timeline/throughput` — the day's completion counts (TASK-060 Q3).
+/// `GET /timeline/throughput` — the day's completion counts.
 ///
 /// A time-axis KPI: how many orders/missions/tasks finished in the server-local
 /// calendar day. Live-only — it does not follow a rewind scrub.
@@ -116,7 +116,7 @@ fn timeline_list_doc() {}
     get,
     path = "/timeline/throughput",
     params(
-        ("day" = Option<String>, Query, description = "Calendar day `YYYY-MM-DD` (server local TZ); absent = today")
+        ("day" = Option<String>, Query, description = "Calendar day `YYYY-MM-DD` (server local TZ); absent or malformed = today")
     ),
     responses(
         (status = 200, description = "The day's completed order/mission/task counts plus the window.", body = wire::TimelineThroughput),
@@ -128,7 +128,7 @@ fn timeline_list_doc() {}
 fn timeline_throughput_doc() {}
 
 /// `GET /config/retention` — the two retention windows + the fixed boundary
-/// (ADR-056 S4). Any access token reads; the settings page renders it read-only
+/// (ADR-056). Any access token reads; the settings page renders it read-only
 /// below Administrator.
 #[utoipa::path(
     get,
@@ -142,15 +142,16 @@ fn timeline_throughput_doc() {}
 #[allow(dead_code, clippy::unused_unit)]
 fn config_retention_get_doc() {}
 
-/// `PUT /config/retention` — set both windows (ADR-056 S4). Administrator+ only;
-/// applies to the running prune threads at once and persists for next restart.
+/// `PUT /config/retention` — set both windows (ADR-056). Administrator and
+/// above only; applies to the running prune threads at once and persists for
+/// the next restart.
 #[utoipa::path(
     put,
     path = "/config/retention",
     request_body = wire::RetentionUpdate,
     responses(
         (status = 200, description = "Updated settings (same shape as the GET).", body = wire::RetentionSettings),
-        (status = 400, description = "A value below 1 (both must be at least 1 of their unit)"),
+        (status = 400, description = "A value below 1 (both must be at least 1 of their unit), or a malformed body"),
         (status = 401, description = "Missing, invalid, or non-access bearer token"),
         (status = 403, description = "Authenticated but below Administrator"),
         (status = 500, description = "Applied for this run but could not be persisted"),
@@ -166,7 +167,7 @@ fn config_retention_put_doc() {}
 #[openapi(
     info(
         title = "Probe Fleet Server Realtime API",
-        description = "WebSocket fanout payloads (`/ws`): the server broadcasts one `FleetUpdate` JSON text frame per tick. Transport stays WS JSON (ADR-025); this document pins the payload contract. `GET /rewind/manifest` + `GET /rewind/window` are the segment-recording replay surface (ADR-042) — the whole-history read is gone from the contract.",
+        description = "WebSocket fanout payloads (`/ws`): the server broadcasts one `FleetUpdate` JSON text frame per tick; this document pins the payload contract (ADR-025). `GET /rewind/manifest` and `GET /rewind/window` are the segment-recording replay surface (ADR-042); `/timeline/*` reads the ops history and `/config/retention` its retention windows (ADR-056). Every REST path takes the access token as an `Authorization: Bearer` header.",
         version = "0.1.0"
     ),
     paths(
@@ -238,8 +239,8 @@ mod tests {
         }
     }
 
-    /// The replay reads are part of the exported contract — and the legacy
-    /// whole-history read is not (ADR-042 ③: the 351 MB request must be
+    /// The replay reads are part of the exported contract — and the whole-history
+    /// read is not (ADR-042: a request that hauls the entire recording must be
     /// inexpressible, not discouraged).
     #[test]
     fn the_rewind_path_is_documented() {

@@ -13,13 +13,14 @@ export interface paths {
         };
         /**
          * `GET /config/retention` — the two retention windows + the fixed boundary
-         *     (ADR-056 S4). Any access token reads; the settings page renders it read-only
+         *     (ADR-056). Any access token reads; the settings page renders it read-only
          *     below Administrator.
          */
         get: operations["config_retention_get_doc"];
         /**
-         * `PUT /config/retention` — set both windows (ADR-056 S4). Administrator+ only;
-         *     applies to the running prune threads at once and persists for next restart.
+         * `PUT /config/retention` — set both windows (ADR-056). Administrator and
+         *     above only; applies to the running prune threads at once and persists for
+         *     the next restart.
          */
         put: operations["config_retention_put_doc"];
         post?: never;
@@ -37,10 +38,8 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * `GET /rewind/manifest` — the recording's shape (ADR-042 ②).
-         * @description A documentation stub: the real handler lives behind the `serve` feature
-         *     (`crate::serve`), while the contract must export from the default build.
-         *     Takes the same access token as `/ws`, as a plain `Authorization: Bearer`
+         * `GET /rewind/manifest` — the recording's shape (ADR-042).
+         * @description Takes the same access token as `/ws`, as a plain `Authorization: Bearer`
          *     header (REST can set one; the subprotocol detour is WebSocket-only).
          *     The timeline bar's material: closed-segment ranges and counts, no frames.
          */
@@ -61,7 +60,7 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * `GET /rewind/window` — the frames covering one playback head (ADR-042 ②).
+         * `GET /rewind/window` — the frames covering one playback head (ADR-042).
          * @description The server seeks: the segment's summary chunk index picks the chunks that
          *     cover `at_ms`, only those are decompressed, and the transfer scales with
          *     the span watched — never with recording length. Same bearer credential as
@@ -86,7 +85,8 @@ export interface paths {
         /**
          * `GET /timeline/list` — a page of the day's events, newest first (ADR-056).
          * @description Pages the same index the summary counts. `cursor` (a prior response's
-         *     `next_cursor`) reads older; `limit` caps the page (default 100, max 500).
+         *     `next_cursor`) reads older; `limit` caps the page (default 100, clamped to
+         *     1..=500).
          */
         get: operations["timeline_list_doc"];
         put?: never;
@@ -106,9 +106,9 @@ export interface paths {
         };
         /**
          * `GET /timeline/summary` — the day's counts by category/grade (ADR-056).
-         * @description The window is a **server-local calendar day** (`day=YYYY-MM-DD`, absent =
-         *     today). Counts and the list read one index, so a chip's number matches the
-         *     list it opens. Same bearer credential as the rewind reads.
+         * @description The window is a **server-local calendar day** (`day=YYYY-MM-DD`; absent or
+         *     malformed = today). Counts and the list read one index, so a chip's number
+         *     matches the list it opens. Same bearer credential as the rewind reads.
          */
         get: operations["timeline_summary_doc"];
         put?: never;
@@ -127,7 +127,7 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * `GET /timeline/throughput` — the day's completion counts (TASK-060 Q3).
+         * `GET /timeline/throughput` — the day's completion counts.
          * @description A time-axis KPI: how many orders/missions/tasks finished in the server-local
          *     calendar day. Live-only — it does not follow a rewind scrub.
          */
@@ -145,7 +145,7 @@ export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
         /**
-         * @description One standing active alarm in the fanout (`fleet.alarms`, B20 · ADR-054).
+         * @description One standing active alarm in the fanout (`fleet.alarms`, ADR-054).
          *
          *     The always-on alarm panel reads this list — the current active set the fleet
          *     holds in its `AlarmManager`, not the transient event lane. Order alarms stay
@@ -175,7 +175,7 @@ export interface components {
             /** @description What raised it — the robot's runtime id, as a string. */
             source: string;
         };
-        /** @description One charge station's live state for the console's 설비 상태 색상 (B11). */
+        /** @description One charge station's live state for the console's equipment status colouring. */
         ChargerLive: {
             /**
              * @description Charger id — matches the overlay equipment id when the runner built its
@@ -195,7 +195,7 @@ export interface components {
         };
         /**
          * @description Which timeline lane an event belongs to — the console's filter chips
-         *     (전체 · 주문 · 임무 · 로봇 · 알람, `ui_spec` §3.2.2).
+         *     (all, order, mission, robot, alarm).
          * @enum {string}
          */
         EventCategory: "Order" | "Mission" | "Robot" | "Alarm" | "System";
@@ -239,19 +239,19 @@ export interface components {
         /** @description A per-tick fanout update broadcast to WebSocket clients. */
         FleetUpdate: {
             /**
-             * @description Standing active alarms across the fleet (`fleet.alarms`, B20 · ADR-054) —
+             * @description Standing active alarms across the fleet (`fleet.alarms`, ADR-054) —
              *     what the always-on alarm panel shows. Empty when nothing is active.
              */
             alarms: components["schemas"]["AlarmLive"][];
-            /** @description Registered charge stations (B11). Empty when the runner has none. */
+            /** @description Registered charge stations. Empty when the runner has none. */
             chargers: components["schemas"]["ChargerLive"][];
             /** @description Events recorded during this tick (`fleet.events`). */
             events: components["schemas"]["FleetEvent"][];
             /** @description Missions that are still running (`fleet.missions`). */
             missions: components["schemas"]["MissionLive"][];
             /**
-             * @description Orders the fleet is carrying, plus the most recently resolved ones
-             *     (TASK-066 ①). Empty when no upstream system is wired.
+             * @description Orders the fleet is carrying, plus the most recently resolved ones.
+             *     Empty when no upstream system is wired.
              */
             orders: components["schemas"]["OrderLive"][];
             /** @description Live state of every registered robot (`fleet.robots.positions`). */
@@ -264,17 +264,14 @@ export interface components {
             /**
              * Format: int64
              * @description Wall-clock capture time (Unix epoch ms). The rewind bar shows operator
-             *     local time from this (#119) — sim time alone cannot answer "when did
-             *     this actually happen" once the sim clock is scaled or restarted.
+             *     local time from this — sim time alone cannot answer "when did this actually
+             *     happen" once the sim clock is scaled or restarted.
              */
             wall_time_ms: number;
-            /**
-             * @description Occupied/reserved zones this tick (B11). Empty when no world is
-             *     configured.
-             */
+            /** @description Occupied/reserved zones this tick. Empty when no world is configured. */
             zones: components["schemas"]["ZoneLive"][];
         };
-        /** @description One active mission, as the console's 임무 lane lists it. */
+        /** @description One active mission, as the console's mission lane lists it. */
         MissionLive: {
             /**
              * Format: int32
@@ -295,8 +292,7 @@ export interface components {
             total_tasks: number;
         };
         /**
-         * @description One order the fleet is carrying, as the console's 주문 lane lists it
-         *     (TASK-066 ①).
+         * @description One order the fleet is carrying, as the console's order lane lists it.
          *
          *     Carries the upstream's own identifier alongside the Probe id: an operator
          *     reading this row is usually about to answer a question that arrived in the
@@ -340,8 +336,9 @@ export interface components {
              */
             rejection_reason?: string | null;
             /**
-             * @description Who issued it, as the adapter declared at intake — `MES` / `WMS` /
-             *     `ORDER_SIM` (#140: uppercase, matching `proto/order.proto`).
+             * @description Who issued it — `MES` / `WMS` / `ORDER_SIM` as the adapter declared at
+             *     intake, or `CONSOLE` for an order an operator entered (uppercase, matching
+             *     `proto/order.proto`).
              */
             source: string;
             /** @description `OrderState` discriminant name. */
@@ -350,13 +347,13 @@ export interface components {
         /**
          * @description `GET /config/retention` response (also the body a successful `PUT` echoes) —
          *     the two retention axes plus the read-only calendar-day boundary the settings
-         *     page shows (ADR-056 S4, TASK-172). The two axes are **separate on purpose**:
-         *     rewind (replay scrub) is short, ops-history (daily aggregation) is long.
+         *     page shows (ADR-056). The two axes are **separate on purpose**: rewind
+         *     (replay scrub) is short, ops-history (daily aggregation) is long.
          */
         RetentionSettings: {
             /**
-             * @description The daily boundary is fixed to a **calendar day** (ADR-056 D2) — not
-             *     adjustable; shown so the operator knows when "today" resets.
+             * @description Always `calendar-day`: the daily boundary is fixed to a calendar day and
+             *     is not adjustable; shown so the operator knows when "today" resets.
              */
             boundary_kind: string;
             /**
@@ -379,7 +376,7 @@ export interface components {
         };
         /**
          * @description `PUT /config/retention` request body — the two adjustable retention windows
-         *     (ADR-056 S4). Both must be at least 1 of their unit; the boundary is fixed
+         *     (ADR-056). Both must be at least 1 of their unit; the boundary is fixed
          *     and therefore not part of the request.
          */
         RetentionUpdate: {
@@ -395,11 +392,8 @@ export interface components {
             rewind_retention_hours: number;
         };
         /**
-         * @description One Live-Rewind stream entry (`GET /rewind`, ADR-003 layer 2).
-         *
-         *     `kind` [`REWIND_FRAME_KIND`] carries a [`FleetUpdate`] in `payload`; every
-         *     other kind is a domain-event discriminant (`ProbeEvent`) with that event's
-         *     JSON body — the console's timeline markers.
+         * @description One Live-Rewind stream entry, as `GET /rewind/window` returns it
+         *     (ADR-003 layer 2).
          */
         RewindEntry: {
             /** @description Entry discriminant: [`REWIND_FRAME_KIND`] or a `ProbeEvent` name. */
@@ -433,7 +427,7 @@ export interface components {
             segments: components["schemas"]["RewindSegment"][];
         };
         /**
-         * @description One closed recording segment in `GET /rewind/manifest` (ADR-042 ②) — the
+         * @description One closed recording segment in `GET /rewind/manifest` (ADR-042) — the
          *     console's timeline bar is drawn from these ranges, no frames needed.
          */
         RewindSegment: {
@@ -494,11 +488,11 @@ export interface components {
         RobotLive: {
             /**
              * @description The robot's **highest active alarm grade** (`AlarmGrade` `Display`), or
-             *     `None` when it has no active alarm (B20 · ADR-054 D2). This is the
-             *     per-robot roster tint behind the one-bit `fault`; the full active set with
-             *     codes and recovery kind rides `FleetUpdate.alarms`. `None` also on
-             *     pre-B20 rewind frames — a robot with no alarm and an old frame read the
-             *     same, and both mean "draw no alarm mark".
+             *     `None` when it has no active alarm (ADR-054). This is the per-robot roster
+             *     tint behind the one-bit `fault`; the full active set with codes and
+             *     recovery kind rides `FleetUpdate.alarms`. `None` also on rewind frames
+             *     recorded before this field existed — a robot with no alarm and an old frame
+             *     read the same, and both mean "draw no alarm mark".
              */
             alarm_grade?: string | null;
             /**
@@ -520,11 +514,11 @@ export interface components {
              *     the same time, and folding the two into [`RobotStatus`] would make one of
              *     those facts unsayable.
              *
-             *     Unlike the world objects, a robot has no design layer (결정 3): the value
-             *     is the override or nothing, and nothing means in service. `None` is the
-             *     **rewind** case the fields above describe — a segment recorded before this
-             *     field existed does not know, and the console reads absent as in service,
-             *     because nothing could have been switched off before the feature existed.
+             *     Unlike the world objects, a robot has no design layer: the value is the
+             *     override or nothing, and nothing means in service. `None` is the **rewind**
+             *     case the fields above describe — a segment recorded before this field
+             *     existed does not know, and the console reads absent as in service, because
+             *     nothing could have been switched off before the feature existed.
              *
              *     This is deliberately not `is_available`: that is a judgement the fleet
              *     derives (healthy + idle) and it stays off the wire. This one is a thing a
@@ -542,11 +536,11 @@ export interface components {
             estop_release?: string | null;
             /**
              * @description Reported abnormality (`RobotFaultState` discriminant name). `None` on
-             *     pre-TASK-166 rewind frames.
+             *     rewind frames recorded before this field existed.
              */
             fault?: string | null;
             /**
-             * @description Whether `x`/`y`/`theta` are resolved against the site map (이월 A4-a).
+             * @description Whether `x`/`y`/`theta` are resolved against the site map.
              *
              *     `false` means the robot has not localized: the coordinates above are
              *     placeholders, not a pose at the origin. The console must not draw them —
@@ -561,7 +555,10 @@ export interface components {
             localized: boolean;
             /** @description Reported operating mode (`RobotModeState` discriminant name). */
             mode: string;
-            /** @description Whether the robot is held. `None` on pre-TASK-166 rewind frames. */
+            /**
+             * @description Whether the robot is held. `None` on rewind frames recorded before this
+             *     field existed.
+             */
             paused?: boolean | null;
             /**
              * Format: uuid
@@ -570,29 +567,29 @@ export interface components {
             robot_id: string;
             /**
              * @description Planned route as the node-id chain the fleet routed for the in-flight
-             *     task (B11). Empty when the robot has no routed task. The console joins
-             *     the ids against the live solution's overlay nodes to draw the dashed
-             *     planned path — coordinates deliberately do not ride here, so the wire
-             *     and the screen share one geometry source (the overlay).
+             *     task. Empty when the robot has no routed task. The console joins the ids
+             *     against the live solution's overlay nodes to draw the dashed planned path —
+             *     coordinates deliberately do not ride here, so the wire and the screen share
+             *     one geometry source (the overlay).
              */
             route: string[];
             /**
              * @description What the robot is doing (`RobotRunState` discriminant name).
              *
-             *     # Why the axes added in TASK-166 ③ are optional
+             *     # Why the run-state, pause and fault axes are optional
              *
              *     Live frames always carry them. `Option` is for the **other** reader: Live
              *     Rewind replays MCAP segments recorded before these fields existed, and the
-             *     retention window is 24 hours, so for one release the console reads frames
-             *     both with and without them. Declaring them required would make the
-             *     generated client type assert a string that is `undefined` at runtime — the
-             *     screen must be able to say *"this recording did not know"*.
+             *     retention window is 24 hours, so the console reads frames both with and
+             *     without them. Declaring them required would make the generated client type
+             *     assert a string that is `undefined` at runtime — the screen must be able to
+             *     say *"this recording did not know"*.
              */
             run_state?: string | null;
             /**
              * @description Master-data join key (`robot_instances.serial_number`), when the fleet
              *     knows it. `None` for robots registered without one — the console then
-             *     falls back to the runtime id (B3, #101 → #109).
+             *     falls back to the runtime id.
              */
             serial_number?: string | null;
             /** @description Roster status the console groups by. */
@@ -619,27 +616,25 @@ export interface components {
             y: number;
         };
         /**
-         * @description What a robot is doing, as the console roster groups it (`ui_spec` §3.2.2).
+         * @description What a robot is doing, as the console roster groups it.
          *
-         *     The spec names four operator-facing states (준비 / 작업중 / 충전중 / 오류);
-         *     [`Offline`](RobotStatus::Offline) is the fifth the fleet actually
+         *     The console names four operator-facing states (ready, working, charging,
+         *     fault); [`Offline`](RobotStatus::Offline) is the fifth the fleet actually
          *     distinguishes — a robot that is not communicating has not "failed", and
-         *     folding it into either 준비 or 오류 would misreport a dead session.
+         *     folding it into ready or fault would misreport a dead session.
          *
-         *     **The operating mode is not in here** (TASK-166 ④). Slice ③ put it in this
-         *     value — mode outranking fault outranking activity — and the design review
-         *     showed that collapses two facts the operator needs at once: a robot someone
-         *     holds *while it carries a task* lost the word for what it was doing. The
-         *     console draws them as two marks instead (a band and a tag for the mode, the
-         *     chip for this value), so precedence is carried by **placement**, which is
-         *     what Master's D2 asked for. The mode itself rides the frame as
-         *     [`RobotLive::mode`].
+         *     **The operating mode is not in here.** Folding it in (mode outranking fault
+         *     outranking activity) collapses two facts the operator needs at once: a robot
+         *     someone holds *while it carries a task* would lose the word for what it is
+         *     doing. The console draws them as two marks instead (a band and a tag for the
+         *     mode, the chip for this value), so precedence is carried by placement. The
+         *     mode itself rides the frame as [`RobotLive::mode`].
          * @enum {string}
          */
         RobotStatus: "Ready" | "Working" | "Charging" | "Fault" | "Offline";
         /**
          * @description One `(category, grade)` count within a day — the summary the console's
-         *     심각/경고/정보 chips fold client-side (`Alarm` category by severity).
+         *     severity chips fold client-side (`Alarm` category by severity).
          */
         TimelineCount: {
             /** @description Lane (`Order`/`Mission`/`Robot`/`Alarm`/`System`). */
@@ -654,7 +649,7 @@ export interface components {
         };
         /**
          * @description `GET /timeline/list` response — a page of the day's events (newest first)
-         *     plus the cursor to page older (ADR-056 D3).
+         *     plus the cursor to page older (ADR-056).
          */
         TimelineList: {
             /**
@@ -705,8 +700,8 @@ export interface components {
         };
         /**
          * @description `GET /timeline/summary` response — the day's counts plus the wall-clock
-         *     window they cover (ADR-056 D3). Counts and the list read one index, so the
-         *     number a chip shows matches the list it opens (#168 lesson).
+         *     window they cover (ADR-056). Counts and the list read one index, so the
+         *     number a chip shows matches the list it opens.
          */
         TimelineSummary: {
             /** @description Per-bucket counts within the window. */
@@ -724,10 +719,10 @@ export interface components {
         };
         /**
          * @description `GET /timeline/throughput` response — how much work *finished* in the day
-         *     window (TASK-060 Q3). A time-axis KPI: unlike the frame's instant metrics
-         *     it counts completion events (`OrderCompleted`/`MissionCompleted`/
-         *     `TaskCompleted`) over the server-local calendar day, so it is live-only and
-         *     does not follow a rewind scrub.
+         *     window. A time-axis KPI: unlike the frame's instant metrics it counts
+         *     completion events (`OrderCompleted`/`MissionCompleted`/`TaskCompleted`) over
+         *     the server-local calendar day, so it is live-only and does not follow a
+         *     rewind scrub.
          */
         TimelineThroughput: {
             /**
@@ -757,18 +752,15 @@ export interface components {
             window_to_ms: number;
         };
         /**
-         * @description One zone's live occupancy for the console's 점유 색상 (B11, `ui_spec`
-         *     §3.2.1). Only zones with an occupant or a reservation ride the frame — an
-         *     absent zone id means "empty", so the per-tick payload stays proportional to
-         *     activity, not to layout size.
+         * @description One zone's live occupancy for the console's occupancy colouring. Only zones
+         *     with an occupant or a reservation ride the frame — an absent zone id means
+         *     "empty", so the per-tick payload stays proportional to activity, not to
+         *     layout size.
          */
         ZoneLive: {
-            /** @description Robots physically inside the zone polygon (재실). */
+            /** @description Robots physically inside the zone polygon. */
             occupants: string[];
-            /**
-             * @description Robots granted entry by traffic that have not physically crossed yet
-             *     (예약).
-             */
+            /** @description Robots granted entry by traffic that have not physically crossed yet. */
             reserved: string[];
             /**
              * @description Overlay/world zone id (the console joins it against the live solution's
@@ -841,7 +833,7 @@ export interface operations {
                     "application/json": components["schemas"]["RetentionSettings"];
                 };
             };
-            /** @description A value below 1 (both must be at least 1 of their unit) */
+            /** @description A value below 1 (both must be at least 1 of their unit), or a malformed body */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -917,7 +909,7 @@ export interface operations {
             query: {
                 /** @description Playback head (sim ms, inclusive window start) */
                 at_ms: number;
-                /** @description Window length in seconds; clamped to the manifest's `max_span_secs`, absent = `default_span_secs` */
+                /** @description Window length in seconds; absent = the manifest's `default_span_secs`, clamped to 1..=`max_span_secs` */
                 span_secs?: number;
             };
             header?: never;
@@ -954,11 +946,11 @@ export interface operations {
     timeline_list_doc: {
         parameters: {
             query?: {
-                /** @description Calendar day `YYYY-MM-DD` (server local TZ); absent = today */
+                /** @description Calendar day `YYYY-MM-DD` (server local TZ); absent or malformed = today */
                 day?: string;
                 /** @description Page cursor from a prior response's `next_cursor` */
                 cursor?: number;
-                /** @description Max rows (default 100, max 500) */
+                /** @description Max rows (default 100, clamped to 1..=500) */
                 limit?: number;
             };
             header?: never;
@@ -995,7 +987,7 @@ export interface operations {
     timeline_summary_doc: {
         parameters: {
             query?: {
-                /** @description Calendar day `YYYY-MM-DD` (server local TZ); absent = today */
+                /** @description Calendar day `YYYY-MM-DD` (server local TZ); absent or malformed = today */
                 day?: string;
             };
             header?: never;
@@ -1032,7 +1024,7 @@ export interface operations {
     timeline_throughput_doc: {
         parameters: {
             query?: {
-                /** @description Calendar day `YYYY-MM-DD` (server local TZ); absent = today */
+                /** @description Calendar day `YYYY-MM-DD` (server local TZ); absent or malformed = today */
                 day?: string;
             };
             header?: never;

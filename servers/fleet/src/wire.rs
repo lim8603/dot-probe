@@ -1,21 +1,22 @@
 //! Wire-contract types for the realtime WebSocket channel (ADR-025).
 //!
-//! These are the payloads `serve::ws_router` broadcasts to web clients. They
-//! live outside the `serve` feature gate so the `OpenAPI` export and its drift
-//! guard ([`crate::openapi`]) compile in the default CI build — the schema is
-//! the client-facing contract SSOT (`servers/fleet/openapi.json` →
-//! `npm run gen:api:fleet`), regardless of which features built the binary.
+//! These are the payloads `serve::ws_router` broadcasts to web clients, plus the
+//! bodies of its REST reads. They live outside the `serve` feature gate so the
+//! `OpenAPI` export and its drift guard ([`crate::openapi`]) compile in the
+//! default CI build — the schema is the client-facing contract source of truth
+//! (`servers/fleet/openapi.json` → `npm run gen:api:fleet`), regardless of which
+//! features built the binary.
 //!
-//! # Why the fanout carries state, not just positions (#109)
+//! # Why the fanout carries state, not just positions
 //!
-//! The console's operations panel (`ui_spec` §3.2.2) is two views over the same
-//! frame: a **roster** ("robots are state, not events") and a **timeline**
-//! (orders / missions / alarms as a time axis). Broadcasting only coordinates
-//! forced the client to invent both, so the contract now carries the robot's
-//! operating state and one structured frame per domain event. Deriving
-//! [`RobotStatus`] here — rather than in the client — keeps a single authority
-//! for "what is this robot doing", the same reason ADR-025 moved the payload
-//! shapes into a generated contract.
+//! The console's operations panel is two views over the same frame: a
+//! **roster** ("robots are state, not events") and a **timeline** (orders /
+//! missions / alarms as a time axis). Broadcasting only coordinates would force
+//! the client to invent both, so the contract carries the robot's operating
+//! state and one structured frame per domain event. Deriving [`RobotStatus`]
+//! here — rather than in the client — keeps a single authority for "what is
+//! this robot doing", the same reason ADR-025 moved the payload shapes into a
+//! generated contract.
 
 use utoipa::ToSchema;
 use uuid::Uuid;
@@ -24,21 +25,19 @@ use probe_event::ProbeEvent;
 
 use crate::snapshot::RobotSnapshot;
 
-/// What a robot is doing, as the console roster groups it (`ui_spec` §3.2.2).
+/// What a robot is doing, as the console roster groups it.
 ///
-/// The spec names four operator-facing states (준비 / 작업중 / 충전중 / 오류);
-/// [`Offline`](RobotStatus::Offline) is the fifth the fleet actually
+/// The console names four operator-facing states (ready, working, charging,
+/// fault); [`Offline`](RobotStatus::Offline) is the fifth the fleet actually
 /// distinguishes — a robot that is not communicating has not "failed", and
-/// folding it into either 준비 or 오류 would misreport a dead session.
+/// folding it into ready or fault would misreport a dead session.
 ///
-/// **The operating mode is not in here** (TASK-166 ④). Slice ③ put it in this
-/// value — mode outranking fault outranking activity — and the design review
-/// showed that collapses two facts the operator needs at once: a robot someone
-/// holds *while it carries a task* lost the word for what it was doing. The
-/// console draws them as two marks instead (a band and a tag for the mode, the
-/// chip for this value), so precedence is carried by **placement**, which is
-/// what Master's D2 asked for. The mode itself rides the frame as
-/// [`RobotLive::mode`].
+/// **The operating mode is not in here.** Folding it in (mode outranking fault
+/// outranking activity) collapses two facts the operator needs at once: a robot
+/// someone holds *while it carries a task* would lose the word for what it is
+/// doing. The console draws them as two marks instead (a band and a tag for the
+/// mode, the chip for this value), so precedence is carried by placement. The
+/// mode itself rides the frame as [`RobotLive::mode`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, ToSchema)]
 pub enum RobotStatus {
     /// Healthy and idle — allocatable.
@@ -60,7 +59,7 @@ pub struct RobotLive {
     pub robot_id: Uuid,
     /// Master-data join key (`robot_instances.serial_number`), when the fleet
     /// knows it. `None` for robots registered without one — the console then
-    /// falls back to the runtime id (B3, #101 → #109).
+    /// falls back to the runtime id.
     pub serial_number: Option<String>,
     /// X (metres).
     pub x: f64,
@@ -68,7 +67,7 @@ pub struct RobotLive {
     pub y: f64,
     /// Orientation (radians).
     pub theta: f64,
-    /// Whether `x`/`y`/`theta` are resolved against the site map (이월 A4-a).
+    /// Whether `x`/`y`/`theta` are resolved against the site map.
     ///
     /// `false` means the robot has not localized: the coordinates above are
     /// placeholders, not a pose at the origin. The console must not draw them —
@@ -86,19 +85,20 @@ pub struct RobotLive {
     pub mode: String,
     /// What the robot is doing (`RobotRunState` discriminant name).
     ///
-    /// # Why the axes added in TASK-166 ③ are optional
+    /// # Why the run-state, pause and fault axes are optional
     ///
     /// Live frames always carry them. `Option` is for the **other** reader: Live
     /// Rewind replays MCAP segments recorded before these fields existed, and the
-    /// retention window is 24 hours, so for one release the console reads frames
-    /// both with and without them. Declaring them required would make the
-    /// generated client type assert a string that is `undefined` at runtime — the
-    /// screen must be able to say *"this recording did not know"*.
+    /// retention window is 24 hours, so the console reads frames both with and
+    /// without them. Declaring them required would make the generated client type
+    /// assert a string that is `undefined` at runtime — the screen must be able to
+    /// say *"this recording did not know"*.
     pub run_state: Option<String>,
-    /// Whether the robot is held. `None` on pre-TASK-166 rewind frames.
+    /// Whether the robot is held. `None` on rewind frames recorded before this
+    /// field existed.
     pub paused: Option<bool>,
     /// Reported abnormality (`RobotFaultState` discriminant name). `None` on
-    /// pre-TASK-166 rewind frames.
+    /// rewind frames recorded before this field existed.
     pub fault: Option<String>,
     /// Who must release the active emergency stop
     /// (`EmergencyStopRelease` discriminant name), when there is one.
@@ -107,12 +107,6 @@ pub struct RobotLive {
     /// next action differs (walk to the vehicle vs clear it remotely), which is
     /// why it rides alongside rather than being folded into `fault`.
     pub estop_release: Option<String>,
-    // The `HealthGrade` string used to ride here. Slice ③ retired it as a
-    // judgement and ④ removed the field: it had no reader on the console, and a
-    // wire field nobody reads is a claim nobody checks. Battery still travels as
-    // `battery`, which is the part the screen actually shows. Old rewind
-    // segments are unaffected — they keep whatever they recorded, and the
-    // console never looked at it.
     /// Battery state of charge, 0.0–1.0.
     pub battery: f64,
     /// The task this robot is executing, if any.
@@ -127,28 +121,28 @@ pub struct RobotLive {
     /// the same time, and folding the two into [`RobotStatus`] would make one of
     /// those facts unsayable.
     ///
-    /// Unlike the world objects, a robot has no design layer (결정 3): the value
-    /// is the override or nothing, and nothing means in service. `None` is the
-    /// **rewind** case the fields above describe — a segment recorded before this
-    /// field existed does not know, and the console reads absent as in service,
-    /// because nothing could have been switched off before the feature existed.
+    /// Unlike the world objects, a robot has no design layer: the value is the
+    /// override or nothing, and nothing means in service. `None` is the **rewind**
+    /// case the fields above describe — a segment recorded before this field
+    /// existed does not know, and the console reads absent as in service, because
+    /// nothing could have been switched off before the feature existed.
     ///
     /// This is deliberately not `is_available`: that is a judgement the fleet
     /// derives (healthy + idle) and it stays off the wire. This one is a thing a
     /// person did, and the screen has to show it back to them.
     pub enabled: Option<bool>,
     /// The robot's **highest active alarm grade** (`AlarmGrade` `Display`), or
-    /// `None` when it has no active alarm (B20 · ADR-054 D2). This is the
-    /// per-robot roster tint behind the one-bit `fault`; the full active set with
-    /// codes and recovery kind rides `FleetUpdate.alarms`. `None` also on
-    /// pre-B20 rewind frames — a robot with no alarm and an old frame read the
-    /// same, and both mean "draw no alarm mark".
+    /// `None` when it has no active alarm (ADR-054). This is the per-robot roster
+    /// tint behind the one-bit `fault`; the full active set with codes and
+    /// recovery kind rides `FleetUpdate.alarms`. `None` also on rewind frames
+    /// recorded before this field existed — a robot with no alarm and an old frame
+    /// read the same, and both mean "draw no alarm mark".
     pub alarm_grade: Option<String>,
     /// Planned route as the node-id chain the fleet routed for the in-flight
-    /// task (B11). Empty when the robot has no routed task. The console joins
-    /// the ids against the live solution's overlay nodes to draw the dashed
-    /// planned path — coordinates deliberately do not ride here, so the wire
-    /// and the screen share one geometry source (the overlay).
+    /// task. Empty when the robot has no routed task. The console joins the ids
+    /// against the live solution's overlay nodes to draw the dashed planned path —
+    /// coordinates deliberately do not ride here, so the wire and the screen share
+    /// one geometry source (the overlay).
     pub route: Vec<String>,
 }
 
@@ -206,8 +200,8 @@ impl RobotLive {
         self
     }
 
-    /// Attach the robot's highest active alarm grade (B20 · ADR-054 D2). Builder
-    /// form so the snapshot path stays unchanged — the grade lives in the fleet's
+    /// Attach the robot's highest active alarm grade (ADR-054). Builder form so
+    /// the snapshot path stays unchanged — the grade lives in the fleet's
     /// `AlarmManager`, not the robot's reported snapshot, so the fanout joins it
     /// here the way it joins the charge-cycle status.
     #[must_use]
@@ -228,10 +222,8 @@ impl RobotLive {
 /// read this value either; that is
 /// [`RobotSnapshot::is_available`](crate::snapshot::RobotSnapshot::is_available).
 ///
-/// Reads the axes directly: until TASK-166 ③ this went through [`HealthGrade`],
-/// which had folded an abnormality, a battery level and *"are we hearing from
-/// it"* into one grade. Low battery still is not a status of its own — a robot
-/// on low battery stays Ready or Working and the battery column says the rest.
+/// Low battery is not a status of its own — a robot on low battery stays Ready
+/// or Working and the battery column says the rest.
 fn roster_status(snapshot: &RobotSnapshot, charging: bool) -> RobotStatus {
     if !snapshot.reported {
         RobotStatus::Offline
@@ -247,7 +239,7 @@ fn roster_status(snapshot: &RobotSnapshot, charging: bool) -> RobotStatus {
 }
 
 /// Which timeline lane an event belongs to — the console's filter chips
-/// (전체 · 주문 · 임무 · 로봇 · 알람, `ui_spec` §3.2.2).
+/// (all, order, mission, robot, alarm).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, ToSchema)]
 pub enum EventCategory {
     /// Order lifecycle.
@@ -258,7 +250,7 @@ pub enum EventCategory {
     Robot,
     /// Alarms, emergencies and denials the operator must notice.
     Alarm,
-    /// Run-level bookkeeping — visible only under 전체.
+    /// Run-level bookkeeping — visible only under the "all" filter.
     System,
 }
 
@@ -490,7 +482,7 @@ impl FleetEvent {
     }
 }
 
-/// One active mission, as the console's 임무 lane lists it.
+/// One active mission, as the console's mission lane lists it.
 #[derive(Clone, Debug, serde::Serialize, ToSchema)]
 pub struct MissionLive {
     /// Mission id.
@@ -503,8 +495,7 @@ pub struct MissionLive {
     pub completed_tasks: u32,
 }
 
-/// One order the fleet is carrying, as the console's 주문 lane lists it
-/// (TASK-066 ①).
+/// One order the fleet is carrying, as the console's order lane lists it.
 ///
 /// Carries the upstream's own identifier alongside the Probe id: an operator
 /// reading this row is usually about to answer a question that arrived in the
@@ -516,8 +507,9 @@ pub struct OrderLive {
     pub order_id: Uuid,
     /// The upstream system's own identifier.
     pub external_id: String,
-    /// Who issued it, as the adapter declared at intake — `MES` / `WMS` /
-    /// `ORDER_SIM` (#140: uppercase, matching `proto/order.proto`).
+    /// Who issued it — `MES` / `WMS` / `ORDER_SIM` as the adapter declared at
+    /// intake, or `CONSOLE` for an order an operator entered (uppercase, matching
+    /// `proto/order.proto`).
     pub source: String,
     /// `OrderState` discriminant name.
     pub state: String,
@@ -542,23 +534,22 @@ pub struct OrderLive {
     pub cancel_kind: Option<String>,
 }
 
-/// One zone's live occupancy for the console's 점유 색상 (B11, `ui_spec`
-/// §3.2.1). Only zones with an occupant or a reservation ride the frame — an
-/// absent zone id means "empty", so the per-tick payload stays proportional to
-/// activity, not to layout size.
+/// One zone's live occupancy for the console's occupancy colouring. Only zones
+/// with an occupant or a reservation ride the frame — an absent zone id means
+/// "empty", so the per-tick payload stays proportional to activity, not to
+/// layout size.
 #[derive(Clone, Debug, serde::Serialize, ToSchema)]
 pub struct ZoneLive {
     /// Overlay/world zone id (the console joins it against the live solution's
     /// overlay zones).
     pub zone_id: String,
-    /// Robots physically inside the zone polygon (재실).
+    /// Robots physically inside the zone polygon.
     pub occupants: Vec<Uuid>,
-    /// Robots granted entry by traffic that have not physically crossed yet
-    /// (예약).
+    /// Robots granted entry by traffic that have not physically crossed yet.
     pub reserved: Vec<Uuid>,
 }
 
-/// One charge station's live state for the console's 설비 상태 색상 (B11).
+/// One charge station's live state for the console's equipment status colouring.
 #[derive(Clone, Debug, serde::Serialize, ToSchema)]
 pub struct ChargerLive {
     /// Charger id — matches the overlay equipment id when the runner built its
@@ -571,7 +562,7 @@ pub struct ChargerLive {
     pub robot_id: Option<Uuid>,
 }
 
-/// One standing active alarm in the fanout (`fleet.alarms`, B20 · ADR-054).
+/// One standing active alarm in the fanout (`fleet.alarms`, ADR-054).
 ///
 /// The always-on alarm panel reads this list — the current active set the fleet
 /// holds in its `AlarmManager`, not the transient event lane. Order alarms stay
@@ -619,8 +610,8 @@ pub struct FleetUpdate {
     /// Simulated time after the tick (ms).
     pub sim_time_ms: u64,
     /// Wall-clock capture time (Unix epoch ms). The rewind bar shows operator
-    /// local time from this (#119) — sim time alone cannot answer "when did
-    /// this actually happen" once the sim clock is scaled or restarted.
+    /// local time from this — sim time alone cannot answer "when did this actually
+    /// happen" once the sim clock is scaled or restarted.
     pub wall_time_ms: u64,
     /// Live state of every registered robot (`fleet.robots.positions`).
     pub robots: Vec<RobotLive>,
@@ -628,15 +619,14 @@ pub struct FleetUpdate {
     pub events: Vec<FleetEvent>,
     /// Missions that are still running (`fleet.missions`).
     pub missions: Vec<MissionLive>,
-    /// Orders the fleet is carrying, plus the most recently resolved ones
-    /// (TASK-066 ①). Empty when no upstream system is wired.
+    /// Orders the fleet is carrying, plus the most recently resolved ones.
+    /// Empty when no upstream system is wired.
     pub orders: Vec<OrderLive>,
-    /// Occupied/reserved zones this tick (B11). Empty when no world is
-    /// configured.
+    /// Occupied/reserved zones this tick. Empty when no world is configured.
     pub zones: Vec<ZoneLive>,
-    /// Registered charge stations (B11). Empty when the runner has none.
+    /// Registered charge stations. Empty when the runner has none.
     pub chargers: Vec<ChargerLive>,
-    /// Standing active alarms across the fleet (`fleet.alarms`, B20 · ADR-054) —
+    /// Standing active alarms across the fleet (`fleet.alarms`, ADR-054) —
     /// what the always-on alarm panel shows. Empty when nothing is active.
     pub alarms: Vec<AlarmLive>,
 }
@@ -646,11 +636,8 @@ pub struct FleetUpdate {
 /// that instant — replay reuses the client's live frame path unchanged.
 pub const REWIND_FRAME_KIND: &str = "Frame";
 
-/// One Live-Rewind stream entry (`GET /rewind`, ADR-003 layer 2).
-///
-/// `kind` [`REWIND_FRAME_KIND`] carries a [`FleetUpdate`] in `payload`; every
-/// other kind is a domain-event discriminant (`ProbeEvent`) with that event's
-/// JSON body — the console's timeline markers.
+/// One Live-Rewind stream entry, as `GET /rewind/window` returns it
+/// (ADR-003 layer 2).
 #[derive(Clone, Debug, serde::Serialize, ToSchema)]
 pub struct RewindEntry {
     /// Simulated time the entry was recorded (ms) — the stream ordering key.
@@ -661,7 +648,7 @@ pub struct RewindEntry {
     pub payload: String,
 }
 
-/// One closed recording segment in `GET /rewind/manifest` (ADR-042 ②) — the
+/// One closed recording segment in `GET /rewind/manifest` (ADR-042) — the
 /// console's timeline bar is drawn from these ranges, no frames needed.
 #[derive(Clone, Debug, serde::Serialize, ToSchema)]
 pub struct RewindSegment {
@@ -712,10 +699,10 @@ pub struct RewindWindow {
     pub truncated: bool,
 }
 
-// ── Ops-history timeline (ADR-056, TASK-172) ────────────────────────────────
+// ── Ops-history timeline (ADR-056) ───────────────────────────────────────────
 
 /// One `(category, grade)` count within a day — the summary the console's
-/// 심각/경고/정보 chips fold client-side (`Alarm` category by severity).
+/// severity chips fold client-side (`Alarm` category by severity).
 #[derive(Clone, Debug, serde::Serialize, ToSchema)]
 pub struct TimelineCount {
     /// Lane (`Order`/`Mission`/`Robot`/`Alarm`/`System`).
@@ -727,8 +714,8 @@ pub struct TimelineCount {
 }
 
 /// `GET /timeline/summary` response — the day's counts plus the wall-clock
-/// window they cover (ADR-056 D3). Counts and the list read one index, so the
-/// number a chip shows matches the list it opens (#168 lesson).
+/// window they cover (ADR-056). Counts and the list read one index, so the
+/// number a chip shows matches the list it opens.
 #[derive(Clone, Debug, serde::Serialize, ToSchema)]
 pub struct TimelineSummary {
     /// Window start (Unix epoch ms) — server-local calendar-day midnight.
@@ -740,10 +727,10 @@ pub struct TimelineSummary {
 }
 
 /// `GET /timeline/throughput` response — how much work *finished* in the day
-/// window (TASK-060 Q3). A time-axis KPI: unlike the frame's instant metrics
-/// it counts completion events (`OrderCompleted`/`MissionCompleted`/
-/// `TaskCompleted`) over the server-local calendar day, so it is live-only and
-/// does not follow a rewind scrub.
+/// window. A time-axis KPI: unlike the frame's instant metrics it counts
+/// completion events (`OrderCompleted`/`MissionCompleted`/`TaskCompleted`) over
+/// the server-local calendar day, so it is live-only and does not follow a
+/// rewind scrub.
 #[derive(Clone, Debug, serde::Serialize, ToSchema)]
 pub struct TimelineThroughput {
     /// Window start (Unix epoch ms) — server-local calendar-day midnight.
@@ -780,7 +767,7 @@ pub struct TimelineRow {
 }
 
 /// `GET /timeline/list` response — a page of the day's events (newest first)
-/// plus the cursor to page older (ADR-056 D3).
+/// plus the cursor to page older (ADR-056).
 #[derive(Clone, Debug, serde::Serialize, ToSchema)]
 pub struct TimelineList {
     /// Window start (Unix epoch ms).
@@ -795,16 +782,16 @@ pub struct TimelineList {
 
 /// `GET /config/retention` response (also the body a successful `PUT` echoes) —
 /// the two retention axes plus the read-only calendar-day boundary the settings
-/// page shows (ADR-056 S4, TASK-172). The two axes are **separate on purpose**:
-/// rewind (replay scrub) is short, ops-history (daily aggregation) is long.
+/// page shows (ADR-056). The two axes are **separate on purpose**: rewind
+/// (replay scrub) is short, ops-history (daily aggregation) is long.
 #[derive(Clone, Debug, serde::Serialize, ToSchema)]
 pub struct RetentionSettings {
     /// Days the ops-history counts/list are kept (the "today…N days ago" reach).
     pub ops_history_retention_days: u64,
     /// Hours the mcap rewind recording is kept (how far back a scrub can go).
     pub rewind_retention_hours: u64,
-    /// The daily boundary is fixed to a **calendar day** (ADR-056 D2) — not
-    /// adjustable; shown so the operator knows when "today" resets.
+    /// Always `calendar-day`: the daily boundary is fixed to a calendar day and
+    /// is not adjustable; shown so the operator knows when "today" resets.
     pub boundary_kind: String,
     /// The server's local UTC offset in minutes (e.g. `540` = UTC+09:00) — the
     /// zone whose midnight is the boundary. The client renders it; the boundary
@@ -813,7 +800,7 @@ pub struct RetentionSettings {
 }
 
 /// `PUT /config/retention` request body — the two adjustable retention windows
-/// (ADR-056 S4). Both must be at least 1 of their unit; the boundary is fixed
+/// (ADR-056). Both must be at least 1 of their unit; the boundary is fixed
 /// and therefore not part of the request.
 #[derive(Clone, Copy, Debug, serde::Deserialize, ToSchema)]
 pub struct RetentionUpdate {
@@ -853,9 +840,9 @@ mod tests {
         EventEnvelope::new(SimTime::from_ms(ms), "test")
     }
 
-    /// 이월 A4-a — the console decides whether to draw a robot from this flag,
-    /// so it has to reach the wire. A robot that has never reported is not
-    /// standing at the origin, and the frame must say so.
+    /// The console decides whether to draw a robot from this flag, so it has to
+    /// reach the wire. A robot that has never reported is not standing at the
+    /// origin, and the frame must say so.
     #[test]
     fn localization_reaches_the_wire() {
         let never_reported = RobotSnapshot::initial(Uuid::new_v4());
@@ -906,10 +893,9 @@ mod tests {
         );
     }
 
-    /// Low battery has never been a roster state of its own — the robot stays
-    /// allocatable, so the operator sees 준비 and reads the battery column for
-    /// the rest. The grade that used to say `Degraded` here is gone from the
-    /// wire (④); the fact it encoded still travels as `battery`.
+    /// Low battery is not a roster state of its own — the robot stays
+    /// allocatable, so the operator sees Ready and reads the battery column for
+    /// the rest.
     #[test]
     fn low_battery_still_reads_ready() {
         let snap = snapshot(RobotRunState::Idle, 0.05);
@@ -925,7 +911,7 @@ mod tests {
         assert_eq!(live.serial_number.as_deref(), Some("AMR-001"));
     }
 
-    // ── TASK-166: the mode is its own mark, not a status word ───────
+    // ── The mode is its own mark, not a status word ──────────────────────────
 
     /// The same snapshot with the key turned somewhere.
     fn snapshot_in_mode(mode: RobotModeState) -> RobotSnapshot {
@@ -938,9 +924,8 @@ mod tests {
     }
 
     /// The mode reaches the console on its own field, and the status keeps
-    /// answering the other question. Slice ③ briefly made the mode overwrite the
-    /// status word, which cost the activity of exactly the robots that matter —
-    /// *"manual while holding a task"* is a real state (Master, ADR-048 ⑥).
+    /// answering the other question — *"manual while holding a task"* is a real
+    /// state (ADR-048).
     #[test]
     fn the_mode_rides_its_own_field_and_leaves_the_status_alone() {
         for mode in [
@@ -982,9 +967,9 @@ mod tests {
         );
     }
 
-    /// §4-C — `status` is derived, and derived values drift from their source
-    /// unless something holds them together. Emergency stop and fault both land
-    /// on `Fault`; nothing else does.
+    /// `status` is derived, and derived values drift from their source unless
+    /// something holds them together. Emergency stop and fault both land on
+    /// `Fault`; nothing else does.
     #[test]
     fn fault_status_means_exactly_a_fault() {
         for fault in [RobotFaultState::Fault, RobotFaultState::EmergencyStop] {
@@ -1004,7 +989,7 @@ mod tests {
         );
     }
 
-    // ── TASK-166 ③ ⓒ: the axes reach the wire ────────────────────────
+    // ── The axes reach the wire ──────────────────────────────────────────────
 
     /// Being held is not being idle, and the frame has to carry both facts or the
     /// console re-derives one of them wrongly.

@@ -1,23 +1,22 @@
-//! External edges of the Fleet Server (ADR-015 §10) — gRPC control + WebSocket
-//! fanout, behind the `serve` feature.
+//! External edges of the Fleet Server (ADR-015 §10), behind the `serve` feature.
 //!
-//! A single tick task owns the [`FleetRuntime`]; gRPC/WS handlers never touch it
-//! directly. Instead:
+//! A single tick task owns the [`FleetRuntime`]; gRPC, WebSocket and REST
+//! handlers never touch it directly. Instead:
 //!
-//! - **Control** (`SubmitMission` / `CancelMission` / `GetFleetStatus`) arrives
-//!   as a [`ServerCommand`] over an mpsc channel; the tick task applies it
+//! - **Control** (`FleetService` RPCs, `POST /orders`) arrives as a
+//!   [`ServerCommand`] over an mpsc channel; the tick task applies it
 //!   (submit → next tick allocation, cancel → immediately) and replies via a
 //!   oneshot. No shared lock, matching the Actor/channel architecture.
-//! - **Fanout** (`fleet.robots.positions`, `fleet.events`) is a
-//!   [`FleetUpdate`] the tick task `broadcast`s each tick; every WebSocket
-//!   client owns a receiver (lagging clients skip, ADR-015 §10).
+//! - **Order intake** (`OrderService`) pushes into a queue the tick drains on its
+//!   own clock, so the arrival instant is the fleet's.
+//! - **Fanout** is a [`FleetUpdate`] the tick task `broadcast`s each tick; every
+//!   WebSocket client owns a receiver (lagging clients skip, ADR-015 §10).
+//! - **Replay and history** (`/rewind/*`, `/timeline/*`, `/config/retention`) read
+//!   the recording, the ops-history index and the retention settings, never the
+//!   runtime.
 //!
-//! Scope (TASK-049 c+): `SubmitMission`, `CancelMission` (hard cancel),
-//! `GetFleetStatus`, `GetMissionStatus`, `ShutdownFleet` + positions/events WS.
-//! The four remaining `FleetService` RPCs belong to other milestones and stay
-//! `unimplemented`: `InitFleet` (Solution↔Fleet lifecycle, MS-003/MS-008),
-//! `GetRunBundle` / `ListRunBundles` (Replay, MS-006), `FetchWorkInstructionPack`
-//! (Solution pack distribution).
+//! `GetRunBundle`, `ListRunBundles` and `FetchWorkInstructionPack` are not
+//! implemented and answer `UNIMPLEMENTED`.
 
 // Every gRPC handler returns `Result<_, tonic::Status>` by tonic's contract, and
 // `Status` is 176 bytes. Clippy flags our helper functions that share that error
@@ -42,14 +41,13 @@ use crate::snapshot::RobotSnapshot;
 const COMMAND_BUFFER: usize = 64;
 const UPDATE_BUFFER: usize = 256;
 /// Backpressure bound on the event-stream publisher channel. The tick loop
-/// `try_send`s here and drops on a full channel (best-effort fanout — the SSOT
-/// file is authoritative, BR-FLT-05), so the control cadence never blocks on
-/// Redis latency (ADR-003: bounded mpsc → XADD).
+/// `try_send`s here and drops the batch on a full channel (the fanout is
+/// best-effort; the SSOT file stays authoritative), so the control cadence never
+/// blocks on Redis latency (ADR-003: bounded mpsc → XADD).
 const EVENT_BUFFER: usize = 256;
-/// Floor on the tick loop's wall sleep per wake-up. At high rates the
-/// per-tick sleep collapses to 1 ms and the loop would wake 1000×/s (#071
-/// review note) — instead acceleration past this floor comes from running
-/// *more sim ticks per wake-up*, not from sleeping less.
+/// Floor on the tick loop's wall sleep per wake-up. At high rates the per-tick
+/// sleep collapses to 1 ms and the loop would wake 1000×/s; instead, acceleration
+/// past this floor runs *more sim ticks per wake-up* rather than sleeping less.
 const MIN_WALL_SLEEP_MS: u64 = 10;
 
 /// A control command into the runtime-owning tick task.
@@ -61,12 +59,11 @@ pub enum ServerCommand {
         /// Reply channel.
         reply: oneshot::Sender<Result<Uuid, String>>,
     },
-    /// Submit an order the console operator entered (TASK-064 ④-d, `POST
-    /// /orders`). Runs the same admission as an upstream order but stamped
-    /// `Console`; replies the verdict so the dialog shows a rejection in place
-    /// instead of a tick later.
+    /// Submit an order the console operator entered (`POST /orders`). Runs the
+    /// same admission as an upstream order but stamped `Console`; replies the verdict
+    /// so the dialog shows a rejection in place instead of a tick later.
     SubmitOrder {
-        /// The order the operator built (only software-update is wired so far).
+        /// The order the operator built.
         order: Box<probe_host_interface::HostOrder>,
         /// Reply channel — the outcome the console reads to its operator.
         reply: oneshot::Sender<crate::fleet_core::ProcessOutcome>,
@@ -93,18 +90,16 @@ pub enum ServerCommand {
         /// Reply channel.
         reply: oneshot::Sender<crate::runtime::RosterOutcome>,
     },
-    /// Install the job templates a `JobTemplate` order expands into (TASK-064
-    /// ④-b-①). Lands from `InitFleet` alongside the roster; a whole-snapshot
-    /// swap.
+    /// Install the job templates a `JobTemplate` order expands into. Lands from
+    /// `InitFleet` alongside the roster; a whole-snapshot swap.
     SetTemplates {
         /// The whole set of templates, not a delta.
         templates: crate::template::TemplateRegistry,
         /// Acknowledged once installed.
         reply: oneshot::Sender<()>,
     },
-    /// Install the per-payload-type exposure deadlines (TASK-066 ③-a). Lands
-    /// from `InitFleet` alongside the roster and templates; a whole-snapshot
-    /// swap.
+    /// Install the per-payload-type exposure deadlines. Lands from `InitFleet`
+    /// alongside the roster and templates; a whole-snapshot swap.
     SetPayloadDeadlines {
         /// The whole set of deadlines, not a delta.
         deadlines: crate::payload_deadlines::PayloadDeadlines,
@@ -121,9 +116,8 @@ pub enum ServerCommand {
         /// What the snapshot changed, so the reply can say.
         reply: oneshot::Sender<crate::overrides::OverrideDiff>,
     },
-    /// Release the hold on a robot whose software update Solution installed
-    /// (TASK-064 ④-c-③). Lands from `SoftwareUpdateInstalled`, the reverse of
-    /// the readiness signal.
+    /// Release the hold on a robot whose software update Solution installed.
+    /// Lands from `SoftwareUpdateInstalled`, the reverse of the readiness signal.
     SoftwareUpdateInstalled {
         /// The robot's master-data serial (the fleet signalled ready with it).
         robot_serial: String,
@@ -151,10 +145,9 @@ pub enum ServerCommand {
     },
 }
 
-// The fanout payload shapes moved to `crate::wire` (ADR-025): they are the
-// client-facing contract, exported to OpenAPI outside this feature gate so the
-// drift guard runs in the default CI build. Re-exported here so existing
-// `serve::FleetUpdate` paths keep working.
+// The fanout payload shapes live in `crate::wire` so the OpenAPI export and
+// its drift guard build without the `serve` feature (ADR-025). Re-exported for
+// `serve::FleetUpdate` paths.
 pub use crate::wire::{FleetEvent, FleetUpdate, MissionLive, RobotLive};
 
 /// A status snapshot answered for `GetFleetStatus`.
@@ -209,8 +202,9 @@ pub struct FleetServerHandle {
 /// backpressure the batch is dropped (the SSOT file remains authoritative).
 ///
 /// When `recorder` is `Some`, the same batch also goes to the MCAP segment
-/// recorder (ADR-042, TASK-157 ①) — one batch built once, two non-blocking
-/// sinks: Redis is the live tail, the segment files are the seekable history.
+/// recorder (ADR-042) — one batch built once, two non-blocking sinks: Redis is
+/// the live tail, the segment files are the seekable history. When `index` is
+/// `Some`, the tick's events also go to the ops-history index (ADR-056).
 #[must_use]
 #[allow(clippy::too_many_lines)] // RATIONALE: the tick loop is one linear body
 // with a fork per fanout sink (broadcast, recorder, event stream, ops index);
@@ -243,16 +237,16 @@ pub fn spawn_fleet_loop(
     tokio::spawn(async move {
         let base_ms = u64::try_from(tick_dt.as_millis()).unwrap_or(u64::MAX);
         let mut emitted = 0usize;
-        // Transition-only logging for the recorder sink (#130: say state
-        // changes, not every occurrence — a dead recorder must not warn 5×/s).
+        // Transition-only logging for the recorder sink: log state changes, not
+        // every occurrence — a dead recorder must not warn 5×/s.
         let mut recorder_stalled = false;
         // Same transition-only logging for the ops-timeline index sink (ADR-056).
         let mut index_stalled = false;
 
         'run: loop {
             // Pace wall-time by the sim-clock rate (rate > 1 = accelerated).
-            // SAFETY: base_ms is a tick period (~hundreds of ms) and the result
-            // is a positive wall-sleep — no meaningful precision/truncation loss.
+            // `base_ms` is a tick period (~hundreds of ms) and the result is a positive
+            // wall sleep, so the casts lose no meaningful precision.
             #[allow(
                 clippy::cast_possible_truncation,
                 clippy::cast_sign_loss,
@@ -378,18 +372,18 @@ pub fn spawn_fleet_loop(
     }
 }
 
-/// Put operator-facing substance where bare ids stood (#119, Master 지시).
+/// Put operator-facing substance where bare ids stood.
 ///
-/// The wire flattening (`FleetEvent::from_event`) is a pure per-event map with
-/// no registry in reach, so mission rows carried only a UUID — and the console,
-/// which rightly refuses to print bare UUIDs, showed "임무 시작" with no
-/// subject. This pass runs where the registry *is* in reach: mission events
-/// get the mission's human name and the robot working it, task events swap
-/// the task id for "what work, where to".
+/// The wire flattening ([`FleetEvent::from_event`]) is a pure per-event map with
+/// no registry in reach, so mission rows would carry only a UUID, which the
+/// console refuses to print. This pass runs where the registry *is* in reach:
+/// mission events get the mission's name and the robot working it, task events
+/// swap the task id for "what work, where to".
 fn enrich_events(runtime: &FleetRuntime, events: &mut [FleetEvent]) {
-    // 같은 틱의 task 이벤트가 말하는 task→robot. 완료 시점에는 코어의 핀
-    // (`task_robot`)이 이미 걷혀 있어, MissionCompleted 의 담당 로봇은 이
-    // 배치 안의 증언이 유일한 출처다. detail 재작성 전(아직 task UUID)에 모은다.
+    // Task → robot as this tick's task events state it. By the time a mission
+    // completes, the core's pin (`task_robot`) is already cleared, so for
+    // `MissionCompleted` this batch is the only source of the robot. Collected
+    // before the details are rewritten, while they still hold task UUIDs.
     let batch_task_robot: std::collections::HashMap<String, String> = events
         .iter()
         .filter(|e| e.kind.starts_with("Task"))
@@ -407,7 +401,7 @@ fn enrich_events(runtime: &FleetRuntime, events: &mut [FleetEvent]) {
                 else {
                     continue;
                 };
-                // 이름이 문장의 주어다. Failed 는 원인을 잃지 않게 이어 붙인다.
+                // The name is the subject; `MissionFailed` appends the cause so it is not lost.
                 event.detail = Some(match event.detail.take() {
                     Some(error) => format!("{} — {error}", mission.spec().name),
                     None => mission.spec().name.clone(),
@@ -451,7 +445,7 @@ fn enrich_events(runtime: &FleetRuntime, events: &mut [FleetEvent]) {
 /// One function so every lane reads the **same instant**: robot poses, the
 /// zone occupancy computed from those same poses (a second read could show a
 /// robot outside the zone its marker stands in), the charge-cycle join, and
-/// each robot's planned route (B11).
+/// each robot's planned route.
 fn build_update(runtime: &FleetRuntime, sim_time_ms: u64, events: Vec<FleetEvent>) -> FleetUpdate {
     // The charge cycle lives in the core, not in a robot's reported state, so
     // the roster status has to be joined here.
@@ -472,8 +466,8 @@ fn build_update(runtime: &FleetRuntime, sim_time_ms: u64, events: Vec<FleetEvent
             let alarm_grade = runtime
                 .robot_alarm_grade(snapshot.robot_id)
                 .map(|g| g.to_string());
-            // 로봇은 설계층이 없으므로 오버라이드가 없으면 가용이다 (ADR-068 결정 3).
-            // 시리얼이 없는 로봇은 끌 이름 자체가 없어 늘 가용이다.
+            // A robot has no design layer, so without an override it is in service
+            // (ADR-068). A robot without a serial has no name to switch off by.
             let in_service = serial
                 .as_deref()
                 .is_none_or(|s| runtime.overrides().robot_available(s));
@@ -491,8 +485,8 @@ fn build_update(runtime: &FleetRuntime, sim_time_ms: u64, events: Vec<FleetEvent
         .map(mission_live)
         .collect();
 
-    // Terminal orders ride along (the core caps how many): the 주문 lane must
-    // show an order resolving, not have the row disappear at the moment it does.
+    // Terminal orders ride along (the core caps how many): the order lane must
+    // show an order resolving, not drop the row at the moment it does.
     let orders = runtime.orders().iter().map(order_live).collect();
 
     let zones = runtime
@@ -533,7 +527,7 @@ fn build_update(runtime: &FleetRuntime, sim_time_ms: u64, events: Vec<FleetEvent
     }
 }
 
-/// Flatten an order for the fanout's 주문 lane.
+/// Flatten an order for the fanout's order lane.
 fn order_live(record: &crate::order_manager::OrderRecord) -> crate::wire::OrderLive {
     let order = record.order();
     let spec = order.spec();
@@ -542,8 +536,8 @@ fn order_live(record: &crate::order_manager::OrderRecord) -> crate::wire::OrderL
         external_id: record.external_id().to_string(),
         source: order.source().as_wire().to_owned(),
         state: order.state().name().to_string(),
-        // 화면이 지금 드는 세 칸은 **운반의 어휘**다. 운반이 아니면 채울 값이 없고,
-        // 빈 값이 정상이다 — 화면이 종류를 말하게 하는 것은 별도 작업이다(이월 B11).
+        // `origin` and `payload_type` are transport vocabulary (`destination` also
+        // serves a move). Other kinds have nothing to fill them with; empty is correct.
         origin: spec
             .intent
             .transport_parts()
@@ -575,7 +569,7 @@ fn order_live(record: &crate::order_manager::OrderRecord) -> crate::wire::OrderL
     }
 }
 
-/// Flatten an active mission for the fanout's 임무 lane.
+/// Flatten an active mission for the fanout's mission lane.
 fn mission_live(mission: &Mission) -> MissionLive {
     let summary = mission_summary(mission);
     MissionLive {
@@ -598,8 +592,8 @@ async fn apply_command(runtime: &mut FleetRuntime, command: ServerCommand) {
         }
         ServerCommand::SubmitOrder { order, reply } => {
             // Runs synchronously against the current robot states, so the reply
-            // carries admit's verdict (rejection reason included) — that is what
-            // lets the console show it in the dialog (TASK-064 ④-d).
+            // carries the admission verdict (rejection reason included) and the console
+            // can show it in the dialog.
             let _ = reply.send(runtime.submit_console_order(*order));
         }
         ServerCommand::CancelMission { mission_id, reply } => {
@@ -765,7 +759,7 @@ use probe_proto::fleet::{
     RobotSummary,
     RunBundleResponse,
     ShutdownFleetRequest,
-    // `RobotRoster` 는 테스트만 쓴다 — 여기 두면 lib 빌드에서 unused 경고가 난다.
+    // `RobotRoster` is only used by the tests; importing it here warns as unused.
     ShutdownFleetResponse,
     SoftwareUpdateInstalledRequest,
     SoftwareUpdateInstalledResponse,
@@ -812,32 +806,27 @@ fn robot_summary(s: &RobotSnapshot) -> RobotSummary {
             map_id: None,
         }),
         battery_soc: s.health.battery * 100.0,
-        // The proto field is named for the mode and now carries it (TASK-166).
-        // It used to carry the conflated value, so `Idle`/`Navigating` appeared
-        // here where a mode belonged.
+        // The proto field is named for the operating mode and carries it.
         operating_mode: format!("{:?}", s.mode),
         current_task_id: s.current_task.map(|t| t.to_string()).unwrap_or_default(),
-        // `Navigating` is the whole of it. `Avoiding` was removed from this axis
-        // in TASK-166 ① (no producer, and the fleet took no decision from it);
-        // this arm survived because the `serve` feature is not in the default
-        // build, so nothing compiled it until ③.
+        // Only `Navigating` counts as driving.
         driving: matches!(s.run_state, RobotRunState::Navigating),
     }
 }
 
 /// gRPC `OrderService` (`proto/order.proto`) — the door the Order Simulation
-/// server and any real MES/WMS knock on (TASK-066 ①).
+/// server and any real MES/WMS knock on.
 ///
-/// It only pushes into the [`QueuedHost`]; the Fleet takes the orders in on its
+/// It only pushes into the `QueuedHost`; the Fleet takes the orders in on its
 /// own tick. That keeps the arrival instant on the Fleet's clock and keeps the
 /// decision core free of the transport.
 pub struct OrderGrpc {
     host: crate::host_queue::QueuedHost,
-    /// This fleet process's identity, minted once at startup (TASK-066 ④). Sent
-    /// as a `fleet-epoch` response header on [`stream_order_status`]; a value
-    /// that changes across an upstream's reconnect is the proof the fleet
-    /// restarted — and forgot every order it held, since order state is
-    /// in-memory. The upstream reads it to orphan its stranded orders.
+    /// This fleet process's identity, minted once at startup. Sent as a
+    /// `fleet-epoch` response header on [`stream_order_status`]; a value that
+    /// changes across an upstream's reconnect is the proof the fleet restarted —
+    /// and forgot every order it held, since order state is in-memory. The
+    /// upstream reads it to orphan its stranded orders.
     ///
     /// [`stream_order_status`]: OrderService::stream_order_status
     fleet_epoch: String,
@@ -949,18 +938,19 @@ impl OrderService for OrderGrpc {
             .filter(|id| !id.is_empty())
             .unwrap_or_else(|| Uuid::new_v4().to_string());
 
-        // **필수 칸은 종류가 정한다.** 옛 판은 셋을 무조건 요구했고, 그래서 상위가
-        // 이동만 내리는 주문(MES 사전 이동)이 `payload_type is required` 로 튕겼다.
+        // **The kind decides which fields are required.** A move-only order (an
+        // upstream pre-positioning move) has no source or payload type, so requiring
+        // all three for every kind would refuse it.
         let required: &[(&str, &String)] = match req.kind() {
             ProtoOrderKind::Move => &[("dest_zone_id", &req.dest_zone_id)],
-            // 작업양식은 어느 양식인지만 필수다 — 스텝·자리는 양식이 든다
-            // (TASK-064 ④-b-①). template_bindings 는 자리 없는 양식이면 비어도 된다.
+            // A job template only has to name the template; its steps and slots come
+            // from the template. `template_bindings` may be empty for a slotless one.
             ProtoOrderKind::JobTemplate => &[("template_id", &req.template_id)],
-            // SW 업데이트는 릴리즈가 필수 — 대상 로봇 목록은 repeated 라 빈 문자열 검사로
-            // "하나도 없음"을 못 잡으므로 아래에서 별도로 본다 (TASK-064 ④-b-②b).
+            // A software update requires the release. `robots` is repeated, so an
+            // empty-string check cannot catch "none"; that is checked separately below.
             ProtoOrderKind::SoftwareUpdate => &[("release_id", &req.release_id)],
-            // proto3 라 모르는 값도 기본값(운반)으로 온다. 운반이 가장 많이 요구하는
-            // 쪽이라 그 낙착이 안전한 방향이다.
+            // proto3 delivers an unknown value as the default (transport). Transport
+            // requires the most fields, so falling back to it is the safe direction.
             ProtoOrderKind::Transport => &[
                 ("source_zone_id", &req.source_zone_id),
                 ("dest_zone_id", &req.dest_zone_id),
@@ -972,8 +962,8 @@ impl OrderService for OrderGrpc {
                 return Err(Status::invalid_argument(format!("{field} is required")));
             }
         }
-        // 대상 로봇 목록이 비어 있으면 거절한다 — 조건으로 고르는 것(빈 목록)은 아직
-        // 없으니 전선에서 막는다. 조건 선택은 후속 (TASK-064 ④-b-②b).
+        // An empty target list is refused at the wire: selecting robots by
+        // condition (an empty list) does not exist yet.
         if matches!(req.kind(), ProtoOrderKind::SoftwareUpdate) && req.robots.is_empty() {
             return Err(Status::invalid_argument(
                 "robots must name at least one target for a software update",
@@ -983,8 +973,8 @@ impl OrderService for OrderGrpc {
         let intent = match req.kind() {
             ProtoOrderKind::Move => probe_host_interface::OrderIntent::Move {
                 destination: req.dest_zone_id,
-                // 상위는 로봇을 지목하지 않는다 — 누가 갈지는 우리가 정한다
-                // (`HostOrder` 문서: 로봇을 고를 수 있는 상위는 관제 일을 하는 것이다).
+                // The upstream does not pick the robot; the fleet decides who goes (see
+                // `HostOrder`: an upstream that picks robots is doing the fleet's job).
                 robot: None,
             },
             ProtoOrderKind::Transport => probe_host_interface::OrderIntent::Transport {
@@ -992,14 +982,14 @@ impl OrderService for OrderGrpc {
                 destination: req.dest_zone_id,
                 payload_type: req.payload_type,
             },
-            // 작업양식 — 스텝은 여기 없다. 관제가 InitFleet 로 받은 양식을
-            // template_bindings 로 펼친다 (intake_orders, TASK-064 ④-b-①).
+            // Job template: no steps here. At intake (`intake_orders`) the fleet expands
+            // the template it received through `InitFleet` with `template_bindings`.
             ProtoOrderKind::JobTemplate => probe_host_interface::OrderIntent::JobTemplate {
                 template_id: req.template_id,
                 bindings: req.template_bindings.into_iter().collect(),
             },
-            // SW 업데이트 — 관제가 대상 로봇마다 최근접 service_point 로 핀된 이동+hold
-            // 미션으로 푼다 (intake_software_update, TASK-064 ④-b-②b).
+            // Software update: the fleet turns it into one move-and-hold mission per
+            // target robot, pinned to its nearest service point (`intake_software_update`).
             ProtoOrderKind::SoftwareUpdate => probe_host_interface::OrderIntent::SoftwareUpdate {
                 release_id: req.release_id,
                 robots: req.robots,
@@ -1040,7 +1030,7 @@ impl OrderService for OrderGrpc {
         Box<dyn futures_util::Stream<Item = Result<ProtoOrderStatus, Status>> + Send>,
     >;
 
-    /// Push status instead of making the upstream ask (이월 B25 의 짝).
+    /// Push status instead of making the upstream poll `GetOrderStatus`.
     ///
     /// An empty `order_id` means every order. The stream opens with the current
     /// status of each matching order and then stays live — without that opening
@@ -1085,10 +1075,9 @@ impl OrderService for OrderGrpc {
                             return;
                         }
                     }
-                    // Recoverable, so recover rather than admit a gap: the
-                    // latest report per order is the whole truth about it, and
-                    // re-reading gets it. Skipping quietly would make the 대조
-                    // view undercount — the same silence #125 closed.
+                    // Recoverable, so recover rather than admit a gap: the latest report per
+                    // order is the whole truth about it, and re-reading gets it. Skipping
+                    // quietly would make the upstream's reconciliation view undercount.
                     Err(tokio::sync::broadcast::error::RecvError::Lagged(missed)) => {
                         tracing::warn!(
                             "order status subscriber lagged by {missed}; resending the snapshot"
@@ -1108,10 +1097,9 @@ impl OrderService for OrderGrpc {
             }),
         ));
         // Stamp this process's identity so a reconnecting upstream can tell a
-        // restart (this fleet forgot every order) from a mere stream drop
-        // (TASK-066 ④). A header rather than a message: it must reach the
-        // upstream even when the opening snapshot is empty, which after a restart
-        // it always is.
+        // restart (this fleet forgot every order) from a mere stream drop. A header
+        // rather than a message: it must reach the upstream even when the opening
+        // snapshot is empty, which after a restart it always is.
         if let Ok(value) = self.fleet_epoch.parse() {
             response.metadata_mut().insert("fleet-epoch", value);
         }
@@ -1148,8 +1136,8 @@ fn proto_order_state(state: probe_host_interface::HostOrderState) -> i32 {
         S::Rejected => ProtoOrderState::OrderRejected,
         S::Cancelled => ProtoOrderState::OrderCancelled,
         // Explicit rather than folded into the catch-all below: the upstream
-        // counts deadline-exceeded apart from failed (TASK-066 ③-a), so it must
-        // not read as `OrderFailed`.
+        // counts deadline-exceeded apart from failed, so it must not read as
+        // `OrderFailed`.
         S::DeadlineExceeded => ProtoOrderState::OrderDeadlineExceeded,
         // `HostOrderState` is `#[non_exhaustive]`: a state this build does not
         // know must not silently read as success.
@@ -1206,7 +1194,7 @@ impl FleetGrpc {
     }
 
     /// The one path a roster takes into the fleet, whichever RPC carried it
-    /// (ADR-039 ①) — split them and the first snapshot quietly stops matching
+    /// (ADR-039) — split them and the first snapshot quietly stops matching
     /// every later one.
     async fn sync_robots(
         &self,
@@ -1228,8 +1216,8 @@ impl FleetGrpc {
             .map_err(|_| Status::unavailable("fleet loop is not running"))
     }
 
-    /// Deliver the job template snapshot to the tick task (TASK-064 ④-b-①) —
-    /// the same one-path discipline [`sync_robots`](Self::sync_robots) follows.
+    /// Deliver the job template snapshot to the tick task — the same one-path
+    /// discipline [`sync_robots`](Self::sync_robots) follows.
     async fn sync_templates(
         &self,
         templates: crate::template::TemplateRegistry,
@@ -1264,9 +1252,8 @@ impl FleetGrpc {
             .map_err(|_| Status::unavailable("fleet loop is not running"))
     }
 
-    /// Deliver the payload exposure deadlines to the tick task (TASK-066 ③-a) —
-    /// the same one-path discipline [`sync_templates`](Self::sync_templates)
-    /// follows.
+    /// Deliver the payload exposure deadlines to the tick task — the same
+    /// one-path discipline [`sync_templates`](Self::sync_templates) follows.
     async fn sync_payload_deadlines(
         &self,
         deadlines: crate::payload_deadlines::PayloadDeadlines,
@@ -1316,9 +1303,9 @@ fn roster_from_configs(
     Ok(roster)
 }
 
-/// Read wire job templates into a registry (TASK-064 ④-b-①), converting each
-/// step through the **same** path a dictated order step takes ([`order_steps`])
-/// so the fleet and the `OrderService` read one step vocabulary.
+/// Read wire job templates into a registry, converting each step through the
+/// **same** path a dictated order step takes ([`order_steps`]) so the fleet and
+/// the `OrderService` read one step vocabulary.
 fn templates_from_configs(
     configs: Vec<JobTemplateConfig>,
 ) -> Result<crate::template::TemplateRegistry, Status> {
@@ -1345,9 +1332,9 @@ fn overrides_from_wire(rows: &[probe_proto::fleet::ObjectOverride]) -> crate::ov
     )
 }
 
-/// Read wire payload deadlines into a registry (TASK-066 ③-a). A zero exposure
-/// is refused rather than stored: the wire omits unlimited types, so a zero is a
-/// mistake — a payload that must finish in no time — not "no limit".
+/// Read wire payload deadlines into a registry. A zero exposure is refused
+/// rather than stored: the wire omits unlimited types, so a zero is a mistake —
+/// a payload that must finish in no time — not "no limit".
 fn payloads_from_configs(
     configs: Vec<PayloadDeadline>,
 ) -> Result<crate::payload_deadlines::PayloadDeadlines, Status> {
@@ -1498,7 +1485,7 @@ impl FleetService for FleetGrpc {
                     completed_tasks: i32::try_from(m.completed_tasks).unwrap_or(i32::MAX),
                 })
                 .collect(),
-            // KPI aggregation (makespan/utilization/autonomy) is a follow-up.
+            // TODO: aggregate the KPIs (makespan, utilization, autonomy).
             kpi: None,
         }))
     }
@@ -1506,27 +1493,28 @@ impl FleetService for FleetGrpc {
     /// Commission robots: master data's declared capabilities become what
     /// allocation matches on (ADR-038).
     ///
-    /// Start *and* first snapshot (ADR-039 ①). Starting with the data already
-    /// aboard is what keeps a fleet from having a window where it is running
-    /// and knows nothing, in which every order would be rejected. Keeping it
-    /// up to date afterwards is `SyncFleet`'s job.
+    /// Start *and* first snapshot (ADR-039). Starting with the data already aboard
+    /// is what keeps a fleet from having a window where it is running and knows
+    /// nothing, in which every order would be rejected. Keeping it up to date
+    /// afterwards is `SyncFleet`'s job. Job templates, payload deadlines and the
+    /// live `enabled` layer arrive in the same call.
     ///
-    /// Partial: world pack, policy and profile are still MS-003/MS-008.
+    /// Partial: the world pack, policy and profile fields are not applied yet.
     async fn init_fleet(
         &self,
         request: Request<InitFleetRequest>,
     ) -> Result<Response<InitFleetResponse>, Status> {
         let req = request.into_inner();
         let roster = roster_from_configs(req.robot_configs)?;
-        // 작업양식도 로스터와 **같은 인계**로 온다 — 새 방향 없음 (TASK-064 ④-b-①).
+        // Job templates come through the same handover as the roster.
         let templates = templates_from_configs(req.job_templates)?;
         let template_count = templates.len();
-        // 페이로드 기한도 같은 인계로 온다 — 새 방향 없음 (TASK-066 ③-a).
+        // Payload deadlines come through the same handover.
         let payload_deadlines = payloads_from_configs(req.payloads)?;
         let payload_count = payload_deadlines.len();
-        // 라이브 층도 같은 인계로 온다 (ADR-068). 이 동봉이 **재시작 복원**이다:
-        // 관제는 아무것도 기억하지 않는 새 프로세스일 수 있고, 그 순간 설비가 수리
-        // 중이면 수리 중인 채로 다시 서야 한다.
+        // The live layer comes through the same handover (ADR-068), and this is the
+        // restart restore: the fleet may be a fresh process that remembers nothing,
+        // and equipment under repair at that moment must come back still under repair.
         let overrides = overrides_from_wire(&req.overrides);
         let override_count = overrides.len();
 
@@ -1627,10 +1615,10 @@ impl FleetService for FleetGrpc {
                     error_message: String::new(),
                 }))
             }
-            // 라이브 층 (ADR-068). 여기에 `deferred` 가 없는 것은 설계다: 오버라이드는
-            // 즉시 듣는 것이 존재 이유이고, 이미 나간 주문은 이것으로 막지 못한다(B58).
-            // 해시도 읽지 않는다 — 집합이 작아서 **비교 자체가** 값싼 검사이므로, 바뀐
-            // 것이 없으면 `applied = false` 가 그 사실을 그대로 말한다.
+            // The live layer (ADR-068). No `deferred` by design: an override exists to
+            // take effect at once, and it cannot recall an order already published. The
+            // hash is not read either — the set is small enough that comparing it is the
+            // cheap check, and an unchanged set reports `applied = false`.
             ProtoSnapshot::Overrides(set) => {
                 let overrides = overrides_from_wire(&set.overrides);
                 let in_force = overrides.len();
@@ -1764,13 +1752,14 @@ const REWIND_WINDOW_DEFAULT_SPAN_SECS: u32 = 30;
 /// Largest `/rewind/window` span a request may name (seconds).
 const REWIND_WINDOW_MAX_SPAN_SECS: u32 = 120;
 /// Payload-byte budget of one `/rewind/window` response (pre-compression).
-/// The response says when this cut the window short (`truncated`) — the byte
-/// cap the legacy `/rewind` never had (#132: 351 MB in one response).
+/// The response says when this cut the window short (`truncated`), so no single
+/// request can haul the whole recording.
 const REWIND_WINDOW_MAX_BYTES: usize = 32 * 1024 * 1024;
 
-/// Router state for `/ws` + `/rewind*`: the fanout source, the token verifier,
-/// the read side of the event stream (`None` = no live tail), and the segment
-/// directory (`None` = recording disabled — the replay surface answers 503).
+/// Router state shared by every route [`ws_router`] serves: the fanout source,
+/// the token verifier, the read side of the event stream (`None` = no live
+/// tail), and the segment directory (`None` = recording disabled, so the replay
+/// routes answer 503).
 #[derive(Clone)]
 struct WsState {
     updates: broadcast::Sender<FleetUpdate>,
@@ -1778,25 +1767,24 @@ struct WsState {
     stream: Option<Arc<dyn EventStream>>,
     rewind_dir: Option<std::path::PathBuf>,
     /// Ops-history index db (`None` = indexing disabled → `/timeline` answers
-    /// 503). Handlers open a read connection per query (ADR-056 S1b).
+    /// 503). Handlers open a read connection per query (ADR-056).
     timeline_db: Option<std::path::PathBuf>,
-    /// Runtime-mutable retention settings for both recording axes (ADR-056 S4).
+    /// Runtime-mutable retention settings for both recording axes (ADR-056).
     /// `None` when recording is off — `/config/retention` then answers 503, same
     /// as `/timeline`. The write path is Administrator-gated.
     retention: Option<Arc<crate::retention_config::RetentionConfig>>,
-    /// Into the tick task — `POST /orders` submits a console order over this
-    /// (TASK-064 ④-d). The browser reaches the tick's decision core here the
-    /// same way the gRPC surface does, just over the browser-facing transport.
+    /// Into the tick task: `POST /orders` submits a console order over this,
+    /// reaching the same decision core the gRPC surface does.
     commands: mpsc::Sender<ServerCommand>,
 }
 
-/// Build the axum router exposing `GET /ws` (the fanout endpoint) and the
-/// replay reads `GET /rewind/manifest` + `GET /rewind/window` (ADR-042).
-/// The legacy whole-history `GET /rewind` is gone — the request that hauled
-/// 351 MB (#132) is no longer expressible in the contract (#113: make the
-/// hazard impossible, not warned-about).
+/// Build the axum router: `GET /ws` (the fanout endpoint), the replay reads
+/// `GET /rewind/manifest` and `GET /rewind/window` (ADR-042), the ops-history
+/// reads under `/timeline`, `GET`/`PUT /config/retention`, and `POST /orders`.
+/// There is no whole-history read: a request that could haul the entire
+/// recording is not expressible in the contract.
 ///
-/// `auth` verifies every handshake and every rewind request (ADR-029). It is a
+/// `auth` verifies every handshake and every REST request (ADR-029). It is a
 /// required argument rather than an `Option`, so there is no code path —
 /// production or test — that serves any surface unauthenticated. `stream`
 /// is the same event stream the tick loop publishes to; without one, windows
@@ -1856,8 +1844,8 @@ pub fn ws_router(
         })
 }
 
-/// CORS for `/rewind` — the console is served from another origin (vite dev /
-/// the Solution host) and, unlike the WebSocket handshake, a cross-origin
+/// CORS for the REST routes — the console is served from another origin (vite
+/// dev / the Solution host) and, unlike the WebSocket handshake, a cross-origin
 /// `fetch` is blocked without these headers. `*` is safe here: auth rides an
 /// explicit bearer header (no cookies), so there is no ambient credential for
 /// a foreign page to ride on.
@@ -1869,7 +1857,8 @@ fn with_cors(mut response: AxumResponse) -> AxumResponse {
     response
 }
 
-/// The `Authorization` header makes the browser preflight the request.
+/// Preflight for the bearer-authenticated REST routes: the `Authorization`
+/// header makes the browser preflight the request. Allows `GET` only.
 async fn rewind_preflight() -> AxumResponse {
     with_cors(
         (
@@ -1901,10 +1890,9 @@ async fn orders_preflight() -> AxumResponse {
     )
 }
 
-/// Which console order a `POST /orders` body carries — one per tab of the
-/// console's add-order dialog. Each maps to an [`OrderIntent`] variant and reaches
-/// the same [`FleetCore::process_order`] (TASK-060 Q2 wired transport/move/
-/// job-template alongside the software-update kind TASK-064 ④-d first shipped).
+/// Which console order a `POST /orders` body carries, one per tab of the
+/// console's add-order dialog. Each maps to an [`OrderIntent`] variant and goes
+/// through the same admission as an upstream order.
 #[derive(serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
 enum ConsoleOrderKind {
@@ -1914,8 +1902,8 @@ enum ConsoleOrderKind {
     Move,
     /// Run a job template, filling its `{…}` bindings.
     JobTemplate,
-    /// Update the named robots to a release — parks each at its nearest service
-    /// point, holds it, installs, and returns it (TASK-064 ④).
+    /// Update the named robots to a release: parks each at its nearest service
+    /// point, holds it, installs, and returns it.
     SoftwareUpdate,
 }
 
@@ -1953,7 +1941,7 @@ struct SubmitOrderBody {
 }
 
 /// `POST /orders` response — what the fleet did with the order, so the dialog
-/// can close on success or show the rejection in place (TASK-064 ④-d).
+/// can close on success or show the rejection in place.
 #[derive(serde::Serialize)]
 struct SubmitOrderReceipt {
     /// `true` when the order stands (missions built); `false` when refused.
@@ -1971,7 +1959,8 @@ struct SubmitOrderReceipt {
     rejection: Option<String>,
 }
 
-/// Turn a `POST /orders` body into a [`HostOrder`], applying the same wire
+/// Turn a `POST /orders` body into a
+/// [`HostOrder`](probe_host_interface::HostOrder), applying the same wire
 /// validation the gRPC `SubmitOrder` does for this kind — a malformed request
 /// (no release, no targets) is a `400`, not a rejection: it never became an
 /// order to judge (ADR-034).
@@ -2034,10 +2023,10 @@ fn build_console_order(
     ))
 }
 
-/// Serve `POST /orders` (TASK-064 ④-d): bearer-check, build the order, run it
-/// through the tick task, and answer with the verdict. Rejections come back as
-/// `200` with `accepted: false` — the request was well-formed, the world just
-/// refused it (ADR-034), and the dialog needs the reason, not an HTTP error.
+/// Serve `POST /orders`: bearer-check, build the order, run it through the
+/// tick task, and answer with the verdict. Rejections come back as `200` with
+/// `accepted: false` — the request was well-formed, the world just refused it
+/// (ADR-034), and the dialog needs the reason, not an HTTP error.
 async fn submit_order_handler(
     State(state): State<WsState>,
     headers: HeaderMap,
@@ -2127,21 +2116,21 @@ fn replay_gate(state: &WsState, headers: &HeaderMap) -> Result<std::path::PathBu
     })
 }
 
-// ── Ops-history timeline (ADR-056, TASK-172) ────────────────────────────────
+// ── Ops-history timeline (ADR-056) ───────────────────────────────────────────
 
 /// Default / max rows in a `/timeline/list` page.
 const TIMELINE_LIST_DEFAULT_LIMIT: u32 = 100;
 const TIMELINE_LIST_MAX_LIMIT: u32 = 500;
 
-/// Query params for `/timeline/*` — the day to read (server-local, default
-/// today) and, for the list, paging.
+/// Query params for `/timeline/*` — the day to read (server-local; absent or
+/// malformed = today) and, for the list, paging.
 #[derive(serde::Deserialize)]
 struct TimelineQuery {
-    /// Calendar day `YYYY-MM-DD` (server local TZ). Absent = today.
+    /// Calendar day `YYYY-MM-DD` (server local TZ). Absent or malformed = today.
     day: Option<String>,
     /// Page cursor from a prior `/timeline/list` response (`next_cursor`).
     cursor: Option<i64>,
-    /// Max rows in a page (default 100, capped 500).
+    /// Max rows in a page (default 100, clamped to 1..=500).
     limit: Option<u32>,
 }
 
@@ -2167,8 +2156,9 @@ fn timeline_gate(state: &WsState, headers: &HeaderMap) -> Result<std::path::Path
 }
 
 /// The `[from, to)` wall-clock window of a calendar day in the **server's local
-/// time zone** (ADR-056 D2). `day` is `YYYY-MM-DD`; `None` = today. "Today" is a
-/// wall-clock question, so the boundary is local midnight, not sim time.
+/// time zone** (ADR-056). `day` is `YYYY-MM-DD`; `None` or a malformed day =
+/// today. "Today" is a wall-clock question, so the boundary is local midnight,
+/// not sim time.
 fn calendar_day_window(day: Option<&str>) -> (u64, u64) {
     use chrono::{Local, NaiveDate, TimeZone};
     let date = day
@@ -2191,8 +2181,8 @@ fn calendar_day_window(day: Option<&str>) -> (u64, u64) {
 }
 
 /// Serve `GET /timeline/summary` (ADR-056) — the day's counts by category/grade
-/// over the server-local calendar-day window. The chips fold `Alarm` counts to
-/// 심각/경고/정보 client-side.
+/// over the server-local calendar-day window. The console folds the `Alarm`
+/// counts into its severity chips.
 async fn timeline_summary_handler(
     State(state): State<WsState>,
     Query(query): Query<TimelineQuery>,
@@ -2233,10 +2223,10 @@ async fn timeline_summary_handler(
     with_cors(axum::Json(body).into_response())
 }
 
-/// Serve `GET /timeline/throughput` (TASK-060 Q3) — how much work finished in
-/// the day window, a time-axis KPI counted from the same ops-history index the
-/// summary reads. Live-only: the window is the server-local calendar day, not a
-/// rewind scrub.
+/// Serve `GET /timeline/throughput` — how much work finished in the day
+/// window, a time-axis KPI counted from the same ops-history index the summary
+/// reads. Live-only: the window is the server-local calendar day, not a rewind
+/// scrub.
 async fn timeline_throughput_handler(
     State(state): State<WsState>,
     Query(query): Query<TimelineQuery>,
@@ -2327,10 +2317,10 @@ async fn timeline_list_handler(
     with_cors(axum::Json(body).into_response())
 }
 
-// ── Retention settings (ADR-056 S4, TASK-172) ───────────────────────────────
+// ── Retention settings (ADR-056) ─────────────────────────────────────────────
 
 /// Build the settings body from the live config plus the fixed calendar-day
-/// boundary in the server's local zone (ADR-056 D2 — shown, not adjustable).
+/// boundary in the server's local zone (ADR-056 — shown, not adjustable).
 fn retention_settings_body(
     retention: &crate::retention_config::RetentionConfig,
 ) -> crate::wire::RetentionSettings {
@@ -2369,7 +2359,7 @@ fn retention_gate(
     })
 }
 
-/// Serve `GET /config/retention` (ADR-056 S4) — the two retention windows plus
+/// Serve `GET /config/retention` (ADR-056) — the two retention windows plus
 /// the read-only calendar-day boundary. Any authenticated caller may read; the
 /// settings page renders it read-only below Administrator.
 async fn config_retention_get_handler(
@@ -2383,11 +2373,11 @@ async fn config_retention_get_handler(
     with_cors(axum::Json(retention_settings_body(&retention)).into_response())
 }
 
-/// Serve `PUT /config/retention` (ADR-056 S4) — set both windows. Administrator+
-/// only (the ladder, `role_at_least_administrator`); the change applies to the
+/// Serve `PUT /config/retention` (ADR-056) — set both windows. Administrator
+/// and above only (`role_at_least_administrator`); the change applies to the
 /// running prune threads at once and is persisted for the next restart. A value
-/// below 1 is a `400`; a persistence failure is a `500` (the change took effect
-/// this run but may not survive a restart).
+/// below 1 or a malformed body is a `400`; a persistence failure is a `500`
+/// (the change took effect this run but may not survive a restart).
 async fn config_retention_put_handler(
     State(state): State<WsState>,
     headers: HeaderMap,
@@ -2444,7 +2434,7 @@ async fn config_retention_put_handler(
     }
 }
 
-/// Serve `GET /rewind/manifest` (ADR-042 ②): the recording's shape — closed
+/// Serve `GET /rewind/manifest` (ADR-042): the recording's shape — closed
 /// segments and whether a live tail continues past them. Scanning reads each
 /// file's footer only, so this stays cheap at full retention (hundreds of
 /// segments).
@@ -2485,11 +2475,12 @@ async fn rewind_manifest_handler(State(state): State<WsState>, headers: HeaderMa
 struct RewindWindowQuery {
     /// Window start (sim ms, inclusive).
     at_ms: u64,
-    /// Window length (seconds); clamped to [`REWIND_WINDOW_MAX_SPAN_SECS`].
+    /// Window length (seconds); absent = [`REWIND_WINDOW_DEFAULT_SPAN_SECS`],
+    /// clamped to 1..=[`REWIND_WINDOW_MAX_SPAN_SECS`].
     span_secs: Option<u32>,
 }
 
-/// Serve `GET /rewind/window` (ADR-042 ②): the server seeks — the summary
+/// Serve `GET /rewind/window` (ADR-042): the server seeks — the summary
 /// chunk index picks the chunks covering the head, only those decompress, and
 /// the transfer scales with the span watched.
 ///
@@ -2620,7 +2611,7 @@ async fn ws_handler(
             // the client's Close frame, so the browser stays in CLOSING while this
             // task keeps pushing frames at 5 Hz: the client's `onclose` never fires,
             // its connection status stays "connected" on every other screen, and each
-            // revisit leaks another socket. Observed in the browser, #110.
+            // revisit leaks another socket.
             let (mut sender, mut receiver) = socket.split();
             loop {
                 tokio::select! {
@@ -2657,18 +2648,19 @@ async fn ws_handler(
         })
 }
 
-/// Where `/rewind*` reads from — the two halves of one recording a window
-/// stitches (ADR-042): the live tail in the event stream and the sealed
-/// segments on disk.
+/// Read sources for the replay and history routes: the two halves of one
+/// recording a rewind window stitches (ADR-042) — the live tail in the event
+/// stream and the sealed segments on disk — plus the ops-history index and the
+/// retention settings.
 pub struct ReplaySources {
-    /// Live tail; also backs the legacy `/rewind` read (ADR-003).
+    /// Live tail (`None` = rewind windows have no live tail).
     pub stream: Option<Arc<dyn EventStream>>,
     /// Sealed-segment directory (`None` = recording disabled → replay 503s).
     pub segments: Option<std::path::PathBuf>,
     /// Ops-history index db path (`None` = indexing disabled → `/timeline` 503s).
     pub timeline_db: Option<std::path::PathBuf>,
     /// Runtime-mutable retention settings (`None` = recording off →
-    /// `/config/retention` 503s). Governs both recording axes (ADR-056 S4).
+    /// `/config/retention` 503s). Governs both recording axes (ADR-056).
     pub retention: Option<Arc<crate::retention_config::RetentionConfig>>,
 }
 
@@ -2700,7 +2692,7 @@ pub async fn serve(
         let mut grpc_tls = tonic::transport::ServerTlsConfig::new().identity(identity);
         // The gRPC surface is server-to-server: Solution and order-sim submit
         // missions and orders over it. Its callers are services, so the identity
-        // that matters is a certificate, not a human's token (B30).
+        // that matters is a certificate, not a human's token.
         if let Some(ca) = &material.client_ca_pem {
             grpc_tls = grpc_tls.client_ca_root(tonic::transport::Certificate::from_pem(ca.clone()));
         } else {
@@ -2803,7 +2795,7 @@ mod order_stream_tests {
 
     /// The stream carries the fleet's identity as a `fleet-epoch` header, and
     /// two processes carry different ones — that change is what tells a
-    /// reconnecting upstream the fleet restarted and forgot its orders (④).
+    /// reconnecting upstream the fleet restarted and forgot its orders.
     #[tokio::test]
     async fn the_stream_stamps_a_per_process_fleet_epoch_header() {
         let req = || {
@@ -2885,9 +2877,9 @@ mod order_stream_tests {
         assert!(more.is_err(), "the other order must not be on this stream");
     }
 
-    /// The gRPC wire for a `JobTemplate` order (TASK-064 ④-b-①): kind +
-    /// `template_id` + bindings parse into the `JobTemplate` intent the fleet
-    /// expands at intake. The transport fields are empty and irrelevant.
+    /// The gRPC wire for a `JobTemplate` order: kind + `template_id` + bindings
+    /// parse into the `JobTemplate` intent the fleet expands at intake. The
+    /// transport fields are empty and irrelevant.
     #[tokio::test]
     async fn a_job_template_submit_order_parses_into_the_job_template_intent() {
         let (host, service) = service();
@@ -2954,9 +2946,9 @@ mod order_stream_tests {
         );
     }
 
-    /// The gRPC wire for a `SoftwareUpdate` order (TASK-064 ④-b-②b): kind +
-    /// `release_id` + `robots` parse into the `SoftwareUpdate` intent the fleet
-    /// turns into per-robot park-and-hold missions at intake.
+    /// The gRPC wire for a `SoftwareUpdate` order: kind + `release_id` + `robots`
+    /// parse into the `SoftwareUpdate` intent the fleet turns into per-robot
+    /// park-and-hold missions at intake.
     #[tokio::test]
     async fn a_software_update_submit_order_parses_into_the_software_update_intent() {
         let (host, service) = service();
@@ -3020,7 +3012,7 @@ mod order_stream_tests {
         );
     }
 
-    /// The missions an order became travel with its status (이월 B25).
+    /// The missions an order became travel with its status.
     #[tokio::test]
     async fn the_missions_an_order_became_ride_along() {
         let (host, service) = service();
@@ -3283,12 +3275,11 @@ mod tests {
         assert_eq!(err.code(), tonic::Code::InvalidArgument);
     }
 
-    // ── 라이브 층의 도착 (ADR-068 · TASK-179 S1) ─────────────────────────
+    // ── The live layer arriving (ADR-068) ────────────────────────────────────
     //
-    // 아래 넷은 **계약을 통해서만** 관찰한다. 관제가 무엇을 들고 있는지 들여다보는
-    // 대신, 같은 스냅샷을 한 번 더 보내 `applied = false` 가 오는지를 본다.
-    // 그것이 "앞의 것이 실제로 섰다"는 증거이자, 콘솔이 쓸 읽기 경로를 아직
-    // 만들지 않아도 되는 이유다.
+    // The tests below observe only through the contract. Instead of peeking at
+    // what the fleet holds, they send the same snapshot again and expect
+    // `applied = false` — proof that the first one actually took effect.
 
     fn override_sync(rows: Vec<(&str, &str, bool)>) -> SyncFleetRequest {
         SyncFleetRequest {
@@ -3335,9 +3326,9 @@ mod tests {
         }
     }
 
-    /// 시작할 때 동봉된 라이브 층이 그대로 선다 — **이것이 재시작 복원이다.** 관제는
-    /// 아무것도 기억하지 않는 새 프로세스일 수 있으므로, 수리 중인 설비는 수리
-    /// 중인 채로 다시 서야 한다.
+    /// The live layer sent with `InitFleet` takes effect as is — **this is the
+    /// restart restore.** The fleet may be a fresh process that remembers nothing,
+    /// so equipment under repair must come back still under repair.
     #[tokio::test]
     async fn init_fleet_restores_the_live_layer() {
         let handle = spawn_fleet_loop(runtime(), Duration::from_millis(20), None, None, None);
@@ -3351,7 +3342,7 @@ mod tests {
         .await
         .expect("init ok");
 
-        // 같은 집합을 다시 보내면 바뀌는 것이 없다 = 앞의 것이 섰다.
+        // Sending the same set again changes nothing, so the first one took effect.
         let echoed = grpc
             .sync_fleet(Request::new(override_sync(vec![
                 ("equipment", "EQ1", false),
@@ -3366,8 +3357,9 @@ mod tests {
         );
     }
 
-    /// 스냅짓 교체이지 델타가 아니다 — 목록에서 빠진 행은 **지워진 것**이고, 지우면
-    /// 그 객체는 설계값으로 돌아간다(별도의 「되돌리기」 동사가 없는 이유).
+    /// A snapshot replacement, not a delta: a row missing from the list is
+    /// **removed**, and removing it returns the object to its design value (which
+    /// is why there is no separate "revert" verb).
     #[tokio::test]
     async fn the_overrides_scope_reports_what_it_changed() {
         let handle = spawn_fleet_loop(runtime(), Duration::from_millis(20), None, None, None);
@@ -3385,10 +3377,10 @@ mod tests {
             .into_inner();
         assert!(first.applied);
         assert_eq!(first.added, 2);
-        // 오버라이드는 이미 나간 주문을 되부르지 못하므로 유예할 것이 없다 (B58).
+        // An override cannot recall an order already published, so nothing is deferred.
         assert_eq!(first.deferred, 0);
 
-        // L1 을 되살리고 N1 은 목록에서 빼 버린다.
+        // Re-enable L1 and drop N1 from the list.
         let second = grpc
             .sync_fleet(Request::new(override_sync(vec![("link", "L1", true)])))
             .await
@@ -3399,7 +3391,7 @@ mod tests {
         assert_eq!(second.removed, 1, "N1 is back on its design value");
         assert_eq!(second.added, 0);
 
-        // 빈 목록은 "설계값 그대로 돌아라"라는 말이지, 아무 말도 안 한 것이 아니다.
+        // An empty list means "back to the design values", not "nothing said".
         let cleared = grpc
             .sync_fleet(Request::new(override_sync(Vec::new())))
             .await
@@ -3409,8 +3401,9 @@ mod tests {
         assert_eq!(cleared.removed, 1);
     }
 
-    /// 모르는 종류는 그 행만 버린다. 한 행 때문에 푸시 전체를 거절하면 전방 호환
-    /// 확장이 장애가 된다 — 옆에 실린 아는 행은 서야 한다.
+    /// An unknown kind drops only its own row. Refusing the whole push over one
+    /// row would turn a forward-compatible extension into an outage; the known rows
+    /// beside it must still take effect.
     #[tokio::test]
     async fn an_unknown_override_kind_does_not_take_the_push_down() {
         let handle = spawn_fleet_loop(runtime(), Duration::from_millis(20), None, None, None);
@@ -3428,7 +3421,7 @@ mod tests {
         assert!(applied.applied);
         assert_eq!(applied.added, 1, "only the known row landed");
 
-        // 아는 행 하나만 다시 보내도 바뀔 것이 없다 = 모르는 행은 애초에 남지 않았다.
+        // Re-sending only the known row changes nothing, so the unknown row never stayed.
         let echoed = grpc
             .sync_fleet(Request::new(override_sync(vec![("port", "P1", false)])))
             .await
@@ -3437,8 +3430,8 @@ mod tests {
         assert!(!echoed.applied);
     }
 
-    /// QUIESCE 는 이 스코프에서도 소리 내어 거절한다. 오버라이드는 즉시 듣는 것이
-    /// 존재 이유이므로 유예 기계가 붙을 자리가 아니다.
+    /// QUIESCE is refused out loud for this scope too. An override exists to take
+    /// effect at once, so it is no place for deferral machinery.
     #[tokio::test]
     async fn quiesce_is_refused_for_the_overrides_scope_too() {
         let handle = spawn_fleet_loop(runtime(), Duration::from_millis(20), None, None, None);
@@ -3507,9 +3500,9 @@ mod tests {
     }
 
     /// The console reads the fanout, so the fanout — not the client — must be
-    /// where a robot's roster status and its master-data join key come from
-    /// (#109). A registered-but-silent robot is Offline, and its serial rides
-    /// along so `/fleet?robot=<serial>` can actually match.
+    /// where a robot's roster status and its master-data join key come from. A
+    /// registered-but-silent robot is Offline, and its serial rides along so
+    /// `/fleet?robot=<serial>` can actually match.
     #[tokio::test]
     async fn fanout_carries_roster_status_and_serial() {
         use probe_fleet_interface::{Capabilities, capability};
@@ -3544,7 +3537,7 @@ mod tests {
     }
 
     /// Active missions ride the same frame as robots and events — the console's
-    /// 임무 lane has no other channel to read (WS-only path, #109).
+    /// mission lane has no other channel to read.
     #[tokio::test]
     async fn fanout_carries_active_missions() {
         let handle = spawn_fleet_loop(runtime(), Duration::from_millis(20), None, None, None);
@@ -3617,7 +3610,7 @@ mod tests {
         assert!(started.is_ok(), "MissionStarted should reach the stream");
 
         // The published payload is the event's JSON (Live Rewind read-back).
-        // Frame entries ride the same stream with a FleetUpdate payload (#119).
+        // Frame entries ride the same stream with a `FleetUpdate` payload.
         let rewind = stream.read_range(0, u64::MAX, 0).await.unwrap();
         assert!(
             rewind
@@ -3628,7 +3621,7 @@ mod tests {
     }
 
     /// Every tick also lands one full `FleetUpdate` frame on the stream — the
-    /// Live-Rewind read replays exactly what the fanout broadcast (#119).
+    /// Live-Rewind read replays exactly what the fanout broadcast.
     #[tokio::test]
     async fn every_tick_publishes_a_rewind_frame() {
         use probe_event_stream::MemoryStream;
@@ -3670,8 +3663,9 @@ mod tests {
         }
     }
 
-    /// #119 — 임무·작업 이벤트는 UUID 대신 운영자 문장 재료를 싣는다:
-    /// 임무 이름, 담당 로봇, "무슨 작업 → 어디로".
+    /// Mission and task events carry the material for an operator sentence
+    /// instead of UUIDs: the mission name, the robot running it, and "what work →
+    /// where to".
     #[tokio::test]
     async fn events_carry_substance_not_uuids() {
         use probe_fleet_interface::{Capabilities, capability};
@@ -3696,7 +3690,7 @@ mod tests {
             .with_param("target_x", serde_json::json!(0.5))
             .with_param("target_y", serde_json::json!(0.0));
         let mission = Mission::new(
-            MissionSpec::new("아침 픽업"),
+            MissionSpec::new("morning pickup"),
             TaskDag::new(vec![task]).unwrap(),
         );
         let (tx, rx) = oneshot::channel();
@@ -3724,13 +3718,13 @@ mod tests {
         .expect("mission should complete within 2s");
 
         let started = seen.iter().find(|e| e.kind == "MissionStarted").unwrap();
-        assert_eq!(started.detail.as_deref(), Some("아침 픽업"));
+        assert_eq!(started.detail.as_deref(), Some("morning pickup"));
 
         let task_started = seen.iter().find(|e| e.kind == "TaskStarted").unwrap();
         assert_eq!(task_started.detail.as_deref(), Some("navigate → goal"));
 
         let completed = seen.iter().find(|e| e.kind == "MissionCompleted").unwrap();
-        assert_eq!(completed.detail.as_deref(), Some("아침 픽업"));
+        assert_eq!(completed.detail.as_deref(), Some("morning pickup"));
         assert!(
             completed.robot_id.is_some(),
             "a completed mission names the robot that ran it"

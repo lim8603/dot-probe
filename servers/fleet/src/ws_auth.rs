@@ -10,9 +10,9 @@
 //! Fleet is **not** the token issuer: the Solution Server mints HS256 access
 //! tokens (`servers/solution/src/auth.rs`) and Fleet verifies them with the same
 //! `JWT_SECRET`. That shared secret means a compromised Fleet could also *mint*
-//! tokens — accepted for now because both servers are one deployment trust
-//! domain, with the asymmetric split (Solution signs, Fleet verifies only)
-//! recorded as the follow-up in ADR-029.
+//! tokens. That is accepted because both servers are one deployment trust
+//! domain; the asymmetric split (Solution signs, Fleet only verifies) is the
+//! planned follow-up. See ADR-029.
 //!
 //! Only the [`TokenType::Access`] type is accepted: a refresh token is a
 //! credential for minting, not for reading the fleet.
@@ -53,7 +53,8 @@ pub enum TokenType {
 pub struct WsClaims {
     /// User id.
     pub sub: Uuid,
-    /// The caller's role, carried for future per-role fanout scoping.
+    /// The caller's role (a `ROLE_LADDER` rung), checked by the settings write
+    /// gate.
     pub role: String,
     /// Access vs refresh.
     pub token_type: TokenType,
@@ -94,12 +95,13 @@ impl std::fmt::Display for WsAuthError {
 
 impl std::error::Error for WsAuthError {}
 
-/// The role ladder, most→least privileged, mirroring the Solution Server's
-/// `auth.rs` `ROLES` (the SSOT). A request is authorized at a rung if its role
-/// is that rung or higher (the inclusion model dev ⊃ admin ⊃ manager ⊃ operator,
-/// memory `master-shorthand-not-contract-literal`). Fleet only needs this for
-/// the few write surfaces it owns (settings, ADR-056 S4); reads take any access
-/// token.
+/// The role ladder, most to least privileged, mirroring the Solution Server's
+/// `ROLES` (the source of truth).
+///
+/// Roles are inclusive: a request is authorized at a rung if its role is that
+/// rung or higher (Developer includes Administrator includes Manager includes
+/// Operator). Fleet only needs this for the few write surfaces it owns (the
+/// retention settings); reads take any access token.
 const ROLE_LADDER: [&str; 4] = ["Developer", "Administrator", "Manager", "Operator"];
 
 /// Rank of a role string — lower is more privileged (0 = Developer). An unknown
@@ -112,9 +114,9 @@ fn role_rank(role: &str) -> usize {
         .unwrap_or(ROLE_LADDER.len())
 }
 
-/// Whether `role` is at least Administrator (Developer or Administrator) — the
-/// rung server-side settings writes sit at (ADR-056 S4; mirrors Solution's
-/// `require_solution_write` / `require_administrator`).
+/// Whether `role` is at least Administrator (Developer or Administrator), the
+/// rung server-side settings writes require. Mirrors the Solution Server's
+/// `require_administrator`.
 #[must_use]
 pub fn role_at_least_administrator(role: &str) -> bool {
     role_rank(role) <= role_rank("Administrator")
@@ -157,7 +159,7 @@ impl WsAuth {
     /// Authenticate a REST request from its `Authorization` header value
     /// (`Bearer <jwt>`). Same token, same rules as the fanout handshake — the
     /// subprotocol detour exists only because a browser `WebSocket` cannot set
-    /// this header; plain HTTP (`GET /rewind`) can.
+    /// this header; plain HTTP (the rewind, timeline and settings routes) can.
     ///
     /// # Errors
     ///
@@ -297,8 +299,8 @@ mod tests {
         assert_eq!(got.unwrap_err(), WsAuthError::InvalidToken);
     }
 
-    /// The pre-#112 client offered no subprotocol at all; that handshake must
-    /// now fail rather than fall through to an open fanout.
+    /// A handshake that offers no credential fails rather than falling through
+    /// to an open fanout.
     #[test]
     fn no_credential_is_refused() {
         let auth = WsAuth::from_secret(SECRET);
@@ -329,7 +331,7 @@ mod tests {
         assert_eq!(bearer_token("probe.fleet.v1"), None);
     }
 
-    /// `/rewind` takes the same token over the header a browser *can* set.
+    /// REST reads take the same token over the header a browser *can* set.
     #[test]
     fn a_bearer_header_authenticates_and_shares_the_rules() {
         let auth = WsAuth::from_secret(SECRET);
