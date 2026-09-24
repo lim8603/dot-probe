@@ -1,4 +1,4 @@
-//! Fleet decision core — the I/O-free heart of the Dual-Loop tick (ADR-015 §1).
+//! Fleet decision core: the I/O-free heart of the Dual-Loop tick. See ADR-015.
 //!
 //! [`FleetCore`] owns the orchestration brain (missions, the three plugins, the
 //! event log, and the sim clock) and performs the *decision* half of a tick:
@@ -7,12 +7,12 @@
 //! **no** channels — the caller gathers [`RobotInput`]s from wherever the
 //! sessions live and applies the resulting [`TickDecision`].
 //!
-//! Two callers share this core (so the decision logic lives in exactly one place):
+//! Two callers share this core, so the decision logic lives in exactly one place:
 //!
 //! - [`FleetServer`](crate::server::FleetServer) — synchronous, single-threaded,
 //!   owns the sessions directly and drives the core from one thread.
 //! - [`FleetRuntime`](crate::runtime::FleetRuntime) — asynchronous, one tokio
-//!   Actor per robot feeding the core over channels (ADR-015 §2–§5).
+//!   actor per robot feeding the core over channels.
 
 use std::collections::{HashMap, HashSet};
 
@@ -52,11 +52,11 @@ use crate::persist::{FleetPersistSnapshot, PersistPort, RecoveryPolicy, recovery
 use crate::task::{Task, TaskDag, TaskState};
 use crate::template::{TemplateError, TemplateRegistry};
 
-/// Default Fleet tick period — 5 Hz (ADR-015 §1).
+/// Default Fleet tick period: 5 Hz. See ADR-015.
 pub const DEFAULT_TICK_DT_MS: u64 = 200;
 
 /// Default state of charge (0.0–1.0) at or below which an idle robot is sent to
-/// charge by the fleet energy policy (TASK-104 Part D).
+/// charge by the fleet energy policy.
 pub const DEFAULT_LOW_SOC: f64 = 0.3;
 
 /// Default state of charge (0.0–1.0) at which the fleet stops charging and
@@ -67,23 +67,22 @@ pub const DEFAULT_TARGET_SOC: f64 = 0.9;
 /// to a node, route between nodes) plus the zones (per-hop traffic arbitration).
 ///
 /// Optional on [`FleetCore`] — with no world configured the tick skips planner /
-/// traffic auto-wiring and behaves as a pure allocator + dispatcher (preserving
-/// the pre-world behaviour and tests).
+/// traffic auto-wiring and behaves as a pure allocator + dispatcher.
 #[derive(Debug, Clone)]
 pub struct WorldContext {
     /// The site **as designed** — every object, including the ones switched
     /// off. Kept whole because the derived view below has to be rebuilt
     /// whenever an override arrives, and because a console that only knew the
-    /// enabled half could not draw what is switched off (ADR-068 결정 7).
+    /// enabled half could not draw what is switched off. See ADR-068.
     design: WorldDesign,
     /// The live layer on top of the design values (ADR-068).
     overrides: Overrides,
     /// Derived: the graph routing walks — enabled nodes and links only.
     graph: RouteGraph,
     /// Derived: the zones whose rules apply. A disabled zone keeps its area
-    /// and loses its rules (결정 4), so it is simply absent here.
+    /// and loses its rules, so it is simply absent here.
     zones: Vec<Zone>,
-    /// Derived: usable ports, by id, mapped to the 접점 노드 a robot stands on
+    /// Derived: usable ports, by id, mapped to the contact node a robot stands on
     /// to work them. A port is usable when the port, its equipment and its
     /// contact node are all on.
     ports: PortMap,
@@ -96,8 +95,8 @@ struct WorldDesign {
     zones: Vec<Zone>,
     ports: Vec<Port>,
     /// Equipment `enabled`, by placement id — a disabled placement takes all of
-    /// its ports with it (결정 4). Only the flag is kept; the fleet has no other
-    /// use for the placement here.
+    /// its ports with it. Only the flag is kept; the fleet has no other use for
+    /// the placement here.
     equipment_enabled: HashMap<String, bool>,
 }
 
@@ -171,10 +170,9 @@ impl WorldContext {
 
     /// Derive the usable view from the design plus the live layer.
     ///
-    /// Every exclusion here is one of ADR-068 결정 4's sentences: a node nobody
-    /// may stand on takes its links and its ports with it, a placement out of
-    /// service takes all of its ports, a zone that is off keeps its area and
-    /// loses its rules.
+    /// Every exclusion here follows ADR-068: a node nobody may stand on takes its
+    /// links and its ports with it, a placement out of service takes all of its
+    /// ports, a zone that is off keeps its area and loses its rules.
     fn build(design: WorldDesign, overrides: Overrides) -> Self {
         let node_on =
             |n: &probe_world::RouteNode| overrides.effective(OverrideKind::Node, &n.id, n.enabled);
@@ -193,7 +191,7 @@ impl WorldContext {
                 overrides.effective(OverrideKind::Equipment, e, designed)
             });
             let port_on = overrides.effective(OverrideKind::Port, &p.id, p.enabled);
-            // 접점 노드가 꺼지면 그 포트에는 설 자리가 없다 — 포트 자체는 켜져 있어도.
+            // A port whose contact node is off has nowhere to stand, even if the port itself is on.
             let reachable = graph.get_node(&p.node_id).is_some();
             (equipment_on && port_on && reachable).then(|| (p.id.clone(), p.node_id.clone()))
         }));
@@ -207,7 +205,7 @@ impl WorldContext {
     }
 
     /// The route node an order's endpoint resolves to — itself if it already
-    /// names a node, or the port's 접점 노드.
+    /// names a node, or the port's contact node.
     #[must_use]
     pub fn node_of<'a>(&'a self, place: &'a str) -> &'a str {
         self.ports.node_of(place)
@@ -262,16 +260,16 @@ impl WorldContext {
     }
 }
 
-/// One zone's live occupancy/reservation, as [`FleetCore::zone_states`]
-/// reports it for the fanout (B11). Domain-side shape — `wire::ZoneLive` is the
+/// One zone's live occupancy and reservation, as [`FleetCore::zone_states`]
+/// reports it for the fanout. Domain-side shape; [`crate::wire::ZoneLive`] is the
 /// client-facing mirror assembled in `serve`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ZoneState {
     /// World/overlay zone id.
     pub zone_id: String,
-    /// Robots physically inside the polygon (재실).
+    /// Robots physically inside the polygon.
     pub occupants: Vec<Uuid>,
-    /// Robots granted entry that have not crossed in yet (예약).
+    /// Robots granted entry that have not crossed in yet.
     pub reserved: Vec<Uuid>,
 }
 
@@ -285,26 +283,24 @@ const PRODUCER: &str = "fleet";
 /// operator reads why it ended.
 const TERMINAL_ORDER_RETENTION: usize = 20;
 
-/// Alarm codes and grades for order-lane alarms (TASK-066 ③-b, B20 first real
-/// publisher).
+/// Alarm codes and grades for order-lane alarms.
 ///
 /// An order alarm is an **event**, not a standing condition: an order is a
 /// discrete fact that terminates, so it rides the `AlarmRaised` event lane and
-/// shows in the console's 알람 chip. The stateful `AlarmManager` is the
-/// robot-fault axis's to wire — a robot condition stands until it clears, an
-/// order failure does not (ADR-050).
+/// shows in the console's alarm chip. The stateful `AlarmManager` is for robot
+/// conditions, which stand until they clear; an order failure does not. See ADR-050.
 ///
 /// The grade strings mirror `probe_robot::AlarmGrade`'s Display. The
 /// `AlarmRaised` lane is stringly-typed by design (decoupled from the domain
 /// enum), so the fleet needs no dependency on it — but the two must not drift,
 /// hence the single definition here.
 mod order_alarm {
-    /// A payload outstayed its exposure limit — Danger (Master #159): the
-    /// payload may be spoiling or breaching a quality window.
+    /// A payload outstayed its exposure limit — Danger: the payload may be
+    /// spoiling or breaching a quality window.
     pub const DEADLINE_CODE: &str = "order_deadline_exceeded";
     pub const DEADLINE_GRADE: &str = "Danger";
-    /// Every mission of an order failed — Warning (Master #159): the work did
-    /// not complete, but it is not a safety stop.
+    /// Every mission of an order failed — Warning: the work did not complete,
+    /// but it is not a safety stop.
     pub const FAILED_CODE: &str = "order_failed";
     /// Some missions completed, some did not — Warning: the operator must
     /// notice that part of the payload did not move.
@@ -312,23 +308,22 @@ mod order_alarm {
     pub const FAILED_GRADE: &str = "Warning";
 }
 
-/// A robot's own report is internally inconsistent (ADR-055 D4) — the control
-/// plane raises this, not the robot. `state.rs`'s `alarms` field *declares* the
-/// invariant "non-empty ⟺ fault ≠ None" but nothing enforced it; the classic
+/// A robot's own report is internally inconsistent — the control plane raises
+/// this, not the robot. The contract's `alarms` field declares the invariant
+/// "non-empty ⟺ fault ≠ None" but the robot does not enforce it; the classic
 /// break is a robot reading healthy (no fault) while an emergency-stop alarm
 /// stands. A `Danger`, `Manual`-recovery alarm: it clears when a person checks
-/// the robot and the report agrees with itself again.
+/// the robot and the report agrees with itself again. See ADR-055.
 const MISMATCH_CODE: &str = "robot_state_mismatch";
 
 /// How many live (non-terminal) orders the fleet holds before refusing more
 /// (ADR-034 `QueueOverflow`), when the runner does not set its own limit.
 ///
 /// A guard, not a capacity plan: too low and it refuses ordinary load, too high
-/// and it is not a guard at all. #123 watched a demo queue diverge to twelve
-/// missions on two robots — the point of the limit is that the upstream *hears*
-/// about that instead of the backlog growing silently. Promoted from a fixed
-/// constant to a per-core setting in #135 (ADR-043 ⑥, `FLEET_MAX_LIVE_ORDERS`):
-/// at 300 robots a fixed 200 is a guard smaller than the fleet it guards.
+/// and it is not a guard at all. The point of the limit is that the upstream
+/// *hears* about a diverging queue instead of the backlog growing silently. It is
+/// a per-core setting (`FLEET_MAX_LIVE_ORDERS`) because a fixed value that suits a
+/// small fleet is a guard smaller than a large fleet it guards. See ADR-043.
 pub const DEFAULT_MAX_LIVE_ORDERS: usize = 200;
 
 /// Summary of one tick's effects (observability / tests).
@@ -345,8 +340,8 @@ pub struct TickReport {
 }
 
 /// One robot's contribution to a tick, gathered by the I/O layer before the
-/// core decides. Equivalent to what the synchronous tick used to read inline
-/// from each [`RobotSession`](crate::session::RobotSession).
+/// core decides from wherever the robot's
+/// [`RobotSession`](crate::session::RobotSession) lives.
 #[derive(Debug, Clone)]
 pub struct RobotInput {
     /// Robot identifier (boundary `Uuid`).
@@ -364,12 +359,12 @@ pub struct RobotInput {
     /// Whether the circuit breaker has tripped this robot (excluded from dispatch).
     pub tripped: bool,
     /// The robot's latest state of charge (0.0–1.0) — drives the fleet energy
-    /// policy's low-`SoC` detection (TASK-104 Part D).
+    /// policy's low-`SoC` detection.
     pub battery: f64,
     /// The robot's latest 2D position (metres) — used to snap to a route node
     /// and to compute zone occupancy for per-hop traffic.
     pub position: (f64, f64),
-    /// Whether `position` means anything yet (`agvPosition.localized`, A4-a).
+    /// Whether `position` means anything yet (`agvPosition.localized`).
     /// A robot that has never localized is not standing at the origin; it is
     /// nowhere the fleet can route from, which is why order admission checks it
     /// (ADR-034 `PositionUnknown`).
@@ -382,34 +377,34 @@ pub struct RobotInput {
     /// Distinct from the binding the fleet built at dispatch: after a restart the
     /// fleet has forgotten `task_robot`, but the robot keeps driving and re-reports
     /// its task here, letting [`begin_tick`](FleetCore::begin_tick) reconstruct the
-    /// binding (ADR-051 D2). `None` for an idle robot or an adapter that does not
+    /// binding (ADR-051). `None` for an idle robot or an adapter that does not
     /// report it.
     pub reported_task: Option<Uuid>,
     /// The mission the robot **reports** it is executing
-    /// (`RobotStateUpdated::executing_mission`, ADR-051 D2, TASK-170 S3).
+    /// (`RobotStateUpdated::executing_mission`). See ADR-051.
     ///
     /// Reconstructs the `mission_robot` binding after a restart even when the
     /// robot is momentarily between tasks (so [`reported_task`](Self::reported_task)
     /// is `None`). `None` when idle or the adapter does not report it.
     pub reported_mission: Option<Uuid>,
     /// Tasks of its current mission the robot **reports** it has already finished
-    /// (`RobotStateUpdated::completed_tasks`, ADR-051 D2, TASK-170 S3).
+    /// (`RobotStateUpdated::completed_tasks`). See ADR-051.
     ///
     /// The robot holds the execution truth, so this advances the fleet's mission
     /// frontier on a restart: listed tasks are marked done so their successors
     /// dispatch and the fleet does not re-run work the robot completed while it
     /// was down. Empty in the common case (nothing to reconcile).
     pub reported_completed: Vec<Uuid>,
-    /// The robot's **current** active-alarm set (B20, ADR-054) — the detail
-    /// behind [`fault`](RobotFaultState). A snapshot, not a delta:
+    /// The robot's **current** active-alarm set — the detail behind
+    /// [`reported_fault`](Self::reported_fault). A snapshot, not a delta:
     /// [`begin_tick`](FleetCore::begin_tick) reconciles it into the fleet's
     /// `AlarmManager` (new codes raise, dropped codes clear), so the robot stays
-    /// the authority on its own alarms. Empty when the robot has none.
+    /// the authority on its own alarms. Empty when the robot has none. See ADR-054.
     pub reported_alarms: Vec<ReportedAlarm>,
     /// The robot's reported fault axis (`RobotStateUpdated::fault`), paired with
     /// [`reported_alarms`](Self::reported_alarms) so the fleet can check the
     /// invariant the contract only *declares* — alarms non-empty ⟺ fault ≠ None
-    /// (ADR-055 D4). A report that breaks it (healthy yet alarming, or faulted
+    /// (ADR-055). A report that breaks it (healthy yet alarming, or faulted
     /// with no alarm) is a `robot_state_mismatch` the control plane raises.
     pub reported_fault: RobotFaultState,
 }
@@ -426,7 +421,7 @@ pub struct DispatchIntent {
 }
 
 /// A robot the fleet parked for a software update is ready, for the I/O layer to
-/// hand to Solution (TASK-064 ④-c-①, ADR-048 §B-2).
+/// hand to Solution. See ADR-048.
 ///
 /// Emitted once, when the robot's `software-update` hold task is first dispatched
 /// — that is the moment it has arrived at its service point and is held out of
@@ -464,18 +459,18 @@ pub struct TickDecision {
     /// Traffic-gating interrupts (Pause/Resume) to deliver to robots.
     pub interrupts: Vec<InterruptIntent>,
     /// Robots that parked for a software update and are ready — hand each to
-    /// Solution (TASK-064 ④-c-①). Empty on ticks with no fresh parking.
+    /// Solution. Empty on ticks with no fresh parking.
     pub signals: Vec<UpdateReadySignal>,
 }
 
-/// What became of one inbound order after [`FleetCore::process_order`] judged
+/// What became of one inbound order after `FleetCore::process_order` judged
 /// and (if accepted) stood it up.
 ///
 /// The host-drain loop discards this — an upstream learns the same facts over
 /// its status channel. The console command path ([`FleetCore::submit_console_order`])
 /// returns it so the operator who typed the order in gets the verdict **now**,
 /// which is what lets the console dialog show a rejection in place instead of
-/// waiting for it to surface a tick later (TASK-064 ④-d).
+/// waiting for it to surface a tick later.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ProcessOutcome {
     /// Admitted and converted — the order stands with these missions (empty is
@@ -499,9 +494,9 @@ pub enum ProcessOutcome {
     Dropped,
 }
 
-/// Stage of one robot's fleet-managed charge cycle (TASK-104 Part D energy
-/// policy). The fleet pins charging to the specific low-`SoC` robot by driving
-/// it directly here, outside the operator-mission scheduler path.
+/// Stage of one robot's fleet-managed charge cycle. The fleet pins charging to
+/// the specific low-`SoC` robot by driving it directly here, outside the
+/// operator-mission scheduler path.
 ///
 /// ```text
 /// Dispatching → EnRoute → Docking → Charging → Releasing → (done)
@@ -556,17 +551,17 @@ pub struct FleetCore {
     low_soc: f64,
     /// `SoC` at which charging stops.
     target_soc: f64,
-    /// Simulation clock — the sim-time authority (ADR-015 §1). Supports rate
+    /// Simulation clock — the sim-time authority (ADR-015). Supports rate
     /// scaling and pause for accelerated / frozen operation.
     clock: SimClock,
     /// Topology for planner/traffic auto-wiring; `None` disables both.
     world: Option<WorldContext>,
-    /// The live `enabled` layer (ADR-068), held **here** rather than inside the
-    /// world. Two reasons. Robots are an override kind with no design layer and
-    /// no place in the topology, so a fleet with no world configured would
-    /// otherwise drop "this robot is out of service". And replacing the world
-    /// must not lose what the site has switched off, which it would if the layer
-    /// lived only in the thing being replaced.
+    /// The live `enabled` layer, held **here** rather than inside the world.
+    /// Two reasons. Robots are an override kind with no design layer and no place
+    /// in the topology, so a fleet with no world configured would otherwise drop
+    /// "this robot is out of service". And replacing the world must not lose what
+    /// the site has switched off, which it would if the layer lived only in the
+    /// thing being replaced. See ADR-068.
     overrides: crate::overrides::Overrides,
     /// Planned route (node ids) per robot with an in-flight task; drives per-hop
     /// traffic and is cleared when the task resolves.
@@ -587,51 +582,50 @@ pub struct FleetCore {
     /// place and for the same reason the charge cycle pins its robot.
     /// Cleared when the mission reaches a terminal state.
     mission_robot: HashMap<MissionId, Uuid>,
-    /// Software-update hold tasks already signalled ready to Solution (TASK-064
-    /// ④-c-①), so a robot parked for an update is announced once, not every tick
-    /// its hold task waits to be confirmed. Keyed on the hold task's uuid.
+    /// Software-update hold tasks already signalled ready to Solution, so a robot
+    /// parked for an update is announced once, not every tick its hold task waits
+    /// to be confirmed. Keyed on the hold task's uuid.
     signaled_holds: HashSet<Uuid>,
     /// Orders accepted from the upstream system and their link to missions.
     orders: OrderManager,
-    /// Job templates a `JobTemplate` order expands into (TASK-064 ④-b-①).
+    /// Job templates a `JobTemplate` order expands into.
     /// Delivered at `InitFleet` alongside the roster; empty until then, so a
     /// `JobTemplate` order arriving before delivery is refused, not misplanned.
     templates: TemplateRegistry,
-    /// Per-payload-type maximum exposure time (TASK-066 ③-a). Delivered at
-    /// `InitFleet` alongside the roster and templates; empty until then, so an
-    /// order whose payload type is not (yet) delivered simply carries no
-    /// deadline. A transport order's deadline is stamped from this at intake.
+    /// Per-payload-type maximum exposure time. Delivered at `InitFleet`
+    /// alongside the roster and templates; empty until then, so an order whose
+    /// payload type is not (yet) delivered simply carries no deadline. A transport
+    /// order's deadline is stamped from this at intake.
     payload_deadlines: PayloadDeadlines,
     /// Live-order intake guard (ADR-034 `QueueOverflow`) — see
     /// [`DEFAULT_MAX_LIVE_ORDERS`].
     max_live_orders: usize,
     /// The upstream system (MES/WMS or the Order Simulation server), if wired.
     host: Option<Box<dyn HostInterfacePort>>,
-    /// What to do with work-in-progress across a restart (ADR-051 D1). Default
+    /// What to do with work-in-progress across a restart (ADR-051). Default
     /// [`RecoveryPolicy::UpstreamResubmit`] keeps the fleet stateless.
     recovery_policy: RecoveryPolicy,
     /// The durable store the `FleetPersist` policy saves to and restores from
-    /// (ADR-051 D1). `None` = no persistence wired; `FleetPersist` without a port
+    /// (ADR-051). `None` = no persistence wired; `FleetPersist` without a port
     /// simply saves nowhere. Kept behind a port so the substrate (file / DB) is a
     /// drop-in adapter, not a decision baked into the core.
     persist: Option<Box<dyn PersistPort>>,
-    /// Standing active-alarm store — the robot fault axis (B20, ADR-054).
+    /// Standing active-alarm store — the robot fault axis. See ADR-054.
     ///
-    /// The `core/probe-alarm` manager, wired at last: each tick reconciles every
-    /// robot's reported alarm set into it, so it always mirrors what is active
-    /// across the fleet. Its raise/clear transitions become `AlarmRaised`/
-    /// `AlarmCleared` events (the **first `AlarmCleared` producer** the system has
-    /// had), and its active set feeds `FleetUpdate.alarms` and each robot's roster
-    /// grade. Order alarms stay events (ADR-050); this holds only standing
-    /// conditions.
+    /// Each tick reconciles every robot's reported alarm set into it, so it always
+    /// mirrors what is active across the fleet. Its raise/clear transitions become
+    /// `AlarmRaised`/`AlarmCleared` events, and its active set feeds
+    /// `FleetUpdate.alarms` and each robot's roster grade. Order alarms stay events
+    /// (ADR-050); this holds only standing conditions.
     alarms: AlarmManager,
 }
 
 /// Translate a robot's reported alarm (contract types) into the domain [`Alarm`]
-/// the `AlarmManager` holds (B20, ADR-054). The contract carries its own
-/// `AlarmGrade`/`AlarmRecovery` (this crate takes no `probe-robot` dependency at
-/// the contract boundary), so the fleet maps them here — one place, so a new
-/// grade cannot drift between the two enums unnoticed.
+/// the `AlarmManager` holds. See ADR-054.
+///
+/// The contract carries its own `AlarmGrade`/`AlarmRecovery` (the contract crate
+/// takes no `probe-robot` dependency), so the fleet maps them here — one place,
+/// so a new grade cannot drift between the two enums unnoticed.
 fn to_domain_alarm(source: &str, reported: &ReportedAlarm, now_ms: u64) -> Alarm {
     Alarm::new(
         reported.code.clone(),
@@ -661,6 +655,7 @@ fn wire_grade_to_domain(grade: WireAlarmGrade) -> AlarmGrade {
     }
 }
 
+// Same reason as `wire_grade_to_domain`: the `_` arm names its fallback.
 #[allow(clippy::match_same_arms)]
 fn wire_recovery_to_domain(recovery: WireAlarmRecovery) -> AlarmRecovery {
     match recovery {
@@ -721,13 +716,13 @@ impl FleetCore {
     }
 
     /// Size the live-order intake guard (ADR-034 `QueueOverflow`) to the site —
-    /// a 300-robot fleet needs more standing orders than the default guard
-    /// admits (#135). Zero is rejected at the serve edge, not here.
+    /// a large fleet needs more standing orders than the default guard admits.
+    /// Zero is rejected at the serve edge, not here.
     pub fn set_max_live_orders(&mut self, limit: usize) {
         self.max_live_orders = limit;
     }
 
-    /// Wire the upstream system this fleet takes orders from (ADR-006 §1.7).
+    /// Wire the upstream system this fleet takes orders from. See ADR-006.
     #[must_use]
     pub fn with_host(mut self, host: Box<dyn HostInterfacePort>) -> Self {
         self.set_host(host);
@@ -740,7 +735,7 @@ impl FleetCore {
     }
 
     /// Choose the restart-recovery policy and wire the durable store it saves to
-    /// (ADR-051 D1). Only [`RecoveryPolicy::FleetPersist`] touches the port; under
+    /// (ADR-051). Only [`RecoveryPolicy::FleetPersist`] touches the port; under
     /// the default `UpstreamResubmit` the fleet persists nothing.
     #[must_use]
     pub fn with_persistence(mut self, policy: RecoveryPolicy, port: Box<dyn PersistPort>) -> Self {
@@ -755,7 +750,7 @@ impl FleetCore {
         self.persist = Some(port);
     }
 
-    /// The active restart-recovery policy (ADR-051 D1).
+    /// The active restart-recovery policy. See ADR-051.
     #[must_use]
     pub fn recovery_policy(&self) -> RecoveryPolicy {
         self.recovery_policy
@@ -775,10 +770,10 @@ impl FleetCore {
     }
 
     /// Restore the order ledger, missions, and bindings from the durable store
-    /// (ADR-051 D1 `FleetPersist`). Call once at startup, after wiring the port and
+    /// (ADR-051 `FleetPersist`). Call once at startup, after wiring the port and
     /// before the first tick. A no-op under `UpstreamResubmit` or with no port /
     /// nothing saved — the fleet then comes up empty and rebuilds from `InitFleet`
-    /// (master data) plus robot reports (bindings, S1/S2).
+    /// (master data) plus robot reports (bindings).
     pub fn restore(&mut self) {
         if self.recovery_policy != RecoveryPolicy::FleetPersist {
             return;
@@ -797,16 +792,15 @@ impl FleetCore {
     /// Called at the end of every tick so the store tracks the ledger; a no-op
     /// under `UpstreamResubmit` or with no port wired.
     ///
-    /// The recovery policy is derived **per robot** here (ADR-052 §6.1), not just
+    /// The recovery policy is derived **per robot** here (ADR-052), not just
     /// taken as the fleet-wide toggle: a robot on a full-fidelity channel
     /// ([`recovery_policy_for`] returns [`RecoveryPolicy::UpstreamResubmit`] for
     /// it) re-reports its executing task after a restart, so its binding
-    /// reconstructs from that report (S1/S2, the `conduit_recovery` tracer).
-    /// Persisting it would be a second, staler copy — the same reason master
-    /// data is not persisted (ADR-039). So the store keeps only the bindings
-    /// that cannot self-recover: those of VDA5050-tier robots. Orders and the
-    /// mission DAGs are kept in full — the robot's report restores *which* robot
-    /// is on a task, not the graph it is running.
+    /// reconstructs from that report. Persisting it would be a second, staler
+    /// copy — the same reason master data is not persisted (ADR-039). So the store
+    /// keeps only the bindings that cannot self-recover: those of VDA5050-tier
+    /// robots. Orders and the mission DAGs are kept in full — the robot's report
+    /// restores *which* robot is on a task, not the graph it is running.
     fn save_now(&mut self, inputs: &[RobotInput]) {
         if self.recovery_policy != RecoveryPolicy::FleetPersist {
             return;
@@ -832,8 +826,8 @@ impl FleetCore {
     /// planner routing and per-hop traffic gating. Without it the tick is a
     /// pure allocator + dispatcher.
     ///
-    /// The caller should pass the same graph used to build the planner plugin
-    /// (a single-world-source unification is a follow-up).
+    /// The planner plugin keeps its own graph, so the caller should pass the same
+    /// graph it built the planner from; nothing here checks that they match.
     #[must_use]
     pub fn with_world(mut self, graph: RouteGraph, zones: Vec<Zone>) -> Self {
         self.set_world(graph, zones);
@@ -899,22 +893,22 @@ impl FleetCore {
         &self.overrides
     }
 
-    /// Install the job templates a `JobTemplate` order expands into (TASK-064
-    /// ④-b-①). Delivered at `InitFleet` alongside the roster; a whole-snapshot
-    /// swap, the same discipline the roster follows.
+    /// Install the job templates a `JobTemplate` order expands into.
+    /// Delivered at `InitFleet` alongside the roster; a whole-snapshot swap, the
+    /// same discipline the roster follows.
     pub fn set_templates(&mut self, templates: TemplateRegistry) {
         self.templates = templates;
     }
 
-    /// Install the per-payload-type exposure deadlines (TASK-066 ③-a). Delivered
-    /// at `InitFleet` alongside the roster and templates; a whole-snapshot swap,
-    /// the same discipline the roster follows. From here on, a transport order's
-    /// deadline is stamped from this at intake.
+    /// Install the per-payload-type exposure deadlines. Delivered at `InitFleet`
+    /// alongside the roster and templates; a whole-snapshot swap, the same
+    /// discipline the roster follows. From here on, a transport order's deadline
+    /// is stamped from this at intake.
     pub fn set_payload_deadlines(&mut self, deadlines: PayloadDeadlines) {
         self.payload_deadlines = deadlines;
     }
 
-    /// Register a charge station the energy policy can reserve (TASK-104 Part D).
+    /// Register a charge station the energy policy can reserve.
     #[must_use]
     pub fn with_charger(mut self, charger: Box<dyn ChargerPort>) -> Self {
         self.register_charger(charger);
@@ -945,7 +939,7 @@ impl FleetCore {
     /// Robots with an active fleet-managed charge cycle, at any stage
     /// (reserved / navigating to the dock / drawing power).
     ///
-    /// The console groups all three as 충전중: from an operator's view the robot
+    /// The console groups all three as charging: from an operator's view the robot
     /// is committed to charging the moment the policy claims it, and the
     /// synthetic nav task it runs meanwhile is not operator work.
     #[must_use]
@@ -953,14 +947,14 @@ impl FleetCore {
         self.charge_assignments.keys().copied().collect()
     }
 
-    /// The planned node chain for a robot's in-flight routed task (B11 fanout).
+    /// The planned node chain for a robot's in-flight routed task, for the fanout.
     #[must_use]
     pub fn route_of(&self, robot_id: Uuid) -> Option<&[String]> {
         self.routes.get(&robot_id).map(Vec::as_slice)
     }
 
     /// The robot each charge station is currently working for (reserved,
-    /// docking, charging or releasing), keyed by charger id (B11 fanout).
+    /// docking, charging or releasing), keyed by charger id, for the fanout.
     #[must_use]
     pub fn charger_occupants(&self) -> HashMap<String, Uuid> {
         self.charge_assignments
@@ -969,10 +963,10 @@ impl FleetCore {
             .collect()
     }
 
-    /// Zone occupancy/reservation per configured zone (B11 fanout).
+    /// Zone occupancy and reservation per configured zone, for the fanout.
     ///
-    /// 재실 = the robot's pose is inside the polygon. 예약 = traffic granted the
-    /// robot entry (`last_grant`) but its pose has not crossed in yet. Zones
+    /// Occupant = the robot's pose is inside the polygon. Reserved = traffic granted
+    /// the robot entry (`last_grant`) but its pose has not crossed in yet. Zones
     /// with neither are omitted — "empty" is the reader's default, so the frame
     /// scales with activity rather than layout size. No world → empty.
     #[must_use]
@@ -1043,7 +1037,7 @@ impl FleetCore {
     ///
     /// `None` once the task completes — the pin is removed with it, so
     /// after-the-fact attribution has to come from the task events of the
-    /// same tick (event enrichment, #119).
+    /// same tick (event enrichment).
     #[must_use]
     pub fn robot_of_task(&self, task: Uuid) -> Option<Uuid> {
         self.task_robot.get(&task).copied()
@@ -1118,7 +1112,7 @@ impl FleetCore {
         Ok(())
     }
 
-    // ── Order axis (TASK-066 ①) ─────────────────────────────────────────
+    // ── Order axis ──────────────────────────────────────────────────────────
 
     /// Accept an upstream order: record it, convert it to missions, start them.
     ///
@@ -1147,9 +1141,9 @@ impl FleetCore {
             .map_or_else(PortMap::default, |w| w.ports().clone());
         let missions = plan_missions(&order, &ports)?;
         // Stamp the exposure deadline from the payload type's master data
-        // (TASK-066 ③-a) before the order moves into the manager. The arrival
-        // clock the deadline is measured from is this fleet's own reading — the
-        // same instant `OrderReceived` was appended above.
+        // before the order moves into the manager. The arrival clock the deadline
+        // is measured from is this fleet's own reading — the same instant
+        // `OrderReceived` was appended above.
         let deadline_ms = self.order_deadline(&order);
         self.orders.accept(order, external_id, deadline_ms);
 
@@ -1163,7 +1157,7 @@ impl FleetCore {
     }
 
     /// The absolute sim-time by which `order` must finish, or `None` when its
-    /// payload type declares no exposure limit (TASK-066 ③-a).
+    /// payload type declares no exposure limit.
     ///
     /// Only transport orders carry a payload; the other kinds have nothing to
     /// over-expose, so they are never given a deadline. Measured from **now** —
@@ -1211,8 +1205,8 @@ impl FleetCore {
     /// different conclusion than allocation.
     ///
     /// Navigation is always in: the first step always plans a drive (nothing is
-    /// standing at its target yet). 발행 모드 A adds nothing further, so its
-    /// judgement is exactly what it was.
+    /// standing at its target yet). An order that names no steps therefore needs
+    /// navigation alone.
     fn required_capabilities(steps: &[probe_host_interface::HostOrderStep]) -> Vec<&'static str> {
         let mut needed = vec![capability::NAVIGATION];
         for step in steps {
@@ -1237,9 +1231,9 @@ impl FleetCore {
                 return;
             };
             host.advance(dt_ms);
-            // 출처는 어댑터가 선언한 것을 쓴다 — 메시지마다 읽지 않는다(#140).
-            // 매 메시지를 믿으면 시뮬레이터가 자기를 MES 라 말할 수 있고, 그러면
-            // 원장의 출처는 증거가 아니라 자기 신고가 된다.
+            // The source is the one the adapter declared, not one read per message.
+            // Trusting each message would let a simulator call itself the MES, and the
+            // ledger's source would become a self-report rather than evidence.
             let source = OrderSource::from(host.system());
             match host.poll_orders() {
                 Ok(orders) => (orders, source),
@@ -1251,8 +1245,8 @@ impl FleetCore {
         };
         for host_order in polled {
             // Report the fate back to the upstream that polled us — the seam the
-            // console path does **not** cross ([`process_order`] doc). Keep the
-            // id: `process_order` consumes the order.
+            // console path does **not** cross (see [`process_order`](Self::process_order)).
+            // Keep the id: `process_order` consumes the order.
             let external_id = host_order.external_id.clone();
             let outcome = self.process_order(source, host_order, inputs);
             self.report_outcome(&external_id, &outcome);
@@ -1263,8 +1257,7 @@ impl FleetCore {
     /// behind both the host-drain loop ([`intake_orders`](Self::intake_orders))
     /// and the console command ([`submit_console_order`](Self::submit_console_order)),
     /// so an order typed at the console and one polled from order-sim are
-    /// admitted by the very same rules (#146: the ledger-writing sentence exists
-    /// once, not twice).
+    /// admitted by the very same rules and written to the ledger in one place.
     ///
     /// Records and the events the live view reads happen here for both callers;
     /// the upstream **status report** does not — that is the host-drain path's
@@ -1277,10 +1270,11 @@ impl FleetCore {
         mut host_order: HostOrder,
         inputs: &[RobotInput],
     ) -> ProcessOutcome {
-        // 작업양식은 스텝이 주문 밖(양식)에 있다 — admit·계획 **전에** 펼쳐 스텝을
-        // 채운다. 채우고 나면 admit 의 능력 판정이 스텝을 읽고(#127), 이후는 상위가
-        // 스텝을 불러 준 것(발행 모드 B)과 같은 길이다. 없는 양식/미결속 자리는
-        // 거부로 닫힌다 — 조용히 빈 계획으로 흐르지 않는다 (TASK-064 ④-b-①).
+        // A job template keeps its steps outside the order, so expand them **before**
+        // admission and planning. Once filled in, admission's capability check reads
+        // the steps, and from there on the order takes the same path as one whose
+        // upstream supplied the steps. An unknown template or an unbound slot closes
+        // as a rejection rather than flowing on as a silently empty plan.
         let expansion = match &host_order.intent {
             OrderIntent::JobTemplate {
                 template_id,
@@ -1301,20 +1295,23 @@ impl FleetCore {
             }
         }
         if let Err(reason) = self.admit(&host_order, inputs) {
-            // 거부는 무엇을 짓기 전에 — 원하는 것만 담아 원장에 세운다(스텝·핀 불필요).
+            // Reject before building anything: the ledger records only the intent
+            // (no steps, no pin).
             return self.reject_order(source, &host_order, reason);
         }
-        // SW 업데이트는 로봇마다 독립 미션(Order:Mission 1:N)이고, 각 미션이 로봇을
-        // 최근접 service_point 로 세운 뒤 붙든다 — 운반 스텝을 펼치는 일반 경로가 만들
-        // 수 없는 모양이라 전용 경로로 간다 (배차 전 핀 + 주차·hold, TASK-064 ④-b-②b).
+        // A software update is one independent mission per robot (Order:Mission 1:N),
+        // each driving its robot to the nearest service point and holding it there.
+        // The general path that expands transport steps cannot build that shape, so it
+        // has its own path (pinned before dispatch, then park and hold).
         if matches!(host_order.intent, OrderIntent::SoftwareUpdate { .. }) {
             return self.intake_software_update(source, &host_order, inputs);
         }
-        // 주문이 로봇을 지목했으면(이동 주문의 `robot`) 미션이 서는 즉시 그 로봇에
-        // 묶는다 — `mission_robot` 이 첫 배차 때 채워지길 기다리면 그 사이 아무 로봇이나
-        // 이 작업을 가져가 지목이 무의미해진다. 이름(시리얼)을 세션 id 로 해소해 두었다가
-        // 아래에서 선-바인딩한다 (배차 전 핀, TASK-064 ④-b-②). admit 이 미해소 로봇을
-        // 이미 거부하므로, 로봇을 지목했으면 여기서 Some 이다.
+        // If the order names a robot (a move order's `robot`), bind the missions to
+        // it as soon as they stand. Waiting for `mission_robot` to fill at the first
+        // dispatch would let any robot take the work in between and make the pin
+        // meaningless. The name (serial) is resolved to a session id here and
+        // pre-bound below. `admit` already rejects an unresolved robot, so a named
+        // robot is `Some` here.
         let pinned = host_order
             .intent
             .pinned_robot()
@@ -1327,8 +1324,7 @@ impl FleetCore {
             steps,
             ..
         } = host_order;
-        // 원하는 것은 **그대로 건너온다** — 옛 판은 운반 세 값을 풀었다 다시 묶었고,
-        // 그 자리가 종류가 늘 때마다 손봐야 하는 곳이 된다.
+        // The intent crosses over whole, so a new order kind needs no change here.
         let spec = OrderSpec::from_intent(intent)
             .with_priority(priority)
             .with_extra_json(extra_json)
@@ -1337,9 +1333,9 @@ impl FleetCore {
         let order_id = order.id();
         match self.submit_order(order, external_id.clone()) {
             Ok(mission_ids) => {
-                // 선-바인딩: 지목된 로봇을 미션에 미리 묶는다. `entry` 가 이미 차 있으면
-                // 이후 `confirm_dispatch` 의 `or_insert` 는 무시된다 — 배차가 바인딩을
-                // 옮기지 않는다(핀은 주문이 정했다).
+                // Pre-bind the named robot to the missions. With the entry already filled,
+                // the later `or_insert` in `confirm_dispatch` is a no-op — dispatch does not
+                // move the binding (the order chose the pin).
                 if let Some(robot_id) = pinned {
                     for mission_id in &mission_ids {
                         self.mission_robot.entry(*mission_id).or_insert(robot_id);
@@ -1357,10 +1353,10 @@ impl FleetCore {
         }
     }
 
-    /// Take one order the operator entered at the console (TASK-064 ④-d) and
-    /// return what happened, synchronously.
+    /// Take one order the operator entered at the console and return what
+    /// happened, synchronously.
     ///
-    /// The same [`process_order`](Self::process_order) as an upstream order, but
+    /// The same `process_order` as an upstream order, but
     /// stamped [`OrderSource::Console`] and with no upstream status report — the
     /// operator gets the verdict as the return value, and the console's live view
     /// shows the order (or its rejection) from the records `process_order` wrote.
@@ -1395,7 +1391,7 @@ impl FleetCore {
 
     /// Resolve a software-update order's target robots to `(session id, serial,
     /// park node)` — the robot each serial names and the service point nearest it
-    /// by graph distance (TASK-064 ④-b-②b).
+    /// by graph distance.
     ///
     /// Used by **both** [`admit`](Self::admit) (to judge) and
     /// [`intake_software_update`](Self::intake_software_update) (to build), so the
@@ -1430,12 +1426,13 @@ impl FleetCore {
     }
 
     /// The mission that parks one robot at its service point for a software
-    /// update and then **holds** it there (TASK-064 ④-b-②b): a drive to `park`,
-    /// then a `software-update` task that never self-completes — once dispatched
-    /// it keeps the robot's `current_task` occupied, out of the dispatch pool,
-    /// until the install (④-c) reports done. Pinned to the robot by the caller,
-    /// so `allocate_pinned` hands both legs to it and no other — the shape
-    /// charging uses, without a second exclusion map (Master #151 ⓑ).
+    /// update and then **holds** it there: a drive to `park`, then a
+    /// `software-update` task that never self-completes — once dispatched it keeps
+    /// the robot's `current_task` occupied, out of the dispatch pool, until
+    /// Solution reports the install finished
+    /// ([`complete_software_update`](Self::complete_software_update)). Pinned to the
+    /// robot by the caller, so `allocate_pinned` hands both legs to it and no other
+    /// — the shape charging uses, without a second exclusion map.
     fn software_update_mission(release_id: &str, serial: &str, park: &str) -> Mission {
         let nav = Task::new(NAVIGATE)
             .with_target(park)
@@ -1461,11 +1458,10 @@ impl FleetCore {
         )
     }
 
-    /// Take in a software-update order (TASK-064 ④-b-②b): one **pinned
-    /// park-and-hold** mission per target robot (Order:Mission 1:N). The pin is
-    /// set the moment each mission is submitted — before the first dispatch — so
-    /// the tick's `allocate_pinned` gives that mission's drive (and then its hold)
-    /// to the named robot only.
+    /// Take in a software-update order: one **pinned park-and-hold** mission per
+    /// target robot (Order:Mission 1:N). The pin is set the moment each mission is
+    /// submitted — before the first dispatch — so the tick's `allocate_pinned`
+    /// gives that mission's drive (and then its hold) to the named robot only.
     ///
     /// `admit` already proved every target resolves; the re-resolution here
     /// refuses rather than panicking if the world changed between admit and now.
@@ -1503,7 +1499,7 @@ impl FleetCore {
         };
         self.append(received);
         // No exposure deadline: a software-update order carries no payload, so
-        // there is nothing to over-expose (TASK-066 ③-a).
+        // there is nothing to over-expose.
         self.orders
             .accept(aggregate, order.external_id.clone(), None);
 
@@ -1511,8 +1507,8 @@ impl FleetCore {
         for (robot_id, serial, park) in &targets {
             let mission = Self::software_update_mission(release_id, serial, park);
             let mission_id = mission.id();
-            // 배차 전 핀: 미션을 제출하기 직전에 로봇을 묶는다 — 이후 begin_tick 의
-            // partition 이 이 미션의 작업을 allocate_pinned 로만 보낸다.
+            // Pin before dispatch: bind the robot just before the mission is submitted,
+            // so `begin_tick`'s partition sends this mission's tasks to `allocate_pinned` only.
             self.mission_robot.insert(mission_id, *robot_id);
             if let Err(e) = self.submit_mission(mission) {
                 tracing::warn!("software-update mission for {serial} could not start: {e}");
@@ -1560,12 +1556,13 @@ impl FleetCore {
         }
         // Either endpoint missing is the same fault: the order names a place
         // this world does not have. An endpoint may name a **port**, which
-        // resolves to the 접점 노드 the robot stands on — routing stays node to
-        // node either way (Master #132).
+        // resolves to the contact node the robot stands on — routing stays node to
+        // node either way.
         //
-        // ⚠ **종류마다 물어볼 것이 다르다.** 운반은 두 끝이 다 있어야 하고 그 사이에
-        // 길이 있어야 하지만, **이동은 갈 곳 하나**다 — 출발지가 없으니 「경로 없음」을
-        // 물을 대상도 없다(로봇이 지금 어디 있든 거기서 출발한다).
+        // Each kind asks something different. A transport needs both ends and a
+        // route between them, but a move has **one destination** — with no origin
+        // there is nothing to ask "no route" about (the robot starts from wherever
+        // it is now).
         match &order.intent {
             OrderIntent::Transport {
                 origin,
@@ -1587,10 +1584,9 @@ impl FleetCore {
                 if world.graph.get_node(world.node_of(destination)).is_none() {
                     return Err(RejectionReason::DestinationUnavailable);
                 }
-                // 로봇을 지목했는데 그 로봇이 함대에 없으면 거부한다 — 조용히 아무
-                // 로봇에게나 배정하면 지목이 무의미해지고 원장은 다른 로봇을 보낸 채
-                // "지목대로 했다"고 말한다 (#125 침묵 계약 부류). 지목이 없으면
-                // (`None`) 누가 갈지는 우리가 정한다.
+                // A named robot that is not in the fleet is refused. Silently handing the
+                // work to any robot would make the pin meaningless while the ledger claims
+                // it was honoured. With no robot named (`None`), the fleet chooses.
                 if let Some(serial) = robot
                     && Self::resolve_robot(serial, inputs).is_none()
                 {
@@ -1598,14 +1594,15 @@ impl FleetCore {
                 }
             }
             OrderIntent::SoftwareUpdate { robots, .. } => {
-                // 대상 로봇마다 세울 안전한 곳이 있어야 한다 — 지목 로봇이 함대에 없거나
-                // (`UnknownRobot`) 그 로봇에서 닿는 service_point 가 없으면
-                // (`NoServicePoint`) 시작하지 않는다. 값을 세우는 intake 와 **같은 해소기**를
-                // 써서 판정과 구성이 어긋나지 않게 한다(#153 「선언 ≠ 효과」 부류 차단).
+                // Every target robot needs a safe place to stand: if a named robot is not
+                // in the fleet (`UnknownRobot`) or no service point is reachable from it
+                // (`NoServicePoint`), the order does not start. The same resolver as intake
+                // uses builds the missions, so the verdict and the build cannot disagree.
                 Self::resolve_sw_update_targets(world, robots, inputs)?;
             }
-            // 작업양식은 갈 곳을 **주문이 말하지 않으므로**(양식이 스텝을 든다) 이 자리에서
-            // 물을 것이 없고, 그 판정은 펼칠 때 함께 선다(④-b-①).
+            // A job template's destinations are not in the order (the template holds
+            // the steps), so there is nothing to ask here; that judgement is made when
+            // the template is expanded.
             _ => {}
         }
         // One robot must field all of it, not one each: a mission's legs cannot
@@ -1639,14 +1636,15 @@ impl FleetCore {
         host_order: &HostOrder,
         reason: RejectionReason,
     ) -> ProcessOutcome {
-        // 거부는 무엇을 짓기 전에 — 원하는 것만 담아 원장에 세운다(스텝·핀 불필요).
+        // Reject before building anything: the ledger records only the intent
+        // (no steps, no pin).
         let spec = OrderSpec::from_intent(host_order.intent.clone())
             .with_priority(host_order.priority)
             .with_extra_json(host_order.extra_json.clone());
         let order = Order::new(source, spec);
         let order_id = order.id();
         // No deadline: a rejected order is terminal at once (never started), so
-        // the exposure clock never runs (TASK-066 ③-a).
+        // the exposure clock never runs.
         self.orders
             .accept(order, host_order.external_id.as_str(), None);
         if let Err(e) = self.orders.reject(order_id, reason) {
@@ -1753,9 +1751,9 @@ impl FleetCore {
         interrupts
     }
 
-    /// Expire the live orders whose payload outstayed its exposure limit
-    /// (TASK-066 ③-a), returning the interrupts the I/O layer must deliver — an
-    /// overdue order whose robots keep driving is not withdrawn.
+    /// Expire the live orders whose payload outstayed its exposure limit,
+    /// returning the interrupts the I/O layer must deliver — an overdue order
+    /// whose robots keep driving is not withdrawn.
     ///
     /// The shape mirrors [`intake_cancellations`](Self::intake_cancellations):
     /// the trigger differs (the clock, not an upstream request) and the terminal
@@ -1767,8 +1765,8 @@ impl FleetCore {
     /// as `OrderFailed` (see [`release_mission`](Self::release_mission)). The
     /// precise state travels the fanout row and the upstream report, where
     /// `DeadlineExceeded` is distinct. A `Danger` operator alarm is raised
-    /// alongside it (③-b): an overrun is more urgent than a plain failure
-    /// because the payload may be past a quality window (Master #159).
+    /// alongside it: an overrun is more urgent than a plain failure because the
+    /// payload may be past a quality window.
     fn expire_overdue_orders(&mut self) -> Vec<InterruptIntent> {
         let now_ms = self.clock.sim_time_ms();
         let overdue = self.orders.overdue(now_ms);
@@ -1816,12 +1814,11 @@ impl FleetCore {
         interrupts
     }
 
-    /// Raise an operator alarm for an order that failed or overran its deadline
-    /// (TASK-066 ③-b, B20 first real publisher).
+    /// Raise an operator alarm for an order that failed or overran its deadline.
     ///
     /// Emitted as an `AlarmRaised` event **alongside** the order's `OrderFailed`
     /// — the two are different facts: `OrderFailed` is the order-lifecycle event
-    /// (Order lane), this is the operator alert (알람 lane, carrying the grade
+    /// (Order lane), this is the operator alert (alarm lane, carrying the grade
     /// its cause earns). Order alarms are events, not standing `AlarmManager`
     /// conditions (see [`order_alarm`]).
     fn raise_order_alarm(&mut self, order_id: OrderId, code: &str, grade: &str, message: String) {
@@ -1849,7 +1846,7 @@ impl FleetCore {
         let sim_time_ms = self.clock.sim_time_ms();
         // Read at report time rather than passed in: every caller of this would
         // otherwise have to remember to look the missions up, and the one that
-        // forgot would report an order with no legs (이월 B25).
+        // forgot would report an order with no legs.
         let mission_ids = self
             .orders
             .missions_of(order_id)
@@ -1873,15 +1870,16 @@ impl FleetCore {
         }
     }
 
-    /// Cancel an active mission (operator request, ADR-015 §10): mark it
+    /// Cancel an active mission (operator request, ADR-015): mark it
     /// `Cancelled` so it is no longer allocated, cancel its in-flight tasks, and
     /// return the `(robot_uuid, task_uuid)` pairs the I/O layer should interrupt
     /// (`CancelTask`) for a hard cancel — robots stop their current task instead
     /// of finishing it.
     ///
     /// # Errors
-    /// [`FleetDomainError::MissionNotFound`] if no active mission has that id, or
-    /// [`FleetDomainError::InvalidMissionTransition`] if it is already terminal.
+    /// [`FleetDomainError::MissionNotFound`](crate::FleetDomainError) if no
+    /// active mission has that id, or `InvalidMissionTransition` if it is already
+    /// terminal.
     pub fn cancel_mission(
         &mut self,
         mission_uuid: Uuid,
@@ -1941,19 +1939,13 @@ impl FleetCore {
         self.traffic.evaluate(ctx)
     }
 
-    // ── Tick (decision half) ────────────────────────────────────────────
+    // ── Tick (decision half) ────────────────────────────────────────────────
 
-    /// Decision half of a tick (ADR-015 §1): advance the clock, fold robot
-    /// events into the mission domain (Reconcile), arbitrate per-hop traffic for
-    /// robots already en route, then allocate ready tasks to available robots
-    /// (Decide), planning a route for each new dispatch. Returns the
-    /// [`TickDecision`] for the I/O layer to dispatch and to deliver the gating
-    /// interrupts; tasks are *not* marked dispatched until the caller confirms
-    /// acceptance via [`confirm_dispatch`](Self::confirm_dispatch).
-    /// Fold every robot's reported alarm set into the standing `AlarmManager`
-    /// (B20, ADR-054). The robot is the authority — its report is the current
-    /// set, so a code it no longer names CLEARS (the first `AlarmCleared` producer
-    /// the system has had). Transitions become `AlarmRaised`/`AlarmCleared`
+    /// Fold every robot's reported alarm set into the standing `AlarmManager`.
+    /// See ADR-054.
+    ///
+    /// The robot is the authority — its report is the current set, so a code it
+    /// no longer names clears. Transitions become `AlarmRaised`/`AlarmCleared`
     /// events; the active set feeds `FleetUpdate.alarms` and the per-robot roster
     /// grade. An empty report is meaningful — it clears the robot's stale alarms.
     fn fold_reported_alarms(&mut self, inputs: &[RobotInput]) {
@@ -1964,12 +1956,12 @@ impl FleetCore {
     }
 
     /// Fold one robot's reported alarm set into the standing `AlarmManager` and
-    /// emit the resulting transitions as events (B20, ADR-054).
+    /// emit the resulting transitions as events. See ADR-054.
     ///
     /// `reconcile_source` raises new/changed codes and clears ones the robot no
     /// longer reports; each transition maps to an `AlarmRaised` (raised /
     /// escalated / degraded — all mean "this is active at this grade") or an
-    /// `AlarmCleared`. The grade rides the wire as a string (ADR-050 D4), so the
+    /// `AlarmCleared`. The grade rides the wire as a string (ADR-050), so the
     /// event lane stays decoupled from the domain enum.
     fn reconcile_robot_alarms(&mut self, robot_id: Uuid, reported: &[ReportedAlarm], now_ms: u64) {
         let source = robot_id.to_string();
@@ -1984,8 +1976,8 @@ impl FleetCore {
 
     /// Turn one [`AlarmTransition`] into its fanout event — `AlarmRaised` for a
     /// raise/escalate/degrade (all mean "active at this grade"), `AlarmCleared`
-    /// for a clear. Shared by the robot-alarm reconcile and the control-plane
-    /// mismatch detector so both carry `origin` the same way (ADR-055).
+    /// for a clear. The robot-alarm reconcile and the control-plane mismatch
+    /// detector both go through here so they carry `origin` the same way (ADR-055).
     fn emit_alarm_transition(&mut self, transition: AlarmTransition) {
         match transition {
             AlarmTransition::Raised(a)
@@ -2014,16 +2006,16 @@ impl FleetCore {
 
     /// Check each robot's report against the invariant the contract only
     /// *declares* — `alarms` non-empty ⟺ `fault` ≠ `None` — and raise/clear a
-    /// `Control`-origin [`robot_state_mismatch`](MISMATCH_CODE) (ADR-055 D4).
+    /// `Control`-origin [`robot_state_mismatch`](MISMATCH_CODE). See ADR-055.
     ///
-    /// This is the mismatch made concrete: a robot reading healthy while an
-    /// emergency-stop alarm stands (or a fault with no alarm to explain it) is a
-    /// contradiction the control plane must surface — *"someone check this
-    /// robot"*. It **coexists** with the adapter deriving fault from alarms
-    /// (`from_pb_state`): that keeps operation moving so an e-stopped robot never
-    /// reads as Ready; this leaves a separate standing alarm saying the raw
-    /// report disagreed with itself. Raise is idempotent (no event while it
-    /// already stands); the alarm clears once the report is consistent again.
+    /// A robot reading healthy while an emergency-stop alarm stands (or a fault
+    /// with no alarm to explain it) is a contradiction the control plane must
+    /// surface — *"someone check this robot"*. It **coexists** with the adapter
+    /// deriving fault from alarms (`from_pb_state`): that keeps operation moving
+    /// so an e-stopped robot never reads as Ready; this leaves a separate standing
+    /// alarm saying the raw report disagreed with itself. Raise is idempotent (no
+    /// event while it already stands); the alarm clears once the report is
+    /// consistent again.
     fn detect_state_mismatches(&mut self, inputs: &[RobotInput]) {
         let now_ms = self.clock.sim_time_ms();
         for input in inputs {
@@ -2054,20 +2046,27 @@ impl FleetCore {
         }
     }
 
-    /// The standing active-alarm set across the fleet (B20, ADR-054) — what the
-    /// always-on alarm panel shows. Borrowed for the wire layer to project into
-    /// `FleetUpdate.alarms`.
+    /// The standing active-alarm set across the fleet — what the always-on alarm
+    /// panel shows. Borrowed for the wire layer to project into
+    /// `FleetUpdate.alarms`. See ADR-054.
     pub fn active_alarms(&self) -> impl Iterator<Item = &Alarm> {
         self.alarms.active_alarms()
     }
 
     /// The highest active alarm grade for one robot, or `None` if it has none —
-    /// the per-robot roster grade (ADR-054 D2).
+    /// the per-robot roster grade. See ADR-054.
     #[must_use]
     pub fn robot_alarm_grade(&self, robot_id: Uuid) -> Option<AlarmGrade> {
         self.alarms.highest_grade_for_source(&robot_id.to_string())
     }
 
+    /// Decision half of a tick (ADR-015): advance the clock, fold robot
+    /// events into the mission domain (Reconcile), arbitrate per-hop traffic for
+    /// robots already en route, then allocate ready tasks to available robots
+    /// (Decide), planning a route for each new dispatch. Returns the
+    /// [`TickDecision`] for the I/O layer to dispatch and to deliver the gating
+    /// interrupts; tasks are *not* marked dispatched until the caller confirms
+    /// acceptance via [`confirm_dispatch`](Self::confirm_dispatch).
     pub fn begin_tick(&mut self, inputs: &[RobotInput]) -> TickDecision {
         // Advance sim time by one tick. A paused clock returns `Err` and does
         // not advance: the fleet is frozen — no reconcile, decide, or dispatch
@@ -2083,8 +2082,8 @@ impl FleetCore {
         }
 
         // A robot re-reporting its execution rebuilds the mission state lost on a
-        // restart, before this tick's decisions read it (ADR-051 D2, TASK-170 S3):
-        // the `task_robot`/`mission_robot` bindings it forgot, and the frontier it
+        // restart, before this tick's decisions read it (ADR-051): the
+        // `task_robot`/`mission_robot` bindings the fleet forgot, and the frontier it
         // missed (tasks the robot finished while the fleet was down). Gap-fill and
         // forward-only, so a stale report cannot move a pinned task or un-complete
         // one; a report of a mission the fleet no longer holds is skipped (the
@@ -2099,12 +2098,11 @@ impl FleetCore {
             );
         }
 
-        // Fold each robot's reported alarm set into the standing AlarmManager
-        // (B20, ADR-054) — see [`fold_reported_alarms`](Self::fold_reported_alarms).
+        // Fold each robot's reported alarm set into the standing `AlarmManager`.
         self.fold_reported_alarms(inputs);
         // Then check each report against the alarms⟺fault invariant and raise a
-        // Control-origin mismatch alarm where it breaks (ADR-055 D4). After the
-        // fold, so the robot's own alarms are already in the standing set.
+        // Control-origin mismatch alarm where it breaks (ADR-055). After the fold,
+        // so the robot's own alarms are already in the standing set.
         self.detect_state_mismatches(inputs);
 
         // Orders enter before anything else this tick, so an order that arrives
@@ -2114,8 +2112,8 @@ impl FleetCore {
         // in the same tick, and the interrupts ride out with this tick's.
         let cancel_interrupts = self.intake_cancellations();
         // Orders whose payload outstayed its exposure limit end here too — the
-        // clock advanced above, so the check reads this tick's time (TASK-066
-        // ③-a). Their interrupts ride out with the withdrawals'.
+        // clock advanced above, so the check reads this tick's time. Their
+        // interrupts ride out with the withdrawals'.
         let deadline_interrupts = self.expire_overdue_orders();
 
         for input in inputs {
@@ -2125,11 +2123,10 @@ impl FleetCore {
         }
 
         // A tripped robot is excluded from dispatch and cannot be relied on to
-        // report a terminal event for what it already holds — without this
-        // sweep its in-flight task (and the `task_robot` entry pinning it)
-        // leaks forever and the owning mission can never resolve (#071 review
-        // note). Parity with the energy path, which abandons a tripped robot's
-        // charge cycle in `energy_tick`.
+        // report a terminal event for what it already holds — without this sweep
+        // its in-flight task (and the `task_robot` entry pinning it) leaks forever
+        // and the owning mission can never resolve. Parity with the energy path,
+        // which abandons a tripped robot's charge cycle in `energy_tick`.
         for input in inputs {
             if !input.tripped {
                 continue;
@@ -2164,9 +2161,9 @@ impl FleetCore {
         interrupts.extend(cancel_interrupts);
         interrupts.extend(deadline_interrupts);
 
-        // Energy policy (TASK-104 Part D): advance in-flight charge cycles and
-        // start new ones for idle low-`SoC` robots. Runs before allocation so a
-        // robot just sent to charge is excluded from operator work this tick.
+        // Energy policy: advance in-flight charge cycles and start new ones for
+        // idle low-`SoC` robots. Runs before allocation so a robot just sent to
+        // charge is excluded from operator work this tick.
         let (mut dispatches, energy_interrupts) = self.energy_tick(inputs);
         interrupts.extend(energy_interrupts);
 
@@ -2197,10 +2194,10 @@ impl FleetCore {
                 // Plan a route for the new dispatch (stores it for per-hop gating
                 // and attaches the waypoints to the dispatched spec).
                 let spec = self.plan_and_attach_route(allocation.robot_id, spec, inputs);
-                // A software-update hold task reaching dispatch means the robot
-                // has arrived at its service point and is now held — tell Solution
-                // it is ready, once (TASK-064 ④-c-①). Dedup on the task id: until
-                // `confirm_dispatch` the hold task re-appears as pending each tick.
+                // A software-update hold task reaching dispatch means the robot has
+                // arrived at its service point and is now held — tell Solution it is
+                // ready, once. Dedup on the task id: until `confirm_dispatch` the hold task
+                // re-appears as pending each tick.
                 if spec.task_type == SOFTWARE_UPDATE
                     && self.signaled_holds.insert(allocation.task_id)
                     && let Some(signal) =
@@ -2216,11 +2213,11 @@ impl FleetCore {
             }
         }
 
-        // Persist the ledger this tick, if FleetPersist is on (ADR-051 D1). At the
+        // Persist the ledger this tick, if `FleetPersist` is on (ADR-051). At the
         // end so it captures this tick's intake, reconstruction, and expiries;
         // bindings confirmed later in the tick land in the next tick's save. The
         // inputs carry each robot's capabilities, so the save derives per-robot
-        // which bindings are worth storing (ADR-052 §6.1).
+        // which bindings are worth storing (ADR-052).
         self.save_now(inputs);
 
         TickDecision {
@@ -2233,10 +2230,9 @@ impl FleetCore {
     }
 
     /// Build the update-ready signal for a dispatched `software-update` hold
-    /// task (TASK-064 ④-c-①): the robot's serial and the release the hold
-    /// carries. `None` if the robot has no serial (it cannot be named to
-    /// Solution) or the task carries no release id (it always should — the
-    /// mission builder sets it).
+    /// task: the robot's serial and the release the hold carries. `None` if the
+    /// robot has no serial (it cannot be named to Solution) or the task carries
+    /// no release id (it always should — the mission builder sets it).
     fn update_ready_signal(
         spec: &TaskSpec,
         robot_id: Uuid,
@@ -2255,9 +2251,9 @@ impl FleetCore {
     }
 
     /// Close the fleet's hold on a robot whose software update Solution finished
-    /// installing (TASK-064 ④-c-③) — the reverse of the readiness signal
-    /// ([`update_ready_signal`](Self::update_ready_signal), ④-c-①). The signal
-    /// handed the robot to Solution parked-and-held; this releases that hold so
+    /// installing — the reverse of the readiness signal
+    /// (`update_ready_signal`). The signal handed the
+    /// robot to Solution parked-and-held; this releases that hold so
     /// [`finish_tick`](Self::finish_tick) completes the mission and the robot
     /// returns to the dispatch pool.
     ///
@@ -2333,7 +2329,7 @@ impl FleetCore {
         Ok(true)
     }
 
-    // ── Energy policy (TASK-104 Part D) ─────────────────────────────────
+    // ── Energy policy ───────────────────────────────────────────────────────
 
     /// Fleet-managed charging (housekeeping, distinct from operator missions).
     /// Each tick: advance every in-flight charge cycle, then start a cycle for
@@ -2355,7 +2351,7 @@ impl FleetCore {
 
         // 1) Advance existing assignments. Sorted: `HashMap` iteration order is
         // per-instance random, and the emitted charge events must not depend on
-        // it (determinism gate, TASK-139).
+        // it (determinism gate).
         let mut assigned: Vec<Uuid> = self.charge_assignments.keys().copied().collect();
         assigned.sort_unstable();
         for robot_id in assigned {
@@ -2417,11 +2413,9 @@ impl FleetCore {
                 // EnRoute waits for the arrival event; Releasing waits for the
                 // CancelTask ack — both handled in `apply_charge_event`.
                 //
-                // NOTE (deferred, TASK-104 follow-up): Releasing has no watchdog.
-                // If the stop ack never arrives (robot offline / dropped event)
-                // the assignment is stranded and the robot stays excluded from
-                // operator work. A tick-count timeout is the planned follow-up
-                // (recorded in project_state #072 이월).
+                // TODO: Releasing has no watchdog. If the stop ack never arrives (robot
+                // offline / dropped event) the assignment is stranded and the robot stays
+                // excluded from operator work; a tick-count timeout would release it.
                 ChargeStage::EnRoute | ChargeStage::Releasing => {}
             }
         }
@@ -2589,13 +2583,13 @@ impl FleetCore {
             }
             // Started / progress events for synthetic charge tasks are
             // absorbed — as is any future event kind (`RobotTaskEvent` is
-            // `#[non_exhaustive]`, ADR-019 semver): only completion/failure
+            // `#[non_exhaustive]`, see ADR-019): only completion/failure
             // moves the charge state machine.
             _ => {}
         }
     }
 
-    /// Per-hop traffic gating (ADR-015 §1, only when a world is configured):
+    /// Per-hop traffic gating (ADR-015, only when a world is configured):
     /// each robot occupies the zone under its pose and requests the next zone
     /// along its route. The traffic plugin arbitrates; a `Wait`/`Deny` `Pause`s
     /// the robot at the boundary, a `Grant` `Resume`s a previously-paused one.
@@ -2691,7 +2685,7 @@ impl FleetCore {
                         });
                     }
                 }
-                // `TrafficDecision` is `#[non_exhaustive]` (ADR-019 semver):
+                // `TrafficDecision` is `#[non_exhaustive]` (see ADR-019):
                 // an unknown verdict carries no readable robot_id here, so it
                 // cannot be handled per-robot — the fail-closed floor below
                 // pauses every requester that was not explicitly granted.
@@ -2719,7 +2713,7 @@ impl FleetCore {
     /// snap the robot pose to an origin node, route to the task's target node,
     /// store the waypoints for per-hop gating, and attach them to the dispatched
     /// spec. On no world / no target / planner failure the spec passes through
-    /// unchanged (pre-world behaviour).
+    /// unchanged.
     fn plan_and_attach_route(
         &mut self,
         robot_id: Uuid,
@@ -2752,13 +2746,14 @@ impl FleetCore {
         };
         if let Ok(plan) = self.planner.plan(&req) {
             self.routes.insert(robot_id, plan.waypoints.clone());
-            // The node-id chain is the fleet-side truth (per-hop gating, B11
-            // fanout); the coordinate chain rides along for adapters that can
-            // follow waypoints (the stub sim, B11) — ids alone are useless to a
-            // robot that has no world to resolve them against.
-            // No world means no coordinates to resolve the id chain into — the
-            // ids above are the fleet-side truth either way, so an empty point
-            // list is the honest answer rather than a panic. Reaching this with
+            // The node-id chain is the fleet-side truth (per-hop gating, the
+            // fanout); the coordinate chain rides along for adapters that can follow
+            // waypoints (the stub sim) — ids alone are useless to a robot that has no
+            // world to resolve them against.
+            //
+            // No world means no coordinates to resolve the id chain into — the ids
+            // above are the fleet-side truth either way, so an empty point list is the
+            // honest answer rather than a panic. Reaching this with
             // `self.world == None` needs a planner that routed without one.
             let points: Vec<[f64; 2]> = self.world.as_ref().map_or_else(Vec::new, |world| {
                 plan.waypoints
@@ -2797,8 +2792,8 @@ impl FleetCore {
             self.task_robot.insert(task_uuid, robot_id);
             // First accepted dispatch binds the mission to this robot; later
             // legs follow it (`or_insert` — the binding never moves mid-mission).
-            // The entry may already be set if the order pinned a robot at intake
-            // (배차 전 핀, TASK-064 ④-b-②); `or_insert` respects that binding.
+            // The entry may already be set if the order pinned a robot at intake;
+            // `or_insert` respects that binding.
             if let Some(mission_id) = self.mission_of_task(task_uuid) {
                 self.mission_robot.entry(mission_id).or_insert(robot_id);
             }
@@ -2806,7 +2801,7 @@ impl FleetCore {
     }
 
     /// Reconstruct a task→robot binding from a robot's **reported** execution,
-    /// not from a dispatch we sent (ADR-051 D2 — 로봇 보고로 재-바인딩).
+    /// not from a dispatch we sent. See ADR-051.
     ///
     /// The binding (`task_robot`/`mission_robot`) is built at [`confirm_dispatch`]
     /// and lives only in memory, so a reconnect leaves the fleet holding the task
@@ -2817,10 +2812,8 @@ impl FleetCore {
     /// [`confirm_dispatch`]'s `or_insert` keeps). Returns whether it reconstructed
     /// a binding that was missing.
     ///
-    /// The caller (the reconnect drain in `FleetRuntime`) and the report carrier
-    /// (`RobotStateUpdated` naming the executing task, so the fact survives the
-    /// hop) are the next TASK-170 slice; this is the reconstruction primitive
-    /// they build on.
+    /// [`reconcile_mission_progress`](Self::reconcile_mission_progress) calls it
+    /// with the task the robot names in `RobotStateUpdated::executing_task`.
     ///
     /// [`confirm_dispatch`]: Self::confirm_dispatch
     #[must_use]
@@ -2836,7 +2829,7 @@ impl FleetCore {
     }
 
     /// Reconstruct a robot's mission **execution progress** from its recovery
-    /// report (ADR-051 D2, TASK-170 S3) — the increment above
+    /// report (ADR-051) — the increment above
     /// [`reconcile_binding`](Self::reconcile_binding).
     ///
     /// After a restart the fleet's mission frontier is stale: it forgot which
@@ -2997,9 +2990,8 @@ impl FleetCore {
         };
         self.append(event);
 
-        // A failed or partial order raises a Warning alarm (③-b, Master #159) —
-        // the operator must notice work that did not complete. A completed order
-        // raises none.
+        // A failed or partial order raises a Warning alarm — the operator must
+        // notice work that did not complete. A completed order raises none.
         match outcome.state {
             OrderState::Completed => {}
             OrderState::PartiallyCompleted => self.raise_order_alarm(
@@ -3024,7 +3016,7 @@ impl FleetCore {
         self.report_upstream(&outcome.external_id, outcome.order_id, host_state, None);
     }
 
-    // ── Helpers ─────────────────────────────────────────────────────────
+    // ── Helpers ─────────────────────────────────────────────────────────────
 
     fn gather_task_views(&self) -> Vec<TaskView> {
         let mut views = Vec::new();
@@ -3073,7 +3065,7 @@ impl FleetCore {
     ///
     /// An order names a robot by its stable master-data serial
     /// ([`RobotInput::serial_number`]), never by the ephemeral session id it
-    /// cannot know — this is where the two meet (배차 전 핀, TASK-064 ④-b-②).
+    /// cannot know — this is where the two meet.
     fn resolve_robot(serial: &str, inputs: &[RobotInput]) -> Option<Uuid> {
         inputs
             .iter()
@@ -3118,18 +3110,18 @@ impl FleetCore {
         self.last_grant.remove(&robot_id);
     }
 
-    /// Whether the site has this robot in service (ADR-068 결정 3).
+    /// Whether the site has this robot in service. See ADR-068.
     ///
     /// Robots are the one override kind with no design layer: `enabled` for a
     /// robot is the override or nothing, and nothing means available. The name
     /// is the **serial** — the stable site name an order pins by
-    /// ([`RobotInput::serial_number`]), not the ephemeral session id, which is
-    /// the only name the two sides share. A robot that connected without one
+    /// ([`RobotInput::serial_number`]), not the ephemeral session id; the serial
+    /// is the only name the two sides share. A robot that connected without one
     /// therefore cannot be switched off: there is no name to switch.
     ///
     /// Switching a robot off does **not** interrupt what it is carrying. It stops
-    /// being given *new* work, which is the same shape as B58 upstream: an
-    /// override cannot recall an order already published.
+    /// being given *new* work, the same shape as upstream, where an override
+    /// cannot recall an order already published.
     fn robot_in_service(&self, input: &RobotInput) -> bool {
         input
             .serial_number
@@ -3206,7 +3198,7 @@ impl FleetCore {
                 });
             }
             // Progress and any future event kind (`RobotTaskEvent` is
-            // `#[non_exhaustive]`, ADR-019 semver) do not move mission state.
+            // `#[non_exhaustive]`, see ADR-019) do not move mission state.
             _ => {}
         }
     }
@@ -3216,7 +3208,7 @@ impl FleetCore {
         for mission in &self.missions {
             if let Some(task) = mission.dag().task(task_id) {
                 // Carry the mission grouping and verbatim source on the dispatch
-                // (ADR-052 §4): a conduit robot receives which mission its task
+                // (ADR-052): a conduit robot receives which mission its task
                 // serves and the original mission JSON — fidelity a flat VDA5050
                 // Order drops. The task itself holds neither (the mission owns
                 // the DAG); its dependencies it already carries via `to_task_spec`.
@@ -3226,9 +3218,8 @@ impl FleetCore {
                     if !source.is_null() {
                         spec = spec.with_mission_source(source.clone());
                     }
-                    // Tag the dispatch with the upstream order it serves (ADR-052
-                    // §4, the last ✗ of ADR-051 §D2): VDA5050 collapses the order
-                    // wrapper, a conduit dispatch carries it.
+                    // Tag the dispatch with the upstream order it serves (ADR-052):
+                    // VDA5050 collapses the order wrapper, a conduit dispatch carries it.
                     if let Some(external_id) = self.orders.external_id_for_mission(mission.id()) {
                         spec = spec.with_external_id(external_id);
                     }
@@ -3312,14 +3303,15 @@ mod tests {
         }
     }
 
-    // ── 실효 `enabled` (ADR-068 · TASK-179 S1) ──────────────────────────────
+    // ── Effective `enabled` (ADR-068) ───────────────────────────────────────
     //
-    // 설계값은 월드 IR 이 싣고(편집기 → 승격), 오버라이드는 관제 맵이 얹는다.
-    // **실효값 = 오버라이드가 있으면 그것, 없으면 설계값** — 아래가 그 한 문장을
-    // 그래프 · 존 · 포트 셋에서 확인한다.
+    // The world IR carries the design values (editor → promotion) and the
+    // fleet map lays overrides on top. **Effective = the override if there is
+    // one, else the design value** — the tests below check that one sentence
+    // on the graph, the zones and the ports.
 
-    /// 꺼진 노드는 경로에서 빠지고, **그 노드에 닿는 링크도 함께** 빠진다.
-    /// 남겨 두면 A* 가 닫아 둔 그 노드를 지나 계획한다.
+    /// A disabled node leaves the route graph, and **so do the links that touch it**.
+    /// Left in, A* would plan through the node that was closed.
     #[test]
     fn a_disabled_node_leaves_the_graph_with_its_links() {
         let mut middle = node("N2", 1.0, 0.0);
@@ -3339,7 +3331,8 @@ mod tests {
         );
     }
 
-    /// 꺼진 링크만 빠진다 — 양 끝 노드는 남는다(통행 불가이지 철거가 아니다).
+    /// Only a disabled link leaves — both end nodes stay (the way is closed, not
+    /// torn down).
     #[test]
     fn a_disabled_link_closes_the_way_but_keeps_its_nodes() {
         let mut cut = link("L1", "N1", "N2");
@@ -3354,7 +3347,7 @@ mod tests {
         assert!(world.graph.shortest_path("N1", "N2").is_err(), "no traffic");
     }
 
-    /// 오버라이드가 설계값을 **양방향으로** 덮는다 — 끄기 전용이 아니다(결정 1).
+    /// The live layer overrides the design **both ways** — it is not switch-off only.
     #[test]
     fn the_live_layer_overrides_the_design_both_ways() {
         let mut closed_by_design = link("L1", "N1", "N2");
@@ -3373,14 +3366,15 @@ mod tests {
             "design says closed"
         );
 
-        // 현장이 되살린다.
+        // The site reopens it.
         world.set_overrides(Overrides::from_wire([("link", "L1", true)]));
         assert!(
             world.graph.shortest_path("N1", "N3").is_ok(),
             "the live layer reopened it"
         );
 
-        // 그리고 다른 것을 끈다 — 스냅샷 교체이므로 앞의 되살림은 사라진다.
+        // Then it switches something else off — a whole-snapshot swap, so the
+        // earlier reopening is gone.
         world.set_overrides(Overrides::from_wire([("link", "L2", false)]));
         assert!(
             world.graph.shortest_path("N1", "N2").is_err(),
@@ -3388,7 +3382,8 @@ mod tests {
         );
     }
 
-    /// 꺼진 존은 **영역은 남고 규칙만 빠진다**(결정 4) — 그래서 구역 판정에서 사라진다.
+    /// A disabled zone **keeps its area and loses its rules**, so it drops out of
+    /// zone lookup.
     #[test]
     fn a_disabled_zone_keeps_its_area_and_loses_its_rules() {
         let mut off = square_zone("Z-off", 0.0, 10.0);
@@ -3397,7 +3392,7 @@ mod tests {
         assert!(world.zone_of(1.0, 1.0).is_none(), "no rule applies there");
     }
 
-    /// 설비 배치 하나 — 이 테스트들이 보는 것은 `enabled` 하나뿐이다.
+    /// One equipment placement; these tests look only at `enabled`.
     fn equipment(id: &str) -> probe_world::Equipment {
         probe_world::Equipment {
             enabled: true,
@@ -3410,7 +3405,8 @@ mod tests {
         }
     }
 
-    /// 꺼진 설비는 **제 포트를 전부 데리고 나간다**(결정 4). 포트 자체는 켜져 있어도.
+    /// A placement out of service **takes all of its ports with it**, even when
+    /// the port itself is on.
     #[test]
     fn a_placement_out_of_service_takes_its_ports_with_it() {
         let graph = RouteGraph::from_nodes_and_links(vec![node("N1", 0.0, 0.0)], &[]);
@@ -3431,11 +3427,11 @@ mod tests {
         let mut placement = equipment("EQ1");
         placement.enabled = false;
         let world = WorldContext::with_ports_and_equipment(graph, vec![], &[port], &[placement]);
-        // 포트를 대는 주문은 이제 그 포트를 모른다 — `node_of` 가 제 자신을 돌려준다.
+        // An order naming the port no longer knows it: `node_of` returns the name unchanged.
         assert_eq!(world.node_of("P1"), "P1", "the port resolves to nothing");
     }
 
-    /// 접점 노드가 꺼지면 포트도 쓸 수 없다 — 설 자리가 없기 때문이다.
+    /// A port whose contact node is off cannot be used: there is nowhere to stand.
     #[test]
     fn a_port_whose_contact_node_is_closed_is_unusable() {
         let mut stand = node("N1", 0.0, 0.0);
@@ -3543,8 +3539,8 @@ mod tests {
         let mut core = core_with_world();
         let robot = Uuid::new_v4();
 
-        // A report that breaks the invariant (ADR-055 D4): an active alarm, but
-        // the robot reads healthy (fault = None) — "정상인데 E-Stop 알람".
+        // A report that breaks the invariant (ADR-055): an active alarm, but the
+        // robot reads healthy (fault = None) — healthy, yet an e-stop alarm.
         let mut inconsistent = input(robot, 0.0, 0.0, true);
         inconsistent.reported_alarms = vec![estop()];
         inconsistent.reported_fault = RobotFaultState::None;
@@ -3577,13 +3573,15 @@ mod tests {
         );
     }
 
-    // ── 로봇 축 (ADR-068 결정 3 · TASK-179 S1) ───────────────────────────
+    // ── Robot axis (ADR-068) ────────────────────────────────────────────────
     //
-    // 로봇은 설계층이 없는 유일한 종류다. 배치가 아니라 **할당**으로 솔루션에 닿으므로
-    // 로봇의 `enabled` 는 오버라이드 아니면 없음이고, 없음은 가용을 뜻한다.
+    // Robots are the only kind with no design layer. They reach a solution by
+    // **assignment**, not placement, so a robot's `enabled` is the override or
+    // nothing, and nothing means available.
 
-    /// 시리얼로 지목해 끈 로봇은 배차 후보에서 빠진다. 이름은 **시리얼**이다 —
-    /// 세션 id 는 재접속마다 바뀌어 사람이 건 것을 붙들 수 없다.
+    /// A robot switched off by serial drops out of the dispatch candidates. The
+    /// name is the **serial**: a session id changes on every reconnect and could
+    /// not hold what a person set.
     #[test]
     fn a_robot_the_site_switched_off_is_not_given_new_work() {
         let mut core = core_with_world();
@@ -3600,7 +3598,7 @@ mod tests {
             "the site took this robot out of service"
         );
 
-        // 되살리면 같은 작업이 그대로 나간다 — 작업은 버려지지 않고 기다렸다.
+        // Switched back on, the same work goes out — it waited, it was not dropped.
         core.set_overrides(Overrides::from_wire([("robot", "AMR-07", true)]));
         let decision = core.begin_tick(std::slice::from_ref(&reported));
         assert_eq!(
@@ -3610,8 +3608,9 @@ mod tests {
         );
     }
 
-    /// 다른 종류의 같은 id 는 로봇을 끄지 않는다. 노드 `AMR-07` 을 끈 것이 로봇
-    /// `AMR-07` 을 세우면 두 이름 공간이 하나로 뭉개진다.
+    /// The same id in another kind does not switch a robot off. If switching off
+    /// node `AMR-07` stopped robot `AMR-07`, the two namespaces would collapse
+    /// into one.
     #[test]
     fn switching_off_a_node_does_not_switch_off_a_robot_of_the_same_name() {
         let mut core = core_with_world();
@@ -3626,8 +3625,8 @@ mod tests {
         assert_eq!(decision.dispatches.len(), 1, "a node is not a robot");
     }
 
-    /// 시리얼 없이 붙은 로봇은 **끌 이름이 없다** — 그러니 늘 가용이다. 빈 문자열이
-    /// 우연히 일치하는 일도 없어야 한다.
+    /// A robot that connected without a serial **has no name to switch off**, so
+    /// it is always available. An empty string must not match by accident either.
     #[test]
     fn a_robot_with_no_serial_cannot_be_switched_off() {
         let mut core = core_with_world();
@@ -3643,8 +3642,8 @@ mod tests {
         assert_eq!(decision.dispatches.len(), 1, "no name, nothing to switch");
     }
 
-    /// 월드를 다시 실어도 현장이 꺼 둔 것은 살아 있다 — 수리가 끝난 것이 아니기
-    /// 때문이다. 오버라이드가 월드 안에 살았다면 이 자리에서 사라졌다.
+    /// Reloading the world keeps what the site switched off — the repair is not
+    /// over. Had the overrides lived inside the world, they would vanish here.
     #[test]
     fn reloading_the_world_keeps_what_the_site_switched_off() {
         let mut core = core_with_world();
@@ -3730,7 +3729,7 @@ mod tests {
         assert!(core.task_robot.is_empty());
     }
 
-    // ── Energy policy (TASK-104 Part D) ─────────────────────────────────
+    // ── Energy policy ───────────────────────────────────────────────────────
 
     use probe_charger::{ChargerStatus, StubCharger};
     use probe_fleet_interface::RobotTaskEvent;
@@ -4029,7 +4028,7 @@ mod tests {
         assert!(!event_names(&core).contains(&"ZoneEntryGranted"));
     }
 
-    // ── Order axis (TASK-066 ①) ─────────────────────────────────────────
+    // ── Order axis ──────────────────────────────────────────────────────────
 
     fn transport_order() -> Order {
         Order::new(
@@ -4141,10 +4140,9 @@ mod tests {
 
     /// Provenance comes from what the adapter declared, not from a constant.
     ///
-    /// This is the assertion the old code could not pass: intake hard-coded
-    /// `OrderSource::OrderSimulator`, so **every order in the ledger claimed the
-    /// simulator issued it**. With one host attached that happened to be true,
-    /// and it would have flipped to a lie on the first real adapter (#140).
+    /// A hard-coded source would make **every order in the ledger claim the same
+    /// issuer** — true with one host of that kind attached, a lie on the first
+    /// other adapter.
     ///
     /// Both directions are checked. Only asserting the MES case would still pass
     /// if the mapping were "always Mes", which is the same class of bug in the
@@ -4168,14 +4166,13 @@ mod tests {
             assert_eq!(
                 core.orders()[0].order().source(),
                 expected,
-                "{system:?} 를 선언한 어댑터의 주문은 {expected:?} 로 남아야 한다"
+                "an order from an adapter declaring {system:?} must be recorded as {expected:?}"
             );
         }
     }
 
-    /// The wire spelling is uppercase (#140) and matches `proto/order.proto`,
-    /// which documented `MES` / `WMS` / `ORDER_SIM` while the code emitted the
-    /// Rust identifier through `{:?}`.
+    /// The wire spelling is uppercase and matches `proto/order.proto`
+    /// (`MES` / `WMS` / `ORDER_SIM`), not the Rust identifier `{:?}` would print.
     #[test]
     fn the_wire_vocabulary_is_uppercase() {
         assert_eq!(OrderSource::Mes.as_wire(), "MES");
@@ -4211,7 +4208,7 @@ mod tests {
         );
     }
 
-    // ── 수용 판정 · 취소 (ADR-034) ──────────────────────────────────────
+    // ── Admission and cancellation (ADR-034) ────────────────────────────────
 
     /// Wire an intake buffer to a core and hand it one order.
     fn with_upstream(core: &mut FleetCore, external_id: &str) -> crate::host_queue::QueuedHost {
@@ -4233,7 +4230,7 @@ mod tests {
         report.reason.expect("a refusal names its reason")
     }
 
-    /// The whole point of the slice: an order the fleet cannot carry is
+    /// The point of admission: an order the fleet cannot carry is
     /// **refused with a reason**, not dropped into a log line where the upstream
     /// never learns of it.
     #[test]
@@ -4260,9 +4257,9 @@ mod tests {
         assert!(core.missions().is_empty());
     }
 
-    // ── 작업양식 펼치기 (TASK-064 ④-b-①) ──────────────────────────────
+    // ── Job template expansion ──────────────────────────────────────────────
 
-    /// The whole slice through the core: a delivered template, then a
+    /// End to end through the core: a delivered template, then a
     /// `JobTemplate` order expands into a mission whose steps are the template's
     /// — with the order's binding substituted into the first leg's `{waypoint}`.
     #[test]
@@ -4272,7 +4269,7 @@ mod tests {
         let mut core = core_with_world();
         let host = crate::host_queue::QueuedHost::new("order-sim", HostSystem::Simulator);
         core.set_host(Box::new(host.clone()));
-        // 「이 코스로 해줘」 — 첫 다리는 {waypoint} 자리, 둘째는 리터럴 B.
+        // "Run this course": the first leg is a `{waypoint}` slot, the second the literal B.
         core.set_templates(crate::template::TemplateRegistry::from_templates([(
             "JT-01".to_owned(),
             crate::template::JobTemplate::new(vec![
@@ -4377,9 +4374,9 @@ mod tests {
         input
     }
 
-    /// The heart of ④-b-②: an order that names a robot binds its mission to that
-    /// robot **at intake** — before any dispatch — and only that robot is offered
-    /// the work, even with another free, capable robot standing by.
+    /// An order that names a robot binds its mission to that robot **at intake**
+    /// — before any dispatch — and only that robot is offered the work, even with
+    /// another free, capable robot standing by.
     #[test]
     fn a_move_order_naming_a_robot_pins_it_before_dispatch() {
         use probe_host_interface::{HostOrder, OrderIntent};
@@ -4457,8 +4454,8 @@ mod tests {
     }
 
     /// An order pinning a robot the fleet does not have is refused, not diverted:
-    /// naming a phantom robot must not silently send a different one (#125 침묵
-    /// 계약 부류) — the ledger would then lie about which robot ran.
+    /// naming a phantom robot must not silently send a different one — the ledger
+    /// would then lie about which robot ran.
     #[test]
     fn a_move_order_naming_an_unknown_robot_is_refused() {
         use probe_host_interface::{HostOrder, OrderIntent};
@@ -4483,7 +4480,7 @@ mod tests {
         assert!(core.missions().is_empty());
     }
 
-    // ── Software-update orders (④-b-②b) ─────────────────────────────────
+    // ── Software-update orders ──────────────────────────────────────────────
 
     fn sp_node(id: &str, x: f64, y: f64) -> RouteNode {
         RouteNode {
@@ -4521,10 +4518,10 @@ mod tests {
         .with_world(graph, Vec::new())
     }
 
-    /// The heart of ④-b-②b: a software-update order fans out to **one pinned
-    /// mission per target robot** (Order:Mission 1:N), and each robot is sent to
-    /// *its* nearest service point — the pin is set at intake, before any
-    /// dispatch, so only the named robots move.
+    /// A software-update order fans out to **one pinned mission per target
+    /// robot** (Order:Mission 1:N), and each robot is sent to *its* nearest
+    /// service point — the pin is set at intake, before any dispatch, so only the
+    /// named robots move.
     #[test]
     fn a_software_update_pins_each_target_to_its_nearest_service_point() {
         use probe_host_interface::{HostOrder, OrderIntent};
@@ -4579,8 +4576,8 @@ mod tests {
 
     /// A target parks and then **holds**: once it reaches the service point the
     /// mission does not complete — a `software-update` task is dispatched that
-    /// keeps the robot occupied (out of the pool) until the install (④-c) is
-    /// done. This is the whole reason the mission is two tasks, not one.
+    /// keeps the robot occupied (out of the pool) until the install is done.
+    /// This is the whole reason the mission is two tasks, not one.
     #[test]
     fn a_software_update_parks_then_holds_the_robot() {
         use probe_host_interface::{HostOrder, OrderIntent};
@@ -4635,7 +4632,7 @@ mod tests {
     }
 
     /// A software-update order naming a robot the fleet does not have is refused,
-    /// not quietly retargeted (#125 침묵 계약 부류) — the same rule as a Move.
+    /// not quietly retargeted — the same rule as a Move.
     #[test]
     fn a_software_update_naming_an_unknown_robot_is_refused() {
         use probe_host_interface::{HostOrder, OrderIntent};
@@ -4686,13 +4683,12 @@ mod tests {
         assert!(core.missions().is_empty());
     }
 
-    // ── Console orders (④-d): the operator's own submit path ────────────────
+    // ── Console orders: the operator's own submit path ──────────────────────
 
     /// The console command path stands a software update up exactly as the
     /// host-drain path does — same missions, one pinned per target — but the
     /// ledger records the order as `Console`, not whatever upstream happens to
-    /// be attached (B27). Proves the extracted `process_order` is one body for
-    /// two callers (#146).
+    /// be attached. Proves `process_order` is one body for two callers.
     #[test]
     fn a_console_software_update_is_accepted_and_recorded_as_console() {
         use probe_host_interface::{HostOrder, OrderIntent};
@@ -4728,8 +4724,8 @@ mod tests {
 
     /// A console software update naming a robot the fleet does not have comes
     /// back `Rejected(UnknownRobot)` **from the call itself** — that synchronous
-    /// verdict is what lets the dialog show the refusal in place (④-d), not a
-    /// tick later through the live feed.
+    /// verdict is what lets the dialog show the refusal in place, not a tick
+    /// later through the live feed.
     #[test]
     fn a_console_software_update_naming_an_unknown_robot_is_rejected() {
         use probe_host_interface::{HostOrder, OrderIntent};
@@ -4792,9 +4788,8 @@ mod tests {
     }
 
     /// When a robot reaches its service point and is held, the tick emits an
-    /// update-ready signal for Solution — **once** (TASK-064 ④-c-①). No signal
-    /// while it is still driving there, and none repeated while its hold task
-    /// waits to be confirmed.
+    /// update-ready signal for Solution — **once**. No signal while it is still
+    /// driving there, and none repeated while its hold task waits to be confirmed.
     #[test]
     fn a_parked_robot_signals_solution_once() {
         use probe_host_interface::{HostOrder, OrderIntent};
@@ -4855,10 +4850,10 @@ mod tests {
         );
     }
 
-    /// The completion loopback (TASK-064 ④-c-③): once Solution reports the update
-    /// installed, the fleet releases the hold — the `software-update` task
-    /// completes, the mission finishes, and the pin drops so the robot is back in
-    /// the pool. The reverse of the readiness signal.
+    /// The completion loopback: once Solution reports the update installed, the
+    /// fleet releases the hold — the `software-update` task completes, the mission
+    /// finishes, and the pin drops so the robot is back in the pool. The reverse
+    /// of the readiness signal.
     #[test]
     fn an_installed_update_releases_the_hold_and_returns_the_robot() {
         use probe_host_interface::{HostOrder, OrderIntent};
@@ -4979,12 +4974,12 @@ mod tests {
     }
 
     /// A dictated sequence is judged by what it will demand, not by navigation
-    /// alone (#127).
+    /// alone.
     ///
-    /// Found in the real environment: a fleet with no `load_handling` **took**
-    /// every `pick` order and then never dispatched one — no refusal, no
-    /// failure, nothing for the upstream to act on. That is the silence
-    /// ADR-034 set out to end, arriving by a different door.
+    /// Without this, a fleet with no `load_handling` would **take** every `pick`
+    /// order and then never dispatch one — no refusal, no failure, nothing for
+    /// the upstream to act on. That is the silence ADR-034 sets out to end,
+    /// arriving by a different door.
     #[test]
     fn a_pick_order_is_refused_when_no_robot_can_handle_loads() {
         let mut core = core_with_world();
@@ -5060,8 +5055,8 @@ mod tests {
         assert_eq!(core.missions().len(), 1);
     }
 
-    /// 작업지시서는 능력으로 판정된다 (#132 Master) — 이송이 되는 플릿이라도
-    /// `work_instruction_execution` 이 없으면 건네지 않는다.
+    /// A work instruction is judged by capability: even a fleet that can
+    /// transport is not handed one without `work_instruction_execution`.
     #[test]
     fn a_work_instruction_order_is_refused_by_a_transport_only_fleet() {
         let mut core = core_with_world();
@@ -5112,8 +5107,8 @@ mod tests {
         assert_eq!(core.missions().len(), 1);
     }
 
-    /// 발행 모드 A asks for navigation and nothing else — the fix must not
-    /// narrow what already worked.
+    /// An order with no dictated steps asks for navigation and nothing else —
+    /// the step-based check must not narrow what already worked.
     #[test]
     fn a_mode_a_order_still_needs_only_navigation() {
         assert_eq!(
@@ -5122,8 +5117,8 @@ mod tests {
         );
     }
 
-    /// `localized` finally has a consumer (A4-a): a robot that has never
-    /// reported is not standing at the origin, it is nowhere we can route from.
+    /// A robot that has never localized is not standing at the origin; it is
+    /// nowhere we can route from.
     #[test]
     fn an_order_is_refused_while_no_robot_knows_where_it_is() {
         let mut core = core_with_world();
@@ -5168,10 +5163,10 @@ mod tests {
         );
     }
 
-    /// The intake guard is the runner's to size (ADR-043 ⑥, #135): a core told
-    /// to hold one live order refuses the second as `QueueOverflow`, and an
-    /// identical submission sails in once the guard is raised — at 300 robots a
-    /// fixed 200 would refuse ordinary load exactly this way.
+    /// The intake guard is the runner's to size (ADR-043): a core told to hold
+    /// one live order refuses the second as `QueueOverflow`, and an identical
+    /// submission sails in once the guard is raised — a fixed guard smaller than
+    /// the fleet would refuse ordinary load exactly this way.
     #[test]
     fn the_live_order_guard_is_sized_by_the_runner() {
         let mut core = core_with_world();
@@ -5190,7 +5185,7 @@ mod tests {
         core.begin_tick(&[input(robot, 0.0, 0.0, true)]);
         assert_eq!(refusal(&host, "MES-Q2"), HostRejectionReason::QueueOverflow);
 
-        // 음성 대조: raise the guard and the same next order is taken.
+        // Negative control: raise the guard and the same next order is taken.
         core.set_max_live_orders(DEFAULT_MAX_LIVE_ORDERS);
         host.submit(probe_host_interface::HostOrder::new(
             "MES-Q3", "M", "B", "pallet",
@@ -5256,24 +5251,25 @@ mod tests {
             decision.interrupts[0].interrupt,
             Interrupt::CancelTask { task_id } if task_id == task
         ));
-        // 이송에서 운반물의 위치가 판단 기준이다 — 취소된 주문의 짐이 누구에게
-        // 실려 있는지를 이벤트가 직접 말해야 운영자가 찾아다니지 않는다.
+        // In a transport the payload's location is what matters — the event must
+        // say which robot the cancelled order's load is on, so the operator does not
+        // have to go looking.
         assert!(
             core.event_log().events().iter().any(|e| matches!(
                 e,
                 ProbeEvent::OrderCancelled { robot_id: Some(id), .. } if *id == robot.to_string()
             )),
-            "취소 이벤트가 운반 로봇을 지목해야 한다"
+            "the cancel event must name the carrying robot"
         );
         // The mission's own resolution must not overwrite the cancelled order
         // with a failure — the operator asked for this, it did not go wrong.
         assert_eq!(core.orders()[0].order().state(), OrderState::Cancelled);
     }
 
-    /// ADR-051 D2 — after a reconnect the fleet holds the task but has lost the
-    /// `task_robot` binding (it lives only in memory, built at `confirm_dispatch`).
-    /// A robot re-reporting the task it drives must let the fleet re-pin it, while
-    /// never moving a binding the fleet already has.
+    /// After a reconnect the fleet holds the task but has lost the `task_robot`
+    /// binding (it lives only in memory, built at `confirm_dispatch`). A robot
+    /// re-reporting the task it drives must let the fleet re-pin it, while never
+    /// moving a binding the fleet already has. See ADR-051.
     #[test]
     fn a_robot_report_reconstructs_a_lost_binding() {
         let mut core = core_with_world();
@@ -5314,10 +5310,10 @@ mod tests {
         );
     }
 
-    /// ADR-051 D2 S1 — the wiring end to end: a robot reporting the task it drives
-    /// (through its state snapshot, `RobotInput::reported_task`) makes `begin_tick`
-    /// reconstruct the `task_robot` binding lost on a reconnect, with no dispatch
-    /// the fleet no longer remembers sending.
+    /// The wiring end to end: a robot reporting the task it drives (through its
+    /// state snapshot, `RobotInput::reported_task`) makes `begin_tick` reconstruct
+    /// the `task_robot` binding lost on a reconnect, with no dispatch the fleet no
+    /// longer remembers sending. See ADR-051.
     #[test]
     fn begin_tick_reconstructs_a_binding_from_a_robot_report() {
         let mut core = core_with_world();
@@ -5344,12 +5340,12 @@ mod tests {
         );
     }
 
-    /// ADR-051 D2 S3 — a robot's recovery report reconstructs mission **progress**,
-    /// not just the binding. A fan-in mission (T3 waits on both T1 and T2) is the
-    /// case an explicit completed-list handles and inference from the executing
-    /// task alone cannot: "executing T3" does not say which of the two parallel
-    /// legs finished. The robot names both, so the fleet advances the frontier,
-    /// pins the leg in progress, and does not re-run the finished ones.
+    /// A robot's recovery report reconstructs mission **progress**, not just the
+    /// binding. A fan-in mission (T3 waits on both T1 and T2) is the case an
+    /// explicit completed-list handles and inference from the executing task alone
+    /// cannot: "executing T3" does not say which of the two parallel legs
+    /// finished. The robot names both, so the fleet advances the frontier, pins
+    /// the leg in progress, and does not re-run the finished ones. See ADR-051.
     #[test]
     fn a_robot_report_reconstructs_fan_in_mission_progress() {
         let mut core = core_with_world();
@@ -5405,10 +5401,10 @@ mod tests {
         );
     }
 
-    /// ADR-051 D1 S4 — under `FleetPersist` the ledger, missions, and bindings
-    /// survive a restart: a fresh core sharing the same store restores them. The
-    /// in-memory stub stands in for a durable adapter; it outlives the first core
-    /// within this test the way a real store outlives the process.
+    /// Under `FleetPersist` the ledger, missions, and bindings survive a restart:
+    /// a fresh core sharing the same store restores them. The in-memory stub
+    /// stands in for a durable adapter; it outlives the first core within this
+    /// test the way a real store outlives the process. See ADR-051.
     #[test]
     fn fleet_persist_restores_the_ledger_across_a_rebuild() {
         let store = crate::persist::InMemoryPersist::new();
@@ -5443,12 +5439,13 @@ mod tests {
         );
     }
 
-    /// ADR-052 §6.1 — under `FleetPersist`, a full-fidelity (conduit) robot's
-    /// binding is **not** stored: it re-reports its executing task after a
-    /// restart, so the binding self-recovers (S1/S2). Storing it would be a
-    /// second, staler copy. The order and mission structure are still persisted
-    /// (they do not self-recover). A lossy VDA5050-tier robot's binding *is*
-    /// stored — that contrast is the rebuild test above (its robot is nav-only).
+    /// Under `FleetPersist`, a full-fidelity (conduit) robot's binding is **not**
+    /// stored: it re-reports its executing task after a restart, so the binding
+    /// self-recovers. Storing it would be a second, staler copy. The order and
+    /// mission structure are still persisted (they do not self-recover). A lossy
+    /// VDA5050-tier robot's binding *is* stored — that contrast is
+    /// `fleet_persist_restores_the_ledger_across_a_rebuild` (its robot is
+    /// nav-only). See ADR-052.
     #[test]
     fn a_full_fidelity_robots_binding_is_not_persisted() {
         use crate::persist::PersistPort;
@@ -5485,7 +5482,7 @@ mod tests {
     }
 
     /// The default `UpstreamResubmit` persists nothing, and restore is a no-op —
-    /// the fleet leans on the upstream re-submitting, not on a store (ADR-051 D1).
+    /// the fleet leans on the upstream re-submitting, not on a store (ADR-051).
     #[test]
     fn upstream_resubmit_persists_nothing() {
         let store = crate::persist::InMemoryPersist::new();
@@ -5519,7 +5516,7 @@ mod tests {
         assert!(host.status_of("never-existed").is_none());
     }
 
-    /// 발행 모드 A produces the two legs the transport needs, in order.
+    /// A transport order with no dictated steps becomes its two legs, in order.
     #[test]
     fn an_order_becomes_a_two_leg_transport_mission() {
         let mut core = core_with_world();
@@ -5532,7 +5529,7 @@ mod tests {
         assert_eq!(tasks[1].target(), Some("B"));
     }
 
-    // ── 기한 초과 (TASK-066 ③-a) ─────────────────────────────────────────
+    // ── Exposure deadline ───────────────────────────────────────────────────
 
     /// The tick period is 200 ms, so a 1 s exposure limit is crossed on the
     /// sixth tick (intake stamps at 200 ms, deadline 1200 ms). Ticking without
@@ -5570,12 +5567,12 @@ mod tests {
         // The ProbeEvent lane files it under OrderFailed (no deadline variant),
         // the same way a partial order does — the precise state rides the report.
         assert!(event_names(&core).contains(&"OrderFailed"));
-        // ③-b: an overrun raises a Danger operator alarm alongside it.
+        // An overrun raises a Danger operator alarm alongside it.
         assert!(
             core.event_log().events().iter().any(|e| matches!(e,
                 ProbeEvent::AlarmRaised { alarm_code, grade, .. }
                     if alarm_code == "order_deadline_exceeded" && grade == "Danger")),
-            "기한 초과는 Danger 알람을 올린다"
+            "a deadline overrun raises a Danger alarm"
         );
         assert!(
             core.missions().iter().all(|m| m.state().is_terminal()),
@@ -5583,7 +5580,7 @@ mod tests {
         );
     }
 
-    /// A failed order raises a Warning operator alarm (③-b) — less urgent than a
+    /// A failed order raises a Warning operator alarm — less urgent than a
     /// deadline overrun, but the operator must still notice work that did not
     /// complete.
     #[test]
@@ -5617,12 +5614,12 @@ mod tests {
             core.event_log().events().iter().any(|e| matches!(e,
                 ProbeEvent::AlarmRaised { alarm_code, grade, .. }
                     if alarm_code == "order_failed" && grade == "Warning")),
-            "실패한 주문은 Warning 알람을 올린다"
+            "a failed order raises a Warning alarm"
         );
     }
 
     /// A completed order raises no alarm — an alarm on success would train the
-    /// operator to ignore the 알람 chip.
+    /// operator to ignore the alarm chip.
     #[test]
     fn a_completed_order_raises_no_alarm() {
         let mut core = core_with_world();
@@ -5662,7 +5659,7 @@ mod tests {
         assert_eq!(core.orders()[0].order().state(), OrderState::Completed);
         assert!(
             !event_names(&core).contains(&"AlarmRaised"),
-            "완료된 주문은 알람을 올리지 않는다"
+            "a completed order raises no alarm"
         );
     }
 
