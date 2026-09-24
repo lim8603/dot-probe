@@ -1,5 +1,4 @@
-//! Job templates — the step sequence a `JobTemplate` order expands into
-//! (TASK-064 ④-b-①).
+//! Job templates — the step sequence a `JobTemplate` order expands into.
 //!
 //! An order carries *what the upstream wants* (`OrderIntent::JobTemplate`); the
 //! steps live in a template the fleet was handed at `InitFleet`, alongside the
@@ -9,19 +8,19 @@
 //! runs.
 //!
 //! The registry is master data **delivered, not authored here**: a template's
-//! CRUD lives in Solution (`job_templates`, migration 0018). The fleet reads it
-//! the same way it reads the robot roster — a `JobTemplate` order for a template
+//! CRUD lives in Solution (the `job_templates` table). The fleet reads it the
+//! same way it reads the robot roster — a `JobTemplate` order for a template
 //! the fleet was never handed is refused, not silently planned as nothing.
 //!
 //! Steps are [`HostOrderStep`] because expansion feeds the boundary: the
-//! expanded sequence takes the exact path an upstream's dictated steps do
-//! (발행 모드 B), so no per-kind branch survives past intake.
+//! expanded sequence takes the exact path an upstream's dictated steps do, so
+//! no per-kind branch survives past intake.
 
 use std::collections::{BTreeMap, HashMap};
 
 use probe_host_interface::HostOrderStep;
 
-/// A job template ("작업양식") — an ordered step sequence whose targets may hold
+/// A job template — an ordered step sequence whose targets may hold
 /// `{placeholder}` tokens the order fills.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct JobTemplate {
@@ -36,7 +35,7 @@ impl JobTemplate {
     }
 }
 
-/// Why a job template could not be expanded into steps (TASK-064 ④-b-①).
+/// Why a job template could not be expanded into steps.
 ///
 /// Two distinct faults, not one: the upstream's fix differs — register the
 /// template vs supply the missing value — so each maps to its own
@@ -174,7 +173,7 @@ mod tests {
         ])
     }
 
-    /// The whole point: the same course, run *"오늘은 STK-01 에서"*.
+    /// The whole point: the same course, run "at STK-01 today".
     #[test]
     fn a_template_expands_with_its_bindings() {
         let registry = TemplateRegistry::from_templates([("JT-01".to_owned(), course())]);

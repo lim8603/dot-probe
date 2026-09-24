@@ -1,5 +1,5 @@
 //! Payload exposure deadlines — the maximum time a payload type may stay
-//! exposed before its order is judged overdue (TASK-066 ③-a).
+//! exposed before its order is judged overdue.
 //!
 //! A transport order carries a `payload_type` (`OrderIntent::Transport`). Some
 //! payloads spoil, cool, or breach a quality window if they ride too long — a

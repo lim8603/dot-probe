@@ -1,4 +1,4 @@
-//! The live `enabled` layer as the fleet holds it (ADR-068, TASK-179 S1).
+//! The live `enabled` layer as the fleet holds it.
 //!
 //! `enabled` has two layers. The **design value** rides in on the world IR —
 //! on zones, equipments, ports, nodes and links — and changes only at a
@@ -10,14 +10,14 @@
 //! otherwise.** That is the whole rule, and it is why removing an override is
 //! how an object goes back to its design value rather than a second verb.
 //!
-//! Robots are the one kind with no design layer (결정 3): they reach a solution
-//! by assignment, not by layout, so `enabled` for a robot is the override or
-//! nothing — and "nothing" means available.
+//! Robots are the one kind with no design layer: they reach a solution by
+//! assignment, not by layout, so `enabled` for a robot is the override or
+//! nothing — and "nothing" means available. See ADR-068.
 
 use std::collections::HashMap;
 
-/// The six objects an override may name (ADR-068 결정 3), as the wire spells
-/// them. Solution-side vocabulary and DB CHECK use the same six strings.
+/// The six objects an override may name, as the wire spells them. The
+/// Solution-side vocabulary and the DB CHECK constraint use the same six strings.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum OverrideKind {
     Zone,
@@ -96,15 +96,15 @@ impl Overrides {
     }
 
     /// Whether a robot may be given work. Robots have no design layer, so an
-    /// absent override means available (결정 3).
+    /// absent override means available.
     #[must_use]
     pub fn robot_available(&self, robot_id: &str) -> bool {
         self.effective(OverrideKind::Robot, robot_id, true)
     }
 
-    /// How many overrides are in force — the console's "지금 꺼진 것 n" counts
-    /// the off ones, this counts all of them (an override may switch something
-    /// back *on*).
+    /// How many overrides are in force. The console's "currently off" count
+    /// covers only the off ones; this counts all of them (an override may switch
+    /// something back *on*).
     #[must_use]
     pub fn len(&self) -> usize {
         self.set.len()
@@ -167,18 +167,18 @@ mod tests {
     #[test]
     fn an_override_wins_and_its_absence_falls_back() {
         let ov = Overrides::from_wire([("link", "L1", false), ("node", "N9", true)]);
-        // 꺼진 것 — 설계값이 켜짐이어도 오버라이드가 이긴다.
+        // Switched off: the override wins even when the design value is on.
         assert!(!ov.effective(OverrideKind::Link, "L1", true));
-        // **되살린 것** — 오버라이드는 끄기 전용이 아니다(결정 1).
+        // Switched back on: an override is not only for turning things off.
         assert!(ov.effective(OverrideKind::Node, "N9", false));
-        // 없으면 설계값 그대로.
+        // No override: the design value stands.
         assert!(ov.effective(OverrideKind::Link, "L2", true));
         assert!(!ov.effective(OverrideKind::Link, "L3", false));
     }
 
     #[test]
     fn kinds_do_not_collide_on_a_shared_id() {
-        // 존과 노드가 같은 id 문자열을 쓸 수 있다 — 키는 종류를 포함한다.
+        // A zone and a node may share an id string, so the key includes the kind.
         let ov = Overrides::from_wire([("zone", "A", false)]);
         assert!(!ov.effective(OverrideKind::Zone, "A", true));
         assert!(
@@ -197,7 +197,7 @@ mod tests {
     #[test]
     fn a_diff_says_what_a_snapshot_changed() {
         let before = Overrides::from_wire([("link", "L1", false), ("node", "N1", false)]);
-        // L1 은 그대로, N1 은 되살아났고, P1 이 새로 꺼졌다.
+        // L1 is unchanged, N1 is switched back on, and P1 is newly off.
         let after = Overrides::from_wire([
             ("link", "L1", false),
             ("node", "N1", true),
@@ -208,7 +208,7 @@ mod tests {
         assert_eq!(diff.updated, 1);
         assert_eq!(diff.removed, 0);
 
-        // 지우면 설계값으로 돌아간다 — 그것이 이 축의 removed 다.
+        // Clearing returns objects to their design value; that is what `removed` counts.
         let cleared = before.diff(&Overrides::default());
         assert_eq!(cleared.removed, 2);
         assert!(cleared.added == 0 && cleared.updated == 0);

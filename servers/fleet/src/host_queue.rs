@@ -1,15 +1,14 @@
-//! In-process intake buffer between an inbound adapter and the Fleet tick
-//! (TASK-066 ①).
+//! In-process intake buffer between an inbound adapter and the Fleet tick.
 //!
 //! The upstream system *calls us* (gRPC `OrderService`, or REST for a customer
 //! MES), but [`HostInterfacePort`] is a **pull** contract — the Fleet drains it
 //! on its own tick so the arrival instant is the Fleet's clock reading, not the
-//! caller's (#122: 내 시스템이 측정한 시간이 권위). [`QueuedHost`] is the seam
-//! between those two directions: the handler pushes, the tick pulls.
+//! caller's: the time our own system measured is the authority. [`QueuedHost`]
+//! is the seam between those two directions: the handler pushes, the tick pulls.
 //!
 //! It also holds the last status the Fleet reported per order, which is what
 //! answers `GetOrderStatus` — without it the upstream could submit but never
-//! learn what happened, and the 대조 view would have nothing to compare.
+//! learn what happened, and the reconciliation view would have nothing to compare.
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
@@ -47,8 +46,8 @@ struct State {
     cancelling: Vec<String>,
     /// Latest reported status per upstream identifier.
     status: HashMap<String, OrderStatusReport>,
-    /// How many orders were handed in — the upstream-side count the 대조 view
-    /// checks the Fleet's own against.
+    /// How many orders were handed in — the upstream-side count the
+    /// reconciliation view checks the Fleet's own against.
     submitted: u64,
 }
 
@@ -58,7 +57,7 @@ impl QueuedHost {
     /// `system` is a parameter rather than a constant because this queue is not
     /// order-sim's alone — any inbound adapter that wants the Fleet to drain it
     /// on the tick pushes here. Whoever stands one up says who it speaks for,
-    /// and that declaration is what the ledger stamps on the orders (#140).
+    /// and that declaration is what the ledger stamps on the orders.
     #[must_use]
     pub fn new(host_id: impl Into<String>, system: HostSystem) -> Self {
         Self {
@@ -69,17 +68,17 @@ impl QueuedHost {
         }
     }
 
-    /// Hand an order in (called by the inbound adapter).
+    /// Hands an order in.
     pub fn submit(&self, order: HostOrder) {
         let mut state = self.lock();
         state.submitted += 1;
         state.pending.push(order);
     }
 
-    /// Hand a withdrawal in (called by the inbound adapter).
+    /// Hands a withdrawal in.
     ///
     /// Not counted: a cancellation is not a publication, and folding it into
-    /// `submitted` would make the 대조 view's two sides disagree by design.
+    /// `submitted` would make the reconciliation view's two sides disagree by design.
     pub fn cancel(&self, external_id: impl Into<String>) {
         self.lock().cancelling.push(external_id.into());
     }
@@ -238,7 +237,7 @@ mod tests {
     }
 
     /// A cancellation is not a publication: counting it would make the two
-    /// sides of the 대조 view disagree by construction.
+    /// sides of the reconciliation view disagree by construction.
     #[test]
     fn cancelling_does_not_move_the_submitted_count() {
         let host = QueuedHost::new("order-sim", HostSystem::Simulator);

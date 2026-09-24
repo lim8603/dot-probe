@@ -15,23 +15,14 @@
 //! # `std::mpsc` → async bridge
 //!
 //! [`FleetInterfacePort`](probe_fleet_interface::FleetInterfacePort) is
-//! synchronous (`std::sync::mpsc`). For the MVP each Actor **polls** its port on
-//! a sub-tick interval ([`DEFAULT_POLL_DT_MS`]) via the existing synchronous
+//! synchronous (`std::sync::mpsc`). Each Actor **polls** its port on a sub-tick
+//! interval ([`DEFAULT_POLL_DT_MS`]) via the synchronous
 //! [`RobotSession::reconcile`], then republishes onto the async channels. This
 //! keeps the decision core unchanged and spawns **zero** blocking threads
-//! (ADR-015 §5 resource rationale). The planned evolution — polling →
-//! per-robot `spawn_blocking` `recv()` (latency-minimal, re-introduces the
-//! per-robot blocking thread §5 avoids) → an async-native push port (removes
-//! the bridge entirely; a separate ADR, as it changes the ADR-001/006 port
-//! contract) — and the trigger for each step are recorded in
-//! `.cowork/06_evolution/knowledge_base.md` (insight #8).
-//!
-//! # Scope (TASK-049 async slice)
-//!
-//! Implemented: per-robot Actor + async run loop + the Fast Path **seam**
-//! (safety events are routed immediately and recorded). Deferred to follow-ups:
-//! planner/traffic in-tick auto-wiring, and the WebSocket/gRPC/Redis edges
-//! (TASK-050+).
+//! (ADR-015 §5). The alternatives trade differently: a per-robot
+//! `spawn_blocking` `recv()` cuts latency but brings back a blocking thread per
+//! robot, and an async-native push port removes the bridge entirely but changes
+//! the port contract (ADR-001/006).
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
@@ -68,8 +59,7 @@ const SAFETY_BUFFER: usize = 256;
 /// Bound on how long an interrupt send may wait on a saturated Actor command
 /// channel. An Actor drains its channel every poll (≤ [`DEFAULT_POLL_DT_MS`]),
 /// so a buffer that stays full this long means the Actor is wedged — and an
-/// unbounded `send().await` there would wedge the caller's loop with it
-/// (#071 review note).
+/// unbounded `send().await` there would wedge the caller's loop with it.
 const INTERRUPT_SEND_TIMEOUT: Duration = Duration::from_secs(1);
 
 /// What kind of safety-critical condition the Fast Path observed.
@@ -77,7 +67,7 @@ const INTERRUPT_SEND_TIMEOUT: Duration = Duration::from_secs(1);
 pub enum SafetyKind {
     /// The robot entered an emergency stop.
     EmergencyStop,
-    /// The robot's session lost contact (channel closed). *(seam — not yet wired)*
+    /// The robot's session lost contact (channel closed). Nothing raises this kind yet.
     ConnectionLost,
 }
 
@@ -123,7 +113,7 @@ pub struct RobotActorHandle {
     serial_number: Option<String>,
     capabilities: Capabilities,
     /// What the adapter reported at registration, kept so a withdrawn
-    /// declaration has something to fall back to (ADR-039 ④).
+    /// declaration has something to fall back to. See ADR-039.
     reported_capabilities: Capabilities,
     report_rx: watch::Receiver<RobotReport>,
     command_tx: mpsc::Sender<Command>,
@@ -177,8 +167,8 @@ struct RobotActor {
     poll_dt_ms: u64,
     /// Last observed fault, for rising-edge detection.
     ///
-    /// Watches the fault axis, not the mode (TASK-166): an emergency stop is an
-    /// abnormality the robot reports, and the mode axis can no longer express one.
+    /// Watches the fault axis, not the mode: an emergency stop is an abnormality
+    /// the robot reports as a fault, not an operating mode.
     last_fault: RobotFaultState,
 }
 
@@ -209,8 +199,8 @@ impl RobotActor {
                         // fresh safety event (which would re-broadcast in a loop).
                         self.last_fault = RobotFaultState::EmergencyStop;
                     }
-                    // Fail-safe: if we lagged past the safety bus, assume the
-                    // worst and emergency-stop this robot rather than fail open.
+                    // Fail-safe: if we lagged past the safety bus, assume the worst and hand
+                    // this robot's adapter an emergency stop rather than fail open.
                     Err(broadcast::error::RecvError::Lagged(_)) => {
                         let _ = self.session.interrupt(&Interrupt::EmergencyStop);
                         self.last_fault = RobotFaultState::EmergencyStop;
@@ -242,8 +232,8 @@ impl RobotActor {
         self.last_fault = fault;
 
         for event in events {
-            // try_send: events are bounded; on overflow the tick is far behind
-            // and dropping the oldest signal is acceptable for the MVP.
+            // try_send: events are bounded; on overflow the tick is far behind and
+            // this event is dropped (the queued older ones are kept).
             let _ = self.events_tx.try_send((robot_id, event));
         }
 
@@ -256,7 +246,7 @@ impl RobotActor {
 }
 
 /// The asynchronous Fleet runtime: a shared [`FleetCore`] plus one
-/// [`RobotActor`] per robot, driven by a 5 Hz tick (ADR-015 §1–§5).
+/// `RobotActor` per robot, driven by a 5 Hz tick (ADR-015 §1–§5).
 pub struct FleetRuntime {
     core: FleetCore,
     handles: Vec<RobotActorHandle>,
@@ -281,12 +271,12 @@ pub struct FleetRuntime {
     /// apply. Kept flat because registration looks a robot up by serial and
     /// does not care who declared it.
     declared_capabilities: HashMap<String, Capabilities>,
-    /// One roster per owner. A site is divided among solutions (ADR-039 ③), so
+    /// One roster per owner. A site is divided among solutions (ADR-039), so
     /// a fleet can hold several, and a whole-snapshot replacement must replace
     /// **its own** — otherwise one solution's empty roster recalls another's
     /// robots, which is precisely what the recall must not do.
     rosters: HashMap<String, OwnedRoster>,
-    /// Where update-ready signals go on their way to Solution (TASK-064 ④-c-①).
+    /// Where update-ready signals go on their way to Solution.
     /// Fire-and-forget and optional: a fleet with no Solution wired simply drops
     /// them, and a send never blocks the tick (the direction is a report, not a
     /// gate). The concrete gRPC sender lives in `serve`; the runtime only knows
@@ -299,7 +289,7 @@ pub struct FleetRuntime {
 #[derive(Debug, Default)]
 struct OwnedRoster {
     /// Content hash of `declarations`, so re-sending an unchanged roster costs
-    /// nothing (ADR-039 ②). Forgotten on restart, which is exactly right — the
+    /// nothing (ADR-039). Forgotten on restart, which is exactly right — the
     /// next sync then carries everything.
     hash: Option<String>,
     declarations: HashMap<String, Capabilities>,
@@ -308,13 +298,13 @@ struct OwnedRoster {
 /// One robot's commissioned identity, as `InitFleet` delivers it (ADR-038).
 #[derive(Debug, Clone)]
 pub struct RobotDeclaration {
-    /// Master-data serial — the join key to a registered robot (B3).
+    /// Master-data serial — the join key to a registered robot.
     pub serial_number: String,
     /// What the operator declared this robot can do.
     pub capabilities: Capabilities,
 }
 
-/// What a roster snapshot did to the fleet's commissioned truth (ADR-039 ②).
+/// What a roster snapshot did to the fleet's commissioned truth (ADR-039).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct RosterOutcome {
     /// `false` = the hash matched and nothing was touched.
@@ -380,10 +370,10 @@ impl FleetRuntime {
         }
     }
 
-    /// Route update-ready signals (TASK-064 ④-c-①) to `tx`. The serve layer
-    /// owns the other end: a task that drains it and calls Solution's
-    /// `FleetSignalService`. Without this, signals are dropped — a runner with no
-    /// Solution neither knows nor needs the address.
+    /// Route update-ready signals to `tx`. The serve layer owns the other end: a
+    /// task that drains it and calls Solution's `FleetSignalService`. Without this,
+    /// signals are dropped — a runner with no Solution neither knows nor needs the
+    /// address.
     #[must_use]
     pub fn with_signal_sink(mut self, tx: mpsc::UnboundedSender<UpdateReadySignal>) -> Self {
         self.signal_tx = Some(tx);
@@ -448,7 +438,7 @@ impl FleetRuntime {
         // owner still declares it. It is *not* deregistered: a robot can be
         // absent from every roster and still work here (a unit lent from
         // another floor), so absence cannot mean "stop commanding"
-        // (ADR-039 ③, fourth row).
+        // (ADR-039).
         self.declared_capabilities = self
             .rosters
             .values()
@@ -495,8 +485,8 @@ impl FleetRuntime {
     }
 
     /// Configure the topology **including the site's ports**, so an order may
-    /// name a port as its endpoint and the fleet resolves it to the 접점 노드
-    /// (Master #132). See [`with_world`](Self::with_world).
+    /// name a port as its endpoint and the fleet resolves it to the port's contact
+    /// node. See [`with_world`](Self::with_world).
     #[must_use]
     pub fn with_world_and_ports(
         mut self,
@@ -508,9 +498,9 @@ impl FleetRuntime {
         self
     }
 
-    /// Configure the topology including the placements the ports belong to, so
-    /// a placement that is out of service takes its ports with it (ADR-068
-    /// 결정 4). See [`with_world_and_ports`](Self::with_world_and_ports).
+    /// Configure the topology including the equipment the ports belong to, so
+    /// equipment that is out of service takes its ports with it (ADR-068).
+    /// See [`with_world_and_ports`](Self::with_world_and_ports).
     #[must_use]
     pub fn with_world_ports_and_equipment(
         mut self,
@@ -540,9 +530,9 @@ impl FleetRuntime {
         self.core.overrides()
     }
 
-    /// Configure the job templates a `JobTemplate` order expands into (TASK-064
-    /// ④-b-①). Builder form for wiring; the in-place [`set_templates`] is what
-    /// `InitFleet` reaches through the tick task.
+    /// Configure the job templates a `JobTemplate` order expands into.
+    /// Builder form for wiring; the in-place [`set_templates`] is what `InitFleet`
+    /// reaches through the tick task.
     ///
     /// [`set_templates`]: Self::set_templates
     #[must_use]
@@ -552,20 +542,20 @@ impl FleetRuntime {
     }
 
     /// Install the job template snapshot in place — the tick task's
-    /// `SetTemplates` handler calls this (TASK-064 ④-b-①).
+    /// `SetTemplates` handler calls this.
     pub fn set_templates(&mut self, templates: crate::template::TemplateRegistry) {
         self.core.set_templates(templates);
     }
 
     /// Install the payload exposure deadlines in place — the tick task's
-    /// `SetPayloadDeadlines` handler calls this (TASK-066 ③-a).
+    /// `SetPayloadDeadlines` handler calls this.
     pub fn set_payload_deadlines(&mut self, deadlines: crate::payload_deadlines::PayloadDeadlines) {
         self.core.set_payload_deadlines(deadlines);
     }
 
     /// Release the hold on a robot whose software update Solution installed —
-    /// the tick task's `SoftwareUpdateInstalled` handler calls this (TASK-064
-    /// ④-c-③). `Ok(false)` when nothing was held for that (serial, release).
+    /// the tick task's `SoftwareUpdateInstalled` handler calls this. `Ok(false)`
+    /// when nothing was held for that (serial, release).
     ///
     /// # Errors
     /// The core's message if the matched hold task could not be released.
@@ -577,7 +567,7 @@ impl FleetRuntime {
         self.core.complete_software_update(robot_serial, release_id)
     }
 
-    /// Register a charge station the energy policy can reserve (TASK-104 Part D).
+    /// Register a charge station the energy policy can reserve.
     #[must_use]
     pub fn with_charger(mut self, charger: Box<dyn probe_charger::ChargerPort>) -> Self {
         self.core.register_charger(charger);
@@ -602,8 +592,8 @@ impl FleetRuntime {
     }
 
     /// Choose the restart-recovery policy and wire the durable store it saves to
-    /// (ADR-051 D1, TASK-170). The core saves at the end of every tick and the
-    /// serve binary calls [`restore`](Self::restore) once at startup.
+    /// (ADR-051). The core saves at the end of every tick and the serve binary
+    /// calls [`restore`](Self::restore) once at startup.
     pub fn set_persistence(
         &mut self,
         policy: crate::persist::RecoveryPolicy,
@@ -613,14 +603,14 @@ impl FleetRuntime {
     }
 
     /// Reload the order ledger, missions, and bindings from the durable store
-    /// (ADR-051 D1 `FleetPersist`). Call once at startup, after wiring the store
-    /// and before the tick loop spawns. A no-op unless persistence is wired with
-    /// `FleetPersist` and a snapshot was stored.
+    /// (ADR-051). Call once at startup, after wiring the store and before the tick
+    /// loop spawns. A no-op unless persistence is wired with `FleetPersist` and a
+    /// snapshot was stored.
     pub fn restore(&mut self) {
         self.core.restore();
     }
 
-    /// Size the live-order intake guard (`FLEET_MAX_LIVE_ORDERS`, #135).
+    /// Size the live-order intake guard (`FLEET_MAX_LIVE_ORDERS`).
     pub fn set_max_live_orders(&mut self, limit: usize) {
         self.core.set_max_live_orders(limit);
     }
@@ -698,7 +688,7 @@ impl FleetRuntime {
     }
 
     /// Snapshots paired with the master-data serial each robot was registered
-    /// as — the console's join key back to `robot_instances` (B3).
+    /// as — the console's join key back to `robot_instances`.
     ///
     /// Kept separate from [`robot_snapshots`](Self::robot_snapshots) because the
     /// serial is registration metadata, not reported state: folding it into the
@@ -717,19 +707,19 @@ impl FleetRuntime {
     }
 
     /// Robots inside a fleet-managed charge cycle (any stage), for the console
-    /// roster's 충전중 grouping.
+    /// roster's charging group.
     #[must_use]
     pub fn charging_robots(&self) -> Vec<Uuid> {
         self.core.charging_robots()
     }
 
-    /// The planned node chain for a robot's in-flight routed task (B11 fanout).
+    /// The planned node chain for a robot's in-flight routed task, for the fanout.
     #[must_use]
     pub fn route_of(&self, robot_id: Uuid) -> Option<&[String]> {
         self.core.route_of(robot_id)
     }
 
-    /// The robot a task is pinned to while in flight — event attribution (#119).
+    /// The robot a task is pinned to while in flight — used for event attribution.
     #[must_use]
     pub fn robot_of_task(&self, task: Uuid) -> Option<Uuid> {
         self.core.robot_of_task(task)
@@ -741,7 +731,7 @@ impl FleetRuntime {
         self.core.charger_occupants()
     }
 
-    /// Zone occupancy/reservation states for the fanout (B11).
+    /// Zone occupancy/reservation states for the fanout.
     #[must_use]
     pub fn zone_states(&self, positions: &[(Uuid, f64, f64)]) -> Vec<crate::fleet_core::ZoneState> {
         self.core.zone_states(positions)
@@ -759,14 +749,14 @@ impl FleetRuntime {
         self.core.orders()
     }
 
-    /// Standing active alarms across the fleet (B20 · ADR-054) — the always-on
-    /// alarm panel's source.
+    /// Standing active alarms across the fleet (ADR-054) — the always-on alarm
+    /// panel's source.
     pub fn active_alarms(&self) -> impl Iterator<Item = &probe_alarm::Alarm> {
         self.core.active_alarms()
     }
 
-    /// The highest active alarm grade for one robot, if any (B20 · ADR-054 D2) —
-    /// the per-robot roster tint the fanout joins onto each `RobotLive`.
+    /// The highest active alarm grade for one robot, if any (ADR-054) — the
+    /// per-robot roster tint the fanout joins onto each `RobotLive`.
     #[must_use]
     pub fn robot_alarm_grade(&self, robot_id: Uuid) -> Option<probe_alarm::AlarmGrade> {
         self.core.robot_alarm_grade(robot_id)
@@ -825,7 +815,7 @@ impl FleetRuntime {
 
     /// Send an interrupt to a robot's Actor (operator pause / cancel / estop →
     /// Fast Path, ADR-015 §10). Returns whether the command was delivered to the
-    /// Actor; the actual outcome arrives later as a task event (BR-002).
+    /// Actor; the actual outcome arrives later as a task event.
     pub async fn interrupt_robot(&self, robot_id: Uuid, interrupt: Interrupt) -> bool {
         let command_tx = self
             .handles
@@ -849,7 +839,7 @@ impl FleetRuntime {
         self.core.submit_mission(mission)
     }
 
-    /// Accept an upstream order, converting it to missions (TASK-066 ①).
+    /// Accept an upstream order, converting it to missions.
     ///
     /// # Errors
     /// Propagates the domain error if conversion or mission start fails.
@@ -865,7 +855,7 @@ impl FleetRuntime {
     /// task events — the shape [`FleetCore::begin_tick`] needs minus the per-tick
     /// event drain. The tick fills `task_events` in afterward; the console order
     /// path leaves them empty, because draining events here would steal them from
-    /// the next tick and admit reads robot state, not events.
+    /// the next tick and admission reads robot state, not events.
     fn robot_states(&self) -> Vec<RobotInput> {
         self.handles
             .iter()
@@ -891,12 +881,13 @@ impl FleetRuntime {
             .collect()
     }
 
-    /// Take one order the console operator submitted (TASK-064 ④-d) and return
-    /// the verdict synchronously, judged against the current robot states.
+    /// Take one order the console operator submitted and return the verdict
+    /// synchronously, judged against the current robot states.
     ///
     /// Unlike [`submit_order`](Self::submit_order) this runs the full admission
     /// (it is not "an operator saying take this" but an order that must clear the
-    /// same gate order-sim's do), stamped [`OrderSource::Console`](crate::order::OrderSource::Console).
+    /// same gate upstream orders do), stamped
+    /// [`OrderSource::Console`](crate::order::OrderSource::Console).
     pub fn submit_console_order(
         &mut self,
         order: probe_host_interface::HostOrder,
@@ -905,8 +896,8 @@ impl FleetRuntime {
         self.core.submit_console_order(order, &inputs)
     }
 
-    /// Cancel an active mission (ADR-015 §10), interrupting (`CancelTask`) any
-    /// robots executing its tasks (hard cancel).
+    /// Cancel an active mission (ADR-015 §10), sending `CancelTask` to the Actor
+    /// of every robot executing its tasks (hard cancel).
     ///
     /// # Errors
     /// Propagates [`crate::FleetDomainError`] (not found / already terminal).
@@ -953,10 +944,9 @@ impl FleetRuntime {
 
         let decision = self.core.begin_tick(&inputs);
 
-        // Hand any update-ready signals to Solution (TASK-064 ④-c-①). Non-blocking
-        // and best-effort: a closed or absent channel drops the signal rather than
-        // stalling the tick — the direction is a report, and ④-c-② will reconcile
-        // from the ledger, not from this send having succeeded.
+        // Hand any update-ready signals to Solution. Non-blocking and best-effort:
+        // a closed or absent channel drops the signal rather than stalling the tick —
+        // the direction is a report, not a gate.
         if let Some(tx) = &self.signal_tx {
             for signal in &decision.signals {
                 let _ = tx.send(signal.clone());
@@ -1057,11 +1047,17 @@ impl FleetRuntime {
 }
 
 /// The Fast Path loop (ADR-015 §1): the instant a safety event arrives it
-/// records the event and **immediately halts the whole fleet** by broadcasting
-/// an `EmergencyStop` to every Actor — bypassing the 5 Hz tick (fail-safe).
+/// records the event and broadcasts an `EmergencyStop` to every Actor —
+/// bypassing the 5 Hz tick (fail-safe). Each Actor hands it to its adapter's
+/// `interrupt`.
 ///
-/// A finer fault-isolation policy (stop only the affected zone, ADR-015 §11) and
-/// a World Model safety-layer / `EventLog` mirror are follow-ups.
+/// ⚠ Whether a robot actually stops is up to its adapter. The in-process stub
+/// applies it; the conduit adapter acknowledges interrupts without forwarding
+/// them to the robot, so a conduit robot keeps running.
+///
+/// The whole fleet is stopped, not only the affected zone (ADR-015 §11
+/// describes the finer isolation policy), and the event is kept in the
+/// runtime's safety log, not the `EventLog`.
 async fn fast_path_loop(
     mut safety_rx: mpsc::Receiver<SafetyEvent>,
     log: Arc<Mutex<Vec<SafetyEvent>>>,
@@ -1416,7 +1412,7 @@ mod tests {
         runtime.register_robot(RobotSession::new(Box::new(adapter)));
 
         // A few poll periods give the Actor time to step the sim (which emits a
-        // state update carrying the estop mode), observe it, and fire the Fast
+        // state update carrying the estop fault), observe it, and fire the Fast
         // Path.
         let poll = Duration::from_millis(DEFAULT_POLL_DT_MS + 10);
         for _ in 0..5 {

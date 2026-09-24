@@ -9,13 +9,13 @@ use serde_json::Value;
 use crate::error::FleetDomainError;
 use crate::ids::TaskId;
 
-/// Lifecycle state of a [`Task`] (`domain_model` Aggregate: Mission).
+/// Lifecycle state of a [`Task`].
 ///
 /// ```text
 /// Pending -> Assigned -> Dispatched -> InProgress -> Completed
 ///                                                 -> Failed -> Assigned (reassign)
-/// Assigned   -> Cancelled  (via interrupt, BR-FLT-03)
-/// InProgress -> Cancelled  (via interrupt, BR-FLT-03)
+/// Assigned   -> Cancelled  (via interrupt)
+/// InProgress -> Cancelled  (via interrupt)
 /// ```
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum TaskState {
@@ -62,7 +62,7 @@ impl TaskState {
 ///
 /// A task carries *what* to do (`task_type`, `target`, required capabilities,
 /// parameters) and its dependencies, but never *who* or *how* — robot, route,
-/// and algorithm are decided by plugins (BR-008).
+/// and algorithm are decided by plugins.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[allow(
     clippy::struct_field_names,
@@ -107,7 +107,7 @@ impl Task {
         self
     }
 
-    /// Require a capability for allocation (Capability-based, BR-FLT-02).
+    /// Require a capability for allocation.
     #[must_use]
     pub fn with_capability(mut self, capability: impl Into<String>) -> Self {
         self.required_capabilities
@@ -171,7 +171,7 @@ impl Task {
         self.state
     }
 
-    /// Build the dispatch payload sent to a robot adapter (ADR-001).
+    /// Build the dispatch payload sent to a robot adapter. See ADR-001.
     ///
     /// The orchestration `Task` is the durable entity; [`TaskSpec`] is the
     /// transport DTO derived from it at dispatch time.
@@ -182,10 +182,9 @@ impl Task {
             task_type: self.task_type.clone(),
             target: self.target.clone(),
             required_capabilities: self.required_capabilities.clone(),
-            // The task does not know its mission; the dispatch path sets the
-            // mission grouping, source, and upstream external id from the mission
-            // and order that own it (ADR-052 §4, `pending_task_spec`). The
-            // dependencies it does know.
+            // The task does not know its mission; the dispatch path sets the mission
+            // grouping, source, and upstream external id from the mission and order that
+            // own it. The dependencies it does know. See ADR-052 §4.
             mission_id: None,
             depends_on: self.depends_on.iter().map(TaskId::as_uuid).collect(),
             mission_source: None,
@@ -241,7 +240,7 @@ impl Task {
         self.transition(TaskState::Failed)
     }
 
-    /// Cancel an `Assigned` or `InProgress` task via an interrupt (BR-FLT-03).
+    /// Cancel an `Assigned` or `InProgress` task via an interrupt.
     ///
     /// # Errors
     /// Returns [`FleetDomainError::InvalidTaskTransition`] unless the task is
@@ -250,8 +249,8 @@ impl Task {
         self.transition(TaskState::Cancelled)
     }
 
-    /// Force this task's state from a robot's recovery report (ADR-051 D2,
-    /// TASK-170 S3), bypassing the transition FSM.
+    /// Force this task's state from a robot's recovery report, bypassing the
+    /// transition FSM. See ADR-051.
     ///
     /// The normal `assign`/`dispatch`/`start`/`complete` methods gate on
     /// [`TaskState::can_transition_to`] because the fleet is *choosing* the move.
@@ -323,11 +322,10 @@ impl TaskDag {
         // Validate acyclicity; the order itself is discarded here.
         dag.topological_order()?;
         // A non-linear DAG can only run on a robot that executes an arbitrary
-        // dependency graph — VDA5050's linear `sequenceId` cannot carry fan-in
-        // or fan-out (ADR-052 §D2, ADR-051 §D2). The structure declares the
-        // requirement: stamp `dag_execution` so the matcher (`can_perform`)
-        // gates it, refusing a VDA5050-tier robot that lacks it. A linear chain
-        // stays unstamped and attaches to any capable robot as before.
+        // dependency graph — VDA5050's linear `sequenceId` cannot carry fan-in or
+        // fan-out. The structure declares the requirement: stamp `dag_execution` so the
+        // capability matcher refuses a VDA5050-tier robot that lacks it. A linear chain
+        // stays unstamped and attaches to any capable robot. See ADR-052.
         if dag.is_nonlinear() {
             let cap = CapabilityId::new(capability::DAG_EXECUTION);
             for task in &mut dag.tasks {
@@ -619,7 +617,7 @@ mod tests {
     #[test]
     fn a_nonlinear_dag_requires_dag_execution_on_every_task() {
         // fan-in: a join task depends on two branches — VDA5050's linear
-        // sequenceId cannot express this (ADR-052 §D2).
+        // sequenceId cannot express this.
         let left = Task::new("navigate");
         let right = Task::new("navigate");
         let (l, r) = (left.id(), right.id());

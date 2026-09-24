@@ -20,14 +20,13 @@ pub enum OrderSource {
     /// Warehouse Management System.
     Wms,
     /// The Order Simulation server standing in for a real upstream system
-    /// (`servers/order-sim`, TASK-066).
+    /// (`servers/order-sim`).
     OrderSimulator,
-    /// An operator entered this order by hand at the fleet console (TASK-064
-    /// ④-d, B27). Not an upstream adapter — it arrives through the console's
-    /// own command path, so it never becomes `OrderSource::from(HostSystem)`
-    /// (that fallback would launder it into `OrderSimulator`). The ledger has
-    /// to be able to answer *"a person here entered this,"* which no
-    /// upstream-system value says.
+    /// An operator entered this order by hand at the fleet console. Not an
+    /// upstream adapter — it arrives through the console's own command path, so it
+    /// never becomes `OrderSource::from(HostSystem)` (that fallback would launder it
+    /// into `OrderSimulator`). The ledger has to be able to answer *"a person here
+    /// entered this,"* which no upstream-system value says.
     Console,
 }
 
@@ -46,8 +45,8 @@ impl From<probe_host_interface::HostSystem> for OrderSource {
 }
 
 impl OrderSource {
-    /// The wire vocabulary — **uppercase** (#140 Master decision), matching what
-    /// `proto/order.proto` `OrderStatus` already documented.
+    /// The wire vocabulary — **uppercase**, matching the values
+    /// `proto/order.proto` documents for `SubmitOrderRequest.order_source`.
     ///
     /// Explicit rather than `format!("{:?}")`: the Debug spelling is a Rust
     /// identifier that happens to be readable, and consumers were reading it as
@@ -64,15 +63,17 @@ impl OrderSource {
     }
 }
 
-/// Lifecycle state of an [`Order`] (`domain_model` Aggregate: Order).
+/// Lifecycle state of an [`Order`].
 ///
 /// ```text
 /// Received -> Processing -> Completed
 ///                        -> PartiallyCompleted
 ///                        -> Failed
-///                        -> Cancelled     (진행 중 취소)
-///          -> Cancelled                   (접수 후 취소)
-///          -> Rejected                    (수용 시점 판정)
+///                        -> Cancelled         (withdrawn while running)
+///                        -> DeadlineExceeded  (exposure clock ran out while running)
+///          -> Cancelled                       (withdrawn after intake)
+///          -> DeadlineExceeded                (exposure clock ran out before planning)
+///          -> Rejected                        (refused at intake)
 /// ```
 ///
 /// `Rejected` comes **only** from `Received` (ADR-034): once work has started,
@@ -95,10 +96,10 @@ pub enum OrderState {
     /// The upstream withdrew the order.
     Cancelled,
     /// The payload outstayed its maximum exposure time before the order
-    /// finished (TASK-066 ③-a). A terminal state distinct from `Failed`: no
-    /// mission failed, the deadline the payload's master data set did. Reachable
-    /// from `Received` (never planned in time) or `Processing` (still running
-    /// when the clock ran out).
+    /// finished. A terminal state distinct from `Failed`: no mission failed, the
+    /// deadline the payload's master data set did. Reachable from `Received`
+    /// (never planned in time) or `Processing` (still running when the clock ran
+    /// out).
     DeadlineExceeded,
 }
 
@@ -123,19 +124,19 @@ pub enum RejectionReason {
     NoCapableRobot,
     /// Robots exist, but not one of them knows where it is.
     PositionUnknown,
-    /// The order named a job template the fleet does not hold (TASK-064 ④-b-①).
+    /// The order named a job template the fleet does not hold.
     UnknownJobTemplate,
     /// A job template placeholder had no value in the order's bindings.
     UnboundTemplateBinding,
     /// The order pinned a robot the fleet does not have — no connected robot
-    /// carries that serial (TASK-064 ④-b-②). Refused rather than diverted to
-    /// another robot: naming a robot and silently sending a different one would
-    /// make the ledger lie about what ran.
+    /// carries that serial. Refused rather than diverted to another robot: naming
+    /// a robot and silently sending a different one would make the ledger lie
+    /// about what ran.
     UnknownRobot,
     /// A software-update order named target robots, but there is no service point
-    /// to park them at — the world declares none, or a target cannot reach one
-    /// (TASK-064 ④-b-②b). "Where to stand the robot" is our decision, and with no
-    /// answer the update does not start rather than parking it in a traffic lane.
+    /// to park them at — the world declares none, or a target cannot reach one.
+    /// "Where to stand the robot" is our decision, and with no answer the update
+    /// does not start rather than parking it in a traffic lane.
     NoServicePoint,
 }
 
@@ -262,7 +263,7 @@ impl OrderState {
                 // A withdrawal, or an exposure deadline, can end an order whether
                 // it is still `Received` or already `Processing`. The deadline
                 // clock runs from intake, so like a cancel it can land before the
-                // order is ever planned or while it runs (TASK-066 ③-a).
+                // order is ever planned or while it runs.
                 | (
                     Self::Received | Self::Processing,
                     Self::Cancelled | Self::DeadlineExceeded
@@ -281,7 +282,7 @@ pub enum StepKind {
     Pick,
     Drop,
     /// Execute a work instruction at the target. VDA5050 has no standard
-    /// action for this, so the task type is ours (ADR-037 Amendment).
+    /// action for this, so the task type is ours. See ADR-037.
     WorkInstruction,
 }
 
@@ -302,7 +303,7 @@ impl StepKind {
     /// Single source for both sides of the same fact: `plan_missions` attaches
     /// it to the task, and admission asks whether the fleet can field it. Kept
     /// apart, admission accepts sequences allocation can never run — and the
-    /// order is then neither refused nor executed (#127).
+    /// order is then neither refused nor executed.
     #[must_use]
     pub fn action_capability(self) -> Option<&'static str> {
         match self {
@@ -332,8 +333,9 @@ impl OrderStep {
     }
 }
 
-/// 「원하는 것」의 어휘는 **포트가 든다** — 상위 시스템이 말하는 것과 Fleet 이 계획하는
-/// 것이 같은 낱말이어야, 어댑터가 옮기다 뜻을 잃지 않는다 (Master #151).
+/// The vocabulary of what is wanted belongs to the **port**: the upstream system
+/// and the Fleet planner must use the same words, so an adapter cannot lose the
+/// meaning in translation.
 pub use probe_host_interface::OrderIntent;
 
 /// What the upstream system asked for: the intent, priority, and whatever else
@@ -343,7 +345,7 @@ pub use probe_host_interface::OrderIntent;
 /// `serde_json::Value` is only `PartialEq`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct OrderSpec {
-    /// 원하는 것. 종류마다 파라미터가 다르다.
+    /// What is wanted. Each kind carries its own parameters.
     #[serde(flatten)]
     pub intent: OrderIntent,
     /// Priority — higher values are more urgent.
@@ -353,13 +355,14 @@ pub struct OrderSpec {
     /// what we were given. Carried to every task; no key is ever read.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub extra_json: Option<Value>,
-    /// Job sequence the upstream dictated (ADR-037). Empty = 발행 모드 A.
+    /// Job sequence the upstream dictated (ADR-037). Empty = the Fleet derives
+    /// the steps from the intent.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub steps: Vec<OrderStep>,
 }
 
 impl OrderSpec {
-    /// 원하는 것으로 만든다. 우선순위 `0`, 부가 데이터 없음.
+    /// Builds a spec from `intent` with priority `0` and no extra data.
     #[must_use]
     pub fn from_intent(intent: OrderIntent) -> Self {
         Self {
@@ -370,7 +373,7 @@ impl OrderSpec {
         }
     }
 
-    /// 운반 주문 — 가장 흔한 모양이라 지름길을 둔다.
+    /// A transport order — the most common shape, so it gets a shortcut.
     #[must_use]
     pub fn new(
         origin: impl Into<String>,
@@ -384,7 +387,7 @@ impl OrderSpec {
         })
     }
 
-    /// 이동 주문 — *"거기 가 있어."*
+    /// A move order — *"be there."*
     #[must_use]
     pub fn moving(destination: impl Into<String>) -> Self {
         Self::from_intent(OrderIntent::Move {
@@ -407,30 +410,32 @@ impl OrderSpec {
         self
     }
 
-    /// Dictate the job sequence instead of leaving it to 발행 모드 A.
+    /// Dictate the job sequence instead of letting the Fleet derive it from the intent.
     #[must_use]
     pub fn with_steps(mut self, steps: Vec<OrderStep>) -> Self {
         self.steps = steps;
         self
     }
 
-    /// 계획할 스텝 — 상위가 불러 준 것이거나, **원하는 것에서 우리가 푼 기본형**.
+    /// The steps to plan — the ones the upstream dictated, or **the default the
+    /// Fleet derives from the intent**.
     ///
-    /// 분기가 아니라 기본값이라 발행 모드 A 가 일반 경로에서 갈라지지 않는다 —
-    /// 그것이 **곧** 일반 경로다 (ADR-037).
+    /// A default rather than a branch, so an order without dictated steps never
+    /// leaves the general path — it **is** the general path. See ADR-037.
     ///
-    /// ⚠ **종류마다 기본형이 다르다.** 옛 판은 `[Move(origin), Move(destination)]` 을
-    /// **모든 주문에** 썼는데, 그것은 운반의 기본형이지 주문의 기본형이 아니었다.
+    /// ⚠ **The default differs per kind.** `[Move(origin), Move(destination)]` is
+    /// the transport default, not an order default.
     ///
-    /// | 종류 | 기본형 |
+    /// | Kind | Default |
     /// | --- | --- |
-    /// | 운반 | 집는 곳 → 놓는 곳 (두 다리) |
-    /// | **이동** | **한 다리** — 갈 곳 하나 |
-    /// | 작업양식 | ⛔ **비어 있다** — 양식이 스텝을 들고, 펼치는 것은 [`crate::order_manager`] 다 |
-    /// | SW 업데이트 | ⛔ **비어 있다** — 어디에 세울지는 우리가 고른다 (④-b) |
+    /// | Transport | pickup → drop-off (two legs) |
+    /// | **Move** | **one leg** — the single destination |
+    /// | Job template | ⛔ **empty** — the template holds them; [`crate::order_manager`] expands it |
+    /// | Software update | ⛔ **empty** — the Fleet chooses where to park the robot |
     ///
-    /// 뒤 둘이 빈 벡터인 것은 미완이 아니라 **자리가 다르다는 뜻**이다: 스텝의 출처가
-    /// 주문 밖에 있어서, 주문 혼자서는 답을 낼 수 없다.
+    /// The last two are empty not because they are unfinished but because **the
+    /// steps come from elsewhere**: their source lies outside the order, so the
+    /// order alone cannot answer.
     #[must_use]
     pub fn effective_steps(&self) -> Vec<OrderStep> {
         if !self.steps.is_empty() {
@@ -448,12 +453,10 @@ impl OrderSpec {
             OrderIntent::Move { destination, .. } => {
                 vec![OrderStep::new(StepKind::Move, destination)]
             }
-            // catch-all 을 두지 않는다. `#[non_exhaustive]` 는 **크레이트 밖에만**
-            // 걸리므로, 여기서는 종류가 늘면 컴파일이 멈춘다 — 새 주문이 조용히
-            // 「스텝 없음」으로 흘러가는 것보다 그쪽이 낫다.
-            // 양식·SW 업데이트는 **스텝의 출처가 주문 밖**이라 주문 혼자서는 답을 낼
-            // 수 없다. 모르는 종류(포트가 든 열거라 `#[non_exhaustive]`)도 같은 자리에
-            // 떨어진다 — 스텝이 없으면 계획이 안 서서 **조용히 도는 일은 없다**.
+            // Job templates and software updates take their steps from outside the
+            // order, so the order alone cannot answer. An unknown kind (the enum is the
+            // port's and `#[non_exhaustive]`, so this arm is required) lands here too —
+            // with no steps no plan forms, so **nothing runs silently**.
             _ => Vec::new(),
         }
     }
@@ -461,7 +464,7 @@ impl OrderSpec {
 
 /// Aggregate root for an upstream command. Conversion to missions belongs to
 /// [`order_manager`](crate::order_manager), not here — the order says *what*
-/// the upstream wants, never *how* (ADR-021: `Order` is a thin trigger).
+/// the upstream wants, never *how*. See ADR-021.
 ///
 /// No `Eq`: its [`OrderSpec`] may carry arbitrary JSON (ADR-036).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -587,9 +590,9 @@ impl Order {
         Ok(())
     }
 
-    /// End an order whose payload outstayed its maximum exposure time (TASK-066
-    /// ③-a). The fleet is the party that knows this — it holds the arrival clock
-    /// the deadline is measured from — so the aggregate only records the verdict.
+    /// End an order whose payload outstayed its maximum exposure time. The fleet
+    /// is the party that knows this — it holds the arrival clock the deadline is
+    /// measured from — so the aggregate only records the verdict.
     ///
     /// # Errors
     /// Returns [`FleetDomainError::InvalidOrderTransition`] if the order is
@@ -671,10 +674,10 @@ mod tests {
         assert_eq!(parsed, order);
     }
 
-    // ── 거부 · 취소 (ADR-034) ────────────────────────────────────────────
+    // ── Rejection and cancellation (ADR-034) ─────────────────────────────
 
-    /// 사유 없는 `Rejected` 로 가는 길이 없어야 한다 — 상태와 사유는 한 호출로만
-    /// 움직인다.
+    /// There must be no way to reach `Rejected` without a reason — state and
+    /// reason move in one call only.
     #[test]
     fn rejecting_records_the_reason_with_the_state() {
         let mut order = Order::new(OrderSource::OrderSimulator, sample_spec());
@@ -684,8 +687,9 @@ mod tests {
         assert!(order.state().is_terminal());
     }
 
-    /// 시작한 뒤에 안 되는 것은 **실패**다. 거부는 수용 시점의 판정이고, 그
-    /// 구분이 상위의 다음 수를 가른다(재발행 vs 사람 개입).
+    /// What fails after work has started is a **failure**. Rejection is the
+    /// intake verdict, and that distinction decides the upstream's next move
+    /// (re-issue vs a person stepping in).
     #[test]
     fn a_started_order_cannot_be_rejected() {
         let mut order = Order::new(OrderSource::Mes, sample_spec());
@@ -700,12 +704,13 @@ mod tests {
         assert_eq!(
             order.rejection(),
             None,
-            "실패한 전이는 사유도 남기지 않는다"
+            "a failed transition leaves no reason behind"
         );
     }
 
-    /// 취소 종류는 상위가 정하지 않는다 — 보내는 순간과 우리가 꺼내는 틱 사이에
-    /// 로봇이 출발할 수 있다. 판정은 플릿의 것이고, 애그리거트는 받아 적는다.
+    /// The upstream does not decide the cancel kind — a robot may set off between
+    /// the moment it sends and the tick that takes it. The verdict is the fleet's;
+    /// the aggregate records it.
     #[test]
     fn cancelling_records_the_kind_the_fleet_judged() {
         let mut order = Order::new(OrderSource::Mes, sample_spec());
@@ -715,8 +720,8 @@ mod tests {
         assert_eq!(order.cancellation(), Some(CancelKind::BeforeStart));
     }
 
-    /// 늦게 도착한 취소는 오류가 아니라 정상 사실이다. 다만 종결된 주문을
-    /// 되돌리지는 않는다.
+    /// A late cancellation is a normal fact, not an error, but it does not reopen
+    /// a terminal order.
     #[test]
     fn a_terminal_order_cannot_be_cancelled() {
         let mut order = Order::new(OrderSource::Mes, sample_spec());
@@ -726,9 +731,10 @@ mod tests {
         assert_eq!(order.state(), OrderState::Completed);
     }
 
-    // ── 기한 초과 (TASK-066 ③-a) ─────────────────────────────────────────
+    // ── Deadline exceeded ───────────────────────────────────────────────
 
-    /// 노출 시계는 접수부터 돈다 — 계획되기 전(`Received`)에도 넘길 수 있다.
+    /// The exposure clock runs from intake — it can run out before the order is
+    /// planned (`Received`).
     #[test]
     fn a_received_order_can_exceed_its_deadline() {
         let mut order = Order::new(OrderSource::OrderSimulator, sample_spec());
@@ -737,7 +743,8 @@ mod tests {
         assert!(order.state().is_terminal());
     }
 
-    /// 도는 중(`Processing`)에도 넘길 수 있다 — 미션이 아직 끝나기 전에 시계가 먼저 간다.
+    /// It can also run out while the order runs (`Processing`) — the clock goes
+    /// before the mission finishes.
     #[test]
     fn a_processing_order_can_exceed_its_deadline() {
         let mut order = Order::new(OrderSource::Mes, sample_spec());
@@ -746,7 +753,8 @@ mod tests {
         assert_eq!(order.state(), OrderState::DeadlineExceeded);
     }
 
-    /// 종결된 주문의 시계는 더 돌지 않는다 — 이미 끝난 것을 기한 초과로 되돌리지 않는다.
+    /// A terminal order's clock no longer runs — a finished order is never
+    /// turned into a deadline miss.
     #[test]
     fn a_terminal_order_cannot_expire() {
         let mut order = Order::new(OrderSource::Mes, sample_spec());
@@ -761,11 +769,11 @@ mod tests {
         );
     }
 
-    // ── 주문은 원하는 것을 담는다 (Master #151) ─────────────────────
+    // ── An order carries what is wanted ─────────────────────────────────
 
-    /// ⚠ **현장 결함 재현.** MES 가 *"A설비에서 20초 뒤 물건이 나오니 미리 이동해
-    /// 있어"* 를 내린다(Master #151). 옛 계약은 `payload_type` 이 필수라 이 주문을
-    /// **표현할 문법 자체가 없었다.**
+    /// An MES issues *"a part comes out of equipment A in 20 seconds, be there
+    /// in advance"*. The order has no payload, so a move intent must be
+    /// expressible without `payload_type`.
     #[test]
     fn a_move_order_needs_no_payload() {
         let spec = OrderSpec::moving("N-MCH-02");
@@ -778,9 +786,9 @@ mod tests {
         );
     }
 
-    /// **이동은 다리가 하나다.** 옛 기본형(`[Move(origin), Move(destination)]`)은
-    /// 운반의 기본형이지 주문의 기본형이 아니었다 — 이동에 그것을 쓰면 **가 본 적 없는
-    /// 출발지로 먼저 가는** 계획이 선다.
+    /// **A move has one leg.** Planning the transport default
+    /// (`[Move(origin), Move(destination)]`) for it would first send the robot to
+    /// an origin the order never named.
     #[test]
     fn a_move_order_plans_one_leg_a_transport_plans_two() {
         assert_eq!(
@@ -796,7 +804,7 @@ mod tests {
         );
     }
 
-    /// 상위가 스텝을 불러 주면(발행 모드 B) 종류와 무관하게 그것이 이긴다.
+    /// Steps the upstream dictates win regardless of the kind.
     #[test]
     fn dictated_steps_win_over_every_kind() {
         let dictated = vec![OrderStep::new(StepKind::Pick, "N-A")];
@@ -811,8 +819,8 @@ mod tests {
         }
     }
 
-    /// 스텝의 출처가 **주문 밖**인 종류는 빈 벡터다 — 미완이 아니라 *"주문 혼자서는
-    /// 답을 낼 수 없다"* 는 뜻이고, 채우는 것은 계획하는 쪽 일이다.
+    /// Kinds whose steps **live outside the order** plan an empty vector — not
+    /// unfinished, but *"the order alone cannot answer"*; the planner fills it in.
     #[test]
     fn kinds_whose_steps_live_elsewhere_plan_nothing_alone() {
         let course = OrderSpec::from_intent(OrderIntent::JobTemplate {
@@ -828,8 +836,9 @@ mod tests {
         assert!(update.effective_steps().is_empty());
     }
 
-    /// **운반 주문의 전선은 안 바뀐다.** `kind` 를 안 실은 JSON 이 그대로 운반으로
-    /// 읽혀야, 지금 도는 상위 시스템이 손대지 않고 계속 돈다.
+    /// A transport intent names its `kind` on the wire and round-trips. Reading a
+    /// missing `kind` as transport is the upper layer's job (`SubmitOrderRequest`),
+    /// not this type's.
     #[test]
     fn a_transport_intent_round_trips_and_names_itself() {
         let spec = OrderSpec::new("N-STK", "N-MCH", "pallet");
@@ -841,7 +850,8 @@ mod tests {
         assert_eq!(back.intent, spec.intent);
     }
 
-    /// 이름이 곧 계약이다 — wire·proto·상위 카운터가 이 문자열로 조인한다.
+    /// The names are the contract — the wire, the proto and the upstream counters
+    /// join on these strings.
     #[test]
     fn discriminant_names_are_stable() {
         assert_eq!(OrderState::PartiallyCompleted.name(), "PartiallyCompleted");

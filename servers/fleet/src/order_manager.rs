@@ -1,20 +1,18 @@
-//! Order → Mission conversion and order lifecycle bookkeeping (TASK-066 ①).
+//! Order → mission conversion and order lifecycle bookkeeping.
 //!
-//! [`order.rs`](crate::order) said conversion was "the Order Adapter's
-//! responsibility (not modelled here)". This module is that adapter: it turns
-//! an upstream [`Order`] into the missions that carry it out, remembers which
-//! missions belong to which order, and resolves the order when the last of them
-//! finishes.
+//! This module turns an upstream [`Order`] into the missions that carry it out,
+//! remembers which missions belong to which order, and resolves the order when
+//! the last of them finishes.
 //!
 //! # Why `Vec<Mission>` and not one
 //!
-//! [`plan_missions`] returns a vector even though 발행 모드 A produces exactly
-//! one. Order:Mission is 1:N in the domain — a single upstream order can fan
-//! out to independent transports (UC-D1), and a cooperative carry of one large
-//! payload is several robot-missions under one order (UC-D2). Cardinality is a
+//! [`plan_missions`] returns a vector even though every plan it makes today has
+//! exactly one mission. Order:Mission is 1:N in the domain — a single upstream
+//! order can fan out to independent transports, and a cooperative carry of one
+//! large payload is several robot-missions under one order. Cardinality is a
 //! property of the interface, not a scope decision, so the signature carries it
-//! from the start while the first implementation returns one element
-//! (ADR-021 §5(c): 포괄 모델 ≠ 포괄 구현).
+//! while the implementation returns one element: a comprehensive model does not
+//! require a comprehensive implementation. See ADR-021.
 
 use probe_fleet_interface::{HOST_EXTRA_KEY, capability};
 use serde::{Deserialize, Serialize};
@@ -28,22 +26,22 @@ use crate::task::{Task, TaskDag};
 /// Task type for a transport leg.
 pub(crate) const NAVIGATE: &str = "navigate";
 
-/// Task type for the **hold** leg of a software-update mission (TASK-064
-/// ④-b-②b): the robot has parked at its service point and stays occupied by this
-/// task — out of the dispatch pool — until the install (④-c) reports it done.
-/// A distinct type so the vehicle adapter (and a reader of the ledger) can tell
-/// "being updated" apart from a payload action; the fleet builds it directly in
+/// Task type for the **hold** leg of a software-update mission: the robot has
+/// parked at its service point and stays occupied by this task — out of the
+/// dispatch pool — until the install reports it done. A distinct type so the
+/// robot adapter (and a reader of the ledger) can tell "being updated" apart
+/// from a payload action; the fleet builds it directly in
 /// `intake_software_update`, never through [`plan_missions`].
 pub(crate) const SOFTWARE_UPDATE: &str = "software-update";
 
-/// Port id → its 접점 노드 id, for the places an order may name.
+/// Port id → its contact node id, for the places an order may name.
 ///
 /// An order names *where the payload changes hands*, which is a port; the robot
-/// drives to a **route node**. Several ports resolve to one node — a multi-level
-/// rack's 1층 and 2층 share `(x, y)` and a route node carries no z (Master #132).
+/// drives to a **route node**. Several ports resolve to one node — the levels of
+/// a multi-level rack share `(x, y)` and a route node carries no z.
 ///
 /// Anything absent maps to itself, so an order naming a node directly keeps
-/// working unchanged (발행 모드 A does exactly that).
+/// working unchanged.
 #[derive(Debug, Default, Clone)]
 pub struct PortMap(std::collections::HashMap<String, String>);
 
@@ -78,7 +76,7 @@ impl PortMap {
 /// robot there, the act is skipped for `Move`.
 ///
 /// Drive and act target **different things** when the step names a port: the
-/// drive goes to the 접점 노드, the act stays on the port. That is what makes a
+/// drive goes to the contact node, the act stays on the port. That is what makes a
 /// two-level rack one drive and two picks rather than a robot leaving and
 /// coming back to the same coordinate.
 ///
@@ -94,7 +92,7 @@ pub fn plan_missions(order: &Order, ports: &PortMap) -> Result<Vec<Mission>, Fle
 
     for step in spec.effective_steps() {
         // Two `Pick`s at one node is a station handing over twice, not a robot
-        // leaving and coming back. Compared on the **접점 노드**, so two levels
+        // leaving and coming back. Compared on the **contact node**, so two levels
         // of one rack also produce a single drive.
         let node = ports.node_of(&step.target);
         if standing_at.as_deref() != Some(node) {
@@ -125,15 +123,14 @@ pub fn plan_missions(order: &Order, ports: &PortMap) -> Result<Vec<Mission>, Fle
     }
 
     let dag = TaskDag::new(tasks)?;
-    // 이름은 **원하는 것**을 읽는다. 옛 판은 운반 세 값을 무조건 끼워 넣어서, 운반이
-    // 아닌 주문이 오면 `" → "` 같은 이름이 나왔을 것이다.
+    // The name reads the **intent**, so every order kind gets a meaningful name.
     let name = mission_name(&spec.intent);
     // The source order rides in the mission spec so anything reading a mission
     // in isolation can still name the order it serves.
     //
-    // ⚠ **원하는 것을 통째로 싣는다** — 옛 판은 운반 세 칸을 따로 폈는데, 종류가 늘면
-    // 그 목록이 종류마다 갈라진다. `OrderIntent` 가 `kind` 태그를 들고 직렬화되므로
-    // 읽는 쪽은 **무슨 주문이었는지까지** 알게 된다(옛 판은 그것을 못 말했다).
+    // ⚠ **The whole intent rides along**, not per-kind fields copied out: a
+    // per-kind field list would split with every new kind. `OrderIntent` serializes
+    // with its `kind` tag, so a reader also learns **what kind of order it was**.
     let mut source = serde_json::json!({
         "order_id": order.id().to_string(),
         "intent": spec.intent,
@@ -148,10 +145,11 @@ pub fn plan_missions(order: &Order, ports: &PortMap) -> Result<Vec<Mission>, Fle
     )])
 }
 
-/// 미션 이름 — 사람이 목록에서 읽을 한 줄.
+/// Mission name — the one line a person reads in a list.
 ///
-/// 종류마다 다른 이유는 **원하는 것이 다르기 때문**이다. 운반은 무엇을 어디서 어디로,
-/// 이동은 어디로, 양식은 어느 코스인가가 그 주문을 가리키는 말이다.
+/// It differs per kind because **what is wanted differs**: a transport is named
+/// by what goes from where to where, a move by where, a job template by which
+/// course.
 fn mission_name(intent: &OrderIntent) -> String {
     match intent {
         OrderIntent::Transport {
@@ -167,7 +165,7 @@ fn mission_name(intent: &OrderIntent) -> String {
         OrderIntent::SoftwareUpdate { release_id, robots } => {
             format!("SW 업데이트 {release_id} ({}대)", robots.len())
         }
-        // 포트가 든 열거 — 모르는 종류에도 목록에 설 이름은 줘야 한다.
+        // The enum is the port's; an unknown kind still needs a name to stand in the list.
         _ => "주문".to_owned(),
     }
 }
@@ -183,10 +181,10 @@ fn with_host_extra(task: Task, extra: Option<&serde_json::Value>) -> Task {
 
 /// One order the fleet is carrying, plus the missions doing it.
 ///
-/// Serializable so the `FleetPersist` recovery policy (ADR-051 D1) can write the
-/// order ledger through [`PersistPort`](crate::persist::PersistPort) and reload
-/// it after a restart. Every field is already a serde type; `#[serde(default)]`
-/// on the tallies keeps a ledger written by an older build loadable.
+/// Serializable so the fleet persistence policy can write the order ledger
+/// through [`PersistPort`](crate::persist::PersistPort) and reload it after a
+/// restart. Every field is already a serde type; `#[serde(default)]` on the
+/// tallies keeps a ledger written by an older build loadable. See ADR-051.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct OrderRecord {
     order: Order,
@@ -196,10 +194,10 @@ pub struct OrderRecord {
     finished: usize,
     #[serde(default)]
     failed: usize,
-    /// Sim-time (ms) at which the payload outstays its exposure limit (TASK-066
-    /// ③-a). Absolute, computed at intake as arrival + the payload type's
-    /// maximum exposure. `None` when the payload type declares no limit — most
-    /// orders — and those are never swept as overdue.
+    /// Sim-time (ms) at which the payload outstays its exposure limit.
+    /// Absolute, computed at intake as arrival + the payload type's maximum
+    /// exposure. `None` when the payload type declares no limit — most orders —
+    /// and those are never swept as overdue.
     #[serde(default)]
     deadline_ms: Option<u64>,
 }
@@ -248,9 +246,9 @@ impl OrderManager {
         Self::default()
     }
 
-    /// Replace the ledger with a restored one (ADR-051 D1 `FleetPersist` — reload
-    /// on restart). The records carry their own order/mission state, so restoring
-    /// is a whole-ledger swap, not a re-accept.
+    /// Replace the ledger with a restored one on restart (ADR-051). The records
+    /// carry their own order/mission state, so restoring is a whole-ledger swap,
+    /// not a re-accept.
     pub fn restore(&mut self, records: Vec<OrderRecord>) {
         self.records = records;
     }
@@ -258,9 +256,9 @@ impl OrderManager {
     /// Accept an order in its `Received` state.
     ///
     /// `deadline_ms` is the absolute sim-time at which the payload outstays its
-    /// exposure limit (TASK-066 ③-a), or `None` when the payload type declares
-    /// none. The fleet computes it at intake because only the fleet holds the
-    /// arrival clock the limit is measured from.
+    /// exposure limit, or `None` when the payload type declares none. The fleet
+    /// computes it at intake because only the fleet holds the arrival clock the
+    /// limit is measured from.
     pub fn accept(
         &mut self,
         order: Order,
@@ -318,8 +316,8 @@ impl OrderManager {
 
     /// The upstream external id of the order a mission belongs to, if the fleet
     /// still holds that order. This is the order-wrapper identity a conduit
-    /// dispatch carries (ADR-052 §4) — the last ✗ of the ADR-051 §D2 table — so a
-    /// task can be tagged with the upstream order it ultimately serves.
+    /// dispatch carries, so a task can be tagged with the upstream order it
+    /// ultimately serves. See ADR-052 §4.
     #[must_use]
     pub fn external_id_for_mission(&self, mission_id: MissionId) -> Option<&str> {
         self.records
@@ -328,9 +326,9 @@ impl OrderManager {
             .map(|r| r.external_id.as_str())
     }
 
-    /// The live orders whose exposure deadline has passed at `now_ms` (TASK-066
-    /// ③-a), each as `(order_id, external_id, missions)` — the trio the caller
-    /// needs to expire the order, interrupt its robots, and report upstream.
+    /// The live orders whose exposure deadline has passed at `now_ms`, each as
+    /// `(order_id, external_id, missions)` — the trio the caller needs to expire the
+    /// order, interrupt its robots, and report upstream.
     ///
     /// Only orders with a deadline set and not yet terminal are considered, so a
     /// swept order (now `DeadlineExceeded`, hence terminal) never appears twice.
@@ -344,7 +342,7 @@ impl OrderManager {
             .collect()
     }
 
-    /// End an order whose payload outstayed its exposure limit (TASK-066 ③-a).
+    /// End an order whose payload outstayed its exposure limit.
     ///
     /// # Errors
     /// [`FleetDomainError::OrderNotFound`] if no such order is held, or
@@ -367,9 +365,8 @@ impl OrderManager {
     /// The missions an order was converted into, empty for one not held or not
     /// yet linked.
     ///
-    /// The status report reads this so the upstream can ask which legs its
-    /// order became (이월 B25) — the mapping already existed here, it just had
-    /// no way out.
+    /// The status report reads this so the upstream can ask which legs its order
+    /// became.
     #[must_use]
     pub fn missions_of(&self, order_id: OrderId) -> &[MissionId] {
         self.records
@@ -480,8 +477,9 @@ mod tests {
         )
     }
 
-    /// 발행 모드 A is a *transport*: the pickup is a real stop, and the drop-off
-    /// must wait for it. One task would silently teleport past the origin.
+    /// An order without dictated steps is a *transport*: the pickup is a real
+    /// stop, and the drop-off must wait for it. One task would silently teleport
+    /// past the origin.
     #[test]
     fn mode_a_plans_pickup_then_dropoff() {
         let order = order();
@@ -496,8 +494,9 @@ mod tests {
         assert_eq!(tasks[1].dependencies(), &[tasks[0].id()]);
     }
 
-    /// 다단 적재 랙 (Master #132) — 1층·2층 포트는 같은 접점 노드다. 로봇은
-    /// **한 번 가서 두 번 받는다**: 두 번 몰고 갈 곳이 애초에 하나뿐이다.
+    /// Multi-level rack: the first- and second-level ports share one contact node.
+    /// The robot **drives once and picks twice** — there is only one place to
+    /// drive to.
     #[test]
     fn stacked_rack_ports_share_one_drive() {
         let ports = PortMap::from_pairs([("P-RACK-1F", "N-100"), ("P-RACK-2F", "N-100")]);
@@ -523,12 +522,13 @@ mod tests {
                 (NAVIGATE, Some("N-OUT")),
                 ("drop", Some("N-OUT")),
             ],
-            "주행은 접점 노드로, 적재는 그 단의 포트로 간다"
+            "the drive goes to the contact node, the load to that level's port"
         );
     }
 
-    /// 음성 대조 — 포트를 모르면(빈 지도) 같은 주문이 **두 번 몰고 간다**.
-    /// 이것이 없으면 위 테스트는 스텝 목록만 베껴도 통과한다.
+    /// Negative control: without the port map the same order **drives twice**.
+    /// Without this, the test above would pass on a plan that merely copied the
+    /// step list.
     #[test]
     fn without_the_port_map_the_same_order_drives_twice() {
         let order = Order::new(
@@ -552,12 +552,12 @@ mod tests {
     fn port_map_passes_through_unknown_places() {
         let ports = PortMap::from_pairs([("P-1", "N-1")]);
         assert_eq!(ports.node_of("P-1"), "N-1");
-        assert_eq!(ports.node_of("N-9"), "N-9", "노드 id 는 그대로 통과한다");
+        assert_eq!(ports.node_of("N-9"), "N-9", "a node id passes through");
     }
 
-    /// 작업지시서는 능력으로 판정된다 (#132 Master): 태스크가
-    /// `work_instruction_execution` 을 실어야 배정이 그 로봇만 고른다 —
-    /// 인테이크와 배정이 같은 한 줄을 읽는다 (#127).
+    /// A work instruction is judged by capability: the task must carry
+    /// `work_instruction_execution` so allocation picks only a robot that has it —
+    /// intake and allocation read the same line.
     #[test]
     fn a_work_instruction_step_demands_the_capability_on_its_task() {
         let order = Order::new(
@@ -633,7 +633,7 @@ mod tests {
         assert!(missions[0].spec().source.get(HOST_EXTRA_KEY).is_none());
     }
 
-    /// 다중 집하 + 연속 적재 (Master #125). Two picks at one station is a
+    /// Multiple pickups and consecutive loading. Two picks at one station is a
     /// machine handing over twice — no second drive.
     #[test]
     fn a_dictated_sequence_plans_drive_then_act_and_skips_a_repeat_node() {
@@ -671,7 +671,7 @@ mod tests {
         );
     }
 
-    /// Mode A must stay byte-identical: its default sequence is two `Move`s.
+    /// An order without steps keeps its default sequence: two `Move`s.
     #[test]
     fn an_order_without_steps_still_plans_two_navigate_legs() {
         let missions = plan_missions(&order(), &PortMap::default()).expect("plan");
@@ -813,10 +813,10 @@ mod tests {
         assert!(kept.contains(&terminal[3]));
     }
 
-    // ── 기한 초과 (TASK-066 ③-a) ─────────────────────────────────────────
+    // ── Deadline exceeded ───────────────────────────────────────────────
 
-    /// 기한이 없는 주문은 아무리 시간이 흘러도 overdue 로 안 잡힌다 — 대부분의 주문이
-    /// 여기다(제한 없는 `payload_type`).
+    /// An order without a deadline is never overdue however much time passes —
+    /// most orders are here (a `payload_type` with no limit).
     #[test]
     fn an_order_without_a_deadline_is_never_overdue() {
         let mut manager = OrderManager::new();
@@ -824,7 +824,8 @@ mod tests {
         assert!(manager.overdue(u64::MAX).is_empty());
     }
 
-    /// 기한이 지난 live 주문만, 그 셋(id·external·미션)과 함께 잡힌다.
+    /// Only a live order past its deadline is swept, with its trio (id, external
+    /// id, missions).
     #[test]
     fn a_live_order_past_its_deadline_is_swept_once() {
         let mut manager = OrderManager::new();
@@ -834,17 +835,17 @@ mod tests {
         manager.accept(order, "MES-1", Some(10_000));
         manager.link(id, vec![m]).expect("link");
 
-        // 기한 전에는 아무것도 없다.
+        // Nothing before the deadline.
         assert!(manager.overdue(9_999).is_empty());
 
-        // 기한이 되면 그 주문이 셋과 함께 나온다.
+        // At the deadline the order comes out with its trio.
         let due = manager.overdue(10_000);
         assert_eq!(due.len(), 1);
         assert_eq!(due[0].0, id);
         assert_eq!(due[0].1, "MES-1");
         assert_eq!(due[0].2, vec![m]);
 
-        // 한 번 만료시키면 종결이라 다시는 안 잡힌다.
+        // Once expired it is terminal and never swept again.
         manager.expire(id).expect("expire");
         assert_eq!(
             manager.records()[0].order().state(),
@@ -854,8 +855,8 @@ mod tests {
         assert_eq!(manager.live_count(), 0);
     }
 
-    /// 이미 종결된 주문은 기한이 지났어도 overdue 가 아니다 — 완료된 주문의 시계는
-    /// 더 돌지 않는다.
+    /// An already terminal order is not overdue even past its deadline — a
+    /// completed order's clock no longer runs.
     #[test]
     fn a_completed_order_is_not_overdue_even_past_its_deadline() {
         let mut manager = OrderManager::new();

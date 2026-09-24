@@ -7,11 +7,12 @@ use crate::error::FleetDomainError;
 use crate::ids::MissionId;
 use crate::task::{TaskDag, TaskState};
 
-/// Lifecycle state of a [`Mission`] (`domain_model` Aggregate: Mission).
+/// Lifecycle state of a [`Mission`].
 ///
 /// ```text
 /// Created -> Running -> Completed
-///                    -> Failed
+///    |          |    -> Failed
+///    +----------+-----> Cancelled
 /// ```
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum MissionState {
@@ -23,7 +24,7 @@ pub enum MissionState {
     Completed,
     /// An unrecoverable task failure ended the mission.
     Failed,
-    /// Cancelled by an operator (gRPC `CancelMission`, ADR-015 §10 Fast Path).
+    /// Cancelled by an operator (gRPC `CancelMission`). See ADR-015 §10.
     Cancelled,
 }
 
@@ -50,8 +51,8 @@ impl MissionState {
 
 /// The operator's original request — a name plus the raw mission JSON.
 ///
-/// The Mission never embeds robot ids, routes, or algorithms (BR-008); those
-/// are resolved by plugins from the task specs.
+/// The mission never embeds robot ids, routes, or algorithms; those are
+/// resolved by plugins from the task specs.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct MissionSpec {
     /// Human-facing mission name.
