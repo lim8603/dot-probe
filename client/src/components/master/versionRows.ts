@@ -1,3 +1,5 @@
+import type { TFunction } from 'i18next';
+
 /**
  * One row of the version tab, normalised so every versioned domain shares one table:
  * version, published at, published by, origin, references.
@@ -31,7 +33,7 @@ export interface VersionRow {
 }
 
 /** Display label of a version's origin; `t` is the `common` namespace. */
-export function originLabel(origin: VersionOrigin, t: (key: string, options?: Record<string, unknown>) => string): string {
+export function originLabel(origin: VersionOrigin, t: TFunction<'common'>): string {
   switch (origin.kind) {
     case 'restored':
       return t('versions.origin.restored', { from: origin.from });
