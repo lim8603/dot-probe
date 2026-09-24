@@ -600,6 +600,23 @@ async fn payload_dimensions_handling_label_rule_and_field_values() {
     )
     .await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+
+    // The battery cycle is answered by field name, not by the database's constraint.
+    for field in ["runtime_min", "charge_time_min"] {
+        let (status, body) = common::send(
+            &app,
+            "POST",
+            "/api/v1/robot-models",
+            Some(json!({ "name": common::name("cycle0"), field: 0 })),
+        )
+        .await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+        assert!(
+            body.to_string()
+                .contains(&format!("{field} must be positive")),
+            "{body}"
+        );
+    }
 }
 
 /// A batch without `serial_prefix` takes the solution-wide default.

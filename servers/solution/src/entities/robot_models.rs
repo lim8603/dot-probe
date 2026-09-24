@@ -288,6 +288,8 @@ fn validate(body: &UpsertRobotModel) -> ApiResult<()> {
         ("height_mm", body.height_mm),
         ("reach_mm", body.reach_mm),
         ("turning_radius_mm", body.turning_radius_mm),
+        ("runtime_min", body.runtime_min),
+        ("charge_time_min", body.charge_time_min),
     ] {
         if value.is_some_and(|v| v <= 0) {
             return Err(ApiError::Validation(format!("{name} must be positive")));
