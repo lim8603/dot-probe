@@ -1826,7 +1826,7 @@ pub fn ws_router(
             "/config/retention",
             get(config_retention_get_handler)
                 .put(config_retention_put_handler)
-                .options(rewind_preflight),
+                .options(retention_preflight),
         )
         .route(
             "/orders",
@@ -1857,7 +1857,7 @@ fn with_cors(mut response: AxumResponse) -> AxumResponse {
     response
 }
 
-/// Preflight for the bearer-authenticated REST routes: the `Authorization`
+/// Preflight for the bearer-authenticated read routes: the `Authorization`
 /// header makes the browser preflight the request. Allows `GET` only.
 async fn rewind_preflight() -> AxumResponse {
     with_cors(
@@ -1866,6 +1866,25 @@ async fn rewind_preflight() -> AxumResponse {
             [
                 ("access-control-allow-methods", "GET, OPTIONS"),
                 ("access-control-allow-headers", "authorization"),
+            ],
+        )
+            .into_response(),
+    )
+}
+
+/// `/config/retention` preflight — the console writes it with a cross-origin
+/// `PUT` carrying a JSON body, so the method and `content-type` must be allowed
+/// beside the bearer header.
+async fn retention_preflight() -> AxumResponse {
+    with_cors(
+        (
+            StatusCode::NO_CONTENT,
+            [
+                ("access-control-allow-methods", "GET, PUT, OPTIONS"),
+                (
+                    "access-control-allow-headers",
+                    "authorization, content-type",
+                ),
             ],
         )
             .into_response(),

@@ -599,3 +599,35 @@ async fn retention_put_rejects_zero() {
     .await;
     assert_eq!(status, 400, "zero is rejected");
 }
+
+/// The console writes retention with a cross-origin `PUT` carrying a JSON body,
+/// so the preflight must allow the method and both headers — the read-only
+/// preflight the replay routes answer would block it.
+#[tokio::test]
+async fn retention_preflight_allows_a_cross_origin_json_put() {
+    let port = serve_full(None, None, None, Some(retention_for("preflight"))).await;
+    let preflight = http_raw(port, "OPTIONS", "/config/retention", None).await;
+    let lower = preflight.to_ascii_lowercase();
+    assert!(lower.contains("204"), "preflight status: {preflight}");
+    assert!(
+        lower.contains("access-control-allow-origin: *"),
+        "{preflight}"
+    );
+    assert!(
+        lower.contains("access-control-allow-methods: get, put, options"),
+        "{preflight}"
+    );
+    assert!(
+        lower.contains("access-control-allow-headers: authorization, content-type"),
+        "{preflight}"
+    );
+
+    // The replay reads keep their read-only preflight.
+    let replay = http_raw(port, "OPTIONS", "/rewind/window", None).await;
+    assert!(
+        replay
+            .to_ascii_lowercase()
+            .contains("access-control-allow-methods: get, options"),
+        "{replay}"
+    );
+}
