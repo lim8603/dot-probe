@@ -508,6 +508,7 @@ fn validate_zones(obj: &serde_json::Map<String, Value>) -> Result<(), ApiError> 
             return Err(ApiError::Validation(format!("duplicate zone id `{id}`")));
         }
         seen.push(id);
+        validate_enabled(z, &format!("zone[{i}]"))?;
 
         let taxonomy = z
             .get("taxonomy")

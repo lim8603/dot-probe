@@ -228,6 +228,11 @@ async fn malformed_overlay_is_rejected() {
             json!({ "zones": [zone("dup", "work"), zone("dup", "route")] }),
         ),
         ("zones not an array", json!({ "zones": {} })),
+        (
+            "zone enabled that is not a bool",
+            json!({ "zones": [{ "id": "z1", "taxonomy": "work", "enabled": "false",
+                                "polygon": [[0, 0], [1, 0], [1, 1]] }] }),
+        ),
     ];
     for (label, data) in cases {
         let (status, body, _) =
