@@ -64,7 +64,7 @@ pub fn validate(value: &Value, subject: Subject) -> ApiResult<()> {
         .ok_or_else(|| ApiError::Validation("capabilities must be an array".to_owned()))?;
 
     for entry in entries {
-        // Structured entries predate the catalogue (TASK-058D) — not ours to judge.
+        // Structured (object) entries predate the catalogue and are not checked here.
         let Some(id) = entry.as_str() else { continue };
         if capability::is_declarable(id, subject) {
             continue;

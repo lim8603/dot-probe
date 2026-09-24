@@ -1,21 +1,23 @@
 //! `work_instruction_packs` + `instruction_steps` + `work_instruction_versions`
-//! — 작업지시서 기준정보 (`domain_model.md` §`WorkInstructionPack`, TASK-137
-//! 스코프 B → ADR-065 한 버전 모델, TASK-177 S0).
+//! — work instruction master data (`domain_model.md` §`WorkInstructionPack`).
+//! See ADR-065.
 //!
-//! 작업지시서 = AGI 휴머노이드가 읽고 해석해 수행하는 상세 가이드(로봇 내부 해석
-//! 층 — Fleet Task와 분리). **머리 + 스냅샷 + 핀**: 팩 행이 편집 가능한 머리
-//! (`version` = 머리 번호)이고, `work_instruction_versions` 가 버전마다 콘텐츠를
-//! 얼려 둔다. 솔루션은 `work_instruction_pins` 로 `{pack_id, version}` 을 핀한다.
+//! A work instruction is a detailed guide a humanoid robot reads, interprets
+//! and carries out — the robot's own interpretation layer, separate from fleet
+//! tasks. **Head + snapshots + pins**: the pack row is the editable head
+//! (`version` = head number), `work_instruction_versions` freezes each
+//! version's content, and a solution pins `{pack_id, version}` in
+//! `work_instruction_pins`.
 //!
-//! 규칙(ADR-065 결정 2·3·5): 아무 비초안 솔루션도 머리 버전을 핀하지 않았으면
-//! PUT 은 제자리(스냅샷 행 갱신) · 핀하고 있으면 `version + 1` 로 저장 · 복원은
-//! 옛 스냅샷 본문을 머리에 쓰는 저장(`restored_from` 기록). 승인 워크플로
-//! (Draft → Review → Approved · submit/approve/reject/clone)는 0053 에서 걷었다 —
-//! 라이브 솔루션이 핀한 버전이 곧 쓰이는 버전이다.
+//! Rules: when no non-draft solution pins the head version, a `PUT` rewrites
+//! it in place (refreshing its snapshot row); when one does, the save becomes
+//! `version + 1`. A restore is a save that writes an old snapshot's content to
+//! the head and records `restored_from`. There is no approval workflow — the
+//! version a live solution pins is the version in use.
 //!
-//! 안전 불변식 **BR-ROB-06**: `pack_hash`(SHA-256, 서버가 콘텐츠에서 계산)
-//! 불일치 시 실행 금지 — 스냅샷 행도 그 버전의 해시를 든다.
-//! `zone_binding`·`pack_data` 블롭은 이월(A 스코프).
+//! Safety invariant **BR-ROB-06**: content whose `pack_hash` (SHA-256, computed
+//! by the server from the content) does not match must not run. Each snapshot
+//! row carries its own version's hash.
 
 use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
@@ -40,7 +42,7 @@ use crate::page::{
     stale_or_missing,
 };
 
-/// Reads go through `work_instruction_rows` (0053): no `pack_data` blob, plus
+/// Reads go through `work_instruction_rows`: no `pack_data` blob, plus
 /// how many solutions pin the pack.
 const SPEC: ListSpec = ListSpec {
     table: "work_instruction_rows",
@@ -76,14 +78,14 @@ pub struct InstructionStep {
     pub parameters: serde_json::Value,
 }
 
-/// 상세 응답 — 팩 + 순차 스텝(sequence 오름차순).
+/// Detail response — the pack plus its steps in ascending `sequence`.
 #[derive(Debug, Serialize, ToSchema)]
 pub struct PackDetail {
     pub pack: WorkInstructionPack,
     pub steps: Vec<InstructionStep>,
 }
 
-/// 스텝 입력 — sequence 는 서버가 배열 순서로 배정한다(0-based).
+/// Step input. The server assigns `sequence` from the array order (0-based).
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct StepInput {
     pub step_type: String,
@@ -95,8 +97,8 @@ pub struct UpsertPack {
     pub name: String,
     #[serde(default)]
     pub steps: Vec<StepInput>,
-    /// 생성 시에만 반영. 편집(PUT) 시 무시 — 편집 폼이 값을 싣지 않으므로 갱신하면
-    /// 소실된다(#097). 편집 UI 도입 시 update 갱신 대상으로 되돌릴 것.
+    /// Applied on create only; ignored on `PUT`. The edit form does not carry
+    /// it, so writing it on update would erase it on every save.
     #[serde(default)]
     pub zone_binding: Option<serde_json::Value>,
     /// Organization label; `null` clears it. Unlike `zone_binding` this *is*
@@ -104,8 +106,8 @@ pub struct UpsertPack {
     pub organization_id: Option<Uuid>,
 }
 
-/// One frozen version of a pack — the 「버전」 tab row (ADR-065 Amendment 1:
-/// publisher and origin are facts, nobody writes a note).
+/// One frozen version of a pack, with who saved it and whether it came from a
+/// restore (ADR-065).
 #[derive(Debug, Serialize, FromRow, ToSchema)]
 pub struct WorkInstructionVersion {
     pub pack_id: Uuid,
@@ -135,8 +137,9 @@ pub struct WorkInstructionReference {
     pub version: Option<i32>,
 }
 
-/// `pack_hash` = 콘텐츠(명칭 + 순차 스텝)의 SHA-256. 서버만 계산한다(위조 불가,
-/// BR-ROB-06). 스텝 순서가 곧 sequence 라 순서 변경도 해시를 바꾼다.
+/// `pack_hash` = SHA-256 of the content (name + ordered steps). Only the server
+/// computes it, so a client cannot forge it (BR-ROB-06). Step order is the
+/// sequence, so reordering steps changes the hash too.
 fn content_hash(name: &str, steps: &[StepInput]) -> String {
     #[derive(Serialize)]
     struct Canon<'a> {
@@ -149,6 +152,7 @@ fn content_hash(name: &str, steps: &[StepInput]) -> String {
     format!("{:x}", hasher.finalize())
 }
 
+/// `/work-instructions` routes.
 pub fn routes() -> Router<AppState> {
     Router::new()
         .route("/work-instructions", get(list).post(create))
@@ -235,7 +239,8 @@ async fn pinned_by_non_draft(state: &AppState, id: Uuid, version: i32) -> ApiRes
     .await?)
 }
 
-/// 스텝을 팩에 삽입(트랜잭션 내부). 배열 순서 = sequence(0-based).
+/// Inserts the steps into the pack inside `tx`; array order = `sequence`
+/// (0-based).
 async fn insert_steps(
     tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
     pack_id: Uuid,
@@ -317,9 +322,9 @@ async fn create(
     Ok((StatusCode::CREATED, Json(PackDetail { pack, steps })))
 }
 
-/// Replace the head's content. `family_id`·승인 축은 사라졌고(0053) `zone_binding`
-/// 은 create 로만 설정된다 — 편집 폼이 값을 싣지 않으므로 여기서 건드리면 매
-/// 저장마다 NULL 로 소실된다(#097 리뷰). If-Match 원자 술어.
+/// Replace the head's content. `zone_binding` is set on create only — the edit
+/// form does not carry it, so touching it here would null it on every save.
+/// The If-Match check is part of the `UPDATE` predicate.
 async fn update(
     State(state): State<AppState>,
     Path(id): Path<Uuid>,
@@ -330,8 +335,8 @@ async fn update(
     let expected = expected_updated_at(&headers)?;
     let current = fetch_pack(&state.pool, id).await?;
     let hash = content_hash(&body.name, &body.steps);
-    // A pinned head must stay what the live solution pinned: the edit becomes
-    // the next version. An unpinned head is rewritten in place (ADR-065 결정 2·3).
+    // A pinned head must stay what the non-draft solution pinned: the edit
+    // becomes the next version. An unpinned head is rewritten in place.
     let bump = i32::from(pinned_by_non_draft(&state, id, current.version).await?);
     let mut tx = state.pool.begin().await?;
     let version: Option<i32> = sqlx::query_scalar(
@@ -353,7 +358,7 @@ async fn update(
         tx.rollback().await?;
         return Err(stale_or_missing(&state.pool, SPEC.table, id).await);
     };
-    // 스텝 전량 교체(순서 재배정).
+    // Replace every step (sequences are reassigned).
     sqlx::query("DELETE FROM instruction_steps WHERE pack_id = $1")
         .bind(id)
         .execute(&mut *tx)
@@ -364,8 +369,7 @@ async fn update(
     detail(&state, id).await
 }
 
-/// Delete — refused while any solution pins the pack (the approval-era
-/// "approved packs are immutable" rule became "a pinned version is immutable").
+/// Delete — refused (409) while any solution pins the pack.
 async fn delete(
     State(state): State<AppState>,
     Path(id): Path<Uuid>,
@@ -380,9 +384,10 @@ async fn delete(
         )));
     }
     let mut tx = state.pool.begin().await?;
-    // 스텝을 먼저 지운다 — `instruction_steps.pack_id` FK 가 팩을 참조하므로
-    // 팩을 먼저 지우면 제약 위반이 난다(스냅샷은 CASCADE). If-Match 가 stale 이면
-    // 팩 DELETE 가 0행이 되고 트랜잭션을 롤백해 스텝 삭제까지 원복한다.
+    // Steps go first: the `instruction_steps.pack_id` foreign key has no
+    // cascade, so deleting the pack first violates it (snapshots do cascade).
+    // A stale If-Match leaves the pack delete at zero rows, and the rollback
+    // restores the steps too.
     sqlx::query("DELETE FROM instruction_steps WHERE pack_id = $1")
         .bind(id)
         .execute(&mut *tx)
@@ -404,7 +409,7 @@ async fn delete(
 }
 
 /// `GET /work-instructions/{id}/pins` — every solution that pins the pack,
-/// live first: the 「참조 솔루션」 table and the save-time notice.
+/// live first, then retired, then drafts, each group by name.
 async fn list_references(
     State(state): State<AppState>,
     Path(id): Path<Uuid>,
@@ -450,9 +455,10 @@ async fn get_version(
 }
 
 /// `POST /work-instructions/{id}/versions/{version}/restore` — the old
-/// snapshot's content becomes the head again (ADR-065 결정 5): a pinned head
-/// moves to `version + 1`, an unpinned one is rewritten in place; either way
-/// the resulting snapshot says `restored_from`. No body. Pins do not move.
+/// snapshot's content becomes the head again (ADR-065): a pinned head moves
+/// to `head + 1`, an unpinned one is rewritten in place; either way the
+/// resulting snapshot says `restored_from`. No body. Pins do not move, and
+/// `zone_binding` stays the head's. 409 when `version` is already the head.
 async fn restore_version(
     State(state): State<AppState>,
     Path((id, version)): Path<(Uuid, i32)>,

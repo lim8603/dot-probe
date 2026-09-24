@@ -1,12 +1,11 @@
 //! `equipment_types` — the equipment **reference tier**: one row per vendor
-//! model of a kind (ADR-062, TASK-173 S1).
+//! model of a kind. See ADR-062.
 //!
 //! Three layers: kind (code catalogue, `equipment_kinds.rs`) → **type** (this
 //! table — manufacturer + shared spec, global) → instance (`equipments`, one
-//! installed unit, global) → placement (solution overlay, S2). A type exists
+//! installed unit, global) → placement (per-solution overlay). A type exists
 //! so that twelve identical dock connectors carry their maker, power and
-//! dimensions once instead of twelve times (#182 — the "revival trigger"
-//! written down in #146 fired).
+//! dimensions once instead of twelve times.
 //!
 //! The seven kinds are seeded as **system rows** (`is_system`, migration
 //! 0039): generic types with no manufacturer, so a site whose vendor is not
@@ -55,16 +54,15 @@ pub struct EquipmentType {
     pub name: String,
     /// Catalogue kind (`GET /equipment-kinds`) — decides the `spec` schema.
     pub kind: String,
-    /// Manufacturer = organization in its other role (ADR-030 Amendment 1).
+    /// Manufacturer — an organization in its manufacturer role (ADR-030).
     pub manufacturer_id: Option<Uuid>,
     /// Shared model spec, shaped by the kind's JSON Schema.
     pub spec: Value,
-    /// A `CellArray` whose cells **are** its units' ports (ADR-066 결정 4) —
-    /// changing it reaches every unit of this type. Shown as 「n포트 · r×c」.
+    /// A `CellArray` whose cells **are** its units' ports (ADR-066) — changing
+    /// it reaches every unit of this type.
     #[schema(value_type = Object)]
     pub ports: Value,
-    /// Physical envelope, millimetres (0051 — number + unit stored apart, the
-    /// robot-model idiom). Kind-specific specs stay in `spec`.
+    /// Physical envelope, mm. Kind-specific specs stay in `spec`.
     pub width_mm: Option<i32>,
     pub depth_mm: Option<i32>,
     pub height_mm: Option<i32>,
@@ -191,9 +189,9 @@ async fn update(
             "system equipment type keeps its kind".to_owned(),
         ));
     }
-    // The cells are the units' ports (ADR-066 결정 4): one transaction changes
-    // the type and fits every unit of it. A cell that a layout wires to a node
-    // is not cut silently — the save is refused and the wiring named.
+    // The cells are the units' ports (ADR-066): one transaction changes the
+    // type and fits every unit of it. A cell that a layout wires to a node is
+    // not cut silently — the save is refused with 409 naming the wiring.
     let mut tx = state.pool.begin().await?;
     let units: Vec<(Uuid, Value)> =
         sqlx::query_as("SELECT id, ports FROM equipments WHERE type_id = $1 FOR UPDATE")

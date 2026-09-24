@@ -1,24 +1,24 @@
 //! `equipments` — equipment **instances**: one installed unit of an equipment
-//! type (`data_model.md` §2.6, ADR-062).
+//! type (`data_model.md` §2.6). See ADR-062.
 //!
 //! Three layers: kind (code catalogue) → type (`equipment_types`, vendor model
 //! with maker and shared spec) → **instance** (this table — asset identity,
 //! owner organization, per-unit properties, declared capabilities, and the
-//! `sw_instances` that are installed on it) → placement (solution overlay,
-//! TASK-173 S2). Instances are created here and in no other screen; the
-//! layout editor only picks a registered instance and places it.
+//! `sw_instances` that are installed on it) → placement (per-solution
+//! overlay). Instances are created only through this API; the layout editor
+//! picks a registered instance and places it.
 //!
-//! The manufacturer lives on the type since 0039 (it used to sit here while
-//! there was no model tier — #146, superseded by ADR-062). Capabilities stay
-//! per instance (ADR-038 — judgement is per (robot × equipment) pair).
+//! The manufacturer lives on the type. Capabilities stay per instance because
+//! capability matching is judged per (robot × equipment) pair (ADR-038).
 //!
-//! **Which ports exist is the type's; what each port is, the unit's** (ADR-066
-//! 결정 4 · 5). The unit's port set is its type's cell set — a unit never adds
-//! or removes a port, and a change to the type's cells reaches every unit of
-//! it ([`follow_type`]). Each port's alias, RF comm id, protocol, direction,
-//! offset and `enabled` are the unit's, copied from the cell once and kept
-//! since. A layout placement references these ports by id and writes only the
-//! contact node and the 「사용」 override (결정 6).
+//! **Which ports exist is the type's; what each port is, the unit's** (ADR-066).
+//! The unit's port set is its type's cell set — a unit never adds or removes a
+//! port, and a change to the type's cells reaches every unit of it
+//! (`follow_type`). A port's label, direction, offset and `enabled` are
+//! copied from the cell once and are the unit's from then on; its RF comm id
+//! and protocol are set on the unit only. A layout placement references these
+//! ports by id and writes only the contact node and its own `enabled`
+//! override.
 
 use std::collections::{BTreeMap, HashMap};
 
@@ -62,19 +62,19 @@ const SPEC: ListSpec = ListSpec {
         ("equipment_type", ExactKind::Text),
         ("organization_id", ExactKind::Uuid),
         ("manufacturer_id", ExactKind::Uuid),
-        // 「전체 | 미배치」 — `false` = 어느 도면도 가리키지 않는 개체 (0041).
+        // `false` = an instance no overlay places (the "unplaced" filter).
         ("placed", ExactKind::Bool),
     ],
     filter_like: &["name", "type_name"],
 };
 
-/// One port a unit owns (ADR-066 Amendment 2). Seeded from the type's cell
-/// array at registration; afterwards the unit's own list, which a layout
-/// placement references by `id` (`overlays` `ports[].equipment_port_id`).
+/// One port a unit owns (ADR-066). Seeded from the type's cell array at
+/// registration; afterwards the unit's own list, which a layout placement
+/// references by `id` (`overlays` `ports[].equipment_port_id`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 pub struct EquipmentPort {
-    /// Key — the cell id it was seeded from (`A1`, `A1-L2`) or whatever the
-    /// site names a port added later. Unique within the unit.
+    /// Key — the id of the type cell it stands for (`A1`, `A1-L2`). Unique
+    /// within the unit.
     pub id: String,
     /// What the site calls it, when the key is not enough.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -85,27 +85,27 @@ pub struct EquipmentPort {
     pub level: Option<i32>,
     /// Which way payloads move through this port — `In` · `Out` · `Both`
     /// (absent reads as `Both`, the canonical default). The unit owns it because
-    /// it is **the same axis as the protocol's direction** (ADR-066 Amendment 4
-    /// 결정 20): with the protocol here and the direction on the placement, a
-    /// layout could point a port at a two-way protocol and stand it as inbound.
+    /// it is **the same axis as the protocol's direction** (ADR-066): with the
+    /// protocol here and the direction on the placement, a layout could point a
+    /// port at a two-way protocol and stand it as inbound.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub direction: Option<String>,
     /// Where this port sits on the equipment, from the equipment's own origin in
-    /// **mm** (ADR-066 Amendment 4 결정 21) — the same machine put on another
-    /// drawing has its doors in the same places. Absent = never measured.
+    /// **mm** (ADR-066) — the same machine put on another drawing has its doors
+    /// in the same places. Absent = never measured.
     ///
     /// ⚠ Not the overlay port's `pose`, which is a position on the site plane in
     /// metres. Joining the two is out of scope.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub offset: Option<PortOffset>,
-    /// How this port talks to a robot (ADR-063 Amendment 1 결정 8): the protocol
-    /// it runs, plus per-stage timeout overrides. Absent = physical only, no
+    /// How this port talks to a robot (ADR-063): the protocol it runs, plus
+    /// per-stage timeout overrides. Absent = physical only, no
     /// direct-communication target.
     ///
     /// Next to `comm_id` because the two are one axis — the protocol's medium is
-    /// what decides whether an address means anything (결정 10). A placement
-    /// reads it and never overrides it: a protocol is equipment spec, not a
-    /// decision about where the unit stands (결정 9).
+    /// what decides whether an address means anything. A placement reads it and
+    /// never overrides it: a protocol is equipment spec, not a decision about
+    /// where the unit stands.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub direct_comm: Option<PortProtocol>,
     /// RF address a robot names this port by (ADR-061). A fact of the physical
@@ -113,7 +113,8 @@ pub struct EquipmentPort {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub comm_id: Option<String>,
     /// `false` = broken or blocked. The port stays on the list (disabling is
-    /// never a deletion — Amendment 1) and every placement reads it as off.
+    /// never a deletion) and every placement reads it as off unless the
+    /// placement overrides it.
     #[serde(default = "enabled_by_default")]
     pub enabled: bool,
 }
@@ -141,7 +142,7 @@ pub struct PortOffset {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 pub struct PortProtocol {
     /// `protocols.id` of the master data. The body is never copied here; a
-    /// promotion pins it by version (ADR-063 결정 6).
+    /// promotion pins it by version (ADR-063).
     pub protocol_id: Uuid,
     /// Stage index → seconds, replacing that stage's timeout. The escape hatch
     /// for the equipment-response stage PLC latency makes the most frequent
@@ -165,15 +166,15 @@ pub(crate) fn seed_ports(type_ports: &Value) -> Vec<EquipmentPort> {
             id: cell.id.clone(),
             label: cell.label.clone(),
             level: stacked.then(|| i32::try_from(cell.level).unwrap_or(i32::MAX)),
-            // 칸이 선언한 값을 그대로 복사한다 — 그 뒤로는 개체가 정본이다
-            // (ADR-066 Amendment 4 결정 24).
+            // Copied from the cell once; from here on the unit's value is the
+            // source of truth.
             direction: cell.direction.map(|d| d.as_wire().to_owned()),
             offset: cell.offset.map(|o| PortOffset {
                 x: o.x,
                 y: o.y,
                 z: o.z,
             }),
-            // 규약은 개체가 정한다 — 셀 배열은 자리만 선언한다(ADR-066 A2).
+            // The protocol is the unit's to set; a cell declares only a position.
             direct_comm: None,
             comm_id: None,
             enabled: cell.enabled,
@@ -181,7 +182,7 @@ pub(crate) fn seed_ports(type_ports: &Value) -> Vec<EquipmentPort> {
         .collect()
 }
 
-/// A unit's ports after its type's cells (ADR-066 결정 4): the type decides
+/// A unit's ports after its type's cells (ADR-066): the type decides
 /// which ports exist and in what order, the unit keeps what it knew about each.
 /// A surviving key keeps its values, a new cell starts from its initial
 /// values, a key the type no longer has is gone. `id` and `level` are the
@@ -202,7 +203,7 @@ pub(crate) fn follow_type(type_ports: &Value, current: &[EquipmentPort]) -> Vec<
 }
 
 /// A list the client sent must name exactly the type's cells — a unit edits
-/// its ports, never their number (ADR-066 결정 4). Stored in the type's order.
+/// its ports, never their number (ADR-066). Stored in the type's order.
 fn conform_ports(type_ports: &Value, given: &[EquipmentPort]) -> ApiResult<Vec<EquipmentPort>> {
     let expected: Vec<String> = seed_ports(type_ports).into_iter().map(|p| p.id).collect();
     let mut want: Vec<&str> = expected.iter().map(String::as_str).collect();
@@ -253,7 +254,7 @@ pub(crate) async fn contacts_on(
     .await?)
 }
 
-/// The 409 that names what a port cut would disconnect (결정 4 「사유를 보인다」).
+/// The 409 that names every layout contact a port cut would disconnect.
 pub(crate) fn contacts_conflict(cut: &[(String, String, String)]) -> ApiError {
     let wired = cut
         .iter()
@@ -271,9 +272,9 @@ pub(crate) fn ports_json(ports: &[EquipmentPort]) -> Value {
     serde_json::to_value(ports).unwrap_or_else(|_| Value::Array(Vec::new()))
 }
 
-/// The unit's list as stored (`equipment_rows.ports`). Rows written before
-/// 0055 are `[]`; a malformed value reads as no ports rather than failing the
-/// read — the write side validated it.
+/// The unit's list as stored (`equipment_rows.ports`). Rows that predate unit
+/// ports hold `[]`; a malformed value reads as no ports rather than failing
+/// the read — the write side validated it.
 #[must_use]
 pub(crate) fn parse_ports(value: &Value) -> Vec<EquipmentPort> {
     serde_json::from_value(value.clone()).unwrap_or_default()
@@ -301,7 +302,7 @@ fn validate_ports(ports: &[EquipmentPort]) -> Result<(), ApiError> {
                 "ports[{i}].comm_id must be a non-empty string or absent"
             )));
         }
-        // 오타를 저장 시점에 막는다 — 없으면 `Both`(캐노니컬 기본).
+        // Catch a typo at save time; an absent direction reads as `Both`.
         if let Some(direction) = &port.direction
             && !PORT_DIRECTIONS.contains(&direction.as_str())
         {
@@ -344,9 +345,8 @@ fn protocol_refs(ports: &[EquipmentPort]) -> Vec<(usize, Uuid, Option<u32>)> {
 }
 
 /// Every protocol a port points at must exist, belong to this unit's
-/// organization (or be a standard template — the same rule the overlay applied
-/// while the reference lived on the placement, ADR-063 결정 1·3), and every
-/// timeout override must name one of its stages (결정 10).
+/// organization or be a standard template (ADR-063), and every timeout
+/// override must name one of its stages.
 async fn check_port_protocols(
     pool: &sqlx::PgPool,
     organization_id: Option<Uuid>,
@@ -416,21 +416,21 @@ pub struct Equipment {
     /// Declared capabilities, shared catalogue (ADR-038). Same shape as
     /// `robot_models.capabilities` — judgement is per (robot × equipment) pair.
     pub capabilities: Value,
-    /// Owner organization (ADR-030 Amendment 1) — a filter aid, not an access
+    /// Owner organization (ADR-030) — a filter aid, not an access
     /// boundary.
     pub organization_id: Option<Uuid>,
     /// The unit's ports — `EquipmentPort[]`: one per cell of its type, in the
-    /// type's order (ADR-066 결정 4), each with the unit's own values (결정 5).
+    /// type's order, each with the unit's own values (ADR-066).
     #[schema(value_type = Vec<EquipmentPort>)]
     pub ports: Value,
     /// Where this unit is placed — every overlay whose `equipments[]` points at
     /// it: `[{ solution_id, solution_name, map_id, lifecycle }]`, empty =
-    /// 「미배치」 (0040). Read-only; the layout editor writes placements.
+    /// unplaced. Read-only; the layout editor writes placements.
     pub placements: Value,
-    /// `placements` non-empty — the exact-filter shadow of the array (0041).
+    /// `placements` non-empty — the exact-filter shadow of the array.
     pub placed: bool,
     /// `{ id, name, at, by }` of the type this unit pointed at before its last
-    /// 「타입 교체」 (ADR-069 — a `PUT` whose `type_id` differs); `None` = never.
+    /// type swap (a `PUT` whose `type_id` differs, ADR-069); `None` = never.
     #[schema(value_type = Option<Object>)]
     pub type_swapped_from: Option<Value>,
     pub created_at: DateTime<Utc>,
@@ -449,7 +449,7 @@ pub struct UpsertEquipment {
     /// Owner organization; `null` clears it.
     pub organization_id: Option<Uuid>,
     /// The unit's ports — given, it must name exactly the type's cells (422
-    /// otherwise, ADR-066 결정 4). **Create**: omitted = seeded from the cells.
+    /// otherwise, ADR-066). **Create**: omitted = seeded from the cells.
     /// **Update**: omitted = kept, re-fitted to the type's cells (a type swap
     /// takes the new type's cells and keeps the values of the keys both share).
     #[serde(default)]
@@ -487,8 +487,8 @@ async fn get_one(State(state): State<AppState>, Path(id): Path<Uuid>) -> ApiResu
 }
 
 /// `POST /equipments/batch` — `count` units of one type, named
-/// `prefix + number` (design 5.5, the robot batch idiom). Names are unique
-/// per site by convention, so a taken name is a 409 like a taken serial.
+/// `prefix + number`. Names are unique per site by convention, so a taken
+/// name is a 409, as a taken robot serial is.
 #[derive(Debug, Deserialize, ToSchema)]
 pub struct BatchEquipments {
     pub type_id: Uuid,
@@ -580,10 +580,10 @@ async fn create(
     Ok((StatusCode::CREATED, Json(row)))
 }
 
-/// A `PUT` whose `type_id` differs is the equipment 「타입 교체」 (ADR-069 — the
-/// dialog's type select). Same rules as the robot and payload swaps: the kind
-/// stays (ports and placements were laid out for it), a real unit does not go
-/// back to a generic type, and the swap is recorded. `None` = no swap.
+/// A `PUT` whose `type_id` differs is an equipment type swap (ADR-069). The
+/// rules every type swap shares: the kind stays (ports and placements were
+/// laid out for it), a real unit does not go back to a generic type, and the
+/// swap is recorded. Returns the record, or `None` when there is no swap.
 async fn type_swap(
     state: &AppState,
     current: &Equipment,
@@ -631,7 +631,7 @@ async fn update(
     let current = fetch(&state, id).await?.ok_or(ApiError::NotFound)?;
     let swapped = type_swap(&state, &current, body.type_id, user.user_id).await?;
     let mut tx = state.pool.begin().await?;
-    // The set is the (new) type's cells; the values are the unit's (결정 4 · 5).
+    // The set is the (new) type's cells; the values are the unit's.
     let cells = type_ports(&mut tx, body.type_id).await?;
     let own = parse_ports(&current.ports);
     let ports = match &body.ports {

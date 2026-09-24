@@ -1,8 +1,8 @@
 //! `payload_instances` — tracked payload units (`data_model.md` §2.8).
 //!
-//! Instances are meaningful only for payload types with `instance_tracking = true`;
-//! the `usage_count` / `last_*` fields are normally advanced by task-completion
-//! events, but are settable here for administrative correction.
+//! Instances are meaningful only for payload types with `instance_tracking = true`.
+//! `usage_count` and the `last_*` fields are written through this API only;
+//! no task-completion path advances them.
 
 use std::collections::HashMap;
 
@@ -54,10 +54,10 @@ pub struct PayloadInstance {
     pub last_known_zone_id: Option<String>,
     pub last_robot_id: Option<Uuid>,
     pub last_tracked_at: Option<DateTime<Utc>>,
-    /// Organization label (ADR-030). Instances carry it, payload models do not.
+    /// Organization label (ADR-030). Instances carry it, payload types do not.
     pub organization_id: Option<Uuid>,
     /// `{ id, name, at, by }` of the payload type this unit pointed at before
-    /// its last 「타입 교체」 (ADR-069, `PUT /payload-instances/{id}/type`);
+    /// its last type swap (ADR-069, `PUT /payload-instances/{id}/type`);
     /// `None` = never.
     #[schema(value_type = Option<Object>)]
     pub type_swapped_from: Option<Value>,
@@ -122,12 +122,13 @@ async fn type_facts(conn: &mut sqlx::PgConnection, id: Uuid) -> ApiResult<Option
     .await?)
 }
 
-/// `PUT /payload-instances/{id}/type` — 「타입 교체」 (ADR-069): the unit keeps
+/// `PUT /payload-instances/{id}/type` — type swap (ADR-069): the unit keeps
 /// its serial, state and usage history and points at another payload type.
 /// Refused (409) when the target is not instance-tracked (a unit of it could
 /// not exist), when a real unit would go back to a generic type, or when the
-/// body names the type it already has. Dimensions and handling are not
-/// checked here — the promotion gate's compatibility pass sees them.
+/// body names the type it already has; 422 for an unknown `payload_id`.
+/// Dimensions and handling are not compared with the old type; the promotion
+/// gate checks handling coverage.
 async fn swap_type(
     State(state): State<AppState>,
     Path(id): Path<Uuid>,
@@ -201,8 +202,8 @@ async fn get_one(State(state): State<AppState>, Path(id): Path<Uuid>) -> ApiResu
 }
 
 /// `POST /payload-instances/batch` — `count` tracked carriers of one payload
-/// type (design 7.3). Only a type with `instance_tracking` has instances at
-/// all: a type run "by type only" answers 422 here, not an empty success.
+/// type. Only a type with `instance_tracking` has instances at all: a type run
+/// "by type only" answers 422 here, not an empty success.
 #[derive(Debug, Deserialize, ToSchema)]
 pub struct BatchPayloadInstances {
     pub payload_id: Uuid,

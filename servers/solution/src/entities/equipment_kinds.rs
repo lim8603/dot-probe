@@ -1,5 +1,5 @@
 //! `equipment-kinds` — the catalogue of equipment **kinds** and the JSON Schema
-//! each kind gives to `equipment_types.spec` (ADR-062, TASK-173 S1).
+//! each kind gives to `equipment_types.spec`. See ADR-062.
 //!
 //! A kind is what the platform knows how to treat (charger, conveyor, door…);
 //! a **type** (`equipment_types` table) is one vendor model of a kind, and an
@@ -26,6 +26,7 @@ use crate::app::AppState;
 /// One equipment kind plus the JSON Schema of the type spec it shapes.
 #[derive(Debug, Serialize, ToSchema)]
 pub struct EquipmentKindDef {
+    /// Kind name, as `equipment_types.kind` stores it (`Charger`, `Conveyor`, …).
     pub kind: String,
     /// JSON Schema (object) for `EquipmentType::spec`, or `null` when the
     /// type has no structured spec yet.
@@ -41,8 +42,9 @@ async fn list() -> Json<Vec<EquipmentKindDef>> {
     Json(definitions())
 }
 
-/// All equipment kinds in `domain_model.md` §3.7 order. Schema content is
-/// reviewed with the 058C mockups — types still under discussion carry `None`.
+/// All equipment kinds in `domain_model.md` §3.7 order.
+///
+/// Kinds whose spec fields are not settled yet carry `None`.
 #[must_use]
 pub fn definitions() -> Vec<EquipmentKindDef> {
     vec![
@@ -132,8 +134,10 @@ pub fn definitions() -> Vec<EquipmentKindDef> {
     ]
 }
 
-/// Spares per station feed the gate's spare-battery estimate (TASK-165 S4
-/// `battery_swap_enough`); swap time is for the reader.
+/// Schema of the swap station spec.
+///
+/// `spare_batteries` feeds the `battery_swap_enough` promotion gate check;
+/// `swap_time_min` is informational only.
 fn swap_station_schema() -> Value {
     json!({
         "type": "object",

@@ -1,17 +1,19 @@
 //! `job_templates` — job template (mission skeleton) master data
-//! (`domain_model.md` §`JobTemplate`, ADR-021).
+//! (`domain_model.md` §`JobTemplate`). See ADR-021.
 //!
-//! 저장된 재사용 임무 골격(L3, 기준정보). 인스턴스 tier 가 없다 — 관제에서
-//! 파라미터를 채워 임무를 생성하는 핸드오프 개념(인스턴스화 없음). `version` 은
-//! 낙관적 잠금 카운터이자 **머리 번호**다(ADR-065 결정 8): PUT 마다 `version + 1`
-//! 이고 저장마다 `job_template_versions` 에 스냅샷이 선다. 복원은 옛 스냅샷 본문을
-//! 머리에 쓰는 저장(`restored_from` 기록). 솔루션은 `job_template_pins` 로
-//! `{template_id, version}` 을 핀한다 — 기록자는 아직 없다(TASK-177 S0).
+//! A saved, reusable mission skeleton. There is no instance tier: an order
+//! fills the template's placeholders to create a mission, and nothing is
+//! instantiated here. `version` is both the optimistic-lock counter and the
+//! **head number** (ADR-065): every `PUT` is `version + 1` and every save
+//! writes a snapshot to `job_template_versions`. A restore is a save that
+//! writes an old snapshot's body to the head and records `restored_from`. A
+//! solution pins `{template_id, version}` in `job_template_pins` at promotion.
 //!
-//! `mission_skeleton` = 순차 스텝(JSONB 배열). 각 스텝의 `kind` 는
-//! `Primitive`(VDA5050 표준 action) 또는 `PackRef`(작업지시서 참조)다. 여기서는
-//! 구조(배열 + 유효한 kind)만 검증한다 — `PackRef` 가 Approved Pack 을 가리키는지의
-//! 교차 검증과 시각적 DAG(분기·동기·보상)는 TASK-146 이월(tracer 스코프).
+//! `mission_skeleton` is a sequence of steps (a JSONB array). Each step's
+//! `kind` is `Primitive` (a VDA5050 standard action) or `PackRef` (a work
+//! instruction pack reference). Only the structure (array + valid kinds) is
+//! checked here: whether a `PackRef` points at an approved pack is not, and
+//! the skeleton has no branch, join or compensation steps.
 
 use std::collections::HashMap;
 
@@ -37,7 +39,7 @@ use crate::page::{
     stale_or_missing,
 };
 
-/// Reads go through `job_template_rows` (0053) — the table plus who pins it.
+/// Reads go through `job_template_rows` — the table plus who pins it.
 const SPEC: ListSpec = ListSpec {
     table: "job_template_rows",
     sortable: &["name", "version", "created_at", "updated_at"],
@@ -50,7 +52,7 @@ pub struct JobTemplate {
     pub id: Uuid,
     pub name: String,
     pub description: Option<String>,
-    /// 순차 스텝 골격 (JSONB 배열) — 각 원소는 `{ kind, ... }`.
+    /// Sequential steps (a JSON array), each `{ kind, ... }`.
     pub mission_skeleton: Value,
     /// Organization label (ADR-030) — a filter aid, not an access boundary.
     pub organization_id: Option<Uuid>,
@@ -64,15 +66,16 @@ pub struct JobTemplate {
     pub referenced_by: ReferencedBy,
     /// The distinct `{name}` slots an order fills, derived from the skeleton's
     /// step targets in first-appearance order — the exact bindings the console's
-    /// job-order form must prompt for (TASK-060 작업 탭). Not a column: computed
-    /// on read (`#[sqlx(default)]` = empty until a handler fills it), so it stays
-    /// a single source with the target that holds the `{…}` tokens.
+    /// job-order form must prompt for. Not a column: computed on read
+    /// (`#[sqlx(default)]` = empty until a handler fills it), so it stays a
+    /// single source with the target that holds the `{…}` tokens.
     #[sqlx(default)]
     #[serde(default)]
     pub placeholders: Vec<String>,
 }
 
-/// One frozen version of a template — the 「버전」 tab row (ADR-065 Amendment 1).
+/// One frozen version of a template, with who saved it and whether it came
+/// from a restore (ADR-065).
 #[derive(Debug, Serialize, FromRow, ToSchema)]
 pub struct JobTemplateVersion {
     pub template_id: Uuid,
@@ -110,11 +113,13 @@ pub struct UpsertJobTemplate {
     pub organization_id: Option<Uuid>,
 }
 
-/// `mission_skeleton` 구조 검증 — JSONB 배열이며 각 스텝이 유효한 `kind` 를
-/// 갖는지만 본다(tracer). `Primitive` 는 비어 있지 않은 `action`, `PackRef` 는
-/// `pack_id`(UUID) 를 요구한다. 스텝의 `target` 에 든 자리(`{name}`)는 이름이
-/// 있어야 한다 — 빈 이름 `{}` 는 채울 값이 없어 오더가 거부되므로 422 로 막는다
-/// (TASK-060 작업 탭 · 자리 형식화). 위반 시 422.
+/// Structural check of `mission_skeleton`: an array whose steps each carry a
+/// valid `kind`. `Primitive` needs a non-empty `action`, `PackRef` a UUID
+/// `pack_id`. A placeholder in a step's `target` must have a name — an empty
+/// `{}` could never be filled, so every order using it would be refused.
+///
+/// # Errors
+/// [`ApiError::Validation`] (422) on the first violation.
 fn validate_skeleton(skeleton: &Value) -> ApiResult<()> {
     let steps = skeleton
         .as_array()
@@ -312,8 +317,8 @@ async fn create(
     Ok((StatusCode::CREATED, Json(fetch(&state.pool, id).await?)))
 }
 
-/// Every save is a new version (ADR-065 결정 8 — the lock number is the head
-/// number), and every version keeps its snapshot.
+/// Every save is a new version (the lock number is the head number, ADR-065),
+/// and every version keeps its snapshot.
 async fn update(
     State(state): State<AppState>,
     Path(id): Path<Uuid>,

@@ -1,18 +1,18 @@
-//! `protocols` — direct-communication profiles (「규약」) as organization-owned
-//! master data (ADR-063, TASK-174 slice 1).
+//! `protocols` — direct-communication protocols as organization-owned master
+//! data. See ADR-063.
 //!
 //! A protocol is the equipment↔robot handshake contract: a signal map per
-//! direction, a stage sequence and per-stage timeouts (ADR-061 body). It is
-//! owned by a **customer organization** — the unit at which protocols differ
+//! direction, a stage sequence and per-stage timeouts (body shape: ADR-061). It
+//! is owned by a **customer organization** — the unit at which protocols differ
 //! in the field — and the system ships **standard templates** as immutable
-//! seed rows (`is_system`, migration 0042): read-only, clone-only, the same
-//! idiom as the generic equipment types.
+//! seed rows (`is_system`): read-only, clone-only, the same idiom as the
+//! generic equipment types.
 //!
-//! Versions: a solution pins `{protocol_id, version}` in its manifest
-//! (slice 4). Editing a protocol whose head version a **non-draft** solution
-//! pins bumps the head instead of rewriting it; otherwise the edit lands in
-//! place. `protocol_versions` keeps every version's body so an old pin still
-//! resolves. Deleting a pinned protocol is 409.
+//! Versions: a solution pins `{protocol_id, version}` in its manifest. Editing
+//! a protocol whose head version a **non-draft** solution pins bumps the head
+//! instead of rewriting it; otherwise the edit lands in place.
+//! `protocol_versions` keeps every version's body so an old pin still
+//! resolves. Deleting a protocol any solution references is 409.
 
 use std::collections::{HashMap, HashSet};
 
@@ -58,7 +58,8 @@ const SPEC: ListSpec = ListSpec {
     filter_like: &["name"],
 };
 
-/// Media a protocol can run over (ADR-063 결정 4 — a property of the protocol).
+/// Media a protocol can run over — a property of the protocol, not of the
+/// port (ADR-063).
 pub const MEDIA: [&str; 2] = ["IR", "RF"];
 /// Standard templates a protocol starts from; `custom` = authored from the
 /// skeleton.
@@ -71,9 +72,10 @@ pub const TEMPLATES: [&str; 6] = [
     "custom",
 ];
 /// Material flow of a transfer/load handshake. `both` = the port does either
-/// and the equipment's answer decides which (ADR-063 Amendment 1 결정 12).
+/// and the equipment's answer decides which (ADR-063).
 pub const DIRECTIONS: [&str; 3] = ["equipment_to_robot", "robot_to_equipment", "both"];
-/// Signal behaviour classes (design note §거동 클래스) — no pulse/edge class:
+/// Signal behaviour classes. There is no pulse/edge class: every progress
+/// signal of the handshakes modelled here is level-held.
 pub const BEHAVIORS: [&str; 5] = ["LEVEL_HOLD", "REQ", "STATE_MIRROR", "FAULT", "DONT_CARE"];
 /// One PIO byte per direction.
 const SIGNALS_PER_DIRECTION: usize = 8;
@@ -116,7 +118,7 @@ pub struct Stage {
     pub timeout_s: u32,
 }
 
-/// One fork of a bidirectional handshake (ADR-063 Amendment 1 결정 13).
+/// One fork of a bidirectional handshake (ADR-063).
 ///
 /// The robot speaks first (the shared `stages` raise `VALID`); which way the
 /// exchange then goes is the equipment's answer. `when` names the
@@ -124,9 +126,9 @@ pub struct Stage {
 /// sequence from there — the same eleven-stage shape the one-way protocols
 /// use, minus the opening the branches share.
 ///
-/// The stages are **copied in, not referenced**: a pin is one protocol
-/// (결정 6), so borrowing another protocol's body would spread a pin across
-/// three rows and let an edit to one change the other.
+/// The stages are **copied in, not referenced**: a pin is one protocol, so
+/// borrowing another protocol's body would spread a pin across three rows and
+/// let an edit to one change the other.
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct Branch {
     /// Stable key — `load` · `transfer` on the seeded template.
@@ -180,9 +182,9 @@ pub struct Protocol {
     #[sqlx(json)]
     pub body: ProtocolBody,
     /// Solutions that reference this protocol — a manifest pin (any version) or
-    /// a placed unit whose port runs it (0043 · 0062).
+    /// a placed unit whose port runs it.
     pub referenced_by_count: i64,
-    /// The same solutions split by lifecycle (migration 0044).
+    /// The same solutions split by lifecycle.
     #[sqlx(flatten)]
     pub referenced_by: ReferencedBy,
     pub created_at: DateTime<Utc>,
@@ -195,8 +197,10 @@ pub struct Protocol {
 /// pinned by a non-draft solution moves to a new version.
 #[derive(Debug, Clone, Copy, Serialize, FromRow, ToSchema)]
 pub struct ReferencedBy {
+    /// Non-draft (live or retired) solutions — these hold a pin.
     #[sqlx(rename = "referenced_by_live")]
     pub live: i64,
+    /// Draft solutions — these reference through the overlay only.
     #[sqlx(rename = "referenced_by_draft")]
     pub draft: i64,
 }
@@ -217,10 +221,10 @@ pub struct ProtocolReference {
     pub placements: i64,
 }
 
-/// One frozen version of a protocol, as a manifest pin resolves it — and the
-/// 「버전」 tab row: who saved it, whether it re-published an older version, and
-/// how many non-draft solutions pin exactly it (ADR-065 Amendment 1 — facts,
-/// no note). Read from `protocol_version_rows` (0053).
+/// One frozen version of a protocol, as a manifest pin resolves it, with its
+/// history facts: who saved it, whether it re-published an older version, and
+/// how many non-draft solutions pin exactly it (ADR-065). Read from
+/// `protocol_version_rows`.
 #[derive(Debug, Serialize, FromRow, ToSchema)]
 pub struct ProtocolVersion {
     pub protocol_id: Uuid,
@@ -241,7 +245,7 @@ pub struct ProtocolVersion {
 #[derive(Debug, Deserialize, ToSchema)]
 pub struct UpsertProtocol {
     pub name: String,
-    /// Required — there is no global user-authored protocol (ADR-063 결과).
+    /// Required — there is no global user-authored protocol (ADR-063).
     pub organization_id: Uuid,
     pub medium: String,
     #[serde(default = "default_template")]
@@ -566,8 +570,8 @@ async fn update(
             "standard template is read-only — clone it".to_owned(),
         ));
     }
-    // A pinned head must stay what the live solution pinned: the edit becomes
-    // the next version. An unpinned head is rewritten in place (ADR-063 결정 6).
+    // A pinned head must stay what the non-draft solution pinned: the edit
+    // becomes the next version. An unpinned head is rewritten in place.
     let bump = i32::from(pinned_by_non_draft(&state, id, current.version).await?);
     let mut tx = state.pool.begin().await?;
     let updated: Option<i32> = sqlx::query_scalar(
@@ -600,10 +604,11 @@ async fn update(
 }
 
 /// `POST /protocols/{id}/versions/{version}/restore` — the old snapshot's
-/// content becomes the head again (ADR-065 결정 5): a pinned head moves to
-/// `version + 1`, an unpinned one is rewritten in place; either way the
-/// resulting snapshot says `restored_from`. No body. Pins do not move; owner,
-/// template and direction stay the head's.
+/// content becomes the head again (ADR-065): a pinned head moves to
+/// `head + 1`, an unpinned one is rewritten in place; either way the resulting
+/// snapshot says `restored_from`. No body. Pins do not move; owner, template
+/// and direction stay the head's. 409 for a standard template or when
+/// `version` is already the head.
 async fn restore_version(
     State(state): State<AppState>,
     Path((id, version)): Path<(Uuid, i32)>,
@@ -684,7 +689,7 @@ async fn delete(
 }
 
 /// Clone — how a standard template becomes an organization's own protocol
-/// (ADR-063 결정 2 "협의 후 변경"), and how any protocol is forked.
+/// (ADR-063), and how any protocol is forked. The copy starts at version 1.
 async fn clone(
     State(state): State<AppState>,
     Path(id): Path<Uuid>,
@@ -720,8 +725,9 @@ async fn clone(
 }
 
 /// `GET /protocols/{id}/pins` — every solution that references the protocol,
-/// live first: the "참조 솔루션" table, and the source of the save-time notice
-/// ("n live solutions pin v{head}, saving makes v{head+1}").
+/// live first, then retired, then drafts, each group by name. A solution
+/// counts when its manifest pins the protocol or its overlay places a unit
+/// whose port runs it.
 async fn list_references(
     State(state): State<AppState>,
     Path(id): Path<Uuid>,
@@ -730,8 +736,8 @@ async fn list_references(
     // `jsonb_array_elements` raises on a non-array, so the overlay's
     // `equipments` is guarded with CASE rather than a WHERE the planner may
     // reorder. A placement reaches the protocol through the unit's ports
-    // (ADR-063 Amendment 1 결정 8) — one placement counts once however many of
-    // its ports run the protocol.
+    // (ADR-063) — one placement counts once however many of its ports run the
+    // protocol.
     let rows = sqlx::query_as::<_, ProtocolReference>(
         "WITH placements AS (
             SELECT o.solution_id, count(*) AS placements
@@ -864,8 +870,8 @@ mod tests {
         }
     }
 
-    /// A branch is only worth having if a run can tell it was taken
-    /// (ADR-063 Amendment 1 결정 13). Both ways of losing that are refused.
+    /// A branch is only worth having if a run can tell it was taken. Both ways
+    /// of losing that are refused.
     #[test]
     fn a_branch_must_be_distinguishable_by_the_equipments_answer() {
         let mut forked = body(vec![stage(&[], &["VALID"])]);

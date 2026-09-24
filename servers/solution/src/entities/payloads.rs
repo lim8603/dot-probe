@@ -21,15 +21,13 @@ use crate::page::{
 };
 
 /// Fields whose existing values are offered as suggestions
-/// (`GET /payloads/field-values/{field}`, design 2nd revision ⑧) — site
-/// vocabulary the operator types once and picks afterwards. `handling` and
-/// `label_rule` left this list with ADR-074: they are closed vocabularies now.
+/// (`GET /payloads/field-values/{field}`) — site vocabulary the operator types
+/// once and picks afterwards. `handling` and `label_rule` are not here: they
+/// are closed vocabularies (ADR-074).
 const SUGGESTED_FIELDS: &[&str] = &["material"];
 
-/// How a payload type is carried (ADR-074 · 0072). Closed, like
+/// How a payload type is carried (ADR-074). Closed, like
 /// `TargetDeviceType`: the wire value is the code, the client renders the label.
-//
-// 산문 주석인 것은 의도적이다 — doc comment 는 OpenAPI description 으로 샌다(#097).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum HandlingKind {
@@ -48,7 +46,7 @@ impl HandlingKind {
     }
 }
 
-/// How a payload type is identified on site (ADR-074 · 0072 · #195 D5).
+/// How a payload type is identified on site (ADR-074).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum LabelRuleKind {
@@ -72,7 +70,8 @@ impl LabelRuleKind {
 }
 
 const SPEC: ListSpec = ListSpec {
-    // `payload_rows` (0070 · 0078) = `payloads` + `instance_count` + `solution_count`; writes go to the table.
+    // `payload_rows` = `payloads` + `instance_count` + `solution_count`; writes
+    // go to the table.
     table: "payload_rows",
     sortable: &[
         "name",
@@ -97,8 +96,8 @@ pub struct Payload {
     pub volume_m3: Option<f64>,
     pub material: Option<String>,
     pub handling_notes: Option<String>,
-    /// Outer size, mm (0049 · design ⑧). Stored apart from `volume_m3`, which
-    /// stays as the coarse figure older rows carry.
+    /// Outer size, mm. Stored apart from `volume_m3`, which stays as the coarse
+    /// figure older rows carry.
     pub length_mm: Option<i32>,
     pub width_mm: Option<i32>,
     pub height_mm: Option<i32>,
@@ -108,15 +107,15 @@ pub struct Payload {
     pub label_rule: Option<String>,
     pub instance_tracking: bool,
     /// Maximum time (seconds) this payload type may stay exposed before its
-    /// order is judged overdue (TASK-066 ③-a). `None` = no limit — the fleet
-    /// omits unlimited types from its `InitFleet` delivery.
+    /// order is judged overdue. `None` = no limit — unlimited types are
+    /// omitted from the `InitFleet` delivery to the fleet.
     pub max_exposure_secs: Option<i32>,
-    /// Seeded generic payload type (ADR-069 · 0057): undeletable, never the
-    /// target of a swap from a real type. Seed rows only — none exist yet.
+    /// Seeded generic payload type (ADR-069): undeletable, never the target of a
+    /// swap from a real type. Two are seeded — one instance-tracked, one not.
     pub is_system: bool,
     /// Payload instances of this type — non-zero refuses the delete (409).
     pub instance_count: i64,
-    /// Solutions declaring this type (`solutions.payload_ids`, 0078) — JSON, no
+    /// Solutions declaring this type (`solutions.payload_ids`) — JSON, no
     /// FK, so this count is what keeps a declaration from dangling (409).
     pub solution_count: i64,
     pub created_at: DateTime<Utc>,
@@ -142,8 +141,7 @@ pub struct UpsertPayload {
     pub label_rule: Option<LabelRuleKind>,
     #[serde(default)]
     pub instance_tracking: bool,
-    /// Maximum exposure time (seconds), or `None`/omitted for no limit
-    /// (TASK-066 ③-a).
+    /// Maximum exposure time (seconds), or `None`/omitted for no limit.
     #[serde(default)]
     pub max_exposure_secs: Option<i32>,
 }
@@ -173,7 +171,7 @@ fn validate(body: &UpsertPayload) -> ApiResult<()> {
 }
 
 /// `GET /payloads/field-values/{field}` — distinct existing values of a
-/// suggested field, sorted. Same shape as the robot-model endpoint (#188).
+/// suggested field, sorted; 404 for a field that is not suggested.
 async fn field_values(
     State(state): State<AppState>,
     Path(field): Path<String>,
@@ -295,8 +293,7 @@ async fn delete(
             "a generic system payload type cannot be deleted".to_owned(),
         ));
     }
-    // Same contract as equipment types (TASK-188 S1): in use = 409 naming the
-    // count, not the FK's generic 422.
+    // In use = 409 naming the count, not the foreign key's generic 422.
     if current.instance_count > 0 {
         return Err(ApiError::Conflict(format!(
             "payload type is used by {} payload instance(s)",
