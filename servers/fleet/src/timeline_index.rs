@@ -18,9 +18,6 @@
 /// derives its `OPS_HISTORY_RETENTION_DAYS` fallback from.
 pub const RETENTION_DAYS_DEFAULT: u64 = 30;
 
-/// [`RETENTION_DAYS_DEFAULT`] in milliseconds.
-pub const RETENTION_MS_DEFAULT: u64 = RETENTION_DAYS_DEFAULT * 24 * 60 * 60 * 1000;
-
 /// One indexed event: a domain event flattened to just what the ops timeline
 /// queries need. Built at the tick loop from a [`FleetEvent`] plus the frame's
 /// `wall_time_ms` (the calendar-day key `FleetEvent` itself lacks).

@@ -2087,8 +2087,9 @@ impl FleetCore {
         // missed (tasks the robot finished while the fleet was down). Gap-fill and
         // forward-only, so a stale report cannot move a pinned task or un-complete
         // one; a report of a mission the fleet no longer holds is skipped (the
-        // upstream-resubmit aggregate problem). Inert in normal operation — a
-        // robot that is not recovering reports an empty completed list.
+        // upstream-resubmit aggregate problem). For a robot that reports progress
+        // only on the state stream (conduit) this is also the normal completion
+        // path; for one that sends task events the list is empty and this is inert.
         for input in inputs {
             self.reconcile_mission_progress(
                 input.robot_id,
@@ -2355,8 +2356,11 @@ impl FleetCore {
         let mut assigned: Vec<Uuid> = self.charge_assignments.keys().copied().collect();
         assigned.sort_unstable();
         for robot_id in assigned {
+            // The runtime and `FleetServer` pass every registered robot each tick,
+            // so only a caller that drives the core directly (tests) omits one.
+            // The cycle is held.
             let Some(input) = inputs.iter().find(|i| i.robot_id == robot_id) else {
-                continue; // robot not reporting this tick — hold the cycle.
+                continue;
             };
             let assignment = self.charge_assignments[&robot_id].clone();
             // A robot whose circuit breaker tripped mid-cycle cannot finish
@@ -2853,8 +2857,10 @@ impl FleetCore {
     /// binding, and ignores any reported task/mission the fleet no longer holds —
     /// that mission was not restored (the upstream-resubmit aggregate problem, out
     /// of scope: the upstream re-issues it with fresh ids). Returns whether it
-    /// changed anything. Runs every tick, but is inert in normal operation because
-    /// a robot that is not recovering reports an empty `completed` list.
+    /// changed anything. Runs every tick. For a robot that reports progress only on
+    /// the state stream (conduit) this is how its tasks complete in normal
+    /// operation too; an adapter that sends task events reports an empty
+    /// `completed` list, so for it this is inert.
     pub fn reconcile_mission_progress(
         &mut self,
         robot_id: Uuid,

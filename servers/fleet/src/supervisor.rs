@@ -73,13 +73,6 @@ impl RobotSupervisor {
         self.sessions.iter_mut().find(|s| s.robot_id() == robot_id)
     }
 
-    /// Whether a robot has tripped the circuit breaker (too many consecutive
-    /// failures) and should be excluded from dispatch.
-    #[must_use]
-    pub fn is_tripped(&self, session: &RobotSession) -> bool {
-        session.consecutive_failures() >= self.circuit_breaker_threshold
-    }
-
     /// The consecutive-failure count at which a robot trips the circuit breaker.
     #[must_use]
     pub fn circuit_breaker_threshold(&self) -> u32 {

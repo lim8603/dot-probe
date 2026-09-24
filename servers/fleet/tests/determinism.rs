@@ -407,9 +407,11 @@ fn same_scripted_inputs_produce_identical_event_log() {
         "scenario must complete the mission, got {:?}",
         a.names
     );
+    // Two cycles, not one: the ordering hazard needs both assignments live at once.
+    let count = |name: &str| a.names.iter().filter(|n| **n == name).count();
     assert!(
-        a.names.contains(&"ChargingStarted") && a.names.contains(&"ChargingCompleted"),
-        "scenario must start and complete charging, got {:?}",
+        count("ChargingStarted") == 2 && count("ChargingCompleted") == 2,
+        "scenario must start and complete two charge cycles, got {:?}",
         a.names
     );
     // The traffic gate must actually run: if a routing change quietly stops
