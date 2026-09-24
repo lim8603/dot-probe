@@ -234,7 +234,14 @@ impl RobotActor {
         for event in events {
             // try_send: events are bounded; on overflow the tick is far behind and
             // this event is dropped (the queued older ones are kept).
-            let _ = self.events_tx.try_send((robot_id, event));
+            if let Err(mpsc::error::TrySendError::Full((_, event))) =
+                self.events_tx.try_send((robot_id, event))
+            {
+                tracing::warn!(
+                    robot = %robot_id, ?event,
+                    "task event dropped: the tick's event channel is full",
+                );
+            }
         }
 
         let report = RobotReport {
@@ -953,17 +960,35 @@ impl FleetRuntime {
             }
         }
 
-        // Deliver per-hop traffic-gating interrupts (Pause/Resume).
+        // Robots whose command channel stayed full this tick. Their Actor is wedged,
+        // so nothing more is sent to them until the next tick: one wedged Actor must
+        // not hold up every other robot's commands.
+        let mut wedged: Vec<Uuid> = Vec::new();
+
+        // Deliver per-hop traffic-gating interrupts (Pause/Resume), bounded like
+        // `interrupt_robot`.
         for intent in &decision.interrupts {
+            if wedged.contains(&intent.robot_id) {
+                continue;
+            }
             let command_tx = self
                 .handles
                 .iter()
                 .find(|h| h.robot_id == intent.robot_id)
                 .map(|h| h.command_tx.clone());
-            if let Some(command_tx) = command_tx {
-                let _ = command_tx
-                    .send(Command::Interrupt(intent.interrupt.clone()))
-                    .await;
+            if let Some(command_tx) = command_tx
+                && let Err(mpsc::error::SendTimeoutError::Timeout(_)) = command_tx
+                    .send_timeout(
+                        Command::Interrupt(intent.interrupt.clone()),
+                        INTERRUPT_SEND_TIMEOUT,
+                    )
+                    .await
+            {
+                tracing::warn!(
+                    robot = %intent.robot_id, interrupt = ?intent.interrupt,
+                    "traffic interrupt not delivered: the robot's command channel is full",
+                );
+                wedged.push(intent.robot_id);
             }
         }
 
@@ -979,6 +1004,9 @@ impl FleetRuntime {
             let Some(command_tx) = command_tx else {
                 continue;
             };
+            if wedged.contains(&intent.robot_id) {
+                continue;
+            }
 
             if let Some(extra) = intent
                 .spec
@@ -993,16 +1021,23 @@ impl FleetRuntime {
                 );
             }
 
+            // try_send: a full channel skips this robot for the tick. The task stays
+            // unconfirmed, so the core offers it again on a later tick.
             let (ack_tx, ack_rx) = oneshot::channel();
-            let sent = command_tx
-                .send(Command::Dispatch {
-                    spec: Box::new(intent.spec.clone()),
-                    ack: ack_tx,
-                })
-                .await
-                .is_ok();
-            if !sent {
-                continue;
+            match command_tx.try_send(Command::Dispatch {
+                spec: Box::new(intent.spec.clone()),
+                ack: ack_tx,
+            }) {
+                Ok(()) => {}
+                Err(mpsc::error::TrySendError::Full(_)) => {
+                    tracing::warn!(
+                        task = %intent.task_uuid, robot = %intent.robot_id,
+                        "dispatch skipped this tick: the robot's command channel is full",
+                    );
+                    wedged.push(intent.robot_id);
+                    continue;
+                }
+                Err(mpsc::error::TrySendError::Closed(_)) => continue,
             }
 
             let timeout = Duration::from_millis(self.ack_timeout_ms);
@@ -1397,6 +1432,98 @@ mod tests {
         assert!(types.contains(&"MissionCompleted"));
 
         runtime.shutdown().await;
+    }
+
+    /// A port whose `dispatch` blocks its Actor until the test lets go, standing in
+    /// for an adapter wedged on I/O. The Actor stops draining its command channel,
+    /// so the channel fills.
+    struct WedgedPort {
+        robot_id: Uuid,
+        caps: Capabilities,
+        state_rx:
+            Mutex<Option<std::sync::mpsc::Receiver<probe_fleet_interface::RobotStateUpdated>>>,
+        event_rx: Mutex<Option<std::sync::mpsc::Receiver<RobotTaskEvent>>>,
+        release: Mutex<std::sync::mpsc::Receiver<()>>,
+        _state_tx: std::sync::mpsc::Sender<probe_fleet_interface::RobotStateUpdated>,
+        _event_tx: std::sync::mpsc::Sender<RobotTaskEvent>,
+    }
+
+    impl FleetInterfacePort for WedgedPort {
+        fn adapter_id(&self) -> Uuid {
+            self.robot_id
+        }
+        fn robot_id(&self) -> Uuid {
+            self.robot_id
+        }
+        fn capabilities(&self) -> &Capabilities {
+            &self.caps
+        }
+        fn dispatch(
+            &mut self,
+            _task: &TaskSpec,
+        ) -> Result<probe_fleet_interface::AdapterAck, probe_fleet_interface::AdapterError>
+        {
+            // Returns once the test drops the release sender.
+            let _ = self.release.lock().unwrap().recv();
+            Ok(probe_fleet_interface::AdapterAck::Accepted)
+        }
+        fn interrupt(
+            &mut self,
+            _interrupt: &Interrupt,
+        ) -> Result<probe_fleet_interface::AdapterAck, probe_fleet_interface::AdapterError>
+        {
+            Ok(probe_fleet_interface::AdapterAck::Accepted)
+        }
+        fn subscribe_state(
+            &self,
+        ) -> std::sync::mpsc::Receiver<probe_fleet_interface::RobotStateUpdated> {
+            self.state_rx.lock().unwrap().take().expect("taken once")
+        }
+        fn subscribe_events(&self) -> std::sync::mpsc::Receiver<RobotTaskEvent> {
+            self.event_rx.lock().unwrap().take().expect("taken once")
+        }
+    }
+
+    /// An Actor that stops draining its commands must not stall the tick: the
+    /// dispatch it keeps being offered is skipped once its channel is full, and
+    /// every tick still finishes.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_wedged_actor_does_not_stall_the_tick() {
+        let robot_id = Uuid::new_v4();
+        let (state_tx, state_rx) = std::sync::mpsc::channel();
+        let (event_tx, event_rx) = std::sync::mpsc::channel();
+        let (release_tx, release_rx) = std::sync::mpsc::channel::<()>();
+        state_tx
+            .send(probe_fleet_interface::RobotStateUpdated::new(
+                robot_id,
+                0.0,
+                0.0,
+                0.0,
+                probe_fleet_interface::RobotRunState::Idle,
+            ))
+            .unwrap();
+        let port = WedgedPort {
+            robot_id,
+            caps: nav_caps(),
+            state_rx: Mutex::new(Some(state_rx)),
+            event_rx: Mutex::new(Some(event_rx)),
+            release: Mutex::new(release_rx),
+            _state_tx: state_tx,
+            _event_tx: event_tx,
+        };
+
+        let mut runtime = runtime();
+        runtime.register_robot(RobotSession::new(Box::new(port)));
+        runtime.submit_mission(nav_mission()).unwrap();
+        tokio::time::sleep(Duration::from_millis(DEFAULT_POLL_DT_MS * 3)).await;
+
+        // More ticks than the command channel holds, so the channel fills.
+        for i in 0..COMMAND_BUFFER + 8 {
+            let tick = tokio::time::timeout(Duration::from_secs(3), runtime.tick()).await;
+            assert!(tick.is_ok(), "tick {i} stalled on a wedged Actor");
+        }
+
+        drop(release_tx);
     }
 
     #[tokio::test]
