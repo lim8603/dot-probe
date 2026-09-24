@@ -77,7 +77,7 @@
 
 > 다음 세션이 바로 시작할 수 있도록 1~3개 우선 행동만 남긴다.
 
-**▶ 다음 (#213 · TASK-189 Done · TASK-190 계획 승인) = ① TASK-190 — S0 · S1(core · ports) · S2(plugins · proto · agent · robot · order-sim · deploy) Done · 밀도 = A + 호출처 목록 금지(Master). 다음 = **S3 fleet**(fleet-openapi 재생성 · 원래 깨진 rustdoc 링크 9) → S4 solution(OpenAPI 재생성 · 깨진 링크 11) → S5 client → S7. 슬라이스마다 소모를 먼저 알린다 · 에이전트는 커밋 없이, 게이트는 오케스트레이터가 모아서. ② TASK-192 서버 발 문구 다국어화(ADR-076 · TASK-190 뒤). ③ TASK-191 자가 등록 + 관리자 활성화(Plan → Approve 부터 · 로그인 전 쓰기 경로라 보안 먼저). ④ TASK-165 S5 는 MS-006 · TASK-134 대기. 시드 재승격 요령 = 라이브 시드 SQL 삭제(`promotion_gates` · `audit_log` · `solutions`) → `npx playwright test --project=seed` → `promotion_gates.checks` 로 판정 확인.
+**▶ 다음 (#213 · TASK-189 Done · TASK-190 계획 승인) = ① TASK-190 — S0 · S1(core · ports) · S2(plugins · proto · agent · robot · order-sim · deploy) · S3(fleet · 루트 TOML) Done · 밀도 = A + 호출처 목록 금지(Master). 다음 = **S4 solution**(OpenAPI 재생성 + `gen:api` · 원래 깨진 rustdoc 링크 11 · 마이그레이션 SQL 제외) → S5 client → S7. 슬라이스마다 소모를 먼저 알린다 · 에이전트는 커밋 없이, 게이트는 오케스트레이터가 모아서. ② TASK-192 서버 발 문구 다국어화(ADR-076 · TASK-190 뒤). ③ TASK-191 자가 등록 + 관리자 활성화(Plan → Approve 부터 · 로그인 전 쓰기 경로라 보안 먼저). ④ TASK-165 S5 는 MS-006 · TASK-134 대기. 시드 재승격 요령 = 라이브 시드 SQL 삭제(`promotion_gates` · `audit_log` · `solutions`) → `npx playwright test --project=seed` → `promotion_gates.checks` 로 판정 확인.
 
 상시 —
 💬 **비교 · 배포 · 관제 규칙은 묶어서 나중에 = B60** (Master #198) — 기본 기능이 어느 정도 완료되면 한 번에 재검토한다.
