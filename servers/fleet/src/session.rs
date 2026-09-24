@@ -1,4 +1,4 @@
-//! Robot Session — the server-side owner of one robot's interface (ADR-015 §2).
+//! Robot Session: the server-side owner of one robot's interface. See ADR-015.
 
 use std::sync::mpsc::Receiver;
 
@@ -9,13 +9,14 @@ use uuid::Uuid;
 
 use crate::snapshot::RobotSnapshot;
 
-/// Owns one robot's [`FleetInterfacePort`] plus its state/event channels and
+/// Owns one robot's [`FleetInterfacePort`], its state and event receivers, and
 /// the latest [`RobotSnapshot`].
 ///
-/// In the production design (ADR-015 §2) each session is a dedicated tokio
-/// task (an Actor) publishing its snapshot over a `watch` channel. The MVP
-/// runtime core drives [`reconcile`](Self::reconcile) synchronously from the
-/// Fleet tick; the Actor wrapper layers on top without changing this logic.
+/// The session itself is synchronous. [`FleetRuntime`](crate::runtime::FleetRuntime)
+/// wraps each one in a Robot Session Actor, a tokio task that polls it and
+/// publishes a report over a `watch` channel;
+/// [`FleetServer`](crate::server::FleetServer) calls [`reconcile`](Self::reconcile)
+/// inline from its tick.
 pub struct RobotSession {
     port: Box<dyn FleetInterfacePort>,
     state_rx: Receiver<probe_fleet_interface::RobotStateUpdated>,
@@ -54,11 +55,10 @@ impl RobotSession {
     /// Attach the master-data serial this robot was registered as.
     ///
     /// The runtime id is minted by the adapter, so it cannot be joined to
-    /// `robot_instances` on its own; the console needs the serial to link a
-    /// live robot back to its master record (B3). Registration is the only
-    /// place that knows the pairing — a real fleet learns it from `InitFleet`
-    /// (Solution↔Fleet lifecycle, MS-003/MS-008), which is still unimplemented,
-    /// so today only the runner supplies it.
+    /// `robot_instances` on its own. The serial is the join key: the console links a
+    /// live robot to its master record by it, and `InitFleet` declarations match
+    /// robots by it. Only registration knows the pairing, so whoever registers the
+    /// robot supplies it.
     #[must_use]
     pub fn with_serial_number(mut self, serial_number: impl Into<String>) -> Self {
         self.serial_number = Some(serial_number.into());
@@ -95,9 +95,14 @@ impl RobotSession {
         self.consecutive_failures
     }
 
-    /// Reconcile stage: drain all pending state and task events, folding state
-    /// into the snapshot and returning the task events for the server to apply
-    /// to its missions.
+    /// Reconcile stage: drain all pending state updates and task events, folding
+    /// the state into the snapshot and returning the task events for the core to
+    /// apply to its missions.
+    ///
+    /// Not every adapter emits task events. The conduit adapter reports task progress
+    /// only on the state stream (`executing_task`, `completed_tasks`); that lands in
+    /// the snapshot ([`RobotSnapshot::current_task`],
+    /// [`RobotSnapshot::reported_completed`]) and the core applies it each tick.
     pub fn reconcile(&mut self) -> Vec<RobotTaskEvent> {
         while let Ok(state) = self.state_rx.try_recv() {
             self.snapshot.apply_state(&state);
@@ -118,8 +123,7 @@ impl RobotSession {
                     self.consecutive_failures = self.consecutive_failures.saturating_add(1);
                 }
                 // Progress and any future event kind (`RobotTaskEvent` is
-                // `#[non_exhaustive]`, ADR-019 semver) leave the snapshot
-                // untouched but are still forwarded to the server.
+                // `#[non_exhaustive]`) leave the snapshot untouched but are still forwarded.
                 _ => {}
             }
             events.push(event);
@@ -129,8 +133,8 @@ impl RobotSession {
 
     /// Dispatch a task to the robot. Returns whether the adapter accepted it.
     ///
-    /// On acceptance the snapshot's `current_task` is set so the robot is not
-    /// considered available again until the task resolves.
+    /// On acceptance the snapshot's `current_task` is set, so the robot is not offered
+    /// work again until a `TaskCompleted` or `TaskFailed` event clears it.
     ///
     /// # Errors
     /// Propagates [`AdapterError`] from the underlying interface.
@@ -152,7 +156,7 @@ impl RobotSession {
 
     /// Advance any adapter-internal state by `dt_ms` (e.g. step an in-process
     /// simulator). No-op for real I/O-driven adapters. See
-    /// [`FleetInterfacePort::advance`](probe_fleet_interface::FleetInterfacePort::advance).
+    /// [`FleetInterfacePort::advance`].
     pub fn advance(&mut self, dt_ms: u64) {
         self.port.advance(dt_ms);
     }

@@ -1,26 +1,26 @@
-//! Fleet Server orchestration domain (ADR-015 §8, ADR-016 R1).
+//! Fleet Server: the orchestration domain, its tick drivers, and the serve edges.
+//! See ADR-015 and ADR-016.
 //!
-//! Pure domain logic for the Fleet hexagon — no I/O, no runtime, no actors.
-//! The Dual-Loop tick, Robot Session Actors, channels, and plugin pipeline
-//! (ADR-015 §1–§6) are assembled later in `TASK-049`; this crate (`TASK-044`)
-//! defines only the orchestration aggregates:
+//! The decision core ([`FleetCore`]) is pure domain logic. Around it sit two tick
+//! drivers, [`FleetServer`] (synchronous, one thread) and [`FleetRuntime`] (one Robot
+//! Session Actor per robot), and behind the `serve` feature the gRPC and WebSocket
+//! edges, the Live Rewind recorder, and the ops-history index.
 //!
-//! - **Mission** ([`Mission`], [`MissionState`], [`MissionSpec`]) — the
+//! The orchestration aggregates:
+//!
+//! - **Mission** ([`Mission`], [`MissionState`], [`MissionSpec`]): the
 //!   structured operator intent. A Mission owns a [`TaskDag`].
-//! - **Task** ([`Task`], [`TaskState`], [`TaskDag`]) — the minimal unit of
+//! - **Task** ([`Task`], [`TaskState`], [`TaskDag`]): the minimal unit of
 //!   execution and its acyclic dependency graph.
-//! - **Order** ([`Order`], [`OrderState`], [`OrderSource`], [`OrderSpec`]) —
-//!   an external command from an upstream system (MES/WMS) or the Order
-//!   Simulation server. [`order_manager`] converts it into missions and
-//!   resolves it when they finish.
+//! - **Order** ([`Order`], [`OrderState`], [`OrderSource`], [`OrderSpec`]): an
+//!   external command from an upstream system (MES/WMS) or the Order Simulation
+//!   server. [`order_manager`] converts it into missions and resolves it when they
+//!   finish.
 //!
-//! Per BR-008 a Mission carries no robot id, route, or algorithm — "who" and
-//! "how" are decided by plugins. Domain *events* (`MissionStarted`,
-//! `TaskCompleted`, `OrderReceived`, …) are not redefined here: they live in
-//! the shared kernel as [`probe_event::ProbeEvent`] and are emitted by the
-//! runtime in `TASK-049`.
-//!
-//! [`probe_event::ProbeEvent`]: https://docs.rs/probe-event
+//! A Mission carries no robot id, route, or algorithm: which robot and how are
+//! decided by plugins. Domain events (`MissionStarted`, `TaskCompleted`,
+//! `OrderReceived`, …) are not redefined here; they are the shared kernel's
+//! [`probe_event::ProbeEvent`], recorded by [`FleetCore`] as the tick runs.
 
 pub mod error;
 pub mod fleet_core;

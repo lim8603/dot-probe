@@ -1,28 +1,25 @@
-//! Runtime-mutable retention config for the fleet's two recording axes
-//! (ADR-056 S4, TASK-172, Master #170).
+//! Runtime-mutable retention config for the fleet's two recording axes. See
+//! ADR-056.
 //!
-//! The ops-history index (daily counts/list, 30-day default) and the mcap rewind
-//! recording (replay scrub, 24-hour default) are **two separate retention axes**
-//! (S3, see [`crate::timeline_index`]): different purpose, different span. Until
-//! now both were startup-only env knobs (`OPS_HISTORY_RETENTION_DAYS`,
-//! `REWIND_RETENTION_HOURS`). S4 lets an administrator adjust them from the
-//! console settings page, applied **without a restart** (Master #170: fleet-owned,
-//! persisted, runtime-effective).
+//! The ops-history index (daily counts and list, 30-day default) and the MCAP
+//! rewind recording (replay scrub, 24-hour default) are **two separate retention
+//! axes** (see [`crate::timeline_index`]): different purpose, different span. An
+//! administrator adjusts both from the console settings page, and the change
+//! applies **without a restart**.
 //!
-//! Ownership: the fleet owns this — it records, indexes, and serves the queries,
-//! and the console already reads `/timeline/*` from the fleet directly, so the
-//! settings ride the same channel (no Solution DB / `SyncFleet` detour).
+//! Ownership: the fleet records, indexes, and serves the queries, and the console
+//! already reads `/timeline/*` from the fleet directly, so the settings ride the
+//! same channel rather than the Solution database and `SyncFleet`.
 //!
-//! Persistence: a fleet-local `retention_config.json` beside the recording dir
-//! (co-located with the recording lifecycle, ADR-056 D5). The **file is the SSOT
-//! once written**; env is only the initial default for a fresh deployment that
-//! has never saved (mirrors TASK-158 R3 "DB=SSOT, env/file = fallback only" —
-//! here the fleet-local file plays the store since this axis is fleet-owned).
+//! Persistence: a fleet-local `retention_config.json` in the recording directory,
+//! sharing the recording's lifecycle. The **file is the source of truth once
+//! written**; the env knobs (`OPS_HISTORY_RETENTION_DAYS`,
+//! `REWIND_RETENTION_HOURS`) only seed a fresh deployment that has never saved.
 //!
 //! Runtime effect: each retention value is an [`AtomicU64`] of **milliseconds**
-//! shared with the recorder / index writer threads, which read it every prune
-//! cycle (they no longer capture a constant). A [`set`](RetentionConfig::set)
-//! stores the new ms and rewrites the file; the next prune uses it.
+//! shared with the recorder and index writer threads, which read it on every
+//! prune. A [`set`](RetentionConfig::set) stores the new ms and rewrites the file;
+//! the next prune uses it.
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -38,9 +35,12 @@ const HOUR_MS: u64 = 60 * 60 * 1000;
 /// The file name under the recording directory holding the saved settings.
 const FILE_NAME: &str = "retention_config.json";
 
-/// The on-disk shape — the two knobs in the units the settings page speaks
-/// (ops in days, rewind in hours). `#[serde(default)]` so a file written by an
-/// older build (or a hand-edit missing a field) falls back rather than failing.
+/// The on-disk shape: the two knobs in the units the settings page speaks
+/// (ops in days, rewind in hours).
+///
+/// A file that does not parse (an older shape, a hand edit missing a field) is
+/// ignored: [`RetentionConfig::load_or_init`] falls back to the env defaults for
+/// both values and rewrites the file.
 #[derive(Debug, Clone, Copy, Serialize, Deserialize)]
 struct PersistedRetention {
     ops_history_retention_days: u64,
@@ -67,8 +67,8 @@ impl std::fmt::Display for RetentionError {
 
 impl std::error::Error for RetentionError {}
 
-/// The live, persisted retention settings for both recording axes. Cloneable via
-/// `Arc`; the ms atomics are shared with the prune threads.
+/// The live, persisted retention settings for both recording axes, shared as
+/// an `Arc`; the ms atomics are shared with the prune threads.
 #[derive(Debug)]
 pub struct RetentionConfig {
     /// Where the settings persist (`<recording dir>/retention_config.json`).
@@ -128,7 +128,7 @@ impl RetentionConfig {
         self.rewind_ms.load(Ordering::Relaxed) / HOUR_MS
     }
 
-    /// The ms atomic the index writer thread reads each prune (ADR-056 S3).
+    /// The ms atomic the index writer thread reads on every prune.
     #[must_use]
     pub fn ops_ms_handle(&self) -> Arc<AtomicU64> {
         Arc::clone(&self.ops_ms)

@@ -1,10 +1,10 @@
-//! Replay read side — manifest scan + server-side seeking over the MCAP
-//! segments the recorder writes (ADR-042, TASK-157 ②).
+//! Replay read side: manifest scan and server-side seeking over the MCAP
+//! segments the recorder writes. See ADR-042.
 //!
 //! The seek is the thin assembly the `mcap` crate leaves to us: a segment's
 //! summary chunk index says which chunks cover a sim-time range, and only
 //! those chunks are decompressed. Manifest scans read each file's **footer
-//! only** (sans-IO summary reader over a seekable file) — never the bytes of
+//! only** (sans-IO summary reader over a seekable file), never the bytes of
 //! the recording itself.
 //!
 //! ## Runs
@@ -13,7 +13,7 @@
 //! across process runs while wall-named files stay ordered. Segments are
 //! grouped into **runs** (sim going backwards between wall-consecutive
 //! segments = a restart), and a window request resolves within the **latest**
-//! run that covers it — the same disambiguation an operator applies when two
+//! run that covers it: the same disambiguation an operator applies when two
 //! recordings both claim "sim 00:05".
 
 use std::fs::{self, File};

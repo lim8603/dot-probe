@@ -1,14 +1,14 @@
-//! Robot Supervisor — session registry + circuit breaker (ADR-015 §4).
+//! Robot Supervisor: session registry and circuit breaker. See ADR-015.
 
 use uuid::Uuid;
 
 use crate::session::RobotSession;
 
-/// Default consecutive-failure threshold before a robot is tripped offline.
+/// Default number of consecutive task failures at which a robot trips the circuit breaker.
 pub const DEFAULT_CIRCUIT_BREAKER_THRESHOLD: u32 = 3;
 
 /// Manages the lifecycle of [`RobotSession`]s and trips robots that fail
-/// repeatedly (Circuit Breaker, ADR-015 §4).
+/// repeatedly (circuit breaker).
 #[derive(Debug)]
 pub struct RobotSupervisor {
     sessions: Vec<RobotSession>,
@@ -80,7 +80,7 @@ impl RobotSupervisor {
         session.consecutive_failures() >= self.circuit_breaker_threshold
     }
 
-    /// The consecutive-failure threshold at which a robot trips offline.
+    /// The consecutive-failure count at which a robot trips the circuit breaker.
     #[must_use]
     pub fn circuit_breaker_threshold(&self) -> u32 {
         self.circuit_breaker_threshold

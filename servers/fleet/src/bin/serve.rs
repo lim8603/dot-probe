@@ -1,32 +1,31 @@
-//! Fleet Server runner (TASK-049 c) — gRPC `FleetService` + WebSocket fanout.
+//! Fleet Server runner: the gRPC and HTTP front of a [`FleetRuntime`].
 //!
-//! Wires a [`FleetRuntime`] with the reference plugins and two in-process
-//! simulated robots, spawns the tick loop, and serves:
+//! Wires a [`FleetRuntime`] with the reference plugins, spawns the tick loop, and serves:
 //!
-//! - gRPC `FleetService` (`SubmitMission` / `CancelMission` / `GetFleetStatus`)
-//!   on `127.0.0.1:21061`
-//! - WebSocket fanout (`fleet.robots.positions` / `fleet.events`) on
-//!   `ws://127.0.0.1:8081/ws`
+//! - gRPC `FleetService` and `OrderService` on `127.0.0.1:21061`
+//! - HTTP on `127.0.0.1:8081`: the WebSocket fanout at `/ws` (`fleet.robots.positions` /
+//!   `fleet.events`) plus the rewind, timeline, retention and order routes, all behind
+//!   the console's JWT
 //!
-//! ## World topology (B11)
+//! ## World topology
 //!
-//! `WORLD_IR_PATH` may point at a `probe_world` IR JSON (the repo ships the
-//! demo site at `deploy/examples/demo-world.ir.json` — the same file the E2E
-//! seed builds the live solution's overlay from, so what the fleet routes on
-//! and what the console draws are one geometry). When set, the runner:
+//! `WORLD_IR_PATH` may point at a `probe_world` IR JSON. The repo ships the demo site at
+//! `deploy/examples/demo-world.ir.json`, the same file the E2E seed builds the solution's
+//! overlay from, so what the fleet routes on and what the console draws are one geometry.
+//! When set, the runner:
 //!
-//! - routes with the IR's graph and gates traffic with its zones,
-//! - registers a [`StubCharger`] per `charger` equipment (same ids, so the
-//!   fanout's charger states join the overlay's equipment markers),
-//! - parks the simulated robots on the first route nodes (instead of piling
-//!   them at the origin, which is not on any corridor).
+//! - routes with the IR's graph and gates traffic with its zones and ports,
+//! - registers a [`StubCharger`] per `charger` equipment (same ids, so the fanout's charger
+//!   states join the overlay's equipment markers),
+//! - parks the stub robots on the first route nodes instead of piling them at the origin,
+//!   which is not on any corridor.
 //!
-//! `DEMO_PATROL` (comma-separated route-node ids) additionally drives the
-//! demo: whenever no mission is active, the runner submits a navigate mission
-//! to the next id in the cycle — so the console always has a robot bending
-//! through the graph without an operator submitting missions by hand.
+//! `DEMO_PATROL` (comma-separated route-node ids) additionally drives the demo: whenever
+//! no mission is active, the runner submits a navigate mission to the next id in the
+//! cycle, so the console always has a robot moving through the graph without an operator
+//! submitting missions by hand.
 //!
-//! Submit a mission with grpcurl, e.g.:
+//! Submit a mission with grpcurl on a plaintext build, e.g.:
 //!
 //! ```text
 //! grpcurl -plaintext -d '{"mission_spec_json":"{...}"}' \
@@ -64,16 +63,15 @@ use probe_world::{RouteGraph, WorldModel, equipment_type};
 use tokio::sync::oneshot;
 use uuid::Uuid;
 
-// Below every OS's dynamic/ephemeral range — Linux 32768–60999, Windows/macOS
-// 49152–65535 — so no source-port steal or WinNAT/Hyper-V exclusion can ever
-// break this bind (ADR-057, F1).
+// Below every OS's dynamic/ephemeral range (Linux 32768–60999, Windows/macOS
+// 49152–65535), so no source-port steal or WinNAT/Hyper-V exclusion can break this
+// bind. See ADR-057.
 const GRPC_ADDR: &str = "127.0.0.1:21061";
 const WS_ADDR: &str = "127.0.0.1:8081";
 /// Redis Stream key for the event/rewind buffer.
 const EVENT_STREAM_KEY: &str = "probe:fleet:events";
-/// Stream MAXLEN for the open segment's tail (ADR-042 ③ — Redis no longer
-/// holds the whole rewind window, only what the newest unsealed segment
-/// spans; sealed history lives in MCAP files).
+/// Stream MAXLEN for the open segment's tail. Redis holds only what the newest
+/// unsealed segment spans; sealed history lives in MCAP files (ADR-042).
 ///
 /// One frame lands per tick (5/s at the default 200 ms tick) plus the domain
 /// events of the same span; 2× slack covers the moment right after a rotation
@@ -83,8 +81,8 @@ fn stream_maxlen(segment_secs: u64) -> usize {
     usize::try_from(segment_secs * ticks_per_sec * 2).unwrap_or(usize::MAX)
 }
 
-/// `REWIND_WINDOW_MIN` is retired (ADR-042 ③) — refusing it beats silently
-/// ignoring a knob an operator believes is doing something (#113).
+/// `REWIND_WINDOW_MIN` is retired (ADR-042): refusing it beats silently
+/// ignoring a knob an operator believes is doing something.
 fn reject_retired_rewind_window() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     if std::env::var("REWIND_WINDOW_MIN").is_ok() {
         return Err(
@@ -115,38 +113,40 @@ fn env_positive_u64(
     Ok(value)
 }
 
-/// Segment length when `REWIND_SEGMENT_SECS` is unset (ADR-042: 5 minutes).
+/// Segment length when `REWIND_SEGMENT_SECS` is unset (5 minutes, ADR-042).
 const DEFAULT_REWIND_SEGMENT_SECS: u64 = 300;
-/// Recording retention when `REWIND_RETENTION_HOURS` is unset (24 h — a full
-/// shift plus slack; the disk budget is what actually bounds this, B10).
+/// Recording retention when `REWIND_RETENTION_HOURS` is unset: a full shift plus
+/// slack.
 const DEFAULT_REWIND_RETENTION_HOURS: u64 = 24;
-/// Segment directory when `REWIND_DIR` is unset (#115 asset-root convention).
+/// Segment directory when `REWIND_DIR` is unset, under the `./storages` asset root.
 const DEFAULT_REWIND_DIR: &str = "./storages/rewind";
 
-/// Default ops-history retention (ADR-056 D4, Master #169). Configurable via
-/// `OPS_HISTORY_RETENTION_DAYS`. Sourced from the index module so the library
-/// default and this fallback never drift.
+/// Default ops-history retention, overridable with `OPS_HISTORY_RETENTION_DAYS`
+/// (ADR-056). Taken from the index module so the library default and this fallback
+/// never drift.
 const DEFAULT_OPS_HISTORY_RETENTION_DAYS: u64 =
     probe_fleet_server::timeline_index::RETENTION_DAYS_DEFAULT;
 
-/// Start the MCAP segment recorder (ADR-042, TASK-157 ①) and resolve the
-/// runtime-mutable retention config both recording axes share (ADR-056 S4).
-///
-/// The config is loaded from `<dir>/retention_config.json` if present (the SSOT
-/// once saved) or seeded from the two env knobs (`REWIND_RETENTION_HOURS`,
-/// `OPS_HISTORY_RETENTION_DAYS`); the recorder then reads the **rewind** window
-/// from it live, so the settings page changes it without a restart.
-///
-/// A fleet that cannot record still serves — but it must say so at startup
-/// (#132 port-banner lesson: a silently non-recording rewind looks identical
-/// to a healthy one until an operator needs yesterday). Broken env values are
-/// still startup errors, same rule as every other knob here.
+/// Recorder handle, segment directory and shared retention config; all `None`
+/// when recording is off.
 type RecordingWiring = (
     Option<probe_fleet_server::recorder::RecorderHandle>,
     Option<std::path::PathBuf>,
     Option<std::sync::Arc<probe_fleet_server::retention_config::RetentionConfig>>,
 );
 
+/// Start the MCAP segment recorder (ADR-042) and resolve the runtime-mutable
+/// retention config that both recording axes share (ADR-056).
+///
+/// The config is loaded from `<dir>/retention_config.json` if present (the source of
+/// truth once saved) or seeded from the two env knobs (`REWIND_RETENTION_HOURS`,
+/// `OPS_HISTORY_RETENTION_DAYS`); the recorder then reads the **rewind** window
+/// from it live, so the settings page changes it without a restart.
+///
+/// A fleet that cannot record still serves, but it must say so at startup: a
+/// silently non-recording rewind looks identical to a healthy one until an operator
+/// needs yesterday. Broken env values are still startup errors, same rule as every
+/// other knob here.
 fn rewind_recorder(
     segment_secs: u64,
 ) -> Result<RecordingWiring, Box<dyn std::error::Error + Send + Sync>> {
@@ -186,11 +186,11 @@ fn rewind_recorder(
     }
 }
 
-/// Start the ops-history event index (ADR-056, TASK-172) — the daily counts/list
-/// query source. Co-located with the rewind recording and sharing its lifecycle
-/// (D5): if recording is off, so is the index. Reads the **ops-history** window
-/// from the shared retention config (live-mutable, S4). A failure disables the
-/// daily history but never blocks serving.
+/// Start the ops-history event index (ADR-056), the query source for the daily
+/// counts and list. It sits beside the rewind recording and shares its lifecycle: if
+/// recording is off, so is the index. Reads the **ops-history** window from the shared
+/// retention config live. A failure disables the daily history but never blocks
+/// serving.
 fn ops_history_index(
     rewind_dir: Option<&std::path::Path>,
     retention: Option<&std::sync::Arc<probe_fleet_server::retention_config::RetentionConfig>>,
@@ -245,19 +245,17 @@ fn nav_caps() -> Capabilities {
     let mut caps = Capabilities::new();
     caps.add(capability::NAVIGATION);
     // The demo fleet carries loads, so pick/drop steps are allocatable
-    // (ADR-037). `InitFleet` replaces this the moment Solution commissions.
+    // (ADR-037). An `InitFleet` declaration overrides this for the serial it names.
     caps.add(capability::LOAD_HANDLING);
     caps
 }
 
-/// Embedded conduit MQTT broker (ADR-053): started on its own thread when
+/// Embedded conduit MQTT broker (ADR-053), started on its own thread when
 /// `CONDUIT_MQTT_LISTEN` names a bind address (e.g. `0.0.0.0:1883`). Returns the
-/// port the fleet's own adapters dial over loopback, or `None` when conduit MQTT
-/// is not configured. Blocks until the broker accepts connections — an adapter
-/// that dialed a not-yet-listening broker would fail its first connect. Broker
-/// placement is Fleet-embedded by default but config-switchable (ADR-053): point
-/// the robots' `CONDUIT_BROKER_*` and this listen address at a separate or
-/// external broker and no code changes.
+/// port the fleet's own adapters dial over loopback and whether mTLS is on, or
+/// `None` when conduit MQTT is not configured. Blocks until the broker accepts
+/// connections: an adapter that dialed a not-yet-listening broker would fail its
+/// first connect.
 fn start_conduit_broker() -> Result<Option<(u16, bool)>, Box<dyn std::error::Error + Send + Sync>> {
     use std::collections::HashMap;
     let Ok(listen) = std::env::var("CONDUIT_MQTT_LISTEN") else {
@@ -268,12 +266,12 @@ fn start_conduit_broker() -> Result<Option<(u16, bool)>, Box<dyn std::error::Err
         .map_err(|e| format!("CONDUIT_MQTT_LISTEN `{listen}`: {e}"))?;
     let port = addr.port();
 
-    // mTLS when the fleet's TLS material is present (ADR-041/053): the broker
-    // serves with the server cert and requires client certs signed by the client
-    // CA. rumqttd takes file paths, and `capath` present = require+verify client
-    // certs (the `verify-client-cert` feature is on, else the CA is ignored —
-    // memory `mqtt-conduit-rumqtt-gotchas`). Unset (e.g. insecure-plaintext dev)
-    // = plaintext broker.
+    // mTLS when the fleet's TLS material is present (ADR-041, ADR-053): the broker
+    // serves with the server cert and requires client certs signed by the client CA.
+    // rumqttd takes file paths, and a present `capath` requires and verifies client
+    // certs only because the `verify-client-cert` feature is on; without it the CA is
+    // silently ignored. Unset material (e.g. an insecure-plaintext dev build) gives a
+    // plaintext broker.
     let (broker_tls, tls_on) = match (
         std::env::var(probe_tls::ENV_CERT),
         std::env::var(probe_tls::ENV_KEY),
@@ -290,7 +288,7 @@ fn start_conduit_broker() -> Result<Option<(u16, bool)>, Box<dyn std::error::Err
         _ => (None, false),
     };
 
-    // Same v4 broker shape the conduit crate's B2 tracer stands up, but on the
+    // Same v4 broker shape the conduit crate's tests stand up, but on the
     // configured listen address rather than a free port.
     let router = rumqttd::RouterConfig {
         max_connections: 100,
@@ -366,10 +364,9 @@ fn conduit_robot_ids() -> Result<Vec<Uuid>, Box<dyn std::error::Error + Send + S
 }
 
 /// Start the embedded conduit broker (if configured) and register each conduit
-/// MQTT robot as a [`RobotSession`], the same seam the stub robots use — so the
-/// scheduler allocates to it and the tick folds in its reports, the conduit
-/// fidelity round trip now cross-process over a real broker (ADR-053). A no-op
-/// when `CONDUIT_MQTT_LISTEN` is unset (default: only the in-process stubs).
+/// MQTT robot as a [`RobotSession`], the same seam the stub robots use, so the
+/// scheduler allocates to it and the tick folds in its reports across a real broker
+/// (ADR-053). A no-op when `CONDUIT_MQTT_LISTEN` is unset.
 fn wire_conduit_robots(
     runtime: &mut FleetRuntime,
 ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
@@ -421,9 +418,12 @@ fn wire_conduit_robots(
     Ok(())
 }
 
-/// Register the simulated stub robots (default 2, `FLEET_STUB_ROBOTS` to size).
-/// A deployment driving only conduit MQTT robots sets it to 0 so the real
-/// out-of-process robots are the whole fleet.
+/// Register `FLEET_STUB_ROBOTS` in-process stub robots (default 0).
+///
+/// The default is 0 so that starting the fleet never puts simulated robots on a live
+/// site; turning them on is the explicit act (ADR-070). This is a development knob:
+/// the regular way to run simulated robots is a solution started in simulation mode,
+/// and `probe-fleet-interface-stub` is a test stub.
 fn wire_stub_robots(
     runtime: &mut FleetRuntime,
     world: Option<&WorldModel>,
@@ -435,14 +435,6 @@ fn wire_stub_robots(
             .and_then(|m| m.navigation.route_nodes.get(i))
             .map(|n| (n.position.x, n.position.y, n.position.theta))
     };
-    // **기본 0** (ADR-070 결정 3). 예전 기본값 2 는 fleet 을 띄우기만 하면 가상 로봇
-    // 두 대가 서게 했고, 그래서 **라이브 배포의 안전이 운영자가 `0` 을 기억하는 데**
-    // 달려 있었다 — 켜는 쪽이 기본이고 끄는 쪽이 명시적이었다는 뜻이다.
-    //
-    // 이제 이 변수는 **개발 전용 손잡이**다. 가상 로봇을 세우는 정규 경로는 솔루션이
-    // 시뮬레이션 모드로 시작하는 것이고(SOL-SLN-003), 그 실물은 `servers/simulation`
-    // 이 선 뒤에 닿는다(MS-006). 그때까지 이 자리는 `probe-fleet-interface-stub` —
-    // **테스트 stub** 이다(TASK-130 이 정체성을 그렇게 정정했다).
     let stub_robots: u64 = std::env::var("FLEET_STUB_ROBOTS")
         .ok()
         .map_or(Ok(0), |v| v.parse())
@@ -460,10 +452,8 @@ fn wire_stub_robots(
         if world.is_some() && idx == 1 {
             config = config.with_initial_battery(0.25);
         }
-        // Serials the console can join to `robot_instances` (B3). A real fleet
-        // learns the pairing from `InitFleet` (still unimplemented, MS-003/008);
-        // until then the runner names its simulated robots explicitly rather
-        // than leaving the console with an unjoinable random UUID.
+        // Serials the console can join to `robot_instances`, and the key `InitFleet`
+        // matches its roster on, rather than an unjoinable random UUID.
         let session = RobotSession::new(Box::new(StubAdapter::new(config)))
             .with_serial_number(format!("SIM-{:02}", i + 1));
         runtime.register_robot(session);
@@ -472,13 +462,13 @@ fn wire_stub_robots(
 }
 
 /// Wire the durable restart-recovery store and reload what a prior process left
-/// (ADR-051 D1 `FleetPersist`, TASK-170 S3b). Off unless `FLEET_PERSIST_PATH`
-/// names a `SQLite` file — the default (`UpstreamResubmit`) keeps the fleet
-/// stateless, so a deployment opts into persistence by naming the store.
+/// (`FleetPersist`, ADR-051). Off unless `FLEET_PERSIST_PATH` names a `SQLite`
+/// file; the default (`UpstreamResubmit`) keeps the fleet stateless, so a
+/// deployment opts into persistence by naming the store.
 ///
 /// A set-but-unopenable path is a startup error, not a silent fallback: a
 /// `FleetPersist` fleet that came up stateless because it could not reach its
-/// store would drop in-flight orders while looking configured — the exact failure
+/// store would drop in-flight orders while looking configured, the exact failure
 /// the policy exists to prevent.
 fn wire_persistence(
     runtime: &mut FleetRuntime,
@@ -524,9 +514,9 @@ fn patrol_mission(node: &str) -> Mission {
     Mission::new(MissionSpec::new(format!("demo-patrol-{node}")), dag)
 }
 
-/// Keep exactly one patrol mission in flight (B11 demo drive). Whenever the
-/// fleet has no active mission, submit a navigate mission to the next node in
-/// the cycle. Runs forever; exits when the command channel closes (shutdown).
+/// Keep exactly one patrol mission in flight. Whenever the fleet has no active
+/// mission, submit a navigate mission to the next node in the cycle. Runs until the
+/// command channel closes (shutdown).
 async fn patrol_loop(commands: tokio::sync::mpsc::Sender<ServerCommand>, nodes: Vec<String>) {
     let mut next = 0usize;
     loop {
@@ -561,11 +551,10 @@ async fn patrol_loop(commands: tokio::sync::mpsc::Sender<ServerCommand>, nodes: 
     }
 }
 
-/// ADR-003 layer 2: the Redis event stream when `REDIS_URL` is set; otherwise
-/// the in-process WebSocket fanout is the only consumer (and rewind windows
-/// have no live tail). The tick loop publishes events + rewind frames to it;
-/// since ADR-042 ③ it is only the **open segment's tail** — sealed history is
-/// read from MCAP segments.
+/// The Redis event stream when `REDIS_URL` is set (ADR-003 layer 2); otherwise the
+/// in-process WebSocket fanout is the only consumer and rewind windows have no live
+/// tail. The tick loop publishes events and rewind frames to it; it holds only the
+/// **open segment's tail**, and sealed history is read from MCAP segments (ADR-042).
 async fn event_stream(segment_secs: u64) -> Option<Arc<dyn EventStream>> {
     let Ok(url) = std::env::var("REDIS_URL") else {
         println!("REDIS_URL unset; in-process WebSocket fanout only");
@@ -594,10 +583,10 @@ async fn event_stream(segment_secs: u64) -> Option<Arc<dyn EventStream>> {
     }
 }
 
-/// `fmt::init()` alone falls back to ERROR when `RUST_LOG` is unset, which is how
-/// the "listening WITHOUT TLS — must not be shipped" warning and the certificate
-/// expiry warnings stayed invisible on a default start (#130). A warning nobody
-/// sees is not a warning. Solution already defaults to info; match it.
+/// `fmt::init()` alone falls back to ERROR when `RUST_LOG` is unset, which hides
+/// the "listening WITHOUT TLS" warning and the certificate expiry warnings on a
+/// default start. A warning nobody sees is not a warning, so default to info like
+/// the Solution Server.
 fn init_tracing() {
     tracing_subscriber::fmt()
         .with_env_filter(
@@ -610,7 +599,8 @@ fn init_tracing() {
 /// Wire the loaded world into the runtime — graph, zones, ports, stub
 /// chargers — and say what was wired.
 fn wire_world(runtime: FleetRuntime, model: &WorldModel, graph: RouteGraph) -> FleetRuntime {
-    // 설비까지 넘긴다 — 꺼진 배치는 제 포트를 전부 데리고 나간다(ADR-068 결정 4).
+    // Equipment is passed too: an out-of-service placement takes all its ports with
+    // it (ADR-068).
     let mut runtime = runtime.with_world_ports_and_equipment(
         graph,
         model.semantic.zones.clone(),
@@ -619,8 +609,8 @@ fn wire_world(runtime: FleetRuntime, model: &WorldModel, graph: RouteGraph) -> F
     );
     // Charge stations mirror the IR's charger equipments **by id**, so the
     // fanout's `ChargerLive.charger_id` joins the console's equipment
-    // markers without a mapping table. (`기준정보` writes `Charger`, the
-    // world constant is `charger` — compare case-insensitively.)
+    // markers without a mapping table. (Master data writes `Charger`, the
+    // world constant is `charger`, so compare case-insensitively.)
     for eq in &model.semantic.equipments {
         if eq
             .equipment_type
@@ -634,10 +624,10 @@ fn wire_world(runtime: FleetRuntime, model: &WorldModel, graph: RouteGraph) -> F
         }
     }
     // Ports are in the banner because nothing else would show them missing:
-    // wiring them is one call, a public method with no caller still
-    // compiles, and every unit test builds `WorldContext` directly. #132
-    // shipped exactly that bug and only a real run caught it — an order
-    // naming a port came back `DestinationUnavailable`.
+    // wiring them is one call, a public method with no caller still compiles,
+    // and every unit test builds `WorldContext` directly. Only a real run shows
+    // an unwired world, as orders naming a port coming back
+    // `DestinationUnavailable`.
     println!(
         "world: {} nodes, {} zones, {} ports, {} chargers (WORLD_IR_PATH)",
         model.navigation.route_nodes.len(),
@@ -655,14 +645,14 @@ fn wire_world(runtime: FleetRuntime, model: &WorldModel, graph: RouteGraph) -> F
     runtime
 }
 
-/// Env naming Solution's fleet-signal endpoint (TASK-064 ④-c-①). Absent = no
-/// Solution wired, so update-ready signals are dropped (a fleet can run alone).
+/// Env naming Solution's fleet-signal endpoint. Absent = no Solution wired, so
+/// update-ready signals are dropped (a fleet can run alone).
 const ENV_SOLUTION_SIGNAL_ADDR: &str = "FLEET_SOLUTION_SIGNAL_ADDR";
 
-/// Spawn the task that drains update-ready signals and reports each to Solution
-/// (TASK-064 ④-c-①). Returns the sender to hand the runtime, or `None` when no
-/// Solution address is set. Best-effort: a failed report is logged, never fatal
-/// — the direction is a report, and ④-c-② reconciles from the ledger.
+/// Spawn the task that drains update-ready signals and reports each to Solution.
+/// Returns the sender to hand the runtime, or `None` when no Solution address is
+/// set. Best-effort: a failed report is logged, never fatal, because the direction
+/// is a report, not a gate.
 fn spawn_signal_forwarder()
 -> Option<tokio::sync::mpsc::UnboundedSender<probe_fleet_server::fleet_core::UpdateReadySignal>> {
     let addr = std::env::var(ENV_SOLUTION_SIGNAL_ADDR).ok()?;
@@ -684,10 +674,9 @@ fn spawn_signal_forwarder()
 }
 
 /// Report one update-ready signal to Solution's `FleetSignalService`. Connects
-/// per call — the rate is a robot parking, not a stream. The scheme follows the
-/// environment's TLS material (`endpoint_for`): mTLS matching the agent surface
-/// is on when the certificates are, off (plaintext) when they are not — the
-/// ④-c-②-b hardening this comment used to defer.
+/// per call: the rate is a robot parking, not a stream. The scheme follows the
+/// environment's TLS material (`endpoint_for`): mTLS when the certificates are
+/// present, plaintext when they are not.
 async fn report_ready(
     addr: &str,
     signal: &probe_fleet_server::fleet_core::UpdateReadySignal,
@@ -739,37 +728,35 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         runtime = wire_world(runtime, model, graph);
     }
 
-    // Simulated stub robots (default 2). A deployment driving only conduit MQTT
-    // robots sets `FLEET_STUB_ROBOTS=0` so the real out-of-process robots are the
-    // whole fleet rather than competing with simulated ones for dispatches.
+    // In-process stub robots, none unless `FLEET_STUB_ROBOTS` asks for them.
     wire_stub_robots(&mut runtime, world.as_ref())?;
 
-    // conduit MQTT robots (ADR-053, TASK-067 slice B): out-of-process robots that
-    // reach us through the embedded broker. Off unless `CONDUIT_MQTT_LISTEN` names
-    // a broker to embed — the stub robots above stay the default demo fleet.
+    // Conduit MQTT robots (ADR-053): out-of-process robots that reach the fleet
+    // through the embedded broker. Off unless `CONDUIT_MQTT_LISTEN` names a broker to
+    // embed.
     wire_conduit_robots(&mut runtime)?;
 
-    // Restart recovery (ADR-051 D1, TASK-170 S3b): reload what a prior process
-    // persisted, before order intake so a reloaded order is present on re-sync.
+    // Restart recovery (ADR-051): reload what a prior process persisted, before
+    // order intake so a reloaded order is present on re-sync.
     wire_persistence(&mut runtime)?;
 
-    // Order intake (TASK-066 ①): the gRPC `OrderService` pushes here and the
-    // tick takes them in. Always wired — an upstream that cannot reach us is
-    // different from a fleet that cannot receive.
+    // Order intake: the gRPC `OrderService` pushes here and the tick takes the
+    // orders in. Always wired: an upstream that cannot reach us is different from a
+    // fleet that cannot receive.
     let order_host = QueuedHost::new("order-sim", HostSystem::Simulator);
     runtime.set_host(Box::new(order_host.clone()));
 
-    // Fleet → Solution: forward update-ready signals (TASK-064 ④-c-①). Wired only
-    // when FLEET_SOLUTION_SIGNAL_ADDR names a Solution; otherwise signals drop.
+    // Fleet → Solution: forward update-ready signals. Wired only when
+    // `FLEET_SOLUTION_SIGNAL_ADDR` names a Solution; otherwise signals drop.
     if let Some(tx) = spawn_signal_forwarder() {
         runtime = runtime.with_signal_sink(tx);
     }
 
-    // Intake guard sized to the site (ADR-043 ⑥, #135): the default fits the
-    // demo, but at 300 robots a fixed 200 is a guard smaller than the fleet it
-    // guards — ordinary load would be refused as QueueOverflow. In the banner
-    // for the same reason ports are: a mis-sized guard is invisible until the
-    // upstream starts hearing refusals.
+    // Intake guard sized to the site (ADR-043): the default fits the demo, but at
+    // 300 robots a fixed 200 is a guard smaller than the fleet it guards, and
+    // ordinary load would be refused as `QueueOverflow`. It is in the banner for the
+    // same reason ports are: a mis-sized guard is invisible until the upstream starts
+    // hearing refusals.
     let max_live_orders = env_positive_u64(
         "FLEET_MAX_LIVE_ORDERS",
         probe_fleet_server::DEFAULT_MAX_LIVE_ORDERS as u64,
@@ -796,8 +783,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         ops_index,
     );
 
-    // Demo patrol (B11): only meaningful on top of a world — without a graph
-    // there is nothing to bend a route through.
+    // Demo patrol: only meaningful on top of a world; without a graph there is
+    // nothing to route through.
     if let Ok(spec) = std::env::var("DEMO_PATROL") {
         let nodes: Vec<String> = spec
             .split(',')
@@ -822,8 +809,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         transport.http_scheme(),
         transport.ws_scheme()
     );
-    // Same file the ops-history writer opened (co-located with the recording),
-    // so the HTTP read connections hit the writer's table (ADR-056 D5).
+    // Same file the ops-history writer opened (beside the recording), so the HTTP
+    // read connections hit the writer's table (ADR-056).
     let timeline_db = rewind_dir.as_ref().map(|d| d.join("ops_history.sqlite"));
     serve(
         &handle,

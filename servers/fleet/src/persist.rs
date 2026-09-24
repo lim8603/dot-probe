@@ -1,22 +1,22 @@
-//! Fleet restart recovery — the persistence seam (ADR-051 D1, TASK-170 S3·S4).
+//! Fleet restart recovery: the persistence seam. See ADR-051.
 //!
 //! The fleet holds its order ledger, mission DAGs, and robot bindings in memory,
-//! so a process restart loses them. [`RecoveryPolicy`] is the operator's choice
-//! (ADR-051 D1) for what happens then, and [`PersistPort`] is the hexagonal seam
-//! the `FleetPersist` policy writes through.
+//! so a process restart loses them. [`RecoveryPolicy`] is the operator's choice of
+//! what happens then, and [`PersistPort`] is the seam the `FleetPersist` policy
+//! writes through.
 //!
-//! Two adapters ship behind the port. [`InMemoryPersist`] is the in-process stub
-//! — it survives a `FleetCore` rebuild within one process, exactly enough to
-//! exercise save → restore in a test, but dies with the process. [`SqlitePersist`]
-//! (feature `persist-sqlite`, TASK-170 S3b) is the **durable** adapter that makes
-//! recovery survive a real process restart: it serialises the snapshot into a
-//! single-row `SQLite` table in WAL mode, so a fresh `fleet-serve` reloads the
-//! order ledger, mission DAGs, and bindings the previous process wrote.
+//! Two adapters ship behind the port. [`InMemoryPersist`] survives a
+//! [`FleetCore`](crate::FleetCore) rebuild within one process, enough to exercise
+//! save and restore in a test, but dies with the process. `SqlitePersist`
+//! (feature `persist-sqlite`) is the durable adapter that makes recovery survive a
+//! real process restart: it serialises the snapshot into a single-row `SQLite`
+//! table in WAL mode, so a fresh `fleet-serve` reloads the order ledger, mission
+//! DAGs, and bindings the previous process wrote.
 //!
-//! `SQLite` (not the fleet crate's own DB) keeps the decision core free of a
-//! database dependency — `rusqlite` is optional and gated by `persist-sqlite`
-//! (which `serve` enables), so the default fleet lib still builds with no DB in
-//! the tree (Master #164, following `probe-maintenance-sqlite`).
+//! `SQLite` rather than a database server keeps the decision core free of a
+//! database dependency: `rusqlite` is optional behind `persist-sqlite` (which
+//! `serve` enables), so the default fleet library builds with no database in the
+//! tree.
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
@@ -28,19 +28,18 @@ use crate::ids::MissionId;
 use crate::mission::Mission;
 use crate::order_manager::OrderRecord;
 
-/// What the fleet does with in-flight and queued orders across a restart
-/// (ADR-051 D1 — Master #160: the operator chooses).
+/// What the fleet does with in-flight and queued orders across a restart. The
+/// operator chooses. See ADR-051.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum RecoveryPolicy {
     /// Persist nothing; the upstream re-submits queued orders after a restart
-    /// (order-sim orphan→republish, a real MES re-send). In-flight work is not
-    /// stored — the robot holds the mission it is executing, so its execution core
-    /// is recovered from the robot's report rather than a store (the binding today;
-    /// the mission progress once S3 wires it). What this policy gives up is the
-    /// fidelity **beyond VDA5050's expressiveness** — the Probe-specific
-    /// mission/task detail the dispatch projection dropped, plus the order wrapper
-    /// — which only `FleetPersist` or the upstream restores. The default: it keeps
-    /// the fleet stateless, extending ADR-039's "recovery is free".
+    /// (order-sim republishes orphans, a real MES re-sends). In-flight work is not
+    /// stored: the robot holds the mission it is executing, so the fleet recovers the
+    /// binding and the mission progress from the robot's report rather than a store.
+    /// What this policy gives up is the fidelity **beyond VDA5050's expressiveness**
+    /// (the Probe-specific mission and task detail the dispatch projection drops, plus
+    /// the order wrapper), which only `FleetPersist` or the upstream restores. The
+    /// default: it keeps the fleet stateless, extending ADR-039's "recovery is free".
     #[default]
     UpstreamResubmit,
     /// Persist the order ledger, mission DAGs, and bindings, reloading them on
@@ -50,22 +49,20 @@ pub enum RecoveryPolicy {
     FleetPersist,
 }
 
-/// The recovery policy a robot's capabilities *imply* (ADR-052 §6.1) — the
-/// seam that makes [`RecoveryPolicy`] a capability derivation rather than a
-/// manual toggle. A robot on a full-fidelity channel
-/// ([`capability::FULL_FIDELITY_STATE`]) holds its complete execution truth, so
-/// the fleet recovers in-flight work from the robot's report and needs no store
-/// ([`RecoveryPolicy::UpstreamResubmit`], ADR-051 D2). A robot on a lossy
-/// channel (VDA5050 — the projection drops Probe-specific mission/task detail,
-/// [`VDA5050_CEILING`]) cannot be fully recovered from its report, so the fleet
-/// must persist ([`RecoveryPolicy::FleetPersist`]).
+/// The recovery policy a robot's capabilities *imply*, so the policy can be
+/// derived per robot rather than set only by hand. See ADR-052.
 ///
-/// Phase 0 contract fragment (conduit): nobody calls this yet. It anchors the
-/// two ADRs together so the per-robot matcher (Phase 2) has the derivation to
-/// call instead of an operator flag.
+/// A robot on a full-fidelity channel ([`capability::FULL_FIDELITY_STATE`]) holds
+/// its complete execution truth, so the fleet recovers its in-flight work from its
+/// report and needs no store ([`RecoveryPolicy::UpstreamResubmit`]). A robot on a
+/// lossy channel (VDA5050: the projection drops Probe-specific mission and task
+/// detail, see `VDA5050_CEILING` in the VDA5050 adapter) cannot be fully recovered
+/// from its report, so the fleet must persist ([`RecoveryPolicy::FleetPersist`]).
+///
+/// Under `FleetPersist` the core uses this to leave the bindings of self-recovering
+/// robots out of the store, since their reports rebuild them.
 ///
 /// [`capability::FULL_FIDELITY_STATE`]: probe_fleet_interface::capability::FULL_FIDELITY_STATE
-/// [`VDA5050_CEILING`]: probe_fleet_interface
 #[must_use]
 pub fn recovery_policy_for(caps: &probe_fleet_interface::Capabilities) -> RecoveryPolicy {
     if caps.has(probe_fleet_interface::capability::FULL_FIDELITY_STATE) {
@@ -92,7 +89,7 @@ pub struct FleetPersistSnapshot {
 }
 
 /// The seam the `FleetPersist` policy writes through. A durable implementation
-/// serialises the snapshot; the stub below just keeps it in process memory.
+/// serialises the snapshot; [`InMemoryPersist`] keeps it in process memory.
 pub trait PersistPort: Send {
     /// Store the latest snapshot, replacing any prior one.
     fn save(&mut self, snapshot: &FleetPersistSnapshot);
@@ -100,12 +97,12 @@ pub trait PersistPort: Send {
     fn load(&self) -> Option<FleetPersistSnapshot>;
 }
 
-/// In-process persistence stub — the seam's default adapter.
+/// In-process persistence stub.
 ///
-/// Shares its store through an `Arc<Mutex<_>>`, so a clone handed to a second
-/// [`FleetCore`] reads what the first saved. It does **not** survive a real
-/// process restart (the store dies with the process); a durable adapter behind
-/// [`PersistPort`] is the follow-up. Cloning shares the store, not copies it.
+/// Shares its store through an `Arc<Mutex<_>>`: cloning shares the store rather
+/// than copying it, so a clone handed to a second [`FleetCore`](crate::FleetCore)
+/// reads what the first saved. It does **not** survive a process restart;
+/// `SqlitePersist` does.
 #[derive(Clone, Default)]
 pub struct InMemoryPersist {
     store: Arc<Mutex<Option<FleetPersistSnapshot>>>,
@@ -137,17 +134,17 @@ impl PersistPort for InMemoryPersist {
     }
 }
 
-/// Durable `SQLite` adapter for [`PersistPort`] (TASK-170 S3b).
+/// Durable `SQLite` adapter for [`PersistPort`].
 ///
 /// The whole recoverable snapshot is one JSON blob in a single-row table, not a
 /// normalised schema: the fleet reloads it atomically as a unit and never queries
 /// a slice of it, so a row-per-order layout would buy nothing and cost a
 /// migration every time [`FleetPersistSnapshot`] grows a field. WAL mode gives the
-/// save its crash consistency — a half-written snapshot is never read back.
+/// save its crash consistency: a half-written snapshot is never read back.
 ///
-/// `rusqlite` is synchronous, matching [`PersistPort`]'s blocking `save`/`load`;
-/// no async wrapper is needed. Cold-start reads happen once at startup, before the
-/// tick loop spawns, so the blocking open is off the hot path.
+/// `rusqlite` is synchronous, matching [`PersistPort`]'s blocking `save`/`load`, so
+/// no async wrapper is needed. The load happens once at startup, before the tick
+/// loop spawns; the save runs at the end of every tick.
 #[cfg(feature = "persist-sqlite")]
 pub struct SqlitePersist {
     conn: rusqlite::Connection,
@@ -180,8 +177,8 @@ impl SqlitePersist {
 
     fn from_conn(conn: rusqlite::Connection) -> Result<Self, rusqlite::Error> {
         // WAL: a crash mid-save leaves the last committed snapshot intact rather
-        // than a torn row (ADR-051 "번복 방지" — crash consistency without a WAL
-        // of our own). `pragma_update` runs it as a statement, not a query.
+        // than a torn row, without a journal of our own. `pragma_update` runs it as a
+        // statement, not a query.
         conn.pragma_update(None, "journal_mode", "WAL")?;
         conn.execute(
             "CREATE TABLE IF NOT EXISTS fleet_snapshot (\
@@ -270,9 +267,9 @@ mod sqlite_tests {
 
     /// The durability the [`InMemoryPersist`](super::InMemoryPersist) stub cannot
     /// prove: what one `SqlitePersist` writes to a file, a **freshly opened** one on
-    /// the same path reads back — the "process restart" the fleet must survive
-    /// (TASK-170 S3b). The stub shares an `Arc`, so it only proves the codec; a real
-    /// file proves the substrate.
+    /// the same path reads back, which is the process restart the fleet must survive.
+    /// The stub shares an `Arc`, so it only proves the codec; a real file proves the
+    /// substrate.
     #[test]
     fn a_snapshot_survives_a_fresh_connection() {
         let path =

@@ -1,32 +1,29 @@
-//! Ops-history event index — the daily timeline's query source (ADR-056, TASK-172).
+//! Ops-history event index: the daily timeline's query source. See ADR-056.
 //!
-//! The operations panel's 심각/경고/정보 counts and their list must answer "what
-//! happened today" over a **calendar day** — a window far larger than the client's
-//! 200-event render buffer can hold. So the fleet forks each tick's domain events
-//! into a compact, time-indexed `SQLite` table (a *second sink* beside the mcap
-//! recording, ADR-056 D1): the recorder keeps mcap for rewind replay, this keeps
-//! rows for aggregate queries. `wall_ms` is the calendar-day key (ADR-056 D2);
-//! counts and the paged list both read this one table (ADR-056 D3), so the number
-//! a chip shows always matches the list it opens (#168 lesson).
+//! The operations panel's critical, warning, and info counts and their list must
+//! answer "what happened today" over a **calendar day**, a window far larger than
+//! the client's 200-event render buffer can hold. So the fleet forks each tick's
+//! domain events into a compact, time-indexed `SQLite` table, a *second sink*
+//! beside the MCAP recording: the recorder keeps MCAP for rewind replay, this
+//! keeps rows for aggregate queries. `wall_ms` is the calendar-day key, and the
+//! counts and the paged list both read this one table, so the number a chip shows
+//! always matches the list it opens.
 //!
-//! Only the query use-cases live here — a normalized multi-row table with a
-//! `wall_ms` index, unlike [`crate::persist::SqlitePersist`]'s single-row snapshot
-//! blob. It reuses that module's rusqlite idioms (bundled `SQLite`, WAL, the
-//! `persist-sqlite` gate) but nothing of its shape.
+//! A normalized multi-row table with a `wall_ms` index, unlike
+//! [`crate::persist::SqlitePersist`]'s single-row snapshot blob. It shares that
+//! module's `rusqlite` setup (bundled `SQLite`, WAL, the `persist-sqlite` gate)
+//! but nothing of its shape.
 
-/// Default retention in days (ADR-056 D4, Master #169) — the single source the
-/// `fleet-serve` binary derives its `OPS_HISTORY_RETENTION_DAYS` fallback from.
+/// Default retention in days: the single source the `fleet-serve` binary
+/// derives its `OPS_HISTORY_RETENTION_DAYS` fallback from.
 pub const RETENTION_DAYS_DEFAULT: u64 = 30;
 
-/// How long rows are kept before the writer prunes them (ADR-056 D4), in ms.
-/// Thirty days by default; overridable per deployment via the binary's
-/// `OPS_HISTORY_RETENTION_DAYS` env knob (S1) — a separate axis from the mcap
-/// rewind window (`REWIND_RETENTION_HOURS`, 24 h), see the writer note below.
+/// [`RETENTION_DAYS_DEFAULT`] in milliseconds.
 pub const RETENTION_MS_DEFAULT: u64 = RETENTION_DAYS_DEFAULT * 24 * 60 * 60 * 1000;
 
-/// One indexed event — a domain event flattened to just what the ops timeline
-/// queries need (ADR-056 D1). Built at the tick loop from a [`FleetEvent`] plus
-/// the frame's `wall_time_ms` (the calendar-day key `FleetEvent` itself lacks).
+/// One indexed event: a domain event flattened to just what the ops timeline
+/// queries need. Built at the tick loop from a [`FleetEvent`] plus the frame's
+/// `wall_time_ms` (the calendar-day key `FleetEvent` itself lacks).
 ///
 /// [`FleetEvent`]: crate::wire::FleetEvent
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -47,8 +44,9 @@ pub struct IndexRow {
     pub detail: Option<String>,
 }
 
-/// One `(category, grade)` bucket's count within a window — the summary shape
-/// the counts chips fold (`Alarm` category, `grade` → 심각/경고/정보 client-side).
+/// One `(category, grade)` bucket's count within a window: the summary shape
+/// the count chips fold (`Alarm` category; the client maps `grade` to critical,
+/// warning, and info).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct GradeCount {
     pub category: String,
@@ -57,10 +55,9 @@ pub struct GradeCount {
     pub count: u64,
 }
 
-/// How much work *finished* in a window — the day's completion counts by kind
-/// (TASK-060 Q3 throughput KPI). Counted from `OrderCompleted`/
-/// `MissionCompleted`/`TaskCompleted` rows, distinct from the frame's instant
-/// metrics.
+/// How much work *finished* in a window: the day's completion counts by kind
+/// (the throughput KPI). Counted from `OrderCompleted`/`MissionCompleted`/
+/// `TaskCompleted` rows, distinct from the frame's instant metrics.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Throughput {
     pub orders: u64,
@@ -99,7 +96,7 @@ mod store {
     impl TimelineIndex {
         /// Open (creating if absent) the index at `path`, in WAL mode, ensuring
         /// the schema exists. WAL lets the HTTP read connections run while the
-        /// writer thread inserts (ADR-056 D5).
+        /// writer thread inserts.
         ///
         /// # Errors
         /// Returns the `rusqlite` error if the database cannot be opened or the
@@ -108,6 +105,8 @@ mod store {
             Self::from_conn(Connection::open(path)?)
         }
 
+        /// Open an in-memory index (tests only).
+        ///
         /// # Errors
         /// Returns the `rusqlite` error if the in-memory database cannot be built.
         #[cfg(test)]
@@ -156,8 +155,8 @@ mod store {
             Ok(())
         }
 
-        /// Counts by `(category, grade)` within `[from_ms, to_ms)` — the summary
-        /// the chips fold (ADR-056 D3).
+        /// Counts by `(category, grade)` within `[from_ms, to_ms)`: the summary
+        /// the chips fold.
         ///
         /// # Errors
         /// Returns the `rusqlite` error if the query fails.
@@ -183,8 +182,8 @@ mod store {
         }
 
         /// Completion counts (`orders`/`missions`/`tasks`) within `[from_ms,
-        /// to_ms)` — the day's throughput (TASK-060 Q3). Counts the three
-        /// `*Completed` kinds with one grouped scan of the `kind` column.
+        /// to_ms)`: the day's throughput. Counts the three `*Completed` kinds with
+        /// one grouped scan of the `kind` column.
         ///
         /// # Errors
         /// Returns the `rusqlite` error if the query fails.
@@ -215,8 +214,7 @@ mod store {
         }
 
         /// A page of events in `[from_ms, to_ms)`, newest first, of at most
-        /// `limit` rows. `cursor` (a prior page's `next_cursor`) pages older
-        /// (ADR-056 D3).
+        /// `limit` rows. `cursor` (a prior page's `next_cursor`) pages older.
         ///
         /// # Errors
         /// Returns the `rusqlite` error if the query fails.
@@ -261,8 +259,8 @@ mod store {
             Ok(ListPage { rows, next_cursor })
         }
 
-        /// Drop rows older than `cutoff_ms` (wall time) — the 30-day retention
-        /// prune (ADR-056 D4). Returns how many were removed.
+        /// Drop rows older than `cutoff_ms` (wall time): the retention prune.
+        /// Returns how many were removed.
         ///
         /// # Errors
         /// Returns the `rusqlite` error if the delete fails.
@@ -384,29 +382,26 @@ pub use store::TimelineIndex;
 
 // ── Writer thread + handle ──────────────────────────────────────────────────
 //
-// Mirrors the recorder's write side (recorder.rs): a dedicated OS thread fed by
-// a bounded channel, so the tick loop only ever `try_send`s and recording never
-// stalls control (ADR-056 D1). Insert is synchronous SQLite, hence its own
-// thread.
+// A dedicated OS thread fed by a bounded channel, so the tick loop only ever
+// `try_send`s and recording never stalls control. Insert is synchronous SQLite,
+// hence its own thread.
 //
-// Retention (ADR-056 D4, S3): the thread prunes on a **real wall clock**, not
-// the event stream. It prunes once at startup and then at most once an hour of
-// real time — driven by a `recv_timeout` wake so a quiet fleet (no events for
-// hours) still drops rows past retention. Keying the cutoff off incoming batches
-// (as the first cut did) would stall pruning whenever the fleet went idle and
-// tie the "now" to the newest observed event rather than the actual clock.
+// Retention: the thread prunes on a **real wall clock**, not the event stream. It
+// prunes once at startup and then at most once an hour of real time, woken by a
+// `recv_timeout` so a quiet fleet (no events for hours) still drops rows past
+// retention. Keying the cutoff off incoming batches would stall pruning whenever
+// the fleet went idle and tie the "now" to the newest observed event rather than
+// the actual clock.
 //
 // The ops-history window (30 days by default) is a **separate axis** from the
-// mcap rewind recording's retention (`REWIND_RETENTION_HOURS`, 24 h by default):
-// mcap holds frame-seekable replay for scrubbing recent time, this index holds
-// event rows for the daily counts/list — different purpose, different span. They
-// are operated as one retention concern (surfaced together in the S4 settings
-// page) but are not one value; the index deliberately outlives the mcap frames
-// so "today" (and up to 30 days) stays queryable long after the replay window
-// rolls off (ADR-056 D4, Master #170).
+// MCAP rewind recording's retention (24 h by default): MCAP holds frame-seekable
+// replay for scrubbing recent time, this index holds event rows for the daily
+// counts and list. They are set together on one settings page but are not one
+// value; the index deliberately outlives the MCAP frames so the last 30 days stay
+// queryable long after the replay window rolls off.
 
-/// Channel depth between the tick loop and the index thread — one minute of
-/// ticks at 5 Hz, matching the recorder.
+/// Channel depth between the tick loop and the index thread: about 50 s of
+/// ticks at 5 Hz, the same depth as the recorder's.
 #[cfg(feature = "serve")]
 const INDEX_BUFFER: usize = 256;
 
@@ -416,7 +411,7 @@ const INDEX_BUFFER: usize = 256;
 const PRUNE_INTERVAL_MS: u64 = 60 * 60 * 1000;
 
 /// How long the writer waits for a batch before waking to re-check the prune
-/// clock (idle-safe pruning, S3). Ten minutes: short enough that a quiet fleet
+/// clock (idle-safe pruning). Ten minutes: short enough that a quiet fleet
 /// prunes close to the hourly interval, long enough to be a negligible wakeup.
 #[cfg(feature = "serve")]
 const PRUNE_WAKE: std::time::Duration = std::time::Duration::from_mins(10);
@@ -450,9 +445,9 @@ fn wall_now_ms() -> u64 {
 
 /// Open the index at `path` and spawn its writer thread; returns a handle for the
 /// tick loop. `retention_ms` is a **shared, runtime-mutable** bound on how far
-/// back rows are kept (ADR-056 D4): the writer reads it every prune, so the
-/// settings page can change retention without a restart (S4, `retention_config`).
-/// Prunes at startup and hourly thereafter on the real clock (S3).
+/// back rows are kept: the writer reads it every prune, so the settings page can
+/// change retention without a restart ([`crate::retention_config`]). Prunes at
+/// startup and hourly thereafter on the real clock.
 ///
 /// # Errors
 /// Returns the `rusqlite` error if the database cannot be opened or the writer
@@ -498,7 +493,7 @@ where
         .name("ops-timeline-index".into())
         .spawn(move || {
             let prune_to = |at: u64| {
-                // Read the live retention each prune — the settings page (S4) can
+                // Read the live retention each prune: the settings page can
                 // change it without a restart.
                 let cutoff = at.saturating_sub(retention_ms.load(Ordering::Relaxed));
                 if let Err(e) = index.prune(cutoff) {
@@ -536,14 +531,15 @@ where
     Ok(IndexHandle { tx })
 }
 
-/// Writer-thread tests (S3): startup + idle-safe pruning on an injected clock,
-/// and the batch path through the handle. Need the `serve` (writer) surface and
-/// a real file so a fresh read connection can observe the writer's WAL commits.
+/// Writer-thread tests: startup and idle-safe pruning on an injected clock,
+/// and the batch path through the handle. They need the `serve` (writer)
+/// surface and a real file so a fresh read connection can observe the
+/// writer's WAL commits.
 #[cfg(all(test, feature = "serve"))]
 mod writer_tests {
     // `clippy.toml`'s allow-*-in-tests reaches `#[test]` functions but not the
     // fixtures they call (scratch dirs, poll loops). A panic there is this
-    // suite failing (RSK-014 (3) / TASK-140).
+    // suite failing.
     #![allow(clippy::expect_used, clippy::unwrap_used)]
     use super::{IndexRow, TimelineIndex, spawn_with};
     use std::sync::Arc;
@@ -551,7 +547,7 @@ mod writer_tests {
     use std::time::{Duration, Instant};
 
     /// Fresh, empty scratch dir, cleaned at the *start* so a panicked run never
-    /// poisons the next (recorder.rs pattern).
+    /// poisons the next.
     fn scratch(tag: &str) -> std::path::PathBuf {
         let dir = std::env::temp_dir().join(format!("probe-ops-idx-{}-{tag}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);

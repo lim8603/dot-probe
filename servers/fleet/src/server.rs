@@ -1,5 +1,5 @@
-//! Fleet Server (synchronous) — the single-threaded driver of the Dual-Loop
-//! tick (ADR-015 §1).
+//! Fleet Server (synchronous): the single-threaded driver of the Dual-Loop
+//! tick. See ADR-015.
 //!
 //! [`FleetServer`] owns the robot [`RobotSession`]s directly and drives the
 //! [`FleetCore`] from one thread: each tick it reconciles every session
@@ -7,10 +7,10 @@
 //! decided tasks, and confirms the accepted ones. The decision logic lives in
 //! [`FleetCore`]; this type only owns the synchronous session I/O.
 //!
-//! The asynchronous, one-Actor-per-robot variant ([`FleetRuntime`]) shares the
-//! same [`FleetCore`] — see [`crate::runtime`]. Fast Path, planner/traffic
-//! auto-wiring, and the WebSocket/gRPC/Redis edges land there and in later
-//! tasks (TASK-050+).
+//! The asynchronous variant with one Actor per robot ([`FleetRuntime`]) shares
+//! the same [`FleetCore`] and adds the Fast Path for safety interrupts; see
+//! [`crate::runtime`]. The gRPC, WebSocket, and Redis edges are wired around that
+//! runtime by the `serve` module.
 //!
 //! [`FleetRuntime`]: crate::runtime::FleetRuntime
 
@@ -68,7 +68,7 @@ impl FleetServer {
         self
     }
 
-    /// Register a charge station the energy policy can reserve (TASK-104 Part D).
+    /// Register a charge station the energy policy can reserve.
     #[must_use]
     pub fn with_charger(mut self, charger: Box<dyn probe_charger::ChargerPort>) -> Self {
         self.core.register_charger(charger);

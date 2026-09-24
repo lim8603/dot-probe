@@ -1,16 +1,15 @@
-//! MCAP segment recorder — Live Rewind's write side (ADR-042, TASK-157 ①).
+//! MCAP segment recorder: Live Rewind's write side. See ADR-042.
 //!
-//! The tick loop's fanout batch (domain events + one full-frame snapshot) is
-//! appended to an open MCAP segment; segments rotate on a wall-clock period,
-//! and closing one writes the summary section (chunk index) that makes it
-//! seekable — the replay API (slice ②) picks chunks by time from exactly that
+//! The tick loop's fanout batch (domain events plus one full-frame snapshot) is
+//! appended to an open MCAP segment. Segments rotate on a wall-clock period, and
+//! closing one writes the summary section (chunk index) that makes it seekable;
+//! the replay read side ([`crate::replay`]) picks chunks by time from exactly that
 //! index. Closed segments open directly in Foxglove Studio.
 //!
-//! Not behind a port: the contract IS the file format, so there is no second
-//! implementation to abstract over (see the dependency note in `Cargo.toml`).
-//! File IO is synchronous by nature, so the recorder owns a dedicated OS
-//! thread fed by a bounded channel — the tick loop only ever `try_send`s
-//! (recording must never stall control, TASK-157 R4).
+//! Not behind a port: the contract is the file format, so there is no second
+//! implementation to abstract over. File IO is synchronous by nature, so the
+//! recorder owns a dedicated OS thread fed by a bounded channel, and the tick
+//! loop only ever `try_send`s: recording must never stall control.
 
 use std::collections::{BTreeMap, HashMap};
 use std::fs::{self, File};
@@ -33,17 +32,17 @@ const OPEN_SUFFIX: &str = ".mcap.part";
 /// fleet.
 const RECORD_BUFFER: usize = 256;
 
-/// Recording parameters, resolved by the binary from `REWIND_DIR` /
-/// `REWIND_SEGMENT_SECS` / `REWIND_RETENTION_HOURS`.
+/// Recording parameters, resolved by the `fleet-serve` binary from `REWIND_DIR`,
+/// `REWIND_SEGMENT_SECS`, and the retention config ([`crate::retention_config`]).
 #[derive(Clone, Debug)]
 pub struct RecorderConfig {
     /// Segment directory (created if absent).
     pub dir: PathBuf,
     /// Wall-clock length of one segment before rotation.
     pub segment_ms: u64,
-    /// Wall-clock age past which a closed segment is deleted. Shared and
-    /// runtime-mutable (ADR-056 S4): the sweep reads it live so the settings
-    /// page can change rewind retention without a restart (`retention_config`).
+    /// Wall-clock age (ms) past which a closed segment is deleted. Shared and
+    /// runtime-mutable: the sweep reads it live, so the settings page can change
+    /// rewind retention without a restart ([`crate::retention_config`]).
     pub retention_ms: std::sync::Arc<std::sync::atomic::AtomicU64>,
 }
 
@@ -150,8 +149,8 @@ impl SegmentRecorder {
             let header = mcap::records::MessageHeader {
                 channel_id,
                 sequence: seg.sequence,
-                // The stream ordering key, in MCAP's nanoseconds — slice ②
-                // seeks by this via the chunk index's message time range.
+                // The stream ordering key, in MCAP's nanoseconds; the replay side
+                // seeks by it through the chunk index's message time range.
                 log_time: entry.sim_time_ms.saturating_mul(1_000_000),
                 publish_time: wall_now_ms.saturating_mul(1_000_000),
             };
@@ -290,7 +289,7 @@ fn wall_now_ms() -> u64 {
 mod tests {
     use super::*;
 
-    /// Fresh, empty scratch dir. Cleaned at the *start* (A10): a panicked run
+    /// Fresh, empty scratch dir. Cleaned at the *start*: a panicked run
     /// must not poison the next one, and teardown never runs on panic.
     fn scratch(tag: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!("probe-rewind-{}-{tag}", std::process::id()));
@@ -341,8 +340,8 @@ mod tests {
             ]
         );
 
-        // The sealed file has a summary (chunk index) — that is what "closed
-        // = seekable" means, and slice ② depends on it.
+        // The sealed file has a summary (chunk index): that is what "closed
+        // = seekable" means, and the replay side depends on it.
         let bytes = fs::read(dir.join(&names[0])).expect("read sealed");
         let summary = mcap::Summary::read(&bytes)
             .expect("parse")
@@ -378,7 +377,7 @@ mod tests {
         assert_eq!(messages[0].channel.topic, "MissionStarted");
         assert_eq!(messages[1].channel.topic, "Frame");
         assert_eq!(messages[1].data.as_ref(), b"{\"robots\":[]}");
-        // sim ms rides in MCAP nanoseconds — the seek axis of slice ②.
+        // Sim ms rides in MCAP nanoseconds: the replay side's seek axis.
         assert_eq!(messages[2].log_time, 150 * 1_000_000);
     }
 

@@ -1,4 +1,4 @@
-//! The Fleet's digital-twin view of a robot (ADR-015 §2).
+//! The Fleet's digital-twin view of a robot. See ADR-015.
 
 use probe_fleet_interface::{
     EmergencyStopRelease, ReportedAlarm, RobotFaultState, RobotModeState, RobotRunState,
@@ -9,12 +9,12 @@ use uuid::Uuid;
 
 use crate::health::{HealthGrade, RobotHealthSnapshot};
 
-/// The latest server-side view of a robot, updated each tick during Reconcile.
+/// The latest server-side view of a robot, folded from each state report the session drains.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[allow(
     clippy::struct_excessive_bools,
     reason = "the lint's remedy is a state enum, and collapsing these into one is \
-              exactly the defect TASK-166 split apart: localized / paused / \
+              exactly the conflation the snapshot keeps apart: localized / paused / \
               field_violation / reported answer four independent questions with \
               four different authors (the robot's localizer, the hold, the \
               scanner, the network). Any enum over them would have to enumerate \
@@ -29,15 +29,15 @@ pub struct RobotSnapshot {
     pub y: f64,
     /// Orientation (radians).
     pub theta: f64,
-    /// Whether `x`/`y`/`theta` are resolved against the site map (이월 A4-a).
+    /// Whether `x`/`y`/`theta` are resolved against the site map.
     ///
     /// `false` until the robot's first localized report. The fields above are
     /// zeroed placeholders while that holds, and the origin is a real place on
-    /// the map — so consumers must read this before drawing the pose.
+    /// the map, so consumers must read this before drawing the pose.
     pub localized: bool,
     /// Linear velocity (m/s).
     pub velocity: f64,
-    /// Reported operating mode — what the physical key says (TASK-166).
+    /// Reported operating mode: what the physical key says.
     ///
     /// Software cannot change this; the selector is lockable by IEC 60204-1
     /// §9.2.3.5. It is the first thing [`is_available`](Self::is_available) reads.
@@ -48,7 +48,7 @@ pub struct RobotSnapshot {
     pub paused: bool,
     /// Reported abnormality.
     pub fault: RobotFaultState,
-    /// Who must release the emergency stop, when one is active (TASK-166 ③).
+    /// Who must release the emergency stop, when one is active.
     ///
     /// Invariant: `Some` exactly when [`fault`](Self::fault) is
     /// [`EmergencyStop`](RobotFaultState::EmergencyStop).
@@ -59,23 +59,21 @@ pub struct RobotSnapshot {
     pub field_violation: bool,
     /// Whether this robot has ever reported.
     ///
-    /// The communication axis, held by its own name (TASK-166 ③ ⓓ). Until this
-    /// slice the fact lived inside [`HealthGrade::Offline`], so the health grade
-    /// was answering two questions — *"is it well"* and *"are we hearing from
-    /// it"* — and the roster read the second one out of a field named for the
-    /// first. That is the same conflation this Task split the mode out of.
+    /// The communication axis, held apart from [`HealthGrade`]: folded into a grade
+    /// it would make one value answer both *"is it well"* and *"are we hearing from
+    /// it"*, and the roster needs the second on its own.
     pub reported: bool,
     /// The previous value of each axis, kept so consumers can read a **transition**
-    /// rather than only a level (Master #148).
+    /// rather than only a level.
     ///
     /// Held by the ledger, not by the report: an adapter states current facts and
-    /// **history is the receiver's memory** — an adapter that asserted its own past
+    /// **history is the receiver's memory**. An adapter that asserted its own past
     /// would be a second source of truth for it. [`apply_state`](Self::apply_state)
     /// moves current into previous on every fold.
     ///
     /// Edges are what several decisions actually need: an emergency stop should
     /// raise an event once (not every poll), and *"the key came back to automatic"*
-    /// is not the same fact as *"the key is automatic"* — IEC 60204-1 §9.2.3.5 says
+    /// is not the same fact as *"the key is automatic"*. IEC 60204-1 §9.2.3.5 says
     /// selecting a mode must not by itself start the machine, so resuming work on a
     /// returning key is a decision, not a consequence.
     pub prev_mode: RobotModeState,
@@ -85,24 +83,29 @@ pub struct RobotSnapshot {
     pub prev_paused: bool,
     /// Previous [`fault`](Self::fault).
     pub prev_fault: RobotFaultState,
-    /// Health, read atomically (RSK-011).
+    /// Health, replaced as one value on each fold.
     pub health: RobotHealthSnapshot,
     /// The task this robot is currently executing, if any.
     pub current_task: Option<Uuid>,
-    /// The mission the robot reports it is executing (ADR-051 D2, TASK-170 S3).
+    /// The mission the robot reports it is executing. See ADR-051.
     ///
     /// Carried beside [`current_task`](Self::current_task) so the fleet can
     /// reconstruct the `mission_robot` binding on reconnect even when the robot is
     /// momentarily between tasks. `None` when idle or the adapter does not report
     /// it (VDA5050 has no mission concept).
     pub reported_mission: Option<Uuid>,
-    /// Tasks of its current mission the robot reports it has already finished
-    /// (ADR-051 D2, TASK-170 S3) — the robot's latest assertion, used once on a
-    /// restart to advance the fleet's mission frontier. Empty in the common case.
+    /// Tasks of its current mission the robot reports it has already finished: the
+    /// robot's latest assertion, replaced on every fold.
+    ///
+    /// The core applies it idempotently each tick to advance the mission frontier.
+    /// An adapter that reports task progress on the state stream instead of task
+    /// events (conduit) says how far it got only here and in
+    /// [`current_task`](Self::current_task); after a fleet restart this is how the
+    /// fleet catches up on tasks finished while it was down. See ADR-051.
     pub reported_completed: Vec<Uuid>,
-    /// The robot's **current** active-alarm set (B20, ADR-054) — the detail
-    /// behind [`fault`](Self::fault). Mirrored verbatim from the report each fold;
-    /// the fleet reconciles it into its `AlarmManager` in `begin_tick`.
+    /// The robot's **current** active-alarm set, the detail behind
+    /// [`fault`](Self::fault). Mirrored verbatim from the report each fold; the
+    /// fleet reconciles it into its `AlarmManager` in `begin_tick`. See ADR-054.
     pub reported_alarms: Vec<ReportedAlarm>,
 }
 
@@ -119,8 +122,8 @@ impl RobotSnapshot {
             // Never reported — not "standing at the origin".
             localized: false,
             velocity: 0.0,
-            // Never reported — we have not been told which way the key is turned,
-            // and "not told" must not read as "automatic" (TASK-166).
+            // Never reported: we have not been told which way the key is turned,
+            // and "not told" must not read as "automatic".
             mode: RobotModeState::Unknown,
             run_state: RobotRunState::Initializing,
             paused: false,
@@ -172,37 +175,36 @@ impl RobotSnapshot {
             battery: state.battery,
         };
 
-        // A restart empties `current_task` — it is set only by the robot's
-        // `TaskStarted` event, which a mid-task robot does not re-emit. When the
-        // report names the task the robot is executing, fill that gap so the fleet
-        // can reconstruct the binding on reconnect (ADR-051 D2). **Only a gap**:
-        // an executing task the event stream already established is not overwritten,
-        // and a lagging report that omits the field does not clear it — that stays
-        // the `TaskCompleted`/`TaskFailed` events' job (`session.rs`).
+        // A fleet restart empties `current_task`: it is set by an accepted dispatch
+        // or a `TaskStarted` event, and a robot already mid-task sends neither again.
+        // When the report names the task the robot is executing, fill that gap so the
+        // fleet can reconstruct the binding on reconnect. **Only a gap**: a task already
+        // known is not overwritten, and a lagging report that omits the field does not
+        // clear it; clearing is the `TaskCompleted`/`TaskFailed` events' job
+        // (`RobotSession::reconcile`).
         if self.current_task.is_none()
             && let Some(task) = state.executing_task
         {
             self.current_task = Some(task);
         }
 
-        // Mission progress the robot asserts (ADR-051 D2, TASK-170 S3). Unlike
-        // `current_task` these mirror the latest report verbatim: `reported_mission`
-        // is a gap-fill (a lagging report that omits it must not lose the mission
-        // the fleet is reconciling against), while `reported_completed` overwrites
-        // — it is the robot's current claim of what it has finished, and the fleet
-        // side applies it idempotently, so carrying the newest list is right and an
-        // empty list simply means "nothing new to reconcile this tick".
+        // Mission progress the robot asserts. `reported_mission` is a gap-fill like
+        // `current_task`: a lagging report that omits it must not lose the mission the
+        // fleet is reconciling against. `reported_completed` is overwritten: it is the
+        // robot's current claim of what it has finished, the fleet applies it
+        // idempotently, and an empty list simply means "nothing new to reconcile this
+        // tick".
         if self.reported_mission.is_none()
             && let Some(mission) = state.executing_mission
         {
             self.reported_mission = Some(mission);
         }
         self.reported_completed.clone_from(&state.completed_tasks);
-        // The robot's current alarm set — mirrored verbatim (like
-        // `reported_completed`), because it is the robot's latest assertion of
-        // what is active, and the fleet reconciles it against its `AlarmManager`
-        // each tick (B20, ADR-054). An empty list means "no active alarms now",
-        // which is a real fact the reconcile must see (it clears stale ones).
+        // The robot's current alarm set, mirrored verbatim like `reported_completed`:
+        // it is the robot's latest assertion of what is active, and the fleet
+        // reconciles it against its `AlarmManager` each tick. An empty list means "no
+        // active alarms now", a real fact the reconcile must see (it clears stale
+        // ones).
         self.reported_alarms.clone_from(&state.alarms);
     }
 
@@ -218,7 +220,7 @@ impl RobotSnapshot {
     ///
     /// Deliberately **not** wired to anything yet: IEC 60204-1 §9.2.3.5 says mode
     /// selection must not by itself start the machine, so what to do on this edge is
-    /// a decision (TASK-064 ④), and this is the fact that decision will read.
+    /// a decision still to be made, and this is the fact that decision will read.
     #[must_use]
     pub fn returned_to_automatic(&self) -> bool {
         self.mode.is_automatic() && !self.prev_mode.is_automatic()
@@ -226,14 +228,13 @@ impl RobotSnapshot {
 
     /// Whether this robot may be assigned work right now.
     ///
-    /// **Three positive facts, no exception list** (Master, TASK-166): the key is
-    /// on automatic, the robot reports nothing wrong, and its hands are free.
-    /// Every other state simply fails to qualify, so a variant added to either
-    /// `#[non_exhaustive]` axis lands on the safe side without anyone remembering
-    /// to extend a filter.
+    /// **Three positive facts, no exception list**: the key is on automatic, the
+    /// robot reports nothing wrong, and its hands are free. Every other state simply
+    /// fails to qualify, so a variant added to either `#[non_exhaustive]` axis lands
+    /// on the safe side without anyone remembering to extend a filter.
     ///
     /// The stakes are not convenience. ISO 3691-4 permits personnel detection to
-    /// be **overridden in manual and maintenance modes** — a person may be
+    /// be **overridden in manual and maintenance modes**: a person may be
     /// standing beside that robot with the guards off, and assigning it work
     /// drives it at them.
     ///
@@ -242,22 +243,20 @@ impl RobotSnapshot {
     ///
     /// # ⚠ This rule is incomplete: it does not look at the load
     ///
-    /// **"No task" is not the same fact as "empty hands"** (Master, #150). A
-    /// robot that breaks down mid-transport, or one an operator stops in the
-    /// aisle to take the goods off, loses its task while the load — or the
-    /// question of where the load went — stays with it. Force-cancelling a
-    /// mission clears `current_task` (`session.rs`, on the robot's `TaskFailed`),
-    /// so **today this returns `true` for a robot that may still be carrying
-    /// something.**
+    /// **"No task" is not the same fact as "empty hands".** A robot that breaks
+    /// down mid-transport, or one an operator stops in the aisle to take the goods
+    /// off, loses its task while the load (or the question of where the load went)
+    /// stays with it. Force-cancelling a mission clears `current_task` on the
+    /// robot's `TaskFailed`, so **today this returns `true` for a robot that may
+    /// still be carrying something.**
     ///
-    /// The missing fourth term is positive like the other three —
-    /// `payload.is_absent()`, where neither `Present` nor `Unknown` qualifies —
-    /// and it belongs to [ADR-035](../../../.cowork/03_design_artifacts/adrs/ADR-035_Payload_Presence_Determination.md),
-    /// which is accepted and unimplemented: the judgement (`PayloadPresence` +
-    /// evidence ladder), the release path (an operator clears it from the
-    /// console, with an audit trail), and the exception for the recovery task
-    /// itself. Also missing is its input — VDA5050 `state.loads` is not in our
-    /// state type, the same class of gap as the `safetyState` this slice closed.
+    /// The missing fourth term is positive like the other three,
+    /// `payload.is_absent()`, where neither `Present` nor `Unknown` qualifies. It
+    /// belongs to ADR-035, which is not implemented yet: the judgement
+    /// (`PayloadPresence` and its evidence ladder), the release path (an operator
+    /// clears it from the console, with an audit trail), and the exception for the
+    /// recovery task itself. Its input is missing too: VDA5050 `state.loads` is not
+    /// in our state type.
     #[must_use]
     pub fn is_available(&self) -> bool {
         self.mode.is_automatic() && self.fault.is_clear() && self.current_task.is_none()
@@ -266,11 +265,9 @@ impl RobotSnapshot {
 
 /// Map a robot's reported fault and battery to a Fleet health grade.
 ///
-/// The mode is **not** an input (TASK-166). Before the split this function took
-/// the conflated enum, and `ManualControl` fell through to `Nominal` — so a robot
-/// under a person's hand read as healthy-and-idle and the Fleet assigned work to
-/// it. Health is now about health; whether we may use the robot is
-/// [`RobotSnapshot::is_available`].
+/// The mode is **not** an input: graded by mode, a robot under a person's hand
+/// would read as healthy and idle, and the Fleet would assign it work. Health is
+/// about health; whether we may use the robot is [`RobotSnapshot::is_available`].
 fn grade_for(fault: RobotFaultState, battery: f64) -> HealthGrade {
     if fault.is_clear() {
         if battery < 0.1 {
@@ -301,10 +298,10 @@ mod tests {
         s
     }
 
-    /// ADR-051 D2 — a restart clears `current_task` (only `TaskStarted` sets it,
-    /// and a mid-task robot does not re-emit that event). A state report naming
-    /// the task the robot is executing refills the gap so the fleet can rebuild
-    /// the binding on reconnect — but it only fills a gap.
+    /// A fleet restart clears `current_task`, and a robot already mid-task does not
+    /// re-send `TaskStarted`. A state report naming the task the robot is executing
+    /// refills the gap so the fleet can rebuild the binding on reconnect, but it
+    /// only fills a gap.
     #[test]
     fn a_reported_executing_task_refills_a_clear_current_task_only() {
         let task = Uuid::new_v4();
@@ -350,10 +347,10 @@ mod tests {
         assert!(!snap.is_available());
     }
 
-    /// 이월 A4-a — a freshly registered robot sits at (0, 0, 0) in the struct,
-    /// and the origin is a real place on the map. Without this flag the console
-    /// cannot tell that pose apart from a robot genuinely parked there, and the
-    /// operator's seed pose loses to a number nobody measured.
+    /// A freshly registered robot sits at (0, 0, 0) in the struct, and the origin
+    /// is a real place on the map. Without this flag the console cannot tell that
+    /// pose apart from a robot genuinely parked there, and the operator's seed pose
+    /// loses to a number nobody measured.
     #[test]
     fn initial_is_not_localized() {
         assert!(!RobotSnapshot::initial(Uuid::new_v4()).localized);
@@ -406,11 +403,11 @@ mod tests {
         assert!(snap.is_available());
     }
 
-    // ── TASK-166: work assignment reads the mode ────────────────────
+    // ── work assignment reads the mode ──────────────────────────────
 
-    /// 결함 ⓒ — the defect this Task exists for. A robot whose key a person
-    /// turned to manual used to grade `Nominal`, and with no task in hand it was
-    /// assignable: the Fleet would drive a robot someone was holding.
+    /// A robot whose key a person turned to manual must get no work: grading it
+    /// `Nominal` with no task in hand would make it assignable, and the Fleet would
+    /// drive a robot someone is holding.
     ///
     /// ISO 3691-4 permits personnel detection to be overridden in manual and
     /// maintenance modes, so the guards may be off around exactly these robots.
@@ -452,9 +449,9 @@ mod tests {
         assert!(!snap.is_available());
     }
 
-    // ── TASK-166 ③: the safety state lands ──────────────────────────
+    // ── the safety state ────────────────────────────────────────────
 
-    /// ⓐ — an emergency stop from a real vehicle carries its release authority
+    /// An emergency stop from a real vehicle carries its release authority
     /// into the ledger, and the robot leaves the assignment pool.
     #[test]
     fn an_emergency_stop_is_recorded_with_who_must_release_it() {
@@ -484,9 +481,9 @@ mod tests {
         assert!(snap.is_available());
     }
 
-    /// ⓓ — the communication fact has its own field now. It used to be readable
-    /// only as `HealthGrade::Offline`, which is a health grade answering a
-    /// question about the network.
+    /// The communication fact has its own field rather than being readable only as
+    /// `HealthGrade::Offline`, a health grade answering a question about the
+    /// network.
     #[test]
     fn reporting_is_its_own_fact() {
         let mut snap = RobotSnapshot::initial(Uuid::new_v4());
@@ -495,9 +492,9 @@ mod tests {
         assert!(snap.reported);
     }
 
-    /// The key turns mid-task, so mode and run state move independently — *"manual
-    /// while holding a task"* is a real state (Master, ADR-048 ⑥) and the snapshot
-    /// has to be able to say it.
+    /// The key turns mid-task, so mode and run state move independently: *"manual
+    /// while holding a task"* is a real state (ADR-048) and the snapshot has to be
+    /// able to say it.
     #[test]
     fn mode_and_run_state_are_independent() {
         let mut snap = RobotSnapshot::initial(Uuid::new_v4());

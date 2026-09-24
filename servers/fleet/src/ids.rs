@@ -1,7 +1,7 @@
 //! Identifier value objects for the orchestration aggregates.
 //!
-//! All ids are Probe-issued UUIDs (BR-007) wrapped in distinct newtypes so the
-//! compiler rejects passing a [`TaskId`] where a [`MissionId`] is expected.
+//! All ids are Probe-issued UUIDs wrapped in distinct newtypes so the compiler
+//! rejects passing a [`TaskId`] where a [`MissionId`] is expected.
 
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
