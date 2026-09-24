@@ -7,48 +7,48 @@ export type paths = Record<string, never>;
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
-        /** @description 한 번의 스캔에서 답한 호스트 하나. */
+        /** @description One host that answered a scan. */
         AgentCandidate: {
-            /** @description 호스트에 영속하는 식별자 — 재시작해도 같다. */
+            /** @description Identifier persisted on the host; the same across restarts. */
             agent_id: string;
             agent_version: string;
-            /** @description 이미 원장에 있는가 — 운영자가 같은 기계를 두 번 승인하지 않게. */
+            /**
+             * @description Whether the host is already on the ledger, so an operator does not approve one machine
+             *     twice.
+             */
             already_registered: boolean;
             /**
-             * @description **같은 `agent_id` 로 답한 다른 주소들** — 비어 있으면 정상이다 (TASK-167 ①).
+             * @description Other addresses that answered with the same `agent_id`. Empty is normal.
              *
-             *     현장은 세팅을 마친 **SSD 를 통째로 복제해** 여러 대를 만든다(Master #146).
-             *     `agent_id` 는 `<root>/agent-id` **파일**이라 그 복제에 함께 실려 가므로,
-             *     한 배치에서 **주소가 다른데 id 가 같은** 응답이 오면 그것이 증거다
-             *     (Master: *"IP 가 다른데 uuid 가 같다? 이건 얘네 하드디스크 복사 방식으로
-             *     로봇 제조했네"*).
+             *     Sites commonly build several machines by cloning one fully set-up disk. `agent_id` is the
+             *     `<root>/agent-id` file, so it travels with the clone; within one batch, answers from
+             *     different addresses with the same id are the evidence.
              *
-             *     **주소는 관측치라 믿을 수 있다** — agent 가 주장한 값이 아니라 datagram 이
-             *     온 곳이다. 그래서 판정을 여기에 걸 수 있다.
+             *     The addresses are trustworthy because they are observed: the datagram's source, not a value
+             *     the agent claims. That is why the decision can rest on them.
              *
-             *     ⚠ **UDP 배치 안에서만 판정한다.** mDNS 는 같은 호스트의 주소를 다르게
-             *     광고할 수 있어(인터페이스마다 광고한다) 주소를 대조 열쇠에 넣으면
-             *     **정상 단일 호스트가 복제로 보인다.**
+             *     Decided only within the UDP batch. mDNS may advertise one host under several addresses (one
+             *     per interface), so using the address as a key there would make a normal single host look
+             *     cloned.
              */
             clone_addresses: string[];
             /** Format: int32 */
             control_port: number;
             /** Format: date-time */
             discovered_at: string;
-            /** @description **응답이 온 곳.** agent 가 주장한 값이 아니라 우리가 관측한 출처다. */
+            /** @description Where the answer came from: observed by us, not claimed by the agent. */
             host_address: string;
             host_name: string;
             os: string;
             /** Format: int32 */
             protocol_version: number;
             /**
-             * @description **어느 갈래로 보였는가** — `"udp"` · `"mdns"`, 둘 다면 둘 다.
+             * @description Which discovery paths saw the host: `"udp"`, `"mdns"`, or both.
              *
-             *     ⚠ **ADR-047 §1 은 이 값이 `sw_instances.source` 에 남는다고 적었는데, 한
-             *     호스트가 두 갈래로 동시에 답한다**(#142 실측). 단일 값 컬럼은 그때 하나를
-             *     임의로 골라야 하므로 원장은 `Discovered` 하나로 두고, 갈래는 후보에만 둔다.
-             *     진단 가치는 여기 있다 — *"mDNS 로만 보인다"* 는 **브로드캐스트가 막혔다**는
-             *     뜻이고, 그 반대는 멀티캐스트가 막혔다는 뜻이다.
+             *     One host can answer on both paths at once, so a single-valued `sw_instances.source` would
+             *     have to pick one arbitrarily. The ledger records `Discovered` and the paths stay on the
+             *     candidate. That is where the diagnostic value is: seen only over mDNS means broadcast is
+             *     blocked, and the reverse means multicast is blocked.
              */
             via: string[];
         };
@@ -61,47 +61,47 @@ export interface components {
             /** @description What this layer becomes unless the operator says otherwise. */
             suggested_semantic: components["schemas"]["LayerSemantic"];
         };
-        /** @description 승인 요청 — 사람이 **어느 릴리즈인지**와 **어느 조직인지**를 함께 붙인다. */
+        /** @description Approval request: a person attaches which release and which organization. */
         ApproveCandidate: {
             /**
              * Format: uuid
-             * @description 분류가 `Equipment` 일 때 **어느 설비인가**.
+             * @description With kind `Equipment`, which equipment.
              */
             equipment_id?: string | null;
-            /** @description **이 호스트가 무엇인가** — `Server` / `Robot` / `Equipment` (0032). */
+            /** @description What this host is: `Server`, `Robot` or `Equipment`. */
             host_kind?: string | null;
             /**
-             * @description **원장에 남길 이름.** 비우면 agent 가 알린 OS 호스트명을 쓴다 — 화면은 그것을
-             *     **프리필**로 채우고 사람이 고칠 수 있다(Master #146).
+             * @description Name recorded on the ledger. Empty uses the OS host name the agent announced; the screen
+             *     pre-fills that value and a person may edit it.
              *
-             *     ⚠ **OS 호스트명은 유일하지 않다.** 현장에서는 OS 세팅을 마친 **SSD 를 통째로
-             *     복제해** 여러 대를 만드는 일이 흔하고, 그러면 **알려 오는 이름이 전부 같다**
-             *     (Master 현장 지식). 그래서 이름은 *"고칠 필요가 없는 값"* 이 아니라 **사람이
-             *     갈라 줘야 하는 값**이다 — 여기가 그 유일한 자리다(agent 는 winget·apt 로 깔리는
-             *     백그라운드 서비스라 설치 시점에 물을 창이 없다).
+             *     The OS host name is not unique. Sites commonly build several machines by cloning one fully
+             *     set-up disk, and then every machine announces the same name. So the name is not a value that
+             *     never needs editing but one a person has to tell apart, and this is the only place to do it
+             *     (the agent is a background service installed through winget or apt, with no prompt at
+             *     install time).
              *
-             *     고쳐도 원장이 안 깨진다 — 대조 열쇠는 이름이 아니라 `agent_id` 다(0032).
+             *     Editing it does not break the ledger: matching keys on `agent_id`, not the name.
              */
             host_name?: string | null;
             /**
              * Format: uuid
-             * @description **소유자 조직** (ADR-030 Amendment 1). 발견 직후에는 비어 있을 수 있다.
-             *     이 값은 **호스트 하나에 한 번** 붙고, 같은 호스트의 다른 설치본이 상속한다.
+             * @description Owner organization (ADR-030). May be empty right after discovery. Set once per host; the
+             *     other installs on that host inherit it.
              */
             organization_id?: string | null;
             /**
              * Format: uuid
-             * @description 이 호스트에 깔린 `probe-agent` 릴리즈. `probe-agent` 도 패키지 하나이므로
-             *     카탈로그에 먼저 서 있어야 한다 (ADR-046 §Decision 4).
+             * @description The `probe-agent` release installed on this host. `probe-agent` is a package too, so it
+             *     must already be in the catalog (ADR-046).
              *
-             *     **OS 빌드까지 고르지는 않는다** — 후보가 발견 응답에 자기 OS 를 실어 왔으므로
-             *     원장이 `(릴리즈, 그 OS)` 로 빌드를 집는다(0031).
+             *     The OS build is not chosen: the candidate brought its OS in the discovery answer, so the
+             *     ledger picks the build for `(release, that OS)`.
              */
             release_id: string;
             /**
              * Format: uuid
-             * @description 분류가 `Robot` 일 때 **어느 로봇인가**. 아직 모르면 비워 둔다 — 분류는 지금
-             *     정하고 결속은 나중에 붙어도 된다.
+             * @description With kind `Robot`, which robot. Leave empty when not known yet: the kind can be set now and
+             *     the binding added later.
              */
             robot_instance_id?: string | null;
         };
@@ -121,8 +121,8 @@ export interface components {
         };
         /**
          * @description `POST /equipments/batch` — `count` units of one type, named
-         *     `prefix + number` (design 5.5, the robot batch idiom). Names are unique
-         *     per site by convention, so a taken name is a 409 like a taken serial.
+         *     `prefix + number`. Names are unique per site by convention, so a taken
+         *     name is a 409, as a taken robot serial is.
          */
         BatchEquipments: components["schemas"]["SerialSpec"] & {
             capabilities?: unknown;
@@ -134,8 +134,8 @@ export interface components {
         };
         /**
          * @description `POST /payload-instances/batch` — `count` tracked carriers of one payload
-         *     type (design 7.3). Only a type with `instance_tracking` has instances at
-         *     all: a type run "by type only" answers 422 here, not an empty success.
+         *     type. Only a type with `instance_tracking` has instances at all: a type run
+         *     "by type only" answers 422 here, not an empty success.
          */
         BatchPayloadInstances: components["schemas"]["SerialSpec"] & {
             /** Format: int32 */
@@ -146,11 +146,11 @@ export interface components {
             payload_id: string;
         };
         /**
-         * @description `POST /robot-instances/batch` — `count` units of one model in one go
-         *     (design ③). All rows or none: a taken serial answers 409 with the list and
-         *     leaves nothing behind. Without a `serial_prefix` the model's own prefix
-         *     applies, and without that the solution-wide default
-         *     (`settings::BATCH_PREFIX_ROBOT`) — D6: model > setting.
+         * @description Body of `POST /robot-instances/batch`: `count` units of one model in one go.
+         *
+         *     All rows or none: a taken serial answers 409 with the list and leaves nothing
+         *     behind. Without a `serial_prefix` the model's own prefix applies, and without that
+         *     the solution-wide default setting.
          */
         BatchRobotInstances: components["schemas"]["SerialSpec"] & {
             /** Format: uuid */
@@ -160,11 +160,11 @@ export interface components {
              * @description Organization label for every unit; `null` = none.
              */
             organization_id?: string | null;
-            /** @description Applied to every unit; `null` = 미지정. */
+            /** @description Initial pose for every unit; `null` = not set. */
             seed_pose?: unknown;
         };
         /**
-         * @description One fork of a bidirectional handshake (ADR-063 Amendment 1 결정 13).
+         * @description One fork of a bidirectional handshake (ADR-063).
          *
          *     The robot speaks first (the shared `stages` raise `VALID`); which way the
          *     exchange then goes is the equipment's answer. `when` names the
@@ -172,9 +172,9 @@ export interface components {
          *     sequence from there — the same eleven-stage shape the one-way protocols
          *     use, minus the opening the branches share.
          *
-         *     The stages are **copied in, not referenced**: a pin is one protocol
-         *     (결정 6), so borrowing another protocol's body would spread a pin across
-         *     three rows and let an edit to one change the other.
+         *     The stages are **copied in, not referenced**: a pin is one protocol, so
+         *     borrowing another protocol's body would spread a pin across three rows and
+         *     let an edit to one change the other.
          */
         Branch: {
             /** @description Stable key — `load` · `transfer` on the seeded template. */
@@ -188,14 +188,11 @@ export interface components {
              */
             when: string[];
         };
-        /**
-         * @description 후보 호스트의 정체와 사양 — `HostInfo` 를 화면이 읽는 모양으로 옮긴 것
-         *     (TASK-167 ③, B44).
-         */
+        /** @description Identity and specification of a candidate host: `HostInfo` in the shape the screen reads. */
         CandidateHostInfo: {
             /**
-             * @description ⚠ **장식이 아니다** — `aarch64` 호스트에 `x86_64` 빌드를 깔면 설치는 성공하고
-             *     기동만 실패한다. 승인 전에 보이는 것이 요점이다.
+             * @description Not decoration: an `x86_64` build installed on an `aarch64` host installs fine and only
+             *     fails to start. Showing it before approval is the point.
              */
             arch: string;
             /** Format: int32 */
@@ -203,24 +200,24 @@ export interface components {
             cpu_model: string;
             /** Format: int64 */
             disk_total_bytes: number;
-            /** @description 호스트가 자기를 부르는 이름. **유일하지 않다**(복제 디스크). */
+            /** @description The name the host calls itself. Not unique (cloned disks). */
             host_name: string;
-            /** @description 정렬된 MAC 목록 — 정체를 잃은 호스트를 알아보는 재료다. */
+            /** @description Sorted MAC addresses: the material for recognizing a host that lost its identity. */
             mac_addresses: string[];
             /** Format: int64 */
             memory_total_bytes: number;
             os: string;
             os_name: string;
             os_version: string;
-            /** @description 위 값들의 짧은 해시. */
+            /** @description Short hash of the values above. */
             revision: string;
         };
-        /** @description 지문과 **그것이 닮은 원장 행들**. 화면은 둘을 한 왕복으로 받는다. */
+        /** @description The fingerprint and the ledger rows it resembles; the screen gets both in one round trip. */
         CandidateHostReport: {
             info: components["schemas"]["CandidateHostInfo"];
             /**
-             * @description 점수 높은 순. **비어 있는 것이 정상이다** — 처음 보는 기계이거나, 원장에
-             *     아직 지문이 적힌 호스트가 없거나.
+             * @description Highest score first. Empty is normal: a machine never seen before, or no ledger host has a
+             *     recorded fingerprint yet.
              */
             matches: components["schemas"]["HostMatch"][];
         };
@@ -234,7 +231,7 @@ export interface components {
             robot: boolean;
         };
         /**
-         * @description A manually asserted check: key + verdict. Group and severity come from
+         * @description A manually asserted check: key and verdict. Group and severity come from
          *     the catalogue, never from the caller.
          */
         CheckInput: {
@@ -242,9 +239,9 @@ export interface components {
             key: string;
             status: components["schemas"]["CheckStatus"];
         };
-        /** @description One recorded check — what `promotion_gates.checks` holds per element. */
+        /** @description One recorded check: one element of `promotion_gates.checks`. */
         CheckResult: {
-            /** @description Why it failed, or why it could not run — the actionable text. */
+            /** @description Why it failed, or why it could not run: the actionable text. */
             detail?: string | null;
             group: components["schemas"]["GateGroup"];
             key: string;
@@ -276,19 +273,26 @@ export interface components {
             /** @description Name for the copy; defaults to `"<source name> (copy)"`. */
             name?: string | null;
         };
-        /** @description 화면이 보내는 조작. */
+        /** @description Operation the screen sends. */
         ControlRequest: {
-            /** @description `Start` / `Stop` / `Restart`. */
+            /** @description `Start`, `Stop` or `Restart`. */
             verb: string;
         };
-        /** @description `POST /solutions/{id}/promotion-gates` body — a gate recorded by hand. */
+        /** @description `POST /solutions/{id}/promotion-gates` body: a gate recorded by hand. */
         CreateGate: {
-            /** Format: uuid */
+            /**
+             * Format: uuid
+             * @description Ignored: the approver is always the caller.
+             */
             approved_by?: string | null;
             checks?: components["schemas"]["CheckInput"][];
             force_approved?: boolean;
             force_reason?: string | null;
         };
+        /**
+         * @description Body of `POST /simulation-jobs`. `rate` defaults to 1.0, `seed` to 1 and
+         *     `cancel_rate` to 0; a new job starts inactive.
+         */
         CreateSimulationJob: {
             /** Format: double */
             cancel_rate?: number;
@@ -318,22 +322,23 @@ export interface components {
              * @description Organization label; `null` clears it.
              */
             organization_id?: string | null;
-            /** @description Declared payload types `["<uuid>", …]` (TASK-165 S3). */
+            /** @description Declared payload types `["<uuid>", …]`. */
             payload_ids?: unknown;
             policy_json?: unknown;
             robot_assignments?: unknown;
             /**
              * Format: uuid
-             * @description Simulators this solution starts (ADR-070). Only meaningful when the
-             *     profile is a simulation one; sending either with `LIVE` is refused.
+             * @description Simulators this solution starts. Only meaningful when the profile is a
+             *     simulation one; sending either with `LIVE` is refused (409). See ADR-070.
              */
             sim_order_sw_instance_id?: string | null;
             /** Format: uuid */
             sim_robot_sw_instance_id?: string | null;
             sw_package_ids?: unknown;
-            /** @description Declared work instructions / job templates `["<uuid>", …]` (TASK-162 ⓑ). */
+            /** @description Declared work instructions and job templates `["<uuid>", …]`. */
             work_instruction_ids?: unknown;
         };
+        /** @description Body of `POST /users`. `role` must be one the caller can assign. */
         CreateUser: {
             contact?: string | null;
             /**
@@ -350,13 +355,15 @@ export interface components {
          *     published background version (ADR-028 §6).
          *
          *     Application order is `scale, then flip, then rotate, then offset`
-         *     (ADR-064 결정 3): the drawing is brought to metres, its Y axis oriented,
-         *     turned by `rotation_deg` about the drawing origin (counter-clockwise
-         *     positive, in the site plane), and finally shifted by the origin offset.
-         *     With `rotation_deg = 0` this is exactly the pre-ADR-064 transform.
+         *     (ADR-064): the drawing is brought to metres, its Y axis oriented, turned by
+         *     `rotation_deg` about the drawing origin (counter-clockwise positive, in the
+         *     site plane), and finally shifted by the origin offset. With
+         *     `rotation_deg = 0` this is the transform of versions published without a
+         *     rotation.
          *
          *     The offset is expressed in **metres** (post-scale) because that is what the
-         *     operator reads off the site plan; the wizard labels it `원점 오프셋 (m)`.
+         *     operator reads off the site plan; the wizard labels it as the origin offset
+         *     in metres.
          */
         CrsParams: {
             /**
@@ -385,9 +392,8 @@ export interface components {
         };
         DeployRequest: {
             /**
-             * @description 어느 OS 빌드를 내보내려는가. **호환성 축이 여기로 옮겨왔다** — 옛 검사는
-             *     `target_device_type` 을 봤는데 그것은 부르는 쪽의 자기신고였고, 실제로 설치를
-             *     가르는 것은 *"그 호스트 OS 의 빌드가 있는가"* 다 (S-SOL-05 재정렬, Master #145).
+             * @description Which OS build to deploy. Compatibility is decided by whether a build for that OS exists,
+             *     not by `target_device_type`, which is only a label.
              */
             os: components["schemas"]["ReleaseOs"];
         };
@@ -411,21 +417,21 @@ export interface components {
             name: string;
             /**
              * Format: uuid
-             * @description Owner organization (ADR-030 Amendment 1) — a filter aid, not an access
+             * @description Owner organization (ADR-030) — a filter aid, not an access
              *     boundary.
              */
             organization_id?: string | null;
-            /** @description `placements` non-empty — the exact-filter shadow of the array (0041). */
+            /** @description `placements` non-empty — the exact-filter shadow of the array. */
             placed: boolean;
             /**
              * @description Where this unit is placed — every overlay whose `equipments[]` points at
              *     it: `[{ solution_id, solution_name, map_id, lifecycle }]`, empty =
-             *     「미배치」 (0040). Read-only; the layout editor writes placements.
+             *     unplaced. Read-only; the layout editor writes placements.
              */
             placements: unknown;
             /**
              * @description The unit's ports — `EquipmentPort[]`: one per cell of its type, in the
-             *     type's order (ADR-066 결정 4), each with the unit's own values (결정 5).
+             *     type's order, each with the unit's own values (ADR-066).
              */
             ports: components["schemas"]["EquipmentPort"][];
             /** @description Per-unit properties (free JSON — the shared spec lives on the type). */
@@ -441,7 +447,7 @@ export interface components {
             type_name: string;
             /**
              * @description `{ id, name, at, by }` of the type this unit pointed at before its last
-             *     「타입 교체」 (ADR-069 — a `PUT` whose `type_id` differs); `None` = never.
+             *     type swap (a `PUT` whose `type_id` differs, ADR-069); `None` = never.
              */
             type_swapped_from?: Record<string, never> | null;
             /** Format: date-time */
@@ -449,6 +455,7 @@ export interface components {
         };
         /** @description One equipment kind plus the JSON Schema of the type spec it shapes. */
         EquipmentKindDef: {
+            /** @description Kind name, as `equipment_types.kind` stores it (`Charger`, `Conveyor`, …). */
             kind: string;
             /**
              * @description JSON Schema (object) for `EquipmentType::spec`, or `null` when the
@@ -457,9 +464,9 @@ export interface components {
             schema?: unknown;
         };
         /**
-         * @description One port a unit owns (ADR-066 Amendment 2). Seeded from the type's cell
-         *     array at registration; afterwards the unit's own list, which a layout
-         *     placement references by `id` (`overlays` `ports[].equipment_port_id`).
+         * @description One port a unit owns (ADR-066). Seeded from the type's cell array at
+         *     registration; afterwards the unit's own list, which a layout placement
+         *     references by `id` (`overlays` `ports[].equipment_port_id`).
          */
         EquipmentPort: {
             /**
@@ -471,19 +478,20 @@ export interface components {
             /**
              * @description Which way payloads move through this port — `In` · `Out` · `Both`
              *     (absent reads as `Both`, the canonical default). The unit owns it because
-             *     it is **the same axis as the protocol's direction** (ADR-066 Amendment 4
-             *     결정 20): with the protocol here and the direction on the placement, a
-             *     layout could point a port at a two-way protocol and stand it as inbound.
+             *     it is **the same axis as the protocol's direction** (ADR-066): with the
+             *     protocol here and the direction on the placement, a layout could point a
+             *     port at a two-way protocol and stand it as inbound.
              */
             direction?: string | null;
             /**
              * @description `false` = broken or blocked. The port stays on the list (disabling is
-             *     never a deletion — Amendment 1) and every placement reads it as off.
+             *     never a deletion) and every placement reads it as off unless the
+             *     placement overrides it.
              */
             enabled?: boolean;
             /**
-             * @description Key — the cell id it was seeded from (`A1`, `A1-L2`) or whatever the
-             *     site names a port added later. Unique within the unit.
+             * @description Key — the id of the type cell it stands for (`A1`, `A1-L2`). Unique
+             *     within the unit.
              */
             id: string;
             /** @description What the site calls it, when the key is not enough. */
@@ -516,13 +524,13 @@ export interface components {
             kind: string;
             /**
              * Format: uuid
-             * @description Manufacturer = organization in its other role (ADR-030 Amendment 1).
+             * @description Manufacturer — an organization in its manufacturer role (ADR-030).
              */
             manufacturer_id?: string | null;
             name: string;
             /**
-             * @description A `CellArray` whose cells **are** its units' ports (ADR-066 결정 4) —
-             *     changing it reaches every unit of this type. Shown as 「n포트 · r×c」.
+             * @description A `CellArray` whose cells **are** its units' ports (ADR-066) — changing
+             *     it reaches every unit of this type.
              */
             ports: Record<string, never>;
             /** @description Shared model spec, shaped by the kind's JSON Schema. */
@@ -531,8 +539,7 @@ export interface components {
             updated_at: string;
             /**
              * Format: int32
-             * @description Physical envelope, millimetres (0051 — number + unit stored apart, the
-             *     robot-model idiom). Kind-specific specs stay in `spec`.
+             * @description Physical envelope, mm. Kind-specific specs stay in `spec`.
              */
             width_mm?: number | null;
         };
@@ -551,7 +558,7 @@ export interface components {
             min_y: number;
         };
         /**
-         * @description The five groups the J6 checklist shows (ADR-020 §4 amended by ADR-075).
+         * @description The five groups the promotion checklist shows. See ADR-075.
          * @enum {string}
          */
         GateGroup: "composition" | "route_graph" | "geometry" | "ports_instructions" | "simulation";
@@ -570,24 +577,24 @@ export interface components {
             waived_by: string;
         };
         /**
-         * @description How a payload type is carried (ADR-074 · 0072). Closed, like
+         * @description How a payload type is carried (ADR-074). Closed, like
          *     `TargetDeviceType`: the wire value is the code, the client renders the label.
          * @enum {string}
          */
         HandlingKind: "standard_single" | "standard_stacked" | "fork_stacked";
-        /** @description *"이 후보가 저 행일 수 있다"* — 근거와 함께 (TASK-167 ③-b). */
+        /** @description "This candidate may be that row", with the evidence. */
         HostMatch: {
             host_name: string;
             /**
              * Format: uuid
-             * @description 원장 행 id — 화면이 재바인딩 대상으로 바로 쓴다.
+             * @description Ledger row id; the screen uses it directly as the rebind target.
              */
             instance_id: string;
-            /** @description 무엇이 같아서 이 점수인가. 사람이 읽고 판단할 근거다. */
+            /** @description What matched to produce this score; the evidence a person reads to decide. */
             reasons: string[];
             /**
              * Format: int32
-             * @description 0~100. **점수는 순위를 정할 뿐 결정하지 않는다** — 잇는 것은 사람이다.
+             * @description 0 to 100. The score only ranks; it does not decide. A person makes the link.
              */
             score: number;
         };
@@ -615,19 +622,19 @@ export interface components {
             source_size_bytes: number;
         };
         /**
-         * @description 화면이 고르는 것 — **계열과 버전**이다. OS 는 고르지 않는다.
+         * @description What the screen picks: a family and a version. The OS is not picked.
          *
-         *     아티팩트 id 를 화면이 계산해 보내게 하면 *"설치를 가르는 것은 OS 하나"* 라는
-         *     규칙이 **화면에 살게 된다**(§D3). 그러면 두 번째 호출자가 생길 때 그 규칙도
-         *     복제되고, 한쪽만 고쳐진 채 갈라진다.
+         *     If the screen computed the artifact id, the rule "installation is decided by the host OS
+         *     alone" would live in the screen, be copied by the next caller, and drift once only one copy
+         *     was fixed.
          */
         InstallRequest: {
             /**
              * Format: uuid
-             * @description 어느 계열을 깔 것인가.
+             * @description Family to install.
              */
             package_id: string;
-            /** @description 그 계열의 어느 버전인가. */
+            /** @description Version of that family. */
             version: string;
         };
         InstructionStep: {
@@ -646,7 +653,7 @@ export interface components {
             description?: string | null;
             /** Format: uuid */
             id: string;
-            /** @description 순차 스텝 골격 (JSONB 배열) — 각 원소는 `{ kind, ... }`. */
+            /** @description Sequential steps (a JSON array), each `{ kind, ... }`. */
             mission_skeleton: unknown;
             name: string;
             /**
@@ -657,9 +664,9 @@ export interface components {
             /**
              * @description The distinct `{name}` slots an order fills, derived from the skeleton's
              *     step targets in first-appearance order — the exact bindings the console's
-             *     job-order form must prompt for (TASK-060 작업 탭). Not a column: computed
-             *     on read (`#[sqlx(default)]` = empty until a handler fills it), so it stays
-             *     a single source with the target that holds the `{…}` tokens.
+             *     job-order form must prompt for. Not a column: computed on read
+             *     (`#[sqlx(default)]` = empty until a handler fills it), so it stays a
+             *     single source with the target that holds the `{…}` tokens.
              */
             placeholders?: string[];
             referenced_by: components["schemas"]["ReferencedBy"];
@@ -688,7 +695,10 @@ export interface components {
             /** Format: int32 */
             version?: number | null;
         };
-        /** @description One frozen version of a template — the 「버전」 tab row (ADR-065 Amendment 1). */
+        /**
+         * @description One frozen version of a template, with who saved it and whether it came
+         *     from a restore (ADR-065).
+         */
         JobTemplateVersion: {
             /** Format: date-time */
             created_at: string;
@@ -714,7 +724,7 @@ export interface components {
             version: number;
         };
         /**
-         * @description How a payload type is identified on site (ADR-074 · 0072 · #195 D5).
+         * @description How a payload type is identified on site (ADR-074).
          * @enum {string}
          */
         LabelRuleKind: "qr" | "barcode" | "rfid" | "nfc" | "none";
@@ -738,6 +748,11 @@ export interface components {
          * @enum {string}
          */
         LayerSemantic: "structure" | "drawing" | "excluded";
+        /**
+         * @description A background as the catalog lists it.
+         *
+         *     `cad_source_type` / `cad_source_filename` mirror the newest published version.
+         */
         Map: {
             cad_source_filename?: string | null;
             cad_source_type?: string | null;
@@ -751,13 +766,13 @@ export interface components {
             name: string;
             /**
              * Format: uuid
-             * @description Organization label (ADR-030) — a filter aid, not an access boundary.
+             * @description Organization label: a filter aid, not an access boundary. See ADR-030.
              */
             organization_id?: string | null;
             /**
              * Format: int64
-             * @description Solutions pinning this background (any lifecycle). Non-zero means the
-             *     delete is refused (409) — the list shows the reason before the click.
+             * @description Solutions built on this background (any lifecycle). Non-zero means the
+             *     delete is refused (409), so the list can show the reason before the click.
              */
             solution_count: number;
             /** Format: date-time */
@@ -783,8 +798,8 @@ export interface components {
             map_id: string;
             /**
              * Format: int32
-             * @description Set on a restore: the `version_no` whose content this row re-published
-             *     (ADR-065 Amendment 1 결정 7 — origin is a machine fact, not a note).
+             * @description Set on a restore: the `version_no` whose content this row re-published.
+             *     The origin is a machine fact, not a note. See ADR-065.
              */
             restored_from?: number | null;
             source_filename: string;
@@ -811,10 +826,10 @@ export interface components {
             version_no: number;
         };
         /**
-         * @description A background publish in flight (ADR-028 §7).
+         * @description A background publish in flight. See ADR-028.
          *
          *     The wizard polls this instead of holding a request open for the length of a
-         *     pyramid render. `status` is the server's own stage — the client displays it
+         *     pyramid render. `status` is the server's own stage; the client displays it
          *     rather than estimating progress from elapsed time.
          */
         MapVersionJob: {
@@ -857,21 +872,19 @@ export interface components {
             /** Format: int32 */
             version_no: number;
         };
+        /** @description An organization as the list and detail reads return it. */
         Organization: {
             code?: string | null;
             /** Format: date-time */
             created_at: string;
-            /** @description One line for the reader of the card (0048 renamed from `notes`). */
+            /** @description One line for the reader of the card. */
             description?: string | null;
             /** Format: uuid */
             id: string;
-            /**
-             * @description Free-text site / building (0048 renamed from `contact` — who to call
-             *     lives on users).
-             */
+            /** @description Free-text site or building. Who to call lives on users. */
             location?: string | null;
             name: string;
-            /** @description `Active` | `Inactive` — see [`ORG_STATES`]. */
+            /** @description `Active` | `Inactive` — see `ORG_STATES`. */
             state: string;
             /** Format: date-time */
             updated_at: string;
@@ -894,31 +907,52 @@ export interface components {
              */
             total: number;
         };
+        /**
+         * @description A solution's overlay document and its optimistic-lock version.
+         *
+         *     `version` is 0 for a solution that has never saved one.
+         */
         Overlay: {
             /**
-             * @description `{ "zones": [ { id, name, taxonomy, polygon: [[x, y], ...] } ],
-             *        "nodes": [ { id, label?, position: { x, y, theta }, constraints? } ],
-             *        "links": [ { id, from, to, speed_limit?, cost? } ],   — 한 방향 from → to (ADR-072)
+             * @description The overlay document:
+             *
+             *     `{ "zones": [ { id, name, taxonomy, polygon: [[x, y], ...], enabled? } ],
+             *        "nodes": [ { id, label?, position: { x, y, theta }, constraints?, service_point?,
+             *                     enabled? } ],
+             *        "links": [ { id, from, to, speed_limit?, cost?, width?, enabled? } ],
              *        "ports": [ { id, equip_id?, equipment_port_id?, node_id?, pose?, workspace?,
              *                     label?, level?, comm_id?, direction?, offset?, direct_comm?,
              *                     enabled?, equipment_enabled? } ],
              *        "equipments": [ { id, equipment_id?, label?, equipment_type?, pose, properties?,
-             *                           enabled? } ] }`
-             *     — 노드·링크·포트·설비 형태는 `probe_world::entity` 캐노니컬을 따른다. 포트가
-             *     `equipment_port_id` 로 개체 포트를 가리키면 `label`·`level`·`comm_id`·`direction`·
-             *     `offset`·`direct_comm` 은 **읽을 때 개체에서 채우고** 저장할 때 벗긴다
-             *     (ADR-066 Amendment 2 · **Amendment 4** · ADR-063 Amendment 1); 없으면 물리만
-             *     있는 포트로 제 값을 든다. **배치가 쓰는 것은 접점 노드와 「사용」 둘뿐이다**
-             *     (Amendment 4 결정 22). 포트의 「사용」만 두 층이다(ADR-066 Amendment 3): `enabled` = **이 배치의 오버라이드**(있을 때만
-             *     덮는다 · 저장된다) · `equipment_enabled` = 개체 설계값의 **읽기 전용 파생**.
-             *     실효값은 `port_enabled` 가 정한다. 나머지 네 컬렉션의 `enabled` 는 설계값
-             *     (없으면 true). 설비는 `equipment_id`(기준정보 개체 참조,
-             *     ADR-062)가 있으면 `label`·`equipment_type`·`properties`·`type_name`·
-             *     `manufacturer_id`·`type_is_system` 을 **읽을 때 채워 주고** 저장할 때 벗긴다;
-             *     없으면 옛 오버레이(종류 문자열)다. `direct_comm` 은 그 **포트**가 든 규약
-             *     참조(ADR-063 Amendment 1 결정 8 — 배치는 읽기 전용)로, 읽을 때
-             *     `protocol_name`·`protocol_medium`·`protocol_version`·`protocol_stage_count`·
-             *     `protocol_is_system` 을 채워 주고 저장할 때 벗긴다.
+             *                          enabled? } ] }`
+             *
+             *     Coordinates are site metres and `theta` is radians; a link's `speed_limit` is
+             *     m/s and `width` metres; a port's `offset` is mm from the equipment's origin.
+             *     Node, link, port and equipment shapes follow `probe_world::entity`. A link goes
+             *     one way, `from` -> `to` (ADR-072). Unknown top-level keys are kept.
+             *
+             *     A port with `equipment_port_id` references a port of the placed unit: `label`,
+             *     `level`, `comm_id`, `direction`, `offset` and `direct_comm` are **filled from
+             *     the unit on read** and stripped on save (ADR-066, ADR-063). Without it the port
+             *     is physical only and carries its own values. A placement writes only the
+             *     contact node and `enabled`.
+             *
+             *     A port's `enabled` has two layers: `enabled` is **this placement's override**
+             *     (stored, applies only when present) and `equipment_enabled` is the unit's
+             *     design value, a **read-only derived** field. The effective value is the
+             *     override, else the design value, else true. The other four collections'
+             *     `enabled` is the design value (absent = true).
+             *
+             *     An equipment placement with `equipment_id` references a master-data unit
+             *     (ADR-062): `label`, `equipment_type`, `properties`, `type_name`,
+             *     `manufacturer_id` and `type_is_system` are filled on read and stripped on
+             *     save. Without it the placement is a legacy one that carries its own
+             *     `equipment_type` string.
+             *
+             *     `direct_comm` is the protocol reference the **port** carries (read-only on a
+             *     placement): on read it gains `protocol_name`, `protocol_medium`,
+             *     `protocol_version`, `protocol_stage_count` and `protocol_is_system`, which are
+             *     stripped on save.
              */
             data: unknown;
             /** Format: uuid */
@@ -926,7 +960,7 @@ export interface components {
             /** Format: int32 */
             version: number;
         };
-        /** @description 상세 응답 — 팩 + 순차 스텝(sequence 오름차순). */
+        /** @description Detail response — the pack plus its steps in ascending `sequence`. */
         PackDetail: {
             pack: components["schemas"]["WorkInstructionPack"];
             steps: components["schemas"]["InstructionStep"][];
@@ -948,30 +982,30 @@ export interface components {
             instance_count: number;
             instance_tracking: boolean;
             /**
-             * @description Seeded generic payload type (ADR-069 · 0057): undeletable, never the
-             *     target of a swap from a real type. Seed rows only — none exist yet.
+             * @description Seeded generic payload type (ADR-069): undeletable, never the target of a
+             *     swap from a real type. Two are seeded — one instance-tracked, one not.
              */
             is_system: boolean;
             /** @description Identification code (`LabelRuleKind` · ADR-074), or none recorded. */
             label_rule?: string | null;
             /**
              * Format: int32
-             * @description Outer size, mm (0049 · design ⑧). Stored apart from `volume_m3`, which
-             *     stays as the coarse figure older rows carry.
+             * @description Outer size, mm. Stored apart from `volume_m3`, which stays as the coarse
+             *     figure older rows carry.
              */
             length_mm?: number | null;
             material?: string | null;
             /**
              * Format: int32
              * @description Maximum time (seconds) this payload type may stay exposed before its
-             *     order is judged overdue (TASK-066 ③-a). `None` = no limit — the fleet
-             *     omits unlimited types from its `InitFleet` delivery.
+             *     order is judged overdue. `None` = no limit — unlimited types are
+             *     omitted from the `InitFleet` delivery to the fleet.
              */
             max_exposure_secs?: number | null;
             name: string;
             /**
              * Format: int64
-             * @description Solutions declaring this type (`solutions.payload_ids`, 0078) — JSON, no
+             * @description Solutions declaring this type (`solutions.payload_ids`) — JSON, no
              *     FK, so this count is what keeps a declaration from dangling (409).
              */
             solution_count: number;
@@ -998,7 +1032,7 @@ export interface components {
             max_usage?: number | null;
             /**
              * Format: uuid
-             * @description Organization label (ADR-030). Instances carry it, payload models do not.
+             * @description Organization label (ADR-030). Instances carry it, payload types do not.
              */
             organization_id?: string | null;
             /** Format: uuid */
@@ -1007,7 +1041,7 @@ export interface components {
             state: string;
             /**
              * @description `{ id, name, at, by }` of the payload type this unit pointed at before
-             *     its last 「타입 교체」 (ADR-069, `PUT /payload-instances/{id}/type`);
+             *     its last type swap (ADR-069, `PUT /payload-instances/{id}/type`);
              *     `None` = never.
              */
             type_swapped_from?: Record<string, never> | null;
@@ -1039,7 +1073,7 @@ export interface components {
             /**
              * Format: uuid
              * @description `protocols.id` of the master data. The body is never copied here; a
-             *     promotion pins it by version (ADR-063 결정 6).
+             *     promotion pins it by version (ADR-063).
              */
             protocol_id: string;
             /**
@@ -1074,7 +1108,7 @@ export interface components {
             approved_at?: string | null;
             /** Format: uuid */
             approved_by?: string | null;
-            /** @description One element per check, in catalogue order (ADR-075). */
+            /** @description One element per check, in catalogue order. */
             checks: components["schemas"]["CheckResult"][];
             /** Format: date-time */
             created_at: string;
@@ -1105,12 +1139,12 @@ export interface components {
              * @description Owner organization; `null` only for system templates.
              */
             organization_id?: string | null;
-            /** @description The same solutions split by lifecycle (migration 0044). */
+            /** @description The same solutions split by lifecycle. */
             referenced_by: components["schemas"]["ReferencedBy"];
             /**
              * Format: int64
              * @description Solutions that reference this protocol — a manifest pin (any version) or
-             *     a placed unit whose port runs it (0043 · 0062).
+             *     a placed unit whose port runs it.
              */
             referenced_by_count: number;
             /** @description One of [`TEMPLATES`]. */
@@ -1157,10 +1191,10 @@ export interface components {
             version?: number | null;
         };
         /**
-         * @description One frozen version of a protocol, as a manifest pin resolves it — and the
-         *     「버전」 tab row: who saved it, whether it re-published an older version, and
-         *     how many non-draft solutions pin exactly it (ADR-065 Amendment 1 — facts,
-         *     no note). Read from `protocol_version_rows` (0053).
+         * @description One frozen version of a protocol, as a manifest pin resolves it, with its
+         *     history facts: who saved it, whether it re-published an older version, and
+         *     how many non-draft solutions pin exactly it (ADR-065). Read from
+         *     `protocol_version_rows`.
          */
         ProtocolVersion: {
             active_low: boolean;
@@ -1185,8 +1219,8 @@ export interface components {
             version: number;
         };
         /**
-         * @description `POST /maps/{id}/versions/blank` — a first version with nothing on it but
-         *     its frame, sized by hand (design 2nd revision 3.2: a site with no drawing).
+         * @description Body of `POST /maps/{map_id}/versions/blank`: a version with nothing on it
+         *     but its frame, sized by hand in metres, for a site with no drawing.
          */
         PublishBlankVersion: {
             /** Format: double */
@@ -1211,8 +1245,8 @@ export interface components {
             source_filename?: string | null;
         };
         /**
-         * @description `POST /maps/{id}/versions/vector` — publish an authored vector set as the
-         *     next version (ADR-064 결정 1·2). No staging: the document is the body.
+         * @description Body of `POST /maps/{map_id}/versions/vector`: publishes an authored vector
+         *     set as the next version. No staging: the document is the body. See ADR-064.
          */
         PublishVectorVersion: {
             crs: components["schemas"]["CrsParams"];
@@ -1220,11 +1254,11 @@ export interface components {
             /** @description Display name for the version's source; defaults to `background.probe-vec`. */
             source_filename?: string | null;
         };
-        /** @description 재바인딩 요청 — *"이 후보는 원장의 **저 행**이다"*. */
+        /** @description Rebind request: "this candidate is that ledger row". */
         RebindCandidate: {
             /**
              * Format: uuid
-             * @description 새 정체를 붙일 감독자 행. `agent_id` 를 든 행이어야 한다.
+             * @description The supervisor row to take the new identity. It must be a row that carries an `agent_id`.
              */
             instance_id: string;
         };
@@ -1238,6 +1272,10 @@ export interface components {
             /** @description Entity key the console maps to a localized label. */
             entity: string;
         };
+        /**
+         * @description The names and ids an upstream system needs to fill order parameters for one
+         *     solution, one list per section.
+         */
         ReferenceSheet: {
             equipments: components["schemas"]["SheetEquipment"][];
             job_templates: components["schemas"]["SheetJobTemplate"][];
@@ -1254,35 +1292,43 @@ export interface components {
          *     pinned by a non-draft solution moves to a new version.
          */
         ReferencedBy: {
-            /** Format: int64 */
+            /**
+             * Format: int64
+             * @description Draft solutions — these reference through the overlay only.
+             */
             draft: number;
-            /** Format: int64 */
+            /**
+             * Format: int64
+             * @description Non-draft (live or retired) solutions — these hold a pin.
+             */
             live: number;
         };
         /**
-         * @description 빌드가 나온 OS. 자유 텍스트면 오타가 **아무 설치도 고를 수 없는 빌드**를 만든다.
+         * @description OS a build was made for.
          * @enum {string}
          */
         ReleaseOs: "linux" | "windows" | "macos";
         /**
-         * @description `POST /maps/{id}/versions/{v}/republish` — the same stored source under a
-         *     new CRS (B68). What "calibrate only" means for a picture, and the cheap way
-         *     to re-place a drawing without touching its segments.
+         * @description Body of `POST /maps/{map_id}/versions/{version_id}/republish`: the same
+         *     stored source under a new CRS. This is what "calibrate only" means for a
+         *     picture, and the cheap way to re-place a drawing without touching its
+         *     segments.
          */
         RepublishVersion: {
             crs: components["schemas"]["CrsParams"];
         };
-        /** @description `GET /robot-catalog` — the three lists the model form is built from. */
+        /** @description Body of `GET /robot-catalog`: the three lists the model form is built from. */
         RobotCatalog: {
             batteries: string[];
             comms: string[];
             kinds: components["schemas"]["RobotKindEntry"][];
         };
         /**
-         * @description Kind family — the axis instance fields and drive options follow.
+         * @description Kind family: the axis that instance fields and drive options follow.
          * @enum {string}
          */
         RobotFamily: "mobile" | "fixed" | "humanoid" | "quadruped";
+        /** @description A robot instance, one physical unit, as the list and detail reads return it. */
         RobotInstance: {
             capabilities_override?: unknown;
             capability_params_override?: unknown;
@@ -1294,29 +1340,29 @@ export interface components {
             model_id: string;
             /**
              * Format: uuid
-             * @description Organization label (ADR-030). Instances carry it, models do not — a
-             *     model is a vendor catalog entry, an instance is a machine on a site.
+             * @description Owning organization. Instances carry it and models do not: a model is a vendor
+             *     catalogue entry, an instance is a machine on a site. See ADR-030.
              */
             organization_id?: string | null;
             /**
-             * @description `[{solution_id, solution_name, lifecycle}]` — solutions whose live
-             *     assignment rows name this unit (view 0050). Empty = 미배치.
+             * @description `[{solution_id, solution_name, lifecycle}]`: solutions of any lifecycle whose
+             *     assignment rows name this unit. Empty = not placed in any solution.
              */
             placements: Record<string, never>[];
             /**
-             * @description Persisted initial pose `{x, y, theta}` in map meters/radians;
-             *     `None` = 미지정 (an operator places the robot in the fleet view).
+             * @description Initial pose `{x, y, theta}` in map metres and radians; `None` = not set (an
+             *     operator places the robot in the fleet view).
              */
             seed_pose?: unknown;
             serial_number: string;
             /**
-             * @description `[{package_name, version, state}]` — software instances bound to this
-             *     unit. Read-only here; install · start · stop live in the software view.
+             * @description `[{package_name, version, state}]`: software instances bound to this unit.
+             *     Read-only here; install, start and stop live in the software view.
              */
             software: Record<string, never>[];
             /**
-             * @description `{ id, name, at, by }` of the model this unit pointed at before its last
-             *     「모델 교체」 (ADR-069, `PUT /robot-instances/{id}/model`); `None` = never.
+             * @description `{ id, name, at, by }` of the model this unit pointed at before its last model
+             *     swap (`PUT /robot-instances/{id}/model`); `None` = never swapped. See ADR-069.
              */
             type_swapped_from?: Record<string, never> | null;
             /** Format: date-time */
@@ -1329,128 +1375,141 @@ export interface components {
             family: components["schemas"]["RobotFamily"];
             id: string;
         };
+        /** @description A robot model as the list and detail reads return it. */
         RobotModel: {
             battery?: string | null;
             capabilities: unknown;
             capability_params: unknown;
             /**
              * Format: int32
-             * @description Minutes to fill an empty battery (TASK-165 S4).
+             * @description Minutes to charge an empty battery full. `None` = not entered.
              */
             charge_time_min?: number | null;
             comm?: string | null;
             /** Format: date-time */
             created_at: string;
-            /** Format: int32 */
+            /**
+             * Format: int32
+             * @description Depth of the physical envelope, mm.
+             */
             depth_mm?: number | null;
             /** @description Drive type from the kind family's set ([`drives_for`]); `None` for fixed kinds. */
             drive?: string | null;
-            /** Format: int32 */
+            /**
+             * Format: int32
+             * @description Height of the physical envelope, mm.
+             */
             height_mm?: number | null;
             /** Format: uuid */
             id: string;
             /**
              * Format: int64
-             * @description Robot instances of this model — non-zero refuses the delete (409).
+             * @description Robot instances of this model; non-zero refuses the delete (409).
              */
             instance_count: number;
             /**
-             * @description Seeded generic model ("vendor not decided yet", ADR-069 · 0057):
-             *     undeletable, and never the target of a swap from a real model. Set by
-             *     seed rows only — no seed exists yet, so every row reads `false`.
+             * @description A seeded generic model ("vendor not decided yet"), one per kind: undeletable,
+             *     and never the target of a swap from a real model. See ADR-069.
              */
             is_system: boolean;
             kinematics_model?: string | null;
             localization_strategy?: string | null;
             /**
              * Format: uuid
-             * @description 제조사 = 조직 (ADR-030 Amendment 1). 이름은 `organizations` 가 든다.
+             * @description The manufacturer, an organization; its name lives in `organizations`. See
+             *     ADR-030.
              */
             manufacturer_id?: string | null;
             /**
              * Format: double
-             * @description Total payload across all slots.
+             * @description Total payload across all slots, kg.
              */
             max_payload_kg?: number | null;
             /** @description Carries more than one payload at a time; off = at most one slot. */
             multi_load: boolean;
             name: string;
-            /** @description What the robot carries — a `CellArray` (ADR-066). */
+            /** @description What the robot carries: a `CellArray` of payload slots. See ADR-066. */
             payload_slots: Record<string, never>;
             /**
              * Format: int32
-             * @description Working reach, mm — fixed kinds only (arms). A model property: same model,
-             *     same reach (design A reply #189). `None` for mobile kinds.
+             * @description Working reach, mm; fixed kinds (arms) only, `None` for mobile kinds. A model
+             *     property: the same model has the same reach.
              */
             reach_mm?: number | null;
             /** @description One of [`ROBOT_KINDS`]. */
             robot_kind: string;
-            /** @description Optional vendor label; the kind (`robot_kind`) is the classification since 0056. */
+            /** @description Optional vendor label; `robot_kind` is the classification. */
             robot_type?: string | null;
             /**
              * Format: int32
-             * @description Working minutes on a full battery (TASK-165 S4); with
-             *     `charge_time_min` the gate estimates spare batteries. `None` = not entered.
+             * @description Working minutes on a full battery. With `charge_time_min` it feeds the
+             *     promotion gate's spare-battery estimate (`battery_swap_enough`). `None` = not
+             *     entered.
              */
             runtime_min?: number | null;
             /**
-             * @description Serial prefix for units of this model (D6 · 0058); `None` = the
-             *     solution-wide setting. Batch creation prefills model > setting.
+             * @description Serial prefix for units of this model; `None` = the solution-wide setting
+             *     applies. A batch prefers the model's prefix to the setting.
              */
             serial_prefix?: string | null;
             /**
              * Format: int64
-             * @description Solutions whose roster (`robot_assignments`) names this model — JSON, no FK,
-             *     so this count is the only thing standing between a delete and a dangling roster.
+             * @description Solutions whose roster (`robot_assignments`) names this model. The roster is
+             *     JSON with no FK, so this count is the only thing standing between a delete and a
+             *     dangling roster.
              */
             solution_count: number;
             /**
              * Format: int32
-             * @description Minimum turning radius, mm — steering drives only (TASK-165 S2); the
-             *     gate's `turning_radius_fits` reads it. `None` = not entered.
+             * @description Minimum turning radius, mm; steering drives only. The promotion gate's
+             *     `turning_radius_fits` check reads it. `None` = not entered.
              */
             turning_radius_mm?: number | null;
             /** Format: date-time */
             updated_at: string;
             /**
              * Format: int32
-             * @description Physical envelope, millimetres (design ②: number + unit stored apart).
+             * @description Width of the physical envelope, mm.
              */
             width_mm?: number | null;
         };
-        /** @description 스캔 요청 — 비우면 환경 기본값으로 돈다. */
+        /** @description Scan request. Empty fields fall back to the environment defaults. */
         ScanRequest: {
             /**
-             * @description mDNS 갈래를 돌릴지. 비우면 환경 기본값(`PROBE_AGENT_DISCOVERY_MDNS`, 기본 켜짐).
-             *     멀티캐스트를 막는 현장은 끄고 UDP 갈래만 쓴다 — 멀티캐스트 가입은 호스트
-             *     방화벽이 묻는 동작이라, 루프백만 겨누는 호출(테스트)도 여기서 끈다.
+             * @description Whether to run the mDNS browse. Empty uses the environment default
+             *     (`PROBE_AGENT_DISCOVERY_MDNS`, on by default). Sites that block multicast turn it off and
+             *     use the UDP probe only; joining multicast prompts the host firewall, so calls aimed only at
+             *     loopback (tests) turn it off as well.
              */
             mdns?: boolean | null;
             /**
              * Format: int32
-             * @description agent 가 질의를 듣는 포트. 비우면 환경 기본값 — 현장이 기본 포트를 못 열어
-             *     agent 를 다른 포트에 세운 경우를 위해 요청으로도 받는다.
+             * @description Port the agents listen on for the query. Empty uses the environment default; accepted per
+             *     request for sites where the agent had to run on another port.
              */
             port?: number | null;
             /**
-             * @description 질의를 쏠 곳. **브로드캐스트는 서브넷을 못 넘으므로**(ADR-047 §1) 라우팅된
-             *     현장에서는 운영자가 여기에 대상 서브넷을 적는다.
+             * @description Where to send the query. A broadcast does not cross subnets (ADR-047), so on routed sites
+             *     the operator lists the target subnets here.
              */
             targets?: string[] | null;
             /**
              * Format: int64
-             * @description 응답을 모으는 창(ms).
+             * @description Window for collecting answers, in milliseconds.
              */
             window_ms?: number | null;
         };
         /**
-         * @description How serials are generated. `digits` zero-pads the running number; when
-         *     omitted it is the width `start_no` was typed with (`start_no = 7, count = 3`
-         *     → `7, 8, 9`; the operator who wants `007` passes `digits: 3`).
+         * @description How batch serials are generated.
          *
-         *     `serial_prefix` is the operator's choice; a caller that has none (an API
-         *     client with nobody to ask) leaves it out and the solution-wide default from
-         *     [`super::settings`] applies (Master #190 verdict 8).
+         *     Each serial is the prefix followed by the running number, zero-padded to at least
+         *     `digits` characters. When `digits` is omitted the width is the digit count of
+         *     `start_no` (`start_no = 7, count = 3` gives `7, 8, 9`; pass `digits: 3` for
+         *     `007`). A number wider than that keeps all its digits (`98, 99, 100`).
+         *
+         *     `count` is 1 to 500. `serial_prefix` is optional: when it is omitted or blank the
+         *     server's default applies (for robots the model's own prefix first, then the
+         *     solution-wide setting), and the batch is refused when neither exists.
          */
         SerialSpec: {
             /** Format: int32 */
@@ -1462,24 +1521,31 @@ export interface components {
             start_no: number;
         };
         /**
-         * @description `PUT /solutions/{id}/robot-assignments` — the one field that stays writable
-         *     on a live solution (operational instance mapping, not a pinned definition).
+         * @description `PUT /solutions/{id}/robot-assignments` body: the one field that stays
+         *     writable on a live solution (operational instance mapping, not a pinned
+         *     definition).
          */
         SetAssignments: {
             robot_assignments: unknown;
         };
-        /** @description `PUT /users/{id}/lock` — lock or unlock an account by hand. */
+        /**
+         * @description Body of `PUT /users/{id}/lock`: lock or unlock an account by hand. Either way
+         *     the failed-login count restarts at zero.
+         */
         SetLock: {
             locked: boolean;
         };
-        /** @description `PUT` body — the value and, optionally, why. */
+        /**
+         * @description Body of `PUT /solutions/{id}/overrides/{kind}/{object_id}`: the value and,
+         *     optionally, why. A blank `reason` is stored as none.
+         */
         SetOverride: {
             enabled: boolean;
             reason?: string | null;
         };
         /**
-         * @description `PUT /users/{id}/password` — an administrator sets a new password. There
-         *     is no reset mail: sites are intranets (Master, design 2nd revision 2.4).
+         * @description Body of `PUT /users/{id}/password`: an administrator sets a new password.
+         *     There is no reset mail; sites are intranets.
          */
         SetPassword: {
             password: string;
@@ -1487,10 +1553,16 @@ export interface components {
         SetProfile: {
             profile: string;
         };
-        /** @description `PUT /settings/{key}` body. */
+        /**
+         * @description Body of `PUT /settings/{key}`.
+         *
+         *     `value` must match the key's shape: a non-blank serial prefix of at most 40
+         *     characters (stored trimmed), or a ratio between 0 and 1.
+         */
         SetSetting: {
             value: unknown;
         };
+        /** @description One stored setting; `updated_by` is the account that last wrote it, `null` for a seeded value. */
         Setting: {
             key: string;
             /** Format: date-time */
@@ -1499,6 +1571,7 @@ export interface components {
             updated_by?: string | null;
             value: unknown;
         };
+        /** @description An equipment placement of the solution's overlay. */
         SheetEquipment: {
             enabled: boolean;
             /**
@@ -1509,10 +1582,14 @@ export interface components {
             /** @description Placement id — what ports and orders name. */
             id: string;
             kind?: string | null;
-            /** @description Unit name from master data (or the legacy label on the placement). */
+            /**
+             * @description Unit name from master data, or the placement's own label when it references
+             *     no unit.
+             */
             name?: string | null;
             type_name?: string | null;
         };
+        /** @description A job template with the slots an order must fill. */
         SheetJobTemplate: {
             /** Format: uuid */
             id: string;
@@ -1521,21 +1598,25 @@ export interface components {
             /** Format: int32 */
             version: number;
         };
+        /** @description A node of the solution's overlay. */
         SheetNode: {
             enabled: boolean;
             id: string;
             label?: string | null;
         };
+        /** @description A payload type from the global catalogue. */
         SheetPayloadType: {
             /** Format: uuid */
             id: string;
             name: string;
         };
+        /** @description A port of the solution's overlay. */
         SheetPort: {
-            /** @description Alias (`Port.label`, copied from the unit's cell array). */
+            /** @description Alias (`Port.label`), filled from the unit's cell array. */
             alias?: string | null;
-            /** @description `In` · `Out` · `Both`. */
+            /** @description `In`, `Out` or `Both`. */
             direction: string;
+            /** @description The placement's override when set, else the unit's design value. */
             enabled: boolean;
             equip_id?: string | null;
             /** @description Port key — the order parameter value. */
@@ -1547,14 +1628,15 @@ export interface components {
         /** @description One `{name}` an order must supply, with the step that consumes it. */
         SheetSlot: {
             name: string;
-            /** @description The step's `kind` (`Primitive` · `PackRef`). */
+            /** @description The step's `kind` (`Primitive` or `PackRef`). */
             step_kind?: string | null;
             /**
-             * @description The step target the slot sits in, e.g. `{from_port}` — what shape of
-             *     value it wants is read off the target (ADR-060 slots stay names).
+             * @description The step target the slot sits in, e.g. `{from_port}`. Slots stay names
+             *     (ADR-060), so what shape of value a slot wants is read off its target.
              */
             target: string;
         };
+        /** @description The solution the sheet describes. */
         SheetSolution: {
             /** Format: uuid */
             id: string;
@@ -1572,9 +1654,10 @@ export interface components {
             overlay_version: number;
             /** Format: int32 */
             version: number;
-            /** @description The promotion artifact this sheet describes (ADR-067) — absent on a draft. */
+            /** @description The promotion artifact this sheet describes; absent on a draft. See ADR-067. */
             world_pack_hash?: string | null;
         };
+        /** @description A zone of the solution's overlay. */
         SheetZone: {
             enabled: boolean;
             id: string;
@@ -1597,12 +1680,13 @@ export interface components {
             equipment_to_robot: components["schemas"]["Signal"][];
             robot_to_equipment: components["schemas"]["Signal"][];
         };
+        /** @description A simulation job (scenario) of one solution. */
         SimulationJob: {
-            /** @description Exactly one job per solution may be active — the push target (TASK-158 ②). */
+            /** @description At most one job per solution is active: the one the push sends. */
             active: boolean;
             /**
              * Format: double
-             * @description Share of publications withdrawn on purpose (구 `ORDER_SIM_CANCEL_RATE`).
+             * @description Share of publications withdrawn on purpose, `0..=1`.
              */
             cancel_rate: number;
             /** Format: date-time */
@@ -1612,12 +1696,12 @@ export interface components {
             name: string;
             /**
              * Format: double
-             * @description Speed multiplier (구 `ORDER_SIM_RATE`).
+             * @description Speed multiplier; `10` runs a 10-minute cycle in 1 minute.
              */
             rate: number;
             /**
              * Format: int64
-             * @description RNG seed (구 `ORDER_SIM_SEED`) — 재현 = seed + snapshot (BR-004).
+             * @description RNG seed. The seed plus the reservation snapshot reproduces a run.
              */
             seed: number;
             /** Format: uuid */
@@ -1627,11 +1711,15 @@ export interface components {
             /** Format: int32 */
             version: number;
         };
+        /** @description One publication rule of a simulation job. */
         SimulationReservation: {
             /** Format: date-time */
             created_at: string;
             destination: string;
-            /** @description Extra data the station sends with every order (ADR-036) — object or null. */
+            /**
+             * @description Extra data the station sends with every order: an object or `null`. See
+             *     ADR-036.
+             */
             extra_json?: unknown;
             /** Format: uuid */
             id: string;
@@ -1661,7 +1749,10 @@ export interface components {
             position: number;
             /** Format: int32 */
             priority: number;
-            /** @description Dictated step sequence (ADR-037); `[]` = 발행 모드 A. */
+            /**
+             * @description Dictated step sequence (ADR-037); `[]` = the fleet plans the move from origin
+             *     to destination itself.
+             */
             steps: unknown;
             /** Format: date-time */
             updated_at: string;
@@ -1673,10 +1764,10 @@ export interface components {
             created_at: string;
             environment_profile: string;
             /**
-             * @description Gate checks this solution excuses `[{ key, reason, waived_by, waived_at }]`
-             *     (ADR-075 결정 4, 0075). A failed check with a waiver records as `waived`
-             *     and does not block promotion; a check that passes ignores its waiver.
-             *     Not copied by clone — an exception is a judgment about one solution.
+             * @description Gate checks this solution excuses `[{ key, reason, waived_by, waived_at }]`.
+             *     A failed check with a waiver records as `waived` and does not block promotion;
+             *     a check that passes ignores its waiver. Not copied by clone: an exception is a
+             *     judgment about one solution. See ADR-075.
              */
             gate_waivers: unknown;
             /** Format: uuid */
@@ -1688,65 +1779,62 @@ export interface components {
             map_id: string;
             /**
              * Format: uuid
-             * @description The published background version this solution is built on (ADR-020
-             *     §4 `MapPin`, migration 0045) — the editor and the fleet view read tiles
-             *     and extent from *this* version, never from "the newest". `None` only
-             *     while the background has no published version.
+             * @description The published background version this solution is built on. The editor
+             *     and the fleet view read tiles and extent from *this* version, never from "the
+             *     newest". `None` only while the background has no published version.
+             *     See ADR-020.
              */
             map_version_id?: string | null;
             name: string;
             /**
              * Format: uuid
-             * @description Organization label (ADR-030). Independent of the pinned map's label —
-             *     each is its own tag on its own object, and nothing requires them to
-             *     agree, so a mismatch is not an error the UI should flag.
+             * @description Organization label. Independent of the pinned map's label: each is its own
+             *     tag on its own object, and nothing requires them to agree, so a mismatch is not
+             *     an error the UI should flag. See ADR-030.
              */
             organization_id?: string | null;
             /**
-             * @description Declared payload types `["<uuid>", …]` (TASK-165 S3, 0078) — what this
-             *     solution carries. Not versioned, so no pin: the gate reads the rows as
-             *     they are (`payload_handling_covered` · the loaded geometry envelope).
+             * @description Declared payload types `["<uuid>", …]`: what this solution carries. Not
+             *     versioned, so no pin: the gate reads the rows as they are
+             *     (`payload_handling_covered` and the loaded geometry envelope).
              */
             payload_ids: unknown;
             policy_json?: unknown;
             /**
-             * @description Manifest protocol pins `[{ protocol_id, version }]` (ADR-063 결정 6) —
-             *     written at promotion from the overlay's `direct_comm` references at each
-             *     protocol's head version. A retired solution keeps its pins so a rollback
-             *     re-promotes exactly what it ran; a draft has none (`[]`).
+             * @description Manifest protocol pins `[{ protocol_id, version }]`, written at promotion
+             *     from the overlay's `direct_comm` references at each protocol's head version. A
+             *     retired solution keeps its pins so a rollback re-promotes exactly what it ran;
+             *     a draft has none (`[]`). See ADR-063.
              */
             protocol_pins: unknown;
             robot_assignments: unknown;
             /**
              * Format: uuid
-             * @description The simulators this solution starts (ADR-070 결정 2, 0059). Both are
-             *     `sw_instances` rows — installed software on a host, which is what the
-             *     solution sends a start request to (concept design SOL-SLN-003).
+             * @description The order simulator this solution starts. Both simulator columns are
+             *     `sw_instances` rows (installed software on a host), which is what the solution
+             *     sends a start request to.
              *
-             *     A `LIVE`-profile solution has both empty, and that is enforced: live is
-             *     defined by the absence of this path, not by a flag that asks nicely.
+             *     A `LIVE`-profile solution has both empty, and that is enforced: live is defined
+             *     by the absence of this path, not by a flag that asks nicely. See ADR-070.
              */
             sim_order_sw_instance_id?: string | null;
             /**
              * Format: uuid
-             * @description One row, not one per robot — the drive simulation server carries N
-             *     virtual robots (SIM-002). See 0059 for why splitting it per robot breaks
-             *     the address, ledger and supervision axes at once.
+             * @description The drive simulator. One row, not one per robot: the drive simulation
+             *     server carries N virtual robots. Migration 0059 records why a per-robot split
+             *     does not work.
              */
             sim_robot_sw_instance_id?: string | null;
             state: string;
             /**
-             * @description The families this solution declares it runs on (0012). Until 0031 this
-             *     was a version pin — that table carried the version. The three-tier split
-             *     renamed the versioned table out from under it, so today it names a
-             *     family and `sw_release_pins` below answers "at which version"
-             *     (B47, 0074).
+             * @description The SW package families this solution declares it runs on;
+             *     `sw_release_pins` answers "at which version".
              */
             sw_package_ids?: unknown;
             /**
-             * @description What promotion froze: `[{ package_id, release_id, version }]`, each
-             *     declared family's newest release at that moment (ADR-020 §87 —
-             *     매니페스트는 **SW 패키지 버전들**을 든다, and replay rests on it).
+             * @description What promotion froze: `[{ package_id, release_id, version }]`, each declared
+             *     family's newest release at that moment. The manifest carries these versions,
+             *     and replay rests on them. See ADR-020.
              */
             sw_release_pins: unknown;
             /** Format: date-time */
@@ -1754,26 +1842,29 @@ export interface components {
             /** Format: int32 */
             version: number;
             /**
-             * @description What the draft declares it is built on `["<uuid>", …]` (0073) — the
-             *     input side of the two pin columns above. Protocols keep the same split:
-             *     the overlay holds the reference, promotion turns it into a pin. These
-             *     two domains have no overlay to hold it, so the solution does
-             *     (ADR-030 결정 — 조직 → 작업지시서 → 솔루션 과 조직 → 작업양식 → 솔루션,
-             *     별개 두 루트).
+             * @description What the draft declares it is built on `["<uuid>", …]`: the input side of
+             *     the two pin columns above.
+             *
+             *     Protocols keep the same split: the overlay holds the reference, promotion turns
+             *     it into a pin. Work instructions and job templates have no overlay to hold it,
+             *     so the solution does; each hangs off the organization as its own root.
+             *     See ADR-030.
              */
             work_instruction_ids: unknown;
             /**
              * @description Pins on work instructions `[{ pack_id, version }]` and job templates
-             *     `[{ template_id, version }]` (ADR-065 결과, 0053) — the same shape as
-             *     `protocol_pins`, and written at the same moment: promotion freezes what
-             *     the draft declared at each head's version (TASK-162 ⓑ, 0073).
+             *     `[{ template_id, version }]`, the same shape as `protocol_pins` and written at
+             *     the same moment: promotion freezes what the draft declared at each head's
+             *     version. See ADR-065.
              */
             work_instruction_pins: unknown;
             /**
-             * @description Promotion output (ADR-067): the immutable world pack assembled from the
-             *     pinned background version + this overlay when the solution went live.
-             *     `None` for a draft that has not been promoted (a clone starts `None`;
-             *     artifacts are not copied). A live solution always has one (BR-SOL-07).
+             * @description Promotion output: the immutable world pack assembled from the pinned
+             *     background version and this overlay when the solution went live.
+             *
+             *     `None` for a draft that has not been promoted (a clone starts `None`; artifacts
+             *     are not copied). A live solution has one unless it was force-promoted past a
+             *     failed `background_assembles` check. See ADR-067.
              */
             world_pack_hash?: string | null;
         };
@@ -1784,8 +1875,8 @@ export interface components {
             /** Format: uuid */
             changed_by?: string | null;
             /**
-             * @description Derived — the list shows a name, not an id. `NULL` when the account is
-             *     gone; the audit log still has the name it was set under.
+             * @description Derived: the list shows a name, not an id. `null` when the account is gone;
+             *     the audit log still has the name it was set under.
              */
             changed_by_name?: string | null;
             /**
@@ -1793,19 +1884,18 @@ export interface components {
              *     value of `false` can be overridden back on.
              */
             enabled: boolean;
-            /** @description One of [`KINDS`]. */
+            /** @description One of `KINDS`. */
             kind: string;
             /**
              * @description What the override names, and it differs by kind.
              *
-             *     For the five layout objects it is the **overlay object's id** — the uuid
-             *     the editor stamps, which is what the fleet's world IR carries.
+             *     For the five layout objects it is the **overlay object's id**: the uuid the editor
+             *     stamps, which is what the fleet's world IR carries.
              *
-             *     For a robot it is the **serial number**, not the instance uuid
-             *     (ADR-068 Amendment 2 결정 11). The fleet drops the declared instance id
-             *     and joins its roster on the serial, so an override keyed by uuid would
-             *     be stored here and then match nothing. The serial is also the name an
-             *     order pins a robot by, so the two agree.
+             *     For a robot it is the **serial number**, not the instance uuid. The fleet drops
+             *     the declared instance id and joins its roster on the serial, so an override keyed
+             *     by uuid would be stored here and then match nothing. The serial is also the name
+             *     an order pins a robot by, so the two agree.
              */
             object_id: string;
             /**
@@ -1818,9 +1908,9 @@ export interface components {
             solution_id: string;
         };
         /**
-         * @description One line of the solution list (TASK-178 S1-a, view `solution_rows` 0065):
-         *     the solution plus what its line says about the background. List-only —
-         *     every other route answers with [`Solution`] and reads the table.
+         * @description One line of the solution list (view `solution_rows`): the solution plus what
+         *     its line says about the background. List-only: every other route answers with
+         *     [`Solution`] and reads the table.
          */
         SolutionRow: components["schemas"]["Solution"] & {
             /**
@@ -1852,43 +1942,43 @@ export interface components {
              */
             timeout_s: number;
         };
-        /** @description 스텝 입력 — sequence 는 서버가 배열 순서로 배정한다(0-based). */
+        /** @description Step input. The server assigns `sequence` from the array order (0-based). */
         StepInput: {
             parameters: unknown;
             step_type: string;
         };
-        /** @description 목록 행 — 뷰 `sw_instances_list` 의 컬럼과 1:1. */
+        /** @description List row; one-to-one with the columns of the `sw_instances_list` view. */
         SwInstance: {
             /**
-             * @description 이 행이 **어느 agent** 인가 (0032). 발견·승인이 같은 기계를 두 번 세우지 않게
-             *     하는 열쇠 — 이름은 사람이 고치고 주소는 DHCP 가 고치지만 이것은 안 바뀐다.
-             *     agent 행에만 있다.
+             * @description Which agent this row is. The key that keeps discovery and approval from registering the
+             *     same machine twice: people edit the name and DHCP changes the address, but this does not
+             *     change. Present only on agent rows.
              */
             agent_id?: string | null;
             /**
              * Format: uuid
-             * @description **자기 호스트의 `probe-agent` 행**(ADR-030 Amendment 1). agent 행 자신은 비어
-             *     있고, 발견 경로가 없는 현장의 수동 등록분도 비어 있다 — 그때는 조직을 직접 든다.
+             * @description The `probe-agent` row of the same host (ADR-030). Empty on the agent row itself, and on
+             *     manual rows from sites without discovery; those carry their organization directly.
              */
             agent_instance_id?: string | null;
             /**
              * Format: uuid
-             * @description ②' **실제로 깔린 OS 빌드.** 아래 셋은 여기서 파생된다.
+             * @description The OS build actually installed. Release, OS and family below derive from it.
              */
             artifact_id: string;
             /** Format: date-time */
             created_at: string;
             /**
              * Format: uuid
-             * @description 설비 쪽 결속. 이월 **B13 의 설비 잔여가 이 칸으로 닫힌다.**
+             * @description The equipment this install belongs to.
              */
             equipment_id?: string | null;
-            /** @description 설비 이름. */
+            /** @description Equipment name. */
             equipment_name?: string | null;
             host_address?: string | null;
             /**
-             * @description **이 호스트가 무엇인가** — `Server` / `Robot` / `Equipment` (0032).
-             *     승인 때 사람이 정한다. 패키지의 `target_device_type` 과 **다른 층**이다.
+             * @description What this host is: `Server`, `Robot` or `Equipment`. Set by a person at approval. A
+             *     different axis from the package's `target_device_type`.
              */
             host_kind?: string | null;
             host_name: string;
@@ -1900,61 +1990,61 @@ export interface components {
             last_seen_at?: string | null;
             /**
              * Format: uuid
-             * @description **소유자 조직 — 실효값**(ADR-030 Amendment 1). 상속받는 행은 자기 칸이 비어
-             *     있고 이 값은 감독자 행에서 온다. 필터가 이 칸을 타므로 *"A고객사에서 도는
-             *     소프트웨어"* 에 상속분이 함께 나온다.
+             * @description Owner organization, effective value (ADR-030). An inheriting row has its own column empty
+             *     and this value comes from its supervisor row. Filters use this column, so software owned by
+             *     an organization includes the inherited installs.
              */
             organization_id?: string | null;
-            /** @description 위 값이 **감독자에게서 왔는가.** 화면이 읽기 전용으로 그릴 근거다. */
+            /** @description Whether the value above comes from the supervisor row; the screen shows it read-only. */
             organization_inherited: boolean;
-            /** @description 소유자 조직 이름(붙어 있을 때만). 상속분은 감독자의 조직 이름이다. */
+            /** @description Owner organization name, when set. For inherited rows, the supervisor's organization. */
             organization_name?: string | null;
-            /** @description 호스트 OS — 정확히는 **깔린 빌드의 OS** 다. */
+            /** @description Host OS; strictly, the OS of the installed build. */
             os: string;
-            /** @description 그 빌드의 SHA-256. *"도는 것이 원장이 말하는 그 바이트인가"* 를 물을 때. */
+            /** @description SHA-256 of the build, for asking whether what runs is the bytes the ledger names. */
             package_hash: string;
             /**
              * Format: uuid
-             * @description ① 계열.
+             * @description The family.
              */
             package_id: string;
             /**
              * Format: uuid
-             * @description 계열의 **공급사**(ADR-030 Amendment 1) — 이 설치본의 소유자와 다른 축이다.
+             * @description Supplier of the family; a different axis from the owner of this install.
              */
             package_manufacturer_id?: string | null;
             package_name: string;
             /**
              * Format: uuid
-             * @description ② 그 빌드가 속한 버전.
+             * @description The version the build belongs to.
              */
             release_id: string;
             release_version: string;
             /**
              * Format: uuid
-             * @description **어느 개체에 깔린 것인가** (TASK-065 §결정 1). 둘 다 비면 이 호스트는 어떤
-             *     기계도 아니다 — 관제 서버·주문 시뮬이 그렇다(ADR-048 §Context ④).
+             * @description The robot this install belongs to. When both this and `equipment_id` are empty, the host is
+             *     not a machine at all, as with the fleet server or the order simulator (ADR-048).
              */
             robot_instance_id?: string | null;
-            /** @description 사람이 고르는 것은 UUID 가 아니라 시리얼이다. */
+            /** @description People pick a robot by serial number, not by UUID. */
             robot_serial_number?: string | null;
             source: string;
             state: string;
-            /** @description 계열이 든 배포 대상 **라벨**(TASK-160 §D3) — 설치를 막지 않는다. */
+            /** @description Deployment target label of the family. It does not gate installation. */
             target_device_type: string;
             /** Format: date-time */
             updated_at: string;
         };
         /**
-         * @description 기반 테이블 행 — 쓰기 응답이 이것을 돌려준다(뷰는 읽기 전용이므로 `RETURNING *`
-         *     가 파생 컬럼을 못 준다). 목록/상세와 형태가 갈리는 것이 싫지만, 대안은 쓰기마다
-         *     조회를 한 번 더 도는 것이라 **왕복 하나를 줄이는 쪽**을 택했다.
+         * @description Base table row, returned by writes: the view is read-only, so `RETURNING *` cannot give the
+         *     derived columns. The alternative, a second read after every write, costs a round trip, so
+         *     writes answer in this narrower shape than list and detail.
          */
         SwInstanceRow: {
             /**
-             * @description 이 행이 **어느 agent** 인가 (0032). 발견·승인이 같은 기계를 두 번 세우지 않게
-             *     하는 열쇠 — 이름은 사람이 고치고 주소는 DHCP 가 고치지만 이것은 안 바뀐다.
-             *     agent 행에만 있다.
+             * @description Which agent this row is. The key that keeps discovery and approval from registering the
+             *     same machine twice: people edit the name and DHCP changes the address, but this does not
+             *     change. Present only on agent rows.
              */
             agent_id?: string | null;
             /** Format: uuid */
@@ -1967,8 +2057,8 @@ export interface components {
             equipment_id?: string | null;
             host_address?: string | null;
             /**
-             * @description **이 호스트가 무엇인가** — `Server` / `Robot` / `Equipment` (0032).
-             *     승인 때 사람이 정한다. 패키지의 `target_device_type` 과 **다른 층**이다.
+             * @description What this host is: `Server`, `Robot` or `Equipment`. Set by a person at approval. A
+             *     different axis from the package's `target_device_type`.
              */
             host_kind?: string | null;
             host_name: string;
@@ -1980,7 +2070,7 @@ export interface components {
             last_seen_at?: string | null;
             /**
              * Format: uuid
-             * @description **자기 칸**이다 — 뷰의 실효값과 달리 상속분은 여기가 비어 있다.
+             * @description The row's own column: unlike the view's effective value, it is empty on inheriting rows.
              */
             organization_id?: string | null;
             /** Format: uuid */
@@ -1990,7 +2080,7 @@ export interface components {
             /** Format: date-time */
             updated_at: string;
         };
-        /** @description 목록 행 — 뷰 `sw_packages_list` 의 컬럼과 1:1. */
+        /** @description List row; one-to-one with the columns of the `sw_packages_list` view. */
         SwPackage: {
             /** Format: date-time */
             created_at: string;
@@ -2000,35 +2090,35 @@ export interface components {
             /** Format: int64 */
             instance_count: number;
             /**
-             * @description **등록 시각 기준**의 최신 버전. 시맨틱 정렬이 아니다 — DB 문자열 정렬은
-             *     `1.10.0 < 1.9.0` 이라 거짓말을 한다(0031 주석).
+             * @description Latest version by registration time, not by semantic order: the database sorts version
+             *     strings lexically, where `1.10.0 < 1.9.0`.
              */
             latest_version?: string | null;
             /**
              * Format: uuid
-             * @description 공급사 = 조직 (ADR-030 Amendment 1). 뷰가 이름도 함께 싣는다.
+             * @description Supplier organization. The view carries its name alongside.
              */
             manufacturer_id?: string | null;
             manufacturer_name?: string | null;
-            /** @description 계열 이름 = 모델. 유일하다. */
+            /** @description Family name, the model. Unique. */
             name: string;
             /**
-             * @description Supported OS set, derived from every release artifact of the family (0071 · B67):
-             *     `"linux,windows"` sorted, `""` when no release exists. Same fold as
-             *     `SwRelease::os_list`, so one client parser reads both.
+             * @description Supported OS set, folded from every release artifact of the family: `"linux,windows"`,
+             *     sorted, `""` when the family has no release. The same fold as `SwRelease::os_list`, so one
+             *     client parser reads both.
              */
             os_list: string;
             /** Format: int64 */
             release_count: number;
-            /** @description 배포 대상 **라벨**(D3) — 설치를 막지 않는다. */
+            /** @description Deployment target label. Informational: it does not gate installation. */
             target_device_type: string;
             /** Format: date-time */
             updated_at: string;
         };
         /**
-         * @description 기반 테이블 행 — 쓰기 응답이 이것을 돌려준다(뷰는 `RETURNING *` 가 파생 컬럼을
-         *     못 준다). 형태가 갈리는 것이 싫지만 대안은 쓰기마다 조회를 한 번 더 도는 것이라
-         *     **왕복 하나를 줄이는 쪽**을 택했다(`sw_instances` 와 같은 관용구).
+         * @description Base table row, returned by writes: `RETURNING *` on the view cannot give the derived
+         *     columns. The alternative, a second read after every write, costs a round trip, so writes
+         *     answer in this narrower shape.
          */
         SwPackageRow: {
             /** Format: date-time */
@@ -2043,7 +2133,7 @@ export interface components {
             /** Format: date-time */
             updated_at: string;
         };
-        /** @description 목록 행 — 뷰 `sw_releases_list` 의 컬럼과 1:1. */
+        /** @description List row; one-to-one with the columns of the `sw_releases_list` view. */
         SwRelease: {
             /** Format: int64 */
             artifact_count: number;
@@ -2051,18 +2141,21 @@ export interface components {
             created_at: string;
             /** Format: uuid */
             id: string;
-            /** @description `"linux,windows"` — OS 이름을 쉼표로 잇는다. 화면이 아이콘으로 편다. */
+            /**
+             * @description OS names joined by commas, sorted: `"linux,windows"`. `""` when the release has no
+             *     artifact.
+             */
             os_list: string;
             /** Format: uuid */
             package_id: string;
             package_name: string;
-            /** @description 계열에서 상속. 릴리즈가 따로 들지 않는다. */
+            /** @description Inherited from the family; a release does not carry its own. */
             target_device_type: string;
             /** Format: int64 */
             total_size_bytes: number;
             version: string;
         };
-        /** @description OS 하나의 빌드. **설치본이 실제로 가리키는 것이 이것**이다(D2). */
+        /** @description One OS build. This is what an install actually points at. */
         SwReleaseArtifact: {
             /** Format: date-time */
             created_at: string;
@@ -2077,11 +2170,11 @@ export interface components {
             signature: string;
             storage_path: string;
         };
-        /** @description 상세 — 목록 행 + 그 버전이 들고 있는 빌드 전부. */
+        /** @description Detail: the list row plus every build the version holds. */
         SwReleaseDetail: components["schemas"]["SwRelease"] & {
             artifacts: components["schemas"]["SwReleaseArtifact"][];
         };
-        /** @description 기반 테이블 행 — 쓰기 응답의 뼈대. */
+        /** @description Base table row; the core of write responses. */
         SwReleaseRow: {
             /** Format: date-time */
             created_at: string;
@@ -2100,7 +2193,7 @@ export interface components {
              */
             payload_id: string;
         };
-        /** @description `PUT /robot-instances/{id}/model` body. */
+        /** @description Body of `PUT /robot-instances/{id}/model`. */
         SwapRobotModel: {
             /**
              * Format: uuid
@@ -2136,12 +2229,11 @@ export interface components {
             reservations: number;
         };
         /**
-         * @description 배포 대상 라벨. 자유 텍스트로 두면 오타가 계열을 갈라 놓으므로 닫힌 enum 으로
-         *     받는다(#089 Sage / TASK-154 ④). `OpenAPI` 스키마로 나가므로 클라이언트는
-         *     `generated.ts` 에서 선택지를 얻고 손으로 베낀 거울을 두지 않는다(#102 Sage).
+         * @description Deployment target label: where the software is meant to run. It does not gate installation.
          * @enum {string}
          */
         TargetDeviceType: "server" | "robot_controller" | "charger_fw";
+        /** @description Body of `PUT /simulation-jobs/{id}`. */
         UpdateSimulationJob: {
             /** Format: double */
             cancel_rate: number;
@@ -2155,8 +2247,8 @@ export interface components {
             job_template_ids?: unknown;
             /**
              * Format: uuid
-             * @description ADR-020 "배경 업데이트" for the background version: re-pin to another
-             *     published version of the same map. Absent = keep.
+             * @description Re-pin to another published version of the same map (a background update).
+             *     Absent = keep.
              */
             map_version_id?: string | null;
             name: string;
@@ -2170,19 +2262,23 @@ export interface components {
             robot_assignments?: unknown;
             /**
              * Format: uuid
-             * @description Simulators this solution starts (ADR-070); `null` clears either. Refused
-             *     while the profile is `LIVE` — see [`check_simulator_profile`].
+             * @description Simulators this solution starts; `null` clears either. Refused (409) while
+             *     the profile is `LIVE`.
              */
             sim_order_sw_instance_id?: string | null;
             /** Format: uuid */
             sim_robot_sw_instance_id?: string | null;
             sw_package_ids?: unknown;
             /**
-             * @description Declared work instructions / job templates (TASK-162 ⓑ). Absent = clear,
-             *     like `robot_assignments` — this endpoint replaces the definition.
+             * @description Declared work instructions, job templates and payload types. Absent =
+             *     clear, like `robot_assignments`: this endpoint replaces the definition.
              */
             work_instruction_ids?: unknown;
         };
+        /**
+         * @description Body of `PUT /users/{id}`: replaces the account's fields, the password only when
+         *     one is sent.
+         */
         UpdateUser: {
             /** @description `null` clears it. */
             contact?: string | null;
@@ -2191,7 +2287,7 @@ export interface components {
              * @description Organization label; `null` clears it.
              */
             organization_id?: string | null;
-            /** @description Optional — when present, the password is rotated; when absent, kept. */
+            /** @description Optional: when present the password is rotated, when absent it is kept. */
             password?: string | null;
             role: string;
             username: string;
@@ -2207,7 +2303,7 @@ export interface components {
             organization_id?: string | null;
             /**
              * @description The unit's ports — given, it must name exactly the type's cells (422
-             *     otherwise, ADR-066 결정 4). **Create**: omitted = seeded from the cells.
+             *     otherwise, ADR-066). **Create**: omitted = seeded from the cells.
              *     **Update**: omitted = kept, re-fitted to the type's cells (a type swap
              *     takes the new type's cells and keeps the values of the keys both share).
              */
@@ -2245,9 +2341,11 @@ export interface components {
             organization_id?: string | null;
         };
         /**
-         * @description `created_by` is deliberately absent: it derives from the caller's token on
-         *     create and is never writable afterwards (#097 B2 — a body-supplied value
-         *     allowed actor forgery and forced the client to echo it back on every save).
+         * @description Create and update body for a background.
+         *
+         *     `created_by` is deliberately absent: it derives from the caller's token on
+         *     create and is never writable afterwards. A body-supplied value would let a
+         *     client forge the actor.
          */
         UpsertMap: {
             cad_source_filename?: string | null;
@@ -2260,14 +2358,22 @@ export interface components {
              */
             organization_id?: string | null;
         };
+        /**
+         * @description Body of `POST /organizations` and of `PUT /organizations/{id}`, which replaces
+         *     the whole row.
+         */
         UpsertOrganization: {
             code?: string | null;
             description?: string | null;
             location?: string | null;
             name: string;
-            /** @description Omitted on create means `Active`; a label nobody asked to retire is live. */
+            /**
+             * @description Omitted means `Active`, on update too; a label nobody asked to retire is
+             *     live.
+             */
             state?: string | null;
         };
+        /** @description Body of `PUT /solutions/{id}/overlay`: the whole document, replacing the stored one. */
         UpsertOverlay: {
             data: unknown;
         };
@@ -2281,8 +2387,8 @@ export interface components {
             organization_id?: string | null;
             steps?: components["schemas"]["StepInput"][];
             /**
-             * @description 생성 시에만 반영. 편집(PUT) 시 무시 — 편집 폼이 값을 싣지 않으므로 갱신하면
-             *     소실된다(#097). 편집 UI 도입 시 update 갱신 대상으로 되돌릴 것.
+             * @description Applied on create only; ignored on `PUT`. The edit form does not carry
+             *     it, so writing it on update would erase it on every save.
              */
             zone_binding?: unknown;
         };
@@ -2298,8 +2404,7 @@ export interface components {
             material?: string | null;
             /**
              * Format: int32
-             * @description Maximum exposure time (seconds), or `None`/omitted for no limit
-             *     (TASK-066 ③-a).
+             * @description Maximum exposure time (seconds), or `None`/omitted for no limit.
              */
             max_exposure_secs?: number | null;
             name: string;
@@ -2338,11 +2443,15 @@ export interface components {
             name: string;
             /**
              * Format: uuid
-             * @description Required — there is no global user-authored protocol (ADR-063 결과).
+             * @description Required — there is no global user-authored protocol (ADR-063).
              */
             organization_id: string;
             template?: string;
         };
+        /**
+         * @description Body of `POST /robot-instances` and of `PUT /robot-instances/{id}`, which
+         *     replaces the whole row.
+         */
         UpsertRobotInstance: {
             capabilities_override?: unknown;
             capability_params_override?: unknown;
@@ -2354,15 +2463,18 @@ export interface components {
              */
             organization_id?: string | null;
             /**
-             * @description PUT is full-replace: absent = `null` (clears a stored pose). No PATCH
-             *     tri-state (absent=keep / null=clear) — with a single form as the only
-             *     consumer it is overdesign, and the client already re-sends unseen
-             *     fields it fetched (058D preservation rule). Convention:
-             *     `coding_convention.md` §API 계약 "PUT 의미론" (#102 D1, Master 승인).
+             * @description PUT replaces the whole row: absent = `null`, which clears a stored pose. There is
+             *     no PATCH-style tri-state (absent = keep, `null` = clear): a single form is the only
+             *     writer, and it re-sends the fields it fetched and did not show.
              */
             seed_pose?: unknown;
             serial_number: string;
         };
+        /**
+         * @description Body of `POST /robot-models` and of `PUT /robot-models/{id}`, which replaces the
+         *     whole row. Sizes and the turning radius are positive mm; `max_payload_kg` is
+         *     non-negative.
+         */
         UpsertRobotModel: {
             battery?: string | null;
             capabilities?: unknown;
@@ -2372,7 +2484,10 @@ export interface components {
             comm?: string | null;
             /** Format: int32 */
             depth_mm?: number | null;
-            /** @description Drive type; must belong to the kind's family (D2). Omitted or `null` = not declared. */
+            /**
+             * @description Drive type; must belong to the kind's family. Omitted, `null` or blank = not
+             *     declared.
+             */
             drive?: string | null;
             /** Format: int32 */
             height_mm?: number | null;
@@ -2389,21 +2504,26 @@ export interface components {
             payload_slots?: Record<string, never>;
             /** Format: int32 */
             reach_mm?: number | null;
-            /** @description Defaults to `amr` — the most common kind (every model before 0047 was mobile). */
+            /** @description Defaults to `amr`, the most common kind. */
             robot_kind?: string;
             robot_type?: string | null;
             /** Format: int32 */
             runtime_min?: number | null;
-            /** @description Model-level serial prefix (D6); omitted, `null` or blank = the setting applies. */
+            /** @description Model-level serial prefix; omitted, `null` or blank = the setting applies. */
             serial_prefix?: string | null;
             /**
              * Format: int32
-             * @description Steering drives only; ignored (stored as sent) for the rest.
+             * @description Minimum turning radius, mm, positive. Only steering drives use it; for the
+             *     rest it is stored as sent.
              */
             turning_radius_mm?: number | null;
             /** Format: int32 */
             width_mm?: number | null;
         };
+        /**
+         * @description Body of `POST /simulation-jobs/{id}/reservations` and of
+         *     `PUT /simulation-reservations/{id}`.
+         */
         UpsertSimulationReservation: {
             destination: string;
             extra_json?: unknown;
@@ -2429,25 +2549,25 @@ export interface components {
         UpsertSwInstance: {
             /**
              * Format: uuid
-             * @description **자기 호스트의 감독자 행.** 설치는 agent 를 통해 일어나므로 만드는 쪽이 이미
-             *     안다 — 조직은 여기서 상속된다.
+             * @description The supervisor row of the same host. Installs happen through the agent, so the creator
+             *     already knows it. The organization is inherited from it.
              */
             agent_instance_id?: string | null;
             /**
              * Format: uuid
-             * @description 어느 **빌드**(계열 × 버전 × OS)가 깔렸는가. 릴리즈가 아니라 아티팩트를 받는
-             *     이유는 §D2 — 호스트에 깔린 것은 OS 빌드 하나다.
+             * @description The installed build (family x version x OS). An artifact rather than a release, because
+             *     what a host holds is one OS build.
              */
             artifact_id: string;
             /**
              * Format: uuid
-             * @description 설비 쪽 결속. 로봇과 **동시에는 못 든다**.
+             * @description The equipment this install belongs to. Cannot be set together with the robot.
              */
             equipment_id?: string | null;
             host_address?: string | null;
             /**
-             * @description **이 호스트가 무엇인가** (0032). 승인이 정하고, 같은 호스트의 다른 설치본은
-             *     그 값을 따라간다 — 분류는 **호스트의 성질**이라 조직과 반대다.
+             * @description What this host is: `Server`, `Robot` or `Equipment`. Set at approval. Each row stores its
+             *     own value; unlike the organization, it is not inherited from the agent row.
              */
             host_kind?: string | null;
             host_name: string;
@@ -2457,15 +2577,15 @@ export interface components {
             last_seen_at?: string | null;
             /**
              * Format: uuid
-             * @description 소유자 조직; `null` 이면 지운다. **`agent_instance_id` 를 함께 주면 거절된다** —
-             *     상속받는 행이 자기 조직을 들면 같은 사실이 두 곳이 되고, 갈린 뒤에는 어느 쪽이
-             *     참인지 정할 방법이 없다 (ADR-030 Amendment 1).
+             * @description Owner organization; `null` clears it. Rejected together with `agent_instance_id`: an
+             *     inheriting row that carried its own organization would hold one fact in two places, and once
+             *     they differ nothing can tell which is true (ADR-030).
              */
             organization_id?: string | null;
             /**
              * Format: uuid
-             * @description **이 설치본이 어느 로봇인가** (TASK-065 §결정 1·3). 입력 시점은 **설치할
-             *     때**다 — 승인 때는 무엇을 깔지 아직 모른다.
+             * @description The robot this install belongs to. Given at install time; at approval it is not yet known
+             *     what will be installed.
              */
             robot_instance_id?: string | null;
             source?: string;
@@ -2475,14 +2595,15 @@ export interface components {
             description?: string | null;
             /**
              * Format: uuid
-             * @description 공급사 조직. `null` 이면 비운다.
+             * @description Supplier organization. `null` clears it.
              */
             manufacturer_id?: string | null;
             name: string;
             target_device_type: components["schemas"]["TargetDeviceType"];
         };
+        /** @description A user account as the reads return it; the password hash never leaves the server. */
         User: {
-            /** @description Free-text contact (extension, phone, mail) — design 2nd revision 2.2. */
+            /** @description Free-text contact (extension, phone, mail). */
             contact?: string | null;
             /** Format: date-time */
             created_at: string;
@@ -2492,16 +2613,17 @@ export interface components {
             id: string;
             /**
              * Format: date-time
-             * @description Auto-lock window after repeated failures (BR-SOL-06), or the
-             *     administrator's indefinite lock (`PUT /users/{id}/lock`, far future).
+             * @description End of the auto-lock window after repeated failed logins, or the far-future
+             *     end of an administrator's lock (`PUT /users/{id}/lock`). `null` or past = not
+             *     locked.
              */
             locked_until?: string | null;
             /**
              * Format: uuid
-             * @description Organization label (ADR-030). Nullable in the database — the console
-             *     requires it on the user form, but that is an operating policy, not a
-             *     schema invariant, and a NOT NULL here would force a sentinel
-             *     organization onto every future import path.
+             * @description Organization the account belongs to. Nullable in the database: the console
+             *     requires it on the user form, but that is an operating policy, not a schema
+             *     invariant, and a NOT NULL here would force a sentinel organization onto every
+             *     future import path.
              */
             organization_id?: string | null;
             role: string;
@@ -2511,8 +2633,8 @@ export interface components {
             username: string;
         };
         /**
-         * @description One row of a user's history (`GET /users/{id}/activities`, design ⑤):
-         *     what this account did, newest first, with the lane the console filters by.
+         * @description One row of a user's history (`GET /users/{id}/activities`): what this account
+         *     did, newest first, with the lane the console filters by.
          */
         UserActivity: {
             action: string;
@@ -2521,7 +2643,10 @@ export interface components {
             detail?: unknown;
             /** Format: int64 */
             id: number;
-            /** @description `login` (auth.*) · `permission` (a role change) · `action` (the rest). */
+            /**
+             * @description `login` (`auth.*` actions), `permission` (an update that changed the role) or
+             *     `action` (the rest).
+             */
             kind: string;
             /** Format: uuid */
             target_id?: string | null;
@@ -2596,8 +2721,8 @@ export interface components {
             version?: number | null;
         };
         /**
-         * @description One frozen version of a pack — the 「버전」 tab row (ADR-065 Amendment 1:
-         *     publisher and origin are facts, nobody writes a note).
+         * @description One frozen version of a pack, with who saved it and whether it came from a
+         *     restore (ADR-065).
          */
         WorkInstructionVersion: {
             /** Format: date-time */
@@ -2625,6 +2750,12 @@ export interface components {
             version: number;
             zone_binding?: unknown;
         };
+        /**
+         * @description A stored World Pack, immutable once written.
+         *
+         *     `world_pack_hash` is the SHA-256 content hash (hex) over the manifest, the
+         *     World IR and `meta_mapping`; the same content always yields the same hash.
+         */
         WorldPackRow: {
             /** Format: date-time */
             created_at: string;
