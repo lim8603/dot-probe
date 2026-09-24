@@ -33,6 +33,7 @@ import { apiClient, buildPageQuery } from '../../api/client';
 import type { Paged } from '../../api/types';
 import { type components } from '../../api/types';
 import { OrganizationFilter, OrganizationSelect } from './OrganizationField';
+import { orgChangeBody } from './swInstanceBody';
 import { useOrganizations } from './useOrganizations';
 import AgentDiscoveryPanel from './AgentDiscoveryPanel';
 import {
@@ -512,12 +513,7 @@ export default function SwInstancesPanel({ scope, onDrill }: SwPanelProps) {
                         onClick={() => {
                           setBusy(true);
                           void crud
-                            .update(selected.id, {
-                              artifact_id: selected.artifact_id,
-                              host_name: selected.host_name,
-                              host_address: selected.host_address,
-                              organization_id: orgEdit || null,
-                            })
+                            .update(selected.id, orgChangeBody(selected, orgEdit || null))
                             .then(() => setOrgEdit(null))
                             .catch((e: Error) => setNotice({ tone: 'error', text: e.message }))
                             .finally(() => setBusy(false));
