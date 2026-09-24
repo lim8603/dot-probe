@@ -11,8 +11,8 @@
 | 이름 | lim8603 |
 | 역할 (Role ID) | Master (프로젝트 오너) · solo(Forge/Lux/Sage 겸임) |
 | 활성 Milestone | MS-007 Solution Client · MS-005 Fleet · MS-008 오더 · SW 축 — 현황 = [project_state.md](../../../06_evolution/project_state.md) §핵심 필드 |
-| 마지막 갱신일 | 2026-09-24 (#212 마감) |
-| 참조 세션 로그 | session_2026-09-23_001.md (#212) · session_2026-09-22_001.md (#211) · session_2026-09-21_002.md (#210) |
+| 마지막 갱신일 | 2026-09-24 (#213 마감) |
+| 참조 세션 로그 | session_2026-09-24_001.md (#213) · session_2026-09-23_001.md (#212) · session_2026-09-22_001.md (#211) |
 
 ---
 
@@ -22,8 +22,8 @@
 
 | Task ID | 제목 | 상태 | 블로커 |
 |---------|------|------|--------|
-| **TASK-189** | 시안 · 구현 디자인 정합 (추석 특별 ①) | **In Progress — S1 · S2 · S3 · 디자인 리뷰 R1~R26 Done (#212)** | Master 미진 사항 정리 대기 |
-| TASK-190 | 전체 소스코드 주석 정리 (추석 특별 ②) | Planned — 189 뒤 | 없음 |
+| **TASK-190** | 전체 소스코드 주석 정리 (추석 특별 ②) | **In Progress — S0~S4 Done (#213)** · 백엔드 주석 한글 · 추적 흔적 0 | 없음 — 다음 S5 client |
+| TASK-192 | 서버 발 문구 다국어화 (ADR-076) | Planned (#213 신설) | TASK-190 뒤 |
 | TASK-191 | 자가 등록 + 관리자 활성화 | Planned (#212 신설) | 없음 — Plan → Approve 부터 |
 | TASK-165 | 승격 게이트 정직화 (ADR-075) | In Progress — S0~S4 Done (#211) · S5 만 남음 | MS-006 · TASK-134 트리거 |
 | TASK-060 | 관제 뷰 | In Progress — 트리거 대기(잔여 = 복수 라이브 · 실시간 KPI · WebRTC · 툴바 검색은 #210 Done) | 없음 |
@@ -36,10 +36,10 @@
 
 ## 다음 시작점
 
-- **TASK-189** — Master 가 미진 사항을 한 번에 넘기면 반영하고 닫는다. 리뷰 결정 원문 = 세션 로그 #212 §2 · 반영 요약 = [TASK-189_residuals.md](../../../04_implementation/tasks/TASK-189_residuals.md) §F.
-- **TASK-191** 자가 등록 + 관리자 활성화 — [TASK-191.md](../../../04_implementation/tasks/TASK-191.md). **TASK-190** 주석 정리는 그 뒤든 앞이든 Master 순서대로.
+- **TASK-190 S5 client** — 여덟 갈래(fleet · master ×2 · layout · solution 외 · components 외 · e2e ×2) · 예상 약 220만 + 검증 · 수정 약 40만 토큰을 **먼저 고지**. 방식 = [TASK-190.md](../../../04_implementation/tasks/TASK-190.md) · project_state §AI 핸드오프 메모. 그 뒤 S6 i18n 5곳 · S7 측정 · 독립 리뷰 → TASK-192.
+- **TASK-189** 디자인 검수는 B76(Master 목록 전달 시) · **TASK-191** 자가 등록은 Plan → Approve 부터.
 - 시드 재승격 요령은 [project_state.md](../../../06_evolution/project_state.md) §다음 시작점.
-- 미푸시 커밋(61)은 **10/1 리셋 뒤** 첫 푸시로(마커 없이) · 그때 `.github/` 미검증 변경 확인.
+- #213 커밋은 `[skip ci]` 로 푸시했다 — **10/1 리셋 뒤 첫 푸시는 마커 없이** · 그때 `.github/` 미검증 변경 확인.
 
 ## 이월 항목 (개인)
 
@@ -48,7 +48,7 @@
 
 ## 참조 세션 로그
 
+- [session_2026-09-24_001.md](session_logs/session_2026-09-24_001.md) (#213) — TASK-189 종료 · TASK-190 계획 · 스킬 · S0~S4(백엔드 주석 정리 · 실결함 약 35 수정) · ADR-076 · Master 결정 둘 · B77~B86
 - [session_2026-09-23_001.md](session_logs/session_2026-09-23_001.md) (#212) — TASK-189 S2 · S3 · 디자인 리뷰 R1~R26 반영 · 사용자 권한 범위 보안 · TASK-191 등재
 - [session_2026-09-22_001.md](session_logs/session_2026-09-22_001.md) (#211) — TASK-165 S4 · 규약 로컬 읽기 · 요청 24 반입 33장 · TASK-189 S1 테마 층 + 잔차 목록 · 요청 25
-- [session_2026-09-21_002.md](session_logs/session_2026-09-21_002.md) (#210) — TASK-165 S3 · B9 · B74 · 관제 e2e 픽스처 수리 · B75 등재
 - 그 이전 = [state_archive.md §세션 색인](../../../06_evolution/state_archive.md#세션-색인)

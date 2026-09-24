@@ -119,5 +119,6 @@ pub fn run_checks(ctx: &GateContext) -> Vec<CheckResult> {
 - 동작 불변: 주석 · 공백만 바뀌었는지 기계로 확인한다(`.cowork/tools/comment_only_diff.py` — TASK-190 S0 에서 세운다). 문자열 리터럴 변경(테스트 메시지 · OpenAPI 설명)은 목록으로 보고, 코드 토큰이 바뀌면 실패다.
 - 재발 방지: `.cowork/tools/comment_lint.py` 가 주석 안의 한글 · 추적 흔적을 잡는다(S0).
 - 손 도구: `.cowork/tools/dump_comments.py <file>…` = 주석마다 시작 줄 + 뒤따르는 코드 한 줄 · `.cowork/tools/recomment.py <spec.py>` = `COMMENTS = {path: {시작 줄: 새 글 | None}}` 로 표식 · 들여쓰기를 맞춰 바꾼다(`None` = 지움, JSX `{/* */}` 는 괄호째). 주석을 **옮기는** 일(엉뚱한 선언 위의 문서 주석)은 손으로 한다.
+- 절 보존: 머리 문단을 다시 쓰다 `# Errors` · `# Panics` 절까지 덮어쓰는 사고가 있었다(TASK-190 S3). `python .cowork/tools/doc_sections.py <base> <경로>…` 가 기준 커밋 대비 절 개수를 대조한다(줄면 종료 1).
 - Rust 게이트: `cargo fmt --check` · `cargo clippy --all-targets -- -D warnings` · `cargo test --doc` · `cargo doc` 깨진 링크 0.
 - TS 게이트: `tsc` · `eslint .` · vitest.

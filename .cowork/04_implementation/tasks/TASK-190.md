@@ -2,7 +2,7 @@
 
 | 항목 | 값 |
 |---|---|
-| 상태 | **Planned (#213)** — 계획 **Master 승인(#213)** · 규칙 = 프로젝트 스킬로 먼저 세움 · 다음 = S0 도구 + 파일럿 |
+| 상태 | **In Progress (#213) — S0~S4 Done** — 백엔드(core · ports · plugins · proto · servers · deploy · 루트 TOML) 주석 한글 · 추적 흔적 0 · rustdoc 경고 0 · 다음 = **S5 client** |
 | 담당 | Forge + Lux + Sage |
 | Milestone | 횡단(MS-005 · MS-007 · MS-008) |
 | Intent | — |
