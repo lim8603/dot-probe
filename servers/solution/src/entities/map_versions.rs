@@ -714,9 +714,24 @@ async fn require_map(state: &AppState, map_id: Uuid) -> ApiResult<()> {
     }
 }
 
+/// Takes the map's row lock for the rest of `tx`. Every path that allocates a
+/// version number holds it, so `MAX(version_no) + 1` is read and used by one
+/// writer at a time.
+async fn lock_map(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    map_id: Uuid,
+) -> Result<(), sqlx::Error> {
+    sqlx::query("SELECT id FROM maps WHERE id = $1 FOR UPDATE")
+        .bind(map_id)
+        .fetch_optional(&mut **tx)
+        .await
+        .map(|_| ())
+}
+
 /// Answer the duplicate synchronously. The wizard's "same drawing again" and
 /// the editor's "published with no change" both deserve a 409 now rather
-/// than a job to poll. (Restore is the one path that legitimately creates a
+/// than a job to poll; the background half checks again under the map lock.
+/// (Restore is the one path that legitimately creates a
 /// second row with the same content — it does not come through here.)
 async fn reject_duplicate(state: &AppState, map_id: Uuid, content_hash: &str) -> ApiResult<()> {
     let duplicate: bool = sqlx::query_scalar(
@@ -857,16 +872,15 @@ async fn run_publish(task: PublishTask) -> Result<(), String> {
         write_assets(&version_dir, source_format, &source, &pyramid).await?;
     }
 
-    let version_no: i32 = sqlx::query_scalar(
-        "SELECT COALESCE(MAX(version_no), 0) + 1 FROM map_versions WHERE map_id = $1",
-    )
-    .bind(map_id)
-    .fetch_one(&state.pool)
-    .await
-    .map_err(|e| format!("cannot allocate the next version number: {e}"))?;
+    // The row insert, the catalog bump and the job close commit together, under
+    // the lock that allocated the number.
+    let mut tx = state
+        .pool
+        .begin()
+        .await
+        .map_err(|e| format!("cannot open the publish transaction: {e}"))?;
+    let version_no = next_version_no(&mut tx, map_id, &content_hash).await?;
 
-    // `RETURNING *` would hand back the table row; the API shape is the view
-    // (publisher name), so re-read through it.
     let version_id: Uuid = sqlx::query_scalar(
         "INSERT INTO map_versions
             (map_id, version_no, content_hash, source_format, source_filename,
@@ -889,12 +903,9 @@ async fn run_publish(task: PublishTask) -> Result<(), String> {
     .bind(i32::try_from(pyramid.max_zoom).unwrap_or(0))
     .bind(i32::try_from(pyramid.tiles.len()).unwrap_or(i32::MAX))
     .bind(created_by)
-    .fetch_one(&state.pool)
+    .fetch_one(&mut *tx)
     .await
     .map_err(|err| format!("cannot record the published version: {err}"))?;
-    let row = fetch(&state, map_id, version_id)
-        .await
-        .map_err(|err| format!("cannot read back the published version: {err}"))?;
 
     // The catalog row mirrors the newest publish so the background list shows
     // what it is made of. `version` bumps because the row genuinely changed.
@@ -905,8 +916,8 @@ async fn run_publish(task: PublishTask) -> Result<(), String> {
     )
     .bind(map_id)
     .bind(source_format)
-    .bind(&row.source_filename)
-    .execute(&state.pool)
+    .bind(&source_filename)
+    .execute(&mut *tx)
     .await
     .map_err(|e| format!("cannot update the background catalog row: {e}"))?;
 
@@ -916,16 +927,52 @@ async fn run_publish(task: PublishTask) -> Result<(), String> {
     )
     .bind(job_id)
     .bind(JOB_COMPLETED)
-    .bind(row.id)
-    .execute(&state.pool)
+    .bind(version_id)
+    .execute(&mut *tx)
     .await
     .map_err(|e| format!("cannot close the publish job: {e}"))?;
+    tx.commit()
+        .await
+        .map_err(|e| format!("cannot commit the published version: {e}"))?;
 
     // Staging has served its purpose.
     if let Some(staged) = staged {
         let _ = tokio::fs::remove_file(&staged).await;
     }
     Ok(())
+}
+
+/// Locks the map and allocates the next version number for a publish.
+///
+/// Publishes and restores of one map queue on the lock instead of racing for the
+/// same `MAX + 1`. The synchronous duplicate check ran before the render, so it
+/// is repeated here: two identical uploads in flight both passed it.
+async fn next_version_no(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    map_id: Uuid,
+    content_hash: &str,
+) -> Result<i32, String> {
+    lock_map(tx, map_id)
+        .await
+        .map_err(|e| format!("cannot lock the background: {e}"))?;
+    let duplicate: bool = sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM map_versions WHERE map_id = $1 AND content_hash = $2)",
+    )
+    .bind(map_id)
+    .bind(content_hash)
+    .fetch_one(&mut **tx)
+    .await
+    .map_err(|e| format!("cannot check for a duplicate publish: {e}"))?;
+    if duplicate {
+        return Err(DUPLICATE_PUBLISH.to_owned());
+    }
+    sqlx::query_scalar(
+        "SELECT COALESCE(MAX(version_no), 0) + 1 FROM map_versions WHERE map_id = $1",
+    )
+    .bind(map_id)
+    .fetch_one(&mut **tx)
+    .await
+    .map_err(|e| format!("cannot allocate the next version number: {e}"))
 }
 
 /// Write a published version's assets: the source copy and every rendered tile.
@@ -1059,25 +1106,27 @@ async fn restore_version(
     user: AuthUser,
 ) -> ApiResult<(StatusCode, Json<MapVersion>)> {
     let from = fetch(&state, map_id, version_id).await?;
-
-    let newest: Option<Uuid> = sqlx::query_scalar(
-        "SELECT id FROM map_versions WHERE map_id = $1 ORDER BY version_no DESC LIMIT 1",
-    )
-    .bind(map_id)
-    .fetch_optional(&state.pool)
-    .await?;
-    if newest == Some(from.id) {
-        return Err(ApiError::Conflict(
-            "this is already the newest version — nothing to restore".to_owned(),
-        ));
-    }
     if !FsPath::new(&from.storage_path).exists() {
         return Err(ApiError::Conflict(
             "this version's assets are missing on disk — it cannot be restored".to_owned(),
         ));
     }
 
+    // Same lock as a publish: the newest-version check and the number allocation
+    // must see the same history.
     let mut tx = state.pool.begin().await?;
+    lock_map(&mut tx, map_id).await?;
+    let newest: Option<Uuid> = sqlx::query_scalar(
+        "SELECT id FROM map_versions WHERE map_id = $1 ORDER BY version_no DESC LIMIT 1",
+    )
+    .bind(map_id)
+    .fetch_optional(&mut *tx)
+    .await?;
+    if newest == Some(from.id) {
+        return Err(ApiError::Conflict(
+            "this is already the newest version — nothing to restore".to_owned(),
+        ));
+    }
     let version_no: i32 = sqlx::query_scalar(
         "SELECT COALESCE(MAX(version_no), 0) + 1 FROM map_versions WHERE map_id = $1",
     )

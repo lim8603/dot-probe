@@ -1345,3 +1345,139 @@ async fn a_dxf_version_answers_its_parsed_source_and_a_rotated_crs_turns_the_ext
     let _ = tokio::fs::remove_dir_all(version.body["storage_path"].as_str().unwrap()).await;
     cleanup(&pool, map_id).await;
 }
+
+/// Polls a `202 + job` reply until the job settles and answers the job row,
+/// whether it completed or failed.
+async fn settle_job(app: &Router, map_id: Uuid, accepted: &common::Reply) -> Value {
+    assert_eq!(accepted.status, StatusCode::ACCEPTED, "{:?}", accepted.body);
+    let job_id = accepted.body["id"].as_str().unwrap().to_owned();
+    for _ in 0..600 {
+        let job = common::admin_request(
+            app,
+            "GET",
+            &format!("/api/v1/maps/{map_id}/version-jobs/{job_id}"),
+            None,
+            None,
+        )
+        .await;
+        match job.body["status"].as_str().unwrap() {
+            "completed" | "failed" => return job.body,
+            _ => tokio::time::sleep(std::time::Duration::from_millis(20)).await,
+        }
+    }
+    panic!("publish job never finished");
+}
+
+/// A vector document that differs from its siblings only by one reference line.
+fn nth_document(n: u32) -> Value {
+    let mut doc = vector_document();
+    doc["segments"][4]["y1"] = json!(f64::from(n) * 0.5);
+    doc["segments"][4]["y2"] = json!(f64::from(n) * 0.5);
+    doc
+}
+
+/// Overlapping publishes of one background each get their own number: the
+/// number is allocated under the map's row lock, not read before it.
+#[tokio::test]
+async fn overlapping_publishes_all_complete_with_distinct_numbers() {
+    let Some(Fixture { app, pool }) = common::fixture().await else {
+        return;
+    };
+    let map_id = create_map(&app, "bg-overlap").await;
+
+    let (a, b, c, d) = tokio::join!(
+        publish_vector(
+            &app,
+            map_id,
+            json!({ "source": nth_document(1), "crs": crs_m() })
+        ),
+        publish_vector(
+            &app,
+            map_id,
+            json!({ "source": nth_document(2), "crs": crs_m() })
+        ),
+        publish_vector(
+            &app,
+            map_id,
+            json!({ "source": nth_document(3), "crs": crs_m() })
+        ),
+        publish_vector(
+            &app,
+            map_id,
+            json!({ "source": nth_document(4), "crs": crs_m() })
+        ),
+    );
+    let (ja, jb, jc, jd) = tokio::join!(
+        settle_job(&app, map_id, &a),
+        settle_job(&app, map_id, &b),
+        settle_job(&app, map_id, &c),
+        settle_job(&app, map_id, &d),
+    );
+    for job in [&ja, &jb, &jc, &jd] {
+        assert_eq!(job["status"], "completed", "{job}");
+    }
+    let mut numbers: Vec<i32> =
+        sqlx::query_scalar("SELECT version_no FROM map_versions WHERE map_id = $1")
+            .bind(map_id)
+            .fetch_all(&pool)
+            .await
+            .unwrap();
+    numbers.sort_unstable();
+    assert_eq!(numbers, vec![1, 2, 3, 4]);
+
+    let dirs: Vec<String> =
+        sqlx::query_scalar("SELECT DISTINCT storage_path FROM map_versions WHERE map_id = $1")
+            .bind(map_id)
+            .fetch_all(&pool)
+            .await
+            .unwrap();
+    for dir in dirs {
+        let _ = tokio::fs::remove_dir_all(dir).await;
+    }
+    cleanup(&pool, map_id).await;
+}
+
+/// Two identical publishes in flight both pass the synchronous duplicate check;
+/// the check repeated under the lock lets only one of them record a version.
+#[tokio::test]
+async fn overlapping_identical_publishes_record_one_version() {
+    let Some(Fixture { app, pool }) = common::fixture().await else {
+        return;
+    };
+    let map_id = create_map(&app, "bg-overlap-same").await;
+
+    let body = json!({ "source": nth_document(7), "crs": crs_m() });
+    let (a, b) = tokio::join!(
+        publish_vector(&app, map_id, body.clone()),
+        publish_vector(&app, map_id, body.clone()),
+    );
+    // One of them may already be refused synchronously; the other must land.
+    let mut completed = 0;
+    for reply in [&a, &b] {
+        if reply.status == StatusCode::CONFLICT {
+            continue;
+        }
+        let job = settle_job(&app, map_id, reply).await;
+        if job["status"] == "completed" {
+            completed += 1;
+        }
+    }
+    assert_eq!(completed, 1);
+    let rows: i64 = sqlx::query_scalar("SELECT count(*) FROM map_versions WHERE map_id = $1")
+        .bind(map_id)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(rows, 1, "the same content must be recorded once");
+
+    let dirs: Vec<String> =
+        sqlx::query_scalar("SELECT DISTINCT storage_path FROM map_versions WHERE map_id = $1")
+            .bind(map_id)
+            .fetch_all(&pool)
+            .await
+            .unwrap();
+    for dir in dirs {
+        let _ = tokio::fs::remove_dir_all(dir).await;
+    }
+    cleanup(&pool, map_id).await;
+}
