@@ -1,11 +1,9 @@
-//! B20 robot fault axis — end-to-end alarm tracer (ADR-054).
+//! Robot alarm tracer from a conduit robot into the fleet (ADR-054).
 //!
-//! The proof the alarm contract carries what the console needs: a conduit robot
-//! reports a graded alarm **with its recovery kind** over a real gRPC hop, the
-//! fleet folds it into the `AlarmManager` (the first time that crate is wired to
-//! anything but tests), and the standing active set + roster grade fall out —
-//! then the robot clears it and the fleet emits the system's first-ever
-//! `AlarmCleared`.
+//! A conduit robot reports a graded alarm **with its recovery kind** over a real
+//! gRPC hop to its adapter. Folded into a `FleetCore`, that report raises a
+//! standing active alarm and the robot's roster grade; a later empty report
+//! clears it, and the fleet emits `AlarmCleared`.
 
 use probe_alarm::AlarmGrade;
 use probe_fleet_interface::FleetInterfacePort;
@@ -37,7 +35,7 @@ fn input_with_alarms(
     alarms: Vec<probe_fleet_interface::ReportedAlarm>,
 ) -> RobotInput {
     // Pair the fault axis with the alarms so the report is self-consistent
-    // (ADR-055 invariant: alarms non-empty ⟺ fault ≠ None) — this test exercises
+    // (ADR-055 invariant: alarms non-empty ⟺ fault ≠ None); this test exercises
     // robot alarms, not the mismatch detector.
     let reported_fault = if alarms.is_empty() {
         probe_fleet_interface::state::RobotFaultState::None
@@ -101,8 +99,8 @@ fn a_conduit_robot_alarm_raises_then_clears_through_the_fleet() {
         .expect("adapter connects to the loopback conduit robot");
     let states = adapter.subscribe_state();
 
-    // 2. The wire carries the graded alarm WITH its recovery kind — the fidelity
-    //    a flat VDA5050 State cannot (two error levels, no recovery hint).
+    // 2. The wire carries the graded alarm WITH its recovery kind, which a flat
+    //    VDA5050 State cannot (two error levels, no recovery hint).
     let report = recv_matching(&states, "the alarm", |s| !s.alarms.is_empty());
     assert_eq!(report.alarms.len(), 1);
     let a = &report.alarms[0];
@@ -133,11 +131,10 @@ fn a_conduit_robot_alarm_raises_then_clears_through_the_fleet() {
         "the roster grade is the robot's highest active alarm"
     );
 
-    // 4. The robot clears it — a later report names an empty set (the robot owns
-    //    the set; "nothing active now" is a real report). The fleet emits the
-    //    system's first-ever AlarmCleared and the standing set empties —
-    //    condition-driven, not the 60s time fold the KPI strip used because no
-    //    clearer existed.
+    // 4. The robot clears it: a later report names an empty set (the robot owns
+    //    the set; "nothing active now" is a real report). The fleet emits
+    //    AlarmCleared and the standing set empties, driven by the condition rather
+    //    than by a timeout.
     drop(adapter); // the wire hop is proven; the clear exercises the reconcile
     fleet.begin_tick(&[input_with_alarms(robot_id, Vec::new())]);
     assert!(
@@ -146,7 +143,7 @@ fn a_conduit_robot_alarm_raises_then_clears_through_the_fleet() {
             ProbeEvent::AlarmCleared { alarm_code, source, .. }
                 if alarm_code == "estop_activated" && *source == robot_id.to_string()
         )),
-        "an empty report clears the alarm — the first AlarmCleared producer"
+        "an empty report clears the alarm"
     );
     assert_eq!(fleet.active_alarms().count(), 0, "the standing set emptied");
     assert_eq!(fleet.robot_alarm_grade(robot_id), None);

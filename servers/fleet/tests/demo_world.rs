@@ -1,14 +1,12 @@
-//! Pin test for the checked-in demo world IR (B11, #117 rule: a checked-in
-//! asset and its parser are fixed to each other by a test).
+//! Pins the checked-in demo world IR to its parser.
 //!
-//! `deploy/examples/demo-world.ir.json` has two consumers that must agree on
-//! it: the E2E seed (overlay + world pack of the live demo solution) and this
-//! server's runner (`WORLD_IR_PATH` — route graph, traffic zones, charge
-//! stations). If a `probe_world` schema change silently drops a layer the way
-//! the DXF crate dropped `$INSUNITS`, this is where it surfaces.
+//! `deploy/examples/demo-world.ir.json` is read by both the E2E seed (overlay and
+//! world pack of the demo solution) and the fleet runner (`WORLD_IR_PATH`: route
+//! graph, traffic zones, charge stations), so the two must agree on it. If a
+//! `probe_world` schema change silently drops a layer, this is where it surfaces.
 // Integration-test binary: `clippy.toml`'s allow-*-in-tests reaches `#[test]`
 // functions but not the fixture helpers they call, and a panic in setup *is*
-// this suite failing (RSK-014 (3) / TASK-140).
+// this suite failing.
 #![allow(clippy::expect_used, clippy::unwrap_used)]
 
 use probe_world::{WorldModel, equipment_type};
@@ -33,7 +31,7 @@ fn demo_world_carries_every_layer_the_runner_consumes() {
     let graph = model.route_graph().expect("graph built at load");
     assert_eq!(graph.node_count(), 16);
 
-    // Zones — 작업 2 · 통로 1 · 충전 1 · 제한 1.
+    // Zones: two work, one route, one charge, one restricted.
     assert_eq!(model.semantic.zones.len(), 5);
 
     // Charge stations the runner registers, joined to the overlay by id.
@@ -54,10 +52,9 @@ fn demo_world_carries_every_layer_the_runner_consumes() {
 fn demo_world_routes_bend_through_the_loop() {
     let model = demo_world();
 
-    // A charge dock → warehouse trip must traverse the corridors, not fly
-    // straight: the shortest path bends through the south corridor, the door
-    // and the warehouse aisle. This is the property the whole B11 slice hangs
-    // on (경로는 라우트 그래프에서 나온다).
+    // A charge dock → warehouse trip must follow the corridors, not fly
+    // straight, so the shortest path has several hops. Routes come from the
+    // route graph.
     let path = model
         .shortest_path("N-CH3", "N-WH-N")
         .expect("dock and warehouse are connected");
@@ -75,9 +72,9 @@ fn demo_world_routes_bend_through_the_loop() {
     assert!(model.shortest_path("N-DOOR-N", "N-WH-S").is_ok());
 }
 
-/// 다단 적재 랙 (Master #132) — 두 포트가 한 접점 노드를 공유한다. 포트는 주문이
-/// 지목하는 목적지이고 라우팅은 여전히 노드로 하므로, 이 대응이 끊기면 데모의
-/// 주문이 `DestinationUnavailable` 로 되돌아온다.
+/// Two levels of a rack share one contact node. Orders name ports as
+/// destinations while routing still runs on nodes, so if this mapping breaks the
+/// demo's orders come back `DestinationUnavailable`.
 #[test]
 fn demo_world_ports_name_contact_nodes_that_exist() {
     let model = demo_world();
@@ -90,11 +87,12 @@ fn demo_world_ports_name_contact_nodes_that_exist() {
             .map(|p| p.id.as_str())
             .collect::<Vec<_>>(),
         ["P-WH-N-1F", "P-WH-N-2F"],
-        "한 노드에 두 단이 낮은 쪽부터"
+        "both levels on one node, lowest first"
     );
 
-    // 모든 포트의 접점 노드가 그래프에 실재한다. `from_json` 의 검증이 이미
-    // 보지만, 그 검증을 끄면 조용히 통과할 자리라 여기서 한 번 더 못 박는다.
+    // Every port's contact node exists in the graph. `from_json` already
+    // validates this; the check here keeps the demo from passing silently if that
+    // validation is ever switched off.
     let graph = model.route_graph().expect("graph built at load");
     for port in &model.semantic.ports {
         assert!(

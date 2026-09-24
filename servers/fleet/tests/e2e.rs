@@ -1,25 +1,26 @@
-//! Fleet Server end-to-end tests (TASK-051, MS-005 MVP).
+//! Fleet Server end-to-end tests.
 //!
-//! Drives the full orchestration stack — scheduler + planner (A*) + traffic
-//! gating + energy policy — through **both** runtime paths (ADR-015 Dual-Loop):
+//! Drives the full orchestration stack (scheduler, A* planner, traffic gating,
+//! energy policy) through **both** runtime paths (ADR-015 Dual-Loop):
 //!
 //! - **Async [`FleetRuntime`]** (production path, one tokio Actor per robot):
 //!   wired to in-process simulated robots ([`StubAdapter`]). The Actor calls the
 //!   port's `advance` hook each poll, so these tests exercise the *real*
-//!   physics end-to-end — robots actually move, charge, and finish missions.
+//!   physics end-to-end: robots actually move, charge, and finish missions.
 //! - **Sync [`FleetServer`]** (single-threaded decision driver): its tick does
 //!   not advance robots (real adapters are I/O-driven; `advance` is a no-op),
 //!   and it exposes no mutable session accessor, so the simulator cannot be
-//!   stepped through it. The faithful E2E for the sync driver therefore feeds a
-//!   **scripted port** that injects state/events — proving the decision logic
-//!   (allocate → dispatch → gate → cancel → energy reserve) runs identically.
+//!   stepped through it. The sync tests therefore feed a **scripted port** that
+//!   injects state and events, exercising the decision logic (allocate →
+//!   dispatch → gate → cancel → energy reserve) without a sim.
 //!
-//! Scenarios (per the decided scope): charge cycle, nav mission completion,
-//! mission + charge running together, multi-robot zone contention, and mission
-//! cancellation.
+//! Scenarios: charge cycle, nav mission completion, mission and charge running
+//! together, multi-robot zone contention, mission cancellation, and the order
+//! path (completion, pickup before drop-off, both legs on one robot, refusal,
+//! withdrawal, and a failed task failing its order).
 // Integration-test binary: `clippy.toml`'s allow-*-in-tests reaches `#[test]`
 // functions but not the fixture helpers they call, and a panic in setup *is*
-// this suite failing (RSK-014 (3) / TASK-140).
+// this suite failing.
 #![allow(clippy::expect_used, clippy::unwrap_used)]
 
 use std::sync::mpsc::{self, Receiver, Sender};
@@ -312,9 +313,9 @@ async fn async_two_robots_contend_a_zone_and_both_complete() {
     let (graph, zones) = line_world();
     let mut rt = async_runtime(graph, zones);
 
-    // Both start at A and diverge after the shared middle zone ZM: robot 1 → B,
-    // robot 2 → the dock node D. They contend ZM (one waits) but never share a
-    // destination zone, so both complete with no deadlock.
+    // Both start at A: robot 1 heads to B, robot 2 to the dock node D. Both
+    // routes cross ZM, so the traffic gate has to order them; neither shares a
+    // destination zone, so both must complete with no deadlock.
     register_sim(&mut rt, sim_cfg(11, 0.0, 0.0, 8.0));
     register_sim(&mut rt, sim_cfg(12, 0.0, 1.0, 8.0));
     rt.submit_mission(nav_mission("B", 20.0, 0.0)).expect("m1");
@@ -651,7 +652,7 @@ fn sync_two_robots_contend_a_zone_one_waits() {
     assert!(event_names(server.event_log()).contains(&"ZoneEntryGranted"));
 }
 
-// ───────────────────────── order axis (TASK-066 ①) ──────────────────────────
+// ───────────────────────── order axis ───────────────────────────────────────
 
 /// An upstream order for `origin → destination`.
 fn transport_order(origin: &str, destination: &str) -> Order {
@@ -661,9 +662,8 @@ fn transport_order(origin: &str, destination: &str) -> Order {
     )
 }
 
-/// The whole point of the slice: an order handed in by an upstream system turns
-/// into work, the work runs, and the order reports back as completed. Before
-/// this the `Order` type existed with nobody calling it (#121·#122).
+/// An order handed in by an upstream system turns into work, the work runs,
+/// and the order reports back as completed.
 #[tokio::test]
 async fn async_order_flows_from_intake_to_completion() {
     let (graph, zones) = line_world();
@@ -699,9 +699,9 @@ async fn async_order_flows_from_intake_to_completion() {
     rt.shutdown().await;
 }
 
-/// 발행 모드 A is a transport, so the robot must actually visit the pickup
-/// before the drop-off — a mission that teleports past the origin is not the
-/// order the upstream placed.
+/// A transport order must make the robot actually visit the pickup before
+/// the drop-off: a mission that skips past the origin is not the order the
+/// upstream placed.
 #[tokio::test]
 async fn async_order_visits_the_pickup_before_the_dropoff() {
     let (graph, zones) = line_world();
@@ -747,9 +747,9 @@ async fn async_order_visits_the_pickup_before_the_dropoff() {
     rt.shutdown().await;
 }
 
-/// The binding this slice added: both legs of a transport run on **one** robot.
-/// Without it the greedy scheduler hands the second leg to whichever robot is
-/// listed first, and the payload stays behind on the other one.
+/// Both legs of a transport run on **one** robot. Without that binding the
+/// greedy scheduler hands the second leg to whichever robot is listed first,
+/// and the payload stays behind on the other one.
 #[tokio::test]
 async fn async_both_legs_of_a_transport_run_on_one_robot() {
     let (graph, zones) = line_world();
@@ -761,7 +761,7 @@ async fn async_both_legs_of_a_transport_run_on_one_robot() {
     rt.submit_order(transport_order("M", "B"), "MES-3")
         .expect("submit order");
 
-    // Record which robot held a task on every tick where exactly one did.
+    // Record every robot that held a task on any tick.
     let carriers: std::cell::RefCell<std::collections::HashSet<Uuid>> =
         std::cell::RefCell::new(std::collections::HashSet::new());
     let done = drive_until(&mut rt, 400, |rt| {
@@ -787,10 +787,8 @@ async fn async_both_legs_of_a_transport_run_on_one_robot() {
 }
 
 /// The upstream path end to end (ADR-034): an order the fleet cannot carry is
-/// **refused with a reason**, through the real runtime, not just the core.
-///
-/// Before this slice `intake_orders` logged a warning and the upstream heard
-/// nothing — a published order simply vanished.
+/// **refused with a reason**, through the real runtime, not just the core, so
+/// the upstream hears a verdict instead of the order vanishing.
 #[tokio::test]
 async fn async_an_unroutable_order_is_refused_through_the_runtime() {
     let (graph, zones) = line_world();
@@ -892,9 +890,8 @@ async fn async_a_cancelled_order_stops_the_robot_carrying_it() {
     rt.shutdown().await;
 }
 
-/// An order whose work cannot finish must still resolve. Before this slice a
-/// failed task left its mission `Running` forever, so the order behind it never
-/// reached a terminal state and the console's count grew without bound.
+/// An order whose work cannot finish must still resolve: a failed task fails
+/// its mission and its order, so the order does not stay open forever.
 #[tokio::test]
 async fn async_a_failed_task_fails_its_mission_and_its_order() {
     let (graph, zones) = line_world();

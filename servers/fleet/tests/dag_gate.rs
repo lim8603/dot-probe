@@ -1,10 +1,11 @@
-//! Phase 2 enforcement (TASK-171 / ADR-052 §6.2) — the VDA5050 ceiling bites.
+//! The VDA5050 capability ceiling keeps non-linear missions away from VDA5050
+//! robots (ADR-052 §6.2).
 //!
 //! A non-linear mission stamps `dag_execution` on its tasks (the structure
 //! declares the requirement), and the existing matcher (`RobotView::can_perform`)
 //! then refuses a VDA5050-tier robot for it while a conduit-tier robot takes it.
-//! This is "a new feature does not break VDA5050 robots — it is simply not
-//! offered to them, the capability gates it" made real, not merely declared.
+//! A new feature does not break VDA5050 robots: it is simply not offered to them,
+//! because the capability gates it.
 
 use probe_fleet_interface::types::{Capabilities, CapabilityId, capability};
 use probe_fleet_server::{Task, TaskDag};

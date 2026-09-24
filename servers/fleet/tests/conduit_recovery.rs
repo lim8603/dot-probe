@@ -1,12 +1,9 @@
-//! Phase 1 end-to-end tracer (TASK-171 / ADR-052 · ADR-051 D2).
+//! Restart recovery from a conduit robot's report (ADR-051, ADR-052).
 //!
-//! The proof the conduit protocol exists to give: a conduit robot reports its
-//! **full-fidelity** execution state over a real gRPC hop, and after a restart
-//! the fleet reconstructs the binding from that report alone — no store — while
-//! the recovery policy falls out of the capability the channel declares.
-//!
-//! The crate-local tracer proves the wire carries `executing_task`; this proves
-//! the fleet consumes it. Together they dissolve the triangle (ADR-052 §6.1).
+//! A conduit robot reports its **full-fidelity** execution state over a real
+//! gRPC hop, and a restarted fleet reconstructs the binding and the mission
+//! progress from that report alone, with no store, while the recovery policy
+//! follows from the capability the channel declares.
 
 use probe_fleet_interface::FleetInterfacePort;
 use probe_fleet_interface::types::{Capabilities, TaskSpec, capability};
@@ -99,11 +96,10 @@ fn a_conduit_robot_report_reconstructs_the_binding_after_a_restart() {
 
 #[test]
 fn a_conduit_report_reconstructs_fan_in_mission_progress_over_the_wire() {
-    // The S3 increment over the binding-only tracer above: the conduit report
-    // carries the mission and the finished-task frontier, so the fleet recovers
-    // *progress*, not just who-drives-what. A fan-in mission (T3 waits on T1 and
-    // T2) is the case that needs the explicit list — "executing T3" alone cannot
-    // say which parallel legs are done (ADR-051 D2, TASK-170 S3).
+    // Beyond the binding: the conduit report also carries the mission and the
+    // finished-task frontier, so the fleet recovers *progress*, not just who drives
+    // what. A fan-in mission (T3 waits on T1 and T2) needs the explicit list:
+    // "executing T3" alone cannot say which parallel legs are done (ADR-051).
 
     // 1. A fleet holding the mission with a stale frontier (all Pending) — the
     //    post-restart shape once FleetPersist has restored the DAG.

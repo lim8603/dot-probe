@@ -1,17 +1,17 @@
-//! Fleet Server async runtime demo (TASK-049 + TASK-104 Part D).
+//! Fleet Server async runtime demo.
 //!
 //! Wires the async [`FleetRuntime`] (one tokio Actor per robot, ADR-015 §2–§5)
 //! to in-process simulated robots ([`StubAdapter`] from `probe-fleet-interface-stub`)
-//! over a small line world `A—M—B—C` with one zone per node. It shows two things
-//! at once:
+//! over a small line world `A—M—B` with a charge dock `D` off `M`, one zone per node.
+//! It shows two things at once:
 //!
-//! - **Operator work + traffic (TASK-049):** robot 1 runs a nav mission `A→B`,
-//!   with the per-hop traffic gate arbitrating zone entries (`ZoneEntryGranted`).
-//! - **Energy policy (TASK-104 Part D):** robot 2 starts at 20% `SoC` with *no*
-//!   mission. The fleet detects the low charge, reserves the charger at `C`,
-//!   drives the robot there, charges it to target, then releases the charger —
-//!   emitting `ChargingStarted` / `ChargingCompleted`. Charging is fleet-managed
-//!   housekeeping, pinned to that robot (it never takes operator work).
+//! - **Operator work + traffic:** robot 1 runs a nav mission `A→B`, with the
+//!   per-hop traffic gate arbitrating zone entries (`ZoneEntryGranted`).
+//! - **Energy policy:** robot 2 starts at 20% `SoC` with *no* mission. The fleet
+//!   detects the low charge, reserves the charger at `D`, drives the robot there,
+//!   charges it to target, then releases the charger, emitting `ChargingStarted` /
+//!   `ChargingCompleted`. Charging is fleet-managed housekeeping, pinned to that
+//!   robot (it never takes operator work).
 //!
 //! The runtime stays **sim-agnostic**: it only talks to the `FleetInterfacePort`;
 //! the simulator advances through the port's `advance` hook.
@@ -22,7 +22,7 @@
 //! cargo run -p probe-fleet-server --example serve
 //! ```
 // Developer-run example binary, not shipped: a panic here is the tool telling
-// the person who ran it that the input was wrong (RSK-014 (3) / TASK-140).
+// the person who ran it that the input was wrong.
 #![allow(clippy::expect_used, clippy::unwrap_used)]
 
 use probe_charger::StubCharger;
@@ -144,8 +144,8 @@ async fn main() {
         Box::new(BasicTrafficManager::new()),
     )
     .with_world(graph, zones)
-    // A charge station at the dock node D (10, 8); charge an idle robot at/below
-    // 25% `SoC`, stop at 90%.
+    // A charge station at the dock node D (10, 8); charge an idle robot at or
+    // below 25% `SoC`, stop at 90%.
     .with_charger(Box::new(StubCharger::new("dock-D", (10.0, 8.0), 7_000.0)))
     .with_energy_policy(0.25, 0.9);
 
@@ -159,8 +159,8 @@ async fn main() {
         .submit_mission(nav_mission("B", 20.0, 0.0))
         .expect("submit mission");
 
-    // Robot 2: starts at 20% `SoC` with NO mission → the fleet sends it to charge
-    // at C (a fast charge rate keeps the demo short).
+    // Robot 2: starts at 20% `SoC` with NO mission, so the fleet sends it to charge
+    // at D (a fast charge rate keeps the demo short).
     let low = StubAdapterConfig::new(Uuid::new_v4(), nav_caps(), 8)
         .with_position(0.0, 1.0, 0.0)
         .with_max_velocity(8.0)

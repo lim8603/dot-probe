@@ -1,33 +1,32 @@
-//! Determinism regression gate (TASK-139, RSK-014 ② / RSK-007).
+//! Determinism regression gate.
 //!
 //! Runs the same scripted scenario repeatedly through the **sync** decision
-//! driver ([`FleetServer`]) — the deterministic runtime path (ADR-015): no wall
+//! driver ([`FleetServer`]), the deterministic runtime path (ADR-015): no wall
 //! clock, no tokio, robots driven by a scripted port. Every run must produce an
-//! **identical event log** (diff = 0) once the only intentionally random field
-//! — freshly minted `Uuid`s (`event_id`, mission/task ids) — is normalized
-//! away by first-appearance aliasing. The aliasing preserves *referential*
-//! structure: a UUID that repeats must repeat identically in both runs, so a
-//! swapped robot/task assignment still fails the diff.
+//! **identical event log** (diff = 0) once the only intentionally random field,
+//! freshly minted `Uuid`s (`event_id`, mission/task ids), is normalized away by
+//! first-appearance aliasing. The aliasing preserves *referential* structure: a
+//! UUID that repeats must repeat identically in both runs, so a swapped
+//! robot/task assignment still fails the diff.
 //!
-//! This is a standing CI gate (`cargo test --workspace` picks it up — no DB,
-//! no feature flags): any plugin or core change that lets nondeterminism leak
-//! into the decision path (unordered map iteration, time- or randomness-
-//! dependent ordering) turns the diff red immediately.
+//! `cargo test --workspace` picks it up with no DB and no feature flags, so any
+//! plugin or core change that lets nondeterminism leak into the decision path
+//! (unordered map iteration, time- or randomness-dependent ordering) turns the
+//! diff red.
 //!
-//! The async `FleetRuntime` path polls on wall-clock sleeps and is exercised
-//! by `e2e.rs`; a deterministic async harness is the recorded follow-up of
-//! TASK-139 (sync first — the decision driver is the determinism boundary).
+//! The async `FleetRuntime` path polls on wall-clock sleeps and is not covered
+//! here; the sync decision driver is the determinism boundary.
 //!
-//! Structural limit (#105 review): all runs share one process, so
-//! nondeterminism keyed on process-global state — a per-process hash seed, a
-//! `static`/`OnceLock` initialized on the first run, address-dependent
-//! ordering stable within one address space — produces identical logs here
-//! and only diverges across processes. Catching that class needs a
-//! spawn-per-run harness; until one exists, treat a cross-machine/CI-only
-//! diff as this gate's blind spot rather than as flakiness.
+//! Structural limit: all runs share one process, so nondeterminism keyed on
+//! process-global state (a per-process hash seed, a `static`/`OnceLock`
+//! initialized on the first run, address-dependent ordering stable within one
+//! address space) produces identical logs here and only diverges across
+//! processes. Catching that class needs a spawn-per-run harness; until one
+//! exists, treat a cross-machine or CI-only diff as this gate's blind spot rather
+//! than as flakiness.
 // Integration-test binary: `clippy.toml`'s allow-*-in-tests reaches `#[test]`
 // functions but not the fixture helpers they call, and a panic in setup *is*
-// this suite failing (RSK-014 (3) / TASK-140).
+// this suite failing.
 #![allow(clippy::expect_used, clippy::unwrap_used)]
 
 use std::collections::HashMap;
@@ -48,7 +47,7 @@ use probe_world::{Polygon, Pose, RouteGraph, RouteLink, RouteNode, Zone};
 use serde_json::Value;
 use uuid::Uuid;
 
-// ───────────────────────── world (mirrors e2e.rs line world) ────────────────
+// ───────────────────────── world ────────────────────────────────────────────
 
 fn node_at(id: &str, x: f64, y: f64) -> RouteNode {
     RouteNode {
@@ -281,12 +280,8 @@ fn event_names(log: &EventLog) -> Vec<&'static str> {
 
 // ───────────────────────── the scenario ─────────────────────────────────────
 
-/// One full scripted run: an operator mission (A→B) racing two fleet-managed
-/// charge cycles (both docks at `D`), with zone contention over `ZM`. Two
-/// concurrent charge assignments make the run sensitive to unordered map
-/// iteration in the energy policy — exactly the class of regression this gate
-/// exists to catch. Returns the canonicalized event log plus the per-tick
-/// report counts.
+/// Outcome of one scripted run: the canonicalized event log, the event names
+/// and the per-tick report counts.
 struct ScenarioRun {
     canonical_log: String,
     names: Vec<&'static str>,
@@ -294,6 +289,12 @@ struct ScenarioRun {
     reports: Vec<(usize, usize, usize)>,
 }
 
+/// One full scripted run: an operator mission (A→B) racing two fleet-managed
+/// charge cycles (both docks at `D`), with zone contention over `ZM`. Two
+/// concurrent charge assignments make the run sensitive to unordered map
+/// iteration in the energy policy — exactly the class of regression this gate
+/// exists to catch. Returns the canonicalized event log plus the per-tick
+/// report counts.
 fn run_scenario() -> ScenarioRun {
     let (graph, zones) = line_world();
     let r1 = Uuid::from_u128(0xA1); // mission robot at A
@@ -396,7 +397,7 @@ fn same_scripted_inputs_produce_identical_event_log() {
     // the same order across two fresh `RandomState` seeds ~50% of the time, so
     // a single re-run would pass such a regression half the time and then
     // flake on unrelated PRs. Repeating the (IO-free, sub-second) scenario
-    // drives the miss rate down to ~(1/2)^(RUNS-1) (#105 review).
+    // drives the miss rate down to ~(1/2)^(RUNS-1).
     const RUNS: usize = 6;
     let a = run_scenario();
 
@@ -408,15 +409,15 @@ fn same_scripted_inputs_produce_identical_event_log() {
     );
     assert!(
         a.names.contains(&"ChargingStarted") && a.names.contains(&"ChargingCompleted"),
-        "scenario must run both charge cycles, got {:?}",
+        "scenario must start and complete charging, got {:?}",
         a.names
     );
-    // Zone contention must actually occur — if a routing change quietly stops
-    // robots from racing over ZM, the gate would go blind to traffic-order
-    // regressions while staying green (#105 review).
+    // The traffic gate must actually run: if a routing change quietly stops
+    // robots from crossing zones, the gate would go blind to traffic-order
+    // regressions while staying green.
     assert!(
         a.names.contains(&"ZoneEntryGranted"),
-        "scenario must exercise zone contention, got {:?}",
+        "scenario must exercise the zone traffic gate, got {:?}",
         a.names
     );
 

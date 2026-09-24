@@ -8,7 +8,7 @@
 //! read that seeks sealed history and stitches the live tail.
 // Integration-test binary: `clippy.toml`'s allow-*-in-tests reaches `#[test]`
 // functions but not the fixture helpers they call, and a panic in setup *is*
-// this suite failing (RSK-014 (3) / TASK-140).
+// this suite failing.
 #![allow(clippy::expect_used, clippy::unwrap_used)]
 #![cfg(feature = "serve")]
 
@@ -68,7 +68,7 @@ async fn serve_router(
 }
 
 /// Like [`serve_router`] but also wires the ops-history index db (ADR-056) and,
-/// optionally, the runtime-mutable retention config (S4).
+/// optionally, the runtime-mutable retention config.
 async fn serve_full(
     stream: Option<Arc<dyn EventStream>>,
     rewind_dir: Option<std::path::PathBuf>,
@@ -141,8 +141,8 @@ async fn preloaded_stream() -> Arc<dyn EventStream> {
     Arc::new(stream)
 }
 
-/// The legacy whole-history read is gone from the surface itself — the
-/// request that hauled 351 MB (#132) answers 404, not a bounded window.
+/// The unbounded whole-history read is not served: `GET /rewind` answers 404
+/// rather than a bounded window.
 #[tokio::test]
 async fn the_legacy_whole_history_read_is_gone() {
     let port = serve_router(Some(preloaded_stream().await), Some(segment_dir("legacy"))).await;
@@ -186,8 +186,8 @@ async fn the_bearer_gate_refuses_bad_credentials() {
 }
 
 /// Fresh scratch dir holding two sealed segments (sim 100.0–100.5 s /
-/// 102–103 s) — cleaned at the start, panic-safe (A10). Sim times are spaced
-/// in whole seconds because `span_secs` is the window unit.
+/// 102–103 s), cleared first so a panicked earlier run leaves nothing behind.
+/// Sim times are spaced in whole seconds because `span_secs` is the window unit.
 fn segment_dir(tag: &str) -> std::path::PathBuf {
     use probe_fleet_server::recorder::{RecorderConfig, SegmentRecorder};
     let dir = std::env::temp_dir().join(format!("probe-rewind-http-{}-{tag}", std::process::id()));
@@ -374,7 +374,7 @@ async fn cross_origin_fetch_is_allowed() {
     assert!(lower.contains("access-control-allow-headers: authorization"));
 }
 
-// ── Ops-history timeline endpoints (ADR-056, TASK-172 S1b) ──────────────────
+// ── Ops-history timeline endpoints (ADR-056) ──────────────────────────────────
 
 /// Build a populated ops-history index in a fresh temp dir; returns its path.
 /// Rows are stamped at "now" so they land in today's server-local window.
@@ -461,7 +461,7 @@ async fn timeline_list_pages_newest_first() {
     );
 }
 
-// ── Retention settings (ADR-056 S4, TASK-172) ───────────────────────────────
+// ── Retention settings (ADR-056) ──────────────────────────────────────────────
 
 /// An access token minted with an arbitrary role (the write gate reads it).
 fn token_with_role(role: &str) -> String {
@@ -545,7 +545,7 @@ async fn retention_get_needs_token_and_config() {
 #[tokio::test]
 async fn retention_get_returns_both_axes_and_boundary() {
     let port = serve_full(None, None, None, Some(retention_for("get-ok"))).await;
-    // Any authenticated role may read (Operator here).
+    // An Operator, the lowest role, may read.
     let (status, body) = http_get(port, "/config/retention", Some(&access_token())).await;
     assert_eq!(status, 200, "body: {body}");
     assert!(body.contains("\"ops_history_retention_days\":30"), "{body}");

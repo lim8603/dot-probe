@@ -1,21 +1,21 @@
-//! `/ws` handshake authentication over a real socket (ADR-029, #112).
+//! `/ws` handshake authentication over a real socket (ADR-029).
 //!
 //! The unit tests in `ws_auth` cover token verification in isolation; these
 //! drive an actual TCP listener with an actual WebSocket client, which is the
 //! only way to prove two things a router-level assertion cannot:
 //!
 //! - **The subprotocol echo is accepted.** A client that offers subprotocols
-//!   fails the connection itself when the server selects none — the server can
+//!   fails the connection itself when the server selects none: the server can
 //!   look perfectly correct while every browser refuses to connect.
 //! - **The expiry close actually arrives**, with the private code the client
 //!   distinguishes from an ordinary drop.
 //!
 //! The console's E2E suite intercepts `/ws` with Playwright's `routeWebSocket`,
-//! so no browser test ever reaches this handshake — that is exactly why the
-//! coverage has to live here.
+//! so no browser test ever reaches this handshake; that is why the coverage has
+//! to live here.
 // Integration-test binary: `clippy.toml`'s allow-*-in-tests reaches `#[test]`
 // functions but not the fixture helpers they call, and a panic in setup *is*
-// this suite failing (RSK-014 (3) / TASK-140).
+// this suite failing.
 #![allow(clippy::expect_used, clippy::unwrap_used)]
 #![cfg(feature = "serve")]
 
@@ -177,8 +177,9 @@ async fn a_valid_access_token_opens_the_socket_and_echoes_the_subprotocol() {
     );
 }
 
-/// The pre-#112 client — no subprotocol at all — must now be refused. This is
-/// the hole A2 names: an open fanout on a JWT-protected product.
+/// A client that offers no subprotocol, or the subprotocol without a bearer
+/// token, is refused: an open fanout on a JWT-protected product is the hole this
+/// closes.
 #[tokio::test]
 async fn an_unauthenticated_handshake_is_refused() {
     let (port, _updates) = serve_ws().await;
