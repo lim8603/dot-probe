@@ -1,22 +1,22 @@
-//! `sw_packages` — 소프트웨어 3층의 **1층, 계열(모델)** (ADR-046 §Decision 1,
-//! TASK-160 슬라이스 0).
+//! `sw_packages`: the first of the three software tiers, the package family (the model).
+//! See ADR-046.
 //!
-//! 0011 이 만든 옛 `sw_packages` 는 **이름만 패키지고 내용은 릴리즈**였다. 0031 이
-//! 그것을 [`crate::entities::sw_releases`] 로 개명하고, 이 표를 새로 세웠다.
-//! 한 행 = 하나의 계열 = `probe-agent` · `fleet-control` · `order-sim` · `robot-drive` ….
+//! One row is one family: `probe-agent`, `fleet-control`, `order-sim`, `robot-drive` and so on.
+//! Versions live in [`crate::entities::sw_releases`] and installs in
+//! [`crate::entities::sw_instances`].
 //!
-//! **이름이 곧 정체성이라 UNIQUE 다** — 오타로 계열이 갈리는 것이 실체화의 첫
-//! 동기였다(#140). 그리고 계열이 든 것은 릴리즈에서 뺐다: 같은 사실을 두 곳에 두면
-//! 갈린다(KB #33).
+//! The name is the identity, so it is UNIQUE: free-typed names are how a typo splits one family
+//! into two. Whatever the family carries is kept off the release, because the same fact held in
+//! two places drifts.
 //!
-//! # 배포 대상은 라벨이지 관문이 아니다 (Master #145)
+//! # The deployment target is a label, not a gate
 //!
-//! `target_device_type` 은 사람이 *"이건 로봇에 깔리는 것"* 이라 알아보는 칸이다.
-//! 설치를 막는 것은 **그 호스트 OS 의 아티팩트가 있는가** 하나이고, 그 판정은
-//! [`crate::entities::sw_releases`] 가 든다. 자리가 계열인 이유는 **버전이 올라가도
-//! 안 바뀌는 성질**이기 때문이다(시안 판단, 2026-08-06).
+//! `target_device_type` tells a person where the software is meant to run. Installation is
+//! gated by one thing only, whether a build exists for the host's OS, and that decision lives in
+//! [`crate::entities::sw_releases`]. The label sits on the family because it does not change
+//! from one version to the next.
 //!
-//! **조직은 여기 없다** — 3층 중 조직 칸이 있는 것은 설치본뿐이다(ADR-030).
+//! There is no organization here: of the three tiers only the install has an owner (ADR-030).
 
 use std::collections::HashMap;
 
@@ -39,8 +39,8 @@ use crate::page::{
     stale_or_missing,
 };
 
-/// 목록은 뷰를 읽는다 — 시안의 패키지 탭이 한 행에서 *계열 · 배포 대상 · 릴리즈 수 ·
-/// 최신 버전 · 설치본 수* 를 전부 읽기 때문이다. 쓰기는 기반 테이블로 간다.
+/// The list reads the view, because one row of the package list shows the family, its target,
+/// the release count, the latest version and the install count. Writes go to the base table.
 const SPEC: ListSpec = ListSpec {
     table: "sw_packages_list",
     sortable: &[
@@ -53,42 +53,42 @@ const SPEC: ListSpec = ListSpec {
     ],
     filter_exact: &[
         ("target_device_type", ExactKind::Text),
-        // 공급사로 좁힌다 (ADR-030 Amendment 1) — 계열은 카탈로그 층이라
-        // 소유자가 아니라 **제조사**를 든다.
+        // Narrows by supplier. The family is a catalog tier, so it carries a manufacturer, not an
+        // owner (ADR-030).
         ("manufacturer_id", ExactKind::Uuid),
     ],
     // `os_list` like the release list — "windows" narrows to families that ship one.
     filter_like: &["name", "description", "os_list"],
 };
 
-/// 목록 행 — 뷰 `sw_packages_list` 의 컬럼과 1:1.
+/// List row; one-to-one with the columns of the `sw_packages_list` view.
 #[derive(Debug, Serialize, FromRow, ToSchema)]
 pub struct SwPackage {
     pub id: Uuid,
-    /// 계열 이름 = 모델. 유일하다.
+    /// Family name, the model. Unique.
     pub name: String,
-    /// 배포 대상 **라벨**(D3) — 설치를 막지 않는다.
+    /// Deployment target label. Informational: it does not gate installation.
     pub target_device_type: String,
     pub description: Option<String>,
-    /// 공급사 = 조직 (ADR-030 Amendment 1). 뷰가 이름도 함께 싣는다.
+    /// Supplier organization. The view carries its name alongside.
     pub manufacturer_id: Option<Uuid>,
     pub manufacturer_name: Option<String>,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
     pub release_count: i64,
-    /// **등록 시각 기준**의 최신 버전. 시맨틱 정렬이 아니다 — DB 문자열 정렬은
-    /// `1.10.0 < 1.9.0` 이라 거짓말을 한다(0031 주석).
+    /// Latest version by registration time, not by semantic order: the database sorts version
+    /// strings lexically, where `1.10.0 < 1.9.0`.
     pub latest_version: Option<String>,
     pub instance_count: i64,
-    /// Supported OS set, derived from every release artifact of the family (0071 · B67):
-    /// `"linux,windows"` sorted, `""` when no release exists. Same fold as
-    /// `SwRelease::os_list`, so one client parser reads both.
+    /// Supported OS set, folded from every release artifact of the family: `"linux,windows"`,
+    /// sorted, `""` when the family has no release. The same fold as `SwRelease::os_list`, so one
+    /// client parser reads both.
     pub os_list: String,
 }
 
-/// 기반 테이블 행 — 쓰기 응답이 이것을 돌려준다(뷰는 `RETURNING *` 가 파생 컬럼을
-/// 못 준다). 형태가 갈리는 것이 싫지만 대안은 쓰기마다 조회를 한 번 더 도는 것이라
-/// **왕복 하나를 줄이는 쪽**을 택했다(`sw_instances` 와 같은 관용구).
+/// Base table row, returned by writes: `RETURNING *` on the view cannot give the derived
+/// columns. The alternative, a second read after every write, costs a round trip, so writes
+/// answer in this narrower shape.
 #[derive(Debug, Serialize, FromRow, ToSchema)]
 pub struct SwPackageRow {
     pub id: Uuid,
@@ -105,15 +105,14 @@ pub struct UpsertSwPackage {
     pub name: String,
     pub target_device_type: TargetDeviceType,
     pub description: Option<String>,
-    /// 공급사 조직. `null` 이면 비운다.
+    /// Supplier organization. `null` clears it.
     pub manufacturer_id: Option<Uuid>,
 }
 
-/// 배포 대상 라벨. 자유 텍스트로 두면 오타가 계열을 갈라 놓으므로 닫힌 enum 으로
-/// 받는다(#089 Sage / TASK-154 ④). `OpenAPI` 스키마로 나가므로 클라이언트는
-/// `generated.ts` 에서 선택지를 얻고 손으로 베낀 거울을 두지 않는다(#102 Sage).
-//
-// 산문 주석인 것은 의도적이다 — doc comment 는 OpenAPI description 으로 샌다(#097).
+/// Deployment target label: where the software is meant to run. It does not gate installation.
+// A closed enum rather than free text, so that a typo cannot split a family. The client reads
+// the choices from the generated OpenAPI types instead of a hand-copied list. This note is a
+// plain comment so that it stays out of the OpenAPI description.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum TargetDeviceType {
@@ -123,7 +122,7 @@ pub enum TargetDeviceType {
 }
 
 impl TargetDeviceType {
-    /// 이 대상의 wire/DB 문자열 (serde `snake_case`).
+    /// Wire and database string for this target (serde `snake_case`).
     pub(crate) fn as_str(self) -> &'static str {
         match self {
             Self::Server => "server",
@@ -135,10 +134,10 @@ impl TargetDeviceType {
 
 /// `/sw-packages` routes.
 ///
-/// 계열을 만들고 지우는 것은 **선반에 올리고 내리는 일**이라 Developer 다
-/// (ADR-046 §3-1 — 올려 두는 것은 아무것도 실행하지 않고, Administrator 가 닿지
-/// 않는 유일한 rung 이다). 게이트는 핸들러 안이 아니라 **레이어**로 건다 —
-/// 추출기보다 먼저 돌아야 거절될 호출자가 본문을 다 올린 뒤에 판정되지 않는다(#142).
+/// Creating, changing and deleting a family puts software on the shelf or takes it off, which is
+/// the Developer rung (ADR-046): shelving runs nothing, and it is the one rung Administrator does
+/// not reach. The gate is a layer rather than a check in the handler, so it runs before the
+/// extractors and a caller that will be refused is judged before its body is read.
 pub fn routes() -> Router<AppState> {
     let register_only = || middleware::from_fn(crate::auth::require_package_register_layer);
     Router::new()
@@ -219,8 +218,9 @@ async fn update(
     }
 }
 
-/// 계열을 지운다. 릴리즈가 남아 있으면 FK `RESTRICT` 가 409 로 막는다 — 계열을
-/// 지우는 것은 **그 아래 버전들을 통째로 없애는 일**이라 조용히 흘려보내지 않는다.
+/// Deletes a family. While releases remain, the `RESTRICT` foreign key refuses it (answered as
+/// 422, the mapping of a foreign key violation): deleting a family would take every version under
+/// it, so it never happens silently.
 async fn delete(
     State(state): State<AppState>,
     Path(id): Path<Uuid>,

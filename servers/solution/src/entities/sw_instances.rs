@@ -1,26 +1,31 @@
-//! `sw_instances` — 소프트웨어 3층의 3층, 설치본 (ADR-046, TASK-159).
+//! `sw_instances`: the third software tier, the install. See ADR-046.
 //!
-//! **인스턴스는 기록이 아니라 원격 손이다** (Master #141): probe-agent 를 호스트에
-//! 심어 두면 그 호스트에 주문 시뮬·로봇 시뮬·관제·로봇 주행을 화면에서 올린다.
-//! 그래서 이 모듈이 답해야 하는 질문은 *"어느 조직에서 어떤 모델·버전이 도는가"* 이고,
-//! 그 답은 원격 운영 능력의 부산물이다.
+//! An instance is not only a record but a remote hand. With `probe-agent` on a host, the order
+//! simulator, robot simulator, fleet control and robot drive are started on that host from the
+//! screen. The question this module answers, "which model and version runs in which
+//! organization", falls out of that remote operation.
 //!
-//! **층 관계** — `SwPackage`(계열=모델) → `SwRelease`(버전) → `SwReleaseArtifact`(OS별
-//! 빌드) → `SwInstance`(설치본). 0031 이 세 층을 전부 실체화했다.
+//! # Tiers
 //!
-//! **설치본이 가리키는 것은 아티팩트다** (TASK-160 §D2) — 호스트에 실제로 깔린 것은
-//! **OS 빌드 하나**이기 때문이다. 계열·버전·OS·배포 대상은 전부 파생이라 뷰가 실어
-//! 주고, 그래서 *"이 호스트 OS 의 빌드가 없으면 고를 것이 없다"* 는 설치 규칙이
-//! 스키마에서 바로 나온다.
+//! `SwPackage` (family, the model) -> `SwRelease` (version) -> `SwReleaseArtifact` (per-OS
+//! build) -> `SwInstance` (install).
 //!
-//! **조직은 여기 붙되 호스트당 한 번이다** (ADR-030 Amendment 1) — 조직은 **소유자**
-//! 이고 소유는 호스트를 따르므로, 그 호스트의 `probe-agent` 행이 들고 나머지 설치본은
-//! `agent_instance_id` 로 **상속**한다. 위 두 층은 벤더 카탈로그라 소유자가 없고,
-//! 대신 **제조사**(같은 명부의 다른 역할)를 든다.
+//! An install points at an artifact, because what a host actually holds is one OS build. Family,
+//! version, OS and deployment target are all derived, and the view carries them. The install
+//! rule "no build for this host's OS, nothing to pick" follows directly from the schema.
 //!
-//! **범위 밖** — agent 등록 프로토콜(TASK-064) · 원격 설치의 트리거(TASK-065) ·
-//! 화면(TASK-160). 지금 생성 경로는 **사람이 등록하는 것**뿐이고, 그것이 agent 가
-//! 서고 난 뒤에도 남아야 하는 경로다(브로드캐스트가 안 닿는 현장이 있다).
+//! # Organization: once per host
+//!
+//! The organization is the owner, and ownership follows the host (ADR-030). The host's
+//! `probe-agent` row carries it, and the other installs on that host inherit it through
+//! `agent_instance_id`. The two tiers above are a vendor catalog with no owner; they carry a
+//! manufacturer instead (another role in the same directory).
+//!
+//! # How rows are created
+//!
+//! `Discovered` rows are created by approving a discovery candidate
+//! ([`crate::entities::agent_discovery`]). `Manual` rows are registered by a person through this
+//! module; that path stays because some sites cannot be reached by discovery broadcasts.
 
 use std::collections::HashMap;
 
@@ -42,8 +47,8 @@ use crate::page::{
     stale_or_missing,
 };
 
-/// 목록은 뷰를 읽는다 — 한 행이 *조직 × 모델 × 버전* 을 스스로 말해야 하기 때문이다.
-/// 쓰기는 기반 테이블(`sw_instances`)로 간다.
+/// The list reads the view, so that one row states organization, model and version. Writes go
+/// to the base table (`sw_instances`).
 const SPEC: ListSpec = ListSpec {
     table: "sw_instances_list",
     sortable: &[
@@ -59,18 +64,18 @@ const SPEC: ListSpec = ListSpec {
     filter_exact: &[
         ("organization_id", ExactKind::Uuid),
         ("artifact_id", ExactKind::Uuid),
-        // 파생 필터 둘 — 시안의 인스턴스 탭이 **계열**로 좁히고(드릴다운 칩), 릴리즈
-        // 상세는 *"이 버전이 도는 호스트"* 로 좁힌다. 아티팩트 id 로만 걸 수 있으면
-        // 화면이 OS 수만큼 질의를 나눠야 한다.
+        // Two derived filters: by family (the drill-down chip of the instance list) and by release
+        // ("hosts running this version"). With only the artifact id, the screen would have to split
+        // the query per OS.
         ("package_id", ExactKind::Uuid),
         ("release_id", ExactKind::Uuid),
         ("os", ExactKind::Text),
         ("state", ExactKind::Text),
         ("source", ExactKind::Text),
         ("target_device_type", ExactKind::Text),
-        // *"이 호스트가 무엇인가"* — 승인 때 사람이 정한다 (0032).
+        // "What this host is", set by a person at approval.
         ("host_kind", ExactKind::Text),
-        // *"이 로봇의 소프트웨어는 무엇인가"* — 로봇 상세가 묻는 방향 (TASK-065).
+        // "Which software runs on this robot": the direction the robot detail asks from.
         ("robot_instance_id", ExactKind::Uuid),
         ("equipment_id", ExactKind::Uuid),
     ],
@@ -79,20 +84,21 @@ const SPEC: ListSpec = ListSpec {
         "host_address",
         "package_name",
         "release_version",
-        // **사람이 아는 이름으로 찾는다.** 로봇 200대 현장에서 인스턴스는 400+ 이고,
-        // 호스트 이름은 그 PC 가 태어날 때 받은 이름이라 *"110번 로봇"* 과 이어지지
-        // 않는다 — 남는 단서가 IP 뿐이면 눈으로 대조하게 된다(Master #145).
-        // 0030 이 결속을 만든 이유가 이것이고, 뷰가 시리얼·설비명을 싣는 이유도 같다.
+        // Search by the names people know. A 200-robot site has 400+ instances, and a host name is
+        // whatever the PC got when it was set up, which does not connect to "robot 110"; with only
+        // the IP left as a clue, people compare by eye. That is why an install binds to a robot or
+        // equipment and why the view carries the serial number and equipment name.
         "robot_serial_number",
         "equipment_name",
     ],
 };
 
-/// 사람이 등록해 넣는 경로. agent 가 서면 `Discovered` 가 늘지만 이쪽은 남는다.
+/// Where a row came from: `Manual` (registered by a person) or `Discovered` (approved from a
+/// discovery candidate).
 const SOURCES: [&str; 2] = ["Manual", "Discovered"];
 
-/// 원격에서 관측한 상태. 기본이 `Unknown` 인 이유 = **등록은 사람이 하고 상태는 agent 가
-/// 말해 주는데 아직 agent 가 없다.** 아무도 안 본 것을 `Running` 이라 적지 않는다.
+/// Remotely observed state. The default is `Unknown`: a row registered by hand has not been
+/// observed by any agent yet, and nothing unobserved is recorded as `Running`.
 const STATES: [&str; 5] = [
     "Unknown",
     "Running",
@@ -101,34 +107,34 @@ const STATES: [&str; 5] = [
     "Unreachable",
 ];
 
-/// 이 호스트가 무엇인가 (0032). **패키지의 `target_device_type` 과 다른 층**이다 —
-/// 저쪽은 *소프트웨어가 어디 깔리는가*, 이쪽은 *이 기계가 무엇인가*. 그래서 낱말도
-/// 다르다(`charger_fw` = 충전기 **펌웨어** vs `Equipment` = **설비**).
+/// What this host is. A different axis from the package's `target_device_type`: that one says
+/// where the software is meant to run, this one says what the machine is, hence the different
+/// words (`charger_fw` is charger firmware; `Equipment` is the machine).
 pub(crate) const HOST_KINDS: [&str; 3] = ["Server", "Robot", "Equipment"];
 
-/// 목록 행 — 뷰 `sw_instances_list` 의 컬럼과 1:1.
+/// List row; one-to-one with the columns of the `sw_instances_list` view.
 #[derive(Debug, Serialize, FromRow, ToSchema)]
 pub struct SwInstance {
     pub id: Uuid,
-    /// ②' **실제로 깔린 OS 빌드.** 아래 셋은 여기서 파생된다.
+    /// The OS build actually installed. Release, OS and family below derive from it.
     pub artifact_id: Uuid,
-    /// **소유자 조직 — 실효값**(ADR-030 Amendment 1). 상속받는 행은 자기 칸이 비어
-    /// 있고 이 값은 감독자 행에서 온다. 필터가 이 칸을 타므로 *"A고객사에서 도는
-    /// 소프트웨어"* 에 상속분이 함께 나온다.
+    /// Owner organization, effective value (ADR-030). An inheriting row has its own column empty
+    /// and this value comes from its supervisor row. Filters use this column, so software owned by
+    /// an organization includes the inherited installs.
     pub organization_id: Option<Uuid>,
-    /// 위 값이 **감독자에게서 왔는가.** 화면이 읽기 전용으로 그릴 근거다.
+    /// Whether the value above comes from the supervisor row; the screen shows it read-only.
     pub organization_inherited: bool,
-    /// **자기 호스트의 `probe-agent` 행**(ADR-030 Amendment 1). agent 행 자신은 비어
-    /// 있고, 발견 경로가 없는 현장의 수동 등록분도 비어 있다 — 그때는 조직을 직접 든다.
+    /// The `probe-agent` row of the same host (ADR-030). Empty on the agent row itself, and on
+    /// manual rows from sites without discovery; those carry their organization directly.
     pub agent_instance_id: Option<Uuid>,
     pub host_name: String,
     pub host_address: Option<String>,
-    /// **이 호스트가 무엇인가** — `Server` / `Robot` / `Equipment` (0032).
-    /// 승인 때 사람이 정한다. 패키지의 `target_device_type` 과 **다른 층**이다.
+    /// What this host is: `Server`, `Robot` or `Equipment`. Set by a person at approval. A
+    /// different axis from the package's `target_device_type`.
     pub host_kind: Option<String>,
-    /// 이 행이 **어느 agent** 인가 (0032). 발견·승인이 같은 기계를 두 번 세우지 않게
-    /// 하는 열쇠 — 이름은 사람이 고치고 주소는 DHCP 가 고치지만 이것은 안 바뀐다.
-    /// agent 행에만 있다.
+    /// Which agent this row is. The key that keeps discovery and approval from registering the
+    /// same machine twice: people edit the name and DHCP changes the address, but this does not
+    /// change. Present only on agent rows.
     pub agent_id: Option<String>,
     pub source: String,
     pub state: String,
@@ -136,51 +142,51 @@ pub struct SwInstance {
     pub last_seen_at: Option<DateTime<Utc>>,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
-    /// ② 그 빌드가 속한 버전.
+    /// The version the build belongs to.
     pub release_id: Uuid,
-    /// 호스트 OS — 정확히는 **깔린 빌드의 OS** 다.
+    /// Host OS; strictly, the OS of the installed build.
     pub os: String,
-    /// 그 빌드의 SHA-256. *"도는 것이 원장이 말하는 그 바이트인가"* 를 물을 때.
+    /// SHA-256 of the build, for asking whether what runs is the bytes the ledger names.
     pub package_hash: String,
-    /// ① 계열.
+    /// The family.
     pub package_id: Uuid,
     pub package_name: String,
     pub release_version: String,
-    /// 계열이 든 배포 대상 **라벨**(TASK-160 §D3) — 설치를 막지 않는다.
+    /// Deployment target label of the family. It does not gate installation.
     pub target_device_type: String,
-    /// 계열의 **공급사**(ADR-030 Amendment 1) — 이 설치본의 소유자와 다른 축이다.
+    /// Supplier of the family; a different axis from the owner of this install.
     pub package_manufacturer_id: Option<Uuid>,
-    /// 소유자 조직 이름(붙어 있을 때만). 상속분은 감독자의 조직 이름이다.
+    /// Owner organization name, when set. For inherited rows, the supervisor's organization.
     pub organization_name: Option<String>,
-    /// **어느 개체에 깔린 것인가** (TASK-065 §결정 1). 둘 다 비면 이 호스트는 어떤
-    /// 기계도 아니다 — 관제 서버·주문 시뮬이 그렇다(ADR-048 §Context ④).
+    /// The robot this install belongs to. When both this and `equipment_id` are empty, the host is
+    /// not a machine at all, as with the fleet server or the order simulator (ADR-048).
     pub robot_instance_id: Option<Uuid>,
-    /// 설비 쪽 결속. 이월 **B13 의 설비 잔여가 이 칸으로 닫힌다.**
+    /// The equipment this install belongs to.
     pub equipment_id: Option<Uuid>,
-    /// 사람이 고르는 것은 UUID 가 아니라 시리얼이다.
+    /// People pick a robot by serial number, not by UUID.
     pub robot_serial_number: Option<String>,
-    /// 설비 이름.
+    /// Equipment name.
     pub equipment_name: Option<String>,
 }
 
-/// 기반 테이블 행 — 쓰기 응답이 이것을 돌려준다(뷰는 읽기 전용이므로 `RETURNING *`
-/// 가 파생 컬럼을 못 준다). 목록/상세와 형태가 갈리는 것이 싫지만, 대안은 쓰기마다
-/// 조회를 한 번 더 도는 것이라 **왕복 하나를 줄이는 쪽**을 택했다.
+/// Base table row, returned by writes: the view is read-only, so `RETURNING *` cannot give the
+/// derived columns. The alternative, a second read after every write, costs a round trip, so
+/// writes answer in this narrower shape than list and detail.
 #[derive(Debug, Serialize, FromRow, ToSchema)]
 pub struct SwInstanceRow {
     pub id: Uuid,
     pub artifact_id: Uuid,
-    /// **자기 칸**이다 — 뷰의 실효값과 달리 상속분은 여기가 비어 있다.
+    /// The row's own column: unlike the view's effective value, it is empty on inheriting rows.
     pub organization_id: Option<Uuid>,
     pub agent_instance_id: Option<Uuid>,
     pub host_name: String,
     pub host_address: Option<String>,
-    /// **이 호스트가 무엇인가** — `Server` / `Robot` / `Equipment` (0032).
-    /// 승인 때 사람이 정한다. 패키지의 `target_device_type` 과 **다른 층**이다.
+    /// What this host is: `Server`, `Robot` or `Equipment`. Set by a person at approval. A
+    /// different axis from the package's `target_device_type`.
     pub host_kind: Option<String>,
-    /// 이 행이 **어느 agent** 인가 (0032). 발견·승인이 같은 기계를 두 번 세우지 않게
-    /// 하는 열쇠 — 이름은 사람이 고치고 주소는 DHCP 가 고치지만 이것은 안 바뀐다.
-    /// agent 행에만 있다.
+    /// Which agent this row is. The key that keeps discovery and approval from registering the
+    /// same machine twice: people edit the name and DHCP changes the address, but this does not
+    /// change. Present only on agent rows.
     pub agent_id: Option<String>,
     pub source: String,
     pub state: String,
@@ -194,20 +200,20 @@ pub struct SwInstanceRow {
 
 #[derive(Debug, Deserialize, ToSchema)]
 pub struct UpsertSwInstance {
-    /// 어느 **빌드**(계열 × 버전 × OS)가 깔렸는가. 릴리즈가 아니라 아티팩트를 받는
-    /// 이유는 §D2 — 호스트에 깔린 것은 OS 빌드 하나다.
+    /// The installed build (family x version x OS). An artifact rather than a release, because
+    /// what a host holds is one OS build.
     pub artifact_id: Uuid,
     pub host_name: String,
     pub host_address: Option<String>,
-    /// **이 호스트가 무엇인가** (0032). 승인이 정하고, 같은 호스트의 다른 설치본은
-    /// 그 값을 따라간다 — 분류는 **호스트의 성질**이라 조직과 반대다.
+    /// What this host is: `Server`, `Robot` or `Equipment`. Set at approval. Each row stores its
+    /// own value; unlike the organization, it is not inherited from the agent row.
     pub host_kind: Option<String>,
-    /// 소유자 조직; `null` 이면 지운다. **`agent_instance_id` 를 함께 주면 거절된다** —
-    /// 상속받는 행이 자기 조직을 들면 같은 사실이 두 곳이 되고, 갈린 뒤에는 어느 쪽이
-    /// 참인지 정할 방법이 없다 (ADR-030 Amendment 1).
+    /// Owner organization; `null` clears it. Rejected together with `agent_instance_id`: an
+    /// inheriting row that carried its own organization would hold one fact in two places, and once
+    /// they differ nothing can tell which is true (ADR-030).
     pub organization_id: Option<Uuid>,
-    /// **자기 호스트의 감독자 행.** 설치는 agent 를 통해 일어나므로 만드는 쪽이 이미
-    /// 안다 — 조직은 여기서 상속된다.
+    /// The supervisor row of the same host. Installs happen through the agent, so the creator
+    /// already knows it. The organization is inherited from it.
     pub agent_instance_id: Option<Uuid>,
     #[serde(default = "default_source")]
     pub source: String,
@@ -215,10 +221,10 @@ pub struct UpsertSwInstance {
     pub state: String,
     pub installed_at: Option<DateTime<Utc>>,
     pub last_seen_at: Option<DateTime<Utc>>,
-    /// **이 설치본이 어느 로봇인가** (TASK-065 §결정 1·3). 입력 시점은 **설치할
-    /// 때**다 — 승인 때는 무엇을 깔지 아직 모른다.
+    /// The robot this install belongs to. Given at install time; at approval it is not yet known
+    /// what will be installed.
     pub robot_instance_id: Option<Uuid>,
-    /// 설비 쪽 결속. 로봇과 **동시에는 못 든다**.
+    /// The equipment this install belongs to. Cannot be set together with the robot.
     pub equipment_id: Option<Uuid>,
 }
 
@@ -230,7 +236,8 @@ fn default_state() -> String {
     "Unknown".to_owned()
 }
 
-/// CHECK 제약에 닿기 전에 어휘를 돌려준다 — 호출자가 제약 이름 대신 고를 값을 본다.
+/// Checks a value against its vocabulary before the CHECK constraint does, so the caller sees
+/// the allowed values instead of a constraint name.
 fn validate_vocab(value: &str, allowed: &[&str], field: &str) -> ApiResult<()> {
     if allowed.contains(&value) {
         Ok(())
@@ -246,8 +253,8 @@ fn validate(body: &UpsertSwInstance) -> ApiResult<()> {
     if body.host_name.trim().is_empty() {
         return Err(ApiError::Validation("host_name must not be empty".into()));
     }
-    // 한 설치본은 최대 한 대를 든다. DB CHECK 가 최종 방어선이지만, 여기서 걸러야
-    // 호출자가 제약 이름 대신 **무엇이 문제인지**를 읽는다.
+    // An install binds to at most one machine. The CHECK constraint is the last line, but
+    // rejecting here tells the caller what is wrong instead of a constraint name.
     if body.robot_instance_id.is_some() && body.equipment_id.is_some() {
         return Err(ApiError::Validation(
             "a software instance binds to at most one machine — set robot_instance_id or \
@@ -255,8 +262,8 @@ fn validate(body: &UpsertSwInstance) -> ApiResult<()> {
                 .into(),
         ));
     }
-    // 상속받는 행은 자기 조직을 들지 않는다 (ADR-030 Amendment 1). DB CHECK 가 최종
-    // 방어선이지만, 여기서 걸러야 호출자가 **어느 칸을 비워야 하는지** 읽는다.
+    // An inheriting row carries no organization of its own (ADR-030). The CHECK constraint is the
+    // last line, but rejecting here tells the caller which field to clear.
     if body.agent_instance_id.is_some() && body.organization_id.is_some() {
         return Err(ApiError::Validation(
             "an instance that inherits from its host agent carries no organization of its own — \
@@ -267,9 +274,8 @@ fn validate(body: &UpsertSwInstance) -> ApiResult<()> {
     if let Some(kind) = &body.host_kind {
         validate_vocab(kind, &HOST_KINDS, "host_kind")?;
     }
-    // 결속은 분류를 따른다 (0032). 어긋나면 둘 중 하나가 거짓인데 **어느 쪽인지 알
-    // 방법이 없다.** 반대 방향은 강제하지 않는다 — 분류가 `Robot` 인데 어느 로봇인지
-    // 아직 안 정한 상태는 정상이다.
+    // A binding follows the kind. If they disagree one of them is false, and there is no way to
+    // tell which. The reverse is not enforced: kind `Robot` with no robot chosen yet is normal.
     let kind = body.host_kind.as_deref();
     if body.robot_instance_id.is_some() && kind != Some("Robot") {
         return Err(ApiError::Validation(
@@ -391,7 +397,8 @@ async fn delete(
     user: crate::auth::AuthUser,
     headers: HeaderMap,
 ) -> ApiResult<StatusCode> {
-    // 회수도 설치와 같은 등급이다 — 도는 것을 원장에서 지우는 일이라 더 위험하다.
+    // Removing an install needs the same role as installing: deleting what runs from the ledger
+    // is the riskier of the two.
     crate::auth::require_sw_install(&user)?;
     let expected = expected_updated_at(&headers)?;
     let result = sqlx::query(
