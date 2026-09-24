@@ -252,11 +252,12 @@ fn nav_caps() -> Capabilities {
 
 /// Embedded conduit MQTT broker (ADR-053), started on its own thread when
 /// `CONDUIT_MQTT_LISTEN` names a bind address (e.g. `0.0.0.0:1883`). Returns the
-/// port the fleet's own adapters dial over loopback and whether mTLS is on, or
-/// `None` when conduit MQTT is not configured. Blocks until the broker accepts
+/// address the fleet's own adapters dial (see [`broker_dial_addr`]) and whether
+/// mTLS is on, or `None` when conduit MQTT is not configured. Blocks until the broker accepts
 /// connections: an adapter that dialed a not-yet-listening broker would fail its
 /// first connect.
-fn start_conduit_broker() -> Result<Option<(u16, bool)>, Box<dyn std::error::Error + Send + Sync>> {
+fn start_conduit_broker()
+-> Result<Option<(std::net::SocketAddr, bool)>, Box<dyn std::error::Error + Send + Sync>> {
     use std::collections::HashMap;
     let Ok(listen) = std::env::var("CONDUIT_MQTT_LISTEN") else {
         return Ok(None);
@@ -264,7 +265,7 @@ fn start_conduit_broker() -> Result<Option<(u16, bool)>, Box<dyn std::error::Err
     let addr: std::net::SocketAddr = listen
         .parse()
         .map_err(|e| format!("CONDUIT_MQTT_LISTEN `{listen}`: {e}"))?;
-    let port = addr.port();
+    let dial = broker_dial_addr(addr);
 
     // mTLS when the fleet's TLS material is present (ADR-041, ADR-053): the broker
     // serves with the server cert and requires client certs signed by the client CA.
@@ -329,7 +330,7 @@ fn start_conduit_broker() -> Result<Option<(u16, bool)>, Box<dyn std::error::Err
 
     let deadline = std::time::Instant::now() + Duration::from_secs(5);
     loop {
-        if std::net::TcpStream::connect(("127.0.0.1", port)).is_ok() {
+        if std::net::TcpStream::connect(dial).is_ok() {
             break;
         }
         if std::time::Instant::now() > deadline {
@@ -341,7 +342,26 @@ fn start_conduit_broker() -> Result<Option<(u16, bool)>, Box<dyn std::error::Err
         "conduit MQTT broker (rumqttd) listening on {addr} (CONDUIT_MQTT_LISTEN){}",
         if tls_on { " [mTLS]" } else { "" }
     );
-    Ok(Some((port, tls_on)))
+    Ok(Some((dial, tls_on)))
+}
+
+/// Where the fleet's own adapters reach a broker bound to `listen`: the bound IP
+/// itself, or loopback of the same family when the bind is unspecified (`0.0.0.0`,
+/// `::`). A broker bound to one interface does not answer on loopback.
+///
+/// Under mTLS the adapter verifies the broker certificate against this IP, so the
+/// certificate's SAN must list it.
+fn broker_dial_addr(listen: std::net::SocketAddr) -> std::net::SocketAddr {
+    let ip = match listen.ip() {
+        std::net::IpAddr::V4(v4) if v4.is_unspecified() => {
+            std::net::IpAddr::V4(std::net::Ipv4Addr::LOCALHOST)
+        }
+        std::net::IpAddr::V6(v6) if v6.is_unspecified() => {
+            std::net::IpAddr::V6(std::net::Ipv6Addr::LOCALHOST)
+        }
+        ip => ip,
+    };
+    std::net::SocketAddr::new(ip, listen.port())
 }
 
 /// The robot ids the fleet expects over conduit MQTT, from `CONDUIT_MQTT_ROBOTS`
@@ -370,7 +390,7 @@ fn conduit_robot_ids() -> Result<Vec<Uuid>, Box<dyn std::error::Error + Send + S
 fn wire_conduit_robots(
     runtime: &mut FleetRuntime,
 ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
-    let Some((broker_port, tls_on)) = start_conduit_broker()? else {
+    let Some((broker, tls_on)) = start_conduit_broker()? else {
         return Ok(());
     };
     // The fleet's own adapter dials its embedded broker as a client; under mTLS it
@@ -393,15 +413,15 @@ fn wire_conduit_robots(
     for (i, robot_id) in conduit_robot_ids()?.into_iter().enumerate() {
         let adapter = match &client_cfg {
             Some(cfg) => MqttConduitAdapter::connect_mtls(
-                "127.0.0.1".to_owned(),
-                broker_port,
+                broker.ip().to_string(),
+                broker.port(),
                 robot_id,
                 nav_caps(),
                 cfg.clone(),
             ),
             None => MqttConduitAdapter::connect(
-                "127.0.0.1".to_owned(),
-                broker_port,
+                broker.ip().to_string(),
+                broker.port(),
                 robot_id,
                 nav_caps(),
             ),
@@ -411,7 +431,7 @@ fn wire_conduit_robots(
             .with_serial_number(format!("CONDUIT-{:02}", i + 1));
         runtime.register_robot(session);
         println!(
-            "conduit robot {robot_id} (CONDUIT-{:02}) connected via broker 127.0.0.1:{broker_port}",
+            "conduit robot {robot_id} (CONDUIT-{:02}) connected via broker {broker}",
             i + 1
         );
     }
@@ -827,4 +847,30 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         transport,
     )
     .await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::broker_dial_addr;
+    use std::net::SocketAddr;
+
+    fn dial(listen: &str) -> SocketAddr {
+        broker_dial_addr(listen.parse().expect("socket address"))
+    }
+
+    #[test]
+    fn a_broker_bound_to_one_interface_is_dialed_there() {
+        assert_eq!(
+            dial("192.168.10.5:1883"),
+            "192.168.10.5:1883".parse().unwrap()
+        );
+        assert_eq!(dial("[fd00::5]:1883"), "[fd00::5]:1883".parse().unwrap());
+        assert_eq!(dial("127.0.0.1:1883"), "127.0.0.1:1883".parse().unwrap());
+    }
+
+    #[test]
+    fn an_unspecified_bind_is_dialed_on_loopback_of_its_family() {
+        assert_eq!(dial("0.0.0.0:1883"), "127.0.0.1:1883".parse().unwrap());
+        assert_eq!(dial("[::]:1883"), "[::1]:1883".parse().unwrap());
+    }
 }
