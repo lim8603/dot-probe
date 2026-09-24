@@ -276,7 +276,7 @@ async fn drive(pool: &PgPool, signal: &Signal) -> Result<(), String> {
     let Some(target_instance) = target_instance else {
         return Err(format!(
             "robot {} is not running this software family yet — a first install is decided by a \
-             human at the site (TASK-065)",
+             human at the site",
             signal.robot_serial
         ));
     };

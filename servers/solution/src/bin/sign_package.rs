@@ -33,7 +33,7 @@ use ed25519_dalek::{Signer as _, SigningKey, VerifyingKey};
 use sha2::{Digest as _, Sha256};
 
 const USAGE: &str = "\
-solution-sign-package — sign OTA release artifacts (TASK-149)
+solution-sign-package — sign OTA release artifacts
 
 USAGE:
     solution-sign-package keygen --out <FILE>
