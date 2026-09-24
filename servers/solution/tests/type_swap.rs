@@ -480,3 +480,81 @@ async fn a_unit_started_on_a_generic_model_moves_to_a_real_one() {
     .await;
     assert_eq!(status, StatusCode::NO_CONTENT);
 }
+
+/// A unit exists only for an instance-tracked type: the single create refuses a
+/// type run by type only, as the batch does, and the plain update cannot move a
+/// unit to another type behind the swap rules.
+#[tokio::test]
+async fn payload_unit_create_and_update_follow_the_type_rules() {
+    let Some(Fixture { app, pool: _ }) = fixture().await else {
+        eprintln!("skipping: TEST_DATABASE_URL not set");
+        return;
+    };
+    let app = &app;
+    let tracked = create_payload(app, "rule-tote", true).await;
+    let by_type_only = create_payload(app, "rule-box", false).await;
+
+    let (status, body) = send(
+        app,
+        "POST",
+        "/api/v1/payload-instances",
+        Some(json!({ "payload_id": by_type_only["id"], "serial_number": common::name("rule-pl") })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "body = {body}");
+    assert!(
+        body.to_string().contains("not instance-tracked"),
+        "names the rule: {body}"
+    );
+
+    let (status, unit) = send(
+        app,
+        "POST",
+        "/api/v1/payload-instances",
+        Some(json!({ "payload_id": tracked["id"], "serial_number": common::name("rule-pl") })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "body = {unit}");
+    let unit_id = id_of(&unit);
+
+    // The plain update keeps the type; changing it goes through the swap.
+    let (status, body) = send(
+        app,
+        "PUT",
+        &format!("/api/v1/payload-instances/{unit_id}"),
+        Some(json!({ "payload_id": by_type_only["id"], "serial_number": unit["serial_number"] })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT, "body = {body}");
+    let (status, body) = send(
+        app,
+        "PUT",
+        &format!("/api/v1/payload-instances/{unit_id}"),
+        Some(
+            json!({ "payload_id": tracked["id"], "serial_number": unit["serial_number"],
+                     "usage_count": 3 }),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "body = {body}");
+    assert_eq!(body["usage_count"], 3);
+
+    let (status, _) = send(
+        app,
+        "DELETE",
+        &format!("/api/v1/payload-instances/{unit_id}"),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    for payload in [&tracked, &by_type_only] {
+        let (status, body) = send(
+            app,
+            "DELETE",
+            &format!("/api/v1/payloads/{}", id_of(payload)),
+            None,
+        )
+        .await;
+        assert_eq!(status, StatusCode::NO_CONTENT, "body = {body}");
+    }
+}

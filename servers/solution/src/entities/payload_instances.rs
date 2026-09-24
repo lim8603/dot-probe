@@ -75,6 +75,8 @@ pub struct SwapPayloadType {
 
 #[derive(Debug, Deserialize, ToSchema)]
 pub struct UpsertPayloadInstance {
+    /// An instance-tracked payload type. On update it must be the unit's current
+    /// type; moving a unit to another type is `PUT /payload-instances/{id}/type`.
     pub payload_id: Uuid,
     pub serial_number: String,
     #[serde(default = "default_active")]
@@ -120,6 +122,20 @@ async fn type_facts(conn: &mut sqlx::PgConnection, id: Uuid) -> ApiResult<Option
     .bind(id)
     .fetch_optional(conn)
     .await?)
+}
+
+/// Refuses a payload type that cannot have units: unknown, or run by type only
+/// (`instance_tracking = false`). Both answer 422.
+async fn require_tracked(conn: &mut sqlx::PgConnection, payload_id: Uuid) -> ApiResult<()> {
+    match type_facts(conn, payload_id).await? {
+        None => Err(ApiError::Validation("unknown payload_id".to_owned())),
+        Some(facts) if !facts.instance_tracking => Err(ApiError::Validation(
+            "this payload type is not instance-tracked — enable instance_tracking on the \
+             type before registering carriers"
+                .to_owned(),
+        )),
+        Some(_) => Ok(()),
+    }
 }
 
 /// `PUT /payload-instances/{id}/type` — type swap (ADR-069): the unit keeps
@@ -222,22 +238,7 @@ async fn create_batch(
         super::settings::batch_prefix(&state.pool, super::settings::BATCH_PREFIX_PAYLOAD).await?;
     let serials = body.serials.serials(&default_prefix)?;
     let mut tx = state.pool.begin().await?;
-    let tracking: Option<bool> =
-        sqlx::query_scalar("SELECT instance_tracking FROM payloads WHERE id = $1")
-            .bind(body.payload_id)
-            .fetch_optional(&mut *tx)
-            .await?;
-    match tracking {
-        None => return Err(ApiError::Validation("unknown payload_id".to_owned())),
-        Some(false) => {
-            return Err(ApiError::Validation(
-                "this payload type is not instance-tracked — enable instance_tracking on the \
-                 type before registering carriers"
-                    .to_owned(),
-            ));
-        }
-        Some(true) => {}
-    }
+    require_tracked(&mut tx, body.payload_id).await?;
     let taken: Vec<String> = sqlx::query_scalar(
         "SELECT serial_number FROM payload_instances WHERE serial_number = ANY($1) ORDER BY 1",
     )
@@ -271,6 +272,8 @@ async fn create(
     State(state): State<AppState>,
     Json(body): Json<UpsertPayloadInstance>,
 ) -> ApiResult<(StatusCode, Json<PayloadInstance>)> {
+    let mut conn = state.pool.acquire().await?;
+    require_tracked(&mut conn, body.payload_id).await?;
     let row = sqlx::query_as::<_, PayloadInstance>(
         "INSERT INTO payload_instances
             (payload_id, serial_number, state, usage_count, max_usage,
@@ -287,7 +290,7 @@ async fn create(
     .bind(body.last_robot_id)
     .bind(body.last_tracked_at)
     .bind(body.organization_id)
-    .fetch_one(&state.pool)
+    .fetch_one(&mut *conn)
     .await?;
     Ok((StatusCode::CREATED, Json(row)))
 }
@@ -299,6 +302,20 @@ async fn update(
     Json(body): Json<UpsertPayloadInstance>,
 ) -> ApiResult<Response> {
     let expected = expected_updated_at(&headers)?;
+    let mut tx = state.pool.begin().await?;
+    let current: Option<Uuid> =
+        sqlx::query_scalar("SELECT payload_id FROM payload_instances WHERE id = $1 FOR UPDATE")
+            .bind(id)
+            .fetch_optional(&mut *tx)
+            .await?;
+    // The type changes only through the swap, which checks tracking and the
+    // real-to-generic rule and records where the unit came from.
+    if current.is_some_and(|payload_id| payload_id != body.payload_id) {
+        return Err(ApiError::Conflict(
+            "the payload type of a unit changes through PUT /payload-instances/{id}/type"
+                .to_owned(),
+        ));
+    }
     let row = sqlx::query_as::<_, PayloadInstance>(
         "UPDATE payload_instances SET
             payload_id = $2, serial_number = $3, state = $4, usage_count = $5,
@@ -318,8 +335,9 @@ async fn update(
     .bind(body.last_tracked_at)
     .bind(expected)
     .bind(body.organization_id)
-    .fetch_optional(&state.pool)
+    .fetch_optional(&mut *tx)
     .await?;
+    tx.commit().await?;
     match row {
         Some(row) => Ok(json_with_etag(row.updated_at, row)),
         None => Err(stale_or_missing(&state.pool, SPEC.table, id).await),
