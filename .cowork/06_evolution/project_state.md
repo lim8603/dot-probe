@@ -19,7 +19,7 @@
 | 현재 Phase | Build |
 | 활성 Intent | INT-001 ~ INT-008 (Approved) |
 | 활성 Milestone | **MS-007 Solution Client(In Progress) · MS-005 Fleet · MS-008 오더·SW 축** — 병행. 현황 · 범위 = [milestone_registry.md](../04_implementation/milestone_registry.md) |
-| 활성 Task | **PROP-003 구현 진행(#215)** — B1 · B2 · D1 · D3 · D4 · D5 정리 Done, **D2 월드 인계 = C1 설치 · C2 예약 교체 Done · C3(경로 이탈 · 로봇 이동 · 크기 전달) 남음**, 그 뒤 솔루션 정지 순서. 리뷰 003 · 004 처리 완료 · REQ-003 · REQ-004 대기. TASK-192 · TASK-191 은 Planned · TASK-165 는 S5(MS-006)만. 상세 = §활성 Task 요약 |
+| 활성 Task | **PROP-003 구현 진행(#216)** — B1 · B2 · D1 · D2(C1 · C2 · C3) · D3 · D4 · D5(정리 + **정지 순서 본체**) Done. 남은 것 = **정지 순서 둘째 조각(에이전트 우회)** · 콘솔 표시(디자인 요청 필요). 리뷰 005(Master 직접 지시 · 테스트 전수) 미처리 · REQ-003 · 004 · 005 대기. TASK-192 · TASK-191 은 Planned · TASK-165 는 S5(MS-006)만. 상세 = §활성 Task 요약 |
 | 상태 | **Green — #215(2026-09-25)**: 전 스위트 `PROBE_REQUIRE_DB=1` 그린(리뷰 004 수정 시점 워크스페이스 2,534 · fleet serve 337 · agent serve 101) · D2 C1 · C2 뒤는 고친 크레이트만(fleet serve 347 · fleet 기본 245 · solution 354) · client 게이트 그린(tsc 0 · eslint 0 · vitest 363 · e2e 전체 132 / 1 skip) · clippy `-D warnings` · fmt · 미푸시 커밋은 `[skip ci]` 로 쌓아 둔다(10/1 리셋 뒤 첫 푸시는 마커 없이) |
 | 대화 언어 | 한국어 |
 | 작업 문서 언어 | 한국어 |
@@ -60,7 +60,7 @@
 
 | Task ID | 제목 | 담당 | 상태 | 마지막 갱신일 | 다음 액션 |
 |---------|------|------|------|---------------|-----------|
-| **PROP-003** | **프로토콜 적합 · 배선 공백 (D1~D5 구현)** | Forge + Sage | **In Progress (#215)** | 2026-09-25 (#215) | D2 C3 = `RobotConfig` 크기(`width_mm` · `depth_mm`) · 상시 `OFF_GRAPH` 알람 + 할당 제외(긴 변 × 1.5) · 교체 전 공통 노드 이동(10 m) → 솔루션 정지 순서(order-sim 회수 → `ShutdownFleet(mode)` → 로봇 시뮬레이터). 근거 = [PROP-003](../members/lim8603/proposals/PROP-003_protocol_fit_and_wiring_gaps.md) · ADR-039 Am.3 · Am.4 · ADR-052 Am. |
+| **PROP-003** | **프로토콜 적합 · 배선 공백 (D1~D5 구현)** | Forge + Sage | **In Progress (#216)** | 2026-09-25 (#216) | ① 정지 순서 둘째 조각 = 에이전트 우회(관제 응답 없음의 원인 판정 · 전제 P1 Solution 이 관제 설치본을 안다 · P2 Fleet `ManagedSoftwareService` — Master 계획: Fleet 이 에이전트에 호스트 자원을 주기적으로 물어 하트비트 · Solution 이 관제 SW 목록을 에이전트에 넘김) ② 콘솔 표시(예약 상태 · 철회 · 정지 모드 · 정지 확정 · 막는 미션) 디자인 요청. 근거 = [PROP-003](../members/lim8603/proposals/PROP-003_protocol_fit_and_wiring_gaps.md) · ADR-039 Am.4 · ADR-051 Am.1 · ADR-070 Am.3 |
 | **TASK-190** | **전체 소스코드 주석 정리 (추석 특별 ②)** | Forge + Lux + Sage | **Done (#214)** | 2026-09-25 (#214) | S6 i18n 5곳 · S7 전후 측정(한글 10,733 → 0 · 추적 2,020 → 0 · 분량 +1.3%) · 독립 표본 검토 29/32 깨끗. 근거 = [tasks/TASK-190.md](../04_implementation/tasks/TASK-190.md) |
 | **TASK-191** | **자가 등록 + 관리자 활성화** | Forge + Lux + Sage | **Planned (#212)** | 2026-09-24 (#212) | #140 확정 정책(Inactive 로 등록 · developer/administrator 가 사용자 화면에서 역할 · 조직과 함께 활성화)이 Task 없이 비어 있었다. 등록 API · Inactive 로그인 차단 · 활성화 API · `/signup` · 목록 「대기」. 근거 = [tasks/TASK-191.md](../04_implementation/tasks/TASK-191.md) |
 | **TASK-165** | **승격 게이트 정직화 (검사 목록 · 현장 규칙 · 시뮬 결선)** | Forge + Lux | **In Progress (#211) — S0~S4 Done** | 2026-09-22 (#211) | S5 = 시뮬 결선(MS-006 · TASK-134 대기)만 남았다. 카탈로그 23. 근거 = [ADR-075](../03_design_artifacts/adrs/ADR-075_Promotion_Gate_Is_A_Check_List.md) · [tasks/TASK-165.md](../04_implementation/tasks/TASK-165.md) |
@@ -78,7 +78,7 @@
 
 > 다음 세션이 바로 시작할 수 있도록 1~3개 우선 행동만 남긴다.
 
-**▶ 다음 (#215 · PROP-003 D2 C2 까지) = ① **예약 교체를 막는 「시작한 미션」 26건부터 가린다** — mTLS 스택에서 order-sim 이 주문을 넣는 중에 라이브 솔루션을 다시 시작하니 `InitFleet reserved its world`(시작한 미션 26)가 30초에 1건만 줄었다. `GET https://127.0.0.1:8081/world` 의 `blocking_missions` 를 미션 상태 · 작업 상태와 대조해 실제 진행 중인지, 멈춘 채 남은 것인지(B82 미션 누적 · 실패 작업이 미션을 종결시키지 않는 경로)를 판정한다. 결과에 따라 「시작한 미션」 정의나 소진 경로를 고친다. ② D2 C3(경로 이탈 · 로봇 이동 · 크기 전달 — PROP-003 「W2-b 구체안」). ③ 솔루션 정지 순서(PROP-003 D5 결정). ④ Sage REQ-003 · REQ-004 보고서가 오면 반입 · 처리. 콘솔의 예약 상태 표시 · 철회 버튼은 디자인 요청이 필요하다. TASK-192 · TASK-191 은 그 뒤.
+**▶ 다음 (#216 · PROP-003 D2 · D5 본체까지)** = ① **리뷰 005 처리**(Sage GPT-6 · Master 직접 지시 · Rust 테스트 2,651 정적 검토 R1~R21 — 지적마다 읽기 전용 검증 → 실결함만 테스트 먼저 실패 확인 후 수정) ② PROP-003 정지 순서 둘째 조각(에이전트 우회 · PROP-003 「S4 보완」) ③ 콘솔 표시 디자인 요청(Master 확인 후) ④ REQ-003 · 004 · 005 보고서가 오면 반입 · 처리. TASK-192 · TASK-191 은 그 뒤.
 
 상시 —
 💬 **비교 · 배포 · 관제 규칙은 묶어서 나중에 = B60** (Master #198) — 기본 기능이 어느 정도 완료되면 한 번에 재검토한다.
@@ -119,7 +119,7 @@
 | **B7** | TASK-156 로봇↔CAD 프레임 정합(ADR-027) + 후속(무효 정합 품질 강등 · 동적 드리프트 · 3D) | MS-012 착수 시 | #106 |
 | **B8** | **PDF 배경 임포트** — Rust 네이티브 렌더러가 없어 pdfium 계열 동봉 = 배포 형상 결정이 선행 | 배포 형상 결정 뒤 | #107 → #108 |
 | **B10** | **배경 자산 오브젝트 스토리지 이관**(S3/MinIO) — `storage_path` 가 절대 경로라 루트 이동 = DB 전량 UPDATE(이관 때 상대 경로로) · `storages/rewind/` MCAP(~1.3 MB/h)도 같은 소비자 | 배포 형상 확정 시 | #107 → #134 |
-| **B12** | **`SyncFleet` 나머지 3 scope** — `world`(플릿이 IR 파일 읽기를 그만둘 때 · streaming) · `equipments`(플릿에 설비 개념) · `policy`(`policy_json` 소비자). `APPLY_QUIESCE` 는 `world` 와 한 몸 | scope 별 소비자 도래 시 | #109 → #128 |
+| **B12** | **`SyncFleet` 나머지 scope** — ⚡ `world` 해소(#215 · #216 · ADR-039 Am.4: 월드는 `InitFleet` 으로 · `QUIESCE` = 예약 교체 · `SyncFleet` world scope 는 두지 않음). 남은 것 = `equipments`(플릿에 설비 개념) · `policy`(`policy_json` 소비자) | scope 별 소비자 도래 시 | #109 → #216 |
 | **B14** | **측위 프로파일 구현**(ADR-031 Accepted · 8덩어리: 엔티티 · 로봇 개체 참조 · SE(2) 추정 · 정합 아티팩트 · 제어점 UX · 측위 맵 배포(MS-008) · stale 결선 · 파이프라인 적용). 미루는 이유 = 소비처 없는 화면 · FK 가 먼저 생긴다 | ⓐ 시뮬레이터 측위 오차 모델 도입 또는 ⓑ 첫 실로봇 — 먼저 오는 쪽 | #113 → #115 |
 | **B15** | **TASK-134 고급 traffic + TASK-135 재계획**(priority · 예약 lookahead · head-on 회피 · 이동 중 재계획 — RSK-013) | head-on 데드락이 실제로 도래하거나 MS-005 post-MVP 지시 | #070 → #117 |
 | **B16** | **DTO 스키마 명명 통일**(6가지 규칙 공존) — 서버 개명 + `gen:api` + 클라 일괄 | 릴리즈 1.0.0 전 계약 정리 시 | #097 → #117 |
