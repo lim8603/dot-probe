@@ -637,7 +637,7 @@ export default function RobotInstancePanel({
                 render={({ field, fieldState }) => (
                   <TextField
                     {...field}
-                    {...withUnit(t(label), { input: { inputMode: 'decimal' } })}
+                    {...withUnit(t(label), { htmlInput: { inputMode: 'decimal' } })}
                     fullWidth
                     error={!!fieldState.error}
                   />

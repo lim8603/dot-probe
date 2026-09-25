@@ -290,7 +290,7 @@ export default function PayloadsView() {
           label={label}
           error={!!fieldState.error}
           helperText={fieldState.error?.message}
-          slotProps={{ input: { inputMode: 'decimal', endAdornment: unitAdornment(unit) } }}
+          slotProps={{ htmlInput: { inputMode: 'decimal' }, input: { endAdornment: unitAdornment(unit) } }}
         />
       )}
     />
@@ -334,7 +334,7 @@ export default function PayloadsView() {
           render={({ field, fieldState }) => (
             <TextField
               {...field}
-              {...withUnit(t(`payloads.form.${key}`), { input: { inputMode: 'numeric' } })}
+              {...withUnit(t(`payloads.form.${key}`), { htmlInput: { inputMode: 'numeric' } })}
               fullWidth
               error={!!fieldState.error}
               helperText={fieldState.error?.message}

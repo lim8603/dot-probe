@@ -131,11 +131,11 @@ export default function SchemaFields<T extends FieldValues>({
                 error={!!fieldState.error}
                 helperText={fieldState.error?.message}
                 slotProps={{
-                  htmlInput: row ? { ...RIGHT_INPUT.htmlInput, 'aria-label': label } : undefined,
-                  input: {
+                  htmlInput: {
+                    ...(row ? { ...RIGHT_INPUT.htmlInput, 'aria-label': label } : {}),
                     inputMode: field.kind === 'number' ? 'decimal' : undefined,
-                    endAdornment: field.unit ? unitAdornment(field.unit) : undefined,
                   },
+                  input: { endAdornment: field.unit ? unitAdornment(field.unit) : undefined },
                 }}
               />
             </Help>

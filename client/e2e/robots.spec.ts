@@ -59,6 +59,8 @@ test('robot model to instance master-detail, cell array and batch add', async ({
   await page.getByRole('option', { name: '메카넘' }).click();
   await page.getByLabel('폭 W (mm)').fill('900');
   await page.getByLabel('최대 적재 (kg)').fill('150');
+  // The numeric keypad hint sits on the <input> itself, not on the wrapper.
+  await expect(page.getByLabel('최대 적재 (kg)')).toHaveAttribute('inputmode', 'decimal');
   // Battery and comm are catalogue combos with a manual entry: one picked from the list, one typed.
   await page.getByRole('combobox', { name: '배터리' }).click();
   await page.getByRole('option', { name: 'LiFePO₄ 48V' }).click();
@@ -106,6 +108,7 @@ test('robot model to instance master-detail, cell array and batch add', async ({
   await expect(prefixField).toHaveValue('e2e-M-');
   await prefixField.fill(prefix);
   await dialog.getByLabel('수량').fill('2');
+  await expect(dialog.getByLabel('수량')).toHaveAttribute('inputmode', 'numeric');
   await expect(dialog.getByTestId('batch-preview')).toContainText(serials[1]);
   await dialog.getByRole('button', { name: '추가' }).click();
   await expect(dialog).toBeHidden();

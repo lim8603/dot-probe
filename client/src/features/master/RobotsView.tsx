@@ -528,7 +528,7 @@ export default function RobotsView() {
             render={({ field, fieldState }) => (
               <TextField
                 {...field}
-                {...withUnit(t('robots.form.maxPayloadKg'), { input: { inputMode: 'decimal' } })}
+                {...withUnit(t('robots.form.maxPayloadKg'), { htmlInput: { inputMode: 'decimal' } })}
                 fullWidth
                 error={!!fieldState.error}
                 helperText={fieldState.error?.message}
@@ -542,7 +542,7 @@ export default function RobotsView() {
             render={({ field, fieldState }) => (
               <TextField
                 {...field}
-                {...withUnit(t('robots.form.turningRadiusMm'), { input: { inputMode: 'numeric' } })}
+                {...withUnit(t('robots.form.turningRadiusMm'), { htmlInput: { inputMode: 'numeric' } })}
                 error={!!fieldState.error}
                 helperText={fieldState.error?.message}
               />
@@ -556,7 +556,7 @@ export default function RobotsView() {
             render={({ field, fieldState }) => (
               <TextField
                 {...field}
-                {...withUnit(t('robots.form.reachMm'), { input: { inputMode: 'numeric' } })}
+                {...withUnit(t('robots.form.reachMm'), { htmlInput: { inputMode: 'numeric' } })}
                 error={!!fieldState.error}
                 helperText={fieldState.error?.message}
               />
@@ -573,7 +573,7 @@ export default function RobotsView() {
               render={({ field, fieldState }) => (
                 <TextField
                   {...field}
-                  {...withUnit(t(`robots.form.${name}`), { input: { inputMode: 'numeric' } })}
+                  {...withUnit(t(`robots.form.${name}`), { htmlInput: { inputMode: 'numeric' } })}
                   fullWidth
                   error={!!fieldState.error}
                   helperText={fieldState.error?.message}
@@ -619,7 +619,7 @@ export default function RobotsView() {
             render={({ field, fieldState }) => (
               <TextField
                 {...field}
-                {...withUnit(t('robots.form.runtimeMin'), { input: { inputMode: 'numeric' } })}
+                {...withUnit(t('robots.form.runtimeMin'), { htmlInput: { inputMode: 'numeric' } })}
                 fullWidth
                 error={!!fieldState.error}
                 helperText={fieldState.error?.message}
@@ -632,7 +632,7 @@ export default function RobotsView() {
             render={({ field, fieldState }) => (
               <TextField
                 {...field}
-                {...withUnit(t('robots.form.chargeTimeMin'), { input: { inputMode: 'numeric' } })}
+                {...withUnit(t('robots.form.chargeTimeMin'), { htmlInput: { inputMode: 'numeric' } })}
                 fullWidth
                 error={!!fieldState.error}
                 helperText={fieldState.error?.message}

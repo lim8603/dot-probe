@@ -171,7 +171,7 @@ export default function BatchCreateDialog({
               fullWidth
               error={!!fieldState.error}
               helperText={fieldState.error?.message ?? t('batch.startNoHelp')}
-              slotProps={{ input: { inputMode: 'numeric' } }}
+              slotProps={{ htmlInput: { inputMode: 'numeric' } }}
             />
           )}
         />
@@ -186,7 +186,7 @@ export default function BatchCreateDialog({
               fullWidth
               error={!!fieldState.error}
               helperText={fieldState.error?.message ?? t('batch.countHelp', { max: MAX_BATCH })}
-              slotProps={{ input: { inputMode: 'numeric' } }}
+              slotProps={{ htmlInput: { inputMode: 'numeric' } }}
             />
           )}
         />

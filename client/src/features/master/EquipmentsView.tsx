@@ -551,7 +551,7 @@ export default function EquipmentsView() {
           render={({ field, fieldState }) => (
             <TextField
               {...field}
-              {...withUnit(t(`equipments.form.${name}`), { input: { inputMode: 'numeric' } })}
+              {...withUnit(t(`equipments.form.${name}`), { htmlInput: { inputMode: 'numeric' } })}
               fullWidth
               error={!!fieldState.error}
               helperText={fieldState.error?.message}
