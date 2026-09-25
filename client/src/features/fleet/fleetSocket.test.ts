@@ -123,15 +123,28 @@ describe('connectFleetSocket', () => {
     expect(FakeSocket.instances).toHaveLength(1);
   });
 
-  it('only retries the connection when the refresh fails (the API client ends the session)', async () => {
-    recoverSession.mockResolvedValue(null);
-    const cleanup = connectFleetSocket(dispatch, URL, () => 'tok-1');
+  /**
+   * A failed refresh ends the session in the API client, which clears the token; the socket
+   * then waits without credentials instead of reconnecting with the expired one, and comes back
+   * once a login puts a token in place again.
+   */
+  it('does not reconnect after a failed refresh until a token exists again', async () => {
+    let token: string | null = 'tok-1';
+    recoverSession.mockImplementation(async () => {
+      token = null;
+      return null;
+    });
+    const cleanup = connectFleetSocket(dispatch, URL, () => token);
 
     latest().onclose?.({ code: CLOSE_TOKEN_EXPIRED });
     await vi.waitFor(() => expect(recoverSession).toHaveBeenCalled());
     await vi.advanceTimersByTimeAsync(2000);
+    expect(FakeSocket.instances).toHaveLength(1);
 
+    token = 'tok-3';
+    await vi.advanceTimersByTimeAsync(2000);
     expect(FakeSocket.instances).toHaveLength(2);
+    expect(latest().protocols).toEqual([WS_SUBPROTOCOL, `${BEARER_PREFIX}tok-3`]);
     cleanup();
   });
 });
