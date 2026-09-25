@@ -732,9 +732,10 @@ async fn a_console_order_is_written_with_who_placed_it() {
     drop(fleet.handle);
 }
 
-/// An order the ledger accepted but the tick could not stand up (a delivered
-/// template with no steps plans no mission) ends as a committed, reported
-/// failure, not a `received` row the upstream never hears about.
+/// An order the ledger accepted but the tick could not stand up ends as a
+/// committed, reported failure, not a `received` row the upstream never hears
+/// about. A template with no steps stands in for such a fault: the wire no
+/// longer installs one, so the registry is built directly.
 #[tokio::test]
 async fn an_order_the_tick_cannot_stand_up_is_closed_and_reported() {
     let Some((_, pool)) = ledger().await else {

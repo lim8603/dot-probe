@@ -1540,6 +1540,16 @@ fn templates_from_configs(
             ));
         }
         let steps = order_steps(config.steps)?;
+        // A template with no steps plans no mission. Not installing it makes an
+        // order naming it a refusal (`UnknownJobTemplate`) that frees its id,
+        // rather than an order that fails after it was taken in.
+        if steps.is_empty() {
+            tracing::warn!(
+                template_id = %config.template_id,
+                "job template has no steps; not installed, orders naming it are refused"
+            );
+            continue;
+        }
         pairs.push((config.template_id, crate::template::JobTemplate::new(steps)));
     }
     Ok(crate::template::TemplateRegistry::from_templates(pairs))
@@ -3853,6 +3863,108 @@ mod tests {
         assert!(applied(&grpc, deadline_set(60)).await, "first delivery");
         assert!(!applied(&grpc, deadline_set(60)).await, "same set again");
         assert!(applied(&grpc, deadline_set(90)).await, "an edited deadline");
+    }
+
+    /// A delivered job template with no steps is unusable master data: it is
+    /// not installed, so an order naming it is refused `UnknownJobTemplate` at
+    /// intake and its id stays free for a resend.
+    #[tokio::test]
+    async fn an_order_naming_a_template_delivered_without_steps_is_refused() {
+        use probe_fleet_interface::{Capabilities, capability};
+        use probe_fleet_interface_stub::{StubAdapter, StubAdapterConfig};
+        use probe_host_interface::{
+            HostOrder, HostOrderState, HostRejectionReason, HostSystem, OrderIntent,
+        };
+
+        let node = probe_world::RouteNode {
+            enabled: true,
+            id: "A".to_owned(),
+            label: None,
+            position: probe_world::Pose::new(0.0, 0.0, 0.0),
+            constraints: vec![],
+            service_point: false,
+        };
+        let graph = RouteGraph::from_nodes_and_links(vec![node], &[]);
+        let mut runtime = runtime().with_world(graph, Vec::new());
+        let mut caps = Capabilities::new();
+        caps.add(capability::NAVIGATION);
+        runtime.register_robot(crate::session::RobotSession::new(Box::new(
+            StubAdapter::new(StubAdapterConfig::new(Uuid::new_v4(), caps, 7)),
+        )));
+        let host = crate::host_queue::QueuedHost::new("order-sim", HostSystem::Simulator);
+        runtime.set_host(Box::new(host.clone()));
+        let handle = spawn_fleet_loop(runtime, Duration::from_millis(20), None, None, None, None);
+        let grpc = FleetGrpc::new(handle.commands.clone(), None);
+        grpc.sync_fleet(Request::new(sync_request(
+            ProtoApplyMode::ApplyDrain,
+            Some(ProtoSnapshot::JobTemplates(
+                probe_proto::fleet::JobTemplateSet {
+                    templates: vec![JobTemplateConfig {
+                        template_id: "EMPTY".to_string(),
+                        steps: Vec::new(),
+                    }],
+                },
+            )),
+        )))
+        .await
+        .expect("a sync with an empty template is still answered");
+
+        let order = || {
+            HostOrder::from_intent(
+                "MES-EMPTY",
+                OrderIntent::JobTemplate {
+                    template_id: "EMPTY".to_owned(),
+                    bindings: std::collections::BTreeMap::new(),
+                },
+            )
+        };
+        let verdict = |previous: Option<Uuid>| {
+            let host = host.clone();
+            async move {
+                tokio::time::timeout(Duration::from_secs(2), async {
+                    loop {
+                        if let Some(report) = host.status_of("MES-EMPTY")
+                            && Some(report.order_id) != previous
+                        {
+                            return report;
+                        }
+                        tokio::time::sleep(Duration::from_millis(10)).await;
+                    }
+                })
+                .await
+                .expect("a verdict within 2s")
+            }
+        };
+
+        host.submit(order());
+        let first = verdict(None).await;
+        assert_eq!(first.state, HostOrderState::Rejected, "{first:?}");
+        assert_eq!(first.reason, Some(HostRejectionReason::UnknownJobTemplate));
+
+        // A refusal frees the id: the resend is judged afresh, not as a duplicate.
+        host.submit(order());
+        let second = verdict(Some(first.order_id)).await;
+        assert_eq!(second.state, HostOrderState::Rejected, "{second:?}");
+        assert_eq!(second.reason, Some(HostRejectionReason::UnknownJobTemplate));
+    }
+
+    #[test]
+    fn a_template_without_steps_is_not_installed() {
+        let registry = templates_from_configs(vec![
+            JobTemplateConfig {
+                template_id: "EMPTY".to_string(),
+                steps: Vec::new(),
+            },
+            JobTemplateConfig {
+                template_id: "T1".to_string(),
+                steps: vec![probe_proto::order::OrderStep {
+                    kind: probe_proto::order::StepKind::StepMove as i32,
+                    target: "A".to_string(),
+                }],
+            },
+        ])
+        .expect("the set is answered");
+        assert_eq!(registry.len(), 1, "only the usable template is held");
     }
 
     /// `InitFleet` and `SyncFleet` land on one path: what the start delivered is

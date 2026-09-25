@@ -5727,9 +5727,10 @@ mod tests {
         );
     }
 
-    /// An order the fleet took in but could not stand up (here a delivered
-    /// template with no steps, which plans no mission) still ends in a report
-    /// under the id the intake minted — never silence (ADR-077).
+    /// An order the fleet took in but could not stand up still ends in a report
+    /// under the id the intake minted — never silence (ADR-077). A registry
+    /// holding a template with no steps stands in for such a fault; the wire
+    /// does not install one.
     #[test]
     fn an_order_that_cannot_be_stood_up_is_reported_failed() {
         use probe_host_interface::{HostOrder, OrderIntent};
