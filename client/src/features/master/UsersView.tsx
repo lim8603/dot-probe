@@ -842,7 +842,6 @@ export default function UsersView() {
       <MasterDetailLayout
         placeholder={{
           title: t('users.detail.placeholderTitle'),
-          description: t('users.detail.placeholderDescription'),
         }}
         list={
           <CrudTable

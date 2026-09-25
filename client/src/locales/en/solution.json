@@ -37,8 +37,7 @@
       "readonlyViewer": "Read-only — you do not have edit permission",
       "pinnedBy": "{{count}} pin(s)",
       "referencedHint": "A solution references this pack, so it cannot be deleted",
-      "placeholderTitle": "Select a work instruction",
-      "placeholderDescription": "Pick a work instruction on the left to review its steps and approval state."
+      "placeholderTitle": "Select a work instruction"
     },
     "versions": {
       "title": "Work instruction versions"
@@ -95,7 +94,6 @@
     },
     "detail": {
       "placeholderTitle": "Select an organization",
-      "placeholderDescription": "Select an organization on the left to see its location, description and the data that carries it.",
       "dataTitle": "Data in this organization",
       "dataError": "Could not load reference counts"
     },
@@ -250,7 +248,6 @@
     },
     "detail": {
       "placeholderTitle": "Select an equipment type",
-      "placeholderDescription": "Pick a type on the left to see its specs and the units registered under it.",
       "updatedAt": "Updated",
       "systemLocked": "A generic (system) type cannot be edited",
       "on": "On",
@@ -366,7 +363,6 @@
     "filterPlaceholder": "Search by name…",
     "detail": {
       "placeholderTitle": "Select a user",
-      "placeholderDescription": "Pick a user on the left to review their account details and the permissions their role grants.",
       "updatedAt": "Updated",
       "failedLogins": "Failed logins",
       "lockedUntil": "Locked until",
@@ -506,8 +502,7 @@
       "slots": "Payload slots",
       "noSlots": "No payload slots — this model carries nothing",
       "updatedAt": "Updated",
-      "placeholderTitle": "Select a model",
-      "placeholderDescription": "Pick a robot model on the left to see its attributes and units."
+      "placeholderTitle": "Select a model"
     },
     "form": {
       "createTitle": "Add robot model",
@@ -668,7 +663,6 @@
       "organization": "Owner organization",
       "references": "Referencing solutions",
       "placeholderTitle": "Select a protocol",
-      "placeholderDescription": "Select a protocol on the left to see its stage sequence and signal map.",
       "clone": "Clone",
       "referencedHint": "Referenced by {{count}} solution(s) — cannot be deleted",
       "systemDeleteHint": "Standard templates cannot be deleted",
@@ -847,8 +841,7 @@
       "weight": "Weight",
       "volume": "Volume",
       "material": "Material",
-      "placeholderTitle": "Select a payload",
-      "placeholderDescription": "Pick a payload type on the left to see its specification and tracked items."
+      "placeholderTitle": "Select a payload"
     },
     "form": {
       "createTitle": "Add payload type",
@@ -939,7 +932,6 @@
       "running": "Cannot delete while running — stop it first"
     },
     "detailPlaceholderTitle": "Pick a solution",
-    "detailPlaceholderDescription": "Choose one on the left to see its composition, robot assignment and gate here",
     "columns": {
       "name": "Name"
     },
@@ -1256,7 +1248,6 @@
     "detail": {
       "sourceType": "Source type",
       "placeholderTitle": "Select a background",
-      "placeholderDescription": "Pick a background on the left to review its coordinate system and published version lineage.",
       "sourceFile": "Source file",
       "crs": "Coordinate system",
       "origin": "Origin",
@@ -1555,7 +1546,6 @@
     "detail": {
       "export": "Export",
       "placeholderTitle": "Select a job template",
-      "placeholderDescription": "Pick a job template on the left to review the step order of its mission skeleton.",
       "updatedAt": "Updated",
       "slots": "Slots the order fills",
       "slotKindNode": "node",
@@ -1789,7 +1779,6 @@
       },
       "filterPlaceholder": "Search by name…",
       "placeholderTitle": "Select a package",
-      "placeholderDescription": "Pick a package to review its target, release history, and install count.",
       "manufacturer": "Manufacturer",
       "supportedOs": "Supported OS",
       "drillTitle": "From this package",
@@ -1817,7 +1806,6 @@
         "signature": "Signature"
       },
       "placeholderTitle": "Select a release",
-      "placeholderDescription": "A published release never changes. To alter its contents, add a new version.",
       "allVerified": "All signatures verified",
       "drillTitle": "Where this release runs",
       "drillInstances": "View installs",
@@ -1830,7 +1818,6 @@
       "viewDiscovery": "Discovered",
       "searchPlaceholder": "Find by host, machine name, or address",
       "placeholderTitle": "Select an install",
-      "placeholderDescription": "Pick an install to check its status, start or stop it, or install onto its host.",
       "columns": {
         "host": "Organization · Host",
         "kind": "Kind",
@@ -1882,7 +1869,6 @@
       "registered": "Registered",
       "unregistered": "Unregistered",
       "pickTitle": "Choose a host to register",
-      "pickDescription": "Pick a discovered host on the left, then set its name, kind, machine, and organization to register it as an install.",
       "hostName": "Name",
       "hostNameHelp": "The host name the agent reported. Cloned machines may report the same name, so tell them apart here.",
       "robot": "Robot",

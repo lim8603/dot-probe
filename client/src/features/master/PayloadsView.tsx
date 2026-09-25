@@ -359,7 +359,6 @@ export default function PayloadsView() {
       <MasterDetailLayout
         placeholder={{
           title: t('payloads.detail.placeholderTitle'),
-          description: t('payloads.detail.placeholderDescription'),
         }}
         list={
           <CrudTable

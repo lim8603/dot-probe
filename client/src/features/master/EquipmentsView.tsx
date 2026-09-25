@@ -593,7 +593,6 @@ export default function EquipmentsView() {
         aside={asideAsDrawer ? null : unitCard}
         placeholder={{
           title: t('equipments.detail.placeholderTitle'),
-          description: t('equipments.detail.placeholderDescription'),
         }}
         list={
           <CrudTable

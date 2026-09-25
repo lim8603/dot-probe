@@ -390,7 +390,6 @@ export default function BackgroundsView() {
       <MasterDetailLayout
         placeholder={{
           title: t('backgrounds.detail.placeholderTitle'),
-          description: t('backgrounds.detail.placeholderDescription'),
         }}
         list={
           <CrudTable

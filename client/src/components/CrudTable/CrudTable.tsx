@@ -16,7 +16,6 @@ import { fs } from '../../theme/tokens';
 declare module '@mui/x-data-grid' {
   interface NoRowsOverlayPropsOverrides {
     title?: string;
-    description?: ReactNode;
   }
 }
 
@@ -132,8 +131,6 @@ export interface CrudTableProps<T extends { id: string | number }> {
    * (`useCrudGridModels` fills this in).
    */
   narrowed?: boolean;
-  /** Empty-state description, passed to the no-rows overlay. The current overlay shows only the title. */
-  emptyDescription?: ReactNode;
   /** Count badge next to the title: how big the list is has to sit next to the title to be read. */
   titleBadge?: number;
   /** One slot right of the title, where the page guide "?" (`PageGuide`) goes. */
@@ -157,7 +154,7 @@ export interface CrudTableProps<T extends { id: string | number }> {
  * after installation; attached per view, some would always be left blank. It is a single faint
  * line; the "+ Add" next to it says what to do next.
  */
-function CrudNoRows({ title }: { title?: string; description?: ReactNode }) {
+function CrudNoRows({ title }: { title?: string }) {
   const { t } = useTranslation('common');
   return (
     <Typography variant="body2" sx={{ p: 3, textAlign: 'center', fontWeight: 600, color: 'probe.textFaint' }}>
@@ -193,7 +190,6 @@ export default function CrudTable<T extends { id: string | number }>({
   onRowClick,
   selectedRowId,
   emptyTitle,
-  emptyDescription,
   narrowed = false,
   titleBadge,
   titleAdornment,
@@ -347,7 +343,7 @@ export default function CrudTable<T extends { id: string | number }>({
           disableRowSelectionOnClick
           autoHeight={!fillHeight}
           slots={{ noRowsOverlay: CrudNoRows }}
-          slotProps={{ noRowsOverlay: { title: narrowed ? t('empty.filtered') : emptyTitle, description: emptyDescription } }}
+          slotProps={{ noRowsOverlay: { title: narrowed ? t('empty.filtered') : emptyTitle } }}
           onRowClick={onRowClick ? (params) => onRowClick(params.id) : undefined}
           getRowClassName={(params) =>
             selectedRowId != null && params.id === selectedRowId ? 'crud-row--selected' : ''

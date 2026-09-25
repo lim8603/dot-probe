@@ -333,7 +333,6 @@ export default function AgentDiscoveryPanel({ head, onApproved }: Props) {
     <MasterDetailLayout
       placeholder={{
         title: t('software.discovery.pickTitle'),
-        description: t('software.discovery.pickDescription'),
       }}
       list={
         <Stack spacing={1} sx={{ flex: 1, minHeight: 0, px: 1, py: 1 }}>

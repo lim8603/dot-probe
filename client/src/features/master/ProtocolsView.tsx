@@ -423,7 +423,6 @@ export default function ProtocolsView() {
       <MasterDetailLayout
         placeholder={{
           title: t('protocols.detail.placeholderTitle'),
-          description: t('protocols.detail.placeholderDescription'),
         }}
         list={
           <CrudTable

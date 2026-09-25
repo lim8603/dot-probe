@@ -166,7 +166,6 @@ export default function SwPackagesPanel({ scope, onDrill }: SwPanelProps) {
       <MasterDetailLayout
         placeholder={{
           title: t('software.packages.placeholderTitle'),
-          description: t('software.packages.placeholderDescription'),
         }}
         list={
           <CrudTable

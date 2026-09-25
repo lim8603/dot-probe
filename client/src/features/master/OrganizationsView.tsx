@@ -284,7 +284,6 @@ export default function OrganizationsView() {
       <MasterDetailLayout
         placeholder={{
           title: t('organizations.detail.placeholderTitle'),
-          description: t('organizations.detail.placeholderDescription'),
         }}
         list={
           <CrudTable

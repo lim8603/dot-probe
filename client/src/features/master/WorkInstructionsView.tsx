@@ -105,7 +105,6 @@ export default function WorkInstructionsView() {
       <MasterDetailLayout
         placeholder={{
           title: t('workInstructions.detail.placeholderTitle'),
-          description: t('workInstructions.detail.placeholderDescription'),
         }}
         list={
           <CrudTable

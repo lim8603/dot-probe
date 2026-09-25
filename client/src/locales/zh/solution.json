@@ -37,8 +37,7 @@
       "readonlyViewer": "只读 — 您没有编辑权限",
       "pinnedBy": "固定 {{count}}",
       "referencedHint": "有解决方案引用此指导书，无法删除",
-      "placeholderTitle": "请选择作业指导书",
-      "placeholderDescription": "在左侧列表中选择作业指导书，即可查看步骤与审批状态。"
+      "placeholderTitle": "请选择作业指导书"
     },
     "versions": {
       "title": "作业指导书版本"
@@ -95,7 +94,6 @@
     },
     "detail": {
       "placeholderTitle": "请选择组织",
-      "placeholderDescription": "在左侧列表中选择组织，即可查看位置、说明及归属该组织的数据。",
       "dataTitle": "该组织的数据",
       "dataError": "无法加载引用数量"
     },
@@ -250,7 +248,6 @@
     },
     "detail": {
       "placeholderTitle": "请选择设备类型",
-      "placeholderDescription": "在左侧列表中选择类型，即可查看其规格和以该类型登记的个体。",
       "updatedAt": "更新日期",
       "systemLocked": "通用（系统提供）类型不可修改",
       "on": "启用",
@@ -366,7 +363,6 @@
     "filterPlaceholder": "按名称搜索…",
     "detail": {
       "placeholderTitle": "请选择用户",
-      "placeholderDescription": "在左侧列表中选择用户，即可查看账户信息及其角色所具备的权限。",
       "updatedAt": "更新日期",
       "failedLogins": "登录失败次数",
       "lockedUntil": "锁定至",
@@ -506,8 +502,7 @@
       "slots": "载货位",
       "noSlots": "无载货位 — 该型号不承载物料",
       "updatedAt": "更新日期",
-      "placeholderTitle": "请选择型号",
-      "placeholderDescription": "在左侧列表中选择机器人型号，即可查看属性与个体。"
+      "placeholderTitle": "请选择型号"
     },
     "form": {
       "createTitle": "添加机器人型号",
@@ -668,7 +663,6 @@
       "organization": "所属组织",
       "references": "引用的方案",
       "placeholderTitle": "请选择协议",
-      "placeholderDescription": "在左侧列表选择协议后，可查看阶段序列与信号位。",
       "clone": "复制",
       "referencedHint": "有 {{count}} 个方案正在引用，无法删除",
       "systemDeleteHint": "标准模板不可删除",
@@ -847,8 +841,7 @@
       "weight": "重量",
       "volume": "体积",
       "material": "材质",
-      "placeholderTitle": "请选择载荷",
-      "placeholderDescription": "在左侧列表中选择载荷类型，即可查看规格与个体列表。"
+      "placeholderTitle": "请选择载荷"
     },
     "form": {
       "createTitle": "添加载荷类型",
@@ -939,7 +932,6 @@
       "running": "运行中无法删除 — 请先停止"
     },
     "detailPlaceholderTitle": "请选择解决方案",
-    "detailPlaceholderDescription": "在左侧列表中选择后，这里显示构成 · 机器人分配 · 闸门",
     "columns": {
       "name": "名称"
     },
@@ -1256,7 +1248,6 @@
     "detail": {
       "sourceType": "来源类型",
       "placeholderTitle": "请选择背景",
-      "placeholderDescription": "在左侧列表中选择背景，即可查看坐标系与已发布版本谱系。",
       "sourceFile": "原始文件",
       "crs": "坐标系",
       "origin": "原点",
@@ -1555,7 +1546,6 @@
     "detail": {
       "export": "导出",
       "placeholderTitle": "请选择作业模板",
-      "placeholderDescription": "在左侧列表中选择作业模板，即可查看其任务骨架的步骤顺序。",
       "updatedAt": "更新日期",
       "slots": "由订单填充的位点",
       "slotKindNode": "节点",
@@ -1789,7 +1779,6 @@
       },
       "filterPlaceholder": "按名称搜索…",
       "placeholderTitle": "请选择软件包",
-      "placeholderDescription": "选择一个软件包即可查看其分类、版本历史与安装数量。",
       "manufacturer": "制造商",
       "supportedOs": "支持的操作系统",
       "drillTitle": "从此软件包查看",
@@ -1817,7 +1806,6 @@
         "signature": "签名"
       },
       "placeholderTitle": "请选择版本",
-      "placeholderDescription": "已发布的版本不会改变。若要修改内容，请添加新版本。",
       "allVerified": "签名全部已验证",
       "drillTitle": "该版本运行位置",
       "drillInstances": "查看安装",
@@ -1830,7 +1818,6 @@
       "viewDiscovery": "发现",
       "searchPlaceholder": "按主机、设备名称或地址查找",
       "placeholderTitle": "请选择安装",
-      "placeholderDescription": "选择一个安装实例，即可对其主机执行状态查询、启动、停止与安装。",
       "columns": {
         "host": "组织 · 主机",
         "kind": "分类",
@@ -1882,7 +1869,6 @@
       "registered": "已登记",
       "unregistered": "未登记",
       "pickTitle": "请选择要登记的主机",
-      "pickDescription": "在左侧选择已发现的主机，指定名称、分类、设备与组织后登记为安装。",
       "hostName": "名称",
       "hostNameHelp": "agent 上报的主机名。克隆出的机器可能名称相同，请在此区分。",
       "robot": "机器人",

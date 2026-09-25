@@ -706,7 +706,6 @@ export default function RobotsView() {
       <MasterDetailLayout
         placeholder={{
           title: t('robots.detail.placeholderTitle'),
-          description: t('robots.detail.placeholderDescription'),
         }}
         list={
           <CrudTable

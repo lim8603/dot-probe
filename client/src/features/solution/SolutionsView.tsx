@@ -339,7 +339,6 @@ export default function SolutionsView() {
       <MasterDetailLayout
         placeholder={{
           title: t('solutions.detailPlaceholderTitle'),
-          description: t('solutions.detailPlaceholderDescription'),
         }}
         list={
           <CrudTable

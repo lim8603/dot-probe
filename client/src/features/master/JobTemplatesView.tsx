@@ -348,7 +348,6 @@ export default function JobTemplatesView() {
       <MasterDetailLayout
         placeholder={{
           title: t('jobTemplates.detail.placeholderTitle'),
-          description: t('jobTemplates.detail.placeholderDescription'),
         }}
         list={
           <CrudTable
