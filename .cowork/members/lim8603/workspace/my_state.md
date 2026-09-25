@@ -11,8 +11,8 @@
 | 이름 | lim8603 |
 | 역할 (Role ID) | Master (프로젝트 오너) · solo(Forge/Lux/Sage 겸임) |
 | 활성 Milestone | MS-007 Solution Client · MS-005 Fleet · MS-008 오더 · SW 축 — 현황 = [project_state.md](../../../06_evolution/project_state.md) §핵심 필드 |
-| 마지막 갱신일 | 2026-09-25 (#216 마감) |
-| 참조 세션 로그 | session_2026-09-25_003.md (#216) · session_2026-09-25_002.md (#215) · session_2026-09-25_001.md (#214) |
+| 마지막 갱신일 | 2026-09-26 (#217 마감) |
+| 참조 세션 로그 | session_2026-09-25_004.md (#217) · session_2026-09-25_003.md (#216) · session_2026-09-25_002.md (#215) |
 
 ---
 
@@ -22,7 +22,7 @@
 
 | Task ID | 제목 | 상태 | 블로커 |
 |---------|------|------|--------|
-| TASK-169 | 운반물 보유 잠금 = PROP-007 구현 | Planned (#216 재정의) | 없음 — 다음 세션 첫 작업 |
+| TASK-169 | 운반물 보유 잠금 = PROP-007 구현 | In Progress (#217) — S0(ADR-077 원장) Done | 재개 커서 Master 확인 · 그 뒤 S1 |
 | PROP-003 | 프로토콜 적합 · 배선 공백 (D1~D5 구현) | In Progress (#216) — 남은 것 = 정지 순서 둘째 조각(에이전트 우회) · 콘솔 표시 | 에이전트 하트비트 · 관제 SW 목록(Master 계획) |
 | TASK-192 | 서버 발 문구 다국어화 (ADR-076) | Planned (#213 신설) | 없음 — PROP-003 뒤 |
 | TASK-191 | 자가 등록 + 관리자 활성화 | Planned (#212 신설) | 없음 — Plan → Approve 부터 |
@@ -37,11 +37,11 @@
 
 ## 다음 시작점
 
-- **TASK-169 = PROP-007 구현 + ADR-035 나머지 재논의**(증거 사다리 · 최저 등급 정책 · 신원 축도 함께 — Master Q4) — Fleet 예외 대기(원인이 붙은 보류 · 짐 유무 판단) + 로봇 잠금 → 상위 보고 짐 위치 칸(포트 > 설비 > 기타 · 늘) · 옵션 셋 → 이번 세션 두 경로(복원 실패 · IMMEDIATE)를 짐 유무로 가르기 → 콘솔 화면 디자인 요청(Master 확인 후). 근거 = [PROP-007](../proposals/PROP-007_payload_exception_resolution.md).
-- **리뷰 005 처리**(Sage GPT-6 · Master 직접 지시 · Rust 테스트 R1~R21) — 지적마다 읽기 전용 검증 → 실결함만 테스트 먼저.
-- PROP-003 정지 순서 둘째 조각(에이전트 우회) · REQ-003 · 004 · 005 보고서 반입.
-- 그 뒤 **TASK-192** · **TASK-191**(Plan → Approve 부터).
-- 미푸시 커밋은 **10/1 리셋 뒤** 첫 푸시로(마커 없이) · 그때 `.github/` 미검증 변경 확인 · `develop` 의 upstream 추적 설정이 비어 있다(`-u origin develop`).
+- **⓪ Master 확인 — 스트림 재개 커서**(`StreamOrderStatus` 에 원장 `seq` · 재접속 때 「이 번호 뒤부터」 · proto 필드 추가 비파괴 — 권고). 근거 = [TASK-169_design.md](../../../04_implementation/tasks/TASK-169_design.md) §8 「S0 뒤 남은 것」.
+- **S0 뒤 정리** — `FleetCore.event_log` 무한 증가 · Solution `map_versions` 병렬 경합 · `OrderReceived` sim 시각.
+- **TASK-169 S1** — 미션이 끝나는 한 곳에서 짐 판단 · 예외 대기 · 로봇 잠금 · `EndReason`(설계 §1~§3). 콘솔 디자인 요청은 Master 확인 뒤.
+- PROP-003 정지 순서 둘째 조각(에이전트 우회) · REQ-003 · 004 · 005 반입 → TASK-192 · TASK-191.
+- 로컬: `probe-timescale`(5433)이 떠 있어야 원장 경로 · 서버 exe 는 `serve,insecure-plaintext` 로 다시 빌드 뒤 `-Plaintext -NoBuild` · `target/s0e`(14 GB)는 Master 판단 대기.
 
 ## 이월 항목 (개인)
 
@@ -50,7 +50,7 @@
 
 ## 참조 세션 로그
 
+- [session_2026-09-25_004.md](session_logs/session_2026-09-25_004.md) (#217) — 리뷰 005 처리 · TASK-169 설계 확정 · 「오더를 잃지 않는다」 · PROP-005 승인 · ADR-077 · S0 여섯 조각 Done
 - [session_2026-09-25_003.md](session_logs/session_2026-09-25_003.md) (#216) — PROP-003 막힘 판별 · ADR-051 Am.1 · D2 C3a · C3b · D5 정지 순서 본체 · REQ-005 · PROP-007 승인 · TASK-169 재정의
 - [session_2026-09-25_002.md](session_logs/session_2026-09-25_002.md) (#215) — dot-cowork 1.5.1 · Gemini 리뷰 001 · `review.py` 왕복 · PROP-003 B1 · B2 · D1~D5 결정 · D5 · D1 · D3 · D4 · D2 C1 · C2 · 리뷰 002~004 처리 · REQ-001~004
-- [session_2026-09-25_001.md](session_logs/session_2026-09-25_001.md) (#214) — 디자인 회신 26~28 · TASK-190 S5~S7 Done · 곁가지 결함 · PROP-003 보안 셋 · ADR-053 개정 · PROP-002~006 커밋 · PROP-006 리뷰 클론 구축
 - 그 이전 = [state_archive.md §세션 색인](../../../06_evolution/state_archive.md#세션-색인)

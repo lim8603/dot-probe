@@ -61,6 +61,7 @@
 
 | # | 날짜 | 무엇을 했나 (한 줄) | 원문 (state_archive 절) | 세션 로그 |
 |---|---|---|---|---|
+| #217 | 2026-09-26 | 푸시 · 리뷰 005 처리(실결함 10 · 공백 11) · TASK-169 설계 확정 · 최상위 원칙 「오더를 잃지 않는다」 → PROP-005 승인 · ADR-077(관제 TimescaleDB 원장 · 적고 나서 수락 · outbox · Redis 는 커밋된 행만) · S0 여섯 조각 Done(재시작 복원 · 보존 90일 · 노출 기한 벽시계) · 곁가지(중복 덮어쓰기 · Dropped 침묵 · 빈 양식 / 빈 target InitFleet 거절 · order-sim id 재사용) · 승격 게이트 `job_templates_have_steps` | `## #217 하베스트 이관분` | session_2026-09-25_004.md |
 | #216 | 2026-09-25 | PROP-003 막힘 판별(사라진 로봇에 묶인 복원 미션 → ADR-051 Am.1) · 로컬 스택 저장소 비움 · D2 C3a(`off_graph` · 로봇 크기) · C3b(교체 전 이동) · D5 정지 순서 본체(ADR-070 Am.3 · `Stopping` · `FleetReleased` · `confirm-stop`) · REQ-005 · PROP-007 Approved(짐을 든 채 멈춘 주문 = 예외 대기 · ADR-035 재논의 1차) · TASK-169 재정의 | `## #216 하베스트 이관분` | session_2026-09-25_003.md |
 | #215 | 2026-09-25 | dot-cowork 1.5.1 · Gemini 리뷰 001 · `review.py` 왕복 · 규칙 30 개정 · PROP-003 B1 · B2 · 결정 D1~D5 · D5 계약 정리 · D1 운영 중 동기화 · D3 채널 capability · D4 OTA 이어받기 · D2 월드 인계 C1 · C2(예약 교체 · `/world`) · 리뷰 002~004 처리(401 복구 · 외부 바인드 CA 필수 · SW 업데이트 콘솔 전용) · REQ-001~004 | `## #215 하베스트 이관분` | session_2026-09-25_002.md |
 | #214 | 2026-09-25 | 디자인 회신 26~28 반입 · TASK-190 S5~S7 → Done(client 주석 영문 · i18n 5곳 · 한글 10,733 → 0 · 추적 2,020 → 0 · 분량 +1.3% · Sonnet 독립 표본 검토 29/32) · 곁가지 결함(알람 해제 건수 · e2e 가 tsc 밖 · 목록 100건 절단 약 30곳) · PROP-003 보안 셋(A1 SW 주문 Administrator · A2 브로커 mTLS 필수 · A3 agent 다운로드 TLS) · ADR-053 개정 · ADR-040 #180 개정 기록 · PROP-002~006 커밋 · PROP-006 리뷰 클론 구축(Master) · B87 · B88 | `## #214 하베스트 이관분` | session_2026-09-25_001.md |
@@ -4964,3 +4965,21 @@ up -d postgres` → `probe_solution_test` DB 생성 → `TEST_DATABASE_URL=... P
 ### AI 핸드오프 메모 — #215 (원문 보존)
 
 - **#215 (2026-09-25)** — PROP-003 D2 C2 까지 커밋(`8eb7bb7a`). **다음 세션은 「다음 시작점」 ① 부터**: 로컬 스택(`deploy/run-local-stack.ps1`, mTLS) → 라이브 솔루션 `demo-1층-운영` stop/start → `GET /world` 의 막는 미션 판정. 스택은 내렸다. D2 C3 설계는 PROP-003 「W2-b 구체안」에 확정돼 있다. 리뷰 클론 보고서는 SessionStart 훅의 `review.py pull` 이 가져온다(REQ-003 · REQ-004 대기). Bash heredoc 안에서 Rust 문자열 줄 이음을 쓰지 말 것(Write 로 만든 스크립트나 Edit).
+
+## #217 하베스트 이관분 (2026-09-26 · R1 — `project_state.md` 스트림 최근 3세션 = #217 · #216 · #215 유지 · 결정 최근 3 = #217 · #216 · #215 유지 · append-only)
+
+### 현재 작업 스트림 — #214 한 줄 (원문 보존)
+
+- **#214** — 디자인 회신 26~28 반입 · archive(열린 것 0) · `MONO_FONT` = 토큰 · **TASK-190 S5~S7 Done → Task Done**(client 전체 · 레인 여덟 · S6 i18n 5곳 · S7 측정 + Sonnet 독립 표본 검토 · CI 워크플로 주석 · ADR-040 #180 개정 기록) · 주석 정리가 드러낸 결함 수정(알람 해제가 건수에 섞임 · e2e 가 tsc 밖 · 목록 100건 절단 약 30곳 · 편집기 배경 툴팁 해시) · **PROP-003 보안 셋**(A1 SW 업데이트 주문 = Administrator · A2 MQTT 브로커 TLS 누락 시 기동 거부 · A3 agent 다운로드 TLS 경로) · B87 · B88
+
+### 최근 승인된 결정 — #214 (원문 보존)
+
+**#214 (2026-09-25)**: **Fleet SW 업데이트 주문 = Administrator 이상**(Solution 호스트 설치 가드와 같은 역할 · 화면 권한 `solution:write` 재사용 · 권한 없으면 SW 탭 숨김 · 운반 · 이동 · 작업양식은 operator) · **ADR-053 개정 — TLS 빌드의 conduit 브로커는 mTLS 필수**(재료 하나라도 없으면 기동 거부) · **PROP-006 승인 · 구축**(Master — 다른 회사 모델이 별도 클론에서 리뷰만 하는 Sage 좌석) · 새 PROP 은 커밋만 하고 검토는 TASK-190 뒤(Master).
+
+### AI 핸드오프 메모 — #216 (원문 보존)
+
+- **#216 (2026-09-25)** — PROP-003 D2 · D5 본체까지 커밋(`3f44c636` 무렵) · PROP-007 승인(`ad5a8bd3`). **다음 세션은 TASK-169(= PROP-007 구현)부터**: Fleet 예외 대기(원인이 붙은 보류 · 짐 유무 판단 = 집하 전 없음 / 집하 뒤 하역 전 로봇 위 / 도중 모름) + 로봇 잠금 → 상위 보고 짐 위치 칸(늘) · 옵션 셋 → 이번 세션 두 경로(복원 실패 · IMMEDIATE)를 짐 유무로 가르기 → 콘솔 화면 디자인 요청(Master 확인 후). 리뷰 005(Sage GPT-6)는 미처리. 스택은 내렸다.
+
+### 이월 백로그 표 — B82 (종결 #217, 원문 보존)
+
+| **B82** | **`FleetCore.missions` 가 정리되지 않는다** — 넣기만 하고 지우는 곳이 없다(`fleet_core.rs`). 결과: ① `FLEET_PERSIST_PATH` 를 켜면 매 틱 전체 미션을 JSON 으로 **틱 스레드에서 동기 저장**하고 크기가 끝없이 는다 ② `finish_tick` · `find_task_mut` · `mission_of_task` 가 매 틱 O(전체 미션) ③ 끝난 태스크 · 미션의 로봇 바인딩이 다시 심긴다. 필요 = 끝난 미션의 보존 · 정리 규칙(Live Rewind 기록과의 관계) + 저장을 틱 밖으로. **같은 축(#215 리뷰 002 R4)**: 호스트 큐의 주문 상태 맵(`host_queue.rs` `status`)도 종결 주문을 지우지 않고, 구독 · Lagged 복구마다 전량을 복제한다 — 지우면 상위 시스템 `GetOrderStatus` · 대사가 그 주문을 못 찾으므로 보존 기간 · 상한을 미션과 함께 정한다 | 장시간 운전 · 영속화 사용 전 | #213 |
