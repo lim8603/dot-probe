@@ -61,6 +61,7 @@
 
 | # | 날짜 | 무엇을 했나 (한 줄) | 원문 (state_archive 절) | 세션 로그 |
 |---|---|---|---|---|
+| #216 | 2026-09-25 | PROP-003 막힘 판별(사라진 로봇에 묶인 복원 미션 → ADR-051 Am.1) · 로컬 스택 저장소 비움 · D2 C3a(`off_graph` · 로봇 크기) · C3b(교체 전 이동) · D5 정지 순서 본체(ADR-070 Am.3 · `Stopping` · `FleetReleased` · `confirm-stop`) · REQ-005 · PROP-007 Approved(짐을 든 채 멈춘 주문 = 예외 대기 · ADR-035 재논의 1차) · TASK-169 재정의 | `## #216 하베스트 이관분` | session_2026-09-25_003.md |
 | #215 | 2026-09-25 | dot-cowork 1.5.1 · Gemini 리뷰 001 · `review.py` 왕복 · 규칙 30 개정 · PROP-003 B1 · B2 · 결정 D1~D5 · D5 계약 정리 · D1 운영 중 동기화 · D3 채널 capability · D4 OTA 이어받기 · D2 월드 인계 C1 · C2(예약 교체 · `/world`) · 리뷰 002~004 처리(401 복구 · 외부 바인드 CA 필수 · SW 업데이트 콘솔 전용) · REQ-001~004 | `## #215 하베스트 이관분` | session_2026-09-25_002.md |
 | #214 | 2026-09-25 | 디자인 회신 26~28 반입 · TASK-190 S5~S7 → Done(client 주석 영문 · i18n 5곳 · 한글 10,733 → 0 · 추적 2,020 → 0 · 분량 +1.3% · Sonnet 독립 표본 검토 29/32) · 곁가지 결함(알람 해제 건수 · e2e 가 tsc 밖 · 목록 100건 절단 약 30곳) · PROP-003 보안 셋(A1 SW 주문 Administrator · A2 브로커 mTLS 필수 · A3 agent 다운로드 TLS) · ADR-053 개정 · ADR-040 #180 개정 기록 · PROP-002~006 커밋 · PROP-006 리뷰 클론 구축(Master) · B87 · B88 | `## #214 하베스트 이관분` | session_2026-09-25_001.md |
 | #213 | 2026-09-24 | TASK-189 종료(B76) · TASK-190 계획 · 주석 규칙 스킬 · 판정기/lint 도구 · S0~S4(백엔드 전체 주석 영문 · 사실 교정 약 600 · 실결함 약 35 수정) · ADR-076 · Master 결정(마지막 Administrator 가드 · 활동 이력) · B77~B86 | `## #213 하베스트 이관분` | session_2026-09-24_001.md |
@@ -4949,3 +4950,17 @@ up -d postgres` → `probe_solution_test` DB 생성 → `TEST_DATABASE_URL=... P
 ### AI 핸드오프 메모 — #214 (원문 보존)
 
 - **#214 (2026-09-25)** — TASK-190 Done(S5~S7) · PROP-003 보안 셋 수정 · PROP-006 리뷰 클론 구축(Master). **다음 세션은 PROP-002~005 Master 검토부터**(`members/lim8603/proposals/` · 데스크톱 논의 세션 작성 · PROP-003 의 B1 · B2 는 결정 불필요 즉시 수정 권고, D1~D5 는 결정). 리뷰 클론(`D:\GitHub\lim8603\dot-probe-review`)의 `_reviews/` 에 결과가 오면 PROP-006 「처리 결과」의 반입 절차대로(복사 → 지적마다 읽기 전용 판정 → 실결함만 테스트 먼저 실패 확인 → 「처리」 절 → 원본 삭제) · 첫 회차 실행 모델을 Sage `profile.md` 에. `comment_lint.py` 는 이제 `#` 주석 파일(ps1 · yml · toml)도 본다 — 새 주석은 영문 · 추적 흔적 없이(스킬 `code-comments`). e2e 서버는 모두 내렸다.
+
+## #216 하베스트 이관분 (2026-09-25 · R1 — `project_state.md` 스트림 최근 3세션 = #216 · #215 · #214 유지 · 결정 최근 3 = #216 · #215 · #214 유지 · append-only)
+
+### 현재 작업 스트림 — #213 한 줄 (원문 보존)
+
+- **#213** — TASK-189 종료(B76) · TASK-190 계획 · 스킬 `code-comments` · 도구(판정기 · lint · recomment) · **S0~S4 Done**(core · ports · plugins · proto · agent · robot · order-sim · deploy · fleet · solution · 루트 TOML — 사실 교정 약 600건) · 주석 정리가 드러낸 **실결함 약 35건 수정**(conduit 로봇 영구 busy · 틱 멈춤 · 재업로드 파일 삭제 · 설치본 칸 소실 · 같은 버전 재설치 등) · Master 결정 둘(마지막 Administrator 가드 · 활동 이력 범위) · B77~B86
+
+### 최근 승인된 결정 — #213 (원문 보존)
+
+**#213 (2026-09-24)**: **TASK-189 종료** — Master 디자인 검수는 B76 백로그 · **TASK-190 계획 승인**(목표 여섯 · G1~G10 · S0~S7 · 테스트 이름 · 단언 메시지 영문 G8) · **주석 규칙 = 프로젝트 스킬 `.claude/skills/code-comments/`**(`.claude/` 는 `settings.local.json` 만 제외하고 추적) · **ADR-076 서버는 코드 + 인자, 화면이 번역**(→ TASK-192 · TASK-190 에서 분리). · **밀도 A + 호출처 목록 금지**(주석) · **B79 트리거 = TASK-052**(로봇 시뮬레이터와 함께) · **마지막 Administrator 는 Developer 가 있어도 삭제 · 역할 변경 불가**(Developer = 인계 때 빠지는 공급사 자리 · 재시드와 같은 상수) · **활동 이력 = Administrator 이상 + 본인**.
+
+### AI 핸드오프 메모 — #215 (원문 보존)
+
+- **#215 (2026-09-25)** — PROP-003 D2 C2 까지 커밋(`8eb7bb7a`). **다음 세션은 「다음 시작점」 ① 부터**: 로컬 스택(`deploy/run-local-stack.ps1`, mTLS) → 라이브 솔루션 `demo-1층-운영` stop/start → `GET /world` 의 막는 미션 판정. 스택은 내렸다. D2 C3 설계는 PROP-003 「W2-b 구체안」에 확정돼 있다. 리뷰 클론 보고서는 SessionStart 훅의 `review.py pull` 이 가져온다(REQ-003 · REQ-004 대기). Bash heredoc 안에서 Rust 문자열 줄 이음을 쓰지 말 것(Write 로 만든 스크립트나 Edit).
