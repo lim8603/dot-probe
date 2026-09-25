@@ -1,5 +1,15 @@
 import { describe, expect, it } from 'vitest';
-import { robotCountOf, stateLabelKey, updateAvailable } from './solutionMeta';
+import { messageParams, robotCountOf, stateLabelKey, updateAvailable } from './solutionMeta';
+
+describe('messageParams', () => {
+  it('reads a list as a comma-separated run and keeps the rest', () => {
+    expect(messageParams({ count: 2, names: ['A', 'B'] })).toEqual({ count: 2, names: 'A, B' });
+  });
+
+  it('is empty without params', () => {
+    expect(messageParams(null)).toEqual({});
+  });
+});
 
 describe('stateLabelKey', () => {
   it('maps both axes a history entry can carry', () => {

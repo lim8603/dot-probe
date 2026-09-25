@@ -1499,6 +1499,96 @@ async fn promote_judges_declared_payloads_against_the_roster_and_counts_wait_spo
     teardown_seed(&fx.pool, &hash).await;
 }
 
+/// A declared job template with no steps plans nothing at the fleet, so it
+/// blocks promotion and says which template; given a step, it passes. The
+/// verdict carries a message code and the names, not a sentence (ADR-076).
+#[tokio::test]
+async fn promote_refuses_a_declared_job_template_without_steps() {
+    let Some(fx) = fixture().await else {
+        eprintln!("skipping: TEST_DATABASE_URL not set");
+        return;
+    };
+    let hash = seed_world_pack(&fx.pool).await;
+    let id = create_solution_on(&fx, &hash, "declares-empty-template").await;
+    let template_name = format!("jt-empty-{}", Uuid::new_v4().simple());
+    let (status, template) = send(
+        &fx.app,
+        "POST",
+        "/api/v1/job-templates",
+        Some(json!({ "name": template_name, "mission_skeleton": [] })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{template}");
+    let template_id = template["id"].as_str().unwrap().to_owned();
+    let (status, body) = send(
+        &fx.app,
+        "PUT",
+        &format!("/api/v1/solutions/{id}"),
+        Some(json!({
+            "name": "declares-empty-template",
+            "robot_assignments": common::seed_roster(&fx.pool).await,
+            "job_template_ids": [template_id],
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+
+    let (_, outcome) = send(
+        &fx.app,
+        "POST",
+        &format!("/api/v1/solutions/{id}/promote"),
+        Some(json!({})),
+    )
+    .await;
+    assert_eq!(outcome["promoted"], false, "{outcome}");
+    let blocking: Vec<&str> = outcome["gate"]["checks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|c| c["status"] == "failed" && c["severity"] == "blocking")
+        .filter_map(|c| c["key"].as_str())
+        .collect();
+    assert_eq!(blocking, ["job_templates_have_steps"], "{outcome}");
+    let verdict = check(&outcome["gate"], "job_templates_have_steps");
+    assert_eq!(verdict["status"], "failed", "{verdict}");
+    assert_eq!(verdict["severity"], "blocking");
+    assert_eq!(verdict["detail_code"], "gate.job_templates_without_steps");
+    assert_eq!(verdict["detail_params"]["names"], json!([template_name]));
+
+    let (status, body) = send(
+        &fx.app,
+        "PUT",
+        &format!("/api/v1/job-templates/{template_id}"),
+        Some(json!({
+            "name": template_name,
+            "mission_skeleton": [{ "kind": "Primitive", "action": "navigate", "target": "N1" }],
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let (_, outcome) = send(
+        &fx.app,
+        "POST",
+        &format!("/api/v1/solutions/{id}/promote"),
+        Some(json!({})),
+    )
+    .await;
+    assert_eq!(
+        check(&outcome["gate"], "job_templates_have_steps")["status"],
+        "passed",
+        "{outcome}"
+    );
+    assert_eq!(outcome["promoted"], true, "{outcome}");
+
+    sql_cleanup(&fx.pool, &[&id]).await;
+    sqlx::query("DELETE FROM job_templates WHERE id = $1")
+        .bind(Uuid::parse_str(&template_id).unwrap())
+        .execute(&fx.pool)
+        .await
+        .unwrap();
+    teardown_seed(&fx.pool, &hash).await;
+}
+
 /// Creates a draft on `hash` with `roster` and `overlay`, promotes it, and
 /// returns its id with the `battery_swap_enough` verdict.
 async fn swap_verdict(

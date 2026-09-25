@@ -1127,6 +1127,7 @@
       "links_avoid_walls": "벽 통과 링크 없음",
       "rf_port_has_protocol": "RF 포트 규약",
       "instruction_targets_resolve": "작업양식 목적지 해석",
+      "job_templates_have_steps": "작업양식 단계 있음",
       "background_assembles": "배경 핀 · 월드 IR 조립",
       "pins_resolve": "핀 해석",
       "replay": "Replay 재현",
@@ -1197,6 +1198,9 @@
       },
       "instruction_targets_resolve": {
         "pass": "작업양식의 목적지가 모두 레이아웃에 있습니다"
+      },
+      "job_templates_have_steps": {
+        "pass": "선언한 작업양식마다 실행할 단계가 있습니다"
       },
       "route_connected": {
         "pass": "모든 노드가 서로 닿습니다"
@@ -2240,6 +2244,11 @@
           }
         }
       }
+    }
+  },
+  "server": {
+    "gate": {
+      "job_templates_without_steps": "단계가 없는 작업양식 {{count}}개: {{names}} — 관제가 실행할 단계를 하나 이상 넣어야 이 작업양식으로 주문을 받을 수 있습니다"
     }
   }
 }

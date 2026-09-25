@@ -77,6 +77,7 @@ pub const TURNING_RADIUS_FITS: &str = "turning_radius_fits";
 pub const LINKS_AVOID_WALLS: &str = "links_avoid_walls";
 pub const RF_PORT_HAS_PROTOCOL: &str = "rf_port_has_protocol";
 pub const INSTRUCTION_TARGETS_RESOLVE: &str = "instruction_targets_resolve";
+pub const JOB_TEMPLATES_HAVE_STEPS: &str = "job_templates_have_steps";
 pub const PINS_RESOLVE: &str = "pins_resolve";
 pub const BACKGROUND_ASSEMBLES: &str = "background_assembles";
 pub const REPLAY: &str = "replay";
@@ -177,6 +178,11 @@ pub const CATALOG: &[CheckSpec] = &[
         GateSeverity::Blocking,
     ),
     spec_of(
+        JOB_TEMPLATES_HAVE_STEPS,
+        GateGroup::PortsInstructions,
+        GateSeverity::Blocking,
+    ),
+    spec_of(
         PINS_RESOLVE,
         GateGroup::PortsInstructions,
         GateSeverity::Blocking,
@@ -203,6 +209,17 @@ fn position(key: &str) -> usize {
         .unwrap_or(CATALOG.len())
 }
 
+/// Message codes a check's `detail_code` may carry (ADR-076). The client
+/// translates each under `server.<code>`; a test holds the locales to this list.
+pub mod detail_codes {
+    /// Declared job templates with no step the fleet can run. Params: `count`,
+    /// `names`.
+    pub const JOB_TEMPLATES_WITHOUT_STEPS: &str = "gate.job_templates_without_steps";
+
+    /// Every code above.
+    pub const ALL: &[&str] = &[JOB_TEMPLATES_WITHOUT_STEPS];
+}
+
 /// One recorded check: one element of `promotion_gates.checks`.
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct CheckResult {
@@ -210,10 +227,19 @@ pub struct CheckResult {
     pub group: GateGroup,
     pub severity: GateSeverity,
     pub status: CheckStatus,
-    /// Why it failed, or why it could not run: the actionable text.
+    /// Why it failed, or why it could not run: the actionable text. With a
+    /// `detail_code`, the English fallback for it (ADR-076).
     pub detail: Option<String>,
     /// The waiver's reason when `status == Waived`.
     pub waiver_reason: Option<String>,
+    /// Message code the screen translates `detail` from (ADR-076). Absent on
+    /// checks not yet moved to codes and on records made before them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub detail_code: Option<String>,
+    /// Named values the `detail_code` message fills in.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schema(value_type = Option<std::collections::HashMap<String, serde_json::Value>>)]
+    pub detail_params: Option<serde_json::Value>,
 }
 
 impl CheckResult {
@@ -226,6 +252,24 @@ impl CheckResult {
             status,
             detail,
             waiver_reason: None,
+            detail_code: None,
+            detail_params: None,
+        }
+    }
+
+    /// A failure told as a message code with its params, `fallback` being the
+    /// English text for logs and screens without the code (ADR-076).
+    #[must_use]
+    pub fn failed_with_code(
+        key: &'static str,
+        code: &'static str,
+        params: serde_json::Value,
+        fallback: impl Into<String>,
+    ) -> Self {
+        Self {
+            detail_code: Some(code.to_owned()),
+            detail_params: Some(params),
+            ..Self::failed(key, fallback)
         }
     }
 
@@ -295,6 +339,38 @@ pub fn sort_by_catalog(checks: &mut [CheckResult]) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// What the screen reads for the gate: every catalogue key names its row and
+    /// every detail code has its message, in all three languages (ADR-076). A
+    /// missing one shows a raw key only in that language.
+    #[test]
+    fn every_key_and_detail_code_is_translated() {
+        let root =
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../client/src/locales");
+        for lang in ["ko", "en", "zh"] {
+            let path = root.join(lang).join("solution.json");
+            let text = std::fs::read_to_string(&path)
+                .unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+            let locale: serde_json::Value = serde_json::from_str(&text).expect("locale JSON");
+            let at = |dotted: &str| {
+                dotted
+                    .split('.')
+                    .try_fold(&locale, |node, part| node.get(part))
+                    .and_then(serde_json::Value::as_str)
+                    .is_some()
+            };
+            for spec in CATALOG {
+                assert!(
+                    at(&format!("gate.checks.{}", spec.key)),
+                    "{lang}: gate.checks.{}",
+                    spec.key
+                );
+            }
+            for code in detail_codes::ALL {
+                assert!(at(&format!("server.{code}")), "{lang}: server.{code}");
+            }
+        }
+    }
 
     #[test]
     fn a_failed_blocking_check_fails_the_gate_unless_forced() {

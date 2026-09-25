@@ -85,6 +85,21 @@ export function shortHash(hash: string): string {
 }
 
 /**
+ * Interpolation values for a coded server message (ADR-076): a list reads as a
+ * comma-separated run, anything else as it came.
+ */
+export function messageParams(
+  params: Record<string, unknown> | null | undefined,
+): Record<string, unknown> {
+  return Object.fromEntries(
+    Object.entries(params ?? {}).map(([name, value]) => [
+      name,
+      Array.isArray(value) ? value.join(', ') : value,
+    ]),
+  );
+}
+
+/**
  * Display order of the gate groups, one tile per group (ADR-075). The server catalogue
  * supplies the checks.
  */

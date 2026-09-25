@@ -85,6 +85,7 @@ pub(crate) fn evaluate(inputs: &Inputs<'_>) -> Vec<CheckResult> {
     let mut out = vec![
         robots_assigned(robots),
         payload_handling_covered(inputs.payloads, inputs.payloads_missing, inputs.models),
+        job_templates_have_steps(inputs.skeletons),
     ];
     match inputs.overlay.and_then(Value::as_object) {
         None => {
@@ -708,6 +709,31 @@ fn rf_port_has_protocol(layout: &Layout<'_>) -> CheckResult {
             ),
         )
     }
+}
+
+/// A declared job template must reach the fleet with at least one step it can
+/// run: steps are read the way delivery reads them (`skeleton_steps`), so a
+/// skeleton whose steps all fail to map counts as empty. The fleet does not
+/// install such a template and refuses every order naming it.
+fn job_templates_have_steps(skeletons: &[(String, Value)]) -> CheckResult {
+    let empty: Vec<&str> = skeletons
+        .iter()
+        .filter(|(_, skeleton)| crate::fleet_client::skeleton_steps(skeleton).is_empty())
+        .map(|(name, _)| name.as_str())
+        .collect();
+    if empty.is_empty() {
+        return CheckResult::passed(cat::JOB_TEMPLATES_HAVE_STEPS);
+    }
+    CheckResult::failed_with_code(
+        cat::JOB_TEMPLATES_HAVE_STEPS,
+        cat::detail_codes::JOB_TEMPLATES_WITHOUT_STEPS,
+        serde_json::json!({ "count": empty.len(), "names": empty }),
+        format!(
+            "{} job template(s) without a step the fleet can run: {} — add at least one step",
+            empty.len(),
+            empty.join(", ")
+        ),
+    )
 }
 
 /// A job template step's literal `target` has to be something in this layout:

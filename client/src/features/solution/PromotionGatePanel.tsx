@@ -30,7 +30,7 @@ import { notificationEnqueued } from '../../features/ui/uiSlice';
 import { apiClient, buildPageQuery } from '../../api/client';
 import type { Paged } from '../../api/types';
 import { type components } from '../../api/types';
-import { GATE_GROUPS } from './solutionMeta';
+import { GATE_GROUPS, messageParams } from './solutionMeta';
 import { useMapVersion } from './useMapVersions';
 import { useOverlayDocument } from '../layout/useOverlayDocument';
 import { asStringArray } from '../master/capabilityList';
@@ -321,7 +321,15 @@ export default function PromotionGatePanel({
     // Before a verdict the second line stays empty: one line under the checklist says nothing
     // has been judged yet, instead of every row repeating it.
     if (!row.result) return undefined;
-    const { status, detail, waiver_reason } = row.result;
+    const { status, waiver_reason, detail_code, detail_params } = row.result;
+    // A coded detail is drawn in the screen's language; `detail` is its English fallback
+    // and, on checks not yet coded, the text itself (ADR-076).
+    const detail = detail_code
+      ? t(`server.${detail_code}`, {
+          ...messageParams(detail_params),
+          defaultValue: row.result.detail ?? detail_code,
+        })
+      : row.result.detail;
     const statusWord = t(`gate.status.${status}`);
     switch (status) {
       case 'passed':

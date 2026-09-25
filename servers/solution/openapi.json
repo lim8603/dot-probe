@@ -472,7 +472,25 @@
               "string",
               "null"
             ],
-            "description": "Why it failed, or why it could not run: the actionable text."
+            "description": "Why it failed, or why it could not run: the actionable text. With a\n`detail_code`, the English fallback for it (ADR-076)."
+          },
+          "detail_code": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Message code the screen translates `detail` from (ADR-076). Absent on\nchecks not yet moved to codes and on records made before them."
+          },
+          "detail_params": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "description": "Named values the `detail_code` message fills in.",
+            "additionalProperties": {},
+            "propertyNames": {
+              "type": "string"
+            }
           },
           "group": {
             "$ref": "#/components/schemas/GateGroup"

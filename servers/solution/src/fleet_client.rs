@@ -510,7 +510,7 @@ async fn payload_deadline_configs(pool: &PgPool) -> Result<Vec<PayloadDeadline>,
 
 /// Map one `mission_skeleton` JSONB array to order steps. A step whose `kind`
 /// we cannot read is skipped, not delivered as a silent `Move`.
-fn skeleton_steps(skeleton: &Value) -> Vec<OrderStep> {
+pub(crate) fn skeleton_steps(skeleton: &Value) -> Vec<OrderStep> {
     let Some(steps) = skeleton.as_array() else {
         return Vec::new();
     };

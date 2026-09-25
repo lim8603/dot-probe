@@ -1127,6 +1127,7 @@
       "links_avoid_walls": "No links through walls",
       "rf_port_has_protocol": "RF port protocol",
       "instruction_targets_resolve": "Job template targets resolve",
+      "job_templates_have_steps": "Job templates have steps",
       "background_assembles": "Background pin · World IR assembly",
       "pins_resolve": "Pins resolve",
       "replay": "Replay",
@@ -1197,6 +1198,9 @@
       },
       "instruction_targets_resolve": {
         "pass": "Every job template target is in the layout"
+      },
+      "job_templates_have_steps": {
+        "pass": "Every declared job template has a step to run"
       },
       "route_connected": {
         "pass": "Every node reaches every other"
@@ -2240,6 +2244,11 @@
           }
         }
       }
+    }
+  },
+  "server": {
+    "gate": {
+      "job_templates_without_steps": "{{count}} job template(s) without a step the fleet can run: {{names}} — add at least one step so orders can use it"
     }
   }
 }

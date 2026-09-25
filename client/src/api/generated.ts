@@ -241,8 +241,20 @@ export interface components {
         };
         /** @description One recorded check: one element of `promotion_gates.checks`. */
         CheckResult: {
-            /** @description Why it failed, or why it could not run: the actionable text. */
+            /**
+             * @description Why it failed, or why it could not run: the actionable text. With a
+             *     `detail_code`, the English fallback for it (ADR-076).
+             */
             detail?: string | null;
+            /**
+             * @description Message code the screen translates `detail` from (ADR-076). Absent on
+             *     checks not yet moved to codes and on records made before them.
+             */
+            detail_code?: string | null;
+            /** @description Named values the `detail_code` message fills in. */
+            detail_params?: {
+                [key: string]: unknown;
+            } | null;
             group: components["schemas"]["GateGroup"];
             key: string;
             severity: components["schemas"]["GateSeverity"];

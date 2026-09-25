@@ -1127,6 +1127,7 @@
       "links_avoid_walls": "无穿墙链路",
       "rf_port_has_protocol": "RF 端口协议",
       "instruction_targets_resolve": "作业模板目的地解析",
+      "job_templates_have_steps": "作业模板有步骤",
       "background_assembles": "背景固定 · World IR 组装",
       "pins_resolve": "固定解析",
       "replay": "Replay 复现",
@@ -1197,6 +1198,9 @@
       },
       "instruction_targets_resolve": {
         "pass": "作业模板的目的地都在布局中"
+      },
+      "job_templates_have_steps": {
+        "pass": "每个声明的作业模板都有可执行的步骤"
       },
       "route_connected": {
         "pass": "所有节点互相可达"
@@ -2240,6 +2244,11 @@
           }
         }
       }
+    }
+  },
+  "server": {
+    "gate": {
+      "job_templates_without_steps": "{{count}} 个作业模板没有车队可执行的步骤：{{names}} — 至少添加一个步骤，才能用它接收订单"
     }
   }
 }
