@@ -868,7 +868,12 @@ export default function RobotsView() {
                   {detailFields}
                 </Stack>
               ) : (
-                <RobotInstancePanel key={selectedModel.id} model={selectedModel} canWrite={canWrite} />
+                <RobotInstancePanel
+                  key={selectedModel.id}
+                  model={selectedModel}
+                  canWrite={canWrite}
+                  globalPrefix={globalPrefix}
+                />
               )}
             </MasterDetailShell>
           ) : null

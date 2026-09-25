@@ -26,7 +26,6 @@ import { useAppDispatch } from '../../app/hooks';
 import { notificationEnqueued } from '../ui/uiSlice';
 import { OrganizationSelect } from './OrganizationField';
 import { useOrganizationLabel, useOrganizations } from './useOrganizations';
-import { useBatchPrefix } from '../settings/useSettings';
 import { useOverlayDocument } from '../layout/useOverlayDocument';
 import { isFixedKind, robotKindOf } from './robotKind';
 import { withUnit } from '../../components/master/withUnit';
@@ -205,9 +204,12 @@ function softwareOf(row: RobotInstance): InstalledSoftware[] {
 export default function RobotInstancePanel({
   model,
   canWrite,
+  globalPrefix,
 }: {
   model: RobotModel;
   canWrite: boolean;
+  /** Global robot batch prefix, read once by the parent so a model switch does not refetch settings. */
+  globalPrefix: string | undefined;
 }) {
   const { t } = useTranslation('solution');
   const { t: tc } = useTranslation('common');
@@ -220,7 +222,6 @@ export default function RobotInstancePanel({
   const fixed = isFixedKind(robotKindOf(model.robot_kind));
   const [batchOpen, setBatchOpen] = useState(false);
   // Prefix prefill order: model, then global setting.
-  const globalPrefix = useBatchPrefix('robot');
   const defaultPrefix = selectedPrefix(model.serial_prefix, globalPrefix);
 
   // Model swap (see ADR-069): candidates are other models of the same kind. Generic models are
