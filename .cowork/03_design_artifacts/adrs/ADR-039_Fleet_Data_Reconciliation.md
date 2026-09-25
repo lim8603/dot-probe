@@ -7,7 +7,7 @@
 `InitFleet`/`ShutdownFleet` 은 **라이프사이클**로 남기고, 기준정보 정합은 **scope 단위 전체 스냅샷**을 나르는 **`SyncFleet`** 이 맡는다. 스냅샷이 말하는 것은 **소속**이지 가용성이 아니며, 역방향은 쓰기가 아니라 **보고**다.
 
 ## 상태
-Accepted (Amendment 2026-08-02, Amendment 2 — 구현 2026-08-02 #128)
+Accepted (Amendment 2026-08-02, Amendment 2 — 구현 2026-08-02 #128, Amendment 3 — 작업양식 · 적재물 기한 scope 2026-09-25 #215)
 
 ## 날짜
 2026-08-02
@@ -246,6 +246,19 @@ Sync 는 승인의 **결과를 나르는 것**이지 승인하는 것이 아니�
 ### 범위 밖으로 남은 것
 
 `RobotConfig.capability_params` 는 계약에 있고 **양쪽 다 읽지 않는다**(Solution 은 빈 맵을 보내고, 플릿의 `RobotDeclaration` 에 자리가 없다). 개체에는 `capability_params_override` 가 이미 있다 — 패턴 #9 의 *이어갈지 확인할 필드*이지 결함이 아니다.
+
+
+## Amendment 3 — 작업양식 · 적재물 기한 scope (2026-09-25 #215, PROP-003 D1)
+
+Master 결정: **운영 중에도 작업양식과 적재물 설정 변경은 동기화되어야 한다.** 옛 결정(`design_decisions_sw_update_order.md` D1 「런타임 갱신은 후속」)의 후속이다.
+
+| 항목 | 결정 |
+|---|---|
+| `oneof snapshot` | `job_templates`(`JobTemplateSet`) · `payloads`(`PayloadDeadlineSet`) 를 더한다. `InitFleet` 이 싣는 것과 같은 세트이고, 플릿에서 같은 적용 경로(`SetTemplates` · `SetPayloadDeadlines`)로 들어간다 |
+| no-op 판정 | 해시 없이 **플릿이 비교**한다(live 층 `overrides` 와 같은 방식). 응답은 `applied` 만 말하고 개수 칸은 로스터의 것이다 |
+| 주인 | 두 세트는 **현장 전체**의 것이다(Solution 이 모든 작업양식의 head · 기한을 보낸다). `fleet_id` 는 필수로 두되, 교체는 주인별이 아니라 플릿 전체에 한 벌이다 — 한 DB 에서 나오므로 어느 솔루션이 보내도 같다. 작업양식 핀을 런타임 계약으로 삼을지는 이월 B85 |
+| 이미 받은 주문 | **받을 때의 양식 · 기한을 그대로 쓴다.** 새 세트는 이후 접수분부터 — 그래서 `deferred` 가 없고 `APPLY_QUIESCE` 도 필요 없다 |
+| 발신 시점(⑦) | 작업양식 생성 · 수정 · 삭제 · 버전 복원, 적재물 생성 · 수정 · 삭제 → running 솔루션 전량 재동기화. 수동 복구 `POST /solutions/{id}/sync-fleet` 도 세 scope 를 모두 다시 보낸다 |
 
 ---
 
