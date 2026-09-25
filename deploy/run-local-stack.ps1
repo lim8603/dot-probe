@@ -30,12 +30,20 @@
 #   powershell -ExecutionPolicy Bypass -File deploy/run-local-stack.ps1 -Plaintext -SolutionDriven
 #
 # Restart-recovery drill: with a stack already up, -RestartFleet
-# kills only the Fleet mid-flight and relaunches it against the same
-# FLEET_PERSIST_PATH (Solution + order-sim stay up). The restart banner reports
-# `restored N orders, N missions` and the upstream re-dials and keeps pushing —
-# the durable ADR-051 store carrying the in-flight order ledger across the crash.
+# kills only the Fleet mid-flight and relaunches it against the same order
+# ledger (Solution + order-sim stay up). The restart banner reports what came
+# back (`restart recovery: restored N orders under way ...`) and order-sim, on the
+# fleet's new epoch, asks about each order still open instead of writing it off
+# (ADR-077 ⑧).
 #
 #   powershell -ExecutionPolicy Bypass -File deploy/run-local-stack.ps1 -RestartFleet
+#
+# The ledger outlives a full start too: the previous run's unfinished orders are
+# restored, and those bound to stub robots (new ids every start) fail once the
+# claim window closes and are reported. -ResetLedger empties the local dev
+# ledger first (dev database only — it refuses any other).
+#
+#   powershell -ExecutionPolicy Bypass -File deploy/run-local-stack.ps1 -ResetLedger
 #
 # Conduit MQTT robot mode (ADR-053): -Conduit swaps order-sim for an
 # out-of-process `conduit-robot` that reaches the Fleet only through the Fleet's
@@ -63,7 +71,8 @@ param(
     [switch]$Plaintext,   # cert-free dev loop (insecure-plaintext feature)
     [switch]$NoBuild,     # skip cargo build (use existing target/debug binaries)
     [switch]$Stop,        # kill a stack started by a previous run and exit
-    [switch]$RestartFleet, # recovery drill: kill only the Fleet mid-flight and restart it against the same FLEET_PERSIST_PATH (Solution + order-sim stay up)
+    [switch]$RestartFleet, # recovery drill: kill only the Fleet mid-flight and restart it against the same order ledger (Solution + order-sim stay up)
+    [switch]$ResetLedger, # full start only: empty the local dev order ledger (probe_fleet on probe-timescale) instead of restoring the previous run's orders
     [switch]$Conduit,     # conduit MQTT robot mode: embedded broker + out-of-process robot, no order-sim
     [switch]$Alarm,       # (with -Conduit) raise a latched E-stop standing alarm on the robot
     [switch]$SolutionDriven, # ADR-070 shape: order-sim boots idle (no ORDER_SIM_SCHEDULE) and only a solution start makes it publish
@@ -77,6 +86,7 @@ $ErrorActionPreference = "Stop"
 # certs, and the fleet's adapter and the conduit-robot each present one. Pass
 # -Conduit -Plaintext for the cert-free dev loop.
 if ($Alarm -and -not $Conduit) { Write-Host "-Alarm has no effect without -Conduit" -ForegroundColor Yellow }
+if ($ResetLedger -and ($RestartFleet -or $Stop)) { Write-Host "-ResetLedger applies to a full start only" -ForegroundColor Red; exit 1 }
 
 # A fixed demo conduit robot: a stable id lets the fleet name it in
 # CONDUIT_MQTT_ROBOTS and the crib reference it. Start pose matches a world node
@@ -85,6 +95,11 @@ $conduitRobotId = "11111111-1111-1111-1111-111111111111"
 $conduitStartX  = "14"
 $conduitStartY  = "30"
 $repo = Split-Path -Parent $PSScriptRoot
+# The Fleet's order ledger (ADR-077): the dev database on the compose
+# probe-timescale service. -ResetLedger acts on this database and no other.
+$ledgerContainer = "probe-timescale"
+$ledgerDb        = "probe_fleet"
+$ledgerUrl       = "postgresql://probe:probe@localhost:5433/$ledgerDb"
 $runtime = Join-Path $repo "storages\local-stack"   # gitignored (storages/)
 $pidFile = Join-Path $runtime "stack.pids"
 
@@ -127,6 +142,18 @@ if ($ts -ne "healthy") {
     if ($ts -ne "healthy") { Die "timescale not healthy (got '$ts') — run: docker compose -f deploy/docker-compose.yml up -d timescale" }
 }
 Ok "data tier: postgres + redis + timescale healthy"
+
+# One SQL statement against the dev ledger; the trimmed output, or "" when the
+# schema is not there yet (the fleet migrates it on its first start).
+function Ledger-Sql($sql) {
+    $out = docker exec $ledgerContainer psql -U probe -d $ledgerDb -tAc $sql 2>$null
+    if ($LASTEXITCODE -ne 0) { return "" }
+    return ("$out").Trim()
+}
+function Unfinished-Orders {
+    $n = Ledger-Sql "SELECT count(*) FROM ledger.orders WHERE finished_at IS NULL"
+    if ($n -match '^\d+$') { return [int]$n } else { return 0 }
+}
 
 # --- shared secrets (persisted in the gitignored runtime dir) ---------------
 $jwtFile = Join-Path $runtime "jwt.secret"
@@ -209,11 +236,9 @@ if (-not $Plaintext) {
 $scheme = if ($Plaintext) { "http" } else { "https" }
 
 # --- Fleet env (single source) ----------------------------------------------
-# FLEET_PERSIST_PATH turns on the durable restart-recovery store (ADR-051
-# FleetPersist): the Fleet writes its order ledger, missions, and
-# bindings to this SQLite file every tick and reloads them on startup, so a Fleet
-# restart mid-order does not orphan in-flight work. The file lives in the
-# gitignored runtime dir; a full start clears it, -RestartFleet keeps it.
+# The order ledger (FLEET_LEDGER_DATABASE_URL) is also the restart-recovery
+# store: a Fleet restart restores its unfinished orders, missions and bindings
+# from it (ADR-077 ⑧).
 #
 # Get-FleetEnv is the single source for the Fleet's env so the -RestartFleet
 # recovery drill relaunches with the exact same environment — no drift.
@@ -223,10 +248,9 @@ function Get-FleetEnv {
         WORLD_IR_PATH     = (Join-Path $repo "deploy\examples\demo-world.ir.json")
         REDIS_URL         = "redis://localhost:6379"
         # Order ledger (ADR-077); the ops-history URL defaults to the same instance.
-        FLEET_LEDGER_DATABASE_URL = "postgresql://probe:probe@localhost:5433/probe_fleet"
+        FLEET_LEDGER_DATABASE_URL = $ledgerUrl
         REWIND_DIR        = (Join-Path $runtime "rewind")
         DEMO_PATROL       = "N-C3,N-WH-N,N-SHIP,N-WH-S"
-        FLEET_PERSIST_PATH = (Join-Path $runtime "fleet-recovery.sqlite")
         # Two in-process stub robots for the demo loop. Named explicitly because
         # the fleet's default is 0 (ADR-070) — a deployment that wants
         # simulated robots says so, instead of a live site having to
@@ -251,11 +275,11 @@ function Get-FleetEnv {
 }
 
 # --- -RestartFleet: recovery drill -----------------------------------------
-# Kill only the Fleet pid recorded in stack.pids (mid-flight — the store is
-# written every tick) and relaunch it against the same FLEET_PERSIST_PATH under
-# the same TLS posture. Solution + order-sim keep running, so this exercises the
-# real "the Fleet process died and came back" path: the restart banner reports
-# `restored N orders, N missions` and the upstream re-dials and keeps pushing.
+# Kill only the Fleet pid recorded in stack.pids (mid-flight, no clean
+# shutdown) and relaunch it against the same order ledger under the same TLS
+# posture. Solution + order-sim keep running, so this exercises the real "the
+# Fleet process died and came back" path: the restart banner says what the
+# ledger brought back, and order-sim re-dials and settles its open orders.
 if ($RestartFleet) {
     if (-not (Test-Path $pidFile)) { Die "no $pidFile — start a stack first (run without -RestartFleet)" }
     $lines = Get-Content $pidFile
@@ -275,14 +299,20 @@ if ($RestartFleet) {
     $fp = Get-Process -Id $fleetPid -ErrorAction SilentlyContinue
     if ($fp) { Stop-Process -Id $fleetPid -Force; Start-Sleep -Seconds 2 }
     else { Warn "fleet pid $fleetPid already gone — relaunching anyway" }
-    $store = Join-Path $runtime "fleet-recovery.sqlite"
-    if (Test-Path $store) { Ok ("store on disk: {0:n0} bytes @ {1:HH:mm:ss}" -f (Get-Item $store).Length, (Get-Item $store).LastWriteTime) }
-    $p = Launch "fleet" (Join-Path $repo "target\debug\fleet-serve.exe") (Get-FleetEnv) (Join-Path $runtime "fleet.log")
+    Ok ("ledger holds {0} unfinished orders at the kill" -f (Unfinished-Orders))
+    $fleetLog = Join-Path $runtime "fleet.log"
+    $p = Launch "fleet" (Join-Path $repo "target\debug\fleet-serve.exe") (Get-FleetEnv) $fleetLog
     # rewrite stack.pids with the new fleet pid so -Stop still tears the stack down
     ($lines | ForEach-Object { if ($_ -match "\bfleet$") { "{0} fleet" -f $p.Id } else { $_ } }) | Set-Content $pidFile
+    $banner = $null
+    for ($i = 0; $i -lt 60 -and -not $banner; $i++) {
+        Start-Sleep -Milliseconds 500
+        $banner = Select-String -Path $fleetLog -Pattern "restart recovery" -ErrorAction SilentlyContinue
+    }
     Write-Host ""
-    Ok "fleet restarted — read the recovery banner:"
-    Write-Host "  Select-String -Path $runtime\fleet.log -Pattern 'restart recovery'"
+    if ($banner) { Ok "fleet restarted:"; $banner | ForEach-Object { Write-Host ("  " + $_.Line) } }
+    else { Warn "fleet restarted, but no recovery banner yet; see $fleetLog and $($fleetLog -replace '\.log$', '.err.log')" }
+    Write-Host "  unfinished orders now: docker exec $ledgerContainer psql -U probe -d $ledgerDb -c `"SELECT state, count(*) FROM ledger.orders WHERE finished_at IS NULL GROUP BY state`""
     exit 0
 }
 
@@ -313,11 +343,26 @@ if (-not $Plaintext) {
 Launch "solution" (Join-Path $repo "target\debug\solution-serve.exe") $solEnv (Join-Path $runtime "solution.log") | Out-Null
 
 # --- 2) Fleet ---------------------------------------------------------------
-# A full start is a new run: the stub robots get new ids, so work a recovery
-# store kept from an earlier run is stranded on robots that will not return.
-# Only -RestartFleet keeps the store. (order-sim stamps each run into its
-# external ids, so those no longer collide.)
-Remove-Item (Join-Path $runtime "fleet-recovery.sqlite*") -Force -ErrorAction SilentlyContinue
+# A full start is a new run, but the order ledger is not cleared: never losing
+# an order holds across runs too. The stub robots get new ids, so the previous
+# run's work under way fails once the claim window closes and is reported.
+# -ResetLedger empties the dev ledger instead. (order-sim stamps each run into
+# its external ids, so those do not collide.)
+if ($ResetLedger) {
+    # Only the compose dev database: this empties every order it holds.
+    if ($ledgerDb -ne "probe_fleet" -or $ledgerUrl -notmatch '@localhost:5433/probe_fleet$') {
+        Die "-ResetLedger refuses $ledgerUrl - it only empties the local dev ledger"
+    }
+    $gone = Unfinished-Orders
+    $null = docker exec $ledgerContainer psql -U probe -d $ledgerDb -v ON_ERROR_STOP=1 -qc "DO `$`$ BEGIN IF to_regclass('ledger.orders') IS NOT NULL THEN TRUNCATE ledger.orders CASCADE; END IF; END `$`$"
+    if ($LASTEXITCODE -ne 0) { Die "-ResetLedger: truncating ledger.orders on $ledgerDb failed" }
+    Warn "order ledger RESET (-ResetLedger): $ledgerDb emptied, $gone unfinished orders dropped"
+} else {
+    $left = Unfinished-Orders
+    if ($left -gt 0) {
+        Warn "order ledger: $left unfinished orders from earlier runs will be restored; those on robots that do not return fail after the claim window (-ResetLedger empties the dev ledger)"
+    }
+}
 Start-Sleep -Seconds 2
 Launch "fleet" (Join-Path $repo "target\debug\fleet-serve.exe") (Get-FleetEnv) (Join-Path $runtime "fleet.log") | Out-Null
 

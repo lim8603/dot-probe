@@ -48,7 +48,8 @@ use probe_order_sim_server::{
 use probe_proto::common::MessageEnvelope;
 use probe_proto::order::order_service_client::OrderServiceClient;
 use probe_proto::order::{
-    CancelKind as ProtoCancelKind, CancelOrderRequest, OrderState, OrderStep as ProtoOrderStep,
+    CancelKind as ProtoCancelKind, CancelOrderRequest, GetOrderStatusRequest, OrderState,
+    OrderStatus as ProtoOrderStatus, OrderStep as ProtoOrderStep,
     RejectionReason as ProtoRejectionReason, StepKind as ProtoStepKind, StreamOrderStatusRequest,
     SubmitOrderRequest,
 };
@@ -1009,8 +1010,7 @@ async fn follow_status(runtime: Arc<Mutex<Runtime>>, endpoint: String) {
     // to read.
     let mut connected = false;
     // The fleet's identity as of the last subscription. A change across a reconnect is
-    // the only proof the fleet *restarted* (and forgot our orders) rather than merely
-    // dropped the stream.
+    // the only proof the fleet *restarted* rather than merely dropped the stream.
     let mut last_epoch: Option<String> = None;
     loop {
         match subscribe_status(&runtime, &endpoint, &mut connected, &mut last_epoch).await {
@@ -1055,9 +1055,9 @@ async fn subscribe_status(
 
     // The fleet stamps its per-process identity in a response header. Read before
     // consuming the stream, so a restart with zero orders — an empty snapshot that looks
-    // identical to "nothing happened" — is still detected. A changed epoch means the
-    // fleet forgot everything it held, so every order still in flight on our side is
-    // orphaned.
+    // identical to "nothing happened" — is still detected. A restarted fleet with a
+    // ledger still holds our orders, so each one in flight is asked about rather than
+    // written off.
     let epoch = response
         .metadata()
         .get("fleet-epoch")
@@ -1065,12 +1065,11 @@ async fn subscribe_status(
         .map(str::to_owned);
     if let Some(new_epoch) = &epoch {
         if last_epoch.as_deref().is_some_and(|prev| prev != new_epoch) {
-            let orphaned = lock(runtime).journal.orphan_pending();
-            if orphaned > 0 {
-                tracing::warn!(
-                    "fleet restarted (epoch changed); {orphaned} in-flight orders orphaned"
-                );
-            }
+            let (held, orphaned) = reconcile_after_restart(runtime, &mut client).await;
+            tracing::warn!(
+                "fleet restarted (epoch changed): {held} in-flight orders still held, \
+                 {orphaned} unknown to it and orphaned"
+            );
         }
         *last_epoch = Some(new_epoch.clone());
     }
@@ -1079,23 +1078,61 @@ async fn subscribe_status(
     tracing::info!("following the fleet's order status stream");
 
     while let Some(body) = stream.message().await? {
-        let Some(state) = progress(body.state) else {
-            continue;
-        };
         // Keyed by **our** id, not the fleet's: the journal was written when we
         // published, before any Probe id existed. This is why `OrderStatus`
         // carries both.
-        lock(runtime).journal.report(
-            &body.external_id,
-            StatusUpdate {
-                state,
-                reason: rejection_reason(body.rejection_reason),
-                cancel_kind: cancel_kind(body.cancel_kind),
-                mission_ids: body.linked_mission_ids,
-            },
-        );
+        if let Some(update) = status_update(&body) {
+            lock(runtime).journal.report(&body.external_id, update);
+        }
     }
     Ok(())
+}
+
+/// A status frame as a journal update; `None` for a state we do not know.
+fn status_update(body: &ProtoOrderStatus) -> Option<StatusUpdate> {
+    Some(StatusUpdate {
+        state: progress(body.state)?,
+        reason: rejection_reason(body.rejection_reason),
+        cancel_kind: cancel_kind(body.cancel_kind),
+        mission_ids: body.linked_mission_ids.clone(),
+    })
+}
+
+/// After a fleet restart, ask about every order still in flight here: apply what
+/// the fleet answers, and orphan only the orders it answers `NOT_FOUND` for. Any
+/// other error leaves the order in flight for the stream to settle. Returns
+/// `(held, orphaned)`.
+async fn reconcile_after_restart(
+    runtime: &Mutex<Runtime>,
+    client: &mut OrderServiceClient<tonic::transport::Channel>,
+) -> (usize, usize) {
+    let outstanding = lock(runtime).journal.outstanding();
+    let (mut held, mut orphaned) = (0, 0);
+    for order_id in outstanding {
+        let answer = client
+            .get_order_status(GetOrderStatusRequest {
+                envelope: Some(envelope(&order_id)),
+                order_id: order_id.clone(),
+            })
+            .await;
+        match answer {
+            Ok(status) => {
+                held += 1;
+                if let Some(update) = status_update(status.get_ref()) {
+                    lock(runtime).journal.report(&order_id, update);
+                }
+            }
+            Err(status) if status.code() == tonic::Code::NotFound => {
+                if lock(runtime).journal.orphan(&order_id) {
+                    orphaned += 1;
+                }
+            }
+            Err(status) => {
+                tracing::debug!("order {order_id} status not answered after a restart: {status}");
+            }
+        }
+    }
+    (held, orphaned)
 }
 
 #[cfg(test)]

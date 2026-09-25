@@ -832,23 +832,11 @@ impl FleetRuntime {
         self.core.set_host(host);
     }
 
-    /// Choose the restart-recovery policy and wire the durable store it saves to
-    /// (ADR-051). The core saves at the end of every tick and the serve binary
-    /// calls [`restore`](Self::restore) once at startup.
-    pub fn set_persistence(
-        &mut self,
-        policy: crate::persist::RecoveryPolicy,
-        port: Box<dyn crate::persist::PersistPort>,
-    ) {
-        self.core.set_persistence(policy, port);
-    }
-
-    /// Reload the order ledger, missions, and bindings from the durable store
-    /// (ADR-051). Call once at startup, after wiring the store and before the tick
-    /// loop spawns. A no-op unless persistence is wired with `FleetPersist` and a
-    /// snapshot was stored.
-    pub fn restore(&mut self) {
-        self.core.restore();
+    /// Bring back the work in progress a restart read from the order ledger
+    /// (ADR-051, ADR-077 ⑧). See
+    /// [`FleetCore::restore`](crate::fleet_core::FleetCore::restore).
+    pub fn restore(&mut self, snapshot: crate::persist::FleetPersistSnapshot) {
+        self.core.restore(snapshot);
     }
 
     /// What a graceful stop does with work that has not started. See

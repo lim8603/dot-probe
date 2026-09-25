@@ -118,6 +118,14 @@ pub enum ServerCommand {
         /// What the snapshot changed, so the reply can say.
         reply: oneshot::Sender<crate::overrides::OverrideDiff>,
     },
+    /// Bring back what the order ledger holds unfinished, for a ledger reached
+    /// after the tick loop started (ADR-077 ⑧). Intake opens after the reply.
+    Restore {
+        /// The unfinished orders, missions and pins read from the ledger.
+        snapshot: Box<crate::persist::FleetPersistSnapshot>,
+        /// Answered once the runtime holds them.
+        reply: oneshot::Sender<()>,
+    },
     /// Release the hold on a robot whose software update Solution installed.
     /// Lands from `SoftwareUpdateInstalled`, the reverse of the readiness signal.
     SoftwareUpdateInstalled {
@@ -679,6 +687,10 @@ async fn apply_command(runtime: &mut FleetRuntime, command: ServerCommand) {
         ServerCommand::SetOverrides { overrides, reply } => {
             let _ = reply.send(runtime.set_overrides(overrides));
         }
+        ServerCommand::Restore { snapshot, reply } => {
+            runtime.restore(*snapshot);
+            let _ = reply.send(());
+        }
         ServerCommand::SoftwareUpdateInstalled {
             robot_serial,
             release_id,
@@ -829,9 +841,11 @@ pub struct OrderGrpc {
     intake: crate::ledger::Intake,
     /// This fleet process's identity, minted once at startup. Sent as a
     /// `fleet-epoch` response header on [`stream_order_status`]; a value that
-    /// changes across an upstream's reconnect is the proof the fleet restarted —
-    /// and forgot every order it held, since order state is in-memory. The
-    /// upstream reads it to orphan its stranded orders.
+    /// changes across an upstream's reconnect means the fleet process restarted.
+    /// It does not mean the orders are gone: with a ledger they are restored and
+    /// their status announced again (ADR-077 ⑧). An upstream that sees it change
+    /// asks `GetOrderStatus` about the orders it still has open, and only an order
+    /// answered `NOT_FOUND` was lost (a volatile intake).
     ///
     /// [`stream_order_status`]: OrderService::stream_order_status
     fleet_epoch: String,
@@ -1068,15 +1082,43 @@ impl OrderService for OrderGrpc {
         }))
     }
 
+    /// The latest status reported since this process started, else what the
+    /// ledger holds, so an order finished before a restart still answers.
+    /// `UNAVAILABLE` while a configured ledger is not reached yet: the answer
+    /// may be there.
     async fn get_order_status(
         &self,
         request: Request<GetOrderStatusRequest>,
     ) -> Result<Response<ProtoOrderStatus>, Status> {
         let req = request.into_inner();
-        let report = self
-            .host
-            .status_of(&req.order_id)
-            .ok_or_else(|| Status::not_found(format!("no status for order {}", req.order_id)))?;
+        if let Some(report) = self.host.status_of(&req.order_id) {
+            return Ok(Response::new(proto_status(&report)));
+        }
+        let not_found = || Status::not_found(format!("no status for order {}", req.order_id));
+        let ledger = match self.intake.current() {
+            crate::ledger::Intake::Ledger(ledger) => ledger,
+            crate::ledger::Intake::Unavailable
+                if matches!(self.intake, crate::ledger::Intake::Connecting(_)) =>
+            {
+                return Err(Status::unavailable(LEDGER_UNAVAILABLE_MESSAGE));
+            }
+            _ => return Err(not_found()),
+        };
+        let system = probe_host_interface::HostInterfacePort::system(&self.host);
+        let report = crate::ledger_restore::status_of(
+            &ledger,
+            &crate::ledger::snake_name(&system),
+            &req.order_id,
+        )
+        .await
+        .map_err(|e| {
+            tracing::warn!(
+                "order {} status not read from the ledger: {e}",
+                req.order_id
+            );
+            Status::unavailable(LEDGER_UNAVAILABLE_MESSAGE)
+        })?
+        .ok_or_else(not_found)?;
         Ok(Response::new(proto_status(&report)))
     }
 
@@ -1151,9 +1193,8 @@ impl OrderService for OrderGrpc {
             }),
         ));
         // Stamp this process's identity so a reconnecting upstream can tell a
-        // restart (this fleet forgot every order) from a mere stream drop. A header
-        // rather than a message: it must reach the upstream even when the opening
-        // snapshot is empty, which after a restart it always is.
+        // restart from a mere stream drop. A header rather than a message: it must
+        // reach the upstream even when the opening snapshot is empty.
         if let Ok(value) = self.fleet_epoch.parse() {
             response.metadata_mut().insert("fleet-epoch", value);
         }
@@ -3192,7 +3233,7 @@ mod order_stream_tests {
 
     /// The stream carries the fleet's identity as a `fleet-epoch` header, and
     /// two processes carry different ones — that change is what tells a
-    /// reconnecting upstream the fleet restarted and forgot its orders.
+    /// reconnecting upstream the fleet process restarted.
     #[tokio::test]
     async fn the_stream_stamps_a_per_process_fleet_epoch_header() {
         let req = || {

@@ -31,6 +31,8 @@ pub mod ids;
 pub mod ledger;
 #[cfg(feature = "serve")]
 pub mod ledger_outbox;
+#[cfg(feature = "serve")]
+pub mod ledger_restore;
 pub mod mission;
 pub mod openapi;
 pub mod order;

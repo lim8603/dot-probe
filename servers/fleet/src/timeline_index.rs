@@ -9,10 +9,8 @@
 //! counts and the paged list both read this one table, so the number a chip shows
 //! always matches the list it opens.
 //!
-//! A normalized multi-row table with a `wall_ms` index, unlike
-//! [`crate::persist::SqlitePersist`]'s single-row snapshot blob. It shares that
-//! module's `rusqlite` setup (bundled `SQLite`, WAL, the `persist-sqlite` gate)
-//! but nothing of its shape.
+//! A normalized multi-row table with a `wall_ms` index, in bundled `SQLite`
+//! with WAL, behind the `serve` feature.
 
 /// Default retention in days: the single source the `fleet-serve` binary
 /// derives its `OPS_HISTORY_RETENTION_DAYS` fallback from.
@@ -78,7 +76,7 @@ pub struct ListedRow {
     pub row: IndexRow,
 }
 
-#[cfg(feature = "persist-sqlite")]
+#[cfg(feature = "serve")]
 mod store {
     use super::{GradeCount, IndexRow, ListPage, ListedRow, Throughput};
     use rusqlite::{Connection, params};
@@ -392,7 +390,7 @@ mod store {
     }
 }
 
-#[cfg(feature = "persist-sqlite")]
+#[cfg(feature = "serve")]
 pub use store::TimelineIndex;
 
 // ── Writer thread + handle ──────────────────────────────────────────────────

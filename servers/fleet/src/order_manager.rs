@@ -181,10 +181,9 @@ fn with_host_extra(task: Task, extra: Option<&serde_json::Value>) -> Task {
 
 /// One order the fleet is carrying, plus the missions doing it.
 ///
-/// Serializable so the fleet persistence policy can write the order ledger
-/// through [`PersistPort`](crate::persist::PersistPort) and reload it after a
-/// restart. Every field is already a serde type; `#[serde(default)]` on the
-/// tallies keeps a ledger written by an older build loadable. See ADR-051.
+/// Serializable because the order ledger stores it as the row's `record` and a
+/// restart reads it back (ADR-077). `#[serde(default)]` on the tallies keeps a
+/// row written by an older build loadable.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct OrderRecord {
     order: Order,
@@ -246,11 +245,16 @@ impl OrderManager {
         Self::default()
     }
 
-    /// Replace the ledger with a restored one on restart (ADR-051). The records
-    /// carry their own order/mission state, so restoring is a whole-ledger swap,
-    /// not a re-accept.
+    /// Add the records a restart read back from the ledger (ADR-051). They carry
+    /// their own order and mission state, so this is not a re-accept; a record
+    /// whose order is already held is skipped.
     pub fn restore(&mut self, records: Vec<OrderRecord>) {
-        self.records = records;
+        for record in records {
+            let id = record.order.id();
+            if !self.records.iter().any(|held| held.order.id() == id) {
+                self.records.push(record);
+            }
+        }
     }
 
     /// Accept an order in its `Received` state.

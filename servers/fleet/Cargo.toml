@@ -75,10 +75,9 @@ mcap = { workspace = true, optional = true }
 # priced by its span, not by frame verbosity. Already in the tree transitively;
 # this only turns its compression features on.
 tower-http = { version = "0.6", features = ["compression-gzip", "compression-zstd"], optional = true }
-# Durable restart-recovery store behind PersistPort (ADR-051, `FleetPersist`).
-# Optional and feature-gated so the decision-core library still builds with no
-# database in the tree; `serve` turns it on. `bundled` compiles SQLite in, so
-# there is no system libsqlite3 to install.
+# The ops-history index (ADR-056) until it moves to the `history` schema
+# (ADR-077). `serve`-only; `bundled` compiles SQLite in, so there is no system
+# libsqlite3 to install.
 rusqlite = { version = "0.32", features = ["bundled"], optional = true }
 # The order ledger's TimescaleDB (ADR-077). `serve`-only, with the feature set
 # the Solution server already compiles, so the tree gains no crate.
@@ -111,13 +110,8 @@ serve = [
     "dep:anyhow",
     "dep:chrono",
     "dep:sqlx",
-    "persist-sqlite",
+    "dep:rusqlite",
 ]
-
-# Durable restart-recovery store (ADR-051). Standalone so a test or a downstream
-# crate can pull the SQLite `PersistPort` adapter without the whole serve edge;
-# `serve` enables it.
-persist-sqlite = ["dep:rusqlite"]
 
 # Local development without certificates (ADR-041). See the note on the same
 # feature in servers/solution/Cargo.toml.

@@ -26,7 +26,8 @@
 //! submitting missions by hand.
 //!
 //! Work enters as an order, and an order is accepted only once the ledger at
-//! `FLEET_LEDGER_DATABASE_URL` holds it (ADR-077). Without a reachable ledger the
+//! `FLEET_LEDGER_DATABASE_URL` holds it (ADR-077). A restart restores what the
+//! ledger holds unfinished before intake opens. Without a reachable ledger the
 //! fleet refuses orders (`UNAVAILABLE`); `FLEET_LEDGER=off` accepts them in memory
 //! only, for development. Submit one with grpcurl on a plaintext build, e.g.:
 //!
@@ -52,21 +53,22 @@ use probe_fleet_interface_stub::{StubAdapter, StubAdapterConfig};
 use probe_fleet_server::fleet_core::DEFAULT_CLAIM_WINDOW_MS;
 use probe_fleet_server::host_queue::QueuedHost;
 use probe_fleet_server::ledger::{self, Intake, Ledger};
-use probe_fleet_server::ledger_outbox;
 use probe_fleet_server::mission::{Mission, MissionSpec};
-use probe_fleet_server::persist::{RecoveryPolicy, SqlitePersist};
 use probe_fleet_server::runtime::FleetRuntime;
-use probe_fleet_server::serve::{ConduitConnector, ServerCommand, serve, spawn_fleet_loop};
+use probe_fleet_server::serve::{
+    ConduitConnector, FleetServerHandle, ServerCommand, serve, spawn_fleet_loop,
+};
 use probe_fleet_server::session::RobotSession;
 use probe_fleet_server::task::{Task, TaskDag};
 use probe_fleet_server::world_install::world_install;
 use probe_fleet_server::ws_auth::WsAuth;
+use probe_fleet_server::{ledger_outbox, ledger_restore};
 use probe_host_interface::HostSystem;
 use probe_router_astar::AstarRouter;
 use probe_scheduler_greedy::GreedyScheduler;
 use probe_traffic_basic::BasicTrafficManager;
 use probe_world::{RouteGraph, WorldModel, equipment_type};
-use tokio::sync::oneshot;
+use tokio::sync::{oneshot, watch};
 use uuid::Uuid;
 
 // Below every OS's dynamic/ephemeral range (Linux 32768–60999, Windows/macOS
@@ -132,6 +134,19 @@ fn reject_retired_rewind_window() -> Result<(), Box<dyn std::error::Error + Send
         );
     }
     Ok(())
+}
+
+/// `FLEET_PERSIST_PATH` is retired (ADR-077): the order ledger is the restart
+/// store now. Refused rather than ignored, so a deployment that still names a
+/// `SQLite` file learns its orders are kept elsewhere.
+fn reject_retired_persist_path(value: Option<&str>) -> Result<(), String> {
+    match value {
+        Some(path) => Err(format!(
+            "FLEET_PERSIST_PATH (`{path}`) is retired: unfinished orders are restored from \
+             the order ledger at FLEET_LEDGER_DATABASE_URL (ADR-077) — unset it"
+        )),
+        None => Ok(()),
+    }
 }
 
 /// Defaulted positive-integer env var; set-but-broken is a startup error.
@@ -626,39 +641,79 @@ fn wire_stub_robots(
     Ok(())
 }
 
-/// Wire the durable restart-recovery store and reload what a prior process left
-/// (`FleetPersist`, ADR-051). Off unless `FLEET_PERSIST_PATH` names a `SQLite`
-/// file; the default (`UpstreamResubmit`) keeps the fleet stateless, so a
-/// deployment opts into persistence by naming the store.
-///
-/// A set-but-unopenable path is a startup error, not a silent fallback: a
-/// `FleetPersist` fleet that came up stateless because it could not reach its
-/// store would drop in-flight orders while looking configured, the exact failure
-/// the policy exists to prevent.
-fn wire_persistence(
+/// How long restored work waits for its robot to reclaim it before it fails
+/// (`FLEET_RECOVERY_CLAIM_S`, seconds). Returns the window in seconds.
+fn wire_claim_window(
     runtime: &mut FleetRuntime,
-) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
-    let Ok(path) = std::env::var("FLEET_PERSIST_PATH") else {
-        println!("restart recovery: UpstreamResubmit (FLEET_PERSIST_PATH unset — fleet stateless)");
-        return Ok(());
-    };
-    let store =
-        SqlitePersist::open(&path).map_err(|e| format!("FLEET_PERSIST_PATH `{path}`: {e}"))?;
-    // Restored work its robot does not reclaim within this window fails.
+) -> Result<u64, Box<dyn std::error::Error + Send + Sync>> {
     let claim_s: u64 = std::env::var("FLEET_RECOVERY_CLAIM_S")
         .ok()
         .map_or(Ok(DEFAULT_CLAIM_WINDOW_MS / 1_000), |v| v.parse())
         .map_err(|e| format!("FLEET_RECOVERY_CLAIM_S: {e}"))?;
-    runtime.set_persistence(RecoveryPolicy::FleetPersist, Box::new(store));
     runtime.set_claim_window_ms(claim_s.saturating_mul(1_000));
-    runtime.restore();
-    let orders = runtime.orders().len();
-    let missions = runtime.missions().len();
-    println!(
-        "restart recovery: FleetPersist at `{path}` (restored {orders} orders, {missions} missions; \
-         robots reclaim within {claim_s}s — FLEET_RECOVERY_CLAIM_S)"
-    );
+    Ok(claim_s)
+}
+
+/// A ledger configured but not reached at boot. Once `connected` holds it, the
+/// unfinished orders are restored and only then is it handed to `open`, which
+/// intake and the ledger writer wait on (ADR-077 ⑧).
+struct LateLedger {
+    connected: watch::Receiver<Option<Ledger>>,
+    open: watch::Sender<Option<Ledger>>,
+    target: String,
+}
+
+/// Restart recovery (ADR-051, ADR-077 ⑧): with a ledger reached at boot, what
+/// it holds unfinished is back in `runtime` and announced upstream before the
+/// first tick and before intake opens. A failed read-back stops startup rather
+/// than take orders over the ones the ledger holds.
+async fn restore_from_ledger(
+    runtime: &mut FleetRuntime,
+    intake: &Intake,
+    order_host: &QueuedHost,
+) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+    let claim_s = wire_claim_window(runtime)?;
+    match intake {
+        Intake::Ledger(ledger) => {
+            let restored =
+                ledger_restore::restore_at_boot(ledger, runtime, &mut order_host.clone())
+                    .await
+                    .map_err(|e| {
+                        format!(
+                            "order ledger: reading back unfinished orders failed ({e}); not \
+                         starting, so no order is taken over the ones it holds"
+                        )
+                    })?;
+            println!(
+                "restart recovery: {restored} (robots reclaim within {claim_s}s — FLEET_RECOVERY_CLAIM_S)"
+            );
+        }
+        Intake::Connecting(_) => println!(
+            "restart recovery: waits for the order ledger; intake opens after it (robots reclaim \
+             within {claim_s}s — FLEET_RECOVERY_CLAIM_S)"
+        ),
+        Intake::Volatile | Intake::Unavailable => {
+            eprintln!("restart recovery: NONE — no order ledger, so nothing survives a restart");
+        }
+    }
     Ok(())
+}
+
+/// For a ledger reached after boot: restore through the running tick loop,
+/// then open intake and say so.
+fn spawn_late_restore(late: LateLedger, handle: &FleetServerHandle, host: &QueuedHost) {
+    let (commands, host) = (handle.commands.clone(), host.clone());
+    tokio::spawn(async move {
+        let target = late.target;
+        if let Some(restored) =
+            ledger_restore::restore_then_open(late.connected, late.open, commands, host).await
+        {
+            println!(
+                "order ledger: PostgreSQL at {target} (schema `ledger`, migrations applied) — \
+                 restart recovery: {restored} — order intake OPEN"
+            );
+        }
+    });
 }
 
 /// What an intake without a ledger does, for the banner.
@@ -671,7 +726,8 @@ const REFUSING: &str = "new orders are refused (UNAVAILABLE) so the upstream kee
 /// `FLEET_LEDGER=off` is the only way to accept orders without one; otherwise
 /// a missing or unreachable ledger refuses intake rather than accepting orders
 /// it cannot keep.
-async fn order_intake() -> Result<Intake, Box<dyn std::error::Error + Send + Sync>> {
+async fn order_intake()
+-> Result<(Intake, Option<LateLedger>), Box<dyn std::error::Error + Send + Sync>> {
     match std::env::var("FLEET_LEDGER").ok().as_deref() {
         None => {}
         Some(v) if v.eq_ignore_ascii_case("off") => {
@@ -679,7 +735,7 @@ async fn order_intake() -> Result<Intake, Box<dyn std::error::Error + Send + Syn
                 "order ledger: OFF (FLEET_LEDGER=off) — !!! VOLATILE INTAKE: accepted orders \
                  live in memory only and are lost on restart; development and tests only !!!"
             );
-            return Ok(Intake::Volatile);
+            return Ok((Intake::Volatile, None));
         }
         Some(v) => return Err(format!("FLEET_LEDGER=`{v}`: only `off` is recognised").into()),
     }
@@ -717,34 +773,32 @@ fn wire_order_host(
 ///
 /// Unset, unreachable or unmigratable is a loud banner, not a startup error:
 /// robot control does not depend on the ledger. Unset stays unavailable; an
-/// unreachable ledger is retried in the background and intake opens once it
-/// answers. The ops-history database (`FLEET_HISTORY_DATABASE_URL`) defaults to
-/// the same instance and is only announced here.
-async fn open_ledger() -> Intake {
+/// unreachable ledger is retried in the background, and once it answers the
+/// unfinished orders are restored and intake opens (the returned [`LateLedger`]).
+/// The ops-history database (`FLEET_HISTORY_DATABASE_URL`) defaults to the same
+/// instance and is only announced here.
+async fn open_ledger() -> (Intake, Option<LateLedger>) {
     let Ok(url) = std::env::var("FLEET_LEDGER_DATABASE_URL") else {
         eprintln!("order ledger: UNAVAILABLE (FLEET_LEDGER_DATABASE_URL unset) — {REFUSING}");
-        return Intake::Unavailable;
+        return (Intake::Unavailable, None);
     };
     let target = ledger::describe_url(&url);
     let opened = match Ledger::connect(&url).await {
         Ok(ledger) => {
             println!("order ledger: PostgreSQL at {target} (schema `ledger`, migrations applied)");
-            Intake::Ledger(ledger)
+            (Intake::Ledger(ledger), None)
         }
         Err(e) => {
             eprintln!(
                 "order ledger: UNAVAILABLE at {target} ({e}) — {REFUSING}; retrying in the background"
             );
-            let connecting = ledger::connect_in_background(url.clone());
-            let mut announce = connecting.clone();
-            tokio::spawn(async move {
-                if announce.wait_for(Option::is_some).await.is_ok() {
-                    println!(
-                        "order ledger: PostgreSQL at {target} (schema `ledger`, migrations applied) — order intake OPEN"
-                    );
-                }
-            });
-            Intake::Connecting(connecting)
+            let (open, gate) = watch::channel(None);
+            let late = LateLedger {
+                connected: ledger::connect_in_background(url.clone()),
+                open,
+                target,
+            };
+            (Intake::Connecting(gate), Some(late))
         }
     };
     let history = std::env::var("FLEET_HISTORY_DATABASE_URL").ok();
@@ -819,6 +873,26 @@ async fn patrol_loop(commands: tokio::sync::mpsc::Sender<ServerCommand>, nodes: 
             Ok(Err(e)) => eprintln!("patrol: submit to {node} refused: {e}"),
             Err(_) => return,
         }
+    }
+}
+
+/// Demo patrol (`DEMO_PATROL`): only meaningful on top of a world; without a
+/// graph there is nothing to route through.
+fn spawn_demo_patrol(has_world: bool, handle: &FleetServerHandle) {
+    let Ok(spec) = std::env::var("DEMO_PATROL") else {
+        return;
+    };
+    let nodes: Vec<String> = spec
+        .split(',')
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+        .collect();
+    if !has_world || nodes.is_empty() {
+        eprintln!("DEMO_PATROL ignored: needs WORLD_IR_PATH and at least one node id");
+    } else {
+        println!("patrol: cycling {nodes:?}");
+        tokio::spawn(patrol_loop(handle.commands.clone(), nodes));
     }
 }
 
@@ -992,6 +1066,7 @@ async fn report_ready(
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     init_tracing();
+    reject_retired_persist_path(std::env::var("FLEET_PERSIST_PATH").ok().as_deref())?;
 
     // Resolved before anything is spawned: an unauthenticated fanout must not be
     // reachable even for the moment it takes to notice the misconfiguration.
@@ -1018,13 +1093,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     // embed.
     let conduit = wire_conduit_robots(&mut runtime)?;
 
-    // Restart recovery (ADR-051): reload what a prior process persisted, before
-    // order intake so a reloaded order is present on re-sync.
-    wire_persistence(&mut runtime)?;
-
-    let intake = order_intake().await?;
-
+    let (intake, late_ledger) = order_intake().await?;
     let (order_host, outbox) = wire_order_host(&mut runtime, &intake);
+    restore_from_ledger(&mut runtime, &intake, &order_host).await?;
 
     // Fleet → Solution: forward update-ready signals. Wired only when
     // `FLEET_SOLUTION_SIGNAL_ADDR` names a Solution; otherwise signals drop.
@@ -1069,23 +1140,11 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     if let Some(connector) = conduit {
         handle = handle.with_conduit(connector);
     }
-
-    // Demo patrol: only meaningful on top of a world; without a graph there is
-    // nothing to route through.
-    if let Ok(spec) = std::env::var("DEMO_PATROL") {
-        let nodes: Vec<String> = spec
-            .split(',')
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .map(str::to_string)
-            .collect();
-        if world.is_none() || nodes.is_empty() {
-            eprintln!("DEMO_PATROL ignored: needs WORLD_IR_PATH and at least one node id");
-        } else {
-            println!("patrol: cycling {nodes:?}");
-            tokio::spawn(patrol_loop(handle.commands.clone(), nodes));
-        }
+    if let Some(late) = late_ledger {
+        spawn_late_restore(late, &handle, &order_host);
     }
+
+    spawn_demo_patrol(world.is_some(), &handle);
 
     // Resolve the transport before announcing the addresses: the banner is what
     // an operator copies, and a hard-coded `ws://` on a TLS build sends them to
@@ -1153,6 +1212,23 @@ mod tests {
     fn an_unspecified_bind_is_dialed_on_loopback_of_its_family() {
         assert_eq!(dial("0.0.0.0:1883"), "127.0.0.1:1883".parse().unwrap());
         assert_eq!(dial("[::]:1883"), "[::1]:1883".parse().unwrap());
+    }
+
+    mod reject_retired_persist_path {
+        use super::super::reject_retired_persist_path;
+
+        #[test]
+        fn a_set_path_refuses_to_start_and_names_the_ledger() {
+            let err = reject_retired_persist_path(Some("C:/probe/fleet-recovery.sqlite"))
+                .expect_err("retired");
+            assert!(err.contains("FLEET_PERSIST_PATH"), "{err}");
+            assert!(err.contains("FLEET_LEDGER_DATABASE_URL"), "{err}");
+        }
+
+        #[test]
+        fn unset_starts() {
+            assert!(reject_retired_persist_path(None).is_ok());
+        }
     }
 
     mod bind_addr {

@@ -48,7 +48,7 @@ use crate::order_manager::{
     NAVIGATE, OrderManager, OrderRecord, PortMap, SOFTWARE_UPDATE, plan_missions,
 };
 use crate::payload_deadlines::PayloadDeadlines;
-use crate::persist::{FleetPersistSnapshot, PersistPort, RecoveryPolicy, recovery_policy_for};
+use crate::persist::{FleetPersistSnapshot, RecoveryPolicy, recovery_policy_for};
 use crate::task::{Task, TaskDag, TaskState};
 use crate::template::{TemplateError, TemplateRegistry};
 
@@ -764,14 +764,9 @@ pub struct FleetCore {
     max_live_orders: usize,
     /// The upstream system (MES/WMS or the Order Simulation server), if wired.
     host: Option<Box<dyn HostInterfacePort>>,
-    /// What to do with work-in-progress across a restart (ADR-051). Default
-    /// [`RecoveryPolicy::UpstreamResubmit`] keeps the fleet stateless.
-    recovery_policy: RecoveryPolicy,
-    /// The durable store the `FleetPersist` policy saves to and restores from
-    /// (ADR-051). `None` = no persistence wired; `FleetPersist` without a port
-    /// simply saves nowhere. Kept behind a port so the substrate (file / DB) is a
-    /// drop-in adapter, not a decision baked into the core.
-    persist: Option<Box<dyn PersistPort>>,
+    /// Orders the ledger accepted before a restart that no tick took in; the
+    /// next intake takes them first (ADR-077 ⑧).
+    restored_intake: Vec<(OrderSource, HostOrder)>,
     /// Standing active-alarm store — the robot fault axis. See ADR-054.
     ///
     /// Each tick reconciles every robot's reported alarm set into it, so it always
@@ -881,8 +876,7 @@ impl FleetCore {
             payload_deadlines: PayloadDeadlines::new(),
             max_live_orders: DEFAULT_MAX_LIVE_ORDERS,
             host: None,
-            recovery_policy: RecoveryPolicy::default(),
-            persist: None,
+            restored_intake: Vec::new(),
             alarms: AlarmManager::new(),
         }
     }
@@ -906,69 +900,56 @@ impl FleetCore {
         self.host = Some(host);
     }
 
-    /// Choose the restart-recovery policy and wire the durable store it saves to
-    /// (ADR-051). Only [`RecoveryPolicy::FleetPersist`] touches the port; under
-    /// the default `UpstreamResubmit` the fleet persists nothing.
-    #[must_use]
-    pub fn with_persistence(mut self, policy: RecoveryPolicy, port: Box<dyn PersistPort>) -> Self {
-        self.set_persistence(policy, port);
-        self
-    }
-
-    /// Wire (or replace) the restart-recovery policy and durable store in place.
-    /// See [`with_persistence`](Self::with_persistence).
-    pub fn set_persistence(&mut self, policy: RecoveryPolicy, port: Box<dyn PersistPort>) {
-        self.recovery_policy = policy;
-        self.persist = Some(port);
-    }
-
-    /// The active restart-recovery policy. See ADR-051.
-    #[must_use]
-    pub fn recovery_policy(&self) -> RecoveryPolicy {
-        self.recovery_policy
-    }
-
-    /// Build the recoverable slice of state — the work-in-progress a restart would
-    /// lose (ADR-051). Master data is deliberately absent: it returns on its own
-    /// when Solution re-pushes InitFleet/SyncFleet (ADR-039).
-    #[must_use]
-    pub fn persist_snapshot(&self) -> FleetPersistSnapshot {
-        FleetPersistSnapshot {
-            orders: self.orders.records().to_vec(),
-            missions: self.missions.clone(),
-            task_robot: self.task_robot.clone(),
-            mission_robot: self.mission_robot.clone(),
-        }
-    }
-
-    /// Restore the order ledger, missions, and bindings from the durable store
-    /// (ADR-051 `FleetPersist`). Call once at startup, after wiring the port and
-    /// before the first tick. A no-op under `UpstreamResubmit` or with no port /
-    /// nothing saved — the fleet then comes up empty and rebuilds from `InitFleet`
-    /// (master data) plus robot reports (bindings).
-    pub fn restore(&mut self) {
-        if self.recovery_policy != RecoveryPolicy::FleetPersist {
-            return;
-        }
-        let Some(snapshot) = self.persist.as_ref().and_then(|p| p.load()) else {
-            return;
-        };
-        self.orders.restore(snapshot.orders);
-        self.missions = snapshot.missions;
-        self.task_robot = snapshot.task_robot;
-        self.mission_robot = snapshot.mission_robot;
-        self.watch_restored_missions();
+    /// Bring back the work in progress a restart read from the ledger (ADR-051,
+    /// ADR-077 ⑧): orders the tick had taken in with their missions and pins,
+    /// and orders accepted but not yet taken in, which the next tick takes in.
+    ///
+    /// Added to what the core holds rather than replacing it, so a ledger that
+    /// connects after boot restores into a running fleet; an order already held
+    /// is not added twice. Restored missions under way wait for their robot to
+    /// reclaim them within the claim window.
+    pub fn restore(&mut self, snapshot: FleetPersistSnapshot) {
+        let FleetPersistSnapshot {
+            orders,
+            missions,
+            task_robot,
+            mission_robot,
+            received,
+        } = snapshot;
+        self.orders.restore(orders);
+        let restored: HashSet<MissionId> = missions
+            .iter()
+            .map(Mission::id)
+            .filter(|id| !self.missions.iter().any(|m| m.id() == *id))
+            .collect();
+        self.missions
+            .extend(missions.into_iter().filter(|m| restored.contains(&m.id())));
+        self.task_robot.extend(task_robot);
+        self.mission_robot.extend(mission_robot);
+        let held: HashSet<Uuid> = self
+            .orders
+            .records()
+            .iter()
+            .map(|r| r.order().id().as_uuid())
+            .chain(self.restored_intake.iter().filter_map(|(_, o)| o.order_id))
+            .collect();
+        self.restored_intake.extend(
+            received
+                .into_iter()
+                .filter(|(_, order)| order.order_id.is_none_or(|id| !held.contains(&id))),
+        );
+        self.watch_restored_missions(&restored);
     }
 
     /// Note the restored missions under way. The robot holds their execution
     /// truth (ADR-051 D2); one that never reclaims them would leave them running
     /// forever. A mission that has not started is left out: an order that named
     /// its robot pins it at intake and it rightly waits for that robot.
-    fn watch_restored_missions(&mut self) {
+    fn watch_restored_missions(&mut self, restored: &HashSet<MissionId>) {
         let missions: HashMap<MissionId, Option<Uuid>> = self
             .missions
             .iter()
-            .filter(|m| Self::under_way(m))
+            .filter(|m| restored.contains(&m.id()) && Self::under_way(m))
             .map(|m| {
                 let robot = self.mission_robot.get(&m.id()).copied().or_else(|| {
                     m.dag()
@@ -979,13 +960,22 @@ impl FleetCore {
                 (m.id(), robot)
             })
             .collect();
-        self.unclaimed = (!missions.is_empty()).then(|| UnclaimedWork {
-            deadline_ms: self
-                .clock
-                .sim_time_ms()
-                .saturating_add(self.claim_window_ms),
-            missions,
-        });
+        if missions.is_empty() {
+            return;
+        }
+        let deadline_ms = self
+            .clock
+            .sim_time_ms()
+            .saturating_add(self.claim_window_ms);
+        match &mut self.unclaimed {
+            Some(unclaimed) => unclaimed.missions.extend(missions),
+            None => {
+                self.unclaimed = Some(UnclaimedWork {
+                    deadline_ms,
+                    missions,
+                });
+            }
+        }
     }
 
     /// Drop the restored missions that ended or that a robot reclaimed, and once
@@ -1210,39 +1200,10 @@ impl FleetCore {
         self.claim_window_ms = window_ms;
     }
 
-    /// Save the recoverable slice to the durable store, if `FleetPersist` is on.
-    ///
-    /// Called at the end of every tick so the store tracks the ledger; a no-op
-    /// under `UpstreamResubmit` or with no port wired.
-    ///
-    /// The recovery policy is derived **per robot** here (ADR-052), not just
-    /// taken as the fleet-wide toggle: a robot on a full-fidelity channel
-    /// ([`recovery_policy_for`] returns [`RecoveryPolicy::UpstreamResubmit`] for
-    /// it) re-reports its executing task after a restart, so its binding
-    /// reconstructs from that report. Persisting it would be a second, staler
-    /// copy — the same reason master data is not persisted (ADR-039). So the store
-    /// keeps only the bindings that cannot self-recover: those of VDA5050-tier
-    /// robots. Orders and the mission DAGs are kept in full — the robot's report
-    /// restores *which* robot is on a task, not the graph it is running.
-    fn save_now(&mut self, inputs: &[RobotInput]) {
-        if self.recovery_policy != RecoveryPolicy::FleetPersist {
-            return;
-        }
-        let self_recovering = Self::self_recovering(inputs);
-        let mut snapshot = self.persist_snapshot();
-        snapshot
-            .task_robot
-            .retain(|_, robot| !self_recovering.contains(robot));
-        snapshot
-            .mission_robot
-            .retain(|_, robot| !self_recovering.contains(robot));
-        if let Some(port) = self.persist.as_mut() {
-            port.save(&snapshot);
-        }
-    }
-
     /// The robots that rebuild their own bindings from their reports after a
-    /// restart, so the durable store leaves their bindings out (see `save_now`).
+    /// restart (ADR-052), so the ledger leaves their bindings out. Orders and
+    /// mission DAGs are kept in full: a report says which robot is on a task, not
+    /// the graph it runs.
     fn self_recovering(inputs: &[RobotInput]) -> HashSet<Uuid> {
         inputs
             .iter()
@@ -1251,8 +1212,9 @@ impl FleetCore {
             .collect()
     }
 
-    /// Every order the core holds, shaped for the ledger (ADR-077). Bindings
-    /// follow the same filter as the restart-recovery store.
+    /// Every order the core holds, shaped for the ledger (ADR-077). Only the
+    /// bindings of robots that cannot rebuild them are kept (see
+    /// `self_recovering`).
     #[must_use]
     pub fn order_ledger_rows(&self, inputs: &[RobotInput]) -> Vec<OrderLedgerRow> {
         let self_recovering = Self::self_recovering(inputs);
@@ -1924,6 +1886,15 @@ impl FleetCore {
     /// A failing upstream is logged and retried next tick: the tick must not
     /// stop because the system above us did.
     fn intake_orders(&mut self, inputs: &[RobotInput]) {
+        // Accepted before a restart, so taken in before anything newer. A console
+        // order has no upstream to report to, the same as when it was entered.
+        for (source, host_order) in std::mem::take(&mut self.restored_intake) {
+            let external_id = host_order.external_id.clone();
+            let outcome = self.process_order_on_admission_world(source, host_order, inputs);
+            if source != OrderSource::Console {
+                self.report_outcome(&external_id, &outcome);
+            }
+        }
         let dt_ms = self.clock.tick_interval_ms();
         let (polled, source) = {
             let Some(host) = self.host.as_mut() else {
@@ -3084,13 +3055,6 @@ impl FleetCore {
                 });
             }
         }
-
-        // Persist the ledger this tick, if `FleetPersist` is on (ADR-051). At the
-        // end so it captures this tick's intake, reconstruction, and expiries;
-        // bindings confirmed later in the tick land in the next tick's save. The
-        // inputs carry each robot's capabilities, so the save derives per-robot
-        // which bindings are worth storing (ADR-052).
-        self.save_now(inputs);
 
         TickDecision {
             sim_time_ms: self.clock.sim_time_ms(),
@@ -6885,36 +6849,49 @@ mod tests {
         );
     }
 
-    /// Under `FleetPersist` the ledger, missions, and bindings survive a restart:
-    /// a fresh core sharing the same store restores them. The in-memory stub
-    /// stands in for a durable adapter; it outlives the first core within this
-    /// test the way a real store outlives the process. See ADR-051.
+    /// What a restart reads back: the unfinished rows `core` would write to the
+    /// ledger, through JSON text as the database stores them, shaped the way the
+    /// ledger restore shapes them.
+    fn through_the_ledger(core: &FleetCore, inputs: &[RobotInput]) -> FleetPersistSnapshot {
+        let rows = core
+            .order_ledger_rows(inputs)
+            .into_iter()
+            .filter(|row| !row.state.is_terminal())
+            .map(|row| {
+                let mut stored = crate::persist::StoredOrder::from(row);
+                for value in [
+                    &mut stored.record,
+                    &mut stored.missions,
+                    &mut stored.bindings,
+                ] {
+                    *value = serde_json::from_str(&value.to_string()).unwrap();
+                }
+                stored
+            });
+        let (snapshot, unreadable) = FleetPersistSnapshot::from_stored(rows);
+        assert!(unreadable.is_empty(), "every row reads back");
+        snapshot
+    }
+
+    /// The ledger's rows bring back the order, its missions and a lossy robot's
+    /// binding in a fresh core. See ADR-051, ADR-077 ⑧.
     #[test]
-    fn fleet_persist_restores_the_ledger_across_a_rebuild() {
-        let store = crate::persist::InMemoryPersist::new();
+    fn a_restart_restores_orders_missions_and_bindings_from_the_ledger() {
         let robot = Uuid::new_v4();
 
-        // First process: take an order, dispatch and bind it, and let the tick
-        // persist the ledger (save runs at the end of begin_tick).
-        let mut core1 = core_with_world()
-            .with_persistence(RecoveryPolicy::FleetPersist, Box::new(store.clone()));
+        let mut core1 = core_with_world();
         let _host = with_upstream(&mut core1, "MES-P1");
         let task = core1.begin_tick(&[input(robot, 0.0, 0.0, true)]).dispatches[0].task_uuid;
         core1.confirm_dispatch(task, robot);
-        // A second tick persists the now-confirmed binding too.
-        core1.begin_tick(&[input(robot, 0.0, 0.0, false)]);
+        let inputs = [input(robot, 0.0, 0.0, false)];
+        core1.begin_tick(&inputs);
         assert_eq!(core1.robot_of_task(task), Some(robot));
 
-        // Second process: a fresh core comes up empty, then restores from the store.
-        let mut core2 = core_with_world()
-            .with_persistence(RecoveryPolicy::FleetPersist, Box::new(store.clone()));
+        let mut core2 = core_with_world();
         assert!(core2.orders().is_empty(), "a fresh core remembers nothing");
-        assert!(core2.missions().is_empty());
-        assert_eq!(core2.robot_of_task(task), None);
+        core2.restore(through_the_ledger(&core1, &inputs));
 
-        core2.restore();
-
-        assert_eq!(core2.orders().len(), 1, "the order ledger is restored");
+        assert_eq!(core2.orders().len(), 1, "the order is restored");
         assert!(!core2.missions().is_empty(), "the missions are restored");
         assert_eq!(
             core2.robot_of_task(task),
@@ -6923,24 +6900,22 @@ mod tests {
         );
     }
 
-    /// A core restored from a store whose one mission was dispatched to `robot`
-    /// before the restart, with a one-second claim window (five 200 ms ticks).
+    /// A core restored from the ledger of one whose one mission was dispatched
+    /// to `robot`, with a one-second claim window (five 200 ms ticks).
     fn restored_with_a_bound_mission(robot: Uuid) -> (FleetCore, Uuid) {
-        let store = crate::persist::InMemoryPersist::new();
-        let mut before = core_with_world()
-            .with_persistence(RecoveryPolicy::FleetPersist, Box::new(store.clone()));
+        let mut before = core_with_world();
         let _host = with_upstream(&mut before, "MES-R");
         let task = before
             .begin_tick(&[input(robot, 0.0, 0.0, true)])
             .dispatches[0]
             .task_uuid;
         before.confirm_dispatch(task, robot);
-        before.begin_tick(&[input(robot, 0.0, 0.0, false)]);
+        let inputs = [input(robot, 0.0, 0.0, false)];
+        before.begin_tick(&inputs);
 
-        let mut after =
-            core_with_world().with_persistence(RecoveryPolicy::FleetPersist, Box::new(store));
+        let mut after = core_with_world();
         after.set_claim_window_ms(1_000);
-        after.restore();
+        after.restore(through_the_ledger(&before, &inputs));
         assert_eq!(after.robot_of_task(task), Some(robot));
         (after, task)
     }
@@ -7004,27 +6979,24 @@ mod tests {
         assert_eq!(core.robot_of_task(task), Some(robot));
     }
 
-    /// A full-fidelity robot's binding is not stored, because it re-reports its
+    /// A full-fidelity robot's binding is not kept, because it re-reports its
     /// work. When it never comes back, the restored mission is under way with no
     /// binding at all, and it fails the same way.
     #[test]
     fn restored_work_with_no_binding_fails_when_no_robot_reclaims_it() {
-        let store = crate::persist::InMemoryPersist::new();
         let ff_robot = Uuid::new_v4();
         let mut ff_input = input(ff_robot, 0.0, 0.0, true);
         ff_input.capabilities.add(capability::FULL_FIDELITY_STATE);
-        let mut before = core_with_world()
-            .with_persistence(RecoveryPolicy::FleetPersist, Box::new(store.clone()));
+        let mut before = core_with_world();
         let _host = with_upstream(&mut before, "MES-FF-R");
         let task = before.begin_tick(&[ff_input.clone()]).dispatches[0].task_uuid;
         before.confirm_dispatch(task, ff_robot);
         ff_input.available = false;
-        before.begin_tick(&[ff_input]);
+        before.begin_tick(std::slice::from_ref(&ff_input));
 
-        let mut core =
-            core_with_world().with_persistence(RecoveryPolicy::FleetPersist, Box::new(store));
+        let mut core = core_with_world();
         core.set_claim_window_ms(1_000);
-        core.restore();
+        core.restore(through_the_ledger(&before, &[ff_input]));
         assert_eq!(
             core.robot_of_task(task),
             None,
@@ -7043,9 +7015,7 @@ mod tests {
     fn a_restored_pinned_mission_that_has_not_started_keeps_waiting() {
         use probe_host_interface::{HostOrder, OrderIntent};
 
-        let store = crate::persist::InMemoryPersist::new();
-        let mut before = core_with_world()
-            .with_persistence(RecoveryPolicy::FleetPersist, Box::new(store.clone()));
+        let mut before = core_with_world();
         let host = crate::host_queue::QueuedHost::new("order-sim", HostSystem::Simulator);
         before.set_host(Box::new(host.clone()));
         host.submit(HostOrder::from_intent(
@@ -7056,13 +7026,13 @@ mod tests {
             },
         ));
         let named = Uuid::new_v4();
-        before.begin_tick(&[with_serial(input(named, 0.0, 0.0, false), "AMR-7")]);
-        before.begin_tick(&[with_serial(input(named, 0.0, 0.0, false), "AMR-7")]);
+        let inputs = [with_serial(input(named, 0.0, 0.0, false), "AMR-7")];
+        before.begin_tick(&inputs);
+        before.begin_tick(&inputs);
 
-        let mut core =
-            core_with_world().with_persistence(RecoveryPolicy::FleetPersist, Box::new(store));
+        let mut core = core_with_world();
         core.set_claim_window_ms(1_000);
-        core.restore();
+        core.restore(through_the_ledger(&before, &inputs));
         let mission = core.missions()[0].id();
         assert_eq!(core.mission_robot.get(&mission), Some(&named));
 
@@ -7071,21 +7041,16 @@ mod tests {
         assert_eq!(core.mission_robot.get(&mission), Some(&named));
     }
 
-    /// Under `FleetPersist`, a full-fidelity (conduit) robot's binding is **not**
-    /// stored: it re-reports its executing task after a restart, so the binding
-    /// self-recovers. Storing it would be a second, staler copy. The order and
-    /// mission structure are still persisted (they do not self-recover). A lossy
-    /// VDA5050-tier robot's binding *is* stored — that contrast is
-    /// `fleet_persist_restores_the_ledger_across_a_rebuild` (its robot is
-    /// nav-only). See ADR-052.
+    /// A full-fidelity (conduit) robot's binding is **not** kept in the ledger:
+    /// it re-reports its executing task after a restart. The order and its
+    /// mission DAG are kept. A lossy VDA5050-tier robot's binding *is* kept, the
+    /// contrast in `a_restart_restores_orders_missions_and_bindings_from_the_ledger`
+    /// (its robot is nav-only). See ADR-052.
     #[test]
-    fn a_full_fidelity_robots_binding_is_not_persisted() {
-        use crate::persist::PersistPort;
-        let store = crate::persist::InMemoryPersist::new();
+    fn a_full_fidelity_robots_binding_is_not_kept() {
         let ff_robot = Uuid::new_v4();
 
-        let mut core = core_with_world()
-            .with_persistence(RecoveryPolicy::FleetPersist, Box::new(store.clone()));
+        let mut core = core_with_world();
         let _host = with_upstream(&mut core, "MES-FF");
 
         // A conduit robot: navigation + a full-fidelity channel.
@@ -7098,39 +7063,94 @@ mod tests {
         };
         let task = core.begin_tick(&[ff_input(true)]).dispatches[0].task_uuid;
         core.confirm_dispatch(task, ff_robot);
-        core.begin_tick(&[ff_input(false)]); // this tick persists the confirmed binding
+        core.begin_tick(&[ff_input(false)]);
         assert_eq!(core.robot_of_task(task), Some(ff_robot));
 
-        let snap = store.load().expect("FleetPersist saved a snapshot");
+        let snap = through_the_ledger(&core, &[ff_input(false)]);
         assert!(
             !snap.task_robot.contains_key(&task),
-            "the full-fidelity robot's binding must not be persisted — it self-recovers"
+            "the full-fidelity robot's binding must not be kept — it self-recovers"
         );
-        assert_eq!(snap.orders.len(), 1, "the order is still persisted");
+        assert_eq!(snap.orders.len(), 1, "the order is still kept");
         assert!(
             !snap.missions.is_empty(),
-            "the mission DAG is still persisted (it does not self-recover)"
+            "the mission DAG is still kept (it does not self-recover)"
         );
     }
 
-    /// The default `UpstreamResubmit` persists nothing, and restore is a no-op —
-    /// the fleet leans on the upstream re-submitting, not on a store (ADR-051).
+    /// An order accepted into the ledger but not taken in before the restart is
+    /// taken in by the first tick after it, under the id the ledger minted, and
+    /// the upstream hears the verdict.
     #[test]
-    fn upstream_resubmit_persists_nothing() {
-        let store = crate::persist::InMemoryPersist::new();
-        let mut core = core_with_world()
-            .with_persistence(RecoveryPolicy::UpstreamResubmit, Box::new(store.clone()));
-        assert_eq!(core.recovery_policy(), RecoveryPolicy::UpstreamResubmit);
-        let _host = with_upstream(&mut core, "MES-U1");
-        core.begin_tick(&[input(Uuid::new_v4(), 0.0, 0.0, true)]);
+    fn a_restored_order_no_tick_took_in_is_taken_in_under_its_id() {
+        use probe_host_interface::HostOrder;
 
-        // Nothing was saved, so a restore into a fresh core finds an empty store.
-        let mut fresh =
-            core_with_world().with_persistence(RecoveryPolicy::FleetPersist, Box::new(store));
-        fresh.restore();
-        assert!(
-            fresh.orders().is_empty(),
-            "UpstreamResubmit saved nothing to restore"
+        let mut core = core_with_world();
+        let host = crate::host_queue::QueuedHost::new("order-sim", HostSystem::Simulator);
+        core.set_host(Box::new(host.clone()));
+        let minted = Uuid::new_v4();
+        let snapshot = FleetPersistSnapshot {
+            received: vec![(
+                OrderSource::OrderSimulator,
+                HostOrder::new("MES-RECV", "M", "B", "pallet").with_order_id(minted),
+            )],
+            ..FleetPersistSnapshot::default()
+        };
+        core.restore(snapshot.clone());
+        core.restore(snapshot.clone());
+
+        core.begin_tick(&[input(Uuid::new_v4(), 0.0, 0.0, true)]);
+        // A restore repeated after the tick took it in adds nothing either.
+        core.restore(snapshot);
+        core.begin_tick(&[input(Uuid::new_v4(), 0.0, 0.0, true)]);
+        assert_eq!(core.orders().len(), 1, "taken in once");
+        assert_eq!(core.orders()[0].order().id().as_uuid(), minted);
+        let report = host.status_of("MES-RECV").expect("the verdict is reported");
+        assert_eq!(report.order_id, minted);
+        assert_eq!(report.state, HostOrderState::Processing);
+    }
+
+    /// Restoring into a running core adds to it: a mission already there keeps
+    /// running and is not watched as restored work, and restoring twice adds
+    /// nothing.
+    #[test]
+    fn a_late_restore_adds_to_a_running_core() {
+        let robot = Uuid::new_v4();
+        let mut before = core_with_world();
+        let _host = with_upstream(&mut before, "MES-LATE");
+        let task = before
+            .begin_tick(&[input(robot, 0.0, 0.0, true)])
+            .dispatches[0]
+            .task_uuid;
+        before.confirm_dispatch(task, robot);
+        let inputs = [input(robot, 0.0, 0.0, false)];
+        before.begin_tick(&inputs);
+        let snapshot = through_the_ledger(&before, &inputs);
+
+        let mut core = core_with_world();
+        core.set_claim_window_ms(1_000);
+        let live = Uuid::new_v4();
+        let _live_host = with_upstream(&mut core, "MES-LIVE");
+        let live_task = core.begin_tick(&[input(live, 0.0, 0.0, true)]).dispatches[0].task_uuid;
+        core.confirm_dispatch(live_task, live);
+
+        core.restore(snapshot.clone());
+        core.restore(snapshot);
+        assert_eq!(core.orders().len(), 2, "a second restore adds nothing");
+        assert_eq!(core.missions().len(), 2);
+
+        tick_n(&mut core, 7, &[input(live, 0.0, 0.0, false)]);
+        let state_of = |t: Uuid| {
+            core.missions()
+                .iter()
+                .find(|m| m.dag().tasks().iter().any(|x| x.id().as_uuid() == t))
+                .map(Mission::state)
+        };
+        assert_eq!(state_of(task), Some(MissionState::Failed));
+        assert_eq!(
+            state_of(live_task),
+            Some(MissionState::Running),
+            "the fleet's own mission is not restored work"
         );
     }
 

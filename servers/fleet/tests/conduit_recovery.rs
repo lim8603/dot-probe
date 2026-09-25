@@ -2,7 +2,7 @@
 //!
 //! A conduit robot reports its **full-fidelity** execution state over a real
 //! gRPC hop, and a restarted fleet reconstructs the binding and the mission
-//! progress from that report alone, with no store, while the recovery policy
+//! progress from that report alone, with no stored binding, while the recovery policy
 //! follows from the capability the channel declares.
 
 use probe_fleet_interface::FleetInterfacePort;
@@ -66,7 +66,7 @@ fn a_conduit_robot_report_reconstructs_the_binding_after_a_restart() {
     };
     assert_eq!(reported, task_id, "the wire carried the executing task");
 
-    // 4. The channel declares full fidelity, so the fleet needs no store — the
+    // 4. The channel declares full fidelity, so the ledger keeps no binding — the
     //    recovery policy derives from the capability, not an operator toggle.
     assert!(adapter.capabilities().has(capability::FULL_FIDELITY_STATE));
     assert_eq!(

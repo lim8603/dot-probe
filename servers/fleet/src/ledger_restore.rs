@@ -1,0 +1,346 @@
+//! A restarted fleet brings back every order its ledger holds unfinished and
+//! tells the upstream where each one stands (ADR-077 ⑧).
+//!
+//! Order of events: the unfinished rows are read and restored into the core
+//! ([`FleetCore::restore`](crate::FleetCore::restore)), the upstream queue hears
+//! the events the previous process committed but never delivered and then the
+//! current status of every unfinished order, and only then does intake open.
+//! A ledger reached at boot does all of it before the tick loop starts
+//! ([`restore_at_boot`]); one reached later does it through the running tick
+//! loop ([`restore_then_open`]).
+
+use std::time::Duration;
+
+use probe_host_interface::{HostInterfacePort, HostOrderState, OrderStatusReport};
+use tokio::sync::{mpsc, oneshot, watch};
+use uuid::Uuid;
+
+use crate::host_queue::QueuedHost;
+use crate::ledger::{EVENT_ORDER_STATUS, Ledger, snake_name};
+use crate::order::OrderSource;
+use crate::persist::{FleetPersistSnapshot, StoredOrder};
+use crate::runtime::FleetRuntime;
+use crate::serve::ServerCommand;
+
+/// First retry delay when a late restore hits a database error.
+const RETRY_MIN: Duration = Duration::from_secs(1);
+/// Retry delay ceiling.
+const RETRY_MAX: Duration = Duration::from_secs(30);
+
+/// What a restore brought back, for the banner.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Restored {
+    /// Orders the previous process had taken in.
+    pub orders: usize,
+    /// Their missions.
+    pub missions: usize,
+    /// Orders accepted but never taken in; the next tick takes them in.
+    pub received: usize,
+    /// Rows whose `record` could not be read, by order id. Left in the ledger
+    /// untouched.
+    pub unreadable: Vec<Uuid>,
+    /// Committed events the previous process never delivered, now delivered.
+    pub republished: usize,
+    /// Unfinished orders whose current status was announced again.
+    pub announced: usize,
+}
+
+impl std::fmt::Display for Restored {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "restored {} orders under way ({} missions) and {} accepted orders to take in; \
+             re-published {} undelivered status events, re-announced {} order statuses",
+            self.orders, self.missions, self.received, self.republished, self.announced
+        )?;
+        if !self.unreadable.is_empty() {
+            write!(
+                f,
+                "; !!! {} UNREADABLE rows left in the ledger: {:?}",
+                self.unreadable.len(),
+                self.unreadable
+            )?;
+        }
+        Ok(())
+    }
+}
+
+/// Why a late restore stopped without opening intake.
+#[derive(Debug, thiserror::Error)]
+enum RestoreError {
+    #[error("{0}")]
+    Database(#[from] sqlx::Error),
+    #[error("the tick loop stopped")]
+    Stopped,
+}
+
+/// The ledger's `source` value back as an [`OrderSource`].
+fn parse_source(stored: &str) -> OrderSource {
+    [
+        OrderSource::Mes,
+        OrderSource::Wms,
+        OrderSource::OrderSimulator,
+        OrderSource::Console,
+    ]
+    .into_iter()
+    .find(|source| snake_name(source) == stored)
+    .unwrap_or_else(|| {
+        // The same conservative claim `From<HostSystem>` makes: not a real upstream.
+        tracing::warn!("order ledger: unknown source `{stored}`, restored as the simulator");
+        OrderSource::OrderSimulator
+    })
+}
+
+/// Read every unfinished order and shape it for [`FleetCore::restore`](crate::FleetCore::restore).
+///
+/// # Errors
+///
+/// Any database error.
+pub async fn load(ledger: &Ledger) -> Result<(FleetPersistSnapshot, Vec<Uuid>), sqlx::Error> {
+    type Row = (
+        Uuid,
+        String,
+        serde_json::Value,
+        serde_json::Value,
+        serde_json::Value,
+    );
+    let rows: Vec<Row> = sqlx::query_as(
+        "SELECT order_id, source, record, missions, bindings FROM ledger.orders \
+         WHERE finished_at IS NULL ORDER BY received_at, order_id",
+    )
+    .fetch_all(ledger.pool())
+    .await?;
+    Ok(FleetPersistSnapshot::from_stored(rows.into_iter().map(
+        |(order_id, source, record, missions, bindings)| StoredOrder {
+            order_id,
+            source: parse_source(&source),
+            record,
+            missions,
+            bindings,
+        },
+    )))
+}
+
+/// A report stored as an event body, or `None` (logged) if it does not parse.
+fn report_of(order_id: Uuid, body: serde_json::Value) -> Option<OrderStatusReport> {
+    serde_json::from_value(body)
+        .map_err(|e| {
+            tracing::warn!("order ledger: status event of order {order_id} unreadable: {e}");
+        })
+        .ok()
+}
+
+/// Deliver to `host` what the previous process committed but never delivered,
+/// in commit order, marking each delivered. Then announce the current status of
+/// every unfinished order `host` speaks for, and of every order an undelivered
+/// event belonged to, so an older event delivered here never has the last word.
+/// Returns `(republished, announced)`. No event rows are added: every state
+/// announced is already committed.
+///
+/// # Errors
+///
+/// Any database error. What was delivered before it stays marked.
+pub async fn announce(
+    ledger: &Ledger,
+    host: &mut QueuedHost,
+) -> Result<(usize, usize), sqlx::Error> {
+    let pool = ledger.pool();
+    let host_system = snake_name(&host.system());
+
+    let unsent: Vec<(i64, Uuid, serde_json::Value)> = sqlx::query_as(
+        "SELECT e.seq, e.order_id, e.body FROM ledger.order_events e \
+           JOIN ledger.orders o ON o.order_id = e.order_id \
+          WHERE e.upstream_sent_at IS NULL AND e.kind = $1 AND o.host_system = $2 \
+          ORDER BY e.seq",
+    )
+    .bind(EVENT_ORDER_STATUS)
+    .bind(&host_system)
+    .fetch_all(pool)
+    .await?;
+    let mut delivered = Vec::with_capacity(unsent.len());
+    let mut touched = Vec::with_capacity(unsent.len());
+    for (seq, order_id, body) in unsent {
+        touched.push(order_id);
+        if let Some(report) = report_of(order_id, body) {
+            // `QueuedHost` never fails a report.
+            let _ = host.report_status(&report);
+            delivered.push(seq);
+        }
+    }
+    if !delivered.is_empty() {
+        sqlx::query("UPDATE ledger.order_events SET upstream_sent_at = now() WHERE seq = ANY($1)")
+            .bind(&delivered)
+            .execute(pool)
+            .await?;
+    }
+
+    let current: Vec<(Uuid, String, Option<serde_json::Value>)> = sqlx::query_as(
+        "SELECT o.order_id, o.external_id, \
+                (SELECT e.body FROM ledger.order_events e \
+                  WHERE e.order_id = o.order_id AND e.kind = $2 \
+                  ORDER BY e.seq DESC LIMIT 1) \
+           FROM ledger.orders o \
+          WHERE o.host_system = $1 AND (o.finished_at IS NULL OR o.order_id = ANY($3)) \
+          ORDER BY o.received_at, o.order_id",
+    )
+    .bind(&host_system)
+    .bind(EVENT_ORDER_STATUS)
+    .bind(&touched)
+    .fetch_all(pool)
+    .await?;
+    let mut announced = 0;
+    for (order_id, external_id, body) in current {
+        let report = match body {
+            Some(body) => report_of(order_id, body),
+            // Accepted, never taken in: it stands where the receipt left it.
+            None => Some(OrderStatusReport::new(
+                external_id,
+                order_id,
+                HostOrderState::Received,
+                0,
+            )),
+        };
+        if let Some(report) = report {
+            let _ = host.report_status(&report);
+            announced += 1;
+        }
+    }
+    Ok((delivered.len(), announced))
+}
+
+/// The status the ledger holds for `external_id` from `host_system`: the latest
+/// `OrderStatus` event of the order holding that id (the live one, else the
+/// latest refused one), or `Received` for one accepted and never taken in.
+/// Finished orders answer too, which is what makes them answerable after a
+/// restart.
+///
+/// # Errors
+///
+/// Any database error.
+pub async fn status_of(
+    ledger: &Ledger,
+    host_system: &str,
+    external_id: &str,
+) -> Result<Option<OrderStatusReport>, sqlx::Error> {
+    let row: Option<(Uuid, Option<serde_json::Value>)> = sqlx::query_as(
+        "SELECT o.order_id, \
+                (SELECT e.body FROM ledger.order_events e \
+                  WHERE e.order_id = o.order_id AND e.kind = $3 \
+                  ORDER BY e.seq DESC LIMIT 1) \
+           FROM ledger.orders o \
+          WHERE o.host_system = $1 AND o.external_id = $2 \
+          ORDER BY (o.state <> 'rejected') DESC, o.received_at DESC \
+          LIMIT 1",
+    )
+    .bind(host_system)
+    .bind(external_id)
+    .bind(EVENT_ORDER_STATUS)
+    .fetch_optional(ledger.pool())
+    .await?;
+    Ok(row.and_then(|(order_id, body)| match body {
+        Some(body) => report_of(order_id, body),
+        None => Some(OrderStatusReport::new(
+            external_id,
+            order_id,
+            HostOrderState::Received,
+            0,
+        )),
+    }))
+}
+
+fn counted(snapshot: &FleetPersistSnapshot, unreadable: Vec<Uuid>) -> Restored {
+    Restored {
+        orders: snapshot.orders.len(),
+        missions: snapshot.missions.len(),
+        received: snapshot.received.len(),
+        unreadable,
+        ..Restored::default()
+    }
+}
+
+/// Restore into `runtime` before its tick loop starts, then tell `host`.
+///
+/// # Errors
+///
+/// Any database error; the caller must not open intake.
+pub async fn restore_at_boot(
+    ledger: &Ledger,
+    runtime: &mut FleetRuntime,
+    host: &mut QueuedHost,
+) -> Result<Restored, sqlx::Error> {
+    let (snapshot, unreadable) = load(ledger).await?;
+    let mut restored = counted(&snapshot, unreadable);
+    runtime.restore(snapshot);
+    (restored.republished, restored.announced) = announce(ledger, host).await?;
+    Ok(restored)
+}
+
+async fn restore_through(
+    ledger: &Ledger,
+    commands: &mpsc::Sender<ServerCommand>,
+    host: &mut QueuedHost,
+) -> Result<Restored, RestoreError> {
+    let (snapshot, unreadable) = load(ledger).await?;
+    let mut restored = counted(&snapshot, unreadable);
+    let (reply, applied) = oneshot::channel();
+    commands
+        .send(ServerCommand::Restore {
+            snapshot: Box::new(snapshot),
+            reply,
+        })
+        .await
+        .map_err(|_| RestoreError::Stopped)?;
+    applied.await.map_err(|_| RestoreError::Stopped)?;
+    (restored.republished, restored.announced) = announce(ledger, host).await?;
+    Ok(restored)
+}
+
+/// For a ledger reached after boot: once `connected` holds it, restore through
+/// the tick loop behind `commands`, tell `host`, and only then hand the ledger
+/// to `open` — what intake and the ledger writer wait on. Intake refused every
+/// order until now, so nothing new is in the ledger that this could miss.
+///
+/// A database error is retried; a repeated restore adds nothing twice. Returns
+/// `None` when the ledger never connects or the tick loop is gone.
+pub async fn restore_then_open(
+    mut connected: watch::Receiver<Option<Ledger>>,
+    open: watch::Sender<Option<Ledger>>,
+    commands: mpsc::Sender<ServerCommand>,
+    mut host: QueuedHost,
+) -> Option<Restored> {
+    let ledger = connected.wait_for(Option::is_some).await.ok()?.clone()?;
+    let mut delay = RETRY_MIN;
+    loop {
+        match restore_through(&ledger, &commands, &mut host).await {
+            Ok(restored) => {
+                open.send_replace(Some(ledger));
+                return Some(restored);
+            }
+            Err(RestoreError::Stopped) => return None,
+            Err(RestoreError::Database(e)) => {
+                tracing::warn!("order ledger: restore failed, intake stays closed; retrying: {e}");
+                tokio::time::sleep(delay).await;
+                delay = (delay * 2).min(RETRY_MAX);
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::parse_source;
+    use crate::ledger::snake_name;
+    use crate::order::OrderSource;
+
+    #[test]
+    fn every_stored_source_reads_back() {
+        for source in [
+            OrderSource::Mes,
+            OrderSource::Wms,
+            OrderSource::OrderSimulator,
+            OrderSource::Console,
+        ] {
+            assert_eq!(parse_source(&snake_name(&source)), source);
+        }
+    }
+}

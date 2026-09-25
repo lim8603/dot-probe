@@ -1,66 +1,43 @@
-//! Fleet restart recovery: the persistence seam. See ADR-051.
+//! Fleet restart recovery: what a restart brings back. See ADR-051 and ADR-077 ⑧.
 //!
-//! The fleet holds its order ledger, mission DAGs, and robot bindings in memory,
-//! so a process restart loses them. [`RecoveryPolicy`] is the operator's choice of
-//! what happens then, and [`PersistPort`] is the seam the `FleetPersist` policy
-//! writes through.
+//! The fleet's order ledger (the `ledger` schema, [`crate::ledger`]) is the only
+//! durable copy of its orders. After a restart the unfinished rows are read back
+//! as [`StoredOrder`]s, shaped here into one [`FleetPersistSnapshot`], and handed
+//! to [`FleetCore::restore`](crate::FleetCore::restore) — the single way work in
+//! progress re-enters the core.
 //!
-//! Two adapters ship behind the port. [`InMemoryPersist`] survives a
-//! [`FleetCore`](crate::FleetCore) rebuild within one process, enough to exercise
-//! save and restore in a test, but dies with the process. `SqlitePersist`
-//! (feature `persist-sqlite`) is the durable adapter that makes recovery survive a
-//! real process restart: it serialises the snapshot into a single-row `SQLite`
-//! table in WAL mode, so a fresh `fleet-serve` reloads the order ledger, mission
-//! DAGs, and bindings the previous process wrote.
-//!
-//! `SQLite` rather than a database server keeps the decision core free of a
-//! database dependency: `rusqlite` is optional behind `persist-sqlite` (which
-//! `serve` enables), so the default fleet library builds with no database in the
-//! tree.
+//! Kept free of the database driver, so the decision core and its tests restore
+//! without one.
 
 use std::collections::HashMap;
-use std::sync::{Arc, Mutex};
 
-use serde::{Deserialize, Serialize};
+use probe_host_interface::HostOrder;
 use uuid::Uuid;
 
 use crate::ids::MissionId;
 use crate::mission::Mission;
+use crate::order::OrderSource;
 use crate::order_manager::OrderRecord;
 
-/// What the fleet does with in-flight and queued orders across a restart. The
-/// operator chooses. See ADR-051.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+/// What a robot's channel implies for its bindings across a fleet restart
+/// (ADR-052).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RecoveryPolicy {
-    /// Persist nothing; the upstream re-submits queued orders after a restart
-    /// (order-sim republishes orphans, a real MES re-sends). In-flight work is not
-    /// stored: the robot holds the mission it is executing, so the fleet recovers the
-    /// binding and the mission progress from the robot's report rather than a store.
-    /// What this policy gives up is the fidelity **beyond VDA5050's expressiveness**
-    /// (the Probe-specific mission and task detail the dispatch projection drops, plus
-    /// the order wrapper), which only `FleetPersist` or the upstream restores. The
-    /// default: it keeps the fleet stateless, extending ADR-039's "recovery is free".
-    #[default]
+    /// The robot re-reports the task it is executing, so its binding is rebuilt
+    /// from that report and the ledger does not keep it.
     UpstreamResubmit,
-    /// Persist the order ledger, mission DAGs, and bindings, reloading them on
-    /// restart so in-flight and queued orders both survive independently of the
-    /// upstream. Costs a durable store — the operator picks this when the site
-    /// has no upstream re-submission contract to lean on.
+    /// The robot's report cannot say which Probe task it runs (VDA5050 drops
+    /// that detail), so the ledger keeps its binding.
     FleetPersist,
 }
 
-/// The recovery policy a robot's capabilities *imply*, so the policy can be
-/// derived per robot rather than set only by hand. See ADR-052.
+/// The recovery policy a robot's capabilities imply. See ADR-052.
 ///
 /// A robot on a full-fidelity channel ([`capability::FULL_FIDELITY_STATE`]) holds
 /// its complete execution truth, so the fleet recovers its in-flight work from its
-/// report and needs no store ([`RecoveryPolicy::UpstreamResubmit`]). A robot on a
-/// lossy channel (VDA5050: the projection drops Probe-specific mission and task
-/// detail, see `VDA5050_CEILING` in the VDA5050 adapter) cannot be fully recovered
-/// from its report, so the fleet must persist ([`RecoveryPolicy::FleetPersist`]).
-///
-/// Under `FleetPersist` the core uses this to leave the bindings of self-recovering
-/// robots out of the store, since their reports rebuild them.
+/// report ([`RecoveryPolicy::UpstreamResubmit`]). A robot on a lossy channel
+/// (VDA5050, see `VDA5050_CEILING` in the VDA5050 adapter) cannot be fully
+/// recovered from its report ([`RecoveryPolicy::FleetPersist`]).
 ///
 /// [`capability::FULL_FIDELITY_STATE`]: probe_fleet_interface::capability::FULL_FIDELITY_STATE
 #[must_use]
@@ -72,13 +49,12 @@ pub fn recovery_policy_for(caps: &probe_fleet_interface::Capabilities) -> Recove
     }
 }
 
-/// The recoverable slice of fleet state — the work-in-progress the restart would
-/// otherwise lose. Master data (roster, world, templates, deadlines) is **not**
-/// here: it comes back on its own when Solution re-pushes `InitFleet`/`SyncFleet`
-/// (ADR-039), so persisting it would be a second, staler source of truth.
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+/// The work in progress a restart brings back. Master data (roster, world,
+/// templates, deadlines) is not here: Solution re-pushes it with
+/// `InitFleet`/`SyncFleet` (ADR-039).
+#[derive(Debug, Clone, Default)]
 pub struct FleetPersistSnapshot {
-    /// The order ledger.
+    /// Orders the tick had taken in.
     pub orders: Vec<OrderRecord>,
     /// The missions those orders became, with their task DAGs.
     pub missions: Vec<Mission>,
@@ -86,152 +62,92 @@ pub struct FleetPersistSnapshot {
     pub task_robot: HashMap<Uuid, Uuid>,
     /// mission → robot pins.
     pub mission_robot: HashMap<MissionId, Uuid>,
+    /// Orders accepted into the ledger that no tick took in yet, with where
+    /// they came from. The next tick takes them in as if just submitted.
+    pub received: Vec<(OrderSource, HostOrder)>,
 }
 
-/// The seam the `FleetPersist` policy writes through. A durable implementation
-/// serialises the snapshot; [`InMemoryPersist`] keeps it in process memory.
-pub trait PersistPort: Send {
-    /// Store the latest snapshot, replacing any prior one.
-    fn save(&mut self, snapshot: &FleetPersistSnapshot);
-    /// Load the last stored snapshot, or `None` if nothing was ever saved.
-    fn load(&self) -> Option<FleetPersistSnapshot>;
+/// One unfinished `ledger.orders` row as a restart reads it back.
+#[derive(Debug, Clone)]
+pub struct StoredOrder {
+    /// Probe order id (the row's key).
+    pub order_id: Uuid,
+    /// Where the order came from.
+    pub source: OrderSource,
+    /// `record`: an [`OrderRecord`] once a tick took the order in, the submitted
+    /// [`HostOrder`] (without its id) until then.
+    pub record: serde_json::Value,
+    /// `missions`: the order's missions.
+    pub missions: serde_json::Value,
+    /// `bindings`: `{"missions": {id: robot}, "tasks": {id: robot}}`.
+    pub bindings: serde_json::Value,
 }
 
-/// In-process persistence stub.
-///
-/// Shares its store through an `Arc<Mutex<_>>`: cloning shares the store rather
-/// than copying it, so a clone handed to a second [`FleetCore`](crate::FleetCore)
-/// reads what the first saved. It does **not** survive a process restart;
-/// `SqlitePersist` does.
-#[derive(Clone, Default)]
-pub struct InMemoryPersist {
-    store: Arc<Mutex<Option<FleetPersistSnapshot>>>,
+impl From<crate::fleet_core::OrderLedgerRow> for StoredOrder {
+    fn from(row: crate::fleet_core::OrderLedgerRow) -> Self {
+        Self {
+            order_id: row.order_id,
+            source: row.source,
+            record: row.record,
+            missions: row.missions,
+            bindings: row.bindings,
+        }
+    }
 }
 
-impl InMemoryPersist {
-    /// An empty store.
+impl FleetPersistSnapshot {
+    /// Shape unfinished ledger rows into one snapshot.
+    ///
+    /// A row is one the tick took in when its `record` reads as an
+    /// [`OrderRecord`] (it has the `order` aggregate the tick writes); otherwise
+    /// it must read as the submitted [`HostOrder`] and is queued for intake under
+    /// its minted id. The state column is not used for this: a report can move the
+    /// state before the first snapshot of the order is written. Rows that read
+    /// as neither are returned by id, for the caller to announce.
     #[must_use]
-    pub fn new() -> Self {
-        Self::default()
-    }
-}
-
-impl PersistPort for InMemoryPersist {
-    fn save(&mut self, snapshot: &FleetPersistSnapshot) {
-        // A poisoned lock means a prior holder panicked; recovering the guard is
-        // correct here — the stored snapshot is plain data, not a broken invariant.
-        *self
-            .store
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(snapshot.clone());
-    }
-
-    fn load(&self) -> Option<FleetPersistSnapshot> {
-        self.store
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .clone()
-    }
-}
-
-/// Durable `SQLite` adapter for [`PersistPort`].
-///
-/// The whole recoverable snapshot is one JSON blob in a single-row table, not a
-/// normalised schema: the fleet reloads it atomically as a unit and never queries
-/// a slice of it, so a row-per-order layout would buy nothing and cost a
-/// migration every time [`FleetPersistSnapshot`] grows a field. WAL mode gives the
-/// save its crash consistency: a half-written snapshot is never read back.
-///
-/// `rusqlite` is synchronous, matching [`PersistPort`]'s blocking `save`/`load`, so
-/// no async wrapper is needed. The load happens once at startup, before the tick
-/// loop spawns; the save runs at the end of every tick.
-#[cfg(feature = "persist-sqlite")]
-pub struct SqlitePersist {
-    conn: rusqlite::Connection,
-}
-
-#[cfg(feature = "persist-sqlite")]
-impl SqlitePersist {
-    /// Open (creating if absent) the store at `path` and ensure its schema.
-    ///
-    /// # Errors
-    /// [`rusqlite::Error`] if the file cannot be opened or the schema cannot be
-    /// created — the caller decides whether that is fatal (it is, at startup: a
-    /// `FleetPersist` deployment that cannot reach its store must not come up
-    /// silently stateless).
-    pub fn open(path: impl AsRef<std::path::Path>) -> Result<Self, rusqlite::Error> {
-        let conn = rusqlite::Connection::open(path)?;
-        Self::from_conn(conn)
-    }
-
-    /// Open an in-memory store — for tests that want the real `SQLite` codec
-    /// without a file. Does **not** survive a process restart (that is what
-    /// [`open`](Self::open) is for); the round-trip test uses a real file.
-    ///
-    /// # Errors
-    /// [`rusqlite::Error`] if the schema cannot be created.
-    #[cfg(test)]
-    pub fn open_in_memory() -> Result<Self, rusqlite::Error> {
-        Self::from_conn(rusqlite::Connection::open_in_memory()?)
-    }
-
-    fn from_conn(conn: rusqlite::Connection) -> Result<Self, rusqlite::Error> {
-        // WAL: a crash mid-save leaves the last committed snapshot intact rather
-        // than a torn row, without a journal of our own. `pragma_update` runs it as a
-        // statement, not a query.
-        conn.pragma_update(None, "journal_mode", "WAL")?;
-        conn.execute(
-            "CREATE TABLE IF NOT EXISTS fleet_snapshot (\
-                 id INTEGER PRIMARY KEY CHECK (id = 1),\
-                 json TEXT NOT NULL\
-             )",
-            [],
-        )?;
-        Ok(Self { conn })
-    }
-}
-
-#[cfg(feature = "persist-sqlite")]
-impl PersistPort for SqlitePersist {
-    fn save(&mut self, snapshot: &FleetPersistSnapshot) {
-        // Serialisation of plain data structs does not fail in practice; a write
-        // that does (disk full, permissions) is logged, not panicked — losing a
-        // save is recoverable (the next tick saves again), crashing the fleet is
-        // not.
-        let json = match serde_json::to_string(snapshot) {
-            Ok(json) => json,
-            Err(e) => {
-                tracing::error!("fleet persist: serialise snapshot failed: {e}");
-                return;
+    pub fn from_stored(rows: impl IntoIterator<Item = StoredOrder>) -> (Self, Vec<Uuid>) {
+        let mut snapshot = Self::default();
+        let mut unreadable = Vec::new();
+        for row in rows {
+            if let Ok(record) = serde_json::from_value::<OrderRecord>(row.record.clone()) {
+                let Ok(missions) = serde_json::from_value::<Vec<Mission>>(row.missions) else {
+                    unreadable.push(row.order_id);
+                    continue;
+                };
+                snapshot.orders.push(record);
+                snapshot.missions.extend(missions);
+                snapshot.absorb_bindings(&row.bindings);
+            } else if let Ok(order) = serde_json::from_value::<HostOrder>(row.record) {
+                snapshot
+                    .received
+                    .push((row.source, order.with_order_id(row.order_id)));
+            } else {
+                unreadable.push(row.order_id);
             }
+        }
+        (snapshot, unreadable)
+    }
+
+    fn absorb_bindings(&mut self, bindings: &serde_json::Value) {
+        let pairs = |key: &str| {
+            bindings
+                .get(key)
+                .and_then(serde_json::Value::as_object)
+                .into_iter()
+                .flatten()
+                .filter_map(|(id, robot)| {
+                    Some((
+                        Uuid::parse_str(id).ok()?,
+                        Uuid::parse_str(robot.as_str()?).ok()?,
+                    ))
+                })
+                .collect::<Vec<_>>()
         };
-        if let Err(e) = self.conn.execute(
-            "INSERT INTO fleet_snapshot (id, json) VALUES (1, ?1)\
-             ON CONFLICT(id) DO UPDATE SET json = excluded.json",
-            rusqlite::params![json],
-        ) {
-            tracing::error!("fleet persist: write snapshot failed: {e}");
+        for (mission, robot) in pairs("missions") {
+            self.mission_robot
+                .insert(MissionId::from_uuid(mission), robot);
         }
-    }
-
-    fn load(&self) -> Option<FleetPersistSnapshot> {
-        let json: String = self
-            .conn
-            .query_row("SELECT json FROM fleet_snapshot WHERE id = 1", [], |row| {
-                row.get(0)
-            })
-            .ok()?;
-        match serde_json::from_str(&json) {
-            Ok(snapshot) => Some(snapshot),
-            Err(e) => {
-                // A snapshot we cannot parse (a format the running build no longer
-                // understands) is dropped, not fatal: the fleet comes up empty and
-                // rebuilds from `InitFleet` + robot reports, which is the same floor
-                // `UpstreamResubmit` stands on.
-                tracing::error!("fleet persist: parse stored snapshot failed: {e}");
-                None
-            }
-        }
+        self.task_robot.extend(pairs("tasks"));
     }
 }
 
@@ -259,54 +175,46 @@ mod recovery_policy_tests {
     }
 }
 
-#[cfg(all(test, feature = "persist-sqlite"))]
-mod sqlite_tests {
-    use super::{FleetPersistSnapshot, PersistPort, SqlitePersist};
-    use crate::ids::MissionId;
+#[cfg(test)]
+mod from_stored_tests {
+    use super::{FleetPersistSnapshot, StoredOrder};
+    use crate::order::OrderSource;
+    use probe_host_interface::HostOrder;
     use uuid::Uuid;
 
-    /// The durability the [`InMemoryPersist`](super::InMemoryPersist) stub cannot
-    /// prove: what one `SqlitePersist` writes to a file, a **freshly opened** one on
-    /// the same path reads back, which is the process restart the fleet must survive.
-    /// The stub shares an `Arc`, so it only proves the codec; a real file proves the
-    /// substrate.
-    #[test]
-    fn a_snapshot_survives_a_fresh_connection() {
-        let path =
-            std::env::temp_dir().join(format!("probe-fleet-persist-{}.sqlite", Uuid::new_v4()));
-
-        let robot = Uuid::new_v4();
-        let task = Uuid::new_v4();
-        let mission = MissionId::new();
-        let mut snapshot = FleetPersistSnapshot::default();
-        snapshot.task_robot.insert(task, robot);
-        snapshot.mission_robot.insert(mission, robot);
-
-        // First process: open, save, drop (closing the connection).
-        {
-            let mut store = SqlitePersist::open(&path).expect("open store");
-            store.save(&snapshot);
-        }
-
-        // Second process: a new connection on the same file reloads it.
-        let restored = {
-            let store = SqlitePersist::open(&path).expect("reopen store");
-            store.load().expect("a saved snapshot is there")
-        };
-        assert_eq!(restored.task_robot.get(&task), Some(&robot));
-        assert_eq!(restored.mission_robot.get(&mission), Some(&robot));
-
-        // WAL leaves a -wal and -shm sidecar; clean all three.
-        for suffix in ["", "-wal", "-shm"] {
-            let _ = std::fs::remove_file(format!("{}{suffix}", path.display()));
+    fn stored(record: serde_json::Value) -> StoredOrder {
+        StoredOrder {
+            order_id: Uuid::new_v4(),
+            source: OrderSource::Console,
+            record,
+            missions: serde_json::json!([]),
+            bindings: serde_json::json!({}),
         }
     }
 
-    /// A path never written to loads as `None` — the fleet then comes up empty and
-    /// rebuilds from `InitFleet` + robot reports rather than failing.
+    /// A row still holding the submitted order is queued for intake under the
+    /// row's id and keeps its source.
     #[test]
-    fn an_untouched_store_loads_nothing() {
-        let store = SqlitePersist::open_in_memory().expect("open store");
-        assert!(store.load().is_none());
+    fn a_submitted_order_is_queued_under_its_minted_id() {
+        let order = HostOrder::new("X-1", "A", "B", "tote");
+        let row = stored(serde_json::to_value(&order).unwrap());
+        let id = row.order_id;
+        let (snapshot, unreadable) = FleetPersistSnapshot::from_stored([row]);
+        assert!(unreadable.is_empty());
+        assert!(snapshot.orders.is_empty());
+        assert_eq!(snapshot.received.len(), 1);
+        let (source, queued) = &snapshot.received[0];
+        assert_eq!(*source, OrderSource::Console);
+        assert_eq!(queued.order_id, Some(id));
+        assert_eq!(queued.external_id, "X-1");
+    }
+
+    #[test]
+    fn a_row_that_reads_as_neither_is_returned_by_id() {
+        let row = stored(serde_json::json!({"nothing": "known"}));
+        let id = row.order_id;
+        let (snapshot, unreadable) = FleetPersistSnapshot::from_stored([row]);
+        assert_eq!(unreadable, [id]);
+        assert!(snapshot.received.is_empty() && snapshot.orders.is_empty());
     }
 }

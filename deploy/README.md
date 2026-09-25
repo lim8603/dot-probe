@@ -54,7 +54,16 @@ order reaches `Completed`.
 powershell -ExecutionPolicy Bypass -File deploy/run-local-stack.ps1            # mTLS (default)
 powershell -ExecutionPolicy Bypass -File deploy/run-local-stack.ps1 -Plaintext # cert-free dev loop
 powershell -ExecutionPolicy Bypass -File deploy/run-local-stack.ps1 -Stop      # tear down
+powershell -ExecutionPolicy Bypass -File deploy/run-local-stack.ps1 -RestartFleet # kill only the Fleet mid-flight, restart it on the same ledger
+powershell -ExecutionPolicy Bypass -File deploy/run-local-stack.ps1 -ResetLedger  # full start on an emptied dev ledger
 ```
+
+The order ledger outlives a full start: the previous run's unfinished orders
+are restored, and the ones bound to stub robots (new ids every start) fail
+after the claim window and are reported. The start banner says how many are
+waiting. `-ResetLedger` empties `ledger.orders` (and its events) first; it acts
+on the compose dev database `probe_fleet` only. `-RestartFleet` prints the
+restarted Fleet's `restart recovery:` banner.
 
 Watch the round-trip on the Fleet's Redis event stream:
 
@@ -152,6 +161,8 @@ Fleet applies them itself on boot — there is no separate migrate step.
 | `FLEET_LEDGER_DATABASE_URL` | The order ledger, e.g. `postgresql://probe:probe@localhost:5433/probe_fleet`. Unset or unreachable at boot prints `order ledger: UNAVAILABLE`: the Fleet boots and drives robots, but refuses every new order (gRPC `UNAVAILABLE`, `POST /orders` 503) so the upstream keeps it and resends. An unreachable ledger is retried in the background (1 s doubling to 30 s) and intake opens without a restart once it answers (`… — order intake OPEN`); unset stays refused |
 | `FLEET_LEDGER` | `off` accepts orders without a ledger, in memory only — lost on restart. Development and tests only; the banner says `order ledger: OFF … VOLATILE INTAKE`. Any other value is a startup error |
 | `FLEET_HISTORY_DATABASE_URL` | The ops-history database. Defaults to the ledger URL; set it to split a heavy site onto a second instance |
+| `FLEET_RECOVERY_CLAIM_S` | After a restart, how long (seconds, sim time) a restored mission under way waits for its robot to report it before it fails and its order is reported failed. Default 60 |
+| `FLEET_PERSIST_PATH` | **Retired.** The SQLite restart store is gone; the ledger is the restart store. Set, it stops the Fleet at startup with a message pointing here |
 
 An order is accepted only once its `ledger.orders` row and `OrderReceived`
 event are committed; resending the same order under the same external id gets
@@ -159,6 +170,25 @@ the same receipt, a different order under a live external id is refused
 (`DUPLICATE_ORDER: …`). The tick's status reports are written as
 `OrderStatus` events first and reach `GetOrderStatus` / `StreamOrderStatus`
 only after the commit; while the ledger is down they are held and retried.
+
+**Restart (ADR-077 ⑧).** Before the first tick and before intake opens, the
+Fleet reads every unfinished `ledger.orders` row back: orders a tick had taken
+in return with their missions and the pins of robots that cannot report them
+(ADR-052), and robots reclaim their work within `FLEET_RECOVERY_CLAIM_S`;
+orders only accepted are taken in by the first tick under their minted id.
+Then the upstream queue hears every `OrderStatus` event committed but never
+delivered (`upstream_sent_at IS NULL`, in `seq` order, marked on delivery) and
+the current status of every unfinished order. The banner says what came back
+(`restart recovery: restored N orders under way (M missions) and K accepted
+orders to take in; …`). A ledger reached after boot does the same through the
+running tick loop, and intake opens only after it. `GetOrderStatus` answers
+from the ledger for an order this process has not reported on, so an order
+finished before the restart still answers; `StreamOrderStatus` opens with the
+restored unfinished orders and everything reported since.
+
+A new `fleet-epoch` header on `StreamOrderStatus` now means only that the
+Fleet process restarted. order-sim then asks `GetOrderStatus` about each order
+it still has open and marks orphaned only the ones answered `NOT_FOUND`.
 
 The first start on an empty volume also creates `probe_fleet_test` for the
 ledger integration suite (`deploy/timescale/010_create_test_database.sql`). A
@@ -225,7 +255,7 @@ The Fleet ledger suite follows the same rules against its own database:
 
 ```bash
 export TEST_FLEET_DATABASE_URL=postgresql://probe:probe@localhost:5433/probe_fleet_test
-cargo test -p probe-fleet-server --features serve --test ledger_schema --test ledger_intake
+cargo test -p probe-fleet-server --features serve --test ledger_schema --test ledger_intake --test ledger_restart
 ```
 
 `PROBE_REQUIRE_DB=1` makes a run that forgot `TEST_DATABASE_URL` fail instead of

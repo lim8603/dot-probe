@@ -487,11 +487,11 @@ pub enum OrderProgress {
     /// The payload outstayed its maximum exposure time before the order finished.
     /// Counted apart from `Failed`: no mission failed, the exposure deadline did.
     DeadlineExceeded,
-    /// The fleet restarted and forgot this order before it finished. Not a state the
-    /// fleet reports — it cannot report an order it no longer holds. We infer it on
-    /// reconnect when the fleet's identity changed, so a lost order stops sitting in
-    /// flight forever and the reconciliation view shows it was lost rather than still
-    /// running.
+    /// The fleet restarted and does not know this order. Not a state the fleet
+    /// reports — it cannot report an order it no longer holds. We infer it on
+    /// reconnect when the fleet's identity changed and it answers `NOT_FOUND` for
+    /// the order, so a lost order stops sitting in flight forever and the
+    /// reconciliation view shows it was lost rather than still running.
     Orphaned,
 }
 
@@ -805,7 +805,7 @@ impl Journal {
             OrderProgress::Cancelled => self.tally.cancelled += 1,
             OrderProgress::DeadlineExceeded => self.tally.deadline_exceeded += 1,
             // The fleet never *reports* Orphaned — it cannot report an order it
-            // forgot. We infer it ([`orphan_pending`](Self::orphan_pending)), so
+            // forgot. We infer it ([`orphan`](Self::orphan)), so
             // this arm exists only to keep the match total.
             OrderProgress::Orphaned => self.tally.orphaned += 1,
             OrderProgress::Received | OrderProgress::Processing => {}
@@ -813,26 +813,24 @@ impl Journal {
         true
     }
 
-    /// The fleet restarted and forgot every order it held. Move all still-pending
-    /// orders to [`OrderProgress::Orphaned`] and return how many.
+    /// The restarted fleet does not know `order_id` (it answered `NOT_FOUND`):
+    /// move it to [`OrderProgress::Orphaned`]. Returns whether it was pending.
     ///
-    /// The fleet will never report on these — it no longer holds them — so leaving them
-    /// in `pending` would strand them in flight forever and make the in-flight count lie.
-    /// Called on reconnect when the fleet's identity changed, which is the only proof it
-    /// restarted rather than blipped.
-    pub fn orphan_pending(&mut self) -> usize {
-        let ids = std::mem::take(&mut self.pending);
-        let count = ids.len();
-        for order_id in ids {
-            self.tally.orphaned += 1;
-            if let Some(entry) = self.entries.iter_mut().find(
-                |e| matches!(&e.outcome, Outcome::Accepted { order_id: id, .. } if *id == order_id),
-            ) && let Outcome::Accepted { state, .. } = &mut entry.outcome
-            {
-                *state = OrderProgress::Orphaned;
-            }
+    /// The fleet will never report on it, so leaving it in `pending` would strand
+    /// it in flight forever and make the in-flight count lie.
+    pub fn orphan(&mut self, order_id: &str) -> bool {
+        let Some(index) = self.pending.iter().position(|id| id == order_id) else {
+            return false;
+        };
+        self.pending.remove(index);
+        self.tally.orphaned += 1;
+        if let Some(entry) = self.entries.iter_mut().find(
+            |e| matches!(&e.outcome, Outcome::Accepted { order_id: id, .. } if id == order_id),
+        ) && let Outcome::Accepted { state, .. } = &mut entry.outcome
+        {
+            *state = OrderProgress::Orphaned;
         }
-        count
+        true
     }
 
     /// Accepted orders still awaiting a terminal state.
@@ -1561,47 +1559,45 @@ mod tests {
         assert!(j.outstanding().is_empty());
     }
 
-    /// When the fleet restarts and forgets its orders, reconnecting moves every pending
-    /// order to Orphaned. A forgotten order left in flight forever would make
-    /// reconciliation lie.
+    /// An order the restarted fleet does not know is orphaned; one it still holds
+    /// stays in flight and keeps taking reports. A forgotten order left in flight
+    /// forever would make reconciliation lie.
     #[test]
-    fn a_restart_orphans_every_pending_order() {
+    fn only_an_order_the_restarted_fleet_does_not_know_is_orphaned() {
         let mut j = Journal::new(8);
         j.record(accepted("OSIM-000001", "o1"));
         j.record(accepted("OSIM-000002", "o2"));
-        // One already finished and left `pending`; it is not an orphan.
+        j.record(accepted("OSIM-000003", "o3"));
+        // One already finished; it is not an orphan.
         j.report("o1", StatusUpdate::plain(OrderProgress::Completed));
-        assert_eq!(j.outstanding(), vec!["o2".to_string()]);
-        assert_eq!(j.tally().in_flight(), 1);
 
-        let orphaned = j.orphan_pending();
-        assert_eq!(orphaned, 1, "only the one in flight is orphaned");
+        assert!(j.orphan("o2"));
+        assert!(!j.orphan("o1"), "a finished order is not pending");
         assert_eq!(j.tally().orphaned, 1);
         assert_eq!(j.tally().completed, 1, "the finished one stays completed");
-        assert_eq!(
-            j.tally().in_flight(),
-            0,
-            "nothing in flight after the orphan pass"
-        );
-        assert!(j.outstanding().is_empty());
-        // The display row becomes orphaned too.
+        assert_eq!(j.outstanding(), vec!["o3".to_string()]);
         assert!(matches!(
-            &j.recent()[0].outcome,
+            &j.recent()[1].outcome,
             Outcome::Accepted {
                 state: OrderProgress::Orphaned,
                 ..
             }
         ));
+
+        // The held one still finishes.
+        assert!(j.report("o3", StatusUpdate::plain(OrderProgress::Completed)));
+        assert_eq!(j.tally().completed, 2);
+        assert_eq!(j.tally().in_flight(), 0);
     }
 
-    /// Without a restart (no orphan pass) nothing changes — negative control.
+    /// Orphaning an order twice counts it once.
     #[test]
-    fn orphaning_an_empty_pending_set_counts_nothing() {
+    fn orphaning_is_counted_once() {
         let mut j = Journal::new(4);
         j.record(accepted("OSIM-000001", "o1"));
-        j.report("o1", StatusUpdate::plain(OrderProgress::Completed));
-        assert_eq!(j.orphan_pending(), 0);
-        assert_eq!(j.tally().orphaned, 0);
+        assert!(j.orphan("o1"));
+        assert!(!j.orphan("o1"));
+        assert_eq!(j.tally().orphaned, 1);
     }
 
     // ── Cancellation injection (background noise) ───────────────────────
