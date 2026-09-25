@@ -1,0 +1,100 @@
+# Change Proposal
+
+> 공유 영역 변경 제안 — 기능별 통신 프로토콜 매칭은 맞다. 남은 것은 배선 · 보안 적용 · 동기화 범위다
+
+---
+
+| 항목 | 내용 |
+| --- | --- |
+| ID | `PROP-003` |
+| 제안자 | AI (Opus 5.5, 데스크톱 논의 세션 · 세션 로그 없음) — Master 검토용 |
+| 대상 파일 | `servers/fleet/src/{serve.rs,bin/serve.rs}`, `servers/agent/src/stage.rs`, `servers/solution/src/fleet_client.rs`, `proto/{fleet,solution,simulation,agent}.proto`, `deploy/run-local-stack.ps1`, `03_design_artifacts/adrs/ADR-017 · 039 · 041 · 048 · 052` |
+| 상태 | Pending |
+| 제안일 | 2026-09-25 |
+| 처리일 | |
+| 처리자 | |
+| 사유 | |
+
+---
+
+## 제안 내용
+
+### 배경: 2026-09-25 실사
+
+Master 가 「아키텍처상 통신 프로토콜들이 기능에 맞게 매칭되었는가」를 물었다. 서브에이전트(analyst-opus)가 **코드 기준**으로 프로세스 간 경로를 전수 목록화했고, 본 세션이 ADR-017 · 025 · 029 · 047 · 048 · 049 · 052 · 053 의 의도와 대조했다. 판단에 영향이 큰 주장 다섯(A1~A3 · B1 · C1)은 본 세션이 코드에서 직접 재확인했다. 빌드 · 실행 확인은 하지 않았다.
+
+### 결론
+
+**프로토콜 선택은 기능에 맞다.** 고칠 것은 선택이 아니라 배선 · 보안 적용 · 동기화 범위다.
+
+| 기능 | 프로토콜 | 판정 |
+| --- | --- | --- |
+| Fleet ↔ 로봇 명령 · 상태 | MQTT + protobuf(conduit) · Fleet 내장 rumqttd · state retained | ✅ 로봇 → 브로커 방향 역전 · QoS · retained 가 로밍 로봇에 맞다(ADR-052 D6 · 053) |
+| 서버 간 제어(Solution → Fleet · order-sim → Fleet · Solution → agent) | gRPC + mTLS | ✅ 타입 계약 · 스트림 · 서비스 신원 |
+| 주문 상태 구독(order-sim) | gRPC server-stream | ✅ |
+| 브라우저 기준정보 | REST(axum) + OpenAPI 코드젠 | ✅ |
+| 브라우저 실시간 관제 | WS JSON · 틱마다 전체 스냅샷(약 5 Hz) | ✅ 현 규모 충분. 재평가 트리거는 ADR-025 가 이미 선언 |
+| Live Rewind | REST 창 조회 · 서버 MCAP 시킹 | ✅ |
+| OTA 대용량 전송 | gRPC server-stream · 256 KiB 청크 | 🟡 이어받기 없음(D4) |
+| agent 발견 | UDP 브로드캐스트 + mDNS | ✅ 서로의 사각을 메운다 |
+| agent 헬스 | gRPC client-stream · 15 s | ✅ |
+
+폴링 자리(order-sim `/state` 1 s · 지도 발행 job 500 ms · 설치기 DB 5 s · 운영 이력 15 s)는 빈도가 낮고 단순해서 **바꾸지 않는다.**
+
+---
+
+## 구체적 변경 사항
+
+### 즉시 수정 — 결정 불필요, 구현 세션에 인계
+
+곁가지 결함 규칙(발견은 그 자리에서 고친다)에 해당한다. 본 세션은 논의 전용이라 코드를 고치지 않았다. 구현 세션이 **테스트로 먼저 실패를 확인한 뒤** 고친다.
+
+| # | 결함 | 근거 | 방향 |
+| --- | --- | --- | --- |
+| A1 | Fleet `POST /orders` 가 JWT 만 보고 **역할을 검사하지 않는다** — 최하위 역할이 `software_update` 주문을 낼 수 있다 | `servers/fleet/src/serve.rs` `submit_order_handler`(2049~) | 주문 종류별 최소 역할 게이트. `/config/retention` PUT 의 Administrator 게이트와 같은 관용구 |
+| A2 | MQTT 브로커가 TLS 재료(cert · key · client CA) 중 하나라도 없으면 **조용히 평문 + `auth: None`** 으로 뜬다. `insecure-plaintext` feature 게이트 밖이다 | `servers/fleet/src/bin/serve.rs:276-305` | ADR-041 「평문은 feature 뒤에만」으로 맞춘다 — 재료가 없으면 TLS 빌드에서는 기동 실패 |
+| A3 | agent `DownloadRelease` 만 `probe_tls` 를 거치지 않고 문자열 URL 로 `connect` 한다. 같은 주소로 가는 `ReportHealth` 는 거친다 → 27420 이 mTLS 를 요구하면 **다운로드만 실패**할 것으로 보인다(평문 테스트에서는 안 드러난다) | `servers/agent/src/stage.rs:214` vs `reporting.rs:180` | `probe_tls::grpc::endpoint` 로 통일 + mTLS 경로 테스트 |
+| B1 | Fleet gRPC(21061) · HTTP/WS(8081) 바인드 주소가 `127.0.0.1` **하드코딩 · env 없음**. 다른 서버는 모두 env 가 있다. Fleet 을 별도 호스트에 두거나 다른 PC 브라우저가 붙을 수 없다 | `servers/fleet/src/bin/serve.rs:69-70` | 기본값 유지 + env 오버라이드 |
+| B2 | 로컬 스택이 Solution ↔ Fleet 경로를 켜지 않는다(`FLEET_GRPC_URL` · `FLEET_SOLUTION_SIGNAL_ADDR` 없음) → `InitFleet` · `SyncFleet` · OTA 신호가 로컬 · e2e 에서 한 번도 안 돈다 | `deploy/run-local-stack.ps1:208-234, 274-296` | 스크립트에 두 env 추가 · e2e 한 경로 |
+
+### D1. 운영 중 기준정보 동기화 범위 (Master 결정)
+
+- 사실: `SyncFleet` scope 는 `robots` · `overrides` 둘뿐이다. **작업양식 · 적재물 기한은 `InitFleet` 으로만** 가서, 운영 중 수정이 Fleet 재시작 전까지 반영되지 않는다(`job_templates.rs` · `payloads.rs` 에 fleet push 호출 없음).
+- 질문: 「운영 중에는 안 바뀐다」는 결정인가, 빠진 것인가.
+- 권고: 빠진 것이라면 `SyncFleet` oneof 에 scope 두 개 추가(해시 no-op 관용구 그대로, ADR-039 의 「정합은 계속」과 맞는다). 결정이라면 ADR-039 에 한 줄로 명시하고 화면에서 「재시작 후 반영」을 알린다.
+
+### D2. 월드(지도)의 전달 경로 (Master 결정)
+
+- 사실: Solution 은 월드팩을 만들어 두지만 `InitFleet.world_pack` 을 **빈 값**으로 보낸다(`fleet_client.rs:279`). Fleet 은 `WORLD_IR_PATH` 파일만 읽는다. `GetWorldPack` 미구현. proto 주석은 「world scope 없음」을 명시한다(`fleet.proto:204-207`).
+- 질문: 월드는 설치 · 배포 단계의 파일로 가는 것이 목표 설계인가, 네트워크 인계가 아직 안 된 것인가.
+- 권고: 목표가 네트워크 인계라면 크기 때문에 unary bytes 가 아니라 OTA 와 같은 **청크 스트림**(또는 해시 + 끌어가기)으로 설계한다. 파일이 목표라면 빈 `world_pack` 필드와 `GetWorldPack` 을 걷는다.
+
+### D3. 로봇 목록의 원천 하나로 (권고: 채택)
+
+- 사실: conduit 로봇은 `CONDUIT_MQTT_ROBOTS` env 로 따로 등록되고 serial 을 `CONDUIT-NN` 순번으로 받는다(`bin/serve.rs:413-431`). Solution roster 와는 serial 이 우연히 같을 때만 이어진다.
+- 권고: 어댑터 생성의 원천을 `InitFleet` / `SyncFleet` roster(로봇별 인터페이스 종류)로 옮기고 env 는 개발용 오버라이드로만 남긴다.
+
+### D4. OTA 이어받기 (권고: 채택)
+
+- 사실: `DownloadRelease` 는 처음부터 끝까지 한 스트림이다. 5G · Wi-Fi 로봇에서 끊기면 전부 다시 받는다.
+- 권고: 요청에 `offset` 필드 하나 + agent 가 받은 바이트 수에서 재개. 서명 검증은 지금처럼 전체를 받은 뒤 설치 직전에(ADR-047).
+
+### D5. 쓰이지 않는 계약 정리 (권고: 채택)
+
+| 대상 | 상태 | 권고 |
+| --- | --- | --- |
+| `SolutionService`(`solution.proto`) | 서버 · 클라 없음 | 걷거나 「예약」 주석 |
+| `SimulationService`(`simulation.proto`) · ADR-017 `SimulatorControlPort` | 코드 없음. 실제 역할은 `SyncSimulation` + order-sim `/control` 이 나눠 맡는다 | ADR-017 평면 ② 를 현재 실물 기준으로 개정하고 proto 를 맞춘다 |
+| Fleet `ShutdownFleet` · `SubmitMission` · `CancelMission` · `GetFleetStatus` · `GetMissionStatus` | 구현만 있고 호출자 없음 | 쓸 계획이 있으면 유지, 아니면 걷는다 |
+| `GetRunBundle` · `ListRunBundles` · `FetchWorkInstructionPack` | `unimplemented` | 걷거나 해당 TASK 에 연결 |
+| `AgentControlService.Rollback` | agent 에 구현 · Solution 이 부르지 않음 | ADR-048 롤백 흐름에서 쓸지 결정 |
+| VDA5050 어댑터 I/O | 타입 · 매퍼만, MQTT 배선 없음 | ADR-052 D1 「호환 하한선」은 선언 상태. 첫 VDA5050 로봇 요구가 트리거 — 의도된 대기로 명시 |
+| `probe-recording-influxdb` | 의존하는 곳 없음(compose 에 컨테이너만) | 걷거나 트리거 명시 |
+
+걷기 전에 결정 이력(archive · 세션 로그)을 먼저 grep 한다.
+
+---
+
+## 처리 결과
+
+<!-- Master 권한자가 처리 후 기록 -->
