@@ -8,13 +8,8 @@ import "common.proto";
 // Consumer: Solution Management Server
 
 service SimulationService {
-  // Start simulation session
   rpc StartSimulation(StartSimulationRequest) returns (StartSimulationResponse);
-
-  // Stop simulation session
   rpc StopSimulation(StopSimulationRequest) returns (StopSimulationResponse);
-
-  // Query simulation status
   rpc GetSimulationStatus(GetSimulationStatusRequest) returns (SimulationStatus);
 }
 

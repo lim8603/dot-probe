@@ -111,7 +111,7 @@ impl DynamicsModel for SingleSteerModel {
 /// `ω_total  = ω_front + ω_rear`  (rotation)
 /// `lateral  = (ω_front − ω_rear) × half_wheelbase` (crab)
 ///
-/// `CounterSteer`, `ParallelSteer`, `FrontSteer` modes emerge naturally from
+/// `CounterSteer`, `CrabSteer`, `FrontSteer` modes emerge naturally from
 /// the signs/magnitudes of `ω_front` and `ω_rear` — no explicit mode switch.
 #[derive(Debug, Clone)]
 pub struct DoubleSteerModel {

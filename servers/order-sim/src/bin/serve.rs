@@ -995,10 +995,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
 
 /// Follow the fleet's status stream for as long as this process lives.
 ///
-/// Replaces the rotating poll of slice ②-b1: the fleet pushes, so there is no
-/// cursor to starve and no pass length to tune. What a poll could never do is
-/// the reason for the change — a state that comes and goes between two passes
-/// was simply never seen.
+/// The fleet pushes, so there is no cursor to starve and no pass length to
+/// tune, and a state that comes and goes between two polls is still seen.
 ///
 /// Reconnects forever. The fleet restarting is ordinary, and each new
 /// subscription opens with a snapshot of every order it knows, so a reconnect
