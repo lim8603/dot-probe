@@ -65,10 +65,12 @@ waiting. `-ResetLedger` empties the whole dev ledger first (every order, finishe
 on the compose dev database `probe_fleet` only. `-RestartFleet` prints the
 restarted Fleet's `restart recovery:` banner.
 
-Watch the round-trip on the Fleet's Redis event stream:
+Watch the round-trip on the Fleet's Redis event stream — each order event is
+a copy of a committed ledger row (`OrderReceived`, then one `OrderStatus` per
+report, with the ledger `seq`):
 
 ```powershell
-docker exec probe-redis redis-cli XREVRANGE probe:fleet:events + - COUNT 300 | Select-String OrderCompleted
+docker exec probe-redis redis-cli --raw XREVRANGE probe:fleet:events + - COUNT 300 | Select-String -Context 0,1 '^OrderStatus$'
 ```
 
 Secrets (JWT, OTA signing key) and logs land in the gitignored `storages/local-stack/`.
@@ -161,6 +163,7 @@ Fleet applies them itself on boot — there is no separate migrate step.
 | `FLEET_LEDGER_DATABASE_URL` | The order ledger, e.g. `postgresql://probe:probe@localhost:5433/probe_fleet`. Unset or unreachable at boot prints `order ledger: UNAVAILABLE`: the Fleet boots and drives robots, but refuses every new order (gRPC `UNAVAILABLE`, `POST /orders` 503) so the upstream keeps it and resends. An unreachable ledger is retried in the background (1 s doubling to 30 s) and intake opens without a restart once it answers (`… — order intake OPEN`); unset stays refused |
 | `FLEET_LEDGER` | `off` accepts orders without a ledger, in memory only — lost on restart. Development and tests only; the banner says `order ledger: OFF … VOLATILE INTAKE`. Any other value is a startup error |
 | `FLEET_HISTORY_DATABASE_URL` | The ops-history database. Defaults to the ledger URL; set it to split a heavy site onto a second instance |
+| `FLEET_LEDGER_RETENTION_DAYS` | How many days a finished order stays in the ledger. Default 90; zero, negative or not a whole number stops the Fleet at startup. An hourly sweep (and one when the ledger is reached) deletes older finished orders with their events and frees their external ids; an unfinished order, or a finished one whose final status the upstream was never sent, is never deleted. `GetOrderStatus` answers `NOT_FOUND` for an order past the period even before the sweep removes it |
 | `FLEET_RECOVERY_CLAIM_S` | After a restart, how long (seconds, sim time) a restored mission under way waits for its robot to report it before it fails and its order is reported failed. Default 60 |
 | `FLEET_PERSIST_PATH` | **Retired.** The SQLite restart store is gone; the ledger is the restart store. Set, it stops the Fleet at startup with a message pointing here |
 
@@ -185,6 +188,17 @@ running tick loop, and intake opens only after it. `GetOrderStatus` answers
 from the ledger for an order this process has not reported on, so an order
 finished before the restart still answers; `StreamOrderStatus` opens with the
 restored unfinished orders and everything reported since.
+
+**Finished orders leave memory.** Once the ledger writer has committed a
+finished order's final state, the Fleet drops the order, its missions and its
+robot pins; the console's order lane keeps the last 20 finished ones. The
+status queue keeps every unfinished order and the newest 1024 finished ones;
+`GetOrderStatus` for an older one, and a `StreamOrderStatus` opened on one by
+id, are answered from the ledger (within `FLEET_LEDGER_RETENTION_DAYS`). A
+stream opened on every order starts with what the queue holds, so an upstream
+that was away longer than that asks `GetOrderStatus` about what it still has
+open. A restored order's payload exposure deadline keeps its wall-clock
+instant: the downtime counts as exposure.
 
 A new `fleet-epoch` header on `StreamOrderStatus` now means only that the
 Fleet process restarted. order-sim then asks `GetOrderStatus` about each order
@@ -484,10 +498,16 @@ chunk index and stitches the live tail). Both take the same bearer token as
 gone — transfer scales with the span watched, never with uptime.
 
 `REDIS_URL` (optional) backs the **live tail**: the open segment has no index
-yet, so the most recent minutes are served from a bounded Redis Stream
-(`docker compose up -d redis`). Its MAXLEN follows `REWIND_SEGMENT_SECS`
-(2× slack); the stream key is cleared on every runner start — sim time
-restarts from zero, and Redis refuses stream ids that go backwards. Without
+yet, so the most recent minutes are served from a Redis Stream
+(`docker compose up -d redis`). Entries are trimmed by age, after twice
+`REWIND_SEGMENT_SECS`, and the key is kept across restarts: Redis stamps each
+id from its own clock, the sim time travels in the entry, and a window's live
+tail reads only what the current run appended. Order events reach the stream
+only as copies of committed ledger rows (ADR-077 ⑤): a copy carries its ledger
+`seq` and is appended once however often it is re-sent, and what the stream
+missed while Redis was down follows once it is back. The Fleet log warns
+when the oldest unsent row is older than the retention (`order stream: …
+beyond the stream's retention`). Without
 `REDIS_URL` the fanout and sealed-history replay still work; windows just
 have no live edge. `REWIND_WINDOW_MIN` is retired and refused at startup —
 day-scale history now lives in the segment files, not in RAM.

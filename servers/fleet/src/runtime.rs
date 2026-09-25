@@ -1096,10 +1096,25 @@ impl FleetRuntime {
         self.core.missions()
     }
 
-    /// Orders the fleet is carrying (plus recently resolved ones).
+    /// Orders the fleet is carrying, and finished ones not yet retired.
     #[must_use]
     pub fn orders(&self) -> &[crate::order_manager::OrderRecord] {
         self.core.orders()
+    }
+
+    /// See [`FleetCore::recent_orders`].
+    pub fn recent_orders(&self) -> impl Iterator<Item = &crate::order_manager::OrderRecord> {
+        self.core.recent_orders()
+    }
+
+    /// See [`FleetCore::retire_on_commit`].
+    pub fn retire_on_commit(&mut self) {
+        self.core.retire_on_commit();
+    }
+
+    /// See [`FleetCore::retire_finished`].
+    pub fn retire_finished(&mut self, committed: &[Uuid]) {
+        self.core.retire_finished(committed);
     }
 
     /// Standing active alarms across the fleet (ADR-054) — the always-on alarm

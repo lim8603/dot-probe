@@ -32,6 +32,10 @@ const RECONNECT_MIN: Duration = Duration::from_secs(1);
 /// Retry delay ceiling.
 const RECONNECT_MAX: Duration = Duration::from_secs(30);
 
+/// How long a finished order stays in the ledger, in days, unless the site
+/// sets its own (`FLEET_LEDGER_RETENTION_DAYS`). See ADR-077.
+pub const DEFAULT_RETENTION_DAYS: u32 = 90;
+
 /// Keep connecting to `url` in the background until it succeeds. The returned
 /// receiver holds the ledger from then on; feed it to [`Intake::Connecting`].
 ///
@@ -40,6 +44,16 @@ const RECONNECT_MAX: Duration = Duration::from_secs(30);
 /// Must be called inside a Tokio runtime.
 #[must_use]
 pub fn connect_in_background(url: String) -> tokio::sync::watch::Receiver<Option<Ledger>> {
+    connect_in_background_retaining(url, DEFAULT_RETENTION_DAYS)
+}
+
+/// [`connect_in_background`] for a ledger keeping finished orders for
+/// `retention_days`.
+#[must_use]
+pub fn connect_in_background_retaining(
+    url: String,
+    retention_days: u32,
+) -> tokio::sync::watch::Receiver<Option<Ledger>> {
     let (tx, rx) = tokio::sync::watch::channel(None);
     tokio::spawn(async move {
         let mut delay = RECONNECT_MIN;
@@ -50,6 +64,7 @@ pub fn connect_in_background(url: String) -> tokio::sync::watch::Receiver<Option
             }
             match Ledger::connect(&url).await {
                 Ok(ledger) => {
+                    let ledger = ledger.with_retention_days(retention_days);
                     tracing::info!("order ledger: connected at {}", describe_url(&url));
                     let _ = tx.send(Some(ledger));
                     return;
@@ -79,6 +94,8 @@ pub enum LedgerError {
 #[derive(Debug, Clone)]
 pub struct Ledger {
     pool: PgPool,
+    /// Days a finished order is kept and answered for; at least 1.
+    retention_days: u32,
 }
 
 impl Ledger {
@@ -95,13 +112,35 @@ impl Ledger {
             .connect(url)
             .await?;
         MIGRATOR.run(&pool).await?;
-        Ok(Self { pool })
+        Ok(Self::from_pool(pool))
     }
 
     /// A ledger over a pool whose database is already migrated.
     #[must_use]
     pub fn from_pool(pool: PgPool) -> Self {
-        Self { pool }
+        Self {
+            pool,
+            retention_days: DEFAULT_RETENTION_DAYS,
+        }
+    }
+
+    /// Keep finished orders for `days` (at least 1) instead of the default.
+    #[must_use]
+    pub fn with_retention_days(mut self, days: u32) -> Self {
+        self.retention_days = days.max(1);
+        self
+    }
+
+    /// Days a finished order is kept and answered for.
+    #[must_use]
+    pub fn retention_days(&self) -> u32 {
+        self.retention_days
+    }
+
+    /// The retention period as the `make_interval` days argument.
+    #[must_use]
+    pub(crate) fn retention_arg(&self) -> i32 {
+        i32::try_from(self.retention_days).unwrap_or(i32::MAX)
     }
 
     /// The connection pool.
@@ -281,6 +320,46 @@ impl Ledger {
             }
         }
         Ok(Admission::Conflict)
+    }
+}
+
+/// A finished order the retention sweep removed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PrunedOrder {
+    /// Who the order came from, as stored.
+    pub host_system: String,
+    /// The upstream's identifier, now free for a new order.
+    pub external_id: String,
+    /// Probe order id.
+    pub order_id: Uuid,
+}
+
+impl Ledger {
+    /// Delete up to `limit` orders that finished more than the retention period
+    /// ago, their events with them. An unfinished order is never touched, and
+    /// neither is one with a status event the upstream was never sent: it has
+    /// not heard how that order ended.
+    ///
+    /// # Errors
+    ///
+    /// Any database error; nothing is deleted then.
+    pub async fn prune_finished(&self, limit: i64) -> Result<Vec<PrunedOrder>, sqlx::Error> {
+        let rows: Vec<(String, String, Uuid)> = sqlx::query_as(
+            "DELETE FROM ledger.orders WHERE order_id IN (                  SELECT o.order_id FROM ledger.orders o                   WHERE o.finished_at IS NOT NULL                     AND o.finished_at < now() - make_interval(days => $1)                     AND NOT EXISTS (SELECT 1 FROM ledger.order_events e                                      WHERE e.order_id = o.order_id AND e.kind = $2                                        AND e.upstream_sent_at IS NULL)                   ORDER BY o.finished_at LIMIT $3)              RETURNING host_system, external_id, order_id",
+        )
+        .bind(self.retention_arg())
+        .bind(EVENT_ORDER_STATUS)
+        .bind(limit)
+        .fetch_all(&self.pool)
+        .await?;
+        Ok(rows
+            .into_iter()
+            .map(|(host_system, external_id, order_id)| PrunedOrder {
+                host_system,
+                external_id,
+                order_id,
+            })
+            .collect())
     }
 }
 

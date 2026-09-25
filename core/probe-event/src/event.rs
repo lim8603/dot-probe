@@ -227,6 +227,41 @@ impl ProbeEvent {
         self.envelope().sim_time
     }
 
+    /// Whether this is an order event, one the order ledger owns (ADR-077).
+    ///
+    /// Such events leave the fleet only as copies of committed ledger rows, so
+    /// a live stream can never run ahead of the ledger. The match is exhaustive
+    /// on purpose: a new variant must say which side it is on.
+    #[must_use]
+    pub fn is_order(&self) -> bool {
+        match self {
+            Self::OrderReceived { .. }
+            | Self::OrderCompleted { .. }
+            | Self::OrderFailed { .. }
+            | Self::OrderRejected { .. }
+            | Self::OrderCancelled { .. } => true,
+            Self::SimulationStarted { .. }
+            | Self::SimulationStopped { .. }
+            | Self::MissionStarted { .. }
+            | Self::MissionCompleted { .. }
+            | Self::MissionFailed { .. }
+            | Self::TaskStarted { .. }
+            | Self::TaskCompleted { .. }
+            | Self::TaskFailed { .. }
+            | Self::RobotStateUpdated { .. }
+            | Self::InstructionDownloaded { .. }
+            | Self::InstructionStepReported { .. }
+            | Self::ZoneEntryGranted { .. }
+            | Self::ZoneEntryDenied { .. }
+            | Self::EmergencyTriggered { .. }
+            | Self::AlarmRaised { .. }
+            | Self::AlarmCleared { .. }
+            | Self::ChargingStarted { .. }
+            | Self::ChargingCompleted { .. }
+            | Self::WorldStateChanged { .. } => false,
+        }
+    }
+
     /// Discriminant name matching the serde `type` tag.
     ///
     /// # Invariant — keep in lock-step with `#[serde(tag = "type")]`
@@ -581,6 +616,11 @@ mod tests {
                 tag,
                 event.type_name(),
                 "serde tag / type_name drift on {event:?}",
+            );
+            assert_eq!(
+                event.is_order(),
+                tag.starts_with("Order"),
+                "order classification of {tag}"
             );
         }
     }

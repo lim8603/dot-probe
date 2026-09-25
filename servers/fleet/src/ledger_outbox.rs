@@ -9,6 +9,8 @@
 //! whole ticks only (row updates plus one `OrderStatus` event per report, one
 //! transaction), so a tick's reports never land without its snapshots, and
 //! only then publishes the reports to the queue, in the order they were made.
+//! It hands back the finished orders whose final snapshot it committed
+//! ([`OutboxHandle::take_committed`]); only those may leave the core's memory.
 
 use std::collections::{BTreeMap, HashMap};
 use std::hash::{DefaultHasher, Hash as _, Hasher as _};
@@ -94,9 +96,21 @@ pub struct OutboxHandle {
     backlog: Arc<AtomicUsize>,
     /// Content hash of the snapshot last sent, per order.
     sent: HashMap<Uuid, u64>,
+    /// Finished orders whose final snapshot the writer committed.
+    committed: mpsc::UnboundedReceiver<Uuid>,
 }
 
 impl OutboxHandle {
+    /// The finished orders whose final state the ledger now holds, since the
+    /// last call. The core may let go of them.
+    pub fn take_committed(&mut self) -> Vec<Uuid> {
+        let mut ids = Vec::new();
+        while let Ok(id) = self.committed.try_recv() {
+            ids.push(id);
+        }
+        ids
+    }
+
     /// Forward the rows whose content changed since the last offer, then mark
     /// the tick's end: what was reported and offered up to here may commit.
     /// Orders no longer offered are forgotten.
@@ -158,12 +172,13 @@ pub fn spawn_when_connected(
     host: QueuedHost,
 ) -> (LedgerHost, OutboxHandle) {
     let (tx, rx) = mpsc::unbounded_channel();
+    let (committed_tx, committed) = mpsc::unbounded_channel();
     let backlog = Arc::new(AtomicUsize::new(0));
     let writer_host = host.clone();
     let writer_backlog = Arc::clone(&backlog);
     tokio::spawn(async move {
         if let Some(pool) = connected(ledger).await {
-            run_writer(pool, writer_host, rx, writer_backlog).await;
+            run_writer(pool, writer_host, rx, writer_backlog, committed_tx).await;
         }
     });
     (
@@ -176,6 +191,7 @@ pub fn spawn_when_connected(
             tx,
             backlog,
             sent: HashMap::new(),
+            committed,
         },
     )
 }
@@ -282,6 +298,17 @@ impl Batch {
     fn message_count(&self) -> usize {
         self.rows.len() + self.events.len()
     }
+
+    /// Tell the tick which finished orders this batch wrote in their final
+    /// form. Only a row carrying a snapshot counts: a report alone moves the
+    /// state column but not the stored record.
+    fn announce_finished(&self, committed: &mpsc::UnboundedSender<Uuid>) {
+        for (order_id, patch) in &self.rows {
+            if patch.terminal && patch.snapshot.is_some() {
+                let _ = committed.send(*order_id);
+            }
+        }
+    }
 }
 
 /// Commit `batch` in one transaction. Returns the event sequence numbers in
@@ -380,10 +407,12 @@ async fn flush(
     host: &mut QueuedHost,
     batch: &mut Batch,
     system: HostSystem,
+    finished: &mpsc::UnboundedSender<Uuid>,
 ) -> Result<(), sqlx::Error> {
     match commit(pool, batch, system).await {
         Ok(seqs) => {
             publish(pool, host, batch, &seqs).await;
+            batch.announce_finished(finished);
             *batch = Batch::default();
             Ok(())
         }
@@ -394,7 +423,10 @@ async fn flush(
             for id in ids {
                 let part = batch.take_order(id);
                 match commit(pool, &part, system).await {
-                    Ok(seqs) => publish(pool, host, &part, &seqs).await,
+                    Ok(seqs) => {
+                        publish(pool, host, &part, &seqs).await;
+                        part.announce_finished(finished);
+                    }
                     Err(e) => {
                         tracing::error!(
                             "order ledger: order {id} cannot be written and is held: {e}"
@@ -420,6 +452,7 @@ async fn run_writer(
     mut host: QueuedHost,
     mut rx: mpsc::UnboundedReceiver<Message>,
     backlog: Arc<AtomicUsize>,
+    finished: mpsc::UnboundedSender<Uuid>,
 ) {
     let system = host.system();
     // Whole ticks, waiting to commit; and what arrived since the last tick end.
@@ -456,7 +489,7 @@ async fn run_writer(
         }
         backlogged = held >= BACKLOG_WARN;
 
-        match flush(&pool, &mut host, &mut batch, system).await {
+        match flush(&pool, &mut host, &mut batch, system, &finished).await {
             Ok(()) => {
                 if stalled {
                     tracing::info!("order ledger: writing again; held reports published");

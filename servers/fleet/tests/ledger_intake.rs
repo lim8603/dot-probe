@@ -484,6 +484,66 @@ async fn a_full_lifecycle_is_written_in_order_and_published_after_commit() {
     drop(fleet.handle);
 }
 
+/// Once a finished order's status has left the queue's memory, the ledger
+/// answers `GetOrderStatus` for it with the same final status.
+#[tokio::test]
+async fn a_finished_order_is_answered_from_the_ledger_once_memory_lets_go() {
+    let Some((_, pool)) = ledger().await else {
+        return;
+    };
+    let fleet = fleet(&pool, true);
+    let ext = external_id();
+    assert!(submit(&fleet.grpc, transport(&ext, "B")).await.success);
+    wait_until("completion", || {
+        fleet
+            .host
+            .status_of(&ext)
+            .is_some_and(|r| r.state == HostOrderState::Completed)
+    })
+    .await;
+    let order_id = fleet.host.status_of(&ext).unwrap().order_id;
+
+    fleet.host.forget(&ext, order_id);
+    assert!(fleet.host.status_of(&ext).is_none());
+    let answer = fleet
+        .grpc
+        .get_order_status(Request::new(probe_proto::order::GetOrderStatusRequest {
+            envelope: None,
+            order_id: ext.clone(),
+        }))
+        .await
+        .expect("the ledger answers")
+        .into_inner();
+    assert_eq!(
+        answer.state,
+        probe_proto::order::OrderState::OrderCompleted as i32
+    );
+    assert_eq!(answer.order_id, order_id.to_string());
+
+    // A stream opened on that order starts with the same answer rather than
+    // waiting for a change that will never come.
+    let mut stream = fleet
+        .grpc
+        .stream_order_status(Request::new(probe_proto::order::StreamOrderStatusRequest {
+            envelope: None,
+            order_id: ext.clone(),
+        }))
+        .await
+        .expect("stream opens")
+        .into_inner();
+    let first = tokio::time::timeout(WAIT, futures_util::StreamExt::next(&mut stream))
+        .await
+        .expect("an opening status")
+        .expect("the stream is open")
+        .expect("a status");
+    assert_eq!(
+        first.state,
+        probe_proto::order::OrderState::OrderCompleted as i32
+    );
+    assert_eq!(first.external_id, ext);
+    drop(fleet.handle);
+}
+
 /// A TCP forwarder to the database that can be cut and restored.
 struct Proxy {
     addr: SocketAddr,

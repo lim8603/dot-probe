@@ -33,6 +33,10 @@ pub mod ledger;
 pub mod ledger_outbox;
 #[cfg(feature = "serve")]
 pub mod ledger_restore;
+#[cfg(feature = "serve")]
+pub mod ledger_retention;
+#[cfg(feature = "serve")]
+pub mod ledger_stream;
 pub mod mission;
 pub mod openapi;
 pub mod order;

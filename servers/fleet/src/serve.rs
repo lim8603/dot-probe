@@ -251,11 +251,13 @@ impl FleetServerHandle {
 /// Spawn the tick task that owns `runtime`, applying queued commands before each
 /// tick and broadcasting a [`FleetUpdate`] after it. Returns the control handle.
 ///
-/// When `event_stream` is `Some`, each tick's fresh `ProbeEvent`s are also
-/// published to it (ADR-003 layer 2 — Redis Stream fanout + Live Rewind buffer).
-/// Publishing is decoupled through a bounded channel and a dedicated publisher
-/// task, so a slow or unreachable backend never stalls the control loop; on
-/// backpressure the batch is dropped (the SSOT file remains authoritative).
+/// When `event_stream` is `Some`, each tick's fresh `ProbeEvent`s and a frame
+/// are also published to it (ADR-003 layer 2 — the Live Rewind tail), except
+/// order events: those reach the stream only as copies of committed ledger
+/// rows ([`crate::ledger_stream`], ADR-077 ④). Publishing is decoupled through
+/// a bounded channel and a dedicated publisher task, so a slow or unreachable
+/// backend never stalls the control loop; on backpressure the batch is dropped
+/// (the recording and the ledger remain authoritative).
 ///
 /// When `recorder` is `Some`, the same batch also goes to the MCAP segment
 /// recorder (ADR-042) — one batch built once, two non-blocking sinks: Redis is
@@ -278,6 +280,9 @@ pub fn spawn_fleet_loop(
     let (cmd_tx, mut cmd_rx) = mpsc::channel::<ServerCommand>(COMMAND_BUFFER);
     let (upd_tx, _) = broadcast::channel::<FleetUpdate>(UPDATE_BUFFER);
     let updates = upd_tx.clone();
+    if outbox.is_some() {
+        runtime.retire_on_commit();
+    }
 
     // Decoupled publisher: own the stream in a separate task fed by a bounded
     // mpsc, so the tick loop only does a non-blocking `try_send`.
@@ -329,6 +334,13 @@ pub fn spawn_fleet_loop(
                 }
             }
 
+            // Before the ticks: the last iteration has described its events.
+            let committed = outbox
+                .as_mut()
+                .map(crate::ledger_outbox::OutboxHandle::take_committed)
+                .unwrap_or_default();
+            runtime.retire_finished(&committed);
+
             // Paused: keep serving commands/fanout but freeze sim ticking.
             if runtime.is_paused() {
                 if let Some(outbox) = &mut outbox {
@@ -361,17 +373,28 @@ pub fn spawn_fleet_loop(
             // disagree with what the operator saw live. Best-effort,
             // non-blocking — drop on backpressure.
             if event_tx.is_some() || recorder.is_some() {
-                let mut batch: Vec<StreamEvent> =
-                    fresh_events.iter().filter_map(to_stream_event).collect();
+                let mut batch = Vec::with_capacity(fresh_events.len() + 1);
+                // Parallel to `batch`: whether the entry is an order event, which
+                // reaches the event stream only from the ledger (ADR-077 ④).
+                let mut ledger_owned = Vec::with_capacity(fresh_events.len() + 1);
+                for event in fresh_events {
+                    if let Some(entry) = to_stream_event(event) {
+                        batch.push(entry);
+                        ledger_owned.push(event.is_order());
+                    }
+                }
                 // Appended last: the frame carries the end-of-tick time, which
                 // is ≥ every event recorded during the tick, so the batch stays
-                // non-decreasing (the stream id invariant).
+                // non-decreasing in sim time (the stream's read invariant).
                 match serde_json::to_string(&update) {
-                    Ok(payload) => batch.push(StreamEvent::new(
-                        update.sim_time_ms,
-                        crate::wire::REWIND_FRAME_KIND,
-                        payload,
-                    )),
+                    Ok(payload) => {
+                        batch.push(StreamEvent::new(
+                            update.sim_time_ms,
+                            crate::wire::REWIND_FRAME_KIND,
+                            payload,
+                        ));
+                        ledger_owned.push(false);
+                    }
                     Err(e) => tracing::warn!("rewind frame encode failed: {e}"),
                 }
                 if !batch.is_empty() {
@@ -393,8 +416,14 @@ pub fn spawn_fleet_loop(
                         }
                         recorder_stalled = !accepted;
                     }
+                    let live: Vec<StreamEvent> = batch
+                        .into_iter()
+                        .zip(ledger_owned)
+                        .filter_map(|(entry, owned)| (!owned).then_some(entry))
+                        .collect();
                     if let Some(tx) = &event_tx
-                        && tx.try_send(batch).is_err()
+                        && !live.is_empty()
+                        && tx.try_send(live).is_err()
                     {
                         tracing::warn!("event stream backpressure — dropping a tick's entries");
                     }
@@ -554,7 +583,11 @@ fn build_update(runtime: &FleetRuntime, sim_time_ms: u64, events: Vec<FleetEvent
 
     // Terminal orders ride along (the core caps how many): the order lane must
     // show an order resolving, not drop the row at the moment it does.
-    let orders = runtime.orders().iter().map(order_live).collect();
+    let orders = runtime
+        .recent_orders()
+        .chain(runtime.orders())
+        .map(order_live)
+        .collect();
 
     let zones = runtime
         .zone_states(&positions)
@@ -1144,18 +1177,43 @@ impl OrderService for OrderGrpc {
         // order would drop it outright.
         let mut updates = host.subscribe_status();
         let (tx, rx) = tokio::sync::mpsc::channel(STATUS_STREAM_BUFFER);
+        // The queue keeps only the newest finished orders; one asked for by id
+        // that finished earlier is answered from the ledger (ADR-077 ⑧).
+        let ledger = match self.intake.current() {
+            crate::ledger::Intake::Ledger(ledger) => Some(ledger),
+            _ => None,
+        };
 
         tokio::spawn(async move {
             let matches = |report: &probe_host_interface::OrderStatusReport| {
                 wanted.is_empty() || report.external_id == wanted
             };
+            let (wanted, ledger) = (wanted.as_str(), ledger.as_ref());
             // A closed receiver means the client hung up; every send site treats
             // that as "stop", which is what ends this task.
             let send_snapshot =
                 |tx: tokio::sync::mpsc::Sender<_>, host: crate::host_queue::QueuedHost| async move {
+                    let mut sent = false;
                     for report in host.status_snapshot() {
-                        if matches(&report) && tx.send(Ok(proto_status(&report))).await.is_err() {
-                            return false;
+                        if matches(&report) {
+                            if tx.send(Ok(proto_status(&report))).await.is_err() {
+                                return false;
+                            }
+                            sent = true;
+                        }
+                    }
+                    if let (false, false, Some(ledger)) = (sent, wanted.is_empty(), ledger) {
+                        let system = crate::ledger::snake_name(
+                            &probe_host_interface::HostInterfacePort::system(&host),
+                        );
+                        match crate::ledger_restore::status_of(ledger, &system, wanted).await {
+                            Ok(Some(report)) => {
+                                return tx.send(Ok(proto_status(&report))).await.is_ok();
+                            }
+                            Ok(None) => {}
+                            Err(e) => tracing::warn!(
+                                "order {wanted} status not read from the ledger for a stream: {e}"
+                            ),
                         }
                     }
                     true
@@ -1992,6 +2050,8 @@ struct WsState {
     updates: broadcast::Sender<FleetUpdate>,
     auth: Arc<WsAuth>,
     stream: Option<Arc<dyn EventStream>>,
+    /// Stream time (Unix ms) this fleet run started; see [`ReplaySources`].
+    live_since_wall_ms: u64,
     rewind_dir: Option<std::path::PathBuf>,
     /// Ops-history index db (`None` = indexing disabled → `/timeline` answers
     /// 503). Handlers open a read connection per query (ADR-056).
@@ -2070,6 +2130,7 @@ pub fn ws_router(
             updates,
             auth,
             stream: replay.stream,
+            live_since_wall_ms: replay.live_since_wall_ms,
             rewind_dir: replay.segments,
             timeline_db: replay.timeline_db,
             retention: replay.retention,
@@ -2993,10 +3054,19 @@ async fn rewind_window_handler(
             .map_or(at_ms.saturating_sub(1), |e| e.sim_time_ms);
         if closed_end < end_ms {
             match stream
-                .read_range(closed_end.saturating_add(1), end_ms, REWIND_MAX_ENTRIES)
+                .read_range(
+                    state.live_since_wall_ms,
+                    closed_end.saturating_add(1),
+                    end_ms,
+                    REWIND_MAX_ENTRIES,
+                )
                 .await
             {
-                Ok(tail) => slice.entries.extend(tail),
+                // Ledger copies stay out: the sealed half carries the tick's own
+                // order events, and a window is one shape end to end.
+                Ok(tail) => slice
+                    .entries
+                    .extend(tail.into_iter().filter(|e| e.seq.is_none())),
                 Err(e) => tracing::warn!("/rewind/window live tail read failed: {e}"),
             }
         }
@@ -3094,6 +3164,10 @@ async fn ws_handler(
 pub struct ReplaySources {
     /// Live tail (`None` = rewind windows have no live tail).
     pub stream: Option<Arc<dyn EventStream>>,
+    /// Stream time (Unix ms) this fleet run started. The live tail reads only
+    /// entries appended since: the stream outlives restarts, and an earlier
+    /// run's entries repeat the sim times a window names. `0` reads all.
+    pub live_since_wall_ms: u64,
     /// Sealed-segment directory (`None` = recording disabled → replay 503s).
     pub segments: Option<std::path::PathBuf>,
     /// Ops-history index db path (`None` = indexing disabled → `/timeline` 503s).
@@ -4446,12 +4520,62 @@ mod tests {
 
         // The published payload is the event's JSON (Live Rewind read-back).
         // Frame entries ride the same stream with a `FleetUpdate` payload.
-        let rewind = stream.read_range(0, u64::MAX, 0).await.unwrap();
+        let rewind = stream.read_range(0, 0, u64::MAX, 0).await.unwrap();
         assert!(
             rewind
                 .iter()
                 .filter(|e| e.kind != crate::wire::REWIND_FRAME_KIND)
                 .all(|e| e.payload.contains("\"type\""))
+        );
+    }
+
+    /// Order events never go from the tick to the stream: they reach it only
+    /// as copies of committed ledger rows. The frame still shows them.
+    #[tokio::test]
+    async fn order_events_stay_off_the_tick_stream() {
+        use probe_event_stream::MemoryStream;
+
+        let stream = Arc::new(MemoryStream::new());
+        let handle = spawn_fleet_loop(
+            runtime(),
+            Duration::from_millis(20),
+            Some(stream.clone() as Arc<dyn EventStream>),
+            None,
+            None,
+            None,
+        );
+        let order_id = Uuid::new_v4();
+        let (tx, rx) = oneshot::channel();
+        handle
+            .commands
+            .send(ServerCommand::SubmitOrder {
+                order: Box::new(
+                    probe_host_interface::HostOrder::new("stream-order", "A", "B", "tote")
+                        .with_order_id(order_id),
+                ),
+                reply: tx,
+            })
+            .await
+            .unwrap();
+        rx.await.unwrap();
+
+        let shown = tokio::time::timeout(Duration::from_secs(2), async {
+            loop {
+                if stream.snapshot().iter().any(|e| {
+                    e.kind == crate::wire::REWIND_FRAME_KIND
+                        && e.payload.contains(&order_id.to_string())
+                }) {
+                    return;
+                }
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        })
+        .await;
+        assert!(shown.is_ok(), "a frame should show the order's event");
+        let kinds: Vec<String> = stream.snapshot().into_iter().map(|e| e.kind).collect();
+        assert!(
+            kinds.iter().all(|k| !k.starts_with("Order")),
+            "order events reached the stream from the tick: {kinds:?}"
         );
     }
 

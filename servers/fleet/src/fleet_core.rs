@@ -45,7 +45,7 @@ use crate::order::{
     StepKind,
 };
 use crate::order_manager::{
-    NAVIGATE, OrderManager, OrderRecord, PortMap, SOFTWARE_UPDATE, plan_missions,
+    ClockReading, NAVIGATE, OrderManager, OrderRecord, PortMap, SOFTWARE_UPDATE, plan_missions,
 };
 use crate::payload_deadlines::PayloadDeadlines;
 use crate::persist::{FleetPersistSnapshot, RecoveryPolicy, recovery_policy_for};
@@ -300,12 +300,30 @@ pub struct ZoneState {
 /// Producer label for emitted events.
 const PRODUCER: &str = "fleet";
 
+/// The system clock in Unix ms; 0 for a clock set before the epoch.
+fn system_wall_ms() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX))
+}
+
 /// How many resolved orders stay in the fanout after they finish.
 ///
 /// By count, not by age: a paused clock would strand time-based retention, and
 /// dropping an order the tick it completes makes the row vanish before the
 /// operator reads why it ended.
 const TERMINAL_ORDER_RETENTION: usize = 20;
+
+/// When a finished order leaves the core.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Retirement {
+    /// No ledger: beyond the newest [`TERMINAL_ORDER_RETENTION`] finished orders.
+    ByCount,
+    /// Once the ledger writer reports its final state committed (ADR-077 ⑧).
+    /// Until then the order and its missions stay, since its ledger row is
+    /// still written from them.
+    OnCommit,
+}
 
 /// Alarm codes and grades for order-lane alarms.
 ///
@@ -767,6 +785,14 @@ pub struct FleetCore {
     /// Orders the ledger accepted before a restart that no tick took in; the
     /// next intake takes them first (ADR-077 ⑧).
     restored_intake: Vec<(OrderSource, HostOrder)>,
+    /// See [`Retirement`].
+    retirement: Retirement,
+    /// Orders retired on commit, newest last, kept for the console's order lane
+    /// only (at most [`TERMINAL_ORDER_RETENTION`]).
+    recent: std::collections::VecDeque<OrderRecord>,
+    /// Reads the wall clock (Unix ms). Only exposure deadlines use it, to keep
+    /// their wall instant across a restart; the decisions run on the sim clock.
+    wall_clock: fn() -> u64,
     /// Standing active-alarm store — the robot fault axis. See ADR-054.
     ///
     /// Each tick reconciles every robot's reported alarm set into it, so it always
@@ -877,7 +903,24 @@ impl FleetCore {
             max_live_orders: DEFAULT_MAX_LIVE_ORDERS,
             host: None,
             restored_intake: Vec::new(),
+            retirement: Retirement::ByCount,
+            recent: std::collections::VecDeque::new(),
+            wall_clock: system_wall_ms,
             alarms: AlarmManager::new(),
+        }
+    }
+
+    /// Replace the wall clock (tests pin it).
+    pub fn set_wall_clock(&mut self, clock: fn() -> u64) {
+        self.wall_clock = clock;
+    }
+
+    /// The sim and wall clocks read now.
+    fn clock_reading(&self) -> ClockReading {
+        ClockReading {
+            sim_ms: self.clock.sim_time_ms(),
+            wall_ms: (self.wall_clock)(),
+            rate: self.clock.rate(),
         }
     }
 
@@ -910,12 +953,24 @@ impl FleetCore {
     /// reclaim them within the claim window.
     pub fn restore(&mut self, snapshot: FleetPersistSnapshot) {
         let FleetPersistSnapshot {
-            orders,
+            mut orders,
             missions,
             task_robot,
             mission_robot,
             received,
         } = snapshot;
+        // A deadline is a sim instant of the process that wrote it; this one's
+        // clock started over, so it is moved to the same wall instant.
+        let now = self.clock_reading();
+        for record in &mut orders {
+            if !record.rebase_deadline(now) {
+                tracing::warn!(
+                    "restored order {} keeps its old exposure deadline: the ledger row has no \
+                     wall instant for it",
+                    record.external_id()
+                );
+            }
+        }
         self.orders.restore(orders);
         let restored: HashSet<MissionId> = missions
             .iter()
@@ -1696,7 +1751,9 @@ impl FleetCore {
     /// # Errors
     /// Propagates [`probe_clock::ClockError`] for a non-positive rate.
     pub fn set_rate(&mut self, rate: f64) -> Result<(), probe_clock::ClockError> {
-        self.clock.set_rate(rate)
+        self.clock.set_rate(rate)?;
+        self.orders.anchor_deadlines(self.clock_reading());
+        Ok(())
     }
 
     /// Pause the sim clock.
@@ -1712,7 +1769,9 @@ impl FleetCore {
     /// # Errors
     /// Propagates [`probe_clock::ClockError`] if not paused.
     pub fn resume(&mut self) -> Result<(), probe_clock::ClockError> {
-        self.clock.resume()
+        self.clock.resume()?;
+        self.orders.anchor_deadlines(self.clock_reading());
+        Ok(())
     }
 
     /// Accept and start a mission.
@@ -1764,6 +1823,7 @@ impl FleetCore {
         // `OrderReceived` was appended above.
         let deadline_ms = self.order_deadline(&order);
         self.orders.accept(order, external_id, deadline_ms);
+        self.orders.anchor_deadline(order_id, self.clock_reading());
 
         let mut mission_ids = Vec::with_capacity(missions.len());
         for mission in missions {
@@ -1792,10 +1852,72 @@ impl FleetCore {
         )
     }
 
-    /// Orders the fleet is carrying (plus recently resolved ones).
+    /// Orders the fleet is carrying, and finished ones not yet retired.
     #[must_use]
     pub fn orders(&self) -> &[OrderRecord] {
         self.orders.records()
+    }
+
+    /// Orders already retired, newest last, for the console's order lane: a
+    /// finished order does not vanish from it the moment the ledger holds it.
+    pub fn recent_orders(&self) -> impl Iterator<Item = &OrderRecord> {
+        self.recent.iter()
+    }
+
+    /// Retire finished orders only once the ledger writer reports them
+    /// committed ([`retire_finished`](Self::retire_finished)), instead of by
+    /// count. For a core whose order changes go to a ledger.
+    pub fn retire_on_commit(&mut self) {
+        self.retirement = Retirement::OnCommit;
+    }
+
+    /// Let go of what only served work that is over (ADR-077 ⑧).
+    ///
+    /// With [`retire_on_commit`](Self::retire_on_commit), the finished orders in
+    /// `committed` leave (to the console's recent window); the ledger answers for
+    /// them from here on. Then every finished mission no held order names leaves
+    /// with its robot pins, and so do its task pins.
+    ///
+    /// Called between ticks, not inside one: a mission that finished in the last
+    /// tick has had its events described for the console by then.
+    pub fn retire_finished(&mut self, committed: &[Uuid]) {
+        if self.retirement == Retirement::OnCommit && !committed.is_empty() {
+            let ids: HashSet<Uuid> = committed.iter().copied().collect();
+            for record in self.orders.retire(&ids) {
+                if self.recent.len() == TERMINAL_ORDER_RETENTION {
+                    self.recent.pop_front();
+                }
+                self.recent.push_back(record);
+            }
+        }
+        let named: HashSet<MissionId> = self
+            .orders
+            .records()
+            .iter()
+            .flat_map(|r| r.missions().iter().copied())
+            .collect();
+        let mut gone: Vec<Mission> = Vec::new();
+        let mut kept = Vec::with_capacity(self.missions.len());
+        for mission in std::mem::take(&mut self.missions) {
+            if mission.state().is_terminal() && !named.contains(&mission.id()) {
+                gone.push(mission);
+            } else {
+                kept.push(mission);
+            }
+        }
+        self.missions = kept;
+        for mission in gone {
+            let id = mission.id();
+            self.mission_robot.remove(&id);
+            if let Some(unclaimed) = &mut self.unclaimed {
+                unclaimed.missions.remove(&id);
+            }
+            for task in mission.dag().tasks() {
+                let task = task.id().as_uuid();
+                self.task_robot.remove(&task);
+                self.signaled_holds.remove(&task);
+            }
+        }
     }
 
     /// Boundary kind to domain kind — the port must not depend on this crate.
@@ -3878,7 +4000,9 @@ impl FleetCore {
         for (mission_id, ok) in resolved {
             self.release_mission(mission_id, ok);
         }
-        self.orders.retain_recent_terminal(TERMINAL_ORDER_RETENTION);
+        if self.retirement == Retirement::ByCount {
+            self.orders.retain_recent_terminal(TERMINAL_ORDER_RETENTION);
+        }
         completed
     }
 
@@ -7441,5 +7565,198 @@ mod tests {
             OrderState::DeadlineExceeded,
             "no limit means no deadline, however long it runs"
         );
+    }
+
+    thread_local! {
+        static WALL_MS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+    }
+
+    fn fake_wall() -> u64 {
+        WALL_MS.with(std::cell::Cell::get)
+    }
+
+    fn set_wall(ms: u64) {
+        WALL_MS.with(|w| w.set(ms));
+    }
+
+    /// A restart does not give a payload extra time: the deadline keeps its wall
+    /// instant, and the downtime counts as exposure. A 10 s limit taken in at
+    /// wall 1 000 000 ms, one second of running, five seconds down: 4 s are
+    /// left on the next process's clock, which starts over.
+    #[test]
+    fn a_restored_deadline_keeps_its_wall_instant() {
+        const START: u64 = 1_000_000;
+        let robot = Uuid::new_v4();
+        let mut before = core_with_world();
+        before.set_wall_clock(fake_wall);
+        before.set_payload_deadlines(PayloadDeadlines::from_pairs([("pallet".to_owned(), 10)]));
+        let _host = with_upstream(&mut before, "MES-DLR");
+        set_wall(START);
+        before.begin_tick(&[input(robot, 0.0, 0.0, false)]);
+        let taken_in = before.sim_time_ms();
+        assert_eq!(before.orders()[0].deadline_ms(), Some(taken_in + 10_000));
+        for _ in 0..4 {
+            before.begin_tick(&[input(robot, 0.0, 0.0, false)]);
+        }
+        let inputs = [input(robot, 0.0, 0.0, false)];
+        let snapshot = through_the_ledger(&before, &inputs);
+
+        // Down for five seconds after one second of running.
+        set_wall(START + 1_000 + 5_000);
+        let mut after = core_with_world();
+        after.set_wall_clock(fake_wall);
+        after.restore(snapshot.clone());
+        assert_eq!(
+            after.orders()[0].deadline_ms(),
+            Some(after.sim_time_ms() + 4_000),
+            "the deadline falls at the same wall instant"
+        );
+
+        // At twice real time the same wall instant is twice as far in sim time.
+        let mut fast = core_with_world();
+        fast.set_wall_clock(fake_wall);
+        fast.set_rate(2.0).unwrap();
+        fast.restore(snapshot);
+        assert_eq!(fast.orders()[0].deadline_ms(), Some(8_000));
+    }
+
+    /// An order whose deadline passed while the fleet was down ends on the first
+    /// tick after the restart.
+    #[test]
+    fn a_deadline_that_passed_during_the_downtime_ends_the_order_at_once() {
+        let robot = Uuid::new_v4();
+        let mut before = core_with_world();
+        before.set_wall_clock(fake_wall);
+        before.set_payload_deadlines(PayloadDeadlines::from_pairs([("pallet".to_owned(), 1)]));
+        let _host = with_upstream(&mut before, "MES-DLD");
+        set_wall(5_000);
+        before.begin_tick(&[input(robot, 0.0, 0.0, false)]);
+        let inputs = [input(robot, 0.0, 0.0, false)];
+        let snapshot = through_the_ledger(&before, &inputs);
+
+        set_wall(60_000);
+        let mut after = core_with_world();
+        after.set_wall_clock(fake_wall);
+        let host = with_upstream(&mut after, "MES-OTHER");
+        after.restore(snapshot);
+        after.begin_tick(&[input(robot, 0.0, 0.0, false)]);
+        let restored = after
+            .orders()
+            .iter()
+            .find(|r| r.external_id() == "MES-DLD")
+            .unwrap();
+        assert_eq!(restored.order().state(), OrderState::DeadlineExceeded);
+        assert_eq!(
+            host.status_of("MES-DLD").unwrap().state,
+            HostOrderState::DeadlineExceeded
+        );
+    }
+
+    // ── Finished orders leave memory ────────────────────────────────────────
+
+    /// Run one transport order to completion on `robot` and return its id.
+    fn run_to_completion(core: &mut FleetCore, robot: Uuid, external_id: &str) -> Uuid {
+        core.submit_order(transport_order(), external_id).unwrap();
+        let order = core.orders().last().unwrap().order().id().as_uuid();
+        let mut report = input(robot, 0.0, 0.0, true);
+        for _ in 0..2 {
+            let decision = core.begin_tick(&[report]);
+            let leg = decision.dispatches[0].task_uuid;
+            core.confirm_dispatch(leg, robot);
+            core.finish_tick();
+            report = finished(robot, 10.0, leg);
+        }
+        core.begin_tick(&[report]);
+        core.finish_tick();
+        order
+    }
+
+    /// Over a long run the core holds only live work: a finished order, its
+    /// missions and pins stay until the ledger holds its final state, and then
+    /// leave, apart from a short window the console reads.
+    #[test]
+    fn finished_orders_leave_memory_once_the_ledger_holds_them() {
+        let mut core = core_with_world();
+        core.retire_on_commit();
+        let robot = Uuid::new_v4();
+        let mut uncommitted = Vec::new();
+        let mut peak = (0, 0);
+        for n in 0..300 {
+            let order = run_to_completion(&mut core, robot, &format!("MES-{n}"));
+            assert_eq!(
+                order_state(&core, &format!("MES-{n}")),
+                OrderState::Completed
+            );
+            uncommitted.push(order);
+            peak = (
+                peak.0.max(core.orders().len()),
+                peak.1.max(core.missions().len()),
+            );
+            // The writer commits every tenth order's batch; until then nothing
+            // it has not written leaves.
+            let committed = if n % 10 == 9 {
+                std::mem::take(&mut uncommitted)
+            } else {
+                Vec::new()
+            };
+            core.retire_finished(&committed);
+            for id in &uncommitted {
+                assert!(
+                    core.orders()
+                        .iter()
+                        .any(|r| r.order().id().as_uuid() == *id),
+                    "an order the ledger does not hold yet stays"
+                );
+            }
+        }
+        assert_eq!(peak, (10, 10), "held work is bounded by the commit lag");
+        assert!(core.orders().is_empty());
+        assert!(core.missions().is_empty());
+        assert!(core.task_robot.is_empty() && core.mission_robot.is_empty());
+        let recent: Vec<&str> = core.recent_orders().map(OrderRecord::external_id).collect();
+        assert_eq!(recent.len(), TERMINAL_ORDER_RETENTION);
+        assert_eq!(recent.last(), Some(&"MES-299"), "newest last");
+    }
+
+    /// A finished order's id retires it only once it is finished: an id named
+    /// early, while the order still runs, keeps it.
+    #[test]
+    fn a_live_order_named_as_committed_stays() {
+        let mut core = core_with_world();
+        core.retire_on_commit();
+        core.submit_order(transport_order(), "MES-LIVE").unwrap();
+        let order = core.orders()[0].order().id().as_uuid();
+        core.retire_finished(&[order]);
+        assert_eq!(core.orders().len(), 1);
+        assert_eq!(core.missions().len(), 1);
+    }
+
+    /// Without a ledger nothing will ever commit: the newest finished orders
+    /// stay for the console and the rest leave with their missions.
+    #[test]
+    fn without_a_ledger_finished_orders_leave_by_count() {
+        let mut core = core_with_world();
+        let robot = Uuid::new_v4();
+        for n in 0..100 {
+            run_to_completion(&mut core, robot, &format!("MES-{n}"));
+            core.retire_finished(&[]);
+        }
+        assert_eq!(core.orders().len(), TERMINAL_ORDER_RETENTION);
+        assert_eq!(core.missions().len(), TERMINAL_ORDER_RETENTION);
+        assert_eq!(core.recent_orders().count(), 0);
+    }
+
+    /// A mission no order names (an operator's) leaves once it is over.
+    #[test]
+    fn a_finished_mission_of_no_order_leaves() {
+        let mut core = core_with_world();
+        let (mission, _) = nav_mission_to("B");
+        let id = mission.id();
+        core.submit_mission(mission).unwrap();
+        core.retire_finished(&[]);
+        assert_eq!(core.missions().len(), 1, "running, so it stays");
+        core.cancel_mission(id.as_uuid()).unwrap();
+        core.retire_finished(&[]);
+        assert!(core.missions().is_empty());
     }
 }

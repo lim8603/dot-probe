@@ -211,8 +211,8 @@ pub async fn announce(
 /// The status the ledger holds for `external_id` from `host_system`: the latest
 /// `OrderStatus` event of the order holding that id (the live one, else the
 /// latest refused one), or `Received` for one accepted and never taken in.
-/// Finished orders answer too, which is what makes them answerable after a
-/// restart.
+/// Finished orders answer too, within the retention period, which is what makes
+/// them answerable after a restart and once they left memory.
 ///
 /// # Errors
 ///
@@ -229,12 +229,15 @@ pub async fn status_of(
                   ORDER BY e.seq DESC LIMIT 1) \
            FROM ledger.orders o \
           WHERE o.host_system = $1 AND o.external_id = $2 \
+            AND (o.finished_at IS NULL \
+                 OR o.finished_at >= now() - make_interval(days => $4)) \
           ORDER BY (o.state <> 'rejected') DESC, o.received_at DESC \
           LIMIT 1",
     )
     .bind(host_system)
     .bind(external_id)
     .bind(EVENT_ORDER_STATUS)
+    .bind(ledger.retention_arg())
     .fetch_optional(ledger.pool())
     .await?;
     Ok(row.and_then(|(order_id, body)| match body {

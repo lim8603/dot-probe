@@ -199,6 +199,49 @@ pub struct OrderRecord {
     /// and those are never swept as overdue.
     #[serde(default)]
     deadline_ms: Option<u64>,
+    /// Wall-clock instant (Unix ms) of `deadline_ms`, kept for a restart: the
+    /// next process's sim clock starts over, and the downtime is real time the
+    /// payload sat exposed. `None` without a deadline, or in a row written
+    /// before it was kept.
+    #[serde(default)]
+    deadline_wall_ms: Option<u64>,
+}
+
+/// The sim clock and the wall clock read at one instant, with the sim rate.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ClockReading {
+    /// Sim time (ms).
+    pub sim_ms: u64,
+    /// Wall time (Unix ms).
+    pub wall_ms: u64,
+    /// Sim ms per wall ms.
+    pub rate: f64,
+}
+
+impl ClockReading {
+    // Durations here are exposure limits (seconds to hours) and the rate is a
+    // positive playback factor, so the f64 round trip loses nothing meaningful.
+    #[allow(
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        clippy::cast_precision_loss
+    )]
+    fn scale(ms: u64, factor: f64) -> u64 {
+        (ms as f64 * factor).ceil() as u64
+    }
+
+    /// The wall instant `sim_ms` falls on if the clock keeps its rate.
+    fn wall_of(&self, sim_ms: u64) -> u64 {
+        let ahead = sim_ms.saturating_sub(self.sim_ms);
+        self.wall_ms
+            .saturating_add(Self::scale(ahead, 1.0 / self.rate.max(f64::EPSILON)))
+    }
+
+    /// The sim instant `wall_ms` falls on; a wall instant already past is now.
+    fn sim_of(&self, wall_ms: u64) -> u64 {
+        let ahead = wall_ms.saturating_sub(self.wall_ms);
+        self.sim_ms.saturating_add(Self::scale(ahead, self.rate))
+    }
 }
 
 impl OrderRecord {
@@ -218,6 +261,31 @@ impl OrderRecord {
     #[must_use]
     pub fn missions(&self) -> &[MissionId] {
         &self.missions
+    }
+
+    /// Sim time (ms) at which the payload outstays its exposure limit.
+    #[must_use]
+    pub fn deadline_ms(&self) -> Option<u64> {
+        self.deadline_ms
+    }
+
+    /// Record the wall instant the deadline falls on at `now`.
+    fn anchor_deadline(&mut self, now: ClockReading) {
+        self.deadline_wall_ms = self.deadline_ms.map(|deadline| now.wall_of(deadline));
+    }
+
+    /// Move a record read back after a restart onto this process's sim clock,
+    /// keeping its deadline's wall instant. A record that kept no wall instant
+    /// is left as it is and `false` returned.
+    pub(crate) fn rebase_deadline(&mut self, now: ClockReading) -> bool {
+        match (self.deadline_ms, self.deadline_wall_ms) {
+            (None, _) => true,
+            (Some(_), Some(wall)) => {
+                self.deadline_ms = Some(now.sim_of(wall));
+                true
+            }
+            (Some(_), None) => false,
+        }
     }
 }
 
@@ -276,7 +344,25 @@ impl OrderManager {
             finished: 0,
             failed: 0,
             deadline_ms,
+            deadline_wall_ms: None,
         });
+    }
+
+    /// Record the wall instant of `order_id`'s deadline, read at `now`.
+    pub fn anchor_deadline(&mut self, order_id: OrderId, now: ClockReading) {
+        if let Ok(record) = self.record_mut(order_id) {
+            record.anchor_deadline(now);
+        }
+    }
+
+    /// Re-anchor every live deadline after the sim clock's relation to the wall
+    /// clock changed (a new rate, or a resume after a pause).
+    pub fn anchor_deadlines(&mut self, now: ClockReading) {
+        for record in &mut self.records {
+            if !record.order.state().is_terminal() {
+                record.anchor_deadline(now);
+            }
+        }
     }
 
     /// Link the missions an order was converted into and move it to
@@ -454,6 +540,16 @@ impl OrderManager {
     #[must_use]
     pub fn records(&self) -> &[OrderRecord] {
         &self.records
+    }
+
+    /// Take out the terminal orders among `ids`, oldest first. Live orders
+    /// named there stay.
+    pub fn retire(&mut self, ids: &std::collections::HashSet<uuid::Uuid>) -> Vec<OrderRecord> {
+        let (retired, kept) = std::mem::take(&mut self.records)
+            .into_iter()
+            .partition(|r| r.order.state().is_terminal() && ids.contains(&r.order.id().as_uuid()));
+        self.records = kept;
+        retired
     }
 
     /// Drop terminal orders older than the newest `keep` of them.

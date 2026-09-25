@@ -9,12 +9,15 @@
 //! It also holds the last status the Fleet reported per order, which is what
 //! answers `GetOrderStatus` — without it the upstream could submit but never
 //! learn what happened, and the reconciliation view would have nothing to compare.
+//! Every unfinished order stays; of the finished ones only the newest
+//! [`FINISHED_KEPT`] do. With a ledger, older ones are answered from there
+//! (ADR-077 ⑧).
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::sync::{Arc, Mutex};
 
 use probe_host_interface::{
-    HostInterfaceError, HostInterfacePort, HostOrder, HostSystem, OrderStatusReport,
+    HostInterfaceError, HostInterfacePort, HostOrder, HostOrderState, HostSystem, OrderStatusReport,
 };
 use tokio::sync::broadcast;
 
@@ -25,6 +28,13 @@ use tokio::sync::broadcast;
 /// status is the whole truth for an order. Growing this only delays the same
 /// recovery.
 const STATUS_BUFFER: usize = 256;
+
+/// How many finished orders keep their status here.
+///
+/// A bound on memory, sized well above [`STATUS_BUFFER`] so that a subscriber
+/// which lagged by a buffer's worth still finds every order that finished in
+/// the reports it missed when it re-reads the snapshot.
+pub const FINISHED_KEPT: usize = 1024;
 
 /// Shared intake buffer. Cheap to clone — every clone shares one queue.
 #[derive(Clone)]
@@ -46,9 +56,48 @@ struct State {
     cancelling: Vec<String>,
     /// Latest reported status per upstream identifier.
     status: HashMap<String, OrderStatusReport>,
+    /// Finished orders in `status`, oldest first, as `(external id, order id)`.
+    finished: VecDeque<(String, uuid::Uuid)>,
     /// How many orders were handed in — the upstream-side count the
     /// reconciliation view checks the Fleet's own against.
     submitted: u64,
+}
+
+impl State {
+    /// Keep `report` as its order's latest, and let the oldest finished order
+    /// go past [`FINISHED_KEPT`].
+    fn hold(&mut self, report: &OrderStatusReport) {
+        let finished = is_finished(report.state);
+        let repeated = self
+            .status
+            .get(&report.external_id)
+            .is_some_and(|held| held.order_id == report.order_id && is_finished(held.state));
+        self.status
+            .insert(report.external_id.clone(), report.clone());
+        if !finished || repeated {
+            return;
+        }
+        self.finished
+            .push_back((report.external_id.clone(), report.order_id));
+        while self.finished.len() > FINISHED_KEPT {
+            let Some((external_id, order_id)) = self.finished.pop_front() else {
+                break;
+            };
+            // The id may name a newer order by now; that one stays.
+            if self
+                .status
+                .get(&external_id)
+                .is_some_and(|held| held.order_id == order_id && is_finished(held.state))
+            {
+                self.status.remove(&external_id);
+            }
+        }
+    }
+}
+
+/// Whether no later report follows this state.
+fn is_finished(state: HostOrderState) -> bool {
+    !matches!(state, HostOrderState::Received | HostOrderState::Processing)
 }
 
 impl QueuedHost {
@@ -108,6 +157,19 @@ impl QueuedHost {
         self.lock().status.values().cloned().collect()
     }
 
+    /// Forget the status of `order_id` under `external_id`, if it is still the
+    /// one held: the ledger no longer keeps that order either.
+    pub fn forget(&self, external_id: &str, order_id: uuid::Uuid) {
+        let mut state = self.lock();
+        if state
+            .status
+            .get(external_id)
+            .is_some_and(|held| held.order_id == order_id)
+        {
+            state.status.remove(external_id);
+        }
+    }
+
     /// How many orders have been handed in, and how many are still waiting for
     /// the next tick to take them.
     #[must_use]
@@ -154,9 +216,7 @@ impl HostInterfacePort for QueuedHost {
     }
 
     fn report_status(&mut self, report: &OrderStatusReport) -> Result<(), HostInterfaceError> {
-        self.lock()
-            .status
-            .insert(report.external_id.clone(), report.clone());
+        self.lock().hold(report);
         // The map is written before the fan-out, so a subscriber woken by this
         // send and reading the snapshot cannot see an older answer than the one
         // that woke it. `send` fails only when nobody is listening, which is the
@@ -169,7 +229,6 @@ impl HostInterfacePort for QueuedHost {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use probe_host_interface::HostOrderState;
     use uuid::Uuid;
 
     fn order(id: &str) -> HostOrder {
@@ -256,5 +315,58 @@ mod tests {
         port.poll_orders().expect("poll");
         // Submitted is cumulative; pending is what the next tick would take.
         assert_eq!(host.counts(), (2, 0));
+    }
+
+    fn report(host: &QueuedHost, external_id: &str, order_id: Uuid, state: HostOrderState) {
+        host.clone()
+            .report_status(&OrderStatusReport::new(external_id, order_id, state, 0))
+            .expect("report");
+    }
+
+    /// Memory stays bounded however many orders finish: the oldest finished
+    /// ones go, an unfinished one never does.
+    #[test]
+    fn only_the_newest_finished_orders_keep_their_status() {
+        let host = QueuedHost::new("order-sim", HostSystem::Simulator);
+        report(&host, "LIVE", Uuid::new_v4(), HostOrderState::Processing);
+        for n in 0..FINISHED_KEPT + 10 {
+            let id = Uuid::new_v4();
+            report(&host, &format!("O-{n}"), id, HostOrderState::Processing);
+            report(&host, &format!("O-{n}"), id, HostOrderState::Completed);
+        }
+        assert_eq!(host.status_snapshot().len(), FINISHED_KEPT + 1);
+        assert!(host.status_of("LIVE").is_some());
+        assert!(host.status_of("O-9").is_none(), "the oldest finished went");
+        assert!(host.status_of("O-10").is_some());
+    }
+
+    /// A finished order's status leaving does not take a newer order that
+    /// reused the external id with it, and a repeated final report is counted
+    /// once.
+    #[test]
+    fn a_reused_external_id_keeps_the_newer_order() {
+        let host = QueuedHost::new("order-sim", HostSystem::Simulator);
+        let old = Uuid::new_v4();
+        report(&host, "O-1", old, HostOrderState::Rejected);
+        report(&host, "O-1", old, HostOrderState::Rejected);
+        let newer = Uuid::new_v4();
+        report(&host, "O-1", newer, HostOrderState::Processing);
+        for n in 0..FINISHED_KEPT {
+            report(
+                &host,
+                &format!("F-{n}"),
+                Uuid::new_v4(),
+                HostOrderState::Completed,
+            );
+        }
+        assert_eq!(host.status_of("O-1").unwrap().order_id, newer);
+
+        host.forget("O-1", old);
+        assert!(
+            host.status_of("O-1").is_some(),
+            "forgetting names the order"
+        );
+        host.forget("O-1", newer);
+        assert!(host.status_of("O-1").is_none());
     }
 }

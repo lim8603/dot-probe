@@ -180,7 +180,7 @@ export TEST_FLEET_DATABASE_URL=postgresql://probe:probe@localhost:5433/probe_fle
 # 깃발 없이 돌리면 그 한 건만 `skipping` 을 찍고 건너뛴다(#209). 그 한 건만 켜려면 PROBE_TEST_MDNS=1.
 export PROBE_REQUIRE_DB=1
 cargo test -p probe-solution-server --tests
-cargo test -p probe-fleet-server --features serve   # serve 없이는 원장 스위트(ledger_schema · ledger_intake · ledger_restart)가 안 잡힌다
+cargo test -p probe-fleet-server --features serve   # serve 없이는 원장 스위트(ledger_schema · ledger_intake · ledger_restart · ledger_retention)가 안 잡힌다
 # agent 는 `serve` 가 기본 feature 가 아니다 — 빼면 통합 스위트가 안 잡힌다
 cargo test -p probe-agent-server --features serve
 

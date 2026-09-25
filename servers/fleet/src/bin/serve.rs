@@ -62,7 +62,7 @@ use probe_fleet_server::session::RobotSession;
 use probe_fleet_server::task::{Task, TaskDag};
 use probe_fleet_server::world_install::world_install;
 use probe_fleet_server::ws_auth::WsAuth;
-use probe_fleet_server::{ledger_outbox, ledger_restore};
+use probe_fleet_server::{ledger_outbox, ledger_restore, ledger_retention, ledger_stream};
 use probe_host_interface::HostSystem;
 use probe_router_astar::AstarRouter;
 use probe_scheduler_greedy::GreedyScheduler;
@@ -109,17 +109,35 @@ fn require_client_auth(
     }
 }
 
-/// Redis Stream key for the event/rewind buffer.
+/// Redis Stream key for the event/rewind buffer. Kept across restarts.
 const EVENT_STREAM_KEY: &str = "probe:fleet:events";
-/// Stream MAXLEN for the open segment's tail. Redis holds only what the newest
-/// unsealed segment spans; sealed history lives in MCAP files (ADR-042).
-///
-/// One frame lands per tick (5/s at the default 200 ms tick) plus the domain
-/// events of the same span; 2× slack covers the moment right after a rotation
-/// when a window may still stitch across the seam.
-fn stream_maxlen(segment_secs: u64) -> usize {
-    let ticks_per_sec = 1_000 / probe_fleet_server::DEFAULT_TICK_DT_MS;
-    usize::try_from(segment_secs * ticks_per_sec * 2).unwrap_or(usize::MAX)
+/// How long the event stream keeps an entry (ADR-077 ⑤). Redis holds only the
+/// open segment's tail; sealed history lives in MCAP files (ADR-042). Twice the
+/// segment span covers the moment right after a rotation, when a window may
+/// still stitch across the seam.
+fn stream_retention(segment_secs: u64) -> Duration {
+    Duration::from_secs(segment_secs.saturating_mul(2))
+}
+
+/// Where this run's entries on the event stream begin: its clock now, taken
+/// before the tick publishes anything. Older entries belong to an earlier run,
+/// whose sim times a rewind window would confuse with this one's. A stream not
+/// answering yet falls back to this host's clock.
+async fn live_since(stream: Option<&dyn EventStream>) -> u64 {
+    let host_now = || {
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX))
+    };
+    match stream {
+        Some(stream) => stream.clock_ms().await.unwrap_or_else(|e| {
+            eprintln!(
+                "event stream: clock unreadable ({e}); live tail starts at this host's clock"
+            );
+            host_now()
+        }),
+        None => host_now(),
+    }
 }
 
 /// `REWIND_WINDOW_MIN` is retired (ADR-042): refusing it beats silently
@@ -699,6 +717,18 @@ async fn restore_from_ledger(
     Ok(())
 }
 
+/// Finished orders past `FLEET_LEDGER_RETENTION_DAYS` leave the ledger, once
+/// it is reached and then hourly.
+fn spawn_retention_sweep(intake: &Intake, host: &QueuedHost) {
+    match intake {
+        Intake::Ledger(ledger) => {
+            ledger_retention::spawn(watch::channel(Some(ledger.clone())).1, host.clone());
+        }
+        Intake::Connecting(opened) => ledger_retention::spawn(opened.clone(), host.clone()),
+        Intake::Volatile | Intake::Unavailable => {}
+    }
+}
+
 /// For a ledger reached after boot: restore through the running tick loop,
 /// then open intake and say so.
 fn spawn_late_restore(late: LateLedger, handle: &FleetServerHandle, host: &QueuedHost) {
@@ -721,6 +751,21 @@ const REFUSING: &str = "new orders are refused (UNAVAILABLE) so the upstream kee
      them; robot control continues. FLEET_LEDGER=off accepts orders without a ledger \
      (development only)";
 
+/// How many days a finished order stays in the ledger
+/// (`FLEET_LEDGER_RETENTION_DAYS`, default 90). Zero, negative or unparsable
+/// refuses to start: a site that asked for a period must get that period.
+fn ledger_retention_days(raw: Option<&str>) -> Result<u32, String> {
+    let Some(raw) = raw else {
+        return Ok(ledger::DEFAULT_RETENTION_DAYS);
+    };
+    match raw.trim().parse::<u32>() {
+        Ok(days) if days > 0 => Ok(days),
+        _ => Err(format!(
+            "FLEET_LEDGER_RETENTION_DAYS must be a whole number of days, at least 1, got `{raw}`"
+        )),
+    }
+}
+
 /// How order intake stands with the ledger (ADR-077), announced in the banner.
 ///
 /// `FLEET_LEDGER=off` is the only way to accept orders without one; otherwise
@@ -728,6 +773,8 @@ const REFUSING: &str = "new orders are refused (UNAVAILABLE) so the upstream kee
 /// it cannot keep.
 async fn order_intake()
 -> Result<(Intake, Option<LateLedger>), Box<dyn std::error::Error + Send + Sync>> {
+    let retention_days =
+        ledger_retention_days(std::env::var("FLEET_LEDGER_RETENTION_DAYS").ok().as_deref())?;
     match std::env::var("FLEET_LEDGER").ok().as_deref() {
         None => {}
         Some(v) if v.eq_ignore_ascii_case("off") => {
@@ -739,7 +786,7 @@ async fn order_intake()
         }
         Some(v) => return Err(format!("FLEET_LEDGER=`{v}`: only `off` is recognised").into()),
     }
-    Ok(open_ledger().await)
+    Ok(open_ledger(retention_days).await)
 }
 
 /// Order intake: the gRPC `OrderService` writes to the ledger and pushes into
@@ -777,16 +824,22 @@ fn wire_order_host(
 /// unfinished orders are restored and intake opens (the returned [`LateLedger`]).
 /// The ops-history database (`FLEET_HISTORY_DATABASE_URL`) defaults to the same
 /// instance and is only announced here.
-async fn open_ledger() -> (Intake, Option<LateLedger>) {
+async fn open_ledger(retention_days: u32) -> (Intake, Option<LateLedger>) {
     let Ok(url) = std::env::var("FLEET_LEDGER_DATABASE_URL") else {
         eprintln!("order ledger: UNAVAILABLE (FLEET_LEDGER_DATABASE_URL unset) — {REFUSING}");
         return (Intake::Unavailable, None);
     };
     let target = ledger::describe_url(&url);
+    println!(
+        "order ledger: finished orders kept {retention_days} days (FLEET_LEDGER_RETENTION_DAYS)"
+    );
     let opened = match Ledger::connect(&url).await {
         Ok(ledger) => {
             println!("order ledger: PostgreSQL at {target} (schema `ledger`, migrations applied)");
-            (Intake::Ledger(ledger), None)
+            (
+                Intake::Ledger(ledger.with_retention_days(retention_days)),
+                None,
+            )
         }
         Err(e) => {
             eprintln!(
@@ -794,7 +847,7 @@ async fn open_ledger() -> (Intake, Option<LateLedger>) {
             );
             let (open, gate) = watch::channel(None);
             let late = LateLedger {
-                connected: ledger::connect_in_background(url.clone()),
+                connected: ledger::connect_in_background_retaining(url.clone(), retention_days),
                 open,
                 target,
             };
@@ -898,26 +951,20 @@ fn spawn_demo_patrol(has_world: bool, handle: &FleetServerHandle) {
 
 /// The Redis event stream when `REDIS_URL` is set (ADR-003 layer 2); otherwise the
 /// in-process WebSocket fanout is the only consumer and rewind windows have no live
-/// tail. The tick loop publishes events and rewind frames to it; it holds only the
-/// **open segment's tail**, and sealed history is read from MCAP segments (ADR-042).
-async fn event_stream(segment_secs: u64) -> Option<Arc<dyn EventStream>> {
+/// tail. The tick loop publishes events and rewind frames to it and the ledger
+/// relay the order events; it holds only the **open segment's tail**, and sealed
+/// history is read from MCAP segments (ADR-042).
+fn event_stream(retention: Duration) -> Option<Arc<dyn EventStream>> {
     let Ok(url) = std::env::var("REDIS_URL") else {
         println!("REDIS_URL unset; in-process WebSocket fanout only");
         return None;
     };
-    let maxlen = stream_maxlen(segment_secs);
-    match RedisEventStream::connect(&url, EVENT_STREAM_KEY, maxlen) {
+    match RedisEventStream::connect(&url, EVENT_STREAM_KEY, retention) {
         Ok(stream) => {
-            // Fresh key per run: a restart resets the sim clock, and Redis
-            // refuses ids below the stream's last — a persisted key would
-            // reject every write of the new run (port invariant).
-            if let Err(e) = stream.clear().await {
-                eprintln!(
-                    "event stream: clearing `{EVENT_STREAM_KEY}` failed ({e}); stale ids may refuse writes"
-                );
-            }
             println!(
-                "event stream: Redis at {url} (key `{EVENT_STREAM_KEY}`, open-segment tail ≈ {segment_secs}s, maxlen {maxlen})"
+                "event stream: Redis at {url} (key `{EVENT_STREAM_KEY}`, kept across restarts, \
+                 entries trimmed after {}s)",
+                retention.as_secs()
             );
             Some(Arc::new(stream))
         }
@@ -1096,6 +1143,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let (intake, late_ledger) = order_intake().await?;
     let (order_host, outbox) = wire_order_host(&mut runtime, &intake);
     restore_from_ledger(&mut runtime, &intake, &order_host).await?;
+    spawn_retention_sweep(&intake, &order_host);
 
     // Fleet → Solution: forward update-ready signals. Wired only when
     // `FLEET_SOLUTION_SIGNAL_ADDR` names a Solution; otherwise signals drop.
@@ -1125,7 +1173,14 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         DEFAULT_REWIND_SEGMENT_SECS,
         "seconds",
     )?;
-    let event_stream = event_stream(segment_secs).await;
+    let stream_retention = stream_retention(segment_secs);
+    let event_stream = event_stream(stream_retention);
+    let live_since_wall_ms = live_since(event_stream.as_deref()).await;
+    if let Some(stream) = &event_stream
+        && ledger_stream::spawn_for(&intake, Arc::clone(stream), stream_retention).is_some()
+    {
+        println!("event stream: order events are copied from the ledger once committed");
+    }
     let (recorder, rewind_dir, retention) = rewind_recorder(segment_secs)?;
     let ops_index = ops_history_index(rewind_dir.as_deref(), retention.as_ref());
 
@@ -1176,6 +1231,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         auth,
         probe_fleet_server::serve::ReplaySources {
             stream: event_stream,
+            live_since_wall_ms,
             segments: rewind_dir,
             timeline_db,
             retention,
@@ -1228,6 +1284,28 @@ mod tests {
         #[test]
         fn unset_starts() {
             assert!(reject_retired_persist_path(None).is_ok());
+        }
+    }
+
+    mod ledger_retention_days {
+        use super::super::ledger_retention_days;
+
+        #[test]
+        fn unset_keeps_ninety_days() {
+            assert_eq!(ledger_retention_days(None), Ok(90));
+        }
+
+        #[test]
+        fn a_site_sets_its_own_period() {
+            assert_eq!(ledger_retention_days(Some("365")), Ok(365));
+        }
+
+        #[test]
+        fn zero_negative_or_garbage_refuses_to_start() {
+            for raw in ["0", "-1", "ninety", "", "1.5"] {
+                let err = ledger_retention_days(Some(raw)).expect_err(raw);
+                assert!(err.contains("FLEET_LEDGER_RETENTION_DAYS"), "{err}");
+            }
         }
     }
 

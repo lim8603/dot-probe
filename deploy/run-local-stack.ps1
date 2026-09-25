@@ -10,8 +10,9 @@
 # The round-trip proven here: order-sim publishes over **mTLS** to the Fleet's
 # OrderService (client certificate required), the Fleet admits, mints missions,
 # dispatches to its in-process stub robots, and the order reaches Completed. The
-# Fleet's Redis event stream (`probe:fleet:events`) carries OrderReceived →
-# MissionStarted → TaskCompleted → OrderCompleted, which is how you watch it.
+# Fleet's Redis event stream (`probe:fleet:events`) carries MissionStarted →
+# TaskCompleted and the ledger's copies of each order's OrderReceived and
+# OrderStatus reports, which is how you watch it.
 #
 # TLS is the default: real mTLS across multiple processes is what this stack is for.
 # It builds without the `insecure-plaintext` feature and hands each process
@@ -448,8 +449,8 @@ if ($Conduit) {
     Write-Host "  order-sim $scheme`://127.0.0.1:21071/state"
     Write-Host ""
     Write-Host "watch the round-trip (order lifecycle events on the Fleet stream):"
-    Write-Host "  docker exec probe-redis redis-cli XREVRANGE probe:fleet:events + - COUNT 300 |" -NoNewline
-    Write-Host " Select-String OrderCompleted"
+    Write-Host "  docker exec probe-redis redis-cli --raw XREVRANGE probe:fleet:events + - COUNT 300 |" -NoNewline
+    Write-Host " Select-String -Context 0,1 '^OrderStatus$'"
 }
 Write-Host "logs: $runtime"
 Write-Host "stop: powershell -ExecutionPolicy Bypass -File deploy/run-local-stack.ps1 -Stop"

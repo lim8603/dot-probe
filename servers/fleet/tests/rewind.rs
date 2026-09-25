@@ -67,6 +67,15 @@ async fn serve_router(
     serve_full(stream, rewind_dir, None, None).await
 }
 
+/// Like [`serve_router`] for a run that started at stream time `since_wall_ms`.
+async fn serve_run(
+    stream: Arc<dyn EventStream>,
+    rewind_dir: std::path::PathBuf,
+    since_wall_ms: u64,
+) -> u16 {
+    serve_with(Some(stream), Some(rewind_dir), None, None, since_wall_ms).await
+}
+
 /// Like [`serve_router`] but also wires the ops-history index db (ADR-056) and,
 /// optionally, the runtime-mutable retention config.
 async fn serve_full(
@@ -74,6 +83,16 @@ async fn serve_full(
     rewind_dir: Option<std::path::PathBuf>,
     timeline_db: Option<std::path::PathBuf>,
     retention: Option<Arc<probe_fleet_server::retention_config::RetentionConfig>>,
+) -> u16 {
+    serve_with(stream, rewind_dir, timeline_db, retention, 0).await
+}
+
+async fn serve_with(
+    stream: Option<Arc<dyn EventStream>>,
+    rewind_dir: Option<std::path::PathBuf>,
+    timeline_db: Option<std::path::PathBuf>,
+    retention: Option<Arc<probe_fleet_server::retention_config::RetentionConfig>>,
+    live_since_wall_ms: u64,
 ) -> u16 {
     let (updates, _) = broadcast::channel::<FleetUpdate>(16);
     // `/orders` is unexercised here; hand it a live-but-unread command channel.
@@ -83,6 +102,7 @@ async fn serve_full(
         Arc::new(WsAuth::from_secret(SECRET)),
         ReplaySources {
             stream,
+            live_since_wall_ms,
             segments: rewind_dir,
             timeline_db,
             retention,
@@ -339,6 +359,61 @@ async fn a_window_reads_sealed_history_and_stitches_the_live_tail() {
     )
     .expect("frame payload json");
     assert_eq!(payload["sim_time_ms"], 103_000);
+}
+
+/// The event stream outlives a restart, so the live tail reads only what this
+/// run appended — an earlier run's entries repeat its sim times — and leaves
+/// the ledger's order-event copies out of the window.
+#[tokio::test]
+async fn the_live_tail_reads_this_run_only_and_no_ledger_copies() {
+    let stream = MemoryStream::new();
+    stream
+        .publish(&[StreamEvent::new(
+            103_500,
+            REWIND_FRAME_KIND,
+            r#"{"run":"previous"}"#,
+        )])
+        .await
+        .expect("previous run");
+    tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    let run_started = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .expect("clock")
+        .as_millis()
+        .try_into()
+        .expect("ms");
+    tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    stream
+        .publish(&[
+            StreamEvent::new(103_600, REWIND_FRAME_KIND, r#"{"run":"this"}"#),
+            StreamEvent::new(103_700, "OrderStatus", "{}").with_seq(9),
+        ])
+        .await
+        .expect("this run");
+    let port = serve_run(Arc::new(stream), segment_dir("since"), run_started).await;
+
+    let (status, body) = http_get(
+        port,
+        "/rewind/window?at_ms=102500&span_secs=2",
+        Some(&access_token()),
+    )
+    .await;
+    assert_eq!(status, 200, "body: {body}");
+    let parsed: serde_json::Value = serde_json::from_str(&body).expect("json");
+    let entries: Vec<(u64, String)> = parsed["entries"]
+        .as_array()
+        .expect("entries")
+        .iter()
+        .map(|e| {
+            (
+                e["sim_time_ms"].as_u64().expect("sim"),
+                e["payload"].as_str().expect("payload").to_owned(),
+            )
+        })
+        .collect();
+    assert_eq!(entries.len(), 2, "{entries:?}");
+    assert_eq!(entries[0].0, 103_000, "sealed end");
+    assert_eq!(entries[1], (103_600, r#"{"run":"this"}"#.to_owned()));
 }
 
 /// Recording not configured = the replay surface says so on both routes.
