@@ -126,6 +126,11 @@ test('user CRUD, 412 conflict and soft delete', async ({ page, request, cleanup 
   await page.getByRole('option', { name: '삭제됨' }).click();
   await expect(rowByName(page, username)).toBeVisible();
   await expect(rowByName(page, username).getByText('삭제됨')).toBeVisible();
+  // A deleted row cannot be deleted again, and the disabled button says why.
+  const deleteButton = rowByName(page, username).getByRole('button', { name: '삭제' });
+  await expect(deleteButton).toBeDisabled();
+  await deleteButton.locator('xpath=ancestor::span[1]').hover();
+  await expect(page.getByRole('tooltip')).toHaveText('이미 삭제된 계정입니다');
 });
 
 test('the form rejects a reserved username', async ({ page }) => {

@@ -890,17 +890,18 @@ export default function UsersView() {
             onAdd={canManage ? openCreate : undefined}
             // Editing happens in the card (header edit), so list rows offer delete only.
             onDelete={canManage ? (id) => void edit.openDelete(id) : undefined}
-            deletableRow={(row) => row.state !== 'Deleted'}
-            // Same line as the server: one's own account and higher-role accounts cannot be deleted; the reason is in the tooltip.
+            // Same line as the server: deleted, one's own and higher-role accounts cannot be deleted; the reason is in the tooltip.
             deleteBlockedReason={(row) =>
-              row.id === selfId
-                ? t('users.detail.selfBlocked')
-                : !withinReach(row.role)
-                  ? t('users.detail.outOfReach', {
-                      role: t(`users.roles.${row.role}`, { defaultValue: row.role }),
-                      viewer: selfRoleLabel,
-                    })
-                  : null
+              row.state === 'Deleted'
+                ? t('users.detail.alreadyDeleted')
+                : row.id === selfId
+                  ? t('users.detail.selfBlocked')
+                  : !withinReach(row.role)
+                    ? t('users.detail.outOfReach', {
+                        role: t(`users.roles.${row.role}`, { defaultValue: row.role }),
+                        viewer: selfRoleLabel,
+                      })
+                    : null
             }
           />
         }

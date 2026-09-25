@@ -368,6 +368,7 @@
       "lockedUntil": "锁定至",
       "contact": "联系方式",
       "outOfReach": "{{role}}账户无法以{{viewer}}权限修改",
+      "alreadyDeleted": "该账户已被删除",
       "selfBlocked": "不能删除或锁定自己的账户",
       "roleNote": "更改角色后，权限表会随之变化",
       "lockedIndefinite": "管理员锁定（无限期）",

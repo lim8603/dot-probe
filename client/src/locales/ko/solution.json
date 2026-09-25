@@ -368,6 +368,7 @@
       "lockedUntil": "잠금 해제 시각",
       "contact": "연락처",
       "outOfReach": "{{role}} 계정은 {{viewer}} 권한으로 고칠 수 없습니다",
+      "alreadyDeleted": "이미 삭제된 계정입니다",
       "selfBlocked": "자기 계정은 지우거나 잠글 수 없습니다",
       "roleNote": "역할을 바꾸면 권한 표가 함께 바뀝니다",
       "lockedIndefinite": "관리자 잠금 (무기한)",
