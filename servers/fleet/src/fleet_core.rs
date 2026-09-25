@@ -1886,9 +1886,16 @@ impl FleetCore {
     /// A failing upstream is logged and retried next tick: the tick must not
     /// stop because the system above us did.
     fn intake_orders(&mut self, inputs: &[RobotInput]) {
-        // Accepted before a restart, so taken in before anything newer. A console
-        // order has no upstream to report to, the same as when it was entered.
-        for (source, host_order) in std::mem::take(&mut self.restored_intake) {
+        // Accepted before a restart, so taken in before anything newer, and only
+        // once the fleet can judge it: `FleetNotReady` would be the restart's
+        // timing, not the order's fault. A console order has no upstream to
+        // report to, the same as when it was entered.
+        let restored = if self.ready_to_judge(inputs) {
+            std::mem::take(&mut self.restored_intake)
+        } else {
+            Vec::new()
+        };
+        for (source, host_order) in restored {
             let external_id = host_order.external_id.clone();
             let outcome = self.process_order_on_admission_world(source, host_order, inputs);
             if source != OrderSource::Console {
@@ -2227,18 +2234,17 @@ impl FleetCore {
     /// Only the **upstream** path is judged. [`submit_order`](Self::submit_order)
     /// stays unguarded: that is an operator or a test saying "take this", and
     /// admission is the answer to "should we", not "can we".
+    /// Whether an order can be judged at all: a world, at least one robot, and
+    /// not stopping for its solution (stopped, nothing is taken until the next
+    /// solution starts). Otherwise the verdict is `FleetNotReady`.
+    fn ready_to_judge(&self, inputs: &[RobotInput]) -> bool {
+        self.world.is_some() && !self.stopping && !inputs.is_empty()
+    }
+
     fn admit(&self, order: &HostOrder, inputs: &[RobotInput]) -> Result<(), RejectionReason> {
-        let Some(world) = self.world.as_ref() else {
+        let Some(world) = self.world.as_ref().filter(|_| self.ready_to_judge(inputs)) else {
             return Err(RejectionReason::FleetNotReady);
         };
-        // Stopping or stopped for its solution: nothing is taken until the next
-        // solution starts.
-        if self.stopping {
-            return Err(RejectionReason::FleetNotReady);
-        }
-        if inputs.is_empty() {
-            return Err(RejectionReason::FleetNotReady);
-        }
         // A refused order was never taken, so re-issuing its id is the
         // upstream's valid next move — only orders we took count as duplicates.
         if self.orders.holds(&order.external_id) {
@@ -7106,6 +7112,48 @@ mod tests {
         assert_eq!(core.orders().len(), 1, "taken in once");
         assert_eq!(core.orders()[0].order().id().as_uuid(), minted);
         let report = host.status_of("MES-RECV").expect("the verdict is reported");
+        assert_eq!(report.order_id, minted);
+        assert_eq!(report.state, HostOrderState::Processing);
+    }
+
+    /// An order the ledger accepted before a restart is not refused for the
+    /// restart's timing: it waits until the fleet can judge it (a world, a robot,
+    /// not stopping). A fresh order meanwhile is refused `FleetNotReady` as ever.
+    #[test]
+    fn a_restored_order_waits_until_the_fleet_is_ready() {
+        use probe_host_interface::HostOrder;
+
+        let (graph, zones) = line_world();
+        let mut core = FleetCore::new(
+            Box::new(GreedyScheduler::new()),
+            Box::new(AstarRouter::new(graph.clone())),
+            Box::new(BasicTrafficManager::new()),
+        );
+        let host = with_upstream(&mut core, "MES-FRESH");
+        let minted = Uuid::new_v4();
+        core.restore(FleetPersistSnapshot {
+            received: vec![(
+                OrderSource::OrderSimulator,
+                HostOrder::new("MES-HELD", "M", "B", "pallet").with_order_id(minted),
+            )],
+            ..FleetPersistSnapshot::default()
+        });
+        let robot = input(Uuid::new_v4(), 0.0, 0.0, true);
+
+        // No world yet, then a world but no robot: nothing restored is judged.
+        tick_n(&mut core, 3, std::slice::from_ref(&robot));
+        core.set_world(graph, zones);
+        tick_n(&mut core, 2, &[]);
+        assert!(host.status_of("MES-HELD").is_none(), "held, not refused");
+        assert!(core.orders().iter().all(|r| r.external_id() != "MES-HELD"));
+        assert_eq!(
+            refusal(&host, "MES-FRESH"),
+            HostRejectionReason::FleetNotReady,
+            "a fresh order is still refused while not ready"
+        );
+
+        core.begin_tick(std::slice::from_ref(&robot));
+        let report = host.status_of("MES-HELD").expect("judged once ready");
         assert_eq!(report.order_id, minted);
         assert_eq!(report.state, HostOrderState::Processing);
     }

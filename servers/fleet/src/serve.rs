@@ -1580,17 +1580,29 @@ fn templates_from_configs(
                 "job template template_id is required — it is the join key",
             ));
         }
-        let steps = order_steps(config.steps)?;
-        // A template with no steps plans no mission. Not installing it makes an
-        // order naming it a refusal (`UnknownJobTemplate`) that frees its id,
-        // rather than an order that fails after it was taken in.
-        if steps.is_empty() {
-            tracing::warn!(
-                template_id = %config.template_id,
-                "job template has no steps; not installed, orders naming it are refused"
-            );
-            continue;
-        }
+        // A template with no steps, or with a step missing its target or kind,
+        // plans no mission. Not installing it makes an order naming it a refusal
+        // (`UnknownJobTemplate`) that frees its id, rather than an order that
+        // fails after it was taken in — and the rest of the hand-over still lands.
+        let steps = match order_steps(config.steps) {
+            Ok(steps) if !steps.is_empty() => steps,
+            Ok(_) => {
+                tracing::warn!(
+                    template_id = %config.template_id,
+                    "job template has no steps; not installed, orders naming it are refused"
+                );
+                continue;
+            }
+            Err(status) => {
+                tracing::warn!(
+                    template_id = %config.template_id,
+                    "job template has an unusable step ({}); not installed, orders naming it \
+                     are refused",
+                    status.message()
+                );
+                continue;
+            }
+        };
         pairs.push((config.template_id, crate::template::JobTemplate::new(steps)));
     }
     Ok(crate::template::TemplateRegistry::from_templates(pairs))
@@ -4006,6 +4018,40 @@ mod tests {
         ])
         .expect("the set is answered");
         assert_eq!(registry.len(), 1, "only the usable template is held");
+    }
+
+    /// A half-authored template (a step with no target or no kind) is unusable
+    /// like an empty one: it alone is left out, and the rest of the hand-over
+    /// still lands. Solution sends every template, declared or not, so refusing
+    /// the whole `InitFleet` over one would stop the solution from starting.
+    #[tokio::test]
+    async fn a_template_with_an_unusable_step_is_left_out_and_init_still_lands() {
+        let step =
+            |kind: probe_proto::order::StepKind, target: &str| probe_proto::order::OrderStep {
+                kind: kind as i32,
+                target: target.to_string(),
+            };
+        let handle = spawn_fleet_loop(runtime(), Duration::from_millis(20), None, None, None, None);
+        let grpc = FleetGrpc::new(handle.commands.clone(), None);
+        let ProtoSnapshot::JobTemplates(good) = template_set("N-1") else {
+            unreachable!("built above");
+        };
+        let mut init = init_with_overrides(Vec::new());
+        init.job_templates = good.templates;
+        init.job_templates.push(JobTemplateConfig {
+            template_id: "NO-TARGET".to_string(),
+            steps: vec![step(probe_proto::order::StepKind::StepMove, "")],
+        });
+        init.job_templates.push(JobTemplateConfig {
+            template_id: "NO-KIND".to_string(),
+            steps: vec![step(probe_proto::order::StepKind::Unspecified, "A")],
+        });
+        grpc.init_fleet(Request::new(init))
+            .await
+            .expect("init lands despite the unusable templates");
+
+        // Only `T1` was installed: syncing it alone changes nothing.
+        assert!(!applied(&grpc, template_set("N-1")).await);
     }
 
     /// `InitFleet` and `SyncFleet` land on one path: what the start delivered is

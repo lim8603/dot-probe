@@ -5,9 +5,10 @@
 //! orders and cancellations still drain from the queue, but a status report is
 //! handed to the writer task instead of being published. After each tick the
 //! loop offers every order's snapshot through [`OutboxHandle`], which forwards
-//! only the ones that changed. The writer commits a batch (row updates plus one
-//! `OrderStatus` event per report, one transaction) and only then publishes the
-//! reports to the queue, in the order they were made.
+//! only the ones that changed and then marks the tick's end. The writer commits
+//! whole ticks only (row updates plus one `OrderStatus` event per report, one
+//! transaction), so a tick's reports never land without its snapshots, and
+//! only then publishes the reports to the queue, in the order they were made.
 
 use std::collections::{BTreeMap, HashMap};
 use std::hash::{DefaultHasher, Hash as _, Hasher as _};
@@ -43,6 +44,8 @@ enum Message {
     Report(OrderStatusReport),
     /// An order's latest snapshot.
     Row(Box<OrderLedgerRow>),
+    /// Everything sent before this belongs to finished ticks.
+    TickEnd,
 }
 
 /// The host port the core reports through when the ledger is on.
@@ -94,8 +97,9 @@ pub struct OutboxHandle {
 }
 
 impl OutboxHandle {
-    /// Forward the rows whose content changed since the last offer. Orders no
-    /// longer offered are forgotten.
+    /// Forward the rows whose content changed since the last offer, then mark
+    /// the tick's end: what was reported and offered up to here may commit.
+    /// Orders no longer offered are forgotten.
     pub fn offer(&mut self, rows: Vec<OrderLedgerRow>) {
         let mut seen = HashMap::with_capacity(rows.len());
         for row in rows {
@@ -111,6 +115,7 @@ impl OutboxHandle {
             }
         }
         self.sent = seen;
+        let _ = self.tx.send(Message::TickEnd);
     }
 }
 
@@ -224,6 +229,7 @@ impl Batch {
                 );
                 self.events.push(report);
             }
+            Message::TickEnd => {}
             Message::Row(row) => {
                 let OrderLedgerRow {
                     order_id,
@@ -416,23 +422,32 @@ async fn run_writer(
     backlog: Arc<AtomicUsize>,
 ) {
     let system = host.system();
+    // Whole ticks, waiting to commit; and what arrived since the last tick end.
     let mut batch = Batch::default();
+    let mut open: Vec<Message> = Vec::new();
+    let mut take = |message: Message, batch: &mut Batch| match message {
+        Message::TickEnd => {
+            for message in open.drain(..) {
+                batch.push(message);
+            }
+        }
+        message => {
+            backlog.fetch_sub(1, Ordering::Relaxed);
+            open.push(message);
+        }
+    };
     let mut backoff = MIN_BACKOFF;
     let mut stalled = false;
     let mut backlogged = false;
     loop {
-        if batch.is_empty() {
+        while batch.is_empty() {
             match rx.recv().await {
-                Some(message) => {
-                    backlog.fetch_sub(1, Ordering::Relaxed);
-                    batch.push(message);
-                }
+                Some(message) => take(message, &mut batch),
                 None => return,
             }
         }
         while let Ok(message) = rx.try_recv() {
-            backlog.fetch_sub(1, Ordering::Relaxed);
-            batch.push(message);
+            take(message, &mut batch);
         }
 
         let held = backlog.load(Ordering::Relaxed) + batch.message_count();

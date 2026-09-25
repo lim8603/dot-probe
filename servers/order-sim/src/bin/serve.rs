@@ -1115,29 +1115,133 @@ async fn reconcile_after_restart(
                 order_id: order_id.clone(),
             })
             .await;
-        match answer {
-            Ok(status) => {
-                held += 1;
-                if let Some(update) = status_update(status.get_ref()) {
-                    lock(runtime).journal.report(&order_id, update);
-                }
-            }
-            Err(status) if status.code() == tonic::Code::NotFound => {
-                if lock(runtime).journal.orphan(&order_id) {
-                    orphaned += 1;
-                }
-            }
-            Err(status) => {
-                tracing::debug!("order {order_id} status not answered after a restart: {status}");
-            }
+        let answer = answer.map(tonic::Response::into_inner);
+        match settle_after_restart(&mut lock(runtime).journal, &order_id, answer) {
+            Settled::Held => held += 1,
+            Settled::Orphaned => orphaned += 1,
+            Settled::Unanswered => {}
         }
     }
     (held, orphaned)
 }
 
+/// What one restarted-fleet answer did to an open order.
+#[derive(Debug, PartialEq, Eq)]
+enum Settled {
+    /// The fleet still holds it; its answer was applied.
+    Held,
+    /// The fleet does not know it (`NOT_FOUND`): orphaned.
+    Orphaned,
+    /// No answer (any other error, or already settled): left for the stream.
+    Unanswered,
+}
+
+/// Apply a restarted fleet's `GetOrderStatus` answer about `order_id`.
+fn settle_after_restart(
+    journal: &mut Journal,
+    order_id: &str,
+    answer: Result<ProtoOrderStatus, tonic::Status>,
+) -> Settled {
+    match answer {
+        Ok(status) => {
+            if let Some(update) = status_update(&status) {
+                journal.report(order_id, update);
+            }
+            Settled::Held
+        }
+        Err(status) if status.code() == tonic::Code::NotFound => {
+            if journal.orphan(order_id) {
+                Settled::Orphaned
+            } else {
+                Settled::Unanswered
+            }
+        }
+        Err(status) => {
+            tracing::debug!("order {order_id} status not answered after a restart: {status}");
+            Settled::Unanswered
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A journal with `ids` accepted and open.
+    fn open_orders(ids: &[&str]) -> Journal {
+        let mut journal = Journal::new(JOURNAL_CAP);
+        for id in ids {
+            journal.record(Publication {
+                external_id: (*id).to_string(),
+                schedule: "s".to_string(),
+                origin: "A".to_string(),
+                destination: "B".to_string(),
+                payload_type: "tote".to_string(),
+                sim_time_ms: 0,
+                wall_time_ms: 0,
+                outcome: Outcome::Accepted {
+                    order_id: (*id).to_string(),
+                    state: OrderProgress::Received,
+                    reason: None,
+                    cancel_kind: None,
+                    mission_ids: Vec::new(),
+                },
+                snapshot_hash: None,
+            });
+        }
+        journal
+    }
+
+    /// After a fleet restart only an order the fleet answers `NOT_FOUND` for is
+    /// orphaned; an answered one takes the answer, and a failed call leaves the
+    /// order open for the stream to settle.
+    #[test]
+    fn a_restarted_fleets_answers_settle_open_orders() {
+        let mut journal = open_orders(&["held", "done", "lost", "silent"]);
+        let status = |external_id: &str, state: OrderState| ProtoOrderStatus {
+            external_id: external_id.to_string(),
+            state: state as i32,
+            ..Default::default()
+        };
+
+        assert_eq!(
+            settle_after_restart(
+                &mut journal,
+                "held",
+                Ok(status("held", OrderState::OrderProcessing))
+            ),
+            Settled::Held
+        );
+        assert_eq!(
+            settle_after_restart(
+                &mut journal,
+                "done",
+                Ok(status("done", OrderState::OrderCompleted))
+            ),
+            Settled::Held
+        );
+        assert_eq!(
+            settle_after_restart(&mut journal, "lost", Err(tonic::Status::not_found("no"))),
+            Settled::Orphaned
+        );
+        assert_eq!(
+            settle_after_restart(
+                &mut journal,
+                "silent",
+                Err(tonic::Status::unavailable("order ledger unavailable"))
+            ),
+            Settled::Unanswered
+        );
+        // Orphaning twice counts once.
+        assert_eq!(
+            settle_after_restart(&mut journal, "lost", Err(tonic::Status::not_found("no"))),
+            Settled::Unanswered
+        );
+
+        assert_eq!(journal.outstanding(), ["held", "silent"]);
+        assert_eq!(journal.tally().completed, 1);
+        assert_eq!(journal.tally().orphaned, 1);
+    }
 
     /// A runtime as it stands right after boot: nothing has given it a scenario.
     fn waiting() -> Runtime {

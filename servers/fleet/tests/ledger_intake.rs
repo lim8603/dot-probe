@@ -552,7 +552,7 @@ async fn a_report_reaches_the_upstream_only_once_it_is_committed() {
         .unwrap();
 
     let host = QueuedHost::new("order-sim", HostSystem::Simulator);
-    let (mut port, _outbox) = ledger_outbox::spawn(&Ledger::from_pool(proxied), host.clone());
+    let (mut port, mut outbox) = ledger_outbox::spawn(&Ledger::from_pool(proxied), host.clone());
     port.report_status(&OrderStatusReport::new(
         &ext,
         order_id,
@@ -560,6 +560,8 @@ async fn a_report_reaches_the_upstream_only_once_it_is_committed() {
         1_234,
     ))
     .unwrap();
+    // The tick ends.
+    outbox.offer(Vec::new());
 
     tokio::time::sleep(Duration::from_millis(1_500)).await;
     assert!(
@@ -596,6 +598,74 @@ async fn a_report_reaches_the_upstream_only_once_it_is_committed() {
     .await;
     assert!(marked.is_ok(), "upstream_sent_at never set");
     assert_eq!(orders_for(&pool, &ext).await[0].1, "processing");
+}
+
+/// A tick's reports and its row snapshots commit together: a report made
+/// during a tick waits for the tick's end, so a `processing` row never holds
+/// the submitted order where the fleet's record belongs.
+#[tokio::test]
+async fn a_report_waits_for_its_ticks_snapshot() {
+    let Some((_, pool)) = ledger().await else {
+        return;
+    };
+    let ext = external_id();
+    let order_id = Uuid::new_v4();
+    let ledger = Ledger::from_pool(pool.clone());
+    ledger
+        .record_order(
+            &probe_host_interface::HostOrder::new(&ext, "A", "B", "tote").with_order_id(order_id),
+            "simulator",
+            "order_simulator",
+            None,
+        )
+        .await
+        .unwrap();
+    let host = QueuedHost::new("order-sim", HostSystem::Simulator);
+    let (mut port, mut outbox) = ledger_outbox::spawn(&ledger, host.clone());
+
+    // Mid-tick: the report is made, the tick has not ended.
+    port.report_status(&OrderStatusReport::new(
+        &ext,
+        order_id,
+        HostOrderState::Processing,
+        200,
+    ))
+    .unwrap();
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    assert_eq!(
+        events_of(&pool, order_id).await.len(),
+        1,
+        "nothing of the tick is written before it ends"
+    );
+    assert!(host.status_of(&ext).is_none());
+
+    // The tick ends with its snapshot of the order.
+    outbox.offer(vec![probe_fleet_server::fleet_core::OrderLedgerRow {
+        order_id,
+        external_id: ext.clone(),
+        source: probe_fleet_server::order::OrderSource::OrderSimulator,
+        state: probe_fleet_server::order::OrderState::Processing,
+        cancel_kind: None,
+        record: serde_json::json!({"order": {"state": "Processing"}}),
+        missions: serde_json::json!([]),
+        bindings: serde_json::json!({}),
+    }]);
+    wait_until("the tick to be published", || {
+        host.status_of(&ext).is_some()
+    })
+    .await;
+    let (state, record_state): (String, Option<String>) = sqlx::query_as(
+        "SELECT state, record->'order'->>'state' FROM ledger.orders WHERE order_id = $1",
+    )
+    .bind(order_id)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(
+        (state.as_str(), record_state.as_deref()),
+        ("processing", Some("Processing"))
+    );
+    assert_eq!(events_of(&pool, order_id).await.len(), 2);
 }
 
 // ───────────────────────── console ─────────────────────────
@@ -795,7 +865,8 @@ async fn intake_opens_once_a_ledger_unreachable_at_boot_answers() {
 
     let connecting = probe_fleet_server::ledger::connect_in_background(proxied_url);
     let host = QueuedHost::new("order-sim", HostSystem::Simulator);
-    let (mut port, _outbox) = ledger_outbox::spawn_when_connected(connecting.clone(), host.clone());
+    let (mut port, mut outbox) =
+        ledger_outbox::spawn_when_connected(connecting.clone(), host.clone());
     let grpc = OrderGrpc::new(host.clone(), Intake::Connecting(connecting));
 
     let ext = external_id();
@@ -835,6 +906,7 @@ async fn intake_opens_once_a_ledger_unreachable_at_boot_answers() {
         1,
     ))
     .unwrap();
+    outbox.offer(Vec::new());
     wait_until("the report to be published", || {
         host.status_of(&ext).is_some()
     })
