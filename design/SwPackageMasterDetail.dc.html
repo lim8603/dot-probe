@@ -88,7 +88,6 @@
           <div style="{{ phWrap }}">
             <div style="{{ phIcon }}">{{ phPkgIcon }}</div>
             <div style="{{ phTitle }}">패키지를 선택하세요</div>
-            <div style="{{ phSub }}">계열 하나를 고르면 분류와 릴리즈 이력, 설치본 수를 확인할 수 있습니다.</div>
           </div>
         </sc-if>
         <sc-if value="{{ hasPkg }}" hint-placeholder-val="{{ true }}">
@@ -107,7 +106,7 @@
             </div>
           </div>
           <sc-if value="{{ pkgEditOpen }}" hint-placeholder-val="{{ false }}">
-            <div style="{{ editBar }}">편집 중 — 설명 · 제조사 · 분류를 고칩니다. 이름은 계열의 정체라 바꾸지 않고, 지원 OS 는 릴리즈가 선언한 값의 합집합입니다.</div>
+            <div style="{{ editBar }}">편집 중 — 설명 · 제조사 · 분류를 고칩니다. 이름은 패키지의 정체라 바꾸지 않고, 지원 OS 는 릴리즈가 선언한 값의 합집합입니다.</div>
             <div style="{{ descEditWrap }}">
               <label style="{{ assignLabel }}">설명</label>
               <textarea style="{{ descEditInput }}" value="{{ pkgDesc }}" onChange="{{ onPkgDesc }}"></textarea>
@@ -155,7 +154,7 @@
             </sc-for>
           </div>
           <div style="{{ drillWrap }}">
-            <div style="{{ secTitle }}">이 계열에서 내려가기</div>
+            <div style="{{ secTitle }}">이 패키지에서 내려가기</div>
             <div style="{{ drillRow }}">
               <button style="{{ drillBtn }}" onClick="{{ goReleasesOfPkg }}">
                 <span style="{{ drillIconStyle }}">{{ relIconEl }}</span>
@@ -164,13 +163,9 @@
               </button>
               <button style="{{ drillBtn }}" onClick="{{ goInstancesOfPkg }}">
                 <span style="{{ drillIconStyle }}">{{ instIconEl }}</span>
-                <span style="{{ drillBtnMain }}">인스턴스 {{ pkgInstCount }}건 보기</span>
+                <span style="{{ drillBtnMain }}">설치본 {{ pkgInstCount }}건 보기</span>
                 <span style="{{ drillBtnSub }}">조직 · 호스트 · 상태</span>
               </button>
-            </div>
-            <div style="{{ noteStack }}">
-              <p style="{{ noteLine }}">분류는 계열의 성질이라 버전이 올라가도 바뀌지 않습니다 — 릴리즈에서는 지정하지 않습니다</p>
-              <p style="{{ noteLine }}">이 분류는 설치를 막지 않는 라벨입니다 — 설치를 가르는 것은 호스트 OS 하나이고, 호스트 분류는 목록 순서만 유도합니다</p>
             </div>
           </div>
         </sc-if>
@@ -189,7 +184,7 @@
         </div>
         <div style="{{ rowsBox }}">
         <div style="{{ relGridHead }}">
-          <div style="{{ headCell }}">계열 · 버전</div>
+          <div style="{{ headCell }}">패키지 · 버전</div>
           <div style="{{ headCell }}">OS</div>
           <div style="{{ headCellCenter2 }}">서명</div>
           <div style="{{ headCell }}">등록</div>
@@ -227,7 +222,6 @@
           <div style="{{ phWrap }}">
             <div style="{{ phIcon }}">{{ phRelIcon }}</div>
             <div style="{{ phTitle }}">릴리즈를 선택하세요</div>
-            <div style="{{ phSub }}">발행된 릴리즈는 바뀌지 않습니다. 내용을 고치려면 새 버전을 등록합니다.</div>
           </div>
         </sc-if>
         <sc-if value="{{ hasRel }}" hint-placeholder-val="{{ false }}">
@@ -239,7 +233,7 @@
                 <span style="{{ relSigStyle }}">{{ relSigLabel }}</span>
               </div>
             </div>
-            <button style="{{ addBtnOutline }}" onClick="{{ goPkgOfRel }}">계열 보기</button>
+            <button style="{{ addBtnOutline }}" onClick="{{ goPkgOfRel }}">패키지 보기</button>
           </div>
           <div style="{{ attrBox }}">
             <sc-for list="{{ relAttrs }}" as="a" hint-placeholder-count="6">
@@ -273,7 +267,7 @@
             <div style="{{ drillRow }}">
               <button style="{{ drillBtn }}" onClick="{{ goInstancesOfRel }}">
                 <span style="{{ drillIconStyle }}">{{ instIconEl }}</span>
-                <span style="{{ drillBtnMain }}">인스턴스 {{ relInstCount }}건 보기</span>
+                <span style="{{ drillBtnMain }}">설치본 {{ relInstCount }}건 보기</span>
                 <span style="{{ drillBtnSub }}">이 버전이 설치된 호스트</span>
               </button>
             </div>
@@ -295,22 +289,17 @@
               <div style="{{ notesEmpty }}">등록된 노트가 없습니다.</div>
             </sc-if>
 
-            <div style="{{ noteStack }}">
-              <p style="{{ noteLine }}">한 버전은 OS별 아티팩트를 따로 들고, 노트는 버전 단위로 한 번만 붙습니다</p>
-              <p style="{{ noteLine }}">파일과 hash 는 등록 시점에 고정됩니다 · 서명 미검증 아티팩트는 설치 대상으로 고를 수 없습니다</p>
-              <p style="{{ noteLine }}"><span aria-hidden="true">*</span> 노트는 패키지 빌드가 실어 오는 값입니다 — 서버 계약은 준비 중</p>
-            </div>
           </div>
         </sc-if>
       </div>
     </sc-if>
 
-    <!-- ============ ③ 인스턴스 ============ -->
+    <!-- ============ ③ 설치본 ============ -->
     <sc-if value="{{ isInstTab }}" hint-placeholder-val="{{ false }}">
       <div style="{{ cLeft }}">
         <div style="{{ hdr }}">
           <div style="display:flex; align-items:center; gap:8px; min-width:0;">
-            <span style="{{ hdrTitle }}">소프트웨어 인스턴스</span>
+            <span style="{{ hdrTitle }}">소프트웨어 설치본</span>
             <span style="{{ countBadge }}">{{ instTotal }}</span>
           </div>
           <div style="{{ viewSegRow }}">
@@ -360,7 +349,6 @@
             <span style="{{ manualRowIcon }}">+</span>
             <span style="{{ manualRowText }}">
               <span style="{{ manualRowMain }}">주소로 직접 등록</span>
-              <span style="{{ manualRowSub }}">브로드캐스트가 닿지 않는 호스트는 주소를 알면 여기서 등록합니다</span>
             </span>
           </button>
           <div style="{{ pager }}">
@@ -376,7 +364,7 @@
         <sc-if value="{{ isRegView }}" hint-placeholder-val="{{ true }}">
         <div style="{{ instSearchRow }}">
           <span style="{{ instSearchIcon }}">{{ searchIconEl }}</span>
-          <input style="{{ instSearchInput }}" placeholder="호스트 · 개체 이름 · 주소 · 계열로 찾기" value="{{ hostQuery }}" onChange="{{ onHostQuery }}" />
+          <input style="{{ instSearchInput }}" placeholder="호스트 · 개체 이름 · 주소 · 패키지로 찾기" value="{{ hostQuery }}" onChange="{{ onHostQuery }}" />
           <sc-if value="{{ hasQuery }}" hint-placeholder-val="{{ false }}">
             <button style="{{ instSearchClear }}" onClick="{{ clearQuery }}" title="검색어 지우기">✕</button>
           </sc-if>
@@ -416,7 +404,7 @@
         <div style="{{ instGridHead }}">
           <div style="{{ instHeadOrg }}" onClick="{{ sortByOrg }}">조직 · 호스트 <span style="{{ arrowOrgStyle }}">{{ arrowChar }}</span></div>
           <div style="{{ headCell }}">분류</div>
-          <div style="{{ headCell }}">계열 · 버전</div>
+          <div style="{{ headCell }}">패키지 · 버전</div>
           <div style="{{ headCellCenter2 }}">상태</div>
           <div style="{{ instHeadInstalled }}" onClick="{{ sortByInstalled }}">설치 <span style="{{ arrowInstalledStyle }}">{{ arrowChar }}</span></div>
         </div>
@@ -442,7 +430,6 @@
         <sc-if value="{{ noInstRows }}" hint-placeholder-val="{{ false }}">
           <div style="{{ emptyRows }}">조건에 맞는 설치본이 없습니다.</div>
         </sc-if>
-        <p style="{{ listLegend }}">분류가 서버면 개체가 없어 그 자리가 — 로 비어 있습니다</p>
         <div style="{{ pager }}">
           <span style="{{ pagerLabel }}">페이지당 6</span>
           <div style="display:flex; align-items:center; gap:10px;">
@@ -460,7 +447,6 @@
             <div style="{{ phWrap }}">
               <div style="{{ phIcon }}">{{ phInstIcon }}</div>
               <div style="{{ phTitle }}">등록할 호스트를 고르세요</div>
-              <div style="{{ phSub }}">왼쪽에서 발견된 호스트를 고르면 분류·개체·조직을 지정해 인스턴스로 등록합니다.</div>
             </div>
           </sc-if>
           <sc-if value="{{ hasCandidate }}" hint-placeholder-val="{{ false }}">
@@ -528,10 +514,6 @@
                 <button style="{{ registerBtnStyle }}" onClick="{{ registerFound }}">{{ registerLabel }}</button>
                 <span style="{{ regHint }}">{{ regHintText }}</span>
               </div>
-              <div style="{{ noteStack }}">
-                <p style="{{ noteLine }}">분류와 개체는 호스트의 성질이라 여기서 한 번 정합니다 — 설치할 때마다 묻지 않습니다</p>
-                <p style="{{ noteLine }}"><span aria-hidden="true">*</span> 발견·등록 API 는 계약 준비 중입니다 — 분류·개체는 원장이 들므로 정정이 재설치를 부르지 않습니다</p>
-              </div>
             </div>
           </sc-if>
         </sc-if>
@@ -540,8 +522,7 @@
         <sc-if value="{{ noInst }}" hint-placeholder-val="{{ true }}">
           <div style="{{ phWrap }}">
             <div style="{{ phIcon }}">{{ phInstIcon }}</div>
-            <div style="{{ phTitle }}">인스턴스를 선택하세요</div>
-            <div style="{{ phSub }}">설치본을 고르면 그 호스트에 대고 설치·기동·정지·업데이트를 수행합니다.</div>
+            <div style="{{ phTitle }}">설치본을 선택하세요</div>
           </div>
         </sc-if>
         <sc-if value="{{ hasInst }}" hint-placeholder-val="{{ false }}">
@@ -558,7 +539,7 @@
               <div style="{{ detSubMono }}">{{ instAddr }}</div>
             </div>
             <div style="{{ detHeadBtns }}">
-              <button style="{{ addBtnOutline }}" onClick="{{ goPkgOfInst }}">계열 보기</button>
+              <button style="{{ addBtnOutline }}" onClick="{{ goPkgOfInst }}">패키지 보기</button>
               <button style="{{ editBtnStyle }}" onClick="{{ toggleEdit }}">{{ editBtnLabel }}</button>
             </div>
           </div>
@@ -625,7 +606,6 @@
                   </div>
                   <button style="{{ installGoStyle }}" onClick="{{ opInstall }}">설치</button>
                 </div>
-                <p style="{{ noteLine }}">이 호스트의 OS 아티팩트가 있는 버전만 고를 수 있습니다 — 설치를 가르는 것은 OS 하나입니다</p>
                 <p style="{{ noteLine }}">{{ installOrderNote }}</p>
                 <p style="{{ noteLine }}">{{ prefillNote }}</p>
               </div>
@@ -639,7 +619,7 @@
                   <span style="{{ chipMuted }}">원장 기준 *</span>
                 </div>
                 <div style="{{ hostSwTableHead }}">
-                  <div style="{{ headCell }}">계열</div>
+                  <div style="{{ headCell }}">패키지</div>
                   <div style="{{ headCell }}">버전</div>
                   <div style="{{ headCell }}">OS</div>
                   <div style="{{ headCell }}">상태</div>
@@ -655,11 +635,9 @@
                     <div><span style="{{ h._statusStyle }}">{{ h.statusLabel }}</span></div>
                   </div>
                 </sc-for>
-                <p style="{{ hostSwLegend }}"><span aria-hidden="true">*</span> 원장(설치본 목록) 기준입니다 — 에이전트가 실제로 관리 중인 목록 조회는 계약 준비 중</p>
               </div>
             </sc-if>
 
-            <p style="{{ opsLegend }}">{{ opsLegendText }}</p>
           </div>
 
           <div style="{{ drillWrap }}">
@@ -667,7 +645,7 @@
             <div style="{{ drillRow }}">
               <button style="{{ drillBtn }}" onClick="{{ goPkgOfInst }}">
                 <span style="{{ drillIconStyle }}">{{ pkgIconEl }}</span>
-                <span style="{{ drillBtnMain }}">{{ instPkgName }} 계열 보기</span>
+                <span style="{{ drillBtnMain }}">{{ instPkgName }} 보기</span>
                 <span style="{{ drillBtnSub }}">분류 · 릴리즈 이력</span>
               </button>
               <button style="{{ drillBtn }}" onClick="{{ goSameHost }}">
@@ -675,12 +653,6 @@
                 <span style="{{ drillBtnMain }}">같은 호스트 설치본 {{ hostSwCount }}건</span>
                 <span style="{{ drillBtnSub }}">{{ instHost }}</span>
               </button>
-            </div>
-            <div style="{{ noteStack }}">
-              <p style="{{ noteLine }}">조직은 소유자이고 호스트마다 한 번 붙습니다 — 같은 호스트의 다른 설치본은 그 agent 에서 상속받아 읽기만 합니다</p>
-              <p style="{{ noteLine }}">가리킬 agent 가 없는 수동 등록 설치본만 조직을 직접 듭니다 — 그 행에서만 편집이 조직을 엽니다</p>
-              <p style="{{ noteLine }}">분류와 개체는 호스트의 성질이라 승인할 때 한 번 정합니다 — 설치할 때마다 묻지 않습니다</p>
-              <p style="{{ noteLine }}"><span aria-hidden="true">*</span> 표시한 칸은 서버 계약이 아직 없습니다 — 비워서가 아니라 못 채운 자리입니다</p>
             </div>
           </div>
 
@@ -698,7 +670,6 @@
         <div style="{{ modalTitle }}">강제 종료</div>
         <div style="{{ modalBody }}">{{ killTargetLine }}</div>
         <div style="{{ modalWarn }}">{{ killWarnLine }}</div>
-        <div style="{{ modalNote }}">정상 정지는 안전 조건을 먼저 묻고 거부를 존중합니다. 강제 종료는 그 질의를 건너뜁니다 — 응답이 없어 물을 수가 없기 때문입니다.</div>
         <div style="{{ modalActions }}">
           <button style="{{ modalCancel }}" onClick="{{ closeKill }}">취소</button>
           <button style="{{ modalGo }}" onClick="{{ confirmKill }}">강제 종료</button>
@@ -711,8 +682,7 @@
   <div style="{{ dlgScrim }}" onClick="{{ closePkgAdd }}">
     <div style="{{ dlgCard }}" onClick="{{ stopClick }}">
       <div style="{{ dlgHead }}">
-        <div style="{{ dlgTitle }}">패키지 계열 등록</div>
-        <div style="{{ dlgSub }}">계열을 먼저 세우고, 릴리즈는 그 아래에 올립니다.</div>
+        <div style="{{ dlgTitle }}">패키지 추가</div>
       </div>
       <div style="{{ dlgBody }}">
         <div style="{{ fieldCol }}">
@@ -729,13 +699,12 @@
         </div>
         <div style="{{ fieldCol }}">
           <label style="{{ fieldLabel }}">설명</label>
-          <input style="{{ fieldInput }}" value="{{ newPkgDesc }}" onChange="{{ onNewPkgDesc }}" placeholder="이 계열이 무엇인지 한 줄"></input>
+          <input style="{{ fieldInput }}" value="{{ newPkgDesc }}" onChange="{{ onNewPkgDesc }}" placeholder="이 패키지가 무엇인지 한 줄"></input>
         </div>
       </div>
       <div style="{{ dlgFoot }}">
-        <span style="{{ dlgFootNote }}">등록한 계열은 릴리즈가 올라올 때까지 비어 있습니다</span>
         <button style="{{ dlgCancelBtn }}" onClick="{{ closePkgAdd }}">취소</button>
-        <button style="{{ dlgPrimaryBtn }}" onClick="{{ closePkgAdd }}">등록</button>
+        <button style="{{ dlgPrimaryBtn }}" onClick="{{ closePkgAdd }}">추가</button>
       </div>
     </div>
   </div>
@@ -819,7 +788,7 @@ class Component extends DCLogic {
     return ["1공장 운영팀", "그린로지스틱스", "델타 물류센터", "물류사업부", "비로보틱스", "설비보전팀", "스마트팩토리 코리아", "오션허브 터미널", "파워차지", "프로브 시스템즈"];
   }
 
-  // 계열의 제조사 — 만든 회사. 소유자와 다른 축이다.
+  // 패키지의 제조사 — 만든 회사. 소유자와 다른 축이다.
   MAKERS() {
     return { p0: "프로브 시스템즈", p1: "프로브 시스템즈", p2: "프로브 시스템즈", p3: "프로브 시스템즈", p4: "비로보틱스" };
   }
@@ -1140,7 +1109,7 @@ class Component extends DCLogic {
     const tabs = [
       { key: "pkg", label: "패키지", icon: this.icon("layers", 15), count: this.PACKAGES.length },
       { key: "rel", label: "릴리즈", icon: this.icon("tag", 15), count: relFiltered.length },
-      { key: "inst", label: "인스턴스", icon: this.icon("server", 15), count: instFiltered.length },
+      { key: "inst", label: "설치본", icon: this.icon("server", 15), count: instFiltered.length },
     ].map(tb => ({
       ...tb,
       _style: s.tab === tb.key ? tabOn : tabBase,
@@ -1151,7 +1120,7 @@ class Component extends DCLogic {
 
     // ---------- filter chips ----------
     const chips = [];
-    if (s.fPkg) chips.push({ key: "계열", value: (this.pkgOf(s.fPkg) || {}).name, _onClear: () => this.setState({ fPkg: null, fVer: null, relPage: 0, instPage: 0 }) });
+    if (s.fPkg) chips.push({ key: "패키지", value: (this.pkgOf(s.fPkg) || {}).name, _onClear: () => this.setState({ fPkg: null, fVer: null, relPage: 0, instPage: 0 }) });
     if (s.fVer) chips.push({ key: "버전", value: s.fVer, _onClear: () => this.setState({ fVer: null, instPage: 0 }) });
     if (machineChip) chips.push({
       key: this.INSTANCES.some(i => i.entity === machineChip && i.hostKind === "equipment") ? "설비" : "로봇",
@@ -1160,7 +1129,7 @@ class Component extends DCLogic {
     });
 
     // ---------- shared styles ----------
-    const headCell = "font-size:11.5px; font-weight:600; color:" + t.textFaint + "; text-transform:uppercase; letter-spacing:.03em; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;";
+    const headCell = "font-size:11.5px; font-weight:600; color:" + t.textFaint + "; letter-spacing:.03em; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;";
     // 행 액션 휴지통 공통 기하 28×28(다른 원장과 같은 벌 · 2026-09-16 마스터)
     const rowTrash = (off) => "justify-self:end; flex:none; width:28px; height:28px; padding:0; display:flex; align-items:center; justify-content:center; box-sizing:border-box; border-radius:4px; border:1px solid " + (off ? t.border : "rgba(211,47,47,.45)") + "; background:transparent; color:" + (off ? t.textFaint : "#D32F2F") + "; cursor:" + (off ? "default" : "pointer") + ";";
     const gridCols = {
@@ -1174,9 +1143,9 @@ class Component extends DCLogic {
     const chipMuted = "display:inline-flex; align-items:center; height:20px; padding:0 8px; border-radius:4px; font-size:11px; font-weight:600; background:" + t.chipBg + "; color:" + t.chipText + "; white-space:nowrap;";
     const sigMark = (ok) => "display:inline-flex; align-items:center; justify-content:center; color:" + (ok ? t.success : t.warnInk) + ";";
     const sigChip = (ok) => "display:inline-flex; align-items:center; height:20px; padding:0 8px; border-radius:10px; font-size:11px; font-weight:600; background:" + (ok ? (dark ? "rgba(102,187,106,.18)" : "rgba(46,125,50,.10)") : (dark ? "rgba(255,183,77,.18)" : "rgba(239,108,0,.10)")) + "; color:" + (ok ? t.success : t.warnInk) + ";";
-    const attrKey = "font-size:11.5px; font-weight:600; color:" + t.textFaint + "; text-transform:uppercase; letter-spacing:.03em; margin-bottom:4px;";
+    const attrKey = "font-size:11.5px; font-weight:600; color:" + t.textFaint + "; letter-spacing:.03em; margin-bottom:4px;";
     const attrVal = "font-size:13.5px; font-weight:500; color:" + t.text + "; overflow-wrap:break-word;";
-    const attrValMono = "font-size:12.5px; font-weight:500; color:" + t.text + "; font-family:ui-monospace, SFMono-Regular, Menlo, monospace; overflow-wrap:break-word;";
+    const attrValMono = "font-size:12.5px; font-weight:500; color:" + t.text + "; font-family:ui-monospace, SFMono-Regular, Menlo, Consolas, 'Cascadia Mono', monospace; overflow-wrap:break-word;";
     const attrValPending = "font-size:13px; font-weight:500; color:" + t.textFaint + "; font-style:italic;";
     const pagerBtn = (enabled) => "width:28px; height:28px; border-radius:4px; border:1px solid " + t.border + "; background:" + t.paper + "; color:" + (enabled ? t.text : t.textFaint) + "; font-size:16px; line-height:1; cursor:" + (enabled ? "pointer" : "default") + "; display:flex; align-items:center; justify-content:center;";
     const opBtn = (tone) => {
@@ -1194,7 +1163,7 @@ class Component extends DCLogic {
       _rowStyle: rowStyle(gridCols.pkg, p.id === s.selPkg),
       _onClick: () => this.setState({ selPkg: p.id, pkgEditOpen: false }),
       // 삭제 = 행 끝 휴지통 하나(2026-09-16 마스터) · 설치본이 있으면 색을 걷고 사유는 툴팁(409)
-      delTip: instCountOf(p.id) ? ("설치본 " + instCountOf(p.id) + "건이 남아 지울 수 없습니다") : "이 계열을 지웁니다",
+      delTip: instCountOf(p.id) ? ("설치본 " + instCountOf(p.id) + "건이 남아 지울 수 없습니다") : "이 패키지를 지웁니다",
       _delStyle: rowTrash(!!instCountOf(p.id)),
       _onDel: (e) => { if (e) e.stopPropagation(); },
     }));
@@ -1207,7 +1176,7 @@ class Component extends DCLogic {
       ? (s.pkgDescOverride[selPkgObj.id] !== undefined ? s.pkgDescOverride[selPkgObj.id] : selPkgObj.desc)
       : "";
     // 배너 앞 세 칸 = 제조사 · 분류 · 지원 OS(2026-09-16 마스터) — 편집이 여는 것도 이 셋이다.
-    // 분류 · 지원 OS 는 값이 여럿이라 칩 켜고 끄기로 고친다(계열이 선언하는 값이고 릴리즈가 상속한다).
+    // 분류 · 지원 OS 는 값이 여럿이라 칩 켜고 끄기로 고친다(패키지가 선언하는 값이고 릴리즈가 상속한다).
     const pkgTargets = selPkgObj
       ? ((s.pkgTargetsOverride || {})[selPkgObj.id] || selPkgObj.targets || [])
       : [];
@@ -1251,8 +1220,8 @@ class Component extends DCLogic {
     });
     const selRelObj = allReleases.find(r => r.id === s.selRel) || null;
     const relAttrs = selRelObj ? [
-      { k: "계열", v: selRelObj.pkgName, _valStyle: attrVal },
-      { k: "분류 (계열에서 상속)", v: selRelObj.targetLabel, _valStyle: attrVal },
+      { k: "패키지", v: selRelObj.pkgName, _valStyle: attrVal },
+      { k: "분류 (패키지에서 상속)", v: selRelObj.targetLabel, _valStyle: attrVal },
       { k: "지원 OS", v: osTextOf(selRelObj), _valStyle: attrVal },
       { k: "아티팩트", v: selRelObj.builds.length + "건", _valStyle: attrVal },
       { k: "등록 시각", v: selRelObj.date, _valStyle: attrVal },
@@ -1297,17 +1266,16 @@ class Component extends DCLogic {
     const relNotes = selRelObj && selRelObj.notes ? selRelObj.notes : [];
     const starStyle = "color:" + t.warnInk + "; margin-left:2px;";
     const instAttrs = selInstObj ? [
-      { k: "계열", v: selInstPkg.name, star: "", _keyStyle: attrKey, _starStyle: "", _valStyle: attrVal },
+      { k: "패키지", v: selInstPkg.name, star: "", _keyStyle: attrKey, _starStyle: "", _valStyle: attrVal },
       { k: "버전", v: selInstObj.ver, star: "", _keyStyle: attrKey, _starStyle: "", _valStyle: attrVal },
       { k: "분류", v: MACHINE[selInstObj.hostKind] + (selInstObj.entity ? " · " + selInstObj.entity : ""), star: "", _keyStyle: attrKey, _starStyle: "", _valStyle: attrVal },
       { k: "호스트 OS", v: OSL[selInstObj.os], star: "", _keyStyle: attrKey, _starStyle: "", _valStyle: attrVal },
       { k: "설치 시각", v: selInstObj.installed, star: "", _keyStyle: attrKey, _starStyle: "", _valStyle: attrVal },
-      { k: "최근 응답", v: "계약 준비 중", star: "*", _keyStyle: attrKey, _starStyle: starStyle, _valStyle: attrValPending },
       // 조직을 상속받는 설치본은 고치는 자리가 그 호스트의 agent 다 — 가는 길을 에이전트 칸 아래에 둔다(마스터)
       {
-        k: "에이전트 버전", v: "계약 준비 중", star: "*", _keyStyle: attrKey, _starStyle: starStyle, _valStyle: attrValPending,
+        k: "에이전트", v: "probe-agent", star: "", _keyStyle: attrKey, _starStyle: "", _valStyle: attrVal,
         hasLink: !!selInstObj && !this.orgSelfHeld(selInstObj),
-        linkLabel: "에이전트 인스턴스로 이동",
+        linkLabel: "에이전트 설치본으로 이동",
         _onLink: () => { const a = selInstObj && this.agentOf(selInstObj); if (a) this.selectInst(a.id); },
       },
     ] : [];
@@ -1421,9 +1389,9 @@ class Component extends DCLogic {
 
       hasChips: chips.length > 0, chips: chips,
       chipRow: "display:flex; align-items:center; gap:8px; padding:10px 20px; border-bottom:1px solid " + t.borderSoft + "; background:" + t.cardBg + "; flex:none; flex-wrap:wrap;",
-      chipRowLabel: "font-size:11.5px; font-weight:600; color:" + t.textFaint + "; text-transform:uppercase; letter-spacing:.03em;",
+      chipRowLabel: "font-size:11.5px; font-weight:600; color:" + t.textFaint + "; letter-spacing:.03em;",
       filterChip: "display:inline-flex; align-items:center; gap:6px; height:26px; padding:0 6px 0 10px; border-radius:13px; font-size:12px; font-weight:600; background:" + (dark ? "rgba(66,165,245,.16)" : "rgba(21,101,192,.10)") + "; color:" + t.primary + ";",
-      filterChipKey: "font-size:10.5px; font-weight:700; opacity:.7; text-transform:uppercase;",
+      filterChipKey: "font-size:10.5px; font-weight:700; opacity:.7;",
       filterChipX: "width:16px; height:16px; display:flex; align-items:center; justify-content:center; border:none; border-radius:50%; background:transparent; color:inherit; font-size:10px; cursor:pointer; padding:0;",
       chipClearAll: "background:transparent; border:none; color:" + t.textMute + "; font:inherit; font-size:12px; font-weight:600; cursor:pointer; padding:0 4px;",
       clearAllFilters: () => this.setState({ fPkg: null, fVer: null, relPage: 0, instPage: 0 }),
@@ -1445,8 +1413,8 @@ class Component extends DCLogic {
       verCell: "padding-left:20px;",
       sigCell: "display:flex; align-items:center; justify-content:center;",
       rowsBox: "flex:1; min-height:0; overflow-y:auto; overflow-x:hidden; scrollbar-gutter:stable;",
-      monoNameStyle: "font-size:13px; font-weight:600; color:" + t.text + "; font-family:ui-monospace, SFMono-Regular, Menlo, monospace; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;",
-      monoSmallStyle: "font-size:12.5px; font-weight:600; color:" + t.text + "; font-family:ui-monospace, SFMono-Regular, Menlo, monospace; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;",
+      monoNameStyle: "font-size:13px; font-weight:600; color:" + t.text + "; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;",
+      monoSmallStyle: "font-size:12.5px; font-weight:600; color:" + t.text + "; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;",
       subLabelStyle: "font-size:11.5px; color:" + t.textFaint + "; margin-top:2px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;",
       verLineStyle: "font-size:11.5px; color:" + t.textMute + "; margin-top:2px; font-variant-numeric:tabular-nums; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;",
       orgNameStyle: "font-size:13px; font-weight:600; color:" + t.text + "; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;",
@@ -1483,7 +1451,7 @@ class Component extends DCLogic {
       onHostQuery: (e) => this.setState({ hostQuery: e.target.value, instPage: 0 }),
       orgFilterOptions: [{ value: "all", label: "전체 조직", sel: s.fOrg === "all" }].concat(orgList.map(o => ({ value: o, label: o, sel: s.fOrg === o }))),
       onOrgFilter: (e) => this.setState({ fOrg: e.target.value, instPage: 0 }),
-      pkgFilterOptions: [{ value: "all", label: "전체 계열", sel: !s.fPkg }].concat(this.PACKAGES.map(p => ({ value: p.id, label: p.name, sel: s.fPkg === p.id }))),
+      pkgFilterOptions: [{ value: "all", label: "전체 패키지", sel: !s.fPkg }].concat(this.PACKAGES.map(p => ({ value: p.id, label: p.name, sel: s.fPkg === p.id }))),
       onPkgFilter: (e) => this.setState({ fPkg: e.target.value === "all" ? null : e.target.value, fVer: null, instPage: 0 }),
       statusFilterOptions: [
         { value: "all", label: "전체 상태", sel: s.fStatus === "all" },
@@ -1526,9 +1494,9 @@ class Component extends DCLogic {
 
       detHead: "display:flex; align-items:center; justify-content:space-between; gap:14px; padding:10px 20px; min-height:53px; box-sizing:border-box; border-bottom:1px solid " + t.border + "; flex:none;",
       detTitle: "font-size:16px; font-weight:600; color:" + t.text + ";",
-      detTitleMono: "font-size:19px; font-weight:600; color:" + t.text + "; font-family:ui-monospace, SFMono-Regular, Menlo, monospace;",
+      detTitleMono: "font-size:19px; font-weight:600; color:" + t.text + ";",
       detSub: "font-size:13px; color:" + t.textMute + "; margin-top:6px; max-width:520px; line-height:1.6;",
-      detSubMono: "font-size:12.5px; color:" + t.textMute + "; margin-top:6px; font-family:ui-monospace, SFMono-Regular, Menlo, monospace;",
+      detSubMono: "font-size:12.5px; color:" + t.textMute + "; margin-top:6px; font-family:ui-monospace, SFMono-Regular, Menlo, Consolas, 'Cascadia Mono', monospace;",
 
       attrBox: "display:grid; grid-template-columns:repeat(3, minmax(0,1fr)); gap:16px 20px; padding:18px 20px; border-bottom:1px solid " + t.border + "; background:" + t.cardBg + "; flex:none;",
       attrKey: attrKey, attrVal: attrVal,
@@ -1574,11 +1542,11 @@ class Component extends DCLogic {
         _style: attrChip(pkgTargets.indexOf(k) >= 0),
         _onClick: () => { if (selPkgObj) toggleIn("pkgTargetsOverride", selPkgObj.id, selPkgObj.targets || [], k); },
       })),
-      // 지원 OS = 유도값(#203 구현 답) — 릴리즈 아티팩트마다 선언한 `os` 의 합집합이라 계열에 적는 칸이 없다.
+      // 지원 OS = 유도값(#203 구현 답) — 릴리즈 아티팩트마다 선언한 `os` 의 합집합이라 패키지에 적는 칸이 없다.
       // 그래서 배너 순서(제조사 · 분류 · 지원 OS)는 그대로 두고 편집이 여는 것은 앞의 둘뿐이다.
       pkgOsValue: pkgOsDefault.map(o => this.OSLABEL()[o]).join(" · ") || "지정 없음",
       pkgOsNote: "margin-top:3px; font-size:11px; font-weight:600; color:" + t.textFaint + ";",
-      // 계열에서 사람이 정하는 값은 설명과 제조사 둘뿐이다 — 이름·분류는 정체라 열지 않는다.
+      // 패키지에서 사람이 정하는 값은 설명과 제조사 둘뿐이다 — 이름·분류는 정체라 열지 않는다.
       pkgEditOpen: !!s.pkgEditOpen && !!selPkgObj,
       pkgReadOnly: !s.pkgEditOpen || !selPkgObj,
       pkgEditBtnLabel: s.pkgEditOpen ? "완료" : "편집",
@@ -1611,7 +1579,7 @@ class Component extends DCLogic {
       artTableHead: "display:grid; grid-template-columns:minmax(0,0.8fr) minmax(0,0.6fr) minmax(0,1.4fr) minmax(0,0.7fr); gap:8px; padding:8px 12px; background:" + t.headBg + "; border:1px solid " + t.border + "; border-radius:6px 6px 0 0;",
       artRow: "display:grid; grid-template-columns:minmax(0,0.8fr) minmax(0,0.6fr) minmax(0,1.4fr) minmax(0,0.7fr); gap:8px; align-items:center; padding:9px 12px; border:1px solid " + t.border + "; border-top:none; background:" + t.paper + ";",
       artOs: "font-size:13px; font-weight:600; color:" + t.text + ";",
-      artHash: "font-size:11.5px; color:" + t.textMute + "; font-family:ui-monospace, SFMono-Regular, Menlo, monospace; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;",
+      artHash: "font-size:11.5px; color:" + t.textMute + "; font-family:ui-monospace, SFMono-Regular, Menlo, Consolas, 'Cascadia Mono', monospace; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;",
       goPkgOfRel: () => selRelObj && this.setState({ tab: "pkg", selPkg: selRelObj.pkgId }),
       goInstancesOfRel: () => selRelObj && this.setState({ tab: "inst", fPkg: selRelObj.pkgId, fVer: selRelObj.ver, selInst: null, instPage: 0 }),
 
@@ -1656,8 +1624,8 @@ class Component extends DCLogic {
         installOpen: false,
       }),
       installOrderNote: machineLine
-        ? "이 호스트는 " + machineLine + " 라 그 분류에 맞는 계열을 위로 올렸습니다 — 나머지도 고를 수 있습니다"
-        : "서버 호스트라 서버용 계열을 위로 올렸습니다 — 나머지도 고를 수 있습니다",
+        ? "이 호스트는 " + machineLine + " 라 그 분류에 맞는 패키지를 위로 올렸습니다 — 나머지도 고를 수 있습니다"
+        : "서버 호스트라 서버용 패키지를 위로 올렸습니다 — 나머지도 고를 수 있습니다",
 
       regBox: "display:flex; flex-direction:column; gap:10px; padding:12px; border:1px solid " + t.border + "; border-radius:8px; background:" + t.paper + ";",
       regHead: "display:flex; align-items:center; gap:8px; flex-wrap:wrap;",
@@ -1677,7 +1645,7 @@ class Component extends DCLogic {
       regHintText: regNeedsEntity
         ? "이름은 agent 가 알린 OS 호스트명입니다 — 고쳐 쓸 수 있습니다 · 개체는 호스트당 한 번만 고릅니다"
         : "이름은 agent 가 알린 OS 호스트명입니다 — 고쳐 쓸 수 있습니다 · 서버는 고를 개체가 없습니다",
-      registerLabel: s.manualOpen ? "주소로 등록" : "인스턴스로 등록",
+      registerLabel: s.manualOpen ? "주소로 등록" : "설치본으로 등록",
       manualBtnLabel: s.manualOpen ? "발견 목록으로 돌아가기" : "주소로 직접 등록",
 
 
@@ -1718,7 +1686,7 @@ class Component extends DCLogic {
       guideUnread: !s.guideSeen,
       showGuide: !!s.guide,
       closeGuide: () => this.setState({ guide: false }),
-      // 계열 등록 다이얼로그(#195 A 9.1) — 코드 `software.packages.form` 과 같은 칸 셋
+      // 패키지 등록 다이얼로그(#195 A 9.1) — 코드 `software.packages.form` 과 같은 칸 셋
       pkgAddOpen: !!s.pkgAddOpen,
       openPkgAdd: () => this.setState({ pkgAddOpen: true }),
       closePkgAdd: () => this.setState({ pkgAddOpen: false }),
@@ -1753,10 +1721,10 @@ class Component extends DCLogic {
       guideCloseBtn: "width:26px; height:26px; padding:0; display:flex; align-items:center; justify-content:center; border-radius:4px; border:1px solid " + t.border + "; background:" + t.paper + "; color:" + t.textMute + "; font-size:12px; cursor:pointer;",
       guideBody: "flex:1; overflow:auto; padding:16px 18px 22px; display:flex; flex-direction:column; gap:18px;",
       guideSec: "display:flex; flex-direction:column; gap:5px;",
-      guideSecTitle: "font-size:11.5px; font-weight:700; color:" + t.textFaint + "; text-transform:uppercase; letter-spacing:.03em;",
+      guideSecTitle: "font-size:11.5px; font-weight:700; color:" + t.textFaint + "; letter-spacing:.03em;",
       guideSecBody: "font-size:13px; color:" + t.textMute + "; line-height:1.7;",
       guideSections: [
-        { title: "세 층", body: "패키지는 계열, 릴리즈는 버전, 인스턴스는 그 호스트에 실제로 깔린 설치본이다. 설치 · 기동 · 정지 · 업데이트는 인스턴스 탭 한 곳에서만 한다." },
+        { title: "세 층", body: "패키지는 계열, 릴리즈는 버전, 설치본은 그 호스트에 실제로 깔린 것이다. 설치 · 기동 · 정지 · 업데이트는 설치본 탭 한 곳에서만 한다." },
         { title: "원격 조작", body: "버튼은 관측된 상태에 따라 열리고 닫힌다. 닫힌 버튼은 그 자리에서 사유를 말한다 — 강제 종료는 무응답일 때만 열린다." },
         { title: "소유 조직", body: "조직은 그 호스트의 probe-agent 한 곳에서 정하고, 같은 호스트의 다른 설치본은 그것을 물려받는다." },
       ],
@@ -1781,7 +1749,7 @@ class Component extends DCLogic {
       detHeadBtns: "display:flex; align-items:center; gap:8px; flex:none;",
       editBar: "padding:9px 20px; font-size:12px; color:" + t.textMute + "; background:" + t.cardBg + "; border-bottom:1px solid " + t.border + "; flex:none; line-height:1.6;",
       editBarText: selInstObj && this.orgSelfHeld(selInstObj)
-        ? "편집 중 — 이 화면에서 고칠 수 있는 것은 조직 하나입니다. 계열·버전·분류·상태는 설치와 관측이 정합니다."
+        ? "편집 중 — 이 화면에서 고칠 수 있는 것은 조직 하나입니다. 패키지·버전·분류·상태는 설치와 관측이 정합니다."
         : "편집 중 — 이 설치본은 조직을 그 호스트의 agent 에서 상속받으므로 여기서 고칠 것이 없습니다.",
       orgSelfHeld: !!selInstObj && this.orgSelfHeld(selInstObj),
       orgInherited: !!selInstObj && !this.orgSelfHeld(selInstObj),
@@ -1843,15 +1811,15 @@ class Component extends DCLogic {
       candidateTitle: s.manualOpen ? "주소로 직접 등록" : (selFound ? selFound.host : ""),
       candidateSub: s.manualOpen ? "발견 목록에 없는 호스트" : (selFound ? selFound.addr + " · probe-agent " + selFound.agent : ""),
       regWrap: "flex:1; min-height:0; overflow:auto; display:flex; flex-direction:column; gap:14px; padding:18px 20px 20px;",
-      foundNameStyle: "font-size:13px; font-weight:600; color:" + t.text + "; font-family:ui-monospace, SFMono-Regular, Menlo, monospace;",
-      foundAddrStyle: "font-size:11.5px; color:" + t.textFaint + "; margin-top:2px; font-family:ui-monospace, SFMono-Regular, Menlo, monospace; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;",
+      foundNameStyle: "font-size:13px; font-weight:600; color:" + t.text + "; font-family:ui-monospace, SFMono-Regular, Menlo, Consolas, 'Cascadia Mono', monospace;",
+      foundAddrStyle: "font-size:11.5px; color:" + t.textFaint + "; margin-top:2px; font-family:ui-monospace, SFMono-Regular, Menlo, Consolas, 'Cascadia Mono', monospace; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;",
       emptyFound: "padding:14px; border:1px dashed " + t.border + "; border-radius:6px; background:" + t.paper + ";",
       emptyFoundTitle: "font-size:13px; font-weight:600; color:" + t.textMute + "; margin-bottom:4px;",
       emptyFoundSub: "font-size:11.5px; color:" + t.textFaint + "; line-height:1.6;",
 
       assignRow: "display:flex; align-items:flex-end; gap:10px;",
       assignField: "flex:1; min-width:0; display:flex; flex-direction:column; gap:5px;",
-      assignLabel: "font-size:11.5px; font-weight:600; color:" + t.textFaint + "; text-transform:uppercase; letter-spacing:.03em;",
+      assignLabel: "font-size:11.5px; font-weight:600; color:" + t.textFaint + "; letter-spacing:.03em;",
       assignSelect: selectBase,
       selectChevron: "position:absolute; right:9px; top:50%; transform:translateY(-50%); pointer-events:none; color:" + t.textMute + "; display:flex;",
       chevronIconEl: this.icon("chevron", 14),

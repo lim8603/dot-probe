@@ -48,7 +48,7 @@
     <div style="{{ gridHead }}">
       <div style="{{ headCellSort }}" onClick="{{ sortName }}">모델명 <span style="{{ arrowName }}">{{ arrowNameChar }}</span></div>
       <div style="{{ headCell }}">기능</div>
-      <div style="{{ headCellNumSort }}" onClick="{{ sortInst }}"><span style="{{ arrowInst }}">{{ arrowInstChar }}</span> 인스턴스</div>
+      <div style="{{ headCellNumSort }}" onClick="{{ sortInst }}"><span style="{{ arrowInst }}">{{ arrowInstChar }}</span> 개체</div>
       <div style="{{ headCellRight }}">액션</div>
     </div>
       <sc-for list="{{ models }}" as="m" hint-placeholder-count="5">
@@ -160,14 +160,14 @@
 
       <div style="{{ subHead }}">
         <div style="display:flex; align-items:center; gap:8px;">
-          <span style="{{ subHeadTitle }}">로봇 인스턴스</span>
+          <span style="{{ subHeadTitle }}">로봇 개체</span>
           <span style="{{ countBadge }}">{{ selInstCount }}</span>
         </div>
         <div style="display:flex; align-items:center; gap:8px;">
           <div style="{{ filterCtrlWrap }}">
             <dc-import name="OrgCombo" value="{{ orgFilterValue }}" options="{{ activeOrgsList }}" all-label="전체 조직" width="180px" dark="{{ dark }}" on-select="{{ onOrgFilterSelect }}" hint-size="180px,30px"></dc-import>
           </div>
-          <button style="{{ addBtn }}" onClick="{{ openInstDialog }}"><span style="font-size:15px; line-height:1;">+</span> 인스턴스 추가</button>
+          <button style="{{ addBtn }}" onClick="{{ openInstDialog }}"><span style="font-size:15px; line-height:1;">+</span> 개체 추가</button>
         </div>
       </div>
 
@@ -226,7 +226,7 @@
   <div style="{{ dlgScrim }}" onClick="{{ closeInstDialog }}">
     <div style="{{ dlgCard }}" onClick="{{ stopClick }}">
       <div style="{{ dlgHead }}">
-        <div style="{{ dlgTitle }}">인스턴스 추가</div>
+        <div style="{{ dlgTitle }}">개체 추가</div>
         <div style="{{ dlgSub }}">{{ selName }}</div>
       </div>
       <div style="{{ dlgBody }}">
@@ -406,23 +406,17 @@
 
 <sc-if value="{{ showModelDialog }}" hint-placeholder-val="{{ false }}">
   <div style="{{ dlgScrim }}" onClick="{{ closeModelDialog }}">
-    <div style="{{ dlgCardWide }}" onClick="{{ stopClick }}">
+    <div style="{{ dlgCardAdd }}" onClick="{{ stopClick }}">
       <div style="{{ dlgHead }}">
         <div style="{{ dlgTitle }}">로봇 모델 추가</div>
       </div>
       <div style="{{ dlgBody }}">
-        <div style="{{ dlgRow }}">
-          <div style="{{ fieldColGrow }}">
-            <label style="{{ fieldLabel }}">모델명 <span style="{{ reqStar }}">*</span></label>
-            <input style="{{ fieldInput }}" placeholder="예: AMR-Lift 340"></input>
-          </div>
-          <div style="{{ fieldColPrefix }}">
-            <label style="{{ fieldLabel }}">시리얼 접두어 <span style="{{ reqStar }}">*</span></label>
-            <input style="{{ fieldInput }}" placeholder="LFT-340"></input>
-          </div>
+        <div style="{{ fieldCol }}">
+          <label style="{{ fieldLabel }}">모델명 <span style="{{ reqStar }}">*</span></label>
+          <input style="{{ fieldInput }}" placeholder="예: AMR-Lift 340"></input>
         </div>
         <div style="{{ fieldCol }}">
-          <label style="{{ fieldLabel }}">제조사</label>
+          <label style="{{ fieldLabel }}">제조사 <span style="{{ reqStar }}">*</span></label>
           <div style="{{ filterCtrlWrapWide }}">
             <span style="{{ filterSearchIcon }}">{{ searchIconEl }}</span>
             <select style="{{ fieldSelect }}">
@@ -440,158 +434,6 @@
               <option value="{{ kd.value }}" selected="{{ kd.sel }}">{{ kd.label }}</option>
             </sc-for>
           </select>
-        </div>
-        <div style="{{ fieldCol }}">
-          <div style="{{ multiRow }}">
-            <label style="{{ fieldLabel }}">적재 자리</label>
-            <div style="{{ multiCtrl }}">
-              <span style="{{ multiLabel }}">다중 적재</span>
-              <div style="{{ multiToggle }}" onClick="{{ onToggleMulti }}" title="여러 칸에 동시에 싣는 모델입니다">
-                <span style="{{ multiKnob }}"></span>
-              </div>
-            </div>
-          </div>
-          <sc-if value="{{ multiOn }}" hint-placeholder-val="{{ false }}">
-          <div style="{{ dlgRow }}">
-            <div style="{{ fieldColXY }}">
-              <div style="{{ stepWrap }}">
-                <button style="{{ stepBtnL }}" onClick="{{ onCellRowsDown }}" title="행 줄이기">－</button>
-                <input style="{{ stepInput }}" value="{{ cellRows }}" onChange="{{ onCellRows }}"></input>
-                <span style="{{ stepUnit }}">행</span>
-                <button style="{{ stepBtnR }}" onClick="{{ onCellRowsUp }}" title="행 늘리기">＋</button>
-              </div>
-            </div>
-            <div style="{{ fieldColXY }}">
-              <div style="{{ stepWrap }}">
-                <button style="{{ stepBtnL }}" onClick="{{ onCellColsDown }}" title="열 줄이기">－</button>
-                <input style="{{ stepInput }}" value="{{ cellCols }}" onChange="{{ onCellCols }}"></input>
-                <span style="{{ stepUnit }}">열</span>
-                <button style="{{ stepBtnR }}" onClick="{{ onCellColsUp }}" title="열 늘리기">＋</button>
-              </div>
-            </div>
-            <div style="{{ fieldColXY }}">
-              <div style="{{ stepWrap }}">
-                <button style="{{ stepBtnL }}" onClick="{{ onCellLevelsDown }}" title="단 줄이기">－</button>
-                <input style="{{ stepInput }}" value="{{ cellLevelsVal }}" onChange="{{ onCellLevels }}"></input>
-                <span style="{{ stepUnit }}">단</span>
-                <button style="{{ stepBtnR }}" onClick="{{ onCellLevelsUp }}" title="단 늘리기">＋</button>
-              </div>
-            </div>
-          </div>
-          <div style="{{ previewBox }}">
-            <div style="{{ cellLevelRow }}">
-              <sc-for list="{{ cellGrid }}" as="lv" hint-placeholder-count="1">
-                <div style="{{ cellLevelBox }}">
-                  <sc-if value="{{ lv.showLabel }}" hint-placeholder-val="{{ false }}">
-                    <div style="{{ cellLevelLabel }}">{{ lv.label }}</div>
-                  </sc-if>
-                  <div style="{{ lv._gridStyle }}">
-                    <sc-for list="{{ lv.cells }}" as="cl" hint-placeholder-count="6">
-                      <span style="{{ cl._style }}" onClick="{{ cl._onClick }}" title="{{ cl.tip }}">{{ cl.key }}</span>
-                    </sc-for>
-                  </div>
-                </div>
-              </sc-for>
-            </div>
-            <sc-if value="{{ hasCellSel }}" hint-placeholder-val="{{ false }}">
-              <div style="{{ aliasRow }}">
-                <span style="{{ aliasKey }}">{{ cellSelKey }}</span>
-                <input style="{{ aliasInput }}" value="{{ cellAlias }}" onChange="{{ onCellAlias }}" placeholder="별칭 — 예: 좌상단 상단"></input>
-                <div style="{{ cellUseRow }}">
-                  <span style="{{ cellUseLabel }}">{{ cellUseText }}</span>
-                  <div style="{{ cellUseToggle }}" onClick="{{ onToggleCellUse }}" title="이 칸의 사용 여부">
-                    <span style="{{ cellUseKnob }}"></span>
-                  </div>
-                </div>
-                <button style="{{ cellClearBtn }}" onClick="{{ onClearCellSel }}" title="선택 해제">✕</button>
-              </div>
-            </sc-if>
-          </div>
-          </sc-if>
-        </div>
-        <div style="{{ dlgRow }}">
-          <div style="{{ fieldColGrow }}">
-            <label style="{{ fieldLabel }}">구동 방식</label>
-            <select style="{{ driveSelect }}" disabled="{{ driveLocked }}" title="{{ driveTip }}">
-              <sc-for list="{{ driveOptions }}" as="dv" hint-placeholder-count="4">
-                <option value="{{ dv.value }}">{{ dv.label }}</option>
-              </sc-for>
-            </select>
-          </div>
-          <div style="{{ fieldColNum }}">
-            <label style="{{ fieldLabel }}">최대 적재</label>
-            <div style="{{ unitWrap }}">
-              <input style="{{ fieldInputNumL }}" placeholder="300"></input>
-              <span style="{{ unitTag }}">kg</span>
-            </div>
-          </div>
-          <sc-if value="{{ newKindFixed }}" hint-placeholder-val="{{ false }}">
-            <div style="{{ fieldColNum }}">
-              <label style="{{ fieldLabel }}">작업 반경</label>
-              <div style="{{ unitWrap }}">
-                <input style="{{ fieldInputNumL }}" placeholder="1200"></input>
-                <span style="{{ unitTag }}">mm</span>
-              </div>
-            </div>
-          </sc-if>
-        </div>
-        <div style="{{ fieldCol }}">
-          <label style="{{ fieldLabel }}">치수</label>
-          <div style="{{ dlgRow }}">
-            <div style="{{ fieldColXY }}">
-              <div style="{{ unitWrap }}">
-                <span style="{{ axisTag }}">W</span>
-                <input style="{{ fieldInputAxis }}" placeholder="700"></input>
-                <span style="{{ unitTag }}">mm</span>
-              </div>
-            </div>
-            <div style="{{ fieldColXY }}">
-              <div style="{{ unitWrap }}">
-                <span style="{{ axisTag }}">D</span>
-                <input style="{{ fieldInputAxis }}" placeholder="550"></input>
-                <span style="{{ unitTag }}">mm</span>
-              </div>
-            </div>
-            <div style="{{ fieldColXY }}">
-              <div style="{{ unitWrap }}">
-                <span style="{{ axisTag }}">H</span>
-                <input style="{{ fieldInputAxis }}" placeholder="320"></input>
-                <span style="{{ unitTag }}">mm</span>
-              </div>
-            </div>
-          </div>
-        </div>
-        <div style="{{ dlgRow }}">
-          <div style="{{ fieldColGrow }}">
-            <label style="{{ fieldLabel }}">배터리</label>
-            <select style="{{ fieldSelectPlain }}" onChange="{{ onBatteryPick }}">
-              <sc-for list="{{ batteryOptions }}" as="bo" hint-placeholder-count="5">
-                <option value="{{ bo.value }}" selected="{{ bo.sel }}">{{ bo.label }}</option>
-              </sc-for>
-            </select>
-            <sc-if value="{{ batteryCustom }}" hint-placeholder-val="{{ false }}">
-              <input style="{{ fieldInput }}" value="{{ newBattery }}" onChange="{{ onNewBattery }}" placeholder="예: LiFePO₄ 60V"></input>
-            </sc-if>
-          </div>
-          <div style="{{ fieldColGrow }}">
-            <label style="{{ fieldLabel }}">통신</label>
-            <select style="{{ fieldSelectPlain }}" onChange="{{ onCommsPick }}">
-              <sc-for list="{{ commsOptions }}" as="co" hint-placeholder-count="6">
-                <option value="{{ co.value }}" selected="{{ co.sel }}">{{ co.label }}</option>
-              </sc-for>
-            </select>
-            <sc-if value="{{ commsCustom }}" hint-placeholder-val="{{ false }}">
-              <input style="{{ fieldInput }}" value="{{ newComms }}" onChange="{{ onNewComms }}" placeholder="예: Wi-Fi 6E"></input>
-            </sc-if>
-          </div>
-        </div>
-        <div style="{{ fieldCol }}">
-          <label style="{{ fieldLabel }}">기능</label>
-          <div style="{{ capRowWide }}">
-            <sc-for list="{{ capOptions }}" as="cp" hint-placeholder-count="5">
-              <div style="{{ cp._style }}" onClick="{{ cp._onClick }}">{{ cp.label }}</div>
-            </sc-for>
-          </div>
         </div>
       </div>
       <div style="{{ dlgFoot }}">
@@ -622,7 +464,6 @@
         <sc-if value="{{ swapEmpty }}" hint-placeholder-val="{{ false }}">
           <div style="{{ dlgNote }}">같은 종류의 다른 모델이 없습니다 — 먼저 모델을 등록합니다</div>
         </sc-if>
-        <div style="{{ dlgNote }}">배치 · 시리얼 · 소프트웨어는 바뀌지 않습니다 — 적재 자리와 포트가 호환돼야 합니다</div>
       </div>
       <div style="{{ dlgFoot }}">
         <button style="{{ dlgCancelBtn }}" onClick="{{ closeSwap }}">취소</button>
@@ -717,7 +558,7 @@ class Component extends DCLogic {
     }));
   }
 
-  // 로봇 종류(#188) — 계열이 인스턴스 칸을 갈라 놓는다(판단 B)
+  // 로봇 종류(#188) — 계열이 개체 칸을 갈라 놓는다(판단 B)
   kindFamilies() {
     return {
       "이동": ["AGV", "AMR", "지게차형"],
@@ -940,7 +781,7 @@ class Component extends DCLogic {
       selInstCount = all.length;
       const iStart = s.instPage * PAGE;
       instances = all.slice(iStart, iStart + PAGE).map((r, ri) => {
-        // 읽기 전용 — 설치·기동·정지·업데이트는 소프트웨어 인스턴스 한 곳에서만 한다(#145).
+        // 읽기 전용 — 설치·기동·정지·업데이트는 소프트웨어 설치본 한 곳에서만 한다(#145).
         const swSets = [
           ["robot-drive 4.2.0 · 실행 중", "probe-agent 2.4.1 · 실행 중"],
           ["robot-drive 4.1.3 · 정지", "probe-agent 2.3.0 · 실행 중"],
@@ -953,7 +794,7 @@ class Component extends DCLogic {
         serial: r.serial, registeredAt: r.registeredAt,
         swLine: sw.length ? sw[0].split(" · ")[0] : "소프트웨어 미설치",
         _swStyle: "font-size:11.5px; margin-top:2px; color:" + (sw.length ? t.textMute : t.textFaint) + "; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;" + (sw.length ? "" : " font-style:italic;"),
-        swManageTitle: "소프트웨어 화면 인스턴스 탭이 로봇 " + r.serial + " 로 필터되어 열립니다",
+        swManageTitle: "소프트웨어 화면 설치본 탭이 로봇 " + r.serial + " 로 필터되어 열립니다",
         _onSwClick: () => {},
         // 범용 → 실물 교체를 로봇으로 확장(D4 · ADR-069) — 설비 「타입 교체」와 같은 다이얼로그 꼴
         swapTip: "모델 교체 — 이 개체가 가리키는 모델을 바꿉니다 · 배치 · 시리얼은 그대로입니다",
@@ -1014,7 +855,7 @@ class Component extends DCLogic {
       label: (s.newSerial || (sel ? sel.prefix + "-" : "")) + String(instStart + i).padStart(3, "0"),
     })).concat(instQty > 4 ? [{ label: "외 " + (instQty - 4) + "건" }] : []);
 
-    const headCell = "font-size:11.5px; font-weight:600; color:" + t.textFaint + "; text-transform:uppercase; letter-spacing:.03em; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;";
+    const headCell = "font-size:11.5px; font-weight:600; color:" + t.textFaint + "; letter-spacing:.03em; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;";
     const pagerBtn = (enabled) => "width:28px; height:28px; border-radius:4px; border:1px solid " + t.border + "; background:" + t.paper + "; color:" + (enabled ? t.text : t.textFaint) + "; font-size:16px; line-height:1; cursor:" + (enabled ? "pointer" : "default") + "; display:flex; align-items:center; justify-content:center;";
 
     const modelHasPrev = s.modelPage > 0;
@@ -1182,7 +1023,7 @@ class Component extends DCLogic {
       cellLevelRow: "display:flex; align-items:flex-start; gap:12px; flex-wrap:wrap;",
       cellLevelBox: "display:flex; flex-direction:column; gap:4px;",
       cellLevelLabel: "font-size:11px; font-weight:700; color:" + t.textFaint + ";",
-      cellChip: "display:flex; align-items:center; justify-content:center; height:22px; min-width:26px; padding:0 5px; border-radius:3px; font-size:11px; font-weight:700; background:" + t.paper + "; border:1px solid " + t.border + "; color:" + t.text + "; font-family:'SF Mono', 'Roboto Mono', Consolas, monospace;",
+      cellChip: "display:flex; align-items:center; justify-content:center; height:22px; min-width:26px; padding:0 5px; border-radius:3px; font-size:11px; font-weight:700; background:" + t.paper + "; border:1px solid " + t.border + "; color:" + t.text + ";",
       guideWrap: "position:relative; display:flex; align-items:center; flex:none;",
       guideBtn: "width:26px; height:26px; padding:0; display:flex; align-items:center; justify-content:center; border-radius:50%; border:1px solid " + t.border + "; background:" + t.paper + "; color:" + t.textMute + "; cursor:pointer;",
       guideBtnHover: "border-color:" + t.primary + "; color:" + t.primary + ";",
@@ -1202,11 +1043,11 @@ class Component extends DCLogic {
       guideCloseBtn: "width:26px; height:26px; padding:0; display:flex; align-items:center; justify-content:center; border-radius:4px; border:1px solid " + t.border + "; background:" + t.paper + "; color:" + t.textMute + "; font-size:12px; cursor:pointer;",
       guideBody: "flex:1; overflow:auto; padding:16px 18px 22px; display:flex; flex-direction:column; gap:18px;",
       guideSec: "display:flex; flex-direction:column; gap:5px;",
-      guideSecTitle: "font-size:11.5px; font-weight:700; color:" + t.textFaint + "; text-transform:uppercase; letter-spacing:.03em;",
+      guideSecTitle: "font-size:11.5px; font-weight:700; color:" + t.textFaint + "; letter-spacing:.03em;",
       guideSecBody: "font-size:13px; color:" + t.textMute + "; line-height:1.7;",
       guideSections: [
-        { title: "모델과 인스턴스", body: "모델은 카탈로그이고 인스턴스는 현장의 실물이다. 인스턴스는 접두어 · 시작 번호 · 수량으로 한 번에 만든다." },
-        { title: "로봇 종류", body: "AGV · AMR · 지게차형 · 협동로봇 · 매니퓰레이터 · 휴머노이드 · 4족 일곱을 콤보 하나에서 고른다. 종류가 구동 방식 목록과 인스턴스 칸을 정한다 — 이동은 초기 위치와 헤딩, 고정은 설치 위치 · 베이스 방향 · 작업 반경." },
+        { title: "모델과 개체", body: "모델은 카탈로그이고 개체는 현장의 실물이다. 개체는 접두어 · 시작 번호 · 수량으로 한 번에 만든다." },
+        { title: "로봇 종류", body: "AGV · AMR · 지게차형 · 협동로봇 · 매니퓰레이터 · 휴머노이드 · 4족 일곱을 콤보 하나에서 고른다. 종류가 구동 방식 목록과 개체 칸을 정한다 — 이동은 초기 위치와 헤딩, 고정은 설치 위치 · 베이스 방향 · 작업 반경." },
         { title: "소프트웨어", body: "시리얼 아래 줄은 그 로봇에 설치된 소프트웨어 버전이다. 읽기 전용이고 설치 · 기동 · 정지 · 업데이트는 소프트웨어 화면에서 한다." },
         { title: "적재 자리", body: "행 × 열 × 단으로 선언하면 셀 키가 자동으로 생긴다 — A1 …이고 단이 둘 이상이면 A1-L2 처럼 단이 붙는다. 가감은 행 · 열 · 단 단위이고 개별 칸은 지우지 않는다 — 고장난 칸은 「사용」을 끈다. 설비 타입 「포트 배열」과 같은 조각이다." },
       ],
@@ -1221,7 +1062,7 @@ class Component extends DCLogic {
       detSub: "font-size:13px; color:" + t.textMute + "; margin-top:5px;",
 
       attrBox: "display:grid; grid-template-columns:repeat(3, minmax(0,1fr)); gap:16px 20px; padding:18px 20px; border-bottom:1px solid " + t.border + "; background:" + (this.props.dark ? "#1a1a1a" : "#fafbfc") + ";",
-      attrKey: "font-size:11.5px; font-weight:600; color:" + t.textFaint + "; text-transform:uppercase; letter-spacing:.03em; margin-bottom:4px;",
+      attrKey: "font-size:11.5px; font-weight:600; color:" + t.textFaint + "; letter-spacing:.03em; margin-bottom:4px;",
       attrVal: "font-size:14px; font-weight:500; color:" + t.text + ";",
       attrs: attrCells,
       editing: editing,
@@ -1350,11 +1191,12 @@ class Component extends DCLogic {
       unitTag: "flex:none; display:flex; align-items:center; padding:0 9px; border:1px solid " + t.border + "; border-radius:0 4px 4px 0; background:" + t.headBg + "; color:" + t.textMute + "; font-size:12px; font-weight:700;",
       axisTag: "flex:none; display:flex; align-items:center; justify-content:center; min-width:26px; padding:0 6px; border:1px solid " + t.border + "; border-radius:4px 0 0 4px; background:" + t.headBg + "; color:" + t.textMute + "; font-size:12px; font-weight:700;",
       previewBox: "display:flex; flex-direction:column; gap:6px; padding:10px 12px; border:1px solid " + t.borderSoft + "; border-radius:6px; background:" + t.headBg + ";",
-      previewLabel: "font-size:11px; font-weight:700; color:" + t.textFaint + "; text-transform:uppercase; letter-spacing:.04em;",
+      previewLabel: "font-size:11px; font-weight:700; color:" + t.textFaint + "; letter-spacing:.04em;",
       previewChips: "display:flex; align-items:center; gap:5px; flex-wrap:wrap;",
-      previewChip: "display:inline-flex; align-items:center; height:21px; padding:0 8px; border-radius:4px; font-size:12px; font-weight:600; background:" + t.paper + "; border:1px solid " + t.border + "; color:" + t.text + "; font-family:'SF Mono', 'Roboto Mono', Consolas, monospace;",
+      previewChip: "display:inline-flex; align-items:center; height:21px; padding:0 8px; border-radius:4px; font-size:12px; font-weight:600; background:" + t.paper + "; border:1px solid " + t.border + "; color:" + t.text + ";",
       serialPreview: serialPreview,
       instFootNote: instQty + "대가 만들어집니다",
+      dlgCardAdd: "width:440px; max-width:100%; max-height:100%; display:flex; flex-direction:column; background:" + t.paper + "; border-radius:10px; box-shadow:0 12px 36px rgba(0,0,0,.3); overflow:auto;",
       dlgCardWide: "width:520px; max-width:100%; max-height:100%; display:flex; flex-direction:column; background:" + t.paper + "; border-radius:10px; box-shadow:0 12px 36px rgba(0,0,0,.3); overflow:auto;",
       dlgFootNote: "flex:1; min-width:0; margin-right:auto; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; font-size:11.5px; font-weight:600; color:" + t.textFaint + ";",
       fieldSelectPlain: "width:100%; box-sizing:border-box; height:34px; padding:0 10px; border-radius:4px; border:1px solid " + t.border + "; background:" + t.paper + "; color:" + t.text + "; font:inherit; font-size:13.5px; cursor:pointer;",

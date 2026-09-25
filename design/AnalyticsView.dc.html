@@ -305,7 +305,7 @@ class Component extends DCLogic {
     const tabActiveStyle = "padding:13px 2px; font-size:14px; font-weight:600; color:" + t.primary + "; border-bottom:2px solid " + t.primary + "; cursor:pointer;";
     const tabs = tabDefs.map(td => ({ label: td.label, _style: td.key === s.tab ? tabActiveStyle : tabBaseStyle, _onClick: () => this.setState({ tab: td.key }) }));
 
-    const headCellSm = "font-size:11px; font-weight:600; color:" + t.textFaint + "; text-transform:uppercase; letter-spacing:.03em;";
+    const headCellSm = "font-size:11px; font-weight:600; color:" + t.textFaint + "; letter-spacing:.03em;";
     const cellStrong = "font-size:12.5px; font-weight:600; color:" + t.text + ";";
     const cellMute = "font-size:12.5px; color:" + t.textMute + ";";
 
@@ -396,7 +396,7 @@ class Component extends DCLogic {
       cWrap: "display:flex; flex-direction:column; height:100%; min-height:640px; background:" + t.paper + "; border:1px solid " + t.border + "; border-radius:10px; overflow:hidden; font-family:Pretendard, Roboto, 'Helvetica Neue', Arial, sans-serif; color:" + t.text + ";",
 
       liveBar: "display:flex; align-items:center; gap:16px; padding:12px 20px; border-bottom:1px solid " + t.border + "; background:" + t.headBg + "; flex:none;",
-      liveBarLabel: "font-size:11.5px; font-weight:700; color:" + t.textFaint + "; text-transform:uppercase; letter-spacing:.05em; flex:none;",
+      liveBarLabel: "font-size:11.5px; font-weight:700; color:" + t.textFaint + "; letter-spacing:.05em; flex:none;",
       liveDropdownWrap: "position:relative;",
       liveDropdownBtn: "display:flex; align-items:center; gap:8px; height:32px; padding:0 10px 0 12px; border-radius:7px; border:1px solid " + t.border + "; background:" + t.paper + "; color:" + t.text + "; font:inherit; font-size:13px; font-weight:600; cursor:pointer; min-width:170px; justify-content:space-between;",
       liveDropdownBtnDot: "width:7px; height:7px; border-radius:50%; background:" + t.success + "; flex:none;",
@@ -488,7 +488,7 @@ class Component extends DCLogic {
 
       trendKpiRow: "display:flex; align-items:stretch; gap:12px; margin-bottom:16px;",
       kpiCard: "flex:1; padding:14px 16px; border:1px solid " + t.border + "; border-radius:8px; background:" + (dark ? "#1a1a1a" : "#fafbfc") + ";",
-      kpiCardLabel: "font-size:11.5px; font-weight:600; color:" + t.textFaint + "; text-transform:uppercase; letter-spacing:.03em; margin-bottom:6px;",
+      kpiCardLabel: "font-size:11.5px; font-weight:600; color:" + t.textFaint + "; letter-spacing:.03em; margin-bottom:6px;",
       kpiCardValue: "font-size:20px; font-weight:700; color:" + t.text + ";",
       trendKpis: trendKpis,
       reportBtn: "flex:none; background:transparent; color:" + t.primary + "; border:1px solid " + (dark ? "rgba(66,165,245,.5)" : "rgba(21,101,192,.5)") + "; border-radius:6px; padding:0 18px; font:inherit; font-size:13px; font-weight:600; cursor:pointer;",

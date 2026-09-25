@@ -243,7 +243,7 @@ class Component extends DCLogic {
 
       header: "display:flex; align-items:flex-start; justify-content:space-between; padding:20px 24px; border-bottom:1px solid " + t.border + "; background:" + t.headBg + ";",
       eyebrowRow: "display:flex; align-items:center; gap:9px; flex-wrap:wrap; margin-bottom:6px;",
-      eyebrow: "font-size:11.5px; font-weight:600; color:" + t.textFaint + "; text-transform:uppercase; letter-spacing:.05em;",
+      eyebrow: "font-size:11.5px; font-weight:600; color:" + t.textFaint + "; letter-spacing:.05em;",
       contextTag: "display:inline-flex; align-items:center; height:19px; padding:0 8px; border-radius:9px; font-size:11px; font-weight:600; background:" + t.chipBg + "; color:" + t.chipText + ";",
       title: "font-size:21px; font-weight:600; color:" + t.text + ";",
       sub: "font-size:13px; color:" + t.textMute + "; margin-top:5px;",
@@ -255,11 +255,11 @@ class Component extends DCLogic {
 
       summaryHeadRow: "display:flex; align-items:center; gap:9px; margin:18px 24px 10px;",
       summaryHeadTitle: "font-size:13px; font-weight:700; color:" + t.text + ";",
-      summaryHeadTag: "font-size:11px; font-weight:600; color:" + t.textFaint + "; text-transform:uppercase; letter-spacing:.03em;",
+      summaryHeadTag: "font-size:11px; font-weight:600; color:" + t.textFaint + "; letter-spacing:.03em;",
       summaryGrid: "display:grid; grid-template-columns:repeat(3, 1fr); gap:10px; margin:0 24px 4px;",
       summaryItems: summaryItems,
       summaryCellHead: "display:flex; align-items:center; justify-content:space-between; gap:6px;",
-      summaryLabel: "font-size:11px; font-weight:600; color:" + t.textMute + "; text-transform:uppercase; letter-spacing:.02em;",
+      summaryLabel: "font-size:11px; font-weight:600; color:" + t.textMute + "; letter-spacing:.02em;",
       summaryValue: "font-size:13px; font-weight:600; color:" + t.text + "; line-height:1.4;",
       changedDot: "width:6px; height:6px; border-radius:50%; background:" + t.primary + "; flex:none;",
       // 라이브는 헤드 제목 옆에서 이미 말한다 — 「이미 라이브」 칩을 걷었다(2026-09-16 마스터)
@@ -287,7 +287,8 @@ class Component extends DCLogic {
       itemSummary: "font-size:13px; color:" + t.textMute + ";",
       detailLink: "font-size:13px; font-weight:600; color:" + t.primary + "; text-decoration:none;",
 
-      footer: "display:flex; align-items:flex-start; justify-content:space-between; gap:16px; padding:18px 24px; border-top:1px solid " + t.border + "; background:" + t.headBg + "; margin-top:auto;",
+      // 「승격 실행」 = 바닥 sticky 푸터 — 안내 왼쪽 · 버튼 오른쪽
+      footer: "position:sticky; bottom:0; z-index:2; display:flex; align-items:center; justify-content:space-between; gap:16px; padding:14px 24px; border-top:1px solid " + t.border + "; background:" + t.headBg + "; margin-top:auto;",
       footerNoteCol: "flex:1; min-width:0; display:flex; flex-direction:column; gap:6px;",
       footerNoteStyle: "font-size:13px; line-height:1.5; color:" + t.textMute + ";",
       footerNote: isDraft ? (allPass ? "직전 버전은 롤백용으로 보존됩니다 (원클릭 롤백)." : "모든 항목이 통과되어야 전환할 수 있습니다.") : "",

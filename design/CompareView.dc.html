@@ -115,7 +115,6 @@
     </div>
 
     <div style="{{ footerRow }}">
-      <div style="{{ footerNote }}">우승 후보를 선택한 뒤 승격 게이트로 이동해 최종 결정을 내리세요.</div>
       <button style="{{ promoteLink }}" onClick="{{ onPromoteClick }}">승격 게이트로 →</button>
     </div>
     <sc-if value="{{ showNotice }}" hint-placeholder-val="{{ false }}">
@@ -225,8 +224,8 @@ class Component extends DCLogic {
       };
     });
 
-    const headCell = "font-size:11.5px; font-weight:600; color:" + t.textFaint + "; text-transform:uppercase; letter-spacing:.03em;";
-    const segOn = "padding:6px 14px; font-size:12.5px; font-weight:600; border-radius:6px; cursor:pointer; background:" + t.primary + "; color:" + t.onPrimary + ";";
+    const headCell = "font-size:11.5px; font-weight:600; color:" + t.textFaint + "; letter-spacing:.03em;";
+    const segOn = "padding:6px 14px; font-size:12.5px; font-weight:600; border-radius:6px; cursor:pointer; background:" + (dark ? "rgba(66,165,245,0.14)" : "rgba(21,101,192,0.08)") + "; color:" + t.primary + ";";
     const segOff = "padding:6px 14px; font-size:12.5px; font-weight:500; border-radius:6px; cursor:pointer; color:" + t.textMute + ";";
     const winner = selBundlesRaw.length ? [...selBundlesRaw].sort((a, b) => (b.util + b.auto - b.makespan) - (a.util + a.auto - a.makespan))[0] : null;
 

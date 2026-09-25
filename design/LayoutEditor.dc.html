@@ -17,12 +17,14 @@ a { color: #1565C0; } a:hover { color: #0D47A1; }
 
   <!-- ============ HEADER ============ -->
   <div style="{{ headerBand }}">
+    <button style="{{ closeEditorBtn }}" onClick="{{ noop }}">{{ closeEditorIcon }}닫기</button>
+    <span style="{{ headerDivider }}"></span>
     <span style="{{ solutionName }}">1층 피킹 라인</span>
     <span style="{{ draftChip }}">Draft</span>
     <span style="{{ headerDivider }}"></span>
-    <div style="{{ pinSelector }}" onClick="{{ noop }}">
+    <div style="{{ pinSelector }}" onClick="{{ noop }}" title="{{ pinnedHash }}">
       <span style="{{ pinIconWrap }}">{{ pinIcon }}</span>
-      <span style="{{ pinText }}">{{ bgName }} <span style="{{ pinAt }}">@</span> {{ pinnedVersion }} <span style="{{ pinHash }}">· {{ pinnedHash }}</span></span>
+      <span style="{{ pinText }}">{{ bgName }} {{ pinnedVersion }}</span>
       <span style="{{ chevronWrap }}">{{ chevronIcon }}</span>
     </div>
     <sc-if value="{{ updateAvailable }}" hint-placeholder-val="{{ true }}">
@@ -205,6 +207,7 @@ a { color: #1565C0; } a:hover { color: #0D47A1; }
       <div style="{{ toolDockWrap }}">
         <div style="{{ toolDock }}">
           <sc-for list="{{ tools }}" as="tl" hint-placeholder-count="10">
+            <sc-if value="{{ tl.sepBefore }}" hint-placeholder-val="{{ false }}"><span style="{{ tl._sepStyle }}"></span></sc-if>
             <button style="{{ tl._btn }}" onClick="{{ tl._onClick }}" title="{{ tl.tooltip }}" disabled="{{ tl.disabled }}">
               {{ tl._icon }}
               <sc-if value="{{ tl.locked }}" hint-placeholder-val="{{ false }}">
@@ -467,6 +470,12 @@ a { color: #1565C0; } a:hover { color: #0D47A1; }
                     <span style="{{ portUseKnob }}"></span>
                   </div>
                 </div>
+                <sc-if value="{{ portBaseDiff }}" hint-placeholder-val="{{ false }}">
+                  <div style="{{ portBaseRow }}">
+                    <span style="{{ portBaseTextStyle }}">{{ portBaseText }}</span>
+                    <button style="{{ portBaseBtn }}" onClick="{{ onPortBaseReset }}">기준값</button>
+                  </div>
+                </sc-if>
               </div>
             </sc-if>
           </div>
@@ -514,15 +523,6 @@ a { color: #1565C0; } a:hover { color: #0D47A1; }
                   <input style="{{ fInput }}" value="{{ nodeLabelVal }}" onChange="{{ onNodeLabel }}" disabled="{{ isReadonly }}"></input>
                 </div>
               </sc-if>
-              <div style="{{ fRow }}">
-                <span style="{{ fLabel }}">타입 <span style="{{ reqStar }}">*</span></span>
-                <div style="{{ comboWrap }}">
-                  <span style="{{ comboChevron }}">{{ chevronIcon }}</span>
-                  <select style="{{ comboSelectOff }}" disabled="{{ true }}">
-                    <option>계약 준비 중</option>
-                  </select>
-                </div>
-              </div>
               <sc-if value="{{ objSingle }}" hint-placeholder-val="{{ true }}">
                 <div style="{{ fRow }}">
                   <span style="{{ fLabel }}">위치 X · mm</span>
@@ -613,9 +613,6 @@ a { color: #1565C0; } a:hover { color: #0D47A1; }
                 <span style="{{ objUseKnob }}"></span>
               </div>
             </div>
-            <sc-if value="{{ isNodeCard }}" hint-placeholder-val="{{ false }}">
-              <span style="{{ legendStyle }}">* 계약 준비 중</span>
-            </sc-if>
           </div>
         </sc-if>
 
@@ -631,10 +628,6 @@ a { color: #1565C0; } a:hover { color: #0D47A1; }
         <div style="{{ trafficCard }}">
           <div style="{{ trafficEyebrow }}">트래픽 알고리즘</div>
           <div style="{{ trafficTitle }}">Cost-Aware A* <span style="{{ ruleTag }}">규칙셋 B</span></div>
-        </div>
-        <div style="{{ policyPendingCard }}">
-          <div style="{{ policyPendingEyebrow }}">충전 정책</div>
-          <div style="{{ policyPendingTitle }}">* 계약 준비 중</div>
         </div>
       </sc-if>
     </div>
@@ -1145,13 +1138,13 @@ class Component extends DCLogic {
     // ===== 도구렉 =====
     const TOOLS = [
       { key: "select", icon: "cursor", sc: "V", label: "선택", live: true },
-      { key: "zone", icon: "zone", sc: "Z", label: "영역 그리기", live: true },
+      { key: "zone", icon: "zone", sc: "Z", label: "영역 그리기", live: true, sep: true },
       { key: "node", icon: "node", sc: "N", label: "노드", live: true },
       { key: "link", icon: "link", sc: "L", label: "링크", live: true },
+      { key: "port", icon: "port", sc: "P", label: "포트", live: true },
       { key: "equipment", icon: "equipment", sc: "E", label: "설비", live: true },
-      { key: "delete", icon: "trash", sc: "Del", label: "삭제", live: false },
-      { key: "anchor", icon: "anchor", sc: "A", label: "앵커", live: false },
-      { key: "coordinate", icon: "coordinate", sc: "C", label: "좌표계", live: false },
+      { key: "delete", icon: "trash", sc: "Del", label: "삭제", live: false, sep: true },
+      { key: "coordinate", icon: "coordinate", sc: "C", label: "좌표계", live: false, sep: true },
       { key: "measure", icon: "measure", sc: "M", label: "측정", live: false },
     ];
     const tools = TOOLS.map(td => {
@@ -1164,6 +1157,8 @@ class Component extends DCLogic {
         _icon: this.icon(td.icon, 18),
         _onClick: disabled ? undefined : (() => this.setState({ tool: td.key, rightTab: td.key === "equipment" ? "overlay" : s.rightTab, instPicker: td.key === "equipment" })),
         _btn: "position:relative; width:36px; height:36px; padding:0; display:flex; align-items:center; justify-content:center; border-radius:7px; border:1px solid " + (active ? t.primary : "transparent") + "; background:" + (active ? (dark ? "rgba(66,165,245,.18)" : "rgba(21,101,192,.09)") : "transparent") + "; color:" + (disabled ? t.textFaint : (active ? t.primary : t.textMute)) + "; cursor:" + (disabled ? "not-allowed" : "pointer") + "; opacity:" + (disabled ? ".45" : "1") + ";",
+        sepBefore: !!td.sep,
+        _sepStyle: horizontalDock ? "flex:none; align-self:center; width:1px; height:22px; background:" + t.border + "; margin:0 3px;" : "flex:none; width:22px; height:1px; background:" + t.border + "; margin:3px auto;",
         _lockBadge: "position:absolute; bottom:0px; right:0px; width:12px; height:12px; border-radius:50%; background:" + (dark ? "#2a2f33" : "#fff") + "; color:" + t.textMute + "; display:flex; align-items:center; justify-content:center; border:1px solid " + t.border + ";",
       };
     });
@@ -1177,7 +1172,7 @@ class Component extends DCLogic {
       key: td.sc,
       _row: "display:flex; align-items:center; justify-content:space-between; gap:12px; padding:5px 0;",
       _label: "font-size:12px; color:" + (td.live ? t.text : t.textFaint) + ";",
-      _kbd: "flex:none; min-width:24px; text-align:center; padding:2px 6px; border-radius:4px; border:1px solid " + t.border + "; background:" + t.headBg + "; font-size:10.5px; font-weight:700; color:" + t.textMute + "; font-family:ui-monospace, SFMono-Regular, Menlo, monospace;",
+      _kbd: "flex:none; min-width:24px; text-align:center; padding:2px 6px; border-radius:4px; border:1px solid " + t.border + "; background:" + t.headBg + "; font-size:10.5px; font-weight:700; color:" + t.textMute + "; font-family:ui-monospace, SFMono-Regular, Menlo, Consolas, 'Cascadia Mono', monospace;",
     }));
 
     // ===== 레이어 =====
@@ -1201,7 +1196,7 @@ class Component extends DCLogic {
     });
 
     // ===== 객체 「사용」 = 설계값(ADR-068) — 존 · 노드 · 링크 · 설비 넷.
-    // 포트는 개체(기준정보)가 소유하므로 편집기에 설계값 토글이 없다.
+    // 포트는 「사용」만 배치가 덮는다(ADR-066 A3) — 개체 값과 다르면 기준값 줄.
     const objOff = s.objOff || { "link:5004": true };
     const isObjOff = (kind, id) => !!objOff[kind + ":" + id];
     const objKind = multi ? multi.kind : (s.selection && s.selection.kind !== "port" ? s.selection.kind : "");
@@ -1488,6 +1483,7 @@ class Component extends DCLogic {
     // 포트의 「사용」은 개체(기준정보)가 정한다 — 편집기는 읽는다(ADR-066 Amd 2)
     const portOff = s.portOff || { p2: true };
     const isPortOff = (id) => !!portOff[id];
+    const BASE_PORT_OFF = { p2: true };
     const portRows = eqRows.map(pt => {
       const on = selIds.indexOf(pt.id) !== -1;
       const ev = eff(pt);
@@ -1502,7 +1498,7 @@ class Component extends DCLogic {
         _row: "display:flex; align-items:center; gap:8px; height:32px; box-sizing:border-box; padding:0 10px; border-radius:6px; cursor:pointer; border:1px " + (off ? "dashed " + t.border : "solid " + (on ? t.primary : t.border)) + "; background:" + (on ? (dark ? "rgba(66,165,245,.16)" : "rgba(21,101,192,.08)") : (off ? "repeating-linear-gradient(-45deg, " + (dark ? "rgba(255,255,255,.05)" : "rgba(33,33,33,.045)") + " 0 3px, transparent 3px 7px), " + t.paper : t.paper)) + ";",
         _dirIcon: this.icon(DIR_ICON[dir], 13),
         _dirStyle: "display:flex; flex:none; color:" + (off ? t.textFaint : t.textMute) + ";",
-        _keyStyle: "flex:none; font-size:12px; font-weight:700; font-family:'SF Mono', 'Roboto Mono', Consolas, monospace; color:" + (off ? t.textFaint : t.text) + ";" + (off ? " text-decoration:line-through;" : ""),
+        _keyStyle: "flex:none; font-size:12px; font-weight:700; color:" + (off ? t.textFaint : t.text) + ";" + (off ? " text-decoration:line-through;" : ""),
         _aliasStyle: "flex:1; min-width:0; font-size:11.5px; font-weight:600; color:" + t.textMute + "; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;",
         _offStyle: "flex:none; font-size:10.5px; font-weight:700; color:" + t.textMute + "; white-space:nowrap;",
         _tailStyle: "flex:none; font-size:11px; font-weight:700; color:" + (ev.nodeId ? t.textMute : t.errInk) + "; white-space:nowrap; font-variant-numeric:tabular-nums;",
@@ -1721,7 +1717,9 @@ class Component extends DCLogic {
       pinIcon: this.icon("pin", 14),
       pinText: "min-width:0; overflow:hidden; text-overflow:ellipsis; font-size:12.5px; font-weight:600; color:" + t.text + "; white-space:nowrap;",
       pinAt: "color:" + t.textMute + "; font-weight:400;",
-      pinHash: "color:" + t.textMute + "; font-weight:400; font-family:ui-monospace, SFMono-Regular, Menlo, monospace;",
+      closeEditorBtn: "flex:none; height:30px; display:inline-flex; align-items:center; gap:5px; padding:0 10px; border:1px solid " + t.border + "; border-radius:4px; background:transparent; color:" + t.textMute + "; font:inherit; font-size:12.5px; font-weight:600; cursor:pointer;",
+      closeEditorIcon: this.icon("x", 14),
+      pinHash: "color:" + t.textMute + "; font-weight:400; font-family:ui-monospace, SFMono-Regular, Menlo, Consolas, 'Cascadia Mono', monospace;",
       chevronWrap: "display:flex; color:" + t.textMute + ";",
       chevronIcon: this.icon("chevron-down", 14),
       bgName: this.BG_NAME,
@@ -1746,7 +1744,7 @@ class Component extends DCLogic {
       changesEmpty: changeList.length === 0,
       changesScrim: "position:fixed; inset:0; z-index:39;",
       changesPop: "position:absolute; top:26px; right:0; z-index:40; width:290px; max-height:260px; overflow-y:auto; display:flex; flex-direction:column; gap:5px; padding:11px; border-radius:8px; background:" + t.paper + "; border:1px solid " + t.border + "; box-shadow:0 10px 28px rgba(0,0,0,.2);",
-      changesTitle: "font-size:11px; font-weight:700; color:" + t.textMute + "; text-transform:uppercase; letter-spacing:.04em;",
+      changesTitle: "font-size:11px; font-weight:700; color:" + t.textMute + "; letter-spacing:.04em;",
       changesEmptyStyle: "font-size:11.5px; color:" + t.textMute + ";",
 
       jumpOpen: !!s.jumpOpen,
@@ -1830,7 +1828,7 @@ class Component extends DCLogic {
       shortcuts: shortcuts,
       helpCard: "width:212px; padding:12px 14px 10px; border-radius:10px; background:" + t.paper + "; border:1px solid " + t.border + "; box-shadow:0 8px 24px rgba(0,0,0,.2);",
       helpHead: "display:flex; align-items:center; justify-content:space-between; gap:8px; margin-bottom:6px; padding-bottom:6px; border-bottom:1px solid " + t.borderSoft + ";",
-      helpTitle: "font-size:11.5px; font-weight:700; color:" + t.textMute + "; text-transform:uppercase; letter-spacing:.04em; white-space:nowrap;",
+      helpTitle: "font-size:11.5px; font-weight:700; color:" + t.textMute + "; letter-spacing:.04em; white-space:nowrap;",
       helpClose: "display:flex; color:" + t.textMute + "; cursor:pointer;",
 
       // 캔버스
@@ -1897,27 +1895,27 @@ class Component extends DCLogic {
       propPanel: "flex:none; width:348px; display:flex; flex-direction:column; gap:12px; padding:16px; background:" + t.paper + "; border-left:1px solid " + t.border + "; overflow-y:auto;",
       panelSeg: "display:flex; gap:3px; padding:3px; border-radius:7px; background:" + (dark ? "#262626" : "#eef0f2") + ";",
       // 배치 탭이 첫 탭이다 — 편집기는 등록된 개체를 놓는 곳이다(ADR-062)
-      segPlaceStyle: "flex:1; text-align:center; padding:6px 10px; font-size:12.5px; font-weight:600; border-radius:5px; cursor:pointer; " + (placeTab ? "background:" + t.primary + "; color:" + t.onPrimary + ";" : "color:" + t.textMute + ";"),
+      segPlaceStyle: "flex:1; text-align:center; padding:6px 10px; font-size:12.5px; font-weight:600; border-radius:5px; cursor:pointer; " + (placeTab ? "background:" + (dark ? "rgba(66,165,245,0.14)" : "rgba(21,101,192,0.08)") + "; color:" + t.primary + ";" : "color:" + t.textMute + ";"),
       setTabPlace: () => this.setState({ rightTab: "place" }),
       isPlaceTab: placeTab,
       placeHint: "고른 개체를 맵에서 클릭해 놓습니다 — 놓으면 그 개체의 포트가 그대로 따라옵니다",
       placeLockHint: "font-size:11px; font-weight:700; color:" + t.warnInk + ";",
       placeLockText: "이동 잠금이 켜져 있습니다 — 놓기는 되고, 놓인 개체를 옮기려면 툴바에서 풉니다",
       moveLocked: !!s.moveLock,
-      moveLockBtn: "flex:none; display:inline-flex; align-items:center; gap:5px; height:30px; padding:0 10px; border:1px solid " + (s.moveLock ? t.warn : t.border) + "; background:" + (s.moveLock ? (dark ? "rgba(255,183,77,.12)" : "rgba(239,108,0,.07)") : t.paper) + "; color:" + (s.moveLock ? t.warnInk : t.textMute) + "; border-radius:6px; font:inherit; font-size:11.5px; font-weight:700; cursor:pointer;",
+      moveLockBtn: "flex:none; display:inline-flex; align-items:center; gap:5px; height:30px; padding:0 10px; border:1px solid " + t.border + "; background:" + t.paper + "; color:" + t.textMute + "; border-radius:6px; font:inherit; font-size:11.5px; font-weight:700; cursor:pointer;",
       moveLockLabelStyle: "white-space:nowrap;",
       moveLockLabel: s.moveLock ? "이동 잠김" : "이동 가능",
       moveLockTip: s.moveLock ? "잠금을 풀면 놓인 개체를 드래그로 옮길 수 있습니다" : "잠그면 드래그 이동이 막힙니다",
       moveLockIcon: this.icon(s.moveLock ? "lock" : "lockOpen", 13),
       toggleMoveLock: () => this.setState(p2 => ({ moveLock: !p2.moveLock })),
-      segOverlayStyle: "flex:1; text-align:center; padding:6px 10px; font-size:12.5px; font-weight:600; border-radius:5px; cursor:pointer; " + (s.rightTab === "overlay" ? "background:" + t.primary + "; color:" + t.onPrimary + ";" : "color:" + t.textMute + ";"),
-      segTrafficStyle: "flex:1; text-align:center; padding:6px 10px; font-size:12.5px; font-weight:600; border-radius:5px; cursor:pointer; " + (s.rightTab === "traffic" ? "background:" + t.primary + "; color:" + t.onPrimary + ";" : "color:" + t.textMute + ";"),
+      segOverlayStyle: "flex:1; text-align:center; padding:6px 10px; font-size:12.5px; font-weight:600; border-radius:5px; cursor:pointer; " + (s.rightTab === "overlay" ? "background:" + (dark ? "rgba(66,165,245,0.14)" : "rgba(21,101,192,0.08)") + "; color:" + t.primary + ";" : "color:" + t.textMute + ";"),
+      segTrafficStyle: "flex:1; text-align:center; padding:6px 10px; font-size:12.5px; font-weight:600; border-radius:5px; cursor:pointer; " + (s.rightTab === "traffic" ? "background:" + (dark ? "rgba(66,165,245,0.14)" : "rgba(21,101,192,0.08)") + "; color:" + t.primary + ";" : "color:" + t.textMute + ";"),
       setTabOverlay: () => this.setState({ rightTab: "overlay" }),
       setTabTraffic: () => this.setState({ rightTab: "traffic" }),
       isOverlayTab: s.rightTab === "overlay",
       instEmpty: false,
       isTrafficTab: s.rightTab === "traffic",
-      propHead: "font-size:11px; font-weight:700; color:" + t.textMute + "; text-transform:uppercase; letter-spacing:.04em;",
+      propHead: "font-size:11px; font-weight:700; color:" + t.textMute + "; letter-spacing:.04em;",
       rbacInlineCaption: "display:flex; align-items:center; gap:6px; font-size:12px; color:" + t.textMute + "; background:" + t.headBg + "; border:1px solid " + t.border + "; border-radius:6px; padding:8px 10px;",
       propCard: "display:flex; flex-direction:column; gap:11px; padding:14px; border:1px solid " + t.border + "; border-radius:8px; background:" + t.cardBg + ";",
       propKindChip: chip(dark ? "rgba(66,165,245,.16)" : "rgba(21,101,192,.10)", t.primary),
@@ -1951,7 +1949,7 @@ class Component extends DCLogic {
       fLabel: "flex:none; width:84px; font-size:11.5px; font-weight:600; color:" + t.textMute + "; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;",
       fLabelSub: "flex:1; min-width:0; font-size:11px; font-weight:600; color:" + t.textMute + "; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;",
       fInput: "flex:1; min-width:0; box-sizing:border-box; height:30px; padding:0 9px; text-align:right; border:1px solid " + t.border + "; border-radius:5px; background:" + (isReadonly ? t.headBg : t.paper) + "; font:inherit; font-size:12px; font-weight:700; color:" + t.text + "; font-variant-numeric:tabular-nums; outline:none;",
-      fInputMono: "flex:1; min-width:0; box-sizing:border-box; height:30px; padding:0 9px; text-align:right; border:1px solid " + t.border + "; border-radius:5px; background:" + (isReadonly ? t.headBg : t.paper) + "; font-family:'SF Mono', 'Roboto Mono', Consolas, monospace; font-size:12px; font-weight:600; color:" + t.text + "; outline:none;",
+      fInputMono: "flex:1; min-width:0; box-sizing:border-box; height:30px; padding:0 9px; text-align:right; border:1px solid " + t.border + "; border-radius:5px; background:" + (isReadonly ? t.headBg : t.paper) + "; font-family:ui-monospace, SFMono-Regular, Menlo, Consolas, 'Cascadia Mono', monospace; font-size:12px; font-weight:600; color:" + t.text + "; outline:none;",
       fRead: "flex:1; min-width:0; text-align:right; padding-right:9px; font-size:12px; font-weight:700; color:" + t.text + "; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; font-variant-numeric:tabular-nums;",
       fReadDim: "flex:1; min-width:0; text-align:right; padding-right:9px; font-size:12px; font-weight:600; color:" + t.textMute + "; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; font-variant-numeric:tabular-nums;",
       fReadWarn: "flex:none; text-align:right; padding-right:9px; font-size:11.5px; font-weight:700; color:" + t.warnInk + "; font-variant-numeric:tabular-nums;",
@@ -2069,7 +2067,7 @@ class Component extends DCLogic {
       protoRow: "display:flex; align-items:center; gap:6px;",
       toOverNote: "font-size:11.5px; font-weight:700; color:" + (selPort && Object.keys(portToOverOf(selPort)).length ? t.warnInk : t.textMute) + ";",
       sectionHead: "display:flex; align-items:center; gap:8px; margin-top:4px; padding-top:11px; border-top:1px solid " + t.borderSoft + ";",
-      sectionTitle: "font-size:11.5px; font-weight:700; color:" + t.textMute + "; text-transform:uppercase; letter-spacing:.04em;",
+      sectionTitle: "font-size:11.5px; font-weight:700; color:" + t.textMute + "; letter-spacing:.04em;",
       sectionMeta: "margin-left:auto; font-size:11px; font-weight:600; color:" + t.textMute + ";",
       protoOn: !!(selPort && portProtoRef(selPort)),
       // 규약 · 타임아웃은 개체가 든다(ADR-063 Amendment 1) — 편집기는 읽는다
@@ -2184,7 +2182,7 @@ class Component extends DCLogic {
       portListWrap: "display:flex; flex-direction:column; gap:4px; max-height:236px; overflow-y:auto;",
       subCard: "display:flex; flex-direction:column; gap:9px; padding:11px; border-radius:7px; border:1px solid " + t.border + "; background:" + (dark ? "rgba(255,255,255,.03)" : "#f7f9fa") + ";",
       scopeHead: "display:flex; align-items:center; gap:8px; margin-top:2px; padding-top:9px; border-top:1px solid " + t.borderSoft + ";",
-      scopeTitle: "font-size:11px; font-weight:700; color:" + t.textMute + "; text-transform:uppercase; letter-spacing:.04em;",
+      scopeTitle: "font-size:11px; font-weight:700; color:" + t.textMute + "; letter-spacing:.04em;",
       portHeadText: selPortsList.length === 1 ? selPortsList[0].label : selPortsList.length + "개 선택",
       portAliasText: selPort ? ((this.PORT_ALIASES || {})[selPort.id] || "—") : "",
       portOffPh: multiSel ? "여러 값" : "0",
@@ -2272,6 +2270,21 @@ class Component extends DCLogic {
         });
       },
       portUseKnob: "width:15px; height:15px; border-radius:50%; background:#fff;",
+      // ADR-066 A3 — 포트 「사용」만 배치가 덮는다. 개체 값과 다를 때만 한 줄
+      portBaseDiff: selPortsList.some(p => isPortOff(p.id) !== !!BASE_PORT_OFF[p.id]),
+      portBaseText: "설비 기준정보는 「" + (selPortsList.length && BASE_PORT_OFF[selPortsList[0].id] ? "사용 안 함" : "사용") + "」입니다",
+      portBaseRow: "display:flex; align-items:center; gap:8px; padding:6px 9px; border-radius:5px; background:" + (dark ? "rgba(255,183,77,0.12)" : "rgba(245,124,0,0.10)") + ";",
+      portBaseTextStyle: "flex:1; min-width:0; font-size:11.5px; font-weight:600; color:" + t.warnInk + ";",
+      portBaseBtn: "flex:none; background:transparent; border:none; padding:0 2px; font:inherit; font-size:11.5px; font-weight:700; color:" + t.warnInk + "; cursor:" + (isReadonly ? "not-allowed" : "pointer") + "; text-decoration:underline; text-underline-offset:2px;",
+      onPortBaseReset: () => {
+        if (isReadonly) return;
+        const ids = (s.selPortIds || []).slice();
+        this.setState(p2 => {
+          const next = Object.assign({}, p2.portOff || {});
+          ids.forEach(id => { if (BASE_PORT_OFF[id]) next[id] = true; else delete next[id]; });
+          return { portOff: next };
+        });
+      },
       portOffXVal: (function () { const v = commonOf(p => Math.round(eff(p).ox * 1000)); return v === null || v === "__mixed" ? "" : String(v); })(),
       portOffYVal: (function () { const v = commonOf(p => Math.round(eff(p).oy * 1000)); return v === null || v === "__mixed" ? "" : String(v); })(),
       portOffZVal: (function () { const v = commonOf(p => Math.round(eff(p).oz)); return v === null || v === "__mixed" ? "" : String(v); })(),
@@ -2307,7 +2320,7 @@ class Component extends DCLogic {
           name: n.id,
           _style: "display:flex; align-items:center; justify-content:space-between; gap:8px; padding:8px 10px; cursor:pointer; border-bottom:1px solid " + t.borderSoft + "; background:" + (on ? (dark ? "rgba(66,165,245,.12)" : "rgba(21,101,192,.06)") : "transparent") + ";",
           _nameStyle: "font-size:12.5px; font-weight:600; color:" + (on ? t.primary : t.text) + ";",
-          _idStyle: "font-size:11px; color:" + t.textMute + "; font-family:ui-monospace, SFMono-Regular, Menlo, monospace;",
+          _idStyle: "font-size:11px; color:" + t.textMute + ";",
           _onClick: () => { applyToSelection({ nodeId: n.id }); this.setState({ nodeQuery: "" }); },
         };
       }),
@@ -2350,7 +2363,7 @@ class Component extends DCLogic {
         return {
           label: DIR_LABEL[k],
           _icon: this.icon(DIR_ICON[k], 12),
-          _style: "flex:1; display:flex; align-items:center; justify-content:center; gap:4px; padding:6px 4px; font-size:11.5px; font-weight:700; border-radius:4px; cursor:" + (isReadonly ? "not-allowed" : "pointer") + "; " + (on ? "background:" + t.primary + "; color:" + t.onPrimary + ";" : "color:" + t.textMute + ";"),
+          _style: "flex:1; display:flex; align-items:center; justify-content:center; gap:4px; padding:6px 4px; font-size:11.5px; font-weight:700; border-radius:4px; cursor:" + (isReadonly ? "not-allowed" : "pointer") + "; " + (on ? "background:" + (dark ? "rgba(66,165,245,0.14)" : "rgba(21,101,192,0.08)") + "; color:" + t.primary + ";" : "color:" + t.textMute + ";"),
           _iconStyle: "display:flex;",
           _onClick: () => applyToSelection({ dir: k }),
         };
@@ -2398,12 +2411,12 @@ class Component extends DCLogic {
       trashIcon: this.icon("trash", 14),
 
       trafficCard: "display:flex; flex-direction:column; gap:6px; padding:16px; border:1px solid " + (dark ? "rgba(38,166,154,.4)" : "rgba(0,137,123,.35)") + "; border-left:3px solid " + t.secondary + "; border-radius:8px; background:" + (dark ? "rgba(38,166,154,.06)" : "rgba(0,137,123,.03)") + ";",
-      trafficEyebrow: "font-size:11.5px; font-weight:600; color:" + t.secondary + "; text-transform:uppercase; letter-spacing:.03em;",
+      trafficEyebrow: "font-size:11.5px; font-weight:600; color:" + t.secondary + "; letter-spacing:.03em;",
       trafficTitle: "font-size:15px; font-weight:600; color:" + t.text + "; display:flex; align-items:center; gap:9px;",
       trafficSub: "font-size:12.5px; line-height:1.6; color:" + t.textMute + ";",
       ruleTag: chip(t.chipBg, t.chipText),
       policyPendingCard: "display:flex; flex-direction:column; gap:5px; padding:16px; border:1px dashed " + t.border + "; border-radius:9px; background:transparent;",
-      policyPendingEyebrow: "font-size:11.5px; font-weight:600; color:" + t.textMute + "; text-transform:uppercase; letter-spacing:.03em;",
+      policyPendingEyebrow: "font-size:11.5px; font-weight:600; color:" + t.textMute + "; letter-spacing:.03em;",
       policyPendingTitle: "font-size:13px; font-weight:600; color:" + t.textMute + ";",
 
       // 상태바

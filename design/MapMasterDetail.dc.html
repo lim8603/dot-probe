@@ -78,7 +78,6 @@
       <div style="{{ phWrap }}">
         <div style="{{ phIcon }}">{{ phIconEl }}</div>
         <div style="{{ phTitle }}">배경을 선택하세요</div>
-        <div style="{{ phSub }}">왼쪽 목록에서 배경을 선택하면 미리보기, 좌표계, 버전 계열을 확인할 수 있습니다.</div>
       </div>
     </sc-if>
 
@@ -532,7 +531,7 @@ class Component extends DCLogic {
       _onDel: (e) => { e.stopPropagation(); if ((m.solutions || []).length) return; this.setState(p => ({ deleted: Object.assign({}, p.deleted, { [m.id]: true }), selected: p.selected === m.id ? null : p.selected })); },
     }));
 
-    const headCell = "font-size:11.5px; font-weight:600; color:" + t.textFaint + "; text-transform:uppercase; letter-spacing:.03em;";
+    const headCell = "font-size:11.5px; font-weight:600; color:" + t.textFaint + "; letter-spacing:.03em;";
     const arrow = (active) => "font-size:10px; color:" + (active ? t.primary : "transparent") + ";";
     const pagerBtn = (enabled) => "width:28px; height:28px; border-radius:4px; border:1px solid " + t.border + "; background:" + t.paper + "; color:" + (enabled ? t.text : t.textFaint) + "; font-size:16px; line-height:1; cursor:" + (enabled ? "pointer" : "default") + "; display:flex; align-items:center; justify-content:center;";
     const bEnd = Math.min(bStart + PAGE, sorted.length);
@@ -592,18 +591,18 @@ class Component extends DCLogic {
       uploadIcon: this.icon("upload", 13),
       refTable: "flex:1; display:flex; flex-direction:column; min-height:120px; border:1px solid " + t.border + "; border-radius:7px; overflow:hidden; background:" + t.paper + ";",
       refHeadRow: "display:grid; grid-template-columns:minmax(0,1fr) 62px 58px; gap:8px; padding:8px 12px; background:" + t.headBg + "; border-bottom:1px solid " + t.border + "; flex:none;",
-      refTh: "font-size:10.5px; font-weight:700; color:" + t.textFaint + "; text-transform:uppercase; letter-spacing:.03em;",
-      refThC: "font-size:10.5px; font-weight:700; color:" + t.textFaint + "; text-transform:uppercase; letter-spacing:.03em; text-align:center;",
-      refThR: "font-size:10.5px; font-weight:700; color:" + t.textFaint + "; text-transform:uppercase; letter-spacing:.03em; text-align:right;",
+      refTh: "font-size:10.5px; font-weight:700; color:" + t.textFaint + "; letter-spacing:.03em;",
+      refThC: "font-size:10.5px; font-weight:700; color:" + t.textFaint + "; letter-spacing:.03em; text-align:center;",
+      refThR: "font-size:10.5px; font-weight:700; color:" + t.textFaint + "; letter-spacing:.03em; text-align:right;",
       refRow: "display:grid; grid-template-columns:minmax(0,1fr) 62px 58px; gap:8px; align-items:center; padding:9px 12px; border-bottom:1px solid " + t.borderSoft + "; flex:none;",
       refEmptyBox: "flex:1; display:flex; align-items:center; justify-content:center; padding:26px 12px; text-align:center; font-size:12.5px; font-weight:600; color:" + t.textFaint + ";",
       refRows: refRows,
       refEmpty: !!sel && refRows.length === 0,
-      srcOptions: [{ k: "file", label: "파일" }, { k: "blank", label: "빈 배경" }].map(o => ({
+      srcOptions: [{ k: "blank", label: "빈 것에서 시작" }, { k: "file", label: "파일에서 가져오기" }].map(o => ({
         label: o.label,
         _onClick: () => this.setState({ addSrc: o.k }),
         _style: "flex:1; text-align:center; padding:7px 12px; border-radius:5px; font-size:12.5px; font-weight:700; cursor:pointer; border:1px solid " +
-          ((s.addSrc || "file") === o.k ? t.primary : t.border) + "; color:" + ((s.addSrc || "file") === o.k ? "#fff" : t.textMute) + "; background:" + ((s.addSrc || "file") === o.k ? t.primary : "transparent") + ";",
+          ((s.addSrc || "file") === o.k ? t.primary : t.border) + "; color:" + ((s.addSrc || "file") === o.k ? t.primary : t.textMute) + "; background:" + ((s.addSrc || "file") === o.k ? (dark ? "rgba(66,165,245,0.14)" : "rgba(21,101,192,0.08)") : "transparent") + ";",
       })),
       srcSeg: "display:flex; align-items:center; gap:8px;",
       srcIsFile: (s.addSrc || "file") === "file",
@@ -620,9 +619,7 @@ class Component extends DCLogic {
       sizeW: s.sizeW || "", onSizeW: (e) => this.setState({ sizeW: e.target.value.replace(/[^0-9.]/g, "") }),
       sizeH: s.sizeH || "", onSizeH: (e) => this.setState({ sizeH: e.target.value.replace(/[^0-9.]/g, "") }),
       sizeInputStyle: "width:100%; min-width:0; box-sizing:border-box; height:34px; padding:0 9px; border-radius:0; border:1px solid " + t.border + "; border-left:none; border-right:none; background:" + ((s.addSrc || "file") === "file" ? t.headBg : t.paper) + "; color:" + ((s.addSrc || "file") === "file" ? t.textMute : t.text) + "; font:inherit; font-size:13.5px; text-align:right; font-variant-numeric:tabular-nums; outline:none;",
-      addFootNote: (s.addSrc || "file") === "file"
-        ? "파일을 고르면 레이어 매핑 · 발행 단계로 이어집니다"
-        : "추가하면 빈 v1 로 시작합니다",
+      addFootNote: "",
       addPrimaryLabel: (s.addSrc || "file") === "file" ? "다음" : "추가",
       onAddNext: () => {
         if ((s.addSrc || "file") === "file") { this.setState({ addOpen: false, importOpen: true }); return; }
@@ -647,7 +644,7 @@ class Component extends DCLogic {
       guideCloseBtn: "width:26px; height:26px; padding:0; display:flex; align-items:center; justify-content:center; border-radius:4px; border:1px solid " + t.border + "; background:" + t.paper + "; color:" + t.textMute + "; font-size:12px; cursor:pointer;",
       guideBody: "flex:1; overflow:auto; padding:16px 18px 22px; display:flex; flex-direction:column; gap:18px;",
       guideSec: "display:flex; flex-direction:column; gap:5px;",
-      guideSecTitle: "font-size:11.5px; font-weight:700; color:" + t.textFaint + "; text-transform:uppercase; letter-spacing:.03em;",
+      guideSecTitle: "font-size:11.5px; font-weight:700; color:" + t.textFaint + "; letter-spacing:.03em;",
       guideSecBody: "font-size:13px; color:" + t.textMute + "; line-height:1.7;",
       guideSections: [
         { title: "배경과 버전", body: "배경은 하나이고 발행 버전이 여럿이다. 편집기에서 고친 결과를 발행하면 새 버전이 서고 옛 버전은 그대로 남는다." },
@@ -664,7 +661,7 @@ class Component extends DCLogic {
       searchIconWrap: "position:absolute; left:9px; top:50%; transform:translateY(-50%); pointer-events:none; color:" + t.textFaint + "; display:flex;",
       query: s.query || "",
       onQuery: (e) => this.setState({ query: e.target.value, bgPage: 0 }),
-      filterLabel: "font-size:11.5px; font-weight:600; color:" + t.textFaint + "; text-transform:uppercase; letter-spacing:.03em; flex:none;",
+      filterLabel: "font-size:11.5px; font-weight:600; color:" + t.textFaint + "; letter-spacing:.03em; flex:none;",
       filterCtrlWrap: "position:relative; flex:1; min-width:0; max-width:260px;",
       filterSelect: "width:100%; box-sizing:border-box; height:30px; padding:0 26px 0 28px; border-radius:4px; border:1px solid " + t.border + "; background:" + t.paper + "; color:" + t.text + "; font:inherit; font-size:12.5px; appearance:none; -webkit-appearance:none; cursor:pointer; outline:none;",
       filterSearchIcon: "position:absolute; left:9px; top:50%; transform:translateY(-50%); pointer-events:none; color:" + t.textFaint + "; display:flex;",
@@ -805,7 +802,7 @@ class Component extends DCLogic {
       propsCol: "width:100%;",
       propCard: "display:grid; grid-template-columns:repeat(3, minmax(0,1fr)); gap:16px 20px; padding:14px 20px; border:1px solid " + t.border + "; border-radius:8px; background:" + t.cardBg + "; margin-bottom:18px;",
       propRow: "display:flex; flex-direction:column; gap:4px; min-width:0;",
-      propLabel: "font-size:11.5px; font-weight:600; color:" + t.textMute + "; text-transform:uppercase; letter-spacing:.03em;",
+      propLabel: "font-size:11.5px; font-weight:600; color:" + t.textMute + "; letter-spacing:.03em;",
       propValue: "font-size:14px; font-weight:500; color:" + t.text + "; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;",
       propDivider: "height:1px; background:" + t.border + "; margin:2px 0;",
 
@@ -832,7 +829,7 @@ class Component extends DCLogic {
       onRefs: tab === "refs",
       verTabWrap: "flex:1; min-height:0; overflow-y:auto; padding:16px 20px 20px;",
       verHeadRow: "display:grid; grid-template-columns:68px 98px 74px minmax(0,1fr) 42px 146px; gap:10px; align-items:center; padding:10px 14px; background:" + t.headBg + "; border:1px solid " + t.border + "; border-radius:6px 6px 0 0;",
-      verTh: "font-size:10.5px; font-weight:700; color:" + t.textFaint + "; text-transform:uppercase; letter-spacing:.03em;",
+      verTh: "font-size:10.5px; font-weight:700; color:" + t.textFaint + "; letter-spacing:.03em;",
       verThC: "font-size:10.5px; font-weight:700; color:" + t.textFaint + "; text-align:center;",
       verThR: "",
       verVerCell: "display:flex; align-items:center; gap:6px; min-width:0;",
@@ -856,7 +853,7 @@ class Component extends DCLogic {
       doRevert: () => this.setState({ revertOpen: false, tab: "versions" }),
       vTableHead: "display:grid; grid-template-columns:minmax(0,0.6fr) minmax(0,0.9fr) minmax(0,1.6fr) minmax(0,1fr) minmax(0,1fr) 62px; gap:8px; padding:10px 14px; background:" + t.headBg + "; border:1px solid " + t.border + "; border-radius:6px 6px 0 0;",
       vDateCell: "font-size:13px; color:" + t.textMute + "; font-variant-numeric:tabular-nums;",
-      hashText: "font-size:12.5px; color:" + t.textFaint + "; font-family:ui-monospace, SFMono-Regular, Menlo, monospace;",
+      hashText: "font-size:12.5px; color:" + t.textFaint + "; font-family:ui-monospace, SFMono-Regular, Menlo, Consolas, 'Cascadia Mono', monospace;",
 
       sectionHead2: "display:flex; align-items:center; gap:9px; margin-bottom:12px;",
 

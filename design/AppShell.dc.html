@@ -31,7 +31,7 @@
       </div>
       <div style="display:flex; align-items:center; gap:8px;">
         <button style="{{ iconBtn }}" onClick="{{ toggleTheme }}" title="{{ ttTheme }}">{{ themeIcon }}</button>
-        <button style="{{ iconBtn }}" title="{{ ttAlerts }}">{{ bellIcon }}</button>
+        <button style="{{ bellBtn }}" title="{{ ttAlerts }}" onClick="{{ onBell }}">{{ bellIcon }}<sc-if value="{{ bellHasBadge }}" hint-placeholder-val="{{ false }}"><span style="{{ bellBadge }}">{{ bellCount }}</span></sc-if></button>
         <button style="{{ langBtn }}" onClick="{{ toggleLang }}" title="{{ ttLang }}">{{ globeIcon }}<span>{{ lang }}</span></button>
         <div style="{{ avatar }}">KO</div>
       </div>
@@ -322,6 +322,12 @@
                           <span style="{{ popupIconMute }}">{{ popupRouteIcon }}</span>
                           <span style="{{ popupRowLabel }}">{{ txDest }}</span>
                           <span style="{{ popupRowValueEnd }}">{{ selDestText }}</span>
+                        </div>
+                      </sc-if>
+                      <sc-if value="{{ selRobotHasAlarm }}" hint-placeholder-val="{{ false }}">
+                        <div style="{{ popupAlarmRow }}">
+                          <span style="{{ popupAlarmGrade }}">{{ selRobotAlarmGrade }}</span>
+                          <span style="{{ popupAlarmMsg }}">{{ selRobotAlarmMsg }}</span>
                         </div>
                       </sc-if>
                       <div style="{{ popupRow }}">
@@ -777,7 +783,6 @@
               <div style="{{ ordFieldCol }}">
                 <label style="{{ ordLabelRow }}">
                   <span style="{{ ordLabel }}">{{ txOrdDest }}</span>
-                  <span style="{{ ordPendingTag }}">{{ txOrdPending }}</span>
                 </label>
                 <div style="{{ ordSelWrap }}">
                   <select style="{{ ordSelect }}" onChange="{{ onOrdDest }}">
@@ -830,7 +835,6 @@
               <div style="{{ ordFieldCol }}">
                 <label style="{{ ordLabelRow }}">
                   <span style="{{ ordLabel }}">{{ txOrdLeg }}</span>
-                  <span style="{{ ordPendingTag }}">{{ txOrdPending }}</span>
                 </label>
                 <div style="{{ ordLegRow }}">
                   <div style="{{ ordSelWrap }}">
@@ -900,7 +904,6 @@
                     <span style="{{ ordSlotHeadName }}">{{ ordTplName }}</span>
                     <span style="{{ ordCountBadge }}">{{ ordSlotCount }}</span>
                     <span style="{{ ordRobotSpacer }}"></span>
-                    <span style="{{ ordPendingTag }}">{{ txOrdPending }}</span>
                   </div>
                   <div style="{{ ordSlotList }}">
                     <sc-for list="{{ ordSlotRows }}" as="sl" hint-placeholder-count="3">
@@ -953,7 +956,7 @@
 class Component extends DCLogic {
   constructor(props) {
     super(props);
-    this.state = { view: props.startView || "control", dark: props.dark === true, lang: "KO", liveSel: "1f", navCollapsed: false, viewHistory: [props.startView || "control"], historyIndex: 0, feedFilter: "all", statusFilter: null, selectedRobotIdx: props.selectedRobot === false ? null : 3, readAlarmIds: { al3: true }, layerMenuOpen: false, layers: { graph: props.routeGraphVisible !== false },
+    this.state = { view: props.startView || "control", dark: props.dark === true, lang: "KO", liveSel: "1f", navCollapsed: false, viewHistory: [props.startView || "control"], historyIndex: 0, feedFilter: "all", statusFilter: null, selectedRobotIdx: props.selectedRobot === false ? null : 3, readAlarmIds: { al3: true }, layerMenuOpen: false, layers: { graph: props.routeGraphVisible !== false, ports: false },
       rw: { mode: props.rewindMode || "live", t: props.rewindMode === "live" || !props.rewindMode ? 600 : 370, speed: 2 }, tipEvent: props.eventTooltip === true ? 4 : null, panelOpen: props.panelCollapsed !== true,
       ordDlg: !!props.orderDialog && props.orderDialog !== "off",
       ordKind: (props.orderDialog && props.orderDialog !== "off") ? props.orderDialog : "sw", ordLine: "", ordVer: "", ordTargets: [], ordSerial: "", ordRejects: [], ordNotice: "",
@@ -1059,10 +1062,10 @@ class Component extends DCLogic {
     // ---- 운반 · 이동 · 작업 주문 (TASK-060 Q2 / #176) ----
     // 지점 조회 원천이 아직 계약에 없다 → 화면은 존·설비를 한 목록으로 섞어 보여주고 `*` 로 표시한다.
     this.POINTS = [
-      { id: "ZA", name: "피킹 A", en: "Picking A", kind: "존", kindEn: "Zone" },
-      { id: "ZC", name: "검수", en: "Inspection", kind: "존", kindEn: "Zone" },
-      { id: "ZM", name: "중앙 버퍼", en: "Center buffer", kind: "존", kindEn: "Zone" },
-      { id: "ZB", name: "적재 B", en: "Loading B", kind: "존", kindEn: "Zone" },
+      { id: "ZA", name: "피킹 A", en: "Picking A", kind: "영역", kindEn: "Area" },
+      { id: "ZC", name: "검수", en: "Inspection", kind: "영역", kindEn: "Area" },
+      { id: "ZM", name: "중앙 버퍼", en: "Center buffer", kind: "영역", kindEn: "Area" },
+      { id: "ZB", name: "적재 B", en: "Loading B", kind: "영역", kindEn: "Area" },
       { id: "C2", name: "충전기 C2", en: "Charger C2", kind: "설비", kindEn: "Equipment" },
       { id: "C4", name: "충전기 C4", en: "Charger C4", kind: "설비", kindEn: "Equipment" },
       { id: "DR1", name: "도어 DR-1", en: "Door DR-1", kind: "설비", kindEn: "Equipment" },
@@ -1159,11 +1162,12 @@ class Component extends DCLogic {
     ];
     this.LAYER_DEFS = [
       { key: "bg", label: "배경 타일" },
-      { key: "zones", label: "존" },
+      { key: "zones", label: "영역" },
       { key: "graph", label: "라우트 그래프" },
       { key: "equip", label: "설비" },
       { key: "robots", label: "로봇" },
       { key: "path", label: "경로 · 궤적" },
+      { key: "ports", label: "포트" },
     ];
     this.EN = {
       "운영": "Operations", "솔루션": "Solutions", "시뮬레이션": "Simulation", "기준정보": "Master data", "시스템": "System", "설정": "Settings",
@@ -1205,7 +1209,7 @@ class Component extends DCLogic {
       "Transport 임무": "Transport mission", "Move 주문 · P2": "Move order · P2",
       "통신 두절 · 알람": "Comms loss · alarm", "Transport 임무 · ZB": "Transport mission · ZB",
       "충전기 C3 점유": "Charger C3 occupied",
-      "배경 타일": "Base tiles", "존": "Zones", "라우트 그래프": "Route graph", "경로 · 궤적": "Path · trail",
+      "배경 타일": "Base tiles", "존": "Zones", "영역": "Areas", "포트": "Ports", "라우트 그래프": "Route graph", "경로 · 궤적": "Path · trail",
       "전체": "All", "주문": "Orders", "임무": "Missions", "알람": "Alarms",
       "새 항목 추가": "Add item", "주문 추가": "Add order", "임무 추가": "Add mission", "로봇 등록": "Register robot", "모두 읽음": "Mark all read",
       "피드 내보내기": "Export feed", "표시 항목 설정": "Configure columns", "모두 읽음 처리": "Mark all as read",
@@ -2058,7 +2062,7 @@ class Component extends DCLogic {
       const ic = key === "critical" ? "x-circle" : key === "warning" ? "alert-triangle" : "info";
       return {
         badge: tx(a.label), time: isLive ? a.time : clock(playT), robot: tx(a.robot), msg: tx(a.msg), contract: tx(a.contract || ""),
-        _hasContract: !!a.contract,
+        _hasContract: false,
         _style: "display:flex; align-items:center; gap:9px; padding:0 14px;" + (leaving
           ? " position:absolute; left:0; right:0; top:-13px; opacity:.34;"
           : stripMulti ? " position:absolute; left:0; right:0; top:12px;" : " height:100%;"),
@@ -2365,6 +2369,12 @@ class Component extends DCLogic {
       iconBtn: "width:36px; height:36px; display:flex; align-items:center; justify-content:center; border:none; background:transparent; color:" + t.textMute + "; border-radius:8px; cursor:pointer;",
       themeIcon: this.iconEl(dark ? "sun" : "moon", 19),
       bellIcon: this.iconEl("bell", 19),
+      // 앱바 벨 = 관제 활성 알람 수 → 운영 현황 알람 「활성」
+      bellBtn: "position:relative; width:36px; height:36px; display:flex; align-items:center; justify-content:center; border:none; background:transparent; color:" + t.textMute + "; border-radius:8px; cursor:pointer;",
+      bellHasBadge: activeAlarms.length > 0,
+      bellCount: String(activeAlarms.length),
+      bellBadge: "position:absolute; top:3px; right:2px; min-width:16px; height:16px; padding:0 4px; box-sizing:border-box; border-radius:8px; display:flex; align-items:center; justify-content:center; font-size:10px; font-weight:700; background:" + t.error + "; color:" + t.onError + ";",
+      onBell: () => this.setState({ view: "control", feedFilter: "alarm", statusFilter: "active", panelOpen: true }),
       avatar: "width:32px; height:32px; border-radius:50%; background:" + (dark ? "#333" : "#e3f2fd") + "; color:" + t.primary + "; display:flex; align-items:center; justify-content:center; font-size:12px; font-weight:700; margin-left:4px;",
 
       body: "flex:1; display:flex; min-height:0;",
@@ -2372,7 +2382,7 @@ class Component extends DCLogic {
       sideNav: "width:" + (navCollapsed ? "64px" : "240px") + "; flex:none; display:flex; flex-direction:column; border-right:1px solid " + t.border + "; background:" + t.sideNav + "; transition:width .15s ease; overflow:hidden;",
       navScroll: "flex:1; min-height:0; padding:0 0 14px; overflow-y:auto; overflow-x:hidden;",
       groups: groups,
-      groupLabel: "position:sticky; top:0; z-index:2; background:" + t.sideNav + "; font-size:11px; font-weight:700; color:" + t.textFaint + "; text-transform:uppercase; letter-spacing:.06em; padding:14px 20px 6px; white-space:nowrap; " + (navCollapsed ? "display:none;" : "display:block;"),
+      groupLabel: "position:sticky; top:0; z-index:2; background:" + t.sideNav + "; font-size:11px; font-weight:700; color:" + t.textFaint + "; letter-spacing:.06em; padding:14px 20px 6px; white-space:nowrap; " + (navCollapsed ? "display:none;" : "display:block;"),
       navFooter: "display:flex; align-items:center; gap:4px; justify-content:" + (navCollapsed ? "center" : "flex-start") + "; height:52px; padding:0 " + (navCollapsed ? "0" : "14px") + "; border-bottom:1px solid " + t.border + "; flex:none; box-sizing:border-box;",
       toggleBtnStyle: "display:flex; align-items:center; justify-content:center; width:30px; height:30px; flex:none; border-radius:6px; color:" + t.textMute + "; cursor:pointer;",
       collapseIconEl: this.iconEl("sidebar-toggle", 17),
@@ -2385,7 +2395,7 @@ class Component extends DCLogic {
       navTipSection: navTip ? navTip.section : "",
       navTipStyle: "position:fixed; z-index:60; top:" + (navTip ? navTip.top : 0) + "px; left:" + (navTip ? navTip.left : 0) + "px; transform:translateY(-50%); display:flex; flex-direction:column; gap:1px; padding:7px 11px 8px; border-radius:8px; pointer-events:none; background:" + (dark ? "#f4f6f8" : "#1e2430") + "; box-shadow:0 6px 20px rgba(15,23,42," + (dark ? ".5" : ".22") + ");",
       navTipArrow: "position:absolute; left:-4px; top:50%; width:8px; height:8px; transform:translateY(-50%) rotate(45deg); border-radius:2px; background:" + (dark ? "#f4f6f8" : "#1e2430") + ";",
-      navTipSectionStyle: "font-size:10px; font-weight:700; letter-spacing:.05em; text-transform:uppercase; white-space:nowrap; color:" + (dark ? "rgba(30,36,48,.68)" : "rgba(255,255,255,.74)") + ";",
+      navTipSectionStyle: "font-size:10px; font-weight:700; letter-spacing:.05em; white-space:nowrap; color:" + (dark ? "rgba(30,36,48,.68)" : "rgba(255,255,255,.74)") + ";",
       navTipLabelStyle: "font-size:12.5px; font-weight:600; white-space:nowrap; color:" + (dark ? "#1e2430" : "#ffffff") + ";",
       showNavExtras: !navCollapsed,
       backBtnStyle: "display:flex; align-items:center; justify-content:center; width:30px; height:30px; flex:none; border-radius:6px; color:" + (canGoBack ? t.textMute : t.textFaint) + "; opacity:" + (canGoBack ? "1" : ".4") + "; cursor:" + (canGoBack ? "pointer" : "default") + ";",
@@ -2439,7 +2449,7 @@ class Component extends DCLogic {
       isPlaceholder: wired.indexOf(s.view) === -1,
 
       liveBar: "position:relative; display:flex; flex-wrap:wrap; align-items:center; gap:16px; row-gap:10px; padding:12px 28px; border-bottom:1px solid " + t.border + "; background:" + t.shell + "; flex:none;",
-      liveBarLabel: "font-size:11.5px; font-weight:700; color:" + t.textFaint + "; text-transform:uppercase; letter-spacing:.05em; flex:none; white-space:nowrap;",
+      liveBarLabel: "font-size:11.5px; font-weight:700; color:" + t.textFaint + "; letter-spacing:.05em; flex:none; white-space:nowrap;",
 
       // ---- KPI/알람 스트립 ----
       kpiCells: kpiCells,
@@ -2520,10 +2530,10 @@ class Component extends DCLogic {
       layerMenuBackdrop: "position:fixed; inset:0; z-index:15; background:transparent;",
       layerMenu: "position:absolute; left:calc(100% + 10px); top:-40px; z-index:20; width:202px; padding:6px; border-radius:9px; background:" + t.shell + "; border:1px solid " + t.border + "; box-shadow:0 10px 28px rgba(0,0,0,.22);",
       layerMenuDivider: "height:1px; margin:6px 4px 2px; background:" + t.border + ";",
-      layerMenuTitle: "font-size:10.5px; font-weight:700; letter-spacing:.05em; text-transform:uppercase; color:" + t.textFaint + "; padding:5px 7px 6px;",
+      layerMenuTitle: "font-size:10.5px; font-weight:700; letter-spacing:.05em; color:" + t.textFaint + "; padding:5px 7px 6px;",
       layerToggles: layerToggles,
 
-      legendTitle: "font-size:10.5px; font-weight:700; letter-spacing:.05em; text-transform:uppercase; color:" + t.textFaint + "; padding:4px 7px 5px;",
+      legendTitle: "font-size:10.5px; font-weight:700; letter-spacing:.05em; color:" + t.textFaint + "; padding:4px 7px 5px;",
       legendItems: legendItems,
       legendRow: "display:flex; align-items:center; gap:8px; padding:3px 7px;",
       legendText: "font-size:10.5px; color:" + t.textMute + "; white-space:nowrap;",
@@ -2637,6 +2647,13 @@ class Component extends DCLogic {
       selRobotUseToggle: "flex:none; width:32px; height:18px; border-radius:9px; padding:2px; cursor:pointer; display:flex; align-items:center; justify-content:" + (selRobot && isEnOff("robot", selRobot.id) ? "flex-start" : "flex-end") + "; background:" + (selRobot && isEnOff("robot", selRobot.id) ? (dark ? "#3a3a3a" : "#cfcfcf") : t.primary) + ";",
       onToggleRobotUse: () => { if (selRobot) toggleEnOff("robot", selRobot.id); },
       ttRobotUse: T("사용 안 함 = 분모에서 빠집니다 — 정비와 다릅니다", "Disabled = out of the denominator"),
+      // 로봇 팝업 = 활성 알람 한 줄(가장 높은 등급)
+      selRobotHasAlarm: !!(selRobot && activeAlarms.some(a => a.robot === selRobot.id)),
+      selRobotAlarmGrade: (() => { const a = selRobot && activeAlarms.filter(x => x.robot === selRobot.id)[0]; return a ? a.grade : ""; })(),
+      selRobotAlarmMsg: (() => { const a = selRobot && activeAlarms.filter(x => x.robot === selRobot.id)[0]; return a ? T(a.msg, a.msgEn) : ""; })(),
+      popupAlarmRow: "display:flex; align-items:center; gap:8px; margin:2px 0; padding:6px 8px; border-radius:6px; background:" + (dark ? "rgba(239,83,80,.14)" : "#FDECEA") + ";",
+      popupAlarmGrade: "flex:none; font-size:10.5px; font-weight:700; color:" + t.errInk + ";",
+      popupAlarmMsg: "min-width:0; font-size:12px; font-weight:600; color:" + t.errInk + "; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;",
       selRobotOffNote: selRobot && enOff["robot:" + selRobot.id]
         ? T("발행된 오더는 못 막습니다 — 새 할당부터 제외 · " + (enOff["robot:" + selRobot.id].why || "사유 없음") + " · " + enOff["robot:" + selRobot.id].by + " · " + enOff["robot:" + selRobot.id].at,
             "Issued orders keep running — excluded from new assignments")
@@ -2645,7 +2662,7 @@ class Component extends DCLogic {
       // 객체 팝업(신설) — 존 · 노드 · 링크 · 포트 · 설비가 같은 카드를 쓴다
       hasSelObj: !!s.selObj,
       selObjName: s.selObj ? s.selObj.name : "",
-      selObjKind: s.selObj ? ({ equip: T("설비", "Equipment"), zone: T("존", "Zone"), node: T("노드", "Node"), link: T("링크", "Link"), port: T("포트", "Port") })[s.selObj.kind] : "",
+      selObjKind: s.selObj ? ({ equip: T("설비", "Equipment"), zone: T("영역", "Area"), node: T("노드", "Node"), link: T("링크", "Link"), port: T("포트", "Port") })[s.selObj.kind] : "",
       selObjOff: !!(s.selObj && isEnOff(s.selObj.kind, s.selObj.id)),
       selObjUseLabel: s.selObj && isEnOff(s.selObj.kind, s.selObj.id) ? T("사용 안 함", "Disabled") : T("사용", "Enabled"),
       selObjUseValue: "flex:1; text-align:right; font-size:11.5px; font-weight:700; color:" + t.textMute + ";",
@@ -2680,7 +2697,7 @@ class Component extends DCLogic {
         const kind = k.split(":")[0], id = k.split(":")[1], rec = enOff[k] || {};
         const eqDef = this.EQUIP.filter(e => e.id === id)[0];
         return {
-          kind: ({ equip: T("설비", "Equip"), robot: T("로봇", "Robot"), zone: T("존", "Zone"), node: T("노드", "Node"), link: T("링크", "Link"), port: T("포트", "Port") })[kind] || kind,
+          kind: ({ equip: T("설비", "Equip"), robot: T("로봇", "Robot"), zone: T("영역", "Area"), node: T("노드", "Node"), link: T("링크", "Link"), port: T("포트", "Port") })[kind] || kind,
           name: eqDef ? tx(eqDef.label) : id,
           meta: (rec.why || T("사유 없음", "no reason")) + " · " + (rec.by || "") + " · " + (rec.at || ""),
           _row: "display:flex; align-items:center; gap:8px; padding:7px 8px; border-radius:7px;",

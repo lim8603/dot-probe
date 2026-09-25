@@ -19,11 +19,10 @@ a { color: #1565C0; } a:hover { color: #0D47A1; }
   <div style="{{ card }}">
 
     <div style="{{ head }}">
-      <div style="min-width:0;">
-        <div style="{{ title }}">배경 임포트</div>
-        <div style="{{ targetLabel }}">{{ headerTarget }}</div>
-      </div>
-      <button style="{{ closeBtn }}" title="닫기">{{ closeIcon }}</button>
+      <button style="{{ closeBtn }}">{{ closeIcon }}닫기</button>
+      <span style="{{ headDivider }}"></span>
+      <div style="{{ title }}">배경 가져오기</div>
+      <div style="{{ targetLabel }}">{{ headerTarget }}</div>
     </div>
 
     <div style="{{ stepperRow }}">
@@ -43,47 +42,6 @@ a { color: #1565C0; } a:hover { color: #0D47A1; }
       <sc-if value="{{ isUpload }}" hint-placeholder-val="{{ false }}">
         <div style="{{ stepCol }}">
           <div style="{{ fieldCol }}">
-            <label style="{{ label }}">임포트 방식</label>
-            <div style="{{ modeGrid }}">
-              <div style="{{ modeCardNew }}" onClick="{{ selectNewMode }}">
-                <span style="{{ radioNew }}"></span>
-                <div style="flex:1; min-width:0;">
-                  <div style="{{ modeCardTitle }}">새 배경 만들기</div>
-                  <sc-if value="{{ isNewMode }}" hint-placeholder-val="{{ true }}">
-                    <input style="{{ modeInput }}" value="{{ newNameVal }}" onChange="{{ onNewName }}" placeholder="예: C동-지하1층">
-                  </sc-if>
-                </div>
-              </div>
-              <div style="{{ modeCardVersion }}" onClick="{{ selectVersionMode }}">
-                <span style="{{ radioVersion }}"></span>
-                <div style="flex:1; min-width:0;">
-                  <div style="{{ modeCardTitle }}">기존 배경의 새 버전</div>
-                  <sc-if value="{{ isVersionMode }}" hint-placeholder-val="{{ false }}">
-                    <select style="{{ modeSelect }}" value="{{ existingBgVal }}" onChange="{{ onExistingBg }}">
-                      <option value="B동-1층">B동-1층 (현재 v3)</option>
-                      <option value="A동-2층">A동-2층 (현재 v7)</option>
-                      <option value="C동-외곽마당">C동-외곽마당 (현재 v1)</option>
-                    </select>
-                  </sc-if>
-                </div>
-              </div>
-            </div>
-          </div>
-
-          <div style="{{ fieldCol }}">
-            <label style="{{ label }}">소스 포맷</label>
-            <div style="position:relative; max-width:260px;">
-              <select style="{{ formatSelect }}">
-                <option value="dxf">DXF</option>
-                <option value="pdf" disabled="{{ true }}">PDF (후속 제공)</option>
-                <option value="png" disabled="{{ true }}">PNG (후속 제공)</option>
-              </select>
-              <span style="{{ selectChevron }}">{{ chevronIcon }}</span>
-            </div>
-            <div style="{{ helpText }}">래스터 포맷(PDF/PNG) 임포트는 후속 스트림에서 제공됩니다</div>
-          </div>
-
-          <div style="{{ fieldCol }}">
             <label style="{{ label }}">파일 <span style="{{ reqStar }}">*</span></label>
 
             <sc-if value="{{ isFileEmpty }}" hint-placeholder-val="{{ false }}">
@@ -100,6 +58,7 @@ a { color: #1565C0; } a:hover { color: #0D47A1; }
                 <div style="flex:1; min-width:0;">
                   <div style="{{ fileName }}">B동-1층_설비배치_rev4.dxf</div>
                   <div style="{{ fileMetaRow }}">
+                    <span style="{{ fileFmtChip }}">DXF</span>
                     <span style="{{ fileMetaChip }}">4.8 MB</span>
                     <span style="{{ fileMetaChip }}">단위: mm</span>
                     <span style="{{ fileMetaChip }}">레이어 6개</span>
@@ -159,7 +118,6 @@ a { color: #1565C0; } a:hover { color: #0D47A1; }
               <div style="{{ switchRow }}">
                 <div style="flex:1; min-width:0;">
                   <div style="{{ switchLabel }}">벽·구조물만 강조</div>
-                  <div style="{{ helpText }}">매핑 결과가 배경 실루엣에 즉시 반영됩니다</div>
                 </div>
                 <button style="{{ switchTrack }}" onClick="{{ toggleHighlight }}" title="강조 전환">
                   <span style="{{ switchThumb }}"></span>
@@ -182,10 +140,13 @@ a { color: #1565C0; } a:hover { color: #0D47A1; }
                     <option value="mm">mm → m (×0.001)</option>
                     <option value="cm">cm → m (×0.01)</option>
                     <option value="m">m → m (×1)</option>
+                    <option value="custom">직접 입력…</option>
                   </select>
                   <span style="{{ selectChevron }}">{{ chevronIcon }}</span>
                 </div>
-                <div style="{{ helpText }}">DXF 헤더에서 감지된 값 — 필요 시 직접 변경</div>
+                <sc-if value="{{ unitCustom }}" hint-placeholder-val="{{ false }}">
+                  <input style="{{ numInput }}" value="{{ unitCustomVal }}" onChange="{{ onUnitCustom }}" placeholder="×0.0254"></input>
+                </sc-if>
               </div>
 
               <div style="display:grid; grid-template-columns:1fr 1fr; gap:16px;">
@@ -211,7 +172,6 @@ a { color: #1565C0; } a:hover { color: #0D47A1; }
                 <div style="{{ extentLabel }}">결과 extent</div>
                 <div style="{{ extentVal }}">폭 812.4 m × 높이 604.7 m</div>
               </div>
-              <div style="{{ helpCaption }}">이 좌표계는 이 배경 버전에 고정됩니다. 편집기의 모든 오버레이 좌표가 이 기준을 따릅니다.</div>
             </div>
 
             <div style="{{ crsPreviewBox }}">
@@ -411,7 +371,7 @@ class Component extends DCLogic {
       return {
         layer: r.layer, entities: r.entities,
         rowStyle: "display:grid; grid-template-columns:1fr 90px 40px 160px; align-items:center; gap:8px; padding:9px 14px; border-bottom:1px solid " + t.borderSoft + ";",
-        nameStyle: "font-family:'SF Mono', 'Roboto Mono', Consolas, monospace; font-size:12.5px; color:" + t.text + ";",
+        nameStyle: "font-family:ui-monospace, SFMono-Regular, Menlo, Consolas, 'Cascadia Mono', monospace; font-size:12.5px; color:" + t.text + ";",
         entStyle: "font-size:12.5px; color:" + t.textMute + "; font-variant-numeric:tabular-nums;",
         swatchWrap: "display:flex; justify-content:center;",
         swatch: "width:14px; height:14px; border-radius:3px; background:" + r.color + "; display:inline-block; border:1px solid " + t.borderSoft + ";",
@@ -455,7 +415,7 @@ class Component extends DCLogic {
         labelStyle: "font-size:13.5px; font-weight:600; color:" + (iconStatus === "pending" ? t.textFaint : t.text) + ";",
         label: c.label,
         hasDetail: isFailed && i === 1,
-        detailStyle: "font-size:12px; color:" + t.errInk + "; margin-top:4px; font-family:'SF Mono','Roboto Mono',Consolas,monospace;",
+        detailStyle: "font-size:12px; color:" + t.errInk + "; margin-top:4px; font-family:ui-monospace, SFMono-Regular, Menlo, Consolas, 'Cascadia Mono', monospace;",
         detail: "SPLINE 엔티티는 지원되지 않습니다 (레이어 WALLS)",
       };
     });
@@ -466,15 +426,20 @@ class Component extends DCLogic {
     const axisBtnStyle = (active) => btnBase + " padding:0 14px; border:1px solid " + (active ? t.primary : t.border) + "; background:" + (active ? t.primary : "transparent") + "; color:" + (active ? "#fff" : t.textMute) + ";";
 
     return {
-      overlay: "position:relative; width:100%; min-height:100%; box-sizing:border-box; display:flex; align-items:center; justify-content:center; padding:32px 24px; background:" + t.scrim + "; font-family:Pretendard, Roboto, 'Helvetica Neue', Arial, sans-serif;",
-      card: "width:860px; max-width:100%; display:flex; flex-direction:column; max-height:100%; background:" + t.paper + "; border-radius:10px; box-shadow:0 12px 40px rgba(0,0,0,.28); overflow:hidden; color:" + t.text + ";",
+      overlay: "position:relative; width:100%; height:100vh; min-height:600px; box-sizing:border-box; display:flex; background:" + t.paper + "; font-family:Pretendard, Roboto, 'Helvetica Neue', Arial, sans-serif;",
+      card: "flex:1; min-width:0; display:flex; flex-direction:column; background:" + t.paper + "; overflow:hidden; color:" + t.text + ";",
 
-      head: "flex:none; display:flex; align-items:flex-start; justify-content:space-between; padding:18px 16px 16px 24px; border-bottom:1px solid " + t.borderSoft + ";",
-      title: "font-size:17px; font-weight:600; color:" + t.text + ";",
-      headerTarget: this.state.mode === "newVersion" ? (this.state.existingBg + " → v4 생성") : ("새 배경: " + (this.state.newName.trim() || "이름 미입력")),
-      targetLabel: "font-size:12.5px; color:" + t.textMute + "; margin-top:4px;",
-      closeBtn: "width:32px; height:32px; display:flex; align-items:center; justify-content:center; border:none; background:transparent; color:" + t.textMute + "; border-radius:50%; cursor:pointer; flex:none;",
-      closeIcon: this.icon("x", 18),
+      head: "flex:none; display:flex; align-items:center; gap:12px; height:52px; padding:0 16px; border-bottom:1px solid " + t.border + "; background:" + t.headBg + ";",
+      headDivider: "width:1px; height:20px; background:" + t.border + ";",
+      fileFmtChip: "display:inline-flex; align-items:center; height:20px; padding:0 7px; border-radius:4px; font-size:11px; font-weight:700; background:" + t.chipBg + "; color:" + t.chipText + ";",
+      unitCustom: this.state.unitScale === "custom",
+      unitCustomVal: this.state.unitCustom || "",
+      onUnitCustom: (e) => this.setState({ unitCustom: e.target.value }),
+      title: "font-size:15px; font-weight:600; color:" + t.text + ";",
+      headerTarget: (this.state.existingBg || "B동-1층") + " → v4",
+      targetLabel: "font-size:12.5px; color:" + t.textMute + ";",
+      closeBtn: "height:30px; display:flex; align-items:center; gap:5px; padding:0 10px; border:1px solid " + t.border + "; background:transparent; color:" + t.textMute + "; border-radius:4px; font:inherit; font-size:12.5px; font-weight:600; cursor:pointer; flex:none;",
+      closeIcon: this.icon("x", 14),
 
       stepperRow: "flex:none; display:flex; align-items:center; gap:0; padding:16px 24px; border-bottom:1px solid " + t.borderSoft + "; background:" + t.headBg + "; overflow-x:auto;",
       steps: steps,
@@ -533,10 +498,10 @@ class Component extends DCLogic {
 
       tableWrap: "border:1px solid " + t.border + "; border-radius:8px; overflow:hidden;",
       tableHeadRow: "display:grid; grid-template-columns:1fr 90px 40px 160px; gap:8px; padding:9px 14px; background:" + t.headBg + "; border-bottom:1px solid " + t.border + ";",
-      th1: "font-size:11px; font-weight:700; color:" + t.textFaint + "; text-transform:uppercase; letter-spacing:.04em;",
-      th2: "font-size:11px; font-weight:700; color:" + t.textFaint + "; text-transform:uppercase; letter-spacing:.04em; text-align:right; padding-right:4px;",
+      th1: "font-size:11px; font-weight:700; color:" + t.textFaint + "; letter-spacing:.04em;",
+      th2: "font-size:11px; font-weight:700; color:" + t.textFaint + "; letter-spacing:.04em; text-align:right; padding-right:4px;",
       th3: "",
-      th4: "font-size:11px; font-weight:700; color:" + t.textFaint + "; text-transform:uppercase; letter-spacing:.04em;",
+      th4: "font-size:11px; font-weight:700; color:" + t.textFaint + "; letter-spacing:.04em;",
       mappingRows: rows,
 
       previewSplit: "display:grid; grid-template-columns:1fr 260px; gap:16px; align-items:stretch;",
@@ -578,17 +543,17 @@ class Component extends DCLogic {
       successIconWrap: "color:" + t.success + "; display:flex; margin-top:1px;",
       checkCircleIcon: this.icon("checkCircle", 20),
       successTitle: "font-size:14px; font-weight:700; color:" + t.text + ";",
-      successBody: "font-size:13px; color:" + t.textMute + "; margin-top:3px; font-family:'SF Mono','Roboto Mono',Consolas,monospace;",
+      successBody: "font-size:13px; color:" + t.textMute + "; margin-top:3px; font-family:ui-monospace, SFMono-Regular, Menlo, Consolas, 'Cascadia Mono', monospace;",
       resultGrid: "display:grid; grid-template-columns:1fr 1fr 1fr; gap:12px;",
       resultItem: "padding:12px 14px; border-radius:6px; background:" + t.headBg + "; border:1px solid " + t.borderSoft + ";",
-      resultLabel: "font-size:11px; color:" + t.textFaint + "; font-weight:600; text-transform:uppercase; letter-spacing:.03em;",
+      resultLabel: "font-size:11px; color:" + t.textFaint + "; font-weight:600; letter-spacing:.03em;",
       resultVal: "font-size:14px; font-weight:700; color:" + t.text + "; margin-top:4px;",
 
       errorBanner: "display:flex; align-items:flex-start; gap:10px; padding:14px; border-radius:6px; background:" + t.errorBg + "; border:1px solid " + t.errorBorder + ";",
       errorIconWrap: "color:" + t.errInk + "; display:flex; margin-top:1px;",
       warnIcon: this.icon("warn", 20),
       errorTitle: "font-size:14px; font-weight:700; color:" + t.errInk + ";",
-      errorBody: "font-size:12.5px; color:" + t.errorBody + "; margin-top:4px; font-family:'SF Mono','Roboto Mono',Consolas,monospace;",
+      errorBody: "font-size:12.5px; color:" + t.errorBody + "; margin-top:4px; font-family:ui-monospace, SFMono-Regular, Menlo, Consolas, 'Cascadia Mono', monospace;",
 
       checklistWrap: "display:flex; flex-direction:column; border-top:1px solid " + t.borderSoft + ";",
       checklist: checklist,

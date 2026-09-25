@@ -100,10 +100,6 @@
 
         <button type="button" onClick="{{ submit }}" style="{{ submitStyle }}">등록 요청</button>
 
-        <p style="display:flex; gap:6px; font-size:11.5px; color:#737373; line-height:1.6; margin:12px 0 0;">
-          <span style="flex:none;" aria-hidden="true">*</span>
-          <span>이 화면의 모든 칸은 아직 서버 계약이 없습니다 — 등록 요청 API 가 정해지면 항목이 조정될 수 있습니다.</span>
-        </p>
 
         <p style="text-align:center; font-size:13px; color:#757575; margin:26px 0 0;">이미 계정이 있나요? <a href="./Login.dc.html" style="color:#1565C0; text-decoration:none; font-weight:600;">로그인</a></p>
       </sc-if>
@@ -116,7 +112,7 @@
         <div style="display:grid; gap:10px; padding:16px 18px; border:1px solid #e0e0e0; border-radius:8px; background:#fafbfc; margin-bottom:24px;">
           <div style="display:flex; justify-content:space-between; gap:12px; font-size:13px;">
             <span style="color:#737373;">아이디</span>
-            <span style="font-weight:600; font-family:ui-monospace, SFMono-Regular, Menlo, monospace;">{{ doneUsername }}</span>
+            <span style="font-weight:600;">{{ doneUsername }}</span>
           </div>
           <div style="display:flex; justify-content:space-between; gap:12px; font-size:13px;">
             <span style="color:#737373;">상태</span>

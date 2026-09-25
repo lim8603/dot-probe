@@ -80,7 +80,6 @@
       </div>
 
       <div style="{{ execFooterRow }}">
-        <div style="{{ safetyCaption }}">로봇이 임무 중이면 Safety Check에서 대기합니다 · 강제 진행 없음.</div>
         <div style="display:flex; align-items:center; gap:10px;">
           <sc-if value="{{ hasSummary }}" hint-placeholder-val="{{ true }}">
             <span style="{{ summaryChip }}">{{ summaryLabel }}</span>
@@ -255,7 +254,7 @@ class Component extends DCLogic {
     if (selServers.length) parts.push("관제 서버 " + selServers.length + "대");
     const summaryLabel = parts.join(" + ");
 
-    const headCell = "font-size:11.5px; font-weight:600; color:" + t.textFaint + "; text-transform:uppercase; letter-spacing:.03em;";
+    const headCell = "font-size:11.5px; font-weight:600; color:" + t.textFaint + "; letter-spacing:.03em;";
     const stepCircle = (state2) => {
       const base = "width:26px; height:26px; border-radius:50%; display:flex; align-items:center; justify-content:center; font-size:12px; font-weight:700; margin:0 auto 5px;";
       if (state2 === "done") return base + " background:#2E7D32; color:#fff;";

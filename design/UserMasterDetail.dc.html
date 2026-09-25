@@ -164,7 +164,7 @@
         </div>
 
         <div style="{{ actHeadRow }}">
-          <div style="{{ subHeadTitleTight }}">사용자 이력 <span style="{{ starMark }}">*</span></div>
+          <div style="{{ subHeadTitleTight }}">사용자 이력</div>
           <div style="{{ actChipRow }}">
             <sc-for list="{{ actFilters }}" as="af" hint-placeholder-count="4">
               <div style="{{ af._style }}" onClick="{{ af._onClick }}">{{ af.label }}</div>
@@ -192,7 +192,6 @@
             <div style="{{ actEmptyBox }}">해당 구분의 이력이 없습니다</div>
           </sc-if>
         </div>
-        <div style="{{ actLegend }}"><span style="{{ starMark }}">*</span> 계약 준비 중</div>
       </div>
     </sc-if>
   </div>
@@ -415,7 +414,7 @@ class Component extends DCLogic {
       };
     });
 
-    const headCell = "font-size:11.5px; font-weight:600; color:" + t.textFaint + "; text-transform:uppercase; letter-spacing:.03em;";
+    const headCell = "font-size:11.5px; font-weight:600; color:" + t.textFaint + "; letter-spacing:.03em;";
     const arrow = (active) => "font-size:10px; color:" + (active ? t.primary : "transparent") + ";";
     const pagerBtn = (enabled) => "width:28px; height:28px; border-radius:4px; border:1px solid " + t.border + "; background:" + t.paper + "; color:" + (enabled ? t.text : t.textFaint) + "; font-size:16px; line-height:1; cursor:" + (enabled ? "pointer" : "default") + "; display:flex; align-items:center; justify-content:center;";
     const uEnd = Math.min(uStart + PAGE, sorted.length);
@@ -462,7 +461,7 @@ class Component extends DCLogic {
       const selBg = dark ? "rgba(66,165,245,.10)" : "rgba(21,101,192,.06)";
       rbacRoles = ROLES.map(r => {
         const isSel = r.rank === rank;
-        return { label: r.label, isSel: isSel, _th: "display:flex; flex-direction:column; align-items:center; justify-content:center; gap:4px; padding:8px 6px; font-size:11px; font-weight:700; text-transform:uppercase; letter-spacing:.03em; color:" + (isSel ? t.primary : t.textFaint) + "; background:" + (isSel ? selBg : "transparent") + "; border-radius:6px 6px 0 0;" };
+        return { label: r.label, isSel: isSel, _th: "display:flex; flex-direction:column; align-items:center; justify-content:center; gap:4px; padding:8px 6px; font-size:11px; font-weight:700; letter-spacing:.03em; color:" + (isSel ? t.primary : t.textFaint) + "; background:" + (isSel ? selBg : "transparent") + "; border-radius:6px 6px 0 0;" };
       });
       rbacRows = PERM_DEFS.map(d => ({
         label: d.label,
@@ -531,7 +530,7 @@ class Component extends DCLogic {
       onNewUser: () => this.setState({ dialog: "addUser", notice: "" }),
 
       filterRow: "display:flex; align-items:center; gap:8px; padding:10px 16px 12px; border-bottom:1px solid " + t.borderSoft + ";",
-      filterLabel: "font-size:11.5px; font-weight:600; color:" + t.textFaint + "; text-transform:uppercase; letter-spacing:.03em; flex:none;",
+      filterLabel: "font-size:11.5px; font-weight:600; color:" + t.textFaint + "; letter-spacing:.03em; flex:none;",
       filterCtrlWrap: "position:relative; flex:1; min-width:0; max-width:260px;",
       filterSelect: "width:100%; box-sizing:border-box; height:30px; padding:0 26px 0 28px; border-radius:4px; border:1px solid " + t.border + "; background:" + t.paper + "; color:" + t.text + "; font:inherit; font-size:12.5px; appearance:none; -webkit-appearance:none; cursor:pointer; outline:none;",
       filterSearchIcon: "position:absolute; left:9px; top:50%; transform:translateY(-50%); pointer-events:none; color:" + t.textFaint + "; display:flex;",
@@ -575,7 +574,7 @@ class Component extends DCLogic {
       rowsBox: "flex:1; min-height:0; overflow-y:auto; overflow-x:hidden; scrollbar-gutter:stable;",
       users: users,
       uNameStyle: "font-size:13.5px; font-weight:600; color:" + t.text + ";",
-      uAcctStyle: "font-size:11.5px; color:" + t.textFaint + "; font-family:ui-monospace, SFMono-Regular, Menlo, monospace; margin-top:2px;",
+      uAcctStyle: "font-size:11.5px; color:" + t.textFaint + "; margin-top:2px;",
 
       pager: "display:flex; align-items:center; justify-content:space-between; padding:10px 16px; border-top:1px solid " + t.border + ";",
       pagerLabel: "font-size:12px; color:" + t.textMute + "; font-variant-numeric:tabular-nums;",
@@ -600,7 +599,7 @@ class Component extends DCLogic {
 
       detHead: "display:flex; align-items:center; justify-content:space-between; gap:14px; padding:10px 20px; min-height:53px; box-sizing:border-box; border-bottom:1px solid " + t.border + "; flex-wrap:wrap;",
       detTitle: "font-size:16px; font-weight:600; color:" + t.text + ";",
-      detSub: "font-size:13px; color:" + t.textMute + "; margin-top:5px; font-family:ui-monospace, SFMono-Regular, Menlo, monospace;",
+      detSub: "font-size:13px; color:" + t.textMute + "; margin-top:5px;",
       detActions: "display:flex; align-items:center; gap:8px; flex:none;",
       outlineBtn: "white-space:nowrap; background:transparent; color:" + t.textMute + "; border:1px solid " + t.border + "; border-radius:4px; padding:6px 14px; font:inherit; font-size:13px; font-weight:600; cursor:pointer;",
       onChangePw: () => this.setState({ dialog: "password", pw1: "", pw2: "", notice: "" }),
@@ -618,7 +617,7 @@ class Component extends DCLogic {
       selStatusLabel: sel ? STATUS_LABEL[effectiveStatus(sel)] : "",
 
       attrBox: "display:grid; grid-template-columns:repeat(3, minmax(0,1fr)); gap:16px 20px; padding:18px 20px; border-bottom:1px solid " + t.border + "; background:" + t.cardBg + ";",
-      attrKey: "font-size:11.5px; font-weight:600; color:" + t.textFaint + "; text-transform:uppercase; letter-spacing:.03em; margin-bottom:4px;",
+      attrKey: "font-size:11.5px; font-weight:600; color:" + t.textFaint + "; letter-spacing:.03em; margin-bottom:4px;",
       attrVal: "font-size:14px; font-weight:500; color:" + t.text + ";",
       attrs: attrs,
 
@@ -626,7 +625,7 @@ class Component extends DCLogic {
       subHeadTitle: "font-size:15px; font-weight:600; color:" + t.text + "; margin-bottom:12px;",
       rbacTable: "display:flex; flex-direction:column; border:1px solid " + t.border + "; border-radius:8px; overflow:hidden; background:" + t.paper + ";",
       rbacHeadRow: "display:grid; grid-template-columns:minmax(180px,1.6fr) repeat(4, minmax(0,1fr)); gap:0; padding:0 14px; background:" + t.headBg + "; border-bottom:1px solid " + t.border + ";",
-      rbacTh: "display:flex; align-items:center; padding:8px 0; font-size:11px; font-weight:700; text-transform:uppercase; letter-spacing:.03em; color:" + t.textFaint + ";",
+      rbacTh: "display:flex; align-items:center; padding:8px 0; font-size:11px; font-weight:700; letter-spacing:.03em; color:" + t.textFaint + ";",
       rbacNowChip: "display:inline-flex; align-items:center; height:16px; padding:0 6px; border-radius:8px; font-size:10px; font-weight:700; letter-spacing:0; text-transform:none; white-space:nowrap; background:" + t.primary + "; color:" + t.onPrimary + ";",
       rbacRow: "display:grid; grid-template-columns:minmax(180px,1.6fr) repeat(4, minmax(0,1fr)); gap:0; align-items:center; padding:0 14px; min-height:40px; border-bottom:1px solid " + t.borderSoft + ";",
       rbacLabel: "font-size:13px; color:" + t.text + "; padding:10px 0;",
@@ -640,8 +639,8 @@ class Component extends DCLogic {
       actBox: "display:flex; flex-direction:column; border:1px solid " + t.border + "; border-radius:8px; overflow:hidden; background:" + t.cardBg + ";",
       actHead: actGrid + " padding:9px 14px; background:" + t.headBg + "; border-bottom:1px solid " + t.border + ";",
       actRow: actGrid + " padding:10px 14px; border-bottom:1px solid " + t.borderSoft + ";",
-      actTh: "font-size:11px; font-weight:700; color:" + t.textFaint + "; text-transform:uppercase; letter-spacing:.04em;",
-      actThR: "font-size:11px; font-weight:700; color:" + t.textFaint + "; text-transform:uppercase; letter-spacing:.04em; text-align:right;",
+      actTh: "font-size:11px; font-weight:700; color:" + t.textFaint + "; letter-spacing:.04em;",
+      actThR: "font-size:11px; font-weight:700; color:" + t.textFaint + "; letter-spacing:.04em; text-align:right;",
       actTime: "font-size:12.5px; font-weight:600; color:" + t.textMute + "; font-variant-numeric:tabular-nums;",
       actWhat: "font-size:13px; font-weight:600; color:" + t.text + "; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;",
       actTarget: "font-size:12.5px; color:" + t.textMute + "; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;",
@@ -658,12 +657,12 @@ class Component extends DCLogic {
       dlgCardWide: "width:560px; max-width:100%; display:flex; flex-direction:column; background:" + t.paper + "; border-radius:10px; box-shadow:0 12px 36px rgba(0,0,0,.3); overflow:hidden;",
       dlgHead: "padding:18px 20px 12px;",
       dlgTitle: "font-size:15.5px; font-weight:700; color:" + t.text + ";",
-      dlgSub: "font-size:12.5px; color:" + t.textMute + "; margin-top:4px; font-family:ui-monospace, SFMono-Regular, Menlo, monospace;",
+      dlgSub: "font-size:12.5px; color:" + t.textMute + "; margin-top:4px;",
       dlgBody: "padding:0 20px 18px; display:flex; flex-direction:column; gap:14px;",
       formGrid: "display:grid; grid-template-columns:repeat(2, minmax(0,1fr)); gap:14px 16px;",
       fieldWrap: "display:flex; flex-direction:column; gap:6px; min-width:0;",
       fieldWrapWide: "display:flex; flex-direction:column; gap:6px; min-width:0; grid-column:1 / -1;",
-      fieldLabel: "font-size:11.5px; font-weight:600; color:" + t.textFaint + "; text-transform:uppercase; letter-spacing:.03em;",
+      fieldLabel: "font-size:11.5px; font-weight:600; color:" + t.textFaint + "; letter-spacing:.03em;",
       dlgInput: "width:100%; box-sizing:border-box; height:32px; padding:0 10px; border-radius:4px; border:1px solid " + t.border + "; background:" + t.paper + "; color:" + t.text + "; font:inherit; font-size:13px;",
       fieldError: "font-size:12px; font-weight:600; color:" + t.errInk + ";",
       segRow: "display:flex; align-items:center; gap:6px; flex-wrap:wrap;",
@@ -718,7 +717,7 @@ class Component extends DCLogic {
       guideCloseBtn: "width:26px; height:26px; padding:0; display:flex; align-items:center; justify-content:center; border-radius:4px; border:1px solid " + t.border + "; background:" + t.paper + "; color:" + t.textMute + "; font-size:12px; cursor:pointer;",
       guideBody: "flex:1; overflow:auto; padding:16px 18px 22px; display:flex; flex-direction:column; gap:18px;",
       guideSec: "display:flex; flex-direction:column; gap:5px;",
-      guideSecTitle: "font-size:11.5px; font-weight:700; color:" + t.textFaint + "; text-transform:uppercase; letter-spacing:.03em;",
+      guideSecTitle: "font-size:11.5px; font-weight:700; color:" + t.textFaint + "; letter-spacing:.03em;",
       guideSecBody: "font-size:13px; color:" + t.textMute + "; line-height:1.7;",
       guideSections: [
         { title: "역할 상한", body: "역할은 자기 등급 이하만 부여할 수 있고 개발자 등급은 개발자만 부여한다. 자기보다 높은 역할을 가진 계정은 고칠 수 없다 — 조직별 상한은 없다." },

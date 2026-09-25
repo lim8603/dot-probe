@@ -25,12 +25,12 @@ a { color: #1565C0; text-decoration: none; } a:hover { color: #0D47A1; }
           <span style="{{ execChip }}"><span style="{{ execDot }}"></span>Running</span>
         </sc-if>
       </div>
-      <div style="{{ hdrActions }}">
+    </div>
+    <div style="{{ hdrActions }}">
         <button style="{{ editLayoutBtn }}" disabled="{{ editLayoutOff }}" title="{{ editLayoutTip }}" onClick="{{ onEditLayout }}">레이아웃 편집</button>
         <button style="{{ bgUpdateBtn }}" disabled="{{ bgUpdateOff }}" title="{{ bgUpdateTip }}" onClick="{{ onBgUpdate }}">배경 업데이트</button>
         <button style="{{ runToggleBtn }}" disabled="{{ runToggleOff }}" title="{{ runToggleTip }}" onClick="{{ onRunToggle }}">{{ runToggleLabel }}</button>
-        <button style="{{ outlineBtn }}" onClick="{{ openExport }}" title="{{ exportTip }}">연동 참조표 내보내기</button>
-      </div>
+        <button style="{{ outlineBtn }}" onClick="{{ openExport }}" title="{{ exportTip }}">참조표 내보내기</button>
     </div>
 
     <sc-if value="{{ hasNotice }}" hint-placeholder-val="{{ false }}">
@@ -68,6 +68,12 @@ a { color: #1565C0; text-decoration: none; } a:hover { color: #0D47A1; }
   </div>
 
   <div style="{{ tabBody }}">
+
+    <sc-if value="{{ showEditBar }}" hint-placeholder-val="{{ false }}">
+      <div style="{{ editBarRow }}">
+        <button style="{{ editBtn }}" disabled="{{ editBtnOff }}" title="{{ editBtnTip }}" onClick="{{ startTabEdit }}">편집</button>
+      </div>
+    </sc-if>
 
     <sc-if value="{{ isComposition }}" hint-placeholder-val="{{ true }}">
       <div style="{{ card }}">
@@ -114,10 +120,10 @@ a { color: #1565C0; text-decoration: none; } a:hover { color: #0D47A1; }
     </sc-if>
 
     <sc-if value="{{ isRobots }}" hint-placeholder-val="{{ false }}">
-      <sc-if value="{{ canEditRobots }}" hint-placeholder-val="{{ false }}">
-        <div style="{{ card }}">
-          <div style="{{ cardHead }}">
-            <span style="{{ cardTitle }}">배정 추가</span>
+      <sc-if value="{{ robotsAddOn }}" hint-placeholder-val="{{ false }}">
+        <div style="{{ plainSec }}">
+          <div style="{{ secHead }}">
+            <span style="{{ secTitle }}">배정 추가</span>
           </div>
           <div style="{{ assignForm }}">
             <div style="{{ fieldColSm }}">
@@ -129,14 +135,14 @@ a { color: #1565C0; text-decoration: none; } a:hover { color: #0D47A1; }
               </select>
             </div>
             <div style="{{ fieldColMd }}">
-              <label style="{{ smallLabel }}">인스턴스</label>
+              <label style="{{ smallLabel }}">개체</label>
               <input style="{{ selectSm }}" placeholder="시리얼 검색" value="{{ instQuery }}" onChange="{{ onInstQuery }}"></input>
             </div>
             <button style="{{ primaryBtnSm }}">배정 추가</button>
           </div>
           <div style="{{ pickerBox }}">
               <div style="{{ pickerHead }}">
-                <span style="{{ pickerHeadLabel }}">미배정 인스턴스</span>
+                <span style="{{ pickerHeadLabel }}">미배정 개체</span>
                 <span style="{{ pickerCount }}">{{ pickedLabel }}</span>
               </div>
               <div style="{{ pickerList }}">
@@ -148,16 +154,16 @@ a { color: #1565C0; text-decoration: none; } a:hover { color: #0D47A1; }
                   </div>
                 </sc-for>
                 <sc-if value="{{ instEmpty }}" hint-placeholder-val="{{ false }}">
-                  <div style="{{ emptyBox }}">조건에 맞는 인스턴스가 없습니다</div>
+                  <div style="{{ emptyBox }}">조건에 맞는 개체가 없습니다</div>
                 </sc-if>
               </div>
           </div>
         </div>
       </sc-if>
 
-      <div style="{{ card }}">
-        <div style="{{ cardHead }}">
-          <span style="{{ cardTitle }}">배정 내역</span>
+      <div style="{{ plainSec }}">
+        <div style="{{ secHead }}">
+          <span style="{{ secTitle }}">배정 내역</span>
           <span style="{{ countBadge }}">{{ assignCount }}</span>
           <sc-if value="{{ readOnlyRobots }}" hint-placeholder-val="{{ false }}">
             <span style="{{ roChip }}">읽기 전용</span>
@@ -177,10 +183,10 @@ a { color: #1565C0; text-decoration: none; } a:hover { color: #0D47A1; }
                 <span style="{{ aCountTag }}">{{ asg.countLabel }}</span>
               </span>
               <span style="{{ tdCellR }}">
-                <sc-if value="{{ canEditRobots }}" hint-placeholder-val="{{ false }}">
+                <sc-if value="{{ robotsAddOn }}" hint-placeholder-val="{{ false }}">
                   <button style="{{ textBtn }}">해제</button>
                 </sc-if>
-                <sc-if value="{{ readOnlyRobots }}" hint-placeholder-val="{{ true }}">
+                <sc-if value="{{ robotsNoAct }}" hint-placeholder-val="{{ true }}">
                   <span style="{{ dashCell }}">—</span>
                 </sc-if>
               </span>
@@ -271,6 +277,13 @@ a { color: #1565C0; text-decoration: none; } a:hover { color: #0D47A1; }
     </sc-if>
 
   </div>
+
+  <sc-if value="{{ tabEditing }}" hint-placeholder-val="{{ false }}">
+    <div style="{{ editFoot }}">
+      <button style="{{ outlineBtn }}" onClick="{{ cancelTabEdit }}">취소</button>
+      <button style="{{ primaryBtn }}" onClick="{{ saveTabEdit }}">저장</button>
+    </div>
+  </sc-if>
 
   <sc-if value="{{ exportOpen }}" hint-placeholder-val="{{ false }}">
     <div style="{{ dlgScrim }}" onClick="{{ closeExport }}">
@@ -382,7 +395,7 @@ class Component extends DCLogic {
       { name: "야간 속도 제한", type: "운영", enabled: false },
       { name: "도킹 스테이션 예약 순서", type: "트래픽", enabled: true },
     ];
-    // 로봇 배정 = 인스턴스 하나다(Master #201 · ADR-073) — 라이프사이클 · 실행 모드와 상관없다
+    // 로봇 배정 = 개체 하나다(Master #201 · ADR-073) — 라이프사이클 · 실행 모드와 상관없다
     const assignments = [
       { model: "AMR-L200", value: "R-014 · R-015 · R-018 · R-019 · R-022 · R-023", n: 6 },
       { model: "AMR-S100", value: "R-031 · R-032 · R-033", n: 3 },
@@ -413,7 +426,7 @@ class Component extends DCLogic {
     const tab = s.tab;
 
     const btnBase = "display:inline-flex; align-items:center; justify-content:center; white-space:nowrap; border-radius:4px; padding:0 14px; height:32px; font:inherit; font-size:13px; font-weight:600; cursor:pointer;";
-    const thCell = "font-size:11.5px; font-weight:700; color:" + t.textFaint + "; text-transform:uppercase; letter-spacing:.04em;";
+    const thCell = "font-size:11.5px; font-weight:700; color:" + t.textFaint + "; letter-spacing:.04em;";
     const cardBase = "display:flex; flex-direction:column; background:" + t.paper + "; border:1px solid " + t.border + "; border-radius:8px; overflow:hidden;";
     const gridCols = (cols) => "display:grid; grid-template-columns:" + cols + "; gap:12px; align-items:center;";
     const headBar = (cols) => gridCols(cols) + " padding:9px 16px; background:" + t.headBg + "; border-bottom:1px solid " + t.border + ";";
@@ -432,7 +445,7 @@ class Component extends DCLogic {
       { key: "gates", label: "승격 게이트" },
     ].map(x => ({
       label: x.label,
-      _onClick: () => this.setState({ tab: x.key }),
+      _onClick: () => this.setState({ tabEdit: false, tab: x.key }),
       _style: "padding:11px 2px; font-size:13.5px; font-weight:600; cursor:pointer; white-space:nowrap; border-bottom:2px solid " +
         (tab === x.key ? t.primary : "transparent") + "; color:" + (tab === x.key ? t.primary : t.textMute) + ";",
     }));
@@ -490,7 +503,7 @@ class Component extends DCLogic {
         serial: i.serial, org: i.org, mark: on ? "✓" : "",
         _row: "display:grid; grid-template-columns:18px 82px minmax(0,1fr); gap:9px; align-items:center; padding:8px 12px; cursor:pointer; border-bottom:1px solid " + t.borderSoft + "; background:" + (on ? (dark ? "rgba(66,165,245,.12)" : "rgba(21,101,192,.06)") : "transparent") + ";",
         _box: "width:16px; height:16px; display:flex; align-items:center; justify-content:center; border-radius:3px; font-size:11px; font-weight:700; border:1px solid " + (on ? t.primary : t.border) + "; background:" + (on ? t.primary : "transparent") + "; color:#fff;",
-        _serial: "font-size:12.5px; font-weight:700; color:" + t.text + "; font-family:'SF Mono', 'Roboto Mono', Consolas, monospace;",
+        _serial: "font-size:12.5px; font-weight:700; color:" + t.text + ";",
         _org: "font-size:12px; color:" + t.textMute + "; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;",
         _onClick: () => this.setState(p => {
           const cur = p.picked || ["R-041", "R-042"];
@@ -505,7 +518,7 @@ class Component extends DCLogic {
       pageHdr: "flex:none; display:flex; flex-direction:column; gap:14px; padding:16px 20px 0;",
       hdrTop: "display:flex; align-items:center; justify-content:space-between; gap:16px; flex-wrap:wrap;",
       hdrLeft: "display:flex; align-items:center; gap:10px; flex-wrap:wrap; min-width:0;",
-      hdrActions: "display:flex; align-items:center; gap:8px; flex-wrap:wrap; justify-content:flex-end;",
+      hdrActions: "display:flex; align-items:center; gap:8px; flex-wrap:wrap; margin-top:-4px;",
       pageTitle: "font-size:17px; font-weight:700; color:" + t.text + ";",
       exportNote: "font-size:11.5px; font-weight:600; color:" + t.textFaint + "; white-space:nowrap;",
       solutionName: this.props.solutionName || "1층 피킹",
@@ -530,15 +543,15 @@ class Component extends DCLogic {
       bgUpdateTip: isRetired ? "보관된 솔루션은 배경을 다시 핀하지 않습니다" : "핀한 배경을 다른 버전으로 바꿉니다",
       bgUpdateBtn: btnBase + " border:1px solid " + t.border + "; background:transparent; color:" + (isRetired ? t.textFaint : t.text) + ";" + (isRetired ? " cursor:default;" : ""),
       onBgUpdate: () => { if (isRetired) return; this.setState({ repinOpen: true }); },
-      runToggleLabel: isRetired ? "재활성화" : "정지",
-      runToggleOff: isDraft,
-      runToggleTip: isDraft ? "초안은 실행 중이 아닙니다 — 승격 후에 정지할 수 있습니다" : isRetired ? "보관을 풀고 초안으로 되돌립니다" : "실행을 멈춥니다 — 발행된 오더는 그대로 끝납니다",
+      runToggleLabel: isRetired ? "시작" : "정지",
+      runToggleOff: isDraft || isRetired,
+      runToggleTip: isDraft ? "초안은 실행 중이 아닙니다 — 승격 후에 정지할 수 있습니다" : isRetired ? "보관된 솔루션은 실행할 수 없습니다" : "실행을 멈춥니다 — 발행된 오더는 그대로 끝납니다",
+      // 시작 = 채움 · 정지 = 회색 외곽선. 재활성화의 입구는 승격 게이트 탭 하나(#204)
       runToggleBtn: btnBase + (isRetired
-        ? " border:none; background:" + t.primary + "; color:" + t.onPrimary + ";"
-        : " border:1px solid " + (isDraft ? t.border : t.error) + "; background:transparent; color:" + (isDraft ? t.textFaint : t.errInk) + ";" + (isDraft ? " cursor:default;" : "")),
+        ? " border:none; background:" + (dark ? "rgba(255,255,255,0.12)" : "rgba(0,0,0,0.12)") + "; color:" + (dark ? "rgba(255,255,255,0.3)" : "rgba(0,0,0,0.26)") + "; cursor:default;"
+        : " border:1px solid " + t.border + "; background:transparent; color:" + (isDraft ? t.textFaint : t.textMute) + ";" + (isDraft ? " cursor:default;" : "")),
       onRunToggle: () => {
-        if (isDraft) return;
-        if (isRetired) { this.setState({ lifeOverride: "draft", notice: "재활성화되었습니다 — 초안으로 돌아왔습니다." }); return; }
+        if (isDraft || isRetired) return;
         this.setState({ notice: "정지 요청을 보냈습니다 — 진행 중인 오더는 끝까지 수행됩니다." });
       },
       hasNotice: !!s.notice,
@@ -547,7 +560,7 @@ class Component extends DCLogic {
 
       attrRow: "display:flex; align-items:stretch; gap:28px; flex-wrap:wrap; padding-bottom:14px;",
       attrCol: "display:flex; flex-direction:column; gap:3px; min-width:0;",
-      attrLabel: "font-size:10.5px; font-weight:700; color:" + t.textFaint + "; text-transform:uppercase; letter-spacing:.04em;",
+      attrLabel: "font-size:10.5px; font-weight:700; color:" + t.textFaint + "; letter-spacing:.04em;",
       attrValue: "font-size:13.5px; font-weight:600; color:" + t.text + ";",
       attrValueMono: "font-size:13px; font-weight:600; color:" + t.text + "; font-variant-numeric:tabular-nums;",
       solutionOrg: this.props.org || "물류사업부",
@@ -644,8 +657,24 @@ class Component extends DCLogic {
       mLink: "font-size:12.5px; font-weight:700;",
 
       canEditRobots: isDraft || isLive,
+      // 구성 · 로봇 배정 · 정책 = 「편집」 토글 + 취소 · 저장 푸터(칸마다 즉시 저장 없음)
+      showEditBar: (tab === "composition" || tab === "robots" || tab === "policies") && !s.tabEdit,
+      tabEditing: (tab === "composition" || tab === "robots" || tab === "policies") && !!s.tabEdit,
+      editBtnOff: tab === "robots" ? !(isDraft || isLive) : !isDraft,
+      editBtnTip: (tab === "robots" ? !(isDraft || isLive) : !isDraft) ? (isRetired ? "보관된 솔루션은 고치지 않습니다" : "라이브 솔루션의 구성 · 정책은 고치지 않습니다 — 복제해 초안에서") : "",
+      editBtn: btnBase + " border:1px solid " + t.border + "; background:transparent; color:" + ((tab === "robots" ? (isDraft || isLive) : isDraft) ? t.text : t.textFaint) + ";",
+      editBarRow: "display:flex; justify-content:flex-end; margin-bottom:-6px;",
+      startTabEdit: () => this.setState({ tabEdit: true }),
+      cancelTabEdit: () => this.setState({ tabEdit: false }),
+      saveTabEdit: () => this.setState({ tabEdit: false, notice: "저장했습니다." }),
+      editFoot: "flex:none; display:flex; justify-content:flex-end; gap:8px; padding:11px 20px; border-top:1px solid " + t.border + "; background:" + t.paper + ";",
+      robotsAddOn: (isDraft || isLive) && !!s.tabEdit && tab === "robots",
+      robotsNoAct: !((isDraft || isLive) && !!s.tabEdit && tab === "robots"),
+      plainSec: "display:flex; flex-direction:column;",
+      secHead: "display:flex; align-items:center; gap:8px; flex-wrap:wrap; padding:0 0 10px;",
+      secTitle: "font-size:13.5px; font-weight:700; color:" + t.text + ";",
       readOnlyRobots: isRetired,
-      assignForm: "display:flex; align-items:flex-end; gap:12px; flex-wrap:wrap; padding:14px 16px;",
+      assignForm: "display:flex; align-items:flex-end; gap:12px; flex-wrap:wrap; padding:0 0 12px;",
       fieldColSm: "display:flex; flex-direction:column; gap:5px; width:180px;",
       fieldColXs: "display:flex; flex-direction:column; gap:5px; width:112px;",
       fieldColMd: "display:flex; flex-direction:column; gap:5px; flex:1; min-width:200px;",
@@ -660,7 +689,7 @@ class Component extends DCLogic {
       onInstQuery: (e) => this.setState({ instQuery: e.target.value }),
       pickerBox: "margin:0 16px 14px; display:flex; flex-direction:column; border:1px solid " + t.border + "; border-radius:6px; overflow:hidden;",
       pickerHead: "display:flex; align-items:center; justify-content:space-between; gap:8px; padding:8px 12px; background:" + t.headBg + "; border-bottom:1px solid " + t.border + ";",
-      pickerHeadLabel: "font-size:11px; font-weight:700; color:" + t.textFaint + "; text-transform:uppercase; letter-spacing:.04em;",
+      pickerHeadLabel: "font-size:11px; font-weight:700; color:" + t.textFaint + "; letter-spacing:.04em;",
       pickerCount: "font-size:11.5px; font-weight:700; color:" + t.primary + ";",
       pickedLabel: picked.length + "대 선택",
       pickerList: "max-height:150px; overflow:auto; display:flex; flex-direction:column;",
@@ -679,7 +708,7 @@ class Component extends DCLogic {
       ],
       onRepinVer: (e) => this.setState({ repinVer: e.target.value }),
       repinDiffBox: "display:flex; flex-direction:column; gap:4px; padding:10px 12px; border-radius:6px; background:" + t.headBg + ";",
-      repinDiffLabel: "font-size:11px; font-weight:700; color:" + t.textFaint + "; text-transform:uppercase; letter-spacing:.04em;",
+      repinDiffLabel: "font-size:11px; font-weight:700; color:" + t.textFaint + "; letter-spacing:.04em;",
       repinDiffText: "font-size:12.5px; font-weight:500; color:" + t.text + "; line-height:1.5;",
       repinDiffNote: (s.repinVer || "v5") === "v3" ? "현재 핀과 같은 버전 — 발행 김운영 · 출처 편집기" : "발행 김운영 · 출처 편집기 · 월드팩은 승격 시 다시 만들어집니다",
       repinFoot: (s.repinVer || "v5") === "v3" ? "현재 핀과 같아 바뀌는 것이 없습니다" : "",
@@ -699,13 +728,13 @@ class Component extends DCLogic {
 
       aHead: headBar(A_COLS),
       aRow: rowBar(A_COLS),
-      assignColLabel: "인스턴스",
+      assignColLabel: "개체",
       assignCount: d.assignments.length + "건",
       aValCell: "min-width:0; display:flex; align-items:center; gap:8px;",
       aCountTag: "flex:none; font-size:11.5px; font-weight:700; color:" + t.textMute + "; font-variant-numeric:tabular-nums;",
       assignments: d.assignments.map(a => ({
         model: a.model, value: a.value, countLabel: a.n + "대",
-        _serialStyle: "min-width:0; font-size:12.5px; color:" + t.textMute + "; font-family:'SF Mono', 'Roboto Mono', Consolas, monospace; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;",
+        _serialStyle: "min-width:0; font-size:12.5px; color:" + t.textMute + "; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;",
       })),
 
       pHead: headBar(P_COLS),
