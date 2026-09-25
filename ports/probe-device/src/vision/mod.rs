@@ -356,6 +356,91 @@ mod tests {
     }
 
     #[test]
+    fn stub_vision_try_set_rejects_timestamp_regression() {
+        let mut vision = StubVision::new("cam", VisionCapability::RGB, 30.0);
+        vision
+            .try_set_frame(VisionFrame::Rgb(sample_rgb_frame()))
+            .unwrap();
+        let mut older = sample_rgb_frame();
+        older.timestamp_ms = 500;
+        assert_eq!(
+            vision.try_set_frame(VisionFrame::Rgb(older)),
+            Err(ValidationError::TimestampRegression {
+                published_ms: 1_000,
+                incoming_ms: 500
+            })
+        );
+        assert_eq!(vision.latest_frame().unwrap().timestamp_ms(), 1_000);
+        assert_eq!(vision.health().last_update_ms, 1_000);
+        // Equal timestamps are non-decreasing.
+        assert!(
+            vision
+                .try_set_frame(VisionFrame::Rgb(sample_rgb_frame()))
+                .is_ok()
+        );
+    }
+
+    #[test]
+    fn stub_vision_try_set_rejects_frame_kind_not_matching_capabilities() {
+        // RGB | DEPTH obliges RgbDepth frames.
+        let mut rgbd = StubVision::new(
+            "rgbd",
+            VisionCapability::RGB | VisionCapability::DEPTH,
+            30.0,
+        );
+        assert_eq!(
+            rgbd.try_set_frame(VisionFrame::Rgb(sample_rgb_frame())),
+            Err(ValidationError::VisionFrameKindMismatch { kind: "Rgb" })
+        );
+        assert!(rgbd.latest_frame().is_none());
+        let rgb_depth = VisionFrame::RgbDepth {
+            rgb: sample_rgb_frame(),
+            depth: sample_depth_image(),
+        };
+        assert!(rgbd.try_set_frame(rgb_depth.clone()).is_ok());
+
+        // A plain RGB camera cannot publish depth or stereo frames.
+        let mut rgb = StubVision::new("rgb", VisionCapability::RGB, 30.0);
+        assert_eq!(
+            rgb.try_set_frame(rgb_depth),
+            Err(ValidationError::VisionFrameKindMismatch { kind: "RgbDepth" })
+        );
+        let stereo = VisionFrame::Stereo(StereoFrame {
+            left: sample_rgb_frame(),
+            right: sample_rgb_frame(),
+            baseline_m: 0.05,
+        });
+        assert_eq!(
+            rgb.try_set_frame(stereo.clone()),
+            Err(ValidationError::VisionFrameKindMismatch { kind: "Stereo" })
+        );
+        assert!(rgb.latest_frame().is_none());
+
+        // STEREO obliges Stereo frames.
+        let mut rig = StubVision::new(
+            "rig",
+            VisionCapability::RGB | VisionCapability::STEREO,
+            30.0,
+        );
+        assert_eq!(
+            rig.try_set_frame(VisionFrame::Rgb(sample_rgb_frame())),
+            Err(ValidationError::VisionFrameKindMismatch { kind: "Rgb" })
+        );
+        assert!(rig.try_set_frame(stereo).is_ok());
+    }
+
+    #[test]
+    #[should_panic(expected = "capabilities")]
+    fn stub_vision_set_frame_panics_on_kind_mismatch_in_debug() {
+        let mut vision = StubVision::new(
+            "rgbd",
+            VisionCapability::RGB | VisionCapability::DEPTH,
+            30.0,
+        );
+        vision.set_frame(VisionFrame::Rgb(sample_rgb_frame()));
+    }
+
+    #[test]
     fn stub_vision_clear_drops_frame() {
         let mut vision = StubVision::new("cam", VisionCapability::RGB, 30.0);
         vision.set_frame(VisionFrame::Rgb(sample_rgb_frame()));

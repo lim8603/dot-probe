@@ -653,6 +653,24 @@ mod tests {
     }
 
     #[test]
+    fn stub_try_set_telemetry_rejects_timestamp_regression() {
+        let mut bms = StubBms::new("bms", full_caps(), 12, 10.0);
+        bms.try_set_telemetry(well_formed_frame()).unwrap();
+        let older = StubBms::idle_frame(full_caps(), 12, 3.7, 500);
+        assert_eq!(
+            bms.try_set_telemetry(older),
+            Err(ValidationError::TimestampRegression {
+                published_ms: 1_000,
+                incoming_ms: 500
+            })
+        );
+        assert_eq!(bms.latest_telemetry().unwrap().timestamp_ms, 1_000);
+        assert_eq!(bms.health().last_update_ms, 1_000);
+        // Equal timestamps are non-decreasing.
+        assert!(bms.try_set_telemetry(well_formed_frame()).is_ok());
+    }
+
+    #[test]
     fn stub_clear_drops_telemetry() {
         let mut bms = StubBms::new("bms", full_caps(), 12, 10.0);
         bms.try_set_telemetry(well_formed_frame()).unwrap();

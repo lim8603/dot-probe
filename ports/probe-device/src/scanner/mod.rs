@@ -294,6 +294,78 @@ mod tests {
         assert_eq!(scanner.latest_scan().unwrap().timestamp_ms(), 1_000);
     }
 
+    fn scan_at(timestamp_ms: u64) -> ScanData {
+        let mut s = well_formed_laser_scan();
+        s.timestamp_ms = timestamp_ms;
+        ScanData::Scan2D(s)
+    }
+
+    #[test]
+    fn try_set_scan_rejects_timestamp_regression() {
+        let mut scanner = StubScanner::new("lidar", ScannerType::Lidar2D, 15.0);
+        scanner.try_set_scan(scan_at(1_000)).unwrap();
+        assert_eq!(
+            scanner.try_set_scan(scan_at(500)),
+            Err(ValidationError::TimestampRegression {
+                published_ms: 1_000,
+                incoming_ms: 500
+            })
+        );
+        assert_eq!(scanner.latest_scan().unwrap().timestamp_ms(), 1_000);
+        assert_eq!(scanner.health().last_update_ms, 1_000);
+        // Equal timestamps are non-decreasing.
+        assert!(scanner.try_set_scan(scan_at(1_000)).is_ok());
+    }
+
+    #[test]
+    fn try_set_scan_rejects_invalid_scan() {
+        let mut scanner = StubScanner::new("lidar", ScannerType::Lidar2D, 15.0);
+        let mut bad = well_formed_laser_scan();
+        bad.angle_min = 1.0;
+        bad.angle_max = -1.0;
+        assert!(matches!(
+            scanner.try_set_scan(ScanData::Scan2D(bad)),
+            Err(ValidationError::InvalidAngleRange { .. })
+        ));
+        assert!(scanner.latest_scan().is_none());
+    }
+
+    #[test]
+    #[should_panic(expected = "timestamp regression")]
+    fn set_scan_panics_on_timestamp_regression_in_debug() {
+        let mut scanner = StubScanner::new("lidar", ScannerType::Lidar2D, 15.0);
+        scanner.set_scan(scan_at(1_000));
+        scanner.set_scan(scan_at(500));
+    }
+
+    #[test]
+    #[should_panic(expected = "timestamp regression")]
+    fn update_scan_panics_on_timestamp_regression_in_debug() {
+        let mut scanner = StubScanner::new("lidar", ScannerType::Lidar2D, 15.0);
+        scanner.update_scan(scan_at(1_000));
+        scanner.update_scan(scan_at(500));
+    }
+
+    #[test]
+    #[should_panic(expected = "failed validation")]
+    fn set_scan_panics_on_invalid_scan_in_debug() {
+        let mut scanner = StubScanner::new("lidar", ScannerType::Lidar2D, 15.0);
+        let mut bad = well_formed_laser_scan();
+        bad.angle_min = 1.0;
+        bad.angle_max = -1.0;
+        scanner.set_scan(ScanData::Scan2D(bad));
+    }
+
+    #[test]
+    #[should_panic(expected = "failed validation")]
+    fn update_scan_panics_on_invalid_scan_in_debug() {
+        let mut scanner = StubScanner::new("lidar", ScannerType::Lidar2D, 15.0);
+        let mut bad = well_formed_laser_scan();
+        bad.angle_min = 1.0;
+        bad.angle_max = -1.0;
+        scanner.update_scan(ScanData::Scan2D(bad));
+    }
+
     // ── MountingPosition ──────────────────────────────────────────────
 
     #[test]

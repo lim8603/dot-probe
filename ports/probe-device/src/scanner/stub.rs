@@ -1,6 +1,7 @@
 //! Stub scanner for unit tests and simulation.
 
 use crate::device_info::DeviceInfo;
+use crate::error::{ValidationError, ensure_non_decreasing};
 use crate::types::SensorHealth;
 
 use super::port::ScannerPort;
@@ -39,7 +40,14 @@ impl StubScanner {
     /// health state (e.g., to verify a `Stale` annotation survives a
     /// subsequent scan arrival), use [`update_scan`](Self::update_scan)
     /// instead — that variant only bumps the `last_update_ms` field.
+    ///
+    /// # Panics
+    ///
+    /// Panics in debug builds if `scan` fails [`ScanData::validate`] or is
+    /// older than the published scan. Use
+    /// [`try_set_scan`](Self::try_set_scan) to get a `Result` instead.
     pub fn set_scan(&mut self, scan: ScanData) {
+        self.debug_assert_publishable(&scan);
         let ts = scan.timestamp_ms();
         self.scan = Some(scan);
         self.health = SensorHealth::ok(ts);
@@ -52,10 +60,49 @@ impl StubScanner {
     /// modelling a sensor that is still publishing data but whose health
     /// state was marked degraded by an out-of-band check (staleness
     /// monitor, self-test failure, etc.).
+    ///
+    /// # Panics
+    ///
+    /// Panics in debug builds under the same conditions as
+    /// [`set_scan`](Self::set_scan).
     pub fn update_scan(&mut self, scan: ScanData) {
+        self.debug_assert_publishable(&scan);
         let ts = scan.timestamp_ms();
         self.scan = Some(scan);
         self.health.last_update_ms = ts;
+    }
+
+    /// Fallible variant of [`set_scan`](Self::set_scan).
+    ///
+    /// # Errors
+    ///
+    /// Forwards any [`ValidationError`] raised by [`ScanData::validate`],
+    /// and returns [`ValidationError::TimestampRegression`] when the scan
+    /// is older than the published one. Nothing is stored on error.
+    pub fn try_set_scan(&mut self, scan: ScanData) -> Result<(), ValidationError> {
+        scan.validate()?;
+        ensure_non_decreasing(self.published_ms(), scan.timestamp_ms())?;
+        self.set_scan(scan);
+        Ok(())
+    }
+
+    fn published_ms(&self) -> Option<u64> {
+        self.scan.as_ref().map(ScanData::timestamp_ms)
+    }
+
+    fn debug_assert_publishable(&self, scan: &ScanData) {
+        debug_assert!(
+            scan.validate().is_ok(),
+            "StubScanner `{}`: scan failed validation: {:?}",
+            self.id,
+            scan.validate(),
+        );
+        debug_assert!(
+            ensure_non_decreasing(self.published_ms(), scan.timestamp_ms()).is_ok(),
+            "StubScanner `{}`: timestamp regression: {:?}",
+            self.id,
+            ensure_non_decreasing(self.published_ms(), scan.timestamp_ms()),
+        );
     }
 
     /// Update health status (for test setup).

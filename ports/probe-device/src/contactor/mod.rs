@@ -847,6 +847,25 @@ mod tests {
     }
 
     #[test]
+    fn stub_try_set_telemetry_rejects_timestamp_regression() {
+        let mut stub = make_full_stub();
+        stub.try_set_telemetry(well_formed_frame()).unwrap();
+        let mut older = well_formed_frame();
+        older.timestamp_ms = 500;
+        assert_eq!(
+            stub.try_set_telemetry(older),
+            Err(ValidationError::TimestampRegression {
+                published_ms: 1_000,
+                incoming_ms: 500
+            })
+        );
+        assert_eq!(stub.latest_telemetry().unwrap().timestamp_ms, 1_000);
+        assert_eq!(stub.health().last_update_ms, 1_000);
+        // Equal timestamps are non-decreasing.
+        assert!(stub.try_set_telemetry(well_formed_frame()).is_ok());
+    }
+
+    #[test]
     #[should_panic(expected = "structural validation")]
     fn stub_set_telemetry_panics_on_invalid_in_debug() {
         let mut stub = make_full_stub();

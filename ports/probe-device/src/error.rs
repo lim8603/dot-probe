@@ -171,6 +171,17 @@ pub enum ValidationError {
     #[error("stereo baseline must be finite and positive, got {0}")]
     StereoBaselineInvalid(f64),
 
+    /// The frame kind does not match what the port's `VisionCapability`
+    /// obliges (e.g., a bare `Rgb` frame on an `RGB | DEPTH` port).
+    #[error("vision frame kind `{kind}` does not match the advertised capabilities")]
+    VisionFrameKindMismatch { kind: &'static str },
+
+    // ── Publish-order variants ──
+    /// A sample is older than the one already published — ports require
+    /// monotonically non-decreasing timestamps.
+    #[error("timestamp regression: incoming {incoming_ms} ms < published {published_ms} ms")]
+    TimestampRegression { published_ms: u64, incoming_ms: u64 },
+
     // ── Brake variants ──
     /// A Brake telemetry value is non-finite or outside its plausibility window.
     /// Used for coil current (must be in `[0, COIL_CURRENT_MAX_MA]`) and
@@ -201,4 +212,21 @@ pub enum ValidationError {
         capability: &'static str,
         field: &'static str,
     },
+}
+
+/// Reject `incoming_ms` when it is older than the currently published
+/// sample. Equal timestamps are allowed (republish of the same frame).
+pub(crate) fn ensure_non_decreasing(
+    published_ms: Option<u64>,
+    incoming_ms: u64,
+) -> Result<(), ValidationError> {
+    match published_ms {
+        Some(published_ms) if incoming_ms < published_ms => {
+            Err(ValidationError::TimestampRegression {
+                published_ms,
+                incoming_ms,
+            })
+        }
+        _ => Ok(()),
+    }
 }

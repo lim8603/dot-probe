@@ -1,7 +1,7 @@
 //! Stub BMS for unit tests and simulation.
 
 use crate::device_info::DeviceInfo;
-use crate::error::ValidationError;
+use crate::error::{ValidationError, ensure_non_decreasing};
 use crate::types::SensorHealth;
 
 use super::port::BmsPort;
@@ -37,12 +37,17 @@ impl StubBms {
         }
     }
 
+    fn published_ms(&self) -> Option<u64> {
+        self.telemetry.as_ref().map(|t| t.timestamp_ms)
+    }
+
     /// Inject a telemetry frame and reset health to `Ok` (test-setup path).
     ///
     /// # Panics
     ///
     /// Panics in debug builds if `telemetry` violates the validation
-    /// contract for the stub's declared capabilities. In release builds,
+    /// contract for the stub's declared capabilities or is older than the
+    /// published frame. In release builds,
     /// the frame is stored as-is — callers that want the check in release
     /// should call [`try_set_telemetry`](Self::try_set_telemetry) instead.
     pub fn set_telemetry(&mut self, telemetry: BmsTelemetry) {
@@ -60,6 +65,12 @@ impl StubBms {
             self.id,
             telemetry.validate_for_capabilities(self.capabilities, self.cell_count),
         );
+        debug_assert!(
+            ensure_non_decreasing(self.published_ms(), telemetry.timestamp_ms).is_ok(),
+            "StubBms `{}`: timestamp regression: {:?}",
+            self.id,
+            ensure_non_decreasing(self.published_ms(), telemetry.timestamp_ms),
+        );
         self.health = SensorHealth::ok(telemetry.timestamp_ms);
         self.telemetry = Some(telemetry);
     }
@@ -73,10 +84,13 @@ impl StubBms {
     ///
     /// Returns the first validation failure — either structural
     /// ([`BmsTelemetry::validate`]) or contractual
-    /// ([`BmsTelemetry::validate_for_capabilities`]).
+    /// ([`BmsTelemetry::validate_for_capabilities`]) — or
+    /// [`ValidationError::TimestampRegression`] when the frame is older
+    /// than the published one.
     pub fn try_set_telemetry(&mut self, telemetry: BmsTelemetry) -> Result<(), ValidationError> {
         telemetry.validate()?;
         telemetry.validate_for_capabilities(self.capabilities, self.cell_count)?;
+        ensure_non_decreasing(self.published_ms(), telemetry.timestamp_ms)?;
         self.health = SensorHealth::ok(telemetry.timestamp_ms);
         self.telemetry = Some(telemetry);
         Ok(())

@@ -1,7 +1,7 @@
 //! Stub vision sensor for unit tests and simulation.
 
 use crate::device_info::DeviceInfo;
-use crate::error::ValidationError;
+use crate::error::{ValidationError, ensure_non_decreasing};
 use crate::types::SensorHealth;
 
 use super::port::VisionPort;
@@ -30,19 +30,37 @@ impl StubVision {
         }
     }
 
+    fn published_ms(&self) -> Option<u64> {
+        self.frame.as_ref().map(VisionFrame::timestamp_ms)
+    }
+
     /// Inject a frame AND reset health to `Ok`.
     ///
     /// # Panics
     ///
     /// Panics in debug builds if `frame` fails
-    /// [`VisionFrame::validate`]. Use [`try_set_frame`](Self::try_set_frame)
-    /// to get a `Result` instead.
+    /// [`VisionFrame::validate`] or
+    /// [`VisionFrame::validate_for_capabilities`], or is older than the
+    /// published frame. Use [`try_set_frame`](Self::try_set_frame) to get
+    /// a `Result` instead.
     pub fn set_frame(&mut self, frame: VisionFrame) {
         debug_assert!(
             frame.validate().is_ok(),
             "StubVision `{}`: frame failed validation: {:?}",
             self.id,
             frame.validate(),
+        );
+        debug_assert!(
+            frame.validate_for_capabilities(self.capabilities).is_ok(),
+            "StubVision `{}`: frame kind violates capabilities: {:?}",
+            self.id,
+            frame.validate_for_capabilities(self.capabilities),
+        );
+        debug_assert!(
+            ensure_non_decreasing(self.published_ms(), frame.timestamp_ms()).is_ok(),
+            "StubVision `{}`: timestamp regression: {:?}",
+            self.id,
+            ensure_non_decreasing(self.published_ms(), frame.timestamp_ms()),
         );
         self.health = SensorHealth::ok(frame.timestamp_ms());
         self.frame = Some(frame);
@@ -53,9 +71,14 @@ impl StubVision {
     /// # Errors
     ///
     /// Forwards any [`ValidationError`] raised by
-    /// [`VisionFrame::validate`].
+    /// [`VisionFrame::validate`] or
+    /// [`VisionFrame::validate_for_capabilities`], and returns
+    /// [`ValidationError::TimestampRegression`] when the frame is older
+    /// than the published one.
     pub fn try_set_frame(&mut self, frame: VisionFrame) -> Result<(), ValidationError> {
         frame.validate()?;
+        frame.validate_for_capabilities(self.capabilities)?;
+        ensure_non_decreasing(self.published_ms(), frame.timestamp_ms())?;
         self.health = SensorHealth::ok(frame.timestamp_ms());
         self.frame = Some(frame);
         Ok(())

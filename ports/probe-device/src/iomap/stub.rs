@@ -1,7 +1,7 @@
 //! Stub `IoMap` port for unit tests and simulation.
 
 use crate::device_info::DeviceInfo;
-use crate::error::ValidationError;
+use crate::error::{ValidationError, ensure_non_decreasing};
 use crate::types::SensorHealth;
 
 use super::port::IoMapPort;
@@ -41,10 +41,25 @@ impl StubIoMap {
         map.insert(key, value);
     }
 
+    fn published_ms(&self) -> Option<u64> {
+        self.map.as_ref().map(|m| m.timestamp_ms)
+    }
+
     /// Replace the snapshot timestamp (and reset health to `Ok` with
     /// the new timestamp). Useful for modelling periodic publishes in
     /// tests.
+    ///
+    /// # Panics
+    ///
+    /// Panics in debug builds if `timestamp_ms` is older than the
+    /// snapshot's current timestamp.
     pub fn set_timestamp(&mut self, timestamp_ms: u64) {
+        debug_assert!(
+            ensure_non_decreasing(self.published_ms(), timestamp_ms).is_ok(),
+            "StubIoMap `{}`: timestamp regression: {:?}",
+            self.id,
+            ensure_non_decreasing(self.published_ms(), timestamp_ms),
+        );
         if let Some(map) = self.map.as_mut() {
             map.timestamp_ms = timestamp_ms;
             self.health = SensorHealth::ok(timestamp_ms);
@@ -55,13 +70,20 @@ impl StubIoMap {
     ///
     /// # Panics
     ///
-    /// Panics in debug builds if `map` fails [`IoMap::validate`].
+    /// Panics in debug builds if `map` fails [`IoMap::validate`] or is
+    /// older than the published snapshot.
     pub fn set_map(&mut self, map: IoMap) {
         debug_assert!(
             map.validate().is_ok(),
             "StubIoMap `{}`: map failed validation: {:?}",
             self.id,
             map.validate(),
+        );
+        debug_assert!(
+            ensure_non_decreasing(self.published_ms(), map.timestamp_ms).is_ok(),
+            "StubIoMap `{}`: timestamp regression: {:?}",
+            self.id,
+            ensure_non_decreasing(self.published_ms(), map.timestamp_ms),
         );
         self.health = SensorHealth::ok(map.timestamp_ms);
         self.map = Some(map);
@@ -71,9 +93,12 @@ impl StubIoMap {
     ///
     /// # Errors
     ///
-    /// Returns [`ValidationError::IoMapEmptySignalKey`] when any key is empty.
+    /// Returns [`ValidationError::IoMapEmptySignalKey`] when any key is
+    /// empty, or [`ValidationError::TimestampRegression`] when the map is
+    /// older than the published snapshot.
     pub fn try_set_map(&mut self, map: IoMap) -> Result<(), ValidationError> {
         map.validate()?;
+        ensure_non_decreasing(self.published_ms(), map.timestamp_ms)?;
         self.health = SensorHealth::ok(map.timestamp_ms);
         self.map = Some(map);
         Ok(())

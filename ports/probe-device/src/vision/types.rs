@@ -213,6 +213,35 @@ impl VisionFrame {
             }
         }
     }
+
+    /// Check that this frame's kind is the one `capabilities` obliges a
+    /// [`VisionPort`] to publish: `STEREO` → `Stereo`, `DEPTH` →
+    /// `RgbDepth`, otherwise `Rgb`.
+    ///
+    /// [`VisionPort`]: crate::vision::VisionPort
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ValidationError::VisionFrameKindMismatch`] when the kind
+    /// is not implied by `capabilities`.
+    pub fn validate_for_capabilities(
+        &self,
+        capabilities: VisionCapability,
+    ) -> Result<(), ValidationError> {
+        let (kind, matches) = match self {
+            Self::Rgb(_) => (
+                "Rgb",
+                !capabilities.intersects(VisionCapability::DEPTH | VisionCapability::STEREO),
+            ),
+            Self::RgbDepth { .. } => ("RgbDepth", capabilities.contains(VisionCapability::DEPTH)),
+            Self::Stereo(_) => ("Stereo", capabilities.contains(VisionCapability::STEREO)),
+        };
+        if matches {
+            Ok(())
+        } else {
+            Err(ValidationError::VisionFrameKindMismatch { kind })
+        }
+    }
 }
 
 fn format_name(fmt: PixelFormat) -> &'static str {

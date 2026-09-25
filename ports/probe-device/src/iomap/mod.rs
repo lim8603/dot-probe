@@ -248,6 +248,32 @@ mod tests {
     }
 
     #[test]
+    fn stub_try_set_map_rejects_timestamp_regression() {
+        let mut iomap = StubIoMap::new("plc", IoMapCapability::DIGITAL_IN, 100.0);
+        iomap.try_set_map(IoMap::new(1_000)).unwrap();
+        assert_eq!(
+            iomap.try_set_map(IoMap::new(500)),
+            Err(ValidationError::TimestampRegression {
+                published_ms: 1_000,
+                incoming_ms: 500
+            })
+        );
+        assert_eq!(iomap.latest_map().unwrap().timestamp_ms, 1_000);
+        assert_eq!(iomap.health().last_update_ms, 1_000);
+        // Equal timestamps are non-decreasing.
+        assert!(iomap.try_set_map(IoMap::new(1_000)).is_ok());
+    }
+
+    #[test]
+    #[should_panic(expected = "timestamp regression")]
+    fn stub_set_timestamp_panics_on_regression_in_debug() {
+        let mut iomap = StubIoMap::new("plc", IoMapCapability::DIGITAL_IN, 100.0);
+        iomap.insert_signal("sig", IoSignalValue::Bool(true));
+        iomap.set_timestamp(1_000);
+        iomap.set_timestamp(500);
+    }
+
+    #[test]
     fn stub_clear_drops_map() {
         let mut iomap = StubIoMap::new("plc", IoMapCapability::DIGITAL_IN, 100.0);
         iomap.insert_signal("sig", IoSignalValue::Bool(true));
