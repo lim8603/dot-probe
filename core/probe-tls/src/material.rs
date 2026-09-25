@@ -173,6 +173,11 @@ pub fn server_transport_from_paths(
         }
         (Some(_), None) => bail!("{ENV_CERT} is set but {ENV_KEY} is not — refusing to start"),
         (None, Some(_)) => bail!("{ENV_KEY} is set but {ENV_CERT} is not — refusing to start"),
+        // A client CA only means something on a TLS listener: serving plaintext would
+        // drop the client authentication the operator asked for.
+        (None, None) if client_ca.is_some() => {
+            bail!("{client_ca_env} is set but {ENV_CERT} and {ENV_KEY} are not — refusing to start")
+        }
         (None, None) => plaintext_or_refuse(),
     }
 }
@@ -328,6 +333,19 @@ mod tests {
     fn empty_pem_is_rejected_rather_than_yielding_an_empty_chain() {
         let err = parse_certs(b"").unwrap_err().to_string();
         assert!(err.contains("no certificates"), "{err}");
+    }
+
+    /// A client CA only means something on a TLS listener. Without the server pair it
+    /// is half a configuration, refused in every build rather than served in plaintext.
+    #[test]
+    fn a_client_ca_without_the_server_pair_refuses_to_start() {
+        let err = server_transport_from_paths(None, None, Some(Path::new("ca.crt")), ENV_CLIENT_CA)
+            .expect_err("half a configuration")
+            .to_string();
+        assert!(
+            err.contains(ENV_CLIENT_CA) && err.contains(ENV_CERT),
+            "{err}"
+        );
     }
 
     #[test]

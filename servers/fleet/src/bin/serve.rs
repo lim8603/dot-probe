@@ -79,6 +79,28 @@ fn bind_addr(
     let raw = value.unwrap_or(default);
     raw.parse().map_err(|e| format!("{name} `{raw}`: {e}"))
 }
+/// A gRPC surface the network can reach must know who calls it. Its callers are
+/// services, and the only identity they present is a certificate (ADR-041), so TLS
+/// without a client CA would take anyone who trusts our CA. Loopback keeps the
+/// warning `serve` logs.
+fn require_client_auth(
+    addr: std::net::SocketAddr,
+    transport: &probe_tls::ServerTransport,
+) -> Result<(), String> {
+    match transport {
+        probe_tls::ServerTransport::Tls(material)
+            if material.client_ca_pem.is_none() && !addr.ip().is_loopback() =>
+        {
+            Err(format!(
+                "FLEET_GRPC_ADDR `{addr}` is reachable from the network, so gRPC must require \
+                 client certificates — set {}",
+                probe_tls::ENV_CLIENT_CA
+            ))
+        }
+        _ => Ok(()),
+    }
+}
+
 /// Redis Stream key for the event/rewind buffer.
 const EVENT_STREAM_KEY: &str = "probe:fleet:events";
 /// Stream MAXLEN for the open segment's tail. Redis holds only what the newest
@@ -878,6 +900,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         std::env::var("FLEET_GRPC_ADDR").ok().as_deref(),
         GRPC_ADDR,
     )?;
+    require_client_auth(grpc_addr, &transport)?;
     let http_addr = bind_addr(
         "FLEET_HTTP_ADDR",
         std::env::var("FLEET_HTTP_ADDR").ok().as_deref(),
@@ -959,6 +982,34 @@ mod tests {
         }
     }
 
+    mod require_client_auth {
+        use super::super::require_client_auth;
+
+        fn tls(client_ca: bool) -> probe_tls::ServerTransport {
+            probe_tls::ServerTransport::Tls(Box::new(probe_tls::ServerTlsMaterial {
+                cert_pem: b"cert".to_vec(),
+                key_pem: b"key".to_vec(),
+                client_ca_pem: client_ca.then(|| b"ca".to_vec()),
+            }))
+        }
+
+        #[test]
+        fn a_network_bind_without_a_client_ca_refuses_to_start() {
+            for addr in ["0.0.0.0:21061", "192.168.10.5:21061", "[::]:21061"] {
+                let err = require_client_auth(addr.parse().unwrap(), &tls(false))
+                    .expect_err("anonymous callers from the network");
+                assert!(err.contains(probe_tls::ENV_CLIENT_CA), "{err}");
+            }
+        }
+
+        #[test]
+        fn loopback_or_mutual_tls_starts() {
+            assert!(require_client_auth("127.0.0.1:21061".parse().unwrap(), &tls(false)).is_ok());
+            assert!(require_client_auth("[::1]:21061".parse().unwrap(), &tls(false)).is_ok());
+            assert!(require_client_auth("0.0.0.0:21061".parse().unwrap(), &tls(true)).is_ok());
+        }
+    }
+
     mod broker_tls {
         use super::super::broker_tls;
         use std::path::PathBuf;
@@ -1001,6 +1052,13 @@ mod tests {
             let (cert, _, ca) = material("no-key");
             let err = broker_tls(Some(cert), None, Some(ca)).expect_err("half a pair");
             assert!(err.contains(probe_tls::ENV_KEY), "{err}");
+        }
+
+        #[test]
+        fn a_client_ca_alone_refuses_to_start() {
+            let (_, _, ca) = material("ca-only");
+            let err = broker_tls(None, None, Some(ca)).expect_err("half a configuration");
+            assert!(err.contains(probe_tls::ENV_CLIENT_CA), "{err}");
         }
 
         #[cfg(not(feature = "insecure-plaintext"))]
