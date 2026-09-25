@@ -219,7 +219,12 @@ function Get-FleetEnv {
         # remember to say it does not. This script is a development harness,
         # which is exactly the caller this knob is left for.
         FLEET_STUB_ROBOTS = "2"
+        # Fleet -> Solution update-ready signals (Solution's fleet-signal surface).
+        FLEET_SOLUTION_SIGNAL_ADDR = "127.0.0.1:27421"
     } + $tlsFleet
+    # The signal surface requires a client cert (PROBE_TLS_AGENT_CLIENT_CA below),
+    # and the conduit adapter presents the same one to the broker.
+    if (-not $Plaintext) { $e += $tlsClient }
     if ($Conduit) {
         # Embed the MQTT broker (ADR-053) and expect the out-of-process robot below;
         # 0 stub robots so the real conduit robot is the whole fleet rather than
@@ -227,10 +232,6 @@ function Get-FleetEnv {
         $e["CONDUIT_MQTT_LISTEN"] = "127.0.0.1:1883"
         $e["CONDUIT_MQTT_ROBOTS"] = $conduitRobotId
         $e["FLEET_STUB_ROBOTS"]   = "0"
-        # mTLS: the embedded broker serves with the server cert + client CA (already in
-        # $tlsFleet), and the fleet's own adapter dials it as a client — so it needs
-        # the client cert material too. $tlsClient is empty under -Plaintext.
-        if (-not $Plaintext) { $e += $tlsClient }
     }
     return $e
 }
@@ -277,14 +278,16 @@ $solEnv = @{
     OTA_PUBLIC_KEY = $otaPub
     OTA_STORAGE_ROOT = (Join-Path $runtime "ota-storage")
     JWT_SECRET     = $jwt
-} + $tlsServer
+    # Solution -> Fleet: InitFleet on solution start, SyncFleet on master-data
+    # edits, and the OTA update notice. Under mTLS the client cert below is the
+    # service identity the fleet checks.
+    FLEET_GRPC_URL = "$scheme`://127.0.0.1:21061"
+} + $tlsServer + $tlsClient
 if (-not $Conduit) {
     # Solution -> order-sim SyncSimulation push (ADR-043): the Solution pushes a
-    # Running(Simulation) solution's active scenario to the simulator. Needs the
-    # order-sim gRPC address plus (under mTLS) the client cert Solution presents.
+    # Running(Simulation) solution's active scenario to the simulator.
     # Off in conduit mode, where order-sim is not launched.
     $solEnv["ORDER_SIM_GRPC_URL"] = "$scheme`://127.0.0.1:21081"
-    $solEnv += $tlsClient
 }
 if (-not $Plaintext) {
     # mTLS hardening: the agent-reporting (27420) and fleet-signal (27421)
