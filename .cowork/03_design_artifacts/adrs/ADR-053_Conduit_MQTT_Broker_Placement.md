@@ -48,9 +48,12 @@ ADR-052 가 L0 를 교체 가능한 어댑터축으로 두고, §D6 이 프로�
   대 로봇(intra-fleet)** 뿐이다(RSK-015 — rumqttd 0.20 은 접속 인증만, 토픽 ACL 없음).
 - **불변식 = 연결 방향 역전.** 누가 브로커든 Fleet·로봇 **둘 다 나가서 붙는다**(로봇이 서버가 아님) —
   gRPC(A 전송)와의 결정적 차이이자 로밍 로봇이 닿는 이유.
-- **mTLS(ADR-041)는 배치와 직교.** 임베디드 브로커도 `verify-client-cert` 로 클라 인증서를 요구할 수 있고
-  (rumqttd feature — 끄면 무집행, 메모리 `mqtt-conduit-rumqtt-gotchas`), 어댑터·로봇은 `connect_mtls`/
-  `serve_mtls` 로 제시. MVP tracer 는 평문부터, mTLS 는 tracer 로 이미 증명됨(#163).
+- **mTLS(ADR-041)는 배치와 직교하고, TLS 빌드의 브로커는 mTLS 를 반드시 요구한다.** 브로커는 접속 인증
+  (`auth`)이 없어 클라이언트 신원이 인증서 하나뿐이다 — 그래서 cert · key · client CA 셋 중 하나라도 없으면
+  **기동을 거부**한다(CA 없는 서버 인증 TLS 로 뜨지 않는다). 평문은 `insecure-plaintext` 빌드에서만(ADR-041 ⑤),
+  판정은 `probe-tls` 의 결정 함수 하나를 거친다(ADR-041 ⑥). 임베디드 rumqttd 는 `verify-client-cert`
+  feature 로 클라 인증서를 집행하고(끄면 무집행, 메모리 `mqtt-conduit-rumqtt-gotchas`), 어댑터·로봇은
+  `connect_mtls`/`serve_mtls` 로 제시한다.
 
 ## 결과
 
