@@ -345,7 +345,15 @@ impl Ledger {
     /// Any database error; nothing is deleted then.
     pub async fn prune_finished(&self, limit: i64) -> Result<Vec<PrunedOrder>, sqlx::Error> {
         let rows: Vec<(String, String, Uuid)> = sqlx::query_as(
-            "DELETE FROM ledger.orders WHERE order_id IN (                  SELECT o.order_id FROM ledger.orders o                   WHERE o.finished_at IS NOT NULL                     AND o.finished_at < now() - make_interval(days => $1)                     AND NOT EXISTS (SELECT 1 FROM ledger.order_events e                                      WHERE e.order_id = o.order_id AND e.kind = $2                                        AND e.upstream_sent_at IS NULL)                   ORDER BY o.finished_at LIMIT $3)              RETURNING host_system, external_id, order_id",
+            "DELETE FROM ledger.orders WHERE order_id IN ( \
+                 SELECT o.order_id FROM ledger.orders o \
+                  WHERE o.finished_at IS NOT NULL \
+                    AND o.finished_at < now() - make_interval(days => $1) \
+                    AND NOT EXISTS (SELECT 1 FROM ledger.order_events e \
+                                     WHERE e.order_id = o.order_id AND e.kind = $2 \
+                                       AND e.upstream_sent_at IS NULL) \
+                  ORDER BY o.finished_at LIMIT $3) \
+             RETURNING host_system, external_id, order_id",
         )
         .bind(self.retention_arg())
         .bind(EVENT_ORDER_STATUS)
