@@ -958,8 +958,6 @@ export default function FleetMap({
           </Stack>
         ))}
       </Menu>
-      {/* The canvas reserves its own inner padding so the toolbar does not overlap the minimap or popups. */}
-      <Stack sx={{ display: 'none' }} />
     </Box>
   );
 }

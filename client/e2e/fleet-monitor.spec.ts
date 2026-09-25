@@ -1197,9 +1197,10 @@ test('monitor - the more menu lists only items that have an execution path', asy
   const menu = page.getByRole('menu', { name: ko.control.more });
   await expect(menu.locator('[data-menu-item="exportVisible"]')).toBeVisible();
   await expect(menu.locator('[data-menu-item="clearFeed"]')).toBeVisible();
+  await expect(menu.locator('[data-menu-item="markAllRead"]')).toBeVisible();
 
-  // The monitor has only two read paths to Fleet, so items that need a command are not
-  // listed at all, to avoid menu entries that do nothing when pressed.
+  // Items that need a command Fleet does not offer are not listed at all, so no menu entry
+  // does nothing when pressed.
   await expect(menu.getByRole('menuitem')).toHaveCount(3);
 
   // Clearing the feed really works (client timeline).
