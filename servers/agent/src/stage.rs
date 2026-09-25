@@ -19,10 +19,16 @@
 //! The sender saying *this hash is right* is not evidence. The hash is computed while
 //! receiving, and the signature is verified against keys we trust (ADR-047,
 //! [`crate::trust`]).
+//!
+//! # A dropped link resumes
+//!
+//! A stream that breaks is asked for again from the last byte on disk, and a piece the link
+//! gave up on is resumed by the next command (see [`crate::store`] for why that is safe).
 
 use std::path::PathBuf;
+use std::time::Duration;
 
-use tokio::io::AsyncWriteExt as _;
+use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 
 use probe_proto::agent as pb;
 use probe_proto::agent::release_delivery_service_client::ReleaseDeliveryServiceClient;
@@ -148,14 +154,46 @@ pub type ProgressSink = tokio::sync::mpsc::Sender<Result<pb::TransferProgress, t
 /// transfer; too sparse and a large release looks stuck on screen.
 const PROGRESS_EVERY_BYTES: u64 = 4 * 1024 * 1024;
 
-/// Receives, verifies and keeps one release.
+/// How a transfer rides out a link that drops.
+#[derive(Debug, Clone)]
+pub struct Retry {
+    /// Attempts in a row that may fail without receiving a byte before the transfer gives up.
+    /// An attempt that received something resets the count: a slow link that keeps moving
+    /// keeps going.
+    pub stalled_attempts: u32,
+    /// Wait before a retry; doubles with each stalled attempt, up to [`MAX_BACKOFF`].
+    pub first_backoff: Duration,
+}
+
+impl Default for Retry {
+    fn default() -> Self {
+        Self {
+            stalled_attempts: 5,
+            first_backoff: Duration::from_secs(1),
+        }
+    }
+}
+
+/// Longest wait between two attempts.
+pub const MAX_BACKOFF: Duration = Duration::from_secs(30);
+
+impl Retry {
+    fn backoff(&self, stalled: u32) -> Duration {
+        self.first_backoff
+            .saturating_mul(1_u32 << stalled.min(5))
+            .min(MAX_BACKOFF)
+    }
+}
+
+/// Receives, verifies and keeps one release, with the default [`Retry`].
 ///
 /// Returns the metadata of what was staged. Progress is streamed and the result returned,
 /// because the caller needs a place to update the ledger (`staged_version`).
 ///
 /// # Errors
 ///
-/// Any [`StageError`]. On failure the partially received piece is cleared.
+/// Any [`StageError`]. When the link gave up ([`StageError::Transport`]) the piece received
+/// so far is kept for the next command to resume; on any other failure it is cleared.
 pub async fn run(
     store: &ReleaseStore,
     keys: &TrustedKeys,
@@ -164,6 +202,35 @@ pub async fn run(
     command: pb::StageCommand,
     free_bytes: Option<u64>,
     progress: &ProgressSink,
+) -> Result<StagedRelease, StageError> {
+    run_with(
+        store,
+        keys,
+        endpoint,
+        agent_id,
+        command,
+        free_bytes,
+        progress,
+        &Retry::default(),
+    )
+    .await
+}
+
+/// [`run`] with an explicit [`Retry`].
+///
+/// # Errors
+///
+/// As [`run`].
+#[allow(clippy::too_many_arguments)]
+pub async fn run_with(
+    store: &ReleaseStore,
+    keys: &TrustedKeys,
+    endpoint: String,
+    agent_id: String,
+    command: pb::StageCommand,
+    free_bytes: Option<u64>,
+    progress: &ProgressSink,
+    retry: &Retry,
 ) -> Result<StagedRelease, StageError> {
     let release_id = command.release_id.trim().to_owned();
     if release_id.is_empty() {
@@ -180,117 +247,93 @@ pub async fn run(
         )));
     }
 
-    match stage_inner(
+    let link = Link {
         store,
-        keys,
-        endpoint,
-        agent_id,
-        command,
+        endpoint: &endpoint,
+        agent_id: &agent_id,
+        command: &command,
         free_bytes,
         progress,
-        &release_id,
-    )
-    .await
-    {
+        release_id: &release_id,
+    };
+    match stage_inner(&link, keys, retry).await {
         Ok(meta) => Ok(meta),
         Err(e) => {
-            store.discard(&release_id);
+            // A piece the link gave up on is worth resuming; after any other failure the
+            // bytes, the release or this host is at fault, and the piece is worth nothing.
+            if !matches!(e, StageError::Transport(_)) {
+                store.discard(&release_id);
+            }
             Err(e)
         }
     }
 }
 
-#[allow(clippy::too_many_arguments)]
-async fn stage_inner(
-    store: &ReleaseStore,
-    keys: &TrustedKeys,
-    endpoint: String,
-    agent_id: String,
-    command: pb::StageCommand,
+/// What every attempt of one transfer shares.
+struct Link<'a> {
+    store: &'a ReleaseStore,
+    endpoint: &'a str,
+    agent_id: &'a str,
+    command: &'a pb::StageCommand,
     free_bytes: Option<u64>,
-    progress: &ProgressSink,
-    release_id: &str,
+    progress: &'a ProgressSink,
+    release_id: &'a str,
+}
+
+/// A whole release on disk in staging, hashed but not yet verified.
+struct Received {
+    facts: ReleaseFacts,
+    path: PathBuf,
+    digest: String,
+    bytes: u64,
+    /// Whether some of it was held from before this attempt.
+    resumed: bool,
+}
+
+/// How one attempt ended.
+enum Pulled {
+    Done(Received),
+    /// The link dropped; `moved` when this attempt received something first.
+    Broke {
+        error: StageError,
+        moved: bool,
+    },
+    /// The held piece belongs to another build and was cleared; go again from zero.
+    Restart,
+    Failed(StageError),
+}
+
+async fn stage_inner(
+    link: &Link<'_>,
+    keys: &TrustedKeys,
+    retry: &Retry,
 ) -> Result<StagedRelease, StageError> {
-    let channel = crate::solution_link::endpoint(&endpoint)
-        .map_err(StageError::Transport)?
-        .connect()
-        .await
-        .map_err(|e| StageError::Transport(error_chain(&e)))?;
-    let mut client = ReleaseDeliveryServiceClient::new(channel);
-
-    let mut stream = client
-        .download_release(pb::DownloadReleaseRequest {
-            envelope: None,
-            release_id: release_id.to_owned(),
-            agent_id,
-        })
-        .await
-        .map_err(|e| StageError::Transport(e.message().to_owned()))?
-        .into_inner();
-
-    let first = stream
-        .message()
-        .await
-        .map_err(|e| StageError::Transport(e.message().to_owned()))?
-        .ok_or_else(|| StageError::Transport("the delivery stream was empty".to_owned()))?;
-    let facts = reconcile(&command, &first)?;
-
-    // Refuse before starting, not after receiving everything. That is why this field rides on
-    // the first chunk; otherwise a full disk would show only after minutes of writing.
-    if let (Some(free), true) = (free_bytes, facts.total_bytes > 0)
-        && facts.total_bytes > free
-    {
-        return Err(StageError::NoSpace {
-            needed: facts.total_bytes,
-            free,
-        });
-    }
-
-    let path = store.begin(release_id)?;
-    let mut file = tokio::fs::File::create(&path)
-        .await
-        .map_err(|e| StageError::Io(format!("{}: {e}", path.display())))?;
-
-    let mut hasher = trust::Hasher::new();
-    let mut next_report = PROGRESS_EVERY_BYTES;
-    let mut chunk = Some(first);
-    while let Some(current) = chunk.take() {
-        if !current.data.is_empty() {
-            file.write_all(&current.data)
-                .await
-                .map_err(|e| StageError::Io(format!("{}: {e}", path.display())))?;
-            hasher.update(&current.data);
+    let mut restarted = false;
+    let received = loop {
+        let received = receive(link, retry).await?;
+        match trust::expect_hash(&received.facts.package_hash, &received.digest) {
+            Ok(()) => break received,
+            // A resumed piece that fails the hash may be at fault rather than the release:
+            // receive it once more from zero before blaming the release.
+            Err(e) if received.resumed && !restarted => {
+                tracing::warn!(release_id = %link.release_id, error = %e, "agent: a resumed piece failed the hash — receiving again from zero");
+                link.store.begin(link.release_id)?;
+                restarted = true;
+            }
+            Err(e) => return Err(e.into()),
         }
-        if hasher.received() >= next_report {
-            report(
-                progress,
-                hasher.received(),
-                facts.total_bytes,
-                String::new(),
-            )
-            .await;
-            next_report = hasher.received() + PROGRESS_EVERY_BYTES;
-        }
-        chunk = stream
-            .message()
-            .await
-            .map_err(|e| StageError::Transport(e.message().to_owned()))?;
-    }
-    file.flush()
-        .await
-        .map_err(|e| StageError::Io(format!("{}: {e}", path.display())))?;
-    drop(file);
-
-    let received = hasher.received();
-    trust::expect_hash(&facts.package_hash, &hasher.finish())?;
+    };
+    let Received {
+        facts, path, bytes, ..
+    } = received;
 
     // Signature verification holds all bytes: Ed25519 has no partial verification (see
     // `trust::Hasher`). The bound is Solution's upload limit (256 MiB).
-    let bytes = tokio::fs::read(&path)
+    let whole = tokio::fs::read(&path)
         .await
         .map_err(|e| StageError::Io(format!("{}: {e}", path.display())))?;
-    keys.verify(&bytes, &facts.signature)?;
-    drop(bytes);
+    keys.verify(&whole, &facts.signature)?;
+    drop(whole);
 
     let meta = StagedRelease {
         release_id: facts.release_id.clone(),
@@ -298,20 +341,196 @@ async fn stage_inner(
         version: facts.version.clone(),
         package_hash: facts.package_hash.clone(),
         signature: facts.signature.clone(),
-        size_bytes: received,
+        size_bytes: bytes,
         staged_at: chrono::Utc::now().to_rfc3339(),
     };
-    let artifact: PathBuf = store.commit(&meta)?;
+    let artifact: PathBuf = link.store.commit(&meta)?;
     tracing::info!(
         release_id = %meta.release_id,
         package = %meta.package_name,
         version = %meta.version,
-        bytes = received,
+        bytes,
         path = %artifact.display(),
         "agent: release staged (verified, not installed)"
     );
-    report(progress, received, received, String::new()).await;
+    report(link.progress, bytes, bytes, String::new()).await;
     Ok(meta)
+}
+
+/// Pulls until the whole release is in staging, resuming across dropped streams.
+async fn receive(link: &Link<'_>, retry: &Retry) -> Result<Received, StageError> {
+    let mut stalled = 0_u32;
+    loop {
+        match pull(link).await {
+            Pulled::Done(received) => return Ok(received),
+            Pulled::Restart => {}
+            Pulled::Failed(e) => return Err(e),
+            Pulled::Broke { error, moved } => {
+                stalled = if moved { 0 } else { stalled + 1 };
+                if stalled >= retry.stalled_attempts.max(1) {
+                    return Err(error);
+                }
+                let wait = retry.backoff(stalled);
+                tracing::warn!(release_id = %link.release_id, error = %error, ?wait, "agent: the release transfer broke off — resuming");
+                tokio::time::sleep(wait).await;
+            }
+        }
+    }
+}
+
+/// One attempt: asks for the release from the end of the held piece.
+async fn pull(link: &Link<'_>) -> Pulled {
+    let held = link.store.partial(link.release_id);
+    let offset = held.as_ref().map_or(0, |piece| piece.bytes);
+    let broke = |error: String| Pulled::Broke {
+        error: StageError::Transport(error),
+        moved: false,
+    };
+
+    let endpoint = match crate::solution_link::endpoint(link.endpoint) {
+        Ok(endpoint) => endpoint,
+        Err(e) => return Pulled::Failed(StageError::Transport(e)),
+    };
+    let channel = match endpoint.connect().await {
+        Ok(channel) => channel,
+        Err(e) => return broke(error_chain(&e)),
+    };
+    let mut client = ReleaseDeliveryServiceClient::new(channel);
+    let mut stream = match client
+        .download_release(pb::DownloadReleaseRequest {
+            envelope: None,
+            release_id: link.release_id.to_owned(),
+            agent_id: link.agent_id.to_owned(),
+            offset,
+        })
+        .await
+    {
+        Ok(response) => response.into_inner(),
+        // Longer than the release: the piece is of another build.
+        Err(status) if status.code() == tonic::Code::OutOfRange && offset > 0 => {
+            return restart(link);
+        }
+        Err(status) => return broke(status.message().to_owned()),
+    };
+
+    let first = match stream.message().await {
+        Ok(Some(first)) => first,
+        Ok(None) => return broke("the delivery stream was empty".to_owned()),
+        Err(status) => return broke(status.message().to_owned()),
+    };
+    let facts = match reconcile(link.command, &first) {
+        Ok(facts) => facts,
+        Err(e) => return Pulled::Failed(e),
+    };
+    if held
+        .as_ref()
+        .is_some_and(|piece| !piece.package_hash.eq_ignore_ascii_case(&facts.package_hash))
+    {
+        return restart(link);
+    }
+
+    // Refuse before starting, not after receiving everything. That is why this field rides on
+    // the first chunk; otherwise a full disk would show only after minutes of writing.
+    let needed = facts.total_bytes.saturating_sub(offset);
+    if let (Some(free), true) = (link.free_bytes, facts.total_bytes > 0)
+        && needed > free
+    {
+        return Pulled::Failed(StageError::NoSpace { needed, free });
+    }
+
+    match receive_rest(link, facts, first, &mut stream, offset).await {
+        Ok(pulled) => pulled,
+        Err(e) => Pulled::Failed(e),
+    }
+}
+
+fn restart(link: &Link<'_>) -> Pulled {
+    match link.store.begin(link.release_id) {
+        Ok(_) => Pulled::Restart,
+        Err(e) => Pulled::Failed(e.into()),
+    }
+}
+
+/// Writes the stream after the held piece. `Err` is a local failure; a dropped stream is
+/// [`Pulled::Broke`] with the piece flushed so the next attempt resumes from its end.
+async fn receive_rest(
+    link: &Link<'_>,
+    facts: ReleaseFacts,
+    first: pb::ReleaseChunk,
+    stream: &mut tonic::Streaming<pb::ReleaseChunk>,
+    offset: u64,
+) -> Result<Pulled, StageError> {
+    let io = |path: &std::path::Path, e: std::io::Error| {
+        StageError::Io(format!("{}: {e}", path.display()))
+    };
+    let mut hasher = trust::Hasher::new();
+    let path = if offset == 0 {
+        link.store.begin(link.release_id)?
+    } else {
+        link.store.staging_path(link.release_id)?
+    };
+    link.store.hold(link.release_id, &facts.package_hash)?;
+    if offset > 0 {
+        // The hash covers the held bytes too, which is what makes resuming safe.
+        let mut held = tokio::fs::File::open(&path)
+            .await
+            .map_err(|e| io(&path, e))?;
+        let mut buffer = vec![0_u8; 64 * 1024];
+        loop {
+            let read = held.read(&mut buffer).await.map_err(|e| io(&path, e))?;
+            if read == 0 {
+                break;
+            }
+            hasher.update(&buffer[..read]);
+        }
+    }
+    let mut file = tokio::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(&path)
+        .await
+        .map_err(|e| io(&path, e))?;
+
+    let mut next_report = hasher.received() + PROGRESS_EVERY_BYTES;
+    let mut chunk = Some(first);
+    while let Some(current) = chunk.take() {
+        if !current.data.is_empty() {
+            file.write_all(&current.data)
+                .await
+                .map_err(|e| io(&path, e))?;
+            hasher.update(&current.data);
+        }
+        if hasher.received() >= next_report {
+            report(
+                link.progress,
+                hasher.received(),
+                facts.total_bytes,
+                String::new(),
+            )
+            .await;
+            next_report = hasher.received() + PROGRESS_EVERY_BYTES;
+        }
+        chunk = match stream.message().await {
+            Ok(next) => next,
+            Err(status) => {
+                file.flush().await.map_err(|e| io(&path, e))?;
+                return Ok(Pulled::Broke {
+                    error: StageError::Transport(status.message().to_owned()),
+                    moved: hasher.received() > offset,
+                });
+            }
+        };
+    }
+    file.flush().await.map_err(|e| io(&path, e))?;
+    drop(file);
+
+    Ok(Pulled::Done(Received {
+        facts,
+        path,
+        bytes: hasher.received(),
+        digest: hasher.finish(),
+        resumed: offset > 0,
+    }))
 }
 
 /// tonic's transport error displays only "transport error"; the cause (refused, handshake,

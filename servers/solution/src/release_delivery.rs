@@ -9,6 +9,8 @@
 //!   against *"no new trust system"* (ADR-047 §4).
 //! - **Pacing.** **The receiver decides when to receive.** Pushing to 100 hosts at
 //!   once leaves a host short on disk no way to refuse.
+//! - **Resuming.** A request names the byte to start from, so a link that drops
+//!   mid-release costs only what had not arrived yet.
 //!
 //! # Integrity is not judged here
 //!
@@ -26,7 +28,7 @@ use std::path::PathBuf;
 use probe_proto::agent as pb;
 use probe_proto::agent::release_delivery_service_server::ReleaseDeliveryService;
 use sqlx::PgPool;
-use tokio::io::AsyncReadExt as _;
+use tokio::io::{AsyncReadExt as _, AsyncSeekExt as _};
 use tonic::{Request, Response, Status};
 use uuid::Uuid;
 
@@ -111,6 +113,17 @@ impl ReleaseDeliveryService for ReleaseDelivery {
             .await
             .map(|m| m.len())
             .map_err(|e| Status::internal(format!("sizing the release: {e}")))?;
+        let offset = req.offset;
+        if offset > total_bytes {
+            return Err(Status::out_of_range(format!(
+                "offset {offset} is past the end of release {release_id} ({total_bytes} bytes)"
+            )));
+        }
+        if offset > 0 {
+            file.seek(std::io::SeekFrom::Start(offset))
+                .await
+                .map_err(|e| Status::internal(format!("seeking the release: {e}")))?;
+        }
 
         tracing::info!(
             %release_id,
@@ -118,67 +131,59 @@ impl ReleaseDeliveryService for ReleaseDelivery {
             package = %row.name,
             version = %row.version,
             total_bytes,
+            offset,
             "release delivery: streaming"
         );
 
         let (tx, rx) = tokio::sync::mpsc::channel(4);
-        tokio::spawn(async move {
-            let mut buffer = vec![0_u8; CHUNK_BYTES];
-            // Metadata rides **on the first chunk only**. On every chunk it would be
-            // constant overhead, and the receiver reads only the first.
-            let mut first = true;
-            loop {
-                let read = match file.read(&mut buffer).await {
-                    Ok(read) => read,
-                    Err(e) => {
-                        let _ = tx
-                            .send(Err(Status::internal(format!("reading the release: {e}"))))
-                            .await;
-                        return;
-                    }
-                };
-                if read == 0 && !first {
-                    return;
-                }
-                let chunk = pb::ReleaseChunk {
-                    data: buffer[..read].to_vec(),
-                    total_bytes: if first { total_bytes } else { 0 },
-                    package_hash: if first {
-                        row.package_hash.clone()
-                    } else {
-                        String::new()
-                    },
-                    signature: if first {
-                        row.signature.clone()
-                    } else {
-                        String::new()
-                    },
-                    package_name: if first {
-                        row.name.clone()
-                    } else {
-                        String::new()
-                    },
-                    version: if first {
-                        row.version.clone()
-                    } else {
-                        String::new()
-                    },
-                };
-                first = false;
-                if tx.send(Ok(chunk)).await.is_err() {
-                    // The receiver hung up. Nothing to do on this side — calling again streams
-                    // from the start (the agent's `store` module docs say why there is no
-                    // resume).
-                    return;
-                }
-                if read == 0 {
-                    return;
-                }
-            }
-        });
+        tokio::spawn(stream_file(file, row, total_bytes, tx));
 
         Ok(Response::new(Box::pin(
             tokio_stream::wrappers::ReceiverStream::new(rx),
         )))
+    }
+}
+
+/// Streams `file` from where it is positioned.
+///
+/// Metadata rides **on the first chunk only**: on every chunk it would be constant
+/// overhead, and the receiver reads only the first. Its size is the whole release's even
+/// when resuming, because the receiver's disk check and progress are about the whole.
+async fn stream_file(
+    mut file: tokio::fs::File,
+    row: ReleaseRow,
+    total_bytes: u64,
+    tx: tokio::sync::mpsc::Sender<Result<pb::ReleaseChunk, Status>>,
+) {
+    let mut buffer = vec![0_u8; CHUNK_BYTES];
+    let mut head = Some(pb::ReleaseChunk {
+        data: Vec::new(),
+        total_bytes,
+        package_hash: row.package_hash,
+        signature: row.signature,
+        package_name: row.name,
+        version: row.version,
+    });
+    loop {
+        let read = match file.read(&mut buffer).await {
+            Ok(read) => read,
+            Err(e) => {
+                let _ = tx
+                    .send(Err(Status::internal(format!("reading the release: {e}"))))
+                    .await;
+                return;
+            }
+        };
+        if read == 0 && head.is_none() {
+            return;
+        }
+        let chunk = pb::ReleaseChunk {
+            data: buffer[..read].to_vec(),
+            ..head.take().unwrap_or_default()
+        };
+        // A receiver that hung up calls again with the offset it reached.
+        if tx.send(Ok(chunk)).await.is_err() || read == 0 {
+            return;
+        }
     }
 }

@@ -322,3 +322,71 @@ async fn a_host_without_room_refuses_before_it_starts() {
         "nothing should have been written"
     );
 }
+
+/// Reads one delivery from `offset` straight off the real surface.
+async fn download_from(
+    endpoint: &str,
+    release_id: Uuid,
+    offset: u64,
+) -> Result<Vec<pb::ReleaseChunk>, tonic::Status> {
+    use probe_proto::agent::release_delivery_service_client::ReleaseDeliveryServiceClient;
+    let mut client = ReleaseDeliveryServiceClient::connect(endpoint.to_owned())
+        .await
+        .expect("connect delivery");
+    let mut stream = client
+        .download_release(pb::DownloadReleaseRequest {
+            envelope: None,
+            release_id: release_id.to_string(),
+            agent_id: "agent-under-test".to_owned(),
+            offset,
+        })
+        .await?
+        .into_inner();
+    let mut chunks = Vec::new();
+    while let Some(chunk) = stream.message().await? {
+        chunks.push(chunk);
+    }
+    Ok(chunks)
+}
+
+/// A resumed delivery carries only the bytes after the offset, but its first
+/// chunk still describes the whole release: the receiver hashes what it held
+/// plus what arrives, and sizes the disk check against the whole.
+#[tokio::test]
+async fn a_delivery_resumes_from_the_offset_and_still_describes_the_whole_release() {
+    let Some(Fixture { pool, .. }) = fixture().await else {
+        return;
+    };
+    // Past one chunk, so the resume point sits inside the second.
+    let bytes: Vec<u8> = (0..300_000_u32).map(|i| (i % 251) as u8).collect();
+    let (release_id, _) = seed_release(&pool, &bytes, &key(TRUSTED_SEED)).await;
+    let endpoint = spawn_delivery(pool.clone()).await;
+
+    let offset = 270_000_usize;
+    let chunks = download_from(&endpoint, release_id, offset as u64)
+        .await
+        .expect("resumed delivery");
+    let first = chunks.first().expect("a first chunk");
+    assert_eq!(first.total_bytes, bytes.len() as u64, "the whole size");
+    assert_eq!(first.package_hash, hex::encode(Sha256::digest(&bytes)));
+    assert!(!first.signature.is_empty());
+    let received: Vec<u8> = chunks.into_iter().flat_map(|c| c.data).collect();
+    assert!(
+        received == bytes[offset..],
+        "only the remainder: got {} bytes, expected {}",
+        received.len(),
+        bytes.len() - offset
+    );
+
+    // Exactly at the end is an empty remainder, not an error.
+    let at_end = download_from(&endpoint, release_id, bytes.len() as u64)
+        .await
+        .expect("offset at the end");
+    assert!(at_end.iter().all(|c| c.data.is_empty()));
+    assert_eq!(at_end[0].total_bytes, bytes.len() as u64);
+
+    let past = download_from(&endpoint, release_id, bytes.len() as u64 + 1)
+        .await
+        .expect_err("past the end");
+    assert_eq!(past.code(), tonic::Code::OutOfRange);
+}

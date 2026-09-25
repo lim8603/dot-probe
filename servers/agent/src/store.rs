@@ -3,6 +3,7 @@
 //! ```text
 //! <data_dir>/releases/
 //!   staging/<release_id>.part     <- being received; nothing here counts yet
+//!   staging/<release_id>.hash     <- which build the piece belongs to
 //!   <release_id>/artifact.bin     <- only what passed hash and signature checks
 //!   <release_id>/meta.json        <- what was staged
 //! ```
@@ -12,6 +13,10 @@
 //! Transfers break. Writing in place would make a half-received file look like a staged
 //! release, and the next install would unpack it. A file moves only at the moment it passes
 //! verification, so being under `releases/<id>/` itself means *this was verified*.
+//!
+//! A piece cut off by the link is kept and resumed. Resuming is safe because the hash covers
+//! the held bytes and the new ones alike: a piece resumed from the wrong place fails it, costs
+//! one fresh transfer, and is never installed.
 //!
 //! It is still verified again right before installing: it may have changed while on disk,
 //! and the agent does not take even its own directory as evidence (ADR-047).
@@ -38,6 +43,15 @@ pub const META_FILE: &str = "meta.json";
 
 /// Artifact file name of one release.
 pub const ARTIFACT_FILE: &str = "artifact.bin";
+
+/// A piece a broken transfer left in staging.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Partial {
+    /// Bytes held.
+    pub bytes: u64,
+    /// SHA-256 (hex) of the whole build the piece was received for.
+    pub package_hash: String,
+}
 
 /// One staged release.
 ///
@@ -128,15 +142,11 @@ impl ReleaseStore {
         Ok(self.root.join(safe_id(release_id)?))
     }
 
-    /// Prepares to receive: creates `staging/` and clears any leftover piece.
-    ///
-    /// A leftover is never resumed. Resuming trusts where the interruption happened, and if that
-    /// trust is wrong the hash says so only at the very end. Receiving again costs bandwidth;
-    /// resuming wrongly costs wrong bytes installed.
+    /// Prepares to receive from zero: creates `staging/` and clears any leftover piece.
     ///
     /// # Errors
     ///
-    /// [`StoreError::Io`] when the directory cannot be created.
+    /// [`StoreError::Io`] when the directory cannot be created or the leftover removed.
     pub fn begin(&self, release_id: &str) -> Result<PathBuf, StoreError> {
         let staging = self.root.join(STAGING_DIR);
         std::fs::create_dir_all(&staging).map_err(|source| StoreError::Io {
@@ -144,13 +154,46 @@ impl ReleaseStore {
             source,
         })?;
         let path = self.staging_path(release_id)?;
-        if path.exists() {
-            std::fs::remove_file(&path).map_err(|source| StoreError::Io {
-                path: path.clone(),
-                source,
-            })?;
+        for leftover in [path.clone(), self.hold_path(release_id)?] {
+            if leftover.exists() {
+                std::fs::remove_file(&leftover).map_err(|source| StoreError::Io {
+                    path: leftover.clone(),
+                    source,
+                })?;
+            }
         }
         Ok(path)
+    }
+
+    /// Records which build the piece being received belongs to, so that only a transfer of
+    /// the same build resumes it.
+    ///
+    /// # Errors
+    ///
+    /// [`StoreError::Io`] when the record cannot be written.
+    pub fn hold(&self, release_id: &str, package_hash: &str) -> Result<(), StoreError> {
+        let path = self.hold_path(release_id)?;
+        std::fs::write(&path, package_hash.trim()).map_err(|source| StoreError::Io { path, source })
+    }
+
+    /// The piece a broken transfer left, if it says which build it belongs to. A piece
+    /// without that record is not resumable and reads as none.
+    #[must_use]
+    pub fn partial(&self, release_id: &str) -> Option<Partial> {
+        let package_hash = std::fs::read_to_string(self.hold_path(release_id).ok()?).ok()?;
+        let bytes = std::fs::metadata(self.staging_path(release_id).ok()?)
+            .ok()?
+            .len();
+        let package_hash = package_hash.trim().to_owned();
+        (!package_hash.is_empty()).then_some(Partial {
+            bytes,
+            package_hash,
+        })
+    }
+
+    fn hold_path(&self, release_id: &str) -> Result<PathBuf, StoreError> {
+        let id = safe_id(release_id)?;
+        Ok(self.root.join(STAGING_DIR).join(format!("{id}.hash")))
     }
 
     /// Moves a verified piece into place and writes its metadata.
@@ -179,6 +222,9 @@ impl ReleaseStore {
             path: artifact.clone(),
             source,
         })?;
+        if let Ok(hold) = self.hold_path(&meta.release_id) {
+            let _ = std::fs::remove_file(hold);
+        }
 
         let meta_path = dir.join(META_FILE);
         let body = serde_json::to_string_pretty(meta).map_err(|source| StoreError::Malformed {
@@ -195,7 +241,10 @@ impl ReleaseStore {
     /// Clears a partial receipt. Stays quiet on failure: a failure is already being reported,
     /// and piling a cleanup failure on top would bury the original reason.
     pub fn discard(&self, release_id: &str) {
-        if let Ok(path) = self.staging_path(release_id) {
+        for path in [self.staging_path(release_id), self.hold_path(release_id)]
+            .into_iter()
+            .flatten()
+        {
             let _ = std::fs::remove_file(path);
         }
     }
@@ -369,6 +418,35 @@ mod tests {
         assert!(store.staged("rel-2").expect("read").is_none());
         store.discard("rel-2");
         assert!(!store.staging_path("rel-2").expect("path").exists());
+    }
+
+    /// A piece resumes only while it records its build, and a fresh start or a commit
+    /// forgets it.
+    #[test]
+    fn a_piece_is_resumable_only_while_it_names_its_build() {
+        let dir = temp_dir("partial-hold");
+        let store = ReleaseStore::new(&dir);
+        std::fs::write(store.begin("rel-4").expect("staging"), b"half").expect("write");
+        assert!(store.partial("rel-4").is_none(), "no build recorded yet");
+
+        store.hold("rel-4", "abc").expect("hold");
+        assert_eq!(
+            store.partial("rel-4"),
+            Some(Partial {
+                bytes: 4,
+                package_hash: "abc".to_owned()
+            })
+        );
+
+        store.begin("rel-4").expect("fresh start");
+        assert!(store.partial("rel-4").is_none(), "a fresh start forgets it");
+
+        std::fs::write(store.begin("rel-4").expect("staging"), b"abc").expect("write");
+        store.hold("rel-4", "abc").expect("hold");
+        store
+            .commit(&meta("rel-4", "p", "1.0.0", "2026-08-01T00:00:00Z"))
+            .expect("commit");
+        assert!(store.partial("rel-4").is_none(), "a commit forgets it");
     }
 
     /// A remote string cannot leave the data directory.

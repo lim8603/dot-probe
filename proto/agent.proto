@@ -383,12 +383,18 @@ message DownloadReleaseRequest {
   // Who is downloading. Recorded in the ledger; not an authorization basis, which is
   // mTLS.
   string agent_id = 3;
+  // Resume point: the stream carries the release from this byte on. The first chunk
+  // still describes the whole release (size, hash, signature), so a receiver that
+  // resumed from the wrong place fails the hash like any other corruption. Past the
+  // end is OUT_OF_RANGE.
+  uint64 offset = 4;
 }
 
 message ReleaseChunk {
   bytes data = 1;
-  // First chunk only. The receiver needs the size up front to refuse before starting
-  // rather than after receiving everything when the disk is short.
+  // First chunk only, and always the whole release's size, whatever the offset. The
+  // receiver needs it up front to refuse before starting rather than after receiving
+  // everything when the disk is short.
   uint64 total_bytes = 2;
   string package_hash = 3;  // SHA-256, first chunk
   string signature = 4;     // Ed25519, first chunk
