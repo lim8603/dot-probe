@@ -2,42 +2,42 @@ import { expect, test } from './fixtures';
 import { apiToken, rowByName } from './helpers';
 
 /**
- * 운반물 Pattern B 실서버 E2E (TASK-058D).
- * 전제/헬퍼 = ./helpers.ts.
+ * Payload pattern B live-server e2e. Assumptions and helpers: ./helpers.ts.
  *
- * 커버 흐름: 추적 타입 생성(instance_tracking=on) → 선택 시 개체 하위 목록 노출
- * → 개체 생성 → "운영" 딥링크 → API 로 payload_id 결속 확인 → 개체·타입 정리 →
- * 비추적 타입은 개체 목록 대신 안내(notTracked)만.
+ * Flow: create a tracked type (instance_tracking on) → selecting it shows the instance
+ * sub-list → edit the type inline → create an instance → API confirms the payload_id
+ * binding → swap the instance to another tracked type → clean up → an untracked type
+ * shows a notice instead of the instance list.
  *
- * 성공 판정은 토스트 대신 다이얼로그 닫힘 + 행 등장/소멸로 한다(연속 생성/삭제
- * 시 토스트가 겹쳐 쌓이는 strict 위반 회피).
+ * Success is judged by the dialog closing and the row appearing or disappearing rather than
+ * by toasts, since toasts from back-to-back creates and deletes stack and trip strict mode.
  */
 
-test('운반물 타입→개체 마스터-디테일 + 추적 게이팅 + 운영 링크', async ({ page, request, cleanup }) => {
+test('payload type to instance master-detail, tracking gate and type swap', async ({ page, request, cleanup }) => {
   const tracked = 'e2e-tote';
   const untracked = 'e2e-box';
   const serial = 'e2e-PL-0001';
-  // 고정 이름이므로 이전 실행이 죽으며 남긴 행을 먼저 치운다 (#115, 이월 A9).
+  // Fixed names, so first remove rows a crashed previous run left behind.
   cleanup.track('payload-instances', serial);
   cleanup.track('payloads', tracked);
   cleanup.track('payloads', untracked);
   await cleanup.reclaim();
   await page.goto('/master/payloads');
-  // `exact` — 미선택 안내("운반물을 선택하세요")도 heading 이라 부분일치로는
-  // 목록 제목과 구분되지 않는다(#110 2단 마스터-디테일 이후).
+  // `exact`: the no-selection notice ("select a payload") is also a heading, so a partial
+  // match cannot tell it from the list title.
   await expect(page.getByRole('heading', { name: '운반물', exact: true })).toBeVisible();
   const dialog = page.getByRole('dialog');
 
-  // ── 추적 타입 생성 (개체 추적 on) ─────────────────────────────────────────
+  // Create a tracked type (instance tracking on).
   await page.getByRole('button', { name: '추가' }).click();
   await expect(dialog.getByText('운반물 타입 추가')).toBeVisible();
   await dialog.getByLabel('이름').fill(tracked);
-  // 치수는 W · D · H 순서(🧭 6차 15) — D 가 서버 `length_mm` 이다. 축마다 단위 셀(R4).
+  // Dimensions go W · D · H; D is the server's `length_mm`. Each axis has a unit cell.
   await dialog.getByLabel('폭 W (mm)').fill('400');
   await dialog.getByLabel('깊이 D (mm)').fill('300');
   await dialog.getByLabel('높이 H (mm)').fill('150');
   await dialog.getByLabel('중량 (kg)').fill('12.5');
-  // 적재 방식 = 닫힌 어휘(ADR-074) — 콤보만, 「직접 입력…」 없음. 저장값은 코드, 화면은 라벨.
+  // Handling is a closed vocabulary (ADR-074): a combo with no manual entry. The stored value is a code; the screen shows the label.
   await dialog.getByRole('combobox', { name: '적재 방식' }).click();
   await expect(page.getByRole('option', { name: '직접 입력…' })).toHaveCount(0);
   await page.getByRole('option', { name: '표준 슬롯 · 단일 적재' }).click();
@@ -45,34 +45,34 @@ test('운반물 타입→개체 마스터-디테일 + 추적 게이팅 + 운영 
   await dialog.getByRole('button', { name: '추가', exact: true }).click();
   await expect(dialog).toBeHidden();
 
-  // 선택 → 개체 섹션 노출.
+  // Select → the instance section shows.
   await page.getByPlaceholder('이름으로 검색…').fill(tracked);
   await expect(rowByName(page, tracked)).toBeVisible();
   await page.getByRole('gridcell', { name: tracked, exact: true }).click();
   await expect(page.getByRole('heading', { name: '개체', exact: true })).toBeVisible();
-  // 상세 속성 = 치수 · 중량 · 적재 방식 (TASK-176 ⑧ · B69 이름).
-  // 목록 「치수(mm)」 열 + 상세 값 — 둘 다 단위 없이(🧭 운반물 원장 #204).
+  // Detail attributes: dimensions, weight, handling. The list's dimensions (mm) column and
+  // the detail value both show without a unit.
   await expect(page.getByText('400 × 300 × 150', { exact: true })).toHaveCount(2);
   await expect(page.getByText('표준 슬롯 · 단일 적재')).toBeVisible();
 
-  // ── 타입 편집 = 카드 인라인(TASK-180 S9 · 규칙 13) — 「편집」이 격자를 풀고 저장 막대가 닫는다.
+  // Editing the type happens inline on the card: the edit button unlocks the grid and the save bar closes it.
   await expect(rowByName(page, tracked).getByRole('button', { name: '편집' })).toHaveCount(0);
   await page.getByTestId('detail-edit').click();
   await expect(page.getByTestId('detail-editing')).toBeVisible();
   await page.getByLabel('중량 (kg)').fill('13');
-  // 인식 방식(옛 「라벨 규칙」 · B69) = 종류 콤보(D5 · ADR-074) — 다섯 종류, 탈출구 없음.
+  // Recognition method is a kind combo (ADR-074) with no escape hatch.
   await page.getByRole('combobox', { name: '인식 방식' }).click();
   await expect(page.getByRole('option', { name: 'RFID 태그' })).toBeVisible();
   await page.getByRole('option', { name: 'QR', exact: true }).click();
   await page.getByTestId('edit-toggle-save').click();
   await expect(page.getByText('저장되었습니다.')).toBeVisible();
   await expect(page.getByTestId('detail-editing')).toBeHidden();
-  // 정확 일치 — 목록 「규격」 칸(「… mm · 13 kg」)도 같은 글자를 든다.
+  // Exact match, so a longer text containing the same characters does not also match.
   await expect(page.getByText('13 kg', { exact: true })).toBeVisible();
   await expect(page.getByText('QR', { exact: true })).toBeVisible();
 
-  // ── 개체 생성 = 일괄 다이얼로그(접두어 · 시작 번호 · 수량 — TASK-176 ③, #189) ──
-  // 상세 영역의 "추가" = 마지막. `0001` 로 적은 자릿수가 시리얼에 유지된다.
+  // Instance creation is the batch dialog (prefix, start number, quantity). The detail's add
+  // button is the last one. The digits typed as `0001` carry into the serial.
   await page.getByRole('button', { name: '추가' }).last().click();
   await expect(dialog.getByText('개체 추가 · ')).toBeVisible();
   await dialog.getByRole('textbox', { name: '시리얼 접두어', exact: true }).fill('e2e-PL-');
@@ -82,8 +82,8 @@ test('운반물 타입→개체 마스터-디테일 + 추적 게이팅 + 운영 
   await expect(page.getByText('개체 1개를 만들었습니다.')).toBeVisible();
   await expect(rowByName(page, serial)).toBeVisible();
 
-  // 058D 리뷰 회귀: max_usage 는 서버가 int32 — 소수는 폼에서 막아야 한다
-  // (서버까지 보내면 원인 불명 실패가 된다). 만든 뒤 편집에서 정한다.
+  // max_usage is int32 on the server, so the form must block decimals; sent to the server they
+  // fail for no visible reason. Set it in edit after creation.
   await rowByName(page, serial).getByRole('button', { name: '편집' }).click();
   await expect(dialog.getByText('개체 편집')).toBeVisible();
   await dialog.getByLabel('최대 사용횟수').fill('3.7');
@@ -93,10 +93,10 @@ test('운반물 타입→개체 마스터-디테일 + 추적 게이팅 + 운영 
   await dialog.getByLabel('최대 사용횟수').fill('10');
   await dialog.getByRole('button', { name: '저장' }).click();
   await expect(dialog).toBeHidden();
-  // 운반물 행의 「위치」는 값이다(🧭 5차) — 아직 본 적 없는 개체는 「위치 미확인」.
+  // A payload row's location is a value; an instance not seen yet shows location unknown.
   await expect(rowByName(page, serial)).toContainText('위치 미확인');
 
-  // ── API 확인: 개체가 이 타입에 결속됐다 ───────────────────────────────────
+  // API check: the instance is bound to this type.
   const token = await apiToken(request);
   const auth = { headers: { Authorization: `Bearer ${token}` } };
   const typesRes = await request.get(
@@ -124,8 +124,8 @@ test('운반물 타입→개체 마스터-디테일 + 추적 게이팅 + 운영 
     max_usage: 10,
   });
 
-  // ── 「타입 교체」(ADR-069 · TASK-180 S8): 추적하는 다른 타입으로 개체를 옮긴다 ──
-  // 후보는 개체를 추적하는 타입만 — 타입으로만 운영하는 것은 목록에 서지 않는다.
+  // Swap type (ADR-069): move the instance to another tracked type. Only types that track
+  // instances are offered; types run by type alone are not listed.
   const otherTracked = 'e2e-tote-b';
   cleanup.track('payloads', otherTracked);
   const otherRes = await request.post('/api/v1/payloads', {
@@ -156,12 +156,12 @@ test('운반물 타입→개체 마스터-디테일 + 추적 게이팅 + 운영 
   expect(swapped.items[0].payload_id).not.toBe(payloadId);
   expect(swapped.items[0].type_swapped_from).toMatchObject({ id: payloadId, name: tracked });
 
-  // ── 정리: 첫 타입 삭제(개체는 옮겨 갔다). 옮겨 간 개체와 둘째 타입은 cleanup 이 치운다.
+  // Cleanup: delete the first type (its instance moved). The cleanup fixture removes the moved instance and the second type.
   await rowByName(page, tracked).getByRole('button', { name: '삭제' }).click();
   await page.getByRole('dialog').getByRole('button', { name: '삭제' }).click();
   await expect(rowByName(page, tracked)).toHaveCount(0);
 
-  // ── 비추적 타입: 개체 목록 대신 안내만 ────────────────────────────────────
+  // Untracked type: a notice instead of the instance list.
   await page.getByRole('button', { name: '추가' }).first().click();
   await expect(dialog.getByText('운반물 타입 추가')).toBeVisible();
   await dialog.getByLabel('이름').fill(untracked);
@@ -173,7 +173,7 @@ test('운반물 타입→개체 마스터-디테일 + 추적 게이팅 + 운영 
   await expect(page.getByText(/개체 추적을 하지 않습니다/)).toBeVisible();
   await expect(page.getByRole('heading', { name: '개체', exact: true })).toHaveCount(0);
 
-  // ── 정리: 비추적 타입 삭제 ────────────────────────────────────────────────
+  // Cleanup: delete the untracked type.
   await rowByName(page, untracked).getByRole('button', { name: '삭제' }).click();
   await page.getByRole('dialog').getByRole('button', { name: '삭제' }).click();
   await expect(rowByName(page, untracked)).toHaveCount(0);

@@ -4,13 +4,14 @@ import { type Page } from '@playwright/test';
 import { expect, test } from './fixtures';
 
 /**
- * SW 업데이트 주문 다이얼로그 E2E (TASK-064 ④-d, #157).
+ * Software update order dialog E2E.
  *
- * fleet-monitor 와 같은 규율 — Fleet(:8081)은 안 띄우고 **WS 를 가로채** 로스터를
- * 흘리고, 계열/버전은 `/sw-releases` 를, 제출은 Fleet `/orders` 를 **가로채** 판정을
- * 돌려준다. 그래서 "다이얼로그 렌더 → 릴리즈·대상 선택 → 제출 → 알림/거부" 전
- * 구간을 실제 브라우저에서 두 서버를 동시에 띄우지 않고 확인한다. 실 3서버
- * 왕복(로봇이 실제로 나갔다 돌아옴)은 ④-c 와 같은 다중프로세스 게이트.
+ * Same discipline as fleet-monitor: Fleet (:8081) is not started. The spec **intercepts
+ * the WS** to stream a roster, intercepts `/sw-releases` for packages and versions, and
+ * intercepts Fleet `/orders` to return the verdict. That covers "render dialog -> pick
+ * release and targets -> submit -> notice or rejection" in a real browser without running
+ * two servers. The full three-server round trip (a robot actually leaving and returning)
+ * belongs to the multi-process gate.
  */
 
 const ko = JSON.parse(
@@ -76,7 +77,7 @@ function release(id: string, packageId: string, packageName: string, version: st
   };
 }
 
-/** CORS 헤더 — 브라우저가 교차 출처 POST 를 preflight 하므로 OPTIONS 도 응답한다. */
+/** CORS headers: the browser preflights the cross-origin POST, so OPTIONS is answered too. */
 const CORS = {
   'access-control-allow-origin': '*',
   'access-control-allow-methods': 'POST, OPTIONS',
@@ -103,12 +104,12 @@ async function openDialog(page: Page) {
     route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(RELEASES) }),
   );
   await page.goto('/fleet');
-  // 기본 필터는 '전체' — 주 액션(+ 주문 추가)이 다이얼로그를 연다.
+  // The default filter is "all"; the primary action (+ add order) opens the dialog.
   await page.locator('[data-primary-action]').click();
   await expect(page.getByRole('dialog')).toBeVisible();
 }
 
-/** 이동·운반의 지점 목록은 라이브 솔루션 오버레이(영역·설비)에서 온다 — 영역/설비를 목으로 세운다. */
+/** Move and carry locations come from the live solution overlay (zones and equipment), mocked here. */
 const SOLUTION = {
   id: 'sol-e2e',
   name: 'e2e-sol',
@@ -126,8 +127,10 @@ const OVERLAY = {
 };
 const PAYLOADS = { items: [{ id: 'pl-1', name: '톤백' }], page: 0, page_size: 200, total: 1 };
 
-/** 작업양식 목록 — 각 행이 자리(`placeholders`)를 실어 온다(서버가 파생). 하나는
- * 자리 있는 코스, 하나는 자리 없는 순찰(그대로 제출되는 경우). */
+/**
+ * Job template list: each row carries its derived `placeholders` from the server. One is a
+ * course with a placeholder, the other a patrol without any (submitted as is).
+ */
 const JOB_TEMPLATES = {
   items: [
     {
@@ -158,7 +161,7 @@ const JOB_TEMPLATES = {
   total: 2,
 };
 
-/** 작업양식 목록을 목으로 세운다(작업 탭의 양식·자리 원천). */
+/** Mocks the job template list (source of templates and placeholders for the job tab). */
 async function openDialogJobs(page: Page) {
   await page.route(/\/job-templates/, (route) =>
     route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(JOB_TEMPLATES) }),
@@ -166,7 +169,7 @@ async function openDialogJobs(page: Page) {
   await openDialog(page);
 }
 
-/** 라이브 솔루션 + 오버레이(영역·설비) + 운반물을 목으로 세운다(이동·운반 지점 원천). */
+/** Mocks the live solution, its overlay (zones and equipment) and payloads (source of move and carry locations). */
 async function openDialogLive(page: Page) {
   await page.route(/\/solutions\?/, (route) =>
     route.fulfill({
@@ -184,35 +187,35 @@ async function openDialogLive(page: Page) {
   await openDialog(page);
 }
 
-test('주문 다이얼로그 — 릴리즈·대상을 골라 제출하면 수용 알림이 선다', async ({ page }) => {
+test('order dialog - picking a release and target then submitting shows the accepted notice', async ({ page }) => {
   await stubOrders(page, { accepted: true, order_id: 'o-1', mission_count: 1 });
   await openDialog(page);
 
   const dialog = page.getByRole('dialog');
-  // 종류 탭 4개 · SW 업데이트가 선 채로 열린다.
+  // Four kind tabs; the dialog opens on software update.
   await expect(dialog.locator('[data-order-kind]')).toHaveCount(4);
   await expect(dialog.getByText(ko.order.release)).toBeVisible();
-  // 로스터가 다이얼로그 어휘로 뜬다(시리얼).
+  // The roster shows in the dialog's vocabulary (serial numbers).
   await expect(dialog.getByText('E2E-AMR-001')).toBeVisible();
 
-  // 릴리즈 = 계열 → 버전 2단.
+  // Release = package, then version.
   await dialog.getByRole('combobox').first().click();
   await page.getByRole('option', { name: 'robot-drive' }).click();
   await dialog.getByRole('combobox').nth(1).click();
   await page.getByRole('option', { name: '4.2.0' }).click();
 
-  // 대상 로봇 하나 체크.
+  // Check one target robot.
   await dialog.getByRole('option', { name: /E2E-AMR-001/ }).click();
 
   await page.locator('[data-order-submit]').click();
 
-  // 성공 = 다이얼로그가 닫히고 운영 현황에 한 줄.
+  // Success = the dialog closes and one line appears in the operations status.
   await expect(page.locator('[data-order-notice]')).toBeVisible();
   await expect(page.locator('[data-order-notice]')).toContainText('robot-drive');
   await expect(page.getByRole('dialog')).toHaveCount(0);
 });
 
-test('주문 다이얼로그 — 서버 거부(정비 지점 없음)가 폼에 돌아온다', async ({ page }) => {
+test('order dialog - a server rejection (no service point) comes back to the form', async ({ page }) => {
   await stubOrders(page, { accepted: false, rejection: 'NoServicePoint' });
   await openDialog(page);
 
@@ -225,58 +228,58 @@ test('주문 다이얼로그 — 서버 거부(정비 지점 없음)가 폼에 �
 
   await page.locator('[data-order-submit]').click();
 
-  // 거부는 제자리에 — 다이얼로그는 열린 채, 거부 박스가 선다.
+  // A rejection stays in place: the dialog remains open with the rejection box.
   await expect(dialog.locator('[data-order-rejects]')).toBeVisible();
   await expect(page.getByRole('dialog')).toBeVisible();
 });
 
-test('주문 다이얼로그 — 릴리즈·대상 누락은 왕복 없이 화면이 먼저 잡는다', async ({ page }) => {
+test('order dialog - a missing release or target is caught on screen without a round trip', async ({ page }) => {
   await openDialog(page);
 
   const dialog = page.getByRole('dialog');
-  // 아무것도 안 고르고 제출 → 화면이 두 누락을 즉시 잡는다(POST 없음).
+  // Submitting with nothing chosen: the screen catches both omissions at once (no POST).
   await page.locator('[data-order-submit]').click();
   await expect(dialog.locator('[data-order-rejects]')).toBeVisible();
 });
 
-test('주문 다이얼로그 — 이동/운반 탭의 누락도 화면이 먼저 잡는다', async ({ page }) => {
+test('order dialog - missing fields on the move and carry tabs are caught on screen too', async ({ page }) => {
   await openDialog(page);
   const dialog = page.getByRole('dialog');
 
-  // 이동: 목적지 없이 제출 → 화면이 잡는다(라이브 솔루션 없이 지점이 비어도).
+  // Move: submitting without a destination is caught on screen (even with no live solution and no locations).
   await dialog.locator('[data-order-kind="move"]').click();
   await page.locator('[data-order-submit]').click();
   await expect(dialog.locator('[data-order-rejects]')).toBeVisible();
 
-  // 운반: 출발·도착·운반물 없이 제출 → 화면이 잡는다.
+  // Carry: submitting without origin, destination and payload is caught on screen.
   await dialog.locator('[data-order-kind="carry"]').click();
   await page.locator('[data-order-submit]').click();
   await expect(dialog.locator('[data-order-rejects]')).toBeVisible();
 });
 
-test('주문 다이얼로그 — 이동 탭: 목적지(영역·설비)를 골라 제출하면 수용 알림이 선다', async ({ page }) => {
+test('order dialog - move tab: picking a destination (zone or equipment) and submitting shows the accepted notice', async ({ page }) => {
   await stubOrders(page, { accepted: true, order_id: 'o-2', mission_count: 1 });
   await openDialogLive(page);
   const dialog = page.getByRole('dialog');
 
   await dialog.locator('[data-order-kind="move"]').click();
-  // 지점 드롭다운(영역·설비 혼합)에서 목적지 선택.
+  // Pick the destination from the location dropdown (zones and equipment mixed).
   await dialog.getByRole('combobox').first().click();
   await page.getByRole('option', { name: /ZB 적재 B/ }).click();
-  // 지목 없음(기본) 그대로 — 관제가 배차한다.
+  // No robot named (the default): Fleet assigns one.
 
   await page.locator('[data-order-submit]').click();
   await expect(page.locator('[data-order-notice]')).toBeVisible();
   await expect(page.getByRole('dialog')).toHaveCount(0);
 });
 
-test('주문 다이얼로그 — 작업 탭: 양식을 골라 자리를 채워 제출하면 수용 알림이 선다', async ({ page }) => {
+test('order dialog - job tab: picking a template, filling its placeholders and submitting shows the accepted notice', async ({ page }) => {
   await stubOrders(page, { accepted: true, order_id: 'o-4', mission_count: 1 });
   await openDialogJobs(page);
   const dialog = page.getByRole('dialog');
 
   await dialog.locator('[data-order-kind="job"]').click();
-  // 양식 선택 → 그 양식의 자리(station)만큼 입력 칸이 선다(서버가 파생한 목록).
+  // Picking a template adds one input per placeholder (station), from the server-derived list.
   await dialog.getByRole('combobox').first().click();
   await page.getByRole('option', { name: '집하 코스' }).click();
   await dialog.locator('[data-order-binding="station"]').fill('STK-01');
@@ -286,13 +289,13 @@ test('주문 다이얼로그 — 작업 탭: 양식을 골라 자리를 채워 �
   await expect(page.getByRole('dialog')).toHaveCount(0);
 });
 
-test('주문 다이얼로그 — 작업 탭: 자리 없는 양식은 그대로 제출된다', async ({ page }) => {
+test('order dialog - job tab: a template without placeholders submits as is', async ({ page }) => {
   await stubOrders(page, { accepted: true, order_id: 'o-5', mission_count: 1 });
   await openDialogJobs(page);
   const dialog = page.getByRole('dialog');
 
   await dialog.locator('[data-order-kind="job"]').click();
-  // 자리 없는 양식 → 채울 칸 없이 안내만 서고, 그대로 제출된다.
+  // A template without placeholders shows only a note and submits as is.
   await dialog.getByRole('combobox').first().click();
   await page.getByRole('option', { name: '고정 순찰' }).click();
   await expect(dialog.locator('[data-order-no-bindings]')).toBeVisible();
@@ -302,36 +305,36 @@ test('주문 다이얼로그 — 작업 탭: 자리 없는 양식은 그대로 �
   await expect(page.getByRole('dialog')).toHaveCount(0);
 });
 
-test('주문 다이얼로그 — 작업 탭: 양식·자리 누락은 화면이 먼저 잡는다', async ({ page }) => {
+test('order dialog - job tab: a missing template or placeholder is caught on screen first', async ({ page }) => {
   await openDialogJobs(page);
   const dialog = page.getByRole('dialog');
 
   await dialog.locator('[data-order-kind="job"]').click();
-  // 양식 없이 제출 → 화면이 잡는다(POST 없음).
+  // Submitting without a template is caught on screen (no POST).
   await page.locator('[data-order-submit]').click();
   await expect(dialog.locator('[data-order-rejects]')).toBeVisible();
 
-  // 양식은 골랐으나 자리를 비운 채 제출 → 화면이 빈 자리를 먼저 잡는다.
+  // With a template but an empty placeholder, the screen catches the blank first.
   await dialog.getByRole('combobox').first().click();
   await page.getByRole('option', { name: '집하 코스' }).click();
   await page.locator('[data-order-submit]').click();
   await expect(dialog.locator('[data-order-rejects]')).toBeVisible();
 });
 
-test('주문 다이얼로그 — 운반 탭: 출발=도착은 인라인으로, 다른 지점이면 제출된다', async ({ page }) => {
+test('order dialog - carry tab: origin equal to destination is flagged inline, distinct points submit', async ({ page }) => {
   await stubOrders(page, { accepted: true, order_id: 'o-3', mission_count: 1 });
   await openDialogLive(page);
   const dialog = page.getByRole('dialog');
 
   await dialog.locator('[data-order-kind="carry"]').click();
-  // 출발·도착을 같은 영역으로 → 인라인 경고(서버까지 안 보낸다).
+  // Origin and destination set to the same zone: inline warning, nothing sent to the server.
   await dialog.getByRole('combobox').nth(0).click();
   await page.getByRole('option', { name: /ZB 적재 B/ }).click();
   await dialog.getByRole('combobox').nth(1).click();
   await page.getByRole('option', { name: /ZB 적재 B/ }).click();
   await expect(dialog.locator('[data-order-same-location]')).toBeVisible();
 
-  // 도착을 설비로 바꾸고 운반물 선택 → 제출.
+  // Change the destination to equipment, pick a payload, submit.
   await dialog.getByRole('combobox').nth(1).click();
   await page.getByRole('option', { name: /C2 충전기 C2/ }).click();
   await dialog.getByRole('combobox').nth(2).click();

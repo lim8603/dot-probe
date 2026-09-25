@@ -3,19 +3,20 @@ import { fileURLToPath } from 'node:url';
 import { expect, type APIRequestContext } from '@playwright/test';
 
 /**
- * 배경 하나에 발행 버전 하나를 올린다 — 실파이프라인(임포트 → 발행 작업 → 타일).
+ * Publishes one version on a background through the real pipeline (import, publish job, tiles).
  *
- * ADR-067 이후 승격 게이트 (a) 는 **핀된 배경 버전** 위에서 월드 IR 을 조립한다.
- * 버전이 없는 배경의 솔루션은 승격되지 않으므로, 승격까지 가는 spec 은 솔루션을
- * 만들기 **전에** 이 헬퍼로 버전을 발행한다(생성 시 최신 버전을 핀한다).
+ * Promotion gate (a) assembles the world IR on the pinned background version, so a solution
+ * whose background has no version is never promoted. Specs that go as far as promotion call
+ * this before creating the solution, which pins the latest version on creation. See ADR-067.
  */
 export async function publishBackgroundVersion(
   request: APIRequestContext,
   auth: { headers: { Authorization: string } },
   mapId: string,
   /**
-   * 같은 도면을 같은 배경에 다시 올리면 서버가 409 로 거절한다(내용 해시 = 도면 + 매핑 + CRS).
-   * 두 번째 버전이 필요한 spec 은 원점을 옮겨 **다른 CRS** 로 발행한다.
+   * The server rejects the same drawing on the same background with 409 (content hash =
+   * drawing + mapping + CRS). A spec that needs a second version shifts the origin to publish
+   * under a different CRS.
    */
   originX = 0,
 ): Promise<string> {
@@ -44,14 +45,14 @@ export async function publishBackgroundVersion(
     })
   ).json()) as { id: string };
 
-  // 발행은 202 + 작업 폴링이다 (ADR-028 §7).
+  // Publishing answers 202 with a job to poll. See ADR-028.
   for (let i = 0; ; i += 1) {
     const state = (await (
       await request.get(`/api/v1/maps/${mapId}/version-jobs/${job.id}`, auth)
     ).json()) as { status: string; map_version_id?: string; error?: string };
-    expect(state.status, `배경 발행 실패: ${state.error ?? ''}`).not.toBe('failed');
+    expect(state.status, `background publish failed: ${state.error ?? ''}`).not.toBe('failed');
     if (state.map_version_id) return state.map_version_id;
-    expect(i, '배경 발행이 30초 안에 끝나지 않았다').toBeLessThan(60);
+    expect(i, 'background publish did not finish within 30 s').toBeLessThan(60);
     await new Promise((resolve) => setTimeout(resolve, 500));
   }
 }

@@ -3,16 +3,15 @@ import { ADMIN_USER, apiToken, rowByName } from './helpers';
 import { expect, test } from './fixtures';
 
 /**
- * 사용자 관리 실서버 E2E (TASK-058B — 058A 이월분).
- * 전제/헬퍼 = ./helpers.ts, 뒷정리 = ./fixtures.ts (#113).
+ * User management live-server e2e. Assumptions and helpers: ./helpers.ts; cleanup: ./fixtures.ts.
  *
- * 커버 흐름: 로그인 → 사용자 CRUD → 동시 수정 412 충돌(배너→재조회→재저장) →
- * 삭제 → 상태 필터(논리삭제 조회) → 예약 사용자명 거부 → 자기 계정 삭제 가드.
+ * Flow: login → user CRUD → concurrent-edit 412 conflict (conflict message → re-read →
+ * save again) → delete → status filter (listing soft-deleted users) → reserved username
+ * rejected → self-delete guard.
  *
- * 정리 노트: 사용자 삭제는 **논리삭제**다(BR-SOL-05 — 사용자명이 계속 점유되어야
- * 재등록을 막는다). 이 spec 의 마지막 단계가 그 성질을 검증하므로, 정리는 제품
- * 경로가 아니라 `cleanup` 픽스처의 강제 삭제로만 가능하다. 그동안 논리삭제 행이
- * 계속 쌓여 #109 시점 사용자 439건이었다.
+ * Cleanup: deleting a user is a soft delete (BR-SOL-05; the username stays taken so it
+ * cannot be registered again). The last step of this spec checks exactly that, so the row
+ * can go only through the `cleanup` fixture's force delete, never the product path.
  */
 
 async function searchUsername(page: Page, username: string) {
@@ -21,9 +20,9 @@ async function searchUsername(page: Page, username: string) {
 }
 
 /**
- * 사용자 폼의 조직은 필수다(ADR-030). 이름으로 고르기 위해 활성 조직 하나를
- * 미리 확보한다 — 위치(nth)로 고르면 선택지 순서가 바뀌는 순간 조용히
- * "미지정"을 눌러 저장이 막힌다.
+ * The user form requires an organization (ADR-030). Pick an active one by name up front:
+ * picking by position (nth) would quietly choose "unassigned" as soon as the option order
+ * changes, and saving would be blocked.
  */
 async function firstActiveOrganizationName(request: Parameters<typeof apiToken>[0]) {
   const token = await apiToken(request);
@@ -32,49 +31,49 @@ async function firstActiveOrganizationName(request: Parameters<typeof apiToken>[
   });
   const body = (await res.json()) as { items: Array<{ name: string; state: string }> };
   const active = body.items.find((o) => o.state === 'Active');
-  expect(active, '활성 조직이 최소 하나 있어야 사용자 폼을 채울 수 있다').toBeTruthy();
+  expect(active, 'the user form needs at least one active organization').toBeTruthy();
   return active!.name;
 }
 
-test('사용자 CRUD + 412 충돌 + 논리삭제 흐름', async ({ page, request, cleanup }) => {
+test('user CRUD, 412 conflict and soft delete', async ({ page, request, cleanup }) => {
   const username = 'e2e-user';
-  // 논리삭제로 끝나는 시나리오라 제품 경로로는 절대 사라지지 않는다.
+  // The scenario ends in a soft delete, so the product path never removes this row.
   cleanup.track('users', username);
-  // 고정 이름이므로 이전 실행이 죽으며 남긴 행을 먼저 치운다 (#115, 이월 A9).
+  // Fixed name, so first remove a row a crashed previous run left behind.
   await cleanup.reclaim();
   const orgName = await firstActiveOrganizationName(request);
   await page.goto('/master/users');
   await expect(page.getByRole('heading', { name: '사용자', exact: true })).toBeVisible();
 
-  // ── 생성 ──────────────────────────────────────────────────────────────
+  // Create.
   await page.getByRole('button', { name: '추가' }).click();
   const dialog = page.getByRole('dialog');
   await expect(dialog.getByText('사용자 추가')).toBeVisible();
   await dialog.getByLabel('사용자명').fill(username);
   await dialog.getByLabel('비밀번호').fill('e2e-password');
-  // 조직은 사용자 폼에서 필수다(ADR-030) — 스키마는 nullable 이지만 이 화면의
-  // 운영 정책이라, 고르지 않으면 저장이 막힌다.
+  // The user form requires an organization (ADR-030). The schema is nullable, but this
+  // screen's policy blocks saving without one.
   await dialog.getByLabel('조직').click();
   await page.getByRole('option', { name: orgName }).click();
-  // 고른 값이 실제로 폼에 들어갔는지 확인한다 — 메뉴가 닫히기만 하고 값이
-  // 비어 있으면 저장은 조용히 "미지정"으로 나간다.
+  // Confirm the pick actually reached the form: if the menu only closed and the value stayed
+  // empty, the save would quietly go out as "unassigned".
   await expect(dialog.getByRole('combobox', { name: '조직' })).toHaveText(orgName);
   await dialog.getByRole('button', { name: '추가', exact: true }).click();
   await expect(page.getByText('생성되었습니다.')).toBeVisible();
 
-  // 목록에서 검색으로 확인 (기본 필터 = 활성).
+  // Find it in the list by search (the default filter is active).
   await searchUsername(page, username);
   await expect(rowByName(page, username)).toBeVisible();
 
-  // ── 편집(카드 인라인 · TASK-180 S9) + 412 충돌 ───────────────────────
-  // 편집 다이얼로그는 없다(규칙 13) — 행을 골라 카드 「편집」이 연락처 · 역할 · 조직을 푼다.
+  // Inline card editing and the 412 conflict. There is no edit dialog: select the row, and
+  // the card's edit button unlocks contact, role and organization.
   await rowByName(page, username).getByRole('gridcell', { name: username, exact: true }).click();
   await expect(page.getByRole('heading', { name: username })).toBeVisible();
   await page.getByTestId('detail-edit').click();
   await expect(page.getByTestId('detail-editing')).toBeVisible();
   await expect(page.getByText('역할을 바꾸면 권한 표가 함께 바뀝니다')).toBeVisible();
 
-  // 카드가 열린 사이 다른 세션(API)이 같은 사용자를 먼저 수정한다.
+  // While the card is open, another session (the API) edits the same user first.
   const token = await apiToken(request);
   const auth = { Authorization: `Bearer ${token}` };
   const listRes = await request.get(
@@ -87,9 +86,9 @@ test('사용자 CRUD + 412 충돌 + 논리삭제 흐름', async ({ page, request
   const getRes = await request.get(`/api/v1/users/${userId}`, { headers: auth });
   const etag = getRes.headers()['etag'];
   expect(etag, 'user GET returns an ETag').toBeTruthy();
-  // PUT 은 전체 교체다(`coding_convention` §PUT 의미론) — 조직을 빼고 보내면
-  // 라벨이 지워진다. 여기서 지워지면 카드가 재조회한 뒤 필수 검증에 걸려,
-  // **충돌 흐름이 아니라 빈 조직** 때문에 저장이 막힌다.
+  // PUT is a full replace, so leaving out the organization would clear the label. The card
+  // would then re-read, fail the required check and block the save because of the empty
+  // organization rather than the conflict flow.
   const current = (await getRes.json()) as { organization_id: string | null };
   const putRes = await request.put(`/api/v1/users/${userId}`, {
     headers: { ...auth, 'If-Match': etag },
@@ -97,15 +96,15 @@ test('사용자 CRUD + 412 충돌 + 논리삭제 흐름', async ({ page, request
   });
   expect(putRes.status(), 'concurrent PUT succeeds').toBe(200);
 
-  // 이제 스테일 상태로 저장 → 충돌 토스트 · 초안은 버려지고 카드가 최신을 다시 읽는다.
+  // Now save with stale state: a conflict toast, the draft is dropped and the card re-reads the latest.
   await page.getByRole('radio', { name: '매니저' }).click();
   await page.getByTestId('edit-toggle-save').click();
   await expect(page.getByText('다른 사용자가 이 항목을 먼저 수정했습니다')).toBeVisible();
   await expect(page.getByTestId('detail-editing')).toBeHidden();
   await expect(rowByName(page, username).getByText('매니저')).toBeVisible();
 
-  // 다시 「편집」 → 재저장 성공. 역할 부여는 자기 등급 이하만(Master #189) — 관리자
-  // 세션이라 「개발자」 칩은 점선 + 「잠김」(#192).
+  // Edit again and save successfully. A user can grant roles only up to their own level; in
+  // an Administrator session the Developer chip is dashed and marked locked.
   await page.getByTestId('detail-edit').click();
   await expect(page.getByRole('radio', { name: /개발자/ })).toHaveAttribute('aria-disabled', 'true');
   await expect(page.getByRole('radio', { name: /개발자/ })).toContainText('잠김');
@@ -115,21 +114,21 @@ test('사용자 CRUD + 412 충돌 + 논리삭제 흐름', async ({ page, request
   await expect(page.getByTestId('detail-editing')).toBeHidden();
   await expect(rowByName(page, username).getByText('오퍼레이터')).toBeVisible();
 
-  // ── 논리삭제 + 상태 필터 ──────────────────────────────────────────────
+  // Soft delete and the status filter.
   await rowByName(page, username).getByRole('button', { name: '삭제' }).click();
   await expect(page.getByText('삭제 확인')).toBeVisible();
   await page.getByRole('dialog').getByRole('button', { name: '삭제' }).click();
   await expect(page.getByText('삭제되었습니다.')).toBeVisible();
-  // 기본(활성) 필터에서는 사라진다.
+  // It disappears under the default (active) filter.
   await expect(rowByName(page, username)).toHaveCount(0);
-  // 상태 필터 '삭제됨' 으로 전환하면 논리삭제된 행이 보인다.
+  // Switching the status filter to deleted shows the soft-deleted row.
   await page.getByRole('combobox', { name: '상태' }).click();
   await page.getByRole('option', { name: '삭제됨' }).click();
   await expect(rowByName(page, username)).toBeVisible();
   await expect(rowByName(page, username).getByText('삭제됨')).toBeVisible();
 });
 
-test('예약 사용자명은 폼에서 거부된다', async ({ page }) => {
+test('the form rejects a reserved username', async ({ page }) => {
   await page.goto('/master/users');
   await page.getByRole('button', { name: '추가' }).click();
   const dialog = page.getByRole('dialog');
@@ -140,20 +139,20 @@ test('예약 사용자명은 폼에서 거부된다', async ({ page }) => {
   await dialog.getByRole('button', { name: '취소' }).click();
 });
 
-test('자기 계정 행의 삭제 아이콘은 비활성', async ({ page }) => {
+test('the delete icon on your own row is disabled', async ({ page }) => {
   await page.goto('/master/users');
   await searchUsername(page, ADMIN_USER);
   const adminRow = rowByName(page, ADMIN_USER);
   await expect(adminRow).toBeVisible();
   await expect(adminRow.getByRole('button', { name: '삭제' })).toBeDisabled();
-  // 편집은 행이 아니라 카드다(S9) — 자기 계정은 손이 닿으므로 「편집」이 선다.
+  // Editing lives on the card, not the row; your own account is editable, so the edit button shows.
   await expect(adminRow.getByRole('button', { name: '편집' })).toHaveCount(0);
   await adminRow.getByRole('gridcell', { name: ADMIN_USER, exact: true }).click();
   await expect(page.getByTestId('detail-edit')).toBeVisible();
 });
 
-/** 계약 없는 칸은 세우지 않는다(규칙 30 · #212 리뷰 R1) — 「계약 준비 중 *」 칸 · 범례가 돌아오면 잡는다. */
-test('계약에 없는 항목은 상세 격자에 서지 않는다', async ({ page }) => {
+/** Fields without a contract are not drawn; fails if a "contract pending *" field or its legend comes back. */
+test('fields without a contract do not show in the detail grid', async ({ page }) => {
   await page.goto('/master/users');
   await searchUsername(page, ADMIN_USER);
   await rowByName(page, ADMIN_USER).getByRole('gridcell', { name: ADMIN_USER, exact: true }).click();
@@ -163,21 +162,22 @@ test('계약에 없는 항목은 상세 격자에 서지 않는다', async ({ pa
 });
 
 /**
- * TASK-176 사용자 슬라이스 (#189, 디자인 A 시안 `UserMasterDetail`): 연락처 ·
- * 비밀번호 변경 · 계정 잠금/해제 · 사용자 이력. 서버 계약은 #188 (`contact` ·
- * `PUT /users/{id}/password` · `PUT /users/{id}/lock` · `GET /users/{id}/activities`).
+ * Contact, password change, account lock and unlock, and user activity (the
+ * `UserMasterDetail` mockup). Server contract: `contact`, `PUT /users/{id}/password`,
+ * `PUT /users/{id}/lock`, `GET /users/{id}/activities`.
  *
- * 이력은 **그 계정이 한 일**이다 — 관리자가 비밀번호를 바꾼 것은 관리자의 이력이고,
- * 이 계정의 이력에는 API 로 직접 로그인한 성공/실패 두 행이 선다.
+ * Activity is what that account did: an administrator changing the password belongs to the
+ * administrator's activity, so this account's activity shows the logins made directly
+ * through the API.
  */
-test('연락처 · 비밀번호 변경 · 잠금 토글 · 이력', async ({ page, request, cleanup }) => {
+test('contact, password change, lock toggle and activity', async ({ page, request, cleanup }) => {
   const username = 'e2e-user-account';
   cleanup.track('users', username);
   await cleanup.reclaim();
   const orgName = await firstActiveOrganizationName(request);
   await page.goto('/master/users');
 
-  // ── 생성(연락처 포함) ─────────────────────────────────────────────────
+  // Create, with a contact.
   await page.getByRole('button', { name: '추가' }).click();
   const dialog = page.getByRole('dialog');
   await dialog.getByLabel('사용자명').fill(username);
@@ -192,13 +192,13 @@ test('연락처 · 비밀번호 변경 · 잠금 토글 · 이력', async ({ pag
   await rowByName(page, username).getByRole('gridcell', { name: username, exact: true }).click();
   await expect(page.getByRole('heading', { name: username })).toBeVisible();
   await expect(page.getByText('내선 1234')).toBeVisible();
-  // 계약 없는 칸은 그리지 않는다(규칙 30 · R1).
+  // Fields without a contract are not drawn.
   await expect(page.locator('[data-attr-pending]')).toHaveCount(0);
 
-  // ── 비밀번호 변경: 불일치 → 거부, 일치 → 새 비밀번호로만 로그인된다 ───────
+  // Password change: a mismatch is rejected; after a match only the new password logs in.
   await page.getByRole('button', { name: '비밀번호 변경' }).click();
   const pwDialog = page.getByRole('dialog');
-  // 필수 라벨에는 `*` 가 붙어 라벨 텍스트 정확 일치가 어긋난다 — 접근성 이름으로 찾는다.
+  // Required labels carry `*`, which breaks an exact label-text match, so find by accessible name.
   const newPassword = pwDialog.getByRole('textbox', { name: '새 비밀번호', exact: true });
   const confirmPassword = pwDialog.getByRole('textbox', { name: '새 비밀번호 확인', exact: true });
   await newPassword.fill('e2e-new-password');
@@ -212,36 +212,36 @@ test('연락처 · 비밀번호 변경 · 잠금 토글 · 이력', async ({ pag
   const oldLogin = await request.post('/api/v1/auth/login', {
     data: { username, password: 'e2e-password' },
   });
-  expect(oldLogin.ok(), '옛 비밀번호는 거부된다').toBeFalsy();
+  expect(oldLogin.ok(), 'the old password is rejected').toBeFalsy();
   const newLogin = await request.post('/api/v1/auth/login', {
     data: { username, password: 'e2e-new-password' },
   });
-  expect(newLogin.status(), '새 비밀번호로 로그인').toBe(200);
+  expect(newLogin.status(), 'login with the new password').toBe(200);
 
-  // ── 잠금 → 로그인 423 → 해제 ─────────────────────────────────────────
+  // Lock → login gets 423 → unlock.
   await page.getByRole('button', { name: '계정 잠금' }).click();
   await expect(page.getByText('계정을 잠갔습니다.')).toBeVisible();
   await expect(page.getByRole('button', { name: '잠금 해제' })).toBeVisible();
   const lockedLogin = await request.post('/api/v1/auth/login', {
     data: { username, password: 'e2e-new-password' },
   });
-  expect(lockedLogin.status(), '잠긴 계정은 423').toBe(423);
+  expect(lockedLogin.status(), 'a locked account gets 423').toBe(423);
   await page.getByRole('button', { name: '잠금 해제' }).click();
   await expect(page.getByText('잠금을 해제했습니다.')).toBeVisible();
   await expect(page.getByRole('button', { name: '계정 잠금' })).toBeVisible();
 
-  // ── 이력: 「로그인」 구분에 성공 1 · 실패 1 이 선다 ────────────────────
+  // Activity: the login category shows a failure and a success.
   const activity = page.getByTestId('user-activity');
   await activity.getByRole('group').getByRole('button', { name: '로그인' }).click();
   await expect(activity.getByText('로그인 실패')).toBeVisible();
   await expect(activity.getByRole('cell', { name: '실패', exact: true })).toBeVisible();
   await expect(activity.getByRole('cell', { name: '성공', exact: true }).first()).toBeVisible();
-  // 「권한」 구분에는 아직 아무것도 없다 — 빈 상태 문구가 자리를 지킨다.
+  // The permission category has nothing yet, so the empty-state text holds its place.
   await activity.getByRole('group').getByRole('button', { name: '권한' }).click();
   await expect(activity.getByText('해당 구분의 이력이 없습니다')).toBeVisible();
 });
 
-test('자기 계정은 잠글 수 없다 — 버튼 비활성', async ({ page }) => {
+test('you cannot lock your own account: the button is disabled', async ({ page }) => {
   await page.goto('/master/users');
   await searchUsername(page, ADMIN_USER);
   await rowByName(page, ADMIN_USER).getByRole('gridcell', { name: ADMIN_USER, exact: true }).click();

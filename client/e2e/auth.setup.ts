@@ -3,32 +3,32 @@ import { STORAGE_STATE, apiToken, loginAsAdmin } from './helpers';
 import { forceDeletePath } from './fixtures';
 
 /**
- * 인증 셋업 프로젝트 (#093 — 058B 리뷰 백로그: 로그인 1회화).
+ * Auth setup project.
  *
- * 관리자 UI 로그인을 딱 1회 수행하고 세션(localStorage 토큰)을 storageState
- * 파일로 저장한다. chromium 프로젝트가 이 파일을 물려받아 모든 spec 이 로그인
- * 없이 바로 시작한다 — playwright.config.ts 의 projects/dependencies 참조.
+ * Signs in as admin through the UI exactly once and saves the session (localStorage tokens)
+ * to the storageState file. The chromium project inherits that file, so every spec starts
+ * without logging in; see projects and dependencies in playwright.config.ts.
  *
- * 주의: 토큰은 매 실행 시 새로 발급되지만 액세스 TTL 이 900s(서버
- * AUTH_ACCESS_TTL_SECS 기본값)이고 클라에 401→refresh 흐름이 없다 — 스위트
- * 총 소요가 15분에 근접하게 자라면 재로그인 전략(스펙 그룹별 setup 등)이 필요.
+ * Caveat: each run issues fresh tokens, but the access token lasts `AUTH_ACCESS_TTL_SECS`
+ * (900 s by default) and the refresh token rotates on use, so the saved one renews at most
+ * one spec's session. If the suite's run time grows toward 15 minutes it needs a re-login
+ * strategy (for example one setup per spec group).
  */
-setup('관리자 로그인 세션 저장', async ({ page }) => {
+setup('saves the admin login session', async ({ page }) => {
   await loginAsAdmin(page);
   await page.context().storageState({ path: STORAGE_STATE });
 });
 
 /**
- * 강제 삭제 경로 존재 확인 (#113, 이월 A3).
+ * Confirms the force-delete path exists.
  *
- * 서버가 `--features test-support` 없이 떠 있으면 spec 의 뒷정리가 404 로
- * **조용히** 실패하고, 개발 DB 는 우리가 고치려던 그대로 다시 썩는다. 그 상태로
- * 40건을 통과시키는 것보다 여기서 세우는 게 낫다 — 셋업 프로젝트가 실패하면
- * 전 spec 이 실행되지 않는다.
+ * If the server runs without `--features test-support`, every spec's cleanup fails quietly
+ * with 404 and the dev DB fills up again. Stopping here beats passing the whole suite in that
+ * state: when the setup project fails, no spec runs.
  *
- * 존재하지 않는 uuid 로 찔러 본다: feature 가 있으면 204(멱등), 없으면 404.
+ * Probes with a nonexistent uuid: 204 (idempotent) with the feature, 404 without it.
  */
-setup('테스트 지원 강제 삭제 경로 확인', async ({ request }) => {
+setup('the test-support force-delete path exists', async ({ request }) => {
   const token = await apiToken(request);
   const res = await request.delete(
     forceDeletePath('solutions', '00000000-0000-0000-0000-000000000000'),
@@ -37,12 +37,12 @@ setup('테스트 지원 강제 삭제 경로 확인', async ({ request }) => {
   expect(
     res.status(),
     [
-      'Solution 서버에 test-support 강제 삭제 경로가 없다.',
-      '이 경로 없이 E2E 를 돌리면 만들어진 데이터가 개발 DB 에 그대로 남는다.',
+      'The Solution server has no test-support force-delete path.',
+      'Running e2e without it leaves the data it creates in the dev DB.',
       '',
       '  cargo run -p probe-solution-server --bin solution-serve-test --features test-support,insecure-plaintext',
       '',
-      '`solution-serve` 가 아니라 `solution-serve-test` 다 — 전자는 출하 바이너리라 이 경로가 없다.',
+      'Run `solution-serve-test`, not `solution-serve`: the latter is the shipping binary and has no such path.',
     ].join('\n'),
   ).toBe(204);
 });

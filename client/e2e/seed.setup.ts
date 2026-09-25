@@ -5,25 +5,22 @@ import { apiToken } from './helpers';
 import { DEMO_BACKGROUND_DXF, DEMO_WORLD_IR, SEED, SIM_SERIALS } from './seed-data';
 
 /**
- * 고정 데모 시드 (#115, 이월 A9).
+ * Fixed demo seed.
  *
- * **무엇을 고치는가.** 읽기 spec 과 브라우저 육안 대조가 *우연히 거기 있는*
- * 개발 데이터 위에 서 있었다. `master-layout.spec.ts` 는 여섯 뷰에서 그리드의
- * **첫 행**을 잡는데, 그게 통과한 이유는 이 머신의 개발 DB 에 손으로 만든 행이
- * 마침 있었기 때문이다 — 비어 있는 뷰가 하나 생기거나 새 DB 에서 돌리면 조용히
- * 깨진다. #110·#111·#112 가 전부 브라우저 육안으로 결함을 잡았으므로, 볼 것이
- * 항상 거기 있어야 그 방법이 성립한다.
+ * Read specs and manual browser checks used to stand on dev data that happened to be there.
+ * `master-layout.spec.ts` picks the first grid row in each view, and it passed only because
+ * hand-made rows existed in one dev DB; one empty view or a fresh DB would break it quietly.
+ * Manual browser checks find defects only when there is always something to look at.
  *
- * 이름과 접두사 규칙은 [`seed-data`] 에 있다(테스트 파일끼리는 import 할 수
- * 없어서 분리했다).
+ * Names and the prefix rule live in `seed-data.ts` (test files cannot import one another).
  *
- * **멱등이다.** 이름으로 먼저 조회하고 없을 때만 만든다. 이미 있으면 손대지
- * 않는다 — 갱신까지 하면 사람이 그 행을 만져 둔 상태를 시드가 매번 되돌린다.
+ * Idempotent: looks up by name first and creates only when missing. Existing rows are left
+ * alone; updating them would undo on every run whatever a person changed on that row.
  *
- * 브라우저로 보기만 하려면 `npm run e2e:seed`.
+ * To seed for browsing only: `npm run e2e:seed`.
  */
 
-/** 목록 필터는 `ILIKE '%v%'` 이므로 정확 일치 재필터가 필수다(#111 SW 계열과 같은 함정). */
+/** The list filter is `ILIKE '%v%'`, so an exact-match re-filter is required. */
 async function findId(
   api: Awaited<ReturnType<typeof playwrightRequest.newContext>>,
   token: string,
@@ -47,7 +44,7 @@ async function findId(
   return null;
 }
 
-/** 없으면 만들고, 있으면 그대로 둔다. 반환은 언제나 id. */
+/** Creates the row when missing and leaves an existing one alone; always returns the id. */
 async function ensure(
   api: Awaited<ReturnType<typeof playwrightRequest.newContext>>,
   token: string,
@@ -68,7 +65,7 @@ async function ensure(
   return created.id;
 }
 
-setup('고정 데모 시드 — 아홉 뷰가 항상 볼 것을 갖게 한다', async () => {
+setup('fixed demo seed gives every master view something to show', async () => {
   const api = await playwrightRequest.newContext({ baseURL: 'http://localhost:5173' });
   const token = await apiToken(api);
 
@@ -78,8 +75,8 @@ setup('고정 데모 시드 — 아홉 뷰가 항상 볼 것을 갖게 한다', 
     location: '서울 본사',
   });
 
-  // 사용자는 논리삭제(BR-SOL-05)라 이름이 영구히 점유된다 — 조회로 먼저 확인하는
-  // 멱등 규칙이 여기서는 선택이 아니라 필수다.
+  // Users are soft-deleted (BR-SOL-05), so a username stays taken forever; looking up first
+  // is mandatory here, not just idempotence.
   await ensure(api, token, 'users', 'username', SEED.user, {
     username: SEED.user,
     password: 'demo-pw-12345',
@@ -89,16 +86,16 @@ setup('고정 데모 시드 — 아홉 뷰가 항상 볼 것을 갖게 한다', 
 
   const modelId = await ensure(api, token, 'robot-models', 'name', SEED.robotModel, {
     name: SEED.robotModel,
-    // 제조사 = 조직 참조 (ADR-030 Amendment 1) — 시드 조직이 제조사 역할도 맡는다.
+    // The manufacturer is an organization reference; the seed organization doubles as the manufacturer.
     manufacturer_id: organizationId,
     robot_type: 'AMR',
-    // 치수와 구동방식이 있어야 승격 게이트의 기하 검사가 「미실행」이 아니라 실제로 돈다(TASK-165 S2).
+    // Dimensions and drive let the promotion gate's geometry checks actually run instead of reporting not run.
     width_mm: 600,
     depth_mm: 900,
     drive: 'differential',
-    // 적재 자리 하나 — 선언한 운반물을 나를 수 있어야 `payload_handling_covered` 가 돈다(TASK-165 S3).
+    // One payload slot, so `payload_handling_covered` can check that the model carries the declared payload.
     payload_slots: { rows: 1, cols: 1, levels: 1, cells: [{ id: 'A1', row: 0, col: 0, level: 0 }] },
-    // 배터리 주기 — 교체장치가 놓이면 `battery_swap_enough` 가 어림한다(TASK-165 S4). 데모는 충전 방식.
+    // Battery cycle, which `battery_swap_enough` estimates from once a swap station is placed. The demo charges instead.
     runtime_min: 480,
     charge_time_min: 120,
   });
@@ -107,8 +104,8 @@ setup('고정 데모 시드 — 아홉 뷰가 항상 볼 것을 갖게 한다', 
     serial_number: SEED.robotSerial,
     organization_id: organizationId,
   });
-  // 시뮬 플릿 결선 (B11) — serial 이 fleet 런너의 시뮬 로봇 이름과 같아야 하는
-  // 이유는 `seed-data.ts` 의 SIM_SERIALS 주석에 있다. 배정은 개체 **id** 로 한다(ADR-073).
+  // Simulated fleet wiring. Why the serial must match the fleet runner's simulated robot name
+  // is on `SIM_SERIALS` in `seed-data.ts`. Assignment uses the instance id (ADR-073).
   const simInstanceIds: string[] = [];
   for (const serial of SIM_SERIALS) {
     simInstanceIds.push(
@@ -120,11 +117,10 @@ setup('고정 데모 시드 — 아홉 뷰가 항상 볼 것을 갖게 한다', 
     );
   }
 
-  // 개체는 타입을 가리킨다(ADR-062) — 범용 충전기 시드 행(이름 = kind, 0039).
+  // Instances point at a type (ADR-062); the generic Charger type is a seeded row named after its kind.
   const chargerTypeId = await findId(api, token, 'equipment-types', 'name', 'Charger');
   expect(chargerTypeId, 'seeded generic Charger type').toBeTruthy();
-  // 데모 월드의 충전기 세 대 = 개체 세 대(A·B·C). 오버레이 배치가 이 개체를
-  // 가리킨다(ADR-062 ③→②) — 시드가 두 신원을 따로 쓰던 자리를 하나로 묶었다.
+  // The demo world's three chargers are three instances (A, B, C); the overlay placements point at them (ADR-062).
   const equipmentIds: string[] = [];
   for (const name of SEED.equipments) {
     equipmentIds.push(
@@ -142,15 +138,16 @@ setup('고정 데모 시드 — 아홉 뷰가 항상 볼 것을 갖게 한다', 
     );
   }
 
-  // 운반물은 데모 월드보다 먼저 — 시드 솔루션이 이것을 나른다고 선언한다(TASK-165 S3).
+  // Payload before the demo world: the seed solution declares that it carries this payload.
   const payloadId = await ensure(api, token, 'payloads', 'name', SEED.payload, {
     name: SEED.payload,
     material: 'Plastic',
     weight_kg: 25,
     instance_tracking: true,
-    // 적재 방식과 치수가 있어야 게이트가 「나를 수 있는가」와 적재 시 폭을 실제로 판정한다.
-    // 쿼터 파렛트(600 × 400) — 데모 AMR(600 폭)에 실려도 봉투가 안 넓어진다. 1,000 폭을 주면
-    // 적재 봉투가 남 회랑의 양방향 링크(1.87 m)에 걸려 시드가 승격되지 않는다(#210 실측).
+    // Handling and dimensions let the gate actually judge whether the robot can carry it and
+    // the loaded width. A quarter pallet (600 × 400) keeps the envelope within the demo AMR's
+    // 600 width; a 1,000 width would push the loaded envelope past the south corridor's
+    // bidirectional link (1.87 m) and the seed would not be promoted.
     handling: 'standard_single',
     length_mm: 600,
     width_mm: 400,
@@ -183,14 +180,13 @@ setup('고정 데모 시드 — 아홉 뷰가 항상 볼 것을 갖게 한다', 
   await api.dispose();
 });
 
-// ── 데모 월드 (B11 슬라이스 1) ────────────────────────────────────────────
-// 배경 v1(예제 DXF) + 밀크런 라우트 그래프 + 영역 + 충전 도크 + SIM 결선을 가진
-// **가동 중 라이브 솔루션**까지가 시드다 — 관제 맵의 네 표현(그래프·경로·점유·
-// 설비)은 이 무대가 있어야 볼 것이 생긴다.
+// Demo world. The seed goes as far as a running live solution with background v1 (example
+// DXF), the milk-run route graph, zones, charging docks and SIM wiring; the monitoring map's
+// four layers (graph, paths, occupancy, equipment) have something to show only on this stage.
 
 type Api = Awaited<ReturnType<typeof playwrightRequest.newContext>>;
 
-/** `demo-world.ir.json` 의 WorldModel IR 형태 — 시드가 소비하는 필드만. */
+/** WorldModel IR shape of `demo-world.ir.json`; only the fields the seed reads. */
 interface DemoWorldIr {
   semantic: {
     zones: Array<{ id: string; label: string; polygon: { vertices: number[][] }; tags: string[] }>;
@@ -201,15 +197,16 @@ interface DemoWorldIr {
 }
 
 /**
- * IR(probe-world 캐노니컬) → 오버레이 문서(편집기 계약). 형태 차이는 영역과 설비다.
+ * Converts the IR (probe-world canonical) into an overlay document (editor contract). Zones
+ * and equipment differ in shape.
  *
- * 포트는 **IR 에서 그대로 나른다.** 여기서 `[]` 로 비워 두면 플릿은 포트로
- * 라우팅하는데 콘솔은 그 포트를 그리지도 고르지도 못한다 — 데모 월드를 한 파일
- * 두 소비자로 둔 이유가 정확히 그 드리프트를 막는 것이다(#132).
+ * Ports are carried over from the IR as is. Leaving them `[]` would have the fleet route to
+ * ports the console can neither draw nor pick; keeping the demo world as one file with two
+ * readers exists to prevent exactly that drift.
  *
- * 설비는 IR 의 종류 문자열 대신 **기준정보 개체를 가리킨다**(ADR-062 ③→②) — IR 의
- * i 번째 충전기가 시드 개체 i 번째다. 이름·타입은 서버가 GET 에서 채운다.
- * (플릿은 여전히 IR 파일을 읽으므로 그쪽 모양은 그대로다.)
+ * Equipment points at master-data instances instead of the IR's kind string (ADR-062): the
+ * i-th charger in the IR is the i-th seeded instance. The server fills name and type on GET.
+ * The fleet still reads the IR file, so that side keeps its shape.
  */
 function overlayFromIr(ir: DemoWorldIr, equipmentIds: string[]) {
   return {
@@ -228,6 +225,7 @@ function overlayFromIr(ir: DemoWorldIr, equipmentIds: string[]) {
   };
 }
 
+/** Builds the demo world up to a running live solution; does nothing once the solution exists. */
 async function ensureDemoWorld(
   api: Api,
   token: string,
@@ -239,13 +237,13 @@ async function ensureDemoWorld(
 ) {
   const auth = { headers: { Authorization: `Bearer ${token}` } };
 
-  // 솔루션이 이미 있으면 전부 끝난 상태다 — 멱등 규칙대로 손대지 않는다.
-  // (라이브는 정의 불변이라 "고쳐 주는" 시드는 애초에 성립하지 않는다.)
+  // An existing solution means everything is done; leave it alone per the idempotence rule.
+  // A live solution's definition is immutable, so a seed that repairs it could not work anyway.
   const existing = await findId(api, token, 'solutions', 'name', SEED.solution);
   if (existing) return;
 
-  // 1) 배경 v1 — 버전이 하나도 없을 때만 예제 DXF 를 실파이프라인으로 발행한다.
-  //    매핑·스케일은 #117 승인값(WALLS=벽 / EQUIP-FIX=도면 / TEXT=제외, ×1.0).
+  // 1) Background v1: publish the example DXF through the real pipeline only when no version
+  //    exists. Mapping and scale: WALLS = structure, EQUIP-FIX = drawing, TEXT = excluded, ×1.0.
   const versions = (await (
     await api.get(`/api/v1/maps/${mapId}/versions?page=0&page_size=1`, auth)
   ).json()) as { total?: number; items?: unknown[] };
@@ -259,8 +257,8 @@ async function ensureDemoWorld(
         },
       })
     ).json()) as { import_id: string; detected_unit_scale?: number };
-    // 예제 도면은 m 단위를 선언한다 — 프리필이 ×1.0 이 아니면 파서가 단위를
-    // 떨어뜨린 것이므로(#117 R12 함정) 시드가 아니라 자산·파서 쪽 회귀다.
+    // The example drawing declares metres. A prefill other than ×1.0 means the parser dropped
+    // the unit: a regression in the asset or the parser, not in the seed.
     expect(staged.detected_unit_scale, 'detected_unit_scale must prefill ×1.0').toBe(1.0);
 
     const job = (await (
@@ -283,20 +281,21 @@ async function ensureDemoWorld(
         await api.get(`/api/v1/maps/${mapId}/version-jobs/${job.id}`, auth)
       ).json()) as { status: string; error?: string };
       if (state.status === 'completed') break;
-      expect(state.status, `배경 발행 실패: ${state.error ?? ''}`).not.toBe('failed');
-      expect(i, '배경 발행이 30초 안에 끝나지 않았다').toBeLessThan(60);
+      expect(state.status, `background publish failed: ${state.error ?? ''}`).not.toBe('failed');
+      expect(i, 'background publish did not finish within 30 s').toBeLessThan(60);
       await new Promise((resolve) => setTimeout(resolve, 500));
     }
   }
 
-  // 2) 체크인된 IR — 오버레이의 재료다. 월드팩은 더 이상 여기서 만들지 않는다:
-  //    승격이 핀된 배경 버전 + 오버레이에서 조립한다(ADR-067).
+  // 2) The checked-in IR is the overlay's source. The world pack is not built here; promotion
+  //    assembles it from the pinned background version and the overlay (ADR-067).
   const ir = JSON.parse(
     readFileSync(fileURLToPath(new URL(DEMO_WORLD_IR, import.meta.url)), 'utf8'),
   ) as DemoWorldIr;
 
-  // 3) 솔루션(생성 시 최신 배경 버전을 핀) → 오버레이(같은 IR 유래) → SIM 배정 → 승격 → 실행.
-  //    관제 셀렉터는 lifecycle=live **그리고** Running 일 때만 잡는다.
+  // 3) Solution (pins the latest background version on creation) → overlay (from the same IR)
+  //    → SIM assignment → promote → start. The monitoring selector picks a solution only when
+  //    lifecycle=live and it is Running.
   const solution = (await (
     await api.post('/api/v1/solutions', {
       ...auth,
@@ -326,7 +325,7 @@ async function ensureDemoWorld(
     .filter((c) => c.status === 'failed')
     .map((c) => `${c.key}: ${c.detail ?? ''}`)
     .join(' / ');
-  expect(promoted.promoted, `승격 게이트 실패: ${failed}`).toBe(true);
+  expect(promoted.promoted, `promotion gate failed: ${failed}`).toBe(true);
 
   const started = await api.post(`/api/v1/solutions/${solution.id}/start`, auth);
   expect(started.ok(), `start: ${await started.text()}`).toBeTruthy();
