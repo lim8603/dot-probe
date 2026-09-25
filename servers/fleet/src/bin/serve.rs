@@ -2,10 +2,10 @@
 //!
 //! Wires a [`FleetRuntime`] with the reference plugins, spawns the tick loop, and serves:
 //!
-//! - gRPC `FleetService` and `OrderService` on `127.0.0.1:21061`
-//! - HTTP on `127.0.0.1:8081`: the WebSocket fanout at `/ws` (`fleet.robots.positions` /
-//!   `fleet.events`) plus the rewind, timeline, retention and order routes, all behind
-//!   the console's JWT
+//! - gRPC `FleetService` and `OrderService` on `127.0.0.1:21061` (`FLEET_GRPC_ADDR`)
+//! - HTTP on `127.0.0.1:8081` (`FLEET_HTTP_ADDR`): the WebSocket fanout at `/ws`
+//!   (`fleet.robots.positions` / `fleet.events`) plus the rewind, timeline, retention and
+//!   order routes, all behind the console's JWT
 //!
 //! ## World topology
 //!
@@ -68,6 +68,17 @@ use uuid::Uuid;
 // bind. See ADR-057.
 const GRPC_ADDR: &str = "127.0.0.1:21061";
 const WS_ADDR: &str = "127.0.0.1:8081";
+
+/// A listen address from `name`, or `default` when unset. Loopback by default so a
+/// fresh fleet is not reachable from the network until a deployment says so.
+fn bind_addr(
+    name: &str,
+    value: Option<&str>,
+    default: &str,
+) -> Result<std::net::SocketAddr, String> {
+    let raw = value.unwrap_or(default);
+    raw.parse().map_err(|e| format!("{name} `{raw}`: {e}"))
+}
 /// Redis Stream key for the event/rewind buffer.
 const EVENT_STREAM_KEY: &str = "probe:fleet:events";
 /// Stream MAXLEN for the open segment's tail. Redis holds only what the newest
@@ -851,8 +862,18 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     // an operator copies, and a hard-coded `ws://` on a TLS build sends them to
     // a port that will not talk to them.
     let transport = probe_tls::server_transport()?;
+    let grpc_addr = bind_addr(
+        "FLEET_GRPC_ADDR",
+        std::env::var("FLEET_GRPC_ADDR").ok().as_deref(),
+        GRPC_ADDR,
+    )?;
+    let http_addr = bind_addr(
+        "FLEET_HTTP_ADDR",
+        std::env::var("FLEET_HTTP_ADDR").ok().as_deref(),
+        WS_ADDR,
+    )?;
     println!(
-        "fleet gRPC on {}://{GRPC_ADDR} | WebSocket on {}://{WS_ADDR}/ws (JWT required)",
+        "fleet gRPC on {}://{grpc_addr} | WebSocket on {}://{http_addr}/ws (JWT required)",
         transport.http_scheme(),
         transport.ws_scheme()
     );
@@ -861,8 +882,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let timeline_db = rewind_dir.as_ref().map(|d| d.join("ops_history.sqlite"));
     serve(
         &handle,
-        GRPC_ADDR.parse()?,
-        WS_ADDR.parse()?,
+        grpc_addr,
+        http_addr,
         auth,
         probe_fleet_server::serve::ReplaySources {
             stream: event_stream,
@@ -899,6 +920,32 @@ mod tests {
     fn an_unspecified_bind_is_dialed_on_loopback_of_its_family() {
         assert_eq!(dial("0.0.0.0:1883"), "127.0.0.1:1883".parse().unwrap());
         assert_eq!(dial("[::]:1883"), "[::1]:1883".parse().unwrap());
+    }
+
+    mod bind_addr {
+        use super::super::{GRPC_ADDR, bind_addr};
+
+        #[test]
+        fn unset_keeps_the_loopback_default() {
+            assert_eq!(
+                bind_addr("FLEET_GRPC_ADDR", None, GRPC_ADDR).unwrap(),
+                "127.0.0.1:21061".parse().unwrap()
+            );
+        }
+
+        #[test]
+        fn a_set_value_overrides_the_default() {
+            assert_eq!(
+                bind_addr("FLEET_HTTP_ADDR", Some("0.0.0.0:8081"), GRPC_ADDR).unwrap(),
+                "0.0.0.0:8081".parse().unwrap()
+            );
+        }
+
+        #[test]
+        fn a_broken_value_names_the_variable() {
+            let err = bind_addr("FLEET_GRPC_ADDR", Some("fleet:21061"), GRPC_ADDR).unwrap_err();
+            assert!(err.contains("FLEET_GRPC_ADDR `fleet:21061`"), "{err}");
+        }
     }
 
     mod broker_tls {
