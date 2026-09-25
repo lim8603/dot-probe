@@ -27,6 +27,7 @@ mTLS 재연결·복구 후 처리 지속(`-RestartFleet` 로 재현 배선). 잔
 drop-in + `wire_persistence` 로 serve-bin startup(`FLEET_PERSIST_PATH`) 에 `restore()` 배선. fleet lib 순수성 유지
 (rusqlite optional·기본 빌드 DB 의존 0). 실 바이너리 store 왕복 실행 검증. **Accepted 승격 잔여** = 미션 재구성(S3·B2
 게이트) + 실 3프로세스에서 실 오더 왕복 복구 실증(TASK-067 게이트).
+**D1 기본값 확정 (2026-09-25 #217, Master)** — 기본 = 영속(「오더를 잃지 않는다」). 매체는 SQLite 한 덩어리가 아니라 관제 TimescaleDB `ledger` → [ADR-077](ADR-077_Fleet_Order_Ledger_Never_Loses_An_Order.md). 무영속(`UpstreamResubmit`)은 상위 재전송 계약이 있는 현장의 선택지로만.
 
 ## 날짜
 2026-08-21

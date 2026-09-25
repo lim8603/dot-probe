@@ -8,6 +8,7 @@
 
 ## 상태
 Accepted
+**수용 시점 (2026-09-25 #217)** — 「큐에 넣음 = 수용」은 「원장에 적음 = 수용」으로 좁혀진다 → [ADR-077](ADR-077_Fleet_Order_Ledger_Never_Loses_An_Order.md) ②.
 
 ## 날짜
 2026-08-01

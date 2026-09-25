@@ -9,11 +9,11 @@
 | ID | `PROP-005` |
 | 제안자 | Master 구상(2026-09-25) · AI(Opus 5.5, 데스크톱 논의 세션 · 세션 로그 없음) 정리 — Master 검토용 |
 | 대상 파일 | `servers/fleet/src/{persist.rs,timeline_index.rs,retention_config.rs,recorder.rs,bin/serve.rs}`, `servers/fleet/Cargo.toml`(`persist-sqlite`), `deploy/docker-compose.yml`(`probe-timescale`), `03_design_artifacts/adrs/ADR-003 · 051 · 056` |
-| 상태 | Pending |
+| 상태 | **Approved (#217)** |
 | 제안일 | 2026-09-25 |
-| 처리일 | |
-| 처리자 | |
-| 사유 | |
+| 처리일 | 2026-09-25 (#217) |
+| 처리자 | Master |
+| 사유 | 「오더를 잃지 않는다」 원칙(#217) — 주문을 받는 순간부터 DB 원장에 적어야 하므로 TASK-169 S0 의 선행 |
 
 ---
 
@@ -152,6 +152,23 @@ Master 가 「관제 서버는 TimescaleDB 를 쓸 예정이니, SQLite 를 걷�
            └─▶ 제한 채널 → 묶음 insert ─▶ TimescaleDB history (재구축 가능 인덱스)
 ```
 
+### D8. 원장과 Redis 는 어긋나지 않는다 — 원장에 먼저, 적힌 것만 밖으로 (Master #217 질문)
+
+실사: 주문 이벤트(`OrderReceived` 등)도 Redis 로 간다. 지금 설계로는 보관 기간 안에서도 어긋난다 — ① 발행이 best-effort(채널이 차거나 Redis 가 끊기면 묶음을 버림) ② 보관이 시간이 아니라 **개수**(`MAXLEN = 구간 초 × 틱/초 × 2`) ③ **재시작마다 키를 비움**(스트림 id = 재시작 때 0 으로 돌아가는 sim 시각) ④ 원장을 비동기로 쓰면 Redis · 상위 보고가 원장보다 **앞선다** — 그 사이 죽으면 상위가 「완료」 뒤 「진행」을 받는다.
+
+| 자리 | 모양 |
+|---|---|
+| `ledger.orders` | 주문 한 건 = 한 행 · 상태 · 사유 · 짐 위치 = 컬럼 · 상태가 바뀌면 갱신 |
+| `ledger.order_events` | 상태 변화 한 번 = 한 행(추가만) · 번호 · 시각 · 내용 · 주체(`sub` · `role`) · 「내보냄」 표시 — **`orders` 갱신과 같은 트랜잭션** |
+| Redis · 상위 보고 | `order_events` 행이 **커밋된 뒤에만** 내보낸다(outbox) |
+
+- ④ → 커밋 뒤에만 내보내므로 Redis · 상위는 원장을 앞설 수 없다. 주문과 무관한 이벤트(로봇 위치 등)는 지금처럼 틱에서 바로.
+- ① → 「내보냄」 표시 없는 행을 다시 내보낸다(Redis · 상위 모두) · 번호로 한 번만 들어가게(멱등).
+- ② → 시간 기준 trim(`XADD MINID`).
+- ③ → 스트림 id 를 재시작에도 줄지 않는 값(벽시계 기준)으로 · 키를 비우지 않는다 · sim 시각은 이벤트 내용에.
+- 남는 한계 = Redis 가 **보관 기간보다 오래** 죽으면 그 구간은 Redis 에 없다(원장 · MCAP 에는 있다) — 어긋남이 아니라 보관 기간 밖. 헬스에 미발행 건수 · 가장 오래된 미발행 나이.
+- 통계: 사유별 건수 = `orders` 종결 컬럼 · 과정 통계(재개 건수 등) = `order_events`. 보존 90일이 지나면 둘 다 함께 정리.
+
 ### 딸려 오는 결정
 
 - **ADR-051 D1 기본값 = 영속**(Master #217 원칙) — 무영속(`UpstreamResubmit`)은 상위 재전송 계약이 있는 현장의 선택지로만 남긴다(기동 배너에 크게).
@@ -170,3 +187,7 @@ Master 가 「관제 서버는 TimescaleDB 를 쓸 예정이니, SQLite 를 걷�
 ## 처리 결과
 
 <!-- Master 권한자가 처리 후 기록 -->
+
+- **Master 결정 (#217) — 모두 승인.** #217 개정 D1′ · D2′ · D3′ · D4′ · D7′ · D8 + 결정 요청 셋(채택 · DB 없으면 제어 계속 · 접수 거절 · 원장 보존 90일 현장 설정). 원문 D5 · D6 은 그대로.
+- Master 확인: 「RDB 는 원장(행)이 적히고 상태(컬럼)가 변경되는 형태, Redis 에는 상태가 변경될 때마다 이벤트로 간다」 — 맞다, 여기에 RDB 이벤트 행(`order_events`)이 같은 트랜잭션으로 더해진다(재발행 · 감사의 원천).
+- 기록 = [ADR-077](../../../03_design_artifacts/adrs/ADR-077_Fleet_Order_Ledger_Never_Loses_An_Order.md) · ADR-003 Am.2 · ADR-051 D1 기본값 확정 · ADR-056 저장 매체 포인터. 구현 = TASK-169 S0.

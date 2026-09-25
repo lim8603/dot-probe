@@ -222,7 +222,7 @@ ADR-035 는 **Amendment 1**(PROP-007 흐름 편입 · 최저 등급 축 = 재개
 
 | S | 무엇 | 게이트 |
 |---|---|---|
-| **S0** | **오더를 잃지 않는다(F11)** — 재시작 복구 기본값 = 영속(ADR-051 D1 확정) · 저장은 원장이 바뀐 틱에만 · 끝나고 보고가 나간 미션 · 주문의 정리 규칙(조회 보존 기간 뒤 · 이월 B82) · 저장 경로를 기본으로 켤 수 있을 만큼 가볍게(필요하면 틱 밖으로) · 영속 경로가 없으면 기동 때 한 번 크게 알림 | 재시작 드릴(`run-local-stack -RestartFleet`)에서 진행 · 대기 · 예외 대기 주문이 모두 보고로 닫힌다 · 장시간 원장 크기 상한 |
+| **S0** | **오더를 잃지 않는다(F11) = [ADR-077](../../03_design_artifacts/adrs/ADR-077_Fleet_Order_Ledger_Never_Loses_An_Order.md) 구현** — 관제 TimescaleDB `ledger`(`orders` · `order_events`) · 적고 나서 수락 · 「바뀐 주문 집합」 원장 작업자 · outbox(커밋된 이벤트만 Redis · 상위 · 재발행) · 재시작 재적재 + 현재 상태 재보고 · 끝난 주문 메모리 퇴장(B82) · DB 없으면 접수 거절 · `history` 이관 · Redis 시간 trim · 키 유지. 세부 조각은 착수 때 | 재시작 드릴에서 진행 · 대기 · 끝난 주문이 모두 보고 · 조회된다 · DB 끊김 중 접수 거절 · 복귀 뒤 미발행 재발행 |
 | **S1** | Fleet 판단 + 예외 대기 + 잠금 — 미션이 끝나는 한 곳 · `EndReason` · 할당 · 충전 · 교체 전 이동 제외 · 곁가지 F5(충전이 결속 무시) · `Dispatched` 에서 온 실패가 조용히 버려지는 구멍(실사 10번) 확인 · 영속 스냅샷에 실림 | TASK-169 DoD 음성 둘 · 회수 예외 |
 | **S2** | 상위 보고 두 칸 — proto `OrderStatus.payload_location` · `end_reason` · 포트 `OrderStatusReport` · Fleet 매핑(모르는 상태 폴백 점검) · order-sim 소비 · 콘솔 `OrderLive` | 완료 · 자동종결 · 사람 종결 보고에 위치와 사유 |
 | **S3** | 재개 — 원인 해소 감시 · 최저 등급 판정 · breaker 초기화 · E-stop · 운영자 취소는 breaker 에 세지 않음(F3) · `policy_json` 첫 소비 | 비상정지 → 해제 → 재개 → 완료 e2e |
