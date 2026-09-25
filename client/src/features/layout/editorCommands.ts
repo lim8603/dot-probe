@@ -1,14 +1,11 @@
 /**
- * 편집 명령 (ui_spec §4 "Undo/Redo 구현 방침").
+ * Editor commands for undo and redo.
  *
- * 스펙이 **상태 스냅샷 방식을 명시적으로 기각**한다 — 오버레이 전체를 복제하면
- * 대형 레이아웃에서 100단계 이력이 그대로 메모리 부담이 되기 때문. 그래서 각
- * 명령은 **바뀐 것만** 들고 있고, `apply`/`revert` 가 그 델타를 문서에 더하거나
- * 뺀다. 사용자 동작 1회 = 명령 1건(정점 드래그는 놓는 시점에 1건).
- *
- * 059B 스트림 A 부터 컬렉션이 5종이라 명령을 컬렉션 제네릭으로 일반화했다.
- * 노드 삭제처럼 여러 델타가 한 동작인 경우(딸린 링크 동반 삭제)는 `batch` 로
- * 묶는다 — 사용자 관점 1동작 = 이력 1건이라는 규칙을 지키기 위해서.
+ * Full-document snapshots are deliberately avoided: copying the whole overlay per step makes a
+ * 100-step history a real memory cost on large layouts. Each command carries only what changed,
+ * and `applyCommand` / `revertCommand` add or remove that delta. One user action = one command (a
+ * vertex drag is one command, issued on release). An action made of several deltas, such as
+ * deleting a node with its links, is wrapped in a `batch` so it stays one history entry.
  */
 import type {
   OverlayDocument,
@@ -33,11 +30,11 @@ export interface OverlayCollections {
 export type CollectionKey = keyof OverlayCollections;
 
 /**
- * 포즈(위치+방향각)를 갖고 캔버스에서 끌어 옮길 수 있는 컬렉션.
+ * Collections with a pose (position + heading) that can be dragged on the canvas.
  *
- * **포트는 여기 없다** — 포트의 자리는 접점 노드가 정하므로 따로 끌어 옮길 것이
- * 없고, 다단 랙처럼 한 노드에 여럿이 쌓이면 서로 다른 좌표 자체가 존재하지
- * 않는다(Master #132). 포트를 옮기는 일은 **접점 노드를 바꾸는 편집**이다.
+ * Ports are not here: a port's place is set by its contact node, so there is nothing separate to
+ * drag, and ports stacked on one node (a multi-level rack) have no distinct coordinates at all.
+ * Moving a port means changing its contact node.
  */
 export type PosedCollectionKey = 'nodes' | 'equipments';
 
@@ -45,12 +42,12 @@ type AddCommand = {
   [K in CollectionKey]: { kind: 'add'; collection: K; item: OverlayCollections[K] };
 }[CollectionKey];
 
-/** 되돌릴 때 **원래 자리**로 돌아가야 목록 순서가 흔들리지 않는다 → index 보관. */
+/** Keeps the index so revert puts the item back in place and list order does not shift. */
 type DeleteCommand = {
   [K in CollectionKey]: { kind: 'delete'; collection: K; item: OverlayCollections[K]; index: number };
 }[CollectionKey];
 
-/** 속성 편집(기하 외). 양쪽 값을 다 들고 있어야 revert 가 가능하다. */
+/** Property edit (non-geometric). Holds both sides so it can be reverted. */
 type EditCommand = {
   [K in CollectionKey]: {
     kind: 'edit';
@@ -65,16 +62,16 @@ export type EditorCommand =
   | AddCommand
   | DeleteCommand
   | EditCommand
-  /** 점 이동/회전 — 노드는 `position`, 설비는 `pose` 키에 쓴다. */
+  /** Point move or rotation, written to `position` for nodes and `pose` for equipment. */
   | { kind: 'move'; collection: PosedCollectionKey; id: string; before: OverlayPose; after: OverlayPose }
-  /** 존 정점 이동/추가/삭제(Modify) — 폴리곤 전체를 전후로 보관. */
+  /** Zone vertex move, insert or delete (OL `Modify`); keeps the whole polygon before and after. */
   | { kind: 'reshape-zone'; id: string; before: Vertex[]; after: Vertex[] }
   /**
-   * id 변경 — `edit` 는 id 로 대상을 찾으므로 id 자체는 따로 든다. 노드 id 를 가리키는
-   * 참조(링크 시작 · 도착 · 포트 접점)는 `renameCommand` 가 batch 로 함께 고친다.
+   * Id change. `edit` finds its target by id, so the id itself needs its own command. References
+   * to a node id (link ends, port contact nodes) are updated in the same batch by `renameCommand`.
    */
   | { kind: 'rename'; collection: CollectionKey; from: string; to: string }
-  /** 사용자 1동작 = 여러 델타 (예: 노드 삭제 + 딸린 링크 삭제). 역순으로 되돌린다. */
+  /** Several deltas from one user action (e.g. a node delete with its links); reverted in reverse order. */
   | { kind: 'batch'; commands: EditorCommand[] };
 
 type Item = OverlayCollections[CollectionKey];
@@ -84,7 +81,7 @@ function withCollection(
   key: CollectionKey,
   update: (items: Item[]) => Item[],
 ): OverlayDocument {
-  // 컬렉션별 타입은 명령 생성 시점에 맞춰졌다 — 여기서는 배열 연산만 한다.
+  // Per-collection item types were matched when the command was built; this only does array work.
   return { ...doc, [key]: update(doc[key] as Item[]) };
 }
 
@@ -110,9 +107,9 @@ export function applyCommand(doc: OverlayDocument, command: EditorCommand): Over
         items.filter((it) => it.id !== command.item.id),
       );
     case 'edit':
-      // collection 과 after 의 상관은 명령 생성 시점에 맞춰졌으나(EditCommand),
-      // 여기선 유니온이라 TS 가 그 짝을 잃는다(link·port 가 둘 다 `direction` 을
-      // 가진 뒤로 병합 타입이 섞인다) — withCollection 과 같은 관용구로 되돌린다.
+      // `collection` and `after` were matched when the `EditCommand` was built, but through the union TS
+      // loses the pairing (links and ports both have `direction`, so the merged types mix); cast back
+      // the same way `withCollection` does.
       return replaceItem(doc, command.collection, command.id, (it) => ({ ...it, ...command.after }) as Item);
     case 'move':
       return replaceItem(doc, command.collection, command.id, (it) => ({
@@ -157,10 +154,9 @@ export function revertCommand(doc: OverlayDocument, command: EditorCommand): Ove
 }
 
 /**
- * 되돌리기 후 캔버스 피처를 다시 만들어야 하는 명령인지. 정점/점 이동은 OL 이
- * 이미 피처를 직접 바꿔놨으므로 되돌릴 때는 반드시 다시 그려야 하고, 속성
- * 편집은 스타일만 바뀌면 된다. (링크 선은 문서에서 매번 파생되므로 여기와
- * 무관하게 갱신된다 — LayoutCanvas 참조.)
+ * Whether running the command must rebuild the canvas features. Adds, deletes, renames, moves and
+ * reshapes change geometry or the feature set; a property edit only restyles. Link lines are
+ * rebuilt from the document on every change regardless.
  */
 export function affectsGeometry(command: EditorCommand): boolean {
   if (command.kind === 'batch') return command.commands.some(affectsGeometry);
@@ -168,13 +164,14 @@ export function affectsGeometry(command: EditorCommand): boolean {
 }
 
 /**
- * 노드 1개를 **딸린 링크**와 함께 지우고, 그 노드를 접점으로 든 **포트의 접점을 푸는**
- * batch 명령. delete 의 index 는 **앞선 삭제가 반영된 문서 기준**으로 순차 계산해야
- * revert 가 정확한 자리로 되돌린다.
+ * Deletes one node together with its links and detaches it from the ports that use it as contact
+ * node, as one batch. Each delete's index is computed on the document with the earlier deletes
+ * applied, so revert restores the exact positions.
  *
- * 포트를 지우지 않는 이유(ADR-066 Amendment 2): 포트는 개체(또는 현장)의 것이고 노드는
- * 그 포트를 다루려고 서는 자리일 뿐이다. 노드가 없어지면 포트는 접점 없는 상태(트레이)로
- * 남고, 켜진 채 접점이 없으면 승격 게이트가 거른다. 링크는 두 노드 사이의 것이라 함께 간다.
+ * Ports are kept (see ADR-066): a port belongs to the instance or the site, and the node is only
+ * where a robot stands to work it. Without the node the port is left with no contact node (in the
+ * tray), and an enabled port without one fails the promotion gate. Links belong between two
+ * nodes, so they go too.
  */
 export function deleteNodeCommand(doc: OverlayDocument, node: OverlayNode): EditorCommand {
   const commands: EditorCommand[] = [];
@@ -214,14 +211,13 @@ export function deleteNodeCommand(doc: OverlayDocument, node: OverlayNode): Edit
 }
 
 /**
- * 설비 배치 1개를 지우는 명령. 그 배치가 데려온 **개체 포트 참조는 함께 지우고**(배치가
- * 없으면 참조도 없다 — 개체의 포트 자체는 기준정보에 그대로 있다), 그 배치를 소유자로
- * 가리키던 **물리 포트는 소유(equip_id)만 푼다**.
+ * Deletes one equipment placement. The unit port references it brought are deleted with it (the
+ * instance's own ports stay in master data); physical ports that name it as owner only lose
+ * their `equip_id`.
  *
- * 물리 포트의 소유를 푸는 이유: 포트는 접점 노드에 종속되므로 설비가 없어져도 물리적으로는
- * 존속하되, 삭제된 설비 배치를 가리키는 `equip_id` 가 남으면 서버가 저장을 422 로 막아
- * 편집기 저장이 차단된다(ADR-060 Slice 2). revert 시에는 설비 배치와 함께 포트의 소유권 ·
- * 참조 포트가 원래 자리로 복원된다.
+ * Physical ports are kept because they belong to their contact node, but a leftover `equip_id`
+ * naming a deleted placement makes the server reject the save. Revert restores the placement
+ * together with the ports' ownership and the reference ports.
  */
 export function deleteEquipmentCommand(
   doc: OverlayDocument,
@@ -268,20 +264,20 @@ export function deleteEquipmentCommand(
 
 export type LinkEnd = 'from' | 'to';
 
-/** 링크의 한 끝만 고치는 델타 — 계산 키로 쓰면 TS 가 `Partial<OverlayLink>` 와의 짝을 잃는다. */
+/** Delta for one link end. A computed key would lose TS's pairing with `Partial<OverlayLink>`. */
 export function linkEndPatch(end: LinkEnd, nodeId: string): Partial<OverlayLink> {
   return end === 'from' ? { from: nodeId } : { to: nodeId };
 }
 
-/** 그 컬렉션에 이미 있는 id 인가 — id 변경의 중복 판정(중복 id 는 그 칸의 오류로 그린다). */
+/** Whether the collection already has this id; the duplicate check for an id change. */
 export function isIdTaken(doc: OverlayDocument, collection: CollectionKey, id: string): boolean {
   return (doc[collection] as { id: string }[]).some((it) => it.id === id);
 }
 
 /**
- * id 를 바꾸는 batch — 노드 id 는 링크(시작 · 도착)와 포트(접점)가 가리키므로 그 참조를 함께
- * 고친다(디자인 4차 M16 「id 편집이 참조를 함께 고침」). 링크 · 영역 id 는 가리키는 것이 없다.
- * 호출부가 `isIdTaken` 으로 중복을 먼저 거른다 — 같은 id 가 둘이면 `edit` 가 둘 다 맞춘다.
+ * Id change as a batch. Links (from, to) and ports (contact node) point at node ids, so those
+ * references are updated too; link and zone ids have no references. Callers reject duplicates
+ * first with `isIdTaken`: with two items sharing an id, `edit` would change both.
  */
 export function renameCommand(
   doc: OverlayDocument,
@@ -316,9 +312,10 @@ export function renameCommand(
 }
 
 /**
- * 고른 것 전부를 지우는 명령 — 여럿이면 batch 하나(사용자 1동작 = 이력 1건). 노드 · 설비는
- * 딸린 것을 함께 걷는 전용 명령을 쓰고, 앞선 삭제가 반영된 문서에서 다음 것을 찾는다(노드 둘을
- * 잇는 링크는 첫 노드에서 이미 사라졌다). 문서에 없는 id 는 건너뛴다.
+ * Deletes every selected item as one command (one user action = one history entry). Nodes and
+ * equipment use their dedicated commands, which take dependants along, and each next item is
+ * looked up in the document with the earlier deletes applied (a link between two deleted nodes
+ * is already gone after the first). Ids missing from the document are skipped.
  */
 export function deleteItemsCommand(
   doc: OverlayDocument,
@@ -337,7 +334,7 @@ export function deleteItemsCommand(
         ? deleteNodeCommand(working, item as OverlayNode)
         : collection === 'equipments'
           ? deleteEquipmentCommand(working, item as OverlayEquipment)
-          : // 컬렉션과 항목 타입은 위에서 맞다 — 유니언 좁히기용 캐스트.
+          : // Collection and item type match above; the cast narrows the union.
             ({ kind: 'delete', collection, item, index } as EditorCommand);
     commands.push(command);
     working = applyCommand(working, command);
@@ -346,20 +343,20 @@ export function deleteItemsCommand(
   return commands.length === 1 ? commands[0] : { kind: 'batch', commands };
 }
 
-/** 다음 단 번호 — 그 노드에 이미 있는 포트 중 최대 단의 다음. */
+/** Next level number on a node: one above the highest level among its ports. */
 export function nextPortLevel(doc: OverlayDocument, nodeId: string): number {
   const levels = doc.ports.filter((p) => p.node_id === nodeId).map((p) => p.level ?? 0);
   return levels.length === 0 ? 1 : Math.max(...levels) + 1;
 }
 
-/** `nodeId` 위의 포트들, 낮은 단 먼저 (단 없는 것은 뒤로). */
+/** Ports on `nodeId`, lowest level first (ports without a level last). */
 export function portsOnNode(doc: OverlayDocument, nodeId: string): OverlayPort[] {
   return doc.ports
     .filter((p) => p.node_id === nodeId)
     .sort((a, b) => (a.level ?? Infinity) - (b.level ?? Infinity));
 }
 
-/** 새 개체 ID 의 종류 접두 — 데모 월드 규칙(`N-WH-N` · `L-RING-1` · `Z-WORK-A` · `P-SHIP` · `EQ-CH1`)을 따른다. */
+/** Kind prefix of new ids, following the demo world naming (`N-…`, `L-…`, `Z-…`, `P-…`, `EQ-…`). */
 const ID_PREFIX: Record<CollectionKey, string> = {
   zones: 'Z',
   nodes: 'N',
@@ -369,8 +366,9 @@ const ID_PREFIX: Record<CollectionKey, string> = {
 };
 
 /**
- * 새로 놓는 것의 ID — 종류 접두 + 세 자리 일련번호(`N-017`). 문서 안의 같은 모양 ID 중 가장 큰 번호의
- * 다음이라 지운 번호를 다시 쓰지 않고, 손으로 붙인 ID 와 겹치면 건너뛴다.
+ * Id for a newly placed item: kind prefix + three-digit serial (`N-017`). The serial follows the
+ * highest one among ids of that shape in the document and skips ids already taken by hand-named
+ * items. Gaps are not refilled, but deleting the highest serial frees that number again.
  */
 export function nextItemId(doc: OverlayDocument, collection: CollectionKey): string {
   const prefix = ID_PREFIX[collection];
@@ -382,7 +380,7 @@ export function nextItemId(doc: OverlayDocument, collection: CollectionKey): str
   return id(n);
 }
 
-/** 화면에 쓸 짧은 ID — 옛 UUID 는 앞 8자, 읽히는 ID 는 그대로. */
+/** Short id for display: the first 8 characters of a legacy UUID, readable ids as is. */
 export function shortId(id: string): string {
   return /^[0-9a-f]{8}-[0-9a-f]{4}-/i.test(id) ? id.slice(0, 8) : id;
 }

@@ -1,14 +1,16 @@
 /**
- * 편집기 속성 카드 — 노드 · 링크 · 영역 · 포트 · 설비가 **한 틀**을 쓴다(디자인 4차 M16 · ADR-072).
+ * Editor property cards: node, link, zone, port and equipment share one frame.
  *
- * 틀 = 머리(종류 낱말 · id 입력 · 오른쪽 끝 `trash`) → 오류 · 경고 한 줄(문제가 있을 때만) → 속성
- * 행(라벨 84 왼쪽 · 값 오른쪽 · 규칙 36) → 순서 식별 → 종류 → 기하 → 운행 → 사용. 같은 종류를 여럿
- * 고르면 같은 카드가 머리를 「n개 선택」으로 바꾸고 **공통 값만** 든다 — 하나에만 뜻이 있는 칸(id ·
- * 라벨 · 위치 · 시작 · 도착 · 이름 · 꼭짓점)은 숨기고, 값이 갈리면 「여러 값」이다. 노드 여럿이면
- * 「정렬」 행이 선다(질문 D).
+ * Frame = header (kind word, id input, `trash` at the right end) → error and warning lines (only
+ * when there is a problem) → property rows (label on the left, value on the right) → identity →
+ * kind → geometry → traffic → enabled. With several of one kind selected, the same card switches
+ * the header to "n selected" and shows only shared values: fields meaningful for one item only
+ * (id, label, position, from, to, name, vertex count) are hidden, and differing values show as
+ * mixed. Several nodes add an align row.
  *
- * 노드 타입 콤보는 시안에 「계약 준비 중 *」 로 있으나 계약이 없어 두지 않는다(규칙 30). 경고
- * 판정(도달 불가 · 배경 교차)은 편집기에 없으므로 오류 한 줄은 중복 id 뿐이다.
+ * The mockup's node type combo is not built: there is no contract for it yet. The editor computes
+ * no reachability or background-crossing warnings, so the only error line is a duplicate id; port
+ * cards add warning lines.
  */
 import { type ReactNode, useState } from 'react';
 import { Link as RouterLink } from 'react-router-dom';
@@ -66,12 +68,13 @@ import {
 } from './overlayTypes';
 import { MONO_FONT } from '../../theme/theme';
 
-/** 라벨 열 폭 — 디자인 4차 M16(편집기 카드 84 · 설비 속성 카드 96). */
+/** Label column width, in px. */
 const LABEL = 84;
 
 /**
- * probe-world `node_constraint` 의 well-known 값 — freeSolo 라 목록 밖도 허용.
- * 화면 낱말은 로케일 `layoutEditor.properties.constraint.*`(규칙 37) · 목록 밖 값은 그대로.
+ * Well-known values of probe-world `node_constraint`; freeSolo, so values outside the list are
+ * allowed. Screen words come from the locale keys `layoutEditor.properties.constraint.*`; values
+ * outside the list show as is.
  */
 const NODE_CONSTRAINT_OPTIONS = ['charging-only', 'no-stop'];
 
@@ -79,11 +82,11 @@ type Run = (command: EditorCommand, options?: { canvasAlreadyUpdated?: boolean }
 
 const degOf = (theta: number) => Math.round(((theta * 180) / Math.PI) * 10) / 10;
 const radOf = (deg: number) => (deg * Math.PI) / 180;
-/** 계약은 m, 화면은 mm 정수(디자인 4차 계약 요청 1 — 환산은 구현). */
+/** The contract is in metres, the screen in whole millimetres; the conversion happens here. */
 const mmOf = (meters: number) => Math.round(meters * 1000);
 const metersOf = (mm: number) => mm / 1000;
 
-/** 여럿의 공통 값 — 전부 같으면 그 값, 갈리면 `mixed`. */
+/** Shared value of several items: the value when all are equal, else `mixed`. */
 function commonValue<T>(values: readonly T[]): { value: T; mixed: false } | { mixed: true } {
   if (values.length === 0) return { mixed: true };
   return values.every((v) => v === values[0]) ? { value: values[0], mixed: false } : { mixed: true };
@@ -97,11 +100,12 @@ function Row({ label, children, testId }: { label: ReactNode; children: ReactNod
   );
 }
 
-/* ───────────────────────── 틀 ───────────────────────── */
+/* ───────────────────────── Frame ───────────────────────── */
 
 /**
- * 카드 머리 + 오류 · 경고 줄. `idValue` 가 있으면 id 를 고치는 입력이 서고, `count` 가 둘 이상이면
- * 「n개 선택」 글자가 그 자리를 잇는다. `readId` 는 고칠 수 없는 식별자(포트 키 · 설비 이름).
+ * Card header plus error and warning lines. With `idValue` an id input stands in the header; with
+ * `count` of two or more, an "n selected" text takes its place. `readId` is a non-editable
+ * identifier (e.g. a port key).
  */
 export function CardFrame({
   kind,
@@ -119,19 +123,20 @@ export function CardFrame({
   kind: 'zone' | 'node' | 'link' | 'port' | 'equipment';
   idValue?: string;
   onRename?: (next: string) => boolean;
-  /** 방금 적은 id 가 이미 있는가 — 그 칸 붉은 테두리 + 「중복 id」 한 줄. */
+  /** Whether the id just typed already exists: red border on the field and a duplicate id line. */
   idTaken?: (candidate: string) => boolean;
   readId?: ReactNode;
   count?: number;
   onDelete?: () => void;
   readOnly: boolean;
   testId?: string;
-  /** 문제가 있을 때만 머리 아래 한 줄씩 — 낱말 하나(「접점 노드 없음」), 사유 문장은 툴팁이 든다. */
+  /** One line under the header per current problem, as a short phrase (e.g. no contact node). */
   warnings?: string[];
   children: ReactNode;
 }) {
   const { t } = useTranslation('solution');
-  // 「중복 id」 는 그때 적힌 id 에 붙는다 — id 가 실제로 바뀌면(다른 대상을 골랐거나 이름이 섰거나) 저절로 풀린다.
+  // The duplicate flag is tied to the id typed at that moment, so it clears itself once the id
+  // actually changes (another item selected, or the rename applied).
   const [duplicateFor, setDuplicateFor] = useState<string | null>(null);
   const duplicate = duplicateFor !== null && duplicateFor === idValue;
   const setDuplicate = (on: boolean) => setDuplicateFor(on ? (idValue ?? null) : null);
@@ -208,7 +213,10 @@ export function CardFrame({
   );
 }
 
-/** id 입력 — 적는 동안은 초안, Enter · 포커스 이탈에 한 번 반영(빈 값은 버린다). */
+/**
+ * Id input: a draft while typing, committed once on Enter or blur (an empty value is discarded,
+ * Escape drops the draft).
+ */
 function IdField({
   value,
   readOnly,
@@ -247,7 +255,10 @@ function IdField({
   );
 }
 
-/** 글자 한 칸 — 값 오른쪽 · 키마다 반영(라벨 · 이름은 짧아 초안이 필요 없다). */
+/**
+ * Single text field, right-aligned, committed on every keystroke (labels and names are short and
+ * need no draft).
+ */
 function TextValueField({
   value,
   onChange,
@@ -290,9 +301,9 @@ function TextValueField({
 }
 
 /**
- * 「사용」 한 줄 — 켜져 있으면 스위치만, 꺼지면 「사용 안 함」 글자가 선다(꺼짐만 말이 필요하다 ·
- * 색 단독 금지는 꺼짐 쪽에서 지켜진다). 여럿이 갈리면 「여러 값」. 다섯 객체가 같은 조각을 쓴다.
- * `children` = 줄 안에 덧붙는 설명(포트의 개체 값과 다르다는 안내).
+ * Enabled row: when on, only the switch; when off, an "off" word appears too (only off needs
+ * words, which keeps colour from being the only cue). Mixed values show as mixed. `children` =
+ * extra text inside the row (a port's note that it differs from the instance value).
  */
 export function UseRow({
   checked,
@@ -326,16 +337,19 @@ export function UseRow({
         checked={checked && !mixed}
         disabled={disabled}
         onChange={(event) => onChange(event.target.checked)}
-        // `role` 을 함께 적는다 — MUI 7 `Switch` 는 입력 슬롯에 `{ role: 'switch' }` 를 넣는데,
-        // `inputProps` 는 그 객체에 통째로 덮이고(이름이 사라진다) `slotProps.input` 은 그 객체를
-        // 대체한다(role 이 사라진다). 둘 다 e2e 가 스위치를 못 찾아 드러났다.
+        // `role` is spelled out: MUI 7 `Switch` puts `{ role: 'switch' }` into its input slot;
+        // `inputProps` is overwritten by that object (the name is lost) and `slotProps.input` replaces it
+        // (the role is lost). Either way E2E could not find the switch.
         slotProps={{ input: { role: 'switch', 'aria-label': t('port.use') } }}
       />
     </Row>
   );
 }
 
-/** 「사용」 설계값 편집 — 켜짐은 값을 두지 않는다(없음 = 켜짐 · `Switchable`). 여럿이면 batch. */
+/**
+ * Edits the enabled design value; on is stored as no value (absent = on, see `Switchable`).
+ * Several items become a batch.
+ */
 function enabledCommands(
   collection: 'zones' | 'nodes' | 'links' | 'equipments',
   items: readonly { id: string; enabled?: boolean }[],
@@ -343,7 +357,7 @@ function enabledCommands(
 ): EditorCommand {
   const commands = items.map(
     (item) =>
-      // 컬렉션과 항목 타입은 호출부에서 맞다 — 유니언 좁히기용 캐스트(삭제와 같은 관용구).
+      // Collection and item type match at the call site; the cast narrows the union.
       ({
         kind: 'edit',
         collection,
@@ -364,7 +378,7 @@ const ALIGN_ICONS: Record<AlignHow, SvgIconComponent> = {
   'distribute-v': DistributeV,
 };
 
-/** 「정렬」 행 — 노드 여럿의 카드 머리 바로 아래(질문 D 답). 28×28 아이콘 버튼 여섯. */
+/** Align row for several nodes, right under the card header: six 28×28 icon buttons. */
 function AlignRow({ readOnly, onAlign }: { readOnly: boolean; onAlign: (how: AlignHow) => void }) {
   const { t } = useTranslation('solution');
   return (
@@ -393,7 +407,7 @@ function AlignRow({ readOnly, onAlign }: { readOnly: boolean; onAlign: (how: Ali
   );
 }
 
-/* ───────────────────────── 노드 ───────────────────────── */
+/* ───────────────────────── Node ───────────────────────── */
 
 export function NodeCard({
   nodes,
@@ -430,8 +444,9 @@ export function NodeCard({
   const move = (node: OverlayNode, after: OverlayPose) =>
     run({ kind: 'move', collection: 'nodes', id: node.id, before: node.position, after });
 
-  // 제약 — 하나면 자유 입력이 있는 칩 콤보(목록 밖 값 허용), 여럿이면 후보마다 전부 · 일부 · 없음
-  // 세 상태 칩(일부 = 점선). 누르면 전부에 넣거나 전부에서 뺀다.
+  // Constraints: for one node, a chip combo with free input (values outside the list allowed); for
+  // several, one chip per candidate with three states (all, some, none; some = dashed). Clicking
+  // adds it to all or removes it from all.
   const constraintOptions = [...new Set([...NODE_CONSTRAINT_OPTIONS, ...nodes.flatMap((n) => n.constraints)])];
   const constraintLabel = (value: string) => t(`layoutEditor.properties.constraint.${value}`, { defaultValue: value });
   const toggleConstraint = (value: string, on: boolean) => {
@@ -562,8 +577,10 @@ export function NodeCard({
           </Stack>
         )}
       </Row>
-      {/* 정비 · 대기 지점 — 노드가 오버레이 계약 밖에 들고 있던 플래그(#155)를 편집기가
-          되돌려 주지 않아 저장 한 번에 사라졌다(TASK-165 S3 왕복 수리). 여럿이면 섞임은 꺼짐으로 보인다. */}
+      {/*
+       * Service point: a node flag the editor must round-trip, or a save would drop it. With several
+       * nodes, mixed shows as off.
+       */}
       <Row label={t('layoutEditor.properties.servicePoint')} testId="node-service-point">
         <Tooltip title={t('layoutEditor.properties.servicePointHint')}>
           <Switch
@@ -580,8 +597,10 @@ export function NodeCard({
         disabled={readOnly}
         onChange={(next) => run(enabledCommands('nodes', nodes, next))}
       />
-      {/* 노드를 고르면 그 노드에 쌓인 포트가 단 순서로 보인다 — 지도는 개수만 말하고 어느 단인지는
-          여기가 말한다(Master #132). */}
+      {/*
+       * Selecting a node lists the ports stacked on it by level: the map shows only the count, this
+       * says which level.
+       */}
       {single && portsOnNode(doc, single.id).length > 0 && (
         <>
           <Divider />
@@ -608,7 +627,7 @@ export function NodeCard({
   );
 }
 
-/* ───────────────────────── 링크 ───────────────────────── */
+/* ───────────────────────── Link ───────────────────────── */
 
 export function LinkCard({
   links,
@@ -630,7 +649,7 @@ export function LinkCard({
   onRename: (next: string) => boolean;
   idTaken: (candidate: string) => boolean;
   onDelete: () => void;
-  /** 「맵에서 집기」가 기다리는 끝 — 다음 노드 클릭이 그 끝이 된다. */
+  /** Link end waiting for pick-from-map; the next node click becomes that end. */
   pickEnd: LinkEnd | null;
   onPickEnd: (end: LinkEnd | null) => void;
 }) {
@@ -746,7 +765,7 @@ export function LinkCard({
           onCommit={(next) => setNumber('cost', next)}
         />
       </Row>
-      {/* 잰 차선 폭 — 비우면 승격 게이트가 배경 벽에서 잰다(TASK-165 S2 · Master #209). */}
+      {/* Measured lane width; left empty, the promotion gate measures from the background walls. */}
       <Row label={t('layoutEditor.properties.width')}>
         <NumberField
           key={`${links.map((l) => l.id).join('|')}-width`}
@@ -770,7 +789,7 @@ export function LinkCard({
   );
 }
 
-/* ───────────────────────── 영역 ───────────────────────── */
+/* ───────────────────────── Zone ───────────────────────── */
 
 export function ZoneCard({
   zones,
@@ -838,7 +857,8 @@ export function ZoneCard({
           slotProps={{
             htmlInput: { 'data-testid': 'zone-taxonomy' },
             select: {
-              // 접근 이름은 콤보 역할의 div 에 — 숨은 native input 에 두면 이름이 둘이 된다.
+              // Accessible name on the div with the combobox role; on the hidden native input there would be
+              // two names.
               SelectDisplayProps: { 'aria-label': t('layoutEditor.properties.taxonomy') },
               displayEmpty: true,
               renderValue: (value) =>
@@ -869,7 +889,7 @@ export function ZoneCard({
   );
 }
 
-/* ───────────────────────── 포트 ───────────────────────── */
+/* ───────────────────────── Port ───────────────────────── */
 
 export function PortCard({
   port,
@@ -892,13 +912,14 @@ export function PortCard({
   ownerMedium: string | undefined;
   protocolText: string;
   timeoutRows: StageTimeout[];
-  /** 물리만 있는 포트(옛 오버레이)만 지운다 — 개체 포트는 배치와 함께 간다. */
+  /** Deletes only physical-only ports (legacy overlays); unit ports go with their placement. */
   onDelete: () => void;
 }) {
   const { t } = useTranslation('solution');
   const unit = isUnitPort(port);
   const setCount = timeoutRows.filter((row) => row.current !== undefined).length;
-  // 경고 = 지금 이 순간의 문제만(규칙 4): 켜진 포트에 접점이 없다 · 물리 포트에 소유 설비가 없다.
+  // Warnings cover only a problem present now: an enabled port without a contact node, or a
+  // physical port without an owning equipment.
   const warnings = [
     ...(!port.node_id && port.enabled !== false ? [t('layoutEditor.properties.contactNodeMissing')] : []),
     ...(!unit && !port.equip_id ? [t('layoutEditor.properties.portOwnerMissingShort')] : []),
@@ -949,8 +970,10 @@ export function PortCard({
     >
       {unit ? (
         <>
-          {/* 개체 값 — 저장처는 설비 개체다(ADR-066 결정 5). 오프셋 · 통신 ID 는 여기서도 고치고
-              편집기 「저장」 때 개체에 함께 쓴다(디자인 4차 M2 · Master #201). 나머지는 읽기다. */}
+          {/*
+           * Instance values, stored on the equipment instance (ADR-066). Offset and comm id can be edited
+           * here too and are written to the instance on editor save; the rest is read-only.
+           */}
           <Row label={t('layoutEditor.properties.portOwner')}>
             <CardValue>{equipmentName(port.equip_id)}</CardValue>
           </Row>
@@ -975,7 +998,7 @@ export function PortCard({
           <Row label={t('port.protocol')}>
             <CardValue>{protocolText}</CardValue>
           </Row>
-          {/* 통신 ID 는 RF 규약에서만 뜻이 있다 — IR 은 마주봄이 주소다(규칙 24). */}
+          {/* The comm id matters only with an RF protocol; with IR, facing each other is the address. */}
           {ownerMedium === 'RF' && commIdRow}
           {timeoutRows.length > 0 && (
             <>
@@ -991,7 +1014,7 @@ export function PortCard({
                 ))}
             </>
           )}
-          {/* 여기부터 이 도면의 값 — 개체 값과 절 머리 한 낱말로 가른다(디자인 4차 질문 A). */}
+          {/* From here on, values of this layout, set apart from the instance values by a section heading. */}
           <Divider />
           <Typography variant="caption" fontWeight={700} color="text.secondary">
             {t('layoutEditor.properties.thisLayout')}
@@ -999,7 +1022,7 @@ export function PortCard({
         </>
       ) : (
         <>
-          {/* 물리만 있는 포트(옛 오버레이) — 개체가 없으니 값의 주인이 이 배치다. */}
+          {/* Physical-only port (legacy overlay): with no instance, this placement owns the values. */}
           <Row label={t('layoutEditor.properties.name')}>
             <TextValueField
               value={port.label ?? ''}
@@ -1026,8 +1049,11 @@ export function PortCard({
               }
             />
           </Row>
-          {/* 소유 설비 — "어느 설비의 몇 번 포트"의 앞부분(ADR-060 Slice 2). 후보는 같은 오버레이의
-              설비 배치이고 각 행이 포트 개수를 함께 든다. 비우면 물리만 있는 포트로 저장된다(D2). */}
+          {/*
+           * Owning equipment: the "which equipment" half of "which port of which equipment" (ADR-060).
+           * Candidates are equipment placements of this overlay, each row with its port count. Left empty,
+           * the port is saved as physical-only.
+           */}
           <Row label={t('layoutEditor.properties.portOwner')}>
             <Tooltip title={port.equip_id ? t('layoutEditor.properties.portOwnerHint') : t('layoutEditor.properties.portOwnerMissing')}>
               <TextField
@@ -1066,8 +1092,10 @@ export function PortCard({
             </Tooltip>
           </Row>
           {ownerMedium === 'RF' && commIdRow}
-          {/* 방향은 물리 전용 포트만 여기서 정한다 — 개체 포트의 방향은 설비 기준정보가 든다
-              (ADR-066 Amendment 4 결정 20). */}
+          {/*
+           * Only physical-only ports set their direction here; a unit port's direction is held by
+           * equipment master data (ADR-066).
+           */}
           <Row label={t('port.direction')}>
             <PortDirectionField
               value={port.direction}
@@ -1079,7 +1107,7 @@ export function PortCard({
                   kind: 'edit',
                   collection: 'ports',
                   id: port.id,
-                  // `Both` 는 캐노니컬 기본이라 오버레이에 남기지 않는다(빈 값 = 양방향).
+                  // `Both` is the canonical default and is not stored in the overlay (empty = both ways).
                   before: { direction: port.direction },
                   after: { direction: next ?? undefined },
                 })
@@ -1088,9 +1116,11 @@ export function PortCard({
           </Row>
         </>
       )}
-      {/* 접점 노드 — 개체 포트는 노드 없이 따라오므로 여기서 정한다(ADR-066 Amendment 2 · 시안 C ⑫:
-          타이핑 검색 · 항목 = 노드 id 만). 비우면 트레이(접점 없음)이고, 켜진 포트의 접점 누락은
-          승격 게이트가 거른다. */}
+      {/*
+       * Contact node: unit ports arrive without one, so it is set here (ADR-066; type to search).
+       * Empty means the tray (no contact node); the promotion gate rejects an enabled port without
+       * one.
+       */}
       <Row label={t('layoutEditor.properties.contactNode')}>
         <Autocomplete
           fullWidth
@@ -1118,9 +1148,11 @@ export function PortCard({
           )}
         />
       </Row>
-      {/* 「사용」 = 이 배치가 덮는 값(ADR-066 Amendment 3 결정 16·17). 실효값 = 배치 ?? 개체 설계값이고,
-          개체와 같은 값으로 되돌리면 오버라이드 자체를 걷는다 — 같은 값을 굳혀 두면 나중에 개체가
-          바뀌어도 따라가지 않는다. */}
+      {/*
+       * Enabled = the value this placement overrides (ADR-066). Effective value = placement ?? instance
+       * design value. Setting it back to the instance value removes the override: a frozen copy of
+       * the same value would stop following later instance changes.
+       */}
       <UseRow
         checked={portEnabled(port)}
         disabled={readOnly}
@@ -1135,7 +1167,7 @@ export function PortCard({
           });
         }}
       >
-        {/* 개체 값과 다를 때만 그 사실과 되돌리는 길을 보인다(Amendment 3 파급). */}
+        {/* Shows the difference and a way back only when it differs from the instance value. */}
         {port.enabled !== undefined && unit && (
           <>
             <Typography variant="caption" color="warning.main" fontWeight={700}>
@@ -1158,7 +1190,7 @@ export function PortCard({
   );
 }
 
-/* ───────────────────────── 설비 ───────────────────────── */
+/* ───────────────────────── Equipment ───────────────────────── */
 
 export function EquipmentCard({
   equipment,
@@ -1177,7 +1209,7 @@ export function EquipmentCard({
   doc: OverlayDocument;
   readOnly: boolean;
   run: Run;
-  /** 옛 오버레이(IR 유래)의 종류 목록 — 목록 밖 저장값도 원문 유지(058C 규칙). */
+  /** Kind list for legacy placements (from the IR); a stored value outside the list is kept as is. */
   equipmentTypes: readonly string[];
   unitGeometry: Map<string, CellArray>;
   portFilter: 'all' | 'noContact';
@@ -1200,14 +1232,13 @@ export function EquipmentCard({
   const keyOf = (p: OverlayPort) => p.equipment_port_id ?? p.id;
 
   return (
-    // 머리에 드는 것은 **고칠 수 있는 id** 다(M16 한 틀). 설비 개체의 id 는 기준정보가
-    // 소유하므로(ADR-062) 여기서 고치지 않고, 읽기 값이라 속성 행으로 내려간다 —
-    // 아래 「이름」 행이 같은 값을 이미 든다(🧭 2026-09-20 답 3). 노드 · 링크 · 영역은
-    // id 를 그 자리에서 고치므로 머리에 남는다.
+    // The header holds an editable id. An equipment instance's id is owned by master data
+    // (ADR-062), so it is not edited here; the name row below already identifies the instance.
+    // Nodes, links and zones edit their id in place, so it stays in their header.
     <CardFrame kind="equipment" onDelete={onDelete} readOnly={readOnly} testId="equipment-card">
       {unitRef ? (
         <>
-          {/* 개체 참조 배치 — 이름 · 타입 · 속성은 기준정보 소유(읽기 전용). */}
+          {/* Instance reference placement: name, type and properties are owned by master data (read-only). */}
           <Row label={t('layoutEditor.properties.name')}>
             <CardValue>{equipment.label ?? '—'}</CardValue>
           </Row>
@@ -1227,7 +1258,7 @@ export function EquipmentCard({
         </>
       ) : (
         <>
-          {/* 옛 오버레이(IR 유래) — 종류 문자열만 있는 배치. 이행기 동안 예전 편집을 유지한다. */}
+          {/* Legacy placement (from the IR) with only a kind string; it keeps the old editing. */}
           <Row label={t('layoutEditor.properties.name')}>
             <TextValueField
               value={equipment.label ?? ''}
@@ -1271,7 +1302,10 @@ export function EquipmentCard({
           </Row>
         </>
       )}
-      {/* 위치는 칸마다 한 줄 · 각각 입력 — 한 문자열로 합치면 사람이 규칙대로 적지 않는다. 단위는 태그가 든다. */}
+      {/*
+       * Position is one row and one input per axis: people do not follow a format typed into one
+       * string. The unit tag carries the unit.
+       */}
       <Row label={t('layoutEditor.properties.posX')}>
         <NumberField
           key={`${equipment.id}-x`}
@@ -1310,8 +1344,11 @@ export function EquipmentCard({
         disabled={readOnly}
         onChange={(next) => run(enabledCommands('equipments', [equipment], next))}
       />
-      {/* 이 개체의 포트(참조) — 편집기가 정하는 것은 **접점 노드와 「사용」 둘**이다(ADR-066 Amendment 4
-          결정 22). 칸을 누르면 그 포트가 선택된다. 칩은 배선에 쓰는 둘만 남았다(전체 · 접점 없음). */}
+      {/*
+       * This instance's ports (references). The placement owns only each port's contact node and
+       * enabled override (ADR-066). Clicking a cell selects that port. The chips are the two filters
+       * used for wiring: all, and no contact node.
+       */}
       {unitRef && unitPorts.length > 0 && (
         <>
           <Divider />
@@ -1332,9 +1369,11 @@ export function EquipmentCard({
               data-testid="unit-ports-no-contact"
             />
           </Stack>
-          {/* 표시는 타입 추가 · 설비 속성과 같은 조각이다(디자인 4차 M1 · M4) — 셀 구조 타입이면 격자,
-              아니면 행 목록이고 꼬리가 접점 노드를 든다. 격자는 칸을 뺄 수 없으므로 필터에 걸리지 않은
-              칸은 흐리게 선다. */}
+          {/*
+           * Displayed with the same piece as type and equipment properties: a grid for cell-structured
+           * types, else a row list whose tail shows the contact node. A grid cannot drop cells, so cells
+           * outside the filter are dimmed.
+           */}
           <PortLayout
             geometry={
               (equipment.equipment_id && unitGeometry.get(equipment.equipment_id)) || listGeometryOf(unitPorts.map(keyOf))
@@ -1345,8 +1384,8 @@ export function EquipmentCard({
                 ? { label: port.label, enabled: portEnabled(port), direction: directionOf(port.direction), offset: port.offset }
                 : undefined;
             }}
-            // 여기서 고르기는 **이동**이다 — 칸을 누르면 그 포트 카드로 간다. 그래서 고른
-            // 것을 들지 않고(늘 빈 배열), 여러 개가 와도 첫 칸으로 간다.
+            // Picking here navigates: a cell click opens that port's card. So nothing stays selected (always
+            // an empty array), and with several keys the first one wins.
             selectedIds={[]}
             onSelectionChange={(keys) => {
               const port = unitPorts.find((p) => keyOf(p) === keys[0]);

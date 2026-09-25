@@ -15,7 +15,7 @@ const positions = (nodes: OverlayNode[]) => nodes.map((n) => [n.position.x, n.po
 describe('alignNodesCommand', () => {
   const nodes = [node('a', 1, 5), node('b', 4, 2), node('c', 9, 8)];
 
-  it('왼쪽 · 오른쪽 맞춤은 x 만 · 위 · 아래 맞춤은 y 만 고친다(y 는 위가 크다)', () => {
+  it('left and right alignment change only x, top and bottom only y (y grows upward)', () => {
     const doc = { ...EMPTY_OVERLAY, nodes };
     const left = applyCommand(doc, alignNodesCommand(nodes, 'left')!);
     expect(positions(left.nodes)).toEqual([[1, 5], [1, 2], [1, 8]]);
@@ -27,18 +27,18 @@ describe('alignNodesCommand', () => {
     expect(positions(bottom.nodes)).toEqual([[1, 2], [4, 2], [9, 2]]);
   });
 
-  it('등간격은 양 끝을 두고 사이를 고르게 놓는다', () => {
+  it('distribution keeps both ends and spaces the rest evenly', () => {
     const doc = { ...EMPTY_OVERLAY, nodes };
     const h = applyCommand(doc, alignNodesCommand(nodes, 'distribute-h')!);
     expect(positions(h.nodes)).toEqual([[1, 5], [5, 2], [9, 8]]);
-    // y 는 2 · 5 · 8 로 이미 고르다 — 바뀌는 것이 없으면 명령도 없다.
+    // y is already evenly spaced at 2, 5 and 8: nothing moves, so there is no command.
     expect(alignNodesCommand(nodes, 'distribute-v')).toBeNull();
     const tall = [node('a', 0, 0), node('b', 3, 1), node('c', 6, 10)];
     const v = applyCommand({ ...EMPTY_OVERLAY, nodes: tall }, alignNodesCommand(tall, 'distribute-v')!);
     expect(positions(v.nodes)).toEqual([[0, 0], [3, 5], [6, 10]]);
   });
 
-  it('둘은 등간격이 없고 · 이미 맞은 것은 명령이 없다 · 되돌리면 원래 자리다', () => {
+  it('two nodes cannot be distributed, an aligned set yields no command, and revert restores the positions', () => {
     expect(alignNodesCommand(nodes.slice(0, 2), 'distribute-h')).toBeNull();
     expect(alignNodesCommand([node('a', 1, 5), node('b', 1, 2)], 'left')).toBeNull();
     const doc = { ...EMPTY_OVERLAY, nodes };

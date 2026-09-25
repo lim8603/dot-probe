@@ -1,7 +1,7 @@
 import { type EquipmentPort, type PortOffset } from '../../components/master/equipmentPortList';
 import { isUnitPort, type OverlayDocument } from './overlayTypes';
 
-/** 편집기가 개체에 쓸 포트 값 한 줄 — 디자인 4차 M2(오프셋 · 통신 ID). */
+/** One port value the editor writes back to an equipment instance (offset and comm id). */
 export interface UnitPortChange {
   unitId: string;
   key: string;
@@ -9,7 +9,7 @@ export interface UnitPortChange {
   comm_id: string | null;
 }
 
-/** 값 없음(`undefined` · `null`)은 같은 뜻이다 — 서버도 둘을 「재본 적 없음」으로 읽는다. */
+/** No value (`undefined` or `null`) means the same thing; the server reads both as never measured. */
 function sameOffset(a: PortOffset | null | undefined, b: PortOffset | null | undefined): boolean {
   if (!a || !b) return !a && !b;
   return a.x === b.x && a.y === b.y && a.z === b.z;
@@ -20,13 +20,14 @@ function sameComm(a: string | null | undefined, b: string | null | undefined): b
 }
 
 /**
- * 개체에 쓸 **후보** 포트 값을 고른다(Master #201 「편집기 저장 때 함께」). 참조 포트의 오프셋 ·
- * 통신 ID 는 개체의 값이라 오버레이 저장이 벗긴다 — 여기서 골라 개체에 먼저 쓰지 않으면 조용히
- * 사라진다.
+ * Picks candidate port values to write to equipment instances when the editor saves. A reference
+ * port's offset and comm id belong to the instance, so the overlay save strips them; unless they
+ * are written to the instance first, edits made here are silently lost.
  *
- * 저장 기준선과 다른 포트, 그리고 **기준선에 없는 포트**(방금 놓았다)가 후보다. 놓을 때 개체의
- * 값을 그대로 복사해 오므로 고치지 않았다면 개체와 같다 — 실제로 쓸지는 개체의 지금 값과 견주는
- * `applyUnitPortChanges` 가 가린다.
+ * Candidates are ports that differ from the save baseline plus ports missing from it (just
+ * placed). A placed port copies the instance's values, so it matches the instance unless edited;
+ * `applyUnitPortChanges` decides what to actually write by comparing with the instance's current
+ * values.
  */
 export function unitPortChanges(base: OverlayDocument, next: OverlayDocument): UnitPortChange[] {
   const before = new Map(base.ports.map((port) => [port.id, port]));
@@ -41,8 +42,8 @@ export function unitPortChanges(base: OverlayDocument, next: OverlayDocument): U
 }
 
 /**
- * 개체 포트 목록에 후보 값을 얹는다 — 키가 같은 포트의 오프셋 · 통신 ID 만 바뀐다. 개체의 지금
- * 값과 모두 같으면 `null`(쓸 것이 없다).
+ * Applies candidate values to an instance's port list; only offset and comm id of ports with a
+ * matching key change. Returns `null` when everything already matches (nothing to write).
  */
 export function applyUnitPortChanges(ports: EquipmentPort[], changes: UnitPortChange[]): EquipmentPort[] | null {
   let changed = false;

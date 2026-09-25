@@ -1,10 +1,10 @@
 /**
- * 노드 여럿의 정렬 — 디자인 4차 질문 D 답(카드 머리 아래 「정렬」 행 · 동작 여섯).
+ * Aligns or distributes several nodes (the six actions of the node card's align row).
  *
- * 좌표는 현장 평면 m 이고 **y 가 위**다(OL 비지리 투영 · `mapProjection`). 그래서 「위 맞춤」은
- * y 최대, 「아래 맞춤」은 y 최소다 — 화면 px(y 아래)로 생각하면 뒤집힌다. 등간격은 셋부터 뜻이
- * 있다(둘은 양 끝이라 그대로다). 자리가 바뀌지 않는 노드는 명령에 넣지 않고, 아무것도 안 바뀌면
- * null — 이력에 빈 항목을 남기지 않는다.
+ * Coordinates are site metres with y pointing up (see `mapProjection`), so top alignment takes the
+ * largest y and bottom the smallest; thinking in screen pixels (y down) flips them. Distribution
+ * needs three or more nodes (with two, both are the ends). Nodes that do not move are left out of
+ * the command, and when nothing moves the result is null so history gets no empty entry.
  */
 import type { EditorCommand } from './editorCommands';
 import type { OverlayNode } from './overlayTypes';

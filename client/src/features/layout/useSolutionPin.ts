@@ -1,9 +1,9 @@
 /**
- * 편집기 헤더가 보여주는 "무엇 위에서 편집 중인가" — 솔루션 이름 + 승격 축
- * 상태 + **핀한 배경(버전@해시)**.
+ * What the editor header shows as the thing being edited: solution name, lifecycle and the pinned
+ * background.
  *
- * ADR-020 핀 통일: 솔루션은 Draft 부터 배경을 버전@해시로 핀한다. 편집기는 그
- * 핀을 읽기만 하고 바꾸지 않는다 — 재핀("배경 업데이트")은 솔루션 상세 소관.
+ * A solution pins its background version from draft onward (ADR-020). The editor only reads the
+ * pin; re-pinning is done on the solution detail page.
  */
 import { useEffect, useState } from 'react';
 
@@ -16,13 +16,20 @@ type BackgroundMap = components['schemas']['Map'];
 export interface SolutionPin {
   solutionName: string;
   lifecycle: string | null;
-  /** 핀한 배경의 id — 발행된 배경 버전(타일·extent)을 여는 키(ADR-028). */
+  /** Pinned background id; the key for opening its published version (tiles, extent) (ADR-028). */
   mapId: string | null;
-  /** 핀한 배경 **버전**(0045) — 편집기가 까는 타일·extent 는 이 버전이다. 없으면 발행 전 배경. */
+  /**
+   * Pinned background version whose tiles and extent the editor uses; null for a background not
+   * published yet.
+   */
   mapVersionId: string | null;
   mapName: string;
+  /** First 8 characters of the solution's world pack hash (not a background hash). */
   shortHash: string;
-  /** 소유 조직 — 설비 카드의 규약 카탈로그(표준 + 이 조직)를 거르는 키 (ADR-063). */
+  /**
+   * Owning organization; filters the protocol catalog (standard + this organization) that port
+   * cards read (ADR-063).
+   */
   organizationId: string | null;
   loading: boolean;
 }
@@ -50,7 +57,7 @@ export function useSolutionPin(solutionId: string | undefined): SolutionPin {
       try {
         const solution = await apiClient.get<Solution>(`/solutions/${solutionId}`, { signal });
         if (signal.aborted) return;
-        // 배경 이름은 부가 정보다 — 실패해도 편집을 막지 않는다.
+        // The background name is supplementary; a failure does not block editing.
         let mapName = '';
         try {
           const map = await apiClient.get<BackgroundMap>(`/maps/${solution.map_id}`, { signal });

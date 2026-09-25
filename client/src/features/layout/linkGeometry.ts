@@ -1,21 +1,22 @@
 /**
- * 링크 한 줄의 그리기 기하 — 디자인 4차 질문 B 답(ADR-072 · 링크 = 방향 하나).
+ * Drawing geometry for one link. A link has one direction (ADR-072).
  *
- * 반대 방향 짝이 있는 링크만 진행 방향 **오른쪽**으로 비켜 긋는다(도로의 차선과 같은 관용이라
- * 범례가 필요 없다). 짝이 없으면 노드 중심을 그대로 잇는다. 화살촉은 도착 끝 가까이에 두되
- * 노드 마커에 가리지 않을 만큼 물러선다. 비킴 · 물러섬은 **화면 px** 이라 해상도를 곱해 지도
- * 단위로 바꾼다 — 확대해도 차선 폭이 같다.
+ * Only a link with a reverse partner is shifted to the right of its direction of travel, like road
+ * lanes, so no legend is needed; otherwise the line joins the node centres. The arrowhead sits near
+ * the arrival end, pulled back far enough not to hide under the node marker. Shift and pull-back
+ * are screen pixels multiplied by the resolution into map units, so the lane gap stays the same
+ * at every zoom.
  */
 
-/** 짝 링크가 비켜 서는 거리(px). */
+/** Distance a paired link is shifted, in screen px. */
 export const PAIR_OFFSET_PX = 5;
-/** 화살촉이 도착 끝에서 물러서는 거리(px). */
+/** Distance the arrowhead is pulled back from the arrival end, in screen px (at most half the link). */
 export const ARROW_BACK_PX = 12;
 
 export interface LinkDrawing {
   line: [[number, number], [number, number]];
   arrow: [number, number];
-  /** 좌표 각도(반시계, 라디안) — from → to. */
+  /** Angle of from → to in map coordinates, counterclockwise radians. */
   angle: number;
 }
 
@@ -33,7 +34,7 @@ export function linkDrawing(
   const ux = len > 0 ? dx / len : 0;
   const uy = len > 0 ? dy / len : 0;
   const shift = paired ? PAIR_OFFSET_PX * resolution : 0;
-  // 오른쪽 법선 = 진행 방향을 시계로 90° 돌린 것 — (uy, -ux) (지도 y 는 위로 는다).
+  // Right-hand normal = direction rotated 90° clockwise: (uy, -ux), with map y pointing up.
   const ox = uy * shift;
   const oy = -ux * shift;
   const back = Math.min(ARROW_BACK_PX * resolution, len / 2);

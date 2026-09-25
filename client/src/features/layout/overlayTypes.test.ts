@@ -4,7 +4,7 @@ import { parseOverlay, portEnabled, serializeOverlay } from './overlayTypes';
 const pose = (x: number, y: number, theta = 0) => ({ x, y, theta });
 
 describe('parseOverlay', () => {
-  it('컬렉션 5종을 파싱하고 모르는 키는 preserved 로 보존한다', () => {
+  it('parses the five collections and keeps unknown keys in preserved', () => {
     const doc = parseOverlay({
       zones: [{ id: 'z1', name: '픽존', taxonomy: 'work', polygon: [[0, 0], [1, 0], [1, 1]] }],
       nodes: [{ id: 'n1', label: '픽업', position: pose(1, 2), constraints: ['no-stop'] }],
@@ -23,7 +23,7 @@ describe('parseOverlay', () => {
     expect(doc.preserved).toEqual({ annotations: { future: 'kind' } });
   });
 
-  it('포트 방향을 파싱하고, 없거나 모르는 값은 방향 없음(=양방향)으로 둔다', () => {
+  it('parses port direction; a missing or unknown value means no direction (both ways)', () => {
     const doc = parseOverlay({
       nodes: [{ id: 'n1', position: pose(0, 0) }],
       ports: [
@@ -38,7 +38,7 @@ describe('parseOverlay', () => {
     expect(byId.bogus.direction).toBeUndefined();
   });
 
-  it('포트 소유(equip_id)는 문자열일 때만 싣는다 — 없으면 물리만 있는 포트', () => {
+  it('keeps a port owner (equip_id) only when it is a string; without one the port is physical-only', () => {
     const doc = parseOverlay({
       nodes: [{ id: 'n1', position: pose(0, 0) }],
       ports: [
@@ -55,7 +55,7 @@ describe('parseOverlay', () => {
     expect(byId.odd.equip_id).toBeUndefined();
   });
 
-  it('포트 통신 ID(comm_id)는 비어 있지 않은 문자열일 때만 싣고 저장 봉투에 그대로 남는다', () => {
+  it('keeps a port comm id only when it is a non-empty string, and it stays in the saved envelope', () => {
     const doc = parseOverlay({
       nodes: [{ id: 'n1', position: pose(0, 0) }],
       ports: [
@@ -73,7 +73,7 @@ describe('parseOverlay', () => {
     expect(out.ports.find((p) => p.id === 'blank')).not.toHaveProperty('comm_id');
   });
 
-  it('끊어진 링크(없는 노드 참조)는 버린다 — 그릴 수 없는 데이터', () => {
+  it('drops a dangling link (unknown node) since it cannot be drawn', () => {
     const doc = parseOverlay({
       nodes: [{ id: 'n1', position: pose(0, 0) }],
       links: [
@@ -84,14 +84,14 @@ describe('parseOverlay', () => {
     expect(doc.links.map((l) => l.id)).toEqual(['ok']);
   });
 
-  it('형태가 어긋난 항목은 조용히 버린다 (theta 누락은 0 보정)', () => {
+  it('drops malformed items silently (a missing theta becomes 0)', () => {
     const doc = parseOverlay({
       nodes: [
         { id: 'good', position: { x: 1, y: 2 } },
         { id: 'bad', position: { x: 'left', y: 2 } },
         { position: pose(0, 0) },
       ],
-      // 접점 없는 포트는 정상(트레이 · ADR-066 Amendment 2); id 없는 항목은 버린다.
+      // A port without a contact node is valid (the tray); an item without an id is dropped.
       ports: [{ id: 'p1' }, { node_id: 'good' }],
       equipments: [{ id: 'e1', pose: pose(0, 0) }],
     });
@@ -102,7 +102,7 @@ describe('parseOverlay', () => {
     expect(doc.equipments).toHaveLength(0);
   });
 
-  it('개체 포트 참조는 개체의 값을 읽되 저장 봉투에는 참조 · 접점 · 「사용」만 남긴다 (ADR-066 A2 · A3 · A4)', () => {
+  it('a unit port reference reads instance values but saves only the reference, contact node and enabled flag (ADR-066)', () => {
     const doc = parseOverlay({
       nodes: [{ id: 'n1', position: pose(0, 0), enabled: false }],
       links: [{ id: 'l1', from: 'n1', to: 'n1', enabled: 'no' }],
@@ -112,7 +112,7 @@ describe('parseOverlay', () => {
       ],
     });
     expect(doc.nodes[0].enabled).toBe(false);
-    expect(doc.links[0].enabled, 'bool 이 아니면 켜짐(없음)').toBeUndefined();
+    expect(doc.links[0].enabled, 'a non-boolean means enabled (absent)').toBeUndefined();
     const unit = doc.ports.find((p) => p.id === 'pl-A1');
     expect(unit).toMatchObject({
       equipment_port_id: 'A1', label: '좌측', comm_id: 'STK-A', direction: 'In',
@@ -120,16 +120,16 @@ describe('parseOverlay', () => {
     });
     const out = serializeOverlay(doc) as { ports: Record<string, unknown>[] };
     const saved = out.ports.find((p) => p.id === 'pl-A1');
-    expect(saved, '배치가 쓰는 것은 접점 노드와 「사용」 둘뿐이다 (A4 결정 22)').toEqual({
+    expect(saved, 'the placement writes only the contact node and the enabled flag').toEqual({
       id: 'pl-A1', equip_id: 'pl', equipment_port_id: 'A1', node_id: 'n1', enabled: true,
     });
     expect(
       out.ports.find((p) => p.id === 'free'),
-      '물리 전용 포트는 제 방향을 든다 — 채워 줄 개체가 없다',
+      'a physical-only port keeps its own direction; no instance fills it in',
     ).toMatchObject({ label: '물리', direction: 'Out', enabled: false });
   });
 
-  it('포트의 「사용」 실효값 = 배치 ?? 개체 ?? 켜짐 (ADR-066 Amendment 3 결정 16)', () => {
+  it('port effective enabled = placement ?? instance ?? enabled (ADR-066)', () => {
     const doc = parseOverlay({
       nodes: [{ id: 'n1', position: pose(0, 0) }],
       ports: [
@@ -140,22 +140,22 @@ describe('parseOverlay', () => {
       ],
     });
     const of = (id: string) => portEnabled(doc.ports.find((p) => p.id === id)!);
-    expect(of('a'), '개체가 껐다').toBe(false);
-    expect(of('b'), '배치가 켰다').toBe(true);
-    expect(of('c'), '배치가 껐다').toBe(false);
-    expect(of('d'), '아무 값도 없으면 켜짐').toBe(true);
+    expect(of('a'), 'the instance disabled it').toBe(false);
+    expect(of('b'), 'the placement enabled it').toBe(true);
+    expect(of('c'), 'the placement disabled it').toBe(false);
+    expect(of('d'), 'enabled when no value is set').toBe(true);
   });
 
-  it('#132 이전 앵커(좌표만 있고 접점 노드 없음)는 포트가 되지 않는다', () => {
+  it('a legacy anchor (coordinates only, no contact node) does not become a port', () => {
     const doc = parseOverlay({
       nodes: [{ id: 'n1', position: pose(0, 0) }],
       anchors: [{ id: 'a1', pose: pose(3, 4, 1.5) }],
     });
     expect(doc.ports).toHaveLength(0);
-    expect(doc.preserved.anchors, '지우지 않고 봉투에 남겨 둔다').toBeDefined();
+    expect(doc.preserved.anchors, 'kept in the envelope, not erased').toBeDefined();
   });
 
-  it('포트 여럿이 한 노드를 가리키는 것은 정상이다 — 다단 적재 랙', () => {
+  it('accepts several ports on one node (a multi-level rack)', () => {
     const doc = parseOverlay({
       nodes: [{ id: 'n100', position: pose(0, 0) }],
       ports: [
@@ -167,7 +167,7 @@ describe('parseOverlay', () => {
     expect(doc.ports.every((p) => p.node_id === 'n100')).toBe(true);
   });
 
-  it('speed_limit·cost 는 숫자일 때만 싣는다', () => {
+  it('keeps speed_limit and cost only when numeric', () => {
     const doc = parseOverlay({
       nodes: [{ id: 'n1', position: pose(0, 0) }, { id: 'n2', position: pose(1, 1) }],
       links: [{ id: 'l1', from: 'n1', to: 'n2', speed_limit: '3', cost: 4 }],
@@ -178,7 +178,7 @@ describe('parseOverlay', () => {
 });
 
 describe('serializeOverlay', () => {
-  it('roundtrip 이 preserved 키를 되돌려준다', () => {
+  it('a roundtrip returns the preserved keys', () => {
     const original = {
       zones: [{ id: 'z1', name: '', taxonomy: 'work', polygon: [[0, 0], [1, 0], [1, 1]] }],
       nodes: [{ id: 'n1', position: pose(1, 2) }],
@@ -194,10 +194,10 @@ describe('serializeOverlay', () => {
   });
 });
 
-describe('설비 배치 = 개체 참조 (ADR-062 ③→②)', () => {
+describe('equipment placement = instance reference (ADR-062)', () => {
   const unitId = '6f1c1e2a-0000-4000-8000-000000000001';
 
-  it('equipment_id 만 있는 배치를 읽고, 서버가 채운 파생값을 든다', () => {
+  it('reads a placement with only equipment_id and keeps the server-filled derived values', () => {
     const doc = parseOverlay({
       equipments: [
         {
@@ -210,7 +210,7 @@ describe('설비 배치 = 개체 참조 (ADR-062 ③→②)', () => {
           manufacturer_id: null,
           type_is_system: false,
         },
-        // 참조도 종류도 없으면 아무것도 가리키지 않는다 — 버린다.
+        // Neither a reference nor a kind means it points at nothing, so it is dropped.
         { id: 'pl-none', pose: pose(0, 0) },
       ],
     });
@@ -226,7 +226,7 @@ describe('설비 배치 = 개체 참조 (ADR-062 ③→②)', () => {
     });
   });
 
-  it('저장 봉투는 참조 배치의 파생값을 벗기고, 옛 오버레이는 그대로 둔다', () => {
+  it('the saved envelope strips derived values from reference placements and leaves legacy ones as is', () => {
     const out = serializeOverlay(
       parseOverlay({
         equipments: [
@@ -249,8 +249,8 @@ describe('설비 배치 = 개체 참조 (ADR-062 ③→②)', () => {
   });
 });
 
-describe('direct_comm (ADR-063 Amendment 1 — 주인은 포트다)', () => {
-  it('포트의 규약 참조를 읽고, 저장 봉투에는 싣지 않는다 (개체가 소유한다)', () => {
+describe('direct_comm (ADR-063: owned by the port)', () => {
+  it('reads the port protocol reference but does not save it (the instance owns it)', () => {
     const doc = parseOverlay({
       nodes: [{ id: 'n1', position: pose(0, 0) }],
       ports: [
@@ -281,10 +281,10 @@ describe('direct_comm (ADR-063 Amendment 1 — 주인은 포트다)', () => {
       protocol_is_system: true,
     });
     const out = serializeOverlay(doc) as { ports: Array<Record<string, unknown>> };
-    expect('direct_comm' in out.ports[0], '고치는 곳은 설비 기준정보다').toBe(false);
+    expect('direct_comm' in out.ports[0], 'edited in equipment master data').toBe(false);
   });
 
-  it('은퇴한 설비 배치의 규약은 저장 봉투에서 걷는다', () => {
+  it('drops a protocol left on an equipment placement by the old model', () => {
     const doc = parseOverlay({
       equipments: [
         { id: 'e1', equipment_type: 'Door', pose: pose(0, 0), direct_comm: { protocol_id: 'p-1' } },
@@ -294,7 +294,7 @@ describe('direct_comm (ADR-063 Amendment 1 — 주인은 포트다)', () => {
     expect('direct_comm' in out.equipments[0]).toBe(false);
   });
 
-  it('규약 없는 포트는 물리만 — 저장 봉투에 키를 만들지 않는다', () => {
+  it('a port without a protocol is physical-only and gets no key in the saved envelope', () => {
     const doc = parseOverlay({ nodes: [{ id: 'n1', position: pose(0, 0) }], ports: [{ id: 'free', node_id: 'n1' }] });
     expect(doc.ports[0].direct_comm).toBeUndefined();
     const out = serializeOverlay(doc) as { ports: Array<Record<string, unknown>> };

@@ -1,14 +1,14 @@
 /**
- * 명령 이력 (ui_spec §4: Command Pattern, 100단계).
+ * Command history of the layout editor (undo and redo, 100 steps).
  *
- * 문서·past·future·renderKey 는 서로 맞물려 움직이므로 **한 리듀서**로 묶는다.
- * 초기 구현은 `setFuture` 업데이터 안에서 `setDoc` 을 호출했는데, React 가
- * 업데이터를 두 번 실행하면(StrictMode·concurrent 재시도) 명령이 두 번 적용돼
- * redo 한 번에 존이 두 개 생겼다 — 업데이터는 순수해야 한다.
+ * Document, past, future and `renderKey` move together, so one reducer owns them. Keep the
+ * transitions pure: React may run an updater twice (StrictMode, concurrent retries), and a command
+ * applied inside an updater would then apply twice.
  *
- * 캔버스 피처와 문서가 두 벌이라 재생성 시점도 여기서 정한다: `renderKey` 가
- * 바뀐 렌더에서만 캔버스가 존 피처를 다시 만든다. 정점 드래그 직후에는 OL 이
- * 이미 피처를 고쳐놨으므로 올리지 않는다(진행 중 상호작용이 끊긴다).
+ * The canvas keeps its own features beside the document, so the rebuild timing is decided here:
+ * the canvas rebuilds zone, node, port and equipment features only on a render where `renderKey`
+ * changed. Right after a drag OL has already updated the features, so the key is not bumped (a
+ * rebuild would cut the interaction in progress).
  */
 import { useCallback, useMemo, useReducer } from 'react';
 
@@ -20,7 +20,7 @@ import {
 } from './editorCommands';
 import { EMPTY_OVERLAY, type OverlayDocument } from './overlayTypes';
 
-/** ui_spec §4 — 이력 상한. */
+/** Maximum history depth; older commands are dropped. */
 const HISTORY_LIMIT = 100;
 
 interface HistoryState {
@@ -100,15 +100,15 @@ export interface EditorHistory {
   canRedo: boolean;
   dirty: boolean;
   /**
-   * 사용자 동작 1건을 이력에 남기며 적용.
+   * Applies one user action and records it in history.
    *
-   * `canvasAlreadyUpdated` = OL 이 피처를 직접 바꿔 캔버스가 이미 맞는 경우
-   * (Modify 의 `modifyend`). 이때 재생성하면 진행 중인 상호작용이 끊긴다.
+   * `canvasAlreadyUpdated` = OL has already changed the features itself, so the canvas is correct
+   * (`modifyend` of `Modify`); rebuilding then would cut the interaction in progress.
    */
   run: (command: EditorCommand, options?: { canvasAlreadyUpdated?: boolean }) => void;
   undo: () => void;
   redo: () => void;
-  /** 서버에서 온 판으로 리셋 — 이력을 비우고 dirty 를 내린다. */
+  /** Resets to a version from the server: clears history and the dirty flag. */
   reset: (doc: OverlayDocument) => void;
 }
 

@@ -7,20 +7,22 @@ import {
 } from '../../components/master/equipmentPortList';
 
 /**
- * 오버레이 문서 타입 + 존 분류 (ADR-020 축1, domain_model §ZoneTaxonomy).
+ * Overlay document types and the zone taxonomy (ADR-020).
  *
- * 서버 계약은 `GET/PUT /solutions/{id}/overlay` 단일 문서다. `data` 는 열린
- * 봉투이고 TASK-059B(스트림 A)부터 존 외에 노드·링크·포트·설비 배치를 담는다.
- * **서버가 모르는 키는 저장 시 보존해야 한다**(058D 이후 이 프레임의 규칙:
- * 폼이 못 보는 값은 원본 유지).
+ * The server contract is one document, `GET/PUT /solutions/{id}/overlay`. Its `data` is an open
+ * envelope holding zones, nodes, links, ports and equipment placements. Keys this client does not
+ * know must survive a save: values a form cannot see are kept as they were.
  *
- * 새 오버레이 종류의 형태는 `core/probe-world/src/entity.rs` 의 캐노니컬
- * 엔티티(RouteNode·RouteLink·Port·Equipment)를 그대로 따른다 — 후속
- * 합성(overlay → World IR)이 필드 변환 없이 매핑되게 하려는 의도. 존만 예외로
- * 059A 에서 확정한 `name`/`taxonomy`(운영 용도축) 형태를 유지한다.
+ * Node, link, port and equipment shapes follow the canonical entities in
+ * `core/probe-world/src/entity.rs` (RouteNode, RouteLink, Port, Equipment), so composing the
+ * overlay into World IR needs no field mapping. Zones are the exception and keep their `name` /
+ * `taxonomy` shape.
  */
 
-/** 운영 용도 축 6종. 서버 `overlays::ZONE_TAXONOMY` 와 같은 순서·같은 값. */
+/**
+ * The six operational taxonomy values; same order and values as the server's
+ * `overlays::ZONE_TAXONOMY`.
+ */
 export const ZONE_TAXONOMY = [
   'work',
   'route',
@@ -36,10 +38,10 @@ export function isZoneTaxonomy(value: unknown): value is ZoneTaxonomy {
   return typeof value === 'string' && (ZONE_TAXONOMY as readonly string[]).includes(value);
 }
 
-/** 폴리곤 정점 — 배경과 같은 m 평면 좌표. */
+/** Polygon vertex, in the same metre plane as the background. */
 export type Vertex = [number, number];
 
-/** probe-world `Pose` — theta 는 수학 관례 CCW 라디안. */
+/** probe-world `Pose`; `theta` is counterclockwise radians (math convention). */
 export interface OverlayPose {
   x: number;
   y: number;
@@ -47,13 +49,14 @@ export interface OverlayPose {
 }
 
 /**
- * 설계값 「사용」(ADR-066 Amendment 2 · ADR-068) — 다섯 객체 전부. 없으면 켜짐이고
- * 켜짐은 저장 봉투에 남기지 않는다(서버와 IR 이 같은 기본값). 끄는 것은 지우는 것이
- * 아니다 — 객체는 그대로 있고 규칙 · 통행 · 정차 · 인계만 빠진다.
+ * Design-time enabled flag, shared by all five object kinds (ADR-066, ADR-068). Absent means
+ * enabled, and enabled is not written to the saved envelope (server and IR share the default).
+ * Disabling is not deleting: the object stays and only drops out of rules, traffic, stopping and
+ * handover.
  *
- * **포트만 두 층이다**(ADR-066 Amendment 3): 포트의 `enabled` 는 이 배치의
- * 오버라이드이고, 개체 설계값은 읽기 전용 `equipment_enabled` 로 따로 온다.
- * 실효값은 `portEnabled` 가 정한다.
+ * Ports alone have two layers: a port's `enabled` is this placement's override, and the
+ * instance's design value arrives separately as read-only `equipment_enabled`. `portEnabled`
+ * resolves the effective value.
  */
 export interface Switchable {
   enabled?: boolean;
@@ -63,138 +66,142 @@ export interface OverlayZone extends Switchable {
   id: string;
   name: string;
   taxonomy: ZoneTaxonomy;
-  /** 최소 3정점 (서버 422 검증과 동일 규칙). 닫는 점은 포함하지 않는다. */
+  /** At least 3 vertices (same rule as the server's 422 check); the closing point is not repeated. */
   polygon: Vertex[];
 }
 
-/** probe-world `RouteNode` — position 은 Pose(노드 정렬 방향 포함). */
+/** probe-world `RouteNode`; `position` is a pose, including the node's heading. */
 export interface OverlayNode extends Switchable {
   id: string;
   label?: string;
   position: OverlayPose;
   constraints: string[];
   /**
-   * 정비 · 대기 지점 (probe-world `RouteNode.service_point`) — 노는 로봇이 서고, SW
-   * 업데이트가 로봇을 세우는 자리. 켜짐만 값을 둔다(없음 = 아님). 승격 게이트
-   * `wait_nodes_enough` 가 센다(TASK-165 S3).
+   * Service point (probe-world `RouteNode.service_point`): where idle robots park and where
+   * software updates stop a robot. Only `true` is stored (absent = no). Counted by the promotion
+   * gate check `wait_nodes_enough`.
    */
   service_point?: boolean;
 }
 
-/** probe-world `RouteLink` — 한 방향 from → to(ADR-072). 양방향은 반대 링크 하나 더. */
+/**
+ * probe-world `RouteLink`: one direction, from → to (ADR-072). Two-way traffic is a second,
+ * reverse link.
+ */
 export interface OverlayLink extends Switchable {
   id: string;
   from: string;
   to: string;
   speed_limit?: number;
   cost?: number;
-  /** 잰 차선 폭 (m) — 없으면 게이트가 배경 벽에서 잰다 (TASK-165 S2). */
+  /** Measured lane width (m). When absent the promotion gate measures from the background walls. */
   width?: number;
 }
 
 /**
- * 짐이 지나는 쪽과 설비 원점 기준 위치 — 정본은 **기준정보 층**(`equipmentPortList`)이다.
- * 둘 다 개체가 드는 값이므로(ADR-066 Amendment 4 결정 20·21) 낱말과 판정도 그쪽에 산다.
- * 여기서 재수출하는 이유는 오버레이 파싱이 같은 어휘로 읽어야 하기 때문이다 — 판정이 두
- * 벌로 갈리면 개체가 저장한 값을 편집기가 못 읽는 자리가 생긴다.
+ * Load pass-through side and position relative to the equipment origin. Their definitions live
+ * in master data (`equipmentPortList`) because both are instance values (ADR-066). They are
+ * re-exported so overlay parsing reads the same vocabulary; two parsers would leave values the
+ * instance saved unreadable in the editor.
  */
 export { PORT_DIRECTIONS, isPortDirection };
 export type { PortDirection };
-/** probe-world `PortOffset` — 배치의 `pose`(현장 평면 m)와 다른 값이다. */
+/**
+ * probe-world `PortOffset` (mm from the equipment origin); not the placement's `pose` (site
+ * metres).
+ */
 export type OverlayPortOffset = PortOffset;
 
 /**
- * probe-world `Port` — 현장이 짐을 주고받는 자리 (workspace 폴리곤은 후속).
+ * probe-world `Port`: a place where the site hands loads over (no workspace polygon here).
  *
- * `node_id` 는 **접점 노드**, 로봇이 이 포트를 다루려고 서는 route node 다.
- * **선택**이다(ADR-066 Amendment 2): 개체를 놓으면 그 개체의 포트가 노드 없이
- * 따라오고(트레이) 사람이 접점을 준다 — 켜진 포트의 접점 누락은 승격 게이트가
- * 거른다. 여러 포트가 **같은 노드**를 가리키는 것이 정상이다 — 다단 적재 랙의
- * 1층·2층은 x·y 가 같고 노드는 z 를 갖지 않는다(Master #132).
+ * `node_id` is the contact node, the route node a robot stands on to work the port. It is
+ * optional (ADR-066): placing an instance brings its ports without nodes (the tray) and a person
+ * assigns them; the promotion gate rejects an enabled port without one. Several ports pointing
+ * at the same node is normal: levels 1 and 2 of a multi-level rack share x and y, and nodes have
+ * no z.
  *
- * `equipment_port_id` 가 있으면 **개체 포트 참조**다 — 별칭 · 단 · 통신 ID · 규약 ·
- * **방향 · 오프셋**은 서버가 GET 에서 개체로부터 채우는 읽기 전용 파생값이고, 저장할
- * 때 벗긴다. **배치가 정하는 것은 접점 노드와 「사용」 오버라이드 둘뿐이다**
- * (ADR-066 Amendment 4 결정 22). 없으면 물리만 있는 포트로 제 값을 든다.
+ * With `equipment_port_id` the port is a unit port reference: label, level, comm id, protocol,
+ * direction and offset are read-only values the server fills from the instance on GET and
+ * strips on save. The placement owns only the contact node and the enabled override (ADR-066).
+ * Without it the port is physical-only and carries its own values.
  */
 export interface OverlayPort extends Switchable {
   id: string;
   label?: string;
   node_id?: string;
-  /** 그 노드 스택에서의 순서(낮은 단이 먼저). 단일 포트면 없다. */
+  /** Order within the node's stack (lower level first). Absent for a single port. */
   level?: number;
-  /** 접점 노드와 다를 때의 포트 고유 좌표. 없으면 노드 위치가 대신한다. */
+  /** The port's own pose when it differs from the contact node; absent means the node position. */
   pose?: OverlayPose;
   /**
-   * 짐이 지나는 쪽. 없으면 `Both`(양방향) — 캐노니컬 기본과 같다. 참조 포트에서는
-   * **개체의 값**이다(ADR-066 Amendment 4 결정 20 — 규약의 방향과 한 축이라 배치가
-   * 따로 들면 둘이 갈린다).
+   * Load pass-through side. Absent means `Both`, the canonical default. On a reference port this
+   * is the instance's value (ADR-066): it shares an axis with the protocol's direction, so a
+   * separate placement value would let the two diverge.
    */
   direction?: PortDirection;
   /**
-   * 소유 설비 = 같은 오버레이의 설비 **배치** id (ADR-060 Slice 2). 없으면
-   * 물리만 있는 포트다 — 누락이 아니라 "직접 통신 대상이 아니다"라는 값(D2).
+   * Owning equipment = id of an equipment placement in the same overlay (ADR-060). Absent means a
+   * physical-only port: not a missing value but a statement that it is not a direct
+   * communication target.
    */
   equip_id?: string;
-  /** 소유 배치가 가리키는 개체의 포트 키(`equipments.ports[].id`) — 있으면 참조 포트. */
+  /**
+   * Port key on the instance the owning placement points at (`equipments.ports[].id`); present on
+   * reference ports.
+   */
   equipment_port_id?: string;
   /**
-   * 통신 ID — 로봇이 이 포트를 **무선(RF)** 으로 지목하는 주소 (ADR-061: 통신 ID 는
-   * 포트에 산다). 소유 설비의 규약 매체가 RF 일 때만 뜻이 있고, IR 은 마주봄이 주소라
-   * 없다. RF 포트에 비어 있으면 경고이지 저장 거부는 아니다. 참조 포트에서는 개체의 값.
+   * Comm id: the address a robot uses to name this port over radio (RF) (ADR-061: the comm id lives
+   * on the port). Meaningful only when the owner's protocol medium is RF; with IR, facing each
+   * other is the address. An empty comm id on an RF port is a warning, not a save refusal. On a
+   * reference port it is the instance's value.
    */
   comm_id?: string;
   /**
-   * 설비 원점 기준 포트 위치(mm) — 참조 포트에서는 개체의 값을 읽은 파생이다
-   * (ADR-066 Amendment 4 결정 21). 편집기는 고치지 않는다.
+   * Port position relative to the equipment origin (mm). On a reference port it is the instance's
+   * value (ADR-066); the port card edits it and the editor writes it back to the instance on save
+   * (`unitPortChanges`).
    */
   offset?: OverlayPortOffset;
   /**
-   * 이 포트가 로봇과 말하는 규약 (ADR-063 Amendment 1). 참조 포트에서는 개체의 값을
-   * 읽은 파생이고, 없으면 물리만 있는 포트다. 편집기는 고치지 않는다.
+   * Protocol this port uses to talk to robots (ADR-063). On a reference port it is read from the
+   * instance; absent means a physical-only port. The editor does not change it.
    */
   direct_comm?: OverlayDirectComm;
   /**
-   * 개체가 정한 「사용」 설계값 — 읽기 전용 파생 (ADR-066 Amendment 3 결정 18).
-   * 이름이 `enabled` 와 갈린 이유: 같은 이름으로 받으면 화면이 되돌려 보내는 순간
-   * 파생값이 배치 오버라이드로 굳는다.
+   * The instance's enabled design value, read-only (ADR-066). Named apart from `enabled` because,
+   * under the same name, the screen sending it back would freeze the derived value into a
+   * placement override.
    */
   equipment_enabled?: boolean;
 }
 
-/** 개체 포트 참조인가 — 별칭 · 단 · 통신 ID · 규약은 개체 화면에서 고친다. */
+/**
+ * Whether the port references an instance port (`equipment_port_id`), so its instance-owned
+ * values come from master data.
+ */
 export function isUnitPort(port: OverlayPort): boolean {
   return typeof port.equipment_port_id === 'string' && port.equipment_port_id.length > 0;
 }
 
 /**
- * 포트의 「사용」 실효값 — **배치 오버라이드 ?? 개체 설계값 ?? 켜짐**
- * (ADR-066 Amendment 3 결정 16 · 서버 `overlays::port_enabled` 와 같은 규칙).
+ * Effective enabled value of a port: placement override ?? instance design value ?? enabled
+ * (ADR-066; same rule as the server's `overlays::port_enabled`).
  */
 export function portEnabled(port: OverlayPort): boolean {
   return port.enabled ?? port.equipment_enabled ?? true;
 }
 
 /**
- * probe-world `Equipment` 배치 (ADR-062 ③).
- *
- * `equipment_id` 가 있으면 **기준정보 개체를 가리키는 배치**다 — `label` ·
- * `equipment_type` · `properties` · `type_name` · `manufacturer_id` · `type_is_system`
- * 은 서버가 GET 응답에서 개체·타입으로부터 채워 주는 **읽기 전용 파생값**이고,
- * 저장할 때는 `serializeOverlay` 가 벗겨 낸다(오버레이는 참조만 든다).
- * `equipment_id` 가 없으면 옛 오버레이(IR 유래)다 — `equipment_type` 은 종류
- * 문자열이고 목록 밖 값도 원문 유지한다(058C 규칙). `properties` 는 파싱하지 않고
- * 원문을 들고 다닌다.
- */
-/**
- * 포트의 규약 참조 (ADR-063 Amendment 1 결정 8 — 한 설비의 입고구와 출고구가 서로
- * 다른 규약을 쓴다). 값은 **설비 개체의 포트**가 들고, 배치는 GET 에서 받아 읽기만
- * 한다 — 고치는 곳은 설비 기준정보다(결정 9). `protocol_*` 는 서버가 규약에서 채워
- * 주는 파생값이고, 저장 봉투에는 아무것도 싣지 않는다.
+ * A port's protocol reference (ADR-063): the inlet and outlet of one equipment may use different
+ * protocols. The value belongs to the instance's port; the placement only reads it from GET,
+ * and it is edited in equipment master data. `protocol_*` are derived by the server from the
+ * protocol, and none of this goes into the saved envelope.
  */
 export interface OverlayDirectComm {
   protocol_id: string;
-  /** 단계 인덱스 → 초. 비우면 규약 기본값. */
+  /** Stage index → seconds. Empty = the protocol defaults. */
   timeout_overrides?: Record<string, number>;
   protocol_name?: string;
   protocol_medium?: string;
@@ -203,24 +210,32 @@ export interface OverlayDirectComm {
   protocol_is_system?: boolean;
 }
 
+/**
+ * probe-world `Equipment` placement (ADR-062).
+ *
+ * With `equipment_id` the placement points at a master data instance: `label`, `equipment_type`,
+ * `properties`, `type_name`, `manufacturer_id` and `type_is_system` are read-only values the server
+ * fills on GET from the instance and its type, and `serializeOverlay` strips them on save (the
+ * overlay holds only the reference). Without it the placement is a legacy one from the IR:
+ * `equipment_type` is a kind string kept as is even outside the known list, and `properties` is
+ * carried unparsed.
+ */
 export interface OverlayEquipment extends Switchable {
   id: string;
-  /** 기준정보 개체 id (`equipments.id`). 없으면 옛 오버레이. */
+  /** Master data instance id (`equipments.id`). Absent on a legacy placement. */
   equipment_id?: string;
   label?: string;
   equipment_type: string;
   pose: OverlayPose;
   properties?: unknown;
-  /** 파생(읽기 전용, 서버 GET) — `equipment_id` 가 있을 때만. */
+  /** Derived (read-only, from server GET); present only with `equipment_id`. */
   type_name?: string;
   manufacturer_id?: string | null;
   type_is_system?: boolean;
 }
 
-// 서버가 규약에서 채우는 `direct_comm` 안의 파생 키(`protocol_name` ·
-// `protocol_medium` · `protocol_version` · `protocol_stage_count` ·
-// `protocol_is_system`)는 읽기에서만 쓴다 — 저장 봉투는 `direct_comm` 을 통째로
-// 벗기므로 개별 목록이 필요 없다(ADR-063 Amendment 1 결정 8).
+// The derived keys inside `direct_comm` are read-only; the saved envelope strips `direct_comm`
+// whole, so they need no key list of their own.
 
 function parseDirectComm(raw: unknown): { direct_comm?: OverlayDirectComm } {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
@@ -243,9 +258,8 @@ function parseDirectComm(raw: unknown): { direct_comm?: OverlayDirectComm } {
 }
 
 /**
- * 서버가 개체 포트에서 채우는 파생 키 — 참조 포트의 저장 봉투에는 싣지 않는다.
- * `enabled` 는 여기 없다: 그것은 이 배치가 든 오버라이드다(ADR-066 Amendment 3).
- * 방향 · 오프셋이 합류한 것은 Amendment 4 — 배치가 쓰는 것은 접점 노드와 「사용」이다.
+ * Keys the server fills from the instance port; not written into a reference port's saved
+ * envelope. `enabled` is not among them: it is this placement's override.
  */
 const DERIVED_PORT_KEYS = [
   'label',
@@ -257,7 +271,7 @@ const DERIVED_PORT_KEYS = [
   'equipment_enabled',
 ] as const;
 
-/** 서버가 개체·타입에서 채우는 파생 키 — 저장 봉투에는 싣지 않는다. */
+/** Keys the server fills from the instance and its type; not written into the saved envelope. */
 const DERIVED_EQUIPMENT_KEYS = [
   'label',
   'equipment_type',
@@ -268,8 +282,8 @@ const DERIVED_EQUIPMENT_KEYS = [
 ] as const;
 
 /**
- * 오버레이 문서. 아는 컬렉션 5종 외의 키는 파싱하지 않고 그대로 들고 다니다가
- * 저장 시 되돌려준다 — 이 슬라이스가 모르는 오버레이 종류를 지우지 않기 위해서.
+ * Overlay document. Keys other than the five known collections are carried unparsed and returned
+ * on save, so overlay kinds this client does not know are not erased.
  */
 export interface OverlayDocument {
   zones: OverlayZone[];
@@ -277,7 +291,7 @@ export interface OverlayDocument {
   links: OverlayLink[];
   ports: OverlayPort[];
   equipments: OverlayEquipment[];
-  /** 컬렉션 5종을 제외한 원본 키들 (서버가 이미 갖고 있을 수 있는 것). */
+  /** Original keys other than the five collections (which the server may already hold). */
   preserved: Record<string, unknown>;
 }
 
@@ -294,7 +308,7 @@ function parseArray<T>(raw: unknown, parse: (item: unknown) => T[]): T[] {
   return Array.isArray(raw) ? raw.flatMap(parse) : [];
 }
 
-/** 서버 응답의 열린 `data` 를 편집기 모델로. 형태가 어긋난 항목은 조용히 버린다. */
+/** Converts the server's open `data` into the editor model. Malformed items are dropped silently. */
 export function parseOverlay(data: unknown): OverlayDocument {
   if (!data || typeof data !== 'object' || Array.isArray(data)) return EMPTY_OVERLAY;
   const {
@@ -311,8 +325,8 @@ export function parseOverlay(data: unknown): OverlayDocument {
   return {
     zones: parseArray(rawZones, parseZone),
     nodes,
-    // 끊어진 링크(없는 노드 참조)는 그릴 수 없다 — 서버는 422 로 거부하지만,
-    // 외부에서 쓰인 문서가 들어올 수 있으므로 읽기는 관대하게 버린다.
+    // A dangling link (unknown node) cannot be drawn. The server rejects it with 422, but documents
+    // written elsewhere may arrive, so reading drops it leniently.
     links: parseArray(rawLinks, parseLink).filter((l) => nodeIds.has(l.from) && nodeIds.has(l.to)),
     ports: parseArray(rawPorts, parsePort),
     equipments: parseArray(rawEquipments, parseEquipment),
@@ -348,7 +362,7 @@ function parseLabel(raw: unknown): { label?: string } {
   return typeof raw === 'string' && raw ? { label: raw } : {};
 }
 
-/** 설계값 「사용」 — bool 일 때만 든다(없으면 켜짐). */
+/** Design-time enabled flag; kept only when boolean (absent = enabled). */
 function parseEnabled(raw: unknown): { enabled?: boolean } {
   return typeof raw === 'boolean' ? { enabled: raw } : {};
 }
@@ -392,7 +406,7 @@ function parseLink(raw: unknown): OverlayLink[] {
   ];
 }
 
-/** 오프셋 — 판정은 기준정보 층 하나뿐이다(세 축이 다 정수일 때만 든다). */
+/** Offset; the single check lives in master data (kept only when all three axes are integers). */
 function parseOffset(raw: unknown): { offset?: OverlayPortOffset } {
   const offset = offsetOf(raw);
   return offset ? { offset } : {};
@@ -402,7 +416,7 @@ function parsePort(raw: unknown): OverlayPort[] {
   if (!raw || typeof raw !== 'object') return [];
   const p = raw as Record<string, unknown>;
   if (typeof p.id !== 'string' || !p.id) return [];
-  // 접점 노드는 선택이다(ADR-066 Amendment 2) — 없으면 트레이의 포트. 있으면 문자열.
+  // The contact node is optional (ADR-066): without one the port sits in the tray.
   const pose = parsePose(p.pose);
   return [
     {
@@ -431,7 +445,7 @@ function parseEquipment(raw: unknown): OverlayEquipment[] {
   if (typeof e.id !== 'string' || !e.id) return [];
   const equipmentId = typeof e.equipment_id === 'string' && e.equipment_id ? e.equipment_id : undefined;
   const equipmentType = typeof e.equipment_type === 'string' ? e.equipment_type : '';
-  // 개체 참조도 종류도 없는 항목은 아무것도 가리키지 않는다 — 버린다.
+  // An item with neither an instance reference nor a kind points at nothing; drop it.
   if (!equipmentId && !equipmentType) return [];
   const pose = parsePose(e.pose);
   if (!pose) return [];
@@ -454,9 +468,9 @@ function parseEquipment(raw: unknown): OverlayEquipment[] {
 }
 
 /**
- * 저장 봉투용 설비 — 개체 참조 배치는 참조·포즈만 남기고 파생값을 벗긴다. 규약은
- * 더는 설비의 것이 아니므로(ADR-063 Amendment 1 결정 8) 옛 문서에서 읽혀 왔더라도
- * 싣지 않는다.
+ * Equipment for the saved envelope: a reference placement keeps its reference, pose and enabled
+ * flag and loses the derived values. The protocol no longer belongs to equipment (ADR-063), so
+ * it is dropped even when read from an old document.
  */
 function serializeEquipment(equipment: OverlayEquipment): Record<string, unknown> {
   const out: Record<string, unknown> = { ...equipment };
@@ -466,15 +480,16 @@ function serializeEquipment(equipment: OverlayEquipment): Record<string, unknown
 }
 
 /**
- * 저장 봉투용 포트 — 개체 포트 참조는 참조 · 접점 · 방향 · 위치 · 「사용」 오버라이드만
- * 남긴다. 규약은 어느 포트에서든 벗긴다(주인이 개체 포트다).
+ * Port for the saved envelope: a reference port keeps only its reference, owner, contact node,
+ * pose and enabled override. The protocol is stripped from every port (it belongs to the
+ * instance port).
  */
 function serializePort(port: OverlayPort): Record<string, unknown> {
   const out: Record<string, unknown> = { ...port };
   if (isUnitPort(port)) {
     for (const key of DERIVED_PORT_KEYS) delete out[key];
   } else {
-    // 물리 전용 포트는 방향을 제 값으로 든다(개체가 없으니 채워 줄 값도 없다).
+    // A physical-only port keeps its own direction (no instance fills it in).
     delete out.direct_comm;
     delete out.offset;
     delete out.equipment_enabled;
@@ -482,7 +497,7 @@ function serializePort(port: OverlayPort): Record<string, unknown> {
   return out;
 }
 
-/** 편집기 모델을 서버 `data` 봉투로. 모르는 키는 그대로 돌려준다. */
+/** Converts the editor model into the server's `data` envelope, returning unknown keys unchanged. */
 export function serializeOverlay(doc: OverlayDocument): Record<string, unknown> {
   return {
     ...doc.preserved,

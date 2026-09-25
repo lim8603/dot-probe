@@ -1,13 +1,11 @@
 /**
- * 오버레이 단일 문서 로드/저장 훅.
+ * Loads and saves the solution overlay, a single document.
  *
- * 컬렉션이 아니라 문서 하나라 `useCrudResource`(목록·페이징·필터 전제)와 형태가
- * 어긋난다 — #095 작업지시서에서 쓴 것과 같은 임피던스 판단으로, 여기서는
- * `apiClient` 를 직접 쓴다.
+ * It is one document, not a collection, so `useCrudResource` (built around lists, paging and
+ * filters) does not fit; this uses `apiClient` directly.
  *
- * 서버 규약(TASK-059A): 아직 그린 게 없는 솔루션도 404 가 아니라 `version: 0`
- * 의 빈 오버레이로 읽힌다. 저장은 draft 전용이며 412(충돌)/409(live) 를 구분해
- * 올린다.
+ * A solution with nothing drawn yet reads as an empty overlay at `version: 0`, not a 404. Saving
+ * applies to drafts only and reports 412 (conflict) and 409 (live solution) separately.
  */
 import { useCallback, useEffect, useState } from 'react';
 
@@ -29,14 +27,14 @@ interface OverlayResponse {
 export type SaveOutcome = 'saved' | 'conflict' | 'refused' | 'error';
 
 export interface OverlayDocumentState {
+  /** Last version the server confirmed; the save baseline. */
   doc: OverlayDocument;
-  /** 서버가 마지막으로 확인해 준 판(= 저장 기준선). dirty 판정에 쓴다. */
   loading: boolean;
   loadError: string | null;
   saving: boolean;
-  /** 412 — 다른 사용자가 먼저 저장함. 배너 + 다시 불러오기 안무. */
+  /** 412: another user saved first. Shows a banner with a reload action. */
   conflict: boolean;
-  /** 409 — live/retired 솔루션이라 편집이 거부됨. */
+  /** 409: the solution is live or retired, so editing is refused. */
   refusedReason: string | null;
   setDoc: (next: OverlayDocument) => void;
   save: (doc: OverlayDocument) => Promise<SaveOutcome>;
@@ -94,7 +92,7 @@ export function useOverlayDocument(solutionId: string | undefined): OverlayDocum
           { data: serializeOverlay(next) },
           etag ? { ifMatch: etag } : undefined,
         );
-        // 응답을 그대로 반영해 저장 직후 재조회를 생략한다(#093 putWithMeta 관용구).
+        // Use the response as is, so no refetch is needed after saving.
         setDoc(parseOverlay(data.data));
         setEtag(tag);
         return 'saved';

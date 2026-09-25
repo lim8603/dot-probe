@@ -1,19 +1,19 @@
 /**
- * OpenLayers 캔버스 — 배경(읽기 전용) 위에 솔루션 오버레이를 렌더/편집한다.
+ * OpenLayers canvas that renders and edits the solution overlay on top of the read-only background.
  *
- * 좌표계는 비지리 미터(투영 변환 없음), 줌 계단은 배경 타일 피라미드와 같은
- * 해상도 배열이다 — `mapProjection.ts` 참조. 편집은 OL 내장 `Draw`/`Modify`/
- * `Snap` 을 쓴다(외부 플러그인 없음 — ADR-023 결정 요인).
+ * Coordinates are a non-geographic metre plane (no reprojection), and zoom steps are the resolution
+ * array of the background tile pyramid; see `mapProjection.ts`. Editing uses OL's built-in `Draw` /
+ * `Modify` / `Snap` (no external plugins, ADR-023).
  *
- * 배경은 **발행된 배경 버전의 서버 타일**(ADR-028)이다. 아직 임포트되지 않은
- * 배경에서는 종전 플레이스홀더 벡터(현장 경계 + 벽 몇 개)로 폴백한다 — 임포트
- * 전에도 편집기가 열려야 하기 때문이다.
+ * The background is the server tiles of the published background version (ADR-028). A background
+ * not imported yet falls back to placeholder vectors (site boundary and a few walls), so the editor
+ * still opens before import.
  *
- * 피처와 문서가 두 벌이라 재생성 시점이 중요하다: 존·노드·앵커·설비 피처는
- * `renderKey` 가 바뀐 렌더에서만 다시 만든다 — 드래그 직후에는 OL 이 이미
- * 피처를 고쳐놨으므로 재생성하지 않는다(진행 중 상호작용이 끊긴다). 예외가
- * **링크**다: 링크 선은 노드 위치에서 **파생**되므로 문서가 바뀔 때마다 다시
- * 그린다 — 노드를 끌면 딸린 선이 즉시 따라와야 한다.
+ * Features and the document are two copies, so rebuild timing matters: zone, node, port and
+ * equipment features are rebuilt only on a render where `renderKey` changed. Right after a drag OL
+ * has already updated the features, so they are not rebuilt (that would cut the interaction in
+ * progress). Links are the exception: link lines derive from node positions and are redrawn on
+ * every document change, so a dragged node's lines follow at once.
  */
 import { useCallback, useEffect, useRef, type ReactNode } from 'react';
 import type { components } from '../../api/generatedFleet';
@@ -70,21 +70,13 @@ export type CanvasTool =
   | 'measure';
 
 /**
- * 미니맵 토글 버튼의 문구 (이월 A6).
- *
- * 화살표(`«`/`»`)는 **접근성 이름이 될 수 없다** — 낭독기가 "왼쪽 이중 꺾쇠"를
- * 읽어 봐야 무엇이 접히는지 알 수 없다. 그래서 화살표는 `aria-hidden` 장식으로
- * 두고 이름은 글로 준다.
- */
-/**
- * 화면 맞춤·최대 축소가 남기는 숨 쉴 여백(px). 정확히 딱 맞추면 현장
- * 외곽선이 화면(또는 가림 영역) 경계에 닿고, extent 밖으로 몇 px 삐져나오는
- * 라벨·마커 글리프가 잘린다 (#119 Master 실측). 뷰 padding 으로 들어가므로
- * 맵 크기와 무관하게 같은 여백이 남는다.
+ * Breathing margin (px) left by fit and maximum zoom-out. An exact fit puts the site outline on the
+ * edge of the screen (or occluded area) and clips labels and marker glyphs that stick a few px
+ * outside the extent. It goes in as view padding, so the margin is the same at any map size.
  */
 const FIT_MARGIN_PX = 28;
 
-/** 미니맵 상자 크기 — CSS 와 조망 해상도 계산이 같은 상수를 본다. */
+/** Minimap box size; the CSS and the overview resolution calculation read the same constant. */
 const MINIMAP_SIZE = { width: 168, height: 126 };
 const MINIMAP_INSET = 8;
 
@@ -92,6 +84,11 @@ const MINIMAP_TIP_LABEL = '미니맵';
 const MINIMAP_COLLAPSE_LABEL = '미니맵 접기';
 const MINIMAP_EXPAND_LABEL = '미니맵 펼치기';
 
+/**
+ * Glyph for the minimap toggle button. The arrow (`«` / `»`) cannot serve as an accessible name: a
+ * screen reader announcing "left double angle" says nothing about what collapses. So the arrow is an
+ * `aria-hidden` decoration and the name is given as text.
+ */
 function minimapChevron(glyph: string): HTMLElement {
   const span = document.createElement('span');
   span.textContent = glyph;
@@ -103,80 +100,82 @@ export type { EditorSelection, SelectionKind } from './editorSelection';
 
 export type PlaceKind = 'node' | 'equipment';
 
-/** 어느 배경 버전의 타일을 어느 깊이까지 깔지. */
+/** Which background version's tiles to draw, and how deep. */
 export interface BackgroundTileSource {
   mapId: string;
   versionId: string;
-  /** 서버가 실제로 렌더한 최심 레벨 — 그 아래는 OL 이 확대해 쓴다. */
+  /** Deepest level the server actually rendered; OL upscales it for deeper zooms. */
   maxZoom: number;
 }
 
 /**
- * 로스터 상태 — 서버 `RobotStatus` **그 자체**(판정 주체는 서버).
+ * Roster status: the server's `RobotStatus` itself (the server decides it).
  *
- * 손으로 다시 적어 두었더니 TASK-166 ③ 이 서버 어휘를 5→9 로 넓혔을 때 **여기만
- * 5로 남았다**. 생성 타입을 그대로 가리키면 codegen 드리프트 가드가 이 자리까지
- * 덮는다 — 계약을 미러링하지 않는다는 `fleetTypes` 의 규칙과 같은 것이다.
+ * Pointing at the generated type lets the codegen drift guard cover this spot too; a hand-written
+ * copy fell behind when the server vocabulary changed. The contract is not mirrored.
  */
 export type RobotMarkerStatus = components['schemas']['RobotStatus'];
 
 /**
- * 존의 실시간 점유 표시 (B11, 시안 문법). `occupied` = 실선 테두리 + 사선 채움,
- * `reserved` = 점선 테두리 + 옅은 채움. 색만으로 가르지 않는 비색상 단서가
- * 시안의 접근성 요건이다. `label` 은 라벨 옆 점유 칩(예: "재실 SIM-01").
+ * Live zone occupancy (fleet view). `occupied` = solid border + diagonal hatching, `reserved` =
+ * dashed border + light fill, so colour is never the only cue. `label` is the occupancy chip next
+ * to the zone label (e.g. the occupying robot).
  */
 export interface ZoneOccupancy {
   kind: 'occupied' | 'reserved';
   label: string;
 }
 
-/** 설비(충전기)의 실시간 상태 — 채움(사용 중)/외곽선(가용)/점선(예약) + 오류·오프라인. */
+/**
+ * Live equipment state: filled (in use), outlined (available), dashed (reserved), plus fault and
+ * offline.
+ */
 export type EquipmentLiveState = 'inUse' | 'available' | 'reserved' | 'fault' | 'offline';
 
 /**
- * 실시간 로봇 마커 (관제, `ui_spec` §3.2.1).
+ * Live robot marker (fleet view).
  *
- * 편집기와 관제가 **같은 캔버스**를 쓴다: 배경 타일·존·경로는 이미 여기 있고,
- * 관제가 더 필요한 것은 그 위에 얹는 로봇 레이어 하나뿐이다. 렌더러를 따로
- * 두면 같은 좌표계·타일 피라미드·미니맵을 두 번 구현하게 된다.
+ * The editor and the fleet view share this canvas: background tiles, zones and routes are already
+ * here, and the fleet view needs only a robot layer on top. A separate renderer would implement
+ * the same coordinate system, tile pyramid and minimap twice.
  */
 export interface RobotMarker {
   robotId: string;
-  /** 마커에 쓸 이름 — serial 이 있으면 serial, 없으면 짧은 id. */
+  /** Marker text: the serial when there is one, else a short id. */
   label: string;
   x: number;
   y: number;
-  /** 라디안 — 마커 삼각형이 향하는 방향. */
+  /** Radians; the direction the marker arrow points. */
   theta: number;
-  /** live=실측(불투명), seed=수동 시드(반투명 — 아직 실측이 없다는 표시). */
+  /** live = measured (opaque), seed = manual seed (translucent: no measurement yet). */
   source: 'live' | 'seed';
   status: RobotMarkerStatus | null;
   /**
-   * 현장이 이 로봇을 사용 중으로 두었는가 (ADR-068). 기본은 사용 중이다.
+   * Whether the site has this robot in service (ADR-068). In service by default.
    *
-   * `status` 와 **다른 축이다** — 작업 중에 꺼도 들고 있는 것은 계속 나르므로
-   * `Working` 이면서 비가용일 수 있다. 그래서 상태색을 갈아치우지 않고 회색 +
-   * 점선 테두리로 **덧씌운다**(다섯 객체와 같은 어휘).
+   * This is a different axis from `status`: a robot taken out of service mid-task still carries
+   * what it holds, so it can be `Working` and out of service at once. The status itself is kept
+   * (the roster still shows it); the map draws the marker grey with a dashed border, the same
+   * vocabulary as the five overlay kinds.
    */
   inService?: boolean;
 }
 
 /**
- * 이 객체를 지금 쓰는가 (ADR-068) — `design` 은 오버레이가 실어 온 설계값이다.
+ * Whether this object is in use now (ADR-068); `design` is the design value the overlay carries.
  *
- * 편집기는 이 prop 을 넘기지 않으므로 설계값이 곧 답이다. 관제는 라이브 층을 얹은
- * **실효값**을 돌려주는 함수를 넘긴다(`effectiveEnabled`). 캔버스가 오버라이드를
- * 직접 알지 않는 이유는, 아는 순간 순수 렌더러가 한 기능의 데이터 모델에 묶이기
- * 때문이다 — 판정만 받으면 층이 갈린 채로 남는다.
+ * The editor does not pass this prop, so the design value is the answer. The fleet view passes a
+ * function returning the effective value with the live layer applied. The canvas does not know
+ * about overrides itself: that would tie a pure renderer to one feature's data model, while taking
+ * only the verdict keeps the layers apart.
  */
 export type EnabledResolver = (kind: SelectionKind, id: string, design: boolean) => boolean;
 
 /**
- * 캔버스 props.
+ * Canvas props.
  *
- * **놓는 쪽의 의무**: 이 컴포넌트의 루트는 `position: absolute; inset: 0` 이다.
- * 감싸는 요소에 `position: relative` 가 없으면 뷰포트를 기준으로 펼쳐져 화면
- * 전체를 덮는다(#109 에서 관제 뷰가 헤더째 가려졌다).
+ * The parent's duty: the root is `position: absolute; inset: 0`. Without `position: relative` on
+ * the wrapping element it spreads over the viewport and covers the whole screen.
  */
 export interface LayoutCanvasProps {
   doc: OverlayDocument;
@@ -185,74 +184,77 @@ export interface LayoutCanvasProps {
   tool: CanvasTool;
   readOnly: boolean;
   /**
-   * 놓인 노드 · 설비를 드래그로 옮기지 못하게 한다(편집기 툴바 「이동 잠금」 · TASK-178 S2).
-   * 새로 놓기와 영역 꼭짓점 편집은 막지 않는다 — 잠그는 것은 이동뿐이다(C 판단 D).
+   * Stops placed nodes and equipment from being dragged (the editor toolbar's move lock). Placing
+   * new items and editing zone vertices stay allowed; only moving is locked.
    */
   moveLocked?: boolean;
   visibility: Record<OverlayLayerKey, boolean>;
   extent?: Extent;
   /**
-   * 발행된 배경 버전의 타일 소스 (ADR-028). 없으면 플레이스홀더 벡터로
-   * 폴백한다 — 임포트 전 배경에서도 편집기는 열려야 한다.
+   * Tile source of the published background version (ADR-028). Without it the canvas falls back to
+   * placeholder vectors, since the editor must open for a background not imported yet.
    */
   backgroundTiles?: BackgroundTileSource;
-  /** 실시간 로봇 마커 — 관제만 넘긴다(편집기는 undefined). */
+  /** Live robot markers; only the fleet view passes them (undefined in the editor). */
   robots?: RobotMarker[];
-  /** 선택된 로봇 — 마커를 강조한다. */
+  /** Selected robot; its marker is highlighted. */
   selectedRobotId?: string | null;
   /**
-   * 라우트 그래프 연한 톤 (B11, 관제 전용). 관제에서 노드·링크는 편집 대상이
-   * 아니라 **경로의 바닥**이다 — 편집기 톤 그대로면 로봇·경로보다 크게 읽힌다.
+   * Subdued route graph tone (fleet view only). There nodes and links are not edit targets but the
+   * floor under routes; in the editor tone they would read louder than robots and routes.
    */
   subdued?: boolean;
   /**
-   * 미니맵을 캔버스 바닥에서 띄우는 여백(px). 관제가 하단에 되감기 바를
-   * 얹으므로(B11 슬라이스 2) 미니맵이 그 위로 올라앉아야 한다 — 겹침은
-   * 위치로 못 풀지만(이월 A6), 상시 존재하는 바는 예외다: 자리 자체가 없다.
+   * Gap (px) that lifts the minimap off the canvas bottom. The fleet view puts a rewind bar at the
+   * bottom, so the minimap must sit above it. Overlap is generally not solved by moving the
+   * minimap, but an always-present bar is the exception: that space is simply not available.
    */
   bottomClearance?: number;
   /**
-   * 실효 「사용」 판정 (ADR-068). 없으면 설계값이 곧 답이다 — 편집기가 그 경우다.
+   * Effective enabled verdict (ADR-068). Without it the design value is the answer, as in the
+   * editor.
    *
-   * 꺼진 객체는 지우지 않고 **끈다**(규칙 22): 그 자리에 그대로 남고, 회색 · 점선 ·
-   * 라벨 글자 셋으로 못 쓴다는 것을 말한다. 색만으로 말하지 않는 것은 규칙 19 다.
+   * A disabled object is not removed but switched off: it stays in place, and grey, a dashed line
+   * and a label word say it is unusable, so colour is never the only cue.
    */
   enabledOf?: EnabledResolver;
   /**
-   * 꺼진 객체 라벨에 덧붙는 낱말 — 부르는 쪽이 번역해 넘긴다(캔버스는 i18n 을 쓰지
-   * 않는 순수 렌더러다). 없으면 도형만으로 말한다.
+   * Word appended to disabled objects' labels, translated by the caller (the canvas is a pure
+   * renderer without i18n). Without it only the shapes say so.
    */
   offLabel?: string;
-  /** 존 id → 점유 상태 (B11, 관제 전용). 없는 존은 기존 중립 표현 유지. */
+  /** Zone id → occupancy (fleet view only). Zones without an entry keep the neutral look. */
   zoneStates?: Record<string, ZoneOccupancy>;
-  /** 설비 id → 실시간 상태 (B11, 관제 전용). 없는 설비는 기존 표현 유지. */
+  /** Equipment id → live state (fleet view only). Equipment without an entry keeps the default look. */
   equipmentStates?: Record<string, EquipmentLiveState>;
   /**
-   * 선택 로봇의 계획 경로 폴리라인(현장 m 좌표) — 점선 + 진행 방향 표식 +
-   * 목적지 링으로 그린다. `null`/빈 배열 = 미표시 (선택 해제·토글 off).
+   * Planned route polyline of the selected robot (site metres), drawn as a dashed line with
+   * direction marks and a destination ring. `null` or empty = hidden (nothing selected, or toggled
+   * off).
    */
   routeLine?: Array<[number, number]> | null;
   /**
-   * 목적지 칸의 이름 — 링은 **어디인지**를 가리키지만 **어디 이름인지**는 말하지
-   * 못하고, 그 이름을 내는 표면이 관제에 달리 없다(로봇 팝업에도 없다).
+   * Name of the destination cell. The ring shows where, not what the place is called, and nothing
+   * else in the fleet view shows that name (the robot popup does not either).
    */
   routeDestLabel?: string | null;
-  /** 선택 로봇의 이동 궤적 폴리라인 — 실선, 꼬리로 갈수록 페이드. */
+  /** Travelled trail of the selected robot; a solid line fading toward the tail. */
   trailLine?: Array<[number, number]> | null;
-  /** 로봇 마커 클릭. 빈 곳 클릭이면 `null`. */
+  /** Robot marker click; `null` for a click on empty space. */
   onSelectRobot?: (robotId: string | null) => void;
   /**
-   * **좌표 찍기 모드** (관제 초기 위치 지정, #113 A4-b).
+   * Point picking mode (setting a robot's initial position in the fleet view).
    *
-   * 켜지면 선택·로봇 히트테스트를 건너뛰고 클릭한 현장 좌표를 그대로 넘긴다.
-   * 편집기의 `place` 도구와 달리 오버레이 문서를 건드리지 않으므로 도구
-   * 목록(`CanvasTool`)에 넣지 않았다 — 관제 전용 일회성 제스처다.
+   * When on, selection and robot hit tests are skipped and the clicked site coordinate is passed as
+   * is. Unlike the editor's place tools it does not touch the overlay document, so it is not in
+   * `CanvasTool`; it is a one-off fleet gesture.
    */
   pickPoint?: boolean;
   onPickPoint?: (x: number, y: number) => void;
   /**
-   * 클릭한 대상(빈 곳이면 null). `additive` = Ctrl · ⌘ · Shift 를 누른 클릭 — 같은 종류를 여럿
-   * 고르는 제스처이고, 합칠지는 편집기가 정한다(캔버스는 하나만 안다).
+   * Clicked target (null on empty space). `additive` = a click with Ctrl, ⌘ or Shift, the gesture for
+   * picking several of the same kind; the editor decides whether to merge (the canvas knows one
+   * item).
    */
   onSelect?: (selection: EditorSelection | null, options: { additive: boolean }) => void;
   onDrawZone?: (polygon: Vertex[]) => void;
@@ -260,37 +262,43 @@ export interface LayoutCanvasProps {
   onPlace?: (kind: PlaceKind, pose: OverlayPose) => void;
   onMove?: (kind: PlaceKind, id: string, pose: OverlayPose) => void;
   onLink?: (from: string, to: string) => void;
-  /** 포트 도구로 노드를 눌렀을 때 — 그 노드 스택에 한 단을 더한다. */
+  /** Port tool clicked a node: add one level to that node's stack. */
   onAddPort?: (nodeId: string) => void;
   onMeasure?: (meters: number | null) => void;
   onPointerMove?: (coordinate: number[] | undefined) => void;
   onResolutionChange?: (resolution: number | undefined) => void;
   /**
-   * 지도 조작 손잡이 — 툴바를 캔버스 밖에서 그리기 위한 최소 표면.
-   * 지도가 재생성되면 새 손잡이로 다시 불리고, 언마운트 시 `null` 이 온다.
+   * Map control handle: the minimal surface for drawing the toolbar outside the canvas. Called again
+   * with a new handle when the map is rebuilt, and with `null` on unmount.
    */
   onViewReady?: (api: MapViewApi | null) => void;
   /**
-   * 맵 위에 띄울 팝업(선택된 로봇 정보 등). 위치는 OL `Overlay` 가 잡으므로
-   * 팬/줌 중에도 React 리렌더 없이 대상에 붙어 따라간다 — 5 Hz 스트림 위에서
-   * 좌표를 React 상태로 끌어오면 그 자체가 부하가 된다.
+   * Popup shown on the map (e.g. selected robot info). OL `Overlay` positions it, so it follows its
+   * target through pan and zoom without React re-renders; pulling coordinates into React state on a
+   * 5 Hz stream would itself be load.
    */
   popup?: ReactNode;
-  /** 팝업이 붙을 현장 좌표. `null` 이면 숨긴다. */
+  /** Site coordinate the popup attaches to. `null` hides it. */
   popupAt?: number[] | null;
 }
 
-/** 지도 조작 손잡이 (ui_spec §3.2.1 맵 툴바). */
+/** Map control handle for the map toolbar. */
 export interface MapViewApi {
   zoomIn: () => void;
   zoomOut: () => void;
-  /** 현장 전체가 담기게 되돌린다. */
+  /** Resets the view so the whole site fits. */
   fit: () => void;
-  /** 현장 좌표 한 점을 화면 가운데로(줌은 그대로) — 툴바 검색이 고른 대상으로 데려간다(B74). */
+  /**
+   * Centres the view on one site coordinate, keeping the zoom (brings a target chosen in the toolbar
+   * search into view).
+   */
   centerOn: (x: number, y: number) => void;
 }
 
-/** 분류별 색. 시안과 같은 매핑 — 5종은 테마 토큰, 대기존만 별도 상수. */
+/**
+ * Colour per taxonomy, matching the mockup: five from theme tokens, the wait zone from its own
+ * constant.
+ */
 function taxonomyColors(theme: Theme): Record<ZoneTaxonomy, string> {
   return {
     work: theme.palette.primary.main,
@@ -302,7 +310,7 @@ function taxonomyColors(theme: Theme): Record<ZoneTaxonomy, string> {
   };
 }
 
-/** OL 링은 첫 점으로 닫힌다 — 문서 모델은 닫는 점을 갖지 않는다. */
+/** OL rings close on their first point; the document model does not store the closing point. */
 function ringToPolygon(ring: number[][]): Vertex[] {
   const points = ring.map((p) => [p[0], p[1]] as Vertex);
   if (points.length > 1) {
@@ -316,14 +324,16 @@ function ringToPolygon(ring: number[][]): Vertex[] {
 const LABEL_FONT = '700 13px Pretendard, Roboto, sans-serif';
 const SMALL_LABEL_FONT = '600 11px Pretendard, Roboto, sans-serif';
 
-/** 예약(영역·설비) 색 — 시안의 warn 오렌지. 테마 warning 은 충전 영역이 이미 쓴다. */
+/**
+ * Reserved (zone, equipment) colour: an orange apart from the theme warning, which the charge zone
+ * already uses.
+ */
 const ZONE_RESERVED_COLOR = '#F57C00';
 
 /**
- * 로스터 상태 → 색. 마커·경로·궤적이 같은 매핑을 써야 한 몸으로 읽힌다.
+ * Roster status → colour. Marker, route and trail share the mapping so they read as one.
  *
- * 운영 모드는 이 축에 없다 — 맵 마커는 모드를 말하지 않는다(시안 A4: 이번 범위
- * 밖). 목록과 팝업이 그 자리를 진다.
+ * Operating mode is not on this axis: map markers do not show the mode; the list and popup do.
  */
 function statusColor(theme: Theme, status: RobotMarkerStatus | null): string {
   const map: Record<RobotMarkerStatus, string> = {
@@ -337,9 +347,8 @@ function statusColor(theme: Theme, status: RobotMarkerStatus | null): string {
 }
 
 /**
- * 45° 사선 채움 패턴 (존 점유, 시안 문법). 색만으로 점유를 가르지 않는 비색상
- * 단서다. `CanvasPattern` 은 색 문자열당 1회 만들어 캐시한다 — 스타일 함수는
- * 프레임마다 불린다.
+ * 45° hatch fill pattern (zone occupancy), a non-colour cue for occupancy. One `CanvasPattern` per
+ * colour string is cached, because style functions run every frame.
  */
 const hatchCache = new Map<string, CanvasPattern>();
 function hatchFill(color: string): CanvasPattern | string {
@@ -364,27 +373,27 @@ function hatchFill(color: string): CanvasPattern | string {
   return pattern;
 }
 
-/** 점 라벨 — 마커 아래에 붙는다. */
 /**
- * 꺼진 객체의 도형 어휘 (ADR-068 · 시안 회신 B) — **회색 + 점선 + 라벨 글자**.
+ * Shape vocabulary of a disabled object (ADR-068): grey + dashed + a label word.
  *
- * 편집기 설계값 꺼짐과 관제 임시 꺼짐이 **같은 도형**인 이유: 현장에서 읽어야 하는
- * 것은 「지금 이 링크를 쓰는가」이고, 같은 뜻에 두 도형을 두면 둘 다 못 읽힌다.
- * 임시임은 **자리가 말한다** — 팝업의 「설계값으로 되돌리기」, 「지금 꺼진 것」 목록의
- * 누가 · 언제.
+ * The editor's design-time off and the fleet view's temporary off share one shape: what the site
+ * must read is whether this link is in use now, and two shapes for one meaning make both
+ * unreadable. That it is temporary is told by where it appears: the popup's revert-to-design
+ * action and the list of what is off now, with who and when.
  *
- * 실시간 상태색과 겹칠 걱정이 없는 이유: 꺼진 객체는 실시간 상태를 가질 수 없다.
- * 규칙이 빠진 영역은 점유될 수 없고, 포트가 빠진 설비는 사용 중일 수 없다. 그래서
- * 꺼짐이 실시간 갈래보다 **앞선다**.
+ * No clash with live state colours: a disabled object cannot have live state. A zone without its
+ * rules cannot be occupied, and equipment without its ports cannot be in use, so off takes
+ * precedence over the live branches.
  */
 const OFF_DASH = [5, 4];
 
-/** 꺼진 객체의 라벨 — 이름 뒤에 낱말을 붙인다(색만으로 말하지 않기, 규칙 19). */
+/** Label of a disabled object: the name followed by a word, so colour is not the only cue. */
 function offText(name: string | undefined, offLabel: string | undefined): string | undefined {
   if (!offLabel) return name;
   return name ? `${name} (${offLabel})` : `(${offLabel})`;
 }
 
+/** Point label, placed below the marker. */
 function pointLabel(text: string | undefined, color: string, offsetY = 16): Text | undefined {
   return text
     ? new Text({ text, font: SMALL_LABEL_FONT, fill: new Fill({ color }), offsetY })
@@ -392,12 +401,12 @@ function pointLabel(text: string | undefined, color: string, offsetY = 16): Text
 }
 
 /**
- * 로봇 마커 = 상태색 원판 + 헤딩 화살촉 (시안 `AppShell.dc.html` `navArrow` 원문).
+ * Robot marker = status-coloured disc + heading arrow (the mockup's `navArrow` shape).
  *
- * SVG `Icon` 인 이유: `RegularShape` 로는 오목 다각형을 못 만든다. 캔버스가 아니라
- * data URI 인 이유: OL `IconImage` 캐시가 `src` 문자열로 키를 잡아서, 캔버스를
- * 넘기면 로봇마다 프레임마다 이미지가 새로 생긴다. width/height 를 명시하는
- * 이유: 고유 크기가 없으면 브라우저가 300×150 으로 래스터화한다.
+ * An SVG `Icon` because `RegularShape` cannot draw a concave polygon. A data URI rather than a
+ * canvas because OL's `IconImage` cache keys on the `src` string, and a canvas would create a new
+ * image per robot per frame. Width and height are explicit because without an intrinsic size the
+ * browser rasterises at 300×150.
  */
 const ROBOT_ARROW_PATH =
   'M12 3.4 19.6 20.6a.6.6 0 0 1-.83.75L12 17.9l-6.77 3.45a.6.6 0 0 1-.83-.75z';
@@ -408,9 +417,9 @@ const ROBOT_ARROW_SRC = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(
 )}`;
 
 /**
- * 원판 아이콘 — 상태색 채움 + 흰 테두리 + 그림자, 선택 시 바깥 후광 링.
- * 그림자·링은 `CircleStyle` 로 못 그려(CSS box-shadow 문법) SVG 로 그린다.
- * 격자는 44 로 고정하고 반지름만 바꾼다 — 배율이 하나여야 앵커가 안 어긋난다.
+ * Disc icon: status-colour fill, white edge and shadow, plus an outer halo ring when selected.
+ * Shadow and ring cannot be drawn with `CircleStyle`, so this is SVG. The grid is fixed at 44 and
+ * only the radius changes: one scale keeps the anchor aligned.
  */
 const ROBOT_DISC_GRID = 44;
 const discSrcCache = new Map<string, string>();
@@ -419,7 +428,7 @@ function robotDiscSrc(
   edge: string,
   ring: string | null,
   radius: number,
-  /** 꺼진 로봇의 점선 테두리 (ADR-068) — 색 말고도 가르는 단서(규칙 19). */
+  /** Dashed edge for an out-of-service robot (ADR-068), a cue besides colour. */
   dashed = false,
 ): string {
   const key = `${fill}|${edge}|${ring ?? ''}|${radius}|${dashed ? 'd' : ''}`;
@@ -484,7 +493,8 @@ export default function LayoutCanvas({
   const theme = useTheme();
   const containerRef = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<OlMap | null>(null);
-  // 레이어 순서 = 배열 순서: 배경 → 존 → 링크 → 노드 → 앵커 → 설비 → 로봇 → 핸들 → 측정.
+  // Sources. The layer stack order is set where the map is built: background → zones → links →
+  // nodes → ports → equipment → route → robots → handles → measure.
   const sourcesRef = useRef<{
     background: VectorSource;
     zones: VectorSource;
@@ -505,21 +515,21 @@ export default function LayoutCanvas({
   const overviewTileLayerRef = useRef<TileLayer<TileImage> | null>(null);
   const popupRef = useRef<HTMLDivElement | null>(null);
   const popupOverlayRef = useRef<Overlay | null>(null);
-  // 로봇 마커는 5 Hz 로 갱신된다 — 매 틱 clear/add 하면 OL 이 피처를 통째로
-  // 다시 만든다. id 로 붙잡아 두고 좌표만 옮긴다.
+  // Robot markers update at 5 Hz; clearing and re-adding every tick makes OL rebuild the features.
+  // Keep them by id and move only the coordinates.
   const robotFeaturesRef = useRef<Map<string, Feature>>(new Map());
-  // 캐시가 어느 소스에 딸린 것인지 — 지도가 재생성되면 소스가 바뀐다.
+  // The source the cache belongs to; the source changes when the map is rebuilt.
   const robotSourceRef = useRef<VectorSource | null>(null);
-  // 존 점유·설비 상태도 5 Hz 다 — 스타일 함수가 ref 로 읽고, 바뀌면 다시
-  // 칠하라고만 알린다(로봇 마커와 같은 이유).
+  // Zone occupancy and equipment state also arrive at 5 Hz: style functions read them through refs,
+  // and a change only requests a repaint (same reason as the robot markers).
   const zoneStatesRef = useRef<Record<string, ZoneOccupancy> | undefined>(zoneStates);
   const enabledOfRef = useRef<EnabledResolver | undefined>(enabledOf);
   const equipmentStatesRef = useRef<Record<string, EquipmentLiveState> | undefined>(
     equipmentStates,
   );
 
-  // 링크 도구의 진행 상태(시작 노드). React 상태가 아니라 ref 다 — 렌더에
-  // 영향을 주는 건 노드 스타일뿐이라, 바뀔 때 노드 레이어만 다시 칠하게 한다.
+  // Link tool progress (start node). A ref, not React state: only node styles depend on it, so a
+  // change repaints just the node layer.
   const pendingLinkRef = useRef<string | null>(null);
   const setPendingLink = useCallback((id: string | null) => {
     if (pendingLinkRef.current === id) return;
@@ -527,8 +537,9 @@ export default function LayoutCanvas({
     layersRef.current?.nodes.changed();
   }, []);
 
-  // 지도는 마운트당 1회 만들고, 이후 변화는 ref 를 통해 읽는다. 렌더 중 ref
-  // 쓰기는 concurrent 렌더에서 찢어지므로 대입은 전부 커밋 후 effect 에서 한다.
+  // The map is built once per mount (and per extent), and later changes are read through refs.
+  // Writing refs during render tears under concurrent rendering, so all assignments happen in a
+  // post-commit effect.
   const docRef = useRef(doc);
   const selectedRef = useRef(selection);
   const toolRef = useRef(tool);
@@ -604,31 +615,31 @@ export default function LayoutCanvas({
     layersRef.current = overlayLayers;
 
     const resolutions = pyramidResolutions(extent);
-    // 해상도 계단·타일 그리드는 **진짜 현장 범위**에 붙어 있어야 배경과 어긋나지
-    // 않는다. 여백은 뷰 제약에만 준다.
+    // The resolution steps and tile grid must stay tied to the real site extent or they drift from
+    // the background. The margin goes only to the view constraint.
     const viewExtent = paddedExtent(extent);
-    // 배경 타일은 항상 최하단에 둔다. 소스는 발행된 버전이 있을 때만 채운다.
+    // Background tiles always sit at the bottom. The source is set only when a published version
+    // exists.
     const tileLayer = new TileLayer<TileImage>({ className: 'probe-background-tiles' });
     tileLayerRef.current = tileLayer;
     const overviewTileLayer = new TileLayer<TileImage>();
     overviewTileLayerRef.current = overviewTileLayer;
     const placeholderLayer = new VectorLayer({ source: sources.background });
     placeholderLayerRef.current = placeholderLayer;
-    // 로봇은 오버레이 위, 편집 핸들 아래 — 편집 중 핸들을 가리지 않는다.
+    // Robots above the overlay, below the edit handles, so they never hide handles while editing.
     const robotLayer = new VectorLayer({ source: sources.robots });
     robotLayerRef.current = robotLayer;
-    // 계획 경로·궤적 (B11) — 설비 위, 로봇 아래: 경로는 마커의 배경 문맥이다.
+    // Planned route and trail: above equipment, below robots, since the route is the markers' context.
     const routeLayer = new VectorLayer({ source: sources.route });
 
-    // 미니맵 (ui_spec §4.1) — 좌하단, 뷰포트 사각형 드래그로 이동.
+    // Minimap, bottom-left; drag the viewport box to move.
     //
-    // 접기/펼치기 토글을 둔다 (이월 A6): 좌하단 고정이라 원점 부근의 로봇·팝업과
-    // 겹치는데, 겹침을 위치로 피하려 하면 어느 자리로 옮겨도 다른 대상과 겹친다.
-    // 지도 도구의 표준 관용구대로 **사용자가 치울 수 있게** 하고 그 선택을
-    // 기억한다.
-    // 미니맵은 항상 현장 전체를 본다. OL 기본은 조망 뷰를 본 지도 줌의 약 2.6배로
-    // 계속 다시 맞춰(`validateExtent_`/`resetExtent_`) 확대할수록 같이 확대된다.
-    // 사설 메서드를 덮는 대신 허용 해상도를 값 하나로 제약해 고정한다.
+    // It has a collapse toggle: fixed bottom-left, it overlaps robots and popups near the origin, and
+    // any other position would overlap something else. Following the usual map tool idiom, the user
+    // can put it away and the choice is remembered.
+    // The minimap always shows the whole site. By default OL keeps refitting the overview to about
+    // 2.6× the main map's zoom (`validateExtent_` / `resetExtent_`), so it zooms in along with the
+    // map. Rather than overriding private methods, the allowed resolutions are pinned to one value.
     const minimapFitResolution = Math.max(
       (viewExtent[2] - viewExtent[0]) / (MINIMAP_SIZE.width - MINIMAP_INSET * 2),
       (viewExtent[3] - viewExtent[1]) / (MINIMAP_SIZE.height - MINIMAP_INSET * 2),
@@ -636,12 +647,12 @@ export default function LayoutCanvas({
     const minimap = new OverviewMap({
       collapsed: readMinimapCollapsed(),
       collapsible: true,
-      // 화살표는 장식이다 — 버튼의 접근성 이름은 아래에서 `aria-label` 로 준다.
+      // The arrows are decoration; the button's accessible name is set below via `aria-label`.
       label: minimapChevron('»'),
       collapseLabel: minimapChevron('«'),
       tipLabel: MINIMAP_TIP_LABEL,
-      // 미니맵도 배경을 깔아야 "현장의 어디를 보고 있는지"가 읽힌다 —
-      // 존만 있으면 도면이 없는 현장에서는 빈 흰 상자가 된다.
+      // The minimap draws the background too, so it shows where on the site the view is; with zones
+      // only, a site without a drawing would be a blank box.
       layers: [
         overviewTileLayer,
         new VectorLayer({ source: sources.background }),
@@ -676,19 +687,19 @@ export default function LayoutCanvas({
       view: new View({
         projection,
         extent: viewExtent,
-        // `extent` 만 주면 OL 은 **뷰포트가 항상 현장으로 꽉 차야 한다**고 보고
-        // 해상도 상한을 짧은 변에 맞춰 잘라 버린다(10×6 m 현장에서 상한이
-        // 6/높이가 됐다). 그러면 긴 변의 양 끝은 어떤 줌에서도 볼 수 없고,
-        // 원점에 선 로봇이 영영 화면 밖에 남는다. 전체 조망을 허용한다.
+        // With only `extent`, OL assumes the viewport must always be filled by the site and caps the
+        // resolution at the short side (on a 10×6 m site the cap became 6/height). The ends of the long
+        // side are then unreachable at any zoom and a robot at the origin stays off screen. Allow a full
+        // overview.
         showFullExtent: true,
-        // extent 제약을 **중심에만** 건다 (#119). 기본 제약의 최대 축소는
-        // "extent 가 뷰포트에 정확히 참"인데 그 계산이 padding(아래 참조)을
-        // 모른다 — fit 이 무엇을 설정하든 그 클램프가 덮어써서, 하단
-        // 오버레이(되감기 바)가 덮는 88px 뒤까지 '화면'으로 치고 현장 남쪽을
-        // 바 밑에 깔았다. 중심만 묶으면 해상도는 fit(계단 선택)이 정한다.
+        // Constrain only the centre to the extent. The default constraint's maximum zoom-out is "extent
+        // exactly fills the viewport", and that calculation ignores the padding below: whatever fit set,
+        // the clamp overrode it, treated the 88 px under the bottom overlay (rewind bar) as screen and put
+        // the south of the site under the bar. With only the centre constrained, fit decides the
+        // resolution.
         constrainOnlyCenter: true,
-        // 가림·여백의 중심 보정 — setCenter/제약이 좌표를 **가려지지 않은
-        // 영역의 가운데**에 세운다.
+        // Centre correction for occlusion and margin: setCenter and the constraints put a coordinate at
+        // the centre of the unoccluded area.
         padding: [
           FIT_MARGIN_PX,
           FIT_MARGIN_PX,
@@ -702,25 +713,25 @@ export default function LayoutCanvas({
     });
     mapRef.current = map;
 
-    // E2E 전용 훅(vite dev 에서만 존재, 프로덕션 빌드에는 없다) — 브라우저
-    // 테스트가 월드→화면 변환과 오버레이 기하를 읽을 길이 없으면 "읽기 전용에서
-    // 캔버스 Modify 가 붙지 않는다"를 검증할 수 없다(#105 이월).
+    // E2E-only hook (present in the vite dev build, absent from production builds). Browser tests
+    // need world-to-screen conversion and overlay geometry to verify that `Modify` is not attached
+    // in read-only mode.
     if (import.meta.env.DEV) {
       (window as unknown as { __probeLayoutTest?: unknown }).__probeLayoutTest = {
         map,
         zones: sources.zones,
-        // B11 — 관제 E2E 가 캔버스에 실제로 얹힌 경로/로봇 피처를 셀 수 있게.
+        // Lets fleet E2E count the route and robot features actually on the canvas.
         route: sources.route,
         robots: sources.robots,
       };
     }
 
-    // 미니맵 토글의 지속 + 접근성. OL 은 접힘 상태를 **이벤트로 알리지 않으므로**
-    // (`handleToggle_` 은 사설 필드만 뒤집는다) 버튼 클릭을 직접 듣는다. OL 자신의
-    // 클릭 리스너는 생성자에서 먼저 등록됐고 같은 대상·같은 단계라 우리 것보다
-    // 앞서 돈다 — 여기 도달했을 때 `getCollapsed()` 는 이미 새 상태다.
-    // 버튼은 컨트롤 요소의 **직계 자식**이다(OverviewMap 생성자). `control.element`
-    // 는 OL 타입에서 protected 라 DOM 으로 찾는다.
+    // Minimap toggle persistence and accessibility. OL emits no event for collapsing (`handleToggle_`
+    // only flips a private field), so listen to the button click directly. OL's own click listener
+    // was registered first, in the constructor, on the same target and phase, so it runs before ours:
+    // `getCollapsed()` already returns the new state here.
+    // The button is a direct child of the control element (OverviewMap constructor); `control.element`
+    // is protected in OL's types, so it is found through the DOM.
     const minimapButton = container.querySelector<HTMLButtonElement>(
       '.ol-overviewmap > button',
     );
@@ -740,12 +751,12 @@ export default function LayoutCanvas({
     minimapButton?.addEventListener('click', onMinimapToggle);
     syncMinimapButton();
 
-    // 빈 곳 클릭 → 그 지점으로 이동. OL 기본은 뷰포트 상자 드래그뿐이다.
+    // Clicking empty space jumps there. OL by default only supports dragging the viewport box.
     const minimapCanvasArea = container.querySelector<HTMLElement>(
       '.ol-overviewmap .ol-overviewmap-map',
     );
     const onMinimapJump = (event: PointerEvent) => {
-      // 상자 위 클릭은 OL 드래그 경로에 맡긴다 — 가로채면 드래그가 점프가 된다.
+      // Clicks on the box go to OL's drag handling; intercepting them would turn a drag into a jump.
       if (!(event.target instanceof Element) || event.target.closest('.ol-overviewmap-box')) {
         return;
       }
@@ -760,9 +771,9 @@ export default function LayoutCanvas({
     };
     minimapCanvasArea?.addEventListener('pointerdown', onMinimapJump);
 
-    // 팝업은 OL Overlay 가 위치를 잡는다 — 팬/줌/로봇 이동에 React 를 끌어들이지
-    // 않고 대상에 붙어 있다. `stopEvent` 로 팝업 안 클릭이 지도 클릭(=선택 해제)
-    // 으로 새지 않게 한다.
+    // OL `Overlay` positions the popup, so it stays on its target through pan, zoom and robot moves
+    // without involving React. `stopEvent` keeps clicks inside the popup from leaking into a map click
+    // (which would clear the selection).
     if (popupRef.current) {
       const overlay = new Overlay({
         element: popupRef.current,
@@ -778,15 +789,14 @@ export default function LayoutCanvas({
     const leave = () => handlersRef.current.onPointerMove?.(undefined);
     container.addEventListener('mouseleave', leave);
 
-    // `click` 이 아니라 `singleclick` 이다: 그리기를 끝내는 더블클릭도 뒤에
-    // click 을 하나 남기는데, 그 시점엔 새 피처가 아직 없어 "빈 곳 클릭"으로
-    // 읽히고 방금 선택한 것을 도로 해제해 버린다. `singleclick` 은 더블클릭이
-    // 뒤따르면 발화하지 않으므로 타이머 없이 이 경합이 사라진다.
+    // `singleclick`, not `click`: the double click that finishes a drawing leaves a trailing click; at
+    // that moment the new feature does not exist yet, so it reads as an empty-space click and clears
+    // the selection just made. `singleclick` does not fire when a double click follows, which removes
+    // the race without a timer.
     map.on('singleclick', (event) => {
-      // 좌표 찍기가 켜져 있으면 그것이 최우선이다 (#113 A4-b). 아래의 로봇
-      // 히트테스트보다 먼저 가로채야 한다 — 초기 위치를 찍으려는 지점에
-      // 마침 (0,0) 에 몰려 있는 로봇이 겹쳐 있으면, 위치를 찍는 대신 그
-      // 로봇이 선택되어 제스처가 조용히 취소된다.
+      // Point picking comes first. It must beat the robot hit test below: if robots crowded at (0,0)
+      // overlap the spot being picked, that robot would be selected instead and the gesture silently
+      // cancelled.
       if (pickPointRef.current) {
         const [x, y] = event.coordinate;
         handlersRef.current.onPickPoint?.(x, y);
@@ -794,9 +804,9 @@ export default function LayoutCanvas({
       }
       const activeTool = toolRef.current;
       if (activeTool === 'port') {
-        // 포트는 좌표가 아니라 **접점 노드**에 붙는다 — 노드를 눌러 그 스택에
-        // 한 단을 더한다. 빈 곳 클릭은 아무 일도 하지 않는다(좌표만 있는 포트를
-        // 만들면 라우터가 닿을 수 없는 자리가 생긴다).
+        // Ports attach to a contact node, not a coordinate: clicking a node adds a level to its stack.
+        // Clicking empty space does nothing (a coordinate-only port would be a place the router cannot
+        // reach).
         const hit = map.forEachFeatureAtPixel(
           event.pixel,
           (feature) =>
@@ -807,7 +817,7 @@ export default function LayoutCanvas({
         return;
       }
       if (activeTool === 'link') {
-        // 노드 → 노드 클릭으로 연결. 노드 밖 클릭은 진행 상태 취소.
+        // Node → node clicks make a link. A click off any node cancels the pending start.
         const hit = map.forEachFeatureAtPixel(
           event.pixel,
           (feature) => (feature.get('featureKind') === 'node' ? (feature.get('featureId') as string) : undefined),
@@ -823,8 +833,8 @@ export default function LayoutCanvas({
         return;
       }
       if (activeTool !== 'select') return;
-      // 로봇을 먼저 본다 — 존 위에 서 있는 로봇을 클릭하면 존이 아니라 로봇이
-      // 잡혀야 한다(관제에서 클릭 대상은 거의 항상 로봇이다).
+      // Robots are checked first: clicking a robot standing on a zone must pick the robot (in the fleet
+      // view the target is almost always a robot).
       const robotHit = map.forEachFeatureAtPixel(
         event.pixel,
         (feature) =>
@@ -852,24 +862,23 @@ export default function LayoutCanvas({
       if (!hit) handlersRef.current.onSelectRobot?.(null);
     });
 
-    // 컨테이너 크기가 바뀌면 OL 에 알려야 한다. 안 알리면 캔버스가 옛 크기를
-    // 유지한 채 늘어나고, **화면 좌표와 현장 좌표의 대응이 어긋난다** — 보이는
-    // 자리를 클릭해도 다른 곳이 잡힌다(관제에서 접이식 패널을 펼치면 맵 높이가
-    // 바뀌는데, 그 뒤로 로봇 클릭이 먹지 않았다).
+    // OL must be told when the container size changes. Otherwise the canvas keeps its old size while
+    // stretched, and screen and site coordinates drift apart: clicking a visible spot hits another
+    // (after a collapsible panel changed the map height, robot clicks stopped working).
     //
-    // 첫 크기를 아는 순간 현장 전체가 담기게 맞춘다. 초기 줌을 상수로 두면
-    // 현장 규모와 창 크기에 따라 아무 데나 걸리고, 실제로 10 m 현장이 7.4 m 만
-    // 보여 원점의 로봇이 화면 밖이었다(#110).
+    // Fit the whole site as soon as the first size is known. A constant initial zoom lands anywhere
+    // depending on site and window size (a 10 m site showed only 7.4 m, leaving the origin robot off
+    // screen).
     let fitted = false;
     const fitToExtent = () => {
       const size = map.getSize();
       if (!size || size[0] === 0 || size[1] === 0) return false;
       const view = map.getView();
-      // 가림(되감기 바)·여백을 뺀 영역에 **정확히** 맞춘다. 계단(fitResolution)
-      // 을 쓰지 않는 이유: 피라미드는 반씩 건너뛰어서, 다음 계단이 걸리면 현장이
-      // 화면의 절반만 쓴다 — 종전에도 표시 해상도는 extent 클램프가 정한 임의
-      // 값이었으므로 타일 선명도 손실은 새로 생기는 것이 아니다. 중심 보정은
-      // padding 이 한다(setCenter 는 가려지지 않은 영역의 가운데에 세운다).
+      // Fit exactly into the area left after occlusion (rewind bar) and margins. Pyramid steps
+      // (`fitResolution`) are not used: they halve at each level, so landing on the next step can leave
+      // the site using half the screen. The displayed resolution was never a pyramid step anyway (the
+      // extent clamp picked it), so no tile sharpness is lost. Padding handles the centre correction
+      // (setCenter centres in the unoccluded area).
       const usable: [number, number] = [
         Math.max(1, size[0] - FIT_MARGIN_PX * 2),
         Math.max(1, size[1] - bottomClearance - FIT_MARGIN_PX * 2),
@@ -889,8 +898,8 @@ export default function LayoutCanvas({
     resizeObserver.observe(container);
     fitted = fitToExtent();
 
-    // 줌 단계는 피라미드 계단이라 배율이 아니라 **레벨**로 움직인다. 현재 줌이
-    // 계단 사이(제약으로 끼인 값)일 수 있어 반올림 후 한 칸 옮긴다.
+    // Zoom moves in pyramid levels rather than by a factor. The current zoom may sit between steps
+    // (squeezed by constraints), so round, then move one level.
     const stepZoom = (delta: number) => {
       const view = map.getView();
       const zoom = view.getZoom();
@@ -915,8 +924,8 @@ export default function LayoutCanvas({
 
     return () => {
       handlersRef.current.onViewReady?.(null);
-      // Overlay 를 떼어 두지 않으면 map.dispose() 가 팝업 DOM 을 들고 가고,
-      // React 가 나중에 같은 노드를 언마운트하려다 터진다.
+      // Remove the Overlay first: otherwise `map.dispose()` takes the popup DOM with it and React later
+      // crashes unmounting the same node.
       if (popupOverlayRef.current) {
         map.removeOverlay(popupOverlayRef.current);
         popupOverlayRef.current = null;
@@ -934,12 +943,12 @@ export default function LayoutCanvas({
         delete (window as unknown as { __probeLayoutTest?: unknown }).__probeLayoutTest;
       }
     };
-    // bottomClearance 는 뷰별 상수(관제 88, 편집기 0)라 변경으로 지도를
-    // 재생성할 일이 없다 — 의존성에 넣으면 값 하나에 지도가 통째로 리셋된다.
+    // `bottomClearance` is a per-view constant (88 in the fleet view, 0 in the editor), so it never
+    // needs a map rebuild; as a dependency, one value change would reset the whole map.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [extent, setPendingLink]);
 
-  // 발행된 배경 버전의 타일 (ADR-028).
+  // Tiles of the published background version (ADR-028).
   useEffect(() => {
     const layer = tileLayerRef.current;
     const overview = overviewTileLayerRef.current;
@@ -951,16 +960,16 @@ export default function LayoutCanvas({
     }
 
     const { mapId, versionId, maxZoom } = backgroundTiles;
-    // 그리드 깊이는 **서버가 실제로 렌더한 레벨**까지다 — 그보다 깊은 줌에서는
-    // OL 이 마지막 레벨을 확대해 쓰고, 존재하지 않는 레벨을 요청하지 않는다
-    // (서버는 그런 요청에도 투명 타일을 주지만 왕복이 낭비다).
+    // The grid stops at the level the server actually rendered: deeper zooms upscale the last level
+    // instead of requesting levels that do not exist (the server would answer those with transparent
+    // tiles, a wasted round trip).
     const source = new TileImage({
       projection: createMapProjection(extent),
       tileGrid: createMapTileGrid(extent, maxZoom),
       tileUrlFunction: ([z, x, y]) =>
         `/maps/${mapId}/versions/${versionId}/tiles/${z}/${x}/${y}`,
-      // 타일은 인증 뒤에 있다 — `<img src>` 로는 Bearer 를 못 싣는다. 직접
-      // fetch 해서 objectURL 로 넘기고, 로드가 끝나면 즉시 회수한다.
+      // Tiles are behind auth, and `<img src>` cannot carry a Bearer token. Fetch them directly, hand
+      // over an object URL and revoke it once loaded.
       tileLoadFunction: (tile, src) => {
         const image = (tile as ImageTile).getImage() as HTMLImageElement;
         void apiClient
@@ -975,7 +984,7 @@ export default function LayoutCanvas({
       },
     });
     layer.setSource(source);
-    // 같은 소스를 공유한다 — 타일 캐시와 요청이 한 벌로 유지된다.
+    // Both layers share one source, so the tile cache and requests stay single.
     overview?.setSource(source);
     return () => {
       layer.setSource(null);
@@ -984,7 +993,7 @@ export default function LayoutCanvas({
     };
   }, [backgroundTiles, extent]);
 
-  // 배경 플레이스홀더 — 아직 임포트되지 않은 배경에서만 보인다.
+  // Background placeholder, visible only for a background not imported yet.
   useEffect(() => {
     const map = mapRef.current;
     const source = sourcesRef.current?.background;
@@ -1036,16 +1045,16 @@ export default function LayoutCanvas({
     );
   }, [backgroundTiles, extent, theme.palette.mode]);
 
-  // 실시간 로봇 마커 — 5 Hz 갱신이라 피처를 재사용하고 좌표만 옮긴다.
+  // Live robot markers: updated at 5 Hz, so features are reused and only coordinates move.
   useEffect(() => {
     const source = sourcesRef.current?.robots;
     const layer = robotLayerRef.current;
     if (!source || !layer) return;
     const features = robotFeaturesRef.current;
 
-    // 배경이 도착하면 extent 가 바뀌고 지도가 통째로 재생성된다 — 그때 소스도
-    // 새 것이 된다. 캐시를 그대로 두면 재사용 분기가 **옛 소스에 딸린 피처**를
-    // 고쳐 새 지도에는 아무것도 추가되지 않는다(마커가 전부 사라진다).
+    // When the background arrives the extent changes and the map is rebuilt with new sources. A stale
+    // cache would make the reuse branch edit features of the old source, adding nothing to the new
+    // map (all markers vanish).
     if (robotSourceRef.current !== source) {
       robotSourceRef.current = source;
       features.clear();
@@ -1076,39 +1085,38 @@ export default function LayoutCanvas({
       features.set(robot.robotId, feature);
       source.addFeature(feature);
     }
-    // 사라진 로봇은 걷어낸다 — 남겨두면 마지막 위치에 유령이 선다.
+    // Remove robots that disappeared; otherwise a ghost stays at their last position.
     for (const [robotId, feature] of features) {
       if (seen.has(robotId)) continue;
       source.removeFeature(feature);
       features.delete(robotId);
     }
-  // extent 는 지도 재생성 트리거다 — WS 프레임이 없어도(시드만 있는 로봇) 재생성
-  // 직후 한 번은 다시 얹어야 한다.
+  // `extent` triggers a map rebuild: markers must be re-added right after it, even without a new WS
+  // frame (robots with only a seed pose).
   }, [robots, extent]);
 
-  // 로봇 마커 스타일 — 상태별 색 + 방향 삼각형. 선택은 링으로 표시한다.
+  // Robot marker style: status colour and heading arrow; selection shows as a ring.
   //
-  // `extent` 가 deps 에 있는 이유: 배경이 도착해 extent 가 바뀌면 지도가 통째로
-  // 재생성되고 **레이어도 새 객체가 된다**. 스타일은 옛 레이어에 붙어 있으므로
-  // 다시 걸어 주지 않으면 새 레이어는 스타일이 없는 채로 남고, OL 기본 스타일
-  // (파란 점)이 대신 그려진다 — 상태색·방향·라벨·선택 링이 전부 사라진다.
-  // 아래 가시성/오버레이 스타일 효과도 같은 이유로 extent 를 문다.
+  // `extent` is a dependency because a new extent rebuilds the map and its layers are new objects.
+  // The style was set on the old layer; without setting it again the new layer has no style and
+  // OL's default (blue dot) is drawn, losing status colour, heading, label and the selection ring.
+  // The visibility and overlay style effects below depend on `extent` for the same reason.
   useEffect(() => {
     const layer = robotLayerRef.current;
     if (!layer) return;
     layer.setStyle((feature) => {
       const marker = feature.get('marker') as RobotMarker | undefined;
       if (!marker) return undefined;
-      // 꺼 둔 로봇은 회색으로 덮는다 (ADR-068) — 상태를 **지우지 않고**(로스터는
-      // 여전히 Working 이라고 말한다) 맵에서만 「지금 새 작업을 받지 않는다」를
-      // 앞세운다. 그 판단은 맵에서 해야 하는 판단이기 때문이다.
+      // An out-of-service robot is drawn grey (ADR-068). The status is not erased (the roster still says
+      // Working); only the map puts "takes no new work now" first, because that is a judgement made on
+      // the map.
       const offDuty = marker.inService === false;
       const base = offDuty ? theme.palette.text.disabled : statusColor(theme, marker.status);
-      // 시드 pose 는 "아직 실측이 없다"는 뜻이라 반투명으로 낮춰 그린다.
+      // A seed pose means "not measured yet", so it is drawn translucent.
       const color = marker.source === 'seed' ? alpha(base, 0.45) : base;
       const selected = selectedRobotId === marker.robotId;
       const dark = theme.palette.mode === 'dark';
-      // 치수·색 전부 시안 원문.
+      // All sizes and colours follow the mockup.
       const discSize = selected ? 26 : 21;
       const arrowSize = selected ? 15 : 12;
       const discSrc = robotDiscSrc(
@@ -1120,7 +1128,7 @@ export default function LayoutCanvas({
       );
       return [
         new Style({
-          // 격자를 2배로 래스터화했으므로 1 격자단위 = 1 CSS px.
+          // The grid was rasterised at 2×, so one grid unit = one CSS px.
           image: new Icon({ src: discSrc, scale: 0.5, declutterMode: 'obstacle' }),
           text: pointLabel(
             offDuty ? offText(marker.label, offLabel) : marker.label,
@@ -1132,7 +1140,7 @@ export default function LayoutCanvas({
           image: new Icon({
             src: ROBOT_ARROW_SRC,
             scale: arrowSize / ROBOT_ARROW_INTRINSIC,
-            // theta 는 수학 CCW, Icon rotation 은 시계방향 + 도형이 북향.
+            // `theta` is math CCW; Icon rotation is clockwise with the shape pointing north.
             rotation: Math.PI / 2 - marker.theta,
             rotateWithView: true,
             declutterMode: 'none',
@@ -1141,11 +1149,12 @@ export default function LayoutCanvas({
       ];
     });
     layer.changed();
-    // offLabel — 로케일이 바뀌면 꺼진 로봇의 라벨 글자를 다시 그려야 한다.
+    // `offLabel`: when the locale changes, the label word of disabled robots must be redrawn.
   }, [selectedRobotId, theme, extent, offLabel]);
 
-  // 관제는 점 라벨(노드 · 설비 · 로봇)끼리 겹치면 비켜 그린다 — 기호는 늘 그리고 라벨만 빠진다. 로봇 원판은
-  // 장애물이라 그 위에 다른 라벨이 앉지 않는다. 영역 이름은 늘 선다. 편집기는 전부 보여야 하므로 끈다.
+  // In the fleet view, overlapping point labels (nodes, equipment, robots) are decluttered: symbols
+  // are always drawn and only labels drop out. Robot discs are obstacles, so no other label lands
+  // on them. Zone names always show. The editor must show everything, so decluttering is off there.
   useEffect(() => {
     const layers = layersRef.current;
     const robotLayer = robotLayerRef.current;
@@ -1154,8 +1163,8 @@ export default function LayoutCanvas({
     for (const layer of [layers.nodes, layers.equipments, robotLayer]) layer.setDeclutter(group);
   }, [subdued, extent]);
 
-  // 계획 경로(점선 + 방향 표식 + 목적지 링) · 이동 궤적(실선, 꼬리 페이드) —
-  // 선택 로봇에만 (B11). 색은 마커와 같은 상태색 — 한 몸으로 읽혀야 한다.
+  // Planned route (dashed + direction marks + destination ring) and trail (solid, fading tail), for
+  // the selected robot only. Same status colour as its marker, so they read as one.
   useEffect(() => {
     const source = sourcesRef.current?.route;
     if (!source) return;
@@ -1164,8 +1173,8 @@ export default function LayoutCanvas({
     const color = statusColor(theme, marker?.status ?? null);
 
     if (trailLine && trailLine.length > 1) {
-      // OL 스트로크는 그라데이션이 없다 — 세그먼트별 투명도로 페이드를 근사한다.
-      // 배열은 과거→현재 순서라 뒤로 갈수록 진해진다.
+      // OL strokes have no gradients; per-segment opacity approximates the fade. The array runs past →
+      // present, so opacity grows toward the end.
       const feature = new Feature(new LineString(trailLine));
       const segments = trailLine.length - 1;
       feature.setStyle(
@@ -1197,7 +1206,7 @@ export default function LayoutCanvas({
           }),
         }),
       ];
-      // 진행 방향 표식 — 각 구간 55% 지점, 밝은 원판 위 화살촉(시안 문법).
+      // Direction marks at 55 % of each segment: an arrowhead on a light disc.
       routeLine.slice(0, -1).forEach((p, i) => {
         const q = routeLine[i + 1];
         const at: [number, number] = [p[0] + (q[0] - p[0]) * 0.55, p[1] + (q[1] - p[1]) * 0.55];
@@ -1221,7 +1230,7 @@ export default function LayoutCanvas({
           }),
         );
       });
-      // 목적지 링 — 점선 원. 경로의 끝이 어디인지가 이 레이어의 결론이다.
+      // Destination ring, a dashed circle: where the route ends is what this layer is for.
       styles.push(
         new Style({
           geometry: new Point(routeLine[routeLine.length - 1]),
@@ -1231,8 +1240,8 @@ export default function LayoutCanvas({
           }),
         }),
       );
-      // 그 링의 이름표(시안 `destChip`). 도면 위라 글씨만 두면 안 읽혀 배경을 깐다 —
-      // 경로와 같은 색이라 어느 경로의 끝인지가 색으로도 이어진다.
+      // The ring's name tag (the mockup's `destChip`). Plain text is unreadable on the drawing, so it
+      // gets a background in the route colour, which also ties the tag to its route.
       if (routeDestLabel) {
         styles.push(
           new Style({
@@ -1253,7 +1262,7 @@ export default function LayoutCanvas({
     }
   }, [routeLine, routeDestLabel, trailLine, robots, selectedRobotId, theme, extent]);
 
-  // 존 점유·설비 상태는 5 Hz — ref 에 담고 다시 칠하라고만 알린다.
+  // Zone occupancy and equipment state arrive at 5 Hz: store them in refs and only request a repaint.
   useEffect(() => {
     zoneStatesRef.current = zoneStates;
     equipmentStatesRef.current = equipmentStates;
@@ -1261,20 +1270,20 @@ export default function LayoutCanvas({
     layersRef.current?.equipments.changed();
   }, [zoneStates, equipmentStates, extent]);
 
-  // 실효 「사용」 판정도 ref 로 든다 (ADR-068). 부르는 쪽이 렌더마다 새 클로저를
-  // 넘기므로 스타일 효과의 의존 배열에 그대로 넣으면 5 Hz 프레임마다 다섯 레이어를
-  // 다시 칠한다. 대신 **판정이 바뀌었을 때만** 다시 칠하라고 알린다.
+  // The effective enabled verdict is held in a ref too (ADR-068), so style functions read the latest
+  // one, and a repaint is requested only when the verdict function changes. Callers memoize it: a
+  // new closure per render would repaint every layer on every 5 Hz frame.
   useEffect(() => {
     enabledOfRef.current = enabledOf;
     if (!layersRef.current) return;
     (Object.values(layersRef.current) as VectorLayer<VectorSource>[]).forEach((l) => l.changed());
   }, [enabledOf]);
 
-  // 팝업 위치 — 좌표가 없으면 Overlay 자체가 숨는다(내용은 그대로 둔다).
+  // Popup position; without a coordinate the Overlay hides (the content stays).
   //
-  // 붙는 방향은 대상이 화면 어디에 있느냐로 뒤집는다(시안 `popupLeft/popupTop`).
-  // 한 방향으로 고정하면 가장자리의 대상에서 팝업이 캔버스 밖으로 잘려 나가고,
-  // 하필 가장자리(원점·벽면 도킹)가 자주 들여다보는 자리다.
+  // The side it attaches to flips with where the target is on screen (the mockup's
+  // `popupLeft/popupTop`). A fixed side clips the popup off the canvas for targets near the edge,
+  // and the edges (origin, wall docks) are exactly where people look often.
   useEffect(() => {
     const overlay = popupOverlayRef.current;
     const map = mapRef.current;
@@ -1302,7 +1311,7 @@ export default function LayoutCanvas({
     overlay.setPosition(popupAt);
   }, [popupAt, extent]);
 
-  // 레이어 가시성 — 패널 토글을 그대로 반영한다.
+  // Layer visibility mirrors the panel toggles.
   useEffect(() => {
     const layers = layersRef.current;
     if (!layers) return;
@@ -1311,7 +1320,7 @@ export default function LayoutCanvas({
     );
   }, [visibility, extent]);
 
-  // 스타일 — 문서/선택을 ref 로 읽으므로 바뀌면 다시 칠하라고만 알린다.
+  // Styles read the document and selection through refs, so a change only requests a repaint.
   useEffect(() => {
     const layers = layersRef.current;
     if (!layers) return;
@@ -1319,7 +1328,7 @@ export default function LayoutCanvas({
     const selectedColor = theme.palette.primary.main;
     const isSelected = (kind: SelectionKind, id: string) => selectionHas(selectedRef.current, kind, id);
 
-    /** 이 객체를 지금 쓰는가 — 판정이 없으면 설계값 그대로. */
+    /** Whether this object is in use now; without a verdict, the design value. */
     const inUse = (kind: SelectionKind, id: string, design: boolean | undefined) => {
       const designed = design ?? true;
       return enabledOfRef.current?.(kind, id, designed) ?? designed;
@@ -1332,9 +1341,8 @@ export default function LayoutCanvas({
       const color = colors[zone.taxonomy];
       const selected = isSelected('zone', zone.id);
 
-      // 꺼진 영역은 **영역은 남고 규칙만 빠진다**(ADR-068 결정 4) — 그래서 지우지
-      // 않고 회색 점선으로 남긴다. 점유·예약보다 앞서는 이유는 규칙이 빠진 영역이
-      // 점유될 수 없기 때문이다.
+      // A disabled zone keeps the area and drops only its rules (ADR-068), so it stays, grey and
+      // dashed. It precedes occupancy and reservation because a zone without rules cannot be occupied.
       if (!inUse('zone', zone.id, zone.enabled)) {
         return new Style({
           fill: new Fill({ color: alpha(offColor, 0.08) }),
@@ -1357,7 +1365,7 @@ export default function LayoutCanvas({
         });
       }
 
-      // 실시간 점유 (B11, 관제) — 색 + 비색상 단서(사선 / 점선 테두리 / 칩).
+      // Live occupancy (fleet view): colour plus a non-colour cue (hatching, dashed border, chip).
       const live = zoneStatesRef.current?.[zone.id];
       if (live && !selected) {
         const occupied = live.kind === 'occupied';
@@ -1412,9 +1420,10 @@ export default function LayoutCanvas({
       });
     });
 
-    // 링크 — 선 + 방향 화살촉(도착 끝 가까이). 링크 하나 = 방향 하나(ADR-072) — 반대 방향 짝이
-    // 있으면 두 선이 진행 방향 오른쪽으로 비켜 선다(디자인 4차 질문 B · `linkDrawing`). 비킨 선이
-    // 곧 고르는 선이다 — OL 의 hit 검사는 스타일 기하를 그대로 쓰므로 짝의 둘이 따로 골라진다.
+    // Link: line plus direction arrowhead near the arrival end. One link = one direction (ADR-072);
+    // with a reverse partner both lines shift to the right of their direction (`linkDrawing`). The
+    // shifted line is also the hit line: OL hit detection uses the style geometry, so the two of a
+    // pair are picked separately.
     layers.links.setStyle((feature, resolution) => {
       const link = docRef.current.links.find((l) => l.id === feature.get('featureId'));
       if (!link) return undefined;
@@ -1429,9 +1438,8 @@ export default function LayoutCanvas({
       );
       const line = new LineString(drawing.line);
 
-      // 꺼진 링크는 통행만 막고 양 끝 노드는 남는다(ADR-068 결정 4). **화살표를
-      // 그리지 않는다** — 지나갈 수 없는 길에 진행 방향은 뜻이 없고, 그리면 갈 수
-      // 있다고 읽힌다.
+      // A disabled link only blocks traffic; both end nodes stay (ADR-068). No arrowhead: direction
+      // means nothing on a road that cannot be used, and drawing one would read as passable.
       if (!inUse('link', link.id, link.enabled)) {
         return new Style({
           geometry: line,
@@ -1443,7 +1451,8 @@ export default function LayoutCanvas({
         });
       }
 
-      // 관제(subdued)에서 그래프는 경로의 바닥 — 로봇·경로보다 옅어야 한다.
+      // In the fleet view (subdued) the graph is the floor under routes and must be fainter than robots
+      // and routes.
       const base = subdued ? alpha(theme.palette.info.main, 0.3) : theme.palette.info.main;
       const color = selected ? selectedColor : base;
       return [
@@ -1453,8 +1462,8 @@ export default function LayoutCanvas({
           image: new RegularShape({
             points: 3,
             radius: 7,
-            // RegularShape 의 rotation 은 시계방향, 좌표 각도는 반시계 —
-            // 삼각형 꼭짓점이 위(+90°)를 보므로 둘을 함께 보정한다.
+            // RegularShape rotation is clockwise and the coordinate angle counterclockwise; the triangle's tip
+            // points up (+90°), so both are corrected together.
             rotation: Math.PI / 2 - drawing.angle,
             fill: new Fill({ color }),
           }),
@@ -1468,9 +1477,8 @@ export default function LayoutCanvas({
       const selected = isSelected('node', node.id);
       const pending = pendingLinkRef.current === node.id;
 
-      // 꺼진 노드는 아무도 설 수 없는 자리다 — 제 링크와 제 포트를 함께 데려간다
-      // (ADR-068 결정 4). 맵에서는 그 노드만 회색 점선으로 서고, 링크·포트는 저마다
-      // 같은 판정을 받는다.
+      // A disabled node is a place nobody can stand, so its links and ports are unusable too (ADR-068).
+      // The map draws only the node grey and dashed; links and ports get their own verdicts.
       if (!inUse('node', node.id, node.enabled)) {
         const color = selected || pending ? selectedColor : offColor;
         return new Style({
@@ -1490,7 +1498,7 @@ export default function LayoutCanvas({
         image: new CircleStyle({
           declutterMode: 'none',
           radius: selected || pending ? 8 : subdued ? 5 : 6,
-          // 관제 톤: 캔버스색 채움 + 옅은 테두리(시안 문법 — 링 위의 작은 원).
+          // Fleet tone: canvas-colour fill with a light border (a small circle on the ring, per the mockup).
           fill: new Fill({
             color: subdued ? theme.palette.background.paper : alpha(color, 0.25),
           }),
@@ -1500,10 +1508,9 @@ export default function LayoutCanvas({
       });
     });
 
-    // 포트는 **자기 좌표로 그리지 않는다.** 다단 적재 랙의 1층·2층은 x·y 가 같아
-    // 따로 찍으면 겹치고, 흩어 놓으면 있지도 않은 자리에 그리게 된다. 그래서
-    // 지도는 접점 노드에 **개수 배지**만 얹고, 어느 단인지는 속성 패널이 말한다
-    // (Master #132).
+    // Ports are not drawn at their own coordinates. Levels 1 and 2 of a multi-level rack share x and
+    // y, so separate marks would overlap, and spreading them would draw places that do not exist.
+    // The map puts a count badge on the contact node and the property panel tells which level.
     layers.ports.setStyle((feature) => {
       const count = feature.get('portCount') as number | undefined;
       if (!count) return undefined;
@@ -1512,11 +1519,11 @@ export default function LayoutCanvas({
         (p) => p.node_id === nodeId && isSelected('port', p.id),
       );
 
-      // 배지 하나가 이 노드의 포트 여럿을 센다. **하나라도 쓸 수 있으면 배지는
-      // 살아 있다** — 전부 꺼졌을 때만 배지가 꺼진다. 어느 단이 꺼졌는지는 팝업과
-      // 속성 패널이 말한다(맵은 단을 구분해 그리지 않는다 — 아래 주석).
+      // One badge counts several ports of a node. The badge stays live while any of them is usable and
+      // turns off only when all are off. Which level is off is told by the popup and property panel
+      // (the map does not draw levels apart).
       const stack = docRef.current.ports.filter((p) => p.node_id === nodeId);
-      // 접점 노드가 꺼지면 그 위의 포트는 전부 못 쓴다 — 설 자리가 없다.
+      // When the contact node is off, none of its ports is usable: there is nowhere to stand.
       const contact = docRef.current.nodes.find((n) => n.id === nodeId);
       const anyUsable =
         inUse('node', nodeId, contact?.enabled) &&
@@ -1540,10 +1547,10 @@ export default function LayoutCanvas({
         });
       }
 
-      // 개수 배지는 알람이 아니다 — 편집기는 primary, 관제는 회색으로 가라앉힌다.
+      // The count badge is not an alarm: primary in the editor, grey in the fleet view.
       const color = selected ? selectedColor : subdued ? theme.palette.grey[500] : theme.palette.primary.main;
-      // 소유 설비 없는 포트가 하나라도 있으면 배지에 붉은 링 — 그 포트는 작업양식이
-      // 가리킬 수 없다(시안 #179 §2, ADR-060 Slice 2). 편집기에서만 — 관제에서 고칠 일이 아니다.
+      // A red ring on the badge when any port has no owning equipment: a job template cannot target
+      // that port (ADR-060). Editor only; it is not something to fix from the fleet view.
       const unowned = subdued ? 0 : (feature.get('unownedPorts') as number | undefined);
       return new Style({
         image: new CircleStyle({
@@ -1571,8 +1578,8 @@ export default function LayoutCanvas({
       if (!equipment) return undefined;
       const selected = isSelected('equipment', equipment.id);
 
-      // 꺼진 설비는 **제 포트를 전부 데려간다**(ADR-068 결정 4). 실시간 상태보다
-      // 앞서는 이유는 포트가 빠진 설비가 「사용 중」일 수 없기 때문이다.
+      // Disabled equipment takes all its ports along (ADR-068). It precedes live state because
+      // equipment without ports cannot be in use.
       if (!inUse('equipment', equipment.id, equipment.enabled)) {
         return new Style({
           image: new RegularShape({
@@ -1595,7 +1602,7 @@ export default function LayoutCanvas({
         });
       }
 
-      // 실시간 설비 상태 (B11, 관제): 채움(사용 중) / 외곽선(가용) / 점선(예약).
+      // Live equipment state (fleet view): filled (in use), outlined (available), dashed (reserved).
       const live = equipmentStatesRef.current?.[equipment.id];
       if (live && !selected) {
         const liveColor = {
@@ -1642,10 +1649,10 @@ export default function LayoutCanvas({
     });
 
     (Object.values(layers) as VectorLayer<VectorSource>[]).forEach((layer) => layer.changed());
-    // extent — 위 로봇 스타일 효과와 같은 이유(지도 재생성 = 새 레이어).
+    // `extent`: same reason as the robot style effect above (a rebuilt map has new layers).
   }, [theme, doc, selection, extent, subdued, offLabel]);
 
-  // 존·노드·앵커·설비 피처 재생성 — renderKey 가 바뀐 렌더에서만.
+  // Rebuild zone, node, port and equipment features, only on renders where `renderKey` changed.
   useEffect(() => {
     const sources = sourcesRef.current;
     if (!sources) return;
@@ -1670,7 +1677,7 @@ export default function LayoutCanvas({
         tag(new Feature(new Point([node.position.x, node.position.y])), 'node', node.id),
       ),
     );
-    // 포트 배지 — 포트 하나당 하나가 아니라 **포트를 가진 노드 하나당 하나**다.
+    // Port badges: one per node that has ports, not one per port.
     sources.ports.clear();
     sources.ports.addFeatures(
       current.nodes.flatMap((node) => {
@@ -1692,11 +1699,11 @@ export default function LayoutCanvas({
         tag(new Feature(new Point([equipment.pose.x, equipment.pose.y])), 'equipment', equipment.id),
       ),
     );
-  // extent — 지도 재생성 시 소스가 새 것이 되므로 피처를 다시 얹어야 한다.
+  // `extent`: a rebuilt map has new sources, so the features must be added again.
   }, [renderKey, extent]);
 
-  // 링크 선은 노드 위치의 **파생물** — 문서가 바뀔 때마다 다시 긋는다. 노드를
-  // 끌었을 때(renderKey 미변) 딸린 선이 따라오는 것이 이 effect 다.
+  // Link lines derive from node positions, so they are redrawn on every document change. This effect
+  // is what makes a dragged node's lines follow while `renderKey` stays the same.
   useEffect(() => {
     const sources = sourcesRef.current;
     if (!sources) return;
@@ -1716,7 +1723,8 @@ export default function LayoutCanvas({
     );
   }, [doc.nodes, doc.links, extent]);
 
-  // 선택된 존의 정점 핸들 (시안 문법 — Modify 의 hover 핸들과 별개로 상시 표시).
+  // Vertex handles of the selected zone (per the mockup; always shown, apart from Modify's hover
+  // handle).
   useEffect(() => {
     const sources = sourcesRef.current;
     const map = mapRef.current;
@@ -1726,9 +1734,8 @@ export default function LayoutCanvas({
     sources.handles.clear();
     if (!zone) return;
     sources.handles.addFeatures(zone.polygon.map((v) => new Feature(new Point(v))));
-    // ref 로 잡는다 — 이전의 위치 인덱스(`getLayers().item(n)`)는 레이어를
-    // 하나 끼워 넣는 순간 **엉뚱한 레이어를 스타일**한다(실제로 설비 레이어를
-    // 가리키고 있었다 — B11 경로 레이어 삽입 시 실사로 드러난 잠복 결함).
+    // Styled through a ref: a positional index (`getLayers().item(n)`) styles the wrong layer as soon
+    // as a layer is inserted.
     const layer = handlesLayerRef.current;
     if (!layer) return;
     layer.setStyle(
@@ -1744,7 +1751,7 @@ export default function LayoutCanvas({
     );
   }, [doc.zones, selection, renderKey, extent, theme.palette.background.paper, theme.palette.primary.main]);
 
-  // 도구를 떠나면 링크 진행 상태·측정 결과를 정리한다.
+  // Leaving a tool clears the pending link and the measurement.
   useEffect(() => {
     if (tool !== 'link') setPendingLink(null);
     if (tool !== 'measure') {
@@ -1753,7 +1760,7 @@ export default function LayoutCanvas({
     }
   }, [tool, setPendingLink]);
 
-  // 편집 상호작용 — 도구/권한에 따라 붙였다 뗀다. Snap 은 항상 마지막에.
+  // Edit interactions, attached and detached by tool and permission. Snap always goes last.
   useEffect(() => {
     const map = mapRef.current;
     const sources = sourcesRef.current;
@@ -1771,7 +1778,8 @@ export default function LayoutCanvas({
       }),
     });
 
-    // 측정은 읽기 전용에서도 허용한다 — 문서를 바꾸지 않는 조회 도구다.
+    // Measuring is allowed in read-only mode too: it is an inspection tool that does not change the
+    // document.
     if (tool === 'measure') {
       const draw = new Draw({ type: 'LineString', maxPoints: 2 });
       draw.on('drawend', (event) => {
@@ -1788,7 +1796,7 @@ export default function LayoutCanvas({
       interactions.push(draw);
     } else if (!readOnly) {
       if (tool === 'zone') {
-        // source 를 주지 않는다 — 완성된 피처는 문서를 거쳐 다시 그려진다.
+        // No source: the finished feature is redrawn from the document.
         const draw = new Draw({ type: 'Polygon' });
         draw.on('drawend', (event) => {
           const geometry = event.feature.getGeometry() as Polygon;
@@ -1816,8 +1824,8 @@ export default function LayoutCanvas({
         });
         interactions.push(modifyZones);
 
-        // 점 이동 — 노드·설비. theta 는 유지한 채 위치만 바꾼다. (포트는 접점
-        // 노드가 자리를 정하므로 여기 없다.) 이동 잠금이면 아예 붙이지 않는다.
+        // Point moves for nodes and equipment keep theta and change only the position (ports are placed
+        // by their contact node, so they are not here). With move lock on, nothing is attached.
         for (const kind of moveLocked ? [] : (['node', 'equipment'] as const)) {
           const source = sources[`${kind}s`];
           const modify = new Modify({ source });
@@ -1838,13 +1846,12 @@ export default function LayoutCanvas({
           interactions.push(modify);
         }
       }
-      // 'link' 와 'port' 는 Draw/Modify 없이 singleclick 만 쓴다.
+      // `link` and `port` use only `singleclick`, without Draw or Modify.
 
-      // 정점·모서리 스냅 — 배경 벽·기존 오버레이 양쪽에 붙어야 도면에 맞춰
-      // 그릴 수 있다. **스냅은 그리는 도구의 짝이다** — Draw/Modify 없이 홀로
-      // 붙이면 클릭을 먹어 `singleclick` 이 아예 발화하지 않는다(#132 실측:
-      // 포트 도구가 노드를 눌러도 조용했다). 기존 것을 지목하기만 하는 도구
-      // (링크·포트)는 스냅할 기하가 없으므로 빼는 것이 맞다.
+      // Vertex and edge snapping to both background walls and existing overlay items, so drawings follow
+      // the plan. Snap only pairs with a drawing tool: attached alone, without Draw or Modify, it
+      // swallows the click and `singleclick` never fires (the port tool silently ignored node clicks).
+      // Tools that only point at existing items (link, port) have no geometry to snap, so they get none.
       if (tool !== 'link' && tool !== 'port') {
         interactions.push(new Snap({ source: sources.zones }));
         interactions.push(new Snap({ source: sources.nodes }));
@@ -1880,7 +1887,7 @@ export default function LayoutCanvas({
         inset: 0,
         cursor: crosshair ? 'crosshair' : 'default',
         bgcolor: theme.palette.mode === 'dark' ? '#181c1f' : '#eef1f4',
-        // 미니맵(OverviewMap) — 좌하단 고정, 시안 문법. 경계는 라운드+그림자만.
+        // Minimap (OverviewMap): fixed bottom-left, per the mockup. Its edge is only rounding and shadow.
         '& .ol-overviewmap': {
           left: 12,
           bottom: `${12 + bottomClearance}px`,
@@ -1892,15 +1899,14 @@ export default function LayoutCanvas({
         '& .ol-overviewmap .ol-overviewmap-map': {
           width: MINIMAP_SIZE.width,
           height: MINIMAP_SIZE.height,
-          // ol.css 가 여기에 1px 테두리를 준다 — 지우지 않으면 라운드 컨테이너
-          // 안에서 모서리만 잘린 사각 테두리가 남는다.
+          // ol.css gives this a 1px border; left in, a square border with clipped corners remains inside the
+          // rounded container.
           border: 0,
           cursor: 'pointer',
         },
-        // 접기 토글 (이월 A6) — 펼침일 때는 미니맵 좌하단 모서리에 겹쳐 앉고
-        // (ol.css 가 `position: absolute` 를 준다), 접히면 이 버튼만 남는다.
-        // 모서리에 붙이면 둥근 모서리를 잘라먹어 프레임이 끊겨 보인다 — 안쪽으로
-        // 물리고 자기 그림자를 준다.
+        // Collapse toggle. Expanded, it overlaps the minimap's bottom-left corner (ol.css makes it
+        // `position: absolute`); collapsed, only the button remains. Flush against the corner it would cut
+        // into the rounding and break the frame, so it is inset with its own shadow.
         '& .ol-overviewmap button': {
           display: 'block',
           width: 22,
@@ -1922,8 +1928,8 @@ export default function LayoutCanvas({
             outlineOffset: 1,
           },
         },
-        // 접히면 미니맵 상자는 사라지고 버튼만 남는다 — 테두리·그림자는 남은
-        // 쪽이 진다. 상자 장식을 그대로 두면 22 px 버튼 둘레에 빈 액자가 뜬다.
+        // Collapsed, the minimap box disappears and only the button stays, so the button carries border and
+        // shadow. Keeping the box decoration would leave an empty frame around the 22 px button.
         '& .ol-overviewmap.ol-collapsed': {
           border: 0,
           boxShadow: 'none',
@@ -1934,30 +1940,32 @@ export default function LayoutCanvas({
           bgcolor: 'background.paper',
           boxShadow: 2,
         },
-        // 팝업은 미니맵·툴바 위다 — 좌하단 대상(원점의 로봇)을 고르면 팝업 아래
-        // 절반이 미니맵에 덮여 "연결" 행이 사라졌다.
+        // Popups sit above the minimap and toolbar: picking a bottom-left target (a robot at the origin)
+        // otherwise hid the lower half of the popup under the minimap.
         '& .ol-overlay-container': { zIndex: 3 },
-        // 뷰포트 상자 — 바깥 흰 링이 있어야 어두운 도면선 위에서 경계가 산다.
+        // Viewport box: an outer white ring keeps its edge visible over dark drawing lines.
         '& .ol-overviewmap-box': {
           borderRadius: '4px',
           border: `1px solid ${alpha(theme.palette.primary.main, 0.9)}`,
           backgroundColor: alpha(theme.palette.primary.main, 0.12),
           boxShadow: `0 0 0 1px ${alpha(theme.palette.background.paper, 0.75)}, 0 2px 6px ${alpha('#000', 0.3)}`,
           cursor: 'move',
-          // 깊게 확대하면 몇 px 로 줄어 사라진다 (min-* 가 OL 인라인 크기를 이긴다)
+          // Deep zoom shrinks it to a few px and it vanishes (min-* beats OL's inline size).
           minWidth: 14,
           minHeight: 14,
         },
-        // 배경 타일은 한 벌만 렌더된다(콘텐츠 해시가 테마별로 갈리면 안 된다).
-        // 어두운 테마에서는 그 한 벌을 반전해 어두운 바닥 위에서도 읽히게 한다.
+        // Background tiles are rendered once (the content hash must not differ by theme). In the dark theme
+        // that single set is inverted so it reads on a dark floor.
         ...(theme.palette.mode === 'dark' && {
           '& .probe-background-tiles': { filter: 'invert(1) hue-rotate(180deg)' },
         }),
       }}
     >
-      {/* OL Overlay 가 위치를 잡는 팝업 컨테이너. 내용은 React 가 채운다. */}
-      {/* 위치는 OL 이 감싸는 컨테이너에 준다 — 여기서 position 을 잡으면 그
-          컨테이너 기준으로 다시 떠서 `positioning` 이 통째로 무시된다. */}
+      {/*
+       * Popup container positioned by OL `Overlay`; React fills the content. Position goes on the
+       * container OL wraps it in: positioning this box itself would float it relative to that
+       * container and `positioning` would be ignored.
+       */}
       <Box ref={popupRef}>
         {popup}
       </Box>
