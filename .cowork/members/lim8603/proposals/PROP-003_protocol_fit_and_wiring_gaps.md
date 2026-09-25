@@ -196,6 +196,85 @@ stateDiagram-v2
 
 걷기 전에 결정 이력(archive · 세션 로그)을 먼저 grep 한다.
 
+#### D5 정지 순서 구현 설계안 (#216 · 승인 대기)
+
+**실측**
+- Solution 의 정지는 DB 상태를 `Stopped` 로 바꾸고, 시뮬레이션이면 order-sim 시나리오를 회수한다(①). **Fleet 에는 아무것도 보내지 않는다** — 정지한 라이브 솔루션의 Fleet 은 계속 주문을 받고 로봇을 움직인다.
+- Fleet 의 `ShutdownFleet` 은 `mode` 를 읽지 않고 **tick 루프를 끝낸다**. 프로세스는 남지만 이후 모든 명령이 `unavailable` 이고, 다시 쓰려면 프로세스를 재시작해야 한다. D5 의 「해제 후 대기」와 다르다.
+- Fleet 은 로스터만 솔루션별로 들고, 월드 · 작업양식 · 적재물 기한 · 오버라이드는 Fleet 에 하나씩 둔다(마지막 `InitFleet` 이 이긴다).
+- 로봇 시뮬레이터를 켜고 끄는 계약(③)은 아직 없다 — `SimulatorSwitchService` 는 MS-006 단계 C 에서 만든다.
+
+**흐름**
+
+```mermaid
+sequenceDiagram
+    participant C as 콘솔
+    participant S as Solution
+    participant O as order-sim
+    participant F as Fleet
+    C->>S: POST /solutions/{id}/stop (시뮬이면 mode)
+    S->>S: 상태 = Stopping
+    opt 시뮬레이션
+        S->>O: ① 시나리오 회수 (새 주문 발행 중지)
+    end
+    S->>F: ② ShutdownFleet(solution_id, mode) — 라이브는 GRACEFUL 고정
+    F-->>S: 접수 (곧바로 응답)
+    Note over F: Draining — 새 주문 거절(FleetNotReady) · 월드 예약 철회
+    alt GRACEFUL
+        Note over F: 시작하지 않은 미션 취소(주문 = 취소, 사유 「솔루션 정지」)<br/>시작한 미션 · 충전은 끝까지
+    else IMMEDIATE (시뮬만)
+        Note over F: 모든 미션 취소 + 모든 로봇 비상정지(관제 E-Stop 과 같은 경로) · 복귀 이동 없음
+    end
+    Note over F: Released — 그 솔루션의 로스터 회수 · 다음 InitFleet 까지 대기
+    F->>S: FleetReleased 신호 (기존 Fleet→Solution 신호 채널)
+    S->>S: 상태 = Stopped
+    opt 시뮬레이션 (MS-006 단계 C)
+        S->>S: ③ 로봇 시뮬레이터 끄기 (SimulatorSwitchService)
+    end
+```
+
+**정할 것**
+
+| # | 질문 | 권고 | 대안 |
+| --- | --- | --- | --- |
+| S1 | GRACEFUL 에서 시작하지 않은 일(대기 미션 · 큐의 주문) | **취소하고 상위에 알린다**(주문 = 취소, 사유 「솔루션 정지」). 시작한 미션과 충전만 끝까지 간다 — 정지가 대기열 길이만큼 늘어나지 않는다 | 줄 선 일까지 전부 끝낸다 |
+| S2 | 정지를 기다리는 방식 | **Solution 에 `Stopping` 상태를 둔다.** `ShutdownFleet` 은 곧바로 접수만 답하고, Fleet 이 해제되면 신호를 보내 `Stopped` 가 된다. 콘솔은 `Stopping` 과 남은 미션을 보인다 | stop API 가 해제될 때까지 기다린다(HTTP 타임아웃 · 콘솔 멈춤) / Solution 이 폴링한다 |
+| S3 | 해제의 뜻 | **그 솔루션의 로스터를 회수**(로봇은 등록을 유지하고 보고 능력으로 돌아간다 · ADR-039 ⑩)하고, **다음 `InitFleet` 까지 주문을 `FleetNotReady` 로 거절**한다. 월드 · 작업양식 · 적재물 · 오버라이드는 다음 `InitFleet` 이 덮으므로 그대로 둔다 | 월드 · 작업양식까지 비운다(해제 뒤 부팅 월드로 돌아간다) |
+| S4 | Fleet 이 응답하지 않을 때 | **정지를 막지 않는다** — `Stopped` 로 두고 경고를 남긴다(콘솔 · 감사). 사람이 멈추려는 것을 통신 장애가 막으면 안 된다. Fleet 이 다시 붙으면 Solution 이 `ShutdownFleet` 을 다시 보낸다 | 409 로 거절하고 `Running` 을 유지한다 |
+| S5 | GRACEFUL 이 끝나지 않을 때(막힌 미션) | **기한을 두지 않는다.** `Stopping` 동안 막는 미션을 보이고, 사람이 그 미션을 취소한다. 시뮬레이션은 IMMEDIATE 로 다시 정지할 수 있다 — W2-c(예약 교체)와 같은 규율 | 기한이 지나면 남은 미션을 취소한다 |
+
+`Stopping` 중인 솔루션이 묶인 Fleet 에 다른 솔루션을 시작하면 409(「이전 솔루션이 정지하는 중」)로 거절한다.
+
+**Master 결정 (#216)** — S2 · S3 · S5 권고대로.
+- **S1 = 관제 옵션** — 상위 시스템마다 원하는 처리가 달랐다(Master 현장 경험). GRACEFUL 에서 시작하지 않은 일을 ⓐ **취소하고 상위에 알린다**(기본) 또는 ⓑ **취소하지 않고 수행도 하지 않는다** — 관제가 오더를 쥐고 있다가 다음 솔루션이 시작하면(`InitFleet`) 이어서 수행한다. 새 주문은 두 경우 모두 `FleetNotReady` 로 거절한다. ⓑ 에서 쥐고 있는 오더도 상위의 취소 · 적재물 노출 기한은 그대로 적용된다.
+- **S4 = 검토 요청** → 아래.
+
+**S4 검토 — Fleet 이 응답하지 않는 상황을 별개 상태로 둘 것인가**
+- 「정지 요청을 받았는가」(생명주기)와 「Fleet 에 닿는가」(관측)는 다른 축이다. 한 상태 칸에 섞으면 `Running` · `Stopping` · `Stopped` 마다 「응답 없음」 짝이 생긴다. 게다가 Fleet 이 죽는 때는 정지 순간만이 아니다 — **`Running` 중에 Fleet 이 응답하지 않는 경우**가 더 흔한데, 정지 전용 상태로는 그것을 보일 수 없다.
+- 권고: **생명주기는 `Stopping` 에 머문다**(`Stopped` 로 넘어가지 않는다 — Fleet 이 아직 로봇을 움직이고 주문을 받고 있을 수 있으므로 `Stopped` 는 거짓 기록이다). **Fleet 연결은 별도 관측 축**으로 둔다(`응답함` / `응답 없음` + 마지막 응답 시각) — `Running` 중에도 같은 축으로 보인다. 정지 요청 자체는 막지 않는다(S4 원안의 이유 그대로). Fleet 이 다시 닿으면 Solution 이 `ShutdownFleet` 을 다시 보낸다.
+- escape hatch: Fleet 이 영영 돌아오지 않는 경우(호스트 폐기 등) Administrator 가 「Fleet 확인 없이 정지 확정」으로 `Stopped` 로 넘길 수 있다(감사 기록).
+
+**S4 보완 — 에이전트로 우회 (Master #216 제안)**
+
+Solution 이 Fleet 에 직접 닿지 않을 때, Fleet 호스트의 에이전트가 본 프로세스 상태로 원인을 가른다. 에이전트는 이미 `Running` · `Stopped` · `Unreachable` · **`Unresponsive`(OS 에는 살아 있고 `Alive` 에 답하지 않음)** 를 가르고, `CONTROL_STOP`(`QuerySafety` 거부를 존중) · `CONTROL_FORCE_STOP`(pid 강제 종료)을 할 수 있다.
+
+| Solution → Fleet 직접 | 에이전트가 본 Fleet | 판정 | 조치 |
+| --- | --- | --- | --- |
+| 응답함 | — | 정상 | `ShutdownFleet` |
+| 응답 없음 | `Stopped` | Fleet 이 꺼져 있다 — 로봇을 움직이는 주체가 없다 | `Stopped` 로 확정(자동) |
+| 응답 없음 | `Unresponsive` | Fleet 이 멈췄다(hang) | 콘솔에 「Fleet 멈춤」 + **사람이 강제 종료**(에이전트 `CONTROL_FORCE_STOP`) → `Stopped` |
+| 응답 없음 | `Running` | Solution 과 Fleet 사이 경로만 끊겼다 | `Stopping` 유지 · 재시도. 사람이 에이전트 정지(`CONTROL_STOP` — Fleet 의 `QuerySafety` 가 일이 도는 동안 거부)를 고를 수 있다 |
+| 응답 없음 | `Unreachable` · 모름 | 호스트째 알 수 없다 | `Stopping` 유지 · Administrator 「Fleet 확인 없이 정지 확정」 |
+
+**전제 조건 (지금 없음)**
+- **P1 — Solution 이 자기 Fleet 의 설치본을 안다.** 지금 Fleet 은 `FLEET_GRPC_URL` 환경 변수 하나로만 가리켜지고 설치본(`sw_instances`)과 이어져 있지 않다. B87(에이전트 패키지를 가리키는 기준 없음)과 같은 뿌리다.
+- **P2 — Fleet 이 `ManagedSoftwareService` 를 구현한다.** `Alive` 가 없으면 에이전트가 띄운 Fleet 이 멈춰도 `Running` 으로 보인다(`Unresponsive` 판정 불가). `QuerySafety`(= 도는 미션 · 충전이 없을 때만 안전)가 있어야 에이전트 정지가 진행 중인 일을 끊지 않는다.
+
+**Master 결정 (#216) — 둘로 나눈다.** ① 이번 = 정지 순서 본체(S1 옵션 · S2 · S3 · S5 · `Stopping` · 재전송 · Administrator 정지 확정). ② 다음 조각 = 에이전트 우회(위 판정표). ② 의 전제는 Master 계획으로 풀린다:
+- Fleet 은 에이전트에게 **주기적으로 호스트 자원 사용량을 물어** 하트비트처럼 가져간다. Solution 도 에이전트와 주기적으로 주고받으므로, 양쪽 모두 **마지막 갱신 시각**을 안다.
+- Solution 은 에이전트가 관리하는 SW 목록에 **관제 SW 를 넘겨준다** → Solution 이 어느 에이전트를 거쳐 관제가 연결돼 있는지 안다(P1).
+- 참고(② 설계 때 맞출 것): 지금 계약은 방향이 반대다 — 에이전트가 관리 SW 에 `PushHostHealth` 로 민다(`managed_sw.proto`).
+
 ---
 
 ## 처리 결과
@@ -235,5 +314,11 @@ stateDiagram-v2
   - **막힘 판별 (#216)** — 시작한 미션 26건 가운데 23건은 **지금 없는 로봇에 결속된 복원 미션**이었다(로컬 스택의 스텁 로봇은 기동마다 새 id). 2건은 결속 없는 진행 중 미션(full-fidelity 로봇 결속은 저장하지 않는다). 실제로 진행 중인 것은 약 3건. **Master 결정 = 되찾지 않은 복원 작업은 실패 처리** → ADR-051 Amendment 1(`60d71bdc` · 유예 sim 60초 `FLEET_RECOVERY_CLAIM_S`). 재실측: 솔루션 재시작 → 예약 → **약 37초 만에 교체 완료**, 새 월드에서 작업 · 주문 완료. 로컬 스택 전체 기동은 저장소를 비운다(`47599725` · order-sim 번호와 스텁 id 가 새로 시작하므로 `DuplicateOrder` 가 났다).
   - **C3a (#216)** `0b2d0c48` · `78c0561f` — `RobotConfig.width_mm` · `depth_mm`(필드 6 · 7, 0 = 미입력, 로스터 해시에 포함). 상시 판정 `off_graph`(관제 판정 · 경고 · 저절로 풀림) + 할당 · 충전 시작 제외. 허용 = 긴 변 × 1.5(`FLEET_OFF_GRAPH_SIZE_FACTOR`), 크기 미입력 = 1.0 m(`FLEET_OFF_GRAPH_TOLERANCE_M`) · 기동 로그에 크기 없는 모델. 위치를 확인하지 않은 로봇은 판정하지 않는다. 거리 = `RouteGraph::distance_to_network`(노드 · 직선 링크).
   - **C3b (#216)** — 예약 중 한가한 로봇이 새 경로망에서 허용 거리 밖이면, 옛 월드 경로로 가장 가까운 **공통 노드(새 경로망 위에 서 있는 옛 월드 노드)** 가 이동 한도(10 m · `FLEET_WORLD_SWAP_PARK_LIMIT_M`) 안일 때 그리로 보내고 교체는 도착을 기다린다(`GET /world` 의 `parking_robots`). 한도 밖이면 옮기지 않고 교체를 막지 않으며, 교체 뒤 `off_graph` 가 받는다. 이동 중인 로봇은 다른 일 · 충전을 받지 않는다.
-  - **남은 것** — 솔루션 정지 순서(D5). 콘솔 표시(예약 상태 · 막는 항목 · 철회 버튼 · `off_graph` 알람 문구)는 디자인 요청이 필요하다.
+  - **남은 것** — 콘솔 표시(예약 상태 · 막는 항목 · 철회 버튼 · `off_graph` 알람 문구)는 디자인 요청이 필요하다.
+- **D5 정지 순서 (#216)** — 설계 = 위 「D5 정지 순서 구현 설계안」 · ADR-070 Amendment 3. 첫 조각(본체) 구현:
+  - Fleet: `ShutdownFleet(fleet_id = 솔루션, mode)` 가 루프를 끝내지 않고 Draining → Released. 응답에 `released` · `blocking_missions`(필드 4 · 5). 해제 = 로스터 회수 + `FleetReleased` 신호(`fleet_signal.proto`). `FLEET_STOP_UNSTARTED = cancel | hold`. IMMEDIATE = 전 미션 취소 + 비상정지 방송. `InitFleet` 은 Draining 이면 거절, 적용을 마친 뒤 접수를 연다. 명령 채널이 닫히면 루프가 끝난다(프로세스 종료 정리 경로 유지).
+  - Solution: `Stopping` 상태 · 정지 본문 `{"mode": "graceful" | "immediate"}`(라이브 `immediate` = 422) · 10초 재확인 작업자(`solution_stop`) · `FleetReleased` 처리 · `POST /solutions/{id}/confirm-stop`(Administrator · 감사) · `Stopping` 동안 삭제 · 프로필 · 승격 거절 · 관제가 연결된 경우 다른 솔루션 시작 거절.
+  - 콘솔: 상태 「정지 중」 · 정지 중 시작 버튼 비활성 + 이유 · 토스트 「솔루션 정지를 요청했습니다」. 모드 선택 · 정지 확정 버튼 · 막는 미션 표시는 디자인 요청.
+  - 실측(mTLS 스택): 라이브 정지 → `Stopping` → 미시작 미션 3건 취소 · 상위 통보 → 약 10초 뒤 해제 → 신호 7 ms 뒤 `Stopped` · 정지 동안 주문 4건 `FleetNotReady` · 재시작 → `InitFleet installed its world` → 작업 재개. 첫 실측에서 재개가 적용보다 먼저여서 옛 월드로 주문이 들어온 경합을 발견하고 순서를 고쳤다.
+  - 다음 조각 = 에이전트 우회(위 「S4 보완」 판정표 · P1 · P2).
   - 독립 리뷰 요청 = `members/sage/requests/REQ-004`.

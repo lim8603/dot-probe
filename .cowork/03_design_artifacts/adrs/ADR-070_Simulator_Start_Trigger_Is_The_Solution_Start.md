@@ -10,7 +10,7 @@
 [design_decisions_simulation_start_trigger.md](../design_decisions_simulation_start_trigger.md).
 
 ## 상태
-**Accepted (#197)** — Master 결정(「권고대로 진행하자」). 이월 **B33** 이 「착수 시 ADR 후보」라 적은 자리.
+**Accepted (#197 · Am.3 정지 순서 = #216)** — Master 결정(「권고대로 진행하자」). 이월 **B33** 이 「착수 시 ADR 후보」라 적은 자리.
 
 ## 날짜
 2026-09-12
@@ -153,6 +153,20 @@
 7. **주행 시뮬레이터는 프로세스 하나가 N대를 들고, 로봇마다 포트 하나를 연다.** 결정 6 은 ⓑ 원장 · ⓒ 감독
    으로 그대로 선다 — 프로세스 수와 포트 수는 다른 축이다.
 8. **되돌림 트리거** — 실측에서 네트워크 처리 성능이 나오지 않으면 7 을 되돌린다(ADR-073 결정 5).
+
+## Amendment 3 (2026-09-25 #216, Master · PROP-003 D5) — **정지는 시작의 역순이다**
+
+솔루션 정지 = 그 솔루션에 묶인 관제와 시뮬레이터를 순서대로 내린다. 설계 경위 = PROP-003 「D5 정지 순서 구현 설계안」.
+
+| 항목 | 결정 |
+|---|---|
+| 순서 | ① order-sim 시나리오 회수(시뮬레이션) → ② `ShutdownFleet(mode)` → ③ 로봇 시뮬레이터 끄기(시뮬레이션 · `SimulatorSwitchService` = MS-006 단계 C 에서). 라이브는 ② 만 |
+| 모드 | 라이브 = GRACEFUL 고정. 시뮬레이션 = GRACEFUL · IMMEDIATE 선택. IMMEDIATE = 모든 미션 취소 + 관제 E-Stop 과 같은 비상정지 방송 · 복귀 이동 없음 |
+| 관제 쪽 | `ShutdownFleet` 은 프로세스를 끝내지 않는다. Draining(새 주문 `FleetNotReady` · 월드 예약 철회 · 새 충전 없음 · 시작한 미션 · 충전은 끝까지) → Released(그 솔루션 로스터 회수 · 다음 `InitFleet` 까지 대기). 해제되면 `FleetReleased` 신호. `InitFleet` 은 Draining 중이면 `FAILED_PRECONDITION`, 받으면 월드 · 기준정보를 다 적용한 **뒤에** 접수를 연다 |
+| 시작하지 않은 일 (S1) | **관제 옵션** `FLEET_STOP_UNSTARTED` — `cancel`(기본 · 취소하고 상위에 알림) · `hold`(취소하지 않고 수행도 하지 않는다 · 다음 솔루션이 시작하면 수행). 상위 시스템마다 원하는 처리가 다르다(Master 현장 경험) |
+| Solution 쪽 (S2 · S4) | 새 상태 `Stopping` — `Stopped` 는 관제가 해제를 알린 뒤(`FleetReleased` 또는 10초 주기 재확인 작업자). 관제가 응답하지 않아도 정지를 막지 않고 `Stopping` 에 머문다(감사 `solution.stop.fleet_unanswered`). 관제가 돌아오지 않는 경우 Administrator 「관제 확인 없이 정지 확정」(`POST /solutions/{id}/confirm-stop` · 감사). `Stopping` 동안 삭제 · 프로필 변경 · 승격 · 다른 솔루션 시작(관제가 연결된 경우) 거절 |
+| 막힘 (S5) | 기한 없음 — 막는 미션을 보이고 사람이 취소한다. 시뮬레이션은 IMMEDIATE 로 다시 정지할 수 있다 |
+| 다음 조각 | 관제 응답 없음의 원인을 에이전트로 가른다(꺼짐 · 멈춤 · 경로 단절 · 호스트째 모름). 전제 = Fleet 의 `ManagedSoftwareService` · Solution 이 관제 설치본을 안다 |
 
 ## 관련
 
