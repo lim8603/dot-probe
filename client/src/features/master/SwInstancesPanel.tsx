@@ -500,6 +500,7 @@ export default function SwInstancesPanel({ scope, onDrill }: SwPanelProps) {
                       label: t('software.instances.installedAt'),
                       value: selected.installed_at ? formatDateTime(selected.installed_at) : null,
                     },
+                    { label: t('software.instances.agentVersion'), value: null, pending: true },
                   ]}
                 >
                   {notice && (

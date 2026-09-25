@@ -8,7 +8,7 @@ import {
   TextField,
   Typography,
 } from '@mui/material';
-import { Add as AddIcon, ArrowDownward as ArrowDownwardIcon, ArrowUpward as ArrowUpwardIcon, DeleteOutline as DeleteOutlineIcon, Edit as EditIcon } from '../../components/icons';
+import { Add as AddIcon, AttachFile as AttachFileIcon, ArrowDownward as ArrowDownwardIcon, ArrowUpward as ArrowUpwardIcon, DeleteOutline as DeleteOutlineIcon, Edit as EditIcon } from '../../components/icons';
 import RowIconButton from '../../components/CrudTable/RowIconButton';
 import { useTranslation } from 'react-i18next';
 import { STEP_CATEGORIES, categoryChipColor, type InstructionEditStep } from './workInstructionMeta';
@@ -184,6 +184,19 @@ export default function InstructionStepEditor({ steps, onChange }: Props) {
                       onChange={(e) => patchStep(index, { body: e.target.value })}
                       helperText={t('workInstructions.steps.charCount', { count: step.body.length })}
                     />
+
+                    {/* Attachments are designed but have no server contract yet (rule 30). */}
+                    <Stack direction="row" spacing={1} alignItems="center">
+                      <Chip
+                        variant="outlined"
+                        icon={<AttachFileIcon />}
+                        label={t('workInstructions.steps.attach')}
+                        disabled
+                      />
+                      <Typography variant="caption" color="probe.textFaint">
+                        {t('workInstructions.steps.attachHint')}
+                      </Typography>
+                    </Stack>
                   </Stack>
                 )}
               </Box>

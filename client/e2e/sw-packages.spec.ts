@@ -89,6 +89,8 @@ test('software release registration: signature verified, listed, deleted', async
   await expect(page.getByRole('heading', { name: `${name} 1.0.0`, exact: true })).toBeVisible();
   await expect(page.getByText('불변 이력', { exact: true })).toBeVisible();
   await expect(page.getByText('서명 모두 검증됨', { exact: true })).toBeVisible();
+  // Release notes are designed but not in the contract yet (rule 30).
+  await expect(page.locator('[data-attr-pending]')).toHaveText('계약 준비 중');
   const artifactTable = page.getByRole('table', { name: '아티팩트' });
   await expect(artifactTable.getByRole('row').nth(1).getByText('검증됨', { exact: true })).toBeVisible();
 
@@ -158,6 +160,8 @@ test('software instance: changing the organization uses the card edit mode and t
     await page.getByRole('tab', { name: '설치본', exact: true }).click();
     await page.getByPlaceholder('호스트 · 개체 이름 · 주소로 찾기').fill(host);
     await page.getByRole('row').filter({ hasText: host }).click();
+    // The agent version is designed but not in the contract yet (rule 30).
+    await expect(page.locator('[data-attr-pending]')).toHaveText('계약 준비 중');
     await page.getByTestId('detail-edit').click();
 
     // Same edit idiom as every other master-data card: the "Editing" chip, no header edit

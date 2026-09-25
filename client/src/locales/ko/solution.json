@@ -50,6 +50,8 @@
       "body": "지시 본문",
       "bodyPlaceholder": "지정된 랙 앞에 정차하고 QR 코드를 스캔하여 위치를 확인한다.",
       "charCount": "{{count}}자 · 로봇이 자연어로 해석해 수행합니다",
+      "attach": "첨부 추가",
+      "attachHint": "사진 · 도면 · 체크리스트 (향후 지원)",
       "category": "카테고리",
       "categoryNone": "없음",
       "categories": {
@@ -1795,6 +1797,7 @@
     },
     "releases": {
       "title": "릴리즈",
+      "notes": "릴리즈 노트",
       "columns": {
         "name": "패키지 · 버전",
         "signature": "서명",
@@ -1826,6 +1829,7 @@
         "package": "패키지 · 버전",
         "state": "상태"
       },
+      "agentVersion": "에이전트 버전",
       "hostOs": "호스트 OS",
       "installedAt": "설치 시각",
       "orgInherited": "이 호스트의 agent 에서 상속",

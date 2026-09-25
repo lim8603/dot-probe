@@ -245,6 +245,7 @@ export default function SwReleasesPanel({ scope, onDrill }: SwPanelProps) {
                   label: t('swPackages.columns.createdAt'),
                   value: formatDate(selected.created_at),
                 },
+                { label: t('software.releases.notes'), value: null, pending: true },
               ]}
             >
               <Typography variant="subtitle2" sx={{ mb: 1.25 }}>

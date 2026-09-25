@@ -50,6 +50,8 @@
       "body": "指令正文",
       "bodyPlaceholder": "在指定货架前停车并扫描二维码以确认位置。",
       "charCount": "{{count}} 字 · 机器人以自然语言解释执行",
+      "attach": "添加附件",
+      "attachHint": "照片 · 图纸 · 检查表（后续支持）",
       "category": "类别",
       "categoryNone": "无",
       "categories": {
@@ -1795,6 +1797,7 @@
     },
     "releases": {
       "title": "版本",
+      "notes": "版本说明",
       "columns": {
         "name": "软件包 · 版本",
         "signature": "签名",
@@ -1826,6 +1829,7 @@
         "package": "软件包 · 版本",
         "state": "状态"
       },
+      "agentVersion": "代理版本",
       "hostOs": "主机操作系统",
       "installedAt": "安装时间",
       "orgInherited": "继承自该主机的 agent",

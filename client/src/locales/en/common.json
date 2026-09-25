@@ -62,6 +62,10 @@
   "placeholder": {
     "comingSoon": "Coming soon"
   },
+  "pendingContract": {
+    "value": "Not in the contract yet",
+    "legend": "* Items marked with an asterisk exist in the screen design but not yet in the server contract — this slot fills in once the contract does."
+  },
   "user": {
     "menu": "User menu"
   },

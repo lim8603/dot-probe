@@ -64,6 +64,8 @@ test('work instruction: add blank draft, save a step (v1 in place), delete', asy
   await expect(page.getByTestId('edit-toggle-note')).toHaveText('핀한 솔루션이 없어 v1 제자리에서 저장됩니다');
   await page.getByRole('button', { name: '스텝 추가' }).click();
   await page.getByLabel('지시 본문').fill(body);
+  // Attachments have no server contract yet: the chip shows, disabled.
+  await expect(page.locator('.MuiChip-root', { hasText: '첨부 추가' })).toHaveClass(/Mui-disabled/);
   await page.getByTestId('edit-toggle-save').click();
   // Save succeeded once the card is back to read-only (the save bar is gone and the PUT committed).
   await expect(page.getByTestId('edit-toggle-bar')).toHaveCount(0);

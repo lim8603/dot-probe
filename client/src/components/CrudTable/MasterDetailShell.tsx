@@ -27,6 +27,12 @@ export interface DetailAttribute {
   /** An empty value keeps its slot with `—`; a vanished cell would misalign rows against other models. */
   value: ReactNode;
   /**
+   * The screen has this cell but the server contract does not carry it yet (rule 30: only for a
+   * contract that is really coming). The label gets a decorative `*`, the value reads "contract
+   * pending" in words for screen readers, and one legend line explains the mark; `value` is ignored.
+   */
+  pending?: boolean;
+  /**
    * Input shown in this cell while editing (properties are edited inside the card). When given it
    * replaces `value`; label and position stay, so the grid does not move between reading and editing.
    */
@@ -238,8 +244,22 @@ export default function MasterDetailShell({
                     }}
                   >
                     {attr.label}
+                    {attr.pending && (
+                      // Decoration only: kept out of the accessible name so label lookups still match.
+                      <Box component="span" aria-hidden sx={{ ml: 0.4, color: 'warning.main' }}>
+                        *
+                      </Box>
+                    )}
                   </Typography>
-                  {attr.editor ? (
+                  {attr.pending ? (
+                    <Typography
+                      noWrap
+                      data-attr-pending
+                      sx={{ fontSize: fs.bodyStrong, fontStyle: 'italic', color: 'probe.textFaint' }}
+                    >
+                      {t('pendingContract.value')}
+                    </Typography>
+                  ) : attr.editor ? (
                     <Box sx={HIDE_FIELD_LABEL}>{attr.editor}</Box>
                   ) : (
                     // A div, because the value may be a chip row (Stack); a <div> inside <p> warns.
@@ -250,6 +270,11 @@ export default function MasterDetailShell({
                 </Box>
               ))}
             </Box>
+            {attributes.some((attr) => attr.pending) && (
+              <Typography sx={{ fontSize: fs.caption, color: 'probe.textFaint', px: 2.5, pb: 1.75, mt: -1, bgcolor: 'probe.bgSubtle' }}>
+                {t('pendingContract.legend')}
+              </Typography>
+            )}
             <Divider />
           </>
         )}

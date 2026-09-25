@@ -50,6 +50,8 @@
       "body": "Instruction body",
       "bodyPlaceholder": "Stop in front of the designated rack and scan the QR code to confirm the location.",
       "charCount": "{{count}} chars · the robot interprets this natural language",
+      "attach": "Add attachment",
+      "attachHint": "Photo · drawing · checklist (coming later)",
       "category": "Category",
       "categoryNone": "None",
       "categories": {
@@ -1795,6 +1797,7 @@
     },
     "releases": {
       "title": "Releases",
+      "notes": "Release notes",
       "columns": {
         "name": "Package · Version",
         "signature": "Signature",
@@ -1826,6 +1829,7 @@
         "package": "Package · Version",
         "state": "State"
       },
+      "agentVersion": "Agent version",
       "hostOs": "Host OS",
       "installedAt": "Installed",
       "orgInherited": "Inherited from this host’s agent",

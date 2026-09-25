@@ -62,6 +62,10 @@
   "placeholder": {
     "comingSoon": "준비 중"
   },
+  "pendingContract": {
+    "value": "계약 준비 중",
+    "legend": "* 표시 항목은 화면 설계에는 있으나 아직 서버 계약에 없습니다 — 계약이 생기면 이 자리가 채워집니다."
+  },
   "user": {
     "menu": "사용자 메뉴"
   },
