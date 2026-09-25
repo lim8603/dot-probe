@@ -185,8 +185,10 @@ pub enum ServerCommand {
         /// `Err` names the solution still stopping.
         reply: oneshot::Sender<Result<(), String>>,
     },
-    /// The starting solution is in place: serve again.
+    /// The starting solution is in place: serve it.
     BeginService {
+        /// The solution starting.
+        owner: String,
         /// `Err` names the solution still stopping.
         reply: oneshot::Sender<Result<(), String>>,
     },
@@ -759,7 +761,6 @@ async fn apply_command(runtime: &mut FleetRuntime, command: ServerCommand) {
                 missions,
             });
         }
-        // Intercepted by the loop before reaching here; ack defensively.
         ServerCommand::Shutdown {
             owner,
             immediate,
@@ -770,8 +771,8 @@ async fn apply_command(runtime: &mut FleetRuntime, command: ServerCommand) {
         ServerCommand::ReadyForService { reply } => {
             let _ = reply.send(runtime.ready_for_service());
         }
-        ServerCommand::BeginService { reply } => {
-            let _ = reply.send(runtime.begin_service());
+        ServerCommand::BeginService { owner, reply } => {
+            let _ = reply.send(runtime.begin_service(&owner));
         }
     }
 }
@@ -1810,7 +1811,10 @@ impl FleetService for FleetGrpc {
         // Orders are taken again only now, so none is judged on what came before.
         let (tx, rx) = oneshot::channel();
         self.commands
-            .send(ServerCommand::BeginService { reply: tx })
+            .send(ServerCommand::BeginService {
+                owner: req.solution_id.clone(),
+                reply: tx,
+            })
             .await
             .map_err(|_| Status::unavailable("fleet loop is not running"))?;
         rx.await

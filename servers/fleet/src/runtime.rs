@@ -297,6 +297,10 @@ pub struct FleetRuntime {
     signal_tx: Option<mpsc::UnboundedSender<FleetSignal>>,
     /// Where the fleet stands with the solution it serves (PROP-003 D5).
     stop: Option<ServiceStop>,
+    /// The solution whose `InitFleet` the fleet serves: the last one to start,
+    /// since the world and job templates are one per fleet. `None` until a
+    /// solution starts after boot.
+    serving: Option<String>,
     /// Content hash of the world this fleet runs on (ADR-039 Amendment 4). `None`
     /// for no world, or a boot world read from a file that carries no hash.
     world_hash: Option<String>,
@@ -480,6 +484,7 @@ impl FleetRuntime {
             rosters: HashMap::new(),
             signal_tx: None,
             stop: None,
+            serving: None,
             world_hash: None,
             reserved_hash: None,
             _fast_path: fast_path,
@@ -849,11 +854,15 @@ impl FleetRuntime {
     /// what has not started, let what runs finish — or, `immediate`, cancel
     /// everything and stop every robot at once. Asking again reports where the
     /// stop stands; an immediate request escalates a graceful one.
+    ///
+    /// Only the solution the fleet serves stops the fleet. Any other — one a
+    /// later start superseded, or a stale ask for one already let go — has
+    /// its roster withdrawn and is let go at once.
     pub async fn stop_for_solution(&mut self, owner: &str, immediate: bool) -> StopOutcome {
-        let fresh = !matches!(self.stop, Some(ServiceStop::Draining { .. }));
-        if fresh && self.stop == Some(ServiceStop::Released) {
-            return self.stop_outcome();
+        if !self.serves(owner) {
+            return self.let_go(owner);
         }
+        let fresh = self.stop.is_none();
         if fresh || immediate {
             let pairs = self.core.begin_stop(immediate);
             self.deliver_cancels(pairs).await;
@@ -883,16 +892,40 @@ impl FleetRuntime {
         Ok(())
     }
 
-    /// Serve again: the starting solution's world and master data are in place,
-    /// so orders are taken and held work runs.
+    /// Serve `owner`: the starting solution's world and master data are in
+    /// place, so orders are taken and held work runs.
     ///
     /// # Errors
     /// While a stop is draining.
-    pub fn begin_service(&mut self) -> Result<(), String> {
+    pub fn begin_service(&mut self, owner: &str) -> Result<(), String> {
         self.ready_for_service()?;
         self.stop = None;
+        self.serving = Some(owner.to_owned());
         self.core.resume_service();
         Ok(())
+    }
+
+    /// Whether a stop from `owner` is a stop of the fleet. Before any solution
+    /// has started since boot, the fleet serves whoever asks.
+    fn serves(&self, owner: &str) -> bool {
+        match &self.stop {
+            Some(ServiceStop::Draining { owner: stopping }) => stopping == owner,
+            Some(ServiceStop::Released) => false,
+            None => self.serving.as_deref().is_none_or(|s| s == owner),
+        }
+    }
+
+    /// Let go a solution the fleet does not serve: withdraw its roster, leave
+    /// the work alone.
+    fn let_go(&mut self, owner: &str) -> StopOutcome {
+        if self.rosters.contains_key(owner) {
+            self.apply_robot_roster(owner, Vec::new(), None);
+            tracing::info!(solution = %owner, "a solution the fleet does not serve stopped: its roster is withdrawn");
+        }
+        StopOutcome {
+            released: true,
+            blocking_missions: Vec::new(),
+        }
     }
 
     fn stop_outcome(&self) -> StopOutcome {
@@ -913,6 +946,7 @@ impl FleetRuntime {
         }
         self.apply_robot_roster(&owner, Vec::new(), None);
         self.stop = Some(ServiceStop::Released);
+        self.serving = None;
         tracing::info!(solution = %owner, "the fleet let the solution go");
         if let Some(tx) = &self.signal_tx {
             let _ = tx.send(FleetSignal::Released { solution_id: owner });
@@ -1627,7 +1661,7 @@ mod tests {
             !rt.handles[0].capabilities.has(capability::LOAD_HANDLING),
             "the solution's declarations are withdrawn"
         );
-        assert!(rt.begin_service().is_ok());
+        assert!(rt.begin_service("sol-2").is_ok());
     }
 
     /// While the work a stopping solution started still runs, the next solution
@@ -1666,7 +1700,82 @@ mod tests {
         let outcome = rt.stop_for_solution("sol-1", false).await;
         assert!(!outcome.released);
         assert_eq!(outcome.blocking_missions.len(), 1);
-        assert!(rt.begin_service().is_err(), "sol-1 is still stopping");
+        assert!(
+            rt.begin_service("sol-2").is_err(),
+            "sol-1 is still stopping"
+        );
+    }
+
+    /// The previous solution's stop arriving after the next one started (a stop
+    /// worker's stale ask) lets that solution go and leaves the next one serving.
+    #[tokio::test]
+    async fn a_late_stop_from_the_previous_solution_leaves_the_next_serving() {
+        let mut rt = runtime();
+        rt.install_world(demo_world("h1"));
+        assert!(rt.stop_for_solution("sol-1", false).await.released);
+        rt.begin_service("sol-2").expect("sol-2 starts");
+        let mission = nav_mission();
+        let pending = mission.id();
+        rt.core.submit_mission(mission).expect("submit");
+
+        let outcome = rt.stop_for_solution("sol-1", false).await;
+        assert!(outcome.released, "sol-1 was let go already");
+        assert!(!rt.core.is_stopping(), "sol-2 still takes orders");
+        assert!(
+            rt.core
+                .missions()
+                .iter()
+                .any(|m| m.id() == pending && !m.state().is_terminal()),
+            "sol-2's work is not cancelled"
+        );
+    }
+
+    /// Two solutions on one fleet: the one a later start superseded stops without
+    /// touching the work or the robots of the one the fleet serves — even
+    /// immediately.
+    #[tokio::test]
+    async fn a_superseded_solution_stops_without_stopping_the_fleet() {
+        let mut rt = runtime();
+        rt.install_world(demo_world("h1"));
+        let adapter = StubAdapter::new(StubAdapterConfig::new(Uuid::new_v4(), nav_caps(), 1));
+        rt.register_robot(RobotSession::new(Box::new(adapter)).with_serial_number("SIM-01"));
+        let declare = |serial: &str| {
+            let mut caps = nav_caps();
+            caps.add(capability::LOAD_HANDLING);
+            vec![RobotDeclaration {
+                serial_number: serial.to_string(),
+                robot_id: None,
+                capabilities: caps,
+                longer_side_m: None,
+            }]
+        };
+        rt.apply_robot_roster("sol-a", declare("SIM-A"), None);
+        rt.begin_service("sol-a").expect("sol-a starts");
+        rt.apply_robot_roster("sol-b", declare("SIM-01"), None);
+        rt.begin_service("sol-b").expect("sol-b starts");
+        let mission = nav_mission();
+        let pending = mission.id();
+        rt.core.submit_mission(mission).expect("submit");
+
+        let outcome = rt.stop_for_solution("sol-a", true).await;
+        assert!(outcome.released);
+        assert!(!rt.core.is_stopping(), "sol-b still takes orders");
+        assert!(
+            rt.core
+                .missions()
+                .iter()
+                .any(|m| m.id() == pending && !m.state().is_terminal()),
+            "sol-b's work is not cancelled"
+        );
+        assert!(!rt.rosters["sol-a"].declarations.contains_key("SIM-A"));
+        assert!(
+            rt.handles[0].capabilities.has(capability::LOAD_HANDLING),
+            "sol-b's declarations stay"
+        );
+
+        let outcome = rt.stop_for_solution("sol-b", false).await;
+        assert!(rt.core.is_stopping(), "the served solution stops the fleet");
+        assert!(outcome.released, "nothing had started");
     }
 
     fn nav_mission() -> Mission {
