@@ -19,7 +19,7 @@ import { color, fontFamily, px, radius, shadow, size, spacing, typeStyle, type T
  */
 
 /** Monospace is for machine-read values only (signals, bit names, JSON, hashes, addresses). */
-export const MONO_FONT = fontFamily.mono.replace(/monospace$/, "Consolas, 'Cascadia Mono', monospace");
+export const MONO_FONT = fontFamily.mono;
 
 declare module '@mui/material/styles' {
   /** Design-system colours that have no MUI palette slot. */

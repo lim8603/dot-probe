@@ -52,7 +52,7 @@ export type ColorToken = keyof typeof color;
 
 export const fontFamily = {
   sans: '"Pretendard Variable", Pretendard, Roboto, "Helvetica Neue", Arial, sans-serif',
-  mono: 'ui-monospace, SFMono-Regular, Menlo, monospace',
+  mono: "ui-monospace, SFMono-Regular, Menlo, Consolas, 'Cascadia Mono', monospace",
 } as const;
 
 export interface TypeStyle {
