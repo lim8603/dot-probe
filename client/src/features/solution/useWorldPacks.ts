@@ -9,11 +9,14 @@ export interface WorldPacksState {
   packs: WorldPackRow[];
   loading: boolean;
   error: string | null;
-  /** 서버 total 이 페이지 상한(100)을 넘어 목록이 잘렸는지 — 소비처가 표기 판단. */
+  /**
+   * Whether the list was cut because the server total exceeds the page cap (100); the caller
+   * decides whether to say so.
+   */
   truncated: boolean;
 }
 
-/** 어느 배경의 결과인지 키를 함께 보관 — 반환값은 현재 mapId 와 일치할 때만 쓴다. */
+/** Keeps the key of the background the result belongs to; used only while it matches the current `mapId`. */
 interface Fetched {
   mapId: string;
   packs: WorldPackRow[];
@@ -22,19 +25,16 @@ interface Fetched {
 }
 
 /**
- * 배경(레이아웃)의 발행된 월드팩 버전 목록 훅 (#093 — 058E 리뷰 백로그:
- * SolutionsView·RepinDialog·VersionLineagePanel 에 복붙되던 fetch 추출).
+ * Published world pack versions of a background (layout).
  *
- * - `mapId` 가 비면 조용히 빈 목록 — 호출부는 조건 없이 항상 훅을 탄다.
- * - 정렬은 최신순(created_at:desc)으로 통일한다: 세 소비처 모두 "버전 선택/
- *   타임라인" 맥락이라 최신이 먼저 와야 한다.
- * - 키가 전환되면 이전 결과를 렌더 중에 즉시 폐기한다(React "adjust state on
- *   prop change" 패턴) — 같은 배경을 다시 선택해도 재조회가 끝날 때까지
- *   loading 게이트가 걸리고, stale 목록이 최신인 척 서빙되지 않는다(#093
- *   Sage 리뷰). 결과적으로 캐시는 "현재 키의 완료된 조회" 하나뿐이다.
- * - 목록은 최신 100개까지만 가져온다 — 초과분은 `truncated` 로 신호한다.
- * - 에러는 문자열로 노출만 한다 — 표기할지(계보 패널) 무시할지(선택 셀렉트,
- *   해시만으로 성립)는 호출부 소관.
+ * - An empty `mapId` yields an empty list quietly, so callers can always run the hook.
+ * - Sorted newest first (`created_at:desc`): every use is version picking or a timeline.
+ * - When the key changes the previous result is discarded during render (React's "adjust
+ *   state on prop change"), so even reselecting the same background shows loading until the
+ *   refetch ends and a stale list never poses as current. The only cache is the completed
+ *   fetch for the current key.
+ * - Fetches at most the newest 100; more is signalled through `truncated`.
+ * - Errors are exposed as a string only; whether to show them is up to the caller.
  */
 export function useWorldPacks(mapId: string | null | undefined): WorldPacksState {
   const [fetched, setFetched] = useState<Fetched | null>(null);

@@ -17,14 +17,12 @@ import type { SimulationReservation, UpsertReservation } from './useScenario';
 import { fs } from '../../theme/tokens';
 
 /**
- * 예약 행 추가/편집 다이얼로그 (TASK-158 ③ — 시안 `OrderSimulation.dc.html`
- * 예약 다이얼로그의 계약 있는 부분).
+ * Add or edit dialog for a reservation row.
  *
- * 시안의 발행 모드 B/C(작업양식·작업지시서)와 기한은 이 다이얼로그의 **계약
- * 앞선 자리**다 — steps 는 계약에 있으나 편집 UI 는 후속이고(B5 모델 상세화와
- * 같은 자리), 편집 시 기존 행의 steps·extra_json·limit 은 **그대로 실어**
- * 보낸다: PUT 은 전체 교체라, 여기서 빼먹으면 필드를 안 보여 준 것이 아니라
- * 지운 것이 된다.
+ * The mock-up's job template and work instruction publish modes and the deadline are ahead
+ * of the contract: `steps` is in the contract but has no editing UI yet. On edit the
+ * existing row's `steps`, `extra_json` and `limit` are sent back unchanged: PUT replaces
+ * the whole row, so leaving them out would delete them rather than merely hide them.
  */
 export default function ReservationDialog({
   open,
@@ -35,7 +33,7 @@ export default function ReservationDialog({
   onClose,
 }: {
   open: boolean;
-  /** `null` = 행 추가. */
+  /** `null` adds a row. */
   row: SimulationReservation | null;
   saving: boolean;
   error: string | null;
@@ -48,8 +46,10 @@ export default function ReservationDialog({
       <DialogTitle>
         {row ? t('dialog.editTitle', { name: row.name }) : t('dialog.addTitle')}
       </DialogTitle>
-      {/* key 가 폼 상태를 리셋한다 — 열릴 때마다 대상 행으로 새로 마운트되고,
-          닫힘 애니메이션 동안은 마지막 값이 남는다(effect 리셋의 캐스케이드 없이). */}
+      {/*
+       * The key resets the form state: it remounts with the target row on every open, and keeps
+       * the last values during the closing animation, without an effect-driven reset cascade.
+       */}
       <ReservationForm
         key={open ? (row?.id ?? 'new') : 'closed'}
         row={row}
@@ -87,8 +87,8 @@ function ReservationForm({
 
   const period = Number(periodSecs);
   const jitter = Number(jitterSecs);
-  // 서버 422 를 미리 글로 — 저장이 거부될 값은 버튼이 눌리지 않는 것이 아니라
-  // 왜인지가 보여야 한다. 최종 판정은 서버다.
+  // Say up front what the server would reject with 422: a value that cannot be saved should
+  // show why, not just disable the button. The server has the final say.
   const incomplete =
     !name.trim() || !origin.trim() || !destination.trim() || !payloadType.trim();
   const badPeriod = !Number.isFinite(period) || period <= 0;
@@ -104,7 +104,7 @@ function ReservationForm({
       jitter_secs: jitter,
       priority,
       paused,
-      // 편집이 보여 주지 않는 필드는 원본 그대로 — 전체 교체 계약(위 doc).
+      // Fields the dialog does not show are sent back as they were (whole-row replace, see above).
       limit: row?.limit ?? null,
       extra_json: row?.extra_json ?? null,
       steps: row?.steps ?? [],

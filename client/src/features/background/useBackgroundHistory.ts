@@ -40,9 +40,9 @@ export interface BackgroundHistory {
   doc: BackgroundDoc;
   canUndo: boolean;
   canRedo: boolean;
-  /** 출발 버전과 무엇이 다른가 — 저장 확인 · 닫기 확인이 그대로 센다. */
+  /** What differs from the baseline version; the save and close confirmations count these. */
   changes: DocChange[];
-  /** 고쳤다 되돌려서 같아지면 미저장이 아니다. */
+  /** An edit undone back to the baseline is not unsaved. */
   dirty: boolean;
   apply: (doc: BackgroundDoc) => void;
   undo: () => void;
@@ -50,10 +50,11 @@ export interface BackgroundHistory {
 }
 
 /**
- * 배경 초안의 되돌리기 이력 — 범위는 「이 세션」이다(디자인 #187 확인: 저장 전 초안은 닫으면
- * 사라진다). 명령이 아니라 **스냅샷**을 쌓는다: 보정은 값 다섯, 선분 · 레이어 배열은 불변으로 다뤄
- * 고치지 않은 원소는 참조를 공유하므로 스냅샷이 싸고, 역연산을 명령마다 지을 일이 없다. 출발 버전이
- * 바뀌면 부르는 쪽이 `key` 로 다시 세운다.
+ * Undo history for a background draft, scoped to this session: an unsaved draft is lost on
+ * close. It stacks snapshots, not commands. Calibration is five values, and segment and
+ * layer arrays are immutable, so untouched elements share references and a snapshot is
+ * cheap, with no inverse operation per command. When the baseline version changes, the
+ * caller rebuilds it with `key`.
  */
 export function useBackgroundHistory(baseline: BackgroundDoc): BackgroundHistory {
   const [state, dispatch] = useReducer(reduce, { doc: baseline, past: [], future: [] });

@@ -1,14 +1,17 @@
 /**
- * 배경 편집기 캔버스 — 발행 전 미리보기는 **클라이언트가 벡터를 직접 그린다**(ADR-064 결정 5 ·
- * 타일은 저장 뒤에 생긴다). 도면 좌표의 선분을 현재 보정(CRS)으로 현장 m 에 옮겨 그리므로,
- * 보정을 고치면 그 자리에서 결과가 보인다. 오버레이(영역 · 노드 · 포트 · 설비)는 보지 않는다 —
- * 그것은 레이아웃 편집기의 것이다.
+ * Background editor canvas. Before publishing, the client draws the vectors itself; tiles
+ * exist only after saving (ADR-064). Segments in drawing coordinates are placed in site
+ * metres with the current calibration (CRS), so a calibration edit shows its result at
+ * once. Overlays (zones, nodes, ports, equipment) are not shown; they belong to the layout
+ * editor.
  *
- * 캔버스는 문서를 고치지 않는다 — 집은 점 · 그린 선분 · 옮긴 끝점을 **현장 m 로 알릴 뿐**이고,
- * 도면 좌표로 되돌려 문서에 쓰는 것은 부르는 쪽이다. 피처는 문서에서 늘 다시 만든다.
+ * The canvas never edits the document: it only reports picked points, drawn segments and
+ * moved endpoints in site metres, and the caller converts them back to drawing coordinates.
+ * Features are always rebuilt from the document.
  *
- * 래스터(PNG · B68)는 선분이 없다 — 발행된 타일을 **발행 자리에** 깔고(집기의 바탕), 문서는 그림의
- * 틀(픽셀 사각형)이라 새 보정으로 그림이 어디에 놓일지는 틀이 보여 준다.
+ * A raster (PNG) has no segments: the published tiles lie where they were published, as
+ * the backdrop for picking, and the document is the picture's frame (a pixel rectangle),
+ * which shows where the picture lands under the new calibration.
  */
 import { useEffect, useRef } from 'react';
 import { Box, useTheme } from '@mui/material';
@@ -39,7 +42,10 @@ import { fs } from '../../theme/tokens';
 
 export type BackgroundTool = 'select' | 'segment' | 'layer' | 'calibrate';
 
-/** 집은 점 — 한 점이면 표식, 두 점이면 점선 + 가운데 라벨. 좌표는 현장 m. */
+/**
+ * Picked points: one draws a marker, two draw a dashed line with a label in the middle.
+ * Coordinates in site metres.
+ */
 export interface CanvasMark {
   id: string;
   points: Point[];
@@ -49,25 +55,25 @@ export interface CanvasMark {
 export interface BackgroundCanvasProps {
   source: EditorSource;
   crs: CrsParams;
-  /** 겹쳐 볼 출발 버전 — `null` 이면 끈다. */
+  /** Baseline version drawn underneath for comparison; `null` hides it. */
   ghost: { source: EditorSource; crs: CrsParams } | null;
   ghostLabel: string;
   originLabel: string;
   hiddenLayers: ReadonlySet<string>;
   tool: BackgroundTool;
-  /** 격자(`SNAP_GRID_M`) · 끝점 · 변에 붙는다. */
+  /** Snaps to the grid (`SNAP_GRID_M`), endpoints and edges. */
   snap: boolean;
   selectedId: string | null;
   onSelect: (id: string | null) => void;
   onDrawSegment: (a: Point, b: Point) => void;
   onMoveSegment: (id: string, a: Point, b: Point) => void;
   marks: CanvasMark[];
-  /** 집기 모드 — 다음 클릭을 `onPickPoint` 로 넘긴다(도구보다 앞선다). */
+  /** Pick mode: the next click goes to `onPickPoint`, ahead of the active tool. */
   picking: boolean;
   onPickPoint: (site: Point) => void;
   onPointerMove?: (site: Point | null) => void;
   onResolutionChange?: (resolution: number) => void;
-  /** 발행된 타일을 그 버전의 범위에 깐다(래스터 보정의 바탕). `null` 이면 없다. */
+  /** Published tiles laid over the version's extent, the backdrop for raster calibration; `null` when absent. */
   tiles?: BackgroundTiles | null;
 }
 
@@ -75,7 +81,7 @@ export interface BackgroundTiles {
   mapId: string;
   versionId: string;
   maxZoom: number;
-  /** 발행 버전의 범위 — 타일 격자의 원점이자 처음 맞출 화면. */
+  /** Extent of the published version: the tile grid origin and the initial view. */
   extent: [number, number, number, number];
 }
 
@@ -117,18 +123,19 @@ export default function BackgroundCanvas(props: BackgroundCanvasProps) {
       target: container,
       controls: [],
       layers: [tileLayer, layers.ghost, layers.drawing, layers.marks],
-      // 보정이 도면을 옮기고 늘리므로 뷰를 현장 범위에 묶지 않는다(레이아웃 편집기와 다른 점).
+      // Calibration moves and stretches the drawing, so the view is not bound to the site extent,
+      // unlike the layout editor.
       view: new View({ projection: createMapProjection(DEFAULT_SITE_EXTENT), center: [0, 0], resolution: 0.05 }),
     });
     mapRef.current = map;
-    // 새 지도는 아직 아무 데도 맞춰지지 않았다 — 이전 지도의 기억을 들고 있으면 맞춤을 건너뛴다.
+    // A new map has not been fitted yet; keeping the previous map's memory would skip the fit.
     fittedCrsRef.current = null;
 
     map.on('singleclick', (event) => {
       const current = propsRef.current;
       if (current.picking) {
-        // 끝점 스냅 — 보정의 기준점은 대개 도면의 모서리다. 픽셀만큼 빗나간 점으로 배율을 재면
-        // 그 오차가 현장 전체에 곱해진다.
+        // Endpoint snap: calibration reference points are usually drawing corners, and a point off
+        // by a few pixels multiplies its error across the whole site when it sets the scale.
         let [x, y] = event.coordinate;
         const nearest = sources.drawing.getClosestFeatureToCoordinate(event.coordinate);
         const geometry = nearest?.getGeometry();
@@ -161,7 +168,8 @@ export default function BackgroundCanvas(props: BackgroundCanvasProps) {
       if (resolution) propsRef.current.onResolutionChange?.(resolution);
     });
 
-    // E2E 전용 훅(vite dev 에서만 존재) — 브라우저 테스트가 현장 m → 화면 px 을 읽는다.
+    // E2E-only hook, present only under the vite dev server: browser tests read site metres to
+    // screen pixels through it.
     if (import.meta.env.DEV) {
       (window as unknown as { __probeBackgroundTest?: unknown }).__probeBackgroundTest = { map, drawing: sources.drawing };
     }
@@ -178,8 +186,9 @@ export default function BackgroundCanvas(props: BackgroundCanvasProps) {
     };
   }, []);
 
-  // 발행된 타일 — 레이아웃 캔버스와 같은 소스(인증 뒤라 fetch → objectURL). 격자는 그 버전의
-  // 범위로 세우고 투영은 이 뷰의 것을 그대로 쓴다(둘 다 현장 m · 재투영 없음).
+  // Published tiles, fetched like the layout canvas does (behind auth, so fetch then object
+  // URL). The grid is built from the version's extent and the projection is this view's own
+  // (both in site metres, no reprojection).
   useEffect(() => {
     const map = mapRef.current;
     const layer = tileLayerRef.current;
@@ -213,8 +222,9 @@ export default function BackgroundCanvas(props: BackgroundCanvasProps) {
     };
   }, [tiles]);
 
-  // 선분 — 문서 · 보정 · 숨김이 바뀌면 다시 그린다. 화면은 **보정이 바뀔 때만** 다시 맞춘다:
-  // 선분을 하나 고칠 때마다 화면이 움직이면 다음 점을 놓칠 자리를 잃는다.
+  // Segments redraw when the document, calibration or hidden layers change. The view refits
+  // only when the calibration changes: moving it on every segment edit would lose the spot
+  // for the next point.
   useEffect(() => {
     const map = mapRef.current;
     const sources = sourcesRef.current;
@@ -251,21 +261,24 @@ export default function BackgroundCanvas(props: BackgroundCanvasProps) {
     }
   }, [source, crs, ghost, hiddenLayers, tiles]);
 
-  // 도구의 상호작용 — 그리기(선분) · 끝점 이동(선택). 피처를 다시 만든 뒤에 붙어야 하므로 문서에도 묶인다.
+  // Tool interactions: drawing (segment) and endpoint moves (select). They must attach after
+  // the features are rebuilt, so they depend on the document too.
   useEffect(() => {
     const map = mapRef.current;
     const sources = sourcesRef.current;
     if (!map || !sources || picking) return undefined;
     const added: (Draw | Modify | Snap)[] = [];
     const cleanups: (() => void)[] = [];
-    // OL Snap 이 끝점 · 변에 붙였는지 — 붙지 않은 점만 격자에 맞춘다(붙은 점을 격자로 밀면 떨어진다).
+    // Whether OL Snap attached the point to an endpoint or edge; only unattached points go to
+    // the grid, since pushing an attached point to the grid would detach it.
     let snapped = false;
     const adjust = (coordinate: number[]) => (snap && !snapped ? [toGrid(coordinate[0]), toGrid(coordinate[1])] : coordinate);
     const asPoint = (coordinate: number[]): Point => ({ x: coordinate[0], y: coordinate[1] });
 
     if (tool === 'segment') {
-      // 찍은 점은 **찍힌 순간**의 맞춤(스냅 · 격자)으로 굳힌다 — 마지막 좌표만 움직이는 점이다.
-      // OL 은 첫 클릭에 같은 점 둘로 스케치를 열므로, 굳힐 값이 아직 없으면 그 점을 그 자리에서 맞춘다.
+      // Each clicked point is frozen with the snap in effect when it was clicked; only the last
+      // coordinate is the moving point. OL opens the sketch with the same point twice on the first
+      // click, so when there is nothing frozen yet that point is snapped in place.
       let committed: number[][] = [];
       let moving: number[] | null = null;
       const reset = () => {
@@ -287,7 +300,7 @@ export default function BackgroundCanvas(props: BackgroundCanvasProps) {
         },
       });
       draw.on('drawabort', reset);
-      // Esc = 그리던 선분을 버린다(OL Draw 에는 기본 취소 키가 없다).
+      // Esc discards the segment being drawn; OL Draw has no default cancel key.
       const onKey = (event: KeyboardEvent) => {
         if (event.key === 'Escape') draw.abortDrawing();
       };
@@ -304,7 +317,7 @@ export default function BackgroundCanvas(props: BackgroundCanvasProps) {
     const selected = tool === 'select' && selectedId ? sources.drawing.getFeatureById(selectedId) : null;
     if (selected instanceof Feature) {
       const before = (selected.getGeometry() as LineString).getCoordinates();
-      // 선분은 끝점 둘이다 — 가운데를 끌어 꺾는 것은 막는다.
+      // A segment is two endpoints; dragging its middle to bend it is blocked.
       const modify = new Modify({ features: new Collection([selected]), insertVertexCondition: never, pixelTolerance: SNAP_PX });
       modify.on('modifyend', () => {
         const after = (selected.getGeometry() as LineString).getCoordinates();
@@ -333,7 +346,7 @@ export default function BackgroundCanvas(props: BackgroundCanvasProps) {
     };
   }, [tool, snap, selectedId, picking, source, crs, hiddenLayers]);
 
-  // 표식 — 현장 원점(0, 0)은 늘 보인다: 원점 보정의 결과가 곧 이 표식의 자리다.
+  // Markers. The site origin (0, 0) is always shown: an origin calibration lands exactly there.
   useEffect(() => {
     const sources = sourcesRef.current;
     if (!sources) return;
@@ -357,7 +370,8 @@ export default function BackgroundCanvas(props: BackgroundCanvasProps) {
     }
   }, [marks, originLabel]);
 
-  // 색만으로 가르지 않는다(WCAG) — 시맨틱마다 선 패턴이 다르고, 옛 판은 점선 + 라벨이다.
+  // Not colour alone (WCAG): each semantic has its own line pattern, and the baseline
+  // version is dashed.
   useEffect(() => {
     const layers = layersRef.current;
     if (!layers) return;
@@ -422,7 +436,7 @@ export default function BackgroundCanvas(props: BackgroundCanvasProps) {
           inset: 0,
           cursor: picking || tool === 'segment' ? 'crosshair' : 'default',
           bgcolor: theme.palette.mode === 'dark' ? '#171717' : '#fbfcfd',
-          // 모눈 — 빈 자리도 「평면」으로 읽히게(시안 canvasGridBg). 스냅 격자(0.1 m)와는 다른 장식이다.
+          // Grid paper so empty space still reads as a plane; decoration, unrelated to the 0.1 m snap grid.
           backgroundImage: `linear-gradient(${theme.palette.divider} 1px, transparent 1px), linear-gradient(90deg, ${theme.palette.divider} 1px, transparent 1px)`,
           backgroundSize: '24px 24px',
         }}

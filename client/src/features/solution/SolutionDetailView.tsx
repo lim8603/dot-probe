@@ -49,8 +49,9 @@ const SHEET_FORMATS = ['json', 'csv', 'xlsx'] as const;
 type SheetFormat = (typeof SHEET_FORMATS)[number];
 
 /**
- * 헤더 액션 한 칸 — `reason` 이 있으면 툴팁으로 말한다(#195 D8: 잠긴 버튼의 사유는 그 자리에).
- * MUI Tooltip 은 잠긴 버튼에 이벤트가 안 닿으므로 `span` 으로 감싼다. `asHint` 는 잠기지 않은 버튼의 보조 설명.
+ * One header action. With `reason` it explains itself in a tooltip: a locked button's reason
+ * belongs where the button is. MUI Tooltip gets no events from a disabled button, so it is
+ * wrapped in a `span`. `asHint` is a secondary explanation on an enabled button.
  */
 function HeaderAction({ reason, asHint, children }: { reason: string | null; asHint?: boolean; children: ReactElement }) {
   if (!reason) return children;
@@ -78,14 +79,15 @@ type RobotUnit = components['schemas']['RobotInstance'];
 type AuditEntry = components['schemas']['AuditEntry'];
 
 /**
- * 상세 탭 — 승격 게이트가 여기 산다 (Master #198). 다이얼로그였을 때는 창을 열기
- * 전까지 「이 솔루션이 올라갈 수 있는 상태인가」를 알 수 없었다.
+ * Detail tabs. The promotion gate lives here, so whether the solution can go live is visible
+ * without opening anything.
  */
 type TabKey = 'composition' | 'robots' | 'policies' | 'gate' | 'history';
 
 /**
- * 로봇 배정 행 — 모델 하나 + 그 모델의 로봇 개체 id 들. 초안 · 라이브 · 실행 모드와
- * 상관없이 한 모양이다(ADR-073 — 시뮬레이션과 실물은 접속 주소만 다르다).
+ * Robot assignment row: one model plus the ids of its robot instances. The same shape for
+ * draft and live and for either run mode (ADR-073: simulated and real robots differ only in
+ * their connection address).
  */
 interface AssignmentRow {
   model_id: string;
@@ -93,8 +95,8 @@ interface AssignmentRow {
 }
 
 /**
- * 「편집」 토글의 초안 — 카드 안에서 고치는 값 전부(규칙 13). 탭을 오가도 남고, 「저장」이 한 번에 보낸다.
- * 정책은 적는 동안 글자 그대로 든다(저장 때 JSON 으로 읽는다).
+ * Draft of the edit toggle: every value edited inside the cards. It survives tab switches, and
+ * Save sends it in one go. The policy is held as typed text and parsed as JSON on save.
  */
 interface EditDraft {
   sim_order_sw_instance_id: string;
@@ -136,13 +138,17 @@ function parseAssignments(value: unknown): AssignmentRow[] {
 }
 
 /**
- * 솔루션 상세 — 탭 레이아웃 아키타입 (TASK-058E, J5 시안 / ui_spec §3.1.2 상세 행).
+ * Solution detail with a tabbed layout.
  *
- * 헤더 밴드 = 이름 + 승격 축 배지 + 실행 축 칩(Live만) + 배경 핀(@해시) + 액션.
- * lifecycle 문법: Draft = 편집+승격 / Live = 운영 액션+정의 잠금(복사 후 수정,
- * 로봇 배정만 예외) / Retired = 전부 읽기 전용 + 재활성화(롤백 = 재승격).
- * "배경 업데이트"(명시적 재핀)는 도메인 규칙(ADR-020 Live 불변)에 따라 Draft
- * 전용으로 렌더한다 — J5 시안의 Live 노출은 도메인 규칙이 우선한다(#092).
+ * Header: name, promotion axis badge, run axis chip (live only) and the edit toggle; then a
+ * row of actions; then attributes. Tabs: composition, robots, policies, promotion gate and
+ * history.
+ *
+ * Lifecycle rules: a draft is editable and goes live through the gate tab. A live solution
+ * has operating actions and a locked definition (copy it to change it), except robot
+ * assignments. A retired one is read-only and can be reactivated through the gate (rollback
+ * is re-promotion). "Update background" (an explicit repin) is draft-only, because a live
+ * solution is immutable (ADR-020).
  */
 export default function SolutionDetailView({ onChanged }: { onChanged?: () => void }) {
   const { id = '' } = useParams();
@@ -151,8 +157,8 @@ export default function SolutionDetailView({ onChanged }: { onChanged?: () => vo
   const navigate = useNavigate();
   const dispatch = useAppDispatch();
   const canWrite = usePermission('solution:write');
-  // start/stop 은 운영 액션 — Manager 도 허용(솔루션 편집 불가여도). 서버
-  // require_solution_operate 와 1:1 (#101 Sage: canWrite 게이팅이 미러 깨짐).
+  // Start and stop are operating actions, open to manager even without edit rights, matching
+  // the server's `require_solution_operate`.
   const canOperate = usePermission('solution:operate');
   const orgs = useOrganizations();
   const orgLabel = useOrganizationLabel(orgs.byId);
@@ -163,10 +169,10 @@ export default function SolutionDetailView({ onChanged }: { onChanged?: () => vo
   const [map, setMap] = useState<BackgroundMap | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   /**
-   * 고른 탭 — **어느 솔루션의** 선택인지 함께 든다. 복사는 이 화면에 머문 채 새 솔루션의
-   * 주소로 넘어가므로(`/solutions/:id` 그대로), 선택만 들고 있으면 다른 개체가 남의 탭에서
-   * 열린다(#198 e2e 실측: 복사본이 게이트 탭에서 떠 구성 탭 값이 없었다). 효과로 되돌리지
-   * 않고 렌더에서 가리는 것이 이 프로젝트 관용구다(set-state-in-effect 회피).
+   * The chosen tab, together with which solution it was chosen for. A copy moves to the new
+   * solution's URL while staying on this screen (`/solutions/:id`), so a bare tab choice would
+   * open another solution on the previous one's tab. It is masked during render rather than
+   * reset in an effect, avoiding set-state-in-effect.
    */
   const [tabPick, setTabPick] = useState<{ id: string; tab: TabKey }>({ id, tab: 'composition' });
   const tab: TabKey = tabPick.id === id ? tabPick.tab : 'composition';
@@ -177,7 +183,8 @@ export default function SolutionDetailView({ onChanged }: { onChanged?: () => vo
   const [repinOpen, setRepinOpen] = useState(false);
   const [sheetAnchor, setSheetAnchor] = useState<HTMLElement | null>(null);
   const [sheetBusy, setSheetBusy] = useState(false);
-  // 「편집」 초안 — 탭 선택처럼 **어느 솔루션의** 초안인지 함께 든다(복사 뒤 새 주소에서 남의 초안이 뜨지 않게).
+  // Edit draft, together with which solution it belongs to, like the tab choice, so a copy's
+  // new URL never shows another solution's draft.
   const [edit, setEdit] = useState<{ id: string; draft: EditDraft; policyError: string | null } | null>(null);
   const draft = edit?.id === id ? edit.draft : null;
   const policyError = edit?.id === id ? edit.policyError : null;
@@ -187,7 +194,8 @@ export default function SolutionDetailView({ onChanged }: { onChanged?: () => vo
     [],
   );
 
-  // 연동 참조표(TASK-178 S0 ③ · #195 D9 초안도) — 서버 바이트를 그대로 파일로. 이름은 솔루션 이름을 따른다.
+  // Integration reference sheet, drafts included: the server bytes are saved as a file named
+  // after the solution.
   const exportSheet = useCallback(
     async (format: SheetFormat) => {
       if (!solution) return;
@@ -215,9 +223,9 @@ export default function SolutionDetailView({ onChanged }: { onChanged?: () => vo
     [dispatch],
   );
 
-  // 라우트가 바뀐 뒤(예: 복사 → 새 상세로 이동) 지연 도착한 구 응답이 새
-  // 화면을 덮지 않도록, load 는 자신이 뜬 시점의 id 가 여전히 현재일 때만
-  // 상태를 반영한다.
+  // After a route change (e.g. copy, then the new detail) a late response for the old id must
+  // not overwrite the new screen, so `load` applies state only while the id it started with
+  // is still current.
   const idRef = useRef(id);
   useEffect(() => {
     idRef.current = id;
@@ -246,28 +254,28 @@ export default function SolutionDetailView({ onChanged }: { onChanged?: () => vo
         .get<BackgroundMap>(`/maps/${data.map_id}`)
         .then(setMap)
         .catch(() => {
-          /* 배경 이름은 보조 표기 — 해시만으로도 성립 */
+          /* The background name is secondary; the hash alone is enough. */
         });
     });
   }, [load]);
 
-  // 탭 사전(소프트웨어·로봇 모델)은 해당 탭 첫 활성화 때 로드하고, 성공하면
-  // 상세 수명 동안 재사용한다 — 탭 전환 리마운트마다 재조회하지 않는다(#092
-  // 리뷰 백로그). 실패는 null 로 남겨 탭 재진입 때 재시도한다 — 1회 실패가
-  // 세션 내내 빈 사전으로 굳지 않게(구 per-tab 자가회복 보존, #093 Sage 리뷰).
-  // 로봇 모델은 로봇 탭 전용이라 미방문 시 조회 자체가 없다.
+  // Tab dictionaries load on the tab's first activation and are reused for the life of the
+  // detail, not refetched on every tab remount. A failure stays `null` so re-entering the tab
+  // retries, instead of one failure freezing an empty dictionary for the session. Robot
+  // models belong to the robots tab only and are never fetched unless it is visited.
   const [swPackages, setSwPackages] = useState<SwPackage[] | null>(null);
-  // 규약 사전 — 「규약 핀」 행이 id 를 이름으로 읽는다 (ADR-063). SW 사전과 같은 수명.
+  // Protocol dictionary: the protocol pins row reads ids as names (ADR-063). Same lifetime as
+  // the software dictionary.
   const [protocols, setProtocols] = useState<Protocol[] | null>(null);
-  // 선언 사전 둘 — 구성 탭이 id 를 이름으로 읽고, 초안이면 고르기 후보가 된다
-  // (TASK-162 ⓑ). 규약 사전과 같은 수명·같은 자가회복.
+  // The two declaration dictionaries: the composition tab reads ids as names, and for a draft
+  // they are the pick candidates. Same lifetime and retry as the protocol dictionary.
   const [workInstructions, setWorkInstructions] = useState<WorkInstructionPack[] | null>(null);
   const [jobTemplates, setJobTemplates] = useState<JobTemplate[] | null>(null);
-  // 운반물 선언 사전 (TASK-165 S3) — 같은 수명 · 같은 자가회복.
+  // Payload declaration dictionary; same lifetime and retry.
   const [payloads, setPayloads] = useState<Payload[] | null>(null);
   const [models, setModels] = useState<RobotModel[] | null>(null);
   useEffect(() => {
-    // 구성 탭과 승격 게이트 탭(대상 요약의 소프트웨어 이름)이 쓴다.
+    // Used by the composition tab and by the gate tab (software names in the target summary).
     if ((tab !== 'composition' && tab !== 'gate') || swPackages !== null) return;
     let cancelled = false;
     void apiClient
@@ -276,7 +284,7 @@ export default function SolutionDetailView({ onChanged }: { onChanged?: () => vo
         if (!cancelled) setSwPackages(paged.items);
       })
       .catch(() => {
-        /* SW 사전 실패 시 id 로만 표기 — 탭 재진입 때 재시도 */
+        /* On failure show ids only; re-entering the tab retries. */
       });
     return () => {
       cancelled = true;
@@ -291,7 +299,7 @@ export default function SolutionDetailView({ onChanged }: { onChanged?: () => vo
         if (!cancelled) setProtocols(paged.items);
       })
       .catch(() => {
-        /* 규약 사전 실패 시 id 로만 표기 — 탭 재진입 때 재시도 */
+        /* On failure show ids only; re-entering the tab retries. */
       });
     return () => {
       cancelled = true;
@@ -308,7 +316,7 @@ export default function SolutionDetailView({ onChanged }: { onChanged?: () => vo
         if (!cancelled) setWorkInstructions(paged.items);
       })
       .catch(() => {
-        /* 사전 실패 시 id 로만 표기 — 탭 재진입 때 재시도 */
+        /* On failure show ids only; re-entering the tab retries. */
       });
     return () => {
       cancelled = true;
@@ -325,7 +333,7 @@ export default function SolutionDetailView({ onChanged }: { onChanged?: () => vo
         if (!cancelled) setJobTemplates(paged.items);
       })
       .catch(() => {
-        /* 사전 실패 시 id 로만 표기 — 탭 재진입 때 재시도 */
+        /* On failure show ids only; re-entering the tab retries. */
       });
     return () => {
       cancelled = true;
@@ -340,7 +348,7 @@ export default function SolutionDetailView({ onChanged }: { onChanged?: () => vo
         if (!cancelled) setPayloads(paged.items);
       })
       .catch(() => {
-        /* 사전 실패 시 id 로만 표기 — 탭 재진입 때 재시도 */
+        /* On failure show ids only; re-entering the tab retries. */
       });
     return () => {
       cancelled = true;
@@ -355,13 +363,13 @@ export default function SolutionDetailView({ onChanged }: { onChanged?: () => vo
         if (!cancelled) setModels(paged.items);
       })
       .catch(() => {
-        /* 모델 사전 실패 시 id 로만 표기 — 탭 재진입 때 재시도 */
+        /* On failure show ids only; re-entering the tab retries. */
       });
     return () => {
       cancelled = true;
     };
   }, [tab, models]);
-  // 배정할 로봇 개체 — 로봇 탭 전용, 모델 사전과 같은 수명(ADR-073 · 고르기 콤보 하나).
+  // Robot instances to assign; robots tab only, same lifetime as the model dictionary (ADR-073).
   const [units, setUnits] = useState<RobotUnit[] | null>(null);
   useEffect(() => {
     if (tab !== 'robots' || units !== null) return;
@@ -374,7 +382,7 @@ export default function SolutionDetailView({ onChanged }: { onChanged?: () => vo
         if (!cancelled) setUnits(paged.items);
       })
       .catch(() => {
-        /* 개체 사전 실패 시 id 로만 표기 — 탭 재진입 때 재시도 */
+        /* On failure show ids only; re-entering the tab retries. */
       });
     return () => {
       cancelled = true;
@@ -382,17 +390,15 @@ export default function SolutionDetailView({ onChanged }: { onChanged?: () => vo
   }, [tab, units]);
 
   /**
-   * 서버 액션 공통 래퍼 — 성공 여부를 돌려준다.
-   * 412 = 낙관 잠금 충돌(coding_convention) → 경고 토스트, 그 외 = 에러 토스트.
-   * sync 모드가 성공 후 동기화를 명시한다(#093 Sage — null 컨벤션은 타입으로
-   * 강제되지 않아 오용 함정):
-   * - 'apply'  = 액션이 돌려준 갱신 엔티티+ETag 를 그대로 반영(재조회 왕복
-   *              제거) — 서버가 ETag 를 반환하는 put/postWithMeta 호출에 쓴다
-   *              (#101 ⑥부터 전이 응답도 ETag 반환).
-   * - 'reload' = 재조회 동기화(기본).
-   * - 'none'   = 화면을 떠나는 액션(복사 → 새 상세 이동), 구 화면 재조회 생략.
-   * 실패 시에는 모드와 무관하게 재조회한다 — 상태와 ETag 를 재동기화해
-   * 재시도가 연쇄 412 로 빠지지 않는다(#092 Sage 리뷰).
+   * Shared wrapper for server actions; returns whether it succeeded.
+   * 412 (optimistic lock conflict) raises a warning toast, anything else an error toast.
+   * `sync` states how to resync after success:
+   * - 'apply'  = take the updated entity and ETag the action returned, with no refetch; for
+   *              put/postWithMeta calls whose response carries an ETag (transitions do too).
+   * - 'reload' = refetch (default).
+   * - 'none'   = the action leaves the screen (copy, then the new detail), so no refetch.
+   * On failure it refetches regardless of mode, resyncing state and ETag so a retry does not
+   * chain into further 412s.
    */
   const act = useCallback(
     async (
@@ -410,7 +416,7 @@ export default function SolutionDetailView({ onChanged }: { onChanged?: () => vo
           await load();
         }
         toast(successMessage, 'success');
-        // 목록 행이 같은 사실(상태 칩 · 배경 버전 · 로봇 수)을 든다 — 옆 칸에 알린다.
+        // The list row shows the same facts (status chip, background version, robot count), so tell the list.
         onChanged?.();
         return true;
       } catch (error) {
@@ -428,7 +434,7 @@ export default function SolutionDetailView({ onChanged }: { onChanged?: () => vo
     [toast, tc, load, id, onChanged],
   );
 
-  /** 정의(전체 치환 PUT) 저장 — ETag/updateBody 는 여기서만 다룬다. */
+  /** Saves the definition (whole-row PUT); the only place that handles the ETag and `updateBody`. */
   const saveDefinition = useCallback(
     (patch: Partial<UpdateSolution>, successMessage: string): Promise<boolean> => {
       const current = solution;
@@ -447,11 +453,11 @@ export default function SolutionDetailView({ onChanged }: { onChanged?: () => vo
     [act, solution, etag],
   );
 
-  // 시뮬레이터 후보는 **한 번만** 읽어 두 탭이 나눠 쓴다 — 배정 탭은 이름을 비추기만
-  // 하고 고르지 않는다(실행 모드와 함께 구성 탭이 든다).
+  // Simulator candidates are read once and shared by two tabs. The robots tab only displays
+  // the names; choosing them belongs to the composition tab with the run mode.
   const simulators = useSimulatorCandidates();
 
-  /** 로봇 배정 저장 — draft·live 공용 전용 엔드포인트. */
+  /** Saves robot assignments through the dedicated endpoint shared by draft and live. */
   const saveAssignments = useCallback(
     (rows: AssignmentRow[], successMessage: string): Promise<boolean> => {
       const current = solution;
@@ -500,8 +506,8 @@ export default function SolutionDetailView({ onChanged }: { onChanged?: () => vo
   const running = isRunning(solution.state);
   const chip = lifecycleChip(lifecycle);
 
-  // 전이 응답도 ETag 를 싣게 되어(#101 ⑥ — 서버 json_with_version_etag) 재조회
-  // 없이 'apply' 로 직반영한다. If-Match 는 서버 전이 술어에 원자 탑재(#097 B4).
+  // Transition responses carry an ETag too, so they apply directly without a refetch. If-Match
+  // is checked atomically in the server's transition predicate.
   const startStop = running
     ? () =>
         void act(
@@ -538,7 +544,8 @@ export default function SolutionDetailView({ onChanged }: { onChanged?: () => vo
       'none',
     );
 
-  // 「편집」 — 초안은 정의 전부를, 라이브는 로봇 배정만 고친다(ADR-020 · 배정은 라이브도 전용 엔드포인트).
+  // Edit: a draft edits its whole definition, a live solution only its robot assignments (ADR-020;
+  // assignments have a dedicated endpoint that works for live too).
   const editing = draft !== null;
   const editLocked = !canWrite
     ? null
@@ -561,7 +568,7 @@ export default function SolutionDetailView({ onChanged }: { onChanged?: () => vo
     try {
       policy = JSON.parse(draft.policy) as unknown;
     } catch {
-      // 틀린 정책은 그 탭에서 말한다 — 다른 탭에서 저장을 눌렀어도.
+      // An invalid policy is reported on its own tab, even when Save was pressed on another.
       setEdit({ id, draft, policyError: t('detail.policies.invalidJson') });
       setTab('policies');
       return;
@@ -581,18 +588,22 @@ export default function SolutionDetailView({ onChanged }: { onChanged?: () => vo
     );
     if (ok) setEdit(null);
   };
-  // 편집 중에는 화면을 떠나거나 정의를 따로 쓰는 버튼을 잠근다 — 초안이 조용히 사라지지 않게.
+  // While editing, buttons that leave the screen or write the definition separately are locked,
+  // so the draft never vanishes silently.
   const editingReason = editing ? t('detail.reasons.editing') : null;
   const stateKey = stateLabelKey(solution.state);
 
   return (
     <Stack sx={{ flex: 1, minHeight: 0 }}>
-      {/* ── 머리 ── 첫 줄 = 이름 + 칩 + 「편집」, 둘째 줄 = 액션(늘 한 줄 · 탭 줄이 오르내리지 않는다), 셋째 줄 = 속성. */}
+      {/*
+       * Header: row one is name, chips and Edit; row two is actions (always one line, so the tab row
+       * never jumps); row three is attributes.
+       */}
       <Box sx={{ px: 2.5, pt: 2.25, pb: 2, flex: 'none' }}>
-        {/* 첫 줄 높이는 「편집」 버튼 몫으로 고정 — 편집 중 버튼이 숨어도 아래 줄이 오르내리지 않는다. */}
+        {/* Row one has a fixed height for the Edit button, so rows below do not jump when it hides during editing. */}
         <Stack direction="row" spacing={2} alignItems="center" sx={{ minHeight: 36 }}>
           <Stack direction="row" alignItems="center" useFlexGap sx={{ flex: 1, minWidth: 0, flexWrap: 'wrap', columnGap: 1.25, rowGap: 0.5 }}>
-            {/* 뒤로 가기는 없다 — 목록이 바로 왼쪽에 있다(TASK-178 S1). */}
+            {/* No back button: the list is right beside the detail. */}
             <Typography variant="h5" component="h2" noWrap sx={{ maxWidth: '100%' }}>
               {solution.name}
             </Typography>
@@ -636,13 +647,14 @@ export default function SolutionDetailView({ onChanged }: { onChanged?: () => vo
           )}
         </Stack>
         {/*
-         * #195 D8 — 권한이 없으면 숨기고, 상태 때문에 못 쓰면 **보이되 잠그고 사유를 툴팁**으로 말한다.
-         * 승격 버튼은 머리에 없다 (Master #198) — 게이트 탭이 체크리스트와 실행을 한자리에 든다.
+         * Actions are hidden without the permission, and shown locked with the reason in a tooltip
+         * when the state prevents them. Promotion is not in the header: the gate tab holds the
+         * checklist and the run together.
          */}
         <Stack direction="row" spacing={1} sx={{ mt: 1.5, flexWrap: 'nowrap', overflowX: 'auto' }}>
           {canOperate && (
             <HeaderAction reason={isRetired ? t('detail.reasons.retired') : editingReason}>
-              {/* 시작 = 채움 · 정지 = 회색 외곽선(주문 시뮬과 같다 · D4). */}
+              {/* Start is filled, stop is a grey outline, as in the order simulation. */}
               <Button
                 variant={running ? 'outlined' : 'contained'}
                 color={running ? 'inherit' : 'primary'}
@@ -688,7 +700,10 @@ export default function SolutionDetailView({ onChanged }: { onChanged?: () => vo
               </Button>
             </HeaderAction>
           )}
-          {/* 참조표는 라이프사이클과 무관하게 낸다(#195 D9) — 초안은 시트 머리가 「승격 전」을 말한다. */}
+          {/*
+           * The reference sheet is available in every lifecycle; for a draft the sheet header says it
+           * is pre-promotion.
+           */}
           <HeaderAction reason={isDraft ? t('detail.referenceSheetHint') : null} asHint>
             <Button
               variant="outlined"
@@ -709,13 +724,16 @@ export default function SolutionDetailView({ onChanged }: { onChanged?: () => vo
             ))}
           </Menu>
         </Stack>
-        {/* 속성 한 줄(시안) — 권한 안내는 늘 떠 있지 않고 페이지 안내(「?」)가 든다(규칙 3 · 4).
-            배경 핀은 구성 탭 첫 행이 든다(마스터 1차 수정). 「최근 게이트」 칸은 게이트 결과를 싣는 계약이 없어 두지 않는다. */}
+        {/*
+         * Attribute row. Permission hints are not always on screen; the page help carries them. The
+         * background pin is the composition tab's first row. There is no "last gate" field, since
+         * no contract carries the gate result here.
+         */}
         <Stack direction="row" spacing={3} flexWrap="wrap" useFlexGap sx={{ mt: 1.75 }} data-testid="solution-attributes">
           {[
             { key: 'organization', label: t('detail.attrs.organization'), value: orgLabel(solution.organization_id ?? null) },
             {
-              // 실행 모드 = 이 솔루션이 무엇을 켜는가(ADR-070). 시뮬레이터 둘은 구성 탭이 든다.
+              // Run mode: what this solution starts (ADR-070). The composition tab holds the two simulators.
               key: 'runMode',
               label: t('detail.attrs.runMode'),
               value: t(`solutions.runMode.${runModeOf(solution.environment_profile)}`),
@@ -736,7 +754,10 @@ export default function SolutionDetailView({ onChanged }: { onChanged?: () => vo
         </Stack>
       </Box>
 
-      {/* ── 탭 ── 머리 · 탭은 서 있고, 본문만 스크롤한다(저장 막대는 밖 · 게이트 실행 줄은 바닥에 붙는다). */}
+      {/*
+       * Tabs: header and tabs stay put and only the body scrolls (the save bar sits outside, the
+       * gate's run line sticks to the bottom).
+       */}
       <Tabs value={tab} onChange={(_, value: TabKey) => setTab(value)} sx={{ borderBottom: 1, borderColor: 'divider', px: 1.25, flex: 'none' }}>
         <Tab value="composition" label={t('detail.tabs.composition')} />
         <Tab value="robots" label={t('detail.tabs.robots')} />
@@ -783,8 +804,10 @@ export default function SolutionDetailView({ onChanged }: { onChanged?: () => vo
             onPolicyChange={(policy) => patchDraft({ policy })}
           />
         )}
-        {/* 게이트는 권한이 없어도 **읽을 수 있다** — 「올라갈 수 있는 상태인가」는
-            Manager 도 알아야 하는 사실이고, 막는 것은 실행 버튼이다(규칙 18). */}
+        {/*
+         * The gate is readable without the permission: whether it can go live is something a manager
+         * needs to know too. Only the run button is gated.
+         */}
         {tab === 'gate' && (
           <PromotionGatePanel
             solution={solution}
@@ -818,7 +841,10 @@ export default function SolutionDetailView({ onChanged }: { onChanged?: () => vo
         />
       )}
 
-      {/* 다이얼로그 상태 리셋 = 열릴 때만 마운트(리마운트 관용구, lint set-state-in-effect 회피) */}
+      {/*
+       * Mounted only while open, so the dialog state resets on every open (remount instead of
+       * set-state-in-effect).
+       */}
       {lineageOpen && (
         <VersionLineagePanel
           map={map}
@@ -845,16 +871,18 @@ type SaveDefinitionFn = (
   successMessage: string,
 ) => Promise<boolean>;
 
-/** 정의 전체 갱신 바디 — 서버 UpdateSolution은 전체 치환 계약이라 현재 값을 승계한다. */
+/**
+ * Body for a whole-definition update: the server's `UpdateSolution` replaces the whole row,
+ * so current values are carried over.
+ */
 function updateBody(solution: Solution, patch: Partial<UpdateSolution>): UpdateSolution {
   return {
     name: solution.name,
     robot_assignments: solution.robot_assignments,
     policy_json: solution.policy_json,
     sw_package_ids: solution.sw_package_ids,
-    // 서버가 그대로 덮는 열들이라 **보내지 않으면 지워진다**(`map_version_id` 만
-    // `COALESCE` 로 지켜진다). 시뮬레이터 둘이 합류하면서 이것이 값을 잃는 자리가
-    // 됐다 — 조직 라벨은 그전부터 그랬다.
+    // The server overwrites these columns as sent, so leaving one out erases it; only
+    // `map_version_id` is protected by `COALESCE`.
     organization_id: solution.organization_id,
     sim_order_sw_instance_id: solution.sim_order_sw_instance_id,
     sim_robot_sw_instance_id: solution.sim_robot_sw_instance_id,
@@ -865,9 +893,12 @@ function updateBody(solution: Solution, patch: Partial<UpdateSolution>): UpdateS
   };
 }
 
-// ── 구성 탭 — Run Bundle 핀 매니페스트 (J5) ─────────────────────────────
+// ── Composition tab: the Run Bundle pin manifest ──
 
-/** `solutions.protocol_pins` — 서버가 승격 때 쓰는 `[{ protocol_id, version }]`; 모양이 어긋난 항목은 버린다. */
+/**
+ * `solutions.protocol_pins`: `[{ protocol_id, version }]` written by the server on
+ * promotion; malformed entries are dropped.
+ */
 function parseProtocolPins(value: unknown): Array<{ protocol_id: string; version: number }> {
   if (!Array.isArray(value)) return [];
   return value.flatMap((item) => {
@@ -879,7 +910,7 @@ function parseProtocolPins(value: unknown): Array<{ protocol_id: string; version
   });
 }
 
-/** `{ <idKey>, version }` 핀 배열 — 모양이 어긋난 항목은 버린다(규약 핀과 같은 규칙). */
+/** `{ <idKey>, version }` pin array; malformed entries are dropped, as for protocol pins. */
 function parseMasterPins(value: unknown, idKey: string): Array<{ id: string; version: number }> {
   if (!Array.isArray(value)) return [];
   return value.flatMap((item) => {
@@ -891,11 +922,12 @@ function parseMasterPins(value: unknown, idKey: string): Array<{ id: string; ver
 }
 
 /**
- * 기준정보 선언 한 줄 — 작업지시서와 작업양식이 같은 모양이다 (TASK-162 ⓑ).
+ * One master-data declaration row; work instructions and job templates share the shape.
  *
- * 초안은 **선언**을 고치고, 라이브 · 은퇴는 승격이 얼린 **핀**을 `이름@v{n}` 으로
- * 읽는다. 규약 핀 줄과 같은 규칙이되 거는 자리가 다르다: 규약은 오버레이가 참조를
- * 들어 여기서 고칠 것이 없고, 이 둘은 솔루션이 직접 든다.
+ * A draft edits the declaration; live and retired solutions read the pins promotion froze,
+ * as `name@v{n}`. The same rule as the protocol pins row but anchored elsewhere: protocols
+ * are referenced by the overlay, so there is nothing to edit here, while these two are held
+ * by the solution itself.
  */
 function MasterDeclarationRow({
   lifecycle,
@@ -909,7 +941,10 @@ function MasterDeclarationRow({
 }: {
   lifecycle: string;
   declaredIds: string[];
-  /** 승격이 얼린 핀. 버전이 없는 기준정보(운반물)는 `null` — 라이브도 선언을 그대로 읽는다. */
+  /**
+   * Pins frozen by promotion. `null` for master data without versions (payloads); a live
+   * solution then reads the declaration as is.
+   */
   pins: Array<{ id: string; version: number }> | null;
   options: Array<{ id: string; name: string }>;
   editable: boolean;
@@ -987,7 +1022,7 @@ function MasterDeclarationRow({
         value={options.filter((o) => declaredIds.includes(o.id))}
         disabled={busy}
         onChange={(_, value) => {
-          // 사전 100건 밖의 선언은 저장 시 보존한다 — SW 핀과 같은 규칙.
+          // Declarations outside the 100-entry dictionary are kept on save, as for software pins.
           const known = new Set(options.map((o) => o.id));
           const preserved = declaredIds.filter((id) => !known.has(id));
           onChange([...new Set([...value.map((o) => o.id), ...preserved])]);
@@ -1003,7 +1038,7 @@ function MasterDeclarationRow({
   );
 }
 
-/** `solutions.sw_release_pins` — 승격이 쓴 `[{ package_id, release_id, version }]`. */
+/** `solutions.sw_release_pins`: `[{ package_id, release_id, version }]` written by promotion. */
 function parseSwReleasePins(value: unknown): Array<{ package_id: string; version: string }> {
   if (!Array.isArray(value)) return [];
   return value.flatMap((item) => {
@@ -1030,7 +1065,7 @@ function CompositionTab({
   onOpenLineage,
 }: {
   solution: Solution;
-  /** 편집 중(초안)이면 고치는 값 — `null` 이면 읽기다. */
+  /** Values being edited on a draft; `null` means read-only. */
   draft: EditDraft | null;
   patchDraft: (patch: Partial<EditDraft>) => void;
   map: BackgroundMap | null;
@@ -1047,11 +1082,11 @@ function CompositionTab({
   const editable = draft !== null;
   const pinnedVersion = useMapVersion(solution.map_id, solution.map_version_id);
 
-  // 오버레이는 ADR-020 합성 5요소 중 **솔루션이 유일하게 소유하고 편집하는**
-  // 부분인데 매니페스트에서 빠져 있었다(#111 시안 대조). 배경·정책·SW 핀만
-  // 보이면 "이 번들이 고정한 구성"을 읽고도 레이아웃을 그렸는지조차 알 수 없다.
+  // The overlay is the one part of the composition the solution owns and edits (ADR-020).
+  // With only background, policy and software pins shown, reading "what this bundle pins"
+  // would not even tell whether a layout was drawn.
   const overlay = useOverlayDocument(solution.id);
-  // 다섯 객체 수 전부(#195 11.5) — 비었는지 판정도 같은 다섯으로.
+  // Counts of all five object kinds; emptiness is judged on the same five.
   const overlayCounts = overlay.loading
     ? null
     : {
@@ -1065,8 +1100,9 @@ function CompositionTab({
     overlayCounts !== null && Object.values(overlayCounts).every((n) => n === 0);
 
   const pinnedIds = draft ? draft.sw_package_ids : asStringArray(solution.sw_package_ids);
-  // 규약 핀 (ADR-063 결정 6): 초안은 승격 때 오버레이 참조를 핀하므로 참조 수만 보이고,
-  // 라이브·은퇴는 `{protocol_id, version}` 그대로 — 핀이 곧 스냅샷이다.
+  // Protocol pins (ADR-063): a draft pins the overlay's references on promotion, so only the
+  // reference count shows; live and retired show `{protocol_id, version}` as stored, the pin
+  // being the snapshot.
   const protocolPins = parseProtocolPins(solution.protocol_pins);
   const overlayProtocolRefs = [
     ...new Set(overlay.doc.ports.flatMap((p) => (p.direct_comm ? [p.direct_comm.protocol_id] : []))),
@@ -1075,9 +1111,9 @@ function CompositionTab({
   const pinned = pinnedIds.map(
     (pid) => swPackages.find((p) => p.id === pid) ?? null,
   );
-  // SW 핀 (B47 · 0074): 초안이 **계열**을 선언하고 승격이 그 계열의 **최신 판**을
-  // 얼린다. 그래서 초안은 고르는 칸을, 라이브 · 은퇴는 `이름@버전` 을 읽는다 —
-  // ADR-020 §87 의 매니페스트가 「SW 패키지 **버전들**」을 요구하는 자리다.
+  // Software pins: a draft declares package families and promotion freezes each family's
+  // newest release. So a draft shows the picker, and live and retired read `name@version`,
+  // the software versions the manifest requires (ADR-020).
   const swReleasePins = parseSwReleasePins(solution.sw_release_pins);
   const policyCount = useMemo(() => {
     const value = solution.policy_json;
@@ -1097,10 +1133,12 @@ function CompositionTab({
       label: t('detail.manifest.runMode'),
       content: (
         <Stack spacing={0.75} sx={{ minWidth: 320 }} data-testid="solution-run-mode-row">
-          {/* 모드 자체는 **읽기**다 — 라이브로 올리는 것은 승격 게이트 하나이고(ADR-022 ·
-              `promote` 가 라이프사이클과 프로파일을 함께 세운다), 초안의 프로파일만 라이브로
-              돌리면 시작도 승격도 못 하는 막다른 상태가 된다. 축은 감추지 않고(규칙 18)
-              바꾸는 길이 어디인지 옆에서 말한다. */}
+          {/*
+           * The mode itself is read-only: only the promotion gate goes live (ADR-022; `promote` sets
+           * lifecycle and profile together), and flipping a draft's profile alone would reach a dead
+           * end where neither start nor promote works. The axis stays visible, and the text beside it
+           * says where the way to change it is.
+           */}
           <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap" useFlexGap>
             <RunModeSegment value={runMode} />
             <Typography variant="caption" color="probe.textFaint">
@@ -1144,7 +1182,7 @@ function CompositionTab({
           <Typography variant="body2" data-testid="solution-background-pin">
             {map?.name ?? ''}{' '}
             {pinnedVersion && <Box component="span" data-testid="solution-pinned-version">v{pinnedVersion.version_no} </Box>}
-            {/* 해시 = 승격 산출물(ADR-067): 라이브·보관만 갖고, 초안은 승격 때 생긴다 */}
+            {/* The hash is a promotion artifact (ADR-067): only live and retired have one; a draft gets it on promotion. */}
             {solution.world_pack_hash ? (
               <Box component="span" sx={{ fontFamily: MONO_FONT, color: 'text.secondary' }}>
                 @{shortHash(solution.world_pack_hash)}
@@ -1197,8 +1235,8 @@ function CompositionTab({
             value={swPackages.filter((p) => pinnedIds.includes(p.id))}
             disabled={busy}
             onChange={(_, value) => {
-              // Autocomplete 가 못 보는 핀(사전 100건 밖·사전 로드 실패)은
-              // 저장 시 원본을 보존한다 — 058D capabilityList 와 동일 규칙.
+              // Pins the Autocomplete cannot see (outside the 100-entry dictionary, or a failed load) are
+              // kept from the original on save.
               const known = new Set(swPackages.map((p) => p.id));
               const preserved = pinnedIds.filter((pid) => !known.has(pid));
               patchDraft({ sw_package_ids: [...new Set([...value.map((p) => p.id), ...preserved])] });
@@ -1254,9 +1292,9 @@ function CompositionTab({
     },
     {
       label: t('detail.manifest.protocolPins'),
-      // 시안 B: 초안의 칩은 라이브와 같은 자리·크기로 서되 **점선 테두리 + 「예정」** 을
-      // 달고 행 끝에 「승격 시 head 버전으로 핀합니다」 — 미리보기이지 핀이 아니다.
-      // 색으로 가르지 않는다(WCAG). 라이브·은퇴는 실선 `이름@v{n}`.
+      // A draft's chips stand in the same place and size as live ones but with a dashed border and
+      // a "planned" tag, plus a note at the row end that promotion pins the head version: a
+      // preview, not a pin. Not colour alone (WCAG). Live and retired show solid `name@v{n}`.
       content:
         solution.lifecycle === 'draft' ? (
           <Stack direction="row" spacing={0.75} alignItems="center" flexWrap="wrap" useFlexGap data-protocol-pins="draft">
@@ -1338,8 +1376,8 @@ function CompositionTab({
       ),
     },
     {
-      // 운반물은 버전이 없어 핀이 없다 — 라이브도 선언을 그대로 읽는다 (TASK-165 S3).
-      // 게이트가 이 선언으로 「나를 수 있는 로봇이 있는가」와 적재 시 폭을 판정한다.
+      // Payloads have no versions and so no pins; live also reads the declaration as is. The gate
+      // uses this declaration to judge whether any robot can carry it and the width when loaded.
       label: t('detail.manifest.payloads'),
       content: (
         <MasterDeclarationRow
@@ -1356,7 +1394,7 @@ function CompositionTab({
     },
   ];
 
-  // 제목 + 표 머리 띠(시안). 상세 칸이 이미 카드라 테두리를 한 겹 더 두르지 않는다(규칙 8).
+  // Title plus a table header band. The detail pane is already a card, so no second border.
   return (
     <Stack>
       <Stack direction="row" alignItems="center" spacing={1} sx={{ mb: 1 }}>
@@ -1387,9 +1425,9 @@ function CompositionTab({
   );
 }
 
-// ── 로봇 배정 탭 (J5) ────────────────────────────────────────────────
+// ── Robot assignment tab ──
 
-/** 탭 안의 절 제목 — 구성 탭과 같은 꼴(테두리 없는 제목 + 건수 칩 · 규칙 8). */
+/** Section title inside a tab, shaped like the composition tab's (borderless title plus count chip). */
 function SectionTitle({ title, count }: { title: string; count?: string }) {
   return (
     <Stack direction="row" alignItems="center" spacing={1} sx={{ mb: 1 }}>
@@ -1402,10 +1440,11 @@ function SectionTitle({ title, count }: { title: string; count?: string }) {
 }
 
 /**
- * 로봇 배정은 한 모양이다(ADR-073) — 초안이든 라이브든, 시뮬레이션이든 실물이든 **로봇
- * 개체를 고르고**, 대수는 고른 수에서 나온다. 고르기는 콤보 하나에 전체 목록(규칙 23):
- * 모델로 묶어 보이고, 행은 모델마다 저절로 선다. 빼는 조작은 칩 하나다(행이 비면 행도 사라진다).
- * 고치는 것은 「편집」 중에만이고(`onRowsChange`), 저장은 머리 토글의 저장 막대가 한다.
+ * Robot assignment has one shape (ADR-073): draft or live, simulated or real, you choose robot
+ * instances and the count follows from the choice. One combo with the full list picks them,
+ * grouped by model, and rows appear per model by themselves. A chip removes one (an emptied
+ * row disappears). Changes happen only while editing (`onRowsChange`), and the header
+ * toggle's save bar saves.
  */
 function RobotsTab({
   solution,
@@ -1420,7 +1459,7 @@ function RobotsTab({
   models: RobotModel[];
   units: RobotUnit[];
   rows: AssignmentRow[];
-  /** 편집 중이면 배정을 고친다 — `null` 이면 읽기다. */
+  /** Edits the assignments while editing; `null` means read-only. */
   onRowsChange: ((rows: AssignmentRow[]) => void) | null;
   busy: boolean;
   simulators: { items: SwInstanceRow[]; loading: boolean };
@@ -1464,8 +1503,10 @@ function RobotsTab({
 
   return (
     <Stack spacing={2.5}>
-      {/* 실행 모드와 시뮬레이터는 여기서 **비추기만** 한다 — 배정은 로봇을 정하는 자리이고,
-          무엇으로 도는가는 구성이 정한다(ADR-070). 읽기인 이유를 그 자리에서 말한다. */}
+      {/*
+       * Run mode and simulators are only displayed here: assignment decides the robots, and the
+       * composition decides what they run on (ADR-070). The reason it is read-only is stated in place.
+       */}
       <Stack
         direction="row"
         spacing={1}
@@ -1567,7 +1608,7 @@ function RobotsTab({
   );
 }
 
-// ── 정책 탭 (J5) ─────────────────────────────────────────────────────
+// ── Policies tab ──
 
 function PoliciesTab({
   solution,
@@ -1576,7 +1617,7 @@ function PoliciesTab({
   onPolicyChange,
 }: {
   solution: Solution;
-  /** 편집 중(초안)이면 적는 글자 — `null` 이면 읽기다. */
+  /** Text being typed while editing a draft; `null` means read-only. */
   policy: string | null;
   error: string | null;
   onPolicyChange: (policy: string) => void;
@@ -1620,11 +1661,11 @@ function PoliciesTab({
   );
 }
 
-// ── 실행 이력 탭 — 감사 타임라인 (J5, 두 축 혼재 #092 확정) ─────────────
+// ── History tab: audit timeline, mixing both state axes ──
 
 function HistoryTab({ solutionId, version }: { solutionId: string; version: number }) {
   const { t } = useTranslation('solution');
-  // 실행 축 · 라이프사이클 원문을 화면 낱말로 — 모르는 값은 원문 그대로(F4).
+  // Raw run state or lifecycle value to screen wording; unknown values stay raw.
   const label = (value: string) => {
     const key = stateLabelKey(value);
     return key ? t(key) : value;
@@ -1645,8 +1686,8 @@ function HistoryTab({ solutionId, version }: { solutionId: string; version: numb
     return () => {
       cancelled = true;
     };
-    // version 은 모든 전이(시작/정지/승격/재핀)마다 증가한다 — 탭을 열어둔 채
-    // 수행한 액션의 감사 기록이 곧바로 타임라인에 반영되게 한다(#092 리뷰).
+    // `version` increases on every transition (start, stop, promote, repin), so an action taken
+    // with the tab open shows up in the timeline at once.
   }, [solutionId, version]);
 
   if (loadError) return <Alert severity="error">{loadError}</Alert>;
@@ -1672,7 +1713,7 @@ function HistoryTab({ solutionId, version }: { solutionId: string; version: numb
         )}
         {entries.map((entry) => {
           const detail = (entry.detail ?? {}) as Record<string, unknown>;
-          // 승격 기록은 `to` 없이 `from` 만 싣는다 — 가는 곳은 늘 라이브다.
+          // A promotion record carries only `from`, no `to`: it always goes to live.
           const transition =
             typeof detail.from === 'string'
               ? `${label(detail.from)} → ${label(typeof detail.to === 'string' ? detail.to : 'live')}`
@@ -1702,7 +1743,7 @@ function HistoryTab({ solutionId, version }: { solutionId: string; version: numb
   );
 }
 
-// ── 배경 업데이트(재핀) 다이얼로그 — Draft 전용 (ADR-020) ────────────────
+// ── Update background (repin) dialog, draft only (ADR-020) ──
 
 function RepinDialog({
   solution,
@@ -1720,15 +1761,16 @@ function RepinDialog({
   const { t } = useTranslation('solution');
   const { t: tc } = useTranslation('common');
   const { versions } = useMapVersions(open ? solution.map_id : null);
-  // 비어 있으면 최신 버전(현재 핀이 아니면)을 고른 것으로 본다 — 여는 까닭이 대개 「최신으로」다.
+  // Empty means the newest version is chosen, unless it is the current pin: the usual reason
+  // to open this dialog is "to the newest".
   const [picked, setPicked] = useState('');
   const latest = versions.find((v) => v.id !== solution.map_version_id);
   const selectedVersion = picked || (latest && versions[0]?.id === latest.id ? latest.id : '');
   const selected = versions.find((v) => v.id === selectedVersion) ?? null;
   const current = versions.find((v) => v.id === solution.map_version_id) ?? null;
 
-  // 성공했을 때만 닫는다 — 실패를 성공처럼 닫아 선택을 폐기하지 않는다(#092 리뷰).
-  // 축은 배경 버전 하나다(ADR-067 결정 4) — 월드팩은 승격이 다시 만든다.
+  // Close only on success, so a failure does not discard the choice as if it had worked.
+  // The only axis is the background version (ADR-067); promotion rebuilds the world pack.
   const repin: FormEventHandler<HTMLFormElement> = (event) => {
     event.preventDefault();
     if (!selectedVersion) return;
@@ -1754,7 +1796,7 @@ function RepinDialog({
         label={t('detail.repin.mapVersion')}
         value={selectedVersion}
         onChange={(e) => setPicked(e.target.value)}
-        // 잠긴 제출의 사유 — 고를 수 있는 버전이 없다(규칙 4).
+        // Reason for the locked submit: no version to choose.
         helperText={versions.length > 0 && !latest ? t('detail.repin.noNewer') : undefined}
         inputProps={{ 'data-testid': 'repin-map-version' }}
       >
@@ -1774,7 +1816,10 @@ function RepinDialog({
           </MenuItem>
         ))}
       </TextField>
-      {/* 고른 버전 = 지금 고른 값의 사실만(시안) — 월드팩 안내는 이 선택에 딸린 결과라 여기 선다. */}
+      {/*
+       * The chosen version shows only facts about the current choice; the world pack note follows
+       * from this choice, so it sits here.
+       */}
       {selected && (
         <Box sx={{ px: 1.5, py: 1, borderRadius: 1, bgcolor: 'probe.bgSubtle' }} data-testid="repin-selected">
           <Typography variant="caption" color="text.secondary" component="div">

@@ -29,20 +29,22 @@ type Solution = components['schemas']['Solution'];
 
 interface Props {
   map: BackgroundMap | null;
-  /** 열람 주체 솔루션이 핀한 해시 — 목록에서 강조 표시. */
-  /** 이 솔루션의 승격 산출물 해시 — 초안은 아직 없다(ADR-067). */
+  /**
+   * World pack hash of the viewing solution, highlighted in the list; `null` for a draft,
+   * which has no promotion artifact yet (ADR-067).
+   */
   pinnedHash: string | null;
   open: boolean;
   onClose: () => void;
 }
 
 /**
- * 버전 계보 패널 — 배경 변형 (TASK-058E, J2 시안 / ADR-020 배경 불변+해시 핀).
+ * Version lineage panel for a background (ADR-020: immutable backgrounds, hash pins).
  *
- * 배경(레이아웃)의 발행된 월드팩 버전 타임라인(불변·해시)과, 이 배경을 핀한
- * 솔루션 목록을 보여준다. 최신 버전이 아닌 핀에는 "업데이트 가능" 칩 — 자동
- * 전파는 없으며 각 솔루션의 "배경 업데이트"(명시적 재핀)로만 반영된다.
- * SW/작업지시서 변형의 계보(서명 검증·승인 이력)는 해당 도메인 구현 시 확장.
+ * Shows the timeline of the background's published world pack versions (immutable, hashed)
+ * and the solutions pinning it. A pin that is not on the newest version gets an "update
+ * available" chip; nothing propagates automatically, only an explicit repin in each
+ * solution applies it.
  */
 export default function VersionLineagePanel({ map, pinnedHash, open, onClose }: Props) {
   const { t } = useTranslation('solution');
@@ -154,7 +156,8 @@ export default function VersionLineagePanel({ map, pinnedHash, open, onClose }: 
             <ListItem key={sol.id} disableGutters>
               <ListItemText
                 primary={sol.name}
-                // 초안은 산출물이 아직 없다(ADR-067) — 해시 대신 「승격 시 생성」 한 줄.
+                // A draft has no artifact yet (ADR-067), so one line saying it is created on promotion
+                // replaces the hash.
                 secondary={
                   sol.world_pack_hash
                     ? `@${shortHash(sol.world_pack_hash)}`

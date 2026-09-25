@@ -7,7 +7,10 @@ type MapVersionSource = components['schemas']['MapVersionSource'];
 export interface MapVersionSourceState {
   source: MapVersionSource | null;
   loading: boolean;
-  /** 래스터(PNG) 원본 — 문서는 그림의 틀(픽셀 사각형)이고 고칠 수 있는 것은 보정뿐이다(B68). */
+  /**
+   * Raster (PNG) original: the document is the picture's frame (a pixel rectangle) and only
+   * the calibration is editable.
+   */
   raster: boolean;
   error: string | null;
 }
@@ -20,9 +23,10 @@ interface Fetched {
 }
 
 /**
- * 편집기의 출발점 — 그 버전의 벡터 문서 + 발행 때의 CRS(`GET /maps/{id}/versions/{v}/source`).
- * DXF 버전은 서버가 저장본을 파싱해 주고 probe-vec 는 저장본 그대로, PNG 는 그림의 틀이다.
- * 키가 바뀌면 이전 결과를 렌더 중에 폐기한다(`useMapVersions` 와 같은 규율).
+ * Editor starting point: the version's vector document plus its CRS at publish time
+ * (`GET /maps/{id}/versions/{v}/source`). For a DXF version the server parses the stored
+ * file, a probe-vec version is returned as stored, and a PNG is the picture's frame.
+ * When the key changes the previous result is discarded during render.
  */
 export function useMapVersionSource(mapId: string | undefined, versionId: string | null): MapVersionSourceState {
   const key = mapId && versionId ? `${mapId}/${versionId}` : null;

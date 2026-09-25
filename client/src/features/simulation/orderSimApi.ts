@@ -1,22 +1,21 @@
 import type { SimSnapshot } from './orderSimTypes';
 
 /**
- * order-sim 읽기 표면 (`GET /state`).
+ * order-sim read surface (`GET /state`).
  *
- * 기본값은 러너의 기본 바인딩(`ORDER_SIM_HTTP_ADDR=0.0.0.0:21071`)이다.
- * 오늘 목록에 뜨는 시뮬레이터가 하나뿐인 이유도 여기 있다 — 관제의
- * `VITE_FLEET_WS_URL` 과 같은 형태의 **상수 하나**이고, 여러 줄이 뜨려면
- * Solution↔Fleet 라이프사이클(`InitFleet`, MS-003/008)이 먼저 서야 한다.
+ * The default is the runner's default binding (`ORDER_SIM_HTTP_ADDR=0.0.0.0:21071`). It is a
+ * single constant, like the fleet view's `VITE_FLEET_WS_URL`, which is why only one
+ * simulator shows up; listing several needs the Solution-to-Fleet lifecycle (`InitFleet`)
+ * first.
  */
 export const ORDER_SIM_URL: string =
   import.meta.env.VITE_ORDER_SIM_URL ?? 'http://127.0.0.1:21071';
 
 /**
- * 한 번의 읽기 = 한 스냅샷. 예약·최근 발행·대조를 따로 받으면 그 사이의 시차가
- * 대조 불일치로 보고된다.
+ * One read is one snapshot. Fetching schedules, recent publications and the tally
+ * separately would report the lag between them as a tally mismatch.
  *
- * @throws `orderSim:<status>` — 호출부가 401(토큰)과 그 외를 구분할 수 있게
- * 상태 코드를 싣는다.
+ * @throws `orderSim:<status>`, so the caller can tell 401 (token) from anything else.
  */
 export async function fetchSimState(url: string, token: string): Promise<SimSnapshot> {
   const response = await fetch(`${url}/state`, {
@@ -28,17 +27,18 @@ export async function fetchSimState(url: string, token: string): Promise<SimSnap
   return (await response.json()) as SimSnapshot;
 }
 
-/** 실행 바가 할 수 있는 것 — 서버 `Control` 과 같은 어휘. */
+/** What the run bar can do; the same vocabulary as the server's `Control`. */
 export type SimControl = 'start' | 'stop' | 'reset';
 
 /**
- * 시작/정지/리셋(제어 API ②-b2, 시안 실행 바).
+ * Start, stop or reset from the run bar.
  *
- * 응답은 **적용됐다는 것만** 말한다(204). 지금 상태가 무엇인지는 이미 폴링 중인
- * `/state` 가 답하므로, 여기서 스냅샷을 돌려주면 같은 사실의 **곧 낡을 사본**이
- * 하나 더 생긴다.
+ * The response only says the action was applied (204). The current state comes from
+ * `/state`, which is already polled; returning a snapshot here would add a copy of the
+ * same fact that goes stale immediately.
  *
- * @throws `orderSim:<status>` — 403(권한) · 404(모르는 동작) · 그 외.
+ * @throws `orderSim:<status>`: 403 (permission), 404 (unknown action), 409 (no solution has
+ * started the simulator) or other.
  */
 export async function controlSim(
   url: string,
@@ -55,15 +55,14 @@ export async function controlSim(
 }
 
 /**
- * 지목형 취소 — 최근 발행의 한 줄을 골라 물린다(브리프 §2.4.1).
+ * Targeted cancel: withdraws one row of the recent publications.
  *
- * **성공이 "취소됐다"는 뜻이 아니다.** 202 는 플릿이 요청을 받았다는 뜻이고,
- * 얼마나 진행됐었는지(`cancel_kind`)는 플릿이 자기 틱에서 판정해 상태 스트림으로
- * 보낸다(ADR-034). 그래서 이 함수는 값을 돌려주지 않는다 — 결과를 말하는 자리는
- * 그 행이다.
+ * Success does not mean "cancelled". 202 means the fleet received the request; how far the
+ * order had got (`cancel_kind`) is judged by the fleet on its tick and sent on the status
+ * stream (ADR-034). So this returns nothing: the row is where the result shows.
  *
- * @throws `orderSim:<status>` — 403(권한)·409(플릿이 안 받음)·502(플릿에 못 닿음)를
- * 호출부가 갈라 말할 수 있게 상태 코드를 싣는다.
+ * @throws `orderSim:<status>`, so the caller can tell 403 (permission), 409 (the fleet did
+ * not take it) and 502 (fleet unreachable) apart.
  */
 export async function cancelSimOrder(
   url: string,

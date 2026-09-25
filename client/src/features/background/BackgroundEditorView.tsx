@@ -60,15 +60,18 @@ type RepublishVersion = components['schemas']['RepublishVersion'];
 
 const LIST_PATH = '/master/backgrounds';
 
-/** 배경 상세가 돌아온 편집기에서 받는 것 — 같은 행을 다시 고르고, 저장했으면 「버전」 탭을 연다. */
+/**
+ * What the background detail receives from a returning editor: it reselects the same row and,
+ * after a save, opens the Versions tab.
+ */
 export interface BackgroundEditorReturn {
   selectId: string;
-  /** 목록의 이름 필터 — 그 행이 첫 페이지에 오게 한다. */
+  /** Name filter for the list, so the row lands on the first page. */
   name: string;
   tab?: 'versions';
 }
 
-/** 도구 열 — 아이콘은 icon-map §4-b. 라벨 키는 리터럴로 병기한다(계산한 키는 타입이 넓어진다). */
+/** Tool column. Label keys are written as literals: computed keys widen the type. */
 const TOOLS = [
   { key: 'select', icon: CursorIcon, label: 'backgrounds.editor.tools.select' },
   { key: 'segment', icon: SegmentIcon, label: 'backgrounds.editor.tools.segment' },
@@ -88,11 +91,12 @@ const TOOL_HINTS = {
 } as const;
 
 /**
- * 배경 편집기 (TASK-175 · ADR-064) — 배경 페이지를 교체하는 전면 화면이다(디자인 D-B1).
- * 버튼은 「저장」 하나이고 저장 = v{n+1} 발행이다(D-B2 · 초안 버전은 서버에 없다).
- * 도구 넷 = 선택(끝점 이동) · 선분 · 레이어 · 보정(원점 · 스케일 · 회전).
- * 래스터(PNG)는 **보정만**이다(B68) — 도구는 보정 하나, 문서는 그림의 틀, 저장은 같은 그림을 새
- * 보정으로 다시 발행하는 `republish` 다. 타일은 발행 자리에 깔려 집기의 바탕이 된다.
+ * Background editor, a full-screen view that replaces the background page (ADR-064).
+ * There is one button, Save, and saving publishes v{n+1}; the server has no draft version.
+ * Four tools: select (move endpoints), segment, layer and calibrate (origin, scale,
+ * rotation). A raster (PNG) is calibration only: one tool, the document is the picture's
+ * frame, and saving is a `republish` of the same picture with the new calibration. Its
+ * tiles lie where they were published, as the backdrop for picking.
  */
 export default function BackgroundEditorView() {
   const { id } = useParams<{ id: string }>();
@@ -216,7 +220,7 @@ function EditorBody({
   fromVersion: MapVersion;
   nextVersionNo: number;
   baseline: BackgroundDoc;
-  /** 래스터(PNG) — 보정만 · 저장 = republish (B68). */
+  /** Raster (PNG): calibration only, and saving is a republish. */
   raster: boolean;
   onClose: (back: Omit<BackgroundEditorReturn, 'name'>) => void;
 }) {
@@ -228,13 +232,15 @@ function EditorBody({
   const { doc, changes } = history;
 
   const [tool, setTool] = useState<BackgroundTool>(raster ? 'calibrate' : 'select');
-  // 겹쳐 보기가 뜻을 갖는 자리는 보정뿐이다(디자인 B 답) — 상태가 아니라 도구에 물린다. 머리 토글로 언제든 뒤집는다.
+  // Overlaying the baseline only means something while calibrating, so it follows the tool
+  // rather than being state of its own. The header toggle flips it at any time.
   const [ghost, setGhost] = useState(raster);
   const [snap, setSnap] = useState(true);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [hiddenLayers, setHiddenLayers] = useState<ReadonlySet<string>>(() => new Set());
   const [drawLayerId, setDrawLayerId] = useState<string | null>(null);
-  // 집은 점은 **도면 좌표**로 든다 — 보정이 바뀌어도(되돌리기 포함) 같은 자리를 가리킨다.
+  // Picked points are held in drawing coordinates, so they stay on the same spot when the
+  // calibration changes, undo included.
   const [pick, setPick] = useState<PickState | null>(null);
   const [scalePair, setScalePair] = useState<[Point, Point] | null>(null);
   const [rotatePair, setRotatePair] = useState<[Point, Point] | null>(null);
@@ -251,7 +257,7 @@ function EditorBody({
     };
   }, []);
 
-  // 래스터의 도구 열은 보정 하나다 — 선분도 레이어도 없다.
+  // A raster's tool column is calibration only: it has no segments or layers.
   const tools = raster ? TOOLS.filter((item) => item.key === 'calibrate') : TOOLS;
 
   const chooseTool = (next: BackgroundTool) => {
@@ -269,13 +275,14 @@ function EditorBody({
     [history, doc],
   );
 
-  // 되돌리기로 사라진 선분을 고른 채 두지 않는다 — 렌더에서 걸러 읽는다.
+  // Do not keep a segment selected after undo removed it; filtered on read during render.
   const selected = selectedId ? (doc.source.segments.find((segment) => segment.id === selectedId) ?? null) : null;
-  // 그릴 레이어 = 고른 것, 없거나 지워졌으면 첫 레이어.
+  // Layer to draw on: the chosen one, or the first layer when none is chosen or it was deleted.
   const drawLayer = doc.source.layers.find((layer) => layer.id === drawLayerId) ?? doc.source.layers[0] ?? null;
 
-  // 집는 바탕의 보정 — 래스터는 타일이 **발행 자리**에 깔려 있으니 집은 점을 출발 보정으로 되돌려야
-  // 그 픽셀이다. 벡터는 문서가 현재 보정으로 다시 그려지므로 현재 보정이다.
+  // Calibration of the picking backdrop. For a raster the tiles lie where they were published,
+  // so a picked point maps back through the baseline calibration to its pixel. For vectors the
+  // document is redrawn with the current calibration, so it is the current one.
   const viewCrs = raster ? baseline.crs : doc.crs;
 
   const handlePick = useCallback(
@@ -387,7 +394,7 @@ function EditorBody({
     return () => window.removeEventListener('keydown', onKey);
   }, [history, deleteSelected, canWrite]);
 
-  // 탭을 닫거나 새로 고칠 때도 초안은 사라진다 — 브라우저의 확인을 빌린다.
+  // Closing or reloading the tab also loses the draft, so borrow the browser's confirmation.
   useEffect(() => {
     if (!history.dirty) return undefined;
     const warn = (event: BeforeUnloadEvent) => event.preventDefault();
@@ -403,7 +410,8 @@ function EditorBody({
   const save = async () => {
     setSaving('rendering');
     try {
-      // 래스터는 그림을 다시 싣지 않는다 — 저장된 원본을 새 보정으로 다시 발행한다(B68).
+      // A raster does not upload the picture again: the stored original is republished with the
+      // new calibration.
       const job = raster
         ? await apiClient.post<MapVersionJob>(`/maps/${mapId}/versions/${fromVersion.id}/republish`, {
             crs: doc.crs,
@@ -435,7 +443,10 @@ function EditorBody({
     }
   };
 
-  /** 변경 한 줄 = 종류 칩 + 글. 보정만 primary 칩이다(좌표가 아니라 좌표계를 고친 것). */
+  /**
+   * One change line: a kind chip plus text. Only calibration gets the primary chip, since it
+   * changes the coordinate system rather than coordinates.
+   */
   const changeRow = (change: DocChange): { kind: string; text: string; calibrate: boolean } => {
     const d = 'backgrounds.editor.saveDialog';
     switch (change.kind) {
@@ -489,7 +500,7 @@ function EditorBody({
           <Chip variant="outlined" label={t('backgrounds.editor.calibrateOnly')} data-testid="background-editor-raster" />
         )}
         <Box sx={{ flex: 1 }} />
-        {/* 켜짐은 색만이 아니라 글자로도 말한다(규칙 19) — 켜져 있으면 누르는 일이 「끄기」다. */}
+        {/* On state is spoken in text as well as colour: when on, the button's action is "turn off". */}
         <Button
           variant="outlined"
           color="inherit"
@@ -628,7 +639,7 @@ function EditorBody({
         </Stack>
       </Stack>
 
-      {/* 저장 = v{n+1} 발행 하나 — 설명 칸은 없다(ADR-064 Amendment 1). */}
+      {/* Saving is one v{n+1} publish, with no description field. */}
       <Dialog open={saveOpen} onClose={saving ? undefined : () => setSaveOpen(false)} maxWidth="xs" fullWidth>
         <DialogTitle sx={{ pb: 0.5 }}>{t('backgrounds.editor.saveDialog.title')}</DialogTitle>
         <DialogContent>

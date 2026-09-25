@@ -47,22 +47,28 @@ type SwPackage = components['schemas']['SwPackage'];
 
 interface Props {
   solution: Solution;
-  /** 핀한 배경 이름 — 후보 줄 「핀한 배경: 이름 · v{n}」(#195 11.4). 버전은 이 조각이 읽는다. */
+  /**
+   * Name of the pinned background for the candidate line "pinned background: name · v{n}";
+   * this component reads the version.
+   */
   backgroundName: string | null;
-  /** `solution:promote` — 없으면 판정만 읽는다(실행 버튼은 보이되 잠긴다). 예외 허용도 같은 권한이다(ADR-075). */
+  /**
+   * `solution:promote`. Without it the verdict is read-only (the run button shows, locked).
+   * Waiving takes the same permission (ADR-075).
+   */
   canPromote: boolean;
-  /** 상태 때문에 실행할 수 없을 때의 사유 — 없으면 `null`. */
+  /** Reason the state prevents running; `null` when nothing does. */
   blockedReason: string | null;
-  /** SW 사전 — 핀한 패키지 id 를 이름으로 읽는다(🧭 5차 · 대상 요약). `null` 이면 id 로 적는다. */
+  /** Software catalogue, to show pinned package ids by name; `null` falls back to ids. */
   swPackages: SwPackage[] | null;
-  /** 승격 성공 시 — 상세 · 목록 재조회는 호출자 몫. */
+  /** Called after a successful promotion; refetching the detail and list is the caller's job. */
   onPromoted: (outcome: PromoteOutcome) => void;
 }
 
-/** 체크 행 상태 표기 — `failed` 는 방금 판정이 실패해 강제 승인 경로가 열린 상태다. */
+/** Checklist row state; `failed` means the run just failed and the force-approve path is open. */
 type Phase = 'idle' | 'checking' | 'failed';
 
-/** 체크리스트 한 행 — 판정 전에는 카탈로그 항목만, 판정 뒤에는 기록된 결과다. */
+/** One checklist row: only the catalogue entry before a verdict, the recorded result after. */
 interface Row {
   key: string;
   group: CheckSpec['group'];
@@ -75,24 +81,25 @@ function waiversOf(solution: Solution): GateWaiver[] {
 }
 
 /**
- * Promotion Gate 패널 (TASK-058E · ADR-020 / **탭으로 이전 — Master #198** / **검사 목록 — ADR-075**).
+ * Promotion gate panel, a tab of the solution detail. The gate is a check list (ADR-075).
  *
- * 게이트 = 검증 + 전환(빌드 단계 없음) — 서버 `POST /promote` 가 검사 평가와 라이브
- * 스위칭을 원자로 수행하므로 「승격 실행」이 곧 검증 실행이다. 그래서 **검증만 미리
- * 돌려 보는 길은 없다**. 대신 이 패널은 열릴 때 `GET /promotion-gates` 로 **지난 판정
- * 기록**을 읽어 체크리스트를 채운다 — 다이얼로그였을 때는 창을 열기 전까지 아무것도
- * 알 수 없었고, 그것이 탭으로 옮긴 이유다.
+ * The gate is verification plus switch-over with no build step: the server's `POST /promote`
+ * evaluates the checks and switches to live atomically, so running promotion is running
+ * verification, and there is no way to verify ahead. Instead the panel reads the previous
+ * verdict from `GET /promotion-gates` when it opens and fills the checklist with it.
  *
- * 체크리스트는 서버 카탈로그(`GET /promotion-gate-catalog`)가 든다 — 항목이 늘어도 화면
- * 코드는 그대로다. 결과는 통과 · 실패 · **미실행**(엔진이나 재료가 없어 보지 않았다 —
- * 초록불이 아니다) · **예외**(이 솔루션이 그 검사를 예외로 두었다) 넷 중 하나다.
+ * The checklist comes from the server catalogue (`GET /promotion-gate-catalog`), so new
+ * checks need no screen change. Each result is one of four: passed, failed, skipped (no
+ * engine or input to check with; not a green light) or waived (this solution exempted
+ * the check).
  *
- * 기록은 **그 시점의 스냅샷**이다. 구성이 그 뒤로 바뀌었으면 지금 상태가 아니므로,
- * 판정 시각을 함께 적고 다시 검증된다는 것을 말한다(색만으로 말하지 않기 · 규칙 19).
+ * A record is a snapshot of its moment. The configuration may have changed since, so the
+ * verdict time is shown along with the note that the run verifies again.
  *
- * 실패하면 게이트 기록(체크별 결과)이 반환되어 실패 행 표시 + 강제 승인(사유 필수 +
- * 확인 체크, BR-SOL-03) 경로가 열린다. 실패 행 하나만 예외로 둘 수도 있다(ADR-075 결정 4
- * — 좁은 링크 하나 때문에 전체를 강제 승인하지 않는다). 둘 다 Administrator.
+ * On failure the gate record (per-check results) comes back, failed rows are marked and
+ * the force-approve path opens (reason required plus a confirmation, BR-SOL-03). A single
+ * failed row can also be waived, so one narrow link does not force-approve the whole gate
+ * (ADR-075). Both need administrator.
  */
 export default function PromotionGatePanel({
   solution,
@@ -106,26 +113,28 @@ export default function PromotionGatePanel({
   const { t: tCommon } = useTranslation('common');
   const dispatch = useAppDispatch();
   const pinnedVersion = useMapVersion(solution.map_id, solution.map_version_id);
-  // 대상 요약(🧭 5차) — 사람이 읽는 값만: 배경 「이름 · v」(해시 없음) · 오버레이 넷 · 소프트웨어 이름.
+  // Target summary with human-readable values only: background "name · v" (no hash), the four
+  // overlays and software names.
   const overlay = useOverlayDocument(solution.id);
   const pinnedSoftware = asStringArray(solution.sw_package_ids).map(
     (id) => swPackages?.find((p) => p.id === id)?.name ?? id,
   );
   const [phase, setPhase] = useState<Phase>('idle');
   /**
-   * 체크리스트가 무엇을 보여 주는가 — 판정 하나와 **그것이 언제 것인가**를 한 조각으로
-   * 든다. 둘을 따로 두면 「방금 돌린 결과」가 「지난 기록」으로 표시되는 어긋남이 가능하다.
+   * What the checklist shows: one verdict and when it is from, held together. Kept apart, a
+   * result just run could be labelled as an old record.
    */
   const [verdict, setVerdict] = useState<{ gate: PromotionGate; historic: boolean } | null>(null);
   const gate = verdict?.gate ?? null;
   const [catalog, setCatalog] = useState<CheckSpec[]>([]);
-  // 이 솔루션의 예외 — 프롭에서 시작하고, 예외를 쓰면 서버가 돌려준 솔루션으로 갱신한다.
+  // This solution's waivers: start from the prop, then take the solution the server returns
+  // after a waiver is written.
   const [waivers, setWaivers] = useState<GateWaiver[]>(() => waiversOf(solution));
   const [waiving, setWaiving] = useState<{ key: string; reason: string } | null>(null);
   const [reason, setReason] = useState('');
   const [ack, setAck] = useState(false);
   const [requestError, setRequestError] = useState<string | null>(null);
-  // 현장(배경)당 단일 라이브 — 전환으로 대체될 현재 라이브를 안내한다.
+  // One live solution per site (background): names the current live one the switch replaces.
   const [currentLive, setCurrentLive] = useState<Solution | null>(null);
 
   useEffect(() => {
@@ -140,7 +149,7 @@ export default function PromotionGatePanel({
         if (!cancelled) setCatalog(specs);
       })
       .catch(() => {
-        /* 카탈로그는 판정 전 미리보기 — 없으면 판정 기록이 채운다 */
+        /* The catalogue is only a preview before a verdict; without it the verdict record fills the rows. */
       });
     return () => {
       cancelled = true;
@@ -161,14 +170,14 @@ export default function PromotionGatePanel({
         if (!cancelled) setCurrentLive(paged.items[0] ?? null);
       })
       .catch(() => {
-        /* 대체 안내는 보조 정보 — 실패해도 승격 흐름은 막지 않는다 */
+        /* The replacement notice is secondary; its failure never blocks promotion. */
       });
     return () => {
       cancelled = true;
     };
   }, [solution.map_id]);
 
-  // 지난 판정 — 가장 최근 기록 하나. 방금 돌린 결과가 있으면 덮지 않는다.
+  // Previous verdict: the latest record. It never overwrites a result just run.
   useEffect(() => {
     let cancelled = false;
     void apiClient
@@ -182,18 +191,19 @@ export default function PromotionGatePanel({
       .then((paged) => {
         const last = paged.items[0];
         if (cancelled || !last) return;
-        // 이 조회가 늦게 닿는 동안 사람이 이미 승격을 돌렸을 수 있다 — 그 결과를 덮지 않는다.
+        // The user may have run promotion while this fetch was in flight; do not overwrite that result.
         setVerdict((current) => current ?? { gate: last, historic: true });
       })
       .catch(() => {
-        /* 지난 판정은 보조 정보 — 없으면 「아직 판정하지 않았습니다」로 선다 */
+        /* The previous verdict is secondary; without it the panel says nothing has been judged yet. */
       });
     return () => {
       cancelled = true;
     };
   }, [solution.id]);
 
-  // 행 = 판정 기록이 있으면 그 목록, 없으면 카탈로그(결과 없음). 그룹 순서는 J6 다섯 칸.
+  // Rows: the verdict record when there is one, otherwise the catalogue without results, in
+  // `GATE_GROUPS` order.
   const rows: Row[] = gate
     ? gate.checks.map((c) => ({ key: c.key, group: c.group, severity: c.severity, result: c }))
     : catalog.map((s) => ({ key: s.key, group: s.group, severity: s.severity, result: null }));
@@ -205,8 +215,8 @@ export default function PromotionGatePanel({
   const failedChecks = gate
     ? gate.checks.filter((c) => c.status === 'failed' && c.severity === 'blocking')
     : [];
-  // 강제 승인은 **방금 돌려서 실패한** 경우에만 연다 — 지난 기록의 실패는 그 사이
-  // 고쳤을 수 있으므로, 먼저 다시 돌려 지금 판정을 받는 것이 순서다.
+  // Force approval opens only for a run that just failed: a failure in an old record may have
+  // been fixed since, so the right move is to run again for a current verdict.
   const forceMode = phase === 'failed';
   const canSubmit =
     canPromote &&
@@ -224,7 +234,7 @@ export default function PromotionGatePanel({
         );
         setVerdict({ gate: outcome.gate, historic: false });
         if (outcome.promoted) {
-          // 성공 뒤에도 행이 「검증 진행 중…」에 머물던 결함 — 판정은 끝났다.
+          // The verdict is done, so the rows leave the checking state even after success.
           setPhase('idle');
           dispatch(notificationEnqueued(t('gate.promoted', { name: solution.name }), 'success'));
           onPromoted(outcome);
@@ -254,15 +264,15 @@ export default function PromotionGatePanel({
         notificationEnqueued(t('gate.waived', { name: checkName(waiving.key) }), 'success'),
       );
       setWaiving(null);
-      // 예외는 판정의 입력을 바꿨다 — 강제 승인 경로를 닫고 보통 실행으로 되돌린다.
-      // 방금 실패한 행이 예외가 됐으니 다음 판정은 그 행 없이 다시 서야 한다.
+      // The waiver changed the verdict's inputs: close the force-approve path and return to a normal
+      // run. The row that just failed is now waived, so the next verdict must stand without it.
       setPhase('idle');
       setReason('');
       setAck(false);
     } catch (error) {
       setRequestError(error instanceof Error ? error.message : String(error));
     }
-    // checkName 은 t 위에 선 순수 함수 — 의존성은 t 로 충분하다.
+    // `checkName` is a pure function over `t`, so `t` is enough as a dependency.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [waiving, solution.id, dispatch, t]);
 
@@ -301,15 +311,15 @@ export default function PromotionGatePanel({
         return <LockOpenIcon fontSize="small" color="warning" />;
       case 'skipped':
       default:
-        // 미실행은 회색 모래시계 — 초록불이 아니다(ADR-075). 판정 전(시계)과 구분된다.
+        // Skipped is a grey hourglass, not a green light (ADR-075), distinct from not yet judged (clock).
         return <HourglassEmptyIcon fontSize="small" color="disabled" />;
     }
   };
 
   const checkSecondary = (row: Row): string | undefined => {
     if (phase === 'checking') return t('gate.checkRunning');
-    // 판정 전에는 둘째 줄을 비운다 — 행마다 같은 말을 반복하는 대신 체크리스트
-    // 아래 한 줄이 「아직 판정한 적이 없습니다」를 한 번 말한다(#198 스크린샷).
+    // Before a verdict the second line stays empty: one line under the checklist says nothing
+    // has been judged yet, instead of every row repeating it.
     if (!row.result) return undefined;
     const { status, detail, waiver_reason } = row.result;
     const statusWord = t(`gate.status.${status}`);
@@ -317,18 +327,19 @@ export default function PromotionGatePanel({
       case 'passed':
         return t(`gate.results.${row.key}.pass`, { defaultValue: statusWord });
       case 'waived':
-        // 실패 사유와 예외 사유를 둘 다 적는다 — 무엇을 눈감았는지가 기록이다.
+        // Both the failure detail and the waiver reason: what was overlooked is the record.
         return [detail, waiver_reason ? t('gate.waiverReason', { reason: waiver_reason }) : null]
           .filter(Boolean)
           .join(' · ');
       case 'skipped':
-        // 옛 기록은 작업 식별자(「MS-006 — …」)를 싣는다 — 화면 낱말로 다시 쓴다(규칙 37).
+        // Older records carry a work item id (`MS-` plus digits) in the detail; replace it with
+        // screen wording.
         if (!detail) return statusWord;
         return `${statusWord} — ${/MS-\d+/.test(detail) ? t('gate.skippedNoEngine') : detail}`;
       case 'failed':
       default:
-        // 서버가 사유를 적어 보냈으면 그것을 보여준다 — 도달 불가 노드 이름처럼
-        // 고칠 자리를 가리키는 정보는 요약문으로 대체할 수 없다(D3).
+        // Show the reason the server sent: information that points at what to fix, such as an
+        // unreachable node's name, cannot be replaced by a summary.
         return detail ? `${statusWord} — ${detail}` : statusWord;
     }
   };
@@ -346,23 +357,26 @@ export default function PromotionGatePanel({
       ? t('gate.forceSubmit')
       : t('gate.submit');
   const isLive = solution.lifecycle === 'live';
-  // 종합 판정 — 검증 중이거나 판정이 없으면 「판정 전」, 막는 실패가 있으면 「승격 차단됨」.
+  // Overall verdict: "not judged" while checking or without a verdict, "blocked" when a
+  // blocking check failed.
   const overall: 'none' | 'blocked' | 'passed' =
     phase === 'checking' || !gate ? 'none' : failedChecks.length > 0 ? 'blocked' : 'passed';
-  // 왜 못 누르는지 — 권한이 먼저고, 그다음이 상태다. **글자로 세운다**: 비활성 버튼
-  // 하나만 두면 이유가 어디에도 없고(규칙 18), 툴팁만으로는 짚어 봐야 읽힌다.
+  // Why the button cannot be pressed: permission first, then state. It is written out as text:
+  // a lone disabled button carries no reason, and a tooltip must be hovered to be read.
   const submitReason = !canPromote ? t('gate.rbacCaption') : blockedReason;
-  // 예외는 라이브가 아닐 때, 권한이 있을 때만 — 라이브의 게이트는 이미 기록이다.
+  // Waivers only when not live and with permission: a live solution's gate is already history.
   const canWaive = canPromote && !isLive;
 
   return (
     <Stack spacing={2} useFlexGap data-testid="solution-gate-panel">
-      {/* 머리 = 전이(eyebrow) + 종합 판정 칩 — 이름은 상세 머리가 이미 든다. */}
+      {/* Header: the transition eyebrow plus the overall verdict chip; the detail header already shows the name. */}
       <Stack direction="row" alignItems="flex-start" spacing={1}>
         <Box sx={{ flex: 1, minWidth: 0 }}>
           <Typography variant="caption" color="text.secondary" fontWeight={600} component="div" data-testid="gate-transition">
-            {/* 재활성화(보관 → 라이브, ADR-020 롤백) · 승격(초안 → 라이브) · 이미 라이브 —
-                셋을 갈라 말한다. 라이브에 「초안 → 라이브」를 세우면 화면이 거짓말을 한다. */}
+            {/*
+             * Reactivation (retired to live, ADR-020 rollback), promotion (draft to live) and already live
+             * are told apart. Showing "draft -> live" on a live solution would be a lie.
+             */}
             {isLive
               ? t('gate.transitionAlreadyLive')
               : solution.lifecycle === 'retired'
@@ -378,7 +392,10 @@ export default function PromotionGatePanel({
         />
       </Stack>
 
-      {/* 대상 요약(🧭 5차) — 칸 셋. 사람이 읽는 값만: 배경 「이름 · v」(해시 없음) · 오버레이 넷 · 소프트웨어 이름. */}
+      {/*
+       * Target summary in three fields, human-readable values only: background "name · v" (no
+       * hash), the four overlays and software names.
+       */}
       <Box>
         <Typography variant="subtitle2" sx={{ mb: 1 }}>
           {t('gate.summary.title')}
@@ -422,8 +439,10 @@ export default function PromotionGatePanel({
         </Box>
       </Box>
 
-      {/* 대체 안내 — 배경당 단일 라이브(ADR-022). 자기 자신이 그 라이브면 대체할 것이
-          없으므로 줄을 세우지 않는다. */}
+      {/*
+       * Replacement notice: one live solution per background (ADR-022). When this solution is that
+       * live one there is nothing to replace, so no line.
+       */}
       {!isLive && (
         <Stack
           direction="row"
@@ -471,7 +490,7 @@ export default function PromotionGatePanel({
                       ) : undefined
                     }
                   >
-                    {/* 판정 글리프는 36px 원 안에 선다(시안) — 글리프 자체는 icon-map 그대로. */}
+                    {/* The verdict glyph sits in a 36px circle; the glyph itself follows the icon map. */}
                     <ListItemIcon sx={{ minWidth: 48 }}>
                       <Box
                         sx={{
@@ -490,7 +509,8 @@ export default function PromotionGatePanel({
                     <ListItemText
                       primary={
                         row.severity === 'advisory' ? (
-                          // 경고 항목 = 이름 + 작은 회색 칩(뜻은 툴팁) — 행마다 같은 문장을 되풀이하지 않는다.
+                          // A warning check shows its name plus a small grey chip, with the meaning in the tooltip,
+                          // so rows do not repeat the same sentence.
                           <Stack direction="row" alignItems="center" spacing={0.75} component="span">
                             <span>{checkName(row.key)}</span>
                             <Tooltip title={t('gate.advisoryHint')}>
@@ -502,8 +522,7 @@ export default function PromotionGatePanel({
                         )
                       }
                       secondary={
-                        // 예외를 방금 등록했는데 판정은 아직 옛것이면 — 다음 판정부터
-                        // 적용된다는 것을 그 행에서 말한다.
+                        // A waiver was just registered but the verdict is older: the row says it applies from the next verdict.
                         waiver && row.result?.status !== 'waived'
                           ? [checkSecondary(row), t('gate.waiverPending')].filter(Boolean).join(' · ')
                           : checkSecondary(row)
@@ -516,13 +535,13 @@ export default function PromotionGatePanel({
             </List>
           </Box>
         ))}
-        {/* 판정이 언제 것인지 말한다 — 기록은 스냅샷이고, 그 사이 구성이 바뀌었을 수 있다. */}
+        {/* Says when the verdict is from: the record is a snapshot and the configuration may have changed. */}
         <Typography variant="caption" color="probe.textFaint" data-testid="gate-verdict-age">
           {!verdict
             ? t('gate.neverRun')
             : verdict.historic
-              ? // 라이브에는 「승격을 실행할 때 다시 검증합니다」가 닿을 곳이 없다 —
-                // 실행 줄 자체가 없으므로 시각만 적는다.
+              ? // A live solution has no run line, so "verified again on promotion" has nowhere to
+                // point; only the time is shown.
                 t(isLive ? 'gate.verdictAt' : 'gate.lastVerdict', {
                   when: formatDateTime(verdict.gate.created_at),
                 })
@@ -592,11 +611,14 @@ export default function PromotionGatePanel({
         </Alert>
       )}
 
-      {/* 이미 라이브면 실행 줄이 없다 — 규칙 18 의 「못 쓰면 보이되 비활성」은 **막힌**
-          경우의 규칙이고, 여기는 할 일이 끝난 경우다. 초안으로 되돌리는 길도 없다
-          (라이브는 복사해서 고친다). 맨 윗줄이 이미 그 사실을 말하고 있다. */}
+      {/*
+       * A live solution has no run line. "Visible but disabled when unusable" applies to blocked
+       * actions; here the work is done. There is no way back to draft either (copy a live
+       * solution to change it), and the top line already says so.
+       */}
       {!isLive && (
-      // 실행 줄 = 스크롤 영역 바닥에 붙는 푸터(시안) — 안내 글 왼쪽 · 버튼 오른쪽. 스크롤 칸의 좌우 여백까지 덮는다.
+      // Run line: a footer stuck to the bottom of the scroll area, help text on the left and the
+      // button on the right, covering the scroll area's side padding.
       <Stack
         direction="row"
         spacing={1.5}
@@ -614,8 +636,11 @@ export default function PromotionGatePanel({
           bgcolor: 'background.paper',
         }}
       >
-        {/* 권한 · 상태 사유는 **막혔을 때만** 선다 — 늘 세워 두면 관리자가 상태 때문에 못 누를 때도
-            「권한이 없어서」로 읽힌다(#198). 막히지 않았으면 이 실행이 무엇을 하는지 한 줄. */}
+        {/*
+         * The permission or state reason shows only when blocked: left on permanently, an
+         * administrator blocked by state would read it as a missing permission. Otherwise one line
+         * says what this run does.
+         */}
         <Typography
           variant="body2"
           color="text.secondary"
@@ -628,7 +653,7 @@ export default function PromotionGatePanel({
           <Button
             variant="contained"
             color={forceMode ? 'warning' : 'primary'}
-            // `canSubmit` 이 이미 검증 중을 거른다(`idle` 또는 실패 후 강제 조건).
+            // `canSubmit` already excludes checking (`idle`, or the force conditions after a failure).
             disabled={!canSubmit}
             startIcon={
               phase === 'checking' ? (
@@ -648,7 +673,7 @@ export default function PromotionGatePanel({
   );
 }
 
-/** 잠긴 버튼은 사유를 툴팁으로 든다 — 상세 머리의 `HeaderAction` 과 같은 관용구. */
+/** A locked button carries its reason in a tooltip, like the detail header's `HeaderAction`. */
 function GateAction({
   reason,
   children,

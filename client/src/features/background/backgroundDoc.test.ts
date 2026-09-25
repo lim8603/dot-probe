@@ -31,12 +31,12 @@ function baseline(): BackgroundDoc {
   return { source: fromVectorSource(SERVER), crs: CRS };
 }
 
-describe('서버 문서 ↔ 편집기 문서', () => {
-  it('고치지 않으면 그대로 돌아간다', () => {
+describe('server document and editor document', () => {
+  it('round-trips unchanged when nothing is edited', () => {
     expect(toVectorSource(fromVectorSource(SERVER))).toEqual(SERVER);
   });
 
-  it('레이어를 지우면 선분이 함께 가고 남은 선분의 자리 번호가 당겨진다', () => {
+  it('deleting a layer takes its segments and shifts the remaining layer indices', () => {
     const source = removeLayer(fromVectorSource(SERVER), 'L0');
     expect(toVectorSource(source)).toEqual({
       layers: [{ name: 'A-DOOR', semantic: 'drawing' }],
@@ -44,28 +44,28 @@ describe('서버 문서 ↔ 편집기 문서', () => {
     });
   });
 
-  it('저장 본문의 레이어 이름은 다듬는다', () => {
+  it('trims layer names in the save body', () => {
     const source = updateLayer(fromVectorSource(SERVER), 'L1', { name: '  doors ' });
     expect(toVectorSource(source).layers[1].name).toBe('doors');
   });
 });
 
-describe('레이어 이름', () => {
-  it('서버 규칙 — 비어 있지 않고, 다듬은 뒤 겹치지 않는다', () => {
+describe('layer names', () => {
+  it('server rule: not empty and unique after trimming', () => {
     const source = fromVectorSource(SERVER);
     expect(layerNameProblem(source, 'L1', '  ')).toBe('empty');
     expect(layerNameProblem(source, 'L1', ' WALLS ')).toBe('duplicate');
     expect(layerNameProblem(source, 'L1', 'A-DOOR')).toBeNull();
   });
 
-  it('새 이름은 비어 있는 번호를 찾는다', () => {
+  it('a new name takes the first free number', () => {
     const source = addLayer(fromVectorSource(SERVER), { id: 'x', name: '레이어 1', semantic: 'drawing' });
     expect(nextLayerName(source, '레이어')).toBe('레이어 2');
   });
 });
 
-describe('변경 세기', () => {
-  it('고친 것이 없으면 없다 — 고쳤다 되돌려도 없다', () => {
+describe('change counting', () => {
+  it('no edits means no changes, including edits undone', () => {
     const base = baseline();
     expect(docChanges(base, base)).toEqual([]);
     const moved = updateSegment(base.source, 'S0', { x2: 9000 });
@@ -73,7 +73,7 @@ describe('변경 세기', () => {
     expect(docChanges(base, { ...base, source: back })).toEqual([]);
   });
 
-  it('종류마다 한 줄', () => {
+  it('one line per kind', () => {
     const base = baseline();
     let source = addSegment(base.source, { id: 'new', layerId: 'L1', x1: 0, y1: 0, x2: 1, y2: 1 });
     source = removeSegment(source, 'S1');
@@ -92,7 +92,7 @@ describe('변경 세기', () => {
     ]);
   });
 
-  it('레이어 삭제 = 레이어 하나 + 그 위의 선분', () => {
+  it('a layer deletion counts the layer plus its segments', () => {
     const base = baseline();
     expect(docChanges(base, { ...base, source: removeLayer(base.source, 'L0') })).toEqual([
       { kind: 'segmentsRemoved', count: 2 },

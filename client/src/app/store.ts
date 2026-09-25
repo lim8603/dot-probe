@@ -18,10 +18,11 @@ import authReducer, {
 } from '../features/auth/authSlice';
 
 /**
- * Redux store (ui_spec §2.4).
+ * Redux store.
  *
- * listenerMiddleware 는 WS 등 부수효과 확장 지점이자, 테마 모드/인증 세션을
- * localStorage 에 지속하는 데도 사용한다.
+ * `listenerMiddleware` is the extension point for side effects such as WebSocket feeds,
+ * and it also persists the theme mode, panel collapse flags and the auth session to
+ * `localStorage`.
  */
 export const listenerMiddleware = createListenerMiddleware();
 
@@ -38,12 +39,12 @@ export const store = configureStore({
 export type RootState = ReturnType<typeof store.getState>;
 export type AppDispatch = typeof store.dispatch;
 
-// API 클라이언트에 현재 인증 토큰을 공급(P2 ↔ P3 연결).
+// Supplies the current access token to the API client.
 setAuthTokenProvider(() => store.getState().auth.token);
 
-// 세션 만료 처리(#109) — 401 이 오면 한 번 재발급하고, 안 되면 세션을 접는다.
-// 이걸 달기 전에는 만료된 세션이 **빈 목록**으로 보였다: 라이브가 DB 에 있는데도
-// 관제 화면이 "가동 중인 라이브가 없습니다"를 띄웠다.
+// Session expiry: on a 401 the client refreshes once, and if that fails the session is
+// closed. Without this an expired session looked like empty lists, e.g. the fleet view
+// reported no running live solution while one existed.
 setSessionHandlers({
   refresh: async () => {
     const result = await store.dispatch(refreshSession());
@@ -56,7 +57,7 @@ setSessionHandlers({
   },
 });
 
-// 테마 모드 지속.
+// Persist the theme mode.
 listenerMiddleware.startListening({
   matcher: isAnyOf(themeModeToggled, themeModeSet),
   effect: (_action, api) => {
@@ -65,7 +66,7 @@ listenerMiddleware.startListening({
   },
 });
 
-// SideNav 접힘 지속.
+// Persist the SideNav collapse flag.
 listenerMiddleware.startListening({
   actionCreator: navCollapseToggled,
   effect: (_action, api) => {
@@ -76,7 +77,7 @@ listenerMiddleware.startListening({
   },
 });
 
-// 관제 운영 현황 패널 접힘 지속 (#122).
+// Persist the fleet operations panel collapse flag.
 listenerMiddleware.startListening({
   actionCreator: opsPanelCollapseToggled,
   effect: (_action, api) => {
@@ -87,7 +88,7 @@ listenerMiddleware.startListening({
   },
 });
 
-// 인증 세션 지속(로그인 성공 시 저장, 로그아웃 시 제거).
+// Persist the auth session: saved on login or refresh, removed on logout.
 listenerMiddleware.startListening({
   matcher: isAnyOf(login.fulfilled, loggedOut, refreshSession.fulfilled),
   effect: (_action, api) => {

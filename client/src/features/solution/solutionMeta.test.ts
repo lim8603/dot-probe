@@ -26,7 +26,7 @@ describe('robotCountOf', () => {
   it('reads nothing into a shape it does not know', () => {
     expect(robotCountOf(null)).toBe(0);
     expect(robotCountOf([null, 'x', { model_id: 'a' }])).toBe(0);
-    // 은퇴한 수량 행(ADR-073)은 로봇을 가리키지 않는다.
+    // Retired quantity rows (ADR-073) point at no robot.
     expect(robotCountOf([{ model_id: 'a', count: 3 }])).toBe(0);
   });
 });

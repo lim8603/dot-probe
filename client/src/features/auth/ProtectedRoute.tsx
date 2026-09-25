@@ -7,7 +7,7 @@ import { hasPermission, type Permission } from './rbac';
 
 interface ProtectedRouteProps {
   children: ReactNode;
-  /** 요구 권한 — 미지정 시 인증만 확인. */
+  /** Required permission; when omitted only authentication is checked. */
   permission?: Permission;
 }
 
@@ -21,9 +21,9 @@ function Forbidden() {
 }
 
 /**
- * 인증/권한 가드 (ui_spec §7.1).
- * - 미인증 → /login 리다이렉트(원래 위치를 state.from 으로 보존)
- * - 권한 부족 → Forbidden 표시
+ * Authentication and permission guard.
+ * - Not signed in: redirects to /login, keeping the original location in `state.from`.
+ * - Missing permission: shows Forbidden.
  */
 export default function ProtectedRoute({ children, permission }: ProtectedRouteProps) {
   const status = useAppSelector((s) => s.auth.status);

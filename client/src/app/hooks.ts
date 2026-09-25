@@ -1,6 +1,6 @@
 import { useDispatch, useSelector } from 'react-redux';
 import type { AppDispatch, RootState } from './store';
 
-/** 타입 지정 dispatch/selector 훅 (react-redux v9 withTypes). */
+/** Typed dispatch and selector hooks (react-redux v9 `withTypes`). */
 export const useAppDispatch = useDispatch.withTypes<AppDispatch>();
 export const useAppSelector = useSelector.withTypes<RootState>();

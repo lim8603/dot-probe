@@ -41,20 +41,24 @@ type SolutionRow = components['schemas']['SolutionRow'];
 type CreateSolution = components['schemas']['CreateSolution'];
 type BackgroundMap = components['schemas']['Map'];
 
-/** 상태 필터 칩 — 빈 값 = 전체. 라이프사이클 축만 거른다(실행 축은 상세가 말한다). */
+/** Status filter chips; empty means all. Filters the lifecycle axis only; the detail speaks for the run axis. */
 const LIFECYCLE_FILTERS = ['', 'draft', 'live', 'retired'] as const;
 
 interface FormValues {
   name: string;
   map_id: string;
-  /** 핀할 배경 버전(0045) — 발행 버전이 없는 배경이면 빈 값(서버 = 핀 없음). 월드팩은 승격 산출물이라 고르지 않는다(ADR-067). */
+  /**
+   * Background version to pin; empty when the background has no published version (the server
+   * reads that as no pin). The world pack is a promotion artifact, so it is not chosen here
+   * (ADR-067).
+   */
   map_version_id: string;
   organization_id: string;
   /**
-   * 시뮬레이터 둘 — 둘 다 있어야 솔루션을 **시작**할 수 있다(없어도 만들어지긴 한다).
+   * The two simulators. Both are needed to start the solution, though it can be created without them.
    *
-   * 실행 모드는 폼에 없다: 새 솔루션은 초안이고 초안은 시뮬레이션이다. 라이브로 올리는
-   * 것은 승격 게이트 하나다(ADR-070 · ADR-022).
+   * Run mode is not in the form: a new solution is a draft, and a draft runs in simulation.
+   * Only the promotion gate takes it live (ADR-070, ADR-022).
    */
   sim_order_sw_instance_id: string;
   sim_robot_sw_instance_id: string;
@@ -70,12 +74,14 @@ const EMPTY_FORM: FormValues = {
 };
 
 /**
- * 솔루션 관리 — 목록과 상세가 한 페이지다 (TASK-178 S1 · 시안 `SolutionListView`).
+ * Solution management: list and detail on one page.
  *
- * 좌 452 목록은 고르기 위한 정보만 싣는다: 이름 · 상태 칩(+「업데이트 가능」) · 조직 ·
- * 배경 @ 버전 · 로봇 수. 우 칸이 상세다. **고른 솔루션은 주소가 든다** — 참조표 · 로봇
- * 개체가 거는 `/solutions/:id` 링크와 복사 뒤 이동이 모두 이 화면의 선택이 된다.
- * 행 액션은 복사와 삭제다(라이브 · 실행 중은 삭제 잠김 = 서버 409 대응).
+ * The left list (452px) carries only what is needed to choose: name, status chip (plus
+ * "update available"), organization, background @ version and robot count. The right pane
+ * is the detail. The chosen solution lives in the URL, so `/solutions/:id` links from
+ * elsewhere and the navigation after a copy all become a selection on this screen. Row
+ * actions are copy and delete; delete locks for live or running solutions, matching the
+ * server's 409.
  */
 export default function SolutionsView() {
   const { t } = useTranslation('solution');
@@ -90,7 +96,7 @@ export default function SolutionsView() {
   const orgFilter = useOrganizationFilter(crud);
   const orgLabel = useOrganizationLabel(orgs.byId);
 
-  // 생성 폼의 배경 고르기 — 목록 행은 서버가 배경 이름을 싣는다(0065).
+  // Background choices for the create form; list rows get the background name from the server.
   const [maps, setMaps] = useState<BackgroundMap[]>([]);
   useEffect(() => {
     let cancelled = false;
@@ -100,7 +106,7 @@ export default function SolutionsView() {
         if (!cancelled) setMaps(paged.items);
       })
       .catch(() => {
-        /* 폼이 「등록된 배경이 없습니다」로 말한다 — 목록 자체는 영향 없음 */
+        /* The form says there is no registered background; the list itself is unaffected. */
       });
     return () => {
       cancelled = true;
@@ -113,7 +119,7 @@ export default function SolutionsView() {
         name: z.string().trim().min(1, t('solutions.validation.required')),
         map_id: z.string().min(1, t('solutions.validation.required')),
         map_version_id: z.string(),
-        // 조직은 화면 규칙으로 필수다(마스터 1차 수정 시안) — 서버는 라벨이라 선택(ADR-030).
+        // Organization is required by screen rule; the server treats it as an optional label (ADR-030).
         organization_id: z.string().min(1, t('solutions.validation.required')),
         sim_order_sw_instance_id: z.string(),
         sim_robot_sw_instance_id: z.string(),
@@ -125,9 +131,8 @@ export default function SolutionsView() {
   const simulators = useSimulatorCandidates();
   const mapIdValue = useWatch({ control: form.control, name: 'map_id' });
 
-  // 고른 조직이 아래 후보를 좁힌다 — 폼이 조직을 필수로 받으면서도 배경 · 설치본은
-  // 전부를 싣고 있었다(TASK-162 ⓐ). 좁히는 자리가 폼인 이유와 무엇을 남기는지는
-  // `narrowByOrganization` 이 든다.
+  // The chosen organization narrows the candidates below; `narrowByOrganization` explains why
+  // the narrowing happens in the form and what it keeps.
   const orgIdValue = useWatch({ control: form.control, name: 'organization_id' });
   const simOrderValue = useWatch({ control: form.control, name: 'sim_order_sw_instance_id' });
   const simRobotValue = useWatch({ control: form.control, name: 'sim_robot_sw_instance_id' });
@@ -143,14 +148,14 @@ export default function SolutionsView() {
     () => narrowByOrganization(simulators.items, orgIdValue, [simRobotValue]),
     [simulators.items, orgIdValue, simRobotValue],
   );
-  /** 목록에서 빠진 것이 몇인지 말한다 — 후보가 적은 이유를 사람이 찾아다니지 않게. */
+  /** How many candidates were narrowed out, so the user need not hunt for why there are few. */
   const narrowedOut = useMemo(() => {
     if (!orgIdValue) return 0;
     const elsewhere = (rows: { organization_id?: string | null }[]) =>
       rows.filter((row) => row.organization_id && row.organization_id !== orgIdValue).length;
     return elsewhere(maps) + elsewhere(simulators.items);
   }, [maps, simulators.items, orgIdValue]);
-  // 핀할 배경 버전 — 목록이 오면 최신을 기본으로 채운다(ADR-020 §4: 초안부터 핀).
+  // Background version to pin; defaults to the newest once the list arrives (ADR-020: drafts pin too).
   const { versions, loading: versionsLoading } = useMapVersions(mapIdValue);
   const mapVersionValue = useWatch({ control: form.control, name: 'map_version_id' });
   useEffect(() => {
@@ -158,8 +163,8 @@ export default function SolutionsView() {
   }, [form, mapVersionValue, versions]);
 
   const resetForm = useCallback(() => form.reset(EMPTY_FORM), [form]);
-  // 편집(openEdit)은 의도적으로 미배선 — 정의 수정은 상세의 lifecycle 게이트가
-  // 담당하고, 이 폼의 CreateSolution 바디는 서버 UpdateSolution 계약과 다르다.
+  // `openEdit` is intentionally not wired: definition edits go through the detail's lifecycle
+  // gate, and this form's `CreateSolution` body differs from the server's `UpdateSolution`.
   const edit = useCrudEditDialog<SolutionRow, CreateSolution>(crud, resetForm);
 
   const { patchFilter, refresh } = crud;
@@ -169,7 +174,7 @@ export default function SolutionsView() {
   const lifecycleFilter = crud.query.filters.lifecycle ?? '';
 
   const [cloning, setCloning] = useState(false);
-  /** 행의 복사 — 머리 버튼과 같은 서버 동작이고, 새 초안이 곧바로 선택된다. */
+  /** Row copy: the same server action as the header button, and the new draft is selected at once. */
   const cloneRow = useCallback(
     async (row: SolutionRow) => {
       setCloning(true);
@@ -192,8 +197,8 @@ export default function SolutionsView() {
   const { openDelete } = edit;
   const deleteRow = useCallback(
     (rowId: string) => {
-      // 보고 있는 것을 지우면 오른쪽 칸이 설 자리를 잃는다 — 확인을 여는 순간 선택을
-      // 푼다(확인 창이 이름을 든다).
+      // Deleting the one on screen would leave the right pane with nothing to show, so the
+      // selection is released as soon as the confirmation opens (the dialog holds the name).
       if (rowId === selectedId) void navigate('/solutions');
       void openDelete(rowId);
     },
@@ -214,8 +219,11 @@ export default function SolutionsView() {
           const chip = lifecycleChip(row.lifecycle);
           return (
             <Stack sx={{ justifyContent: 'center', height: '100%', minWidth: 0 }}>
-              {/* 상태는 이름 옆 인라인(시안) — 칩과 서브라인은 셀의 접근성 이름에서 뺀다: 이름으로 행을
-                  찾는 코드(E2E)와 낭독기가 「이름」 하나로 셀을 부르게(배경 목록과 같은 관용구). 상태는 상세 머리가 읽는다. */}
+              {/*
+               * Status sits inline next to the name. The chip and sub-line are left out of the cell's
+               * accessible name, so E2E code and screen readers find the row by its name alone; the
+               * detail header reads the status.
+               */}
               <Stack direction="row" alignItems="center" spacing={0.75} sx={{ minWidth: 0 }}>
                 <Typography noWrap sx={{ fontSize: fs.bodyStrong, fontWeight: 600, lineHeight: 1.3, minWidth: 0 }}>
                   {row.name}
@@ -258,10 +266,10 @@ export default function SolutionsView() {
         },
       },
       {
-        // 행 액션 = 복사 · 삭제 한 칸. CrudTable 의 아이콘 칸은 편집 자리까지 100px 을
-        // 잡아 452 목록에서 이름 줄을 먹었다 — 이 목록의 편집은 상세 소관이라 둘만 선다.
+        // Row actions: copy and delete in one column. CrudTable's icon column reserves 100px including
+        // edit, which ate into the name in the 452px list; editing belongs to the detail here.
         field: '_actions',
-        // 마지막 열에는 이름이 선다(🧭 6차 규칙 1) — 다른 원장 목록과 같다.
+        // The last column carries a header name, like the other ledger lists.
         headerName: tc('action.actions'),
         align: 'center',
         headerAlign: 'center',
@@ -272,7 +280,8 @@ export default function SolutionsView() {
         renderCell: (params) => {
           if (!canWrite) return null;
           const row = params.row as SolutionRow;
-          // 라이브 · 실행 중은 서버가 409 로 막는다 — 누르기 전에 잠그고 사유를 툴팁에 세운다(규칙 18).
+          // The server refuses live or running solutions with 409; lock before the press and give the
+          // reason in the tooltip.
           const deleteReason =
             row.lifecycle === 'live'
               ? t('solutions.deleteBlocked.live')
@@ -280,7 +289,7 @@ export default function SolutionsView() {
                 ? t('solutions.deleteBlocked.running')
                 : null;
           return (
-            // 행 액션 = `RowIconButton`(규칙 38 · icon-map §18 `copy`) — 다른 원장 행과 같은 벌. 클릭은 행 선택까지 번지지 않는다.
+            // Row actions use `RowIconButton`, like other ledger rows. Clicks do not propagate to row selection.
             <Stack direction="row" alignItems="center" spacing={0.5} sx={{ height: '100%' }}>
               <RowIconButton
                 title={t('detail.clone')}
@@ -313,8 +322,8 @@ export default function SolutionsView() {
   );
 
   const onSubmit = form.handleSubmit(async (values) => {
-    // `environment_profile` 은 보내지 않는다 — 화면이 정하는 값이 아니라서 서버 기본값
-    // (SIMULATION)을 그대로 둔다. 라이브는 승격이 세운다.
+    // `environment_profile` is not sent: the screen does not decide it, so the server default
+    // (SIMULATION) stands. Promotion sets live.
     await edit.submit({
       name: values.name,
       map_id: values.map_id,
@@ -348,7 +357,7 @@ export default function SolutionsView() {
             }
             selectedRowId={selectedId}
             toolbarSlot={
-              // 시안대로 두 줄 — 상태 칩 줄 · 컨트롤 줄(각 줄은 꺾지 않는다).
+              // Two rows: status chips and controls, neither wrapping.
               <Stack spacing={1} sx={{ flex: 1, minWidth: 0 }}>
                 <Stack direction="row" spacing={0.75} data-testid="solution-lifecycle-filter">
                   {LIFECYCLE_FILTERS.map((value) => (
@@ -362,7 +371,7 @@ export default function SolutionsView() {
                     />
                   ))}
                 </Stack>
-                {/* 검색 → 조직 — 다른 목록과 같은 순서(규칙 9). */}
+                {/* Search, then organization: the same order as other lists. */}
                 <Stack direction="row" spacing={1} sx={{ minWidth: 0 }}>
                   <SearchField placeholder={t('solutions.filterPlaceholder')} onChange={onNameFilterChange} />
                   <OrganizationFilter
@@ -378,7 +387,7 @@ export default function SolutionsView() {
         }
         detail={
           selectedId ? (
-            // 상세가 제 안에서 스크롤한다 — 머리 · 탭은 서 있고 저장 막대는 바닥에 붙는다.
+            // The detail scrolls inside itself: header and tabs stay put and the save bar sticks to the bottom.
             <Box sx={{ flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column' }} data-testid="solution-detail">
               <SolutionDetailView onChanged={refresh} />
             </Box>
@@ -386,7 +395,7 @@ export default function SolutionsView() {
         }
       />
 
-      {/* 생성 전용(편집은 상세 소관) — edit 상태에 도달하지 않아 두 제목이 같다. */}
+      {/* Create only (editing belongs to the detail), so the edit state never occurs and both titles match. */}
       <CrudEditFormDialog
         narrow
         edit={edit}
@@ -425,11 +434,13 @@ export default function SolutionsView() {
             />
           )}
         />
-        {/* 시뮬레이터 둘 — 새 솔루션은 **초안이고 초안은 시뮬레이션**이라 모드를 묻지 않는다
-            (라이브는 승격 게이트가 올린다 · ADR-070 · ADR-022).
-            비어 있어도 저장은 된다: 서버가 막는 것은 **시작**이다(둘 중 하나라도 비면 422).
-            설치본이 아직 없는 현장에서 솔루션을 못 만들게 하는 것은 화면이 서버보다
-            엄해지는 일이라, 칸은 필수 표시만 세우고 길은 열어 둔다. */}
+        {/*
+         * The two simulators. A new solution is a draft and a draft runs in simulation, so the mode is
+         * not asked (the promotion gate takes it live; ADR-070, ADR-022). Saving works even when
+         * they are empty: the server blocks start, not create (422 if either is missing). Blocking
+         * creation on a site with no installs yet would make the screen stricter than the server,
+         * so the fields only mark themselves required and leave the way open.
+         */}
         <Stack spacing={0.75}>
           <Typography variant="caption" color="probe.textFaint">
             {t('solutions.form.runModeHelp')}
@@ -463,7 +474,7 @@ export default function SolutionsView() {
             />
           </Stack>
         </Stack>
-        {/* 배경 + 버전 = 한 줄(시안). 버전 고정의 뜻은 페이지 안내 「추가」 절이 든다(규칙 3). */}
+        {/* Background and version on one row; the page help explains version pinning. */}
         <Stack direction="row" spacing={1.5} alignItems="flex-start">
         <Controller
           name="map_id"

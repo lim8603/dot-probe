@@ -20,11 +20,14 @@ const PREFIX_FIELDS: Array<{ kind: BatchKind; key: string }> = [
 
 const RATIO_KEY = SETTING_KEYS.gateChargerRatio;
 
-/** 절 카드 격자 — 두 절이 같은 꼴 · 같은 폭의 카드를 쓴다(시안 접두어 카드). */
+/** Section card grid; both sections use cards of the same shape and width. */
 const CARD_GRID_SX = { display: 'grid', gridTemplateColumns: { xs: '1fr', md: 'repeat(3, minmax(0, 1fr))' }, gap: 1.5 } as const;
 const CARD_SX = { p: 1.5, border: 1, borderColor: 'divider', borderRadius: 1, bgcolor: 'probe.bgSubtle' } as const;
 
-/** 계약 키 — API 로 같은 값을 쓰는 사람이 여기서 이름을 읽는다. 두 절이 같은 자리에 둔다. */
+/**
+ * Contract key: whoever sets the same value through the API reads the name here. Both
+ * sections place it in the same spot.
+ */
 function ContractKey({ name }: { name: string }) {
   return (
     <Typography variant="caption" color="probe.textFaint" sx={{ fontFamily: MONO_FONT, display: 'block', mt: 0.75 }}>
@@ -33,7 +36,7 @@ function ContractKey({ name }: { name: string }) {
   );
 }
 
-/** 서버는 0..=1 을 들고, 화면은 백분율로 보인다 — 드래프트는 화면 단위 문자열이다. */
+/** The server holds 0..=1 and the screen shows a percentage; the draft is a string in screen units. */
 function ratioToDraft(value: unknown): string {
   return typeof value === 'number' ? String(Math.round(value * 100)) : '';
 }
@@ -45,15 +48,16 @@ function draftToRatio(draft: string): number | null {
 }
 
 /**
- * 솔루션 서버 전역 설정 (TASK-176 ⑨ · Master #190 판정 8 · 시안 `SettingsView` #191).
+ * Solution server-wide settings.
  *
- * 기준정보와 같은 프레임 하나 — 머리(「설정」 + 범위 한 줄) → 절 「일괄 추가 접두어 기본값」
- * (칸마다 미리보기 + 계약 키) → 절 「승격 게이트」(충전기 비율, TASK-165 S1) → 하단 막대(사유
- * 한 줄 + 저장 한 버튼). administrator 미만은 읽기 전용 배너 + 잠긴 칸 + 잠긴 저장. 빈 접두어 ·
- * 범위 밖 비율은 저장이 잠기고 사유가 막대에 선다.
+ * The same frame as master data: a header (title and one scope line), the section for
+ * batch-create prefix defaults (a preview and a contract key per field), the promotion gate
+ * section (charger ratio) and a bottom bar with one reason line and one save button. Below
+ * administrator the screen is read-only: a banner, locked fields and a locked save. An
+ * empty prefix or an out-of-range ratio locks save and puts the reason on the bar.
  *
- * ⚠ 관제(fleet) 값(운영현황 보존)은 여기 오지 않는다 — 관제마다 다른 값이라 되감기 바
- * 톱니 다이얼로그가 든다(#170 Master 결정). 「?」 안내 드로어는 공통 조각(TASK-176 뒤)에서.
+ * Fleet values such as operations history retention do not live here: they differ per
+ * fleet server, so the gear dialog on the rewind bar holds them.
  */
 export default function SettingsView() {
   const { t } = useTranslation('solution');
@@ -120,7 +124,7 @@ export default function SettingsView() {
         sx={{ minHeight: 640, display: 'flex', flexDirection: 'column', borderRadius: 2.5 }}
       >
         <Box sx={{ px: 3, pt: 2.5, pb: 2 }}>
-          {/* 머리 = 기준정보 목록 머리와 같은 조각 — 제목 + 범위 태그 + 「?」 한 줄(디자인 답 7ⓑ). */}
+          {/* Header: the same piece as the master-data list header, with title, scope tag and help. */}
           <Stack direction="row" alignItems="center" spacing={1}>
             <Typography variant="h5" component="h1">
               {t('settings.title')}
@@ -155,7 +159,7 @@ export default function SettingsView() {
           <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
             {t('settings.batchPrefix.why')}
           </Typography>
-          {/* 접두어 = 3열 카드(시안) — 입력은 식별자라 고정폭(답 7ⓒ) · 미리보기 칩 · 계약 키. */}
+          {/* Prefixes: three-column cards, each with a preview chip and a contract key. */}
           <Box sx={CARD_GRID_SX}>
             {PREFIX_FIELDS.map(({ kind, key }) => {
               const value = draft[key] ?? '';
@@ -187,7 +191,10 @@ export default function SettingsView() {
               );
             })}
           </Box>
-          {/* 승격 게이트 = 앞 절과 같은 카드 꼴 · 같은 폭(두 자리 숫자에 넓은 칸을 주지 않는다). 비율의 뜻은 「?」 안내가 든다. */}
+          {/*
+           * Promotion gate: the same card shape and width as the previous section, so a two-digit
+           * number does not get a wide field. The help drawer explains the ratio.
+           */}
           <Stack direction="row" alignItems="center" spacing={1} sx={{ mt: 4, mb: 1.5 }}>
             <Typography variant="subtitle2" component="h2">
               {t('settings.gate.title')}

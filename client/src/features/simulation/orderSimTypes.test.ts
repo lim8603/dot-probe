@@ -61,17 +61,16 @@ function tally(over: Partial<Tally> = {}): Tally {
   };
 }
 
-describe('대조', () => {
-  it('진행 중 = 수용 − 종결', () => {
+describe('tally', () => {
+  it('in flight = accepted minus terminal', () => {
     expect(inFlight(tally({ accepted: 12, completed: 3, failed: 1 }))).toBe(8);
   });
 
   /**
-   * ②-b1(ADR-034)이 `Rejected`·`Cancelled`, ③-a(TASK-066)가 `DeadlineExceeded` 를
-   * 계약에 넣었다 — 일곱 칸 전부 실수치이고 `*`(계약 준비 중) 자리는 남지 않는다.
-   * 0 이면 그것은 이제 **진짜 0** 이다.
+   * All seven cells are real counters and no `*` (contract pending) placeholder remains, so
+   * a zero is a real zero.
    */
-  it('일곱 칸 모두 실데이터다 — 계약 부재 표기가 남아 있지 않다', () => {
+  it('all seven cells carry real data with no contract-pending marker', () => {
     const cells = tallyCells(
       tally({
         published: 12,
@@ -90,33 +89,33 @@ describe('대조', () => {
     expect(cells.find((c) => c.key === 'published')?.value).toBe(12);
   });
 
-  /** 고아는 상설 칸이 아니다 — `unreachable` 처럼 0 이 아닐 때만 뜨는 줄이다. */
-  it('고아는 대조 칸에 없다 (조건부 줄로 뷰가 따로 그린다)', () => {
+  /** An orphan is not a standing cell: it is a line shown only when non-zero, like `unreachable`. */
+  it('orphans have no tally cell; the view draws a conditional line', () => {
     const cells = tallyCells(tally({ orphaned: 4 }));
     expect(cells.find((c) => c.key === 'orphaned' as never)).toBeUndefined();
   });
 
-  /** 거부·취소도 종결이다 — 진행 중에서 빠지지 않으면 영원히 안 끝나는 것으로 보인다. */
-  it('거부·취소는 진행 중에서 빠진다', () => {
+  /** Rejection and cancel are terminal too; left in the in-flight count they would look endless. */
+  it('rejected and cancelled leave the in-flight count', () => {
     expect(
       inFlight(tally({ accepted: 12, completed: 3, rejected: 2, cancelled: 1 })),
     ).toBe(6);
   });
 
   /**
-   * 기한 초과(③-a)와 고아(④)도 종결이다 — 백엔드 `Tally::in_flight` 와 같은 식으로
-   * 빼지 않으면 잃거나 만료된 주문이 영원히 진행 중으로 남는다.
+   * A missed deadline and an orphan are terminal too. Unless they are subtracted as in the
+   * server's `Tally::in_flight`, lost or expired orders stay in progress forever.
    */
-  it('기한 초과·고아는 진행 중에서 빠진다', () => {
+  it('deadline exceeded and orphaned leave the in-flight count', () => {
     expect(
       inFlight(tally({ accepted: 10, completed: 2, deadline_exceeded: 3, orphaned: 4 })),
     ).toBe(1);
   });
 });
 
-describe('거부 사유별 분포', () => {
-  /** 0 인 사유는 그리지 않는다 — 여섯 줄의 빈 막대가 실제 한 건을 덮는다. */
-  it('일어난 사유만, 많은 순으로', () => {
+describe('rejection distribution by reason', () => {
+  /** Zero reasons are not drawn: six empty bars would bury the one real rejection. */
+  it('only reasons that occurred, largest first', () => {
     const bars = rejectionBars(
       tally({
         rejected: 6,
@@ -138,36 +137,40 @@ describe('거부 사유별 분포', () => {
     ]);
   });
 
-  it('거부가 없으면 막대도 없다', () => {
+  it('no rejections means no bars', () => {
     expect(rejectionBars(tally())).toEqual([]);
   });
 
-  /** 사유 어휘는 계약이다 — 서버 `RejectionTally` 필드와 1:1 이어야 한다. */
-  it('사유 7종이 전부 등재돼 있다', () => {
+  /**
+   * The reason vocabulary is a contract matching the server's `RejectionTally` fields; this
+   * checks there are seven distinct reasons.
+   */
+  it('lists all seven reasons', () => {
     expect(REJECTION_REASONS).toHaveLength(7);
     expect(new Set(REJECTION_REASONS).size).toBe(7);
   });
 });
 
-describe('결과 표기', () => {
+describe('outcome tone', () => {
   const accepted = (state: OrderProgress): OrderOutcome => ({
     kind: 'accepted',
     order_id: 'o1',
     state,
   });
 
-  /** 취소는 고장이 아니라 우리가 시킨 것이다 — 빨강이면 조사할 일처럼 읽힌다. */
-  it('거부는 error, 취소는 warning', () => {
+  /** A cancel is not a fault but something we asked for; red would read as something to investigate. */
+  it('rejected is error, cancelled is warning', () => {
     expect(resultTone(accepted('rejected'))).toBe('error');
     expect(resultTone(accepted('cancelled'))).toBe('warning');
     expect(resultKey(accepted('rejected'))).toBe('rejected');
   });
 
   /**
-   * 기한 초과는 운반물 과노출이라 실패 계열(error, ADR-050=Danger)이고, 고아는
-   * 재시작으로 잃은 것이라 고장이 아닌 warning 이다 — 취소와 같은 계열.
+   * A missed deadline means an over-exposed payload, so it is in the failure family (error,
+   * Danger in ADR-050). An orphan was lost to a restart, not a fault, so it is warning like a
+   * cancel.
    */
-  it('기한 초과는 error, 고아는 warning', () => {
+  it('deadline exceeded is error, orphaned is warning', () => {
     expect(resultTone(accepted('deadline_exceeded'))).toBe('error');
     expect(resultTone(accepted('orphaned'))).toBe('warning');
     expect(resultKey(accepted('deadline_exceeded'))).toBe('deadline_exceeded');
@@ -175,18 +178,18 @@ describe('결과 표기', () => {
   });
 });
 
-describe('예약 합계', () => {
-  it('시간당 예상 건수는 활성 예약만 센다', () => {
+describe('schedule totals', () => {
+  it('expected orders per hour count active schedules only', () => {
     const schedules = [
       schedule({ period_secs: 150 }), // 24/h
       schedule({ period_secs: 180 }), // 20/h
-      schedule({ period_secs: 300, next_due_in_ms: null }), // 일시정지·소진
+      schedule({ period_secs: 300, next_due_in_ms: null }), // paused or exhausted
     ];
     expect(Math.round(ordersPerHour(schedules))).toBe(44);
   });
 
-  /** 목적지가 겹치는 것이 정상이다 — 합류 지점의 부하는 줄마다 흩어져 있다. */
-  it('목적지별 유입을 합쳐 준다', () => {
+  /** Shared destinations are normal: load on a merge point is spread over the rows. */
+  it('sums inflow per destination', () => {
     const schedules = [
       schedule({ destination: 'N-SHIP', period_secs: 150 }),
       schedule({ destination: 'N-SHIP', period_secs: 180 }),
@@ -197,44 +200,44 @@ describe('예약 합계', () => {
     expect(Math.round(inflow[0][1])).toBe(44);
   });
 
-  it('발행되지 않는 예약은 유입에서 빠진다', () => {
+  it('schedules that will not publish are left out of inflow', () => {
     expect(inflowByDestination([schedule({ next_due_in_ms: null })])).toEqual([]);
   });
 });
 
-describe('카운트다운', () => {
+describe('countdown', () => {
   /**
-   * 서버는 sim ms 를 준다. 배속으로 나누는 것은 화면의 몫이고, 그래야 10× 에서
-   * 카운트다운이 실제로 10배 빨리 준다 — 배속이 암시가 아니라 눈에 보인다.
+   * The server gives sim ms. Dividing by the rate is the screen's job, so at 10x the countdown
+   * really runs ten times faster and the rate is visible, not implied.
    */
-  it('다음 발행은 배속으로 나눈 벽시계 시간이다', () => {
+  it('next publish is wall-clock time divided by the rate', () => {
     const schedules = [schedule({ next_due_in_ms: 90_000 }), schedule({ next_due_in_ms: 30_000 })];
     expect(nextDueWallMs(schedules, 10)).toBe(3_000);
     expect(nextDueWallMs(schedules, 1)).toBe(30_000);
   });
 
-  it('발행될 예약이 없으면 카운트다운이 없다', () => {
+  it('no countdown when nothing will publish', () => {
     expect(nextDueWallMs([schedule({ next_due_in_ms: null })], 1)).toBeNull();
     expect(nextDueWallMs([], 1)).toBeNull();
   });
 
-  it('mm:ss — 한 시간을 넘으면 h:mm:ss', () => {
+  it('mm:ss, or h:mm:ss past an hour', () => {
     expect(countdown(0)).toBe('00:00');
     expect(countdown(65_000)).toBe('01:05');
     expect(countdown(3_725_000)).toBe('1:02:05');
   });
 });
 
-describe('결과', () => {
-  /** 도달 실패는 거부와 다른 것이다 — 아무도 판정하지 않았다. */
-  it('도달 실패와 거부를 가른다', () => {
+describe('result key', () => {
+  /** Unreachable is not a rejection: nobody judged it. */
+  it('tells unreachable from rejected', () => {
     expect(resultKey({ kind: 'unreachable', message: 'connection refused' })).toBe('unreachable');
     expect(resultTone({ kind: 'unreachable', message: '' })).toBe('warning');
     expect(resultKey({ kind: 'refused', message: 'no route' })).toBe('refused');
     expect(resultTone({ kind: 'refused', message: '' })).toBe('error');
   });
 
-  it('수용된 주문은 마지막 상태로 말한다', () => {
+  it('an accepted order reports its last state', () => {
     const accepted = { kind: 'accepted', order_id: 'o1', state: 'completed' } as const;
     expect(resultKey(accepted)).toBe('completed');
     expect(resultTone(accepted)).toBe('success');
@@ -245,15 +248,15 @@ describe('결과', () => {
   });
 });
 
-describe('지목형 취소 가능 여부', () => {
-  /** 양성 대조 — 참이 되는 경우가 실제로 있어야 아래 음성들이 의미를 갖는다. */
-  it('수용됐고 아직 안 끝난 주문에만 걸린다', () => {
+describe('targeted cancel availability', () => {
+  /** Positive control: the true case must exist for the negative cases below to mean anything. */
+  it('applies only to accepted, unfinished orders', () => {
     for (const state of ['received', 'processing'] as const) {
       expect(isWithdrawable({ kind: 'accepted', order_id: 'o1', state })).toBe(true);
     }
   });
 
-  it('끝난 주문에는 걸지 않는다', () => {
+  it('does not apply to finished orders', () => {
     const terminal: OrderProgress[] = [
       'completed',
       'partially_completed',
@@ -268,32 +271,32 @@ describe('지목형 취소 가능 여부', () => {
     }
   });
 
-  /** 수용되지 않은 발행에는 물릴 주문 자체가 플릿에 없다. */
-  it('거부·도달 실패에는 걸지 않는다', () => {
+  /** An unaccepted publication has no order on the fleet to withdraw. */
+  it('does not apply to refused or unreachable publications', () => {
     expect(isWithdrawable({ kind: 'refused', message: 'no route' })).toBe(false);
     expect(isWithdrawable({ kind: 'unreachable', message: 'connection refused' })).toBe(false);
   });
 });
 
-describe('편집 행 매칭 (TASK-158 ③)', () => {
+describe('editable row matching', () => {
   const db = (name: string) => ({ name, id: `id-${name}` });
 
-  /** 스냅샷 순서 = DB 순서가 계약(ADR-043) — 정상 상태에서는 인덱스가 잇는다. */
-  it('순서가 같으면 인덱스로 잇는다', () => {
+  /** Snapshot order equals DB order by contract (ADR-043), so in the normal case the index joins them. */
+  it('joins by index when the order matches', () => {
     const rows = [db('1번 포트'), db('2번 포트')];
     expect(editableRowAt(schedule({ name: '2번 포트' }), rows, 1)).toBe(rows[1]);
   });
 
   /**
-   * push 와 폴링 사이 창에서 두 목록이 어긋나면 액션이 빠져야 한다 — 어긋난
-   * 행을 고치게 두면 화면의 A 를 눌렀는데 DB 의 B 가 바뀐다.
+   * When the two lists drift between a push and a poll the action must be withheld;
+   * otherwise clicking row A on screen would change row B in the DB.
    */
-  it('이름이 어긋난 인덱스에는 붙이지 않는다', () => {
+  it('does not attach at an index whose name differs', () => {
     const rows = [db('1번 포트'), db('2번 포트')];
     expect(editableRowAt(schedule({ name: '3번 포트' }), rows, 1)).toBeNull();
   });
 
-  it('DB 에 아직 없는 행(방금 삭제된 잔상)에는 붙이지 않는다', () => {
+  it('does not attach to a row missing from the DB (just deleted)', () => {
     expect(editableRowAt(schedule({ name: '1번 포트' }), [], 0)).toBeNull();
   });
 });

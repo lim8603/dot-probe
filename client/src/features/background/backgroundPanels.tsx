@@ -1,7 +1,4 @@
-/**
- * 배경 편집기의 오른쪽 패널 — 도구마다 하나(시안 `BackgroundEditor` rightPanel).
- * 행은 공용 `CardRow`(라벨 왼쪽 · 값 오른쪽 끝 한 세로선 · 콤보 v 왼쪽)를 쓴다.
- */
+/** Right-hand panels of the background editor, one per tool. Rows use the shared `CardRow`. */
 import { useState, type ReactNode } from 'react';
 import { Box, Button, MenuItem, Stack, TextField, Typography } from '@mui/material';
 import { useTranslation } from 'react-i18next';
@@ -47,11 +44,11 @@ const LABEL = 84;
 export type PickKind = 'origin' | 'scale' | 'rotate';
 export interface PickState {
   kind: PickKind;
-  /** 두 점 집기의 첫 점(도면 좌표) — 아직이면 null. */
+  /** First point of a two-point pick (drawing coordinates); `null` until picked. */
   first: Point | null;
 }
 
-/** 시맨틱 라벨 · 선 패턴 이름 — 리터럴로 병기한다(계산한 키는 타입이 넓어진다). */
+/** Semantic labels and line pattern names, written as literals: computed keys widen the type. */
 const SEMANTICS = [
   { value: 'structure', label: 'backgrounds.import.semantics.structure', pattern: 'backgrounds.editor.layers.pattern.structure' },
   { value: 'drawing', label: 'backgrounds.import.semantics.drawing', pattern: 'backgrounds.editor.layers.pattern.drawing' },
@@ -119,7 +116,7 @@ function LayerSelect({
   );
 }
 
-/** 선택 도구 — 고른 선분 하나의 레이어 · 두 끝점(현장 m) · 길이. */
+/** Select tool: the chosen segment's layer, both endpoints (site metres) and length. */
 export function SegmentPanel({
   doc,
   segment,
@@ -146,7 +143,7 @@ export function SegmentPanel({
   }
   const start = applyCrs(doc.crs, segment.x1, segment.y1);
   const end = applyCrs(doc.crs, segment.x2, segment.y2);
-  // 칸은 현장 m 로 읽고 쓴다 — 문서에는 도면 좌표로 되돌려 적는다.
+  // Fields read and write site metres; the document stores drawing coordinates.
   const moveEnd = (which: 1 | 2, site: Point) => {
     const at = invertCrs(doc.crs, site);
     onChange(updateSegment(doc.source, segment.id, which === 1 ? { x1: at.x, y1: at.y } : { x2: at.x, y2: at.y }));
@@ -202,7 +199,7 @@ export function SegmentPanel({
   );
 }
 
-/** 선분 도구 — 어느 레이어에 그릴지 · 스냅이 무엇에 붙는지. */
+/** Segment tool: which layer to draw on and what the snap attaches to. */
 export function SegmentDrawPanel({
   layers,
   layerId,
@@ -230,7 +227,10 @@ export function SegmentDrawPanel({
   );
 }
 
-/** 레이어 이름 한 칸 — 초안을 들고 Enter · 포커스 이탈에 반영한다. 서버 규칙에 어긋나면 반영하지 않고 사유를 단다. */
+/**
+ * One layer name field: holds a draft and commits on Enter or blur. A name breaking the
+ * server rule is not committed and the reason is shown.
+ */
 function LayerNameField({ source, layer, readOnly, onCommit }: { source: EditorSource; layer: EditorLayer; readOnly: boolean; onCommit: (name: string) => void }) {
   const { t } = useTranslation('solution');
   const [draft, setDraft] = useState<string | null>(null);
@@ -260,7 +260,10 @@ function LayerNameField({ source, layer, readOnly, onCommit }: { source: EditorS
   );
 }
 
-/** 레이어 도구 — 실제 레이어를 그대로 늘어놓는다. 분류(시맨틱)가 선 패턴과 타일에 실릴지를 정한다. */
+/**
+ * Layer tool: lists the real layers as they are. The semantic decides the line pattern and
+ * whether the layer reaches the tiles.
+ */
 export function LayerPanel({
   source,
   hidden,
@@ -365,7 +368,10 @@ function SpanLine({ points }: { points: Point[] }) {
   );
 }
 
-/** 보정 도구 — 원점 · 스케일 · 회전은 한 변환의 세 성분이라 한 패널이다(디자인 A 답). */
+/**
+ * Calibration tool: origin, scale and rotation are three components of one transform, hence
+ * one panel.
+ */
 export function CalibratePanel({
   crs,
   baseline,
@@ -380,7 +386,10 @@ export function CalibratePanel({
   baseline: CrsParams;
   readOnly: boolean;
   pick: PickState | null;
-  /** 집은 두 점(현장 m) — 도면에 붙어 있어 보정이 바뀌면 함께 움직인다. */
+  /**
+   * The two picked points (site metres); anchored to the drawing, so they move with the
+   * calibration.
+   */
   scaleSite: Point[] | null;
   rotateSite: Point[] | null;
   onPick: (kind: PickKind) => void;
@@ -454,7 +463,8 @@ export function CalibratePanel({
             <SpanLine points={rotateSite} />
             <CardRow label={t('backgrounds.editor.calibrate.alignTo')} labelWidth={LABEL}>
               <NumberField
-                // 값을 비워 두고 가장 가까운 현장 축을 자리표시로 — 같은 수를 적어도 반영된다.
+                // Empty value with the nearest site axis as placeholder, so entering the same number still
+                // applies.
                 key={`${rotationOf(crs)}`}
                 value={null}
                 placeholder={fmt(nearestAxis(bearing(rotateSite[0], rotateSite[1])), 2)}

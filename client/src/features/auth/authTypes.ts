@@ -1,20 +1,14 @@
-/**
- * 인증/권한 타입 (ui_spec §7.1).
- */
-
-/** 사용자 역할. */
+/** User role. */
 export type Role = 'developer' | 'administrator' | 'manager' | 'operator';
 
 /**
- * 역할 사다리 — **앞이 더 높다.**
+ * Role ladder, highest first.
  *
- * 권한 모델은 4단계 포함관계다 (Master #142): developer ⊃ administrator ⊃
- * manager ⊃ operator. 단순함을 위해 이렇게 정했으므로, 규칙은 전부 **최소 등급**
- * 하나로 표현된다 (`rbac.ts` `MINIMUM_ROLE`).
+ * Permissions form a four-level inclusion: developer > administrator > manager > operator.
+ * Every rule is therefore a single minimum role (`MINIMUM_ROLE` in `rbac.ts`).
  *
- * ⚠ 이 배열의 순서가 곧 사다리다. 역할별로 권한을 나열하면 포함관계가 조용히
- * 깨진다 — #092 가 `solution:promote` 를 administrator 에만 주면서 developer 를
- * 떨어뜨린 것이 그 사례다 (#142 정정).
+ * The order of this array is the ladder. Listing permissions per role instead lets the
+ * inclusion break silently, e.g. a permission granted to administrator but not developer.
  */
 export const ROLE_LADDER: readonly Role[] = [
   'developer',
@@ -24,8 +18,8 @@ export const ROLE_LADDER: readonly Role[] = [
 ];
 
 /**
- * 서버 역할 문자열(대문자, 예: `Operator`)을 클라이언트 Role 로 정규화한다.
- * 알 수 없는 값이면 로그인이 실패하도록 예외를 던진다.
+ * Normalizes a server role string (capitalized, e.g. `Operator`) to a client `Role`.
+ * Throws on an unknown value so the login fails.
  */
 export function normalizeRole(raw: string): Role {
   const lower = raw.toLowerCase();
@@ -44,7 +38,7 @@ export interface LoginCredentials {
   password: string;
 }
 
-/** 클라이언트 세션 — access 토큰 + refresh 토큰 + 사용자. */
+/** Client session: access token, refresh token and user. */
 export interface AuthResult {
   token: string;
   refreshToken: string;
@@ -52,8 +46,8 @@ export interface AuthResult {
 }
 
 /**
- * 백엔드 `/auth/login`·`/auth/refresh` 응답 (interface_contract §5.2.1).
- * `user_id`/`role`을 함께 실어 로그인 후 별도 `/auth/me` 왕복이 불필요하다.
+ * Response of `/auth/login` and `/auth/refresh`. It carries `user_id` and `role`, so no
+ * `/auth/me` round trip is needed after login.
  */
 export interface TokenResponse {
   access_token: string;

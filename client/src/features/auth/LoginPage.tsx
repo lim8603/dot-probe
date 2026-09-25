@@ -6,7 +6,7 @@ import { useAppDispatch, useAppSelector } from '../../app/hooks';
 import { login } from './authSlice';
 import { fs } from '../../theme/tokens';
 
-/** 좌측 브랜드 패널의 은은한 펄스 점 (Claude Design 시안 반영). */
+/** Subtle pulse dots on the left brand panel. */
 const PULSE_DOTS = [
   { top: '20%', left: '62%', color: '#66BB6A', duration: '2.6s', delay: '0s' },
   { top: '58%', left: '40%', color: '#FFB74D', duration: '3.4s', delay: '0.8s' },
@@ -18,22 +18,16 @@ interface LocationState {
 }
 
 /**
- * 로그인 페이지 (ui_spec §7.1).
+ * Login page: a left brand panel and a right login card; the brand panel hides on small
+ * screens.
  *
- * 레이아웃/비주얼은 Claude Design 시안(Login.dc.html, DesignSync 핸드오프)을 반영한
- * 스플릿 구성 — 좌측 관제 브랜드 패널 + 우측 로그인 카드. 테마 토큰(primary #1565C0,
- * Pretendard) 그대로. 인증은 Solution 서버 `/auth/login` 실제 인증(TASK-136) — 역할은
- * 서버가 결정한다.
- *
- * #140 에서 **요청 없이 시안이 들여온 것들을 걷어냈다** — 하드코딩 온라인 대수(로그인
- * 전 화면은 그 수를 알 수 없다) · 두 번째 제품명 · 목적지 없는 링크 2건 · 요청에 실리지
- * 않던 「로그인 상태 유지」(토큰은 항상 `localStorage` 라 그 체크박스는 선택지가
- * 아니었다) · 없는 회사명 저작권.
+ * Authentication is the Solution server's `/auth/login`, and the server decides the role.
+ * The token is always kept in `localStorage`, so there is no "keep me signed in" option.
  */
 export default function LoginPage() {
   const { t } = useTranslation('auth');
-  // 제품명은 `common:app` 하나가 정한다(앱바와 같은 출처). 네임스페이스 접두사를
-  // 붙인 문자열은 타입 키 합집합에 없어 `tsc -b` 가 막으므로 훅을 하나 더 든다.
+  // The product name comes from `common:app` alone, the same source as the AppBar. A
+  // namespace-prefixed key is not in the typed key union and fails `tsc -b`, hence a second hook.
   const { t: tCommon } = useTranslation('common');
   const dispatch = useAppDispatch();
   const navigate = useNavigate();
@@ -57,7 +51,7 @@ export default function LoginPage() {
 
   return (
     <Box sx={{ display: 'flex', minHeight: '100vh' }}>
-      {/* 좌측 — 관제 브랜드 패널 (작은 화면에서는 숨김) */}
+      {/* Left: brand panel, hidden on small screens. */}
       <Box
         sx={{
           position: 'relative',
@@ -92,7 +86,7 @@ export default function LoginPage() {
           </Box>
         ))}
 
-        {/* 로고 */}
+        {/* Logo. */}
         <Box sx={{ position: 'relative', display: 'flex', alignItems: 'center', gap: 1.5 }}>
           <Box sx={{ width: 34, height: 34, borderRadius: 2, bgcolor: '#fff', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
             <Box sx={{ width: 14, height: 14, borderRadius: '50%', border: '3px solid #1565C0' }} />
@@ -100,7 +94,7 @@ export default function LoginPage() {
           <Typography sx={{ fontSize: fs.pageTitle, fontWeight: 600, letterSpacing: '.02em' }}>Probe</Typography>
         </Box>
 
-        {/* 하단 브랜드 카피 — 제품명은 `common:app` 하나가 정한다(앱바와 같은 출처). */}
+        {/* Brand copy at the bottom. */}
         <Box sx={{ position: 'relative', mt: 'auto' }}>
           <Typography sx={{ fontSize: 38, fontWeight: 600, lineHeight: 1.2, mb: 1.5, letterSpacing: '-.01em' }}>
             {tCommon('app.brandSub')}
@@ -114,10 +108,10 @@ export default function LoginPage() {
         </Typography>
       </Box>
 
-      {/* 우측 — 로그인 카드 */}
+      {/* Right: login card. */}
       <Box sx={{ flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center', p: 5, bgcolor: 'background.default' }}>
         <Box component="form" onSubmit={submit} sx={{ width: '100%', maxWidth: 360 }}>
-          {/* 인증 화면만 제목 26 — 토큰 밖 예외(요청 25 답 7ⓐ). */}
+          {/* Only the auth screens use a 26px title, outside the type scale. */}
           <Typography variant="h5" sx={{ fontSize: 26, fontWeight: 600, mb: 0.75 }}>
             {t('title')}
           </Typography>
@@ -171,8 +165,10 @@ export default function LoginPage() {
 
           <Divider sx={{ my: 3, color: 'probe.textFaint', fontSize: fs.caption }}>{t('or')}</Divider>
 
-          {/* 아직 아무 데도 안 붙는다 — **의도된 보류**(#140 Master): SSO 는 나중에
-              솔루션 전역 옵션에서 켜는 기능이 된다. 죽은 버튼으로 보고 지우지 말 것. */}
+          {/*
+           * Not wired yet on purpose: SSO will become a solution-wide option later. Do not remove
+           * it as a dead button.
+           */}
           <Button
             fullWidth
             variant="outlined"
@@ -182,8 +178,10 @@ export default function LoginPage() {
             {t('sso')}
           </Button>
 
-          {/* 자가 등록 경로가 정해지기 전까지는 링크가 아니라 안내다 — 목적지 없는
-              링크는 눌러 본 사람에게 아무 말도 하지 않는다. */}
+          {/*
+           * Plain text, not a link, until a self-registration path exists: a link with no
+           * destination tells the user nothing.
+           */}
           <Typography variant="body2" color="text.secondary" sx={{ textAlign: 'center', mt: 3.5 }}>
             {t('noAccount')} {t('requestAdmin')}
           </Typography>

@@ -21,34 +21,34 @@ function expectPoint(actual: { x: number; y: number }, x: number, y: number) {
   expect(actual.y).toBeCloseTo(y, 9);
 }
 
-describe('applyCrs — 서버 CrsParams::apply 와 같은 식', () => {
-  it('단위 → y축 → 회전 → 원점 순서', () => {
-    // 서버 cad/mod.rs 의 단위 테스트와 같은 값: 90° 는 (x, y) → (−y, x)
+describe('applyCrs matches the server CrsParams::apply', () => {
+  it('applies unit, y axis, rotation, then origin', () => {
+    // Same values as the server unit test in `cad/mod.rs`: 90° maps (x, y) to (-y, x).
     const crs: CrsParams = { unit_scale: 0.001, origin_x: 5, origin_y: 7, y_axis_down: false, rotation_deg: 90 };
     expectPoint(applyCrs(crs, 1000, 0), 5, 8);
     expectPoint(applyCrs(crs, 0, 2000), 3, 7);
   });
 
-  it('y축이 아래를 보는 도면은 회전 전에 뒤집는다', () => {
+  it('flips a y-down drawing before rotating', () => {
     const crs: CrsParams = { ...MM, y_axis_down: true, rotation_deg: 90 };
-    // (0, 1000) → 뒤집어 (0, −1) → 90° → (1, 0)
+    // (0, 1000) flips to (0, -1), then 90° gives (1, 0).
     expectPoint(applyCrs(crs, 0, 1000), 1, 0);
   });
 
-  it('rotation_deg 가 없는 옛 버전은 0 으로 읽는다', () => {
+  it('reads a missing rotation_deg on an older version as 0', () => {
     const legacy = { unit_scale: 1, origin_x: 2, origin_y: 3, y_axis_down: false } as CrsParams;
     expectPoint(applyCrs(legacy, 4, 5), 6, 8);
   });
 
-  it('invertCrs 가 되돌린다', () => {
+  it('invertCrs reverses it', () => {
     const crs: CrsParams = { unit_scale: 0.0254, origin_x: -3.5, origin_y: 12, y_axis_down: true, rotation_deg: -37.5 };
     const site = applyCrs(crs, 1234.5, -678.9);
     expectPoint(invertCrs(crs, site), 1234.5, -678.9);
   });
 });
 
-describe('보정 세 가지', () => {
-  it('원점 집기 — 집은 점이 (0, 0) 이 된다', () => {
+describe('the three calibrations', () => {
+  it('origin pick moves the picked point to (0, 0)', () => {
     const crs: CrsParams = { ...MM, origin_x: 2, origin_y: 1, rotation_deg: 30 };
     const source = { x: 4000, y: 3000 };
     const picked = applyCrs(crs, source.x, source.y);
@@ -58,7 +58,7 @@ describe('보정 세 가지', () => {
     expect(next.rotation_deg).toBe(30);
   });
 
-  it('두 점 스케일 — 거리가 실측이 되고 첫 점은 제자리', () => {
+  it('two-point scale makes the distance the measured one and keeps the first point', () => {
     const crs: CrsParams = { ...MM, origin_x: 1, origin_y: 2, rotation_deg: 15 };
     const a = { x: 1000, y: 1000 };
     const b = { x: 9000, y: 1000 };
@@ -72,7 +72,7 @@ describe('보정 세 가지', () => {
     expect(next.unit_scale).toBeCloseTo(0.001 * (47 / 8), 12);
   });
 
-  it('두 점 회전 — 선이 목표각을 향하고 첫 점은 제자리', () => {
+  it('two-point rotation turns the line to the target angle and keeps the first point', () => {
     const crs: CrsParams = { ...MM, origin_x: -4, origin_y: 6, y_axis_down: true };
     const a = { x: 2000, y: 500 };
     const b = { x: 7000, y: 640 };
@@ -88,7 +88,7 @@ describe('보정 세 가지', () => {
     expect(distance(q1, q2)).toBeCloseTo(distance(p1, p2), 9);
   });
 
-  it('거리가 0 이거나 실측이 양수가 아니면 고치지 않는다', () => {
+  it('changes nothing for a zero distance or a non-positive measurement', () => {
     const p = { x: 1, y: 1 };
     expect(rescale(MM, p, p, 10)).toBeNull();
     expect(rescale(MM, p, { x: 2, y: 1 }, 0)).toBeNull();
@@ -97,15 +97,15 @@ describe('보정 세 가지', () => {
   });
 });
 
-describe('각도', () => {
-  it('(−180, 180] 로 접는다', () => {
+describe('angles', () => {
+  it('folds into (-180, 180]', () => {
     expect(normalizeDegrees(358.6)).toBeCloseTo(-1.4, 9);
     expect(normalizeDegrees(-180)).toBe(180);
     expect(normalizeDegrees(540)).toBe(180);
     expect(normalizeDegrees(0)).toBe(0);
   });
 
-  it('가장 가까운 현장 축', () => {
+  it('nearest site axis', () => {
     expect(nearestAxis(-1.4)).toBe(0);
     expect(nearestAxis(88)).toBe(90);
     expect(nearestAxis(-91)).toBe(-90);
@@ -113,14 +113,14 @@ describe('각도', () => {
   });
 });
 
-describe('변경 세기', () => {
-  it('바뀐 성분만 센다', () => {
+describe('change counting', () => {
+  it('counts only the changed components', () => {
     const next: CrsParams = { ...MM, rotation_deg: -1.4, origin_x: 0.5 };
     expect(crsChanges(MM, next).map((c) => c.kind)).toEqual(['origin', 'rotation']);
     expect(crsChanges(MM, { ...MM })).toEqual([]);
   });
 
-  it('되돌려 같아진 보정은 같은 것이다(부동소수 잔차 무시)', () => {
+  it('a calibration edited back is the same, ignoring floating-point residue', () => {
     const p1 = { x: 3, y: 4 };
     const p2 = { x: 9, y: 4 };
     const there = rotateTo({ ...MM, unit_scale: 1 }, p1, p2, 33);

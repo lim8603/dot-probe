@@ -4,12 +4,12 @@ import type { components } from '../../api/types';
 
 export type Setting = components['schemas']['Setting'];
 
-/** 서버 `entities::settings::KNOWN` 과 마주 보는 키 — 여기 없는 키는 서버가 404 다. */
+/** Keys matching the server's `entities::settings::KNOWN`; the server answers 404 for any other key. */
 export const SETTING_KEYS = {
   batchPrefixRobot: 'batch.default_prefix.robot',
   batchPrefixEquipment: 'batch.default_prefix.equipment',
   batchPrefixPayload: 'batch.default_prefix.payload',
-  /** 승격 게이트 `chargers_enough` 의 비율 (0..=1) — TASK-165 S1. */
+  /** Ratio for the `chargers_enough` promotion gate check (0..=1). */
   gateChargerRatio: 'gate.charger_ratio',
 } as const;
 
@@ -22,21 +22,21 @@ const BATCH_KEY: Record<BatchKind, string> = {
 };
 
 export interface SettingsLookup {
-  /** key → 값. 아직 안 왔으면 빈 객체. */
+  /** Key to value; empty until loaded. */
   values: Record<string, unknown>;
   loading: boolean;
   error: string | null;
   refresh: () => void;
-  /** `PUT /settings/{key}` — 관리자 이상. 저장 뒤 목록을 다시 읽는다. */
+  /** `PUT /settings/{key}`, administrator and above. Reloads the list after saving. */
   save: (key: string, value: unknown) => Promise<void>;
 }
 
 /**
- * 솔루션 서버 전역 설정 (TASK-176 ⑨ · Master #190 판정 8).
+ * Solution server-wide settings.
  *
- * 값은 서버 `solution_settings` 한 벌이고 화면마다 개별 조회하지 않는다. 일괄 추가
- * 다이얼로그가 접두어 기본값을 여기서 읽어 **미리 채운다** — 사람이 고칠 수 있고,
- * 사람이 없는 경로(API)에서는 서버가 같은 값을 쓴다.
+ * The values are one server-wide set (`solution_settings`), not per-screen state. The
+ * batch-create dialogs pre-fill their prefix defaults from here; a person can edit them,
+ * and on paths with no person (the API) the server applies the same values.
  */
 export function useSettings(): SettingsLookup {
   const [fetched, setFetched] = useState<{ values: Record<string, unknown>; error: string | null } | null>(null);
@@ -80,7 +80,7 @@ export function useSettings(): SettingsLookup {
   );
 }
 
-/** 한 종류의 일괄 추가 접두어 기본값 — 아직 안 왔거나 없으면 `undefined`. */
+/** Batch-create prefix default for one kind; `undefined` while loading or when unset. */
 export function useBatchPrefix(kind: BatchKind): string | undefined {
   const { values } = useSettings();
   const value = values[BATCH_KEY[kind]];

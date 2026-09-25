@@ -11,8 +11,8 @@ import {
 } from './authTypes';
 
 /**
- * auth slice (ui_spec §7.1) — JWT access/refresh 토큰 + 사용자/역할.
- * 토큰/사용자는 localStorage 에 지속(초기 복원은 여기서, 저장은 store 리스너에서).
+ * Auth slice: JWT access and refresh tokens plus the user and role.
+ * Tokens and user persist in `localStorage`; restored here, saved by a store listener.
  */
 
 export const AUTH_STORAGE_KEY = 'probe.auth';
@@ -25,7 +25,7 @@ interface AuthState {
   error: LoginError | null;
 }
 
-/** 로그인 실패의 종류 — 화면 문구는 로케일이 정한다(서버 영문 메시지를 그대로 띄우지 않는다). */
+/** Kind of login failure; the locale supplies the wording instead of the server's English message. */
 export type LoginError = 'invalidCredentials' | 'failed';
 
 function restore(): Pick<AuthState, 'token' | 'refreshToken' | 'user'> {
@@ -54,10 +54,9 @@ const initialState: AuthState = {
 };
 
 /**
- * 로그인 — Solution 서버 `/auth/login` 으로 자격증명을 검증하고 access/refresh 토큰과
- * 본인 식별(user_id/role)을 한 번에 받아 세션을 구성한다(TASK-136). 서버가 역할을
- * 응답에 실어주므로 별도 `/auth/me` 왕복은 없다. 서버엔 표시명이 없어 name 은 입력한
- * username 을 사용한다.
+ * Logs in against the Solution server's `/auth/login`, receiving the access and refresh
+ * tokens and the caller's `user_id` and role in one response, so there is no `/auth/me`
+ * round trip. The server has no display name, so `name` is the entered username.
  */
 export const login = createAsyncThunk<AuthResult, LoginCredentials, { rejectValue: LoginError }>(
   'auth/login',
@@ -82,12 +81,11 @@ export const login = createAsyncThunk<AuthResult, LoginCredentials, { rejectValu
 );
 
 /**
- * 만료된 액세스 토큰 재발급 (#109).
+ * Refreshes an expired access token.
  *
- * 서버는 refresh 토큰을 **회전**시킨다 — 응답의 새 refresh 토큰을 반드시
- * 저장해야 다음 재발급이 성립한다. 실패는 던지지 않고 `null` 로 접는다:
- * 호출자(api 클라이언트)는 "살렸다/못 살렸다"만 알면 되고, 못 살렸을 때의
- * 처리는 로그아웃 하나뿐이다.
+ * The server rotates the refresh token, so the new one in the response must be stored or
+ * the next refresh fails. Failure resolves to `null` instead of throwing: the API client
+ * only needs to know whether the session survived, and the only follow-up is logout.
  */
 export const refreshSession = createAsyncThunk<AuthResult | null, void, { state: { auth: AuthState } }>(
   'auth/refresh',
@@ -98,7 +96,7 @@ export const refreshSession = createAsyncThunk<AuthResult | null, void, { state:
       const tokens = await apiClient.post<TokenResponse>(
         '/auth/refresh',
         { refresh_token: refreshToken },
-        // 재발급 요청의 401 은 곧 '세션 끝'이다 — 복구 절차를 다시 타면 교착.
+        // A 401 on the refresh request means the session is over; re-entering recovery would deadlock.
         { skipSessionRecovery: true },
       );
       return {
@@ -141,8 +139,8 @@ const authSlice = createSlice({
         state.error = action.payload ?? 'failed';
       })
       .addCase(refreshSession.fulfilled, (state, action) => {
-        // 재발급 실패는 여기서 세션을 건드리지 않는다 — 로그아웃은 api
-        // 클라이언트가 `expire()` 로 한 번만 부른다(두 곳에서 지우면 경합).
+        // A failed refresh leaves the session alone here: the API client calls `expire()` once to
+        // log out, and clearing it in two places would race.
         if (!action.payload) return;
         state.token = action.payload.token;
         state.refreshToken = action.payload.refreshToken;

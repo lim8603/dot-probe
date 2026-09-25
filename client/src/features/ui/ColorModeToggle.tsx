@@ -4,7 +4,7 @@ import { useTranslation } from 'react-i18next';
 import { useAppDispatch, useAppSelector } from '../../app/hooks';
 import { themeModeToggled } from './uiSlice';
 
-/** 라이트/다크 모드 토글 (AppBar 배치용). */
+/** Light/dark mode toggle for the AppBar. */
 export default function ColorModeToggle() {
   const { t } = useTranslation();
   const mode = useAppSelector((s) => s.ui.themeMode);

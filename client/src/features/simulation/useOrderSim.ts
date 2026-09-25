@@ -4,24 +4,24 @@ import { ORDER_SIM_URL, cancelSimOrder, controlSim, fetchSimState } from './orde
 import type { SimControl } from './orderSimApi';
 import type { SimSnapshot } from './orderSimTypes';
 
-/** 폴링 주기. 예약 카운트다운이 초 단위라 그보다 촘촘할 이유가 없다. */
+/** Poll interval. The schedule countdown is in seconds, so there is no reason to poll faster. */
 const POLL_MS = 1000;
 
 export interface OrderSimState {
   snapshot: SimSnapshot | null;
-  /** 마지막 읽기가 실패했을 때의 사유 키 — `unreachable` / `unauthorized`. */
+  /** Reason key when the last read failed. */
   error: 'unreachable' | 'unauthorized' | null;
-  /** 첫 응답을 아직 못 받았다. */
+  /** No response received yet. */
   loading: boolean;
 }
 
 /**
- * order-sim `/state` 폴링.
+ * Polls order-sim `/state`.
  *
- * **마지막 스냅샷을 지우지 않는다** — 연결이 끊겼을 때 화면을 비우면 "시뮬레이터가
- * 아무것도 안 했다"로 읽힌다. 대신 오류를 함께 실어, 연결 칩이 지금 보는 숫자가
- * 과거의 것임을 말하게 한다(시안 §2.5 — 시뮬레이터가 죽었는데 마지막 숫자가
- * 그대로 떠 있는 것이 이 화면에서 가장 위험한 거짓말이다).
+ * The last snapshot is never cleared: blanking the screen on disconnect would read as "the
+ * simulator did nothing". The error is carried alongside instead, so the connection chip
+ * says the numbers on screen are old. A dead simulator with its last numbers still on
+ * screen is the most dangerous lie this screen can tell.
  */
 export function useOrderSim(): OrderSimState {
   const token = useAppSelector((s) => s.auth.token);
@@ -47,8 +47,8 @@ export function useOrderSim(): OrderSimState {
 
   useEffect(() => {
     alive.current = true;
-    // 인터벌이 아니라 **한 번 끝난 뒤 다음을 건다** — 서버가 느려지면 인터벌은
-    // 요청을 쌓아 올리고, 그 더미가 다시 서버를 느리게 만든다.
+    // Schedule the next poll after the previous one finishes, not on an interval: when the
+    // server slows down an interval piles up requests, and the pile slows the server further.
     let timer: ReturnType<typeof setTimeout> | undefined;
     const loop = async () => {
       await poll();
@@ -65,22 +65,22 @@ export function useOrderSim(): OrderSimState {
 }
 
 export interface RunControlState {
-  /** 응답을 기다리는 중 — 버튼을 잠근다. */
+  /** Waiting for a response; locks the buttons. */
   busy: boolean;
-  /** 마지막 시도가 실패했다(권한 등). */
+  /** The last attempt failed (e.g. permission). */
   failed: boolean;
   send: (action: SimControl) => void;
 }
 
 /**
- * 실행 바 제어(시작/정지/리셋).
+ * Run bar control (start, stop, reset).
  *
- * 취소와 같은 규율 — **낙관적으로 상태를 바꾸지 않는다.** 지금 도는지는 `/state`
- * 가 답하고 다음 폴링(1초)에 들어온다. 여기서 미리 `running` 을 뒤집으면, 서버가
- * 실제로 못 받은 경우 화면만 정지했다고 말한다.
+ * Same discipline as cancel: no optimistic state change. Whether it runs comes from
+ * `/state` on the next poll (1 s). Flipping `running` here first would make the screen
+ * claim a stop the server may never have taken.
  *
- * 대신 **응답을 기다리는 동안 버튼을 잠근다** — 눌렀는지 아닌지 모르는 1초가
- * 이 버튼에서 가장 나쁜 구간이다.
+ * Instead the buttons lock while the response is pending: a second of not knowing
+ * whether the press registered is the worst stretch for this button.
  */
 export function useRunControl(): RunControlState {
   const token = useAppSelector((s) => s.auth.token);
@@ -103,34 +103,33 @@ export function useRunControl(): RunControlState {
 }
 
 /**
- * 취소 실패 사유 — 상태 코드별로 다른 말을 해야 하는 것만 갈라 둔다.
+ * Cancel failure reasons, split only where the status code calls for different wording.
  *
- * `refused`(409)는 **오늘의 플릿에서는 나오지 않는다** — `CancelOrder` 는 판정
- * 없이 큐에 넣고 언제나 수용으로 답한다(ADR-034). 계약에는 있는 값이라 사상은
- * 남기지만, 이 상태를 실제로 보는 화면 설계를 여기 얹지 않는다.
+ * `refused` (409) does not happen against today's fleet: `CancelOrder` queues without
+ * judging and always answers accepted (ADR-034). It is a contract value so the mapping
+ * stays, but no screen design is built around seeing it.
  */
 export type WithdrawError = 'forbidden' | 'refused' | 'unreachable';
 
 export interface WithdrawState {
-  /** 응답을 기다리는 중인 `external_id` 들. */
+  /** `external_id`s waiting for a response. */
   pending: Record<string, true>;
-  /** 마지막 실패 — 성공하거나 다시 누르면 지워진다. */
+  /** Last failure; cleared on success or on the next press. */
   failed: Record<string, WithdrawError>;
   withdraw: (externalId: string) => void;
 }
 
 /**
- * 지목형 취소 호출부.
+ * Targeted cancel caller.
  *
- * **성공해도 화면을 직접 고치지 않는다** — 취소의 결과는 플릿이 상태 스트림으로
- * 보내고 그것이 다음 폴링에 그 행으로 들어온다. 여기서 낙관적으로 `cancelled` 를
- * 칠하면, 플릿이 실제로는 취소하지 못한 경우(이미 완료) 화면만 취소라고 말하는
- * **두 번째 진실**이 생긴다.
+ * Success does not edit the screen: the fleet sends the cancel outcome on the status
+ * stream, and it reaches the row on the next poll. Painting `cancelled` optimistically
+ * would create a second truth whenever the fleet could not cancel (already completed).
  *
- * 실패는 반대로 **반드시 화면에 남긴다**. 눌렀는데 아무 일도 일어나지 않는 것이
- * 이 버튼에서 가장 나쁜 결과다(#125·#130 이 연달아 닫은 침묵).
+ * Failure, on the other hand, always stays on screen: pressing and seeing nothing happen is
+ * the worst result for this button.
  */
-/** 키 하나를 뺀 사본. 없으면 원본을 그대로 돌려 불필요한 리렌더를 만들지 않는다. */
+/** Copy without one key. Returns the original when the key is absent, avoiding a needless re-render. */
 function forget<T>(map: Record<string, T>, key: string): Record<string, T> {
   if (!(key in map)) return map;
   const next = { ...map };

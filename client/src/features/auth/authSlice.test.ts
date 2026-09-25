@@ -13,19 +13,19 @@ const session = (role: 'operator' | 'developer') => ({
 });
 
 describe('auth slice', () => {
-  it('초기 상태는 anonymous', () => {
+  it('starts anonymous', () => {
     const state = initialState();
     expect(state.status).toBe('anonymous');
     expect(state.token).toBeNull();
     expect(state.refreshToken).toBeNull();
   });
 
-  it('login.pending 은 authenticating 으로 전환', () => {
+  it('login.pending moves to authenticating', () => {
     const state = reducer(initialState(), { type: login.pending.type });
     expect(state.status).toBe('authenticating');
   });
 
-  it('login.fulfilled 는 access/refresh 토큰과 사용자를 설정하고 authenticated', () => {
+  it('login.fulfilled sets the access and refresh tokens and the user, and authenticates', () => {
     const state = reducer(initialState(), { type: login.fulfilled.type, payload: session('operator') });
     expect(state.status).toBe('authenticated');
     expect(state.token).toBe('acc');
@@ -33,7 +33,7 @@ describe('auth slice', () => {
     expect(state.user?.role).toBe('operator');
   });
 
-  it('login.rejected 는 error 상태 + 실패 종류(서버 문구는 싣지 않는다)', () => {
+  it('login.rejected sets error with the failure kind, not the server message', () => {
     const wrong = reducer(initialState(), {
       type: login.rejected.type,
       payload: 'invalidCredentials',
@@ -45,7 +45,7 @@ describe('auth slice', () => {
     expect(down.error).toBe('failed');
   });
 
-  it('loggedOut 은 세션을 비운다', () => {
+  it('loggedOut clears the session', () => {
     const authed = reducer(initialState(), { type: login.fulfilled.type, payload: session('developer') });
     const state = reducer(authed, loggedOut());
     expect(state.status).toBe('anonymous');
@@ -56,12 +56,12 @@ describe('auth slice', () => {
 });
 
 describe('normalizeRole', () => {
-  it('서버 대문자 역할을 클라이언트 소문자 Role 로 정규화', () => {
+  it('normalizes a capitalized server role to a lowercase client Role', () => {
     expect(normalizeRole('Operator')).toBe('operator');
     expect(normalizeRole('Administrator')).toBe('administrator');
   });
 
-  it('알 수 없는 역할은 예외', () => {
+  it('throws on an unknown role', () => {
     expect(() => normalizeRole('Wizard')).toThrow();
   });
 });

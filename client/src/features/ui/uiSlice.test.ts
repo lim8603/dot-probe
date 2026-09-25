@@ -13,7 +13,7 @@ function initialState(): UiState {
 }
 
 describe('ui slice', () => {
-  it('themeModeToggled 는 light↔dark 를 전환한다', () => {
+  it('themeModeToggled switches between light and dark', () => {
     let state = initialState();
     const first = state.themeMode;
     state = reducer(state, themeModeToggled());
@@ -22,17 +22,17 @@ describe('ui slice', () => {
     expect(state.themeMode).toBe(first);
   });
 
-  it('themeModeSet 은 지정 모드로 설정한다', () => {
+  it('themeModeSet sets the given mode', () => {
     const state = reducer(initialState(), themeModeSet('dark'));
     expect(state.themeMode).toBe('dark');
   });
 
-  it('sidebarToggled 는 사이드바 상태를 뒤집는다', () => {
+  it('sidebarToggled flips the sidebar state', () => {
     const state = reducer(initialState(), sidebarToggled());
     expect(state.sidebarOpen).toBe(!initialState().sidebarOpen);
   });
 
-  it('notificationEnqueued 는 id 를 부여해 큐에 추가하고, dismissed 는 해당 항목만 제거한다', () => {
+  it('notificationEnqueued queues with an id, and dismissed removes only that entry', () => {
     let state = reducer(initialState(), notificationEnqueued('저장됨', 'success'));
     state = reducer(state, notificationEnqueued('오류', 'error'));
     expect(state.notifications).toHaveLength(2);
@@ -45,7 +45,7 @@ describe('ui slice', () => {
     expect(state.notifications[0].message).toBe('오류');
   });
 
-  it('notificationEnqueued 의 기본 심각도는 info', () => {
+  it('notificationEnqueued defaults to info severity', () => {
     const state = reducer(initialState(), notificationEnqueued('안내'));
     expect(state.notifications[0].severity).toBe('info');
   });

@@ -1,7 +1,7 @@
 import { createSlice, nanoid, type PayloadAction } from '@reduxjs/toolkit';
 import type { PaletteMode } from '@mui/material';
 
-/** 토스트/알림 심각도 (ui_spec §7.3). */
+/** Toast severity. */
 export type NotificationSeverity = 'success' | 'info' | 'warning' | 'error';
 
 export interface Notification {
@@ -13,9 +13,9 @@ export interface Notification {
 export interface UiState {
   themeMode: PaletteMode;
   sidebarOpen: boolean;
-  /** 데스크톱 SideNav 접힘(아이콘만) — 시안 `navCollapsed`. */
+  /** Desktop SideNav collapsed to icons only. */
   navCollapsed: boolean;
-  /** 관제 운영 현황 패널 접힘 — 맵에 자리를 내준다 (#122). */
+  /** Fleet operations panel collapsed, giving the map the room. */
   opsPanelCollapsed: boolean;
   notifications: Notification[];
 }
@@ -35,12 +35,12 @@ function readFlag(key: string): boolean {
 
 const initialState: UiState = {
   themeMode: initialThemeMode(),
-  // 접힘은 작업 습관이라 새로고침마다 되돌아오면 안 된다 — 테마와 같이 지속한다.
+  // Collapse state is a working habit, so it persists across reloads like the theme.
   navCollapsed: readFlag(NAV_COLLAPSED_STORAGE_KEY),
   opsPanelCollapsed: readFlag(OPS_PANEL_COLLAPSED_STORAGE_KEY),
-  // 모바일 임시 Drawer 전용 상태(데스크톱 Drawer 는 상시) — 열림으로 시작하면
-  // 안 보이는 MUI Modal 이 #root 에 aria-hidden 을 걸어 접근성 트리 전체를
-  // 가린다 (TASK-058B E2E 에서 발견). 닫힘이 올바른 초기값.
+  // Mobile temporary Drawer only (the desktop Drawer is permanent). Starting open would
+  // leave an invisible MUI Modal setting aria-hidden on #root and hiding the whole
+  // accessibility tree, so closed is the correct initial value.
   sidebarOpen: false,
   notifications: [],
 };
@@ -67,7 +67,7 @@ const uiSlice = createSlice({
     opsPanelCollapseToggled(state) {
       state.opsPanelCollapsed = !state.opsPanelCollapsed;
     },
-    /** 토스트 추가 — id 는 nanoid prepare 로 생성(리듀서 순수성 유지). */
+    /** Adds a toast; the id comes from `nanoid` in `prepare` so the reducer stays pure. */
     notificationEnqueued: {
       reducer(state, action: PayloadAction<Notification>) {
         state.notifications.push(action.payload);

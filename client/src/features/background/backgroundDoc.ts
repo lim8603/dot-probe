@@ -5,9 +5,10 @@ type VectorSource = components['schemas']['VectorSource'];
 export type LayerSemantic = components['schemas']['LayerSemantic'];
 
 /**
- * 편집기 안의 문서 — 서버 문서(`VectorSource`)는 선분이 레이어를 **배열 자리**로 가리키고 선분에
- * 이름이 없다. 편집 중에는 레이어가 지워지고 선분이 드나들므로 둘 다 id 를 준다: 자리가 밀려도
- * 가리키는 것이 바뀌지 않고, 「무엇이 바뀌었나」를 출발 버전과 id 로 맞대어 셀 수 있다.
+ * The document inside the editor. In the server document (`VectorSource`) a segment points
+ * at its layer by array index and segments have no name. Editing deletes layers and adds
+ * or removes segments, so both get ids: a reference survives shifted indices, and what
+ * changed can be counted by matching ids against the baseline version.
  */
 export interface EditorLayer {
   id: string;
@@ -18,7 +19,7 @@ export interface EditorLayer {
 export interface EditorSegment {
   id: string;
   layerId: string;
-  /** 도면 좌표(보정 전) — 보정은 좌표를 고치지 않는다(ADR-064 결정 3). */
+  /** Drawing coordinates before calibration; calibration never rewrites them (ADR-064). */
   x1: number;
   y1: number;
   x2: number;
@@ -50,7 +51,10 @@ export function fromVectorSource(source: VectorSource): EditorSource {
   };
 }
 
-/** 저장 본문으로 — 레이어 순서를 지키고, 레이어를 잃은 선분은 싣지 않는다(레이어 삭제가 함께 지운다). */
+/**
+ * To the save body: keeps layer order and drops segments whose layer is gone (deleting a
+ * layer removes them too).
+ */
 export function toVectorSource(source: EditorSource): VectorSource {
   const indexOf = new Map(source.layers.map((layer, index) => [layer.id, index]));
   return {
@@ -62,11 +66,11 @@ export function toVectorSource(source: EditorSource): VectorSource {
   };
 }
 
-/** 스냅 격자(현장 m) — 끝점 · 변에 붙지 않은 점이 맞춰지는 간격. */
+/** Snap grid in site metres: the spacing a point snaps to when it is not on an endpoint or edge. */
 export const SNAP_GRID_M = 0.1;
 
 let sequence = 0;
-/** 이 세션에서 새로 만든 것의 id — 출발 버전의 `L0` · `S0` 꼴과 겹치지 않는다. */
+/** Id for something created in this session; never collides with the baseline's `L0` / `S0` form. */
 export function newId(prefix: 'layer' | 'segment'): string {
   sequence += 1;
   return `${prefix}-${sequence}`;
@@ -92,7 +96,7 @@ export function updateLayer(source: EditorSource, id: string, patch: Partial<Omi
   return { ...source, layers: source.layers.map((layer) => (layer.id === id ? { ...layer, ...patch } : layer)) };
 }
 
-/** 레이어를 지우면 그 위의 선분도 함께 간다 — 주인 없는 선분은 서버가 받지 않는다. */
+/** Deleting a layer takes its segments along; the server rejects segments without a layer. */
 export function removeLayer(source: EditorSource, id: string): EditorSource {
   return {
     layers: source.layers.filter((layer) => layer.id !== id),
@@ -100,7 +104,7 @@ export function removeLayer(source: EditorSource, id: string): EditorSource {
   };
 }
 
-/** 새 레이어의 기본 이름 — 서버는 (다듬은) 이름의 중복을 거절한다. */
+/** Default name for a new layer; the server rejects duplicate (trimmed) names. */
 export function nextLayerName(source: EditorSource, base: string): string {
   const taken = new Set(source.layers.map((layer) => layer.name.trim()));
   for (let n = 1; ; n += 1) {
@@ -109,14 +113,14 @@ export function nextLayerName(source: EditorSource, base: string): string {
   }
 }
 
-/** 레이어 이름이 서버 규칙(비어 있지 않음 · 다듬은 뒤 중복 없음)에 맞는가. */
+/** Whether a layer name meets the server rule: not empty and unique after trimming. */
 export function layerNameProblem(source: EditorSource, id: string, name: string): 'empty' | 'duplicate' | null {
   const trimmed = name.trim();
   if (!trimmed) return 'empty';
   return source.layers.some((layer) => layer.id !== id && layer.name.trim() === trimmed) ? 'duplicate' : null;
 }
 
-/** 저장 확인 · 닫기 확인이 세는 변경 — 종류마다 한 줄. */
+/** Changes counted by the save and close confirmations; one line per kind. */
 export type DocChange =
   | { kind: 'segmentsAdded' | 'segmentsRemoved' | 'segmentsMoved' | 'segmentsRelayered'; count: number }
   | { kind: 'layersAdded' | 'layersRemoved' | 'layersChanged'; count: number }
