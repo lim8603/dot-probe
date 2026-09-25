@@ -121,6 +121,17 @@ async fn create_solution(fx: &Fixture, profile: &str) -> Sol {
     Sol { id, hash }
 }
 
+/// Put solution `id` in `state` directly, as a stop leaves it while its fleet
+/// ends the work.
+async fn set_state(pool: &PgPool, id: &str, state: &str) {
+    sqlx::query("UPDATE solutions SET state = $2 WHERE id = $1")
+        .bind(Uuid::parse_str(id).unwrap())
+        .bind(state)
+        .execute(pool)
+        .await
+        .unwrap();
+}
+
 /// Remove the seeded `world_pack` + map (the solution must already be deleted).
 async fn teardown_seed(pool: &PgPool, hash: &str) {
     let map_id: Option<Uuid> =
@@ -546,14 +557,18 @@ async fn promote_switches_the_single_live_solution() {
     )
     .await;
     assert_eq!(status, StatusCode::CONFLICT);
+
+    // Stopping, it is still in use: its fleet may be ending its work.
+    set_state(&fx.pool, &b, "Stopping").await;
     let (status, _) = send(
         &fx.app,
         "POST",
-        &format!("/api/v1/solutions/{b}/stop"),
-        None,
+        &format!("/api/v1/solutions/{a}/promote"),
+        Some(json!({})),
     )
     .await;
-    assert_eq!(status, StatusCode::OK);
+    assert_eq!(status, StatusCode::CONFLICT);
+    set_state(&fx.pool, &b, "Stopped").await;
 
     // ...but promoting it again is the rollback path: B retires, A is live.
     let (status, outcome) = send(

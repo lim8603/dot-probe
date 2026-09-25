@@ -168,12 +168,11 @@ async fn reclaim(pool: &PgPool) {
     // Solutions → overlays + promotion gates. Done before maps, because a
     // solution pinning a map blocks that map's removal by design.
     for sql in [
-        "DELETE FROM overlays WHERE solution_id IN (SELECT id FROM solutions WHERE name LIKE $1)",
-        "DELETE FROM promotion_gates WHERE solution_id IN \
-           (SELECT id FROM solutions WHERE name LIKE $1)",
-        "DELETE FROM solutions WHERE name LIKE $1",
+        format!("DELETE FROM overlays WHERE solution_id IN ({SUITE_SOLUTIONS})"),
+        format!("DELETE FROM promotion_gates WHERE solution_id IN ({SUITE_SOLUTIONS})"),
+        format!("DELETE FROM solutions WHERE id IN ({SUITE_SOLUTIONS})"),
     ] {
-        sqlx::query(sql)
+        sqlx::query(&sql)
             .bind(&p)
             .execute(&mut *tx)
             .await
@@ -272,6 +271,12 @@ async fn reclaim(pool: &PgPool) {
 
     tx.commit().await.expect("commit reclaim");
 }
+
+/// The suite's solutions: by name, and any naming the suite's simulators — one
+/// a panicked test left behind would otherwise hold those installs.
+const SUITE_SOLUTIONS: &str = "SELECT id FROM solutions WHERE name LIKE $1 \
+    OR sim_order_sw_instance_id IN (SELECT id FROM sw_instances WHERE host_name LIKE $1) \
+    OR sim_robot_sw_instance_id IN (SELECT id FROM sw_instances WHERE host_name LIKE $1)";
 
 // --- fixtures ---------------------------------------------------------------
 

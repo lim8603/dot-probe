@@ -2025,7 +2025,7 @@ async fn switch_live(
     .bind(current.id)
     .fetch_optional(&mut **tx)
     .await?;
-    if displaced_running.as_deref().is_some_and(is_running) {
+    if displaced_running.as_deref().is_some_and(is_active) {
         return Err(ApiError::Conflict(
             "the current live solution is running — stop it before switching live".to_owned(),
         ));
