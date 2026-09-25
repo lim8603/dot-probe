@@ -241,6 +241,13 @@ describe('recentAlarms', () => {
   it('shows nothing when the time is unknown (before any frame)', () => {
     expect(recentAlarms([alarm(now, 'Critical')], null)).toEqual([]);
   });
+
+  // A clear closes an alarm; it is not a new one, so it must not put the strip into alarm mode.
+  it('does not show AlarmCleared on the strip', () => {
+    const cleared: FleetEvent = { ...alarm(now - 10, null), kind: 'AlarmCleared', detail: 'E-STOP' };
+    expect(recentAlarms([cleared], now)).toEqual([]);
+    expect(recentAlarms([alarm(now - 20, 'Critical'), cleared], now).map((a) => a.kind)).toEqual(['TaskFailed']);
+  });
 });
 
 describe('computeFleetKpi', () => {

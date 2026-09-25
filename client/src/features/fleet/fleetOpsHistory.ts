@@ -169,7 +169,8 @@ export interface OpsSeverityCounts {
  *
  * Only the `Alarm` lane counts, and the rule must stay identical to `severityOf`:
  * `Emergency` / `Critical` = critical, `Warning` = warning, anything else (including `Danger`,
- * `Caution` and no grade) = info.
+ * `Caution` and no grade) = info. The server leaves `AlarmCleared` out of the buckets, matching
+ * `isRaisedAlarm`.
  */
 export function foldSeverityCounts(summary: TimelineSummary): OpsSeverityCounts {
   const counts: OpsSeverityCounts = { critical: 0, warning: 0, info: 0 };

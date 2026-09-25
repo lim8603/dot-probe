@@ -153,7 +153,8 @@ mod store {
         }
 
         /// Counts by `(category, grade)` within `[from_ms, to_ms)`: the summary
-        /// the chips fold.
+        /// the chips fold. `AlarmCleared` rows are left out: a clear closes an
+        /// alarm rather than raising one, so it never counts as an alarm.
         ///
         /// # Errors
         /// Returns the `rusqlite` error if the query fails.
@@ -164,7 +165,7 @@ mod store {
         ) -> Result<Vec<GradeCount>, rusqlite::Error> {
             let mut stmt = self.conn.prepare(
                 "SELECT category, grade, COUNT(*) FROM ops_events
-                 WHERE wall_ms >= ?1 AND wall_ms < ?2
+                 WHERE wall_ms >= ?1 AND wall_ms < ?2 AND kind <> 'AlarmCleared'
                  GROUP BY category, grade
                  ORDER BY category, grade",
             )?;
@@ -310,6 +311,23 @@ mod store {
                 s.iter()
                     .any(|g| g.category == "Mission" && g.grade.is_none())
             );
+        }
+
+        #[test]
+        fn summary_leaves_alarm_cleared_out_of_the_alarm_counts() {
+            let idx = TimelineIndex::open_in_memory().unwrap();
+            let cleared = IndexRow {
+                kind: "AlarmCleared".into(),
+                ..row(2_000, "Alarm", None)
+            };
+            idx.insert_batch(&[row(1_000, "Alarm", Some("Critical")), cleared])
+                .unwrap();
+            let s = idx.summary(0, 5_000).unwrap();
+            assert!(
+                !s.iter().any(|g| g.category == "Alarm" && g.grade.is_none()),
+                "a clear closes an alarm, it is not an ungraded one: {s:?}"
+            );
+            assert_eq!(idx.list(0, 5_000, None, 10).unwrap().rows.len(), 2);
         }
 
         fn kind_row(wall_ms: u64, kind: &str) -> IndexRow {

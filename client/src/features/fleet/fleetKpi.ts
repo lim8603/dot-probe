@@ -10,7 +10,7 @@
  * Only metrics no other surface already states live here; per-status robot counts, the robot
  * total and connection state are shown elsewhere.
  */
-import { robotLabel, severityOf, type Severity } from './fleetSlice';
+import { isRaisedAlarm, robotLabel, severityOf, type Severity } from './fleetSlice';
 import type { ChargerLive, FleetEvent, MissionLive, Robot, ZoneLive } from './fleetTypes';
 
 /**
@@ -166,7 +166,7 @@ export function recentAlarms(
   if (nowMs === null) return [];
   const since = nowMs - holdMs;
   return events
-    .filter((e) => e.category === 'Alarm' && e.sim_time_ms > since && e.sim_time_ms <= nowMs)
+    .filter((e) => isRaisedAlarm(e) && e.sim_time_ms > since && e.sim_time_ms <= nowMs)
     .sort((a, b) => b.sim_time_ms - a.sim_time_ms)
     .slice(0, limit)
     .map((e) => ({

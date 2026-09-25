@@ -260,6 +260,16 @@ describe('fleet slice — unified timeline', () => {
     expect(state.unreadAlarms).toBe(0);
   });
 
+  it('the alarm badge does not count AlarmCleared (a raise plus its clear is one unread alarm)', () => {
+    const state = reducer(
+      initialState(),
+      fleetUpdateReceived(frameWith([event('AlarmRaised', 'Alarm'), event('AlarmCleared', 'Alarm')])),
+    );
+    expect(state.unreadAlarms).toBe(1);
+    // The clear stays in the timeline as history.
+    expect(state.timeline.map((e) => e.kind)).toEqual(['AlarmCleared', 'AlarmRaised']);
+  });
+
   it('mark-all-read clears the badge and keeps the timeline', () => {
     let state = reducer(initialState(), fleetUpdateReceived(frameWith([event('AlarmRaised', 'Alarm')])));
     state = reducer(state, alarmsAcknowledged());
@@ -427,6 +437,16 @@ describe('fleet slice — secondary filter (stat cells)', () => {
     expect(filterTimeline(alarms, 'alarm', 'warning')).toHaveLength(1);
     // Alarms without a severity fold into info; matching no filter would make them look gone.
     expect(filterTimeline(alarms, 'alarm', 'info')).toHaveLength(1);
+  });
+
+  // The severity chips count raised alarms only, so the list a chip opens leaves clears out too.
+  it('keeps AlarmCleared in the alarm lane but out of every severity narrowing', () => {
+    const lane: FleetEvent[] = [
+      { ...event('AlarmRaised', 'Alarm'), severity: null },
+      { ...event('AlarmCleared', 'Alarm'), severity: null },
+    ];
+    expect(filterTimeline(lane, 'alarm')).toHaveLength(2);
+    expect(filterTimeline(lane, 'alarm', 'info').map((e) => e.kind)).toEqual(['AlarmRaised']);
   });
 });
 

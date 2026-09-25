@@ -34,6 +34,7 @@ import { localClock } from './fleetRewind';
 import { downloadCsv, toCsv } from './fleetExport';
 import {
   alarmGradeRank,
+  isRaisedAlarm,
   missionIsActive,
   orderIsAssigned,
   orderIsOpen,
@@ -235,7 +236,7 @@ export default function OperationsPanel({
         // they derive from `allEvents`, the capped recent buffer. "Active" is the standing set and
         // unaffected.
         const derived = (sev: Severity) =>
-          allEvents.filter((e) => e.category === 'Alarm' && severityOf(e) === sev).length;
+          allEvents.filter((e) => isRaisedAlarm(e) && severityOf(e) === sev).length;
         const sevCount = (sev: Severity) => severityCounts?.[sev] ?? derived(sev);
         return [
           { key: 'active', label: t('stats.active'), value: activeAlarms.length, action: { kind: 'status', value: 'active' }, tone: activeTone },

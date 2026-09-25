@@ -326,7 +326,7 @@ const fleetSlice = createSlice({
         if (state.timeline.length > TIMELINE_LIMIT) {
           state.timeline.length = TIMELINE_LIMIT;
         }
-        state.unreadAlarms += events.filter((e) => e.category === 'Alarm').length;
+        state.unreadAlarms += events.filter(isRaisedAlarm).length;
       }
       },
     },
@@ -657,6 +657,15 @@ export function severityOf(event: FleetEvent): Severity {
 }
 
 /**
+ * Whether an event counts as an alarm: an Alarm lane event other than `AlarmCleared`. A clear closes
+ * an alarm (ADR-054) and stays in the lane as history, but the badge, the strip and the severity counts
+ * leave it out.
+ */
+export function isRaisedAlarm(event: FleetEvent): boolean {
+  return event.category === 'Alarm' && event.kind !== 'AlarmCleared';
+}
+
+/**
  * Standing active alarms (ADR-054), the source of the active alarms panel. A different axis
  * from the transient alarms of the timeline lane; a resolved alarm leaves with the next frame.
  */
@@ -716,7 +725,7 @@ export function filterTimeline(
 ): FleetEvent[] {
   const lane = filter === 'all' ? timeline : timeline.filter((e) => e.category === FILTER_CATEGORY[filter]);
   if (!statusFilter) return lane;
-  if (filter === 'alarm') return lane.filter((e) => severityOf(e) === statusFilter);
+  if (filter === 'alarm') return lane.filter((e) => isRaisedAlarm(e) && severityOf(e) === statusFilter);
   return lane;
 }
 
