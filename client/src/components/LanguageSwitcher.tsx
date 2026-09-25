@@ -6,10 +6,12 @@ import { LANGUAGE_LABELS, SUPPORTED_LANGUAGES, type SupportedLanguage } from '..
 import { fs } from '../theme/tokens';
 
 /**
- * 언어 전환기 (ui_spec §7.2) — 한/영/중. i18n.changeLanguage 호출로 전체 UI 즉시 전환.
- * MUI 컴포넌트 로케일도 App 의 테마에서 현재 언어에 맞춰 함께 전환된다.
+ * Language switcher for Korean, English and Chinese. `i18n.changeLanguage` switches the whole
+ * UI at once; the MUI component locale follows through the theme App builds for the current
+ * language.
  *
- * 앱바 한 칸 = 지구본 + 현재 언어 코드(시안 `AppShell`) — 누르면 세 언어 메뉴가 열린다.
+ * One app bar slot: a globe and the current language code, opening a menu of the three
+ * languages.
  */
 export default function LanguageSwitcher() {
   const { i18n, t } = useTranslation();

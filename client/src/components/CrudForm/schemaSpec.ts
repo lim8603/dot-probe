@@ -1,28 +1,27 @@
 /**
- * JSON Schema 동적 폼 해석 유틸 (TASK-058C).
+ * JSON Schema dynamic form helpers.
  *
- * 서버가 주는 JSON Schema(+확장 키워드 `x-unit`, `x-field-order`)를 폼 필드
- * 정의로 변환하고, 폼 값 ↔ JSON 오브젝트를 오간다. 렌더링 짝은
- * [`SchemaFields`](./SchemaFields.tsx) — 도메인 무관 공용 모듈이라
- * `components/CrudForm/` 에 함께 둔다 (첫 소비자 = 설비 제원, 058C 리뷰 반영).
+ * Turns the server's JSON Schema (plus the extension keywords `x-unit` and `x-field-order`) into
+ * form field definitions and converts between form values and JSON objects. The rendering pair
+ * is [`SchemaFields`](./SchemaFields.tsx); both are domain-neutral.
  */
 
 export interface SpecFieldDef {
   key: string;
   kind: 'number' | 'boolean' | 'enum' | 'text';
   required: boolean;
-  /** 숫자 입력 어도먼트 (`x-unit`). */
+  /** Numeric input adornment (`x-unit`). */
   unit?: string;
-  /** i18n 키가 없을 때의 표시 폴백 (스키마 `title`). */
+  /** Display fallback when there is no i18n key (the schema `title`). */
   title?: string;
-  /** enum 선택지 (kind === 'enum'). */
+  /** Enum options (kind === 'enum'). */
   options?: string[];
 }
 
-/** 폼의 스키마 필드 값 — 숫자/enum 은 문자열, 스위치는 boolean. */
+/** Form values of the schema fields: numbers and enums as strings, switches as booleans. */
 export type SpecValues = Record<string, string | boolean>;
 
-/** 시안(J3)과 동일한 숫자 판정 — 음수 없는 십진수. */
+/** Number check: a non-negative decimal. */
 export const SPEC_NUMBER_RE = /^\d+(\.\d+)?$/;
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -30,9 +29,8 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 }
 
 /**
- * JSON Schema → 폼 필드 정의 목록. `x-field-order` 순서를 따르고, 누락된
- * 키는 뒤에 잇는다(서버가 정합 테스트로 전량 커버를 보장하지만 방어적으로).
- * 객체 스키마가 아니면 빈 목록(=폴백 JSON 에디터).
+ * JSON Schema to form field definitions. Follows `x-field-order` and appends any key it misses,
+ * defensively. A non-object schema gives an empty list (the caller falls back to a JSON editor).
  */
 export function specFieldsOf(schema: unknown): SpecFieldDef[] {
   if (!isRecord(schema) || !isRecord(schema.properties)) return [];
@@ -72,10 +70,10 @@ export function specFieldsOf(schema: unknown): SpecFieldDef[] {
 }
 
 /**
- * 기존 JSON 값으로 폼 필드 값을 시드한다. 저장값은 **원문 보존**이 원칙 —
- * enum 은 선택지 밖 값이라도 그대로 유지해(SchemaFields 가 해당 값을 선택지에
- * 추가 표시) 이름만 고친 저장이 데이터를 바꾸지 않게 한다(058C 리뷰 반영).
- * 값이 없을 때만 기본값(enum 첫 항목 / 빈 문자열 / false)을 쓴다.
+ * Seeds form values from an existing JSON value. Stored values are **kept as-is**: an enum value
+ * outside the options stays (SchemaFields appends it to the options), so a save that only renamed
+ * something does not change the data. Defaults (first enum option, empty string, false) apply
+ * only when there is no value.
  */
 export function seedSpecValues(fields: SpecFieldDef[], properties: Record<string, unknown>): SpecValues {
   const out: SpecValues = {};
@@ -90,9 +88,8 @@ export function seedSpecValues(fields: SpecFieldDef[], properties: Record<string
 }
 
 /**
- * 폼 필드 값 → JSON 오브젝트. `base`(원본 값)의 스키마 밖 키는 보존한다 —
- * 스키마 모드가 숨긴 데이터를 저장이 지우지 않도록. 빈 선택 항목은 키를
- * 내보내지 않는다.
+ * Form values to a JSON object. Keys of `base` (the original value) outside the schema are kept,
+ * so a save never deletes data the schema mode hid. An empty choice emits no key.
  */
 export function specsToProperties(
   fields: SpecFieldDef[],

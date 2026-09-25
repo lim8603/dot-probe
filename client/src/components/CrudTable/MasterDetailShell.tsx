@@ -4,10 +4,10 @@ import { Edit as EditIcon } from '../icons';
 import { useTranslation } from 'react-i18next';
 import { fs } from '../../theme/tokens';
 
-/** 상세 속성 한 칸 — 시안 `attrBox` 의 키/값 쌍. */
 /**
- * 격자 칸 · 머리 편집기 안의 입력 라벨은 **보이지 않게만** 숨긴다 — 칸 라벨이 이미 위에 서 있어 둘이면
- * 겹쳐 읽힌다(A8 라벨-위 뒤 #212). 접근성 이름은 남는다(낭독기 · `getByLabel`).
+ * Field labels inside grid cells and the header editor are hidden **visually only**: the cell label
+ * already stands above, and two would read as overlap. The accessible name stays (screen readers,
+ * `getByLabel`).
  */
 const HIDE_FIELD_LABEL = {
   '& .MuiFormControl-root > .MuiInputLabel-root': {
@@ -21,57 +21,62 @@ const HIDE_FIELD_LABEL = {
   },
 } as const;
 
+/** One detail property cell: a label/value pair. */
 export interface DetailAttribute {
   label: string;
-  /** 값이 없으면 `—` 로 자리를 지킨다 — 칸이 사라지면 다른 모델과 줄이 어긋난다. */
+  /** An empty value keeps its slot with `—`; a vanished cell would misalign rows against other models. */
   value: ReactNode;
   /**
-   * 편집 중 이 칸에 세울 입력(TASK-177 S2 — 속성은 카드 안에서 고친다). 있으면 `value`
-   * 대신 이 노드를 그린다 — 라벨 · 자리는 그대로라 읽기 ↔ 편집 사이에 격자가 움직이지 않는다.
+   * Input shown in this cell while editing (properties are edited inside the card). When given it
+   * replaces `value`; label and position stay, so the grid does not move between reading and editing.
    */
   editor?: ReactNode;
 }
 
 export interface MasterDetailShellProps {
-  /** 선택 행의 표시 이름 — 셸 헤더. */
+  /** Display name of the selected row, as the shell header. */
   title: string;
-  /** 제목 옆 칩·배지 등(상태, 코드 등). */
+  /** Chips or badges next to the title (state, code and the like). */
   titleAdornment?: ReactNode;
-  /** 제목 아래 한 줄 요약. */
+  /** One-line summary under the title. */
   subtitle?: ReactNode;
   /**
-   * 편집 중 제목 · 부제 자리에 세울 입력(이름 · 설명). 있으면 `title` · `subtitle` 대신
-   * 그린다 — 헤더 우측(칩 · 버튼)은 그대로다.
+   * Inputs shown in place of title and subtitle while editing (name, description). The right side
+   * of the header (chips, buttons) stays.
    */
   headerEditor?: ReactNode;
-  /** 헤더 우측 편집 액션 — 미지정 시 버튼을 숨긴다(RBAC 는 호출자가 판정). */
+  /** Header edit action; the button is hidden when not given (the caller decides RBAC). */
   onEdit?: () => void;
   /**
-   * 상태 때문에 못 고칠 때의 사유(규칙 18 — 권한 없음은 숨기고, 상태는 보이되 비활성 +
-   * 사유 툴팁). 있으면 `onEdit` 없이도 잠긴 「편집」 버튼이 선다(범용 설비 타입 등).
+   * Why the row cannot be edited in its current state. No permission hides the button; a state
+   * lock shows it disabled with this reason as a tooltip. When given, a locked "Edit" button shows
+   * even without `onEdit`.
    */
   editLocked?: string;
   /**
-   * 편집 버튼 **왼쪽**의 행 액션(시안 `detActions` — 비밀번호 변경 · 잠금 등).
-   * 편집은 늘 맨 오른쪽이다 — 열 개 화면에서 같은 자리에 같은 버튼이 와야
-   * 손이 외운다.
+   * Row actions **left of** the edit button (change password, lock and the like). Edit is always
+   * rightmost: the same button in the same place across screens is what hands learn.
    */
   actions?: ReactNode;
-  /** 머리 바로 아래 전폭 띠 — 지금 이 항목의 상태 사유(예: 비활성 조직 · 시안 `inactiveBar`). */
+  /**
+   * Full-width band right under the header: why this item is in its current state (for example an
+   * inactive organization).
+   */
   notice?: ReactNode;
-  /** 3열 속성 그리드 (시안 `attrBox`). */
+  /** Three-column property grid. */
   attributes?: DetailAttribute[];
   /**
-   * 속성 칸의 최소 폭(px) — 주면 격자가 **카드 폭**에 맞춰 칸 수를 정한다(`auto-fit`).
-   * 기본 3열은 뷰포트 기준이라, 세 칸 배치의 좁은 가운데(280)에서도 3열로 남는다(B62 · 시안 `EquipMasterDetail`).
-   * 아무리 좁아도 **두 칸**은 지킨다 — 한 칸으로 쌓이면 속성이 아래 목록을 화면 밖으로 민다.
+   * Minimum property cell width (px). When given the grid fits the column count to the **card
+   * width** (`auto-fit`). The default three columns follow the viewport, so they stay three even
+   * in the narrow middle column (280) of a three-column layout. At least **two** columns are kept
+   * however narrow: a single column would push the list below off screen.
    */
   attributeMinWidth?: number;
-  /** 속성 아래 자유 슬롯 (예: 능력 Chip 행). */
+  /** Free slot under the properties (for example a capability chip row). */
   extra?: ReactNode;
   /**
-   * 헤더 아래 탭 행(시안 「구성 · 버전」 — TASK-177 S1). 어느 탭이 열렸든 헤더는 그대로고
-   * 속성 격자 · 본문은 호출자가 탭에 맞춰 바꾼다. 미지정이면 탭 행이 없다.
+   * Tab row under the header. The header stays whichever tab is open; the caller swaps the property
+   * grid and body per tab. No tab row when omitted.
    */
   tabs?: {
     value: string;
@@ -79,23 +84,22 @@ export interface MasterDetailShellProps {
     items: { key: string; label: string; count?: number }[];
   };
   /**
-   * 편집 중 — 제목 옆에 「편집 중」 칩이 서고 헤더의 편집 버튼은 숨는다(끝내는 길은
-   * `footer` 의 저장 막대 · `EditToggleBar`). 편집 밖에서 카드는 읽기다.
+   * Editing: an "Editing" chip shows next to the title and the header edit button hides (editing
+   * ends through the save bar in `footer`, `EditToggleBar`). Outside editing the card is read-only.
    */
   editing?: boolean;
-  /** 본문 — 인스턴스 하위 목록 패널 또는 대체 안내. */
+  /** Body: the instance sub-list panel or a substitute notice. */
   children: ReactNode;
-  /** 본문 아래 고정 슬롯 — 스크롤 밖이라 늘 보인다(저장 막대 자리). */
+  /** Fixed slot under the body, outside the scroll so it always shows (where the save bar goes). */
   footer?: ReactNode;
 }
 
 /**
- * Pattern B 마스터-디테일 **상세 카드** (#104 공통화 → #110 시안 정합).
+ * Master-detail **detail card**: header (name, state, edit), property grid, sub-list.
  *
- * 시안(`*MasterDetail`)의 우측 골격 그대로다: 헤더(이름 + 상태 + 편집) → 속성
- * 그리드 → 하위 목록. 속성을 문장으로 늘어놓지 않고 격자에 넣는 이유는, 같은
- * 자리에 같은 항목이 오면 모델을 바꿔 가며 볼 때 **값만 갈아 끼워** 읽히기
- * 때문이다. 문장형은 매번 처음부터 다시 읽어야 한다.
+ * Properties go in a grid rather than sentences because the same item in the same place lets a
+ * reader flipping between models **swap only the values**. Sentences must be read from the start
+ * every time.
  */
 export default function MasterDetailShell({
   title,
@@ -125,14 +129,13 @@ export default function MasterDetailShell({
         sx={{ px: 2.5, pt: 2.25, pb: 2, flex: 'none' }}
       >
         <Box sx={{ minWidth: 0, flex: headerEditor ? 1 : undefined }}>
-          {/* 좁은 카드에서는 칩이 제목 아래 줄로 내려간다 — 제목이 칩과 폭을 다투지 않는다(B62). */}
+          {/* On a narrow card the chips wrap under the title, so the title does not compete with them for width. */}
           <Stack direction="row" alignItems="center" useFlexGap sx={{ flexWrap: 'wrap', columnGap: 1.25, rowGap: 0.5 }}>
             {headerEditor ? (
               <Box sx={{ flex: 1, minWidth: 0, ...HIDE_FIELD_LABEL }}>{headerEditor}</Box>
             ) : (
-              // 실제 제목 요소로 낸다(h2). 스타일만 준 <p> 는 크게 보일 뿐
-              // 접근성 트리에서는 본문 문단이라, 화면 낭독기의 제목 이동에도
-              // 제목으로 행을 찾는 코드에도 잡히지 않는다.
+              // A real heading element (h2). A styled <p> only looks big: in the accessibility tree it is a body
+              // paragraph, invisible to screen reader heading navigation and to code that finds rows by heading.
               <Typography variant="h5" component="h2" noWrap sx={{ maxWidth: '100%' }}>
                 {title}
               </Typography>
@@ -162,7 +165,7 @@ export default function MasterDetailShell({
                 {t('action.edit')}
               </Button>
             ) : editLocked ? (
-              // 비활성 버튼은 이벤트가 없어 감싸는 span 이 사유 툴팁을 든다.
+              // A disabled button fires no events, so the wrapping span carries the reason tooltip.
               <Tooltip title={editLocked}>
                 <Box component="span" data-testid="detail-edit-locked">
                   <Button variant="outlined" color="inherit" startIcon={<EditIcon />} disabled>
@@ -175,7 +178,7 @@ export default function MasterDetailShell({
         )}
       </Stack>
       {tabs ? (
-        // 탭 행이 헤더의 밑줄을 겸한다(시안 `tabRow` — border-bottom 하나).
+        // The tab row doubles as the header underline (a single border-bottom).
         <Tabs
           value={tabs.value}
           onChange={(_, value: string) => tabs.onChange(value)}
@@ -202,9 +205,11 @@ export default function MasterDetailShell({
         <Divider />
       )}
       {notice}
-      {/* 격자 · 보조 슬롯 · 본문이 한 스크롤이다 — 편집기가 길어져도 저장 막대(footer)는 밖에서 늘 보인다
-          (좁은 창에서 줄지 않는 격자 · 편집기가 본문을 0 으로 누르던 자리 · #212 리뷰). 편집 중에는
-          `probe-form` 이 스위치 행을 다이얼로그와 같은 꼴(라벨 왼쪽 · 스위치 오른쪽)로 세운다. */}
+      {/*
+       * Grid, extra slot and body share one scroll, so however long the editor grows the save bar
+       * (footer) outside it stays visible. While editing, `probe-form` lays switch rows out like the
+       * dialogs (label left, switch right).
+       */}
       <Box className={editing ? 'probe-form' : undefined} sx={{ flex: 1, minHeight: 0, overflowY: 'auto' }}>
         {attributes && attributes.length > 0 && (
           <>
@@ -227,7 +232,7 @@ export default function MasterDetailShell({
                       fontSize: fs.tableHead,
                       fontWeight: 600,
                       color: 'probe.textFaint',
-                      // 대문자 변환 없음 — 단위(「치수(mm)」)가 라벨에 들어간다(🧭 운반물 원장 #204 · 시안 `attrKey` 도 변환 없음).
+                      // No uppercase transform: labels carry units such as "Dimensions (mm)".
                       letterSpacing: '.03em',
                       mb: 0.5,
                     }}
@@ -237,7 +242,7 @@ export default function MasterDetailShell({
                   {attr.editor ? (
                     <Box sx={HIDE_FIELD_LABEL}>{attr.editor}</Box>
                   ) : (
-                    // div — 값이 칩 줄(Stack)일 수 있다(<p> 안 <div> 경고).
+                    // A div, because the value may be a chip row (Stack); a <div> inside <p> warns.
                     <Typography component="div" noWrap sx={{ fontSize: fs.bodyStrong, fontWeight: 500 }}>
                       {attr.value || '—'}
                     </Typography>

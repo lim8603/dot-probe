@@ -5,16 +5,18 @@ export interface CrudConfirmDeleteDialogProps<
   T extends { id: string; updated_at: string },
   TUpsert,
 > {
-  /** `useCrudEditDialog` 결과 — 삭제 확인 배선을 통째로 위임한다. */
+  /** Result of `useCrudEditDialog`; the delete confirmation wiring is delegated to it wholesale. */
   edit: UseCrudEditDialogResult<T, TUpsert>;
-  /** 확인 문구에 넣을 대상 이름. 생략 시 `row.name` (인스턴스류는 시리얼 등 지정). */
+  /**
+   * Target name for the confirmation text. Defaults to `row.name`; instance-like rows pass a
+   * serial number or similar.
+   */
   targetName?: (row: T) => string;
 }
 
 /**
- * `useCrudEditDialog` ↔ [`ConfirmDeleteDialog`](./ConfirmDeleteDialog.tsx)
- * 표준 배선 (#104 클라 공통화). `edit` 기반이 아닌 커스텀 삭제 플로우
- * (SwPackagesView 등)는 종전대로 `ConfirmDeleteDialog` 를 직접 쓴다.
+ * Standard wiring between `useCrudEditDialog` and `ConfirmDeleteDialog`. A custom delete flow
+ * not built on `edit` uses `ConfirmDeleteDialog` directly.
  */
 export default function CrudConfirmDeleteDialog<
   T extends { id: string; updated_at: string },

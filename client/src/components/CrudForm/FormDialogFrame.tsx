@@ -16,37 +16,34 @@ import { useTranslation } from 'react-i18next';
 export interface FormDialogFrameProps {
   open: boolean;
   title: string;
-  /** 제목 아래 한 줄 — 무엇을 고치는지(대상 · 현재 값). */
+  /** One line under the title: what is being changed (target, current value). */
   subtitle?: ReactNode;
-  /** rhf `handleSubmit(onValid)` 래퍼. */
+  /** react-hook-form `handleSubmit(onValid)` wrapper. */
   onSubmit: FormEventHandler<HTMLFormElement>;
   onClose: () => void;
-  /** 진행 중 — 제출 버튼 스피너 + 닫기 잠금. */
+  /** In progress: submit button spinner and close locked. */
   busy?: boolean;
-  /** 필드 영역 위 배너 슬롯 (충돌 경고·업로드 실패/성공 등). */
+  /** Banner slot above the fields (conflict warning, upload failure or success, and so on). */
   banner?: ReactNode;
-  /** 필드 영역을 비활성 표시(반투명+클릭 차단)할 조건 — 기본 = busy. */
+  /** When to dim the fields (translucent, clicks blocked). Defaults to `busy`. */
   contentDimmed?: boolean;
-  /** 필드 Stack 아래 슬롯 (진행 바 등). */
+  /** Slot below the field stack (a progress bar and the like). */
   belowFields?: ReactNode;
-  /** 푸터 좌측 캡션 (수정 이력·권한 안내 등). */
+  /** Footer caption on the left (edit history, permission notes and the like). */
   footerCaption?: ReactNode;
   cancelLabel?: string;
   submitLabel?: string;
   submitDisabled?: boolean;
-  /** 필드가 몇 안 되는 추가 다이얼로그 — 440(폼은 560 · 요청 25 답 2). */
+  /** Add dialog with only a few fields: 440 wide (form dialogs are 560). */
   narrow?: boolean;
   children: ReactNode;
 }
 
 /**
- * 폼 다이얼로그 공통 골격 (#093 — 058C 리뷰 백로그: CrudFormDialog 슬롯화).
- *
- * 시각 기준 = Claude Design `CrudFormFrame.dc.html`(#087 JIT 시안)의 프레임:
- * 헤더(타이틀+닫기) / 배너 슬롯 / 필드 영역(children) / 푸터(캡션 · 취소 ·
- * 제출+스피너). 기준정보 CRUD 는 [`CrudFormDialog`](./CrudFormDialog.tsx)
- * 래퍼를 쓰고, 프레임만 같고 배너/문구가 다른 폼(SW 업로드 등)은 이 골격을
- * 직접 조립한다 — J4 업로드 시안이 이 프레임에 정합하도록 설계된 근거.
+ * Shared form dialog skeleton: header (title and close), banner slot, field area (children),
+ * footer (caption, cancel, submit with spinner). Master data CRUD uses the
+ * [`CrudFormDialog`](./CrudFormDialog.tsx) wrapper; forms with the same frame but a different
+ * banner or wording (such as a software upload) assemble this skeleton directly.
  */
 export default function FormDialogFrame({
   open,

@@ -1,17 +1,18 @@
 /**
- * 아이콘 단일 출처 — 변형(채움/선) 선택은 **여기서만** 한다.
+ * Single source of icons; the filled/outlined variant is chosen **here only**.
  *
- * 시안은 선 아이콘이라 기본은 `Outlined`. 채움 예외는 **두 갈래**다 (대응표 §7):
- *   ⓐ **지금 도는 것** — 되감기 재생/정지, 솔루션 실행/중지.
- *   ⓑ **맵 마커와 같은 도형이어야 하는 것** — 「가상 로봇」의 `Navigation`.
- *      맵이 로봇을 채워진 화살촉으로 그리므로(`FleetMap` 범례) 메뉴도 채운다.
- *      ⓐ 와 근거가 다르니 ⓐ 의 규칙으로 이걸 판단하면 안 된다.
+ * The design uses outlined icons, so `Outlined` is the default. Filled icons are an exception
+ * for **two separate reasons**:
+ *   (a) **Something running now**: rewind play/pause, solution start/stop.
+ *   (b) **Must match the map marker shape**: `Navigation` for virtual robots. The map draws a
+ *       robot as a filled arrowhead (`FleetMap` legend), so the menu uses the filled glyph too.
+ *       The reason differs from (a), so do not judge it by (a)'s rule.
  *
- * 같은 뜻에 이름이 둘이면 언젠가 갈리므로 개념당 이름은 하나다 —
- * 삭제는 `DeleteOutline`, 복사는 `ContentCopy`, 잠금은 `Lock`, 고정은 `PushPin`.
+ * One name per concept, because two names for one meaning eventually diverge: delete is
+ * `DeleteOutline`, copy is `ContentCopy`, lock is `Lock`, pin is `PushPin`.
  *
- * 규칙 = `design/icon-map.md`.
- * `@mui/icons-material` 을 직접 임포트하는 파일이 생기면 그 순간 혼용이 돌아온다.
+ * The rules live in `design/icon-map.md`. The moment a file imports `@mui/icons-material`
+ * directly, mixed variants come back.
  */
 import { createSvgIcon } from '@mui/material/utils';
 import { createElement } from 'react';
@@ -19,21 +20,21 @@ import { createElement } from 'react';
 export type { SvgIconComponent } from '@mui/icons-material';
 
 export {
-  // ── 채움 ⓐ 지금 도는 것 ────────────────────────────────────────────
-  FastRewind as Rewind, // 되감기 글리프 (icon-map §3·§7 ⓐ — 채움)
+  // ── Filled (a): running now ──────────────────────────────────────────
+  FastRewind as Rewind, // Rewind glyph (filled, reason (a)).
   Pause,
   PlayArrow,
   Stop,
 
-  // ── 채움 ⓑ 맵 마커와 같은 도형 ────────────────────────────────────
+  // ── Filled (b): same shape as the map marker ──────────────────────────
   Navigation,
 
-  // ── 선 ───────────────────────────────────────────────────────────
+  // ── Outlined ───────────────────────────────────────────────────────
   AccountCircleOutlined as AccountCircle,
   AddOutlined as Add,
   AdjustOutlined as Adjust,
-  // 노드 정렬 여섯 중 넷 (icon-map §16 `align-*`) — 편집기 여러 노드 고르기의 「정렬」 행.
-  // `distribute-*` 둘은 이 MUI 판에 없어 아래에서 인라인 SVG 로 든다(§18-a).
+  // Four of the six node alignments (icon-map `align-*`), for the editor's multi-node align row.
+  // The two `distribute-*` glyphs are missing from this MUI version and are inline SVGs below.
   AlignHorizontalLeftOutlined as AlignLeft,
   AlignHorizontalRightOutlined as AlignRight,
   AlignVerticalTopOutlined as AlignTop,
@@ -62,13 +63,14 @@ export {
   CropFreeOutlined as CropFree,
   DarkModeOutlined as DarkMode,
   DeleteOutlineOutlined as DeleteOutline,
-  DnsOutlined as Dns, // 「소프트웨어에서 관리」 아이콘 버튼 (icon-map §10 `server`)
+  DnsOutlined as Dns, // "Manage in software" icon button (icon-map `server`).
   DoDisturbOnOutlined as DoDisturbOn,
   DoneAllOutlined as DoneAll,
   EditOutlined,
   EditOutlined as Edit,
   ErrorOutlineOutlined as ErrorOutline,
-  // 배경 편집기 스냅 토글 `snap`(icon-map §4-b) — §3 `grid`(카드 격자)와 다른 도형: 이쪽은 모눈이다.
+  // Background editor snap toggle (icon-map `snap`): a ruled grid, a different shape from the card
+  // grid icon `grid`.
   GridOnOutlined as GridOn,
   ExpandMoreOutlined as ExpandMore,
   FormatListBulletedOutlined as FormatListBulleted,
@@ -77,14 +79,14 @@ export {
   HourglassEmptyOutlined as HourglassEmpty,
   InfoOutlined as Info,
   InputOutlined as Input,
-  HelpOutlineOutlined as HelpOutline, // 페이지 안내 「?」 (icon-map §12 = §4 help)
+  HelpOutlineOutlined as HelpOutline, // Page guide "?" (icon-map `help`).
   InsertDriveFileOutlined,
   Inventory2Outlined as Inventory2,
-  LanguageOutlined as Language, // 앱바 언어 선택 (icon-map §2 `globe`)
+  LanguageOutlined as Language, // App bar language picker (icon-map `globe`).
   LayersOutlined as Layers,
   LightModeOutlined as LightMode,
   LinearScaleOutlined as LinearScale,
-  LocalOfferOutlined as LocalOffer, // 소프트웨어 릴리즈 탭 · 드릴 (icon-map §10 `tag`)
+  LocalOfferOutlined as LocalOffer, // Software release tab and drill-down (icon-map `tag`).
   ListAltOutlined as ListAlt,
   LockOpenOutlined as LockOpen,
   LockOutlined as Lock,
@@ -99,7 +101,8 @@ export {
   NotificationsNoneOutlined as NotificationsNone,
   OpenInNewOutlined as OpenInNew,
   PentagonOutlined as Pentagon,
-  // SW 개체 상태 표시(icon-map §19) — 선 글리프. §10 의 채움 `play` · `stop`(조작 버튼)과 다른 자리다.
+  // Software instance state (icon-map): an outlined glyph, distinct from the filled `play` / `stop`
+  // control buttons.
   PlayCircleOutlineOutlined as PlayCircle,
   PowerOffOutlined as PowerOff,
   PublicOutlined as Public,
@@ -117,11 +120,12 @@ export {
   SmartToyOutlined as SmartToy,
   StopCircleOutlined as StopCircle,
   StraightenOutlined as Straighten,
-  // 포트 방향 `dir-in` · `dir-out`(icon-map §4) — `dir-both` 는 `SwapHoriz` 를 쓴다.
+  // Port direction `dir-in` / `dir-out` (icon-map); `dir-both` uses `SwapHoriz`.
   LoginOutlined as DirIn,
   LogoutOutlined as DirOut,
   SwapHorizOutlined as SwapHoriz,
-  // 배경 편집기 선분 도구 `segment`(icon-map §4-b) — 끝점 둘 + 그 사이 선. 노드 링크의 `link` 와 가른다.
+  // Background editor segment tool (icon-map `segment`): two endpoints and the line between,
+  // distinct from the node `link`.
   TimelineOutlined as Timeline,
   UndoOutlined as Undo,
   UploadFileOutlined as UploadFile,
@@ -135,9 +139,10 @@ export {
   WifiOutlined as Wifi,
 } from '@mui/icons-material';
 
-// icon-map §18-a — `distribute-h` · `distribute-v` 는 `HorizontalDistribute` · `VerticalDistribute`
-// 기본형도 이 MUI 판(7.3.9)에 없다. 디자인 답대로 시안 `LayoutEditor` 의 path 를 그대로 든다
-// (막대 둘 + 가운데 사각 · 선 2 · 둥근 끝). 뜻이 다른 글리프로 대신하지 않는다(#203).
+// icon-map `distribute-h` / `distribute-v`: this MUI version (7.3.9) has no
+// `HorizontalDistribute` / `VerticalDistribute` even in the base set. The paths are taken as-is
+// from the `LayoutEditor` design (two bars and a centre rectangle, stroke 2, round caps). Never
+// substitute a glyph with a different meaning.
 const STROKE = {
   fill: 'none',
   stroke: 'currentColor',
@@ -164,7 +169,8 @@ export const DistributeV = strokeIcon(
   createElement('rect', { key: 'c', x: 8, y: 9, width: 8, height: 6, rx: 1 }),
 );
 
-// icon-map §10 — OS 셋은 브랜드 마크라 MUI 에 대응이 없다. 시안 `SwPackageMasterDetail` 의 채움 path 를 그대로 든다.
+// icon-map OS icons: the three are brand marks with no MUI counterpart. The filled paths are
+// taken as-is from the `SwPackageMasterDetail` design.
 function fillIcon(name: string, ...shapes: ReturnType<typeof createElement>[]) {
   return createSvgIcon(createElement('g', { fill: 'currentColor' }, ...shapes), name);
 }

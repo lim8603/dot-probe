@@ -19,7 +19,7 @@ const CHARGER_SCHEMA = {
 };
 
 describe('specFieldsOf', () => {
-  it('x-field-order 순서로 필드 종류·필수·단위를 도출한다', () => {
+  it('derives field kind, required and unit in x-field-order order', () => {
     const fields = specFieldsOf(CHARGER_SCHEMA);
     expect(fields.map((f) => f.key)).toEqual([
       'rated_power_kw',
@@ -35,7 +35,7 @@ describe('specFieldsOf', () => {
     expect(fields[3]).toMatchObject({ kind: 'boolean', required: false });
   });
 
-  it('객체 스키마가 아니면 빈 목록(폴백 JSON 에디터)', () => {
+  it('a non-object schema gives an empty list (fallback JSON editor)', () => {
     expect(specFieldsOf(null)).toEqual([]);
     expect(specFieldsOf({ type: 'object' })).toEqual([]);
     expect(specFieldsOf('not a schema')).toEqual([]);
@@ -45,7 +45,7 @@ describe('specFieldsOf', () => {
 describe('seedSpecValues', () => {
   const fields = specFieldsOf(CHARGER_SCHEMA);
 
-  it('기존 properties 값을 폼 값으로 변환한다 (숫자→문자열)', () => {
+  it('converts existing properties to form values (number to string)', () => {
     const seeded = seedSpecValues(fields, {
       rated_power_kw: 7.5,
       connector_type: 'Wireless',
@@ -59,7 +59,7 @@ describe('seedSpecValues', () => {
     });
   });
 
-  it('빈 properties 는 빈 값 + enum 첫 항목 + 스위치 false 로 시드한다', () => {
+  it('seeds empty properties with empty values, the first enum option and false switches', () => {
     expect(seedSpecValues(fields, {})).toEqual({
       rated_power_kw: '',
       supported_voltage_v: '',
@@ -68,7 +68,7 @@ describe('seedSpecValues', () => {
     });
   });
 
-  it('스키마 밖 enum 저장값도 원문 그대로 보존한다 (이름만 고친 저장이 값을 안 바꿈)', () => {
+  it('keeps a stored enum value outside the schema as-is (a rename-only save does not change it)', () => {
     const seeded = seedSpecValues(fields, { connector_type: 'Tesla' });
     expect(seeded.connector_type).toBe('Tesla');
   });
@@ -77,7 +77,7 @@ describe('seedSpecValues', () => {
 describe('specsToProperties', () => {
   const fields = specFieldsOf(CHARGER_SCHEMA);
 
-  it('숫자는 Number 로, 빈 값 키는 생략하고, 스키마 밖 키는 보존한다', () => {
+  it('numbers become Number, empty keys are omitted, keys outside the schema are kept', () => {
     const out = specsToProperties(
       fields,
       { rated_power_kw: '7.5', supported_voltage_v: '', connector_type: 'CCS', auto_docking: true },
@@ -93,7 +93,7 @@ describe('specsToProperties', () => {
 });
 
 describe('SPEC_NUMBER_RE', () => {
-  it('십진수만 허용한다 (시안 J3 판정)', () => {
+  it('accepts decimals only', () => {
     expect(SPEC_NUMBER_RE.test('7.5')).toBe(true);
     expect(SPEC_NUMBER_RE.test('600')).toBe(true);
     expect(SPEC_NUMBER_RE.test('칠')).toBe(false);

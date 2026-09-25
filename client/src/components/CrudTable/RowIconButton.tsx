@@ -2,23 +2,26 @@ import type { ElementType, ReactNode } from 'react';
 import { IconButton, Tooltip, type IconButtonProps } from '@mui/material';
 
 export interface RowIconButtonProps extends Omit<IconButtonProps, 'size' | 'title' | 'color'> {
-  /** 이름 — 툴팁과 접근성 이름이 같은 글자를 든다(규칙 19 · icon-map §15 「뜻은 툴팁 글자가 든다」). */
+  /**
+   * Name; the tooltip and the accessible name carry the same text (icon-map: the tooltip text
+   * carries the meaning).
+   */
   title: string;
-  /** 툴팁에 다른 문장(막힌 사유 등)을 띄울 때. 접근성 이름은 `title` 그대로다. */
+  /** A different tooltip sentence (such as why the action is blocked). The accessible name stays `title`. */
   tooltip?: ReactNode;
-  /** 색 = 뜻(기준정보 색 규칙): 기본 회색 · `error` = 되돌릴 수 없는 것 · `primary` = 강조. */
+  /** Colour carries meaning: grey by default, `error` = cannot be undone, `primary` = emphasis. */
   color?: 'default' | 'primary' | 'error';
   component?: ElementType;
   to?: string;
 }
 
 /**
- * 격자 · 목록 **행 안**의 액션 버튼 한 벌 — 28×28 · 테두리 1px · radius 4 · 툴팁이 이름
- * (design-context 🧭 기준정보 UX 통일 「액션 버튼 규칙」 · icon-map §15 「행 액션 공통」).
+ * Action button **inside** a grid or list row: 28×28, 1px border, radius 4, the tooltip is its
+ * name.
  *
- * 머리의 액션은 글자 버튼(외곽선)이고 행 안은 이 조각뿐이다 — 자리마다 크기가 달라지면
- * 같은 줄에 선 아이콘이 흔들린다(§15 가 되돌린 이유). 비활성 버튼은 이벤트가 없어
- * 툴팁이 `span` 을 감싼다.
+ * Header actions are outlined text buttons; inside a row it is only this. Sizes that vary by
+ * place make icons in the same line wobble. A disabled button fires no events, so the tooltip
+ * wraps a `span`.
  */
 export default function RowIconButton({
   title,

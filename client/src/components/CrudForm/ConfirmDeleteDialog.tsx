@@ -12,7 +12,7 @@ import { useTranslation } from 'react-i18next';
 
 export interface ConfirmDeleteDialogProps {
   open: boolean;
-  /** 삭제 대상의 표시 이름 — 확인 문구에 그대로 들어간다. */
+  /** Display name of the row to delete; it goes into the confirmation text as-is. */
   targetName: string;
   onConfirm: () => void;
   onClose: () => void;
@@ -20,8 +20,8 @@ export interface ConfirmDeleteDialogProps {
 }
 
 /**
- * 삭제 확인 다이얼로그 (TASK-058A ③ — CrudFormFrame 시안 `delete-confirm` 상태).
- * 참조 무결성 거부(서버 409/422)가 있을 수 있음을 캡션으로 안내한다.
+ * Delete confirmation dialog. A caption warns that the server may refuse for referential
+ * integrity (409/422).
  */
 export default function ConfirmDeleteDialog({
   open,
@@ -32,8 +32,8 @@ export default function ConfirmDeleteDialog({
 }: ConfirmDeleteDialogProps) {
   const { t } = useTranslation('common');
 
-  // 호출부는 닫는 순간 대상 행을 비우는데 Dialog 는 아직 페이드아웃 중이다 —
-  // 마지막 이름을 유지해 닫힘 애니메이션 동안 문구가 공백이 되지 않게 한다.
+  // Callers clear the target row the moment they close, while the Dialog is still fading out.
+  // Keeping the last name stops the text going blank during the close animation.
   const [shownName, setShownName] = useState(targetName);
   if (targetName && targetName !== shownName) {
     setShownName(targetName);

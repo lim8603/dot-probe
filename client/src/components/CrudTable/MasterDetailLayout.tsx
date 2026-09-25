@@ -5,35 +5,35 @@ import { navIconFor } from '../layout/navConfig';
 
 import EmptyState from '../EmptyState';
 
-/** 시안 `cLeft` — 좌측 목록 고정 폭. */
+/** Fixed width of the left list. */
 const LIST_WIDTH = 452;
-/** 셋째 칸 고정 폭 — 설비 속성 카드(디자인 4차 M7 답 · 가운데가 줄어든다). */
+/** Fixed width of the third column (the equipment property card); the middle column shrinks instead. */
 const ASIDE_WIDTH = 440;
 
 export interface MasterDetailLayoutProps {
-  /** 좌측 목록(레퍼런스 tier). */
+  /** Left list (the reference tier). */
   list: ReactNode;
-  /** 우측 상세 — 선택이 없으면 `null` 을 주고 `placeholder` 가 대신 선다. */
+  /** Right detail. Pass `null` when nothing is selected and `placeholder` shows instead. */
   detail: ReactNode | null;
   placeholder: { title: string; description: string };
   /**
-   * 셋째 칸(선택) — 상세 옆에 붙는 카드. 설비 페이지만 쓴다(Master #201 「설비만 세 칸」 —
-   * 포트가 많은 개체의 속성은 넓은 칸이 든다). 상세 안에 넣으면 테두리가 두 겹이 된다(규칙 8).
+   * Optional third column: a card next to the detail. Properties of an instance with many ports
+   * need a wide column of their own. Putting it inside the detail would double the border.
    */
   aside?: ReactNode | null;
 }
 
 /**
- * Pattern B 2단 마스터-디테일 레이아웃 (ui_spec §3.1.1, 시안 `*MasterDetail`).
+ * Two-column master-detail layout.
  *
- * 목록과 상세를 **나란히** 둔다. 상세를 목록 아래에 쌓으면 선택할 때마다 시선이
- * 세로로 크게 움직이고, 목록을 다시 보려면 스크롤을 되감아야 한다 — 레퍼런스를
- * 훑으며 인스턴스를 확인하는 것이 이 패턴의 용도인데 그 왕복이 매번 비용이 된다.
+ * List and detail sit **side by side**. Stacking the detail under the list moves the eye far
+ * down on every selection and makes the list a scroll back up; this pattern exists for scanning
+ * references while checking instances, so that round trip would cost every time.
  *
- * 좁은 화면(<md)에서는 세로로 쌓는다: 452 + 430 px 이 들어가지 않으면 두 칸 다
- * 못 읽는 폭이 되기 때문이다.
+ * Narrow screens (<md) stack vertically: if 452 + 430 px does not fit, neither column is
+ * readable.
  *
- * 선택이 없을 때 우측을 빈 채로 두지 않는다 — 빈 여백은 "고장"과 구분되지 않는다.
+ * With no selection the right side is never left blank; blank space cannot be told from "broken".
  */
 export default function MasterDetailLayout({
   list,
@@ -41,7 +41,8 @@ export default function MasterDetailLayout({
   placeholder,
   aside,
 }: MasterDetailLayoutProps) {
-  // 미선택 자리 = 그 화면의 메뉴 글리프(배럴의 정적 컴포넌트 — 렌더마다 새로 만드는 것이 아니다).
+  // The no-selection slot shows the screen's menu glyph (a static component from the barrel, not
+  // rebuilt per render).
   const navIcon = navIconFor(useLocation().pathname);
   return (
     <Box
@@ -71,7 +72,7 @@ export default function MasterDetailLayout({
         variant="outlined"
         sx={{
           flex: 1,
-          // 셋째 칸이 서면 가운데가 줄어든다(디자인 4차 M7 답 — 목록 · 속성은 고정 폭).
+          // With a third column the middle shrinks; list and properties keep fixed widths.
           minWidth: { md: aside ? 280 : 430 },
           display: 'flex',
           flexDirection: 'column',

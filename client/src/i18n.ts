@@ -18,15 +18,15 @@ import zhSolution from './locales/zh/solution.json';
 import zhSimulation from './locales/zh/simulation.json';
 
 /**
- * i18n 초기화 (ui_spec §7.2) — react-i18next, 한/영/중, 기본 한국어.
+ * i18n setup: react-i18next with Korean, English and Chinese, Korean by default.
  *
- * 네임스페이스는 뷰 단위로 분리한다(common + 뷰별). Slice 0 은 common/fleet 만 두고,
- * 새 뷰(solution/robot/analysis/layout)는 해당 뷰 착수 시 네임스페이스를 추가한다.
+ * Namespaces are split by view (`common` plus one per view); a new view adds its own
+ * namespace here.
  */
 export const SUPPORTED_LANGUAGES = ['ko', 'en', 'zh'] as const;
 export type SupportedLanguage = (typeof SUPPORTED_LANGUAGES)[number];
 
-/** 언어 선택기 표시 라벨. */
+/** Labels shown in the language switcher. */
 export const LANGUAGE_LABELS: Record<SupportedLanguage, string> = {
   ko: '한국어',
   en: 'English',
@@ -48,7 +48,7 @@ void i18n.use(initReactI18next).init({
   supportedLngs: SUPPORTED_LANGUAGES,
   ns: ['common', 'fleet', 'auth', 'solution', 'simulation'],
   defaultNS,
-  interpolation: { escapeValue: false }, // React 가 XSS 를 방지하므로 이스케이프 불필요
+  interpolation: { escapeValue: false }, // React already escapes output.
 });
 
 export default i18n;

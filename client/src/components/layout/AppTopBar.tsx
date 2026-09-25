@@ -13,25 +13,25 @@ import UserMenu from './UserMenu';
 import { fs } from '../../theme/tokens';
 
 /**
- * 상단 앱바 (ui_spec §2.2) — 브랜드, 모바일 메뉴, 알림·언어·테마·사용자 컨트롤.
+ * Top app bar: brand, mobile menu, and the alarm, language, theme and user controls.
  *
- * 브랜드는 **마크 + `Probe` + `Fleet Console`** 이다(시안 `logoMark`/`logoText`/
- * `logoSub`). 전에는 `app.title` 한 줄("Probe 관제")이었는데, 그러면 기준정보
- * 화면에서도 앱바가 "관제"라고 말해 SideNav 의 관제 항목과 충돌한다 — 제품
- * 이름이 화면 이름처럼 읽히는 자리였다.
+ * The brand is **mark + `Probe` + `Fleet Console`**. A single "Probe monitoring" title made the
+ * app bar say "monitoring" on master data screens too, clashing with the SideNav monitoring entry;
+ * the product name read like a screen name.
  */
 export default function AppTopBar() {
   const { t } = useTranslation();
   const theme = useTheme();
   const dispatch = useAppDispatch();
   const navigate = useNavigate();
-  // 관제 활성 알람 수 — 소켓은 관제 화면에서만 열리므로 연결된 동안만 센다(끊긴 뒤의 스냅샷은 사실이 아니다).
+  // Active fleet alarm count. The socket is open only on the fleet screen, so count only while
+  // connected; a snapshot after disconnect is not the truth.
   const alarms = useAppSelector((s) =>
     s.fleet.connectionStatus === 'connected' ? s.fleet.alarms.length : 0,
   );
   const opsPanelCollapsed = useAppSelector((s) => s.ui.opsPanelCollapsed);
 
-  // 벨 = 운영 현황의 알람 탭 「활성」으로 간다.
+  // The bell goes to the "Active" filter of the alarm tab in the operations panel.
   const openAlarms = () => {
     dispatch(feedFilterChanged('alarm'));
     dispatch(statusFilterToggled('active'));
@@ -66,7 +66,7 @@ export default function AppTopBar() {
           </Stack>
         </Stack>
         <Box sx={{ flexGrow: 1 }} />
-        {/* 오른쪽 순서 = 테마 → 알림 → 언어 → 사용자(시안 `AppShell`). */}
+        {/* Right-hand order: theme, alarms, language, user. */}
         <ColorModeToggle />
         <Tooltip title={t('app.alarms')}>
           <IconButton aria-label={t('app.alarms')} onClick={openAlarms} data-testid="appbar-alarms">

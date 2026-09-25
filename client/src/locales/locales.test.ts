@@ -17,19 +17,19 @@ import enSimulation from './en/simulation.json';
 import zhSimulation from './zh/simulation.json';
 
 /**
- * 3개국어 키 정합성.
+ * Key parity across the three languages.
  *
- * E2E 는 기본 언어(ko) 문구로 화면을 찾는다 — 그래서 **en/zh 는 어떤 테스트도
- * 거치지 않는다**. 키가 하나 빠지면 그 언어에서만 원문 키가 그대로 노출되는데,
- * 그걸 알아채는 유일한 방법이 사람이 언어를 바꿔 보는 것뿐이었다.
+ * E2E finds screens by default-language (ko) text, so **no test ever goes through en or zh**. A
+ * missing key shows the raw key only in that language, and the only way to notice was a person
+ * switching languages.
  *
- * 여기서는 문구의 내용이 아니라 **구조가 같은지**만 본다: 번역문은 사람이
- * 고치는 것이고, 빠진 키는 기계가 잡아야 한다.
+ * This checks only that the **structure matches**, not the wording: people fix translations,
+ * machines must catch missing keys.
  */
 
 type Json = Record<string, unknown>;
 
-/** 중첩 객체를 `a.b.c` 경로 집합으로 편다. */
+/** Flattens a nested object into a set of `a.b.c` paths. */
 function keyPaths(value: Json, prefix = ''): string[] {
   return Object.entries(value).flatMap(([key, child]) => {
     const path = prefix ? `${prefix}.${key}` : key;
@@ -47,14 +47,14 @@ const NAMESPACES: Array<[string, Json, Json, Json]> = [
   ['simulation', koSimulation, enSimulation, zhSimulation],
 ];
 
-describe('로케일 키 정합성', () => {
-  it.each(NAMESPACES)('%s — ko/en/zh 가 같은 키를 갖는다', (_ns, ko, en, zh) => {
+describe('locale key parity', () => {
+  it.each(NAMESPACES)('%s: ko/en/zh have the same keys', (_ns, ko, en, zh) => {
     const koKeys = keyPaths(ko).sort();
     expect(keyPaths(en).sort()).toEqual(koKeys);
     expect(keyPaths(zh).sort()).toEqual(koKeys);
   });
 
-  it.each(NAMESPACES)('%s — 빈 문자열 번역이 없다', (_ns, ko, en, zh) => {
+  it.each(NAMESPACES)('%s: no empty-string translations', (_ns, ko, en, zh) => {
     for (const bundle of [ko, en, zh]) {
       const empty = keyPaths(bundle).filter((path) => {
         const value = path

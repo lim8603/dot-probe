@@ -29,13 +29,13 @@ import { STATUS_BAR_HEIGHT } from './StatusBar';
 import { fs } from '../../theme/tokens';
 
 export const DRAWER_WIDTH = 240;
-/** 접힌 폭 — 아이콘(24) + 좌우 여백. 시안 64px. */
+/** Collapsed width: the icon (24) plus side padding. */
 export const DRAWER_WIDTH_COLLAPSED = 64;
 
 /**
- * 사이드 네비게이션 — 5섹션 고정 트리 (ui_spec §2.1/§2.2, ia_map §3 · 「시스템」 #191).
- * 섹션 헤더 = 비클릭 라벨, 항목은 역할별로 접근 가능한 것만 표시.
- * 데스크톱(md+): 상시 Drawer(접기 가능). 모바일(<md): sidebarOpen 임시 Drawer.
+ * Side navigation: a fixed tree of five sections. Section headers are non-clickable labels; only
+ * the items the role can access are shown. Desktop (md+): a permanent, collapsible Drawer. Mobile
+ * (<md): a temporary Drawer driven by `sidebarOpen`.
  */
 export default function SideNav() {
   const { t } = useTranslation();
@@ -48,20 +48,23 @@ export default function SideNav() {
   const isDesktop = useMediaQuery(theme.breakpoints.up('md'));
   const history = useViewHistory();
 
-  /** 현재 경로와 가장 길게 일치하는 항목만 선택 표시 (`/solutions` vs `/solutions/compare`). */
+  /**
+   * Only the item with the longest match on the current path is selected (`/solutions` vs
+   * `/solutions/compare`).
+   */
   const selectedPath = NAV_SECTIONS.flatMap((s) => s.items)
     .map((i) => i.path)
     .filter((p) => location.pathname === p || location.pathname.startsWith(`${p}/`))
     .sort((a, b) => b.length - a.length)[0];
 
   /**
-   * 임시 Drawer(모바일)는 접기가 뜻이 없다 — 폭을 줄이는 게 아니라 통째로 닫는다.
-   * 그래서 접힘 여부를 렌더 인자로 받아 데스크톱에서만 켠다.
+   * Collapsing means nothing for the temporary (mobile) Drawer: it closes entirely rather than
+   * narrowing. So the collapsed flag is a render argument, turned on only on desktop.
    */
   const renderContent = (collapsed: boolean) => (
     <>
       <Toolbar variant="dense" />
-      {/* 내비 하단 바 — 접기 토글 + 뒤로/앞으로 (시안 `navFooter`) */}
+      {/* Nav footer bar: collapse toggle plus back/forward. */}
       <Stack
         direction="row"
         alignItems="center"
@@ -84,7 +87,7 @@ export default function SideNav() {
             <SidebarToggleIcon fontSize="small" />
           </IconButton>
         </Tooltip>
-        {/* 접히면 화살표는 숨긴다 — 64px 에 셋을 밀어 넣으면 셋 다 못 누른다. */}
+        {/* Collapsed, the arrows hide: three buttons squeezed into 64px leaves none of them clickable. */}
         {!collapsed && (
           <>
             <Tooltip title={t('nav.back')}>
@@ -124,12 +127,11 @@ export default function SideNav() {
               key={section.key}
               dense
               subheader={
-                // 접힘 상태에선 섹션 라벨이 잘려 의미 없는 글자 조각이 된다.
+                // Collapsed, a section label would be cut into meaningless fragments.
                 collapsed ? undefined : (
-                  // 4섹션 19항목은 낮은 해상도에서 넘친다. 헤더는 sticky 로 남고
-                  // 항목만 흐르게 한다 — 통째로 스크롤되면 마지막 섹션이 시야
-                  // 밖으로 밀리고 지금 어디를 보는지도 사라진다(시안 §3).
-                  // 그룹 머리 = 11 / 700 · 대문자 · 흐린 글자(시안 `navGroup`).
+                  // Five sections and twenty items overflow on low resolutions. Headers stay sticky and only the
+                  // items scroll: scrolling the whole list would push the last section out of view and lose where
+                  // you are. Group header = 11 / 700, uppercase, faint text.
                   <ListSubheader
                     component="div"
                     sx={{ lineHeight: '32px', fontSize: fs.tableHead, fontWeight: 700, letterSpacing: '.04em', textTransform: 'uppercase', color: 'probe.textFaint' }}
@@ -163,9 +165,11 @@ export default function SideNav() {
 
   return (
     <Box component="nav" sx={{ width: { md: desktopWidth }, flexShrink: { md: 0 } }}>
-      {/* 모바일 — 임시 Drawer. 데스크톱에선 Modal 자체를 닫는다: CSS 로만 숨기면
-          열린(안 보이는) Modal 이 #root 에 aria-hidden 을 걸어 접근성 트리
-          전체가 가려진다 (TASK-058B E2E 에서 발견된 버그의 근본 차단). */}
+      {/*
+       * Mobile: temporary Drawer. On desktop the Modal itself is closed; hiding it with CSS alone
+       * leaves an open (invisible) Modal that sets aria-hidden on #root and hides the whole
+       * accessibility tree.
+       */}
       <Drawer
         variant="temporary"
         open={open && !isDesktop}
@@ -183,8 +187,10 @@ export default function SideNav() {
       >
         {renderContent(false)}
       </Drawer>
-      {/* 데스크톱 — 상시 Drawer. `data-nav` 는 테스트 훅이다: 모바일 Drawer 가
-          `keepMounted` 로 DOM 에 남아 있어 문서 전역으로 세면 그쪽이 잡힌다. */}
+      {/*
+       * Desktop: permanent Drawer. `data-nav` is a test hook: the mobile Drawer stays in the DOM through
+       * `keepMounted`, so a document-wide count would find that one.
+       */}
       <Drawer
         variant="permanent"
         open
@@ -193,7 +199,7 @@ export default function SideNav() {
           display: { xs: 'none', md: 'block' },
           '& .MuiDrawer-paper': {
             width: desktopWidth,
-            // 상태바는 셸 전폭이다 — 서랍은 그 위에서 멈춘다.
+            // The status bar spans the full shell width; the drawer stops above it.
             height: `calc(100% - ${STATUS_BAR_HEIGHT}px)`,
             boxSizing: 'border-box',
             overflowX: 'hidden',
@@ -212,12 +218,12 @@ export default function SideNav() {
 }
 
 /**
- * 내비 항목 한 줄. 접히면 라벨을 지우고 **툴팁으로 옮긴다** — 아이콘만 남기고
- * 이름을 아예 없애면 자주 안 쓰는 항목을 아이콘만으로 식별해야 한다.
+ * One nav row. Collapsed, the label moves **into a tooltip**; dropping the name entirely would
+ * leave rarely used items identifiable by icon alone.
  *
- * 접힘 툴팁은 **섹션 이름을 함께** 얹는다(시안): 접히면 `ListSubheader` 가
- * 사라져 항목이 어느 섹션 것인지 알 방법이 툴팁뿐이다. 라벨이 혼자 서도록
- * 지은 것(#137)과 별개 문제 — 그쪽은 "무엇인지", 이쪽은 "어디 것인지"다.
+ * The collapsed tooltip **also carries the section name**: collapsing removes the
+ * `ListSubheader`, so the tooltip is the only way to tell which section an item belongs to. That
+ * is separate from labels that stand on their own: those say "what", this says "where".
  */
 function NavRow({
   to,
@@ -230,7 +236,7 @@ function NavRow({
 }: {
   to: string;
   label: string;
-  /** 접힘 툴팁 머리에 얹을 섹션 이름. 섹션 밖 항목(설정)은 생략. */
+  /** Section name shown at the head of the collapsed tooltip. */
   section?: string;
   Icon: React.ElementType;
   selected: boolean;
@@ -243,13 +249,13 @@ function NavRow({
       to={to}
       selected={selected}
       onClick={onNavigate}
-      // 툴팁 제목이 문자열이 아니면 MUI 가 `aria-label` 을 대신 붙여 주지 않는다
-      // — 접힌 줄은 보이는 글자가 없으므로 이름을 직접 준다.
+      // MUI adds no `aria-label` when the tooltip title is not a string, and a collapsed row has no
+      // visible text, so the name is given directly.
       aria-label={collapsed ? label : undefined}
       sx={collapsed ? { justifyContent: 'center', px: 1 } : undefined}
     >
       <ListItemIcon sx={{ minWidth: collapsed ? 0 : 40 }}>
-        {/* 시안 18px — MUI `small` 은 20px 이라 약간 크다 (대응표 §8). */}
+        {/* 18px; MUI `small` is 20px, slightly too big. */}
         <Icon sx={{ fontSize: 18 }} />
       </ListItemIcon>
       {!collapsed && <ListItemText primary={label} />}

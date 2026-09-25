@@ -3,31 +3,32 @@ import { Box, Stack, Typography } from '@mui/material';
 import BrandMark from './BrandMark';
 
 export interface EmptyStateProps {
-  /** 한 줄 제목 — "무엇이 없는지". */
+  /** One-line title: what is missing. */
   title: string;
-  /** 다음에 무엇을 하면 되는지. 없으면 제목만 보여준다. */
+  /** What to do next. Without it only the title shows. */
   description?: ReactNode;
-  /** 브랜드 마크 대신 쓸 아이콘(맥락이 뚜렷할 때만). */
+  /** Icon in place of the brand mark, only when the context is clear. */
   icon?: ReactNode;
-  /** 주 액션 버튼 등. */
+  /** Primary action button or similar. */
   action?: ReactNode;
   /**
-   * `page` = 화면 전체 / `dense` = 패널 안에 얇게 / `panel` = **이미 테두리가 있는
-   * 카드 안**. panel 만 점선을 두르지 않는다 — 카드 테두리 안에 점선을 또 그리면
-   * 이중 테두리가 되어 빈 상태가 아니라 오류 상자처럼 보인다.
-   * `select` = 마스터-디테일의 **미선택 자리** — 64 px 원 안 아이콘 + 제목 한 줄뿐이다(요청 25 답 2).
-   * `line` = 이미 제목이 선 목록 안 — 상자 · 마크 없이 흐린 글 한 줄(제목만).
+   * `page` = the whole screen; `dense` = slim, inside a panel; `panel` = inside a card that
+   * **already has a border**. Only `panel` drops the dashed border: a dashed border inside a card
+   * border reads as an error box rather than an empty state.
+   * `select` = the **no-selection slot** of a master-detail: an icon in a 64 px circle and a
+   * one-line title, nothing else.
+   * `line` = inside a list that already has its own heading: one faint line of text, no box, no
+   * mark (title only).
    */
   variant?: 'page' | 'dense' | 'panel' | 'select' | 'line';
 }
 
 /**
- * 빈 상태 — 데이터가 0건일 때 여백 대신 놓는 공통 표면.
+ * Empty state: the shared surface shown instead of blank space when there is no data.
  *
- * 설치 직후의 화면은 대부분 비어 있다. 그때 아무것도 없는 흰 여백을 보여주면
- * "고장인가"와 "아직 안 넣었나"를 구분할 수 없다 — 그래서 **브랜드 마크 + 무엇이
- * 없는지 + 다음 행동**을 한 덩어리로 세운다. 점선 테두리는 "여기 들어올 것이
- * 있다"는 표시이고(AppShell 시안 `phWrap`), 마크는 이 화면이 살아 있다는 신호다.
+ * Right after installation most screens are empty. Blank white space cannot tell "broken" from
+ * "nothing added yet", so this puts **brand mark + what is missing + next action** together. The
+ * dashed border marks "something goes here"; the mark signals the screen is alive.
  */
 export default function EmptyState({
   title,

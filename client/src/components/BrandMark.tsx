@@ -1,10 +1,10 @@
 import { Box } from '@mui/material';
 
 /**
- * Probe 브랜드 마크 — 라운드 스퀘어 + 흰 링 도트 (AppShell 시안 `logoMark`).
+ * Probe brand mark: a rounded square with a white ring dot.
  *
- * AppBar 로고와 빈 상태 일러스트가 **같은 마크**를 쓰도록 한 곳에 둔다. 빈 화면에
- * 아무 아이콘이나 놓으면 "이 제품의 화면"이라는 신호가 사라진다.
+ * The app bar logo and the empty-state illustration use **the same mark**. Any stray icon on an
+ * empty screen would lose the signal that this is the product's own screen.
  */
 export default function BrandMark({ size = 30 }: { size?: number }) {
   const dot = Math.round(size * 0.4);

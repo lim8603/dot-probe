@@ -5,8 +5,9 @@ import { NAV_SECTIONS, type NavKey } from './navConfig';
 import { fs } from '../../theme/tokens';
 
 /**
- * 네비 낱말과 화면 이름이 다른 항목 — 마지막 칸은 `nav.page.<key>`.
- * 솔루션 섹션 넷 전부(#196 Master): 메뉴는 「관리 · 비교 · 승격 · 배포」, 화면 이름은 「솔루션 관리 · 솔루션 비교 · 솔루션 승격 · 솔루션 배포」.
+ * Entries whose menu word differs from the screen name; their last segment is `nav.page.<key>`. The
+ * solution section menu says "Manage / Compare / Deploy" while the screens are "Solution management /
+ * Solution comparison / Solution deployment".
  */
 const PAGE_TITLED = ['solutions', 'compare', 'deploy'] as const;
 type PageTitled = (typeof PAGE_TITLED)[number];
@@ -14,18 +15,18 @@ const hasPageTitle = (key: NavKey): key is PageTitled =>
   (PAGE_TITLED as readonly string[]).includes(key);
 
 /**
- * 브레드크럼 (시안 `crumbParts`) — `<섹션> / <현재 화면>` 두 마디.
+ * Breadcrumb: two segments, `<section> / <current screen>`.
  *
- * 마지막 칸은 **화면 이름**이고 페이지 제목과 같다(#195 D7 — 한 규칙): 네비 낱말이 섹션 안의 짧은 말(관리 · 비교 · 승격 · 배포)인
- * 항목은 `nav.page.<key>`(솔루션 관리 · 솔루션 비교 · 솔루션 승격 · 솔루션 배포)를 쓴다. 화면 이름이
- * 섹션 낱말과 같으면 칸 하나만 둔다 — 첫 칸은 유지한다(#191 되물음 답).
+ * The last segment is the **screen name** and equals the page title: entries whose menu word is a
+ * short word inside the section use `nav.page.<key>`. When the screen name equals the section word
+ * only one segment shows.
  *
- * 경로 세그먼트를 그대로 늘어놓지 않는다: `/master/sw-packages` 는 운영자에게
- * "기준정보 / 소프트웨어"이지 "master / sw-packages" 가 아니다. 라벨의 단일
- * 출처는 SideNav 와 같은 `NAV_SECTIONS` 이므로 메뉴 이름과 어긋날 수 없다.
+ * Path segments are never listed raw: to an operator `/master/sw-packages` is "Master data /
+ * Software", not "master / sw-packages". Labels come from `NAV_SECTIONS`, the same source as the
+ * SideNav, so they cannot disagree with the menu names.
  *
- * 하위 화면(예: 솔루션 상세)은 아직 자기 이름을 등록하지 않으므로 소속 항목까지만
- * 보여 준다 — 틀린 이름을 지어내는 것보다 낫다.
+ * Sub-screens (such as solution detail) do not register their own names yet, so the breadcrumb
+ * stops at the owning entry; better than inventing a wrong name.
  */
 export default function Breadcrumb() {
   const { t } = useTranslation();

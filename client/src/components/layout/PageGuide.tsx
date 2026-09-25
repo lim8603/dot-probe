@@ -5,7 +5,7 @@ import { Close, HelpOutline } from '../icons';
 import { markNoticesSeen, readSeenNotices } from './pageGuideSeen';
 import { fs } from '../../theme/tokens';
 
-/** 안내를 가진 페이지 — 로케일 `guide.pages.<key>` 와 1:1. */
+/** Pages that have a guide, 1:1 with the locale `guide.pages.<key>`. */
 export type GuidePage =
   | 'organizations'
   | 'users'
@@ -32,17 +32,18 @@ interface GuideNotice extends GuideSection {
 export const PAGE_GUIDE_WIDTH = 380;
 
 /**
- * 페이지 안내 「?」 + 우측 드로어 (디자인 2차 A · 판단 C · icon-map §12 `help`).
+ * Page guide "?" and its right-hand drawer.
  *
- * 각 페이지 머리 **같은 자리**(제목 오른쪽)의 아이콘 버튼 하나가 리드미 · 공지를 담은
- * 드로어(380px)를 연다. 본문에 흩어져 있던 설명 캡션은 전부 이 안으로 옮겼고, 본문에는
- * 「지금 이 순간의 사유」(잠긴 버튼의 이유 · 미배치 행의 안내)만 남는다. 못 본 공지가
- * 있으면 「?」에 점이 붙고, 드로어를 열면 그 공지가 맨 위 절로 선다.
+ * One icon button in **the same place** on every page header (right of the title) opens a 380px
+ * drawer holding the readme and notices. Explanatory captions scattered through page bodies all
+ * moved in here; the body keeps only reasons about this moment (why a button is locked, what an
+ * unplaced row needs). Unread notices put a dot on the "?", and opening the drawer shows them as
+ * the top sections.
  */
 export default function PageGuide({ page }: { page: GuidePage }) {
   const { t } = useTranslation('solution');
-  // 로케일은 절을 슬러그 키 객체로 든다(배열이면 i18next 키 타입이 폭발한다 — TS2589).
-  // 객체 순서가 곧 절 순서다.
+  // The locale holds sections as an object keyed by slug (an array blows up the i18next key types,
+  // TS2589). Object order is section order.
   const sections = useMemo(
     () =>
       Object.values(
@@ -76,7 +77,7 @@ export default function PageGuide({ page }: { page: GuidePage }) {
         >
           <HelpOutline sx={{ fontSize: 16 }} />
           {unread && (
-            // 못 본 공지 — 아이콘이 아니라 7px 원이다(icon-map §12).
+            // Unread notices: a 7px circle, not an icon.
             <Box
               data-testid="page-guide-unread"
               aria-label={t('guide.unread')}
@@ -102,7 +103,10 @@ export default function PageGuide({ page }: { page: GuidePage }) {
         sx={{ '& .MuiDrawer-paper': { width: PAGE_GUIDE_WIDTH, maxWidth: '86vw' } }}
         slotProps={{ paper: { 'data-testid': 'page-guide-drawer' } as never }}
       >
-        {/* 앱 바가 드로어보다 위(z-index)라 그 높이만큼 비운다 — MUI 「clipped drawer」 관용구. */}
+        {/*
+         * The app bar sits above the drawer (z-index), so leave its height empty: the MUI "clipped
+         * drawer" idiom.
+         */}
         <Toolbar />
         <Stack
           direction="row"

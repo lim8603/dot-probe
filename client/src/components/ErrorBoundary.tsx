@@ -10,7 +10,7 @@ interface ErrorBoundaryState {
   error: Error | null;
 }
 
-/** 폴백 UI — 훅(i18n)을 쓰기 위해 함수형으로 분리. */
+/** Fallback UI, split out as a function component so it can use the i18n hook. */
 function ErrorFallback({ onReset }: { onReset: () => void }) {
   const { t } = useTranslation();
   return (
@@ -30,8 +30,8 @@ function ErrorFallback({ onReset }: { onReset: () => void }) {
 }
 
 /**
- * 전역 에러 바운더리 — 렌더 트리 예외를 잡아 폴백 UI 를 표시한다.
- * React 는 에러 캐치에 아직 클래스 컴포넌트를 요구한다.
+ * Global error boundary: catches render-tree exceptions and shows the fallback UI.
+ * React still requires a class component to catch errors.
  */
 export default class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundaryState> {
   state: ErrorBoundaryState = { error: null };
@@ -41,7 +41,7 @@ export default class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBo
   }
 
   componentDidCatch(error: Error, info: ErrorInfo): void {
-    // TODO(P-후속): 원격 로깅(OpenTelemetry) 연동 지점.
+    // TODO: hook remote logging (OpenTelemetry) in here.
     console.error('ErrorBoundary caught:', error, info.componentStack);
   }
 

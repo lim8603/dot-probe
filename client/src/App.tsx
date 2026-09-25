@@ -28,14 +28,14 @@ import JobTemplatesView from './features/master/JobTemplatesView';
 import SolutionsView from './features/solution/SolutionsView';
 import OrderSimulationView from './features/simulation/OrderSimulationView';
 import SettingsView from './features/settings/SettingsView';
-// 편집기만 OpenLayers 를 쓴다 — 관제/기준정보 화면이 지도 엔진을 지고 다니지
-// 않도록 이 라우트만 분리 로드한다.
+// Only the editors use OpenLayers; loading these routes lazily keeps the map engine out of
+// the monitoring and master data bundles.
 const LayoutEditorView = lazy(() => import('./features/layout/LayoutEditorView'));
 const BackgroundEditorView = lazy(() => import('./features/background/BackgroundEditorView'));
 
 /**
- * 라우팅 + 테마 — 현재 언어(MUI 로케일)와 테마 모드(light/dark)를 반영해 테마를 생성한다.
- * Redux Provider 하위, i18n 초기화 이후에 렌더된다.
+ * Routes and theme. The theme follows the current language (MUI locale) and theme mode
+ * (light/dark). Renders inside the Redux Provider, after i18n has initialised.
  */
 function AppRoutes() {
   const { i18n } = useTranslation();
@@ -55,7 +55,7 @@ function AppRoutes() {
             <Route path="/login" element={<LoginPage />} />
             <Route element={<AppShell />}>
               <Route index element={<Navigate to="/fleet" replace />} />
-              {/* 운영 (ia_map §3) */}
+              {/* Operation */}
               <Route
                 path="fleet"
                 element={
@@ -80,8 +80,10 @@ function AppRoutes() {
                   </ProtectedRoute>
                 }
               />
-              {/* 솔루션 — 목록과 상세가 한 페이지(TASK-178 S1). 고른 솔루션은 주소가
-                  든다: 참조표 · 로봇 개체의 링크와 복사 뒤 이동이 같은 화면에 닿는다. */}
+              {/*
+               * Solutions: list and detail on one page. The URL carries the selected solution, so links
+               * from reference tables and robot instances and the redirect after a copy land on this screen.
+               */}
               {(['solutions', 'solutions/:id'] as const).map((path) => (
                 <Route
                   key={path}
@@ -93,8 +95,7 @@ function AppRoutes() {
                   }
                 />
               ))}
-              {/* 레이아웃 편집기 (TASK-059, ADR-020 합성). 진입은 read —
-                  편집·저장만 solution:write 로 잠긴다 (ia_map RBAC). */}
+              {/* Layout editor. Opens with read access; editing and saving need solution:write. */}
               <Route
                 path="solutions/:id/layout"
                 element={
@@ -116,8 +117,7 @@ function AppRoutes() {
                   }
                 />
               ))}
-              {/* 시뮬레이션 (ia_map §1 — 네 번째 접근모드, TASK-066 ②-a).
-                  이 섹션만 조회가 전 역할이 아니다 — 결함 주입이 여기 산다. */}
+              {/* Simulation. The only section not readable by every role, because fault injection lives here. */}
               <Route
                 path="simulation/orders"
                 element={
@@ -142,7 +142,7 @@ function AppRoutes() {
                   </ProtectedRoute>
                 }
               />
-              {/* 기준정보 — /master/* (IA-Q4 확정). 설비 = 공통 프레임 레퍼런스(058A). */}
+              {/* Master data under /master/*. */}
               <Route
                 path="master/equipments"
                 element={
@@ -151,7 +151,7 @@ function AppRoutes() {
                   </ProtectedRoute>
                 }
               />
-              {/* 규약 (ADR-063) — 기준정보 쓰기 티어는 뷰 내부에서 solution:write 로 게이팅. */}
+              {/* Master data write access is gated inside each view with solution:write. */}
               <Route
                 path="master/protocols"
                 element={
@@ -160,7 +160,7 @@ function AppRoutes() {
                   </ProtectedRoute>
                 }
               />
-              {/* 사용자 — 조회는 전 역할, 쓰기는 users:manage 로 뷰 내부 게이팅(TASK-058B). */}
+              {/* Users: readable by every role; writing needs users:manage, gated inside the view. */}
               <Route
                 path="master/users"
                 element={
@@ -169,9 +169,10 @@ function AppRoutes() {
                   </ProtectedRoute>
                 }
               />
-              {/* 소프트웨어 — 계열 · 릴리즈 · 설치본 3탭 (TASK-160 슬라이스 2).
-                  경로는 그대로 둔다: navConfig·Breadcrumb·E2E 가 이미 가리키고
-                  있고, 이 화면의 이름은 여전히 「소프트웨어」다. */}
+              {/*
+               * Software: families, releases and installations. The path keeps its old `sw-packages` name
+               * because navigation, breadcrumbs and E2E specs already point at it.
+               */}
               <Route
                 path="master/sw-packages"
                 element={
@@ -180,7 +181,6 @@ function AppRoutes() {
                   </ProtectedRoute>
                 }
               />
-              {/* 로봇·운반물 — Pattern B 레퍼런스+인스턴스 2-tier (TASK-058D). */}
               <Route
                 path="master/robots"
                 element={
@@ -197,7 +197,6 @@ function AppRoutes() {
                   </ProtectedRoute>
                 }
               />
-              {/* 조직 — 용도 중립 그룹 라벨, Pattern A 단일 마스터 (TASK-155). */}
               <Route
                 path="master/organizations"
                 element={
@@ -206,7 +205,6 @@ function AppRoutes() {
                   </ProtectedRoute>
                 }
               />
-              {/* 작업지시서 — 마스터-디테일 + 승인 워크플로우 + 리치 스텝 (TASK-137). */}
               <Route
                 path="master/work-instructions"
                 element={
@@ -215,7 +213,6 @@ function AppRoutes() {
                   </ProtectedRoute>
                 }
               />
-              {/* 배경(Map) — Pattern A 카탈로그 + 버전 계보 (TASK-137 후속 잔여). */}
               <Route
                 path="master/backgrounds"
                 element={
@@ -224,7 +221,10 @@ function AppRoutes() {
                   </ProtectedRoute>
                 }
               />
-              {/* 배경 편집기 — 배경 페이지를 교체하는 전면 화면(TASK-175 · ADR-064). 읽기로 열리고 저장만 쓰기다. */}
+              {/*
+               * Background editor: a full-screen page that replaces the backgrounds page. Opens with read
+               * access; only saving writes. See ADR-064.
+               */}
               <Route
                 path="master/backgrounds/:id/editor"
                 element={
@@ -235,7 +235,7 @@ function AppRoutes() {
                   </ProtectedRoute>
                 }
               />
-              {/* 작업양식(JobTemplate) — Pattern A + 임무 골격 편집 (ADR-021, TASK-137 후속 잔여). */}
+              {/* Job templates, including the mission skeleton editor. See ADR-021. */}
               <Route
                 path="master/job-templates"
                 element={
@@ -255,10 +255,7 @@ function AppRoutes() {
   );
 }
 
-/**
- * App shell — Redux Provider + i18n 인지 테마/라우터 (ui_spec §2.1).
- * Slice 0: 단일 관제 라우트만. AppBar/SideNav/기타 뷰는 후속 슬라이스.
- */
+/** App root: the Redux Provider around the themed router. */
 function App() {
   return (
     <Provider store={store}>

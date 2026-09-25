@@ -6,7 +6,7 @@ import { useNavigate } from 'react-router-dom';
 import { useAppDispatch, useAppSelector } from '../../app/hooks';
 import { loggedOut } from '../../features/auth/authSlice';
 
-/** AppBar 사용자 메뉴 — 이름/역할 표시 + 로그아웃. */
+/** App bar user menu: name and role, plus logout. */
 export default function UserMenu() {
   const { t } = useTranslation('auth');
   const user = useAppSelector((s) => s.auth.user);

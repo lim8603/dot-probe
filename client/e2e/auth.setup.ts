@@ -9,10 +9,11 @@ import { forceDeletePath } from './fixtures';
  * to the storageState file. The chromium project inherits that file, so every spec starts
  * without logging in; see projects and dependencies in playwright.config.ts.
  *
- * Caveat: each run issues fresh tokens, but the access token lasts `AUTH_ACCESS_TTL_SECS`
- * (900 s by default) and the refresh token rotates on use, so the saved one renews at most
- * one spec's session. If the suite's run time grows toward 15 minutes it needs a re-login
- * strategy (for example one setup per spec group).
+ * Every spec starts from the same saved pair. The access token lasts `AUTH_ACCESS_TTL_SECS`
+ * (900 s by default) and the client renews it with the saved refresh token; refresh is
+ * stateless on the server (no revocation), so that token stays valid for every spec until
+ * `AUTH_REFRESH_TTL_SECS` (7 days by default). Server-side revocation would need a re-login
+ * per spec group.
  */
 setup('saves the admin login session', async ({ page }) => {
   await loginAsAdmin(page);

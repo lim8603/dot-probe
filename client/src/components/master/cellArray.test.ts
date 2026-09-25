@@ -145,8 +145,8 @@ describe('cellArray', () => {
   });
 });
 
-describe('격자를 한 행렬로 편다 (🧭 2026-09-20)', () => {
-  it('높은 단이 위에 서고, 한 단 안에서 행은 A부터 내려간다', () => {
+describe('flattening the grid into one matrix', () => {
+  it('higher levels come first, and within a level rows run down from A', () => {
     const arr = fromDims(2, 3, 2);
     const matrix = cellMatrix(arr);
     // Level 2's two rows first, then level 1's: four lines of three columns.
@@ -160,7 +160,7 @@ describe('격자를 한 행렬로 편다 (🧭 2026-09-20)', () => {
     expect(matrix[0]?.cells.every((c) => c?.level === 1)).toBe(true);
   });
 
-  it('사각 선택은 두 점이 만드는 상자 안의 키를 준다 — 방향은 상관없다', () => {
+  it('a rectangle selection gives the keys inside the box of two points, in either direction', () => {
     const matrix = cellMatrix(fromDims(1, 3, 2));
     const forward = rectCellIds(matrix, 0, 0, 1, 1);
     const backward = rectCellIds(matrix, 1, 1, 0, 0);
@@ -168,13 +168,13 @@ describe('격자를 한 행렬로 편다 (🧭 2026-09-20)', () => {
     expect(new Set(backward)).toEqual(new Set(forward));
   });
 
-  it('빈 자리는 건너뛴다 — 칸이 없는 좌표는 키를 내지 않는다', () => {
+  it('skips holes: a coordinate without a cell yields no key', () => {
     const arr = fromDims(1, 3, 1);
     const holed = { ...arr, cells: arr.cells.filter((c) => c.col !== 1) };
     expect(rectCellIds(cellMatrix(holed), 0, 0, 0, 2)).toHaveLength(2);
   });
 
-  it('더하기 선택은 이미 고른 것을 두 번 넣지 않고 순서를 지킨다', () => {
+  it('an additive selection keeps order without duplicates; a plain one replaces', () => {
     expect(mergeSelection(['A1', 'B1'], ['B1', 'C1'], true)).toEqual(['A1', 'B1', 'C1']);
     expect(mergeSelection(['A1', 'B1'], ['C1'], false)).toEqual(['C1']);
   });

@@ -1,18 +1,15 @@
 import type { ChipProps } from '@mui/material';
 
-/**
- * Chip 공용 관용구 (#097 D4 — 도메인 폴더(`capabilityList`)에 살던 범용
- * 헬퍼의 이주 + 뷰마다 인라인 반복되던 on/off 모양 쌍의 추출).
- */
+/** Shared Chip helpers. */
 
-/** on/off 상태 칩의 공통 모양 — 켜짐 = filled+success, 꺼짐 = outlined+default. */
+/** Shared look of an on/off state chip: on = filled + success, off = outlined + default. */
 export function booleanStateChip(on: boolean): Pick<ChipProps, 'color' | 'variant'> {
   return on
     ? { color: 'success', variant: 'filled' }
     : { color: 'default', variant: 'outlined' };
 }
 
-/** Chip 입력 정규화 — 공백 제거 + 빈 값 제거 + 중복 제거(입력 순서 유지). */
+/** Normalises chip input: trims, drops empty values and duplicates, keeping input order. */
 export function normalizeChips(value: readonly string[]): string[] {
   const seen = new Set<string>();
   const out: string[] = [];

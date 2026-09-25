@@ -1,6 +1,6 @@
 /**
- * 날짜 · 시각 표기 한 벌(#212 리뷰 R3 · 시안 「2026-07-05」 · 「2026-06-28 14:02」) — 자릿수가 고정이라 표의 세로선이
- * 맞고 좁은 칸에서도 잘리지 않는다. 로컬 시각 기준이며, 값이 없거나 읽히지 않으면 `—`.
+ * Date and time formatting. The widths are fixed, so table columns line up and narrow cells do
+ * not truncate. Local time; a missing or unreadable value becomes `—`.
  */
 type DateInput = string | number | Date | null | undefined;
 

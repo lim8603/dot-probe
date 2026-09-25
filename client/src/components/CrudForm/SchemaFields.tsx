@@ -7,26 +7,33 @@ import { COMBO_CHEVRON_LEFT_SX, RIGHT_INPUT } from '../master/fieldStyles';
 import { unitAdornment } from '../master/withUnit';
 
 export interface SchemaFieldsProps<T extends FieldValues> {
-  /** 렌더할 필드 정의 (스키마 순서). */
+  /** Field definitions to render, in schema order. */
   fields: SpecFieldDef[];
   control: Control<T>;
-  /** 폼 값 안에서 필드 값들이 사는 오브젝트 경로 (예: `specs`). */
+  /** Object path of the field values inside the form values (for example `specs`). */
   namePrefix: string;
-  /** 라벨 — i18n 키 조회, 폴백은 스키마 `title`. */
+  /** Label: an i18n key lookup falling back to the schema `title`. */
   getLabel: (field: SpecFieldDef) => string;
-  /** 칸 설명 (없으면 빈 문자열) — 칸 아래 줄이 아니라 툴팁으로 선다(#212 리뷰 R5). */
+  /** Field description (empty string if none), shown as a tooltip rather than a line under the field. */
   getHelp: (field: SpecFieldDef) => string;
-  /** enum 선택지 라벨. */
+  /** Labels for enum options. */
   getOptionLabel: (field: SpecFieldDef, option: string) => ReactNode;
   /**
-   * `grid` = 폼(다이얼로그 · 편집 카드 — 숫자 2열). `row` = 속성 카드 행(라벨 왼쪽 · 값 오른쪽, 규칙 36).
+   * `grid` = a form (dialog or edit card, numbers in two columns). `row` = property card rows
+   * (label on the left, value on the right).
    */
   layout?: 'grid' | 'row';
-  /** enum 에 빈 선택지(「—」)를 둔다 — 값이 없어도 되는 칸(개체 속성 = 타입 값의 덮어쓰기). */
+  /**
+   * Adds an empty enum option ("—") for fields that may stay empty (instance properties override
+   * the type values).
+   */
   emptyOption?: ReactNode;
 }
 
-/** 칸 설명 툴팁 — 설명이 없으면 감싸지 않는다. 포커스로는 뜨지 않는다(입력 중 라벨을 가리지 않게). */
+/**
+ * Field description tooltip; no wrapper without a description. Focus does not open it, so it
+ * never hides the label while typing.
+ */
 function Help({ title, children }: { title: string; children: ReactElement }) {
   if (!title) return children;
   return (
@@ -37,13 +44,13 @@ function Help({ title, children }: { title: string; children: ReactElement }) {
 }
 
 /**
- * JSON Schema 유래 동적 폼 필드 (TASK-058C).
+ * Dynamic form fields derived from a JSON Schema.
  *
- * 시각 기준 = Claude Design `DynamicPropertiesForm.dc.html`(J3 시안):
- * 숫자 = 단위 어도먼트 입력(2열), enum = 셀렉트, boolean = 스위치 행(라벨 왼쪽 · 스위치 오른쪽).
- * 스키마 해석은 [`specFieldsOf`](./schemaSpec.ts), 값 변환은
- * `seedSpecValues`/`specsToProperties` — 이 컴포넌트는 렌더만 한다.
- * 선택지 밖의 현재 enum 값은 선택지에 덧붙여 표시한다(저장값 원문 보존).
+ * Numbers are inputs with a unit adornment (two columns), enums are selects, booleans are switch
+ * rows (label on the left, switch on the right). Schema parsing is
+ * [`specFieldsOf`](./schemaSpec.ts) and value conversion `seedSpecValues` / `specsToProperties`;
+ * this component only renders. A current enum value outside the options is appended to them, so
+ * the stored value survives as-is.
  */
 export default function SchemaFields<T extends FieldValues>({
   fields,
@@ -73,7 +80,8 @@ export default function SchemaFields<T extends FieldValues>({
                 slotProps={row ? { input: { 'aria-label': label } } : undefined}
               />
             );
-            // 폼에서는 테마 스위치 행(라벨 왼쪽 · 스위치 오른쪽, 전폭)을 받는다 — Grid 안 inline-flex 로 붙지 않게(F4).
+            // In a form it takes the theme switch row (label left, switch right, full width) so it does not
+            // hug the Grid as inline-flex.
             return row ? toggle : (
               <Help title={help}>
                 <FormControlLabel control={toggle} label={label} sx={{ width: '100%', mx: 0 }} />
@@ -82,7 +90,7 @@ export default function SchemaFields<T extends FieldValues>({
           }
           if (field.kind === 'enum') {
             const options = field.options ?? [];
-            // 저장값이 선택지 밖이어도(레거시/API 유래) 보이고 유지되게 덧붙인다.
+            // Append a stored value outside the options (legacy or API-written) so it stays visible and kept.
             const current = typeof rhf.value === 'string' ? rhf.value : '';
             const withCurrent =
               current && !options.includes(current) ? [...options, current] : options;
@@ -149,7 +157,7 @@ export default function SchemaFields<T extends FieldValues>({
         </CardRow>
       );
     }
-    // 시안 J3: 숫자 필드는 2열 그리드, 셀렉트/스위치는 전폭.
+    // Number fields take a two-column grid; selects and switches take the full width.
     return (
       <Grid key={field.key} size={field.kind === 'number' ? { xs: 12, sm: 6 } : { xs: 12 }}>
         {control_}
