@@ -1,7 +1,7 @@
 import type { Page } from '@playwright/test';
 import { expect, test } from './fixtures';
 import { DEVELOPER_PASS, DEVELOPER_USER, loginAs, rowByName } from './helpers';
-import { createSeries, developerToken, serverUsesFixtureKey, signHex } from './software';
+import { createRelease, createSeries, developerToken, dropSeries, serverUsesFixtureKey, signHex } from './software';
 
 /**
  * Software release registration live-server e2e.
@@ -127,4 +127,49 @@ test('software release registration: a failed signature check is not registered 
   // The input stays, so it can be fixed and retried.
   await expect(dialog.getByLabel('버전')).toHaveValue('1.0.0');
   await dialog.getByRole('button', { name: '취소' }).click();
+});
+
+test('software instance: changing the organization uses the card edit mode and the cancel-save bar', async ({
+  page,
+  request,
+}) => {
+  test.skip(
+    !(await serverUsesFixtureKey(request)),
+    'server not started with the e2e fixture OTA_PUBLIC_KEY; see the file header',
+  );
+  const token = await developerToken(request);
+  const auth = { headers: { Authorization: `Bearer ${token!}` } };
+  const host = 'e2e-edit-host';
+  const seriesId = await createSeries(request, 'e2e-edit-pkg');
+  let instanceId: string | null = null;
+  try {
+    const releaseId = await createRelease(request, seriesId, '1.0.0');
+    const release = (await (await request.get(`/api/v1/sw-releases/${releaseId}`, auth)).json()) as {
+      artifacts: { id: string }[];
+    };
+    const created = await request.post('/api/v1/sw-instances', {
+      ...auth,
+      data: { artifact_id: release.artifacts[0].id, host_name: host, organization_id: null },
+    });
+    expect(created.status(), await created.text()).toBe(201);
+    instanceId = ((await created.json()) as { id: string }).id;
+
+    await page.goto('/master/sw-packages');
+    await page.getByRole('tab', { name: '설치본', exact: true }).click();
+    await page.getByPlaceholder('호스트 · 개체 이름 · 주소로 찾기').fill(host);
+    await page.getByRole('row').filter({ hasText: host }).click();
+    await page.getByTestId('detail-edit').click();
+
+    // Same edit idiom as every other master-data card: the "Editing" chip, no header edit
+    // button while editing, and the save bar with cancel before save.
+    await expect(page.getByTestId('detail-editing')).toBeVisible();
+    await expect(page.getByTestId('detail-edit')).toHaveCount(0);
+    const bar = page.getByTestId('edit-toggle-bar');
+    await expect(bar.getByRole('button')).toHaveText(['취소', '저장']);
+    await bar.getByRole('button', { name: '취소' }).click();
+    await expect(page.getByTestId('detail-editing')).toHaveCount(0);
+  } finally {
+    if (instanceId) await request.delete(`/api/v1/test-support/sw-instances/${instanceId}`, auth);
+    await dropSeries(request, seriesId);
+  }
 });

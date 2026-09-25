@@ -24,6 +24,7 @@ import { HelpOutline, Layers, PlayCircle, PowerOff, StopCircle, WarningAmber } f
 import { SwDrillCard } from './swParts';
 import MasterDetailLayout from '../../components/CrudTable/MasterDetailLayout';
 import MasterDetailShell from '../../components/CrudTable/MasterDetailShell';
+import EditToggleBar from '../../components/master/EditToggleBar';
 import { useCrudResource } from '../../hooks/useCrudResource';
 import { useCrudGridModels } from '../../hooks/useCrudGridModels';
 import { useDebouncedCallback } from '../../hooks/useDebouncedCallback';
@@ -427,6 +428,23 @@ export default function SwInstancesPanel({ scope, onDrill }: SwPanelProps) {
                     />
                   }
                   subtitle={selected.host_address ?? undefined}
+                  editing={orgEdit !== null}
+                  footer={
+                    orgEdit !== null ? (
+                      <EditToggleBar
+                        onCancel={() => setOrgEdit(null)}
+                        onSave={() => {
+                          setBusy(true);
+                          void crud
+                            .update(selected.id, orgChangeBody(selected, orgEdit || null))
+                            .then(() => setOrgEdit(null))
+                            .catch((e: Error) => setNotice({ tone: 'error', text: e.message }))
+                            .finally(() => setBusy(false));
+                        }}
+                        saving={busy}
+                      />
+                    ) : undefined
+                  }
                   onEdit={
                     // Inherited rows cannot be edited; the server rejects it too.
                     canOperate && !selected.organization_inherited
@@ -451,6 +469,14 @@ export default function SwInstancesPanel({ scope, onDrill }: SwPanelProps) {
                       ) : (
                         selected.organization_name ?? null
                       ),
+                      editor:
+                        orgEdit !== null ? (
+                          <OrganizationSelect
+                            organizations={organizations}
+                            value={orgEdit || null}
+                            onChange={(value) => setOrgEdit(value ?? '')}
+                          />
+                        ) : undefined,
                     },
                     { label: t('software.package'), value: selected.package_name },
                     { label: t('swPackages.columns.version'), value: selected.release_version },
@@ -485,34 +511,6 @@ export default function SwInstancesPanel({ scope, onDrill }: SwPanelProps) {
                     >
                       {notice.text}
                     </Alert>
-                  )}
-
-                  {orgEdit !== null && (
-                    <Stack direction="row" spacing={1} sx={{ alignItems: 'flex-start', mb: 2 }}>
-                      <Box sx={{ flex: 1 }}>
-                        <OrganizationSelect
-                          organizations={organizations}
-                          value={orgEdit || null}
-                          onChange={(value) => setOrgEdit(value ?? '')}
-                        />
-                      </Box>
-                      <Button
-                        variant="contained"
-                        onClick={() => {
-                          setBusy(true);
-                          void crud
-                            .update(selected.id, orgChangeBody(selected, orgEdit || null))
-                            .then(() => setOrgEdit(null))
-                            .catch((e: Error) => setNotice({ tone: 'error', text: e.message }))
-                            .finally(() => setBusy(false));
-                        }}
-                      >
-                        {t('common:action.save')}
-                      </Button>
-                      <Button variant="outlined" color="inherit" onClick={() => setOrgEdit(null)}>
-                        {t('common:action.cancel')}
-                      </Button>
-                    </Stack>
                   )}
 
                   <Typography variant="subtitle2" sx={{ mb: 1.25 }}>
