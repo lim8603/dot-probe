@@ -98,3 +98,9 @@ Master 가 「아키텍처상 통신 프로토콜들이 기능에 맞게 매칭�
 ## 처리 결과
 
 <!-- Master 권한자가 처리 후 기록 -->
+
+- **A1 · A2 · A3 (#214)** — `f90df505` · `e079cdd8` · `1ca6b23d`. 테스트로 실패를 먼저 확인한 뒤 고쳤다.
+- **B1 (#215)** — `c0484191`. `FLEET_GRPC_ADDR` · `FLEET_HTTP_ADDR` 를 추가했다(기본값은 루프백 그대로). 잘못된 값을 주면 변수 이름을 담은 오류로 기동을 거절한다. 단위 테스트 3.
+- **B2 (#215)** — `2686e4f2`. 로컬 스택에서 Solution 에는 `FLEET_GRPC_URL`, Fleet 에는 `FLEET_SOLUTION_SIGNAL_ADDR` 를 넣었고, mTLS 일 때는 양쪽에 클라이언트 인증서를 준다. mTLS 스택을 실제로 띄워 `POST /solutions/{id}/sync-fleet` 이 Fleet 까지 가는 것을 확인했다(`applied=true added=2`). Fleet→Solution 신호는 설정과 인증서까지만 확인했다. 제안의 「e2e 한 경로」는 Playwright e2e 가 Fleet 을 띄우지 않고 WS 를 가로채는 구조라서 넣지 않고, 로컬 스택 실행 확인으로 대신했다.
+- 독립 리뷰 요청 = `members/sage/requests/REQ-001`.
+- D1 ~ D5 = Master 논의 대기.
