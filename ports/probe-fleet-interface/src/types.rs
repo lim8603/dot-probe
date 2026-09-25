@@ -90,6 +90,54 @@ pub mod capability {
     /// [`Grain::Ability`] capability.
     pub const MULTI_ROBOT_COUPLING: &str = "multi_robot_coupling";
 
+    /// Capabilities only the conduit channel carries: the VDA5050 ceiling.
+    pub const CONDUIT_TIER: &[&str] = &[FULL_FIDELITY_STATE, DAG_EXECUTION, MULTI_ROBOT_COUPLING];
+
+    // ── channels (PROP-003 D3) ───────────────────────────────────────
+    // The wire a robot speaks, declared like any other capability. The fleet
+    // connects a robot through the richest channel it declares, and the channel
+    // caps what the robot can exercise.
+
+    /// The robot speaks VDA5050, the compatibility floor (ADR-052 D1). A
+    /// [`Grain::Fidelity`] capability.
+    pub const VDA5050: &str = "vda5050";
+    /// The robot speaks conduit, the full-fidelity channel (ADR-052, ADR-053).
+    /// A [`Grain::Fidelity`] capability; declaring it unlocks [`CONDUIT_TIER`].
+    pub const CONDUIT: &str = "conduit";
+
+    /// A declared channel.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+    pub enum Channel {
+        /// [`CONDUIT`].
+        Conduit,
+        /// [`VDA5050`].
+        Vda5050,
+    }
+
+    /// The channel a robot is connected through: the richest one it declares.
+    #[must_use]
+    pub fn declared_channel(caps: &super::Capabilities) -> Option<Channel> {
+        if caps.has(CONDUIT) {
+            Some(Channel::Conduit)
+        } else if caps.has(VDA5050) {
+            Some(Channel::Vda5050)
+        } else {
+            None
+        }
+    }
+
+    /// `caps` limited to what its channel can carry: without [`CONDUIT`] the
+    /// conduit tier is dropped, whatever else the declaration says.
+    #[must_use]
+    pub fn within_channel(mut caps: super::Capabilities) -> super::Capabilities {
+        if !caps.has(CONDUIT) {
+            for id in CONDUIT_TIER {
+                caps.remove(id);
+            }
+        }
+        caps
+    }
+
     // ── Catalogue (ADR-038) ─────────────────────────────────────────
 
     /// Which grain of thing a capability is (ADR-052 §5). Splitting it keeps
@@ -161,6 +209,9 @@ pub mod capability {
         def(FULL_FIDELITY_STATE, Grain::Fidelity, true, false),
         def(DAG_EXECUTION, Grain::Ability, true, false),
         def(MULTI_ROBOT_COUPLING, Grain::Ability, true, false),
+        // channels (PROP-003 D3)
+        def(VDA5050, Grain::Fidelity, true, false),
+        def(CONDUIT, Grain::Fidelity, true, false),
     ];
 
     const fn def(id: &'static str, grain: Grain, robot: bool, equipment: bool) -> CapabilityDef {
@@ -242,6 +293,12 @@ impl Capabilities {
     #[must_use]
     pub fn has(&self, id: &str) -> bool {
         self.entries.contains(id)
+    }
+
+    /// Remove a capability and its parameter; `true` if it was present.
+    pub fn remove(&mut self, id: &str) -> bool {
+        self.parameters.remove(id);
+        self.entries.remove(id)
     }
 
     /// Get the parameter for a capability, if any.
@@ -608,6 +665,54 @@ mod tests {
             let json = serde_json::to_string(int).unwrap();
             let parsed: Interrupt = serde_json::from_str(&json).unwrap();
             assert_eq!(&parsed, int);
+        }
+    }
+
+    // ── Channels (PROP-003 D3) ──────────────────────────────────────
+
+    fn caps(ids: &[&str]) -> Capabilities {
+        let mut c = Capabilities::new();
+        for id in ids {
+            c.add(*id);
+        }
+        c
+    }
+
+    #[test]
+    fn a_robot_is_connected_through_the_richest_channel_it_declares() {
+        use capability::{CONDUIT, Channel, VDA5050, declared_channel};
+        assert_eq!(
+            declared_channel(&caps(&[VDA5050, CONDUIT])),
+            Some(Channel::Conduit)
+        );
+        assert_eq!(declared_channel(&caps(&[VDA5050])), Some(Channel::Vda5050));
+        assert_eq!(declared_channel(&caps(&[capability::NAVIGATION])), None);
+    }
+
+    #[test]
+    fn the_conduit_tier_needs_the_conduit_channel() {
+        use capability::{CONDUIT, DAG_EXECUTION, NAVIGATION, VDA5050, within_channel};
+        let over_vda = within_channel(caps(&[VDA5050, NAVIGATION, DAG_EXECUTION]));
+        assert!(over_vda.has(NAVIGATION));
+        assert!(
+            !over_vda.has(DAG_EXECUTION),
+            "VDA5050 cannot carry a task DAG"
+        );
+        let undeclared = within_channel(caps(&[NAVIGATION, DAG_EXECUTION]));
+        assert!(
+            !undeclared.has(DAG_EXECUTION),
+            "no channel, no conduit tier"
+        );
+        let over_conduit = within_channel(caps(&[CONDUIT, DAG_EXECUTION]));
+        assert!(over_conduit.has(DAG_EXECUTION));
+    }
+
+    #[test]
+    fn channels_are_declarable_on_robots_only() {
+        use capability::{CONDUIT, Subject, VDA5050, is_declarable};
+        for id in [VDA5050, CONDUIT] {
+            assert!(is_declarable(id, Subject::Robot));
+            assert!(!is_declarable(id, Subject::Equipment));
         }
     }
 }

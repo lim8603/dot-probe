@@ -51,7 +51,7 @@ use probe_fleet_server::host_queue::QueuedHost;
 use probe_fleet_server::mission::{Mission, MissionSpec};
 use probe_fleet_server::persist::{RecoveryPolicy, SqlitePersist};
 use probe_fleet_server::runtime::FleetRuntime;
-use probe_fleet_server::serve::{ServerCommand, serve, spawn_fleet_loop};
+use probe_fleet_server::serve::{ConduitConnector, ServerCommand, serve, spawn_fleet_loop};
 use probe_fleet_server::session::RobotSession;
 use probe_fleet_server::task::{Task, TaskDag};
 use probe_fleet_server::ws_auth::WsAuth;
@@ -402,8 +402,10 @@ fn broker_dial_addr(listen: std::net::SocketAddr) -> std::net::SocketAddr {
     std::net::SocketAddr::new(ip, listen.port())
 }
 
-/// The robot ids the fleet expects over conduit MQTT, from `CONDUIT_MQTT_ROBOTS`
-/// (comma-separated UUIDs). Unset/empty = none.
+/// Development override: robot ids to connect over conduit MQTT without a roster
+/// declaring them, from `CONDUIT_MQTT_ROBOTS` (comma-separated UUIDs). Unset/empty =
+/// none. The regular source is the roster: a robot that declares the `conduit`
+/// channel is connected by its master-data id (PROP-003 D3).
 fn conduit_robot_ids() -> Result<Vec<Uuid>, Box<dyn std::error::Error + Send + Sync>> {
     let Ok(raw) = std::env::var("CONDUIT_MQTT_ROBOTS") else {
         return Ok(Vec::new());
@@ -421,15 +423,17 @@ fn conduit_robot_ids() -> Result<Vec<Uuid>, Box<dyn std::error::Error + Send + S
         .collect()
 }
 
-/// Start the embedded conduit broker (if configured) and register each conduit
-/// MQTT robot as a [`RobotSession`], the same seam the stub robots use, so the
-/// scheduler allocates to it and the tick folds in its reports across a real broker
-/// (ADR-053). A no-op when `CONDUIT_MQTT_LISTEN` is unset.
+/// Start the embedded conduit broker (if configured) and return the connector
+/// that opens a conduit channel to one robot through it — what the gRPC layer uses
+/// for robots whose roster declares `conduit`. Robots named by the
+/// `CONDUIT_MQTT_ROBOTS` override are connected here and registered as a
+/// [`RobotSession`], the same seam the stub robots use (ADR-053). `None` when
+/// `CONDUIT_MQTT_LISTEN` is unset.
 fn wire_conduit_robots(
     runtime: &mut FleetRuntime,
-) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+) -> Result<Option<ConduitConnector>, Box<dyn std::error::Error + Send + Sync>> {
     let Some((broker, tls_on)) = start_conduit_broker()? else {
-        return Ok(());
+        return Ok(None);
     };
     // The fleet's own adapter dials its embedded broker as a client; under mTLS it
     // must present a client cert too (the broker requires one, ADR-053).
@@ -448,7 +452,7 @@ fn wire_conduit_robots(
     } else {
         None
     };
-    for (i, robot_id) in conduit_robot_ids()?.into_iter().enumerate() {
+    let connector: ConduitConnector = Arc::new(move |robot_id| {
         let adapter = match &client_cfg {
             Some(cfg) => MqttConduitAdapter::connect_mtls(
                 broker.ip().to_string(),
@@ -465,15 +469,19 @@ fn wire_conduit_robots(
             ),
         }
         .map_err(|e| format!("conduit robot {robot_id}: {e}"))?;
-        let session = RobotSession::new(Box::new(adapter))
-            .with_serial_number(format!("CONDUIT-{:02}", i + 1));
+        Ok(Box::new(adapter) as Box<dyn probe_fleet_interface::FleetInterfacePort>)
+    });
+    for (i, robot_id) in conduit_robot_ids()?.into_iter().enumerate() {
+        let adapter = connector(robot_id)?;
+        let session =
+            RobotSession::new(adapter).with_serial_number(format!("CONDUIT-{:02}", i + 1));
         runtime.register_robot(session);
         println!(
             "conduit robot {robot_id} (CONDUIT-{:02}) connected via broker {broker}",
             i + 1
         );
     }
-    Ok(())
+    Ok(Some(connector))
 }
 
 /// Register `FLEET_STUB_ROBOTS` in-process stub robots (default 0).
@@ -792,7 +800,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     // Conduit MQTT robots (ADR-053): out-of-process robots that reach the fleet
     // through the embedded broker. Off unless `CONDUIT_MQTT_LISTEN` names a broker to
     // embed.
-    wire_conduit_robots(&mut runtime)?;
+    let conduit = wire_conduit_robots(&mut runtime)?;
 
     // Restart recovery (ADR-051): reload what a prior process persisted, before
     // order intake so a reloaded order is present on re-sync.
@@ -833,13 +841,16 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let (recorder, rewind_dir, retention) = rewind_recorder(segment_secs)?;
     let ops_index = ops_history_index(rewind_dir.as_deref(), retention.as_ref());
 
-    let handle = spawn_fleet_loop(
+    let mut handle = spawn_fleet_loop(
         runtime,
         Duration::from_millis(probe_fleet_server::DEFAULT_TICK_DT_MS),
         event_stream.clone(),
         recorder,
         ops_index,
     );
+    if let Some(connector) = conduit {
+        handle = handle.with_conduit(connector);
+    }
 
     // Demo patrol: only meaningful on top of a world; without a graph there is
     // nothing to route through.

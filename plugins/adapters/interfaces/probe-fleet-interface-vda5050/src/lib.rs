@@ -33,13 +33,10 @@ pub use types::{
 /// full-fidelity sibling adapter, carries all three; that difference is what the
 /// fleet's `recovery_policy_for` keys on.
 ///
-/// Nothing reads this constant yet: the fleet gates rich features on the
-/// capabilities a robot declares, not on this list.
-pub const VDA5050_CEILING: &[&str] = &[
-    probe_fleet_interface::capability::FULL_FIDELITY_STATE,
-    probe_fleet_interface::capability::DAG_EXECUTION,
-    probe_fleet_interface::capability::MULTI_ROBOT_COUPLING,
-];
+/// The catalogue's [`CONDUIT_TIER`](probe_fleet_interface::capability::CONDUIT_TIER):
+/// the fleet drops these from any robot that does not declare the `conduit`
+/// channel (`capability::within_channel`).
+pub const VDA5050_CEILING: &[&str] = probe_fleet_interface::capability::CONDUIT_TIER;
 
 #[cfg(test)]
 mod ceiling_tests {

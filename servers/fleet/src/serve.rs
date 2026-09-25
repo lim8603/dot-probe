@@ -126,6 +126,18 @@ pub enum ServerCommand {
         /// Replies whether a held update was found and released, or an error.
         reply: oneshot::Sender<Result<bool, String>>,
     },
+    /// Declared channels no registered robot answers for yet (PROP-003 D3).
+    UnconnectedChannels {
+        /// Reply channel.
+        reply: oneshot::Sender<Vec<crate::runtime::ChannelRequest>>,
+    },
+    /// Register a robot session the serve layer connected from a declared channel.
+    RegisterRobot {
+        /// The connected session, already carrying its serial.
+        session: Box<crate::session::RobotSession>,
+        /// Acknowledged once registered.
+        reply: oneshot::Sender<()>,
+    },
     /// Query a snapshot of fleet status.
     Status {
         /// Reply channel.
@@ -172,6 +184,26 @@ pub struct FleetServerHandle {
     pub commands: mpsc::Sender<ServerCommand>,
     /// Fanout source (subscribe per client).
     pub updates: broadcast::Sender<FleetUpdate>,
+    /// Connects a robot that declares the `conduit` channel; `None` when this
+    /// fleet runs no conduit broker.
+    pub conduit: Option<ConduitConnector>,
+}
+
+/// Opens a conduit channel to one robot, addressed by its master-data id
+/// (PROP-003 D3). Blocking: the gRPC layer calls it off the async runtime.
+pub type ConduitConnector = Arc<
+    dyn Fn(Uuid) -> Result<Box<dyn probe_fleet_interface::FleetInterfacePort>, String>
+        + Send
+        + Sync,
+>;
+
+impl FleetServerHandle {
+    /// Let roster declarations of the `conduit` channel connect through `connector`.
+    #[must_use]
+    pub fn with_conduit(mut self, connector: ConduitConnector) -> Self {
+        self.conduit = Some(connector);
+        self
+    }
 }
 
 /// Spawn the tick task that owns `runtime`, applying queued commands before each
@@ -351,6 +383,7 @@ pub fn spawn_fleet_loop(
     FleetServerHandle {
         commands: cmd_tx,
         updates: upd_tx,
+        conduit: None,
     }
 }
 
@@ -608,6 +641,13 @@ async fn apply_command(runtime: &mut FleetRuntime, command: ServerCommand) {
             reply,
         } => {
             let _ = reply.send(runtime.complete_software_update(&robot_serial, &release_id));
+        }
+        ServerCommand::UnconnectedChannels { reply } => {
+            let _ = reply.send(runtime.unconnected_channels());
+        }
+        ServerCommand::RegisterRobot { session, reply } => {
+            runtime.register_robot(*session);
+            let _ = reply.send(());
         }
         ServerCommand::Status { reply } => {
             let missions = runtime
@@ -1082,6 +1122,7 @@ fn proto_cancel_kind(kind: Option<probe_host_interface::HostCancelKind>) -> i32 
 /// gRPC `FleetService` backed by the command channel.
 pub struct FleetGrpc {
     commands: mpsc::Sender<ServerCommand>,
+    conduit: Option<ConduitConnector>,
 }
 
 impl FleetGrpc {
@@ -1090,8 +1131,11 @@ impl FleetGrpc {
         clippy::must_use_candidate,
         reason = "FleetServiceServer is already #[must_use]; adding it here triggers double_must_use"
     )]
-    pub fn server(commands: mpsc::Sender<ServerCommand>) -> FleetServiceServer<Self> {
-        FleetServiceServer::new(Self { commands })
+    pub fn server(
+        commands: mpsc::Sender<ServerCommand>,
+        conduit: Option<ConduitConnector>,
+    ) -> FleetServiceServer<Self> {
+        FleetServiceServer::new(Self { commands, conduit })
     }
 
     /// The one path a roster takes into the fleet, whichever RPC carried it
@@ -1115,6 +1159,69 @@ impl FleetGrpc {
             .map_err(|_| Status::unavailable("fleet loop is not running"))?;
         rx.await
             .map_err(|_| Status::unavailable("fleet loop is not running"))
+    }
+
+    /// Connect the robots a roster declares a channel for but the fleet has no
+    /// session with yet, and register them under their serial (PROP-003 D3).
+    /// Returns how many connected. A robot that cannot connect stays declared and
+    /// is tried again on the next roster.
+    async fn connect_declared_channels(&self) -> Result<usize, Status> {
+        use probe_fleet_interface::capability::Channel;
+
+        let (tx, rx) = oneshot::channel();
+        self.commands
+            .send(ServerCommand::UnconnectedChannels { reply: tx })
+            .await
+            .map_err(|_| Status::unavailable("fleet loop is not running"))?;
+        let requests = rx
+            .await
+            .map_err(|_| Status::unavailable("fleet loop is not running"))?;
+
+        let mut connected = 0;
+        for request in requests {
+            let robot = request.serial_number.clone();
+            match (request.channel, &self.conduit) {
+                (Channel::Conduit, Some(connector)) => {
+                    let connector = Arc::clone(connector);
+                    let id = request.robot_id;
+                    let adapter = tokio::task::spawn_blocking(move || connector(id))
+                        .await
+                        .map_err(|e| Status::internal(format!("conduit connect task: {e}")))?;
+                    let adapter = match adapter {
+                        Ok(adapter) => adapter,
+                        Err(e) => {
+                            tracing::warn!(%robot, error = %e, "could not open the conduit channel");
+                            continue;
+                        }
+                    };
+                    let session = crate::session::RobotSession::new(adapter)
+                        .with_serial_number(request.serial_number);
+                    let (tx, rx) = oneshot::channel();
+                    self.commands
+                        .send(ServerCommand::RegisterRobot {
+                            session: Box::new(session),
+                            reply: tx,
+                        })
+                        .await
+                        .map_err(|_| Status::unavailable("fleet loop is not running"))?;
+                    rx.await
+                        .map_err(|_| Status::unavailable("fleet loop is not running"))?;
+                    tracing::info!(%robot, robot_id = %id, "connected over conduit from the roster");
+                    connected += 1;
+                }
+                (Channel::Conduit, None) => tracing::warn!(
+                    %robot,
+                    "declares the conduit channel, but this fleet runs no conduit broker \
+                     (CONDUIT_MQTT_LISTEN) — the robot stays declared and unconnected"
+                ),
+                (Channel::Vda5050, _) => tracing::warn!(
+                    %robot,
+                    "declares the vda5050 channel, which has no MQTT wiring yet (ADR-052 D1: \
+                     the first VDA5050 robot is the trigger) — the robot stays unconnected"
+                ),
+            }
+        }
+        Ok(connected)
     }
 
     /// Deliver the job template snapshot to the tick task — the same one-path
@@ -1198,6 +1305,8 @@ fn roster_from_configs(
         }
         roster.push(crate::runtime::RobotDeclaration {
             serial_number: config.serial_number,
+            // An id that is not a UUID addresses nothing; the robot stays declared.
+            robot_id: uuid::Uuid::parse_str(&config.robot_id).ok(),
             capabilities,
         });
     }
@@ -1345,13 +1454,14 @@ impl FleetService for FleetGrpc {
         let outcome = self
             .sync_robots(req.solution_id.clone(), roster, None)
             .await?;
+        let connected = self.connect_declared_channels().await?;
         self.sync_templates(templates).await?;
         self.sync_payload_deadlines(payload_deadlines).await?;
         self.sync_overrides(overrides).await?;
 
         tracing::info!(
             solution = %req.solution_id,
-            applied = outcome.reached,
+            applied = outcome.reached + connected,
             templates = template_count,
             payloads = payload_count,
             overrides = override_count,
@@ -1417,6 +1527,7 @@ impl FleetService for FleetGrpc {
                         hash,
                     )
                     .await?;
+                let connected = self.connect_declared_channels().await?;
 
                 tracing::info!(
                     fleet = %req.fleet_id,
@@ -1424,7 +1535,7 @@ impl FleetService for FleetGrpc {
                     added = outcome.added,
                     updated = outcome.updated,
                     removed = outcome.removed,
-                    reached = outcome.reached,
+                    reached = outcome.reached + connected,
                     deferred = outcome.deferred,
                     "SyncFleet robots"
                 );
@@ -2544,7 +2655,10 @@ pub async fn serve(
     }
 
     let grpc = builder
-        .add_service(FleetGrpc::server(handle.commands.clone()))
+        .add_service(FleetGrpc::server(
+            handle.commands.clone(),
+            handle.conduit.clone(),
+        ))
         .add_service(OrderGrpc::server(order_host))
         .serve(grpc_addr);
 
@@ -3040,6 +3154,7 @@ mod tests {
         let handle = spawn_fleet_loop(runtime(), Duration::from_millis(20), None, None, None);
         let grpc = FleetGrpc {
             commands: handle.commands.clone(),
+            conduit: None,
         };
         let err = grpc
             .sync_fleet(Request::new(sync_request(
@@ -3058,6 +3173,7 @@ mod tests {
         let handle = spawn_fleet_loop(runtime(), Duration::from_millis(20), None, None, None);
         let grpc = FleetGrpc {
             commands: handle.commands.clone(),
+            conduit: None,
         };
         let err = grpc
             .sync_fleet(Request::new(sync_request(ProtoApplyMode::ApplyDrain, None)))
@@ -3073,6 +3189,7 @@ mod tests {
         let handle = spawn_fleet_loop(runtime(), Duration::from_millis(20), None, None, None);
         let grpc = FleetGrpc {
             commands: handle.commands.clone(),
+            conduit: None,
         };
         let mut req = sync_request(
             ProtoApplyMode::ApplyDrain,
@@ -3094,6 +3211,7 @@ mod tests {
         let handle = spawn_fleet_loop(runtime(), Duration::from_millis(20), None, None, None);
         let grpc = FleetGrpc {
             commands: handle.commands.clone(),
+            conduit: None,
         };
         let err = grpc
             .sync_fleet(Request::new(sync_request(
@@ -3172,6 +3290,7 @@ mod tests {
         let handle = spawn_fleet_loop(runtime(), Duration::from_millis(20), None, None, None);
         let grpc = FleetGrpc {
             commands: handle.commands.clone(),
+            conduit: None,
         };
         grpc.init_fleet(Request::new(init_with_overrides(vec![
             ("equipment", "EQ1", false),
@@ -3235,6 +3354,7 @@ mod tests {
         let handle = spawn_fleet_loop(runtime(), Duration::from_millis(20), None, None, None);
         let grpc = FleetGrpc {
             commands: handle.commands.clone(),
+            conduit: None,
         };
         assert!(applied(&grpc, template_set("N-1")).await, "first delivery");
         assert!(
@@ -3249,6 +3369,7 @@ mod tests {
         let handle = spawn_fleet_loop(runtime(), Duration::from_millis(20), None, None, None);
         let grpc = FleetGrpc {
             commands: handle.commands.clone(),
+            conduit: None,
         };
         assert!(applied(&grpc, deadline_set(60)).await, "first delivery");
         assert!(!applied(&grpc, deadline_set(60)).await, "same set again");
@@ -3262,6 +3383,7 @@ mod tests {
         let handle = spawn_fleet_loop(runtime(), Duration::from_millis(20), None, None, None);
         let grpc = FleetGrpc {
             commands: handle.commands.clone(),
+            conduit: None,
         };
         let mut init = init_with_overrides(Vec::new());
         let (ProtoSnapshot::JobTemplates(templates), ProtoSnapshot::Payloads(payloads)) =
@@ -3277,6 +3399,83 @@ mod tests {
         assert!(!applied(&grpc, deadline_set(60)).await);
     }
 
+    // ── Robots connected from their declared channel (PROP-003 D3) ───────────
+
+    async fn robot_ids(grpc: &FleetGrpc) -> Vec<uuid::Uuid> {
+        let (tx, rx) = oneshot::channel();
+        grpc.commands
+            .send(ServerCommand::Status { reply: tx })
+            .await
+            .expect("loop");
+        rx.await
+            .expect("reply")
+            .robots
+            .iter()
+            .map(|r| r.robot_id)
+            .collect()
+    }
+
+    fn conduit_roster(robot_id: uuid::Uuid) -> SyncFleetRequest {
+        sync_request(
+            ProtoApplyMode::ApplyDrain,
+            Some(ProtoSnapshot::Robots(RobotRoster {
+                robots: vec![RobotConfig {
+                    robot_id: robot_id.to_string(),
+                    serial_number: "R-7".to_string(),
+                    manufacturer: String::new(),
+                    capabilities: vec!["conduit".to_string(), "navigation".to_string()],
+                    capability_params: std::collections::HashMap::new(),
+                }],
+            })),
+        )
+    }
+
+    /// A robot that declares `conduit` is connected and registered under its
+    /// serial by the roster alone, once, without an env list naming it.
+    #[tokio::test]
+    async fn a_declared_conduit_robot_is_connected_from_the_roster() {
+        use probe_fleet_interface_stub::{StubAdapter, StubAdapterConfig};
+        let handle = spawn_fleet_loop(runtime(), Duration::from_millis(20), None, None, None);
+        let connector: ConduitConnector = Arc::new(|robot_id| {
+            Ok(Box::new(StubAdapter::new(StubAdapterConfig::new(
+                robot_id,
+                probe_fleet_interface::Capabilities::new(),
+                1,
+            )))
+                as Box<dyn probe_fleet_interface::FleetInterfacePort>)
+        });
+        let grpc = FleetGrpc {
+            commands: handle.commands.clone(),
+            conduit: Some(connector),
+        };
+        let id = uuid::Uuid::new_v4();
+        assert!(robot_ids(&grpc).await.is_empty());
+
+        grpc.sync_fleet(Request::new(conduit_roster(id)))
+            .await
+            .expect("sync ok");
+        assert_eq!(robot_ids(&grpc).await, [id]);
+
+        let mut again = conduit_roster(id);
+        again.snapshot_hash = "h2".to_string();
+        grpc.sync_fleet(Request::new(again)).await.expect("sync ok");
+        assert_eq!(robot_ids(&grpc).await, [id], "connected once, not per sync");
+    }
+
+    /// Without a conduit broker the declaration stands but nothing connects.
+    #[tokio::test]
+    async fn a_conduit_robot_waits_when_the_fleet_has_no_broker() {
+        let handle = spawn_fleet_loop(runtime(), Duration::from_millis(20), None, None, None);
+        let grpc = FleetGrpc {
+            commands: handle.commands.clone(),
+            conduit: None,
+        };
+        grpc.sync_fleet(Request::new(conduit_roster(uuid::Uuid::new_v4())))
+            .await
+            .expect("the roster is still accepted");
+        assert!(robot_ids(&grpc).await.is_empty());
+    }
+
     /// A snapshot replacement, not a delta: a row missing from the list is
     /// **removed**, and removing it returns the object to its design value (which
     /// is why there is no separate "revert" verb).
@@ -3285,6 +3484,7 @@ mod tests {
         let handle = spawn_fleet_loop(runtime(), Duration::from_millis(20), None, None, None);
         let grpc = FleetGrpc {
             commands: handle.commands.clone(),
+            conduit: None,
         };
 
         let first = grpc
@@ -3329,6 +3529,7 @@ mod tests {
         let handle = spawn_fleet_loop(runtime(), Duration::from_millis(20), None, None, None);
         let grpc = FleetGrpc {
             commands: handle.commands.clone(),
+            conduit: None,
         };
         let applied = grpc
             .sync_fleet(Request::new(override_sync(vec![
@@ -3357,6 +3558,7 @@ mod tests {
         let handle = spawn_fleet_loop(runtime(), Duration::from_millis(20), None, None, None);
         let grpc = FleetGrpc {
             commands: handle.commands.clone(),
+            conduit: None,
         };
         let mut req = override_sync(vec![("link", "L1", false)]);
         req.apply_mode = ProtoApplyMode::ApplyQuiesce as i32;
@@ -3375,6 +3577,7 @@ mod tests {
         let handle = spawn_fleet_loop(runtime(), Duration::from_millis(20), None, None, None);
         let grpc = FleetGrpc {
             commands: handle.commands.clone(),
+            conduit: None,
         };
         let request = || {
             Request::new(sync_request(

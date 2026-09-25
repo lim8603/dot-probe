@@ -35,6 +35,7 @@ use tokio::time::MissedTickBehavior;
 use uuid::Uuid;
 
 use probe_event::EventLog;
+use probe_fleet_interface::capability::{self, Channel};
 use probe_fleet_interface::{Capabilities, Interrupt, RobotFaultState, RobotTaskEvent, TaskSpec};
 use probe_orchestration::{PlannerPort, SchedulerPort, TrafficPort};
 
@@ -300,6 +301,8 @@ struct OwnedRoster {
     /// next sync then carries everything.
     hash: Option<String>,
     declarations: HashMap<String, Capabilities>,
+    /// Serial → master-data robot id, for the robots the roster names one for.
+    ids: HashMap<String, Uuid>,
 }
 
 /// One robot's commissioned identity, as `InitFleet` delivers it (ADR-038).
@@ -307,8 +310,24 @@ struct OwnedRoster {
 pub struct RobotDeclaration {
     /// Master-data serial — the join key to a registered robot.
     pub serial_number: String,
+    /// Master-data id of the robot instance: what a channel the fleet connects
+    /// addresses the robot by (the conduit topic key). `None` = not addressable.
+    pub robot_id: Option<Uuid>,
     /// What the operator declared this robot can do.
     pub capabilities: Capabilities,
+}
+
+/// A declared channel with no registered robot behind it yet (PROP-003 D3). The
+/// serve layer connects it and registers the session; the runtime never blocks
+/// on a connect.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ChannelRequest {
+    /// The serial the session registers under, so the declaration reaches it.
+    pub serial_number: String,
+    /// The robot's master-data id.
+    pub robot_id: Uuid,
+    /// The richest channel the robot declares.
+    pub channel: Channel,
 }
 
 /// What a roster snapshot did to the fleet's commissioned truth (ADR-039).
@@ -420,17 +439,23 @@ impl FleetRuntime {
         }
 
         let mut next: HashMap<String, Capabilities> = HashMap::with_capacity(roster.len());
+        let mut next_ids: HashMap<String, Uuid> = HashMap::new();
         let mut outcome = RosterOutcome {
             applied: true,
             ..RosterOutcome::default()
         };
         for declaration in roster {
+            // The channel caps what the declaration can grant (PROP-003 D3).
+            let capabilities = capability::within_channel(declaration.capabilities);
             match previous.declarations.get(&declaration.serial_number) {
-                Some(before) if *before == declaration.capabilities => {}
+                Some(before) if *before == capabilities => {}
                 Some(_) => outcome.updated += 1,
                 None => outcome.added += 1,
             }
-            next.insert(declaration.serial_number, declaration.capabilities);
+            if let Some(id) = declaration.robot_id {
+                next_ids.insert(declaration.serial_number.clone(), id);
+            }
+            next.insert(declaration.serial_number, capabilities);
         }
         outcome.removed = previous
             .declarations
@@ -438,6 +463,7 @@ impl FleetRuntime {
             .filter(|serial| !next.contains_key(*serial))
             .count();
         previous.declarations = next;
+        previous.ids = next_ids;
         previous.hash = hash.map(str::to_owned);
 
         // A serial that left the roster is no longer that solution's to
@@ -467,6 +493,38 @@ impl FleetRuntime {
 
         outcome.deferred = self.active_mission_count();
         outcome
+    }
+
+    /// Declared channels no registered robot answers for yet — what the serve
+    /// layer should connect (PROP-003 D3). A robot declared without an id cannot
+    /// be addressed and is left out.
+    #[must_use]
+    pub fn unconnected_channels(&self) -> Vec<ChannelRequest> {
+        let mut out: Vec<ChannelRequest> = Vec::new();
+        for roster in self.rosters.values() {
+            for (serial, caps) in &roster.declarations {
+                let (Some(channel), Some(&robot_id)) =
+                    (capability::declared_channel(caps), roster.ids.get(serial))
+                else {
+                    continue;
+                };
+                // By serial, or by id: a robot the env override registered under
+                // another serial is already on its channel, and a second one would
+                // take over its broker session.
+                let registered = self.handles.iter().any(|h| {
+                    h.serial_number.as_deref() == Some(serial.as_str()) || h.robot_id == robot_id
+                });
+                if registered || out.iter().any(|r| &r.serial_number == serial) {
+                    continue;
+                }
+                out.push(ChannelRequest {
+                    serial_number: serial.clone(),
+                    robot_id,
+                    channel,
+                });
+            }
+        }
+        out
     }
 
     /// Missions still running — under `DRAIN` these finish on the roster the
@@ -1155,6 +1213,7 @@ mod tests {
             caps.add(capability::LOAD_HANDLING);
             vec![RobotDeclaration {
                 serial_number: "SIM-01".to_string(),
+                robot_id: None,
                 capabilities: caps,
             }]
         };
@@ -1199,6 +1258,94 @@ mod tests {
         );
     }
 
+    fn declare(serial: &str, robot_id: Option<Uuid>, ids: &[&str]) -> Vec<RobotDeclaration> {
+        let mut capabilities = Capabilities::new();
+        for id in ids {
+            capabilities.add(*id);
+        }
+        vec![RobotDeclaration {
+            serial_number: serial.to_string(),
+            robot_id,
+            capabilities,
+        }]
+    }
+
+    /// The declared channel caps what the declaration grants (PROP-003 D3).
+    #[tokio::test]
+    async fn a_robot_without_the_conduit_channel_does_not_get_the_conduit_tier() {
+        let mut runtime = runtime();
+        let adapter = StubAdapter::new(StubAdapterConfig::new(Uuid::new_v4(), nav_caps(), 1));
+        runtime.register_robot(RobotSession::new(Box::new(adapter)).with_serial_number("SIM-01"));
+
+        let over_vda = [capability::VDA5050, capability::DAG_EXECUTION];
+        runtime.apply_robot_roster("sol-1", declare("SIM-01", None, &over_vda), None);
+        assert!(
+            !runtime.handles[0]
+                .capabilities
+                .has(capability::DAG_EXECUTION)
+        );
+
+        let over_conduit = [capability::CONDUIT, capability::DAG_EXECUTION];
+        runtime.apply_robot_roster("sol-1", declare("SIM-01", None, &over_conduit), None);
+        assert!(
+            runtime.handles[0]
+                .capabilities
+                .has(capability::DAG_EXECUTION)
+        );
+    }
+
+    /// A declared channel with no robot behind it yet is what the serve layer
+    /// connects; a robot the fleet cannot address (no id) is not listed.
+    #[tokio::test]
+    async fn declared_channels_without_a_robot_are_listed_for_connection() {
+        use probe_fleet_interface::capability::Channel;
+        let mut runtime = runtime();
+        let id = Uuid::new_v4();
+        let mut roster = declare("R-conduit", Some(id), &[capability::CONDUIT]);
+        roster.extend(declare(
+            "R-vda",
+            Some(Uuid::new_v4()),
+            &[capability::VDA5050],
+        ));
+        roster.extend(declare(
+            "R-none",
+            Some(Uuid::new_v4()),
+            &[capability::NAVIGATION],
+        ));
+        roster.extend(declare("R-no-id", None, &[capability::CONDUIT]));
+        runtime.apply_robot_roster("sol-1", roster, None);
+
+        let mut listed = runtime.unconnected_channels();
+        listed.sort_by(|a, b| a.serial_number.cmp(&b.serial_number));
+        let named: Vec<_> = listed
+            .iter()
+            .map(|r| (r.serial_number.as_str(), r.channel))
+            .collect();
+        assert_eq!(
+            named,
+            [("R-conduit", Channel::Conduit), ("R-vda", Channel::Vda5050)]
+        );
+        assert_eq!(listed[0].robot_id, id);
+
+        let adapter = StubAdapter::new(StubAdapterConfig::new(id, nav_caps(), 1));
+        runtime
+            .register_robot(RobotSession::new(Box::new(adapter)).with_serial_number("R-conduit"));
+        assert!(
+            runtime
+                .unconnected_channels()
+                .iter()
+                .all(|r| r.serial_number != "R-conduit"),
+            "a registered robot is connected"
+        );
+
+        // The same robot registered under another serial (the env override) is
+        // connected too: a second channel would take over its broker session.
+        let vda_id = listed[1].robot_id;
+        let adapter = StubAdapter::new(StubAdapterConfig::new(vda_id, nav_caps(), 2));
+        runtime.register_robot(RobotSession::new(Box::new(adapter)).with_serial_number("OTHER"));
+        assert!(runtime.unconnected_channels().is_empty());
+    }
+
     /// A robot with no serial has no join key, so no declaration can reach it.
     #[tokio::test]
     async fn a_robot_without_a_serial_keeps_what_its_adapter_reports() {
@@ -1212,6 +1359,7 @@ mod tests {
             "sol-1",
             vec![RobotDeclaration {
                 serial_number: "SIM-01".to_string(),
+                robot_id: None,
                 capabilities: caps,
             }],
             None,
@@ -1244,6 +1392,7 @@ mod tests {
             "sol-1",
             vec![RobotDeclaration {
                 serial_number: "SIM-01".to_string(),
+                robot_id: None,
                 capabilities: declared_caps,
             }],
             None,
@@ -1276,6 +1425,7 @@ mod tests {
             caps.add(capability::NAVIGATION);
             vec![RobotDeclaration {
                 serial_number: "SIM-01".to_string(),
+                robot_id: None,
                 capabilities: caps,
             }]
         };
@@ -1303,6 +1453,7 @@ mod tests {
         let roster = || {
             vec![RobotDeclaration {
                 serial_number: "SIM-01".to_string(),
+                robot_id: None,
                 capabilities: Capabilities::new(),
             }]
         };
@@ -1333,6 +1484,7 @@ mod tests {
             }
             vec![RobotDeclaration {
                 serial_number: "SIM-01".to_string(),
+                robot_id: None,
                 capabilities: caps,
             }]
         };
@@ -1370,6 +1522,7 @@ mod tests {
             caps.add(capability::LOAD_HANDLING);
             vec![RobotDeclaration {
                 serial_number: serial.to_string(),
+                robot_id: None,
                 capabilities: caps,
             }]
         };
