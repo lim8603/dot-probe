@@ -80,6 +80,9 @@ tower-http = { version = "0.6", features = ["compression-gzip", "compression-zst
 # database in the tree; `serve` turns it on. `bundled` compiles SQLite in, so
 # there is no system libsqlite3 to install.
 rusqlite = { version = "0.32", features = ["bundled"], optional = true }
+# The order ledger's TimescaleDB (ADR-077). `serve`-only, with the feature set
+# the Solution server already compiles, so the tree gains no crate.
+sqlx = { workspace = true, features = ["runtime-tokio", "tls-rustls", "postgres", "uuid", "chrono", "json", "migrate"], optional = true }
 # Calendar-day (server local TZ) window boundaries for the ops-history timeline
 # (ADR-056). `serve`-only: the query endpoints need local midnight.
 chrono = { workspace = true, optional = true }
@@ -107,6 +110,7 @@ serve = [
     "dep:probe-tls",
     "dep:anyhow",
     "dep:chrono",
+    "dep:sqlx",
     "persist-sqlite",
 ]
 

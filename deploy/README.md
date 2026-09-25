@@ -37,6 +37,8 @@ docker compose ps           # wait for all services (healthy)
 Defaults (from `.env.example`):
 
 - PostgreSQL — `postgresql://probe:probe@localhost:5432/probe_solution`
+- Fleet TimescaleDB — `postgresql://probe:probe@localhost:5433/probe_fleet`
+  (order ledger, ADR-077; its own instance, never the Solution database)
 - InfluxDB — <http://localhost:8086> (org `probe`, bucket `robot_telemetry`)
 - Grafana — <http://localhost:3000> (`admin` / `admin`)
 
@@ -139,6 +141,25 @@ This applies migrations `0001`–`0014` (data_model.md §2). Verify:
 docker compose exec postgres psql -U probe -d probe_solution -c '\dt'
 ```
 
+## Fleet order ledger (ADR-077)
+
+The Fleet owns its TimescaleDB (`probe-timescale`, host port 5433) and its
+schema as `sqlx` migrations (`servers/fleet/migrations`, schema `ledger`). The
+Fleet applies them itself on boot — there is no separate migrate step.
+
+| Variable | Meaning |
+|---|---|
+| `FLEET_LEDGER_DATABASE_URL` | The order ledger, e.g. `postgresql://probe:probe@localhost:5433/probe_fleet`. Unset or unreachable prints `order ledger: UNAVAILABLE` and the Fleet still boots |
+| `FLEET_HISTORY_DATABASE_URL` | The ops-history database. Defaults to the ledger URL; set it to split a heavy site onto a second instance |
+
+The first start on an empty volume also creates `probe_fleet_test` for the
+ledger integration suite (`deploy/timescale/010_create_test_database.sql`). A
+volume created before that script existed needs it once by hand:
+
+```bash
+docker compose exec timescale psql -U probe -d probe_fleet -c 'CREATE DATABASE probe_fleet_test;'
+```
+
 ## Test data hygiene (#113, 이월 A3)
 
 The dev database used to rot on every test run, and not because the suites were
@@ -190,6 +211,13 @@ They run against **their own database**, never the one you develop against:
 export TEST_DATABASE_URL=postgresql://probe:probe@localhost:5432/probe_solution_test
 export PROBE_REQUIRE_DB=1
 cargo test -p probe-solution-server --tests
+```
+
+The Fleet ledger suite follows the same rules against its own database:
+
+```bash
+export TEST_FLEET_DATABASE_URL=postgresql://probe:probe@localhost:5433/probe_fleet_test
+cargo test -p probe-fleet-server --features serve --test ledger_schema
 ```
 
 `PROBE_REQUIRE_DB=1` makes a run that forgot `TEST_DATABASE_URL` fail instead of

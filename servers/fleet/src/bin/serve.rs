@@ -48,6 +48,7 @@ use probe_fleet_interface_conduit::MqttConduitAdapter;
 use probe_fleet_interface_stub::{StubAdapter, StubAdapterConfig};
 use probe_fleet_server::fleet_core::DEFAULT_CLAIM_WINDOW_MS;
 use probe_fleet_server::host_queue::QueuedHost;
+use probe_fleet_server::ledger::{self, Ledger};
 use probe_fleet_server::mission::{Mission, MissionSpec};
 use probe_fleet_server::persist::{RecoveryPolicy, SqlitePersist};
 use probe_fleet_server::runtime::FleetRuntime;
@@ -656,6 +657,45 @@ fn wire_persistence(
     Ok(())
 }
 
+/// Open the order ledger named by `FLEET_LEDGER_DATABASE_URL` (ADR-077).
+///
+/// Unset, unreachable or unmigratable is a loud banner, not a startup error:
+/// robot control does not depend on the ledger. The ops-history database
+/// (`FLEET_HISTORY_DATABASE_URL`) defaults to the same instance and is only
+/// announced here.
+async fn open_ledger() -> Option<Ledger> {
+    let Ok(url) = std::env::var("FLEET_LEDGER_DATABASE_URL") else {
+        eprintln!(
+            "order ledger: UNAVAILABLE (FLEET_LEDGER_DATABASE_URL unset) — accepted orders are not durable"
+        );
+        return None;
+    };
+    let target = ledger::describe_url(&url);
+    let opened = match Ledger::connect(&url).await {
+        Ok(ledger) => {
+            println!("order ledger: PostgreSQL at {target} (schema `ledger`, migrations applied)");
+            Some(ledger)
+        }
+        Err(e) => {
+            eprintln!(
+                "order ledger: UNAVAILABLE at {target} ({e}) — accepted orders are not durable"
+            );
+            None
+        }
+    };
+    let history = std::env::var("FLEET_HISTORY_DATABASE_URL").ok();
+    println!(
+        "ops-history database: {} (FLEET_HISTORY_DATABASE_URL{})",
+        ledger::describe_url(history.as_deref().unwrap_or(&url)),
+        if history.is_some() {
+            ""
+        } else {
+            " unset, same as the ledger"
+        }
+    );
+    opened
+}
+
 /// Load the world IR when `WORLD_IR_PATH` is set. A set-but-broken path is a
 /// startup error, not a silent fallback — a runner that quietly dropped its
 /// world would route nothing while looking configured.
@@ -917,6 +957,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     // Restart recovery (ADR-051): reload what a prior process persisted, before
     // order intake so a reloaded order is present on re-sync.
     wire_persistence(&mut runtime)?;
+
+    // Bound for the process lifetime so the pool stays open.
+    let _ledger = open_ledger().await;
 
     // Order intake: the gRPC `OrderService` pushes here and the tick takes the
     // orders in. Always wired: an upstream that cannot reach us is different from a

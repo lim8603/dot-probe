@@ -84,7 +84,7 @@ if ($dockerOk) {
     try { $daemon = docker info --format "ok" 2>$null } catch { }
     Check "docker-daemon" ($daemon -eq "ok") $(if ($daemon -eq "ok") { "running" } else { "not running - start Docker Desktop" })
     if ($daemon -eq "ok") {
-        $services = @("probe-postgres", "probe-influxdb", "probe-grafana", "probe-redis")
+        $services = @("probe-postgres", "probe-influxdb", "probe-grafana", "probe-redis", "probe-timescale")
         $ps = docker ps --format "{{.Names}}`t{{.Status}}"
         foreach ($svc in $services) {
             $line = $ps | Where-Object { $_ -match "^$svc\t" }

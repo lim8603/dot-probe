@@ -27,6 +27,8 @@ pub mod fleet_core;
 pub mod health;
 pub mod host_queue;
 pub mod ids;
+#[cfg(feature = "serve")]
+pub mod ledger;
 pub mod mission;
 pub mod openapi;
 pub mod order;

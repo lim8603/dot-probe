@@ -114,7 +114,19 @@ $pg = docker inspect -f "{{.State.Health.Status}}" probe-postgres 2>$null
 $rd = docker inspect -f "{{.State.Health.Status}}" probe-redis 2>$null
 if ($pg -ne "healthy") { Die "postgres not healthy (got '$pg') — run: docker compose -f deploy/docker-compose.yml up -d" }
 if ($rd -ne "healthy") { Die "redis not healthy (got '$rd') — run: docker compose -f deploy/docker-compose.yml up -d" }
-Ok "data tier: postgres + redis healthy"
+# The Fleet's order ledger (ADR-077). Started here when absent: a data tier
+# brought up before the service existed has no container for it yet.
+$ts = docker inspect -f "{{.State.Health.Status}}" probe-timescale 2>$null
+if ($ts -ne "healthy") {
+    Info "starting probe-timescale (got '$ts')..."
+    docker compose -f (Join-Path $repo "deploy\docker-compose.yml") up -d timescale | Out-Null
+    for ($i = 0; $i -lt 30 -and $ts -ne "healthy"; $i++) {
+        Start-Sleep -Seconds 2
+        $ts = docker inspect -f "{{.State.Health.Status}}" probe-timescale 2>$null
+    }
+    if ($ts -ne "healthy") { Die "timescale not healthy (got '$ts') — run: docker compose -f deploy/docker-compose.yml up -d timescale" }
+}
+Ok "data tier: postgres + redis + timescale healthy"
 
 # --- shared secrets (persisted in the gitignored runtime dir) ---------------
 $jwtFile = Join-Path $runtime "jwt.secret"
@@ -210,6 +222,8 @@ function Get-FleetEnv {
         JWT_SECRET        = $jwt
         WORLD_IR_PATH     = (Join-Path $repo "deploy\examples\demo-world.ir.json")
         REDIS_URL         = "redis://localhost:6379"
+        # Order ledger (ADR-077); the ops-history URL defaults to the same instance.
+        FLEET_LEDGER_DATABASE_URL = "postgresql://probe:probe@localhost:5433/probe_fleet"
         REWIND_DIR        = (Join-Path $runtime "rewind")
         DEMO_PATROL       = "N-C3,N-WH-N,N-SHIP,N-WH-S"
         FLEET_PERSIST_PATH = (Join-Path $runtime "fleet-recovery.sqlite")

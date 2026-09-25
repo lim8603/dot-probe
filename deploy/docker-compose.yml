@@ -14,6 +14,7 @@
 #
 # Connection (defaults from .env.example):
 #   postgres : postgresql://probe:probe@localhost:5432/probe_solution
+#   timescale: postgresql://probe:probe@localhost:5433/probe_fleet
 #   influxdb : http://localhost:8086   (org=probe, bucket=robot_telemetry)
 #   grafana  : http://localhost:3000   (admin / from .env)
 
@@ -21,9 +22,9 @@ name: probe-data-tier
 
 services:
   postgres:
-    # Plain PostgreSQL. The control (Fleet) server's TimescaleDB is a **separate,
-    # per-instance** service (`probe-timescale`, ADR-003) and is added
-    # when that server gains its first consumer — it never shares this instance.
+    # Plain PostgreSQL. The control (Fleet) server's TimescaleDB is the
+    # **separate, per-instance** `probe-timescale` service below (ADR-003,
+    # ADR-077) — it never shares this instance.
     # A volume created by the earlier timescale image still carries
     # `shared_preload_libraries = 'timescaledb'` — see deploy/README.md.
     image: postgres:16
@@ -119,9 +120,36 @@ services:
       timeout: 5s
       retries: 10
 
+  # Fleet-server TimescaleDB (ADR-003 Am.1, ADR-077): one instance per fleet,
+  # holding the order ledger (`ledger` schema) and, later, the ops history. The
+  # Fleet reaches it via FLEET_LEDGER_DATABASE_URL. Never shared with the
+  # Solution `postgres` above, so a stopped Solution does not stop order intake.
+  timescale:
+    image: timescale/timescaledb:2.30.1-pg16
+    container_name: probe-timescale
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${TIMESCALE_USER:-probe}
+      POSTGRES_PASSWORD: ${TIMESCALE_PASSWORD:-probe}
+      POSTGRES_DB: ${TIMESCALE_DB:-probe_fleet}
+    ports:
+      - "${TIMESCALE_PORT:-5433}:5432"
+    volumes:
+      - timescale-data:/var/lib/postgresql/data
+      # Runs once, on an empty volume only: creates `probe_fleet_test` for the
+      # ledger integration suite. Mounted as a file, not over the directory,
+      # which holds the image's own timescaledb install scripts.
+      - ./timescale/010_create_test_database.sql:/docker-entrypoint-initdb.d/010_create_test_database.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${TIMESCALE_USER:-probe} -d ${TIMESCALE_DB:-probe_fleet}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
 volumes:
   postgres-data:
   influxdb-data:
   influxdb-config:
   grafana-data:
   redis-data:
+  timescale-data:
