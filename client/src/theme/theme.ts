@@ -12,19 +12,17 @@ import type { SupportedLanguage } from '../i18n';
 import { color, fontFamily, px, radius, shadow, size, spacing, typeStyle, type ThemeId } from './tokens';
 
 /**
- * Probe MUI 테마 — `design/design-system/tokens.json`(→ `tokens.ts`)을 MUI 로 내린 밀도 · 척도 층.
- * 시안의 인상 = 본문 13px · 컨트롤 30~34px · 칩 22px · 표 머리 11.5px · 패널 = paper + 1px 테두리(그림자 없음).
- * 화면은 `size` · `fontSize` 를 손으로 붙이지 않는다 — 여기서 기본값으로 내려간다(TASK-189 S1).
+ * Probe MUI theme: the density and scale layer that brings `design/design-system/tokens.json` (via
+ * `tokens.ts`) into MUI. The mockups read as 13px body text, 30-34px controls, 22px chips, 11.5px table
+ * headers and panels drawn as paper plus a 1px border with no shadow.
+ * Screens do not set `size` or `fontSize` by hand; the defaults come from here.
  */
 
-/**
- * 고정폭 = 기계가 읽는 값(신호 · 비트 · JSON · 해시 · 주소)에만. 토큰 스택은 Windows 에 맞는 이름이 없어 한국어
- * 로캘에서 굴림체로 떨어진다(Master #212) — Consolas · Cascadia Mono 를 앞에 둔다.
- */
+/** Monospace is for machine-read values only (signals, bit names, JSON, hashes, addresses). */
 export const MONO_FONT = fontFamily.mono.replace(/monospace$/, "Consolas, 'Cascadia Mono', monospace");
 
 declare module '@mui/material/styles' {
-  /** 디자인 시스템에만 있는 색 — MUI 팔레트 칸이 없는 토큰. */
+  /** Design-system colours that have no MUI palette slot. */
   interface ProbePalette {
     textFaint: string;
     borderSoft: string;
@@ -82,7 +80,7 @@ declare module '@mui/material/Typography' {
   }
 }
 
-/** 글자 단위 꾸밈(`withUnit` · `SchemaFields`) — `:has` 는 겹칠 수 없어 클래스로 가른다. */
+/** Text unit adornment (`withUnit`, `SchemaFields`); marked with a class because `:has` selectors cannot nest. */
 const UNIT_ADORNMENT = '.probe-unit';
 const REQUIRED_TAG: Record<SupportedLanguage, string> = { ko: '필수', en: 'Required', zh: '必填' };
 
@@ -115,7 +113,7 @@ const SZ = {
   selectBar: px(size['row-select-bar']),
 };
 
-/** 글자 스타일 토큰 → MUI typography variant 조각(px 숫자). */
+/** Maps a text style token to an MUI typography variant fragment (px numbers). */
 function type(name: keyof typeof typeStyle) {
   const t = typeStyle[name];
   return {
@@ -139,7 +137,8 @@ function palette(mode: ThemeId) {
     secondary: { main: c('secondary') },
     error: { main: c('error'), contrastText: c('text-on-error') },
     warning: { main: c('warning'), contrastText: c('text-on-warning') },
-    // 다크의 성공 초록은 밝아(#66BB6A) 채움 위 글자가 짙다 — 칩 채움(fill-success)은 두 테마 모두 진한 초록 + 흰 글자.
+    // Dark-mode success green is light (#66BB6A), so text on it is dark. Chip fills (`fill-success`) stay dark
+    // green with white text in both themes.
     success: { main: c('success'), contrastText: mode === 'dark' ? '#121212' : c('text-on-success') },
     info: { main: c('info'), contrastText: c('text-on-primary') },
     background: { default: c('bg-default'), paper: c('bg-paper') },
@@ -176,7 +175,7 @@ function palette(mode: ThemeId) {
   };
 }
 
-/** 타이포 스케일 — MUI variant 이름에 토큰을 맞춘다(h5 = page-title · h6 = panel-title · body1 = body). */
+/** Typography scale: tokens mapped onto MUI variant names (h5 = page-title, h6 = panel-title, body1 = body). */
 function typography() {
   return {
     fontFamily: fontFamily.sans,
@@ -203,7 +202,7 @@ function typography() {
   };
 }
 
-/** 입력 · 버튼 · 칩 · 메뉴 — 컨트롤 치수. */
+/** Control dimensions for inputs, buttons, chips and menus. */
 function controls(lang: SupportedLanguage): Theme['components'] {
   return {
     MuiButton: {
@@ -215,7 +214,7 @@ function controls(lang: SupportedLanguage): Theme['components'] {
         startIcon: { marginRight: SP['1.5'] },
         endIcon: { marginLeft: SP['1.5'] },
       },
-      // 회색 외곽선 = 보조 액션(「편집」 「취소」 「교체」) — `variant="outlined" color="inherit"` 하나(규칙 38 · 39).
+      // Grey outline = secondary action ("Edit", "Cancel", "Replace"), always `variant="outlined" color="inherit"`.
       variants: [
         {
           props: { variant: 'outlined', color: 'inherit' },
@@ -243,7 +242,7 @@ function controls(lang: SupportedLanguage): Theme['components'] {
           fontSize: px(typeStyle.label.fontSize),
           fontWeight: 600,
           padding: '5px 10px',
-          // 고른 칸 = 고른 필터 칩과 같은 꼴(옅은 primary 바탕 + primary 글자 · 규칙 39 · #212 리뷰 R7).
+          // A selected segment looks like a selected filter chip: light primary background with primary text.
           '&.Mui-selected, &.Mui-selected:hover': {
             backgroundColor: theme.palette.probe.bgSelected,
             color: theme.palette.primary.main,
@@ -264,24 +263,24 @@ function controls(lang: SupportedLanguage): Theme['components'] {
     MuiInputBase: {
       styleOverrides: {
         root: { fontSize: px(typeStyle.body.fontSize) },
-        // placeholder 는 값보다 확실히 옅게 — 다크에서 기본 불투명도로는 값처럼 보였다.
+        // Placeholders stay clearly lighter than values; at the default opacity they read as values in dark mode.
         input: ({ theme }) => ({ height: '1.5em', '&::placeholder': { color: theme.palette.text.disabled, opacity: 1 } }),
       },
     },
     MuiOutlinedInput: {
-      // 라벨은 칸 위에 선다(TASK-189 A8) — 외곽선의 라벨 틈을 두지 않는다.
+      // Labels sit above the field, so the outline keeps no label notch.
       defaultProps: { notched: false },
       styleOverrides: {
         root: ({ theme }) => ({
           borderRadius: R.sm,
           backgroundColor: theme.palette.background.paper,
-          // 글자 단위(㎏ · mm · 분)는 오른쪽 회색 셀이고 값은 오른쪽 끝에 선다(시안 `unitTag` · 규칙 36).
+          // Text units (kg, mm, min) are a grey cell on the right and the value is right-aligned (mockup `unitTag`).
           [`&:has(> ${UNIT_ADORNMENT})`]: { paddingRight: 0, '& input': { textAlign: 'right' } },
         }),
-        // 34px = 7.5 + 19(=1.5em of 13px) + 7.5 — 폼 입력 · 셀렉트(`control-height`).
+        // 34px = 7.5 + 19 (1.5em of 13px) + 7.5, the form input and select height (`control-height`).
         inputSizeSmall: { padding: '7.5px 10px', height: (SZ.control - 15) / 1 },
         multiline: { padding: 0 },
-        // 라벨 틈(legend)을 숨겨도 fieldset 은 제 자리(top -5px)에 남아 테두리가 입력보다 5px 위로 떴다.
+        // With the legend hidden, the fieldset still sits at top -5px and the border floats 5px above the input.
         notchedOutline: ({ theme }) => ({ top: 0, borderColor: theme.palette.divider, '& legend': { display: 'none' } }),
       },
     },
@@ -303,7 +302,8 @@ function controls(lang: SupportedLanguage): Theme['components'] {
       },
     },
     MuiInputLabel: {
-      // 라벨 = 칸 위(12.5 / 600 · 시안 `dlgLabel`) — 떠 있는 라벨이 첫 칸에서 잘리고 칸마다 간격이 갈리던 자리.
+      // Labels sit above the field (12.5 / 600, mockup `dlgLabel`); floating labels were clipped in the first
+      // field and made the spacing uneven between fields.
       defaultProps: { shrink: true },
       styleOverrides: {
         root: ({ theme }) => ({
@@ -328,9 +328,9 @@ function controls(lang: SupportedLanguage): Theme['components'] {
       styleOverrides: {
         root: ({ theme }) => ({
           fontSize: px(typeStyle.body.fontSize),
-          // 필수 = 별표가 아니라 글자 태그(시안 `reqMark`).
+          // Required fields get a text tag instead of an asterisk (mockup `reqMark`).
           '&.Mui-required::after': {
-            // 대체 텍스트 "" — 보이는 태그일 뿐 접근성 이름(「배경」)에는 섞이지 않는다.
+            // Empty alt text: the tag is visual only and stays out of the accessible name.
             content: `"${REQUIRED_TAG[lang]}" / ""`,
             marginLeft: SP['1.5'],
             padding: '0 4px',
@@ -348,7 +348,8 @@ function controls(lang: SupportedLanguage): Theme['components'] {
     MuiFormControlLabel: {
       styleOverrides: {
         root: {
-          // 폼 안 스위치 행 = 라벨 왼쪽 · 스위치 오른쪽(시안 `switchRow`) — 다이얼로그와 편집 중인 카드(`probe-form`).
+          // Switch rows inside a form put the label left and the switch right (mockup `switchRow`), in dialogs and
+          // in cards being edited (`probe-form`).
           '.MuiDialogContent-root &:has(.MuiSwitch-root), .probe-form &:has(.MuiSwitch-root)': {
             flexDirection: 'row-reverse',
             justifyContent: 'space-between',
@@ -380,11 +381,12 @@ function controls(lang: SupportedLanguage): Theme['components'] {
       styleOverrides: {
         root: ({ theme }) => ({
           fontWeight: typeStyle.chip.fontWeight,
-          // 중립 태그(능력 · 종류) — `chip-bg` / `chip-text`. 상태 칩은 색 프롭이 채움을 정한다.
+          // Neutral tags (capabilities, kinds) use `chip-bg` / `chip-text`; status chips take their fill from the
+          // colour prop.
           '&.MuiChip-filledDefault': { backgroundColor: theme.palette.probe.chipBg, color: theme.palette.probe.chipText },
           '&.MuiChip-filledSuccess': { backgroundColor: theme.palette.probe.fillSuccess, color: theme.palette.probe.textOnSuccess },
           '&.MuiChip-filledWarning': { backgroundColor: theme.palette.probe.fillWarning, color: theme.palette.warning.contrastText },
-          // 고른 필터 칩 · 건수 배지 — 채움이 아니라 옅은 primary 바탕 + primary 외곽선(TASK-189 A1).
+          // Selected filter chips and count badges: light primary background with a primary outline, not a fill.
           '&.MuiChip-outlinedPrimary': { backgroundColor: theme.palette.probe.bgSelected },
         }),
         sizeSmall: { height: SZ.chip, fontSize: px(typeStyle.chip.fontSize), borderRadius: R.pill },
@@ -400,16 +402,19 @@ function controls(lang: SupportedLanguage): Theme['components'] {
     },
     MuiPagination: { defaultProps: { size: 'small' } },
     MuiTooltip: {
-      // 툴팁은 사유 · 설명 문장뿐이다(규칙 4) — 상호작용을 끄면 포인터가 툴팁 위로 옮겨 가도 닫혀서
-      // 아래 열린 메뉴(포트 소유 설비 콤보)를 가리지 않는다.
+      // Tooltips carry only reasons and explanations. Non-interactive tooltips close when the pointer moves
+      // onto them, so they never cover a menu that opens below.
       defaultProps: { disableInteractive: true },
       styleOverrides: { tooltip: { fontSize: px(typeStyle.help.fontSize), padding: '5px 8px', borderRadius: R.sm } },
     },
   };
 }
 
-/** 면 · 표 · 다이얼로그 — 패널 = paper + 1px 테두리, 그림자는 떠 있는 것(다이얼로그 · 메뉴 · 드로어)에만. */
-// DataGrid 의 styleOverrides 콜백은 `BaseTheme` 을 준다 — 팔레트만 받는 헬퍼로 둘 다 받는다.
+/**
+ * Surfaces, tables and dialogs: panels are paper plus a 1px border; only floating surfaces (dialogs,
+ * menus, drawers) cast a shadow.
+ */
+// DataGrid `styleOverrides` callbacks receive a `BaseTheme`; a palette-only helper accepts both.
 type Themed = Pick<Theme, 'palette'>;
 function surfaces(): Theme['components'] {
   const head = (theme: Themed) => ({
@@ -424,8 +429,8 @@ function surfaces(): Theme['components'] {
   return {
     MuiCssBaseline: {
       styleOverrides: (theme) => ({
-        // Chrome paints autofilled inputs with its own blue; repaint with the paper colour so the
-        // outlined label stays legible (it is not a code regression — it appears with saved credentials).
+        // Chrome paints autofilled inputs with its own blue; repaint with the paper colour so the outlined
+        // label stays legible (it appears with saved credentials).
         'input:-webkit-autofill, input:-webkit-autofill:hover, input:-webkit-autofill:focus, input:-webkit-autofill:active':
           {
             WebkitBoxShadow: `0 0 0 100px ${theme.palette.background.paper} inset`,
@@ -482,8 +487,8 @@ function surfaces(): Theme['components'] {
       },
     },
     MuiDataGrid: {
-      // 행 높이는 전 목록 공통 48(Master #212) — 두 줄 셀(이름 + 보조줄)이 숨 쉴 자리를 갖고, 표마다 리듬이
-      // 갈리지 않는다. 머리는 36 그대로.
+      // Every list shares a 48px row height so two-line cells (name plus a secondary line) have room and
+      // tables keep one rhythm. Headers stay at 36.
       defaultProps: { density: 'standard', rowHeight: 48, columnHeaderHeight: 36 },
       styleOverrides: {
         root: ({ theme }) => ({
@@ -491,7 +496,8 @@ function surfaces(): Theme['components'] {
           backgroundColor: theme.palette.background.paper,
           '--DataGrid-containerBackground': theme.palette.probe.bgSubtle,
           '--DataGrid-rowBorderColor': theme.palette.probe.borderSoft,
-          // 행을 누르면 셀 하나에 파란 상자가 남아 행 절반만 고른 것처럼 보였다 — 표시는 키보드 포커스에만.
+          // Clicking a row left a blue box on one cell, as if half the row were selected; the outline is shown
+          // for keyboard focus only.
           '& .MuiDataGrid-cell:focus, & .MuiDataGrid-cell:focus-within, & .MuiDataGrid-columnHeader:focus, & .MuiDataGrid-columnHeader:focus-within':
             { outline: 'none' },
           '& .MuiDataGrid-cell:focus-visible, & .MuiDataGrid-columnHeader:focus-visible': {
@@ -499,13 +505,14 @@ function surfaces(): Theme['components'] {
             outlineOffset: -2,
           },
           '& .MuiDataGrid-columnSeparator': { color: 'transparent' },
-          // 마지막 열의 구분선이 5px 밖으로 나가 모든 목록에 가로 스크롤이 생겼다.
+          // The last column's separator sticks out 5px and gave every list a horizontal scrollbar.
           '& .MuiDataGrid-columnHeader:last-of-type .MuiDataGrid-columnSeparator': { display: 'none' },
           '& .MuiDataGrid-columnHeaders, & .MuiDataGrid-columnHeader': { backgroundColor: theme.palette.probe.bgSubtle },
           '& .MuiDataGrid-columnHeaderTitle': { ...head(theme), backgroundColor: 'transparent' },
           '& .MuiDataGrid-row.Mui-selected, & .MuiDataGrid-row.Mui-selected:hover': selectedRow(theme),
-          // 글자 셀은 줄 높이로 가운데에 서지만 `renderCell` 이 넣은 블록(`Typography` 등)은 제 줄 높이로
-          // 셀 위에 붙는다 — 요소를 든 셀은 flex 로 세로 가운데 · 열 정렬을 따른다(TASK-189 · Master #212).
+          // Text cells centre on the line height, but blocks from `renderCell` (`Typography` and the like) sit at
+          // the top with their own line height. Cells holding elements are flex, vertically centred, and follow
+          // the column alignment.
           '& .MuiDataGrid-cell:has(> *)': { display: 'flex', alignItems: 'center' },
           '& .MuiDataGrid-cell:has(> *) > *': { minWidth: 0 },
           '& .MuiDataGrid-cell--textRight:has(> *)': { justifyContent: 'flex-end' },
@@ -536,14 +543,14 @@ function surfaces(): Theme['components'] {
       styleOverrides: {
         root: ({ theme }) => ({ '& .MuiBackdrop-root': { backgroundColor: theme.palette.probe.scrim } }),
         paper: { borderRadius: R.xl, boxShadow: shadow['shadow-dialog'] },
-        // 추가 다이얼로그 440 · 폼 560(요청 25 답 2).
+        // Add dialogs are 440 wide, form dialogs 560.
         paperWidthXs: { maxWidth: 440 },
         paperWidthSm: { maxWidth: 560 },
       },
     },
     MuiDialogTitle: { styleOverrides: { root: { ...type('page-title'), padding: '18px 20px 12px' } } },
-    // 머리 바로 아래 본문의 위 여백을 0 으로 두면 첫 칸의 떠 있는 라벨이 스크롤 영역에 잘린다(Master #212) —
-    // 구분선 있는 본문은 위아래 16 · 없는 본문도 8 은 남긴다.
+    // A zero top padding right under the title clips the first field's label in the scroll area. Divided
+    // content keeps 16 top and bottom; undivided content keeps at least 8.
     MuiDialogContent: {
       styleOverrides: {
         root: { padding: '8px 20px 16px', '.MuiDialogTitle-root + &': { paddingTop: 8 } },
@@ -616,7 +623,10 @@ function themeOptions(mode: PaletteMode, lang: SupportedLanguage) {
   };
 }
 
-/** 「1–20 / 48」 — 시안의 언어 중립 표기. MUI 로케일(koKR 포함)은 「of」를 남기므로 로케일 **뒤에** 얹는다. */
+/**
+ * "1-20 / 48", the mockups' language-neutral form. MUI locales (koKR included) keep "of", so this is
+ * applied **after** the locale.
+ */
 const displayedRows = ({ from, to, count }: { from: number; to: number; count: number }) =>
   `${from}–${to} / ${count < 0 ? `${to}+` : count}`;
 const PAGINATION_TEXT = {
@@ -626,7 +636,10 @@ const PAGINATION_TEXT = {
   },
 };
 
-/** 모드 + 언어로 테마 생성 — MUI 코어 로케일과 DataGrid 로케일을 함께 넣는다(페이지네이션 문구가 한국어로 선다). */
+/**
+ * Builds the theme for a mode and language, with both the MUI core and DataGrid locales so pagination
+ * text follows the language.
+ */
 export function createAppTheme(mode: PaletteMode, lang: SupportedLanguage = 'ko'): Theme {
   return createTheme(themeOptions(mode, lang), MUI_LOCALES[lang] ?? koKR, GRID_LOCALES[lang] ?? gridKoKR, PAGINATION_TEXT);
 }

@@ -1,13 +1,12 @@
 /**
- * Probe 디자인 시스템 토큰 — 정본은 `design/design-system/tokens.json`(시안 32장에서 뽑은 값 +
- * 대비 보정 여덟). 이 파일은 그 값을 코드로 옮긴 사본이고, `tokens.test.ts` 가 두 파일이 갈리면 실패한다.
- * 값을 바꿀 때는 정본을 먼저 고친다.
+ * Probe design system tokens. The source of truth is `design/design-system/tokens.json`; this file is
+ * its copy in code, and `tokens.test.ts` fails when the two differ. Change the canonical file first.
  */
 
 export type ThemeId = 'light' | 'dark';
 export type Themed<T = string> = Readonly<Record<ThemeId, T>>;
 
-/** 색 — 이름은 정본의 토큰 이름 그대로(kebab-case). `info` 는 정본에서 `{primary}` 참조다. */
+/** Colours, named exactly as the canonical tokens (kebab-case). `info` is a `{primary}` reference there. */
 export const color = {
   primary: { light: '#1565C0', dark: '#42A5F5' },
   'primary-light': { light: '#42A5F5', dark: '#42A5F5' },
@@ -63,7 +62,7 @@ export interface TypeStyle {
   readonly letterSpacing?: string;
 }
 
-/** 글자 스타일 15 — `page-title` 부터 `code` 까지 정본의 groups 를 평평하게 편 것. */
+/** The fifteen text styles, `page-title` through `code`, flattened from the canonical groups. */
 export const typeStyle = {
   'page-title': { fontSize: '16px', fontWeight: 600 },
   'panel-title': { fontSize: '15px', fontWeight: 600 },
@@ -117,14 +116,14 @@ export const size = {
   'list-panel-width': '452px',
 } as const;
 
-/** `'13.5px'` → `13.5`. 토큰은 정본과 같은 문자열로 두고 테마가 숫자로 쓴다. */
+/** `'13.5px'` -> `13.5`. Tokens keep the canonical strings; the theme uses the numbers. */
 export function px(value: string): number {
   return Number.parseFloat(value);
 }
 
 /**
- * 글자 크기(px 숫자) — `sx` 의 `fontSize` 는 리터럴 대신 이 이름을 쓴다(TASK-189 A12).
- * 값은 `typeStyle` 에서 온다 — 크기를 바꾸려면 저쪽 한 곳을 고친다. 아이콘 크기는 여기 들지 않는다.
+ * Font sizes (px numbers). `sx` uses these names for `fontSize` instead of literals.
+ * Values come from `typeStyle`, so a size changes in one place. Icon sizes are not here.
  */
 export const fs = {
   micro: px(typeStyle.micro.fontSize),

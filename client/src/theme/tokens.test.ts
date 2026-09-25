@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import canonicalJson from '../../../design/design-system/tokens.json' with { type: 'json' };
 import { color, fontFamily, radius, shadow, size, spacing, typeStyle } from './tokens';
 
-/** `tokens.ts` 는 `design/design-system/tokens.json` 의 사본이다 — 정본이 바뀌면 여기서 갈린다. */
+/** `tokens.ts` copies `design/design-system/tokens.json`; any drift in the canonical file shows up here. */
 interface DesignSystem {
   color: { tokens: { name: string; value: Record<'light' | 'dark', string> }[] };
   type: {
