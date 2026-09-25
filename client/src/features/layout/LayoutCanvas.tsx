@@ -875,7 +875,7 @@ export default function LayoutCanvas({
       if (!size || size[0] === 0 || size[1] === 0) return false;
       const view = map.getView();
       // Fit exactly into the area left after occlusion (rewind bar) and margins. Pyramid steps
-      // (`fitResolution`) are not used: they halve at each level, so landing on the next step can leave
+      // are not used: they halve at each level, so landing on the next step can leave
       // the site using half the screen. The displayed resolution was never a pyramid step anyway (the
       // extent clamp picked it), so no tile sharpness is lost. Padding handles the centre correction
       // (setCenter centres in the unoccluded area).

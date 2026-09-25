@@ -59,23 +59,6 @@ export function paddedExtent(extent: Extent, ratio = 0.05): Extent {
 }
 
 /**
- * The pyramid step at which the whole site fits on screen.
- *
- * `view.fit()` is not used: a view that moves only on pyramid steps snaps the arbitrary resolution
- * fit computes to a more zoomed-in step, which crops the edges (a robot at the origin ends up off
- * screen). Instead this picks the most zoomed-in (smallest) step that is at least `need`, the
- * resolution at which everything fits.
- */
-export function fitResolution(extent: Extent, size: number[]): number {
-  const width = extent[2] - extent[0];
-  const height = extent[3] - extent[1];
-  const need = Math.max(width / size[0], height / size[1]);
-  const usable = pyramidResolutions(extent).filter((r) => r >= need);
-  // A viewport narrower than one tile has no fitting step; return `need` itself.
-  return usable.length > 0 ? usable[usable.length - 1] : need;
-}
-
-/**
  * Tile grid for background raster tiles. It derives from the same resolution array as the view, so
  * the two cannot drift apart.
  *
