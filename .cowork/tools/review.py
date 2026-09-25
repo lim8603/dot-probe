@@ -168,6 +168,8 @@ def cmd_pull(args):
 def main():
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(encoding="utf-8")
+    # Act on the clone this copy of the script belongs to, whatever the caller's working directory.
+    os.chdir(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = parser.add_subparsers(dest="command", required=True)
     sync = sub.add_parser("sync", help="review clone: start a round from the main clone's develop")
