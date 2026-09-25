@@ -46,6 +46,7 @@ use probe_event_stream_redis::RedisEventStream;
 use probe_fleet_interface::{Capabilities, capability};
 use probe_fleet_interface_conduit::MqttConduitAdapter;
 use probe_fleet_interface_stub::{StubAdapter, StubAdapterConfig};
+use probe_fleet_server::fleet_core::DEFAULT_CLAIM_WINDOW_MS;
 use probe_fleet_server::host_queue::QueuedHost;
 use probe_fleet_server::mission::{Mission, MissionSpec};
 use probe_fleet_server::persist::{RecoveryPolicy, SqlitePersist};
@@ -565,12 +566,19 @@ fn wire_persistence(
     };
     let store =
         SqlitePersist::open(&path).map_err(|e| format!("FLEET_PERSIST_PATH `{path}`: {e}"))?;
+    // Restored work its robot does not reclaim within this window fails.
+    let claim_s: u64 = std::env::var("FLEET_RECOVERY_CLAIM_S")
+        .ok()
+        .map_or(Ok(DEFAULT_CLAIM_WINDOW_MS / 1_000), |v| v.parse())
+        .map_err(|e| format!("FLEET_RECOVERY_CLAIM_S: {e}"))?;
     runtime.set_persistence(RecoveryPolicy::FleetPersist, Box::new(store));
+    runtime.set_claim_window_ms(claim_s.saturating_mul(1_000));
     runtime.restore();
     let orders = runtime.orders().len();
     let missions = runtime.missions().len();
     println!(
-        "restart recovery: FleetPersist at `{path}` (restored {orders} orders, {missions} missions)"
+        "restart recovery: FleetPersist at `{path}` (restored {orders} orders, {missions} missions; \
+         robots reclaim within {claim_s}s — FLEET_RECOVERY_CLAIM_S)"
     );
     Ok(())
 }

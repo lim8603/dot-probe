@@ -784,6 +784,12 @@ impl FleetRuntime {
         self.core.restore();
     }
 
+    /// How long (sim time) a restored mission waits for its robot to reclaim it.
+    /// Set before [`restore`](Self::restore).
+    pub fn set_claim_window_ms(&mut self, window_ms: u64) {
+        self.core.set_claim_window_ms(window_ms);
+    }
+
     /// Size the live-order intake guard (`FLEET_MAX_LIVE_ORDERS`).
     pub fn set_max_live_orders(&mut self, limit: usize) {
         self.core.set_max_live_orders(limit);

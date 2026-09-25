@@ -63,6 +63,10 @@ pub const DEFAULT_LOW_SOC: f64 = 0.3;
 /// releases the charger.
 pub const DEFAULT_TARGET_SOC: f64 = 0.9;
 
+/// How long (sim time) a restored mission waits for its robot to reclaim it.
+/// See [`FleetCore::set_claim_window_ms`].
+pub const DEFAULT_CLAIM_WINDOW_MS: u64 = 60_000;
+
 /// The Fleet's topological view of the site: the route graph (snap a robot pose
 /// to a node, route between nodes) plus the zones (per-hop traffic arbitration).
 ///
@@ -372,6 +376,16 @@ struct ReservedWorld {
     chargers: Vec<Box<dyn ChargerPort>>,
 }
 
+/// Restored missions under way that no robot has reclaimed by reporting them
+/// yet (ADR-051).
+#[derive(Debug)]
+struct UnclaimedWork {
+    /// Sim time at which work still unclaimed fails.
+    deadline_ms: u64,
+    /// Each restored mission and the robot it was bound to, if any.
+    missions: HashMap<MissionId, Option<Uuid>>,
+}
+
 /// What still runs on the current world while a swap is reserved.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct SwapBlockers {
@@ -597,6 +611,10 @@ pub struct FleetCore {
     chargers: Vec<Box<dyn ChargerPort>>,
     /// A world waiting for the current one to empty (ADR-039 Amendment 4).
     reserved_world: Option<ReservedWorld>,
+    /// Restored missions whose robot has not reclaimed them yet (ADR-051).
+    unclaimed: Option<UnclaimedWork>,
+    /// See [`set_claim_window_ms`](Self::set_claim_window_ms).
+    claim_window_ms: u64,
     /// Active fleet-managed charge cycles, keyed by robot id.
     charge_assignments: HashMap<Uuid, ChargeAssignment>,
     /// `SoC` at or below which an idle robot is sent to charge.
@@ -745,6 +763,8 @@ impl FleetCore {
             event_log: EventLog::new(),
             chargers: Vec::new(),
             reserved_world: None,
+            unclaimed: None,
+            claim_window_ms: DEFAULT_CLAIM_WINDOW_MS,
             charge_assignments: HashMap::new(),
             low_soc: DEFAULT_LOW_SOC,
             target_soc: DEFAULT_TARGET_SOC,
@@ -838,6 +858,149 @@ impl FleetCore {
         self.missions = snapshot.missions;
         self.task_robot = snapshot.task_robot;
         self.mission_robot = snapshot.mission_robot;
+        self.watch_restored_missions();
+    }
+
+    /// Note the restored missions under way. The robot holds their execution
+    /// truth (ADR-051 D2); one that never reclaims them would leave them running
+    /// forever. A mission that has not started is left out: an order that named
+    /// its robot pins it at intake and it rightly waits for that robot.
+    fn watch_restored_missions(&mut self) {
+        let missions: HashMap<MissionId, Option<Uuid>> = self
+            .missions
+            .iter()
+            .filter(|m| Self::under_way(m))
+            .map(|m| {
+                let robot = self.mission_robot.get(&m.id()).copied().or_else(|| {
+                    m.dag()
+                        .tasks()
+                        .iter()
+                        .find_map(|t| self.task_robot.get(&t.id().as_uuid()).copied())
+                });
+                (m.id(), robot)
+            })
+            .collect();
+        self.unclaimed = (!missions.is_empty()).then(|| UnclaimedWork {
+            deadline_ms: self
+                .clock
+                .sim_time_ms()
+                .saturating_add(self.claim_window_ms),
+            missions,
+        });
+    }
+
+    /// Drop the restored missions that ended or that a robot reclaimed, and once
+    /// the claim window closes fail the rest.
+    fn settle_unclaimed_work(&mut self, inputs: &[RobotInput]) {
+        let Some(mut unclaimed) = self.unclaimed.take() else {
+            return;
+        };
+        unclaimed
+            .missions
+            .retain(|mission, robot| !self.settled_or_reclaimed(*mission, *robot, inputs));
+        if unclaimed.missions.is_empty() {
+            return;
+        }
+        if self.clock.sim_time_ms() < unclaimed.deadline_ms {
+            self.unclaimed = Some(unclaimed);
+            return;
+        }
+        // Sorted: the emitted event order must not depend on `HashMap` order.
+        let mut lost: Vec<(MissionId, Option<Uuid>)> = unclaimed.missions.into_iter().collect();
+        lost.sort_unstable_by_key(|(mission, _)| mission.as_uuid());
+        for (mission, robot) in lost {
+            self.fail_unclaimed_mission(mission, robot, inputs);
+        }
+    }
+
+    /// Whether a restored mission ended, or a robot reports being on it (the
+    /// mission, or a task of it executing or done). A bound mission counts only
+    /// its own robot's report; an unbound one any robot's.
+    fn settled_or_reclaimed(
+        &self,
+        mission: MissionId,
+        robot: Option<Uuid>,
+        inputs: &[RobotInput],
+    ) -> bool {
+        if !self
+            .missions
+            .iter()
+            .any(|m| m.id() == mission && !m.state().is_terminal())
+        {
+            return true;
+        }
+        inputs
+            .iter()
+            .filter(|i| robot.is_none_or(|r| r == i.robot_id))
+            .any(|input| {
+                input.reported_mission == Some(mission.as_uuid())
+                    || input
+                        .reported_task
+                        .iter()
+                        .chain(&input.reported_completed)
+                        .any(|task| self.mission_of_task(*task) == Some(mission))
+            })
+    }
+
+    /// Fail a restored mission no robot reclaimed. The robot may still hold the
+    /// payload or stand on the route, so the work is not handed to another
+    /// robot: the mission fails and its order reports it upstream.
+    fn fail_unclaimed_mission(
+        &mut self,
+        mission: MissionId,
+        robot: Option<Uuid>,
+        inputs: &[RobotInput],
+    ) {
+        const UNCLAIMED: &str = "no robot reclaimed this work after the fleet restarted";
+        let Some(idx) = self.missions.iter().position(|m| m.id() == mission) else {
+            return;
+        };
+        let mut in_flight: Vec<Uuid> = self.missions[idx]
+            .dag()
+            .tasks()
+            .iter()
+            .filter(|t| !matches!(t.state(), TaskState::Pending | TaskState::Failed))
+            .filter(|t| !t.state().is_terminal())
+            .map(|t| t.id().as_uuid())
+            .collect();
+        in_flight.sort_unstable();
+        for task_uuid in in_flight {
+            if let Some(task) = self.find_task_mut(task_uuid) {
+                task.reconcile_state(TaskState::Failed);
+            }
+            let Some(holder) = self.task_robot.remove(&task_uuid) else {
+                continue;
+            };
+            let envelope = self.envelope();
+            self.append(ProbeEvent::TaskFailed {
+                envelope,
+                task_id: task_uuid.to_string(),
+                robot_id: holder.to_string(),
+                error: UNCLAIMED.into(),
+            });
+        }
+        // An absent robot's route is stale; a present one may already drive new work.
+        if let Some(robot) = robot
+            && !inputs.iter().any(|i| i.robot_id == robot)
+        {
+            self.clear_route(robot);
+        }
+        if self.missions[idx].fail().is_ok() {
+            let envelope = self.envelope();
+            self.append(ProbeEvent::MissionFailed {
+                envelope,
+                mission_id: mission.to_string(),
+                error: UNCLAIMED.into(),
+            });
+            self.release_mission(mission, false);
+        }
+        tracing::warn!(%mission, robot = ?robot, "no robot reclaimed restored work: mission failed");
+    }
+
+    /// How long (sim time) a restored mission waits for its robot to reclaim it
+    /// before it fails. Takes effect at the next [`restore`](Self::restore).
+    pub fn set_claim_window_ms(&mut self, window_ms: u64) {
+        self.claim_window_ms = window_ms;
     }
 
     /// Save the recoverable slice to the durable store, if `FleetPersist` is on.
@@ -2300,23 +2463,7 @@ impl FleetCore {
             };
         }
 
-        // A robot re-reporting its execution rebuilds the mission state lost on a
-        // restart, before this tick's decisions read it (ADR-051): the
-        // `task_robot`/`mission_robot` bindings the fleet forgot, and the frontier it
-        // missed (tasks the robot finished while the fleet was down). Gap-fill and
-        // forward-only, so a stale report cannot move a pinned task or un-complete
-        // one; a report of a mission the fleet no longer holds is skipped (the
-        // upstream-resubmit aggregate problem). For a robot that reports progress
-        // only on the state stream (conduit) this is also the normal completion
-        // path; for one that sends task events the list is empty and this is inert.
-        for input in inputs {
-            self.reconcile_mission_progress(
-                input.robot_id,
-                input.reported_task,
-                input.reported_mission,
-                &input.reported_completed,
-            );
-        }
+        self.reconcile_reports(inputs);
 
         // Fold each robot's reported alarm set into the standing `AlarmManager`.
         self.fold_reported_alarms(inputs);
@@ -3058,6 +3205,28 @@ impl FleetCore {
             self.mission_robot.entry(mission_id).or_insert(robot_id);
         }
         true
+    }
+
+    /// A robot re-reporting its execution rebuilds the mission state lost on a
+    /// restart, before the tick's decisions read it (ADR-051): the
+    /// `task_robot`/`mission_robot` bindings the fleet forgot, and the frontier it
+    /// missed (tasks the robot finished while the fleet was down). Gap-fill and
+    /// forward-only, so a stale report cannot move a pinned task or un-complete
+    /// one; a report of a mission the fleet no longer holds is skipped (the
+    /// upstream-resubmit aggregate problem). For a robot that reports progress
+    /// only on the state stream (conduit) this is also the normal completion
+    /// path; for one that sends task events the list is empty and this is inert.
+    /// Restored work no robot reclaims fails once the claim window closes.
+    fn reconcile_reports(&mut self, inputs: &[RobotInput]) {
+        for input in inputs {
+            self.reconcile_mission_progress(
+                input.robot_id,
+                input.reported_task,
+                input.reported_mission,
+                &input.reported_completed,
+            );
+        }
+        self.settle_unclaimed_work(inputs);
     }
 
     /// Reconstruct a robot's mission **execution progress** from its recovery
@@ -5839,6 +6008,154 @@ mod tests {
             Some(robot),
             "the binding is restored, so the in-flight task is not orphaned"
         );
+    }
+
+    /// A core restored from a store whose one mission was dispatched to `robot`
+    /// before the restart, with a one-second claim window (five 200 ms ticks).
+    fn restored_with_a_bound_mission(robot: Uuid) -> (FleetCore, Uuid) {
+        let store = crate::persist::InMemoryPersist::new();
+        let mut before = core_with_world()
+            .with_persistence(RecoveryPolicy::FleetPersist, Box::new(store.clone()));
+        let _host = with_upstream(&mut before, "MES-R");
+        let task = before
+            .begin_tick(&[input(robot, 0.0, 0.0, true)])
+            .dispatches[0]
+            .task_uuid;
+        before.confirm_dispatch(task, robot);
+        before.begin_tick(&[input(robot, 0.0, 0.0, false)]);
+
+        let mut after =
+            core_with_world().with_persistence(RecoveryPolicy::FleetPersist, Box::new(store));
+        after.set_claim_window_ms(1_000);
+        after.restore();
+        assert_eq!(after.robot_of_task(task), Some(robot));
+        (after, task)
+    }
+
+    fn tick_n(core: &mut FleetCore, n: usize, inputs: &[RobotInput]) {
+        for _ in 0..n {
+            core.begin_tick(inputs);
+            core.finish_tick();
+        }
+    }
+
+    /// A robot that does not come back after a restart leaves its restored
+    /// mission bound forever: the order never ends and a world swap waits on it.
+    /// Once the claim window closes the mission fails and the order reports it.
+    #[test]
+    fn restored_work_whose_robot_never_returns_fails_after_the_claim_window() {
+        let gone = Uuid::new_v4();
+        let (mut core, task) = restored_with_a_bound_mission(gone);
+        let others = [input(Uuid::new_v4(), 0.0, 0.0, false)];
+
+        tick_n(&mut core, 3, &others);
+        assert_eq!(
+            core.missions()[0].state(),
+            MissionState::Running,
+            "inside the window the work waits for its robot"
+        );
+
+        tick_n(&mut core, 4, &others);
+        assert_eq!(core.missions()[0].state(), MissionState::Failed);
+        assert_eq!(core.robot_of_task(task), None);
+        assert_eq!(core.orders()[0].order().state(), OrderState::Failed);
+        assert!(
+            core.swap_blockers().is_empty(),
+            "nothing is left to wait on"
+        );
+    }
+
+    /// A robot that comes back without the task (it restarted too) has not
+    /// reclaimed it either.
+    #[test]
+    fn restored_work_a_returning_robot_does_not_report_fails_after_the_claim_window() {
+        let robot = Uuid::new_v4();
+        let (mut core, task) = restored_with_a_bound_mission(robot);
+
+        tick_n(&mut core, 7, &[input(robot, 0.0, 0.0, true)]);
+        assert_eq!(core.missions()[0].state(), MissionState::Failed);
+        assert_eq!(core.robot_of_task(task), None);
+    }
+
+    /// A robot that reports the restored task as the one it is executing keeps
+    /// it past the window.
+    #[test]
+    fn restored_work_its_robot_reclaims_survives_the_claim_window() {
+        let robot = Uuid::new_v4();
+        let (mut core, task) = restored_with_a_bound_mission(robot);
+        let mut report = input(robot, 0.0, 0.0, false);
+        report.reported_task = Some(task);
+
+        tick_n(&mut core, 7, &[report]);
+        assert_eq!(core.missions()[0].state(), MissionState::Running);
+        assert_eq!(core.robot_of_task(task), Some(robot));
+    }
+
+    /// A full-fidelity robot's binding is not stored, because it re-reports its
+    /// work. When it never comes back, the restored mission is under way with no
+    /// binding at all, and it fails the same way.
+    #[test]
+    fn restored_work_with_no_binding_fails_when_no_robot_reclaims_it() {
+        let store = crate::persist::InMemoryPersist::new();
+        let ff_robot = Uuid::new_v4();
+        let mut ff_input = input(ff_robot, 0.0, 0.0, true);
+        ff_input.capabilities.add(capability::FULL_FIDELITY_STATE);
+        let mut before = core_with_world()
+            .with_persistence(RecoveryPolicy::FleetPersist, Box::new(store.clone()));
+        let _host = with_upstream(&mut before, "MES-FF-R");
+        let task = before.begin_tick(&[ff_input.clone()]).dispatches[0].task_uuid;
+        before.confirm_dispatch(task, ff_robot);
+        ff_input.available = false;
+        before.begin_tick(&[ff_input]);
+
+        let mut core =
+            core_with_world().with_persistence(RecoveryPolicy::FleetPersist, Box::new(store));
+        core.set_claim_window_ms(1_000);
+        core.restore();
+        assert_eq!(
+            core.robot_of_task(task),
+            None,
+            "nothing bound it after restore"
+        );
+        assert!(!core.swap_blockers().missions.is_empty());
+
+        tick_n(&mut core, 7, &[input(Uuid::new_v4(), 0.0, 0.0, false)]);
+        assert_eq!(core.missions()[0].state(), MissionState::Failed);
+        assert!(core.swap_blockers().is_empty());
+    }
+
+    /// An order that named its robot pins the mission at intake, before anything
+    /// starts. After a restart it keeps waiting for that robot, however long.
+    #[test]
+    fn a_restored_pinned_mission_that_has_not_started_keeps_waiting() {
+        use probe_host_interface::{HostOrder, OrderIntent};
+
+        let store = crate::persist::InMemoryPersist::new();
+        let mut before = core_with_world()
+            .with_persistence(RecoveryPolicy::FleetPersist, Box::new(store.clone()));
+        let host = crate::host_queue::QueuedHost::new("order-sim", HostSystem::Simulator);
+        before.set_host(Box::new(host.clone()));
+        host.submit(HostOrder::from_intent(
+            "MES-PIN",
+            OrderIntent::Move {
+                destination: "B".to_owned(),
+                robot: Some("AMR-7".to_owned()),
+            },
+        ));
+        let named = Uuid::new_v4();
+        before.begin_tick(&[with_serial(input(named, 0.0, 0.0, false), "AMR-7")]);
+        before.begin_tick(&[with_serial(input(named, 0.0, 0.0, false), "AMR-7")]);
+
+        let mut core =
+            core_with_world().with_persistence(RecoveryPolicy::FleetPersist, Box::new(store));
+        core.set_claim_window_ms(1_000);
+        core.restore();
+        let mission = core.missions()[0].id();
+        assert_eq!(core.mission_robot.get(&mission), Some(&named));
+
+        tick_n(&mut core, 7, &[]);
+        assert_eq!(core.missions()[0].state(), MissionState::Running);
+        assert_eq!(core.mission_robot.get(&mission), Some(&named));
     }
 
     /// Under `FleetPersist`, a full-fidelity (conduit) robot's binding is **not**
