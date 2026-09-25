@@ -24,7 +24,7 @@ from source_lexer import kind_of, lex  # noqa: E402
 
 HANGUL = re.compile(r"[가-힣]")
 # "master data" / "master-detail" are domain terms, not the person.
-TRACE = re.compile(r"\bTASK-\d+|\bMS-\d{3}\b|(?<![\w&/#])#\d{3}\b|\bMaster\b(?![\s-]*(?:data|detail))|마스터|\bAmendment\s*\d")
+TRACE = re.compile(r"\bTASK-\d+|\bMS-\d{3}\b|(?<![\w&/#])#\d{3}\b|\bMaster\b(?![\s-]*(?:data|detail))|마스터|\bAmendment\s*\d|\b[Ss]lice\s*[①-⑳]")
 SUSPECT = re.compile(r"\b[BSD]\d{1,2}\b")
 EXCLUDE = ("/migrations/", "/generated", "proto/probe-proto/src/", ".cowork/", "design/", "docs/")
 HASH_EXT = (".ps1", ".yml", ".yaml", ".toml")
