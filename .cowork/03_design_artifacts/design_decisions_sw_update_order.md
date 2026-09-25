@@ -442,7 +442,7 @@ SoftwareUpdate**(로봇을 정당하게 지목)다. 전선 노출은 별도 결�
 | fleet admit | `SoftwareUpdate { robots }` arm — intake 와 **같은 해소기**(`resolve_sw_update_targets`)로 판정: 미지목 로봇 `UnknownRobot`·닿는 service_point 없음 `NoServicePoint`. 판정과 구성이 어긋나지 않는다(#153 「선언 ≠ 효과」 차단) |
 | fleet intake | `intake_software_update` — SW 업데이트는 **전용 경로**(일반 스텝 펼침이 못 만드는 모양). 로봇마다 최근접 service_point 로 **핀된 주차·hold 미션 1개**(Order:Mission 1:N), 각 미션을 제출 직전 `mission_robot.insert` 로 **선-바인딩**(배차 전 핀, ②a 기계) |
 | 미션 모양 | `software_update_mission` = `navigate`(→park) → `software-update`(hold, park 에서·`release_id` param·nav 의존). **hold 는 자기완결 안 함** — 배차되면 `current_task` 를 점유해 도착 후에도 배차 풀 밖. 충전의 `charge` task 와 동형이되 **별도 맵 없이** `mission_robot` 핀 + `allocate_pinned` 로만 (Master 정정 ⓑ) |
-| 전선 | proto `OrderKind += SOFTWARE_UPDATE(3)` · `SubmitOrderRequest += release_id(12), robots(13)`. serve 매핑 + **release_id 필수·robots 비면 `INVALID_ARGUMENT`**(빈 목록=조건 선택은 미구현이라 전선에서 막음). order-sim 은 운반만 내 무변(빈 필드) |
+| 전선 | proto `OrderKind += SOFTWARE_UPDATE(3)` · `SubmitOrderRequest += release_id(12), robots(13)`. serve 매핑 + **release_id 필수·robots 비면 `INVALID_ARGUMENT`**(빈 목록=조건 선택은 미구현이라 전선에서 막음). order-sim 은 운반만 내 무변(빈 필드) · **#215 에서 gRPC 는 `PERMISSION_DENIED` 로 바뀜(아래 E5)** |
 | 거부 사유 | `RejectionReason::NoServicePoint` 신설 5곳 미러(order.rs enum/name/From · 포트 · proto `=11` · serve 매핑 · order-sim=도달불가 None) — ②a `UnknownRobot` 과 동형 |
 
 **결정 (Master #155 + AI)**
@@ -453,7 +453,7 @@ SoftwareUpdate**(로봇을 정당하게 지목)다. 전선 노출은 별도 결�
 | **E2** | **hold = 미션 후행 task** (별도 보류 맵 기각) | Master ⓑ *"미션 자체가 붙든다"*. 새 맵 없이 `mission_robot` 핀 + `allocate_pinned` 이 nav·hold 를 그 로봇에만 준다 |
 | **E3** | **N미션 (Order:Mission 1:N)** | 로봇마다 독립 주차. 각기 다른 최근접 service_point·독립 핀이라 1미션 N다리로 안 묶인다 |
 | **E4** | **service_point = RouteNode 불리언** (Zone 후속) | 라우팅은 노드-노드라 최근접 대상이 노드. Zone(영역→포함 노드 확장)은 필요 시 후속 (Master #155 ③) |
-| **E5** | **전선 노출** (§6-4 「별도 결정」 해소) | §6-4 예고 *"첫 실생산 생산자 = ②b SoftwareUpdate"*. 관제 화면(④-d, 시안 대기) 전이라도 gRPC 로 관통 검증. robots 빈 목록은 전선 거절 |
+| **E5** | **전선 노출** (§6-4 「별도 결정」 해소) | §6-4 예고 *"첫 실생산 생산자 = ②b SoftwareUpdate"*. 관제 화면(④-d, 시안 대기) 전이라도 gRPC 로 관통 검증. robots 빈 목록은 전선 거절 · **#215 Master 결정으로 거둠(리뷰 004 R2)**: 콘솔 `POST /orders`(Administrator 게이트)가 선 뒤로 gRPC 입구는 서비스 인증서만 증명하므로 소프트웨어 업데이트 주문을 `PERMISSION_DENIED` 로 거절한다. 업데이트는 사람의 결정이고 입구는 콘솔 하나다. enum 값 · 필드 번호는 wire 호환을 위해 남긴다 |
 
 **검증** — probe-world **57**(+2 최근접) · fleet lib **160**(+4) + serve **202**(+6, 신규 6 = 코어 4·전선 2) ·
 order-sim **55** · clippy 0(base+serve `--all-targets`) · fmt 0.

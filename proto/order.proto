@@ -87,9 +87,10 @@ enum OrderKind {
   // `InitFleet`, not from the order; the fleet expands them from `template_id` and
   // `template_bindings`.
   ORDER_KIND_JOB_TEMPLATE = 2;
-  // Software update: "have these robots run this release" (ADR-048 §2 channel 1). The
-  // fleet resolves it into a move mission pinned to each target robot's nearest
-  // `service_point`. Where to park is how, not what, so it is not part of the order.
+  // Software update: "have these robots run this release" (ADR-048 §2 channel 1).
+  // Refused here with PERMISSION_DENIED: it is a person's decision and enters through
+  // the console, which checks the Administrator rung. The value stays so a caller that
+  // sends it hears why instead of having it read as a transport.
   ORDER_KIND_SOFTWARE_UPDATE = 3;
 }
 
@@ -143,10 +144,8 @@ message SubmitOrderRequest {
   string template_id = 10;
   map<string, string> template_bindings = 11;
 
-  // Used only when kind == SOFTWARE_UPDATE. `release_id` is the release to install;
-  // `robots` are the target robots' serials (the master-data join key). `robots` must
-  // not be empty: selecting robots by condition does not exist yet, so an empty list is
-  // rejected at the wire.
+  // Kept for wire compatibility; SOFTWARE_UPDATE is refused here, so nothing reads them.
+  // The console order carries the same pair (release, target serials).
   string release_id = 12;
   repeated string robots = 13;
 }

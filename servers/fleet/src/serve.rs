@@ -863,6 +863,14 @@ fn proto_status(report: &probe_host_interface::OrderStatusReport) -> ProtoOrderS
     }
 }
 
+/// Refuses an order whose `field` is empty.
+fn require(field: &str, value: &str) -> Result<(), Status> {
+    if value.is_empty() {
+        return Err(Status::invalid_argument(format!("{field} is required")));
+    }
+    Ok(())
+}
+
 #[tonic::async_trait]
 impl OrderService for OrderGrpc {
     async fn submit_order(
@@ -882,59 +890,47 @@ impl OrderService for OrderGrpc {
         // **The kind decides which fields are required.** A move-only order (an
         // upstream pre-positioning move) has no source or payload type, so requiring
         // all three for every kind would refuse it.
-        let required: &[(&str, &String)] = match req.kind() {
-            ProtoOrderKind::Move => &[("dest_zone_id", &req.dest_zone_id)],
-            // A job template only has to name the template; its steps and slots come
-            // from the template. `template_bindings` may be empty for a slotless one.
-            ProtoOrderKind::JobTemplate => &[("template_id", &req.template_id)],
-            // A software update requires the release. `robots` is repeated, so an
-            // empty-string check cannot catch "none"; that is checked separately below.
-            ProtoOrderKind::SoftwareUpdate => &[("release_id", &req.release_id)],
+        let intent = match req.kind() {
+            ProtoOrderKind::Move => {
+                require("dest_zone_id", &req.dest_zone_id)?;
+                probe_host_interface::OrderIntent::Move {
+                    destination: req.dest_zone_id,
+                    // The upstream does not pick the robot; the fleet decides who goes (see
+                    // `HostOrder`: an upstream that picks robots is doing the fleet's job).
+                    robot: None,
+                }
+            }
             // proto3 delivers an unknown value as the default (transport). Transport
             // requires the most fields, so falling back to it is the safe direction.
-            ProtoOrderKind::Transport => &[
-                ("source_zone_id", &req.source_zone_id),
-                ("dest_zone_id", &req.dest_zone_id),
-                ("payload_type", &req.payload_type),
-            ],
-        };
-        for (field, value) in required {
-            if value.is_empty() {
-                return Err(Status::invalid_argument(format!("{field} is required")));
+            ProtoOrderKind::Transport => {
+                require("source_zone_id", &req.source_zone_id)?;
+                require("dest_zone_id", &req.dest_zone_id)?;
+                require("payload_type", &req.payload_type)?;
+                probe_host_interface::OrderIntent::Transport {
+                    origin: req.source_zone_id,
+                    destination: req.dest_zone_id,
+                    payload_type: req.payload_type,
+                }
             }
-        }
-        // An empty target list is refused at the wire: selecting robots by
-        // condition (an empty list) does not exist yet.
-        if matches!(req.kind(), ProtoOrderKind::SoftwareUpdate) && req.robots.is_empty() {
-            return Err(Status::invalid_argument(
-                "robots must name at least one target for a software update",
-            ));
-        }
-
-        let intent = match req.kind() {
-            ProtoOrderKind::Move => probe_host_interface::OrderIntent::Move {
-                destination: req.dest_zone_id,
-                // The upstream does not pick the robot; the fleet decides who goes (see
-                // `HostOrder`: an upstream that picks robots is doing the fleet's job).
-                robot: None,
-            },
-            ProtoOrderKind::Transport => probe_host_interface::OrderIntent::Transport {
-                origin: req.source_zone_id,
-                destination: req.dest_zone_id,
-                payload_type: req.payload_type,
-            },
             // Job template: no steps here. At intake (`intake_orders`) the fleet expands
-            // the template it received through `InitFleet` with `template_bindings`.
-            ProtoOrderKind::JobTemplate => probe_host_interface::OrderIntent::JobTemplate {
-                template_id: req.template_id,
-                bindings: req.template_bindings.into_iter().collect(),
-            },
-            // Software update: the fleet turns it into one move-and-hold mission per
-            // target robot, pinned to its nearest service point (`intake_software_update`).
-            ProtoOrderKind::SoftwareUpdate => probe_host_interface::OrderIntent::SoftwareUpdate {
-                release_id: req.release_id,
-                robots: req.robots,
-            },
+            // the template it received through `InitFleet` with `template_bindings`, which
+            // may be empty for a slotless one.
+            ProtoOrderKind::JobTemplate => {
+                require("template_id", &req.template_id)?;
+                probe_host_interface::OrderIntent::JobTemplate {
+                    template_id: req.template_id,
+                    bindings: req.template_bindings.into_iter().collect(),
+                }
+            }
+            // A software update is a person's decision (ADR-048): it enters through the
+            // console's `POST /orders`, which checks the Administrator rung. A service
+            // certificate proves which system called, not that anyone decided.
+            ProtoOrderKind::SoftwareUpdate => {
+                return Err(Status::permission_denied(
+                    "a software update order is placed from the console by an Administrator, \
+                     not through the order service",
+                ));
+            }
         };
 
         let mut order = probe_host_interface::HostOrder::from_intent(external_id.clone(), intent)
@@ -2639,15 +2635,15 @@ pub async fn serve(
     if let Some(material) = &tls {
         let identity = tonic::transport::Identity::from_pem(&material.cert_pem, &material.key_pem);
         let mut grpc_tls = tonic::transport::ServerTlsConfig::new().identity(identity);
-        // The gRPC surface is server-to-server: Solution and order-sim submit
-        // missions and orders over it. Its callers are services, so the identity
+        // The gRPC surface is server-to-server: Solution syncs the fleet and
+        // order-sim submits orders over it. Its callers are services, so the identity
         // that matters is a certificate, not a human's token.
         if let Some(ca) = &material.client_ca_pem {
             grpc_tls = grpc_tls.client_ca_root(tonic::transport::Certificate::from_pem(ca.clone()));
         } else {
             tracing::warn!(
                 "gRPC is served over TLS without {} — any client that trusts our CA can \
-                 submit missions. Set it to require client certificates.",
+                 submit orders. Loopback only; set it to require client certificates.",
                 probe_tls::ENV_CLIENT_CA
             );
         }
@@ -2898,49 +2894,12 @@ mod order_stream_tests {
         );
     }
 
-    /// The gRPC wire for a `SoftwareUpdate` order: kind + `release_id` + `robots`
-    /// parse into the `SoftwareUpdate` intent the fleet turns into per-robot
-    /// park-and-hold missions at intake.
+    /// A software update is a person's decision (ADR-048), taken on the console where
+    /// Fleet checks the Administrator rung. The gRPC entrance only proves a service
+    /// certificate, so it refuses the kind and queues nothing.
     #[tokio::test]
-    async fn a_software_update_submit_order_parses_into_the_software_update_intent() {
+    async fn a_software_update_over_grpc_is_refused_and_queues_nothing() {
         let (host, service) = service();
-        service
-            .submit_order(Request::new(SubmitOrderRequest {
-                envelope: None,
-                order_source: "ORDER_SIM".to_owned(),
-                kind: ProtoOrderKind::SoftwareUpdate as i32,
-                source_zone_id: String::new(),
-                dest_zone_id: String::new(),
-                payload_type: String::new(),
-                priority: 0,
-                extra_json: String::new(),
-                steps: Vec::new(),
-                template_id: String::new(),
-                template_bindings: std::collections::HashMap::new(),
-                release_id: "rel-42".to_owned(),
-                robots: vec!["AMR-1".to_owned(), "AMR-2".to_owned()],
-            }))
-            .await
-            .expect("a software-update order is accepted");
-
-        let mut port = host.clone();
-        let orders = port.poll_orders().expect("poll");
-        assert_eq!(orders.len(), 1);
-        assert_eq!(
-            orders[0].intent,
-            probe_host_interface::OrderIntent::SoftwareUpdate {
-                release_id: "rel-42".to_owned(),
-                robots: vec!["AMR-1".to_owned(), "AMR-2".to_owned()],
-            }
-        );
-    }
-
-    /// A `SoftwareUpdate` order that names no target robot is refused at the wire
-    /// (`INVALID_ARGUMENT`): picking robots by condition (an empty list) is not
-    /// built yet, so it never becomes an order rather than fanning out to none.
-    #[tokio::test]
-    async fn a_software_update_submit_order_needs_at_least_one_robot() {
-        let (_host, service) = service();
         let status = service
             .submit_order(Request::new(SubmitOrderRequest {
                 envelope: None,
@@ -2955,13 +2914,15 @@ mod order_stream_tests {
                 template_id: String::new(),
                 template_bindings: std::collections::HashMap::new(),
                 release_id: "rel-42".to_owned(),
-                robots: Vec::new(),
+                robots: vec!["AMR-1".to_owned()],
             }))
             .await;
         assert_eq!(
-            status.expect_err("empty robots is invalid").code(),
-            tonic::Code::InvalidArgument
+            status.expect_err("a service cannot order an update").code(),
+            tonic::Code::PermissionDenied
         );
+        let mut port = host.clone();
+        assert!(port.poll_orders().expect("poll").is_empty());
     }
 
     /// The missions an order became travel with its status.
