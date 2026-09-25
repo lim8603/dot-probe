@@ -11,6 +11,7 @@
 
 - **요청한 작업이 명확하면** `.cowork/06_evolution/project_state.md` 에서 활성 작업 · 제약 · 다음 시작점을 확인하고, 그 작업의 목록 문서 · 기준 본문 · 상세 문서만 더 읽어 바로 진행한다. 일반 브리핑이나 작업 재선택을 요구하지 않는다. 단, 두 가지는 작업과 무관하게 먼저 한다 — `git status` · 미푸시 커밋 확인(다른 도구 · 모델 세션이 남긴 흔적 · #185)과, 트리거가 도래한 이월 항목의 한 줄 알림(이월 트리거 감시는 AI의 책임이다 · #105).
 - **작업이 지정되지 않았으면** 짧게 브리핑하고 작업을 선택받는다 — 활성 Intent · Milestone · Task · 다음 시작점 · 이월 항목에 더해 `git status` · 미푸시 커밋 · 디자인 미반입 변경(§디자인 소통 채널) · `.cowork/members/*/proposals/` 의 Pending Proposal · `target/` 크기(100 GB 초과 시 `cargo sweep --maxsize 60` 권고)를 적는다.
+- **리뷰 클론 보고서 반입** — 세션을 시작할 때 `python .cowork/tools/review.py pull` 이 다른 회사 모델의 새 리뷰 보고서를 가져오고 미처리 보고서를 알린다(Claude Code 는 SessionStart 훅 · 절차 = PROP-006 §D3 · §D8). 미처리 보고서가 있으면 작업과 무관하게 한 줄로 알린다.
 - 이전 결정이나 미완료 작업의 근거가 필요할 때만 `.cowork/members/<이름>/workspace/` 의 `my_state.md` · 최신 개인 세션 로그 · 승인된 ADR 을 읽는다. 로딩 기준 = `project_state.md` §컨텍스트 로딩 가이드(registry/canonical 우선, template/log/archive 는 필요할 때만). `.cowork/06_evolution/imported_context/` 는 원문을 기준 문서로 쓰지 않고 사실만 추출한다.
 - 상태가 비었거나 핵심 정보가 모순될 때만 `session_protocol.md` §1A 로 필요한 것을 묻는다. 읽기 전용 요청에는 온보딩을 적용하지 않는다. `.cowork/cowork.md` · `document_role_inventory.md` 는 첫 작업에서 한 번 숙지한다.
 - 대화 · 작업 문서 · export 문서 언어는 기록된 설정(기본 **한국어**)과 Human 의 현재 발화를 따르고, 불명확할 때만 확인한다.
