@@ -343,21 +343,22 @@ fn push_arc(
     start_deg: f64,
     end_deg: f64,
 ) {
-    if !radius.is_finite() || radius <= 0.0 {
+    if !radius.is_finite() || radius <= 0.0 || !start_deg.is_finite() || !end_deg.is_finite() {
         return;
     }
-    // DXF arcs run counter-clockwise from start to end; an end angle below the
-    // start wraps through 360°.
-    let sweep = if end_deg >= start_deg {
-        end_deg - start_deg
-    } else {
-        end_deg + 360.0 - start_deg
+    // DXF arcs run counter-clockwise from start to end, wrapping through 360°.
+    // Folding into one turn bounds the chord count whatever angles a file
+    // carries; a full turn (the circle's 0°..360°) stays a full turn.
+    let sweep = match (end_deg - start_deg).rem_euclid(360.0) {
+        s if s > 0.0 => s,
+        _ if (end_deg - start_deg).abs() > 0.0 => 360.0,
+        _ => 0.0,
     };
     let steps = (sweep / ARC_STEP_DEGREES).ceil().max(1.0);
     #[expect(
         clippy::cast_possible_truncation,
         clippy::cast_sign_loss,
-        reason = "steps is a positive, small, finite count derived from a bounded sweep"
+        reason = "steps is a positive count of at most 360 / ARC_STEP_DEGREES"
     )]
     let steps = steps as u32;
     let mut previous: Option<(f64, f64)> = None;
@@ -474,6 +475,34 @@ mod tests {
         // 360° / 5° = 72 chords — fixed, so the content hash cannot drift with
         // viewport or zoom.
         assert_eq!(count, 72);
+    }
+
+    /// Chords `push_arc` emits for one arc on layer 0.
+    fn arc_chords(start_deg: f64, end_deg: f64) -> usize {
+        let mut out = Vec::new();
+        super::push_arc(&mut out, 0, 0.0, 0.0, 10.0, start_deg, end_deg);
+        out.len()
+    }
+
+    #[test]
+    fn an_arc_never_sweeps_more_than_one_turn() {
+        // A malformed file can carry any angle; tessellation stays bounded.
+        assert_eq!(arc_chords(0.0, 36_000.0), 72);
+        assert_eq!(arc_chords(10.0, 500.0), 26); // 130° at 5°
+        assert_eq!(arc_chords(0.0, 1e12), arc_chords(0.0, 1e12 % 360.0));
+    }
+
+    #[test]
+    fn an_arc_with_a_non_finite_angle_is_dropped() {
+        assert_eq!(arc_chords(0.0, f64::INFINITY), 0);
+        assert_eq!(arc_chords(f64::NAN, 90.0), 0);
+    }
+
+    #[test]
+    fn wrapping_and_empty_arcs_keep_their_shape() {
+        assert_eq!(arc_chords(0.0, 360.0), 72);
+        assert_eq!(arc_chords(350.0, 10.0), 4); // 20° through 0°
+        assert_eq!(arc_chords(45.0, 45.0), 0);
     }
 
     #[test]
