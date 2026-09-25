@@ -293,42 +293,48 @@ pub struct FleetRuntime {
     /// Content hash of the world this fleet runs on (ADR-039 Amendment 4). `None`
     /// for no world, or a boot world read from a file that carries no hash.
     world_hash: Option<String>,
+    /// Content hash of the world reserved to replace it, while one is.
+    reserved_hash: Option<String>,
     _fast_path: JoinHandle<()>,
 }
 
-/// Everything a world brings with it, built before it reaches the tick: the
-/// topology, a planner on that topology, and the world's charge stations.
+/// A world on its way in, built before it reaches the tick.
 pub struct WorldInstall {
     /// The world pack's content hash; `None` for a boot world read from a file.
     pub hash: Option<String>,
-    /// Route graph.
-    pub graph: probe_world::RouteGraph,
-    /// Zones.
-    pub zones: Vec<probe_world::Zone>,
-    /// Ports.
-    pub ports: Vec<probe_world::Port>,
-    /// Equipment placements.
-    pub equipments: Vec<probe_world::Equipment>,
-    /// Planner built on `graph`.
-    pub planner: Box<dyn PlannerPort>,
-    /// Charge stations the world's charger equipment stands for.
-    pub chargers: Vec<Box<dyn probe_charger::ChargerPort>>,
+    /// What the world brings.
+    pub parts: crate::fleet_core::WorldParts,
 }
 
 /// What [`FleetRuntime::install_world`] did.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WorldOutcome {
-    /// The fleet already runs on this world.
+    /// The fleet already runs on this world (any reservation is withdrawn: the
+    /// latest word wins).
     Unchanged,
     /// The world is in place.
     Installed,
-    /// Work is running on the current world, so it was not swapped.
-    Busy {
-        /// Missions not yet terminal.
+    /// Work runs on the current world, so the swap is reserved until it ends
+    /// (ADR-039 Amendment 4).
+    Reserved {
+        /// Missions under way.
         missions: usize,
         /// Robots in a fleet-managed charge cycle.
         charging: usize,
     },
+}
+
+/// The world the fleet runs on and the one reserved to replace it.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct WorldStatus {
+    /// Hash of the current world, when it came with one.
+    pub current: Option<String>,
+    /// Whether a swap is reserved.
+    pub reserved: bool,
+    /// Hash of the reserved world, when it came with one.
+    pub reserved_hash: Option<String>,
+    /// What holds the swap back.
+    pub blockers: crate::fleet_core::SwapBlockers,
 }
 
 /// One owner's declared roster and the hash it arrived under.
@@ -431,6 +437,7 @@ impl FleetRuntime {
             rosters: HashMap::new(),
             signal_tx: None,
             world_hash: None,
+            reserved_hash: None,
             _fast_path: fast_path,
         }
     }
@@ -441,30 +448,58 @@ impl FleetRuntime {
         self.world_hash.as_deref()
     }
 
-    /// Put `world` in place of the current one (ADR-039 Amendment 4).
-    ///
-    /// Only while nothing runs: a mission routed on the old graph, or a robot
-    /// docked at an old charger, would be left pointing at nodes and stations the
-    /// new world may not have.
+    /// Put `world` in place of the current one (ADR-039 Amendment 4): at once
+    /// when nothing runs, otherwise reserved until the work under way ends. A
+    /// mission routed on the old graph, or a robot docked at an old charger,
+    /// would be left pointing at places the new world may not have.
     pub fn install_world(&mut self, world: WorldInstall) -> WorldOutcome {
         if world.hash.is_some() && world.hash == self.world_hash {
+            if self.core.withdraw_world() {
+                self.reserved_hash = None;
+            }
             return WorldOutcome::Unchanged;
         }
-        let missions = self.active_mission_count();
-        let charging = self.core.charging_robots().len();
-        if missions > 0 || charging > 0 {
-            return WorldOutcome::Busy { missions, charging };
+        if !(world.hash.is_some() && world.hash == self.reserved_hash && self.core.world_reserved())
+        {
+            self.core.reserve_world(world.parts);
+            self.reserved_hash = world.hash;
         }
-        self.core.set_world_with_ports_and_equipment(
-            world.graph,
-            world.zones,
-            &world.ports,
-            &world.equipments,
-        );
-        self.core.set_planner(world.planner);
-        self.core.replace_chargers(world.chargers);
-        self.world_hash = world.hash;
-        WorldOutcome::Installed
+        if self.core.try_swap_world() {
+            self.world_hash = self.reserved_hash.take();
+            return WorldOutcome::Installed;
+        }
+        let blockers = self.core.swap_blockers();
+        WorldOutcome::Reserved {
+            missions: blockers.missions.len(),
+            charging: blockers.charging.len(),
+        }
+    }
+
+    /// Drop a reserved swap and keep the current world. Returns the hash that was
+    /// reserved, when there was a reservation.
+    pub fn withdraw_world(&mut self) -> Option<Option<String>> {
+        self.core
+            .withdraw_world()
+            .then(|| self.reserved_hash.take())
+    }
+
+    /// The world the fleet runs on and the one reserved to replace it.
+    #[must_use]
+    pub fn world_status(&self) -> WorldStatus {
+        WorldStatus {
+            current: self.world_hash.clone(),
+            reserved: self.core.world_reserved(),
+            reserved_hash: self.reserved_hash.clone(),
+            blockers: self.core.swap_blockers(),
+        }
+    }
+
+    /// The tick swaps a reserved world in once nothing runs; carry its hash over.
+    fn settle_world_swap(&mut self) {
+        if self.reserved_hash.is_some() && !self.core.world_reserved() {
+            self.world_hash = self.reserved_hash.take();
+            tracing::info!(world = ?self.world_hash, "reserved world swapped in");
+        }
     }
 
     /// Route update-ready signals to `tx`. The serve layer owns the other end: a
@@ -1082,6 +1117,7 @@ impl FleetRuntime {
         }
 
         let decision = self.core.begin_tick(&inputs);
+        self.settle_world_swap();
 
         // Hand any update-ready signals to Solution. Non-blocking and best-effort:
         // a closed or absent channel drops the signal rather than stalling the tick —
@@ -1297,21 +1333,58 @@ mod tests {
         assert_eq!(rt.core.charger_count(), chargers, "replaced, not appended");
     }
 
-    /// Work in flight keeps the world it started on.
+    /// A mission that has not started does not hold a swap back: it starts on
+    /// the new world.
     #[tokio::test]
-    async fn a_world_is_not_swapped_under_running_work() {
+    async fn a_waiting_mission_does_not_hold_the_swap_back() {
         let mut rt = runtime();
         rt.install_world(demo_world("h1"));
         rt.submit_mission(nav_mission()).expect("submit");
+        assert_eq!(rt.install_world(demo_world("h2")), WorldOutcome::Installed);
+        assert_eq!(rt.world_hash(), Some("h2"));
+    }
+
+    /// Work under way reserves the swap; asking for the running world again
+    /// withdraws it (the latest word wins).
+    #[tokio::test]
+    async fn work_under_way_reserves_the_swap_and_the_latest_word_wins() {
+        let mut rt = runtime();
+        rt.install_world(demo_world("h1"));
+        rt.core.submit_mission(nav_mission()).expect("submit");
+        let robot = Uuid::new_v4();
+        let decision = rt.core.begin_tick(&[crate::fleet_core::RobotInput {
+            robot_id: robot,
+            serial_number: None,
+            capabilities: nav_caps(),
+            available: true,
+            tripped: false,
+            battery: 1.0,
+            position: (0.0, 0.0),
+            localized: true,
+            task_events: Vec::new(),
+            reported_task: None,
+            reported_mission: None,
+            reported_completed: Vec::new(),
+            reported_alarms: Vec::new(),
+            reported_fault: RobotFaultState::None,
+        }]);
+        rt.core
+            .confirm_dispatch(decision.dispatches[0].task_uuid, robot);
 
         assert_eq!(
             rt.install_world(demo_world("h2")),
-            WorldOutcome::Busy {
+            WorldOutcome::Reserved {
                 missions: 1,
                 charging: 0
             }
         );
-        assert_eq!(rt.world_hash(), Some("h1"));
+        let status = rt.world_status();
+        assert_eq!(status.current.as_deref(), Some("h1"));
+        assert_eq!(status.reserved_hash.as_deref(), Some("h2"));
+        assert_eq!(status.blockers.missions.len(), 1);
+
+        assert_eq!(rt.install_world(demo_world("h1")), WorldOutcome::Unchanged);
+        assert!(!rt.world_status().reserved, "withdrawn");
     }
 
     fn nav_mission() -> Mission {

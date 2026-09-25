@@ -133,10 +133,15 @@ pub enum ServerCommand {
         /// What the runtime did with it.
         reply: oneshot::Sender<crate::runtime::WorldOutcome>,
     },
-    /// Content hash of the world the fleet runs on.
-    WorldHash {
+    /// The world the fleet runs on and the one reserved to replace it.
+    WorldStatus {
         /// Reply channel.
-        reply: oneshot::Sender<Option<String>>,
+        reply: oneshot::Sender<crate::runtime::WorldStatus>,
+    },
+    /// Drop a reserved world swap; replies the hash that was reserved, if any.
+    WithdrawWorld {
+        /// Reply channel.
+        reply: oneshot::Sender<Option<Option<String>>>,
     },
     /// Declared channels no registered robot answers for yet (PROP-003 D3).
     UnconnectedChannels {
@@ -657,8 +662,11 @@ async fn apply_command(runtime: &mut FleetRuntime, command: ServerCommand) {
         ServerCommand::InstallWorld { world, reply } => {
             let _ = reply.send(runtime.install_world(*world));
         }
-        ServerCommand::WorldHash { reply } => {
-            let _ = reply.send(runtime.world_hash().map(str::to_owned));
+        ServerCommand::WorldStatus { reply } => {
+            let _ = reply.send(runtime.world_status());
+        }
+        ServerCommand::WithdrawWorld { reply } => {
+            let _ = reply.send(runtime.withdraw_world());
         }
         ServerCommand::UnconnectedChannels { reply } => {
             let _ = reply.send(runtime.unconnected_channels());
@@ -1208,11 +1216,14 @@ impl FleetGrpc {
                     "InitFleet installed its world"
                 );
             }
-            crate::runtime::WorldOutcome::Busy { missions, charging } => {
-                return Err(Status::failed_precondition(format!(
-                    "world {hash} not installed: {missions} missions and {charging} charge \
-                     cycles are running on the current world"
-                )));
+            crate::runtime::WorldOutcome::Reserved { missions, charging } => {
+                tracing::info!(
+                    world = %hash,
+                    missions,
+                    charging,
+                    "InitFleet reserved its world: no new work starts, and the swap comes \
+                     once what runs on the current world ends"
+                );
             }
         }
         Ok(())
@@ -1513,8 +1524,9 @@ impl FleetService for FleetGrpc {
     /// afterwards is `SyncFleet`'s job. Job templates, payload deadlines and the
     /// live `enabled` layer arrive in the same call.
     ///
-    /// The world pack is verified here and installed while the fleet is idle
-    /// (ADR-039 Amendment 4). Partial: policy and profile are not applied yet.
+    /// The world pack is verified here and installed, or reserved until the work
+    /// under way ends (ADR-039 Amendment 4). Partial: policy and profile are not
+    /// applied yet.
     async fn init_fleet(
         &self,
         request: Request<InitFleetRequest>,
@@ -3400,10 +3412,10 @@ mod tests {
         let (tx, rx) = oneshot::channel();
         handle
             .commands
-            .send(ServerCommand::WorldHash { reply: tx })
+            .send(ServerCommand::WorldStatus { reply: tx })
             .await
             .expect("send");
-        rx.await.expect("reply")
+        rx.await.expect("reply").current
     }
 
     #[tokio::test]

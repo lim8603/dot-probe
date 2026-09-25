@@ -6,6 +6,7 @@ use probe_charger::StubCharger;
 use probe_router_astar::AstarRouter;
 use probe_world::{RouteGraph, WorldModel, equipment_type};
 
+use crate::fleet_core::WorldParts;
 use crate::runtime::WorldInstall;
 
 /// Rated power of a stub charge station, W.
@@ -42,11 +43,13 @@ pub fn world_install(model: &WorldModel, hash: Option<String>) -> WorldInstall {
         .collect();
     WorldInstall {
         hash,
-        planner: Box::new(AstarRouter::new(graph.clone())),
-        graph,
-        zones: model.semantic.zones.clone(),
-        ports: model.semantic.ports.clone(),
-        equipments: model.semantic.equipments.clone(),
-        chargers,
+        parts: WorldParts {
+            planner: Box::new(AstarRouter::new(graph.clone())),
+            graph,
+            zones: model.semantic.zones.clone(),
+            ports: model.semantic.ports.clone(),
+            equipments: model.semantic.equipments.clone(),
+            chargers,
+        },
     }
 }

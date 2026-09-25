@@ -204,6 +204,15 @@ impl WorldContext {
         }
     }
 
+    /// Whether the site as designed has a node, port or zone with this id,
+    /// switched on or not: what a world swap asks of a waiting mission's targets.
+    #[must_use]
+    pub fn knows_place(&self, place: &str) -> bool {
+        self.design.graph.get_node(place).is_some()
+            || self.design.ports.iter().any(|p| p.id == place)
+            || self.design.zones.iter().any(|z| z.id == place)
+    }
+
     /// The route node an order's endpoint resolves to — itself if it already
     /// names a node, or the port's contact node.
     #[must_use]
@@ -337,6 +346,47 @@ pub struct TickReport {
     pub dispatched: usize,
     /// Missions that completed this tick.
     pub missions_completed: usize,
+}
+
+/// Everything a world brings with it: its topology, a planner built on that
+/// topology, and the charge stations its charger equipment stands for.
+pub struct WorldParts {
+    /// Route graph.
+    pub graph: RouteGraph,
+    /// Zones.
+    pub zones: Vec<Zone>,
+    /// Ports.
+    pub ports: Vec<Port>,
+    /// Equipment placements.
+    pub equipments: Vec<Equipment>,
+    /// Planner built on `graph`.
+    pub planner: Box<dyn PlannerPort>,
+    /// Charge stations.
+    pub chargers: Vec<Box<dyn ChargerPort>>,
+}
+
+/// A world waiting to replace the current one (ADR-039 Amendment 4).
+struct ReservedWorld {
+    world: WorldContext,
+    planner: Box<dyn PlannerPort>,
+    chargers: Vec<Box<dyn ChargerPort>>,
+}
+
+/// What still runs on the current world while a swap is reserved.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct SwapBlockers {
+    /// Missions under way (some task has left `Pending`), sorted.
+    pub missions: Vec<Uuid>,
+    /// Robots in a fleet-managed charge cycle, sorted.
+    pub charging: Vec<Uuid>,
+}
+
+impl SwapBlockers {
+    /// Whether nothing runs on the current world.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.missions.is_empty() && self.charging.is_empty()
+    }
 }
 
 /// One robot's contribution to a tick, gathered by the I/O layer before the
@@ -545,6 +595,8 @@ pub struct FleetCore {
     event_log: EventLog,
     /// Charge stations the fleet energy policy can reserve and command.
     chargers: Vec<Box<dyn ChargerPort>>,
+    /// A world waiting for the current one to empty (ADR-039 Amendment 4).
+    reserved_world: Option<ReservedWorld>,
     /// Active fleet-managed charge cycles, keyed by robot id.
     charge_assignments: HashMap<Uuid, ChargeAssignment>,
     /// `SoC` at or below which an idle robot is sent to charge.
@@ -692,6 +744,7 @@ impl FleetCore {
             missions: Vec::new(),
             event_log: EventLog::new(),
             chargers: Vec::new(),
+            reserved_world: None,
             charge_assignments: HashMap::new(),
             low_soc: DEFAULT_LOW_SOC,
             target_soc: DEFAULT_TARGET_SOC,
@@ -882,6 +935,9 @@ impl FleetCore {
         if let Some(world) = self.world.as_mut() {
             world.set_overrides(self.overrides.clone());
         }
+        if let Some(reserved) = self.reserved_world.as_mut() {
+            reserved.world.set_overrides(self.overrides.clone());
+        }
         diff
     }
 
@@ -935,6 +991,152 @@ impl FleetCore {
         self.planner = planner;
         // Routes name nodes of the old graph.
         self.routes.clear();
+    }
+
+    /// Reserve `parts` to replace the current world once nothing runs on it
+    /// (ADR-039 Amendment 4). A newer reservation replaces an older one.
+    ///
+    /// While reserved, no mission starts and no charge cycle begins; missions
+    /// under way and charge cycles finish on the current world. Orders keep
+    /// arriving and are judged on the reserved world, which is where they will
+    /// run. The swap itself happens at the start of a tick.
+    pub fn reserve_world(&mut self, parts: WorldParts) {
+        let mut world = WorldContext::with_ports_and_equipment(
+            parts.graph,
+            parts.zones,
+            &parts.ports,
+            &parts.equipments,
+        );
+        world.set_overrides(self.overrides.clone());
+        self.reserved_world = Some(ReservedWorld {
+            world,
+            planner: parts.planner,
+            chargers: parts.chargers,
+        });
+    }
+
+    /// Drop the reservation and keep running on the current world. Returns
+    /// whether there was one.
+    pub fn withdraw_world(&mut self) -> bool {
+        self.reserved_world.take().is_some()
+    }
+
+    /// Whether a world swap is reserved.
+    #[must_use]
+    pub fn world_reserved(&self) -> bool {
+        self.reserved_world.is_some()
+    }
+
+    /// What still runs on the current world.
+    #[must_use]
+    pub fn swap_blockers(&self) -> SwapBlockers {
+        let mut missions: Vec<Uuid> = self
+            .missions
+            .iter()
+            .filter(|m| Self::under_way(m))
+            .map(|m| m.id().as_uuid())
+            .collect();
+        missions.sort_unstable();
+        let mut charging = self.charging_robots();
+        charging.sort_unstable();
+        SwapBlockers { missions, charging }
+    }
+
+    /// Put the reserved world in place if nothing runs on the current one.
+    /// Returns whether it did.
+    pub fn try_swap_world(&mut self) -> bool {
+        if self.reserved_world.is_none() || !self.swap_blockers().is_empty() {
+            return false;
+        }
+        let Some(reserved) = self.reserved_world.take() else {
+            return false;
+        };
+        self.install_world(reserved.world);
+        self.set_planner(reserved.planner);
+        self.chargers = reserved.chargers;
+        self.drop_missions_the_world_lost();
+        tracing::info!("the reserved world is in place");
+        true
+    }
+
+    /// While a world swap is reserved, the tasks of missions that have not
+    /// started wait: they start on the new world. Missions under way keep going
+    /// so the swap can come.
+    fn hold_back_unstarted(&self, free_tasks: Vec<TaskView>) -> Vec<TaskView> {
+        if self.reserved_world.is_none() {
+            return free_tasks;
+        }
+        free_tasks
+            .into_iter()
+            .filter(|view| {
+                self.mission_of_task(view.task_id)
+                    .and_then(|id| self.missions.iter().find(|m| m.id() == id))
+                    .is_some_and(Self::under_way)
+            })
+            .collect()
+    }
+
+    /// A mission is under way once any of its tasks has left `Pending`.
+    fn under_way(mission: &Mission) -> bool {
+        !mission.state().is_terminal()
+            && mission
+                .dag()
+                .tasks()
+                .iter()
+                .any(|t| t.state() != TaskState::Pending)
+    }
+
+    /// Cancel the waiting missions whose targets the new world does not have.
+    /// They were admitted on the old world; their orders fail rather than
+    /// sending a robot to a place that no longer exists.
+    fn drop_missions_the_world_lost(&mut self) {
+        let Some(world) = self.world.as_ref() else {
+            return;
+        };
+        let lost: Vec<(Uuid, String)> = self
+            .missions
+            .iter()
+            .filter(|m| !m.state().is_terminal())
+            .filter_map(|m| {
+                m.dag()
+                    .tasks()
+                    .iter()
+                    .filter(|t| !t.state().is_terminal())
+                    .filter_map(Task::target)
+                    .find(|place| !world.knows_place(place))
+                    .map(|place| (m.id().as_uuid(), place.to_owned()))
+            })
+            .collect();
+        for (mission, place) in lost {
+            tracing::warn!(%mission, %place, "the new world has no such place: mission cancelled");
+            let _ = self.cancel_mission(mission);
+        }
+    }
+
+    /// While a swap is reserved, an order is judged and built on the reserved
+    /// world, where it will run. Lends it into `self.world` for the call.
+    fn process_order_on_admission_world(
+        &mut self,
+        source: OrderSource,
+        host_order: HostOrder,
+        inputs: &[RobotInput],
+    ) -> ProcessOutcome {
+        let lent = self.swap_in_reserved_world();
+        let outcome = self.process_order(source, host_order, inputs);
+        if lent {
+            self.swap_in_reserved_world();
+        }
+        outcome
+    }
+
+    /// Exchange the current and the reserved world. Returns whether it did.
+    fn swap_in_reserved_world(&mut self) -> bool {
+        let (Some(reserved), Some(current)) = (self.reserved_world.as_mut(), self.world.as_mut())
+        else {
+            return false;
+        };
+        std::mem::swap(current, &mut reserved.world);
+        true
     }
 
     /// Number of registered charge stations.
@@ -1265,7 +1467,7 @@ impl FleetCore {
             // console path does **not** cross (see [`process_order`](Self::process_order)).
             // Keep the id: `process_order` consumes the order.
             let external_id = host_order.external_id.clone();
-            let outcome = self.process_order(source, host_order, inputs);
+            let outcome = self.process_order_on_admission_world(source, host_order, inputs);
             self.report_outcome(&external_id, &outcome);
         }
     }
@@ -1382,7 +1584,7 @@ impl FleetCore {
         host_order: HostOrder,
         inputs: &[RobotInput],
     ) -> ProcessOutcome {
-        self.process_order(OrderSource::Console, host_order, inputs)
+        self.process_order_on_admission_world(OrderSource::Console, host_order, inputs)
     }
 
     /// Report an order's fate to the upstream that submitted it — the host-drain
@@ -2123,6 +2325,9 @@ impl FleetCore {
         // so the robot's own alarms are already in the standing set.
         self.detect_state_mismatches(inputs);
 
+        // A reserved world goes in before orders enter: they meet the world they run on.
+        self.try_swap_world();
+
         // Orders enter before anything else this tick, so an order that arrives
         // now can be allocated in the same tick rather than idling one period.
         self.intake_orders(inputs);
@@ -2197,7 +2402,7 @@ impl FleetCore {
         let claimed: HashSet<Uuid> = allocations.iter().map(|a| a.robot_id).collect();
 
         let context = AllocationContext {
-            tasks: free_tasks,
+            tasks: self.hold_back_unstarted(free_tasks),
             robots: self
                 .gather_robot_views(inputs)
                 .into_iter()
@@ -2439,6 +2644,12 @@ impl FleetCore {
                 // excluded from operator work; a tick-count timeout would release it.
                 ChargeStage::EnRoute | ChargeStage::Releasing => {}
             }
+        }
+
+        // A reserved world swap starts no cycle: it would dock at a charger the new
+        // world may not have, and hold the swap back until it ends.
+        if self.reserved_world.is_some() {
+            return (dispatches, interrupts);
         }
 
         // 2) Start cycles for idle, healthy, low-`SoC` robots without one.
@@ -3750,6 +3961,174 @@ mod tests {
         // The pin is gone — the task resolved (as failed) instead of staying
         // in flight forever behind a robot that will never report it.
         assert!(core.task_robot.is_empty());
+    }
+
+    // ── World swap by reservation (ADR-039 Amendment 4) ─────────────────────
+
+    fn parts_of(graph: RouteGraph, zones: Vec<Zone>) -> WorldParts {
+        WorldParts {
+            planner: Box::new(AstarRouter::new(graph.clone())),
+            graph,
+            zones,
+            ports: Vec::new(),
+            equipments: Vec::new(),
+            chargers: Vec::new(),
+        }
+    }
+
+    /// The line world without B.
+    fn short_world() -> (RouteGraph, Vec<Zone>) {
+        let graph = RouteGraph::from_nodes_and_links(
+            vec![node("A", 0.0, 0.0), node("M", 10.0, 0.0)],
+            &two_way("AM", "A", "M"),
+        );
+        (graph, vec![square_zone("ZA", -5.0, 5.0)])
+    }
+
+    /// A core with one mission under way on robot `r1`.
+    fn core_with_work_under_way() -> (FleetCore, Uuid, Uuid, Uuid) {
+        let mut core = core_with_world();
+        let (mission, leg) = nav_mission_to("M");
+        let mission_id = mission.id().as_uuid();
+        core.submit_mission(mission).unwrap();
+        let r1 = Uuid::new_v4();
+        let d1 = core.begin_tick(&[input(r1, 0.0, 0.0, true)]);
+        assert_eq!(d1.dispatches.len(), 1);
+        core.confirm_dispatch(leg, r1);
+        core.finish_tick();
+        (core, r1, leg, mission_id)
+    }
+
+    #[test]
+    fn a_reserved_world_waits_for_the_mission_under_way_and_holds_back_new_ones() {
+        let (mut core, r1, leg, under_way) = core_with_work_under_way();
+        let (graph, zones) = line_world();
+        core.reserve_world(parts_of(graph, zones));
+        let (waiting, _) = nav_mission_to("A");
+        core.submit_mission(waiting).unwrap();
+
+        // A free robot gets nothing: the waiting mission starts on the new world.
+        let r2 = Uuid::new_v4();
+        let d2 = core.begin_tick(&[input(r1, 5.0, 0.0, false), input(r2, 0.0, 0.0, true)]);
+        assert!(d2.dispatches.iter().all(|d| d.robot_id != r2), "{d2:?}");
+        core.finish_tick();
+        assert!(core.world_reserved());
+        assert_eq!(core.swap_blockers().missions, vec![under_way]);
+
+        // The mission under way finishes on the old world, then the swap comes.
+        let mut done = input(r1, 10.0, 0.0, true);
+        done.task_events.push(RobotTaskEvent::TaskStarted {
+            robot_id: r1,
+            task_id: leg,
+        });
+        done.task_events.push(RobotTaskEvent::TaskCompleted {
+            robot_id: r1,
+            task_id: leg,
+        });
+        core.begin_tick(&[done, input(r2, 0.0, 0.0, true)]);
+        core.finish_tick();
+        let d4 = core.begin_tick(&[input(r1, 10.0, 0.0, true), input(r2, 0.0, 0.0, true)]);
+        assert!(
+            !core.world_reserved(),
+            "swapped once nothing ran on the old world"
+        );
+        assert_eq!(d4.dispatches.len(), 1, "the waiting mission starts: {d4:?}");
+    }
+
+    #[test]
+    fn a_waiting_mission_whose_target_the_new_world_lacks_is_cancelled_at_the_swap() {
+        let mut core = core_with_world();
+        let (mission, _) = nav_mission_to("B");
+        let id = mission.id();
+        core.submit_mission(mission).unwrap();
+
+        let (graph, zones) = short_world();
+        core.reserve_world(parts_of(graph, zones));
+        core.begin_tick(&[]);
+        assert!(
+            !core.world_reserved(),
+            "nothing ran, so the swap came at once"
+        );
+        let state = core
+            .missions()
+            .iter()
+            .find(|m| m.id() == id)
+            .unwrap()
+            .state();
+        assert_eq!(state, MissionState::Cancelled);
+    }
+
+    #[test]
+    fn a_withdrawn_reservation_reopens_the_gate() {
+        let (mut core, r1, _, _) = core_with_work_under_way();
+        let (graph, zones) = short_world();
+        core.reserve_world(parts_of(graph, zones));
+        let (waiting, _) = nav_mission_to("A");
+        core.submit_mission(waiting).unwrap();
+        assert!(core.withdraw_world());
+
+        let r2 = Uuid::new_v4();
+        let d = core.begin_tick(&[input(r1, 5.0, 0.0, false), input(r2, 0.0, 0.0, true)]);
+        assert!(d.dispatches.iter().any(|d| d.robot_id == r2), "{d:?}");
+        assert!(!core.world_reserved());
+    }
+
+    /// No charge cycle begins while a swap is reserved: it would dock at a
+    /// charger the new world may not have and hold the swap back.
+    #[test]
+    fn no_charge_cycle_begins_while_a_swap_is_reserved() {
+        let mut core = charge_core();
+        let (mission, leg) = nav_mission_to("M");
+        core.submit_mission(mission).unwrap();
+        let r1 = Uuid::new_v4();
+        let d1 = core.begin_tick(&[input(r1, 0.0, 0.0, true)]);
+        assert_eq!(d1.dispatches.len(), 1);
+        core.confirm_dispatch(leg, r1);
+        core.finish_tick();
+
+        let (graph, zones) = line_world();
+        core.reserve_world(parts_of(graph, zones));
+        let low = Uuid::new_v4();
+        let d2 = core.begin_tick(&[
+            input(r1, 5.0, 0.0, false),
+            charge_input(low, 0.0, 0.0, true, 0.1, vec![]),
+        ]);
+        assert!(d2.dispatches.iter().all(|d| d.robot_id != low), "{d2:?}");
+        assert!(core.charging_robots().is_empty());
+    }
+
+    /// An order that arrives while a swap is reserved is judged on the world it
+    /// will run on.
+    #[test]
+    fn an_order_during_a_reservation_is_judged_on_the_reserved_world() {
+        let (mut core, r1, _, _) = core_with_work_under_way();
+        let (graph, zones) = short_world();
+        core.reserve_world(parts_of(graph, zones));
+        let inputs = [input(r1, 5.0, 0.0, false)];
+        let move_to = |id: &str, place: &str| {
+            HostOrder::from_intent(
+                id.to_owned(),
+                OrderIntent::Move {
+                    destination: place.to_owned(),
+                    robot: None,
+                },
+            )
+        };
+
+        let gone = core.submit_console_order(move_to("o-1", "B"), &inputs);
+        assert!(
+            matches!(
+                gone,
+                ProcessOutcome::Rejected {
+                    reason: RejectionReason::DestinationUnavailable,
+                    ..
+                }
+            ),
+            "{gone:?}"
+        );
+        let kept = core.submit_console_order(move_to("o-2", "A"), &inputs);
+        assert!(matches!(kept, ProcessOutcome::Accepted { .. }), "{kept:?}");
+        assert!(core.world_reserved(), "judging lent the world back");
     }
 
     // ── Energy policy ───────────────────────────────────────────────────────
