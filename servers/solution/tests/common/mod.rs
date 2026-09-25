@@ -330,13 +330,9 @@ pub async fn router() -> Option<Router> {
 /// the dev database would leave one run's worth of `t-*` rows in what the UI
 /// shows. Refuse it here, where every suite passes, instead of trusting the shell
 /// to get it right.
-fn require_database_url() -> Option<String> {
+pub fn require_database_url() -> Option<String> {
     let Ok(url) = std::env::var("TEST_DATABASE_URL") else {
-        assert!(
-            std::env::var("PROBE_REQUIRE_DB").is_err(),
-            "PROBE_REQUIRE_DB is set but TEST_DATABASE_URL is not — this run would have \
-             skipped every integration test and reported green"
-        );
+        skip_unless_required("TEST_DATABASE_URL is not set");
         return None;
     };
     let database = url
@@ -348,6 +344,17 @@ fn require_database_url() -> Option<String> {
          must end in `_test` (e.g. probe_solution_test), never the dev database"
     );
     Some(url)
+}
+
+/// Log that the calling test skips because of `reason`, or panic when
+/// `PROBE_REQUIRE_DB` is set: a run that means to exercise the database must
+/// not count a skipped test as a pass.
+pub fn skip_unless_required(reason: &str) {
+    assert!(
+        std::env::var("PROBE_REQUIRE_DB").is_err(),
+        "PROBE_REQUIRE_DB is set but {reason} — this test would have skipped and reported green"
+    );
+    eprintln!("skipping: {reason}");
 }
 
 /// One installed-software row (`sw_instances`), seeded through the four tiers

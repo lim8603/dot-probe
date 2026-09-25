@@ -427,8 +427,7 @@ async fn bootstrap_seeder_noops_while_an_active_admin_exists() {
 /// other test in the suite.
 #[tokio::test]
 async fn first_boot_seeds_both_bootstrap_seats() {
-    let Ok(url) = std::env::var("TEST_DATABASE_URL") else {
-        eprintln!("skipping: TEST_DATABASE_URL not set");
+    let Some(url) = common::require_database_url() else {
         return;
     };
     let (base, _) = url.rsplit_once('/').expect("database url carries a path");
@@ -437,7 +436,7 @@ async fn first_boot_seeds_both_bootstrap_seats() {
     let maintenance = match sqlx::PgPool::connect(&format!("{base}/postgres")).await {
         Ok(pool) => pool,
         Err(e) => {
-            eprintln!("skipping: no maintenance connection ({e})");
+            common::skip_unless_required(&format!("there is no maintenance connection ({e})"));
             return;
         }
     };
@@ -445,7 +444,7 @@ async fn first_boot_seeds_both_bootstrap_seats() {
         .execute(&maintenance)
         .await
     {
-        eprintln!("skipping: cannot create a scratch database ({e})");
+        common::skip_unless_required(&format!("a scratch database cannot be created ({e})"));
         return;
     }
 

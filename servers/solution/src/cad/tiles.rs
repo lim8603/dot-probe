@@ -615,12 +615,18 @@ mod tests {
         let key = |p: &super::Pyramid| -> Vec<(u32, u32, u32)> {
             p.tiles.iter().map(|t| (t.z, t.x, t.y)).collect()
         };
+        assert!(!first.tiles.is_empty(), "the fixture must render tiles");
         assert_eq!(key(&first), key(&second));
-        assert_eq!(
-            first.tiles.iter().map(|t| t.png.len()).sum::<usize>(),
-            second.tiles.iter().map(|t| t.png.len()).sum::<usize>(),
-            "byte-identical rendering is the premise of the content hash"
-        );
+        for (a, b) in first.tiles.iter().zip(&second.tiles) {
+            assert!(
+                a.png == b.png,
+                "tile {}/{}/{} differs between renders: byte-identical rendering is the \
+                 premise of the content hash",
+                a.z,
+                a.x,
+                a.y
+            );
+        }
     }
 
     #[test]
