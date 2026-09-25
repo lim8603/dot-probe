@@ -37,6 +37,7 @@ import PageGuide from '../../components/layout/PageGuide';
 import { usePermission } from '../auth/usePermission';
 import { useAppDispatch } from '../../app/hooks';
 import { apiClient } from '../../api/client';
+import { fetchAllPages } from '../../api/pages';
 import { type components } from '../../api/types';
 import { notificationEnqueued } from '../ui/uiSlice';
 import LayoutCanvas, {
@@ -231,10 +232,9 @@ export default function LayoutEditorView() {
   useEffect(() => {
     if (panelTab !== 'place') return;
     let alive = true;
-    void apiClient
-      .get<{ items: EquipmentUnit[] }>('/equipments?page=0&page_size=200&sort=name:asc')
-      .then((paged) => {
-        if (alive) setUnits(paged.items);
+    void fetchAllPages<EquipmentUnit>('/equipments', { sort: 'name:asc' })
+      .then((rows) => {
+        if (alive) setUnits(rows);
       })
       .catch(() => {
         if (alive) setUnits([]);
@@ -250,15 +250,15 @@ export default function LayoutEditorView() {
   useEffect(() => {
     let alive = true;
     void Promise.all([
-      apiClient.get<{ items: EquipmentTypeRow[] }>('/equipment-types?page=0&page_size=200'),
-      apiClient.get<{ items: EquipmentUnit[] }>('/equipments?page=0&page_size=200'),
+      fetchAllPages<EquipmentTypeRow>('/equipment-types'),
+      fetchAllPages<EquipmentUnit>('/equipments'),
     ])
       .then(([types, unitRows]) => {
         if (!alive) return;
-        const byType = new Map(types.items.map((ty) => [ty.id, parseCellArray(ty.ports)]));
+        const byType = new Map(types.map((ty) => [ty.id, parseCellArray(ty.ports)]));
         setUnitGeometry(
           new Map(
-            unitRows.items.flatMap((unit) => {
+            unitRows.flatMap((unit) => {
               const geometry = byType.get(unit.type_id);
               return geometry ? [[unit.id, geometry] as const] : [];
             }),

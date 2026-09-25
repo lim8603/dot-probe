@@ -19,8 +19,9 @@ import {
 } from '../../components/icons';
 import { useTranslation } from 'react-i18next';
 
-import { apiClient, buildPageQuery, currentAuthToken } from '../../api/client';
-import type { Paged, components } from '../../api/types';
+import { currentAuthToken } from '../../api/client';
+import { fetchAllPages } from '../../api/pages';
+import type { components } from '../../api/types';
 import { useOverlayDocument } from '../layout/useOverlayDocument';
 import type { Robot } from './fleetTypes';
 import { STATUS_TONE, modeIsTrustworthy, modeMark } from './robotStatus';
@@ -228,14 +229,11 @@ export default function OrderDialog({ open, onClose, robots, solutionId, onSubmi
     reset();
     setLoadError(false);
     let alive = true;
-    apiClient
-      .get<Paged<SwRelease>>(
-        `/sw-releases${buildPageQuery({ page: 0, pageSize: 200, sort: 'created_at:desc', filters: {} })}`,
-      )
-      .then((page) => {
+    fetchAllPages<SwRelease>('/sw-releases', { sort: 'created_at:desc' })
+      .then((releases) => {
         if (!alive) return;
         const byPackage = new Map<string, ReleaseLine>();
-        for (const rel of page.items) {
+        for (const rel of releases) {
           const line = byPackage.get(rel.package_id) ?? {
             id: rel.package_id,
             name: rel.package_name,
@@ -249,24 +247,18 @@ export default function OrderDialog({ open, onClose, robots, solutionId, onSubmi
       .catch(() => {
         if (alive) setLoadError(true);
       });
-    apiClient
-      .get<Paged<Payload>>(
-        `/payloads${buildPageQuery({ page: 0, pageSize: 200, sort: 'name:asc', filters: {} })}`,
-      )
-      .then((page) => {
-        if (alive) setPayloads(page.items);
+    fetchAllPages<Payload>('/payloads', { sort: 'name:asc' })
+      .then((rows) => {
+        if (alive) setPayloads(rows);
       })
       .catch(() => {
         if (alive) setPayloads([]);
       });
     // Job template master data: each row carries its derived `placeholders` (extracted by the server;
     // the console never parses). One input appears per placeholder of the chosen template.
-    apiClient
-      .get<Paged<JobTemplate>>(
-        `/job-templates${buildPageQuery({ page: 0, pageSize: 200, sort: 'name:asc', filters: {} })}`,
-      )
-      .then((page) => {
-        if (alive) setJobTemplates(page.items);
+    fetchAllPages<JobTemplate>('/job-templates', { sort: 'name:asc' })
+      .then((rows) => {
+        if (alive) setJobTemplates(rows);
       })
       .catch(() => {
         if (alive) setJobTemplates([]);

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { apiClient, buildPageQuery } from '../../api/client';
+import { apiClient } from '../../api/client';
+import { fetchAllPages } from '../../api/pages';
 import type { components } from '../../api/generated';
 import type { Pose } from './fleetTypes';
 
@@ -55,23 +56,18 @@ export function useSeedPoses(enabled: boolean): SeedPoseStore {
     const controller = new AbortController();
     void (async () => {
       try {
-        // The server caps pages at 100 (`MAX_PAGE_SIZE`), so keep reading until a short page.
+        const items = await fetchAllPages<RobotInstance>(
+          '/robot-instances',
+          {},
+          controller.signal,
+        );
         const collected = new Map<string, SeedPoseEntry>();
-        for (let page = 0; ; page += 1) {
-          const query = buildPageQuery({ page, pageSize: 100 });
-          const body = await apiClient.get<{ items: RobotInstance[] }>(
-            `/robot-instances${query}`,
-            { signal: controller.signal },
-          );
-          const items = body.items ?? [];
-          for (const item of items) {
-            collected.set(item.serial_number, {
-              instanceId: item.id,
-              serialNumber: item.serial_number,
-              pose: toPose(item.seed_pose),
-            });
-          }
-          if (items.length < 100) break;
+        for (const item of items) {
+          collected.set(item.serial_number, {
+            instanceId: item.id,
+            serialNumber: item.serial_number,
+            pose: toPose(item.seed_pose),
+          });
         }
         setEntries(collected);
       } catch {

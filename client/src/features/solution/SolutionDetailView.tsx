@@ -27,6 +27,7 @@ import { useNavigate, useParams } from 'react-router-dom';
 import { useAppDispatch } from '../../app/hooks';
 import { notificationEnqueued } from '../../features/ui/uiSlice';
 import { apiClient, buildPageQuery, type ApiResponse } from '../../api/client';
+import { fetchAllPages } from '../../api/pages';
 import { ApiError, type Paged } from '../../api/types';
 import { type components } from '../../api/types';
 import { asStringArray } from '../master/capabilityList';
@@ -374,12 +375,9 @@ export default function SolutionDetailView({ onChanged }: { onChanged?: () => vo
   useEffect(() => {
     if (tab !== 'robots' || units !== null) return;
     let cancelled = false;
-    void apiClient
-      .get<Paged<RobotUnit>>(
-        `/robot-instances${buildPageQuery({ page: 0, pageSize: 200, sort: 'serial_number:asc', filters: {} })}`,
-      )
-      .then((paged) => {
-        if (!cancelled) setUnits(paged.items);
+    void fetchAllPages<RobotUnit>('/robot-instances', { sort: 'serial_number:asc' })
+      .then((rows) => {
+        if (!cancelled) setUnits(rows);
       })
       .catch(() => {
         /* On failure show ids only; re-entering the tab retries. */

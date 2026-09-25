@@ -17,9 +17,9 @@ import { ContentCopy as CopyIcon } from '../../components/icons';
 import { useTranslation } from 'react-i18next';
 import FormDialogFrame from '../../components/CrudForm/FormDialogFrame';
 import FilePickField from '../../components/master/FilePickField';
-import { apiClient, buildPageQuery } from '../../api/client';
+import { apiClient } from '../../api/client';
+import { fetchAllPages } from '../../api/pages';
 import { ApiError } from '../../api/types';
-import type { Paged } from '../../api/types';
 import { type components } from '../../api/types';
 import { SW_RELEASE_OS, formatFileSize } from './swPackageMeta';
 import { MONO_FONT } from '../../theme/theme';
@@ -87,12 +87,9 @@ export default function SwPackageUploadDialog({
   useEffect(() => {
     if (!open) return undefined;
     let cancelled = false;
-    void apiClient
-      .get<Paged<SwPackage>>(
-        `/sw-packages${buildPageQuery({ page: 0, pageSize: 200, sort: 'name:asc', filters: {} })}`,
-      )
-      .then((paged) => {
-        if (!cancelled) setSeries(paged.items);
+    void fetchAllPages<SwPackage>('/sw-packages', { sort: 'name:asc' })
+      .then((rows) => {
+        if (!cancelled) setSeries(rows);
       })
       .catch(() => {
         if (!cancelled) setSeries([]);

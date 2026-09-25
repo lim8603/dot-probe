@@ -1,16 +1,12 @@
 import { useCallback, useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { apiClient, buildPageQuery } from '../../api/client';
-import type { components, Paged } from '../../api/types';
+import { fetchAllPages } from '../../api/pages';
+import type { components } from '../../api/types';
 
 export type Organization = components['schemas']['Organization'];
 
-/** Upper bound fetched in one request for organization pickers and label lookups. */
-const LOOKUP_PAGE_SIZE = 200;
-
 interface Fetched {
   organizations: Organization[];
-  total: number;
   error: string | null;
 }
 
@@ -21,8 +17,6 @@ export interface OrganizationsLookup {
   byId: Map<string, Organization>;
   loading: boolean;
   error: string | null;
-  /** Whether the server total exceeds the limit, so the list is cut short. */
-  truncated: boolean;
   refresh: () => void;
 }
 
@@ -43,20 +37,16 @@ export function useOrganizations(): OrganizationsLookup {
 
   useEffect(() => {
     let cancelled = false;
-    void apiClient
-      .get<Paged<Organization>>(
-        `/organizations${buildPageQuery({ page: 0, pageSize: LOOKUP_PAGE_SIZE, sort: 'name:asc' })}`,
-      )
-      .then((page) => {
+    void fetchAllPages<Organization>('/organizations', { sort: 'name:asc' })
+      .then((rows) => {
         if (!cancelled) {
-          setFetched({ organizations: page.items, total: page.total, error: null });
+          setFetched({ organizations: rows, error: null });
         }
       })
       .catch((err: unknown) => {
         if (!cancelled) {
           setFetched({
             organizations: [],
-            total: 0,
             error: err instanceof Error ? err.message : String(err),
           });
         }
@@ -77,7 +67,6 @@ export function useOrganizations(): OrganizationsLookup {
     byId: new Map(organizations.map((o) => [o.id, o])),
     loading: !fetched,
     error: fetched?.error ?? null,
-    truncated: fetched ? fetched.organizations.length < fetched.total : false,
     refresh,
   };
 }
@@ -100,7 +89,7 @@ export function activeOrganizations(
  * Resolves an organization id to display text.
  *
  * No value reads "unassigned" rather than blank, because blank cannot tell "not set" from "failed
- * to load". An unknown id (beyond the page limit, for instance) says so too: folding it into
+ * to load". An id missing from the lookup says so too: folding it into
  * "unassigned" would make an attached label look absent.
  */
 export function useOrganizationLabel(
