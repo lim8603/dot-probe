@@ -1,17 +1,16 @@
 name: Security
 
-# Dependency vulnerability monitoring and SBOM generation (B29, ADR-040).
+# Dependency vulnerability monitoring and SBOM generation (ADR-040).
 #
 # The gate is deliberately asymmetric. A newly published advisory is not
-# something our commit did — so push/PR runs are non-blocking reports, and the
-# manual dispatch run is the blocking gate you invoke when you want it.
+# something our commit did, so push/PR runs are non-blocking reports, and the
+# manual dispatch run (`gh workflow run security.yml`) is the blocking gate.
 #
-# The nightly schedule was dropped (#180): on a private repo it burned Actions
-# minutes and stacked red runs every day for upstream advisories nobody could
-# act on that instant. Run it on demand — `gh workflow run security.yml` — for
-# the gate; a new advisory still surfaces in the per-push report summary.
-# (#128: a gate that goes red for unactionable reasons gets ignored, and then it
-# hides the failures that matter.)
+# There is no nightly schedule: on a private repo it burned Actions minutes and
+# stacked red runs every day for upstream advisories nobody could act on that
+# instant, and a gate that goes red for unactionable reasons gets ignored until
+# it hides the failures that matter. A new advisory still surfaces in the
+# per-push report summary.
 
 on:
   workflow_dispatch:
@@ -79,7 +78,7 @@ jobs:
             echo "| npm audit | ${{ steps.npm_audit.outcome }} |"
             echo ""
             if [ "${{ github.event_name }}" = "pull_request" ] || [ "${{ github.event_name }}" = "push" ]; then
-              echo "_Informational run — findings do not block. The scheduled run is the gate._"
+              echo "_Informational run — findings do not block. The manual dispatch run is the gate._"
             fi
           } >> "$GITHUB_STEP_SUMMARY"
 
@@ -111,8 +110,8 @@ jobs:
         working-directory: client
         run: npm ci
 
-      # Runs the same script a developer runs locally (#128: when CI and local
-      # do different things, CI can be broken for weeks without anyone noticing).
+      # Runs the same script a developer runs locally: when CI and local do
+      # different things, CI can be broken for weeks without anyone noticing.
       # The Linux host target here is the deployed one, which is why this run —
       # not a developer's Windows run — produces the SBOM of record.
       - name: Generate SBOM

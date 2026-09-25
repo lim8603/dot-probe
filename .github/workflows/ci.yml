@@ -1,44 +1,40 @@
 name: CI
 
 # This repository is private, so every run spends the account's included Actions
-# minutes (GitHub Free: 2,000/month, reset at the billing cycle; usage is blocked
+# minutes (GitHub Free: 2,000/month, reset at the billing cycle; runs are blocked
 # outright once they are gone, since there is no payment method on file).
 #
 # The matrix is not cheap. Included minutes are consumed at 1x on Linux, 2x on
-# Windows and 10x on macOS, and each job rounds up to a whole minute — so the
-# macOS leg, the *shortest* one by wall clock, was 51% of the spend over
-# 2026-08-01..02 (~700 of ~1,383 minutes). Even a run that dies at the first gate
-# costs ~30 minutes, because checkout, toolchain and protoc happen first.
+# Windows and 10x on macOS, and each job rounds up to a whole minute, so the
+# macOS leg, the *shortest* one by wall clock, is about half the spend. Even a
+# run that dies at the first gate costs ~30 minutes, because checkout, toolchain
+# and protoc happen first.
 #
-# So a push that only moves prose does not buy anything worth that. Skipping it
-# is safe today because nothing under test reads a Markdown file; if a `.md` ever
-# becomes a fixture, this list has to lose that pattern.
+# So a push that only moves prose is not worth a run. Skipping it is safe because
+# nothing under test reads a Markdown file; if a `.md` ever becomes a fixture,
+# this list has to lose that pattern.
 #
-# `paths-ignore` applies to `push` only. Pull requests keep the full matrix —
-# that is the moment cross-OS defects have to be caught, and #128 is why we care:
-# a filename bug survived two weeks because only the Windows leg ever ran.
+# `paths-ignore` applies to `push` only. Pull requests keep the full matrix: that
+# is where cross-OS defects (paths, line endings, processes) have to be caught,
+# and each one shows only on the leg of the OS that has it.
 #
-# ── When this runs at all (#138, Master — supersedes #130) ──────────────────
+# ── When this runs at all ───────────────────────────────────────────────────
 #
-# The conditions live in CLAUDE.md §CI 실행 정책, not here; restating them in two
-# places is how they drift. What changed in #138: overrunning the free minutes
-# costs nothing (no payment method means runs are blocked, never billed), so the
-# stake is availability rather than money, and the default flipped — a meaningful
-# code push runs, and `[skip ci]` is what you add when there is nothing to verify.
+# The conditions live in the CI policy section of CLAUDE.md, not here; restating
+# them in two places is how they drift. Overrunning the free minutes blocks runs
+# rather than billing them, so the stake is availability: a meaningful code push
+# runs, and `[skip ci]` is what you add when there is nothing to verify.
 #
-# Two things about that mechanism are worth knowing before relying on it:
+# Before relying on the marker:
 #
 #   - `[skip ci]` is read from the **head commit of the push**, and it silences
 #     *every* workflow that push would have triggered, not just this one. That
-#     includes Security — acceptable only because ADR-040 already put the alarm
-#     on the nightly schedule and treats the per-push run as a report.
+#     includes Security, which is acceptable because its per-push run is only a
+#     report; the blocking audit is the manual dispatch run (ADR-040).
 #   - Forgetting the marker makes CI run. That is the direction to fail in: a
-#     wasted 50 minutes is recoverable, and #128, #129 and #130 were each bitten
-#     by a check that quietly did not happen.
-#   - The macOS leg is the expensive one. Measured 2026-08-05: 101 wall-clock
-#     minutes out of 759, but at the 10x multiplier that is half the bill. If
-#     minutes ever need cutting, cut there first — not from the Linux legs that
-#     look busiest.
+#     wasted run is recoverable, a check that quietly did not happen is not.
+#   - If minutes ever need cutting, cut the macOS leg first, not the Linux legs
+#     that look busiest.
 #
 # `workflow_dispatch` is the way to verify something without pushing to do it.
 on:
@@ -100,9 +96,9 @@ jobs:
       - uses: actions/checkout@v7
 
       # The workspace's test targets outgrew the Linux runner's ~14 GB free disk
-      # once the #166-#179 backlog landed — `probe-solution-server` (lib test)
-      # hit `No space left on device` (#180). Reclaim the preinstalled SDKs we
-      # never use before the cache restore and build fill the disk.
+      # (`No space left on device` in the `probe-solution-server` lib test).
+      # Reclaim the preinstalled SDKs we never use before the cache restore and
+      # build fill the disk.
       - name: Free disk space (Linux)
         if: runner.os == 'Linux'
         run: |
@@ -117,7 +113,7 @@ jobs:
 
       # arduino/setup-protoc v3 is the latest release but still runs on node20
       # (upstream main is also node20 as of 2026-07) — the deprecation warning
-      # is accepted until upstream ships a node24 build (TASK-151 decision a).
+      # is accepted until upstream ships a node24 build.
       - name: Install protoc
         uses: arduino/setup-protoc@v3
         with:
@@ -146,12 +142,9 @@ jobs:
       - name: Clippy
         run: cargo clippy --workspace --all-targets -- -D warnings
 
-      # The `serve` features carry the gRPC and WebSocket edges — the code that
-      # actually ships — and they are off by default because they need protoc.
-      # `--workspace` therefore never compiles them, so nothing here had ever
-      # looked at servers/fleet/src/serve.rs: it was sitting on an unused import
-      # and four clippy errors when #129 first ran the lint by hand. Same shape
-      # as the two weeks of red CI in #128 — a gate that does not reach the code
+      # The `serve` features carry the gRPC and WebSocket edges, the code that
+      # actually ships, and they are off by default because they need protoc.
+      # `--workspace` therefore never compiles them; without this step the lint
       # reports green about code it never saw.
       - name: Clippy (server edges)
         run: |
@@ -169,21 +162,18 @@ jobs:
         run: |
           cargo test -p probe-fleet-server --features serve
           cargo test -p probe-order-sim-server --features serve
-          # The agent's crate landed in #142 and was never added here, so its
-          # serve edge — discovery sockets, mDNS, the control surface — had gone
-          # unlinted and untested in CI from the day it was written. Its
-          # `lower_axis` suite also declares `required-features = ["serve"]`, so
-          # `--workspace` above does not even build it. This is the same shape
-          # the comment above describes; the lesson keeps needing the wiring.
+          # The agent's serve edge (discovery sockets, mDNS, the control surface)
+          # is tested only here: its `lower_axis` suite declares
+          # `required-features = ["serve"]`, so `--workspace` above does not even
+          # build it.
           cargo test -p probe-agent-server --features serve
 
   # ── Solution integration (real database) ───────────────────────────
   # The matrix above runs `cargo test --workspace`, which *reaches* the Solution
   # integration suites — and then they skip, because they gate on
-  # TEST_DATABASE_URL and CI had no database. The Rust harness counts a skip as
-  # `passed`, so #146 measured 78 of 102 tests reporting green about code this
-  # gate never touched: the same shape as the comment on "Clippy (server edges)"
-  # above, and the same shape as the two weeks of red CI in #128.
+  # TEST_DATABASE_URL and the matrix has no database. The Rust harness counts a
+  # skip as `passed`, so without this job most of those tests would report green
+  # about code no gate touched (the same shape as "Clippy (server edges)").
   #
   # Container services only run on Linux images, so this is its own job rather
   # than a service bolted onto the three-OS matrix. One leg is enough — what
@@ -251,21 +241,20 @@ jobs:
 
       # No migrate step: the fixture calls `connect_and_migrate`, so the suites
       # bring the schema up themselves. The service only has to hand them an
-      # empty `probe_solution_test` — and the name matters, because the fixture
-      # refuses any database not ending in `_test` (#206 B66, after a run wrote
-      # into the dev database).
+      # empty `probe_solution_test`. The name matters: the fixture refuses any
+      # database not ending in `_test`, so a test run can never write into the
+      # dev database.
       # What this job reports is a pass or a fail, never a backtrace someone
       # steps through — so the debug info is pure weight here. Dropping it cuts
-      # what the linker has to map, which is the half of the 2026-09-20 failure
-      # we can actually control: `rust-lld` took SIGBUS while linking the
-      # `release_delivery` test binary, and a bus error on a link is a mapped
+      # what the linker has to map: `rust-lld` has taken SIGBUS here while linking
+      # the `release_delivery` test binary, and a bus error on a link is a mapped
       # file the process could not read or write to the end of.
       - name: Test (integration suites)
         env:
           TEST_DATABASE_URL: postgres://probe:probe@localhost:5432/probe_solution_test
           # The mDNS discovery test joins multicast; a developer run without
           # PROBE_REQUIRE_DB skips it (host firewall prompt per rebuild). CI
-          # sets PROBE_REQUIRE_DB below, so it runs; this says so explicitly (#209).
+          # sets PROBE_REQUIRE_DB below, so it runs; this says so explicitly.
           PROBE_TEST_MDNS: "1"
           PROBE_REQUIRE_DB: "1"
           CARGO_PROFILE_TEST_DEBUG: "0"
@@ -339,8 +328,8 @@ jobs:
       - name: Lint
         run: npm run lint
 
-      # Schema-first contract guard (TASK-058A; fleet realtime channel per
-      # ADR-025): generated code must match the committed openapi.json files.
+      # Schema-first contract guard (the fleet realtime channel: ADR-025):
+      # generated code must match the committed openapi.json files.
       # The server-side halves (openapi.json vs live ApiDoc) are Rust unit
       # tests (each server's openapi::tests::committed_openapi_json_is_current).
       - name: API codegen drift check

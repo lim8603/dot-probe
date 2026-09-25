@@ -22,7 +22,7 @@ name: probe-data-tier
 services:
   postgres:
     # Plain PostgreSQL. The control (Fleet) server's TimescaleDB is a **separate,
-    # per-instance** service (`probe-timescale`, ADR-003 Amendment 1) and is added
+    # per-instance** service (`probe-timescale`, ADR-003) and is added
     # when that server gains its first consumer — it never shares this instance.
     # A volume created by the earlier timescale image still carries
     # `shared_preload_libraries = 'timescaledb'` — see deploy/README.md.
