@@ -8,6 +8,7 @@
 쓰는 법 (저장소 루트):
     python .cowork/tools/comment_lint.py [--list] [--warn] [경로 …]
 경로가 없으면 추적 중인 전체 소스(마이그레이션 · 생성물 · `.cowork/` · `design/` · `docs/` 제외).
+`#` 주석 파일(`.ps1` · `.yml` · `.yaml` · `.toml`)은 줄 머리 `#` 과 PowerShell `<# #>` 블록만 주석으로 본다.
 `--list` = 위반 줄을 보인다 · `--warn` = 경고 줄도 보인다. 종료 코드 1 = 오류 위반이 있다.
 """
 
@@ -26,11 +27,25 @@ HANGUL = re.compile(r"[가-힣]")
 TRACE = re.compile(r"\bTASK-\d+|\bMS-\d{3}\b|(?<![\w&/#])#\d{3}\b|\bMaster\b(?![\s-]*(?:data|detail))|마스터|\bAmendment\s*\d")
 SUSPECT = re.compile(r"\b[BSD]\d{1,2}\b")
 EXCLUDE = ("/migrations/", "/generated", "proto/probe-proto/src/", ".cowork/", "design/", "docs/")
+HASH_EXT = (".ps1", ".yml", ".yaml", ".toml")
+
+
+def hash_comments(text):
+    """`#` 주석 파일을 lex 와 같은 (종류, 값, 시작 줄) 목록으로 — 주석 줄만 낸다."""
+    out, block = [], False
+    for ln, line in enumerate(text.split("\n"), 1):
+        s = line.strip()
+        if block or s.startswith("<#"):
+            out.append(("comment", line, ln))
+            block = "#>" not in s
+        elif s.startswith("#") and not s.startswith("#!"):
+            out.append(("comment", line, ln))
+    return out
 
 
 def targets(paths):
     files = subprocess.run(["git", "ls-files", "--", *paths], capture_output=True, text=True, encoding="utf-8").stdout.split("\n")
-    return [f for f in files if f and kind_of(f) and not any(x in "/" + f for x in EXCLUDE)]
+    return [f for f in files if f and (kind_of(f) or f.endswith(HASH_EXT)) and not any(x in "/" + f for x in EXCLUDE)]
 
 
 def main():
@@ -44,7 +59,8 @@ def main():
     per_file = []
     for path in targets(a.paths):
         with open(path, encoding="utf-8") as f:
-            tokens = lex(f.read(), kind_of(path))
+            text = f.read()
+        tokens = lex(text, kind_of(path)) if kind_of(path) else hash_comments(text)
         hits = collections.Counter()
         lines = []
         for k, v, ln in tokens:
