@@ -980,8 +980,13 @@ const STATUS_STREAM_BUFFER: usize = 64;
 
 /// One report on the wire. Shared by `GetOrderStatus` and `StreamOrderStatus`
 /// so the two cannot answer the same question differently.
-fn proto_status(report: &probe_host_interface::OrderStatusReport) -> ProtoOrderStatus {
+fn proto_status(published: &crate::host_queue::Published) -> ProtoOrderStatus {
+    let report = &published.report;
     ProtoOrderStatus {
+        seq: published
+            .seq
+            .and_then(|seq| u64::try_from(seq).ok())
+            .unwrap_or(0),
         envelope: None,
         order_id: report.order_id.to_string(),
         external_id: report.external_id.clone(),
@@ -999,6 +1004,117 @@ fn require(field: &str, value: &str) -> Result<(), Status> {
         return Err(Status::invalid_argument(format!("{field} is required")));
     }
     Ok(())
+}
+
+/// How many statuses one ledger read takes while a stream catches up.
+const STATUS_REPLAY_PAGE: i64 = 500;
+
+/// One `StreamOrderStatus` subscriber: what it wants and how far it has been sent.
+struct StatusFeed {
+    tx: tokio::sync::mpsc::Sender<Result<ProtoOrderStatus, Status>>,
+    host: crate::host_queue::QueuedHost,
+    ledger: Option<crate::ledger::Ledger>,
+    system: String,
+    /// The upstream id asked about; empty = every order.
+    wanted: String,
+    /// The highest ledger `seq` this subscriber holds; statuses at or below it
+    /// are not sent again.
+    sent: i64,
+}
+
+impl StatusFeed {
+    fn matches(&self, report: &probe_host_interface::OrderStatusReport) -> bool {
+        self.wanted.is_empty() || report.external_id == self.wanted
+    }
+
+    /// Send one status in `seq` order. `false` once the client hung up, which
+    /// ends the stream.
+    async fn send(&mut self, published: &crate::host_queue::Published) -> bool {
+        if let Some(seq) = published.seq {
+            self.sent = self.sent.max(seq);
+        }
+        self.push(published).await
+    }
+
+    /// Send a status without moving [`sent`](Self::sent): a snapshot is the
+    /// latest per order, not everything up to its highest `seq` — an order that
+    /// left the queue's memory is not in it.
+    async fn push(&self, published: &crate::host_queue::Published) -> bool {
+        self.tx.send(Ok(proto_status(published))).await.is_ok()
+    }
+
+    /// A live status, unless the subscriber already holds it.
+    async fn live(&mut self, published: &crate::host_queue::Published) -> bool {
+        if !self.matches(&published.report) || published.seq.is_some_and(|seq| seq <= self.sent) {
+            return true;
+        }
+        self.send(published).await
+    }
+
+    /// The current status of every matching order. The queue keeps only the
+    /// newest finished orders; one asked for by id that finished earlier is
+    /// answered from the ledger (ADR-077 ⑧).
+    async fn snapshot(&mut self) -> bool {
+        let mut found = false;
+        for published in self.host.status_snapshot() {
+            if self.matches(&published.report) {
+                if !self.push(&published).await {
+                    return false;
+                }
+                found = true;
+            }
+        }
+        if let (false, false, Some(ledger)) = (found, self.wanted.is_empty(), &self.ledger) {
+            match crate::ledger_restore::status_of(ledger, &self.system, &self.wanted).await {
+                Ok(Some(published)) => return self.push(&published).await,
+                Ok(None) => {}
+                Err(e) => tracing::warn!(
+                    "order {} status not read from the ledger for a stream: {e}",
+                    self.wanted
+                ),
+            }
+        }
+        true
+    }
+
+    /// Every matching status the ledger committed after `after`, in order. A
+    /// ledger that cannot be read falls back to the snapshot.
+    async fn replay(&mut self, after: i64) -> bool {
+        let Some(ledger) = self.ledger.clone() else {
+            return self.snapshot().await;
+        };
+        self.sent = self.sent.max(after);
+        let wanted = (!self.wanted.is_empty()).then(|| self.wanted.clone());
+        loop {
+            let page = match crate::ledger_restore::statuses_after(
+                &ledger,
+                &self.system,
+                self.sent,
+                wanted.as_deref(),
+                STATUS_REPLAY_PAGE,
+            )
+            .await
+            {
+                Ok(page) => page,
+                Err(e) => {
+                    tracing::warn!(
+                        "order statuses after {} not read from the ledger: {e}",
+                        self.sent
+                    );
+                    return self.snapshot().await;
+                }
+            };
+            let full = i64::try_from(page.len()).unwrap_or(i64::MAX) >= STATUS_REPLAY_PAGE;
+            for published in &page {
+                if !self.send(published).await {
+                    return false;
+                }
+            }
+            if !full {
+                return true;
+            }
+        }
+    }
 }
 
 #[tonic::async_trait]
@@ -1125,8 +1241,8 @@ impl OrderService for OrderGrpc {
         request: Request<GetOrderStatusRequest>,
     ) -> Result<Response<ProtoOrderStatus>, Status> {
         let req = request.into_inner();
-        if let Some(report) = self.host.status_of(&req.order_id) {
-            return Ok(Response::new(proto_status(&report)));
+        if let Some(published) = self.host.published_of(&req.order_id) {
+            return Ok(Response::new(proto_status(&published)));
         }
         let not_found = || Status::not_found(format!("no status for order {}", req.order_id));
         let ledger = match self.intake.current() {
@@ -1139,7 +1255,7 @@ impl OrderService for OrderGrpc {
             _ => return Err(not_found()),
         };
         let system = probe_host_interface::HostInterfacePort::system(&self.host);
-        let report = crate::ledger_restore::status_of(
+        let published = crate::ledger_restore::status_of(
             &ledger,
             &crate::ledger::snake_name(&system),
             &req.order_id,
@@ -1153,7 +1269,7 @@ impl OrderService for OrderGrpc {
             Status::unavailable(LEDGER_UNAVAILABLE_MESSAGE)
         })?
         .ok_or_else(not_found)?;
-        Ok(Response::new(proto_status(&report)))
+        Ok(Response::new(proto_status(&published)))
     }
 
     type StreamOrderStatusStream = std::pin::Pin<
@@ -1162,82 +1278,80 @@ impl OrderService for OrderGrpc {
 
     /// Push status instead of making the upstream poll `GetOrderStatus`.
     ///
-    /// An empty `order_id` means every order. The stream opens with the current
-    /// status of each matching order and then stays live — without that opening
-    /// snapshot, a client subscribing to an order that already finished would
-    /// wait forever for a change that will never come.
+    /// An empty `order_id` means every order. Without a cursor the stream opens
+    /// with the current status of each matching order and then stays live —
+    /// without that opening snapshot, a client subscribing to an order that
+    /// already finished would wait forever for a change that will never come.
+    /// With a cursor (`after_seq`) the ledger replays every status committed
+    /// after it instead, so nothing reported between two subscriptions is
+    /// missed (ADR-077).
     async fn stream_order_status(
         &self,
         request: Request<StreamOrderStatusRequest>,
     ) -> Result<Response<Self::StreamOrderStatusStream>, Status> {
-        let wanted = request.into_inner().order_id;
+        let req = request.into_inner();
+        let after = i64::try_from(req.after_seq).unwrap_or(i64::MAX);
         let host = self.host.clone();
-        // Subscribe *before* reading the snapshot. A report landing between the
-        // two is then delivered twice, which costs nothing — the latest state is
-        // the whole answer for an order, so a repeat is idempotent. The other
-        // order would drop it outright.
+        // Subscribe *before* reading the snapshot or the ledger. A report landing
+        // between the two is then seen twice and sent once (its `seq`), or twice
+        // without a ledger, which costs nothing — the latest state is the whole
+        // answer for an order. The other order would drop it outright.
         let mut updates = host.subscribe_status();
         let (tx, rx) = tokio::sync::mpsc::channel(STATUS_STREAM_BUFFER);
-        // The queue keeps only the newest finished orders; one asked for by id
-        // that finished earlier is answered from the ledger (ADR-077 ⑧).
         let ledger = match self.intake.current() {
             crate::ledger::Intake::Ledger(ledger) => Some(ledger),
             _ => None,
         };
 
         tokio::spawn(async move {
-            let matches = |report: &probe_host_interface::OrderStatusReport| {
-                wanted.is_empty() || report.external_id == wanted
+            let system =
+                crate::ledger::snake_name(&probe_host_interface::HostInterfacePort::system(&host));
+            let mut feed = StatusFeed {
+                tx,
+                host,
+                ledger,
+                system,
+                wanted: req.order_id,
+                sent: 0,
             };
-            let (wanted, ledger) = (wanted.as_str(), ledger.as_ref());
-            // A closed receiver means the client hung up; every send site treats
-            // that as "stop", which is what ends this task.
-            let send_snapshot =
-                |tx: tokio::sync::mpsc::Sender<_>, host: crate::host_queue::QueuedHost| async move {
-                    let mut sent = false;
-                    for report in host.status_snapshot() {
-                        if matches(&report) {
-                            if tx.send(Ok(proto_status(&report))).await.is_err() {
-                                return false;
-                            }
-                            sent = true;
-                        }
-                    }
-                    if let (false, false, Some(ledger)) = (sent, wanted.is_empty(), ledger) {
-                        let system = crate::ledger::snake_name(
-                            &probe_host_interface::HostInterfacePort::system(&host),
-                        );
-                        match crate::ledger_restore::status_of(ledger, &system, wanted).await {
-                            Ok(Some(report)) => {
-                                return tx.send(Ok(proto_status(&report))).await.is_ok();
-                            }
-                            Ok(None) => {}
-                            Err(e) => tracing::warn!(
-                                "order {wanted} status not read from the ledger for a stream: {e}"
-                            ),
-                        }
-                    }
-                    true
-                };
-
-            if !send_snapshot(tx.clone(), host.clone()).await {
+            let resume = match (&feed.ledger, after) {
+                (Some(ledger), after) if after > 0 => {
+                    crate::ledger_restore::resumable(ledger, after)
+                        .await
+                        .unwrap_or_else(|e| {
+                            tracing::warn!("order status cursor {after} not checked: {e}");
+                            false
+                        })
+                }
+                _ => false,
+            };
+            let opened = if resume {
+                feed.replay(after).await
+            } else {
+                feed.snapshot().await
+            };
+            if !opened {
                 return;
             }
             loop {
                 match updates.recv().await {
-                    Ok(report) => {
-                        if matches(&report) && tx.send(Ok(proto_status(&report))).await.is_err() {
+                    Ok(published) => {
+                        if !feed.live(&published).await {
                             return;
                         }
                     }
-                    // Recoverable, so recover rather than admit a gap: the latest report per
-                    // order is the whole truth about it, and re-reading gets it. Skipping
-                    // quietly would make the upstream's reconciliation view undercount.
+                    // Recoverable, so recover rather than admit a gap: the ledger
+                    // replays what was missed, and without one the latest report
+                    // per order is the whole truth about it. Skipping quietly
+                    // would make the upstream's reconciliation view undercount.
                     Err(tokio::sync::broadcast::error::RecvError::Lagged(missed)) => {
-                        tracing::warn!(
-                            "order status subscriber lagged by {missed}; resending the snapshot"
-                        );
-                        if !send_snapshot(tx.clone(), host.clone()).await {
+                        tracing::warn!("order status subscriber lagged by {missed}; catching up");
+                        let caught_up = if feed.ledger.is_some() && feed.sent > 0 {
+                            feed.replay(feed.sent).await
+                        } else {
+                            feed.snapshot().await
+                        };
+                        if !caught_up {
                             return;
                         }
                     }
@@ -3302,6 +3416,7 @@ mod order_stream_tests {
             .stream_order_status(Request::new(StreamOrderStatusRequest {
                 envelope: None,
                 order_id: order_id.to_owned(),
+                after_seq: 0,
             }))
             .await
             .expect("stream opens")
@@ -3330,6 +3445,7 @@ mod order_stream_tests {
             Request::new(StreamOrderStatusRequest {
                 envelope: None,
                 order_id: String::new(),
+                after_seq: 0,
             })
         };
         let (_h1, s1) = service();

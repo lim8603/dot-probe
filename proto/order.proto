@@ -182,6 +182,12 @@ message GetOrderStatusRequest {
 message StreamOrderStatusRequest {
   probe.common.MessageEnvelope envelope = 1;
   string order_id = 2;  // Empty = stream all orders
+  // Resume after this `OrderStatus.seq`: every status the fleet reported since
+  // is sent again, in order, before the stream goes live. 0 = no cursor: the
+  // stream opens with the current status of each matching order. A cursor the
+  // fleet can no longer resume from (past the ledger's retention, or a fleet
+  // without a ledger) also opens with that snapshot.
+  uint64 after_seq = 3;
 }
 
 message OrderStatus {
@@ -202,6 +208,11 @@ message OrderStatus {
   RejectionReason rejection_reason = 6;
   // Set iff state == ORDER_CANCELLED.
   CancelKind cancel_kind = 7;
+  // Where this status stands in the fleet's order ledger (ADR-077): increasing,
+  // and kept across fleet restarts. An upstream keeps the last one it read and
+  // resumes a stream after it (`StreamOrderStatusRequest.after_seq`). 0 = not
+  // from the ledger (a fleet taking orders without one).
+  uint64 seq = 9;
 }
 
 message CancelOrderRequest {

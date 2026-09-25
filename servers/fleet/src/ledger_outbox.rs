@@ -378,10 +378,9 @@ async fn commit(pool: &PgPool, batch: &Batch, system: HostSystem) -> Result<Vec<
 }
 
 /// Publish committed reports in order, then mark them sent.
-async fn publish(pool: &PgPool, host: &mut QueuedHost, batch: &Batch, seqs: &[i64]) {
-    for report in &batch.events {
-        // `QueuedHost` never fails a report.
-        let _ = host.report_status(report);
+async fn publish(pool: &PgPool, host: &QueuedHost, batch: &Batch, seqs: &[i64]) {
+    for (report, seq) in batch.events.iter().zip(seqs) {
+        host.publish_committed(report, *seq);
     }
     if seqs.is_empty() {
         return;
@@ -404,7 +403,7 @@ async fn publish(pool: &PgPool, host: &mut QueuedHost, batch: &Batch, seqs: &[i6
 /// still fails stays in `batch`.
 async fn flush(
     pool: &PgPool,
-    host: &mut QueuedHost,
+    host: &QueuedHost,
     batch: &mut Batch,
     system: HostSystem,
     finished: &mpsc::UnboundedSender<Uuid>,
@@ -449,7 +448,7 @@ async fn flush(
 
 async fn run_writer(
     pool: PgPool,
-    mut host: QueuedHost,
+    host: QueuedHost,
     mut rx: mpsc::UnboundedReceiver<Message>,
     backlog: Arc<AtomicUsize>,
     finished: mpsc::UnboundedSender<Uuid>,
@@ -489,7 +488,7 @@ async fn run_writer(
         }
         backlogged = held >= BACKLOG_WARN;
 
-        match flush(&pool, &mut host, &mut batch, system, &finished).await {
+        match flush(&pool, &host, &mut batch, system, &finished).await {
             Ok(()) => {
                 if stalled {
                     tracing::info!("order ledger: writing again; held reports published");

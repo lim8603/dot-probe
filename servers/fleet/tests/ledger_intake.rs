@@ -527,6 +527,7 @@ async fn a_finished_order_is_answered_from_the_ledger_once_memory_lets_go() {
         .stream_order_status(Request::new(probe_proto::order::StreamOrderStatusRequest {
             envelope: None,
             order_id: ext.clone(),
+            after_seq: 0,
         }))
         .await
         .expect("stream opens")
@@ -542,6 +543,156 @@ async fn a_finished_order_is_answered_from_the_ledger_once_memory_lets_go() {
     );
     assert_eq!(first.external_id, ext);
     drop(fleet.handle);
+}
+
+/// The `seq` of each status event of `order_id`, oldest first.
+async fn status_seqs(pool: &PgPool, order_id: Uuid) -> Vec<u64> {
+    let seqs: Vec<i64> = sqlx::query_scalar(
+        "SELECT seq FROM ledger.order_events WHERE order_id = $1 AND kind = $2 ORDER BY seq",
+    )
+    .bind(order_id)
+    .bind(probe_fleet_server::ledger::EVENT_ORDER_STATUS)
+    .fetch_all(pool)
+    .await
+    .unwrap();
+    seqs.into_iter()
+        .map(|s| u64::try_from(s).unwrap())
+        .collect()
+}
+
+type StatusStream = <OrderGrpc as OrderService>::StreamOrderStatusStream;
+
+async fn open_stream(grpc: &OrderGrpc, external_id: &str, after_seq: u64) -> StatusStream {
+    grpc.stream_order_status(Request::new(probe_proto::order::StreamOrderStatusRequest {
+        envelope: None,
+        order_id: external_id.to_owned(),
+        after_seq,
+    }))
+    .await
+    .expect("stream opens")
+    .into_inner()
+}
+
+/// The next status on `stream`, within [`WAIT`].
+async fn next_status(stream: &mut StatusStream, what: &str) -> probe_proto::order::OrderStatus {
+    tokio::time::timeout(WAIT, futures_util::StreamExt::next(stream))
+        .await
+        .unwrap_or_else(|_| panic!("timed out waiting for {what}"))
+        .expect("the stream is open")
+        .expect("a status")
+}
+
+/// A stream resumed after a status the upstream holds sends every status the
+/// ledger committed after it, in order, and nothing at or before it — even for
+/// an order that left the queue's memory. A cursor the ledger cannot resume
+/// from opens with the current status instead.
+#[tokio::test]
+async fn a_stream_resumes_after_its_cursor() {
+    let Some((_, pool)) = ledger().await else {
+        return;
+    };
+    let fleet = fleet(&pool, true);
+    let ext = external_id();
+    assert!(submit(&fleet.grpc, transport(&ext, "B")).await.success);
+    wait_until("completion", || {
+        fleet
+            .host
+            .status_of(&ext)
+            .is_some_and(|r| r.state == HostOrderState::Completed)
+    })
+    .await;
+    let order_id = fleet.host.status_of(&ext).unwrap().order_id;
+    let seqs = status_seqs(&pool, order_id).await;
+    assert!(seqs.len() >= 2, "processing, then completed: {seqs:?}");
+    fleet.host.forget(&ext, order_id);
+
+    let mut stream = open_stream(&fleet.grpc, &ext, seqs[0]).await;
+    let mut resent = Vec::new();
+    for _ in 1..seqs.len() {
+        resent.push(next_status(&mut stream, "a resent status").await.seq);
+    }
+    assert_eq!(resent, seqs[1..]);
+    assert!(
+        tokio::time::timeout(
+            Duration::from_millis(300),
+            futures_util::StreamExt::next(&mut stream)
+        )
+        .await
+        .is_err(),
+        "nothing more"
+    );
+
+    let mut stream = open_stream(&fleet.grpc, &ext, u64::MAX).await;
+    let current = next_status(&mut stream, "an opening status").await;
+    assert_eq!(
+        current.state,
+        probe_proto::order::OrderState::OrderCompleted as i32
+    );
+    assert_eq!(Some(&current.seq), seqs.last());
+    drop(fleet.handle);
+}
+
+/// A subscriber that falls behind the fan-out catches up from the ledger: every
+/// status committed after the last one it was sent, once each, in order.
+#[tokio::test]
+async fn a_lagging_stream_catches_up_from_the_ledger() {
+    let Some((_, pool)) = ledger().await else {
+        return;
+    };
+    // Nothing ticks: the statuses below are the only ones.
+    let host = QueuedHost::new("order-sim", HostSystem::Simulator);
+    let grpc = OrderGrpc::new(
+        host.clone(),
+        Intake::Ledger(Ledger::from_pool(pool.clone())),
+    );
+    let ext = external_id();
+    let order_id = Uuid::new_v4();
+    sqlx::query(
+        "INSERT INTO ledger.orders (order_id, host_system, external_id, source, state, record) \
+         VALUES ($1, 'simulator', $2, 'simulator', 'processing', '{}'::jsonb)",
+    )
+    .bind(order_id)
+    .bind(&ext)
+    .execute(&pool)
+    .await
+    .unwrap();
+
+    // Commit a status to the ledger, then publish it as the writer would.
+    let commit = |n: u64| {
+        let (pool, host, ext) = (pool.clone(), host.clone(), ext.clone());
+        async move {
+            let report = OrderStatusReport::new(&ext, order_id, HostOrderState::Processing, n);
+            let seq: i64 = sqlx::query_scalar(
+                "INSERT INTO ledger.order_events (order_id, sim_time_ms, kind, body, \
+                                                  upstream_sent_at, stream_sent_at) \
+                 VALUES ($1, $2, $3, $4, now(), now()) RETURNING seq",
+            )
+            .bind(order_id)
+            .bind(i64::try_from(n).unwrap())
+            .bind(probe_fleet_server::ledger::EVENT_ORDER_STATUS)
+            .bind(serde_json::to_value(&report).unwrap())
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+            host.publish_committed(&report, seq);
+            u64::try_from(seq).unwrap()
+        }
+    };
+
+    // Resumed from the first status, so what is expected after it is exact.
+    let cursor = commit(0).await;
+    let mut stream = open_stream(&grpc, &ext, cursor).await;
+    // Far past the fan-out's buffer, with nobody reading.
+    let mut committed = Vec::new();
+    for n in 1..=700 {
+        committed.push(commit(n).await);
+    }
+
+    let mut received = Vec::new();
+    while received.len() < committed.len() {
+        received.push(next_status(&mut stream, "the stream to keep up").await.seq);
+    }
+    assert_eq!(received, committed);
 }
 
 /// A TCP forwarder to the database that can be cut and restored.

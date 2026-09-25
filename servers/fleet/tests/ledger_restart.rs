@@ -209,8 +209,8 @@ fn record_reports(host: &QueuedHost) -> Arc<Mutex<Vec<OrderStatusReport>>> {
     let mut rx = host.subscribe_status();
     let sink = Arc::clone(&seen);
     tokio::spawn(async move {
-        while let Ok(report) = rx.recv().await {
-            sink.lock().unwrap().push(report);
+        while let Ok(published) = rx.recv().await {
+            sink.lock().unwrap().push(published.report);
         }
     });
     seen

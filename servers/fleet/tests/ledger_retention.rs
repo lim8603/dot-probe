@@ -340,10 +340,10 @@ async fn a_finished_order_is_answered_within_retention_only() {
         .await
         .unwrap()
         .expect("inside a year");
-    assert_eq!(answer.state, HostOrderState::Completed);
+    assert_eq!(answer.report.state, HostOrderState::Completed);
     let answer = ledger_restore::status_of(&month, "simulator", &new_ext)
         .await
         .unwrap()
         .expect("inside a month");
-    assert_eq!(answer.order_id, new_id);
+    assert_eq!(answer.report.order_id, new_id);
 }

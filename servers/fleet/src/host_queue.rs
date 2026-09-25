@@ -36,6 +36,16 @@ const STATUS_BUFFER: usize = 256;
 /// the reports it missed when it re-reads the snapshot.
 pub const FINISHED_KEPT: usize = 1024;
 
+/// A status as published, with its place in the order ledger.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Published {
+    /// The status.
+    pub report: OrderStatusReport,
+    /// The ledger event it was committed as (ADR-077); `None` when no ledger
+    /// wrote it.
+    pub seq: Option<i64>,
+}
+
 /// Shared intake buffer. Cheap to clone — every clone shares one queue.
 #[derive(Clone)]
 pub struct QueuedHost {
@@ -46,7 +56,7 @@ pub struct QueuedHost {
     inner: Arc<Mutex<State>>,
     /// Fan-out of every status the Fleet reports, for `StreamOrderStatus`.
     /// Independent of `State` so a subscriber never holds the intake lock.
-    status_tx: broadcast::Sender<OrderStatusReport>,
+    status_tx: broadcast::Sender<Published>,
 }
 
 #[derive(Default)]
@@ -55,7 +65,7 @@ struct State {
     /// Withdrawals handed in, waiting for the tick to act on them (ADR-034).
     cancelling: Vec<String>,
     /// Latest reported status per upstream identifier.
-    status: HashMap<String, OrderStatusReport>,
+    status: HashMap<String, Published>,
     /// Finished orders in `status`, oldest first, as `(external id, order id)`.
     finished: VecDeque<(String, uuid::Uuid)>,
     /// How many orders were handed in — the upstream-side count the
@@ -66,14 +76,14 @@ struct State {
 impl State {
     /// Keep `report` as its order's latest, and let the oldest finished order
     /// go past [`FINISHED_KEPT`].
-    fn hold(&mut self, report: &OrderStatusReport) {
+    fn hold(&mut self, published: &Published) {
+        let report = &published.report;
         let finished = is_finished(report.state);
-        let repeated = self
-            .status
-            .get(&report.external_id)
-            .is_some_and(|held| held.order_id == report.order_id && is_finished(held.state));
+        let repeated = self.status.get(&report.external_id).is_some_and(|held| {
+            held.report.order_id == report.order_id && is_finished(held.report.state)
+        });
         self.status
-            .insert(report.external_id.clone(), report.clone());
+            .insert(report.external_id.clone(), published.clone());
         if !finished || repeated {
             return;
         }
@@ -84,11 +94,9 @@ impl State {
                 break;
             };
             // The id may name a newer order by now; that one stays.
-            if self
-                .status
-                .get(&external_id)
-                .is_some_and(|held| held.order_id == order_id && is_finished(held.state))
-            {
+            if self.status.get(&external_id).is_some_and(|held| {
+                held.report.order_id == order_id && is_finished(held.report.state)
+            }) {
                 self.status.remove(&external_id);
             }
         }
@@ -135,6 +143,12 @@ impl QueuedHost {
     /// The latest status the Fleet reported for `external_id`, if any.
     #[must_use]
     pub fn status_of(&self, external_id: &str) -> Option<OrderStatusReport> {
+        self.published_of(external_id).map(|p| p.report)
+    }
+
+    /// [`Self::status_of`] with its place in the ledger.
+    #[must_use]
+    pub fn published_of(&self, external_id: &str) -> Option<Published> {
         self.lock().status.get(external_id).cloned()
     }
 
@@ -144,7 +158,7 @@ impl QueuedHost {
     /// [`Self::status_snapshot`] first. Keeping the two apart means the stream
     /// never has to decide how much history it owes a newcomer.
     #[must_use]
-    pub fn subscribe_status(&self) -> broadcast::Receiver<OrderStatusReport> {
+    pub fn subscribe_status(&self) -> broadcast::Receiver<Published> {
         self.status_tx.subscribe()
     }
 
@@ -153,7 +167,7 @@ impl QueuedHost {
     /// This is what makes a lagged subscriber recoverable: the latest report per
     /// order is the whole truth about it, so re-reading beats replaying.
     #[must_use]
-    pub fn status_snapshot(&self) -> Vec<OrderStatusReport> {
+    pub fn status_snapshot(&self) -> Vec<Published> {
         self.lock().status.values().cloned().collect()
     }
 
@@ -164,7 +178,7 @@ impl QueuedHost {
         if state
             .status
             .get(external_id)
-            .is_some_and(|held| held.order_id == order_id)
+            .is_some_and(|held| held.report.order_id == order_id)
         {
             state.status.remove(external_id);
         }
@@ -176,6 +190,23 @@ impl QueuedHost {
     pub fn counts(&self) -> (u64, usize) {
         let state = self.lock();
         (state.submitted, state.pending.len())
+    }
+
+    /// Publish a status the ledger committed as event `seq` (ADR-077).
+    pub fn publish_committed(&self, report: &OrderStatusReport, seq: i64) {
+        self.publish(Published {
+            report: report.clone(),
+            seq: Some(seq),
+        });
+    }
+
+    fn publish(&self, published: Published) {
+        self.lock().hold(&published);
+        // The map is written before the fan-out, so a subscriber woken by this
+        // send and reading the snapshot cannot see an older answer than the one
+        // that woke it. `send` fails only when nobody is listening, which is the
+        // normal state — the tick must not care whether anyone is watching.
+        let _ = self.status_tx.send(published);
     }
 
     fn lock(&self) -> std::sync::MutexGuard<'_, State> {
@@ -216,12 +247,10 @@ impl HostInterfacePort for QueuedHost {
     }
 
     fn report_status(&mut self, report: &OrderStatusReport) -> Result<(), HostInterfaceError> {
-        self.lock().hold(report);
-        // The map is written before the fan-out, so a subscriber woken by this
-        // send and reading the snapshot cannot see an older answer than the one
-        // that woke it. `send` fails only when nobody is listening, which is the
-        // normal state — the tick must not care whether anyone is watching.
-        let _ = self.status_tx.send(report.clone());
+        self.publish(Published {
+            report: report.clone(),
+            seq: None,
+        });
         Ok(())
     }
 }
@@ -368,5 +397,24 @@ mod tests {
         );
         host.forget("O-1", newer);
         assert!(host.status_of("O-1").is_none());
+    }
+
+    /// A committed status keeps its ledger place in the held answer and on the
+    /// fan-out; a report no ledger wrote has none.
+    #[test]
+    fn a_committed_status_carries_its_ledger_place() {
+        let host = QueuedHost::new("order-sim", HostSystem::Simulator);
+        let mut rx = host.subscribe_status();
+        let id = Uuid::new_v4();
+        host.publish_committed(
+            &OrderStatusReport::new("O-1", id, HostOrderState::Processing, 0),
+            41,
+        );
+        assert_eq!(host.published_of("O-1").unwrap().seq, Some(41));
+        assert_eq!(rx.try_recv().unwrap().seq, Some(41));
+
+        report(&host, "O-2", Uuid::new_v4(), HostOrderState::Processing);
+        assert_eq!(host.published_of("O-2").unwrap().seq, None);
+        assert_eq!(rx.try_recv().unwrap().seq, None);
     }
 }

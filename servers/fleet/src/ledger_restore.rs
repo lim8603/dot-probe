@@ -8,6 +8,10 @@
 //! A ledger reached at boot does all of it before the tick loop starts
 //! ([`restore_at_boot`]); one reached later does it through the running tick
 //! loop ([`restore_then_open`]).
+//!
+//! The same ledger answers for statuses the queue no longer holds
+//! ([`status_of`]) and replays them to a stream resuming after a cursor
+//! ([`statuses_after`]).
 
 use std::time::Duration;
 
@@ -15,7 +19,7 @@ use probe_host_interface::{HostInterfacePort, HostOrderState, OrderStatusReport}
 use tokio::sync::{mpsc, oneshot, watch};
 use uuid::Uuid;
 
-use crate::host_queue::QueuedHost;
+use crate::host_queue::{Published, QueuedHost};
 use crate::ledger::{EVENT_ORDER_STATUS, Ledger, snake_name};
 use crate::order::OrderSource;
 use crate::persist::{FleetPersistSnapshot, StoredOrder};
@@ -162,8 +166,7 @@ pub async fn announce(
     for (seq, order_id, body) in unsent {
         touched.push(order_id);
         if let Some(report) = report_of(order_id, body) {
-            // `QueuedHost` never fails a report.
-            let _ = host.report_status(&report);
+            host.publish_committed(&report, seq);
             delivered.push(seq);
         }
     }
@@ -174,12 +177,12 @@ pub async fn announce(
             .await?;
     }
 
-    let current: Vec<(Uuid, String, Option<serde_json::Value>)> = sqlx::query_as(
-        "SELECT o.order_id, o.external_id, \
-                (SELECT e.body FROM ledger.order_events e \
-                  WHERE e.order_id = o.order_id AND e.kind = $2 \
-                  ORDER BY e.seq DESC LIMIT 1) \
+    let current: Vec<(Uuid, String, Option<i64>, Option<serde_json::Value>)> = sqlx::query_as(
+        "SELECT o.order_id, o.external_id, e.seq, e.body \
            FROM ledger.orders o \
+           LEFT JOIN LATERAL (SELECT e.seq, e.body FROM ledger.order_events e \
+                               WHERE e.order_id = o.order_id AND e.kind = $2 \
+                               ORDER BY e.seq DESC LIMIT 1) e ON true \
           WHERE o.host_system = $1 AND (o.finished_at IS NULL OR o.order_id = ANY($3)) \
           ORDER BY o.received_at, o.order_id",
     )
@@ -189,19 +192,21 @@ pub async fn announce(
     .fetch_all(pool)
     .await?;
     let mut announced = 0;
-    for (order_id, external_id, body) in current {
-        let report = match body {
-            Some(body) => report_of(order_id, body),
+    for (order_id, external_id, seq, body) in current {
+        if let (Some(seq), Some(body)) = (seq, body) {
+            if let Some(report) = report_of(order_id, body) {
+                host.publish_committed(&report, seq);
+                announced += 1;
+            }
+        } else {
             // Accepted, never taken in: it stands where the receipt left it.
-            None => Some(OrderStatusReport::new(
+            // `QueuedHost` never fails a report.
+            let _ = host.report_status(&OrderStatusReport::new(
                 external_id,
                 order_id,
                 HostOrderState::Received,
                 0,
-            )),
-        };
-        if let Some(report) = report {
-            let _ = host.report_status(&report);
+            ));
             announced += 1;
         }
     }
@@ -221,13 +226,13 @@ pub async fn status_of(
     ledger: &Ledger,
     host_system: &str,
     external_id: &str,
-) -> Result<Option<OrderStatusReport>, sqlx::Error> {
-    let row: Option<(Uuid, Option<serde_json::Value>)> = sqlx::query_as(
-        "SELECT o.order_id, \
-                (SELECT e.body FROM ledger.order_events e \
-                  WHERE e.order_id = o.order_id AND e.kind = $3 \
-                  ORDER BY e.seq DESC LIMIT 1) \
+) -> Result<Option<Published>, sqlx::Error> {
+    let row: Option<(Uuid, Option<i64>, Option<serde_json::Value>)> = sqlx::query_as(
+        "SELECT o.order_id, e.seq, e.body \
            FROM ledger.orders o \
+           LEFT JOIN LATERAL (SELECT e.seq, e.body FROM ledger.order_events e \
+                               WHERE e.order_id = o.order_id AND e.kind = $3 \
+                               ORDER BY e.seq DESC LIMIT 1) e ON true \
           WHERE o.host_system = $1 AND o.external_id = $2 \
             AND (o.finished_at IS NULL \
                  OR o.finished_at >= now() - make_interval(days => $4)) \
@@ -240,15 +245,73 @@ pub async fn status_of(
     .bind(ledger.retention_arg())
     .fetch_optional(ledger.pool())
     .await?;
-    Ok(row.and_then(|(order_id, body)| match body {
-        Some(body) => report_of(order_id, body),
-        None => Some(OrderStatusReport::new(
-            external_id,
-            order_id,
-            HostOrderState::Received,
-            0,
-        )),
+    Ok(row.and_then(|(order_id, seq, body)| match (seq, body) {
+        (Some(seq), Some(body)) => report_of(order_id, body).map(|report| Published {
+            report,
+            seq: Some(seq),
+        }),
+        _ => Some(Published {
+            report: OrderStatusReport::new(external_id, order_id, HostOrderState::Received, 0),
+            seq: None,
+        }),
     }))
+}
+
+/// Whether a status stream may resume after event `seq`: the ledger still holds
+/// it inside the retention period, so no status committed after it was pruned.
+/// A cursor from a reset ledger or past retention is not.
+///
+/// # Errors
+///
+/// Any database error.
+pub async fn resumable(ledger: &Ledger, seq: i64) -> Result<bool, sqlx::Error> {
+    sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM ledger.order_events \
+                         WHERE seq = $1 AND at >= now() - make_interval(days => $2))",
+    )
+    .bind(seq)
+    .bind(ledger.retention_arg())
+    .fetch_one(ledger.pool())
+    .await
+}
+
+/// The statuses committed after event `after` for orders from `host_system`,
+/// oldest first, at most `limit` — only `external_id`'s when one is given.
+///
+/// # Errors
+///
+/// Any database error.
+pub async fn statuses_after(
+    ledger: &Ledger,
+    host_system: &str,
+    after: i64,
+    external_id: Option<&str>,
+    limit: i64,
+) -> Result<Vec<Published>, sqlx::Error> {
+    let rows: Vec<(i64, Uuid, serde_json::Value)> = sqlx::query_as(
+        "SELECT e.seq, e.order_id, e.body FROM ledger.order_events e \
+           JOIN ledger.orders o ON o.order_id = e.order_id \
+          WHERE e.kind = $1 AND o.host_system = $2 AND e.seq > $3 \
+            AND ($4::text IS NULL OR o.external_id = $4) \
+          ORDER BY e.seq \
+          LIMIT $5",
+    )
+    .bind(EVENT_ORDER_STATUS)
+    .bind(host_system)
+    .bind(after)
+    .bind(external_id)
+    .bind(limit)
+    .fetch_all(ledger.pool())
+    .await?;
+    Ok(rows
+        .into_iter()
+        .filter_map(|(seq, order_id, body)| {
+            report_of(order_id, body).map(|report| Published {
+                report,
+                seq: Some(seq),
+            })
+        })
+        .collect())
 }
 
 fn counted(snapshot: &FleetPersistSnapshot, unreadable: Vec<Uuid>) -> Restored {

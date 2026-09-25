@@ -1000,9 +1000,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
 /// The fleet pushes, so there is no cursor to starve and no pass length to
 /// tune, and a state that comes and goes between two polls is still seen.
 ///
-/// Reconnects forever. The fleet restarting is ordinary, and each new
-/// subscription opens with a snapshot of every order it knows, so a reconnect
-/// resynchronises rather than resuming blind.
+/// Reconnects forever. The fleet restarting is ordinary: each new subscription
+/// resumes after the last status read here (the ledger's `seq`, ADR-077), so
+/// nothing reported while the stream was down is missed. A fleet that cannot
+/// resume from it opens with a snapshot of every order it knows instead.
 async fn follow_status(runtime: Arc<Mutex<Runtime>>, endpoint: String) {
     // Transitions are what deserve a line, not attempts. A retry loop that logs every
     // failure buries the console in noise while the fleet is down; one that logs none
@@ -1012,8 +1013,18 @@ async fn follow_status(runtime: Arc<Mutex<Runtime>>, endpoint: String) {
     // The fleet's identity as of the last subscription. A change across a reconnect is
     // the only proof the fleet *restarted* rather than merely dropped the stream.
     let mut last_epoch: Option<String> = None;
+    // The last ledger `seq` read; 0 until one is.
+    let mut cursor = 0;
     loop {
-        match subscribe_status(&runtime, &endpoint, &mut connected, &mut last_epoch).await {
+        match subscribe_status(
+            &runtime,
+            &endpoint,
+            &mut connected,
+            &mut last_epoch,
+            &mut cursor,
+        )
+        .await
+        {
             // The stream ended without an error — the fleet closed it.
             Ok(()) => tracing::info!("order status stream closed by the fleet; re-subscribing"),
             Err(e) => {
@@ -1035,6 +1046,7 @@ async fn subscribe_status(
     endpoint: &str,
     connected: &mut bool,
     last_epoch: &mut Option<String>,
+    cursor: &mut u64,
 ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     // Dialled per attempt rather than shared with the publisher: a reconnect has
     // to build a new connection anyway, and the same helper keeps the transport
@@ -1042,11 +1054,12 @@ async fn subscribe_status(
     let channel = probe_tls::grpc::endpoint(endpoint)?.connect().await?;
     let mut client = OrderServiceClient::new(channel);
     // Empty id = every order. We are the upstream for all of them, and asking
-    // per order would rebuild the cursor we just removed.
+    // per order would bring back the polling this stream replaced.
     let response = client
         .stream_order_status(StreamOrderStatusRequest {
             envelope: Some(envelope("")),
             order_id: String::new(),
+            after_seq: *cursor,
         })
         .await?;
     // Only now: everything above can fail, and a failure before this point is
@@ -1084,6 +1097,7 @@ async fn subscribe_status(
         if let Some(update) = status_update(&body) {
             lock(runtime).journal.report(&body.external_id, update);
         }
+        *cursor = (*cursor).max(body.seq);
     }
     Ok(())
 }
