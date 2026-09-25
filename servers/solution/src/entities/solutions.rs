@@ -780,7 +780,11 @@ async fn set_assignments(
     .await?;
     match row {
         Some(row) => {
-            crate::fleet_client::resync_running_solutions(&state.pool).await;
+            crate::fleet_client::resync_running_solutions(
+                &state.pool,
+                crate::fleet_client::Scope::Robots,
+            )
+            .await;
             Ok(json_with_version_etag(row.version, row))
         }
         None => Err(refusal(
@@ -873,7 +877,7 @@ async fn validate_assignments(state: &AppState, value: &Value) -> ApiResult<()> 
 /// What one reconciliation did, for the operator who asked for it.
 #[derive(Debug, Serialize, ToSchema)]
 pub struct SyncFleetOutcome {
-    /// `false` = the fleet already had exactly this roster; nothing was done.
+    /// `false` = the fleet already had exactly this master data; nothing was done.
     pub applied: bool,
     pub added: u32,
     pub updated: u32,
@@ -882,14 +886,15 @@ pub struct SyncFleetOutcome {
     pub deferred: u32,
 }
 
-/// Push this solution's robot roster to its fleet again. See ADR-039.
+/// Push this solution's master data to its fleet again: the robot roster, job
+/// templates and payload deadlines. See ADR-039.
 ///
 /// Master-data saves do this on their own; this is the retry when one could not
 /// reach the fleet. Without it the only way to re-commission a running fleet is to
 /// stop and start the solution, which on a `Running(Live)` solution is a line
 /// stoppage.
 ///
-/// Safe to press twice: an unchanged roster is a no-op by hash.
+/// Safe to press twice: unchanged data is a no-op. The counts are the roster's.
 async fn sync_fleet(
     State(state): State<AppState>,
     Path(id): Path<Uuid>,
@@ -902,9 +907,21 @@ async fn sync_fleet(
             "a solution that is not running has no fleet to sync — start it first".to_owned(),
         ));
     }
+    let mut others_applied = false;
+    for scope in [
+        crate::fleet_client::Scope::JobTemplates,
+        crate::fleet_client::Scope::PayloadDeadlines,
+    ] {
+        if let Some(o) = crate::fleet_client::sync_scope(&state.pool, id, scope)
+            .await
+            .map_err(ApiError::Conflict)?
+        {
+            others_applied |= o.applied;
+        }
+    }
     match crate::fleet_client::sync_robots(&state.pool, id).await {
         Ok(Some(o)) => Ok(Json(SyncFleetOutcome {
-            applied: o.applied,
+            applied: o.applied || others_applied,
             added: o.added,
             updated: o.updated,
             removed: o.removed,

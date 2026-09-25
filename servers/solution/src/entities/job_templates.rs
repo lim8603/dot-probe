@@ -314,6 +314,11 @@ async fn create(
     .await?;
     snapshot(&mut tx, id, 1, user.user_id, None).await?;
     tx.commit().await?;
+    crate::fleet_client::resync_running_solutions(
+        &state.pool,
+        crate::fleet_client::Scope::JobTemplates,
+    )
+    .await;
     Ok((StatusCode::CREATED, Json(fetch(&state.pool, id).await?)))
 }
 
@@ -351,6 +356,11 @@ async fn update(
     };
     snapshot(&mut tx, id, version, user.user_id, None).await?;
     tx.commit().await?;
+    crate::fleet_client::resync_running_solutions(
+        &state.pool,
+        crate::fleet_client::Scope::JobTemplates,
+    )
+    .await;
     let row = fetch(&state.pool, id).await?;
     Ok(json_with_version_etag(row.version, row))
 }
@@ -380,6 +390,11 @@ async fn delete(
     if result.rows_affected() == 0 {
         return Err(stale_or_missing(&state.pool, SPEC.table, id).await);
     }
+    crate::fleet_client::resync_running_solutions(
+        &state.pool,
+        crate::fleet_client::Scope::JobTemplates,
+    )
+    .await;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -458,6 +473,11 @@ async fn restore_version(
     .await?;
     snapshot(&mut tx, id, new_version, user.user_id, Some(version)).await?;
     tx.commit().await?;
+    crate::fleet_client::resync_running_solutions(
+        &state.pool,
+        crate::fleet_client::Scope::JobTemplates,
+    )
+    .await;
     let row = fetch(&state.pool, id).await?;
     Ok(json_with_version_etag(row.version, row))
 }

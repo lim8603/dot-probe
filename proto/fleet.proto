@@ -198,7 +198,19 @@ message SyncFleetRequest {
     // site has set right now (ADR-068), not master data. A manager taking equipment down
     // for repair must reach the fleet at once.
     OverrideSet overrides = 6;
+    // The same sets `InitFleet` carries, so an edit reaches a running fleet without a
+    // restart. Orders already admitted keep what they were admitted with.
+    JobTemplateSet job_templates = 7;
+    PayloadDeadlineSet payloads = 8;
   }
+}
+
+message JobTemplateSet {
+  repeated JobTemplateConfig templates = 1;
+}
+
+message PayloadDeadlineSet {
+  repeated PayloadDeadline payloads = 1;
 }
 
 message SyncFleetResponse {

@@ -2204,7 +2204,7 @@ export interface components {
         SyncFleetOutcome: {
             /** Format: int32 */
             added: number;
-            /** @description `false` = the fleet already had exactly this roster; nothing was done. */
+            /** @description `false` = the fleet already had exactly this master data; nothing was done. */
             applied: boolean;
             /**
              * Format: int32

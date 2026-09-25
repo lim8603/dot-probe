@@ -51,8 +51,9 @@ pub enum TemplateError {
     },
 }
 
-/// The job templates a fleet holds, keyed by id — delivered at `InitFleet`.
-#[derive(Debug, Clone, Default)]
+/// The job templates a fleet holds, keyed by id — delivered at `InitFleet` and
+/// again by `SyncFleet` whenever master data changes.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct TemplateRegistry {
     templates: HashMap<String, JobTemplate>,
 }

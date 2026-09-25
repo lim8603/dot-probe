@@ -19,9 +19,9 @@
 
 use probe_proto::fleet::fleet_service_client::FleetServiceClient;
 use probe_proto::fleet::{
-    ApplyMode, InitFleetRequest, JobTemplateConfig, ObjectOverride, OverrideSet, PayloadDeadline,
-    RobotConfig, RobotRoster, SoftwareUpdateInstalledRequest, SyncFleetRequest,
-    sync_fleet_request::Snapshot,
+    ApplyMode, InitFleetRequest, JobTemplateConfig, JobTemplateSet, ObjectOverride, OverrideSet,
+    PayloadDeadline, PayloadDeadlineSet, RobotConfig, RobotRoster, SoftwareUpdateInstalledRequest,
+    SyncFleetRequest, sync_fleet_request::Snapshot,
 };
 use probe_proto::order::{OrderStep, StepKind};
 use serde_json::Value;
@@ -505,26 +505,82 @@ pub async fn sync_overrides(
     };
 
     let overrides = own_overrides(pool, solution_id).await?;
-    let response = connect(&endpoint)
+    send_sync(
+        &endpoint,
+        solution_id,
+        Snapshot::Overrides(OverrideSet { overrides }),
+    )
+    .await
+    .map(Some)
+}
+
+/// Master data a running fleet holds besides its roster (ADR-039 scopes).
+#[derive(Debug, Clone, Copy)]
+pub enum Scope {
+    /// `solutions.robot_assignments` and the robots they name.
+    Robots,
+    /// `job_templates`, every template's head.
+    JobTemplates,
+    /// `payloads.max_exposure_secs`.
+    PayloadDeadlines,
+}
+
+/// Push one scope of this solution's master data to its running fleet.
+///
+/// Job templates and payload deadlines are site-wide sets, sent whole like the
+/// live layer: the fleet compares and answers `applied = false` when nothing
+/// moved. An order it already admitted keeps what it was admitted with.
+///
+/// `Ok(None)` when no fleet is configured.
+///
+/// # Errors
+/// The database's message, or the fleet's if it is unreachable or refuses the set.
+pub async fn sync_scope(
+    pool: &PgPool,
+    solution_id: Uuid,
+    scope: Scope,
+) -> Result<Option<SyncOutcome>, String> {
+    let snapshot = match scope {
+        Scope::Robots => return sync_robots(pool, solution_id).await,
+        Scope::JobTemplates => Snapshot::JobTemplates(JobTemplateSet {
+            templates: job_template_configs(pool).await?,
+        }),
+        Scope::PayloadDeadlines => Snapshot::Payloads(PayloadDeadlineSet {
+            payloads: payload_deadline_configs(pool).await?,
+        }),
+    };
+    let Ok(endpoint) = std::env::var(FLEET_GRPC_URL) else {
+        return Ok(None);
+    };
+    send_sync(&endpoint, solution_id, snapshot).await.map(Some)
+}
+
+/// One unhashed `SyncFleet` call; the fleet does the comparing.
+async fn send_sync(
+    endpoint: &str,
+    solution_id: Uuid,
+    snapshot: Snapshot,
+) -> Result<SyncOutcome, String> {
+    let response = connect(endpoint)
         .await?
         .sync_fleet(SyncFleetRequest {
             envelope: None,
             fleet_id: solution_id.to_string(),
             snapshot_hash: String::new(),
             apply_mode: ApplyMode::ApplyDrain as i32,
-            snapshot: Some(Snapshot::Overrides(OverrideSet { overrides })),
+            snapshot: Some(snapshot),
         })
         .await
         .map_err(|e| format!("fleet refused SyncFleet: {}", e.message()))?
         .into_inner();
 
-    Ok(Some(SyncOutcome {
+    Ok(SyncOutcome {
         applied: response.applied,
         added: response.added,
         updated: response.updated,
         removed: response.removed,
         deferred: response.deferred,
-    }))
+    })
 }
 
 /// Tell the running fleet the live layer changed, after an override was written
@@ -555,9 +611,9 @@ pub async fn notify_overrides_changed(pool: &PgPool, solution_id: Uuid) {
     }
 }
 
-/// Re-sync every running solution after a master-data write (ADR-039: the
-/// robots scope reconciles at save time, because swapping a broken robot is not
-/// something the field stops a line for).
+/// Re-sync every running solution after a master-data write (ADR-039: master
+/// data reconciles at save time, because swapping a broken robot or editing a
+/// job template is not something the field stops a line for).
 ///
 /// Deliberately coarse: it does not work out which solutions a given row
 /// touched, because the hash no-op makes an unnecessary sync nearly free, and
@@ -568,7 +624,7 @@ pub async fn notify_overrides_changed(pool: &PgPool, solution_id: Uuid) {
 /// 500 on a successful save would be a lie. Recovery is the explicit
 /// `POST /solutions/{id}/sync-fleet`, which re-sends without stopping the
 /// solution.
-pub async fn resync_running_solutions(pool: &PgPool) {
+pub async fn resync_running_solutions(pool: &PgPool, scope: Scope) {
     if std::env::var(FLEET_GRPC_URL).is_err() {
         return;
     }
@@ -587,19 +643,21 @@ pub async fn resync_running_solutions(pool: &PgPool) {
     };
 
     for id in ids {
-        match sync_robots(pool, id).await {
+        match sync_scope(pool, id, scope).await {
             Ok(Some(outcome)) if outcome.applied => tracing::info!(
                 solution = %id,
+                ?scope,
                 added = outcome.added,
                 updated = outcome.updated,
                 removed = outcome.removed,
-                "re-synced the fleet roster"
+                "re-synced the fleet"
             ),
             Ok(_) => {}
             Err(e) => tracing::warn!(
                 solution = %id,
+                ?scope,
                 error = %e,
-                "fleet roster is now behind master data — retry with POST /solutions/{{id}}/sync-fleet"
+                "the fleet is now behind master data — retry with POST /solutions/{{id}}/sync-fleet"
             ),
         }
     }

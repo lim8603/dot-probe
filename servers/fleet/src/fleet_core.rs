@@ -894,18 +894,22 @@ impl FleetCore {
     }
 
     /// Install the job templates a `JobTemplate` order expands into.
-    /// Delivered at `InitFleet` alongside the roster; a whole-snapshot swap, the
-    /// same discipline the roster follows.
-    pub fn set_templates(&mut self, templates: TemplateRegistry) {
+    /// Delivered at `InitFleet` and by `SyncFleet`; a whole-snapshot swap, the
+    /// same discipline the roster follows. Returns whether the set changed.
+    pub fn set_templates(&mut self, templates: TemplateRegistry) -> bool {
+        let changed = self.templates != templates;
         self.templates = templates;
+        changed
     }
 
     /// Install the per-payload-type exposure deadlines. Delivered at `InitFleet`
-    /// alongside the roster and templates; a whole-snapshot swap, the same
-    /// discipline the roster follows. From here on, a transport order's deadline
-    /// is stamped from this at intake.
-    pub fn set_payload_deadlines(&mut self, deadlines: PayloadDeadlines) {
+    /// and by `SyncFleet`; a whole-snapshot swap, the same discipline the roster
+    /// follows. From here on, a transport order's deadline is stamped from this at
+    /// intake. Returns whether the set changed.
+    pub fn set_payload_deadlines(&mut self, deadlines: PayloadDeadlines) -> bool {
+        let changed = self.payload_deadlines != deadlines;
         self.payload_deadlines = deadlines;
+        changed
     }
 
     /// Register a charge station the energy policy can reserve.

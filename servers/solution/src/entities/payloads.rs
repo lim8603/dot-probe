@@ -236,6 +236,11 @@ async fn create(
     .bind(body.label_rule.map(LabelRuleKind::as_str))
     .fetch_one(&state.pool)
     .await?;
+    crate::fleet_client::resync_running_solutions(
+        &state.pool,
+        crate::fleet_client::Scope::PayloadDeadlines,
+    )
+    .await;
     let row = fetch_row(&state, id).await?.ok_or(ApiError::NotFound)?;
     Ok((StatusCode::CREATED, Json(row)))
 }
@@ -276,6 +281,11 @@ async fn update(
     if updated.is_none() {
         return Err(stale_or_missing(&state.pool, SPEC.table, id).await);
     }
+    crate::fleet_client::resync_running_solutions(
+        &state.pool,
+        crate::fleet_client::Scope::PayloadDeadlines,
+    )
+    .await;
     let row = fetch_row(&state, id).await?.ok_or(ApiError::NotFound)?;
     Ok(json_with_etag(row.updated_at, row))
 }
@@ -317,5 +327,10 @@ async fn delete(
     if result.rows_affected() == 0 {
         return Err(stale_or_missing(&state.pool, SPEC.table, id).await);
     }
+    crate::fleet_client::resync_running_solutions(
+        &state.pool,
+        crate::fleet_client::Scope::PayloadDeadlines,
+    )
+    .await;
     Ok(StatusCode::NO_CONTENT)
 }

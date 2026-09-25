@@ -264,7 +264,8 @@ async fn swap_model(
     // fleet that runs it, the same as an instance edit (ADR-039). `moved` is only for
     // the log: a unit on no roster resyncs to a no-op by hash.
     tracing::debug!(unit = %id, from = %old_model, to = %body.model_id, solutions = moved, "robot model swapped");
-    crate::fleet_client::resync_running_solutions(&state.pool).await;
+    crate::fleet_client::resync_running_solutions(&state.pool, crate::fleet_client::Scope::Robots)
+        .await;
     let row = fetch(&state, id).await?.ok_or(ApiError::NotFound)?;
     Ok(json_with_etag(row.updated_at, row))
 }
@@ -418,7 +419,11 @@ async fn update(
         Some(id) => {
             // A unit's declared capabilities just changed; a running fleet learns it now,
             // not at the next restart. See ADR-039.
-            crate::fleet_client::resync_running_solutions(&state.pool).await;
+            crate::fleet_client::resync_running_solutions(
+                &state.pool,
+                crate::fleet_client::Scope::Robots,
+            )
+            .await;
             let row = fetch(&state, id).await?.ok_or(ApiError::NotFound)?;
             Ok(json_with_etag(row.updated_at, row))
         }
@@ -445,6 +450,7 @@ async fn delete(
     }
     // The unit is gone from master data, so its declaration leaves the running
     // fleets too. See ADR-039.
-    crate::fleet_client::resync_running_solutions(&state.pool).await;
+    crate::fleet_client::resync_running_solutions(&state.pool, crate::fleet_client::Scope::Robots)
+        .await;
     Ok(StatusCode::NO_CONTENT)
 }

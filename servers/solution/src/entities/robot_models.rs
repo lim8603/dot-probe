@@ -498,7 +498,8 @@ async fn update(
     }
     // Every unit of this model that does not override a field inherits the change,
     // so a running fleet gets it now. See ADR-039.
-    crate::fleet_client::resync_running_solutions(&state.pool).await;
+    crate::fleet_client::resync_running_solutions(&state.pool, crate::fleet_client::Scope::Robots)
+        .await;
     let row = fetch_row(&state, id).await?.ok_or(ApiError::NotFound)?;
     Ok(json_with_etag(row.updated_at, row))
 }

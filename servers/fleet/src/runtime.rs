@@ -549,15 +549,18 @@ impl FleetRuntime {
     }
 
     /// Install the job template snapshot in place — the tick task's
-    /// `SetTemplates` handler calls this.
-    pub fn set_templates(&mut self, templates: crate::template::TemplateRegistry) {
-        self.core.set_templates(templates);
+    /// `SetTemplates` handler calls this. Returns whether the set changed.
+    pub fn set_templates(&mut self, templates: crate::template::TemplateRegistry) -> bool {
+        self.core.set_templates(templates)
     }
 
     /// Install the payload exposure deadlines in place — the tick task's
-    /// `SetPayloadDeadlines` handler calls this.
-    pub fn set_payload_deadlines(&mut self, deadlines: crate::payload_deadlines::PayloadDeadlines) {
-        self.core.set_payload_deadlines(deadlines);
+    /// `SetPayloadDeadlines` handler calls this. Returns whether the set changed.
+    pub fn set_payload_deadlines(
+        &mut self,
+        deadlines: crate::payload_deadlines::PayloadDeadlines,
+    ) -> bool {
+        self.core.set_payload_deadlines(deadlines)
     }
 
     /// Release the hold on a robot whose software update Solution installed —

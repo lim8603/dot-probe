@@ -91,20 +91,20 @@ pub enum ServerCommand {
         reply: oneshot::Sender<crate::runtime::RosterOutcome>,
     },
     /// Install the job templates a `JobTemplate` order expands into. Lands from
-    /// `InitFleet` alongside the roster; a whole-snapshot swap.
+    /// `InitFleet` alongside the roster and from `SyncFleet`; a whole-snapshot swap.
     SetTemplates {
         /// The whole set of templates, not a delta.
         templates: crate::template::TemplateRegistry,
-        /// Acknowledged once installed.
-        reply: oneshot::Sender<()>,
+        /// Whether the set changed.
+        reply: oneshot::Sender<bool>,
     },
     /// Install the per-payload-type exposure deadlines. Lands from `InitFleet`
-    /// alongside the roster and templates; a whole-snapshot swap.
+    /// alongside the roster and templates and from `SyncFleet`; a whole-snapshot swap.
     SetPayloadDeadlines {
         /// The whole set of deadlines, not a delta.
         deadlines: crate::payload_deadlines::PayloadDeadlines,
-        /// Acknowledged once installed.
-        reply: oneshot::Sender<()>,
+        /// Whether the set changed.
+        reply: oneshot::Sender<bool>,
     },
     /// Install the live `enabled` layer (ADR-068). Lands from `InitFleet`
     /// alongside the roster and from `SyncFleet` whenever the site switches
@@ -594,12 +594,10 @@ async fn apply_command(runtime: &mut FleetRuntime, command: ServerCommand) {
             let _ = reply.send(runtime.apply_robot_roster(&owner, roster, hash.as_deref()));
         }
         ServerCommand::SetTemplates { templates, reply } => {
-            runtime.set_templates(templates);
-            let _ = reply.send(());
+            let _ = reply.send(runtime.set_templates(templates));
         }
         ServerCommand::SetPayloadDeadlines { deadlines, reply } => {
-            runtime.set_payload_deadlines(deadlines);
-            let _ = reply.send(());
+            let _ = reply.send(runtime.set_payload_deadlines(deadlines));
         }
         ServerCommand::SetOverrides { overrides, reply } => {
             let _ = reply.send(runtime.set_overrides(overrides));
@@ -1124,7 +1122,7 @@ impl FleetGrpc {
     async fn sync_templates(
         &self,
         templates: crate::template::TemplateRegistry,
-    ) -> Result<(), Status> {
+    ) -> Result<bool, Status> {
         let (tx, rx) = oneshot::channel();
         self.commands
             .send(ServerCommand::SetTemplates {
@@ -1160,7 +1158,7 @@ impl FleetGrpc {
     async fn sync_payload_deadlines(
         &self,
         deadlines: crate::payload_deadlines::PayloadDeadlines,
-    ) -> Result<(), Status> {
+    ) -> Result<bool, Status> {
         let (tx, rx) = oneshot::channel();
         self.commands
             .send(ServerCommand::SetPayloadDeadlines {
@@ -1204,6 +1202,19 @@ fn roster_from_configs(
         });
     }
     Ok(roster)
+}
+
+/// The answer for a scope that reports only whether it changed.
+fn set_applied(applied: bool) -> SyncFleetResponse {
+    SyncFleetResponse {
+        envelope: None,
+        applied,
+        added: 0,
+        updated: 0,
+        removed: 0,
+        deferred: 0,
+        error_message: String::new(),
+    }
 }
 
 /// Read wire job templates into a registry, converting each step through the
@@ -1375,10 +1386,11 @@ impl FleetService for FleetGrpc {
             // that actually needs it (`world`), and gets decided there.
             Ok(ProtoApplyMode::ApplyQuiesce) => {
                 return Err(Status::unimplemented(
-                    "APPLY_QUIESCE is not implemented for the robots or overrides \
-                     scopes — neither interrupts work in flight (a mission is already \
-                     bound to its robot, and an override cannot recall a published \
-                     order), so DRAIN is the whole of it",
+                    "APPLY_QUIESCE is not implemented for the robots, overrides, job \
+                     template or payload scopes — none interrupts work in flight (a \
+                     mission is already bound to its robot, an override cannot recall a \
+                     published order, and an admitted order keeps the template and \
+                     deadline it was admitted with), so DRAIN is the whole of it",
                 ));
             }
             Err(_) => return Err(Status::invalid_argument("unknown apply_mode")),
@@ -1452,6 +1464,24 @@ impl FleetService for FleetGrpc {
                     deferred: 0,
                     error_message: String::new(),
                 }))
+            }
+            // The same sets `InitFleet` delivers, through the same apply path. Like
+            // the live layer they are compared here rather than hashed by the caller,
+            // and an admitted order keeps what it was admitted with, so nothing is
+            // deferred. Only `applied` is answered: the counts are the roster's.
+            ProtoSnapshot::JobTemplates(set) => {
+                let templates = templates_from_configs(set.templates)?;
+                let held = templates.len();
+                let changed = self.sync_templates(templates).await?;
+                tracing::info!(fleet = %req.fleet_id, held, changed, "SyncFleet job templates");
+                Ok(Response::new(set_applied(changed)))
+            }
+            ProtoSnapshot::Payloads(set) => {
+                let deadlines = payloads_from_configs(set.payloads)?;
+                let held = deadlines.len();
+                let changed = self.sync_payload_deadlines(deadlines).await?;
+                tracing::info!(fleet = %req.fleet_id, held, changed, "SyncFleet payload deadlines");
+                Ok(Response::new(set_applied(changed)))
             }
         }
     }
@@ -3163,6 +3193,88 @@ mod tests {
             !echoed.applied,
             "InitFleet had already installed the layer, so re-sending it is free"
         );
+    }
+
+    // ── Job templates and payload deadlines while running ────────────────────
+
+    fn template_set(target: &str) -> ProtoSnapshot {
+        ProtoSnapshot::JobTemplates(probe_proto::fleet::JobTemplateSet {
+            templates: vec![JobTemplateConfig {
+                template_id: "T1".to_string(),
+                steps: vec![probe_proto::order::OrderStep {
+                    kind: probe_proto::order::StepKind::StepMove as i32,
+                    target: target.to_string(),
+                }],
+            }],
+        })
+    }
+
+    fn deadline_set(secs: u32) -> ProtoSnapshot {
+        ProtoSnapshot::Payloads(probe_proto::fleet::PayloadDeadlineSet {
+            payloads: vec![PayloadDeadline {
+                payload_type: "chilled".to_string(),
+                max_exposure_secs: secs,
+            }],
+        })
+    }
+
+    async fn applied(grpc: &FleetGrpc, snapshot: ProtoSnapshot) -> bool {
+        grpc.sync_fleet(Request::new(sync_request(
+            ProtoApplyMode::ApplyDrain,
+            Some(snapshot),
+        )))
+        .await
+        .expect("sync ok")
+        .into_inner()
+        .applied
+    }
+
+    /// An edit reaches a running fleet without a restart.
+    #[tokio::test]
+    async fn job_templates_sync_while_running() {
+        let handle = spawn_fleet_loop(runtime(), Duration::from_millis(20), None, None, None);
+        let grpc = FleetGrpc {
+            commands: handle.commands.clone(),
+        };
+        assert!(applied(&grpc, template_set("N-1")).await, "first delivery");
+        assert!(
+            !applied(&grpc, template_set("N-1")).await,
+            "the same set again changes nothing, so the first one took effect"
+        );
+        assert!(applied(&grpc, template_set("N-2")).await, "an edited step");
+    }
+
+    #[tokio::test]
+    async fn payload_deadlines_sync_while_running() {
+        let handle = spawn_fleet_loop(runtime(), Duration::from_millis(20), None, None, None);
+        let grpc = FleetGrpc {
+            commands: handle.commands.clone(),
+        };
+        assert!(applied(&grpc, deadline_set(60)).await, "first delivery");
+        assert!(!applied(&grpc, deadline_set(60)).await, "same set again");
+        assert!(applied(&grpc, deadline_set(90)).await, "an edited deadline");
+    }
+
+    /// `InitFleet` and `SyncFleet` land on one path: what the start delivered is
+    /// already in place when the same set is synced.
+    #[tokio::test]
+    async fn a_sync_repeating_what_init_delivered_is_free() {
+        let handle = spawn_fleet_loop(runtime(), Duration::from_millis(20), None, None, None);
+        let grpc = FleetGrpc {
+            commands: handle.commands.clone(),
+        };
+        let mut init = init_with_overrides(Vec::new());
+        let (ProtoSnapshot::JobTemplates(templates), ProtoSnapshot::Payloads(payloads)) =
+            (template_set("N-1"), deadline_set(60))
+        else {
+            unreachable!("built above");
+        };
+        init.job_templates = templates.templates;
+        init.payloads = payloads.payloads;
+        grpc.init_fleet(Request::new(init)).await.expect("init ok");
+
+        assert!(!applied(&grpc, template_set("N-1")).await);
+        assert!(!applied(&grpc, deadline_set(60)).await);
     }
 
     /// A snapshot replacement, not a delta: a row missing from the list is

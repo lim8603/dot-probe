@@ -4401,7 +4401,7 @@
           },
           "applied": {
             "type": "boolean",
-            "description": "`false` = the fleet already had exactly this roster; nothing was done."
+            "description": "`false` = the fleet already had exactly this master data; nothing was done."
           },
           "deferred": {
             "type": "integer",

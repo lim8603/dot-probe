@@ -18,8 +18,9 @@
 
 use std::collections::HashMap;
 
-/// Per-payload-type maximum exposure time (seconds), delivered at `InitFleet`.
-#[derive(Debug, Clone, Default)]
+/// Per-payload-type maximum exposure time (seconds), delivered at `InitFleet`
+/// and again by `SyncFleet` whenever master data changes.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct PayloadDeadlines {
     /// `payload_type` → maximum exposure time in seconds. A type not present
     /// has no deadline.
