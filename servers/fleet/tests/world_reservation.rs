@@ -74,6 +74,7 @@ async fn serve_world() -> u16 {
                         blockers: SwapBlockers {
                             missions: if on { vec![mission] } else { Vec::new() },
                             charging: Vec::new(),
+                            parking: Vec::new(),
                         },
                     });
                 }

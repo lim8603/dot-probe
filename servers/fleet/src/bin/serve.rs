@@ -178,9 +178,17 @@ fn wire_off_graph(
         "times the longer side",
     )?;
     runtime.set_off_graph_tolerance(off_graph_default, off_graph_factor);
+    let park_limit = env_positive_f64(
+        "FLEET_WORLD_SWAP_PARK_LIMIT_M",
+        probe_fleet_server::fleet_core::DEFAULT_PARK_LIMIT_M,
+        "metres of route",
+    )?;
+    runtime.set_park_limit_m(park_limit);
     println!(
         "off-graph: beyond {off_graph_factor} × the model's longer side, or {off_graph_default} m \
-         for a model with no size (FLEET_OFF_GRAPH_SIZE_FACTOR · FLEET_OFF_GRAPH_TOLERANCE_M)"
+         for a model with no size (FLEET_OFF_GRAPH_SIZE_FACTOR · FLEET_OFF_GRAPH_TOLERANCE_M); \
+         before a world swap idle robots move up to {park_limit} m onto the new network \
+         (FLEET_WORLD_SWAP_PARK_LIMIT_M)"
     );
     Ok(())
 }

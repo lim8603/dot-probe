@@ -1940,6 +1940,12 @@ fn world_status_body(status: crate::runtime::WorldStatus) -> crate::wire::WorldS
             .iter()
             .map(Uuid::to_string)
             .collect(),
+        parking_robots: status
+            .blockers
+            .parking
+            .iter()
+            .map(Uuid::to_string)
+            .collect(),
     }
 }
 

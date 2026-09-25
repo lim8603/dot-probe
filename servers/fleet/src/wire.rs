@@ -797,6 +797,8 @@ pub struct WorldSwapStatus {
     pub blocking_missions: Vec<String>,
     /// Robots in a charge cycle on the current world: the swap waits for them too.
     pub charging_robots: Vec<String>,
+    /// Idle robots being moved onto the new route network: the swap waits for them.
+    pub parking_robots: Vec<String>,
 }
 
 /// `GET /config/retention` response (also the body a successful `PUT` echoes) —

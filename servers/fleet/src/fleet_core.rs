@@ -70,6 +70,10 @@ pub const DEFAULT_OFF_GRAPH_TOLERANCE_M: f64 = 1.0;
 /// A robot is off the graph beyond this many times its longer side.
 pub const DEFAULT_OFF_GRAPH_SIZE_FACTOR: f64 = 1.5;
 
+/// How far (route length, m) an idle robot is moved before a reserved swap to a
+/// node that stands on the new route network. See [`FleetCore::set_park_limit_m`].
+pub const DEFAULT_PARK_LIMIT_M: f64 = 10.0;
+
 /// How long (sim time) a restored mission waits for its robot to reclaim it.
 /// See [`FleetCore::set_claim_window_ms`].
 pub const DEFAULT_CLAIM_WINDOW_MS: u64 = 60_000;
@@ -407,14 +411,29 @@ pub struct SwapBlockers {
     pub missions: Vec<Uuid>,
     /// Robots in a fleet-managed charge cycle, sorted.
     pub charging: Vec<Uuid>,
+    /// Robots being moved onto the new route network before the swap, sorted.
+    pub parking: Vec<Uuid>,
 }
 
 impl SwapBlockers {
     /// Whether nothing runs on the current world.
     #[must_use]
     pub fn is_empty(&self) -> bool {
-        self.missions.is_empty() && self.charging.is_empty()
+        self.missions.is_empty() && self.charging.is_empty() && self.parking.is_empty()
     }
+}
+
+/// An idle robot sent, before a reserved swap, to a node of the current world
+/// that stands on the new route network, so the swap does not leave it off the
+/// graph (ADR-039 Amendment 4).
+#[derive(Debug, Clone)]
+struct ParkMove {
+    /// The synthetic navigate task's id.
+    task: Uuid,
+    /// The node it drives to.
+    node: String,
+    /// Whether the robot accepted the dispatch (until then it is re-emitted).
+    accepted: bool,
 }
 
 /// One robot's contribution to a tick, gathered by the I/O layer before the
@@ -638,6 +657,10 @@ pub struct FleetCore {
     off_graph_default_m: f64,
     /// See [`set_off_graph_tolerance`](Self::set_off_graph_tolerance).
     off_graph_factor: f64,
+    /// Idle robots being moved onto the new route network before a swap, by robot.
+    park_moves: HashMap<Uuid, ParkMove>,
+    /// See [`set_park_limit_m`](Self::set_park_limit_m).
+    park_limit_m: f64,
     /// Active fleet-managed charge cycles, keyed by robot id.
     charge_assignments: HashMap<Uuid, ChargeAssignment>,
     /// `SoC` at or below which an idle robot is sent to charge.
@@ -791,6 +814,8 @@ impl FleetCore {
             off_graph: HashSet::new(),
             off_graph_default_m: DEFAULT_OFF_GRAPH_TOLERANCE_M,
             off_graph_factor: DEFAULT_OFF_GRAPH_SIZE_FACTOR,
+            park_moves: HashMap::new(),
+            park_limit_m: DEFAULT_PARK_LIMIT_M,
             charge_assignments: HashMap::new(),
             low_soc: DEFAULT_LOW_SOC,
             target_soc: DEFAULT_TARGET_SOC,
@@ -1030,6 +1055,13 @@ impl FleetCore {
         self.off_graph_factor = factor;
     }
 
+    /// How far (route length on the current world) an idle robot may be moved
+    /// before a reserved swap. A robot farther from the new network is left where
+    /// it is and meets the off-graph check after the swap.
+    pub fn set_park_limit_m(&mut self, limit_m: f64) {
+        self.park_limit_m = limit_m;
+    }
+
     /// How long (sim time) a restored mission waits for its robot to reclaim it
     /// before it fails. Takes effect at the next [`restore`](Self::restore).
     pub fn set_claim_window_ms(&mut self, window_ms: u64) {
@@ -1235,13 +1267,22 @@ impl FleetCore {
         missions.sort_unstable();
         let mut charging = self.charging_robots();
         charging.sort_unstable();
-        SwapBlockers { missions, charging }
+        let mut parking: Vec<Uuid> = self.park_moves.keys().copied().collect();
+        parking.sort_unstable();
+        SwapBlockers {
+            missions,
+            charging,
+            parking,
+        }
     }
 
-    /// Put the reserved world in place if nothing runs on the current one.
-    /// Returns whether it did.
-    pub fn try_swap_world(&mut self) -> bool {
-        if self.reserved_world.is_none() || !self.swap_blockers().is_empty() {
+    /// Put the reserved world in place if nothing runs on the current one and no
+    /// idle robot must first be moved onto the new network. Returns whether it did.
+    pub fn try_swap_world(&mut self, inputs: &[RobotInput]) -> bool {
+        if self.reserved_world.is_none()
+            || !self.swap_blockers().is_empty()
+            || self.needs_parking(inputs)
+        {
             return false;
         }
         let Some(reserved) = self.reserved_world.take() else {
@@ -2461,6 +2502,139 @@ impl FleetCore {
         }
     }
 
+    /// How far a robot may stand from the route network: the model's longer side
+    /// times the factor, or the default for a model with no size.
+    fn off_graph_tolerance(&self, input: &RobotInput) -> f64 {
+        input
+            .longer_side_m
+            .map_or(self.off_graph_default_m, |side| {
+                side * self.off_graph_factor
+            })
+    }
+
+    /// Move idle robots onto the new route network before a reserved swap
+    /// (ADR-039 Amendment 4). A robot within its tolerance of the new network
+    /// stays. One farther off drives, on the current world, to the nearest node
+    /// that stands on the new network, when that route is within the park limit;
+    /// the swap waits for it. A robot beyond the limit is left for the off-graph
+    /// check after the swap. Moves not yet accepted are re-emitted.
+    fn park_for_swap(&mut self, inputs: &[RobotInput]) -> Vec<DispatchIntent> {
+        self.park_moves.retain(|robot, _| {
+            inputs
+                .iter()
+                .find(|i| i.robot_id == *robot)
+                .is_none_or(|i| !i.tripped)
+        });
+        let mut resend: Vec<(Uuid, ParkMove)> = self
+            .park_moves
+            .iter()
+            .filter(|(_, park)| !park.accepted)
+            .map(|(robot, park)| (*robot, park.clone()))
+            .collect();
+        resend.sort_unstable_by_key(|(robot, _)| *robot);
+        if self.reserved_world.is_some() {
+            let busy = self.busy_robots();
+            for input in inputs {
+                if !Self::park_candidate(input, &busy) {
+                    continue;
+                }
+                if let Some(node) = self.park_node_for(input) {
+                    let park = ParkMove {
+                        task: Uuid::new_v4(),
+                        node,
+                        accepted: false,
+                    };
+                    self.park_moves.insert(input.robot_id, park.clone());
+                    resend.push((input.robot_id, park));
+                }
+            }
+        }
+        resend
+            .into_iter()
+            .map(|(robot, park)| DispatchIntent {
+                robot_id: robot,
+                task_uuid: park.task,
+                spec: self.park_spec(&park, robot, inputs),
+            })
+            .collect()
+    }
+
+    /// Robots with work, a charge cycle or a park move: not free to be moved.
+    fn busy_robots(&self) -> HashSet<Uuid> {
+        self.task_robot
+            .values()
+            .chain(self.mission_robot.values())
+            .chain(self.charge_assignments.keys())
+            .chain(self.park_moves.keys())
+            .copied()
+            .collect()
+    }
+
+    /// Whether a robot is idle and free to be moved before a swap.
+    fn park_candidate(input: &RobotInput, busy: &HashSet<Uuid>) -> bool {
+        input.available && !input.tripped && !busy.contains(&input.robot_id)
+    }
+
+    /// Whether some idle robot must first be moved onto the new network.
+    fn needs_parking(&self, inputs: &[RobotInput]) -> bool {
+        let busy = self.busy_robots();
+        inputs
+            .iter()
+            .any(|input| Self::park_candidate(input, &busy) && self.park_node_for(input).is_some())
+    }
+
+    /// The node an idle robot should be moved to before the swap, if any: the
+    /// nearest (by route on the current world) node that stands on the new
+    /// network, within the park limit. `None` when the robot is already on the
+    /// new network, has not localized, or no such node is near enough.
+    fn park_node_for(&self, input: &RobotInput) -> Option<String> {
+        if !input.localized {
+            return None;
+        }
+        let next = &self.reserved_world.as_ref()?.world.graph;
+        let current = &self.world.as_ref()?.graph;
+        let (x, y) = input.position;
+        let tolerance = self.off_graph_tolerance(input);
+        if next.distance_to_network(x, y)? <= tolerance {
+            return None;
+        }
+        let start = current.nearest_node(x, y)?;
+        let lead = (start.position.x - x).hypot(start.position.y - y);
+        current
+            .nodes()
+            .filter(|n| {
+                next.distance_to_network(n.position.x, n.position.y)
+                    .is_some_and(|d| d <= tolerance)
+            })
+            .filter_map(|n| {
+                let route = if n.id == start.id {
+                    0.0
+                } else {
+                    current.shortest_path(&start.id, &n.id).ok()?.total_cost
+                };
+                Some((lead + route, n.id.clone()))
+            })
+            .filter(|(length, _)| *length <= self.park_limit_m)
+            .min_by(|a, b| a.0.total_cmp(&b.0).then_with(|| a.1.cmp(&b.1)))
+            .map(|(_, id)| id)
+    }
+
+    /// The navigate spec of a park move, routed on the current world.
+    fn park_spec(&mut self, park: &ParkMove, robot: Uuid, inputs: &[RobotInput]) -> TaskSpec {
+        let position = self
+            .world
+            .as_ref()
+            .and_then(|w| w.graph.get_node(&park.node))
+            .map(|n| (n.position.x, n.position.y));
+        let mut spec = TaskSpec::new(park.task, "navigate").with_target(park.node.clone());
+        if let Some((x, y)) = position {
+            spec = spec
+                .with_param("target_x", serde_json::json!(x))
+                .with_param("target_y", serde_json::json!(y));
+        }
+        self.plan_and_attach_route(robot, spec, inputs)
+    }
+
     /// Judge each localized robot's distance from the route network and raise or
     /// clear the `Control`-origin [`off_graph`](OFF_GRAPH_CODE) alarm. A robot off
     /// the graph is held out of assignment: a route planned from there would cut
@@ -2474,9 +2648,7 @@ impl FleetCore {
                 let detail = self.world.as_ref().filter(|_| input.localized).and_then(|w| {
                     let (x, y) = input.position;
                     let distance = w.graph.distance_to_network(x, y)?;
-                    let tolerance = input
-                        .longer_side_m
-                        .map_or(self.off_graph_default_m, |side| side * self.off_graph_factor);
+                    let tolerance = self.off_graph_tolerance(input);
                     (distance > tolerance).then(|| {
                         let nearest = w.graph.nearest_node(x, y).map_or("-", |n| n.id.as_str());
                         format!(
@@ -2552,7 +2724,7 @@ impl FleetCore {
         self.detect_state_mismatches(inputs);
         // A reserved world goes in before orders enter: they meet the world they
         // run on, and so does the off-graph check.
-        self.try_swap_world();
+        self.try_swap_world(inputs);
         self.detect_off_graph(inputs);
 
         // Orders enter before anything else this tick, so an order that arrives
@@ -2572,39 +2744,7 @@ impl FleetCore {
             }
         }
 
-        // A tripped robot is excluded from dispatch and cannot be relied on to
-        // report a terminal event for what it already holds — without this sweep
-        // its in-flight task (and the `task_robot` entry pinning it) leaks forever
-        // and the owning mission can never resolve. Parity with the energy path,
-        // which abandons a tripped robot's charge cycle in `energy_tick`.
-        for input in inputs {
-            if !input.tripped {
-                continue;
-            }
-            // Sorted: `HashMap` iteration order is per-instance random and the
-            // emitted event order must not depend on it (determinism gate).
-            let mut held: Vec<Uuid> = self
-                .task_robot
-                .iter()
-                .filter(|(_, robot)| **robot == input.robot_id)
-                .map(|(task, _)| *task)
-                .collect();
-            held.sort_unstable();
-            for task_uuid in held {
-                if let Some(task) = self.find_task_mut(task_uuid) {
-                    let _ = task.fail();
-                }
-                self.task_robot.remove(&task_uuid);
-                self.clear_route(input.robot_id);
-                let envelope = self.envelope();
-                self.append(ProbeEvent::TaskFailed {
-                    envelope,
-                    task_id: task_uuid.to_string(),
-                    robot_id: input.robot_id.to_string(),
-                    error: "robot circuit breaker tripped".into(),
-                });
-            }
-        }
+        self.fail_tripped_robots_work(inputs);
 
         // Per-hop traffic gating for robots already moving along a route.
         let mut interrupts = self.gate_traffic(inputs);
@@ -2616,6 +2756,9 @@ impl FleetCore {
         // charge is excluded from operator work this tick.
         let (mut dispatches, energy_interrupts) = self.energy_tick(inputs);
         interrupts.extend(energy_interrupts);
+        // Before a reserved swap, idle robots the new network would leave off the
+        // graph are moved onto it, and the swap waits for them.
+        dispatches.extend(self.park_for_swap(inputs));
 
         // A mission already under way keeps its robot: the second leg of a
         // transport carries what the first leg picked up. Those tasks never
@@ -2885,6 +3028,7 @@ impl FleetCore {
                 || input.tripped
                 || !input.available
                 || self.off_graph.contains(&input.robot_id)
+                || self.park_moves.contains_key(&input.robot_id)
                 // A non-finite SoC reading (NaN/inf from a malformed driver) is
                 // not "low" — `NaN > low_soc` is false, which would otherwise
                 // trigger a spurious charge cycle on an unknown battery.
@@ -3233,6 +3377,12 @@ impl FleetCore {
     /// Confirm a dispatched task was accepted: move it `Pending → Assigned →
     /// Dispatched` and record which robot is executing it (for hard cancel).
     pub fn confirm_dispatch(&mut self, task_uuid: Uuid, robot_id: Uuid) {
+        if let Some(park) = self.park_moves.get_mut(&robot_id)
+            && park.task == task_uuid
+        {
+            park.accepted = true;
+            return;
+        }
         // Charge cycle: a confirmed dispatch advances the stage past its
         // awaiting-acceptance gate (so it stops being re-emitted next tick).
         if let Some(a) = self.charge_assignments.get_mut(&robot_id) {
@@ -3286,6 +3436,42 @@ impl FleetCore {
             self.mission_robot.entry(mission_id).or_insert(robot_id);
         }
         true
+    }
+
+    /// A tripped robot is excluded from dispatch and cannot be relied on to
+    /// report a terminal event for what it already holds — without this sweep
+    /// its in-flight task (and the `task_robot` entry pinning it) leaks forever
+    /// and the owning mission can never resolve. Parity with the energy path,
+    /// which abandons a tripped robot's charge cycle in `energy_tick`.
+    fn fail_tripped_robots_work(&mut self, inputs: &[RobotInput]) {
+        for input in inputs {
+            if !input.tripped {
+                continue;
+            }
+            // Sorted: `HashMap` iteration order is per-instance random and the
+            // emitted event order must not depend on it (determinism gate).
+            let mut held: Vec<Uuid> = self
+                .task_robot
+                .iter()
+                .filter(|(_, robot)| **robot == input.robot_id)
+                .map(|(task, _)| *task)
+                .collect();
+            held.sort_unstable();
+            for task_uuid in held {
+                if let Some(task) = self.find_task_mut(task_uuid) {
+                    let _ = task.fail();
+                }
+                self.task_robot.remove(&task_uuid);
+                self.clear_route(input.robot_id);
+                let envelope = self.envelope();
+                self.append(ProbeEvent::TaskFailed {
+                    envelope,
+                    task_id: task_uuid.to_string(),
+                    robot_id: input.robot_id.to_string(),
+                    error: "robot circuit breaker tripped".into(),
+                });
+            }
+        }
     }
 
     /// A robot re-reporting its execution rebuilds the mission state lost on a
@@ -3623,6 +3809,7 @@ impl FleetCore {
             .filter(|input| {
                 !input.tripped
                     && !self.charge_assignments.contains_key(&input.robot_id)
+                    && !self.park_moves.contains_key(&input.robot_id)
                     && self.robot_in_service(input)
             })
             .map(|input| RobotView {
@@ -3640,6 +3827,22 @@ impl FleetCore {
         // mission task events.
         if self.is_charge_task(robot_uuid, event.task_id()) {
             self.apply_charge_event(event);
+            return;
+        }
+        // A park move before a swap ends when the robot arrives or gives up; a
+        // robot that gives up is judged off the graph after the swap.
+        if self
+            .park_moves
+            .get(&robot_uuid)
+            .is_some_and(|park| park.task == event.task_id())
+        {
+            if matches!(
+                event,
+                RobotTaskEvent::TaskCompleted { .. } | RobotTaskEvent::TaskFailed { .. }
+            ) {
+                self.park_moves.remove(&robot_uuid);
+                self.clear_route(robot_uuid);
+            }
             return;
         }
         let robot_id = robot_uuid.to_string();
@@ -4304,6 +4507,90 @@ mod tests {
             equipments: Vec::new(),
             chargers: Vec::new(),
         }
+    }
+
+    /// A new world that drops A and runs on from B to C (20, 10), with `from` as
+    /// its first node: `M` keeps M (10 m from A), `B` starts at B (20 m from A).
+    fn world_without_a(from: &str) -> (RouteGraph, Vec<Zone>) {
+        let mut nodes = vec![node("B", 20.0, 0.0), node("C", 20.0, 10.0)];
+        let mut links = two_way("BC", "B", "C").to_vec();
+        if from == "M" {
+            nodes.push(node("M", 10.0, 0.0));
+            links.extend(two_way("MB", "M", "B"));
+        }
+        (
+            RouteGraph::from_nodes_and_links(nodes, &links),
+            vec![square_zone("ZB", 15.0, 25.0)],
+        )
+    }
+
+    /// An idle robot the new world would leave off the graph is moved, before the
+    /// swap, to the nearest node on the new network; the swap waits until it
+    /// arrives and then goes ahead.
+    #[test]
+    fn an_idle_robot_is_moved_onto_the_new_network_before_the_swap() {
+        let mut core = core_with_world();
+        let robot = Uuid::new_v4();
+        let (graph, zones) = world_without_a("M");
+        core.reserve_world(parts_of(graph, zones));
+
+        let decision = core.begin_tick(&[input(robot, 0.0, 0.0, true)]);
+        assert_eq!(decision.dispatches.len(), 1);
+        let park = &decision.dispatches[0];
+        assert_eq!(park.spec.target.as_deref(), Some("M"));
+        assert_eq!(core.swap_blockers().parking, vec![robot]);
+        core.confirm_dispatch(park.task_uuid, robot);
+
+        let mut arrived = input(robot, 10.0, 0.0, false);
+        arrived.task_events.push(RobotTaskEvent::TaskCompleted {
+            robot_id: robot,
+            task_id: park.task_uuid,
+        });
+        core.begin_tick(&[arrived]);
+        assert!(core.world_reserved(), "the swap waited for the move");
+        assert!(core.swap_blockers().is_empty());
+
+        core.begin_tick(&[input(robot, 10.0, 0.0, true)]);
+        assert!(!core.world_reserved(), "then it goes ahead");
+        assert!(off_graph_alarm(&core, robot).is_none());
+    }
+
+    /// A robot whose nearest node on the new network is past the park limit is
+    /// not moved and does not hold the swap back; after the swap it stands off
+    /// the graph for a person to deal with.
+    #[test]
+    fn a_robot_too_far_from_the_new_network_is_left_for_the_off_graph_check() {
+        let mut core = core_with_world();
+        let robot = Uuid::new_v4();
+        let (graph, zones) = world_without_a("B");
+        core.reserve_world(parts_of(graph, zones));
+
+        let decision = core.begin_tick(&[input(robot, 0.0, 0.0, true)]);
+        assert!(
+            decision.dispatches.is_empty(),
+            "20 m is past the 10 m limit"
+        );
+        assert!(!core.world_reserved(), "nothing held the swap back");
+        assert!(off_graph_alarm(&core, robot).is_some());
+    }
+
+    /// A robot on its way to the new network is not given other work.
+    #[test]
+    fn a_robot_being_moved_before_the_swap_takes_no_other_work() {
+        let mut core = core_with_world();
+        let robot = Uuid::new_v4();
+        let (graph, zones) = world_without_a("M");
+        core.reserve_world(parts_of(graph, zones));
+        let park = core.begin_tick(&[input(robot, 0.0, 0.0, true)]).dispatches[0].task_uuid;
+
+        core.withdraw_world();
+        let (mission, _) = nav_mission_to("B");
+        core.submit_mission(mission).unwrap();
+        let decision = core.begin_tick(&[input(robot, 0.0, 0.0, true)]);
+        assert!(
+            decision.dispatches.iter().all(|d| d.task_uuid == park),
+            "only the move goes out while it is not yet accepted"
+        );
     }
 
     /// The line world without B.

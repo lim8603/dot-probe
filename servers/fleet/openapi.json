@@ -1220,7 +1220,8 @@
         "required": [
           "reserved",
           "blocking_missions",
-          "charging_robots"
+          "charging_robots",
+          "parking_robots"
         ],
         "properties": {
           "blocking_missions": {
@@ -1243,6 +1244,13 @@
               "null"
             ],
             "description": "Content hash of the world the fleet runs on; absent for a boot world read\nfrom a file."
+          },
+          "parking_robots": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Idle robots being moved onto the new route network: the swap waits for them."
           },
           "reserved": {
             "type": "boolean",

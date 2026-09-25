@@ -472,7 +472,8 @@ impl FleetRuntime {
             self.core.reserve_world(world.parts);
             self.reserved_hash = world.hash;
         }
-        if self.core.try_swap_world() {
+        let inputs = self.robot_states();
+        if self.core.try_swap_world(&inputs) {
             self.world_hash = self.reserved_hash.take();
             return WorldOutcome::Installed;
         }
@@ -812,6 +813,12 @@ impl FleetRuntime {
     /// snapshot was stored.
     pub fn restore(&mut self) {
         self.core.restore();
+    }
+
+    /// How far an idle robot may be moved before a reserved swap. See
+    /// [`FleetCore::set_park_limit_m`](crate::fleet_core::FleetCore::set_park_limit_m).
+    pub fn set_park_limit_m(&mut self, limit_m: f64) {
+        self.core.set_park_limit_m(limit_m);
     }
 
     /// How far a robot may stand from the route network. See

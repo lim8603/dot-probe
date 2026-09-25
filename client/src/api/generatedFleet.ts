@@ -807,6 +807,8 @@ export interface components {
              *     from a file.
              */
             current_hash?: string | null;
+            /** @description Idle robots being moved onto the new route network: the swap waits for them. */
+            parking_robots: string[];
             /** @description Whether a swap is reserved. */
             reserved: boolean;
             /** @description Content hash of the reserved world. */
