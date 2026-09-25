@@ -991,8 +991,14 @@ impl FleetRuntime {
     }
 
     /// Register a robot, spawning its Actor task. Returns the robot id.
+    ///
+    /// An id already registered keeps its actor: the new session is dropped.
     pub fn register_robot(&mut self, session: RobotSession) -> Uuid {
         let robot_id = session.robot_id();
+        if self.handles.iter().any(|h| h.robot_id == robot_id) {
+            tracing::warn!(%robot_id, "robot is already registered — the second session is dropped");
+            return robot_id;
+        }
         let serial_number = session.serial_number().map(str::to_string);
         let reported_capabilities = session.capabilities().clone();
         let capabilities = serial_number
@@ -1789,12 +1795,15 @@ mod tests {
         let adapter = StubAdapter::new(StubAdapterConfig::new(id, nav_caps(), 1));
         runtime
             .register_robot(RobotSession::new(Box::new(adapter)).with_serial_number("R-conduit"));
-        assert!(
-            runtime
-                .unconnected_channels()
-                .iter()
-                .all(|r| r.serial_number != "R-conduit"),
-            "a registered robot is connected"
+        let remaining: Vec<_> = runtime
+            .unconnected_channels()
+            .iter()
+            .map(|r| r.serial_number.clone())
+            .collect();
+        assert_eq!(
+            remaining,
+            ["R-vda"],
+            "a registered robot is connected, and the others still wait"
         );
 
         // The same robot registered under another serial (the env override) is
@@ -1803,6 +1812,21 @@ mod tests {
         let adapter = StubAdapter::new(StubAdapterConfig::new(vda_id, nav_caps(), 2));
         runtime.register_robot(RobotSession::new(Box::new(adapter)).with_serial_number("OTHER"));
         assert!(runtime.unconnected_channels().is_empty());
+    }
+
+    /// A robot id already registered keeps its one actor: a second session for
+    /// it is refused, whatever serial it carries.
+    #[tokio::test]
+    async fn registering_an_existing_robot_id_keeps_one_actor() {
+        let mut runtime = runtime();
+        let id = Uuid::new_v4();
+        let first = StubAdapter::new(StubAdapterConfig::new(id, nav_caps(), 1));
+        runtime.register_robot(RobotSession::new(Box::new(first)).with_serial_number("R-1"));
+        let second = StubAdapter::new(StubAdapterConfig::new(id, nav_caps(), 2));
+        runtime.register_robot(RobotSession::new(Box::new(second)).with_serial_number("R-2"));
+
+        assert_eq!(runtime.robot_count(), 1);
+        assert_eq!(runtime.handles[0].serial_number.as_deref(), Some("R-1"));
     }
 
     /// The model's size rides the declaration to the robot's tick input, and a

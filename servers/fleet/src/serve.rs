@@ -1171,6 +1171,9 @@ fn proto_cancel_kind(kind: Option<probe_host_interface::HostCancelKind>) -> i32 
 pub struct FleetGrpc {
     commands: mpsc::Sender<ServerCommand>,
     conduit: Option<ConduitConnector>,
+    /// Held from reading the unconnected channels to registering what opened,
+    /// so overlapping rosters never open one robot's channel twice.
+    connecting: tokio::sync::Mutex<()>,
 }
 
 impl FleetGrpc {
@@ -1183,8 +1186,16 @@ impl FleetGrpc {
         commands: mpsc::Sender<ServerCommand>,
         conduit: Option<ConduitConnector>,
     ) -> FleetServiceServer<Self> {
-        FleetServiceServer::new(Self { commands, conduit })
+        FleetServiceServer::new(Self::new(commands, conduit))
             .max_decoding_message_size(probe_proto::fleet::MAX_MESSAGE_BYTES)
+    }
+
+    fn new(commands: mpsc::Sender<ServerCommand>, conduit: Option<ConduitConnector>) -> Self {
+        Self {
+            commands,
+            conduit,
+            connecting: tokio::sync::Mutex::new(()),
+        }
     }
 
     /// The one path a roster takes into the fleet, whichever RPC carried it
@@ -1262,6 +1273,7 @@ impl FleetGrpc {
     async fn connect_declared_channels(&self) -> Result<usize, Status> {
         use probe_fleet_interface::capability::Channel;
 
+        let _connecting = self.connecting.lock().await;
         let (tx, rx) = oneshot::channel();
         self.commands
             .send(ServerCommand::UnconnectedChannels { reply: tx })
@@ -3429,10 +3441,7 @@ mod tests {
     #[tokio::test]
     async fn quiesce_is_refused_rather_than_treated_as_drain() {
         let handle = spawn_fleet_loop(runtime(), Duration::from_millis(20), None, None, None);
-        let grpc = FleetGrpc {
-            commands: handle.commands.clone(),
-            conduit: None,
-        };
+        let grpc = FleetGrpc::new(handle.commands.clone(), None);
         let err = grpc
             .sync_fleet(Request::new(sync_request(
                 ProtoApplyMode::ApplyQuiesce,
@@ -3448,10 +3457,7 @@ mod tests {
     #[tokio::test]
     async fn a_sync_without_a_scope_is_refused() {
         let handle = spawn_fleet_loop(runtime(), Duration::from_millis(20), None, None, None);
-        let grpc = FleetGrpc {
-            commands: handle.commands.clone(),
-            conduit: None,
-        };
+        let grpc = FleetGrpc::new(handle.commands.clone(), None);
         let err = grpc
             .sync_fleet(Request::new(sync_request(ProtoApplyMode::ApplyDrain, None)))
             .await
@@ -3464,10 +3470,7 @@ mod tests {
     #[tokio::test]
     async fn a_sync_without_an_owner_is_refused() {
         let handle = spawn_fleet_loop(runtime(), Duration::from_millis(20), None, None, None);
-        let grpc = FleetGrpc {
-            commands: handle.commands.clone(),
-            conduit: None,
-        };
+        let grpc = FleetGrpc::new(handle.commands.clone(), None);
         let mut req = sync_request(
             ProtoApplyMode::ApplyDrain,
             Some(ProtoSnapshot::Robots(RobotRoster { robots: Vec::new() })),
@@ -3486,10 +3489,7 @@ mod tests {
     #[tokio::test]
     async fn a_sync_declaring_an_unknown_capability_is_refused() {
         let handle = spawn_fleet_loop(runtime(), Duration::from_millis(20), None, None, None);
-        let grpc = FleetGrpc {
-            commands: handle.commands.clone(),
-            conduit: None,
-        };
+        let grpc = FleetGrpc::new(handle.commands.clone(), None);
         let err = grpc
             .sync_fleet(Request::new(sync_request(
                 ProtoApplyMode::ApplyDrain,
@@ -3567,10 +3567,7 @@ mod tests {
     #[tokio::test]
     async fn init_fleet_restores_the_live_layer() {
         let handle = spawn_fleet_loop(runtime(), Duration::from_millis(20), None, None, None);
-        let grpc = FleetGrpc {
-            commands: handle.commands.clone(),
-            conduit: None,
-        };
+        let grpc = FleetGrpc::new(handle.commands.clone(), None);
         grpc.init_fleet(Request::new(init_with_overrides(vec![
             ("equipment", "EQ1", false),
             ("robot", "R-down", false),
@@ -3632,10 +3629,7 @@ mod tests {
     #[tokio::test]
     async fn init_fleet_installs_the_world_it_carries() {
         let handle = spawn_fleet_loop(runtime(), Duration::from_millis(20), None, None, None);
-        let grpc = FleetGrpc {
-            commands: handle.commands.clone(),
-            conduit: None,
-        };
+        let grpc = FleetGrpc::new(handle.commands.clone(), None);
         let (pack, hash) = demo_pack();
         grpc.init_fleet(Request::new(init_with_world(pack, hash.clone())))
             .await
@@ -3654,10 +3648,7 @@ mod tests {
     #[tokio::test]
     async fn a_world_that_does_not_match_its_hash_is_refused_and_nothing_applies() {
         let handle = spawn_fleet_loop(runtime(), Duration::from_millis(20), None, None, None);
-        let grpc = FleetGrpc {
-            commands: handle.commands.clone(),
-            conduit: None,
-        };
+        let grpc = FleetGrpc::new(handle.commands.clone(), None);
         let (pack, _) = demo_pack();
         let err = grpc
             .init_fleet(Request::new(init_with_world(pack, "0".repeat(64))))
@@ -3717,10 +3708,7 @@ mod tests {
     #[tokio::test]
     async fn job_templates_sync_while_running() {
         let handle = spawn_fleet_loop(runtime(), Duration::from_millis(20), None, None, None);
-        let grpc = FleetGrpc {
-            commands: handle.commands.clone(),
-            conduit: None,
-        };
+        let grpc = FleetGrpc::new(handle.commands.clone(), None);
         assert!(applied(&grpc, template_set("N-1")).await, "first delivery");
         assert!(
             !applied(&grpc, template_set("N-1")).await,
@@ -3732,10 +3720,7 @@ mod tests {
     #[tokio::test]
     async fn payload_deadlines_sync_while_running() {
         let handle = spawn_fleet_loop(runtime(), Duration::from_millis(20), None, None, None);
-        let grpc = FleetGrpc {
-            commands: handle.commands.clone(),
-            conduit: None,
-        };
+        let grpc = FleetGrpc::new(handle.commands.clone(), None);
         assert!(applied(&grpc, deadline_set(60)).await, "first delivery");
         assert!(!applied(&grpc, deadline_set(60)).await, "same set again");
         assert!(applied(&grpc, deadline_set(90)).await, "an edited deadline");
@@ -3746,10 +3731,7 @@ mod tests {
     #[tokio::test]
     async fn a_sync_repeating_what_init_delivered_is_free() {
         let handle = spawn_fleet_loop(runtime(), Duration::from_millis(20), None, None, None);
-        let grpc = FleetGrpc {
-            commands: handle.commands.clone(),
-            conduit: None,
-        };
+        let grpc = FleetGrpc::new(handle.commands.clone(), None);
         let mut init = init_with_overrides(Vec::new());
         let (ProtoSnapshot::JobTemplates(templates), ProtoSnapshot::Payloads(payloads)) =
             (template_set("N-1"), deadline_set(60))
@@ -3811,10 +3793,7 @@ mod tests {
             )))
                 as Box<dyn probe_fleet_interface::FleetInterfacePort>)
         });
-        let grpc = FleetGrpc {
-            commands: handle.commands.clone(),
-            conduit: Some(connector),
-        };
+        let grpc = FleetGrpc::new(handle.commands.clone(), Some(connector));
         let id = uuid::Uuid::new_v4();
         assert!(robot_ids(&grpc).await.is_empty());
 
@@ -3829,14 +3808,61 @@ mod tests {
         assert_eq!(robot_ids(&grpc).await, [id], "connected once, not per sync");
     }
 
+    /// Two rosters that overlap while a conduit channel is still opening open
+    /// it once: the second waits for the first and then finds the robot there.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn overlapping_rosters_open_a_conduit_channel_once() {
+        use probe_fleet_interface_stub::{StubAdapter, StubAdapterConfig};
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let handle = spawn_fleet_loop(runtime(), Duration::from_millis(20), None, None, None);
+        let calls = Arc::new(AtomicUsize::new(0));
+        let (release, gate) = std::sync::mpsc::channel::<()>();
+        let gate = std::sync::Mutex::new(gate);
+        let counted = Arc::clone(&calls);
+        let connector: ConduitConnector = Arc::new(move |robot_id| {
+            counted.fetch_add(1, Ordering::SeqCst);
+            gate.lock().expect("gate").recv().expect("released");
+            Ok(Box::new(StubAdapter::new(StubAdapterConfig::new(
+                robot_id,
+                probe_fleet_interface::Capabilities::new(),
+                1,
+            )))
+                as Box<dyn probe_fleet_interface::FleetInterfacePort>)
+        });
+        let grpc = Arc::new(FleetGrpc::new(handle.commands.clone(), Some(connector)));
+        let id = uuid::Uuid::new_v4();
+        let sync = |hash: &str| {
+            let grpc = Arc::clone(&grpc);
+            let mut roster = conduit_roster(id);
+            roster.snapshot_hash = hash.to_string();
+            tokio::spawn(async move { grpc.sync_fleet(Request::new(roster)).await.map(drop) })
+        };
+
+        let first = sync("h1");
+        tokio::time::timeout(Duration::from_secs(5), async {
+            while calls.load(Ordering::SeqCst) == 0 {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        })
+        .await
+        .expect("the first roster reaches the connector");
+        let second = sync("h2");
+        // Room for the second roster to reach the connector if nothing holds it.
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        release.send(()).expect("gate open");
+        release.send(()).expect("gate open");
+
+        first.await.expect("join").expect("first sync ok");
+        second.await.expect("join").expect("second sync ok");
+        assert_eq!(calls.load(Ordering::SeqCst), 1, "the channel opened once");
+        assert_eq!(robot_ids(&grpc).await, [id]);
+    }
+
     /// Without a conduit broker the declaration stands but nothing connects.
     #[tokio::test]
     async fn a_conduit_robot_waits_when_the_fleet_has_no_broker() {
         let handle = spawn_fleet_loop(runtime(), Duration::from_millis(20), None, None, None);
-        let grpc = FleetGrpc {
-            commands: handle.commands.clone(),
-            conduit: None,
-        };
+        let grpc = FleetGrpc::new(handle.commands.clone(), None);
         grpc.sync_fleet(Request::new(conduit_roster(uuid::Uuid::new_v4())))
             .await
             .expect("the roster is still accepted");
@@ -3849,10 +3875,7 @@ mod tests {
     #[tokio::test]
     async fn the_overrides_scope_reports_what_it_changed() {
         let handle = spawn_fleet_loop(runtime(), Duration::from_millis(20), None, None, None);
-        let grpc = FleetGrpc {
-            commands: handle.commands.clone(),
-            conduit: None,
-        };
+        let grpc = FleetGrpc::new(handle.commands.clone(), None);
 
         let first = grpc
             .sync_fleet(Request::new(override_sync(vec![
@@ -3894,10 +3917,7 @@ mod tests {
     #[tokio::test]
     async fn an_unknown_override_kind_does_not_take_the_push_down() {
         let handle = spawn_fleet_loop(runtime(), Duration::from_millis(20), None, None, None);
-        let grpc = FleetGrpc {
-            commands: handle.commands.clone(),
-            conduit: None,
-        };
+        let grpc = FleetGrpc::new(handle.commands.clone(), None);
         let applied = grpc
             .sync_fleet(Request::new(override_sync(vec![
                 ("aisle", "A1", false),
@@ -3923,10 +3943,7 @@ mod tests {
     #[tokio::test]
     async fn quiesce_is_refused_for_the_overrides_scope_too() {
         let handle = spawn_fleet_loop(runtime(), Duration::from_millis(20), None, None, None);
-        let grpc = FleetGrpc {
-            commands: handle.commands.clone(),
-            conduit: None,
-        };
+        let grpc = FleetGrpc::new(handle.commands.clone(), None);
         let mut req = override_sync(vec![("link", "L1", false)]);
         req.apply_mode = ProtoApplyMode::ApplyQuiesce as i32;
         let err = grpc
@@ -3942,10 +3959,7 @@ mod tests {
     #[tokio::test]
     async fn the_same_hash_twice_reports_no_op() {
         let handle = spawn_fleet_loop(runtime(), Duration::from_millis(20), None, None, None);
-        let grpc = FleetGrpc {
-            commands: handle.commands.clone(),
-            conduit: None,
-        };
+        let grpc = FleetGrpc::new(handle.commands.clone(), None);
         let request = || {
             Request::new(sync_request(
                 ProtoApplyMode::ApplyDrain,
