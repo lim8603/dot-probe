@@ -147,6 +147,44 @@ fn env_positive_u64(
     Ok(value)
 }
 
+/// Read a positive, finite number from the environment, or `default` when unset.
+fn env_positive_f64(
+    name: &str,
+    default: f64,
+    unit: &str,
+) -> Result<f64, Box<dyn std::error::Error + Send + Sync>> {
+    let Ok(raw) = std::env::var(name) else {
+        return Ok(default);
+    };
+    match raw.parse::<f64>() {
+        Ok(value) if value.is_finite() && value > 0.0 => Ok(value),
+        _ => Err(format!("{name} must be a positive number ({unit}), got `{raw}`").into()),
+    }
+}
+
+/// A robot farther than the tolerance from the route network is off the graph and
+/// held out of assignment (ADR-039 Amendment 4).
+fn wire_off_graph(
+    runtime: &mut FleetRuntime,
+) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+    let off_graph_default = env_positive_f64(
+        "FLEET_OFF_GRAPH_TOLERANCE_M",
+        probe_fleet_server::fleet_core::DEFAULT_OFF_GRAPH_TOLERANCE_M,
+        "metres",
+    )?;
+    let off_graph_factor = env_positive_f64(
+        "FLEET_OFF_GRAPH_SIZE_FACTOR",
+        probe_fleet_server::fleet_core::DEFAULT_OFF_GRAPH_SIZE_FACTOR,
+        "times the longer side",
+    )?;
+    runtime.set_off_graph_tolerance(off_graph_default, off_graph_factor);
+    println!(
+        "off-graph: beyond {off_graph_factor} × the model's longer side, or {off_graph_default} m \
+         for a model with no size (FLEET_OFF_GRAPH_SIZE_FACTOR · FLEET_OFF_GRAPH_TOLERANCE_M)"
+    );
+    Ok(())
+}
+
 /// Segment length when `REWIND_SEGMENT_SECS` is unset (5 minutes, ADR-042).
 const DEFAULT_REWIND_SEGMENT_SECS: u64 = 300;
 /// Recording retention when `REWIND_RETENTION_HOURS` is unset: a full shift plus
@@ -829,6 +867,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     )?;
     runtime.set_max_live_orders(usize::try_from(max_live_orders).unwrap_or(usize::MAX));
     println!("order intake: up to {max_live_orders} live orders (FLEET_MAX_LIVE_ORDERS)");
+
+    wire_off_graph(&mut runtime)?;
 
     reject_retired_rewind_window()?;
     let segment_secs = env_positive_u64(

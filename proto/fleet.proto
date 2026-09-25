@@ -121,6 +121,10 @@ message RobotConfig {
   string manufacturer = 3;
   repeated string capabilities = 4;
   map<string, string> capability_params = 5;
+  // The robot model's footprint (mm); 0 = not entered. The fleet judges a robot
+  // off the route network beyond 1.5 times the longer side.
+  uint32 width_mm = 6;
+  uint32 depth_mm = 7;
 }
 
 // One job template: its id and ordered steps. A step `target` may hold a `{slot}`

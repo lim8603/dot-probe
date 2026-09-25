@@ -46,6 +46,8 @@ struct RobotRow {
     manufacturer: Option<String>,
     model_capabilities: Value,
     capabilities_override: Option<Value>,
+    width_mm: Option<i32>,
+    depth_mm: Option<i32>,
 }
 
 impl RobotRow {
@@ -98,7 +100,7 @@ fn assigned_instances(assignments: &Value) -> Vec<Uuid> {
 /// Content hash of a roster — what lets the fleet answer "same as before" and
 /// makes re-sending free (ADR-039).
 ///
-/// Covers the serial and the capability ids, in a fixed order. Position must not
+/// Covers the serial, the capability ids and the footprint, in a fixed order. Position must not
 /// matter: two rosters that declare the same thing have to hash the same, or
 /// the no-op never fires and every save re-applies.
 fn roster_hash(configs: &[RobotConfig]) -> String {
@@ -107,7 +109,13 @@ fn roster_hash(configs: &[RobotConfig]) -> String {
         .map(|c| {
             let mut caps: Vec<&str> = c.capabilities.iter().map(String::as_str).collect();
             caps.sort_unstable();
-            format!("{}\u{1f}{}", c.serial_number, caps.join("\u{1e}"))
+            format!(
+                "{}\u{1f}{}\u{1f}{}x{}",
+                c.serial_number,
+                caps.join("\u{1e}"),
+                c.width_mm,
+                c.depth_mm
+            )
         })
         .collect();
     lines.sort_unstable();
@@ -150,7 +158,8 @@ pub async fn own_roster(
         // a uuid, so a rename does not break it, and the string sent in the VDA5050
         // header follows the current name.
         "SELECT i.id, i.serial_number, mo.name AS manufacturer,
-                m.capabilities AS model_capabilities, i.capabilities_override
+                m.capabilities AS model_capabilities, i.capabilities_override,
+                m.width_mm, m.depth_mm
          FROM robot_instances i
          JOIN robot_models m ON m.id = i.model_id
          LEFT JOIN organizations mo ON mo.id = m.manufacturer_id
@@ -183,9 +192,16 @@ pub async fn own_roster(
                 manufacturer: row.manufacturer.clone().unwrap_or_default(),
                 capabilities: row.declared_capabilities(),
                 capability_params: std::collections::HashMap::new(),
+                width_mm: footprint_mm(row.width_mm),
+                depth_mm: footprint_mm(row.depth_mm),
             })
             .collect(),
     ))
+}
+
+/// A footprint side as the wire carries it: 0 when not entered (or not positive).
+fn footprint_mm(side: Option<i32>) -> u32 {
+    side.and_then(|mm| u32::try_from(mm).ok()).unwrap_or(0)
 }
 
 /// Dial the fleet, with a bounded wait.
@@ -754,6 +770,8 @@ mod tests {
             manufacturer: None,
             model_capabilities: model,
             capabilities_override: over,
+            width_mm: None,
+            depth_mm: None,
         }
     }
 
@@ -872,6 +890,8 @@ mod tests {
             manufacturer: String::new(),
             capabilities: caps.iter().map(|c| (*c).to_owned()).collect(),
             capability_params: std::collections::HashMap::new(),
+            width_mm: 0,
+            depth_mm: 0,
         }
     }
 
@@ -896,6 +916,16 @@ mod tests {
         let before = [config("SIM-01", &["navigation", "load_handling"])];
         let after = [config("SIM-01", &["navigation"])];
         assert_ne!(roster_hash(&before), roster_hash(&after));
+    }
+
+    /// Resizing a model reaches the fleet: its off-graph tolerance follows it.
+    #[test]
+    fn changing_the_footprint_changes_the_hash() {
+        let before = [config("SIM-01", &["navigation"])];
+        let mut resized = config("SIM-01", &["navigation"]);
+        resized.width_mm = 600;
+        resized.depth_mm = 900;
+        assert_ne!(roster_hash(&before), roster_hash(&[resized]));
     }
 
     /// Withdrawing the last robot must not hash like "nothing changed" — an

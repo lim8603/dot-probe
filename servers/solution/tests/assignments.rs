@@ -116,6 +116,18 @@ async fn assignment_rows_must_name_existing_instances_of_their_model() {
     assert_eq!(roster[0].robot_id, mine);
     assert_eq!(roster[0].serial_number, serial);
 
+    // The model's footprint rides along: the fleet's off-graph tolerance uses it.
+    sqlx::query("UPDATE robot_models SET width_mm = 600, depth_mm = 900 WHERE id = $1")
+        .bind(Uuid::parse_str(&model).unwrap())
+        .execute(&fx.pool)
+        .await
+        .unwrap();
+    let resized = fleet_client::own_roster(&fx.pool, sol_uuid)
+        .await
+        .unwrap()
+        .expect("still a roster");
+    assert_eq!((resized[0].width_mm, resized[0].depth_mm), (600, 900));
+
     // Refused: an instance that does not exist, one of another model, a
     // serial where an id belongs, a model that does not exist, the retired
     // count form (alone or beside instances), a row naming nobody.

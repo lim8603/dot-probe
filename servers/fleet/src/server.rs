@@ -181,6 +181,7 @@ impl FleetServer {
                     reported_completed: snapshot.reported_completed.clone(),
                     reported_alarms: snapshot.reported_alarms.clone(),
                     reported_fault: snapshot.fault,
+                    longer_side_m: None,
                 }
             })
             .collect();

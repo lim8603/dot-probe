@@ -57,6 +57,7 @@ fn input_with_alarms(
         reported_completed: Vec::new(),
         reported_alarms: alarms,
         reported_fault,
+        longer_side_m: None,
     }
 }
 

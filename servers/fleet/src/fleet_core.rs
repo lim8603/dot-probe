@@ -63,6 +63,13 @@ pub const DEFAULT_LOW_SOC: f64 = 0.3;
 /// releases the charger.
 pub const DEFAULT_TARGET_SOC: f64 = 0.9;
 
+/// How far (m) a robot whose model has no size may stand from the route network
+/// before it is off the graph. See [`FleetCore::set_off_graph_tolerance`].
+pub const DEFAULT_OFF_GRAPH_TOLERANCE_M: f64 = 1.0;
+
+/// A robot is off the graph beyond this many times its longer side.
+pub const DEFAULT_OFF_GRAPH_SIZE_FACTOR: f64 = 1.5;
+
 /// How long (sim time) a restored mission waits for its robot to reclaim it.
 /// See [`FleetCore::set_claim_window_ms`].
 pub const DEFAULT_CLAIM_WINDOW_MS: u64 = 60_000;
@@ -329,6 +336,13 @@ mod order_alarm {
 /// the robot and the report agrees with itself again. See ADR-055.
 const MISMATCH_CODE: &str = "robot_state_mismatch";
 
+/// A robot stands farther from the route network than its tolerance, so the
+/// fleet cannot route it and holds it out of assignment. The control plane
+/// judges this, not the robot; it clears on its own once the robot's reported
+/// position is back within the tolerance (the robot is the authority on where
+/// it is). A `Warning`: the robot is sound, only unusable to the fleet.
+const OFF_GRAPH_CODE: &str = "off_graph";
+
 /// How many live (non-terminal) orders the fleet holds before refusing more
 /// (ADR-034 `QueueOverflow`), when the runner does not set its own limit.
 ///
@@ -471,6 +485,9 @@ pub struct RobotInput {
     /// (ADR-055). A report that breaks it (healthy yet alarming, or faulted
     /// with no alarm) is a `robot_state_mismatch` the control plane raises.
     pub reported_fault: RobotFaultState,
+    /// The robot model's longer footprint side (m), from the declaration; `None`
+    /// when not entered. Sets the off-graph tolerance.
+    pub longer_side_m: Option<f64>,
 }
 
 /// A task the core decided to dispatch this tick, for the I/O layer to deliver.
@@ -615,6 +632,12 @@ pub struct FleetCore {
     unclaimed: Option<UnclaimedWork>,
     /// See [`set_claim_window_ms`](Self::set_claim_window_ms).
     claim_window_ms: u64,
+    /// Robots standing off the route network this tick, held out of assignment.
+    off_graph: HashSet<Uuid>,
+    /// See [`set_off_graph_tolerance`](Self::set_off_graph_tolerance).
+    off_graph_default_m: f64,
+    /// See [`set_off_graph_tolerance`](Self::set_off_graph_tolerance).
+    off_graph_factor: f64,
     /// Active fleet-managed charge cycles, keyed by robot id.
     charge_assignments: HashMap<Uuid, ChargeAssignment>,
     /// `SoC` at or below which an idle robot is sent to charge.
@@ -765,6 +788,9 @@ impl FleetCore {
             reserved_world: None,
             unclaimed: None,
             claim_window_ms: DEFAULT_CLAIM_WINDOW_MS,
+            off_graph: HashSet::new(),
+            off_graph_default_m: DEFAULT_OFF_GRAPH_TOLERANCE_M,
+            off_graph_factor: DEFAULT_OFF_GRAPH_SIZE_FACTOR,
             charge_assignments: HashMap::new(),
             low_soc: DEFAULT_LOW_SOC,
             target_soc: DEFAULT_TARGET_SOC,
@@ -995,6 +1021,13 @@ impl FleetCore {
             self.release_mission(mission, false);
         }
         tracing::warn!(%mission, robot = ?robot, "no robot reclaimed restored work: mission failed");
+    }
+
+    /// How far a robot may stand from the route network: `factor` times its
+    /// model's longer side, or `default_m` when the model has no size.
+    pub fn set_off_graph_tolerance(&mut self, default_m: f64, factor: f64) {
+        self.off_graph_default_m = default_m;
+        self.off_graph_factor = factor;
     }
 
     /// How long (sim time) a restored mission waits for its robot to reclaim it
@@ -2428,6 +2461,54 @@ impl FleetCore {
         }
     }
 
+    /// Judge each localized robot's distance from the route network and raise or
+    /// clear the `Control`-origin [`off_graph`](OFF_GRAPH_CODE) alarm. A robot off
+    /// the graph is held out of assignment: a route planned from there would cut
+    /// straight across the site to the nearest node. A robot that has not
+    /// localized is not judged; it is nowhere yet (ADR-034 `PositionUnknown`).
+    fn detect_off_graph(&mut self, inputs: &[RobotInput]) {
+        let now_ms = self.clock.sim_time_ms();
+        let verdicts: Vec<(Uuid, Option<String>)> = inputs
+            .iter()
+            .map(|input| {
+                let detail = self.world.as_ref().filter(|_| input.localized).and_then(|w| {
+                    let (x, y) = input.position;
+                    let distance = w.graph.distance_to_network(x, y)?;
+                    let tolerance = input
+                        .longer_side_m
+                        .map_or(self.off_graph_default_m, |side| side * self.off_graph_factor);
+                    (distance > tolerance).then(|| {
+                        let nearest = w.graph.nearest_node(x, y).map_or("-", |n| n.id.as_str());
+                        format!(
+                            "경로망에서 {distance:.1} m 떨어져 있습니다(허용 {tolerance:.1} m · 가장 가까운 노드 {nearest}) — 경로망 안으로 옮기거나 위치를 다시 잡으세요"
+                        )
+                    })
+                });
+                (input.robot_id, detail)
+            })
+            .collect();
+        self.off_graph.clear();
+        for (robot, detail) in verdicts {
+            let source = robot.to_string();
+            let Some(detail) = detail else {
+                if let Some(t) = self
+                    .alarms
+                    .clear(&AlarmCode::new(OFF_GRAPH_CODE), &source, now_ms)
+                {
+                    self.emit_alarm_transition(t);
+                }
+                continue;
+            };
+            self.off_graph.insert(robot);
+            let alarm = Alarm::new(OFF_GRAPH_CODE, AlarmGrade::Warning, detail, &source, now_ms)
+                .with_recovery(AlarmRecovery::Auto)
+                .with_origin(AlarmOrigin::Control);
+            if let Some(t) = self.alarms.raise(alarm) {
+                self.emit_alarm_transition(t);
+            }
+        }
+    }
+
     /// The standing active-alarm set across the fleet — what the always-on alarm
     /// panel shows. Borrowed for the wire layer to project into
     /// `FleetUpdate.alarms`. See ADR-054.
@@ -2465,15 +2546,14 @@ impl FleetCore {
 
         self.reconcile_reports(inputs);
 
-        // Fold each robot's reported alarm set into the standing `AlarmManager`.
+        // Fold each robot's reported alarm set into the standing `AlarmManager`,
+        // then check each report against the alarms⟺fault invariant (ADR-055).
         self.fold_reported_alarms(inputs);
-        // Then check each report against the alarms⟺fault invariant and raise a
-        // Control-origin mismatch alarm where it breaks (ADR-055). After the fold,
-        // so the robot's own alarms are already in the standing set.
         self.detect_state_mismatches(inputs);
-
-        // A reserved world goes in before orders enter: they meet the world they run on.
+        // A reserved world goes in before orders enter: they meet the world they
+        // run on, and so does the off-graph check.
         self.try_swap_world();
+        self.detect_off_graph(inputs);
 
         // Orders enter before anything else this tick, so an order that arrives
         // now can be allocated in the same tick rather than idling one period.
@@ -2804,6 +2884,7 @@ impl FleetCore {
             if self.charge_assignments.contains_key(&input.robot_id)
                 || input.tripped
                 || !input.available
+                || self.off_graph.contains(&input.robot_id)
                 // A non-finite SoC reading (NaN/inf from a malformed driver) is
                 // not "low" — `NaN > low_soc` is false, which would otherwise
                 // trigger a spurious charge cycle on an unknown battery.
@@ -3526,10 +3607,11 @@ impl FleetCore {
     /// being given *new* work, the same shape as upstream, where an override
     /// cannot recall an order already published.
     fn robot_in_service(&self, input: &RobotInput) -> bool {
-        input
-            .serial_number
-            .as_deref()
-            .is_none_or(|serial| self.overrides.robot_available(serial))
+        !self.off_graph.contains(&input.robot_id)
+            && input
+                .serial_number
+                .as_deref()
+                .is_none_or(|serial| self.overrides.robot_available(serial))
     }
 
     fn gather_robot_views(&self, inputs: &[RobotInput]) -> Vec<RobotView> {
@@ -3919,6 +4001,7 @@ mod tests {
             reported_completed: Vec::new(),
             reported_alarms: Vec::new(),
             reported_fault: RobotFaultState::None,
+            longer_side_m: None,
         }
     }
 
@@ -3981,6 +4064,84 @@ mod tests {
     // Robots are the only kind with no design layer. They reach a solution by
     // **assignment**, not placement, so a robot's `enabled` is the override or
     // nothing, and nothing means available.
+
+    fn off_graph_alarm(core: &FleetCore, robot: Uuid) -> Option<&Alarm> {
+        core.active_alarms()
+            .find(|a| a.code.as_str() == OFF_GRAPH_CODE && a.source == robot.to_string())
+    }
+
+    /// A robot standing off the route network gets a standing control alarm and
+    /// no work; once its reported position is back, the alarm clears on its own
+    /// and the work that waited goes out.
+    #[test]
+    fn a_robot_off_the_graph_is_alarmed_and_held_until_it_returns() {
+        let mut core = core_with_world();
+        let (mission, _) = nav_mission_to("B");
+        core.submit_mission(mission).unwrap();
+        let robot = Uuid::new_v4();
+
+        // The line world runs along y = 0; 3 m off is past the 1 m default.
+        let decision = core.begin_tick(&[input(robot, 5.0, 3.0, true)]);
+        assert!(decision.dispatches.is_empty(), "no work from off the graph");
+        let alarm = off_graph_alarm(&core, robot).expect("an off-graph alarm stands");
+        assert_eq!(alarm.origin, AlarmOrigin::Control);
+        assert_eq!(alarm.grade, AlarmGrade::Warning);
+
+        let decision = core.begin_tick(&[input(robot, 5.0, 0.5, true)]);
+        assert!(off_graph_alarm(&core, robot).is_none(), "back on the graph");
+        assert_eq!(decision.dispatches.len(), 1, "the waiting work goes out");
+    }
+
+    /// The tolerance is 1.5 times the model's longer side; a model with no size
+    /// gets the default.
+    #[test]
+    fn the_off_graph_tolerance_follows_the_robot_size() {
+        let mut core = core_with_world();
+        let sized = Uuid::new_v4();
+        let unsized_robot = Uuid::new_v4();
+        let mut big = input(sized, 5.0, 2.5, false);
+        big.longer_side_m = Some(2.0);
+
+        core.begin_tick(&[big, input(unsized_robot, 5.0, 2.5, false)]);
+        assert!(
+            off_graph_alarm(&core, sized).is_none(),
+            "2.5 m is within 3 m"
+        );
+        assert!(
+            off_graph_alarm(&core, unsized_robot).is_some(),
+            "2.5 m is past 1 m"
+        );
+    }
+
+    /// A robot that has not localized is nowhere yet, not off the graph.
+    #[test]
+    fn a_robot_that_has_not_localized_is_not_judged_off_the_graph() {
+        let mut core = core_with_world();
+        let robot = Uuid::new_v4();
+        let mut lost = input(robot, 5.0, 30.0, false);
+        lost.localized = false;
+        core.begin_tick(&[lost]);
+        assert!(off_graph_alarm(&core, robot).is_none());
+    }
+
+    /// An off-graph robot low on charge is not sent to a charger: that route
+    /// would cut across the site as well.
+    #[test]
+    fn an_off_graph_robot_starts_no_charge_cycle() {
+        let mut core = core_with_world()
+            .with_charger(Box::new(probe_charger::StubCharger::new(
+                "dock",
+                (20.0, 0.0),
+                7_000.0,
+            )))
+            .with_energy_policy(0.3, 0.9);
+        let robot = Uuid::new_v4();
+        let mut low = input(robot, 5.0, 3.0, true);
+        low.battery = 0.1;
+        let decision = core.begin_tick(&[low]);
+        assert!(decision.dispatches.is_empty());
+        assert!(core.charging_robots().is_empty());
+    }
 
     /// A robot switched off by serial drops out of the dispatch candidates. The
     /// name is the **serial**: a session id changes on every reconnect and could
@@ -4342,6 +4503,7 @@ mod tests {
             reported_completed: Vec::new(),
             reported_alarms: Vec::new(),
             reported_fault: RobotFaultState::None,
+            longer_side_m: None,
         }
     }
 

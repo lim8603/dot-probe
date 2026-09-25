@@ -279,6 +279,9 @@ pub struct FleetRuntime {
     /// apply. Kept flat because registration looks a robot up by serial and
     /// does not care who declared it.
     declared_capabilities: HashMap<String, Capabilities>,
+    /// Serial → the model's longer footprint side (m), for the robots whose model
+    /// has a size. Derived from [`rosters`](Self::rosters) like the capabilities.
+    declared_sizes: HashMap<String, f64>,
     /// One roster per owner. A site is divided among solutions (ADR-039), so
     /// a fleet can hold several, and a whole-snapshot replacement must replace
     /// **its own** — otherwise one solution's empty roster recalls another's
@@ -347,6 +350,8 @@ struct OwnedRoster {
     declarations: HashMap<String, Capabilities>,
     /// Serial → master-data robot id, for the robots the roster names one for.
     ids: HashMap<String, Uuid>,
+    /// Serial → longer footprint side (m), for the robots whose model has a size.
+    sizes: HashMap<String, f64>,
 }
 
 /// One robot's commissioned identity, as `InitFleet` delivers it (ADR-038).
@@ -359,6 +364,8 @@ pub struct RobotDeclaration {
     pub robot_id: Option<Uuid>,
     /// What the operator declared this robot can do.
     pub capabilities: Capabilities,
+    /// The model's longer footprint side (m); `None` when not entered.
+    pub longer_side_m: Option<f64>,
 }
 
 /// A declared channel with no registered robot behind it yet (PROP-003 D3). The
@@ -434,6 +441,7 @@ impl FleetRuntime {
             poll_dt_ms: DEFAULT_POLL_DT_MS,
             ack_timeout_ms: DEFAULT_ACK_TIMEOUT_MS,
             declared_capabilities: HashMap::new(),
+            declared_sizes: HashMap::new(),
             rosters: HashMap::new(),
             signal_tx: None,
             world_hash: None,
@@ -546,6 +554,8 @@ impl FleetRuntime {
 
         let mut next: HashMap<String, Capabilities> = HashMap::with_capacity(roster.len());
         let mut next_ids: HashMap<String, Uuid> = HashMap::new();
+        let mut next_sizes: HashMap<String, f64> = HashMap::new();
+        let mut unsized_serials: Vec<String> = Vec::new();
         let mut outcome = RosterOutcome {
             applied: true,
             ..RosterOutcome::default()
@@ -561,6 +571,12 @@ impl FleetRuntime {
             if let Some(id) = declaration.robot_id {
                 next_ids.insert(declaration.serial_number.clone(), id);
             }
+            match declaration.longer_side_m {
+                Some(side) => {
+                    next_sizes.insert(declaration.serial_number.clone(), side);
+                }
+                None => unsized_serials.push(declaration.serial_number.clone()),
+            }
             next.insert(declaration.serial_number, capabilities);
         }
         outcome.removed = previous
@@ -570,7 +586,15 @@ impl FleetRuntime {
             .count();
         previous.declarations = next;
         previous.ids = next_ids;
+        previous.sizes = next_sizes;
         previous.hash = hash.map(str::to_owned);
+        if !unsized_serials.is_empty() {
+            unsized_serials.sort_unstable();
+            tracing::info!(
+                robots = ?unsized_serials,
+                "robot model has no size: the default off-graph tolerance applies"
+            );
+        }
 
         // A serial that left the roster is no longer that solution's to
         // declare, so its commissioned truth goes with it — unless another
@@ -583,6 +607,12 @@ impl FleetRuntime {
             .values()
             .flat_map(|r| r.declarations.iter())
             .map(|(serial, caps)| (serial.clone(), caps.clone()))
+            .collect();
+        self.declared_sizes = self
+            .rosters
+            .values()
+            .flat_map(|r| r.sizes.iter())
+            .map(|(serial, side)| (serial.clone(), *side))
             .collect();
         for handle in &mut self.handles {
             let Some(serial) = handle.serial_number.as_deref() else {
@@ -782,6 +812,12 @@ impl FleetRuntime {
     /// snapshot was stored.
     pub fn restore(&mut self) {
         self.core.restore();
+    }
+
+    /// How far a robot may stand from the route network. See
+    /// [`FleetCore::set_off_graph_tolerance`](crate::fleet_core::FleetCore::set_off_graph_tolerance).
+    pub fn set_off_graph_tolerance(&mut self, default_m: f64, factor: f64) {
+        self.core.set_off_graph_tolerance(default_m, factor);
     }
 
     /// How long (sim time) a restored mission waits for its robot to reclaim it.
@@ -1056,6 +1092,10 @@ impl FleetRuntime {
                     reported_completed: report.snapshot.reported_completed.clone(),
                     reported_alarms: report.snapshot.reported_alarms.clone(),
                     reported_fault: report.snapshot.fault,
+                    longer_side_m: handle
+                        .serial_number()
+                        .and_then(|serial| self.declared_sizes.get(serial))
+                        .copied(),
                 }
             })
             .collect()
@@ -1365,7 +1405,8 @@ mod tests {
             available: true,
             tripped: false,
             battery: 1.0,
-            position: (0.0, 0.0),
+            // On the demo world's `N-WH-N`: a robot off the graph gets no work.
+            position: (14.0, 30.0),
             localized: true,
             task_events: Vec::new(),
             reported_task: None,
@@ -1373,6 +1414,7 @@ mod tests {
             reported_completed: Vec::new(),
             reported_alarms: Vec::new(),
             reported_fault: RobotFaultState::None,
+            longer_side_m: None,
         }]);
         rt.core
             .confirm_dispatch(decision.dispatches[0].task_uuid, robot);
@@ -1411,6 +1453,7 @@ mod tests {
                 serial_number: "SIM-01".to_string(),
                 robot_id: None,
                 capabilities: caps,
+                longer_side_m: None,
             }]
         };
         let session = || {
@@ -1463,6 +1506,7 @@ mod tests {
             serial_number: serial.to_string(),
             robot_id,
             capabilities,
+            longer_side_m: None,
         }]
     }
 
@@ -1542,6 +1586,29 @@ mod tests {
         assert!(runtime.unconnected_channels().is_empty());
     }
 
+    /// The model's size rides the declaration to the robot's tick input, and a
+    /// roster without it takes it away again.
+    #[tokio::test]
+    async fn a_declared_size_reaches_the_robot_input() {
+        let mut runtime = runtime();
+        let adapter = StubAdapter::new(StubAdapterConfig::new(Uuid::new_v4(), nav_caps(), 1));
+        runtime.register_robot(RobotSession::new(Box::new(adapter)).with_serial_number("SIM-01"));
+        let declare = |side| {
+            vec![RobotDeclaration {
+                serial_number: "SIM-01".to_string(),
+                robot_id: None,
+                capabilities: nav_caps(),
+                longer_side_m: side,
+            }]
+        };
+
+        runtime.apply_robot_roster("sol-1", declare(Some(0.9)), None);
+        assert_eq!(runtime.robot_states()[0].longer_side_m, Some(0.9));
+
+        runtime.apply_robot_roster("sol-1", declare(None), None);
+        assert_eq!(runtime.robot_states()[0].longer_side_m, None);
+    }
+
     /// A robot with no serial has no join key, so no declaration can reach it.
     #[tokio::test]
     async fn a_robot_without_a_serial_keeps_what_its_adapter_reports() {
@@ -1557,6 +1624,7 @@ mod tests {
                 serial_number: "SIM-01".to_string(),
                 robot_id: None,
                 capabilities: caps,
+                longer_side_m: None,
             }],
             None,
         );
@@ -1590,6 +1658,7 @@ mod tests {
                 serial_number: "SIM-01".to_string(),
                 robot_id: None,
                 capabilities: declared_caps,
+                longer_side_m: None,
             }],
             None,
         );
@@ -1623,6 +1692,7 @@ mod tests {
                 serial_number: "SIM-01".to_string(),
                 robot_id: None,
                 capabilities: caps,
+                longer_side_m: None,
             }]
         };
 
@@ -1651,6 +1721,7 @@ mod tests {
                 serial_number: "SIM-01".to_string(),
                 robot_id: None,
                 capabilities: Capabilities::new(),
+                longer_side_m: None,
             }]
         };
         assert!(
@@ -1682,6 +1753,7 @@ mod tests {
                 serial_number: "SIM-01".to_string(),
                 robot_id: None,
                 capabilities: caps,
+                longer_side_m: None,
             }]
         };
 
@@ -1720,6 +1792,7 @@ mod tests {
                 serial_number: serial.to_string(),
                 robot_id: None,
                 capabilities: caps,
+                longer_side_m: None,
             }]
         };
 

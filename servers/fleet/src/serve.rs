@@ -1397,11 +1397,14 @@ fn roster_from_configs(
             }
             capabilities.add(id.as_str());
         }
+        // 0 = not entered; the longer side sets the off-graph tolerance.
+        let longer_mm = config.width_mm.max(config.depth_mm);
         roster.push(crate::runtime::RobotDeclaration {
             serial_number: config.serial_number,
             // An id that is not a UUID addresses nothing; the robot stays declared.
             robot_id: uuid::Uuid::parse_str(&config.robot_id).ok(),
             capabilities,
+            longer_side_m: (longer_mm > 0).then(|| f64::from(longer_mm) / 1000.0),
         });
     }
     Ok(roster)
@@ -3202,6 +3205,24 @@ mod tests {
     use crate::mission::MissionSpec;
     use crate::task::{Task, TaskDag};
 
+    /// The declaration carries the model's longer side in metres; a model with no
+    /// size (0 on the wire) declares none.
+    #[test]
+    fn a_roster_declares_the_longer_side_of_the_model() {
+        let config = |width_mm, depth_mm| RobotConfig {
+            serial_number: "SIM-01".to_string(),
+            width_mm,
+            depth_mm,
+            ..Default::default()
+        };
+        let sides: Vec<Option<f64>> = roster_from_configs(vec![config(600, 900), config(0, 0)])
+            .expect("valid roster")
+            .iter()
+            .map(|d| d.longer_side_m)
+            .collect();
+        assert_eq!(sides, vec![Some(0.9), None]);
+    }
+
     #[test]
     fn calendar_day_window_spans_one_local_day() {
         // An explicit day: [midnight, next midnight) in server-local time. Span
@@ -3405,6 +3426,8 @@ mod tests {
                         manufacturer: String::new(),
                         capabilities: vec!["navigatoin".to_string()],
                         capability_params: std::collections::HashMap::new(),
+                        width_mm: 0,
+                        depth_mm: 0,
                     }],
                 })),
             )))
@@ -3693,6 +3716,8 @@ mod tests {
                     manufacturer: String::new(),
                     capabilities: vec!["conduit".to_string(), "navigation".to_string()],
                     capability_params: std::collections::HashMap::new(),
+                    width_mm: 0,
+                    depth_mm: 0,
                 }],
             })),
         )
@@ -3857,6 +3882,8 @@ mod tests {
                         manufacturer: String::new(),
                         capabilities: vec!["navigation".to_string()],
                         capability_params: std::collections::HashMap::new(),
+                        width_mm: 0,
+                        depth_mm: 0,
                     }],
                 })),
             ))
