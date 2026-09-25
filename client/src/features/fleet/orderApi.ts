@@ -1,3 +1,4 @@
+import { recoverSession } from '../../api/client';
 import { FLEET_WS_URL } from './fleetSocket';
 
 /**
@@ -64,7 +65,8 @@ interface RawReceipt {
 /**
  * Submits a console order to Fleet.
  *
- * @throws `Error` carrying the response text on a network failure or a non-2xx status.
+ * @throws `Error` carrying the response text on a network failure or a non-2xx status (a 401
+ *   only once the session could not be recovered).
  *   A 200 covers both admission and rejection: a rejection is the world's verdict, not a bad
  *   request (ADR-034), so it is read from `accepted` / `rejection`.
  */
@@ -72,14 +74,22 @@ export async function submitOrder(
   body: ConsoleOrderBody,
   token: string,
 ): Promise<SubmitOrderReceipt> {
-  const response = await fetch(`${fleetHttpBase()}/orders`, {
-    method: 'POST',
-    headers: {
-      Authorization: `Bearer ${token}`,
-      'Content-Type': 'application/json',
-    },
-    body: JSON.stringify(body),
-  });
+  const post = (bearer: string) =>
+    fetch(`${fleetHttpBase()}/orders`, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${bearer}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify(body),
+    });
+  let response = await post(token);
+  // An expired access token gets one revival through the refresh every REST call shares; a
+  // failed refresh ends the session there.
+  if (response.status === 401) {
+    const fresh = await recoverSession();
+    if (fresh) response = await post(fresh);
+  }
   if (!response.ok) {
     const detail = await response.text().catch(() => '');
     throw new Error(detail || `HTTP ${response.status}`);

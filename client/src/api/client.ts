@@ -150,13 +150,20 @@ async function toApiError(response: Response): Promise<ApiError> {
   return new ApiError(response.status, message, problem);
 }
 
-async function request<T>(
+/**
+ * Sends one request and returns the successful response; the one path every call takes, so a
+ * binary GET recovers an expired session exactly as a JSON request does.
+ *
+ * @param accept The `Accept` header, or `undefined` to leave it to the browser (binary bodies).
+ */
+async function send(
   method: string,
   path: string,
-  body?: unknown,
-  options: RequestOptions = {},
-): Promise<ApiResponse<T>> {
-  const headers: Record<string, string> = { Accept: 'application/json', ...options.headers };
+  body: unknown,
+  options: RequestOptions,
+  accept: string | undefined,
+): Promise<Response> {
+  const headers: Record<string, string> = { ...(accept ? { Accept: accept } : {}), ...options.headers };
   // An Authorization header passed by the caller wins; the provider token fills in otherwise.
   const token = tokenProvider();
   if (token && !headers.Authorization) headers.Authorization = `Bearer ${token}`;
@@ -185,13 +192,22 @@ async function request<T>(
   ) {
     const fresh = await refreshOnce();
     if (fresh) {
-      return request<T>(method, path, body, { ...options, retriedAfterRefresh: true });
+      return send(method, path, body, { ...options, retriedAfterRefresh: true }, accept);
     }
     sessionHandlers?.expire();
   }
 
   if (!response.ok) throw await toApiError(response);
+  return response;
+}
 
+async function request<T>(
+  method: string,
+  path: string,
+  body?: unknown,
+  options: RequestOptions = {},
+): Promise<ApiResponse<T>> {
+  const response = await send(method, path, body, options, 'application/json');
   const etag = response.headers.get('ETag');
   const data = (response.status === 204 ? undefined : await parseBody(response)) as T;
   return { data, etag };
@@ -236,13 +252,6 @@ export const apiClient = {
    * Tiles sit behind auth, so `<img src>` cannot fetch them (it cannot send headers). Callers
    * fetch the blob here and hand it on as an object URL.
    */
-  getBlob: async (path: string, options: RequestOptions = {}): Promise<Blob> => {
-    const headers: Record<string, string> = { ...options.headers };
-    const token = tokenProvider();
-    if (token && !headers.Authorization) headers.Authorization = `Bearer ${token}`;
-    const url = path.startsWith('http') ? path : `${BASE_URL}${path}`;
-    const response = await fetch(url, { method: 'GET', headers, signal: options.signal });
-    if (!response.ok) throw await toApiError(response);
-    return response.blob();
-  },
+  getBlob: async (path: string, options: RequestOptions = {}): Promise<Blob> =>
+    (await send('GET', path, undefined, options, undefined)).blob(),
 };

@@ -2,6 +2,9 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { fleetHttpBase, submitOrder, submitSwUpdateOrder } from './orderApi';
 
+const recoverSession = vi.hoisted(() => vi.fn<() => Promise<string | null>>());
+vi.mock('../../api/client', () => ({ recoverSession }));
+
 describe('fleetHttpBase', () => {
   it('derives http from a ws url (dev)', () => {
     expect(fleetHttpBase('ws://127.0.0.1:8081/ws')).toBe('http://127.0.0.1:8081');
@@ -95,5 +98,48 @@ describe('submitSwUpdateOrder', () => {
     await expect(submitSwUpdateOrder({ releaseId: '', robots: [] }, 'tok')).rejects.toThrow(
       'release_id is required',
     );
+  });
+});
+
+/** An expired token on `/orders` takes the same one revival as every other REST call. */
+describe('submitOrder session expiry', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    recoverSession.mockReset();
+  });
+
+  function stubSequence(responses: Array<Partial<Response>>) {
+    const fn = vi.fn();
+    responses.forEach((r) => fn.mockResolvedValueOnce(r));
+    vi.stubGlobal('fetch', fn);
+    return fn;
+  }
+
+  it('refreshes on 401 and posts the order again with the new token', async () => {
+    recoverSession.mockResolvedValue('fresh');
+    const fetchMock = stubSequence([
+      { ok: false, status: 401, text: async () => 'invalid token' },
+      { ok: true, status: 200, json: async () => ({ accepted: true, order_id: 'o-9' }) },
+    ]);
+
+    const receipt = await submitOrder({ kind: 'move', destination: 'ZB' }, 'stale');
+
+    expect(receipt.orderId).toBe('o-9');
+    expect(recoverSession).toHaveBeenCalledTimes(1);
+    const auth = (call: number) =>
+      ((fetchMock.mock.calls[call][1] as RequestInit).headers as Record<string, string>)
+        .Authorization;
+    expect(auth(0)).toBe('Bearer stale');
+    expect(auth(1)).toBe('Bearer fresh');
+  });
+
+  it('gives up with the server reason when the session cannot be recovered', async () => {
+    recoverSession.mockResolvedValue(null);
+    const fetchMock = stubSequence([{ ok: false, status: 401, text: async () => 'invalid token' }]);
+
+    await expect(submitOrder({ kind: 'move', destination: 'ZB' }, 'stale')).rejects.toThrow(
+      'invalid token',
+    );
+    expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 });

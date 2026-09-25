@@ -114,11 +114,26 @@ describe('session expiry (401) handling', () => {
     return fn;
   }
 
-  it('on 401 refreshes once and retries the same request', async () => {
-    setAuthTokenProvider(() => 'stale');
-    const refresh = vi.fn().mockResolvedValue('fresh');
+  /** The store's refresh handler replaces the token; the double does the same. */
+  function rotatingSession() {
+    let token = 'stale';
+    setAuthTokenProvider(() => token);
+    const refresh = vi.fn(async () => {
+      token = 'fresh';
+      return token;
+    });
     const expire = vi.fn();
     setSessionHandlers({ refresh, expire });
+    return { refresh, expire };
+  }
+
+  function authorizationOf(fetchMock: ReturnType<typeof vi.fn>, call: number) {
+    const init = fetchMock.mock.calls[call][1] as RequestInit;
+    return (init.headers as Record<string, string>).Authorization;
+  }
+
+  it('on 401 refreshes once and retries the same request with the new token', async () => {
+    const { refresh, expire } = rotatingSession();
     const fetchMock = stubSequence([
       new Response('', { status: 401 }),
       jsonOk({ items: [1] }),
@@ -128,6 +143,35 @@ describe('session expiry (401) handling', () => {
     expect(refresh).toHaveBeenCalledTimes(1);
     expect(expire).not.toHaveBeenCalled();
     expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(authorizationOf(fetchMock, 0)).toBe('Bearer stale');
+    expect(authorizationOf(fetchMock, 1)).toBe('Bearer fresh');
+  });
+
+  /** Tiles, previews and reference sheets take the same recovery as JSON requests. */
+  it('a binary GET refreshes on 401 and retries with the new token', async () => {
+    const { refresh, expire } = rotatingSession();
+    const fetchMock = stubSequence([
+      new Response('', { status: 401 }),
+      new Response(new Blob(['png']), { status: 200 }),
+    ]);
+
+    const blob = await apiClient.getBlob('/maps/m/versions/v/tiles/0/0/0');
+    expect(await blob.text()).toBe('png');
+    expect(refresh).toHaveBeenCalledTimes(1);
+    expect(expire).not.toHaveBeenCalled();
+    expect(authorizationOf(fetchMock, 1)).toBe('Bearer fresh');
+    const init = fetchMock.mock.calls[1][1] as RequestInit;
+    expect((init.headers as Record<string, string>).Accept).toBeUndefined();
+  });
+
+  it('a binary GET expires the session when the refresh fails', async () => {
+    setAuthTokenProvider(() => 'stale');
+    const expire = vi.fn();
+    setSessionHandlers({ refresh: vi.fn().mockResolvedValue(null), expire });
+    stubSequence([new Response('', { status: 401 })]);
+
+    await expect(apiClient.getBlob('/maps/m/preview')).rejects.toBeInstanceOf(ApiError);
+    expect(expire).toHaveBeenCalledTimes(1);
   });
 
   /** A failed refresh closes the session; otherwise the screen just looks empty. */
