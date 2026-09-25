@@ -25,7 +25,9 @@
 //! A stream that breaks is asked for again from the last byte on disk, and a piece the link
 //! gave up on is resumed by the next command (see [`crate::store`] for why that is safe).
 
+use std::collections::HashMap;
 use std::path::PathBuf;
+use std::sync::{Arc, LazyLock, Mutex, PoisonError};
 use std::time::Duration;
 
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
@@ -56,6 +58,12 @@ pub enum StageError {
         needed: u64,
         /// Free space.
         free: u64,
+    },
+    /// The stream carried more bytes than the size it advertised.
+    #[error("the delivery stream ran past its advertised {advertised} bytes")]
+    Oversized {
+        /// Size the first chunk advertised.
+        advertised: u64,
     },
     /// Could not write to disk.
     #[error("writing the staged release: {0}")]
@@ -247,6 +255,10 @@ pub async fn run_with(
         )));
     }
 
+    // Another command for the same release shares the staging slot: it waits its turn rather
+    // than clearing or writing into this one's piece.
+    let _slot = StagingSlot::claim(store.staging_path(&release_id)?).await;
+
     let link = Link {
         store,
         endpoint: &endpoint,
@@ -265,6 +277,48 @@ pub async fn run_with(
                 store.discard(&release_id);
             }
             Err(e)
+        }
+    }
+}
+
+/// Staging slots held by a transfer in this process, keyed by the piece's path.
+type Slots = HashMap<PathBuf, Arc<tokio::sync::Mutex<()>>>;
+
+static SLOTS: LazyLock<Mutex<Slots>> = LazyLock::new(Mutex::default);
+
+/// Exclusive use of one staging slot for one transfer, from the first byte to the commit or
+/// the cleanup.
+struct StagingSlot {
+    path: PathBuf,
+    guard: Option<tokio::sync::OwnedMutexGuard<()>>,
+}
+
+impl StagingSlot {
+    async fn claim(path: PathBuf) -> Self {
+        let lock = Arc::clone(
+            SLOTS
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .entry(path.clone())
+                .or_default(),
+        );
+        Self {
+            path,
+            guard: Some(lock.lock_owned().await),
+        }
+    }
+}
+
+impl Drop for StagingSlot {
+    fn drop(&mut self) {
+        let mut slots = SLOTS.lock().unwrap_or_else(PoisonError::into_inner);
+        self.guard.take();
+        // Nobody else holds or waits for the slot: forget it.
+        if slots
+            .get(&self.path)
+            .is_some_and(|lock| Arc::strong_count(lock) == 1)
+        {
+            slots.remove(&self.path);
         }
     }
 }
@@ -494,6 +548,15 @@ async fn receive_rest(
     let mut next_report = hasher.received() + PROGRESS_EVERY_BYTES;
     let mut chunk = Some(first);
     while let Some(current) = chunk.take() {
+        // The free-space check above trusted the advertised size, so nothing past it is
+        // written. A failure rather than a dropped link: the piece is cleared, not resumed.
+        if facts.total_bytes > 0
+            && hasher.received() + current.data.len() as u64 > facts.total_bytes
+        {
+            return Err(StageError::Oversized {
+                advertised: facts.total_bytes,
+            });
+        }
         if !current.data.is_empty() {
             file.write_all(&current.data)
                 .await

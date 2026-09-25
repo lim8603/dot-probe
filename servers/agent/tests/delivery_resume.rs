@@ -45,6 +45,9 @@ enum Call {
     Break(usize),
     /// Refuses the call outright, as an unreachable Solution would.
     Refuse,
+    /// Advertises one chunk as the whole release, sends this many chunks, then drops the
+    /// stream.
+    Overrun(usize),
 }
 
 /// Serves [`artifact`] from the requested offset, following a script of misbehaviour and
@@ -53,6 +56,8 @@ enum Call {
 struct Scripted {
     script: Arc<Mutex<VecDeque<Call>>>,
     offsets: Arc<Mutex<Vec<u64>>>,
+    /// Wait before each chunk, so that transfers running side by side overlap.
+    pace: Duration,
 }
 
 impl Scripted {
@@ -60,6 +65,14 @@ impl Scripted {
         Self {
             script: Arc::new(Mutex::new(script.iter().copied().collect())),
             offsets: Arc::default(),
+            pace: Duration::ZERO,
+        }
+    }
+
+    fn paced(pace: Duration) -> Self {
+        Self {
+            pace,
+            ..Self::new(&[])
         }
     }
 
@@ -70,8 +83,9 @@ impl Scripted {
 
 #[tonic::async_trait]
 impl ReleaseDeliveryService for Scripted {
-    type DownloadReleaseStream =
-        tokio_stream::Iter<std::vec::IntoIter<Result<pb::ReleaseChunk, Status>>>;
+    type DownloadReleaseStream = std::pin::Pin<
+        Box<dyn tokio_stream::Stream<Item = Result<pb::ReleaseChunk, Status>> + Send>,
+    >;
 
     async fn download_release(
         &self,
@@ -95,9 +109,14 @@ impl ReleaseDeliveryService for Scripted {
             .enumerate()
             .map(|(i, data)| {
                 if i == 0 {
+                    let total_bytes = if matches!(call, Some(Call::Overrun(_))) {
+                        CHUNK as u64
+                    } else {
+                        bytes.len() as u64
+                    };
                     pb::ReleaseChunk {
                         data,
-                        total_bytes: bytes.len() as u64,
+                        total_bytes,
                         package_hash: trust::sha256_hex(&bytes),
                         signature: hex::encode(signing_key().sign(&bytes).to_bytes()),
                         package_name: "probe-resume-fixture".to_owned(),
@@ -112,11 +131,17 @@ impl ReleaseDeliveryService for Scripted {
             })
             .map(Ok)
             .collect();
-        if let Some(Call::Break(sent)) = call {
+        if let Some(Call::Break(sent) | Call::Overrun(sent)) = call {
             frames.truncate(sent);
             frames.push(Err(Status::unavailable("link dropped")));
         }
-        Ok(Response::new(tokio_stream::iter(frames)))
+        let pace = self.pace;
+        let stream =
+            tokio_stream::StreamExt::then(tokio_stream::iter(frames), move |frame| async move {
+                tokio::time::sleep(pace).await;
+                frame
+            });
+        Ok(Response::new(Box::pin(stream)))
     }
 }
 
@@ -269,4 +294,48 @@ async fn a_corrupt_piece_fails_the_hash_and_is_received_again_once() {
 
     assert_eq!(delivery.offsets(), vec![CHUNK as u64, 0]);
     assert_eq!(staged_bytes(&store), artifact());
+}
+
+/// A stream carrying more than the size it advertised is refused at the first byte past it,
+/// not written on and retried: a sender that overruns and drops each time would otherwise
+/// fill the disk, since every attempt counts as progress.
+#[tokio::test]
+async fn bytes_past_the_advertised_size_are_refused_not_written() {
+    let delivery = Scripted::new(&[Call::Overrun(3)]);
+    let endpoint = serve(delivery.clone()).await;
+    let (store, _dir) = store("overrun");
+
+    let err = stage_once(&store, endpoint, &retry(3))
+        .await
+        .expect_err("more bytes than advertised");
+
+    assert!(matches!(err, StageError::Oversized { .. }), "got {err}");
+    assert_eq!(delivery.offsets(), vec![0], "an overrun is not retried");
+    assert!(
+        !store.staging_path(RELEASE_ID).expect("path").exists(),
+        "the overrun piece is cleared"
+    );
+    assert!(store.partial(RELEASE_ID).is_none());
+}
+
+/// Two commands staging the same release at once share one staging slot; neither clears
+/// or writes into the other's piece, and both end with the whole release.
+#[tokio::test]
+async fn the_same_release_staged_twice_at_once_both_succeed() {
+    let delivery = Scripted::paced(Duration::from_millis(15));
+    let endpoint = serve(delivery.clone()).await;
+    let (store, _dir) = store("concurrent");
+
+    let retry = retry(2);
+    let (a, b) = tokio::join!(
+        stage_once(&store, endpoint.clone(), &retry),
+        stage_once(&store, endpoint, &retry),
+    );
+
+    let a = a.expect("the first command stages");
+    let b = b.expect("the second command stages");
+    assert_eq!(a.size_bytes, artifact().len() as u64);
+    assert_eq!(b.size_bytes, artifact().len() as u64);
+    assert_eq!(staged_bytes(&store), artifact());
+    assert!(store.partial(RELEASE_ID).is_none());
 }

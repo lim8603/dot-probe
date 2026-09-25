@@ -136,7 +136,7 @@ impl ReleaseDeliveryService for ReleaseDelivery {
         );
 
         let (tx, rx) = tokio::sync::mpsc::channel(4);
-        tokio::spawn(stream_file(file, row, total_bytes, tx));
+        tokio::spawn(stream_file(file, row, total_bytes, offset, tx));
 
         Ok(Response::new(Box::pin(
             tokio_stream::wrappers::ReceiverStream::new(rx),
@@ -144,17 +144,20 @@ impl ReleaseDeliveryService for ReleaseDelivery {
     }
 }
 
-/// Streams `file` from where it is positioned.
+/// Streams `file` from `offset`, where it is positioned, up to `total_bytes`.
 ///
 /// Metadata rides **on the first chunk only**: on every chunk it would be constant
 /// overhead, and the receiver reads only the first. Its size is the whole release's even
 /// when resuming, because the receiver's disk check and progress are about the whole.
+/// Nothing past that size is sent, even if the file grew after it was measured.
 async fn stream_file(
-    mut file: tokio::fs::File,
+    file: tokio::fs::File,
     row: ReleaseRow,
     total_bytes: u64,
+    offset: u64,
     tx: tokio::sync::mpsc::Sender<Result<pb::ReleaseChunk, Status>>,
 ) {
+    let mut file = file.take(total_bytes.saturating_sub(offset));
     let mut buffer = vec![0_u8; CHUNK_BYTES];
     let mut head = Some(pb::ReleaseChunk {
         data: Vec::new(),
@@ -185,5 +188,38 @@ async fn stream_file(
         if tx.send(Ok(chunk)).await.is_err() || read == 0 {
             return;
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn row() -> ReleaseRow {
+        ReleaseRow {
+            name: "probe-robot".to_owned(),
+            version: "1.0.0".to_owned(),
+            package_hash: "aa".to_owned(),
+            signature: "bb".to_owned(),
+            storage_path: String::new(),
+        }
+    }
+
+    /// A file that grew after it was measured is streamed only up to the measured size.
+    #[tokio::test]
+    async fn nothing_past_the_advertised_size_is_sent() {
+        let path = std::env::temp_dir().join(format!("probe-delivery-grown-{}", Uuid::new_v4()));
+        std::fs::write(&path, [7_u8; 10]).expect("file");
+        let file = tokio::fs::File::open(&path).await.expect("open");
+
+        let (tx, mut rx) = tokio::sync::mpsc::channel(4);
+        stream_file(file, row(), 6, 0, tx).await;
+        let mut sent = Vec::new();
+        while let Some(chunk) = rx.recv().await {
+            sent.extend(chunk.expect("chunk").data);
+        }
+        let _ = std::fs::remove_file(&path);
+
+        assert_eq!(sent, vec![7_u8; 6]);
     }
 }
