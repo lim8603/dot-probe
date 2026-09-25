@@ -99,7 +99,10 @@ fn read_pem(var: &str, path: &Path) -> anyhow::Result<Vec<u8>> {
     std::fs::read(path).with_context(|| format!("{var}: cannot read {}", path.display()))
 }
 
-fn env_path(var: &str) -> Option<PathBuf> {
+/// The path `var` names, or `None` when it is unset or blank — the same reading
+/// [`server_transport`] applies, for callers that also need the paths themselves.
+#[must_use]
+pub fn env_path(var: &str) -> Option<PathBuf> {
     match std::env::var(var) {
         Ok(v) if !v.trim().is_empty() => Some(PathBuf::from(v)),
         _ => None,
@@ -126,14 +129,32 @@ pub fn server_transport() -> anyhow::Result<ServerTransport> {
 /// # Errors
 /// Same as [`server_transport`].
 pub fn server_transport_with_client_ca(client_ca_env: &str) -> anyhow::Result<ServerTransport> {
-    match (env_path(ENV_CERT), env_path(ENV_KEY)) {
+    server_transport_from_paths(
+        env_path(ENV_CERT).as_deref(),
+        env_path(ENV_KEY).as_deref(),
+        env_path(client_ca_env).as_deref(),
+        client_ca_env,
+    )
+}
+
+/// The decision behind [`server_transport_with_client_ca`], taking the paths
+/// instead of reading the environment. `client_ca_env` only names the client CA
+/// in logs and errors.
+///
+/// # Errors
+/// Same as [`server_transport`].
+pub fn server_transport_from_paths(
+    cert: Option<&Path>,
+    key: Option<&Path>,
+    client_ca: Option<&Path>,
+    client_ca_env: &str,
+) -> anyhow::Result<ServerTransport> {
+    match (cert, key) {
         (Some(cert), Some(key)) => {
-            let client_ca = env_path(client_ca_env)
-                .map(|p| read_pem(client_ca_env, &p))
-                .transpose()?;
+            let client_ca = client_ca.map(|p| read_pem(client_ca_env, p)).transpose()?;
             let material = ServerTlsMaterial {
-                cert_pem: read_pem(ENV_CERT, &cert)?,
-                key_pem: read_pem(ENV_KEY, &key)?,
+                cert_pem: read_pem(ENV_CERT, cert)?,
+                key_pem: read_pem(ENV_KEY, key)?,
                 client_ca_pem: client_ca,
             };
             tracing::info!(

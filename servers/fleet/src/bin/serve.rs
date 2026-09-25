@@ -267,27 +267,18 @@ fn start_conduit_broker()
         .map_err(|e| format!("CONDUIT_MQTT_LISTEN `{listen}`: {e}"))?;
     let dial = broker_dial_addr(addr);
 
-    // mTLS when the fleet's TLS material is present (ADR-041, ADR-053): the broker
-    // serves with the server cert and requires client certs signed by the client CA.
-    // rumqttd takes file paths, and a present `capath` requires and verifies client
-    // certs only because the `verify-client-cert` feature is on; without it the CA is
-    // silently ignored. Unset material (e.g. an insecure-plaintext dev build) gives a
-    // plaintext broker.
-    let (broker_tls, tls_on) = match (
-        std::env::var(probe_tls::ENV_CERT),
-        std::env::var(probe_tls::ENV_KEY),
-        std::env::var(probe_tls::ENV_CLIENT_CA),
-    ) {
-        (Ok(cert), Ok(key), Ok(ca)) => (
-            Some(rumqttd::TlsConfig::Rustls {
-                capath: Some(ca),
-                certpath: cert,
-                keypath: key,
-            }),
-            true,
-        ),
-        _ => (None, false),
-    };
+    // mTLS from the fleet's TLS material (ADR-041, ADR-053): the broker serves with
+    // the server cert and requires client certs signed by the client CA. rumqttd
+    // takes file paths, and a present `capath` requires and verifies client certs
+    // only because the `verify-client-cert` feature is on; without it the CA is
+    // silently ignored. Missing material stops startup, except that an
+    // insecure-plaintext build with no cert and key gets a plaintext broker.
+    let broker_tls = broker_tls(
+        probe_tls::env_path(probe_tls::ENV_CERT),
+        probe_tls::env_path(probe_tls::ENV_KEY),
+        probe_tls::env_path(probe_tls::ENV_CLIENT_CA),
+    )?;
+    let tls_on = broker_tls.is_some();
 
     // Same v4 broker shape the conduit crate's tests stand up, but on the
     // configured listen address rather than a free port.
@@ -343,6 +334,42 @@ fn start_conduit_broker()
         if tls_on { " [mTLS]" } else { "" }
     );
     Ok(Some((dial, tls_on)))
+}
+
+/// The broker's listener TLS, decided by the same `probe_tls` rule as the gRPC
+/// and HTTP listeners (plaintext only in an `insecure-plaintext` build, see
+/// ADR-041). On top of that rule the broker requires the client CA: it has no
+/// other client authentication, so TLS without mTLS would take any client.
+/// `None` means plaintext.
+fn broker_tls(
+    cert: Option<std::path::PathBuf>,
+    key: Option<std::path::PathBuf>,
+    ca: Option<std::path::PathBuf>,
+) -> Result<Option<rumqttd::TlsConfig>, String> {
+    let transport = probe_tls::server_transport_from_paths(
+        cert.as_deref(),
+        key.as_deref(),
+        ca.as_deref(),
+        probe_tls::ENV_CLIENT_CA,
+    )
+    .map_err(|e| format!("conduit MQTT broker: {e:#}"))?;
+    match (transport, cert, key, ca) {
+        (probe_tls::ServerTransport::Plaintext, ..) => Ok(None),
+        (probe_tls::ServerTransport::Tls(_), Some(cert), Some(key), Some(ca)) => {
+            // rumqttd takes file paths and loads the PEM itself.
+            let s = |p: std::path::PathBuf| p.to_string_lossy().into_owned();
+            Ok(Some(rumqttd::TlsConfig::Rustls {
+                capath: Some(s(ca)),
+                certpath: s(cert),
+                keypath: s(key),
+            }))
+        }
+        (probe_tls::ServerTransport::Tls(_), ..) => Err(format!(
+            "conduit MQTT broker: {} must be set — the broker authenticates clients only \
+             by certificate, so it does not start with TLS but without mTLS",
+            probe_tls::ENV_CLIENT_CA
+        )),
+    }
 }
 
 /// Where the fleet's own adapters reach a broker bound to `listen`: the bound IP
@@ -872,5 +899,67 @@ mod tests {
     fn an_unspecified_bind_is_dialed_on_loopback_of_its_family() {
         assert_eq!(dial("0.0.0.0:1883"), "127.0.0.1:1883".parse().unwrap());
         assert_eq!(dial("[::]:1883"), "[::1]:1883".parse().unwrap());
+    }
+
+    mod broker_tls {
+        use super::super::broker_tls;
+        use std::path::PathBuf;
+
+        /// Three readable files under a directory unique to `test`; the broker
+        /// decision only reads them, it does not parse them.
+        fn material(test: &str) -> (PathBuf, PathBuf, PathBuf) {
+            let dir = std::env::temp_dir()
+                .join(format!("fleet-broker-tls-{}-{test}", std::process::id()));
+            std::fs::create_dir_all(&dir).expect("temp dir");
+            let file = |name: &str| {
+                let path = dir.join(name);
+                std::fs::write(&path, b"pem").expect("temp file");
+                path
+            };
+            (file("server.crt"), file("server.key"), file("ca.crt"))
+        }
+
+        #[test]
+        fn full_material_serves_mutual_tls() {
+            let (cert, key, ca) = material("full");
+            let tls = broker_tls(Some(cert), Some(key), Some(ca.clone()))
+                .expect("full material starts")
+                .expect("TLS on");
+            let rumqttd::TlsConfig::Rustls { capath, .. } = tls else {
+                panic!("rustls config expected");
+            };
+            assert_eq!(capath, Some(ca.to_string_lossy().into_owned()));
+        }
+
+        #[test]
+        fn cert_and_key_without_client_ca_refuse_to_start() {
+            let (cert, key, _) = material("no-ca");
+            let err = broker_tls(Some(cert), Some(key), None).expect_err("no mTLS, no start");
+            assert!(err.contains(probe_tls::ENV_CLIENT_CA), "{err}");
+        }
+
+        #[test]
+        fn a_cert_without_its_key_refuses_to_start() {
+            let (cert, _, ca) = material("no-key");
+            let err = broker_tls(Some(cert), None, Some(ca)).expect_err("half a pair");
+            assert!(err.contains(probe_tls::ENV_KEY), "{err}");
+        }
+
+        #[cfg(not(feature = "insecure-plaintext"))]
+        #[test]
+        fn no_material_refuses_to_start_in_a_tls_build() {
+            let err = broker_tls(None, None, None).expect_err("TLS build has no plaintext");
+            assert!(err.contains(probe_tls::ENV_CERT), "{err}");
+        }
+
+        #[cfg(feature = "insecure-plaintext")]
+        #[test]
+        fn no_material_is_plaintext_in_an_insecure_plaintext_build() {
+            assert!(
+                broker_tls(None, None, None)
+                    .expect("plaintext allowed")
+                    .is_none()
+            );
+        }
     }
 }
