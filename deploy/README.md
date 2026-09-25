@@ -61,7 +61,7 @@ powershell -ExecutionPolicy Bypass -File deploy/run-local-stack.ps1 -ResetLedger
 The order ledger outlives a full start: the previous run's unfinished orders
 are restored, and the ones bound to stub robots (new ids every start) fail
 after the claim window and are reported. The start banner says how many are
-waiting. `-ResetLedger` empties `ledger.orders` (and its events) first; it acts
+waiting. `-ResetLedger` empties the whole dev ledger first (every order, finished ones included, with its events); it acts
 on the compose dev database `probe_fleet` only. `-RestartFleet` prints the
 restarted Fleet's `restart recovery:` banner.
 

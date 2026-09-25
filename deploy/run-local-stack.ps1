@@ -353,10 +353,11 @@ if ($ResetLedger) {
     if ($ledgerDb -ne "probe_fleet" -or $ledgerUrl -notmatch '@localhost:5433/probe_fleet$') {
         Die "-ResetLedger refuses $ledgerUrl - it only empties the local dev ledger"
     }
-    $gone = Unfinished-Orders
+    $gone = Ledger-Sql "SELECT count(*) FROM ledger.orders"
+    if ($gone -notmatch '^\d+$') { $gone = 0 }
     $null = docker exec $ledgerContainer psql -U probe -d $ledgerDb -v ON_ERROR_STOP=1 -qc "DO `$`$ BEGIN IF to_regclass('ledger.orders') IS NOT NULL THEN TRUNCATE ledger.orders CASCADE; END IF; END `$`$"
     if ($LASTEXITCODE -ne 0) { Die "-ResetLedger: truncating ledger.orders on $ledgerDb failed" }
-    Warn "order ledger RESET (-ResetLedger): $ledgerDb emptied, $gone unfinished orders dropped"
+    Warn "order ledger RESET (-ResetLedger): the whole dev ledger $ledgerDb emptied - all $gone orders, finished ones included, with their events"
 } else {
     $left = Unfinished-Orders
     if ($left -gt 0) {
@@ -409,6 +410,25 @@ if ($Conduit) {
 
 # --- record PIDs, print the operator crib -----------------------------------
 $launched | Set-Content $pidFile
+
+# A process that exits on start would otherwise pass for a stack that is up.
+# The usual cause: -NoBuild runs the binaries as last built, and a plain cargo
+# build or test leaves TLS-only ones that a -Plaintext run cannot start.
+Start-Sleep -Seconds 3
+$dead = @()
+foreach ($entry in $launched) {
+    $parts = $entry -split "\s+", 2
+    if (-not (Get-Process -Id ([int]$parts[0]) -ErrorAction SilentlyContinue)) { $dead += $parts[1] }
+}
+if ($dead.Count -gt 0) {
+    foreach ($label in $dead) {
+        $errLog = Join-Path $runtime "$label.err.log"
+        Warn "$label exited on start - last lines of ${errLog}:"
+        if (Test-Path $errLog) { Get-Content $errLog -Tail 3 | ForEach-Object { Write-Host "  $_" } }
+    }
+    if ($NoBuild) { Warn "-NoBuild: rebuild with the matching features (drop -NoBuild) if the error is about TLS" }
+    Die ("stack incomplete: {0} not running (the rest stays up; -Stop tears it down)" -f ($dead -join ", "))
+}
 $ws = if ($Plaintext) { "ws" } else { "wss" }
 Write-Host ""
 Ok "stack up — 3 processes, $(if($Plaintext){'plaintext'}else{'mTLS'}), real DB$(if($Conduit){' · conduit MQTT robot'})"
