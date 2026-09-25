@@ -14,19 +14,10 @@ import { REWIND_ACCENT, localClock, localShort, rewindClock } from './fleetRewin
 import type { RewindMode, RewindSpeed } from './fleetSlice';
 import type { FleetEvent } from './fleetTypes';
 
-/**
- * Live Rewind 타임라인 바 + 과거 모드 오버레이 (B11 슬라이스 2, 시안
- * `AppShell.dc.html` §Live Rewind).
- *
- * 바는 **라이브에서도 상시 보인다**(시안) — 축소형이 아니라 배속만 쉬는
- * 상태다. 되감기 진입은 재생 버튼(우단 −6초) 또는 트랙 클릭(그 시점)이고,
- * 복귀는 파란 "라이브 복귀" 버튼·우단 스냅·창 끝 도달 셋뿐이다.
- */
-
-/** 라이브일 때 트랙이 가정하는 창 길이(ms) — 서버 스트림 보존폭과 맞춘 표시용. */
+/** Window length in ms the track assumes while live; display only. */
 const LIVE_TRACK_SPAN_MS = 600_000;
 
-/** `h:mm` — 트랙 양끝 라벨 전용(초 생략, 시안). */
+/** `h:mm` for the track end labels (no seconds). */
 function shortClock(ms: number): string {
   const total = Math.max(0, Math.floor(ms / 1000));
   return `${Math.floor(total / 3600)}:${String(Math.floor((total % 3600) / 60)).padStart(2, '0')}`;
@@ -38,36 +29,44 @@ export interface RewindBarProps {
   playheadMs: number;
   windowStartMs: number;
   windowEndMs: number;
-  /** 라이브 최신 sim time — "지금" 라벨·보류 카운터. null 이면 프레임 미수신. */
+  /** Latest live sim time, for the "now" label and the held counter; null before the first frame. */
   liveNowMs: number | null;
-  /** 관제 소켓이 붙어 있는가 — 끊기면 라이브 신호(초록 · 「지금」 · 힌트)를 내린다. */
+  /** Whether the monitoring socket is connected; when not, the live cues (green, "now", hint) are dropped. */
   connected?: boolean;
   /**
-   * sim 시각 → 벽시계(epoch ms) 변환 (#119 Master 지시 — 표기는 로컬시간).
-   * null 반환 = 벽시계 미상(구 프레임) → sim 시계로 폴백.
+   * Converts sim time to wall-clock epoch ms, so labels show local time.
+   * Returning null (wall clock unknown, old frames) falls back to the sim clock.
    */
   toWall?: (simMs: number) => number | null;
-  /** 런타임 robot_id → 화면 이름(serial). 툴팁의 "누가" — UUID 는 안 쓴다 (#119). */
+  /** Runtime robot_id to display name (serial) for the tooltip's "who"; UUIDs are never shown. */
   robotName?: (robotId: string) => string | null;
-  /** 트랙에 찍을 이벤트 — 되감기 중엔 창 이벤트, 라이브 중엔 최근 타임라인. */
+  /** Events marked on the track: the window's events during rewind, the recent timeline when live. */
   events: FleetEvent[];
   showEventMarks: boolean;
   loading: boolean;
-  /** live 에서 되감기 진입. `atMs` 지정 시 적재 후 그 시점으로 스크럽. */
+  /** Enters rewind from live; with `atMs`, scrubs there once the window is loaded. */
   onEnter: (atMs?: number) => void;
   onScrub: (ms: number) => void;
   onPlayPause: () => void;
   onSpeed: (speed: RewindSpeed) => void;
   onExit: () => void;
   /**
-   * 바 오른쪽 끝 톱니 → 보존 설정 다이얼로그 (ADR-056 S4, TASK-172). 녹화 보존은
-   * 이 바가 하는 일(되감기 범위)과 같은 주제라 여기 둔다. 없으면 톱니를 숨긴다.
+   * Opens the retention settings dialog from the gear at the bar's right end (ADR-056). Retention
+   * shares a subject with this bar (the rewind range). The gear is hidden when omitted.
    */
   onOpenSettings?: () => void;
 }
 
 const SPEEDS: RewindSpeed[] = [1, 2, 4];
 
+/**
+ * Live Rewind timeline bar. See ADR-042.
+ *
+ * The bar is **always visible, also when live**; live is not a collapsed form, only the speed
+ * rests. Rewind is entered with the play button (6 s back from the right end) or by clicking the
+ * track (at that time), and left only through the "back to live" button, snapping to the right end,
+ * or reaching the end of the window.
+ */
 export default function RewindBar({
   mode,
   speed,
@@ -92,12 +91,12 @@ export default function RewindBar({
   const theme = useTheme();
   const dark = theme.palette.mode === 'dark';
   const isLive = mode === 'live';
-  // 끊긴 라이브 — 마지막 프레임이 남아 있어도 「최신」이라고 말하지 않는다.
+  // Disconnected live: the last frame may remain, but it is not called latest.
   const offline = isLive && !connected;
   const trackRef = useRef<HTMLDivElement | null>(null);
 
-  // 트랙이 표현하는 창 — 라이브에서는 "지금"을 우단으로 한 표시용 창이다
-  // (실제 창은 진입 시 서버에서 읽는다).
+  // Window the track shows; when live it is a display window ending at "now"
+  // (the real window is read from the server on entry).
   const [trackStart, trackEnd] = useMemo<[number, number]>(() => {
     if (!isLive) return [windowStartMs, windowEndMs];
     const now = liveNowMs ?? 0;
@@ -106,7 +105,10 @@ export default function RewindBar({
   const span = Math.max(1, trackEnd - trackStart);
   const ratio = isLive ? 1 : Math.min(1, Math.max(0, (playheadMs - trackStart) / span));
 
-  /** 보류 중인 라이브 프레임(초) — 창 스냅샷 이후 실제로 흘러간 시간. */
+  /**
+   * Live time held back during rewind, in seconds: how much has actually elapsed since the
+   * window snapshot.
+   */
   const heldSeconds = useMemo(() => {
     if (isLive || liveNowMs === null) return 0;
     return Math.max(0, Math.round((liveNowMs - windowEndMs) / 1000));
@@ -133,13 +135,14 @@ export default function RewindBar({
   const handleTrackPointerMove = useCallback(
     (e: React.PointerEvent<HTMLDivElement>) => {
       if (!e.currentTarget.hasPointerCapture(e.pointerId)) return;
-      // 라이브에서의 드래그는 진입 요청 한 번으로 족하다 — 적재 전이라 따라갈 창이 없다.
+      // Dragging while live needs only one entry request; there is no loaded window to follow yet.
       if (!isLive) seekFromPointer(e.clientX);
     },
     [isLive, seekFromPointer],
   );
 
-  // 키보드 접근 — 슬라이더 문법(좌우 5초). 색·위치만으로는 조작 불가하므로.
+  // Keyboard access with slider semantics (left / right by 5 s); color and position alone are
+  // not operable.
   const handleTrackKeyDown = useCallback(
     (e: React.KeyboardEvent<HTMLDivElement>) => {
       if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
@@ -155,7 +158,7 @@ export default function RewindBar({
   const accent = isLive ? liveColor : REWIND_ACCENT;
   const railBg = theme.palette.probe.fillNeutral;
 
-  // 시각 표기 — 로컬시간 우선(#119), 벽시계를 모르면 sim 시계 폴백.
+  // Time labels use local wall time, falling back to the sim clock when the wall clock is unknown.
   const clockOf = useCallback(
     (simMs: number) => {
       const wall = toWall?.(simMs) ?? null;
@@ -194,12 +197,12 @@ export default function RewindBar({
         px: '14px',
         pt: '11px',
         pb: '12px',
-        // 지도 위에 뜨는 반투명 판 — 바탕 토큰에 알파만 준다.
+        // Translucent panel over the map: the background token with alpha only.
         bgcolor: alpha(theme.palette.background.paper, 0.96),
         borderTop: isLive ? `1px solid ${theme.palette.divider}` : `2px solid ${REWIND_ACCENT}`,
       }}
     >
-      {/* ── 트랙 행 ── */}
+      {/* ── Track row ── */}
       <Stack direction="row" alignItems="center" spacing="10px">
         <Typography sx={{ fontSize: '10.5px', color: 'probe.textFaint', fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap' }}>
           {t('rewind.windowStart', { time: shortOf(trackStart) })}
@@ -225,9 +228,9 @@ export default function RewindBar({
             '&:focus-visible': { outline: `2px solid ${accent}`, outlineOffset: 2, borderRadius: '4px' },
           }}
         >
-          {/* 레일 */}
+          {/* Rail */}
           <Box sx={{ position: 'absolute', left: 0, right: 0, top: 10, height: 6, borderRadius: '3px', bgcolor: railBg }} />
-          {/* 재생된 구간 */}
+          {/* Played range */}
           <Box
             sx={{
               position: 'absolute',
@@ -239,7 +242,7 @@ export default function RewindBar({
               bgcolor: isLive ? alpha(liveColor, dark ? 0.42 : 0.28) : REWIND_ACCENT,
             }}
           />
-          {/* 보류 구간(핸들→우단, 되감기만) — 해칭 + 카운터 */}
+          {/* Held range (handle to right end, rewind only): hatching plus counter */}
           {!isLive && (
             <>
               <Box
@@ -283,7 +286,7 @@ export default function RewindBar({
               )}
             </>
           )}
-          {/* 이벤트 틱 마커 (#119 — 표시/숨김 토글) */}
+          {/* Event tick markers (toggleable) */}
           {showEventMarks &&
             events.map((event, index) => {
               const at = event.sim_time_ms;
@@ -354,7 +357,7 @@ export default function RewindBar({
                 </Tooltip>
               );
             })}
-          {/* 라이브 캡(우단) */}
+          {/* Live cap (right end) */}
           <Box
             sx={{
               position: 'absolute',
@@ -367,7 +370,7 @@ export default function RewindBar({
               zIndex: 5,
             }}
           />
-          {/* 플레이헤드 핸들 */}
+          {/* Playhead handle */}
           <Box
             data-rewind-handle
             sx={{
@@ -401,7 +404,7 @@ export default function RewindBar({
         )}
       </Stack>
 
-      {/* ── 컨트롤 행 ── */}
+      {/* ── Control row ── */}
       <Stack direction="row" alignItems="center" spacing="8px">
         <ButtonBase
           aria-label={isLive ? t('rewind.enterPause') : mode === 'playing' ? t('rewind.pause') : t('rewind.play')}
@@ -419,7 +422,7 @@ export default function RewindBar({
           {isLive || mode === 'playing' ? <PauseIcon sx={{ fontSize: 18 }} /> : <PlayIcon sx={{ fontSize: 18 }} />}
         </ButtonBase>
 
-        {/* 배속 — 세그먼티드. 라이브에서는 비활성(시안 opacity .4). */}
+        {/* Speed, segmented; disabled while live. */}
         <Stack
           direction="row"
           role="group"
@@ -445,7 +448,7 @@ export default function RewindBar({
                 fontSize: '11px',
                 fontWeight: 700,
                 fontVariantNumeric: 'tabular-nums',
-                // 라이브는 배속이 쉬는 상태라 고른 칸도 회색이다 — 주황은 되감기의 색.
+                // Speed rests while live, so even the selected cell is grey; orange is the rewind color.
                 color: speed === value && !isLive ? 'common.white' : 'text.secondary',
                 bgcolor: speed === value ? (isLive ? 'action.selected' : REWIND_ACCENT) : 'transparent',
               }}
@@ -455,7 +458,7 @@ export default function RewindBar({
           ))}
         </Stack>
 
-        {/* 모드 배지 */}
+        {/* Mode badge */}
         <Stack
           data-rewind-badge
           direction="row"
@@ -498,8 +501,10 @@ export default function RewindBar({
           )}
           <span>{badgeText}</span>
         </Stack>
-        {/* 「지금 꺼진 것」 알약 버튼의 자리(🧭 5차) — 오버라이드는 맵이 들고 있어 `OffObjectsBadge` 가
-            포털로 여기 들어온다. 라이브 배지와 같은 기하(높이 25 · radius 13). */}
+        {/*
+         * Slot for the "disabled right now" pill: overrides live with the map, so `OffObjectsBadge` portals
+         * into this slot. Same geometry as the live badge (height 25, radius 13).
+         */}
         <Box data-rewind-off-slot sx={{ display: 'flex', alignItems: 'center', flex: 'none' }} />
 
         {isLive ? (
@@ -532,8 +537,10 @@ export default function RewindBar({
           </ButtonBase>
         )}
 
-        {/* 오른쪽 끝 톱니 → 보존 설정 다이얼로그 (ADR-056 S4). 녹화·이력 보존이
-            되감기 범위와 같은 맥락이라 이 바에 둔다 (Master #170). */}
+        {/*
+         * Gear at the right end opens the retention settings dialog (ADR-056); recording and history
+         * retention belong with the rewind range.
+         */}
         {onOpenSettings && (
           <Tooltip title={t('retention.open')}>
             <ButtonBase
@@ -558,7 +565,7 @@ export default function RewindBar({
   );
 }
 
-/** 과거 모드 오버레이 — 주황 프레임(inset 테두리) + 상단 중앙 필 (시안 §모드 신호). */
+/** Past-mode overlay: an orange inset frame plus a pill at the top center. */
 export function RewindModeOverlay({ clockText }: { clockText: string }) {
   const { t } = useTranslation('fleet');
   const theme = useTheme();

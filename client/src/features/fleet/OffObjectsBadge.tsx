@@ -1,12 +1,12 @@
 /**
- * 「지금 꺼진 것」 — 맵 좌하단 배지 → 팝오버 목록 (ADR-068 · 시안 회신 ⑥ · 질문 A).
+ * "Disabled right now": a badge that opens a popover list of objects disabled by overrides.
+ * See ADR-068.
  *
- * 운영 패널의 다섯째 절로 두지 않은 이유가 회신에 적혀 있다: 오버라이드는 **맵 위의
- * 그 객체와 짝지어** 읽어야 하고, 임무 · 주문 · 로봇 · 알람 넷으로 이미 찬 패널에
- * 다섯째를 더하면 「지금 이 순간」이 이력 목록으로 읽힌다.
+ * It is not a section of the operations panel because overrides must be read **paired with their
+ * object on the map**, and another section in that panel would make "right now" read as history.
  *
- * 수가 0이면 배지가 스스로 「설계값 그대로」가 되어 조용히 선다 — 지우지 않는 이유는
- * 그 상태 자체가 알아야 하는 사실이기 때문이다(아무것도 꺼져 있지 않다).
+ * With nothing disabled the badge stays, quietly stating that everything runs on design values;
+ * that state is itself worth knowing.
  */
 import { useState, useSyncExternalStore } from 'react';
 import { createPortal } from 'react-dom';
@@ -19,26 +19,27 @@ import { fs } from '../../theme/tokens';
 import { formatDateTime } from '../../lib/dateFormat';
 
 export interface OffObjectsBadgeProps {
-  /** 오버라이드 전체 — 되살린 것도 포함한다. 목록은 꺼진 것만 그린다. */
+  /** Every override, including re-enabling ones; the list draws only the disabled ones. */
   rows: readonly SolutionOverride[];
-  /** 매니저 이상인가 — 행의 「되돌리기」를 가른다(읽기는 전 역할). */
+  /** Manager and above; gates each row's revert button (every role can read). */
   canWrite: boolean;
-  /** 객체 이름을 사람이 부르는 말로 — 오버레이를 아는 쪽이 넘긴다. */
+  /** Display name of an object, supplied by the owner of the map overlays. */
   nameOf: (kind: OverrideKind, objectId: string) => string | null;
   onRevert: (kind: OverrideKind, objectId: string) => void;
-  /** 목록에서 고르면 맵이 그 객체를 선택한다 — 짝지어 읽게 하는 자리. */
+  /** Selects the object on the map when picked from the list, pairing the two. */
   onPick?: (kind: OverrideKind, objectId: string) => void;
 }
 
 const SLOT_SELECTOR = '[data-rewind-off-slot]';
 const findSlot = () => document.querySelector<HTMLElement>(SLOT_SELECTOR);
-/** 바가 뒤늦게 서는 것을 DOM 변화로 안다 — 렌더 안에서 상태를 고치지 않기 위해(react-hooks). */
+/** Detects the rewind bar mounting late through DOM mutations, so render never sets state. */
 function subscribeToDom(onChange: () => void) {
   const observer = new MutationObserver(onChange);
   observer.observe(document.body, { childList: true, subtree: true });
   return () => observer.disconnect();
 }
 
+/** Badge and popover listing the objects disabled by runtime overrides. */
 export default function OffObjectsBadge({
   rows,
   canWrite,
@@ -48,13 +49,13 @@ export default function OffObjectsBadge({
 }: OffObjectsBadgeProps) {
   const { t } = useTranslation('fleet');
   const [anchor, setAnchor] = useState<HTMLElement | null>(null);
-  // 자리 = 되감기 줄의 라이브 배지 옆(🧭 5차 · `RewindBar` 의 `data-rewind-off-slot`). 바는 라이브
-  // 프레임이 온 뒤에 서므로 DOM 변화를 구독해 찾는다. 바가 없으면
-  // 맵 좌하단에 그대로 선다 — 어느 자리든 `data-off-badge` 하나다.
+  // The badge sits beside the live badge in the rewind bar (`data-rewind-off-slot` in `RewindBar`).
+  // The bar mounts only after the first live frame, so the slot is found by watching the DOM.
+  // Without the bar the badge stays at the map's lower left; either way it is one `data-off-badge`.
   const slot = useSyncExternalStore(subscribeToDom, findSlot, () => null);
 
-  // 꺼진 것만 센다 — 오버라이드는 끄기 전용이 아니어서(ADR-068 결정 1) 설계값이
-  // 꺼진 객체를 되살린 행도 이 목록에 있다.
+  // Count only disabled objects: overrides also re-enable objects disabled in the design, and those
+  // rows are in `rows` too.
   const off = rows.filter((r) => !r.enabled);
 
   const pill = (
@@ -74,7 +75,7 @@ export default function OffObjectsBadge({
           ...(slot
             ? { boxShadow: 'none' }
             : {
-                // 바가 없을 때의 자리 — 미니맵이 좌하단을 쓰므로 그 위로.
+                // Fallback position without the bar: above the minimap in the lower left.
                 position: 'absolute',
                 left: 12,
                 bottom: 250,
@@ -92,8 +93,8 @@ export default function OffObjectsBadge({
           fontWeight: 700,
           fontVariantNumeric: 'tabular-nums',
           bgcolor: 'transparent',
-          // 값이 있으면 주황 실선(상태 축 — 낱말 「비활성화」가 뜻을 들고 색은 거든다) ·
-          // 0 이면 회색 점선으로 조용히(평소가 이 상태다).
+          // Solid warning outline when something is disabled (the label carries the meaning, color
+          // assists); a quiet grey dashed outline at 0, the usual state.
           ...(off.length > 0
             ? { color: 'warning.main', border: '1px solid', borderColor: 'warning.main' }
             : { color: 'text.secondary', border: '1px dashed', borderColor: 'text.disabled' }),
@@ -190,7 +191,7 @@ export default function OffObjectsBadge({
                     {row.reason}
                   </Typography>
                 )}
-                {/* 누가 · 언제 — 이것이 「임시임」을 말하는 자리다(시안 회신 B). */}
+                {/* Who and when: this is what marks the override as temporary. */}
                 <Typography sx={{ fontSize: fs.help, color: 'probe.textFaint' }}>
                   {t('override.setBy', {
                     who: row.changed_by_name ?? t('override.unknownWho'),

@@ -1,13 +1,11 @@
 /**
- * 맵 객체 팝업 — 영역 · 노드 · 링크 · 포트 · 설비 다섯이 **한 카드**를 쓴다
- * (ADR-068 · 시안 회신 ④).
+ * Map object popup: zones, nodes, links, ports and equipment share **one card**. See ADR-068.
  *
- * 로봇 팝업과 같은 계열인 이유: 맵에서 무언가를 고르면 그 자리에 카드가 선다는
- * 규칙이 하나여야 하고, 다섯 종류마다 카드를 따로 두면 종류가 늘 때마다 화면이
- * 늘어난다. 다른 것은 **머리에 적히는 종류와 이름**뿐이다.
+ * It follows the robot popup so picking anything on the map follows one rule; a card per kind
+ * would add a screen with every new kind. Only the kind and name in the header differ.
  *
- * 여기 있는 것은 「사용」 하나다. 라이브 레이아웃을 관제에서 고치는 길은 없다
- * (ADR-020 — 라이브는 불변이고, 고치려면 복사해서 승격한다).
+ * The only control is the enabled switch. The live layout cannot be edited from monitoring
+ * (ADR-020: live is immutable; to change it, copy and promote).
  */
 import { Box, IconButton, Paper, Stack, Typography } from '@mui/material';
 import { useTranslation } from 'react-i18next';
@@ -17,15 +15,15 @@ import OverrideSwitch from './OverrideSwitch';
 import type { OverrideKind, SolutionOverride } from './useSolutionOverrides';
 import { fs } from '../../theme/tokens';
 
-/** 팝업이 다루는 다섯 — 로봇은 제 팝업이 따로 있다. */
+/** Kinds this popup handles; robots have their own popup. */
 export type MapObjectKind = Exclude<OverrideKind, 'robot'>;
 
 export interface MapObjectPopupProps {
   kind: MapObjectKind;
   objectId: string;
-  /** 사람이 부르는 이름. 없는 객체(이름 없는 노드 등)는 id 로 대신한다. */
+  /** Display name; objects without one (unnamed nodes) show the id instead. */
   name: string | null;
-  /** 종류마다 한 줄 — 영역의 분류, 링크의 방향처럼 그 객체를 가르는 사실. */
+  /** One distinguishing fact per kind, such as a zone's category or a link's direction. */
   detail?: string | null;
   enabled: boolean;
   design: boolean;
@@ -69,8 +67,8 @@ export default function MapObjectPopup({
         sx={{ px: 1.5, py: 1.25, bgcolor: 'grey.900', color: 'common.white' }}
       >
         <Stack sx={{ minWidth: 0 }}>
-          {/* 종류가 먼저 — 같은 id 가 영역일 수도 노드일 수도 있고, 무엇을 끄는지
-              모르고 끄는 것이 이 화면에서 가장 비싼 실수다. */}
+          {/* Kind first: the same id may be a zone or a node, and disabling the wrong kind of
+              object is the costliest mistake on this screen. */}
           <Typography sx={{ fontSize: fs.badge, opacity: 0.8, lineHeight: 1.2 }}>
             {t(`override.kind.${kind}`)}
           </Typography>
@@ -79,7 +77,7 @@ export default function MapObjectPopup({
           </Typography>
         </Stack>
         <Stack direction="row" alignItems="center" spacing={0.5}>
-          {/* 꺼진 것은 머리에서도 말한다 — 카드를 끝까지 읽지 않아도 보이게. */}
+          {/* The header also shows a disabled state, so it is visible without reading the card. */}
           {!enabled && (
             <Box
               data-object-off

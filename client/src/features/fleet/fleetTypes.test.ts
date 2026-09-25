@@ -33,18 +33,18 @@ const VALID = {
   missions: [{ mission_id: 'm-2', state: 'Running', total_tasks: 3, completed_tasks: 1 }],
 };
 
-describe('parseFleetUpdate (ADR-025 런타임 가드)', () => {
-  it('올바른 프레임을 통과시킨다', () => {
+describe('parseFleetUpdate (runtime guard, ADR-025)', () => {
+  it('accepts a well-formed frame', () => {
     expect(parseFleetUpdate(VALID)).toEqual(VALID);
   });
 
-  it('로봇·이벤트·임무가 모두 빈 프레임도 유효하다', () => {
+  it('accepts a frame with no robots, events or missions', () => {
     expect(parseFleetUpdate({ sim_time_ms: 0, robots: [], events: [], missions: [] })).not.toBeNull();
   });
 
-  /** 선택 필드가 없어도 통과해야 한다 — 가드가 필수 필드보다 넓으면 서버가
-   *  필드를 하나 비울 때마다 프레임이 통째로 버려진다. */
-  it('선택 필드(serial_number·current_task)가 없어도 통과한다', () => {
+  // A guard stricter than the required fields would drop the whole frame whenever the server
+  // omits one optional field.
+  it('accepts a frame without the optional fields (serial_number, current_task)', () => {
     const lean = { ...ROBOT } as Record<string, unknown>;
     delete lean.serial_number;
     delete lean.current_task;
@@ -53,23 +53,23 @@ describe('parseFleetUpdate (ADR-025 런타임 가드)', () => {
 
   it.each([
     ['null', null],
-    ['배열', []],
-    ['sim_time_ms 문자열', { ...VALID, sim_time_ms: '1200' }],
-    ['robots 비배열', { ...VALID, robots: {} }],
-    ['robot 좌표 문자열', { ...VALID, robots: [{ ...ROBOT, x: '1' }] }],
-    ['robot_id 누락', { ...VALID, robots: [{ ...ROBOT, robot_id: undefined }] }],
-    ['robot status 누락', { ...VALID, robots: [{ ...ROBOT, status: undefined }] }],
-    ['event kind 누락', { ...VALID, events: [{ ...EVENT, kind: undefined }] }],
-    ['event 가 문자열(구 계약)', { ...VALID, events: ['MissionCompleted'] }],
-    ['events 누락', { sim_time_ms: 1, robots: [], missions: [] }],
-    ['missions 누락', { sim_time_ms: 1, robots: [], events: [] }],
-  ])('형태가 어긋난 프레임(%s)을 버린다', (_label, frame) => {
+    ['array', []],
+    ['sim_time_ms as string', { ...VALID, sim_time_ms: '1200' }],
+    ['robots not an array', { ...VALID, robots: {} }],
+    ['robot coordinate as string', { ...VALID, robots: [{ ...ROBOT, x: '1' }] }],
+    ['robot_id missing', { ...VALID, robots: [{ ...ROBOT, robot_id: undefined }] }],
+    ['robot status missing', { ...VALID, robots: [{ ...ROBOT, status: undefined }] }],
+    ['event kind missing', { ...VALID, events: [{ ...EVENT, kind: undefined }] }],
+    ['event as a bare string (old contract)', { ...VALID, events: ['MissionCompleted'] }],
+    ['events missing', { sim_time_ms: 1, robots: [], missions: [] }],
+    ['missions missing', { sim_time_ms: 1, robots: [], events: [] }],
+  ])('drops a malformed frame (%s)', (_label, frame) => {
     expect(parseFleetUpdate(frame)).toBeNull();
   });
 });
 
 describe('toRobotStatus', () => {
-  it('아는 값만 통과시키고 나머지는 null 로 내린다', () => {
+  it('passes known values and maps the rest to null', () => {
     expect(toRobotStatus('Working')).toBe('Working');
     expect(toRobotStatus('Offline')).toBe('Offline');
     expect(toRobotStatus('Navigating')).toBeNull();

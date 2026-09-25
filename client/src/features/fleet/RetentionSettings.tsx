@@ -19,32 +19,32 @@ import FormDialogFrame from '../../components/CrudForm/FormDialogFrame';
 import { unitAdornment } from '../../components/master/withUnit';
 import { RIGHT_INPUT } from '../../components/master/fieldStyles';
 
-/** ± 버튼 — 입력칸과 같은 높이의 외곽선 사각. */
+/** Stepper buttons: outlined squares as tall as the input. */
 const STEP_SX = { width: 34, height: 34, border: 1, borderColor: 'divider', borderRadius: 1 } as const;
 
-/** 기본값 — 서버 `RETENTION_DAYS_DEFAULT`(30) / `DEFAULT_REWIND_RETENTION_HOURS`(24)와 같다. */
+/** Defaults, equal to the server's `RETENTION_DAYS_DEFAULT` (30) and `DEFAULT_REWIND_RETENTION_HOURS` (24). */
 const DEFAULT_DAYS = 30;
 const DEFAULT_HOURS = 24;
 
 export interface RetentionSettingsProps {
   open: boolean;
   onClose: () => void;
-  /** fleet HTTP 베이스(`timelineBaseFrom(FLEET_WS_URL)`). null 이면 미연결 → 열지 않는다. */
+  /** Fleet HTTP base (`timelineBaseFrom(FLEET_WS_URL)`); null reports the server as unreachable. */
   base: string | null;
-  /** 스코프 줄에 박히는 관제(라이브 솔루션) 이름. */
+  /** Name of the live solution being configured, shown in the scope line. */
   solutionName?: string | null;
 }
 
-/** 정수 파싱 — 빈 문자열은 NaN. */
+/** Parses a number; an empty string is NaN. */
 function num(v: string): number {
   return v.trim() === '' ? NaN : Number(v.trim());
 }
-/** 1 이상의 정수가 아니면 잘못된 값. */
+/** True unless the value is an integer of at least 1. */
 function bad(v: string): boolean {
   const n = num(v);
   return !Number.isInteger(n) || n < 1;
 }
-/** UTC offset(분) → `UTC+09:00` 표기. */
+/** Formats a UTC offset in minutes as `UTC+09:00`. */
 function formatOffset(minutes: number): string {
   const sign = minutes < 0 ? '-' : '+';
   const abs = Math.abs(minutes);
@@ -54,14 +54,14 @@ function formatOffset(minutes: number): string {
 }
 
 /**
- * 보존 설정 다이얼로그 (ADR-056 S4, TASK-172, Master #170).
+ * Retention settings dialog. See ADR-056.
  *
- * 되감기 바 오른쪽 끝 톱니가 연다. 두 녹화 축(운영현황 이력 30일 · 리와인드 녹화
- * 24시간)의 보존 기간을 **관리자 이상**이 바꾼다 — 저장하면 fleet 이 재시작 없이
- * 즉시 적용하고 영속한다(`PUT /config/retention`). 그 미만 권한은 값만 보고 잠긴다.
+ * Administrators and above change the retention of both recordings (operations history, default
+ * 30 days; rewind recording, default 24 hours). Fleet applies and persists a save immediately
+ * without a restart (`PUT /config/retention`); lower roles see the values locked.
  *
- * 값은 **관제(fleet)마다** 다르므로 지금 고치는 대상(라이브 솔루션 이름)을 머리에
- * 세운다. 「오늘」 경계는 달력일·서버 시간대 고정이라 읽기 전용으로만 보여 준다.
+ * Values differ **per Fleet**, so the header names the live solution being changed. The "today"
+ * boundary is fixed to the calendar day in the server's time zone and shown read-only.
  */
 export default function RetentionSettings({
   open,
@@ -75,7 +75,7 @@ export default function RetentionSettings({
   const canEdit = usePermission('fleet:configRetention');
 
   const [loading, setLoading] = useState(true);
-  /** 값을 못 읽은 까닭 — `off` = 녹화가 꺼진 관제(503) · `unreachable` = 관제 서버에 닿지 않음. */
+  /** Why values could not be read: `off` = recording disabled on this Fleet (503), `unreachable` = no connection. */
   const [unavailable, setUnavailable] = useState<'off' | 'unreachable' | null>(null);
   const [hist, setHist] = useState('30');
   const [rec, setRec] = useState('24');
@@ -86,7 +86,8 @@ export default function RetentionSettings({
   const [banner, setBanner] = useState<'' | 'ok' | 'fail'>('');
   const [stamp, setStamp] = useState('');
 
-  // 열릴 때 현재 값을 한 번 읽는다. 503 만 「녹화 꺼짐」이고, 나머지 실패는 연결 문제다 — 둘을 섞지 않는다.
+  // Read the current values once on open. Only 503 means recording is off; any other failure is a
+  // connection problem, and the two are kept apart.
   useEffect(() => {
     if (!open) return;
     setBanner('');
@@ -117,7 +118,7 @@ export default function RetentionSettings({
       })
       .catch((error: unknown) => {
         if (!alive) return;
-        // `getRetention` 은 상태 코드를 `retention:<code>` 로 싣는다 — 연결 거부는 코드가 없다.
+        // `getRetention` reports `retention:<code>`; a refused connection has no code.
         setUnavailable(error instanceof Error && error.message === 'retention:503' ? 'off' : 'unreachable');
         setLoading(false);
       });
@@ -207,7 +208,7 @@ export default function RetentionSettings({
     [theme, t, hist, rec, histBad, recBad, appliedDays, appliedHours],
   );
 
-  // 푸터 왼쪽 한 줄 — 지금 이 순간의 사유(저장 결과 · 고칠 것 · 저장 안 한 변경).
+  // Footer caption: the current state (save result, what to fix, or unsaved changes).
   const footerCaption =
     banner === 'ok' ? (
       <Box component="span" data-retention-applied sx={{ color: 'success.main', fontWeight: 700 }}>
@@ -249,7 +250,7 @@ export default function RetentionSettings({
         </Typography>
       ) : (
         <>
-          {/* 스코프 — 어느 관제를 고치는가. 권한이 없으면 같은 자리에서 잠긴 까닭을 말한다. */}
+          {/* Scope: which Fleet is being changed; without permission, why it is locked. */}
           <Alert severity="info" icon={<InfoIcon fontSize="inherit" />} sx={{ py: 0.5 }}>
             <Typography sx={{ fontSize: fs.label, fontWeight: 600 }}>
               {t('retention.scope', { solution: solutionName || t('retention.scopeFallback') })}
@@ -262,7 +263,7 @@ export default function RetentionSettings({
             </Alert>
           )}
 
-          {/* 두 보존 축 — 같은 꼴의 카드 둘 */}
+          {/* The two retention values as two identical cards. */}
           <Box sx={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: 1.5 }}>
             {fields.map((f) => (
               <Stack key={f.key} spacing={0.875} sx={{ p: 1.75, borderRadius: 1, border: 1, borderColor: 'divider' }}>
@@ -309,7 +310,7 @@ export default function RetentionSettings({
             ))}
           </Box>
 
-          {/* 「오늘」 경계 — 읽기 전용(달력일 고정). */}
+          {/* The "today" boundary, read-only (fixed to the calendar day). */}
           <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap" useFlexGap sx={{ px: 1.5, py: 1.25, borderRadius: 1, bgcolor: 'probe.bgSubtle' }}>
             <LockIcon sx={{ fontSize: 13, color: 'probe.textFaint', flex: 'none' }} />
             <Typography sx={{ fontSize: fs.caption, fontWeight: 700, color: 'text.secondary' }}>{t('retention.boundary.label')}</Typography>

@@ -22,40 +22,38 @@ import { frameAt, type RewindFrame, type RewindWindow } from './fleetRewind';
 import type { OpsSeverityCounts } from './fleetOpsHistory';
 
 /**
- * fleet slice — 관제 실시간 상태 (ui_spec §2.4, §3.2.2)
+ * Fleet slice: the live monitoring state.
  *
- * 핵심 규칙 두 가지.
- * 1. WS 실측(`livePose`)과 수동 시드(`seedPose`)를 분리 보관한다. WS 갱신은 오직
- *    `livePose` 만 건드리고 표시 위치는 `displayPose = livePose ?? seedPose` 로
- *    파생하므로, 실측이 한 번이라도 오면 수동 시드는 자동으로 후순위가 된다.
- *    **여기서 "실측"은 서버가 `localized: true` 로 보낸 것만이다(이월 A4-a).**
- *    측위 전 로봇도 프레임에 x/y/theta 를 담아 오지만 그건 자리표시자이므로
- *    `livePose` 로 승격하지 않는다 — 승격하면 시드가 항상 원점에 지고, 지정
- *    자체가 화면에서 아무 일도 하지 않는 것처럼 보인다.
- * 2. **로봇은 상태, 이벤트는 시간축**(ui_spec §3.2.2). 로봇은 엔티티로 upsert 해
- *    현재값만 남기고, 이벤트는 링 버퍼에 누적한다 — 5 Hz 로 무한히 들어오는
- *    채널이라 상한이 없으면 세션이 길어질수록 메모리가 새고 타임라인 렌더가
- *    느려진다.
+ * Two core rules.
+ * 1. Measured poses (`livePose`) and manual seeds (`seedPose`) are stored separately. Stream updates
+ *    touch only `livePose`, and the displayed pose is derived as `displayPose = livePose ?? seedPose`,
+ *    so once a measurement arrives the seed automatically yields.
+ *    **"Measured" means only what the server sends with `localized: true`.** Unlocalized robots also
+ *    carry x / y / theta, but those are placeholders and never become `livePose`; otherwise the seed
+ *    would always lose to the origin and setting it would appear to do nothing.
+ * 2. **Robots are state, events are a time axis.** Robots are upserted as entities holding only the
+ *    current value; events accumulate in a ring buffer. The channel delivers 5 Hz without end, so
+ *    without a cap memory leaks and timeline rendering slows as the session grows.
  */
 
-/** 타임라인 보존 상한. 초과분은 오래된 쪽부터 버린다(Live Rewind 는 서버 스트림 소관). */
+/** Timeline cap; the oldest events are dropped first (older history is rewind's job, on the server). */
 export const TIMELINE_LIMIT = 200;
 
 /**
- * 타임라인 이벤트 동일성 키 — 시드(녹화 창)와 라이브 프레임의 경계 중복을
- * 거른다(#169). 서버 이벤트엔 안정적 id 가 없어 관측 가능한 필드로 짓는다.
+ * Identity key of a timeline event, used to drop boundary duplicates between seeded (recorded) and
+ * live events. Server events carry no stable id, so the key is built from observable fields.
  */
 export function timelineKey(e: FleetEvent): string {
   return `${e.sim_time_ms}|${e.kind}|${e.category}|${e.robot_id ?? ''}|${e.detail ?? ''}`;
 }
 
-/** 이동 궤적 보존 상한(점). 5 Hz 스트림이라 상한이 없으면 세션만큼 자란다. */
+/** Trail cap in points; on a 5 Hz stream the trail would otherwise grow with the session. */
 export const TRAIL_LIMIT = 240;
 
-/** 궤적에 점을 더하는 최소 이동 거리(m) — 정지 중 지터가 궤적을 살찌우지 않게. */
+/** Minimum movement in meters before a trail point is added, so jitter while standing does not bloat it. */
 const TRAIL_MIN_STEP_M = 0.15;
 
-/** 실측 pose 를 궤적에 누적한다 — 움직였을 때만, 상한까지. */
+/** Appends a measured pose to the trail, only when the robot moved, up to the cap. */
 function extendTrail(
   trail: Array<[number, number]>,
   pose: Pose | null,
@@ -75,46 +73,43 @@ const robotsAdapter = createEntityAdapter<Robot, string>({
   selectId: (robot) => robot.robotId,
 });
 
-/** 되감기 재생 모드 — `live` 는 되감기 아님(팬아웃 그대로). */
+/** Rewind playback mode; `live` means not rewinding (the fanout as is). */
 export type RewindMode = 'live' | 'paused' | 'playing';
 
-/** 재생 배속. */
+/** Playback speed. */
 export type RewindSpeed = 1 | 2 | 4;
 
 /**
- * Live Rewind 상태 (ADR-042 재생기, TASK-157 ③).
+ * Live Rewind state. See ADR-042.
  *
- * **모드는 배타다**: `live` 가 아닌 동안 화면은 `frames` 의 재생 프레임을
- * 읽고, 계속 도착하는 라이브 프레임은 뒤에서 엔티티만 갱신한다(적용 차단이
- * 아니라 **표시 원천 전환** — 라이브 복귀가 즉시 최신으로 재동기되는 이유).
- * `windowStartMs..windowEndMs` 는 **타임라인**(manifest 가 말한 녹화의 범위,
- * 우단 = 진입 시점의 "지금")이고, `frames` 는 그중 재생 헤드 주변의
- * **창 버퍼**다 — 전체 이력은 이제 클라에 실리지 않는다.
+ * **The modes are exclusive.** While not `live`, the screen reads replayed frames from `frames`, and
+ * live frames that keep arriving only update the entities behind it. Live data is not blocked; the
+ * display source switches, which is why returning to live resyncs to the latest at once.
+ * `windowStartMs..windowEndMs` is the **timeline** (the recording's range from the manifest, with
+ * the right end at "now" when entering), and `frames` is the **window buffer** around the playhead;
+ * the full history is never loaded on the client.
  */
 export interface RewindState {
   mode: RewindMode;
   speed: RewindSpeed;
-  /** 재생 위치 (sim ms). `live` 모드에서는 의미 없음. */
+  /** Playhead in sim ms; meaningless in `live` mode. */
   playheadMs: number;
   windowStartMs: number;
   windowEndMs: number;
-  /** 오래된 순 프레임 — 재생 헤드 주변 창 버퍼(표시 원천). */
+  /** Frames, oldest first: the window buffer around the playhead (the display source). */
   frames: RewindFrame[];
-  /** 버퍼 프레임들이 실어 온 이벤트(오래된 순) — 타임라인 마커. */
+  /** Events carried by the buffered frames, oldest first; the timeline markers. */
   events: FleetEvent[];
-  /**
-   * 타임라인 이벤트 마커 표시 여부 (#119 Master 지시 — 로봇 수가 많으면
-   * 마커가 타임라인을 뒤덮으므로 끌 수 있어야 한다).
-   */
+  /** Whether timeline event markers are shown; with many robots they cover the track, so they can be hidden. */
   showEventMarks: boolean;
   loading: boolean;
-  /** `unavailable` = 서버에 스트림 미구성(503) / `error` = 그 외 실패. */
+  /** `unavailable` = recording not configured on the server (503), `error` = any other failure. */
   error: 'unavailable' | 'error' | null;
 }
 
 const initialRewind: RewindState = {
   mode: 'live',
-  speed: 2, // 시안 기본값 — 10분 창을 1× 로 훑기엔 길다.
+  speed: 2, // Default; a 10-minute window is long to scan at 1x.
   playheadMs: 0,
   windowStartMs: 0,
   windowEndMs: 0,
@@ -125,15 +120,15 @@ const initialRewind: RewindState = {
   error: null,
 };
 
-/** 오늘 목록 「더 보기」 상태 (ADR-056 S2b) — 서버 `/timeline/list` 페이지 누적. */
+/** State of "show more" on today's list: accumulated `/timeline/list` pages. See ADR-056. */
 export interface OpsMoreState {
-  /** `timeline` 뒤(더 오래된 오늘 이벤트) — 서버 페이지에서 당겨 얹은 것. */
+  /** Older events of today behind `timeline`, pulled from server pages. */
   older: FleetEvent[];
-  /** 다음(더 오래된) 페이지 커서. `null` = 아직 첫 페이지 전 또는 소진. */
+  /** Cursor of the next (older) page; `null` = before the first page or exhausted. */
   nextCursor: number | null;
-  /** 첫 페이지를 받았는가(접속 후 1회). */
+  /** Whether the first page has arrived (once per connection). */
   initialized: boolean;
-  /** 더 당길 게 없다(마지막 페이지 도달). */
+  /** Nothing more to pull (the last page arrived). */
   exhausted: boolean;
   loading: boolean;
 }
@@ -146,13 +141,13 @@ const initialOpsMore: OpsMoreState = {
   loading: false,
 };
 
-/** 되감기 진입 시 우단에서 물러서는 폭 — "방금 그 장면"이 진입 동기다(시안). */
+/** How far back from the right end rewind starts; "that scene just now" is why people rewind. */
 const REWIND_ENTRY_BACK_MS = 6_000;
 
-/** 우단에서 이 안쪽으로 스크럽하면 라이브로 스냅한다(시안 — 1초 미만 과거는 과거가 아니다). */
+/** Scrubbing this close to the right end snaps to live; less than a second back is not the past. */
 const REWIND_LIVE_SNAP_MS = 1_000;
 
-/** 되감기 상태를 라이브로 되돌린다 — 사용자 선택(마커 표시)만 남긴다. */
+/** Returns rewind to live, keeping only the user's choice (marker visibility). */
 function resetRewind(state: { rewind: RewindState }) {
   state.rewind = { ...initialRewind, showEventMarks: state.rewind.showEventMarks };
 }
@@ -160,62 +155,62 @@ function resetRewind(state: { rewind: RewindState }) {
 export interface FleetState {
   robots: ReturnType<typeof robotsAdapter.getInitialState>;
   connectionStatus: ConnectionStatus;
-  /** 마지막 FleetUpdate 의 sim_time_ms. */
+  /** `sim_time_ms` of the last FleetUpdate. */
   simTimeMs: number | null;
-  /** 마지막 FleetUpdate 의 벽시계 시각(epoch ms) — 되감기 로컬시간 앵커. */
+  /** Wall-clock time of the last FleetUpdate (epoch ms); the local-time anchor for rewind labels. */
   wallTimeMs: number | null;
   /**
-   * 마지막 프레임의 수신 지연(ms) — 하단 상태바 `지연` (시안 AppShell, #133 B37).
-   * 프레임의 wall_time_ms 대비 수신 시각의 차라 서버·브라우저 시계 스큐를
-   * 포함하는 근사치다(같은 호스트면 정확). 음수는 0 으로 접는다.
+   * Receive latency of the last frame in ms, shown in the status bar. It is the difference between
+   * the frame's `wall_time_ms` and the receive time, so it includes clock skew between server and
+   * browser (exact on the same host). Negative values fold to 0.
    */
   latencyMs: number | null;
-  /** 통합 타임라인 — 최신이 앞(내림차순). */
+  /** Unified timeline, newest first. */
   timeline: FleetEvent[];
-  /** 진행 중 임무 — 매 프레임 서버가 보내는 전량으로 교체한다(상태이지 이벤트가 아니다). */
+  /** Missions in progress, replaced by the server's full list every frame (state, not events). */
   missions: MissionLive[];
-  /** 주문 (TASK-066 ①) — 매 프레임 전량 교체. 종료분도 잠시 함께 온다. */
+  /** Orders, replaced every frame; finished ones keep arriving for a while. */
   orders: OrderLive[];
-  /** 존 점유/예약 (B11) — 매 프레임 전량 교체. 없는 존 = 빈 존. */
+  /** Zone occupancy and reservations, replaced every frame; an absent zone is empty. */
   zones: ZoneLive[];
-  /** 충전 스테이션 상태 (B11) — 매 프레임 전량 교체. */
+  /** Charging station state, replaced every frame. */
   chargers: ChargerLive[];
   /**
-   * 상시 활성 알람 (B20 · ADR-054) — 매 프레임 전량 교체. Fleet 의
-   * `AlarmManager` 활성 집합 그대로다. 상시 활성 알람 패널의 원천이고,
-   * 타임라인 레인의 일시적 알람과 다르다(해소되면 다음 프레임에서 빠진다).
+   * Standing active alarms (ADR-054), replaced every frame: Fleet's `AlarmManager` active set as
+   * is. The source of the active alarms panel, unlike the transient alarms of the timeline lane; a
+   * resolved alarm leaves with the next frame.
    */
   alarms: AlarmLive[];
-  /** 운영자가 아직 읽지 않은 알람 수(칩 배지). */
+  /** Alarms the operator has not read yet (chip badge). */
   unreadAlarms: number;
   /**
-   * 오늘(달력일) 심각/경고/정보 카운트 — 서버 `/timeline/summary` 원천
-   * (ADR-056 S2, TASK-172). 클라 200-cap 파생 대체: 창이 시간(하루)이라
-   * 세션 내내 누적하지 않고 자정에 리셋된다. `null` = 아직 못 받음/인덱싱
-   * 미구성(503) → 패널이 200-cap 파생으로 폴백한다.
+   * Today's (calendar day) critical / warning / info counts from the server's `/timeline/summary`
+   * (ADR-056). The window is a day, so counts reset at midnight rather than accumulating over the
+   * session. `null` = not received yet or indexing not configured (503); the panel then falls back
+   * to counting the capped `timeline`.
    */
   opsCounts: OpsSeverityCounts | null;
   /**
-   * 오늘 목록의 서버 페이지드 **더 보기** 누적 (ADR-056 S2b, TASK-172). 라이브
-   * `timeline`(최근 200-cap)보다 더 뒤(오늘 자정까지)를 `/timeline/list` 로 당겨
-   * 얹은 것 — 패널 피드는 `timeline` + 이 older 를 dedup 병합해 세운다. 다 당기면
-   * 카운트=목록이 완전히 일치한다. 라이브·되감기 무관하게 오늘 창 한정.
+   * Today's list extended through server-paged **show more** (ADR-056): events older than the live
+   * `timeline` (last 200) back to midnight, pulled from `/timeline/list`. The panel feed merges
+   * `timeline` and `older` with dedup; once everything is pulled, count and list match exactly.
+   * Limited to today, live or rewinding.
    */
   opsMore: OpsMoreState;
-  /** Live Rewind (ADR-003, B11 슬라이스 2). */
+  /** Live Rewind. See ADR-042. */
   rewind: RewindState;
-  /** 선택된 필터 칩. */
+  /** Selected filter chip. */
   feedFilter: FeedFilter;
   /**
-   * 통계 칸으로 좁힌 2차 필터(로봇=로스터 상태, 알람=심각도, 임무=진행 상태).
-   * 칩을 바꾸면 의미가 달라지므로 함께 풀린다.
+   * Secondary filter from the stat cells (robots = roster status, alarms = severity, missions =
+   * progress). Its meaning depends on the chip, so switching chips clears it.
    */
   statusFilter: string | null;
-  /** 맵에서 선택한 로봇. */
+  /** Robot selected on the map. */
   selectedRobotId: string | null;
 }
 
-/** 운영현황 필터 칩 — `all` + 서버 레인 4종(System 은 all 에서만 보인다). */
+/** Operations panel filter chips: `all` plus the four server lanes (System shows only under `all`). */
 export type FeedFilter = 'all' | 'order' | 'mission' | 'robot' | 'alarm';
 
 const FILTER_CATEGORY: Record<Exclude<FeedFilter, 'all'>, EventCategory> = {
@@ -250,36 +245,34 @@ const fleetSlice = createSlice({
   name: 'fleet',
   initialState,
   reducers: {
-    /** WS FleetUpdate 수신 — livePose·상태는 갱신하고 seedPose 는 보존한다. */
+    /** Applies a WS FleetUpdate: updates livePose and status, keeps seedPose. */
     fleetUpdateReceived: {
-      // 수신 시각은 리듀서 밖에서 잰다(prepare) — 리듀서는 순수해야 한다.
+      // The receive time is taken outside the reducer (in prepare) so the reducer stays pure.
       prepare(update: FleetUpdate) {
         return { payload: update, meta: { receivedAt: Date.now() } };
       },
       reducer(state, action: PayloadAction<FleetUpdate, string, { receivedAt: number }>) {
         const { sim_time_ms, robots, events, missions } = action.payload;
         if (typeof sim_time_ms === 'number') state.simTimeMs = sim_time_ms;
-        // 구 서버 프레임엔 없을 수 있다(#119 신설 필드) — 그럼 sim 시계 폴백.
+        // Older server frames may lack it; the sim clock is the fallback.
         if (typeof action.payload.wall_time_ms === 'number' && action.payload.wall_time_ms > 0) {
           state.wallTimeMs = action.payload.wall_time_ms;
           state.latencyMs = Math.max(0, action.meta.receivedAt - action.payload.wall_time_ms);
         }
 
-      // 형태가 어긋난 프레임(robots 누락 등) 방어 — best-effort fanout 이므로 조용히 무시.
+      // Guard against malformed frames (robots missing, etc.); best-effort fanout, so ignore silently.
       if (Array.isArray(robots)) {
-        // 프레임은 등록된 로봇 **전량**이다. 빠진 로봇은 더 이상 존재하지 않으니
-        // 걷어낸다 — 남겨두면 관제 서버가 재시작해 id 가 새로 발급될 때마다
-        // 유령이 쌓여 "로봇 4대"처럼 실제와 어긋난 수를 보여준다.
-        // 수동 시드만 있는 항목은 클라 소유라 남긴다(실측이 온 적 없다).
+        // A frame lists **every** registered robot. Missing robots no longer exist and are removed;
+        // keeping them would pile up ghosts whenever a Fleet restart issues new ids, showing a wrong count.
+        // Entries with only a manual seed are client-owned and stay (no measurement ever arrived).
         const present = new Set(robots.map((r) => r.robot_id));
         const stale = state.robots.ids.filter((id) => {
           const robot = state.robots.entities[id];
           return robot?.lastFrameMs != null && !present.has(String(id));
         });
         if (stale.length > 0) robotsAdapter.removeMany(state.robots, stale);
-        // 선택은 **실제로 사라진 로봇**일 때만 푼다. "프레임에 없다"를 기준으로
-        // 삼으면 시드 전용 로봇(프레임에 없는 게 정상)을 고른 순간 다음 틱에
-        // 선택이 풀려 버린다.
+        // Drop the selection only for a robot that **actually disappeared**. Using "not in the frame"
+        // would clear it on the next tick after picking a seed-only robot, which is never in frames.
         if (state.selectedRobotId !== null && stale.includes(state.selectedRobotId)) {
           state.selectedRobotId = null;
         }
@@ -288,8 +281,8 @@ const fleetSlice = createSlice({
           state.robots,
           robots.map((r) => {
             const existing = state.robots.entities[r.robot_id];
-            // 측위 전 로봇의 x/y/theta 는 자리표시자다 (이월 A4-a) — 위치로
-            // 받으면 원점에 마커가 서고 시드가 그것에 진다.
+            // An unlocalized robot's x / y / theta are placeholders; accepting them would put a marker at
+            // the origin and let it beat the seed.
             const livePose = r.localized ? { x: r.x, y: r.y, theta: r.theta } : null;
             return {
               robotId: r.robot_id,
@@ -301,20 +294,18 @@ const fleetSlice = createSlice({
               battery: r.battery,
               velocity: typeof r.velocity === 'number' ? r.velocity : null,
               mode: r.mode,
-              // 세 축은 ③ 에서 프레임에 실렸다. `undefined` 는 **분리 이전에
-              // 녹화된 되감기 세그먼트**라는 뜻이라 null 로 눕히지 않고 그대로
-              // 둔다 — 그 구분이 모드 표식의 판별자다(`modeMark`).
+              // `undefined` marks a rewind segment recorded before the axis split and is kept rather than
+              // collapsed to null; that distinction is what `modeMark` relies on.
               runState: r.run_state ?? undefined,
               paused: r.paused ?? undefined,
               fault: r.fault ?? undefined,
               estopRelease: r.estop_release ?? null,
-              // 사용 여부도 `undefined` 를 살려 둔다 (ADR-068) — 이 필드가 생기기
-              // 전 세그먼트와 "현장이 껐다"를 가르는 것이 그 구분이다.
+              // `enabled` also keeps `undefined` (ADR-068); it separates segments recorded before the field
+              // existed from "the site disabled it".
               enabled: r.enabled ?? undefined,
               currentTask: r.current_task ?? null,
               route: Array.isArray(r.route) ? r.route : [],
-              // 궤적도 실측만 잇는다 — 자리표시자 좌표를 이으면 원점발 가짜
-              // 꼬리가 생긴다.
+              // The trail joins measured poses only; placeholder coordinates would draw a fake tail from the origin.
               trail: extendTrail(existing?.trail ?? [], livePose),
             } satisfies Robot;
           }),
@@ -325,12 +316,12 @@ const fleetSlice = createSlice({
       if (Array.isArray(action.payload.orders)) state.orders = action.payload.orders;
       if (Array.isArray(action.payload.zones)) state.zones = action.payload.zones;
       if (Array.isArray(action.payload.chargers)) state.chargers = action.payload.chargers;
-      // 상시 활성 알람 (B20). 분리 이전 되감기 프레임엔 없을 수 있어 방어한다 —
-      // 없으면 이전 프레임 값을 유지하지 않고 비운다(상태이지 이벤트가 아니다).
+      // Standing active alarms. Old rewind frames may lack the field; then the list is cleared rather
+      // than kept from the previous frame (state, not events).
       if (Array.isArray(action.payload.alarms)) state.alarms = action.payload.alarms;
 
       if (Array.isArray(events) && events.length > 0) {
-        // 최신이 앞. 한 틱 안의 이벤트는 서버가 발생 순으로 주므로 뒤집어 얹는다.
+        // Newest first. The server sends a tick's events in occurrence order, so they are reversed.
         state.timeline.unshift(...[...events].reverse());
         if (state.timeline.length > TIMELINE_LIMIT) {
           state.timeline.length = TIMELINE_LIMIT;
@@ -340,7 +331,7 @@ const fleetSlice = createSlice({
       },
     },
 
-    /** 초기 위치 지정(수동 시드) — seedPose 설정. 엔티티가 없으면 생성하며 livePose 는 건드리지 않는다. */
+    /** Sets a manual initial pose (seed); creates the entity if missing and never touches livePose. */
     seedPoseSet(state, action: PayloadAction<{ robotId: string; pose: Pose }>) {
       const { robotId, pose } = action.payload;
       const existing = state.robots.entities[robotId];
@@ -366,12 +357,11 @@ const fleetSlice = createSlice({
     },
 
     /**
-     * 수동 시드 제거. 서버가 모르는 seed-only 로봇은 남길 근거가 없으므로
-     * 엔티티째 제거한다(좀비 방지).
+     * Removes a manual seed. A seed-only robot the server does not know has no reason to remain, so
+     * the entity is removed too (no zombies).
      *
-     * 판별은 `livePose` 가 아니라 `lastFrameMs` 다 — 측위 전 로봇도 `livePose`
-     * 가 null 이라, 그걸로 가르면 서버가 아는 로봇을 지웠다가 다음 틱에 되살려
-     * 선택이 풀린다.
+     * The test is `lastFrameMs`, not `livePose`: unlocalized robots also have a null `livePose`, and
+     * judging by it would delete a known robot, recreate it on the next tick, and lose the selection.
      */
     seedPoseCleared(state, action: PayloadAction<{ robotId: string }>) {
       const { robotId } = action.payload;
@@ -386,46 +376,44 @@ const fleetSlice = createSlice({
 
     connectionStatusChanged(state, action: PayloadAction<ConnectionStatus>) {
       state.connectionStatus = action.payload;
-      // 끊긴 연결의 지연은 사실이 아니다 — 상태바가 낡은 수를 계속 말하지 않게.
+      // The latency of a dropped connection is not a fact; the status bar must not keep showing a stale value.
       if (action.payload !== 'connected') state.latencyMs = null;
     },
 
     feedFilterChanged(state, action: PayloadAction<FeedFilter>) {
       state.feedFilter = action.payload;
-      // 2차 필터는 칩마다 어휘가 다르다(로봇=상태, 알람=심각도) — 칩이 바뀌면
-      // 이전 값은 의미를 잃으므로 함께 푼다.
+      // The secondary filter's vocabulary depends on the chip (robots = status, alarms = severity), so
+      // a previous value loses its meaning when the chip changes.
       state.statusFilter = null;
-      // 알람 레인을 열었다는 것은 곧 읽었다는 뜻 — 배지는 여기서 닫힌다.
+      // Opening the alarm lane counts as reading it; the badge clears here.
       if (action.payload === 'alarm') state.unreadAlarms = 0;
     },
 
-    /** 통계 칸 클릭 — 같은 값을 다시 누르면 해제(토글). */
+    /** Stat cell click; pressing the same value again clears it. */
     statusFilterToggled(state, action: PayloadAction<string>) {
       state.statusFilter = state.statusFilter === action.payload ? null : action.payload;
     },
 
-    /** 컨트롤 바 "모두 읽음" — 배지만 닫고 타임라인은 남긴다. */
+    /** "Mark all read": clears the badge and keeps the timeline. */
     alarmsAcknowledged(state) {
       state.unreadAlarms = 0;
     },
 
-    /** 컨트롤 바 "삭제" — 타임라인 비우기(서버 스트림은 그대로). */
+    /** "Clear": empties the timeline (the server stream is untouched). */
     timelineCleared(state) {
       state.timeline = [];
       state.unreadAlarms = 0;
     },
 
     /**
-     * 접속 시 실 녹화 히스토리로 타임라인을 시드한다 (#169 이월). 접속 전에
-     * 발생한 이벤트도 심각/경고/정보 카운트와 재생바 마커에 든다 — 둘 다
-     * `timeline` 에서 파생하므로 이 한 곳이 레버다. 합성이 아니라 녹화된 실
-     * `FleetEvent` 그대로다(monitoring-timeline-axis-raw-data).
+     * Seeds the timeline with recorded history on connect, so events from before connecting also
+     * reach the severity counts and the rewind markers; both derive from `timeline`, so this is the
+     * one lever. The events are the recorded `FleetEvent`s as is, never synthesized.
      *
-     * 라이브 unshift 와 공존한다: 기존 타임라인과 병합하고 **dedup** 후
-     * (경계 중복 — 창의 최근 이벤트가 첫 라이브 프레임과 겹칠 수 있다)
-     * `sim_time_ms` 내림차순 정렬해 `TIMELINE_LIMIT` 로 자른다. 최신(라이브)이
-     * 앞에 남는다. 배지(`unreadAlarms`)는 올리지 않는다 — 접속 전 이력은 새
-     * 알림이 아니라 맥락이다.
+     * Coexists with live unshifts: merges with the current timeline, **dedups** (recent window events
+     * may overlap the first live frame), sorts by `sim_time_ms` descending and cuts to `TIMELINE_LIMIT`,
+     * so the newest (live) events stay in front. The badge (`unreadAlarms`) is not raised; history
+     * from before connecting is context, not news.
      */
     timelineSeeded(state, action: PayloadAction<FleetEvent[]>) {
       const incoming = action.payload;
@@ -439,27 +427,28 @@ const fleetSlice = createSlice({
     },
 
     /**
-     * 오늘 심각/경고/정보 카운트를 서버 집계로 갱신한다 (ADR-056 S2). `null` 이면
-     * 인덱싱 미구성(503)이라 지웠다는 뜻 — 패널이 200-cap 파생으로 폴백한다.
+     * Updates today's critical / warning / info counts from the server aggregate (ADR-056). `null`
+     * means indexing is not configured (503) and clears them; the panel falls back to counting the
+     * capped `timeline`.
      */
     opsCountsLoaded(state, action: PayloadAction<OpsSeverityCounts | null>) {
       state.opsCounts = action.payload;
     },
 
-    /** 「더 보기」 누적을 비운다 (접속·날짜 전환 시). */
+    /** Clears the "show more" pages (on connect or date change). */
     opsMoreReset(state) {
       state.opsMore = { ...initialOpsMore };
     },
 
-    /** 「더 보기」 요청 시작 — 버튼이 중복 요청을 막는다. */
+    /** Starts a "show more" request; the button prevents duplicates. */
     opsMoreLoading(state) {
       state.opsMore.loading = true;
     },
 
     /**
-     * 서버 오늘 목록 한 페이지 도착 (ADR-056 S2b). 더 오래된 이벤트를 `older` 에
-     * 덧대며 dedup(라이브 `timeline`·기존 `older` 와 겹치는 경계 제거)하고 내림차순
-     * 유지. `next_cursor` 가 없으면 오늘 목록을 다 당긴 것(카운트=목록 일치).
+     * A page of today's server list arrived (ADR-056). Appends older events to `older`, dedups
+     * against the live `timeline` and existing `older`, and keeps descending order. No `next_cursor`
+     * means today's list is fully pulled (count and list match).
      */
     opsMorePageLoaded(
       state,
@@ -478,7 +467,7 @@ const fleetSlice = createSlice({
       state.opsMore.loading = false;
     },
 
-    /** 「더 보기」 실패/미구성 — 로딩만 내리고 버튼은 그대로(재시도 가능). */
+    /** "Show more" failed or is not configured: only loading clears; the button stays for a retry. */
     opsMoreFailed(state) {
       state.opsMore.loading = false;
     },
@@ -487,7 +476,7 @@ const fleetSlice = createSlice({
       state.selectedRobotId = action.payload;
     },
 
-    // ── Live Rewind (ADR-003, B11 슬라이스 2) ────────────────────────────
+    // ── Live Rewind (ADR-042) ─────────────────────────────────────────
 
     rewindLoadStarted(state) {
       state.rewind.loading = true;
@@ -495,10 +484,9 @@ const fleetSlice = createSlice({
     },
 
     /**
-     * manifest 도착 = 진입 (ADR-042 ③ — 진입의 재료는 녹화의 **모양**이지
-     * 프레임이 아니다). 타임라인이 서고, **일시정지 상태로 우단에서 6초
-     * 물러선 자리**(또는 트랙 클릭 지점)에 선다. 프레임 창은 뒤따라 온다 —
-     * `loading` 이 그 사이를 말한다.
+     * Manifest arrived = rewind entered (ADR-042: entering needs the **shape** of the recording, not
+     * frames). The timeline stands, **paused 6 s back from the right end** (or at the clicked track
+     * point). The frame window follows; `loading` covers the gap.
      */
     rewindEntered(state, action: PayloadAction<{ fromMs: number; toMs: number; atMs?: number }>) {
       const { fromMs, toMs, atMs } = action.payload;
@@ -514,9 +502,9 @@ const fleetSlice = createSlice({
     },
 
     /**
-     * 창 적재 완료 — 재생 헤드 주변 버퍼를 통째로 교체한다. 빈 창은 오류가
-     * 아니다: 그 구간에 녹화가 없다는 사실이고(일시정지된 sim 은 프레임을
-     * 남기지 않는다), 화면은 가장 가까운 프레임으로 산다.
+     * Window loaded: replaces the buffer around the playhead wholesale. An empty window is not an
+     * error; nothing was recorded in that range (a paused sim leaves no frames), and the screen shows
+     * the nearest frame.
      */
     rewindWindowLoaded(state, action: PayloadAction<RewindWindow>) {
       const { frames, events } = action.payload;
@@ -531,11 +519,10 @@ const fleetSlice = createSlice({
     },
 
     /**
-     * 스크러빙/이벤트 마커 클릭 — 타임라인 안으로 클램프. 재생 중이었으면
-     * 계속 재생. **우단 1초 이내는 라이브로 스냅**한다(시안) — 1초 미만
-     * 과거를 "되감기 중" 상태로 두면 모드 신호만 요란하고 화면은 라이브와
-     * 같다. 버퍼 밖으로 나가는 스크럽은 여기서 막지 않는다 — 창을 채우는
-     * 것은 재생기(FleetView 프리페치 효과)의 몫이다.
+     * Scrubbing or an event marker click: clamped into the timeline, and playback continues if it was
+     * playing. **Within 1 s of the right end it snaps to live**; keeping less than a second of past in
+     * rewind mode would only make the mode signal loud while the screen equals live. Scrubbing outside
+     * the buffer is not blocked here; the player fetches the window.
      */
     rewindScrubbed(state, action: PayloadAction<number>) {
       if (state.rewind.windowEndMs === 0) return;
@@ -548,7 +535,7 @@ const fleetSlice = createSlice({
       if (state.rewind.mode === 'live') state.rewind.mode = 'paused';
     },
 
-    /** 재생/일시정지. 우단에서 재생을 누르면 처음부터가 아니라 그 자리다. */
+    /** Play / pause. Pressing play at the right end resumes there, not from the start. */
     rewindModeSet(state, action: PayloadAction<'paused' | 'playing'>) {
       if (state.rewind.windowEndMs === 0) return;
       state.rewind.mode = action.payload;
@@ -559,9 +546,8 @@ const fleetSlice = createSlice({
     },
 
     /**
-     * 재생 틱 — 경과한 실시간(ms)에 배속을 곱해 전진. **우단 도달 = 자동
-     * 라이브 복귀**(시안): 재생이 "지금"을 따라잡았다는 뜻이고, 그 순간의
-     * 최신 프레임은 라이브가 이미 들고 있다.
+     * Playback tick: advances by elapsed real time (ms) times speed. **Reaching the right end returns
+     * to live automatically**: playback caught up with "now", and live already holds the latest frame.
      */
     rewindAdvanced(state, action: PayloadAction<number>) {
       if (state.rewind.mode !== 'playing') return;
@@ -573,12 +559,12 @@ const fleetSlice = createSlice({
       }
     },
 
-    /** 라이브 복귀 — 창을 버리고 표시 원천을 팬아웃으로 되돌린다. */
+    /** Returns to live: drops the window and switches the display source back to the fanout. */
     rewindExited(state) {
       resetRewind(state);
     },
 
-    /** 타임라인 이벤트 마커 표시/숨김 (#119 Master 지시). */
+    /** Shows or hides timeline event markers. */
     rewindEventMarksToggled(state) {
       state.rewind.showEventMarks = !state.rewind.showEventMarks;
     },
@@ -615,8 +601,8 @@ export const {
 
 export default fleetSlice.reducer;
 
-// --- 셀렉터 ---------------------------------------------------------------
-// RootState 순환 참조를 피하려 fleet 슬라이스만 아는 최소 형태로 정의한다.
+// --- Selectors ---------------------------------------------------------------
+// A minimal shape that knows only the fleet slice, avoiding a circular RootState reference.
 
 type FleetSliceRoot = { fleet: FleetState };
 
@@ -625,8 +611,8 @@ export const robotsSelectors = robotsAdapter.getSelectors(
 );
 
 /**
- * 되감기 중 화면이 읽을 프레임 — `live` 모드면 null (표시 원천 = 팬아웃).
- * 셀렉터로 파생하므로 재생 틱마다 프레임을 store 에 복사하지 않는다.
+ * Frame the screen reads during rewind; null in `live` mode (the display source is the fanout).
+ * Derived by a selector so playback ticks never copy frames into the store.
  */
 export function rewindFrame(state: FleetSliceRoot): RewindFrame | null {
   const { rewind } = state.fleet;
@@ -634,32 +620,32 @@ export function rewindFrame(state: FleetSliceRoot): RewindFrame | null {
   return frameAt(rewind.frames, rewind.playheadMs);
 }
 
-/** 표시 위치 — 실측 우선, 없으면 수동 시드. (핵심 우선순위 규칙) */
+/** Displayed pose: measured first, otherwise the manual seed. */
 export function displayPose(robot: Robot): Pose | null {
   return robot.livePose ?? robot.seedPose;
 }
 
-/** 표시 위치의 출처. */
+/** Where the displayed pose comes from. */
 export function poseSource(robot: Robot): PoseSource {
   if (robot.livePose) return 'live';
   if (robot.seedPose) return 'seed';
   return 'unknown';
 }
 
-/** 화면에 쓰는 로봇 이름 — serial 우선, 없으면 runtime id 앞 8자. */
+/** Robot display name: serial first, otherwise the first 8 characters of the runtime id. */
 export function robotLabel(robot: Pick<Robot, 'robotId' | 'serialNumber'>): string {
   return robot.serialNumber ?? robot.robotId.slice(0, 8);
 }
 
-/** 배터리 잔량(%) → 색 등급. 모르면 정상으로 둔다(없는 위험을 만들지 않는다). */
+/** Battery percent to tone; unknown counts as fine (no invented danger). */
 export function batteryTone(percent: number | null): 'success' | 'warning' | 'error' {
   if (percent === null || percent >= 40) return 'success';
   return percent >= 20 ? 'warning' : 'error';
 }
 
 /**
- * 알람 심각도 묶음 — 서버는 발원지 어휘 그대로(`Emergency`/`Critical`/
- * `Warning`/…)를 보내고, 운영자가 고르는 것은 세 단계다.
+ * Alarm severity bucket: the server sends the origin's vocabulary (`Emergency`, `Critical`,
+ * `Warning`, ...), while the operator filters by three levels.
  */
 export type Severity = 'critical' | 'warning' | 'info';
 
@@ -671,17 +657,17 @@ export function severityOf(event: FleetEvent): Severity {
 }
 
 /**
- * 상시 활성 알람 (B20 · ADR-054) — 상시 활성 알람 패널의 원천. 타임라인
- * 레인의 일시적 알람과 다른 축이다(해소되면 다음 프레임에서 빠진다).
+ * Standing active alarms (ADR-054), the source of the active alarms panel. A different axis
+ * from the transient alarms of the timeline lane; a resolved alarm leaves with the next frame.
  */
 export function selectActiveAlarms(state: FleetSliceRoot): AlarmLive[] {
   return state.fleet.alarms;
 }
 
 /**
- * 알람 등급 서열 (`AlarmGrade`) — 높을수록 급하다. 패널·로스터가 높은 순으로
- * 세울 때 쓴다. 서버 발원 어휘 그대로이고, 모르는 값은 최하(0)로 둔다.
- * `Critical` 이 `Emergency` 보다 위다(정비 필요 · 자동복구 불가, ADR-054).
+ * Alarm grade rank (`AlarmGrade`); higher is more urgent, used to order alarms from the top.
+ * The server's vocabulary as is; unknown values rank lowest (0). `Critical` ranks above `Emergency`
+ * (maintenance needed, no automatic recovery; ADR-054).
  */
 export function alarmGradeRank(grade: string | null | undefined): number {
   switch (grade) {
@@ -696,32 +682,32 @@ export function alarmGradeRank(grade: string | null | undefined): number {
     case 'Caution':
       return 1;
     default:
-      return 0; // None · undefined · 미지 값
+      return 0; // None, undefined or unknown
   }
 }
 
-/** 임무 진행 상태 묶음 — 서버 `state` 이름을 두 갈래로 접는다. */
+/** Folds the server's mission `state` names into active or not. */
 export function missionIsActive(mission: MissionLive): boolean {
   return mission.state.toLowerCase().startsWith('running');
 }
 
-/** 아직 끝나지 않은 주문 — 운영현황이 세는 대상. */
+/** Orders not finished yet, which the operations panel counts. */
 export function orderIsOpen(order: OrderLive): boolean {
   const state = order.state.toLowerCase();
   return state === 'received' || state === 'processing';
 }
 
 /**
- * 임무가 붙었는가 = "배정됨". `Received` 는 접수됐지만 아직 임무가 없는 상태라
- * "미배정"이다 — 두 칸의 뜻이 서버 상태와 1:1 이므로 클라가 따로 추론하지 않는다.
+ * Whether missions are attached = "assigned". `Received` is admitted but has no mission yet, so
+ * it is "unassigned"; both map 1:1 to server states and the client infers nothing.
  */
 export function orderIsAssigned(order: OrderLive): boolean {
   return order.state.toLowerCase() === 'processing';
 }
 
 /**
- * 선택된 칩(+ 통계 칸으로 좁힌 2차 필터)이 통과시키는 이벤트만.
- * `all` 은 System 까지 포함한다.
+ * Events passing the selected chip (and the secondary filter from the stat cells). `all` also
+ * includes System.
  */
 export function filterTimeline(
   timeline: FleetEvent[],
@@ -734,15 +720,15 @@ export function filterTimeline(
   return lane;
 }
 
-/** 로스터에 남길 로봇 — 통계 칸으로 상태를 좁혔으면 그 상태만. */
+/** Robots kept in the roster: only the chosen status when a stat cell narrowed it. */
 export function filterRoster(robots: Robot[], statusFilter: string | null): Robot[] {
   if (!statusFilter) return robots;
   return robots.filter((robot) => robot.status === statusFilter);
 }
 
 /**
- * 딥링크(`/fleet?robot=<값>`) 대상 찾기 — 기준정보에서 넘어오면 serial,
- * 관제 내부 링크면 runtime id 라서 **둘 다** 받는다(B3).
+ * Resolves a deep link target (`/fleet?robot=<value>`): links from master data carry the serial,
+ * links inside monitoring the runtime id, so **both** are accepted.
  */
 export function matchRobot(robots: Robot[], key: string | null): Robot | null {
   if (!key) return null;

@@ -46,14 +46,14 @@ import type { OpsSeverityCounts } from './fleetOpsHistory';
 import type { AlarmLive, FleetEvent, MissionLive, OrderLive, Robot, RobotStatus } from './fleetTypes';
 import { STATUS_TONE, alarmGradeMark, modeIsTrustworthy, modeMark, type ModeMark } from './robotStatus';
 
-/** 칩 순서 — ui_spec §3.2.2 (전체 · 주문 · 임무 · 로봇 · 알람). */
+/** Chip order: all, orders, missions, robots, alarms. */
 const FILTERS: FeedFilter[] = ['all', 'order', 'mission', 'robot', 'alarm'];
 
 /**
- * 컨트롤 바 주 액션은 **칩마다 다르다**(시안 `CONTROL_LABEL`).
- * 전체를 보는 중에 "임무 추가"가 떠 있으면 지금 목록과 액션이 어긋난다.
+ * The control bar's primary action **differs per chip**; an "add mission" button while viewing
+ * everything would not match the list.
  */
-// `as const` — i18n 키 타입이 리터럴로 좁혀져야 `t()` 가 받는다.
+// `as const` narrows the i18n keys to literals so `t()` accepts them.
 const PRIMARY_ACTION = {
   all: { key: 'control.addItem', icon: 'add' },
   order: { key: 'control.addOrder', icon: 'add' },
@@ -63,13 +63,11 @@ const PRIMARY_ACTION = {
 } as const satisfies Record<FeedFilter, { key: string; icon: 'add' | 'check' }>;
 
 /**
- * 더 보기(⋯) 메뉴에 담을 수 있는 것 — **실행 경로가 있는 것만**이다.
+ * What the more (⋯) menu may hold: **only actions with an execution path**.
  *
- * 시안은 탭마다 3개를 채웠지만 관제에서 fleet 으로 가는 길은 `/ws`·`/rewind`
- * **읽기 둘뿐**이고 명령은 전부 gRPC 라 브라우저가 닿지 못한다(#122 실사).
- * 주문 일괄 배정·우선순위 재정렬·로봇 일괄 정지·충전 도크 복귀는 계약 자체가
- * 없고, 임무 일괄 취소는 gRPC 에만 있다. 누르면 아무 일도 안 나는 항목은
- * 메뉴를 장식으로 만들기 때문에 담지 않는다.
+ * Bulk order assignment, reprioritizing, bulk robot stop and return-to-dock have no contract, and
+ * bulk mission cancel exists only over gRPC, which the browser cannot reach. Items that do nothing
+ * when pressed would turn the menu into decoration, so they are left out.
  */
 const MENU_LABEL = {
   markAllRead: 'control.markAllRead',
@@ -79,12 +77,12 @@ const MENU_LABEL = {
 
 type MenuKey = keyof typeof MENU_LABEL;
 
-/** 통계 행 한 칸 — 숫자이자 필터다(시안: "통계 행 = 필터"). */
+/** One stat cell: a number that is also a filter. */
 interface Stat {
   key: string;
   label: string;
   value: number;
-  /** `chip` = 그 레인으로 이동 / `status` = 2차 필터 토글 / null = 표시만. */
+  /** `chip` = jump to that lane, `status` = toggle the secondary filter, null = display only. */
   action: { kind: 'chip'; to: FeedFilter } | { kind: 'status'; value: string } | null;
   tone?: 'default' | 'primary' | 'success' | 'warning' | 'error' | 'muted';
 }
@@ -92,41 +90,41 @@ interface Stat {
 export interface OperationsPanelProps {
   filter: FeedFilter;
   onFilterChange: (filter: FeedFilter) => void;
-  /** 통계 칸으로 좁힌 2차 필터(로봇=상태, 알람=심각도, 임무=진행). */
+  /** Secondary filter from the stat cells (robots = status, alarms = severity, missions = progress). */
   statusFilter: string | null;
   onStatusFilterToggle: (value: string) => void;
-  /** 선택된 칩 + 2차 필터가 통과시킨 이벤트(최신순). */
+  /** Events passing the selected chip and secondary filter, newest first. */
   events: FleetEvent[];
-  /** 전체 타임라인 — 통계 행이 레인별 건수를 셀 때 쓴다. */
+  /** The whole timeline, for per-lane counts in the stat row. */
   allEvents: FleetEvent[];
-  /** 2차 필터가 통과시킨 로봇. */
+  /** Robots passing the secondary filter. */
   robots: Robot[];
-  /** 전체 로봇 — 통계 행의 상태 분포용. */
+  /** All robots, for the status distribution in the stat row. */
   allRobots: Robot[];
   missions: MissionLive[];
-  /** 주문 (TASK-066 ①) — 주문 탭 stats 의 원천. */
+  /** Orders, the source of the order tab's stats. */
   orders: OrderLive[];
   /**
-   * 상시 활성 알람 (B20 · ADR-054) — 알람 탭 「활성」 필터의 원천. 심각/경고/정보
-   * 셋은 일시적 타임라인 이벤트를 심각도로 거르지만, 「활성」은 이 상시 집합
-   * (해소될 때까지 서 있는 로봇 fault)을 그대로 든다 — "지금 무엇이 켜져 있나".
+   * Standing active alarms (ADR-054), the source of the alarm tab's "active" filter. Critical,
+   * warning and info filter transient timeline events by severity, while "active" shows this standing
+   * set (robot faults that stay until resolved): what is on right now.
    */
   activeAlarms: AlarmLive[];
   /**
-   * 오늘(달력일) 심각/경고/정보 카운트 — 서버 `/timeline/summary` 원천
-   * (ADR-056 S2). 있으면 칩이 이걸 쓴다(세션 내내 누적 안 함·자정 리셋).
-   * `null` = 못 받음/인덱싱 미구성/되감기 중 → `allEvents`(200-cap) 파생으로
-   * 폴백. `active`(상시 집합)는 이 값과 무관하게 늘 라이브다.
+   * Today's (calendar day) critical / warning / info counts from the server's `/timeline/summary`
+   * (ADR-056). When present the chips use them (no accumulation over the session, reset at midnight).
+   * `null` = not received, indexing not configured, or rewinding; the counts then fall back to
+   * `allEvents` (the capped buffer). "Active" (the standing set) is always live regardless.
    */
   severityCounts?: OpsSeverityCounts | null;
   /**
-   * 오늘 목록 「더 보기」 (ADR-056 S2b) — 서버에서 더 오래된 오늘 이벤트를 당긴다.
-   * `undefined`(되감기 등)면 버튼을 숨긴다. `moreAvailable` 이 false 면 다 당긴 것.
+   * "Show more" for today's list (ADR-056): pulls older events of today from the server. Hidden when
+   * `undefined` (during rewind, for example); `moreAvailable` false means everything is pulled.
    */
   onLoadMore?: () => void;
   moreAvailable?: boolean;
   moreLoading?: boolean;
-  /** 표시 시점(sim ms) — 활성 알람의 경과 시간 계산(라이브=최신, 되감기=재생 시각). */
+  /** Display time in sim ms for active alarm elapsed times (live = latest, rewind = playhead). */
   nowMs: number | null;
   unreadAlarms: number;
   selectedRobotId: string | null;
@@ -134,33 +132,33 @@ export interface OperationsPanelProps {
   onAcknowledge: () => void;
   onClear: () => void;
   /**
-   * [+ 주문 추가] — 전체·주문 탭의 주 액션이 SW 업데이트 주문 다이얼로그를 연다
-   * (이월 B11, TASK-064 ④-d). 없으면 그 버튼은 비활성으로 남는다.
+   * "Add order": the primary action of the all and order tabs opens the order dialog. Without it
+   * that button stays disabled.
    */
   onAddOrder?: () => void;
-  /** 접힘 상태 — 맵에 자리를 내주는 표준 관용구(#122 Master 지시, 미니맵 A6 와 같은 방식). */
+  /** Collapsed state, which yields the space to the map. */
   collapsed: boolean;
   onToggleCollapse: () => void;
   /**
-   * 되감기 재생 시각(`h:mm:ss`) — null 이면 라이브. 패널의 모든 값이 이 시점
-   * 것임을 헤더에서 말한다 (B11 슬라이스 2, 시안 §과거 표시).
+   * Rewind playhead label (`h:mm:ss`); null when live. The header states that every value in the
+   * panel belongs to that moment.
    */
   rewindAt?: string | null;
-  /** 재생 시점 이후에 이미 기록된 이벤트 수 — hidden-ahead 배너의 숫자. */
+  /** Events already recorded after the playhead; the number in the hidden-ahead banner. */
   hiddenAhead?: number;
-  /** sim 시각 → 벽시계(epoch ms). 타임라인의 "언제"를 로컬시간으로 (#119). */
+  /** Converts sim time to wall-clock epoch ms, so the timeline shows local time. */
   toWall?: (simMs: number) => number | null;
 }
 
 /**
- * 운영 현황 통합 패널 (ui_spec §3.2.2, 시안 `AppShell` 운영현황).
+ * Unified operations panel.
  *
- * 로봇 필터만 **로스터**(현재 상태 목록)로 전환되고 나머지는 타임라인이다 —
- * "로봇은 이벤트가 아니라 상태"라서, 로봇을 시간축에 늘어놓으면 같은 로봇이
- * 수십 줄로 번지고 정작 지금 어떤지는 읽을 수 없다.
+ * Only the robot filter switches to the **roster** (a list of current state); the others are
+ * timelines. Robots are state, not events: laid out on a time axis, one robot would spread over
+ * dozens of rows and its current state would be unreadable.
  *
- * 칩 하나를 고르면 **세 곳이 함께 바뀐다**: 피드의 내용, 통계 행의 구성, 그리고
- * 컨트롤 바의 주 액션. 셋 중 하나라도 고정이면 화면이 서로 다른 말을 한다.
+ * Choosing a chip changes **three things together**: the feed content, the stat row, and the
+ * control bar's primary action. If any of them stayed fixed the screen would contradict itself.
  */
 export default function OperationsPanel({
   filter,
@@ -195,7 +193,7 @@ export default function OperationsPanel({
 
   const isRoster = filter === 'robot';
 
-  // 타임라인 한 줄 메시지의 재료 (#119) — "누가"는 로스터의 serial 로 푼다.
+  // Material for one-line timeline messages: "who" resolves through the roster's serial.
   const robotName = useMemo(() => {
     const names = new Map(allRobots.map((r) => [r.robotId, r.serialNumber]));
     return (robotId: string) => names.get(robotId) ?? null;
@@ -223,20 +221,19 @@ export default function OperationsPanel({
           { key: 'Offline', label: t('stats.offline'), value: byStatus('Offline'), action: { kind: 'status', value: 'Offline' }, tone: 'muted' },
         ];
       case 'alarm': {
-        // 심각/경고/정보 셋은 일시적 타임라인 알람 이벤트를 심각도로 센다.
-        // 「활성」은 다른 축이다 — 상시 활성 집합(해소까지 서 있는 로봇 fault)의
-        // 건수이고, 톤은 그중 최고 등급을 따른다(적 > 황 > 없음).
+        // Critical, warning and info count transient timeline alarm events by severity. "Active" is a
+        // different axis: the count of the standing set (robot faults that stay until resolved), toned by
+        // its highest grade (red > yellow > none).
         const activeTone: Stat['tone'] = activeAlarms.some((a) => alarmGradeMark(a.grade)?.tone === 'error')
           ? 'error'
           : activeAlarms.some((a) => alarmGradeMark(a.grade)?.tone === 'warning')
             ? 'warning'
             : 'muted';
-        // 심각/경고/정보는 **오늘(달력일) 알람 이벤트**를 심각도로 센다. 원천은
-        // 서버 `/timeline/summary`(ADR-056 S2) — 창이 시간이라 세션 내내 누적하지
-        // 않고 자정에 리셋된다. 서버 카운트가 없으면(못 받음·인덱싱 미구성·되감기)
-        // `allEvents`(200-cap 최근 버퍼)에서 파생한다. **목록의 서버 페이징(더 보기)
-        // 은 S2b** — 그때까지 클릭 목록은 최근 버퍼를 심각도로 거른다. 활성만 상시
-        // 집합(지금 켜진 것)이라 이 축과 무관하다.
+        // Critical, warning and info count **today's alarm events** by severity, sourced from the
+        // server's `/timeline/summary` (ADR-056); the window is time-based, so counts reset at midnight
+        // instead of accumulating. Without server counts (not received, indexing not configured, rewinding)
+        // they derive from `allEvents`, the capped recent buffer. "Active" is the standing set and
+        // unaffected.
         const derived = (sev: Severity) =>
           allEvents.filter((e) => e.category === 'Alarm' && severityOf(e) === sev).length;
         const sevCount = (sev: Severity) => severityCounts?.[sev] ?? derived(sev);
@@ -253,8 +250,7 @@ export default function OperationsPanel({
           { key: 'queued', label: t('stats.waiting'), value: missions.filter((m) => !missionIsActive(m)).length, action: null, tone: 'muted' },
         ];
       case 'order': {
-        // 배정됨 = 임무가 붙은 주문(`Processing`) · 미배정 = 접수만 된 것(`Received`).
-        // #121·#122 의 `*` 는 여기서 걷혔다 — 주문 축이 실데이터를 갖는다(TASK-066 ①).
+        // Assigned = orders with missions (`Processing`); unassigned = only received (`Received`).
         const open = orders.filter(orderIsOpen);
         return [
           { key: 'assigned', label: t('stats.assigned'), value: open.filter(orderIsAssigned).length, action: null, tone: 'success' },
@@ -272,29 +268,27 @@ export default function OperationsPanel({
   }, [filter, allEvents, allRobots, missions, orders, activeAlarms, severityCounts, t]);
 
   const primary = PRIMARY_ACTION[filter];
-  // 전체·주문 탭의 주 액션은 SW 업데이트 주문 다이얼로그를 연다 — 콘솔이 주문을
-  // 낼 길이 생겼다(Fleet `POST /orders`, TASK-064 ④-d). 알람은 여전히 markAllRead.
-  // 임무·로봇 추가는 비활성으로 남아 "여기가 작업 명령의 홈"이라는 배치 결정
-  // (#084 §7.1)을 화면에 남긴다 — **다만 이유를 말한다**(규칙 18). 꺼진 버튼은
-  // 「곧 되는 것」처럼 읽히고, 이 둘은 그런 자리가 아니다: 임무는 주문이 만드는
-  // 것이고(Fleet 이 분해한다 — 사람이 넣을 라우트가 계약에 없다), 로봇 등록은
-  // 기준정보가 소유한다.
+  // The primary action of the all and order tabs opens the order dialog (Fleet `POST /orders`);
+  // the alarm tab's is mark-all-read. Adding missions or robots stays disabled but **says why**: a
+  // disabled button reads as "coming soon", which these are not. Missions come from orders (Fleet
+  // decomposes them; the contract has no route for a person to enter), and robot registration
+  // belongs to master data.
   const opensOrder = (filter === 'order' || filter === 'all') && onAddOrder !== undefined;
   const primaryEnabled = (filter === 'alarm' && unreadAlarms > 0) || opensOrder;
   const onPrimary = filter === 'alarm' ? onAcknowledge : opensOrder ? onAddOrder : undefined;
-  /** 꺼진 이유 — 상태가 아니라 **그 길이 여기에 없다**는 사실이다. */
+  /** Why it is disabled: not a state, but the fact that this path does not exist here. */
   const primaryWhy =
     filter === 'mission' ? t('control.addMissionWhy') : filter === 'robot' ? t('control.registerRobotWhy') : null;
 
-  // 더 보기(⋯) 메뉴 — 담는 기준은 `MENU_LABEL` 주석.
+  // The more (⋯) menu; see `MENU_LABEL` for what it may hold.
   const [menuAnchor, setMenuAnchor] = useState<HTMLElement | null>(null);
   const closeMenu = useCallback(() => setMenuAnchor(null), []);
 
   const exportVisible = useCallback(() => {
     const csv = isRoster
       ? toCsv(
-          // 세 축이 갈렸으므로 내보내기도 갈린다 — 한 칸에 묶어 내보내면 받는
-          // 쪽에서 다시 파싱하게 되고, 그게 이 Task 가 고친 접힘이다.
+          // The roster export writes each axis to its own column; one combined cell would force the
+          // receiver to parse it again.
           [
             t('export.serial'),
             t('export.status'),
@@ -329,7 +323,7 @@ export default function OperationsPanel({
 
   const menuItems = useMemo(() => {
     const items: Array<{ key: MenuKey; onClick: () => void; disabled?: boolean }> = [];
-    // 알람 탭에서는 주 버튼이 이미 이 일을 한다 — 같은 화면에 두 개 두지 않는다.
+    // On the alarm tab the primary button already does this; no duplicate on the same screen.
     if (filter !== 'alarm' && unreadAlarms > 0) {
       items.push({ key: 'markAllRead', onClick: () => { onAcknowledge(); closeMenu(); } });
     }
@@ -338,7 +332,7 @@ export default function OperationsPanel({
       onClick: exportVisible,
       disabled: (isRoster ? robots.length : events.length) === 0,
     });
-    // 로스터는 서버가 매 틱 다시 보내는 현재 상태라 "비울" 대상이 아니다.
+    // The roster is current state the server resends every tick, not something to clear.
     if (!isRoster) {
       items.push({
         key: 'clearFeed',
@@ -349,8 +343,8 @@ export default function OperationsPanel({
     return items;
   }, [filter, unreadAlarms, isRoster, robots.length, events.length, allEvents.length, onAcknowledge, onClear, exportVisible, closeMenu]);
 
-  // 접힌 패널 — 맵이 자리를 가져간다. 세로 레일이 알람 배지와 되감기 여부를
-  // 계속 말하므로, 접어 두었다는 이유로 놓치는 신호가 없다(시안).
+  // Collapsed panel: the map takes the space. The vertical rail keeps showing the alarm badge
+  // and whether rewind is active, so collapsing hides no signal.
   if (collapsed) {
     return (
       <Stack
@@ -415,14 +409,14 @@ export default function OperationsPanel({
   }
 
   return (
-    // 이름 붙은 region — 관제 화면에는 로봇 목록이 초기 위치 패널에도 있어,
-    // 이름이 없으면 "어느 목록의 빈 상태인가"를 가릴 수 없다.
+    // A named region: the monitoring screen has another robot list (the initial pose panel), and
+    // without a name an empty state could not be attributed to its list.
     <Stack
       component="section"
       aria-label={t('ops.title')}
       sx={{ height: '100%', minHeight: 0 }}
     >
-      {/* 헤드 */}
+      {/* Head */}
       <Stack
         direction="row"
         alignItems="center"
@@ -431,9 +425,10 @@ export default function OperationsPanel({
         sx={{ px: 2, pt: 1.75, pb: 1.25, flex: 'none' }}
       >
         <Typography sx={{ fontSize: fs.panelTitle, fontWeight: 700 }}>{t('ops.title')}</Typography>
-        {/* 라이브일 때는 아무 표기도 하지 않는다 — 하단 상태바가 이미 연결을
-            말하고, 관제의 기본 상태를 굳이 이름 붙이면 소음이다(#122 Master
-            지시). 되감기일 때만, 지금 보는 값이 언제 것인지 말한다. */}
+        {/*
+         * Nothing is shown while live: the status bar already states the connection, and naming the
+         * default state is noise. Only during rewind does it say when the values are from.
+         */}
         {rewindAt && (
           <Stack direction="row" alignItems="center" spacing={0.6}>
             <Box sx={{ width: 6, height: 6, borderRadius: '50%', bgcolor: 'probe.fillWarning' }} />
@@ -456,7 +451,7 @@ export default function OperationsPanel({
         </IconButton>
       </Stack>
 
-      {/* 필터 칩 */}
+      {/* Filter chips */}
       <Stack
         direction="row"
         sx={{ px: 2, pb: 1.5, gap: 0.75, flexWrap: 'wrap', flex: 'none' }}
@@ -471,7 +466,7 @@ export default function OperationsPanel({
               onClick={() => onFilterChange(key)}
             />
           );
-          // 미읽음 배지는 알람 칩에만 — 다른 칩에 붙으면 무엇이 몇 건인지 흐려진다.
+          // The unread badge sits on the alarm chip only; elsewhere it would blur what is counted.
           return key === 'alarm' && unreadAlarms > 0 ? (
             <Badge key={key} badgeContent={unreadAlarms} color="error" overlap="circular">
               {chip}
@@ -482,7 +477,7 @@ export default function OperationsPanel({
         })}
       </Stack>
 
-      {/* 통계 행 — 칸마다 필터다(시안: 클릭 가능 + 선택 강조) */}
+      {/* Stat row; every cell is a filter (clickable, with selection highlight). */}
       <Box
         sx={{
           display: 'grid',
@@ -513,8 +508,10 @@ export default function OperationsPanel({
         ))}
       </Box>
 
-      {/* hidden-ahead 배너 (시안) — 되감기 중, 재생 시점 이후 이벤트가 있을 때만.
-          피드가 짧아진 이유를 화면이 말하지 않으면 "이벤트가 사라졌다"로 읽힌다. */}
+      {/*
+       * Hidden-ahead banner, only during rewind when events exist after the playhead. Without it a
+       * shorter feed would read as "events vanished".
+       */}
       {rewindAt && hiddenAhead > 0 && (
         <Stack
           data-hidden-ahead
@@ -540,7 +537,7 @@ export default function OperationsPanel({
         </Stack>
       )}
 
-      {/* 피드 — 로봇이면 로스터, 알람 탭의 「활성」이면 상시 활성 알람, 아니면 타임라인 */}
+      {/* Feed: roster for robots, standing alarms for "active", otherwise the timeline. */}
       <Box sx={{ flex: 1, minHeight: 0, overflowY: 'auto', px: 2, py: 1.5 }}>
         {isRoster ? (
           <RobotRoster
@@ -559,8 +556,10 @@ export default function OperationsPanel({
         ) : (
           <>
             <Timeline events={events} robotName={robotName} timeOf={timeOf} />
-            {/* 오늘 목록 「더 보기」 (ADR-056 S2b) — 서버에서 더 오래된 오늘
-                이벤트를 당긴다. 다 당기면 사라지고, 그때 카운트=목록이 맞는다. */}
+            {/*
+             * "Show more" for today's list (ADR-056): pulls older events of today from the server. It
+             * disappears once everything is pulled, and count and list then match.
+             */}
             {onLoadMore && moreAvailable && (
               <Box sx={{ display: 'flex', justifyContent: 'center', pt: 1 }}>
                 <Button
@@ -577,15 +576,15 @@ export default function OperationsPanel({
         )}
       </Box>
 
-      {/* 컨트롤 바 — 주 액션은 칩을 따라간다 */}
+      {/* Control bar; the primary action follows the chip. */}
       <Stack
         direction="row"
         alignItems="center"
         spacing={1}
         sx={{ px: 2, py: 1.25, borderTop: '1px solid', borderColor: 'divider', flex: 'none' }}
       >
-        {/* 꺼진 버튼은 포인터 이벤트를 받지 않으므로 툴팁은 감싼 `span` 이 든다. */}
-        {/* 이 버튼은 패널 맨 아래라 아래로 뜨면 창 밖으로 밀린다 — 위로 세운다. */}
+        {/* Disabled buttons receive no pointer events, so the wrapping `span` carries the tooltip. */}
+        {/* At the panel's bottom a downward tooltip would leave the window, so it opens upward. */}
         <Tooltip placement="top" title={!primaryEnabled && primaryWhy ? primaryWhy : ''}>
           <Box component="span" sx={{ flex: 1, display: 'flex' }}>
             <Button
@@ -635,7 +634,7 @@ export default function OperationsPanel({
   );
 }
 
-/** 경과 시간 `m:ss` — nowMs 나 raised_at 이 없거나 음수면 「—」. */
+/** Elapsed time as `m:ss`; `—` when nowMs or raised_at is missing or the difference is negative. */
 function formatElapsed(nowMs: number | null, raisedAtMs: number): string {
   if (nowMs === null) return '—';
   const secs = Math.floor((nowMs - raisedAtMs) / 1000);
@@ -646,14 +645,14 @@ function formatElapsed(nowMs: number | null, raisedAtMs: number): string {
 }
 
 /**
- * 상시 활성 알람 목록 (B20 · ADR-054) — 알람 탭 「활성」 필터가 그린다.
+ * Standing active alarm list (ADR-054), drawn by the alarm tab's "active" filter.
  *
- * 심각/경고/정보 셋과 **데이터 원천이 다른 게 요점**이다: 셋은 일시적 타임라인
- * 이벤트를 심각도로 거르고("무슨 일이 있었나"), 이 목록은 `FleetUpdate.alarms`
- * (해소될 때까지 서 있는 로봇 fault)를 든다("지금 무엇이 켜져 있나").
+ * The point is the **different data source**: critical / warning / info filter transient timeline
+ * events by severity ("what happened"), while this list shows `FleetUpdate.alarms` (robot faults
+ * that stay until resolved: "what is on now").
  *
- * ack 없음 — 누르는 「확인」도 지우는 X 도 없다. 알람은 조건이 해소되면 다음
- * 프레임에서 스스로 빠진다. 행 클릭은 그 로봇 선택뿐(맵·로스터가 함께 따라간다).
+ * No acknowledgement: there is no confirm button and no X. An alarm leaves by itself in the next
+ * frame once its condition clears. Clicking a row only selects that robot (map and roster follow).
  */
 function ActiveAlarmList({
   alarms,
@@ -671,7 +670,7 @@ function ActiveAlarmList({
   const { t } = useTranslation('fleet');
   const theme = useTheme();
 
-  // 정렬 = 등급 높은 순 → 오래된 순(같은 등급이면 먼저 뜬 것이 위).
+  // Order: highest grade first, then oldest first (earlier raised on top within a grade).
   const sorted = useMemo(
     () =>
       [...alarms].sort(
@@ -690,10 +689,11 @@ function ActiveAlarmList({
     <Stack spacing={0.75} role="list" aria-label={t('stats.active')}>
       {sorted.map((alarm, i) => {
         const mark = alarmGradeMark(alarm.grade);
-        // 모르는 등급이면 중립으로 — 색은 tone 이, 뜻은 등급 글자가 진다.
+        // Unknown grades stay neutral; color comes from the tone, meaning from the grade text.
         const color = mark ? theme.palette[mark.tone].main : theme.palette.text.disabled;
-        // 흑백에서도 다섯 단계가 갈리게 채움/테두리/링(시안): 주의·위험=테두리,
-        // 경고·비상=채움, 치명=채움+외곽 링. 색(황/적)은 tone 이 따로 진다.
+        // Fill, outline and ring keep the five grades apart even in greyscale: caution and danger =
+        // outline, warning and emergency = fill, critical = fill plus an outer ring. Color (yellow / red)
+        // comes from the tone separately.
         const filled = alarm.grade === 'Warning' || alarm.grade === 'Emergency' || alarm.grade === 'Critical';
         const ring = alarm.grade === 'Critical';
         const label = mark ? t(mark.labelKey) : alarm.grade;
@@ -716,7 +716,7 @@ function ActiveAlarmList({
               '&:hover': { bgcolor: selected ? undefined : 'action.hover' },
             }}
           >
-            {/* 윗줄 = 얼마나 급한가(등급) · 어느 로봇 · 내가 가야 하나(recovery) · 경과 */}
+            {/* Top line: grade, robot, whether someone must go (recovery), elapsed time */}
             <Stack direction="row" spacing={0.75} alignItems="center" sx={{ minWidth: 0 }}>
               <Box
                 component="span"
@@ -740,8 +740,10 @@ function ActiveAlarmList({
               <Typography noWrap sx={{ fontSize: fs.label, fontWeight: 600, minWidth: 0 }}>
                 {name}
               </Typography>
-              {/* recovery 는 행동을 부르는 칸이라 갈라 그린다(시안):
-                  Manual = 테두리 알약(눈에 걸린다) · Auto = 조용한 회색 글자 · None = 없음 */}
+              {/*
+               * Recovery calls for action, so it is drawn distinctly: Manual = outlined pill (catches the
+               * eye), Auto = quiet grey text, None = nothing.
+               */}
               {alarm.recovery === 'Manual' && (
                 <Box
                   component="span"
@@ -772,7 +774,7 @@ function ActiveAlarmList({
                 {formatElapsed(nowMs, alarm.raised_at_ms)}
               </Typography>
             </Stack>
-            {/* 아랫줄 = 사람이 읽는 사유 */}
+            {/* Bottom line: the human-readable reason */}
             <Typography sx={{ fontSize: fs.help, color: 'text.secondary' }}>{alarm.message}</Typography>
           </Stack>
         );
@@ -840,7 +842,7 @@ function StatBox({
   );
 }
 
-/** 타임라인 아이콘 — 레인(과 알람이면 심각도)에 따라. */
+/** Timeline icon by lane (and by severity for alarms). */
 function laneIcon(event: FleetEvent): { icon: ReactNode; tone: 'error' | 'warning' | 'primary' } {
   if (event.category === 'Alarm') {
     const severity = severityOf(event);
@@ -853,7 +855,7 @@ function laneIcon(event: FleetEvent): { icon: ReactNode; tone: 'error' | 'warnin
   return { icon: <RobotIcon sx={{ fontSize: 13 }} />, tone: 'primary' };
 }
 
-/** UUID 판별 — 화면에 그대로 내보내면 아무 정보가 없는 토큰. */
+/** Detects a UUID, which carries no information when shown as is. */
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 function Timeline({
@@ -862,9 +864,9 @@ function Timeline({
   timeOf,
 }: {
   events: FleetEvent[];
-  /** 런타임 robot_id → 화면 이름(serial). 못 풀면 null — UUID 는 내보내지 않는다. */
+  /** Runtime robot_id to display name (serial); null when unresolved, since UUIDs are never shown. */
   robotName: (robotId: string) => string | null;
-  /** sim 시각 → 표시 문자열(로컬시간 우선). */
+  /** Formats a sim time for display (local wall time when known). */
   timeOf: (simMs: number) => string;
 }) {
   const { t } = useTranslation('fleet');
@@ -880,10 +882,9 @@ function Timeline({
         const { icon, tone } = laneIcon(event);
         const color = theme.palette[tone].main;
         const last = index === events.length - 1;
-        // 행 문법 (#119 Master 지시): 1줄 = "무엇 · 누가", 2줄 = 추가정보.
-        // UUID 는 SIM-01 인지 02 인지 아무것도 말해 주지 않으므로 이름으로
-        // 풀리는 것만 싣고, detail 도 UUID 면(작업/임무 id) 버린다 — 임무
-        // 이름·작업 내용·구역·알람 문구처럼 사람이 읽는 값만 남는다.
+        // Row grammar: line 1 = "what · who", line 2 = details. A UUID says nothing about which robot
+        // it is, so only names that resolve are shown, and a UUID detail (task or mission id) is dropped;
+        // only human-readable values remain (mission names, task content, zones, alarm text).
         const who = event.robot_id ? robotName(event.robot_id) : null;
         const what = t(`event.${event.kind}`, { defaultValue: event.kind });
         const headline = [what, who].filter(Boolean).join(' · ');
@@ -894,7 +895,7 @@ function Timeline({
             direction="row"
             spacing={1.25}
           >
-            {/* 레일 — 아이콘 배지 + 이어지는 선 */}
+            {/* Rail: icon badge plus connecting line */}
             <Stack alignItems="center" sx={{ flex: 'none' }}>
               <Box
                 sx={{
@@ -924,8 +925,8 @@ function Timeline({
                 </Typography>
               </Stack>
               {extra && (
-                // 추가정보는 제목보다 **작고 가늘게** — 다닥 붙으면 두 줄이 한
-                // 덩어리로 읽힌다(#119 Master). 위계는 크기·톤이 만든다.
+                // Details are **smaller and lighter** than the title; packed tightly the two lines would read as
+                // one block. Size and tone create the hierarchy.
                 <Typography
                   noWrap
                   title={extra}
@@ -943,9 +944,9 @@ function Timeline({
 }
 
 /**
- * 운영 모드 태그 — **뜻은 글이 지고 색은 보조다.** 색약·흑백 출력에서 색만으로
- * 말하면 정보가 사라진다(WCAG 1.4.1). 「알 수 없음」은 색이 없으므로 점선
- * 외곽선이 비색상 단서를 겸한다.
+ * Operating mode tag: **text carries the meaning, color assists.** Color alone is lost to color
+ * blindness and greyscale print (WCAG 1.4.1). Unknown has no color, so the dashed outline doubles
+ * as the non-color cue.
  */
 function ModeTag({ mark, color }: { mark: ModeMark; color: string | null }) {
   const { t } = useTranslation('fleet');
@@ -982,9 +983,9 @@ function RobotRoster({
 }) {
   const { t } = useTranslation('fleet');
   const theme = useTheme();
-  // 둘째 줄 — 로봇이 **스스로 보고한** 실행 상태와 보류 여부. 상태 칩과 다른
-  // 축이다: 칩은 관제의 로스터 분류(충전 사이클을 포함한다)이고 이쪽은 로봇의
-  // 자기 보고다. `undefined` 는 축 분리 이전 세그먼트라 말할 것이 없다.
+  // Second line: the run state and pause the robot **reports itself**. A different axis from the
+  // status chip, which is Fleet's roster classification (including the charging cycle). `undefined`
+  // is a segment recorded before the axis split, with nothing to say.
   const runStateLabel = (robot: Robot) => {
     if (robot.runState === undefined) return '—';
     const run = t(`runState.${robot.runState}`, { defaultValue: robot.runState });
@@ -1000,8 +1001,8 @@ function RobotRoster({
       {robots.map((robot) => {
         const selected = robot.robotId === selectedRobotId;
         const tone = robot.status ? (STATUS_TONE[robot.status] ?? 'disabled') : 'disabled';
-        // 모드 표식은 이 프레임이 축 분리 이후일 때만 선다 — 옛 되감기
-        // 세그먼트의 `mode` 는 활동이 섞인 값이라 태그에 실으면 거짓말이 된다.
+        // The mode mark appears only for frames recorded after the axis split; an old segment's `mode`
+        // mixes in activity and would make the tag lie.
         const mark = modeIsTrustworthy(robot.runState) ? modeMark(robot.mode) : null;
         const markColor = mark && (theme.palette.mode === 'dark' ? mark.colorDark : mark.color);
         const dotColor =
@@ -1016,8 +1017,8 @@ function RobotRoster({
         return (
           <Stack
             key={robot.robotId}
-            // 로스터는 "지금 어떤 로봇을 보고 있는가"를 고르는 목록이다 —
-            // role/aria-selected 로 선택이 스타일이 아니라 접근성 트리에 남는다.
+            // The roster picks which robot is being looked at, so role / aria-selected keep the selection
+            // in the accessibility tree, not only in styling.
             role="option"
             aria-selected={selected}
             direction="row"
@@ -1033,17 +1034,19 @@ function RobotRoster({
               bgcolor: selected ? alpha(theme.palette.primary.main, 0.1) : 'transparent',
               border: '1px solid',
               borderColor: selected ? 'primary.main' : 'transparent',
-              // 좌측 3px 띠 — 훑는 눈이 먼저 받는 자리(시안). 배경이 아니라
-              // inset 그림자인 이유는 선택 하이라이트가 배경을 이미 쓰기 때문.
+              // Left 3px stripe, where a scanning eye lands first. An inset shadow rather than a background
+              // because the selection highlight already uses the background.
               boxShadow: markColor ? `inset 3px 0 0 0 ${markColor}` : 'none',
               '&:hover': { bgcolor: selected ? undefined : 'action.hover' },
             }}
           >
             <Box sx={{ width: 8, height: 8, borderRadius: '50%', bgcolor: dotColor, flex: 'none' }} />
             <Stack sx={{ flex: 1, minWidth: 0 }}>
-              {/* 모드 태그는 상태 칩 옆이 아니라 ID 옆이다 — 모드는 "지금 무엇을
-                  하나"가 아니라 "누구 손에 있나"라 정체 쪽 사실이고, 오른쪽에
-                  칩·배터리와 몰면 좁은 폭에서 세 표식이 서로를 가린다(시안). */}
+              {/*
+               * The mode tag sits beside the id, not the status chip: mode says who is in control rather than
+               * what the robot is doing, so it belongs with identity, and grouping it with the chip and battery
+               * would make the three marks crowd each other at narrow widths.
+               */}
               <Stack direction="row" spacing={0.75} alignItems="center" sx={{ minWidth: 0 }}>
                 <Typography noWrap sx={{ fontSize: fs.body, fontWeight: 600 }}>
                   {robot.serialNumber ?? robot.robotId.slice(0, 8)}

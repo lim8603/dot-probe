@@ -7,11 +7,10 @@ import {
 } from './fleetSocket';
 
 /**
- * Fleet WS 인증 배선 (#112, ADR-029).
+ * Fleet WS authentication wiring. See ADR-029.
  *
- * E2E 는 `page.routeWebSocket` 으로 `/ws` 를 가로채므로 브라우저 테스트가
- * 이 핸드셰이크에 **도달하지 않는다** — 서버 쪽은 `servers/fleet/tests/ws_auth.rs`
- * 가, 클라 쪽은 이 파일이 지킨다.
+ * E2E intercepts `/ws` with `page.routeWebSocket`, so browser tests never reach this handshake.
+ * `servers/fleet/tests/ws_auth.rs` covers the server side; this file covers the client side.
  */
 
 const recoverSession = vi.hoisted(() => vi.fn<() => Promise<string | null>>());
@@ -19,7 +18,7 @@ vi.mock('../../api/client', () => ({ recoverSession }));
 
 const URL = 'ws://fleet.test/ws';
 
-/** 생성된 소켓을 붙잡아 두는 테스트 더블. */
+/** Test double that records every socket created. */
 class FakeSocket {
   static instances: FakeSocket[] = [];
   onopen: (() => void) | null = null;
@@ -64,18 +63,18 @@ function latest(): FakeSocket {
 }
 
 describe('connectFleetSocket', () => {
-  it('토큰을 서브프로토콜로 실어 보낸다 (URL 에는 남기지 않는다)', () => {
+  it('sends the token as a subprotocol, never in the URL', () => {
     const cleanup = connectFleetSocket(dispatch, URL, () => 'tok-1');
 
     const socket = latest();
     expect(socket.url).toBe(URL);
     expect(socket.protocols).toEqual([WS_SUBPROTOCOL, `${BEARER_PREFIX}tok-1`]);
-    // 쿼리스트링으로 새지 않았는지 — 액세스 로그에 남는 경로다.
+    // A query string would leak it into access logs.
     expect(socket.url).not.toContain('tok-1');
     cleanup();
   });
 
-  it('토큰이 없으면 소켓을 열지 않고, 생긴 뒤에 붙는다', () => {
+  it('opens no socket without a token and connects once one exists', () => {
     let token: string | null = null;
     const cleanup = connectFleetSocket(dispatch, URL, () => token);
 
@@ -87,7 +86,7 @@ describe('connectFleetSocket', () => {
     cleanup();
   });
 
-  it('4401 종료는 재발급 후 **새 토큰**으로 재연결한다', async () => {
+  it('reconnects with a fresh token after a 4401 close', async () => {
     recoverSession.mockResolvedValue('tok-2');
     const cleanup = connectFleetSocket(dispatch, URL, () => 'tok-1');
 
@@ -99,10 +98,10 @@ describe('connectFleetSocket', () => {
     cleanup();
   });
 
-  it('보통의 종료는 재발급 없이 같은 토큰으로 다시 붙는다', () => {
+  it('reconnects with the same token after an ordinary close', () => {
     const cleanup = connectFleetSocket(dispatch, URL, () => 'tok-1');
 
-    // 1006 = 비정상 종료(서버가 잠깐 사라짐). 자격증명 문제가 아니다.
+    // 1006 = abnormal closure (server briefly gone), not a credential problem.
     latest().onclose?.({ code: 1006 });
     vi.advanceTimersByTime(2000);
 
@@ -112,7 +111,7 @@ describe('connectFleetSocket', () => {
     cleanup();
   });
 
-  it('cleanup 뒤에는 재발급도 재연결도 하지 않는다', async () => {
+  it('neither refreshes nor reconnects after cleanup', async () => {
     recoverSession.mockResolvedValue('tok-2');
     const cleanup = connectFleetSocket(dispatch, URL, () => 'tok-1');
     const socket = latest();
@@ -124,7 +123,7 @@ describe('connectFleetSocket', () => {
     expect(FakeSocket.instances).toHaveLength(1);
   });
 
-  it('재발급이 실패하면 재연결만 재시도한다 (세션 종료는 client 가 처리)', async () => {
+  it('only retries the connection when the refresh fails (the API client ends the session)', async () => {
     recoverSession.mockResolvedValue(null);
     const cleanup = connectFleetSocket(dispatch, URL, () => 'tok-1');
 

@@ -7,8 +7,8 @@ describe('fleetHttpBase', () => {
     expect(fleetHttpBase('ws://127.0.0.1:8081/ws')).toBe('http://127.0.0.1:8081');
   });
 
-  // 한 env(VITE_FLEET_WS_URL)가 ws·rewind·orders 스킴을 함께 정한다 — wss 배포는
-  // 이 POST 도 https 로 나간다 (Fleet /orders 가 /ws 와 같은 TLS-aware 표면이라서).
+  // One env var (VITE_FLEET_WS_URL) sets the scheme for ws, rewind and orders; a wss deployment
+  // posts orders over https because Fleet serves /orders on the same TLS-aware surface as /ws.
   it('derives https from a wss url', () => {
     expect(fleetHttpBase('wss://fleet.example.com/ws')).toBe('https://fleet.example.com');
   });
@@ -43,8 +43,8 @@ describe('submitSwUpdateOrder', () => {
     });
   });
 
-  // 거부는 200(accepted:false) 로 온다 — 잘못된 요청이 아니라 세계의 판정이라
-  // HTTP 오류가 아니다. 다이얼로그는 rejection 을 읽어 제자리에서 보여 준다.
+  // A rejection arrives as 200 with accepted false: it is the world's verdict, not a bad request.
+  // The dialog reads `rejection` and shows it in place.
   it('maps a rejection receipt (200, accepted false)', async () => {
     vi.stubGlobal(
       'fetch',
@@ -60,7 +60,7 @@ describe('submitSwUpdateOrder', () => {
     expect(receipt.rejection).toBe('NoServicePoint');
   });
 
-  // 작업양식 팔 — 고른 양식 id 와 자리 값을 그대로 전선에 싣는다(Fleet 이 접수 시 치환).
+  // Job template orders carry the template id and bindings as-is; Fleet substitutes them on admission.
   it('posts job_template with the template id and bindings', async () => {
     const fetchMock = vi.fn().mockResolvedValue({
       ok: true,

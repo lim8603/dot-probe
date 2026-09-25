@@ -43,12 +43,12 @@ describe('windowFromEntries', () => {
     };
     const entries: RewindEntry[] = [
       frameEntry(100, {}),
-      // 원시 도메인 이벤트 항목 — 클라는 소비하지 않는다(프레임의 events 가 화면 어휘).
+      // Raw domain event entry: the client ignores it (the frame's events are the screen vocabulary).
       { sim_time_ms: 150, kind: 'MissionStarted', payload: '{"type":"MissionStarted"}' },
       frameEntry(200, { events: [event as never] }),
-      // 손상 payload 는 조용히 버린다.
+      // A corrupt payload is dropped silently.
       { sim_time_ms: 250, kind: 'Frame', payload: 'not-json' },
-      // 형태가 어긋난 프레임(robots 누락)도 버린다.
+      // So is a malformed frame (robots missing).
       { sim_time_ms: 300, kind: 'Frame', payload: '{"sim_time_ms":300}' },
     ];
     const window = windowFromEntries(entries);
@@ -80,7 +80,7 @@ describe('timelineFromManifest', () => {
   }
 
   it('spans the latest run only — sim repeats across server restarts', () => {
-    // run 0 = 지난 기동의 녹화, run 1 = 현재 기동. 같은 sim 축에 못 섞는다.
+    // run 0 = recording from the previous server start, run 1 = the current one; they cannot share a sim axis.
     const m = manifest([segment(0, 0, 3_600_000), segment(1, 0, 60_000)], false);
     expect(timelineFromManifest(m, null, 600_000)).toEqual({ fromMs: 0, toMs: 60_000 });
   });

@@ -51,7 +51,7 @@ describe('fleetOpsHistory — foldSeverityCounts', () => {
     expect(timelineBaseFrom('wss://host/ws')).toBe('https://host');
   });
 
-  it('opsRowToEvent maps a server row to a FleetEvent for the panel feed (S2b)', () => {
+  it('opsRowToEvent maps a server row to a FleetEvent for the panel feed', () => {
     const row: TimelineRow = {
       id: 9,
       wall_ms: 1000,
@@ -71,7 +71,7 @@ describe('fleetOpsHistory — foldSeverityCounts', () => {
   });
 });
 
-describe('fleetOpsHistory — fetchTimelineThroughput (TASK-060 Q3)', () => {
+describe('fleetOpsHistory — fetchTimelineThroughput', () => {
   afterEach(() => {
     vi.restoreAllMocks();
   });
@@ -113,7 +113,7 @@ describe('fleetOpsHistory — fetchTimelineThroughput (TASK-060 Q3)', () => {
   });
 });
 
-describe('fleetOpsHistory — retention config (ADR-056 S4)', () => {
+describe('fleetOpsHistory — retention config (ADR-056)', () => {
   afterEach(() => {
     vi.restoreAllMocks();
   });

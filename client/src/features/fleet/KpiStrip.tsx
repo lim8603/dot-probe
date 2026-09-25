@@ -16,10 +16,10 @@ import { batteryTone, type Severity } from './fleetSlice';
 import type { FleetKpi, Ratio, StripAlarm } from './fleetKpi';
 import type { TimelineThroughput } from './fleetTypes';
 
-/** 알람이 여럿일 때 다음 건으로 넘어가는 주기(ms) — 시안. */
+/** Interval in ms before the next alarm when several rotate. */
 const ROTATE_MS = 4000;
 
-/** `fleet` 네임스페이스의 `t` — 키가 리터럴로 좁혀져야 오타를 컴파일이 잡는다. */
+/** `t` of the `fleet` namespace; keys narrowed to literals so typos fail to compile. */
 type FleetT = ReturnType<typeof useTranslation<'fleet'>>['t'];
 
 const SEVERITY_ICON: Record<Severity, ReactNode> = {
@@ -30,26 +30,25 @@ const SEVERITY_ICON: Record<Severity, ReactNode> = {
 
 export interface KpiStripProps {
   kpi: FleetKpi;
-  /** 오늘(달력일) 완료 수 — 시간축 KPI(서버 집계). 라이브에서만·되감기 중엔 뺀다. */
+  /** Today's (calendar day) completions, a server-aggregated time-window KPI; omitted during rewind. */
   throughput?: TimelineThroughput | null;
-  /** 스트립을 점유할 최근 알람(최신순). 비면 KPI 를 띄운다. */
+  /** Recent alarms that take over the strip, newest first; empty shows the KPIs. */
   alarms: StripAlarm[];
-  /** 되감기 재생 시각 표기 — null 이면 라이브. */
+  /** Rewind playhead label; null when live. */
   rewindAt?: string | null;
-  /** sim 시각 → 표시 문자열(로컬시간 우선). */
+  /** Formats a sim time for display (local wall time when known). */
   timeOf: (simMs: number) => string;
   robotName: (robotId: string) => string | null;
 }
 
 /**
- * 관제 헤더 KPI/알람 스트립 (이월 B19 + B11 KPI, 시안 `AppShell` 헤더 스트립).
+ * Header KPI and alarm strip of the monitoring view.
  *
- * 여기 서는 지표는 **다른 표면이 말하지 않는 것**뿐이다 — 로봇 상태별 절대수는
- * 운영 현황 패널이, 총 로봇 수·연결은 하단 상태바가 이미 말한다(#121 이 헤더를
- * 비운 이유가 그것이다).
+ * Only metrics no other surface already states appear here; per-status robot counts, the robot
+ * total and connection state are shown elsewhere.
  *
- * 알람이 있으면 KPI 를 밀어내고 그 자리를 차지한다: 지표는 상시 참이지만 알람은
- * 지금 봐야 하는 것이다. 창을 벗어나면 스스로 KPI 로 돌아온다.
+ * Alarms push the KPIs aside and take their place: the metrics are always true, but an alarm needs
+ * attention now. Once alarms leave the hold window the strip returns to the KPIs by itself.
  */
 export default function KpiStrip({
   kpi,
@@ -72,8 +71,8 @@ export default function KpiStrip({
 
   const cells = useMemo(() => {
     const base = kpiCells(kpi, theme, t);
-    // 처리량은 서버 집계 '오늘' 값이라 되감기 재생 프레임과 축이 다르다 —
-    // 되감기 중엔 섞지 않고(과거/오늘 혼선 방지), 라이브에서만 카드를 세운다.
+    // Throughput is the server's "today" aggregate, a different axis from replayed frames, so the
+    // card is shown only when live to avoid mixing past and today.
     if (!rewindAt && throughput) {
       base.push(throughputCell(throughput, theme, t));
     }
@@ -96,8 +95,8 @@ export default function KpiStrip({
         border: '1px solid',
         ...(severity
           ? {
-              // 알람 문구는 길이가 제각각이라 줄어들 수 있어야 한다. KPI 는 칸이
-              // 고정폭이므로 줄어들면 숫자가 잘린다.
+              // Alarm text varies in length and must be able to shrink; KPI cells are fixed-width, so shrinking
+              // would clip the numbers.
               width: alarms.length > 1 ? 600 : 520,
               minWidth: 220,
               flex: '0 1 auto',
@@ -108,7 +107,7 @@ export default function KpiStrip({
           : { flex: 'none', borderColor: 'divider', bgcolor: 'background.paper' }),
       }}
     >
-      {/* 되감기 중이라면 스트립도 그 시점 값이다 — 말하지 않으면 지금으로 읽힌다. */}
+      {/* During rewind the strip shows values of that moment; without saying so they would read as now. */}
       {rewindAt && (
         <Stack
           direction="row"
@@ -135,7 +134,7 @@ export default function KpiStrip({
         cells.map((cell, i) => <KpiCell key={cell.key} cell={cell} first={i === 0} />)
       ) : (
         <AlarmOccupancy
-          // 새 알람이 오면 순환을 처음부터 — 방금 난 일이 맨 뒤에서 기다리면 안 된다.
+          // A new alarm restarts the rotation; what just happened must not wait at the back.
           key={alarms[0].key}
           alarms={alarms}
           color={severityColor}
@@ -154,7 +153,7 @@ interface Cell {
   unit: string;
   sub: string;
   color: string;
-  /** 0–100. null 이면 트랙을 그리지 않는다(비율이 아닌 지표). */
+  /** 0 to 100; null draws no track (the metric is not a ratio). */
   bar: number | null;
   icon?: ReactNode;
 }
@@ -172,8 +171,8 @@ function kpiCells(kpi: FleetKpi, theme: Theme, t: FleetT): Cell[] {
       label: t('strip.utilization'),
       value: kpi.utilization ? String(pct(kpi.utilization)) : dash,
       unit: kpi.utilization ? '%' : '',
-      // 꺼 둔 로봇이 있으면 분모가 왜 그 수인지 덧붙인다 (ADR-068) — 가동률은
-      // 가용 대수 기준이므로, 설명이 없으면 열 대 현장의 「2/8」이 오류로 읽힌다.
+      // With disabled robots, explain the denominator (ADR-068): utilization counts available robots,
+      // and "2/8" on a ten-robot site would otherwise read as an error.
       sub: kpi.utilization
         ? kpi.offDuty > 0
           ? `${t('strip.utilizationSub', { ...kpi.utilization })} · ${t('strip.offDuty', {
@@ -199,7 +198,7 @@ function kpiCells(kpi: FleetKpi, theme: Theme, t: FleetT): Cell[] {
       label: t('strip.stalled'),
       value: String(kpi.stalled),
       unit: t('strip.unitRobots'),
-      // 스톨 "후보"다 — 제자리 작업(리프트·도킹)도 여기 걸린다.
+      // Stall candidates: in-place work such as lifting or docking also counts.
       sub: kpi.stalled > 0 ? t('strip.stalledSub') : t('strip.noStall'),
       color: kpi.stalled > 0 ? theme.palette.warning.dark : theme.palette.text.disabled,
       bar: null,
@@ -220,8 +219,8 @@ function kpiCells(kpi: FleetKpi, theme: Theme, t: FleetT): Cell[] {
 }
 
 /**
- * 오늘 완료 수 카드 — 서버가 달력일 창으로 집계한 시간축 KPI(라이브 전용). 주
- * 숫자 = 완료 주문, 부제 = 완료 임무·태스크. 비율이 아니라 트랙(bar)은 없다.
+ * Today's completions card, a server-aggregated calendar-day KPI (live only). Main number =
+ * completed orders, subtitle = completed missions and tasks. Not a ratio, so no track.
  */
 function throughputCell(tp: TimelineThroughput, theme: Theme, t: FleetT): Cell {
   return {
@@ -292,11 +291,10 @@ function KpiCell({ cell, first }: { cell: Cell; first: boolean }) {
 }
 
 /**
- * 알람 점유 — 여럿이면 {@link ROTATE_MS} 마다 다음 건으로 넘어간다.
+ * Alarm occupancy of the strip; with several alarms it advances every {@link ROTATE_MS}.
  *
- * 순환 위치를 부모가 아니라 여기서 들고 있는 이유: 부모는 새 알람이 올 때
- * `key` 로 이 컴포넌트를 갈아 끼운다. 그러면 위치가 자연히 0 으로 돌아가므로
- * effect 안에서 상태를 되돌릴 일이 없다.
+ * The rotation index lives here rather than in the parent because the parent swaps this component by
+ * `key` when a new alarm arrives, which resets the index to 0 without an effect.
  */
 function AlarmOccupancy({
   alarms,
@@ -340,7 +338,7 @@ function AlarmOccupancy({
         }}
       >
         <BellIcon sx={{ fontSize: 13 }} />
-        {/* 스트립은 최근 알람 **이벤트**를 돈다 — 지금 서 있는 알람은 운영 현황 「활성」이 든다. */}
+        {/* The strip rotates recent alarm **events**; standing alarms are in the panel's active list. */}
         <span>{t('strip.recentAlarm')}</span>
       </Stack>
 

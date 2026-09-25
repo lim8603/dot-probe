@@ -9,22 +9,22 @@ import {
 } from './fleetTypes';
 
 /**
- * Live Rewind 재생기 조회 (ADR-042, TASK-157 ③) — 되감기는 다운로드가 아니라
- * 재생기다: 진입은 `GET /rewind/manifest`(녹화의 모양, 수 KB)로 즉각 서고,
- * 프레임은 재생 헤드 주변 창만 `GET /rewind/window` 로 받는다. 시킹·청크
- * 해제·라이브 꼬리 이음은 전부 서버 몫이다.
+ * Live Rewind player queries. See ADR-042.
  *
- * 창에는 두 종류가 실려 있다: `Frame`(그 순간의 `FleetUpdate` 전체)과
- * 도메인 이벤트(서버 내부 `ProbeEvent` JSON). **클라는 프레임만 소비한다** —
- * 프레임 안의 `events` 가 이미 화면 어휘(wire `FleetEvent`)라, 타임라인
- * 마커도 프레임에서 뽑는 쪽이 원시 이벤트를 별도 파싱하는 것보다 계약이
- * 하나 적다.
+ * Rewind is a player, not a download: entering it needs only `GET /rewind/manifest` (the shape of
+ * the recording, a few KB), and frames arrive as a window around the playhead from
+ * `GET /rewind/window`. Seeking, chunk decompression and joining the live tail are the server's job.
+ *
+ * A window carries two entry kinds: `Frame` (the full `FleetUpdate` of that moment) and domain
+ * events (the server's internal `ProbeEvent` JSON). **The client consumes frames only**: a frame's
+ * `events` are already in the screen vocabulary (wire `FleetEvent`), so taking timeline markers
+ * from frames avoids a second contract.
  */
 
-/** 되감기 액센트 — 시안 `rwAccent` = 토큰 `fill-warning`(라이트/다크 동일). 캔버스 · 그림자 문자열이 쓰므로 값으로 꺼낸다. */
+/** Rewind accent (token `fill-warning`), exported as a raw value for canvas and shadow strings. */
 export const REWIND_ACCENT = color['fill-warning'].light;
 
-/** sim ms → `h:mm:ss` (시 패딩 없음, 시안 clock 포맷). 벽시계 부재 시 폴백. */
+/** Sim ms to `h:mm:ss` (hours unpadded); the fallback when no wall clock is known. */
 export function rewindClock(ms: number): string {
   const total = Math.max(0, Math.floor(ms / 1000));
   const h = Math.floor(total / 3600);
@@ -34,8 +34,8 @@ export function rewindClock(ms: number): string {
 }
 
 /**
- * epoch ms → 운영자 로컬 `HH:MM:SS` (#119 Master 지시 — "그 장면이 실제로
- * 언제였나"는 sim 시계가 아니라 벽시계의 질문이다).
+ * Epoch ms to the operator's local `HH:MM:SS`. "When did this actually happen" is a wall-clock
+ * question, not a sim-clock one.
  */
 export function localClock(epochMs: number): string {
   const date = new Date(epochMs);
@@ -44,39 +44,40 @@ export function localClock(epochMs: number): string {
     .join(':');
 }
 
-/** epoch ms → 로컬 `HH:MM` — 트랙 양끝 라벨 전용(초 생략). */
+/** Epoch ms to local `HH:MM`, for the track end labels (no seconds). */
 export function localShort(epochMs: number): string {
   const date = new Date(epochMs);
   return `${String(date.getHours()).padStart(2, '0')}:${String(date.getMinutes()).padStart(2, '0')}`;
 }
 
-/** 되감기 창의 프레임 1건 — 정렬 키(t)와 그 순간의 화면 상태. */
+/** One frame of a rewind window: the sort key and the screen state of that moment. */
 export interface RewindFrame {
-  /** 프레임의 sim time (ms) — 스트림 정렬 키. */
+  /** Frame sim time in ms; the stream sort key. */
   t: number;
-  /** 그 순간 팬아웃이 방송한 것과 동일한 프레임. */
+  /** The same frame the fanout broadcast at that moment. */
   update: FleetUpdate;
 }
 
 /**
- * WS 주소에서 rewind REST 주소를 파생한다 — 같은 서버의 다른 표면이므로
- * 설정을 하나 더 만들지 않는다 (`ws://host/ws` → `http://host/rewind`).
+ * Derives the rewind REST URL from the WS URL (`ws://host/ws` becomes `http://host/rewind`).
+ *
+ * It is another surface of the same server, so no extra setting is needed.
  */
 export function rewindUrlFrom(wsUrl: string): string {
   return wsUrl.replace(/^ws(s?):\/\//, 'http$1://').replace(/\/ws$/, '/rewind');
 }
 
-/** `GET /rewind/window` 응답을 프레임/이벤트로 해석한 결과. */
+/** A `GET /rewind/window` response parsed into frames and events. */
 export interface RewindWindow {
-  /** 오래된 순 프레임. */
+  /** Frames, oldest first. */
   frames: RewindFrame[];
-  /** 프레임들이 실어 온 이벤트(오래된 순) — 타임라인 마커의 원천. */
+  /** Events carried by the frames, oldest first; the source of timeline markers. */
   events: FleetEvent[];
-  /** 서버 바이트 예산이 창을 잘랐는가 — 다음 창 요청이 이어받는다. */
+  /** Whether the server's byte budget cut the window short; the next request continues it. */
   truncated: boolean;
 }
 
-/** 응답 항목에서 파싱 가능한 프레임만 골라 창을 만든다. */
+/** Builds a window from the parseable `Frame` entries of a response. */
 export function windowFromEntries(entries: RewindEntry[], truncated = false): RewindWindow {
   const frames: RewindFrame[] = [];
   const events: FleetEvent[] = [];
@@ -86,7 +87,7 @@ export function windowFromEntries(entries: RewindEntry[], truncated = false): Re
     try {
       parsed = JSON.parse(entry.payload);
     } catch {
-      continue; // 손상 항목은 조용히 건너뛴다 — best-effort 스트림.
+      continue; // Corrupt entries are skipped silently (best-effort stream).
     }
     const update = parseFleetUpdate(parsed);
     if (!update) continue;
@@ -97,20 +98,21 @@ export function windowFromEntries(entries: RewindEntry[], truncated = false): Re
 }
 
 /**
- * 녹화의 시간축 — 타임라인 바가 그리는 범위. manifest 의 **최신 run** 만
- * 본다(sim 시계는 서버 재시작마다 반복되므로, 지난 run 은 같은 축 위에
- * 그릴 수 없다 — 교차 run 탐색은 후속).
+ * Time axis of the recording, the range the timeline bar draws.
+ *
+ * Covers only the manifest's **latest run**: the sim clock restarts with every server start, so
+ * earlier runs cannot be drawn on the same axis.
  */
 export interface RewindTimeline {
-  /** 스크럽 가능한 가장 이른 sim ms. */
+  /** Earliest scrubbable sim ms. */
   fromMs: number;
-  /** 우단 — 라이브 꼬리가 있으면 "지금", 없으면 마지막 봉인 시각. */
+  /** Right edge: "now" when a live tail exists, otherwise the end of the last sealed segment. */
   toMs: number;
 }
 
 /**
- * manifest → 타임라인. 봉인 세그먼트가 없고 라이브 꼬리만 있으면(기동 후 첫
- * 회전 전) 꼬리 보존폭을 가정한 표시 창으로 폴백한다.
+ * Manifest to timeline. With no sealed segment but a live tail (before the first rotation after
+ * startup), falls back to a display window of `fallbackSpanMs` ending now; null when neither exists.
  */
 export function timelineFromManifest(
   manifest: RewindManifest,
@@ -130,9 +132,9 @@ export function timelineFromManifest(
 }
 
 /**
- * 녹화의 모양을 읽어 온다 (`GET /rewind/manifest`) — 즉각 진입의 재료.
+ * Fetches the shape of the recording (`GET /rewind/manifest`), all that entering rewind needs.
  *
- * 실패는 throw 로 알린다(503 = 녹화 미구성, 호출부가 구분한다).
+ * @throws On a non-2xx status (503 = recording not configured; the caller tells it apart).
  */
 export async function fetchRewindManifest(url: string, token: string): Promise<RewindManifest> {
   const response = await fetch(`${url}/manifest`, {
@@ -151,10 +153,10 @@ export async function fetchRewindManifest(url: string, token: string): Promise<R
 }
 
 /**
- * 재생 헤드 주변 창을 읽어 온다 (`GET /rewind/window`) — 시킹은 서버가 한다.
+ * Fetches the window around the playhead (`GET /rewind/window`); the server does the seeking.
  *
- * @returns 창(프레임 0건이면 빈 창) — 실패는 throw 로 알린다(호출부가
- *   에러 상태를 화면에 옮긴다).
+ * @returns The window, empty when it holds no frames.
+ * @throws On a non-2xx status; the caller shows the error state.
  */
 export async function fetchRewindWindow(
   url: string,
@@ -167,8 +169,8 @@ export async function fetchRewindWindow(
     headers: { Authorization: `Bearer ${token}` },
   });
   if (!response.ok) {
-    // 503 = 서버에 녹화가 구성되지 않음 — 기능 부재이지 오류가 아니므로
-    // 호출부가 구분할 수 있게 상태를 싣는다.
+    // 503 = recording not configured: an absent feature rather than an error, so the status is
+    // included for the caller to tell apart.
     throw new Error(`rewind:${response.status}`);
   }
   const body = (await response.json()) as { entries?: RewindEntry[]; truncated?: boolean };
@@ -179,8 +181,10 @@ export async function fetchRewindWindow(
 }
 
 /**
- * 재생 위치가 가리키는 프레임 — `t <= playheadMs` 인 마지막 프레임(이진 탐색).
- * 창 시작 전이면 첫 프레임을 준다(빈 화면보다 낫다). 프레임이 없으면 null.
+ * The frame at the playhead: the last one with `t <= playheadMs` (binary search).
+ *
+ * Before the window starts it returns the first frame, which beats an empty screen; null when
+ * there are no frames.
  */
 export function frameAt(frames: RewindFrame[], playheadMs: number): RewindFrame | null {
   if (frames.length === 0) return null;

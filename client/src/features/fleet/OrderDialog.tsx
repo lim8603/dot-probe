@@ -31,29 +31,29 @@ type SwRelease = components['schemas']['SwRelease'];
 type Payload = components['schemas']['Payload'];
 type JobTemplate = components['schemas']['JobTemplate'];
 
-/** 한 계열과 그 계열이 가진 버전들 — `/sw-releases` 한 번을 계열별로 묶은 것. */
+/** One software line and its versions, grouped from a single `/sw-releases` read. */
 interface ReleaseLine {
-  /** 계열 id(`package_id`). */
+  /** Line id (`package_id`). */
   id: string;
-  /** 계열 이름(모델). */
+  /** Line name (model). */
   name: string;
-  /** 등록 최신순 버전 — 각 항목이 서버로 보낼 `release_id` 를 든다. */
+  /** Versions, most recently registered first; each carries the `release_id` sent to the server. */
   versions: { version: string; releaseId: string }[];
 }
 
-/** 지점 드롭다운 한 항목 — 존·설비를 한 목록에 섞고 어휘로 구분한다(시안 §1). */
+/** One location dropdown item; zones and equipment share one list and are told apart by label. */
 interface LocationOption {
-  /** 서버로 보낼 값(오버레이 존/설비 id). */
+  /** Value sent to the server (overlay zone or equipment id). */
   id: string;
-  /** 표시 어휘 = `종류 · ID 이름`. */
+  /** Display label: `kind · id name`. */
   label: string;
 }
 
-/** 주문 종류 탭 — 표시 순서는 운반·이동·작업·SW(시안: SW 가 가장 특수해 맨 뒤). */
+/** Order kind tabs in display order; software update is the most specialized and comes last. */
 const ORDER_KINDS = ['carry', 'move', 'job', 'sw'] as const;
 type OrderKind = (typeof ORDER_KINDS)[number];
 
-/** 라벨 옆 `* 계약 준비 중` 점선 태그 — 원천 계약이 아직 없는 칸을 표시한다(시안 §6). */
+/** Dashed "contract pending" tag beside a label, marking a field whose source contract does not exist yet. */
 function ProvisionalTag({ text }: { text: string }) {
   return (
     <Box
@@ -77,7 +77,7 @@ function ProvisionalTag({ text }: { text: string }) {
   );
 }
 
-/** 폼 칸 라벨 — 굵은 소제목 + 선택적 `* 계약 준비 중` 태그. */
+/** Form field label: bold caption plus an optional contract-pending tag. */
 function FieldLabel({ text, provisional }: { text: string; provisional?: string }) {
   return (
     <Stack direction="row" alignItems="center">
@@ -87,7 +87,7 @@ function FieldLabel({ text, provisional }: { text: string; provisional?: string 
   );
 }
 
-/** 지점 셀렉트 — 존·설비 혼합 목록에서 한 곳을 고른다(이동 목적지 · 운반 출발/도착 공용). */
+/** Location select: picks one place from the mixed zone and equipment list. */
 function LocationSelect({
   value,
   onChange,
@@ -130,44 +130,44 @@ function LocationSelect({
 export interface OrderDialogProps {
   open: boolean;
   onClose: () => void;
-  /** 대상 선택에 쓰는 라이브 로스터 — 로스터와 같은 어휘(시리얼·모드·상태)로 고른다. */
+  /** Live roster used to pick targets, in the roster's own vocabulary (serial, mode, status). */
   robots: Robot[];
-  /** 라이브 솔루션 id — 지점 목록(존·설비)을 그 솔루션의 오버레이에서 읽는다. */
+  /** Live solution id; the location list (zones, equipment) comes from its overlay. */
   solutionId: string | null;
-  /** 제출 성공 시 부모가 운영 현황에 띄울 한 줄. */
+  /** Called on a successful submit with a one-line notice for the operations panel. */
   onSubmitted: (notice: string) => void;
 }
 
 /**
- * 관제 [+ 주문 추가] 다이얼로그 (TASK-064 ④-d SW · TASK-060 Q2 운반·이동 · 작업양식).
+ * Monitoring "add order" dialog.
  *
- * 네 탭이 한 다이얼로그 안에 있고(시안 §3), 탭을 바꿔도 채운 값은 살아 있다.
- * **작업양식** 탭은 양식을 고르고 그 자리(`{…}`)를 채워 제출한다 — 자리 목록은
- * 서버가 스켈레톤에서 파생해 실어 오므로(콘솔은 파싱하지 않는다) 고른 양식만큼
- * 입력 칸이 선다. 거부는 제출 시 서버가 판정해 제자리에 돌려주고(시안 §공통 규칙),
- * 화면이 이미 아는 누락(빈 자리 등)은 왕복 없이 먼저 잡는다.
+ * Four tabs share one dialog, and values survive switching tabs. The **job template** tab picks a
+ * template and fills its placeholders (`{…}`); the server derives the placeholder list from the
+ * skeleton and sends it along (the console never parses), so one input appears per placeholder.
+ * Rejections are decided by the server on submit and shown in place, while omissions the screen
+ * already knows (an empty placeholder, for example) are caught without a round trip.
  */
 export default function OrderDialog({ open, onClose, robots, solutionId, onSubmitted }: OrderDialogProps) {
   const { t } = useTranslation('fleet');
   const theme = useTheme();
 
   const [kind, setKind] = useState<OrderKind>('sw');
-  // SW 탭
+  // Software update tab
   const [lineId, setLineId] = useState('');
   const [releaseId, setReleaseId] = useState('');
   const [targets, setTargets] = useState<string[]>([]);
   const [serial, setSerial] = useState('');
-  // 이동 탭
+  // Move tab
   const [moveDest, setMoveDest] = useState('');
-  const [moveRobot, setMoveRobot] = useState(''); // '' = 지목 없음(관제가 배차)
-  // 운반 탭
+  const [moveRobot, setMoveRobot] = useState(''); // '' = no robot named (Fleet assigns one)
+  // Transport tab
   const [carryOrigin, setCarryOrigin] = useState('');
   const [carryDest, setCarryDest] = useState('');
   const [carryPayload, setCarryPayload] = useState('');
-  // 작업 탭
+  // Job template tab
   const [jobTemplateId, setJobTemplateId] = useState('');
   const [jobBindings, setJobBindings] = useState<Record<string, string>>({});
-  // 공용
+  // Shared
   const [rejects, setRejects] = useState<string[]>([]);
   const [submitting, setSubmitting] = useState(false);
 
@@ -176,9 +176,10 @@ export default function OrderDialog({ open, onClose, robots, solutionId, onSubmi
   const [payloads, setPayloads] = useState<Payload[]>([]);
   const [jobTemplates, setJobTemplates] = useState<JobTemplate[]>([]);
 
-  // 지점 목록은 라이브 솔루션의 오버레이(지금 맵이 그리는 존·설비)에서 온다. 전용
-  // 「지점 카탈로그」계약은 아직 없어 `* 계약 준비 중`(시안 §1) — 원천이 서면 목록만
-  // 바뀌고 폼은 그대로다. 다이얼로그가 닫혀 있으면 읽지 않는다(맵이 이미 읽는 것과 중복 방지).
+  // Locations come from the live solution's overlay (the zones and equipment the map draws). A
+  // dedicated location catalogue contract does not exist yet (hence "contract pending"); once it does,
+  // only the list source changes. Nothing is read while the dialog is closed, to avoid duplicating
+  // the map's own read.
   const overlay = useOverlayDocument(open && solutionId ? solutionId : undefined);
   const locations = useMemo<LocationOption[]>(() => {
     const zones = overlay.doc.zones.map((z) => ({
@@ -196,7 +197,7 @@ export default function OrderDialog({ open, onClose, robots, solutionId, onSubmi
     [locations],
   );
 
-  // 대상 후보 = 시리얼을 아는 로봇만(서버는 시리얼로 조인한다). 로스터 순서 유지.
+  // Target candidates are robots with a known serial (the server joins on serial), in roster order.
   const roster = useMemo(
     () => robots.filter((r): r is Robot & { serialNumber: string } => r.serialNumber !== null),
     [robots],
@@ -219,9 +220,9 @@ export default function OrderDialog({ open, onClose, robots, solutionId, onSubmi
     setRejects([]);
   }, []);
 
-  // 열릴 때 릴리즈 카탈로그와 운반물 목록을 한 번씩 읽는다. `/sw-releases` 한 행이
-  // 계열(package)·버전·release_id 를 다 실어, 계열 목록도 여기서 나온다. 운반물은
-  // 기준정보 `/payloads`(시안 배경 — 운반물은 기준정보 목록이 있다).
+  // On open, read the release catalogue and the payload list once. Each `/sw-releases` row carries
+  // line (package), version and release_id, so the line list comes from here too. Payloads come from
+  // master data `/payloads`.
   useEffect(() => {
     if (!open) return;
     reset();
@@ -258,8 +259,8 @@ export default function OrderDialog({ open, onClose, robots, solutionId, onSubmi
       .catch(() => {
         if (alive) setPayloads([]);
       });
-    // 작업양식 기준정보 — 각 행이 자리(`placeholders`)를 파생해 실어 온다(서버 소유
-    // 추출, 콘솔은 파싱하지 않는다). 고른 양식의 자리만큼 입력 칸을 세운다.
+    // Job template master data: each row carries its derived `placeholders` (extracted by the server;
+    // the console never parses). One input appears per placeholder of the chosen template.
     apiClient
       .get<Paged<JobTemplate>>(
         `/job-templates${buildPageQuery({ page: 0, pageSize: 200, sort: 'name:asc', filters: {} })}`,
@@ -281,7 +282,7 @@ export default function OrderDialog({ open, onClose, robots, solutionId, onSubmi
     () => jobTemplates.find((jt) => jt.id === jobTemplateId) ?? null,
     [jobTemplates, jobTemplateId],
   );
-  // 고른 양식의 자리(서버가 파생) — 없으면 채울 것 없이 그대로 제출된다.
+  // Placeholders of the chosen template (server-derived); a template without any is submitted as is.
   const jobPlaceholders = useMemo(
     () => currentJobTemplate?.placeholders ?? [],
     [currentJobTemplate],
@@ -300,13 +301,13 @@ export default function OrderDialog({ open, onClose, robots, solutionId, onSubmi
     setTargets((cur) => (cur.includes(raw) ? cur : [...cur, raw]));
   }, [serial]);
 
-  // 직접 입력으로 들어온, 로스터에 없는 시리얼 — 칩으로 서고 X 로 뺀다.
+  // Serials typed in directly that are not in the roster; shown as chips removable with X.
   const extraChips = useMemo(
     () => targets.filter((id) => !fleetSerials.has(id)),
     [targets, fleetSerials],
   );
 
-  // 운반 출발=도착은 제출 전에 인라인으로 잡는다(서버까지 보내지 않는다, 시안 운반 탭).
+  // Transport with origin = destination is caught inline before submitting; it never reaches the server.
   const carrySameLocation = carryOrigin !== '' && carryOrigin === carryDest;
 
   const rejectionMessage = (reason: string | undefined): string => {
@@ -323,7 +324,7 @@ export default function OrderDialog({ open, onClose, robots, solutionId, onSubmi
   const submit = useCallback(async () => {
     const local: string[] = [];
 
-    // 종류별 화면-측 검증 + 전선 body 조립.
+    // Per-kind screen-side validation and wire body assembly.
     let body: Parameters<typeof submitOrder>[0] | null = null;
     let sw: { line: ReleaseLine; version: string } | null = null;
 
@@ -331,7 +332,7 @@ export default function OrderDialog({ open, onClose, robots, solutionId, onSubmi
       const line = currentLine;
       if (!line || !releaseId) local.push(t('order.reject.releaseRequired'));
       if (targets.length === 0) local.push(t('order.reject.targetRequired'));
-      // 함대에 없는 시리얼은 화면이 안다 — 로봇별로 먼저 잡는다(직접 입력의 오타 자리).
+      // Serials not in the fleet are known to the screen and caught per robot (typos in direct input).
       for (const id of targets) {
         if (!fleetSerials.has(id)) local.push(t('order.reject.unknownRobot', { serial: id }));
       }
@@ -353,7 +354,7 @@ export default function OrderDialog({ open, onClose, robots, solutionId, onSubmi
       }
     } else if (kind === 'job') {
       if (!jobTemplateId) local.push(t('order.reject.templateRequired'));
-      // 자리마다 값이 있어야 한다 — 빈 자리는 Fleet 이 Unbound 로 거부하므로 먼저 잡는다.
+      // Every placeholder needs a value; Fleet would reject an empty one as Unbound, so catch it first.
       for (const name of jobPlaceholders) {
         if (!(jobBindings[name] ?? '').trim()) local.push(t('order.reject.bindingRequired', { name }));
       }
@@ -430,7 +431,7 @@ export default function OrderDialog({ open, onClose, robots, solutionId, onSubmi
     t,
   ]);
 
-  // 거부 박스 — 제출 시 판정이 여기로 돌아온다(SW·운반·이동 공용).
+  // Rejection box: the verdict returned on submit lands here.
   const rejectsBox = rejects.length > 0 && (
     <Stack
       data-order-rejects
@@ -460,7 +461,7 @@ export default function OrderDialog({ open, onClose, robots, solutionId, onSubmi
       fullWidth
       slotProps={{ paper: { sx: { borderRadius: 2.75, width: 520, maxWidth: '100%' } } }}
     >
-      {/* 헤드 */}
+      {/* Head */}
       <Stack
         direction="row"
         alignItems="center"
@@ -477,7 +478,7 @@ export default function OrderDialog({ open, onClose, robots, solutionId, onSubmi
         </IconButton>
       </Stack>
 
-      {/* 종류 탭 — 운반·이동·작업·SW. 탭을 바꿔도 채운 값은 살아 있다(시안 §3) */}
+      {/* Order kind tabs; values survive switching tabs. */}
       <Stack
         direction="row"
         spacing={0.75}
@@ -517,14 +518,14 @@ export default function OrderDialog({ open, onClose, robots, solutionId, onSubmi
         })}
       </Stack>
 
-      {/* 본문 */}
+      {/* Body */}
       <Box sx={{ px: 2.25, py: 2, display: 'flex', flexDirection: 'column', gap: 2, overflowY: 'auto' }}>
         <>
           {rejectsBox}
 
             {kind === 'sw' && (
               <>
-                {/* 릴리즈 = 계열 → 버전 2단 */}
+                {/* Release = line, then version */}
                 <Stack spacing={0.875}>
                   <FieldLabel text={t('order.release')} />
                   <Box sx={{ display: 'grid', gridTemplateColumns: '1.4fr 1fr', gap: 1 }}>
@@ -575,7 +576,7 @@ export default function OrderDialog({ open, onClose, robots, solutionId, onSubmi
                   </Box>
                 </Stack>
 
-                {/* 대상 로봇 = 체크 목록 + 시리얼 직접 입력 */}
+                {/* Target robots = checklist plus direct serial input */}
                 <Stack spacing={0.875}>
                   <Stack direction="row" alignItems="center" spacing={0.875}>
                     <Typography sx={{ fontSize: fs.label, fontWeight: 700, color: 'text.secondary' }}>
@@ -739,7 +740,7 @@ export default function OrderDialog({ open, onClose, robots, solutionId, onSubmi
 
             {kind === 'move' && (
               <>
-                {/* 목적지 = 지점 드롭다운 */}
+                {/* Destination = location dropdown */}
                 <Stack spacing={0.875}>
                   <FieldLabel text={t('order.move.destination')} provisional={t('order.provisional')} />
                   <LocationSelect
@@ -755,7 +756,7 @@ export default function OrderDialog({ open, onClose, robots, solutionId, onSubmi
                   />
                 </Stack>
 
-                {/* 지목 로봇 = 라디오(단일), 맨 위 「지목 없음」 기본 */}
+                {/* Named robot = radio (single), with "none" first as the default */}
                 <Stack spacing={0.875}>
                   <FieldLabel text={t('order.move.pin')} />
                   <Box
@@ -874,7 +875,7 @@ export default function OrderDialog({ open, onClose, robots, solutionId, onSubmi
 
             {kind === 'carry' && (
               <>
-                {/* 출발 → 도착 = 한 줄 두 셀렉트(가운데 화살표 = 두 다리 계획) */}
+                {/* Origin to destination = two selects on one line (the arrow stands for the two-leg plan) */}
                 <Stack spacing={0.875}>
                   <FieldLabel text={t('order.carry.route')} provisional={t('order.provisional')} />
                   <Stack direction="row" alignItems="flex-start" spacing={0.75}>
@@ -914,7 +915,7 @@ export default function OrderDialog({ open, onClose, robots, solutionId, onSubmi
                   )}
                 </Stack>
 
-                {/* 운반물 = 기준정보 드롭다운 */}
+                {/* Payload = master data dropdown */}
                 <Stack spacing={0.875}>
                   <FieldLabel text={t('order.carry.payload')} />
                   <TextField
@@ -945,7 +946,7 @@ export default function OrderDialog({ open, onClose, robots, solutionId, onSubmi
 
             {kind === 'job' && (
               <>
-                {/* 작업양식 = 기준정보 드롭다운 */}
+                {/* Job template = master data dropdown */}
                 <Stack spacing={0.875}>
                   <FieldLabel text={t('order.job.template')} />
                   <TextField
@@ -973,8 +974,10 @@ export default function OrderDialog({ open, onClose, robots, solutionId, onSubmi
                   </TextField>
                 </Stack>
 
-                {/* 자리 = 고른 양식의 {…} 만큼 입력 칸. 서버가 파생한 목록이라
-                    콘솔은 파싱하지 않는다. 자리가 없는 양식은 그대로 제출된다. */}
+                {/*
+                 * Placeholders: one input per {…} of the chosen template. The list is server-derived and the
+                 * console never parses; a template without placeholders is submitted as is.
+                 */}
                 {currentJobTemplate &&
                   (jobPlaceholders.length > 0 ? (
                     <Stack spacing={0.875}>
@@ -1007,7 +1010,7 @@ export default function OrderDialog({ open, onClose, robots, solutionId, onSubmi
           </>
       </Box>
 
-      {/* 푸터 */}
+      {/* Footer */}
       <Stack
         direction="row"
         justifyContent="flex-end"
