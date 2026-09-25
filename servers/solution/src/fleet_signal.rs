@@ -41,6 +41,23 @@ impl FleetSignal {
 
 #[tonic::async_trait]
 impl FleetSignalService for FleetSignal {
+    /// The fleet let a stopping solution go (PROP-003 D5): `Stopping` → `Stopped`.
+    async fn fleet_released(
+        &self,
+        request: Request<pb::FleetReleasedRequest>,
+    ) -> Result<Response<pb::FleetReleasedResponse>, Status> {
+        let req = request.into_inner();
+        let id = uuid::Uuid::parse_str(req.solution_id.trim())
+            .map_err(|_| Status::invalid_argument("solution_id is not a solution id"))?;
+        let accepted = crate::solution_stop::mark_stopped(&self.pool, id)
+            .await
+            .map_err(|e| Status::internal(format!("could not settle the stop: {e}")))?;
+        Ok(Response::new(pb::FleetReleasedResponse {
+            envelope: None,
+            accepted,
+        }))
+    }
+
     async fn robot_ready_for_update(
         &self,
         request: Request<pb::RobotReadyForUpdateRequest>,

@@ -38,6 +38,7 @@ use super::{default_profile, empty_array, valid_profile};
 use crate::app::AppState;
 use crate::auth::{
     AuthUser, ClientIp, require_administrator, require_solution_operate, require_solution_write,
+    require_stop_confirm,
 };
 use crate::error::{ApiError, ApiResult};
 use crate::page::{
@@ -296,6 +297,32 @@ fn is_running(state: &str) -> bool {
     state.starts_with("Running")
 }
 
+/// Running, or stopping while its fleet ends the work it started: either way
+/// the solution is still in use.
+fn is_active(state: &str) -> bool {
+    is_running(state) || state == "Stopping"
+}
+
+/// `POST /solutions/{id}/stop` body; without one the stop is graceful.
+#[derive(Debug, Default, Deserialize)]
+pub struct StopRequest {
+    /// How the fleet stops.
+    #[serde(default)]
+    pub mode: StopMode,
+}
+
+/// How the fleet stops for a solution (PROP-003 D5).
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum StopMode {
+    /// Finish the work under way, then let go. The only mode for a live solution.
+    #[default]
+    Graceful,
+    /// Stop at once in the fastest safe state (the same as a control E-stop, no
+    /// return move). A simulation only.
+    Immediate,
+}
+
 /// `PUT /solutions/{id}/gate-waivers/{key}` body.
 #[derive(Debug, Deserialize, ToSchema)]
 pub struct WaiveCheck {
@@ -425,6 +452,7 @@ pub fn routes() -> Router<AppState> {
         .route("/solutions/{id}", get(get_one).put(update).delete(delete))
         .route("/solutions/{id}/start", post(start))
         .route("/solutions/{id}/stop", post(stop))
+        .route("/solutions/{id}/confirm-stop", post(confirm_stop))
         // Integration reference sheet (json, csv or xlsx); every lifecycle exports.
         .route(
             "/solutions/{id}/reference-sheet",
@@ -992,9 +1020,9 @@ async fn delete(
     if expected.is_some_and(|version| version != current.version) {
         return Err(ApiError::PreconditionFailed);
     }
-    if is_running(&current.state) {
+    if is_active(&current.state) {
         return Err(ApiError::Conflict(
-            "cannot delete a running solution".to_owned(),
+            "cannot delete a running or stopping solution".to_owned(),
         ));
     }
     // Deleting the live solution would silently drop the map's single live
@@ -1040,6 +1068,19 @@ async fn start(
     let current = fetch(&state, id).await?;
     if is_running(&current.state) {
         return Err(ApiError::Conflict("solution is already running".to_owned()));
+    }
+    // The fleet takes a new solution only once it has let the stopping one go.
+    // Without a fleet wired a stop never waits, so there is nothing to wait for.
+    if crate::fleet_client::fleet_wired()
+        && let Some(name) = sqlx::query_scalar::<_, String>(
+            "SELECT name FROM solutions WHERE state = 'Stopping' ORDER BY name LIMIT 1",
+        )
+        .fetch_optional(&state.pool)
+        .await?
+    {
+        return Err(ApiError::Conflict(format!(
+            "solution {name} is still stopping — its fleet has not let it go"
+        )));
     }
     if current.lifecycle == "retired" {
         return Err(ApiError::Conflict(
@@ -1140,11 +1181,20 @@ async fn stop(
     user: AuthUser,
     ip: ClientIp,
     headers: HeaderMap,
+    body: Option<Json<StopRequest>>,
 ) -> ApiResult<Response> {
     require_solution_operate(&user)?;
     let expected = expected_version(&headers)?;
+    let immediate = body.is_some_and(|Json(b)| b.mode == StopMode::Immediate);
     // Surface 404 for an unknown id rather than silently updating zero rows.
     let current = fetch(&state, id).await?;
+    // A live solution always drains: stopping it at once would drop what robots
+    // carry on a working site (PROP-003 D5).
+    if immediate && current.lifecycle == "live" {
+        return Err(ApiError::Validation(
+            "a live solution stops gracefully; `immediate` is for a simulation".to_owned(),
+        ));
+    }
     // Idempotent no-op when already stopped: do not bump `version`, or a semantic
     // no-op would invalidate every other client's cached ETag. The If-Match still
     // gets an honest answer against the current version.
@@ -1154,8 +1204,22 @@ async fn stop(
         }
         return Ok(json_with_version_etag(current.version, current));
     }
+    // Asked again while stopping: ask the fleet again (an immediate request
+    // escalates a graceful stop) and report where it stands.
+    if current.state == "Stopping" {
+        settle_with_fleet(&state, &user, &ip, id, immediate).await?;
+        let row = fetch(&state, id).await?;
+        return Ok(json_with_version_etag(row.version, row));
+    }
+    // Only a running solution has a fleet working for it; anything else stops
+    // outright.
+    let target = if is_running(&current.state) {
+        "Stopping"
+    } else {
+        "Stopped"
+    };
     let mut tx = state.pool.begin().await?;
-    let Some(row) = set_state(&mut tx, id, "Stopped", expected).await? else {
+    let Some(row) = set_state(&mut tx, id, target, expected).await? else {
         tx.rollback().await?;
         return Err(transition_refusal(&state, id, expected).await);
     };
@@ -1165,16 +1229,18 @@ async fn stop(
         "solution.stop",
         "solution",
         id,
-        serde_json::json!({ "from": current.state, "to": "Stopped" }),
+        serde_json::json!({ "from": current.state, "to": target, "immediate": immediate }),
         ip.0.as_deref(),
     )
     .await?;
     tx.commit().await?;
+    if target == "Stopped" {
+        return Ok(json_with_version_etag(row.version, row));
+    }
 
-    // Stopping the solution is what stops the simulator (ADR-070). Without this
-    // the simulator keeps publishing against a solution that is no longer running,
-    // with its reservations still held. Only a simulation run has a scenario out
-    // there; a live one never reached the simulator in the first place.
+    // ① Stopping the solution is what stops the simulator (ADR-070): take the
+    // scenario back first, so no new order is published while the fleet drains.
+    // Only a simulation run has a scenario out there.
     if current.state == "Running(Simulation)" {
         match crate::ordersim_client::release_simulation(id).await {
             Ok(Some(o)) => tracing::info!(
@@ -1183,10 +1249,91 @@ async fn stop(
                 "took the simulation scenario back"
             ),
             Ok(None) => {}
-            Err(e) => return Err(ApiError::Conflict(format!("solution stopped, but {e}"))),
+            Err(e) => return Err(ApiError::Conflict(format!("solution stopping, but {e}"))),
         }
     }
+    // ② The fleet drains and lets the solution go. ③ (the robot simulator) waits
+    // for `SimulatorSwitchService` (MS-006 stage C).
+    settle_with_fleet(&state, &user, &ip, id, immediate).await?;
+    let row = fetch(&state, id).await?;
+    Ok(json_with_version_etag(row.version, row))
+}
 
+/// Ask the fleet to stop for `id` and settle `Stopped` once it has let the
+/// solution go. A fleet out of reach does not block the stop (PROP-003 D5 S4):
+/// the solution stays `Stopping`, the failure is audited, and the stop worker
+/// asks again.
+async fn settle_with_fleet(
+    state: &AppState,
+    user: &AuthUser,
+    ip: &ClientIp,
+    id: Uuid,
+    immediate: bool,
+) -> ApiResult<()> {
+    match crate::fleet_client::shutdown_fleet(id, immediate).await {
+        Ok(None) => {
+            crate::solution_stop::mark_stopped(&state.pool, id).await?;
+        }
+        Ok(Some(progress)) if progress.released => {
+            crate::solution_stop::mark_stopped(&state.pool, id).await?;
+        }
+        Ok(Some(progress)) => tracing::info!(
+            solution = %id,
+            blocking_missions = progress.blocking_missions,
+            "the fleet is draining"
+        ),
+        Err(e) => {
+            tracing::warn!(solution = %id, error = %e, "the fleet does not answer the stop");
+            audit::record(
+                &state.pool,
+                user.user_id,
+                "solution.stop.fleet_unanswered",
+                "solution",
+                id,
+                serde_json::json!({ "error": e }),
+                ip.0.as_deref(),
+            )
+            .await?;
+        }
+    }
+    Ok(())
+}
+
+/// `POST /solutions/{id}/confirm-stop` — settle a stop the fleet never
+/// confirmed, for a fleet that will not come back (its host retired, say).
+/// Administrator and above, only from `Stopping`, and audited: it is the one
+/// `Stopped` recorded without the fleet's word (PROP-003 D5 S4).
+async fn confirm_stop(
+    State(state): State<AppState>,
+    Path(id): Path<Uuid>,
+    user: AuthUser,
+    ip: ClientIp,
+    headers: HeaderMap,
+) -> ApiResult<Response> {
+    require_stop_confirm(&user)?;
+    let expected = expected_version(&headers)?;
+    let current = fetch(&state, id).await?;
+    if current.state != "Stopping" {
+        return Err(ApiError::Conflict(
+            "only a stopping solution can be confirmed stopped".to_owned(),
+        ));
+    }
+    let mut tx = state.pool.begin().await?;
+    let Some(row) = set_state(&mut tx, id, "Stopped", expected).await? else {
+        tx.rollback().await?;
+        return Err(transition_refusal(&state, id, expected).await);
+    };
+    audit::record(
+        &mut *tx,
+        user.user_id,
+        "solution.stop.confirmed_without_fleet",
+        "solution",
+        id,
+        serde_json::json!({ "from": "Stopping", "to": "Stopped" }),
+        ip.0.as_deref(),
+    )
+    .await?;
+    tx.commit().await?;
     Ok(json_with_version_etag(row.version, row))
 }
 
@@ -1209,9 +1356,9 @@ async fn set_profile(
         )));
     }
     let current = fetch(&state, id).await?;
-    if is_running(&current.state) {
+    if is_active(&current.state) {
         return Err(ApiError::Conflict(
-            "cannot change environment profile while running".to_owned(),
+            "cannot change environment profile while running or stopping".to_owned(),
         ));
     }
     // Going `LIVE` clears the simulators rather than refusing (ADR-070): the
@@ -1802,9 +1949,9 @@ async fn promote(
     if current.lifecycle == "live" {
         return Err(ApiError::Conflict("solution is already live".to_owned()));
     }
-    if is_running(&current.state) {
+    if is_active(&current.state) {
         return Err(ApiError::Conflict(
-            "stop the solution before promoting".to_owned(),
+            "stop the solution (and let its fleet finish) before promoting".to_owned(),
         ));
     }
 

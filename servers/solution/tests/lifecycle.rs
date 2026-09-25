@@ -210,6 +210,113 @@ async fn start_stop_simulation_cycle() {
     teardown_seed(&fx.pool, &sol.hash).await;
 }
 
+/// A running solution with a fleet stops through `Stopping` (PROP-003 D5). The
+/// fleet's `FleetReleased` settles it; for a fleet that will not come back an
+/// Administrator confirms it. While stopping it cannot be deleted, and a live
+/// solution stops only gracefully.
+#[tokio::test]
+async fn a_stopping_solution_is_settled_by_the_fleet_or_an_administrator() {
+    use probe_proto::fleetsignal::FleetReleasedRequest;
+    use probe_proto::fleetsignal::fleet_signal_service_server::FleetSignalService as _;
+
+    let Some(fx) = fixture().await else {
+        eprintln!("skipping: TEST_DATABASE_URL not set");
+        return;
+    };
+    let sol = create_solution(&fx, "SIMULATION").await;
+    let id = sol.id.clone();
+    let uuid = Uuid::parse_str(&id).unwrap();
+    let set_state = |state: &'static str| {
+        let pool = fx.pool.clone();
+        async move {
+            sqlx::query("UPDATE solutions SET state = $2 WHERE id = $1")
+                .bind(uuid)
+                .bind(state)
+                .execute(&pool)
+                .await
+                .unwrap();
+        }
+    };
+    let state_now = || {
+        let pool = fx.pool.clone();
+        async move {
+            sqlx::query_scalar::<_, String>("SELECT state FROM solutions WHERE id = $1")
+                .bind(uuid)
+                .fetch_one(&pool)
+                .await
+                .unwrap()
+        }
+    };
+
+    // As a stop leaves it while the fleet ends the work the solution started.
+    set_state("Stopping").await;
+    let (status, _) = send(&fx.app, "DELETE", &format!("/api/v1/solutions/{id}"), None).await;
+    assert_eq!(
+        status,
+        StatusCode::CONFLICT,
+        "its fleet may still be working"
+    );
+
+    // The fleet lets it go; a second word changes nothing.
+    let signal = probe_solution_server::fleet_signal::FleetSignal::new(fx.pool.clone());
+    let released = |id: String| FleetReleasedRequest {
+        envelope: None,
+        solution_id: id,
+    };
+    let reply = signal
+        .fleet_released(tonic::Request::new(released(id.clone())))
+        .await
+        .unwrap()
+        .into_inner();
+    assert!(reply.accepted);
+    assert_eq!(state_now().await, "Stopped");
+    let reply = signal
+        .fleet_released(tonic::Request::new(released(id.clone())))
+        .await
+        .unwrap()
+        .into_inner();
+    assert!(!reply.accepted, "only a stopping solution is settled");
+
+    // A fleet that never answers: an Administrator settles it, a Manager cannot.
+    set_state("Stopping").await;
+    let manager = common::role_token(&fx, "stop-manager", "Manager").await;
+    let confirm = format!("/api/v1/solutions/{id}/confirm-stop");
+    let reply = common::request(
+        &fx.app,
+        "POST",
+        &confirm,
+        None,
+        common::Opts {
+            token: Some(&manager),
+            ..common::Opts::default()
+        },
+    )
+    .await;
+    assert_eq!(reply.status, StatusCode::FORBIDDEN);
+    let (status, row) = send(&fx.app, "POST", &confirm, None).await;
+    assert_eq!(status, StatusCode::OK, "body = {row}");
+    assert_eq!(row["state"], "Stopped");
+    let (status, _) = send(&fx.app, "POST", &confirm, None).await;
+    assert_eq!(status, StatusCode::CONFLICT, "nothing is stopping any more");
+
+    // A live solution drains; stopping it at once is refused.
+    sqlx::query("UPDATE solutions SET lifecycle = 'live', state = 'Running(Live)' WHERE id = $1")
+        .bind(uuid)
+        .execute(&fx.pool)
+        .await
+        .unwrap();
+    let stop = format!("/api/v1/solutions/{id}/stop");
+    let (status, _) = send(&fx.app, "POST", &stop, Some(json!({ "mode": "immediate" }))).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    // No fleet is wired in this suite, so a graceful stop has nothing to wait for.
+    let (status, row) = send(&fx.app, "POST", &stop, Some(json!({ "mode": "graceful" }))).await;
+    assert_eq!(status, StatusCode::OK, "body = {row}");
+    assert_eq!(row["state"], "Stopped");
+
+    sql_cleanup(&fx.pool, &[&id]).await;
+    teardown_seed(&fx.pool, &sol.hash).await;
+}
+
 #[tokio::test]
 async fn live_start_requires_live_lifecycle() {
     let Some(fx) = fixture().await else {

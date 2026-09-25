@@ -23,6 +23,8 @@ pub mod ordersim_client;
 pub mod page;
 pub mod release_delivery;
 pub mod serve;
+/// The fleet half of stopping a solution: `Stopping` until the fleet lets go.
+pub mod solution_stop;
 /// Signal-triggered install coordinator: consumes the Fleet→Solution
 /// update-ready signals and drives `Stage`+`Install` on the robot's host agent.
 pub mod sw_update_installer;

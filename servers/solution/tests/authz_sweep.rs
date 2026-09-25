@@ -190,6 +190,8 @@ const EXPECTED: &[(&str, &str, Tier)] = &[
     ("POST", "/solutions/{id}/clone", Tier::Administrator),
     ("POST", "/solutions/{id}/start", Tier::Manager),
     ("POST", "/solutions/{id}/stop", Tier::Manager),
+    // Recording `Stopped` without the fleet's word (PROP-003 D5).
+    ("POST", "/solutions/{id}/confirm-stop", Tier::Administrator),
     // Turning one object off on a live site is operating, not designing
     // (ADR-068): the same rung as start/stop, a rung below the solution-write tier
     // that edits the layout it overrides.

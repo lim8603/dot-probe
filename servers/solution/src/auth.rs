@@ -484,6 +484,17 @@ pub(crate) fn require_solution_write(user: &AuthUser) -> ApiResult<()> {
 /// # Errors
 ///
 /// [`ApiError::Forbidden`] if the caller ranks below [`MIN_MANAGER`].
+/// Settling a solution stop the fleet never confirmed (PROP-003 D5): the one
+/// step that records `Stopped` without the fleet's word, so Administrator and
+/// above.
+pub(crate) fn require_stop_confirm(user: &AuthUser) -> ApiResult<()> {
+    require_min_role(
+        user,
+        MIN_ADMINISTRATOR,
+        "confirming a stop without the fleet requires the Administrator role or above",
+    )
+}
+
 pub(crate) fn require_solution_operate(user: &AuthUser) -> ApiResult<()> {
     require_min_role(
         user,

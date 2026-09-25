@@ -78,6 +78,7 @@ pub async fn run() -> anyhow::Result<()> {
     let app_pool = pool.clone();
     let signal_pool = pool.clone();
     let installer_pool = pool.clone();
+    let stop_pool = pool.clone();
     let app = build_router(AppState {
         pool,
         ota,
@@ -103,6 +104,9 @@ pub async fn run() -> anyhow::Result<()> {
     // on an install); this worker claims `pending` rows and pushes Stage+Install to
     // that robot's host agent.
     tokio::spawn(crate::sw_update_installer::run(installer_pool));
+
+    // Solutions still stopping: ask their fleet again until it lets them go.
+    tokio::spawn(crate::solution_stop::run(stop_pool));
 
     let listener = tokio::net::TcpListener::bind(&bind_addr)
         .await

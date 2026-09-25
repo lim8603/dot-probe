@@ -20,8 +20,8 @@
 use probe_proto::fleet::fleet_service_client::FleetServiceClient;
 use probe_proto::fleet::{
     ApplyMode, InitFleetRequest, JobTemplateConfig, JobTemplateSet, ObjectOverride, OverrideSet,
-    PayloadDeadline, PayloadDeadlineSet, RobotConfig, RobotRoster, SoftwareUpdateInstalledRequest,
-    SyncFleetRequest, sync_fleet_request::Snapshot,
+    PayloadDeadline, PayloadDeadlineSet, RobotConfig, RobotRoster, ShutdownFleetRequest,
+    SoftwareUpdateInstalledRequest, StopMode, SyncFleetRequest, sync_fleet_request::Snapshot,
 };
 use probe_proto::order::{OrderStep, StepKind};
 use serde_json::Value;
@@ -197,6 +197,57 @@ pub async fn own_roster(
             })
             .collect(),
     ))
+}
+
+/// Whether a fleet is wired (`FLEET_GRPC_URL`).
+#[must_use]
+pub fn fleet_wired() -> bool {
+    std::env::var(FLEET_GRPC_URL).is_ok()
+}
+
+/// Where a fleet's stop for a solution stands (PROP-003 D5).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StopProgress {
+    /// The fleet has let the solution go.
+    pub released: bool,
+    /// Missions under way that the stop waits for.
+    pub blocking_missions: usize,
+}
+
+/// Ask the fleet to stop for `solution_id`: take nothing new and end the work
+/// the solution started, or with `immediate` stop at once in the fastest safe
+/// state. Asking again is safe and reports where the stop stands.
+///
+/// `Ok(None)` when no fleet is wired (`FLEET_GRPC_URL` unset): nothing to stop.
+///
+/// # Errors
+/// The fleet could not be reached or refused the request.
+pub async fn shutdown_fleet(
+    solution_id: Uuid,
+    immediate: bool,
+) -> Result<Option<StopProgress>, String> {
+    let Ok(endpoint) = std::env::var(FLEET_GRPC_URL) else {
+        return Ok(None);
+    };
+    let mode = if immediate {
+        StopMode::Immediate
+    } else {
+        StopMode::Graceful
+    };
+    let response = connect(&endpoint)
+        .await?
+        .shutdown_fleet(ShutdownFleetRequest {
+            envelope: None,
+            fleet_id: solution_id.to_string(),
+            mode: mode as i32,
+        })
+        .await
+        .map_err(|e| format!("fleet refused ShutdownFleet: {}", e.message()))?
+        .into_inner();
+    Ok(Some(StopProgress {
+        released: response.released,
+        blocking_missions: response.blocking_missions.len(),
+    }))
 }
 
 /// A footprint side as the wire carries it: 0 when not entered (or not positive).
