@@ -3,6 +3,7 @@
 > 주 세션이나 Master 가 리뷰 클론에 일을 넘기는 자리다. 운영 근거 = `members/lim8603/proposals/PROP-006_independent_review_clone.md` §D8.
 
 - **쓰는 쪽은 주 클론뿐이다.** 요청 파일은 한 번 쓰면 고치지 않는다(범위를 바꾸려면 새 요청).
+- 주 세션은 독립 리뷰가 필요하다고 판단하면 **Master 승인 없이** 요청을 쓰고 커밋한 뒤, Master 에게 한 줄로 알린다(Master #215).
 - 파일 이름 = `REQ-NNN_<요약>.md`(NNN = 이 폴더에서 다음 번호).
 - **상태 칸을 두지 않는다.** `reviews/` 의 보고서 어느 하나가 `REQ-NNN` 을 적으면 닫힌 요청이다. 리뷰 클론의 `review.py sync` 가 열린 요청을 보여 준다.
 - 요청이 없으면 리뷰 클론은 기본 범위(`refs/review/last..main/develop`)를 본다. Master 가 리뷰 세션에서 직접 지시하면 그 지시가 우선하고, 보고서 머리에 실제로 본 범위를 적는다.
