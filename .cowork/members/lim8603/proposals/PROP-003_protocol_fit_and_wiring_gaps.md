@@ -35,7 +35,7 @@ Master 가 「아키텍처상 통신 프로토콜들이 기능에 맞게 매칭�
 | 브라우저 기준정보 | REST(axum) + OpenAPI 코드젠 | ✅ |
 | 브라우저 실시간 관제 | WS JSON · 틱마다 전체 스냅샷(약 5 Hz) | ✅ 현 규모 충분. 재평가 트리거는 ADR-025 가 이미 선언 |
 | Live Rewind | REST 창 조회 · 서버 MCAP 시킹 | ✅ |
-| OTA 대용량 전송 | gRPC server-stream · 256 KiB 청크 | 🟡 이어받기 없음(D4) |
+| OTA 대용량 전송 | gRPC server-stream · 256 KiB 청크 | 🟡 이어받기 없음(D4) → ✅ #215 |
 | agent 발견 | UDP 브로드캐스트 + mDNS | ✅ 서로의 사각을 메운다 |
 | agent 헬스 | gRPC client-stream · 15 s | ✅ |
 
@@ -116,7 +116,12 @@ Master 가 「아키텍처상 통신 프로토콜들이 기능에 맞게 매칭�
     - **정지 모드** — 라이브는 **무조건 GRACEFUL**(선택지 없음). 시뮬레이션은 GRACEFUL · IMMEDIATE 를 옵션으로 고른다. IMMEDIATE = **가장 빠르게 안전한 상태로 정지**(관제 E-Stop 과 같은 뜻 · 복귀 이동 없음).
     - 새 시뮬레이터 켜고 끄기 계약의 이름 = **`SimulatorSwitchService`**(`SwitchOn` · `SwitchOff` · `GetSwitch`) — MS-006 단계 C 에서 만든다.
     - `SubmitMission` · `CancelMission` · `GetMissionStatus` · `GetFleetStatus` — **gRPC 에서 걷고 Fleet 내부 함수는 그대로 쓴다.** 외부 입구는 오더 하나다. 관제의 미션 스위칭(재스케줄링)은 내부 함수 위에 얹는다 → 이월 B89.
-- **상태** — D1 ~ D5 결정 완료 · 구현 대기(권고 순서 = D5 정리 → D1 → D3 → D4 → D2 네트워크 전달 · 정지 순서).
+- **상태** — D1 ~ D5 결정 완료. D5 정리 · D1 · D3 · D4 구현 완료, 남은 것 = D2 네트워크 전달 · 정지 순서.
 - **D5 정리 (#215)** — `solution.proto` · `simulation.proto` 삭제(`EnvironmentProfile` · `StopMode` 는 `fleet.proto` 로 · 값 · 필드 번호 그대로라 wire 호환), Fleet gRPC 의 `SubmitMission` · `CancelMission` · `GetFleetStatus` · `GetMissionStatus` 와 그 메시지 · 핸들러 제거(내부 `submit_mission` · `cancel_mission` · `Status` 명령은 유지). `interface_contract.md` §3.2 · §3.4 퇴역 안내 · ADR-017 포인터. `GetRunBundle` · `ListRunBundles`(TASK-054) · `FetchWorkInstructionPack` 은 이번 범위 밖이라 그대로 둔다.
 - **D1 구현 (#215)** — `SyncFleet` 에 `job_templates` · `payloads` scope(ADR-039 Amendment 3). 작업양식 생성 · 수정 · 삭제 · 복원과 적재물 생성 · 수정 · 삭제가 running 솔루션에 재동기화하고, `sync-fleet` 수동 복구도 세 scope 를 다시 보낸다. Fleet 테스트 3(바뀐 세트 적용 · 같은 세트 no-op · Init 과 같은 경로). mTLS 로컬 스택에서 API 로 작업양식을 만들고 지우고 적재물 기한을 바꿨다 되돌려 Fleet 로그로 반영을 확인했다. 전 스위트 `PROBE_REQUIRE_DB=1` 그린(워크스페이스 2,522 · fleet serve 331 · agent serve 96, Solution DB 통합 193건 실제 실행).
 - **D3 구현 (#215)** — 채널 capability `vda5050` · `conduit`(ADR-052 Amendment). conduit 등급 능력은 `conduit` 선언 로봇만, Fleet 은 roster 가 `conduit` 를 선언한 개체를 그 id 로 연결해 serial 로 등록(`CONDUIT_MQTT_ROBOTS` 는 개발용 오버라이드). 테스트 = 포트 3 · runtime 2 · serve 2. mTLS 로컬 스택에서 개체 선언 → Fleet 채널 개통 → 같은 id 의 conduit 로봇이 붙어 작업 할당 수신까지 확인. 전 스위트 그린(워크스페이스 2,527 · fleet serve 335).
+- **D4 구현 (#215)** — `DownloadReleaseRequest.offset`(필드 4). Solution 은 그 바이트부터 보내고, 첫 청크는 여전히 전체 크기 · 해시 · 서명을 싣는다(끝을 넘으면 `OUT_OF_RANGE`). agent 는 끊긴 조각을 `staging/<id>.part` 에 두고 옆의 `<id>.hash` 로 어느 빌드의 조각인지 묶는다.
+  - 같은 실행 안에서는 끊기면 백오프(1초부터 두 배 · 최대 30초)를 두고 이어받는다. 바이트를 받은 시도는 횟수를 되돌리고, 한 바이트도 못 받은 시도가 연속 5번이면 포기한다.
+  - 링크가 포기한 조각은 남겨 두고 다음 `Stage` 명령이 이어받는다. 그 밖의 실패(서명 · 해시 · 디스크 · 불일치)는 조각을 지운다.
+  - 해시가 조각 전체를 덮으므로 잘못 이어받으면 해시에서 걸린다. 그때는 처음부터 한 번 더 받는다(설치로 가지 않는다). 빌드가 다른 조각(해시 파일 불일치 · 끝을 넘는 offset)은 처음부터 받는다. 서명 검증은 그대로 전체를 받은 뒤다(ADR-047).
+  - 테스트 = Solution 실물 offset 1(DB) · agent 각본 서버 4 · store 1. 변이 3종(이어받기 끄기 · 링크 실패에도 조각 삭제 · 해시 실패 재시작 끄기)을 각각 해당 테스트가 잡는 것을 확인했다. TASK-064 판단 ⓑ 의 「이어받기는 하지 않는다」를 뒤집는다.
