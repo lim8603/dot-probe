@@ -11,8 +11,8 @@
 | 이름 | lim8603 |
 | 역할 (Role ID) | Master (프로젝트 오너) · solo(Forge/Lux/Sage 겸임) |
 | 활성 Milestone | MS-007 Solution Client · MS-005 Fleet · MS-008 오더 · SW 축 — 현황 = [project_state.md](../../../06_evolution/project_state.md) §핵심 필드 |
-| 마지막 갱신일 | 2026-09-25 (#214 마감) |
-| 참조 세션 로그 | session_2026-09-25_001.md (#214) · session_2026-09-24_001.md (#213) · session_2026-09-23_001.md (#212) |
+| 마지막 갱신일 | 2026-09-25 (#215 마감) |
+| 참조 세션 로그 | session_2026-09-25_002.md (#215) · session_2026-09-25_001.md (#214) · session_2026-09-24_001.md (#213) |
 
 ---
 
@@ -22,7 +22,8 @@
 
 | Task ID | 제목 | 상태 | 블로커 |
 |---------|------|------|--------|
-| TASK-192 | 서버 발 문구 다국어화 (ADR-076) | Planned (#213 신설) | 없음 — TASK-190 Done(#214) · PROP 검토 뒤 |
+| PROP-003 | 프로토콜 적합 · 배선 공백 (D1~D5 구현) | In Progress (#215) — D2 C3 · 정지 순서 남음 | 없음 — 먼저 예약 교체를 막는 「시작한 미션」 판정 |
+| TASK-192 | 서버 발 문구 다국어화 (ADR-076) | Planned (#213 신설) | 없음 — PROP-003 뒤 |
 | TASK-191 | 자가 등록 + 관리자 활성화 | Planned (#212 신설) | 없음 — Plan → Approve 부터 |
 | TASK-165 | 승격 게이트 정직화 (ADR-075) | In Progress — S0~S4 Done (#211) · S5 만 남음 | MS-006 · TASK-134 트리거 |
 | TASK-060 | 관제 뷰 | In Progress — 트리거 대기(잔여 = 복수 라이브 · 실시간 KPI · WebRTC · 툴바 검색은 #210 Done) | 없음 |
@@ -35,11 +36,11 @@
 
 ## 다음 시작점
 
-- **PROP-002~005 Master 검토** — `members/lim8603/proposals/`(데스크톱 논의 세션 작성 · 커밋만 해 둠). PROP-003 의 B1 · B2 는 결정 불필요 즉시 수정 권고 · D1~D5 는 결정. 상세 = [project_state.md](../../../06_evolution/project_state.md) §다음 시작점.
-- **PROP-006 리뷰 클론** — 구축됨(Master). `_reviews/` 에 결과가 오면 PROP-006 「처리 결과」의 반입 절차대로.
-- 그 뒤 **TASK-192** 서버 발 문구 다국어화 · **TASK-191** 자가 등록(Plan → Approve 부터) · 전 스위트 `PROBE_REQUIRE_DB=1` 한 번(#214 는 고친 크레이트만).
-- **TASK-189** 디자인 검수는 B76(Master 목록 전달 시).
-- 미푸시 커밋(약 181)은 **10/1 리셋 뒤** 첫 푸시로(마커 없이) · 그때 `.github/` 미검증 변경 확인.
+- **예약 교체를 막는 「시작한 미션」 26건 판정** — mTLS 로컬 스택 → 라이브 솔루션 `demo-1층-운영` stop/start → `GET https://127.0.0.1:8081/world` 의 `blocking_missions` 를 미션 · 작업 상태와 대조(진행 중인가, 멈춘 채 남았나 · B82 축). 상세 = [project_state.md](../../../06_evolution/project_state.md) §다음 시작점.
+- **PROP-003 D2 C3** — `RobotConfig` 크기 · 상시 `OFF_GRAPH` 알람 + 할당 제외(긴 변 × 1.5) · 교체 전 공통 노드 이동(10 m). 설계 = PROP-003 「W2-b 구체안」. 그 뒤 솔루션 정지 순서.
+- **Sage REQ-003 · REQ-004** — 보고서는 SessionStart 훅의 `review.py pull` 이 가져온다.
+- 그 뒤 **TASK-192** · **TASK-191**(Plan → Approve 부터).
+- 미푸시 커밋(약 232)은 **10/1 리셋 뒤** 첫 푸시로(마커 없이) · 그때 `.github/` 미검증 변경 확인.
 
 ## 이월 항목 (개인)
 
@@ -48,7 +49,7 @@
 
 ## 참조 세션 로그
 
+- [session_2026-09-25_002.md](session_logs/session_2026-09-25_002.md) (#215) — dot-cowork 1.5.1 · Gemini 리뷰 001 · `review.py` 왕복 · PROP-003 B1 · B2 · D1~D5 결정 · D5 · D1 · D3 · D4 · D2 C1 · C2 · 리뷰 002~004 처리 · REQ-001~004
 - [session_2026-09-25_001.md](session_logs/session_2026-09-25_001.md) (#214) — 디자인 회신 26~28 · TASK-190 S5~S7 Done · 곁가지 결함 · PROP-003 보안 셋 · ADR-053 개정 · PROP-002~006 커밋 · PROP-006 리뷰 클론 구축
 - [session_2026-09-24_001.md](session_logs/session_2026-09-24_001.md) (#213) — TASK-189 종료 · TASK-190 계획 · 스킬 · S0~S4(백엔드 주석 정리 · 실결함 약 35 수정) · ADR-076 · Master 결정 둘 · B77~B86
-- [session_2026-09-23_001.md](session_logs/session_2026-09-23_001.md) (#212) — TASK-189 S2 · S3 · 디자인 리뷰 R1~R26 반영 · 사용자 권한 범위 보안 · TASK-191 등재
 - 그 이전 = [state_archive.md §세션 색인](../../../06_evolution/state_archive.md#세션-색인)

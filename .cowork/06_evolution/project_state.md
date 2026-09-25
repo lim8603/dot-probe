@@ -19,14 +19,14 @@
 | 현재 Phase | Build |
 | 활성 Intent | INT-001 ~ INT-008 (Approved) |
 | 활성 Milestone | **MS-007 Solution Client(In Progress) · MS-005 Fleet · MS-008 오더·SW 축** — 병행. 현황 · 범위 = [milestone_registry.md](../04_implementation/milestone_registry.md) |
-| 활성 Task | **TASK-190 전체 주석 정리 = Done(#214 — 주석 한글 · 추적 흔적 0 · client 화면 문구 하드코딩 0 · 규칙 = 스킬 `code-comments`). 다음 = Master 검토 대기 제안 넷(PROP-002~005) · PROP-006 리뷰 클론 구축됨 → TASK-192 서버 발 문구 다국어화(Planned · ADR-076 · #213 신설) · TASK-191 자가 등록 + 관리자 활성화(Planned · #212 신설). TASK-189 는 #213 에 Done(Master 디자인 검수 = B76 이월). TASK-165 는 S5(MS-006) 만 남았다.** 상세 = §활성 Task 요약 |
-| 상태 | **Green — #214(2026-09-25)**: client 게이트 그린(tsc 0 — **e2e 포함** · eslint 0 · vitest 38 파일 359 · **e2e 전체 131 통과 / 1 skip**) · Rust 는 고친 크레이트만(fleet 기본/serve/serve+insecure-plaintext · agent 네 조합 · probe-tls — fmt · clippy · test 0) · **전 스위트 `PROBE_REQUIRE_DB=1` 은 이번 세션에 돌리지 않았다** · 미푸시 커밋은 `[skip ci]` 로 쌓아 둔다(10/1 리셋 뒤 첫 푸시는 마커 없이) |
+| 활성 Task | **PROP-003 구현 진행(#215)** — B1 · B2 · D1 · D3 · D4 · D5 정리 Done, **D2 월드 인계 = C1 설치 · C2 예약 교체 Done · C3(경로 이탈 · 로봇 이동 · 크기 전달) 남음**, 그 뒤 솔루션 정지 순서. 리뷰 003 · 004 처리 완료 · REQ-003 · REQ-004 대기. TASK-192 · TASK-191 은 Planned · TASK-165 는 S5(MS-006)만. 상세 = §활성 Task 요약 |
+| 상태 | **Green — #215(2026-09-25)**: 전 스위트 `PROBE_REQUIRE_DB=1` 그린(리뷰 004 수정 시점 워크스페이스 2,534 · fleet serve 337 · agent serve 101) · D2 C1 · C2 뒤는 고친 크레이트만(fleet serve 347 · fleet 기본 245 · solution 354) · client 게이트 그린(tsc 0 · eslint 0 · vitest 363 · e2e 전체 132 / 1 skip) · clippy `-D warnings` · fmt · 미푸시 커밋은 `[skip ci]` 로 쌓아 둔다(10/1 리셋 뒤 첫 푸시는 마커 없이) |
 | 대화 언어 | 한국어 |
 | 작업 문서 언어 | 한국어 |
 | 공식 산출물 문서 언어 | 한국어 |
-| 마지막 갱신일 | 2026-09-25 (#214 · [세션로그](../members/lim8603/workspace/session_logs/session_2026-09-25_001.md)) — 지난 세션 = [state_archive.md §세션 색인](state_archive.md#세션-색인) |
+| 마지막 갱신일 | 2026-09-25 (#215 · [세션로그](../members/lim8603/workspace/session_logs/session_2026-09-25_002.md)) — 지난 세션 = [state_archive.md §세션 색인](state_archive.md#세션-색인) |
 | 마지막 갱신자 | AI |
-| 참조 세션 로그 | session_2026-09-25_001.md (#214) · session_2026-09-24_001.md (#213) · session_2026-09-23_001.md (#212) |
+| 참조 세션 로그 | session_2026-09-25_002.md (#215) · session_2026-09-25_001.md (#214) · session_2026-09-24_001.md (#213) |
 | 팀 구성 | Master(lim8603) + Forge(Backend) + Lux(Frontend) + Sage(Reviewer) |
 
 - `프로젝트 유형`: `Greenfield(신규)` / `Brownfield(기존)`
@@ -43,14 +43,14 @@
 #### 한 줄 상태
 > 현재 프로젝트 상태를 한두 문장으로만 요약한다.
 
-**Build Phase — #212(2026-09-24): TASK-189 시안 · 구현 디자인 정합이 S2 공통 조각 · S3 화면별 잔차를 닫고, 오퍼스 네 갈래 디자인 리뷰의 결정 26건(R1~R26 · Master 「깔끔하고 모던한 UI 방향이면 권고대로」)과 결함 약 60건까지 반영했다 — 사용자 권한 범위 보안 구멍(관리자 → 개발자 비밀번호) 수정 포함. Master 미진 사항 정리를 기다린다. 자가 등록(#140 확정 · 미구현)은 TASK-191 로 등재.**
+**Build Phase — #215(2026-09-25): PROP-003(프로토콜 적합 · 배선 공백)을 Master 결정 D1~D5 로 닫아 가는 중이다 — 운영 중 작업양식 · 적재물 동기화 · 채널 capability · OTA 이어받기 · 쓰이지 않는 계약 정리가 끝났고, 월드는 이제 `InitFleet` 으로 가며 일이 도는 중에는 예약해 두었다가 비면 바꾼다. 남은 것 = 경로 이탈 판정(C3)과 솔루션 정지 순서. Sage 리뷰 왕복(003 · 004)이 실결함을 고쳤다.**
 
 ### 현재 작업 스트림
 > 핵심 작업 스트림만 3~5줄 이내로 유지한다.
 
+- **#215** — dot-cowork 1.5.0 → 1.5.1(PR #11 · 태그 · 이월 감시 · git 실태 복원) · Gemini 리뷰 001 F1~F6 · `review.py` 왕복(PROP-006 D3 개정 · D8) · 규칙 30 개정 · **PROP-003**: B1 Fleet 바인드 env · B2 로컬 스택 배선 · Master 결정 D1~D5 · D5 계약 정리(solution/simulation proto 삭제 · 미션 RPC 넷) · D1 운영 중 동기화(ADR-039 Am.3) · D3 채널 capability(ADR-052 Am.) · D4 OTA 이어받기 · D2 월드 인계 C1 · C2(ADR-039 Am.4 · `GET /world` · `POST /world/withdraw`) · 리뷰 002~004 처리(getBlob 401 · 주문 제출 401 · 외부 바인드 gRPC CA 필수 · CA 단독 거절 · SW 업데이트 = 콘솔 전용) · REQ-001~004 · 메모리(리뷰 요청은 주 세션이 알아서). 〔함정〕 Bash 의 `python - <<'EOF'` 안 `\` 줄 이음이 사라진다(Rust 문자열에 긴 공백 · 네 번) · `cargo test` 필터는 하나만 · 월드 해시는 정렬 키 JSON 문자열이라 JSONB 왕복이 재현한다.
 - **#214** — 디자인 회신 26~28 반입 · archive(열린 것 0) · `MONO_FONT` = 토큰 · **TASK-190 S5~S7 Done → Task Done**(client 전체 · 레인 여덟 · S6 i18n 5곳 · S7 측정 + Sonnet 독립 표본 검토 · CI 워크플로 주석 · ADR-040 #180 개정 기록) · 주석 정리가 드러낸 결함 수정(알람 해제가 건수에 섞임 · e2e 가 tsc 밖 · 목록 100건 절단 약 30곳 · 편집기 배경 툴팁 해시) · **PROP-003 보안 셋**(A1 SW 업데이트 주문 = Administrator · A2 MQTT 브로커 TLS 누락 시 기동 거부 · A3 agent 다운로드 TLS 경로) · B87 · B88
 - **#213** — TASK-189 종료(B76) · TASK-190 계획 · 스킬 `code-comments` · 도구(판정기 · lint · recomment) · **S0~S4 Done**(core · ports · plugins · proto · agent · robot · order-sim · deploy · fleet · solution · 루트 TOML — 사실 교정 약 600건) · 주석 정리가 드러낸 **실결함 약 35건 수정**(conduit 로봇 영구 busy · 틱 멈춤 · 재업로드 파일 삭제 · 설치본 칸 소실 · 같은 버전 재설치 등) · Master 결정 둘(마지막 Administrator 가드 · 활동 이력 범위) · B77~B86
-- **#212** — TASK-189 S2(A1~A12) · S3(화면 열넷) · 디자인 리뷰 R1~R26 반영(공통 층 = 본 세션 · 화면 = 오퍼스 넷 파일 소유 분리) · 보안 `d61dbe12`(사용자 비밀번호 · 잠금 · 삭제에 대상 권한 범위) · TASK-191 등재. 〔함정〕 정의 파일(`.claude/agents/`)은 세션 시작 때만 로드된다 · 리뷰의 「은퇴」 권고는 결정 이력부터(Signup = #140 확정이었다) · e2e 전체를 다른 무거운 일과 겹치면 워커가 `0xC0000142` 로 죽는다(실패 스펙만 워커 2 로 재실행해 가른다) · MUI Tooltip 은 기본으로 감싼 버튼의 접근성 이름을 덮는다(`describeChild`).
 - 그 이전 = [state_archive.md §세션 색인](state_archive.md#세션-색인) (세션마다 한 줄 + 원문 위치).
 
 ---
@@ -60,6 +60,7 @@
 
 | Task ID | 제목 | 담당 | 상태 | 마지막 갱신일 | 다음 액션 |
 |---------|------|------|------|---------------|-----------|
+| **PROP-003** | **프로토콜 적합 · 배선 공백 (D1~D5 구현)** | Forge + Sage | **In Progress (#215)** | 2026-09-25 (#215) | D2 C3 = `RobotConfig` 크기(`width_mm` · `depth_mm`) · 상시 `OFF_GRAPH` 알람 + 할당 제외(긴 변 × 1.5) · 교체 전 공통 노드 이동(10 m) → 솔루션 정지 순서(order-sim 회수 → `ShutdownFleet(mode)` → 로봇 시뮬레이터). 근거 = [PROP-003](../members/lim8603/proposals/PROP-003_protocol_fit_and_wiring_gaps.md) · ADR-039 Am.3 · Am.4 · ADR-052 Am. |
 | **TASK-190** | **전체 소스코드 주석 정리 (추석 특별 ②)** | Forge + Lux + Sage | **Done (#214)** | 2026-09-25 (#214) | S6 i18n 5곳 · S7 전후 측정(한글 10,733 → 0 · 추적 2,020 → 0 · 분량 +1.3%) · 독립 표본 검토 29/32 깨끗. 근거 = [tasks/TASK-190.md](../04_implementation/tasks/TASK-190.md) |
 | **TASK-191** | **자가 등록 + 관리자 활성화** | Forge + Lux + Sage | **Planned (#212)** | 2026-09-24 (#212) | #140 확정 정책(Inactive 로 등록 · developer/administrator 가 사용자 화면에서 역할 · 조직과 함께 활성화)이 Task 없이 비어 있었다. 등록 API · Inactive 로그인 차단 · 활성화 API · `/signup` · 목록 「대기」. 근거 = [tasks/TASK-191.md](../04_implementation/tasks/TASK-191.md) |
 | **TASK-165** | **승격 게이트 정직화 (검사 목록 · 현장 규칙 · 시뮬 결선)** | Forge + Lux | **In Progress (#211) — S0~S4 Done** | 2026-09-22 (#211) | S5 = 시뮬 결선(MS-006 · TASK-134 대기)만 남았다. 카탈로그 23. 근거 = [ADR-075](../03_design_artifacts/adrs/ADR-075_Promotion_Gate_Is_A_Check_List.md) · [tasks/TASK-165.md](../04_implementation/tasks/TASK-165.md) |
@@ -77,7 +78,7 @@
 
 > 다음 세션이 바로 시작할 수 있도록 1~3개 우선 행동만 남긴다.
 
-**▶ 다음 (#214 · TASK-190 Done · PROP-003 보안 셋 수정) = ① **Master 검토 대기 제안 넷**(Master #214 「주석 정리가 끝나고 검토」 · 데스크톱 논의 세션 작성 · 커밋만 해 둠) — `members/lim8603/proposals/PROP-002`(sqlx 컴파일 타임 검증 · 러스트 도구 공백) · `PROP-003`(프로토콜 배선 — 보안 A1~A3 은 #214 에 고쳤고 **B1 Fleet 바인드 주소 env · B2 로컬 스택 Solution↔Fleet 배선**(결정 불필요 · 즉시 수정 권고) · D1~D5 결정이 남았다) · `PROP-004`(운영 준비 세 축의 자리와 트리거) · `PROP-005`(Fleet SQLite → TimescaleDB). **PROP-006 = Approved · 구축 완료**(Master) — 리뷰 클론 `D:\GitHub\lim8603\dot-probe-review` · 첫 회차 범위 `2676e1d8..e09367c5` 17커밋 · 결과가 `_reviews/` 에 오면 주 세션이 `members/sage/reviews/` 로 반입해 검증 → 수정 → 「처리」 절. ② TASK-192 서버 발 문구 다국어화(ADR-076). ③ TASK-191 자가 등록 + 관리자 활성화(Plan → Approve 부터). ④ 전 스위트 `PROBE_REQUIRE_DB=1` 을 한 번(#214 는 고친 크레이트만 돌렸다). TASK-165 S5 는 MS-006 · TASK-134 대기.
+**▶ 다음 (#215 · PROP-003 D2 C2 까지) = ① **예약 교체를 막는 「시작한 미션」 26건부터 가린다** — mTLS 스택에서 order-sim 이 주문을 넣는 중에 라이브 솔루션을 다시 시작하니 `InitFleet reserved its world`(시작한 미션 26)가 30초에 1건만 줄었다. `GET https://127.0.0.1:8081/world` 의 `blocking_missions` 를 미션 상태 · 작업 상태와 대조해 실제 진행 중인지, 멈춘 채 남은 것인지(B82 미션 누적 · 실패 작업이 미션을 종결시키지 않는 경로)를 판정한다. 결과에 따라 「시작한 미션」 정의나 소진 경로를 고친다. ② D2 C3(경로 이탈 · 로봇 이동 · 크기 전달 — PROP-003 「W2-b 구체안」). ③ 솔루션 정지 순서(PROP-003 D5 결정). ④ Sage REQ-003 · REQ-004 보고서가 오면 반입 · 처리. 콘솔의 예약 상태 표시 · 철회 버튼은 디자인 요청이 필요하다. TASK-192 · TASK-191 은 그 뒤.
 
 상시 —
 💬 **비교 · 배포 · 관제 규칙은 묶어서 나중에 = B60** (Master #198) — 기본 기능이 어느 정도 완료되면 한 번에 재검토한다.
@@ -183,7 +184,7 @@
 ## AI 핸드오프 메모
 > 다음 세션이 바로 이어받는 데 필요한 핵심만 2~5줄로 남긴다.
 
-- **#214 (2026-09-25)** — TASK-190 Done(S5~S7) · PROP-003 보안 셋 수정 · PROP-006 리뷰 클론 구축(Master). **다음 세션은 PROP-002~005 Master 검토부터**(`members/lim8603/proposals/` · 데스크톱 논의 세션 작성 · PROP-003 의 B1 · B2 는 결정 불필요 즉시 수정 권고, D1~D5 는 결정). 리뷰 클론(`D:\GitHub\lim8603\dot-probe-review`)의 `_reviews/` 에 결과가 오면 PROP-006 「처리 결과」의 반입 절차대로(복사 → 지적마다 읽기 전용 판정 → 실결함만 테스트 먼저 실패 확인 → 「처리」 절 → 원본 삭제) · 첫 회차 실행 모델을 Sage `profile.md` 에. `comment_lint.py` 는 이제 `#` 주석 파일(ps1 · yml · toml)도 본다 — 새 주석은 영문 · 추적 흔적 없이(스킬 `code-comments`). e2e 서버는 모두 내렸다.
+- **#215 (2026-09-25)** — PROP-003 D2 C2 까지 커밋(`8eb7bb7a`). **다음 세션은 「다음 시작점」 ① 부터**: 로컬 스택(`deploy/run-local-stack.ps1`, mTLS) → 라이브 솔루션 `demo-1층-운영` stop/start → `GET /world` 의 막는 미션 판정. 스택은 내렸다. D2 C3 설계는 PROP-003 「W2-b 구체안」에 확정돼 있다. 리뷰 클론 보고서는 SessionStart 훅의 `review.py pull` 이 가져온다(REQ-003 · REQ-004 대기). Bash heredoc 안에서 Rust 문자열 줄 이음을 쓰지 말 것(Write 로 만든 스크립트나 Edit).
 - 지난 세션 핸드오프 = [state_archive.md §세션 색인](state_archive.md#세션-색인).
 
 ---
@@ -218,11 +219,11 @@
 
 ## 최근 승인된 결정
 
+**#215 (2026-09-25)**: **dot-cowork 1.5.1**(이월 감시 · git 실태 복원) · **규칙 30 = 실제로 준비 중인 칸은 `*` + 계약 준비 중, 안 올 칸은 없앤다** · **리뷰 요청은 주 세션이 알아서 쓴다** · **PROP-003**: D1 운영 중 작업양식 · 적재물 동기화 · D2 번들 하나(솔루션끼리 파일 · Solution → Fleet 네트워크) · D3 채널 = capability(`vda5050` · `conduit`) · D4 OTA 이어받기 · D5 SolutionService · SimulationService 걷음(새 이름 `SimulatorSwitchService`) · 솔루션 정지 = 묶인 Fleet · 시뮬레이터를 순서대로(라이브 = GRACEFUL 고정 · 시뮬 = 선택 · IMMEDIATE = 가장 빠른 안전 정지) · 미션 RPC 는 gRPC 에서 걷고 내부 유지(미션 스위칭 = B89) · **SW 업데이트 주문은 콘솔 전용**(gRPC `PERMISSION_DENIED`) · **D2 설계 W1 = InitFleet 한 번 + 64 MiB 한도 · W2 = 예약 교체(새 주문은 받아 새 월드로 판정 · 강제 취소 없음 · 기한 초과 = 철회) · W2-b = 긴 변 × 1.5 넘으면 교체 뒤 경로 이탈 알람 · W3 = `WORLD_IR_PATH` 는 부팅 월드**.
+
 **#214 (2026-09-25)**: **Fleet SW 업데이트 주문 = Administrator 이상**(Solution 호스트 설치 가드와 같은 역할 · 화면 권한 `solution:write` 재사용 · 권한 없으면 SW 탭 숨김 · 운반 · 이동 · 작업양식은 operator) · **ADR-053 개정 — TLS 빌드의 conduit 브로커는 mTLS 필수**(재료 하나라도 없으면 기동 거부) · **PROP-006 승인 · 구축**(Master — 다른 회사 모델이 별도 클론에서 리뷰만 하는 Sage 좌석) · 새 PROP 은 커밋만 하고 검토는 TASK-190 뒤(Master).
 
 **#213 (2026-09-24)**: **TASK-189 종료** — Master 디자인 검수는 B76 백로그 · **TASK-190 계획 승인**(목표 여섯 · G1~G10 · S0~S7 · 테스트 이름 · 단언 메시지 영문 G8) · **주석 규칙 = 프로젝트 스킬 `.claude/skills/code-comments/`**(`.claude/` 는 `settings.local.json` 만 제외하고 추적) · **ADR-076 서버는 코드 + 인자, 화면이 번역**(→ TASK-192 · TASK-190 에서 분리). · **밀도 A + 호출처 목록 금지**(주석) · **B79 트리거 = TASK-052**(로봇 시뮬레이터와 함께) · **마지막 Administrator 는 Developer 가 있어도 삭제 · 역할 변경 불가**(Developer = 인계 때 빠지는 공급사 자리 · 재시드와 같은 상수) · **활동 이력 = Administrator 이상 + 본인**.
-
-**#212 (2026-09-24)**: **디자인 리뷰 R1~R26 = 권고대로**(「깔끔하고 모던한 UI 가 되는 방향이면」 — 계약 없는 칸 걷기 · 낱말 「개체」/패키지 · 릴리즈 · 설치본 · 날짜 `YYYY-MM-DD` · 단위 셀 한 벌(#204 번복) · 칸 설명 → 툴팁/안내 · 솔루션 편집 토글 · 배경 위저드 전면 · 추가 폼 필수만 등, 표 = 세션 로그 #212 §2) · **관리자는 개발자 계정을 고치지도 지우지도 못한다**(비밀번호 · 잠금 · 삭제 포함) · **자가 등록은 열어 두고 관리자가 사용자 화면에서 활성화**(#140 재확인 → TASK-191 · 규칙 31 에 한 문장) · **서브에이전트 effort 고정**(sonnet = max · opus = medium — 정의 파일 `worker-sonnet` · `analyst-opus`).
 
 > ADR 전체 목록 · 상태 · 번복 이력 = **[adr_registry.md](../03_design_artifacts/adr_registry.md)** (ADR-001~075). 그 이전 결정 요약 = 세션 색인 → 원문.
 
