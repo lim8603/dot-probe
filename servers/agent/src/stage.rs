@@ -211,9 +211,12 @@ async fn stage_inner(
     progress: &ProgressSink,
     release_id: &str,
 ) -> Result<StagedRelease, StageError> {
-    let mut client = ReleaseDeliveryServiceClient::connect(endpoint)
+    let channel = crate::solution_link::endpoint(&endpoint)
+        .map_err(StageError::Transport)?
+        .connect()
         .await
-        .map_err(|e| StageError::Transport(e.to_string()))?;
+        .map_err(|e| StageError::Transport(error_chain(&e)))?;
+    let mut client = ReleaseDeliveryServiceClient::new(channel);
 
     let mut stream = client
         .download_release(pb::DownloadReleaseRequest {
@@ -309,6 +312,23 @@ async fn stage_inner(
     );
     report(progress, received, received, String::new()).await;
     Ok(meta)
+}
+
+/// tonic's transport error displays only "transport error"; the cause (refused, handshake,
+/// unknown CA) is in its sources.
+fn error_chain(error: &dyn std::error::Error) -> String {
+    let mut message = error.to_string();
+    let mut source = error.source();
+    while let Some(cause) = source {
+        // An I/O error wrapping a TLS error displays the same text twice.
+        let cause_text = cause.to_string();
+        if !message.ends_with(&cause_text) {
+            message.push_str(": ");
+            message.push_str(&cause_text);
+        }
+        source = cause.source();
+    }
+    message
 }
 
 async fn report(progress: &ProgressSink, received: u64, total: u64, error_message: String) {

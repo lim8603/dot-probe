@@ -44,6 +44,8 @@ pub mod mdns;
 #[cfg(feature = "serve")]
 pub mod net;
 #[cfg(feature = "serve")]
+pub mod solution_link;
+#[cfg(feature = "serve")]
 pub mod stage;
 
 /// Contract version of the discovery payload.

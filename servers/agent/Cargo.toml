@@ -87,6 +87,9 @@ ed25519-dalek = { workspace = true }
 hex = { workspace = true }
 serde_json = { workspace = true }
 uuid = { workspace = true }
+# Issues a throwaway site CA so the delivery suite can stand up a listener that
+# requires client certificates. Test-only: shipped binaries never carry rcgen.
+probe-tls = { path = "../../core/probe-tls", features = ["grpc"] }
 
 [[bin]]
 name = "agent-serve"
@@ -102,6 +105,12 @@ required-features = ["serve"]
 [[test]]
 name = "install_phase"
 path = "tests/install_phase.rs"
+required-features = ["serve"]
+
+# The transfer phase against a listener that requires client certificates.
+[[test]]
+name = "delivery_tls"
+path = "tests/delivery_tls.rs"
 required-features = ["serve"]
 
 # Runs one `Stage` by hand. An example, so it never mixes into the shipped

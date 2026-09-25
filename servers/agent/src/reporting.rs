@@ -177,7 +177,7 @@ pub async fn run(
     loop {
         // The channel opens lazily. Pushing downward must go on even when not connected, so a
         // connection failure must not stop the loop.
-        let channel = match probe_tls::grpc::endpoint(&endpoint) {
+        let channel = match crate::solution_link::endpoint(&endpoint) {
             Ok(ep) => ep.connect_lazy(),
             Err(e) => {
                 tracing::error!(error = %e, %endpoint, "agent: unusable reporting endpoint");
