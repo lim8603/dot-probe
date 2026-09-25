@@ -235,8 +235,7 @@ ADR-035 는 **Amendment 1**(PROP-007 흐름 편입 · 최저 등급 축 = 재개
 | 조각 | 무엇 | 동작 변화 |
 |---|---|---|
 | **S0-a 기반** | `probe-timescale` 서비스(compose · 로컬 스택 · doctor) · Fleet `sqlx`(`serve` 피처) · `servers/fleet/migrations` 의 `ledger` 스키마(`orders` · `order_events`) · `FLEET_LEDGER_DATABASE_URL` · `FLEET_HISTORY_DATABASE_URL`(기본 = 원장과 같음) · 테스트 픽스처(`TEST_FLEET_DATABASE_URL` + `PROBE_REQUIRE_DB`) | 없음 — 접속 · 마이그레이션 · 배너까지 |
-| **S0-b 접수** | gRPC `SubmitOrder` · REST `POST /orders` 가 `orders` 행 + `OrderReceived` 이벤트를 적은 뒤 수락 · 중복 = 부분 unique 인덱스(거절된 주문 제외) · `GetOrderStatus` = 원장 조회 · 원장이 없으면 접수 거절(`FleetNotReady`) | 수락 시점이 「원장에 적음」으로 |
-| **S0-c 상태 변화 · outbox** | FleetCore 가 「바뀐 주문 집합」을 내고 원장 작업자가 한 트랜잭션(행 갱신 + 이벤트) · 커밋 뒤 상위 보고 · Redis 발행 · 「내보냄」 표시 · 틱의 직접 보고 제거 | 보고가 커밋 뒤로 |
+| **S0-bc 접수 + 상태 변화 (#217 합침)** | 핸들러(gRPC `SubmitOrder` · REST `POST /orders`)가 Probe 주문 id 를 발급하고 `orders` 행 + `OrderReceived` 이벤트를 적은 뒤 수락 · 중복 = 같은 내용이면 같은 영수증(멱등) · 다른 내용이면 그 제출만 동기 거절(Master #217) · 원장을 쓸 수 없으면 `UNAVAILABLE` · 틱 뒤 진행 중 주문 스냅샷을 비교해 「바뀐 주문 집합」 · 상위 보고는 호스트 포트를 감싸 가로채고 원장 작업자가 커밋한 **뒤에** 호스트 큐로(outbox · `upstream_sent_at`) · DB 장애 = 쥐고 재시도 · 경보 · URL 없으면 접수 거절, `FLEET_LEDGER=off` 일 때만 휘발성 접수(개발 · 테스트 탈출구 · 큰 경고) | 수락 = 원장에 적음 · 보고 = 커밋 뒤 · 재전송 멱등 |
 | **S0-d 재시작** | 원장에서 끝나지 않은 주문 · 미션 · 결속 재적재 · 현재 상태 재보고 · 미발행 재발행 · `SqlitePersist` · `persist-sqlite` 은퇴 · 재시작 드릴 | 기본이 영속 |
 | **S0-e 정리** | 끝난 주문 메모리 퇴장(B82) · 호스트 큐 상태 맵 퇴장 · 보존 90일 정리 작업 | 장시간 메모리 상한 |
 | **S0-f Redis** | 시간 기준 trim(`MINID`) · 벽시계 스트림 id · 재시작에도 키 유지 · 주문 이벤트는 outbox 에서만 | Live Rewind 꼬리가 재시작을 넘는다 |
