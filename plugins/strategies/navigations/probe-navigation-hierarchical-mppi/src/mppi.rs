@@ -1226,14 +1226,23 @@ mod tests {
         let goal = goal_ahead();
 
         let _ = planner.plan([0.0, 0.0, 0.0], &grid, &path, goal);
+        assert!(
+            planner
+                .control_seq
+                .iter()
+                .any(|c| c.iter().any(|v| *v != 0.0)),
+            "planning must leave a non-zero warm start for reset to clear"
+        );
         planner.reset();
-        // After reset, control seq is zeroed.
+        // Zeroed in place: the horizon length survives for the next plan().
+        assert_eq!(planner.control_seq.len(), planner.config.time_steps);
         assert!(
             planner
                 .control_seq
                 .iter()
                 .all(|c| c.iter().all(|v| *v == 0.0))
         );
+        let _ = planner.plan([0.0, 0.0, 0.0], &grid, &path, goal);
     }
 
     #[test]

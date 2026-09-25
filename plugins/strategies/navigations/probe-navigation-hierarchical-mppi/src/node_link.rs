@@ -723,13 +723,12 @@ mod tests {
         });
         f.set_route(make_route()); // N1(0,0) → N2(2,0), link_length=2m
 
-        // 5% progress — should NOT report (below 10% threshold).
-        let r1 = f.update(&Pose::new(0.1, 0.0, 0.0));
-        // 15% progress — should report (crossed 10% since last).
-        let r2 = f.update(&Pose::new(0.3, 0.0, 0.0));
-
-        // At least one of these should trigger a report.
-        assert!(r1 || r2, "should report at some point");
+        // 5% progress — below the 10% threshold.
+        assert!(!f.update(&Pose::new(0.1, 0.0, 0.0)), "5% must not report");
+        // 15% progress — crossed 10% since the last report (0%).
+        assert!(f.update(&Pose::new(0.3, 0.0, 0.0)), "15% must report");
+        // 20% progress — only 5% past the last report (15%).
+        assert!(!f.update(&Pose::new(0.4, 0.0, 0.0)), "20% must not report");
     }
 
     #[test]

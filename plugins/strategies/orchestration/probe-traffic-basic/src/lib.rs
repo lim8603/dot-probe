@@ -124,7 +124,13 @@ mod tests {
             requests: vec![req(holder, "Z1")],
         };
         let decisions = BasicTrafficManager::new().evaluate(&ctx);
-        assert!(matches!(decisions[0], TrafficDecision::Grant { .. }));
+        assert_eq!(
+            decisions,
+            vec![TrafficDecision::Grant {
+                robot_id: holder,
+                zone_id: "Z1".into()
+            }]
+        );
     }
 
     #[test]
@@ -136,8 +142,19 @@ mod tests {
             requests: vec![req(a, "Z1"), req(b, "Z1")],
         };
         let decisions = BasicTrafficManager::new().evaluate(&ctx);
-        assert!(matches!(decisions[0], TrafficDecision::Grant { .. }));
-        assert!(matches!(decisions[1], TrafficDecision::Wait { .. }));
+        assert_eq!(
+            decisions,
+            vec![
+                TrafficDecision::Grant {
+                    robot_id: a,
+                    zone_id: "Z1".into()
+                },
+                TrafficDecision::Wait {
+                    robot_id: b,
+                    zone_id: "Z1".into()
+                },
+            ]
+        );
     }
 
     #[test]
@@ -149,10 +166,18 @@ mod tests {
             requests: vec![req(a, "Z1"), req(b, "Z2")],
         };
         let decisions = BasicTrafficManager::new().evaluate(&ctx);
-        assert!(
-            decisions
-                .iter()
-                .all(|d| matches!(d, TrafficDecision::Grant { .. }))
+        assert_eq!(
+            decisions,
+            vec![
+                TrafficDecision::Grant {
+                    robot_id: a,
+                    zone_id: "Z1".into()
+                },
+                TrafficDecision::Grant {
+                    robot_id: b,
+                    zone_id: "Z2".into()
+                },
+            ]
         );
     }
 

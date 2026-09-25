@@ -1058,6 +1058,7 @@ mod tests {
     fn destinations_may_collide() {
         let mut s = set(three_ports());
         let due = s.due(600_000);
+        assert_eq!(due.len(), 2);
         assert!(due.iter().all(|o| o.destination == "P-4"));
     }
 
@@ -1077,7 +1078,12 @@ mod tests {
         schedules[0].paused = true;
         let mut s = set(schedules);
         assert_eq!(s.active_count(), 2);
-        assert!(s.due(600_000).iter().all(|o| o.origin != "P-1"));
+        let first = s.due(600_000);
+        assert_eq!(first.len(), 1);
+        assert_eq!(first[0].origin, "P-3");
+        let second = s.due(720_000);
+        assert_eq!(second.len(), 1);
+        assert_eq!(second[0].origin, "P-2");
     }
 
     #[test]
@@ -1589,7 +1595,7 @@ mod tests {
         let mut inj = CancelInjector::new(1.0, 5_000, 7);
         inj.consider("OSIM-000001", 1_000);
         assert!(
-            inj.due(1_000).is_empty() || inj.due(0).is_empty(),
+            inj.due(999).is_empty(),
             "may be due at once, but never in the past"
         );
         let mut inj = CancelInjector::new(1.0, 5_000, 7);
