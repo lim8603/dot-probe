@@ -39,13 +39,13 @@ type UpsertRobotInstance = components['schemas']['UpsertRobotInstance'];
 
 interface InstanceFormValues {
   serial_number: string;
-  /** 능력 오버라이드 — 비우면 모델 능력을 상속(서버에 null 저장). */
+  /** Capability override; empty inherits the model's capabilities (stored as null). */
   capabilities_override: string[];
-  /** 초기(이동) 또는 설치(고정) 위치 — 셋 다 비우면 미지정(null). 문자열로 받아 제출 시 숫자화. */
+  /** Initial (mobile) or installed (fixed) position; all three empty means unset (null). Strings, converted to numbers on submit. */
   seed_x: string;
   seed_y: string;
   seed_theta: string;
-  /** 조직 라벨 — **개체에만** 붙는다(모델은 벤더 카탈로그, ADR-030). */
+  /** Organization label; set on instances only, since models are the vendor catalog (see ADR-030). */
   organization_id: string;
 }
 
@@ -58,7 +58,7 @@ const EMPTY_FORM: InstanceFormValues = {
   organization_id: '',
 };
 
-/** 서버 `seed_pose` JSON 이 `{x,y,theta}` 숫자 형태면 그 값, 아니면 null(미지정). */
+/** Server `seed_pose` JSON as numbers when it has the `{x, y, theta}` shape, otherwise null (unset). */
 function asSeedPose(pose: unknown): { x: number; y: number; theta: number } | null {
   if (typeof pose === 'object' && pose !== null) {
     const p = pose as Record<string, unknown>;
@@ -69,7 +69,7 @@ function asSeedPose(pose: unknown): { x: number; y: number; theta: number } | nu
   return null;
 }
 
-/** 폼 리셋용 문자열 3종 — 미지정이면 전부 빈 문자열. */
+/** The three strings for a form reset; all empty when unset. */
 function seedPoseToForm(pose: unknown): Pick<InstanceFormValues, 'seed_x' | 'seed_y' | 'seed_theta'> {
   const parsed = asSeedPose(pose);
   return parsed
@@ -77,20 +77,20 @@ function seedPoseToForm(pose: unknown): Pick<InstanceFormValues, 'seed_x' | 'see
     : { seed_x: '', seed_y: '', seed_theta: '' };
 }
 
-/** 모델 접두어가 있으면 그것, 없으면 전역 설정값(아직 안 왔으면 undefined). */
+/** The model's prefix when it has one, otherwise the global setting (undefined until it arrives). */
 function selectedPrefix(modelPrefix: string | null | undefined, globalPrefix: string | undefined): string | undefined {
   const own = modelPrefix?.trim();
   return own ? own : globalPrefix;
 }
 
-/** 위치 필드 3종 — 이동 · 고정 계열이 같은 칸이다(절 제목이 「초기 위치」 · 「설치 위치」를 가른다). */
+/** The three position fields, shared by mobile and fixed families; the section title says initial or installed position. */
 const POSE_FIELDS = [
   { name: 'seed_x', label: 'robots.instances.form.seedX' },
   { name: 'seed_y', label: 'robots.instances.form.seedY' },
   { name: 'seed_theta', label: 'robots.instances.form.seedTheta' },
 ] as const;
 
-/** 좁은 카드에서 먼저 빠지는 열 — 능력 · 초기 위치 · 조직 순(#212 리뷰 R6). */
+/** Columns dropped first on a narrow card, in order: capabilities, position, organization. */
 const NARROW_DROP = ['capabilities_override', 'seed_pose', 'organization_id'];
 
 interface Placement {
@@ -105,10 +105,11 @@ interface InstalledSoftware {
 }
 
 /**
- * 편집 다이얼로그의 노드 콤보(🧭 6차 4 · 5) — 개체가 놓인 솔루션(`placements`)의 오버레이 노드를
- * 「번호 · 이름 (x, y)」로 보이고, 고르면 x · y 칸을 그 값으로 채운다. θ 는 손 값 그대로다.
- * 여럿에 놓였으면 솔루션부터 고르고, x · y 를 손으로 고치면 「직접 입력」으로 돌아간다.
- * 추가 다이얼로그에는 서지 않는다 — 새 개체는 아직 어느 솔루션에도 없어 목록의 원천이 없다.
+ * Node combo in the edit dialog: lists the overlay nodes of the solutions this instance is
+ * placed in (`placements`) as "number - name (x, y)" and fills x and y on pick; theta stays
+ * manual. With several placements, the solution is picked first; editing x or y by hand returns to
+ * manual entry. Not shown in the add dialog: a new instance is in no solution yet, so there is no
+ * node source.
  */
 function SeedNodePicker({
   placements,
@@ -162,7 +163,7 @@ function SeedNodePicker({
   );
 }
 
-/** 위치 세 칸 아래 한 줄 — 오류가 있으면 첫 오류, 없으면 「비워 두면 미지정」. */
+/** One line under the three position fields: the first error if any, otherwise the "leave empty for unset" hint. */
 function PoseHelpLine({ control }: { control: Control<InstanceFormValues> }) {
   const { t } = useTranslation('solution');
   const { errors } = useFormState({ control, name: ['seed_x', 'seed_y', 'seed_theta'] });
@@ -191,16 +192,15 @@ function softwareOf(row: RobotInstance): InstalledSoftware[] {
 }
 
 /**
- * 로봇 인스턴스(실물 유닛) 하위 목록 — 선택된 모델에 속한 인스턴스만 보인다
- * (`model_id` 필터). Pattern B 의 인스턴스 tier (design_decisions §10.2/§10.5).
+ * Robot instances (physical units) of the selected model, filtered by `model_id`.
  *
- * 부모(RobotsView)가 `key={model.id}` 로 렌더하므로 모델을 바꾸면 이 패널이
- * 재마운트되고 `useCrudResource` 의 초기 필터가 새 model_id 로 고정된다.
+ * The parent renders this with `key={model.id}`, so switching models remounts the panel and the
+ * initial `useCrudResource` filter locks to the new model.
  *
- * 디자인 A(#188~#189): 개체 추가 = **일괄 다이얼로그**(접두어 기본값은 전역 설정) ·
- * 시리얼 칸 아래 줄 = 설치된 소프트웨어 버전(읽기 전용) · 「배치 솔루션」 = 배정된
- * 솔루션 링크 · 「소프트웨어에서 관리」 = 아이콘 버튼. 실측·측위 상태는 여전히
- * 운영(관제) 소관(§11.3 — 런타임 값 복제 금지).
+ * Adding opens the batch dialog (default prefix: model, then global setting). The line under the
+ * serial shows installed software versions (read-only), the placement column links the assigned
+ * solutions, and an icon button leads to the software screen. Live measurement and localization
+ * state belong to operations; runtime values are never copied here.
  */
 export default function RobotInstancePanel({
   model,
@@ -219,12 +219,13 @@ export default function RobotInstancePanel({
   const [boxRef, boxWidth] = useElementWidth();
   const fixed = isFixedKind(robotKindOf(model.robot_kind));
   const [batchOpen, setBatchOpen] = useState(false);
-  // 접두어 프리필 순서 = 모델 > 전역 설정(D6 · TASK-180 S10).
+  // Prefix prefill order: model, then global setting.
   const globalPrefix = useBatchPrefix('robot');
   const defaultPrefix = selectedPrefix(model.serial_prefix, globalPrefix);
 
-  // 「모델 교체」(ADR-069 · TASK-180 S8) — 후보 = 같은 종류의 다른 모델. 범용은 이 개체가
-  // 아직 범용 위에 있을 때만 후보다(실물 → 범용은 서버도 409). 열 때 한 번 읽는다.
+  // Model swap (see ADR-069): candidates are other models of the same kind. Generic models are
+  // candidates only while this instance is still on a generic model (real -> generic is a 409 on the
+  // server too). Read once on open.
   const [swapFor, setSwapFor] = useState<RobotInstance | null>(null);
   const [swapOptions, setSwapOptions] = useState<SwapOption[]>([]);
   const [swapBusy, setSwapBusy] = useState(false);
@@ -273,7 +274,7 @@ export default function RobotInstancePanel({
           notificationEnqueued(t('robots.instances.swap.done', { serial: swapFor.serial_number, model: target }), 'success'),
         );
         setSwapFor(null);
-        // 이 패널은 현재 모델의 개체만 보인다 — 교체된 개체는 새 모델의 목록으로 옮겨 간다.
+        // This panel shows only the current model's instances; the swapped instance moves to the new model's list.
         crud.refresh();
       } catch (error) {
         const detail = error instanceof Error ? error.message : String(error);
@@ -285,8 +286,8 @@ export default function RobotInstancePanel({
     [swapFor, swapOptions, crud, dispatch, t, tc],
   );
 
-  // 폼이 편집하지 않는 capability_params_override, 그리고 능력 오버라이드의
-  // 비문자열 항목은 저장 시 원본을 보존한다(058D 리뷰).
+  // Preserve on save what the form does not edit: `capability_params_override` and the
+  // non-string entries of the capability override.
   const [originalParamsOverride, setOriginalParamsOverride] = useState<unknown>(null);
   const [originalOverride, setOriginalOverride] = useState<unknown>(null);
 
@@ -333,7 +334,7 @@ export default function RobotInstancePanel({
   const edit = useCrudEditDialog<RobotInstance, UpsertRobotInstance>(crud, resetForm);
   const orgs = useOrganizations();
   const orgLabel = useOrganizationLabel(orgs.byId);
-  // 편집 중인 개체가 놓인 솔루션들 — 노드 콤보의 원천(추가 중이면 빈 배열).
+  // Solutions the edited instance is placed in, the node combo's source (empty while adding).
   const editingRow = edit.editing ? crud.items.find((r) => r.id === edit.editing?.id) : undefined;
   const editingPlacements = editingRow ? placementsOf(editingRow) : [];
 
@@ -351,8 +352,10 @@ export default function RobotInstancePanel({
               <Typography variant="body2" noWrap>
                 {String(params.value)}
               </Typography>
-              {/* 보조 줄은 셀의 접근명에서 뺀다 — 행을 시리얼로 찾는 코드(e2e `rowByName`)와
-                  낭독기가 「시리얼」 하나로 셀을 부르게. 뜻은 아래 글자가 그대로 진다. */}
+              {/*
+ * The sub-line is excluded from the cell's accessible name, so code that finds rows by serial
+ * (e2e `rowByName`) and screen readers address the cell by the serial alone.
+ */}
               <Typography
                 variant="caption"
                 color={software.length ? 'text.secondary' : 'probe.textFaint'}
@@ -384,8 +387,8 @@ export default function RobotInstancePanel({
         },
       },
       {
-        // 영속 시드 pose(§11.3) — 등록 정보이지 런타임 위치가 아니다. 고정 계열은
-        // 같은 값이 「설치 위치」다.
+        // Persistent seed pose: registration data, not the runtime position. For the fixed family the
+        // same value is the installed position.
         field: 'seed_pose',
         headerName: fixed ? t('robots.instances.columns.installPose') : t('robots.instances.columns.seedPose'),
         width: 112,
@@ -415,7 +418,7 @@ export default function RobotInstancePanel({
         valueFormatter: (value: string | null) => orgLabel(value),
       },
       {
-        // 「배치 솔루션」(디자인 A) — 배정 행이 이 개체를 지목한 솔루션(뷰 0050).
+        // Solutions whose assignment rows point at this instance.
         field: 'placements',
         headerName: t('robots.instances.columns.placement'),
         flex: 1,
@@ -453,7 +456,7 @@ export default function RobotInstancePanel({
         },
       },
       {
-        // §11.2: 헤더 = "운영"(≠"상태"). 실시간 상태는 복제하지 않고 링크만.
+        // Header reads "operations", not "state": live state is not copied, only linked.
         field: '_runtime',
         headerName: t('robots.instances.columns.runtime'),
         width: 72,
@@ -466,14 +469,14 @@ export default function RobotInstancePanel({
     ],
     [t, fixed, orgLabel],
   );
-  // 행 액션 = 교체 · 소프트웨어 · 편집 · 삭제(쓰기 권한) 또는 소프트웨어 하나.
+  // Row actions: swap, software, edit, delete with write permission; otherwise software only.
   const visibleColumns = useMemo(
     () => fitColumns(columns, boxWidth - 2, NARROW_DROP, actionColumnWidth(canWrite ? 4 : 1)),
     [columns, boxWidth, canWrite],
   );
 
   const onSubmit = form.handleSubmit(async (values) => {
-    // 비문자열 항목까지 합친 결과가 비어 있을 때만 "모델 상속"(null)으로 저장한다.
+    // Store "inherit from model" (null) only when the merge, non-string entries included, is empty.
     const merged = mergeCapabilities(originalOverride, values.capabilities_override);
     const seedFilled = values.seed_x.trim() !== '';
     const body: UpsertRobotInstance = {
@@ -508,12 +511,12 @@ export default function RobotInstancePanel({
         onAdd={canWrite ? () => setBatchOpen(true) : undefined}
         onEdit={canWrite ? (id) => void edit.openEdit(id) : undefined}
         onDelete={canWrite ? (id) => void edit.openDelete(id) : undefined}
-        // 행 액션 = 교체 · 소프트웨어 · 편집 · 삭제(시안 순서). 교체는 보조 액션이라 회색이다(규칙 39).
+        // Row actions in order: swap, software, edit, delete. Swap is secondary, so it is grey.
         rowActionCount={canWrite ? 2 : 1}
         rowActions={(row) => (
           <>
             {canWrite && (
-              // 「모델 교체」 = `swap`(icon-map §15) — 뜻은 툴팁 글자가 든다.
+              // Model swap uses the `swap` glyph (icon-map); the tooltip carries the meaning.
               <RowIconButton
                 title={t('robots.instances.swap.action')}
                 tooltip={`${t('robots.instances.swap.action')} — ${t('robots.instances.swap.tip')}`}
@@ -525,8 +528,11 @@ export default function RobotInstancePanel({
                 <SwapHoriz />
               </RowIconButton>
             )}
-            {/* 「소프트웨어에서 관리」(icon-map §10 `server`). 소프트웨어 화면은 탭 · 좁힘을 URL 에 두지 않아
-                화면 진입까지만 잇는다 — 인스턴스 탭 딥링크는 그 결정을 바꿀 때 함께. */}
+            {/*
+ * Manage in software (`server` glyph, icon-map). The software screen keeps tab and scope out of
+ * the URL, so the link only reaches the screen; a deep link to the instances tab would come with
+ * changing that.
+ */}
             <RowIconButton component={RouterLink} to="/master/sw-packages" title={t('robots.instances.softwareLink')}>
               <Dns />
             </RowIconButton>
@@ -535,7 +541,7 @@ export default function RobotInstancePanel({
       />
 
       <BatchCreateDialog
-        // 설정이 늦게 오면 접두어 기본값이 첫 렌더에 없다 — 값이 바뀌면 다시 세운다.
+        // The settings may arrive after the first render; re-key so the default prefix is applied when it changes.
         key={defaultPrefix ?? ''}
         open={batchOpen}
         onClose={() => setBatchOpen(false)}
@@ -636,7 +642,7 @@ export default function RobotInstancePanel({
               />
             ))}
           </Box>
-          {/* 세 칸의 도움말 · 오류는 칸 아래 한 줄 — 좁은 칸 안에서 꺾이지 않게(F19). */}
+          {/* Help and errors of the three fields go on one line below them, so they do not wrap inside the narrow fields. */}
           <PoseHelpLine control={form.control} />
         </Box>
       </CrudEditFormDialog>

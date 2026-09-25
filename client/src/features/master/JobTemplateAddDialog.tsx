@@ -16,12 +16,14 @@ type JobTemplate = components['schemas']['JobTemplate'];
 type UpsertJobTemplate = components['schemas']['UpsertJobTemplate'];
 
 /**
- * 작업양식 「+ 추가」 다이얼로그 (디자인 2차 A · 시안 `JobTemplateMasterDetail`).
+ * "+ Add" dialog for job templates.
  *
- * 첫 줄 「원본」 = **빈 것에서 시작 | 파일에서 가져오기**. 파일이면 서버가 주는 `JobTemplate` 꼴이나
- * 골격 배열을 읽어 `mission_skeleton` 을 싣고(빈 이름 · 설명은 파일 값으로), 빈 골격이면
- * 스텝 없는 양식이 선다. 스텝 편집은 상세의 「편집」(`MissionSkeletonEditor`)에서 한다.
- * 「조직」 칸은 시안에 없지만 편집 폼 · 필터가 조직을 이미 다루므로 생성에서도 받는다.
+ * The first row picks the source: start blank or import a file. A file may hold a `JobTemplate` as
+ * the server returns it or a bare skeleton array; its `mission_skeleton` is used, and empty name
+ * and description fields take the file's values. A blank source creates a template with no steps.
+ * Steps are edited later through the card's "Edit" (`MissionSkeletonEditor`). The organization field
+ * is not in the mockup, but the edit form and filters already handle organizations, so creation
+ * takes it too.
  */
 export default function JobTemplateAddDialog({
   open,
@@ -37,7 +39,7 @@ export default function JobTemplateAddDialog({
   const dispatch = useAppDispatch();
   const orgs = useOrganizations();
 
-  // 「빈 …」이 왼쪽 · 기본값이다(🧭 6차 16~19) — 파일은 있을 때 고르는 쪽.
+  // Blank is the default, on the left; a file is chosen when there is one.
   const [source, setSource] = useState<'file' | 'blank'>('blank');
   const [name, setName] = useState('');
   const [description, setDescription] = useState('');
@@ -103,7 +105,7 @@ export default function JobTemplateAddDialog({
       busy={busy}
       submitLabel={tc('action.add')}
       submitDisabled={!canSubmit}
-      // 파일 가져오기에는 안내 줄이 없다(🧭 5차 · P2) — 빈 골격만 「스텝은 카드의 「편집」에서」를 든다.
+      // Only the blank source shows a footer note (steps are added via the card's "Edit").
       footerCaption={source === 'file' ? undefined : t('jobTemplates.add.blankFoot')}
     >
       <SourceChoice

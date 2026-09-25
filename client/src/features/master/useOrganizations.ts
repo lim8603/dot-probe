@@ -5,7 +5,7 @@ import type { components, Paged } from '../../api/types';
 
 export type Organization = components['schemas']['Organization'];
 
-/** 조직 선택기·라벨 해석이 한 번에 읽어 오는 상한. */
+/** Upper bound fetched in one request for organization pickers and label lookups. */
 const LOOKUP_PAGE_SIZE = 200;
 
 interface Fetched {
@@ -15,28 +15,27 @@ interface Fetched {
 }
 
 export interface OrganizationsLookup {
-  /** 이름 오름차순 전체 조직(비활성 포함). */
+  /** All organizations by name ascending, inactive included. */
   organizations: Organization[];
-  /** id → 조직. 목록/상세에서 라벨을 그릴 때 쓴다. */
+  /** id -> organization, for drawing labels. */
   byId: Map<string, Organization>;
   loading: boolean;
   error: string | null;
-  /** 서버 total 이 상한을 넘어 목록이 잘렸는지. */
+  /** Whether the server total exceeds the limit, so the list is cut short. */
   truncated: boolean;
   refresh: () => void;
 }
 
 /**
- * 조직 라벨 조회 훅 (ADR-030).
+ * Organization lookup (see ADR-030).
  *
- * 조직은 **필터·표시용 라벨**이므로 화면마다 개별 조회하지 않고 한 벌을 받아
- * 재사용한다. 비활성 조직도 함께 받는 이유는 **이미 붙어 있는 라벨을 그려야**
- * 하기 때문이다 — 활성만 받으면 은퇴한 조직을 단 데이터가 화면에서 "미지정"으로
- * 보이고, 그건 값이 없는 것과 구분되지 않는다. 새 참조를 막는 것은 선택기 쪽
- * 필터([[activeOrganizations]])가 한다.
+ * Organizations are filter and display labels, so the app reads one set rather than one per
+ * screen. Inactive organizations are included because labels already attached must still render:
+ * with active ones only, data tagged with a retired organization would show "unassigned", which is
+ * indistinguishable from no value. Pickers block new references with `activeOrganizations`.
  *
- * `loading` 은 상태가 아니라 **파생**이다(`useMapVersions` 와 같은 관용구):
- * 별도 플래그를 두면 응답과 플래그가 서로 다른 순간을 가리키는 창이 생긴다.
+ * `loading` is derived, not state: a separate flag would open a window where the response and the
+ * flag describe different moments.
  */
 export function useOrganizations(): OrganizationsLookup {
   const [fetched, setFetched] = useState<Fetched | null>(null);
@@ -84,11 +83,11 @@ export function useOrganizations(): OrganizationsLookup {
 }
 
 /**
- * 새 참조를 받을 수 있는 조직만 (`state === 'Active'`).
+ * Organizations that can take new references (`state === 'Active'`).
  *
- * `current` 는 예외로 남긴다: 이미 비활성 조직이 붙은 데이터를 편집할 때 그
- * 조직이 선택지에서 사라지면, 저장 순간 사용자가 의도하지 않은 **라벨 제거**가
- * 일어난다. 은퇴는 새 지정을 막는 것이지 기존 값을 지우는 것이 아니다.
+ * `current` is kept as an exception: when editing data already tagged with an inactive
+ * organization, dropping it from the choices would silently remove the label on save. Retiring
+ * blocks new assignments; it does not erase existing ones.
  */
 export function activeOrganizations(
   organizations: Organization[],
@@ -98,11 +97,11 @@ export function activeOrganizations(
 }
 
 /**
- * 조직 id → 표시 문구 해석기.
+ * Resolves an organization id to display text.
  *
- * 값이 없으면 빈칸이 아니라 "미지정"이다 — 빈칸은 "아직 안 정함"과 "불러오지
- * 못함"을 구분해 주지 않는다. 알 수 없는 id(페이지 상한 밖 등)도 **그 사실을
- * 말한다**: 조용히 미지정으로 접으면 라벨이 붙어 있는데 없는 것처럼 보인다.
+ * No value reads "unassigned" rather than blank, because blank cannot tell "not set" from "failed
+ * to load". An unknown id (beyond the page limit, for instance) says so too: folding it into
+ * "unassigned" would make an attached label look absent.
  */
 export function useOrganizationLabel(
   byId: Map<string, Organization>,

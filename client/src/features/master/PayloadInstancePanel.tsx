@@ -30,21 +30,21 @@ type Payload = components['schemas']['Payload'];
 type PayloadInstance = components['schemas']['PayloadInstance'];
 type UpsertPayloadInstance = components['schemas']['UpsertPayloadInstance'];
 
-/** 등록 시점에 설정 가능한 개체 상태 — 런타임 전이(사용/소진)는 운영이 갱신한다. */
+/** Instance states settable at registration; runtime transitions (use, depletion) are updated by operations. */
 const STATES = ['Active', 'Quarantined', 'Retired'] as const;
 
-/** `max_usage` 는 서버가 int32 — 소수/음수를 허용하는 설비 제원용 규칙과 다르다(058D 리뷰). */
+/** `max_usage` is an int32 on the server, unlike the equipment spec rule that allows decimals and negatives. */
 const COUNT_RE = /^\d+$/;
 const INT32_MAX = 2_147_483_647;
 
-/** 좁은 카드에서 먼저 빠지는 열 — 상태 · 등록일 · 조직 순(#212 리뷰 R6). */
+/** Columns dropped first when the card is narrow, in this order: state, registered date, organization. */
 const NARROW_DROP = ['state', 'created_at', 'organization_id'];
 
 interface InstanceFormValues {
   serial_number: string;
   state: string;
   max_usage: string;
-  /** 조직 라벨 — **개체에만** 붙는다(모델은 벤더 카탈로그, ADR-030). */
+  /** Organization label; it attaches to instances only, since the payload type is a vendor catalogue entry (ADR-030). */
   organization_id: string;
 }
 
@@ -56,12 +56,11 @@ const EMPTY_FORM: InstanceFormValues = {
 };
 
 /**
- * 운반물 개체(인스턴스) 하위 목록 — 선택된 타입에 속한 개체만 보인다
- * (`payload_id` 필터). Pattern B 인스턴스 tier.
+ * Payload instances of the selected type (`payload_id` filter), the instance tier of pattern B.
  *
- * 등록 시점 정보(시리얼·상태·최대 사용횟수)만 편집한다. 사용 이력(usage_count)·
- * 마지막 위치·마지막 로봇·마지막 추적 시각은 런타임 값이라 기준정보에서 복제하지
- * 않고 "운영" 딥링크로만 연결한다(§11.3).
+ * Only registration data is edited: serial number, state, maximum usage and organization. Usage
+ * count, last zone, last robot and last tracked time are runtime values; the form never edits them,
+ * saves send them back unchanged, and the location column only shows the last seen zone and time.
  */
 export default function PayloadInstancePanel({
   payload,
@@ -79,8 +78,9 @@ export default function PayloadInstancePanel({
   const grid = useCrudGridModels(crud);
   const [boxRef, boxWidth] = useElementWidth();
 
-  // 「타입 교체」(ADR-069 · TASK-180 S8) — 후보 = 개체를 추적하는 다른 타입. 범용은 이 개체가
-  // 아직 범용 위에 있을 때만 후보다(실물 → 범용은 서버도 409). 열 때 한 번 읽는다.
+  // Swap type (ADR-069): candidates are the other types that track instances. A generic type is a
+  // candidate only while this instance is still on a generic type (real to generic is also rejected by
+  // the server with 409). Read when the dialog opens.
   const [swapFor, setSwapFor] = useState<PayloadInstance | null>(null);
   const [swapOptions, setSwapOptions] = useState<SwapOption[]>([]);
   const [swapBusy, setSwapBusy] = useState(false);
@@ -128,7 +128,7 @@ export default function PayloadInstancePanel({
           notificationEnqueued(t('payloads.instances.swap.done', { serial: swapFor.serial_number, type: target }), 'success'),
         );
         setSwapFor(null);
-        // 이 패널은 현재 타입의 개체만 보인다 — 교체된 개체는 새 타입의 목록으로 옮겨 간다.
+        // This panel lists only the current type's instances; the swapped instance moves to the new type's list.
         crud.refresh();
       } catch (error) {
         const detail = error instanceof Error ? error.message : String(error);
@@ -140,7 +140,7 @@ export default function PayloadInstancePanel({
     [swapFor, swapOptions, crud, dispatch, t, tc],
   );
 
-  // 폼이 편집하지 않는 런타임 필드는 저장 시 원본을 보존한다.
+  // Runtime fields the form does not edit keep their original values on save.
   const [originalRuntime, setOriginalRuntime] = useState<Pick<
     PayloadInstance,
     'usage_count' | 'last_known_zone_id' | 'last_robot_id' | 'last_tracked_at'
@@ -201,8 +201,8 @@ export default function PayloadInstancePanel({
   const edit = useCrudEditDialog<PayloadInstance, UpsertPayloadInstance>(crud, resetForm);
   const orgs = useOrganizations();
   const orgLabel = useOrganizationLabel(orgs.byId);
-  // 개체 추가 = 일괄 다이얼로그(접두어 · 시작 번호 · 수량 · 조직 — 시안 「인스턴스
-  // 추가」). 한 개도 수량 1 로 만든다. 상태 · 최대 사용횟수는 만든 뒤 편집에서.
+  // Adding instances goes through the batch dialog (prefix, start number, quantity, organization); a
+  // single instance is a quantity of 1. State and maximum usage are edited after creation.
   const [batchOpen, setBatchOpen] = useState(false);
   const defaultPrefix = useBatchPrefix('payload');
 
@@ -237,8 +237,8 @@ export default function PayloadInstancePanel({
         valueFormatter: (value: string) => formatDate(value),
       },
       {
-        // 「위치」 = 값(🧭 5차) — 마지막으로 본 영역 · 본 시각. 든 로봇 · 적재 자리 · 라이브 점은 운반물
-        // 보유 계약(TASK-169) 뒤에 잇는다. 「실시간 위치」 링크는 걷었다(icon-map §18 · 아이콘 없음).
+        // Location: the last seen zone and time. Carrying robot, load slot and live position come with the
+        // payload holding contract.
         field: '_location',
         headerName: t('payloads.instances.columns.location'),
         flex: 1,
@@ -266,7 +266,7 @@ export default function PayloadInstancePanel({
     ],
     [t, orgLabel],
   );
-  // 행 액션 = 교체 · 편집 · 삭제(쓰기 권한).
+  // Row actions: swap, edit, delete (write permission).
   const visibleColumns = useMemo(
     () => fitColumns(columns, boxWidth - 2, NARROW_DROP, actionColumnWidth(canWrite ? 3 : 0)),
     [columns, boxWidth, canWrite],
@@ -292,7 +292,7 @@ export default function PayloadInstancePanel({
     <Box ref={boxRef}>
       <CrudTable
         header={
-          // 머리 = 제목 + 건수 한 줄(A2) — 운영이 갱신하는 값의 설명은 「?」 안내(s1)로 옮겼다(규칙 3).
+          // Header: title and count on one line; the explanation of operations-maintained values lives in the '?' help.
           <Stack direction="row" alignItems="center" spacing={1}>
             <Typography variant="subtitle2" sx={{ fontWeight: 600 }}>
               {t('payloads.instances.title')}
@@ -311,7 +311,7 @@ export default function PayloadInstancePanel({
         rowActions={
           canWrite
             ? (row) => (
-                // 「타입 교체」 = 행 액션 아이콘 `swap`(icon-map §15) — 보조 액션이라 회색(규칙 39 · 로봇 「모델 교체」와 같다).
+                // Swap type is the `swap` row action icon, gray because it is a secondary action.
                 <RowIconButton
                   title={t('payloads.instances.swap.action')}
                   tooltip={`${t('payloads.instances.swap.action')} — ${t('payloads.instances.swap.tip')}`}
@@ -328,7 +328,7 @@ export default function PayloadInstancePanel({
       />
 
       <BatchCreateDialog
-        // 설정이 늦게 오면 접두어 기본값이 첫 렌더에 없다 — 값이 바뀌면 다시 세운다.
+        // The prefix default can arrive after the first render; re-create the dialog when it changes.
         key={defaultPrefix ?? ''}
         open={batchOpen}
         onClose={() => setBatchOpen(false)}

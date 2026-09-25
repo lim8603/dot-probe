@@ -46,7 +46,7 @@ type Solution = components['schemas']['Solution'];
 
 interface BackgroundFormValues {
   name: string;
-  /** 배경 자체의 설명 — 버전과 무관(ADR-065 Amendment 1 결정 8). */
+  /** Description of the background itself, independent of versions (ADR-065). */
   description: string;
   organization_id: string;
 }
@@ -58,12 +58,12 @@ const EMPTY_FORM: BackgroundFormValues = {
 };
 
 /**
- * 이 배경을 핀한 솔루션 — 「참조 솔루션」 표와 버전 행의 「참조 n」이 **같은 목록**을 읽는다
- * (숫자 ≠ 목록 모순을 만들지 않는다). 서버 변경 없이 파생된다: `/solutions` 가 `map_id`
- * exact 필터를 받고, 핀은 `map_version_id`(0045)다.
+ * Solutions pinning this background. The "Referencing solutions" table and each version row's
+ * reference count read this one list, so a count never disagrees with the list. It needs no server
+ * support of its own: `/solutions` takes an exact `map_id` filter and the pin is `map_version_id`.
  *
- * 배경이 바뀌면 이전 결과를 **렌더 중에** 폐기한다 — effect 안에서 초기화하면 한 프레임
- * 동안 이전 배경의 솔루션이 새 배경의 것인 척 서빙된다(`useMapVersions` 와 같은 규율).
+ * When the background changes, the previous result is dropped during render; resetting it in an
+ * effect would serve the previous background's solutions as the new one's for a frame.
  */
 function useMapSolutions(mapId: string | null): { rows: Solution[] | null; error: string | null } {
   const [fetched, setFetched] = useState<{ mapId: string; rows: Solution[]; error: string | null } | null>(null);
@@ -94,24 +94,24 @@ function useMapSolutions(mapId: string | null): { rows: Solution[] | null; error
 }
 
 /**
- * 배경(Map) 기준정보 뷰 — Pattern A 단일 마스터 + 버전 계보 (ui_spec §3.1.1,
- * domain_model §3.7 Map, 디자인 2차 A · #191 판 `MapMasterDetail`).
+ * Background (`Map`) master data view: one master list plus a version lineage.
  *
- * 배경은 전역 기준정보 마스터(원본 CAD/도면/BIM + 파생 타일 + 좌표계의 버전
- * 계열, ADR-020). 물리 현장 1개 = 배경 1개. 여러 솔루션이 발행 버전을 핀 참조한다
- * (0045 `map_version_id`). 발행된 버전은 불변이라 버전 표는 읽기 전용이고, 옛 버전은
- * **되돌리기**(재발행 · ADR-065 결정 5)로만 최신이 된다.
+ * A background is global master data: a versioned series of source CAD, drawing or BIM, derived
+ * tiles and a coordinate system (ADR-020). One physical site is one background, and many solutions
+ * pin its published versions. Published versions are immutable, so the version table is read-only
+ * and an older version becomes current only by restoring it, which republishes it (ADR-065).
  *
- * 「+ 추가」가 임포트를 흡수했다(원본 = 파일 | 빈 배경 · `BackgroundAddDialog`). 기존 배경의
- * 새 버전은 상세 머리 「새 버전 발행」이 위저드를 연다. 월드팩은 승격 산출물(ADR-067)이라
- * 이 화면에 계보를 두지 않는다.
+ * "+ Add" covers import too (source = file or blank background, `BackgroundAddDialog`). A new
+ * version of an existing background comes from "Publish new version" in the detail header, which
+ * opens the wizard. World packs are promotion outputs (ADR-067), so their lineage is not shown here.
  *
- * 카드는 넷 공통 버전 UX(TASK-177 S2)다: 탭 둘(구성 · 버전) · 「버전」 탭 = `VersionTab`(출처는
- * 잡 원천 `originOf` · 참조 n 은 핀한 솔루션 목록에서 센다) · 참조 솔루션 = `ReferenceTable`.
- * 배경만 「편집」이 「편집기 열기」다 — 페이지가 편집기로 교체되고(TASK-175 S1), 돌아오면 같은 행을 다시 고른다.
+ * The card uses the shared version UX: compose, versions and references tabs; the versions tab is
+ * `VersionTab` (origin from `originOf`, reference counts from the pinning solutions) and references
+ * are a `ReferenceTable`. Only here does "Edit" mean "Open editor": the page is replaced by the
+ * editor, and on return the same row is selected again.
  *
- * 명명은 ADR-024: UI 라벨 = "배경", 코드·API = `Map`/`maps`. 전역 `Map` 을
- * 가리지 않도록 클라 타입 별칭만 `BackgroundMap` 을 쓴다.
+ * Naming follows ADR-024: the UI says "background", code and API say `Map`/`maps`. The client alias
+ * `BackgroundMap` avoids shadowing the global `Map`.
  */
 export default function BackgroundsView() {
   const { t } = useTranslation('solution');
@@ -120,8 +120,9 @@ export default function BackgroundsView() {
   const canWrite = usePermission('solution:write');
   const navigate = useNavigate();
   const location = useLocation();
-  // 편집기에서 돌아오면 같은 행을 다시 고른다(저장했으면 「버전」 탭) — 초기 상태로만 읽는다.
-  // 목록은 페이지로 오므로 이름 필터를 함께 세운다: 그 행이 첫 페이지에 없으면 고를 것이 없다.
+  // Returning from the editor reselects the same row (on the versions tab after a save); read once as
+  // initial state. The list is paged, so the name filter is set too: a row outside the first page
+  // could not be selected.
   const returned = location.state as BackgroundEditorReturn | null;
   const crud = useCrudResource<BackgroundMap, UpsertMap>(
     'maps',
@@ -136,7 +137,7 @@ export default function BackgroundsView() {
   } = useMasterDetailSelection(crud.items, returned?.selectId ?? null);
 
   const [addOpen, setAddOpen] = useState(false);
-  /** 위저드 = 새 버전 전용 전면 화면(규칙 10) — 열려 있으면 목록 · 상세 대신 선다. */
+  /** Wizard for a new version, a full-page screen shown instead of the list and detail while open. */
   const [wizard, setWizard] = useState<{
     seq: number;
     mapId: string;
@@ -144,25 +145,24 @@ export default function BackgroundsView() {
     nextVersionNo: number;
     staged: StagedBackground | null;
   } | null>(null);
-  // 탭은 선택 행에 묶인다 — 다른 행을 고르면 「구성」으로 돌아간다.
+  // The tab belongs to the selected row; picking another row returns to the compose tab.
   const [tabFor, setTabFor] = useState<{ id: string; tab: string } | null>(
     returned?.tab ? { id: returned.selectId, tab: returned.tab } : null,
   );
-  // 한 번 쓰고 지운다 — 새로 고침이 되풀이하지 않게.
+  // Consumed once, so a page reload does not repeat it.
   useEffect(() => {
     if (returned) navigate(location.pathname, { replace: true, state: null });
   }, [returned, navigate, location.pathname]);
   const tab = selectedId && tabFor?.id === selectedId ? tabFor.tab : 'compose';
 
-  // 발행 버전 계보와 참조 솔루션은 **뷰에서 한 번만** 읽는다 — 버전 표 · 상세 속성 ·
-  // 참조 표 · 「참조 n」이 같은 순간의 데이터를 본다.
+  // The version lineage and referencing solutions are read once in the view, so the version table,
+  // properties, reference table and reference counts all see the same data.
   const mapVersions = useMapVersions(selectedId ? String(selectedId) : null);
   const latestVersion = mapVersions.versions[0] ?? null;
-  // 편집기는 버전을 연다 — 없으면 열 것이 없다. 래스터(PNG)도 열린다(보정만 · B68).
+  // The editor opens a version, so there must be one. Rasters (PNG) open too, for calibration only.
   const editorBlocked = latestVersion ? null : t('backgrounds.detail.openEditorNoVersion');
-  // 되돌리기 뒤에도 참조 표는 그대로다 — 핀은 움직이지 않는다(ADR-065 결정 5).
+  // Restoring does not change the reference table: pins do not move (ADR-065).
   const mapSolutions = useMapSolutions(selectedId ? String(selectedId) : null);
-  // 「참조 솔루션」 표와 버전 행의 「참조 n」이 **같은 목록**을 읽는다(숫자 ≠ 목록 모순 없음).
   const versionRows: VersionRow[] | null = useMemo(() => {
     if (mapVersions.loading) return null;
     return mapVersions.versions.map((version) => {
@@ -211,8 +211,8 @@ export default function BackgroundsView() {
     defaultValues: EMPTY_FORM,
   });
 
-  // 편집은 이름 · 배경 설명 · 조직뿐이다 — 소스 종류 · 파일명은 발행이 채우는 카탈로그
-  // 값이라(서버 `run_publish`) 폼이 손대지 않고 저장 시 그대로 되돌려 보낸다.
+  // Editing covers name, description and organization only. Source type and file name are catalogue
+  // values filled by publishing, so the form leaves them alone and sends them back unchanged.
   const [editingRow, setEditingRow] = useState<BackgroundMap | null>(null);
   const resetForm = useCallback(
     (data: BackgroundMap | null) => {
@@ -225,7 +225,7 @@ export default function BackgroundsView() {
     },
     [form],
   );
-  // 다이얼로그는 삭제 확인만 — 편집(이름 · 설명 · 조직)은 카드 안이다(규칙 13 · TASK-189 A7).
+  // The dialog is only for delete confirmation; name, description and organization are edited in the card.
   const edit = useCrudEditDialog<BackgroundMap, UpsertMap>(crud, resetForm);
   const [editingFor, setEditingFor] = useState<string | null>(null);
   const [inlineSaving, setInlineSaving] = useState(false);
@@ -245,8 +245,8 @@ export default function BackgroundsView() {
     patchFilter('name', value);
   });
 
-  // 좌 452 px — 고르기 위한 정보만. 소스 종류·파일명은 이름 아래 서브라인으로
-  // 합치고(둘 다 "어느 도면인가"를 말한다), 등록일은 상세 속성으로 옮겼다.
+  // Left 452 px: only what is needed to pick a row. Source type and file name share a sub-line under
+  // the name (both say which drawing it is); the creation date lives in the detail properties.
   const columns: GridColDef[] = useMemo(
     () => [
       {
@@ -263,8 +263,10 @@ export default function BackgroundsView() {
               <Typography noWrap sx={{ fontSize: fs.bodyStrong, fontWeight: 600, lineHeight: 1.3 }}>
                 {String(params.row.name)}
               </Typography>
-              {/* 서브라인은 셀의 **접근성 이름에서 제외**한다 — 이름으로 행을 찾는
-                  코드(E2E 포함)와 낭독기가 「이름」 하나로 셀을 부르게. */}
+              {/*
+               * The sub-line is excluded from the cell's accessible name, so code that finds rows by name (e2e
+               * included) and screen readers address the cell by name alone.
+               */}
               <Typography aria-hidden noWrap sx={{ fontSize: fs.help, color: 'probe.textFaint' }}>
                 {sub || '—'}
               </Typography>
@@ -294,7 +296,7 @@ export default function BackgroundsView() {
     if (!selectedBackground) return;
     setInlineSaving(true);
     try {
-      // 낙관적 잠금: 카드가 보여 준 행과 서버 행이 같을 때만 그 ETag 로 쓴다(운반물 카드와 같은 뜻).
+      // Optimistic locking: write with the ETag only when the server row still matches the row the card showed.
       const { data, etag } = await crud.getForEdit(selectedBackground.id);
       if (data.updated_at !== selectedBackground.updated_at) {
         dispatch(notificationEnqueued(tc('crud.conflictTitle'), 'warning'));
@@ -318,7 +320,7 @@ export default function BackgroundsView() {
   const openWizard = (target: Omit<NonNullable<typeof wizard>, 'seq'>) =>
     setWizard((prev) => ({ seq: (prev?.seq ?? 0) + 1, ...target }));
 
-  /** 되돌리기 — 배경은 늘 새 버전으로 재발행된다(자산 폴더 공유 · ADR-065 결정 5). */
+  /** Restore: a background is always republished as a new version (sharing the asset folder, ADR-065). */
   const restore = async (row: VersionRow) => {
     const target = mapVersions.versions.find((v) => v.version_no === row.version);
     if (!target || !selectedBackground) return;
@@ -353,7 +355,7 @@ export default function BackgroundsView() {
           onStaged={(staged) => {
             setAddOpen(false);
             crud.refresh();
-            // 방금 만든 배경 — 첫 발행이 v1 이다.
+            // A background just created: its first publish is v1.
             openWizard({ mapId: staged.map.id, mapName: staged.map.name, nextVersionNo: 1, staged });
           }}
           onBlankCreated={() => {
@@ -365,7 +367,7 @@ export default function BackgroundsView() {
 
       {wizard ? (
         <BackgroundImportWizard
-          // 열 때마다 새로 시작한다 — 리셋 effect 대신 리마운트(J4 선례).
+          // Each open starts fresh: remount instead of a reset effect.
           key={`import-${wizard.seq}`}
           mapId={wizard.mapId}
           mapName={wizard.mapName}
@@ -379,7 +381,7 @@ export default function BackgroundsView() {
             selectBackground(mapId);
           }}
           onPublished={() => {
-            // 카탈로그 행(소스 종류·파일명·version)이 발행으로 갱신된다.
+            // Publishing updates the catalogue row (source type, file name, version).
             crud.refresh();
             mapVersions.refresh();
           }}
@@ -404,7 +406,7 @@ export default function BackgroundsView() {
             onRowClick={toggleSelected}
             selectedRowId={selectedId}
             toolbarSlot={
-              // 다른 여덟 뷰와 같이 **감싸지 않고** 그대로 넘긴다(#113 — `fillHeight` 규칙).
+              // Passed without a wrapper element so the `fillHeight` layout holds.
               <>
                 <SearchField placeholder={t('backgrounds.filterPlaceholder')} defaultValue={returned?.name ?? ''} onChange={onNameFilterChange} />
                 <OrganizationFilter
@@ -416,7 +418,7 @@ export default function BackgroundsView() {
             }
             onAdd={canWrite ? () => setAddOpen(true) : undefined}
             onDelete={canWrite ? (id) => void edit.openDelete(id) : undefined}
-            // 핀한 솔루션이 있으면 서버가 409 로 막는다 — 누르기 전에 잠그고 사유를 말한다(규칙 18).
+            // The server rejects deleting a pinned background with 409; lock the action up front and say why.
             deleteBlockedReason={(row) =>
               row.solution_count > 0 ? t('backgrounds.deleteBlocked', { count: row.solution_count }) : null
             }
@@ -426,8 +428,8 @@ export default function BackgroundsView() {
           selectedBackground ? (
             <MasterDetailShell
               title={selectedBackground.name}
-              // 제목 옆 배지는 **발행 버전**이다 — 계보에서 직접 온 값이라 아래 버전 표와
-              // 절대 어긋나지 않는다. 미발행이면 그렇게 말한다.
+              // The badge is the published version, read straight from the lineage so it never disagrees with the
+              // version table below. Says so when nothing is published.
               titleAdornment={
                 <Chip
                   color={latestVersion ? 'primary' : 'default'}
@@ -469,14 +471,14 @@ export default function BackgroundsView() {
                 items: [
                   { key: 'compose', label: tc('detail.compose') },
                   { key: 'versions', label: tc('versions.tab'), count: versionRows?.length },
-                  // 참조 = 셋째 탭(디자인 답 3 · 규약 · 작업양식 · 작업지시서와 같은 자리). 구성 = 속성 격자만.
+                  // References are the third tab; compose holds only the property grid.
                   { key: 'references', label: t('references.tab'), count: referenceRows?.length },
                 ],
               }}
               actions={
                 canWrite ? (
                   <>
-                    {/* 배경만 「편집」 = 「편집기 열기」(시안 C 답) — 최신 버전에서 출발한다. 못 열면 사유를 그 자리에서 말한다. */}
+                    {/* For backgrounds, "Edit" is "Open editor", starting from the latest version. When it cannot open, the tooltip says why. */}
                     <Tooltip title={editorBlocked ?? ''}>
                       <span>
                         <Button
@@ -490,7 +492,7 @@ export default function BackgroundsView() {
                         </Button>
                       </span>
                     </Tooltip>
-                    {/* 기존 배경의 새 버전 = 파일 임포트(위저드) 전용(디자인 D-B3) — 칸의 주 액션이라 채운 primary(색 규칙). */}
+                    {/* A new version of an existing background comes only from a file import (wizard); it is the primary action, so filled. */}
                     <Button
                       variant="contained"
                       startIcon={<UploadIcon />}
@@ -535,7 +537,7 @@ export default function BackgroundsView() {
                   label: t('backgrounds.detail.sourceType'),
                   value: latestVersion?.source_format ?? selectedBackground.cad_source_type,
                 },
-                // 좌표계·원점·축척은 배경이 아니라 **발행 버전**이 소유한다(ADR-028).
+                // Coordinate system, origin and scale belong to the published version, not the background (ADR-028).
                 {
                   label: t('backgrounds.detail.crs'),
                   value: latestVersion
@@ -568,7 +570,7 @@ export default function BackgroundsView() {
                   value: formatDate(selectedBackground.created_at),
                 },
               ]}
-              // 설명은 읽기에서 부제가 들고, 편집 중에는 격자 뒤 전폭 칸으로 선다(규칙 28 — 늘어나는 칸은 마지막에 넓게).
+              // Read mode shows the description as the subtitle; while editing it is a full-width field after the grid.
               extra={
                 editing ? (
                   <Controller

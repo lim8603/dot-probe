@@ -15,12 +15,13 @@ import { PackFileError, parsePackFile, type ParsedPackFile } from './workInstruc
 type PackDetail = components['schemas']['PackDetail'];
 
 /**
- * 작업지시서 「+ 추가」 다이얼로그 (디자인 2차 A · 시안 `WorkInstructionMasterDetail`).
+ * Work instruction "+ Add" dialog.
  *
- * 첫 줄 「원본」 = **빈 것에서 시작 | 파일에서 가져오기**. 파일이면 서버가 주는 꼴(`PackDetail` ·
- * `UpsertPack` · 스텝 배열)의 JSON 을 읽어 스텝을 싣고, 이름이 비어 있으면 파일의
- * 이름으로 채운다. 어느 쪽이든 `POST /work-instructions` 한 번으로 초안이 선다 —
- * 서버에 팩 파일 계약은 없어 임포트는 클라이언트 왕복이다(zip 팩 포맷 = `*`).
+ * The first row picks the source: start blank or import from a file. A file is JSON in a shape the
+ * server returns (`PackDetail`, `UpsertPack` or a bare step array); its steps are loaded, and its
+ * name fills an empty name field. Either way one `POST /work-instructions` creates the pack. The
+ * server has no pack file contract, so import is a client-side round trip (a zip pack format is
+ * not defined).
  */
 export default function WorkInstructionAddDialog({
   open,
@@ -36,7 +37,7 @@ export default function WorkInstructionAddDialog({
   const dispatch = useAppDispatch();
   const orgs = useOrganizations();
 
-  // 「빈 …」이 왼쪽 · 기본값이다(🧭 6차 16~19) — 파일은 있을 때 고르는 쪽.
+  // Blank is the left and default choice; a file is picked only when there is one.
   const [source, setSource] = useState<'file' | 'blank'>('blank');
   const [name, setName] = useState('');
   const [organizationId, setOrganizationId] = useState('');

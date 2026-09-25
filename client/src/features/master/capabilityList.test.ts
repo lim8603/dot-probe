@@ -2,12 +2,12 @@ import { describe, expect, it } from 'vitest';
 import { asStringArray, mergeCapabilities } from './capabilityList';
 
 describe('asStringArray', () => {
-  it('문자열 항목만 추린다', () => {
+  it('keeps only string entries', () => {
     expect(asStringArray(['lift', 'tow'])).toEqual(['lift', 'tow']);
     expect(asStringArray(['lift', { name: 'tow' }, 3, null])).toEqual(['lift']);
   });
 
-  it('배열이 아니면 빈 배열', () => {
+  it('returns an empty array for a non-array', () => {
     expect(asStringArray(null)).toEqual([]);
     expect(asStringArray(undefined)).toEqual([]);
     expect(asStringArray({ lift: true })).toEqual([]);
@@ -15,13 +15,13 @@ describe('asStringArray', () => {
 });
 
 describe('mergeCapabilities', () => {
-  it('폼이 못 보는 비문자열 항목은 보존한다 (058D 리뷰 — 데이터 손상 차단)', () => {
+  it('preserves non-string entries the form cannot see', () => {
     const original = ['lift', { name: 'tow', max_kg: 500 }];
-    // 사용자는 문자열 'lift' 만 보고 편집했다 — 객체 항목이 지워지면 안 된다.
+    // The user only saw and edited the string 'lift'; the object entry must survive.
     expect(mergeCapabilities(original, ['lift'])).toEqual(['lift', { name: 'tow', max_kg: 500 }]);
   });
 
-  it('문자열 편집 결과를 반영하면서 비문자열은 유지한다', () => {
+  it('applies the edited strings and keeps non-string entries', () => {
     const original = ['lift', { name: 'tow' }];
     expect(mergeCapabilities(original, ['lift', 'push'])).toEqual([
       'lift',
@@ -30,15 +30,15 @@ describe('mergeCapabilities', () => {
     ]);
   });
 
-  it('문자열을 모두 지워도 비문자열은 남는다', () => {
+  it('keeps non-string entries when every string is removed', () => {
     expect(mergeCapabilities(['lift', { name: 'tow' }], [])).toEqual([{ name: 'tow' }]);
   });
 
-  it('편집 결과를 정규화한다(중복·공백)', () => {
+  it('normalizes the edited list (duplicates and whitespace)', () => {
     expect(mergeCapabilities(null, [' lift ', 'lift'])).toEqual(['lift']);
   });
 
-  it('원본이 배열이 아니면 편집 결과만 쓴다(서버 계약 = 배열)', () => {
+  it('uses only the edited list when the original is not an array', () => {
     expect(mergeCapabilities(null, ['lift'])).toEqual(['lift']);
     expect(mergeCapabilities({ lift: true }, ['lift'])).toEqual(['lift']);
   });

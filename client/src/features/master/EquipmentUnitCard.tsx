@@ -36,9 +36,9 @@ interface CardValues {
   name: string;
   organization_id: string;
   capabilities: string[];
-  /** 종류 스키마 칸의 값(숫자 · 선택 = 문자열, 스위치 = boolean) — 빈 값 = 타입 값을 따른다. */
+  /** Values of the kind schema fields (number and select as strings, switch as boolean); empty means use the type's value. */
   specs: SpecValues;
-  /** 스키마 밖 키만 — 원문 JSON(없으면 `{}`). */
+  /** Only the keys outside the schema, as raw JSON (`{}` when none). */
   propertiesJson: string;
   ports: EquipmentPort[];
 }
@@ -48,7 +48,7 @@ function propertiesOf(unit: Equipment): Record<string, unknown> {
   return props && typeof props === 'object' && !Array.isArray(props) ? (props as Record<string, unknown>) : {};
 }
 
-/** 개체 속성 = 타입 제원의 덮어쓰기 — 스키마 칸은 폼으로, 나머지 키만 JSON 칸에 남는다(F16). */
+/** Instance properties override the type's spec: schema fields go to the form, only the other keys stay in the JSON field. */
 function valuesOf(unit: Equipment, fields: SpecFieldDef[], typeSpec: Record<string, unknown>): CardValues {
   const props = propertiesOf(unit);
   const specs: SpecValues = {};
@@ -56,7 +56,7 @@ function valuesOf(unit: Equipment, fields: SpecFieldDef[], typeSpec: Record<stri
   for (const f of fields) {
     const v = props[f.key];
     delete rest[f.key];
-    // 스위치는 빈 값이 없다 — 개체 값이 없으면 타입 값을 보인다(저장은 바뀔 때만 싣는다).
+    // A switch has no empty state, so it shows the type's value when the instance has none (saved only when changed).
     if (f.kind === 'boolean') specs[f.key] = typeof v === 'boolean' ? v : typeSpec[f.key] === true;
     else specs[f.key] = v == null ? '' : String(v);
   }
@@ -70,7 +70,7 @@ function valuesOf(unit: Equipment, fields: SpecFieldDef[], typeSpec: Record<stri
   };
 }
 
-/** `Equipment.placements` 의 도면 이름들 — 서버 뷰(0040)가 채운다. 모양이 어긋나면 빈 목록. */
+/** Solution names from `Equipment.placements`, filled by the server view; an empty list when the shape does not match. */
 function placementNames(unit: Equipment): string[] {
   if (!Array.isArray(unit.placements)) return [];
   return unit.placements.flatMap((p) =>
@@ -81,13 +81,12 @@ function placementNames(unit: Equipment): string[] {
 }
 
 /**
- * 「설비 속성」 카드 — 설비 페이지 세 칸의 오른쪽(Master #201 「설비만 세 칸」 · 7차 Master
- * 스케치 · 디자인 4차 M8 · M13 · 🧭 2026-09-15). 고른 **개체 하나**만 든다 — 타입의 값은
- * 가운데 칸의 타입 머리에 있다.
+ * Equipment properties card, the right column of the equipment page. It holds one picked
+ * instance; the type's values are in the type header of the middle column.
  *
- * 읽기로 열리고 머리의 「편집」(아이콘)이 값을 푼다(규칙 13). 편집 다이얼로그는 은퇴했다.
- * 포트 절은 타입 추가 · 편집기와 같은 조각이고, 포트의 **수**는 타입이 정한다(ADR-066 결정 4).
- * 「타입 교체」는 머리 아이콘 → 공통 교체 다이얼로그(로봇 · 운반물과 같은 꼴 · ADR-069).
+ * Opens read-only; the "Edit" text button beside the instance name unlocks it, and "Swap type" next
+ * to it opens the shared swap dialog (ADR-069). The ports section uses the same port layout as the
+ * type editor and the layout editor, and the number of ports is set by the type (ADR-066).
  */
 export default function EquipmentUnitCard({
   unit,
@@ -100,14 +99,14 @@ export default function EquipmentUnitCard({
 }: {
   unit: Equipment;
   type: EquipmentType;
-  /** 타입 종류의 제원 스키마 칸 — 개체 속성도 같은 칸 · 같은 단위로 읽고 고친다(F16). */
+  /** Spec schema fields of the type's kind; instance properties are read and edited with the same fields and units. */
   fields?: SpecFieldDef[];
   canWrite: boolean;
-  /** 카드를 닫는다(개체 선택 해제) — 세 칸 · 드로어 모두. */
+  /** Closes the card (deselects the instance), in the column and in the drawer. */
   onClose: () => void;
-  /** 저장 뒤 서버 행 — 부모가 카드와 목록을 새 값으로 세운다. */
+  /** Server row after a save; the parent refreshes the card and the list with it. */
   onSaved: (unit: Equipment) => void;
-  /** 타입이 바뀌어 이 목록을 떠났다. */
+  /** The type changed, so the instance left this list. */
   onSwapped: () => void;
 }) {
   const { t } = useTranslation('solution');
@@ -118,7 +117,7 @@ export default function EquipmentUnitCard({
   const capabilityOptions = useCapabilityOptions('equipment');
   const geometry = useMemo(() => parseCellArray(type.ports), [type.ports]);
   const typeSpec = useMemo(() => propertiesOf({ properties: type.spec } as Equipment), [type.spec]);
-  // 개체 속성은 덮어쓰기라 필수 칸이 없다(빈 값 = 타입 값).
+  // Instance properties are overrides, so no field is required (empty means the type's value).
   const unitFields = useMemo(() => fields.map((f) => ({ ...f, required: false })), [fields]);
   const initial = useCallback(() => valuesOf(unit, unitFields, typeSpec), [unit, unitFields, typeSpec]);
 
@@ -129,7 +128,7 @@ export default function EquipmentUnitCard({
     form.reset(initial());
     setEditing(false);
   }, [initial, form]);
-  // 포트의 규약 후보 = 표준 템플릿 + **폼이 고른 조직**의 규약(서버는 다른 조직의 규약을 422 로 거절한다).
+  // Protocol choices for ports: standard templates plus protocols of the organization chosen in the form (the server rejects another organization's protocol with 422).
   const formOrganizationId = useWatch({ control: form.control, name: 'organization_id' });
   const protocolCatalog = useProtocolCatalog(formOrganizationId || null);
 
@@ -158,7 +157,7 @@ export default function EquipmentUnitCard({
     for (const f of unitFields) {
       const v = values.specs[f.key];
       if (f.kind === 'boolean') {
-        // 원래 개체 값이 있었거나 타입 값과 다를 때만 싣는다 — 안 건드린 스위치가 덮어쓰기가 되지 않게.
+        // Save a switch only when the instance already had a value or it differs from the type's, so an untouched switch does not become an override.
         if (typeof original[f.key] === 'boolean' || v !== (typeSpec[f.key] === true)) properties[f.key] = v === true;
         continue;
       }
@@ -172,7 +171,7 @@ export default function EquipmentUnitCard({
     }
     setSaving(true);
     try {
-      // 낙관적 잠금: 카드가 보여 준 행과 서버 행이 같을 때만 그 ETag 로 쓴다(타입 카드와 같은 뜻).
+      // Optimistic locking: write with the ETag only when the server row still matches the row the card showed.
       const { data, etag } = await apiClient.getWithMeta<Equipment>(`/equipments/${unit.id}`);
       if (data.updated_at !== unit.updated_at) {
         dispatch(notificationEnqueued(tc('crud.conflictTitle'), 'warning'));
@@ -197,7 +196,7 @@ export default function EquipmentUnitCard({
     }
   });
 
-  // 「타입 교체」 — 후보 = 같은 종류의 실제 모델(범용 제외). 열 때 한 번 읽는다.
+  // Swap type: candidates are the real models of the same kind (no generic type), read when the dialog opens.
   const [swapOpen, setSwapOpen] = useState(false);
   const [swapOptions, setSwapOptions] = useState<SwapOption[]>([]);
   const [swapBusy, setSwapBusy] = useState(false);
@@ -225,7 +224,7 @@ export default function EquipmentUnitCard({
     setSwapBusy(true);
     try {
       const { data, etag } = await apiClient.getWithMeta<Equipment>(`/equipments/${unit.id}`);
-      // 포트는 새 타입의 칸을 따른다 — 같은 키의 값은 서버가 잇는다(ADR-066 결정 4 · TASK-185 D4).
+      // Ports follow the new type's cells; the server carries over values with the same key (ADR-066).
       const body: UpsertEquipment = {
         name: data.name,
         type_id: typeId,
@@ -266,7 +265,7 @@ export default function EquipmentUnitCard({
         </Tooltip>
       </Stack>
       <Divider />
-      {/* 개체 머리 = 이름 + 회색 외곽선 글자 버튼(규칙 38 · 디자인 답 7ⓔ). 편집 중에는 이름이 입력으로 풀린다. */}
+      {/* Instance header: name plus gray outlined text buttons. While editing, the name becomes an input. */}
       <Stack direction="row" alignItems="center" spacing={1} sx={{ px: 2, pt: 1.5, flex: 'none' }}>
         {editing ? (
           <Controller
@@ -368,7 +367,7 @@ export default function EquipmentUnitCard({
           </CardRow>
           {editing ? (
             <>
-              {/* 스키마 칸 = 타입 제원과 같은 칸 · 단위 · 선택지(F16). 비우면 타입 값을 따른다. */}
+              {/* Schema fields share the type spec's fields, units and options. Leaving one empty falls back to the type's value. */}
               <SchemaFields<CardValues>
                 layout="row"
                 fields={unitFields}
@@ -379,7 +378,7 @@ export default function EquipmentUnitCard({
                 getOptionLabel={(f, option) => formatSpecValue(f, f.key, option, t)}
                 emptyOption="—"
               />
-              {/* 스키마 밖 키만 원문으로 — 있을 때만 선다. */}
+              {/* Keys outside the schema as raw JSON, shown only when there are any. */}
               {extraKeys.length > 0 && (
                 <CardRow label={t('equipments.instances.form.extraProperties')}>
                   <Controller
@@ -404,7 +403,7 @@ export default function EquipmentUnitCard({
               )}
             </>
           ) : (
-            // 읽기는 키마다 한 행 — 라벨 · 단위 · 선택지 낱말은 타입 제원과 같다(규칙 37 · F16).
+            // Read mode shows one row per key, with the same labels, units and option words as the type spec.
             Object.entries(props).map(([key, value]) => (
               <CardRow key={key} label={specLabel(fieldOf(key), key, t)}>
                 <Typography noWrap>{formatSpecValue(fieldOf(key), key, value, t)}</Typography>

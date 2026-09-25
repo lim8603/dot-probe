@@ -1,14 +1,14 @@
 /**
- * 소프트웨어 공용 상수/포맷 (TASK-058C) — 뷰와 업로드 다이얼로그가 공유한다.
- * (컴포넌트 파일에서 분리 — react-refresh/only-export-components.)
+ * Software constants and formatters shared by the software panels.
+ *
+ * Kept out of the component files for react-refresh/only-export-components.
  */
 import type { components } from '../../api/generated';
 
-/** 배포 대상 장치 타입 — 서버 OpenAPI enum(`TargetDeviceType`)이 SSOT. */
+/** Deployment target device type; the server OpenAPI enum `TargetDeviceType` is the source of truth. */
 export type SwTargetDeviceType = components['schemas']['TargetDeviceType'];
 
-// Record 전수성: 서버 enum에 값이 추가/개명되면 gen:api 후 여기서 컴파일이
-// 깨진다 — 수기 미러의 드리프트 창이 닫힘(#102 Sage).
+// Exhaustive `Record`: when the server enum gains or renames a value, `gen:api` makes this fail to compile.
 const ALL_TARGETS: Record<SwTargetDeviceType, true> = {
   server: true,
   robot_controller: true,
@@ -19,10 +19,10 @@ export const SW_TARGET_DEVICE_TYPES = Object.keys(ALL_TARGETS) as [
   ...SwTargetDeviceType[],
 ];
 
-/** 릴리즈 빌드의 OS — 서버 OpenAPI enum(`ReleaseOs`)이 SSOT (0031). */
+/** OS of a release build; the server OpenAPI enum `ReleaseOs` is the source of truth. */
 export type SwReleaseOs = components['schemas']['ReleaseOs'];
 
-// 같은 전수성 규율. 서버가 OS 를 늘리면 여기서 컴파일이 깨진다.
+// Same exhaustiveness rule: a new server OS breaks compilation here.
 const ALL_OS: Record<SwReleaseOs, true> = {
   linux: true,
   windows: true,
@@ -30,7 +30,7 @@ const ALL_OS: Record<SwReleaseOs, true> = {
 };
 export const SW_RELEASE_OS = Object.keys(ALL_OS) as [SwReleaseOs, ...SwReleaseOs[]];
 
-/** `os_list`(`"linux,windows"`)를 화면이 쓰는 배열로 편다. 빈 문자열이면 빈 배열. */
+/** Splits `os_list` (`"linux,windows"`) into an array; an empty string yields an empty array. */
 export function parseOsList(osList: string): string[] {
   return osList ? osList.split(',') : [];
 }
@@ -41,11 +41,11 @@ export function formatFileSize(bytes: number): string {
 }
 
 /**
- * 설치본의 원격 상태 — **원장 어휘 그대로**다 (0038 CHECK).
+ * Remote state of an installed instance, in the ledger's own vocabulary.
  *
- * `Unresponsive` 는 **B46 이 세운 다섯째**다: agent 가 OS 프로세스 목록을 봐서
- * *"프로세스는 도는데 `Alive` 에 대답을 안 한다"*(무응답)를 *"아예 안 뜬다·못 닿는다"*
- * (`Unreachable`)와 가른다. 이 둘을 가른 뒤에야 **강제 종료**가 무응답에서만 열린다.
+ * `Unresponsive` separates "the process is running but does not answer `Alive`" (the agent checks
+ * the OS process list) from `Unreachable` ("not running or cannot be reached"). Force stop opens
+ * only on `Unresponsive`.
  */
 export const SW_INSTANCE_STATES = [
   'Unknown',
@@ -62,30 +62,29 @@ export function asInstanceState(raw: string | null | undefined): SwInstanceState
     : 'Unknown';
 }
 
-/** 상태 칩의 색 — 상태를 숫자가 아니라 **형태로** 읽게 한다. */
+/** Tone of a state, so the state reads by shape and color rather than by number. */
 export const SW_STATE_COLOR: Record<SwInstanceState, 'success' | 'default' | 'error' | 'warning'> =
   {
     Running: 'success',
     Stopped: 'default',
-    // 무응답 = 프로세스는 살아 있는데 멎었다. `Unreachable`(못 닿음)과 같은 심각도라
-    // 둘 다 붉게 두되, 가르는 것은 **라벨**이다 — 무응답에서만 강제 종료가 열린다.
+    // Unresponsive is as severe as Unreachable, so both are red; the label tells them apart, and only Unresponsive allows force stop.
     Unresponsive: 'error',
     Unreachable: 'error',
     Unknown: 'warning',
   };
 
 /**
- * 이 호스트가 무엇인가 — 승인이 한 번 정한다 (0032).
- * 패키지의 `target_device_type`(배포 대상 라벨)과 **다른 층**이다.
+ * What the host is, set once at approval. A different layer from the package's
+ * `target_device_type` (deployment target label).
  */
 export const SW_HOST_KINDS = ['Server', 'Robot', 'Equipment'] as const;
 export type SwHostKind = (typeof SW_HOST_KINDS)[number];
 
-/** 화면이 보낼 수 있는 조작 — 서버 `VERBS` 와 같아야 한다. */
+/** Operations the screen can send; must match the server's `VERBS`. */
 export const SW_CONTROL_VERBS = ['Start', 'Stop', 'Restart'] as const;
 export type SwControlVerb = (typeof SW_CONTROL_VERBS)[number];
 
-/** 한 조작이 지금 열려 있는가. `false` 면 **감추지 않고 흐리게 둔다**. */
+/** Whether each operation is open now. Closed buttons are disabled, never hidden. */
 export interface SwOpsGate {
   observe: boolean;
   install: boolean;
@@ -95,43 +94,37 @@ export interface SwOpsGate {
 }
 
 /**
- * 상태 × 조작 — 시안 `design-context` §기동·정지의 최종표를 **원장 어휘 4종으로
- * 접은 것**이다.
+ * State x operation table: which operations make sense in the current state.
  *
- * 닫힌 버튼을 감추지 않는 이유는 시안의 판단 그대로다: 버튼 자리가 흔들리면
- * 「정지」를 손이 기억하지 못한다.
+ * Closed buttons stay visible: if buttons shift around, the hand cannot find "stop".
  *
- * 여기 없는 것 — **강제 종료**는 `무응답`(B46) 에서 열리지만 이 표가 아니라 화면에서
- * 등급(`solution:forceStop`)·상태·개체 결속으로 가른다(아래). **제거**는 계약이 없어
- * 버튼 자체를 두지 않는다(규칙 30).
- *
- * 강제 종료를 여기 안 넣는 이유 — 이 표는 *"지금 상태에서 말이 되는가"* 만 답하는데
- * 강제 종료는 **등급으로도**(developer 전용, Master #147) **개체 결속으로도**(로봇·설비에
- * 매인 것은 관제 질의 선행) 닫힌다. 그 셋을 한 함수에 섞으면 어느 쪽이 닫았는지 사유가
- * 안 나온다 — 그래서 화면이 세 가름을 각각 툴팁 사유로 편다(`SwInstancesPanel`).
+ * Force stop is not in this table. It opens on `Unresponsive` but is also closed by role
+ * (`solution:forceStop`, Developer only) and by machine binding (hosts bound to a robot or
+ * equipment need the fleet safety query first). Mixing those into one function would hide which
+ * one closed it, so the instances panel resolves the three gates separately, each with its own
+ * tooltip reason. Removal has no server contract, so there is no button for it.
  */
 export function opsGate(state: SwInstanceState): SwOpsGate {
   switch (state) {
     case 'Running':
-      // 이미 도는 것을 또 띄우지 않는다.
+      // Do not start what is already running.
       return { observe: true, install: true, start: false, stop: true, update: true };
     case 'Stopped':
       return { observe: true, install: true, start: true, stop: false, update: true };
     case 'Unresponsive':
-      // 프로세스는 살아 있으나 멎었다 (B46). 정상 조작(기동·정지·설치)은 무의미하고
-      // — 답하지 않는 것에 대고 정지를 걸 수 없다 — **강제 종료**가 답인데 그것은
-      // 이 표가 아니라 등급(`solution:forceStop`)으로 열린다. 여기선 질의만 둔다.
+      // The process is alive but stuck; normal operations (start, stop, install) cannot reach it.
+      // Force stop is the remedy and is gated outside this table. Only observe stays open.
       return { observe: true, install: false, start: false, stop: false, update: false };
     case 'Unreachable':
-      // **질의만 열어 둔다** — 끊긴 행이 화면으로 돌아오는 유일한 길이다(시안 A-6).
+      // Observe stays open: it is the only way a lost row comes back.
       return { observe: true, install: false, start: false, stop: false, update: false };
     default:
-      // `Unknown` = 아무도 안 봤다. 물어보는 것이 첫 걸음이라 그 버튼이 강조된다.
+      // `Unknown` = nobody has observed it yet; observe is the first step and is highlighted.
       return { observe: true, install: true, start: true, stop: true, update: true };
   }
 }
 
-/** 닫힌 버튼이 **왜** 닫혔는지 — 툴팁이 이 키로 문구를 찾는다. */
+/** Why a button is closed; the tooltip looks up its text by this key. */
 export function opsReason(state: SwInstanceState, op: keyof SwOpsGate): string {
   if (state === 'Unresponsive') return 'unresponsive';
   if (state === 'Unreachable') return 'unreachable';

@@ -1,10 +1,10 @@
 /**
- * 작업양식(JobTemplate) 임무 골격 편집 모델 (TASK-137 후속 잔여, ADR-021).
+ * Editing model for a job template's mission skeleton (ADR-021).
  *
- * `mission_skeleton` 은 서버에서 JSONB 배열(`unknown`)로 온다. 편집기는 순차
- * 스텝만 다루는 tracer — 각 스텝의 `kind` 는 Primitive(VDA5050 표준 action) 또는
- * PackRef(Approved 작업지시서 참조)다. 폼이 편집하지 못하는 필드(예: Primitive 의
- * `params`)는 원본을 보존한다(058D `capabilityList` 와 동형 규칙).
+ * `mission_skeleton` arrives from the server as a JSONB array (`unknown`). The editor handles a
+ * sequential step list only; each step's `kind` is Primitive (a standard VDA5050 action) or PackRef
+ * (a reference to a work instruction). Fields the form cannot edit (such as a Primitive's `params`)
+ * are preserved from the original, as `capabilityList` does.
  */
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -12,22 +12,26 @@ const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 export type StepKind = 'Primitive' | 'PackRef';
 
 export interface SkeletonStep {
-  /** 안정적 React 키 — 재정렬/삭제에도 입력 포커스가 튀지 않게 한다. */
+  /** Stable React key, so reordering or deleting does not move input focus. */
   key: string;
   kind: StepKind;
-  /** Primitive 전용 — VDA5050 표준 action 이름. */
+  /** Primitive only: the standard VDA5050 action name. */
   action: string;
-  /** PackRef 전용 — 참조하는 작업지시서(Approved) id. */
+  /** PackRef only: id of the referenced work instruction (head). */
   pack_id: string;
-  /** 스텝이 서는 노드 — 리터럴 id 이거나 `{자리}` 토큰을 담는다(오더가 채운다).
-   * 서버가 이 target 에서 자리(placeholder)를 파생한다(TASK-060 작업 탭). */
+  /**
+   * Node the step stands at: a literal id or a `{placeholder}` token the order fills in. The server
+   * derives the template's placeholders from this target.
+   */
   target: string;
-  /** 폼이 못 보는 원본 필드(params 등) 보존용. */
+  /** Original fields the form cannot see (such as `params`), preserved on save. */
   raw: Record<string, unknown>;
 }
 
-/** target 에 채울 수 없는 빈 자리 `{}` 가 있는가 — 서버 `validate_skeleton` 과
- * 같은 규칙(빈 이름은 422). 편집기가 저장 전에 먼저 잡는다. */
+/**
+ * Whether the target contains an empty placeholder `{}` that nothing can fill. Same rule as the
+ * server's `validate_skeleton` (an empty name is a 422); the editor catches it before saving.
+ */
 export function targetHasEmptyPlaceholder(target: string): boolean {
   let rest = target;
   for (;;) {
@@ -35,8 +39,8 @@ export function targetHasEmptyPlaceholder(target: string): boolean {
     if (open < 0) return false;
     const after = rest.slice(open + 1);
     const close = after.indexOf('}');
-    if (close < 0) return false; // 짝 없는 '{' 는 리터럴 — 스캔 종료
-    if (close === 0) return true; // `{}` = 빈 자리
+    if (close < 0) return false; // An unpaired '{' is literal; stop scanning.
+    if (close === 0) return true; // `{}` is an empty placeholder.
     rest = after.slice(close + 1);
   }
 }
@@ -47,7 +51,7 @@ function asRecord(value: unknown): Record<string, unknown> {
     : {};
 }
 
-/** 서버 skeleton(JSONB 배열) → 편집 스텝. 알 수 없는 모양은 Primitive 로 관대하게 흡수. */
+/** Server skeleton (JSONB array) to editor steps. Unknown shapes are leniently read as Primitive. */
 export function parseSkeleton(value: unknown): SkeletonStep[] {
   if (!Array.isArray(value)) return [];
   return value.map((step, i) => {
@@ -64,7 +68,10 @@ export function parseSkeleton(value: unknown): SkeletonStep[] {
   });
 }
 
-/** 편집 스텝 → 서버 skeleton. 활성 kind 의 필드만 쓰고 원본의 여분 필드는 보존. */
+/**
+ * Editor steps to server skeleton. Writes only the active kind's fields and keeps other original
+ * fields (a PackRef drops `action` and `params`).
+ */
 export function serializeSkeleton(steps: SkeletonStep[]): unknown[] {
   return steps.map((step) => {
     const base: Record<string, unknown> = { ...step.raw };
@@ -78,7 +85,7 @@ export function serializeSkeleton(steps: SkeletonStep[]): unknown[] {
       delete base.action;
       delete base.params;
     }
-    // 노드는 리터럴 id 이거나 `{자리}` — 비었으면 스켈레톤에 남기지 않는다.
+    // The node is a literal id or a `{placeholder}`; an empty one is left out of the skeleton.
     const target = step.target.trim();
     if (target) base.target = target;
     else delete base.target;
@@ -86,20 +93,22 @@ export function serializeSkeleton(steps: SkeletonStep[]): unknown[] {
   });
 }
 
-/** 개별 스텝 유효성 — Primitive 는 action 필수, PackRef 는 UUID pack_id 필수.
- * 어느 kind든 target 에 빈 자리 `{}` 가 있으면 무효(서버가 422 로 막는 것). */
+/**
+ * Validity of one step: a Primitive needs an action, a PackRef a UUID `pack_id`. Either kind is
+ * invalid when its target has an empty placeholder `{}` (which the server rejects with 422).
+ */
 export function isStepValid(step: SkeletonStep): boolean {
   const kindOk =
     step.kind === 'Primitive' ? step.action.trim().length > 0 : UUID_RE.test(step.pack_id);
   return kindOk && !targetHasEmptyPlaceholder(step.target);
 }
 
-/** 모든 스텝이 유효한지 — 빈 골격(스텝 0)도 유효(서버가 허용). */
+/** Whether every step is valid; an empty skeleton (no steps) is valid, as the server allows. */
 export function isSkeletonValid(steps: SkeletonStep[]): boolean {
   return steps.every(isStepValid);
 }
 
-/** 골격 파일이 골격이 아닐 때 — 다이얼로그가 로케일 키로 바꿔 보인다. */
+/** Why a template file is not a usable skeleton; the dialog maps it to a locale key. */
 export type TemplateFileProblem = 'notJson' | 'notSkeleton' | 'invalidSkeleton';
 export class TemplateFileError extends Error {
   readonly problem: TemplateFileProblem;
@@ -112,15 +121,15 @@ export class TemplateFileError extends Error {
 export interface ParsedTemplateFile {
   name: string | null;
   description: string | null;
-  /** 서버에 그대로 싣는 `mission_skeleton`. */
+  /** `mission_skeleton` sent to the server as is. */
   skeleton: unknown[];
 }
 
 /**
- * 골격 파일(JSON) → 생성 입력. 서버가 주는 `JobTemplate` `{ name, description,
- * mission_skeleton }` 을 되돌려 받거나(왕복) 골격 배열만 받는다. 스텝은 객체이고
- * `kind` 는 Primitive | PackRef 여야 하며(서버 `validate_skeleton` 과 같은 규칙),
- * 편집기 규칙(`isSkeletonValid`)도 통과해야 한다 — 서버 422 를 파일 고를 때 잡는다.
+ * Template file (JSON) to create input. Accepts a `JobTemplate` as the server returns it
+ * (`{ name, description, mission_skeleton }`, so exports round-trip) or a bare skeleton array. Steps
+ * must be objects whose `kind` is Primitive or PackRef (the server's `validate_skeleton` rule) and
+ * must pass the editor rules (`isSkeletonValid`), so a server 422 is caught when the file is picked.
  */
 export function parseTemplateFile(text: string): ParsedTemplateFile {
   let json: unknown;

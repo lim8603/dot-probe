@@ -26,7 +26,7 @@ import { unitAdornment } from '../../components/master/withUnit';
 
 type Direction = 'robot_to_equipment' | 'equipment_to_robot';
 
-/** 방향 → 단계 안에서 그 방향의 신호가 사는 키. 로봇→설비는 출력, 설비→로봇은 기대. */
+/** Where a direction's signals live inside a stage: robot-to-equipment is `output`, equipment-to-robot is `expect`. */
 const STAGE_KEY: Record<Direction, 'output' | 'expect'> = {
   robot_to_equipment: 'output',
   equipment_to_robot: 'expect',
@@ -34,28 +34,30 @@ const STAGE_KEY: Record<Direction, 'output' | 'expect'> = {
 
 const CELL = 34;
 const LABEL_WIDTH = 88;
-/** 시퀀스 판 머리(제목 · 단계 수 · 방향 토글)가 한 줄에 드는 폭. */
+/** Width that fits the sequence panel header (title, stage count, direction toggle) on one line. */
 const SEQUENCE_HEAD_WIDTH = 360;
 
 export interface ProtocolBodyEditorProps {
   body: ProtocolBody;
-  /** 미지정 = 읽기 전용(상세 카드). */
+  /** Omit for read-only (detail card). */
   onChange?: (next: ProtocolBody) => void;
 }
 
 /**
- * 규약 본문 판 (시안 `ProtocolMasterDetail` 2열 판) — 왼쪽 「단계 시퀀스」 = **Master 가 말한
- * "타이밍 차트"**(세로 = 신호, 가로 = 단계 0..n, 칸 = 그 단계에서 신호가 on 인지)를 **방향 한 벌씩**
- * 보이고, 오른쪽 「신호 · 비트 자리」가 같은 방향의 비트 표를 든다. 아래 「단계 설정」 표가 단계마다
- * 이름 · 신호 조합(로봇 / 설비) · 타임아웃을 한 줄로 든다. 저작도 같은 판에서 한다.
+ * Protocol body panels: the stage sequence is a timing chart for one direction at a time (rows =
+ * signals, columns = stages 0..n, a cell = whether the signal is on in that stage), the bit panel
+ * beside it lists the same direction's signals and bit positions, and the stage table below gives
+ * each stage's name, signal combination (robot / equipment) and timeout on one row. Authoring
+ * happens in the same panels.
  *
- * 규칙 검증(비트 유일 · 이름 유일 · 없는 신호 참조)의 SSOT 는 서버(422)다 — 여기서는
- * 만들 수 없는 상태(같은 이름 두 번 토글)만 구조로 막는다.
+ * The server (422) owns rule validation (unique bits, unique names, no dangling signal
+ * references); the editor only makes impossible states unrepresentable, such as toggling the same
+ * name twice.
  */
 export default function ProtocolBodyEditor({ body, onChange }: ProtocolBodyEditorProps) {
   const { t } = useTranslation('solution');
   const readOnly = !onChange;
-  // 방향은 한 번에 하나(시안) — 격자와 비트 표가 같은 방향을 본다.
+  // One direction at a time; the grid and the bit table show the same direction.
   const [direction, setDirection] = useState<Direction>('robot_to_equipment');
   const stages = body.stages;
 
@@ -81,7 +83,7 @@ export default function ProtocolBodyEditor({ body, onChange }: ProtocolBodyEdito
     const list = body.signals[direction];
     const before = list[index];
     const after = { ...before, ...patch };
-    // 이름을 바꾸면 그 이름을 든 단계도 따라간다 — 이름은 단계가 참조하는 키다.
+    // Renaming a signal renames it in every stage, since stages reference signals by name.
     const renamed = patch.name !== undefined && patch.name !== before.name;
     const key = STAGE_KEY[direction];
     emit({
@@ -128,9 +130,9 @@ export default function ProtocolBodyEditor({ body, onChange }: ProtocolBodyEdito
   const removeLastStage = () => emit({ ...body, stages: stages.slice(0, -1) });
 
   const signals = body.signals[direction];
-  // 신호 거동은 저장값(원문)이 아니라 화면 낱말로 읽는다(F9).
+  // Signal behaviors show as localized words, not the stored code.
   const behaviorLabel = (behavior: string) => t(`protocols.behavior.${behavior}`, { defaultValue: behavior });
-  // 시퀀스 판이 단계를 다 보이는 폭 — 카드가 이보다 좁으면 비트 판이 아래 줄로 내려간다(F8).
+  // Width that shows every stage; when the card is narrower, the bit panel wraps below.
   const sequenceWidth = Math.max(SEQUENCE_HEAD_WIDTH, LABEL_WIDTH + stages.length * CELL + 24);
   const directionLabel =
     direction === 'robot_to_equipment'
@@ -139,7 +141,7 @@ export default function ProtocolBodyEditor({ body, onChange }: ProtocolBodyEdito
 
   return (
     <Stack spacing={1.5} data-protocol-editor={readOnly ? 'readonly' : 'editable'}>
-      {/* 두 판은 뷰포트가 아니라 카드 폭으로 나란히 선다 — 좁으면 비트 판이 아래 줄로(F8). */}
+      {/* The two panels sit side by side by card width, not viewport; when narrow the bit panel wraps below. */}
       <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 1.5, alignItems: 'flex-start' }}>
         <Panel
           title={t('protocols.editor.sequence')}
@@ -210,7 +212,7 @@ export default function ProtocolBodyEditor({ body, onChange }: ProtocolBodyEdito
                                 height: '100%',
                                 borderRadius: 0.5,
                                 border: 1,
-                                // 켜진 첫 단계 = 진한 칸, 이어지는 단계 = 옅은 칸(시안) — 꺼진 칸은 테두리만.
+                                // First on stage = solid cell, continuing stages = light cell; off cells show only a border.
                                 borderColor: on ? 'primary.main' : 'divider',
                                 bgcolor: on ? (prevOn ? 'probe.bgSelected' : 'primary.main') : 'transparent',
                               }}
@@ -299,7 +301,7 @@ export default function ProtocolBodyEditor({ body, onChange }: ProtocolBodyEdito
         </Panel>
       </Box>
 
-      {/* 단계 설정 — 한 줄에 번호 · 이름 · 신호 조합(로봇 / 설비) · 타임아웃(오른쪽 정렬). 「단계 추가」는 판 머리. */}
+      {/* Stage table: number, name, signal combination (robot / equipment) and a right-aligned timeout per row. Add and remove stage sit in the panel header. */}
       <Panel
         title={t('protocols.editor.stages')}
         actions={
@@ -356,7 +358,7 @@ export default function ProtocolBodyEditor({ body, onChange }: ProtocolBodyEdito
             <Typography variant="caption" color="text.secondary" fontFamily={MONO_FONT} noWrap sx={{ flex: 2, minWidth: 0 }}>
               {stage.output.length ? stage.output.join(' · ') : 'OFF'} / {stage.expect.length ? stage.expect.join(' · ') : 'OFF'}
             </Typography>
-            {/* 머리 「타임아웃」 + 값 「10 s」 · 편집 칸은 단위 셀(F13 · 규칙 25). */}
+            {/* Header reads "timeout" and values read "10 s"; the edit field carries the unit as an adornment. */}
             {readOnly ? (
               <Typography variant="body2" fontWeight={600} sx={{ width: 110, textAlign: 'right' }}>
                 {stage.timeout_s} s
@@ -379,7 +381,7 @@ export default function ProtocolBodyEditor({ body, onChange }: ProtocolBodyEdito
   );
 }
 
-/** 판 하나 — 테두리 + 머리 띠(제목 · 메타 · 오른쪽 액션). 규약 본문의 세 판이 같은 꼴이다. */
+/** One panel: border plus a header strip (title, meta, actions on the right). */
 function Panel({
   title,
   meta,
@@ -401,7 +403,7 @@ function Panel({
         spacing={1}
         sx={{ px: 1.5, py: 1, minHeight: 44, bgcolor: 'probe.bgSubtle', borderBottom: 1, borderColor: 'divider' }}
       >
-        {/* 제목은 글자 단위로 꺾이지 않는다 — 좁으면 메타가 먼저 줄어든다(F8). */}
+        {/* The title never wraps mid-word; when narrow, the meta shrinks first. */}
         <Typography variant="subtitle2" noWrap sx={{ flex: 'none' }}>
           {title}
         </Typography>

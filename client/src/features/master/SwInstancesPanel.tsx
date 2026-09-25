@@ -52,8 +52,9 @@ import { fs } from '../../theme/tokens';
 import { formatDateTime } from '../../lib/dateFormat';
 
 /**
- * 목록 「상태」는 도형으로 말한다(🧭 6차 23 · icon-map §19) — 원 · 사각 · 삼각 · 플러그 · 물음표가
- * 서로 다른 실루엣이고 낱말은 툴팁이 든다. 글자 칩이 열 폭을 먹어 호스트 이름이 잘렸다.
+ * The list state column speaks by shape (icon-map): circle, square, triangle, plug and question
+ * mark are distinct silhouettes, with the word in a tooltip. Text chips were too wide and clipped
+ * the host name.
  */
 const SW_STATE_ICON: Record<SwInstanceState, typeof PlayCircle> = {
   Running: PlayCircle,
@@ -68,39 +69,37 @@ type SwPackage = components['schemas']['SwPackage'];
 type SwRelease = components['schemas']['SwRelease'];
 type UpsertSwInstance = components['schemas']['UpsertSwInstance'];
 
-/** 설치 폼 — 「패키지 설치」와 「업데이트」가 같은 폼을 다르게 연다. */
+/** Install form; "install package" and "update" open the same form differently. */
 interface InstallDraft {
-  /** 계열이 고정됐는가. 업데이트는 *"이것의 새 판"* 이라 계열을 못 바꾼다. */
+  /** Whether the package is fixed. An update is a new version of this package, so it cannot switch packages. */
   lockedPackage: boolean;
   packageId: string;
   version: string;
 }
 
 /**
- * ③ 인스턴스 탭 — **설치본 층** (ADR-046 3층).
+ * Instances tab: the installed-instance layer (see ADR-046).
  *
- * 이 화면에서만 원장이 *"지금 무엇이 도는가"* 를 말한다. 위 두 탭은 카탈로그이고
- * 여기가 현장이다.
+ * This is the only tab where the ledger says what is running now; the other two are catalogs.
  *
- * # 상태는 요청이 아니라 관측이다
+ * # State is observed, not requested
  *
- * 조작이 성공해도 화면이 낙관적으로 `Running` 을 그리지 않는다. 서버가 **조작 →
- * 재관측 → 그 결과**를 한 응답으로 주므로(슬라이스 1) 화면은 받은 행을 그대로
- * 쓴다. `Control` 은 아래 축이 안전을 이유로 **거부할 수 있고**(#143), 낙관적
- * 갱신은 그 거부를 화면에서 지운다.
+ * A successful operation does not optimistically draw `Running`. The server returns operate ->
+ * re-observe -> result in one response, and the panel shows what it received. `Control` can be
+ * refused for safety by the layer below, and an optimistic update would erase that refusal.
  *
- * # 조직은 대개 읽기 전용이다 (F-3)
+ * # Organization is usually read-only
  *
- * 조직은 **호스트 하나에 한 번** 붙고 같은 호스트의 다른 설치본은 그 agent 에서
- * 상속받는다(ADR-030 Amendment 1). 뷰가 `organization_inherited` 를 실어 주므로
- * 화면은 그 값으로 편집을 연다 — 상속분에 자기 조직을 쓰면 같은 사실이 두 곳이
- * 되고, 갈린 뒤에는 어느 쪽이 참인지 정할 방법이 없다. 서버도 거절한다.
+ * The organization is set once per host; the host's other installations inherit it from the agent
+ * row (see ADR-030). The view supplies `organization_inherited`, and editing opens only when it is
+ * false: writing an organization on an inheriting row would store the same fact twice, with no way
+ * to tell which is true once they diverge. The server rejects it too.
  */
 export default function SwInstancesPanel({ scope, onDrill }: SwPanelProps) {
   const { t } = useTranslation(['solution', 'common']);
-  // 설치·기동·정지는 호스트를 바꾼다 — Administrator 이상 (서버 `require_sw_install`).
+  // Install, start and stop change the host: Administrator and above (server `require_sw_install`).
   const canOperate = usePermission('solution:write');
-  // 강제 종료만 한 칸 위다 — 안전 질의를 건너뛰는 유일한 조작이다 (Master #147).
+  // Force stop is one rung higher (Developer only): it is the one operation that skips the safety query.
   const canForceStop = usePermission('solution:forceStop');
   const crud = useCrudResource<SwInstance, UpsertSwInstance>('sw-instances');
   const grid = useCrudGridModels(crud);
@@ -112,10 +111,10 @@ export default function SwInstancesPanel({ scope, onDrill }: SwPanelProps) {
   const [notice, setNotice] = useState<{ tone: 'success' | 'error'; text: string } | null>(null);
   const [install, setInstall] = useState<InstallDraft | null>(null);
   const [orgEdit, setOrgEdit] = useState<string | null>(null);
-  // 강제 종료는 되돌릴 수 없다 — 누르기 전에 한 번 더 묻는다 (B46-B).
+  // Force stop cannot be undone, so it asks once more before sending.
   const [confirmKill, setConfirmKill] = useState(false);
 
-  /** 설치 폼이 고를 것들. 계열은 전부, 버전은 **이 호스트 OS 빌드가 있는 것만**. */
+  /** Choices for the install form: every package, but only versions that have a build for this host's OS. */
   const [packages, setPackages] = useState<SwPackage[]>([]);
   const [releases, setReleases] = useState<SwRelease[]>([]);
 
@@ -124,7 +123,7 @@ export default function SwInstancesPanel({ scope, onDrill }: SwPanelProps) {
     patchFilter('host_name', value);
   });
 
-  // 셸이 든 좁힘을 서버 필터로 옮긴다.
+  // Carry the shell's scope into server filters.
   const { packageId, releaseId } = scope;
   useEffect(() => {
     patchFilter('package_id', packageId ?? '');
@@ -142,9 +141,9 @@ export default function SwInstancesPanel({ scope, onDrill }: SwPanelProps) {
       .catch(() => setPackages([]));
   }, []);
 
-  // 계열이 정해지면 그 계열의 버전만 받는다. 옛 값은 **렌더 중에** 버린다 —
-  // effect 안에서 setState 를 부르면 연쇄 렌더가 되고, 그 한 프레임 동안
-  // **다른 계열의 버전 목록**이 열려 있다(`useArtifacts` 와 같은 관용구).
+  // Once a package is chosen, fetch only its versions. The old list is dropped during render:
+  // calling setState inside the effect cascades renders and leaves another package's versions open
+  // for a frame.
   const draftPackageId = install?.packageId ?? '';
   const [releasesOf, setReleasesOf] = useState(draftPackageId);
   if (releasesOf !== draftPackageId) {
@@ -175,15 +174,15 @@ export default function SwInstancesPanel({ scope, onDrill }: SwPanelProps) {
   }, [draftPackageId]);
 
   /**
-   * 조작 하나 — 끝나면 **목록을 다시 받는다.**
+   * Runs one operation and then reloads the whole list.
    *
-   * 응답에 갱신된 행이 들어 있지만 낙관적으로 그 한 줄만 갈아 끼우지 않는다:
-   * `observe` 는 **그 호스트의 다른 설치본까지** 함께 움직이고(닿지 않으면 전부
-   * `Unreachable`), 설치는 아예 새 행을 만든다. 한 줄만 고치면 화면의 나머지가
-   * 조용히 옛 사실을 말한다.
+   * The response carries the updated row, but only swapping that one row would be wrong: `observe`
+   * also moves the host's other installations (all become `Unreachable` when the host is not
+   * reached), and install creates a new row. Patching one row would leave the rest of the screen
+   * silently stale.
    *
-   * 성공 문구는 **번역된 문자열로 받는다** — 키로 받으면 타입이 붙은 i18n 키
-   * 검사를 통과하지 못하고, 오타가 런타임까지 살아남는다.
+   * The success text arrives already translated: passing a key would bypass the typed i18n key
+   * check and let a typo survive until runtime.
    */
   const run = useCallback(
     (path: string, body: unknown, successText: string) => {
@@ -203,12 +202,12 @@ export default function SwInstancesPanel({ scope, onDrill }: SwPanelProps) {
 
   const state = asInstanceState(selected?.state);
   const gate: SwOpsGate = opsGate(state);
-  // 감독자 행만 *"새 패키지를 깐다"* 를 연다 — 다른 행에서는 「업데이트」가 그 자리다.
+  // Only the agent (supervisor) row offers installing a new package; other rows offer "update" there instead.
   const isAgentRow = !!selected?.agent_id;
-  // 강제 종료는 세 가름을 통과해야 열린다 (B46-B): ① 무응답 상태에서만(도는데
-  // 답하지 않는 것을 죽이는 조작이다) · ② 개체(로봇·설비)에 매이지 않은 호스트
-  // 프로세스만(결속분은 관제-안전 질의가 먼저다) — `canForceStop`(등급)은 버튼을
-  // 아예 그릴지를 위에서 이미 가른다. 닫힌 이유는 툴팁이 각각 편다.
+  // Force stop passes three gates: role (`canForceStop` decides whether the button is drawn at
+  // all), state (only `Unresponsive`, since it kills a process that runs but does not answer) and
+  // binding (only host processes not bound to a robot or equipment, which need the fleet safety
+  // query first). The tooltip names whichever gate closed it.
   const machineBound = !!(selected?.robot_instance_id ?? selected?.equipment_id);
   const forceStopOpen = state === 'Unresponsive' && !machineBound;
   const forceStopReason = machineBound
@@ -216,7 +215,7 @@ export default function SwInstancesPanel({ scope, onDrill }: SwPanelProps) {
     : state === 'Unresponsive'
       ? 'unavailable'
       : 'forceStopState';
-  /** 이 호스트 OS 로 빌드된 버전만 — 설치를 가르는 것은 OS 하나다 (§D3). */
+  /** Only versions built for this host's OS; the OS alone decides installability. */
   const installableVersions = useMemo(
     () => (selected ? releases.filter((r) => r.os_list.split(',').includes(selected.os)) : []),
     [releases, selected],
@@ -256,7 +255,7 @@ export default function SwInstancesPanel({ scope, onDrill }: SwPanelProps) {
               <Typography noWrap sx={{ fontSize: fs.label }}>
                 {kind ? t(`software.hostKinds.${kind}`, { defaultValue: kind }) : '—'}
               </Typography>
-              {/* 분류가 서버면 개체가 없어 이 자리가 비어 있다 — 부정문 대신 `—`. */}
+              {/* Server hosts have no bound robot or equipment, so this line shows `—`. */}
               <Typography aria-hidden noWrap sx={{ fontSize: fs.help, color: 'probe.textFaint' }}>
                 {entity ?? '—'}
               </Typography>
@@ -284,7 +283,7 @@ export default function SwInstancesPanel({ scope, onDrill }: SwPanelProps) {
       {
         field: 'state',
         headerName: t('software.instances.columns.state'),
-        // 좁은 칸이라 머리 단추(정렬 · 메뉴)를 걷는다 — 칸 밖으로 밀려 가로 스크롤이 생겼다. 거르기는 상태 필터가 한다.
+        // Narrow column: header sort and menu buttons are removed because they overflowed into a horizontal scroll. The state filter does the filtering.
         width: 64,
         sortable: false,
         disableColumnMenu: true,
@@ -317,8 +316,8 @@ export default function SwInstancesPanel({ scope, onDrill }: SwPanelProps) {
   }
 
   /**
-   * 원격 조작 버튼 하나 — 닫혀 있어도 **감추지 않는다**. 버튼 자리가 흔들리면
-   * 「정지」를 손이 기억하지 못한다(시안 판단 그대로). 닫힌 사유는 툴팁이 든다.
+   * One remote operation button. Closed buttons are disabled, never hidden, so each button keeps
+   * its place; the tooltip gives the reason.
    */
   function opButton(
     op: keyof SwOpsGate,
@@ -347,7 +346,7 @@ export default function SwInstancesPanel({ scope, onDrill }: SwPanelProps) {
     );
   }
 
-  // 목록 카드 머리 = 제목 + 건수 · 오른쪽 세그먼트(등록본 | 발견) — 시안 `instHead`. 두 보기가 같은 머리를 든다.
+  // List card header: title, count and the registered | discovered segment on the right; both views share it.
   const head = (
     <Stack direction="row" sx={{ alignItems: 'center', gap: 1, minWidth: 0 }}>
       <Typography variant="h6" noWrap>
@@ -438,7 +437,7 @@ export default function SwInstancesPanel({ scope, onDrill }: SwPanelProps) {
                   }
                   subtitle={selected.host_address ?? undefined}
                   onEdit={
-                    // 상속분은 편집이 열리지 않는다 — 서버도 거절한다 (F-3).
+                    // Inherited rows cannot be edited; the server rejects it too.
                     canOperate && !selected.organization_inherited
                       ? () => setOrgEdit(selected.organization_id ?? '')
                       : undefined
@@ -446,10 +445,8 @@ export default function SwInstancesPanel({ scope, onDrill }: SwPanelProps) {
                   attributes={[
                     {
                       label: t('organizations.field.label'),
-                      // ⚠ 값 자리는 `MasterDetailShell` 안에서 **`<p>` 안**이다 —
-                      // `Stack`(div)이나 `Typography`(p)를 넣으면 DOM 중첩이 깨진다
-                      // (#147 실행 확인에서 콘솔이 잡았다). 두 줄이 필요하면
-                      // `display:block` 을 준 `<span>` 으로 쌓는다.
+                      // The value slot renders inside a `<p>` in `MasterDetailShell`: a `Stack` (div) or `Typography`
+                      // (p) would nest invalidly. Stack two lines with `<span>`s set to `display: block`.
                       value: selected.organization_inherited ? (
                         <Box component="span" sx={{ display: 'block' }}>
                           {selected.organization_name ?? '—'}
@@ -541,7 +538,7 @@ export default function SwInstancesPanel({ scope, onDrill }: SwPanelProps) {
                           undefined,
                           t('software.ops.observed'),
                         ),
-                      // 아무도 안 본 행에서는 *"물어보는 것"* 이 첫 걸음이다.
+                      // On a row nobody has observed, observing is the first step.
                       state === 'Unknown' ? 'primary' : 'inherit',
                     )}
                     {isAgentRow &&
@@ -549,7 +546,7 @@ export default function SwInstancesPanel({ scope, onDrill }: SwPanelProps) {
                         setInstall({ lockedPackage: false, packageId: '', version: '' }),
                       )}
                     {opButton('start', t('software.ops.start'), gate.start, () => runVerb('Start'))}
-                    {/* 정지는 되돌릴 수 있다 — 빨강은 강제 종료에만(규칙 39). */}
+                    {/* Stop is reversible; red is reserved for force stop. */}
                     {opButton('stop', t('software.ops.stop'), gate.stop, () => runVerb('Stop'))}
                     {opButton('update', t('software.ops.update'), gate.update, () =>
                       setInstall({
@@ -558,14 +555,13 @@ export default function SwInstancesPanel({ scope, onDrill }: SwPanelProps) {
                         version: '',
                       }),
                     )}
-                    {/* 강제 종료는 **developer 에게만 보인다**(Master #147) — 정상
-                        정지가 안전을 묻고 거부를 존중하는 데 반해 이것은 그 질의를
-                        건너뛴다. 급할 때 손이 가는 자리에 둘 조작이 아니다.
-                        아래 등급에게는 **아예 그리지 않는다**: 못 쓰는 버튼을
-                        흐리게 보여 주는 것은 *"권한만 있으면 눌러도 되는 것"* 이라고
-                        가르치는 일이고, 이 조작은 그렇지 않다. `opButton` 을 안 쓰는
-                        것은 이것이 상태-게이트(`SwOpsGate`)가 아니라 세 가름을 따로
-                        펴는 조작이기 때문이다(B46-B). */}
+                    {/*
+ * Force stop is drawn for Developer only. Normal stop asks the safety query and honors a
+ * refusal; this skips it, so it is not something to reach for in a hurry. Lower roles do not see
+ * it at all: a disabled button would suggest it is fine to press given the permission, and it is
+ * not. It does not use `opButton` because it is gated by role, state and binding rather than by
+ * `SwOpsGate`.
+ */}
                     {canForceStop && (
                       <Tooltip
                         title={
@@ -586,8 +582,7 @@ export default function SwInstancesPanel({ scope, onDrill }: SwPanelProps) {
                     )}
                   </Stack>
 
-                  {/* 강제 종료 확인 — 되돌릴 수 없고 안전 질의를 건너뛰므로, 무엇을
-                      죽이는지 한 번 더 보여 준 뒤에만 보낸다. */}
+                  {/* Force stop confirmation: it is irreversible and skips the safety query, so show what will be killed before sending. */}
                   <Dialog open={confirmKill} onClose={() => setConfirmKill(false)}>
                     <DialogTitle>{t('software.ops.killConfirmTitle')}</DialogTitle>
                     <DialogContent>

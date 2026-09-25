@@ -17,7 +17,7 @@ type EquipmentType = components['schemas']['EquipmentType'];
 type Equipment = components['schemas']['Equipment'];
 type UpsertEquipment = components['schemas']['UpsertEquipment'];
 
-/** `Equipment.placements` 한 항목 — 서버 뷰(0040)가 채운다. */
+/** One entry of `Equipment.placements`, filled by the server view. */
 interface EquipmentPlacement {
   solution_id: string;
   solution_name: string;
@@ -36,17 +36,17 @@ function placementsOf(unit: Equipment): EquipmentPlacement[] {
 }
 
 /**
- * 설비 개체(설치 유닛) 목록 — 선택된 타입으로 등록된 개체만 보인다(`type_id` 필터 ·
- * Pattern B 의 인스턴스 tier, ADR-062 ②). 세 칸의 가운데이며, 행을 고르면 오른쪽
- * 「설비 속성」 카드(`EquipmentUnitCard`)가 그 개체를 든다(Master #201 「설비만 세 칸」) —
- * 편집 다이얼로그는 은퇴했다.
+ * Equipment instances (installed units) registered with the selected type (`type_id` filter; the
+ * instance tier of pattern B, ADR-062). It is the middle of the three columns: picking a row opens
+ * that instance in the equipment properties card (`EquipmentUnitCard`) on the right.
  *
- * 부모(EquipmentsView)가 `key={type.id}` 로 렌더하므로 타입을 바꾸면 이 패널이
- * 재마운트되고 `useCrudResource` 의 초기 필터가 새 type_id 로 고정된다.
+ * The parent renders it with `key={type.id}`, so switching types remounts the panel and
+ * `useCrudResource` starts with the new `type_id` filter.
  *
- * 개체는 **여기서만 만든다** — 레이아웃 편집기는 등록된 개체를 골라 놓기만 한다(Master #182).
- * 「설치 위치」는 서버 `placements`이고, 「미배치」 필터는 그 그림자 `placed=false` 다(S3).
- * 개체 추가 = 일괄 다이얼로그(자산번호 접두어 기본값은 전역 설정).
+ * Instances are created only here; the layout editor only places registered instances. The
+ * placement column is the server's `placements`, and the "unplaced" filter is its shadow filter
+ * `placed=false`. Adding instances goes through the batch dialog (the asset number prefix default
+ * is a global setting).
  */
 export default function EquipmentInstancePanel({
   type,
@@ -59,7 +59,7 @@ export default function EquipmentInstancePanel({
   canWrite: boolean;
   selectedUnitId: string | null;
   onSelectUnit: (unit: Equipment | null) => void;
-  /** 값이 바뀌면 목록을 다시 읽는다 — 카드가 저장 · 교체한 뒤. */
+  /** Changing the value reloads the list, after the card saves or swaps a type. */
   refreshToken: number;
 }) {
   const { t } = useTranslation('solution');
@@ -72,11 +72,11 @@ export default function EquipmentInstancePanel({
   const unplacedOnly = crud.query.filters.placed === 'false';
   const [batchOpen, setBatchOpen] = useState(false);
   const defaultPrefix = useBatchPrefix('equipment');
-  // 삭제 확인만 쓴다 — 편집은 카드에서 한다.
+  // Used only for delete confirmation; editing happens in the card.
   const noForm = useCallback(() => undefined, []);
   const edit = useCrudEditDialog<Equipment, UpsertEquipment>(crud, noForm);
 
-  // 카드가 저장 · 교체하면 다시 읽는다. 최신 `refresh` 는 ref 로 쥔다 — 토큰이 바뀔 때만 부른다.
+  // Reload when the card saves or swaps. The latest `refresh` is kept in a ref so it runs only when the token changes.
   const refreshRef = useRef(crud.refresh);
   useEffect(() => {
     refreshRef.current = crud.refresh;
@@ -84,7 +84,7 @@ export default function EquipmentInstancePanel({
   useEffect(() => {
     if (refreshToken > 0) refreshRef.current();
   }, [refreshToken]);
-  // 고른 개체가 목록에서 사라지면(삭제 · 필터) 카드도 닫는다.
+  // Close the card when the picked instance leaves the list (deleted or filtered out).
   useEffect(() => {
     if (selectedUnitId && !crud.loading && !crud.items.some((unit) => unit.id === selectedUnitId)) {
       onSelectUnit(null);
@@ -95,7 +95,7 @@ export default function EquipmentInstancePanel({
     () => [
       { field: 'name', headerName: t('equipments.instances.columns.name'), flex: 1, minWidth: 100 },
       {
-        // 「설치 위치」 = 이 개체를 가리키는 도면(솔루션 · 라이프사이클). 없으면 「미배치」.
+        // Placement: the solutions whose layout places this instance, with lifecycle; "unplaced" when none.
         field: 'placements',
         headerName: t('equipments.instances.columns.placement'),
         flex: 1,
@@ -151,7 +151,7 @@ export default function EquipmentInstancePanel({
               sx={{ height: 20, fontSize: fs.tag, fontWeight: 700 }}
             />
             <Box sx={{ flex: 1 }} />
-            {/* 「전체 | 미배치」 — 서버 `placed` 그림자 필터(0041). 고른 칩 = 옅은 primary(A1). */}
+            {/* "All | unplaced" toggles the server's `placed` shadow filter. */}
             <Chip
               label={t('equipments.instances.filterAll')}
               color={unplacedOnly ? 'default' : 'primary'}
@@ -177,7 +177,7 @@ export default function EquipmentInstancePanel({
         }
         selectedRowId={selectedUnitId}
         onDelete={canWrite ? (id) => void edit.openDelete(id) : undefined}
-        // 도면에 놓인 개체는 지우지 않는다 — 배치를 먼저 걷는다(디자인 🧭 2026-09-15). 사유는 툴팁이 든다(F17).
+        // An instance placed on a layout cannot be deleted until the placement is removed; the tooltip says why.
         deleteBlockedReason={(unit) => {
           const count = placementsOf(unit).length;
           return count > 0 ? t('equipments.instances.deleteBlocked', { count }) : null;
@@ -185,7 +185,7 @@ export default function EquipmentInstancePanel({
       />
 
       <BatchCreateDialog
-        // 설정이 늦게 오면 접두어 기본값이 첫 렌더에 없다 — 값이 바뀌면 다시 세운다.
+        // The prefix default can arrive after the first render; re-create the dialog when it changes.
         key={defaultPrefix ?? ''}
         open={batchOpen}
         onClose={() => setBatchOpen(false)}

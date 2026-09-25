@@ -46,8 +46,10 @@ type WorkInstructionPack = components['schemas']['WorkInstructionPack'];
 type JobTemplateVersion = components['schemas']['JobTemplateVersion'];
 type JobTemplateReference = components['schemas']['JobTemplateReference'];
 
-/** 작업지시서 목록 — PackRef 스텝 셀렉트 옵션. 승인 상태는 없다(ADR-065 결정 7):
- * 라이브 솔루션이 핀한 버전이 곧 쓰이는 버전이고, 참조는 머리 id 다. */
+/**
+ * Work instructions offered as options for PackRef steps. There is no approval state (ADR-065): the
+ * version a live solution pins is the one in use, and references point at the head id.
+ */
 function usePacks(): PackOption[] {
   const [packs, setPacks] = useState<PackOption[]>([]);
   useEffect(() => {
@@ -76,12 +78,11 @@ function usePacks(): PackOption[] {
 }
 
 /**
- * 임무 골격 읽기 뷰 — 시안 `JobTemplateMasterDetail` 중단의 스텝 체인.
+ * Read-only view of the mission skeleton as a step chain.
  *
- * 서버가 주는 `mission_skeleton` 그대로다(파생, 계약 변경 0). 시안이 그린
- * **분기·동기 있는 DAG** 와 파라미터 슬롯/임무 프리뷰는 여기 없다 — 지금 계약의
- * 골격은 정의상 순차 배열이고, 분기 표현은 TASK-146(이월 B5)이 모델을 넓힌
- * 뒤에야 그릴 것이 생긴다. 없는 분기를 그려 두면 화면이 계약보다 앞서 보인다.
+ * It shows the server's `mission_skeleton` as is. The mockup's DAG with branches and syncs, the
+ * parameter slots and the mission preview are not drawn: the skeleton is by contract a sequential
+ * array, and drawing branches that do not exist would make the screen promise more than the contract.
  */
 function MissionSkeletonChain({
   steps,
@@ -125,14 +126,13 @@ function MissionSkeletonChain({
             </Stack>
             <Typography sx={{ fontSize: fs.body, fontWeight: 600 }}>
               {step.kind === 'PackRef'
-                ? // 참조가 끊긴(삭제된) 팩은 id 를 그대로 보여준다 —
-                  // 빈칸이면 "스텝이 비었다"로 읽히지만 실제로는 참조 문제다.
+                ? // A broken (deleted) pack reference shows its id; a blank would read as an empty step.
                   (packNameById.get(step.pack_id) ??
                     t('jobTemplates.detail.unknownPack', { id: step.pack_id.slice(0, 8) }))
                 : step.action || '—'}
             </Typography>
             {step.target && (
-              // 노드 = 리터럴 id 또는 `{자리}`. 자리는 오더가 채운다(작업 탭).
+              // The node is a literal id or a `{placeholder}`, which the order fills in.
               <Typography sx={{ fontSize: fs.help, color: 'text.secondary' }}>
                 @ {step.target}
               </Typography>
@@ -147,7 +147,7 @@ function MissionSkeletonChain({
   );
 }
 
-/** 카드 편집의 로컬 초안 — 머리 행(id · version)에 묶인다. */
+/** Local draft for card editing, bound to the head row (id and version). */
 interface TemplateDraft {
   id: string;
   version: number;
@@ -167,18 +167,17 @@ const draftOf = (row: JobTemplate): TemplateDraft => ({
 });
 
 /**
- * 작업양식(JobTemplate) 기준정보 뷰 — Pattern A 단일 마스터 + 임무 골격 편집
- * (ui_spec §3.1.1, domain_model §JobTemplate, ADR-021 · TASK-177 S2 공통 버전 UX).
+ * Job template master data view: one master list plus mission skeleton editing (ADR-021).
  *
- * 작업양식 = 저장된 재사용 임무 골격(L3). 인스턴스 tier 없음 — 관제에서
- * 파라미터를 채워 임무를 생성하는 핸드오프다. 골격은 순차 스텝(Primitive 표준
- * action / PackRef = 작업지시서 머리 참조)이고, **카드 안에서** 고친다: 읽기로 열린 카드의
- * 헤더 「편집」이 명칭 · 설명 · 조직 · 골격을 풀고, 바닥 저장 막대가 「저장하면 v{n+1}」을
- * 말한다 — 작업양식은 저장마다 새 버전이다(ADR-065 ⑧ · If-Match 잠금 번호 = 머리 번호).
- * 「버전」 탭이 계보와 되돌리기를 든다. 생성은 `JobTemplateAddDialog`(JSON | 빈 골격).
+ * A job template is a stored, reusable mission skeleton with no instance tier; operations fill in
+ * its parameters to create missions. The skeleton is a sequence of steps (Primitive = standard
+ * action, PackRef = reference to a work instruction head) and is edited in the card: the header's
+ * "Edit" unlocks name, description, organization and skeleton, and the save bar announces "saving
+ * creates v{n+1}", since every save of a job template is a new version (ADR-065). The versions tab
+ * holds the lineage and restore. Creation goes through `JobTemplateAddDialog` (file or blank).
  *
- * **스코프 = tracer(Master 결정).** 순차 스텝 리스트만. 시각적 DAG(분기·동기·
- * 보상)는 TASK-146 이월.
+ * The skeleton is a sequential step list only; a visual DAG (branches, syncs, compensation) is not
+ * supported yet.
  */
 export default function JobTemplatesView() {
   const { t } = useTranslation('solution');
@@ -199,11 +198,11 @@ export default function JobTemplatesView() {
   const orgs = useOrganizations();
   const orgFilter = useOrganizationFilter(crud);
   const orgLabel = useOrganizationLabel(orgs.byId);
-  // 삭제 확인만 다이얼로그 — 편집은 카드 안이다.
+  // The dialog is only for delete confirmation; editing happens in the card.
   const noopReset = useCallback(() => undefined, []);
   const edit = useCrudEditDialog<JobTemplate, UpsertJobTemplate>(crud, noopReset);
 
-  // 「버전」 탭 · 참조 솔루션 표 · 저장 막대의 안내가 같은 목록을 읽는다.
+  // The versions tab, the referencing solutions table and the save bar note read the same lists.
   const versions = useVersionList<JobTemplateVersion>('job-templates', selectedId);
   const references = useReferenceList<JobTemplateReference>('job-templates', selectedId);
   const versionRows = useMemo(
@@ -215,9 +214,9 @@ export default function JobTemplatesView() {
   const tab = selected && tabFor?.id === selected.id ? tabFor.tab : 'compose';
   const editing = !!selected && editingFor === selected.id;
 
-  // ── 카드 인라인 편집 — 초안은 로컬(rhf 밖 · 배열/재정렬은 로컬 상태가 단순하다), 「저장」이 PUT ──
+  // Inline card editing: the draft is local state (outside react-hook-form; arrays and reordering are simpler that way), and "Save" sends the PUT.
   const [draft, setDraft] = useState<TemplateDraft | null>(null);
-  // 저장을 한 번 시도한 뒤에만 골격 오류를 보인다(막 추가한 빈 스텝이 붉지 않게).
+  // Skeleton errors show only after a save attempt, so a just-added empty step is not red.
   const [saveTried, setSaveTried] = useState(false);
   const [saving, setSaving] = useState(false);
   const dirty = !!selected && draft?.id === selected.id && draft.version === selected.version;
@@ -227,7 +226,7 @@ export default function JobTemplatesView() {
     setDraft({ ...(dirty && draft ? draft : draftOf(selected)), ...patch });
   };
   const stepsValid = current ? isSkeletonValid(current.steps) : true;
-  // 작업양식은 저장마다 새 버전(⑧) — 핀 안내는 「핀 n → v{n+1}」 또는 「저장하면 v{n+1}」.
+  // Every save is a new version, so the pin note reads "n pins -> v{n+1}" or "saving creates v{n+1}".
   const pinNote = selected
     ? (pinNoteFor(references.items ?? [], selected.version) ?? { count: 0, next: selected.version + 1 })
     : undefined;
@@ -275,12 +274,12 @@ export default function JobTemplatesView() {
         setDraft(null);
         crud.refresh();
       }
-      // 그 외 실패 토스트는 useCrudResource 가 처리 — 초안은 유지한다.
+      // Other failures get their toast from `useCrudResource`; the draft is kept.
     } finally {
       setSaving(false);
     }
   };
-  /** 되돌리기 — 옛 골격이 새 버전으로 선다(작업양식은 늘 v{n+1}). */
+  /** Restore: the old skeleton becomes a new version (always v{n+1} for job templates). */
   const restoreVersion = async (row: VersionRow) => {
     if (!selected) return;
     try {
@@ -301,7 +300,7 @@ export default function JobTemplatesView() {
     patchFilter('name', value);
   });
 
-  // 좌 452 px — 이름(+설명)·스텝 수·버전. 등록일은 상세 속성으로 옮겼다.
+  // Left 452 px: name (with description), step count, version. The creation date lives in the detail properties.
   const columns: GridColDef[] = useMemo(
     () => [
       {
@@ -314,7 +313,7 @@ export default function JobTemplatesView() {
             <Typography noWrap sx={{ fontSize: fs.bodyStrong, fontWeight: 600, lineHeight: 1.3 }}>
               {String(params.row.name)}
             </Typography>
-            {/* 서브라인은 셀 접근성 이름에서 제외 (BackgroundsView 와 동일 규율). */}
+            {/* The sub-line is excluded from the cell's accessible name. */}
             <Typography aria-hidden noWrap sx={{ fontSize: fs.help, color: 'probe.textFaint' }}>
               {typeof params.row.description === 'string' && params.row.description
                 ? params.row.description
@@ -375,9 +374,9 @@ export default function JobTemplatesView() {
               </>
             }
             onAdd={canWrite ? () => setAddOpen(true) : undefined}
-            // 편집은 카드 안(헤더 「편집」) — 목록 행에는 삭제만.
+            // Editing happens in the card (header "Edit"); list rows only offer delete.
             onDelete={canWrite ? (id) => void edit.openDelete(id) : undefined}
-            // 참조 중이면 서버가 409 로 막는다 — 누르기 전에 색을 걷고 사유를 툴팁이 든다(작업지시서와 같은 꼴).
+            // The server rejects deleting a referenced template with 409; the action is shown disabled up front and the tooltip says why.
             deleteBlockedReason={(row) => (row.referenced_by_count > 0 ? t('jobTemplates.detail.referencedHint') : null)}
           />
         }
@@ -421,7 +420,7 @@ export default function JobTemplatesView() {
                 items: [
                   { key: 'compose', label: tc('detail.compose') },
                   { key: 'versions', label: tc('versions.tab'), count: versionRows?.length },
-                  // 참조 = 셋째 탭(디자인 답 3 · 규약 · 작업지시서 · 배경과 같은 자리).
+                  // References are the third tab.
                   { key: 'references', label: t('references.tab'), count: references.items?.length },
                 ],
               }}
@@ -461,7 +460,7 @@ export default function JobTemplatesView() {
               actions={
                 !editing && tab === 'compose' ? (
                   <Stack direction="row" spacing={0.5}>
-                    {/* 내보내기 = 추가 다이얼로그의 파일 가져오기와 같은 모양(name · description · mission_skeleton) — 왕복한다(#195 8.3). */}
+                    {/* Export writes the same shape the add dialog imports (name, description, mission_skeleton), so a file round-trips. */}
                     <Button
                       variant="outlined"
                       color="inherit"
@@ -524,7 +523,7 @@ export default function JobTemplatesView() {
                     </Box>
                   ) : (
                     <Box>
-                      {/* 스텝 수는 제목 옆 배지가 든다(작업지시서와 같은 꼴). */}
+                      {/* The step count is the badge next to the title. */}
                       <Stack direction="row" spacing={1} sx={{ alignItems: 'center', mb: 1.25 }}>
                         <Typography variant="subtitle2">{t('jobTemplates.steps.title')}</Typography>
                         <Chip
@@ -538,8 +537,8 @@ export default function JobTemplatesView() {
                     </Box>
                   )}
                   {selected.placeholders && selected.placeholders.length > 0 && (
-                    // 서버가 스텝 target 에서 파생한 자리 — 오더가 채우는 칸(작업 탭). 칩의
-                    // 종류는 전부 「노드」다: 파생 원천이 스텝의 노드 target 뿐이다(ADR-060).
+                    // Placeholders the server derives from step targets, filled in by the order. Every chip is of kind
+                    // node, because step node targets are the only source (ADR-060).
                     <Box>
                       <Typography variant="subtitle2" sx={{ mb: 0.75 }}>
                         {t('jobTemplates.detail.slots')}
@@ -575,7 +574,7 @@ export default function JobTemplatesView() {
           onClose={() => setAddOpen(false)}
           onCreated={(created) => {
             setAddOpen(false);
-            // 방금 만든 양식이 첫 페이지에 오도록 최신순으로 스냅한 뒤 연다.
+            // Sort newest first so the new template lands on the first page, then select it.
             crud.setSort('updated_at:desc');
             select(created.id);
           }}

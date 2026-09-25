@@ -45,7 +45,7 @@ describe('serializeSkeleton', () => {
     expect('target' in out[1]).toBe(false);
   });
 
-  // 편집기가 안 보는 원본 필드(params 등)는 target 을 넣어도 그대로 살아 남는다.
+  // Raw fields the editor does not show (such as `params`) survive when a target is added.
   it('preserves untouched raw fields alongside the target', () => {
     const out = serializeSkeleton([
       step({ target: '{a}', raw: { kind: 'Primitive', action: 'navigate', params: { speed: 1 } } }),
@@ -60,7 +60,7 @@ describe('empty-slot validation (mirrors the server 422)', () => {
     expect(targetHasEmptyPlaceholder('{}')).toBe(true);
     expect(targetHasEmptyPlaceholder('{station}')).toBe(false);
     expect(targetHasEmptyPlaceholder('N-DOCK')).toBe(false);
-    expect(targetHasEmptyPlaceholder('a{')).toBe(false); // 짝 없는 '{' 는 리터럴
+    expect(targetHasEmptyPlaceholder('a{')).toBe(false); // An unpaired '{' is literal.
   });
 
   it('makes a step invalid when its target has an empty slot', () => {
@@ -69,7 +69,7 @@ describe('empty-slot validation (mirrors the server 422)', () => {
   });
 });
 
-describe('parseTemplateFile — 골격 파일(JSON) 왕복', () => {
+describe('parseTemplateFile: template file (JSON) round trip', () => {
   const problem = (text: string) => {
     try {
       parseTemplateFile(text);
@@ -79,7 +79,7 @@ describe('parseTemplateFile — 골격 파일(JSON) 왕복', () => {
     return 'none';
   };
 
-  it('서버가 주는 JobTemplate 꼴을 되돌린다 (이름 · 설명 · 골격)', () => {
+  it('reads a JobTemplate as the server returns it (name, description, skeleton)', () => {
     const parsed = parseTemplateFile(
       JSON.stringify({
         id: 'x',
@@ -97,12 +97,12 @@ describe('parseTemplateFile — 골격 파일(JSON) 왕복', () => {
     expect(parsed.skeleton).toHaveLength(2);
   });
 
-  it('골격 배열만 있어도 받고, 빈 배열도 유효하다', () => {
+  it('accepts a bare skeleton array, including an empty one', () => {
     expect(parseTemplateFile('[{"kind":"Primitive","action":"pick"}]').skeleton).toHaveLength(1);
     expect(parseTemplateFile('[]')).toEqual({ name: null, description: null, skeleton: [] });
   });
 
-  it('JSON 아님 · 골격 아님 · 규칙 위반을 가른다', () => {
+  it('tells apart not JSON, not a skeleton and rule violations', () => {
     expect(problem('nope')).toBe('notJson');
     expect(problem('{"name":"A"}')).toBe('notSkeleton');
     expect(problem('"s"')).toBe('notSkeleton');

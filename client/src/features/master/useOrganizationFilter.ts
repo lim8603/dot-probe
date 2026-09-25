@@ -1,7 +1,7 @@
 import { useEffect, useRef } from 'react';
 import { useSearchParams } from 'react-router-dom';
 
-/** 조직 상세의 통계 카드가 목록으로 넘길 때 쓰는 쿼리 파라미터. */
+/** Query parameter the organization detail's count cards use to open a filtered list. */
 export const ORGANIZATION_PARAM = 'organization';
 
 interface FilterableCrud {
@@ -10,14 +10,13 @@ interface FilterableCrud {
 }
 
 /**
- * 목록 뷰의 조직 필터 배선 (ADR-030).
+ * Wires a list view's organization filter to the `?organization=<id>` deep link (see ADR-030).
  *
- * 조직 상세의 통계 카드는 `?organization=<id>` 로 해당 목록을 연다. 여덟 뷰가
- * 같은 배선을 반복하므로 한 곳에서 세운다 — 뷰마다 쓰면 반드시 몇 개는 파라미터를
- * 무시해 카드가 필터 없는 목록을 여는 상태가 된다.
+ * The organization detail's count cards open lists with that parameter. Every list goes through
+ * this hook so none of them ignores the parameter and opens unfiltered.
  *
- * URL 은 **진입 시 한 번만** 읽는다. 매 렌더 반영하면 사용자가 화면에서 필터를
- * 바꿔도 URL 이 즉시 되돌려 놓는다.
+ * The URL is read once on entry. Applying it on every render would snap the filter back whenever
+ * the user changed it on screen.
  */
 export function useOrganizationFilter(crud: FilterableCrud): {
   value: string;
@@ -38,8 +37,8 @@ export function useOrganizationFilter(crud: FilterableCrud): {
     value: crud.query.filters.organization_id ?? '',
     onChange: (value: string) => {
       patchFilter('organization_id', value);
-      // 딥링크로 들어온 뒤 필터를 바꾸면 URL 이 화면과 어긋난다 — 새로고침이나
-      // 공유 링크가 방금 지운 필터를 되살리지 않도록 파라미터도 함께 정리한다.
+      // After a deep link, changing the filter must update the URL too, so a reload or shared link
+      // does not bring back a filter the user just cleared.
       setSearchParams(
         (prev) => {
           const next = new URLSearchParams(prev);

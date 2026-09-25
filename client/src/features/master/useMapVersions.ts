@@ -9,9 +9,9 @@ export interface MapVersionsState {
   versions: MapVersion[];
   loading: boolean;
   error: string | null;
-  /** 서버 total 이 페이지 상한(100)을 넘어 목록이 잘렸는지. */
+  /** Whether the server total exceeds the page limit (100), so the list is cut short. */
   truncated: boolean;
-  /** 임포트 발행 직후처럼 계보를 다시 읽어야 할 때. */
+  /** Re-reads the lineage, such as right after an import publishes. */
   refresh: () => void;
 }
 
@@ -23,14 +23,14 @@ interface Fetched {
 }
 
 /**
- * 배경의 **발행 버전(MapVersion)** 계보 훅 (ADR-028, TASK-059B).
+ * Lineage of a background's published versions (`MapVersion`, see ADR-028).
  *
- * 월드팩([[useWorldPacks]])과는 다른 축이다 — 월드팩은 합성 IR 산출물이고,
- * 이건 배경 자체의 발행 단위(원본 + 레이어 매핑 + CRS + 타일)다. 편집기가
- * 바닥에 깔 배경과 뷰 extent 가 여기서 나온다.
+ * A different axis from world packs: a world pack is a compiled IR output, while a map version is
+ * the background's own publication unit (source, layer mapping, CRS, tiles). The editor takes its
+ * underlying background and view extent from here.
  *
- * `useWorldPacks` 와 같은 키 전환 규율을 따른다: 배경이 바뀌면 이전 결과를
- * 렌더 중에 폐기해 stale 계보가 최신인 척 서빙되지 않게 한다(#093 Sage).
+ * When the background changes, the previous result is dropped during render so a stale lineage is
+ * never served as current.
  */
 export function useMapVersions(mapId: string | null | undefined): MapVersionsState {
   const [fetched, setFetched] = useState<Fetched | null>(null);
@@ -50,7 +50,7 @@ export function useMapVersions(mapId: string | null | undefined): MapVersionsSta
         `/maps/${mapId}/versions${buildPageQuery({
           page: 0,
           pageSize: 100,
-          // 최신 발행이 먼저 — 계보 패널과 편집기 배경 선택이 모두 최신 기준이다.
+          // Newest first; both the lineage panel and the editor's background choice go by the latest.
           sort: 'version_no:desc',
           filters: {},
         })}`,

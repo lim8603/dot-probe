@@ -64,7 +64,7 @@ interface FormValues {
   name: string;
   organization_id: string;
   medium: string;
-  /** 생성 다이얼로그의 출발 템플릿 — 시스템 규약 id 또는 `custom`. */
+  /** Starting template in the create dialog: a system protocol id or `custom`. */
   template_id: string;
   active_low: boolean;
 }
@@ -77,7 +77,7 @@ const EMPTY_FORM: FormValues = {
   active_low: false,
 };
 
-/** 카드 편집의 로컬 초안 — 머리 행에 묶인다(id · version). 다른 행을 고르거나 서버가 버전을 올리면 버려진다. */
+/** Local draft for inline card editing, bound to the head row (id and version); dropped when another row is selected or the server bumps the version. */
 interface ProtocolDraft {
   id: string;
   version: number;
@@ -99,17 +99,20 @@ const draftOf = (p: Protocol): ProtocolDraft => ({
 });
 
 /**
- * 규약 기준정보 뷰 (ADR-063 · 시안 `ProtocolMasterDetail` · TASK-177 S1/S2 공통 버전 UX).
+ * Protocol master data view (see ADR-063).
  *
- * 좌 = 이름 · 표준 템플릿 배지 · 매체 · 참조 · 버전, 필터 = 이름 · 조직 · 매체.
- * 우 = 카드(헤더 → 탭 둘[구성 · 버전] → 속성 격자 → 참조 솔루션 → **단계 시퀀스 격자**).
- * 표준 템플릿은 읽기 전용 + 「복제」만; 조직 규약은 편집 · 복제 · 삭제(참조 중이면 서버 409).
+ * List: name (with a sub-line of standard template or owning organization, and direction), medium,
+ * reference count and version; filters by name, organization and medium. Detail card: header,
+ * three tabs (compose, versions, references), attribute grid and the stage sequence panels.
+ * Standard templates are read-only and can only be cloned; organization protocols can be edited,
+ * cloned and deleted (the server returns 409 while referenced).
  *
- * **카드는 읽기로 열린다.** 헤더 「편집」이 이름 · 매체 · 접점 · 조직 · 격자를 한꺼번에 풀고,
- * 바닥의 저장 막대(`EditToggleBar`)가 「취소 / 저장」과 핀 안내를 든다 — 초안 아닌 솔루션이
- * head 를 핀하고 있으면 저장이 새 버전을 만든다(서버 규칙 — 화면은 알릴 뿐이다). 「버전」 탭
- * (`VersionTab`)이 계보와 되돌리기를 든다. 「+ 추가」는 출발 템플릿 · 이름 · 조직 · 매체 · 접점까지만
- * 받고 만든 뒤 카드를 연다 — 격자는 11단계 × 8신호라 다이얼로그에 들어가지 않는다(회신 A).
+ * The card opens read-only. The header's edit button unlocks name, medium, contact polarity,
+ * organization and the panels together; the save bar (`EditToggleBar`) at the bottom holds cancel,
+ * save and the pin note: when a non-draft solution pins the head, saving creates a new version
+ * (a server rule the screen only announces). The versions tab (`VersionTab`) shows the lineage
+ * and restores. "+ Add" takes only the starting template, name, organization, medium and contact
+ * polarity, then opens the card: the stage grid is too large for a dialog.
  */
 export default function ProtocolsView() {
   const { t } = useTranslation('solution');
@@ -119,25 +122,25 @@ export default function ProtocolsView() {
   const crud = useCrudResource<Protocol, UpsertProtocol>('protocols');
   const grid = useCrudGridModels(crud);
   const { selected: listSelected, selectedId, toggle: toggleSelected } = useMasterDetailSelection(crud.items);
-  // 「만들면 상세 카드가 열립니다」 — 방금 만든 행은 현재 필터·페이지에 없어도 카드를
-  // 연다. 목록에 나타나면 목록 행(최신)이 이긴다.
+  // A freshly created row opens its card even when it is outside the current filter or page.
+  // Once it shows up in the list, the list row (newer) wins.
   const [created, setCreated] = useState<Protocol | null>(null);
   const selected = listSelected ?? (created && selectedId === created.id ? created : null);
   const organizations = useOrganizations();
   const orgLabel = useOrganizationLabel(organizations.byId);
   const orgFilter = useOrganizationFilter(crud);
-  // 출발 템플릿 목록 = 표준 템플릿(조직 무관).
+  // Starting templates are the standard templates, regardless of organization.
   const templates = useProtocolCatalog(null);
   const systemTemplates = useMemo(() => templates.protocols.filter((p) => p.is_system), [templates.protocols]);
-  // 「참조 솔루션」 표 · 저장 막대의 핀 안내 · 되돌리기 결과가 같은 목록을 읽는다.
+  // The references tab, the save bar's pin note and the restore outcome all read this list.
   const references = useProtocolReferences(selectedId);
-  // 「버전」 탭 — 계보는 선택 행마다 한 번 읽고, 저장 · 되돌리기 뒤에 다시 읽는다.
+  // Versions tab: the lineage is read once per selected row and re-read after save or restore.
   const versions = useVersionList<ProtocolVersion>('protocols', selectedId);
   const versionRows = useMemo(
     () => (versions.items ? sortNewestFirst(versions.items).map(toVersionRow) : null),
     [versions.items],
   );
-  // 탭 · 편집 토글은 선택 행에 묶인다 — 다른 행을 고르면 읽기 · 「구성」으로 돌아간다.
+  // Tab and edit toggle are bound to the selected row; selecting another row returns to read mode on the compose tab.
   const [tabFor, setTabFor] = useState<{ id: string; tab: string } | null>(null);
   const [editingFor, setEditingFor] = useState<string | null>(null);
   const tab = selected && tabFor?.id === selected.id ? tabFor.tab : 'compose';
@@ -156,7 +159,7 @@ export default function ProtocolsView() {
   );
   const form = useForm<FormValues>({ resolver: zodResolver(formSchema), defaultValues: EMPTY_FORM });
 
-  // 생성 다이얼로그의 본문 · 출발 템플릿 · 방향 — 저장 body 에 그대로 실린다.
+  // Create dialog's body, starting template and direction; saved as is in the body.
   const [body, setBody] = useState<ProtocolBody>(EMPTY_PROTOCOL_BODY);
   const [origin, setOrigin] = useState<{ template: string; direction: string | null }>({ template: 'custom', direction: null });
 
@@ -174,10 +177,10 @@ export default function ProtocolsView() {
     },
     [form],
   );
-  // 다이얼로그는 생성 · 삭제 확인만 — 편집은 카드 안이다(S2).
+  // The dialog handles only create and delete confirmation; editing happens inside the card.
   const edit = useCrudEditDialog<Protocol, UpsertProtocol>(crud, resetForm);
 
-  // ── 카드 인라인 편집 — 초안은 로컬, 「저장」이 PUT ──
+  // Inline card editing: the draft is local and save sends a PUT.
   const [draft, setDraft] = useState<ProtocolDraft | null>(null);
   const [inlineSaving, setInlineSaving] = useState(false);
   const canAuthor = canWrite && !!selected && !selected.is_system;
@@ -202,8 +205,8 @@ export default function ProtocolsView() {
     if (!selected || !inlineDirty || !draft || !draft.name.trim() || !draft.organization_id) return;
     setInlineSaving(true);
     try {
-      // 낙관적 잠금: 카드가 보여 준 행과 서버 행이 같을 때만 그 ETag 로 쓴다 — 그 사이
-      // 남이 고쳤으면 초안을 버리고 최신을 다시 읽는다(다이얼로그의 412 처리와 같은 뜻).
+      // Optimistic locking: write with the ETag only when the server row still matches what the card
+      // showed. If someone else changed it meanwhile, drop the draft and reload, as on a 412.
       const { data, etag } = await crud.getForEdit(selected.id);
       if (data.updated_at !== selected.updated_at) {
         dispatch(notificationEnqueued(tc('crud.conflictTitle'), 'warning'));
@@ -234,12 +237,12 @@ export default function ProtocolsView() {
         setDraft(null);
         crud.refresh();
       }
-      // 그 외 실패 토스트는 useCrudResource 가 처리 — 초안은 유지한다.
+      // useCrudResource shows other failure toasts; the draft is kept.
     } finally {
       setInlineSaving(false);
     }
   };
-  /** 되돌리기 — 옛 스냅샷이 머리가 된다(핀 없으면 제자리 · 있으면 v{n+1}, 서버 규칙). */
+  /** Restore: the old snapshot becomes the head (in place when unpinned, v{n+1} when pinned; a server rule). */
   const restoreVersion = async (row: VersionRow) => {
     if (!selected) return;
     try {
@@ -256,7 +259,7 @@ export default function ProtocolsView() {
     }
   };
 
-  /** 생성 다이얼로그에서 출발 템플릿을 고르면 본문·방향·매체를 그 템플릿에서 가져온다. */
+  /** Picking a starting template in the create dialog copies its body, direction, medium and polarity. */
   const pickTemplate = (templateId: string) => {
     form.setValue('template_id', templateId);
     const source = systemTemplates.find((p) => p.id === templateId);
@@ -281,7 +284,7 @@ export default function ProtocolsView() {
       active_low: values.active_low,
       body,
     };
-    // 「만들면 상세 카드가 열립니다」 — 본문 저작은 카드에서.
+    // Creating opens the detail card; the body is authored there.
     try {
       const row = await crud.create(payload);
       edit.closeDialog();
@@ -289,14 +292,14 @@ export default function ProtocolsView() {
       setCreated(row);
       if (selectedId !== row.id) toggleSelected(row.id);
     } catch {
-      // 실패 토스트는 useCrudResource 가 처리 — 다이얼로그는 유지한다.
+      // useCrudResource shows the failure toast; the dialog stays open.
     }
   });
 
   const { patchFilter } = crud;
   const onNameFilterChange = useDebouncedCallback((value: string) => patchFilter('name', value));
 
-  // ── 복제 다이얼로그 (표준 템플릿 → 조직 규약, 또는 아무 규약의 분기) ──
+  // Clone dialog: a standard template into an organization protocol, or a branch of any protocol.
   const [cloneOf, setCloneOf] = useState<Protocol | null>(null);
   const [cloneForm, setCloneForm] = useState<{ name: string; organization_id: string; medium: string }>({ name: '', organization_id: '', medium: 'RF' });
   const [cloning, setCloning] = useState(false);
@@ -325,14 +328,14 @@ export default function ProtocolsView() {
     }
   };
 
-  // i18n 키는 정적으로 검사된다 — 서버 어휘를 키로 곧장 잇지 않고 표로 잇는다.
+  // i18n keys are checked statically, so server vocabulary maps to keys through a table rather than directly.
   const directionLabel = useCallback(
     (direction: string | null | undefined) => {
       if (direction === 'equipment_to_robot') return t('protocols.direction.equipment_to_robot');
       if (direction === 'robot_to_equipment') return t('protocols.direction.robot_to_equipment');
-      // 양방향(0061) — 로봇이 먼저 말을 걸고, 어느 갈래로 갈지는 설비의 대답이 정한다.
+      // Bidirectional: the robot speaks first and the equipment's answer picks the branch.
       if (direction === 'both') return t('protocols.direction.both');
-      // 방향 없음 = 조각을 생략한다(「—」 자리표시는 속성 칸이 스스로 세운다).
+      // No direction: omit the piece; the attribute cell draws its own `—` placeholder.
       return null;
     },
     [t],
@@ -363,8 +366,8 @@ export default function ProtocolsView() {
         headerName: t('protocols.columns.name'),
         flex: 1,
         minWidth: 180,
-        // 이름 한 줄 + 보조 줄 = 「표준 템플릿」 또는 소유 조직 · 방향(F10 — 칩이 이름을 6자로 자르던 자리).
-        // 없는 조각은 뺀다. 보조 줄은 접근성 이름에서 뺀다.
+        // Name on one line, with a sub-line of standard template or owning organization plus direction.
+        // Missing pieces are omitted, and the sub-line is excluded from the accessible name.
         renderCell: (params) => (
           <Stack sx={{ justifyContent: 'center', height: '100%', minWidth: 0, width: '100%' }}>
             <Box
@@ -399,7 +402,7 @@ export default function ProtocolsView() {
         width: 70,
         align: 'right',
         headerAlign: 'right',
-        // 맨 숫자는 무엇의 수인지 말하지 않는다 — 열 제목과 떨어져 읽히는 자리라 단위를 값이 든다.
+        // A bare number does not say what it counts, and it reads apart from the column header, so the value carries the unit.
         renderCell: (params) =>
           Number(params.value) > 0
             ? t('protocols.list.refCount', { count: Number(params.value) })
@@ -454,13 +457,14 @@ export default function ProtocolsView() {
               </>
             }
             onAdd={canWrite ? edit.openCreate : undefined}
-            // 편집은 카드 안(헤더 「편집」) — 목록 행에는 삭제만. 표준 템플릿 · 참조가 있는 규약은
-            // 색을 걷고 사유를 툴팁이 든다(icon-map §19 — 자리를 비우지 않는다).
+            // Editing happens in the card (header edit), so list rows offer delete only. Standard templates
+            // and referenced protocols get a disabled delete with the reason in a tooltip rather than an empty
+            // slot.
             onDelete={canWrite ? (id) => void edit.openDelete(id) : undefined}
             deleteBlockedReason={(row) =>
               row.is_system
-                ? // 이 화면은 시스템 제공 행을 「표준 템플릿」이라 부른다(칩도 그 낱말) — 공용
-                  // 문구 대신 화면의 어휘로 말한다. 다른 세 화면은 공용 문구 그대로다.
+                ? // This screen calls system-provided rows "standard templates", as its chip does,
+                  // so the hint uses the screen's vocabulary instead of the shared text.
                   t('protocols.detail.systemDeleteHint')
                 : row.referenced_by_count > 0
                   ? t('protocols.detail.referencedHint', { count: row.referenced_by_count })
@@ -485,7 +489,7 @@ export default function ProtocolsView() {
                 ) : undefined
               }
               titleAdornment={
-                // 매체 · 방향 · 소유 조직은 속성 칸이 든다 — 머리에 다시 적지 않는다(시안).
+                // Medium, direction and owning organization are attribute cells; the header does not repeat them.
                 <Stack direction="row" spacing={0.5}>
                   <Chip color="primary" variant="outlined" label={`v${selected.version}`} />
                   {selected.is_system && (
@@ -500,7 +504,7 @@ export default function ProtocolsView() {
                 items: [
                   { key: 'compose', label: tc('detail.compose') },
                   { key: 'versions', label: tc('versions.tab'), count: versionRows?.length },
-                  // 참조 = 셋째 탭(디자인 답 3) — 작업양식 · 작업지시서 · 배경과 같은 자리.
+                  // References are the third tab.
                   {
                     key: 'references',
                     label: t('references.tab'),
@@ -509,7 +513,7 @@ export default function ProtocolsView() {
                 ],
               }}
               onEdit={canAuthor ? startEdit : undefined}
-              // 표준 템플릿은 「편집」이 잠기고 사유가 선다(규칙 18 · 설비 범용 타입과 같은 꼴 · F11).
+              // Standard templates lock edit and show the reason.
               editLocked={canWrite && selected.is_system ? t('protocols.detail.systemLocked') : undefined}
               footer={
                 editing ? (
@@ -586,7 +590,7 @@ export default function ProtocolsView() {
                       },
                     ]
               }
-              // 「복제」는 탭과 무관하게 선다 — 탭을 바꿔도 머리가 움직이지 않는다(F12).
+              // Clone is shown regardless of tab, so switching tabs does not shift the header.
               actions={
                 canWrite && !editing ? (
                   <Stack direction="row" spacing={1}>
@@ -607,7 +611,7 @@ export default function ProtocolsView() {
                   onRestore={restoreVersion}
                 />
               ) : tab === 'references' ? (
-                // 참조 솔루션 — 라이브는 핀한 버전, 초안은 「예정」(승격 시 head 핀). 배치 수를 꼬리에.
+                // Referencing solutions: live ones show the pinned version, drafts show "planned" (pins the head on promotion). Placement count in the note.
                 <Box data-testid="protocol-references">
                   <ReferenceTable
                     rows={
@@ -626,19 +630,21 @@ export default function ProtocolsView() {
                 </Box>
               ) : (
                 <Stack spacing={1.5}>
-                  {/* 공통 열림 제목은 갈래가 있을 때만 — 없으면 판 머리(「단계 시퀀스」)가 제목이다. */}
+                  {/* The shared-opening title shows only when there are branches; otherwise the panel header (stage sequence) is the title. */}
                   {current.body.branches?.length ? (
                     <Typography variant="subtitle2">{t('protocols.branch.shared')}</Typography>
                   ) : null}
-                  {/* 편집 밖에서는 잠긴 판(읽기) — 「편집」이 풀고 저장 막대가 닫는다. */}
+                  {/* Read-only outside edit mode; the edit button unlocks it and the save bar closes it. */}
                   <ProtocolBodyEditor
                     key={`${selected.id}@${selected.version}`}
                     body={current.body}
                     onChange={editing ? (next) => patchDraft({ body: next }) : undefined}
                   />
-                  {/* 양방향 규약은 공통 열림 뒤로 갈래가 둘 이상 갈린다(ADR-063 Amendment 1
-                      결정 13) — 갈래마다 같은 판을 세우고, 어느 신호가 그 갈래를 고르는지
-                      머리에 적는다. 신호 자리는 규약에 한 벌이라 어느 판에서 고쳐도 같다. */}
+                  {/*
+ * A bidirectional protocol splits into two or more branches after the shared opening (see
+ * ADR-063). Each branch gets the same panels, headed by the signals that select it. Signal
+ * definitions exist once per protocol, so editing them in any panel is the same edit.
+ */}
                   {current.body.branches?.map((branch, index) => (
                     <Stack key={branch.key} spacing={0.5} sx={{ pt: 1 }}>
                       <Stack direction="row" alignItems="baseline" spacing={1}>
@@ -731,7 +737,7 @@ export default function ProtocolsView() {
             </TextField>
           )}
         />
-        {/* 접점 스위치 = 자기 줄(라벨 왼쪽 · 스위치 오른쪽 — 테마 스위치 행 · F4). */}
+        {/* Contact polarity switch on its own row: label left, switch right. */}
         <Controller
           name="active_low"
           control={form.control}

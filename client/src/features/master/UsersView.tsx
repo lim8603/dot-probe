@@ -55,25 +55,25 @@ type CreateUser = components['schemas']['CreateUser'];
 type UpdateUser = components['schemas']['UpdateUser'];
 type UserActivity = components['schemas']['UserActivity'];
 
-/** 서버 역할 값 (auth ROLES — requirement_spec SOL-USR-007). */
+/** Server role values (`ROLES` in the server's auth module), highest first. */
 const ROLES = ['Developer', 'Administrator', 'Manager', 'Operator'] as const;
 
-/** 서버와 동일한 예약 사용자명(대소문자 무시) — 사전 검증으로 UX 를 좁힌다. */
+/** Reserved usernames, same as the server (case-insensitive); checked in the form before the server's 422. */
 const RESERVED_USERNAMES = ['admin', 'administrator', 'developer', 'manager', 'operator'];
 
-/** 서버 비밀번호 정책 (auth::validate_password — 둘 다 바이트 단위). */
+/** Server password policy (`validate_password`); both limits count bytes. */
 const MIN_PASSWORD_LEN = 8;
 const MAX_PASSWORD_BYTES = 72;
 
-/** 이력 구분 — 서버 `ACTIVITY_KINDS`(`?kind=`)와 같은 어휘. `all` 은 필터 없음. */
+/** Activity kinds, the same vocabulary as the server's `ACTIVITY_KINDS` (`?kind=`). `all` means no filter. */
 const ACTIVITY_KINDS = ['all', 'login', 'action', 'permission'] as const;
 type ActivityKind = (typeof ACTIVITY_KINDS)[number];
 const ACTIVITY_PAGE = 20;
 
 /**
- * 잠김 판정. 관리자 잠금(`PUT /users/{id}/lock`)은 서버가 far-future 센티널
- * (chrono `MAX_UTC`)을 쓰는데 JS `Date` 범위 밖이라 `NaN` 으로 온다 — 파싱
- * 실패를 "잠금 아님"으로 읽으면 무기한 잠금이 활성으로 보인다.
+ * Whether the account is locked. An administrator lock (`PUT /users/{id}/lock`) stores a
+ * far-future sentinel (chrono `MAX_UTC`) that is outside JS `Date` range and parses as `NaN`;
+ * reading that failure as "not locked" would show an indefinite lock as active.
  */
 function isLocked(user: User): boolean {
   if (!user.locked_until) return false;
@@ -81,20 +81,19 @@ function isLocked(user: User): boolean {
   return Number.isNaN(until) || until > Date.now();
 }
 
-/** 관리자 잠금(무기한)인가 — 해제 시각을 날짜로 보일 수 없는 경우. */
+/** Administrator lock (indefinite): the release time cannot be shown as a date. */
 function isIndefiniteLock(user: User): boolean {
   return !!user.locked_until && Number.isNaN(new Date(user.locked_until).getTime());
 }
 
 /**
- * 상세에 펼칠 권한 — `rbac.ts` `Permission` 유니언의 **전건**(`satisfies Record` 라 하나라도
- * 빠지면 컴파일이 막는다), 화면 묶음 순서.
+ * Permissions listed in the detail: every member of the `Permission` union in `rbac.ts`
+ * (`satisfies Record` fails compilation if one is missing), in screen grouping order.
  *
- * 라벨 키를 `permission.replace(':', '_')` 로 만들지 않고 **리터럴로 병기**한다.
- * 두 가지 이유가 겹친다: ① i18next 는 `:` 를 네임스페이스 구분자로 읽어
- * `solution:read` 를 "solution 네임스페이스의 read" 로 해석한다 ② 문자열을
- * 계산해 넘기면 키 타입이 `string` 으로 넓어져 **타입체크가 오타를 못 잡는다**
- * (#109 가 같은 클래스를 적발). 리터럴이면 없는 키는 컴파일에서 걸린다.
+ * Label keys are written out as literals rather than built with `permission.replace(':', '_')`,
+ * for two reasons: i18next reads `:` as the namespace separator, so `solution:read` would mean
+ * "read in the solution namespace"; and a computed string widens the key type to `string`, so the
+ * type check no longer catches typos. With literals, a missing key fails compilation.
  */
 const PERMISSION_LABEL_KEYS = {
   'solution:read': 'users.permissions.solution_read',
@@ -116,11 +115,11 @@ const PERMISSION_LABEL_KEYS = {
 } as const satisfies Record<Permission, string>;
 const PERMISSION_ROWS = Object.keys(PERMISSION_LABEL_KEYS) as Permission[];
 
-/** 열 = 사다리 오름차순(오퍼레이터 → 개발자) — 위 역할 ⊃ 아래 역할이 표 모양으로 보인다(시안 `UserMasterDetail`). */
+/** Columns in ascending ladder order (operator -> developer), so each role containing the ones below shows as the table's shape. */
 const ROLE_COLUMNS: readonly Role[] = [...ROLE_LADDER].reverse();
-/** 역할 칩도 표의 열 순서로 선다 — 서버 표기로 옮긴 것. */
+/** Role chips follow the table's column order, mapped to the server spelling. */
 const ROLE_CHIP_ORDER = ROLE_COLUMNS.map((column) => ROLES.find((role) => normalizeRole(role) === column)!);
-/** 역할 라벨 키 — 서버 표기(`Operator`)를 쓰는 `users.roles.*` 를 리터럴로 병기한다(계산한 키는 타입이 넓어진다). */
+/** Role label keys written as literals over the server spelling (`users.roles.Operator`); a computed key would widen the type. */
 const ROLE_LABEL_KEYS = {
   developer: 'users.roles.Developer',
   administrator: 'users.roles.Administrator',
@@ -131,11 +130,11 @@ const MATRIX_COLUMNS = 'minmax(180px, 1.6fr) repeat(4, minmax(0, 1fr))';
 const mineBg = (th: { palette: { primary: { main: string } } }) => alpha(th.palette.primary.main, 0.06);
 
 /**
- * 선택한 사용자의 권한 행렬 — 권한 행 × 역할 열 **한 표**(🧭 기준정보 UX 통일 · 시안 `UserMasterDetail`).
+ * Permission matrix of the selected user: permission rows x role columns in one table.
  *
- * 서버는 역할 문자열만 준다 — 권한 자체는 클라 `MINIMUM_ROLE`(`rbac.ts`)이 SSOT 라 **파생으로
- * 충분하다**. 이 사용자의 역할 열만 바탕을 강조하고 「이 사용자」 배지를 단다 · 허용 = 「허용」
- * 글자 · 아니면 「—」(색만으로 말하지 않는다 · 규칙 19).
+ * The server sends only the role string; the client's `MINIMUM_ROLE` (`rbac.ts`) is the source of
+ * truth for permissions, so deriving the matrix is enough. Only this user's role column is shaded
+ * and badged "this user"; allowed cells read "allowed", others `—`, never color alone.
  */
 function UserPermissionMatrix({ role }: { role: string }) {
   const { t } = useTranslation('solution');
@@ -249,9 +248,9 @@ function UserPermissionMatrix({ role }: { role: string }) {
 }
 
 /**
- * 역할 = 칩 한 줄(시안 `UserMasterDetail` #189 답 1). 보는 사람보다 높은 칩은 점선 +
- * 글자 「잠김」 — 색만으로 말하지 않는다. 잠긴 칩이 하나라도 있으면 아래 한 줄이 누구로
- * 로그인했는지 말한다. 추가 다이얼로그와 카드 인라인 편집(S9)이 같은 조각을 쓴다.
+ * Role as one row of chips. Chips above the viewer's own role are dashed and labelled "locked",
+ * never color alone; when any chip is locked, a line below says which role is signed in. Used by
+ * the add dialog and inline card editing.
  */
 function RoleChips({
   value,
@@ -264,7 +263,7 @@ function RoleChips({
   onChange: (role: (typeof ROLES)[number]) => void;
   withinReach: (role: string) => boolean;
   selfRoleLabel: string;
-  /** 카드 속성 칸 안 — 라벨 없이 칩 줄만. */
+  /** Inside a card attribute cell: the chip row only, without a label. */
   dense?: boolean;
 }) {
   const { t } = useTranslation('solution');
@@ -322,9 +321,8 @@ function RoleChips({
 }
 
 /**
- * 감사 행의 부가 정보를 한 줄로 — 알려진 키만 골라 잇는다. JSON 을 통째로
- * 보이면 표가 무너지고, 아무것도 안 보이면 「역할 변경」이 무엇으로 바뀌었는지
- * 알 수 없다.
+ * One-line summary of an audit row's details, joining known keys only. The raw JSON would break
+ * the table, and showing nothing would hide what a role change changed to.
  */
 function detailSummary(detail: unknown): string {
   if (!detail || typeof detail !== 'object') return '';
@@ -338,9 +336,9 @@ function detailSummary(detail: unknown): string {
 }
 
 /**
- * 「사용자 이력」 절 (시안 `UserMasterDetail` · TASK-176 ⑤) — 이 계정이 한 일,
- * 최신순. 구분 칩(전체 · 로그인 · 조작 · 권한)은 서버 `?kind=` 에 그대로 실린다.
- * 페이지는 「더 보기」로 잇는다 — 이력은 훑는 것이지 넘기는 것이 아니다.
+ * User activity section: what this account did, newest first. The kind chips (all, login,
+ * action, permission) go straight to the server's `?kind=`. Paging is "load more": activity is
+ * skimmed, not paged through.
  */
 function UserActivityPanel({ userId }: { userId: string }) {
   const { t } = useTranslation('solution');
@@ -348,9 +346,9 @@ function UserActivityPanel({ userId }: { userId: string }) {
   const [rows, setRows] = useState<UserActivity[]>([]);
   const [total, setTotal] = useState(0);
   const [page, setPage] = useState(0);
-  // 로딩 = "요청한 키"와 "마지막으로 채운 키"가 다른 동안. effect 안에서 동기로
-  // setState 하지 않고(react-hooks 규칙) 응답 콜백에서만 완료 키를 적는다.
-  // 사용자가 바뀌면 부모가 key 로 이 절을 다시 만들므로 여기서 초기화하지 않는다.
+  // Loading while the requested key differs from the last filled key. The completed key is
+  // written only in the response callback, never synchronously in the effect (react-hooks rule).
+  // A user change remounts this section through its `key`, so nothing is reset here.
   const requestKey = `${kind}:${page}`;
   const [loadedKey, setLoadedKey] = useState<string | null>(null);
   const loading = loadedKey !== requestKey;
@@ -382,7 +380,7 @@ function UserActivityPanel({ userId }: { userId: string }) {
   }, [userId, kind, page, requestKey]);
 
   const actionLabel = (action: string) =>
-    // i18next 는 `.` 을 키 구분자로 읽으므로 `auth.login` 은 `auth_login` 으로 찾는다.
+    // i18next reads `.` as the key separator, so `auth.login` is looked up as `auth_login`.
     t(`users.activity.actions.${action.replace(/\./g, '_')}`, { defaultValue: action });
   const failed = (row: UserActivity) => row.action.endsWith('_failed');
 
@@ -462,9 +460,8 @@ function UserActivityPanel({ userId }: { userId: string }) {
 }
 
 /**
- * 「비밀번호 변경」 다이얼로그 (시안 · TASK-176 ⑤) — 관리자가 새 비밀번호를
- * 정한다. 리셋 메일은 없다(현장은 인트라넷 · Master 2차 2.4). 정책은 생성 폼과
- * 같은 단위(바이트)로 판정한다.
+ * Change-password dialog: an administrator sets a new password. There is no reset mail (sites
+ * run on an intranet). The policy is checked in the same unit (bytes) as the create form.
  */
 function PasswordDialog({
   user,
@@ -538,7 +535,7 @@ function PasswordDialog({
       onClose={onClose}
       busy={busy}
       submitLabel={t('users.password.submit')}
-      // 누구의 비밀번호인지는 제목 아래 부제가 든다(시안 `dlgSub`).
+      // The subtitle under the title says whose password it is.
       subtitle={user ? `${user.username} · ${t(`users.roles.${user.role}`, { defaultValue: user.role })}` : undefined}
     >
       <Controller
@@ -577,18 +574,20 @@ function PasswordDialog({
 }
 
 /**
- * 사용자 기준정보 뷰 (TASK-058B, ui_spec §3.1.1 Pattern A).
+ * User master data view.
  *
- * 공통 프레임 2번째 소비자 — `useCrudResource` + `useCrudEditDialog` 계약 검증.
- * 사용자 특이사항:
- * - 쓰기 게이팅 = `users:manage`(IA-Q1) — 서버 `require_user_admin` 과 1:1.
- * - 생성은 다이얼로그(비밀번호 필수). **편집은 카드 안**(TASK-180 S9 · 규칙 13) — 「편집」이
- *   연락처 · 역할 · 조직을 풀고 저장 막대가 닫는다. 사용자명은 고치지 않고 비밀번호는 별도 액션.
- *   같은 `form` 이 두 자리를 든다 — 추가 다이얼로그를 열면 카드 초안은 버린다.
- * - 논리삭제(BR-SOL-05): 기본 필터 `state=Active`, 상태 셀렉터로 삭제분 조회.
- *   삭제된 행은 서버가 수정 불가(404)라 카드 「편집」 · 행 삭제를 숨긴다.
- * - 자기 계정은 삭제 불가(행 아이콘 비활성) — 서버엔 아직 가드가 없어 클라가 막는다.
- * - 예약 사용자명(admin·역할명)은 서버 422 이전에 폼에서 사전 검증한다.
+ * - Write access is `users:manage` (Administrator and above), matching the server's
+ *   `require_user_admin`.
+ * - Create uses a dialog (password required). Editing happens inside the card: the edit button
+ *   unlocks contact, role and organization, and the save bar closes it. The username is never
+ *   changed and the password has its own action. One `form` serves both places; opening the add
+ *   dialog drops the card draft.
+ * - Soft delete: the default filter is `state=Active`, and the state select shows deleted rows.
+ *   The server refuses to modify deleted rows (404), so card edit and row delete are hidden for
+ *   them.
+ * - An account cannot delete itself (row icon disabled); the server refuses it too (409).
+ * - Reserved usernames (admin and the role names) are checked in the form before the server's
+ *   422.
  */
 export default function UsersView() {
   const { t } = useTranslation('solution');
@@ -600,9 +599,9 @@ export default function UsersView() {
   const selfId = useAppSelector((s) => s.auth.user?.id);
   const selfRole = useAppSelector((s) => s.auth.user?.role);
   /**
-   * 서버 규칙(Master #189): 역할은 **자기 등급 이하**만 부여할 수 있고, 자기보다
-   * 높은 역할을 가진 계정은 편집할 수 없다(개발자 등급은 개발자만). 사다리는
-   * 앞이 높으므로 인덱스가 자기 것 이상이면 손이 닿는다.
+   * Server rule: a role can be granted only at or below one's own rung, and accounts holding a
+   * higher role cannot be edited (a Developer account only by a Developer). The ladder lists the
+   * highest first, so an index at or after one's own is within reach.
    */
   const withinReach = useCallback(
     (role: string) => {
@@ -612,7 +611,7 @@ export default function UsersView() {
     },
     [selfRole],
   );
-  /** 로그인한 사람의 역할 이름 — 잠긴 칩 아래 · 손 닿지 않는 계정의 사유 줄에 쓴다. */
+  /** Signed-in user's role name, for the line under locked chips and the out-of-reach reason. */
   const selfRoleLabel = t(
     `users.roles.${ROLES.find((role) => normalizeRole(role) === selfRole) ?? 'Operator'}`,
   );
@@ -621,8 +620,8 @@ export default function UsersView() {
   });
   const { selected, selectedId, toggle } = useMasterDetailSelection(crud.items);
 
-  // 폼 모드/원래 사용자명 — 스키마의 모드별 규칙(비밀번호 필수 여부, 예약명
-  // 예외)이 참조한다. resetForm(다이얼로그 진입)에서만 갱신되는 단일 상태.
+  // Form mode and original username, read by the schema's per-mode rules (password required,
+  // reserved-name exception). Single state updated only by resetForm (dialog entry).
   const [formCtx, setFormCtx] = useState<{
     mode: 'create' | 'edit';
     originalUsername: string | null;
@@ -636,15 +635,15 @@ export default function UsersView() {
           contact: z.string(),
           role: z.enum(ROLES),
           password: z.string(),
-          // 조직은 스키마상 nullable 이지만 사용자에게는 **폼에서** 필수다
-          // (ADR-030): 운영 정책이라 여기 있어야 하고, DB 제약으로 올리면
-          // 조직 없는 모든 유입 경로가 sentinel 조직을 만들어 내게 된다.
+          // The schema allows a null organization, but the form requires one (see ADR-030). It is an
+          // operating policy, so it lives here; a DB constraint would force every organization-less
+          // inflow path to invent a sentinel organization.
           organization_id: z.string().min(1, t('users.validation.organizationRequired')),
         })
         .superRefine((values, ctx) => {
           const { mode, originalUsername } = formCtx;
           const name = values.username.trim();
-          // 서버와 동일: 예약명은 기존 이름의 정확 일치 유지만 허용.
+          // Same as the server: a reserved name is allowed only when an existing account keeps its exact name.
           const keepsOwnName = mode === 'edit' && name === originalUsername;
           if (RESERVED_USERNAMES.includes(name.toLowerCase()) && !keepsOwnName) {
             ctx.addIssue({
@@ -660,7 +659,7 @@ export default function UsersView() {
               message: t('users.validation.passwordRequired'),
             });
           }
-          // 서버 정책과 같은 단위(바이트)로 판정한다.
+          // Measured in bytes, the same unit as the server policy.
           const passwordBytes = new TextEncoder().encode(values.password).length;
           if (values.password.length > 0 && passwordBytes < MIN_PASSWORD_LEN) {
             ctx.addIssue({
@@ -712,14 +711,14 @@ export default function UsersView() {
     },
     [form, emptyForm],
   );
-  // 다이얼로그는 생성 · 삭제 확인만 — 편집은 카드 안이다(S9).
+  // The dialog handles only create and delete confirmation; editing happens inside the card.
   const edit = useCrudEditDialog<User, CreateUser | UpdateUser>(crud, resetForm);
   const grid = useCrudGridModels(crud);
   const orgs = useOrganizations();
   const orgFilter = useOrganizationFilter(crud);
   const orgLabel = useOrganizationLabel(orgs.byId);
 
-  // ── 카드 인라인 편집 — 초안은 같은 `form`, 「저장」이 PUT(비밀번호 없이) ──
+  // Inline card editing: the draft is the same `form`, and save sends a PUT without a password.
   const [editingFor, setEditingFor] = useState<string | null>(null);
   const [inlineSaving, setInlineSaving] = useState(false);
   const editing = !!selected && editingFor === selected.id;
@@ -739,8 +738,8 @@ export default function UsersView() {
     if (!selected) return;
     setInlineSaving(true);
     try {
-      // 낙관적 잠금: 카드가 보여 준 행과 서버 행이 같을 때만 그 ETag 로 쓴다 — 그 사이
-      // 남이 고쳤으면 초안을 버리고 최신을 다시 읽는다(규약 카드와 같은 뜻).
+      // Optimistic locking: write with the ETag only when the server row still matches what the card
+      // showed. If someone else changed it meanwhile, drop the draft and reload.
       const { data, etag } = await crud.getForEdit(selected.id);
       if (data.updated_at !== selected.updated_at) {
         dispatch(notificationEnqueued(tc('crud.conflictTitle'), 'warning'));
@@ -762,21 +761,21 @@ export default function UsersView() {
         setEditingFor(null);
         crud.refresh();
       }
-      // 그 외 실패 토스트는 useCrudResource 가 처리 — 초안은 유지한다.
+      // useCrudResource shows other failure toasts; the draft is kept.
     } finally {
       setInlineSaving(false);
     }
   });
 
-  // 필터 단일 소스 = crud.query.filters. 셀렉트 값은 여기서 읽고, 변경은
-  // 병합 패치(crud.patchFilter)로 반영한다 — 디바운스 콜백의 stale 클로저가
-  // 다른 필터를 되돌리는 문제가 원천 차단된다.
+  // `crud.query.filters` is the single filter source: selects read from it and changes go
+  // through the merging `crud.patchFilter`, so a debounced callback's stale closure cannot revert
+  // another filter.
   const { patchFilter } = crud;
   const onUsernameFilterChange = useDebouncedCallback((value: string) =>
     patchFilter('username', value),
   );
 
-  // 좌 452 px — 사용자를 고르는 데 필요한 것만. 등록일은 상세 속성으로 옮겼다.
+  // The list carries only what is needed to pick a user; the created date is a detail attribute.
   const columns: GridColDef[] = useMemo(
     () => [
       { field: 'username', headerName: t('users.columns.username'), flex: 1, minWidth: 140 },
@@ -818,8 +817,8 @@ export default function UsersView() {
     await edit.submit(body);
   });
 
-  // 잠금 토글 — 서버가 `locked_until` 하나로 판정하므로(자동 잠금과 같은 축)
-  // 성공 뒤 목록을 다시 읽어 상태 칩·버튼이 서버 값에서 나오게 한다.
+  // Lock toggle. The server decides by `locked_until` alone (the same field as auto-lock), so
+  // the list is reloaded after success and the state chip and button follow the server value.
   const toggleLock = useCallback(
     async (user: User) => {
       const locked = !isLocked(user);
@@ -890,10 +889,10 @@ export default function UsersView() {
               </>
             }
             onAdd={canManage ? openCreate : undefined}
-            // 편집은 카드 안(헤더 「편집」) — 목록 행에는 삭제만.
+            // Editing happens in the card (header edit), so list rows offer delete only.
             onDelete={canManage ? (id) => void edit.openDelete(id) : undefined}
             deletableRow={(row) => row.state !== 'Deleted'}
-            // 서버와 같은 선: 자기 계정 · 자기보다 높은 계정은 지울 수 없다 — 사유는 툴팁.
+            // Same line as the server: one's own account and higher-role accounts cannot be deleted; the reason is in the tooltip.
             deleteBlockedReason={(row) =>
               row.id === selfId
                 ? t('users.detail.selfBlocked')
@@ -911,7 +910,7 @@ export default function UsersView() {
             <MasterDetailShell
               title={selected.username}
               titleAdornment={
-                // 상태 칩 하나 — 삭제됨 > 잠금 > 활성 (시안 `selStatusLabel`).
+                // One state chip, by precedence: deleted, locked, active.
                 selected.state !== 'Active' ? (
                   <Chip
                     variant="outlined"
@@ -930,14 +929,14 @@ export default function UsersView() {
                     <Button variant="outlined" color="inherit" onClick={() => setPasswordTarget(selected)}>
                       {t('users.actions.changePassword')}
                     </Button>
-                    {/* 자기 계정 잠금은 서버가 409 로 막는다 — 누르기 전에 비활성 + 사유 툴팁(규칙 18). */}
+                    {/* The server refuses locking one's own account (409), so the button is disabled with a reason tooltip. */}
                     <Tooltip
                       title={!isLocked(selected) && selected.id === selfId ? t('users.detail.selfBlocked') : ''}
                     >
                       <span>
                         <Button
                           variant="outlined"
-                          // 색 = 뜻: 잠금은 되돌릴 수 없는 쪽(error) · 해제는 보조 액션(회색).
+                          // Lock is the destructive action (red); unlock is secondary (grey).
                           color={isLocked(selected) ? 'inherit' : 'error'}
                           startIcon={isLocked(selected) ? <LockOpenIcon /> : <LockIcon />}
                           disabled={lockBusy || (!isLocked(selected) && selected.id === selfId)}
@@ -949,7 +948,7 @@ export default function UsersView() {
                     </Tooltip>
                   </>
                 ) : canManage && selected.state !== 'Deleted' ? (
-                  // 자기보다 높은 계정 — 액션 대신 그 자리에 사유 한 줄(시안 `reachText` · 403 `require_role_within_reach`).
+                  // Higher-role account: a reason line instead of the actions (the server answers 403 from `require_role_within_reach`).
                   <Typography variant="caption" sx={{ fontWeight: 700, color: 'probe.textFaint', whiteSpace: 'nowrap' }}>
                     {t('users.detail.outOfReach', {
                       role: t(`users.roles.${selected.role}`, { defaultValue: selected.role }),
@@ -1035,9 +1034,8 @@ export default function UsersView() {
                 },
                 {
                   label: t('users.detail.lockedUntil'),
-                  // 자동 잠금(실패 누적)은 해제 시각이 있고, 관리자 잠금은
-                  // 무기한이다. 빈칸이 아니라 "잠금 없음"이라고 말해야 값이
-                  // 없는 것인지 못 읽은 것인지 헷갈리지 않는다.
+                  // Auto-lock (failed logins) has a release time; an administrator lock is indefinite. Say
+                  // "not locked" rather than leaving it blank, so a missing value is not confused with a failed read.
                   value: !isLocked(selected)
                     ? t('users.detail.notLocked')
                     : isIndefiniteLock(selected)
@@ -1049,9 +1047,9 @@ export default function UsersView() {
               <Typography variant="subtitle2" sx={{ mb: 1.25 }}>
                 {t('users.rbac.title')}
               </Typography>
-              {/* 편집 중에는 초안 역할의 표 — 「역할을 바꾸면 권한 표가 함께 바뀝니다」(시안). */}
+              {/* While editing, the matrix follows the draft role, so changing the role updates the table. */}
               <UserPermissionMatrix key={selected.id} role={editing ? draftRole : selected.role} />
-              {/* Another account's trail (failed logins, role changes) is for user administrators; the server guards it too. */}
+              {/* Another account's activity (failed logins, role changes) is for Administrator and above; the server guards it too. */}
               {(canManage || selected.id === selfId) && (
                 <UserActivityPanel key={`act-${selected.id}`} userId={selected.id} />
               )}
@@ -1066,7 +1064,7 @@ export default function UsersView() {
         editTitle={t('users.form.editTitle')}
         onSubmit={(e) => void onSubmit(e)}
       >
-        {/* 2열 폼(시안 `formGrid`) — 사용자명 | 연락처 · 역할(전폭) · 조직 | 초기 비밀번호. */}
+        {/* Two-column form: username | contact, role (full width), organization | initial password. */}
         <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', sm: 'repeat(2, minmax(0, 1fr))' }, gap: 2, alignItems: 'start' }}>
           <Controller
             name="username"

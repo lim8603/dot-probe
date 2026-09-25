@@ -3,12 +3,13 @@ import { apiClient } from '../../api/client';
 import { type components } from '../../api/types';
 
 /**
- * 로봇 종류 일곱 — 서버 `robot_models::ROBOT_KINDS` 의 거울 (디자인 3차 A 4.2 · 0056).
+ * The seven robot kinds, mirroring the server's `ROBOT_KINDS`.
  *
- * 종류가 **계열**을 정하고(서버 `family_of` 와 같은 표), 계열이 인스턴스 칸을 정한다:
- * 이동(AGV · AMR · 지게차형 · 휴머노이드 · 4족 포함)은 **초기 위치 X · Y · θ**, 고정(협동로봇 ·
- * 매니퓰레이터)은 **설치 위치 X · Y · 베이스 방향 θ** + 모델의 작업 반경. 구동방식 목록도
- * 계열이 정한다(D2) — 그 목록은 `/robot-catalog` 가 준다.
+ * The kind decides the family (same table as the server's `family_of`), and the family decides the
+ * instance fields: every non-fixed family (mobile, humanoid, quadruped) takes an initial position
+ * X, Y, theta; the fixed family (cobot, manipulator) takes an installed position X, Y and base
+ * heading theta plus the model's reach. The family also decides the allowed drives, which
+ * `/robot-catalog` supplies.
  */
 export const ROBOT_KINDS = ['agv', 'amr', 'forklift', 'cobot', 'manipulator', 'humanoid', 'quadruped'] as const;
 export type RobotKind = (typeof ROBOT_KINDS)[number];
@@ -33,14 +34,14 @@ export function familyOf(kind: RobotKind): RobotFamily {
   }
 }
 
-/** 고정 계열 — 주행하지 않으므로 초기 위치가 아니라 설치 위치를 든다. */
+/** Fixed family: it does not travel, so it has an installed position instead of an initial one. */
 export function isFixedKind(kind: RobotKind): boolean {
   return familyOf(kind) === 'fixed';
 }
 
 const EMPTY_CATALOG: RobotCatalog = { kinds: [], batteries: [], comms: [] };
 
-/** `/robot-catalog` — 종류 · 구동방식 집합 · 배터리 · 통신 목록. 한 번 읽고 든다. */
+/** Reads `/robot-catalog` (kinds with their drive sets, batteries, comms) once. */
 export function useRobotCatalog(): RobotCatalog {
   const [catalog, setCatalog] = useState<RobotCatalog>(EMPTY_CATALOG);
   useEffect(() => {
@@ -60,7 +61,7 @@ export function useRobotCatalog(): RobotCatalog {
   return catalog;
 }
 
-/** 종류가 허용하는 구동방식 — 비어 있으면 칸이 잠긴다(고정 계열). */
+/** Drives the kind allows; empty locks the field (fixed family). */
 export function drivesFor(catalog: RobotCatalog, kind: RobotKind): string[] {
   return catalog.kinds.find((k) => k.id === kind)?.drives ?? [];
 }

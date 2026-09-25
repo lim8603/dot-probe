@@ -19,11 +19,11 @@ type BackgroundMap = components['schemas']['Map'];
 type ImportAnalysis = components['schemas']['ImportAnalysis'];
 type MapVersionJob = components['schemas']['MapVersionJob'];
 
-/** 서버 `MAX_UPLOAD_BYTES`(64 MiB)보다 살짝 아래 — multipart 헤더 몫. */
+/** Just under the server's 64 MiB `MAX_UPLOAD_BYTES`, leaving room for the multipart headers. */
 const MAX_FILE_BYTES = 64 * 1024 * 1024 - 64 * 1024;
 const POSITIVE_RE = /^\d+(\.\d+)?$/;
 
-/** 크기 칸 한 벌 — 라벨 + 단위 셀 · 오른쪽 정렬(규칙 25 · 36). 접근성 이름은 「폭 (m)」 원문. */
+/** One size field: label plus unit cell, right-aligned. The accessible name stays "Width (m)". */
 function sizeLabel(label: string, unit: string) {
   return withUnit(`${label} (${unit})`, { htmlInput: { ...RIGHT_INPUT.htmlInput, inputMode: 'decimal' } });
 }
@@ -35,15 +35,16 @@ export interface StagedBackground {
 }
 
 /**
- * 「+ 추가」 다이얼로그 — 임포트를 흡수했다(디자인 2차 A · 시안 `MapMasterDetail` #191).
+ * "+ Add" dialog for backgrounds; it also covers file import.
  *
- * 첫 칸 「원본」 = **파일 | 빈 배경**. 파일이면 여기서 스테이징해 크기를 **분석값으로
- * 채워 잠그고**, 「다음」이 배경 레코드를 만든 뒤 위저드의 레이어 매핑 · 좌표계 · 발행으로
- * 이어진다. 빈 배경이면 W×H(m)를 손으로 적고 「추가」가 배경 + 빈 v1(프레임)을 만든다.
- * 「배경 설명」은 배경 자체의 속성이다(`maps.description` · 버전과 무관 · ADR-065 Amendment 1).
+ * The first field picks the source: file or blank background. For a file, the dialog stages it
+ * here and fills the size from the analysis, read-only; "Next" creates the background record and
+ * the import wizard continues with layer mapping, coordinate system and publishing. For a blank
+ * background, the user types W x H in metres and "Add" creates the background plus an empty v1
+ * frame. The description belongs to the background itself, not to a version (ADR-065).
  *
- * 원점 · 스케일은 여기서 받지 않는다 — 빈 배경은 원점 (0, 0) · 1 m 단위 프레임이고, 보정은
- * 배경 에디터(TASK-175)의 몫이다.
+ * Origin and scale are not asked here: a blank background is a frame at origin (0, 0) in metre
+ * units, and calibration is the background editor's job.
  */
 export default function BackgroundAddDialog({
   open,
@@ -53,9 +54,9 @@ export default function BackgroundAddDialog({
 }: {
   open: boolean;
   onClose: () => void;
-  /** 파일 원본 — 배경을 만들고 스테이징 결과를 넘긴다(위저드가 이어받는다). */
+  /** File source: the background is created and the staged file handed on to the wizard. */
   onStaged: (staged: StagedBackground) => void;
-  /** 빈 배경 — 배경 + v1 이 만들어진 뒤. */
+  /** Blank source: called once the background and its v1 exist. */
   onBlankCreated: (map: BackgroundMap) => void;
 }) {
   const { t } = useTranslation('solution');
@@ -104,7 +105,7 @@ export default function BackgroundAddDialog({
     }
   };
 
-  // 크기 = 분석값 · 잠김(시안): 도면 바운딩 박스 × 감지 단위(없으면 원본 단위 그대로).
+  // Size comes from the analysis and is read-only: drawing bounding box times the detected unit (source units when none).
   const analyzedSize = analysis
     ? (() => {
         const scale = analysis.detected_unit_scale ?? 1;
@@ -174,7 +175,7 @@ export default function BackgroundAddDialog({
       submitDisabled={!canSubmit}
       footerCaption={source === 'file' ? t('backgrounds.add.fileFoot') : t('backgrounds.add.blankFoot')}
     >
-      {/* 원본 — 파일 | 빈 배경. 고른 쪽만 아래 칸이 바뀐다. */}
+      {/* Source: file or blank background. Only the fields below change with the choice. */}
       <SourceChoice
         label={t('backgrounds.add.source')}
         value={source}
@@ -240,7 +241,7 @@ export default function BackgroundAddDialog({
             }
           />
           {staging && <LinearProgress />}
-          {/* 크기 = 분석값 · 잠김 — 파일이 정한다(사람이 고치는 것은 위저드의 좌표계 단계). 빈 배경과 같은 두 칸이다(규칙 25). */}
+          {/* Size is set by the file (corrections belong to the wizard's coordinate-system step); same two fields as a blank background. */}
           <Stack spacing={0.5}>
             <Box sx={{ display: 'flex', gap: 1.5 }}>
               <TextField

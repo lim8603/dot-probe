@@ -5,29 +5,28 @@ type InstructionStep = components['schemas']['InstructionStep'];
 type StepInput = components['schemas']['StepInput'];
 
 /**
- * 작업지시서(WorkInstructionPack) 공통 메타 — 스텝 카테고리·리치 본문
- * 코덱 (TASK-137, design_decisions_task_command §F).
+ * Shared work instruction (`WorkInstructionPack`) helpers: step categories and the rich body codec.
  *
- * 콘텐츠 모델: 작업지시서 = 로봇이 읽고 해석하는 **해석형 리치 가이드**. 각 스텝의
- * 본체는 자연어 `body` 이고, `step_type` 은 구조 드라이버가 아니라 **선택적 서술
- * 카테고리**다. 서버 스키마(`instruction_steps.parameters` JSONB)에는
- * `{ body }` 컨벤션으로 본문을 담는다.
+ * Content model: a work instruction is a rich guide the robot reads and interprets. Each step's
+ * substance is the natural-language `body`; `step_type` is an optional descriptive category, not
+ * a structural driver. The server stores the body in `instruction_steps.parameters` (JSONB) under
+ * the `{ body }` convention.
  */
 
-/** 선택적 서술 카테고리 어휘 (§F — 강제 enum 아님, 비워도 됨). */
+/** Optional descriptive categories; not an enforced enum, and may be left empty. */
 export const STEP_CATEGORIES = ['move', 'perceive', 'manipulate', 'verify'] as const;
 export type StepCategory = (typeof STEP_CATEGORIES)[number];
 
-/** 편집기 작업 사본 — 새 스텝은 서버 id 가 없어 로컬 `key` 로 React 정체성을 준다. */
+/** Editor working copy; new steps have no server id, so a local `key` gives React identity. */
 export interface InstructionEditStep {
   key: string;
-  /** 카테고리(선택) — '' 이면 미분류. */
+  /** Category, optional; `''` means uncategorized. */
   step_type: string;
-  /** 자연어 지시 본문(필수 입력). */
+  /** Natural-language instruction body; required. */
   body: string;
 }
 
-/** `parameters`(JSON) 에서 리치 본문을 꺼낸다 — `{ body }` 컨벤션, 없으면 빈 문자열. */
+/** Extracts the rich body from `parameters` (`{ body }` convention); empty string when absent. */
 export function stepBody(parameters: unknown): string {
   if (parameters && typeof parameters === 'object' && !Array.isArray(parameters)) {
     const value = (parameters as Record<string, unknown>).body;
@@ -36,7 +35,7 @@ export function stepBody(parameters: unknown): string {
   return '';
 }
 
-/** 서버 스텝 → 편집기 작업 사본. */
+/** Server steps -> editor working copies. */
 export function toEditSteps(steps: InstructionStep[]): InstructionEditStep[] {
   return steps.map((s, i) => ({
     key: s.id ?? `seed-${i}`,
@@ -45,12 +44,12 @@ export function toEditSteps(steps: InstructionStep[]): InstructionEditStep[] {
   }));
 }
 
-/** 편집기 작업 사본 → 서버 입력. 배열 순서가 곧 sequence(서버가 재배정). */
+/** Editor working copies -> server input. Array order is the sequence (the server renumbers). */
 export function toStepInputs(steps: InstructionEditStep[]): StepInput[] {
   return steps.map((s) => ({ step_type: s.step_type, parameters: { body: s.body } }));
 }
 
-/** 스텝 카테고리 → Chip 색 (읽기뷰/편집기 공용). */
+/** Step category -> chip color. */
 export function categoryChipColor(category: string): ChipProps['color'] {
   switch (category) {
     case 'move':
@@ -66,7 +65,7 @@ export function categoryChipColor(category: string): ChipProps['color'] {
   }
 }
 
-/** 팩 파일이 팩이 아닐 때 — 다이얼로그가 로케일 키로 바꿔 보인다. */
+/** Why a pack file is not a pack; the dialog maps it to a locale key. */
 export type PackFileProblem = 'notJson' | 'notPack';
 export class PackFileError extends Error {
   readonly problem: PackFileProblem;
@@ -77,15 +76,15 @@ export class PackFileError extends Error {
 }
 
 export interface ParsedPackFile {
-  /** 파일이 이름을 들고 있으면 — 다이얼로그의 빈 이름 칸을 채운다. */
+  /** Name from the file, if any; fills an empty name field in the dialog. */
   name: string | null;
   steps: StepInput[];
 }
 
 /**
- * 팩 파일(JSON) → 생성 입력. 서버가 주는 꼴을 그대로 되돌려 받는다(왕복) —
- * `PackDetail` `{ pack: { name }, steps }` · `UpsertPack` `{ name, steps }` · 스텝 배열.
- * 스텝은 객체여야 하고, `parameters` 가 없으면 `{ body }` 컨벤션으로 감싼다.
+ * Pack file (JSON) -> create input. Accepts what the server returns, so export and import round-trip:
+ * `PackDetail` `{ pack: { name }, steps }`, `UpsertPack` `{ name, steps }`, or a bare step array.
+ * Each step must be an object; without `parameters`, a string `body` is wrapped as `{ body }`.
  */
 export function parsePackFile(text: string): ParsedPackFile {
   let json: unknown;

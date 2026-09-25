@@ -27,23 +27,24 @@ export interface PackOption {
 interface Props {
   steps: SkeletonStep[];
   onChange: (steps: SkeletonStep[]) => void;
-  /** 선택 가능한 작업지시서(머리 id) — PackRef 스텝의 셀렉트 옵션. */
+  /** Selectable work instructions (head ids), the options for PackRef steps. */
   packs: PackOption[];
-  /** 저장을 시도했다 — 손대지 않은 스텝의 오류도 보인다. */
+  /** A save was attempted, so errors show on untouched steps too. */
   showErrors?: boolean;
 }
 
 /**
- * 임무 골격 스텝 편집기 — tracer 순차 리스트 (TASK-137 후속 잔여, ADR-021).
+ * Mission skeleton step editor: a sequential list (ADR-021).
  *
- * 각 스텝은 kind(Primitive|PackRef) 선택 + 활성 필드(action 텍스트 / 작업지시서
- * 셀렉트). 재정렬은 #095 `InstructionStepEditor` 와 동일하게 위/아래 이동 버튼
- * (의존성 없이 접근 가능·E2E 가능). 시각적 DAG(분기·동기·보상)는 TASK-146 이월.
+ * Each step picks a kind (Primitive or PackRef) and edits the matching field (action text or work
+ * instruction select). Reordering uses up/down buttons like `InstructionStepEditor`, which need no
+ * extra dependency and stay accessible and e2e-testable. A visual DAG (branches, syncs,
+ * compensation) is not supported yet.
  */
 export default function MissionSkeletonEditor({ steps, onChange, packs, showErrors = false }: Props) {
   const { t } = useTranslation('solution');
   const nextKey = useRef(0);
-  // 오류는 손을 댄(포커스가 떠난) 스텝부터 — 막 추가한 빈 스텝이 입력 전부터 붉지 않게.
+  // Errors show on steps the user has touched (focus left), so a just-added empty step is not red before input.
   const [touched, setTouched] = useState<ReadonlySet<string>>(new Set());
 
   const addStep = () => {
@@ -176,7 +177,7 @@ export default function MissionSkeletonEditor({ steps, onChange, packs, showErro
                   </RowIconButton>
                 </Stack>
 
-                {/* 노드 — 노드 이름이거나 `{자리}`(오더가 채운다). 빈 자리 `{}` 는 막는다. */}
+                {/* Node: a node name or a `{placeholder}` the order fills in. An empty placeholder `{}` is rejected. */}
                 <TextField
                   fullWidth
                   label={t('jobTemplates.steps.target')}

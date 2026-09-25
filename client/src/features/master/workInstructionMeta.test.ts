@@ -2,8 +2,8 @@ import { describe, expect, it } from 'vitest';
 
 import { PackFileError, parsePackFile } from './workInstructionMeta';
 
-describe('parsePackFile — 팩 파일(JSON) 왕복', () => {
-  it('서버가 주는 PackDetail 꼴을 그대로 되돌린다 (이름 + 스텝)', () => {
+describe('parsePackFile: pack file (JSON) round trip', () => {
+  it('reads back the PackDetail shape the server returns (name and steps)', () => {
     const detail = {
       pack: { id: 'x', name: '피킹 표준 절차 B', approval_state: 'Approved' },
       steps: [
@@ -19,7 +19,7 @@ describe('parsePackFile — 팩 파일(JSON) 왕복', () => {
     ]);
   });
 
-  it('UpsertPack 꼴과 스텝 배열도 받는다', () => {
+  it('also accepts the UpsertPack shape and a bare step array', () => {
     expect(parsePackFile('{"name":"A","steps":[{"step_type":"verify","body":"확인"}]}')).toEqual({
       name: 'A',
       steps: [{ step_type: 'verify', parameters: { body: '확인' } }],
@@ -31,7 +31,7 @@ describe('parsePackFile — 팩 파일(JSON) 왕복', () => {
     expect(parsePackFile('{"steps":[]}')).toEqual({ name: null, steps: [] });
   });
 
-  it('JSON 이 아니면 notJson, 팩 꼴이 아니면 notPack', () => {
+  it('reports notJson for invalid JSON and notPack for a non-pack shape', () => {
     const problem = (text: string) => {
       try {
         parsePackFile(text);

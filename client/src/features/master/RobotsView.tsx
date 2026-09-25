@@ -60,33 +60,33 @@ type UpsertRobotModel = components['schemas']['UpsertRobotModel'];
 
 interface ModelFormValues {
   name: string;
-  /** 제조사 = 조직 (ADR-030 Amendment 1) — 자유 문자열이 아니라 명부 참조다. */
+  /** Manufacturer is an organization (see ADR-030): a registry reference, not a free string. */
   manufacturer_id: string;
-  /** 종류 일곱 — 계열이 인스턴스 칸과 구동방식 목록을 정한다(3차 A 4.2 · D2). */
+  /** One of the seven kinds; its family decides the instance fields and the allowed drives. */
   robot_kind: RobotKind;
-  /** 구동방식 — 종류 계열의 허용 집합에서. 고정 계열은 칸이 잠기고 비어 있다. */
+  /** Drive, from the set the kind's family allows. Locked and empty for the fixed family. */
   drive: string;
-  /** 다중 적재 — 꺼지면 적재 자리는 1(셀 배열 없음 · 3차 A 4.1). */
+  /** Multi-load; when off, the model has one load slot (no cell array). */
   multi_load: boolean;
-  /** 능력 목록 — Chip + freeSolo Autocomplete (ui_spec §3.1.1: 능력 Chip). */
+  /** Capability list, edited as chips in a freeSolo Autocomplete. */
   capabilities: string[];
-  /** 치수 · 적재 · 반경 — 문자열로 받아 제출 시 숫자화(축마다 한 칸 · 단위는 라벨). */
+  /** Dimensions, payload and reach as strings, converted to numbers on submit (one field per axis; the unit is in the label). */
   width_mm: string;
   depth_mm: string;
   height_mm: string;
   max_payload_kg: string;
   reach_mm: string;
-  /** 회전 반경 (mm) — 조향식 구동일 때만 서는 칸 (TASK-165 S2 · 게이트 `turning_radius_fits`). */
+  /** Turning radius (mm); shown only for steering drives. Input to the promotion gate `turning_radius_fits`. */
   turning_radius_mm: string;
   battery: string;
-  /** 만충 가동 시간 · 충전 시간 (분) — 게이트 `battery_swap_enough` 의 재료 (TASK-165 S4). */
+  /** Runtime on a full charge and charge time (minutes); inputs to the promotion gate `battery_swap_enough`. */
   runtime_min: string;
   charge_time_min: string;
   comm: string;
-  /** 모델별 시리얼 접두어(D6) — 비우면 전역 설정값. */
+  /** Serial prefix for this model; empty falls back to the global setting. */
   serial_prefix: string;
   payload_slots: CellArray;
-  /** 능력 세부값 (JSON) — 고급, 스키마 이전까지 원시 편집. 편집 폼 맨 끝 칸(규칙 28). */
+  /** Capability parameters as raw JSON, an advanced field until a schema exists. Last field of the edit form. */
   capabilityParamsJson: string;
 }
 
@@ -128,20 +128,20 @@ function fmtDim(model: RobotModel): string | null {
 }
 
 /**
- * 로봇 기준정보 뷰 — Pattern B 레퍼런스+인스턴스 2-tier (ui_spec §3.1.1, design_decisions §10).
+ * Robot master data view: models (reference tier) with their instances.
  *
- * 상단 = 모델(레퍼런스) 목록. 행을 클릭하면 하단에 그 모델의 factsheet(능력
- * Chip·기구학)와 **그 모델에 속한 인스턴스(실물 유닛) 하위 목록**이 열린다
- * (`RobotInstancePanel`, model_id 필터). Pattern A(EquipmentsView)의 공통 CRUD
- * 프레임을 그대로 두 계층에 재사용한다.
+ * The list holds models. Selecting one opens its card on the right: the factsheet (capability
+ * chips, kinematics) and the instances of that model (`RobotInstancePanel`, filtered by
+ * `model_id`). Both tiers reuse the shared CRUD frame.
  *
- * 디자인 3차 A(#195 · S7): 종류 = 콤보 하나에 일곱(계열 칩 + 세부 2단 폐지) · 「다중 적재」
- * 스위치가 켜질 때만 셀 배열(ADR-066 Amendment 1) · 구동방식 = 종류별 허용 집합(고정은 잠김) ·
- * 배터리 · 통신 = 카탈로그 콤보 + 「직접 입력…」 · 기능 칩은 폼 마지막. 목록 셋은 `/robot-catalog`.
- * 치수 W/D/H · 최대 적재 · 작업 반경(고정 계열만). 실시간 값은 여기 인라인하지 않는다(§11.2/§11.3).
+ * Kind is one combo of seven; the cell array appears only while "multi-load" is on (see ADR-066); drives come
+ * from the kind's allowed set (locked for fixed); battery and comms are catalog combos with a
+ * free-entry option; capability chips go last in the form. The three lists come from
+ * `/robot-catalog`. Dimensions W/D/H, max payload, and reach (fixed family only). Live values are
+ * never inlined here.
  *
- * 「+ 추가」는 필수 셋(모델명 · 제조사 · 종류)만 받는 440 폼이다(#212 리뷰 R10) — 만들면 카드가 편집으로
- * 열리고 나머지 칸을 거기서 채운다.
+ * "+ Add" is a narrow form with the three required fields (name, manufacturer, kind); the created
+ * card then opens in edit mode for the rest.
  */
 export default function RobotsView() {
   const { t } = useTranslation('solution');
@@ -213,18 +213,18 @@ export default function RobotsView() {
   });
   const kindInForm = useWatch({ control: form.control, name: 'robot_kind' });
   const multiLoadInForm = useWatch({ control: form.control, name: 'multi_load' });
-  // 목록 셋(종류 · 구동방식 · 배터리 · 통신)은 서버 카탈로그가 든다 — 클라에 사본을 두지 않는다.
+  // The lists (kinds, drives, batteries, comms) come from the server catalog; the client keeps no copy.
   const catalog = useRobotCatalog();
   const globalPrefix = useBatchPrefix('robot');
   const driveOptions = drivesFor(catalog, kindInForm);
   const driveInForm = useWatch({ control: form.control, name: 'drive' });
 
-  // 제조사는 같은 명부의 두 번째 역할이다 (ADR-030 Amendment 1) — 조직 조회를
-  // 그대로 쓴다. 자유 문자열이던 시절의 텍스트 검색은 콤보 필터가 대신한다.
+  // Manufacturer is a second role in the organization registry (see ADR-030), so the organization
+  // lookup is reused as is; the combo filter replaces text search.
   const orgs = useOrganizations();
   const orgLabel = useOrganizationLabel(orgs.byId);
 
-  // 폼이 편집하지 못하는 비문자열 능력 항목은 저장 시 원본을 보존한다(058D 리뷰).
+  // Capability entries the form cannot edit (non-strings) are preserved from the original on save.
   const [originalCapabilities, setOriginalCapabilities] = useState<unknown>(null);
 
   const resetForm = useCallback(
@@ -269,7 +269,7 @@ export default function RobotsView() {
     patchFilter('name', value);
   });
 
-  // 목록은 **고르기 위한 정보**만 싣는다(시안 좌측 452 px): 이름(+ 종류 보조 줄) · 능력 · 인스턴스 수.
+  // The list carries only what is needed to pick: name (with a kind sub-line), capabilities and instance count.
   const columns: GridColDef[] = useMemo(
     () => [
       {
@@ -277,7 +277,7 @@ export default function RobotsView() {
         headerName: t('robots.columns.name'),
         flex: 1,
         minWidth: 130,
-        // 종류 줄은 보조 표시다 — 셀의 접근 이름은 이름 그대로(행 식별자 · e2e `rowByName`), 종류는 상세 머리가 읽는다.
+        // The kind line is secondary: the cell's accessible name stays the name (row identifier, e2e `rowByName`); the detail header reads the kind.
         renderCell: (params) => (
           <Stack sx={{ minWidth: 0 }}>
             <Typography variant="body2" noWrap>
@@ -327,7 +327,7 @@ export default function RobotsView() {
       name: values.name,
       manufacturer_id: values.manufacturer_id,
       robot_kind: values.robot_kind,
-      // 구동방식은 종류의 허용 집합 안에서만 — 종류를 바꿔 목록 밖이 되면 버린다(고정 = 없음).
+      // Drive only within the kind's allowed set; changing kind drops a drive outside it (fixed: none).
       drive: drivesFor(catalog, values.robot_kind).includes(values.drive) ? values.drive : null,
       multi_load: values.multi_load,
       capabilities: mergeCapabilities(originalCapabilities, values.capabilities),
@@ -338,24 +338,24 @@ export default function RobotsView() {
       depth_mm: optionalInt(values.depth_mm),
       height_mm: optionalInt(values.height_mm),
       max_payload_kg: values.max_payload_kg.trim() ? Number(values.max_payload_kg) : null,
-      // 반경은 고정 계열의 모델 속성이다 — 이동 계열로 바꾸면 값도 함께 버린다.
+      // Reach is a fixed-family model property; switching to a mobile kind drops it.
       reach_mm: fixed ? optionalInt(values.reach_mm) : null,
-      // 회전 반경은 조향식만의 속성이다 — 제자리 회전 구동으로 바꾸면 값도 버린다.
+      // Turning radius applies to steering drives only; switching to a turn-in-place drive drops it.
       turning_radius_mm: values.drive === 'steering' ? optionalInt(values.turning_radius_mm) : null,
       battery: values.battery.trim() || null,
       runtime_min: optionalInt(values.runtime_min),
       charge_time_min: optionalInt(values.charge_time_min),
       comm: values.comm.trim() || null,
       serial_prefix: values.serial_prefix.trim() || null,
-      // 다중 적재가 꺼지면 자리는 1 — 셀 배열은 1×1×1 로 보낸다(3차 A 4.1).
+      // Multi-load off means one slot, sent as a 1x1x1 cell array.
       payload_slots: serializeCellArray(
         values.multi_load ? values.payload_slots : fromDims(1, 1, 1),
       ) as unknown as UpsertRobotModel['payload_slots'],
     };
   };
-  // ── 카드 안 편집 — 초안은 같은 `form`, 「저장」이 PUT(운반물 카드와 같은 낙관적 잠금) ──
+  // Inline card editing: the draft is the same `form`; save sends a PUT with optimistic locking.
   const [editingFor, setEditingFor] = useState<string | null>(null);
-  // 추가 = 필수 셋만(R10) — 만든 행을 골라 카드를 편집으로 연다. 실패 토스트는 useCrudResource 몫.
+  // Add takes the required fields only, then selects the created row and opens its card in edit mode. useCrudResource shows the failure toast.
   const onSubmit = form.handleSubmit(async (values) => {
     try {
       const row = await crud.create(bodyOf(values));
@@ -364,7 +364,7 @@ export default function RobotsView() {
       resetForm(row);
       setEditingFor(row.id);
     } catch {
-      // 다이얼로그는 유지한다.
+      // The dialog stays open.
     }
   });
   const [inlineSaving, setInlineSaving] = useState(false);
@@ -398,8 +398,9 @@ export default function RobotsView() {
     }
   });
 
-  // 추가 다이얼로그 = 필수 셋(R10) · 카드 안 편집 = 전부(규칙 13 · TASK-189 A7) — 모델은 칸이 많고
-  // 셀 배열 · JSON · 능력 칩처럼 격자 칸에 맞지 않는 입력이라, 편집 중에는 카드 본문이 이 폼이 된다.
+  // The add dialog takes the required fields; inline card editing covers everything. A model has
+  // many fields, and the cell array, JSON and capability chips do not fit grid cells, so while
+  // editing the card body becomes this form.
   const requiredFields = (
     <>
         <Controller
@@ -457,7 +458,7 @@ export default function RobotsView() {
           <Typography variant="subtitle2" sx={{ fontWeight: 600 }}>
             {t('robots.form.slots')}
           </Typography>
-          {/* 다중 적재 = 자기 줄(라벨 왼쪽 · 스위치 오른쪽) — 켜질 때만 셀 배열이 선다(3차 A 4.1). */}
+          {/* Multi-load on its own row (label left, switch right); the cell array appears only while on. */}
           <Controller
               name="multi_load"
               control={form.control}
@@ -468,7 +469,7 @@ export default function RobotsView() {
                       checked={field.value}
                       onChange={(e) => {
                         field.onChange(e.target.checked);
-                        // 켜는 순간 자리가 둘 미만(빈 배열 · 단일 적재의 1×1)이면 1×2 로 시작한다 — 「다중」의 최소 꼴.
+                        // Turning it on with fewer than two slots (empty, or the single-load 1x1) starts at 1x2, the smallest multi-load shape.
                         if (e.target.checked && summarizeCellArray(form.getValues('payload_slots')).count < 2) {
                           form.setValue('payload_slots', fromDims(1, 2, 1));
                         }
@@ -491,7 +492,7 @@ export default function RobotsView() {
             </Typography>
           )}
         </Box>
-        {/* 구동방식 = 종류별 허용 집합(D2) — 고정 계열은 잠기고 사유는 툴팁(규칙 18). */}
+        {/* Drive from the kind's allowed set; locked for the fixed family, with the reason in a tooltip. */}
         <Controller
           name="drive"
           control={form.control}
@@ -643,7 +644,7 @@ export default function RobotsView() {
           name="serial_prefix"
           control={form.control}
           render={({ field }) => (
-            // 접두어 = 모델 > 전역 설정(D6 · 규칙 27) — 비우면 설정값이 일괄 추가를 채운다.
+            // Prefix: model, then global setting. When empty, the setting fills batch adds.
             <TextField
               {...field}
               label={t('robots.form.serialPrefix')}
@@ -653,19 +654,18 @@ export default function RobotsView() {
             />
           )}
         />
-        {/* 능력 칩 · 능력 세부값은 가장 늘어날 항목 — 폼 마지막에 넓게(3차 A 4.3 · 규칙 28). */}
+        {/* Capability chips and parameters grow the most, so they go last and full width. */}
         <Controller
           name="capabilities"
           control={form.control}
           render={({ field }) => (
             <Autocomplete
               multiple
-              // freeSolo 는 유지 — 카탈로그 밖 벤더 능력(`x-`)을 막지 않는다.
+              // Keep freeSolo so vendor capabilities outside the catalog (`x-`) are allowed.
               freeSolo
               options={capabilityOptions}
               value={field.value}
-              // freeSolo 는 중복/공백을 걸러주지 않는다 — 정규화해서 중복 Chip
-              // (키 충돌)과 중복 저장을 막는다(058D 리뷰).
+              // freeSolo does not filter duplicates or blanks; normalizing prevents duplicate chips (key clashes) and duplicate saves.
               onChange={(_, value) => field.onChange(normalizeChips(value))}
               renderTags={(value, getTagProps) =>
                 value.map((option, index) => (
@@ -774,7 +774,7 @@ export default function RobotsView() {
                   />
                 ) : undefined
               }
-              // 편집 중에는 아래 폼이 같은 값을 든다 — 읽기 격자를 두 번 보이지 않는다.
+              // While editing, the form below carries the same values; do not show the read grid twice.
               attributes={editing ? undefined : [
                 {
                   label: t('organizations.field.manufacturerLabel'),
@@ -802,7 +802,7 @@ export default function RobotsView() {
                 },
                 { label: t('robots.detail.comm'), value: selectedModel.comm },
                 {
-                  // 접두어 = 모델 > 전역 설정(D6). 비었으면 전역값을 그렇게 말한다.
+                  // Prefix: model, then global setting. When empty, say that the global value applies.
                   label: t('robots.detail.serialPrefix'),
                   value: selectedModel.serial_prefix ?? t('robots.detail.prefixGlobal', { prefix: globalPrefix ?? '' }),
                 },
@@ -824,7 +824,7 @@ export default function RobotsView() {
                     ]
                   : []),
                 {
-                  // 능력은 데이터라 회색 칩이다(primary = 주 액션 · 고른 것 — 규칙 39). 없으면 격자의 「—」.
+                  // Capabilities are data, so grey chips (primary is for main actions and selection). Empty shows the grid's `—`.
                   label: t('robots.columns.capabilities'),
                   value:
                     asStringArray(selectedModel.capabilities).length > 0 ? (
@@ -862,7 +862,7 @@ export default function RobotsView() {
               }
             >
               {editing ? (
-                // 편집 폼은 읽기 격자와 같은 왼쪽 선에서 최대 560 — 카드 전폭 1열은 칸이 너무 길다(D7).
+                // The edit form shares the read grid's left edge, capped at 560 px; one full-width column makes fields too long.
                 <Stack spacing={2} sx={{ maxWidth: 560 }}>
                   {requiredFields}
                   {detailFields}

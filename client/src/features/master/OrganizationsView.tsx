@@ -56,7 +56,7 @@ interface OrgFormValues {
   state: string;
 }
 
-/** 상태 문구는 계약의 두 값에만 대응한다 — 낯선 값이 와도 키를 지어내지 않는다. */
+/** State wording maps only the contract's two values; an unknown value never invents a key. */
 function stateKey(state: string): 'Active' | 'Inactive' {
   return state === 'Inactive' ? 'Inactive' : 'Active';
 }
@@ -70,15 +70,14 @@ const EMPTY_FORM: OrgFormValues = {
 };
 
 /**
- * 조직 기준정보 뷰 — Pattern A 마스터-디테일 (ui_spec §3.1.1, TASK-155 → ADR-030).
+ * Organization master data view: master list plus detail.
  *
- * 조직은 용도 중립 그룹/식별 라벨(domain_model §Organization)로 **격리·권한·과금
- * 경계가 아니다**. 다른 엔티티가 조직을 참조하지만 그것은 필터링 편의를 위한
- * 것이고, 접근 통제는 전적으로 사용자 역할이 한다.
+ * An organization is a purpose-neutral grouping and identification label, not an isolation,
+ * permission or billing boundary. Other entities reference it for filtering convenience only;
+ * access control is entirely up to user roles.
  *
- * 상세 본문의 통계는 인스턴스 목록 자리를 대신한다 — 조직에는 인스턴스 tier 가
- * 없고, "이 라벨을 무엇이 달고 있나"가 조직에 대해 물을 수 있는 유일한 실질적
- * 질문이다.
+ * The detail body shows reference statistics where other views show instances: organizations have
+ * no instance tier, and "what carries this label" is the one substantive question to ask of one.
  */
 export default function OrganizationsView() {
   const { t } = useTranslation('solution');
@@ -119,7 +118,7 @@ export default function OrganizationsView() {
     },
     [form],
   );
-  // 다이얼로그는 생성 · 삭제 확인만 — 편집은 카드 안이다(규칙 13 · TASK-189 A7).
+  // The dialog handles only create and delete confirmation; editing happens in the card.
   const edit = useCrudEditDialog<Organization, UpsertOrganization>(crud, resetForm);
 
   const [editingFor, setEditingFor] = useState<string | null>(null);
@@ -143,9 +142,9 @@ export default function OrganizationsView() {
 
   const references = useOrganizationReferences(selected?.id);
 
-  // 삭제 거부는 시도 결과가 아니라 **시도 전 판정**이다: 서버도 409 로 막지만,
-  // 실패를 보여 주기 전에 무엇이 참조 중인지 이미 알 수 있으므로 확인 다이얼로그
-  // 대신 사유와 대안을 띄운다.
+  // A blocked delete is decided before the attempt, not reported after it. The server also rejects
+  // it with 409, but what references the organization is known beforehand, so the reason and the
+  // alternative replace the confirmation dialog.
   const [blocked, setBlocked] = useState<{
     row: Organization;
     references: OrganizationReferences | null;
@@ -163,8 +162,8 @@ export default function OrganizationsView() {
           return;
         }
       } catch {
-        // 참조를 세지 못했으면 판정을 지어내지 않는다 — 평소 확인 경로로
-        // 넘기고, 실제로 참조가 있으면 서버의 409 가 막는다.
+        // When references cannot be counted, do not invent a verdict: fall back to the normal confirmation,
+        // and the server's 409 blocks it if references do exist.
       }
       await edit.openDelete(id);
     },
@@ -175,8 +174,8 @@ export default function OrganizationsView() {
     if (!blocked) return;
     setDeactivating(true);
     try {
-      // 목록 행이 아니라 방금 읽은 값으로 쓴다 — 목록은 오래됐을 수 있고,
-      // 낙관 잠금을 걸려면 그 읽기의 ETag 가 필요하다.
+      // Write from the value just read, not the list row: the list may be stale, and optimistic locking
+      // needs that read's ETag.
       const { data, etag } = await crud.getForEdit(blocked.row.id);
       await crud.update(
         blocked.row.id,
@@ -195,15 +194,15 @@ export default function OrganizationsView() {
     }
   }, [blocked, crud]);
 
-  // 좌 452 px — 이름·코드·상태. 위치·설명·날짜는 상세로 옮겼다.
+  // Left 452 px: name, code, state. Location, description and dates live in the detail.
   //
-  // 시안이 처음 그렸던 "데이터셋 수" 컬럼은 넣지 않는다: 행마다 여덟 개 집계를
-  // 돌려야 하는 값이라 페이지 하나가 수십 개의 질의가 된다. 그 숫자는 상세의
-  // 통계 카드에서 조직 하나에 대해서만 센다(ADR-030, 시안 반영 완료).
+  // There is no per-row dataset count column: it would need one aggregate per referencing entity
+  // for every row, turning one page into dozens of queries. The detail's statistics count it for
+  // one organization only (ADR-030).
   const columns: GridColDef[] = useMemo(
     () => [
-      // 좌 452 px 안에 이름·코드·상태·행 액션이 함께 들어가야 한다. 상태 컬럼을
-      // 더하면서 액션이 패널 밖으로 밀려 잘렸으므로 앞 두 컬럼을 좁혔다.
+      // Name, code, state and the row actions must fit in 452 px; the first two columns are narrowed so
+      // the actions are not pushed out of the panel.
       { field: 'name', headerName: t('organizations.columns.name'), flex: 1, minWidth: 150 },
       {
         field: 'code',
@@ -250,7 +249,7 @@ export default function OrganizationsView() {
     if (!selected) return;
     setInlineSaving(true);
     try {
-      // 낙관적 잠금: 카드가 보여 준 행과 서버 행이 같을 때만 그 ETag 로 쓴다(운반물 카드와 같은 뜻).
+      // Optimistic locking: write with the ETag only when the server row still matches the row the card showed.
       const { data, etag } = await crud.getForEdit(selected.id);
       if (data.updated_at !== selected.updated_at) {
         dispatch(notificationEnqueued(tc('crud.conflictTitle'), 'warning'));
@@ -271,7 +270,7 @@ export default function OrganizationsView() {
     }
   });
 
-  /** 편집 중 격자 칸의 입력 — 라벨은 칸이 든다(셸이 입력 라벨을 보이지 않게 둔다). */
+  /** Input for a grid cell while editing; the cell carries the label (the shell hides the input's label). */
   const textEditor = (name: 'code' | 'location' | 'description', label: string) => (
     <Controller
       name={name}
@@ -321,7 +320,7 @@ export default function OrganizationsView() {
                 ) : undefined
               }
               notice={
-                // 비활성 = 새 데이터에 지정할 수 없다는 지금의 사유(시안 `inactiveBar` · 규칙 4).
+                // Inactive: the current reason it cannot be assigned to new data.
                 selected.state === 'Inactive' && !editing ? (
                   <Stack
                     direction="row"
@@ -377,7 +376,7 @@ export default function OrganizationsView() {
                   value: selected.location,
                   editor: editing ? textEditor('location', t('organizations.form.location')) : undefined,
                 },
-                // 상태는 편집 중에만 칸으로 선다(읽기는 제목 옆 칩) — 비활성 조직을 다시 살리는 자리다.
+                // State is a field only while editing (read mode shows the chip by the title); this is where an inactive organization is revived.
                 editing
                   ? {
                       label: t('organizations.form.state'),
@@ -399,8 +398,7 @@ export default function OrganizationsView() {
                       label: t('organizations.columns.createdAt'),
                       value: formatDate(selected.created_at),
                     },
-                // 설명은 한 줄이다(시안: "이 조직을 읽는 사람에게 필요한 한 줄") —
-                // 옛 「메모」처럼 본문 절이 아니라 격자의 네 번째 칸.
+                // The description is a single line, the grid's fourth cell rather than a body section.
                 {
                   label: t('organizations.form.description'),
                   value: selected.description,
@@ -409,9 +407,10 @@ export default function OrganizationsView() {
               ]}
             >
 
-              {/* 인스턴스 tier 가 없는 조직에서 "이 라벨을 무엇이 달고 있나"가
-                  상세 본문의 자리를 대신한다. 0 도 그대로 보여 준다 — 숨기면
-                  "아직 없음"과 "못 셌다"가 같은 모양이 된다. */}
+              {/*
+               * Without an instance tier, "what carries this label" takes the detail body's place. Zero is shown
+               * as is: hiding it would make "none yet" and "could not count" look the same.
+               */}
               <Stack spacing={1}>
                 <Stack direction="row" justifyContent="space-between" alignItems="baseline">
                   <Typography variant="subtitle2">
@@ -436,8 +435,7 @@ export default function OrganizationsView() {
                         variant="outlined"
                         component="button"
                         type="button"
-                        // 문구가 아니라 엔티티 키로 잡는다 — 라벨은 번역마다
-                        // 달라지고 SideNav 와도 겹친다(#109 `data-chip` 관용구).
+                        // Selected by entity key, not text: labels change with the language and overlap with the side nav.
                         data-org-stat={entity}
                         onClick={() =>
                           navigate(

@@ -15,21 +15,21 @@ import {
 } from './useOrganizationReferences';
 
 interface Props {
-  /** 삭제가 거부된 조직 (없으면 닫힘). */
+  /** Organization whose deletion was refused; `null` closes the dialog. */
   organization: { id: string; name: string; code?: string | null } | null;
   references: OrganizationReferences | null;
   onClose: () => void;
-  /** 대안 경로 — 비활성 전환. 권한이 없으면 생략된다. */
+  /** Alternative path: deactivate instead. Omitted without permission. */
   onDeactivate?: () => void;
   deactivating?: boolean;
 }
 
 /**
- * 삭제 거부 화면 (ADR-030).
+ * Screen shown when an organization cannot be deleted (ADR-030).
  *
- * "삭제할 수 없습니다"만 띄우면 운영자는 아홉 화면을 뒤지게 된다. 서버가 무엇이
- * 몇 건 참조 중인지 세어 주므로 **그 목록을 그대로 보여주고**, 지우는 대신 택할
- * 수 있는 길(비활성 전환)을 같은 자리에 둔다.
+ * A bare "cannot delete" would send operators hunting through every master data screen. The server
+ * counts what references the organization and how many, so the dialog lists exactly that and offers
+ * the alternative (deactivation) in the same place.
  */
 export default function OrganizationDeleteBlockedDialog({
   organization,
@@ -46,7 +46,7 @@ export default function OrganizationDeleteBlockedDialog({
 
   return (
     <Dialog open onClose={onClose} maxWidth="xs" fullWidth>
-      {/* 머리 = 경고 삼각(icon-map §3 `alert-triangle` · 시안 `dlgIconEl`) + 제목 + 조직 한 줄. */}
+      {/* Header: warning triangle (`alert-triangle` in icon-map), title, and the organization on one line. */}
       <DialogTitle sx={{ pb: 1, display: 'flex', alignItems: 'flex-start', gap: 1.25 }}>
         <WarningAmber color="error" sx={{ fontSize: 20, mt: 0.25, flex: 'none' }} />
         <span>

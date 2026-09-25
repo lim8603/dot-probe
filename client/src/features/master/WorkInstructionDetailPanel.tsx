@@ -33,14 +33,14 @@ type WorkInstructionVersion = components['schemas']['WorkInstructionVersion'];
 type WorkInstructionReference = components['schemas']['WorkInstructionReference'];
 
 interface Props {
-  /** 선택된 팩(목록 행) — id 로 상세를 조회한다. 부모가 key={pack.id} 로 렌더. */
+  /** Selected pack (list row); its detail is fetched by id. The parent renders with `key={pack.id}`. */
   pack: WorkInstructionPack;
   canWrite: boolean;
-  /** 목록에 반영될 변화(명칭 · 버전 · 해시) 후 — 부모가 목록을 재조회. */
+  /** Called after a change the list shows (name, version, hash) so the parent reloads the list. */
   onChanged: () => void;
 }
 
-/** 읽기 스텝 시퀀스 — 편집 밖의 리치 본문. */
+/** Read-only step sequence: the rich body outside edit mode. */
 function StepReadList({ steps }: { steps: InstructionStep[] }) {
   const { t } = useTranslation('solution');
   if (steps.length === 0) {
@@ -51,7 +51,7 @@ function StepReadList({ steps }: { steps: InstructionStep[] }) {
     );
   }
   return (
-    // 스텝 한 장 = 옅은 바탕 카드 · 번호 원 + (종류 칩) 본문(시안 `stepCard`).
+    // Each step is a lightly shaded card: numbered circle, optional category chip and body.
     <Stack spacing={1}>
       {steps.map((step, index) => (
         <Stack
@@ -95,14 +95,15 @@ function StepReadList({ steps }: { steps: InstructionStep[] }) {
 }
 
 /**
- * 작업지시서 상세 카드 — 넷 공통 버전 UX(TASK-177 S2 · 시안 `WorkInstructionMasterDetail`).
+ * Work instruction detail card on `MasterDetailShell`: header (name, `v{n}`, pinned count), three
+ * tabs (compose, versions, references), attributes (organization, version, updated) and the steps.
  *
- * `MasterDetailShell` 위에 선다: 헤더(명칭 · `v{n}` · 핀 n) → 탭 둘(구성 · 버전) → 속성(조직 ·
- * 버전 · 스텝 수 · 수정일) → 참조 솔루션 표 → 스텝. **카드는 읽기로 열리고** 헤더 「편집」이 명칭 ·
- * 조직 · 스텝을 풀며, 바닥 저장 막대가 핀 안내(「핀한 솔루션 n → 저장하면 v{n+1}」 / 제자리)를 든다.
- * 상세는 `PackDetail`(팩 + 순차 스텝)로 따로 조회하고 ETag 를 낙관적 잠금(If-Match)에 쓴다 —
- * 저장 시 서버가 해시를 재계산하고, 핀 규칙대로 제자리 또는 새 버전이 된다(ADR-065). 승인
- * 워크플로는 없다(0053). 삭제는 참조 솔루션이 있으면 서버 409.
+ * The card opens read-only; the header's edit button unlocks name, organization and steps, and the
+ * save bar shows the pin note (pinned solutions mean saving creates v{n+1}; otherwise in place).
+ * The detail is fetched separately as `PackDetail` (pack plus ordered steps), and its ETag is used
+ * for optimistic locking (If-Match). On save the server recomputes the hash and, per the pin rule,
+ * saves in place or as a new version (see ADR-065). There is no approval workflow. Deleting is
+ * refused with 409 while solutions reference the pack.
  */
 export default function WorkInstructionDetailPanel({ pack, canWrite, onChanged }: Props) {
   const { t } = useTranslation('solution');
@@ -206,7 +207,7 @@ export default function WorkInstructionDetailPanel({ pack, canWrite, onChanged }
     }
   };
 
-  /** 되돌리기 — 옛 스냅샷이 머리가 된다(핀 없으면 제자리 · 있으면 v{n+1}, 서버 규칙). */
+  /** Restore: the old snapshot becomes the head (in place when unpinned, v{n+1} when pinned; a server rule). */
   const restoreVersion = async (row: VersionRow) => {
     try {
       const res = await apiClient.post<PackDetail>(`/work-instructions/${pack.id}/versions/${row.version}/restore`, {});
@@ -255,7 +256,7 @@ export default function WorkInstructionDetailPanel({ pack, canWrite, onChanged }
             />
           ) : undefined
         }
-        // 머리 = `v{n}` + 핀 n. 해시는 화면에 없다(ADR-065 결정 4).
+        // Header shows `v{n}` and the pinned count. The hash is not shown (see ADR-065).
         titleAdornment={
           <Stack direction="row" spacing={0.5}>
             <Chip color="primary" variant="outlined" label={`v${detail.pack.version}`} />
@@ -275,7 +276,7 @@ export default function WorkInstructionDetailPanel({ pack, canWrite, onChanged }
           items: [
             { key: 'compose', label: tc('detail.compose') },
             { key: 'versions', label: tc('versions.tab'), count: versionRows?.length },
-            // 참조 = 셋째 탭(디자인 답 3 · 규약 · 작업양식 · 배경과 같은 자리).
+            // References are the third tab.
             { key: 'references', label: t('references.tab'), count: references.items?.length },
           ],
         }}
@@ -320,7 +321,7 @@ export default function WorkInstructionDetailPanel({ pack, canWrite, onChanged }
         actions={
           !editing && tab === 'compose' ? (
             <Stack direction="row" spacing={0.5}>
-              {/* 내보내기 = 추가 다이얼로그의 파일 임포트와 같은 모양(pack.name · steps[step_type · parameters]) — 왕복한다(#195 8.3). */}
+              {/* Export writes the same shape the add dialog imports (`pack.name`, `steps[step_type, parameters]`), so it round-trips. */}
               <Button
                 variant="outlined"
                 color="inherit"
@@ -376,7 +377,7 @@ export default function WorkInstructionDetailPanel({ pack, canWrite, onChanged }
               />
             ) : (
               <Stack spacing={1.5}>
-                {/* 스텝 수는 제목 옆 배지가 든다(속성 칸에서 올라왔다 · 시안). */}
+                {/* The step count is a badge next to the title. */}
                 <Stack direction="row" spacing={1} sx={{ alignItems: 'center' }}>
                   <Typography variant="subtitle2">{t('workInstructions.steps.title')}</Typography>
                   <Chip

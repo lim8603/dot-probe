@@ -5,36 +5,35 @@ import { FilterSelect } from '../../components/master/FilterField';
 import { activeOrganizations, type Organization } from './useOrganizations';
 
 /**
- * 조직 라벨 표시·선택 공통 표면 (ADR-030).
+ * Shared organization select and filter surfaces (ADR-030).
  *
- * 조직은 아홉 화면에 같은 모양으로 붙는다. 뷰마다 셀렉트를 따로 쓰면 라벨 문구와
- * "미지정" 표기가 반드시 갈리므로(#109 `EmptyState`·#110 `MasterDetailShell` 과
- * 같은 이유) 한 곳에서 세운다.
+ * Organizations appear on many screens in the same shape. A select per view would drift in label
+ * wording and in how "unassigned" is shown, so they are built once here.
  */
 
 interface OrganizationSelectProps {
   organizations: Organization[];
   value: string | null | undefined;
   onChange: (value: string | null) => void;
-  /** 사용자 폼만 필수 — DB 는 nullable 이고 이건 운영 정책이다. */
+  /** Required only by user forms: the column is nullable and this is an operational policy. */
   required?: boolean;
   disabled?: boolean;
   error?: boolean;
   helperText?: string;
-  /** 칸 이름 — 기본 「조직」. 같은 명부를 다른 역할로 고를 때(제조사) 바꾼다. */
+  /** Field name, "Organization" by default; changed when the same registry is picked for another role (manufacturer). */
   label?: string;
   /**
-   * 속성 행(`CardRow`) 안 — 행이 이미 라벨을 들므로 떠 있는 라벨을 걷고(이름은 `aria-label`),
-   * 콤보는 행의 다른 값처럼 오른쪽 끝을 맞춘다(규칙 36).
+   * Inside a property row (`CardRow`): the row already shows the label, so the floating label is
+   * dropped (the name goes to `aria-label`) and the combo aligns right like the row's other values.
    */
   inRow?: boolean;
 }
 
 /**
- * 폼용 조직 선택.
+ * Organization select for forms.
  *
- * 선택지는 활성 조직 + **현재 값**이다: 비활성 조직이 붙은 데이터를 편집할 때
- * 그 항목이 사라지면 저장이 곧 의도치 않은 라벨 제거가 된다.
+ * Options are the active organizations plus the current value: if an inactive organization attached
+ * to the data disappeared from the options, saving would silently remove the label.
  */
 export function OrganizationSelect({
   organizations,
@@ -69,8 +68,10 @@ export function OrganizationSelect({
       value={value ?? ''}
       onChange={(e) => onChange(e.target.value === '' ? null : e.target.value)}
     >
-      {/* 필수일 때도 빈 항목을 남긴다 — 없으면 첫 조직이 자동 선택된 것처럼
-          보여 사용자가 고르지 않은 값이 저장된다. 필수는 검증이 말한다. */}
+      {/*
+       * The empty option stays even when required; without it the first organization would look
+       * selected and a value the user never chose would be saved. Validation reports the missing value.
+       */}
       <MenuItem value="">{t('organizations.field.unassigned')}</MenuItem>
       {options.map((org) => (
         <MenuItem key={org.id} value={org.id}>
@@ -90,10 +91,10 @@ interface OrganizationFilterProps {
 }
 
 /**
- * 목록 툴바용 조직 필터.
+ * Organization filter for list toolbars.
  *
- * 선택기와 달리 **비활성도 전부** 보여 준다 — 은퇴한 조직에 붙은 데이터를
- * 찾아보는 것이야말로 정리 작업의 출발점이다.
+ * Unlike the select it lists inactive organizations too: finding data attached to a retired
+ * organization is where cleanup starts.
  */
 export function OrganizationFilter({
   organizations,
@@ -125,14 +126,14 @@ interface ManufacturerSelectProps {
 }
 
 /**
- * 폼용 **제조사** 선택 (ADR-030 Amendment 1).
+ * Manufacturer select for forms (ADR-030).
  *
- * 같은 명부를 가리키는 두 번째 역할이다 — 조직은 *"누가 갖고 있나"*, 제조사는
- * *"누가 만들었나"*. 그래서 목록을 거르지 않는다: **같은 회사가 둘을 겸할 수 있다**
- * (벤더가 자기 시설 로봇을 소유하면 양쪽에 선다).
+ * A second role over the same registry: the organization is who owns it, the manufacturer is who
+ * made it. The list is therefore not filtered, since one company can be both (a vendor owning robots
+ * in its own facility).
  *
- * 선택지 규칙은 조직과 같다 — 활성 + **현재 값**. 은퇴한 제조사가 붙은 카탈로그를
- * 편집할 때 그 항목이 사라지면 저장이 곧 제조사 삭제가 된다.
+ * Options follow the organization rule: active plus the current value. If a retired manufacturer
+ * disappeared from the options while editing its catalogue entry, saving would delete the manufacturer.
  */
 export function ManufacturerSelect({
   organizations,
@@ -175,7 +176,7 @@ interface ManufacturerFilterProps {
   onChange: (value: string) => void;
 }
 
-/** 목록 툴바용 제조사 필터. 조직 필터와 같이 **비활성도 전부** 보여 준다. */
+/** Manufacturer filter for list toolbars; like the organization filter it lists inactive organizations too. */
 export function ManufacturerFilter({
   organizations,
   value,

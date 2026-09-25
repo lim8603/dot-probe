@@ -4,7 +4,7 @@ import type { components } from '../../api/types';
 
 export type OrganizationReferences = components['schemas']['OrganizationReferences'];
 
-/** 통계 카드 · 삭제 거부 목록의 표시 순서 (서버 응답 순서에 의존하지 않는다). */
+/** Display order for the count cards and the delete-refusal list, independent of the server's response order. */
 export const ORGANIZATION_ENTITIES = [
   'users',
   'maps',
@@ -20,7 +20,7 @@ export const ORGANIZATION_ENTITIES = [
 
 export type OrganizationEntity = (typeof ORGANIZATION_ENTITIES)[number];
 
-/** 조직 상세가 여는 목록 경로 — 카드/참조 행에서 그 화면으로 데려간다. */
+/** List route per entity, so a count card or reference row takes the user to that screen. */
 export const ORGANIZATION_ENTITY_ROUTE: Record<OrganizationEntity, string> = {
   users: '/master/users',
   protocols: '/master/protocols',
@@ -35,7 +35,7 @@ export const ORGANIZATION_ENTITY_ROUTE: Record<OrganizationEntity, string> = {
 };
 
 export interface OrganizationReferencesState {
-  /** 엔티티 → 참조 수. 서버가 0 도 함께 주므로 빠진 키는 "못 셌다"를 뜻한다. */
+  /** Entity -> reference count. The server includes zeros, so a missing key means "not counted". */
   counts: Map<string, number>;
   total: number;
   loading: boolean;
@@ -50,13 +50,13 @@ interface Fetched {
 }
 
 /**
- * 한 조직을 참조하는 데이터 수 (ADR-030).
+ * Counts of data referencing one organization (see ADR-030).
  *
- * **선택된 조직 하나**에 대해서만 묻는다. 목록 컬럼으로 만들면 페이지의 행마다
- * 여덟 개 집계가 돌기 때문에, 이 값은 상세 패널과 삭제 확인 경로 전용이다.
+ * Asked only for the selected organization: as a list column it would run one aggregate per
+ * entity for every row on the page, so it serves the detail panel and the delete check only.
  *
- * 결과에 대상 id 를 함께 담고 렌더에서 대조한다 — 조직을 바꾼 직후 직전 조직의
- * 숫자가 잠깐 붙어 새 조직의 값처럼 읽히는 것을 막는다(`useMapVersions` 규율).
+ * The result carries the organization id and is matched at render, so right after switching, the
+ * previous organization's numbers never pass as the new one's.
  */
 export function useOrganizationReferences(
   organizationId: string | null | undefined,
@@ -102,10 +102,10 @@ export function useOrganizationReferences(
 }
 
 /**
- * 한 조직의 참조 수를 **명령형으로** 한 번 읽는다.
+ * Reads one organization's reference counts imperatively, once.
  *
- * 삭제 버튼을 누른 순간에만 필요하고, 그 답이 확인 다이얼로그를 띄울지 거부
- * 화면을 띄울지를 가른다 — 구독으로 두면 이미 늦다.
+ * Needed only at the moment delete is pressed, where the answer decides between the confirmation
+ * dialog and the refusal view; a subscription would already be too late.
  */
 export async function fetchOrganizationReferences(
   organizationId: string,

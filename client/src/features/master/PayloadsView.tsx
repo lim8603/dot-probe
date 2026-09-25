@@ -70,36 +70,35 @@ const EMPTY_FORM: PayloadFormValues = {
   instance_tracking: false,
 };
 
-/** 선택 입력 숫자 문자열 → number | null. */
+/** Optional numeric input string to `number | null`. */
 function optionalNumber(raw: string): number | null {
   const s = raw.trim();
   return s ? Number(s) : null;
 }
 
-/** 양의 정수(mm)만 — 서버 CHECK 와 같은 규칙. */
+/** Positive integers (mm) only, the same rule as the server's CHECK constraint. */
 const DIM_RE = /^[1-9]\d*$/;
-// 치수는 W · D · H 순서로 읽고 적는다(🧭 6차 15) — D(깊이)가 서버의 `length_mm` 이다.
+// Dimensions read and write in W, D, H order; D (depth) is the server's `length_mm`.
 const DIM_KEYS = ['width_mm', 'length_mm', 'height_mm'] as const;
 
-/** 「400 × 300 × 150」(W × D × H) — 단위는 라벨 「치수(mm)」 가 든다(🧭 운반물 원장). 일부만 있으면 있는 것만 잇는다. */
+/** "400 x 300 x 150" (W x D x H); the unit is in the "Dimensions (mm)" label. Missing axes are skipped. */
 function formatDims(p: Payload): string | null {
   const parts = DIM_KEYS.map((k) => p[k]).filter((v): v is number => v != null);
   return parts.length ? parts.join(' × ') : null;
 }
 
 /**
- * 운반물 기준정보 뷰 — Pattern B 레퍼런스+인스턴스 2-tier (ui_spec §3.1.1).
+ * Payload master data view: pattern B, reference plus instance tiers.
  *
- * 상단 = 타입(규격) 목록. 행 선택 시 하단에 규격 요약 + 개체(인스턴스) 하위
- * 목록이 열린다. 개체 추적은 `instance_tracking = true` 타입에서만 의미가 있어
- * (`payload_instances` 주석), 꺼진 타입은 안내만 표시한다.
+ * The list holds payload types. Picking a row shows the type's properties and its instances below.
+ * Instance tracking matters only for types with `instance_tracking = true`; other types show a
+ * note instead of the instance list.
  *
- * 사용 이력(usage_count·마지막 위치·마지막 로봇)은 런타임 값이므로 기준정보에
- * 인라인하지 않고 개체의 "운영" 딥링크로만 연결한다(§11.3).
+ * Runtime values (usage count, last location, last robot) are not master data and are not edited here.
  *
- * **편집은 카드 안**(TASK-180 S9 · 규칙 13): 「편집」이 이름 · 추적 · 치수 · 중량 · 적재 방식 ·
- * 인식 방식 · 재질 · 부피 · 메모를 풀고 저장 막대가 닫는다. 추가 다이얼로그와 같은 `form`
- * 이 초안을 든다 — 다이얼로그를 열면 카드 초안은 버린다.
+ * Editing happens in the card: "Edit" unlocks name, tracking, dimensions, weight, handling, label
+ * rule, material, volume and notes, and the save bar closes it. The draft lives in the same `form`
+ * as the add dialog, so opening the dialog discards a card draft.
  */
 export default function PayloadsView() {
   const { t } = useTranslation('solution');
@@ -152,8 +151,8 @@ export default function PayloadsView() {
     defaultValues: EMPTY_FORM,
   });
 
-  // 편집 진입 시점의 추적 설정 — 켜져 있던 것을 끄면 기존 개체가 목록에서
-  // 사라지므로(삭제는 아님) 경고를 띄우는 기준이 된다(058D 리뷰).
+  // Tracking setting when editing started: turning it off hides existing instances from the list
+  // (they are not deleted), so a warning is shown.
   const [originalTracking, setOriginalTracking] = useState(false);
 
   const resetForm = useCallback(
@@ -175,10 +174,10 @@ export default function PayloadsView() {
     },
     [form],
   );
-  // 다이얼로그는 생성 · 삭제 확인만 — 편집은 카드 안이다(S9).
+  // The dialog handles only create and delete confirmation; editing happens in the card.
   const edit = useCrudEditDialog<Payload, UpsertPayload>(crud, resetForm);
 
-  // ── 카드 인라인 편집 — 초안은 같은 `form`, 「저장」이 PUT ──
+  // Inline card editing: the draft lives in the same `form`, and "Save" sends the PUT.
   const [editingFor, setEditingFor] = useState<string | null>(null);
   const [inlineSaving, setInlineSaving] = useState(false);
   const editing = !!selectedPayload && editingFor === selectedPayload.id;
@@ -204,7 +203,7 @@ export default function PayloadsView() {
     weight_kg: optionalNumber(values.weight_kg),
     volume_m3: optionalNumber(values.volume_m3),
     material: values.material.trim() || null,
-    // 콤보 값은 코드다 — 빈 값은 「없음」. 옛 자유 텍스트가 폼에 들어올 일은 없다(0072 가 정규화했다).
+    // Combo values are codes and empty means none; stored values were normalized to codes, so no free text reaches the form.
     handling: asHandling(values.handling),
     label_rule: asLabelRule(values.label_rule),
     handling_notes: values.handling_notes.trim() || null,
@@ -214,7 +213,7 @@ export default function PayloadsView() {
     if (!selectedPayload) return;
     setInlineSaving(true);
     try {
-      // 낙관적 잠금: 카드가 보여 준 행과 서버 행이 같을 때만 그 ETag 로 쓴다(규약 카드와 같은 뜻).
+      // Optimistic locking: write with the ETag only when the server row still matches the row the card showed.
       const { data, etag } = await crud.getForEdit(selectedPayload.id);
       if (data.updated_at !== selectedPayload.updated_at) {
         dispatch(notificationEnqueued(tc('crud.conflictTitle'), 'warning'));
@@ -240,12 +239,12 @@ export default function PayloadsView() {
     patchFilter('name', value);
   });
 
-  // 목록은 고르기 위한 정보만(시안 좌측 452 px): 이름 · 치수(mm) · 중량(kg) · 개체 추적.
-  // 재질·등록일은 고른 뒤 보는 값이라 상세 속성 격자로 옮겼다.
+  // The list shows only what is needed to pick a row (left 452 px): name, dimensions (mm), weight (kg).
+  // Material and creation date are read after picking, in the detail property grid.
   const columns: GridColDef[] = useMemo(
     () => [
       { field: 'name', headerName: t('payloads.columns.name'), flex: 1, minWidth: 140 },
-      // 「규격」 한 열 → 「치수(mm)」 · 「중량(kg)」 두 열 — 단위는 열 제목이 들고 값에서 뺀다(🧭 운반물 원장 #204).
+      // Dimensions and weight are separate columns; the unit sits in the column header, not the value.
       {
         field: '_dims',
         headerName: t('payloads.columns.dimensions'),
@@ -270,7 +269,7 @@ export default function PayloadsView() {
           </Typography>
         ),
       },
-      // 「개체 추적」 열은 걷었다(시안 · 452 px 안에 액션 열) — 상세 머리 칩이 든다.
+      // No instance tracking column (the action column must fit in 452 px); the detail header chip shows it.
     ],
     [t],
   );
@@ -279,7 +278,7 @@ export default function PayloadsView() {
     await edit.submit(bodyOf(values));
   });
 
-  /** 편집 중 속성 칸에 세울 입력 — 라벨 · 자리는 읽기와 같다. */
+  /** Input for a property cell while editing, with the same label and position as in read mode. */
   const numberEditor = (name: 'weight_kg' | 'volume_m3', label: string, unit: string) => (
     <Controller
       name={name}
@@ -296,7 +295,7 @@ export default function PayloadsView() {
       )}
     />
   );
-  // 적재 방식 · 인식 방식 = 닫힌 어휘(ADR-074) — 콤보만, 「직접 입력…」 없음. 저장값은 코드(`payloadMeta`).
+  // Handling and label rule are closed vocabularies (ADR-074): combo only, no custom entry. Stored values are codes (`payloadMeta`).
   const kindEditor = (name: 'handling' | 'label_rule', label: string, kinds: readonly string[], render: (code: string) => string | null) => (
     <Controller
       name={name}
@@ -324,7 +323,7 @@ export default function PayloadsView() {
   );
   const handlingEditor = () => kindEditor('handling', t('payloads.form.handling'), HANDLING_KINDS, (code) => handlingLabel(t, code));
   const labelRuleEditor = () => kindEditor('label_rule', t('payloads.form.labelRule'), LABEL_RULE_KINDS, (code) => labelRuleLabel(t, code));
-  /** 치수 W · D · H — 축마다 한 칸 + 단위 셀(규칙 25 · R4). 추가 다이얼로그와 카드 편집이 같은 꼴이다. */
+  /** Dimensions W, D, H: one field per axis plus a unit cell. The add dialog and card editing share this layout. */
   const dimsEditor = (
     <Box sx={{ display: 'flex', gap: 1.5, maxWidth: 560 }}>
       {DIM_KEYS.map((key) => (
@@ -379,7 +378,7 @@ export default function PayloadsView() {
               <SearchField placeholder={t('payloads.filterPlaceholder')} onChange={onNameFilterChange} />
             }
             onAdd={canWrite ? openCreate : undefined}
-            // 편집은 카드 안(헤더 「편집」) — 목록 행에는 삭제만.
+            // Editing happens in the card (header "Edit"); list rows only offer delete.
             onDelete={canWrite ? (id) => void edit.openDelete(id) : undefined}
             deleteBlockedReason={(row) =>
               row.is_system
@@ -394,7 +393,7 @@ export default function PayloadsView() {
           selectedPayload ? (
         <MasterDetailShell
           title={selectedPayload.name}
-          // 시안 `selTrackLabel` — 추적 여부는 제목 옆 칩 하나(격자에서 걷었다).
+          // Tracking shows as one chip next to the title.
           titleAdornment={
             !editing ? (
               <Chip
@@ -405,7 +404,7 @@ export default function PayloadsView() {
           }
           headerEditor={
             editing ? (
-              // 이름 + 추적 스위치 — 칩이 서던 자리라 헤더에서 함께 고친다.
+              // Name plus tracking switch, edited in the header where the chip stood.
               <Stack direction="row" spacing={1.5} alignItems="center">
                 <Controller
                   name="name"
@@ -443,8 +442,8 @@ export default function PayloadsView() {
             ) : undefined
           }
           attributes={[
-            // 시안 순서 = 치수 · 중량 · 적재 방식 · 인식 방식(B69 이름). 재질·부피·등록일은 뒤에.
-            // 편집 중 치수는 격자 칸이 좁아 아래 전폭 줄이 든다(R4 — 축마다 단위 셀).
+            // Order: dimensions, weight, handling, label rule, then material, volume and creation date. While
+            // editing, dimensions move to the full-width row below (the grid cell is too narrow for per-axis units).
             ...(editing ? [] : [{ label: t('payloads.detail.dimensions'), value: formatDims(selectedPayload) }]),
             {
               label: t('payloads.detail.weight'),
@@ -487,7 +486,7 @@ export default function PayloadsView() {
                     <TextField {...field} label={t('payloads.form.handlingNotes')} multiline minRows={2} />
                   )}
                 />
-                {/* 추적을 끄면 등록된 개체가 화면에서 사라진다(서버에는 남는다) — 저장 전에 알린다(058D). */}
+                {/* Turning tracking off hides registered instances from the screen (the server keeps them); warn before saving. */}
                 {trackingTurnedOff && (
                   <Alert severity="warning" icon={false} sx={{ py: 0.5 }}>
                     <Typography variant="caption">{t('payloads.form.trackingOffWarning')}</Typography>
@@ -508,7 +507,7 @@ export default function PayloadsView() {
               canWrite={canWrite}
             />
           ) : (
-            // 비추적 타입 = 개체 목록 자리의 글 한 줄(시안 — 빈 목록과 같은 표면).
+            // Untracked type: one line of text where the instance list would be.
             <Typography variant="body2" sx={{ py: 2, textAlign: 'center', color: 'probe.textFaint' }}>
               {t('payloads.instances.notTracked')}
             </Typography>

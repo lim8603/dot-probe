@@ -20,17 +20,17 @@ interface Props {
 }
 
 /**
- * 리치 스텝 시퀀스 편집기 — Draft 전용 (W1 시안 `InstructionStepEditor` v2,
- * TASK-137 / brief §3 v2).
+ * Step sequence editor for a work instruction, used while the card is in edit mode.
  *
- * 각 스텝의 본체 = 자연어 지시 본문(멀티라인). `step_type` 은 선택적 서술
- * 카테고리(§F). 순서 = sequence 라 재정렬(위/아래 이동)이 곧 해시를 바꾼다.
+ * Each step's body is a natural-language instruction (multi-line); `step_type` is an optional
+ * descriptive category. Order is the sequence, so reordering changes the content hash.
  *
- * 시안은 drag 핸들로 재정렬을 표현하나, 의존성 없이 접근 가능·E2E 가능한
- * 위/아래 이동 버튼으로 구현한다(순서 재배정이 곧 목적).
+ * The mockup reorders with drag handles; up/down buttons are used instead, which need no extra
+ * dependency and stay accessible and e2e-testable.
  *
- * 스텝은 **접힌 한 줄**(번호 · 카테고리 · 본문 요약)로 서고, 연필을 누른 한 장만 펼쳐진다(시안) —
- * 모두 펼치면 스텝 서넛에 화면이 찬다. 새로 추가한 스텝은 펼친 채로 선다.
+ * Steps render collapsed to one line (number, category, body summary) and only the one whose pencil
+ * was clicked expands; expanding all would fill the screen with three or four steps. A newly added
+ * step starts expanded.
  */
 export default function InstructionStepEditor({ steps, onChange }: Props) {
   const { t } = useTranslation('solution');
@@ -98,7 +98,7 @@ export default function InstructionStepEditor({ steps, onChange }: Props) {
                 key={step.key}
                 sx={{ border: 1, borderColor: open ? 'primary.main' : 'divider', borderRadius: 1.5, overflow: 'hidden' }}
               >
-                {/* 접힌 한 줄 — 번호 · 카테고리 · 본문 요약 · 편집 · 이동 · 삭제. */}
+                {/* Collapsed row: number, category, body summary, edit, move, delete. */}
                 <Stack direction="row" spacing={1} alignItems="center" sx={{ px: 1.5, minHeight: 48 }}>
                   <Box
                     sx={{

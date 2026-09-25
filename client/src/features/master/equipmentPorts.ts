@@ -2,8 +2,8 @@ import type { TFunction } from 'i18next';
 import { type CellArray, parseCellArray, summarizeCellArray } from '../../components/master/cellArray';
 
 /**
- * 설비 타입 「포트 배열」 한 줄 요약 — 시안 `portSummary`: 「2포트 · 1×2」, 단이 둘 이상이면
- * 「 · 3단」, 꺼진 포트가 있으면 「 · 비활성 1」. 타입 카드와 개체 패널 머리가 같은 글자를 쓴다.
+ * One-line summary of an equipment type's port array, e.g. "2 ports · 1x2", plus " · 3 levels" when
+ * there is more than one level and " · 1 disabled" when some ports are off.
  */
 export function formatPortSummary(ports: unknown, t: TFunction<'solution'>): string | null {
   const arr: CellArray = parseCellArray(ports);

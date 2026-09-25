@@ -27,15 +27,15 @@ type SwRelease = components['schemas']['SwRelease'];
 type SwReleaseDetail = components['schemas']['SwReleaseDetail'];
 
 /**
- * 한 릴리즈가 들고 있는 **OS별 빌드**. 목록 행은 `os_list` 로 접어 오므로
- * 해시·서명·크기는 상세를 열 때 따로 받는다(0031 — 파일이 아티팩트로 내려갔다).
+ * Per-OS builds of one release. List rows fold them into `os_list`, so hash, signature and size
+ * are fetched when the detail opens.
  */
 function useArtifacts(releaseId: string | null) {
   const [fetched, setFetched] = useState<SwReleaseDetail | null>(null);
   const [prevId, setPrevId] = useState(releaseId);
 
-  // 선택이 바뀌면 **렌더 중에** 옛 값을 버린다 — effect 안에서 setState 를 부르면
-  // 연쇄 렌더가 되고, 그 사이 한 프레임 동안 **다른 릴리즈의 해시**가 보인다.
+  // Drop the old value during render when the selection changes: setState inside the effect
+  // cascades renders and shows another release's hash for a frame.
   if (releaseId !== prevId) {
     setPrevId(releaseId);
     if (fetched) setFetched(null);
@@ -61,20 +61,16 @@ function useArtifacts(releaseId: string | null) {
 }
 
 /**
- * ② 릴리즈 탭 — **버전 층** (ADR-046 2층).
+ * Releases tab: the version layer (see ADR-046).
  *
- * 한 행이 `(계열, 버전)` 이고 OS 빌드는 그 아래 아티팩트다 — 같은 버전의 Linux
- * 빌드와 Windows 빌드는 **한 판에서 나온 것**이라 두 행으로 두지 않는다(§D1).
+ * A row is `(package, version)` and OS builds are artifacts under it: the Linux and Windows builds
+ * of one version come from the same release, so they are not separate rows.
  *
- * **발행 후 불변**이라 편집이 없다. 고치려면 새 버전을 올린다.
- *
- * ⚠ 이 패널의 몸통은 옛 `SwPackagesView.tsx` 에서 왔다 — 그 파일은 이름과 달리
- * 처음부터 릴리즈 화면이었고(0031 개명이 파일 이름까지 오지 않았다), 슬라이스 2
- * 가 그 이름을 제자리로 돌린다.
+ * Immutable once published, so there is no edit; to change something, upload a new version.
  */
 export default function SwReleasesPanel({ scope, onDrill }: SwPanelProps) {
   const { t } = useTranslation('solution');
-  // 릴리즈 등록도 카탈로그 쓰기다 — 사다리 맨 위 한 칸 (ADR-046 §3-1).
+  // Registering a release is a catalog write too: Developer only.
   const canRegister = usePermission('solution:package:register');
   const crud = useCrudResource<SwRelease>('sw-releases');
   const grid = useCrudGridModels(crud);
@@ -82,7 +78,7 @@ export default function SwReleasesPanel({ scope, onDrill }: SwPanelProps) {
   const artifacts = useArtifacts(selected?.id ?? null);
 
   const [uploadOpen, setUploadOpen] = useState(false);
-  // 열 때마다 key 를 갈아 다이얼로그를 리마운트한다 — 이전 입력/결과 초기화.
+  // Changing the key on every open remounts the dialog, clearing previous input and result.
   const [uploadKey, setUploadKey] = useState(0);
   const [deleting, setDeleting] = useState<SwRelease | null>(null);
   const [removing, setRemoving] = useState(false);
@@ -92,7 +88,7 @@ export default function SwReleasesPanel({ scope, onDrill }: SwPanelProps) {
     patchFilter('package_name', value);
   });
 
-  // 계열 좁힘은 **셸이 든다** — 이 패널은 그것을 서버 필터로 옮기기만 한다.
+  // The shell owns the package scope; this panel only carries it into the server filter.
   const { packageId } = scope;
   useEffect(() => {
     patchFilter('package_id', packageId ?? '');
@@ -112,7 +108,7 @@ export default function SwReleasesPanel({ scope, onDrill }: SwPanelProps) {
           >
             {String(params.row.package_name)}
           </Typography>
-          {/* 서브라인은 셀 접근성 이름에서 제외 (BackgroundsView 와 동일 규율). */}
+          {/* The sub-line is excluded from the cell's accessible name. */}
           <Typography aria-hidden noWrap sx={{ fontSize: fs.help, color: 'probe.textFaint' }}>
             {String(params.row.version)}
           </Typography>
@@ -127,8 +123,8 @@ export default function SwReleasesPanel({ scope, onDrill }: SwPanelProps) {
       renderCell: (params) => <SwOsBadges osList={parseOsList(String(params.value ?? ''))} />,
     },
     {
-      // 저장된 릴리즈는 전부 서명 검증을 통과했다(BR-SOL-04) — 그래서 이 열은 상수다.
-      // 글자 칩 대신 `check-circle`(icon-map §19) · 낱말은 툴팁이 든다.
+      // Every stored release passed signature verification, so this column is constant. A
+      // `check-circle` icon (icon-map) with the word in a tooltip, not a text chip.
       field: '_signature',
       headerName: t('software.releases.columns.signature'),
       width: 60,
@@ -196,12 +192,14 @@ export default function SwReleasesPanel({ scope, onDrill }: SwPanelProps) {
               titleAdornment={
                 <>
                   <Chip variant="outlined" label={t('swPackages.detail.immutable')} />
-                  {/* 저장된 빌드는 전부 서명 검증을 통과한 것이다 (BR-SOL-04) —
-                      그래서 이 칩은 상수다. 검증 실패는 등록 자체가 안 된다. */}
+                  {/*
+ * Every stored build passed signature verification, so this chip is constant; a failed
+ * verification is never registered.
+ */}
                   <Chip color="success" variant="outlined" label={t('software.releases.allVerified')} />
                 </>
               }
-              // 「계열 보기」 = 머리 글자 버튼(규칙 38 · 시안 `goPkgOfRel`) — 드릴 줄에서 올라왔다.
+              // "Show package" is a text button in the header.
               actions={
                 <Button
                   variant="outlined"
@@ -221,7 +219,7 @@ export default function SwReleasesPanel({ scope, onDrill }: SwPanelProps) {
               attributes={[
                 { label: t('software.package'), value: selected.package_name },
                 {
-                  // 계열에서 상속된다 — 릴리즈가 따로 들지 않는다 (§D3).
+                  // Inherited from the package; a release has no value of its own.
                   label: t('software.packages.columns.target'),
                   value: t(`swPackages.targets.${selected.target_device_type}`, {
                     defaultValue: selected.target_device_type,
@@ -258,7 +256,7 @@ export default function SwReleasesPanel({ scope, onDrill }: SwPanelProps) {
                   {t('swPackages.detail.familyLoading')}
                 </Typography>
               ) : (
-                // 아티팩트 표 — 머리 띠 + OS · 크기 · SHA-256 · 서명(시안 `artTableHead`).
+                // Artifact table: header strip plus OS, size, SHA-256 and signature.
                 <Box
                   role="table"
                   aria-label={t('swPackages.detail.artifactsTitle')}
@@ -298,7 +296,7 @@ export default function SwReleasesPanel({ scope, onDrill }: SwPanelProps) {
                           <Typography role="cell" sx={{ fontSize: fs.label, color: 'text.secondary' }}>
                             {artifact.file_size_bytes == null ? '—' : formatFileSize(artifact.file_size_bytes)}
                           </Typography>
-                          {/* 해시는 식별자라 고정폭(답 7ⓒ 과 같은 근거) · 앞뒤만 보이고 전체는 툴팁. */}
+                          {/* The hash is an identifier, so monospace; head and tail shown, the full value in the tooltip. */}
                           <Tooltip title={artifact.package_hash}>
                             <Typography
                               role="cell"
@@ -309,7 +307,7 @@ export default function SwReleasesPanel({ scope, onDrill }: SwPanelProps) {
                             </Typography>
                           </Tooltip>
                           <Box role="cell" sx={{ textAlign: 'center' }}>
-                            {/* 저장된 빌드는 전부 서명 검증을 통과했다(BR-SOL-04). */}
+                            {/* Every stored build passed signature verification. */}
                             <Chip color="success" label={t('swPackages.verified')} sx={{ height: 20, fontSize: fs.tag }} />
                           </Box>
                         </>
@@ -359,7 +357,7 @@ export default function SwReleasesPanel({ scope, onDrill }: SwPanelProps) {
             .remove(deleting.id)
             .then(() => setDeleting(null))
             .catch(() => {
-              /* 실패 토스트는 useCrudResource 가 처리 — 다이얼로그 유지 */
+              /* useCrudResource shows the failure toast; the dialog stays open. */
             })
             .finally(() => setRemoving(false));
         }}

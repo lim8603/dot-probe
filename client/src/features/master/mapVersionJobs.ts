@@ -7,19 +7,19 @@ type MapVersionJob = components['schemas']['MapVersionJob'];
 export const JOB_POLL_MS = 500;
 
 /**
- * 배경 발행은 `202` + 작업 리소스이고(ADR-028 §7) 호출자가 그 작업을 폴링한다.
- * 임포트 위저드와 「+ 추가」(빈 배경)가 같은 폴링을 쓴다 — 완료되면 발행된 버전을
- * 읽어 돌려주고, 실패는 서버가 작업에 적어 둔 사유를 그대로 올린다.
+ * Waits for a background publish job. Publishing answers `202` with a job resource (ADR-028) and
+ * the caller polls it; on completion the published version is fetched and returned, and a failure
+ * surfaces the reason the server stored on the job.
  */
 export async function awaitMapVersionJob(
   mapId: string,
   job: MapVersionJob,
   options: {
-    /** 서버가 보고한 단계가 바뀔 때마다(체크리스트 표시용). */
+    /** Called after every poll with the status the server reports (drives the checklist). */
     onStatus?: (status: string) => void;
-    /** 언마운트 뒤 폴링을 끊는다 — `false` 를 돌려주면 `cancelled` 로 던진다. */
+    /** Stops polling after unmount: returning `false` throws `cancelled`. */
     isAlive?: () => boolean;
-    /** 작업이 실패했는데 사유가 비어 있을 때의 문구. */
+    /** Message used when the job failed without a reason. */
     failedText: string;
   },
 ): Promise<MapVersion> {
@@ -40,9 +40,8 @@ export async function awaitMapVersionJob(
 }
 
 /**
- * 버전 행의 「출처」 — 기계가 아는 사실만(ADR-065 Amendment 1 결정 7):
- * 복원이면 원본 번호, 아니면 소스 포맷이 말한다(DXF/PNG = 임포트 · probe-vec =
- * 빈 배경 프레임 또는 편집기).
+ * Origin of a version row, from facts the system records (ADR-065): the source version number for
+ * a restore, otherwise the source format (DXF or PNG = import; probe-vec = blank frame or editor).
  */
 export type MapVersionOrigin =
   | { kind: 'restored'; from: number }

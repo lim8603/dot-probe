@@ -5,8 +5,8 @@ import { OsLinux, OsMacos, OsWindows, type SvgIconComponent } from '../../compon
 import { fs } from '../../theme/tokens';
 
 /**
- * 드릴다운 카드 — 아이콘 · 한 줄 제목 · 무엇이 보이는지 한 줄(시안 `drillBtn`).
- * 세 탭이 서로를 되묻는 자리라 한 조각으로 둔다.
+ * Drill-down card: icon, one-line title and one line saying what the target shows. The three
+ * tabs keep pointing at each other, so this is one shared piece.
  */
 export function SwDrillCard({
   icon: Icon,
@@ -50,7 +50,7 @@ export function SwDrillCard({
 
 const OS_GLYPH: Record<string, SvgIconComponent> = { linux: OsLinux, windows: OsWindows, macos: OsMacos };
 
-/** OS 배지 줄 — 글자 칩이 열 폭을 먹어 등록 칸이 잘렸다(시안 `osBadge` 22px · 이름은 툴팁). */
+/** OS badge row: 22 px glyphs with the name in a tooltip, because text chips were too wide for the column. */
 export function SwOsBadges({ osList }: { osList: string[] }) {
   const { t } = useTranslation('solution');
   return (

@@ -27,7 +27,7 @@ import { formatDate } from '../../lib/dateFormat';
 type SwPackage = components['schemas']['SwPackage'];
 type UpsertSwPackage = components['schemas']['UpsertSwPackage'];
 
-/** 폼이 든 것 — 등록과 편집이 같은 모양을 쓴다. */
+/** Form state; registration and editing share the same shape. */
 interface PackageDraft {
   name: string;
   target_device_type: SwTargetDeviceType;
@@ -43,33 +43,31 @@ const EMPTY_DRAFT: PackageDraft = {
 };
 
 /**
- * ① 계열 탭 — **모델 층** (ADR-046 1층, TASK-160 슬라이스 2).
+ * Packages tab: the model layer (see ADR-046). "+ Add" creates a name, not a file or a
+ * version.
  *
- * 0031 전까지 계열은 테이블이 아니라 *"`name` 이 같은 행들"* 이었다. 이 화면이
- * 그 실체화의 소비처다 — `+추가` 가 만드는 것은 파일도 버전도 아닌 **이름 하나**다.
+ * # Editing opens only two fields
  *
- * # 편집이 여는 것은 둘뿐이다
- *
- * **이름과 분류는 계열의 정체**라 여기서 안 바꾼다(시안 `editBar` 문구 그대로).
- * 이름을 바꾸면 그 이름으로 매니페스트를 쓴 릴리즈들과 어긋나고 — #144 가
- * *"이름은 세 곳에서 같아야 한다"* 를 실기동으로 배웠다 — 분류는 버전이 올라가도
- * 안 바뀌는 성질이라 애초에 이 층에 있는 것이다.
+ * Name and category are the package's identity and cannot change here. Renaming would diverge
+ * from the releases whose manifests carry that name (it must match in all three places), and the
+ * category is a property that does not change across versions, which is why it lives on this
+ * layer. Editing opens manufacturer and description.
  */
 export default function SwPackagesPanel({ scope, onDrill }: SwPanelProps) {
   const { t } = useTranslation('solution');
   const { t: tc } = useTranslation('common');
-  // 계열 등록은 **Developer 전용**이다 — Administrator 도 못 한다 (#142, ADR-046 §3-1).
+  // Registering a package is Developer only; Administrator cannot (see ADR-046).
   const canRegister = usePermission('solution:package:register');
   const crud = useCrudResource<SwPackage, UpsertSwPackage>('sw-packages');
   const grid = useCrudGridModels(crud);
   const { selected, selectedId, toggle } = useMasterDetailSelection(crud.items);
-  // 제조사 선택기용. 목록·상세의 이름은 뷰가 `manufacturer_name` 으로 이미 싣는다.
+  // For the manufacturer picker; list and detail already get the name from the view's `manufacturer_name`.
   const { organizations } = useOrganizations();
 
   const [draft, setDraft] = useState<PackageDraft | null>(null);
   /**
-   * 편집 중인 계열 id — `null` 이면 신규 등록(다이얼로그)이다. 편집은 카드 안이다(규칙 13 · TASK-189 A7):
-   * 같은 초안을 쓰고, 격자의 제조사 · 설명 칸이 입력으로 풀린다.
+   * Package being edited; `null` means a new registration (dialog). Editing happens inside the
+   * card with the same draft, where the grid's manufacturer and description cells become inputs.
    */
   const [editingId, setEditingId] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
@@ -81,15 +79,15 @@ export default function SwPackagesPanel({ scope, onDrill }: SwPanelProps) {
     patchFilter('name', value);
   });
 
-  // 다른 탭에서 계열로 좁혀 들어왔으면 그 행을 골라 준다 — 좁힘만 걸고 선택을
-  // 비워 두면 상세가 비고, 사용자는 방금 누른 것을 다시 눌러야 한다.
+  // When another tab drilled into a package, select that row; a scope with no selection would
+  // leave the detail empty and make the user click again.
   const { packageId } = scope;
   useEffect(() => {
     if (packageId && selectedId !== packageId) {
       const row = crud.items.find((p) => p.id === packageId);
       if (row) toggle(row.id);
     }
-    // 좁힘이 바뀔 때만 — 선택을 손으로 바꾼 뒤 되돌리지 않는다.
+    // Only when the scope changes; never undo a selection the user made by hand.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [packageId, crud.items]);
 
@@ -106,7 +104,7 @@ export default function SwPackagesPanel({ scope, onDrill }: SwPanelProps) {
           </Typography>
         ),
       },
-      // 「분류」 열은 걷었다(🧭 6차 20) — 배너가 들고, 필터 콤보로 걸러낸다.
+      // No category column: the detail grid shows it and the filter combo narrows by it.
       {
         field: 'release_count',
         headerName: t('software.packages.columns.releases'),
@@ -124,7 +122,7 @@ export default function SwPackagesPanel({ scope, onDrill }: SwPanelProps) {
           params.value ? (
             <Chip color="primary" variant="outlined" label={String(params.value)} />
           ) : (
-            // 릴리즈가 아직 없는 계열이다 — 부정문 대신 `—` 하나 (시안 A-1).
+            // Package with no release yet: a single `—` rather than a negative sentence.
             <Typography sx={{ fontSize: fs.body, color: 'probe.textFaint' }}>—</Typography>
           ),
       },
@@ -158,7 +156,7 @@ export default function SwPackagesPanel({ scope, onDrill }: SwPanelProps) {
     done
       .then(closeDraft)
       .catch(() => {
-        /* 실패 토스트는 useCrudResource 가 낸다 — 입력은 유지한다 */
+        /* useCrudResource shows the failure toast; the input is kept. */
       })
       .finally(() => setSaving(false));
   }
@@ -252,8 +250,8 @@ export default function SwPackagesPanel({ scope, onDrill }: SwPanelProps) {
               }
               attributes={[
                 {
-                  // 제조사 = **공급사 조직**이다. 이 설치본을 소유한 조직과 다른 축이고,
-                  // 그 둘을 겹쳐 두었던 것이 「조직이 섞인다」를 만들었다 (#146).
+                  // Manufacturer is the supplier organization, a different axis from the organization that owns
+                  // an installation; overlapping the two mixed organizations up.
                   label: t('software.packages.manufacturer'),
                   value: selected.manufacturer_name ?? null,
                   editor:
@@ -267,13 +265,13 @@ export default function SwPackagesPanel({ scope, onDrill }: SwPanelProps) {
                     ) : undefined,
                 },
                 {
-                  // 배너 순서 = 제조사 · 분류 · 지원 OS · … (🧭 5차).
+                  // Attribute order: manufacturer, category, supported OS, ...
                   label: t('software.packages.columns.target'),
                   value: t(`swPackages.targets.${selected.target_device_type}`, { defaultValue: selected.target_device_type }),
                 },
                 {
-                  // 지원 OS = 릴리즈 아티팩트 `os` 의 합집합(0071 · B67) — 읽기만, 편집이 열지 않는다.
-                  // 릴리즈가 없으면 null → 「—」(시안 A-1).
+                  // Supported OS = union of the releases' artifact `os` values; read-only, not editable. `null`
+                  // (shown as `—`) when there is no release.
                   label: t('software.packages.supportedOs'),
                   value:
                     parseOsList(selected.os_list)
@@ -296,7 +294,7 @@ export default function SwPackagesPanel({ scope, onDrill }: SwPanelProps) {
                   label: t('swPackages.columns.createdAt'),
                   value: formatDate(selected.created_at),
                 },
-                // 설명은 읽기에서 부제가 들고, 편집 중에만 격자 칸으로 선다.
+                // The description is the subtitle when reading and becomes a grid cell only while editing.
                 ...(inlineEditing && draft
                   ? [
                       {
@@ -418,7 +416,7 @@ export default function SwPackagesPanel({ scope, onDrill }: SwPanelProps) {
             .remove(deleting.id)
             .then(() => setDeleting(null))
             .catch(() => {
-              /* 참조가 남아 있으면 서버가 사유를 준다 — 다이얼로그 유지 */
+              /* When references remain, the server returns the reason; the dialog stays open. */
             })
             .finally(() => setRemoving(false));
         }}

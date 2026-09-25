@@ -28,34 +28,33 @@ import { fs } from '../../theme/tokens';
 type SwPackage = components['schemas']['SwPackage'];
 type SwReleaseDetail = components['schemas']['SwReleaseDetail'];
 
-/** 서버 업로드 상한(sw_packages `MAX_UPLOAD_BYTES`) — multipart **전체 바디** 기준. */
+/** Server upload limit (`MAX_UPLOAD_BYTES` in sw_releases), measured on the whole multipart body. */
 const MAX_UPLOAD_BYTES = 256 * 1024 * 1024;
-/** 파일 자체의 클라 상한 — 텍스트 필드·boundary 오버헤드 몫을 빼 둔다(경계 413 방지). */
+/** Client limit for the file itself, leaving room for text fields and boundaries so a file at the limit does not get 413. */
 const MAX_FILE_BYTES = MAX_UPLOAD_BYTES - 64 * 1024;
-/** Ed25519 서명 = 64바이트 = hex 128자 (서버 verify_signature 와 동일 판정). */
+/** Ed25519 signature = 64 bytes = 128 hex characters; same check as the server's `verify_signature`. */
 const SIGNATURE_HEX_RE = /^[0-9a-fA-F]{128}$/;
 
 interface SwPackageUploadDialogProps {
   open: boolean;
   onClose: () => void;
-  /** 등록 성공 직후 호출 — 목록 새로고침용 (다이얼로그는 성공 배너를 유지). */
+  /** Called right after a successful registration so the list reloads; the dialog keeps its success banner. */
   onUploaded: () => void;
 }
 
 type Phase = 'form' | 'uploading' | 'verify-failed' | 'error' | 'success';
 
 /**
- * 릴리즈 추가 다이얼로그 (TASK-058C, 시안 J4 `SwPackageUploadDialog`).
+ * Add-release dialog: multipart upload plus the Ed25519 signature verification result.
  *
- * 골격은 [`FormDialogFrame`](../../components/CrudForm/FormDialogFrame.tsx) 이고,
- * 파일 줄은 공통 `FilePickField`(규칙 26 — 끌어다 놓기 포함)다. 여기서는 배너 · 문구만 조립한다.
+ * The frame is `FormDialogFrame` and the file row is the shared `FilePickField` (drag and drop
+ * included); this component assembles only banners and text.
  *
- * multipart 업로드 + Ed25519 서명 검증 결과 표시. 서버는 서명 검증 실패 시
- * 등록 자체를 거부하므로(BR-SOL-04) "실패했지만 저장됨" 상태는 없다 —
- * 422 = 검증 실패 배너(입력 유지), 성공 = 해시 + "서명 검증됨" 칩.
+ * The server refuses registration when the signature fails to verify, so there is no "failed but
+ * saved" state: 422 shows the verification-failure banner (input kept), success shows the hash and
+ * a "signature verified" chip.
  *
- * 열 때마다 초기화가 필요하면 부모가 `key` 를 갈아끼워 리마운트한다
- * (SwPackagesView 참조 — 리셋 effect 없이 상태가 새로 시작된다).
+ * State is not reset on open; the parent remounts the dialog by changing its `key`.
  */
 export default function SwPackageUploadDialog({
   open,
@@ -82,8 +81,8 @@ export default function SwPackageUploadDialog({
     defaultValues: { package_id: '', version: '', os: 'linux', signature: '' },
   });
 
-  // 계열 목록 — 릴리즈는 **계열 아래에** 등록된다(0031). 새 계열이 필요하면
-  // 소프트웨어 화면에서 먼저 만든다(시안 도움말과 같은 문구).
+  // Packages to register under; a release always belongs to a package. A new package is created
+  // on the software screen first.
   const [series, setSeries] = useState<SwPackage[]>([]);
   useEffect(() => {
     if (!open) return undefined;
@@ -144,8 +143,8 @@ export default function SwPackageUploadDialog({
       setPhase('success');
       onUploaded();
     } catch (error) {
-      // 422 만 서명 검증 거부(BR-SOL-04) — 그 외(401/413/500/네트워크)는
-      // 일반 실패 배너로 구분해, 문제없는 서명을 재확인하러 보내지 않는다.
+      // Only 422 means the signature was rejected. Everything else (401, 413, 500, network) gets the
+      // general failure banner, so a valid signature is not sent back for rechecking.
       const isVerifyReject = error instanceof ApiError && error.status === 422;
       setFailDetail(error instanceof Error ? error.message : String(error));
       setPhase(isVerifyReject ? 'verify-failed' : 'error');
@@ -154,8 +153,8 @@ export default function SwPackageUploadDialog({
 
   const busy = phase === 'uploading';
   const done = phase === 'success';
-  // 응답은 **릴리즈 전체**라 다른 OS 빌드도 함께 온다. 방금 올린 것은 이번에 고른
-  // OS 의 빌드이므로 그것으로 좁힌다 — 첫 행을 집으면 남의 해시를 보여 줄 수 있다.
+  // The response is the whole release, including other OS builds. Pick the build for the OS just
+  // chosen; taking the first row could show another build's hash.
   const uploadedHash =
     uploaded?.artifacts.find((a) => a.os === form.getValues('os'))?.package_hash ?? '';
   const hashShort = uploadedHash.slice(0, 8);

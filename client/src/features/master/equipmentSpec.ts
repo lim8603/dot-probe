@@ -2,8 +2,8 @@ import type { TFunction } from 'i18next';
 import type { SpecFieldDef } from '../../components/CrudForm/schemaSpec';
 
 /**
- * 설비 제원 · 개체 속성 한 값의 읽기 글자 — 숫자는 단위를 붙이고(「7.4 kW」) 선택지는 화면 낱말로
- * 읽는다(원문 `PinContact` 대신 「핀 접점」 · F16). 타입 카드와 설비 속성 카드가 같은 글자를 쓴다.
+ * Display text for one equipment spec or instance property value: numbers get their unit
+ * ("7.4 kW") and options use display words instead of raw codes such as `PinContact`.
  */
 export function formatSpecValue(
   field: SpecFieldDef | undefined,
@@ -19,7 +19,7 @@ export function formatSpecValue(
   return field?.unit ? `${text} ${field.unit}` : text;
 }
 
-/** 속성 이름 — 타입 제원과 같은 낱말(스키마 `title` → 키 순의 폴백). */
+/** Property label, the same word as in the type spec (falls back to the schema `title`, then the key). */
 export function specLabel(field: SpecFieldDef | undefined, key: string, t: TFunction<'solution'>): string {
   return t(`equipments.props.${key}`, { defaultValue: field?.title ?? key });
 }

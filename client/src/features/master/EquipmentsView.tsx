@@ -68,8 +68,8 @@ type Equipment = components['schemas']['Equipment'];
 type EquipmentKindDef = components['schemas']['EquipmentKindDef'];
 
 /**
- * 종류 목록/스키마의 SSOT 는 서버(`GET /equipment-kinds`) — 이 상수는 그
- * 요청이 실패했을 때만 쓰는 폴백이다 (domain_model §3.7 스냅샷).
+ * The server (`GET /equipment-kinds`) owns the kind list and schemas; this constant is only the
+ * fallback when that request fails.
  */
 const FALLBACK_KINDS = [
   'Charger',
@@ -81,11 +81,11 @@ const FALLBACK_KINDS = [
   'Workstation',
 ];
 
-// 정의는 서버 측 정적 데이터 — 세션당 1회만 가져온다(마운트마다 재요청 방지).
+// Kind definitions are static server data, fetched once per session rather than on every mount.
 let kindDefsPromise: Promise<EquipmentKindDef[]> | null = null;
 function fetchKindDefs(): Promise<EquipmentKindDef[]> {
   kindDefsPromise ??= apiClient.get<EquipmentKindDef[]>('/equipment-kinds').catch((error) => {
-    kindDefsPromise = null; // 실패는 캐시하지 않는다 — 다음 마운트에서 재시도.
+    kindDefsPromise = null; // Failures are not cached, so the next mount retries.
     throw error;
   });
   return kindDefsPromise;
@@ -93,19 +93,19 @@ function fetchKindDefs(): Promise<EquipmentKindDef[]> {
 
 interface FormValues {
   name: string;
-  /** 서버 목록 유래 — 목록 밖 저장값도 원문 유지한다(강제 변환 없음). */
+  /** From the server list; a stored value outside the list is kept as is, never coerced. */
   kind: string;
-  /** 제조사 = 조직 (ADR-030 Amendment 1). 범용(시스템) 타입은 비어 있고, 벤더 타입은 필수(화면 규칙). */
+  /** Manufacturer is an organization (ADR-030). Empty for generic (system) types, required for vendor types by a UI rule. */
   manufacturer_id: string;
-  /** 치수 W/D/H(mm) — 축마다 한 칸, 문자열로 받아 제출 시 숫자화(단위는 라벨). */
+  /** Dimensions W/D/H in mm, one field per axis, held as strings and converted on submit (the unit is in the label). */
   width_mm: string;
   depth_mm: string;
   height_mm: string;
-  /** 포트 배열 — 배치 시 포트가 이 배열대로 생긴다(ADR-066 · 로봇 적재 자리와 같은 조각). */
+  /** Port cell array; placing an instance creates its ports from this array (ADR-066). */
   ports: CellArray;
-  /** 스키마 모드 제원 값 (숫자/enum = 문자열, 스위치 = boolean). */
+  /** Spec values in schema mode (number and enum as strings, switch as boolean). */
   specs: SpecValues;
-  /** 폴백(no-schema) 모드의 JSON 텍스트. */
+  /** JSON text in fallback (no schema) mode. */
   specJson: string;
 }
 
@@ -124,16 +124,16 @@ const EMPTY_FORM: FormValues = {
 const DIM_FIELDS = ['width_mm', 'depth_mm', 'height_mm'] as const;
 const POSITIVE_INT_RE = /^[1-9]\d*$/;
 
-/** 추가 다이얼로그 = 필수 셋(#212 리뷰 R10) — 치수 · 포트 · 제원은 만든 뒤 카드 「편집」에서. */
+/** The add dialog asks only for the three required fields; dimensions, ports and spec are set afterwards in the card's edit mode. */
 interface CreateValues {
   name: string;
   kind: string;
   manufacturer_id: string;
 }
 
-/** 세 칸 폭 — 목록 452 · 속성 카드 440 · 칸 사이 16 둘(`MasterDetailLayout`). */
+/** Width of the outer columns: list 452, properties card 440, two 16 px gaps (`MasterDetailLayout`). */
 const LIST_AND_ASIDE = 452 + 440 + 32;
-/** 가운데 칸(타입 머리 + 개체 표)이 이보다 좁아지면 속성 카드를 오른쪽 드로어로 띄운다(R6). */
+/** When the middle column (type header and instance table) would be narrower than this, the properties card opens as a right drawer. */
 const MIDDLE_MIN = 560;
 
 function optionalInt(raw: string): number | null {
@@ -154,33 +154,35 @@ function asObject(value: unknown): Record<string, unknown> {
 }
 
 /**
- * 설비 기준정보 뷰 — Pattern B 레퍼런스+인스턴스 2-tier (ADR-062, TASK-173 S1).
+ * Equipment master data view: pattern B, reference plus instance tiers (ADR-062).
  *
- * 좌측 = **타입**(레퍼런스: 종류 · 제조사 · 공유 제원) 목록. 행을 클릭하면
- * 우측에 그 타입의 제원과 **그 타입으로 등록된 개체(설치 유닛) 목록**이 열린다
- * (`EquipmentInstancePanel`, `type_id` 필터). 로봇(`RobotsView`)과 같은 골격이다.
+ * The left list holds types (the reference tier: kind, manufacturer, shared spec). Picking a row
+ * shows that type's spec and the instances (installed units) registered with it
+ * (`EquipmentInstancePanel`, `type_id` filter), with the same skeleton as `RobotsView`.
  *
- * 종류(kind)는 서버 카탈로그(`GET /equipment-kinds`)이고 타입 제원 폼은 그
- * 종류의 JSON Schema 로 렌더된다(058C 동적 폼을 그대로 타입 층으로 올렸다).
- * 종류마다 하나씩 시드된 **범용(시스템) 타입**은 제조사가 미정인 현장이 개체를
- * 먼저 등록하는 자리다 — 지울 수 없고 종류를 바꿀 수 없다.
+ * Kinds come from the server catalogue (`GET /equipment-kinds`) and the type spec form renders from
+ * the kind's JSON Schema. Each kind has one seeded generic (system) type where sites without a
+ * chosen manufacturer register instances first; it cannot be deleted and its kind cannot change.
  *
- * 개체의 **배치**(어느 솔루션 도면의 어디에 놓였나)는 여기 없다 — 레이아웃
- * 편집기가 등록된 개체를 골라 놓는다(S2).
+ * Placing instances (which solution layout, where) is not done here: the layout editor places
+ * registered instances.
  *
- * 디자인 2차 A(#188~#191): 제조사 = 조직 선택(벤더 타입은 필수) · 치수 W/D/H · **「포트 배열」**
- * = 셀 배열 조각(ADR-066 Amendment 1 · 포트는 끄고 안 지움) · 전원 · 인터페이스 칸은 두지
- * 않는다(Master #188 — 전기 사양은 설치 도면, 매체는 규약 · 종류별 사양은 `spec` 그대로).
+ * The manufacturer is an organization (required for vendor types), dimensions are W/D/H, and the
+ * port array is a cell array (ADR-066; ports are disabled, never deleted). There are no power or
+ * interface fields: electrical specs belong to installation drawings, media to protocols, and
+ * kind-specific specs stay in `spec`.
  *
- * **편집은 카드 안**(TASK-180 S9 · 규칙 13 · 시안 3차 A 5.3): 「편집」이 이름 · 제조사 · 종류 ·
- * 치수 · 제원 · **포트 배열**을 풀고 저장 막대가 닫는다. 포트 수와 셀 구조는 타입에서만 바뀌고
- * 등록된 개체가 따라간다(ADR-066 결정 4). 범용(시스템) 타입은 「편집」이 잠기고 사유가 선다(규칙 18).
+ * Editing happens in the card: "Edit" unlocks name, manufacturer, kind, dimensions, spec and port
+ * array, and the save bar closes it. The number of ports and the cell structure change only on the
+ * type, and registered instances follow (ADR-066). Generic (system) types have "Edit" locked with a
+ * reason shown.
  *
- * **세 칸**(Master #201 「설비만 세 칸」 · 7차 Master 스케치): 타입 목록 · 타입 머리 + 개체 목록 ·
- * 고른 개체의 「설비 속성」 카드(`EquipmentUnitCard`, 440 — `MasterDetailLayout.aside`). 가운데 칸이
- * 560 보다 좁아지는 창에서는 카드가 오른쪽 드로어로 뜬다(#212 리뷰 R6 — 개체 표의 값 · 액션 열을 지킨다).
+ * Three columns: type list, type header with the instance list, and the equipment properties card
+ * of the picked instance (`EquipmentUnitCard`, 440 px, `MasterDetailLayout.aside`). When the window
+ * leaves the middle column under 560 px, the card opens as a right drawer so the instance table
+ * keeps its value and action columns.
  *
- * 「+ 추가」는 이름 · 종류 · 제조사만 받는 440 폼이다(R10) — 만들면 카드가 편집으로 열린다.
+ * "+ Add" is a 440 px form taking only name, kind and manufacturer; the new type opens in edit mode.
  */
 export default function EquipmentsView() {
   const { t } = useTranslation('solution');
@@ -191,12 +193,12 @@ export default function EquipmentsView() {
   const { selected, selectedId, toggle, select } = useMasterDetailSelection(crud.items);
   const [rootRef, rootWidth] = useElementWidth();
   const asideAsDrawer = rootWidth > 0 && rootWidth - LIST_AND_ASIDE < MIDDLE_MIN;
-  // 세 칸의 오른쪽 = 고른 개체(Master #201 「설비만 세 칸」). 다른 타입을 고르면 카드가 서지 않는다.
+  // Right column: the picked instance. Picking another type hides the card.
   const [selectedUnit, setSelectedUnit] = useState<Equipment | null>(null);
   const [unitRefresh, setUnitRefresh] = useState(0);
   const unitForType = selected && selectedUnit?.type_id === selected.id ? selectedUnit : null;
 
-  // null = 로딩 중(추가/편집 게이트) · [] = 로드 실패(폴백 목록 + 전 종류 JSON 모드).
+  // `null` while loading (gates add and edit); `[]` when loading failed (fallback list, JSON mode for every kind).
   const [kindDefs, setKindDefs] = useState<EquipmentKindDef[] | null>(null);
   useEffect(() => {
     let cancelled = false;
@@ -225,8 +227,9 @@ export default function EquipmentsView() {
     return Object.fromEntries(entries) as Record<string, SpecFieldDef[]>;
   }, [kindDefs]);
 
-  // 편집 진입 시점의 원본 spec/종류 — 스키마 밖 키 보존과 "원래 종류로
-  // 되돌아오면 원본 값 복원" 시딩의 기준. 다른 종류로 바꾸면 빈 기반을 쓴다.
+  // Spec and kind as they were when editing started: the basis for keeping keys outside the schema
+  // and for restoring the original values when the user switches back to the original kind. Any
+  // other kind starts from an empty base.
   const [original, setOriginal] = useState<{
     kind: string | null;
     spec: Record<string, unknown>;
@@ -251,8 +254,7 @@ export default function EquipmentsView() {
           specJson: z.string(),
         })
         .superRefine((values, ctx) => {
-          // 벤더 타입은 제조사가 있어야 한다 — 범용(시스템) 타입만 비어 있다. 화면 규칙이다
-          // (서버는 선택 · #190 판정 14 와 같은 축).
+          // Vendor types need a manufacturer; only generic (system) types leave it empty. This is a UI rule; the server treats it as optional.
           if (!original.isSystem && !values.manufacturer_id) {
             ctx.addIssue({
               code: 'custom',
@@ -313,8 +315,8 @@ export default function EquipmentsView() {
 
   const resetForm = useCallback(
     (data: EquipmentType | null) => {
-      // 서버 저장값을 그대로 쓴다 — 목록 밖 종류를 기본값으로 강제 변환하면
-      // 이름만 고친 저장이 종류/제원을 재작성한다(058C 리뷰 반영).
+      // Use the stored value as is: coercing an unknown kind to the default would make a rename-only save
+      // rewrite the kind and spec.
       const kind = data?.kind ?? kindOptions[0];
       const spec = asObject(data?.spec);
       setOriginal({ kind: data ? kind : null, spec, isSystem: data?.is_system ?? false });
@@ -334,13 +336,13 @@ export default function EquipmentsView() {
     },
     [form, kindFields, kindOptions],
   );
-  // 다이얼로그는 생성 · 삭제 확인만 — 편집은 카드 안이다(S9).
+  // The dialog handles only create and delete confirmation; editing happens in the card.
   const edit = useCrudEditDialog<EquipmentType, UpsertEquipmentType>(crud, resetForm);
   const orgs = useOrganizations();
   const orgLabel = useOrganizationLabel(orgs.byId);
   const grid = useCrudGridModels(crud);
 
-  // ── 카드 인라인 편집 — 초안은 같은 `form`, 「저장」이 PUT ──
+  // Inline card editing: the draft lives in the same `form`, and "Save" sends the PUT.
   const [editingFor, setEditingFor] = useState<string | null>(null);
   const [inlineSaving, setInlineSaving] = useState(false);
   const editing = !!selected && editingFor === selected.id;
@@ -352,13 +354,13 @@ export default function EquipmentsView() {
   };
   const cancelEdit = () => setEditingFor(null);
 
-  // ── 추가 = 필수 셋(R10) — 제원 스키마 검증은 카드 편집의 몫이라 폼을 따로 둔다 ──
+  // Add takes only the required fields; spec schema validation belongs to card editing, so the form is separate.
   const createSchema = useMemo(
     () =>
       z.object({
         name: z.string().trim().min(1, t('equipments.validation.nameRequired')),
         kind: z.string().min(1),
-        // 새 타입은 벤더 타입이다 — 범용(시스템) 타입은 시드만 있다.
+        // New types are vendor types; generic (system) types are only seeded.
         manufacturer_id: z.string().min(1, t('equipments.validation.manufacturerRequired')),
       }),
     [t],
@@ -372,7 +374,7 @@ export default function EquipmentsView() {
     edit.openCreate();
     createForm.reset({ name: '', kind: kindOptions[0], manufacturer_id: '' });
   };
-  // 만든 행을 골라 카드를 편집으로 연다 — 치수 · 포트 · 제원은 거기서. 실패 토스트는 useCrudResource 몫.
+  // Select the new row and open its card in edit mode for dimensions, ports and spec. `useCrudResource` shows the failure toast.
   const onCreate = createForm.handleSubmit(async (values) => {
     try {
       const row = await crud.create({ name: values.name.trim(), kind: values.kind, manufacturer_id: values.manufacturer_id });
@@ -381,7 +383,7 @@ export default function EquipmentsView() {
       resetForm(row);
       setEditingFor(row.id);
     } catch {
-      // 다이얼로그는 유지한다.
+      // Keep the dialog open.
     }
   });
 
@@ -392,7 +394,7 @@ export default function EquipmentsView() {
 
   const currentKind = useWatch({ control: form.control, name: 'kind' });
   const activeFields = kindFields[currentKind];
-  // 편집 중인 행의 종류가 서버 목록에 없어도(레거시/API 유래) 보이고 유지되게.
+  // Keep the edited row's kind visible and selectable even when the server list lacks it (legacy or API-created).
   const kindSelectOptions = useMemo(
     () =>
       original.kind && !kindOptions.includes(original.kind)
@@ -405,11 +407,11 @@ export default function EquipmentsView() {
     [t],
   );
 
-  // 좌 452 px — 고르기 위한 정보만: 이름 · 종류 · 범용 표식 · 개체 수.
-  // 이름 셀은 순수 텍스트로 둔다 — 셀의 접근성 이름이 곧 행 식별자다(e2e `rowByName`).
+  // Left 452 px: only what is needed to pick a row: name, kind, generic badge, instance count.
+  // The name cell stays plain text because its accessible name identifies the row (e2e `rowByName`).
   const columns: GridColDef[] = useMemo(
     () => [
-      // 452 px 안에 액션 열까지 들어가야 한다 — 「범용」 칩은 제목 없는 열 대신 종류 칸에 같이 선다.
+      // The action column must fit in 452 px too, so the generic chip shares the kind cell instead of an untitled column.
       { field: 'name', headerName: t('equipments.columns.name'), flex: 1, minWidth: 140 },
       {
         field: 'kind',
@@ -436,8 +438,8 @@ export default function EquipmentsView() {
   );
 
   /**
-   * 선택 타입의 제원 — 종류 스키마가 라벨과 순서를 정한다. 스키마 없는 종류는
-   * 저장된 키를 그대로 보여준다(폼이 JSON 폴백으로 편집하는 값).
+   * Spec of the selected type. The kind schema sets labels and order; kinds without a schema show
+   * the stored keys as they are (the values the JSON fallback edits).
    */
   const selectedSpecs = useMemo(() => {
     if (!selected) return [];
@@ -450,7 +452,7 @@ export default function EquipmentsView() {
           ? '—'
           : String(value);
     if (fields) {
-      // 숫자는 단위를 붙이고 선택지는 화면 낱말로(F16) — 설비 속성 카드와 같은 글자.
+      // Numbers carry their unit and options use display words, matching the equipment properties card.
       return fields.map((f) => ({ label: specLabel(f, f.key, t), value: formatSpecValue(f, f.key, spec[f.key], t) }));
     }
     return Object.entries(spec).map(([key, value]) => ({ label: key, value: render(value) }));
@@ -477,7 +479,7 @@ export default function EquipmentsView() {
     if (!selected) return;
     setInlineSaving(true);
     try {
-      // 낙관적 잠금: 카드가 보여 준 행과 서버 행이 같을 때만 그 ETag 로 쓴다(규약 카드와 같은 뜻).
+      // Optimistic locking: write with the ETag only when the server row still matches the row the card showed.
       const { data, etag } = await crud.getForEdit(selected.id);
       if (data.updated_at !== selected.updated_at) {
         dispatch(notificationEnqueued(tc('crud.conflictTitle'), 'warning'));
@@ -498,14 +500,14 @@ export default function EquipmentsView() {
     }
   });
 
-  /** 종류 전환 = 두 표현(스키마 필드 · JSON 폴백) 모두 재시드 — 이전 종류의 제원 잔류 차단. */
+  /** Switching kinds reseeds both representations (schema fields and JSON fallback) so the previous kind's spec does not linger. */
   const reseedForKind = (kind: string) => {
     const base = baseFor(kind);
     const fields = kindFields[kind];
     form.setValue('specs', fields ? seedSpecValues(fields, base) : {});
     form.setValue('specJson', JSON.stringify(base, null, 2));
   };
-  /** 제원 편집 — 스키마 모드 또는 JSON 폴백. 추가 다이얼로그와 카드가 같은 조각을 쓴다. */
+  /** Spec editor for card editing: schema fields, or JSON when the kind has no schema. */
   const specEditor = activeFields ? (
     <SchemaFields<FormValues>
       fields={activeFields}
@@ -538,7 +540,7 @@ export default function EquipmentsView() {
     </>
   );
 
-  /** 치수 W · D · H — 축마다 한 칸 + 단위 셀(규칙 25 · R4). 편집 중 격자 칸은 좁아 전폭 줄로 선다. */
+  /** Dimensions W, D, H: one field per axis plus a unit cell. The grid cells are too narrow while editing, so it is a full-width row. */
   const dimsEditor = (
     <Box sx={{ display: 'flex', gap: 1.5, maxWidth: 560 }}>
       {DIM_FIELDS.map((name) => (
@@ -617,7 +619,7 @@ export default function EquipmentsView() {
               </>
             }
             onAdd={canWrite && ready ? openCreate : undefined}
-            // 편집은 카드 안(헤더 「편집」) — 목록 행에는 삭제만.
+            // Editing happens in the card (header "Edit"); list rows only offer delete.
             onDelete={canWrite ? (id) => void edit.openDelete(id) : undefined}
             deleteBlockedReason={(row) =>
               row.is_system
@@ -661,7 +663,7 @@ export default function EquipmentsView() {
                   />
                 ) : undefined
               }
-              // 제조사 · 종류는 격자가 든다 — 머리에는 격자에 없는 「범용」 표식만.
+              // The grid shows manufacturer and kind; the header carries only the generic badge, which the grid lacks.
               titleAdornment={
                 selected.is_system ? (
                   <Chip variant="outlined" label={t('equipments.system.badge')} sx={{ borderStyle: 'dashed' }} />
@@ -719,7 +721,7 @@ export default function EquipmentsView() {
                   ) : undefined,
                 },
                 { label: t('equipments.detail.ports'), value: formatPortSummary(selected.ports, t) },
-                // 치수 · 제원은 격자 칸으로 읽는다 — 편집 중에는 아래 전폭 줄 · 제원 절이 같은 값을 든다.
+                // Dimensions and spec read as grid cells; while editing, the full-width row and spec section below hold them.
                 ...(editing ? [] : [{ label: t('equipments.detail.dims'), value: fmtDim(selected) }, ...selectedSpecs]),
                 { label: t('equipments.columns.createdAt'), value: formatDate(selected.created_at) },
                 { label: t('equipments.detail.updatedAt'), value: formatDate(selected.updated_at) },
@@ -732,8 +734,7 @@ export default function EquipmentsView() {
                       <Typography variant="subtitle2" sx={{ mb: 0.5 }}>
                         {t('equipments.detail.ports')}
                       </Typography>
-                      {/* 포트 수와 셀 구조는 **타입에서만** 바뀐다 — 기존 개체가 따라간다(ADR-066 결정 4).
-                          편집은 타입 추가와 같은 조각이다(디자인 🧭 2026-09-15 · 4차 M6). */}
+                      {/* The number of ports and the cell structure change only on the type; existing instances follow (ADR-066). */}
                       <Controller
                         name="ports"
                         control={form.control}
@@ -748,7 +749,7 @@ export default function EquipmentsView() {
                     </Stack>
                   </Stack>
                 ) : summarizeCellArray(selectedPorts).count > 0 ? (
-                  // 포트가 없으면 격자의 「포트 배열 —」가 말한다 — 빈 절을 세우지 않는다.
+                  // With no ports, the grid's port cell already says so; no empty section.
                   <Box>
                     <Typography variant="subtitle2" sx={{ mb: 0.5 }}>
                       {t('equipments.detail.ports')}
@@ -823,7 +824,7 @@ export default function EquipmentsView() {
 
       <CrudConfirmDeleteDialog edit={edit} />
 
-      {/* 좁은 창 = 속성 카드가 오른쪽 드로어(R6). 앱 바가 위라 그 높이만큼 비운다(PageGuide 와 같은 관용구). */}
+      {/* Narrow window: the properties card is a right drawer, offset by the app bar height. */}
       <Drawer
         anchor="right"
         open={asideAsDrawer && !!unitCard}

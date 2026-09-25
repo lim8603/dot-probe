@@ -1,12 +1,9 @@
 /**
- * 능력 목록(문자열 Chip) 공용 헬퍼 — 로봇 모델/인스턴스가 공유한다
- * (TASK-058D 리뷰: 뷰마다 복붙되던 `asStringArray` 추출).
+ * Helpers for capability lists (string chips) in forms.
  *
- * 서버의 `capabilities` / `capabilities_override` 는 `Value`(JSONB)라 폼이
- * 다루는 문자열 말고 다른 형태가 들어 있을 수 있다. 폼은 문자열만 편집하되,
- * **저장 시 비문자열 항목은 원본 그대로 보존**한다 — 이름만 고친 저장이
- * 구조화된 능력 데이터를 지우는 손상을 막는다(058C "미등록 타입 강제 변환
- * 제거"와 동일 원칙).
+ * The server's `capabilities` and `capabilities_override` are JSONB values and may hold shapes other
+ * than the strings the form edits. The form edits strings only, and saving keeps every non-string
+ * entry from the original, so a rename-only save never erases structured capability data.
  */
 
 import { useEffect, useState } from 'react';
@@ -17,11 +14,11 @@ import { normalizeChips } from '../../components/chips';
 type CapabilityEntry = { id: string; robot: boolean; equipment: boolean };
 
 /**
- * 카탈로그를 서버에서 받아 폼의 제안 목록으로 쓴다(ADR-038).
+ * Loads the capability catalogue from the server as the form's suggestions (ADR-038).
  *
- * 클라에 목록을 복제하면 어휘가 두 곳에 살게 되고, 그게 이 카탈로그가 없애려던
- * 드리프트다. 실패하면 빈 목록 — freeSolo 라 입력은 계속 가능하고, 서버가
- * 어차피 거절한다.
+ * Copying the list into the client would keep the vocabulary in two places, the drift the catalogue
+ * exists to remove. On failure the list is empty: input stays free-form and the server rejects
+ * unknown values anyway.
  */
 export function useCapabilityOptions(subject: 'robot' | 'equipment'): string[] {
   const [options, setOptions] = useState<string[]>([]);
@@ -42,15 +39,15 @@ export function useCapabilityOptions(subject: 'robot' | 'equipment'): string[] {
   return options;
 }
 
-/** 폼이 편집할 수 있는 문자열 항목만 추출한다(표시·편집용). */
+/** Returns only the string entries, the ones the form can show and edit. */
 export function asStringArray(value: unknown): string[] {
   return Array.isArray(value) ? value.filter((v): v is string => typeof v === 'string') : [];
 }
 
 /**
- * 저장용 병합 — 폼이 편집한 문자열 목록 + 원본의 비문자열 항목(보존).
+ * Merges for saving: the form's edited strings plus the original's non-string entries.
  *
- * 원본이 배열이 아니면(서버 계약상 비정상) 편집 결과만 쓴다.
+ * When the original is not an array (invalid under the server contract), only the edited list is used.
  */
 export function mergeCapabilities(original: unknown, edited: readonly string[]): string[] {
   const preserved = Array.isArray(original)

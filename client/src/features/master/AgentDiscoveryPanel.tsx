@@ -36,7 +36,7 @@ type UpsertSwInstance = components['schemas']['UpsertSwInstance'];
 type RobotInstance = components['schemas']['RobotInstance'];
 type Equipment = components['schemas']['Equipment'];
 
-/** 승인 폼이 든 것. 분류·개체·조직은 **호스트당 한 번** 정해진다. */
+/** What the approve form holds. Kind, entity and organization are decided once per host. */
 interface ApproveDraft {
   hostName: string;
   hostKind: SwHostKind;
@@ -45,43 +45,39 @@ interface ApproveDraft {
   organizationId: string | null;
   releaseId: string;
   /**
-   * 손으로 넣는 경로다 — 발견 응답이 없으니 **주소와 OS 를 사람이 준다.**
+   * Manual registration: there is no discovery reply, so a person supplies the address and OS.
    *
-   * 발견 승인과 폼이 거의 같아 한 벌로 두었다. 다른 것은 둘뿐이고(주소 · OS),
-   * 둘로 갈라 두면 *"이름은 프리필이고 고칠 수 있다"* 같은 규칙이 두 곳에서
-   * 따로 늙는다.
+   * Discovery approval and manual registration share one form because only the address and OS
+   * differ; two forms would let rules such as "the name is a prefill and stays editable" drift apart.
    */
   manual: boolean;
   hostAddress: string;
-  /** 수동 등록에서만 — 발견 경로는 후보가 알린 OS 로 원장이 집는다. */
+  /** Manual registration only; on the discovery path the ledger picks the build from the OS the candidate reported. */
   artifactId: string;
 }
 
 interface Props {
-  /** 목록 카드 머리 — 등록본 목록과 같은 제목 · 세그먼트 줄(부모가 한 벌로 만든다). */
+  /** List card header, the same title and segment row as the installed list (built once by the parent). */
   head: ReactNode;
-  /** 승인이 끝나 원장이 늘었다 — 등록본 목록을 다시 받는다. */
+  /** Approval added a ledger row; the parent reloads the installed list. */
   onApproved: () => void;
 }
 
 /**
- * agent 발견 · 승인 (TASK-160 슬라이스 2 · ADR-047).
+ * Agent discovery and approval. See ADR-047.
  *
- * 설치본 목록을 **손으로 만들지 않는다.** Solution 이 브로드캐스트·mDNS 로
- * 묻고, 각 호스트의 `probe-agent` 가 답한다. 목록에 없는 응답자가 여기 뜬다.
+ * The installation list is not built by hand. Solution asks over broadcast and mDNS, each host's
+ * `probe-agent` answers, and responders not yet in the ledger show up here.
  *
- * # 승인이 정하는 셋
+ * Approval decides three things:
  *
- * **이름** — agent 가 알린 OS 호스트명을 **프리필**로 채우고 사람이 고칠 수 있다.
- * 현장은 OS 세팅을 마친 SSD 를 통째로 복제해 여러 대를 만들기 때문에 **알려 오는
- * 이름이 전부 같을 수 있고**(Master #146), 갈라 줄 자리가 여기뿐이다 — agent 는
- * 백그라운드 서비스라 설치 시점에 물을 창이 없다. 고쳐도 원장은 안 깨진다:
- * 대조 열쇠는 이름이 아니라 `agent_id` 다(0032).
- *
- * **분류와 개체** — 호스트의 성질이라 한 번만 묻는다. 설치할 때마다 되묻지 않는다.
- *
- * **조직** — 소유자다. 호스트 하나에 한 번 붙고 같은 호스트의 다른 설치본이
- * 상속한다(ADR-030 Amendment 1).
+ * - Name: prefilled from the OS host name the agent reports, and editable. Sites clone a fully set
+ *   up SSD to build many machines, so every reported name can be identical, and this is the only
+ *   place to tell them apart (the agent is a background service with no UI at install time).
+ *   Renaming does not break the ledger, which matches on `agent_id`, not the name.
+ * - Kind and entity: properties of the host, asked once rather than on every install.
+ * - Organization: the owner. It is set once per host and inherited by the host's other
+ *   installations (ADR-030).
  */
 export default function AgentDiscoveryPanel({ head, onApproved }: Props) {
   const { t } = useTranslation('solution');
@@ -95,34 +91,34 @@ export default function AgentDiscoveryPanel({ head, onApproved }: Props) {
   const [approving, setApproving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  /** `probe-agent` 계열의 릴리즈 — 승인이 *"이 호스트에 깔린 판"* 을 고른다. */
+  /** Releases offered as the build installed on this host (every package, newest first). */
   const [agentReleases, setAgentReleases] = useState<SwRelease[]>([]);
   const [robots, setRobots] = useState<RobotInstance[]>([]);
   const [equipments, setEquipments] = useState<Equipment[]>([]);
-  /** 수동 등록에서만 — 고른 버전이 든 OS 빌드들. 원장은 아티팩트를 가리킨다(§D2). */
+  /** Manual registration only: the OS builds of the chosen release. The ledger points at an artifact. */
   const [builds, setBuilds] = useState<SwReleaseDetail['artifacts']>([]);
   /**
-   * 원장의 **감독자 행들** — 재바인딩이 고를 후보다 (TASK-167 ②).
+   * Supervisor rows in the ledger, the candidates for rebinding.
    *
-   * 서버 목록에 *"감독자만"* 필터가 없어 받아서 거른다. `agent_id` 를 든 행이
-   * 감독자이고, 그것이 재바인딩이 정체를 옮겨 붙일 수 있는 유일한 자리다(0032).
+   * The server list has no supervisor-only filter, so rows are filtered here. A row carrying
+   * `agent_id` is a supervisor, the only kind of row a rebind can move an identity onto.
    */
   const [agentRows, setAgentRows] = useState<SwInstance[]>([]);
-  /** 재바인딩 모드에서 고른 행. `null` 이면 새로 등록하는 중이다. */
+  /** Row chosen in rebind mode; `null` while registering a new row. */
   const [rebindTo, setRebindTo] = useState<string | null>(null);
   /**
-   * 고른 후보가 **무슨 기계인가** (TASK-167 ③, B44).
+   * Hardware facts of the chosen candidate.
    *
-   * 스캔이 아니라 여기서 당기는 이유 둘 — 발견 응답은 **인증 전 브로드캐스트**라
-   * hw 사양을 실으면 정찰 정보를 방송하는 것이 되고, 200대 현장에서 스캔 한 번이
-   * 200 왕복이 된다. 사람이 하나를 고른 순간이 물어볼 순간이다.
+   * Pulled on selection rather than during the scan for two reasons: discovery replies are
+   * unauthenticated broadcasts, so carrying hardware specs would broadcast reconnaissance data, and on
+   * a 200-host site one scan would cost 200 round trips. The moment a person picks one is the moment to ask.
    */
   const [hostInfo, setHostInfo] = useState<CandidateHostInfo | null>(null);
   /**
-   * *"이 후보가 저 행일 수 있다"* — 서버가 지문을 대조해 준 제안 (TASK-167 ③-b).
+   * Server suggestions that this candidate may be an existing row, from fingerprint matching.
    *
-   * **비어 있는 것이 정상이다** — 처음 보는 기계이거나, 원장에 아직 지문이 적힌
-   * 호스트가 없거나. 제안은 순위를 정할 뿐 **잇는 것은 사람**이다.
+   * Empty is normal: a machine never seen before, or no ledger host has a fingerprint yet.
+   * Suggestions only rank rows; a person makes the link.
    */
   const [matches, setMatches] = useState<HostMatch[]>([]);
   const [hostInfoError, setHostInfoError] = useState<string | null>(null);
@@ -136,7 +132,7 @@ export default function AgentDiscoveryPanel({ head, onApproved }: Props) {
 
   useEffect(() => {
     loadCandidates();
-    // 승인 폼이 고를 것들. 목록이 길어질 화면이 아니라 한 번에 받는다.
+    // Choices for the approve form. These lists stay short, so one page each is enough.
     void apiClient
       .get<Paged<SwRelease>>(
         `/sw-releases${buildPageQuery({ page: 0, pageSize: 100, sort: 'created_at:desc', filters: {} })}`,
@@ -173,8 +169,8 @@ export default function AgentDiscoveryPanel({ head, onApproved }: Props) {
       .finally(() => setScanning(false));
   }
 
-  // 버전이 바뀌면 옛 빌드 목록은 **렌더 중에** 버린다 — effect 안에서 비우면
-  // 한 프레임 동안 다른 버전의 OS 가 열려 있다.
+  // Drop the previous release's builds during render; clearing them in an effect would leave
+  // another release's OS list open for one frame.
   const buildsOf = draft?.manual ? draft.releaseId : '';
   const [loadedBuildsOf, setLoadedBuildsOf] = useState(buildsOf);
   if (loadedBuildsOf !== buildsOf) {
@@ -206,8 +202,8 @@ export default function AgentDiscoveryPanel({ head, onApproved }: Props) {
 
   const selected = shown.find((c) => c.agent_id === selectedId) ?? null;
 
-  // 고른 후보에게 *"무슨 기계인가"* 를 묻는다. 복제분은 묻지 않는다 — 어느
-  // 기계가 답한 것인지 알 수 없어 그 답이 지문 구실을 못 한다.
+  // Ask the chosen candidate for its hardware facts. Cloned candidates are skipped: it is unknown
+  // which machine answered, so the reply cannot serve as a fingerprint.
   const askedOf = selected && selected.clone_addresses.length === 0 ? selected.agent_id : '';
   const [loadedInfoOf, setLoadedInfoOf] = useState(askedOf);
   if (loadedInfoOf !== askedOf) {
@@ -227,13 +223,13 @@ export default function AgentDiscoveryPanel({ head, onApproved }: Props) {
         if (cancelled) return;
         setHostInfo(report.info);
         setMatches(report.matches);
-        // 닮은 행이 있으면 **재바인딩 쪽을 미리 열어 준다.** 새로 세우는 것이
-        // 기본이지만, 서버가 짚어 준 순간에는 그 판단이 먼저 보여야 한다.
+        // Open the rebind side when the server suggests a match. A new row is the default, but a
+        // server suggestion should be seen first.
         if (report.matches.length > 0) setRebindTo(report.matches[0].instance_id);
       })
       .catch((e: Error) => {
-        // 못 물어본 것은 **결함이 아니다** — 스캔 뒤 꺼졌을 수 있다. 그래도
-        // 승인은 막지 않는다: 사양은 판단을 돕는 값이지 관문이 아니다.
+        // A failed query is not a defect (the host may have gone down after the scan) and does not
+        // block approval: specs inform the decision, they do not gate it.
         if (!cancelled) setHostInfoError(e.message);
       });
     return () => {
@@ -243,7 +239,7 @@ export default function AgentDiscoveryPanel({ head, onApproved }: Props) {
 
   const emptyDraft = (hostName: string, manual: boolean): ApproveDraft => ({
     hostName,
-    // 이름이 `r-12` 꼴이면 로봇으로 짐작해 준다. 짐작일 뿐이라 사람이 바꾼다.
+    // A name like `r-12` is guessed to be a robot; it is only a guess the person can change.
     hostKind: /^r-?\d/i.test(hostName) ? 'Robot' : 'Server',
     robotInstanceId: '',
     equipmentId: '',
@@ -258,7 +254,7 @@ export default function AgentDiscoveryPanel({ head, onApproved }: Props) {
     setSelectedId(candidate.agent_id);
     setError(null);
     setRebindTo(null);
-    // 프리필 — 복제 이미지로 만든 기계들은 이 값이 같을 수 있다(Master #146).
+    // Prefill; machines built from a cloned image may all report the same name.
     setDraft(emptyDraft(candidate.host_name, false));
   }
 
@@ -269,7 +265,7 @@ export default function AgentDiscoveryPanel({ head, onApproved }: Props) {
     setDraft(emptyDraft('', true));
   }
 
-  /** `POST …/rebind` — *"이 후보는 원장의 저 행이다"* (TASK-167 ②). */
+  /** `POST …/rebind`: this candidate is that existing ledger row. */
   function rebind() {
     if (!selected || !rebindTo) return;
     setApproving(true);
@@ -300,16 +296,16 @@ export default function AgentDiscoveryPanel({ head, onApproved }: Props) {
     const robotId = draft.hostKind === 'Robot' ? draft.robotInstanceId || null : null;
     const equipmentId = draft.hostKind === 'Equipment' ? draft.equipmentId || null : null;
 
-    // 수동 등록은 승인 경로를 못 탄다 — **승인할 후보가 없다.** 원장에 행을
-    // 직접 세우고, `agent_id` 가 비어 있으므로 그 행은 원격 조작이 열리지
-    // 않는다(서버가 409 로 말한다). 그것이 이 행의 사실이지 결함이 아니다.
+    // Manual registration cannot use the approve path because there is no candidate. The row is
+    // created directly with an empty `agent_id`, so remote operations stay closed for it (the server
+    // answers 409). That is a fact of the row, not a defect.
     const request = draft.manual
       ? apiClient.post('/sw-instances', {
           artifact_id: draft.artifactId,
           host_name: draft.hostName.trim(),
           host_address: draft.hostAddress.trim() || null,
           host_kind: draft.hostKind,
-          // 가리킬 agent 가 없으니 **조직을 직접 든다** (ADR-030 Amendment 1 예외).
+          // No agent to inherit from, so the row carries the organization itself (exception in ADR-030).
           organization_id: draft.organizationId,
           robot_instance_id: robotId,
           equipment_id: equipmentId,
@@ -339,7 +335,7 @@ export default function AgentDiscoveryPanel({ head, onApproved }: Props) {
     (draft.manual ? !!draft.artifactId : !!draft.releaseId && !!selected) &&
     (!needsEntity || (draft.hostKind === 'Robot' ? !!draft.robotInstanceId : !!draft.equipmentId));
 
-  // 등록본과 같은 틀 — 왼쪽 목록 카드(머리 = 세그먼트) · 오른쪽 상세 카드(고르기 전엔 빈 상태).
+  // Same frame as the installed list: list card on the left (segment header), detail card on the right (empty until a pick).
   return (
     <MasterDetailLayout
       placeholder={{
@@ -397,12 +393,14 @@ export default function AgentDiscoveryPanel({ head, onApproved }: Props) {
                             : 'software.discovery.unregistered',
                         )}
                       />
-                      {/* 어느 갈래로 보였는가 — *"mDNS 로만 보인다"* 는 브로드캐스트가
-                          막혔다는 뜻이고, 그 반대는 멀티캐스트가 막혔다는 뜻이다. */}
+                      {/*
+                       * Which channel saw it: seen only over mDNS means broadcast is blocked, and the reverse means
+                       * multicast is blocked.
+                       */}
                       {candidate.via.map((via) => (
                         <Chip key={via} variant="outlined" label={via} />
                       ))}
-                      {/* 같은 id 가 여러 주소에서 답했다 — SSD 를 복제해 만든 기계들이다. */}
+                      {/* The same id answered from several addresses: machines cloned from one SSD. */}
                       {candidate.clone_addresses.length > 0 && (
                         <Chip
                           color="warning"
@@ -426,8 +424,10 @@ export default function AgentDiscoveryPanel({ head, onApproved }: Props) {
               </Stack>
             )}
 
-            {/* 브로드캐스트는 서브넷을 못 넘고 멀티캐스트가 막힌 현장도 있다 —
-                주소를 아는 호스트는 여기서 손으로 세운다 (ADR-047 §1). */}
+            {/*
+             * Broadcast does not cross subnets and some sites block multicast, so hosts with a known
+             * address are registered by hand here (ADR-047).
+             */}
             <Box
               component="button"
               type="button"
@@ -458,9 +458,9 @@ export default function AgentDiscoveryPanel({ head, onApproved }: Props) {
         draft ? (
           <Box sx={{ flex: 1, minHeight: 0, overflowY: 'auto', p: 2.5 }}>
             {selected && selected.clone_addresses.length > 0 ? (
-              // **복제분은 승인 폼을 열지 않는다.** 서버도 409 로 거절하지만, 폼을 채우게
-              // 두었다가 마지막에 막으면 운영자는 자기가 뭘 잘못했는지 모른다. 여기서
-              // 말하는 것은 진단과 **고치는 법**이다 — 새 코드가 필요 없는 일이다.
+              // Cloned candidates never open the approve form. The server rejects them with 409 too, but
+              // blocking only at the end would leave the operator unsure what went wrong, so this states the
+              // diagnosis and how to fix it.
               <Stack spacing={1.5}>
                 <Alert severity="warning" variant="outlined" sx={{ fontSize: fs.body }}>
                   {t('software.discovery.clonedTitle')}
@@ -505,8 +505,7 @@ export default function AgentDiscoveryPanel({ head, onApproved }: Props) {
                   </Alert>
                 )}
 
-                {/* **이 호스트가 무슨 기계인가** (TASK-167 ③). 승인은 이 값을
-                    요구하지 않는다 — 사람의 판단을 돕는 값이지 관문이 아니다. */}
+                {/* Hardware facts of this host. Approval does not require them; they inform the decision. */}
                 {!draft.manual && (hostInfo || hostInfoError) && (
                   <Box
                     sx={{
@@ -535,7 +534,7 @@ export default function AgentDiscoveryPanel({ head, onApproved }: Props) {
                           }}
                         >
                           {[
-                            // arch 를 맨 앞에 둔다 — 유일하게 **설치를 가르는** 값이다.
+                            // Arch first: it is the only value that decides which build installs.
                             [t('software.discovery.arch'), `${hostInfo.os} · ${hostInfo.arch}`],
                             [t('software.discovery.osName'), hostInfo.os_name || hostInfo.os_version],
                             [t('software.discovery.cpu'), hostInfo.cpu_model],
@@ -576,10 +575,11 @@ export default function AgentDiscoveryPanel({ head, onApproved }: Props) {
                   </Box>
                 )}
 
-                {/* **새로 세울 것인가, 옛 행에 이을 것인가.** 정체 파일을 잃은 호스트는
-                    같은 기계인데 새 id 로 답한다 — 새로 승인하면 옛 행은 막다른 길로
-                    남고(영영 `Unreachable` · 딸린 설치본이 죽고 · FK 로 못 지운다),
-                    딸린 설치본도 안 옮겨진다 (TASK-167 ②). */}
+                {/*
+                 * New row or rebind to an existing one. A host that lost its identity file answers with a new
+                 * id although it is the same machine. Approving it as new leaves the old row a dead end (forever
+                 * `Unreachable`, its installations stranded, undeletable because of foreign keys).
+                 */}
                 {!draft.manual && (
                   <Box>
                     <Typography
@@ -613,8 +613,10 @@ export default function AgentDiscoveryPanel({ head, onApproved }: Props) {
 
                 {rebindTo !== null ? (
                   <>
-                    {/* **서버가 지문으로 짚어 준 행.** 근거를 함께 보여 준다 — 점수만
-                        보이면 사람은 그것을 믿을지 말지 판단할 재료가 없다. */}
+                    {/*
+                     * Row the server matched by fingerprint, shown with its reasons: a bare score gives a person
+                     * nothing to judge whether to trust it.
+                     */}
                     {matches.length > 0 && (
                       <Alert severity="info" variant="outlined" sx={{ fontSize: fs.body }}>
                         {t('software.discovery.matchFound', {
@@ -639,11 +641,10 @@ export default function AgentDiscoveryPanel({ head, onApproved }: Props) {
                       onChange={(e) => setRebindTo(e.target.value)}
                     >
                       {agentRows
-                        // OS 가 다르면 정체를 잃은 것이 아니라 **다른 기계**다 — 서버도
-                        // 같은 이유로 거절하므로 고를 수 있게 두지 않는다.
+                        // A different OS means a different machine, not a lost identity. The server rejects it for the
+                        // same reason, so it is not offered.
                         .filter((row) => row.os === selected?.os)
-                        // 제안된 행을 **위로**. 200대 현장에서 목록을 눈으로 훑게 하지
-                        // 않는 것이 ③ 전체의 요점이다.
+                        // Suggested rows first, so a 200-host site never has to scan the list by eye.
                         .sort((a, b) => {
                           const rank = (id: string) => {
                             const at = matches.findIndex((m) => m.instance_id === id);
@@ -778,8 +779,10 @@ export default function AgentDiscoveryPanel({ head, onApproved }: Props) {
                         </MenuItem>
                       ))}
                     </TextField>
-                    {/* 발견 경로는 후보가 알린 OS 로 원장이 빌드를 집는다 — 손으로 세우는
-                    행에는 그 신고가 없으므로 여기서 OS 를 고른다. */}
+                    {/*
+                     * The discovery path lets the ledger pick the build from the OS the candidate reported; a
+                     * manual row has no such report, so the OS is chosen here.
+                     */}
                     {draft.manual && (
                       <TextField
                         select

@@ -47,55 +47,55 @@ type MapVersionJob = components['schemas']['MapVersionJob'];
 type LayerSemantic = components['schemas']['LayerSemantic'];
 
 /**
- * 생성 단계 체크리스트 — **서버가 보고하는 단계**에 대응한다(ADR-028 §7).
+ * Generate-step checklist, one item per stage the server reports (ADR-028).
  *
- * `convert` 는 요청 안에서 이미 끝난 몫(파싱·매핑 해석·해시)이라 작업이 생긴
- * 시점에 완료다. 나머지 둘은 작업의 `rendering` / `storing` 을 그대로 비춘다 —
- * 경과 시간으로 추정하지 않는다.
+ * `convert` (parsing, mapping resolution, hashing) finishes inside the request, so it is done as
+ * soon as the job exists. The other two mirror the job's `rendering` and `storing` status; nothing
+ * is estimated from elapsed time.
  */
 const GENERATE_TASKS = ['convert', 'tiles', 'store'] as const;
 
-/** 작업 상태 → 지금 진행 중인 체크리스트 항목의 인덱스. */
+/** Job status to the index of the checklist item in progress. */
 const STAGE_INDEX: Record<string, number> = {
   rendering: 1,
   storing: 2,
   completed: GENERATE_TASKS.length,
 };
 
-/** 서버 `MAX_UPLOAD_BYTES` (64 MiB) — multipart 오버헤드 몫을 빼 경계 413 을 피한다. */
+/** Server `MAX_UPLOAD_BYTES` (64 MiB) minus room for multipart overhead, so a file at the limit does not hit 413. */
 const MAX_FILE_BYTES = 64 * 1024 * 1024 - 64 * 1024;
 
 const STEPS = ['upload', 'mapping', 'crs', 'generate'] as const;
 type Step = (typeof STEPS)[number];
-/** 「+ 추가」가 파일을 이미 스테이징해 넘겼을 때 — 업로드 단계가 없다. */
+/** Steps when "+ Add" already staged the file: no upload step. */
 const STAGED_STEPS = ['mapping', 'crs', 'generate'] as const satisfies readonly Step[];
 const STAGED_RASTER_STEPS = ['crs', 'generate'] as const satisfies readonly Step[];
 
 /**
- * 래스터(PNG)는 **레이어 매핑 단계가 없다** — 이미지 한 장에는 분류할 레이어가
- * 없으므로(서버도 빈 `layer_mapping` 만 받는다) 아무것도 못 하는 단계를 남기지
- * 않고 건너뛴다. 도면 미리보기는 좌표계 단계에도 선다.
+ * Raster (PNG) imports skip layer mapping: a single image has no layers to classify (the
+ * server accepts only an empty `layer_mapping`), so the step would have nothing to do. The drawing
+ * preview also shows on the coordinate-system step.
  */
 const RASTER_STEPS = ['upload', 'crs', 'generate'] as const satisfies readonly Step[];
 
 const SEMANTICS: LayerSemantic[] = ['structure', 'drawing', 'excluded'];
 
-/** 시안의 3색 문법 — 벽=primary, 도면=secondary, 제외=중립. */
+/** Three-color scheme: structure = primary, drawing = secondary, excluded = neutral. */
 const SEMANTIC_COLOR: Record<LayerSemantic, 'primary' | 'secondary' | 'default'> = {
   structure: 'primary',
   drawing: 'secondary',
   excluded: 'default',
 };
 
-/** 오른쪽 미리보기 칸 폭 — 매핑 · 좌표계 두 단계가 같은 자리에 같은 그림을 둔다. */
+/** Width of the preview column on the right; mapping and coordinate-system steps show the same image in the same place. */
 const ASIDE_WIDTH = 400;
 
 /**
- * 스테이징된 도면의 개요 이미지. 발행에 쓰는 것과 **같은 래스터라이저의 z0
- * 타일**이라, 매핑을 정하는 동안 보는 것이 플레이스홀더가 아니라 실제 도면이다.
+ * Overview image of the staged drawing. It is the z0 tile from the same rasterizer publishing
+ * uses, so what the user sees while mapping is the real drawing, not a placeholder.
  *
- * 타일과 같은 이유로 인증 뒤에 있어 `<img src>` 로 직접 못 받는다 — blob 으로
- * 받아 objectURL 로 넘기고, 언마운트 시 회수한다.
+ * Like tiles, it sits behind authentication and cannot load through `<img src>`; it is fetched as a
+ * blob, handed over as an object URL and revoked on unmount.
  */
 function DrawingPreview({ importId, caption }: { importId: string; caption: string }) {
   const [url, setUrl] = useState<string | null>(null);
@@ -111,7 +111,7 @@ function DrawingPreview({ importId, caption }: { importId: string; caption: stri
         setUrl(objectUrl);
       })
       .catch(() => {
-        /* 미리보기는 부가 정보다 — 실패해도 매핑을 막지 않는다. */
+        /* The preview is optional; a failure does not block mapping. */
       });
     return () => {
       cancelled = true;
@@ -142,7 +142,7 @@ function DrawingPreview({ importId, caption }: { importId: string; caption: stri
             sx={{
               maxWidth: '100%',
               maxHeight: '100%',
-              // 타일과 같은 이유로 어두운 테마에서는 한 벌을 반전해 읽는다.
+              // Inverted in the dark theme, as the map tiles are.
               filter: (theme) =>
                 theme.palette.mode === 'dark' ? 'invert(1) hue-rotate(180deg)' : 'none',
             }}
@@ -158,7 +158,7 @@ function DrawingPreview({ importId, caption }: { importId: string; caption: stri
   );
 }
 
-/** DXF `$INSUNITS` 가 없을 때 고를 수 있는 환산 프리셋. */
+/** Unit presets offered when the DXF has no `$INSUNITS`. */
 const UNIT_PRESETS = [
   { key: 'mm', scale: 0.001 },
   { key: 'cm', scale: 0.01 },
@@ -167,9 +167,9 @@ const UNIT_PRESETS = [
   { key: 'ft', scale: 0.3048 },
 ] as const;
 
-/** 좌표계 칸은 적는 동안 글자로 든다 — 「0.」 · 「-」 를 치는 순간 지워지지 않게. */
+/** Coordinate-system fields hold text while typing, so entering "0." or "-" is not wiped. */
 interface CrsForm {
-  /** 「직접 입력」을 골랐는가 — 프리셋과 같은 값을 적어도 칸이 사라지지 않는다. */
+  /** "Custom" was chosen; the field stays even when the typed value matches a preset. */
   custom: boolean;
   unitScale: string;
   originX: string;
@@ -179,7 +179,7 @@ interface CrsForm {
 
 function crsFrom(source: ImportAnalysis | null): CrsForm {
   return {
-    // 이미지는 단위를 모른다 — 축척은 늘 사람이 적는다(픽셀당 미터).
+    // An image has no unit, so the scale (metres per pixel) is always typed by the user.
     custom: source?.source_format === 'PNG',
     unitScale: String(source?.detected_unit_scale ?? 1),
     originX: '0',
@@ -195,36 +195,37 @@ function parseNumber(text: string): number | null {
 }
 
 export interface BackgroundImportWizardProps {
-  /** 새 버전을 받을 배경 — 위저드는 **새 버전 전용**이다(새 배경은 「+ 추가」가 만든다). */
+  /** Background that receives the new version. The wizard only adds versions; new backgrounds come from "+ Add". */
   mapId: string;
   mapName: string;
-  /** 발행하면 서는 버전 번호 — 머리 띠가 말한다. */
+  /** Version number the publish creates, shown in the header strip. */
   nextVersionNo: number;
   onClose: () => void;
-  /** 발행 성공 직후 — 목록/계보 새로고침용. */
+  /** Called right after a successful publish so the list and lineage refresh. */
   onPublished: (version: MapVersion) => void;
-  /** 완료 화면의 "배경 목록에서 보기" — 닫고 방금 발행한 배경을 선택한다. */
+  /** "View in background list" on the done screen: closes and selects the background just published. */
   onBrowseList: () => void;
   /**
-   * 「+ 추가」 다이얼로그가 배경을 만들고 파일을 스테이징한 채 넘긴 것 — 업로드 단계를
-   * 건너뛰고 레이어 매핑(래스터는 좌표계)부터 연다(시안 `MapMasterDetail` #191).
+   * File already staged by the "+ Add" dialog after it created the background. The upload step is
+   * skipped and the wizard opens at layer mapping (coordinate system for rasters).
    */
   initialStaged?: { file: File; analysis: ImportAnalysis } | null;
 }
 
 /**
- * 배경 임포트 위저드 (ADR-028, TASK-059B 스트림 B · 시안 `BackgroundImportWizard`).
+ * Background import wizard. See ADR-028.
  *
- * **배경 페이지를 교체하는 전면 화면**이다(규칙 10 · 11) — 머리 띠(닫기 · 대상) · 단계 · 본문 ·
- * 바닥 푸터가 서 있고 본문만 바뀐다. 단계마다 높이가 들썩이지 않고, 레이어 표는 본문 안에서
- * 스크롤한다. 배경 편집기와 같은 머리 띠 관용구다.
+ * A full-page screen that replaces the background page: the header strip (close, target), steps
+ * and footer stay put and only the body changes, so the height does not jump between steps and the
+ * layer table scrolls inside the body. Same header strip as the background editor.
  *
- * 4단계: 파일 업로드 → 레이어 매핑 → 좌표계 → 생성. 서버 계약은 2-스텝이다(ADR-028):
- * 업로드는 스테이징 + 레이어 인벤토리만 돌려주고(행 생성 없음), 발행이 재파싱·렌더·해시를
- * 수행한다. 그래서 ①~③은 순수 입력 수집이고 부수효과는 ④에서 한 번만 일어난다.
+ * Steps: upload, layer mapping, coordinate system, generate (upload is skipped when the file comes
+ * staged, mapping for rasters). The server contract has two calls: upload returns the staging and
+ * layer inventory without creating rows, and publish re-parses, renders and hashes. The earlier
+ * steps only collect input; side effects happen once, in the generate step.
  *
- * **진행 표시(#108, ADR-028 §7)**: 발행 요청은 `202` + 작업 리소스를 즉시 돌려주고,
- * 위저드가 그 작업을 폴링한다. 체크리스트는 서버가 보고한 단계를 그대로 비춘다.
+ * Progress: publish answers `202` with a job resource right away and the wizard polls it. The
+ * checklist mirrors the stage the server reports.
  */
 export default function BackgroundImportWizard({
   mapId,
@@ -263,9 +264,9 @@ export default function BackgroundImportWizard({
   const [phase, setPhase] = useState<'idle' | 'running' | 'done' | 'failed'>('idle');
   const [published, setPublished] = useState<MapVersion | null>(null);
   const [failure, setFailure] = useState<string | null>(null);
-  /** 서버가 마지막으로 보고한 작업 단계 — 체크리스트의 유일한 근거. */
+  /** Last job stage reported by the server; the checklist's only source. */
   const [jobStatus, setJobStatus] = useState<string | null>(null);
-  /** 언마운트 후에도 폴링이 계속 도는 것을 막는다. */
+  /** Stops polling after unmount. */
   const alive = useRef(true);
   useEffect(() => {
     alive.current = true;
@@ -298,8 +299,8 @@ export default function BackgroundImportWizard({
         body.set('file', picked);
         const next = await apiClient.postForm<ImportAnalysis>('/map-imports', body);
         setAnalysis(next);
-        // 미매핑 기본값은 서버와 같은 값(도면)에서 출발한다 — 벽으로 조용히
-        // 승격되는 일이 없어야 한다(ADR-028 §5).
+        // Start from the server's suggestion, which leaves unrecognized layers as drawing, so nothing is
+        // silently promoted to structure (ADR-028).
         setSemantics(Object.fromEntries(next.layers.map((layer) => [layer.name, layer.suggested_semantic])));
         setCrs(crsFrom(next));
       } catch (error) {
@@ -320,10 +321,10 @@ export default function BackgroundImportWizard({
   }, [semantics]);
 
   /**
-   * 현장 범위 미리보기 — 원본 바운딩 박스에 좌표계를 적용한 값.
+   * Site extent preview: the source bounding box with the coordinate system applied.
    *
-   * 발행되는 실제 범위는 **서버가** 제외 레이어를 뺀 기하로 산출한다(ADR-028 §6) —
-   * 제외 레이어가 가장자리에 있으면 이 값보다 작아질 수 있다(툴팁이 말한다).
+   * The published extent is computed by the server from the geometry minus excluded layers
+   * (ADR-028), so it can be smaller when an excluded layer sits at the edge (the tooltip says so).
    */
   const previewExtent = useMemo(() => {
     if (!analysis || unitScale === null || originX === null || originY === null) return null;
@@ -337,15 +338,15 @@ export default function BackgroundImportWizard({
   }, [analysis, unitScale, originX, originY, crs.yAxisDown]);
 
   const canLeaveUpload = !!analysis && !staging;
-  // 벡터는 반입할 기하가 남아 있어야 하고, 래스터는 이미지 자체가 기하다 —
-  // 남는 조건은 축척뿐(이미지는 자기 크기를 말해주지 않는다).
+  // A vector import needs some geometry left to bring in; for a raster the image itself is the
+  // geometry, so only the scale remains (an image does not know its own size).
   const crsValid = unitScale !== null && unitScale > 0 && originX !== null && originY !== null;
   const canPublish = crsValid && (isRaster || counts.structure + counts.drawing > 0);
 
   const applyBulk = (semantic: LayerSemantic) => {
     setBulkAnchor(null);
-    // '나머지' = **미매핑 레이어만**(#102 확정) — 이미 지정한 매핑을 조용히
-    // 되돌리지 않는다. 여기서 미매핑 = 아직 기본값(도면) 그대로인 레이어.
+    // "The rest" means layers still at their suggested semantic; mappings the user already changed
+    // are not silently overwritten.
     setSemantics((prev) => {
       const next = { ...prev };
       for (const layer of analysis?.layers ?? []) {
@@ -374,7 +375,7 @@ export default function BackgroundImportWizard({
         },
       });
       setJobStatus(job.status);
-      // 실패는 서버가 작업에 적어 둔 사유를 그대로 올린다 — 렌더 중 터진 일에는 응답할 요청이 없다.
+      // Failures surface the reason the server stored on the job; a render that fails has no request left to answer.
       const version = await awaitMapVersionJob(mapId, job, {
         onStatus: setJobStatus,
         isAlive: () => alive.current,
@@ -393,8 +394,8 @@ export default function BackgroundImportWizard({
   };
 
   /**
-   * 체크리스트 한 항목의 상태 — 서버 단계보다 앞선 항목은 완료, 그 항목은 진행
-   * (실패면 실패), 뒤는 대기. 작업이 생기기 전에 실패하면 첫 항목에 실패를 세운다.
+   * State of one checklist item: items before the server stage are done, the stage item is
+   * active (or failed), later items wait. A failure before the job exists marks the first item failed.
    */
   const taskState = (index: number): 'done' | 'active' | 'failed' | 'waiting' => {
     if (phase === 'done') return 'done';
@@ -440,7 +441,7 @@ export default function BackgroundImportWizard({
         bgcolor: 'background.paper',
       }}
     >
-      {/* 머리 띠 — 편집기와 같은 관용구: 닫기 · 제목 · 대상. 생성 중에는 닫을 수 없다. */}
+      {/* Header strip, as in the editor: close, title, target. Closing is disabled while generating. */}
       <Stack
         direction="row"
         alignItems="center"
@@ -474,7 +475,7 @@ export default function BackgroundImportWizard({
         {step === 'upload' && (
           <Scroll>
             <Stack spacing={2} sx={{ maxWidth: 720, mx: 'auto' }}>
-              {/* 포맷은 고르는 것이 아니라 올린 파일이 정한다 — 서버가 바이트로 판별하고, 파일 줄의 칩이 그 결과다. */}
+              {/* The format is not chosen: the server detects it from the bytes and the chip on the file row shows the result. */}
               <FilePickField
                 label={t('backgrounds.add.file')}
                 required
@@ -504,8 +505,10 @@ export default function BackgroundImportWizard({
                   />
                 ))}
                 <Box sx={{ flex: 1 }} />
-                {/* 시안은 단일 버튼("나머지 모두 도면으로")이지만, 나머지 두 구분도 같은 규칙으로
-                    필요해 메뉴로 연다. 무엇이 「나머지」인지는 툴팁이 말한다. */}
+                {/*
+                 * The mockup has a single "all remaining to drawing" button; the other two semantics need the
+                 * same rule, so it opens a menu. The tooltip says what "remaining" means.
+                 */}
                 <Tooltip title={t('backgrounds.import.mapping.bulkScope')}>
                   <Button variant="outlined" color="inherit" endIcon={<ExpandMoreIcon />} onClick={(e) => setBulkAnchor(e.currentTarget)}>
                     {t('backgrounds.import.mapping.bulkTo', { semantic: t('backgrounds.import.semantics.drawing') })}
@@ -520,7 +523,7 @@ export default function BackgroundImportWizard({
                 </Menu>
               </Stack>
 
-              {/* 레이어 표는 본문 안에서 스크롤한다 — 머리 줄은 서 있다. */}
+              {/* The layer table scrolls inside the body under a sticky header. */}
               <Box sx={{ flex: 1, minHeight: 0, overflow: 'auto', border: 1, borderColor: 'divider', borderRadius: 1.5 }}>
                 <Table stickyHeader>
                   <TableHead>
@@ -543,7 +546,7 @@ export default function BackgroundImportWizard({
                             {layer.entity_count}
                           </TableCell>
                           <TableCell>
-                            {/* DXF 레이어 색 — 같은 이름 계열 레이어를 눈으로 가른다. */}
+                            {/* DXF layer color, to tell related layers apart by eye. */}
                             <Box
                               aria-hidden
                               sx={{
@@ -602,11 +605,11 @@ export default function BackgroundImportWizard({
 
         {step === 'crs' && (
           <Stack direction="row" spacing={3} sx={{ flex: 1, minHeight: 0, p: 3, overflow: 'auto' }}>
-            {/* 입력 칸은 640 까지 — 미리보기는 매핑 단계와 같은 오른쪽 자리에 선다. */}
+            {/* Inputs up to 640 px wide; the preview sits on the right, as on the mapping step. */}
             <Stack spacing={2} sx={{ flex: 1, minWidth: 0, '& > *': { maxWidth: 640 } }}>
               {isRaster && <Alert severity="info">{t('backgrounds.import.crs.rasterNotice')}</Alert>}
               <Box sx={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 2, alignItems: 'start' }}>
-                {/* 단위 = 콤보 하나 + 「직접 입력」 탈출구(규칙 23) — 칸은 그것을 고를 때만 선다(규칙 24). */}
+                {/* Unit: one combo plus a "custom" escape; the number field appears only when custom is chosen. */}
                 <TextField
                   select
                   fullWidth
@@ -678,7 +681,7 @@ export default function BackgroundImportWizard({
                   justifyContent="space-between"
                   sx={{ p: 1.5, border: 1, borderColor: 'divider', borderRadius: 1.5, bgcolor: 'probe.bgSubtle' }}
                 >
-                  {/* 미리보기인 까닭(서버가 제외 레이어를 빼고 다시 잰다)은 툴팁이 든다(규칙 4). */}
+                  {/* The tooltip explains why this is a preview (the server re-measures without excluded layers). */}
                   <Tooltip title={t('backgrounds.import.crs.extentPreviewNote')}>
                     <Typography variant="caption" fontWeight={600} color="text.secondary" sx={{ cursor: 'help' }}>
                       {t('backgrounds.import.crs.extentPreview')}
@@ -732,7 +735,7 @@ export default function BackgroundImportWizard({
                           key: 'tileCount',
                           value: t('backgrounds.import.generate.tileCountValue', { count: published.tile_count }),
                         },
-                        // `as const` — 없으면 key 가 string 으로 넓어져 i18n 템플릿 키가 타입 검사를 못 지난다.
+                        // `as const` keeps `key` a literal union; widened to string, the i18n template key would fail type checking.
                       ] as const
                     ).map((item) => (
                       <Box key={item.key} sx={{ p: 1.5, borderRadius: 1.5, border: 1, borderColor: 'divider', bgcolor: 'probe.bgSubtle' }}>
@@ -785,7 +788,7 @@ export default function BackgroundImportWizard({
         )}
       </Box>
 
-      {/* 바닥 푸터 — 늘 선다(높이 고정). 생성 중에는 버튼 없이 사유 한 줄: 닫을 수 없다. */}
+      {/* Footer, always present at a fixed height. While generating it shows one line instead of buttons: closing is not possible. */}
       <Stack
         direction="row"
         alignItems="center"
@@ -856,12 +859,12 @@ export default function BackgroundImportWizard({
   );
 }
 
-/** 한 칸 본문 — 스크롤은 본문 안에서만(머리 · 단계 · 푸터는 서 있다). */
+/** Step body; only the body scrolls (header, steps and footer stay put). */
 function Scroll({ children }: { children: ReactNode }) {
   return <Box sx={{ flex: 1, minHeight: 0, overflow: 'auto', p: 3 }}>{children}</Box>;
 }
 
-/** 오른쪽 미리보기 칸 — 매핑 · 좌표계가 같은 자리 · 같은 폭. */
+/** Preview column on the right, same place and width on the mapping and coordinate-system steps. */
 function Aside({ children }: { children: ReactNode }) {
   return (
     <Stack spacing={1.5} sx={{ flex: 'none', width: ASIDE_WIDTH, maxWidth: '40%' }}>
