@@ -55,38 +55,9 @@ interface LocationOption {
 const ORDER_KINDS = ['carry', 'move', 'job', 'sw'] as const;
 type OrderKind = (typeof ORDER_KINDS)[number];
 
-/** Dashed "contract pending" tag beside a label, marking a field whose source contract does not exist yet. */
-function ProvisionalTag({ text }: { text: string }) {
-  return (
-    <Box
-      component="span"
-      sx={{
-        ml: 0.625,
-        px: 0.625,
-        height: 15,
-        lineHeight: '15px',
-        borderRadius: '4px',
-        fontSize: fs.micro,
-        fontWeight: 600,
-        color: 'probe.textFaint',
-        border: '1px dashed',
-        borderColor: 'divider',
-        whiteSpace: 'nowrap',
-      }}
-    >
-      * {text}
-    </Box>
-  );
-}
-
-/** Form field label: bold caption plus an optional contract-pending tag. */
-function FieldLabel({ text, provisional }: { text: string; provisional?: string }) {
-  return (
-    <Stack direction="row" alignItems="center">
-      <Typography sx={{ fontSize: fs.label, fontWeight: 700, color: 'text.secondary' }}>{text}</Typography>
-      {provisional && <ProvisionalTag text={provisional} />}
-    </Stack>
-  );
+/** Form field label: bold caption. */
+function FieldLabel({ text }: { text: string }) {
+  return <Typography sx={{ fontSize: fs.label, fontWeight: 700, color: 'text.secondary' }}>{text}</Typography>;
 }
 
 /** Location select: picks one place from the mixed zone and equipment list. */
@@ -184,9 +155,8 @@ export default function OrderDialog({ open, onClose, robots, solutionId, onSubmi
   const [payloads, setPayloads] = useState<Payload[]>([]);
   const [jobTemplates, setJobTemplates] = useState<JobTemplate[]>([]);
 
-  // Locations come from the live solution's overlay (the zones and equipment the map draws). A
-  // dedicated location catalogue contract does not exist yet (hence "contract pending"); once it does,
-  // only the list source changes. Nothing is read while the dialog is closed, to avoid duplicating
+  // Locations come from the live solution's overlay (the zones and equipment the map draws); a
+  // dedicated location catalogue, once it exists, only changes the list source. Nothing is read while the dialog is closed, to avoid duplicating
   // the map's own read.
   const overlay = useOverlayDocument(open && solutionId ? solutionId : undefined);
   const locations = useMemo<LocationOption[]>(() => {
@@ -741,7 +711,7 @@ export default function OrderDialog({ open, onClose, robots, solutionId, onSubmi
               <>
                 {/* Destination = location dropdown */}
                 <Stack spacing={0.875}>
-                  <FieldLabel text={t('order.move.destination')} provisional={t('order.provisional')} />
+                  <FieldLabel text={t('order.move.destination')} />
                   <LocationSelect
                     value={moveDest}
                     onChange={(id) => {
@@ -876,7 +846,7 @@ export default function OrderDialog({ open, onClose, robots, solutionId, onSubmi
               <>
                 {/* Origin to destination = two selects on one line (the arrow stands for the two-leg plan) */}
                 <Stack spacing={0.875}>
-                  <FieldLabel text={t('order.carry.route')} provisional={t('order.provisional')} />
+                  <FieldLabel text={t('order.carry.route')} />
                   <Stack direction="row" alignItems="flex-start" spacing={0.75}>
                     <LocationSelect
                       value={carryOrigin}

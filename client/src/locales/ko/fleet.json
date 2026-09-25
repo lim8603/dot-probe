@@ -335,7 +335,6 @@
     "targetCount": "{{count}}대",
     "serialPlaceholder": "시리얼 직접 입력 (예: R-052)",
     "serialAdd": "추가",
-    "provisional": "계약 준비 중",
     "selectLocation": "지점 선택",
     "noLocations": "라이브 솔루션에 영역·설비가 없습니다.",
     "loc": {

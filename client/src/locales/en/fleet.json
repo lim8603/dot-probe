@@ -335,7 +335,6 @@
     "targetCount": "{{count}}",
     "serialPlaceholder": "Enter a serial (e.g. R-052)",
     "serialAdd": "Add",
-    "provisional": "contract pending",
     "selectLocation": "Select a point",
     "noLocations": "The live solution has no zones or equipment.",
     "loc": {

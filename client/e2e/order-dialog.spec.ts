@@ -249,11 +249,13 @@ test('order dialog - missing fields on the move and carry tabs are caught on scr
 
   // Move: submitting without a destination is caught on screen (even with no live solution and no locations).
   await dialog.locator('[data-order-kind="move"]').click();
+  await expect(dialog).not.toContainText('계약 준비 중');
   await page.locator('[data-order-submit]').click();
   await expect(dialog.locator('[data-order-rejects]')).toBeVisible();
 
   // Carry: submitting without origin, destination and payload is caught on screen.
   await dialog.locator('[data-order-kind="carry"]').click();
+  await expect(dialog).not.toContainText('계약 준비 중');
   await page.locator('[data-order-submit]').click();
   await expect(dialog.locator('[data-order-rejects]')).toBeVisible();
 });

@@ -335,7 +335,6 @@
     "targetCount": "{{count}}台",
     "serialPlaceholder": "直接输入序列号（例：R-052）",
     "serialAdd": "添加",
-    "provisional": "契约准备中",
     "selectLocation": "选择地点",
     "noLocations": "当前实时方案没有区域或设备。",
     "loc": {
