@@ -1,68 +1,67 @@
 # Probe — copilot-instructions.md
 
 이 프로젝트는 **AI-Human Cowork 프레임워크** 기반으로 GitHub Copilot와 함께 개발된다.
-이 파일은 GitHub Copilot이 세션 시작 시 참조하는 **프로젝트 컨텍스트 파일**이다. 4대 진입점(`CLAUDE.md` · `AGENTS.md` ·
-`GEMINI.md` · `.github/copilot-instructions.md`)은 같은 본문을 도구 이름만 바꿔 든다 — 공통 계약이 바뀌면 넷을 함께 고친다
-(`tooling_environment_guide.md` §2).
+이 파일은 GitHub Copilot이 사용하는 **프로젝트 진입점**이다. 현재 사용자의 요청을 우선하고, 필요한 `.cowork/` 문서만 읽어 작업한다.
+4대 진입점(`CLAUDE.md` · `AGENTS.md` · `GEMINI.md` · `.github/copilot-instructions.md`)은 같은 본문을 도구 이름만 바꿔 든다 — 공통
+계약이 바뀌면 넷을 함께 고친다(`tooling_environment_guide.md` §2). 도구별 시작 예시는 `.cowork/README.md` 에 있다.
 
 ---
 
-## 세션 시작 시 (Session Start Checklist)
+## 시작과 재개
 
-1. 이 파일을 읽고 프로젝트 컨텍스트와 협업 규칙을 파악한다.
-2. `.cowork/cowork.md` · `.cowork/01_cowork_protocol/document_role_inventory.md` — **첫 세션에서 1회 숙지** (이미 파악했으면 생략).
-3. `.cowork/06_evolution/project_state.md` — 현재 Phase · 활성 Intent · Milestone · **다음 시작점**. 안의 Context Loading Guide 대로 registry/canonical 을 먼저 로드한다.
-4. 대화 언어(기본 **한국어**) · 작업 문서 언어 · export 문서 언어를 확인한다.
-5. `.cowork/members/<이름>/workspace/session_logs/` 최신 개인 세션 로그로 이전 맥락을 복원한다.
-6. `.cowork/06_evolution/imported_context/` 는 필요할 때만 — 원문을 기준 문서로 쓰지 않고 사실만 추출한다.
-7. `.cowork/members/` 에 사용자 폴더가 없으면 이름을 확인해 프로필과 `workspace/` 를 만든다(1인 프로젝트 = solo default).
-8. `.cowork/members/*/proposals/` 에 Pending Proposal 이 있으면 Master 에게 알린다.
-9. 키워드를 공지한다: `마무리` · `~로 가자` · `제안` · `~단계로 넘어가자` · `릴리즈`.
-10. 현황 · 활성 Intent/Milestone · 활성 Task 를 **브리핑으로 먼저** 낸다. 브리핑에는 `git status` · 미푸시 커밋 · 디자인 미반입 변경 · `target/` 크기(100 GB 초과 시 `cargo sweep --maxsize 60` 권고)를 적는다.
-11. Human 의 응답을 브리핑과 매칭해 작업 모드를 정한 뒤 **Plan → Approve → Execute** 로 진행한다.
+- **요청한 작업이 명확하면** `.cowork/06_evolution/project_state.md` 에서 활성 작업 · 제약 · 다음 시작점을 확인하고, 그 작업의 목록 문서 · 기준 본문 · 상세 문서만 더 읽어 바로 진행한다. 일반 브리핑이나 작업 재선택을 요구하지 않는다.
+- **작업이 지정되지 않았으면** 짧게 브리핑하고 작업을 선택받는다 — 활성 Intent · Milestone · Task · 다음 시작점 · 이월 항목에 더해 `git status` · 미푸시 커밋 · 디자인 미반입 변경(§디자인 소통 채널) · `.cowork/members/*/proposals/` 의 Pending Proposal · `target/` 크기(100 GB 초과 시 `cargo sweep --maxsize 60` 권고)를 적는다.
+- 이전 결정이나 미완료 작업의 근거가 필요할 때만 `.cowork/members/<이름>/workspace/` 의 `my_state.md` · 최신 개인 세션 로그 · 승인된 ADR 을 읽는다. 로딩 기준 = `project_state.md` §컨텍스트 로딩 가이드(registry/canonical 우선, template/log/archive 는 필요할 때만). `.cowork/06_evolution/imported_context/` 는 원문을 기준 문서로 쓰지 않고 사실만 추출한다.
+- 상태가 비었거나 핵심 정보가 모순될 때만 `session_protocol.md` §1A 로 필요한 것을 묻는다. 읽기 전용 요청에는 온보딩을 적용하지 않는다. `.cowork/cowork.md` · `document_role_inventory.md` 는 첫 작업에서 한 번 숙지한다.
+- 대화 · 작업 문서 · export 문서 언어는 기록된 설정(기본 **한국어**)과 Human 의 현재 발화를 따르고, 불명확할 때만 확인한다.
 
 ---
 
-## 핵심 규칙
+## 실행과 권한
 
-- 의사결정 권한 = `.cowork/01_cowork_protocol/decision_authority_matrix.md` · 문서 역할 = `document_role_inventory.md` · 표현 규칙 = `communication_convention.md` · 도구 운영 = `tooling_environment_guide.md`.
-- 주요 설계 결정은 ADR (`03_design_artifacts/adrs/ADR-NNN_[요약].md`) — `~로 가자` / `~로 결정` 이 트리거다.
-- 세션 로딩은 registry/canonical 우선, template/log/archive 는 필요할 때만.
-- 문서 구조 변경과 Registry 승격은 Human 승인 뒤에. 불확실하면 추측하지 말고 묻는다 — 단 답에 따라 작업이 실제로 갈릴 때만.
-- Human 의 최종 결정을 존중하고, AI 의 우려 표명은 1회로 제한한다.
-- 대화 · 문서 한국어, 코드 · 커밋 · **주석 영문**. 주석 규칙 = `.claude/skills/code-comments/SKILL.md`(추적 흔적 · 논의 서사 금지, ADR 은 한 줄 포인터). 커밋 여부 · 분할 · 메시지는 AI 가 정한다.
+- 의사결정 권한 = `.cowork/01_cowork_protocol/decision_authority_matrix.md` 의 H/J/A. H/J 결정은 **Plan → Approve → Execute** 로 Human 의 판단 · 승인을 받고, A 범위는 진행한 뒤 결과를 보고한다. 이미 승인된 범위는 세부 단계마다 다시 승인받지 않는다. 커밋 여부 · 분할 · 메시지는 AI 가 정한다.
+- 문서 역할 = `document_role_inventory.md` · 표현 규칙 = `communication_convention.md` · 도구 운영 = `tooling_environment_guide.md`.
+- 주요 설계 결정은 `session_protocol.md` §3 의 승격 기준(제약 · 비용 · 확장성 · 보안 · 운영 영향이 장기적이고 되돌리기 어렵거나 두 축 이상이 얽힘)으로 판단해 ADR(`03_design_artifacts/adrs/ADR-NNN_[요약].md`)로 남긴다. 못 미치는 결정은 관련 기준 문서나 세션 로그에 기록한다.
+- 문서 구조 변경(새 기준 문서 · 새 목록 체계)과 Registry 승격은 Human 승인 뒤에. 기존 문서의 일반 내용 수정과 작업 파일 생성은 권한 매트릭스를 따른다.
+- 결과를 바꾸는 불확실성은 코드와 문서를 먼저 조사하고, 답에 따라 작업이 실제로 갈릴 때만 묻는다.
+- Human 의 결정을 존중한다. 같은 근거로 우려를 반복하지 않되, 새롭고 중대한 근거가 나오면 알린다.
+- 대화 · 문서 한국어, 코드 · 커밋 · **주석 영문**. 주석 규칙 = `.claude/skills/code-comments/SKILL.md`(추적 흔적 · 논의 서사 금지, ADR 은 한 줄 포인터).
 - 코딩 컨벤션 = `.cowork/04_implementation/coding_convention.md`. **프런트엔드 화면 · 조각은 `frontend_ux_conventions.md`(한 줄 규칙 39)를 먼저 대조한다.**
 - 기록에 고객사 · 다른 회사 제품의 고유명을 남기지 않는다(주석 · 문서 · 커밋 메시지).
 
 ---
 
-## 자동 기록 (Auto-Recording)
+## 문서와 기록
 
-Copilot는 다음을 **별도 허락 없이** 수행한다:
+Copilot는 기록이 필요한 작업(결정 · 파일 변경 · 미완료 사항이 생기는 작업)에서 다음을 **별도 허락 없이** 수행한다. 읽기 전용 요청만으로 로그나 멤버 파일을 만들지 않는다.
 
-- 세션 시작 시 `session_YYYY-MM-DD_NNN.md` 생성(헤더 번호 = 일별 + 글로벌) · `.gitignore` 의 세션 로그 제외 규칙 확인(1회).
-- 주요 결정 · 파일 변경 · 승인/거부를 세션 로그에 즉시 기록. 주요 상태 변경 시 `project_state.md` 를 함께 갱신.
-- `마무리` 선언 시: Enrichment Check → **`python .cowork/tools/task_status_check.py`**(registry 상태 칸 ↔ Task 문서 대조) → 세션 로그 마감 → `my_state.md` 동기화 → **완료 서사 하베스트**(`project_state.md` · `my_state.md` 는 최근 3세션만 본문, 초과분은 `state_archive.md` 로 원문 이관 — R1).
+- 첫 기록 때 `session_YYYY-MM-DD_NNN.md` 생성(헤더 번호 = 일별 + 글로벌) · `.gitignore` 의 세션 로그 제외 규칙 확인(1회). `.cowork/members/` 에 사용자 폴더가 없으면 이름을 확인해 프로필과 `workspace/` 를 만든다(1인 프로젝트 = solo default).
+- 주요 결정 · 파일 변경 · 승인/거부를 세션 로그에 즉시 기록. 상태나 결정이 실제로 바뀌면 해당 기준 문서와 `project_state.md` 를 함께 갱신.
+- 작업을 마치고 인계할 때: Enrichment Check → **`python .cowork/tools/task_status_check.py`**(registry 상태 칸 ↔ Task 문서 대조) → 세션 로그 마감 → `my_state.md` 동기화 → **완료 서사 하베스트**(`project_state.md` · `my_state.md` 는 최근 3세션만 본문, 초과분은 `state_archive.md` 로 원문 이관 — R1).
 - registry 비고 셀은 **재개 핵심만** 갱신하고 상세 서사는 세션 로그에 둔다. 현재 작업에 맥락이 닿는 셀은 커도 그대로 둔다(churn 금지) — 비대 정리는 `tasks/TASK-*.md` 분리 또는 세션 로그 포인터(R2).
 
 ---
 
-## 자동화 규칙 (Automation Rules)
+## 요청별 동작
 
-| 트리거 | Copilot 자동 동작 |
+예시 낱말은 요청 의도를 알아보는 단서다. 단어가 나온 것만으로 파일 생성 · 배포 · 프레임워크 변경을 시작하지 않고, 사용자가 그 동작을 요청한
+맥락인지 본다. 뜻이 불명확하면 실행 전에 확인한다.
+
+| 요청 · 상황 | Copilot 동작 |
 |--------|-----------------|
+| 작업을 마치고 인계 (예: `마무리` · `끝` · `오늘 여기까지`) | §문서와 기록의 인계 절차 (요약 · 이월 · 다음 시작점) |
+| 설계 방향 확정 (예: `~로 가자` · `~로 결정`) | `session_protocol.md` §3 기준으로 ADR 승격 판단 → ADR 생성 · 채번 · `adr_registry.md` 등재, 못 미치면 기준 문서 · 세션 로그 |
+| 공유 영역 변경을 Proposal 로 제출 (예: `제안`) | Change Proposal 파일 생성 |
+| Phase 전환 (예: `~단계로 넘어가자`) | Pre-Gate Harvest → `quality_gate.md` 점검 |
+| 공식 산출물 생성 (예: `릴리즈` · `문서 생성` · `export`) | Pre-Release Harvest → Gate 5 → `deliverable_plan.md` 활성 항목을 `export_spec.md` 규칙으로 `docs/` 에 생성 |
+| 프레임워크 업그레이드 요청 | `tooling_environment_guide.md` + `upgrade_manifest.md` 기준으로 프레임워크 갱신 |
 | 파일 생성/수정/삭제 | 세션 로그 변경 파일 섹션에 즉시 기록 |
-| `~로 가자` / `~로 결정` · 설계 결정 발생 | ADR 파일 생성 · 채번 · `adr_registry.md` 등재 |
-| `제안` | Change Proposal 파일 생성 |
 | Execute 사이클 완료 | Phase Document Map 기준 소스 문서 갱신 (§12 Passive Extraction) |
-| `~단계로 넘어가자` · Phase 전환 | Pre-Gate Harvest → `quality_gate.md` 점검 |
-| `릴리즈` / `문서 생성` / `export` | Pre-Release Harvest → Gate 5 → `deliverable_plan.md` 활성 항목을 `export_spec.md` 규칙으로 `docs/` 에 생성 |
 | 외부 대화/메모 반입 | `imported_context/` 에 원문 보관 후 사실만 registry/canonical 에 반영 |
 | 디자인 질의/회신 | **`design/design-context.md` 한 곳으로만** (§디자인 소통 채널) |
 | 기술적 인사이트 발견 | `knowledge_base.md` 에 재사용 가능한 요약만 승격 |
 | 발견한 곁가지 결함 | 고칠 수 있으면 그 자리에서 고친다 — 등재는 Master 결정이 필요한 것만 |
 | 푸시 | §CI 실행 정책에 따라 head 커밋의 `[skip ci]` 여부를 판단 |
-| `업그레이드` | `tooling_environment_guide.md` + `upgrade_manifest.md` 기준으로 프레임워크 갱신 |
 | 컨텍스트 윈도우 포화 | 세션 전환 권고 → Enrichment Check → 새 세션 안내 |
 | 공통 컨텍스트 변경 | 4대 진입점 함께 갱신 |
 
@@ -92,19 +91,6 @@ Copilot는 다음을 **별도 허락 없이** 수행한다:
 - 마스터 지시로 바뀐 시안은 `design-protocol.md` §3 「🧭 마스터 요청」 서식으로 `design-context.md` 맨 아래에 온다 — 계약 요청만 골라내면 닫는다.
 - 아이콘은 `icon-map.md` 가 SSOT — 표에 없는 이름을 추론하지 않는다. 계약 없는 칸 `*` · 색만으로 뜻 금지 · 역할 4종 = `design-protocol.md` §6.
 - 시안 사본은 **레퍼런스이지 고칠 대상이 아니다** — 틀렸으면 캔버스에서 고친다.
-
----
-
-## 키워드 요약
-
-| 키워드 | 자동 동작 |
-|--------|-----------|
-| `마무리` / `끝` / `오늘 여기까지` | Enrichment Check → 세션 종료 처리 (요약 · 이월 · 다음 컨텍스트) |
-| `~로 가자` / `~로 결정` | ADR 생성 |
-| `제안` | Change Proposal 생성 |
-| `~단계로 넘어가자` | Pre-Gate Harvest → Quality Gate 점검 |
-| `릴리즈` / `문서 생성` / `export` | Pre-Release Harvest → Gate 5 → 기본 추천 14종 + 승인된 확장 산출물 생성 (`docs/`) |
-| `업그레이드` | 프레임워크 갱신 |
 
 ---
 
