@@ -20,7 +20,7 @@
 | 활성 Intent | INT-001 ~ INT-008 (Approved) |
 | 활성 Milestone | **MS-007 Solution Client(In Progress) · MS-005 Fleet · MS-008 오더·SW 축** — 병행. 현황 · 범위 = [milestone_registry.md](../04_implementation/milestone_registry.md) |
 | 활성 Task | **TASK-190 전체 주석 정리 = Done(#214 — 주석 한글 · 추적 흔적 0 · client 화면 문구 하드코딩 0 · 규칙 = 스킬 `code-comments`). 다음 = Master 검토 대기 제안 넷(PROP-002~005) · PROP-006 리뷰 클론 구축됨 → TASK-192 서버 발 문구 다국어화(Planned · ADR-076 · #213 신설) · TASK-191 자가 등록 + 관리자 활성화(Planned · #212 신설). TASK-189 는 #213 에 Done(Master 디자인 검수 = B76 이월). TASK-165 는 S5(MS-006) 만 남았다.** 상세 = §활성 Task 요약 |
-| 상태 | **Green — #214(2026-09-25)**: client 게이트 그린(tsc 0 — **e2e 포함** · eslint 0 · vitest 38 파일 359 · **e2e 전체 130 통과 / 1 skip**) · Rust 는 고친 크레이트만(fleet 기본/serve/serve+insecure-plaintext · agent 네 조합 · probe-tls — fmt · clippy · test 0) · **전 스위트 `PROBE_REQUIRE_DB=1` 은 이번 세션에 돌리지 않았다** · 미푸시 커밋은 `[skip ci]` 로 쌓아 둔다(10/1 리셋 뒤 첫 푸시는 마커 없이) |
+| 상태 | **Green — #214(2026-09-25)**: client 게이트 그린(tsc 0 — **e2e 포함** · eslint 0 · vitest 38 파일 359 · **e2e 전체 131 통과 / 1 skip**) · Rust 는 고친 크레이트만(fleet 기본/serve/serve+insecure-plaintext · agent 네 조합 · probe-tls — fmt · clippy · test 0) · **전 스위트 `PROBE_REQUIRE_DB=1` 은 이번 세션에 돌리지 않았다** · 미푸시 커밋은 `[skip ci]` 로 쌓아 둔다(10/1 리셋 뒤 첫 푸시는 마커 없이) |
 | 대화 언어 | 한국어 |
 | 작업 문서 언어 | 한국어 |
 | 공식 산출물 문서 언어 | 한국어 |
@@ -51,7 +51,6 @@
 - **#214** — 디자인 회신 26~28 반입 · archive(열린 것 0) · `MONO_FONT` = 토큰 · **TASK-190 S5~S7 Done → Task Done**(client 전체 · 레인 여덟 · S6 i18n 5곳 · S7 측정 + Sonnet 독립 표본 검토 · CI 워크플로 주석 · ADR-040 #180 개정 기록) · 주석 정리가 드러낸 결함 수정(알람 해제가 건수에 섞임 · e2e 가 tsc 밖 · 목록 100건 절단 약 30곳 · 편집기 배경 툴팁 해시) · **PROP-003 보안 셋**(A1 SW 업데이트 주문 = Administrator · A2 MQTT 브로커 TLS 누락 시 기동 거부 · A3 agent 다운로드 TLS 경로) · B87 · B88
 - **#213** — TASK-189 종료(B76) · TASK-190 계획 · 스킬 `code-comments` · 도구(판정기 · lint · recomment) · **S0~S4 Done**(core · ports · plugins · proto · agent · robot · order-sim · deploy · fleet · solution · 루트 TOML — 사실 교정 약 600건) · 주석 정리가 드러낸 **실결함 약 35건 수정**(conduit 로봇 영구 busy · 틱 멈춤 · 재업로드 파일 삭제 · 설치본 칸 소실 · 같은 버전 재설치 등) · Master 결정 둘(마지막 Administrator 가드 · 활동 이력 범위) · B77~B86
 - **#212** — TASK-189 S2(A1~A12) · S3(화면 열넷) · 디자인 리뷰 R1~R26 반영(공통 층 = 본 세션 · 화면 = 오퍼스 넷 파일 소유 분리) · 보안 `d61dbe12`(사용자 비밀번호 · 잠금 · 삭제에 대상 권한 범위) · TASK-191 등재. 〔함정〕 정의 파일(`.claude/agents/`)은 세션 시작 때만 로드된다 · 리뷰의 「은퇴」 권고는 결정 이력부터(Signup = #140 확정이었다) · e2e 전체를 다른 무거운 일과 겹치면 워커가 `0xC0000142` 로 죽는다(실패 스펙만 워커 2 로 재실행해 가른다) · MUI Tooltip 은 기본으로 감싼 버튼의 접근성 이름을 덮는다(`describeChild`).
-- **#211** — TASK-165 S4(0079 `runtime_min` · `charge_time_min` · `SwapStation` 스펙 `spare_batteries` · `battery_swap_enough` 경고 · 재료 없으면 무엇을 입력할지 이름으로 skipped) + TASK-189 · 190 등재. 〔함정〕 `cargo test` 는 첫 실패 바이너리에서 멈춘다 — 전 스위트 판정은 `--no-fail-fast` · auth 스위트의 사용자 수 단언은 병렬 경합으로 한 번 빨갛다(단독 통과). `design/design-context.md` 는 Master 가 Claude Design 에서 고치는 중이라 커밋에서 뺀다.
 - 그 이전 = [state_archive.md §세션 색인](state_archive.md#세션-색인) (세션마다 한 줄 + 원문 위치).
 
 ---
@@ -179,7 +178,7 @@
 ## AI 핸드오프 메모
 > 다음 세션이 바로 이어받는 데 필요한 핵심만 2~5줄로 남긴다.
 
-- **#213 (2026-09-24)** — TASK-190 S0~S4 Done, **S5 client 부터**. 방식 = analyst-opus 병렬(커밋 없이 · cargo/tsc 는 오케스트레이터가 모아서) → 게이트 → 영역별 커밋 → 「눈에 띈 코드 결함」을 **읽기 전용 검증 에이전트**로 판정 → 실결함만 수정 에이전트(테스트 먼저 실패 확인) → 결함별 커밋 · 설계 안건은 B 로. S5 지시문에는 S4 판 그대로(절 보존 · 서버 한국어 문구 비교 단언 유지)에 더해 e2e 화면 문구 선택자는 그대로 · 테스트 이름은 영문. e2e 전 `solution-serve-test` 재빌드 · 기동(메모리 `solution-serve-test-local-e2e-env`) · 보존 설정 PUT · 활동 이력 패널을 브라우저 경로로 확인. `fleet-serve.exe` 는 `--features serve` 테스트로 TLS 전용이 되어 있다(로컬 스택 `-Plaintext` 는 재빌드).
+- **#214 (2026-09-25)** — TASK-190 Done(S5~S7) · PROP-003 보안 셋 수정 · PROP-006 리뷰 클론 구축(Master). **다음 세션은 PROP-002~005 Master 검토부터**(`members/lim8603/proposals/` · 데스크톱 논의 세션 작성 · PROP-003 의 B1 · B2 는 결정 불필요 즉시 수정 권고, D1~D5 는 결정). 리뷰 클론(`D:\GitHub\lim8603\dot-probe-review`)의 `_reviews/` 에 결과가 오면 PROP-006 「처리 결과」의 반입 절차대로(복사 → 지적마다 읽기 전용 판정 → 실결함만 테스트 먼저 실패 확인 → 「처리」 절 → 원본 삭제) · 첫 회차 실행 모델을 Sage `profile.md` 에. `comment_lint.py` 는 이제 `#` 주석 파일(ps1 · yml · toml)도 본다 — 새 주석은 영문 · 추적 흔적 없이(스킬 `code-comments`). e2e 서버는 모두 내렸다.
 - 지난 세션 핸드오프 = [state_archive.md §세션 색인](state_archive.md#세션-색인).
 
 ---
@@ -214,13 +213,11 @@
 
 ## 최근 승인된 결정
 
-**#214 (2026-09-25)**: **Fleet SW 업데이트 주문 = Administrator 이상**(Solution 호스트 설치 가드와 같은 역할 · 화면 권한 `solution:write` 재사용 · 권한 없으면 SW 탭 숨김 · 운반 · 이동 · 작업양식은 operator) · **ADR-053 개정 — TLS 빌드의 conduit 브로커는 mTLS 필수**(재료 하나라도 없으면 기동 거부).
+**#214 (2026-09-25)**: **Fleet SW 업데이트 주문 = Administrator 이상**(Solution 호스트 설치 가드와 같은 역할 · 화면 권한 `solution:write` 재사용 · 권한 없으면 SW 탭 숨김 · 운반 · 이동 · 작업양식은 operator) · **ADR-053 개정 — TLS 빌드의 conduit 브로커는 mTLS 필수**(재료 하나라도 없으면 기동 거부) · **PROP-006 승인 · 구축**(Master — 다른 회사 모델이 별도 클론에서 리뷰만 하는 Sage 좌석) · 새 PROP 은 커밋만 하고 검토는 TASK-190 뒤(Master).
 
 **#213 (2026-09-24)**: **TASK-189 종료** — Master 디자인 검수는 B76 백로그 · **TASK-190 계획 승인**(목표 여섯 · G1~G10 · S0~S7 · 테스트 이름 · 단언 메시지 영문 G8) · **주석 규칙 = 프로젝트 스킬 `.claude/skills/code-comments/`**(`.claude/` 는 `settings.local.json` 만 제외하고 추적) · **ADR-076 서버는 코드 + 인자, 화면이 번역**(→ TASK-192 · TASK-190 에서 분리). · **밀도 A + 호출처 목록 금지**(주석) · **B79 트리거 = TASK-052**(로봇 시뮬레이터와 함께) · **마지막 Administrator 는 Developer 가 있어도 삭제 · 역할 변경 불가**(Developer = 인계 때 빠지는 공급사 자리 · 재시드와 같은 상수) · **활동 이력 = Administrator 이상 + 본인**.
 
 **#212 (2026-09-24)**: **디자인 리뷰 R1~R26 = 권고대로**(「깔끔하고 모던한 UI 가 되는 방향이면」 — 계약 없는 칸 걷기 · 낱말 「개체」/패키지 · 릴리즈 · 설치본 · 날짜 `YYYY-MM-DD` · 단위 셀 한 벌(#204 번복) · 칸 설명 → 툴팁/안내 · 솔루션 편집 토글 · 배경 위저드 전면 · 추가 폼 필수만 등, 표 = 세션 로그 #212 §2) · **관리자는 개발자 계정을 고치지도 지우지도 못한다**(비밀번호 · 잠금 · 삭제 포함) · **자가 등록은 열어 두고 관리자가 사용자 화면에서 활성화**(#140 재확인 → TASK-191 · 규칙 31 에 한 문장) · **서브에이전트 effort 고정**(sonnet = max · opus = medium — 정의 파일 `worker-sonnet` · `analyst-opus`).
-
-**#211 (2026-09-22)**: **TASK-165 S4 공식 = A 시간값 순환 모델**(로봇 모델 `runtime_min` · `charge_time_min` + 교체장치 스펙 `spare_batteries` · 필요 예비 = ⌈Σ 배정 로봇 × 충전 ÷ 가동⌉ · 교체장치 없으면 미실행 · `chargers_enough` 30% 유지) · **추석 특별 TASK 둘 승인**(TASK-189 시안 · 구현 디자인 정합 = B75 발동 · TASK-190 전체 주석 정리 · 순서 165 S4 → 189 → 190) · **규약 §2 「디자인은 로컬을 읽는다」**(커밋 · 푸시 불필요 — 문서와 실제가 같아짐) · **서브에이전트 모델은 AI 가 일 성격으로 고른다**(전부 Fable 금지 — 기계 작업 sonnet · 조사 opus).
 
 > ADR 전체 목록 · 상태 · 번복 이력 = **[adr_registry.md](../03_design_artifacts/adr_registry.md)** (ADR-001~075). 그 이전 결정 요약 = 세션 색인 → 원문.
 
