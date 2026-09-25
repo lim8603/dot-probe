@@ -9,10 +9,10 @@
 | ID | `PROP-003` |
 | 제안자 | AI (Opus 5.5, 데스크톱 논의 세션 · 세션 로그 없음) — Master 검토용 |
 | 대상 파일 | `servers/fleet/src/{serve.rs,bin/serve.rs}`, `servers/agent/src/stage.rs`, `servers/solution/src/fleet_client.rs`, `proto/{fleet,solution,simulation,agent}.proto`, `deploy/run-local-stack.ps1`, `03_design_artifacts/adrs/ADR-017 · 039 · 041 · 048 · 052` |
-| 상태 | Pending |
+| 상태 | Approved (#215 · 구현 대기) |
 | 제안일 | 2026-09-25 |
-| 처리일 | |
-| 처리자 | |
+| 처리일 | 2026-09-25 |
+| 처리자 | Master (lim8603) |
 | 사유 | |
 
 ---
@@ -112,4 +112,8 @@ Master 가 「아키텍처상 통신 프로토콜들이 기능에 맞게 매칭�
     - `SolutionService` — 지금 걷는다. 필요해지면 뜻이 분명한 이름으로 다시 만든다.
     - `SimulationService` — 걷고, MS-006 단계 C(ADR-070 「주행 시뮬레이터 기동 요청」 격차)에서 뜻이 분명한 이름으로 다시 만든다.
     - `ShutdownFleet` — **솔루션 정지 = 그 솔루션에 묶인 Fleet 을 내린다.** 시뮬레이션 솔루션이면 연결된 시뮬레이터(order-sim · 로봇 시뮬레이터)까지 순서대로 안전하게 내린다. Fleet SW 자체의 업데이트는 이 RPC 가 아니라 agent 의 `ManagedSoftwareService.QuerySafety`(ADR-048) 몫이다.
-    - `SubmitMission` 계열 — 논의 중(외부 입구는 오더 하나 · 관제의 미션 조작 동사).
+    - **정지 순서** — ① order-sim 시나리오 회수(새 주문 발행 중지) → ② `ShutdownFleet(mode)`(주문 접수 중지 → 진행 중인 일 정리 → 솔루션 해제 후 대기, 프로세스는 끝내지 않는다) → ③ 로봇 시뮬레이터 끄기(시뮬레이션일 때만). 라이브는 ② 만.
+    - **정지 모드** — 라이브는 **무조건 GRACEFUL**(선택지 없음). 시뮬레이션은 GRACEFUL · IMMEDIATE 를 옵션으로 고른다. IMMEDIATE = **가장 빠르게 안전한 상태로 정지**(관제 E-Stop 과 같은 뜻 · 복귀 이동 없음).
+    - 새 시뮬레이터 켜고 끄기 계약의 이름 = **`SimulatorSwitchService`**(`SwitchOn` · `SwitchOff` · `GetSwitch`) — MS-006 단계 C 에서 만든다.
+    - `SubmitMission` · `CancelMission` · `GetMissionStatus` · `GetFleetStatus` — **gRPC 에서 걷고 Fleet 내부 함수는 그대로 쓴다.** 외부 입구는 오더 하나다. 관제의 미션 스위칭(재스케줄링)은 내부 함수 위에 얹는다 → 이월 B89.
+- **상태** — D1 ~ D5 결정 완료 · 구현 대기(권고 순서 = D5 정리 → D1 → D3 → D4 → D2 네트워크 전달 · 정지 순서).
