@@ -126,8 +126,17 @@ fn same_seed_produces_identical_event_log() {
 fn different_seed_produces_different_event_log() {
     let run_a = deterministic_run(42);
     let run_b = deterministic_run(99);
-    let a = strip_event_ids(&run_a);
-    let b = strip_event_ids(&run_b);
+    // The start event records the seed itself, so it would differ even if the
+    // RNG-driven events did not.
+    let rng_driven = |json: &str| -> Vec<serde_json::Value> {
+        strip_event_ids(json)
+            .into_iter()
+            .filter(|e| e["type"] != "SimulationStarted")
+            .collect()
+    };
+    let a = rng_driven(&run_a);
+    let b = rng_driven(&run_b);
+    assert_eq!(a.len(), 21, "only the start event is excluded");
     assert_ne!(a, b, "different seeds should produce different event logs");
 }
 

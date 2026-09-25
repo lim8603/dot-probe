@@ -38,19 +38,73 @@ const BLOCKING: &[&str] = &[
     "GPL-2", "GPL-3", "AGPL-1", "AGPL-3", "LGPL-2", "LGPL-3", "SSPL", "OSL-", "EUPL", "CDDL",
 ];
 
-/// A license expression is acceptable if **any** top-level `OR` branch is clean.
+/// Whether an SPDX license expression leaves at least one clean way to comply.
 ///
 /// SPDX disjunction means the licensee chooses. `MIT OR Apache-2.0 OR
 /// LGPL-2.1-or-later` (r-efi) is fine — we take MIT. A conjunction (`AND`) is
-/// not a choice, so every part must be clean.
+/// not a choice, so every operand must be clean. `AND` binds tighter than `OR`,
+/// parentheses group, and `WITH` adds an exception without changing the base
+/// license. A malformed expression cannot be cleared, so it fails.
 fn is_acceptable(expr: &str) -> bool {
-    expr.split(" OR ")
-        .map(|branch| branch.trim_matches(|c| c == '(' || c == ')' || c == ' '))
-        .any(|branch| {
-            !branch
-                .split(" AND ")
-                .any(|part| BLOCKING.iter().any(|b| part.contains(b)))
-        })
+    let tokens = spdx_tokens(expr);
+    let mut pos = 0;
+    parse_or(&tokens, &mut pos) == Some(true) && pos == tokens.len()
+}
+
+/// Splits on whitespace and parentheses. The pre-SPDX `/` separator, which
+/// Cargo still reports verbatim for old crates, becomes `OR`.
+fn spdx_tokens(expr: &str) -> Vec<String> {
+    expr.replace('(', " ( ")
+        .replace(')', " ) ")
+        .replace('/', " OR ")
+        .split_whitespace()
+        .map(str::to_owned)
+        .collect()
+}
+
+fn is_op(token: Option<&String>, op: &str) -> bool {
+    token.is_some_and(|t| t.eq_ignore_ascii_case(op))
+}
+
+fn parse_or(tokens: &[String], pos: &mut usize) -> Option<bool> {
+    let mut ok = parse_and(tokens, pos)?;
+    while is_op(tokens.get(*pos), "OR") {
+        *pos += 1;
+        ok |= parse_and(tokens, pos)?;
+    }
+    Some(ok)
+}
+
+fn parse_and(tokens: &[String], pos: &mut usize) -> Option<bool> {
+    let mut ok = parse_atom(tokens, pos)?;
+    while is_op(tokens.get(*pos), "AND") {
+        *pos += 1;
+        ok &= parse_atom(tokens, pos)?;
+    }
+    Some(ok)
+}
+
+fn parse_atom(tokens: &[String], pos: &mut usize) -> Option<bool> {
+    let token = tokens.get(*pos)?;
+    *pos += 1;
+    if token == "(" {
+        let ok = parse_or(tokens, pos)?;
+        (tokens.get(*pos)? == ")").then_some(())?;
+        *pos += 1;
+        return Some(ok);
+    }
+    if token == ")"
+        || ["OR", "AND", "WITH"]
+            .iter()
+            .any(|op| token.eq_ignore_ascii_case(op))
+    {
+        return None;
+    }
+    if is_op(tokens.get(*pos), "WITH") {
+        tokens.get(*pos + 1)?;
+        *pos += 2;
+    }
+    Some(!BLOCKING.iter().any(|b| token.contains(b)))
 }
 
 #[test]
@@ -178,6 +232,52 @@ mod expression_rules {
     fn and_is_not_a_choice() {
         // Conjunction: every part binds, so one copyleft part poisons the branch.
         assert!(!is_acceptable("MIT AND GPL-3.0-only"));
+    }
+
+    #[test]
+    fn a_parenthesised_choice_does_not_rescue_a_conjoined_copyleft() {
+        assert!(!is_acceptable("(MIT OR Apache-2.0) AND GPL-3.0-only"));
+        assert!(!is_acceptable("GPL-3.0-only AND (MIT OR Apache-2.0)"));
+        assert!(!is_acceptable("MIT AND (GPL-2.0-only OR LGPL-3.0-only)"));
+    }
+
+    #[test]
+    fn a_parenthesised_choice_is_still_a_choice() {
+        assert!(is_acceptable("(MIT OR Apache-2.0) AND Unicode-3.0"));
+        assert!(is_acceptable("(MIT OR GPL-3.0-only) AND BSD-3-Clause"));
+        assert!(is_acceptable(
+            "(Apache-2.0 WITH LLVM-exception OR Apache-2.0) AND (MIT OR GPL-2.0-only)"
+        ));
+        assert!(is_acceptable("GPL-3.0-only OR (MIT AND ISC)"));
+    }
+
+    #[test]
+    fn precedence_binds_and_before_or() {
+        // `A OR B AND C` is `A OR (B AND C)`.
+        assert!(is_acceptable("MIT OR Apache-2.0 AND GPL-3.0-only"));
+        assert!(!is_acceptable(
+            "GPL-3.0-only OR Apache-2.0 AND GPL-2.0-only"
+        ));
+    }
+
+    #[test]
+    fn a_copyleft_exception_target_is_still_copyleft() {
+        assert!(!is_acceptable("GPL-2.0-only WITH Classpath-exception-2.0"));
+    }
+
+    #[test]
+    fn the_legacy_slash_separator_is_a_choice() {
+        // Cargo still reports pre-SPDX `MIT/Apache-2.0` verbatim.
+        assert!(is_acceptable("MIT/Apache-2.0"));
+        assert!(!is_acceptable("GPL-3.0/AGPL-3.0"));
+    }
+
+    #[test]
+    fn malformed_expressions_are_rejected() {
+        assert!(!is_acceptable(""));
+        assert!(!is_acceptable("(MIT OR Apache-2.0"));
+        assert!(!is_acceptable("MIT OR"));
+        assert!(!is_acceptable("MIT Apache-2.0"));
     }
 
     #[test]
