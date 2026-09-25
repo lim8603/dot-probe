@@ -14,6 +14,7 @@ import {
 import MasterDetailLayout from '../../components/CrudTable/MasterDetailLayout';
 import { useTranslation } from 'react-i18next';
 import { apiClient, buildPageQuery } from '../../api/client';
+import { fetchAllPages } from '../../api/pages';
 import type { Paged } from '../../api/types';
 import { type components } from '../../api/types';
 import { OrganizationSelect } from './OrganizationField';
@@ -132,30 +133,22 @@ export default function AgentDiscoveryPanel({ head, onApproved }: Props) {
 
   useEffect(() => {
     loadCandidates();
-    // Choices for the approve form. These lists stay short, so one page each is enough.
+    // Choices for the approve form. Releases stay short, so one page is enough; hosts, robots and
+    // equipment grow with the site, so those are read to the end.
     void apiClient
       .get<Paged<SwRelease>>(
         `/sw-releases${buildPageQuery({ page: 0, pageSize: 100, sort: 'created_at:desc', filters: {} })}`,
       )
       .then((paged) => setAgentReleases(paged.items))
       .catch(() => setAgentReleases([]));
-    void apiClient
-      .get<Paged<RobotInstance>>(
-        `/robot-instances${buildPageQuery({ page: 0, pageSize: 200, sort: 'serial_number:asc', filters: {} })}`,
-      )
-      .then((paged) => setRobots(paged.items))
+    void fetchAllPages<RobotInstance>('/robot-instances', { sort: 'serial_number:asc' })
+      .then(setRobots)
       .catch(() => setRobots([]));
-    void apiClient
-      .get<Paged<Equipment>>(
-        `/equipments${buildPageQuery({ page: 0, pageSize: 200, sort: 'name:asc', filters: {} })}`,
-      )
-      .then((paged) => setEquipments(paged.items))
+    void fetchAllPages<Equipment>('/equipments', { sort: 'name:asc' })
+      .then(setEquipments)
       .catch(() => setEquipments([]));
-    void apiClient
-      .get<Paged<SwInstance>>(
-        `/sw-instances${buildPageQuery({ page: 0, pageSize: 200, sort: 'host_name:asc', filters: {} })}`,
-      )
-      .then((paged) => setAgentRows(paged.items.filter((row) => row.agent_id)))
+    void fetchAllPages<SwInstance>('/sw-instances', { sort: 'host_name:asc' })
+      .then((rows) => setAgentRows(rows.filter((row) => row.agent_id)))
       .catch(() => setAgentRows([]));
   }, [loadCandidates]);
 
